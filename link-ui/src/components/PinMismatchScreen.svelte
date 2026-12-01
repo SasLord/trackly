@@ -5,6 +5,7 @@
   import Button from '@trackly/kit/components/Button.svelte';
   import LinkLogo from './LinkLogo.svelte';
   import AdminPinBlock, { formatFingerprint } from './AdminPinBlock.svelte';
+  import ResetEnrollmentModal from './ResetEnrollmentModal.svelte';
   import { recheckPin, quit } from '../lib/linkApi';
 
   interface Props {
@@ -12,12 +13,14 @@
     expected: string;
     got: string;
     showQuit?: boolean;
+    resetAvailable?: boolean;
   }
 
-  const { server, expected, got, showQuit = false }: Props = $props();
+  const { server, expected, got, showQuit = false, resetAvailable = false }: Props = $props();
 
   let checking = $state(false);
   let copied = $state(false);
+  let resetOpen = $state(false);
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
 
   async function copyDetails() {
@@ -82,12 +85,21 @@
     <Button variant="primary" loading={checking} onclick={check}>Проверить снова</Button>
   </div>
   <p class="server">Сервер: {server}</p>
+  <div class="reset">
+    {#if resetAvailable}
+      <!-- D-07: пин не обходится, новый код приносит собственный отпечаток -->
+      <Button variant="ghost" onclick={() => (resetOpen = true)}>Подключиться заново</Button>
+    {:else}
+      <p class="note">Подключение задано администратором. Сменить сервер можно только у него.</p>
+    {/if}
+  </div>
   {#if showQuit}
     <div class="quit">
       <Button variant="link" onclick={() => quit().catch(() => {})}>Закрыть Link</Button>
     </div>
   {/if}
 </AuthShell>
+<ResetEnrollmentModal open={resetOpen} onClose={() => (resetOpen = false)} />
 
 <style lang="scss">
   .logo {
@@ -132,6 +144,19 @@
     font-size: var(--tr-font-size-caption);
     color: var(--tr-text-tertiary);
     text-align: center;
+  }
+
+  .reset {
+    display: flex;
+    justify-content: center;
+    margin-top: var(--tr-space-xs);
+    text-align: center;
+  }
+
+  .note {
+    margin: 0;
+    font-size: var(--tr-font-size-caption);
+    color: var(--tr-text-secondary);
   }
 
   .quit {

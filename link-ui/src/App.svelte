@@ -23,6 +23,7 @@
   const screen = $derived(screenFor(st));
   // Признак «трея нет» приходит из Rust, webview его не угадывает (D-20).
   const showQuit = $derived(!$linkStore.tray_available);
+  const resetAvailable = $derived($linkStore.reset_available);
 </script>
 
 {#if screen === 'shell' && (st.kind === 'connected' || st.kind === 'offline')}
@@ -36,6 +37,7 @@
         server={st.server}
         connection={st.kind === 'connected' ? 'connected' : 'offline'}
         {showQuit}
+        {resetAvailable}
       />
       <div class="theme-cell"><ThemeSwitcher /></div>
     </header>
@@ -56,7 +58,13 @@
   <div class="screen"><SetupScreen {showQuit} /></div>
 {:else if st.kind === 'pin_mismatch'}
   <div class="screen">
-    <PinMismatchScreen server={st.server} expected={st.expected} got={st.got} {showQuit} />
+    <PinMismatchScreen
+      server={st.server}
+      expected={st.expected}
+      got={st.got}
+      {showQuit}
+      {resetAvailable}
+    />
   </div>
 {:else if st.kind === 'needs_login' || st.kind === 'revoked'}
   <div class="screen">
@@ -65,6 +73,7 @@
       secretsPersistent={$linkStore.secrets_persistent}
       platform={$linkStore.platform}
       {showQuit}
+      {resetAvailable}
     />
   </div>
 {:else}

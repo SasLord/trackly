@@ -6,7 +6,8 @@
   import Input from '@trackly/kit/components/Input.svelte';
   import Button from '@trackly/kit/components/Button.svelte';
   import LinkLogo from './LinkLogo.svelte';
-  import { login as loginCmd, retrySso, quit } from '../lib/linkApi';
+  import ResetEnrollmentModal from './ResetEnrollmentModal.svelte';
+  import { login as loginCmd, retrySso, retryNow, quit } from '../lib/linkApi';
   import type { LinkState, LoginReason } from '../lib/linkState';
 
   interface Props {
@@ -14,9 +15,16 @@
     secretsPersistent?: boolean;
     platform?: string;
     showQuit?: boolean;
+    resetAvailable?: boolean;
   }
 
-  const { linkState, secretsPersistent = true, platform = '', showQuit = false }: Props = $props();
+  const {
+    linkState,
+    secretsPersistent = true,
+    platform = '',
+    showQuit = false,
+    resetAvailable = false,
+  }: Props = $props();
 
   const REASON_TEXT: Record<LoginReason, string> = {
     ip_address:
@@ -37,6 +45,8 @@
   let loginError = $state<string | null>(null);
   let passwordError = $state<string | null>(null);
   let formError = $state<string | null>(null);
+  let checkingNow = $state(false);
+  let resetOpen = $state(false);
 
   const isRevoked = $derived(linkState.kind === 'revoked');
   const reason = $derived(linkState.kind === 'needs_login' ? linkState.reason : null);
@@ -56,6 +66,17 @@
       formError = (e as { message: string }).message;
     } finally {
       ssoLoading = false;
+    }
+  }
+
+  async function checkNow() {
+    checkingNow = true;
+    try {
+      await retryNow();
+    } catch {
+      // экран остаётся; новое состояние придёт событием link-event
+    } finally {
+      checkingNow = false;
     }
   }
 
@@ -103,6 +124,11 @@
         Этот компьютер отключён от Link. Войти снова можно после того, как администратор разрешит
         компьютер.
       </p>
+      <div class="callout-actions">
+        <Button variant="secondary" size="sm" loading={checkingNow} onclick={checkNow}>
+          Проверить сейчас
+        </Button>
+      </div>
     </div>
   {:else if showReason && reason}
     <div class="callout warning">
@@ -184,12 +210,20 @@
   </form>
 
   <p class="server">Сервер: {linkState.server}</p>
+  <div class="reset">
+    {#if resetAvailable}
+      <Button variant="ghost" onclick={() => (resetOpen = true)}>Подключиться заново</Button>
+    {:else}
+      <p class="caption">Подключение задано администратором. Сменить сервер можно только у него.</p>
+    {/if}
+  </div>
   {#if showQuit}
     <div class="quit">
       <Button variant="link" onclick={() => quit().catch(() => {})}>Закрыть Link</Button>
     </div>
   {/if}
 </AuthShell>
+<ResetEnrollmentModal open={resetOpen} onClose={() => (resetOpen = false)} />
 
 <style lang="scss">
   .logo {
@@ -266,6 +300,13 @@
 
   .server {
     margin-top: var(--tr-space-md);
+    text-align: center;
+  }
+
+  .reset {
+    display: flex;
+    justify-content: center;
+    margin-top: var(--tr-space-xs);
     text-align: center;
   }
 

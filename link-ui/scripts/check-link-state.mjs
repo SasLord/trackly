@@ -10,7 +10,8 @@
 //   [S2] каждое поле каждого состояния и поля события есть в linkState.ts;
 //   [S3] каждая команда из link_commands.json (кроме link_info) вызывается в linkApi.ts
 //        строкой 'имя_команды';
-//   [S4] в link-ui/src/lib нет fetch( / XMLHttpRequest / WebSocket.
+//   [S4] в link-ui/src/lib нет fetch( / XMLHttpRequest / WebSocket;
+//   [S5] LoginScreen.svelte: кнопка «Проверить сейчас» и вызов retryNow().
 // Отсутствие файла — нарушение, не SKIP.
 //
 // Usage:
@@ -35,6 +36,7 @@ export function stripComments(text) {
 const FILES = {
   state: 'link-ui/src/lib/linkState.ts',
   api: 'link-ui/src/lib/linkApi.ts',
+  login: 'link-ui/src/components/LoginScreen.svelte',
   states: 'crates/link-app/tests/fixtures/link_state.json',
   commands: 'crates/link-app/tests/fixtures/link_commands.json',
 };
@@ -119,6 +121,17 @@ export function check(root) {
     }
   }
 
+  // [S5] «Проверить сейчас» в revoked-ветке LoginScreen вызывает retryNow (G-2)
+  const loginRaw = read(FILES.login, 'S5');
+  if (loginRaw !== null) {
+    const lt = stripComments(loginRaw);
+    need(
+      lt.includes('Проверить сейчас'),
+      '[S5] в LoginScreen.svelte нет кнопки «Проверить сейчас»',
+    );
+    need(/\bretryNow\s*\(/.test(lt), '[S5] LoginScreen.svelte не вызывает retryNow()');
+  }
+
   const libDir = path.join(root, 'link-ui', 'src', 'lib');
   for (const f of fs.existsSync(libDir) ? fs.readdirSync(libDir) : []) {
     if (!/\.ts$/.test(f)) continue;
@@ -135,6 +148,7 @@ function copyTree(root) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'link-state-'));
   for (const rel of [
     'link-ui/src/lib',
+    'link-ui/src/components/LoginScreen.svelte',
     'crates/link-app/tests/fixtures/link_state.json',
     'crates/link-app/tests/fixtures/link_commands.json',
   ]) {
@@ -163,6 +177,8 @@ function selftest() {
     ['S3', FILES.api, "'link_retry_now'", "'link_retry_later'"],
     ['S2', FILES.state, 'reset_available: boolean;', 'reset_available_x: boolean;'],
     ['S3', FILES.api, "'link_reset_enrollment'", "'link_reset_other'"],
+    ['S5', FILES.login, 'Проверить сейчас', 'Проверить позже'],
+    ['S5', FILES.login, 'await retryNow();', 'await Promise.resolve();'],
     ['S4', FILES.api, 'export const quit', "const leak = () => fetch('/x');\nexport const quit"],
   ];
   let bad = 0;
