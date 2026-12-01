@@ -66,6 +66,7 @@ async fn fake_server(ctx: &AppCtx) {
     let tls = TlsInfo {
         fingerprint_hex: link_proto::fmt_colon_upper(&[1u8; 32]),
         spki_fingerprint_hex: link_proto::fmt_colon_upper(&SPKI),
+        san_dns_names: Vec::new(),
         host: "0.0.0.0".into(),
         port: 8443,
     };

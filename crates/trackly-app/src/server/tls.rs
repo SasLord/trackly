@@ -44,6 +44,8 @@ pub struct TlsBundle {
     /// Не меняется при перевыпуске сертификата на том же ключе (D-06): именно
     /// его пинят клиенты Link. Считается общей `link_proto::spki_sha256`.
     pub spki_fingerprint_hex: String,
+    /// DNS-имена из SAN листа (G-5): источник адреса по умолчанию для кода-приглашения.
+    pub san_dns_names: Vec<String>,
     /// PEM-encoded сертификат — для сохранения на диск при первом запуске.
     pub cert_pem: String,
     /// PEM-encoded приватный ключ — для сохранения на диск (перезагрузка).
@@ -260,6 +262,7 @@ fn bundle_from_rcgen(
 
     let fingerprint_hex = compute_fingerprint(&cert_der);
     let spki_fingerprint_hex = compute_spki_fingerprint(&cert_der)?;
+    let san_dns_names = link_proto::san_dns_names(&cert_der).unwrap_or_default();
     let cert_pem = cert.pem();
     let key_pem = signing_key.serialize_pem();
 
@@ -269,6 +272,7 @@ fn bundle_from_rcgen(
         acceptor: TlsAcceptor::from(Arc::new(config)),
         fingerprint_hex,
         spki_fingerprint_hex,
+        san_dns_names,
         cert_pem,
         key_pem,
     })
@@ -531,6 +535,7 @@ pub fn load_from_pem(cert_pem: &str, key_pem: &str) -> anyhow::Result<TlsBundle>
     // Fingerprint from first cert
     let fingerprint_hex = compute_fingerprint(cert_ders[0].as_ref());
     let spki_fingerprint_hex = compute_spki_fingerprint(cert_ders[0].as_ref())?;
+    let san_dns_names = link_proto::san_dns_names(cert_ders[0].as_ref()).unwrap_or_default();
 
     // Parse private key
     let key_der = PrivateKeyDer::from_pem_slice(key_pem.as_bytes())
@@ -545,6 +550,7 @@ pub fn load_from_pem(cert_pem: &str, key_pem: &str) -> anyhow::Result<TlsBundle>
         acceptor: TlsAcceptor::from(Arc::new(config)),
         fingerprint_hex,
         spki_fingerprint_hex,
+        san_dns_names,
         cert_pem: cert_pem.to_string(),
         key_pem: key_pem.to_string(),
     })
