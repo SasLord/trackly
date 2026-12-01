@@ -25,7 +25,7 @@
     grid-template-columns: 35% 65%;
     gap: var(--tr-space-md);
     align-items: stretch;
-    // FIX B1: fill the remaining height of page-content instead of sizing to
+    // FIX B1: fill the remaining height of the page body instead of sizing to
     // a viewport-relative min-height — closes the gap at the bottom of the
     // window and lets the panels below scroll internally.
     flex: 1 1 auto;

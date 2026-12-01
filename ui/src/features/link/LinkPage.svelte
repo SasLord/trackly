@@ -10,6 +10,7 @@
   import { pushToast } from '@trackly/kit/stores/toast.svelte';
   import { connectWs, onWsEvent, onWsResync } from '@trackly/transport/ws';
   import PageHeader from '$lib/components/PageHeader.svelte';
+  import PageBody from '$lib/components/PageBody.svelte';
   import type { BannedDeviceDto, InviteRowDto, LinkLoginRowDto } from '../../bindings';
   import { linkApi } from './linkApi';
   import LoginsTab from './LoginsTab.svelte';
@@ -137,11 +138,17 @@
     {/snippet}
   </PageHeader>
 
-  <div class="tabs-row">
-    <Tabs variant="underline" ariaLabel="Разделы Link" {tabs} active={tab} onchange={onTabChange} />
-  </div>
+  <PageBody scroll="self">
+    <div class="tabs">
+      <Tabs
+        variant="underline"
+        ariaLabel="Разделы Link"
+        {tabs}
+        active={tab}
+        onchange={onTabChange}
+      />
+    </div>
 
-  <div class="page-content">
     {#if tab === 'logins'}
       <LoginsTab
         logins={loginsSorted}
@@ -161,7 +168,7 @@
         onChanged={() => loadAll(false)}
       />
     {/if}
-  </div>
+  </PageBody>
 </div>
 
 {#if inviteOpen}
@@ -208,15 +215,8 @@
     min-height: 0;
   }
 
-  .tabs-row {
-    padding: 0 var(--tr-space-2xl);
-  }
-
-  .page-content {
-    flex: 1;
-    min-height: 0;
-    overflow: auto;
-    padding: var(--tr-space-xl) var(--tr-space-2xl);
+  .tabs {
+    margin-bottom: var(--tr-space-md);
   }
 
   .revoke-body {

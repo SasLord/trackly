@@ -5,6 +5,7 @@
   // API: dashboard_get_all_widgets (DASH-01..05) + dashboard_get_consumption_chart (DASH-03).
   import { apiCall } from '@trackly/transport/client';
   import PageHeader from '$lib/components/PageHeader.svelte';
+  import PageBody from '$lib/components/PageBody.svelte';
   import StatWidget from './StatWidget.svelte';
   import ChartWidget from './ChartWidget.svelte';
 
@@ -164,79 +165,81 @@
     {/snippet}
   </PageHeader>
 
-  <div class="dashboard-grid">
-    <!-- Ряд статистик: Устройства, Картриджи, Заявки, Принтеры -->
-    <div class="stat-row">
-      <StatWidget
-        id="devices"
-        title="Устройства"
-        mainNumber={widgetData?.devices_total ?? null}
-        mainLabel="устройств в базе"
-        breakdown={widgetData?.devices_by_status.map((s) => ({
-          label: s.status_name,
-          count: s.count,
-        })) ?? []}
-        loading={widgetsLoading}
-        error={widgetData === null && !widgetsLoading ? widgetError : null}
-      />
+  <PageBody scroll="self">
+    <div class="dashboard-grid">
+      <!-- Ряд статистик: Устройства, Картриджи, Заявки, Принтеры -->
+      <div class="stat-row">
+        <StatWidget
+          id="devices"
+          title="Устройства"
+          mainNumber={widgetData?.devices_total ?? null}
+          mainLabel="устройств в базе"
+          breakdown={widgetData?.devices_by_status.map((s) => ({
+            label: s.status_name,
+            count: s.count,
+          })) ?? []}
+          loading={widgetsLoading}
+          error={widgetData === null && !widgetsLoading ? widgetError : null}
+        />
 
-      <StatWidget
-        id="cartridges"
-        title="Картриджи"
-        mainNumber={widgetData
-          ? widgetData.cartridge_by_status.reduce((a, s) => a + s.count, 0)
-          : null}
-        mainLabel="картриджей"
-        breakdown={widgetData?.cartridge_by_status.map((s) => ({
-          label: s.status_name,
-          count: s.count,
-        })) ?? []}
-        warningItems={widgetData?.low_stock_models ?? []}
-        loading={widgetsLoading}
-        error={widgetData === null && !widgetsLoading ? widgetError : null}
-      />
+        <StatWidget
+          id="cartridges"
+          title="Картриджи"
+          mainNumber={widgetData
+            ? widgetData.cartridge_by_status.reduce((a, s) => a + s.count, 0)
+            : null}
+          mainLabel="картриджей"
+          breakdown={widgetData?.cartridge_by_status.map((s) => ({
+            label: s.status_name,
+            count: s.count,
+          })) ?? []}
+          warningItems={widgetData?.low_stock_models ?? []}
+          loading={widgetsLoading}
+          error={widgetData === null && !widgetsLoading ? widgetError : null}
+        />
 
-      <StatWidget
-        id="requests"
-        title="Заявки"
-        mainNumber={widgetData?.request_counts_open ?? null}
-        mainLabel="активных"
-        breakdown={widgetData
-          ? [
-              { label: 'Новые', count: widgetData.request_counts_open },
-              { label: 'В работе', count: widgetData.request_counts_in_progress },
-              { label: 'Выполнены', count: widgetData.request_counts_completed },
-            ]
-          : []}
-        loading={widgetsLoading}
-        error={null}
-      />
+        <StatWidget
+          id="requests"
+          title="Заявки"
+          mainNumber={widgetData?.request_counts_open ?? null}
+          mainLabel="активных"
+          breakdown={widgetData
+            ? [
+                { label: 'Новые', count: widgetData.request_counts_open },
+                { label: 'В работе', count: widgetData.request_counts_in_progress },
+                { label: 'Выполнены', count: widgetData.request_counts_completed },
+              ]
+            : []}
+          loading={widgetsLoading}
+          error={null}
+        />
 
-      <StatWidget
-        id="printers"
-        title="Принтеры"
-        mainNumber={widgetData?.printer_online ?? null}
-        mainLabel="онлайн"
-        breakdown={widgetData
-          ? [
-              { label: 'Онлайн', count: widgetData.printer_online },
-              { label: 'Офлайн', count: widgetData.printer_offline },
-              { label: 'Проблемные', count: widgetData.printer_problematic },
-            ]
-          : []}
-        loading={widgetsLoading}
-        error={null}
+        <StatWidget
+          id="printers"
+          title="Принтеры"
+          mainNumber={widgetData?.printer_online ?? null}
+          mainLabel="онлайн"
+          breakdown={widgetData
+            ? [
+                { label: 'Онлайн', count: widgetData.printer_online },
+                { label: 'Офлайн', count: widgetData.printer_offline },
+                { label: 'Проблемные', count: widgetData.printer_problematic },
+              ]
+            : []}
+          loading={widgetsLoading}
+          error={null}
+        />
+      </div>
+
+      <ChartWidget
+        data={chartData}
+        {windowMonths}
+        loading={chartLoading}
+        error={chartError}
+        onWindowChange={handleWindowChange}
       />
     </div>
-
-    <ChartWidget
-      data={chartData}
-      {windowMonths}
-      loading={chartLoading}
-      error={chartError}
-      onWindowChange={handleWindowChange}
-    />
-  </div>
+  </PageBody>
 </div>
 
 <style lang="scss">
@@ -281,13 +284,9 @@
   }
 
   .dashboard-grid {
-    flex: 1;
-    min-height: 0;
-    overflow: auto;
     display: flex;
     flex-direction: column;
     gap: 16px;
-    padding: 24px;
   }
 
   // The grid is a scrollable flex column, so its direct children (.stat-row and
@@ -316,9 +315,6 @@
   @media (max-width: bp.$bp-sm) {
     .stat-row {
       grid-template-columns: minmax(0, 1fr);
-    }
-    .dashboard-grid {
-      padding: 16px;
     }
   }
 </style>

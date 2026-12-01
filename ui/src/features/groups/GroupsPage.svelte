@@ -26,6 +26,7 @@
   } from '$lib/stores/placeContentEvents.svelte';
   import { groups as groupsApi } from '$lib/api/groups';
   import PageHeader from '$lib/components/PageHeader.svelte';
+  import PageBody from '$lib/components/PageBody.svelte';
   import Button from '@trackly/kit/components/Button.svelte';
   import DetailPanel from '@trackly/kit/components/DetailPanel.svelte';
   import PlacesMasterDetail from '../places/PlacesMasterDetail.svelte';
@@ -361,7 +362,7 @@
     {/snippet}
   </PageHeader>
 
-  <div class="page-content">
+  <PageBody>
     <PlacesMasterDetail>
       {#snippet master()}
         <GroupTree
@@ -417,7 +418,7 @@
         {/if}
       {/snippet}
     </PlacesMasterDetail>
-  </div>
+  </PageBody>
 </div>
 
 {#if typeModal}
@@ -501,14 +502,5 @@
     flex-direction: column;
     height: 100%;
     min-height: 0;
-  }
-
-  .page-content {
-    flex: 1 1 auto;
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    overflow: hidden;
-    padding: var(--tr-space-lg) var(--tr-space-xl);
   }
 </style>

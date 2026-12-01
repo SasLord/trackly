@@ -25,6 +25,7 @@
   // "Показать содержимое" path implies the previously active tab is wrong.
   import { authStore } from '$lib/stores/auth.svelte';
   import PageHeader from '$lib/components/PageHeader.svelte';
+  import PageBody from '$lib/components/PageBody.svelte';
   import Button from '@trackly/kit/components/Button.svelte';
   import DetailPanel from '@trackly/kit/components/DetailPanel.svelte';
   import PlacesMasterDetail from './PlacesMasterDetail.svelte';
@@ -242,7 +243,7 @@
     {/snippet}
   </PageHeader>
 
-  <div class="page-content">
+  <PageBody>
     <PlacesMasterDetail>
       {#snippet master()}
         <PlaceTree
@@ -285,7 +286,7 @@
         {/if}
       {/snippet}
     </PlacesMasterDetail>
-  </div>
+  </PageBody>
 </div>
 
 {#if createModalOpen}
@@ -307,14 +308,5 @@
     flex-direction: column;
     height: 100%;
     min-height: 0;
-  }
-
-  .page-content {
-    flex: 1 1 auto;
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    overflow: hidden;
-    padding: var(--tr-space-lg) var(--tr-space-xl);
   }
 </style>

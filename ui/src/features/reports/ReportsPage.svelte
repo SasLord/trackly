@@ -9,6 +9,7 @@
   import { saveFile } from '@trackly/kit/utils/saveFile';
   import type { CartridgeModelDto } from '../../bindings';
   import PageHeader from '$lib/components/PageHeader.svelte';
+  import PageBody from '$lib/components/PageBody.svelte';
   import ReportSubNav from './ReportSubNav.svelte';
   import PeriodSelector from './PeriodSelector.svelte';
   import ReportFilters from './ReportFilters.svelte';
@@ -599,85 +600,87 @@
 <div class="reports-page">
   <PageHeader title="Отчёты" />
 
-  <div class="reports-content">
-    <ReportSubNav
-      {activeDomain}
-      {activeReport}
-      rowCount={rows?.total ?? 0}
-      {statusCounts}
-      onDomainChange={(d) => {
-        activeDomain = d;
-        activeReport = d === 'devices' ? 'acts' : d === 'cartridges' ? 'consumption' : 'all';
-        filter = {};
-      }}
-      onReportChange={(r) => {
-        activeReport = r;
-      }}
-    />
+  <PageBody>
+    <div class="reports-content">
+      <ReportSubNav
+        {activeDomain}
+        {activeReport}
+        rowCount={rows?.total ?? 0}
+        {statusCounts}
+        onDomainChange={(d) => {
+          activeDomain = d;
+          activeReport = d === 'devices' ? 'acts' : d === 'cartridges' ? 'consumption' : 'all';
+          filter = {};
+        }}
+        onReportChange={(r) => {
+          activeReport = r;
+        }}
+      />
 
-    <!-- GAP-R4: controls row — PeriodSelector left, export buttons right -->
-    <div class="controls-row">
-      <div class="controls-left">
-        <PeriodSelector
-          {period}
-          isSnapshot={isSnapshot()}
-          onPeriodChange={(p) => {
-            period = p;
-          }}
-        />
-        {#if activeDomain === 'requests'}
-          <RequestCategoryFilter
-            selectedKeys={filter.request_category_filter ?? null}
-            onChange={(keys) => {
-              filter = { ...filter, request_category_filter: keys };
+      <!-- GAP-R4: controls row — PeriodSelector left, export buttons right -->
+      <div class="controls-row">
+        <div class="controls-left">
+          <PeriodSelector
+            {period}
+            isSnapshot={isSnapshot()}
+            onPeriodChange={(p) => {
+              period = p;
             }}
           />
-        {/if}
+          {#if activeDomain === 'requests'}
+            <RequestCategoryFilter
+              selectedKeys={filter.request_category_filter ?? null}
+              onChange={(keys) => {
+                filter = { ...filter, request_category_filter: keys };
+              }}
+            />
+          {/if}
+        </div>
+        <ReportFilters
+          reportDomain={activeDomain}
+          reportType={activeReport}
+          placeId={filter.place_id ?? null}
+          isStorage={filter.is_storage ?? null}
+          fromPlaceId={filter.from_place_id ?? null}
+          toPlaceId={filter.to_place_id ?? null}
+          statusId={filter.status_id ?? null}
+          typeId={filter.type_id ?? null}
+          modelId={filter.model_id ?? null}
+          color={filter.color ?? null}
+          search={filter.search ?? ''}
+          deviceTypes={filterDeviceTypes}
+          cartridgeModels={filterCartridgeModels}
+          cartridgeStatuses={filterCartridgeStatuses}
+          cartridgeColors={filterCartridgeColors}
+          onFilterChange={(f) => {
+            filter = { ...filter, ...f };
+          }}
+          onExportCsv={exportCsv}
+          onExportPdf={exportPdf}
+          onPrint={exportPdf}
+          {csvExporting}
+          {pdfExporting}
+        />
       </div>
-      <ReportFilters
-        reportDomain={activeDomain}
-        reportType={activeReport}
-        placeId={filter.place_id ?? null}
-        isStorage={filter.is_storage ?? null}
-        fromPlaceId={filter.from_place_id ?? null}
-        toPlaceId={filter.to_place_id ?? null}
-        statusId={filter.status_id ?? null}
-        typeId={filter.type_id ?? null}
-        modelId={filter.model_id ?? null}
-        color={filter.color ?? null}
-        search={filter.search ?? ''}
-        deviceTypes={filterDeviceTypes}
-        cartridgeModels={filterCartridgeModels}
-        cartridgeStatuses={filterCartridgeStatuses}
-        cartridgeColors={filterCartridgeColors}
-        onFilterChange={(f) => {
-          filter = { ...filter, ...f };
-        }}
-        onExportCsv={exportCsv}
-        onExportPdf={exportPdf}
-        onPrint={exportPdf}
-        {csvExporting}
-        {pdfExporting}
+
+      {#if truncationNotice}
+        <div class="truncation-notice" role="status">{truncationNotice}</div>
+      {/if}
+
+      <ReportTable
+        rows={rows?.rows ?? []}
+        columns={currentColumns()}
+        {loading}
+        {error}
+        reportType={reportTypeKey()}
+        isSnapshot={isSnapshot()}
       />
+
+      {#if repairsTotal}
+        <div class="repairs-total" role="status">{repairsTotal}</div>
+      {/if}
     </div>
-
-    {#if truncationNotice}
-      <div class="truncation-notice" role="status">{truncationNotice}</div>
-    {/if}
-
-    <ReportTable
-      rows={rows?.rows ?? []}
-      columns={currentColumns()}
-      {loading}
-      {error}
-      reportType={reportTypeKey()}
-      isSnapshot={isSnapshot()}
-    />
-
-    {#if repairsTotal}
-      <div class="repairs-total" role="status">{repairsTotal}</div>
-    {/if}
-  </div>
+  </PageBody>
 
   <PdfPreviewModal
     open={reportModalOpen}
@@ -707,12 +710,6 @@
     min-height: 0;
     overflow-x: auto;
     overflow-y: hidden;
-    // UAT (Отчёты): the framed table was flush against the window's bottom
-    // edge — add a bottom breathing gap so the card doesn't touch the edge,
-    // matching the vertical rhythm of the other windows (Акты page-content
-    // uses --tr-space-xl). Top stays 0 (the sub-nav hugs the PageHeader as
-    // before); only the bottom gap was missing.
-    padding: 0 var(--tr-space-2xl) var(--tr-space-xl);
     display: flex;
     flex-direction: column;
     gap: var(--tr-space-xs);
