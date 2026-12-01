@@ -68,6 +68,7 @@ fn main() {
             link_app::commands::link_login,
             link_app::commands::link_retry_sso,
             link_app::commands::link_logout,
+            link_app::commands::link_reset_enrollment,
             link_app::commands::link_recheck_pin,
             link_app::commands::link_retry_now,
             link_app::commands::link_quit

@@ -7,8 +7,14 @@ use std::sync::{Arc, Mutex};
 
 use common::{api_err, ident, json, pin_of, spawn, Handler, Ident, MockSrv};
 use link_app::config::{LocalState, USER_CONFIG_FILE};
-use link_app::enroll::{setup_with_invite, ClientInfo, ConfigPaths, EnrollError};
-use link_app::secrets::{device_secret_key, file_store_dir, DeviceSecretStore, FileSecretStore};
+use link_app::enroll::{
+    machine_config_present, reset_local_enrollment, setup_with_invite, setup_with_retry,
+    ClientInfo, ConfigPaths, EnrollError,
+};
+use link_app::secrets::{
+    device_secret_key, file_store_dir, login_token_key, DeviceSecretStore, FileSecretStore,
+    TokenStore,
+};
 use link_app::state::CmdErrorCode;
 use link_proto::InviteCode;
 
@@ -311,4 +317,180 @@ async fn test7_invite_secret_never_logged() {
     assert!(!all.is_empty(), "перехватчик ничего не поймал");
     let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(SECRET);
     assert!(!all.contains(&b64) && !all.contains(&code) && !all.contains("issued-device-secret"));
+}
+
+// ---- G-4: device_exists, сброс подключения, повтор регистрации ----
+
+#[test]
+fn g4_regenerate_device_id_changes_id_and_clears_flags() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut local = LocalState::load_or_init(dir.path()).unwrap();
+    local.set_logged_out(true).unwrap();
+    local.set_revoked(true).unwrap();
+    let old = local.device_id.clone();
+    local.regenerate_device_id().unwrap();
+    assert_ne!(local.device_id, old);
+    assert!(!local.logged_out && !local.revoked);
+    let reread = LocalState::load_or_init(dir.path()).unwrap();
+    assert_eq!(reread.device_id, local.device_id);
+}
+
+#[test]
+fn g4_remove_user_config_is_idempotent_and_keeps_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let local = LocalState::load_or_init(dir.path()).unwrap();
+    std::fs::write(dir.path().join(USER_CONFIG_FILE), "server = \"x\"\n").unwrap();
+    link_app::config::remove_user_config(dir.path()).unwrap();
+    link_app::config::remove_user_config(dir.path()).unwrap();
+    assert!(!dir.path().join(USER_CONFIG_FILE).exists());
+    assert!(dir.path().join(link_app::config::STATE_FILE).exists());
+    drop(local);
+}
+
+#[tokio::test]
+async fn g4_device_exists_maps_to_own_code_with_russian_text() {
+    let id = ident("srv.example.local");
+    let s = srv(&id, Arc::new(|_| api_err(409, "LINK_DEVICE_EXISTS"))).await;
+    let e = env();
+    let err = setup_with_invite(
+        &code_for(s.port, pin_of(&id), far_future()),
+        &e.paths,
+        &e.secrets,
+        &e.local,
+        &info(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err, EnrollError::DeviceExists);
+    let cmd = err.to_cmd_error();
+    assert_eq!(cmd.code, CmdErrorCode::DeviceExists);
+    assert_eq!(
+        cmd.message,
+        "Этот компьютер уже зарегистрирован на сервере. Нажмите «Подключиться заново» и введите новый код."
+    );
+    assert!(is_empty_tree(&e.paths.user_dir));
+}
+
+#[tokio::test]
+async fn g4_enroll_retries_once_with_fresh_device_id() {
+    let id = ident("srv.example.local");
+    let calls = Arc::new(Mutex::new(0u32));
+    let c = calls.clone();
+    let s = srv(
+        &id,
+        Arc::new(move |_| {
+            let mut n = c.lock().unwrap();
+            *n += 1;
+            if *n == 1 {
+                api_err(409, "LINK_DEVICE_EXISTS")
+            } else {
+                json(200, r#"{"deviceSecret":"issued-device-secret"}"#)
+            }
+        }),
+    )
+    .await;
+    let mut e = env();
+    let old = e.local.device_id.clone();
+    setup_with_retry(
+        &code_for(s.port, pin_of(&id), far_future()),
+        &e.paths,
+        &e.secrets,
+        &mut e.local,
+        &info(),
+    )
+    .await
+    .unwrap();
+    assert_ne!(e.local.device_id, old);
+    assert_eq!(s.requests(), 2);
+    let req = s.last("/api/v1/link_enroll").unwrap();
+    assert!(req.body.contains(&e.local.device_id));
+}
+
+#[tokio::test]
+async fn g4_enroll_second_device_exists_is_error() {
+    let id = ident("srv.example.local");
+    let s = srv(&id, Arc::new(|_| api_err(409, "LINK_DEVICE_EXISTS"))).await;
+    let mut e = env();
+    let err = setup_with_retry(
+        &code_for(s.port, pin_of(&id), far_future()),
+        &e.paths,
+        &e.secrets,
+        &mut e.local,
+        &info(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err, EnrollError::DeviceExists);
+    assert_eq!(s.requests(), 2);
+}
+
+fn seeded_user_enrollment(e: &mut Env) -> TokenStore {
+    std::fs::create_dir_all(&e.paths.user_dir).unwrap();
+    link_app::config::write_user_config(&e.paths.user_dir, "srv.example.local:8443", &[0x11; 32])
+        .unwrap();
+    e.secrets
+        .set(
+            &device_secret_key("srv.example.local", 8443),
+            &link_app::secrets::Secret::new("dev-secret"),
+        )
+        .unwrap();
+    let tokens = TokenStore::new(None);
+    tokens.set(
+        &login_token_key("srv.example.local", 8443),
+        &link_app::secrets::Secret::new("tok"),
+    );
+    tokens
+}
+
+#[test]
+fn g4_reset_erases_user_files_secrets_and_changes_device_id() {
+    let mut e = env();
+    let tokens = seeded_user_enrollment(&mut e);
+    e.local.set_revoked(true).unwrap();
+    let old = e.local.device_id.clone();
+    reset_local_enrollment(&e.paths, &tokens, &e.secrets, &mut e.local, None).unwrap();
+    assert!(!e.paths.user_dir.join(USER_CONFIG_FILE).exists());
+    assert!(e
+        .secrets
+        .get(&device_secret_key("srv.example.local", 8443))
+        .unwrap()
+        .is_none());
+    assert!(tokens
+        .get(&login_token_key("srv.example.local", 8443))
+        .is_none());
+    assert_ne!(e.local.device_id, old);
+    assert!(!e.local.revoked && !e.local.logged_out);
+}
+
+#[test]
+fn g4_reset_forbidden_with_machine_config_and_erases_nothing() {
+    let mut e = env();
+    let tokens = seeded_user_enrollment(&mut e);
+    std::fs::create_dir_all(e.paths.machine_config.parent().unwrap()).unwrap();
+    std::fs::write(
+        &e.paths.machine_config,
+        "server = \"srv.example.local\"\npin_sha256 = \"\"\n",
+    )
+    .unwrap();
+    assert!(machine_config_present(&e.paths));
+    let old = e.local.device_id.clone();
+    let err =
+        reset_local_enrollment(&e.paths, &tokens, &e.secrets, &mut e.local, None).unwrap_err();
+    assert_eq!(err.code, CmdErrorCode::ResetForbidden);
+    assert!(e.paths.user_dir.join(USER_CONFIG_FILE).exists());
+    assert!(e
+        .secrets
+        .get(&device_secret_key("srv.example.local", 8443))
+        .unwrap()
+        .is_some());
+    assert!(tokens
+        .get(&login_token_key("srv.example.local", 8443))
+        .is_some());
+    assert_eq!(e.local.device_id, old);
+}
+
+#[test]
+fn g4_reset_available_false_only_with_machine_config() {
+    let e = env();
+    assert!(!machine_config_present(&e.paths));
 }

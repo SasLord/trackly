@@ -6,6 +6,7 @@
 //! Сетевых вызовов отсюда в webview нет (ADR 0002).
 
 use std::sync::{Arc, Mutex as StdMutex};
+use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Mutex;
@@ -18,7 +19,9 @@ use crate::connection::{
     Command, ConnectionSupervisor, EventMeta, EventSink, RealTransport, SupervisorConfig,
     SupervisorHandle,
 };
-use crate::enroll::{setup_with_invite, ClientInfo, ConfigPaths};
+use crate::enroll::{
+    machine_config_present, reset_local_enrollment, setup_with_retry, ClientInfo, ConfigPaths,
+};
 use crate::http_client::{DeviceCreds, LinkHttp};
 use crate::secrets::{
     device_secret_key, file_store_dir, primary_from_env, DeviceSecretStore, FileSecretStore,
@@ -92,6 +95,7 @@ impl TauriSink {
                 tray_available: meta.tray_available,
                 secrets_persistent: meta.secrets_persistent,
                 platform: meta.platform.clone(),
+                reset_available: meta.reset_available,
             }),
             last_user: StdMutex::new(None),
         }
@@ -191,18 +195,19 @@ impl Runtime {
             primary_from_env(),
             FileSecretStore::new(file_store_dir(&user_dir)),
         ));
+        let paths = ConfigPaths {
+            user_dir: user_dir.clone(),
+            machine_config: crate::config::machine_config_path(),
+        };
         let meta = EventMeta {
             tray_available,
             secrets_persistent: tokens.persistent(),
             platform: std::env::consts::OS.to_string(),
+            reset_available: !machine_config_present(&paths),
         };
         let sink = Arc::new(TauriSink::new(app.clone(), &meta));
         let (machine, user) = standard_sources(&user_dir);
         let outcome = resolve(&[&machine, &user]);
-        let paths = ConfigPaths {
-            user_dir,
-            machine_config: crate::config::machine_config_path(),
-        };
         let rt = Self {
             sink,
             control: Arc::new(TauriControl(app.clone())),
@@ -272,12 +277,12 @@ impl Runtime {
     /// Первая настройка: код -> регистрация -> автомат. Сеть только после разбора кода.
     pub async fn enroll(&self, code: &str) -> Result<(), LinkCmdError> {
         let cfg = {
-            let local = self.local.lock().await;
-            setup_with_invite(
+            let mut local = self.local.lock().await;
+            setup_with_retry(
                 code,
                 &self.paths,
                 &self.device_secrets,
-                &local,
+                &mut local,
                 &ClientInfo::detect(),
             )
             .await
@@ -286,6 +291,34 @@ impl Runtime {
         // UI уходит с экрана настройки сразу: тихий старт без сети не должен его держать.
         self.sink.publish(LinkState::Starting);
         self.start_session(cfg).await
+    }
+
+    /// Сброс подключения (G-4): выход из учётной записи (best-effort), остановка сессии,
+    /// стирание токена, секрета устройства, пользовательского конфига и `device_id`.
+    /// При машинном конфиге отказ `reset_forbidden` без каких-либо изменений (D-26).
+    pub async fn reset_enrollment(&self) -> Result<(), LinkCmdError> {
+        if machine_config_present(&self.paths) {
+            return Err(LinkCmdError::new(CmdErrorCode::ResetForbidden));
+        }
+        let session = self.session.lock().await.take();
+        let server = session.as_ref().map(|s| (s.cfg.host.clone(), s.cfg.port));
+        if let Some(s) = session {
+            s.handle.command(Command::Logout).await;
+            s.handle.command(Command::Stop).await;
+            s.handle.wait_finished(Duration::from_secs(5)).await;
+        }
+        {
+            let mut local = self.local.lock().await;
+            reset_local_enrollment(
+                &self.paths,
+                &self.tokens,
+                &self.device_secrets,
+                &mut local,
+                server,
+            )?;
+        }
+        self.sink.publish(LinkState::NeedsSetup);
+        Ok(())
     }
 
     /// Команда автомату; без сессии (нет конфига) — ошибка.

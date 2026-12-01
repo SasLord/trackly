@@ -24,6 +24,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "link_recheck_pin",
     "link_retry_now",
     "link_quit",
+    "link_reset_enrollment",
 ];
 
 /// Проверка кода до любого обращения к сети.
@@ -162,4 +163,9 @@ pub async fn link_retry_now(rt: State<'_, Runtime>) -> Result<(), LinkCmdError> 
 pub async fn link_quit(rt: State<'_, Runtime>) -> Result<(), LinkCmdError> {
     rt.quit();
     Ok(())
+}
+
+#[tauri::command]
+pub async fn link_reset_enrollment(rt: State<'_, Runtime>) -> Result<(), LinkCmdError> {
+    rt.reset_enrollment().await
 }
