@@ -11,6 +11,7 @@
   import { apiCall } from '@trackly/transport/client';
   import { parseAppError } from '@trackly/transport/errors';
   import PageHeader from '$lib/components/PageHeader.svelte';
+  import PageBody from '$lib/components/PageBody.svelte';
   import RequestsMasterDetail from './RequestsMasterDetail.svelte';
   import RequestsSearchAndTabs from './RequestsSearchAndTabs.svelte';
   import RequestsList from './RequestsList.svelte';
@@ -281,7 +282,7 @@
 <div class="requests-page">
   <PageHeader title="Заявки" />
 
-  <div class="page-content">
+  <PageBody>
     {#if isEmployee}
       <div class="employee-summary">
         <StatWidget
@@ -332,7 +333,7 @@
         />
       {/snippet}
     </RequestsMasterDetail>
-  </div>
+  </PageBody>
 </div>
 
 <RequestFormModal
@@ -360,16 +361,6 @@
     display: flex;
     flex-direction: column;
     height: 100%;
-  }
-
-  .page-content {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    overflow-x: auto;
-    overflow-y: hidden;
-    padding: var(--tr-space-xl) var(--tr-space-2xl);
   }
 
   .employee-summary {

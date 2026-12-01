@@ -7,6 +7,7 @@
   import Button from '@trackly/kit/components/Button.svelte';
   import Modal from '@trackly/kit/components/Modal.svelte';
   import PageHeader from '$lib/components/PageHeader.svelte';
+  import PageBody from '$lib/components/PageBody.svelte';
   import { pushToast } from '@trackly/kit/stores/toast.svelte';
   import { parseIdFromHash } from '@trackly/kit/utils/hashId';
   import { notifyPlaceContentChanged } from '$lib/stores/placeContentEvents.svelte';
@@ -423,7 +424,7 @@
     {/snippet}
   </PageHeader>
 
-  <div class="page-content">
+  <PageBody>
     <CartridgesSearchAndTabs
       {searchQuery}
       {activeTab}
@@ -492,7 +493,7 @@
         onDeleteModel={handleDeleteModel}
       />
     {/if}
-  </div>
+  </PageBody>
 </div>
 
 <!-- OperationModal (04-05): lifecycle-операции -->
@@ -562,24 +563,10 @@
     height: 100%;
   }
 
-  .page-content {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    // FIX B1: page-content no longer scrolls itself — MasterDetail (or
-    // ModelsList, on the «Модели» tab) fills the remaining height and scrolls
-    // its own panels internally. Horizontal overflow is preserved for the
-    // existing <1100px fallback.
-    overflow-x: auto;
-    overflow-y: hidden;
-    padding: var(--tr-space-xl) var(--tr-space-2xl);
-  }
-
   // ModelsList (the «Модели» tab) is not wrapped in CartridgesMasterDetail —
-  // it sits directly in page-content, so it needs its own flex-fill to reach
-  // the bottom now that page-content no longer scrolls (FIX B1).
-  .page-content > :global(.models-list) {
+  // it sits directly in page body, so it needs its own flex-fill to reach
+  // the bottom now that page body no longer scrolls (FIX B1).
+  :global(.page-body) > :global(.models-list) {
     flex: 1 1 auto;
     min-height: 0;
   }

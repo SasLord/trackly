@@ -10,6 +10,7 @@
   import { connectWs, onWsEvent, onWsResync } from '@trackly/transport/ws';
   import Button from '@trackly/kit/components/Button.svelte';
   import PageHeader from '$lib/components/PageHeader.svelte';
+  import PageBody from '$lib/components/PageBody.svelte';
   import { parseIdFromHash } from '@trackly/kit/utils/hashId';
   import PrintersMasterDetail from './PrintersMasterDetail.svelte';
   import PrintersSearchAndTabs from './PrintersSearchAndTabs.svelte';
@@ -252,7 +253,7 @@
     {/snippet}
   </PageHeader>
 
-  <div class="page-content">
+  <PageBody>
     <PrintersSearchAndTabs
       {filter}
       onFilterChange={(f) => {
@@ -286,7 +287,7 @@
         />
       {/snippet}
     </PrintersMasterDetail>
-  </div>
+  </PageBody>
 </div>
 
 <DiscoveryModal
@@ -349,18 +350,5 @@
     display: flex;
     flex-direction: column;
     height: 100%;
-  }
-
-  .page-content {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    // FIX B1: page-content no longer scrolls itself — MasterDetail fills the
-    // remaining height and scrolls its own panels internally. Horizontal
-    // overflow is preserved for the existing <1100px fallback.
-    overflow-x: auto;
-    overflow-y: hidden;
-    padding: var(--tr-space-xl) var(--tr-space-2xl);
   }
 </style>
