@@ -61,6 +61,15 @@ created: 2026-11-27
 | UI | экраны Link по UI-SPEC | lint | `pnpm --dir link-ui lint && pnpm --dir link-ui svelte-check` | ✅ | ✅ green |
 | UI | раздел «Link» в Trackly | lint | `pnpm --dir ui lint && pnpm --dir ui svelte-check` | ✅ | ✅ green |
 | Privacy | нет реальных реквизитов | скрипт | `node scripts/check-privacy.mjs` | ✅ | ✅ green |
+| LNK-08/G-1 | неверные пути сертификата → приложение стартует, сервер нет, причина в «Настройки → Сеть»; занятый порт/плохой хост | integration | `cargo test -p trackly-app --test app_server server_start_resilience` | ✅ | ✅ green |
+| LNK-07/G-2 | `link_device_status`: запрет/допуск по device_id+секрету, постоянное время, лимит | integration | `cargo test -p trackly-app --test app_server link_device_status` | ✅ | ✅ green |
+| LNK-09/G-2 | клиент в Revoked опрашивает статус 30→60 с, «Проверить сейчас», выход из отзыва | unit (`tokio::time::pause`) | `cargo test -p link-app --test connection_loop` | ✅ | ✅ green |
+| LNK-07/G-3 | `ban_device` в любой момент (без входа/офлайн), список всех устройств, `used_by_device_id` | integration | `cargo test -p trackly-app --test app_server link_service` / `link_admin` | ✅ | ✅ green |
+| LNK-07/G-3 | вкладка «Компьютеры», «Запретить компьютер» в кодах | node-гейт + мутанты | `node ui/scripts/check-link-section.mjs --selftest` (в `pnpm --dir ui lint`) | ✅ | ✅ green |
+| LNK-07/G-4 | сброс подключения: стирает link.toml/state.toml/секрет/токен → NeedsSetup; запрет при машинном конфиге | unit + integration | `cargo test -p link-app --test enroll_flow --test state_contract` | ✅ | ✅ green |
+| LNK-07/G-4 | зеркало контракта `reset_available`/`link_reset_enrollment` в link-ui | node-гейт + мутанты | `node link-ui/scripts/check-link-state.mjs --selftest` | ✅ | ✅ green |
+| LNK-06/G-5 | адрес в коде-приглашении = первое DNS-имя SAN (не localhost/IP/wildcard), иначе прежний | unit + integration | `cargo test -p trackly-app --lib invite_host`; `... --test app_server link_admin` | ✅ | ✅ green |
+| LNK-10/G-6 | все страницы на PageBody, стандартный отступ, вкладки Link внутри тела | node-гейт + мутанты | `node ui/scripts/check-page-body.mjs --selftest` (в `pnpm --dir ui lint`) | ✅ | ✅ green |
 
 *Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
 
@@ -89,6 +98,8 @@ created: 2026-11-27
 | Сон/пробуждение, отключение сети, перезапуск сервера | LNK-09 | реальная ОС | Windows |
 | GNOME без AppIndicator — окно доступно | LNK-11 | Linux-ВМ | Ubuntu GNOME |
 | Keyring: Credential Manager / Keychain / без Secret Service | LNK-07 | хранилища ОС | все ОС |
+| Обёртка `Runtime::reset_enrollment` (логика покрыта через `reset_local_enrollment`) и «Подключиться заново» вживую | LNK-07/G-4 | нужен Tauri AppHandle | Link на Windows, 44-HUMAN-UAT |
+| Внешний вид PageBody на всех страницах | LNK-10/G-6 | визуальная проверка в WKWebView/WebView2 | десктоп Trackly |
 
 ---
 
@@ -122,3 +133,15 @@ created: 2026-11-27
 | Живая проверка G-1..G-6 на Windows | ожидает пользователя (см. 44-HUMAN-UAT.md) |
 
 Замечание: в плане указан `pnpm build` и `pnpm --dir ui check` в корне; таких скриптов нет, использованы фактические `pnpm --dir ui build` и `pnpm --dir ui svelte-check`.
+
+---
+
+## Validation Audit 2026-12-01
+
+В карте не было строк для доработок G-1..G-6 (планы 44-21..44-30) и для LNK-10. Для каждой нашлись тесты из SUMMARY, они перезапущены точечно и прошли: `server_start_resilience` 4/4, `link_device_status` 5/5, `link_service` 17/17, `link_admin` 23/23, `link_revoke` 13/13, `invite_host` 4/4, `cargo test -p link-app` целиком, selftest гейтов `check-page-body`, `check-link-section`, `check-link-state`. Новые тесты не понадобились.
+
+| Metric | Count |
+|--------|-------|
+| Gaps found | 0 (9 строк карты дописаны, тесты уже были) |
+| Resolved | 0 |
+| Escalated | 0 (2 пункта добавлены в Manual-Only) |
