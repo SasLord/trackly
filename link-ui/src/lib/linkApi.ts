@@ -16,6 +16,8 @@ const KNOWN: ReadonlySet<string> = new Set<CmdErrorCode>([
   'rate_limited',
   'no_network',
   'auth_unavailable',
+  'device_exists',
+  'reset_forbidden',
   'internal',
 ]);
 
@@ -54,4 +56,5 @@ export const retrySso = () => call<void>('link_retry_sso');
 export const logout = () => call<void>('link_logout');
 export const recheckPin = () => call<void>('link_recheck_pin');
 export const retryNow = () => call<void>('link_retry_now');
+export const resetEnrollment = () => call<void>('link_reset_enrollment');
 export const quit = () => call<void>('link_quit');

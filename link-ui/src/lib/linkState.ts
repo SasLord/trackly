@@ -34,6 +34,8 @@ export interface LinkEvent {
   tray_available: boolean;
   secrets_persistent: boolean;
   platform: string;
+  /** false при машинном link.toml: сменить сервер может только администратор (D-26). */
+  reset_available: boolean;
 }
 
 export type CmdErrorCode =
@@ -49,6 +51,8 @@ export type CmdErrorCode =
   | 'rate_limited'
   | 'no_network'
   | 'auth_unavailable'
+  | 'device_exists'
+  | 'reset_forbidden'
   | 'internal';
 
 export interface CmdError {
@@ -85,6 +89,7 @@ export const INITIAL_EVENT: LinkEvent = {
   tray_available: true,
   secrets_persistent: true,
   platform: '',
+  reset_available: false,
 };
 
 const inTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;

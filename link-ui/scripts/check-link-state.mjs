@@ -92,7 +92,9 @@ export function check(root) {
           );
         }
       }
-      const iface = ts.slice(ts.indexOf('export interface LinkEvent'));
+      const ifaceStart = ts.indexOf('export interface LinkEvent');
+      // только тело интерфейса: INITIAL_EVENT ниже по файлу тоже содержит эти поля
+      const iface = ts.slice(ifaceStart, ts.indexOf('\n}', ifaceStart));
       for (const field of Object.keys(fx.event ?? {})) {
         need(
           new RegExp(`\\b${field}\\s*:`).test(iface),
@@ -159,6 +161,8 @@ function selftest() {
     ['S2', FILES.states, '"secrets_persistent": false', '"secrets_persistent_new": false'],
     ['S3', FILES.commands, '"link_quit"', '"link_quit_new"'],
     ['S3', FILES.api, "'link_retry_now'", "'link_retry_later'"],
+    ['S2', FILES.state, 'reset_available: boolean;', 'reset_available_x: boolean;'],
+    ['S3', FILES.api, "'link_reset_enrollment'", "'link_reset_other'"],
     ['S4', FILES.api, 'export const quit', "const leak = () => fetch('/x');\nexport const quit"],
   ];
   let bad = 0;
