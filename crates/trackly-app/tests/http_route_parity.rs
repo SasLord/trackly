@@ -196,6 +196,10 @@ const ROUTE_WITHOUT_CMD: &[Verdict] = &[
         reason: "только HTTP: транспорт Link (клиент Tauri-приложения Link ходит по HTTP; у десктопа Trackly нет такой команды), http/link.rs::router",
     },
     Verdict {
+        name: "link_device_status",
+        reason: "только HTTP: транспорт Link (клиент Tauri-приложения Link ходит по HTTP; у десктопа Trackly нет такой команды), http/link.rs::router",
+    },
+    Verdict {
         name: "link_logout",
         reason: "только HTTP: транспорт Link (клиент Tauri-приложения Link ходит по HTTP; у десктопа Trackly нет такой команды), http/link.rs::router",
     },

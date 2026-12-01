@@ -7205,6 +7205,7 @@ const ROUTE_MATRIX_EXEMPT: &[(&str, &str)] = &[
     ("link_auth_login", "публичный маршрут аутентификации Link (вне session-гейта; link_* защищены проверкой устройства, не ролью; enroll/login лимитируются Governor)"),
     ("link_auth_sso", "публичный маршрут аутентификации Link (вне session-гейта; link_* защищены проверкой устройства, не ролью; enroll/login лимитируются Governor)"),
     ("link_resume", "публичный маршрут аутентификации Link (вне session-гейта; link_* защищены проверкой устройства, не ролью; enroll/login лимитируются Governor)"),
+    ("link_device_status", "публичный маршрут аутентификации Link (вне session-гейта; защищён проверкой устройства, не ролью; лимитируется Governor)"),
     ("link_logout", "публичный маршрут аутентификации Link (вне session-гейта; link_* защищены проверкой устройства, не ролью; enroll/login лимитируются Governor)"),
     // Phase 44-16: админ-API Link, все 9 маршрутов закрыты ролью Admin (ManageUsers)
     ("link_invites_create", "мутирующий, роль-тест в профильном файле tests/: link_admin.rs (без сессии → 401, Manager/Employee → 403, гейт ManageUsers в build_link_*)"),
