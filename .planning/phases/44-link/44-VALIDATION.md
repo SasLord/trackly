@@ -102,3 +102,23 @@ created: 2026-11-27
 - [x] `nyquist_compliant: true` set in frontmatter
 
 **Approval:** pending (автоматика зелёная 2026-11-28; статус approved - после живой проверки, раздел Manual-Only)
+
+---
+
+## Закрытие пробелов G-1..G-6 (план 44-31, 2026-12-01)
+
+Сплошной прогон по набору ci-full, по крейтам/сюитам в foreground, `TRACKLY_AD_MOCK=1 TRACKLY_SNMP_MOCK=1`, `--test-threads=1`.
+
+| Шаг | Результат |
+|-----|-----------|
+| check-privacy (+selftest), check-write-site-gate-untouched --selftest, check-release-isolation (+selftest) | зелёный |
+| `pnpm install --frozen-lockfile` | зелёный |
+| `pnpm --dir ui svelte-check` (0 ошибок / 0 предупреждений), `pnpm --dir ui build`, `pnpm --dir ui lint` | зелёный |
+| `pnpm --dir ui lint` на Node 20.11.0 (как в CI) | зелёный |
+| `pnpm --dir link-ui lint` / `svelte-check` / `build` | зелёный |
+| `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` | зелёный |
+| `cargo test -p link-proto`, `-p trackly-core`, `-p trackly-infra`, `-p link-app` | зелёный |
+| `cargo test -p trackly-app`: `--lib --bins` (466), все 18 сюит (app_acts, app_attachments, app_auth, app_cartridges, app_chat, app_devices, app_gates, app_groups, app_places, app_repairs, app_reports, app_server, attachments_heic, export_bindings, health_smoke, phase06_stubs, template_edit, templates_status, stand_ui_move) | зелёный, 0 failed |
+| Живая проверка G-1..G-6 на Windows | ожидает пользователя (см. 44-HUMAN-UAT.md) |
+
+Замечание: в плане указан `pnpm build` и `pnpm --dir ui check` в корне; таких скриптов нет, использованы фактические `pnpm --dir ui build` и `pnpm --dir ui svelte-check`.
