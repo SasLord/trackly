@@ -136,6 +136,8 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::tauri_cmds::link::link_logins_revoke,
         crate::tauri_cmds::link::link_devices_list,
         crate::tauri_cmds::link::link_devices_allow,
+        crate::tauri_cmds::link::link_devices_all,
+        crate::tauri_cmds::link::link_devices_ban,
         crate::tauri_cmds::link::users_link_status,
         crate::tauri_cmds::link::users_revoke_link,
         // Phase 5 — Settings / Server (Plan 03)

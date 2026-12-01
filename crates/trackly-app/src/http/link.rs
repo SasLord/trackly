@@ -29,8 +29,8 @@ use trackly_core::error::AppError;
 use crate::context::AppCtx;
 use crate::dto::auth::{LoginRequest, UserDto};
 use crate::dto::link::{
-    BannedDeviceDto, CreateInviteRequest, InviteIssuedDto, InviteRowDto, LinkLoginRowDto,
-    RevokeResultDto, UserLinkStatusDto,
+    BannedDeviceDto, CreateInviteRequest, InviteIssuedDto, InviteRowDto, LinkDeviceRowDto,
+    LinkLoginRowDto, RevokeResultDto, UserLinkStatusDto,
 };
 use crate::error_axum::AppErrorResponse;
 use crate::http::auth::{establish_session, session_identity};
@@ -654,6 +654,26 @@ async fn admin_devices_list(
     ))
 }
 
+async fn admin_devices_all(
+    State(ctx): State<AppCtx>,
+    session: Session,
+) -> Result<Json<Vec<LinkDeviceRowDto>>, AppErrorResponse> {
+    let caller = session_identity(&session).await?;
+    Ok(Json(
+        link_cmds::build_link_devices_all(&ctx, &caller).await?,
+    ))
+}
+
+async fn admin_devices_ban(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<DeviceIdPayload>,
+) -> Result<Json<()>, AppErrorResponse> {
+    let caller = session_identity(&session).await?;
+    link_cmds::build_link_devices_ban(&ctx, &caller, p.device_id).await?;
+    Ok(Json(()))
+}
+
 async fn admin_devices_allow(
     State(ctx): State<AppCtx>,
     session: Session,
@@ -696,6 +716,8 @@ fn admin_router() -> Router<AppCtx> {
         .route("/api/v1/link_logins_revoke", post(admin_logins_revoke))
         .route("/api/v1/link_devices_list", post(admin_devices_list))
         .route("/api/v1/link_devices_allow", post(admin_devices_allow))
+        .route("/api/v1/link_devices_all", post(admin_devices_all))
+        .route("/api/v1/link_devices_ban", post(admin_devices_ban))
         .route("/api/v1/users_link_status", post(admin_users_link_status))
         .route("/api/v1/users_revoke_link", post(admin_users_revoke_link))
 }

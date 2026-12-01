@@ -170,7 +170,7 @@ fn drain_link_changed(rx: &mut tokio::sync::broadcast::Receiver<WsEvent>) -> usi
     n
 }
 
-/// Все 9 маршрутов с валидными телами (иначе тело отвергнется раньше проверки роли).
+/// Все 11 маршрутов с валидными телами (иначе тело отвергнется раньше проверки роли).
 fn all_routes() -> Vec<(&'static str, Value)> {
     vec![
         (
@@ -183,6 +183,8 @@ fn all_routes() -> Vec<(&'static str, Value)> {
         ("link_logins_revoke", json!({ "loginId": 999_999 })),
         ("link_devices_list", json!({})),
         ("link_devices_allow", json!({ "deviceId": "nope" })),
+        ("link_devices_all", json!({})),
+        ("link_devices_ban", json!({ "deviceId": "nope" })),
         ("users_link_status", json!({ "userId": 1 })),
         ("users_revoke_link", json!({ "userId": 1 })),
     ]
@@ -269,14 +271,14 @@ async fn invite_ttl_outside_allowed_set_is_rejected() {
     }
 }
 
-// --- Test 2 (D-05): роли на всех 9 маршрутах ---------------------------------
+// --- Test 2 (D-05): роли на всех 11 маршрутах ---------------------------------
 
 #[tokio::test]
 async fn all_nine_routes_401_without_session_and_403_for_non_admin() {
     let f = fx().await;
     fake_server(&f.ctx).await;
     let routes = all_routes();
-    assert_eq!(routes.len(), 9);
+    assert_eq!(routes.len(), 11);
     for (name, body) in &routes {
         let r = call(&f.app, name, None, body.clone()).await;
         assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{name} без сессии");
@@ -312,8 +314,8 @@ fn build_helpers_gate_every_route_with_manage_users() {
     // Серверная граница в хелперах: каждый build_* зовёт require_admin.
     let src = include_str!("../src/tauri_cmds/link.rs");
     let helpers = src.matches("pub async fn build_").count();
-    assert_eq!(helpers, 9);
-    assert_eq!(src.matches("require_admin(caller)?").count(), 9);
+    assert_eq!(helpers, 11);
+    assert_eq!(src.matches("require_admin(caller)?").count(), 11);
     assert!(src.contains("Action::ManageUsers"));
 }
 
@@ -534,6 +536,61 @@ async fn allow_unknown_device_is_404() {
     let r = call(
         &f.app,
         "link_devices_allow",
+        Some(&f.admin_cookie),
+        json!({ "deviceId": "no-such" }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+}
+
+// --- G-3: реестр всех компьютеров и запрет без входа -------------------------
+
+#[tokio::test]
+async fn ban_device_without_login_shows_in_registry_and_allow_lifts() {
+    let f = fx().await;
+    let secret = enroll(&f.ctx, f.admin, DEV_A).await;
+    let all = call(&f.app, "link_devices_all", Some(&f.admin_cookie), json!({})).await;
+    assert_eq!(all.status, StatusCode::OK, "{}", all.json);
+    let rows = all.json.as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["banned"], false);
+    assert_eq!(rows[0]["hasActiveLogin"], false);
+    assert!(rows[0].get("secretHash").is_none() && rows[0].get("lastIp").is_none());
+
+    let mut rx = f.ctx.ws_broadcast.subscribe();
+    let b = call(
+        &f.app,
+        "link_devices_ban",
+        Some(&f.admin_cookie),
+        json!({ "deviceId": DEV_A }),
+    )
+    .await;
+    assert_eq!(b.status, StatusCode::OK, "{}", b.json);
+    assert!(f.ctx.link.verify_device(DEV_A, &secret).await.is_err());
+    assert!(
+        drain_link_changed(&mut rx) >= 1,
+        "WsEvent::LinkChanged после запрета"
+    );
+    let all = call(&f.app, "link_devices_all", Some(&f.admin_cookie), json!({})).await;
+    assert_eq!(all.json[0]["banned"], true);
+
+    let al = call(
+        &f.app,
+        "link_devices_allow",
+        Some(&f.admin_cookie),
+        json!({ "deviceId": DEV_A }),
+    )
+    .await;
+    assert_eq!(al.status, StatusCode::OK);
+    f.ctx.link.verify_device(DEV_A, &secret).await.unwrap();
+}
+
+#[tokio::test]
+async fn ban_unknown_device_is_404() {
+    let f = fx().await;
+    let r = call(
+        &f.app,
+        "link_devices_ban",
         Some(&f.admin_cookie),
         json!({ "deviceId": "no-such" }),
     )

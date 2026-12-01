@@ -8,8 +8,8 @@
 
 use crate::context::AppCtx;
 use crate::dto::link::{
-    BannedDeviceDto, CreateInviteRequest, InviteIssuedDto, InviteRowDto, LinkLoginRowDto,
-    RevokeResultDto, UserLinkStatusDto,
+    BannedDeviceDto, CreateInviteRequest, InviteIssuedDto, InviteRowDto, LinkDeviceRowDto,
+    LinkLoginRowDto, RevokeResultDto, UserLinkStatusDto,
 };
 use crate::server::tls;
 use crate::services::link_service::ttl_hours_to_secs;
@@ -112,6 +112,23 @@ pub async fn build_link_devices_allow(
     ctx.link.allow_device(&device_id).await
 }
 
+pub async fn build_link_devices_all(
+    ctx: &AppCtx,
+    caller: &Identity,
+) -> Result<Vec<LinkDeviceRowDto>, AppError> {
+    require_admin(caller)?;
+    ctx.link.list_device_dtos().await
+}
+
+pub async fn build_link_devices_ban(
+    ctx: &AppCtx,
+    caller: &Identity,
+    device_id: String,
+) -> Result<(), AppError> {
+    let admin_id = require_admin(caller)?;
+    ctx.link.ban_device(&device_id, admin_id).await
+}
+
 pub async fn build_users_link_status(
     ctx: &AppCtx,
     caller: &Identity,
@@ -200,6 +217,25 @@ pub async fn link_devices_allow(
 ) -> Result<(), AppError> {
     let caller = resolve_tauri_identity(state.inner()).await?;
     build_link_devices_allow(state.inner(), &caller, device_id).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn link_devices_all(
+    state: tauri::State<'_, AppCtx>,
+) -> Result<Vec<LinkDeviceRowDto>, AppError> {
+    let caller = resolve_tauri_identity(state.inner()).await?;
+    build_link_devices_all(state.inner(), &caller).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn link_devices_ban(
+    state: tauri::State<'_, AppCtx>,
+    device_id: String,
+) -> Result<(), AppError> {
+    let caller = resolve_tauri_identity(state.inner()).await?;
+    build_link_devices_ban(state.inner(), &caller, device_id).await
 }
 
 #[tauri::command]

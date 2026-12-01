@@ -7215,6 +7215,8 @@ const ROUTE_MATRIX_EXEMPT: &[(&str, &str)] = &[
     ("link_logins_revoke", "мутирующий, роль-тест в профильном файле tests/: link_admin.rs (без сессии → 401, Manager/Employee → 403, гейт ManageUsers в build_link_*)"),
     ("link_devices_list", "read-only: гейт ManageUsers (Admin) в build_link_*; роль-тест в профильном файле tests/: link_admin.rs (без сессии → 401, Manager/Employee → 403)"),
     ("link_devices_allow", "мутирующий, роль-тест в профильном файле tests/: link_admin.rs (без сессии → 401, Manager/Employee → 403, гейт ManageUsers в build_link_*)"),
+    ("link_devices_all", "read-only: гейт ManageUsers (Admin) в build_link_*; роль-тест в профильном файле tests/: link_admin.rs (без сессии → 401, Manager/Employee → 403)"),
+    ("link_devices_ban", "мутирующий, роль-тест в профильном файле tests/: link_admin.rs (без сессии → 401, Manager/Employee → 403, гейт ManageUsers в build_link_*)"),
     ("users_link_status", "read-only: гейт ManageUsers (Admin) в build_link_*; роль-тест в профильном файле tests/: link_admin.rs (без сессии → 401, Manager/Employee → 403)"),
     ("users_revoke_link", "мутирующий, роль-тест в профильном файле tests/: link_admin.rs (без сессии → 401, Manager/Employee → 403, гейт ManageUsers в build_link_*)"),
     ("health", "служебный пинг: build_health без данных пользователя и без записи (health.rs)"),
