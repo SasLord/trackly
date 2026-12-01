@@ -172,6 +172,7 @@ pub async fn build_settings_get_network(
         fingerprint: tls_info.as_ref().map(|t| t.fingerprint_hex.clone()),
         spki_fingerprint: tls_info.map(|t| t.spki_fingerprint_hex),
         desktop_lock_enabled,
+        server_error: ctx.server_last_error.lock().await.clone(),
     })
 }
 
@@ -229,8 +230,30 @@ pub async fn build_settings_set_network(
         .await
 }
 
-/// Старт / стоп axum сервера.
+/// Старт / стоп axum сервера. Причину неудачи старта запоминает в
+/// `ctx.server_last_error` (G-1), успешный старт и остановка слот очищают.
 pub async fn build_server_toggle(
+    ctx: &AppCtx,
+    session: &Session,
+    session_store: RusqliteSessionStore,
+    enable: bool,
+) -> Result<ServerStatusDto, AppError> {
+    let res = build_server_toggle_inner(ctx, session, session_store, enable).await;
+    record_server_start_result(ctx, &res).await;
+    res
+}
+
+/// Обновить слот причины по итогу старта/остановки сервера (общий для HTTP и Tauri).
+pub async fn record_server_start_result(ctx: &AppCtx, res: &Result<ServerStatusDto, AppError>) {
+    let mut slot = ctx.server_last_error.lock().await;
+    *slot = match res {
+        Ok(_) => None,
+        Err(AppError::Forbidden | AppError::Unauthorized) => slot.clone(),
+        Err(e) => Some(format!("Сервер не запущен: {e}")),
+    };
+}
+
+async fn build_server_toggle_inner(
     ctx: &AppCtx,
     session: &Session,
     session_store: RusqliteSessionStore,
@@ -252,6 +275,7 @@ pub async fn build_server_toggle(
             url: None,
             fingerprint: None,
             spki_fingerprint: None,
+            server_error: None,
         });
     }
 
@@ -337,6 +361,7 @@ pub async fn build_server_toggle(
         url: Some(url),
         fingerprint: Some(fingerprint),
         spki_fingerprint: Some(spki_fingerprint),
+        server_error: None,
     })
 }
 

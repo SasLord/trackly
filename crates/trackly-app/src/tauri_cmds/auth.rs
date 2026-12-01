@@ -70,6 +70,15 @@ pub async fn build_server_toggle_tauri(
     ctx: &AppCtx,
     enable: bool,
 ) -> Result<ServerStatusDto, AppError> {
+    let res = build_server_toggle_tauri_inner(ctx, enable).await;
+    crate::http::settings::record_server_start_result(ctx, &res).await;
+    res
+}
+
+async fn build_server_toggle_tauri_inner(
+    ctx: &AppCtx,
+    enable: bool,
+) -> Result<ServerStatusDto, AppError> {
     if !enable {
         let mut guard = ctx.server_ctl.lock().await;
         if let Some(handle) = guard.take() {
@@ -81,6 +90,7 @@ pub async fn build_server_toggle_tauri(
             url: None,
             fingerprint: None,
             spki_fingerprint: None,
+            server_error: None,
         });
     }
 
@@ -166,6 +176,7 @@ pub async fn build_server_toggle_tauri(
         url: Some(url),
         fingerprint: Some(fingerprint),
         spki_fingerprint: Some(spki_fingerprint),
+        server_error: None,
     })
 }
 
@@ -182,6 +193,7 @@ pub async fn build_server_status_tauri(ctx: &AppCtx) -> Result<ServerStatusDto, 
             .map(|t| format!("https://{}:{}", tls::display_host(&t.host), t.port)),
         fingerprint: tls_info.as_ref().map(|t| t.fingerprint_hex.clone()),
         spki_fingerprint: tls_info.map(|t| t.spki_fingerprint_hex),
+        server_error: ctx.server_last_error.lock().await.clone(),
     })
 }
 
@@ -387,6 +399,7 @@ pub async fn build_settings_get_network_tauri(
         fingerprint: tls_info.as_ref().map(|t| t.fingerprint_hex.clone()),
         spki_fingerprint: tls_info.map(|t| t.spki_fingerprint_hex),
         desktop_lock_enabled,
+        server_error: ctx.server_last_error.lock().await.clone(),
     })
 }
 

@@ -35,8 +35,6 @@ mod link_revoke;
 mod link_revoked_device;
 #[path = "../link_service.rs"]
 mod link_service;
-#[path = "../server_start_resilience.rs"]
-mod server_start_resilience;
 #[path = "../request_accept_assignee.rs"]
 mod request_accept_assignee;
 #[path = "../request_idempotent_create.rs"]
@@ -55,6 +53,8 @@ mod server_bind_effective_host;
 mod server_drain_on_stop;
 #[path = "../server_hot_toggle.rs"]
 mod server_hot_toggle;
+#[path = "../server_start_resilience.rs"]
+mod server_start_resilience;
 #[path = "../supervisor.rs"]
 mod supervisor;
 #[path = "../tls_server_smoke.rs"]

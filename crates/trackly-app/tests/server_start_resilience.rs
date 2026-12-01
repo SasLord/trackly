@@ -4,9 +4,7 @@
 use trackly_app::context::AppCtx;
 use trackly_app::server::start_configured_server;
 
-async fn ctx_with(
-    f: impl FnOnce(&mut trackly_infra::AppConfig),
-) -> (AppCtx, tempfile::TempDir) {
+async fn ctx_with(f: impl FnOnce(&mut trackly_infra::AppConfig)) -> (AppCtx, tempfile::TempDir) {
     let dir = tempfile::TempDir::new().unwrap();
     let paths = trackly_infra::Paths::resolve_for_exe_dir(dir.path().to_path_buf()).unwrap();
     let mut config = trackly_infra::AppConfig::default();

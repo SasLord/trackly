@@ -22,6 +22,7 @@
     fingerprint: string | null;
     spki_fingerprint: string | null;
     desktop_lock_enabled: boolean;
+    server_error: string | null;
   }
 
   // Settings state (loaded from backend).
@@ -34,6 +35,7 @@
     fingerprint: null,
     spki_fingerprint: null,
     desktop_lock_enabled: false,
+    server_error: null,
   });
 
   // GAP-1: опции для Dropdown (flat + variant="select") — «Bind-адрес».
@@ -112,6 +114,7 @@
       serverUrl = status.url ?? null;
       serverFingerprint = status.fingerprint ?? null;
       serverSpki = status.spki_fingerprint ?? null;
+      settings.server_error = null;
       if (enable && status.running) {
         pushToast('success', 'Сервер запущен');
       } else if (!enable) {
@@ -125,6 +128,8 @@
             ? 'Не удалось запустить сервер'
             : 'Не удалось остановить сервер';
       pushToast('error', msg);
+      // Причина неудачного старта сохранена на сервере — показать в блоке ниже.
+      await loadSettings();
     } finally {
       toggling = false;
     }
@@ -196,6 +201,13 @@
         {/if}
       </div>
     </div>
+
+    {#if !serverRunning && settings.server_error}
+      <div class="server-error-block" role="alert">
+        <span class="server-error-title">Сервер не запущен</span>
+        <span class="server-error-text">{settings.server_error}</span>
+      </div>
+    {/if}
 
     {#if serverRunning && serverUrl}
       <div class="server-info-block">
@@ -375,6 +387,29 @@
       background: color-mix(in srgb, var(--tr-text-tertiary) 15%, transparent);
       color: var(--tr-text-tertiary);
     }
+  }
+
+  .server-error-block {
+    background: color-mix(in srgb, var(--tr-danger) 8%, transparent);
+    border: 1px solid color-mix(in srgb, var(--tr-danger) 30%, transparent);
+    border-radius: var(--tr-radius-xs);
+    padding: var(--tr-space-md);
+    margin-bottom: var(--tr-space-md);
+    display: flex;
+    flex-direction: column;
+    gap: var(--tr-space-2xs);
+  }
+
+  .server-error-title {
+    font-size: var(--tr-font-size-label);
+    font-weight: var(--tr-font-weight-medium);
+    color: var(--tr-danger-text);
+  }
+
+  .server-error-text {
+    font-size: var(--tr-font-size-body);
+    color: var(--tr-text-primary);
+    word-break: break-word;
   }
 
   .server-info-block {

@@ -337,9 +337,7 @@ pub async fn start_configured_server(ctx: &crate::context::AppCtx) {
     }
 }
 
-async fn try_start_configured_server(
-    ctx: &crate::context::AppCtx,
-) -> anyhow::Result<ServerHandle> {
+async fn try_start_configured_server(ctx: &crate::context::AppCtx) -> anyhow::Result<ServerHandle> {
     use anyhow::Context;
 
     let net = crate::http::settings::resolve_effective_network(ctx)
@@ -367,10 +365,8 @@ async fn try_start_configured_server(
         .await
         .with_context(|| format!("не удалось занять {addr}"))?;
 
-    let session_store = rusqlite_session_store::RusqliteSessionStore::new(
-        ctx.writer.clone(),
-        ctx.readers.clone(),
-    );
+    let session_store =
+        rusqlite_session_store::RusqliteSessionStore::new(ctx.writer.clone(), ctx.readers.clone());
     if let Err(e) = session_store.background_cleanup().await {
         tracing::warn!("session cleanup failed: {e}");
     }

@@ -140,6 +140,9 @@ pub struct NetworkSettingsDto {
     /// Флаг «десктоп требует входа» (D-Desktop-02) — дублируется здесь
     /// для удобства формы настроек.
     pub desktop_lock_enabled: bool,
+    /// Причина последнего неудачного старта сервера (G-1). `None` — сервер
+    /// работает или старт не пытались.
+    pub server_error: Option<String>,
 }
 
 /// Статус запущенного сервера.
@@ -154,6 +157,8 @@ pub struct ServerStatusDto {
     pub fingerprint: Option<String>,
     /// SHA-256 SPKI листа. `None` если не запущен или нет TLS.
     pub spki_fingerprint: Option<String>,
+    /// Причина последнего неудачного старта сервера (G-1). `None` — ошибки нет.
+    pub server_error: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -318,6 +323,7 @@ mod tests {
             fingerprint: None,
             spki_fingerprint: None,
             desktop_lock_enabled: false,
+            server_error: None,
         };
         let json = serde_json::to_string(&dto).unwrap();
         assert!(json.contains("desktop_lock_enabled"));
