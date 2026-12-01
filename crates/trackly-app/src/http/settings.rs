@@ -170,9 +170,14 @@ pub async fn build_settings_get_network(
         cert_path: net.cert_path,
         server_url,
         fingerprint: tls_info.as_ref().map(|t| t.fingerprint_hex.clone()),
-        spki_fingerprint: tls_info.map(|t| t.spki_fingerprint_hex),
+        spki_fingerprint: tls_info.as_ref().map(|t| t.spki_fingerprint_hex.clone()),
         desktop_lock_enabled,
         server_error: ctx.server_last_error.lock().await.clone(),
+        san_dns_names: tls_info
+            .as_ref()
+            .map(|t| t.san_dns_names.clone())
+            .unwrap_or_default(),
+        invite_host: tls_info.as_ref().and_then(|t| t.invite_host()),
     })
 }
 

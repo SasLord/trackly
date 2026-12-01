@@ -143,6 +143,10 @@ pub struct NetworkSettingsDto {
     /// Причина последнего неудачного старта сервера (G-1). `None` — сервер
     /// работает или старт не пытались.
     pub server_error: Option<String>,
+    /// DNS-имена из SAN работающего сертификата (G-5). Пусто, если сервер не запущен.
+    pub san_dns_names: Vec<String>,
+    /// Адрес для кода-приглашения: первое DNS-имя SAN (не localhost/IP/wildcard).
+    pub invite_host: Option<String>,
 }
 
 /// Статус запущенного сервера.
@@ -324,6 +328,8 @@ mod tests {
             spki_fingerprint: None,
             desktop_lock_enabled: false,
             server_error: None,
+            san_dns_names: Vec::new(),
+            invite_host: None,
         };
         let json = serde_json::to_string(&dto).unwrap();
         assert!(json.contains("desktop_lock_enabled"));

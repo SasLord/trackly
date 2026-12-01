@@ -45,7 +45,9 @@ pub async fn build_link_invites_create(
     })?;
     let requested = req.host.trim();
     let host = if requested.is_empty() {
-        tls::display_host(&info.host)
+        // G-5: по IP не работает автовход (нет SPN) — сначала DNS-имя из SAN.
+        info.invite_host()
+            .unwrap_or_else(|| tls::display_host(&info.host))
     } else {
         requested.to_string()
     };

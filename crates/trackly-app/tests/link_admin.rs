@@ -63,10 +63,15 @@ async fn fx() -> Fx {
 
 /// Имитирует запущенный сервер: в `server_ctl` кладётся handle с известным SPKI.
 async fn fake_server(ctx: &AppCtx) {
+    fake_server_with_sans(ctx, &[]).await;
+}
+
+/// То же, но сертификат «содержит» перечисленные DNS-имена SAN (G-5).
+async fn fake_server_with_sans(ctx: &AppCtx, sans: &[&str]) {
     let tls = TlsInfo {
         fingerprint_hex: link_proto::fmt_colon_upper(&[1u8; 32]),
         spki_fingerprint_hex: link_proto::fmt_colon_upper(&SPKI),
-        san_dns_names: Vec::new(),
+        san_dns_names: sans.iter().map(|n| (*n).to_string()).collect(),
         host: "0.0.0.0".into(),
         port: 8443,
     };
@@ -231,6 +236,57 @@ async fn invite_host_defaults_to_server_display_host() {
         decoded.host,
         trackly_app::server::tls::display_host("0.0.0.0")
     );
+}
+
+#[tokio::test]
+async fn invite_empty_host_takes_san_dns_name() {
+    let f = fx().await;
+    fake_server_with_sans(&f.ctx, &["localhost", "trackly.example.local"]).await;
+    let r = call(
+        &f.app,
+        "link_invites_create",
+        Some(&f.admin_cookie),
+        json!({ "req": { "host": "", "ttlHours": 1 } }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+    let decoded = link_proto::InviteCode::decode(r.json["code"].as_str().unwrap()).unwrap();
+    assert_eq!(decoded.host, "trackly.example.local");
+    assert_eq!(r.json["host"], "trackly.example.local");
+}
+
+#[tokio::test]
+async fn invite_explicit_host_is_not_overridden_by_san() {
+    let f = fx().await;
+    fake_server_with_sans(&f.ctx, &["trackly.example.local"]).await;
+    let r = call(
+        &f.app,
+        "link_invites_create",
+        Some(&f.admin_cookie),
+        json!({ "req": { "host": "192.0.2.77", "ttlHours": 1 } }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+    assert_eq!(r.json["host"], "192.0.2.77");
+}
+
+#[tokio::test]
+async fn network_settings_expose_san_and_invite_host() {
+    let f = fx().await;
+    fake_server_with_sans(&f.ctx, &["localhost", "trackly.example.local"]).await;
+    let r = call(
+        &f.app,
+        "settings_get_network",
+        Some(&f.admin_cookie),
+        json!({}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.json);
+    assert_eq!(
+        r.json["san_dns_names"],
+        json!(["localhost", "trackly.example.local"])
+    );
+    assert_eq!(r.json["invite_host"], "trackly.example.local");
 }
 
 #[tokio::test]

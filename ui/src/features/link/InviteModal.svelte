@@ -59,7 +59,10 @@
     // Адрес по умолчанию — из настроек сети (имя, если известно); необязателен.
     apiCall<NetworkSettingsDto>('settings_get_network', {})
       .then((s) => {
-        if (host === '' && s.server_url) {
+        if (host === '' && s.invite_host) {
+          // G-5: DNS-имя из SAN сертификата — по IP автовход (SPN) не работает.
+          host = s.invite_host;
+        } else if (host === '' && s.server_url) {
           try {
             host = new URL(s.server_url).hostname;
           } catch {

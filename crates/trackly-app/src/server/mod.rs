@@ -113,43 +113,6 @@ impl TlsInfo {
     }
 }
 
-#[cfg(test)]
-mod invite_host_tests {
-    use super::*;
-
-    fn info(names: &[&str]) -> TlsInfo {
-        TlsInfo {
-            fingerprint_hex: String::new(),
-            spki_fingerprint_hex: String::new(),
-            san_dns_names: names.iter().map(|s| s.to_string()).collect(),
-            host: "192.0.2.10".into(),
-            port: 8443,
-        }
-    }
-
-    #[test]
-    fn skips_localhost_ip_wildcard() {
-        let i = info(&[
-            "localhost",
-            "192.0.2.10",
-            "*.example.local",
-            "trackly.example.local",
-        ]);
-        assert_eq!(i.invite_host().as_deref(), Some("trackly.example.local"));
-        assert_eq!(info(&["localhost", "*.example.local"]).invite_host(), None);
-    }
-
-    #[test]
-    fn self_signed_for_ip_has_no_invite_host() {
-        tls::ensure_crypto_provider();
-        let b = tls::generate_self_signed("192.0.2.10").unwrap();
-        assert_eq!(
-            TlsInfo::from_bundle(&b, "192.0.2.10", 8443).invite_host(),
-            None
-        );
-    }
-}
-
 /// Handle для управления жизненным циклом запущенного сервера.
 ///
 /// Хранит cancel-token (дочерний к AppCtx.shutdown) и JoinHandle.
@@ -439,4 +402,41 @@ async fn try_start_configured_server(ctx: &crate::context::AppCtx) -> anyhow::Re
         cancel,
         task,
     })
+}
+
+#[cfg(test)]
+mod invite_host_tests {
+    use super::*;
+
+    fn info(names: &[&str]) -> TlsInfo {
+        TlsInfo {
+            fingerprint_hex: String::new(),
+            spki_fingerprint_hex: String::new(),
+            san_dns_names: names.iter().map(|s| s.to_string()).collect(),
+            host: "192.0.2.10".into(),
+            port: 8443,
+        }
+    }
+
+    #[test]
+    fn skips_localhost_ip_wildcard() {
+        let i = info(&[
+            "localhost",
+            "192.0.2.10",
+            "*.example.local",
+            "trackly.example.local",
+        ]);
+        assert_eq!(i.invite_host().as_deref(), Some("trackly.example.local"));
+        assert_eq!(info(&["localhost", "*.example.local"]).invite_host(), None);
+    }
+
+    #[test]
+    fn self_signed_for_ip_has_no_invite_host() {
+        tls::ensure_crypto_provider();
+        let b = tls::generate_self_signed("192.0.2.10").unwrap();
+        assert_eq!(
+            TlsInfo::from_bundle(&b, "192.0.2.10", 8443).invite_host(),
+            None
+        );
+    }
 }
