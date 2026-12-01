@@ -251,7 +251,8 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::SystemTime;
 
 use link_app::connection::{
-    Command, Connection, ConnectionSupervisor, SupervisorConfig, SupervisorHandle, Transport,
+    Command, Connection, ConnectionSupervisor, DeviceStatus, SupervisorConfig, SupervisorHandle,
+    Transport,
 };
 use link_app::ws_client::{WsError, WsFrame};
 use tokio::time::Instant as TInstant;
@@ -278,6 +279,10 @@ struct MockTransport {
     connect_times: Mutex<Vec<TInstant>>,
     auth_calls: AtomicUsize,
     revoke_calls: AtomicUsize,
+    /// Что отвечает опрос статуса устройства; `None` — нет связи (`Unknown`).
+    status_now: Mutex<Option<DeviceStatus>>,
+    status_times: Mutex<Vec<TInstant>>,
+    clear_calls: AtomicUsize,
 }
 
 impl MockTransport {
@@ -289,6 +294,12 @@ impl MockTransport {
     }
     fn script_auth(&self, items: Vec<AuthResult>) {
         *self.auth.lock().unwrap() = items.into();
+    }
+    fn set_status(&self, s: Option<DeviceStatus>) {
+        *self.status_now.lock().unwrap() = s;
+    }
+    fn status_calls(&self) -> usize {
+        self.status_times.lock().unwrap().len()
     }
     fn times(&self) -> Vec<TInstant> {
         self.connect_times.lock().unwrap().clone()
@@ -331,6 +342,15 @@ impl Transport for MockTransport {
             can_retry_sso: false,
             after_logout: true,
         }
+    }
+
+    async fn device_status(&self) -> DeviceStatus {
+        self.status_times.lock().unwrap().push(TInstant::now());
+        (*self.status_now.lock().unwrap()).unwrap_or(DeviceStatus::Unknown)
+    }
+
+    async fn clear_revoked(&self) {
+        self.clear_calls.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -958,6 +978,151 @@ mod integration {
         tokio::time::sleep(Duration::from_millis(1_500)).await;
         assert_eq!(mock.upgrades.load(Ordering::SeqCst), 1);
         assert_eq!(mock.resumes.load(Ordering::SeqCst), 1);
+        h.stop().await;
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// G-2: опрос статуса устройства в Revoked (30 с, затем 60 с; RetryNow проверяет сразу).
+// ---------------------------------------------------------------------------------------------
+
+fn revoked_transport() -> Arc<MockTransport> {
+    let t = MockTransport::new();
+    t.script_connects(vec![Ok(vec![hello(), WsFrame::Closed { revoked: true }])]);
+    t
+}
+
+fn needs_login() -> AuthResult {
+    AuthResult::NeedsLogin {
+        reason: None,
+        can_retry_sso: false,
+        after_logout: false,
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn revoked_polls_30s_then_exactly_every_60s_and_stays_revoked() {
+    let t = revoked_transport();
+    t.set_status(Some(DeviceStatus::Banned));
+    let sink = Arc::new(FakeSink::default());
+    let h = start(&t, &sink);
+    sleep_ms(29_000).await;
+    assert_eq!(t.status_calls(), 0, "до 30 с опроса нет");
+    sleep_ms(2_000).await;
+    assert_eq!(t.status_calls(), 1, "ровно один опрос за первые 30 с");
+    sleep_ms(300_000).await; // до ~331 с
+    let times = t.status_times.lock().unwrap().clone();
+    let gaps: Vec<u64> = times.windows(2).map(|w| (w[1] - w[0]).as_secs()).collect();
+    assert_eq!(
+        gaps,
+        [60, 60, 60, 60, 60],
+        "ровно один опрос в 60 с, потолок 60"
+    );
+    assert_eq!(times.len(), 6);
+    assert_eq!(t.clear_calls.load(Ordering::SeqCst), 0);
+    assert!(matches!(last_state(&sink), Some(LinkState::Revoked { .. })));
+    assert_eq!(sink.states.lock().unwrap().len(), 2, "Connected и Revoked");
+    h.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn revoked_allowed_clears_flag_reauths_and_stops_polling() {
+    let t = revoked_transport();
+    t.set_status(Some(DeviceStatus::Banned));
+    t.script_auth(vec![connected_result(), needs_login()]);
+    let sink = Arc::new(FakeSink::default());
+    let h = start(&t, &sink);
+    sleep_ms(31_000).await;
+    assert_eq!(t.status_calls(), 1);
+    t.set_status(Some(DeviceStatus::Allowed));
+    sleep_ms(60_000).await;
+    assert_eq!(t.clear_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(t.auth_calls.load(Ordering::SeqCst), 2, "обычный вход");
+    assert!(matches!(
+        last_state(&sink),
+        Some(LinkState::NeedsLogin { .. })
+    ));
+    let calls = t.status_calls();
+    sleep_ms(300_000).await;
+    assert_eq!(t.status_calls(), calls, "опрос остановлен");
+    h.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn revoked_unknown_keeps_state_and_cap_does_not_grow() {
+    let t = revoked_transport();
+    t.set_status(None);
+    let sink = Arc::new(FakeSink::default());
+    let h = start(&t, &sink);
+    sleep_ms(400_000).await;
+    let times = t.status_times.lock().unwrap().clone();
+    assert!(times.len() >= 6);
+    let gaps: Vec<u64> = times.windows(2).map(|w| (w[1] - w[0]).as_secs()).collect();
+    assert!(gaps.iter().all(|g| *g == 60), "{gaps:?}");
+    assert!(matches!(last_state(&sink), Some(LinkState::Revoked { .. })));
+    assert!(!sink
+        .states
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|s| matches!(s, LinkState::NeedsLogin { .. })));
+    h.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn revoked_retry_now_checks_at_once_and_resets_pause() {
+    let t = revoked_transport();
+    t.set_status(Some(DeviceStatus::Banned));
+    let sink = Arc::new(FakeSink::default());
+    let h = start(&t, &sink);
+    sleep_ms(100_000).await; // опросы на 30 и 90 с, пауза уже 60
+    assert_eq!(t.status_calls(), 2);
+    let events = sink.states.lock().unwrap().len();
+    h.retry_now().await;
+    sleep_ms(100).await;
+    assert_eq!(t.status_calls(), 3, "проверка сразу");
+    assert_eq!(sink.states.lock().unwrap().len(), events, "событий нет");
+    sleep_ms(29_000).await;
+    assert_eq!(t.status_calls(), 3);
+    sleep_ms(2_000).await;
+    assert_eq!(t.status_calls(), 4, "пауза сброшена к 30 с");
+    h.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn revoked_external_login_stops_polling() {
+    let t = revoked_transport();
+    t.set_status(Some(DeviceStatus::Banned));
+    let sink = Arc::new(FakeSink::default());
+    let h = start(&t, &sink);
+    sleep_ms(31_000).await;
+    assert_eq!(t.status_calls(), 1);
+    h.command(Command::External(connected_result())).await;
+    sleep_ms(300_000).await;
+    assert_eq!(t.status_calls(), 1, "после входа опроса нет");
+    assert_eq!(last_state(&sink), Some(connected_state()));
+    h.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_polling_in_needs_login_or_pin_mismatch() {
+    for first in [
+        needs_login(),
+        AuthResult::PinMismatch {
+            expected: "aa".into(),
+            got: "bb".into(),
+        },
+    ] {
+        let t = MockTransport::new();
+        t.set_status(Some(DeviceStatus::Allowed));
+        t.script_auth(vec![first]);
+        let sink = Arc::new(FakeSink::default());
+        let h = start(&t, &sink);
+        sleep_ms(300_000).await;
+        assert_eq!(t.status_calls(), 0);
+        h.retry_now().await;
+        sleep_ms(1_000).await;
+        assert_eq!(t.status_calls(), 0);
         h.stop().await;
     }
 }

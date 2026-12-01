@@ -371,6 +371,11 @@ pub enum Command {
     Stop,
 }
 
+/// Первая пауза опроса статуса устройства в Revoked (G-2).
+pub const REVOKED_POLL_BASE: Duration = Duration::from_secs(30);
+/// Потолок паузы опроса в Revoked (30 с, затем 60 с).
+pub const REVOKED_POLL_CAP: Duration = Duration::from_secs(60);
+
 /// Настройки автомата; значения по умолчанию соответствуют D-22/D-23.
 #[derive(Clone)]
 pub struct SupervisorConfig {
@@ -384,6 +389,8 @@ pub struct SupervisorConfig {
     pub jitter: Arc<dyn Fn() -> f64 + Send + Sync>,
     /// Настенные часы; подменяются в тестах для имитации сна.
     pub wall: Arc<dyn Fn() -> SystemTime + Send + Sync>,
+    /// Опрос статуса устройства в Revoked: (первая пауза, потолок), G-2.
+    pub revoked_poll: (Duration, Duration),
 }
 
 impl SupervisorConfig {
@@ -395,6 +402,7 @@ impl SupervisorConfig {
             tick: Duration::from_secs(1),
             jitter: Arc::new(default_jitter),
             wall: Arc::new(SystemTime::now),
+            revoked_poll: (REVOKED_POLL_BASE, REVOKED_POLL_CAP),
         }
     }
 }
@@ -477,6 +485,7 @@ pub struct ConnectionSupervisor<T: Transport, S: EventSink> {
     reauth_used: bool,
     /// Была ли потеря установленного соединения: после возврата нужен тихий ресинк (D-24).
     had_loss: bool,
+    revoked_poll: (Duration, Duration),
 }
 
 impl<T: Transport, S: EventSink> ConnectionSupervisor<T, S> {
@@ -509,6 +518,7 @@ impl<T: Transport, S: EventSink> ConnectionSupervisor<T, S> {
                 last_sample: (now_std(), wall_now),
                 reauth_used: false,
                 had_loss: false,
+                revoked_poll: cfg.revoked_poll,
             },
             tx,
         )
@@ -618,12 +628,48 @@ impl<T: Transport, S: EventSink> ConnectionSupervisor<T, S> {
     }
 
     async fn idle(&mut self) -> Phase {
+        let (base, cap) = self.revoked_poll;
+        let mut pause = base;
         loop {
-            match self.rx.recv().await {
-                None | Some(Command::Stop) => return Phase::Stop,
-                Some(Command::RetryNow) => continue,
-                Some(c) => return self.on_command(c).await,
+            // Опрос идёт только в Revoked (G-2); в NeedsLogin/PinMismatch автомат ждёт команду.
+            if !matches!(self.machine.state(), LinkState::Revoked { .. }) {
+                match self.rx.recv().await {
+                    None | Some(Command::Stop) => return Phase::Stop,
+                    Some(Command::RetryNow) => continue,
+                    Some(c) => return self.on_command(c).await,
+                }
             }
+            tokio::select! {
+                cmd = self.rx.recv() => match cmd {
+                    None | Some(Command::Stop) => return Phase::Stop,
+                    Some(Command::RetryNow) => {
+                        // «Повторить сейчас»: проверка немедленно, пауза к базовой.
+                        pause = base;
+                        if self.poll_revoked().await {
+                            return Phase::Auth;
+                        }
+                    }
+                    Some(c) => return self.on_command(c).await,
+                },
+                _ = tokio::time::sleep(pause) => {
+                    if self.poll_revoked().await {
+                        return Phase::Auth;
+                    }
+                    pause = (pause * 2).min(cap);
+                }
+            }
+        }
+    }
+
+    /// Спросить сервер о запрете. `true` — запрет снят: признак сброшен, дальше обычный вход.
+    /// Нет связи и `Banned` состояние не меняют (D-14, D-25).
+    async fn poll_revoked(&mut self) -> bool {
+        let t = self.t.clone();
+        if t.device_status().await == DeviceStatus::Allowed {
+            t.clear_revoked().await;
+            true
+        } else {
+            false
         }
     }
 
