@@ -18,7 +18,8 @@ use trackly_infra::db::{pools::ReaderPool, writer_worker::WriterHandle};
 use trackly_infra::error_conversions::map_rusqlite;
 
 use crate::dto::link::{
-    BannedDeviceDto, InviteRowDto, LinkLoginRowDto, UserLinkStatusDto, INVITE_TTL_HOURS,
+    BannedDeviceDto, InviteRowDto, LinkDeviceRowDto, LinkLoginRowDto, UserLinkStatusDto,
+    INVITE_TTL_HOURS,
 };
 use crate::dto::printer::WsEvent;
 use crate::server::link_hub::LinkHub;
@@ -790,6 +791,83 @@ impl LinkService {
         Ok(())
     }
 
+    /// G-3 / D-13: запрет компьютера без привязки к входу (без входов, офлайн,
+    /// из использованного кода). Идемпотентен: дата первого запрета не затирается.
+    pub async fn ban_device(&self, device_id: &str, admin_id: i64) -> Result<(), AppError> {
+        let now = self.clock.unix_seconds();
+        let did = device_id.to_string();
+        let device = self
+            .writer
+            .execute(move |conn| {
+                let tx = db(conn.transaction())?;
+                let exists: Option<i64> = db(tx
+                    .query_row(
+                        "SELECT 1 FROM link_devices WHERE device_id = ?1",
+                        [&did],
+                        |r| r.get(0),
+                    )
+                    .optional())?;
+                if exists.is_none() {
+                    return Err(AppError::NotFound {
+                        entity: "link_device",
+                        id: 0,
+                    });
+                }
+                db(tx.execute(
+                    "UPDATE link_devices SET revoked_at_utc = ?1, revoked_by_user_id = ?2 \
+                     WHERE device_id = ?3 AND revoked_at_utc IS NULL",
+                    params![now, admin_id, did],
+                ))?;
+                db(tx.execute(
+                    "UPDATE link_logins SET revoked_at_utc = ?1, revoked_by_user_id = ?2 \
+                     WHERE device_id = ?3 AND revoked_at_utc IS NULL",
+                    params![now, admin_id, did],
+                ))?;
+                db(tx.commit())?;
+                Ok(did)
+            })
+            .await?;
+        self.hub.revoke_device(&device);
+        self.broadcast_link_changed("ban_device");
+        Ok(())
+    }
+
+    /// G-3: реестр всех компьютеров (в т.ч. запрещённых и без входов).
+    /// Запрещённые не выше активных, затем по last_seen убыв.
+    pub async fn list_device_dtos(&self) -> Result<Vec<LinkDeviceRowDto>, AppError> {
+        self.read(|conn| {
+            let mut st = db(conn.prepare(
+                "SELECT d.device_id, d.hostname, d.os, d.arch, d.client_version, u.full_name, \
+                        d.first_seen_utc, d.last_seen_utc, d.enrolled_via_invite_id, \
+                        EXISTS(SELECT 1 FROM link_logins l WHERE l.device_id = d.device_id \
+                                AND l.revoked_at_utc IS NULL), \
+                        d.revoked_at_utc \
+                   FROM link_devices d LEFT JOIN users u ON u.id = d.last_user_id \
+                  ORDER BY (d.revoked_at_utc IS NOT NULL), \
+                           COALESCE(d.last_seen_utc, d.first_seen_utc) DESC, d.device_id",
+            ))?;
+            let rows = db(st.query_map([], |r| {
+                let revoked: Option<i64> = r.get(10)?;
+                Ok(LinkDeviceRowDto {
+                    device_id: r.get(0)?,
+                    hostname: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    os: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                    arch: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                    client_version: r.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                    last_user_full_name: r.get(5)?,
+                    first_seen_at: r.get(6)?,
+                    last_seen_at: r.get(7)?,
+                    enrolled_via_invite_id: r.get(8)?,
+                    has_active_login: r.get(9)?,
+                    banned: revoked.is_some(),
+                    revoked_at: revoked,
+                })
+            }))?;
+            db(rows.collect::<rusqlite::Result<Vec<_>>>())
+        })
+        .await
+    }
+
     /// D-12: все входы пользователя. `ban_devices=false` — блокировка
     /// пользователя (устройства остаются доступными другим).
     pub async fn revoke_user_logins(
@@ -914,7 +992,7 @@ impl LinkService {
         self.read(move |conn| {
             let mut st = db(conn.prepare(
                 "SELECT i.id, i.created_at_utc, u.full_name, i.expires_at_utc, i.used_at_utc, \
-                        i.revoked_at_utc, d.hostname \
+                        i.revoked_at_utc, d.hostname, i.used_by_device_id \
                    FROM link_invites i \
                    LEFT JOIN users u ON u.id = i.created_by_user_id \
                    LEFT JOIN link_devices d ON d.device_id = i.used_by_device_id \
@@ -932,6 +1010,7 @@ impl LinkService {
                         expires_at: expires,
                         status: invite_status(now, expires, used, revoked).to_string(),
                         used_by_hostname: r.get(6)?,
+                        used_by_device_id: r.get(7)?,
                     },
                     used,
                     revoked,

@@ -45,6 +45,8 @@ pub struct InviteRowDto {
     /// `active` | `used` | `expired` | `revoked`.
     pub status: String,
     pub used_by_hostname: Option<String>,
+    /// Компьютер, выданный по коду (для запрета из строки кода).
+    pub used_by_device_id: Option<String>,
 }
 
 /// Активный вход Link.
@@ -73,6 +75,28 @@ pub struct BannedDeviceDto {
     pub last_user_full_name: Option<String>,
     #[specta(type = i32)]
     pub revoked_at: i64,
+}
+
+/// Строка реестра всех компьютеров Link (без секретов и IP).
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkDeviceRowDto {
+    pub device_id: String,
+    pub hostname: String,
+    pub os: String,
+    pub arch: String,
+    pub client_version: String,
+    pub last_user_full_name: Option<String>,
+    #[specta(type = i32)]
+    pub first_seen_at: i64,
+    #[specta(type = Option<i32>)]
+    pub last_seen_at: Option<i64>,
+    #[specta(type = Option<i32>)]
+    pub enrolled_via_invite_id: Option<i64>,
+    pub has_active_login: bool,
+    pub banned: bool,
+    #[specta(type = Option<i32>)]
+    pub revoked_at: Option<i64>,
 }
 
 /// Счётчик активных входов пользователя (карточка пользователя).

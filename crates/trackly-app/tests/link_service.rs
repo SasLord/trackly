@@ -394,3 +394,118 @@ async fn revoke_tears_down_hub_after_commit() {
     ctx.link.revoke_user_logins(uid, adm, false).await.unwrap();
     assert!(t2.is_cancelled());
 }
+
+// --- G-3: запрет компьютера без входа, реестр, used_by_device_id ---------------
+
+#[tokio::test]
+async fn ban_device_without_login_and_allow_lifts() {
+    let (ctx, _d) = build_ctx().await;
+    let adm = seed_user(&ctx, "lk_adm20", "Смирнов С.С.", "admin").await;
+    let sec = enrolled(&ctx, adm, "Тест-ПК-1").await;
+    ctx.link.ban_device("Тест-ПК-1", adm).await.unwrap();
+    assert!(matches!(
+        ctx.link.verify_device("Тест-ПК-1", &sec).await,
+        Err(DeviceError::Banned)
+    ));
+    ctx.link.allow_device("Тест-ПК-1").await.unwrap();
+    ctx.link.verify_device("Тест-ПК-1", &sec).await.unwrap();
+}
+
+#[tokio::test]
+async fn ban_device_revokes_all_logins() {
+    let (ctx, _d) = build_ctx().await;
+    let adm = seed_user(&ctx, "lk_adm21", "Смирнов С.С.", "admin").await;
+    let u1 = seed_user(&ctx, "lk_u21a", "Иванов И.И.", "employee").await;
+    let u2 = seed_user(&ctx, "lk_u21b", "Петров П.П.", "employee").await;
+    enrolled(&ctx, adm, "Тест-ПК-2").await;
+    let a = ctx
+        .link
+        .record_login("Тест-ПК-2", u1, LoginMethod::Password)
+        .await
+        .unwrap();
+    let b = ctx
+        .link
+        .record_login("Тест-ПК-2", u2, LoginMethod::Password)
+        .await
+        .unwrap();
+    ctx.link.ban_device("Тест-ПК-2", adm).await.unwrap();
+    assert!(!ctx.link.is_login_valid(a.login_id).await.unwrap());
+    assert!(!ctx.link.is_login_valid(b.login_id).await.unwrap());
+    assert!(matches!(
+        ctx.link
+            .resume_by_token(&a.device_token.unwrap(), "Тест-ПК-2")
+            .await,
+        Err(ResumeError::Revoked) | Err(ResumeError::Invalid)
+    ));
+}
+
+#[tokio::test]
+async fn ban_device_tears_down_hub_and_idempotent() {
+    let (ctx, _d) = build_ctx().await;
+    let adm = seed_user(&ctx, "lk_adm22", "Смирнов С.С.", "admin").await;
+    let uid = seed_user(&ctx, "lk_u22", "Иванов И.И.", "employee").await;
+    enrolled(&ctx, adm, "Тест-ПК-3").await;
+    enrolled(&ctx, adm, "Тест-ПК-4").await;
+    let t1 = ctx.link_hub.register("Тест-ПК-3", uid);
+    let t2 = ctx.link_hub.register("Тест-ПК-4", uid);
+    // Неизвестный id: NotFound, хаб не тронут.
+    assert!(matches!(
+        ctx.link.ban_device("нет-такого", adm).await,
+        Err(trackly_core::error::AppError::NotFound { .. })
+    ));
+    assert!(!t1.is_cancelled());
+    ctx.link.ban_device("Тест-ПК-3", adm).await.unwrap();
+    assert!(t1.is_cancelled() && !t2.is_cancelled());
+    sql_exec(
+        &ctx,
+        "UPDATE link_devices SET revoked_at_utc = ?1 WHERE device_id = 'Тест-ПК-3'",
+        1234,
+    )
+    .await;
+    ctx.link.ban_device("Тест-ПК-3", adm).await.unwrap();
+    let again = ctx.link.list_banned_dtos().await.unwrap()[0].revoked_at;
+    assert_eq!(again, 1234, "дата первого запрета не затирается");
+}
+
+#[tokio::test]
+async fn list_device_dtos_registry_shape_and_order() {
+    let (ctx, _d) = build_ctx().await;
+    let adm = seed_user(&ctx, "lk_adm23", "Смирнов С.С.", "admin").await;
+    let uid = seed_user(&ctx, "lk_u23", "Иванов И.И.", "employee").await;
+    enrolled(&ctx, adm, "Тест-ПК-5").await;
+    enrolled(&ctx, adm, "Тест-ПК-6").await;
+    enrolled(&ctx, adm, "Тест-ПК-7").await;
+    ctx.link
+        .record_login("Тест-ПК-5", uid, LoginMethod::Password)
+        .await
+        .unwrap();
+    ctx.link.ban_device("Тест-ПК-6", adm).await.unwrap();
+    let rows = ctx.link.list_device_dtos().await.unwrap();
+    assert_eq!(rows.len(), 3);
+    // Запрещённый — последним.
+    assert_eq!(rows[2].device_id, "Тест-ПК-6");
+    assert!(rows[2].banned && rows[2].revoked_at.is_some());
+    let r5 = rows.iter().find(|r| r.device_id == "Тест-ПК-5").unwrap();
+    assert!(r5.has_active_login && !r5.banned);
+    assert_eq!(r5.last_user_full_name.as_deref(), Some("Иванов И.И."));
+    assert_eq!(r5.os, "windows");
+    assert!(r5.enrolled_via_invite_id.is_some());
+    let r7 = rows.iter().find(|r| r.device_id == "Тест-ПК-7").unwrap();
+    assert!(!r7.has_active_login);
+}
+
+#[tokio::test]
+async fn invite_row_carries_used_by_device_id() {
+    let (ctx, _d) = build_ctx().await;
+    let adm = seed_user(&ctx, "lk_adm24", "Смирнов С.С.", "admin").await;
+    let (_, secret, _) = invite(&ctx, adm).await;
+    let (_, _unused, _) = invite(&ctx, adm).await;
+    ctx.link.enroll(&secret, meta("Тест-ПК-8")).await.unwrap();
+    let rows = ctx.link.list_invite_dtos().await.unwrap();
+    let used: Vec<_> = rows.iter().filter(|r| r.status == "used").collect();
+    let active: Vec<_> = rows.iter().filter(|r| r.status == "active").collect();
+    assert_eq!(used.len(), 1);
+    assert_eq!(used[0].used_by_device_id.as_deref(), Some("Тест-ПК-8"));
+    assert_eq!(active.len(), 1);
+    assert!(active[0].used_by_device_id.is_none());
+}
