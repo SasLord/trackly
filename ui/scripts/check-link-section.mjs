@@ -15,6 +15,9 @@
 //        подтверждение отзыва входа и попап кода рендерятся в LinkPage;
 //   [S6] UserFormModal: секция «Отозвать входы Link» + вызов users_revoke_link/userRevoke,
 //        без вложенного <Modal (подтверждение только инлайн);
+//   [S7] ComputersTab: принимает и вызывает onBan, без Modal и <select; LinkPage держит
+//        Modal «Запретить компьютер» и вызывает devicesBan;
+//   [S7b] InvitesTab: used_by_device_id (usedByDeviceId) и кнопка «Запретить компьютер»;
 //   [S5] нет литеральных цветов (#hex, rgb(, hsl() в разметке и <style>.
 // --selftest: мутанты РЕАЛЬНЫХ файлов обязаны краснеть, чистые — зеленеть.
 //
@@ -35,11 +38,16 @@ const LINK_FILES = [
   'LinkPage.svelte',
   'LoginsTab.svelte',
   'InvitesTab.svelte',
+  'ComputersTab.svelte',
   'InviteModal.svelte',
   'linkApi.ts',
 ].map((f) => `${LINK_DIR}/${f}`);
 const USER_FORM = 'src/features/users/UserFormModal.svelte';
-const TAB_FILES = new Set([`${LINK_DIR}/LoginsTab.svelte`, `${LINK_DIR}/InvitesTab.svelte`]);
+const TAB_FILES = new Set([
+  `${LINK_DIR}/LoginsTab.svelte`,
+  `${LINK_DIR}/InvitesTab.svelte`,
+  `${LINK_DIR}/ComputersTab.svelte`,
+]);
 
 function balanced(src, openIdx, open, close) {
   let depth = 0;
@@ -129,6 +137,28 @@ export function scan(files) {
   const lp = get(`${LINK_DIR}/LinkPage.svelte`);
   if (lp !== undefined && !/<Modal\b|<InviteModal\b/.test(stripComments(lp)))
     v.push('[S4] LinkPage: нет Modal/InviteModal на уровне страницы');
+
+  // S7
+  const ct = get(`${LINK_DIR}/ComputersTab.svelte`);
+  if (ct !== undefined) {
+    const code = stripComments(ct);
+    if (!/\bonBan\s*:\s*\(/.test(code) || !/\bonBan\(/.test(code))
+      v.push('[S7] ComputersTab: не принимает/не вызывает колбэк onBan');
+    if (/\bModal\b/.test(code)) v.push('[S7] ComputersTab: Modal во вкладке — только в LinkPage');
+    if (/<select\b/i.test(code)) v.push('[S7] ComputersTab: нативный <select');
+  }
+  if (lp !== undefined) {
+    const code = stripComments(lp);
+    if (!/title="Запретить компьютер\?"/.test(code))
+      v.push('[S7] LinkPage: нет Modal «Запретить компьютер»');
+    if (!/\bdevicesBan\(/.test(code)) v.push('[S7] LinkPage: нет вызова devicesBan');
+  }
+  const it = get(`${LINK_DIR}/InvitesTab.svelte`);
+  if (it !== undefined) {
+    const code = stripComments(it);
+    if (!/usedByDeviceId/.test(code) || !/Запретить компьютер/.test(code))
+      v.push('[S7b] InvitesTab: нет usedByDeviceId/кнопки «Запретить компьютер»');
+  }
 
   // S6
   const uf = get(USER_FORM);
@@ -264,6 +294,66 @@ function selftest() {
         'uf-modal',
       ),
       /\[S6\].*вложенный/,
+    ],
+    [
+      'LinkPage без devicesBan',
+      mutate(
+        real,
+        `${LINK_DIR}/LinkPage.svelte`,
+        'await linkApi.devicesBan(',
+        'await linkApi.devicesBanX(',
+        'lp-ban',
+      ),
+      /\[S7\].*devicesBan/,
+    ],
+    [
+      'ComputersTab без onBan',
+      mutate(real, `${LINK_DIR}/ComputersTab.svelte`, 'onBan: (', 'onBanX: (', 'ct-onban'),
+      /\[S7\].*onBan/,
+    ],
+    [
+      'Modal в ComputersTab',
+      mutate(
+        real,
+        `${LINK_DIR}/ComputersTab.svelte`,
+        '<script lang="ts">',
+        '<Modal open={false} title="x" onClose={() => {}} />\n<script lang="ts">',
+        'ct-modal',
+      ),
+      /\[S7\].*Modal/,
+    ],
+    [
+      'Modal в ComputersTab краснит и S4',
+      mutate(
+        real,
+        `${LINK_DIR}/ComputersTab.svelte`,
+        '<script lang="ts">',
+        '<Modal open={false} title="x" onClose={() => {}} />\n<script lang="ts">',
+        'ct-modal4',
+      ),
+      /\[S4\].*во вкладке/,
+    ],
+    [
+      'нативный select в ComputersTab',
+      mutate(
+        real,
+        `${LINK_DIR}/ComputersTab.svelte`,
+        '<script lang="ts">',
+        '<select></select>\n<script lang="ts">',
+        'ct-select',
+      ),
+      /\[S7\].*select/,
+    ],
+    [
+      'InvitesTab без «Запретить компьютер»',
+      mutate(
+        real,
+        `${LINK_DIR}/InvitesTab.svelte`,
+        '                Запретить компьютер\n',
+        '                Запретить\n',
+        'it-ban',
+      ),
+      /\[S7b\]/,
     ],
   ];
   let bad = 0;
