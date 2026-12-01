@@ -80,6 +80,8 @@ pub struct TlsInfo {
     pub spki_fingerprint_hex: String,
     /// DNS-имена из SAN работающего сертификата (G-5).
     pub san_dns_names: Vec<String>,
+    /// Самоподписанный сертификат Trackly: его SAN — имя машины сервера.
+    pub self_signed: bool,
     /// Bind-адрес сервера.
     pub host: String,
     /// Порт сервера.
@@ -93,6 +95,7 @@ impl TlsInfo {
             fingerprint_hex: bundle.fingerprint_hex.clone(),
             spki_fingerprint_hex: bundle.spki_fingerprint_hex.clone(),
             san_dns_names: bundle.san_dns_names.clone(),
+            self_signed: bundle.self_signed,
             host: host.to_string(),
             port,
         }
@@ -100,7 +103,14 @@ impl TlsInfo {
 
     /// Адрес для кода-приглашения (G-5): первое DNS-имя SAN, не `localhost`,
     /// не IP-литерал и не wildcard. Доменный вход возможен только по имени (SPN).
+    ///
+    /// Только для собственного сертификата (`cert_path`): SAN самоподписанного
+    /// содержит имя машины сервера (например `<ноутбук>.local`), которое клиенты в
+    /// сети не разрешат, поэтому для него — `None` и прежний адрес сервера.
     pub fn invite_host(&self) -> Option<String> {
+        if self.self_signed {
+            return None;
+        }
         self.san_dns_names
             .iter()
             .find(|n| {
@@ -413,6 +423,7 @@ mod invite_host_tests {
             fingerprint_hex: String::new(),
             spki_fingerprint_hex: String::new(),
             san_dns_names: names.iter().map(|s| s.to_string()).collect(),
+            self_signed: false,
             host: "192.0.2.10".into(),
             port: 8443,
         }
@@ -428,6 +439,31 @@ mod invite_host_tests {
         ]);
         assert_eq!(i.invite_host().as_deref(), Some("trackly.example.local"));
         assert_eq!(info(&["localhost", "*.example.local"]).invite_host(), None);
+    }
+
+    #[test]
+    fn self_signed_flag_suppresses_san_name() {
+        let mut i = info(&["machine-name.local"]);
+        assert_eq!(i.invite_host().as_deref(), Some("machine-name.local"));
+        i.self_signed = true;
+        assert_eq!(i.invite_host(), None);
+    }
+
+    #[test]
+    fn self_signed_bundles_are_flagged() {
+        tls::ensure_crypto_provider();
+        let b = tls::generate_self_signed("192.0.2.10").unwrap();
+        assert!(b.self_signed);
+        let dir = tempfile::tempdir().unwrap();
+        let first = tls::load_or_generate_self_signed(dir.path(), "192.0.2.10").unwrap();
+        assert!(first.self_signed);
+        // Повторный старт: сертификат загружен с диска — признак сохраняется.
+        let reloaded = tls::load_or_generate_self_signed(dir.path(), "192.0.2.10").unwrap();
+        assert!(reloaded.self_signed);
+        assert_eq!(
+            TlsInfo::from_bundle(&reloaded, "192.0.2.10", 8443).invite_host(),
+            None
+        );
     }
 
     #[test]

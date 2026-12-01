@@ -126,6 +126,10 @@ fn icon_bytes(kind: IconKind) -> &'static [u8] {
     }
 }
 
+/// Template-значок macOS (чёрный с альфой) система сама перекрашивает под светлую и
+/// тёмную строку меню.
+const IS_TEMPLATE_ICON: bool = cfg!(target_os = "macos");
+
 fn load_icon(kind: IconKind) -> tauri::Result<Image<'static>> {
     Image::from_bytes(icon_bytes(kind))
 }
@@ -221,9 +225,7 @@ pub fn build_tray(
                 toggle_main_window(tray.app_handle());
             }
         });
-    #[cfg(target_os = "macos")]
-    let builder = builder.icon_as_template(true);
-    builder.build(app)
+    builder.icon_as_template(IS_TEMPLATE_ICON).build(app)
 }
 
 /// Обновить значок, подсказку и меню под новое состояние. Перезапуск Explorer
@@ -236,7 +238,9 @@ pub fn update_tray(
     let Some(tray) = app.tray_by_id(TRAY_ID) else {
         return Ok(());
     };
-    tray.set_icon(Some(load_icon(icon_kind_for(state))?))?;
+    // macOS: `set_icon` сбрасывает признак template, и значок становится чёрным на тёмной
+    // строке меню. Ставим значок и признак атомарно (на Windows/Linux — обычный set_icon).
+    tray.set_icon_with_as_template(Some(load_icon(icon_kind_for(state))?), IS_TEMPLATE_ICON)?;
     tray.set_tooltip(Some(tooltip_for(state)))?;
     tray.set_menu(Some(build_menu(app, state, last_user)?))?;
     Ok(())

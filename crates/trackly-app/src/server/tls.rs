@@ -46,6 +46,9 @@ pub struct TlsBundle {
     pub spki_fingerprint_hex: String,
     /// DNS-имена из SAN листа (G-5): источник адреса по умолчанию для кода-приглашения.
     pub san_dns_names: Vec<String>,
+    /// Самоподписанный сертификат Trackly (не `cert_path`). Его SAN содержит имя
+    /// машины сервера, которое клиенту в коде приглашения не подставляется.
+    pub self_signed: bool,
     /// PEM-encoded сертификат — для сохранения на диск при первом запуске.
     pub cert_pem: String,
     /// PEM-encoded приватный ключ — для сохранения на диск (перезагрузка).
@@ -273,6 +276,7 @@ fn bundle_from_rcgen(
         fingerprint_hex,
         spki_fingerprint_hex,
         san_dns_names,
+        self_signed: true,
         cert_pem,
         key_pem,
     })
@@ -319,7 +323,9 @@ pub fn load_or_generate_self_signed(
     let sans_path = dir.join(SELF_SIGNED_SANS_FILE);
     let wanted = collect_subject_alt_names(host);
 
-    if let Some(bundle) = try_load_saved(&cert_path, &key_path, &sans_path, &wanted) {
+    if let Some(mut bundle) = try_load_saved(&cert_path, &key_path, &sans_path, &wanted) {
+        // Загружен с диска через общий загрузчик PEM: это всё равно наш самоподписанный.
+        bundle.self_signed = true;
         tracing::info!(
             path = %cert_path.display(),
             "TLS: переиспользован сохранённый самоподписанный сертификат"
@@ -551,6 +557,7 @@ pub fn load_from_pem(cert_pem: &str, key_pem: &str) -> anyhow::Result<TlsBundle>
         fingerprint_hex,
         spki_fingerprint_hex,
         san_dns_names,
+        self_signed: false,
         cert_pem: cert_pem.to_string(),
         key_pem: key_pem.to_string(),
     })

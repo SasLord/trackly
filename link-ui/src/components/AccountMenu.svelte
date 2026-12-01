@@ -3,7 +3,6 @@
   // меню - ActionMenu trigger="none" (общий примитив не менялся).
   import ActionMenu from '@trackly/kit/components/ActionMenu.svelte';
   import { logout, quit } from '../lib/linkApi';
-  import ResetEnrollmentModal from './ResetEnrollmentModal.svelte';
   import type { LoginMethod } from '../lib/linkState';
 
   type Connection = 'connected' | 'connecting' | 'offline';
@@ -15,8 +14,6 @@
     connection: Connection;
     /** Linux без трея: добавляет «Закрыть Link» (D-20). */
     showQuit?: boolean;
-    /** false при машинном link.toml (D-26): вместо пункта сброса — заметка. */
-    resetAvailable?: boolean;
   }
 
   const {
@@ -25,13 +22,11 @@
     server,
     connection,
     showQuit = false,
-    resetAvailable = false,
   }: Props = $props();
 
   let menu = $state<{ openAt: (x: number, y: number) => void } | null>(null);
   let btn = $state<HTMLButtonElement | null>(null);
   let expanded = $state(false);
-  let resetOpen = $state(false);
 
   const STATE_WORD: Record<Connection, string> = {
     connected: 'В сети',
@@ -102,15 +97,6 @@
     </div>
     <hr />
     <button type="button" role="menuitem" onclick={doLogout}>Выйти из учётной записи</button>
-    {#if resetAvailable}
-      <button type="button" role="menuitem" onclick={() => (resetOpen = true)}
-        >Подключиться заново…</button
-      >
-    {:else}
-      <p class="menu-note">
-        Подключение задано администратором. Сменить сервер можно только у него.
-      </p>
-    {/if}
     {#if showQuit}
       <hr />
       <button type="button" role="menuitem" onclick={() => quit().catch(() => {})}
@@ -118,7 +104,6 @@
       >
     {/if}
   </ActionMenu>
-  <ResetEnrollmentModal open={resetOpen} onClose={() => (resetOpen = false)} />
 </div>
 
 <style lang="scss">
@@ -204,14 +189,6 @@
     font-weight: var(--tr-font-weight-body-strong);
     color: var(--tr-text-primary);
     overflow-wrap: anywhere;
-  }
-
-  .menu-note {
-    margin: 0;
-    padding: var(--tr-space-xs) var(--tr-space-sm);
-    max-width: 280px;
-    font-size: var(--tr-font-size-caption);
-    color: var(--tr-text-secondary);
   }
 
   .menu-account-meta {

@@ -72,6 +72,7 @@ async fn fake_server_with_sans(ctx: &AppCtx, sans: &[&str]) {
         fingerprint_hex: link_proto::fmt_colon_upper(&[1u8; 32]),
         spki_fingerprint_hex: link_proto::fmt_colon_upper(&SPKI),
         san_dns_names: sans.iter().map(|n| (*n).to_string()).collect(),
+        self_signed: false,
         host: "0.0.0.0".into(),
         port: 8443,
     };

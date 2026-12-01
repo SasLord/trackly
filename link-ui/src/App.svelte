@@ -37,7 +37,6 @@
         server={st.server}
         connection={st.kind === 'connected' ? 'connected' : 'offline'}
         {showQuit}
-        {resetAvailable}
       />
       <div class="theme-cell"><ThemeSwitcher /></div>
     </header>
