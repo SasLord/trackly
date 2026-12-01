@@ -17,6 +17,7 @@ yanked = "deny"
 # RUSTSEC-2026-0459 (SQLite) здесь НЕ игнорируется — закрыт обновлением rusqlite 0.41.
 ignore = [
     { id = "RUSTSEC-2023-0071", reason = "rsa (Marvin, тайминг) приходит только через sspi/picky (Kerberos-SSO), патча в зафиксированной rc-версии нет, sspi пинит rsa =0.10.0-rc.18. Атака требует наблюдения таймингов RSA-расшифровки по сети; сервис её не выставляет. Пересмотреть: при выходе sspi с обновлённым rsa, не позднее 2027-02-24." },
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek =5.0.0-rc.1 приходит только через sspi/picky (Kerberos-SSO), версию пинит upstream. Ошибка только в AVX-512-бэкенде; для 5.0.0-rc.1 он включается лишь через --cfg curve25519_dalek_backend=\"unstable_avx512\" на nightly. Сборка — stable (rust-toolchain.toml), такого cfg в репо нет. Пересмотреть: при выходе sspi/picky с curve25519-dalek >5.0.0, не позднее 2027-02-24." },
     { id = "RUSTSEC-2026-0192", reason = "ttf-parser unmaintained (не уязвимость): парсит только шрифты, встроенные в бинарник (krilla/rustybuzz) и dev-тесты lopdf; замена skrifa требует смены krilla/lopdf upstream. Пересмотреть: при выходе krilla/lopdf без ttf-parser, не позднее 2027-02-24." },
 ]
 
@@ -43,6 +44,9 @@ exceptions = [
     # exemption cannot silently spread to other crates. Reached transitively:
     # reqwest -> hyper-rustls -> webpki-roots.
     { allow = ["CDLA-Permissive-2.0"], name = "webpki-roots" },
+    # Same Mozilla CA root store as DER certificates (data, not code). Reached
+    # transitively: reqwest 0.13 -> rustls-platform-verifier -> webpki-root-certs.
+    { allow = ["CDLA-Permissive-2.0"], name = "webpki-root-certs" },
 ]
 
 [bans]
