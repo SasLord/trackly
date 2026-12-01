@@ -107,7 +107,7 @@
 | 39–41.13 | v1.4 | 443/443 | Complete | 2026-11-25 (см. архив) |
 | 42. Основа монорепо, ADR и пилот | v1.5 | 19/19 | Complete | 2026-11-26 |
 | 43. Надёжная доставка событий | v1.5 | 21/21 | Complete    | 2026-11-27 |
-| 44. Link — транспорт, пин и вход | v1.5 | 23/31 | In Progress|  |
+| 44. Link — транспорт, пин и вход | v1.5 | 24/31 | In Progress|  |
 | 45. Дистрибуция и автообновление Link | v1.5 | 0/? | Not started | - |
 | 46. Дизайн-прототипы чата и Link | v1.5 | 0/? | Not started | - |
 | 47. Чат — серверная модель | v1.5 | 0/? | Not started | - |
@@ -325,7 +325,7 @@ Plans:
 - [x] 44-23-PLAN.md — G-2 (сервер): публичный маршрут link_device_status
 
 **Wave 2**
-- [ ] 44-24-PLAN.md — G-6: Devices/Places/Groups/Link на PageBody и гейт check-page-body
+- [x] 44-24-PLAN.md — G-6: Devices/Places/Groups/Link на PageBody и гейт check-page-body
 - [ ] 44-25-PLAN.md — G-3 (сервер): ban_device, реестр компьютеров, маршруты и команды
 - [ ] 44-26-PLAN.md — G-2 (клиент): опрос статуса в Revoked
 
