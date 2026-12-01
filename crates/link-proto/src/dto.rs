@@ -13,6 +13,7 @@ pub const REVOKED_CLOSE_CODE: u16 = 4401;
 
 pub const LINK_REVOKED: &str = "LINK_REVOKED";
 pub const LINK_DEVICE_BANNED: &str = "LINK_DEVICE_BANNED";
+pub const LINK_DEVICE_EXISTS: &str = "LINK_DEVICE_EXISTS";
 pub const LINK_INVITE_INVALID: &str = "LINK_INVITE_INVALID";
 pub const LINK_INVITE_EXPIRED: &str = "LINK_INVITE_EXPIRED";
 pub const LINK_INVITE_USED: &str = "LINK_INVITE_USED";
@@ -49,6 +50,13 @@ impl std::fmt::Debug for EnrollRequest {
             .field("hostname", &self.hostname)
             .finish_non_exhaustive()
     }
+}
+
+/// Ответ `link_device_status`: запрещено ли устройство. Больше ничего (D-14).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceStatusResponse {
+    pub banned: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -176,6 +184,13 @@ mod tests {
         assert!(!keys.iter().any(|k| k.contains("user") || k == "login"));
         assert!(j.get("deviceId").is_some() && j.get("clientVersion").is_some());
         assert!(!format!("{r:?}").contains("\"s\""));
+    }
+
+    #[test]
+    fn device_status_response_shape() {
+        let j = serde_json::to_value(DeviceStatusResponse { banned: true }).unwrap();
+        assert_eq!(j, serde_json::json!({ "banned": true }));
+        assert_eq!(LINK_DEVICE_EXISTS, "LINK_DEVICE_EXISTS");
     }
 
     #[test]

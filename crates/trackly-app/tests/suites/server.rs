@@ -27,6 +27,8 @@ mod im_ws_fanout;
 mod link_admin;
 #[path = "../link_auth.rs"]
 mod link_auth;
+#[path = "../link_device_status.rs"]
+mod link_device_status;
 #[path = "../link_enroll.rs"]
 mod link_enroll;
 #[path = "../link_revoke.rs"]

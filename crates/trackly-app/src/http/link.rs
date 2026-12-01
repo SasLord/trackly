@@ -17,10 +17,11 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use link_proto::{
-    EnrollRequest, EnrollResponse, LinkAuthResponse, LinkError, LinkLoginRequest, LinkMethod,
-    LinkUser, ResumeRequest, HEADER_DEVICE, HEADER_SECRET, LINK_BAD_CREDENTIALS,
-    LINK_DEVICE_BANNED, LINK_INVITE_EXPIRED, LINK_INVITE_INVALID, LINK_INVITE_USED, LINK_REVOKED,
-    LINK_SSO_DENIED, LINK_SSO_DISABLED, LINK_USER_BLOCKED,
+    DeviceStatusResponse, EnrollRequest, EnrollResponse, LinkAuthResponse, LinkError,
+    LinkLoginRequest, LinkMethod, LinkUser, ResumeRequest, HEADER_DEVICE, HEADER_SECRET,
+    LINK_BAD_CREDENTIALS, LINK_DEVICE_BANNED, LINK_DEVICE_EXISTS, LINK_INVITE_EXPIRED,
+    LINK_INVITE_INVALID, LINK_INVITE_USED, LINK_REVOKED, LINK_SSO_DENIED, LINK_SSO_DISABLED,
+    LINK_USER_BLOCKED,
 };
 use tower_sessions::{Expiry, Session};
 use trackly_core::error::AppError;
@@ -45,17 +46,17 @@ pub const SESSION_DEVICE_KEY: &str = "link_device_id";
 pub const SESSION_LOGIN_KEY: &str = "link_login_id";
 
 /// Имена публичных маршрутов Link (вне session-гейта). Остальные `link_*` — админ-API.
-pub const PUBLIC_ROUTES: [&str; 5] = [
+pub const PUBLIC_ROUTES: [&str; 6] = [
     "link_enroll",
     "link_auth_login",
     "link_auth_sso",
     "link_resume",
     "link_logout",
+    "link_device_status",
 ];
 
 const LINK_BAD_REQUEST: &str = "LINK_BAD_REQUEST";
 const LINK_DEVICE_UNKNOWN: &str = "LINK_DEVICE_UNKNOWN";
-const LINK_DEVICE_EXISTS: &str = "LINK_DEVICE_EXISTS";
 const LINK_SSO_CHALLENGE: &str = "LINK_SSO_CHALLENGE";
 const LINK_NO_SESSION: &str = "LINK_NO_SESSION";
 const LINK_INTERNAL: &str = "LINK_INTERNAL";
@@ -417,6 +418,41 @@ pub async fn handler_sso(
 }
 
 // ---------------------------------------------------------------------------
+// link_device_status
+// ---------------------------------------------------------------------------
+
+/// `POST /api/v1/link_device_status` — запрещено ли устройство (G-2). Только
+/// сообщает статус (D-13: снимает запрет лишь администратор), без сессии (D-14).
+pub async fn handler_device_status(
+    State(ctx): State<AppCtx>,
+    connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+) -> Response {
+    let get = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+    };
+    let (Some(device_id), Some(secret)) = (get(HEADER_DEVICE), get(HEADER_SECRET)) else {
+        return device_err(DeviceError::Unknown);
+    };
+    let ip = peer_ip(&connect_info);
+    match ctx
+        .link
+        .verify_device_from(device_id, secret, ip.as_deref())
+        .await
+    {
+        Ok(()) => (StatusCode::OK, Json(DeviceStatusResponse { banned: false })).into_response(),
+        Err(DeviceError::Banned) => {
+            (StatusCode::OK, Json(DeviceStatusResponse { banned: true })).into_response()
+        }
+        Err(e) => device_err(e),
+    }
+}
+
+// ---------------------------------------------------------------------------
 // link_resume
 // ---------------------------------------------------------------------------
 
@@ -690,10 +726,14 @@ pub fn router() -> Router<AppCtx> {
     let login = Router::new()
         .route("/api/v1/link_auth_login", post(handler_login))
         .route_layer(own_governor!());
+    let status = Router::new()
+        .route("/api/v1/link_device_status", post(handler_device_status))
+        .route_layer(own_governor!());
     Router::new()
         .merge(admin_router())
         .merge(enroll)
         .merge(login)
+        .merge(status)
         .route("/api/v1/link_auth_sso", get(handler_sso))
         .route("/api/v1/link_resume", post(handler_resume))
         .route("/api/v1/link_logout", post(handler_logout))
