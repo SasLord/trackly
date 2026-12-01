@@ -218,7 +218,7 @@ use std::time::SystemTime;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, Mutex};
 
-use link_proto::dto::LINK_REVOKED;
+use link_proto::dto::{DeviceStatusResponse, LINK_REVOKED};
 
 use crate::authflow::{AuthFlow, Platform};
 use crate::backoff::{Backoff, SleepDetector, WakeSignal};
@@ -230,6 +230,20 @@ use crate::ws_client::{WsConn, WsError, WsFrame};
 
 /// Путь WS-эндпоинта сервера.
 pub const WS_PATH: &str = "/api/v1/ws";
+
+/// Путь опроса статуса устройства (G-2): работает без сессии, по device_id/device_secret.
+pub const PATH_DEVICE_STATUS: &str = "/api/v1/link_device_status";
+
+/// Ответ сервера на опрос статуса устройства.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceStatus {
+    /// Запрет действует.
+    Banned,
+    /// Запрета нет (администратор нажал «Разрешить»).
+    Allowed,
+    /// Нет связи/ошибка/несовпадение пина: состояние не меняется (D-25).
+    Unknown,
+}
 
 /// Живое WS-соединение (абстракция над `WsConn` для тестов).
 pub trait Connection: Send {
@@ -253,6 +267,14 @@ pub trait Transport: Send + Sync + 'static {
     fn revoke(&self) -> impl Future<Output = ()> + Send;
     /// «Выйти» (D-11).
     fn logout(&self) -> impl Future<Output = AuthResult> + Send;
+    /// Спросить сервер, запрещено ли устройство (G-2). По умолчанию «нет ответа».
+    fn device_status(&self) -> impl Future<Output = DeviceStatus> + Send {
+        async { DeviceStatus::Unknown }
+    }
+    /// Сбросить локальный признак отзыва после `Allowed` (G-2). По умолчанию ничего.
+    fn clear_revoked(&self) -> impl Future<Output = ()> + Send {
+        async {}
+    }
 }
 
 /// Боевой транспорт: `AuthFlow` + `LinkHttp` + `ws_client::connect`.
@@ -309,6 +331,28 @@ impl Transport for RealTransport {
             platform: self.platform,
         };
         flow.logout().await
+    }
+
+    async fn device_status(&self) -> DeviceStatus {
+        match self
+            .http
+            .post_json::<_, DeviceStatusResponse>(PATH_DEVICE_STATUS, &serde_json::json!({}))
+            .await
+        {
+            Ok(r) if r.banned => DeviceStatus::Banned,
+            Ok(_) => DeviceStatus::Allowed,
+            Err(e) => {
+                tracing::debug!("опрос link_device_status не удался: {e}");
+                DeviceStatus::Unknown
+            }
+        }
+    }
+
+    async fn clear_revoked(&self) {
+        let mut local = self.local.lock().await;
+        if let Err(e) = local.set_revoked(false) {
+            tracing::warn!("не удалось сбросить признак отзыва: {e}");
+        }
     }
 }
 
