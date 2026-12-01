@@ -17,9 +17,12 @@
     error: boolean;
     onIssue: () => void;
     onChanged: () => void | Promise<void>;
+    onBanComputer: (deviceId: string, hostname: string) => void;
+    onGoToComputer: (deviceId: string) => void;
   }
 
-  const { invites, loading, error, onIssue, onChanged }: Props = $props();
+  const { invites, loading, error, onIssue, onChanged, onBanComputer, onGoToComputer }: Props =
+    $props();
 
   const STATUS: Record<string, { label: string; variant: 'success' | 'default' }> = {
     active: { label: 'Активен', variant: 'success' },
@@ -76,9 +79,29 @@
         <td>{row.createdByFullName}</td>
         <td>{formatDateTimeShort(row.expiresAt)}</td>
         <td><Badge variant={st.variant}>{st.label}</Badge></td>
-        <td class:tr-mono={row.usedByHostname}>{row.usedByHostname ?? '—'}</td>
+        <td class:tr-mono={row.usedByHostname}>
+          {#if row.usedByDeviceId}
+            {@const devId = row.usedByDeviceId}
+            <Button variant="ghost" size="sm" onclick={() => onGoToComputer(devId)}>
+              {row.usedByHostname ?? devId}
+            </Button>
+          {:else}
+            {row.usedByHostname ?? '—'}
+          {/if}
+        </td>
         <td class="actions">
-          {#if row.status === 'active'}
+          {#if row.status === 'used' && row.usedByDeviceId}
+            {@const devId = row.usedByDeviceId}
+            <span class="danger-action">
+              <Button
+                variant="ghost"
+                size="sm"
+                onclick={() => onBanComputer(devId, row.usedByHostname ?? devId)}
+              >
+                Запретить компьютер
+              </Button>
+            </span>
+          {:else if row.status === 'active'}
             {#if confirmId === row.id}
               <span class="confirm">
                 <span class="confirm-text">Отозвать?</span>
