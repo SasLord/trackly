@@ -2,15 +2,16 @@
 gsd_state_version: 1.0
 milestone: v1.5
 milestone_name: Trackly Link — клиент и Чат
-status: executing
-last_updated: "2026-11-27T15:56:43.813Z"
-last_activity: 2026-11-27 -- Phase 44 execution started
+status: ready_to_plan
+last_updated: 2026-12-01T13:10:41.481Z
+last_activity: 2026-12-02 -- Phase 44 complete (31/31, UAT G-1..G-10 passed; LNK-03/05/11 pending live check)
 progress:
   total_phases: 11
-  completed_phases: 2
-  total_plans: 60
-  completed_plans: 40
-  percent: 18
+  completed_phases: 3
+  total_plans: 71
+  completed_plans: 71
+  percent: 27
+stopped_at: Phase 44 complete (31/31) — ready to discuss Phase 45
 ---
 
 # Project State
@@ -20,14 +21,16 @@ progress:
 See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 
 **Core value:** Учёт устройств и картриджей с актами приёма-передачи и историей перемещений должен работать надёжно и быстро в режиме «одной кнопкой» — без обращения к Excel-таблицам, ручного присвоения номеров актов или потери истории при возврате на склад.
-**Current focus:** Phase 44 — link
+**Current focus:** Phase 45 — дистрибуция и автообновление link
 
 ## Current Position
 
-Phase: 44 (link) — EXECUTING
-Plan: 1 of 20
-Status: Executing Phase 44
-Last activity: 2026-11-27 -- Phase 44 execution started
+Phase: 45
+Plan: Not started
+Status: Ready to plan (перед планированием 45 — пилот DST-06 и отложенные живые проверки фазы 44)
+Last activity: 2026-12-02 -- Phase 44 complete
+
+**Отложено из фазы 44 (живая проверка, код есть):** LNK-03 автозапуск после перезагрузки (п.12), LNK-05 RDS (п.17), LNK-11 Linux GNOME (п.18–19) — см. `.planning/phases/44-link/44-HUMAN-UAT.md`. Проверить вместе с пилотом установки (Фаза 42, DST-06) по `docs/pilot/WINDOWS-NETWORK-GUIDE.md`.
 
 ### Phase 6 gap-closure decisions (2026-06-15)
 
@@ -40,7 +43,7 @@ Last activity: 2026-11-27 -- Phase 44 execution started
 
 **Velocity:**
 
-- Total plans completed: 502
+- Total plans completed: 533
 - Average duration: —
 - Total execution time: —
 
@@ -94,6 +97,7 @@ Last activity: 2026-11-27 -- Phase 44 execution started
 | 41.10 | 19 | - | - |
 | 42 | 19 | - | - |
 | 43 | 21 | - | - |
+| 44 | 31 | - | - |
 
 **Recent Trend:**
 
