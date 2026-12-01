@@ -59,6 +59,7 @@ fn meta() -> EventMeta {
         tray_available: true,
         secrets_persistent: true,
         platform: "test".into(),
+        reset_available: true,
     }
 }
 

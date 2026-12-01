@@ -80,15 +80,16 @@ fn event_matches_golden() {
         tray_available: true,
         secrets_persistent: false,
         platform: "windows".into(),
+        reset_available: true,
     };
     assert_eq!(serde_json::to_value(&ev).unwrap(), fixture()["event"]);
     assert_eq!(LINK_EVENT, "link-event");
 }
 
 #[test]
-fn commands_fixture_has_nine_names() {
+fn commands_fixture_has_ten_names() {
     let v: Vec<String> = serde_json::from_str(include_str!("fixtures/link_commands.json")).unwrap();
-    assert_eq!(v.len(), 9);
+    assert_eq!(v.len(), 10);
     assert!(v.contains(&"link_info".to_string()));
 }
 

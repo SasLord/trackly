@@ -11,15 +11,17 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use link_proto::dto::{
-    EnrollRequest, EnrollResponse, LINK_INVITE_EXPIRED, LINK_INVITE_INVALID, LINK_INVITE_USED,
+    EnrollRequest, EnrollResponse, LINK_DEVICE_EXISTS, LINK_INVITE_EXPIRED, LINK_INVITE_INVALID,
+    LINK_INVITE_USED,
 };
 use link_proto::InviteCode;
 
 use crate::config::{
-    write_user_config, ConfigSource, FileConfigSource, LinkConfig, LocalState, SourceKind,
+    parse_server, remove_user_config, write_user_config, ConfigSource, FileConfigSource,
+    LinkConfig, LocalState, SourceKind, USER_CONFIG_FILE,
 };
 use crate::http_client::{HttpError, LinkHttp};
-use crate::secrets::{device_secret_key, DeviceSecretStore, Secret};
+use crate::secrets::{device_secret_key, login_token_key, DeviceSecretStore, Secret, TokenStore};
 use crate::state::{CmdErrorCode, LinkCmdError};
 
 /// Пути конфигурации, нужные первой настройке.
@@ -66,6 +68,8 @@ pub enum EnrollError {
     ExpiredCode,
     #[error("код использован или отозван")]
     UsedCode,
+    #[error("устройство уже зарегистрировано")]
+    DeviceExists,
     #[error("сервер недоступен")]
     ServerUnreachable { server: String },
     #[error("отпечаток сервера не совпал с кодом")]
@@ -84,6 +88,7 @@ impl EnrollError {
             Self::InvalidCode => LinkCmdError::new(CmdErrorCode::InvalidCode),
             Self::ExpiredCode => LinkCmdError::new(CmdErrorCode::ExpiredCode),
             Self::UsedCode => LinkCmdError::new(CmdErrorCode::UsedCode),
+            Self::DeviceExists => LinkCmdError::new(CmdErrorCode::DeviceExists),
             Self::ServerUnreachable { server } => {
                 LinkCmdError::with_server(CmdErrorCode::ServerUnreachable, server)
             }
@@ -170,6 +175,66 @@ pub async fn setup_with_invite(
     })
 }
 
+/// Задан ли машинный конфиг (D-26): тогда сменить сервер из Link нельзя.
+pub fn machine_config_present(paths: &ConfigPaths) -> bool {
+    let machine = FileConfigSource::new(paths.machine_config.clone(), SourceKind::Machine);
+    !matches!(machine.load(), Ok(None))
+}
+
+/// Регистрация с одной автоматической повторной попыткой: при `DeviceExists` генерируется
+/// новый `device_id` (G-4) и запрос повторяется.
+pub async fn setup_with_retry(
+    code: &str,
+    paths: &ConfigPaths,
+    secrets: &DeviceSecretStore,
+    local: &mut LocalState,
+    client_info: &ClientInfo,
+) -> Result<LinkConfig, EnrollError> {
+    match setup_with_invite(code, paths, secrets, local, client_info).await {
+        Err(EnrollError::DeviceExists) => {
+            local
+                .regenerate_device_id()
+                .map_err(|_| EnrollError::Internal)?;
+            setup_with_invite(code, paths, secrets, local, client_info).await
+        }
+        other => other,
+    }
+}
+
+/// Локальный сброс подключения (G-4): токен и секрет устройства сервера, пользовательский
+/// конфиг, новый `device_id`. `server` — сервер активной сессии; без него берётся из
+/// пользовательского конфига. При машинном конфиге ничего не стирается (T-44-G4-01).
+/// Ошибки шагов логируются без значений; итог Ok, если конфиг удалён.
+pub fn reset_local_enrollment(
+    paths: &ConfigPaths,
+    tokens: &TokenStore,
+    secrets: &DeviceSecretStore,
+    local: &mut LocalState,
+    server: Option<(String, u16)>,
+) -> Result<(), LinkCmdError> {
+    if machine_config_present(paths) {
+        return Err(LinkCmdError::new(CmdErrorCode::ResetForbidden));
+    }
+    let server = server.or_else(|| {
+        let user = FileConfigSource::new(paths.user_dir.join(USER_CONFIG_FILE), SourceKind::User);
+        user.load()
+            .ok()
+            .flatten()
+            .and_then(|raw| parse_server(&raw.server).ok())
+    });
+    if let Some((host, port)) = &server {
+        tokens.delete(&login_token_key(host, *port));
+        if secrets.delete(&device_secret_key(host, *port)).is_err() {
+            tracing::warn!("не удалось стереть секрет устройства");
+        }
+    }
+    remove_user_config(&paths.user_dir).map_err(|_| LinkCmdError::new(CmdErrorCode::Internal))?;
+    if local.regenerate_device_id().is_err() {
+        tracing::warn!("не удалось обновить идентификатор устройства");
+    }
+    Ok(())
+}
+
 fn map_http(e: HttpError, server: &str) -> EnrollError {
     match e {
         HttpError::PinMismatch { expected, got } => EnrollError::PinMismatch { expected, got },
@@ -180,6 +245,7 @@ fn map_http(e: HttpError, server: &str) -> EnrollError {
             Some(LINK_INVITE_INVALID) => EnrollError::InvalidCode,
             Some(LINK_INVITE_EXPIRED) => EnrollError::ExpiredCode,
             Some(LINK_INVITE_USED) => EnrollError::UsedCode,
+            Some(LINK_DEVICE_EXISTS) => EnrollError::DeviceExists,
             _ => EnrollError::Internal,
         },
         HttpError::Decode => EnrollError::Internal,

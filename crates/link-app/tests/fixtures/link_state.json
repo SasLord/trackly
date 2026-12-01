@@ -28,6 +28,7 @@
     "state": { "kind": "offline", "server": "trackly.example.local" },
     "tray_available": true,
     "secrets_persistent": false,
-    "platform": "windows"
+    "platform": "windows",
+    "reset_available": true
   }
 }

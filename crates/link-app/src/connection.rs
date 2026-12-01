@@ -158,6 +158,8 @@ pub struct EventMeta {
     pub tray_available: bool,
     pub secrets_persistent: bool,
     pub platform: String,
+    /// Можно ли сбросить подключение (нет машинного конфига).
+    pub reset_available: bool,
 }
 
 /// Владелец состояния: reducer + приёмник, без повторных событий о том же состоянии.
@@ -201,6 +203,7 @@ impl<S: EventSink> Machine<S> {
             tray_available: self.meta.tray_available,
             secrets_persistent: self.meta.secrets_persistent,
             platform: self.meta.platform.clone(),
+            reset_available: self.meta.reset_available,
         });
         true
     }
@@ -461,6 +464,15 @@ impl SupervisorHandle {
 
     pub async fn retry_now(&self) {
         self.command(Command::RetryNow).await;
+    }
+
+    /// Ждёт завершения задачи автомата не дольше `limit` (после `Stop`): нужно, чтобы поздние
+    /// события старой сессии не перекрыли состояние, опубликованное после сброса.
+    pub async fn wait_finished(&self, limit: Duration) {
+        let deadline = tokio::time::Instant::now() + limit;
+        while !self.join.is_finished() && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     }
 
     /// Остановить цикл и дождаться завершения задачи (без висящих задач).

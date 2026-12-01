@@ -285,6 +285,15 @@ pub fn write_user_config(dir: &Path, server: &str, pin: &[u8; 32]) -> Result<(),
     atomic_write(&dir.join(USER_CONFIG_FILE), &text)
 }
 
+/// Удаляет пользовательский `link.toml`. Отсутствие файла не ошибка. `state.toml` не трогает.
+pub fn remove_user_config(dir: &Path) -> Result<(), ConfigError> {
+    match std::fs::remove_file(dir.join(USER_CONFIG_FILE)) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(ConfigError::Io(e.to_string())),
+    }
+}
+
 /// Локальное состояние устройства (D-27: `device_id` — здесь; секрет — в `secrets`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LocalState {
@@ -329,6 +338,15 @@ impl LocalState {
 
     pub fn set_revoked(&mut self, v: bool) -> Result<(), ConfigError> {
         self.revoked = v;
+        self.save()
+    }
+
+    /// Новый `device_id` (UUIDv4) и сброс признаков выхода/запрета: устройство для сервера
+    /// становится новым (G-4: повторная регистрация после сброса подключения).
+    pub fn regenerate_device_id(&mut self) -> Result<(), ConfigError> {
+        self.device_id = uuid::Uuid::new_v4().to_string();
+        self.logged_out = false;
+        self.revoked = false;
         self.save()
     }
 }

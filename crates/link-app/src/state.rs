@@ -81,6 +81,8 @@ pub struct LinkEvent {
     /// Хранит ли ОС токен входа (иначе «до закрытия Link», §6.5 п.5).
     pub secrets_persistent: bool,
     pub platform: String,
+    /// Можно ли сбросить подключение (false при машинном конфиге, D-26).
+    pub reset_available: bool,
 }
 
 /// Код ошибки команды (таблицы UI-SPEC §6.3 и §6.5).
@@ -99,6 +101,8 @@ pub enum CmdErrorCode {
     RateLimited,
     NoNetwork,
     AuthUnavailable,
+    DeviceExists,
+    ResetForbidden,
     Internal,
 }
 
@@ -151,6 +155,14 @@ impl LinkCmdError {
             }
             CmdErrorCode::AuthUnavailable => {
                 "Сервер аутентификации недоступен. Повторите попытку позже или обратитесь к администратору."
+                    .to_string()
+            }
+            CmdErrorCode::DeviceExists => {
+                "Этот компьютер уже зарегистрирован на сервере. Нажмите «Подключиться заново» и введите новый код."
+                    .to_string()
+            }
+            CmdErrorCode::ResetForbidden => {
+                "Подключение задано администратором. Сменить сервер можно только у него."
                     .to_string()
             }
             CmdErrorCode::Internal => "Внутренняя ошибка Link. Повторите попытку.".to_string(),
