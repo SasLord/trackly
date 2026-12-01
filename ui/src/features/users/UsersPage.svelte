@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import Button from '@trackly/kit/components/Button.svelte';
   import PageHeader from '$lib/components/PageHeader.svelte';
+  import PageBody from '$lib/components/PageBody.svelte';
   import { pushToast } from '@trackly/kit/stores/toast.svelte';
   import { apiCall } from '@trackly/transport/client';
   import UsersList from './UsersList.svelte';
@@ -115,13 +116,13 @@
     {/snippet}
   </PageHeader>
 
-  <div class="page-content">
+  <PageBody scroll="self">
     {#if loading}
       <div class="loading-state">Загрузка...</div>
     {:else}
       <UsersList {items} onEdit={openEdit} onDelete={handleDelete} />
     {/if}
-  </div>
+  </PageBody>
 </div>
 
 <UserFormModal
@@ -137,12 +138,6 @@
     display: flex;
     flex-direction: column;
     height: 100%;
-  }
-
-  .page-content {
-    flex: 1;
-    overflow: auto;
-    padding: var(--tr-space-xl) var(--tr-space-2xl);
   }
 
   .loading-state {

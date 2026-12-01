@@ -7,6 +7,7 @@
   import { connectWs, onWsEvent, onWsResync } from '@trackly/transport/ws';
   import { pushToast } from '@trackly/kit/stores/toast.svelte';
   import PageHeader from '$lib/components/PageHeader.svelte';
+  import PageBody from '$lib/components/PageBody.svelte';
   import Table from '$lib/components/Table.svelte';
   import Button from '@trackly/kit/components/Button.svelte';
   import RequestFormModal from '../requests/RequestFormModal.svelte';
@@ -175,7 +176,7 @@
 
 <div class="employee-devices-page">
   <PageHeader title="Устройства" />
-  <div class="page-content">
+  <PageBody>
     {#if loadFailed}
       <div class="load-error" role="alert">
         <p class="load-error-title">Не удалось загрузить устройства</p>
@@ -235,7 +236,7 @@
         {/each}
       </Table>
     {/if}
-  </div>
+  </PageBody>
 </div>
 
 {#snippet tableHead()}
@@ -277,18 +278,6 @@
     flex-direction: column;
     height: 100%;
     min-height: 0;
-  }
-
-  .page-content {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    padding: var(--tr-space-xl) var(--tr-space-2xl);
-
-    @media (max-width: 767px) {
-      padding: var(--tr-space-md);
-    }
   }
 
   .th-name {
