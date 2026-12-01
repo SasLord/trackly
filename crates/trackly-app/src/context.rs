@@ -101,6 +101,10 @@ pub struct AppCtx {
     /// `None` = сервер не запущен. Guarded by Mutex для hot start/stop (D-Server-01).
     /// Added in Phase 5 Plan 02.
     pub server_ctl: Arc<tokio::sync::Mutex<Option<ServerHandle>>>,
+    /// Причина последнего неудачного старта сервера (G-1, фаза 44).
+    /// `None` — не пытались или последний старт удался. Показывается в
+    /// «Настройки → Сеть»; PEM и ключи сюда не попадают.
+    pub server_last_error: Arc<tokio::sync::Mutex<Option<String>>>,
     /// Printer service — SNMP polling, discovery, alert detection.
     /// Added in Phase 6 Plan 03.
     pub printers: Arc<PrinterService>,
@@ -606,6 +610,7 @@ impl AppCtx {
             repair_acts,
             auth,
             server_ctl: Arc::new(tokio::sync::Mutex::new(None)),
+            server_last_error: Arc::new(tokio::sync::Mutex::new(None)),
             printers,
             requests,
             ws_broadcast,

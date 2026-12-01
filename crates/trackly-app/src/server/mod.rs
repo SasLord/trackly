@@ -316,3 +316,77 @@ pub async fn start_server_on_addr(
     let listener = TcpListener::bind(addr).await?;
     start_server(app, listener, tls_acceptor, shutdown).await
 }
+
+/// Запустить сервер по настройкам приложения при старте (G-1, фаза 44).
+///
+/// Ни одна ошибка (неверные пути сертификата, битый адрес, занятый порт) не
+/// покидает функцию: причина пишется в `ctx.server_last_error` и в лог, а
+/// приложение продолжает старт — иначе из-за опечатки в конфиге нельзя открыть
+/// даже «Настройки → Сеть». `bind` выполняется ДО `tokio::spawn`, чтобы его
+/// ошибка попала в слот, а не потерялась в фоновой задаче.
+pub async fn start_configured_server(ctx: &crate::context::AppCtx) {
+    match try_start_configured_server(ctx).await {
+        Ok(handle) => {
+            *ctx.server_last_error.lock().await = None;
+            *ctx.server_ctl.lock().await = Some(handle);
+        }
+        Err(e) => {
+            tracing::error!("server start failed: {e}");
+            *ctx.server_last_error.lock().await = Some(format!("Сервер не запущен: {e}"));
+        }
+    }
+}
+
+async fn try_start_configured_server(
+    ctx: &crate::context::AppCtx,
+) -> anyhow::Result<ServerHandle> {
+    use anyhow::Context;
+
+    let net = crate::http::settings::resolve_effective_network(ctx)
+        .await
+        .map_err(|e| anyhow::anyhow!("не удалось прочитать сетевые настройки ({e})"))?;
+    let host = net.host.clone();
+    let port = net.port;
+
+    // Пустой cert_path — самоподписанный рядом с exe; иначе файлы пользователя.
+    // Сбой загрузки НЕ подменяется самоподписанным молча (D-06: пин клиентов —
+    // SPKI запущенного сервера).
+    let tls_bundle = if net.cert_path.is_empty() {
+        tls::load_or_generate_self_signed(ctx.paths.exe_dir(), &host)
+            .map_err(|e| anyhow::anyhow!("не удалось подготовить сертификат ({e})"))?
+    } else {
+        tls::load_from_files(&net.cert_path, &net.key_path)
+            .map_err(|e| anyhow::anyhow!("не удалось загрузить сертификат ({e})"))?
+    };
+
+    let addr: SocketAddr = format!("{host}:{port}")
+        .parse()
+        .with_context(|| format!("неверный адрес {host}:{port}"))?;
+    // Синхронный bind до spawn: ошибка (порт занят и т.п.) возвращается вызывающему.
+    let listener = TcpListener::bind(addr)
+        .await
+        .with_context(|| format!("не удалось занять {addr}"))?;
+
+    let session_store = rusqlite_session_store::RusqliteSessionStore::new(
+        ctx.writer.clone(),
+        ctx.readers.clone(),
+    );
+    if let Err(e) = session_store.background_cleanup().await {
+        tracing::warn!("session cleanup failed: {e}");
+    }
+    let router = crate::http::build_router(ctx, session_store);
+    let child_token = ctx.shutdown.child_token();
+    let cancel = child_token.clone();
+    let tls_info = TlsInfo::from_bundle(&tls_bundle, &host, port);
+    let task = tokio::spawn(async move {
+        if let Err(e) = start_server(router, listener, tls_bundle.acceptor, child_token).await {
+            tracing::error!("server error: {e}");
+        }
+    });
+    tracing::info!("axum HTTPS server started on https://{}:{}", host, port);
+    Ok(ServerHandle {
+        tls: tls_info,
+        cancel,
+        task,
+    })
+}

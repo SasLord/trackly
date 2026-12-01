@@ -215,6 +215,7 @@ fn minimal_ctx() -> (AppCtx, TempDir) {
         repair_acts,
         auth,
         server_ctl: Arc::new(tokio::sync::Mutex::new(None)),
+        server_last_error: Arc::new(tokio::sync::Mutex::new(None)),
         printers,
         requests,
         ws_broadcast,

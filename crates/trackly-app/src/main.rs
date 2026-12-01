@@ -30,8 +30,6 @@
 
 use tauri::{Emitter, Manager};
 use trackly_app::context::AppCtx;
-use trackly_app::server::rusqlite_session_store::RusqliteSessionStore;
-use trackly_app::server::{start_server_on_addr, ServerHandle, TlsInfo};
 use trackly_app::services::run_supervisor;
 use trackly_app::webview_env;
 use trackly_infra::Paths;
@@ -175,60 +173,10 @@ fn main() -> anyhow::Result<()> {
         // Step 8a (Plan 05-03): Start axum HTTPS server if config.server.enabled.
         // Uses child CancellationToken (never cancels master AppCtx.shutdown — D-Server-01).
         // Server starts BEFORE tauri::Builder so it's ready for LAN connections immediately.
+        // G-1: ошибки старта сервера не пробрасываются — причина уходит в
+        // ctx.server_last_error и видна в «Настройки → Сеть».
         if ctx.config.server.enabled {
-            // Эффективные настройки: live app_settings (host/port/cert_path,
-            // сохранённые через Настройки) поверх TOML-bootstrap. Root-cause
-            // фикс server-bind-localhost-only — выбранный в UI `0.0.0.0` теперь
-            // реально доходит до TcpListener::bind на старте, а не подменяется
-            // дефолтным config.host=127.0.0.1.
-            let net = trackly_app::http::settings::resolve_effective_network(&ctx).await?;
-            let host = net.host.clone();
-            let port = net.port;
-            let cert_path = net.cert_path.clone();
-            let key_path = net.key_path.clone();
-
-            // Build TLS bundle: load from cert/key files if cert_path provided, else
-            // generate self-signed. Uses the same `tls::load_from_files` contract as
-            // build_server_toggle (WR-01): the key path is resolved via
-            // `Path::with_extension` (correct for .crt/.pem/.cer/.cert) or taken from an
-            // explicit `server.key_path` — not a brittle string `.replace()` that would
-            // silently keep the cert path for unusual extensions and read the wrong file.
-            // Empty cert_path: reuse the self-signed cert saved next to the exe
-            // (server.crt/server.key/server.sans), regenerate only when missing,
-            // corrupt or the SAN set changed (todo 2026-10-08, quick 261121-hei).
-            let tls_bundle = if cert_path.is_empty() {
-                trackly_app::server::tls::load_or_generate_self_signed(
-                    ctx.paths.exe_dir(),
-                    &host,
-                )?
-            } else {
-                trackly_app::server::tls::load_from_files(&cert_path, &key_path)?
-            };
-
-            // Build session store and router.
-            let session_store = RusqliteSessionStore::new(ctx.writer.clone(), ctx.readers.clone());
-            if let Err(e) = session_store.background_cleanup().await {
-                tracing::warn!("session cleanup failed: {e}");
-            }
-
-            let router = trackly_app::http::build_router(&ctx, session_store);
-            let addr: std::net::SocketAddr = format!("{host}:{port}").parse()?;
-            let child_token = ctx.shutdown.child_token();
-            let cancel = child_token.clone();
-
-            let tls_info = TlsInfo::from_bundle(&tls_bundle, &host, port);
-            let task = tokio::spawn(async move {
-                if let Err(e) = start_server_on_addr(router, addr, tls_bundle.acceptor, child_token).await {
-                    tracing::error!("server error: {e}");
-                }
-            });
-
-            {
-                let mut guard = ctx.server_ctl.lock().await;
-                *guard = Some(ServerHandle { tls: tls_info, cancel, task });
-            }
-
-            tracing::info!("axum HTTPS server started on https://{}:{}", host, port);
+            trackly_app::server::start_configured_server(&ctx).await;
         }
 
         // Step 8b (Plan 03): UI wired via Tauri Builder.
