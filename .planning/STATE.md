@@ -11,7 +11,7 @@ progress:
   total_plans: 71
   completed_plans: 71
   percent: 27
-stopped_at: Phase 44 complete (31/31) — ready to discuss Phase 45
+stopped_at: Phase 45 context gathered (45-CONTEXT.md) — ready to plan
 ---
 
 # Project State
@@ -27,7 +27,7 @@ See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 
 Phase: 45
 Plan: Not started
-Status: Ready to plan (перед планированием 45 — пилот DST-06 и отложенные живые проверки фазы 44)
+Status: Context gathered — next /gsd-plan-phase 45 (.planning/phases/45-link/45-CONTEXT.md)
 Last activity: 2026-12-02 - Completed quick task 261202-qb6: итог пилота DST-06 и исправления скриптов
 
 **Отложено из фазы 44 (живая проверка, код есть):** LNK-03 автозапуск после перезагрузки (п.12), LNK-05 RDS (п.17), LNK-11 Linux GNOME (п.18–19) — см. `.planning/phases/44-link/44-HUMAN-UAT.md`. Проверить вместе с пилотом установки (Фаза 42, DST-06) по `docs/pilot/WINDOWS-NETWORK-GUIDE.md`.
