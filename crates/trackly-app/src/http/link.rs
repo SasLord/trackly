@@ -841,6 +841,87 @@ async fn admin_users_revoke_link(
     ))
 }
 
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AssignPayload {
+    channel: String,
+    build_id: Option<i64>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MemberPayload {
+    kind: String,
+    subject_id: String,
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PinPayload {
+    device_id: String,
+    pinned: bool,
+}
+
+async fn admin_builds_list(
+    State(ctx): State<AppCtx>,
+    session: Session,
+) -> Result<Json<Vec<crate::dto::link::LinkBuildDto>>, AppErrorResponse> {
+    let caller = session_identity(&session).await?;
+    Ok(Json(
+        link_cmds::build_link_builds_list(&ctx, &caller).await?,
+    ))
+}
+
+async fn admin_builds_assign(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<AssignPayload>,
+) -> Result<Json<()>, AppErrorResponse> {
+    let caller = session_identity(&session).await?;
+    link_cmds::build_link_builds_assign(&ctx, &caller, p.channel, p.build_id).await?;
+    Ok(Json(()))
+}
+
+async fn admin_builds_test_members(
+    State(ctx): State<AppCtx>,
+    session: Session,
+) -> Result<Json<Vec<crate::dto::link::LinkTestMemberDto>>, AppErrorResponse> {
+    let caller = session_identity(&session).await?;
+    Ok(Json(
+        link_cmds::build_link_builds_test_members(&ctx, &caller).await?,
+    ))
+}
+
+async fn admin_builds_member_add(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<MemberPayload>,
+) -> Result<Json<()>, AppErrorResponse> {
+    let caller = session_identity(&session).await?;
+    link_cmds::build_link_builds_member_add(&ctx, &caller, p.kind, p.subject_id).await?;
+    Ok(Json(()))
+}
+
+async fn admin_builds_member_remove(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<MemberPayload>,
+) -> Result<Json<()>, AppErrorResponse> {
+    let caller = session_identity(&session).await?;
+    link_cmds::build_link_builds_member_remove(&ctx, &caller, p.kind, p.subject_id).await?;
+    Ok(Json(()))
+}
+
+async fn admin_builds_device_pin(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<PinPayload>,
+) -> Result<Json<()>, AppErrorResponse> {
+    let caller = session_identity(&session).await?;
+    link_cmds::build_link_builds_device_pin(&ctx, &caller, p.device_id, p.pinned).await?;
+    Ok(Json(()))
+}
+
 /// Админ-маршруты Link: сессия обязательна (401), роль Admin — в `build_link_*` (403).
 fn admin_router() -> Router<AppCtx> {
     Router::new()
@@ -855,6 +936,24 @@ fn admin_router() -> Router<AppCtx> {
         .route("/api/v1/link_devices_ban", post(admin_devices_ban))
         .route("/api/v1/users_link_status", post(admin_users_link_status))
         .route("/api/v1/users_revoke_link", post(admin_users_revoke_link))
+        .route("/api/v1/link_builds_list", post(admin_builds_list))
+        .route("/api/v1/link_builds_assign", post(admin_builds_assign))
+        .route(
+            "/api/v1/link_builds_test_members",
+            post(admin_builds_test_members),
+        )
+        .route(
+            "/api/v1/link_builds_member_add",
+            post(admin_builds_member_add),
+        )
+        .route(
+            "/api/v1/link_builds_member_remove",
+            post(admin_builds_member_remove),
+        )
+        .route(
+            "/api/v1/link_builds_device_pin",
+            post(admin_builds_device_pin),
+        )
 }
 
 // ---------------------------------------------------------------------------

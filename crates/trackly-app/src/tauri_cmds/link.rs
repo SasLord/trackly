@@ -29,7 +29,7 @@ use trackly_core::auth::{authorize, Action, Identity};
 use trackly_core::error::AppError;
 
 /// Единая серверная граница роли для админ-API Link.
-fn require_admin(caller: &Identity) -> Result<i64, AppError> {
+pub(crate) fn require_admin(caller: &Identity) -> Result<i64, AppError> {
     authorize(caller, &Action::ManageUsers)?;
     // Системный администратор десктопа не имеет user_id: колонка без FK.
     Ok(caller.user_id.unwrap_or(0))

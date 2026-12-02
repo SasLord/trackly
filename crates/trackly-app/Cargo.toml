@@ -88,6 +88,8 @@ hostname = { workspace = true }
 tower_governor = { workspace = true }
 rmp-serde = { workspace = true }
 sha2 = { workspace = true }
+# Потоковое чтение тела загрузки сборки Link (45-12); уже в Cargo.lock.
+futures-util = "0.3"
 hyper = { workspace = true }
 hyper-util = { workspace = true }
 async-trait = { workspace = true }
@@ -122,7 +124,6 @@ pdf-extract = "^0.12"
 # Pinned to the version already in Cargo.lock (pulled transitively by the
 # Tauri/wry stack) to avoid a new resolver entry.
 tokio-tungstenite = "0.29"
-futures-util = "0.3"
 
 # Интеграционные тесты собраны в несколько бинарников (suite) вместо одного
 # бинарника на файл: каждый бинарник линкует весь крейт, и ~200 линковок плюс

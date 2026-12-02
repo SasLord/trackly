@@ -21,6 +21,7 @@ pub mod health;
 pub mod history;
 pub mod im;
 pub mod link;
+pub mod link_builds;
 pub mod number_templates;
 pub mod organization;
 pub mod places;
@@ -249,6 +250,8 @@ pub fn build_router(ctx: &AppCtx, session_store: RusqliteSessionStore) -> Router
         .merge(sso::router())
         // Link: публичные маршруты входа/enrollment (вне защиты сессией, проверка устройства).
         .merge(link::router())
+        // Link: админ-загрузка и выдача установщика (потоковая, вне корзин устройств).
+        .merge(link_builds::router())
         // Role-refresh middleware — INNER to the session layer (session must be loaded
         // first). Rewrites the session's cached role from the DB so role changes apply
         // without a re-login (see `refresh_session_role`).
