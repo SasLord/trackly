@@ -494,3 +494,25 @@ fn g4_reset_available_false_only_with_machine_config() {
     let e = env();
     assert!(!machine_config_present(&e.paths));
 }
+
+#[test]
+fn d19_policy_counts_as_machine_config() {
+    use link_app::config::{PolicyConfigSource, PolicyReader};
+    use link_app::enroll::machine_config_present_with;
+
+    struct Fake(Option<&'static str>);
+    impl PolicyReader for Fake {
+        fn read_string(&self, name: &str) -> Result<Option<String>, link_app::config::ConfigError> {
+            Ok(match name {
+                "Server" => self.0.map(String::from),
+                _ => None,
+            })
+        }
+    }
+
+    let e = env();
+    let with = PolicyConfigSource::new(Fake(Some("srv.example.local")));
+    let without = PolicyConfigSource::new(Fake(None));
+    assert!(machine_config_present_with(&e.paths, &with));
+    assert!(!machine_config_present_with(&e.paths, &without));
+}

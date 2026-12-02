@@ -17,8 +17,8 @@ use link_proto::dto::{
 use link_proto::InviteCode;
 
 use crate::config::{
-    parse_server, remove_user_config, write_user_config, ConfigSource, FileConfigSource,
-    LinkConfig, LocalState, SourceKind, USER_CONFIG_FILE,
+    parse_server, policy_source, remove_user_config, write_user_config, ConfigSource,
+    FileConfigSource, LinkConfig, LocalState, SourceKind, USER_CONFIG_FILE,
 };
 use crate::http_client::{HttpError, LinkHttp};
 use crate::secrets::{device_secret_key, login_token_key, DeviceSecretStore, Secret, TokenStore};
@@ -127,8 +127,7 @@ pub async fn setup_with_invite(
         return Err(EnrollError::EmptyCode);
     }
     // D-26: машинный конфиг побеждает, пользовательский не трогаем и в сеть не идём.
-    let machine = FileConfigSource::new(paths.machine_config.clone(), SourceKind::Machine);
-    if !matches!(machine.load(), Ok(None)) {
+    if machine_config_present(paths) {
         tracing::info!("первая настройка не нужна: задан машинный конфиг");
         return Err(EnrollError::AlreadyConfigured);
     }
@@ -176,9 +175,15 @@ pub async fn setup_with_invite(
 }
 
 /// Задан ли машинный конфиг (D-26): тогда сменить сервер из Link нельзя.
+/// Политика HKLM (D-19) считается машинной: её тоже задаёт администратор.
 pub fn machine_config_present(paths: &ConfigPaths) -> bool {
+    machine_config_present_with(paths, &policy_source())
+}
+
+/// Шов для тестов: политика подставляется извне.
+pub fn machine_config_present_with(paths: &ConfigPaths, policy: &dyn ConfigSource) -> bool {
     let machine = FileConfigSource::new(paths.machine_config.clone(), SourceKind::Machine);
-    !matches!(machine.load(), Ok(None))
+    !matches!(policy.load(), Ok(None)) || !matches!(machine.load(), Ok(None))
 }
 
 /// Регистрация с одной автоматической повторной попыткой: при `DeviceExists` генерируется

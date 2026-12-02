@@ -13,7 +13,8 @@ use tokio::sync::Mutex;
 
 use crate::authflow::Platform;
 use crate::config::{
-    resolve, standard_sources, user_config_dir, ConfigOutcome, LinkConfig, LocalState,
+    policy_source, resolve, standard_sources, user_config_dir, ConfigOutcome, LinkConfig,
+    LocalState,
 };
 use crate::connection::{
     Command, ConnectionSupervisor, EventMeta, EventSink, RealTransport, SupervisorConfig,
@@ -207,7 +208,8 @@ impl Runtime {
         };
         let sink = Arc::new(TauriSink::new(app.clone(), &meta));
         let (machine, user) = standard_sources(&user_dir);
-        let outcome = resolve(&[&machine, &user]);
+        let policy = policy_source();
+        let outcome = resolve(&[&policy, &machine, &user]);
         let rt = Self {
             sink,
             control: Arc::new(TauriControl(app.clone())),
