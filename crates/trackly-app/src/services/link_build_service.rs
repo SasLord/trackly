@@ -614,6 +614,25 @@ impl LinkBuildService {
         Ok(AddBuildOutcome { build, created })
     }
 
+    /// Сборка для скачивания администратором (D-18): по id, а при `None` текущая
+    /// стабильная. `None` в ответе — сборки нет.
+    pub async fn build_for_download(
+        &self,
+        build_id: Option<i64>,
+    ) -> Result<Option<BuildRow>, AppError> {
+        self.read(move |conn| {
+            let id = match build_id {
+                Some(id) => id,
+                None => match load_state(conn)?.stable {
+                    Some(id) => id,
+                    None => return Ok(None),
+                },
+            };
+            build_row(conn, id)
+        })
+        .await
+    }
+
     pub async fn list_builds(&self) -> Result<Vec<LinkBuildDto>, AppError> {
         self.read(|conn| build_dtos(conn, None)).await
     }

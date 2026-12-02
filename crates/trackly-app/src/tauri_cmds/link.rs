@@ -5,13 +5,24 @@
 //! axum-обработчики из `http/link.rs` вызывают ровно их. Серверная проверка
 //! роли (`Action::ManageUsers`, только Admin) стоит в КАЖДОМ хелпере — UI-скрытие
 //! границей безопасности не является (T-44-60).
+//!
+//! Управление сборками (Phase 45-12) — `build_link_builds_*`. UI-контракт для
+//! raw-команд (в specta/bindings их нет, вызывать рукописным `invoke`):
+//! - `link_builds_upload`: тело = кадр `[u32 BE len][дескриптор][u32 BE len][подпись][установщик]`
+//!   (`InvokeBody::Raw`), ответ `LinkBuildUploadDto` (`created=false` — уже загружена);
+//! - `link_builds_download`: заголовок `x-build-id` (необязателен; нет = текущая стабильная),
+//!   ответ — байты установщика; имя файла UI берёт из `LinkBuildDto.fileName`.
+//!   HTTP-маршруты с теми же именами описаны в `http/link_builds.rs`.
 
 use crate::context::AppCtx;
 use crate::dto::link::{
-    BannedDeviceDto, CreateInviteRequest, InviteIssuedDto, InviteRowDto, LinkDeviceRowDto,
-    LinkLoginRowDto, RevokeResultDto, UserLinkStatusDto,
+    BannedDeviceDto, CreateInviteRequest, InviteIssuedDto, InviteRowDto, LinkBuildDto,
+    LinkBuildUploadDto, LinkDeviceRowDto, LinkLoginRowDto, LinkTestMemberDto, RevokeResultDto,
+    UserLinkStatusDto,
 };
 use crate::server::tls;
+use crate::services::link_build_frame::{parse_frame, FrameError, ParsedFrame};
+use crate::services::link_build_service::{BuildError, BuildRow, Channel, SubjectKind};
 use crate::services::link_service::ttl_hours_to_secs;
 use crate::tauri_cmds::users::resolve_tauri_identity;
 use trackly_core::auth::{authorize, Action, Identity};
@@ -154,6 +165,223 @@ pub async fn build_users_revoke_link(
 }
 
 // ---------------------------------------------------------------------------
+// Сборки Link (Phase 45-12)
+// ---------------------------------------------------------------------------
+
+fn validation(field: &str, message: impl Into<String>) -> AppError {
+    AppError::Validation {
+        field: field.to_string(),
+        message: message.into(),
+    }
+}
+
+const MSG_TOO_LARGE: &str = "Файл слишком большой. Установщик Link должен быть меньше 150 МБ.";
+const MSG_MISMATCH: &str =
+    "Установщик не соответствует описанию сборки. Скачайте все три файла из одного релиза заново.";
+
+/// Тексты ошибок загрузки: UI-SPEC §14.
+pub fn build_error_to_app(e: BuildError, version_hint: &str) -> AppError {
+    match e {
+        BuildError::BadSignature => validation(
+            "signature",
+            "Подпись сборки недействительна. Загружайте только файлы из официального релиза Link — сборки, подписанные другим ключом, сервер не принимает.",
+        ),
+        BuildError::HashMismatch | BuildError::BadDescriptor | BuildError::NotPe => {
+            validation("hash", MSG_MISMATCH)
+        }
+        BuildError::BadVersion => validation(
+            "version",
+            "В описании сборки неверный номер версии. Нужен вид 1.2.3.",
+        ),
+        BuildError::VersionConflict => validation(
+            "conflict",
+            format!(
+                "Сборка {version_hint} уже загружена с другим содержимым. Проверьте, что файлы из нужного релиза."
+            ),
+        ),
+        BuildError::TooLarge => validation("size", MSG_TOO_LARGE),
+        BuildError::Internal(e) => e,
+    }
+}
+
+pub fn frame_error_to_app(e: FrameError) -> AppError {
+    match e {
+        FrameError::InstallerTooLarge | FrameError::HeaderTooLarge => {
+            validation("size", MSG_TOO_LARGE)
+        }
+        FrameError::Truncated | FrameError::EmptyInstaller | FrameError::BadUtf8 => {
+            validation("body", "Файлы загрузки повреждены или переданы не полностью. Загрузите три файла релиза заново.")
+        }
+        FrameError::Io(e) => AppError::Internal {
+            source_chain: format!("link build upload: {e}"),
+        },
+    }
+}
+
+/// Версия из дескриптора для текста конфликта (если дескриптор разбирается).
+fn descriptor_version(descriptor: &[u8]) -> String {
+    link_proto::update::parse_descriptor(descriptor)
+        .map(|d| d.version)
+        .unwrap_or_default()
+}
+
+/// Общая точка приёма разобранного кадра для обоих транспортов.
+pub async fn build_link_builds_upload_parsed(
+    ctx: &AppCtx,
+    caller: &Identity,
+    frame: ParsedFrame,
+) -> Result<LinkBuildUploadDto, AppError> {
+    let ParsedFrame {
+        descriptor,
+        signature,
+        staged,
+        size,
+        sha256,
+    } = frame;
+    let uploaded_by = caller.user_id;
+    let version_hint = descriptor_version(&descriptor);
+    let out = ctx
+        .link_builds
+        .add_build(
+            staged,
+            size,
+            sha256,
+            descriptor,
+            signature,
+            String::new(),
+            uploaded_by,
+        )
+        .await
+        .map_err(|e| build_error_to_app(e, &version_hint))?;
+    Ok(LinkBuildUploadDto {
+        build: out.build,
+        created: out.created,
+    })
+}
+
+/// Tauri-вариант: тело уже в памяти; авторизация до разбора.
+pub async fn build_link_builds_upload_bytes(
+    ctx: &AppCtx,
+    caller: &Identity,
+    body: &[u8],
+) -> Result<LinkBuildUploadDto, AppError> {
+    require_admin(caller)?;
+    let staged = ctx
+        .link_builds
+        .begin_staging()
+        .map_err(|e| AppError::Internal {
+            source_chain: format!("staging: {e}"),
+        })?;
+    let frame = parse_frame(body, staged, link_proto::update::MAX_INSTALLER_BYTES)
+        .map_err(frame_error_to_app)?;
+    build_link_builds_upload_parsed(ctx, caller, frame).await
+}
+
+pub async fn build_link_builds_list(
+    ctx: &AppCtx,
+    caller: &Identity,
+) -> Result<Vec<LinkBuildDto>, AppError> {
+    require_admin(caller)?;
+    ctx.link_builds.list_builds().await
+}
+
+/// Назначение сборки каналу (или снятие при `None`); откат (D-12) без условий.
+pub async fn build_link_builds_assign(
+    ctx: &AppCtx,
+    caller: &Identity,
+    channel: String,
+    build_id: Option<i64>,
+) -> Result<(), AppError> {
+    let admin_id = require_admin(caller)?;
+    let ch = Channel::parse(&channel)
+        .ok_or_else(|| validation("channel", "Неизвестный канал обновления"))?;
+    let outcome = ctx
+        .link_builds
+        .assign_channel(ch, build_id, Some(admin_id))
+        .await?;
+    // D-08: сигнал после коммита, вне замыкания писателя.
+    ctx.link_hub.hint_devices(&outcome.affected_device_ids);
+    Ok(())
+}
+
+pub async fn build_link_builds_test_members(
+    ctx: &AppCtx,
+    caller: &Identity,
+) -> Result<Vec<LinkTestMemberDto>, AppError> {
+    require_admin(caller)?;
+    ctx.link_builds.members_list().await
+}
+
+fn parse_kind(kind: &str) -> Result<SubjectKind, AppError> {
+    SubjectKind::parse(kind).ok_or_else(|| validation("kind", "Неизвестный вид участника"))
+}
+
+pub async fn build_link_builds_member_add(
+    ctx: &AppCtx,
+    caller: &Identity,
+    kind: String,
+    subject_id: String,
+) -> Result<(), AppError> {
+    let admin_id = require_admin(caller)?;
+    let kind = parse_kind(&kind)?;
+    let outcome = ctx
+        .link_builds
+        .member_add(kind, &subject_id, Some(admin_id))
+        .await?;
+    ctx.link_hub.hint_devices(&outcome.affected_device_ids);
+    Ok(())
+}
+
+pub async fn build_link_builds_member_remove(
+    ctx: &AppCtx,
+    caller: &Identity,
+    kind: String,
+    subject_id: String,
+) -> Result<(), AppError> {
+    require_admin(caller)?;
+    let kind = parse_kind(&kind)?;
+    let outcome = ctx.link_builds.member_remove(kind, &subject_id).await?;
+    ctx.link_hub.hint_devices(&outcome.affected_device_ids);
+    Ok(())
+}
+
+/// D-24: закрепить компьютер за стабильным каналом / снять закрепление.
+pub async fn build_link_builds_device_pin(
+    ctx: &AppCtx,
+    caller: &Identity,
+    device_id: String,
+    pinned: bool,
+) -> Result<(), AppError> {
+    let admin_id = require_admin(caller)?;
+    let outcome = if pinned {
+        ctx.link_builds
+            .device_pin_stable(&device_id, Some(admin_id))
+            .await?
+    } else {
+        ctx.link_builds.device_unpin_stable(&device_id).await?
+    };
+    ctx.link_hub.hint_devices(&outcome.affected_device_ids);
+    Ok(())
+}
+
+/// Сборка и путь блоба для скачивания (D-18): `None` = текущая стабильная.
+pub async fn build_link_builds_download(
+    ctx: &AppCtx,
+    caller: &Identity,
+    build_id: Option<i64>,
+) -> Result<(BuildRow, std::path::PathBuf), AppError> {
+    require_admin(caller)?;
+    let Some(row) = ctx.link_builds.build_for_download(build_id).await? else {
+        return Err(AppError::NotFound {
+            entity: "link_build",
+            id: build_id.unwrap_or(0),
+        });
+    };
+    let path = ctx.link_builds.blob_path_for(&row)?;
+    Ok((row, path))
+}
+
+// ---------------------------------------------------------------------------
 // Tauri commands
 // ---------------------------------------------------------------------------
 
@@ -258,4 +486,104 @@ pub async fn users_revoke_link(
 ) -> Result<RevokeResultDto, AppError> {
     let caller = resolve_tauri_identity(state.inner()).await?;
     build_users_revoke_link(state.inner(), &caller, i64::from(user_id)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn link_builds_list(
+    state: tauri::State<'_, AppCtx>,
+) -> Result<Vec<LinkBuildDto>, AppError> {
+    let caller = resolve_tauri_identity(state.inner()).await?;
+    build_link_builds_list(state.inner(), &caller).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn link_builds_assign(
+    state: tauri::State<'_, AppCtx>,
+    channel: String,
+    build_id: Option<i32>,
+) -> Result<(), AppError> {
+    let caller = resolve_tauri_identity(state.inner()).await?;
+    build_link_builds_assign(state.inner(), &caller, channel, build_id.map(i64::from)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn link_builds_test_members(
+    state: tauri::State<'_, AppCtx>,
+) -> Result<Vec<LinkTestMemberDto>, AppError> {
+    let caller = resolve_tauri_identity(state.inner()).await?;
+    build_link_builds_test_members(state.inner(), &caller).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn link_builds_member_add(
+    state: tauri::State<'_, AppCtx>,
+    kind: String,
+    subject_id: String,
+) -> Result<(), AppError> {
+    let caller = resolve_tauri_identity(state.inner()).await?;
+    build_link_builds_member_add(state.inner(), &caller, kind, subject_id).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn link_builds_member_remove(
+    state: tauri::State<'_, AppCtx>,
+    kind: String,
+    subject_id: String,
+) -> Result<(), AppError> {
+    let caller = resolve_tauri_identity(state.inner()).await?;
+    build_link_builds_member_remove(state.inner(), &caller, kind, subject_id).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn link_builds_device_pin(
+    state: tauri::State<'_, AppCtx>,
+    device_id: String,
+    pinned: bool,
+) -> Result<(), AppError> {
+    let caller = resolve_tauri_identity(state.inner()).await?;
+    build_link_builds_device_pin(state.inner(), &caller, device_id, pinned).await
+}
+
+/// Raw-команда загрузки сборки (не в specta): тело = кадр, см. шапку модуля.
+#[tauri::command]
+pub async fn link_builds_upload(
+    state: tauri::State<'_, AppCtx>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<LinkBuildUploadDto, AppError> {
+    let caller = resolve_tauri_identity(state.inner()).await?;
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(validation("body", "Ожидалось бинарное тело запроса"));
+    };
+    build_link_builds_upload_bytes(state.inner(), &caller, bytes).await
+}
+
+/// Raw-команда скачивания установщика (не в specta): ответ — байты файла.
+#[tauri::command]
+pub async fn link_builds_download(
+    state: tauri::State<'_, AppCtx>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<tauri::ipc::Response, AppError> {
+    let caller = resolve_tauri_identity(state.inner()).await?;
+    let build_id = match request.headers().get("x-build-id") {
+        None => None,
+        Some(v) => Some(
+            v.to_str()
+                .ok()
+                .and_then(|t| t.parse::<i64>().ok())
+                .ok_or_else(|| validation("x-build-id", "Некорректный номер сборки"))?,
+        ),
+    };
+    let (_row, path) = build_link_builds_download(state.inner(), &caller, build_id).await?;
+    let bytes = tokio::fs::read(&path)
+        .await
+        .map_err(|e| AppError::Internal {
+            source_chain: format!("read build blob: {e}"),
+        })?;
+    Ok(tauri::ipc::Response::new(bytes))
 }

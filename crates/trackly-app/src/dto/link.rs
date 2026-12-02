@@ -145,3 +145,12 @@ pub struct LinkTestMemberDto {
     #[specta(type = i32)]
     pub added_at: i64,
 }
+
+/// Результат загрузки сборки (Phase 45-12): `created = false` — та же сборка
+/// уже была загружена (идемпотентный повтор).
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkBuildUploadDto {
+    pub build: LinkBuildDto,
+    pub created: bool,
+}
