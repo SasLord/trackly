@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 Phase: 45
 Plan: Not started
 Status: Ready to plan (перед планированием 45 — пилот DST-06 и отложенные живые проверки фазы 44)
-Last activity: 2026-12-02 -- Phase 44 complete
+Last activity: 2026-12-02 - Completed quick task 261202-qb6: итог пилота DST-06 и исправления скриптов
 
 **Отложено из фазы 44 (живая проверка, код есть):** LNK-03 автозапуск после перезагрузки (п.12), LNK-05 RDS (п.17), LNK-11 Linux GNOME (п.18–19) — см. `.planning/phases/44-link/44-HUMAN-UAT.md`. Проверить вместе с пилотом установки (Фаза 42, DST-06) по `docs/pilot/WINDOWS-NETWORK-GUIDE.md`.
 
@@ -1547,6 +1547,7 @@ Nyquist-покрытия; тройное дублирование предика
 | 2026-11-05 | 261105-s6s-int-26-printers-admit-printers-create-fr | INT-26 (критический блокер выпуска v1.4): SNMP-приёмка `build_printers_admit` падала на `printers.device_id UNIQUE` — `devices.create` уже создавал строку `printers` через `sync_printer_row_in_tx`, а следом `create_from_device` вставлял её второй раз; в БД оставался принтер без IP, повтор плодил дубликаты. Шаг `create_from_device` удалён; IP/community передаются override-блоком в `sync_printer_row_in_tx` через новый `DeviceService::create_with_printer_block` — одна транзакция, при невалидном IP откатывается и устройство. Тест `tests/printers_admit.rs` (a1–a3) красный на до-фикс коде, зелёный после. Не проверено на живом принтере (только `MockSnmpClient`). | complete ✓ |
 | 2026-11-07 | 261107-jcg-a-wr-01-planner-input-must-equal-act-ite | A-WR-01 (из secure-phase 41.2): в `ActService::create` вход планировщика групп строился как `once(device_id).chain(device_ids)`, а позиции акта при непустом `device_ids` берут только `device_ids` — устройство вне позиций могло уехать с группой / выйти из состава без `act_items` и снимка. Хелпер `create_item_device_ids` теперь общий для планировщика и `validate_create`; проверку `device_id ∈ device_ids` сознательно не вводили (UI шлёт срез группы, представитель может не входить). Тест `create_stray_device_id_does_not_touch_its_group` красный на старой строке (NeedsGroupRelease), `acts_groups` 83/83. | complete ✓ |
 | 2026-11-09 | 261109-wa5-fix-loadrest-stuck-loading-stale-total | `DevicesPage.loadRest`: устаревший ответ снимает осиротевший `loadingRest` (`releaseStale`, только при неизменном поколении группы), `totalCount` обновляется до выхода по пустой странице; правила [L1]/[L2] гейта `check-device-list-mode` и мутанты. Коммит e8df657a. | Complete |
+| 2026-12-02 | 261202-qb6-pilot-dst-06-results-fix-scripts-and-doc | Итог пилота DST-06 на двух доменных ПК: запуск из профиля без прав администратора разрешён (AppLocker нет, SRP без запрета), сертификат не нужен. Скрипты: BOM + гейт `check-ps1-bom`, каталог NSIS по умолчанию (`%LOCALAPPDATA%\Trackly Link`), снятие кавычек `InstallLocation`, тип сеанса по id, предупреждение о Zone.Identifier; руководство: имя сервера без точек, `Unblock-File`. `RESULT.md` обезличенно, ADR 0005 Accepted, ADR 0004 provisional по RDS, DST-06 Partial (RDS/GPO не проверены). Коммиты 36e1efb7, 13684d75, db691c6b. `.ps1` на Windows после правок не прогонялись. | complete ✓ |
 
 ## Session Continuity
 
