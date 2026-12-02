@@ -861,6 +861,9 @@ impl LinkService {
                     has_active_login: r.get(9)?,
                     banned: revoked.is_some(),
                     revoked_at: revoked,
+                    channel: None,
+                    channel_source: None,
+                    target_version: None,
                 })
             }))?;
             db(rows.collect::<rusqlite::Result<Vec<_>>>())

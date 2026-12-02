@@ -22,7 +22,9 @@ use crate::dto::link::{
 };
 use crate::server::tls;
 use crate::services::link_build_frame::{parse_frame, FrameError, ParsedFrame};
-use crate::services::link_build_service::{BuildError, BuildRow, Channel, SubjectKind};
+use crate::services::link_build_service::{
+    AssignSource, BuildError, BuildRow, Channel, SubjectKind,
+};
 use crate::services::link_service::ttl_hours_to_secs;
 use crate::tauri_cmds::users::resolve_tauri_identity;
 use trackly_core::auth::{authorize, Action, Identity};
@@ -130,7 +132,22 @@ pub async fn build_link_devices_all(
     caller: &Identity,
 ) -> Result<Vec<LinkDeviceRowDto>, AppError> {
     require_admin(caller)?;
-    ctx.link.list_device_dtos().await
+    let mut rows = ctx.link.list_device_dtos().await?;
+    let info = ctx.link_builds.resolve_many_info().await?;
+    for row in rows.iter_mut() {
+        if !row.os.eq_ignore_ascii_case("windows") {
+            continue;
+        }
+        if let Some(i) = info.get(&row.device_id) {
+            row.channel = Some(i.channel.as_str().to_string());
+            row.channel_source = i.source.map(|s| match s {
+                AssignSource::Device => "device".to_string(),
+                AssignSource::User => "user".to_string(),
+            });
+            row.target_version = i.version.clone();
+        }
+    }
+    Ok(rows)
 }
 
 pub async fn build_link_devices_ban(

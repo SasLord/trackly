@@ -135,6 +135,14 @@ pub struct ResolvedTarget {
     pub channel_source: Option<AssignSource>,
 }
 
+/// Результат резолвера для строки списка компьютеров (только админский DTO).
+#[derive(Clone, Debug)]
+pub struct DeviceTargetInfo {
+    pub channel: Channel,
+    pub source: Option<AssignSource>,
+    pub version: Option<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct AddBuildOutcome {
     pub build: LinkBuildDto,
@@ -877,6 +885,34 @@ impl LinkBuildService {
             Ok(ids
                 .into_iter()
                 .filter_map(|id| snap.get(&id).map(|s| (id, (s.0, s.2))))
+                .collect())
+        })
+        .await
+    }
+
+    /// Канал, источник и целевая версия всех устройств одним проходом (без N+1).
+    pub async fn resolve_many_info(&self) -> Result<HashMap<String, DeviceTargetInfo>, AppError> {
+        self.read(|conn| {
+            let snap = snapshot(conn)?;
+            let mut versions: HashMap<i64, String> = HashMap::new();
+            let mut st = db(conn.prepare("SELECT id, version FROM link_builds"))?;
+            let rows = db(st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))))?;
+            for row in rows {
+                let (id, v) = db(row)?;
+                versions.insert(id, v);
+            }
+            Ok(snap
+                .into_iter()
+                .map(|(id, (channel, source, build))| {
+                    (
+                        id,
+                        DeviceTargetInfo {
+                            channel,
+                            source,
+                            version: build.and_then(|b| versions.get(&b).cloned()),
+                        },
+                    )
+                })
                 .collect())
         })
         .await

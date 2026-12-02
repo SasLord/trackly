@@ -97,6 +97,12 @@ pub struct LinkDeviceRowDto {
     pub banned: bool,
     #[specta(type = Option<i32>)]
     pub revoked_at: Option<i64>,
+    /// "stable" | "test"; None для не-Windows.
+    pub channel: Option<String>,
+    /// "device" | "user"; None — назначения нет или не-Windows.
+    pub channel_source: Option<String>,
+    /// Целевая версия; None — сборки нет или не-Windows.
+    pub target_version: Option<String>,
 }
 
 /// Счётчик активных входов пользователя (карточка пользователя).
