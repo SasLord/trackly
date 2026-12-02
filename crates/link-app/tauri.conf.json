@@ -41,6 +41,19 @@
       "../../THIRD-PARTY-NOTICES.md": "THIRD-PARTY-NOTICES.md"
     },
     "windows": {
+      "allowDowngrades": true,
+      "signCommand": {
+        "cmd": "pwsh",
+        "args": [
+          "-NoProfile",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-File",
+          "../../scripts/link-sign.ps1",
+          "-File",
+          "%1"
+        ]
+      },
       "nsis": {
         "installMode": "currentUser",
         "languages": ["Russian"],
