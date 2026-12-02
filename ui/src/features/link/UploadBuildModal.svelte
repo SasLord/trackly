@@ -1,7 +1,7 @@
 <script lang="ts">
   // Попап «Загрузить сборку» (фаза 45-16, D-11, D-04, UI-SPEC §10). Три файла раскладываются
   // по слотам по расширению. Подпись не проверяется в UI: решает сервер (T-45-60), его текст
-  // ошибки выводится интерполяцией (без {@html}, T-45-61). Сборка каналу не назначается.
+  // ошибки выводится интерполяцией (без сырого HTML, T-45-61). Сборка каналу не назначается.
   import Button from '@trackly/kit/components/Button.svelte';
   import Modal from '@trackly/kit/components/Modal.svelte';
   import { formatFileSize } from '@trackly/kit/utils/formatFileSize';

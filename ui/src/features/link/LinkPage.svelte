@@ -7,27 +7,37 @@
   import Button from '@trackly/kit/components/Button.svelte';
   import Modal from '@trackly/kit/components/Modal.svelte';
   import Tabs from '@trackly/kit/components/Tabs.svelte';
+  import { saveFile } from '@trackly/kit/utils/saveFile';
   import { pushToast } from '@trackly/kit/stores/toast.svelte';
+  import { apiCall } from '@trackly/transport/client';
   import { connectWs, onWsEvent, onWsResync } from '@trackly/transport/ws';
   import PageHeader from '$lib/components/PageHeader.svelte';
   import PageBody from '$lib/components/PageBody.svelte';
   import type {
     BannedDeviceDto,
     InviteRowDto,
+    LinkBuildDto,
     LinkDeviceRowDto,
     LinkLoginRowDto,
+    LinkTestMemberDto,
+    UserListResponse,
   } from '../../bindings';
   import { linkApi } from './linkApi';
   import LoginsTab from './LoginsTab.svelte';
   import ComputersTab from './ComputersTab.svelte';
   import InvitesTab from './InvitesTab.svelte';
   import InviteModal from './InviteModal.svelte';
+  import BuildsTab from './BuildsTab.svelte';
+  import UploadBuildModal from './UploadBuildModal.svelte';
+  import AssignBuildModal from './AssignBuildModal.svelte';
+  import { downloadBuild } from './linkBuildsTransport';
 
-  type TabKey = 'logins' | 'computers' | 'codes';
+  type TabKey = 'logins' | 'computers' | 'builds' | 'codes';
 
   function tabFromHash(): TabKey {
     const h = window.location.hash;
     if (/[?&]tab=codes\b/.test(h)) return 'codes';
+    if (/[?&]tab=builds\b/.test(h)) return 'builds';
     return /[?&]tab=computers\b/.test(h) ? 'computers' : 'logins';
   }
 
@@ -37,6 +47,13 @@
   let invites = $state<InviteRowDto[]>([]);
   let computers = $state<LinkDeviceRowDto[]>([]);
   let computersError = $state(false);
+  let builds = $state<LinkBuildDto[]>([]);
+  let members = $state<LinkTestMemberDto[]>([]);
+  let users = $state<{ id: number; fullName: string; login: string }[]>([]);
+  let buildsError = $state(false);
+  let uploadOpen = $state(false);
+  let assignTarget = $state<{ channel: 'stable' | 'test'; preselect: number | null } | null>(null);
+  let pinningId = $state<string | null>(null);
   let focusDeviceId = $state<string | null>(null);
   let banTarget = $state<{ deviceId: string; hostname: string } | null>(null);
   let banning = $state(false);
@@ -53,6 +70,7 @@
   const tabs = $derived([
     { key: 'logins', label: 'Входы', count: logins.length },
     { key: 'computers', label: 'Компьютеры', count: computers.length },
+    { key: 'builds', label: 'Сборки' },
     { key: 'codes', label: 'Коды приглашения' },
   ]);
 
@@ -60,17 +78,27 @@
 
   async function loadAll(announceErrors: boolean) {
     const my = ++seq;
-    const [l, b, i, c] = await Promise.allSettled([
+    const [l, b, i, c, bl, mm, uu] = await Promise.allSettled([
       linkApi.loginsList(),
       linkApi.devicesList(),
       linkApi.invitesList(),
       linkApi.devicesAll(),
+      linkApi.buildsList(),
+      linkApi.testMembers(),
+      apiCall<UserListResponse>('users_list', {
+        filter: { search: null },
+        pagination: { offset: 0, limit: 100 },
+      }),
     ]);
     if (my !== seq) return;
     if (l.status === 'fulfilled') logins = l.value;
     if (b.status === 'fulfilled') banned = b.value;
     if (i.status === 'fulfilled') invites = i.value;
     if (c.status === 'fulfilled') computers = c.value;
+    if (bl.status === 'fulfilled') builds = bl.value;
+    if (mm.status === 'fulfilled') members = mm.value;
+    if (uu.status === 'fulfilled')
+      users = uu.value.items.map((u) => ({ id: u.id, fullName: u.full_name, login: u.login }));
     const lErr = l.status === 'rejected' || b.status === 'rejected';
     const iErr = i.status === 'rejected';
     if (announceErrors) {
@@ -85,11 +113,22 @@
     if (announceErrors && cErr && !computersError)
       pushToast('error', 'Не удалось загрузить компьютеры Link. Обновите страницу.');
     computersError = cErr;
+    const bErr = bl.status === 'rejected' || mm.status === 'rejected';
+    if (announceErrors && bErr && !buildsError)
+      pushToast('error', 'Не удалось загрузить сборки Link. Обновите страницу.');
+    buildsError = bErr;
     loading = false;
   }
 
   function onTabChange(key: string) {
-    const next: TabKey = key === 'codes' ? 'codes' : key === 'computers' ? 'computers' : 'logins';
+    const next: TabKey =
+      key === 'codes'
+        ? 'codes'
+        : key === 'builds'
+          ? 'builds'
+          : key === 'computers'
+            ? 'computers'
+            : 'logins';
     tab = next;
     if (next !== 'computers') focusDeviceId = null;
     window.history.replaceState(null, '', next === 'logins' ? '#/link' : `#/link?tab=${next}`);
@@ -152,6 +191,85 @@
     }
   }
 
+  async function assignBuild(channel: 'stable' | 'test', buildId: number) {
+    try {
+      await linkApi.buildsAssign(channel, buildId);
+    } catch (e) {
+      pushToast('error', 'Не удалось назначить сборку. Повторите.');
+      throw e;
+    }
+    const version = builds.find((b) => b.id === buildId)?.version ?? '';
+    pushToast(
+      'success',
+      `${channel === 'stable' ? 'Стабильный' : 'Тестовый'} канал: сборка ${version}`,
+    );
+    assignTarget = null;
+    await loadAll(false);
+  }
+
+  async function unassignTest() {
+    try {
+      await linkApi.buildsAssign('test', null);
+      pushToast('success', 'Тестовый канал получает стабильную сборку');
+      await loadAll(false);
+    } catch {
+      pushToast('error', 'Не удалось назначить сборку. Повторите.');
+    }
+  }
+
+  async function download(buildId: number | null) {
+    try {
+      const target =
+        buildId === null ? builds.find((b) => b.isStable) : builds.find((b) => b.id === buildId);
+      const { bytes, fileName } = await downloadBuild(buildId, target?.fileName);
+      await saveFile(new Uint8Array(bytes), fileName, 'application/octet-stream');
+    } catch {
+      pushToast('error', 'Не удалось скачать установщик. Повторите.');
+    }
+  }
+
+  async function addMember(kind: 'device' | 'user', subjectId: string, name: string) {
+    try {
+      await linkApi.memberAdd(kind, subjectId);
+      pushToast('success', `${name} добавлен в тестовый канал`);
+      await loadAll(false);
+    } catch {
+      pushToast('error', 'Не удалось добавить в тестовый канал. Повторите.');
+    }
+  }
+
+  async function removeMember(m: LinkTestMemberDto) {
+    try {
+      await linkApi.memberRemove(m.kind === 'user' ? 'user' : 'device', m.subjectId);
+      pushToast('success', `${m.displayName} выведен из тестового канала`);
+      await loadAll(false);
+    } catch {
+      pushToast('error', 'Не удалось убрать из тестового канала. Повторите.');
+    }
+  }
+
+  async function pin(deviceId: string, name: string, pinned: boolean) {
+    if (pinningId === deviceId) return;
+    pinningId = deviceId;
+    try {
+      await linkApi.devicePin(deviceId, pinned);
+      pushToast(
+        'success',
+        pinned ? `${name} закреплён за стабильным каналом` : `Закрепление ${name} снято`,
+      );
+      await loadAll(false);
+    } catch {
+      pushToast(
+        'error',
+        pinned
+          ? 'Не удалось закрепить компьютер. Повторите.'
+          : 'Не удалось снять закрепление. Повторите.',
+      );
+    } finally {
+      pinningId = null;
+    }
+  }
+
   onMount(() => {
     void loadAll(true);
     let disposed = false;
@@ -182,9 +300,13 @@
 <div class="link-page">
   <PageHeader title="Link">
     {#snippet actions()}
-      <Button variant="primary" onclick={() => (inviteOpen = true)}
-        >Выпустить код приглашения</Button
-      >
+      {#if tab === 'builds'}
+        <Button variant="primary" onclick={() => (uploadOpen = true)}>Загрузить сборку</Button>
+      {:else}
+        <Button variant="primary" onclick={() => (inviteOpen = true)}
+          >Выпустить код приглашения</Button
+        >
+      {/if}
     {/snippet}
   </PageHeader>
 
@@ -218,6 +340,21 @@
         {allowingId}
         onBan={(deviceId, hostname) => (banTarget = { deviceId, hostname })}
         onAllow={allowDeviceId}
+        onPin={pin}
+      />
+    {:else if tab === 'builds'}
+      <BuildsTab
+        {builds}
+        {members}
+        {computers}
+        {users}
+        {loading}
+        error={buildsError}
+        onAssign={(channel, preselect) => (assignTarget = { channel, preselect })}
+        onUnassignTest={unassignTest}
+        onDownload={download}
+        onAddMember={addMember}
+        onRemoveMember={removeMember}
       />
     {:else}
       <InvitesTab
@@ -232,6 +369,33 @@
     {/if}
   </PageBody>
 </div>
+
+{#if uploadOpen}
+  <UploadBuildModal
+    onClose={() => (uploadOpen = false)}
+    onUploaded={(version, created) => {
+      pushToast(
+        'success',
+        created ? `Сборка ${version} загружена` : `Сборка ${version} уже загружена`,
+      );
+      uploadOpen = false;
+      void loadAll(false);
+    }}
+  />
+{/if}
+
+{#if assignTarget}
+  {@const target = assignTarget}
+  <AssignBuildModal
+    channel={target.channel}
+    {builds}
+    currentBuildId={builds.find((b) => (target.channel === 'stable' ? b.isStable : b.isTest))?.id ??
+      null}
+    preselectBuildId={target.preselect}
+    onClose={() => (assignTarget = null)}
+    onAssign={(buildId) => assignBuild(target.channel, buildId)}
+  />
+{/if}
 
 {#if inviteOpen}
   <InviteModal

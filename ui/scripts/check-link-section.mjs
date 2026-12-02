@@ -44,6 +44,8 @@ const LINK_FILES = [
   'InviteModal.svelte',
   'BuildsTab.svelte',
   'TestMembers.svelte',
+  'UploadBuildModal.svelte',
+  'AssignBuildModal.svelte',
   'linkApi.ts',
 ].map((f) => `${LINK_DIR}/${f}`);
 const USER_FORM = 'src/features/users/UserFormModal.svelte';
@@ -191,6 +193,22 @@ export function scan(files) {
         '[S8] ComputersTab: нет onPin или действий «Закрепить за стабильным»/«Снять закрепление»',
       );
   }
+
+  // S9 (фаза 45-16): модалки сборок на уровне LinkPage, порядок вкладок, без нативного select
+  const lp9 = get(`${LINK_DIR}/LinkPage.svelte`);
+  if (lp9 !== undefined) {
+    const code = stripComments(lp9);
+    if (!/<UploadBuildModal\b/.test(code) || !/<AssignBuildModal\b/.test(code))
+      v.push('[S9] LinkPage: нет <UploadBuildModal/<AssignBuildModal на уровне страницы');
+    const iC = code.indexOf("key: 'computers'");
+    const iB = code.indexOf("key: 'builds'");
+    const iI = code.indexOf("key: 'codes'");
+    if (!(iC >= 0 && iB > iC && iI > iB))
+      v.push('[S9] LinkPage: порядок вкладок должен быть Компьютеры < Сборки < Коды приглашения');
+  }
+  const bt9 = get(`${LINK_DIR}/BuildsTab.svelte`);
+  if (bt9 !== undefined && /UploadBuildModal|AssignBuildModal/.test(stripComments(bt9)))
+    v.push('[S9] BuildsTab: импортирует модалку сборки (рендерить в LinkPage)');
 
   // S6
   const uf = get(USER_FORM);
@@ -435,6 +453,39 @@ function selftest() {
         'bt-hex',
       ),
       /\[S5\].*hex/,
+    ],
+    [
+      'BuildsTab импортирует модалку',
+      mutate(
+        real,
+        `${LINK_DIR}/BuildsTab.svelte`,
+        "import TestMembers from './TestMembers.svelte';",
+        "import TestMembers from './TestMembers.svelte';\n  import AssignBuildModal from './AssignBuildModal.svelte';",
+        'bt-modal-import',
+      ),
+      /\[S9\].*BuildsTab/,
+    ],
+    [
+      'нативный select в AssignBuildModal',
+      mutate(
+        real,
+        `${LINK_DIR}/AssignBuildModal.svelte`,
+        '<div class="body">',
+        '<div class="body"><select></select>',
+        'am-select',
+      ),
+      /\[S3\].*AssignBuildModal/,
+    ],
+    [
+      'порядок вкладок нарушен',
+      mutate(
+        real,
+        `${LINK_DIR}/LinkPage.svelte`,
+        "{ key: 'builds', label: 'Сборки' },\n    { key: 'codes', label: 'Коды приглашения' },",
+        "{ key: 'codes', label: 'Коды приглашения' },\n    { key: 'builds', label: 'Сборки' },",
+        'lp-tab-order',
+      ),
+      /\[S9\].*порядок вкладок/,
     ],
     [
       'ComputersTab без действия закрепления',
