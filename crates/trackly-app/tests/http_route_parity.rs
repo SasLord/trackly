@@ -250,6 +250,18 @@ const ROUTE_WITHOUT_CMD: &[Verdict] = &[
                  (tauri::ipc::Request не реализует specta::Type), её диспетчеризует main.rs перед \
                  specta-обработчиком, поэтому в collect_commands! её нет; HTTP — multipart",
     },
+    Verdict {
+        name: "link_builds_upload",
+        reason: "команда link_builds_upload есть в Tauri (Фаза 45-12), но это обычная \
+                 #[tauri::command] без specta (tauri::ipc::Request), её диспетчеризует main.rs; \
+                 HTTP — потоковое бинарное тело в кадре link_build_frame",
+    },
+    Verdict {
+        name: "link_builds_download",
+        reason: "команда link_builds_download есть в Tauri (Фаза 45-12), но возвращает \
+                 tauri::ipc::Response без specta, её диспетчеризует main.rs; HTTP — ServeFile \
+                 с заголовками вложения",
+    },
 ];
 
 /// Нижние границы: защита от «регулярка перестала совпадать → инвентарь пуст

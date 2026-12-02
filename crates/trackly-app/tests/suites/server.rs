@@ -29,6 +29,8 @@ mod link_admin;
 mod link_auth;
 #[path = "../link_build_service.rs"]
 mod link_build_service;
+#[path = "../link_builds_admin.rs"]
+mod link_builds_admin;
 #[path = "../link_device_status.rs"]
 mod link_device_status;
 #[path = "../link_enroll.rs"]

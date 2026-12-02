@@ -260,7 +260,7 @@ pub async fn build_link_builds_upload_parsed(
 }
 
 /// Tauri-вариант: тело уже в памяти; авторизация до разбора.
-pub async fn build_link_builds_upload_bytes(
+pub async fn link_builds_upload_from_bytes(
     ctx: &AppCtx,
     caller: &Identity,
     body: &[u8],
@@ -560,7 +560,7 @@ pub async fn link_builds_upload(
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
         return Err(validation("body", "Ожидалось бинарное тело запроса"));
     };
-    build_link_builds_upload_bytes(state.inner(), &caller, bytes).await
+    link_builds_upload_from_bytes(state.inner(), &caller, bytes).await
 }
 
 /// Raw-команда скачивания установщика (не в specta): ответ — байты файла.
