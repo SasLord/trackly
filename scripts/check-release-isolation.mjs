@@ -12,8 +12,11 @@
 //   [I3] glob-сопоставление в духе GitHub (`*` не пересекает `/`, паттерн покрывает
 //        имя тега целиком): `v1.4.0` — release.yml да, release-link.yml нет;
 //        `link-v0.1.0` — release-link.yml да, release.yml нет;
-//   [I4] в release-link.yml нет releaseId, releaseDraft, createRelease, `gh release`,
-//        softprops, tagName, `contents: write`; есть `contents: read` и upload-artifact;
+//   [I4] release-link.yml: есть верхнеуровневый `contents: read` и upload-artifact;
+//        releaseId, releaseDraft, createRelease, softprops запрещены всегда. Публикация
+//        (`gh release`, tagName, `contents: write`) допустима ТОЛЬКО в job `publish` с
+//        `if:` по refs/tags/link-v; tagName начинается с link-v, `gh release create`
+//        ссылается на "$GITHUB_REF_NAME" или link-v (D-11, UPD-07);
 //   [I5] в release-link.yml нет `--features heic` и vcpkg (Link не линкует libheif);
 //   [I6] в release.yml нет `link-app`, `link-v`, `crates/link-app`.
 //
@@ -92,6 +95,60 @@ function globMatches(pattern, name) {
 
 const matchesAny = (patterns, name) => patterns.some((p) => globMatches(p, name));
 
+/** Делит workflow на верхнеуровневую часть и job'ы (ключи с отступом в 2 пробела под `jobs:`). */
+function splitJobs(text) {
+  const lines = text.split('\n');
+  const idx = lines.findIndex((x) => /^jobs:\s*$/.test(x));
+  if (idx === -1) return { top: text, jobs: {} };
+  const jobs = {};
+  let cur = null;
+  for (const line of lines.slice(idx + 1)) {
+    const m = line.match(/^ {2}([A-Za-z0-9_-]+):\s*$/);
+    if (m) {
+      cur = m[1];
+      jobs[cur] = '';
+    } else if (cur) jobs[cur] += line + '\n';
+  }
+  return { top: lines.slice(0, idx).join('\n'), jobs };
+}
+
+/** Правило I4 (текст без комментариев). */
+function checkI4(l) {
+  const v = [];
+  for (const bad of ['releaseId', 'releaseDraft', 'createRelease', 'softprops']) {
+    if (l.includes(bad)) v.push(`[I4] release-link.yml содержит «${bad}»`);
+  }
+  const { top, jobs } = splitJobs(l);
+  if (!/^permissions:\s*\n\s+contents: read\s*$/m.test(top))
+    v.push('[I4] release-link.yml: верхнеуровневые permissions должны быть «contents: read»');
+  if (/contents: write/.test(top)) v.push('[I4] release-link.yml: «contents: write» на верхнем уровне');
+  if (!l.includes('upload-artifact')) v.push('[I4] release-link.yml: нет upload-artifact');
+  if (/gh release|tagName/.test(top)) v.push('[I4] release-link.yml: публикация вне job publish (верхний уровень)');
+
+  for (const [name, body] of Object.entries(jobs)) {
+    const publishing = /gh release|tagName|contents: write/.test(body);
+    if (!publishing) continue;
+    if (name !== 'publish') {
+      v.push(`[I4] release-link.yml: публикация (gh release/tagName/contents: write) вне job publish (job «${name}»)`);
+      continue;
+    }
+    if (!/^ {4}if:.*refs\/tags\/link-v/m.test(body))
+      v.push('[I4] release-link.yml: job publish без `if:` по refs/tags/link-v');
+    for (const m of body.matchAll(/tagName:\s*['"]?([^'"\s]+)/g)) {
+      if (!m[1].startsWith('link-v')) v.push(`[I4] release-link.yml: tagName «${m[1]}» не начинается с link-v`);
+    }
+    const bl = body.split('\n');
+    bl.forEach((line, i) => {
+      if (!line.includes('gh release create')) return;
+      let stmt = line;
+      for (let j = i; j < bl.length && /[\\`]\s*$/.test(bl[j]); j++) stmt += ' ' + (bl[j + 1] ?? '');
+      if (!/GITHUB_REF_NAME|link-v/.test(stmt))
+        v.push('[I4] release-link.yml: `gh release create` без "$GITHUB_REF_NAME" или link-v');
+    });
+  }
+  return v;
+}
+
 /** Возвращает список нарушений вида `[Ix] текст`. */
 function check(trackly, link) {
   const v = [];
@@ -116,19 +173,7 @@ function check(trackly, link) {
   if (matchesAny(tTags, 'link-v0.1.0')) v.push('[I3] link-v0.1.0 совпал с release.yml');
 
   const l = stripComments(link);
-  for (const bad of [
-    'releaseId',
-    'releaseDraft',
-    'createRelease',
-    'gh release',
-    'softprops',
-    'tagName',
-    'contents: write',
-  ]) {
-    if (l.includes(bad)) v.push(`[I4] release-link.yml содержит «${bad}»`);
-  }
-  if (!l.includes('contents: read')) v.push('[I4] release-link.yml: нет «contents: read»');
-  if (!l.includes('upload-artifact')) v.push('[I4] release-link.yml: нет upload-artifact');
+  v.push(...checkI4(l));
 
   for (const bad of ['--features heic', 'vcpkg']) {
     if (l.includes(bad)) v.push(`[I5] release-link.yml содержит «${bad}»`);
@@ -148,6 +193,31 @@ function readOrNull(rel) {
     return null;
   }
 }
+
+const PUBLISH_FIXTURE = `name: release-link
+on:
+  push:
+    tags:
+      - 'link-v*.*.*'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/upload-artifact@v4
+  publish:
+    if: startsWith(github.ref, 'refs/tags/link-v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - run: gh release create "$GITHUB_REF_NAME" --draft
+      - run: echo mark
+        with:
+          tagName: link-v1.0.0
+`;
 
 function selftest() {
   const trackly = readOrNull(TRACKLY_REL);
@@ -199,6 +269,38 @@ function selftest() {
   expect(
     'комментарий с softprops не считается',
     check(trackly, mutate(link, 'contents: read', 'contents: read\n  # softprops')).length === 0,
+  );
+  // Публикация (D-11, UPD-07): корректный fixture зелёный, мутанты красные.
+  // Каждый якорь обязан встречаться в fixture РОВНО один раз (mutate это проверяет).
+  const pf = PUBLISH_FIXTURE;
+  expect('fixture публикации из job publish: PASS', check(trackly, pf).length === 0);
+  expect(
+    'мутант: publish без if refs/tags/link-v -> [I4]',
+    has(check(trackly, mutate(pf, "    if: startsWith(github.ref, 'refs/tags/link-v')\n", '')), '[I4]'),
+  );
+  expect(
+    'мутант: contents: write в верхнем permissions -> [I4]',
+    has(check(trackly, mutate(pf, 'permissions:\n  contents: read', 'permissions:\n  contents: write')), '[I4]'),
+  );
+  expect(
+    'мутант: tagName без link-v -> [I4]',
+    has(check(trackly, mutate(pf, 'tagName: link-v1.0.0', 'tagName: v1.0.0')), '[I4]'),
+  );
+  expect(
+    'мутант: softprops в publish -> [I4]',
+    has(check(trackly, mutate(pf, '      - run: echo mark', '      - uses: softprops/action-gh-release@v2')), '[I4]'),
+  );
+  expect(
+    'мутант: contents: write в job build -> [I4]',
+    has(check(trackly, mutate(pf, '    runs-on: windows-latest', '    runs-on: windows-latest\n    permissions:\n      contents: write')), '[I4]'),
+  );
+  expect(
+    'мутант: gh release create без ссылки на тег -> [I4]',
+    has(check(trackly, mutate(pf, '"$GITHUB_REF_NAME"', 'latest')), '[I4]'),
+  );
+  expect(
+    'мутант: gh release в реальном workflow вне publish -> [I4]',
+    has(check(trackly, mutate(link, 'contents: read', 'contents: read\n  X: gh release create v1')), '[I4]'),
   );
   if (failed) {
     console.error(`${TAG} selftest: провалено ${failed}`);
