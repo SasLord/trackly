@@ -2,16 +2,15 @@
 gsd_state_version: 1.0
 milestone: v1.5
 milestone_name: Trackly Link — клиент и Чат
-status: ready_to_plan
-last_updated: 2026-12-01T13:10:41.481Z
-last_activity: 2026-12-02 -- Phase 44 complete (31/31, UAT G-1..G-10 passed; LNK-03/05/11 pending live check)
+status: executing
+last_updated: "2026-12-02T13:41:32.117Z"
+last_activity: 2026-12-02 -- Phase 45 planning complete
 progress:
   total_phases: 11
   completed_phases: 3
-  total_plans: 71
+  total_plans: 88
   completed_plans: 71
   percent: 27
-stopped_at: Phase 45 context gathered (45-CONTEXT.md) — ready to plan
 ---
 
 # Project State
@@ -27,8 +26,8 @@ See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 
 Phase: 45
 Plan: Not started
-Status: Context gathered — next /gsd-plan-phase 45 (.planning/phases/45-link/45-CONTEXT.md)
-Last activity: 2026-12-02 - Completed quick task 261202-qb6: итог пилота DST-06 и исправления скриптов
+Status: Ready to execute
+Last activity: 2026-12-02 -- Phase 45 planning complete
 
 **Отложено из фазы 44 (живая проверка, код есть):** LNK-03 автозапуск после перезагрузки (п.12), LNK-05 RDS (п.17), LNK-11 Linux GNOME (п.18–19) — см. `.planning/phases/44-link/44-HUMAN-UAT.md`. Проверить вместе с пилотом установки (Фаза 42, DST-06) по `docs/pilot/WINDOWS-NETWORK-GUIDE.md`.
 
