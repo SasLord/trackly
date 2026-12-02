@@ -39,6 +39,8 @@ mod link_revoke;
 mod link_revoked_device;
 #[path = "../link_service.rs"]
 mod link_service;
+#[path = "../link_update_isolation.rs"]
+mod link_update_isolation;
 #[path = "../request_accept_assignee.rs"]
 mod request_accept_assignee;
 #[path = "../request_idempotent_create.rs"]
