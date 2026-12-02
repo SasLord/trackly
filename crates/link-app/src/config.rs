@@ -1,6 +1,6 @@
 //! Конфиг клиента Link (D-01, D-02, D-26) и локальное состояние устройства (D-27).
 //!
-//! Порядок источников: машинный (`link.toml` в системном каталоге), затем пользовательский
+//! Порядок источников: политика HKLM (D-19), затем машинный (`link.toml` в системном каталоге), затем пользовательский
 //! (локальные данные пользователя, не Roaming — Pitfall 7). Машинный побеждает ЦЕЛИКОМ
 //! (сервер + пин): пользовательский при его наличии игнорируется, битый машинный конфиг не
 //! подменяется молча пользовательским. Чистые функции принимают каталог параметром и не
@@ -18,6 +18,8 @@ pub const DEFAULT_PORT: u16 = 8443;
 /// Откуда прочитан конфиг.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceKind {
+    /// Политика HKLM (GPO): задаётся администратором домена, выше машинного файла.
+    Policy,
     Machine,
     User,
 }
@@ -43,7 +45,7 @@ pub struct RawConfig {
     pub spn: Option<String>,
 }
 
-/// Источник конфига. Для Фазы 45 здесь появится второй источник (HKLM) — сейчас не реализуется.
+/// Источник конфига.
 pub trait ConfigSource {
     /// `Ok(None)` — источника нет (файла нет), это не ошибка.
     fn load(&self) -> Result<Option<RawConfig>, ConfigError>;
@@ -208,6 +210,96 @@ pub fn resolve(sources: &[&dyn ConfigSource]) -> ConfigOutcome {
         }
     }
     ConfigOutcome::NeedsSetup
+}
+
+/// Читатель значений политики (D-19). Реестр спрятан за трейтом, чтобы тесты шли без него.
+pub trait PolicyReader: Send + Sync {
+    /// `Ok(None)` — значения (или ключа) нет.
+    fn read_string(&self, name: &str) -> Result<Option<String>, ConfigError>;
+}
+
+/// Конфиг из политики: значения `Server`, `PinSha256`, `Spn` (REG_SZ).
+pub struct PolicyConfigSource<R: PolicyReader> {
+    pub reader: R,
+}
+
+impl<R: PolicyReader> PolicyConfigSource<R> {
+    pub fn new(reader: R) -> Self {
+        Self { reader }
+    }
+
+    fn value(&self, name: &str) -> Result<Option<String>, ConfigError> {
+        Ok(self
+            .reader
+            .read_string(name)?
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty()))
+    }
+}
+
+impl<R: PolicyReader> ConfigSource for PolicyConfigSource<R> {
+    fn load(&self) -> Result<Option<RawConfig>, ConfigError> {
+        let server = self.value("Server")?;
+        let pin = self.value("PinSha256")?;
+        let spn = self.value("Spn")?;
+        // Политики нет, если не задан ни адрес, ни отпечаток.
+        if server.is_none() && pin.is_none() {
+            return Ok(None);
+        }
+        Ok(Some(RawConfig {
+            server: server.unwrap_or_default(),
+            pin_sha256: pin.unwrap_or_default(),
+            spn,
+        }))
+    }
+
+    fn kind(&self) -> SourceKind {
+        SourceKind::Policy
+    }
+}
+
+/// Подкаталог политики в HKLM: `SOFTWARE\Policies\Trackly\Link`.
+#[cfg(windows)]
+pub const POLICY_KEY: &str = r"SOFTWARE\Policies\Trackly\Link";
+
+/// Читатель реестра: только HKLM и только чтение; HKCU не читается (пользователь не
+/// должен переопределять политику).
+#[cfg(windows)]
+pub struct RegistryPolicyReader;
+
+#[cfg(windows)]
+impl PolicyReader for RegistryPolicyReader {
+    fn read_string(&self, name: &str) -> Result<Option<String>, ConfigError> {
+        use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ};
+        use winreg::RegKey;
+        let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+        let key = match hklm.open_subkey_with_flags(POLICY_KEY, KEY_READ) {
+            Ok(k) => k,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(ConfigError::Io(e.to_string())),
+        };
+        match key.get_value::<String, _>(name) {
+            Ok(v) => Ok(Some(v)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(ConfigError::Io(e.to_string())),
+        }
+    }
+}
+
+/// На не-Windows политики нет.
+#[cfg(not(windows))]
+pub struct RegistryPolicyReader;
+
+#[cfg(not(windows))]
+impl PolicyReader for RegistryPolicyReader {
+    fn read_string(&self, _name: &str) -> Result<Option<String>, ConfigError> {
+        Ok(None)
+    }
+}
+
+/// Источник политики HKLM для `resolve`.
+pub fn policy_source() -> PolicyConfigSource<RegistryPolicyReader> {
+    PolicyConfigSource::new(RegistryPolicyReader)
 }
 
 /// Путь машинного конфига (D-26).
@@ -558,5 +650,121 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(names.len(), 1);
+    }
+
+    struct FakePolicy(std::collections::HashMap<&'static str, String>);
+
+    impl PolicyReader for FakePolicy {
+        fn read_string(&self, name: &str) -> Result<Option<String>, ConfigError> {
+            Ok(self.0.get(name).cloned())
+        }
+    }
+
+    fn fake(pairs: &[(&'static str, String)]) -> PolicyConfigSource<FakePolicy> {
+        PolicyConfigSource::new(FakePolicy(pairs.iter().cloned().collect()))
+    }
+
+    #[test]
+    fn policy_wins_entirely_over_machine_and_user() {
+        let d = tempfile::tempdir().unwrap();
+        let m = write(
+            d.path(),
+            "m.toml",
+            "machine.example.local",
+            &pin_str(&PIN_B),
+        );
+        let u = write(d.path(), "u.toml", "user.example.local", &pin_str(&PIN_B));
+        let p = fake(&[
+            ("Server", "server.example.local".into()),
+            ("PinSha256", pin_str(&PIN_A)),
+        ]);
+        match resolve(&[&p, &m, &u]) {
+            ConfigOutcome::Ready(c) => {
+                assert_eq!(c.host, "server.example.local");
+                assert_eq!(c.pin, PIN_A);
+                assert_eq!(c.source, SourceKind::Policy);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn policy_absent_falls_back_to_machine() {
+        let d = tempfile::tempdir().unwrap();
+        let m = write(
+            d.path(),
+            "m.toml",
+            "machine.example.local",
+            &pin_str(&PIN_B),
+        );
+        let p = fake(&[]);
+        match resolve(&[&p, &m]) {
+            ConfigOutcome::Ready(c) => assert_eq!(c.source, SourceKind::Machine),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn policy_invalid_pin_is_not_replaced_by_machine() {
+        let d = tempfile::tempdir().unwrap();
+        let m = write(
+            d.path(),
+            "m.toml",
+            "machine.example.local",
+            &pin_str(&PIN_B),
+        );
+        let p = fake(&[
+            ("Server", "server.example.local".into()),
+            ("PinSha256", "AB:CD".into()),
+        ]);
+        assert!(matches!(
+            resolve(&[&p, &m]),
+            ConfigOutcome::Invalid {
+                source: SourceKind::Policy,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn policy_empty_server_with_pin_is_invalid() {
+        let d = tempfile::tempdir().unwrap();
+        let m = write(
+            d.path(),
+            "m.toml",
+            "machine.example.local",
+            &pin_str(&PIN_B),
+        );
+        let p = fake(&[("Server", "  ".into()), ("PinSha256", pin_str(&PIN_A))]);
+        assert!(matches!(
+            resolve(&[&p, &m]),
+            ConfigOutcome::Invalid {
+                source: SourceKind::Policy,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn policy_spn_reaches_link_config() {
+        let p = fake(&[
+            ("Server", "server.example.local".into()),
+            ("PinSha256", pin_str(&PIN_A)),
+            ("Spn", " HTTP/server.example.local ".into()),
+        ]);
+        match resolve(&[&p]) {
+            ConfigOutcome::Ready(c) => {
+                assert_eq!(c.spn.as_deref(), Some("HTTP/server.example.local"))
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn policy_nothing_set_is_none() {
+        assert_eq!(fake(&[]).load(), Ok(None));
+        assert_eq!(resolve(&[&fake(&[])]), ConfigOutcome::NeedsSetup);
+        // только Spn без адреса и пина — политики нет
+        assert_eq!(fake(&[("Spn", "HTTP/x".into())]).load(), Ok(None));
     }
 }
