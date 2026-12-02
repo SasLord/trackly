@@ -7,8 +7,10 @@ import type {
   CreateInviteRequest,
   InviteIssuedDto,
   InviteRowDto,
+  LinkBuildDto,
   LinkDeviceRowDto,
   LinkLoginRowDto,
+  LinkTestMemberDto,
   RevokeResultDto,
   UserLinkStatusDto,
 } from '../../bindings';
@@ -25,5 +27,16 @@ export const linkApi = {
   devicesBan: (deviceId: string) => apiCall<null>('link_devices_ban', { deviceId }),
   devicesAllow: (deviceId: string) => apiCall<null>('link_devices_allow', { deviceId }),
   userStatus: (userId: number) => apiCall<UserLinkStatusDto>('users_link_status', { userId }),
+  // Фаза 45-15: сборки, тестовый канал, закрепление (D-16, D-24).
+  buildsList: () => apiCall<LinkBuildDto[]>('link_builds_list', {}),
+  buildsAssign: (channel: 'stable' | 'test', buildId: number | null) =>
+    apiCall<null>('link_builds_assign', { channel, buildId }),
+  testMembers: () => apiCall<LinkTestMemberDto[]>('link_builds_test_members', {}),
+  memberAdd: (kind: 'device' | 'user', subjectId: string) =>
+    apiCall<null>('link_builds_member_add', { kind, subjectId }),
+  memberRemove: (kind: 'device' | 'user', subjectId: string) =>
+    apiCall<null>('link_builds_member_remove', { kind, subjectId }),
+  devicePin: (deviceId: string, pinned: boolean) =>
+    apiCall<null>('link_builds_device_pin', { deviceId, pinned }),
   userRevoke: (userId: number) => apiCall<RevokeResultDto>('users_revoke_link', { userId }),
 };
