@@ -113,3 +113,35 @@ pub struct UserLinkStatusDto {
 pub struct RevokeResultDto {
     pub revoked: i32,
 }
+
+/// Сборка Link в списке админки (Phase 45, UPD-02).
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkBuildDto {
+    #[specta(type = i32)]
+    pub id: i64,
+    pub version: String,
+    pub sha256: String,
+    #[specta(type = i32)]
+    pub size: i64,
+    pub file_name: String,
+    #[specta(type = i32)]
+    pub uploaded_at: i64,
+    pub uploaded_by_name: Option<String>,
+    pub is_stable: bool,
+    pub is_test: bool,
+}
+
+/// Участник тестового канала: компьютер или пользователь (Phase 45, D-14).
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkTestMemberDto {
+    /// `device` или `user`.
+    pub kind: String,
+    pub subject_id: String,
+    pub display_name: String,
+    /// Логин пользователя или последний пользователь компьютера.
+    pub secondary: Option<String>,
+    #[specta(type = i32)]
+    pub added_at: i64,
+}

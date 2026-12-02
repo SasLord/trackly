@@ -198,6 +198,14 @@ fn minimal_ctx() -> (AppCtx, TempDir) {
         clock.clone(),
         link_hub.clone(),
     ));
+    let link_builds = std::sync::Arc::new(
+        trackly_app::services::link_build_service::LinkBuildService::for_dir(
+            writer.clone(),
+            readers.clone(),
+            clock.clone(),
+            std::env::temp_dir().join("trackly-link-builds-unused"),
+        ),
+    );
     let ctx = AppCtx {
         writer,
         readers,
@@ -212,6 +220,7 @@ fn minimal_ctx() -> (AppCtx, TempDir) {
         im_hub: std::sync::Arc::new(trackly_app::services::im_hub::ImHub::new()),
         link_hub,
         link,
+        link_builds,
         im,
         paths: paths_arc,
         org_db,

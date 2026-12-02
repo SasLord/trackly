@@ -154,6 +154,8 @@ pub struct AppCtx {
     pub link_hub: Arc<crate::server::link_hub::LinkHub>,
     /// Phase 44: коды-приглашения, устройства, входы, отзыв Link.
     pub link: Arc<crate::services::link_service::LinkService>,
+    /// Сборки Link, каналы обновления и резолвер (Phase 45, UPD-02..UPD-06).
+    pub link_builds: Arc<crate::services::link_build_service::LinkBuildService>,
     /// Ядро мессенджера: send/sync/состав беседы (Phase 43).
     pub im: Arc<crate::services::im_service::ImService>,
 }
@@ -260,6 +262,21 @@ impl AppCtx {
                 readers.clone(),
                 clock.clone(),
                 link_hub.clone(),
+            )
+            .with_ws_tx(ws_broadcast.clone()),
+        );
+        // Phase 45 (D-11): сборки Link лежат в `<каталог БД>/link-builds`, отдельно
+        // от каталога вложений (attachments_path на них не влияет).
+        let link_builds_dir = db_path
+            .parent()
+            .map(|p| p.join("link-builds"))
+            .unwrap_or_else(|| PathBuf::from("link-builds"));
+        let link_builds = Arc::new(
+            crate::services::link_build_service::LinkBuildService::for_dir(
+                writer.clone(),
+                readers.clone(),
+                clock.clone(),
+                link_builds_dir,
             )
             .with_ws_tx(ws_broadcast.clone()),
         );
@@ -629,6 +646,7 @@ impl AppCtx {
             im_hub,
             link_hub,
             link,
+            link_builds,
             im,
         })
     }

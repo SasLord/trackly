@@ -189,6 +189,14 @@ mod tests {
             clock.clone(),
             link_hub.clone(),
         ));
+        let link_builds = std::sync::Arc::new(
+            crate::services::link_build_service::LinkBuildService::for_dir(
+                writer.clone(),
+                readers.clone(),
+                clock.clone(),
+                std::env::temp_dir().join("trackly-link-builds-unused"),
+            ),
+        );
         let ctx = AppCtx {
             writer,
             readers,
@@ -203,6 +211,7 @@ mod tests {
             im_hub: Arc::new(crate::services::im_hub::ImHub::new()),
             link_hub,
             link,
+            link_builds,
             im,
             paths: paths_arc,
             org_db,
