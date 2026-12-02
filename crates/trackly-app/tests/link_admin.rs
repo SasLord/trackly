@@ -371,9 +371,22 @@ async fn all_nine_routes_401_without_session_and_403_for_non_admin() {
 fn build_helpers_gate_every_route_with_manage_users() {
     // Серверная граница в хелперах: каждый build_* зовёт require_admin.
     let src = include_str!("../src/tauri_cmds/link.rs");
-    let helpers = src.matches("pub async fn build_").count();
-    assert_eq!(helpers, 11);
-    assert_eq!(src.matches("require_admin(caller)?").count(), 11);
+    // Проверка по каждой функции, а не общим счётчиком: require_admin в соседней
+    // не-build функции не должен «закрывать» build_* без проверки.
+    let chunks: Vec<&str> = src.split("pub async fn build_").skip(1).collect();
+    assert!(
+        chunks.len() >= 19,
+        "build_* хелперов меньше ожидаемого: {}",
+        chunks.len()
+    );
+    for chunk in &chunks {
+        let name = chunk.split('(').next().unwrap_or("?");
+        let body = chunk.split("\n}\n").next().unwrap_or(chunk);
+        assert!(
+            body.contains("require_admin(caller)?"),
+            "build_{name} не вызывает require_admin(caller)?"
+        );
+    }
     assert!(src.contains("Action::ManageUsers"));
 }
 

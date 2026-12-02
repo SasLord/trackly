@@ -248,6 +248,9 @@ pub async fn build_link_builds_upload_parsed(
     caller: &Identity,
     frame: ParsedFrame,
 ) -> Result<LinkBuildUploadDto, AppError> {
+    // Транспорты проверяют права до чтения тела; здесь — серверная граница
+    // хелпера, как у каждого build_* (гейт link_admin).
+    require_admin(caller)?;
     let ParsedFrame {
         descriptor,
         signature,
