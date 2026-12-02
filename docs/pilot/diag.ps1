@@ -1,4 +1,4 @@
-<#
+﻿<#
   diag.ps1 - диагностика окружения для пилота Trackly Link (DST-06).
 
   Зачем: собрать факты, нужные для решения «установка на пользователя
@@ -14,9 +14,10 @@
 
   Запуск: powershell -ExecutionPolicy Bypass -File diag.ps1 [-NoLaunch]
   -NoLaunch пропускает пробный запуск trackly-link.exe.
+  -Installer <путь> дополнительно проверяет метку Zone.Identifier у установщика.
 #>
 [CmdletBinding()]
-param([switch]$NoLaunch)
+param([switch]$NoLaunch, [string]$Installer)
 
 $ErrorActionPreference = 'Continue'
 $WebView2Guid = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
@@ -47,14 +48,13 @@ $result.webview2 = [ordered]@{
 
 # --- Установка Link ---
 $candidateDirs = @(
-  (Join-Path $env:LOCALAPPDATA 'Programs\Trackly Link'),
   (Join-Path $env:LOCALAPPDATA 'Trackly Link')
 )
 $found = @()
 foreach ($d in $candidateDirs) {
   $exe = Join-Path $d 'trackly-link.exe'
   $found += [ordered]@{
-    pathKind = if ($d -like '*\Programs\*') { 'LOCALAPPDATA\Programs\Trackly Link' } else { 'LOCALAPPDATA\Trackly Link' }
+    pathKind = 'LOCALAPPDATA\Trackly Link'
     exists   = (Test-Path $exe)
   }
 }
@@ -91,7 +91,21 @@ if ($exePath) {
     Write-Host ("Subject подписи (на экране, НЕ пересылать): " + $sig.SignerCertificate.Subject) -ForegroundColor Yellow
   }
 }
+function Get-ZoneInfo($file) {
+  $r = [ordered]@{ hasZoneIdentifier = $false; zoneId = $null }
+  try {
+    $z = Get-Content -LiteralPath $file -Stream Zone.Identifier -ErrorAction Stop
+    $r.hasZoneIdentifier = $true
+    $m = @($z) | Select-String -Pattern '^ZoneId=(\d+)'
+    if ($m) { $r.zoneId = [int]$m[0].Matches[0].Groups[1].Value }
+  } catch {}
+  $r
+}
+$zoneExe = if ($exePath) { Get-ZoneInfo $exePath } else { $null }
+$zoneInstaller = if ($Installer -and (Test-Path -LiteralPath $Installer)) { Get-ZoneInfo $Installer } else { $null }
 $result.install = [ordered]@{
+  zoneIdentifier     = $zoneExe
+  installerZone      = $zoneInstaller
   candidates         = $found
   uninstallEntry     = [bool]$uninst
   displayVersion     = if ($uninst) { $uninst.DisplayVersion } else { $null }
@@ -149,7 +163,19 @@ $result.srp = [ordered]@{
 }
 
 # --- Сеанс ---
-$sessionType = if ($env:SESSIONNAME -like 'RDP-*') { 'RDP' } elseif ($env:SESSIONNAME -eq 'Console') { 'Console' } else { 'Other' }
+$sid = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
+$consoleId = $null
+try {
+  Add-Type -Namespace TracklyDiag -Name Wts -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint WTSGetActiveConsoleSessionId();' -ErrorAction Stop
+  $consoleId = [int][TracklyDiag.Wts]::WTSGetActiveConsoleSessionId()
+} catch {}
+# $env:SESSIONNAME - лишь первая подсказка: в части сеансов он пуст или не 'Console'
+$sessionType = if ($env:SESSIONNAME -like 'RDP-*') { 'RDP' }
+  elseif ($null -ne $consoleId -and $sid -eq $consoleId) { 'Console' }
+  elseif ($sid -eq 0) { 'Services' }
+  elseif ($null -ne $consoleId) { 'RDP' }
+  elseif ($env:SESSIONNAME -eq 'Console') { 'Console' }
+  else { 'Other' }
 $activeCount = $null
 try {
   $q = & quser 2>$null
@@ -157,6 +183,7 @@ try {
 } catch {}
 $result.session = [ordered]@{
   type               = $sessionType
+  sessionId          = $sid
   isServer           = $result.os.isServer
   sessionsCount      = $activeCount
 }
