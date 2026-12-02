@@ -1,7 +1,7 @@
 # ADR 0004. Обновления, распространение и RDS
 
 ## Статус
-Accepted (provisional): AppLocker/SRP и RDS подтверждает пилот.
+Accepted (provisional по RDS). AppLocker/SRP подтверждены пилотом 2026-12-02 (политики запрета нет, запуск из профиля разрешён); RDS не проверен.
 
 ## Контекст
 Link ставится на ПК сотрудников Windows 10 x64 (D-01) без прав администратора.
@@ -23,4 +23,4 @@ Link ставится на ПК сотрудников Windows 10 x64 (D-01) б�
 - Каналы обновлений на клиенте.
 
 ## Источники
-42-CONTEXT.md (D-01..D-07, D-22), 42-RESEARCH.md.
+42-CONTEXT.md (D-01..D-07, D-22), 42-RESEARCH.md, [docs/pilot/RESULT.md](../pilot/RESULT.md).

@@ -7,10 +7,10 @@
 | [0001](0001-monorepo-packages-versioning.md) | Монорепо, общие пакеты, версионирование | Accepted |
 | [0002](0002-link-network-pinning-secrets.md) | Сеть Link, закрепление сертификата, секреты | Accepted |
 | [0003](0003-chat-model-fts-delivery.md) | Модель чата, FTS, доставка | Accepted |
-| [0004](0004-updates-distribution-rds.md) | Обновления, распространение, RDS | Accepted (provisional) |
-| [0005](0005-install-path-and-user-data.md) | Путь установки и данные пользователя | Accepted (provisional) |
+| [0004](0004-updates-distribution-rds.md) | Обновления, распространение, RDS | Accepted (provisional по RDS) |
+| [0005](0005-install-path-and-user-data.md) | Путь установки и данные пользователя | Accepted |
 
-Provisional: решение зависит от итога пилота (AppLocker/SRP, режим WebView2, фактический путь NSIS).
+Provisional (0004): остаётся только проверка RDS; AppLocker/SRP и путь NSIS подтверждены пилотом 2026-12-02.
 
 ## Покрытие D-22
 

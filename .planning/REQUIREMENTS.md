@@ -139,7 +139,7 @@
 |-------------|-------|--------|
 | LNK-01 | Phase 42 | Complete |
 | LNK-10 | Phase 42 | Complete |
-| DST-06 | Phase 42 | Pending — пилот отложен (D-07), набор в docs/pilot/ готов; блокирует планирование Фазы 45 |
+| DST-06 | Phase 42 | Partial — доменные ПК подтверждены (2026-12-02), RDS/GPO не проверены; блок с планирования Фазы 45 снят |
 | DLV-01 | Phase 43 | Complete |
 | DLV-02 | Phase 43 | Complete |
 | DLV-03 | Phase 43 | Complete |
