@@ -38,7 +38,7 @@ pub struct UpdateTarget {
 }
 
 /// Подписанный дескриптор сборки.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReleaseDescriptor {
     pub version: String,
