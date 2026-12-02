@@ -45,6 +45,7 @@
 //! Каждое событие проверяется через `WsEvent::is_visible_to(&identity)` перед
 //! отправкой — сотрудник не получает PrinterAlert, которые видны только Admin/Manager.
 
+use crate::server::link_hub::{LinkRegistration, LinkSignal};
 use axum::{
     extract::ws::{Message, WebSocket},
     extract::{Extension, Request, State, WebSocketUpgrade},
@@ -164,7 +165,7 @@ pub async fn ws_handler(
 ) -> impl IntoResponse {
     // Link (D-14): соединение устройства регистрируется в хабе, чтобы отзыв рвал его
     // сразу. Браузерные сессии токена не получают.
-    let link_cancel = match session
+    let link_reg = match session
         .get::<String>(crate::http::link::SESSION_DEVICE_KEY)
         .await
     {
@@ -182,21 +183,14 @@ pub async fn ws_handler(
     let timings = timings.map(|Extension(t)| t).unwrap_or_default();
     ws.on_upgrade(move |socket| {
         handle_ws_socket(
-            socket,
-            identity,
-            rx,
-            im_rx,
-            im_hub,
-            shutdown,
-            link_cancel,
-            timings,
+            socket, identity, rx, im_rx, im_hub, shutdown, link_reg, timings,
         )
     })
 }
 
 /// WebSocket connection loop.
 ///
-/// Первым кадром уходит hello. Затем `tokio::select!` на шести ветвях (шестая — сигналы IM):
+/// Первым кадром уходит hello. Затем `tokio::select!` на семи ветвях (шестая — сигналы IM, седьмая — адресные сигналы Link update_hint):
 ///   1. `rx.recv()` — fan-out broadcast events to the connected client
 ///      (Lagged -> `resync_required`).
 ///   2. `socket.recv()` — клиентские кадры: disconnect, текстовый ping -> pong;
@@ -225,10 +219,10 @@ async fn handle_ws_socket(
     im_rx: Option<broadcast::Receiver<ImSignal>>,
     im_hub: Arc<ImHub>,
     shutdown: Option<CancellationToken>,
-    link_cancel: Option<CancellationToken>,
+    link_reg: Option<LinkRegistration>,
     timings: WsTimings,
 ) {
-    ws_loop(socket, identity, rx, im_rx, shutdown, link_cancel, timings).await;
+    ws_loop(socket, identity, rx, im_rx, shutdown, link_reg, timings).await;
     // Подписка IM снимается при любом выходе; пустые каналы чистятся.
     im_hub.prune();
 }
@@ -239,9 +233,13 @@ async fn ws_loop(
     mut rx: broadcast::Receiver<WsEvent>,
     mut im_rx: Option<broadcast::Receiver<ImSignal>>,
     shutdown: Option<CancellationToken>,
-    link_cancel: Option<CancellationToken>,
+    link_reg: Option<LinkRegistration>,
     timings: WsTimings,
 ) {
+    let (link_cancel, mut link_signals) = match link_reg {
+        Some(r) => (Some(r.token), Some(r.signals)),
+        None => (None, None),
+    };
     // Токен отзыва Link: у браузерных соединений его нет — вечно-pending ветвь.
     let link_cancelled = async {
         match link_cancel.as_ref() {
@@ -287,6 +285,22 @@ async fn ws_loop(
                 )
                 .await;
                 break;
+            }
+            sig = async {
+                match link_signals.as_mut() {
+                    Some(r) => r.recv().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                match sig {
+                    Some(LinkSignal::UpdateHint) => {
+                        // D-08: адресный кадр без версии и без упоминания канала.
+                        if !send_text(&mut socket, r#"{"type":"update_hint"}"#).await {
+                            break;
+                        }
+                    }
+                    None => link_signals = None,
+                }
             }
             () = shutdown.cancelled() => {
                 // Закрываемся вежливо: браузер получит onclose с кодом нормального
