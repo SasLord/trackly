@@ -18,6 +18,8 @@
 //   [S7] ComputersTab: принимает и вызывает onBan, без Modal и <select; LinkPage держит
 //        Modal «Запретить компьютер» и вызывает devicesBan;
 //   [S7b] InvitesTab: used_by_device_id (usedByDeviceId) и кнопка «Запретить компьютер»;
+//   [S8] BuildsTab: принимает/вызывает onAssign и onDownload; TestMembers: два Dropdown
+//        variant="combobox"; ComputersTab: onPin и оба действия закрепления (D-24);
 //   [S5] нет литеральных цветов (#hex, rgb(, hsl() в разметке и <style>.
 // --selftest: мутанты РЕАЛЬНЫХ файлов обязаны краснеть, чистые — зеленеть.
 //
@@ -40,6 +42,8 @@ const LINK_FILES = [
   'InvitesTab.svelte',
   'ComputersTab.svelte',
   'InviteModal.svelte',
+  'BuildsTab.svelte',
+  'TestMembers.svelte',
   'linkApi.ts',
 ].map((f) => `${LINK_DIR}/${f}`);
 const USER_FORM = 'src/features/users/UserFormModal.svelte';
@@ -47,6 +51,8 @@ const TAB_FILES = new Set([
   `${LINK_DIR}/LoginsTab.svelte`,
   `${LINK_DIR}/InvitesTab.svelte`,
   `${LINK_DIR}/ComputersTab.svelte`,
+  `${LINK_DIR}/BuildsTab.svelte`,
+  `${LINK_DIR}/TestMembers.svelte`,
 ]);
 
 function balanced(src, openIdx, open, close) {
@@ -158,6 +164,32 @@ export function scan(files) {
     const code = stripComments(it);
     if (!/usedByDeviceId/.test(code) || !/Запретить компьютер/.test(code))
       v.push('[S7b] InvitesTab: нет usedByDeviceId/кнопки «Запретить компьютер»');
+  }
+
+  // S8 (фаза 45-15)
+  const bt = get(`${LINK_DIR}/BuildsTab.svelte`);
+  if (bt !== undefined) {
+    const code = stripComments(bt);
+    for (const cb of ['onAssign', 'onDownload']) {
+      if (!new RegExp(`\\b${cb}\\s*:\\s*\\(`).test(code) || !new RegExp(`\\b${cb}\\(`).test(code))
+        v.push(`[S8] BuildsTab: не принимает/не вызывает колбэк ${cb}`);
+    }
+  }
+  const tm = get(`${LINK_DIR}/TestMembers.svelte`);
+  if (tm !== undefined) {
+    const n = (stripComments(tm).match(/<Dropdown\b[^>]*variant="combobox"/g) ?? []).length;
+    if (n !== 2) v.push(`[S8] TestMembers: ожидалось 2 Dropdown variant="combobox", найдено ${n}`);
+  }
+  if (ct !== undefined) {
+    const code = stripComments(ct);
+    if (
+      !/\bonPin\b/.test(code) ||
+      !/Закрепить за стабильным/.test(code) ||
+      !/Снять закрепление/.test(code)
+    )
+      v.push(
+        '[S8] ComputersTab: нет onPin или действий «Закрепить за стабильным»/«Снять закрепление»',
+      );
   }
 
   // S6
@@ -354,6 +386,66 @@ function selftest() {
         'it-ban',
       ),
       /\[S7b\]/,
+    ],
+    [
+      'Modal в BuildsTab',
+      mutate(
+        real,
+        `${LINK_DIR}/BuildsTab.svelte`,
+        '<script lang="ts">',
+        '<Modal open={false} title="x" onClose={() => {}} />\n<script lang="ts">',
+        'bt-modal',
+      ),
+      /\[S4\].*во вкладке/,
+    ],
+    [
+      'BuildsTab без onDownload',
+      mutate(real, `${LINK_DIR}/BuildsTab.svelte`, 'onDownload: (', 'onDownloadX: (', 'bt-dl'),
+      /\[S8\].*onDownload/,
+    ],
+    [
+      'нативный select в TestMembers',
+      mutate(
+        real,
+        `${LINK_DIR}/TestMembers.svelte`,
+        '<script lang="ts">',
+        '<select></select>\n<script lang="ts">',
+        'tm-select',
+      ),
+      /\[S3\].*нативный/,
+    ],
+    [
+      'TestMembers: поле компьютеров не combobox',
+      mutate(
+        real,
+        `${LINK_DIR}/TestMembers.svelte`,
+        'variant="combobox"\n        flat={true}\n        value={deviceQuery}',
+        'variant="select"\n        flat={true}\n        value={deviceQuery}',
+        'tm-combo-noop',
+      ),
+      /\[S8\].*combobox/,
+    ],
+    [
+      'hex-цвет в BuildsTab',
+      mutate(
+        real,
+        `${LINK_DIR}/BuildsTab.svelte`,
+        '<style lang="scss">',
+        '<style lang="scss">\n  .zz { color: #ff0000; }',
+        'bt-hex',
+      ),
+      /\[S5\].*hex/,
+    ],
+    [
+      'ComputersTab без действия закрепления',
+      mutate(
+        real,
+        `${LINK_DIR}/ComputersTab.svelte`,
+        "pinned ? 'Снять закрепление' : 'Закрепить за стабильным'",
+        "pinned ? 'Снять' : 'Закрепить'",
+        'ct-pin',
+      ),
+      /\[S8\].*onPin/,
     ],
   ];
   let bad = 0;
