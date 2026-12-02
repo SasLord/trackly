@@ -46,13 +46,15 @@ pub const SESSION_DEVICE_KEY: &str = "link_device_id";
 pub const SESSION_LOGIN_KEY: &str = "link_login_id";
 
 /// Имена публичных маршрутов Link (вне session-гейта). Остальные `link_*` — админ-API.
-pub const PUBLIC_ROUTES: [&str; 6] = [
+pub const PUBLIC_ROUTES: [&str; 8] = [
     "link_enroll",
     "link_auth_login",
     "link_auth_sso",
     "link_resume",
     "link_logout",
     "link_device_status",
+    "link_update_check",
+    "link_update_download",
 ];
 
 const LINK_BAD_REQUEST: &str = "LINK_BAD_REQUEST";
@@ -453,6 +455,139 @@ pub async fn handler_device_status(
 }
 
 // ---------------------------------------------------------------------------
+// link_update_check / link_update_download (UPD-05, D-14)
+// ---------------------------------------------------------------------------
+
+/// Одинаковый ответ на любой «нельзя» при скачивании: не раскрываем существование сборок.
+fn download_not_found() -> Response {
+    StatusCode::NOT_FOUND.into_response()
+}
+
+/// `POST /api/v1/link_update_check` — «твоя» сборка. 204: обновлять нечего (сборки
+/// нет или версия клиента равна назначенной). Сравнение только на равенство (D-12):
+/// после отката устройство получает прежнюю, более старую сборку. Без сессии.
+pub async fn handler_update_check(
+    State(ctx): State<AppCtx>,
+    connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let ip = peer_ip(&connect_info);
+    let device_id = match verify_device_headers(&ctx, &headers, ip.as_deref()).await {
+        Ok(d) => d,
+        Err(r) => return *r,
+    };
+    let req: link_proto::UpdateCheckRequest = match parse_body(&body) {
+        Ok(r) => r,
+        Err(r) => return *r,
+    };
+    if let Err(e) = ctx
+        .link_builds
+        .record_check(&device_id, &req.current_version)
+        .await
+    {
+        return internal_err(&e);
+    }
+    let target = match ctx.link_builds.resolve_target(&device_id).await {
+        Ok(t) => t,
+        Err(e) => return internal_err(&e),
+    };
+    let Some(target) = target else {
+        return StatusCode::NO_CONTENT.into_response();
+    };
+    if target.build.version == req.current_version {
+        return StatusCode::NO_CONTENT.into_response();
+    }
+    let b = target.build;
+    (
+        StatusCode::OK,
+        Json(link_proto::UpdateTarget {
+            version: b.version,
+            sha256: b.sha256,
+            size: u64::try_from(b.size).unwrap_or(0),
+            descriptor: b.descriptor,
+            signature: b.signature,
+        }),
+    )
+        .into_response()
+}
+
+#[derive(serde::Deserialize)]
+pub struct DownloadQuery {
+    sha256: Option<String>,
+}
+
+/// `GET /api/v1/link_update_download?sha256=...` — отдаёт только сборку, которую
+/// резолвер выбрал для ЭТОГО устройства; всё остальное — одинаковый 404 (T-45-29).
+pub async fn handler_update_download(
+    State(ctx): State<AppCtx>,
+    connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
+    axum::extract::Query(q): axum::extract::Query<DownloadQuery>,
+    headers: HeaderMap,
+    req: axum::extract::Request,
+) -> Response {
+    use tower::ServiceExt;
+    let ip = peer_ip(&connect_info);
+    let device_id = match verify_device_headers(&ctx, &headers, ip.as_deref()).await {
+        Ok(d) => d,
+        Err(r) => return *r,
+    };
+    let wanted = q.sha256.unwrap_or_default().to_ascii_lowercase();
+    if wanted.len() != 64 || !wanted.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return download_not_found();
+    }
+    let target = match ctx.link_builds.resolve_target(&device_id).await {
+        Ok(Some(t)) => t,
+        Ok(None) => return download_not_found(),
+        Err(e) => return internal_err(&e),
+    };
+    // Единственная проверка соответствия резолверу (якорь мутационной проверки).
+    if target.build.sha256.to_ascii_lowercase() != wanted {
+        return download_not_found();
+    }
+    let path = match ctx.link_builds.blob_path_for(&target.build) {
+        Ok(p) => p,
+        Err(_) => return download_not_found(),
+    };
+    let Some(permit) = ctx.link_builds.try_acquire_download() else {
+        let mut r = StatusCode::SERVICE_UNAVAILABLE.into_response();
+        r.headers_mut()
+            .insert(header::RETRY_AFTER, header::HeaderValue::from_static("30"));
+        return r;
+    };
+    let served = tower_http::services::ServeFile::new(&path)
+        .oneshot(req)
+        .await;
+    let res = match served {
+        Ok(r) => r,
+        Err(never) => match never {},
+    };
+    // Разрешение семафора держится до формирования ответа (тело потоковое, а
+    // wrapper-типа тела без нового пакета нет): ограничивает одновременное
+    // открытие файлов; пропускную способность сети ограничивает корзина лимита.
+    drop(permit);
+    let mut res = res.map(axum::body::Body::new);
+    let h = res.headers_mut();
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        header::HeaderValue::from_static("nosniff"),
+    );
+    h.insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("private, no-store"),
+    );
+    h.insert(
+        header::CONTENT_TYPE,
+        header::HeaderValue::from_static("application/octet-stream"),
+    );
+    h.insert(
+        header::CONTENT_DISPOSITION,
+        header::HeaderValue::from_static("attachment; filename=\"trackly-link-setup.exe\""),
+    );
+    res
+}
+
+// ---------------------------------------------------------------------------
 // link_resume
 // ---------------------------------------------------------------------------
 
@@ -751,8 +886,30 @@ pub fn router() -> Router<AppCtx> {
     let status = Router::new()
         .route("/api/v1/link_device_status", post(handler_device_status))
         .route_layer(own_governor!());
+    // Проверка обновления: на RDS/NAT за одним IP сидит много Link, поэтому burst
+    // с запасом (60 с шагом 1/с); скачивание — отдельная корзина и семафор сервиса.
+    let update_check = Router::new()
+        .route("/api/v1/link_update_check", post(handler_update_check))
+        .route_layer(tower_governor::GovernorLayer::new(Arc::new(
+            tower_governor::governor::GovernorConfigBuilder::default()
+                .per_second(1)
+                .burst_size(60)
+                .finish()
+                .expect("governor config build failed"),
+        )));
+    let update_download = Router::new()
+        .route("/api/v1/link_update_download", get(handler_update_download))
+        .route_layer(tower_governor::GovernorLayer::new(Arc::new(
+            tower_governor::governor::GovernorConfigBuilder::default()
+                .per_second(1)
+                .burst_size(20)
+                .finish()
+                .expect("governor config build failed"),
+        )));
     Router::new()
         .merge(admin_router())
+        .merge(update_check)
+        .merge(update_download)
         .merge(enroll)
         .merge(login)
         .merge(status)
