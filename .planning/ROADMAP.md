@@ -108,7 +108,7 @@
 | 42. Основа монорепо, ADR и пилот | v1.5 | 19/19 | Complete | 2026-11-26 |
 | 43. Надёжная доставка событий | v1.5 | 21/21 | Complete    | 2026-11-27 |
 | 44. Link — транспорт, пин и вход | v1.5 | 31/31 | Complete    | 2026-12-01 |
-| 45. Дистрибуция и автообновление Link | v1.5 | 2/17 | In Progress|  |
+| 45. Дистрибуция и автообновление Link | v1.5 | 3/17 | In Progress|  |
 | 46. Дизайн-прототипы чата и Link | v1.5 | 0/? | Not started | - |
 | 47. Чат — серверная модель | v1.5 | 0/? | Not started | - |
 | 48. Чат — UI-ядро (браузер) | v1.5 | 0/? | Not started | - |
@@ -384,7 +384,7 @@ Plans:
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
-- [ ] 45-03-PLAN.md — протокол обновления в link-proto: DTO без канала, verify_descriptor со списком ключей, фикстуры
+- [x] 45-03-PLAN.md — протокол обновления в link-proto: DTO без канала, verify_descriptor со списком ключей, фикстуры
 - [ ] 45-04-PLAN.md — release-link.yml: подпись, дескриптор, DMG/AppImage, черновик релиза link-v*
 - [ ] 45-05-PLAN.md — источник конфига HKLM-политики (PolicyConfigSource)
 
