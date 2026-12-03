@@ -34,11 +34,12 @@ jobs:
       # selftest может молча ослабнуть; ui/-гейты держит check-lint-selftest-wiring
       # в pnpm lint, а эти два живут вне ui/ — их подключение держит этот шаг.
       # Оба самодостаточны (временные каталоги, свой git-репозиторий у второго).
-      - name: Root gate selftests (privacy, write-site gate untouched, release isolation)
+      - name: Root gate selftests (privacy, write-site gate untouched, release isolation, link channel words)
         run: |
           node scripts/check-privacy.selftest.mjs
           node scripts/check-write-site-gate-untouched.mjs --selftest
           node scripts/check-release-isolation.mjs --selftest && node scripts/check-release-isolation.mjs
+          node scripts/check-link-no-channel-words.mjs --selftest && node scripts/check-link-no-channel-words.mjs
 
       # На ubuntu-latest кончалось место: ~214 тестовых бинарников, каждый статически
       # линкует весь стек Tauri (прогон 42624283151: «No space left on device»,
