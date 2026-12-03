@@ -515,6 +515,7 @@ async fn ws_connects_by_pin_with_cookie_and_parses_frames() {
         hello(60),
         Message::text(r#"{"type":"resync_required"}"#),
         Message::text(r#"{"type":"pong"}"#),
+        Message::text(r#"{"type":"update_hint"}"#),
         Message::text(r#"{"type":"request_created","id":7}"#),
         close(1000),
     ];
@@ -529,7 +530,8 @@ async fn ws_connects_by_pin_with_cookie_and_parses_frames() {
         }
     );
     assert_eq!(ws.next_frame().await, WsFrame::ResyncRequired);
-    // pong проглочен, дальше сразу событие.
+    // pong проглочен, update_hint разобран отдельным кадром (не событием для webview).
+    assert_eq!(ws.next_frame().await, WsFrame::UpdateHint);
     match ws.next_frame().await {
         WsFrame::Event(v) => assert_eq!(v["type"], "request_created"),
         f => panic!("{f:?}"),

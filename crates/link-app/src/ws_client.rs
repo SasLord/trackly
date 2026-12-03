@@ -34,6 +34,8 @@ pub enum WsFrame {
         idle_timeout_secs: u64,
     },
     ResyncRequired,
+    /// Серверный сигнал «проверь обновление» (D-08). В webview не уходит (D-07).
+    UpdateHint,
     Event(serde_json::Value),
     /// Сервер закрыл соединение; `revoked` — код REVOKED_CLOSE_CODE (вход/устройство отозваны).
     Closed {
@@ -140,6 +142,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> WsConn<S> {
             }
             Some("pong") => None,
             Some("resync_required") => Some(WsFrame::ResyncRequired),
+            Some("update_hint") => Some(WsFrame::UpdateHint),
             _ => Some(WsFrame::Event(v)),
         }
     }

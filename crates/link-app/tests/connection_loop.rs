@@ -40,6 +40,7 @@ struct FakeSink {
     states: Mutex<Vec<LinkState>>,
     events: Mutex<Vec<serde_json::Value>>,
     resyncs: Mutex<usize>,
+    hints: Mutex<usize>,
 }
 
 impl EventSink for FakeSink {
@@ -51,6 +52,9 @@ impl EventSink for FakeSink {
     }
     fn resync(&self) {
         *self.resyncs.lock().unwrap() += 1;
+    }
+    fn update_hint(&self) {
+        *self.hints.lock().unwrap() += 1;
     }
 }
 
@@ -468,6 +472,22 @@ async fn loop_resync_required_frame_is_silent() {
     sleep_ms(500).await;
     assert_eq!(resyncs(&sink), 1);
     assert_eq!(sink.states.lock().unwrap().len(), 1, "смены состояния нет");
+    h.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn loop_update_hint_frame_reaches_sink_not_bridge() {
+    let t = MockTransport::new();
+    t.script_connects(vec![Ok(vec![hello(), WsFrame::UpdateHint])]);
+    let sink = Arc::new(FakeSink::default());
+    let h = start(&t, &sink);
+    sleep_ms(500).await;
+    assert_eq!(*sink.hints.lock().unwrap(), 1, "ровно один вызов");
+    assert!(
+        sink.events.lock().unwrap().is_empty(),
+        "в webview не уходит"
+    );
+    assert_eq!(resyncs(&sink), 0);
     h.stop().await;
 }
 

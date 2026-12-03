@@ -150,6 +150,8 @@ pub trait EventSink: Send + Sync + 'static {
     fn bridge_event(&self, payload: serde_json::Value);
     /// Тихий «перечитай всё» (`trackly-resync`).
     fn resync(&self);
+    /// Серверный сигнал «проверь обновление» (D-08); по умолчанию ничего не делает.
+    fn update_hint(&self) {}
 }
 
 /// Поля `LinkEvent`, не зависящие от состояния.
@@ -749,6 +751,8 @@ impl<T: Transport, S: EventSink> ConnectionSupervisor<T, S> {
             match self.drive(conn.next_frame(), Mode::Online).await {
                 Driven::Done(WsFrame::Event(v)) => self.sink.bridge_event(v),
                 Driven::Done(WsFrame::ResyncRequired) => self.sink.resync(),
+                // D-07: сигнал обновления идёт мимо webview, отдельным методом приёмника.
+                Driven::Done(WsFrame::UpdateHint) => self.sink.update_hint(),
                 // Сервер заговорил: связь здорова, пауза переподключения начинается заново.
                 Driven::Done(WsFrame::Hello { .. }) => self.backoff.reset(),
                 Driven::Done(WsFrame::Closed { revoked: true }) => {
