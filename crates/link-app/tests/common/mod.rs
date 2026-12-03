@@ -43,12 +43,24 @@ pub struct Req {
 pub struct Resp {
     pub status: u16,
     pub body: String,
+    /// Если задано, отдаётся вместо `body` как есть (бинарные ответы).
+    pub raw: Option<(String, Vec<u8>)>,
+}
+
+/// Бинарный ответ с указанным Content-Type.
+pub fn bytes_response(status: u16, content_type: &str, body: Vec<u8>) -> Resp {
+    Resp {
+        status,
+        body: String::new(),
+        raw: Some((content_type.to_string(), body)),
+    }
 }
 
 pub fn json(status: u16, body: &str) -> Resp {
     Resp {
         status,
         body: body.to_string(),
+        raw: None,
     }
 }
 
@@ -95,6 +107,8 @@ impl MockSrv {
 fn status_line(status: u16) -> &'static str {
     match status {
         200 => "200 OK",
+        204 => "204 No Content",
+        404 => "404 Not Found",
         400 => "400 Bad Request",
         401 => "401 Unauthorized",
         403 => "403 Forbidden",
@@ -180,13 +194,19 @@ pub async fn spawn(id: &Ident, handler: Handler) -> MockSrv {
                     };
                     log.lock().unwrap().push(req.clone());
                     let r = handler(&req);
-                    let resp = format!(
-                        "HTTP/1.1 {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                    let (ctype, payload) = match r.raw {
+                        Some((c, b)) => (c, b),
+                        None => ("application/json".to_string(), r.body.into_bytes()),
+                    };
+                    let mut resp = format!(
+                        "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\n\r\n",
                         status_line(r.status),
-                        r.body.len(),
-                        r.body
-                    );
-                    if tls.write_all(resp.as_bytes()).await.is_err() {
+                        ctype,
+                        payload.len(),
+                    )
+                    .into_bytes();
+                    resp.extend_from_slice(&payload);
+                    if tls.write_all(&resp).await.is_err() {
                         return;
                     }
                 }
