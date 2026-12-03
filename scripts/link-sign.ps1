@@ -38,12 +38,21 @@ try {
     $timestampServers = @('http://timestamp.digicert.com', 'http://timestamp.sectigo.com')
     $signed = $false
     foreach ($ts in $timestampServers) {
-        # Пароль передаётся signtool, но сама команда в вывод не печатается.
-        & $signtool sign /fd sha256 /tr $ts /td sha256 /f $pfx /p $env:LINK_SIGN_PFX_PASSWORD $File | Out-Null
-        if ($LASTEXITCODE -eq 0) { $signed = $true; break }
+        # Пароль передаётся signtool, но сама команда в вывод не печатается;
+        # вывод signtool пароля не содержит — печатаем его для диагностики.
+        $out = & $signtool sign /v /fd sha256 /tr $ts /td sha256 /f $pfx /p $env:LINK_SIGN_PFX_PASSWORD $File 2>&1
+        $code = $LASTEXITCODE
+        $out | ForEach-Object { Write-Host "link-sign[signtool]: $_" }
+        Write-Host "link-sign[diag]: signtool=$signtool exit=$code ts=$ts"
+        if ($code -eq 0) { $signed = $true; break }
         Write-Host "link-sign: служба времени $ts недоступна или отказала, пробую запасную"
     }
     if (-not $signed) { throw "link-sign: не удалось подписать $name" }
+    # signtool мог вернуть 0, не записав подпись: проверяем сам файл сразу.
+    $check = Get-AuthenticodeSignature -LiteralPath $File
+    $subj = if ($check.SignerCertificate) { $check.SignerCertificate.Subject } else { '' }
+    Write-Host "link-sign[diag]: $name status=$($check.Status) subject=$subj"
+    if (-not $check.SignerCertificate) { throw "link-sign: после signtool подписи нет: $name" }
     Write-Host "link-sign: подписан $name"
 }
 finally {

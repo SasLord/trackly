@@ -140,14 +140,16 @@ jobs:
         run: |
           if ($env:SIGNING -ne '1') { Write-Host '::notice::секреты подписи не заданы, проверка Authenticode пропущена (dry-run)'; exit 0 }
           $files = @('target\release\trackly-link.exe') + (Get-ChildItem target\release\bundle\nsis\*.exe | ForEach-Object { $_.FullName })
+          $bad = 0
           foreach ($f in $files) {
-            $sig = Get-AuthenticodeSignature $f
+            $sig = Get-AuthenticodeSignature -LiteralPath $f
             $subj = if ($sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { '' }
-            Write-Host "$(Split-Path -Leaf $f): status=$($sig.Status)"
+            Write-Host "verify: $(Split-Path -Leaf $f) status=$($sig.Status) subject=$subj msg=$($sig.StatusMessage)"
             if (-not $sig.SignerCertificate -or $subj -notlike '*Trackly Link*') {
-              Write-Error "подпись Authenticode отсутствует или чужая: $f"; exit 1
+              Write-Host "::error::подпись Authenticode отсутствует или чужая: $f"; $bad++
             }
           }
+          if ($bad -gt 0) { exit 1 }
 
       - name: Release descriptor
         shell: bash
