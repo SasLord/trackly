@@ -1,0 +1,246 @@
+//! Оркестрация автообновления Link (D-06, D-07, D-08, D-09, D-12).
+//!
+//! Три триггера проверки: старт (со случайной задержкой), WS-сигнал `update_hint` (задержка
+//! 0-10 мин, подряд идущие схлопываются) и редкий опрос. Скачанная сборка ставится только в
+//! простое. Ничего не показывается сотруднику: ни окон, ни тостов, ни событий webview (D-07).
+//! Все зависимости за трейтами, время идёт по tokio, поэтому тесты работают без Windows.
+
+use std::future::Future;
+use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::Duration;
+
+use link_proto::{UpdateTarget, LINK_DEVICE_BANNED};
+use tokio::sync::Notify;
+use tokio::task::JoinHandle;
+use tokio::time::Instant;
+
+use super::{install_when_ready, is_idle, BusyGuard, IdleProbe, Installer, UpdateError};
+use crate::backoff::Backoff;
+use crate::http_client::HttpError;
+use crate::runtime::AppControl;
+
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Тайминги оркестрации (D-08). В тестах работают штатные значения на приостановленных часах.
+#[derive(Debug, Clone, Copy)]
+pub struct UpdateTimings {
+    pub startup_min: Duration,
+    pub startup_max: Duration,
+    pub hint_max: Duration,
+    pub poll_interval: Duration,
+    pub poll_shift_max: Duration,
+    pub idle_recheck: Duration,
+    /// Единица паузы после ошибки: `Backoff` даёт 1..30 таких единиц.
+    pub retry_unit: Duration,
+}
+
+impl Default for UpdateTimings {
+    fn default() -> Self {
+        Self {
+            startup_min: Duration::from_secs(30),
+            startup_max: Duration::from_secs(120),
+            hint_max: Duration::from_secs(10 * 60),
+            poll_interval: Duration::from_secs(4 * 3600),
+            poll_shift_max: Duration::from_secs(30 * 60),
+            idle_recheck: Duration::from_secs(30),
+            retry_unit: Duration::from_secs(60),
+        }
+    }
+}
+
+/// Случайность. Реальная реализация на `uuid::Uuid::new_v4` (новых зависимостей нет).
+pub trait Jitter: Send + Sync {
+    /// Число в [0, 1].
+    fn unit(&self) -> f64;
+    fn range(&self, lo: Duration, hi: Duration) -> Duration {
+        lo + hi.saturating_sub(lo).mul_f64(self.unit().clamp(0.0, 1.0))
+    }
+}
+
+pub struct RandomJitter;
+
+impl Jitter for RandomJitter {
+    fn unit(&self) -> f64 {
+        (uuid::Uuid::new_v4().as_u128() >> 75) as f64 / (1u128 << 53) as f64
+    }
+}
+
+/// Сервер и файловая система: проверка, загрузка, выбор установщика.
+pub trait UpdateSource: Send + Sync {
+    fn check<'a>(
+        &'a self,
+        current: &'a str,
+    ) -> BoxFuture<'a, Result<Option<UpdateTarget>, UpdateError>>;
+    fn download<'a>(
+        &'a self,
+        target: &'a UpdateTarget,
+    ) -> BoxFuture<'a, Result<PathBuf, UpdateError>>;
+    fn installer(&self, target: &UpdateTarget) -> Box<dyn Installer>;
+}
+
+/// Реальный источник: `LinkHttp` (тот же клиент и пин) + загрузка по `download_installer`.
+pub struct HttpUpdateSource {
+    pub http: Arc<crate::http_client::LinkHttp>,
+    pub dir: PathBuf,
+    pub keys: &'static [&'static str],
+}
+
+impl UpdateSource for HttpUpdateSource {
+    fn check<'a>(
+        &'a self,
+        current: &'a str,
+    ) -> BoxFuture<'a, Result<Option<UpdateTarget>, UpdateError>> {
+        Box::pin(async move { Ok(self.http.check_update(current).await?) })
+    }
+
+    fn download<'a>(
+        &'a self,
+        target: &'a UpdateTarget,
+    ) -> BoxFuture<'a, Result<PathBuf, UpdateError>> {
+        Box::pin(super::download_installer(
+            &self.http, target, &self.dir, self.keys,
+        ))
+    }
+
+    #[cfg(windows)]
+    fn installer(&self, target: &UpdateTarget) -> Box<dyn Installer> {
+        Box::new(super::install::WindowsInstaller {
+            sha256: target.sha256.clone(),
+            size: target.size,
+        })
+    }
+
+    #[cfg(not(windows))]
+    fn installer(&self, _target: &UpdateTarget) -> Box<dyn Installer> {
+        Box::new(super::install::UnsupportedInstaller)
+    }
+}
+
+pub struct UpdateChecker {
+    pub source: Arc<dyn UpdateSource>,
+    pub probe: Arc<dyn IdleProbe>,
+    pub busy: BusyGuard,
+    pub control: Arc<dyn AppControl>,
+    pub jitter: Arc<dyn Jitter>,
+    pub hint: Arc<Notify>,
+    pub current_version: String,
+    pub timings: UpdateTimings,
+}
+
+struct Pending {
+    target: UpdateTarget,
+    path: PathBuf,
+}
+
+/// Устройство запрещено или не зарегистрировано: опрашивать дальше нет смысла.
+fn is_fatal(e: &UpdateError) -> bool {
+    matches!(
+        e,
+        UpdateError::Http(HttpError::Api { status, code, .. })
+            if *status == 401 || code.as_deref() == Some(LINK_DEVICE_BANNED)
+    )
+}
+
+/// Ожидание до `at`; без срока не завершается.
+async fn sleep_opt(at: Option<Instant>) {
+    match at {
+        Some(t) => tokio::time::sleep_until(t).await,
+        None => std::future::pending().await,
+    }
+}
+
+impl UpdateChecker {
+    fn poll_delay(&self) -> Duration {
+        self.timings.poll_interval
+            + self
+                .jitter
+                .range(Duration::ZERO, self.timings.poll_shift_max)
+    }
+
+    /// Главный цикл. Возвращает управление, если установщик запущен (приложение выходит)
+    /// либо устройство запрещено; иначе работает, пока задачу не отменят.
+    pub async fn run(self) {
+        let t = self.timings;
+        let mut next_check = Instant::now() + self.jitter.range(t.startup_min, t.startup_max);
+        let mut hint_at: Option<Instant> = None;
+        let mut pending: Option<Pending> = None;
+        let mut backoff = Backoff::new();
+
+        loop {
+            let check_at = hint_at.map_or(next_check, |h| h.min(next_check));
+            let idle_at = pending.as_ref().map(|_| Instant::now() + t.idle_recheck);
+            tokio::select! {
+                () = self.hint.notified() => {
+                    // Подряд идущие сигналы схлопываются в одну проверку.
+                    if hint_at.is_none() {
+                        hint_at = Some(Instant::now() + self.jitter.range(Duration::ZERO, t.hint_max));
+                    }
+                }
+                () = tokio::time::sleep_until(check_at) => {
+                    hint_at = None;
+                    match self.check_once(&mut pending).await {
+                        Ok(()) => {
+                            backoff.reset();
+                            next_check = Instant::now() + self.poll_delay();
+                        }
+                        Err(e) if is_fatal(&e) => {
+                            tracing::warn!("проверка обновлений остановлена до следующего запуска: {e}");
+                            return;
+                        }
+                        Err(e) => {
+                            tracing::warn!("проверка обновлений не удалась: {e}");
+                            let wait = backoff.next_delay(self.jitter.unit()).as_secs_f64();
+                            next_check = Instant::now() + t.retry_unit.mul_f64(wait);
+                        }
+                    }
+                }
+                () = sleep_opt(idle_at) => {
+                    if let Some(p) = pending.as_ref() {
+                        if is_idle(&*self.probe, &self.busy) {
+                            let installer = self.source.installer(&p.target);
+                            match install_when_ready(&*installer, &p.path, &*self.control).await {
+                                Ok(()) => return,
+                                Err(UpdateError::Unsupported) => return,
+                                Err(e) => {
+                                    tracing::warn!("установка обновления не удалась: {e}");
+                                    pending = None;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Одна проверка: цель назначена и отличается от установленной (D-12) -> скачать.
+    async fn check_once(&self, pending: &mut Option<Pending>) -> Result<(), UpdateError> {
+        let Some(target) = self.source.check(&self.current_version).await? else {
+            *pending = None;
+            return Ok(());
+        };
+        if target.version == self.current_version {
+            *pending = None;
+            return Ok(());
+        }
+        if pending
+            .as_ref()
+            .is_some_and(|p| p.target.sha256 == target.sha256 && p.target.version == target.version)
+        {
+            return Ok(());
+        }
+        let path = self.source.download(&target).await?;
+        *pending = Some(Pending { target, path });
+        Ok(())
+    }
+}
+
+/// Запуск проверки обновлений только на Windows (D-09); иначе `None`.
+pub fn spawn_if_supported(checker: UpdateChecker) -> Option<JoinHandle<()>> {
+    if cfg!(not(windows)) {
+        return None;
+    }
+    Some(tokio::spawn(checker.run()))
+}

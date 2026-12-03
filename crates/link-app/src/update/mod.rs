@@ -1,12 +1,16 @@
 //! Клиентское ядро обновления Link (D-04, D-06, D-07, D-10): проверка подписи, загрузка по пину,
-//! тихая установка, определение простоя. Оркестрация (когда проверять и ставить) живёт в плане
-//! 45-13, здесь только примитивы. В текстах ошибок и логов только версии (UPD-05).
+//! тихая установка, определение простоя. Оркестрация (когда проверять и ставить) живёт в `checker`. В текстах ошибок и логов только версии (UPD-05).
 
+pub mod checker;
 pub mod download;
 pub mod idle;
 pub mod install;
 pub mod verify;
 
+pub use checker::{
+    spawn_if_supported, HttpUpdateSource, Jitter, RandomJitter, UpdateChecker, UpdateSource,
+    UpdateTimings,
+};
 pub use download::{download_installer, DOWNLOAD_TOTAL_TIMEOUT, IDLE_READ_TIMEOUT};
 pub use idle::{is_idle, BusyGuard, BusyToken, IdleProbe, TauriIdleProbe};
 pub use install::{install_when_ready, Installer, INSTALLER_ARGS};

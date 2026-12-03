@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify};
 
 use crate::authflow::Platform;
 use crate::config::{
@@ -31,6 +31,10 @@ use crate::secrets::{
 use crate::sso::{platform_provider, SsoProvider};
 use crate::state::{CmdErrorCode, LinkCmdError, LinkEvent, LinkState, LINK_EVENT};
 use crate::tray::{update_tray, TrayHandlers};
+use crate::update::{
+    spawn_if_supported, BusyGuard, HttpUpdateSource, RandomJitter, TauriIdleProbe, UpdateChecker,
+    UpdateTimings,
+};
 
 /// Событие Tauri с сырым событием беседы (мост WS -> фронт).
 pub const BRIDGE_EVENT: &str = "trackly-event";
@@ -85,6 +89,8 @@ pub struct TauriSink {
     app: AppHandle,
     last: StdMutex<LinkEvent>,
     last_user: StdMutex<Option<String>>,
+    /// Сигнал `update_hint` для проверки обновлений (D-08); в webview не уходит (D-07).
+    update_hint: Arc<Notify>,
 }
 
 impl TauriSink {
@@ -99,7 +105,16 @@ impl TauriSink {
                 reset_available: meta.reset_available,
             }),
             last_user: StdMutex::new(None),
+            update_hint: Arc::new(Notify::new()),
         }
+    }
+
+    pub fn app(&self) -> AppHandle {
+        self.app.clone()
+    }
+
+    pub fn update_hint_signal(&self) -> Arc<Notify> {
+        self.update_hint.clone()
     }
 
     /// Последнее отправленное событие (ответ `link_get_state`).
@@ -148,6 +163,10 @@ impl EventSink for TauriSink {
     fn resync(&self) {
         let _ = self.app.emit(RESYNC_EVENT, ());
     }
+
+    fn update_hint(&self) {
+        self.update_hint.notify_one();
+    }
 }
 
 /// Активная сессия: общие с командами `http`/`cfg` и управление автоматом.
@@ -168,7 +187,10 @@ pub struct Runtime {
     pub device_secrets: Arc<DeviceSecretStore>,
     pub local: Arc<Mutex<LocalState>>,
     pub sso: Arc<dyn SsoProvider>,
+    /// Занятость для проверки простоя перед обновлением (D-06); точка расширения для чата.
+    pub busy: BusyGuard,
     session: Mutex<Option<Session>>,
+    update_task: StdMutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
 fn device_creds(
@@ -219,7 +241,9 @@ impl Runtime {
             device_secrets,
             local: Arc::new(Mutex::new(local)),
             sso: Arc::from(platform_provider()),
+            busy: BusyGuard::new(),
             session: Mutex::new(None),
+            update_task: StdMutex::new(None),
         };
         match outcome {
             ConfigOutcome::Ready(cfg) => {
@@ -260,6 +284,7 @@ impl Runtime {
             self.sink.clone(),
             sup_cfg,
         ));
+        self.restart_update_checker(&http);
         let old = self
             .session
             .lock()
@@ -269,6 +294,33 @@ impl Runtime {
             old.handle.command(Command::Stop).await;
         }
         Ok(())
+    }
+
+    /// Перезапустить задачу автообновления под новый клиент (только Windows, D-09).
+    /// Работает на устройственных реквизитах, без входа сотрудника и без WS.
+    fn restart_update_checker(&self, http: &Arc<LinkHttp>) {
+        let app = self.sink.app();
+        let dir = user_config_dir(&app).map(|d| d.join("updates"));
+        let handle = dir.ok().and_then(|dir| {
+            spawn_if_supported(UpdateChecker {
+                source: Arc::new(HttpUpdateSource {
+                    http: http.clone(),
+                    dir,
+                    keys: link_proto::UPDATE_PUBLIC_KEYS,
+                }),
+                probe: Arc::new(TauriIdleProbe(app.clone())),
+                busy: self.busy.clone(),
+                control: self.control.clone(),
+                jitter: Arc::new(RandomJitter),
+                hint: self.sink.update_hint_signal(),
+                current_version: app.package_info().version.to_string(),
+                timings: UpdateTimings::default(),
+            })
+        });
+        let mut slot = self.update_task.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(old) = std::mem::replace(&mut *slot, handle) {
+            old.abort();
+        }
     }
 
     /// Активная сессия (клон дешёвый: все поля за `Arc`).
@@ -303,6 +355,14 @@ impl Runtime {
             return Err(LinkCmdError::new(CmdErrorCode::ResetForbidden));
         }
         let session = self.session.lock().await.take();
+        if let Some(t) = self
+            .update_task
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take()
+        {
+            t.abort();
+        }
         let server = session.as_ref().map(|s| (s.cfg.host.clone(), s.cfg.port));
         if let Some(s) = session {
             s.handle.command(Command::Logout).await;
