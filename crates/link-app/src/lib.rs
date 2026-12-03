@@ -15,5 +15,6 @@ pub mod secrets;
 pub mod sso;
 pub mod state;
 pub mod tray;
+pub mod update;
 pub mod window_policy;
 pub mod ws_client;

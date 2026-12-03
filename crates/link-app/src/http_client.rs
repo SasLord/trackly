@@ -158,16 +158,8 @@ impl LinkHttp {
         HttpError::Network
     }
 
-    /// Отправить запрос; ошибки только транспортные, статус не классифицируется.
-    /// `extra` — доп. заголовки (например Authorization: Negotiate), значение чувствительное.
-    pub async fn send_raw(
-        &self,
-        method: Method,
-        path: &str,
-        json: Option<serde_json::Value>,
-        extra: &[(HeaderName, String)],
-    ) -> Result<Response, HttpError> {
-        let mut req = self.client.request(method, self.url(path)?);
+    /// Заголовки устройства (секрет помечен чувствительным).
+    fn with_device(&self, mut req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
         if let Some(d) = &self.device {
             if let Ok(v) = HeaderValue::from_str(&d.device_id) {
                 req = req.header(HeaderName::from_static(HEADER_DEVICE), v);
@@ -177,6 +169,53 @@ impl LinkHttp {
                 req = req.header(HeaderName::from_static(HEADER_SECRET), v);
             }
         }
+        req
+    }
+
+    /// GET для больших тел (установщик): тот же клиент, пин и заголовки устройства, но
+    /// собственный общий лимит времени `total_timeout` вместо 10 с на обычный запрос.
+    /// Тело читает вызывающий по частям. Не 2xx -> ошибка, как у `classify`.
+    pub async fn get_stream(
+        &self,
+        path_and_query: &str,
+        total_timeout: Duration,
+    ) -> Result<Response, HttpError> {
+        let req = self
+            .with_device(self.client.get(self.url(path_and_query)?))
+            .timeout(total_timeout);
+        self.probe.clear();
+        let resp = req.send().await.map_err(|e| self.map_transport(e))?;
+        Self::classify(resp).await
+    }
+
+    /// Запрос цели обновления: 204 -> `None` (обновлять нечего), 200 -> цель.
+    pub async fn check_update(
+        &self,
+        current_version: &str,
+    ) -> Result<Option<link_proto::UpdateTarget>, HttpError> {
+        let body = serde_json::to_value(link_proto::UpdateCheckRequest {
+            current_version: current_version.to_string(),
+        })
+        .map_err(|_| HttpError::Decode)?;
+        let resp = self
+            .request(Method::POST, link_proto::PATH_UPDATE_CHECK, Some(body), &[])
+            .await?;
+        if resp.status() == StatusCode::NO_CONTENT {
+            return Ok(None);
+        }
+        resp.json().await.map(Some).map_err(|_| HttpError::Decode)
+    }
+
+    /// Отправить запрос; ошибки только транспортные, статус не классифицируется.
+    /// `extra` — доп. заголовки (например Authorization: Negotiate), значение чувствительное.
+    pub async fn send_raw(
+        &self,
+        method: Method,
+        path: &str,
+        json: Option<serde_json::Value>,
+        extra: &[(HeaderName, String)],
+    ) -> Result<Response, HttpError> {
+        let mut req = self.with_device(self.client.request(method, self.url(path)?));
         for (name, value) in extra {
             let mut v = HeaderValue::from_str(value).map_err(|_| HttpError::Decode)?;
             v.set_sensitive(true);
