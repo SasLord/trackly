@@ -1,0 +1,16 @@
+Windows Registry Editor Version 5.00
+
+; Пример значений политики Trackly Link (HKLM).
+; Все значения ВЫМЫШЛЕННЫЕ. Не применяйте файл двойным щелчком: раздавайте значения
+; через GPO (Конфигурация компьютера > Настройка > Конфигурация Windows > Реестр),
+; подставив адрес, отпечаток и SPN своего сервера Trackly.
+;
+; Server    - DNS-имя сервера и порт (не IP: по IP вход по домену не работает)
+; PinSha256 - отпечаток SPKI сервера: 32 байта в hex, с двоеточиями или без
+;             (Trackly: Настройки > Сеть > Отпечаток для Link (SPKI) > Копировать)
+; Spn       - имя службы сервера для входа по домену
+
+[HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Trackly\Link]
+"Server"="server.example.local:8443"
+"PinSha256"="00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF"
+"Spn"="HTTP/server.example.local"
