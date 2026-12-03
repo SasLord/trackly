@@ -14,9 +14,13 @@ pub const PATH_UPDATE_DOWNLOAD: &str = "/api/v1/link_update_download";
 pub const MAX_INSTALLER_BYTES: u64 = 150 * 1024 * 1024;
 
 /// Вшитый список открытых ключей: base64 всего текста `.pub`, как его печатает
-/// tauri signer. Реальные ключи вносит план 08. Пустой список безопасен:
-/// он отвергает любую подпись. Принимается любой ключ списка (D-05).
-pub const UPDATE_PUBLIC_KEYS: &[&str] = &[];
+/// tauri signer. Принимается любой ключ списка (D-05).
+pub const UPDATE_PUBLIC_KEYS: &[&str] = &[
+    // K1: текущий ключ, им CI подписывает дескрипторы релизов.
+    "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDlCQTM5M0Y3NTVDMTNGOQpSV1Q1RTF4MVB6bTZDY0xtOXE2Si9pRHlzVE4wS3hPVU5SOFhuaWFhaFBLbFJYSW1Cb1BITU12Tgo=",
+    // K2: следующий ключ (ротация); закрытая часть хранится офлайн, в CI не кладётся.
+    "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDEwNjlEMEIzMUMzOUE3Q0YKUldUUHB6a2NzOUJwRUwrenhCUlFOTDNKbXoyTXZNNG1VMGgya21BcXIrTERRMHJwS3BVdnVUanoK",
+];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
