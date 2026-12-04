@@ -10,6 +10,8 @@ use tokio_util::sync::CancellationToken;
 pub enum LinkSignal {
     /// Назначение сборки изменилось: устройству стоит проверить обновление.
     UpdateHint,
+    /// «Обновить сейчас» (D-05): кадр без версий и слов о каналах.
+    UpdateNow,
 }
 
 /// Результат регистрации соединения: токен отзыва и приёмник адресных сигналов.
@@ -22,7 +24,7 @@ pub struct LinkRegistration {
 #[derive(Debug)]
 struct Entry {
     device_id: String,
-    user_id: i64,
+    user_id: Option<i64>,
     token: CancellationToken,
     signals: tokio::sync::mpsc::UnboundedSender<LinkSignal>,
 }
@@ -49,6 +51,15 @@ impl LinkHub {
 
     /// Регистрирует соединение; WS-обработчик ждёт отмены токена и читает сигналы.
     pub fn register(&self, device_id: &str, user_id: i64) -> LinkRegistration {
+        self.register_inner(device_id, Some(user_id))
+    }
+
+    /// Служебное соединение устройства без пользователя (до входа сотрудника, D-01).
+    pub fn register_device(&self, device_id: &str) -> LinkRegistration {
+        self.register_inner(device_id, None)
+    }
+
+    fn register_inner(&self, device_id: &str, user_id: Option<i64>) -> LinkRegistration {
         let token = CancellationToken::new();
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let mut g = self.lock();
@@ -62,15 +73,40 @@ impl LinkHub {
         LinkRegistration { token, signals: rx }
     }
 
+    /// Есть ли у устройства живое соединение (D-13).
+    pub fn is_online(&self, device_id: &str) -> bool {
+        let mut g = self.lock();
+        g.retain(Self::is_live);
+        g.iter().any(|e| e.device_id == device_id)
+    }
+
+    /// Идентификаторы устройств с живыми соединениями, без дублей (D-13).
+    pub fn online_device_ids(&self) -> Vec<String> {
+        let mut g = self.lock();
+        g.retain(Self::is_live);
+        let mut ids: Vec<String> = Vec::new();
+        for e in g.iter() {
+            if !ids.contains(&e.device_id) {
+                ids.push(e.device_id.clone());
+            }
+        }
+        ids
+    }
+
     /// Адресно будит перечисленные устройства (только их живые соединения);
     /// возвращает число отправленных сигналов. Общий broadcast не используется (UPD-05).
     pub fn hint_devices(&self, device_ids: &[String]) -> usize {
+        self.signal_devices(device_ids, LinkSignal::UpdateHint)
+    }
+
+    /// Шлёт сигнал живым соединениям перечисленных устройств; возвращает число доставленных.
+    pub fn signal_devices(&self, device_ids: &[String], signal: LinkSignal) -> usize {
         let mut g = self.lock();
         // Обычное закрытие WS токен не отменяет — закрытые записи чистим тут же.
         g.retain(Self::is_live);
         let mut n = 0;
         for e in g.iter().filter(|e| device_ids.contains(&e.device_id)) {
-            if e.signals.send(LinkSignal::UpdateHint).is_ok() {
+            if e.signals.send(signal).is_ok() {
                 n += 1;
             }
         }
@@ -84,7 +120,7 @@ impl LinkHub {
 
     /// Разрывает все соединения пользователя; возвращает их число.
     pub fn revoke_user(&self, user_id: i64) -> usize {
-        self.cancel_where(|e| e.user_id == user_id)
+        self.cancel_where(|e| e.user_id == Some(user_id))
     }
 
     fn cancel_where(&self, pred: impl Fn(&Entry) -> bool) -> usize {
@@ -215,5 +251,61 @@ mod tests {
         let reg = hub.register("dev-a", 1);
         drop(reg.signals);
         assert_eq!(hub.hint_devices(&["dev-a".to_string()]), 0);
+    }
+
+    #[test]
+    fn device_registration_online_until_drop() {
+        let hub = LinkHub::new();
+        let r = hub.register_device("dev-example-a");
+        assert!(hub.is_online("dev-example-a"));
+        assert!(!hub.is_online("dev-example-b"));
+        drop(r);
+        assert!(!hub.is_online("dev-example-a"));
+        assert_eq!(hub.len(), 0);
+    }
+
+    #[test]
+    fn revoke_device_cancels_userless_registration() {
+        let hub = LinkHub::new();
+        let r = hub.register_device("dev-example-a");
+        assert_eq!(hub.revoke_device("dev-example-a"), 1);
+        assert!(r.token.is_cancelled());
+        assert!(!hub.is_online("dev-example-a"));
+    }
+
+    #[test]
+    fn revoke_user_skips_userless_and_other_users() {
+        let hub = LinkHub::new();
+        let svc = hub.register_device("dev-example-a");
+        let (mine, _r1) = reg(&hub, "dev-example-b", 7);
+        let (other, _r2) = reg(&hub, "dev-example-c", 8);
+        assert_eq!(hub.revoke_user(7), 1);
+        assert!(mine.is_cancelled());
+        assert!(!svc.token.is_cancelled());
+        assert!(!other.is_cancelled());
+    }
+
+    #[test]
+    fn signal_devices_delivers_update_now_to_listed_only() {
+        let hub = LinkHub::new();
+        let mut a = hub.register_device("dev-example-a");
+        let mut a2 = hub.register("dev-example-a", 1);
+        let mut b = hub.register("dev-example-b", 2);
+        let n = hub.signal_devices(&["dev-example-a".to_string()], LinkSignal::UpdateNow);
+        assert_eq!(n, 2);
+        assert_eq!(a.signals.try_recv(), Ok(LinkSignal::UpdateNow));
+        assert_eq!(a2.signals.try_recv(), Ok(LinkSignal::UpdateNow));
+        assert!(b.signals.try_recv().is_err());
+    }
+
+    #[test]
+    fn online_device_ids_has_no_duplicates() {
+        let hub = LinkHub::new();
+        let _a1 = hub.register_device("dev-example-a");
+        let _a2 = hub.register("dev-example-a", 1);
+        let _b = hub.register("dev-example-b", 2);
+        let mut ids = hub.online_device_ids();
+        ids.sort();
+        assert_eq!(ids, vec!["dev-example-a", "dev-example-b"]);
     }
 }
