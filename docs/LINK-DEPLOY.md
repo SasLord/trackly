@@ -31,12 +31,22 @@
    установку. Пилот это подтвердил.
 4. Снимите метку Mark-of-the-Web с файлов на шаре, если они скачаны браузером:
    `Unblock-File -LiteralPath "\\fileserver\trackly-link$\trackly-link-setup.exe"`.
-   Скрипт входа дополнительно копирует установщик в `%TEMP%` пользователя и делает `Unblock-File`.
+   Скрипт входа дополнительно копирует установщик в уникальный подкаталог `%TEMP%` пользователя,
+   проверяет подпись и только потом делает `Unblock-File`.
 5. Подключите скрипт в GPO: **Конфигурация пользователя > Политики > Конфигурация Windows >
    Сценарии > Вход в систему**, вкладка «Сценарии» (не «Сценарии PowerShell»):
    - имя сценария: `powershell.exe`
    - параметры:
-     `-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "\\fileserver\trackly-link$\logon-install.ps1" -SharePath "\\fileserver\trackly-link$"`
+     `-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "\\fileserver\trackly-link$\logon-install.ps1" -SharePath "\\fileserver\trackly-link$" -ExpectedThumbprint "<отпечаток сертификата подписи>"`
+   - `-ExpectedThumbprint` обязателен: перед запуском установщика скрипт проверяет подпись
+     Authenticode и отказывается запускать файл, если подписант не тот (код возврата 6) или
+     параметр не похож на отпечаток (7). Так запись в шару не даёт выполнить чужой код на ПК домена.
+     Отпечаток (SHA-1) берётся из открытого сертификата подписи
+     [link/trackly-link-signing.cer](link/trackly-link-signing.cer) на любом ПК с Windows PowerShell:
+     `(Get-PfxCertificate -FilePath .\trackly-link-signing.cer).Thumbprint`
+     (либо `certutil -dump trackly-link-signing.cer`, строка «Хеш сертификата(sha1)»). Значение
+     подставляется в параметры сценария GPO; пробелы, двоеточия и регистр не важны. После ротации
+     сертификата подписи обновите значение в GPO.
 6. На целевых ПК может не быть PowerShell 7: скрипты рассчитаны на Windows PowerShell 5.1
    (`powershell.exe`), файлы хранятся в UTF-8 с BOM. Не заменяйте `powershell.exe` на `pwsh`.
 7. Скрипт ставит установщик с аргументом `/S` (тихо, на пользователя). Результат одной строкой

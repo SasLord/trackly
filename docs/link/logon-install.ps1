@@ -6,7 +6,15 @@
   (сервер Trackly назначает сборку, клиент ставит её тихо в простое).
 
   Запуск (Windows PowerShell 5.1, PowerShell 7 на ПК может не быть):
-    powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "\\fileserver\trackly-link$\logon-install.ps1" -SharePath "\\fileserver\trackly-link$"
+    powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "\\fileserver\trackly-link$\logon-install.ps1" -SharePath "\\fileserver\trackly-link$" -ExpectedThumbprint "<отпечаток сертификата подписи>"
+
+  Перед запуском установщика проверяется подпись Authenticode: сертификат подписанта обязан иметь
+  отпечаток -ExpectedThumbprint (SHA-1, регистр, пробелы и двоеточия не важны). Иначе установщик не
+  запускается. Кто получит запись в шару, подменить установщик без закрытого ключа не сможет.
+  Как получить отпечаток из docs/link/trackly-link-signing.cer: см. docs/LINK-DEPLOY.md.
+
+  Коды возврата: 1 нет установщика, 2 таймаут, 3 ошибка установщика, 4 нет exe после установки,
+  5 непредвиденная ошибка, 6 подпись отсутствует или чужая, 7 -ExpectedThumbprint не отпечаток.
 
   Имя сервера в UNC-пути пишите без точек (короткое имя): с FQDN Windows считает шару интернетом
   и показывает окно предупреждения безопасности, которое подвешивает скрытую установку.
@@ -17,6 +25,9 @@ param(
   # UNC-путь к шаре с установщиком (пример: вымышленное имя без точек)
   [Parameter(Mandatory = $true)]
   [string]$SharePath,
+  # Отпечаток (SHA-1) сертификата подписи Authenticode установщика; значение берётся из .cer
+  [Parameter(Mandatory = $true)]
+  [string]$ExpectedThumbprint,
   # Имя файла установщика на шаре
   [string]$InstallerName = 'trackly-link-setup.exe',
   # Сколько секунд ждать завершения установщика
@@ -37,8 +48,17 @@ if (Test-Path -LiteralPath $exe) {
   exit 0
 }
 
+# Отпечаток без пробелов, двоеточий и невидимых символов (при копировании из certmgr они бывают)
+$expected = ($ExpectedThumbprint -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
+if ($expected.Length -ne 40) {
+  Write-Result 'ошибка: ExpectedThumbprint не похож на отпечаток SHA-1'
+  exit 7
+}
+
 $source = Join-Path $SharePath $InstallerName
-$local  = Join-Path $env:TEMP $InstallerName
+# Непредсказуемый подкаталог: путь в %TEMP% нельзя занять заранее
+$workDir = Join-Path $env:TEMP ([guid]::NewGuid().ToString('N'))
+$local   = Join-Path $workDir $InstallerName
 try {
   if (-not (Test-Path -LiteralPath $source)) {
     Write-Result 'ошибка: установщик на шаре не найден'
@@ -46,7 +66,18 @@ try {
   }
   # Копия в локальную папку, затем снятие Mark-of-the-Web: иначе окно «Неизвестный издатель»
   # подвесит скрытую установку
+  New-Item -ItemType Directory -Path $workDir -Force | Out-Null
   Copy-Item -LiteralPath $source -Destination $local -Force
+
+  # Проверка подписи ДО снятия Mark-of-the-Web и запуска. Статус цепочки не требуем (корень
+  # самоподписанный, на ПК его может не быть в доверенных): важны сам подписант и целостность файла.
+  $sig = Get-AuthenticodeSignature -LiteralPath $local
+  $actual = if ($sig.SignerCertificate) { ($sig.SignerCertificate.Thumbprint -replace '[^0-9A-Fa-f]', '').ToUpperInvariant() } else { '' }
+  if (-not $sig.SignerCertificate -or $sig.Status -eq 'HashMismatch' -or $actual -ne $expected) {
+    Write-Result "ошибка: подпись установщика отсутствует или чужая (статус $($sig.Status))"
+    exit 6
+  }
+
   Unblock-File -LiteralPath $local
 
   # /S: тихая установка на пользователя; без /D=, каталог выбирает установщик
@@ -66,6 +97,6 @@ catch {
   exit 5
 }
 finally {
-  Remove-Item -LiteralPath $local -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $workDir -Recurse -Force -ErrorAction SilentlyContinue
 }
 exit 0
