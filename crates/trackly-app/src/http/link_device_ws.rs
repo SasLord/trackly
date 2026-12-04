@@ -130,6 +130,11 @@ async fn device_ws_loop(
     let idle = tokio::time::sleep(timings.idle_timeout);
     tokio::pin!(idle);
     let mut recent: VecDeque<Instant> = VecDeque::new();
+    // Хаб при запрете отменяет токен и тут же дропает отправителя сигналов:
+    // обе ветки select! готовы одновременно. Закрытие канала НЕ повод выходить —
+    // иначе случайный выбор рвёт сокет без Close 4401. Ветка просто гаснет,
+    // выход по отмене идёт через `revoked` (как в cookie-WS, ws.rs).
+    let mut signals_open = true;
 
     loop {
         tokio::select! {
@@ -153,7 +158,7 @@ async fn device_ws_loop(
                 .await;
                 break;
             }
-            sig = hub_signals.recv() => {
+            sig = hub_signals.recv(), if signals_open => {
                 match sig {
                     Some(LinkSignal::UpdateHint) => {
                         if !send_text(&mut socket, r#"{"type":"update_hint"}"#).await {
@@ -165,7 +170,7 @@ async fn device_ws_loop(
                             break;
                         }
                     }
-                    None => break,
+                    None => signals_open = false,
                 }
             }
             () = &mut idle => {
