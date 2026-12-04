@@ -51,11 +51,47 @@ pub struct StoreScan {
 #[derive(Debug, Clone)]
 pub struct AttachmentStore {
     root: PathBuf,
+    labels: ErrorLabels,
 }
+
+/// Поле и «существительные» в ошибках записи: хранилище служит и вложениям, и
+/// сборкам Link (у них свой каталог, от `attachments_path` они не зависят).
+#[derive(Debug, Clone, Copy)]
+struct ErrorLabels {
+    field: &'static str,
+    mkdir: &'static str,
+    save: &'static str,
+    remove: &'static str,
+}
+
+const ATTACHMENT_LABELS: ErrorLabels = ErrorLabels {
+    field: "attachments_path",
+    mkdir: "Не удалось создать каталог вложений",
+    save: "Не удалось сохранить вложение",
+    remove: "Не удалось удалить файл вложения",
+};
+
+const LINK_BUILD_LABELS: ErrorLabels = ErrorLabels {
+    field: "link_builds_path",
+    mkdir: "Не удалось создать каталог сборок Link",
+    save: "Не удалось сохранить сборку Link",
+    remove: "Не удалось удалить файл сборки Link",
+};
 
 impl AttachmentStore {
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            labels: ATTACHMENT_LABELS,
+        }
+    }
+
+    /// Хранилище сборок Link: те же операции, но ошибки не упоминают вложения.
+    pub fn new_for_link_builds(root: impl Into<PathBuf>) -> Self {
+        Self {
+            root: root.into(),
+            labels: LINK_BUILD_LABELS,
+        }
     }
 
     pub fn root(&self) -> &Path {
@@ -69,8 +105,8 @@ impl AttachmentStore {
     pub fn ensure_dirs(&self) -> Result<(), AppError> {
         for d in [self.root.clone(), self.tmp_dir(), self.root.join("thumbs")] {
             fs::create_dir_all(&d).map_err(|e| AppError::Validation {
-                field: "attachments_path".to_string(),
-                message: format!("Не удалось создать каталог вложений: {e}"),
+                field: self.labels.field.to_string(),
+                message: format!("{}: {e}", self.labels.mkdir),
             })?;
         }
         Ok(())
@@ -118,8 +154,8 @@ impl AttachmentStore {
     ) -> Result<CommitOutcome, AppError> {
         let dest = self.blob_path(hash)?;
         let io_err = |e: io::Error| AppError::Validation {
-            field: "attachments_path".to_string(),
-            message: format!("Не удалось сохранить вложение: {e}"),
+            field: self.labels.field.to_string(),
+            message: format!("{}: {e}", self.labels.save),
         };
         if dest.is_file() {
             drop(temp);
@@ -157,8 +193,8 @@ impl AttachmentStore {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                 Err(e) => {
                     return Err(AppError::Validation {
-                        field: "attachments_path".to_string(),
-                        message: format!("Не удалось удалить файл вложения: {e}"),
+                        field: self.labels.field.to_string(),
+                        message: format!("{}: {e}", self.labels.remove),
                     })
                 }
             }
@@ -231,6 +267,42 @@ mod tests {
         let mut t = s.begin_staging().unwrap();
         t.write_all(bytes).unwrap();
         t
+    }
+
+    /// IN-03: ошибка записи сборки Link не упоминает вложения и `attachments_path`;
+    /// у обычных вложений текст прежний.
+    #[test]
+    fn write_errors_use_labels_of_their_store() {
+        let d = TempDir::new().unwrap();
+        // «каталог» хранилища лежит под обычным файлом — создать шард нельзя
+        let file = d.path().join("plain-file");
+        std::fs::write(&file, b"x").unwrap();
+        let cases = [
+            (
+                AttachmentStore::new_for_link_builds(file.join("root")),
+                "link_builds_path",
+                "сборк",
+            ),
+            (
+                AttachmentStore::new(file.join("root")),
+                "attachments_path",
+                "вложени",
+            ),
+        ];
+        for (store, field, word) in cases {
+            let mut t = NamedTempFile::new().unwrap();
+            t.write_all(b"data").unwrap();
+            match store.commit_staged(t, H) {
+                Err(AppError::Validation { field: f, message }) => {
+                    assert_eq!(f, field);
+                    assert!(message.contains(word), "{message}");
+                    if field == "link_builds_path" {
+                        assert!(!message.to_lowercase().contains("вложени"), "{message}");
+                    }
+                }
+                other => panic!("ожидалась ошибка записи: {other:?}"),
+            }
+        }
     }
 
     #[test]

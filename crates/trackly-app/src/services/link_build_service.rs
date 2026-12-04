@@ -475,7 +475,7 @@ impl LinkBuildService {
             writer,
             readers,
             clock,
-            Arc::new(AttachmentStore::new(root)),
+            Arc::new(AttachmentStore::new_for_link_builds(root)),
             keys,
         )
     }
