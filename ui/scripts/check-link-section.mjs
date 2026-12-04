@@ -162,6 +162,19 @@ export function scan(files) {
     if (!/title="Запретить компьютер\?"/.test(code))
       v.push('[S7] LinkPage: нет Modal «Запретить компьютер»');
     if (!/\bdevicesBan\(/.test(code)) v.push('[S7] LinkPage: нет вызова devicesBan');
+    for (const t of [
+      'Удалить компьютер?',
+      'Удалить устаревшие записи?',
+      'Обновить отстающие компьютеры?',
+    ])
+      if (!code.includes(`title="${t}"`)) v.push(`[S7] LinkPage: нет Modal «${t}»`);
+    for (const fn of ['devicesDelete', 'devicesUpdateLagging', 'devicesUpdateNow', 'devicesHide'])
+      if (!new RegExp(`\\b${fn}\\(`).test(code)) v.push(`[S7] LinkPage: нет вызова ${fn}`);
+    // Два пути удаления (одна запись и устаревшие) — оба обязаны дойти до devicesDelete.
+    if ((code.match(/\bdevicesDelete\(/g) ?? []).length < 2)
+      v.push(
+        '[S7] LinkPage: devicesDelete должен вызываться из confirmDelete и confirmDeleteStale',
+      );
   }
   const it = get(`${LINK_DIR}/InvitesTab.svelte`);
   if (it !== undefined) {
@@ -362,6 +375,28 @@ function selftest() {
         'lp-ban',
       ),
       /\[S7\].*devicesBan/,
+    ],
+    [
+      'LinkPage без devicesDelete в confirmDelete',
+      mutate(
+        real,
+        `${LINK_DIR}/LinkPage.svelte`,
+        'await linkApi.devicesDelete([deviceId]);',
+        'await Promise.resolve([deviceId]);',
+        'lp-del',
+      ),
+      /\[S7\].*devicesDelete/,
+    ],
+    [
+      'LinkPage без модалки отстающих',
+      mutate(
+        real,
+        `${LINK_DIR}/LinkPage.svelte`,
+        'title="Обновить отстающие компьютеры?"',
+        'title="x"',
+        'lp-lag',
+      ),
+      /\[S7\].*Обновить отстающие/,
     ],
     [
       'ComputersTab без onBan',

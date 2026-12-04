@@ -1561,6 +1561,13 @@ const COMMAND_EXEMPTIONS = [
       'ложное совпадение имени: свойство обёртки linkApi.devicesDelete зовёт команду link_devices_delete (удаление записей компьютеров Link, не устройств учёта); устройства учёта и счётчики мест оно не затрагивает',
   },
   {
+    file: 'src/features/link/LinkPage.svelte',
+    command: 'devices_delete',
+    kind: 'WRAPPER',
+    reason:
+      'ложное совпадение имени: вызов linkApi.devicesDelete идёт в link_devices_delete (удаление записей компьютеров Link, не устройств учёта); устройства учёта и счётчики мест не затрагиваются',
+  },
+  {
     file: 'src/bindings.ts',
     command: 'devices_delete',
     kind: 'GENERATED',
