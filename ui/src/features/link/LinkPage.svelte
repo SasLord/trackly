@@ -344,7 +344,6 @@
         {loading}
         error={computersError}
         {focusDeviceId}
-        {allowingId}
         onBan={(deviceId, hostname) => (banTarget = { deviceId, hostname })}
         onAllow={allowDeviceId}
         onPin={pin}
