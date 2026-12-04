@@ -4,7 +4,7 @@ milestone: v1.5
 milestone_name: Trackly Link — клиент и Чат
 status: executing
 last_updated: "2026-12-04T21:38:13.308Z"
-last_activity: 2026-12-04 -- Phase 46 execution started
+last_activity: 2026-12-05 -- 46-02 complete
 progress:
   total_phases: 12
   completed_phases: 5
@@ -25,7 +25,7 @@ See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 ## Current Position
 
 Phase: 46 (Дизайн-прототипы чата и Link (design gate)) — EXECUTING
-Plan: 1 of 16 complete (46-01 гейт check-prototype), следующий 46-02
+Plan: 2 of 16 complete (46-02 selftest гейта + CI + README), следующий 46-03
 Status: Executing Phase 46
 Last activity: 2026-12-05 -- 46-01 complete (scripts/check-prototype.mjs)
 Resume file: .planning/phases/46-link-design-gate/46-CONTEXT.md
