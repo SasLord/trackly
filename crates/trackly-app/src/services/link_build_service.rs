@@ -956,20 +956,154 @@ impl LinkBuildService {
         }
         let did = device_id.to_string();
         let ver = current_version.to_string();
+        let now = self.clock.unix_seconds();
         let changed = self
             .writer
             .execute(move |conn| {
-                db(conn.execute(
+                let changed = db(conn.execute(
                     "UPDATE link_devices SET client_version = ?1 \
                       WHERE device_id = ?2 AND (client_version IS NULL OR client_version <> ?1)",
                     params![ver, did],
-                ))
+                ))?;
+                // Время последней проверки пишется всегда; события от одного
+                // только времени нет.
+                db(conn.execute(
+                    "UPDATE link_devices SET last_check_utc = ?1 WHERE device_id = ?2",
+                    params![now, did],
+                ))?;
+                Ok(changed)
             })
             .await?;
         if changed > 0 {
             self.broadcast_link_changed("record_check");
         }
         Ok(())
+    }
+
+    /// D-09/D-10: принять отчёт клиента о состоянии обновления. `device_id`
+    /// берётся из проверки заголовков, а не из кадра. Пишет только при
+    /// изменении; событие не шлёт (сжимает вызывающий). `Ok(false)` — ничего
+    /// не изменилось или устройства нет.
+    pub async fn record_client_state(
+        &self,
+        device_id: &str,
+        version: &str,
+        state: Option<&str>,
+        reason: Option<&str>,
+        build: Option<&str>,
+    ) -> Result<bool, AppError> {
+        use link_proto::update::{is_valid_update_reason, is_valid_update_state, is_valid_version};
+        let bad = |field: &str, message: &str| AppError::Validation {
+            field: field.into(),
+            message: message.into(),
+        };
+        if !is_valid_version(version) {
+            return Err(bad("version", "некорректная версия"));
+        }
+        if let Some(st) = state {
+            if !is_valid_update_state(st) {
+                return Err(bad("state", "недопустимое состояние обновления"));
+            }
+        }
+        if let Some(r) = reason {
+            if state != Some("error") || !is_valid_update_reason(r) {
+                return Err(bad("reason", "недопустимая причина ошибки"));
+            }
+        }
+        if let Some(b) = build {
+            if !is_valid_version(b) {
+                return Err(bad("build", "некорректный номер сборки"));
+            }
+        }
+        // Без состояния отчёт очищает состояние, причину и сборку.
+        let (state, reason, build) = match state {
+            Some(_) => (state, reason, build),
+            None => (None, None, None),
+        };
+        let now = self.clock.unix_seconds();
+        let (did, ver) = (device_id.to_string(), version.to_string());
+        let (state, reason, build) = (
+            state.map(str::to_string),
+            reason.map(str::to_string),
+            build.map(str::to_string),
+        );
+        let changed = self
+            .writer
+            .execute(move |conn| {
+                db(conn.execute(
+                    "UPDATE link_devices SET \
+                        update_state_at_utc = CASE \
+                            WHEN ?3 IS NULL THEN NULL \
+                            WHEN update_state IS NOT ?3 OR update_reason IS NOT ?4 \
+                                 OR update_build IS NOT ?5 THEN ?6 \
+                            ELSE update_state_at_utc END, \
+                        client_version = ?2, update_state = ?3, \
+                        update_reason = ?4, update_build = ?5 \
+                      WHERE device_id = ?1 AND (client_version IS NOT ?2 \
+                        OR update_state IS NOT ?3 OR update_reason IS NOT ?4 \
+                        OR update_build IS NOT ?5)",
+                    params![did, ver, state, reason, build, now],
+                ))
+            })
+            .await?;
+        Ok(changed > 0)
+    }
+
+    /// D-06: поставить отметку «обновить сразу» существующим устройствам.
+    pub async fn mark_update_now(&self, device_ids: &[String]) -> Result<usize, AppError> {
+        let now = self.clock.unix_seconds();
+        let ids = device_ids.to_vec();
+        let n = self
+            .writer
+            .execute(move |conn| {
+                let tx = db(conn.transaction())?;
+                let mut total = 0usize;
+                for id in &ids {
+                    total += db(tx.execute(
+                        "UPDATE link_devices SET update_now_at_utc = ?1 WHERE device_id = ?2",
+                        params![now, id],
+                    ))?;
+                }
+                db(tx.commit())?;
+                Ok(total)
+            })
+            .await?;
+        if n > 0 {
+            self.broadcast_link_changed("mark_update_now");
+        }
+        Ok(n)
+    }
+
+    /// Снять отметку (устройство получило кадр). Событие сжимает вызывающий.
+    pub async fn clear_update_now(&self, device_id: &str) -> Result<bool, AppError> {
+        let did = device_id.to_string();
+        let changed = self
+            .writer
+            .execute(move |conn| {
+                db(conn.execute(
+                    "UPDATE link_devices SET update_now_at_utc = NULL \
+                      WHERE device_id = ?1 AND update_now_at_utc IS NOT NULL",
+                    [&did],
+                ))
+            })
+            .await?;
+        Ok(changed > 0)
+    }
+
+    /// Прочитать отметку без побочных эффектов.
+    pub async fn has_update_now_mark(&self, device_id: &str) -> Result<bool, AppError> {
+        let did = device_id.to_string();
+        self.read(move |conn| {
+            let at: Option<Option<i64>> = db(conn
+                .query_row(
+                    "SELECT update_now_at_utc FROM link_devices WHERE device_id = ?1",
+                    [&did],
+                    |r| r.get(0),
+                )
+                .optional())?;
+            Ok(at.flatten().is_some())
+        })
+        .await
     }
 }
 
