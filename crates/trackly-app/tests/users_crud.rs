@@ -828,3 +828,56 @@ async fn update_user_clears_email_via_json_null_without_touching_full_name() {
         "update_user_clears_email_via_json_null_without_touching_full_name exceeded 30 s budget",
     );
 }
+
+/// WR-06 (фаза 45): поиск пользователей находит кириллицу без учёта регистра
+/// (SQLite `LIKE` складывает регистр только для ASCII), не трактует `%`/`_` как
+/// шаблон и пагинирует уже отфильтрованный список.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn users_search_is_unicode_case_insensitive_and_literal() {
+    tokio::time::timeout(TEST_BUDGET, async {
+        let (svc, _dir) = make_auth_service();
+        let admin = Identity::trusted_admin();
+        for (login, name) in [
+            ("ivanov", "Иванов Иван"),
+            ("petrov", "Петров Пётр"),
+            ("sidorov", "Сидоров Сидор"),
+        ] {
+            svc.create_user(
+                UserNew {
+                    login: login.to_string(),
+                    full_name: name.to_string(),
+                    password: "password123".to_string(),
+                    role: "employee".to_string(),
+                    email: None,
+                },
+                &admin,
+            )
+            .await
+            .expect("create user");
+        }
+        let search = |q: &'static str, offset: u64, limit: u64| {
+            svc.list_users(
+                UserFilter {
+                    search: Some(q.to_string()),
+                },
+                Pagination { offset, limit },
+                &admin,
+            )
+        };
+
+        let r = search("иван", 0, 50).await.expect("list");
+        assert_eq!(r.total, 1, "«иван» (нижний регистр) находит «Иванов Иван»");
+        assert_eq!(r.items[0].login, "ivanov");
+        let r = search("ПЁТР", 0, 50).await.expect("list");
+        assert_eq!(r.total, 1, "верхний регистр и «ё» находят «Петров Пётр»");
+        assert_eq!(r.items[0].login, "petrov");
+        assert_eq!(search("%", 0, 50).await.expect("list").total, 0);
+        assert_eq!(search("_", 0, 50).await.expect("list").total, 0);
+
+        let page = search("ов", 1, 1).await.expect("list");
+        assert_eq!(page.total, 3, "total считается по отфильтрованному списку");
+        assert_eq!(page.items.len(), 1, "пагинация применяется после фильтра");
+    })
+    .await
+    .expect("users_search_is_unicode_case_insensitive_and_literal exceeded budget");
+}

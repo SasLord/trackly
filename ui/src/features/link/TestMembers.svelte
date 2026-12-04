@@ -17,12 +17,13 @@
   interface Props {
     members: LinkTestMemberDto[];
     computers: LinkDeviceRowDto[];
-    users: UserOption[];
+    /** Серверный поиск пользователей по вводу (WR-06): находит любого, а не первых N. */
+    searchUsers: (query: string, limit: number) => Promise<UserOption[]>;
     onAdd: (kind: 'device' | 'user', subjectId: string, name: string) => void | Promise<void>;
     onRemove: (m: LinkTestMemberDto) => void | Promise<void>;
   }
 
-  const { members, computers, users, onAdd, onRemove }: Props = $props();
+  const { members, computers, searchUsers, onAdd, onRemove }: Props = $props();
 
   let userQuery = $state('');
   let deviceQuery = $state('');
@@ -30,14 +31,31 @@
   const userMembers = $derived(members.filter((m) => m.kind === 'user'));
   const deviceMembers = $derived(members.filter((m) => m.kind === 'device'));
 
+  // Кандидаты приходят с сервера под текущий ввод. Уже добавленные участники
+  // показываются из `members` (имена с сервера), а не из выдачи поиска, поэтому
+  // их отображение от неё не зависит; из кандидатов они только исключаются.
+  const USER_PAGE = 20;
+  let userResults = $state<UserOption[]>([]);
+  let userLoading = $state(false);
+  let userSeq = 0;
+
+  async function runUserSearch(q: string) {
+    const my = ++userSeq;
+    userLoading = true;
+    try {
+      // С запасом на уже добавленных, чтобы они не занимали всю страницу выдачи.
+      const found = await searchUsers(q.trim(), USER_PAGE + userMembers.length);
+      if (my === userSeq) userResults = found;
+    } catch {
+      if (my === userSeq) userResults = [];
+    } finally {
+      if (my === userSeq) userLoading = false;
+    }
+  }
+
   const availableUsers = $derived.by(() => {
     const taken = new Set(userMembers.map((m) => m.subjectId));
-    const q = userQuery.trim().toLowerCase();
-    return users.filter(
-      (u) =>
-        !taken.has(String(u.id)) &&
-        (q === '' || u.fullName.toLowerCase().includes(q) || u.login.toLowerCase().includes(q)),
-    );
+    return userResults.filter((u) => !taken.has(String(u.id))).slice(0, USER_PAGE);
   });
 
   const availableComputers = $derived.by(() => {
@@ -87,7 +105,7 @@
         flat={true}
         value={userQuery}
         placeholder="Найти пользователя…"
-        loading={false}
+        loading={userLoading}
         groups={availableUsers}
         getGroupId={(u: UserOption) => u.id}
         getGroupName={(u: UserOption) => u.fullName}
@@ -97,7 +115,7 @@
         onExpandGroup={noMembers}
         getMemberId={(u: UserOption) => u.id}
         getMemberName={(u: UserOption) => u.fullName}
-        onSearch={() => {}}
+        onSearch={(q) => void runUserSearch(q)}
         onQueryInput={(v) => (userQuery = v)}
         onPickGroup={pickUser}
         onPickMember={() => {}}

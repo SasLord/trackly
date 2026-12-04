@@ -23,7 +23,7 @@
     builds: LinkBuildDto[];
     members: LinkTestMemberDto[];
     computers: LinkDeviceRowDto[];
-    users: UserOption[];
+    searchUsers: (query: string, limit: number) => Promise<UserOption[]>;
     loading: boolean;
     error: boolean;
     onAssign: (channel: 'stable' | 'test', preselectBuildId: number | null) => void;
@@ -37,7 +37,7 @@
     builds,
     members,
     computers,
-    users,
+    searchUsers,
     loading,
     error,
     onAssign,
@@ -218,7 +218,13 @@
 
     <section>
       <h2 class="section-title">Участники тестового канала</h2>
-      <TestMembers {members} {computers} {users} onAdd={onAddMember} onRemove={onRemoveMember} />
+      <TestMembers
+        {members}
+        {computers}
+        {searchUsers}
+        onAdd={onAddMember}
+        onRemove={onRemoveMember}
+      />
     </section>
   {/if}
 </div>

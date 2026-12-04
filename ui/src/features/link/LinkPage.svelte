@@ -49,7 +49,6 @@
   let computersError = $state(false);
   let builds = $state<LinkBuildDto[]>([]);
   let members = $state<LinkTestMemberDto[]>([]);
-  let users = $state<{ id: number; fullName: string; login: string }[]>([]);
   let buildsError = $state(false);
   let uploadOpen = $state(false);
   let assignTarget = $state<{ channel: 'stable' | 'test'; preselect: number | null } | null>(null);
@@ -78,17 +77,13 @@
 
   async function loadAll(announceErrors: boolean) {
     const my = ++seq;
-    const [l, b, i, c, bl, mm, uu] = await Promise.allSettled([
+    const [l, b, i, c, bl, mm] = await Promise.allSettled([
       linkApi.loginsList(),
       linkApi.devicesList(),
       linkApi.invitesList(),
       linkApi.devicesAll(),
       linkApi.buildsList(),
       linkApi.testMembers(),
-      apiCall<UserListResponse>('users_list', {
-        filter: { search: null },
-        pagination: { offset: 0, limit: 100 },
-      }),
     ]);
     if (my !== seq) return;
     if (l.status === 'fulfilled') logins = l.value;
@@ -97,8 +92,6 @@
     if (c.status === 'fulfilled') computers = c.value;
     if (bl.status === 'fulfilled') builds = bl.value;
     if (mm.status === 'fulfilled') members = mm.value;
-    if (uu.status === 'fulfilled')
-      users = uu.value.items.map((u) => ({ id: u.id, fullName: u.full_name, login: u.login }));
     const lErr = l.status === 'rejected' || b.status === 'rejected';
     const iErr = i.status === 'rejected';
     if (announceErrors) {
@@ -118,6 +111,20 @@
       pushToast('error', 'Не удалось загрузить сборки Link. Обновите страницу.');
     buildsError = bErr;
     loading = false;
+  }
+
+  /** Серверный поиск кандидатов в участники тестового канала (WR-06): по вводу, с лимитом. */
+  async function searchUsers(query: string, limit: number) {
+    try {
+      const r = await apiCall<UserListResponse>('users_list', {
+        filter: { search: query === '' ? null : query },
+        pagination: { offset: 0, limit },
+      });
+      return r.items.map((u) => ({ id: u.id, fullName: u.full_name, login: u.login }));
+    } catch {
+      pushToast('error', 'Не удалось найти пользователей. Повторите ввод.');
+      return [];
+    }
   }
 
   function onTabChange(key: string) {
@@ -347,7 +354,7 @@
         {builds}
         {members}
         {computers}
-        {users}
+        {searchUsers}
         {loading}
         error={buildsError}
         onAssign={(channel, preselect) => (assignTarget = { channel, preselect })}

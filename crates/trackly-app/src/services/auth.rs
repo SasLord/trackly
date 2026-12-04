@@ -1746,37 +1746,42 @@ impl AuthService {
         tokio::task::spawn_blocking(move || -> Result<UserListResponse, AppError> {
             let conn = readers.acquire();
 
-            let (items, total) = if let Some(ref search) = filter.search {
-                let pattern = format!("%{}%", search);
-                let total: i64 = conn
-                    .query_row(
-                        "SELECT COUNT(*) FROM users \
-                         WHERE deleted_at_utc IS NULL \
-                           AND (login LIKE ?1 OR full_name LIKE ?1)",
-                        rusqlite::params![pattern],
-                        |r| r.get(0),
-                    )
-                    .map_err(map_rusqlite)?;
-
+            let needle = filter
+                .search
+                .as_deref()
+                .map(|s| s.trim().to_lowercase())
+                .filter(|s| !s.is_empty());
+            let (items, total) = if let Some(needle) = needle {
+                // WR-06 (фаза 45): SQLite `LIKE` регистронезависим только для ASCII, поэтому
+                // «иван» не находил «Иванов», а `%`/`_` в запросе работали как шаблон.
+                // Список пользователей организации мал — фильтруем в Rust по Unicode-
+                // нижнему регистру, затем применяем пагинацию.
                 let mut stmt = conn
                     .prepare(
                         "SELECT id, version, login, full_name, role, email, is_active, \
                                 created_at_utc, updated_at_utc \
                          FROM users \
                          WHERE deleted_at_utc IS NULL \
-                           AND (login LIKE ?1 OR full_name LIKE ?1) \
-                         ORDER BY created_at_utc DESC \
-                         LIMIT ?2 OFFSET ?3",
+                         ORDER BY created_at_utc DESC",
                     )
                     .map_err(map_rusqlite)?;
-
-                let limit = pagination.limit as i64;
-                let offset = pagination.offset as i64;
-                let rows: Vec<UserDto> = stmt
-                    .query_map(rusqlite::params![pattern, limit, offset], row_to_user_dto)
+                let matched: Vec<UserDto> = stmt
+                    .query_map([], row_to_user_dto)
                     .map_err(map_rusqlite)?
                     .collect::<Result<Vec<_>, _>>()
-                    .map_err(map_rusqlite)?;
+                    .map_err(map_rusqlite)?
+                    .into_iter()
+                    .filter(|u| {
+                        u.login.to_lowercase().contains(&needle)
+                            || u.full_name.to_lowercase().contains(&needle)
+                    })
+                    .collect();
+                let total = matched.len() as i64;
+                let rows: Vec<UserDto> = matched
+                    .into_iter()
+                    .skip(pagination.offset as usize)
+                    .take(pagination.limit as usize)
+                    .collect();
 
                 (rows, total)
             } else {
