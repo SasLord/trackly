@@ -103,6 +103,23 @@ pub struct LinkDeviceRowDto {
     pub channel_source: Option<String>,
     /// Целевая версия; None — сборки нет или не-Windows.
     pub target_version: Option<String>,
+    /// Есть живое соединение канала (заполняется присутствием хаба).
+    pub online: bool,
+    pub update_state: Option<String>,
+    pub update_reason: Option<String>,
+    pub update_build: Option<String>,
+    #[specta(type = Option<i32>)]
+    pub update_state_at: Option<i64>,
+    #[specta(type = Option<i32>)]
+    pub last_check_at: Option<i64>,
+    /// Запрошено «Обновить сейчас», клиент ещё не ответил.
+    pub update_now_pending: bool,
+    /// Код причины недоступности «Обновить сейчас»; None — доступно.
+    pub update_now_block: Option<String>,
+    /// Скрыт администратором из списка.
+    pub hidden: bool,
+    /// Более старая запись с тем же именем компьютера (кандидат на удаление).
+    pub stale: bool,
 }
 
 /// Счётчик активных входов пользователя (карточка пользователя).

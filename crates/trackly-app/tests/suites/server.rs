@@ -35,6 +35,8 @@ mod link_builds_admin;
 mod link_device_status;
 #[path = "../link_devices_channel.rs"]
 mod link_devices_channel;
+#[path = "../link_devices_manage.rs"]
+mod link_devices_manage;
 #[path = "../link_enroll.rs"]
 mod link_enroll;
 #[path = "../link_revoke.rs"]

@@ -256,6 +256,69 @@ pub struct LinkService {
 /// не показываются (UI-SPEC §8.3).
 const INVITE_LIST_RETENTION_SECS: i64 = 30 * 24 * 3600;
 
+/// Коды недоступности пункта «Обновить сейчас» (единая формула D-07).
+pub const UPDATE_NOW_BLOCK_BANNED: &str = "banned";
+pub const UPDATE_NOW_BLOCK_UNSUPPORTED_OS: &str = "unsupported_os";
+pub const UPDATE_NOW_BLOCK_NO_BUILD: &str = "no_build";
+pub const UPDATE_NOW_BLOCK_UP_TO_DATE: &str = "up_to_date";
+pub const UPDATE_NOW_BLOCK_PENDING: &str = "pending";
+
+/// Обновления доставляются только на Windows (общий предикат списка и действия).
+pub fn is_windows_os(os: &str) -> bool {
+    os.eq_ignore_ascii_case("windows")
+}
+
+/// Причина, по которой «Обновить сейчас» недоступно; `None` — можно.
+/// Приоритет: запрет, ОС, нет сборки, уже актуально, запрос уже ждёт ответа.
+pub fn update_now_block(row: &LinkDeviceRowDto) -> Option<&'static str> {
+    if row.banned {
+        return Some(UPDATE_NOW_BLOCK_BANNED);
+    }
+    if !is_windows_os(&row.os) {
+        return Some(UPDATE_NOW_BLOCK_UNSUPPORTED_OS);
+    }
+    let Some(target) = row.target_version.as_deref() else {
+        return Some(UPDATE_NOW_BLOCK_NO_BUILD);
+    };
+    if row.client_version == target {
+        return Some(UPDATE_NOW_BLOCK_UP_TO_DATE);
+    }
+    if row.update_now_pending && !row.online {
+        return Some(UPDATE_NOW_BLOCK_PENDING);
+    }
+    None
+}
+
+/// D-17: помечает старые дубли по имени компьютера (без учёта регистра).
+/// Новейшая запись группы — максимум (first_seen_at, device_id); пустое имя
+/// никогда не stale. Автоматически ничего не удаляется.
+fn mark_stale(rows: &mut [LinkDeviceRowDto]) {
+    use std::collections::HashMap;
+    let mut newest: HashMap<String, (i64, String)> = HashMap::new();
+    for r in rows.iter() {
+        let key = r.hostname.trim().to_lowercase();
+        if key.is_empty() {
+            continue;
+        }
+        let cand = (r.first_seen_at, r.device_id.clone());
+        match newest.get(&key) {
+            Some(cur) if *cur >= cand => {}
+            _ => {
+                newest.insert(key, cand);
+            }
+        }
+    }
+    for r in rows.iter_mut() {
+        let key = r.hostname.trim().to_lowercase();
+        if key.is_empty() {
+            continue;
+        }
+        if let Some((_, id)) = newest.get(&key) {
+            r.stale = *id != r.device_id;
+        }
+    }
+}
+
 /// Срок кода из допустимого набора часов в секундах; иначе `Validation`.
 pub fn ttl_hours_to_secs(hours: i32) -> Result<i64, AppError> {
     if INVITE_TTL_HOURS.contains(&hours) {
@@ -841,13 +904,17 @@ impl LinkService {
                         d.first_seen_utc, d.last_seen_utc, d.enrolled_via_invite_id, \
                         EXISTS(SELECT 1 FROM link_logins l WHERE l.device_id = d.device_id \
                                 AND l.revoked_at_utc IS NULL), \
-                        d.revoked_at_utc \
+                        d.revoked_at_utc, d.hidden_at_utc, d.update_state, d.update_reason, \
+                        d.update_build, d.update_state_at_utc, d.last_check_utc, \
+                        d.update_now_at_utc \
                    FROM link_devices d LEFT JOIN users u ON u.id = d.last_user_id \
                   ORDER BY (d.revoked_at_utc IS NOT NULL), \
                            COALESCE(d.last_seen_utc, d.first_seen_utc) DESC, d.device_id",
             ))?;
             let rows = db(st.query_map([], |r| {
                 let revoked: Option<i64> = r.get(10)?;
+                let hidden: Option<i64> = r.get(11)?;
+                let now_at: Option<i64> = r.get(17)?;
                 Ok(LinkDeviceRowDto {
                     device_id: r.get(0)?,
                     hostname: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
@@ -864,9 +931,21 @@ impl LinkService {
                     channel: None,
                     channel_source: None,
                     target_version: None,
+                    online: false,
+                    update_state: r.get(12)?,
+                    update_reason: r.get(13)?,
+                    update_build: r.get(14)?,
+                    update_state_at: r.get(15)?,
+                    last_check_at: r.get(16)?,
+                    update_now_pending: now_at.is_some(),
+                    update_now_block: None,
+                    hidden: hidden.is_some(),
+                    stale: false,
                 })
             }))?;
-            db(rows.collect::<rusqlite::Result<Vec<_>>>())
+            let mut rows = db(rows.collect::<rusqlite::Result<Vec<_>>>())?;
+            mark_stale(&mut rows);
+            Ok(rows)
         })
         .await
     }

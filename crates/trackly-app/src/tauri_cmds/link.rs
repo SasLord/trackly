@@ -135,7 +135,7 @@ pub async fn build_link_devices_all(
     let mut rows = ctx.link.list_device_dtos().await?;
     let info = ctx.link_builds.resolve_many_info().await?;
     for row in rows.iter_mut() {
-        if !row.os.eq_ignore_ascii_case("windows") {
+        if !crate::services::link_service::is_windows_os(&row.os) {
             continue;
         }
         if let Some(i) = info.get(&row.device_id) {
