@@ -2,14 +2,14 @@
 gsd_state_version: 1.0
 milestone: v1.5
 milestone_name: Trackly Link — клиент и Чат
-status: executing
-last_updated: "2026-12-02T13:43:49.038Z"
-last_activity: 2026-12-02 -- Phase 45 execution started
+status: verifying
+last_updated: "2026-12-04T12:00:00.000Z"
+last_activity: 2026-12-04 -- Phase 45 executed 17/17, verification human_needed
 progress:
   total_phases: 11
   completed_phases: 3
   total_plans: 88
-  completed_plans: 71
+  completed_plans: 88
   percent: 27
 ---
 
@@ -24,10 +24,10 @@ See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 
 ## Current Position
 
-Phase: 45 (link) — EXECUTING
-Plan: 1 of 17
-Status: Executing Phase 45
-Last activity: 2026-12-02 -- Phase 45 execution started
+Phase: 45 (link) — EXECUTED, verification human_needed
+Plan: 17 of 17
+Status: 45-VERIFICATION.md = human_needed (4/5 критериев, 0 gaps); живая UAT: UI «Сборки» и автообновление Windows пройдены, GPO/ручная установка вне домена/DMG/AppImage — UNVERIFIED (решение пользователя); 45-REVIEW.md: 0 critical, 11 WR (до первого боевого выпуска закрыть WR-08, WR-11; приоритет WR-02, WR-03, WR-01)
+Last activity: 2026-12-04 -- Phase 45 executed 17/17, verification human_needed
 
 **Отложено из фазы 44 (живая проверка, код есть):** LNK-03 автозапуск после перезагрузки (п.12), LNK-05 RDS (п.17), LNK-11 Linux GNOME (п.18–19) — см. `.planning/phases/44-link/44-HUMAN-UAT.md`. Проверить вместе с пилотом установки (Фаза 42, DST-06) по `docs/pilot/WINDOWS-NETWORK-GUIDE.md`.
 
