@@ -1,9 +1,9 @@
 ---
 phase: 46
 slug: link-design-gate
-status: draft
-nyquist_compliant: false
-wave_0_complete: false
+status: approved
+nyquist_compliant: true
+wave_0_complete: true
 created: 2026-12-05
 ---
 
@@ -41,7 +41,7 @@ created: 2026-12-05
 ## Per-Task Verification Map
 
 Требований v1.5 фаза не закрывает; проверки привязаны к решениям D-NN и поверхностям UI-SPEC.
-Task ID заполняются планировщиком/исполнителем по факту планов.
+Task ID: V-01…V-05, V-07…V-11, V-14, V-15 реализованы в плане 46-01, selftest с мутантами - в плане 46-02 (задача 1); V-12/V-13 - рубежи в планах 46-13/46-14.
 
 | Check | Decision | Threat Ref | Secure Behavior | Test Type | Automated Command | File Exists | Status |
 |-------|----------|------------|-----------------|-----------|-------------------|-------------|--------|
@@ -66,9 +66,9 @@ Task ID заполняются планировщиком/исполнителе
 
 ## Wave 0 Requirements
 
-- [ ] `scripts/check-prototype.mjs` — V-01…V-05, V-07…V-11, V-14 (zero-dep, Node 20-совместим)
-- [ ] selftest-фикстуры с ожидаемо красными примерами (по образцу `scripts/check-privacy.selftest.mjs`) — гейт не должен быть вакуумным
-- [ ] белый список вымышленных имён/комнат/хостов из UI-SPEC — внутри скрипта, без реальных данных
+- [x] `scripts/check-prototype.mjs` — V-01…V-05, V-07…V-11, V-14 (zero-dep, Node 20-совместим)
+- [x] selftest-фикстуры с ожидаемо красными примерами (по образцу `scripts/check-privacy.selftest.mjs`) — гейт не должен быть вакуумным
+- [x] белый список вымышленных имён/комнат/хостов из UI-SPEC — внутри скрипта, без реальных данных
 - [ ] (опционально) Playwright-харнесс V-12 — только если Playwright уже есть в репо; новых зависимостей в продуктовые `package.json` не добавлять
 
 ---
@@ -85,11 +85,11 @@ Task ID заполняются планировщиком/исполнителе
 
 ## Validation Sign-Off
 
-- [ ] All tasks have `<automated>` verify or Wave 0 dependencies
-- [ ] Sampling continuity: no 3 consecutive tasks without automated verify
-- [ ] Wave 0 covers all MISSING references
-- [ ] No watch-mode flags
-- [ ] Feedback latency < 10s
-- [ ] `nyquist_compliant: true` set in frontmatter
+- [x] All tasks have `<automated>` verify or Wave 0 dependencies
+- [x] Sampling continuity: no 3 consecutive tasks without automated verify
+- [x] Wave 0 covers all MISSING references
+- [x] No watch-mode flags
+- [x] Feedback latency < 10s
+- [x] `nyquist_compliant: true` set in frontmatter
 
-**Approval:** pending
+**Approval:** approved 2026-12-05 (Wave 0: гейт + selftest, 27 мутантов)

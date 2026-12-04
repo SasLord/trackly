@@ -41,6 +41,7 @@
 //   node scripts/check-prototype.mjs --contrast        только V-09 + таблица запасов
 //   node scripts/check-prototype.mjs --ds-coverage F.md   V-15
 //   node scripts/check-prototype.mjs --approval F.md      V-14
+//   node scripts/check-prototype.mjs --selftest        чистая база + мутанты (плана 46-02)
 //   --dir=ПУТЬ переопределяет каталог прототипа (для selftest).
 // Exit: 0 - чисто, 1 - нарушения, 2 - ошибка использования.
 //
@@ -756,10 +757,286 @@ export function checkDsCoverage(indexSrc, mdSrc, file = 'index.html') {
   return [{ file, line: 1, rule: 'V-15', msg: `токены не описаны в дизайн-системе: ${miss.join(', ')}`, level: 'error' }];
 }
 
+// ---------- selftest (46-02): гейт не вакуумный ----------
+// Чистая база собирается кодом; каждый мутант - правка базы по УНИКАЛЬНОМУ якорю (ровно одно
+// вхождение, иначе selftest падает: неуникальный якорь молча снимает соседнюю проверку).
+// Мутант считается пойманным, только если среди нарушений есть ошибка НУЖНОГО правила.
+
+const ST_LIGHT = {
+  '--lk-bg': '#FFFFFF', '--lk-side': '#F4F6F8', '--lk-sunken': '#EEF1F4', '--lk-surface': '#FFFFFF',
+  '--lk-mention-soft': '#FFF4CC', '--lk-accent-soft': '#E3EEFF', '--lk-own': '#E3EEFF',
+  '--lk-text': '#111418', '--lk-text-2': '#4A5560', '--lk-text-3': '#5B6670',
+  '--lk-side-hover': '#E6EAEE', '--lk-side-selected': '#DCE3EA', '--lk-side-text': '#111418',
+  '--lk-side-text-2': '#4A5560', '--lk-on-accent': '#FFFFFF', '--lk-accent': '#1F5FBF',
+  '--lk-accent-hover': '#1A52A6', '--lk-accent-text': '#1A52A6', '--lk-focus': '#1F5FBF',
+  '--lk-border-strong': '#6B7783', '--lk-danger': '#B3261E', '--lk-on-danger': '#FFFFFF',
+  '--lk-danger-text': '#B3261E', '--lk-danger-soft': '#FDECEA', '--lk-warning-text': '#7A4B00',
+  '--lk-warning-soft': '#FFF1D6', '--lk-warning': '#A66300',
+};
+const ST_DARK = {
+  '--lk-bg': '#14171A', '--lk-side': '#1B1F23', '--lk-sunken': '#0F1214', '--lk-surface': '#1B1F23',
+  '--lk-mention-soft': '#3A3000', '--lk-accent-soft': '#16284A', '--lk-own': '#16284A',
+  '--lk-text': '#F2F4F6', '--lk-text-2': '#B4BDC6', '--lk-text-3': '#9AA5AF',
+  '--lk-side-hover': '#262B30', '--lk-side-selected': '#2F353B', '--lk-side-text': '#F2F4F6',
+  '--lk-side-text-2': '#B4BDC6', '--lk-on-accent': '#0B1220', '--lk-accent': '#6EA8FF',
+  '--lk-accent-hover': '#8DBBFF', '--lk-accent-text': '#8DBBFF', '--lk-focus': '#8DBBFF',
+  '--lk-border-strong': '#6B7783', '--lk-danger': '#B3261E', '--lk-on-danger': '#FFFFFF',
+  '--lk-danger-text': '#FF8A80', '--lk-danger-soft': '#3A1512', '--lk-warning-text': '#FFC266',
+  '--lk-warning-soft': '#3A2A00', '--lk-warning': '#FFB020',
+};
+const ST_AVATARS = ['#B3261E', '#1F5FBF', '#2E7D32', '#7B1FA2', '#C2185B', '#00695C', '#8D4B00', '#455A64'];
+
+const stBlock = (sel, map) =>
+  `${sel}{${Object.entries(map).map(([k, v]) => `${k}:${v};`).join('')}}`;
+const stSlot = (n) => `<i data-slot="${n}"></i>`;
+
+function stTokens(dirs) {
+  const av = Object.fromEntries(ST_AVATARS.map((c, i) => [`--lk-avatar-${i + 1}`, c]));
+  const out = ['<!-- @section: tokens -->', '<style>'];
+  for (const d of dirs) {
+    out.push(stBlock(`.lk-root[data-dir="${d}"][data-theme="light"]`, ST_LIGHT));
+    out.push(stBlock(`.lk-root[data-dir="${d}"][data-theme="dark"]`, ST_DARK));
+  }
+  out.push(stBlock('.lk-root[data-theme="light"]', av), stBlock('.lk-root[data-theme="dark"]', av));
+  out.push('</style>', '<!-- @endsection: tokens -->');
+  return out.join('\n');
+}
+
+function stScreens(ids) {
+  return ids.map((id) => `<div data-screen="${id}">${id === 'S-19' ? stSlot('s19') : ''}</div>`).join('\n');
+}
+
+export function selftestBaseIndex() {
+  const ids = expectedScreens('index');
+  return [
+    '<!DOCTYPE html>',
+    '<html lang="ru"><head><meta charset="utf-8"><title>Trackly Link</title>',
+    '<!-- ссылка в комментарии допустима: https://cdn.example.org/docs -->',
+    stTokens(['B']),
+    '</head><body>',
+    '<div class="lk-root" data-dir="B" data-theme="light">',
+    '<button data-action="set-theme">Тема</button>',
+    '<div id="uniq-a"></div><div id="uniq-b"></div>',
+    '<!-- @section: emoji-twemoji -->',
+    '<svg xmlns="http://www.w3.org/2000/svg" style="display:none">',
+    '<!-- Twemoji: jdecked/twemoji, графика CC-BY 4.0 -->',
+    '<symbol id="tw-1f44d" viewBox="0 0 36 36"></symbol>',
+    '<symbol id="tw-1f44e" viewBox="0 0 36 36"></symbol>',
+    '<symbol id="tw-1f600" viewBox="0 0 36 36"></symbol>',
+    '</svg>',
+    '<!-- @endsection: emoji-twemoji -->',
+    '<!-- @section: mocks -->',
+    '<div>',
+    '<p data-m="n1">Иванов И.И.</p>',
+    '<p data-m="n2">Петров П.П.</p>',
+    '<p data-m="n3">Отдел снабжения</p>',
+    stSlot('m1'), stSlot('m2'), stSlot('m3'),
+    '</div>',
+    '<!-- @endsection: mocks -->',
+    '<!-- @section: screens -->',
+    stScreens(ids),
+    '<div data-keys="all">',
+    ...KEY_STRINGS_INDEX.map((s) => `<p>${s}</p>`),
+    '</div>',
+    stSlot('s1'), stSlot('s2'), stSlot('s3'), stSlot('s4'), stSlot('s5'), stSlot('s6'),
+    stSlot('s7'), stSlot('s8'),
+    '<!-- @endsection: screens -->',
+    '<!-- @section: about -->',
+    '<section id="about"><p>Версия 1.5.0</p><p>Эмодзи: Twemoji, лицензия CC-BY 4.0</p>' + stSlot('about') + '</section>',
+    '<!-- @endsection: about -->',
+    '</div>',
+    '<script>',
+    `const SCREEN_MAP=[${ids.map((id) => `{id:'${id}',t:1}`).join(',')}];`,
+    'var syn=1;',
+    '</script>',
+    '</body></html>',
+    '',
+  ].join('\n');
+}
+
+export function selftestBaseRubezh() {
+  const ids = expectedScreens('rubezh');
+  return [
+    '<!DOCTYPE html>',
+    '<html lang="ru"><head><meta charset="utf-8"><title>Рубеж 1</title>',
+    stTokens(['A', 'B', 'V']),
+    '</head><body>',
+    '<div class="lk-root" data-dir="A" data-theme="light">',
+    '<button data-action="set-theme">Тема</button>',
+    ...KEY_STRINGS_RUBEZH.map((s) => `<h2>${s}</h2>`),
+    stScreens(ids),
+    '</div>',
+    '<script>',
+    `const SCREEN_MAP=[${ids.map((id) => `{id:'${id}',t:1}`).join(',')}];`,
+    '</script>',
+    '</body></html>',
+    '',
+  ].join('\n');
+}
+
+const ST_APPROVAL = [
+  '# Утверждение прототипа', '',
+  '## Рубеж 1', 'Дата: 2026-12-05', '',
+  'Цитата пользователя: «утверждаю»', '',
+  `sha256 index.html: ${'a'.repeat(64)}`,
+  `sha256 rubezh-1.html: ${'b'.repeat(64)}`,
+  'Коммит прототипа: abc1234',
+  'Артефакт: https://example.org/artifact', '',
+  '## Рубеж 2', 'Дата: 2026-12-06', '',
+].join('\n');
+
+export function selftestMutants() {
+  const I = 'index.html';
+  const R = 'rubezh-1.html';
+  const slot = (n, to) => [`${stSlot(n)}`, to];
+  return [
+    { name: 'внешний script src', file: I, edits: [slot('s1', '<script src="x.js"></script>')], rule: 'V-01' },
+    { name: 'fetch(', file: I, edits: [slot('s2', "<script>fetch('x');</script>")], rule: 'V-01' },
+    { name: '@import', file: I, edits: [slot('s3', '<style>@import url(x.css);</style>')], rule: 'V-01' },
+    { name: 'http-хост в img', file: I, edits: [slot('s4', '<img src="https://cdn.example.org/a.svg" alt="">')], rule: 'V-01' },
+    { name: 'data:-картинка', file: I, edits: [slot('s5', '<img src="data:image/png;base64,AAAA" alt="">')], rule: 'V-01' },
+    { name: 'iframe', file: I, edits: [slot('s6', '<iframe></iframe>')], rule: 'V-01' },
+    { name: 'дубль id', file: I, edits: [['id="uniq-b"', 'id="uniq-a"']], rule: 'V-02' },
+    { name: 'синтаксис inline-скрипта', file: I, edits: [['var syn=1;', 'var syn=;']], rule: 'V-02' },
+    { name: 'незакрытый тег', file: I, edits: [slot('s7', '<div>')], rule: 'V-02' },
+    { name: 'нет data-screen S-12', file: I, edits: [['data-screen="S-12"', 'data-scr="S-12"']], rule: 'V-03' },
+    { name: 'нет S-07 в SCREEN_MAP', file: I, edits: [["{id:'S-07',", "{xx:'S-07',"]], rule: 'V-03' },
+    { name: 'нет R1-3 в rubezh', file: R, edits: [['data-screen="R1-3"', 'data-scr="R1-3"']], rule: 'V-03' },
+    { name: 'удалён тёмный блок токенов', file: I, edits: [['[data-dir="B"][data-theme="dark"]{', '[data-dir="B"][data-themeX="dark"]{']], rule: 'V-04' },
+    { name: 'нет переключателя темы', file: I, edits: [['data-action="set-theme"', 'data-action="set-themeX"']], rule: 'V-04' },
+    { name: 'нет направления V (rubezh)', file: R, edits: [['[data-dir="V"][data-theme="dark"]{', '[data-dir="V"][data-themeX="dark"]{']], rule: 'V-04' },
+    { name: 'нет ключевой строки', file: I, edits: [['<p>Информация о сообщении</p>', '<p>x</p>']], rule: 'V-05' },
+    { name: 'ФИО вне белого списка', file: I, edits: [slot('m1', '<p data-m="n9">Образцов О.О.</p>')], rule: 'V-07' },
+    { name: 'e-mail', file: I, edits: [slot('m2', '<p>user@trackly.example.local</p>')], rule: 'V-07' },
+    { name: 'IPv4', file: I, edits: [slot('m3', '<p>10.20.30.40</p>')], rule: 'V-07' },
+    { name: 'слово «канал» в about', file: I, edits: [slot('about', '<p>канал обновлений</p>')], rule: 'V-08' },
+    { name: 'слово «стабильн» на S-19', file: I, edits: [slot('s19', '<p>стабильная версия</p>')], rule: 'V-08' },
+    { name: 'токен --lk-text-3 ниже порога', file: I, edits: [['--lk-text-3:#5B6670;', '--lk-text-3:#B0B8C0;']], rule: 'V-09' },
+    { name: 'дубль id символа', file: I, edits: [['id="tw-1f44e"', 'id="tw-1f44d"']], rule: 'V-10' },
+    {
+      name: 'нет атрибуции CC-BY 4.0',
+      file: I,
+      edits: [['графика CC-BY 4.0', 'графика CC-BY 3.0'], ['лицензия CC-BY 4.0', 'лицензия CC-BY 3.0']],
+      rule: 'V-10',
+    },
+  ];
+}
+
+/** Контр-мутанты: правки, после которых нарушений быть НЕ должно. */
+export function selftestCounters() {
+  return [
+    { name: 'URL в HTML-комментарии', file: 'index.html', edits: [[stSlot('s1'), '<!-- https://cdn.example.org/x.js -->']] },
+    { name: 'https в placeholder', file: 'index.html', edits: [[stSlot('s2'), '<input placeholder="https://trackly.example.local/x">']] },
+    { name: 'вымышленное ФИО', file: 'index.html', edits: [[stSlot('m1'), '<p>Сидорова А.В.</p>']] },
+  ];
+}
+
+function stApply(base, edits, label, fails) {
+  let text = base;
+  for (const [anchor, to] of edits) {
+    const n = text.split(anchor).length - 1;
+    if (n !== 1) {
+      fails.push(`${label}: якорь «${anchor}» встречается ${n} раз, нужно ровно 1`);
+      return null;
+    }
+    text = text.replace(anchor, () => to);
+  }
+  return text;
+}
+
+export function selftest() {
+  const fails = [];
+  const bases = { 'index.html': selftestBaseIndex(), 'rubezh-1.html': selftestBaseRubezh() };
+
+  for (const [file, src] of Object.entries(bases)) {
+    for (const final of [true, false]) {
+      const hits = checkSource(src, { file, final });
+      const bad = hits.filter((h) => h.level === 'error');
+      if (bad.length) fails.push(`чистая база ${file} (final=${final}) не чиста: ${bad.map((h) => `[${h.rule}] ${h.msg}`).join('; ')}`);
+    }
+  }
+
+  let caught = 0;
+  const mutants = selftestMutants();
+  for (const m of mutants) {
+    const text = stApply(bases[m.file], m.edits, `мутант «${m.name}»`, fails);
+    if (text == null) continue;
+    const hits = checkSource(text, { file: m.file, final: m.final ?? true });
+    if (hits.some((h) => h.rule === m.rule && h.level === 'error')) caught++;
+    else {
+      const got = [...new Set(hits.filter((h) => h.level === 'error').map((h) => h.rule))].join(',') || 'ничего';
+      fails.push(`мутант «${m.name}» не пойман правилом ${m.rule} (сработало: ${got})`);
+    }
+  }
+
+  for (const c of selftestCounters()) {
+    const text = stApply(bases[c.file], c.edits, `контр-мутант «${c.name}»`, fails);
+    if (text == null) continue;
+    const bad = checkSource(text, { file: c.file, final: true }).filter((h) => h.level === 'error');
+    if (bad.length) fails.push(`контр-мутант «${c.name}» должен проходить: ${bad.map((h) => `[${h.rule}] ${h.msg}`).join('; ')}`);
+  }
+
+  // V-11: бинарь в каталоге прототипа + интеграция main() на временном каталоге
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-selftest-'));
+  try {
+    for (const [f, s] of Object.entries(bases)) fs.writeFileSync(path.join(tmp, f), s);
+    const quiet = (fn) => {
+      const l = console.log;
+      const e = console.error;
+      console.log = () => {};
+      console.error = () => {};
+      try {
+        return fn();
+      } finally {
+        console.log = l;
+        console.error = e;
+      }
+    };
+    if (quiet(() => main(['--final', `--dir=${tmp}`])) !== 0) fails.push('main(--final) на чистой базе должен вернуть 0');
+    fs.writeFileSync(path.join(tmp, 'x.png'), 'x');
+    if (!checkDirFiles(tmp).some((h) => h.rule === 'V-11')) fails.push('мутант «png в каталоге» не пойман V-11');
+    else caught++;
+    if (quiet(() => main(['--final', `--dir=${tmp}`])) !== 1) fails.push('main(--final) с png должен вернуть 1');
+    fs.rmSync(path.join(tmp, 'x.png'));
+    const bad = path.join(tmp, 'index.html');
+    fs.writeFileSync(bad, stApply(bases['index.html'], [[stSlot('s1'), '<script src="x.js"></script>']], 'main-мутант', fails) ?? '');
+    if (quiet(() => main(['--final', `--dir=${tmp}`])) !== 1) fails.push('main(--final) с мутантом должен вернуть 1');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+
+  // V-14
+  if (checkApproval(ST_APPROVAL).length) fails.push('образец APPROVAL должен проходить V-14');
+  const apprText = stApply(ST_APPROVAL, [['«утверждаю»', '«ок»']], 'мутант APPROVAL', fails);
+  if (apprText != null) {
+    if (checkApproval(apprText).some((h) => h.rule === 'V-14')) caught++;
+    else fails.push('мутант «APPROVAL без утверждаю» не пойман V-14');
+  }
+
+  // V-15
+  const names = [...new Set([...Object.keys(ST_LIGHT), ...Object.keys(ST_DARK)])];
+  const ds = names.map((n) => `- ${n}`).join('\n');
+  if (checkDsCoverage(bases['index.html'], `${ds}\n${ST_AVATARS.map((_, i) => `--lk-avatar-${i + 1}`).join('\n')}\n`).length) {
+    fails.push('полное описание токенов должно проходить V-15');
+  }
+  const dsMiss = ds.replace('- --lk-focus', '- (убрано)');
+  if (dsMiss === ds) fails.push('мутант V-15: якорь «- --lk-focus» не найден');
+  else if (checkDsCoverage(bases['index.html'], `${dsMiss}\n${ST_AVATARS.map((_, i) => `--lk-avatar-${i + 1}`).join('\n')}\n`).some((h) => h.rule === 'V-15')) caught++;
+  else fails.push('мутант «токен не описан в ДС» не пойман V-15');
+
+  if (fails.length) {
+    for (const f of fails) console.error(`${TAG} selftest: ${f}`);
+    console.error(`${TAG} selftest FAIL: ${fails.length} провалов`);
+    return 1;
+  }
+  console.log(`${TAG} selftest PASS — ${caught} мутантов пойманы`);
+  return 0;
+}
+
 // ---------- CLI ----------
 
 const PLANNING_INPUT_RE = /^46-(?:\d\d-PLAN|RESEARCH|UI-SPEC|CONTEXT|PATTERNS|VALIDATION|DISCUSSION-LOG)\.md$/;
-const KNOWN_FLAGS = new Set(['--all', '--final', '--privacy', '--contrast', '--ds-coverage', '--approval']);
+const KNOWN_FLAGS = new Set(['--selftest', '--all', '--final', '--privacy', '--contrast', '--ds-coverage', '--approval']);
 
 function usageError(msg) {
   console.error(`${TAG} ${msg}`);
@@ -771,6 +1048,7 @@ function listProtoHtml(dir) {
 }
 
 export function main(argv) {
+  if (argv.includes('--selftest')) return selftest();
   const o = { all: false, final: false, mode: 'full', files: [], dir: PROTO_DIR, arg: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
