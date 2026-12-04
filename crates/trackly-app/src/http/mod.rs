@@ -22,6 +22,7 @@ pub mod history;
 pub mod im;
 pub mod link;
 pub mod link_builds;
+pub mod link_device_ws;
 pub mod number_templates;
 pub mod organization;
 pub mod places;

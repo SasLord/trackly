@@ -46,7 +46,7 @@ pub const SESSION_DEVICE_KEY: &str = "link_device_id";
 pub const SESSION_LOGIN_KEY: &str = "link_login_id";
 
 /// Имена публичных маршрутов Link (вне session-гейта). Остальные `link_*` — админ-API.
-pub const PUBLIC_ROUTES: [&str; 8] = [
+pub const PUBLIC_ROUTES: [&str; 9] = [
     "link_enroll",
     "link_auth_login",
     "link_auth_sso",
@@ -55,6 +55,7 @@ pub const PUBLIC_ROUTES: [&str; 8] = [
     "link_device_status",
     "link_update_check",
     "link_update_download",
+    "link_device_ws",
 ];
 
 const LINK_BAD_REQUEST: &str = "LINK_BAD_REQUEST";
@@ -135,7 +136,7 @@ fn parse_body<T: serde::de::DeserializeOwned>(body: &Bytes) -> Result<T, Box<Res
     })
 }
 
-fn peer_ip(ci: &Option<Extension<ConnectInfo<SocketAddr>>>) -> Option<String> {
+pub(super) fn peer_ip(ci: &Option<Extension<ConnectInfo<SocketAddr>>>) -> Option<String> {
     ci.as_ref().map(|Extension(c)| c.0.ip().to_string())
 }
 
@@ -144,7 +145,7 @@ fn peer_ip(ci: &Option<Extension<ConnectInfo<SocketAddr>>>) -> Option<String> {
 // ---------------------------------------------------------------------------
 
 /// Заголовки устройства → `device_id`; ошибка — готовый ответ.
-async fn verify_device_headers(
+pub(super) async fn verify_device_headers(
     ctx: &AppCtx,
     headers: &HeaderMap,
     ip: Option<&str>,
@@ -1012,8 +1013,22 @@ pub fn router() -> Router<AppCtx> {
                 .finish()
                 .expect("governor config build failed"),
         )));
+    // Связь устройства (WS по заголовкам, без сессии): burst с запасом на NAT/RDS.
+    let device_ws = Router::new()
+        .route(
+            "/api/v1/link_device_ws",
+            get(super::link_device_ws::handler_device_ws),
+        )
+        .route_layer(tower_governor::GovernorLayer::new(Arc::new(
+            tower_governor::governor::GovernorConfigBuilder::default()
+                .per_second(1)
+                .burst_size(60)
+                .finish()
+                .expect("governor config build failed"),
+        )));
     Router::new()
         .merge(admin_router())
+        .merge(device_ws)
         .merge(update_check)
         .merge(update_download)
         .merge(enroll)

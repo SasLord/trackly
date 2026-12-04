@@ -72,7 +72,7 @@ use trackly_core::auth::Identity;
 /// Сколько ждём отправку прощального Close-кадра при остановке сервера.
 /// Не «сколько нужно», а «сколько не жалко»: кадр — вежливость, а не условие
 /// закрытия. По истечении сокет всё равно дропается.
-const CLOSE_SEND_TIMEOUT: Duration = Duration::from_secs(1);
+pub(crate) const CLOSE_SEND_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Таймаут обычной отправки: зависший `send` к мёртвому peer не должен вешать задачу.
 const SEND_TIMEOUT: Duration = Duration::from_secs(5);
@@ -107,19 +107,19 @@ impl Default for WsTimings {
 }
 
 /// Отправить кадр с ограничением по времени; `false` — соединение считать мёртвым.
-async fn send_msg(socket: &mut WebSocket, msg: Message) -> bool {
+pub(crate) async fn send_msg(socket: &mut WebSocket, msg: Message) -> bool {
     matches!(
         tokio::time::timeout(SEND_TIMEOUT, socket.send(msg)).await,
         Ok(Ok(()))
     )
 }
 
-async fn send_text(socket: &mut WebSocket, text: &str) -> bool {
+pub(crate) async fn send_text(socket: &mut WebSocket, text: &str) -> bool {
     send_msg(socket, Message::Text(text.to_string().into())).await
 }
 
 /// Клиентский текст — это ping? Только короткий JSON с `type == "ping"`.
-fn is_client_ping(text: &str) -> bool {
+pub(crate) fn is_client_ping(text: &str) -> bool {
     text.len() <= CLIENT_TEXT_MAX
         && serde_json::from_str::<serde_json::Value>(text)
             .map(|v| v["type"] == "ping")
@@ -181,10 +181,19 @@ pub async fn ws_handler(
     let im_hub = ctx.im_hub.clone();
     let shutdown = server_shutdown.map(|Extension(ServerShutdown(token))| token);
     let timings = timings.map(|Extension(t)| t).unwrap_or_default();
-    ws.on_upgrade(move |socket| {
+    // D-13: присутствие устройства по cookie-WS тоже обновляет вкладку «Компьютеры».
+    let presence = link_reg.is_some().then(|| ctx.link.clone());
+    if let Some(link) = &presence {
+        link.notify_device_change();
+    }
+    ws.on_upgrade(move |socket| async move {
         handle_ws_socket(
             socket, identity, rx, im_rx, im_hub, shutdown, link_reg, timings,
         )
+        .await;
+        if let Some(link) = presence {
+            link.notify_device_change();
+        }
     })
 }
 
