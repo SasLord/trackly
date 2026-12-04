@@ -10,6 +10,44 @@ use thiserror::Error;
 pub const PATH_UPDATE_CHECK: &str = "/api/v1/link_update_check";
 pub const PATH_UPDATE_DOWNLOAD: &str = "/api/v1/link_update_download";
 
+/// Кадры канала устройства (D-10).
+pub const FRAME_UPDATE_HINT: &str = "update_hint";
+pub const FRAME_UPDATE_NOW: &str = "update_now";
+pub const FRAME_CLIENT_STATE: &str = "client_state";
+pub const PATH_DEVICE_WS: &str = "/api/v1/link_device_ws";
+/// Предел размера кадра client_state (D-09).
+pub const CLIENT_STATE_MAX_BYTES: usize = 1024;
+
+/// Состояния обновления, которые сообщает компьютер.
+pub const UPDATE_STATE_DOWNLOADING: &str = "downloading";
+pub const UPDATE_STATE_DOWNLOADED: &str = "downloaded";
+pub const UPDATE_STATE_INSTALLING: &str = "installing";
+pub const UPDATE_STATE_ERROR: &str = "error";
+
+/// Причины ошибки обновления.
+pub const UPDATE_REASON_DOWNLOAD: &str = "download";
+pub const UPDATE_REASON_SIGNATURE: &str = "signature";
+pub const UPDATE_REASON_INSTALL: &str = "install";
+
+/// Белый список состояний: точное сравнение, без trim и регистра (T-45.1-01).
+pub fn is_valid_update_state(s: &str) -> bool {
+    matches!(
+        s,
+        UPDATE_STATE_DOWNLOADING
+            | UPDATE_STATE_DOWNLOADED
+            | UPDATE_STATE_INSTALLING
+            | UPDATE_STATE_ERROR
+    )
+}
+
+/// Белый список причин ошибки: точное сравнение.
+pub fn is_valid_update_reason(s: &str) -> bool {
+    matches!(
+        s,
+        UPDATE_REASON_DOWNLOAD | UPDATE_REASON_SIGNATURE | UPDATE_REASON_INSTALL
+    )
+}
+
 /// Верхняя граница размера установщика: 150 МиБ.
 pub const MAX_INSTALLER_BYTES: u64 = 150 * 1024 * 1024;
 
@@ -131,4 +169,36 @@ pub fn check_target_consistency(
         return Err(VerifyError::BadDescriptor);
     }
     Ok(d)
+}
+
+#[cfg(test)]
+mod state_tests {
+    use super::*;
+
+    #[test]
+    fn update_state_whitelist() {
+        for ok in ["downloading", "downloaded", "installing", "error"] {
+            assert!(is_valid_update_state(ok), "{ok}");
+        }
+        for bad in ["", "Error", " error", "done", "downloading "] {
+            assert!(!is_valid_update_state(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn update_reason_whitelist() {
+        for ok in ["download", "signature", "install"] {
+            assert!(is_valid_update_reason(ok), "{ok}");
+        }
+        for bad in ["", "Install", "other", "install "] {
+            assert!(!is_valid_update_reason(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn frame_names() {
+        assert_eq!(FRAME_UPDATE_HINT, "update_hint");
+        assert_eq!(FRAME_UPDATE_NOW, "update_now");
+        assert_eq!(FRAME_CLIENT_STATE, "client_state");
+    }
 }
