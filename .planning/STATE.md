@@ -3,8 +3,8 @@ gsd_state_version: 1.0
 milestone: v1.5
 milestone_name: Trackly Link — клиент и Чат
 status: executing
-last_updated: "2026-12-04T14:36:04.061Z"
-last_activity: 2026-12-04 -- Phase 45.1 planning complete
+last_updated: "2026-12-04T14:38:23.481Z"
+last_activity: 2026-12-04 -- Phase 45.1 execution started
 progress:
   total_phases: 12
   completed_phases: 4
@@ -20,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 
 **Core value:** Учёт устройств и картриджей с актами приёма-передачи и историей перемещений должен работать надёжно и быстро в режиме «одной кнопкой» — без обращения к Excel-таблицам, ручного присвоения номеров актов или потери истории при возврате на склад.
-**Current focus:** Phase 45 — link
+**Current focus:** Phase 45.1 — link-updates-delivery-and-computers-ux
 
 ## Current Position
 
-Phase: 45 (link) — EXECUTED, verification human_needed
-Plan: 17 of 17
-Status: Ready to execute
-Last activity: 2026-12-04 -- Phase 45.1 planning complete
+Phase: 45.1 (link-updates-delivery-and-computers-ux) — EXECUTING
+Plan: 1 of 14
+Status: Executing Phase 45.1
+Last activity: 2026-12-04 -- Phase 45.1 execution started
 
 **Отложено из фазы 44 (живая проверка, код есть):** LNK-03 автозапуск после перезагрузки (п.12), LNK-05 RDS (п.17), LNK-11 Linux GNOME (п.18–19) — см. `.planning/phases/44-link/44-HUMAN-UAT.md`. Проверить вместе с пилотом установки (Фаза 42, DST-06) по `docs/pilot/WINDOWS-NETWORK-GUIDE.md`.
 
