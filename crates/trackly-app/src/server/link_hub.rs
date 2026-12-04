@@ -42,12 +42,17 @@ impl LinkHub {
         self.entries.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Запись жива: токен не отменён и приёмник сигналов (WS-обработчик) не закрыт.
+    fn is_live(e: &Entry) -> bool {
+        !e.token.is_cancelled() && !e.signals.is_closed()
+    }
+
     /// Регистрирует соединение; WS-обработчик ждёт отмены токена и читает сигналы.
     pub fn register(&self, device_id: &str, user_id: i64) -> LinkRegistration {
         let token = CancellationToken::new();
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let mut g = self.lock();
-        g.retain(|e| !e.token.is_cancelled());
+        g.retain(Self::is_live);
         g.push(Entry {
             device_id: device_id.to_string(),
             user_id,
@@ -60,12 +65,11 @@ impl LinkHub {
     /// Адресно будит перечисленные устройства (только их живые соединения);
     /// возвращает число отправленных сигналов. Общий broadcast не используется (UPD-05).
     pub fn hint_devices(&self, device_ids: &[String]) -> usize {
-        let g = self.lock();
+        let mut g = self.lock();
+        // Обычное закрытие WS токен не отменяет — закрытые записи чистим тут же.
+        g.retain(Self::is_live);
         let mut n = 0;
-        for e in g
-            .iter()
-            .filter(|e| !e.token.is_cancelled() && device_ids.contains(&e.device_id))
-        {
+        for e in g.iter().filter(|e| device_ids.contains(&e.device_id)) {
             if e.signals.send(LinkSignal::UpdateHint).is_ok() {
                 n += 1;
             }
@@ -96,7 +100,7 @@ impl LinkHub {
 
     /// Удаляет записи с отменёнными токенами (соединение закрылось само).
     pub fn prune(&self) {
-        self.lock().retain(|e| !e.token.is_cancelled());
+        self.lock().retain(Self::is_live);
     }
 
     #[cfg(test)]
@@ -109,12 +113,40 @@ impl LinkHub {
 mod tests {
     use super::*;
 
+    /// Регистрация с живым приёмником (иначе запись считается закрытой).
+    fn reg(
+        hub: &LinkHub,
+        dev: &str,
+        user: i64,
+    ) -> (
+        CancellationToken,
+        tokio::sync::mpsc::UnboundedReceiver<LinkSignal>,
+    ) {
+        let r = hub.register(dev, user);
+        (r.token, r.signals)
+    }
+
+    #[test]
+    fn closed_connections_are_pruned_on_register_and_hint() {
+        let hub = LinkHub::new();
+        // обычное закрытие: приёмник дропнут, токен НЕ отменён
+        let a = hub.register("dev-a", 1);
+        let b = hub.register("dev-b", 1);
+        assert_eq!(hub.len(), 2);
+        drop((a, b));
+        let live = hub.register("dev-c", 1);
+        assert_eq!(hub.len(), 1, "register вычистил закрытые записи");
+        drop(live);
+        assert_eq!(hub.hint_devices(&["dev-c".to_string()]), 0);
+        assert_eq!(hub.len(), 0, "hint_devices вычистил закрытую запись");
+    }
+
     #[test]
     fn revoke_device_cancels_only_that_device() {
         let hub = LinkHub::new();
-        let a1 = hub.register("dev-a", 1).token;
-        let a2 = hub.register("dev-a", 2).token;
-        let b = hub.register("dev-b", 1).token;
+        let (a1, _r1) = reg(&hub, "dev-a", 1);
+        let (a2, _r2) = reg(&hub, "dev-a", 2);
+        let (b, _r3) = reg(&hub, "dev-b", 1);
         assert_eq!(hub.revoke_device("dev-a"), 2);
         assert!(a1.is_cancelled() && a2.is_cancelled());
         assert!(!b.is_cancelled());
@@ -123,9 +155,9 @@ mod tests {
     #[test]
     fn revoke_user_cancels_all_user_devices() {
         let hub = LinkHub::new();
-        let a = hub.register("dev-a", 7).token;
-        let b = hub.register("dev-b", 7).token;
-        let c = hub.register("dev-c", 8).token;
+        let (a, _r1) = reg(&hub, "dev-a", 7);
+        let (b, _r2) = reg(&hub, "dev-b", 7);
+        let (c, _r3) = reg(&hub, "dev-c", 8);
         assert_eq!(hub.revoke_user(7), 2);
         assert!(a.is_cancelled() && b.is_cancelled());
         assert!(!c.is_cancelled());

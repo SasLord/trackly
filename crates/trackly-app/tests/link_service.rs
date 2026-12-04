@@ -383,8 +383,10 @@ async fn revoke_tears_down_hub_after_commit() {
         .record_login("dev-h1", uid, LoginMethod::Sso)
         .await
         .unwrap();
-    let t1 = ctx.link_hub.register("dev-h1", uid).token;
-    let t2 = ctx.link_hub.register("dev-h2", uid).token;
+    let reg_t1 = ctx.link_hub.register("dev-h1", uid);
+    let t1 = reg_t1.token.clone();
+    let reg_t2 = ctx.link_hub.register("dev-h2", uid);
+    let t2 = reg_t2.token.clone();
     // Отзыв несуществующего входа не коммитится — хаб не трогается.
     assert!(ctx.link.revoke_login(999_999, adm).await.is_err());
     assert!(!t1.is_cancelled() && !t2.is_cancelled());
@@ -446,8 +448,10 @@ async fn ban_device_tears_down_hub_and_idempotent() {
     let uid = seed_user(&ctx, "lk_u22", "Иванов И.И.", "employee").await;
     enrolled(&ctx, adm, "Тест-ПК-3").await;
     enrolled(&ctx, adm, "Тест-ПК-4").await;
-    let t1 = ctx.link_hub.register("Тест-ПК-3", uid).token;
-    let t2 = ctx.link_hub.register("Тест-ПК-4", uid).token;
+    let reg_t1 = ctx.link_hub.register("Тест-ПК-3", uid);
+    let t1 = reg_t1.token.clone();
+    let reg_t2 = ctx.link_hub.register("Тест-ПК-4", uid);
+    let t2 = reg_t2.token.clone();
     // Неизвестный id: NotFound, хаб не тронут.
     assert!(matches!(
         ctx.link.ban_device("нет-такого", adm).await,
