@@ -136,6 +136,157 @@ body{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"He
 .avrow{display:flex;gap:var(--lk-space-2);align-items:center;margin-top:var(--lk-space-3)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
+<style>
+/* ---------- R1-1: окно чата (токены --lk-*, одна вёрстка на три направления) ---------- */
+.win-body{position:relative}
+.screen--flush{position:absolute;inset:0;padding:0;max-width:none;margin:0;flex-direction:column}
+.screen--flush.is-active{display:flex}
+.dirtabs{flex:none;display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:6px 12px;background:#dcdcd7;color:#2b2b28;font:12px/1.4 "Cascadia Mono",Consolas,"SF Mono",Menlo,"DejaVu Sans Mono",monospace;border-bottom:1px solid #a9a9a2;min-height:40px}
+.screen:not(.screen--flush) .dirtabs{margin:0 0 var(--lk-space-5);border:1px solid #a9a9a2;border-radius:6px}
+.dirtabs .dt-lab{font-weight:600;margin-right:2px}
+.dirtabs .dt-hint{margin-left:auto;color:#55554f}
+.dirtabs .pbtn{min-height:26px;padding:2px 8px}
+.dtab[aria-selected="true"]{background:#2b2b28;color:#efefea;border-color:#2b2b28}
+.cw-panels{flex:1;min-height:0;display:flex}
+.cw{--cw-sbw:280px;position:relative;overflow:hidden;flex:1;min-width:0;min-height:0;display:grid;grid-template-rows:48px minmax(0,1fr);background:var(--lk-bg);color:var(--lk-text);font:400 var(--lk-fs-body)/1.5 var(--lk-font)}
+.cw[hidden]{display:none}
+@container win (max-width:760px){.cw{--cw-sbw:240px}.dirtabs .dt-hint{display:none}}
+.cw :focus-visible{outline:2px solid var(--lk-focus);outline-offset:1px}
+.cw-side :focus-visible,.cw-hdr :focus-visible{outline-color:var(--lk-focus-side)}
+.cw .ic,.ep .ic{flex:none;display:block}
+.cw-hdr{display:flex;align-items:center;gap:12px;padding:0 12px;background:var(--lk-side);color:var(--lk-side-text);border-bottom:1px solid var(--lk-border)}
+.cw-brand{display:flex;align-items:center;gap:6px;width:var(--cw-sbw);margin-left:0;color:var(--lk-accent-on-side)}
+.cw-brand span{font:600 var(--lk-fs-heading)/1 var(--lk-font);color:var(--lk-side-text)}
+.cw-tab{display:inline-flex;align-items:center;gap:8px;padding:4px 10px;border-radius:var(--lk-radius-md);background:var(--lk-side-selected);color:var(--lk-side-text);font-weight:600}
+.cw-pill{min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:var(--lk-accent);color:var(--lk-on-accent);font:600 12px/20px var(--lk-font);text-align:center}
+.cw-hsp{flex:1}
+.cw-hbtn{width:32px;height:32px;display:grid;place-items:center;border:0;border-radius:var(--lk-radius-sm);background:transparent;color:var(--lk-side-text);cursor:pointer}
+.cw-hbtn:hover{background:var(--lk-side-hover)}
+.cw-acc{display:flex;align-items:center;gap:8px;font-weight:600}
+.cw-acc .cw-av{width:28px;height:28px;font-size:12px}
+.cw-dot{width:8px;height:8px;border-radius:50%;background:var(--lk-success);flex:none}
+.cw-body{display:grid;grid-template-columns:var(--cw-sbw) minmax(0,1fr);min-height:0}
+.cw-side{display:flex;flex-direction:column;min-height:0;background:var(--lk-side);color:var(--lk-side-text);border-right:1px solid var(--lk-border)}
+.cw-sidetop{flex:none;display:flex;gap:8px;padding:8px 12px}
+.cw-search{flex:1;min-width:0;height:32px;padding:0 10px;border:1px solid var(--lk-border);border-radius:var(--lk-radius-md);background:var(--lk-surface);color:var(--lk-text);font:inherit}
+.cw-search::placeholder{color:var(--lk-text-3);opacity:1}
+.cw-compose{flex:none;width:32px;height:32px;display:grid;place-items:center;border:0;border-radius:var(--lk-radius-md);background:var(--lk-accent);color:var(--lk-on-accent);cursor:pointer}
+.cw-list{flex:1;min-height:0;overflow:auto;scrollbar-width:thin}
+.cw-pinned{border-bottom:1px solid var(--lk-border)}
+.cw-row{width:100%;display:grid;grid-template-columns:32px minmax(0,1fr) auto;column-gap:10px;row-gap:0;align-items:center;padding:8px 12px;border:0;background:transparent;color:var(--lk-side-text);font:inherit;text-align:left;cursor:pointer}
+.cw-row:hover{background:var(--lk-side-hover)}
+.cw-row[aria-current="true"]{background:var(--lk-side-selected)}
+.cw-row .cw-av{grid-row:1/3}
+.cw-rn{display:flex;align-items:center;gap:4px;min-width:0;font-weight:600}
+.cw-rn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cw-rn .ic{color:var(--lk-side-text-2)}
+.cw-rt{font-size:var(--lk-fs-caption);color:var(--lk-side-text-2);font-variant-numeric:tabular-nums;justify-self:end}
+.cw-rp{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--lk-side-text-2)}
+.cw-rc{display:flex;align-items:center;gap:4px;justify-self:end}
+.cw-rc .ic{color:var(--lk-accent-on-side)}
+.cw-cnt{min-width:20px;height:20px;padding:0 6px;border-radius:10px;font:600 12px/20px var(--lk-font);text-align:center;font-variant-numeric:tabular-nums}
+.cw-cnt--acc{background:var(--lk-accent);color:var(--lk-on-accent)}
+.cw-cnt--mute{background:var(--lk-side-hover);color:var(--lk-side-text-2);border:1px solid var(--lk-border);line-height:18px}
+.cw-av{position:relative;flex:none;width:32px;height:32px;display:grid;place-items:center;border-radius:var(--lk-avatar-radius);color:#fff;font:600 12px/1 var(--lk-font)}
+.cw-av .gb{position:absolute;right:-5px;bottom:-5px;width:16px;height:16px;display:grid;place-items:center;border-radius:50%;background:var(--lk-surface);color:var(--lk-text-2);border:1px solid var(--lk-border)}
+.cw-main{display:grid;grid-template-rows:56px minmax(0,1fr) auto;min-width:0;min-height:0;background:var(--lk-bg)}
+.cw-chead{display:flex;align-items:center;gap:12px;padding:0 16px;background:var(--lk-surface);border-bottom:1px solid var(--lk-border)}
+.cw-ct{flex:1;min-width:0}
+.cw-ct b{display:block;font:600 var(--lk-fs-heading)/1.3 var(--lk-font)}
+.cw-ct span{display:block;font-size:var(--lk-fs-caption);color:var(--lk-text-2)}
+.cw-ib{width:32px;height:32px;display:grid;place-items:center;border:0;border-radius:var(--lk-radius-sm);background:transparent;color:var(--lk-text-2);cursor:pointer}
+.cw-ib:hover{background:var(--lk-sunken)}
+.cw-feed{overflow:auto;min-height:0;padding:8px 16px 12px;scrollbar-width:thin}
+.cw-feed-in{max-width:776px}
+.cw-sys{margin:10px 0;text-align:center;font-size:var(--lk-fs-caption);color:var(--lk-text-3)}
+.cw-div{display:flex;align-items:center;gap:12px;margin:10px 0;font-size:var(--lk-fs-caption);color:var(--lk-text-3)}
+.cw-div::before,.cw-div::after{content:"";flex:1;border-top:1px solid var(--lk-border)}
+.cw-div--new{color:var(--lk-accent-text);font-weight:600}
+.cw-div--new::before,.cw-div--new::after{border-top-color:var(--lk-accent)}
+.cw-msg{position:relative;display:grid;grid-template-columns:32px minmax(0,1fr);column-gap:12px;padding:2px 8px;margin:0 -8px;border-radius:var(--lk-radius-md)}
+.cw-msg.first{margin-top:8px;padding-top:4px}
+.cw-msg:focus-visible{outline:2px solid var(--lk-focus);outline-offset:-2px}
+.cw-avsp{width:32px}
+.cw-who{font-weight:600}
+.cw-line{display:flex;align-items:flex-end;gap:12px}
+.cw-text{flex:1;min-width:0;overflow-wrap:anywhere}
+.cw-text .emo{vertical-align:-4px}
+.cw-text.big{line-height:36px}
+.cw-meta{flex:none;display:inline-flex;align-items:center;gap:4px;font-size:var(--lk-fs-caption);line-height:20px;color:var(--lk-text-3);font-variant-numeric:tabular-nums;white-space:nowrap}
+.cw-st{display:inline-flex}
+.cw-st--read{color:var(--lk-accent-text)}
+.cw-at{font-weight:600}
+.cw-reacts{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.cw-chip{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border:1px solid var(--lk-border);border-radius:12px;background:var(--lk-surface);color:var(--lk-text-2);font:600 12px/1 var(--lk-font);cursor:pointer;font-variant-numeric:tabular-nums}
+.cw-chip.mine{border-color:var(--lk-accent);background:var(--lk-accent-soft);color:var(--lk-accent-text)}
+.lk-root[data-dir="A"] .cw-msg.own{border-radius:0;box-shadow:inset 2px 0 0 var(--lk-own-bar)}
+.lk-root[data-dir="B"] .cw-msg.own,.lk-root[data-dir="V"] .cw-msg.own{background:var(--lk-own)}
+.cw-msg.mention{border-radius:0;background:var(--lk-mention-soft);box-shadow:inset 2px 0 0 var(--lk-mention-bar)}
+.cw-ed{padding:8px 16px 12px;background:var(--lk-surface);border-top:1px solid var(--lk-border)}
+.cw-field{display:flex;align-items:center;gap:2px;padding:4px;border:1px solid var(--lk-border-strong);border-radius:var(--lk-radius-md);background:var(--lk-bg)}
+.cw-input{flex:1;min-width:0;height:32px;padding:0 8px;border:0;background:transparent;color:var(--lk-text);font:inherit}
+.cw-input:focus-visible{outline:none}
+.cw-field:focus-within{border-color:var(--lk-focus);box-shadow:0 0 0 1px var(--lk-focus)}
+.cw-send{width:32px;height:32px;display:grid;place-items:center;border:0;border-radius:var(--lk-radius-md);background:var(--lk-accent);color:var(--lk-on-accent);cursor:pointer}
+.cw-ctx{position:absolute;z-index:20;display:grid;gap:6px;justify-items:start}
+.cw-bub{display:flex;gap:2px;padding:4px;background:var(--lk-surface);border:1px solid var(--lk-border);border-radius:22px;box-shadow:var(--lk-shadow-2)}
+.cw-bb{width:32px;height:32px;display:grid;place-items:center;border:0;border-radius:50%;background:transparent;color:var(--lk-text-2);cursor:pointer}
+.cw-bb:hover{background:var(--lk-sunken)}
+.cw-menu{min-width:208px;padding:4px;background:var(--lk-surface);color:var(--lk-text);border:1px solid var(--lk-border);border-radius:var(--lk-radius-md);box-shadow:var(--lk-shadow-2)}
+.cw-mi{display:flex;align-items:center;gap:8px;width:100%;height:32px;padding:0 8px;border:0;border-radius:var(--lk-radius-sm);background:transparent;color:var(--lk-text);font:inherit;text-align:left;cursor:pointer}
+.cw-mi:hover{background:var(--lk-sunken)}
+.cw-mi .ic{color:var(--lk-text-2)}
+.cw-mi.danger,.cw-mi.danger .ic{color:var(--lk-danger-text)}
+.cw-mi-sep{height:1px;margin:4px 0;background:var(--lk-border)}
+
+/* ---------- R1-3: два набора эмодзи ---------- */
+.es-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--lk-space-5);align-items:start}
+@container win (max-width:860px){.es-grid{grid-template-columns:minmax(0,1fr)}}
+.es-col{display:grid;gap:var(--lk-space-4);padding:var(--lk-space-4);background:var(--lk-surface);border:1px solid var(--lk-border);border-radius:var(--lk-radius-lg);box-shadow:var(--lk-shadow-1);min-width:0}
+.es-col h2{margin:0;font:600 var(--lk-fs-display)/1.3 var(--lk-font)}
+.es-col h2 small{display:block;font:400 var(--lk-fs-caption)/1.4 var(--lk-font);color:var(--lk-text-3)}
+.es-sec h3{margin:0 0 var(--lk-space-2);font:600 var(--lk-fs-caption)/1.35 var(--lk-font);color:var(--lk-text-2)}
+.es-box{padding:var(--lk-space-3);background:var(--lk-bg);border:1px solid var(--lk-border);border-radius:var(--lk-radius-md)}
+.es-box .cw-bub{width:max-content;max-width:100%}
+.es-note{margin:var(--lk-space-5) 0 0;color:var(--lk-text-2)}
+.ep{width:352px;max-width:100%;height:384px;display:flex;flex-direction:column;background:var(--lk-surface);border:1px solid var(--lk-border);border-radius:var(--lk-radius-lg);box-shadow:var(--lk-shadow-2);overflow:hidden}
+.ep-search{flex:none;margin:8px;height:32px;padding:0 10px;border:1px solid var(--lk-border-strong);border-radius:var(--lk-radius-md);background:var(--lk-bg);color:var(--lk-text);font:inherit}
+.ep-search::placeholder{color:var(--lk-text-3);opacity:1}
+.ep-cats{flex:none;display:flex;gap:2px;padding:0 8px 4px;border-bottom:1px solid var(--lk-border)}
+.ep-cat{width:36px;height:32px;display:grid;place-items:center;border:0;border-radius:var(--lk-radius-sm);background:transparent;cursor:pointer}
+.ep-cat:hover{background:var(--lk-sunken)}
+.ep-scroll{position:relative;flex:1;min-height:0;overflow:auto;padding:4px 8px;scrollbar-width:thin}
+.ep-lab{margin:8px 0 2px;font-size:var(--lk-fs-caption);font-weight:600;color:var(--lk-text-3)}
+.ep-g{display:grid;grid-template-columns:repeat(8,36px)}
+.ep-c{width:36px;height:36px;display:grid;place-items:center;border:0;border-radius:var(--lk-radius-sm);background:transparent;cursor:pointer}
+.ep-c:hover{background:var(--lk-sunken)}
+.ep-empty{padding:var(--lk-space-5) var(--lk-space-3);text-align:center;color:var(--lk-text-2)}
+.ep-cap{flex:none;height:28px;padding:0 12px;display:flex;align-items:center;border-top:1px solid var(--lk-border);font-size:var(--lk-fs-caption);color:var(--lk-text-2)}
+.ep :focus-visible,.es-col :focus-visible{outline:2px solid var(--lk-focus);outline-offset:1px}
+
+/* ---------- R1-4: лист выбора ---------- */
+.ch{display:grid;gap:var(--lk-space-5)}
+.ch fieldset{margin:0;padding:var(--lk-space-4);border:1px solid var(--lk-border);border-radius:var(--lk-radius-lg);background:var(--lk-surface);display:grid;gap:var(--lk-space-3)}
+.ch legend{padding:0 var(--lk-space-2);font:600 var(--lk-fs-heading)/1.4 var(--lk-font)}
+.ch-opt{display:grid;grid-template-columns:auto minmax(0,1fr);gap:var(--lk-space-3);align-items:start;padding:var(--lk-space-3);border:1px solid var(--lk-border);border-radius:var(--lk-radius-md);background:var(--lk-bg);cursor:pointer}
+.ch-opt:has(input:checked){border-color:var(--lk-accent);box-shadow:0 0 0 1px var(--lk-accent)}
+.ch-opt:has(input:focus-visible){outline:2px solid var(--lk-focus);outline-offset:2px}
+.ch-opt input{margin:4px 0 0;accent-color:var(--lk-accent)}
+.ch-opt b{display:block;font-weight:600}
+.ch-opt span.d{display:block;color:var(--lk-text-2);font-size:var(--lk-fs-caption)}
+.ch-pal{display:flex;align-items:center;gap:6px;margin-top:6px}
+.ch-pal .sw{width:22px;height:22px;border-radius:var(--lk-radius-sm);border:1px solid var(--lk-border-strong)}
+.ch-pal .cw-av{width:28px;height:28px}
+.ch-logo{color:var(--lk-accent)}
+.ch-emos{display:flex;gap:6px;margin-top:6px}
+.ch-note{margin:0;padding:var(--lk-space-3);border-radius:var(--lk-radius-md);background:var(--lk-warning-soft);color:var(--lk-warning-text)}
+.ch-sumbox{padding:var(--lk-space-4);border:1px dashed var(--lk-border-strong);border-radius:var(--lk-radius-lg);display:grid;gap:var(--lk-space-3)}
+.ch-sum{display:block;font:600 var(--lk-fs-heading)/1.5 var(--lk-font);user-select:all;-webkit-user-select:all}
+.ch-actions{display:flex;align-items:center;gap:var(--lk-space-3)}
+.ch-btn{height:32px;padding:0 var(--lk-space-4);border:0;border-radius:var(--lk-radius-md);background:var(--lk-accent);color:var(--lk-on-accent);font:600 var(--lk-fs-body)/1 var(--lk-font);cursor:pointer}
+.ch-btn:focus-visible{outline:2px solid var(--lk-focus);outline-offset:2px}
+.ch-status{color:var(--lk-text-2);font-size:var(--lk-fs-caption)}
+</style>
 </head>
 <body>
 <!-- @section: icons -->
@@ -173,6 +324,8 @@ body{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"He
 <symbol id="logo-1" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" transform="rotate(-45 12 12)"><path d="M9.5 16H8a4 4 0 0 1 0-8h8a4 4 0 0 1 0 8"/></g></symbol>
 <symbol id="logo-2" viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d="M7 2.5H11A5 5 0 0 1 16 7.5V8.5A5 5 0 0 1 11 13.5H8L3.5 17.5L4.4 12.3A5 5 0 0 1 2 8.5V7.5A5 5 0 0 1 7 2.5ZM13.5 8H17A5 5 0 0 1 22 13A5 5 0 0 1 20.3 16.8L21 21.8L16.2 18H13.5A5 5 0 0 1 8.5 13A5 5 0 0 1 13.5 8Z"/></symbol>
 <symbol id="logo-3" viewBox="0 0 24 24"><mask id="logo3-cut" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24"><rect width="24" height="24" fill="#fff"/><path d="M10.5 6.5V14Q10.5 16.3 12.7 16.3Q14.7 16.3 15.3 14.6" fill="none" stroke="#000" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></mask><path mask="url(#logo3-cut)" fill="currentColor" d="M7 2H17A5 5 0 0 1 22 7V14A5 5 0 0 1 17 19H10L4 22.5L4.8 18.3A5 5 0 0 1 2 14V7A5 5 0 0 1 7 2Z"/></symbol>
+<symbol id="i-sun" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="3.2"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M4.7 15.3l1.4-1.4M13.9 6.1l1.4-1.4"/></symbol>
+<symbol id="i-moon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M16.5 11.5A6.5 6.5 0 0 1 8.5 3.5a6.5 6.5 0 1 0 8 8z"/></symbol>
 </svg>
 <!-- @endsection: icons -->
 
@@ -331,6 +484,10 @@ body{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"He
         </div>
         <div class="win-body" id="win-body">
 <!-- @section: screens -->
+          <section class="screen screen--flush" data-screen="R1-1" id="screen-r1-1" aria-label="Чат в трёх направлениях">
+            <div class="dirtabs" data-tabs="1"></div>
+            <div class="cw-panels" id="chat-panels"></div>
+          </section>
           <section class="screen" data-screen="R1-2" id="screen-r1-2" aria-labelledby="r12-title">
             <h1 id="r12-title">Три логотипа Link</h1>
             <p class="lead">Назовите выбранный знак цифрой. Знак красится в акцент выбранного направления; переключайте тему, направление и размер окна на пульте справа.</p>
@@ -339,6 +496,18 @@ body{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"He
             <div class="pickrow">Цвет аватара берётся из идентификатора человека: hash(id) mod 8 + 1, поэтому у человека он всегда один и тот же. Форма аватара зависит от направления.
               <div class="avrow" id="avrow"></div>
             </div>
+          </section>
+          <section class="screen" data-screen="R1-3" id="screen-r1-3" aria-labelledby="r13-title">
+            <h1 id="r13-title">Два набора эмодзи в контексте</h1>
+            <p class="lead">Слева Twemoji, справа Fluent в стиле Flat. Окно выбора живое: наведите на эмодзи, введите «сердце» или «спасибо» в поиск. Направление переключается вкладками ниже и на пульте.</p>
+            <div class="dirtabs" data-tabs="1"></div>
+            <div class="es-grid" id="emoji-compare"></div>
+            <p class="es-note">На Windows будет Segoe UI Variable, на Mac — SF: метрики шрифта чуть отличаются.</p>
+          </section>
+          <section class="screen" data-screen="R1-4" id="screen-r1-4" aria-labelledby="r14-title">
+            <h1 id="r14-title">Лист выбора</h1>
+            <p class="lead">Отметьте вариант и скопируйте итоговую строку. Ничего не выбрано заранее; отметка также переключает пульт, чтобы можно было сравнить ещё раз.</p>
+            <div class="ch" id="choice-host"></div>
           </section>
 <!-- @endsection: screens -->
         </div>
@@ -403,12 +572,49 @@ var EMOJI_META = {"1f44d":{"n":"Класс","k":"палец вверх ок да
 </script>
 <!-- @endsection: emoji-meta -->
 
+<!-- @section: mocks -->
+<script>
+var MOCK = {
+  me: 'u-101',
+  people: {
+    'u-101': {id:'u-101', name:'Иванов И.И.'},
+    'u-102': {id:'u-102', name:'Петров П.П.'},
+    'u-103': {id:'u-103', name:'Сидорова А.В.'},
+    'u-104': {id:'u-104', name:'Кузнецов Д.О.'}
+  },
+  convs: [
+    {id:'r1', room:true, title:'Отдел снабжения', members:4, pinned:true, selected:true, preview:'Вы: Принято, жду картриджи', time:'14:32', unread:0},
+    {id:'u-102', title:'Петров П.П.', preview:'Акт подготовлю сам', time:'14:10', unread:3},
+    {id:'r2', room:true, title:'Склад — смена', members:3, muted:true, preview:'Кузнецов Д.О.: Картриджи привезут в четверг', time:'13:05', unread:12},
+    {id:'u-103', title:'Сидорова А.В.', preview:'@Иванов И.И. проверьте, пожалуйста, акт', time:'12:40', unread:1, mention:true},
+    {id:'u-104', title:'Кузнецов Д.О.', preview:'Хорошо', time:'Вчера', unread:0}
+  ],
+  feed: [
+    {k:'sys', text:'Комната «Отдел снабжения» создана · Создатель: Иванов И.И.'},
+    {k:'day', text:'Вчера'},
+    {k:'msg', id:'m1', from:'u-103', t:'17:40', parts:['Картриджи привезут в четверг'], react:[{e:'1f64f', n:1}]},
+    {k:'msg', id:'m2', from:'u-103', t:'17:41', parts:['Проверьте, пожалуйста, акт']},
+    {k:'msg', id:'m3', from:'u-101', t:'17:52', parts:['Акт подготовлю сам'], status:'read'},
+    {k:'msg', id:'m4', from:'u-101', t:'17:53', parts:['Отправлю до конца дня'], status:'sent', edited:true},
+    {k:'day', text:'Сегодня'},
+    {k:'new', text:'Новые сообщения'},
+    {k:'msg', id:'m5', from:'u-102', t:'14:05', parts:[{at:'Иванов И.И.'}, ', акт получил, всё в порядке'], mention:true, react:[{e:'1f44d', n:2, mine:true}, {e:'2764', n:1}, {e:'1f525', n:3}]},
+    {k:'msg', id:'m6', from:'u-104', t:'14:12', parts:['Картриджи уже на складе ', {emoji:'1f389', px:20}]},
+    {k:'msg', id:'m7', from:'u-101', t:'14:32', parts:['Принято, жду картриджи'], status:'sending'}
+  ]
+};
+</script>
+<!-- @endsection: mocks -->
+
 <!-- @section: script -->
 <script>
 (function () {
   'use strict';
   var SCREEN_MAP = [
-    {id:'R1-2', title:'Логотипы и трей', group:'Рубеж 1'}
+    {id:'R1-1', title:'Чат в трёх направлениях', group:'Рубеж 1'},
+    {id:'R1-2', title:'Логотипы и трей', group:'Рубеж 1'},
+    {id:'R1-3', title:'Наборы эмодзи', group:'Рубеж 1'},
+    {id:'R1-4', title:'Выбор', group:'Рубеж 1'}
   ];
   var DIRS = {
     A: {label:'А', name:'Сланец', desc:'строгий рабочий: холодный графит, бирюзовый акцент, радиусы 6, аватары — скруглённые квадраты'},
@@ -429,7 +635,7 @@ var EMOJI_META = {"1f44d":{"n":"Класс","k":"палец вверх ок да
     {id:'u-101', name:'Иванов И.И.'}, {id:'u-102', name:'Петров П.П.'},
     {id:'u-103', name:'Сидорова А.В.'}, {id:'u-104', name:'Кузнецов Д.О.'}
   ];
-  var state = {theme:'light', userTheme:false, dir:'A', size:'full', emoji:'tw', logo:1, tray:'ok', screen:'R1-2', pultOpen:window.innerWidth >= 1000};
+  var state = {theme:'light', userTheme:false, dir:'A', size:'full', emoji:'tw', logo:1, tray:'ok', screen:'R1-1', pultOpen:window.innerWidth >= 1000};
 
   function $(id) { return document.getElementById(id); }
   var stage = $('stage');
@@ -537,6 +743,541 @@ var EMOJI_META = {"1f44d":{"n":"Класс","k":"палец вверх ок да
     $('title-mark').innerHTML = '<use href="#logo-' + state.logo + '"/>';
   }
 
+  /* ---------- DOM-помощники экранов Рубежа 1: пользовательский текст только через textContent ---------- */
+  var QUICK = ['1f44d', '2764', '1f602', '1f62e', '1f64f', '1f525'];
+  var SETS = {tw:'Twemoji', fl:'Fluent (Flat)'};
+  var CATS = [
+    {id:'freq', name:'Частые', icon:'1f44d'}, {id:'face', name:'Лица', icon:'1f600'}, {id:'hand', name:'Жесты', icon:'1f44b'},
+    {id:'nature', name:'Природа', icon:'1f431'}, {id:'food', name:'Еда', icon:'2615'}, {id:'obj', name:'Предметы', icon:'1f4a1'},
+    {id:'sym', name:'Символы', icon:'2705'}
+  ];
+  var ctx = null;
+  var choice = {dir:null, logo:null, emoji:null};
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function ic(id, px) {
+    px = px || 20;
+    return '<svg class="ic" width="' + px + '" height="' + px + '" aria-hidden="true"><use href="#i-' + id + '"/></svg>';
+  }
+  function emo(set, hex, px) {
+    return '<svg class="emo" width="' + px + '" height="' + px + '" aria-hidden="true"><use href="#' + set + '-' + hex + '"/></svg>';
+  }
+  function iconBtn(cls, label, icon, px) {
+    var b = el('button', cls);
+    b.type = 'button';
+    b.setAttribute('aria-label', label);
+    b.title = label;
+    b.insertAdjacentHTML('afterbegin', ic(icon, px));
+    return b;
+  }
+  function person(id) { return MOCK.people[id]; }
+  function avatarEl(id, name, room) {
+    var a = el('span', 'cw-av', room ? name.charAt(0).toUpperCase() : initials(name));
+    a.style.background = avatarColor(id);
+    a.setAttribute('role', 'img');
+    a.setAttribute('aria-label', name);
+    if (room) {
+      var g = el('span', 'gb');
+      g.insertAdjacentHTML('afterbegin', ic('group', 10));
+      a.appendChild(g);
+    }
+    return a;
+  }
+  function plain(parts) {
+    var out = '', i;
+    for (i = 0; i < parts.length; i++) {
+      if (typeof parts[i] === 'string') out += parts[i];
+      else if (parts[i].at) out += '@' + parts[i].at;
+    }
+    return out;
+  }
+  function fillParts(host, parts, set) {
+    var i, p;
+    for (i = 0; i < parts.length; i++) {
+      p = parts[i];
+      if (typeof p === 'string') host.appendChild(document.createTextNode(p));
+      else if (p.at) host.appendChild(el('span', 'cw-at', '@' + p.at));
+      else if (p.emoji) host.insertAdjacentHTML('beforeend', emo(set, p.emoji, p.px || 20));
+    }
+  }
+  var STATUS = {
+    sending: {icon:'clock', label:'Отправляется'},
+    sent: {icon:'check', label:'Доставлено'},
+    read: {icon:'check2', label:'Прочитано'}
+  };
+  function buildMsg(m, first, set) {
+    var mine = m.from === MOCK.me, p = person(m.from), i;
+    var row = el('div', 'cw-msg' + (mine ? ' own' : '') + (m.mention ? ' mention' : '') + (first ? ' first' : ''));
+    row.setAttribute('data-msg', m.id || '');
+    row.tabIndex = 0;
+    row.setAttribute('aria-label', p.name + ': ' + plain(m.parts) + ', ' + m.t);
+    row.appendChild(first ? avatarEl(p.id, p.name, false) : el('span', 'cw-avsp'));
+    var mb = el('div', 'cw-mb');
+    if (first) mb.appendChild(el('div', 'cw-who', p.name));
+    var line = el('div', 'cw-line'), text = el('div', 'cw-text' + (m.big ? ' big' : ''));
+    fillParts(text, m.parts, set);
+    line.appendChild(text);
+    var meta = el('span', 'cw-meta');
+    if (m.edited) meta.appendChild(el('span', '', 'изменено'));
+    meta.appendChild(el('span', '', m.t));
+    if (mine && m.status) {
+      var st = el('span', 'cw-st cw-st--' + m.status);
+      st.setAttribute('role', 'img');
+      st.setAttribute('aria-label', STATUS[m.status].label);
+      st.title = STATUS[m.status].label;
+      st.insertAdjacentHTML('afterbegin', ic(STATUS[m.status].icon, 14));
+      meta.appendChild(st);
+    }
+    line.appendChild(meta);
+    mb.appendChild(line);
+    if (m.react && m.react.length) {
+      var rs = el('div', 'cw-reacts');
+      for (i = 0; i < m.react.length; i++) {
+        var r = m.react[i], c = el('button', 'cw-chip' + (r.mine ? ' mine' : ''));
+        c.type = 'button';
+        c.setAttribute('aria-label', EMOJI_META[r.e].n + ': ' + r.n + (r.mine ? ', вы поставили' : ''));
+        c.insertAdjacentHTML('afterbegin', emo(set, r.e, 16));
+        c.appendChild(el('span', '', String(r.n)));
+        rs.appendChild(c);
+      }
+      mb.appendChild(rs);
+    }
+    row.appendChild(mb);
+    return row;
+  }
+  function buildBubble(set) {
+    var bub = el('div', 'cw-bub'), i, b;
+    bub.setAttribute('role', 'group');
+    bub.setAttribute('aria-label', 'Частые реакции');
+    for (i = 0; i < QUICK.length; i++) {
+      b = el('button', 'cw-bb');
+      b.type = 'button';
+      b.setAttribute('aria-label', EMOJI_META[QUICK[i]].n);
+      b.title = EMOJI_META[QUICK[i]].n;
+      b.insertAdjacentHTML('afterbegin', emo(set, QUICK[i], 24));
+      bub.appendChild(b);
+    }
+    bub.appendChild(iconBtn('cw-bb', 'Другие эмодзи', 'plus', 20));
+    return bub;
+  }
+
+  /* ---------- R1-1: окно чата ---------- */
+  function buildSide() {
+    var side = el('nav', 'cw-side'), top = el('div', 'cw-sidetop'), i, c;
+    side.setAttribute('aria-label', 'Беседы');
+    var q = el('input', 'cw-search');
+    q.type = 'search'; q.placeholder = 'Поиск'; q.setAttribute('aria-label', 'Поиск по беседам');
+    top.appendChild(q);
+    top.appendChild(iconBtn('cw-compose', 'Написать', 'compose', 20));
+    side.appendChild(top);
+    var list = el('div', 'cw-list'), pinned = el('div', 'cw-pinned');
+    for (i = 0; i < MOCK.convs.length; i++) {
+      c = MOCK.convs[i];
+      (c.pinned ? pinned : list).appendChild(buildRow(c));
+    }
+    list.insertBefore(pinned, list.firstChild);
+    side.appendChild(list);
+    return side;
+  }
+  function buildRow(c) {
+    var row = el('button', 'cw-row');
+    row.type = 'button';
+    row.setAttribute('aria-current', String(!!c.selected));
+    row.appendChild(avatarEl(c.id, c.title, !!c.room));
+    var rn = el('div', 'cw-rn');
+    rn.appendChild(el('span', '', c.title));
+    if (c.pinned) rn.insertAdjacentHTML('beforeend', ic('pin', 14));
+    if (c.muted) rn.insertAdjacentHTML('beforeend', ic('bell-off', 14));
+    row.appendChild(rn);
+    row.appendChild(el('span', 'cw-rt', c.time));
+    row.appendChild(el('span', 'cw-rp', c.preview));
+    var rc = el('span', 'cw-rc');
+    if (c.mention) {
+      rc.insertAdjacentHTML('beforeend', ic('at', 16));
+      rc.lastChild.setAttribute('aria-label', 'Вас упомянули');
+    }
+    if (c.unread) {
+      var n = el('span', 'cw-cnt ' + (c.muted ? 'cw-cnt--mute' : 'cw-cnt--acc'), String(c.unread));
+      n.setAttribute('aria-label', c.unread + ' ' + plural(c.unread, ['непрочитанное', 'непрочитанных', 'непрочитанных']) + (c.muted ? ', без звука' : ''));
+      rc.appendChild(n);
+    }
+    row.appendChild(rc);
+    return row;
+  }
+  function buildMain() {
+    var main = el('section', 'cw-main'), i, c, sel = null;
+    main.setAttribute('aria-label', 'Беседа');
+    for (i = 0; i < MOCK.convs.length; i++) if (MOCK.convs[i].selected) sel = MOCK.convs[i];
+    var head = el('div', 'cw-chead');
+    head.appendChild(avatarEl(sel.id, sel.title, true));
+    var ct = el('div', 'cw-ct');
+    ct.appendChild(el('b', '', sel.title));
+    ct.appendChild(el('span', '', sel.members + ' ' + plural(sel.members, ['участник', 'участника', 'участников'])));
+    head.appendChild(ct);
+    head.appendChild(iconBtn('cw-ib', 'Поиск в беседе', 'search', 20));
+    head.appendChild(iconBtn('cw-ib', 'Информация о беседе', 'info', 20));
+    head.appendChild(iconBtn('cw-ib', 'Ещё', 'more', 20));
+    main.appendChild(head);
+    var feed = el('div', 'cw-feed'), inn = el('div', 'cw-feed-in'), prev = null, it, first;
+    feed.setAttribute('role', 'log');
+    feed.setAttribute('aria-label', 'Лента сообщений');
+    for (i = 0; i < MOCK.feed.length; i++) {
+      it = MOCK.feed[i];
+      if (it.k === 'sys') inn.appendChild(el('div', 'cw-sys', it.text));
+      else if (it.k === 'day') inn.appendChild(el('div', 'cw-div', it.text));
+      else if (it.k === 'new') inn.appendChild(el('div', 'cw-div cw-div--new', it.text));
+      else {
+        first = !(prev && prev.k === 'msg' && prev.from === it.from);
+        inn.appendChild(buildMsg(it, first, state.emoji));
+      }
+      prev = it;
+    }
+    feed.appendChild(inn);
+    main.appendChild(feed);
+    var ed = el('div', 'cw-ed'), fld = el('div', 'cw-field');
+    fld.appendChild(iconBtn('cw-ib', 'Форматирование', 'aa', 20));
+    fld.appendChild(iconBtn('cw-ib', 'Прикрепить файл', 'paperclip', 20));
+    var inp = el('input', 'cw-input');
+    inp.type = 'text'; inp.value = 'Принято, жду картриджи'; inp.setAttribute('aria-label', 'Сообщение');
+    fld.appendChild(inp);
+    fld.appendChild(iconBtn('cw-ib', 'Эмодзи', 'smile', 20));
+    fld.appendChild(iconBtn('cw-send', 'Отправить', 'send', 20));
+    ed.appendChild(fld);
+    main.appendChild(ed);
+    return main;
+  }
+  function buildWindow(dir) {
+    var root = el('div', 'cw lk-root'), dark = state.theme === 'dark';
+    root.setAttribute('data-dir', dir);
+    root.setAttribute('data-theme', state.theme);
+    root.setAttribute('data-panel', dir);
+    root.setAttribute('role', 'tabpanel');
+    root.setAttribute('aria-label', 'Окно Link, направление ' + DIRS[dir].label);
+    root.hidden = dir !== state.dir;
+    var hdr = el('div', 'cw-hdr'), brand = el('div', 'cw-brand');
+    brand.insertAdjacentHTML('afterbegin', '<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><use href="#logo-' + state.logo + '"/></svg>');
+    brand.appendChild(el('span', '', 'Link'));
+    hdr.appendChild(brand);
+    var tab = el('div', 'cw-tab');
+    tab.setAttribute('aria-label', 'Чат (3)');
+    tab.appendChild(el('span', '', 'Чат'));
+    tab.appendChild(el('span', 'cw-pill', '3'));
+    hdr.appendChild(tab);
+    hdr.appendChild(el('span', 'cw-hsp'));
+    var tg = iconBtn('cw-hbtn', dark ? 'Светлая тема' : 'Тёмная тема', dark ? 'sun' : 'moon', 20);
+    tg.setAttribute('data-action', 'set-theme');
+    tg.setAttribute('data-value', dark ? 'light' : 'dark');
+    hdr.appendChild(tg);
+    var acc = el('div', 'cw-acc');
+    acc.appendChild(avatarEl('u-101', person('u-101').name, false));
+    acc.appendChild(el('span', '', person('u-101').name));
+    var dot = el('span', 'cw-dot');
+    dot.setAttribute('role', 'img'); dot.setAttribute('aria-label', 'в сети'); dot.title = 'в сети';
+    acc.appendChild(dot);
+    hdr.appendChild(acc);
+    root.appendChild(hdr);
+    var body = el('div', 'cw-body');
+    body.appendChild(buildSide());
+    body.appendChild(buildMain());
+    root.appendChild(body);
+    root.addEventListener('contextmenu', function (e) {
+      var m = e.target.closest ? e.target.closest('.cw-msg') : null;
+      if (!m) return;
+      e.preventDefault();
+      openCtx(root, m, e.clientX, e.clientY);
+    });
+    root.addEventListener('keydown', function (e) {
+      var m = e.target.classList && e.target.classList.contains('cw-msg') ? e.target : null;
+      if (m && ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu')) {
+        e.preventDefault();
+        var r = m.getBoundingClientRect();
+        openCtx(root, m, r.left + r.width * 0.3, r.top + r.height * 0.7);
+      } else if (e.key === 'Escape' && ctx) {
+        e.preventDefault();
+        closeCtx(true);
+      }
+    });
+    return root;
+  }
+  function closeCtx(refocus) {
+    if (!ctx) return;
+    var m = ctx.msg, had = ctx.el.contains(document.activeElement);
+    if (ctx.el.parentNode) ctx.el.parentNode.removeChild(ctx.el);
+    ctx = null;
+    if ((refocus || had) && m && m.focus) m.focus();
+  }
+  function openCtx(root, msgEl, cx, cy) {
+    closeCtx(false);
+    var mine = msgEl.classList.contains('own');
+    var wrap = el('div', 'cw-ctx');
+    wrap.appendChild(buildBubble(state.emoji));
+    var menu = el('div', 'cw-menu');
+    menu.setAttribute('role', 'menu');
+    var items = [['reply', 'Ответить'], ['forward', 'Переслать'], ['copy', 'Копировать текст'], ['pin', 'Закрепить'], ['info', 'Информация']];
+    if (mine) items.push(null, ['pencil', 'Изменить'], ['trash', 'Удалить', true]);
+    items.forEach(function (it) {
+      if (!it) { menu.appendChild(el('div', 'cw-mi-sep')); return; }
+      var b = el('button', 'cw-mi' + (it[2] ? ' danger' : ''));
+      b.type = 'button';
+      b.setAttribute('role', 'menuitem');
+      b.insertAdjacentHTML('afterbegin', ic(it[0], 20));
+      b.appendChild(el('span', '', it[1]));
+      menu.appendChild(b);
+    });
+    wrap.appendChild(menu);
+    wrap.addEventListener('click', function (e) { if (e.target.closest && e.target.closest('button')) closeCtx(true); });
+    wrap.addEventListener('keydown', function (e) {
+      var k = e.key;
+      if (k !== 'ArrowDown' && k !== 'ArrowUp' && k !== 'ArrowLeft' && k !== 'ArrowRight') return;
+      e.preventDefault();
+      var bs = wrap.querySelectorAll('button'), i = Array.prototype.indexOf.call(bs, document.activeElement);
+      var d = (k === 'ArrowDown' || k === 'ArrowRight') ? 1 : -1;
+      bs[(i + d + bs.length) % bs.length].focus();
+    });
+    root.appendChild(wrap);
+    var rr = root.getBoundingClientRect(), sc = rr.width / root.offsetWidth || 1;
+    var x = (cx - rr.left) / sc, y = (cy - rr.top) / sc, W = wrap.offsetWidth, H = wrap.offsetHeight;
+    if (x + W > root.offsetWidth - 8) x = Math.max(8, root.offsetWidth - W - 8);
+    if (y + H > root.offsetHeight - 8) y = Math.max(8, y - H);
+    wrap.style.left = Math.round(x) + 'px';
+    wrap.style.top = Math.round(y) + 'px';
+    ctx = {el: wrap, msg: msgEl};
+    wrap.querySelector('button').focus();
+  }
+  document.addEventListener('mousedown', function (e) { if (ctx && !ctx.el.contains(e.target)) closeCtx(false); });
+  function scrollFeeds() {
+    var fs = document.querySelectorAll('.cw:not([hidden]) .cw-feed'), i;
+    for (i = 0; i < fs.length; i++) fs[i].scrollTop = fs[i].scrollHeight;
+  }
+  function renderChat() {
+    closeCtx(false);
+    var host = $('chat-panels'), ds = ['A', 'B', 'V'], i;
+    host.textContent = '';
+    for (i = 0; i < ds.length; i++) host.appendChild(buildWindow(ds[i]));
+    scrollFeeds();
+  }
+
+  /* ---------- вкладки направлений (общие для R1-1 и R1-3, состояние — state.dir) ---------- */
+  function buildTabs(host) {
+    var ds = ['A', 'B', 'V'], i;
+    host.textContent = '';
+    host.setAttribute('role', 'tablist');
+    host.setAttribute('aria-label', 'Направление');
+    host.appendChild(el('span', 'dt-lab', 'Направление:'));
+    var pv = el('button', 'pbtn', '←');
+    pv.type = 'button'; pv.setAttribute('data-action', 'dir-step'); pv.setAttribute('data-value', '-1'); pv.setAttribute('aria-label', 'Предыдущее направление');
+    host.appendChild(pv);
+    for (i = 0; i < ds.length; i++) {
+      var b = el('button', 'pbtn dtab', DIRS[ds[i]].label + ' «' + DIRS[ds[i]].name + '»');
+      b.type = 'button';
+      b.setAttribute('role', 'tab');
+      b.setAttribute('data-action', 'set-dir');
+      b.setAttribute('data-value', ds[i]);
+      b.setAttribute('aria-selected', String(ds[i] === state.dir));
+      b.tabIndex = ds[i] === state.dir ? 0 : -1;
+      host.appendChild(b);
+    }
+    var nx = el('button', 'pbtn', '→');
+    nx.type = 'button'; nx.setAttribute('data-action', 'dir-step'); nx.setAttribute('data-value', '1'); nx.setAttribute('aria-label', 'Следующее направление');
+    host.appendChild(nx);
+    host.appendChild(el('span', 'dt-hint', 'Правый клик по сообщению: реакции и меню. С клавиатуры: Shift+F10.'));
+    host.onkeydown = function (e) {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        e.preventDefault();
+        stepDir(e.key === 'ArrowRight' ? 1 : -1);
+        var sel = host.querySelector('.dtab[aria-selected="true"]');
+        if (sel) sel.focus();
+      }
+    };
+  }
+  function syncTabs() {
+    var hs = document.querySelectorAll('[data-tabs]'), i;
+    for (i = 0; i < hs.length; i++) {
+      var had = hs[i].contains(document.activeElement) && document.activeElement.classList.contains('dtab');
+      buildTabs(hs[i]);
+      if (had) { var sel = hs[i].querySelector('.dtab[aria-selected="true"]'); if (sel) sel.focus(); }
+    }
+  }
+  function stepDir(d) {
+    var ds = ['A', 'B', 'V'];
+    setDir(ds[(ds.indexOf(state.dir) + d + 3) % 3]);
+  }
+  function syncPanels() {
+    var ps = document.querySelectorAll('.cw'), i;
+    closeCtx(false);
+    for (i = 0; i < ps.length; i++) ps[i].hidden = ps[i].getAttribute('data-panel') !== state.dir;
+    scrollFeeds();
+  }
+
+  /* ---------- R1-3: два набора эмодзи ---------- */
+  function norm(t) { return String(t).toLowerCase().replace(/ё/g, 'е'); }
+  function buildPicker(set) {
+    var wrap = el('div', 'ep');
+    wrap.setAttribute('role', 'group');
+    wrap.setAttribute('aria-label', 'Окно выбора эмодзи, набор ' + SETS[set]);
+    var search = el('input', 'ep-search');
+    search.type = 'search'; search.placeholder = 'Найти эмодзи'; search.setAttribute('aria-label', 'Найти эмодзи');
+    wrap.appendChild(search);
+    var cats = el('div', 'ep-cats'), scroller = el('div', 'ep-scroll'), cap = el('div', 'ep-cap', 'Наведите на эмодзи, чтобы увидеть название');
+    var secs = {};
+    CATS.forEach(function (c) {
+      var b = el('button', 'ep-cat');
+      b.type = 'button'; b.setAttribute('aria-label', c.name); b.title = c.name;
+      b.insertAdjacentHTML('afterbegin', emo(set, c.icon, 20));
+      b.addEventListener('click', function () {
+        search.value = ''; fill('');
+        if (secs[c.id]) scroller.scrollTop = secs[c.id].offsetTop - 4;
+      });
+      cats.appendChild(b);
+    });
+    function cell(hex) {
+      var b = el('button', 'ep-c');
+      b.type = 'button'; b.setAttribute('aria-label', EMOJI_META[hex].n);
+      b.insertAdjacentHTML('afterbegin', emo(set, hex, 28));
+      var on = function () { cap.textContent = EMOJI_META[hex].n; };
+      b.addEventListener('mouseenter', on); b.addEventListener('focus', on);
+      return b;
+    }
+    function fill(q) {
+      var k, g, n = 0;
+      scroller.textContent = '';
+      secs = {};
+      q = norm(q).trim();
+      if (q) {
+        g = el('div', 'ep-g');
+        for (k in EMOJI_META) if (norm(EMOJI_META[k].n + ' ' + EMOJI_META[k].k).indexOf(q) !== -1) { g.appendChild(cell(k)); n++; }
+        if (!n) scroller.appendChild(el('div', 'ep-empty', 'Таких эмодзи нет'));
+        else scroller.appendChild(g);
+        return;
+      }
+      CATS.forEach(function (c) {
+        var sec = el('div', 'ep-sec'), gg = el('div', 'ep-g'), key;
+        sec.appendChild(el('div', 'ep-lab', c.name));
+        for (key in EMOJI_META) if (EMOJI_META[key].c === c.id) gg.appendChild(cell(key));
+        sec.appendChild(gg);
+        scroller.appendChild(sec);
+        secs[c.id] = sec;
+      });
+    }
+    search.addEventListener('input', function () { fill(search.value); });
+    fill('');
+    wrap.appendChild(cats); wrap.appendChild(scroller); wrap.appendChild(cap);
+    return wrap;
+  }
+  function esSec(title, node) {
+    var s = el('div', 'es-sec');
+    s.appendChild(el('h3', '', title));
+    s.appendChild(node);
+    return s;
+  }
+  function renderEmojiScreen() {
+    var host = $('emoji-compare'), sets = ['tw', 'fl'];
+    host.textContent = '';
+    sets.forEach(function (set) {
+      var col = el('section', 'es-col'), h = el('h2', '', SETS[set]);
+      h.appendChild(el('small', '', set === 'tw' ? 'Twemoji (jdecked), CC-BY 4.0' : 'Fluent Emoji (Microsoft), MIT. Показан в стиле Flat'));
+      col.appendChild(h);
+      var b1 = el('div', 'es-box'); b1.appendChild(buildBubble(set));
+      col.appendChild(esSec('Облачко реакций (правый клик по сообщению)', b1));
+      var b2 = el('div', 'es-box');
+      b2.appendChild(buildMsg({id:'e1', from:'u-102', t:'14:05', parts:['Акт получил, всё в порядке'], react:[{e:'1f44d', n:2, mine:true}, {e:'2764', n:1}, {e:'1f525', n:3}]}, true, set));
+      col.appendChild(esSec('Реакции под сообщением', b2));
+      col.appendChild(esSec('Окно выбора эмодзи', buildPicker(set)));
+      var b4 = el('div', 'es-box');
+      b4.appendChild(buildMsg({id:'e2', from:'u-104', t:'14:12', parts:['Картриджи уже на складе ', {emoji:'1f389', px:20}, ' спасибо ', {emoji:'1f64f', px:20}]}, true, set));
+      b4.appendChild(buildMsg({id:'e3', from:'u-104', t:'14:13', big:true, parts:[{emoji:'1f389', px:32}, {emoji:'1f525', px:32}]}, false, set));
+      col.appendChild(esSec('Эмодзи в тексте 20 px и сообщение из одних эмодзи 32 px', b4));
+      host.appendChild(col);
+    });
+  }
+
+  /* ---------- R1-4: лист выбора ---------- */
+  function choiceLine() {
+    return 'Направление: ' + (choice.dir ? DIRS[choice.dir].label : '—') +
+      ' / Логотип: ' + (choice.logo ? choice.logo : '—') +
+      ' / Эмодзи: ' + (choice.emoji ? (choice.emoji === 'tw' ? 'Twemoji' : 'Fluent') : '—');
+  }
+  function radioOpt(name, value, onPick) {
+    var lab = el('label', 'ch-opt'), inp = el('input');
+    inp.type = 'radio'; inp.name = name; inp.value = String(value);
+    inp.checked = (name === 'ch-dir' && choice.dir === value) || (name === 'ch-logo' && choice.logo === value) || (name === 'ch-emoji' && choice.emoji === value);
+    inp.addEventListener('change', function () { onPick(); $('ch-sum').textContent = choiceLine(); $('ch-status').textContent = ''; });
+    lab.appendChild(inp);
+    var box = el('div');
+    lab.appendChild(box);
+    return {lab: lab, box: box};
+  }
+  function renderChoice() {
+    var host = $('choice-host'), i;
+    host.textContent = '';
+    var fd = el('fieldset');
+    fd.appendChild(el('legend', '', 'Направление'));
+    ['A', 'B', 'V'].forEach(function (d) {
+      var o = radioOpt('ch-dir', d, function () { choice.dir = d; setDir(d); });
+      o.box.appendChild(el('b', '', DIRS[d].label + ' — ' + DIRS[d].name));
+      o.box.appendChild(el('span', 'd', DIRS[d].desc));
+      var pal = el('span', 'ch-pal lk-root'), t, toks = ['--lk-bg', '--lk-side', '--lk-accent', '--lk-accent-soft', '--lk-text'];
+      pal.setAttribute('data-dir', d); pal.setAttribute('data-theme', state.theme); pal.setAttribute('data-follow-theme', '1');
+      pal.style.background = 'transparent';
+      for (t = 0; t < toks.length; t++) { var sw = el('span', 'sw'); sw.style.background = 'var(' + toks[t] + ')'; pal.appendChild(sw); }
+      pal.appendChild(avatarEl('u-102', 'Петров П.П.', false));
+      pal.appendChild(avatarEl('r1', 'Отдел снабжения', true));
+      o.box.appendChild(pal);
+      fd.appendChild(o.lab);
+    });
+    host.appendChild(fd);
+    fd = el('fieldset');
+    fd.appendChild(el('legend', '', 'Логотип'));
+    for (i = 1; i <= 3; i++) (function (n) {
+      var o = radioOpt('ch-logo', n, function () { choice.logo = n; setLogo(n); });
+      o.box.appendChild(el('b', '', n + ' — ' + LOGOS[n].name));
+      o.box.appendChild(el('span', 'd', LOGOS[n].desc));
+      var lg = el('span', 'ch-logo');
+      lg.insertAdjacentHTML('afterbegin', '<svg width="32" height="32" viewBox="0 0 24 24" aria-hidden="true"><use href="#logo-' + n + '"/></svg>');
+      o.box.appendChild(lg);
+      fd.appendChild(o.lab);
+    })(i);
+    host.appendChild(fd);
+    fd = el('fieldset');
+    fd.appendChild(el('legend', '', 'Эмодзи'));
+    fd.appendChild(el('p', 'ch-note', 'Fluent показан в стиле Flat: вариант Color не вошёл в размер файла прототипа. В Flat нет градиентов и теней, поэтому облик у Fluent здесь суше, чем в оригинале.'));
+    ['tw', 'fl'].forEach(function (set) {
+      var o = radioOpt('ch-emoji', set, function () { choice.emoji = set; setEmoji(set); });
+      o.box.appendChild(el('b', '', SETS[set]));
+      var row = el('div', 'ch-emos'), k;
+      for (k = 0; k < QUICK.length; k++) row.insertAdjacentHTML('beforeend', emo(set, QUICK[k], 28));
+      o.box.appendChild(row);
+      fd.appendChild(o.lab);
+    });
+    host.appendChild(fd);
+    var sb = el('div', 'ch-sumbox');
+    sb.appendChild(el('p', '', 'Назовите выбор в чате или оставьте комментарием к артефакту.'));
+    var sum = el('output', 'ch-sum', choiceLine());
+    sum.id = 'ch-sum';
+    sb.appendChild(sum);
+    var act = el('div', 'ch-actions'), cp = el('button', 'ch-btn', 'Скопировать'), stt = el('span', 'ch-status');
+    cp.type = 'button'; cp.setAttribute('data-action', 'copy-choice');
+    stt.id = 'ch-status'; stt.setAttribute('role', 'status');
+    act.appendChild(cp); act.appendChild(stt);
+    sb.appendChild(act);
+    host.appendChild(sb);
+  }
+  function copyChoice() {
+    var sum = $('ch-sum'), st = $('ch-status');
+    function manual() {
+      try { var r = document.createRange(); r.selectNodeContents(sum); var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r); } catch (e) { /* выделение недоступно */ }
+      st.textContent = 'Выделите и скопируйте';
+    }
+    try {
+      navigator.clipboard.writeText(sum.textContent).then(function () { st.textContent = 'Скопировано'; }, manual);
+    } catch (e) { manual(); }
+  }
+
   /* ---------- переключатели ---------- */
   function press(group, value) {
     var btns = $(group).querySelectorAll('button'), i;
@@ -546,15 +1287,23 @@ var EMOJI_META = {"1f44d":{"n":"Класс","k":"палец вверх ок да
     if (v !== 'light' && v !== 'dark') return;
     if (own) state.userTheme = true;
     state.theme = v; stage.setAttribute('data-theme', v); press('sw-theme', v); renderTray();
+    var fol = document.querySelectorAll('[data-follow-theme]'), j;
+    for (j = 0; j < fol.length; j++) fol[j].setAttribute('data-theme', v);
+    renderChat();
   }
-  function setDir(v) { if (!DIRS[v]) return; state.dir = v; stage.setAttribute('data-dir', v); press('sw-dir', v); renderDirbar(); renderTray(); }
+  function setDir(v) {
+    if (!DIRS[v]) return;
+    state.dir = v; stage.setAttribute('data-dir', v); press('sw-dir', v); renderDirbar(); renderTray();
+    syncPanels(); syncTabs(); renderEmojiScreen();
+  }
   function setSize(v) { if (v !== 'full' && v !== 'min') return; state.size = v; stage.setAttribute('data-size', v); press('sw-size', v); fit(); }
-  function setLogo(v) { v = Number(v); if (!LOGOS[v]) return; state.logo = v; stage.setAttribute('data-logo', String(v)); press('sw-logo', v); renderLogos(); renderTray(); }
+  function setLogo(v) { v = Number(v); if (!LOGOS[v]) return; state.logo = v; stage.setAttribute('data-logo', String(v)); press('sw-logo', v); renderLogos(); renderTray(); renderChat(); }
   function setEmoji(v) {
     if (v !== 'tw' && v !== 'fl') return;
     state.emoji = v; stage.setAttribute('data-emoji', v); press('sw-emoji', v);
     var els = document.querySelectorAll('[data-emo]'), i;
     for (i = 0; i < els.length; i++) els[i].innerHTML = '<use href="#' + v + '-' + els[i].getAttribute('data-emo') + '"/>';
+    renderChat();
   }
   function cycleTray() { var o = ['ok', 'unread', 'off']; state.tray = o[(o.indexOf(state.tray) + 1) % 3]; renderTray(); }
 
@@ -580,6 +1329,8 @@ var EMOJI_META = {"1f44d":{"n":"Класс","k":"палец вверх ок да
     }
     if (!found) return;
     state.screen = id;
+    closeCtx(false);
+    if (id === 'R1-1') scrollFeeds();
     try { if (location.hash.toLowerCase() !== '#' + id.toLowerCase()) location.hash = id.toLowerCase(); } catch (e) { /* хэш недоступен в песочнице */ }
     renderMap();
   }
@@ -618,6 +1369,8 @@ var EMOJI_META = {"1f44d":{"n":"Класс","k":"палец вверх ок да
     else if (a === 'set-emoji') setEmoji(v);
     else if (a === 'show-screen') showScreen(v);
     else if (a === 'cycle-tray') cycleTray();
+    else if (a === 'dir-step') stepDir(Number(v));
+    else if (a === 'copy-choice') copyChoice();
     else if (a === 'toggle-pult') { state.pultOpen = !state.pultOpen; t.setAttribute('aria-expanded', String(state.pultOpen)); fit(); }
   });
   window.addEventListener('resize', fit);
@@ -637,7 +1390,7 @@ var EMOJI_META = {"1f44d":{"n":"Класс","k":"палец вверх ок да
 
   window.PROTO = {plural:plural, avatarColor:avatarColor, initials:initials, makeAvatar:makeAvatar, emojiSvg:emojiSvg, trayIcon:trayIcon, showScreen:showScreen, state:state, EMOJI_META:EMOJI_META};
 
-  renderLogos(); renderAvatars();
+  renderLogos(); renderAvatars(); renderChoice();
   setTheme(viewerTheme(), false);
   setDir('A'); setLogo(1); setEmoji('tw');
   renderMap(); readHash(); fit();
