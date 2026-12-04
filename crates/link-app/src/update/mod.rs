@@ -12,7 +12,7 @@ pub use checker::{
     UpdateTimings,
 };
 pub use download::{download_installer, DOWNLOAD_TOTAL_TIMEOUT, IDLE_READ_TIMEOUT};
-pub use idle::{is_idle, BusyGuard, BusyToken, IdleProbe, TauriIdleProbe};
+pub use idle::{is_idle, state_blocks_install, BusyGuard, BusyToken, IdleProbe, TauriIdleProbe};
 pub use install::{install_when_ready, Installer, INSTALLER_ARGS};
 pub use verify::{verify_file, verify_target};
 

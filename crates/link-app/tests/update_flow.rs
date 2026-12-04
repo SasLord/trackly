@@ -263,7 +263,7 @@ impl IdleProbe for FakeProbe {
     fn window_hidden(&self) -> bool {
         self.hidden
     }
-    fn needs_employee_action(&self) -> bool {
+    fn blocks_install(&self) -> bool {
         self.action
     }
 }
