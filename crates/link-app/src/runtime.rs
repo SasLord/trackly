@@ -215,6 +215,8 @@ pub struct Runtime {
     pub busy: BusyGuard,
     session: Mutex<Option<Session>>,
     update_task: StdMutex<Option<tokio::task::JoinHandle<()>>>,
+    /// Связь устройства (D-01): без cfg(windows), живёт и до входа сотрудника.
+    device_task: StdMutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
 fn device_creds(
@@ -268,6 +270,7 @@ impl Runtime {
             busy: BusyGuard::new(),
             session: Mutex::new(None),
             update_task: StdMutex::new(None),
+            device_task: StdMutex::new(None),
         };
         match outcome {
             ConfigOutcome::Ready(cfg) => {
@@ -309,6 +312,7 @@ impl Runtime {
             sup_cfg,
         ));
         self.restart_update_checker(&http);
+        self.restart_device_channel(&http);
         let old = self
             .session
             .lock()
@@ -349,6 +353,25 @@ impl Runtime {
         }
     }
 
+    /// Перезапустить связь устройства под новый клиент (D-01). Без ключа устройства связи нет.
+    fn restart_device_channel(&self, http: &Arc<LinkHttp>) {
+        let handle = http.device().map(|_| {
+            let version = self.sink.app().package_info().version.to_string();
+            let sink: Arc<dyn EventSink> = self.sink.clone();
+            tokio::spawn(crate::device_channel::run(
+                Arc::new(crate::device_channel::HttpDeviceLink { http: http.clone() }),
+                version,
+                self.sink.update_status_rx(),
+                sink,
+                Arc::new(RandomJitter),
+            ))
+        });
+        let mut slot = self.device_task.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(old) = std::mem::replace(&mut *slot, handle) {
+            old.abort();
+        }
+    }
+
     /// Активная сессия (клон дешёвый: все поля за `Arc`).
     pub async fn session(&self) -> Option<Session> {
         self.session.lock().await.clone()
@@ -383,6 +406,14 @@ impl Runtime {
         let session = self.session.lock().await.take();
         if let Some(t) = self
             .update_task
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take()
+        {
+            t.abort();
+        }
+        if let Some(t) = self
+            .device_task
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .take()
