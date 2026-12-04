@@ -87,7 +87,7 @@ impl FrameParser {
                         return Err(FrameError::InstallerTooLarge);
                     }
                     self.hasher.update(chunk);
-                    self.staged.as_file_mut().write_all(chunk)?;
+                    write_off_worker(self.staged.as_file_mut(), chunk)?;
                     return Ok(());
                 }
             };
@@ -159,6 +159,20 @@ impl FrameParser {
             size: self.size,
             sha256: hex_lower(&self.hasher.finalize()),
         })
+    }
+}
+
+/// Запись порции установщика на диск без блокировки рабочего потока tokio:
+/// в многопоточном рантайме — через `block_in_place` (формат кадра и состояние
+/// разборщика не меняются); без рантайма или в `current_thread` (тесты, где
+/// `block_in_place` паникует) — обычная синхронная запись.
+fn write_off_worker(file: &mut std::fs::File, chunk: &[u8]) -> std::io::Result<()> {
+    use tokio::runtime::{Handle, RuntimeFlavor};
+    match Handle::try_current() {
+        Ok(h) if h.runtime_flavor() == RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(|| file.write_all(chunk))
+        }
+        _ => file.write_all(chunk),
     }
 }
 
@@ -276,5 +290,45 @@ mod tests {
             parse_frame(&body, tmp(), 1024),
             Err(FrameError::InstallerTooLarge)
         ));
+    }
+}
+
+#[cfg(test)]
+mod off_worker_tests {
+    use super::*;
+
+    fn frame(installer: &[u8]) -> Vec<u8> {
+        let mut v = Vec::new();
+        v.extend_from_slice(&3u32.to_be_bytes());
+        v.extend_from_slice(b"abc");
+        v.extend_from_slice(&2u32.to_be_bytes());
+        v.extend_from_slice(b"sg");
+        v.extend_from_slice(installer);
+        v
+    }
+
+    /// IN-02: тот же разбор и в многопоточном рантайме (block_in_place), и в
+    /// current_thread, и без рантайма — результат побайтно одинаков.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn multi_thread_runtime_parses_same_frame() {
+        let data = frame(b"installer-bytes");
+        let t = NamedTempFile::new().unwrap();
+        let mut p = FrameParser::new(t, 1024);
+        for c in data.chunks(4) {
+            p.push(c).unwrap();
+        }
+        let f = p.finish().unwrap();
+        assert_eq!(f.descriptor, b"abc");
+        assert_eq!(f.signature, "sg");
+        assert_eq!(f.size, 15);
+        assert_eq!(std::fs::read(f.staged.path()).unwrap(), b"installer-bytes");
+    }
+
+    #[tokio::test]
+    async fn current_thread_runtime_does_not_panic() {
+        let t = NamedTempFile::new().unwrap();
+        let mut p = FrameParser::new(t, 1024);
+        p.push(&frame(b"xyz")).unwrap();
+        assert_eq!(p.finish().unwrap().size, 3);
     }
 }
