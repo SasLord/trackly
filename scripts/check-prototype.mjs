@@ -1,0 +1,881 @@
+#!/usr/bin/env node
+// [check-prototype] Гейт структуры, автономности и приватности HTML-прототипа Link (фаза 46).
+//
+// Что проверяет (идентификаторы правил стабильны: по ним selftest плана 46-02 проверяет,
+// что мутант пойман НУЖНЫМ правилом):
+//   V-01 автономность: нет внешних хостов, fetch/XHR/WebSocket, @import, script src, module,
+//        iframe, data:-картинок (иконки и эмодзи - только inline SVG/symbol)
+//   V-02 валидность: дубли id, баланс тегов, `node --check` на склеенном inline-скрипте
+//   V-03 достижимость: S-01..S-23 (index.html), R1-1..R1-4 (rubezh-1.html) в разметке И в SCREEN_MAP
+//   V-04 обе темы: для каждого data-dir есть токены light и dark, есть переключатель темы
+//   V-05 ключевые строки поверхностей (только --final)
+//   V-07 приватность, БЕЛЫЙ список: любое ФИО-подобное вне четырёх вымышленных, e-mail, IPv4,
+//        UNC, ИНН-подобные числа, чужие хосты, PC-имена - красные
+//   V-08 слова UPD-05 в «О программе» и на S-19
+//   V-09 контраст токенов обеих тем по порогам UI-SPEC §5.4
+//   V-10 эмодзи как symbol + атрибуция (CC-BY 4.0 / MIT)
+//   V-11 нет бинарей в prototype/, размер html <= 16 MiB
+//   V-14 структура 46-APPROVAL.md (режим --approval)
+//   V-15 покрытие токенов в дизайн-системе (режим --ds-coverage)
+//
+// КОНТРАКТ РАЗМЕТКИ (интерфейс для планов 03-14; исполнители читают его, а не угадывают):
+//   1. Секции: `<!-- @section: NAME -->` ... `<!-- @endsection: NAME -->`. Имена: tokens,
+//      tokens-trackly (только index.html), icons, emoji-twemoji, emoji-fluent, emoji-meta,
+//      mocks, pult, screens, about, script.
+//   2. Экраны: атрибут `data-screen="S-NN"` (index.html) или `data-screen="R1-N"` (rubezh-1.html)
+//      на поверхности ИЛИ в строке шаблона внутри script; массив `SCREEN_MAP` с элементами
+//      вида `{id:'S-NN', ...}`.
+//   3. Темы: блоки токенов с селекторами `.lk-root[data-dir="X"][data-theme="light"]{...}` и
+//      `[data-theme="dark"]`; общие токены (семантика, аватары, overlay) - в блоках
+//      `.lk-root[data-theme="light"]` / `.lk-root[data-theme="dark"]` без data-dir.
+//      Переключатель темы - любой элемент с `data-action="set-theme"`.
+//   4. Эмодзи: `<symbol id="tw-<hex>">` и/или `<symbol id="fl-<hex>">`; атрибуция в комментарии:
+//      «CC-BY 4.0» и «jdecked/twemoji» для tw, «MIT» и «fluentui-emoji» для fl.
+//   5. Якоря экранов в хэше - только `#s-NN`, `#r1-N`.
+//
+// Режимы:
+//   node scripts/check-prototype.mjs [файлы...]        полный прогон V-01..V-11 по файлам
+//   node scripts/check-prototype.mjs --all             все *.html из prototype/ (нет - PASS)
+//   node scripts/check-prototype.mjs --final           то же + V-03/V-05 как hard
+//   node scripts/check-prototype.mjs --privacy [файлы] только V-07, принимает .md
+//   node scripts/check-prototype.mjs --contrast        только V-09 + таблица запасов
+//   node scripts/check-prototype.mjs --ds-coverage F.md   V-15
+//   node scripts/check-prototype.mjs --approval F.md      V-14
+//   --dir=ПУТЬ переопределяет каталог прототипа (для selftest).
+// Exit: 0 - чисто, 1 - нарушения, 2 - ошибка использования.
+//
+// Формулы яркости/контраста скопированы из ui/scripts/check-contrast.mjs (WCAG 2.x); сам скрипт
+// ничего оттуда не загружает. Каркас (stripComments, walk, report, exit) - как в
+// scripts/check-link-no-channel-words.mjs.
+//
+// Zero-dependency: node:fs, node:os, node:path, node:url, node:child_process. Node 20.
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const REPO_ROOT = path.resolve(__dirname, '..');
+const TAG = '[check-prototype]';
+const PHASE_DIR = path.join(REPO_ROOT, '.planning', 'phases', '46-link-design-gate');
+const PROTO_DIR = path.join(PHASE_DIR, 'prototype');
+
+const MAX_HTML_BYTES = 16 * 1024 * 1024;
+const WARN_HTML_BYTES = 2 * 1024 * 1024;
+const BINARY_EXT = new Set([
+  '.png', '.jpg', '.jpeg', '.gif', '.webp', '.woff', '.woff2', '.ttf', '.ico', '.mp3', '.wav',
+]);
+
+// ---------- константы белых списков и ключевых строк ----------
+
+/** Разрешённые вымышленные ФИО (V-07). */
+export const ALLOWED_PEOPLE = ['Иванов И.И.', 'Петров П.П.', 'Сидорова А.В.', 'Кузнецов Д.О.'];
+/** Разрешённые названия комнат (V-07, секция mocks). */
+export const ALLOWED_ROOMS = ['Отдел снабжения', 'Склад — смена'];
+/** Прочие допустимые фразы в «…» внутри секции mocks; расширять только осознанной правкой. */
+export const MOCK_QUOTED_ALLOW = [];
+/** Хосты, допустимые в V-07 (в html V-01 строже: только w3.org и trackly.example.local). */
+const ALLOWED_HOSTS_PRIVACY = [
+  'www.w3.org', 'w3.org', 'trackly.example.local', 'github.com', 'claude.ai', 'claude.com',
+];
+const ALLOWED_HOSTS_V01 = ['www.w3.org', 'trackly.example.local'];
+const ALLOWED_PC = 'PC-EXAMPLE-01';
+const ALLOWED_WEBVIEW = '131.0.2903.70';
+const ALLOWED_USER_DIR = 'ivanov';
+
+/** Дословные строки UI-SPEC §15 для index.html (V-05, только --final). */
+export const KEY_STRINGS_INDEX = [
+  'Информация о сообщении', 'Новые сообщения', 'Пока не было связи', 'Режим расследования включён',
+  'История правок', 'Подключиться заново?', 'Скопировать диагностику',
+  'Выберите беседу слева или начните новую', 'Бесед пока нет', 'Не отправлено',
+  'Сообщение удалено', 'Закреплено', 'Прочитано', 'Показывать уведомления', 'Уведомления Link',
+  'Скрывать через 6 секунд', 'Оставлять до закрытия', 'Сертификат сервера изменился',
+  'Нет связи с сервером · переподключение…', 'Вход отозван администратором',
+  'Пользователь отключён. Диалог доступен только для чтения.',
+  'Комната в архиве. Писать в неё нельзя, история сохранена.',
+  'Вас исключили из комнаты. Новые сообщения не приходят.',
+  'Только просмотр · режим расследования', 'Удалить навсегда', 'Назначить Создателя',
+  'Это чужая беседа.', 'Таких эмодзи нет', 'Ничего не найдено',
+  'Отпустите, чтобы прикрепить файлы', 'Без названия комнату не создать',
+  'К последним сообщениям', 'Trackly Link',
+];
+/** Ключевые строки для rubezh-1.html. */
+export const KEY_STRINGS_RUBEZH = ['Направление', 'Логотип', 'Эмодзи'];
+
+/** Пороги контраста UI-SPEC §5.4. fg: токен или литерал-hex; opt - только если токен объявлен цветом. */
+export const CONTRAST_PAIRS = [
+  { fg: '--lk-text', bgs: ['--lk-bg', '--lk-side'], opt: ['--lk-own'], min: 7 },
+  { fg: '--lk-text-2', bgs: ['--lk-bg', '--lk-side', '--lk-sunken'], opt: [], min: 4.5 },
+  {
+    fg: '--lk-text-3',
+    bgs: ['--lk-bg', '--lk-side', '--lk-sunken', '--lk-surface', '--lk-mention-soft', '--lk-accent-soft'],
+    opt: ['--lk-own'],
+    min: 4.5,
+  },
+  { fg: '--lk-side-text', bgs: ['--lk-side-hover', '--lk-side-selected'], opt: [], min: 7 },
+  { fg: '--lk-side-text-2', bgs: ['--lk-side-hover', '--lk-side-selected'], opt: [], min: 4.5 },
+  { fg: '--lk-on-accent', bgs: ['--lk-accent', '--lk-accent-hover'], opt: [], min: 4.5 },
+  { fg: '--lk-accent-text', bgs: ['--lk-bg', '--lk-accent-soft'], opt: ['--lk-own'], min: 4.5 },
+  { fg: '--lk-focus', bgs: ['--lk-bg'], opt: [], min: 3 },
+  { fg: '--lk-accent', bgs: ['--lk-bg'], opt: [], min: 3 },
+  { fg: '--lk-border-strong', bgs: ['--lk-bg', '--lk-sunken'], opt: [], min: 3 },
+  { fg: '--lk-danger-text', bgs: ['--lk-bg', '--lk-danger-soft'], opt: [], min: 4.5 },
+  { fg: '--lk-warning-text', bgs: ['--lk-warning-soft'], opt: [], min: 4.5 },
+  { fg: '--lk-warning', bgs: ['--lk-bg', '--lk-side'], opt: [], min: 3 },
+  { fg: '--lk-on-danger', bgs: ['--lk-danger'], opt: [], min: 4.5, optionalFg: true },
+  {
+    fgHex: '#ffffff',
+    fgLabel: 'белые инициалы',
+    bgs: [1, 2, 3, 4, 5, 6, 7, 8].map((n) => `--lk-avatar-${n}`),
+    opt: [],
+    min: 4.5,
+  },
+];
+
+// ---------- общие помощники ----------
+
+/** Снимает <!-- -->, /* *\/ и // в script с сохранением длины и нумерации строк. */
+export function stripComments(src) {
+  const blank = (m) => m.replace(/[^\n]/g, ' ');
+  return src
+    .replace(/<!--[\s\S]*?-->/g, blank)
+    .replace(/\/\*[\s\S]*?\*\//g, blank)
+    .replace(/(^|[\s;{}(,])\/\/[^\n]*/g, (m, p) => p + ' '.repeat(m.length - p.length));
+}
+
+const blankText = (s) => s.replace(/[^\n]/g, ' ');
+
+/** Границы секции по маркерам в сыром тексте: { start, end, closed } либо null. */
+export function sectionRange(src, name) {
+  const esc = name.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
+  const open = new RegExp(`<!--\\s*@section:\\s*${esc}\\s*-->`).exec(src);
+  if (!open) return null;
+  const start = open.index + open[0].length;
+  const rest = src.slice(start);
+  const close = new RegExp(`<!--\\s*@endsection:\\s*${esc}\\s*-->`).exec(rest);
+  if (!close) return { start, end: src.length, closed: false };
+  return { start, end: start + close.index, closed: true };
+}
+
+function blankSections(src, names) {
+  let out = src;
+  for (const n of names) {
+    const r = sectionRange(out, n);
+    if (r) out = out.slice(0, r.start) + blankText(out.slice(r.start, r.end)) + out.slice(r.end);
+  }
+  return out;
+}
+
+function lineOf(text, idx) {
+  let n = 1;
+  for (let i = 0; i < idx && i < text.length; i++) if (text.charCodeAt(i) === 10) n++;
+  return n;
+}
+
+const mkHit = (file, text, idx, rule, msg, level = 'error') => ({
+  file,
+  line: lineOf(text, idx),
+  rule,
+  msg,
+  level,
+});
+
+function kindOf(file) {
+  const b = path.basename(file).toLowerCase();
+  if (b.startsWith('index')) return 'index';
+  if (b.startsWith('rubezh')) return 'rubezh';
+  return 'other';
+}
+
+function matchBracket(text, openIdx) {
+  const open = text[openIdx];
+  const close = open === '[' ? ']' : open === '{' ? '}' : ')';
+  let depth = 0;
+  let q = null;
+  for (let i = openIdx; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '\\') i++;
+      else if (c === q) q = null;
+      continue;
+    }
+    if (c === '"' || c === "'" || c === '`') q = c;
+    else if (c === open) depth++;
+    else if (c === close && --depth === 0) return i;
+  }
+  return -1;
+}
+
+// ---------- V-01 ----------
+
+const V01_PATTERNS = [
+  { re: /@import\b/g, msg: '@import запрещён' },
+  { re: /\bfetch\s*\(/g, msg: 'fetch() запрещён' },
+  { re: /\bXMLHttpRequest\b/g, msg: 'XMLHttpRequest запрещён' },
+  { re: /\bWebSocket\s*\(/g, msg: 'WebSocket() запрещён' },
+  { re: /\bsendBeacon\b/g, msg: 'sendBeacon запрещён' },
+  { re: /<link\b[^>]*\brel\s*=\s*["']?stylesheet/gi, msg: 'внешний stylesheet запрещён' },
+  { re: /<script\b[^>]*\bsrc\s*=/gi, msg: '<script src> запрещён' },
+  { re: /\btype\s*=\s*["']module["']/gi, msg: 'type="module" запрещён' },
+  { re: /<(?:iframe|object|embed|base)\b/gi, msg: 'iframe/object/embed/base запрещены' },
+  { re: /<img\b[^>]*\bsrc\s*=\s*["']https?:/gi, msg: 'внешняя картинка запрещена' },
+  { re: /url\(\s*["']?https?:/gi, msg: 'url(http…) запрещён' },
+  { re: /url\(\s*["']?data:/gi, msg: 'url(data:…) запрещён: иконки и эмодзи только inline SVG/symbol' },
+  { re: /\b(?:src|href|xlink:href)\s*=\s*["']data:/gi, msg: 'data:-URI запрещён: только inline SVG/symbol' },
+  { re: /\b(?:src|href|action)\s*=\s*["']\/\//gi, msg: 'протокол-относительная ссылка запрещена' },
+  { re: /url\(\s*["']?\/\//gi, msg: 'url(//…) запрещён' },
+];
+
+function checkV01(stripped, file) {
+  const hits = [];
+  for (const p of V01_PATTERNS) {
+    for (const m of stripped.matchAll(p.re)) hits.push(mkHit(file, stripped, m.index, 'V-01', p.msg));
+  }
+  for (const m of stripped.matchAll(/https?:\/\/([a-z0-9][a-z0-9.-]*)/gi)) {
+    const host = m[1].toLowerCase().replace(/\.+$/, '');
+    if (!ALLOWED_HOSTS_V01.includes(host)) {
+      hits.push(mkHit(file, stripped, m.index, 'V-01', `внешний хост «${host}» запрещён`));
+    }
+  }
+  return hits;
+}
+
+// ---------- V-02 ----------
+
+const VOID_TAGS = new Set([
+  'meta', 'link', 'br', 'hr', 'img', 'input', 'source', 'area', 'base', 'col', 'embed', 'param',
+  'track', 'wbr',
+]);
+const OPTIONAL_CLOSE = new Set([
+  'p', 'li', 'dt', 'dd', 'tr', 'td', 'th', 'thead', 'tbody', 'tfoot', 'option', 'colgroup',
+]);
+
+function blankBlocks(src) {
+  return src.replace(/(<(script|style)\b[^>]*>)([\s\S]*?)(<\/\2\s*>)/gi, (m, o, _t, body, c) =>
+    o + blankText(body) + c,
+  );
+}
+
+function inlineScripts(src) {
+  const out = [];
+  for (const m of src.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)) {
+    const attrs = m[1];
+    if (/\bsrc\s*=/i.test(attrs)) continue;
+    const t = /\btype\s*=\s*["']([^"']+)["']/i.exec(attrs);
+    if (t && !/^(?:text|application)\/(?:javascript|ecmascript)$/i.test(t[1])) continue;
+    out.push(m[2]);
+  }
+  return out;
+}
+
+function checkV02(src, stripped, file) {
+  const hits = [];
+  const blanked = blankBlocks(stripped);
+
+  // дубли id (tw-/fl- ведёт V-10)
+  const seen = new Map();
+  for (const m of blanked.matchAll(/\sid\s*=\s*(?:"([^"]+)"|'([^']+)')/g)) {
+    const id = m[1] ?? m[2];
+    if (/^(?:tw|fl)-/.test(id)) continue;
+    if (seen.has(id)) hits.push(mkHit(file, blanked, m.index, 'V-02', `дубль id="${id}"`));
+    else seen.set(id, m.index);
+  }
+
+  // баланс тегов
+  const stack = [];
+  const tagRe = /<(\/?)([a-zA-Z][a-zA-Z0-9:-]*)((?:"[^"]*"|'[^']*'|[^'">])*)>/g;
+  for (const m of blanked.matchAll(tagRe)) {
+    const name = m[2].toLowerCase();
+    if (VOID_TAGS.has(name) || OPTIONAL_CLOSE.has(name)) continue;
+    if (m[1] === '') {
+      if (/\/\s*$/.test(m[3])) continue;
+      stack.push({ name, idx: m.index });
+      continue;
+    }
+    const at = stack.map((s) => s.name).lastIndexOf(name);
+    if (at === -1) {
+      hits.push(mkHit(file, blanked, m.index, 'V-02', `лишний закрывающий тег </${name}>`));
+      continue;
+    }
+    while (stack.length - 1 > at) {
+      const s = stack.pop();
+      hits.push(mkHit(file, blanked, s.idx, 'V-02', `тег <${s.name}> не закрыт`));
+    }
+    stack.pop();
+  }
+  for (const s of stack) hits.push(mkHit(file, blanked, s.idx, 'V-02', `тег <${s.name}> не закрыт`));
+
+  // парность маркеров секций
+  for (const m of src.matchAll(/<!--\s*@section:\s*([A-Za-z0-9-]+)\s*-->/g)) {
+    const r = sectionRange(src, m[1]);
+    if (r && !r.closed) hits.push(mkHit(file, src, m.index, 'V-02', `секция «${m[1]}» без @endsection`));
+  }
+
+  // синтаксис inline-скрипта
+  const js = inlineScripts(src).join('\n;\n');
+  if (js.trim()) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'check-proto-'));
+    try {
+      const f = path.join(dir, 'inline.js');
+      fs.writeFileSync(f, js);
+      const r = spawnSync(process.execPath, ['--check', f], { encoding: 'utf8' });
+      if (r.status !== 0) {
+        const first = (r.stderr || '').split('\n').filter(Boolean).slice(0, 4).join(' | ');
+        hits.push({ file, line: 1, rule: 'V-02', msg: `синтаксис inline-скрипта: ${first}`, level: 'error' });
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  return hits;
+}
+
+// ---------- V-03 ----------
+
+export function expectedScreens(kind) {
+  if (kind === 'index') return Array.from({ length: 23 }, (_, i) => `S-${String(i + 1).padStart(2, '0')}`);
+  if (kind === 'rubezh') return ['R1-1', 'R1-2', 'R1-3', 'R1-4'];
+  return [];
+}
+
+function screenMapIds(stripped) {
+  const at = stripped.search(/\bSCREEN_MAP\b/);
+  if (at === -1) return null;
+  const open = stripped.indexOf('[', at);
+  if (open === -1) return null;
+  const close = matchBracket(stripped, open);
+  const body = stripped.slice(open, close === -1 ? stripped.length : close);
+  return [...body.matchAll(/["']?\bid["']?\s*:\s*(['"])([^'"]+)\1/g)].map((m) => m[2]);
+}
+
+function checkV03(stripped, file, kind, final) {
+  const hits = [];
+  const expected = expectedScreens(kind);
+  if (!expected.length) return hits;
+  const level = final ? 'error' : 'warn';
+  const mapIds = screenMapIds(stripped);
+  if (mapIds) {
+    const seen = new Set();
+    for (const id of mapIds) {
+      if (seen.has(id)) hits.push({ file, line: 1, rule: 'V-03', msg: `дубль id «${id}» в SCREEN_MAP`, level: 'error' });
+      seen.add(id);
+    }
+  }
+  let missing = 0;
+  for (const id of expected) {
+    const inMarkup = new RegExp(`data-screen=\\\\?["']${id}\\\\?["']`).test(stripped);
+    const inMap = mapIds ? mapIds.includes(id) : false;
+    if (!inMarkup) {
+      missing++;
+      hits.push({ file, line: 1, rule: 'V-03', msg: `нет data-screen="${id}"`, level });
+    }
+    if (!inMap) {
+      missing++;
+      hits.push({ file, line: 1, rule: 'V-03', msg: `нет {id:'${id}'} в SCREEN_MAP`, level });
+    }
+  }
+  if (missing && !final) {
+    // оставляем по одному предупреждению на файл, чтобы не шуметь
+    return [
+      ...hits.filter((h) => h.level === 'error'),
+      { file, line: 1, rule: 'V-03', msg: `экранов не хватает: ${missing} признаков (не --final)`, level: 'warn' },
+    ];
+  }
+  return hits;
+}
+
+// ---------- токены, V-04, V-09 ----------
+
+const DIR_NORM = { A: 'A', 'А': 'A', B: 'B', 'Б': 'B', V: 'V', 'В': 'V' };
+
+export function parseTokenBlocks(stripped) {
+  const dirs = new Map(); // dir -> { light: Map, dark: Map }
+  const common = { light: new Map(), dark: new Map() };
+  const firstIdx = { v: -1 };
+  for (const m of stripped.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
+    for (const part of m[1].split(',')) {
+      const d = /\.lk-root\[data-dir=["']([^"']+)["']\]\[data-theme=["'](light|dark)["']\]\s*$/.exec(part);
+      const c = d ? null : /\.lk-root\[data-theme=["'](light|dark)["']\]\s*$/.exec(part);
+      if (!d && !c) continue;
+      let target;
+      if (d) {
+        if (!dirs.has(d[1])) dirs.set(d[1], { light: new Map(), dark: new Map() });
+        target = dirs.get(d[1])[d[2]];
+      } else target = common[c[1]];
+      if (firstIdx.v === -1) firstIdx.v = m.index;
+      for (const t of m[2].matchAll(/(--lk-[a-z0-9-]+)\s*:\s*([^;]+?)\s*(?:;|$)/g)) target.set(t[1], t[2]);
+    }
+  }
+  return { dirs, common, firstIdx: firstIdx.v };
+}
+
+function checkV04(stripped, file, kind, final) {
+  const hits = [];
+  const { dirs, firstIdx } = parseTokenBlocks(stripped);
+  const softLevel = final ? 'error' : 'warn';
+  const at = firstIdx === -1 ? 0 : firstIdx;
+  if (dirs.size === 0) {
+    if (kind === 'index' || kind === 'rubezh') {
+      hits.push({ file, line: 1, rule: 'V-04', msg: 'нет блоков токенов .lk-root[data-dir][data-theme]', level: softLevel });
+    }
+    return hits;
+  }
+  for (const [dir, th] of dirs) {
+    if (!th.light.size) hits.push(mkHit(file, stripped, at, 'V-04', `у направления «${dir}» нет токенов светлой темы`));
+    if (!th.dark.size) hits.push(mkHit(file, stripped, at, 'V-04', `у направления «${dir}» нет токенов тёмной темы`));
+  }
+  if (kind === 'index' && dirs.size !== 1) {
+    hits.push(mkHit(file, stripped, at, 'V-04', `в index.html должно быть ровно одно направление, найдено ${dirs.size}`));
+  }
+  if (kind === 'rubezh') {
+    const have = new Set([...dirs.keys()].map((d) => DIR_NORM[d] ?? d));
+    for (const need of ['A', 'B', 'V']) {
+      if (!have.has(need)) {
+        hits.push(mkHit(file, stripped, at, 'V-04', `нет направления «${need}» (А/Б/В)`, softLevel));
+      }
+    }
+  }
+  if (!/\bdata-action\s*=\s*\\?["']set-theme\\?["']/.test(stripped)) {
+    hits.push(mkHit(file, stripped, at, 'V-04', 'нет переключателя темы data-action="set-theme"', softLevel));
+  }
+  return hits;
+}
+
+// WCAG 2.x: формулы из ui/scripts/check-contrast.mjs.
+function parseColor(v, map, depth = 0) {
+  if (v == null) return null;
+  const s = String(v).trim();
+  const ref = /^var\(\s*(--lk-[a-z0-9-]+)\s*(?:,[^)]*)?\)$/i.exec(s);
+  if (ref) return depth < 4 ? parseColor(map.get(ref[1]), map, depth + 1) : null;
+  let m = /^#([0-9a-f]{3})$/i.exec(s);
+  if (m) {
+    const [r, g, b] = m[1].split('').map((c) => Number.parseInt(c + c, 16));
+    return { r, g, b };
+  }
+  m = /^#([0-9a-f]{6})$/i.exec(s);
+  if (m) {
+    const n = Number.parseInt(m[1], 16);
+    return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+  }
+  return null;
+}
+const toLinear = (c) => {
+  const cs = c / 255;
+  return cs <= 0.03928 ? cs / 12.92 : ((cs + 0.055) / 1.055) ** 2.4;
+};
+const luminance = ({ r, g, b }) => 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+export function contrastRatio(a, b) {
+  const la = luminance(a);
+  const lb = luminance(b);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+export function checkContrast(stripped, file, final) {
+  const hits = [];
+  const margins = new Map();
+  const { dirs, common, firstIdx } = parseTokenBlocks(stripped);
+  const at = firstIdx === -1 ? 0 : firstIdx;
+  const seenMissing = new Set();
+  const missing = (key, msg) => {
+    if (seenMissing.has(key)) return;
+    seenMissing.add(key);
+    hits.push(mkHit(file, stripped, at, 'V-09', msg, final ? 'error' : 'warn'));
+  };
+  for (const [dir, th] of dirs) {
+    for (const theme of ['light', 'dark']) {
+      const map = new Map([...common[theme], ...th[theme]]);
+      for (const pair of CONTRAST_PAIRS) {
+        const label = pair.fg ?? pair.fgLabel;
+        let fg;
+        if (pair.fgHex) fg = parseColor(pair.fgHex, map);
+        else {
+          if (pair.optionalFg && !map.has(pair.fg)) continue;
+          if (!map.has(pair.fg)) {
+            missing(`${dir}/${theme}/${pair.fg}`, `${dir} ${theme}: токен ${pair.fg} не объявлен`);
+            continue;
+          }
+          fg = parseColor(map.get(pair.fg), map);
+          if (!fg) {
+            hits.push(mkHit(file, stripped, at, 'V-09', `${dir} ${theme}: ${pair.fg} не цвет (${map.get(pair.fg)})`));
+            continue;
+          }
+        }
+        const eval1 = (bgTok, optional) => {
+          if (!map.has(bgTok)) {
+            if (!optional) missing(`${dir}/${theme}/${bgTok}`, `${dir} ${theme}: токен ${bgTok} не объявлен`);
+            return;
+          }
+          const bg = parseColor(map.get(bgTok), map);
+          if (!bg) {
+            if (!optional) hits.push(mkHit(file, stripped, at, 'V-09', `${dir} ${theme}: ${bgTok} не цвет (${map.get(bgTok)})`));
+            return;
+          }
+          const ratio = contrastRatio(fg, bg);
+          const key = `${label} на ${bgTok}`;
+          const cur = margins.get(key);
+          if (!cur || ratio - pair.min < cur.margin) {
+            margins.set(key, { ratio, min: pair.min, margin: ratio - pair.min, where: `${dir} ${theme}` });
+          }
+          if (ratio < pair.min) {
+            hits.push(
+              mkHit(file, stripped, at, 'V-09', `${dir} ${theme}: ${label} на ${bgTok}: ${ratio.toFixed(2)} < ${pair.min}`),
+            );
+          }
+        };
+        for (const b of pair.bgs) eval1(b, false);
+        for (const b of pair.opt) eval1(b, true);
+      }
+    }
+  }
+  return { hits, margins };
+}
+
+// ---------- V-05, V-08, V-10 ----------
+
+function checkV05(stripped, file, kind, final) {
+  if (!final) return [];
+  const list = kind === 'index' ? KEY_STRINGS_INDEX : kind === 'rubezh' ? KEY_STRINGS_RUBEZH : [];
+  return list
+    .filter((s) => !stripped.includes(s))
+    .map((s) => ({ file, line: 1, rule: 'V-05', msg: `нет ключевой строки «${s}»`, level: 'error' }));
+}
+
+const V08_RE = /канал|стабильн|тестов|beta|\btest\b/gi;
+
+function checkV08(src, stripped, file) {
+  const hits = [];
+  const scan = (text, offset, what) => {
+    for (const m of text.matchAll(V08_RE)) {
+      hits.push(mkHit(file, stripped, offset + m.index, 'V-08', `слово «${m[0]}» запрещено в ${what} (UPD-05)`));
+    }
+  };
+  const about = sectionRange(src, 'about');
+  if (about) scan(stripped.slice(about.start, about.end), about.start, '«О программе»');
+  const re = /data-screen=\\?["']S-19\\?["']/g;
+  for (const m of stripped.matchAll(re)) {
+    const from = m.index + m[0].length;
+    const next = stripped.indexOf('data-screen=', from);
+    const to = Math.min(next === -1 ? stripped.length : next, from + 8000);
+    scan(stripped.slice(from, to), from, 'экране S-19');
+  }
+  return hits;
+}
+
+function checkV10(src, stripped, file, kind, final) {
+  const hits = [];
+  const ids = [];
+  for (const m of stripped.matchAll(/<symbol\b[^>]*\sid\s*=\s*["']([^"']+)["']/g)) ids.push({ id: m[1], idx: m.index });
+  const seen = new Set();
+  for (const s of ids) {
+    if (seen.has(s.id)) hits.push(mkHit(file, stripped, s.idx, 'V-10', `дубль id символа «${s.id}»`));
+    seen.add(s.id);
+  }
+  const tw = ids.some((s) => s.id.startsWith('tw-'));
+  const fl = ids.some((s) => s.id.startsWith('fl-'));
+  const need = (ok, what, idx) => {
+    if (!ok) hits.push(mkHit(file, src, idx, 'V-10', `нет атрибуции: ${what}`));
+  };
+  if (tw) {
+    need(src.includes('CC-BY 4.0'), '«CC-BY 4.0» для Twemoji', 0);
+    need(src.includes('jdecked/twemoji'), '«jdecked/twemoji» для Twemoji', 0);
+  }
+  if (fl) {
+    need(/\bMIT\b/.test(src), '«MIT» для Fluent Emoji', 0);
+    need(src.includes('fluentui-emoji'), '«fluentui-emoji» для Fluent Emoji', 0);
+  }
+  if (final && kind === 'index') {
+    if (!tw && !fl) hits.push(mkHit(file, src, 0, 'V-10', 'нет эмодзи-символов tw-/fl- в итоговом прототипе'));
+    const about = sectionRange(src, 'about');
+    const text = about ? stripped.slice(about.start, about.end) : '';
+    if (!/Эмодзи: Twemoji, лицензия CC-BY 4\.0|Эмодзи: Fluent Emoji, лицензия MIT/.test(text)) {
+      hits.push(mkHit(file, src, 0, 'V-10', 'в секции about нет видимой строки атрибуции эмодзи'));
+    }
+  }
+  return hits;
+}
+
+// ---------- V-07 ----------
+
+const normName = (s) => s.replace(/\s+/g, '');
+const ALLOWED_PEOPLE_NORM = new Set(ALLOWED_PEOPLE.map(normName));
+
+export function checkPrivacy(src, { file = '<src>' } = {}) {
+  const hits = [];
+  const raw = blankSections(src, ['emoji-twemoji', 'emoji-fluent', 'emoji-meta', 'icons']);
+  const stripped = stripComments(raw);
+  const add = (text, idx, msg) => hits.push(mkHit(file, text, idx, 'V-07', msg));
+
+  const nameRes = [
+    /[А-ЯЁ][а-яё]{2,}\s[А-ЯЁ]\.\s?[А-ЯЁ]\./g,
+    /[А-ЯЁ]\.\s?[А-ЯЁ]\.\s[А-ЯЁ][а-яё]{2,}/g,
+  ];
+  for (const re of nameRes) {
+    for (const m of raw.matchAll(re)) {
+      if (!ALLOWED_PEOPLE_NORM.has(normName(m[0]))) add(raw, m.index, `ФИО вне белого списка: «${m[0]}»`);
+    }
+  }
+  for (const m of raw.matchAll(/(?<![А-Яа-яЁё])[А-ЯЁ][а-яё]{2,}\s+[А-ЯЁ][а-яё]{2,}\s+[А-ЯЁ][а-яё]{2,}(?:ович|евич|ьич|овна|евна|ична|инична)(?![а-яё])/g)) {
+    add(raw, m.index, 'полное ФИО (имя-отчество) недопустимо');
+  }
+  for (const m of raw.matchAll(/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g)) {
+    add(raw, m.index, 'e-mail недопустим');
+  }
+  for (const m of raw.matchAll(/(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)/g)) {
+    if (m[0] === ALLOWED_WEBVIEW) continue;
+    if (m[0].split('.').every((o) => Number(o) <= 255)) add(raw, m.index, `IPv4 недопустим: ${m[0]}`);
+  }
+  for (const m of raw.matchAll(/\\{2}[A-Za-zА-Яа-я0-9_.-]{2,}(?=\\|[\s'"`]|$)/gm)) {
+    add(raw, m.index, 'UNC-путь недопустим');
+  }
+  for (const m of raw.matchAll(/(?<![\w.-])(?:\d{10}|\d{12})(?!\w)/g)) {
+    add(raw, m.index, 'ИНН-подобное число (10/12 цифр) недопустимо');
+  }
+  for (const m of stripped.matchAll(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:local|lan|corp|ru|su|com|org|net)\b/gi)) {
+    const host = m[0].toLowerCase();
+    if (!ALLOWED_HOSTS_PRIVACY.some((a) => host === a || host.endsWith(`.${a}`))) {
+      add(stripped, m.index, `хост «${host}» вне белого списка`);
+    }
+  }
+  for (const m of raw.matchAll(/\bPC-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*/g)) {
+    if (m[0] !== ALLOWED_PC) add(raw, m.index, `имя ПК «${m[0]}» вне белого списка`);
+  }
+  for (const m of raw.matchAll(/[A-Za-z]:\\{1,2}Users\\{1,2}([^\\\s'"<]+)/g)) {
+    if (m[1].toLowerCase() !== ALLOWED_USER_DIR) add(raw, m.index, 'профиль пользователя в пути вне белого списка');
+  }
+  const mocks = sectionRange(raw, 'mocks');
+  if (mocks) {
+    const body = stripped.slice(mocks.start, mocks.end);
+    const allowed = new Set([...ALLOWED_ROOMS, ...MOCK_QUOTED_ALLOW]);
+    for (const m of body.matchAll(/«([^»]*)»/g)) {
+      if (!allowed.has(m[1])) add(stripped, mocks.start + m.index, `фраза «${m[1]}» в mocks вне списка комнат`);
+    }
+  }
+  return hits;
+}
+
+// ---------- основной разбор ----------
+
+export function checkSource(src, { file = '<src>', kind = kindOf(file), final = false } = {}) {
+  const stripped = stripComments(src);
+  const hits = [];
+  hits.push(...checkV01(stripped, file));
+  hits.push(...checkV02(src, stripped, file));
+  hits.push(...checkV03(stripped, file, kind, final));
+  hits.push(...checkV04(stripped, file, kind, final));
+  hits.push(...checkV05(stripped, file, kind, final));
+  hits.push(...checkPrivacy(src, { file }));
+  hits.push(...checkV08(src, stripped, file));
+  hits.push(...checkContrast(stripped, file, final).hits);
+  hits.push(...checkV10(src, stripped, file, kind, final));
+  return hits;
+}
+
+function walk(dir, acc = []) {
+  if (!fs.existsSync(dir)) return acc;
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) {
+      if (e.name === 'node_modules') continue;
+      walk(p, acc);
+    } else acc.push(p);
+  }
+  return acc;
+}
+
+export function checkDirFiles(dir) {
+  const hits = [];
+  for (const f of walk(dir)) {
+    const ext = path.extname(f).toLowerCase();
+    if (BINARY_EXT.has(ext)) {
+      hits.push({ file: path.relative(dir, f), line: 1, rule: 'V-11', msg: `бинарный файл «${ext}» в прототипе запрещён`, level: 'error' });
+    }
+  }
+  return hits;
+}
+
+export function scanFiles(files, opts = {}) {
+  const hits = [];
+  for (const f of files) {
+    const size = fs.statSync(f).size;
+    if (size > MAX_HTML_BYTES) {
+      hits.push({ file: f, line: 1, rule: 'V-11', msg: `размер ${size} Б > 16 MiB`, level: 'error' });
+    } else if (size > WARN_HTML_BYTES) {
+      hits.push({ file: f, line: 1, rule: 'V-11', msg: `размер ${size} Б > 2 MiB`, level: 'warn' });
+    }
+    const src = fs.readFileSync(f, 'utf8');
+    hits.push(...checkSource(src, { file: f, kind: opts.kind ?? kindOf(f), final: !!opts.final }));
+  }
+  return hits;
+}
+
+export function report(hits) {
+  let errors = 0;
+  let warns = 0;
+  for (const h of hits) {
+    if (h.level === 'warn') {
+      warns++;
+      console.error(`${TAG} warn ${h.file}:${h.line}: [${h.rule}] ${h.msg}`);
+    } else {
+      errors++;
+      console.error(`${TAG} ${h.file}:${h.line}: [${h.rule}] ${h.msg}`);
+    }
+  }
+  return { errors, warns };
+}
+
+// ---------- V-14, V-15 ----------
+
+export function checkApproval(src, file = '46-APPROVAL.md') {
+  const hits = [];
+  const bad = (msg) => hits.push({ file, line: 1, rule: 'V-14', msg, level: 'error' });
+  if (!/^##\s+Рубеж 1\b/m.test(src)) bad('нет раздела «## Рубеж 1»');
+  if (!/^##\s+Рубеж 2\b/m.test(src)) bad('нет раздела «## Рубеж 2»');
+  if (!/\b\d{4}-\d{2}-\d{2}\b/.test(src)) bad('нет даты YYYY-MM-DD');
+  const q = src.search(/Цитата пользователя/i);
+  if (q === -1) bad('нет блока «Цитата пользователя»');
+  else if (!/утверждаю/i.test(src.slice(q, q + 800))) bad('в цитате нет слова «утверждаю»');
+  for (const name of ['index.html', 'rubezh-1.html']) {
+    const re = new RegExp(`^\\s*(?:[-*]\\s+)?sha256 ${name.replace('.', '\\.')}: [0-9a-f]{64}\\s*$`, 'm');
+    if (!re.test(src)) bad(`нет строки «sha256 ${name}: <64 hex>»`);
+  }
+  if (!/Коммит прототипа[^\n]*?\b[0-9a-f]{7,40}\b/.test(src)) bad('нет хэша в строке «Коммит прототипа»');
+  if (!/Артефакт:[^\n]*(?:https?:\/\/\S+|\]\(\S+\))/.test(src)) bad('нет строки «Артефакт:» со ссылкой');
+  return hits;
+}
+
+export function checkDsCoverage(indexSrc, mdSrc, file = 'index.html') {
+  const { dirs, common } = parseTokenBlocks(stripComments(indexSrc));
+  const names = new Set();
+  for (const th of [common.light, common.dark]) for (const k of th.keys()) names.add(k);
+  for (const d of dirs.values()) for (const th of [d.light, d.dark]) for (const k of th.keys()) names.add(k);
+  const miss = [...names].filter((n) => !new RegExp(`${n.replace(/[-]/g, '\\-')}(?![a-z0-9-])`).test(mdSrc)).sort();
+  if (!miss.length) return [];
+  return [{ file, line: 1, rule: 'V-15', msg: `токены не описаны в дизайн-системе: ${miss.join(', ')}`, level: 'error' }];
+}
+
+// ---------- CLI ----------
+
+const PLANNING_INPUT_RE = /^46-(?:\d\d-PLAN|RESEARCH|UI-SPEC|CONTEXT|PATTERNS|VALIDATION|DISCUSSION-LOG)\.md$/;
+const KNOWN_FLAGS = new Set(['--all', '--final', '--privacy', '--contrast', '--ds-coverage', '--approval']);
+
+function usageError(msg) {
+  console.error(`${TAG} ${msg}`);
+  return 2;
+}
+
+function listProtoHtml(dir) {
+  return walk(dir).filter((f) => f.toLowerCase().endsWith('.html')).sort();
+}
+
+export function main(argv) {
+  const o = { all: false, final: false, mode: 'full', files: [], dir: PROTO_DIR, arg: null };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a.startsWith('--dir=')) {
+      o.dir = path.resolve(a.slice(6));
+      continue;
+    }
+    if (a.startsWith('--')) {
+      const [flag, val] = a.split('=');
+      if (!KNOWN_FLAGS.has(flag)) return usageError(`неизвестный флаг ${a}`);
+      if (flag === '--all') o.all = true;
+      else if (flag === '--final') o.final = true;
+      else {
+        o.mode = flag.slice(2);
+        if (flag === '--ds-coverage' || flag === '--approval') {
+          o.arg = val ?? argv[++i];
+          if (!o.arg) return usageError(`${flag} требует файл`);
+        }
+      }
+      continue;
+    }
+    o.files.push(path.resolve(a));
+  }
+  for (const f of [...o.files, ...(o.arg ? [path.resolve(o.arg)] : [])]) {
+    if (!fs.existsSync(f)) return usageError(`нет файла ${f}`);
+  }
+
+  const finish = (hits, okMsg) => {
+    const { errors } = report(hits);
+    if (errors) {
+      console.error(`${TAG} FAIL: ${errors} нарушений`);
+      return 1;
+    }
+    console.log(`${TAG} PASS — ${okMsg}`);
+    return 0;
+  };
+
+  if (o.mode === 'approval') {
+    const p = path.resolve(o.arg);
+    return finish(checkApproval(fs.readFileSync(p, 'utf8'), p), 'структура APPROVAL в порядке');
+  }
+  if (o.mode === 'ds-coverage') {
+    const idx = path.join(o.dir, 'index.html');
+    if (!fs.existsSync(idx)) return usageError(`нет ${idx}`);
+    const p = path.resolve(o.arg);
+    return finish(checkDsCoverage(fs.readFileSync(idx, 'utf8'), fs.readFileSync(p, 'utf8'), idx), 'все токены описаны');
+  }
+  if (o.mode === 'privacy') {
+    let files = o.files;
+    if (!files.length) {
+      const root = o.dir !== PROTO_DIR ? o.dir : PHASE_DIR;
+      // Планировочные входы (PLAN/RESEARCH/UI-SPEC/CONTEXT/...) описывают мутанты и
+      // примеры нарушений словами; их стережёт чёрный список check-privacy. Здесь - артефакты.
+      files = walk(root).filter(
+        (f) => /\.(?:md|html)$/i.test(f) && !PLANNING_INPUT_RE.test(path.basename(f)),
+      );
+    }
+    const hits = files.flatMap((f) => checkPrivacy(fs.readFileSync(f, 'utf8'), { file: f }));
+    return finish(hits, `приватность: ${files.length} файл(ов) чисты`);
+  }
+  if (o.mode === 'contrast') {
+    let files = o.files;
+    if (!files.length) {
+      files = ['index.html', 'rubezh-1.html'].map((n) => path.join(o.dir, n)).filter((f) => fs.existsSync(f));
+    }
+    if (!files.length) {
+      console.log(`${TAG} PASS — прототип ещё не создан`);
+      return 0;
+    }
+    const all = [];
+    for (const f of files) {
+      const { hits, margins } = checkContrast(stripComments(fs.readFileSync(f, 'utf8')), f, o.final);
+      all.push(...hits);
+      const rows = [...margins.entries()].sort((a, b) => a[1].margin - b[1].margin);
+      console.log(`${TAG} ${path.basename(f)}: минимальные запасы контраста (запас = значение - порог)`);
+      for (const [k, v] of rows) {
+        console.log(`  ${k}: ${v.ratio.toFixed(2)} (порог ${v.min}, запас ${v.margin.toFixed(2)}, ${v.where})`);
+      }
+    }
+    return finish(all, 'контраст в норме');
+  }
+
+  // полный прогон
+  let files = o.files;
+  const useDir = !files.length;
+  if (useDir) {
+    files = listProtoHtml(o.dir);
+    if (!files.length) {
+      console.log(`${TAG} PASS — прототип ещё не создан`);
+      return 0;
+    }
+  }
+  const hits = [];
+  if (o.final && useDir) {
+    for (const n of ['index.html', 'rubezh-1.html']) {
+      if (!fs.existsSync(path.join(o.dir, n))) {
+        hits.push({ file: n, line: 1, rule: 'V-03', msg: 'итоговый файл отсутствует', level: 'error' });
+      }
+    }
+  }
+  hits.push(...scanFiles(files, { final: o.final }));
+  if (fs.existsSync(o.dir)) hits.push(...checkDirFiles(o.dir));
+  return finish(hits, `${files.length} файл(ов) в порядке`);
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  process.exit(main(process.argv.slice(2)));
+}
