@@ -22,6 +22,8 @@
     LinkTestMemberDto,
     UserListResponse,
   } from '../../bindings';
+  import { pluralizeRu } from '@trackly/kit/utils/pluralize';
+  import { formatDateTimeShort } from '@trackly/kit/utils/date';
   import { linkApi } from './linkApi';
   import LoginsTab from './LoginsTab.svelte';
   import ComputersTab from './ComputersTab.svelte';
@@ -64,6 +66,19 @@
   let revokeTarget = $state<LinkLoginRowDto | null>(null);
   let revoking = $state(false);
   let allowingId = $state<string | null>(null);
+
+  // Фаза 45.1-12: действия вкладки «Компьютеры».
+  let deleteTarget = $state<{ deviceId: string; hostname: string } | null>(null);
+  let deleting = $state(false);
+  let staleTargets = $state<LinkDeviceRowDto[] | null>(null);
+  let deletingStale = $state(false);
+  let laggingTargets = $state<LinkDeviceRowDto[] | null>(null);
+  let updatingLagging = $state(false);
+  let updatingNowId = $state<string | null>(null);
+  let actingId = $state<string | null>(null);
+  const STALE_SHOWN = 10;
+  const staleList = $derived(staleTargets ?? []);
+  const laggingOffline = $derived((laggingTargets ?? []).filter((r) => r.online === false).length);
 
   const loginsSorted = $derived([...logins].sort((a, b) => b.createdAt - a.createdAt));
   const tabs = $derived([
@@ -277,6 +292,132 @@
     }
   }
 
+  async function updateNow(deviceId: string, hostname: string) {
+    if (updatingNowId === deviceId) return;
+    updatingNowId = deviceId;
+    try {
+      const res = await linkApi.devicesUpdateNow(deviceId);
+      pushToast(
+        'success',
+        res.delivered
+          ? `${hostname}: проверка обновления запущена`
+          : `${hostname} обновится при следующем подключении`,
+      );
+      await loadAll(false);
+    } catch {
+      pushToast('error', 'Не удалось запустить обновление. Повторите.');
+    } finally {
+      updatingNowId = null;
+    }
+  }
+
+  async function hide(deviceId: string, hostname: string) {
+    if (actingId === deviceId) return;
+    actingId = deviceId;
+    try {
+      await linkApi.devicesHide(deviceId);
+      pushToast('success', `${hostname} скрыт`);
+      await loadAll(false);
+    } catch {
+      pushToast('error', 'Не удалось скрыть компьютер. Повторите.');
+    } finally {
+      actingId = null;
+    }
+  }
+
+  async function show(deviceId: string, hostname: string) {
+    if (actingId === deviceId) return;
+    actingId = deviceId;
+    try {
+      await linkApi.devicesShow(deviceId);
+      pushToast('success', `${hostname} снова в списке`);
+      await loadAll(false);
+    } catch {
+      pushToast('error', 'Не удалось вернуть компьютер в список. Повторите.');
+    } finally {
+      actingId = null;
+    }
+  }
+
+  async function confirmDelete() {
+    if (!deleteTarget) return;
+    const { deviceId, hostname } = deleteTarget;
+    deleting = true;
+    try {
+      const res = await linkApi.devicesDelete([deviceId]);
+      if (res.skippedOnline > 0) {
+        pushToast(
+          'error',
+          `${hostname} подключился к серверу — удалить можно только отключённый компьютер.`,
+        );
+      } else {
+        pushToast('success', `${hostname} удалён`);
+      }
+      deleteTarget = null;
+      await loadAll(false);
+    } catch {
+      pushToast('error', 'Не удалось удалить компьютер. Повторите.');
+    } finally {
+      deleting = false;
+    }
+  }
+
+  async function confirmDeleteStale() {
+    if (!staleTargets) return;
+    const ids = staleTargets.map((r) => r.deviceId);
+    deletingStale = true;
+    try {
+      const res = await linkApi.devicesDelete(ids);
+      pushToast('success', `Удалено устаревших записей: ${res.deleted}`);
+      staleTargets = null;
+      await loadAll(false);
+    } catch {
+      pushToast('error', 'Не удалось удалить устаревшие записи. Повторите.');
+    } finally {
+      deletingStale = false;
+    }
+  }
+
+  async function confirmUpdateLagging() {
+    if (!laggingTargets) return;
+    const ids = laggingTargets.map((r) => r.deviceId);
+    updatingLagging = true;
+    try {
+      const res = await linkApi.devicesUpdateLagging(ids);
+      const n = res.signaled + res.queued;
+      pushToast(
+        'success',
+        `Сигнал отправлен ${n} ${pluralizeRu(n, ['компьютеру', 'компьютерам', 'компьютерам'])}`,
+      );
+      laggingTargets = null;
+      await loadAll(false);
+    } catch {
+      pushToast('error', 'Не удалось запустить обновление. Повторите.');
+    } finally {
+      updatingLagging = false;
+    }
+  }
+
+  async function toggleTestMember(deviceId: string, hostname: string, inTest: boolean) {
+    if (actingId === deviceId) return;
+    actingId = deviceId;
+    try {
+      if (inTest) await linkApi.memberRemove('device', deviceId);
+      else await linkApi.memberAdd('device', deviceId);
+      pushToast(
+        'success',
+        inTest
+          ? `${hostname} убран из тестового состава`
+          : `${hostname} добавлен в тестовый состав`,
+      );
+      await loadAll(false);
+    } catch {
+      pushToast('error', 'Не удалось изменить тестовый состав. Повторите.');
+    } finally {
+      actingId = null;
+    }
+  }
+
   onMount(() => {
     void loadAll(true);
     let disposed = false;
@@ -289,14 +430,22 @@
       .catch(() => {
         // WS необязателен: списки перечитываются после каждого действия.
       });
+    // Трейлинг-дебаунс: серия событий даёт одну фоновую перезагрузку (D-12).
+    let reloadTimer: ReturnType<typeof setTimeout> | undefined;
     const unsub = onWsEvent((e) => {
-      if (e.type === 'link_changed') void loadAll(false);
+      if (e.type !== 'link_changed') return;
+      clearTimeout(reloadTimer);
+      reloadTimer = setTimeout(() => {
+        reloadTimer = undefined;
+        void loadAll(false);
+      }, 400);
     });
     const unsubResync = onWsResync(() => {
       void loadAll(false);
     });
     return () => {
       disposed = true;
+      clearTimeout(reloadTimer);
       unsub();
       unsubResync();
       release?.();
@@ -347,6 +496,13 @@
         onBan={(deviceId, hostname) => (banTarget = { deviceId, hostname })}
         onAllow={allowDeviceId}
         onPin={pin}
+        onUpdateNow={updateNow}
+        onUpdateLagging={(targets) => (laggingTargets = targets)}
+        onHide={hide}
+        onShow={show}
+        onDelete={(deviceId, hostname) => (deleteTarget = { deviceId, hostname })}
+        onDeleteStale={(targets) => (staleTargets = targets)}
+        onMemberToggle={toggleTestMember}
       />
     {:else if tab === 'builds'}
       <BuildsTab
@@ -465,6 +621,113 @@
   {/snippet}
 </Modal>
 
+<Modal
+  open={deleteTarget !== null}
+  title="Удалить компьютер?"
+  size="md"
+  initialFocus=".delete-cancel button"
+  onClose={() => {
+    if (!deleting) deleteTarget = null;
+  }}
+>
+  {#if deleteTarget}
+    <p class="revoke-body">
+      Запись компьютера «<strong>{deleteTarget.hostname}</strong>» и история его входов будут
+      удалены. Закрепление и участие в тестовом составе снимутся. Если Link на этом компьютере снова
+      подключится, его нужно будет зарегистрировать заново по коду приглашения.
+    </p>
+  {/if}
+  {#snippet footer()}
+    <span class="delete-cancel">
+      <Button variant="secondary" disabled={deleting} onclick={() => (deleteTarget = null)}>
+        Отмена
+      </Button>
+    </span>
+    <Button variant="destructive" loading={deleting} onclick={confirmDelete}
+      >Удалить компьютер</Button
+    >
+  {/snippet}
+</Modal>
+
+<Modal
+  open={staleTargets !== null}
+  title="Удалить устаревшие записи?"
+  size="md"
+  initialFocus=".stale-cancel button"
+  onClose={() => {
+    if (!deletingStale) staleTargets = null;
+  }}
+>
+  {#if staleTargets}
+    <p class="revoke-body">
+      Будут удалены {staleList.length}
+      {pluralizeRu(staleList.length, ['запись', 'записи', 'записей'])} компьютеров, для которых есть более
+      новая установка с тем же именем. Подключённые сейчас не удаляются.
+    </p>
+    <ul class="stale-list">
+      {#each staleList.slice(0, STALE_SHOWN) as r (r.deviceId)}
+        <li class="tr-mono">
+          {r.hostname || r.deviceId}
+          <span class="stale-caption"
+            >· зарегистрирован {formatDateTimeShort(r.firstSeenAt).slice(0, 10)}</span
+          >
+        </li>
+      {/each}
+      {#if staleList.length > STALE_SHOWN}
+        <li class="stale-caption">и ещё {staleList.length - STALE_SHOWN}</li>
+      {/if}
+    </ul>
+  {/if}
+  {#snippet footer()}
+    <span class="stale-cancel">
+      <Button variant="secondary" disabled={deletingStale} onclick={() => (staleTargets = null)}>
+        Отмена
+      </Button>
+    </span>
+    <Button variant="destructive" loading={deletingStale} onclick={confirmDeleteStale}
+      >Удалить {staleList.length}
+      {pluralizeRu(staleList.length, ['запись', 'записи', 'записей'])}</Button
+    >
+  {/snippet}
+</Modal>
+
+<Modal
+  open={laggingTargets !== null}
+  title="Обновить отстающие компьютеры?"
+  size="md"
+  initialFocus=".lagging-cancel button"
+  onClose={() => {
+    if (!updatingLagging) laggingTargets = null;
+  }}
+>
+  {#if laggingTargets}
+    <p class="revoke-body">
+      Сигнал получат {laggingTargets.length}
+      {pluralizeRu(laggingTargets.length, ['компьютер', 'компьютера', 'компьютеров'])}. Link скачает
+      новую версию в течение двух минут и установит её, когда сотрудник не работает в Link.
+    </p>
+    {#if laggingOffline > 0}
+      <p class="revoke-body secondary">
+        {laggingOffline} из них сейчас не в сети — обновятся при следующем подключении.
+      </p>
+    {/if}
+  {/if}
+  {#snippet footer()}
+    <span class="lagging-cancel">
+      <Button
+        variant="secondary"
+        disabled={updatingLagging}
+        onclick={() => (laggingTargets = null)}
+      >
+        Отмена
+      </Button>
+    </span>
+    <Button variant="primary" loading={updatingLagging} onclick={confirmUpdateLagging}
+      >Обновить {laggingTargets?.length ?? 0}</Button
+    >
+  {/snippet}
+</Modal>
+
 <style lang="scss">
   .link-page {
     display: flex;
@@ -475,6 +738,26 @@
 
   .tabs {
     margin-bottom: var(--tr-space-md);
+  }
+
+  .revoke-body.secondary {
+    margin-top: var(--tr-space-xs);
+    color: var(--tr-text-secondary);
+  }
+
+  .stale-list {
+    list-style: none;
+    margin: var(--tr-space-xs) 0 0;
+    padding: var(--tr-space-xs);
+    background: var(--tr-surface-sunken);
+    border-radius: var(--tr-radius-sm);
+    font-size: var(--tr-font-size-body);
+    color: var(--tr-text-primary);
+  }
+
+  .stale-caption {
+    font-size: var(--tr-font-size-caption);
+    color: var(--tr-text-secondary);
   }
 
   .revoke-body {
