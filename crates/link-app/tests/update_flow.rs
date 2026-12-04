@@ -11,7 +11,8 @@ use common::{bytes_response, ident, json, pin_of, spawn, Handler, MockSrv};
 use link_app::http_client::{DeviceCreds, HttpError, LinkHttp};
 use link_app::runtime::AppControl;
 use link_app::update::{
-    download_installer, install_when_ready, is_idle, BusyGuard, IdleProbe, Installer, UpdateError,
+    clean_updates_dir, download_installer, install_when_ready, is_idle, BusyGuard, IdleProbe,
+    Installer, UpdateError,
 };
 use link_proto::{
     parse_descriptor, UpdateTarget, VerifyError, PATH_UPDATE_CHECK, PATH_UPDATE_DOWNLOAD,
@@ -333,4 +334,41 @@ fn k_non_windows_installer_is_unsupported() {
         UnsupportedInstaller.launch(Path::new("x.exe")),
         Err(UpdateError::Unsupported)
     );
+}
+
+/// WR-03: смена цели A->B не удаляет файл A, пока B не скачана; после успеха остаётся только B.
+#[tokio::test]
+async fn l_old_installer_survives_until_new_one_is_downloaded() {
+    let id = ident("srv.example.local");
+    let tmp = tempfile::tempdir().unwrap();
+    let old = tmp.path().join(format!("{}.exe", "a".repeat(64)));
+    std::fs::write(&old, b"old").unwrap();
+
+    // Загрузка B падает (404): файл A на месте.
+    let s = spawn(&id, serving(404, Vec::new())).await;
+    let t = target(SIG2);
+    let r = download_installer(&http(s.port, pin_of(&id)), &t, tmp.path(), &[PUB_A]).await;
+    assert!(r.is_err());
+    assert!(old.exists(), "файл A не удаляется до успешной загрузки B");
+
+    // Загрузка B проходит: остаётся только B.
+    let s = spawn(&id, serving(200, EXE2.to_vec())).await;
+    let p = download_installer(&http(s.port, pin_of(&id)), &t, tmp.path(), &[PUB_A])
+        .await
+        .unwrap();
+    assert!(!old.exists());
+    assert_eq!(dir_names(tmp.path()).len(), 1);
+    assert!(p.exists());
+}
+
+/// IN-05: очистка каталога при старте убирает установщик и недокачанное, чужое не трогает.
+#[test]
+fn m_clean_updates_dir_removes_installers_and_parts_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(tmp.path().join("aa.exe"), b"x").unwrap();
+    std::fs::write(tmp.path().join("bb.part"), b"x").unwrap();
+    std::fs::write(tmp.path().join("keep.txt"), b"x").unwrap();
+    clean_updates_dir(tmp.path());
+    assert_eq!(dir_names(tmp.path()), vec!["keep.txt".to_string()]);
+    clean_updates_dir(&tmp.path().join("missing")); // нет каталога: не падает
 }

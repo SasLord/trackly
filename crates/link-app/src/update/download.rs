@@ -30,6 +30,25 @@ fn clean_dir(dir: &Path, keep: Option<&Path>) {
     }
 }
 
+/// Очистка каталога загрузок при старте (IN-05): после успешного обновления установщик
+/// (до 150 МиБ) больше не нужен. Вызывается до первой проверки, когда ничего не ожидает установки.
+pub fn clean_updates_dir(dir: &Path) {
+    clean_dir(dir, None);
+}
+
+/// Убрать недокачанные `.part`; готовые установщики остаются.
+fn clean_parts(dir: &Path) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.extension().and_then(|x| x.to_str()) == Some("part") {
+            let _ = std::fs::remove_file(&p);
+        }
+    }
+}
+
 /// Скачать и проверить установщик назначенной сборки. Возвращает путь `<sha256>.exe`.
 /// Подпись проверяется ДО сети; размер и sha256 после загрузки (T-45-36).
 pub async fn download_installer(
@@ -45,7 +64,9 @@ pub async fn download_installer(
         clean_dir(dir, Some(&final_path));
         return Ok(final_path);
     }
-    clean_dir(dir, None);
+    // Файл прежней назначенной сборки не трогаем до успешной загрузки новой (WR-03):
+    // уберём только недокачанные `.part`; устаревшие .exe удалит `clean_dir` после успеха.
+    clean_parts(dir);
 
     let limit = desc.size.min(MAX_INSTALLER_BYTES);
     let part = dir.join(format!("{}.part", desc.sha256));
@@ -69,6 +90,7 @@ pub async fn download_installer(
         return Err(e);
     }
     std::fs::rename(&part, &final_path)?;
+    clean_dir(dir, Some(&final_path));
     tracing::info!("установщик версии {} скачан и проверен", desc.version);
     Ok(final_path)
 }

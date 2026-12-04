@@ -36,6 +36,7 @@ struct FakeSource {
     check_calls: AtomicUsize,
     download_calls: AtomicUsize,
     installs: Arc<AtomicUsize>,
+    cleanups: AtomicUsize,
 }
 
 impl FakeSource {
@@ -92,6 +93,10 @@ impl UpdateSource for FakeSource {
 
     fn installer(&self, _target: &UpdateTarget) -> Box<dyn Installer> {
         Box::new(FakeInstaller(self.installs.clone()))
+    }
+
+    fn cleanup_stale(&self) {
+        self.cleanups.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -238,6 +243,7 @@ async fn same_version_no_download_older_version_is_installed() {
     // D-12: назначенная версия СТАРШЕ установленной, всё равно ставим.
     let s = FakeSource::default();
     s.script_check(Ok(Some(target("0.9.0"))));
+    s.script_check(Ok(Some(target("0.9.0")))); // перепроверка перед установкой
     let r = start(s, true);
     adv(secs(80)).await;
     assert_eq!(r.source.downloads(), 1);
@@ -258,6 +264,7 @@ async fn same_version_no_download_older_version_is_installed() {
 async fn install_waits_for_idle_exactly_once() {
     let s = FakeSource::default();
     s.script_check(Ok(Some(target("2.0.0"))));
+    s.script_check(Ok(Some(target("2.0.0")))); // перепроверка перед установкой
     let r = start(s, false);
     adv(secs(80)).await;
     assert_eq!(r.source.downloads(), 1);
@@ -289,6 +296,7 @@ async fn download_error_retries_by_backoff_without_install() {
     let s = FakeSource::default();
     s.script_check(Ok(Some(target("2.0.0"))));
     s.script_check(Ok(Some(target("2.0.0"))));
+    s.script_check(Ok(Some(target("2.0.0")))); // перепроверка перед установкой
     s.script_download(Err(UpdateError::Http(HttpError::Network)));
     let r = start(s, true);
     adv(secs(80)).await;
@@ -345,6 +353,108 @@ async fn nothing_to_update_means_no_download_no_exit() {
         r.control.0.lock().unwrap().is_empty(),
         "D-07: приложение не трогаем"
     );
+    r.task.abort();
+}
+
+#[tokio::test(start_paused = true)]
+async fn cleanup_runs_once_at_start() {
+    let r = start(FakeSource::default(), true);
+    adv(secs(1)).await;
+    assert_eq!(r.source.cleanups.load(Ordering::SeqCst), 1);
+    adv(secs(5 * 3600)).await;
+    assert_eq!(r.source.cleanups.load(Ordering::SeqCst), 1);
+    r.task.abort();
+}
+
+/// WR-03: сборку скачали, канал откатили, простой наступил позже: отозванная НЕ ставится.
+#[tokio::test(start_paused = true)]
+async fn rolled_back_target_is_not_installed_after_idle() {
+    let s = FakeSource::default();
+    s.script_check(Ok(Some(target("2.0.0")))); // стартовая проверка: скачали
+    s.script_check(Ok(None)); // перепроверка в простое: назначение снято
+    let r = start(s, false);
+    adv(secs(80)).await;
+    assert_eq!(r.source.downloads(), 1);
+    r.probe.hidden.store(true, Ordering::SeqCst);
+    adv(secs(31)).await;
+    assert_eq!(r.source.installs(), 0, "отозванная сборка не ставится");
+    assert!(r.control.0.lock().unwrap().is_empty());
+    adv(secs(600)).await;
+    assert_eq!(r.source.installs(), 0);
+    r.task.abort();
+}
+
+/// WR-03: канал переназначили на другую сборку: старая не ставится, скачивается новая.
+#[tokio::test(start_paused = true)]
+async fn retargeted_build_replaces_pending_before_install() {
+    let s = FakeSource::default();
+    s.script_check(Ok(Some(target("2.0.0"))));
+    s.script_check(Ok(Some(target("1.5.0")))); // перепроверка: цель другая
+    s.script_check(Ok(Some(target("1.5.0")))); // немедленная проверка со скачиванием
+    s.script_check(Ok(Some(target("1.5.0")))); // перепроверка новой цели
+    let r = start(s, false);
+    adv(secs(80)).await;
+    r.probe.hidden.store(true, Ordering::SeqCst);
+    adv(secs(31)).await;
+    assert_eq!(r.source.downloads(), 2, "новая цель скачана");
+    adv(secs(31)).await;
+    assert_eq!(r.source.installs(), 1);
+}
+
+/// WR-03: ошибка сети на перепроверке: вслепую не ставим, повторяем позже.
+#[tokio::test(start_paused = true)]
+async fn network_error_on_recheck_blocks_install_then_retries() {
+    let s = FakeSource::default();
+    s.script_check(Ok(Some(target("2.0.0"))));
+    s.script_check(Err(UpdateError::Http(HttpError::Network)));
+    s.script_check(Ok(Some(target("2.0.0")))); // повтор перепроверки
+    let r = start(s, false);
+    adv(secs(80)).await;
+    r.probe.hidden.store(true, Ordering::SeqCst);
+    adv(secs(31)).await;
+    assert_eq!(r.source.checks(), 2);
+    assert_eq!(r.source.installs(), 0, "без подтверждения не ставим");
+    adv(secs(61)).await;
+    assert_eq!(r.source.checks(), 3, "повтор перепроверки после паузы");
+    assert_eq!(r.source.installs(), 1);
+}
+
+/// WR-03: hint делает сборку неподтверждённой: пока проверка не прошла, не ставим.
+#[tokio::test(start_paused = true)]
+async fn hint_makes_pending_unconfirmed_until_next_check() {
+    let s = FakeSource::default();
+    s.script_check(Ok(Some(target("2.0.0"))));
+    s.script_check(Ok(None)); // проверка по hint: назначение снято
+    let r = start(s, false);
+    adv(secs(80)).await;
+    assert_eq!(r.source.downloads(), 1);
+    r.hint.notify_one();
+    adv(secs(1)).await;
+    r.probe.hidden.store(true, Ordering::SeqCst);
+    adv(secs(60)).await;
+    assert_eq!(r.source.installs(), 0, "до проверки по hint не ставим");
+    adv(secs(700)).await;
+    assert_eq!(r.source.checks(), 2);
+    assert_eq!(r.source.installs(), 0, "назначение снято: не ставим");
+    r.task.abort();
+}
+
+/// WR-03: цель сменилась, загрузка новой упала: pending на старую не остаётся.
+#[tokio::test(start_paused = true)]
+async fn failed_download_of_new_target_clears_pending() {
+    let s = FakeSource::default();
+    s.script_check(Ok(Some(target("2.0.0"))));
+    s.script_check(Ok(Some(target("3.0.0"))));
+    s.script_download(Ok(PathBuf::from("a.exe")));
+    s.script_download(Err(UpdateError::Http(HttpError::Network)));
+    let r = start(s, false);
+    adv(secs(80)).await;
+    r.hint.notify_one();
+    adv(secs(700)).await;
+    assert_eq!(r.source.downloads(), 2);
+    r.probe.hidden.store(true, Ordering::SeqCst);
+    adv(secs(40)).await;
+    assert_eq!(r.source.installs(), 0, "старая сборка не должна ставиться");
     r.task.abort();
 }
 

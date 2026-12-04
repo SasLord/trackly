@@ -78,6 +78,9 @@ pub trait UpdateSource: Send + Sync {
         target: &'a UpdateTarget,
     ) -> BoxFuture<'a, Result<PathBuf, UpdateError>>;
     fn installer(&self, target: &UpdateTarget) -> Box<dyn Installer>;
+    /// Убрать оставшиеся от прошлых запусков файлы загрузок (IN-05). Вызывается один раз
+    /// при старте задачи, пока ничего не скачано.
+    fn cleanup_stale(&self) {}
 }
 
 /// Реальный источник: `LinkHttp` (тот же клиент и пин) + загрузка по `download_installer`.
@@ -102,6 +105,10 @@ impl UpdateSource for HttpUpdateSource {
         Box::pin(super::download_installer(
             &self.http, target, &self.dir, self.keys,
         ))
+    }
+
+    fn cleanup_stale(&self) {
+        super::clean_updates_dir(&self.dir);
     }
 
     #[cfg(windows)]
@@ -132,6 +139,20 @@ pub struct UpdateChecker {
 struct Pending {
     target: UpdateTarget,
     path: PathBuf,
+    /// Назначение подтверждено сервером после последнего `update_hint` (WR-03). Пока `false`,
+    /// сборку не ставим: канал мог быть откачен.
+    confirmed: bool,
+}
+
+/// Отбросить скачанную сборку вместе с файлом (она больше не назначена).
+fn discard(pending: &mut Option<Pending>) {
+    if let Some(p) = pending.take() {
+        let _ = std::fs::remove_file(&p.path);
+    }
+}
+
+fn same_target(a: &UpdateTarget, b: &UpdateTarget) -> bool {
+    a.sha256 == b.sha256 && a.version == b.version
 }
 
 /// Устройство запрещено или не зарегистрировано: опрашивать дальше нет смысла.
@@ -163,10 +184,13 @@ impl UpdateChecker {
     /// либо устройство запрещено; иначе работает, пока задачу не отменят.
     pub async fn run(self) {
         let t = self.timings;
+        self.source.cleanup_stale();
         let mut next_check = Instant::now() + self.jitter.range(t.startup_min, t.startup_max);
         let mut hint_at: Option<Instant> = None;
         let mut pending: Option<Pending> = None;
         let mut backoff = Backoff::new();
+        // Пауза перед следующей перепроверкой перед установкой после сетевой ошибки.
+        let mut recheck_after: Option<Instant> = None;
 
         loop {
             let check_at = hint_at.map_or(next_check, |h| h.min(next_check));
@@ -174,6 +198,10 @@ impl UpdateChecker {
             tokio::select! {
                 () = self.hint.notified() => {
                     // Подряд идущие сигналы схлопываются в одну проверку.
+                    // Назначение могло измениться: до новой проверки эту сборку не ставим (WR-03).
+                    if let Some(p) = pending.as_mut() {
+                        p.confirmed = false;
+                    }
                     if hint_at.is_none() {
                         hint_at = Some(Instant::now() + self.jitter.range(Duration::ZERO, t.hint_max));
                     }
@@ -197,16 +225,45 @@ impl UpdateChecker {
                     }
                 }
                 () = sleep_opt(idle_at) => {
-                    if let Some(p) = pending.as_ref() {
-                        if is_idle(&*self.probe, &self.busy) {
-                            let installer = self.source.installer(&p.target);
-                            match install_when_ready(&*installer, &p.path, &*self.control).await {
-                                Ok(()) => return,
-                                Err(UpdateError::Unsupported) => return,
-                                Err(e) => {
-                                    tracing::warn!("установка обновления не удалась: {e}");
-                                    pending = None;
-                                }
+                    let ready = pending.as_ref().is_some_and(|p| p.confirmed)
+                        && recheck_after.is_none_or(|t| Instant::now() >= t)
+                        && is_idle(&*self.probe, &self.busy);
+                    if ready {
+                        // Перед самой установкой сверяемся с сервером: за часы ожидания канал
+                        // могли откатить (WR-03). Ошибка сети: вслепую не ставим, повторим позже.
+                        match self.source.check(&self.current_version).await {
+                            Err(e) if is_fatal(&e) => {
+                                tracing::warn!("проверка обновлений остановлена до следующего запуска: {e}");
+                                return;
+                            }
+                            Err(e) => {
+                                tracing::warn!("перепроверка перед установкой не удалась: {e}");
+                                recheck_after = Some(Instant::now() + t.retry_unit);
+                                continue;
+                            }
+                            Ok(Some(cur))
+                                if cur.version != self.current_version
+                                    && pending.as_ref().is_some_and(|p| same_target(&p.target, &cur)) => {}
+                            Ok(_) => {
+                                // Назначение изменилось или снято: старую сборку не ставим.
+                                discard(&mut pending);
+                                next_check = Instant::now();
+                                continue;
+                            }
+                        }
+                        recheck_after = None;
+                        // Проба и занятость могли измениться за время запроса.
+                        if !is_idle(&*self.probe, &self.busy) {
+                            continue;
+                        }
+                        let Some(p) = pending.as_ref() else { continue };
+                        let installer = self.source.installer(&p.target);
+                        match install_when_ready(&*installer, &p.path, &*self.control).await {
+                            Ok(()) => return,
+                            Err(UpdateError::Unsupported) => return,
+                            Err(e) => {
+                                tracing::warn!("установка обновления не удалась: {e}");
+                                pending = None;
                             }
                         }
                     }
@@ -218,21 +275,28 @@ impl UpdateChecker {
     /// Одна проверка: цель назначена и отличается от установленной (D-12) -> скачать.
     async fn check_once(&self, pending: &mut Option<Pending>) -> Result<(), UpdateError> {
         let Some(target) = self.source.check(&self.current_version).await? else {
-            *pending = None;
+            discard(pending);
             return Ok(());
         };
         if target.version == self.current_version {
-            *pending = None;
+            discard(pending);
             return Ok(());
         }
-        if pending
-            .as_ref()
-            .is_some_and(|p| p.target.sha256 == target.sha256 && p.target.version == target.version)
-        {
-            return Ok(());
+        if let Some(p) = pending.as_mut() {
+            if same_target(&p.target, &target) {
+                p.confirmed = true;
+                return Ok(());
+            }
         }
+        // Цель сменилась: прежняя сборка уже не назначена. Её файл удалит успешная загрузка
+        // новой (`download_installer`), а при неудаче pending не должен указывать на него.
+        *pending = None;
         let path = self.source.download(&target).await?;
-        *pending = Some(Pending { target, path });
+        *pending = Some(Pending {
+            target,
+            path,
+            confirmed: true,
+        });
         Ok(())
     }
 }
