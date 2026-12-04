@@ -75,6 +75,8 @@ mod im_migration;
 mod im_repo;
 #[path = "../link_migration.rs"]
 mod link_migration;
+#[path = "../link_updates_migration.rs"]
+mod link_updates_migration;
 #[path = "../migration_idempotency.rs"]
 mod migration_idempotency;
 #[path = "../number_templates_migration.rs"]
