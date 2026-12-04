@@ -18,7 +18,10 @@
 //        `if:` по refs/tags/link-v; tagName начинается с link-v, `gh release create`
 //        ссылается на "$GITHUB_REF_NAME" или link-v (D-11, UPD-07);
 //   [I5] в release-link.yml нет `--features heic` и vcpkg (Link не линкует libheif);
-//   [I6] в release.yml нет `link-app`, `link-v`, `crates/link-app`.
+//   [I6] в release.yml нет `link-app`, `link-v`, `crates/link-app`;
+//   [I7] секреты подписи в release-link.yml доступны только тегу link-v* и ручному запуску
+//        с main (WR-08): шаг с `secrets.TAURI_SIGNING*` имеет `if:` с refs/tags/link-v и
+//        refs/heads/main; каждая строка с `secrets.LINK_SIGN_PFX*` содержит то же условие.
 //
 // Чего не видит: фактическую работу GitHub-фильтров (проверяется только текст и
 // собственная модель glob) и сам запуск workflow — это dry-run плана 19.
@@ -149,6 +152,23 @@ function checkI4(l) {
   return v;
 }
 
+/** Правило I7 (WR-08): подпись только для тега link-v* и ручного запуска с main. */
+function checkI7(l) {
+  const v = [];
+  const condOk = (t) => t.includes('refs/tags/link-v') && t.includes('refs/heads/main');
+  for (const line of l.split('\n')) {
+    if (line.includes('secrets.LINK_SIGN_PFX') && !condOk(line))
+      v.push(`[I7] release-link.yml: секрет Authenticode без условия main/link-v в той же строке: ${line.trim()}`);
+  }
+  for (const step of l.split(/^ {6}- /m)) {
+    if (!step.includes('secrets.TAURI_SIGNING')) continue;
+    const ifLine = step.split('\n').find((x) => /^ {8}if:/.test(x)) ?? '';
+    if (!condOk(ifLine))
+      v.push('[I7] release-link.yml: шаг с ключом обновлений без `if:` по refs/tags/link-v и refs/heads/main');
+  }
+  return v;
+}
+
 /** Возвращает список нарушений вида `[Ix] текст`. */
 function check(trackly, link) {
   const v = [];
@@ -178,6 +198,8 @@ function check(trackly, link) {
   for (const bad of ['--features heic', 'vcpkg']) {
     if (l.includes(bad)) v.push(`[I5] release-link.yml содержит «${bad}»`);
   }
+
+  v.push(...checkI7(l));
 
   const t = stripComments(trackly);
   for (const bad of ['link-app', 'link-v', 'crates/link-app']) {
@@ -301,6 +323,37 @@ function selftest() {
   expect(
     'мутант: gh release в реальном workflow вне publish -> [I4]',
     has(check(trackly, mutate(link, 'contents: read', 'contents: read\n  X: gh release create v1')), '[I4]'),
+  );
+  // WR-08: подпись только для main / тега.
+  const COND = "(startsWith(github.ref, 'refs/tags/link-v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))";
+  const SIGN_HEAD = `        if: \${{ ${COND} }}\n        shell: bash\n        env:\n          TAURI_SIGNING_PRIVATE_KEY:`;
+  expect(
+    'мутант: Sign descriptor без if: -> [I7]',
+    has(check(trackly, mutate(link, SIGN_HEAD, '        shell: bash\n        env:\n          TAURI_SIGNING_PRIVATE_KEY:')), '[I7]'),
+  );
+  expect(
+    'мутант: if: Sign descriptor без refs/heads/main -> [I7]',
+    has(
+      check(
+        trackly,
+        mutate(link, SIGN_HEAD, "        if: ${{ startsWith(github.ref, 'refs/tags/link-v') }}\n        shell: bash\n        env:\n          TAURI_SIGNING_PRIVATE_KEY:"),
+      ),
+      '[I7]',
+    ),
+  );
+  expect(
+    'мутант: пароль PFX без условия -> [I7]',
+    has(check(trackly, mutate(link, `\${{ ${COND} && secrets.LINK_SIGN_PFX_PASSWORD || '' }}`, '${{ secrets.LINK_SIGN_PFX_PASSWORD }}')), '[I7]'),
+  );
+  expect(
+    'мутант: детект PFX без условия -> [I7]',
+    has(
+      check(
+        trackly,
+        mutate(link, `LINK_SIGN_PFX_BASE64: \${{ ${COND} && secrets.LINK_SIGN_PFX_BASE64 || '' }}\n        run: |`, 'LINK_SIGN_PFX_BASE64: ${{ secrets.LINK_SIGN_PFX_BASE64 }}\n        run: |'),
+      ),
+      '[I7]',
+    ),
   );
   if (failed) {
     console.error(`${TAG} selftest: провалено ${failed}`);
