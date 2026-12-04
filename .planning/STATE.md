@@ -4,12 +4,12 @@ milestone: v1.5
 milestone_name: Trackly Link — клиент и Чат
 status: executing
 last_updated: "2026-12-04T14:38:23.481Z"
-last_activity: 2026-12-04 -- Phase 45.1 execution started
+last_activity: 2026-12-05 -- Phase 45.1 executed, verification human_needed (Windows UAT deferred)
 progress:
   total_phases: 12
   completed_phases: 4
   total_plans: 102
-  completed_plans: 88
+  completed_plans: 102
   percent: 33
 ---
 
@@ -24,10 +24,12 @@ See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 
 ## Current Position
 
-Phase: 45.1 (link-updates-delivery-and-computers-ux) — EXECUTING
-Plan: 1 of 14
-Status: Executing Phase 45.1
-Last activity: 2026-12-04 -- Phase 45.1 execution started
+Phase: 45.1 (link-updates-delivery-and-computers-ux) — EXECUTED, verification human_needed
+Plan: 14 of 14
+Status: Ready for Phase 46 (живая проверка 45.1 на Windows отложена пользователем 2026-12-05)
+Last activity: 2026-12-05 -- Phase 45.1 executed, verification human_needed (Windows UAT deferred)
+
+**Отложено из фазы 45.1 (код есть, 17/17 D-NN покрыты автотестами):** живая проверка на Windows пп. 1–12 + раздел C (GPO/HKLM/.cer/вне домена/DMG/AppImage из фазы 45) — `.planning/phases/45.1-link-updates-delivery-and-computers-ux/45.1-HUMAN-UAT.md`. Сборки: Trackly черновик 1.5.0-phase45.1, Link 0.0.4 (ставить вручную) и 0.0.5 (доставлять); артефакты Link живут до ~2026-12-12, потом пересобрать тем же номером. После UAT: перепроверить фазы 45 и 45.1, затем /gsd-secure-phase 45.1. VALIDATION 45.1 — черновик (nyquist_compliant: false).
 
 **Отложено из фазы 44 (живая проверка, код есть):** LNK-03 автозапуск после перезагрузки (п.12), LNK-05 RDS (п.17), LNK-11 Linux GNOME (п.18–19) — см. `.planning/phases/44-link/44-HUMAN-UAT.md`. Проверить вместе с пилотом установки (Фаза 42, DST-06) по `docs/pilot/WINDOWS-NETWORK-GUIDE.md`.
 
