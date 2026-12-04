@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v1.5
 milestone_name: Trackly Link — клиент и Чат
 status: executing
-last_updated: "2026-12-04T14:38:23.481Z"
-last_activity: 2026-12-05 -- Phase 46 context gathered
+last_updated: "2026-12-04T21:36:47.385Z"
+last_activity: 2026-12-04 -- Phase 46 planning complete
 progress:
   total_phases: 12
-  completed_phases: 4
-  total_plans: 102
+  completed_phases: 5
+  total_plans: 118
   completed_plans: 102
-  percent: 33
+  percent: 42
 ---
 
 # Project State
@@ -26,8 +26,8 @@ See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 
 Phase: 46 (link-design-gate) — CONTEXT gathered
 Plan: —
-Status: Ready to plan (46-CONTEXT.md, D-01…D-35; своя ДС Link, своё уведомление вместо системного)
-Last activity: 2026-12-05 -- Phase 46 context gathered
+Status: Ready to execute
+Last activity: 2026-12-04 -- Phase 46 planning complete
 Resume file: .planning/phases/46-link-design-gate/46-CONTEXT.md
 
 **Отложено из фазы 45.1 (код есть, 17/17 D-NN покрыты автотестами):** живая проверка на Windows пп. 1–12 + раздел C (GPO/HKLM/.cer/вне домена/DMG/AppImage из фазы 45) — `.planning/phases/45.1-link-updates-delivery-and-computers-ux/45.1-HUMAN-UAT.md`. Сборки: Trackly черновик 1.5.0-phase45.1, Link 0.0.4 (ставить вручную) и 0.0.5 (доставлять); артефакты Link живут до ~2026-12-12, потом пересобрать тем же номером. После UAT: перепроверить фазы 45 и 45.1, затем /gsd-secure-phase 45.1. VALIDATION 45.1 — черновик (nyquist_compliant: false).

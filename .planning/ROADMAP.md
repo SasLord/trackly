@@ -434,37 +434,47 @@ Plans:
 
 Plans:
 **Wave 1**
+
 - [x] 45.1-01-PLAN.md — миграция V062 (только ADD COLUMN) и общие константы протокола в link-proto
 - [x] 45.1-02-PLAN.md — клиент: пустое окно входа = простой (D-03), команда link_form_activity
 
 **Wave 2**
+
 - [x] 45.1-03-PLAN.md — хаб: регистрация устройства без пользователя, присутствие, сигнал UpdateNow
 - [x] 45.1-04-PLAN.md — клиент: hint_max 0-2 мин, сигнал «обновить сейчас» без задержки
 
 **Wave 3**
+
 - [x] 45.1-05-PLAN.md — клиент: полный набор состояний обновления (watch), пауза при 503
 - [x] 45.1-06-PLAN.md — сервер: DTO, скрыть/показать/удалить, «устарела», коалесцер событий
 
 **Wave 4**
+
 - [x] 45.1-07-PLAN.md — сервер: приём отчёта клиента, отметка «обновить сразу»
 - [x] 45.1-08-PLAN.md — клиент: связь устройства до входа (device_channel)
 
 **Wave 5**
+
 - [x] 45.1-09-PLAN.md — сервер: публичный WS-маршрут link_device_ws и реестровые гейты
 
 **Wave 6**
+
 - [x] 45.1-10-PLAN.md — админ-API: обновить сейчас, обновить отстающих, скрыть, показать, удалить
 
 **Wave 7**
+
 - [x] 45.1-11-PLAN.md — UI: чистый модуль computersView, linkApi, гейт check-computers-view
 
 **Wave 8**
+
 - [x] 45.1-14-PLAN.md — UI: перепись «Компьютеров» (меню «⋮», состояние, «в сети»), гейт check-link-section
 
 **Wave 9**
+
 - [x] 45.1-12-PLAN.md — UI: LinkPage (модалки, обработчики, дебаунс)
 
 **Wave 10**
+
 - [x] 45.1-13-PLAN.md — сплошной прогон и живая проверка на Windows (checkpoint)
 
 ### Phase 46: Дизайн-прототипы чата и Link (design gate)
@@ -484,23 +494,69 @@ Plans:
   3. В прототипах нет реальных данных организации и людей (вымышленные имена и тексты).
 
 **Plans**: 16 plans
-
 Plans:
+**Wave 1**
+
 - [ ] 46-01-PLAN.md — гейт check-prototype.mjs
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
 - [ ] 46-02-PLAN.md — selftest мутантами, CI, README прототипа
+
+**Wave 3** *(blocked on Wave 2 completion)*
+
 - [ ] 46-03-PLAN.md — rubezh-1: токены трёх направлений, эмодзи, логотипы
+
+**Wave 4** *(blocked on Wave 3 completion)*
+
 - [ ] 46-04-PLAN.md — rubezh-1: R1-1…R1-4
+
+**Wave 5** *(blocked on Wave 4 completion)*
+
 - [ ] 46-05-PLAN.md — Рубеж 1 (checkpoint, выбор пользователя)
+
+**Wave 6** *(blocked on Wave 5 completion)*
+
 - [ ] 46-06-PLAN.md — index: оболочка, S-01…S-04
+
+**Wave 7** *(blocked on Wave 6 completion)*
+
 - [ ] 46-07-PLAN.md — index: лента, закреплённое, состояния (S-05, S-06, S-13, S-21)
+
+**Wave 8** *(blocked on Wave 7 completion)*
+
 - [ ] 46-08-PLAN.md — index: редактор и выбор эмодзи (S-07, S-09)
+
+**Wave 9** *(blocked on Wave 8 completion)*
+
 - [ ] 46-09-PLAN.md — index: облачко/меню, Информация, пересылка, подтверждения, поиск
+
+**Wave 10** *(blocked on Wave 9 completion)*
+
 - [ ] 46-10-PLAN.md — index: тост, уведомление, трей, Настройки, О программе
+
+**Wave 11** *(blocked on Wave 10 completion)*
+
 - [ ] 46-11-PLAN.md — index: служебные экраны и чат в браузерном Trackly
+
+**Wave 12** *(blocked on Wave 11 completion)*
+
 - [ ] 46-12-PLAN.md — index: модерация и полная карта S-01…S-23
+
+**Wave 13** *(blocked on Wave 12 completion)*
+
 - [ ] 46-13-PLAN.md — автогейты и дымовой прогон перед Рубежом 2
+
+**Wave 14** *(blocked on Wave 13 completion)*
+
 - [ ] 46-14-PLAN.md — Рубеж 2 (checkpoint, «утверждаю») и APPROVAL
+
+**Wave 15** *(blocked on Wave 14 completion)*
+
 - [ ] 46-15-PLAN.md — 46-LINK-DESIGN-SYSTEM.md
+
+**Wave 16** *(blocked on Wave 15 completion)*
+
 - [ ] 46-16-PLAN.md — D-35: согласие и правки требований (checkpoint)
 
 **UI hint**: yes
