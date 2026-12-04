@@ -11,8 +11,8 @@ use link_app::http_client::HttpError;
 use link_app::runtime::AppControl;
 use link_app::update::checker::BoxFuture;
 use link_app::update::{
-    BusyGuard, IdleProbe, Installer, Jitter, UpdateChecker, UpdateError, UpdateSource,
-    UpdateTimings,
+    BusyGuard, IdleProbe, Installer, Jitter, UpdateChecker, UpdateError, UpdateReasonKind,
+    UpdateSource, UpdateStateKind, UpdateStatus, UpdateTimings,
 };
 use link_proto::UpdateTarget;
 use tokio::sync::Notify;
@@ -147,6 +147,7 @@ struct Rig {
     control: Arc<FakeControl>,
     hint: Arc<Notify>,
     now: Arc<Notify>,
+    status: Arc<tokio::sync::watch::Sender<UpdateStatus>>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -173,6 +174,7 @@ fn start_with(source: FakeSource, window_hidden: bool, jitter: Arc<dyn Jitter>) 
     let control = Arc::new(FakeControl::default());
     let hint = Arc::new(Notify::new());
     let now = Arc::new(Notify::new());
+    let status = Arc::new(tokio::sync::watch::channel(UpdateStatus::default()).0);
     let checker = UpdateChecker {
         source: source.clone(),
         probe: probe.clone(),
@@ -183,6 +185,7 @@ fn start_with(source: FakeSource, window_hidden: bool, jitter: Arc<dyn Jitter>) 
         now: now.clone(),
         current_version: CURRENT.into(),
         timings: UpdateTimings::default(),
+        status: status.clone(),
     };
     let task = tokio::spawn(checker.run());
     Rig {
@@ -192,6 +195,7 @@ fn start_with(source: FakeSource, window_hidden: bool, jitter: Arc<dyn Jitter>) 
         control,
         hint,
         now,
+        status,
         task,
     }
 }
@@ -498,6 +502,7 @@ async fn spawn_if_supported_is_none_off_windows() {
         now: Arc::new(Notify::new()),
         current_version: CURRENT.into(),
         timings: UpdateTimings::default(),
+        status: Arc::new(tokio::sync::watch::channel(UpdateStatus::default()).0),
     };
     assert!(link_app::update::spawn_if_supported(checker).is_none());
 }
@@ -601,4 +606,186 @@ async fn install_failure_clears_pending_and_waits_for_poll() {
         "повторное скачивание на очередном опросе"
     );
     r.task.abort();
+}
+
+fn st(r: &Rig) -> UpdateStatus {
+    r.status.borrow().clone()
+}
+
+fn err_st(reason: UpdateReasonKind, build: &str) -> UpdateStatus {
+    UpdateStatus::error(reason, build)
+}
+
+/// D-09: успешное скачивание даёт downloaded с номером сборки.
+#[tokio::test(start_paused = true)]
+async fn status_downloaded_after_successful_download() {
+    let s = FakeSource::default();
+    s.script_check(Ok(Some(target("2.0.0"))));
+    let r = start(s, false);
+    assert_eq!(st(&r), UpdateStatus::default());
+    adv(secs(80)).await;
+    assert_eq!(
+        st(&r),
+        UpdateStatus::with_state(UpdateStateKind::Downloaded, "2.0.0")
+    );
+    r.task.abort();
+}
+
+/// Источник, чьё скачивание ждёт сигнала: виден промежуточный downloading.
+struct GatedSource {
+    gate: Arc<Notify>,
+}
+
+impl UpdateSource for GatedSource {
+    fn check<'a>(
+        &'a self,
+        _c: &'a str,
+    ) -> BoxFuture<'a, Result<Option<UpdateTarget>, UpdateError>> {
+        Box::pin(async { Ok(Some(target("2.0.0"))) })
+    }
+    fn download<'a>(&'a self, _t: &'a UpdateTarget) -> BoxFuture<'a, Result<PathBuf, UpdateError>> {
+        let g = self.gate.clone();
+        Box::pin(async move {
+            g.notified().await;
+            Ok(PathBuf::from("x.exe"))
+        })
+    }
+    fn installer(&self, _t: &UpdateTarget) -> Box<dyn Installer> {
+        Box::new(FakeInstaller(
+            Arc::new(AtomicUsize::new(0)),
+            Arc::new(AtomicBool::new(false)),
+        ))
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn status_downloading_visible_during_download() {
+    let gate = Arc::new(Notify::new());
+    let status = Arc::new(tokio::sync::watch::channel(UpdateStatus::default()).0);
+    let checker = UpdateChecker {
+        source: Arc::new(GatedSource { gate: gate.clone() }),
+        probe: Arc::new(FakeProbe {
+            hidden: AtomicBool::new(false),
+            action: AtomicBool::new(false),
+        }),
+        busy: BusyGuard::new(),
+        control: Arc::new(FakeControl::default()),
+        jitter: Arc::new(MidJitter),
+        hint: Arc::new(Notify::new()),
+        now: Arc::new(Notify::new()),
+        current_version: CURRENT.into(),
+        timings: UpdateTimings::default(),
+        status: status.clone(),
+    };
+    let task = tokio::spawn(checker.run());
+    adv(secs(80)).await;
+    assert_eq!(
+        *status.borrow(),
+        UpdateStatus::with_state(UpdateStateKind::Downloading, "2.0.0")
+    );
+    gate.notify_one();
+    adv(secs(1)).await;
+    assert_eq!(
+        *status.borrow(),
+        UpdateStatus::with_state(UpdateStateKind::Downloaded, "2.0.0")
+    );
+    task.abort();
+}
+
+async fn download_error_status(e: UpdateError) -> UpdateStatus {
+    let s = FakeSource::default();
+    s.script_check(Ok(Some(target("2.0.0"))));
+    s.script_download(Err(e));
+    let r = start(s, false);
+    adv(secs(80)).await;
+    let out = st(&r);
+    r.task.abort();
+    out
+}
+
+#[tokio::test(start_paused = true)]
+async fn status_error_reasons_map_by_error_kind() {
+    use link_proto::VerifyError;
+    let d = UpdateReasonKind::Download;
+    let sg = UpdateReasonKind::Signature;
+    assert_eq!(
+        download_error_status(UpdateError::Http(HttpError::Network)).await,
+        err_st(d, "2.0.0")
+    );
+    assert_eq!(
+        download_error_status(UpdateError::SizeExceeded).await,
+        err_st(d, "2.0.0")
+    );
+    assert_eq!(
+        download_error_status(UpdateError::Io("x".into())).await,
+        err_st(d, "2.0.0")
+    );
+    assert_eq!(
+        download_error_status(UpdateError::HashMismatch).await,
+        err_st(sg, "2.0.0")
+    );
+    let v: VerifyError = VerifyError::BadSignature;
+    assert_eq!(
+        download_error_status(UpdateError::Verify(v)).await,
+        err_st(sg, "2.0.0")
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn status_installing_then_install_error() {
+    let s = FakeSource::default();
+    s.fail_install.store(true, Ordering::SeqCst);
+    s.script_check(Ok(Some(target("2.0.0"))));
+    s.script_check(Ok(Some(target("2.0.0"))));
+    let r = start(s, true);
+    adv(secs(80)).await;
+    adv(secs(40)).await;
+    assert_eq!(r.source.installs(), 1);
+    assert_eq!(st(&r), err_st(UpdateReasonKind::Install, "2.0.0"));
+    r.task.abort();
+}
+
+#[tokio::test(start_paused = true)]
+async fn status_resets_when_assignment_removed() {
+    let s = FakeSource::default();
+    s.script_check(Ok(Some(target("2.0.0"))));
+    let r = start(s, false);
+    adv(secs(80)).await;
+    assert_eq!(st(&r).state, Some(UpdateStateKind::Downloaded));
+    r.hint.notify_one();
+    adv(secs(130)).await;
+    assert_eq!(st(&r), UpdateStatus::default());
+    r.task.abort();
+}
+
+/// D-02: 503 ждёт около 30 с, а не 60-секундную единицу backoff.
+#[tokio::test(start_paused = true)]
+async fn busy_503_retries_after_about_thirty_seconds() {
+    let s = FakeSource::default();
+    s.script_check(Err(UpdateError::Http(HttpError::Server(503))));
+    let r = start(s, true);
+    adv(secs(80)).await;
+    assert_eq!(r.source.checks(), 1);
+    // 30 с + джиттер до 15 с (середина = 7,5 с): к 38 с повтор уже был.
+    adv(secs(40)).await;
+    assert_eq!(r.source.checks(), 2, "повтор после 503 около 30 с");
+    r.task.abort();
+}
+
+/// Прочая сетевая ошибка идёт прежним backoff: за 40 с повтора нет.
+#[tokio::test(start_paused = true)]
+async fn other_error_keeps_backoff() {
+    let s = FakeSource::default();
+    s.script_check(Err(UpdateError::Http(HttpError::Network)));
+    let r = start(s, true);
+    adv(secs(80)).await;
+    assert_eq!(r.source.checks(), 1);
+    adv(secs(40)).await;
+    assert_eq!(r.source.checks(), 1, "backoff длиннее busy_retry");
+    r.task.abort();
+}
+
+#[test]
+fn busy_retry_default_is_thirty_seconds() {
+    assert_eq!(UpdateTimings::default().busy_retry, secs(30));
 }

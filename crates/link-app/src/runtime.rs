@@ -93,6 +93,8 @@ pub struct TauriSink {
     update_hint: Arc<Notify>,
     /// Сигнал «обновить сейчас» (D-05); в webview не уходит.
     update_now: Arc<Notify>,
+    /// Последнее состояние обновления (D-09); живёт дольше перезапусков чекера.
+    update_status: Arc<tokio::sync::watch::Sender<crate::update::UpdateStatus>>,
 }
 
 impl TauriSink {
@@ -109,6 +111,9 @@ impl TauriSink {
             last_user: StdMutex::new(None),
             update_hint: Arc::new(Notify::new()),
             update_now: Arc::new(Notify::new()),
+            update_status: Arc::new(
+                tokio::sync::watch::channel(crate::update::UpdateStatus::default()).0,
+            ),
         }
     }
 
@@ -118,6 +123,14 @@ impl TauriSink {
 
     pub fn update_hint_signal(&self) -> Arc<Notify> {
         self.update_hint.clone()
+    }
+
+    pub fn update_status_tx(&self) -> Arc<tokio::sync::watch::Sender<crate::update::UpdateStatus>> {
+        self.update_status.clone()
+    }
+
+    pub fn update_status_rx(&self) -> tokio::sync::watch::Receiver<crate::update::UpdateStatus> {
+        self.update_status.subscribe()
     }
 
     pub fn update_now_signal(&self) -> Arc<Notify> {
@@ -327,6 +340,7 @@ impl Runtime {
                 now: self.sink.update_now_signal(),
                 current_version: app.package_info().version.to_string(),
                 timings: UpdateTimings::default(),
+                status: self.sink.update_status_tx(),
             })
         });
         let mut slot = self.update_task.lock().unwrap_or_else(|p| p.into_inner());

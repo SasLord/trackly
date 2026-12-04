@@ -5,6 +5,7 @@ pub mod checker;
 pub mod download;
 pub mod idle;
 pub mod install;
+pub mod status;
 pub mod verify;
 
 pub use checker::{
@@ -19,6 +20,7 @@ pub use idle::{
     IdleProbe, TauriIdleProbe, FORM_ACTIVITY_TTL,
 };
 pub use install::{install_when_ready, Installer, INSTALLER_ARGS};
+pub use status::{reason_for_download_error, UpdateReasonKind, UpdateStateKind, UpdateStatus};
 pub use verify::{verify_file, verify_target};
 
 use crate::http_client::HttpError;

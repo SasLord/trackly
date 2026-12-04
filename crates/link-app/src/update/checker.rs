@@ -12,10 +12,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use link_proto::{UpdateTarget, LINK_DEVICE_BANNED};
-use tokio::sync::Notify;
+use tokio::sync::{watch, Notify};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
+use super::status::{reason_for_download_error, UpdateReasonKind, UpdateStateKind, UpdateStatus};
 use super::{install_when_ready, is_idle, BusyGuard, IdleProbe, Installer, UpdateError};
 use crate::backoff::Backoff;
 use crate::http_client::HttpError;
@@ -34,6 +35,8 @@ pub struct UpdateTimings {
     pub idle_recheck: Duration,
     /// Единица паузы после ошибки: `Backoff` даёт 1..30 таких единиц.
     pub retry_unit: Duration,
+    /// Пауза после ответа сервера 503 (занят раздачей, D-02), вместо `retry_unit` * backoff.
+    pub busy_retry: Duration,
 }
 
 impl Default for UpdateTimings {
@@ -46,6 +49,7 @@ impl Default for UpdateTimings {
             poll_shift_max: Duration::from_secs(30 * 60),
             idle_recheck: Duration::from_secs(30),
             retry_unit: Duration::from_secs(60),
+            busy_retry: Duration::from_secs(30),
         }
     }
 }
@@ -136,6 +140,8 @@ pub struct UpdateChecker {
     pub now: Arc<Notify>,
     pub current_version: String,
     pub timings: UpdateTimings,
+    /// Последнее состояние обновления для канала устройства (D-09).
+    pub status: Arc<watch::Sender<UpdateStatus>>,
 }
 
 struct Pending {
@@ -151,6 +157,11 @@ fn discard(pending: &mut Option<Pending>) {
     if let Some(p) = pending.take() {
         let _ = std::fs::remove_file(&p.path);
     }
+}
+
+/// Сервер ответил 503: занят массовой раздачей.
+fn is_busy(e: &UpdateError) -> bool {
+    matches!(e, UpdateError::Http(HttpError::Server(503)))
 }
 
 fn same_target(a: &UpdateTarget, b: &UpdateTarget) -> bool {
@@ -175,6 +186,25 @@ async fn sleep_opt(at: Option<Instant>) {
 }
 
 impl UpdateChecker {
+    /// Обновить статус; приёмники будят только при реальном изменении.
+    fn publish(&self, s: UpdateStatus) {
+        self.status.send_if_modified(|cur| {
+            if *cur == s {
+                false
+            } else {
+                *cur = s;
+                true
+            }
+        });
+    }
+
+    fn busy_delay(&self) -> Duration {
+        self.timings.busy_retry
+            + self
+                .jitter
+                .range(Duration::ZERO, self.timings.busy_retry / 2)
+    }
+
     fn poll_delay(&self) -> Duration {
         self.timings.poll_interval
             + self
@@ -228,8 +258,12 @@ impl UpdateChecker {
                         }
                         Err(e) => {
                             tracing::warn!("проверка обновлений не удалась: {e}");
-                            let wait = backoff.next_delay(self.jitter.unit()).as_secs_f64();
-                            next_check = Instant::now() + t.retry_unit.mul_f64(wait);
+                            if is_busy(&e) {
+                                next_check = Instant::now() + self.busy_delay();
+                            } else {
+                                let wait = backoff.next_delay(self.jitter.unit()).as_secs_f64();
+                                next_check = Instant::now() + t.retry_unit.mul_f64(wait);
+                            }
                         }
                     }
                 }
@@ -247,7 +281,8 @@ impl UpdateChecker {
                             }
                             Err(e) => {
                                 tracing::warn!("перепроверка перед установкой не удалась: {e}");
-                                recheck_after = Some(Instant::now() + t.retry_unit);
+                                recheck_after = Some(Instant::now()
+                                    + if is_busy(&e) { self.busy_delay() } else { t.retry_unit });
                                 continue;
                             }
                             Ok(Some(cur))
@@ -267,11 +302,14 @@ impl UpdateChecker {
                         }
                         let Some(p) = pending.as_ref() else { continue };
                         let installer = self.source.installer(&p.target);
+                        let build = p.target.version.clone();
+                        self.publish(UpdateStatus::with_state(UpdateStateKind::Installing, &build));
                         match install_when_ready(&*installer, &p.path, &*self.control).await {
                             Ok(()) => return,
                             Err(UpdateError::Unsupported) => return,
                             Err(e) => {
                                 tracing::warn!("установка обновления не удалась: {e}");
+                                self.publish(UpdateStatus::error(UpdateReasonKind::Install, &build));
                                 pending = None;
                             }
                         }
@@ -285,10 +323,12 @@ impl UpdateChecker {
     async fn check_once(&self, pending: &mut Option<Pending>) -> Result<(), UpdateError> {
         let Some(target) = self.source.check(&self.current_version).await? else {
             discard(pending);
+            self.publish(UpdateStatus::default());
             return Ok(());
         };
         if target.version == self.current_version {
             discard(pending);
+            self.publish(UpdateStatus::default());
             return Ok(());
         }
         if let Some(p) = pending.as_mut() {
@@ -300,7 +340,24 @@ impl UpdateChecker {
         // Цель сменилась: прежняя сборка уже не назначена. Её файл удалит успешная загрузка
         // новой (`download_installer`), а при неудаче pending не должен указывать на него.
         *pending = None;
-        let path = self.source.download(&target).await?;
+        self.publish(UpdateStatus::with_state(
+            UpdateStateKind::Downloading,
+            &target.version,
+        ));
+        let path = match self.source.download(&target).await {
+            Ok(p) => p,
+            Err(e) => {
+                self.publish(UpdateStatus::error(
+                    reason_for_download_error(&e),
+                    &target.version,
+                ));
+                return Err(e);
+            }
+        };
+        self.publish(UpdateStatus::with_state(
+            UpdateStateKind::Downloaded,
+            &target.version,
+        ));
         *pending = Some(Pending {
             target,
             path,
