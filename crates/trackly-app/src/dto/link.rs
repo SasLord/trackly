@@ -137,6 +137,30 @@ pub struct RevokeResultDto {
     pub revoked: i32,
 }
 
+/// Итог «Обновить сейчас» (D-05): `delivered` — сигнал ушёл на живое соединение.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateNowResultDto {
+    pub delivered: bool,
+}
+
+/// Итог массового обновления отстающих (D-08).
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateLaggingResultDto {
+    pub signaled: i32,
+    pub queued: i32,
+    pub skipped: i32,
+}
+
+/// Итог удаления компьютеров (D-16).
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteDevicesResultDto {
+    pub deleted: i32,
+    pub skipped_online: i32,
+}
+
 /// Сборка Link в списке админки (Phase 45, UPD-02).
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]

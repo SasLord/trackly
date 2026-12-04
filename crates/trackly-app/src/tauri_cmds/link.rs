@@ -16,16 +16,17 @@
 
 use crate::context::AppCtx;
 use crate::dto::link::{
-    BannedDeviceDto, CreateInviteRequest, InviteIssuedDto, InviteRowDto, LinkBuildDto,
-    LinkBuildUploadDto, LinkDeviceRowDto, LinkLoginRowDto, LinkTestMemberDto, RevokeResultDto,
-    UserLinkStatusDto,
+    BannedDeviceDto, CreateInviteRequest, DeleteDevicesResultDto, InviteIssuedDto, InviteRowDto,
+    LinkBuildDto, LinkBuildUploadDto, LinkDeviceRowDto, LinkLoginRowDto, LinkTestMemberDto,
+    RevokeResultDto, UpdateLaggingResultDto, UpdateNowResultDto, UserLinkStatusDto,
 };
+use crate::server::link_hub::LinkSignal;
 use crate::server::tls;
 use crate::services::link_build_frame::{parse_frame, FrameError, ParsedFrame};
 use crate::services::link_build_service::{
     AssignSource, BuildError, BuildRow, Channel, SubjectKind,
 };
-use crate::services::link_service::ttl_hours_to_secs;
+use crate::services::link_service::{ttl_hours_to_secs, update_now_block};
 use crate::tauri_cmds::users::resolve_tauri_identity;
 use trackly_core::auth::{authorize, Action, Identity};
 use trackly_core::error::AppError;
@@ -132,22 +133,128 @@ pub async fn build_link_devices_all(
     caller: &Identity,
 ) -> Result<Vec<LinkDeviceRowDto>, AppError> {
     require_admin(caller)?;
+    device_rows(ctx).await
+}
+
+/// Общий сборщик списка (без авторизации): канал и целевая версия, присутствие
+/// из хаба (D-13), причина недоступности «Обновить сейчас» единой формулой (D-07)
+/// уже ПОСЛЕ подмешивания целевой версии.
+async fn device_rows(ctx: &AppCtx) -> Result<Vec<LinkDeviceRowDto>, AppError> {
     let mut rows = ctx.link.list_device_dtos().await?;
     let info = ctx.link_builds.resolve_many_info().await?;
     for row in rows.iter_mut() {
-        if !crate::services::link_service::is_windows_os(&row.os) {
-            continue;
+        if crate::services::link_service::is_windows_os(&row.os) {
+            if let Some(i) = info.get(&row.device_id) {
+                row.channel = Some(i.channel.as_str().to_string());
+                row.channel_source = i.source.map(|s| match s {
+                    AssignSource::Device => "device".to_string(),
+                    AssignSource::User => "user".to_string(),
+                });
+                row.target_version = i.version.clone();
+            }
         }
-        if let Some(i) = info.get(&row.device_id) {
-            row.channel = Some(i.channel.as_str().to_string());
-            row.channel_source = i.source.map(|s| match s {
-                AssignSource::Device => "device".to_string(),
-                AssignSource::User => "user".to_string(),
-            });
-            row.target_version = i.version.clone();
-        }
+        row.online = ctx.link_hub.is_online(&row.device_id);
+        row.update_now_block = update_now_block(row).map(String::from);
     }
     Ok(rows)
+}
+
+/// D-05/D-07: «Обновить сейчас» одному компьютеру. Установка всё равно только
+/// в простое на клиенте; принудительной установки нет.
+pub async fn build_link_devices_update_now(
+    ctx: &AppCtx,
+    caller: &Identity,
+    device_id: String,
+) -> Result<UpdateNowResultDto, AppError> {
+    require_admin(caller)?;
+    let rows = device_rows(ctx).await?;
+    let Some(row) = rows.iter().find(|r| r.device_id == device_id) else {
+        return Err(AppError::NotFound {
+            entity: "link_device",
+            id: 0,
+        });
+    };
+    if let Some(code) = update_now_block(row) {
+        return Err(validation("deviceId", code));
+    }
+    let ids = [device_id];
+    ctx.link_builds.mark_update_now(&ids).await?;
+    let n = ctx.link_hub.signal_devices(&ids, LinkSignal::UpdateNow);
+    Ok(UpdateNowResultDto { delivered: n > 0 })
+}
+
+/// D-08: массовое обновление отстающих. Онлайн получают UpdateHint (разброс
+/// 0-2 мин решает клиент, D-02), офлайн получают отметку (D-06).
+pub async fn build_link_devices_update_lagging(
+    ctx: &AppCtx,
+    caller: &Identity,
+    device_ids: Vec<String>,
+) -> Result<UpdateLaggingResultDto, AppError> {
+    require_admin(caller)?;
+    let rows = device_rows(ctx).await?;
+    let mut seen: Vec<String> = Vec::new();
+    let (mut online, mut offline) = (Vec::<String>::new(), Vec::<String>::new());
+    let mut skipped = 0i32;
+    for id in device_ids {
+        if seen.contains(&id) {
+            continue;
+        }
+        seen.push(id.clone());
+        match rows.iter().find(|r| r.device_id == id) {
+            Some(r) if update_now_block(r).is_none() => {
+                if r.online {
+                    online.push(id);
+                } else {
+                    offline.push(id);
+                }
+            }
+            _ => skipped += 1,
+        }
+    }
+    let signaled = ctx.link_hub.signal_devices(&online, LinkSignal::UpdateHint);
+    let queued = if offline.is_empty() {
+        0
+    } else {
+        ctx.link_builds.mark_update_now(&offline).await?
+    };
+    let to_i32 = |n: usize| i32::try_from(n).unwrap_or(i32::MAX);
+    Ok(UpdateLaggingResultDto {
+        signaled: to_i32(signaled),
+        queued: to_i32(queued),
+        skipped,
+    })
+}
+
+pub async fn build_link_devices_hide(
+    ctx: &AppCtx,
+    caller: &Identity,
+    device_id: String,
+) -> Result<(), AppError> {
+    require_admin(caller)?;
+    ctx.link.hide_device(&device_id).await
+}
+
+pub async fn build_link_devices_show(
+    ctx: &AppCtx,
+    caller: &Identity,
+    device_id: String,
+) -> Result<(), AppError> {
+    require_admin(caller)?;
+    ctx.link.show_device(&device_id).await
+}
+
+/// D-16/D-17: стирает ровно перечисленные записи (правило stale сервер не пересчитывает).
+pub async fn build_link_devices_delete(
+    ctx: &AppCtx,
+    caller: &Identity,
+    device_ids: Vec<String>,
+) -> Result<DeleteDevicesResultDto, AppError> {
+    require_admin(caller)?;
+    let out = ctx.link.delete_devices(&device_ids).await?;
+    Ok(DeleteDevicesResultDto {
+        deleted: i32::try_from(out.deleted).unwrap_or(i32::MAX),
+        skipped_online: i32::try_from(out.skipped_online).unwrap_or(i32::MAX),
+    })
 }
 
 pub async fn build_link_devices_ban(
@@ -486,6 +593,56 @@ pub async fn link_devices_ban(
 ) -> Result<(), AppError> {
     let caller = resolve_tauri_identity(state.inner()).await?;
     build_link_devices_ban(state.inner(), &caller, device_id).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn link_devices_update_now(
+    state: tauri::State<'_, AppCtx>,
+    device_id: String,
+) -> Result<UpdateNowResultDto, AppError> {
+    let caller = resolve_tauri_identity(state.inner()).await?;
+    build_link_devices_update_now(state.inner(), &caller, device_id).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn link_devices_update_lagging(
+    state: tauri::State<'_, AppCtx>,
+    device_ids: Vec<String>,
+) -> Result<UpdateLaggingResultDto, AppError> {
+    let caller = resolve_tauri_identity(state.inner()).await?;
+    build_link_devices_update_lagging(state.inner(), &caller, device_ids).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn link_devices_hide(
+    state: tauri::State<'_, AppCtx>,
+    device_id: String,
+) -> Result<(), AppError> {
+    let caller = resolve_tauri_identity(state.inner()).await?;
+    build_link_devices_hide(state.inner(), &caller, device_id).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn link_devices_show(
+    state: tauri::State<'_, AppCtx>,
+    device_id: String,
+) -> Result<(), AppError> {
+    let caller = resolve_tauri_identity(state.inner()).await?;
+    build_link_devices_show(state.inner(), &caller, device_id).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn link_devices_delete(
+    state: tauri::State<'_, AppCtx>,
+    device_ids: Vec<String>,
+) -> Result<DeleteDevicesResultDto, AppError> {
+    let caller = resolve_tauri_identity(state.inner()).await?;
+    build_link_devices_delete(state.inner(), &caller, device_ids).await
 }
 
 #[tauri::command]

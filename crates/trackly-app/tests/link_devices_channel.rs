@@ -276,3 +276,204 @@ async fn list_requires_admin() {
         assert_eq!(st, StatusCode::FORBIDDEN);
     }
 }
+
+// --- Plan 45.1-10: действия администратора -----------------------------------
+
+async fn act(f: &Fx, route: &str, cookie: Option<&str>, body: Value) -> (StatusCode, Value) {
+    let mut b = Request::builder()
+        .method("POST")
+        .uri(format!("/api/v1/{route}"))
+        .header(header::CONTENT_TYPE, "application/json");
+    if let Some(c) = cookie {
+        b = b.header(header::COOKIE, c);
+    }
+    let mut req = b.body(Body::from(body.to_string())).unwrap();
+    req.extensions_mut().insert(ConnectInfo::<SocketAddr>(
+        "192.0.2.55:4000".parse().unwrap(),
+    ));
+    let res = f.app.clone().oneshot(req).await.unwrap();
+    let st = res.status();
+    let bytes = axum::body::to_bytes(res.into_body(), 1 << 22)
+        .await
+        .unwrap();
+    let v = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    (st, v)
+}
+
+async fn as_admin(f: &Fx, route: &str, body: Value) -> (StatusCode, Value) {
+    act(f, route, Some(&f.admin_cookie), body).await
+}
+
+async fn set_client_version(ctx: &AppCtx, id: &str, ver: &str) {
+    let (id, ver) = (id.to_string(), ver.to_string());
+    ctx.writer
+        .execute(move |conn| {
+            conn.execute(
+                "UPDATE link_devices SET client_version = ?2 WHERE device_id = ?1",
+                rusqlite::params![id, ver],
+            )
+            .map_err(map_rusqlite)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn list_shows_presence_and_block_reason() {
+    let f = fx().await;
+    two_builds(&f).await;
+    add_device(&f.ctx, PC1, "PC-EXAMPLE-01", "windows", None).await;
+    add_device(&f.ctx, PC2, "PC-EXAMPLE-02", "windows", None).await;
+    add_device(&f.ctx, MAC, "MAC-EXAMPLE-01", "macos", None).await;
+    set_client_version(&f.ctx, PC2, "0.0.1").await;
+    let _reg = f.ctx.link_hub.register_device(PC1);
+    let r1 = row(&f, PC1).await;
+    assert_eq!(r1["online"], true);
+    assert_eq!(r1["updateNowBlock"], Value::Null);
+    let r2 = row(&f, PC2).await;
+    assert_eq!(r2["online"], false);
+    assert_eq!(r2["updateNowBlock"], "up_to_date");
+    assert_eq!(row(&f, MAC).await["updateNowBlock"], "unsupported_os");
+}
+
+#[tokio::test]
+async fn update_now_online_delivers_signal_and_marks() {
+    let f = fx().await;
+    two_builds(&f).await;
+    add_device(&f.ctx, PC1, "PC-EXAMPLE-01", "windows", None).await;
+    let mut reg = f.ctx.link_hub.register_device(PC1);
+    let (st, v) = as_admin(&f, "link_devices_update_now", json!({ "deviceId": PC1 })).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["delivered"], true);
+    assert_eq!(
+        reg.signals.try_recv().unwrap(),
+        trackly_app::server::link_hub::LinkSignal::UpdateNow
+    );
+    assert_eq!(row(&f, PC1).await["updateNowPending"], true);
+}
+
+#[tokio::test]
+async fn update_now_offline_marks_and_second_call_is_refused() {
+    let f = fx().await;
+    two_builds(&f).await;
+    add_device(&f.ctx, PC1, "PC-EXAMPLE-01", "windows", None).await;
+    let (st, v) = as_admin(&f, "link_devices_update_now", json!({ "deviceId": PC1 })).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(v["delivered"], false);
+    let r = row(&f, PC1).await;
+    assert_eq!(r["updateNowPending"], true);
+    assert_eq!(r["online"], false);
+    assert_eq!(r["updateNowBlock"], "pending");
+    let (st, _) = as_admin(&f, "link_devices_update_now", json!({ "deviceId": PC1 })).await;
+    assert_ne!(st, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn update_now_refused_for_every_block_reason_without_side_effects() {
+    let f = fx().await;
+    add_device(&f.ctx, PC1, "PC-EXAMPLE-01", "windows", None).await;
+    // Сборки нет: no_build.
+    let mut reg = f.ctx.link_hub.register_device(PC1);
+    let (st, _) = as_admin(&f, "link_devices_update_now", json!({ "deviceId": PC1 })).await;
+    assert_ne!(st, StatusCode::OK, "no_build");
+    two_builds(&f).await;
+    add_device(&f.ctx, PC2, "PC-EXAMPLE-02", "windows", None).await;
+    set_client_version(&f.ctx, PC2, "0.0.1").await;
+    add_device(&f.ctx, MAC, "MAC-EXAMPLE-01", "macos", None).await;
+    add_device(&f.ctx, LNX, "LNX-EXAMPLE-01", "linux", None).await;
+    f.ctx.link.ban_device(PC1, 0).await.unwrap();
+    for id in [PC1, PC2, MAC, LNX] {
+        let (st, _) = as_admin(&f, "link_devices_update_now", json!({ "deviceId": id })).await;
+        assert_ne!(st, StatusCode::OK, "{id}");
+        assert_eq!(row(&f, id).await["updateNowPending"], false, "{id}");
+    }
+    assert!(reg.signals.try_recv().is_err(), "сигнал не должен уходить");
+    let (st, _) = as_admin(
+        &f,
+        "link_devices_update_now",
+        json!({ "deviceId": "нет-такого" }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn update_lagging_counts_signaled_queued_skipped() {
+    let f = fx().await;
+    two_builds(&f).await;
+    add_device(&f.ctx, PC1, "PC-EXAMPLE-01", "windows", None).await;
+    add_device(&f.ctx, PC2, "PC-EXAMPLE-02", "windows", None).await;
+    add_device(&f.ctx, PC3, "PC-EXAMPLE-03", "windows", None).await;
+    set_client_version(&f.ctx, PC3, "0.0.1").await;
+    let mut reg = f.ctx.link_hub.register_device(PC1);
+    let (st, v) = as_admin(
+        &f,
+        "link_devices_update_lagging",
+        json!({ "deviceIds": [PC1, PC2, PC3, "нет-такого"] }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(
+        (
+            v["signaled"].clone(),
+            v["queued"].clone(),
+            v["skipped"].clone()
+        ),
+        (json!(1), json!(1), json!(2))
+    );
+    assert_eq!(
+        reg.signals.try_recv().unwrap(),
+        trackly_app::server::link_hub::LinkSignal::UpdateHint
+    );
+    assert!(reg.signals.try_recv().is_err());
+    assert_eq!(row(&f, PC1).await["updateNowPending"], false);
+    assert_eq!(row(&f, PC2).await["updateNowPending"], true);
+}
+
+#[tokio::test]
+async fn hide_show_and_delete_skip_online() {
+    let f = fx().await;
+    add_device(&f.ctx, PC1, "PC-EXAMPLE-01", "windows", None).await;
+    add_device(&f.ctx, PC2, "PC-EXAMPLE-02", "windows", None).await;
+    let (st, _) = as_admin(&f, "link_devices_hide", json!({ "deviceId": PC1 })).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(row(&f, PC1).await["hidden"], true);
+    let (st, _) = as_admin(&f, "link_devices_show", json!({ "deviceId": PC1 })).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(row(&f, PC1).await["hidden"], false);
+    let _reg = f.ctx.link_hub.register_device(PC2);
+    let (st, v) = as_admin(
+        &f,
+        "link_devices_delete",
+        json!({ "deviceIds": [PC1, PC2] }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    assert_eq!(
+        (v["deleted"].clone(), v["skippedOnline"].clone()),
+        (json!(1), json!(1))
+    );
+    let (_, bytes) = list(&f, Some(&f.admin_cookie)).await;
+    let rows: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(rows.as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn new_actions_require_admin() {
+    let f = fx().await;
+    for (route, body) in [
+        ("link_devices_update_now", json!({ "deviceId": "x" })),
+        ("link_devices_update_lagging", json!({ "deviceIds": ["x"] })),
+        ("link_devices_hide", json!({ "deviceId": "x" })),
+        ("link_devices_show", json!({ "deviceId": "x" })),
+        ("link_devices_delete", json!({ "deviceIds": ["x"] })),
+    ] {
+        let (st, _) = act(&f, route, None, body.clone()).await;
+        assert_eq!(st, StatusCode::UNAUTHORIZED, "{route}");
+        for c in [&f.manager_cookie, &f.employee_cookie] {
+            let (st, _) = act(&f, route, Some(c), body.clone()).await;
+            assert_eq!(st, StatusCode::FORBIDDEN, "{route}");
+        }
+    }
+}
