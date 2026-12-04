@@ -91,6 +91,8 @@ pub struct TauriSink {
     last_user: StdMutex<Option<String>>,
     /// Сигнал `update_hint` для проверки обновлений (D-08); в webview не уходит (D-07).
     update_hint: Arc<Notify>,
+    /// Сигнал «обновить сейчас» (D-05); в webview не уходит.
+    update_now: Arc<Notify>,
 }
 
 impl TauriSink {
@@ -106,6 +108,7 @@ impl TauriSink {
             }),
             last_user: StdMutex::new(None),
             update_hint: Arc::new(Notify::new()),
+            update_now: Arc::new(Notify::new()),
         }
     }
 
@@ -115,6 +118,10 @@ impl TauriSink {
 
     pub fn update_hint_signal(&self) -> Arc<Notify> {
         self.update_hint.clone()
+    }
+
+    pub fn update_now_signal(&self) -> Arc<Notify> {
+        self.update_now.clone()
     }
 
     /// Последнее отправленное событие (ответ `link_get_state`).
@@ -166,6 +173,10 @@ impl EventSink for TauriSink {
 
     fn update_hint(&self) {
         self.update_hint.notify_one();
+    }
+
+    fn update_now(&self) {
+        self.update_now.notify_one();
     }
 }
 
@@ -313,6 +324,7 @@ impl Runtime {
                 control: self.control.clone(),
                 jitter: Arc::new(RandomJitter),
                 hint: self.sink.update_hint_signal(),
+                now: self.sink.update_now_signal(),
                 current_version: app.package_info().version.to_string(),
                 timings: UpdateTimings::default(),
             })
