@@ -27,7 +27,7 @@ See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 Phase: 45 (link) — EXECUTED, verification human_needed
 Plan: 17 of 17
 Status: 45-VERIFICATION.md = human_needed (4/5 критериев, 0 gaps); живая UAT: UI «Сборки» и автообновление Windows пройдены, GPO/ручная установка вне домена/DMG/AppImage — UNVERIFIED (решение пользователя); 45-REVIEW.md: 0 critical, 11 WR — все исправлены (45-REVIEW-FIX.md, 2026-12-04); живьём перепроверить WR-02, WR-03, WR-06, WR-11; секреты подписи → GitHub Environment (действие человека)
-Last activity: 2026-12-04 -- Phase 45 executed 17/17, verification human_needed
+Last activity: 2026-12-04 -- Phase 45.1 context gathered (17 решений D-01..D-17)
 
 **Отложено из фазы 44 (живая проверка, код есть):** LNK-03 автозапуск после перезагрузки (п.12), LNK-05 RDS (п.17), LNK-11 Linux GNOME (п.18–19) — см. `.planning/phases/44-link/44-HUMAN-UAT.md`. Проверить вместе с пилотом установки (Фаза 42, DST-06) по `docs/pilot/WINDOWS-NETWORK-GUIDE.md`.
 
@@ -1552,8 +1552,8 @@ Nyquist-покрытия; тройное дублирование предика
 ## Session Continuity
 
 Last session: 2026-11-26
-Stopped at: Phase 44 context gathered
-Resume file: .planning/phases/44-link/44-CONTEXT.md
+Stopped at: Phase 45.1 context gathered
+Resume file: .planning/phases/45.1-link-updates-delivery-and-computers-ux/45.1-CONTEXT.md
 
 None
 
