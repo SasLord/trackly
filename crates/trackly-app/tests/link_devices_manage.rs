@@ -159,3 +159,211 @@ fn update_now_block_codes_and_priority() {
     r.online = true;
     assert_eq!(update_now_block(&r), None);
 }
+
+async fn exec(ctx: &AppCtx, sql: &'static str, id: &str) {
+    let id = id.to_string();
+    ctx.writer
+        .execute(move |conn| {
+            conn.execute(sql, [&id]).map_err(map_rusqlite)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+async fn count(ctx: &AppCtx, sql: &'static str, id: &str) -> i64 {
+    let id = id.to_string();
+    ctx.writer
+        .execute(move |conn| {
+            conn.query_row(sql, [&id], |r| r.get(0))
+                .map_err(map_rusqlite)
+        })
+        .await
+        .unwrap()
+}
+
+fn with_events(
+    ctx: &AppCtx,
+) -> (
+    trackly_app::services::link_service::LinkService,
+    tokio::sync::broadcast::Receiver<trackly_app::dto::printer::WsEvent>,
+) {
+    let (tx, rx) = tokio::sync::broadcast::channel(256);
+    let svc = trackly_app::services::link_service::LinkService::new(
+        ctx.writer.clone(),
+        ctx.readers.clone(),
+        ctx.clock.clone(),
+        ctx.link_hub.clone(),
+    )
+    .with_ws_tx(std::sync::Arc::new(tx));
+    (svc, rx)
+}
+
+#[tokio::test]
+async fn hide_show_roundtrip_and_not_found() {
+    let (ctx, _d) = build_ctx().await;
+    let (svc, mut rx) = with_events(&ctx);
+    add(&ctx, PC1, "PC-EXAMPLE-01", "windows", 100).await;
+    svc.hide_device(PC1).await.unwrap();
+    assert!(row(&ctx, PC1).await.hidden);
+    assert!(rx.try_recv().is_ok());
+    svc.hide_device(PC1).await.unwrap();
+    assert!(rx.try_recv().is_err(), "повтор не даёт события");
+    svc.show_device(PC1).await.unwrap();
+    assert!(!row(&ctx, PC1).await.hidden);
+    assert!(rx.try_recv().is_ok());
+    assert!(svc.hide_device("no-such").await.is_err());
+}
+
+#[tokio::test]
+async fn channel_open_unhides_and_reports_pending_update() {
+    let (ctx, _d) = build_ctx().await;
+    add(&ctx, PC1, "PC-EXAMPLE-01", "windows", 100).await;
+    ctx.link.hide_device(PC1).await.unwrap();
+    assert!(!ctx.link.device_channel_opened(PC1).await.unwrap());
+    assert!(!row(&ctx, PC1).await.hidden, "скрытый ПК снова в списке");
+    exec(
+        &ctx,
+        "UPDATE link_devices SET update_now_at_utc = 5 WHERE device_id = ?1",
+        PC1,
+    )
+    .await;
+    assert!(ctx.link.device_channel_opened(PC1).await.unwrap());
+}
+
+#[tokio::test]
+async fn delete_devices_skips_online_and_cleans_dependents() {
+    let (ctx, _d) = build_ctx().await;
+    let (svc, mut rx) = with_events(&ctx);
+    for (id, h) in [
+        (PC1, "PC-EXAMPLE-01"),
+        (PC2, "PC-EXAMPLE-02"),
+        (PC3, "PC-EXAMPLE-03"),
+    ] {
+        add(&ctx, id, h, "windows", 100).await;
+        exec(
+            &ctx,
+            "INSERT INTO link_channel_assignments (kind, subject_id, channel, added_at_utc) \
+             VALUES ('device', ?1, 'test', 1)",
+            id,
+        )
+        .await;
+    }
+    // Назначение пользователя с тем же текстовым ключом не трогается.
+    exec(
+        &ctx,
+        "INSERT INTO link_channel_assignments (kind, subject_id, channel, added_at_utc) \
+         VALUES ('user', ?1, 'test', 1)",
+        PC1,
+    )
+    .await;
+    let _reg = ctx.link_hub.register_device(PC2);
+    let out = svc
+        .delete_devices(&[PC1.to_string(), PC2.to_string(), PC3.to_string()])
+        .await
+        .unwrap();
+    assert_eq!((out.deleted, out.skipped_online), (2, 1));
+    assert_eq!(
+        count(
+            &ctx,
+            "SELECT COUNT(*) FROM link_devices WHERE device_id = ?1",
+            PC1
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        count(
+            &ctx,
+            "SELECT COUNT(*) FROM link_devices WHERE device_id = ?1",
+            PC2
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        count(
+            &ctx,
+            "SELECT COUNT(*) FROM link_devices WHERE device_id = ?1",
+            PC3
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        count(
+            &ctx,
+            "SELECT COUNT(*) FROM link_channel_assignments WHERE kind='device' AND subject_id = ?1",
+            PC1
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        count(
+            &ctx,
+            "SELECT COUNT(*) FROM link_channel_assignments WHERE kind='device' AND subject_id = ?1",
+            PC2
+        )
+        .await,
+        1
+    );
+    assert_eq!(
+        count(
+            &ctx,
+            "SELECT COUNT(*) FROM link_channel_assignments WHERE kind='user' AND subject_id = ?1",
+            PC1
+        )
+        .await,
+        1
+    );
+    assert!(rx.try_recv().is_ok());
+    assert!(rx.try_recv().is_err(), "ровно одно событие на вызов");
+}
+
+#[tokio::test]
+async fn delete_devices_removes_logins() {
+    let (ctx, _d) = build_ctx().await;
+    add(&ctx, PC1, "PC-EXAMPLE-01", "windows", 100).await;
+    let dev = PC1.to_string();
+    ctx.writer
+        .execute(move |conn| {
+            conn.execute(
+                "INSERT INTO link_logins (device_id, user_id, method, token_hash, created_at_utc) \
+                 VALUES (?1, 1, 'password', x'02', 1)",
+                [&dev],
+            )
+            .map_err(map_rusqlite)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let out = ctx.link.delete_devices(&[PC1.to_string()]).await.unwrap();
+    assert_eq!(out.deleted, 1);
+    assert_eq!(
+        count(
+            &ctx,
+            "SELECT COUNT(*) FROM link_logins WHERE device_id = ?1",
+            PC1
+        )
+        .await,
+        0
+    );
+}
+
+#[tokio::test]
+async fn notify_device_change_coalesces_within_window() {
+    use trackly_app::dto::printer::WsEvent;
+    let (ctx, _d) = build_ctx().await;
+    let (svc, mut rx) = with_events(&ctx);
+    for _ in 0..50 {
+        svc.notify_device_change();
+    }
+    assert!(rx.try_recv().is_err());
+    tokio::time::sleep(std::time::Duration::from_millis(1600)).await;
+    assert!(matches!(rx.try_recv(), Ok(WsEvent::LinkChanged {})));
+    assert!(rx.try_recv().is_err(), "ровно одно событие за окно");
+    svc.notify_device_change();
+    tokio::time::sleep(std::time::Duration::from_millis(1600)).await;
+    assert!(matches!(rx.try_recv(), Ok(WsEvent::LinkChanged {})));
+}

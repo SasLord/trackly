@@ -250,6 +250,18 @@ pub struct LinkService {
     clock: Arc<dyn Clock + Send + Sync>,
     hub: Arc<LinkHub>,
     ws_tx: Option<Arc<tokio::sync::broadcast::Sender<WsEvent>>>,
+    /// Коалесцер событий устройств (D-12): идёт окно ожидания.
+    device_event_pending: Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// Окно сжатия событий, инициированных устройствами (D-12).
+pub const DEVICE_EVENT_WINDOW: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// Итог массового удаления компьютеров.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DeleteDevicesOutcome {
+    pub deleted: usize,
+    pub skipped_online: usize,
 }
 
 /// Записи старше этого срока (использованные/истёкшие/отозванные коды) в списке
@@ -356,6 +368,7 @@ impl LinkService {
             clock,
             hub,
             ws_tx: None,
+            device_event_pending: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
     }
 
@@ -373,6 +386,152 @@ impl LinkService {
         };
         tracing::debug!(op, "link_changed");
         let _ = tx.send(WsEvent::LinkChanged {});
+    }
+
+    /// D-12: событие от устройства (присутствие, версия, состояние) сжимается
+    /// в один `LinkChanged` за окно `DEVICE_EVENT_WINDOW`.
+    pub fn notify_device_change(&self) {
+        use std::sync::atomic::Ordering;
+        let Some(tx) = self.ws_tx.clone() else {
+            return;
+        };
+        if self
+            .device_event_pending
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
+        let pending = self.device_event_pending.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(DEVICE_EVENT_WINDOW).await;
+            pending.store(false, Ordering::Release);
+            let _ = tx.send(WsEvent::LinkChanged {});
+        });
+    }
+
+    async fn set_hidden(&self, device_id: &str, hide: bool) -> Result<bool, AppError> {
+        let now = self.clock.unix_seconds();
+        let did = device_id.to_string();
+        self.writer
+            .execute(move |conn| {
+                let exists: Option<i64> = db(conn
+                    .query_row(
+                        "SELECT 1 FROM link_devices WHERE device_id = ?1",
+                        [&did],
+                        |r| r.get(0),
+                    )
+                    .optional())?;
+                if exists.is_none() {
+                    return Err(AppError::NotFound {
+                        entity: "link_device",
+                        id: 0,
+                    });
+                }
+                let changed = if hide {
+                    db(conn.execute(
+                        "UPDATE link_devices SET hidden_at_utc = ?1 \
+                         WHERE device_id = ?2 AND hidden_at_utc IS NULL",
+                        params![now, did],
+                    ))?
+                } else {
+                    db(conn.execute(
+                        "UPDATE link_devices SET hidden_at_utc = NULL \
+                         WHERE device_id = ?1 AND hidden_at_utc IS NOT NULL",
+                        params![did],
+                    ))?
+                };
+                Ok(changed > 0)
+            })
+            .await
+    }
+
+    /// D-16: скрыть компьютер из списка (обратимо). Повтор событий не даёт.
+    pub async fn hide_device(&self, device_id: &str) -> Result<(), AppError> {
+        if self.set_hidden(device_id, true).await? {
+            self.broadcast_link_changed("hide_device");
+        }
+        Ok(())
+    }
+
+    /// D-16: вернуть скрытый компьютер в список.
+    pub async fn show_device(&self, device_id: &str) -> Result<(), AppError> {
+        if self.set_hidden(device_id, false).await? {
+            self.broadcast_link_changed("show_device");
+        }
+        Ok(())
+    }
+
+    /// D-16: устройство открыло канал: снимает скрытие; `true`, если ждёт
+    /// запрос «Обновить сейчас». События не шлёт (вызывающий — notify_device_change).
+    pub async fn device_channel_opened(&self, device_id: &str) -> Result<bool, AppError> {
+        let did = device_id.to_string();
+        self.writer
+            .execute(move |conn| {
+                db(conn.execute(
+                    "UPDATE link_devices SET hidden_at_utc = NULL \
+                     WHERE device_id = ?1 AND hidden_at_utc IS NOT NULL",
+                    [&did],
+                ))?;
+                let at: Option<Option<i64>> = db(conn
+                    .query_row(
+                        "SELECT update_now_at_utc FROM link_devices WHERE device_id = ?1",
+                        [&did],
+                        |r| r.get(0),
+                    )
+                    .optional())?;
+                Ok(at.flatten().is_some())
+            })
+            .await
+    }
+
+    /// D-16: стереть записи устройств с их входами и назначениями. Подключённые
+    /// сейчас пропускаются; после коммита соединения закрываются.
+    pub async fn delete_devices(&self, ids: &[String]) -> Result<DeleteDevicesOutcome, AppError> {
+        let mut skipped_online = 0usize;
+        let mut targets: Vec<String> = Vec::new();
+        for id in ids {
+            if targets.contains(id) {
+                continue;
+            }
+            if self.hub.is_online(id) {
+                skipped_online += 1;
+            } else {
+                targets.push(id.clone());
+            }
+        }
+        let deleted_ids = self
+            .writer
+            .execute(move |conn| {
+                let tx = db(conn.transaction())?;
+                let mut done = Vec::new();
+                for id in targets {
+                    let n = db(tx.execute("DELETE FROM link_devices WHERE device_id = ?1", [&id]))?;
+                    if n == 0 {
+                        continue;
+                    }
+                    db(tx.execute("DELETE FROM link_logins WHERE device_id = ?1", [&id]))?;
+                    db(tx.execute(
+                        "DELETE FROM link_channel_assignments \
+                         WHERE kind = 'device' AND subject_id = ?1",
+                        [&id],
+                    ))?;
+                    done.push(id);
+                }
+                db(tx.commit())?;
+                Ok(done)
+            })
+            .await?;
+        for id in &deleted_ids {
+            self.hub.revoke_device(id);
+        }
+        if !deleted_ids.is_empty() {
+            self.broadcast_link_changed("delete_devices");
+        }
+        Ok(DeleteDevicesOutcome {
+            deleted: deleted_ids.len(),
+            skipped_online,
+        })
     }
 
     async fn read<T, F>(&self, f: F) -> Result<T, AppError>
