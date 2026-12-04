@@ -111,7 +111,7 @@
 | 44. Link — транспорт, пин и вход | v1.5 | 31/31 | Complete    | 2026-12-01 |
 | 45. Дистрибуция и автообновление Link | v1.5 | 17/17 | Complete   | 2026-12-04 |
 | 45.1. Доставка обновлений Link и удобство «Компьютеров» | v1.5 | 14/14 | Complete   | 2026-12-04 |
-| 46. Дизайн-прототипы чата и Link | v1.5 | 0/? | Not started | - |
+| 46. Дизайн-прототипы чата и Link | v1.5 | 1/16 | In Progress|  |
 | 47. Чат — серверная модель | v1.5 | 0/? | Not started | - |
 | 48. Чат — UI-ядро (браузер) | v1.5 | 0/? | Not started | - |
 | 49. Редактор, эмодзи и вложения | v1.5 | 0/? | Not started | - |
@@ -497,7 +497,7 @@ Plans:
 Plans:
 **Wave 1**
 
-- [ ] 46-01-PLAN.md — гейт check-prototype.mjs
+- [x] 46-01-PLAN.md — гейт check-prototype.mjs
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
