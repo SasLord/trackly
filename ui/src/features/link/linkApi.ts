@@ -11,7 +11,10 @@ import type {
   LinkDeviceRowDto,
   LinkLoginRowDto,
   LinkTestMemberDto,
+  DeleteDevicesResultDto,
   RevokeResultDto,
+  UpdateLaggingResultDto,
+  UpdateNowResultDto,
   UserLinkStatusDto,
 } from '../../bindings';
 
@@ -38,5 +41,14 @@ export const linkApi = {
     apiCall<null>('link_builds_member_remove', { kind, subjectId }),
   devicePin: (deviceId: string, pinned: boolean) =>
     apiCall<null>('link_builds_device_pin', { deviceId, pinned }),
+  // Фаза 45.1-11: действия над компьютерами.
+  devicesUpdateNow: (deviceId: string) =>
+    apiCall<UpdateNowResultDto>('link_devices_update_now', { deviceId }),
+  devicesUpdateLagging: (deviceIds: string[]) =>
+    apiCall<UpdateLaggingResultDto>('link_devices_update_lagging', { deviceIds }),
+  devicesHide: (deviceId: string) => apiCall<null>('link_devices_hide', { deviceId }),
+  devicesShow: (deviceId: string) => apiCall<null>('link_devices_show', { deviceId }),
+  devicesDelete: (deviceIds: string[]) =>
+    apiCall<DeleteDevicesResultDto>('link_devices_delete', { deviceIds }),
   userRevoke: (userId: number) => apiCall<RevokeResultDto>('users_revoke_link', { userId }),
 };
