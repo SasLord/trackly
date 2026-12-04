@@ -37,6 +37,7 @@ struct FakeSource {
     download_calls: AtomicUsize,
     installs: Arc<AtomicUsize>,
     cleanups: AtomicUsize,
+    fail_install: Arc<AtomicBool>,
 }
 
 impl FakeSource {
@@ -57,11 +58,14 @@ impl FakeSource {
     }
 }
 
-struct FakeInstaller(Arc<AtomicUsize>);
+struct FakeInstaller(Arc<AtomicUsize>, Arc<AtomicBool>);
 
 impl Installer for FakeInstaller {
     fn launch(&self, _installer: &Path) -> Result<(), UpdateError> {
         self.0.fetch_add(1, Ordering::SeqCst);
+        if self.1.load(Ordering::SeqCst) {
+            return Err(UpdateError::Http(HttpError::Network));
+        }
         Ok(())
     }
 }
@@ -92,7 +96,10 @@ impl UpdateSource for FakeSource {
     }
 
     fn installer(&self, _target: &UpdateTarget) -> Box<dyn Installer> {
-        Box::new(FakeInstaller(self.installs.clone()))
+        Box::new(FakeInstaller(
+            self.installs.clone(),
+            self.fail_install.clone(),
+        ))
     }
 
     fn cleanup_stale(&self) {
@@ -139,10 +146,24 @@ struct Rig {
     busy: BusyGuard,
     control: Arc<FakeControl>,
     hint: Arc<Notify>,
+    now: Arc<Notify>,
     task: tokio::task::JoinHandle<()>,
 }
 
+/// Крайний случай: максимальная задержка диапазона.
+struct MaxJitter;
+
+impl Jitter for MaxJitter {
+    fn unit(&self) -> f64 {
+        1.0
+    }
+}
+
 fn start(source: FakeSource, window_hidden: bool) -> Rig {
+    start_with(source, window_hidden, Arc::new(MidJitter))
+}
+
+fn start_with(source: FakeSource, window_hidden: bool, jitter: Arc<dyn Jitter>) -> Rig {
     let source = Arc::new(source);
     let probe = Arc::new(FakeProbe {
         hidden: AtomicBool::new(window_hidden),
@@ -151,13 +172,15 @@ fn start(source: FakeSource, window_hidden: bool) -> Rig {
     let busy = BusyGuard::new();
     let control = Arc::new(FakeControl::default());
     let hint = Arc::new(Notify::new());
+    let now = Arc::new(Notify::new());
     let checker = UpdateChecker {
         source: source.clone(),
         probe: probe.clone(),
         busy: busy.clone(),
         control: control.clone(),
-        jitter: Arc::new(MidJitter),
+        jitter,
         hint: hint.clone(),
+        now: now.clone(),
         current_version: CURRENT.into(),
         timings: UpdateTimings::default(),
     };
@@ -168,6 +191,7 @@ fn start(source: FakeSource, window_hidden: bool) -> Rig {
         busy,
         control,
         hint,
+        now,
         task,
     }
 }
@@ -204,9 +228,9 @@ async fn hint_checks_after_jitter_and_collapses() {
     r.hint.notify_one();
     adv(secs(1)).await;
     r.hint.notify_one();
-    adv(secs(200)).await;
-    assert_eq!(r.source.checks(), 1, "задержка 0-10 мин ещё не вышла");
-    adv(secs(200)).await;
+    adv(secs(30)).await;
+    assert_eq!(r.source.checks(), 1, "задержка 0-2 мин ещё не вышла");
+    adv(secs(40)).await;
     assert_eq!(
         r.source.checks(),
         2,
@@ -431,7 +455,7 @@ async fn hint_makes_pending_unconfirmed_until_next_check() {
     r.hint.notify_one();
     adv(secs(1)).await;
     r.probe.hidden.store(true, Ordering::SeqCst);
-    adv(secs(60)).await;
+    adv(secs(30)).await;
     assert_eq!(r.source.installs(), 0, "до проверки по hint не ставим");
     adv(secs(700)).await;
     assert_eq!(r.source.checks(), 2);
@@ -471,8 +495,110 @@ async fn spawn_if_supported_is_none_off_windows() {
         control: Arc::new(FakeControl::default()),
         jitter: Arc::new(MidJitter),
         hint: Arc::new(Notify::new()),
+        now: Arc::new(Notify::new()),
         current_version: CURRENT.into(),
         timings: UpdateTimings::default(),
     };
     assert!(link_app::update::spawn_if_supported(checker).is_none());
+}
+
+/// D-04: страховка значений по умолчанию; D-02: разброс после hint 0-2 мин.
+#[test]
+fn default_timings_are_pinned() {
+    let t = UpdateTimings::default();
+    assert_eq!(t.hint_max, secs(120));
+    assert_eq!(t.poll_interval, secs(4 * 3600));
+    assert_eq!(t.idle_recheck, secs(30));
+}
+
+/// D-02: даже при максимальном джиттере hint срабатывает ровно через 2 минуты.
+#[tokio::test(start_paused = true)]
+async fn hint_with_max_jitter_fires_at_two_minutes() {
+    let r = start_with(FakeSource::default(), true, Arc::new(MaxJitter));
+    adv(secs(700)).await;
+    let base = r.source.checks();
+    r.hint.notify_one();
+    adv(secs(119)).await;
+    assert_eq!(r.source.checks(), base, "ещё нет 2 минут");
+    adv(secs(2)).await;
+    assert_eq!(r.source.checks(), base + 1);
+    r.task.abort();
+}
+
+/// D-05: now запускает проверку сразу, даже при максимальном джиттере.
+#[tokio::test(start_paused = true)]
+async fn now_checks_immediately_without_jitter() {
+    let r = start_with(FakeSource::default(), true, Arc::new(MaxJitter));
+    adv(secs(700)).await;
+    let base = r.source.checks();
+    r.now.notify_one();
+    adv(secs(1)).await;
+    assert_eq!(r.source.checks(), base + 1);
+    r.task.abort();
+}
+
+/// D-05/WR-03: now делает скачанную сборку неподтверждённой, а проверка подтверждает её
+/// той же целью; установка только в простое, двойного скачивания нет.
+#[tokio::test(start_paused = true)]
+async fn now_unconfirms_then_reconfirms_without_second_download() {
+    let s = FakeSource::default();
+    s.script_check(Ok(Some(target("2.0.0"))));
+    s.script_check(Ok(Some(target("2.0.0")))); // проверка по now
+    s.script_check(Ok(Some(target("2.0.0")))); // перепроверка перед установкой
+    let r = start(s, false);
+    adv(secs(80)).await;
+    assert_eq!(r.source.downloads(), 1);
+    r.now.notify_one();
+    adv(secs(1)).await;
+    assert_eq!(r.source.checks(), 2);
+    assert_eq!(r.source.downloads(), 1, "та же цель не скачивается дважды");
+    assert_eq!(
+        r.source.installs(),
+        0,
+        "окно не скрыто: принудительной установки нет"
+    );
+    r.probe.hidden.store(true, Ordering::SeqCst);
+    adv(secs(31)).await;
+    assert_eq!(r.source.installs(), 1);
+}
+
+/// D-05/WR-03: now, после которого цель снята, сборку не ставит.
+#[tokio::test(start_paused = true)]
+async fn now_with_revoked_target_never_installs() {
+    let s = FakeSource::default();
+    s.script_check(Ok(Some(target("2.0.0"))));
+    s.script_check(Ok(None));
+    let r = start(s, false);
+    adv(secs(80)).await;
+    r.now.notify_one();
+    adv(secs(1)).await;
+    r.probe.hidden.store(true, Ordering::SeqCst);
+    adv(secs(61)).await;
+    assert_eq!(r.source.installs(), 0);
+    r.task.abort();
+}
+
+/// Open Question 3: ошибка установки сбрасывает pending; повтор ждёт обычного опроса.
+#[tokio::test(start_paused = true)]
+async fn install_failure_clears_pending_and_waits_for_poll() {
+    let s = FakeSource::default();
+    s.fail_install.store(true, Ordering::SeqCst);
+    s.script_check(Ok(Some(target("2.0.0"))));
+    s.script_check(Ok(Some(target("2.0.0"))));
+    s.script_check(Ok(Some(target("2.0.0"))));
+    let r = start(s, true);
+    adv(secs(100)).await;
+    adv(secs(31)).await;
+    assert_eq!(r.source.installs(), 1, "попытка установки была");
+    adv(secs(600)).await;
+    assert_eq!(r.source.installs(), 1, "повторов до опроса нет");
+    assert_eq!(r.source.downloads(), 1);
+    r.source.fail_install.store(false, Ordering::SeqCst);
+    adv(secs(5 * 3600)).await;
+    assert_eq!(
+        r.source.downloads(),
+        2,
+        "повторное скачивание на очередном опросе"
+    );
+    r.task.abort();
 }

@@ -1,7 +1,7 @@
 //! Оркестрация автообновления Link (D-06, D-07, D-08, D-09, D-12).
 //!
 //! Три триггера проверки: старт (со случайной задержкой), WS-сигнал `update_hint` (задержка
-//! 0-10 мин, подряд идущие схлопываются) и редкий опрос. Скачанная сборка ставится только в
+//! 0-2 мин, подряд идущие схлопываются) и редкий опрос. Скачанная сборка ставится только в
 //! простое. Ничего не показывается сотруднику: ни окон, ни тостов, ни событий webview (D-07).
 //! Все зависимости за трейтами, время идёт по tokio, поэтому тесты работают без Windows.
 
@@ -41,7 +41,7 @@ impl Default for UpdateTimings {
         Self {
             startup_min: Duration::from_secs(30),
             startup_max: Duration::from_secs(120),
-            hint_max: Duration::from_secs(10 * 60),
+            hint_max: Duration::from_secs(2 * 60),
             poll_interval: Duration::from_secs(4 * 3600),
             poll_shift_max: Duration::from_secs(30 * 60),
             idle_recheck: Duration::from_secs(30),
@@ -132,6 +132,8 @@ pub struct UpdateChecker {
     pub control: Arc<dyn AppControl>,
     pub jitter: Arc<dyn Jitter>,
     pub hint: Arc<Notify>,
+    /// Сигнал «обновить сейчас» (D-05): проверка без случайной задержки, установка по-прежнему только в простое.
+    pub now: Arc<Notify>,
     pub current_version: String,
     pub timings: UpdateTimings,
 }
@@ -205,6 +207,13 @@ impl UpdateChecker {
                     if hint_at.is_none() {
                         hint_at = Some(Instant::now() + self.jitter.range(Duration::ZERO, t.hint_max));
                     }
+                }
+                () = self.now.notified() => {
+                    // D-05: без джиттера; сборку считаем неподтверждённой до ответа сервера (WR-03).
+                    if let Some(p) = pending.as_mut() {
+                        p.confirmed = false;
+                    }
+                    hint_at = Some(Instant::now());
                 }
                 () = tokio::time::sleep_until(check_at) => {
                     hint_at = None;
