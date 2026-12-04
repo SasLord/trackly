@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v1.5
 milestone_name: Trackly Link — клиент и Чат
 status: verifying
-last_updated: "2026-12-04T12:00:00.000Z"
+last_updated: "2026-12-04T12:39:09.055Z"
 last_activity: 2026-12-04 -- Phase 45 executed 17/17, verification human_needed
 progress:
-  total_phases: 11
-  completed_phases: 3
+  total_phases: 12
+  completed_phases: 4
   total_plans: 88
   completed_plans: 88
-  percent: 27
+  percent: 33
 ---
 
 # Project State
@@ -603,6 +603,7 @@ Last activity: 2026-12-04 -- Phase 45 executed 17/17, verification human_needed
 - Phase 41.11 inserted after Phase 41.1: Долг фазы 41.1: гейты и свёртка (URGENT)
 - Phase 41.12 inserted after Phase 41.11: Три находки аудита вехи 2026-10-20: INT-14 неверный хардкод type_id -> подпись (импорт CSV молча создаёт устройства не того типа), INT-15 удаление устройства и картриджа вне реестра инвалидации, INT-07 гейт формата пути с фиксированным списком вместо скана (URGENT)
 - Phase 41.13 inserted after Phase 41.2: Принтеры: подключение к АРМ — членство в группе как источник «подключённости» + выбор USB-хоста; найдено пользователем на UAT 41.2 (URGENT)
+- Phase 45.1 inserted after Phase 45: Доставка обновлений Link и удобство «Компьютеров» (по UAT фазы 45) (URGENT)
 
 ### Decisions
 
