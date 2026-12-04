@@ -1551,9 +1551,9 @@ Nyquist-покрытия; тройное дублирование предика
 
 ## Session Continuity
 
-Last session: 2026-11-26
-Stopped at: Phase 45.1 context gathered
-Resume file: .planning/phases/45.1-link-updates-delivery-and-computers-ux/45.1-CONTEXT.md
+Last session: 2026-12-04
+Stopped at: Phase 45.1 UI-SPEC approved
+Resume file: .planning/phases/45.1-link-updates-delivery-and-computers-ux/45.1-UI-SPEC.md
 
 None
 
