@@ -106,6 +106,9 @@ export const KEY_STRINGS_INDEX = [
 /** Ключевые строки для rubezh-1.html. */
 export const KEY_STRINGS_RUBEZH = ['Направление', 'Логотип', 'Эмодзи'];
 
+/** Токены текста ленты: на сайдбаре с инвертированной полярностью проверяются через --lk-side-text*. */
+const SIDE_TEXT_FG = new Set(['--lk-text', '--lk-text-2', '--lk-text-3']);
+
 /** Пороги контраста UI-SPEC §5.4. fg: токен или литерал-hex; opt - только если токен объявлен цветом. */
 export const CONTRAST_PAIRS = [
   { fg: '--lk-text', bgs: ['--lk-bg', '--lk-side'], opt: ['--lk-own'], min: 7 },
@@ -116,8 +119,8 @@ export const CONTRAST_PAIRS = [
     opt: ['--lk-own'],
     min: 4.5,
   },
-  { fg: '--lk-side-text', bgs: ['--lk-side-hover', '--lk-side-selected'], opt: [], min: 7 },
-  { fg: '--lk-side-text-2', bgs: ['--lk-side-hover', '--lk-side-selected'], opt: [], min: 4.5 },
+  { fg: '--lk-side-text', bgs: ['--lk-side', '--lk-side-hover', '--lk-side-selected'], opt: [], min: 7 },
+  { fg: '--lk-side-text-2', bgs: ['--lk-side', '--lk-side-hover', '--lk-side-selected'], opt: [], min: 4.5 },
   { fg: '--lk-on-accent', bgs: ['--lk-accent', '--lk-accent-hover'], opt: [], min: 4.5 },
   { fg: '--lk-accent-text', bgs: ['--lk-bg', '--lk-accent-soft'], opt: ['--lk-own'], min: 4.5 },
   { fg: '--lk-focus', bgs: ['--lk-bg'], opt: [], min: 3 },
@@ -396,7 +399,22 @@ export function parseTokenBlocks(stripped) {
   const dirs = new Map(); // dir -> { light: Map, dark: Map }
   const common = { light: new Map(), dark: new Map() };
   const firstIdx = { v: -1 };
-  for (const m of stripped.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
+  // Линейный разбор блоков `селектор{тело}` (регэксп `[^{}]*\{` квадратичен на больших спрайтах эмодзи).
+  const blocks = [];
+  for (let pos = 0; ; ) {
+    const o = stripped.indexOf('{', pos);
+    if (o === -1) break;
+    const c = stripped.indexOf('}', o + 1);
+    if (c === -1) break;
+    const nextOpen = stripped.indexOf('{', o + 1);
+    if (nextOpen !== -1 && nextOpen < c) {
+      pos = o + 1;
+      continue;
+    }
+    blocks.push({ index: pos, 1: stripped.slice(pos, o), 2: stripped.slice(o + 1, c) });
+    pos = c + 1;
+  }
+  for (const m of blocks) {
     for (const part of m[1].split(',')) {
       const d = /\.lk-root\[data-dir=["']([^"']+)["']\]\[data-theme=["'](light|dark)["']\]\s*$/.exec(part);
       const c = d ? null : /\.lk-root\[data-theme=["'](light|dark)["']\]\s*$/.exec(part);
@@ -513,6 +531,12 @@ export function checkContrast(stripped, file, final) {
           if (!bg) {
             if (!optional) hits.push(mkHit(file, stripped, at, 'V-09', `${dir} ${theme}: ${bgTok} не цвет (${map.get(bgTok)})`));
             return;
+          }
+          // Сайдбар с инвертированной полярностью (направление В, светлая тема: тёмный сайдбар
+          // при светлой ленте): текст на нём - это --lk-side-text*, их покрывают отдельные пары.
+          if (bgTok === '--lk-side' && SIDE_TEXT_FG.has(pair.fg)) {
+            const page = parseColor(map.get('--lk-bg'), map);
+            if (page && luminance(bg) < 0.18 && luminance(page) > 0.18) return;
           }
           const ratio = contrastRatio(fg, bg);
           const key = `${label} на ${bgTok}`;
