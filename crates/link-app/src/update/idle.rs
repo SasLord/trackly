@@ -2,9 +2,12 @@
 //! в котором установка мешает сотруднику (мастер настройки, расхождение отпечатка, отзыв),
 //! и нет занятости. `NeedsLogin` установку НЕ блокирует: устройство без входа сотрудника
 //! иначе не обновилось бы никогда, включая сборку, чинящую вход (WR-02) (точка расширения для чата, Фаза 51).
+//! D-03: окно входа, которое Link открыл сам, при видимом окне тоже простой, пока сотрудник
+//! ничего не вводит (аренда активности формы [`FormActivity`] с TTL не жива).
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Manager};
 
@@ -39,8 +42,44 @@ impl Drop for BusyToken {
     }
 }
 
+/// TTL аренды активности формы: зависший webview не блокирует обновления навсегда.
+pub const FORM_ACTIVITY_TTL: Duration = Duration::from_secs(120);
+
+/// Аренда активности формы входа: webview сообщает, что сотрудник вводит данные.
+#[derive(Default)]
+pub struct FormActivity(Mutex<Option<Instant>>);
+
+impl FormActivity {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// `active = true` продлевает аренду от `now`; `false` сбрасывает сразу.
+    pub fn report(&self, active: bool, now: Instant) {
+        let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        *g = if active { Some(now) } else { None };
+    }
+
+    pub fn is_active(&self, now: Instant) -> bool {
+        let g = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        match *g {
+            Some(t) => now.saturating_duration_since(t) < FORM_ACTIVITY_TTL,
+            None => false,
+        }
+    }
+}
+
+/// Окно входа не тронуто: состояние `NeedsLogin` и форма не активна (D-03).
+pub fn login_window_untouched(state: &LinkState, form_active: bool) -> bool {
+    matches!(state, LinkState::NeedsLogin { .. }) && !form_active
+}
+
 pub trait IdleProbe: Send + Sync {
     fn window_hidden(&self) -> bool;
+    /// Видимое окно входа без ввода (D-03) считается простоем.
+    fn login_window_untouched(&self) -> bool {
+        false
+    }
     /// Состояние, в котором установка мешает сотруднику (см. [`state_blocks_install`]).
     fn blocks_install(&self) -> bool;
 }
@@ -56,7 +95,9 @@ pub fn state_blocks_install(state: &LinkState) -> bool {
 
 /// Простой: окно скрыто И состояние не блокирует установку И нет занятости.
 pub fn is_idle(probe: &dyn IdleProbe, busy: &BusyGuard) -> bool {
-    probe.window_hidden() && !probe.blocks_install() && busy.count() == 0
+    (probe.window_hidden() || probe.login_window_untouched())
+        && !probe.blocks_install()
+        && busy.count() == 0
 }
 
 /// Реальная проба поверх Tauri: окно `main` не видимо или свёрнуто.
@@ -68,6 +109,19 @@ impl IdleProbe for TauriIdleProbe {
             Some(w) => !w.is_visible().unwrap_or(true) || w.is_minimized().unwrap_or(false),
             None => true,
         }
+    }
+
+    fn login_window_untouched(&self) -> bool {
+        let Some(rt) = self.0.try_state::<Runtime>() else {
+            return false;
+        };
+        // Нет FormActivity в managed state: считаем форму активной (безопасная сторона).
+        let form_active = self
+            .0
+            .try_state::<FormActivity>()
+            .map(|f| f.is_active(Instant::now()))
+            .unwrap_or(true);
+        login_window_untouched(&rt.sink.current().state, form_active)
     }
 
     fn blocks_install(&self) -> bool {
@@ -83,10 +137,13 @@ mod tests {
     use super::*;
     use crate::state::{LinkUserView, LoginMethod};
 
-    struct P(bool, LinkState);
+    struct P(bool, LinkState, bool);
     impl IdleProbe for P {
         fn window_hidden(&self) -> bool {
             self.0
+        }
+        fn login_window_untouched(&self) -> bool {
+            login_window_untouched(&self.1, self.2)
         }
         fn blocks_install(&self) -> bool {
             state_blocks_install(&self.1)
@@ -140,12 +197,15 @@ mod tests {
         let busy = BusyGuard::new();
         for (name, st, blocks) in states() {
             for hidden in [true, false] {
-                let expected = hidden && !blocks;
-                assert_eq!(
-                    is_idle(&P(hidden, st.clone()), &busy),
-                    expected,
-                    "{name}, окно скрыто = {hidden}"
-                );
+                for form in [true, false] {
+                    let untouched = name == "NeedsLogin" && !form;
+                    let expected = (hidden || untouched) && !blocks;
+                    assert_eq!(
+                        is_idle(&P(hidden, st.clone(), form), &busy),
+                        expected,
+                        "{name}, окно скрыто = {hidden}, форма активна = {form}"
+                    );
+                }
             }
         }
     }
@@ -153,7 +213,7 @@ mod tests {
     #[test]
     fn needs_login_with_hidden_window_is_idle() {
         let (_, st, _) = states().into_iter().find(|s| s.0 == "NeedsLogin").unwrap();
-        assert!(is_idle(&P(true, st), &BusyGuard::new()));
+        assert!(is_idle(&P(true, st, false), &BusyGuard::new()));
     }
 
     #[test]
@@ -161,7 +221,49 @@ mod tests {
         let busy = BusyGuard::new();
         let _t = busy.acquire();
         for (name, st, _) in states() {
-            assert!(!is_idle(&P(true, st), &busy), "{name}");
+            assert!(!is_idle(&P(true, st, false), &busy), "{name}");
         }
+    }
+
+    fn needs_login() -> LinkState {
+        states()
+            .into_iter()
+            .find(|s| s.0 == "NeedsLogin")
+            .unwrap()
+            .1
+    }
+
+    #[test]
+    fn login_window_untouched_rule() {
+        assert!(login_window_untouched(&needs_login(), false));
+        assert!(!login_window_untouched(&needs_login(), true));
+        for (name, st, _) in states() {
+            if name != "NeedsLogin" {
+                for form in [true, false] {
+                    assert!(!login_window_untouched(&st, form), "{name}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn visible_empty_login_window_is_idle_but_typing_blocks() {
+        let busy = BusyGuard::new();
+        assert!(is_idle(&P(false, needs_login(), false), &busy));
+        assert!(!is_idle(&P(false, needs_login(), true), &busy));
+    }
+
+    #[test]
+    fn form_activity_ttl() {
+        let f = FormActivity::new();
+        let t0 = Instant::now();
+        assert!(!f.is_active(t0));
+        f.report(true, t0);
+        assert!(f.is_active(t0 + Duration::from_secs(119)));
+        assert!(!f.is_active(t0 + Duration::from_secs(121)));
+        f.report(true, t0 + Duration::from_secs(100));
+        assert!(f.is_active(t0 + Duration::from_secs(200)));
+        f.report(false, t0 + Duration::from_secs(101));
+        assert!(!f.is_active(t0 + Duration::from_secs(102)));
     }
 }
