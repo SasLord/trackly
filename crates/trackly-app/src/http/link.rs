@@ -562,11 +562,18 @@ pub async fn handler_update_download(
         Ok(r) => r,
         Err(never) => match never {},
     };
-    // Разрешение семафора держится до формирования ответа (тело потоковое, а
-    // wrapper-типа тела без нового пакета нет): ограничивает одновременное
-    // открытие файлов; пропускную способность сети ограничивает корзина лимита.
-    drop(permit);
-    let mut res = res.map(axum::body::Body::new);
+    // Разрешение семафора живёт, пока живёт поток тела ответа: тело файла
+    // читается лениво при отдаче, поэтому `drop(permit)` до тела снял бы лимит
+    // одновременных передач. Разрешение уходит в замыкание потока и освобождается
+    // при его дропе (тело дочитано, клиент отвалился или ответ отброшен).
+    let mut res = res.map(move |body| {
+        use futures_util::StreamExt;
+        let stream = axum::body::Body::new(body).into_data_stream();
+        axum::body::Body::from_stream(stream.map(move |chunk| {
+            let _keep = &permit;
+            chunk
+        }))
+    });
     let h = res.headers_mut();
     h.insert(
         header::X_CONTENT_TYPE_OPTIONS,

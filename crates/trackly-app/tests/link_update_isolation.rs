@@ -365,3 +365,60 @@ async fn banned_unknown_and_version_recorded() {
         .unwrap();
     assert_eq!(v.as_deref(), Some("0.0.1"));
 }
+
+async fn download_response(f: &Fx) -> axum::response::Response {
+    let mut req = Request::builder()
+        .method("GET")
+        .uri(download_uri(&f.sha1))
+        .header("x-link-device", DEV_STABLE)
+        .header("x-link-secret", &f.secret_stable)
+        .body(Body::empty())
+        .unwrap();
+    req.extensions_mut()
+        .insert(ConnectInfo::<std::net::SocketAddr>(
+            "192.0.2.77:4000".parse().unwrap(),
+        ));
+    f.app.clone().oneshot(req).await.unwrap()
+}
+
+/// WR-01: разрешение семафора держится, пока жив поток тела ответа, а не только
+/// до построения заголовков. Через настоящий роутер.
+#[tokio::test]
+async fn download_permit_lives_until_body_is_released() {
+    let f = fx().await;
+    // 8 = лимит одновременных скачиваний; тела НЕ читаем и не дропаем.
+    let mut held = Vec::new();
+    for _ in 0..8 {
+        let res = download_response(&f).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        held.push(res);
+    }
+    let res = download_response(&f).await;
+    assert_eq!(
+        res.status(),
+        StatusCode::SERVICE_UNAVAILABLE,
+        "9-й при 8 незавершённых"
+    );
+    assert_eq!(res.headers()[header::RETRY_AFTER], "30");
+    // Дочитали одно тело до конца и отбросили — освободилось одно разрешение.
+    let first = held.pop().unwrap();
+    let bytes = axum::body::to_bytes(first.into_body(), 1 << 22)
+        .await
+        .unwrap();
+    assert_eq!(bytes.as_ref(), EXE1);
+    let res = download_response(&f).await;
+    assert_eq!(
+        res.status(),
+        StatusCode::OK,
+        "после дочитывания разрешение свободно"
+    );
+    // Дроп недочитанных тел тоже освобождает разрешения.
+    held.push(res);
+    drop(held);
+    let res = download_response(&f).await;
+    assert_eq!(
+        res.status(),
+        StatusCode::OK,
+        "после дропа тел разрешения свободны"
+    );
+}
