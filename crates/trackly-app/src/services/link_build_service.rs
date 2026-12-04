@@ -382,14 +382,37 @@ fn ensure_device(conn: &Connection, device_id: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-fn ensure_subject(conn: &Connection, kind: SubjectKind, subject_id: &str) -> Result<(), AppError> {
+/// Каноническая форма идентификатора участника: пользователь — десятичное
+/// число без ведущих нулей и знака (так его ищет резолвер: `u.to_string()`),
+/// компьютер — строка без пробелов по краям.
+fn canonical_subject_id(kind: SubjectKind, subject_id: &str) -> Result<String, AppError> {
     match kind {
-        SubjectKind::Device => ensure_device(conn, subject_id),
+        SubjectKind::Device => Ok(subject_id.trim().to_string()),
         SubjectKind::User => {
-            let uid: i64 = subject_id.parse().map_err(|_| AppError::Validation {
-                field: "subjectId".into(),
-                message: "некорректный идентификатор пользователя".into(),
-            })?;
+            let uid: i64 = subject_id
+                .trim()
+                .parse()
+                .map_err(|_| AppError::Validation {
+                    field: "subjectId".into(),
+                    message: "некорректный идентификатор пользователя".into(),
+                })?;
+            Ok(uid.to_string())
+        }
+    }
+}
+
+/// Проверяет существование участника и возвращает его КАНОНИЧЕСКИЙ id: именно
+/// его нужно писать в назначения и удалять оттуда.
+fn ensure_subject(
+    conn: &Connection,
+    kind: SubjectKind,
+    subject_id: &str,
+) -> Result<String, AppError> {
+    let canon = canonical_subject_id(kind, subject_id)?;
+    match kind {
+        SubjectKind::Device => ensure_device(conn, &canon)?,
+        SubjectKind::User => {
+            let uid: i64 = canon.parse().unwrap_or_default();
             let ok: Option<i64> = db(conn
                 .query_row("SELECT 1 FROM users WHERE id = ?1", [uid], |r| r.get(0))
                 .optional())?;
@@ -399,9 +422,9 @@ fn ensure_subject(conn: &Connection, kind: SubjectKind, subject_id: &str) -> Res
                     id: uid,
                 });
             }
-            Ok(())
         }
     }
+    Ok(canon)
 }
 
 // ---------------------------------------------------------------------------
@@ -730,7 +753,7 @@ impl LinkBuildService {
             .writer
             .execute(move |conn| {
                 let tx = db(conn.transaction())?;
-                ensure_subject(&tx, kind, &sid)?;
+                let sid = ensure_subject(&tx, kind, &sid)?;
                 let before = snapshot(&tx)?;
                 // Идемпотентно: у уже тестового участника дата добавления не меняется;
                 // закреплённый за стабильным компьютер переводится в тест.
@@ -760,7 +783,8 @@ impl LinkBuildService {
         kind: SubjectKind,
         subject_id: &str,
     ) -> Result<AssignOutcome, AppError> {
-        let sid = subject_id.to_string();
+        let sid = canonical_subject_id(kind, subject_id)
+            .unwrap_or_else(|_| subject_id.trim().to_string());
         let out = self
             .writer
             .execute(move |conn| {

@@ -510,3 +510,68 @@ async fn download_semaphore_limits_concurrency() {
     drop(permits);
     assert!(f.svc.try_acquire_download().is_some());
 }
+
+/// WR-04: id пользователя нормализуется — "007" / " 7 " дают то же назначение,
+/// что и "7"; резолвер срабатывает, дублей нет, удаление тоже каноническое.
+#[tokio::test]
+async fn member_subject_ids_are_canonicalized() {
+    let f = fx().await;
+    let u = seed_user(&f.ctx, "ivanov", "Иванов И.И.", "employee").await;
+    add_device(&f.ctx, PC1, "PC-EXAMPLE-01", Some(u)).await;
+    let (b1, b2) = two_builds(&f).await;
+    f.svc
+        .assign_channel(Channel::Stable, Some(b1), None)
+        .await
+        .unwrap();
+    f.svc
+        .assign_channel(Channel::Test, Some(b2), None)
+        .await
+        .unwrap();
+    let noisy = format!(" 00{u} ");
+    f.svc
+        .member_add(SubjectKind::User, &noisy, None)
+        .await
+        .unwrap();
+    f.svc
+        .member_add(SubjectKind::User, &format!("+{u}"), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        f.svc
+            .resolve_target(PC1)
+            .await
+            .unwrap()
+            .unwrap()
+            .build
+            .version,
+        "0.0.2",
+        "назначение должно реально срабатывать"
+    );
+    assert_eq!(
+        count(
+            &f.ctx,
+            "SELECT COUNT(*) FROM link_channel_assignments WHERE kind = 'user'"
+        )
+        .await,
+        1,
+        "один пользователь — одна запись"
+    );
+    let members = f.svc.members_list().await.unwrap();
+    assert_eq!(members[0].subject_id, u.to_string());
+    assert_eq!(members[0].display_name, "Иванов И.И.");
+    // удаление по «грязной» форме убирает каноническую запись
+    f.svc
+        .member_remove(SubjectKind::User, &noisy)
+        .await
+        .unwrap();
+    assert!(f.svc.members_list().await.unwrap().is_empty());
+    // компьютер: пробелы по краям не создают отдельную запись
+    add_device(&f.ctx, PC2, "PC-EXAMPLE-02", None).await;
+    f.svc
+        .member_add(SubjectKind::Device, &format!(" {PC2} "), None)
+        .await
+        .unwrap();
+    let m = f.svc.members_list().await.unwrap();
+    assert_eq!(m.len(), 1);
+    assert_eq!(m[0].subject_id, PC2);
+}
