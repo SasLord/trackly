@@ -732,6 +732,12 @@ struct DeviceIdPayload {
 
 #[derive(Debug, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct DeviceIdsPayload {
+    device_ids: Vec<String>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct UserIdPayload {
     user_id: i64,
 }
@@ -825,6 +831,59 @@ async fn admin_devices_allow(
     let caller = session_identity(&session).await?;
     link_cmds::build_link_devices_allow(&ctx, &caller, p.device_id).await?;
     Ok(Json(()))
+}
+
+async fn admin_devices_update_now(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<DeviceIdPayload>,
+) -> Result<Json<crate::dto::link::UpdateNowResultDto>, AppErrorResponse> {
+    let caller = session_identity(&session).await?;
+    Ok(Json(
+        link_cmds::build_link_devices_update_now(&ctx, &caller, p.device_id).await?,
+    ))
+}
+
+async fn admin_devices_update_lagging(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<DeviceIdsPayload>,
+) -> Result<Json<crate::dto::link::UpdateLaggingResultDto>, AppErrorResponse> {
+    let caller = session_identity(&session).await?;
+    Ok(Json(
+        link_cmds::build_link_devices_update_lagging(&ctx, &caller, p.device_ids).await?,
+    ))
+}
+
+async fn admin_devices_hide(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<DeviceIdPayload>,
+) -> Result<Json<()>, AppErrorResponse> {
+    let caller = session_identity(&session).await?;
+    link_cmds::build_link_devices_hide(&ctx, &caller, p.device_id).await?;
+    Ok(Json(()))
+}
+
+async fn admin_devices_show(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<DeviceIdPayload>,
+) -> Result<Json<()>, AppErrorResponse> {
+    let caller = session_identity(&session).await?;
+    link_cmds::build_link_devices_show(&ctx, &caller, p.device_id).await?;
+    Ok(Json(()))
+}
+
+async fn admin_devices_delete(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<DeviceIdsPayload>,
+) -> Result<Json<crate::dto::link::DeleteDevicesResultDto>, AppErrorResponse> {
+    let caller = session_identity(&session).await?;
+    Ok(Json(
+        link_cmds::build_link_devices_delete(&ctx, &caller, p.device_ids).await?,
+    ))
 }
 
 async fn admin_users_link_status(
@@ -942,6 +1001,17 @@ fn admin_router() -> Router<AppCtx> {
         .route("/api/v1/link_devices_allow", post(admin_devices_allow))
         .route("/api/v1/link_devices_all", post(admin_devices_all))
         .route("/api/v1/link_devices_ban", post(admin_devices_ban))
+        .route(
+            "/api/v1/link_devices_update_now",
+            post(admin_devices_update_now),
+        )
+        .route(
+            "/api/v1/link_devices_update_lagging",
+            post(admin_devices_update_lagging),
+        )
+        .route("/api/v1/link_devices_hide", post(admin_devices_hide))
+        .route("/api/v1/link_devices_show", post(admin_devices_show))
+        .route("/api/v1/link_devices_delete", post(admin_devices_delete))
         .route("/api/v1/users_link_status", post(admin_users_link_status))
         .route("/api/v1/users_revoke_link", post(admin_users_revoke_link))
         .route("/api/v1/link_builds_list", post(admin_builds_list))

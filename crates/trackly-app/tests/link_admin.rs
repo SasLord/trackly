@@ -177,7 +177,7 @@ fn drain_link_changed(rx: &mut tokio::sync::broadcast::Receiver<WsEvent>) -> usi
     n
 }
 
-/// Все 11 маршрутов с валидными телами (иначе тело отвергнется раньше проверки роли).
+/// Все 16 маршрутов с валидными телами (иначе тело отвергнется раньше проверки роли).
 fn all_routes() -> Vec<(&'static str, Value)> {
     vec![
         (
@@ -192,6 +192,14 @@ fn all_routes() -> Vec<(&'static str, Value)> {
         ("link_devices_allow", json!({ "deviceId": "nope" })),
         ("link_devices_all", json!({})),
         ("link_devices_ban", json!({ "deviceId": "nope" })),
+        ("link_devices_update_now", json!({ "deviceId": "nope" })),
+        (
+            "link_devices_update_lagging",
+            json!({ "deviceIds": ["nope"] }),
+        ),
+        ("link_devices_hide", json!({ "deviceId": "nope" })),
+        ("link_devices_show", json!({ "deviceId": "nope" })),
+        ("link_devices_delete", json!({ "deviceIds": ["nope"] })),
         ("users_link_status", json!({ "userId": 1 })),
         ("users_revoke_link", json!({ "userId": 1 })),
     ]
@@ -336,7 +344,7 @@ async fn all_nine_routes_401_without_session_and_403_for_non_admin() {
     let f = fx().await;
     fake_server(&f.ctx).await;
     let routes = all_routes();
-    assert_eq!(routes.len(), 11);
+    assert_eq!(routes.len(), 16);
     for (name, body) in &routes {
         let r = call(&f.app, name, None, body.clone()).await;
         assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{name} без сессии");
@@ -874,6 +882,26 @@ async fn link_changed_sent_once_per_mutation_and_not_on_rollback() {
     drain_link_changed(&mut rx);
     f.ctx.link.revoke_invite(second.id, f.admin).await.unwrap();
     assert_eq!(drain_link_changed(&mut rx), 1, "revoke_invite");
+
+    // D-16/D-06: скрыть, показать, отметка «обновить сразу», удаление: по одному событию.
+    f.ctx.link.hide_device(DEV_A).await.unwrap();
+    assert_eq!(drain_link_changed(&mut rx), 1, "hide_device");
+    f.ctx.link.show_device(DEV_A).await.unwrap();
+    assert_eq!(drain_link_changed(&mut rx), 1, "show_device");
+    f.ctx
+        .link_builds
+        .mark_update_now(&[DEV_A.to_string()])
+        .await
+        .unwrap();
+    assert_eq!(drain_link_changed(&mut rx), 1, "mark_update_now");
+    let out = f
+        .ctx
+        .link
+        .delete_devices(&[DEV_A.to_string()])
+        .await
+        .unwrap();
+    assert_eq!(out.deleted, 1);
+    assert_eq!(drain_link_changed(&mut rx), 1, "delete_devices");
 
     // Неудачные операции (запись не прошла) событий не порождают.
     assert!(f.ctx.link.revoke_invite(999_999, f.admin).await.is_err());
