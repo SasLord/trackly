@@ -575,3 +575,20 @@ async fn member_subject_ids_are_canonicalized() {
     assert_eq!(m.len(), 1);
     assert_eq!(m[0].subject_id, PC2);
 }
+
+/// WR-05: повторная загрузка той же версии восстанавливает пропавший блоб.
+#[tokio::test]
+async fn reupload_same_build_restores_missing_blob() {
+    let f = fx().await;
+    let first = upload(&f.svc, D2, SIG2, EXE2).await.unwrap();
+    assert!(first.created);
+    let (_, sha) = meta(D2);
+    let blob = f.dir.path().join("lb-test").join(&sha[..2]).join(&sha);
+    std::fs::remove_file(&blob).unwrap();
+    assert_eq!(blob_count(f.dir.path()), 0);
+    let again = upload(&f.svc, D2, SIG2, EXE2).await.unwrap();
+    assert!(!again.created);
+    assert_eq!(again.build.id, first.build.id);
+    assert_eq!(std::fs::read(&blob).unwrap(), EXE2);
+    assert_eq!(count(&f.ctx, "SELECT COUNT(*) FROM link_builds").await, 1);
+}

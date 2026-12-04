@@ -422,3 +422,26 @@ async fn download_permit_lives_until_body_is_released() {
         "после дропа тел разрешения свободны"
     );
 }
+
+/// WR-05 через роутер: пропавший блоб даёт 404 на скачивании, повторная загрузка
+/// той же сборки возвращает 200.
+#[tokio::test]
+async fn reupload_restores_download_after_blob_loss() {
+    let f = fx().await;
+    let s = &f.secret_stable;
+    let blob = f
+        ._dir
+        .path()
+        .join("lb-iso")
+        .join(&f.sha1[..2])
+        .join(&f.sha1);
+    std::fs::remove_file(&blob).unwrap();
+    let (st, _, _) = raw(&f.app, "GET", &download_uri(&f.sha1), DEV_STABLE, s, None).await;
+    assert_eq!(st, StatusCode::NOT_FOUND, "блоб потерян");
+    let svc = f.ctx.link_builds.clone();
+    let (b, sha) = upload(&svc, D1, SIG1, EXE1).await;
+    assert_eq!((b, sha.as_str()), (f.b1, f.sha1.as_str()));
+    let (st, _, bytes) = raw(&f.app, "GET", &download_uri(&f.sha1), DEV_STABLE, s, None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(bytes, EXE1);
+}

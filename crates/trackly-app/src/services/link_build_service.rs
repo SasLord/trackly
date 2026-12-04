@@ -606,12 +606,15 @@ impl LinkBuildService {
                     )
                     .optional())?;
                 if let Some((id, old_sha)) = existing {
-                    drop(staged);
-                    return Ok(if old_sha == sha {
-                        Ok((id, false))
-                    } else {
-                        Err(BuildError::VersionConflict)
-                    });
+                    if old_sha != sha {
+                        drop(staged);
+                        return Ok(Err(BuildError::VersionConflict));
+                    }
+                    // Та же версия и тот же sha: блоб мог пропасть с диска (перенос БД
+                    // без каталога, ручная чистка) — повторная загрузка его
+                    // восстанавливает; при живом файле commit_staged ничего не меняет.
+                    store.commit_staged(staged, &sha)?;
+                    return Ok(Ok((id, false)));
                 }
                 store.commit_staged(staged, &sha)?;
                 db(conn.execute(
