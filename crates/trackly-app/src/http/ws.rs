@@ -299,6 +299,12 @@ async fn ws_loop(
                             break;
                         }
                     }
+                    Some(LinkSignal::UpdateNow) => {
+                        // D-05: «обновить сейчас», кадр без версий и слов о каналах.
+                        if !send_text(&mut socket, r#"{"type":"update_now"}"#).await {
+                            break;
+                        }
+                    }
                     None => link_signals = None,
                 }
             }
