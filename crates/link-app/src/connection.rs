@@ -755,6 +755,7 @@ impl<T: Transport, S: EventSink> ConnectionSupervisor<T, S> {
                 Driven::Done(WsFrame::ResyncRequired) => self.sink.resync(),
                 // D-07: сигнал обновления идёт мимо webview, отдельным методом приёмника.
                 Driven::Done(WsFrame::UpdateHint) => self.sink.update_hint(),
+                Driven::Done(WsFrame::UpdateNow) => self.sink.update_now(),
                 // Сервер заговорил: связь здорова, пауза переподключения начинается заново.
                 Driven::Done(WsFrame::Hello { .. }) => self.backoff.reset(),
                 Driven::Done(WsFrame::Closed { revoked: true }) => {
