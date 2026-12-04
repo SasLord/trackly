@@ -47,6 +47,7 @@ const LINK_FILES = [
   'UploadBuildModal.svelte',
   'AssignBuildModal.svelte',
   'linkApi.ts',
+  'computersView.ts',
 ].map((f) => `${LINK_DIR}/${f}`);
 const USER_FORM = 'src/features/users/UserFormModal.svelte';
 const TAB_FILES = new Set([
@@ -154,6 +155,7 @@ export function scan(files) {
       v.push('[S7] ComputersTab: не принимает/не вызывает колбэк onBan');
     if (/\bModal\b/.test(code)) v.push('[S7] ComputersTab: Modal во вкладке — только в LinkPage');
     if (/<select\b/i.test(code)) v.push('[S7] ComputersTab: нативный <select');
+    if (!/<ActionMenu\b/.test(code)) v.push('[S7] ComputersTab: нет меню действий ActionMenu');
   }
   if (lp !== undefined) {
     const code = stripComments(lp);
@@ -185,13 +187,18 @@ export function scan(files) {
   if (ct !== undefined) {
     const code = stripComments(ct);
     if (
-      !/\bonPin\b/.test(code) ||
-      !/Закрепить за стабильным/.test(code) ||
-      !/Снять закрепление/.test(code)
+      !/\bonPin\?\.\([^)]*true\)/.test(code) ||
+      !/\bonPin\?\.\([^)]*false\)/.test(code) ||
+      !/\bmenuModel\(/.test(code)
     )
-      v.push(
-        '[S8] ComputersTab: нет onPin или действий «Закрепить за стабильным»/«Снять закрепление»',
-      );
+      v.push('[S8] ComputersTab: нет вызова onPin или использования menuModel');
+  }
+  // Тексты действий закрепления (D-24) живут в computersView.ts (план 45.1-11).
+  const cv = get(`${LINK_DIR}/computersView.ts`);
+  if (cv !== undefined) {
+    const code = stripComments(cv);
+    if (!/Закрепить за стабильным/.test(code) || !/Снять закрепление/.test(code))
+      v.push('[S8] computersView: нет действий «Закрепить за стабильным»/«Снять закрепление»');
   }
 
   // S9 (фаза 45-16): модалки сборок на уровне LinkPage, порядок вкладок, без нативного select
@@ -488,15 +495,42 @@ function selftest() {
       /\[S9\].*порядок вкладок/,
     ],
     [
-      'ComputersTab без действия закрепления',
+      'ComputersTab без вызова onBan',
       mutate(
         real,
         `${LINK_DIR}/ComputersTab.svelte`,
-        "pinned ? 'Снять закрепление' : 'Закрепить за стабильным'",
-        "pinned ? 'Снять' : 'Закрепить'",
+        'onBan(id, name);',
+        'void 0;',
+        'ct-onban-call',
+      ),
+      /\[S7\].*onBan/,
+    ],
+    [
+      'ComputersTab без вызова onPin',
+      mutate(
+        real,
+        `${LINK_DIR}/ComputersTab.svelte`,
+        'void onPin?.(id, name, true);',
+        'void 0;',
         'ct-pin',
       ),
       /\[S8\].*onPin/,
+    ],
+    [
+      'ComputersTab без ActionMenu',
+      mutate(real, `${LINK_DIR}/ComputersTab.svelte`, '<ActionMenu\n', '<span\n', 'ct-menu'),
+      /\[S7\].*ActionMenu/,
+    ],
+    [
+      'computersView без «Закрепить за стабильным»',
+      mutate(
+        real,
+        `${LINK_DIR}/computersView.ts`,
+        "else item(2, 'pin_stable', 'Закрепить за стабильным');",
+        "else item(2, 'pin_stable', 'Закрепить');",
+        'cv-pin',
+      ),
+      /\[S8\].*computersView/,
     ],
   ];
   let bad = 0;

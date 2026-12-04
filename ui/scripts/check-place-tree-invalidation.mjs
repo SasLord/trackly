@@ -1554,6 +1554,13 @@ const COMMAND_EXEMPTIONS = [
       'обёртка cartridges.delete: единственное место, где apiCall знает имя команды; все вызовы идут через неё и ловятся маркером INV-7',
   },
   {
+    file: 'src/features/link/linkApi.ts',
+    command: 'devices_delete',
+    kind: 'WRAPPER',
+    reason:
+      'ложное совпадение имени: свойство обёртки linkApi.devicesDelete зовёт команду link_devices_delete (удаление записей компьютеров Link, не устройств учёта); устройства учёта и счётчики мест оно не затрагивает',
+  },
+  {
     file: 'src/bindings.ts',
     command: 'devices_delete',
     kind: 'GENERATED',
