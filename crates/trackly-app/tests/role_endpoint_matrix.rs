@@ -7207,6 +7207,7 @@ const ROUTE_MATRIX_EXEMPT: &[(&str, &str)] = &[
     ("link_resume", "публичный маршрут аутентификации Link (вне session-гейта; link_* защищены проверкой устройства, не ролью; enroll/login лимитируются Governor)"),
     ("link_device_status", "публичный маршрут аутентификации Link (вне session-гейта; защищён проверкой устройства, не ролью; лимитируется Governor)"),
     ("link_update_check", "публичный маршрут Link (вне session-гейта; защищён проверкой устройства, не ролью; лимитируется Governor)"),
+    ("link_device_ws", "публичный маршрут Link (WS связи устройства; вне session-гейта; защищён проверкой устройства до апгрейда, не ролью; лимитируется Governor)"),
     ("link_update_download", "публичный маршрут Link (вне session-гейта; защищён проверкой устройства, не ролью; лимитируется Governor)"),
     ("link_logout", "публичный маршрут аутентификации Link (вне session-гейта; link_* защищены проверкой устройства, не ролью; enroll/login лимитируются Governor)"),
     // Phase 44-16: админ-API Link, все 9 маршрутов закрыты ролью Admin (ManageUsers)

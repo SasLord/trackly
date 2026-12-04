@@ -35,6 +35,8 @@ mod link_builds_admin;
 mod link_device_state;
 #[path = "../link_device_status.rs"]
 mod link_device_status;
+#[path = "../link_device_ws.rs"]
+mod link_device_ws;
 #[path = "../link_devices_channel.rs"]
 mod link_devices_channel;
 #[path = "../link_devices_manage.rs"]
