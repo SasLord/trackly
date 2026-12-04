@@ -11,6 +11,7 @@ use crate::connection::Command;
 use crate::runtime::Runtime;
 use crate::secrets::Secret;
 use crate::state::{CmdErrorCode, LinkCmdError, LinkEvent};
+use crate::update::FormActivity;
 
 /// Все команды, зарегистрированные в `generate_handler!` (порядок не важен).
 /// Контрактный тест сверяет список с фикстурой и с исходником `main.rs`.
@@ -25,6 +26,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "link_retry_now",
     "link_quit",
     "link_reset_enrollment",
+    "link_form_activity",
 ];
 
 /// Проверка кода до любого обращения к сети.
@@ -157,6 +159,16 @@ pub async fn link_recheck_pin(rt: State<'_, Runtime>) -> Result<(), LinkCmdError
 #[tauri::command]
 pub async fn link_retry_now(rt: State<'_, Runtime>) -> Result<(), LinkCmdError> {
     rt.command(Command::RetryNow).await
+}
+
+/// D-03: webview сообщает, вводит ли сотрудник данные в форму входа. Только булево, без значений полей.
+#[tauri::command]
+pub fn link_form_activity(
+    active: bool,
+    activity: State<'_, FormActivity>,
+) -> Result<(), LinkCmdError> {
+    activity.report(active, std::time::Instant::now());
+    Ok(())
 }
 
 #[tauri::command]

@@ -71,6 +71,7 @@ fn main() {
             link_app::commands::link_reset_enrollment,
             link_app::commands::link_recheck_pin,
             link_app::commands::link_retry_now,
+            link_app::commands::link_form_activity,
             link_app::commands::link_quit
         ])
         .setup(|app| {
@@ -101,6 +102,8 @@ fn main() {
                 Err(e) => tracing::warn!("автозапуск недоступен: {e}"),
             }
 
+            // Аренда активности формы входа должна быть в managed state до запуска чекера (D-03).
+            app.manage(link_app::update::FormActivity::new());
             let runtime = Runtime::start(&handle, tray_available)?;
             app.manage(runtime);
 
