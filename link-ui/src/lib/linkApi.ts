@@ -56,5 +56,6 @@ export const retrySso = () => call<void>('link_retry_sso');
 export const logout = () => call<void>('link_logout');
 export const recheckPin = () => call<void>('link_recheck_pin');
 export const retryNow = () => call<void>('link_retry_now');
+export const formActivity = (active: boolean) => call<void>('link_form_activity', { active });
 export const resetEnrollment = () => call<void>('link_reset_enrollment');
 export const quit = () => call<void>('link_quit');

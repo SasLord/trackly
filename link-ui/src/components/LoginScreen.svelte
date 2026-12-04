@@ -1,13 +1,14 @@
 <script lang="ts">
   // UI-SPEC §6.5-§6.6: вход, «после выхода» (D-11), «отозван» (D-14).
   // Пароль отправляется только по submit формы и нигде не хранится (D-09, T-44-34, T-44-35).
+  import { onDestroy } from 'svelte';
   import AuthShell from '@trackly/kit/components/AuthShell.svelte';
   import FormField from '@trackly/kit/components/FormField.svelte';
   import Input from '@trackly/kit/components/Input.svelte';
   import Button from '@trackly/kit/components/Button.svelte';
   import LinkLogo from './LinkLogo.svelte';
   import ResetEnrollmentModal from './ResetEnrollmentModal.svelte';
-  import { login as loginCmd, retrySso, retryNow, quit } from '../lib/linkApi';
+  import { login as loginCmd, retrySso, retryNow, quit, formActivity } from '../lib/linkApi';
   import type { LinkState, LoginReason } from '../lib/linkState';
 
   interface Props {
@@ -110,6 +111,30 @@
 
   $effect(() => {
     document.getElementById('link-login')?.focus();
+  });
+
+  // Сообщаем Rust-стороне, что сотрудник вводит данные: установка обновления ждёт.
+  // Троттлинг по Date.now() в обработчике, не по таймеру: в скрытом окне таймеры не идут.
+  const ACTIVITY_THROTTLE_MS = 10_000;
+  let lastActivityAt = 0;
+  let wasActive = false;
+  $effect(() => {
+    const typing = loginValue !== '' || password !== '';
+    if (typing) {
+      const now = Date.now();
+      if (now - lastActivityAt >= ACTIVITY_THROTTLE_MS) {
+        lastActivityAt = now;
+        formActivity(true).catch(() => {});
+      }
+      wasActive = true;
+    } else if (wasActive) {
+      wasActive = false;
+      lastActivityAt = 0;
+      formActivity(false).catch(() => {});
+    }
+  });
+  onDestroy(() => {
+    formActivity(false).catch(() => {});
   });
 </script>
 
