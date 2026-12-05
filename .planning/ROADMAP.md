@@ -533,7 +533,7 @@ Plans:
 
 **Wave 10** *(blocked on Wave 9 completion)*
 
-- [ ] 46-10-PLAN.md — index: тост, уведомление, трей, Настройки, О программе
+- [x] 46-10-PLAN.md — index: тост, уведомление, трей, Настройки, О программе
 
 **Wave 11** *(blocked on Wave 10 completion)*
 
