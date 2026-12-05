@@ -2,13 +2,13 @@
 gsd_state_version: 1.0
 milestone: v1.5
 milestone_name: Trackly Link — клиент и Чат
-status: phase_complete
-last_updated: "2026-12-04T21:38:13.308Z"
-last_activity: 2026-12-05 -- Phase 46 complete
+status: executing
+last_updated: "2026-12-05T12:57:31.662Z"
+last_activity: 2026-12-05 -- Phase 47 planning complete
 progress:
   total_phases: 12
   completed_phases: 6
-  total_plans: 118
+  total_plans: 128
   completed_plans: 110
   percent: 42
 ---
@@ -24,10 +24,10 @@ See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 
 ## Current Position
 
-Phase: 46 (Дизайн-прототипы чата и Link (design gate)) — COMPLETE
-Plan: 16 of 16 complete — прототип утверждён (46-APPROVAL.md), ДС Link (46-LINK-DESIGN-SYSTEM.md), D-35 внесено с согласия; verify passed; ревью гейта: 1 CRITICAL + 7 WARNING открыты (46-REVIEW.md)
-Status: Phase 46 complete
-Last activity: 2026-12-05 -- Phase 47 context gathered (discuss); роль «Создатель» переименована в «Автор» в REQUIREMENTS/ROADMAP; далее /gsd-plan-phase 47, затем 48
+Phase: 47 (Чат — серверная модель) — PLANNED (10 планов, 7 волн; проверка пройдена, 2 предупреждения внесены в планы 05 и 09)
+Plan: 0 of 10 — исполнение не запущено. Фаза 46: прототип утверждён (46-APPROVAL.md), ДС Link (46-LINK-DESIGN-SYSTEM.md), D-35 внесено с согласия; verify passed; ревью гейта: 1 CRITICAL + 7 WARNING открыты (46-REVIEW.md)
+Status: Ready to execute
+Last activity: 2026-12-05 -- Phase 47 planning complete
 Last activity (prev2): 2026-12-05 -- Phase 48 context gathered (discuss)
 Last activity (prev): 2026-12-05 -- Phase 46 complete (verify passed 3/3)
 Resume file: .planning/phases/47-chat-server-model/47-CONTEXT.md
