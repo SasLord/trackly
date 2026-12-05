@@ -40,7 +40,24 @@ jobs:
           node scripts/check-write-site-gate-untouched.mjs --selftest
           node scripts/check-release-isolation.mjs --selftest && node scripts/check-release-isolation.mjs
           node scripts/check-link-no-channel-words.mjs --selftest && node scripts/check-link-no-channel-words.mjs
-          node scripts/check-prototype.mjs --selftest && node scripts/check-prototype.mjs --all
+          node scripts/check-prototype.mjs --selftest
+
+      # Фаза 46 (WR-01/02/03/06): утверждённый прототип Link заморожен, поэтому гейт идёт в
+      # строгом режиме --final, плюс сверка 46-APPROVAL.md (sha256 файлов prototype/) и
+      # приватность по узкому охвату (prototype/, 46-APPROVAL.md, 46-LINK-DESIGN-SYSTEM.md,
+      # README). Отсутствие каталога или файлов - ПРОВАЛ, а не «прототип ещё не создан».
+      # Когда фазу архивируют при закрытии вехи (каталог переедет), поправить LINK_PHASE_DIR
+      # на новый путь в этом же коммите - иначе шаг упадёт; --allow-missing здесь не ставить.
+      - name: Link prototype gate (frozen prototype, approval, privacy)
+        env:
+          LINK_PHASE_DIR: .planning/phases/46-link-design-gate
+        run: |
+          test -d "$LINK_PHASE_DIR/prototype" || { echo "::error::нет $LINK_PHASE_DIR/prototype — фаза перенесена? обновите LINK_PHASE_DIR в ci-fast.yml"; exit 1; }
+          node scripts/check-prototype.mjs --final --dir="$LINK_PHASE_DIR/prototype"
+          node scripts/check-prototype.mjs --contrast --final --dir="$LINK_PHASE_DIR/prototype"
+          node scripts/check-prototype.mjs --approval "$LINK_PHASE_DIR/46-APPROVAL.md"
+          node scripts/check-prototype.mjs --ds-coverage "$LINK_PHASE_DIR/46-LINK-DESIGN-SYSTEM.md" --dir="$LINK_PHASE_DIR/prototype"
+          node scripts/check-prototype.mjs --privacy --dir="$LINK_PHASE_DIR/prototype"
 
       # На ubuntu-latest кончалось место: ~214 тестовых бинарников, каждый статически
       # линкует весь стек Tauri (прогон 42624283151: «No space left on device»,
