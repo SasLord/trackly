@@ -187,10 +187,11 @@ function skipJsRegex(src, i, e) {
   return -1;
 }
 
-function scanJs(src, s, e, blanks) {
+function scanJs(src, s, e, blanks, data) {
   const tpl = []; // глубина `{` в момент входа в `${` шаблонной строки
   let depth = 0;
   let inTpl = false;
+  let seg = 0; // начало текущего куска текста шаблонной строки
   let prev = '';
   let prevWord = '';
   let i = s;
@@ -199,11 +200,13 @@ function scanJs(src, s, e, blanks) {
     if (inTpl) {
       if (c === '\\') i += 2;
       else if (c === '`') {
+        data.push([seg, i + 1]);
         inTpl = false;
         prev = 'a';
         prevWord = '';
         i++;
       } else if (c === '$' && src[i + 1] === '{') {
+        data.push([seg, i]);
         tpl.push(depth++);
         inTpl = false;
         prev = '{';
@@ -234,6 +237,7 @@ function scanJs(src, s, e, blanks) {
     if (c === '/') {
       const k = JS_REGEX_PREV.has(prev) || JS_REGEX_KEYWORDS.has(prevWord) ? skipJsRegex(src, i, e) : -1;
       if (k !== -1) {
+        data.push([i, k]);
         i = k;
         prev = 'a';
       } else {
@@ -244,13 +248,16 @@ function scanJs(src, s, e, blanks) {
       continue;
     }
     if (c === '"' || c === "'") {
-      i = skipQuoted(src, i, e, c);
+      const k = skipQuoted(src, i, e, c);
+      data.push([i, k]);
+      i = k;
       prev = 'a';
       prevWord = '';
       continue;
     }
     if (c === '`') {
       inTpl = true;
+      seg = i;
       i++;
       continue;
     }
@@ -268,6 +275,7 @@ function scanJs(src, s, e, blanks) {
       if (tpl.length && tpl[tpl.length - 1] === depth) {
         tpl.pop();
         inTpl = true;
+        seg = i;
         i++;
         continue;
       }
@@ -294,12 +302,14 @@ function scanCss(src, s, e, blanks) {
 }
 
 /**
- * Области HTML: { blanks: [[от, до)] комментариев, scripts/styles: [{ start, end, attrs }] тел }.
+ * Области HTML: { blanks: [[от, до)] комментариев, data: [[от, до)] строк/шаблонов/регэкспов JS,
+ * scripts/styles: [{ start, end, attrs }] тел }.
  * Тело <script>/<style> кончается на первом `</script`/`</style` - как у HTML-парсера,
  * даже внутри строки JS.
  */
 export function scanHtml(src) {
   const blanks = [];
+  const data = [];
   const scripts = [];
   const styles = [];
   const tagRe = /<([a-zA-Z][^\s/>]*)((?:"[^"]*"|'[^']*'|[^'">])*)>/y;
@@ -330,14 +340,34 @@ export function scanHtml(src) {
     const end = c ? c.index : n;
     if (tag === 'script') {
       scripts.push({ start: i, end, attrs: m[2] });
-      scanJs(src, i, end, blanks);
+      scanJs(src, i, end, blanks, data);
     } else {
       styles.push({ start: i, end, attrs: m[2] });
       scanCss(src, i, end, blanks);
     }
     i = end;
   }
-  return { blanks, scripts, styles };
+  return { blanks, data, scripts, styles };
+}
+
+/**
+ * Код JS гасится, строки, шаблоны и комментарии остаются: для правил, которые путают
+ * обращение к свойству `obj.ru` с хостом.
+ */
+function blankJsCode(src) {
+  const { blanks, data, scripts } = scanHtml(src);
+  const keep = [...blanks, ...data].sort((a, b) => a[0] - b[0]);
+  const chars = src.split('');
+  for (const sc of scripts) {
+    let at = sc.start;
+    for (const [a, b] of keep) {
+      if (b <= at || a >= sc.end) continue;
+      for (let k = at; k < Math.min(a, sc.end); k++) if (chars[k] !== '\n') chars[k] = ' ';
+      at = Math.max(at, b);
+    }
+    for (let k = at; k < sc.end; k++) if (chars[k] !== '\n') chars[k] = ' ';
+  }
+  return chars.join('');
 }
 
 /** Снимает комментарии по правилам их области (см. scanHtml) с сохранением длины и строк. */
@@ -366,15 +396,6 @@ export function sectionRange(src, name) {
   const close = new RegExp(`<!--\\s*@endsection:\\s*${esc}\\s*-->`).exec(rest);
   if (!close) return { start, end: src.length, closed: false };
   return { start, end: start + close.index, closed: true };
-}
-
-function blankSections(src, names) {
-  let out = src;
-  for (const n of names) {
-    const r = sectionRange(out, n);
-    if (r) out = out.slice(0, r.start) + blankText(out.slice(r.start, r.end)) + out.slice(r.end);
-  }
-  return out;
 }
 
 function lineOf(text, idx) {
@@ -851,26 +872,64 @@ function checkV10(src, stripped, file, kind, final) {
 // ---------- V-07 ----------
 
 const normName = (s) => s.replace(/\s+/g, '');
-const ALLOWED_PEOPLE_NORM = new Set(ALLOWED_PEOPLE.map(normName));
+/** Белый список ФИО в обоих порядках: «Иванов И.И.» и «И.И. Иванов». */
+const ALLOWED_PEOPLE_NORM = new Set(
+  ALLOWED_PEOPLE.flatMap((p) => {
+    const m = /^(\S+)\s+(\S+)$/.exec(p);
+    return m ? [normName(p), normName(`${m[2]} ${m[1]}`)] : [normName(p)];
+  }),
+);
+/** Хост из белого списка или его поддомен. */
+const hostAllowed = (host) => ALLOWED_HOSTS_PRIVACY.some((a) => host === a || host.endsWith(`.${a}`));
+/** Зоны, по которым голое имя вида x.y.zone считается хостом (в JS-коде `obj.prop` - не хост). */
+// Короткие зоны, совпадающие с именами свойств JS (info, by, int, io...), сюда не входят: такие
+// хосты ловит правило адреса со схемой (`схема://хост`).
+const HOST_TLDS = 'local|lan|corp|intra|internal|ru|su|xn--p1ai|рф|com|org|net|kz|ua|moscow|msk|spb';
+
+/**
+ * Неразрывные пробелы-сущности (&nbsp; и др.) заменяются пробелами той же длины: «Иванов&nbsp;И.И.»
+ * не должен прятать ФИО. Геометрия SVG (d, points, viewBox, transform...) гасится ВЕЗДЕ, а не
+ * целыми секциями: прежнее гашение секций icons/emoji-* пропускало любой текст внутри них.
+ */
+function privacyText(src) {
+  let out = src.replace(/&(?:nbsp|#160|#x0*a0|ensp|emsp|thinsp|#8239|#x0*202f);/gi, (m) => ' '.repeat(m.length));
+  out = out.replace(
+    /(\s(?:d|points|viewBox|transform|gradientTransform|stroke-dasharray)\s*=\s*\\?["'])([0-9A-Za-z.,\s+\-()#%]*)(?=\\?["'])/g,
+    (m, a, v) => a + ' '.repeat(v.length),
+  );
+  return out;
+}
 
 export function checkPrivacy(src, { file = '<src>' } = {}) {
   const hits = [];
-  const raw = blankSections(src, ['emoji-twemoji', 'emoji-fluent', 'emoji-meta', 'icons']);
+  const raw = privacyText(src);
   const stripped = stripComments(raw);
   const add = (text, idx, msg) => hits.push(mkHit(file, text, idx, 'V-07', msg));
 
+  // незакрытая секция - ошибка: иначе её «тело» молча тянется до конца файла
+  for (const m of src.matchAll(/<!--\s*@section:\s*([A-Za-z0-9-]+)\s*-->/g)) {
+    const r = sectionRange(src, m[1]);
+    if (r && !r.closed) add(src, m.index, `секция «${m[1]}» без @endsection`);
+  }
+
+  // ФИО: фамилия (в т.ч. капсом, двойная) + один или два инициала, в обоих порядках, любые пробелы
+  const SUR = '[А-ЯЁ][а-яёА-ЯЁ]+(?:-[А-ЯЁ][а-яёА-ЯЁ]+)?';
   const nameRes = [
-    /[А-ЯЁ][а-яё]{2,}\s[А-ЯЁ]\.\s?[А-ЯЁ]\./g,
-    /[А-ЯЁ]\.\s?[А-ЯЁ]\.\s[А-ЯЁ][а-яё]{2,}/g,
+    new RegExp(`(?<![А-Яа-яЁё])${SUR}\\s+[А-ЯЁ]\\.(?:\\s*[А-ЯЁ]\\.)?`, 'g'),
+    new RegExp(`(?<![А-Яа-яЁё])[А-ЯЁ]\\.(?:\\s*[А-ЯЁ]\\.)?\\s*${SUR}(?![а-яёА-ЯЁ])`, 'g'),
   ];
   for (const re of nameRes) {
     for (const m of raw.matchAll(re)) {
-      if (!ALLOWED_PEOPLE_NORM.has(normName(m[0]))) add(raw, m.index, `ФИО вне белого списка: «${m[0]}»`);
+      if (!ALLOWED_PEOPLE_NORM.has(normName(m[0]))) add(raw, m.index, `ФИО вне белого списка: «${m[0].replace(/\s+/g, ' ')}»`);
     }
   }
-  for (const m of raw.matchAll(/(?<![А-Яа-яЁё])[А-ЯЁ][а-яё]{2,}\s+[А-ЯЁ][а-яё]{2,}\s+[А-ЯЁ][а-яё]{2,}(?:ович|евич|ьич|овна|евна|ична|инична)(?![а-яё])/g)) {
-    add(raw, m.index, 'полное ФИО (имя-отчество) недопустимо');
-  }
+  const PATRO = 'ович|евич|ьич|овна|евна|ична|инична';
+  const fullRes = [
+    new RegExp(`(?<![А-Яа-яЁё])[А-ЯЁ][а-яё]{2,}\\s+[А-ЯЁ][а-яё]{2,}(?:${PATRO})(?![а-яё])`, 'g'),
+    new RegExp(`(?<![А-Яа-яЁё])[А-ЯЁ]{3,}\\s+[А-ЯЁ]{3,}(?:${PATRO.toUpperCase()})(?![А-ЯЁа-яё])`, 'g'),
+  ];
+  for (const re of fullRes) for (const m of raw.matchAll(re)) add(raw, m.index, 'полное ФИО (имя-отчество) недопустимо');
+
   for (const m of raw.matchAll(/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g)) {
     add(raw, m.index, 'e-mail недопустим');
   }
@@ -881,19 +940,45 @@ export function checkPrivacy(src, { file = '<src>' } = {}) {
   for (const m of raw.matchAll(/\\{2}[A-Za-zА-Яа-я0-9_.-]{2,}(?=\\|[\s'"`]|$)/gm)) {
     add(raw, m.index, 'UNC-путь недопустим');
   }
-  for (const m of raw.matchAll(/(?<![\w.-])(?:\d{10}|\d{12})(?!\w)/g)) {
-    add(raw, m.index, 'ИНН-подобное число (10/12 цифр) недопустимо');
+  // телефоны: +7/8 с кодом (любые разделители) и городской 123-45-67
+  for (const m of raw.matchAll(/(?<![\w+])(?:\+7|8)[\s(\-]*\d{3}[\s)\-]*\d{3}[\s-]*\d{2}[\s-]*\d{2}(?![\w-])/g)) {
+    add(raw, m.index, `телефон недопустим: ${m[0]}`);
   }
-  for (const m of stripped.matchAll(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:local|lan|corp|ru|su|com|org|net)\b/gi)) {
+  for (const m of raw.matchAll(/(?<![\w.:\-+])\d{3}-\d{2}-\d{2}(?![\w-])/g)) add(raw, m.index, `телефон недопустим: ${m[0]}`);
+  // длинные числа: реквизиты организации и прочие идентификаторы
+  const DIGIT_MSG = {
+    9: 'КПП-подобное число (9 цифр) недопустимо',
+    10: 'ИНН-подобное число (10/12 цифр) недопустимо',
+    11: 'телефон/СНИЛС-подобное число (11 цифр) недопустимо',
+    12: 'ИНН-подобное число (10/12 цифр) недопустимо',
+    13: 'ОГРН-подобное число (13/15 цифр) недопустимо',
+    15: 'ОГРН-подобное число (13/15 цифр) недопустимо',
+  };
+  for (const m of raw.matchAll(/(?<![\w.-])\d{9,20}(?![\w.])/g)) {
+    add(raw, m.index, DIGIT_MSG[m[0].length] ?? `длинное число (${m[0].length} цифр) недопустимо`);
+  }
+  // реквизит с подписью, даже если цифры разбиты пробелами
+  for (const m of raw.matchAll(/(?<![А-Яа-яЁё])(?:ИНН|КПП|ОГРНИП|ОГРН|ОКПО|БИК|СНИЛС)(?:\s*[:№]?\s*)\d[\d\s-]{4,}/g)) {
+    add(raw, m.index, `реквизит «${m[0].split(/[\s:№]/)[0]}» с номером недопустим`);
+  }
+  // хосты - по сырому тексту, ВКЛЮЧАЯ комментарии: комментарий в публичном репо так же публичен
+  for (const m of raw.matchAll(/\b[a-z][a-z0-9+.-]*:\/\/(?:[^/\s'"<>@]*@)?([a-z0-9а-яё][^/\s'"<>:?#)\]\\`,…]*)/gi)) {
+    const host = m[1].toLowerCase().replace(/\.+$/, '');
+    if (!hostAllowed(host)) add(raw, m.index, `хост «${host}» вне белого списка`);
+  }
+  const bareHost = new RegExp(`(?<![\\w.-])[a-zа-яё0-9-]+(?:\\.[a-zа-яё0-9-]+)*\\.(?:${HOST_TLDS})(?![\\w.-]*[\\wа-яё])`, 'gi');
+  const noJsCode = blankJsCode(raw);
+  for (const m of noJsCode.matchAll(bareHost)) {
     const host = m[0].toLowerCase();
-    if (!ALLOWED_HOSTS_PRIVACY.some((a) => host === a || host.endsWith(`.${a}`))) {
-      add(stripped, m.index, `хост «${host}» вне белого списка`);
-    }
+    if (!hostAllowed(host)) add(raw, m.index, `хост «${host}» вне белого списка`);
   }
   for (const m of raw.matchAll(/\bPC-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*/g)) {
     if (m[0] !== ALLOWED_PC) add(raw, m.index, `имя ПК «${m[0]}» вне белого списка`);
   }
   for (const m of raw.matchAll(/[A-Za-z]:\\{1,2}Users\\{1,2}([^\\\s'"<]+)/g)) {
+    if (m[1].toLowerCase() !== ALLOWED_USER_DIR) add(raw, m.index, 'профиль пользователя в пути вне белого списка');
+  }
+  for (const m of raw.matchAll(/(?<![\w.~-])\/(?:Users|home)\/([^/\s'"<>)\]`]+)/g)) {
     if (m[1].toLowerCase() !== ALLOWED_USER_DIR) add(raw, m.index, 'профиль пользователя в пути вне белого списка');
   }
   const mocks = sectionRange(raw, 'mocks');
@@ -1068,7 +1153,8 @@ export function selftestBaseIndex() {
   return [
     '<!DOCTYPE html>',
     '<html lang="ru"><head><meta charset="utf-8"><title>Trackly Link</title>',
-    '<!-- ссылка в комментарии допустима: https://cdn.example.org/docs -->',
+    // хост вне белого списка V-01, но в белом списке V-07: V-07 смотрит и в комментарии
+    '<!-- ссылка в комментарии допустима: https://github.com/docs -->',
     stTokens(['A', 'B', 'V']),
     '</head><body>',
     '<div class="lk-root" data-dir="A" data-theme="light">',
@@ -1080,8 +1166,15 @@ export function selftestBaseIndex() {
     '<symbol id="tw-1f44d" viewBox="0 0 36 36"></symbol>',
     '<symbol id="tw-1f44e" viewBox="0 0 36 36"></symbol>',
     '<symbol id="tw-1f600" viewBox="0 0 36 36"></symbol>',
+    stSlot('tw'),
     '</svg>',
     '<!-- @endsection: emoji-twemoji -->',
+    '<!-- @section: icons -->',
+    '<svg xmlns="http://www.w3.org/2000/svg" style="display:none">',
+    '<symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6L18 18M18 6L6 18"/></symbol>',
+    stSlot('icn'),
+    '</svg>',
+    '<!-- @endsection: icons -->',
     '<!-- @section: mocks -->',
     '<div>',
     '<p data-m="n1">Иванов И.И.</p>',
@@ -1190,6 +1283,39 @@ export function selftestMutants() {
     { name: 'ФИО вне белого списка', file: I, edits: [slot('m1', '<p data-m="n9">Образцов О.О.</p>')], rule: 'V-07', msg: 'ФИО вне белого списка' },
     { name: 'e-mail', file: I, edits: [slot('m2', '<p>user@trackly.example.local</p>')], rule: 'V-07', msg: 'e-mail недопустим' },
     { name: 'IPv4', file: I, edits: [slot('m3', '<p>10.20.30.40</p>')], rule: 'V-07', msg: 'IPv4 недопустим' },
+    // WR-04: под-правила V-07 (все данные вымышленные)
+    { name: 'UNC-путь', file: I, edits: [slot('s19', String.raw`<p>\\srv-files\share</p>`)], rule: 'V-07', msg: 'UNC-путь' },
+    { name: 'ИНН 10 цифр', file: I, edits: [slot('s20', '<p>1234567890</p>')], rule: 'V-07', msg: 'ИНН-подобное число' },
+    { name: 'ИНН 12 цифр', file: I, edits: [slot('s20', '<p>123456789012</p>')], rule: 'V-07', msg: 'ИНН-подобное число' },
+    { name: 'ОГРН 13 цифр', file: I, edits: [slot('s20', '<p>1234567890123</p>')], rule: 'V-07', msg: 'ОГРН-подобное число' },
+    { name: 'ОГРНИП 15 цифр', file: I, edits: [slot('s20', '<p>123456789012345</p>')], rule: 'V-07', msg: 'ОГРН-подобное число' },
+    { name: 'КПП 9 цифр', file: I, edits: [slot('s20', '<p>123456789</p>')], rule: 'V-07', msg: 'КПП-подобное число' },
+    { name: 'ИНН с пробелами и подписью', file: I, edits: [slot('s20', '<p>ИНН 1234 567890</p>')], rule: 'V-07', msg: 'реквизит «ИНН»' },
+    { name: 'телефон +7 (…)', file: I, edits: [slot('s21', '<p>+7 (900) 000-00-00</p>')], rule: 'V-07', msg: 'телефон недопустим' },
+    { name: 'телефон 8 с пробелами', file: I, edits: [slot('s21', '<p>8 900 000 00 00</p>')], rule: 'V-07', msg: 'телефон недопустим' },
+    { name: 'телефон 11 цифр слитно', file: I, edits: [slot('s21', '<p>89000000000</p>')], rule: 'V-07', msg: 'телефон недопустим' },
+    { name: 'городской телефон', file: I, edits: [slot('s21', '<p>доб. 000-00-00</p>')], rule: 'V-07', msg: 'телефон недопустим' },
+    { name: 'ФИО через &nbsp;', file: I, edits: [slot('s22', '<p>Образцов&nbsp;О.О.</p>')], rule: 'V-07', msg: 'ФИО вне белого списка' },
+    { name: 'ФИО с двумя пробелами', file: I, edits: [slot('s22', '<p>Образцов  О. О.</p>')], rule: 'V-07', msg: 'ФИО вне белого списка' },
+    { name: 'ФИО с одним инициалом', file: I, edits: [slot('s22', '<p>Образцов О.</p>')], rule: 'V-07', msg: 'ФИО вне белого списка' },
+    { name: 'ФИО капсом', file: I, edits: [slot('s22', '<p>ОБРАЗЦОВ О.О.</p>')], rule: 'V-07', msg: 'ФИО вне белого списка' },
+    { name: 'ФИО инициалами вперёд', file: I, edits: [slot('s22', '<p>О.О. Образцов</p>')], rule: 'V-07', msg: 'ФИО вне белого списка' },
+    { name: 'имя-отчество', file: I, edits: [slot('s22', '<p>Олег Олегович</p>')], rule: 'V-07', msg: 'полное ФИО' },
+    { name: 'полное ФИО капсом', file: I, edits: [slot('s22', '<p>ОБРАЗЦОВ ОЛЕГ ОЛЕГОВИЧ</p>')], rule: 'V-07', msg: 'полное ФИО' },
+    { name: 'ФИО в секции icons', file: I, edits: [slot('icn', '<title>Образцов О.О.</title>')], rule: 'V-07', msg: 'ФИО вне белого списка' },
+    { name: 'телефон в секции emoji-twemoji', file: I, edits: [slot('tw', '<desc>+7 900 000-00-00</desc>')], rule: 'V-07', msg: 'телефон недопустим' },
+    { name: 'незакрытая секция icons', file: I, edits: [['<!-- @endsection: icons -->', '']], rule: 'V-07', msg: 'секция «icons» без @endsection' },
+    { name: 'хост .ru', file: I, edits: [slot('s23', '<p>files.example.ru</p>')], rule: 'V-07', msg: 'хост «files.example.ru»' },
+    { name: 'хост в HTML-комментарии', file: I, edits: [slot('s23', '<!-- см. https://intranet.example.ru/x -->')], rule: 'V-07', msg: 'хост «intranet.example.ru»' },
+    { name: 'хост .ru в строке JS', file: I, edits: [['var syn=1;', "var syn='files.example.ru';"]], rule: 'V-07', msg: 'хост «files.example.ru»' },
+    { name: 'хост .local в шаблоне JS', file: I, edits: [['var syn=1;', 'var syn=`${1} srv.example.local`;']], rule: 'V-07', msg: 'хост «srv.example.local»' },
+    { name: 'хост без зоны в JS-комментарии', file: I, edits: [['var syn=1;', 'var syn=1; // http://srv01/x']], rule: 'V-07', msg: 'хост «srv01»' },
+    { name: 'хост на другой схеме', file: I, edits: [slot('s23', '<p>ldaps://dc01.example.test</p>')], rule: 'V-07', msg: 'хост «dc01.example.test»' },
+    { name: 'имя ПК', file: I, edits: [slot('s24', '<p>PC-ACC-07</p>')], rule: 'V-07', msg: 'имя ПК «PC-ACC-07»' },
+    { name: 'C:\\Users\\<имя>', file: I, edits: [slot('s25', String.raw`<p>C:\Users\obrazcov\x</p>`)], rule: 'V-07', msg: 'профиль пользователя' },
+    { name: '/Users/<имя>', file: I, edits: [slot('s25', '<p>/Users/obrazcov/x</p>')], rule: 'V-07', msg: 'профиль пользователя' },
+    { name: '/home/<имя>', file: I, edits: [slot('s25', '<p>/home/obrazcov/x</p>')], rule: 'V-07', msg: 'профиль пользователя' },
+    { name: 'фраза в mocks', file: I, edits: [slot('m1', '<p>«Бухгалтерия»</p>')], rule: 'V-07', msg: 'фраза «Бухгалтерия» в mocks' },
     { name: 'слово «канал» в about', file: I, edits: [slot('about', '<p>канал обновлений</p>')], rule: 'V-08', msg: 'слово «канал»' },
     { name: 'слово «стабильн» на S-19', file: I, edits: [slot('scr-19', '<p>стабильная версия</p>')], rule: 'V-08', msg: 'слово «стабильн»' },
     // якорь — целый блок A/light: после поправки Рубежа 1 значение повторяется в трёх направлениях
@@ -1217,7 +1343,7 @@ export function selftestMutants() {
 /** Контр-мутанты: правки, после которых нарушений быть НЕ должно. */
 export function selftestCounters() {
   return [
-    { name: 'URL в HTML-комментарии', file: 'index.html', edits: [[stSlot('s1'), '<!-- https://cdn.example.org/x.js -->']] },
+    { name: 'URL в HTML-комментарии', file: 'index.html', edits: [[stSlot('s1'), '<!-- https://github.com/x.js -->']] },
     { name: 'https в placeholder', file: 'index.html', edits: [[stSlot('s2'), '<input placeholder="https://trackly.example.local/x">']] },
     { name: 'URL и fetch в // комментарии JS', file: 'index.html', edits: [['var syn=1;', 'var syn=1; // https://github.com/x fetch(1)']] },
     { name: 'url(//) и @import в CSS-комментарии', file: 'index.html', edits: [[stSlot('s3'), '<style>/* url(//x) @import */ .m{color:red}</style>']] },
@@ -1226,6 +1352,12 @@ export function selftestCounters() {
     { name: '<script> в HTML-комментарии', file: 'index.html', edits: [[stSlot('s5'), '<!-- <script>var x=;</script> -->']] },
     { name: '<use href="#id">', file: 'index.html', edits: [[stSlot('s6'), '<svg><use href="#i-x"/><use xlink:href="#i-y"/></svg>']] },
     { name: 'data-src не src', file: 'index.html', edits: [[stSlot('s7'), '<i data-src="1" data-source="1"></i>']] },
+    // WR-04: то, на чём новые правила V-07 НЕ должны срабатывать
+    { name: 'sha256, версии, дата', file: 'index.html', edits: [[stSlot('s8'), `<p>${'0123456789abcdef'.repeat(4)} 1.5.0-phase45.1 131.0.2903.70 2026-12-05 12:30 16777216</p>`]] },
+    { name: 'длинные числа в геометрии SVG', file: 'index.html', edits: [[stSlot('s9'), '<svg viewBox="0 0 1234567890 24"><path d="M123456789 0L1234567890123 1"/><polyline points="1234567890,1 2,3"/></svg>']] },
+    { name: 'белый список во всех написаниях', file: 'index.html', edits: [[stSlot('s10'), '<p>И.И. Иванов, Петров&nbsp;П.П., Сидорова  А. В., Кузнецов Д.О.</p>']] },
+    { name: 'вымышленные хост, ПК, профиль', file: 'index.html', edits: [[stSlot('s11'), String.raw`<p>https://trackly.example.local/x PC-EXAMPLE-01 C:\Users\ivanov\x /Users/ivanov/x file:// https://…</p>`]] },
+    { name: 'свойства JS вида x.info / x.by', file: 'index.html', edits: [['var syn=1;', 'var syn={info:1,by:2,ru:3}; syn.info; syn.by; syn.ru;']] },
     { name: 'вымышленное ФИО', file: 'index.html', edits: [[stSlot('m1'), '<p>Сидорова А.В.</p>']] },
   ];
 }
