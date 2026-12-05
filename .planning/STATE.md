@@ -27,8 +27,9 @@ See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 Phase: 46 (Дизайн-прототипы чата и Link (design gate)) — COMPLETE
 Plan: 16 of 16 complete — прототип утверждён (46-APPROVAL.md), ДС Link (46-LINK-DESIGN-SYSTEM.md), D-35 внесено с согласия; verify passed; ревью гейта: 1 CRITICAL + 7 WARNING открыты (46-REVIEW.md)
 Status: Phase 46 complete
-Last activity: 2026-12-05 -- Phase 46 complete (verify passed 3/3)
-Resume file: .planning/phases/46-link-design-gate/46-CONTEXT.md
+Last activity: 2026-12-05 -- Phase 48 context gathered (discuss); Phase 47 ещё не начата — 48 планировать после 47
+Last activity (prev): 2026-12-05 -- Phase 46 complete (verify passed 3/3)
+Resume file: .planning/phases/48-ui/48-CONTEXT.md
 
 **Отложено из фазы 45.1 (код есть, 17/17 D-NN покрыты автотестами):** живая проверка на Windows пп. 1–12 + раздел C (GPO/HKLM/.cer/вне домена/DMG/AppImage из фазы 45) — `.planning/phases/45.1-link-updates-delivery-and-computers-ux/45.1-HUMAN-UAT.md`. Сборки: Trackly черновик 1.5.0-phase45.1, Link 0.0.4 (ставить вручную) и 0.0.5 (доставлять); артефакты Link живут до ~2026-12-12, потом пересобрать тем же номером. После UAT: перепроверить фазы 45 и 45.1, затем /gsd-secure-phase 45.1. VALIDATION 45.1 — черновик (nyquist_compliant: false).
 
