@@ -1,0 +1,823 @@
+//! Позиционные гейты мессенджера (Phase 47-10, T-47-44, T-47-45, T-47-47).
+//!
+//! * Гейт A/B (`im_changed`): в `im_service.rs` каждая функция с
+//!   `writer.execute(` обязана иметь письменный вердикт (`VERDICTS`); у функции
+//!   «публикует» сигнал стоит ПОСЛЕ `.await` писателя (а не внутри замыкания и не
+//!   до него), у функции «не публикует» его нет вовсе. Счёт вхождений слеп к
+//!   порядку, поэтому проверка позиционная.
+//! * Гейт C (инвентарь от репозитория): вызовы мутирующих операций `im_ops`
+//!   во всех `crates/*/src` — ровно из перечисленных функций; мутирующие методы
+//!   репозитория IM не вызываются вне `im_ops`/`im_service`.
+//! * Гейт D (снимки ревизий, D-13): любой `UPDATE im_messages`, меняющий
+//!   `body_json`/`body_text`/`deleted_*`/`purged_at_utc` (и любой `DELETE`/`REPLACE`),
+//!   лежит в функции, которая вызывает `snapshot_message_revision_on(` РАНЬШЕ
+//!   этой записи. Сегодня таких записей нет (есть только `reply_to_id`); гейт
+//!   краснит их появление без снимка — задел Фазы 50.
+//! * Мутационные доказательства: удаление, перестановка, вынос в замыкание,
+//!   незарегистрированная функция; каждый якорь встречается ровно один раз.
+//!
+//! Публикацию путей отключения (`auth.rs`, `request_service.rs`) держит
+//! `im_disable_paths_gate`; здесь только их места в инвентаре вызовов.
+
+use std::path::{Path, PathBuf};
+
+const SERVICE: &str = "src/services/im_service.rs";
+const REPO: &str = "../trackly-infra/src/repos/im_sqlite.rs";
+
+/// Функция -> (публикует `im_changed` после писателя, причина).
+const VERDICTS: &[(&str, bool, &str)] = &[
+    (
+        "send_request",
+        true,
+        "новое сообщение: сигнал получателям; при replay сигнала нет",
+    ),
+    (
+        "room_create",
+        true,
+        "создание комнаты растит seq системными строками",
+    ),
+    (
+        "members_add",
+        true,
+        "добавление/возврат участников; без реальных изменений сигнала нет (effect = None)",
+    ),
+    (
+        "member_remove",
+        true,
+        "исключение: строка в журнале, оставшиеся участники",
+    ),
+    (
+        "leave",
+        true,
+        "выход: строка в журнале, возможная автопередача роли или архив",
+    ),
+    (
+        "transfer_author",
+        true,
+        "ручная передача роли: системная строка",
+    ),
+    (
+        "open_dialog",
+        false,
+        "диалог без системных строк: seq не растёт, список забирается через im_list",
+    ),
+    (
+        "pin",
+        false,
+        "личное закрепление: seq не растёт, клиент берёт im_list",
+    ),
+    (
+        "create_conversation",
+        false,
+        "тестовый хелпер (D-02), в боевом пути не вызывается",
+    ),
+    (
+        "add_member",
+        false,
+        "тестовый хелпер (D-02), в боевом пути не вызывается",
+    ),
+    (
+        "remove_member",
+        false,
+        "тестовый хелпер (D-02), в боевом пути не вызывается",
+    ),
+];
+
+/// Метки публикации сигнала.
+const PUBLISH_MARKERS: &[&str] = &["hub.publish(", "self.publish_effect("];
+/// Функции-помощники, которым публикация принадлежит по определению.
+const PUBLISH_HELPERS: &[&str] = &["publish_effect"];
+
+/// Мутирующие операции `im_ops`: вызываются только из перечисленных мест.
+const OPS_MUTATORS: &[&str] = &[
+    "create_room_on",
+    "open_dialog_on",
+    "add_members_on",
+    "remove_member_on",
+    "leave_on",
+    "transfer_author_on",
+    "detach_user_on",
+    "archive_if_empty_on",
+];
+
+/// (файл, функция) допустимых мест вызова мутаций `im_ops`.
+const OPS_CALL_SITES: &[(&str, &str)] = &[
+    ("trackly-app/src/services/im_service.rs", "open_dialog"),
+    ("trackly-app/src/services/im_service.rs", "room_create"),
+    ("trackly-app/src/services/im_service.rs", "members_add"),
+    ("trackly-app/src/services/im_service.rs", "member_remove"),
+    ("trackly-app/src/services/im_service.rs", "leave"),
+    ("trackly-app/src/services/im_service.rs", "transfer_author"),
+    ("trackly-app/src/services/auth.rs", "update_user"),
+    ("trackly-app/src/services/auth.rs", "delete_user"),
+    (
+        "trackly-app/src/services/request_service.rs",
+        "reject_ad_register",
+    ),
+];
+
+/// Мутирующие методы репозитория IM.
+const REPO_MUTATORS: &[&str] = &[
+    "create_conversation_on(",
+    "insert_member_on(",
+    "insert_member_joined_on(",
+    "rejoin_member_on(",
+    "mark_left_on(",
+    "set_archived_on(",
+    "set_member_role_on(",
+    "bump_last_seq_on(",
+    "insert_message_on(",
+    "set_reply_to_on(",
+    ".pin_on(",
+    ".unpin_on(",
+    "snapshot_message_revision_on(",
+];
+
+/// Файлы, где разрешены вызовы мутирующих методов репозитория IM.
+const REPO_CALLERS: &[&str] = &[
+    "trackly-infra/src/repos/im_ops.rs",
+    "trackly-infra/src/repos/im_sqlite.rs",
+    "trackly-app/src/services/im_service.rs",
+];
+
+/// Колонки, изменение которых требует снимка ревизии.
+const CONTENT_COLUMNS: &[&str] = &[
+    "body_json",
+    "body_text",
+    "deleted_at_utc",
+    "deleted_by_user_id",
+    "purged_at_utc",
+];
+
+/// (файл, функция, причина): не контентные `UPDATE im_messages`, по одному месту.
+const REVISION_EXEMPT: &[(&str, &str, &str)] = &[(
+    "trackly-infra/src/repos/im_sqlite.rs",
+    "set_reply_to_on",
+    "reply_to_id: ссылка «ответ на» не меняет тело и не удаляет сообщение",
+)];
+
+fn workspace_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
+}
+
+fn read(rel: &str) -> String {
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(rel);
+    std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("read {}: {e}", p.display()))
+}
+
+/// Убирает `//`-комментарии, схлопывает пробелы и приклеивает ведущую точку.
+fn normalize(src: &str) -> String {
+    let mut no_comments = String::new();
+    for line in src.lines() {
+        let mut in_str = false;
+        let b = line.as_bytes();
+        let mut cut = line.len();
+        let mut i = 0;
+        while i < b.len() {
+            match b[i] {
+                b'\\' if in_str => i += 1,
+                b'"' => in_str = !in_str,
+                b'/' if !in_str && i + 1 < b.len() && b[i + 1] == b'/' => {
+                    cut = i;
+                    break;
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        no_comments.push_str(&line[..cut]);
+        no_comments.push('\n');
+    }
+    let collapsed = no_comments.split_whitespace().collect::<Vec<_>>().join(" ");
+    collapsed.replace(" .", ".")
+}
+
+/// Индекс сразу за `)`, парной `(` в `open`; строки и символы пропускаются.
+fn match_paren(s: &str, open: usize) -> usize {
+    let b = s.as_bytes();
+    assert_eq!(b[open], b'(');
+    let mut depth = 0i32;
+    let mut i = open;
+    while i < b.len() {
+        match b[i] {
+            b'"' => {
+                i += 1;
+                while b[i] != b'"' {
+                    if b[i] == b'\\' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+            }
+            b'\'' => {
+                if i + 2 < b.len() && b[i + 1] != b'\\' && b[i + 2] == b'\'' {
+                    i += 2;
+                } else if i + 3 < b.len() && b[i + 1] == b'\\' && b[i + 3] == b'\'' {
+                    i += 3;
+                }
+            }
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return i + 1;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    panic!("unbalanced parentheses");
+}
+
+/// `(имя, начало, конец)` каждой `fn` (конец — заголовок следующей или EOF).
+fn fns(s: &str) -> Vec<(String, usize, usize)> {
+    let mut heads = Vec::new();
+    let mut from = 0;
+    while let Some(p) = s[from..].find("fn ") {
+        let at = from + p;
+        let prev_ok = at == 0 || s.as_bytes()[at - 1] == b' ';
+        let name: String = s[at + 3..]
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect();
+        if prev_ok && !name.is_empty() {
+            heads.push((name, at));
+        }
+        from = at + 3;
+    }
+    let mut out = Vec::new();
+    for (k, (name, start)) in heads.iter().enumerate() {
+        let end = heads.get(k + 1).map(|h| h.1).unwrap_or(s.len());
+        out.push((name.clone(), *start, end));
+    }
+    out
+}
+
+fn all_positions(hay: &str, needle: &str) -> Vec<usize> {
+    hay.match_indices(needle).map(|(i, _)| i).collect()
+}
+
+fn enclosing(f: &[(String, usize, usize)], pos: usize) -> Option<&str> {
+    f.iter()
+        .find(|(_, s, e)| pos >= *s && pos < *e)
+        .map(|(n, _, _)| n.as_str())
+}
+
+/// Заменяет `anchor` ровно один раз внутри функции с заголовком `fn_header`
+/// (сырой срез от заголовка до следующего `\n    ///` / `\n    pub `).
+fn mutate_in_fn(src: &str, fn_header: &str, anchor: &str, with: &str) -> String {
+    assert_eq!(
+        src.matches(fn_header).count(),
+        1,
+        "заголовок функции должен быть уникален: {fn_header}"
+    );
+    let start = src.find(fn_header).unwrap();
+    let rest = &src[start + fn_header.len()..];
+    let end = start
+        + fn_header.len()
+        + rest
+            .find("\n    ///")
+            .or_else(|| rest.find("\n    pub "))
+            .unwrap_or(rest.len());
+    let body = &src[start..end];
+    assert_eq!(
+        body.matches(anchor).count(),
+        1,
+        "якорь мутации должен встречаться ровно один раз в `{fn_header}`: {anchor}"
+    );
+    format!(
+        "{}{}{}",
+        &src[..start],
+        body.replacen(anchor, with, 1),
+        &src[end..]
+    )
+}
+
+/// Якорь обязан встречаться во всём тексте ровно один раз.
+fn replace_once(src: &str, anchor: &str, with: &str) -> String {
+    assert_eq!(
+        src.matches(anchor).count(),
+        1,
+        "якорь не уникален: {anchor}"
+    );
+    src.replacen(anchor, with, 1)
+}
+
+// ------------------------------------------------------------ гейт A/B
+
+/// Позиционная проверка `im_service.rs`; Err — список нарушений.
+fn check_changed(src: &str) -> Result<(), String> {
+    let s = normalize(src);
+    let f = fns(&s);
+    let mut v: Vec<String> = Vec::new();
+
+    // B: инвентарь от кода наружу.
+    let mut owners: Vec<String> = Vec::new();
+    for p in all_positions(&s, "writer.execute(") {
+        let owner = enclosing(&f, p).unwrap_or("<top level>").to_string();
+        if !owners.contains(&owner) {
+            owners.push(owner);
+        }
+    }
+    for o in &owners {
+        if !VERDICTS.iter().any(|(n, _, _)| n == o) {
+            v.push(format!("B: writer.execute в функции без вердикта `{o}`"));
+        }
+    }
+    for (n, _, _) in VERDICTS {
+        if !owners.iter().any(|o| o == n) {
+            v.push(format!("B: вердикт для `{n}`, но writer.execute не найден"));
+        }
+    }
+
+    // A: порядок внутри каждой функции с вердиктом.
+    for (name, publishes, _) in VERDICTS {
+        let Some((_, start, end)) = f.iter().find(|(n, _, _)| n == name) else {
+            v.push(format!("A: функция `{name}` не найдена"));
+            continue;
+        };
+        let body = &s[*start..*end];
+        let mut marks: Vec<usize> = PUBLISH_MARKERS
+            .iter()
+            .flat_map(|m| all_positions(body, m))
+            .collect();
+        marks.sort_unstable();
+        if !*publishes {
+            if !marks.is_empty() {
+                v.push(format!(
+                    "B: `{name}` по вердикту не публикует, но публикует"
+                ));
+            }
+            continue;
+        }
+        if marks.is_empty() {
+            v.push(format!(
+                "B: `{name}` по вердикту публикует, но не публикует"
+            ));
+        }
+        let mut last_end = 0usize;
+        for p in all_positions(body, "writer.execute(") {
+            let close = match_paren(body, p + "writer.execute".len());
+            if !body[close..].starts_with(".await") {
+                v.push(format!("A: `{name}`: вызов писателя не ожидается сразу"));
+            }
+            last_end = last_end.max(close);
+        }
+        for m in marks {
+            if m < last_end {
+                v.push(format!(
+                    "A: `{name}` публикует до/внутри вызова писателя (позиция {m} < {last_end})"
+                ));
+            }
+        }
+    }
+
+    // Метки публикации — только в функциях с вердиктом «публикует» и в помощниках.
+    for m in PUBLISH_MARKERS {
+        for p in all_positions(&s, m) {
+            let owner = enclosing(&f, p).unwrap_or("?");
+            let allowed = PUBLISH_HELPERS.contains(&owner)
+                || VERDICTS.iter().any(|(n, pb, _)| *n == owner && *pb);
+            if !allowed {
+                v.push(format!(
+                    "A: публикация `{m}` вне перечисленных функций (в `{owner}`)"
+                ));
+            }
+        }
+    }
+    if v.is_empty() {
+        Ok(())
+    } else {
+        Err(v.join("\n"))
+    }
+}
+
+// ------------------------------------------------------------ гейт C
+
+fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for e in std::fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_dir() {
+            rs_files(&p, out);
+        } else if p.extension().is_some_and(|x| x == "rs") {
+            out.push(p);
+        }
+    }
+}
+
+/// Все `crates/*/src/**/*.rs`: (путь от корня workspace с `/`, исходник).
+fn workspace_sources() -> Vec<(String, String)> {
+    let root = workspace_root();
+    let mut out = Vec::new();
+    for c in std::fs::read_dir(&root).unwrap() {
+        let src = c.unwrap().path().join("src");
+        if src.is_dir() {
+            let mut files = Vec::new();
+            rs_files(&src, &mut files);
+            for f in files {
+                let rel = f
+                    .strip_prefix(&root)
+                    .unwrap()
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                out.push((rel, std::fs::read_to_string(&f).unwrap()));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Вызовы мутаций `im_ops` и мутирующих методов репозитория IM по всему workspace.
+fn check_call_sites(sources: &[(String, String)]) -> Result<usize, String> {
+    let mut v = Vec::new();
+    let mut found: Vec<(String, String)> = Vec::new();
+    for (file, src) in sources {
+        if file == "trackly-infra/src/repos/im_ops.rs" {
+            continue;
+        }
+        let s = normalize(src);
+        let f = fns(&s);
+        for name in OPS_MUTATORS {
+            for p in all_positions(&s, &format!("{name}(")) {
+                // определение в `fn name(` пропускаем
+                if s[..p].ends_with("fn ") {
+                    continue;
+                }
+                let owner = enclosing(&f, p).unwrap_or("?").to_string();
+                found.push((file.clone(), owner));
+            }
+        }
+        // Мутирующие методы репозитория IM: только в допустимых файлах.
+        if s.contains("SqliteImRepository") && !REPO_CALLERS.contains(&file.as_str()) {
+            for m in REPO_MUTATORS {
+                if !all_positions(&s, m).is_empty() {
+                    v.push(format!("C: {file} вызывает `{m}` вне im_ops/im_service"));
+                }
+            }
+        }
+    }
+    for (file, owner) in &found {
+        if !OPS_CALL_SITES.iter().any(|(f, o)| f == file && o == owner) {
+            v.push(format!(
+                "C: мутация im_ops из неперечисленного места {file}::{owner}"
+            ));
+        }
+    }
+    for (f, o) in OPS_CALL_SITES {
+        if !found.iter().any(|(ff, oo)| ff == f && oo == o) {
+            v.push(format!(
+                "C: перечисленное место {f}::{o} больше не вызывает im_ops"
+            ));
+        }
+    }
+    if v.is_empty() {
+        Ok(found.len())
+    } else {
+        Err(v.join("\n"))
+    }
+}
+
+// ------------------------------------------------------------ гейт D
+
+/// Ok(число найденных записей в `im_messages`) либо Err со списком нарушений.
+fn check_revisions(sources: &[(String, String)]) -> Result<usize, String> {
+    let mut v = Vec::new();
+    let mut sites = 0usize;
+    let mut exempt_seen: Vec<usize> = vec![0; REVISION_EXEMPT.len()];
+    for (file, src) in sources {
+        let s = normalize(src);
+        let f = fns(&s);
+        // (позиция, SET-клауза либо метка DELETE/REPLACE)
+        let mut hits: Vec<(usize, String, bool)> = Vec::new();
+        for p in all_positions(&s, "UPDATE im_messages SET ") {
+            let from = p + "UPDATE im_messages SET ".len();
+            let rest = &s[from..];
+            let end = rest
+                .find(" WHERE")
+                .or_else(|| rest.find('"'))
+                .unwrap_or(rest.len());
+            hits.push((p, rest[..end].replace('\\', ""), false));
+        }
+        for pat in ["DELETE FROM im_messages", "REPLACE INTO im_messages"] {
+            for p in all_positions(&s, pat) {
+                hits.push((p, pat.to_string(), true));
+            }
+        }
+        for (p, clause, always_content) in hits {
+            sites += 1;
+            let owner = enclosing(&f, p).unwrap_or("<top level>").to_string();
+            let content = always_content || CONTENT_COLUMNS.iter().any(|c| clause.contains(c));
+            if content {
+                let (_, start, _) = f
+                    .iter()
+                    .find(|(n, st, e)| *n == owner && p >= *st && p < *e)
+                    .cloned()
+                    .unwrap_or((String::new(), 0, 0));
+                let snap = s[start..p].find("snapshot_message_revision_on(");
+                if snap.is_none() {
+                    v.push(format!(
+                        "D: {file}::{owner} меняет содержимое сообщения ({clause}) без снимка ревизии ДО записи"
+                    ));
+                }
+            } else if let Some(i) = REVISION_EXEMPT
+                .iter()
+                .position(|(ef, eo, _)| *ef == file.as_str() && *eo == owner)
+            {
+                exempt_seen[i] += 1;
+            } else {
+                v.push(format!(
+                    "D: {file}::{owner} пишет в im_messages ({clause}) и не внесён в REVISION_EXEMPT"
+                ));
+            }
+        }
+    }
+    for (i, (f, o, _)) in REVISION_EXEMPT.iter().enumerate() {
+        if exempt_seen[i] != 1 {
+            v.push(format!(
+                "D: освобождение {f}::{o} ожидает ровно одно место, найдено {}",
+                exempt_seen[i]
+            ));
+        }
+    }
+    if v.is_empty() {
+        Ok(sites)
+    } else {
+        Err(v.join("\n"))
+    }
+}
+
+fn with_real_repo(mutated: String) -> Vec<(String, String)> {
+    let mut srcs = workspace_sources();
+    let repo = "trackly-infra/src/repos/im_sqlite.rs";
+    let slot = srcs
+        .iter_mut()
+        .find(|(f, _)| f == repo)
+        .expect("im_sqlite.rs");
+    slot.1 = mutated;
+    srcs
+}
+
+const REPLY_ANCHOR: &str = "    /// Проставляет ответ-на после вставки (в той же транзакции).";
+
+fn insert_fn_before_reply(body: &str) -> Vec<(String, String)> {
+    let real = read(REPO);
+    with_real_repo(replace_once(
+        &real,
+        REPLY_ANCHOR,
+        &format!("{body}\n\n{REPLY_ANCHOR}"),
+    ))
+}
+
+// ------------------------------------------------------------ боевые гейты
+
+#[test]
+fn gate_changed_is_published_after_the_writer_await_on_real_source() {
+    check_changed(&read(SERVICE)).unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn gate_changed_inventory_is_not_vacuous() {
+    // Нижняя граница инвентаря: все 11 владельцев писателя найдены, и ровно
+    // шесть из них по вердикту публикуют (T-47-47).
+    let s = normalize(&read(SERVICE));
+    let f = fns(&s);
+    let mut owners: Vec<String> = Vec::new();
+    for p in all_positions(&s, "writer.execute(") {
+        let o = enclosing(&f, p).unwrap_or("?").to_string();
+        if !owners.contains(&o) {
+            owners.push(o);
+        }
+    }
+    assert_eq!(owners.len(), VERDICTS.len(), "{owners:?}");
+    assert_eq!(VERDICTS.iter().filter(|(_, p, _)| *p).count(), 6);
+    assert!(VERDICTS.iter().all(|(_, _, why)| !why.trim().is_empty()));
+}
+
+#[test]
+fn gate_call_sites_of_im_ops_mutations_match_the_written_list() {
+    let n = check_call_sites(&workspace_sources()).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(n, OPS_CALL_SITES.len(), "число мест вызова");
+}
+
+#[test]
+fn gate_revisions_on_real_sources() {
+    let n = check_revisions(&workspace_sources()).unwrap_or_else(|e| panic!("{e}"));
+    // Вакуумная защита: инвентарь вообще находит `UPDATE im_messages` (reply_to_id).
+    assert!(n >= 1, "инвентарь записей im_messages пуст — гейт вакуумен");
+}
+
+// ------------------------------------------------------------ мутации гейта A/B
+
+#[test]
+fn mutation_removing_publish_in_leave_is_red() {
+    let real = read(SERVICE);
+    let m = mutate_in_fn(
+        &real,
+        "    pub async fn leave(",
+        "self.publish_effect(&effect);",
+        "",
+    );
+    let err = check_changed(&m).expect_err("гейт обязан покраснеть");
+    assert!(
+        err.contains("`leave`") && err.contains("не публикует"),
+        "{err}"
+    );
+}
+
+#[test]
+fn mutation_publish_inside_writer_closure_in_send_request_is_red() {
+    let real = read(SERVICE);
+    let m = mutate_in_fn(
+        &real,
+        "    pub async fn send_request(",
+        "let tx = conn.transaction().map_err(map_rusqlite)?;",
+        "let tx = conn.transaction().map_err(map_rusqlite)?;\n                hub_inside.publish(&[], ImSignal::Changed { conversation_id, rev: 0 });",
+    );
+    // `hub_inside.publish(` не содержит метки `hub.publish(` целиком — берём точную форму.
+    let m = m.replace("hub_inside.publish(", "hub.publish(");
+    let err = check_changed(&m).expect_err("гейт обязан покраснеть");
+    assert!(
+        err.contains("`send_request`") && err.contains("до/внутри вызова писателя"),
+        "{err}"
+    );
+}
+
+#[test]
+fn mutation_writer_function_without_verdict_is_red() {
+    let real = read(SERVICE);
+    let anchor = "    /// Поиск людей: все активные пользователи любой роли";
+    let m = replace_once(
+        &real,
+        anchor,
+        &format!(
+            "    pub async fn rogue(&self) -> Result<(), AppError> {{\n        self.writer.execute(move |_c| Ok(())).await\n    }}\n\n{anchor}"
+        ),
+    );
+    let err = check_changed(&m).expect_err("гейт обязан покраснеть");
+    assert!(err.contains("без вердикта `rogue`"), "{err}");
+}
+
+#[test]
+fn mutation_permuting_publish_before_the_writer_in_leave_is_red() {
+    let real = read(SERVICE);
+    // Перестановка: убрать публикацию из конца и поставить ДО вызова писателя.
+    let step1 = mutate_in_fn(
+        &real,
+        "    pub async fn leave(",
+        "self.publish_effect(&effect);",
+        "",
+    );
+    let m = mutate_in_fn(
+        &step1,
+        "    pub async fn leave(",
+        "let now = self.clock.unix_seconds();",
+        "let now = self.clock.unix_seconds();\n        self.publish_effect(&ImEffect { conversation_id, rev: 0, recipients: vec![] });",
+    );
+    let err = check_changed(&m).expect_err("гейт обязан покраснеть");
+    assert!(
+        err.contains("`leave`") && err.contains("до/внутри вызова писателя"),
+        "{err}"
+    );
+}
+
+#[test]
+fn mutation_publish_in_silent_pin_is_red() {
+    let real = read(SERVICE);
+    let m = mutate_in_fn(
+        &real,
+        "    pub async fn pin(",
+        "let repo = self.repo.clone();",
+        "let repo = self.repo.clone();\n        self.publish_effect(&ImEffect { conversation_id, rev: 0, recipients: vec![] });",
+    );
+    let err = check_changed(&m).expect_err("гейт обязан покраснеть");
+    assert!(err.contains("`pin`"), "{err}");
+}
+
+#[test]
+fn mutation_unawaited_writer_in_member_remove_is_red() {
+    let real = read(SERVICE);
+    // Якорь `.await?;` в member_remove один: пропадает `.await` сразу за вызовом писателя.
+    let m = mutate_in_fn(
+        &real,
+        "    pub async fn member_remove(",
+        "            .await?;",
+        "            ;",
+    );
+    let err = check_changed(&m).expect_err("гейт обязан покраснеть");
+    assert!(err.contains("`member_remove`"), "{err}");
+}
+
+// ------------------------------------------------------------ мутации гейта C
+
+#[test]
+fn mutation_new_ops_call_site_is_red() {
+    let mut srcs = workspace_sources();
+    let slot = srcs
+        .iter_mut()
+        .find(|(f, _)| f == "trackly-app/src/services/chat_service.rs")
+        .expect("chat_service.rs");
+    slot.1
+        .push_str("\nfn sneaky(c: &rusqlite::Connection) { im_ops::leave_on(c, 1, 1, 0); }\n");
+    let err = check_call_sites(&srcs).expect_err("гейт обязан покраснеть");
+    assert!(err.contains("chat_service.rs::sneaky"), "{err}");
+}
+
+#[test]
+fn mutation_removed_ops_call_site_is_red() {
+    let mut srcs = workspace_sources();
+    let slot = srcs
+        .iter_mut()
+        .find(|(f, _)| f == "trackly-app/src/services/im_service.rs")
+        .expect("im_service.rs");
+    slot.1 = mutate_in_fn(
+        &slot.1,
+        "    pub async fn transfer_author(",
+        "im_ops::transfer_author_on(",
+        "im_ops::gone(",
+    );
+    let err = check_call_sites(&srcs).expect_err("гейт обязан покраснеть");
+    assert!(err.contains("im_service.rs::transfer_author"), "{err}");
+}
+
+// ------------------------------------------------------------ мутации гейта D
+
+const CONTENT_FN_WITH_SNAPSHOT: &str = "    pub fn edit_body_on(&self, conn: &Connection, id: i64, now: i64) -> Result<(), AppError> {\n        self.snapshot_message_revision_on(conn, id, now)?;\n        conn.execute(\"UPDATE im_messages SET body_text = ?2 WHERE id = ?1\", params![id, \"x\"]).map_err(map_rusqlite)?;\n        Ok(())\n    }";
+
+#[test]
+fn control_content_update_with_snapshot_before_is_green() {
+    // Положительный контроль: гейт краснит именно отсутствие/порядок снимка,
+    // а не любое появление контентного UPDATE.
+    let n = check_revisions(&insert_fn_before_reply(CONTENT_FN_WITH_SNAPSHOT))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(n >= 2);
+}
+
+#[test]
+fn mutation_content_update_without_snapshot_is_red() {
+    let body = CONTENT_FN_WITH_SNAPSHOT.replace(
+        "        self.snapshot_message_revision_on(conn, id, now)?;\n",
+        "",
+    );
+    assert_eq!(
+        body.matches("snapshot_message_revision_on").count(),
+        0,
+        "якорь снятия снимка обязан сработать"
+    );
+    let err = check_revisions(&insert_fn_before_reply(&body)).expect_err("красный");
+    assert!(
+        err.contains("edit_body_on") && err.contains("без снимка"),
+        "{err}"
+    );
+}
+
+#[test]
+fn mutation_snapshot_after_update_is_red() {
+    // Перестановка: снимок ПОСЛЕ записи фиксирует уже изменённое состояние.
+    let snap = "        self.snapshot_message_revision_on(conn, id, now)?;\n";
+    let upd_line_start = CONTENT_FN_WITH_SNAPSHOT
+        .find("        conn.execute(")
+        .unwrap();
+    let ok_end = CONTENT_FN_WITH_SNAPSHOT.find("        Ok(())").unwrap();
+    let upd = &CONTENT_FN_WITH_SNAPSHOT[upd_line_start..ok_end];
+    let swapped =
+        CONTENT_FN_WITH_SNAPSHOT.replacen(&format!("{snap}{upd}"), &format!("{upd}{snap}"), 1);
+    assert_ne!(
+        swapped, CONTENT_FN_WITH_SNAPSHOT,
+        "перестановка обязана сработать"
+    );
+    let err = check_revisions(&insert_fn_before_reply(&swapped)).expect_err("красный");
+    assert!(err.contains("edit_body_on"), "{err}");
+}
+
+#[test]
+fn mutation_message_delete_without_snapshot_is_red() {
+    let body = "    pub fn purge_on(&self, conn: &Connection, id: i64) -> Result<(), AppError> {\n        conn.execute(\"DELETE FROM im_messages WHERE id = ?1\", [id]).map_err(map_rusqlite)?;\n        Ok(())\n    }";
+    let err = check_revisions(&insert_fn_before_reply(body)).expect_err("красный");
+    assert!(err.contains("purge_on"), "{err}");
+}
+
+#[test]
+fn mutation_unlisted_non_content_update_is_red() {
+    let body = "    pub fn touch_on(&self, conn: &Connection, id: i64) -> Result<(), AppError> {\n        conn.execute(\"UPDATE im_messages SET reply_to_id = NULL WHERE id = ?1\", [id]).map_err(map_rusqlite)?;\n        Ok(())\n    }";
+    let err = check_revisions(&insert_fn_before_reply(body)).expect_err("красный");
+    assert!(
+        err.contains("touch_on") && err.contains("REVISION_EXEMPT"),
+        "{err}"
+    );
+}
+
+#[test]
+fn mutation_duplicated_exempt_site_is_red() {
+    let real = read(REPO);
+    let m = replace_once(
+        &real,
+        "            \"UPDATE im_messages SET reply_to_id = ?2 WHERE id = ?1\",",
+        "            \"UPDATE im_messages SET reply_to_id = ?2 WHERE id = ?1 AND reply_to_id IS NULL\",\n        )\n        .map_err(map_rusqlite)?;\n        conn.execute(\n            \"UPDATE im_messages SET reply_to_id = ?2 WHERE id = ?1\",",
+    );
+    let err = check_revisions(&with_real_repo(m)).expect_err("красный");
+    assert!(err.contains("ожидает ровно одно место"), "{err}");
+}
