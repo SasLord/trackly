@@ -7,7 +7,8 @@
 //        iframe, data:-картинок (иконки и эмодзи - только inline SVG/symbol)
 //   V-02 валидность: дубли id, баланс тегов, `node --check` на склеенном inline-скрипте
 //   V-03 достижимость: S-01..S-23 (index.html), R1-1..R1-4 (rubezh-1.html) в разметке И в SCREEN_MAP
-//   V-04 обе темы: для каждого data-dir есть токены light и dark, есть переключатель темы
+//   V-04 обе темы: для каждого data-dir есть токены light и dark, есть переключатель темы;
+//        index и rubezh-1 несут все три направления А/Б/В (поправка Рубежа 1)
 //   V-05 ключевые строки поверхностей (только --final)
 //   V-07 приватность, БЕЛЫЙ список: любое ФИО-подобное вне четырёх вымышленных, e-mail, IPv4,
 //        UNC, ИНН-подобные числа, чужие хосты, PC-имена - красные
@@ -446,10 +447,9 @@ function checkV04(stripped, file, kind, final) {
     if (!th.light.size) hits.push(mkHit(file, stripped, at, 'V-04', `у направления «${dir}» нет токенов светлой темы`));
     if (!th.dark.size) hits.push(mkHit(file, stripped, at, 'V-04', `у направления «${dir}» нет токенов тёмной темы`));
   }
-  if (kind === 'index' && dirs.size !== 1) {
-    hits.push(mkHit(file, stripped, at, 'V-04', `в index.html должно быть ровно одно направление, найдено ${dirs.size}`));
-  }
-  if (kind === 'rubezh') {
+  // Поправка Рубежа 1 (46-APPROVAL.md): все три направления переключаются в «Настройках»,
+  // поэтому и index.html, и rubezh-1.html обязаны нести токены А/Б/В в обеих темах.
+  if (kind === 'index' || kind === 'rubezh') {
     const have = new Set([...dirs.keys()].map((d) => DIR_NORM[d] ?? d));
     for (const need of ['A', 'B', 'V']) {
       if (!have.has(need)) {
@@ -836,9 +836,9 @@ export function selftestBaseIndex() {
     '<!DOCTYPE html>',
     '<html lang="ru"><head><meta charset="utf-8"><title>Trackly Link</title>',
     '<!-- ссылка в комментарии допустима: https://cdn.example.org/docs -->',
-    stTokens(['B']),
+    stTokens(['A', 'B', 'V']),
     '</head><body>',
-    '<div class="lk-root" data-dir="B" data-theme="light">',
+    '<div class="lk-root" data-dir="A" data-theme="light">',
     '<button data-action="set-theme">Тема</button>',
     '<div id="uniq-a"></div><div id="uniq-b"></div>',
     '<!-- @section: emoji-twemoji -->',
@@ -928,6 +928,7 @@ export function selftestMutants() {
     { name: 'нет R1-3 в rubezh', file: R, edits: [['data-screen="R1-3"', 'data-scr="R1-3"']], rule: 'V-03' },
     { name: 'удалён тёмный блок токенов', file: I, edits: [['[data-dir="B"][data-theme="dark"]{', '[data-dir="B"][data-themeX="dark"]{']], rule: 'V-04' },
     { name: 'нет переключателя темы', file: I, edits: [['data-action="set-theme"', 'data-action="set-themeX"']], rule: 'V-04' },
+    { name: 'нет направления V (index)', file: I, edits: [['[data-dir="V"][data-theme="light"]{', '[data-dir="V"][data-themeX="light"]{'], ['[data-dir="V"][data-theme="dark"]{', '[data-dir="V"][data-themeX="dark"]{']], rule: 'V-04' },
     { name: 'нет направления V (rubezh)', file: R, edits: [['[data-dir="V"][data-theme="dark"]{', '[data-dir="V"][data-themeX="dark"]{']], rule: 'V-04' },
     { name: 'нет ключевой строки', file: I, edits: [['<p>Информация о сообщении</p>', '<p>x</p>']], rule: 'V-05' },
     { name: 'ФИО вне белого списка', file: I, edits: [slot('m1', '<p data-m="n9">Образцов О.О.</p>')], rule: 'V-07' },
@@ -935,7 +936,16 @@ export function selftestMutants() {
     { name: 'IPv4', file: I, edits: [slot('m3', '<p>10.20.30.40</p>')], rule: 'V-07' },
     { name: 'слово «канал» в about', file: I, edits: [slot('about', '<p>канал обновлений</p>')], rule: 'V-08' },
     { name: 'слово «стабильн» на S-19', file: I, edits: [slot('s19', '<p>стабильная версия</p>')], rule: 'V-08' },
-    { name: 'токен --lk-text-3 ниже порога', file: I, edits: [['--lk-text-3:#5B6670;', '--lk-text-3:#B0B8C0;']], rule: 'V-09' },
+    // якорь — целый блок A/light: после поправки Рубежа 1 значение повторяется в трёх направлениях
+    {
+      name: 'токен --lk-text-3 ниже порога',
+      file: I,
+      edits: [[
+        stBlock('.lk-root[data-dir="A"][data-theme="light"]', ST_LIGHT),
+        stBlock('.lk-root[data-dir="A"][data-theme="light"]', { ...ST_LIGHT, '--lk-text-3': '#B0B8C0' }),
+      ]],
+      rule: 'V-09',
+    },
     { name: 'дубль id символа', file: I, edits: [['id="tw-1f44e"', 'id="tw-1f44d"']], rule: 'V-10' },
     {
       name: 'нет атрибуции CC-BY 4.0',
