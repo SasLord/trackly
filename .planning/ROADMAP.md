@@ -525,7 +525,7 @@ Plans:
 
 **Wave 8** *(blocked on Wave 7 completion)*
 
-- [ ] 46-08-PLAN.md — index: редактор и выбор эмодзи (S-07, S-09)
+- [x] 46-08-PLAN.md — index: редактор и выбор эмодзи (S-07, S-09)
 
 **Wave 9** *(blocked on Wave 8 completion)*
 
