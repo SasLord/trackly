@@ -135,6 +135,109 @@ pub fn pick_successor(candidates: &[(i64, i64)]) -> Option<i64> {
         .map(|(uid, _)| *uid)
 }
 
+/// Системные события беседы (D-06).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImSystemEvent {
+    RoomCreated,
+    MemberAdded,
+    MemberLeft,
+    MemberRemoved,
+    MemberDisabled,
+    AuthorAuto,
+    AuthorTransferred,
+    RoomArchived,
+}
+
+impl ImSystemEvent {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::RoomCreated => "room_created",
+            Self::MemberAdded => "member_added",
+            Self::MemberLeft => "member_left",
+            Self::MemberRemoved => "member_removed",
+            Self::MemberDisabled => "member_disabled",
+            Self::AuthorAuto => "author_auto",
+            Self::AuthorTransferred => "author_transferred",
+            Self::RoomArchived => "room_archived",
+        }
+    }
+}
+
+/// Готовый русский текст системной строки; `name` — ФИО в именительном падеже.
+pub fn system_text(event: ImSystemEvent, title: &str, name: &str) -> String {
+    match event {
+        ImSystemEvent::RoomCreated => format!("Комната «{title}» создана · Автор: {name}"),
+        ImSystemEvent::MemberAdded => format!("В комнату добавлен участник: {name}"),
+        ImSystemEvent::MemberLeft => format!("Комнату покинул участник: {name}"),
+        ImSystemEvent::MemberRemoved => format!("Из комнаты исключён участник: {name}"),
+        ImSystemEvent::MemberDisabled => format!("Участник отключён: {name}"),
+        ImSystemEvent::AuthorAuto => format!("Новый Автор: {name}"),
+        ImSystemEvent::AuthorTransferred => format!("Роль Автора передана: {name}"),
+        ImSystemEvent::RoomArchived => "Комната перенесена в архив".to_string(),
+    }
+}
+
+/// body_json системного сообщения; ФИО сюда не кладётся (текст живёт в body_text).
+pub fn system_body_json(
+    event: ImSystemEvent,
+    actor_user_id: Option<i64>,
+    target_user_id: Option<i64>,
+    title: Option<&str>,
+) -> String {
+    json!({"v":1,"system":{
+        "event": event.code(),
+        "actorUserId": actor_user_id,
+        "targetUserId": target_user_id,
+        "title": title,
+    }})
+    .to_string()
+}
+
+/// Причина «только чтение» (CHT-12).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadOnlyReason {
+    Left,
+    Archived,
+    PeerDisabled,
+}
+
+impl ReadOnlyReason {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Archived => "archived",
+            Self::PeerDisabled => "peer_disabled",
+        }
+    }
+}
+
+/// Единый вычислитель; приоритет Left > Archived > PeerDisabled; `peer_active` — только для диалога (D-10).
+pub fn read_only_reason(
+    left_at_utc: Option<i64>,
+    archived_at_utc: Option<i64>,
+    is_dialog: bool,
+    peer_active: bool,
+) -> Option<ReadOnlyReason> {
+    if left_at_utc.is_some() {
+        Some(ReadOnlyReason::Left)
+    } else if archived_at_utc.is_some() {
+        Some(ReadOnlyReason::Archived)
+    } else if is_dialog && !peer_active {
+        Some(ReadOnlyReason::PeerDisabled)
+    } else {
+        None
+    }
+}
+
+pub fn can_post_in(
+    left_at_utc: Option<i64>,
+    archived_at_utc: Option<i64>,
+    is_dialog: bool,
+    peer_active: bool,
+) -> bool {
+    read_only_reason(left_at_utc, archived_at_utc, is_dialog, peer_active).is_none()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -241,5 +344,72 @@ mod tests {
         assert_eq!(pick_successor(&[(7, 100), (5, 100), (9, 50)]), Some(9));
         assert_eq!(pick_successor(&[(7, 100), (5, 100)]), Some(5));
         assert_eq!(pick_successor(&[]), None);
+    }
+
+    #[test]
+    fn system_text_d06() {
+        use ImSystemEvent::*;
+        assert_eq!(
+            system_text(RoomCreated, "Отдел снабжения", "Иванов И.И."),
+            "Комната «Отдел снабжения» создана · Автор: Иванов И.И."
+        );
+        assert_eq!(
+            system_text(MemberAdded, "", "Сидорова А.В."),
+            "В комнату добавлен участник: Сидорова А.В."
+        );
+        assert_eq!(
+            system_text(MemberLeft, "", "Петров П.П."),
+            "Комнату покинул участник: Петров П.П."
+        );
+        assert_eq!(
+            system_text(MemberRemoved, "", "Петров П.П."),
+            "Из комнаты исключён участник: Петров П.П."
+        );
+        assert_eq!(
+            system_text(MemberDisabled, "", "Петров П.П."),
+            "Участник отключён: Петров П.П."
+        );
+        assert_eq!(
+            system_text(AuthorAuto, "", "Сидорова А.В."),
+            "Новый Автор: Сидорова А.В."
+        );
+        assert_eq!(
+            system_text(AuthorTransferred, "", "Сидорова А.В."),
+            "Роль Автора передана: Сидорова А.В."
+        );
+        assert_eq!(
+            system_text(RoomArchived, "", ""),
+            "Комната перенесена в архив"
+        );
+    }
+
+    #[test]
+    fn system_body_json_shape() {
+        let v: serde_json::Value = serde_json::from_str(&system_body_json(
+            ImSystemEvent::MemberAdded,
+            Some(1),
+            Some(2),
+            None,
+        ))
+        .unwrap();
+        assert_eq!(v["system"]["event"], "member_added");
+        assert_eq!(v["system"]["targetUserId"], 2);
+    }
+
+    #[test]
+    fn read_only_reason_priority() {
+        use ReadOnlyReason::*;
+        assert_eq!(read_only_reason(Some(1), None, false, true), Some(Left));
+        assert_eq!(read_only_reason(None, Some(5), false, true), Some(Archived));
+        assert_eq!(
+            read_only_reason(None, None, true, false),
+            Some(PeerDisabled)
+        );
+        assert_eq!(read_only_reason(None, None, true, true), None);
+        assert_eq!(read_only_reason(None, None, false, false), None);
+        assert_eq!(read_only_reason(Some(1), Some(2), true, false), Some(Left));
+        assert_eq!(read_only_reason(None, Some(2), true, false), Some(Archived));
+        assert!(can_post_in(None, None, false, true));
+        assert!(!can_post_in(None, Some(1), false, true));
     }
 }
