@@ -521,7 +521,7 @@ Plans:
 
 **Wave 7** *(blocked on Wave 6 completion)*
 
-- [ ] 46-07-PLAN.md — index: лента, закреплённое, состояния (S-05, S-06, S-13, S-21)
+- [x] 46-07-PLAN.md — index: лента, закреплённое, состояния (S-05, S-06, S-13, S-21)
 
 **Wave 8** *(blocked on Wave 7 completion)*
 
