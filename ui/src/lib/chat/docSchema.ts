@@ -1,0 +1,589 @@
+// JS-зеркало серверной схемы документа сообщения чата (Phase 47, RTE-09, D-17..D-21).
+//
+// ВАЖНО: это НЕ защита. Единственная граница доверия — серверная валидация
+// (`trackly_core::domain::im_doc::validate_doc` и `im_link::is_allowed_href`).
+// Зеркало нужно редактору (Фаза 49), чтобы клиент и сервер одинаково понимали схему,
+// и сверяется с ТЕМ ЖЕ golden-файлом `scripts/fixtures/chat-doc/cases.json`
+// гейтом `scripts/check-chat-doc-parity.mjs` (в `pnpm lint`).
+//
+// Файл самодостаточен (ни одного import): гейт грузит его через data:-URL.
+// Набор «пробельных» символов задан ЯВНЫМ списком кодовых точек (не `\s`, не trim):
+// у JS и Rust эти наборы различаются. Длины считаются по code point, не по `.length`.
+
+/** Потолок сырого JSON в байтах UTF-8 (проверяется до парсинга). */
+const MAX_RAW_BYTES = 262144;
+/** Глубина дерева: `doc` = 1. */
+const MAX_DEPTH = 12;
+/** Число узлов (включая doc и text; метки не считаются). */
+const MAX_NODES = 5000;
+const MAX_MARKS_PER_TEXT = 8;
+const MAX_MENTIONS = 100;
+const MAX_LABEL_CHARS = 100;
+const MAX_EMOJI_CHARS = 16;
+const MAX_INDENT = 4;
+const MAX_LANG_CHARS = 20;
+/** Знаков в проекции в обычный текст. */
+const MAX_TEXT_CHARS = 20000;
+/** Длина ссылки в code point. */
+const HREF_MAX_CHARS = 2048;
+
+export type DocResult = { ok: true; plainText: string } | { ok: false; reason: string };
+
+type Obj = Record<string, unknown>;
+
+class DocReject extends Error {}
+
+function reject(reason: string): never {
+  throw new DocReject(reason);
+}
+
+function isObj(v: unknown): v is Obj {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+function has(o: Obj, k: string): boolean {
+  return Object.prototype.hasOwnProperty.call(o, k);
+}
+
+function get(o: Obj, k: string): unknown {
+  return has(o, k) ? o[k] : undefined;
+}
+
+/** Длина в code point. */
+function cpLen(s: string): number {
+  return [...s].length;
+}
+
+/** Целое по правилам Rust-стороны: 1, 1.0 и 1e0 — целые. */
+function asInt(v: unknown): number | null {
+  return typeof v === 'number' && Number.isSafeInteger(v) ? v : null;
+}
+
+/** Только ASCII-lowercase (как `to_ascii_lowercase`): `toLowerCase` трогает и не-ASCII. */
+function asciiLower(s: string): string {
+  return s.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
+}
+
+// ---------------------------------------------------------------- ссылки (D-19)
+
+/** Кодовая точка из явного списка запрещённых (пробельные, управляющие, bidi, BOM). */
+function isForbiddenCp(u: number): boolean {
+  return (
+    u <= 0x20 ||
+    (u >= 0x7f && u <= 0x9f) ||
+    u === 0xa0 ||
+    u === 0x1680 ||
+    (u >= 0x2000 && u <= 0x200f) ||
+    (u >= 0x2028 && u <= 0x202f) ||
+    (u >= 0x205f && u <= 0x206f) ||
+    u === 0x3000 ||
+    u === 0xfeff
+  );
+}
+
+function hasForbidden(s: string, allowSpace: boolean): boolean {
+  for (const ch of s) {
+    const u = ch.codePointAt(0) ?? 0;
+    if (isForbiddenCp(u) && !(allowSpace && u === 0x20)) return true;
+  }
+  return false;
+}
+
+function isBadAuthorityChar(ch: string): boolean {
+  return (
+    ch === '@' || ch === '\\' || ch === '<' || ch === '>' || ch === '"' || ch === "'" || ch === '`'
+  );
+}
+
+function isLoopbackHost(host: string): boolean {
+  const h = asciiLower(host);
+  return h === 'localhost' || h === '::1' || h === '[::1]' || h.startsWith('127.');
+}
+
+function uncAllowed(rest: string): boolean {
+  const i = rest.indexOf('\\');
+  if (i < 0) return false;
+  const host = rest.slice(0, i);
+  const resource = rest.slice(i + 1);
+  if (host === '' || resource === '') return false;
+  if (host === '.' || host === '?' || isLoopbackHost(host)) return false;
+  if (host.includes('/')) return false;
+  return !hasForbidden(host, false) && !hasForbidden(resource, true);
+}
+
+function fileAllowed(rest: string): boolean {
+  if (!rest.startsWith('//')) return false;
+  const after = rest.slice(2);
+  const slash = after.indexOf('/');
+  const host = slash < 0 ? after : after.slice(0, slash);
+  if (host === '' || isLoopbackHost(host)) return false;
+  if (host.includes(':') || host.includes('@') || host.includes('\\')) return false;
+  if (cpLen(host) === 1 && /^[A-Za-z]$/.test(host)) return false;
+  return !hasForbidden(host, false) && !hasForbidden(after.slice(host.length), true);
+}
+
+function httpAllowed(rest: string): boolean {
+  if (!rest.startsWith('//')) return false;
+  const after = rest.slice(2);
+  let end = after.length;
+  for (let i = 0; i < after.length; i++) {
+    const c = after[i];
+    if (c === '/' || c === '?' || c === '#') {
+      end = i;
+      break;
+    }
+  }
+  const authority = after.slice(0, end);
+  if (authority === '') return false;
+  for (const ch of authority) if (isBadAuthorityChar(ch)) return false;
+  let host: string;
+  if (authority.startsWith('[')) {
+    const close = authority.indexOf(']');
+    if (close > 1) host = authority.slice(0, close + 1);
+    else return false;
+  } else {
+    host = authority.split(':')[0] ?? '';
+  }
+  if (host === '') return false;
+  return !hasForbidden(rest, false);
+}
+
+function mailtoAllowed(rest: string): boolean {
+  const addr = rest.split('?')[0] ?? '';
+  return addr !== '' && !hasForbidden(rest, false);
+}
+
+/** Разрешена ли ссылка по грамматике D-19. */
+export function isAllowedHref(href: string): boolean {
+  if (cpLen(href) > HREF_MAX_CHARS) return false;
+  if (href.startsWith('\\\\')) return uncAllowed(href.slice(2));
+  const colon = href.indexOf(':');
+  if (colon < 0) return false;
+  const scheme = asciiLower(href.slice(0, colon));
+  const rest = href.slice(colon + 1);
+  switch (scheme) {
+    case 'http':
+    case 'https':
+      return httpAllowed(rest);
+    case 'mailto':
+      return mailtoAllowed(rest);
+    case 'file':
+      return fileAllowed(rest);
+    default:
+      return false;
+  }
+}
+
+// ---------------------------------------------------------------- документ (D-17, D-21)
+
+type Kind =
+  | 'doc'
+  | 'paragraph'
+  | 'heading'
+  | 'blockquote'
+  | 'bulletList'
+  | 'orderedList'
+  | 'listItem'
+  | 'codeBlock'
+  | 'hardBreak'
+  | 'text'
+  | 'mention'
+  | 'emoji'
+  | 'image'
+  | 'attachment';
+
+const KINDS: readonly string[] = [
+  'doc',
+  'paragraph',
+  'heading',
+  'blockquote',
+  'bulletList',
+  'orderedList',
+  'listItem',
+  'codeBlock',
+  'hardBreak',
+  'text',
+  'mention',
+  'emoji',
+  'image',
+  'attachment',
+];
+
+const BLOCKS: readonly Kind[] = [
+  'paragraph',
+  'heading',
+  'blockquote',
+  'bulletList',
+  'orderedList',
+  'codeBlock',
+  'image',
+  'attachment',
+];
+const INLINES: readonly Kind[] = ['text', 'hardBreak', 'mention', 'emoji', 'image', 'attachment'];
+const LEAVES: readonly Kind[] = ['hardBreak', 'text', 'mention', 'emoji', 'image', 'attachment'];
+const NODE_KEYS: readonly string[] = ['type', 'attrs', 'content', 'marks', 'text'];
+const PLAIN_MARKS: readonly string[] = [
+  'bold',
+  'italic',
+  'underline',
+  'strike',
+  'subscript',
+  'superscript',
+  'code',
+];
+
+interface Ctx {
+  nodes: number;
+  mentions: number;
+  hasMedia: boolean;
+}
+
+/** Управляющий символ, недопустимый в тексте (табуляция и перевод строки разрешены). */
+function checkText(s: string, what: string): void {
+  for (const ch of s) {
+    const u = ch.codePointAt(0) ?? 0;
+    if ((u <= 0x1f && u !== 0x09 && u !== 0x0a) || u === 0x7f) reject(`${what}: control_char`);
+  }
+}
+
+/** Одиночный суррогат в строке: serde_json отказывает на парсинге, JSON.parse — нет. */
+function hasLoneSurrogate(s: string): boolean {
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff) {
+      const n = s.charCodeAt(i + 1);
+      if (n >= 0xdc00 && n <= 0xdfff) i++;
+      else return true;
+    } else if (c >= 0xdc00 && c <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Обход разобранного JSON: одиночные суррогаты в строках и ключах — отказ. */
+function scanSurrogates(v: unknown, depth: number): void {
+  if (depth > 130) reject('bad_json: слишком глубоко');
+  if (typeof v === 'string') {
+    if (hasLoneSurrogate(v)) reject('bad_json: lone surrogate');
+  } else if (Array.isArray(v)) {
+    for (const x of v) scanSurrogates(x, depth + 1);
+  } else if (isObj(v)) {
+    for (const k of Object.keys(v)) {
+      if (hasLoneSurrogate(k)) reject('bad_json: lone surrogate');
+      scanSurrogates(v[k], depth + 1);
+    }
+  }
+}
+
+/** attrs: объект (или отсутствует), только разрешённые ключи; null = отсутствует. */
+function attrsOf(obj: Obj, allowed: readonly string[]): Map<string, unknown> {
+  const out = new Map<string, unknown>();
+  if (!has(obj, 'attrs')) return out;
+  const a = obj['attrs'];
+  if (!isObj(a)) return reject('attrs_type');
+  for (const k of Object.keys(a)) {
+    if (!allowed.includes(k)) reject(`unknown_attr ${k}`);
+    const v = a[k];
+    if (v !== null) out.set(k, v);
+  }
+  return out;
+}
+
+function checkAlignIndent(attrs: Map<string, unknown>): void {
+  if (attrs.has('textAlign')) {
+    const v = attrs.get('textAlign');
+    if (v !== 'left' && v !== 'center' && v !== 'right') reject('bad_align');
+  }
+  if (attrs.has('indent')) {
+    const i = asInt(attrs.get('indent'));
+    if (i === null || i < 0 || i > MAX_INDENT) reject('bad_indent');
+  }
+}
+
+function positiveId(v: unknown, what: string): number {
+  const i = asInt(v);
+  if (i === null || i <= 0) return reject(`bad_id ${what}`);
+  return i;
+}
+
+function validateMarks(obj: Obj): void {
+  if (!has(obj, 'marks')) return;
+  const marks = obj['marks'];
+  if (!Array.isArray(marks)) reject('marks_type');
+  if (marks.length > MAX_MARKS_PER_TEXT) reject('too_many_marks');
+  const seen: string[] = [];
+  for (const m of marks) {
+    if (!isObj(m)) return reject('mark_type');
+    if (Object.keys(m).some((k) => k !== 'type' && k !== 'attrs')) reject('mark_key');
+    const t = get(m, 'type');
+    if (typeof t !== 'string') return reject('mark_type');
+    if (seen.includes(t)) reject('mark_dup');
+    if (PLAIN_MARKS.includes(t)) {
+      if (has(m, 'attrs')) {
+        const a = m['attrs'];
+        if (!isObj(a) || Object.keys(a).length !== 0) reject('mark_attrs');
+      }
+    } else if (t === 'link') {
+      const a = get(m, 'attrs');
+      if (!isObj(a)) return reject('link_attrs');
+      if (Object.keys(a).length !== 1) reject('link_attrs');
+      const h = get(a, 'href');
+      if (typeof h !== 'string' || !isAllowedHref(h)) reject('bad_href');
+    } else {
+      reject('unknown_mark');
+    }
+    seen.push(t);
+  }
+  if (seen.includes('subscript') && seen.includes('superscript')) reject('mark_conflict');
+}
+
+function isValidLanguage(s: string): boolean {
+  return cpLen(s) <= MAX_LANG_CHARS && /^[a-z0-9+#.-]*$/.test(s);
+}
+
+function isKind(t: string): t is Kind {
+  return KINDS.includes(t);
+}
+
+/** Обойти узел; вернуть вид и проекцию в обычный текст. */
+function walk(v: unknown, depth: number, ctx: Ctx): { kind: Kind; text: string } {
+  if (depth > MAX_DEPTH) reject('too_deep');
+  ctx.nodes += 1;
+  if (ctx.nodes > MAX_NODES) reject('too_many_nodes');
+  if (!isObj(v)) return reject('node_type');
+  if (Object.keys(v).some((k) => !NODE_KEYS.includes(k))) reject('node_key');
+  const typeName = get(v, 'type');
+  if (typeof typeName !== 'string') return reject('node_type');
+  if (!isKind(typeName)) return reject('unknown_node');
+  const kind: Kind = typeName;
+  if (kind !== 'text' && (has(v, 'text') || has(v, 'marks'))) reject('node_key');
+
+  let allowedAttrs: readonly string[] = [];
+  switch (kind) {
+    case 'paragraph':
+      allowedAttrs = ['textAlign', 'indent'];
+      break;
+    case 'heading':
+      allowedAttrs = ['level', 'textAlign', 'indent'];
+      break;
+    case 'orderedList':
+      allowedAttrs = ['start'];
+      break;
+    case 'codeBlock':
+      allowedAttrs = ['language'];
+      break;
+    case 'mention':
+      allowedAttrs = ['kind', 'userId', 'label'];
+      break;
+    case 'emoji':
+      allowedAttrs = ['char'];
+      break;
+    case 'image':
+    case 'attachment':
+      allowedAttrs = ['attachmentId'];
+      break;
+    default:
+      break;
+  }
+  const attrs = attrsOf(v, allowedAttrs);
+
+  const isLeaf = LEAVES.includes(kind);
+  if (isLeaf && has(v, 'content')) reject('leaf_content');
+  let children: unknown[] = [];
+  if (!isLeaf && has(v, 'content')) {
+    const c = v['content'];
+    if (!Array.isArray(c)) reject('content_type');
+    children = c;
+  }
+
+  switch (kind) {
+    case 'doc':
+      if (depth !== 1) reject('doc_nested');
+      break;
+    case 'paragraph':
+      checkAlignIndent(attrs);
+      break;
+    case 'heading': {
+      checkAlignIndent(attrs);
+      const l = asInt(attrs.get('level'));
+      if (l === null || l < 1 || l > 6) reject('bad_level');
+      break;
+    }
+    case 'orderedList':
+      if (attrs.has('start')) {
+        const s = asInt(attrs.get('start'));
+        if (s === null || s < 1) reject('bad_start');
+      }
+      break;
+    case 'codeBlock':
+      if (attrs.has('language')) {
+        const l = attrs.get('language');
+        if (typeof l !== 'string' || !isValidLanguage(l)) reject('bad_language');
+      }
+      break;
+    case 'mention': {
+      const label = attrs.get('label');
+      if (typeof label !== 'string' || cpLen(label) > MAX_LABEL_CHARS) return reject('bad_label');
+      checkText(label, 'label');
+      const mk = attrs.get('kind');
+      if (mk === 'all') {
+        if (attrs.has('userId')) reject('mention_all_id');
+      } else if (mk === 'user') {
+        if (!attrs.has('userId')) reject('mention_user_id');
+        positiveId(attrs.get('userId'), 'userId');
+      } else {
+        reject('bad_mention_kind');
+      }
+      if (ctx.mentions >= MAX_MENTIONS) reject('too_many_mentions');
+      ctx.mentions += 1;
+      return { kind, text: `@${label}` };
+    }
+    case 'emoji': {
+      const ch = attrs.get('char');
+      if (typeof ch !== 'string' || ch === '' || cpLen(ch) > MAX_EMOJI_CHARS) {
+        return reject('bad_emoji');
+      }
+      for (const c of ch) {
+        const u = c.codePointAt(0) ?? 0;
+        if (
+          c === '<' ||
+          c === '>' ||
+          c === '&' ||
+          c === '"' ||
+          c === "'" ||
+          u < 0x20 ||
+          u === 0x7f
+        ) {
+          reject('bad_emoji');
+        }
+      }
+      return { kind, text: ch };
+    }
+    case 'image':
+    case 'attachment':
+      if (!attrs.has('attachmentId')) reject('bad_id');
+      positiveId(attrs.get('attachmentId'), 'attachmentId');
+      ctx.hasMedia = true;
+      return { kind, text: '' };
+    case 'hardBreak':
+      return { kind, text: '\n' };
+    case 'text': {
+      const t = get(v, 'text');
+      if (typeof t !== 'string') return reject('bad_text');
+      if (t === '') reject('empty_text');
+      checkText(t, 'text');
+      validateMarks(v);
+      return { kind, text: t };
+    }
+    default:
+      break;
+  }
+
+  // Контейнеры: проверить состав детей и собрать проекцию.
+  const parts: string[] = [];
+  for (const child of children) {
+    const r = walk(child, depth + 1, ctx);
+    let allowed = false;
+    switch (kind) {
+      case 'doc':
+      case 'blockquote':
+      case 'listItem':
+        allowed = BLOCKS.includes(r.kind);
+        break;
+      case 'paragraph':
+      case 'heading':
+        allowed = INLINES.includes(r.kind);
+        break;
+      case 'bulletList':
+      case 'orderedList':
+        allowed = r.kind === 'listItem';
+        break;
+      case 'codeBlock':
+        allowed = r.kind === 'text';
+        break;
+      default:
+        break;
+    }
+    if (!allowed) reject('bad_child');
+    parts.push(r.text);
+  }
+  switch (kind) {
+    case 'doc':
+    case 'blockquote':
+    case 'bulletList':
+    case 'orderedList':
+    case 'listItem':
+      if (children.length === 0) reject('empty_content');
+      break;
+    case 'codeBlock': {
+      if (children.length > 1) reject('bad_child');
+      const first = children[0];
+      if (isObj(first)) {
+        const m = get(first, 'marks');
+        if (Array.isArray(m) && m.length > 0) reject('bad_child');
+      }
+      break;
+    }
+    default:
+      break;
+  }
+  const joined =
+    kind === 'paragraph' || kind === 'heading' || kind === 'codeBlock'
+      ? parts.join('')
+      : parts.join('\n');
+  return { kind, text: joined };
+}
+
+/** Длина строки в байтах UTF-8 (без глобального TextEncoder). */
+function utf8Len(s: string): number {
+  let n = 0;
+  for (const ch of s) {
+    const u = ch.codePointAt(0) ?? 0;
+    n += u < 0x80 ? 1 : u < 0x800 ? 2 : u < 0x10000 ? 3 : 4;
+  }
+  return n;
+}
+
+function run(raw: string): string {
+  if (utf8Len(raw) > MAX_RAW_BYTES) reject('too_large');
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return reject('bad_json');
+  }
+  scanSurrogates(value, 0);
+  if (!isObj(value)) return reject('wrapper');
+  const keys = Object.keys(value);
+  if (keys.length !== 2 || !has(value, 'v') || !has(value, 'doc')) reject('wrapper');
+  if (asInt(value['v']) !== 1) reject('wrapper');
+  const doc = value['doc'];
+  if (!isObj(doc) || get(doc, 'type') !== 'doc') reject('wrapper');
+  const ctx: Ctx = { nodes: 0, mentions: 0, hasMedia: false };
+  const { text } = walk(doc, 1, ctx);
+  if (cpLen(text) > MAX_TEXT_CHARS) reject('too_long');
+  let blank = true;
+  for (const ch of text) {
+    if (ch !== ' ' && ch !== '\n' && ch !== '\t') {
+      blank = false;
+      break;
+    }
+  }
+  if (blank && !ctx.hasMedia) reject('empty_doc');
+  return text;
+}
+
+/**
+ * Проверить документ сообщения. `raw` — JSON-строка обёртки `{"v":1,"doc":{…}}`.
+ * Отказ целиком, без «вычистки» (D-17). Зеркало серверной `validate_doc`, не защита.
+ */
+export function validateDoc(raw: string): DocResult {
+  try {
+    return { ok: true, plainText: run(raw) };
+  } catch (e) {
+    if (e instanceof DocReject) return { ok: false, reason: e.message };
+    // Любая иная ошибка (например, переполнение стека на патологическом вводе) — отказ.
+    return { ok: false, reason: 'internal' };
+  }
+}
