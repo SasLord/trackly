@@ -513,11 +513,11 @@ Plans:
 
 **Wave 5** *(blocked on Wave 4 completion)*
 
-- [ ] 46-05-PLAN.md — Рубеж 1 (checkpoint, выбор пользователя)
+- [x] 46-05-PLAN.md — Рубеж 1 (checkpoint, выбор пользователя)
 
 **Wave 6** *(blocked on Wave 5 completion)*
 
-- [ ] 46-06-PLAN.md — index: оболочка, S-01…S-04
+- [x] 46-06-PLAN.md — index: оболочка, S-01…S-04
 
 **Wave 7** *(blocked on Wave 6 completion)*
 

@@ -25,7 +25,7 @@ See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 ## Current Position
 
 Phase: 46 (Дизайн-прототипы чата и Link (design gate)) — EXECUTING
-Plan: 4 of 16 complete (46-04 rubezh-1: R1-1, R1-3, R1-4), следующий 46-05 (Рубеж 1, checkpoint)
+Plan: 6 of 16 complete (46-06 index.html: оболочка и S-01…S-04), следующий 46-07 (S-05…S-09)
 Status: Executing Phase 46
 Last activity: 2026-12-05 -- 46-04 complete (rubezh-1.html, R1-1…R1-4)
 Resume file: .planning/phases/46-link-design-gate/46-CONTEXT.md
