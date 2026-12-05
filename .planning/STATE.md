@@ -4,12 +4,12 @@ milestone: v1.5
 milestone_name: Trackly Link — клиент и Чат
 status: executing
 last_updated: "2026-12-04T21:38:13.308Z"
-last_activity: 2026-12-05 -- 46-08 complete
+last_activity: 2026-12-05 -- 46-09 complete
 progress:
   total_phases: 12
   completed_phases: 5
   total_plans: 118
-  completed_plans: 105
+  completed_plans: 106
   percent: 42
 ---
 
@@ -25,9 +25,9 @@ See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 ## Current Position
 
 Phase: 46 (Дизайн-прототипы чата и Link (design gate)) — EXECUTING
-Plan: 8 of 16 complete (46-08 index.html: редактор S-07, выбор эмодзи S-09), следующий 46-09 (облачко/меню, информация, пересылка, подтверждения, поиск)
+Plan: 9 of 16 complete (46-09 index.html: облачко и меню S-08, информация S-10, пересылка S-11, подтверждения S-12, поиск S-14), следующий 46-10 (тост, уведомление, трей, Настройки, О программе)
 Status: Executing Phase 46
-Last activity: 2026-12-05 -- 46-08 complete (редактор, выбор эмодзи)
+Last activity: 2026-12-05 -- 46-09 complete (меню, информация, пересылка, подтверждения, поиск)
 Resume file: .planning/phases/46-link-design-gate/46-CONTEXT.md
 
 **Отложено из фазы 45.1 (код есть, 17/17 D-NN покрыты автотестами):** живая проверка на Windows пп. 1–12 + раздел C (GPO/HKLM/.cer/вне домена/DMG/AppImage из фазы 45) — `.planning/phases/45.1-link-updates-delivery-and-computers-ux/45.1-HUMAN-UAT.md`. Сборки: Trackly черновик 1.5.0-phase45.1, Link 0.0.4 (ставить вручную) и 0.0.5 (доставлять); артефакты Link живут до ~2026-12-12, потом пересобрать тем же номером. После UAT: перепроверить фазы 45 и 45.1, затем /gsd-secure-phase 45.1. VALIDATION 45.1 — черновик (nyquist_compliant: false).

@@ -529,7 +529,7 @@ Plans:
 
 **Wave 9** *(blocked on Wave 8 completion)*
 
-- [ ] 46-09-PLAN.md — index: облачко/меню, Информация, пересылка, подтверждения, поиск
+- [x] 46-09-PLAN.md — index: облачко/меню, Информация, пересылка, подтверждения, поиск
 
 **Wave 10** *(blocked on Wave 9 completion)*
 
