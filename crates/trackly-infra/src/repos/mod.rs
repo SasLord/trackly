@@ -9,6 +9,7 @@ pub mod devices_sqlite;
 pub mod group_types_sqlite;
 pub mod groups_sqlite;
 pub mod history_events_sqlite;
+pub mod im_ops;
 pub mod im_sqlite;
 pub mod number_templates_sqlite;
 pub mod place_movements_sqlite;

@@ -1,0 +1,465 @@
+//! Композитные операции над составом, ролями и архивом комнат мессенджера
+//! (Phase 47, D-02..D-15).
+//!
+//! Все функции — над `&Connection` (транзакцией управляет вызывающий: `&tx`
+//! приводится к `&Connection`). Здесь НЕТ публикации сигналов: возвращается
+//! [`ImEffect`], публикует вызывающий сервис после коммита. Один кодовый путь
+//! для `ImService`, каскада отключения в `AuthService` и `RequestService`.
+
+use rusqlite::{params, Connection};
+use trackly_core::domain::im::{
+    dialog_key, normalize_room_title, pick_successor, system_body_json, system_text, ImSystemEvent,
+    ADD_MEMBERS_MAX_PER_OP,
+};
+use trackly_core::error::AppError;
+
+use super::im_sqlite::{ImConversationRow, ImMessageNew};
+use super::SqliteImRepository;
+use crate::error_conversions::map_rusqlite;
+
+/// Результат операции: что опубликовать после коммита.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImEffect {
+    pub conversation_id: i64,
+    /// Ревизия последней записанной системной строки.
+    pub rev: i64,
+    /// Действующие участники ПОСЛЕ изменения.
+    pub recipients: Vec<i64>,
+}
+
+fn validation(field: &str, message: &str) -> AppError {
+    AppError::Validation {
+        field: field.to_string(),
+        message: message.to_string(),
+    }
+}
+
+fn user_not_found(id: i64) -> AppError {
+    AppError::NotFound { entity: "user", id }
+}
+
+fn is_eligible_user_on(conn: &Connection, id: i64) -> Result<bool, AppError> {
+    let n: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM users WHERE id = ?1 AND is_active = 1 \
+             AND deleted_at_utc IS NULL AND is_system = 0",
+            [id],
+            |r| r.get(0),
+        )
+        .map_err(map_rusqlite)?;
+    Ok(n > 0)
+}
+
+/// Системная строка: bump seq/rev, kind='system', без автора и client_msg_id.
+/// ФИО фиксируется в тексте на момент события.
+fn push_system_on(
+    conn: &Connection,
+    conv: i64,
+    event: ImSystemEvent,
+    actor: Option<i64>,
+    target: Option<i64>,
+    now: i64,
+) -> Result<i64, AppError> {
+    let repo = SqliteImRepository;
+    let title = repo
+        .conversation_row_on(conn, conv)?
+        .and_then(|c| c.title)
+        .unwrap_or_default();
+    let name = match target {
+        Some(t) => repo.user_name_on(conn, t)?.unwrap_or_default(),
+        None => String::new(),
+    };
+    let seq = repo.bump_last_seq_on(conn, conv)?;
+    let text = system_text(event, &title, &name);
+    let json = system_body_json(event, actor, target, Some(&title));
+    repo.insert_message_on(
+        conn,
+        &ImMessageNew {
+            conversation_id: conv,
+            seq,
+            rev: seq,
+            kind: "system",
+            author_user_id: None,
+            client_msg_id: None,
+            body_json: &json,
+            body_text: &text,
+            created_at_utc: now,
+        },
+    )?;
+    Ok(seq)
+}
+
+fn effect_on(conn: &Connection, conv: i64) -> Result<ImEffect, AppError> {
+    let repo = SqliteImRepository;
+    Ok(ImEffect {
+        conversation_id: conv,
+        rev: repo.last_seq_on(conn, conv)?,
+        recipients: repo.active_member_ids_on(conn, conv)?,
+    })
+}
+
+/// Беседа-комната, где `actor` — действующий Автор; иначе NotFound (чужая
+/// беседа не раскрывается) / Forbidden.
+fn require_author_on(
+    conn: &Connection,
+    actor: i64,
+    conv: i64,
+) -> Result<ImConversationRow, AppError> {
+    let repo = SqliteImRepository;
+    let not_found = AppError::NotFound {
+        entity: "conversation",
+        id: conv,
+    };
+    let row = repo
+        .conversation_row_on(conn, conv)?
+        .ok_or(AppError::NotFound {
+            entity: "conversation",
+            id: conv,
+        })?;
+    let member = repo
+        .member_row_on(conn, conv, actor)?
+        .filter(|m| m.left_at_utc.is_none())
+        .ok_or(not_found)?;
+    if row.kind != "room" {
+        return Err(validation(
+            "conversationId",
+            "Операция доступна только для комнат",
+        ));
+    }
+    if member.role != "creator" {
+        return Err(AppError::Forbidden);
+    }
+    if row.archived_at_utc.is_some() {
+        return Err(AppError::Forbidden);
+    }
+    Ok(row)
+}
+
+/// Создание комнаты (D-14, D-15). Автор — `creator`; по строке на каждого
+/// приглашённого; начальные системные строки не считаются непрочитанными.
+pub fn create_room_on(
+    conn: &Connection,
+    creator: i64,
+    raw_title: &str,
+    member_user_ids: &[i64],
+    now: i64,
+) -> Result<(i64, ImEffect), AppError> {
+    let repo = SqliteImRepository;
+    let title = normalize_room_title(raw_title).map_err(|m| validation("title", m))?;
+    if !is_eligible_user_on(conn, creator)? {
+        return Err(validation("memberUserIds", "Автор недоступен"));
+    }
+    let mut members: Vec<i64> = Vec::new();
+    for &id in member_user_ids {
+        if id != creator && !members.contains(&id) {
+            members.push(id);
+        }
+    }
+    if members.len() > ADD_MEMBERS_MAX_PER_OP {
+        return Err(validation(
+            "memberUserIds",
+            "Слишком много участников за одну операцию",
+        ));
+    }
+    for &id in &members {
+        if !is_eligible_user_on(conn, id)? {
+            return Err(validation(
+                "memberUserIds",
+                "Нельзя добавить отключённого или несуществующего пользователя",
+            ));
+        }
+    }
+    let conv = repo.create_conversation_on(conn, "room", Some(&title), None, creator, now)?;
+    repo.insert_member_joined_on(conn, conv, creator, "creator", now)?;
+    push_system_on(
+        conn,
+        conv,
+        ImSystemEvent::RoomCreated,
+        Some(creator),
+        Some(creator),
+        now,
+    )?;
+    for &id in &members {
+        repo.insert_member_joined_on(conn, conv, id, "member", now)?;
+        push_system_on(
+            conn,
+            conv,
+            ImSystemEvent::MemberAdded,
+            Some(creator),
+            Some(id),
+            now,
+        )?;
+    }
+    conn.execute(
+        "UPDATE im_members SET last_read_seq = \
+         (SELECT last_seq FROM im_conversations WHERE id = ?1) WHERE conversation_id = ?1",
+        [conv],
+    )
+    .map_err(map_rusqlite)?;
+    Ok((conv, effect_on(conn, conv)?))
+}
+
+/// Диалог 1:1, идемпотентно по `dialog_key`; системных строк нет (D-09).
+/// Возвращает (id, created).
+pub fn open_dialog_on(
+    conn: &Connection,
+    caller: i64,
+    peer: i64,
+    now: i64,
+) -> Result<(i64, bool), AppError> {
+    let repo = SqliteImRepository;
+    if caller == peer {
+        return Err(validation(
+            "peerUserId",
+            "Нельзя начать диалог с самим собой",
+        ));
+    }
+    if !is_eligible_user_on(conn, peer)? {
+        return Err(user_not_found(peer));
+    }
+    if !is_eligible_user_on(conn, caller)? {
+        return Err(user_not_found(caller));
+    }
+    let key = dialog_key(caller, peer);
+    if let Some(id) = repo.find_dialog_by_key_on(conn, &key)? {
+        return Ok((id, false));
+    }
+    let conv = repo.create_conversation_on(conn, "dialog", None, Some(&key), caller, now)?;
+    repo.insert_member_on(conn, conv, caller, "member", now, 0)?;
+    repo.insert_member_on(conn, conv, peer, "member", now, 0)?;
+    Ok((conv, true))
+}
+
+/// Добавление/возврат участников — только Автор (D-12). `None` — изменений нет.
+pub fn add_members_on(
+    conn: &Connection,
+    actor: i64,
+    conv: i64,
+    user_ids: &[i64],
+    now: i64,
+) -> Result<Option<ImEffect>, AppError> {
+    let repo = SqliteImRepository;
+    require_author_on(conn, actor, conv)?;
+    let mut ids: Vec<i64> = Vec::new();
+    for &id in user_ids {
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    if ids.len() > ADD_MEMBERS_MAX_PER_OP {
+        return Err(validation(
+            "userIds",
+            "Слишком много участников за одну операцию",
+        ));
+    }
+    let mut changed = false;
+    for id in ids {
+        let existing = repo.member_row_on(conn, conv, id)?;
+        if matches!(&existing, Some(m) if m.left_at_utc.is_none()) {
+            continue;
+        }
+        if !is_eligible_user_on(conn, id)? {
+            return Err(validation(
+                "userIds",
+                "Нельзя добавить отключённого или несуществующего пользователя",
+            ));
+        }
+        if existing.is_some() {
+            repo.rejoin_member_on(conn, conv, id, now)?;
+        } else {
+            repo.insert_member_joined_on(conn, conv, id, "member", now)?;
+        }
+        let seq = push_system_on(
+            conn,
+            conv,
+            ImSystemEvent::MemberAdded,
+            Some(actor),
+            Some(id),
+            now,
+        )?;
+        // Строка о собственном входе не считается непрочитанной.
+        conn.execute(
+            "UPDATE im_members SET last_read_seq = ?3 WHERE conversation_id = ?1 AND user_id = ?2",
+            params![conv, id, seq],
+        )
+        .map_err(map_rusqlite)?;
+        changed = true;
+    }
+    if changed {
+        Ok(Some(effect_on(conn, conv)?))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Выбытие участника: строка события ПЕРВОЙ, затем `left_seq` = её seq;
+/// затем (для Автора) автопередача роли или автоархив.
+fn depart_on(
+    conn: &Connection,
+    conv: i64,
+    user: i64,
+    event: ImSystemEvent,
+    actor: Option<i64>,
+    now: i64,
+) -> Result<(), AppError> {
+    let repo = SqliteImRepository;
+    let was_author = repo
+        .member_row_on(conn, conv, user)?
+        .map(|m| m.role == "creator")
+        .unwrap_or(false);
+    let seq = push_system_on(conn, conv, event, actor, Some(user), now)?;
+    repo.mark_left_on(conn, conv, user, now, seq)?;
+    if was_author {
+        // Сначала понижаем прежнего Автора, затем повышаем преемника.
+        repo.set_member_role_on(conn, conv, user, "member")?;
+        let candidates = repo.successor_candidates_on(conn, conv, user)?;
+        if let Some(next) = pick_successor(&candidates) {
+            repo.set_member_role_on(conn, conv, next, "creator")?;
+            push_system_on(
+                conn,
+                conv,
+                ImSystemEvent::AuthorAuto,
+                actor,
+                Some(next),
+                now,
+            )?;
+        }
+    }
+    archive_if_empty_on(conn, conv, now)?;
+    Ok(())
+}
+
+/// Если действующих участников не осталось — комната уходит в архив (D-05).
+pub fn archive_if_empty_on(
+    conn: &Connection,
+    conv: i64,
+    now: i64,
+) -> Result<Option<i64>, AppError> {
+    let repo = SqliteImRepository;
+    let Some(row) = repo.conversation_row_on(conn, conv)? else {
+        return Ok(None);
+    };
+    if row.kind != "room" || row.archived_at_utc.is_some() {
+        return Ok(None);
+    }
+    if !repo.active_member_ids_on(conn, conv)?.is_empty() {
+        return Ok(None);
+    }
+    repo.set_archived_on(conn, conv, now)?;
+    let seq = push_system_on(conn, conv, ImSystemEvent::RoomArchived, None, None, now)?;
+    Ok(Some(seq))
+}
+
+/// Исключение участника Автором (не себя).
+pub fn remove_member_on(
+    conn: &Connection,
+    actor: i64,
+    conv: i64,
+    target: i64,
+    now: i64,
+) -> Result<ImEffect, AppError> {
+    let repo = SqliteImRepository;
+    require_author_on(conn, actor, conv)?;
+    if target == actor {
+        return Err(validation("userId", "Нельзя исключить самого себя"));
+    }
+    let active = repo
+        .member_row_on(conn, conv, target)?
+        .is_some_and(|m| m.left_at_utc.is_none());
+    if !active {
+        return Err(user_not_found(target));
+    }
+    depart_on(
+        conn,
+        conv,
+        target,
+        ImSystemEvent::MemberRemoved,
+        Some(actor),
+        now,
+    )?;
+    effect_on(conn, conv)
+}
+
+/// Выход участника из комнаты.
+pub fn leave_on(conn: &Connection, user: i64, conv: i64, now: i64) -> Result<ImEffect, AppError> {
+    let repo = SqliteImRepository;
+    let row = repo
+        .conversation_row_on(conn, conv)?
+        .ok_or(AppError::NotFound {
+            entity: "conversation",
+            id: conv,
+        })?;
+    let active = repo
+        .member_row_on(conn, conv, user)?
+        .is_some_and(|m| m.left_at_utc.is_none());
+    if !active {
+        return Err(AppError::NotFound {
+            entity: "conversation",
+            id: conv,
+        });
+    }
+    if row.kind != "room" {
+        return Err(validation("conversationId", "Из диалога выйти нельзя"));
+    }
+    depart_on(conn, conv, user, ImSystemEvent::MemberLeft, Some(user), now)?;
+    effect_on(conn, conv)
+}
+
+/// Ручная передача роли Автора активному участнику (D-04).
+pub fn transfer_author_on(
+    conn: &Connection,
+    actor: i64,
+    conv: i64,
+    target: i64,
+    now: i64,
+) -> Result<ImEffect, AppError> {
+    let repo = SqliteImRepository;
+    require_author_on(conn, actor, conv)?;
+    if target == actor {
+        return Err(validation("userId", "Роль уже у вас"));
+    }
+    let active = repo
+        .member_row_on(conn, conv, target)?
+        .is_some_and(|m| m.left_at_utc.is_none());
+    if !active {
+        return Err(user_not_found(target));
+    }
+    if !is_eligible_user_on(conn, target)? {
+        return Err(validation("userId", "Пользователь отключён"));
+    }
+    repo.set_member_role_on(conn, conv, actor, "member")?;
+    repo.set_member_role_on(conn, conv, target, "creator")?;
+    push_system_on(
+        conn,
+        conv,
+        ImSystemEvent::AuthorTransferred,
+        Some(actor),
+        Some(target),
+        now,
+    )?;
+    effect_on(conn, conv)
+}
+
+/// Отключение пользователя: выводит из ВСЕХ комнат (D-10). Диалоги не
+/// затрагиваются (чтение продолжается, пишущего нет), автовозврата нет (D-03).
+/// Вызывающий уже пометил пользователя is_active=0 в той же транзакции.
+pub fn detach_user_on(
+    conn: &Connection,
+    user_id: i64,
+    now: i64,
+) -> Result<Vec<ImEffect>, AppError> {
+    let repo = SqliteImRepository;
+    let mut out = Vec::new();
+    for conv in repo.active_rooms_of_user_on(conn, user_id)? {
+        depart_on(
+            conn,
+            conv,
+            user_id,
+            ImSystemEvent::MemberDisabled,
+            None,
+            now,
+        )?;
+        out.push(effect_on(conn, conv)?);
+    }
+    Ok(out)
+}
