@@ -50,13 +50,14 @@
 // ничего оттуда не загружает. Каркас (stripComments, walk, report, exit) - как в
 // scripts/check-link-no-channel-words.mjs.
 //
-// Zero-dependency: node:fs, node:os, node:path, node:url, node:child_process. Node 20.
+// Zero-dependency: node:fs, node:os, node:path, node:url, node:child_process, node:crypto. Node 20.
 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1064,26 +1065,102 @@ export function report(hits) {
 
 // ---------- V-14, V-15 ----------
 
-export function checkApproval(src, file = '46-APPROVAL.md') {
+export const APPROVED_FILES = ['index.html', 'rubezh-1.html'];
+const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
+
+/** Текст цитаты: остаток строки «Цитата пользователя…» и следующие строки `>` (пустые между ними). */
+function quoteAfter(text, at) {
+  const lines = text.slice(at).split('\n');
+  const out = [lines[0].replace(/^[^:]*:?/, '')];
+  let seen = false;
+  for (const l of lines.slice(1)) {
+    if (/^\s*>/.test(l)) {
+      seen = true;
+      out.push(l.replace(/^\s*>\s?/, ''));
+    } else if (!l.trim() && !seen) continue;
+    else if (!l.trim()) continue;
+    else break;
+  }
+  return out.join('\n');
+}
+
+/**
+ * V-14. opts.files: { 'index.html': Buffer|null, ... } - файлы прототипа рядом с APPROVAL
+ * (`prototype/`); opts.commitFile(hash, name) -> Buffer | null (нет файла в коммите) | undefined
+ * (коммит недоступен, напр. shallow-клон CI: тогда warn). Без opts.files проверка не проходит:
+ * сверка sha256 с файлами - смысл утверждения (WR-03).
+ */
+export function checkApproval(src, file = '46-APPROVAL.md', opts = {}) {
   const hits = [];
-  const bad = (msg) => hits.push({ file, line: 1, rule: 'V-14', msg, level: 'error' });
+  const bad = (msg, level = 'error') => hits.push({ file, line: 1, rule: 'V-14', msg, level });
   if (!/^##\s+Рубеж 1\b/m.test(src)) bad('нет раздела «## Рубеж 1»');
   if (!/^##\s+Рубеж 2\b/m.test(src)) bad('нет раздела «## Рубеж 2»');
-  if (!/\b\d{4}-\d{2}-\d{2}\b/.test(src)) bad('нет даты YYYY-MM-DD');
   // «утверждаю» ищется в цитате раздела «Рубеж 2»: у Рубежа 1 своя цитата (выбор направления),
   // и проверка по первой цитате файла давала ложный провал (46-14)
   const r2 = src.search(/^##\s+Рубеж 2\b/m);
   const sec2 = r2 === -1 ? '' : src.slice(r2);
+  if (!/\b\d{4}-\d{2}-\d{2}\b/.test(sec2)) bad('нет даты YYYY-MM-DD в разделе «Рубеж 2»');
   const q = sec2.search(/Цитата пользователя/i);
   if (q === -1) bad('нет блока «Цитата пользователя» в разделе «Рубеж 2»');
-  else if (!/утверждаю/i.test(sec2.slice(q, q + 800))) bad('в цитате Рубежа 2 нет слова «утверждаю»');
-  for (const name of ['index.html', 'rubezh-1.html']) {
-    const re = new RegExp(`^\\s*(?:[-*]\\s+)?sha256 ${name.replace('.', '\\.')}: [0-9a-f]{64}\\s*$`, 'm');
-    if (!re.test(src)) bad(`нет строки «sha256 ${name}: <64 hex>»`);
+  else {
+    const quote = quoteAfter(sec2, q);
+    if (/(?<![а-яё])не\s*утверждаю/iu.test(quote)) bad('в цитате Рубежа 2 «не утверждаю» - это отказ, а не утверждение');
+    else if (!/(?<![а-яё])утверждаю(?![а-яё])/iu.test(quote)) bad('в цитате Рубежа 2 нет слова «утверждаю»');
   }
-  if (!/Коммит прототипа[^\n]*?\b[0-9a-f]{7,40}\b/.test(src)) bad('нет хэша в строке «Коммит прототипа»');
-  if (!/Артефакт:[^\n]*(?:https?:\/\/\S+|\]\(\S+\))/.test(src)) bad('нет строки «Артефакт:» со ссылкой');
+  const recorded = {};
+  for (const name of APPROVED_FILES) {
+    const re = new RegExp(`^\\s*(?:[-*]\\s+)?sha256 ${name.replace('.', '\\.')}: ([0-9a-f]{64})\\s*$`, 'm');
+    const m = re.exec(sec2);
+    if (!m) bad(`нет строки «sha256 ${name}: <64 hex>» в разделе «Рубеж 2»`);
+    else recorded[name] = m[1];
+  }
+  const commit = /Коммит прототипа[^\n]*?\b([0-9a-f]{7,40})\b/.exec(sec2);
+  if (!commit) bad('нет хэша в строке «Коммит прототипа» раздела «Рубеж 2»');
+  if (!/Артефакт:[^\n]*(?:https?:\/\/\S+|\]\(\S+\))/.test(sec2)) bad('нет строки «Артефакт:» со ссылкой в разделе «Рубеж 2»');
+
+  if (!opts.files) {
+    bad('нет файлов прототипа для сверки sha256');
+    return hits;
+  }
+  for (const name of APPROVED_FILES) {
+    const buf = opts.files[name];
+    if (!buf) {
+      bad(`нет файла prototype/${name} для сверки sha256`);
+      continue;
+    }
+    const actual = sha256(buf);
+    if (recorded[name] && recorded[name] !== actual) {
+      bad(`sha256 ${name} не совпадает с утверждённым: файл ${actual}, в APPROVAL ${recorded[name]}`);
+    }
+    if (commit && recorded[name] && opts.commitFile) {
+      const atCommit = opts.commitFile(commit[1], name);
+      if (atCommit === undefined) bad(`коммит ${commit[1]} недоступен - содержимое ${name} в нём не сверено`, 'warn');
+      else if (atCommit === null) bad(`в коммите ${commit[1]} нет prototype/${name}`);
+      else if (sha256(atCommit) !== recorded[name]) bad(`sha256 ${name} в коммите ${commit[1]} не совпадает с утверждённым`);
+    }
+  }
   return hits;
+}
+
+/** Файлы прототипа рядом с APPROVAL и чтение их из коммита через git (для main). */
+function approvalContext(approvalPath) {
+  const dir = path.join(path.dirname(approvalPath), 'prototype');
+  const files = Object.fromEntries(
+    APPROVED_FILES.map((n) => {
+      const f = path.join(dir, n);
+      return [n, fs.existsSync(f) ? fs.readFileSync(f) : null];
+    }),
+  );
+  const git = (args) => spawnSync('git', ['-C', dir, ...args], { maxBuffer: 64 * 1024 * 1024 });
+  const commitFile = (hash, name) => {
+    if (!fs.existsSync(dir)) return null;
+    const prefix = git(['rev-parse', '--show-prefix']);
+    if (prefix.status !== 0) return undefined;
+    if (git(['cat-file', '-e', `${hash}^{commit}`]).status !== 0) return undefined;
+    const r = git(['show', `${hash}:${prefix.stdout.toString().trim()}${name}`]);
+    return r.status === 0 ? r.stdout : null;
+  };
+  return { files, commitFile };
 }
 
 export function checkDsCoverage(indexSrc, mdSrc, file = 'index.html') {
@@ -1223,17 +1300,25 @@ export function selftestBaseRubezh() {
   ].join('\n');
 }
 
-const ST_APPROVAL = [
-  '# Утверждение прототипа', '',
-  '## Рубеж 1', 'Дата: 2026-12-05', '',
-  'Цитата пользователя: «Направление: А»', '',
-  `sha256 index.html: ${'a'.repeat(64)}`,
-  `sha256 rubezh-1.html: ${'b'.repeat(64)}`,
-  'Коммит прототипа: abc1234',
-  'Артефакт: https://example.org/artifact', '',
-  '## Рубеж 2', 'Дата: 2026-12-06', '',
-  'Цитата пользователя: «утверждаю»', '',
-].join('\n');
+/** Образец APPROVAL: sha256 - от чистых баз selftest, коммит - условный (сверяется через stCommit). */
+function stApproval(bases) {
+  return [
+    '# Утверждение прототипа', '',
+    '## Рубеж 1', 'Дата: 2026-12-05', '',
+    'Цитата пользователя: «Направление: А»', '',
+    `sha256 rubezh-1.html: ${sha256(bases['rubezh-1.html'])}`,
+    'Коммит прототипа: abc1234',
+    'Артефакт: https://example.org/artifact', '',
+    '## Рубеж 2', 'Дата: 2026-12-06', '',
+    'Цитата пользователя:', '', '> утверждаю', '',
+    'Что утверждено: всё.', '',
+    'Артефакт: https://example.org/artifact2', '',
+    `sha256 index.html: ${sha256(bases['index.html'])}`,
+    `sha256 rubezh-1.html: ${sha256(bases['rubezh-1.html'])}`, '',
+    'Коммит прототипа: def5678',
+    '',
+  ].join('\n');
+}
 
 export function selftestMutants() {
   const I = 'index.html';
@@ -1445,19 +1530,45 @@ export function selftest() {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 
-  // V-14
-  if (checkApproval(ST_APPROVAL).length) fails.push('образец APPROVAL должен проходить V-14');
-  const apprText = stApply(ST_APPROVAL, [['«утверждаю»', '«ок»']], 'мутант APPROVAL', fails);
-  if (apprText != null) {
-    if (stCaught(checkApproval(apprText), 'V-14', 'нет слова «утверждаю»')) caught++;
-    else fails.push('мутант «APPROVAL без утверждаю» не пойман V-14');
+  // V-14 (WR-03): структура, цитата, sha256 против файлов и против коммита
+  const apprFiles = Object.fromEntries(APPROVED_FILES.map((n) => [n, Buffer.from(bases[n])]));
+  const stCommit = (hash, name) => (hash === 'def5678' ? Buffer.from(bases[name]) : undefined);
+  const appr = (text, files = apprFiles, commitFile = stCommit) => checkApproval(text, '46-APPROVAL.md', { files, commitFile });
+  const ST_APPROVAL = stApproval(bases);
+  const apprClean = appr(ST_APPROVAL).filter((h) => h.level === 'error');
+  if (apprClean.length) fails.push(`образец APPROVAL должен проходить V-14: ${apprClean.map((h) => h.msg).join('; ')}`);
+  const idxSha = sha256(bases['index.html']);
+  const apprMutants = [
+    { name: 'нет «утверждаю»', edits: [['> утверждаю', '> ок']], msg: 'нет слова «утверждаю»' },
+    { name: '«утверждаю» только в Рубеже 1', edits: [['> утверждаю', '> ок'], ['«Направление: А»', '«утверждаю»']], msg: 'нет слова «утверждаю»' },
+    { name: '«не утверждаю»', edits: [['> утверждаю', '> не утверждаю']], msg: '«не утверждаю» - это отказ' },
+    { name: '«неутверждаю»', edits: [['> утверждаю', '> Неутверждаю']], msg: '«не утверждаю» - это отказ' },
+    { name: '«утверждаю» вне цитаты', edits: [['> утверждаю', '> ок'], ['Что утверждено: всё.', 'Что утверждено: утверждаю всё.']], msg: 'нет слова «утверждаю»' },
+    { name: 'sha256 не совпадает с файлом', edits: [[`sha256 index.html: ${idxSha}`, `sha256 index.html: ${'0'.repeat(64)}`]], msg: 'sha256 index.html не совпадает с утверждённым' },
+    { name: 'нет строки sha256', edits: [[`sha256 index.html: ${idxSha}`, '']], msg: 'нет строки «sha256 index.html' },
+    { name: 'нет раздела Рубеж 1', edits: [['## Рубеж 1', '## Рубеж один']], msg: 'нет раздела «## Рубеж 1»' },
+    { name: 'нет раздела Рубеж 2', edits: [['## Рубеж 2', '## Рубеж два']], msg: 'нет раздела «## Рубеж 2»' },
+    { name: 'нет даты в Рубеже 2', edits: [['Дата: 2026-12-06', 'Дата: вчера']], msg: 'нет даты YYYY-MM-DD' },
+    { name: 'нет коммита в Рубеже 2', edits: [['Коммит прототипа: def5678', 'Коммит прототипа: —']], msg: 'нет хэша в строке «Коммит прототипа»' },
+    { name: 'нет артефакта в Рубеже 2', edits: [['Артефакт: https://example.org/artifact2', 'Артефакт: —']], msg: 'нет строки «Артефакт:»' },
+  ];
+  for (const m of apprMutants) {
+    const text = stApply(ST_APPROVAL, m.edits, `мутант APPROVAL «${m.name}»`, fails);
+    if (text == null) continue;
+    if (stCaught(appr(text), 'V-14', m.msg)) caught++;
+    else fails.push(`мутант APPROVAL «${m.name}» не пойман V-14 с «${m.msg}»: ${appr(text).map((h) => h.msg).join('; ') || 'ничего'}`);
   }
-  // «утверждаю» только в цитате Рубежа 1 — не утверждение прототипа
-  const apprR1 = stApply(ST_APPROVAL, [['«утверждаю»', '«ок»'], ['«Направление: А»', '«утверждаю»']], 'мутант APPROVAL R1', fails);
-  if (apprR1 != null) {
-    if (stCaught(checkApproval(apprR1), 'V-14', 'нет слова «утверждаю»')) caught++;
-    else fails.push('мутант «утверждаю только в Рубеже 1» не пойман V-14');
-  }
+  // файл изменён после утверждения (sha в APPROVAL старый)
+  const changed = { ...apprFiles, 'index.html': Buffer.from(`${bases['index.html']}<!-- правка -->\n`) };
+  if (stCaught(appr(ST_APPROVAL, changed), 'V-14', 'sha256 index.html не совпадает с утверждённым')) caught++;
+  else fails.push('мутант «прототип изменён после утверждения» не пойман V-14');
+  if (stCaught(appr(ST_APPROVAL, { ...apprFiles, 'rubezh-1.html': null }), 'V-14', 'нет файла prototype/rubezh-1.html')) caught++;
+  else fails.push('мутант «нет файла прототипа» не пойман V-14');
+  const otherCommit = (hash, name) => (name === 'index.html' ? Buffer.from('другое') : stCommit(hash, name));
+  if (stCaught(appr(ST_APPROVAL, apprFiles, otherCommit), 'V-14', 'sha256 index.html в коммите def5678 не совпадает')) caught++;
+  else fails.push('мутант «в коммите другой файл» не пойман V-14');
+  if (!stCaught(checkApproval(ST_APPROVAL), 'V-14', 'нет файлов прототипа для сверки')) fails.push('V-14 без файлов прототипа должен падать');
+  if (appr(ST_APPROVAL, apprFiles, () => undefined).some((h) => h.level === 'error')) fails.push('недоступный коммит - warn, а не error');
 
   // V-15
   const names = [...new Set([...Object.keys(ST_LIGHT), ...Object.keys(ST_DARK)])];
@@ -1534,7 +1645,7 @@ export function main(argv) {
 
   if (o.mode === 'approval') {
     const p = path.resolve(o.arg);
-    return finish(checkApproval(fs.readFileSync(p, 'utf8'), p), 'структура APPROVAL в порядке');
+    return finish(checkApproval(fs.readFileSync(p, 'utf8'), p, approvalContext(p)), 'APPROVAL в порядке: структура, цитата, sha256 файлов prototype/');
   }
   if (o.mode === 'ds-coverage') {
     const idx = path.join(o.dir, 'index.html');
