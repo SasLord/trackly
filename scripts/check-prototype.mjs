@@ -3,15 +3,17 @@
 //
 // Что проверяет (идентификаторы правил стабильны: по ним selftest плана 46-02 проверяет,
 // что мутант пойман НУЖНЫМ правилом):
-//   V-01 автономность: нет внешних хостов, fetch/XHR/WebSocket, @import, script src, module,
-//        iframe, data:-картинок (иконки и эмодзи - только inline SVG/symbol)
+//   V-01 автономность: нет внешних хостов, fetch/XHR/WebSocket/EventSource/Worker, import(),
+//        @import, src/srcset/poster, <link href>, <use href> не на #id, module, iframe,
+//        data:-картинок (иконки и эмодзи - только inline SVG/symbol)
 //   V-02 валидность: дубли id, баланс тегов, `node --check` на склеенном inline-скрипте
 //   V-03 достижимость: S-01..S-23 (index.html), R1-1..R1-4 (rubezh-1.html) в разметке И в SCREEN_MAP
 //   V-04 обе темы: для каждого data-dir есть токены light и dark, есть переключатель темы;
 //        index и rubezh-1 несут все три направления А/Б/В (поправка Рубежа 1)
 //   V-05 ключевые строки поверхностей (только --final)
-//   V-07 приватность, БЕЛЫЙ список: любое ФИО-подобное вне четырёх вымышленных, e-mail, IPv4,
-//        UNC, ИНН-подобные числа, чужие хосты, PC-имена - красные
+//   V-07 приватность, БЕЛЫЙ список: любое ФИО-подобное вне четырёх вымышленных (в т.ч. &nbsp;,
+//        один инициал, капс), e-mail, IPv4, UNC, телефоны, ИНН/КПП/ОГРН-подобные числа, чужие
+//        хосты (и в комментариях), PC-имена, профили C:\Users, /Users, /home - красные
 //   V-08 слова UPD-05 в «О программе» и на S-19
 //   V-09 контраст токенов обеих тем по порогам UI-SPEC §5.4
 //   V-10 эмодзи как symbol + атрибуция (CC-BY 4.0 / MIT)
@@ -1037,15 +1039,17 @@ export function checkDirFiles(dir) {
   return hits;
 }
 
+/** V-11: размер html - ошибка выше 16 MiB, предупреждение выше 2 MiB. */
+export function checkSize(file, size) {
+  if (size > MAX_HTML_BYTES) return [{ file, line: 1, rule: 'V-11', msg: `размер ${size} Б > 16 MiB`, level: 'error' }];
+  if (size > WARN_HTML_BYTES) return [{ file, line: 1, rule: 'V-11', msg: `размер ${size} Б > 2 MiB`, level: 'warn' }];
+  return [];
+}
+
 export function scanFiles(files, opts = {}) {
   const hits = [];
   for (const f of files) {
-    const size = fs.statSync(f).size;
-    if (size > MAX_HTML_BYTES) {
-      hits.push({ file: f, line: 1, rule: 'V-11', msg: `размер ${size} Б > 16 MiB`, level: 'error' });
-    } else if (size > WARN_HTML_BYTES) {
-      hits.push({ file: f, line: 1, rule: 'V-11', msg: `размер ${size} Б > 2 MiB`, level: 'warn' });
-    }
+    hits.push(...checkSize(f, fs.statSync(f).size));
     const src = fs.readFileSync(f, 'utf8');
     hits.push(...checkSource(src, { file: f, kind: opts.kind ?? kindOf(f), final: !!opts.final }));
   }
@@ -1205,6 +1209,11 @@ const ST_DARK = {
   '--lk-danger-text': '#FF8A80', '--lk-danger-soft': '#3A1512', '--lk-warning-text': '#FFC266',
   '--lk-warning-soft': '#3A2A00', '--lk-warning': '#FFB020',
 };
+/** Тёмный сайдбар со своим светлым текстом (направление В, светлая тема). */
+const ST_SIDE_INVERTED = {
+  '--lk-side': '#1B1F23', '--lk-side-hover': '#262B30', '--lk-side-selected': '#2F353B',
+  '--lk-side-text': '#F2F4F6', '--lk-side-text-2': '#B4BDC6',
+};
 const ST_AVATARS = ['#B3261E', '#1F5FBF', '#2E7D32', '#7B1FA2', '#C2185B', '#00695C', '#8D4B00', '#455A64'];
 
 const stBlock = (sel, map) =>
@@ -1213,8 +1222,10 @@ const stSlot = (n) => `<i data-slot="${n}"></i>`;
 /** Число свободных слотов s1..sN в разметке базы index.html: по одному на мутанта. */
 const ST_SLOTS = 40;
 
+const stAvatars = () => Object.fromEntries(ST_AVATARS.map((c, i) => [`--lk-avatar-${i + 1}`, c]));
+
 function stTokens(dirs) {
-  const av = Object.fromEntries(ST_AVATARS.map((c, i) => [`--lk-avatar-${i + 1}`, c]));
+  const av = stAvatars();
   const out = ['<!-- @section: tokens -->', '<style>'];
   for (const d of dirs) {
     out.push(stBlock(`.lk-root[data-dir="${d}"][data-theme="light"]`, ST_LIGHT));
@@ -1418,6 +1429,44 @@ export function selftestMutants() {
       rule: 'V-09',
       msg: 'A light: --lk-text-3 на --lk-bg',
     },
+    // WR-07: V-09 на другой паре, другом направлении, аватарах и при инвертированном сайдбаре
+    {
+      name: 'B dark: --lk-side-text-2 ниже порога',
+      file: I,
+      edits: [[
+        stBlock('.lk-root[data-dir="B"][data-theme="dark"]', ST_DARK),
+        stBlock('.lk-root[data-dir="B"][data-theme="dark"]', { ...ST_DARK, '--lk-side-text-2': '#3A3F44' }),
+      ]],
+      rule: 'V-09',
+      msg: 'B dark: --lk-side-text-2 на --lk-side',
+    },
+    {
+      name: 'A light: светло-серый сайдбар не инвертирован',
+      file: I,
+      edits: [[
+        stBlock('.lk-root[data-dir="A"][data-theme="light"]', ST_LIGHT),
+        stBlock('.lk-root[data-dir="A"][data-theme="light"]', { ...ST_LIGHT, '--lk-side': '#9AA0A6' }),
+      ]],
+      rule: 'V-09',
+      msg: 'A light: --lk-text на --lk-side',
+    },
+    {
+      name: 'V light: инвертированный сайдбар, слабый --lk-side-text-2',
+      file: I,
+      edits: [[
+        stBlock('.lk-root[data-dir="V"][data-theme="light"]', ST_LIGHT),
+        stBlock('.lk-root[data-dir="V"][data-theme="light"]', { ...ST_LIGHT, ...ST_SIDE_INVERTED, '--lk-side-text-2': '#4A5058' }),
+      ]],
+      rule: 'V-09',
+      msg: 'V light: --lk-side-text-2 на --lk-side',
+    },
+    {
+      name: 'белые инициалы на светлом аватаре',
+      file: I,
+      edits: [[stBlock('.lk-root[data-theme="light"]', stAvatars()), stBlock('.lk-root[data-theme="light"]', { ...stAvatars(), '--lk-avatar-3': '#FFD54F' })]],
+      rule: 'V-09',
+      msg: 'light: белые инициалы на --lk-avatar-3',
+    },
     { name: 'дубль id символа', file: I, edits: [['id="tw-1f44e"', 'id="tw-1f44d"']], rule: 'V-10', msg: 'дубль id символа «tw-1f44d»' },
     {
       name: 'нет атрибуции CC-BY 4.0',
@@ -1447,6 +1496,15 @@ export function selftestCounters() {
     { name: 'белый список во всех написаниях', file: 'index.html', edits: [[stSlot('s10'), '<p>И.И. Иванов, Петров&nbsp;П.П., Сидорова  А. В., Кузнецов Д.О.</p>']] },
     { name: 'вымышленные хост, ПК, профиль', file: 'index.html', edits: [[stSlot('s11'), String.raw`<p>https://trackly.example.local/x PC-EXAMPLE-01 C:\Users\ivanov\x /Users/ivanov/x file:// https://…</p>`]] },
     { name: 'свойства JS вида x.info / x.by', file: 'index.html', edits: [['var syn=1;', 'var syn={info:1,by:2,ru:3}; syn.info; syn.by; syn.ru;']] },
+    // исключение V-09 для инвертированного сайдбара: тёмный сайдбар при светлой ленте - текст ленты на нём не меряется
+    {
+      name: 'V light: инвертированный сайдбар',
+      file: 'index.html',
+      edits: [[
+        stBlock('.lk-root[data-dir="V"][data-theme="light"]', ST_LIGHT),
+        stBlock('.lk-root[data-dir="V"][data-theme="light"]', { ...ST_LIGHT, ...ST_SIDE_INVERTED }),
+      ]],
+    },
     { name: 'вымышленное ФИО', file: 'index.html', edits: [[stSlot('m1'), '<p>Сидорова А.В.</p>']] },
   ];
 }
@@ -1562,6 +1620,20 @@ export function selftest() {
     expect([`--approval=${path.join(eqDir, 'APPROVAL.md')}`], 1, 'путь с «=» доходит до V-14');
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+
+  const tmpBig = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-selftest-big-'));
+  // V-11: порог размера (сама функция и её подключение в scanFiles)
+  if (stCaught(checkSize('index.html', MAX_HTML_BYTES + 1), 'V-11', '> 16 MiB')) caught++;
+  else fails.push('мутант «html > 16 MiB» не пойман V-11');
+  if (checkSize('index.html', MAX_HTML_BYTES).some((h) => h.level === 'error')) fails.push('ровно 16 MiB - не ошибка V-11');
+  if (!checkSize('index.html', WARN_HTML_BYTES + 1).some((h) => h.level === 'warn')) fails.push('html > 2 MiB - warn V-11');
+  {
+    const big = path.join(tmpBig, 'index.html');
+    fs.writeFileSync(big, Buffer.alloc(MAX_HTML_BYTES + 1, 0x20));
+    if (stCaught(scanFiles([big]), 'V-11', '> 16 MiB')) caught++;
+    else fails.push('мутант «файл > 16 MiB на диске» не пойман V-11 в scanFiles');
+    fs.rmSync(tmpBig, { recursive: true, force: true });
   }
 
   // V-14 (WR-03): структура, цитата, sha256 против файлов и против коммита
