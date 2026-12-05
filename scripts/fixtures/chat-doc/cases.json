@@ -1,0 +1,393 @@
+{
+  "_about": [
+    "_stage1"
+  ],
+  "hrefCases": [
+    {
+      "id": "http-basic",
+      "href": "http://srv-demo/x",
+      "expect": "ok"
+    },
+    {
+      "id": "https-query",
+      "href": "https://srv-demo.example/path?q=1",
+      "expect": "ok"
+    },
+    {
+      "id": "https-port",
+      "href": "https://srv-demo.example:8443/a",
+      "expect": "ok"
+    },
+    {
+      "id": "https-host-only",
+      "href": "https://srv-demo.example",
+      "expect": "ok"
+    },
+    {
+      "id": "https-upper-scheme",
+      "href": "HTTPS://srv-demo.example/a",
+      "expect": "ok"
+    },
+    {
+      "id": "https-fragment",
+      "href": "https://srv-demo.example/a#part",
+      "expect": "ok"
+    },
+    {
+      "id": "https-ipv6",
+      "href": "https://[2001:db8::1]/a",
+      "expect": "ok"
+    },
+    {
+      "id": "mailto-basic",
+      "href": "mailto:ivanov@srv-demo.example",
+      "expect": "ok"
+    },
+    {
+      "id": "mailto-subject",
+      "href": "mailto:petrov@srv-demo.example?subject=test",
+      "expect": "ok"
+    },
+    {
+      "id": "unc-basic",
+      "href": "\\\\srv-demo\\share",
+      "expect": "ok"
+    },
+    {
+      "id": "unc-deep",
+      "href": "\\\\srv-demo\\share\\папка\\файл.docx",
+      "expect": "ok"
+    },
+    {
+      "id": "unc-space-in-path",
+      "href": "\\\\srv-demo\\share\\Общая папка\\акт 1.docx",
+      "expect": "ok"
+    },
+    {
+      "id": "file-host",
+      "href": "file://srv-demo/share/a.txt",
+      "expect": "ok"
+    },
+    {
+      "id": "file-space-in-path",
+      "href": "file://srv-demo/share/Общая папка/a.txt",
+      "expect": "ok"
+    },
+    {
+      "id": "file-upper-scheme",
+      "href": "FILE://srv-demo/share/a.txt",
+      "expect": "ok"
+    },
+    {
+      "id": "https-unicode-host",
+      "href": "https://сервер.example/a",
+      "expect": "ok"
+    },
+    {
+      "id": "js-plain",
+      "href": "javascript:alert(1)",
+      "expect": "reject"
+    },
+    {
+      "id": "js-mixed-case",
+      "href": "JaVaScRiPt:alert(1)",
+      "expect": "reject"
+    },
+    {
+      "id": "js-tab",
+      "href": "java\tscript:alert(1)",
+      "expect": "reject"
+    },
+    {
+      "id": "js-newline",
+      "href": "java\nscript:alert(1)",
+      "expect": "reject"
+    },
+    {
+      "id": "js-leading-space",
+      "href": " javascript:alert(1)",
+      "expect": "reject"
+    },
+    {
+      "id": "js-entity",
+      "href": "&#106;avascript:alert(1)",
+      "expect": "reject"
+    },
+    {
+      "id": "data-html",
+      "href": "data:text/html,x",
+      "expect": "reject"
+    },
+    {
+      "id": "vbscript",
+      "href": "vbscript:x",
+      "expect": "reject"
+    },
+    {
+      "id": "ftp",
+      "href": "ftp://srv-demo/a",
+      "expect": "reject"
+    },
+    {
+      "id": "tel",
+      "href": "tel:+70000000000",
+      "expect": "reject"
+    },
+    {
+      "id": "blob",
+      "href": "blob:https://srv-demo.example/uuid",
+      "expect": "reject"
+    },
+    {
+      "id": "file-triple-slash",
+      "href": "file:///C:/Windows/a.exe",
+      "expect": "reject"
+    },
+    {
+      "id": "file-triple-slash-plain",
+      "href": "file:///etc/passwd",
+      "expect": "reject"
+    },
+    {
+      "id": "file-localhost",
+      "href": "file://localhost/c$/a",
+      "expect": "reject"
+    },
+    {
+      "id": "file-loopback-ip",
+      "href": "file://127.0.0.1/a",
+      "expect": "reject"
+    },
+    {
+      "id": "file-ipv6-loopback",
+      "href": "file://::1/a",
+      "expect": "reject"
+    },
+    {
+      "id": "file-drive-letter-host",
+      "href": "file://c/a",
+      "expect": "reject"
+    },
+    {
+      "id": "file-drive-colon-host",
+      "href": "file://c:/a",
+      "expect": "reject"
+    },
+    {
+      "id": "file-no-slashes",
+      "href": "file:srv-demo/a",
+      "expect": "reject"
+    },
+    {
+      "id": "file-empty-host-backslash",
+      "href": "file://\\srv-demo\\a",
+      "expect": "reject"
+    },
+    {
+      "id": "local-drive-backslash",
+      "href": "C:\\Windows\\a.exe",
+      "expect": "reject"
+    },
+    {
+      "id": "local-drive-slash",
+      "href": "C:/a",
+      "expect": "reject"
+    },
+    {
+      "id": "device-namespace",
+      "href": "\\\\?\\C:\\a",
+      "expect": "reject"
+    },
+    {
+      "id": "device-dot",
+      "href": "\\\\.\\PhysicalDrive0",
+      "expect": "reject"
+    },
+    {
+      "id": "unc-localhost",
+      "href": "\\\\localhost\\c$",
+      "expect": "reject"
+    },
+    {
+      "id": "unc-loopback-ip",
+      "href": "\\\\127.0.0.1\\c$",
+      "expect": "reject"
+    },
+    {
+      "id": "unc-no-resource",
+      "href": "\\\\srv-demo",
+      "expect": "reject"
+    },
+    {
+      "id": "unc-empty-resource",
+      "href": "\\\\srv-demo\\",
+      "expect": "reject"
+    },
+    {
+      "id": "unc-empty-host",
+      "href": "\\\\\\share",
+      "expect": "reject"
+    },
+    {
+      "id": "unc-host-with-space",
+      "href": "\\\\srv demo\\share",
+      "expect": "reject"
+    },
+    {
+      "id": "slash-unc",
+      "href": "//srv-demo/share",
+      "expect": "reject"
+    },
+    {
+      "id": "protocol-relative",
+      "href": "//evil.example/x",
+      "expect": "reject"
+    },
+    {
+      "id": "path-relative",
+      "href": "/x",
+      "expect": "reject"
+    },
+    {
+      "id": "fragment-only",
+      "href": "#x",
+      "expect": "reject"
+    },
+    {
+      "id": "empty",
+      "href": "",
+      "expect": "reject"
+    },
+    {
+      "id": "no-scheme-host",
+      "href": "srv-demo.example/a",
+      "expect": "reject"
+    },
+    {
+      "id": "userinfo",
+      "href": "https://user:pw@srv-demo/",
+      "expect": "reject"
+    },
+    {
+      "id": "userinfo-trick",
+      "href": "https://srv-demo@evil.example/",
+      "expect": "reject"
+    },
+    {
+      "id": "https-empty-authority",
+      "href": "https://",
+      "expect": "reject"
+    },
+    {
+      "id": "https-empty-host-port",
+      "href": "https://:8443/a",
+      "expect": "reject"
+    },
+    {
+      "id": "https-one-slash",
+      "href": "https:/srv-demo/a",
+      "expect": "reject"
+    },
+    {
+      "id": "https-backslash-authority",
+      "href": "https://srv-demo\\evil/a",
+      "expect": "reject"
+    },
+    {
+      "id": "https-quote-in-authority",
+      "href": "https://srv-demo\"x/a",
+      "expect": "reject"
+    },
+    {
+      "id": "https-space-in-path",
+      "href": "https://srv-demo.example/a b",
+      "expect": "reject"
+    },
+    {
+      "id": "mailto-empty",
+      "href": "mailto:",
+      "expect": "reject"
+    },
+    {
+      "id": "mailto-empty-addr-query",
+      "href": "mailto:?subject=x",
+      "expect": "reject"
+    },
+    {
+      "id": "mailto-space",
+      "href": "mailto:a b@srv-demo.example",
+      "expect": "reject"
+    },
+    {
+      "id": "nel-u0085",
+      "href": "https://srv-demo.example/a\u0085b",
+      "expect": "reject"
+    },
+    {
+      "id": "bom-ufeff",
+      "href": "https://srv-demo.example/a\ufeffb",
+      "expect": "reject"
+    },
+    {
+      "id": "nbsp-u00a0",
+      "href": "https://srv-demo.example/a\u00a0b",
+      "expect": "reject"
+    },
+    {
+      "id": "bidi-u202e",
+      "href": "https://srv-demo.example/\u202eexe.txt",
+      "expect": "reject"
+    },
+    {
+      "id": "bidi-isolate-u2066",
+      "href": "https://srv-demo.example/\u2066a",
+      "expect": "reject"
+    },
+    {
+      "id": "zero-width-u200b",
+      "href": "https://srv-demo.example/a\u200bb",
+      "expect": "reject"
+    },
+    {
+      "id": "ideographic-space",
+      "href": "https://srv-demo.example/a\u3000b",
+      "expect": "reject"
+    },
+    {
+      "id": "nul",
+      "href": "https://srv-demo.example/a\u0000b",
+      "expect": "reject"
+    },
+    {
+      "id": "unc-nul",
+      "href": "\\\\srv-demo\\sh\u0000are",
+      "expect": "reject"
+    },
+    {
+      "id": "unc-bidi",
+      "href": "\\\\srv-demo\\sh\u202eare",
+      "expect": "reject"
+    },
+    {
+      "id": "unc-tab-in-path",
+      "href": "\\\\srv-demo\\share\\a\tb",
+      "expect": "reject"
+    },
+    {
+      "id": "file-bidi",
+      "href": "file://srv-demo/a\u202eb",
+      "expect": "reject"
+    },
+    {
+      "id": "too-long",
+      "href": "https://srv-demo.example/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expect": "reject"
+    },
+    {
+      "id": "max-length-2048",
+      "href": "https://srv-demo.example/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expect": "ok"
+    }
+  ],
+  "cases": []
+}
