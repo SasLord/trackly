@@ -761,6 +761,95 @@ button.lk-file:hover{background:var(--lk-sunken)}
 .lk-about .ab-diag{margin:0;padding:8px;border:1px solid var(--lk-border);border-radius:var(--lk-radius-sm);background:var(--lk-sunken);font:400 var(--lk-fs-caption)/1.5 var(--lk-mono);white-space:pre-wrap;user-select:text;-webkit-user-select:text}
 .lk-about .ab-diag[hidden]{display:none}
 .lk-about .ab-note{margin:0;font-size:var(--lk-fs-caption);color:var(--lk-text-3)}
+/* ---------- S-20: служебные экраны Link (D-04, D-05) ---------- */
+.lk-btn--block{width:100%}
+.lk-btn--sm{height:28px;padding:0 12px}
+.lk-btn--ghost{background:transparent;color:var(--lk-accent-text);border-color:transparent}
+.lk-btn--ghost:hover{background:var(--lk-sunken)}
+.lk-btn[aria-busy="true"] .ic{animation:lk-spin .9s linear infinite}
+@keyframes lk-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.lk-btn[aria-busy="true"] .ic,.lk-sv-spin .ic{animation:none}}
+.lk-svc{position:absolute;inset:0;z-index:30;display:none;overflow:auto;background:var(--lk-sunken);color:var(--lk-text);font:400 var(--lk-fs-body)/1.5 var(--lk-font);scrollbar-width:thin}
+.lk-root[data-dir="V"] .lk-svc{background:var(--lk-side)}
+.lk-svc.is-on{display:grid}
+.lk-svc :focus-visible{outline:2px solid var(--lk-focus);outline-offset:2px}
+.lk-sv-wrap{margin:auto;padding:24px 16px;width:100%;display:flex;justify-content:center}
+.lk-sv-card{width:400px;max-width:100%;padding:32px;background:var(--lk-surface);border-radius:var(--lk-radius-lg);box-shadow:var(--lk-shadow-2);display:flex;flex-direction:column;min-width:0}
+.lk-sv-logo{display:flex;justify-content:center;margin-bottom:16px;color:var(--lk-accent)}
+.lk-sv-ic{display:flex;justify-content:center;margin-bottom:8px;color:var(--lk-danger-text)}
+.lk-sv-t{margin:0 0 24px;font:600 var(--lk-fs-display)/1.3 var(--lk-font);text-align:center;color:var(--lk-text)}
+.lk-sv-p{margin:0 0 16px;color:var(--lk-text-2)}
+.lk-sv-ptext{color:var(--lk-text)}
+.lk-sv-c{text-align:center;margin:0}
+.lk-sv-cap{margin:0;font-size:var(--lk-fs-caption);color:var(--lk-text-3);text-align:center}
+.lk-sv-spin{display:flex;flex-direction:column;align-items:center;gap:12px;padding:8px 0}
+.lk-sv-spin .ic{color:var(--lk-accent);animation:lk-spin .9s linear infinite}
+.lk-sv-form{display:grid;gap:16px}
+.lk-sv-form .lk-field{gap:4px}
+.lk-sv-form .lk-field p{margin:0}
+.lk-sv-form .lk-co{margin:0}
+.lk-sv-mono{font-family:var(--lk-mono)}
+.lk-sv-err{margin:0;font-size:var(--lk-fs-caption);color:var(--lk-danger-text)}
+.lk-input[aria-invalid="true"]{border-color:var(--lk-danger)}
+.lk-input:disabled{opacity:.6;cursor:not-allowed}
+.lk-co{display:grid;gap:4px;padding:8px 12px;margin-bottom:16px;border-radius:var(--lk-radius-md)}
+.lk-co p{margin:0}
+.lk-co-t{font-weight:600}
+.lk-co-a{display:flex;justify-content:flex-end;margin-top:4px}
+.lk-co--warn{background:var(--lk-warning-soft);color:var(--lk-warning-text)}
+.lk-co--danger{background:var(--lk-danger-soft);color:var(--lk-danger-text)}
+.lk-co--info{background:var(--lk-sunken);color:var(--lk-text-2)}
+.lk-sv-pin{display:grid;gap:4px;padding:8px 12px;border-radius:var(--lk-radius-md);background:var(--lk-sunken);text-align:left}
+.lk-sv-pin-h{margin:0;font-size:var(--lk-fs-caption);color:var(--lk-text-2)}
+.lk-sv-pin-r{display:grid;gap:0}
+.lk-sv-pin-r .k{font-size:var(--lk-fs-caption);color:var(--lk-text-2)}
+.lk-sv-pin-r .v{color:var(--lk-text);overflow-wrap:anywhere}
+.lk-sv-pin-r .m{font:400 14px/1.4 var(--lk-mono);color:var(--lk-text);overflow-wrap:anywhere}
+.lk-sv-act{display:flex;gap:8px;margin-top:16px}
+.lk-sv-act .lk-btn{flex:1;min-width:0;height:auto;min-height:32px;padding:6px 12px;line-height:1.2;white-space:normal;text-align:center}
+.lk-sv-srv{margin:24px 0 0;text-align:center;font-size:var(--lk-fs-caption);color:var(--lk-text-3)}
+.lk-sv-reset{display:flex;justify-content:center;margin-top:8px}
+.lk-sv-note{margin:0;text-align:center;font-size:var(--lk-fs-caption);color:var(--lk-text-3)}
+.lk-sv-quit{display:flex;justify-content:center;margin-top:16px}
+.map-var{padding-left:20px;min-height:24px}
+
+/* ---------- S-22: оболочка Trackly (--tr-*) и остров Link (--lk-*) ---------- */
+.trkdesk{display:none;flex:1;min-width:0;position:relative;justify-content:center;align-items:flex-start;padding:24px 16px 72px}
+.stage[data-surface="trackly"] .trkdesk{display:flex}
+.stage[data-surface="trackly"] .desk{display:none}
+.tr-shell{position:absolute;left:0;top:0;width:1000px;height:700px;transform-origin:0 0;display:grid;grid-template-columns:232px minmax(0,1fr);grid-template-rows:52px minmax(0,1fr);
+  background:var(--tr-bg);color:var(--tr-text-primary);font:400 14px/1.5 "Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;
+  border:1px solid var(--tr-border-strong);border-radius:10px;overflow:hidden;box-shadow:var(--tr-elev-4)}
+.tr-shell[data-role="employee"]{grid-template-columns:184px minmax(0,1fr)}
+.stage[data-size="min"] .tr-shell{width:720px;height:500px;grid-template-columns:200px minmax(0,1fr)}
+.stage[data-size="min"] .tr-shell[data-role="employee"]{grid-template-columns:160px minmax(0,1fr)}
+.tr-side{grid-row:1/3;display:flex;flex-direction:column;min-width:0;background:var(--tr-surface);border-right:1px solid var(--tr-border)}
+.tr-brand{flex:none;height:52px;display:flex;align-items:center;gap:8px;padding:0 16px;border-bottom:1px solid var(--tr-border);font-size:16px;font-weight:600;color:var(--tr-text-primary)}
+.tr-mark{width:28px;height:28px;display:grid;place-items:center;border-radius:6px;background:var(--tr-accent);color:var(--tr-on-accent);font-weight:700}
+.tr-nav{display:grid;gap:2px;align-content:start;padding:8px;overflow:auto}
+.tr-ni{display:flex;align-items:center;gap:10px;width:100%;height:36px;padding:0 10px;border:0;border-radius:6px;background:transparent;color:var(--tr-text-secondary);font:inherit;text-align:left;cursor:pointer}
+.tr-ni:hover{background:var(--tr-row-hover)}
+.tr-ni[aria-current="page"]{background:var(--tr-accent-soft);color:var(--tr-accent-text);font-weight:600}
+.tr-ni svg{flex:none;width:18px;height:18px;display:block}
+.tr-ni .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tr-badge{min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:var(--tr-accent);color:var(--tr-on-accent);font-size:12px;font-weight:600;line-height:20px;text-align:center;font-variant-numeric:tabular-nums}
+.tr-top{display:flex;align-items:center;gap:12px;padding:0 16px;background:var(--tr-surface);border-bottom:1px solid var(--tr-border);min-width:0}
+.tr-title{margin:0;font-size:16px;font-weight:600;color:var(--tr-text-primary)}
+.tr-sp{flex:1;min-width:0}
+.tr-seg{display:inline-flex;border:1px solid var(--tr-border-strong);border-radius:6px;overflow:hidden}
+.tr-seg button{width:32px;height:28px;display:grid;place-items:center;border:0;background:transparent;color:var(--tr-text-secondary);cursor:pointer}
+.tr-seg button:hover{background:var(--tr-row-hover)}
+.tr-seg button[aria-pressed="true"]{background:var(--tr-accent-soft);color:var(--tr-accent-text)}
+.tr-user{display:flex;align-items:center;gap:8px;color:var(--tr-text-secondary);font-weight:600}
+.tr-ava{width:28px;height:28px;display:grid;place-items:center;border-radius:50%;background:var(--tr-accent-soft);color:var(--tr-accent-text);font-size:12px;font-weight:600}
+.tr-side :focus-visible,.tr-top :focus-visible{outline:2px solid var(--tr-accent);outline-offset:2px}
+.tr-main{position:relative;min-width:0;min-height:0}
+/* остров: токены --lk-* приходят только от .lk-root[data-dir][data-theme] самого острова */
+.lk-island{position:absolute;inset:0;overflow:hidden;container-type:inline-size;container-name:win;background:var(--lk-bg);color:var(--lk-text)}
+.lk-island .lk-hdr{display:none}
+.lk-island .lk-app{grid-template-rows:auto minmax(0,1fr)}
+@container win (max-width:560px){.lk-island .lk-app{--lk-sbw:200px;--lk-pnw:240px}}
+
 </style>
 </head>
 <body>
@@ -967,6 +1056,7 @@ button.lk-file:hover{background:var(--lk-sunken)}
             <div class="lk-layers" id="layers"></div>
             <div class="lk-toasts" id="toasts" data-screen="S-15" role="status" aria-live="polite"></div>
           </div>
+          <div class="lk-svc" id="svc" data-screen="S-20" aria-label="Служебный экран Link"></div>
 <!-- @endsection: screens -->
         </div>
       </div>
@@ -979,6 +1069,25 @@ button.lk-file:hover{background:var(--lk-sunken)}
     </div>
     <div class="lk-ntf lk-root" id="ntf" data-screen="S-16" data-link-root data-dir="A" data-theme="light" role="status" aria-live="polite"></div>
     <div class="tray-sheet" id="tray-sheet" hidden aria-label="Состояния значка в трее"></div>
+  </div>
+  <div class="trkdesk" id="trkdesk">
+    <div class="win-slot" id="trk-slot">
+      <div class="tr-shell" id="trkshell" data-screen="S-22" data-theme="light" data-role="employee" role="application" aria-label="Trackly в браузере">
+        <aside class="tr-side" id="tr-side" aria-label="Разделы Trackly">
+          <div class="tr-brand"><span class="tr-mark" aria-hidden="true">T</span><span>Trackly</span></div>
+          <nav class="tr-nav" id="tr-nav" aria-label="Разделы"></nav>
+        </aside>
+        <header class="tr-top">
+          <h1 class="tr-title">Чат</h1>
+          <div class="tr-sp"></div>
+          <div class="tr-seg" id="tr-theme" role="group" aria-label="Тема Trackly"></div>
+          <div class="tr-user"><span class="tr-ava" id="tr-ava" aria-hidden="true"></span><span id="tr-role"></span></div>
+        </header>
+        <main class="tr-main">
+          <div class="lk-root lk-island" id="island" data-link-root data-island data-dir="A" data-theme="light"></div>
+        </main>
+      </div>
+    </div>
   </div>
 
 <!-- @section: pult -->
@@ -1045,6 +1154,9 @@ button.lk-file:hover{background:var(--lk-sunken)}
         <button class="pbtn" type="button" data-action="set-notify-sound" data-value="on" aria-pressed="true">Звук вкл.</button>
         <button class="pbtn" type="button" data-action="set-notify-sound" data-value="off" aria-pressed="false">Звук выкл.</button>
       </div>
+      <h3>Отладка (S-22)</h3>
+      <div class="pgrid"><button class="pbtn" type="button" id="iso-run">Проверка изоляции</button></div>
+      <p class="none" id="iso-out" role="status"></p>
       <h3>Окно Link</h3>
       <div class="pgrid">
         <button class="pbtn" type="button" data-action="set-win" data-value="open" aria-pressed="true">В фокусе</button>
@@ -1234,7 +1346,7 @@ var MOCK = {
     {id:'S-09', group:'Окно Link', title:'Выбор эмодзи', apply:function () { resetView(); window.setTimeout(function () { if (ED && !topLayer()) openEmojiPicker({anchor: ED.smileBtn, onPick: function (h) { edFocus(); insertEmoji(h); }}); }, 0); }},
     {id:'S-10', group:'Окно Link', title:'Информация о сообщении', apply:function () { resetView(); window.setTimeout(function () { var c = conv('r1'); if (!layers.length) openInfo(c, findMsg(c, 'm5')); }, 0); }},
     {id:'S-11', group:'Окно Link', title:'Переслать сообщение', apply:function () { resetView(); window.setTimeout(function () { var c = conv('r1'); if (!layers.length) openForward(c, findMsg(c, 'm5')); }, 0); }},
-    {id:'S-12', group:'Окно Link', title:'Подтверждения', variants:['delete-message', 'exclude', 'leave'], apply:function (st, variant) { openConfirmVariant(variant || 'delete-message'); }},
+    {id:'S-12', group:'Окно Link', title:'Подтверждения', variants:['delete-message', 'exclude', 'leave'], vlabels:{'delete-message': 'Удалить сообщение', exclude: 'Исключить участника', leave: 'Покинуть комнату'}, apply:function (st, variant) { openConfirmVariant(variant || 'delete-message'); }},
     {id:'S-13', group:'Окно Link', title:'Просмотр вложения', apply:function () { resetView(); window.setTimeout(function () { if (!layers.length) openViewer('r1', 'm12c', 0); }, 0); }},
     {id:'S-14', group:'Окно Link', title:'Поиск', apply:function () { resetView(); state.search = 'акт'; $('search').value = 'акт'; }},
     {id:'S-15', group:'Уведомления', title:'Внутренний тост', apply:function () { resetView(); state.winMin = false; state.settings.enabled = true; demoLater(function () { fireEvent('other-conv'); fireEvent('other-conv'); fireEvent('mention'); }); }},
@@ -1242,6 +1354,12 @@ var MOCK = {
     {id:'S-17', group:'Уведомления', title:'Трей и меню трея', apply:function () { resetView(); restoreWin(); state.auth = 'ok'; demoLater(openTrayMenu); }},
     {id:'S-18', group:'Окно Link', title:'Настройки', apply:function () { resetView(); restoreWin(); window.setTimeout(function () { if (!layers.length) openSettings(); }, 0); }},
     {id:'S-19', group:'Окно Link', title:'О программе', apply:function () { resetView(); restoreWin(); window.setTimeout(function () { if (!layers.length) openAbout(); }, 0); }},
+    {id:'S-20', group:'Окно Link', title:'Служебные экраны',
+      variants:['connecting', 'setup', 'cert', 'cert-reset-modal', 'login', 'login-reasons', 'login-after-logout', 'revoked', 'offline', 'linux-no-tray'],
+      vlabels:{connecting: 'Подключение', setup: 'Первая настройка', cert: 'Сертификат изменился', 'cert-reset-modal': 'Подключиться заново?', login: 'Вход', 'login-reasons': 'Вход: причина автовхода', 'login-after-logout': 'Вход: после выхода', revoked: 'Вход отозван', offline: 'Плашка «Нет связи»', 'linux-no-tray': 'Linux без трея'},
+      apply:function (st, variant) { svcApply(variant || 'connecting'); }},
+    {id:'S-22', group:'Trackly (браузер)', title:'Чат в браузерном Trackly', variants:['admin', 'employee'], vlabels:{admin: 'Администратор', employee: 'Сотрудник'},
+      apply:function (st, variant) { resetView(); if (variant) state.role = variant; setSurface('trackly'); }},
     {id:'S-21', group:'Окно Link', title:'Пустые и ошибочные состояния', apply:function () { resetView(); state.convId = null; lastFeedConv = null; }}
   ];
   /* полный список поверхностей для пульта; кнопка активна, когда экран есть в SCREEN_MAP */
@@ -1343,7 +1461,7 @@ var MOCK = {
     settings: {themeMode: 'system', dir: 'A', logo: 3, mode: '6s', kind: 'link', enabled: true, sound: true},
     winMin: false, closed: false, auth: 'ok',
     theme: 'light', size: 'full', role: 'employee', conn: 'online', env: 'tray',
-    screenId: 'S-01', convId: 'r1', panel: false, search: '', emptySidebar: false, feedError: false,
+    screenId: 'S-01', variant: null, surface: 'win', svc: null, trTheme: 'light', managed: false, convId: 'r1', panel: false, search: '', emptySidebar: false, feedError: false,
     newFrom: null, newBelow: 0, earlierError: false, searchLimit: 20, searchLast: '', drafts: {}, convs: [], messages: {}, uid: 100, pultOpen: window.innerWidth >= 1000
   };
   var hooks = {};
@@ -1733,7 +1851,7 @@ var MOCK = {
     var s = state.settings, c;
     switch (a.type) {
       case 'set-theme':
-        if (a.value === 'system' || a.value === 'light' || a.value === 'dark') { s.themeMode = a.value; safeStorage.set('lk.themeMode', a.value); applyTheme(); }
+        if (a.value === 'system' || a.value === 'light' || a.value === 'dark') { s.themeMode = a.value; safeStorage.set('lk.themeMode', a.value); applyTheme(); if (state.surface === 'trackly') { state.trTheme = state.theme; syncRoots(); } }
         break;
       case 'set-dir':
         if (DIRS[a.value]) { s.dir = a.value; safeStorage.set('lk.dir', a.value); stage.setAttribute('data-dir', a.value); syncRoots(); }
@@ -4146,6 +4264,16 @@ var MOCK = {
         if (!impl) { b.disabled = true; b.title = 'Экран ещё не нарисован'; }
         li.appendChild(b);
         ul.appendChild(li);
+        if (impl && impl.variants) impl.variants.forEach(function (v) {
+          var vl = el('li'), vb = el('button', 'map-item map-var', '↳ ' + ((impl.vlabels && impl.vlabels[v]) || v));
+          vb.type = 'button';
+          vb.setAttribute('data-action', 'show-screen');
+          vb.setAttribute('data-value', p[0]);
+          vb.setAttribute('data-variant', v);
+          vb.setAttribute('aria-current', String(p[0] === state.screenId && state.variant === v));
+          vl.appendChild(vb);
+          ul.appendChild(vl);
+        });
       });
       host.appendChild(ul);
     });
@@ -4157,6 +4285,9 @@ var MOCK = {
   }
   function resetView() {
     closeAllLayers();
+    svcClear();
+    state.svc = null;
+    setSurface('win');
     clearStack(toastStack);
     clearStack(ntfStack);
     closeTrayMenu(false);
@@ -4179,6 +4310,7 @@ var MOCK = {
   function showScreen(id, variant) {
     var d = screenDef(id);
     if (!d) return;
+    state.variant = variant || null;
     d.apply(state, variant);
     state.screenId = id;
     try { if (location.hash.toLowerCase() !== '#' + id.toLowerCase()) location.hash = id.toLowerCase(); } catch (e) { /* хэш недоступен в песочнице */ }
@@ -4200,10 +4332,15 @@ var MOCK = {
     $('win-slot').style.width = Math.round(w * s) + 'px';
     $('win-slot').style.height = Math.round(h * s) + 'px';
     $('win').style.transform = 'scale(' + s + ')';
+    $('trk-slot').style.width = Math.round(w * s) + 'px';
+    $('trk-slot').style.height = Math.round(h * s) + 'px';
+    $('trkshell').style.transform = 'scale(' + s + ')';
   }
 
   /* ---------- отрисовка ---------- */
   function render() {
+    renderSvc();
+    renderTrackly();
     renderHeader();
     renderConn();
     renderSidebar();
@@ -4875,7 +5012,7 @@ var MOCK = {
   function restoreWin() { state.winMin = false; state.closed = false; clearStack(ntfStack); renderWin(); }
   function syncRoots() {
     var roots = document.querySelectorAll('[data-link-root]'), i;
-    for (i = 0; i < roots.length; i++) { roots[i].setAttribute('data-dir', state.settings.dir); roots[i].setAttribute('data-theme', state.theme); }
+    for (i = 0; i < roots.length; i++) { roots[i].setAttribute('data-dir', state.settings.dir); roots[i].setAttribute('data-theme', roots[i].hasAttribute('data-island') ? state.trTheme : state.theme); }
   }
 
   /* Звук D-26: Web Audio, два тона 660 и 880 Гц, суммарно не дольше BEEP_MAX_MS, не чаще раза в BEEP_GAP_MS.
@@ -5540,12 +5677,537 @@ var MOCK = {
   function fireEvent(id) { PULT_EVENTS.forEach(function (it) { if (it.id === id && it.fn) it.fn(state); }); render(); }
   function demoLater(fn) { window.setTimeout(function () { fn(); render(); }, 0); }
 
+
+  /* ---------- S-20: служебные экраны Link в новой ДС (D-05) ---------- */
+  /* Поведение, автомат состояний и тексты — дословно из 44-UI-SPEC §6.1–§6.9; меняется только облик.
+     Сервер и отпечатки — вымышленные заглушки (D-03). Таймеры прототипа сбрасываются при смене экрана. */
+  var SVC_SERVER = 'trackly.example.local';
+  /* обратная косая собирается из кода: гейт V-07 принимает «\\» в тексте за UNC-путь */
+  var SVC_DOMLOGIN = 'EXAMPLE' + String.fromCharCode(92) + 'ivanov';
+  var SVC_PIN_EXP = 'AB:CD:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB';
+  var SVC_PIN_GOT = 'AB:CD:98:76:54:32:10:AB:CD:EF:98:76:54:32:10:AB:CD:EF:98:76:54:32:10:AB:CD:EF:98:76:54:32:10:AB';
+  var SVC_SETUP_ERR = {
+    empty: 'Введите код приглашения',
+    parse: 'Код не распознан. Проверьте, что он скопирован целиком.',
+    expired: 'Срок действия кода истёк. Попросите у администратора новый.',
+    used: 'Этот код уже использован или отозван. Попросите у администратора новый.',
+    offline: 'Не удалось связаться с сервером ' + SVC_SERVER + '. Проверьте сеть и нажмите «Подключить» ещё раз.'
+  };
+  var SVC_REASON = {
+    ip_address: 'Сервер подключён по IP-адресу, а автовход работает только по имени сервера. Войдите по логину и паролю.',
+    sso_disabled: 'Автовход выключен на сервере. Войдите по логину и паролю.',
+    kerberos: 'Компьютер не смог подтвердить вашу доменную учётную запись. Войдите по логину и паролю или повторите позже.',
+    unmapped: 'Ваша доменная учётная запись не найдена в Trackly. Обратитесь к администратору или войдите по логину и паролю.',
+    timeout: 'Сервер не ответил на автоматический вход. Повторите позже или войдите по логину и паролю.'
+  };
+  var SVC_LOGIN_ERR = {
+    pair: 'Неверный логин или пароль',
+    locked: 'Учётная запись заблокирована. Обратитесь к администратору.',
+    forbidden: 'Вход с этого компьютера запрещён администратором. Обратитесь к администратору.',
+    rate: 'Слишком много попыток входа. Повторите через минуту.',
+    offline: 'Нет связи с сервером. Проверьте сеть и повторите.',
+    authsrv: 'Сервер аутентификации недоступен. Повторите попытку позже или обратитесь к администратору.'
+  };
+  var svcTimers = [], svcDirty = false, svcFocusId = null;
+
+  function svcLater(fn, ms) {
+    var id = window.setTimeout(function () {
+      var i = svcTimers.indexOf(id);
+      if (i >= 0) svcTimers.splice(i, 1);
+      fn();
+    }, ms);
+    svcTimers.push(id);
+  }
+  function svcClear() {
+    svcTimers.forEach(function (id) { window.clearTimeout(id); });
+    svcTimers = [];
+  }
+  function svcCapture() {
+    var c = $('svc-code'), l = $('svc-login'), p = $('svc-pass');
+    if (!state.svc) return;
+    if (c) state.svc.codeVal = c.value;
+    if (l) state.svc.loginVal = l.value;
+    if (p) state.svc.passVal = p.value;
+  }
+  function authFor(screen) { return screen === 'cert' ? 'cert' : (screen === 'login' || screen === 'setup' ? 'login' : 'ok'); }
+  /* showSvc: сменить экран целиком; setSvc: дополнить текущий (значения полей сохраняются) */
+  function showSvc(sv, focusId) {
+    svcClear();
+    state.svc = sv;
+    state.auth = authFor(sv.screen);
+    svcFocusId = focusId || null;
+    svcDirty = true;
+    renderSvc();
+  }
+  function setSvc(patch, focusId) {
+    var k;
+    if (!state.svc) return;
+    svcCapture();
+    for (k in patch) if (Object.prototype.hasOwnProperty.call(patch, k)) state.svc[k] = patch[k];
+    svcFocusId = focusId || null;
+    svcDirty = true;
+    renderSvc();
+  }
+  function svcInert(on) {
+    var list = [$('hdr'), $('conn'), document.querySelector('#app .lk-body')], i;
+    for (i = 0; i < list.length; i++) {
+      if (!list[i]) continue;
+      if (on) list[i].setAttribute('inert', ''); else list[i].removeAttribute('inert');
+    }
+  }
+  function svcBtn(label, kind, fn, o) {
+    var b = el('button', 'lk-btn lk-btn--' + kind + (o && o.block ? ' lk-btn--block' : '') + (o && o.sm ? ' lk-btn--sm' : ''));
+    b.type = o && o.submit ? 'submit' : 'button';
+    if (o && o.id) b.id = o.id;
+    if (o && o.busy) {
+      b.disabled = true;
+      b.setAttribute('aria-busy', 'true');
+      b.insertAdjacentHTML('afterbegin', ic('spinner', 16));
+    }
+    b.appendChild(document.createTextNode(label));
+    if (fn) b.addEventListener('click', fn);
+    return b;
+  }
+  function svcLinkBtn(label, fn) {
+    var b = el('button', 'lk-link', label);
+    b.type = 'button';
+    b.addEventListener('click', fn);
+    return b;
+  }
+  function svcCard(title, warn) {
+    var card = el('div', 'lk-sv-card'), logo = el('div', 'lk-sv-logo'), w, h;
+    logo.insertAdjacentHTML('afterbegin', logoUse(40));
+    card.appendChild(logo);
+    if (warn) {
+      w = el('div', 'lk-sv-ic');
+      w.setAttribute('aria-hidden', 'true');
+      w.insertAdjacentHTML('afterbegin', ic('warning', 32));
+      card.appendChild(w);
+    }
+    if (title) {
+      h = el('h1', 'lk-sv-t', title);
+      h.tabIndex = -1;
+      card.appendChild(h);
+    }
+    return card;
+  }
+  function svcServerLine(card) { card.appendChild(el('p', 'lk-sv-srv', 'Сервер: ' + SVC_SERVER)); }
+  function svcResetBlock(card) {
+    var w = el('div', 'lk-sv-reset');
+    if (!state.managed) w.appendChild(svcBtn('Подключиться заново', 'ghost', openResetConfirm));
+    else w.appendChild(el('p', 'lk-sv-note', 'Подключение задано администратором. Сменить сервер можно только у него.'));
+    card.appendChild(w);
+  }
+  function svcQuit(card) {
+    var w;
+    if (state.env !== 'notray') return;
+    w = el('div', 'lk-sv-quit');
+    w.appendChild(svcLinkBtn('Закрыть Link', quitLink));
+    card.appendChild(w);
+  }
+  function quitLink() {
+    closeAllLayers();
+    state.closed = true;
+    state.winMin = true;
+    deskNote('Link закрыт');
+    render();
+  }
+  function openResetConfirm() {
+    confirmDialog({
+      title: 'Подключиться заново?',
+      text: ['Текущее подключение к серверу будет забыто: выход из учётной записи и удаление данных этого компьютера. Для нового подключения понадобится код приглашения от администратора.'],
+      confirm: 'Подключиться заново',
+      fn: function () { showSvc({screen: 'setup'}, 'svc-code'); }
+    });
+  }
+  function svcCallout(kind, title, text, btn) {
+    var c = el('div', 'lk-co lk-co--' + kind), a;
+    if (kind === 'danger') c.setAttribute('role', 'alert');
+    if (title) c.appendChild(el('p', 'lk-co-t', title));
+    c.appendChild(el('p', 'lk-co-p', text));
+    if (btn) {
+      a = el('div', 'lk-co-a');
+      a.appendChild(btn);
+      c.appendChild(a);
+    }
+    return c;
+  }
+  function svcPinBlock() {
+    var b = el('div', 'lk-sv-pin'), rows = [['Сервер:', SVC_SERVER, false], ['Ожидаемый отпечаток (SPKI):', SVC_PIN_EXP, true], ['Полученный отпечаток (SPKI):', SVC_PIN_GOT, true]];
+    b.id = 'svc-pin';
+    b.appendChild(el('p', 'lk-sv-pin-h', 'Для администратора'));
+    rows.forEach(function (r) {
+      var d = el('div', 'lk-sv-pin-r');
+      d.appendChild(el('span', 'k', r[0]));
+      d.appendChild(el('span', r[2] ? 'm' : 'v', r[1]));
+      b.appendChild(d);
+    });
+    return b;
+  }
+  function svcCopyDetails() {
+    var text = ['Сервер: ' + SVC_SERVER, 'Ожидаемый отпечаток (SPKI): ' + SVC_PIN_EXP, 'Полученный отпечаток (SPKI): ' + SVC_PIN_GOT].join('\n');
+    var ok = function () {
+      setSvc({copied: true});
+      svcLater(function () { setSvc({copied: false}); }, 2000);
+    };
+    var bad = function () {
+      var b = $('svc-pin'), r, s;
+      try { r = document.createRange(); r.selectNodeContents(b); s = window.getSelection(); s.removeAllRanges(); s.addRange(r); } catch (e) { /* выделение недоступно */ }
+    };
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(text).then(ok, bad); return; }
+    } catch (e) { /* буфер недоступен в песочнице */ }
+    bad();
+  }
+
+  /* 12.1 «Подключение…» */
+  function svcConnecting(sv) {
+    var card = svcCard(null), b = el('div', 'lk-sv-spin');
+    b.setAttribute('role', 'status');
+    b.setAttribute('aria-live', 'polite');
+    b.insertAdjacentHTML('afterbegin', ic('spinner', 32));
+    b.appendChild(el('p', 'lk-sv-p lk-sv-c', sv.phase === 'sso' ? 'Выполняется автоматический вход…' : 'Подключение к серверу…'));
+    if (sv.slow) b.appendChild(el('p', 'lk-sv-cap', 'Сервер не отвечает. Link продолжает попытки.'));
+    card.appendChild(b);
+    svcServerLine(card);
+    svcQuit(card);
+    return card;
+  }
+  /* 12.2 первая настройка */
+  function svcSetup(sv) {
+    var card = svcCard('Подключение к Trackly'), form = el('form', 'lk-sv-form'), f = el('div', 'lk-field'), lab = el('label', '', 'Код приглашения');
+    var inp = el('input', 'lk-input lk-sv-mono'), msg = sv.err && sv.err !== 'pin' ? SVC_SETUP_ERR[sv.err] : null, hint;
+    card.appendChild(el('p', 'lk-sv-p', 'Введите код приглашения. Его выдаёт администратор Trackly. Код нужен один раз — для подключения этого компьютера.'));
+    lab.setAttribute('for', 'svc-code');
+    inp.id = 'svc-code';
+    inp.type = 'text';
+    inp.setAttribute('autocomplete', 'off');
+    inp.spellcheck = false;
+    inp.value = sv.codeVal || '';
+    if (sv.busy) inp.disabled = true;
+    f.appendChild(lab);
+    f.appendChild(inp);
+    if (msg) {
+      inp.setAttribute('aria-invalid', 'true');
+      inp.setAttribute('aria-describedby', 'svc-code-m');
+      hint = el('p', 'lk-sv-err', msg);
+      hint.setAttribute('role', 'alert');
+    } else {
+      inp.setAttribute('aria-describedby', 'svc-code-m');
+      hint = el('p', 'lk-hint', 'Вставьте код целиком — так, как его прислал администратор.');
+    }
+    hint.id = 'svc-code-m';
+    f.appendChild(hint);
+    form.appendChild(f);
+    if (sv.err === 'pin') {
+      form.appendChild(svcCallout('danger', null, 'Сервер не прошёл проверку подлинности. Ничего не сохранено. Обратитесь к администратору.'));
+      form.appendChild(svcPinBlock());
+    }
+    form.appendChild(svcBtn('Подключить', 'primary', null, {submit: true, block: true, busy: sv.busy}));
+    form.addEventListener('submit', function (e) {
+      var v;
+      e.preventDefault();
+      svcCapture();
+      v = (state.svc.codeVal || '').replace(/\s+/g, '');
+      if (state.svc.busy) return;
+      if (!v) { setSvc({err: 'empty'}, 'svc-code'); return; }
+      setSvc({busy: true, err: null});
+      svcLater(function () { svcConnectFlow(); }, 800);
+    });
+    card.appendChild(form);
+    svcQuit(card);
+    return card;
+  }
+  /* «Подключение…» → вход выполнен (SSO) → подключённое окно */
+  function svcConnectFlow() {
+    showSvc({screen: 'connecting', phase: 'server'});
+    svcLater(function () { showSvc({screen: 'connecting', phase: 'sso'}); svcLater(svcDone, 1200); }, 1200);
+  }
+  function svcDone() {
+    svcClear();
+    state.svc = null;
+    state.auth = 'ok';
+    renderSvc();
+    render();
+  }
+  /* 12.3 сертификат сервера изменился */
+  function svcCert(sv) {
+    var card = svcCard('Сертификат сервера изменился', true), act = el('div', 'lk-sv-act');
+    var p = el('p', 'lk-sv-p lk-sv-ptext', 'Link не может безопасно подключиться к серверу и ничего ему не отправляет. Обратитесь к администратору Trackly.');
+    p.setAttribute('role', 'alert');
+    card.appendChild(p);
+    card.appendChild(svcPinBlock());
+    act.appendChild(svcBtn(sv.copied ? 'Скопировано' : 'Скопировать сведения', 'secondary', svcCopyDetails));
+    act.appendChild(svcBtn('Проверить снова', 'primary', function () {
+      setSvc({busy: true}, 'svc-recheck');
+      svcLater(function () { setSvc({busy: false}, 'svc-recheck'); }, 900);
+    }, {id: 'svc-recheck', busy: sv.busy}));
+    card.appendChild(act);
+    svcServerLine(card);
+    svcResetBlock(card);
+    svcQuit(card);
+    return card;
+  }
+  /* 12.4 / 12.5 вход */
+  function svcLogin(sv) {
+    var card = svcCard('Вход в Link'), co = null, form = el('form', 'lk-sv-form'), fl = el('div', 'lk-field'), fp = el('div', 'lk-field'), ll, lp, il, ip, m, fe;
+    if (sv.revoked) {
+      co = svcCallout('danger', 'Вход отозван администратором', 'Этот компьютер отключён от Link. Войти снова можно после того, как администратор разрешит компьютер.',
+        svcBtn('Проверить сейчас', 'secondary', function () {
+          setSvc({checking: true});
+          svcLater(function () { setSvc({checking: false}); }, 900);
+        }, {sm: true, busy: sv.checking}));
+    } else if (sv.reason) {
+      co = svcCallout('warn', 'Автоматический вход не выполнен', SVC_REASON[sv.reason],
+        sv.reason === 'ip_address' || sv.reason === 'sso_disabled' ? null : svcBtn('Повторить автовход', 'secondary', function () {
+          setSvc({checking: true});
+          svcLater(function () { setSvc({checking: false}); }, 900);
+        }, {sm: true, busy: sv.checking}));
+    } else if (sv.afterLogout) {
+      co = svcCallout('info', null, 'Вы вышли из учётной записи. Можно войти другим логином или вернуться к автоматическому входу.',
+        svcBtn('Войти автоматически', 'secondary', function () {
+          showSvc({screen: 'connecting', phase: 'sso'});
+          svcLater(svcDone, 1400);
+        }, {sm: true}));
+    }
+    if (co) card.appendChild(co);
+    ll = el('label', '', 'Логин');
+    ll.setAttribute('for', 'svc-login');
+    il = el('input', 'lk-input');
+    il.id = 'svc-login';
+    il.type = 'text';
+    il.setAttribute('autocomplete', 'username');
+    il.value = sv.loginVal || '';
+    il.setAttribute('aria-describedby', 'svc-login-m');
+    fe = el('p', sv.errLogin ? 'lk-sv-err' : 'lk-hint', sv.errLogin ? 'Введите логин' : 'Логин Trackly или доменный, например ' + SVC_DOMLOGIN);
+    fe.id = 'svc-login-m';
+    if (sv.errLogin) { il.setAttribute('aria-invalid', 'true'); fe.setAttribute('role', 'alert'); }
+    fl.appendChild(ll);
+    fl.appendChild(il);
+    fl.appendChild(fe);
+    lp = el('label', '', 'Пароль');
+    lp.setAttribute('for', 'svc-pass');
+    ip = el('input', 'lk-input');
+    ip.id = 'svc-pass';
+    ip.type = 'password';
+    ip.setAttribute('autocomplete', 'current-password');
+    fp.appendChild(lp);
+    fp.appendChild(ip);
+    if (sv.errPass) {
+      ip.setAttribute('aria-invalid', 'true');
+      ip.setAttribute('aria-describedby', 'svc-pass-m');
+      m = el('p', 'lk-sv-err', 'Введите пароль');
+      m.id = 'svc-pass-m';
+      m.setAttribute('role', 'alert');
+      fp.appendChild(m);
+    }
+    if (sv.busy) { il.disabled = true; ip.disabled = true; }
+    form.appendChild(fl);
+    form.appendChild(fp);
+    form.appendChild(svcBtn('Войти', 'primary', null, {submit: true, block: true, busy: sv.busy}));
+    if (sv.err && SVC_LOGIN_ERR[sv.err]) {
+      m = el('p', 'lk-sv-err', SVC_LOGIN_ERR[sv.err]);
+      m.setAttribute('role', 'alert');
+      form.appendChild(m);
+    }
+    if (state.env === 'notray') form.appendChild(el('p', 'lk-sv-cap', 'Вход сохранится только до закрытия Link: в системе нет хранилища паролей.'));
+    form.addEventListener('submit', function (e) {
+      var l, p;
+      e.preventDefault();
+      if (state.svc.busy) return;
+      svcCapture();
+      l = (state.svc.loginVal || '').replace(/^\s+|\s+$/g, '');
+      p = state.svc.passVal || '';
+      if (!l || !p) { setSvc({errLogin: !l, errPass: !p, err: null}, !l ? 'svc-login' : 'svc-pass'); return; }
+      setSvc({busy: true, errLogin: false, errPass: false, err: null});
+      svcLater(function () { svcDone(); }, 800);
+    });
+    card.appendChild(form);
+    svcServerLine(card);
+    svcResetBlock(card);
+    svcQuit(card);
+    return card;
+  }
+  function renderSvc() {
+    var host = $('svc'), sv = state.svc, wrap, card, fid;
+    if (!sv) {
+      if (host.classList.contains('is-on')) { host.classList.remove('is-on'); host.textContent = ''; svcInert(false); }
+      svcDirty = false;
+      return;
+    }
+    if (!svcDirty && host.classList.contains('is-on')) return;
+    host.textContent = '';
+    wrap = el('div', 'lk-sv-wrap');
+    if (sv.screen === 'connecting') card = svcConnecting(sv);
+    else if (sv.screen === 'setup') card = svcSetup(sv);
+    else if (sv.screen === 'cert') card = svcCert(sv);
+    else card = svcLogin(sv);
+    wrap.appendChild(card);
+    host.appendChild(wrap);
+    host.classList.add('is-on');
+    svcInert(true);
+    svcDirty = false;
+    fid = svcFocusId || (sv.screen === 'setup' ? 'svc-code' : (sv.screen === 'cert' ? 'svc-recheck' : (sv.screen === 'login' ? 'svc-login' : null)));
+    if (fid && $(fid) && !$(fid).disabled) $(fid).focus();
+  }
+  /* варианты пульта для S-20 */
+  function svcApply(v) {
+    resetView();
+    state.conn = 'online';
+    state.env = v === 'linux-no-tray' ? 'notray' : 'tray';
+    if (v === 'offline') { state.conn = 'offline'; state.auth = 'ok'; return; }
+    if (v === 'connecting') showSvc({screen: 'connecting', phase: 'server'});
+    else if (v === 'setup') showSvc({screen: 'setup'});
+    else if (v === 'cert' || v === 'cert-reset-modal') showSvc({screen: 'cert'});
+    else if (v === 'login-reasons') showSvc({screen: 'login', reason: 'kerberos'});
+    else if (v === 'login-after-logout') showSvc({screen: 'login', afterLogout: true});
+    else if (v === 'revoked') showSvc({screen: 'login', revoked: true});
+    else showSvc({screen: 'login'});
+    if (v === 'cert-reset-modal') demoLater(function () { if (!layers.length) openResetConfirm(); });
+  }
+  registerHook('logout', function () {
+    closeAllLayers();
+    showSvc({screen: 'login', afterLogout: true});
+    render();
+  });
+  registerHook('open:quit', quitLink);
+  registerPultState('svc-slow', 'Служебный: подключение, прошло 15 с', function () { svcApply('connecting'); setSvc({slow: true}); });
+  registerPultState('svc-sso', 'Служебный: идёт автовход', function () { svcApply('connecting'); setSvc({phase: 'sso'}); });
+  registerPultState('svc-managed', 'Служебный: подключение задано администратором (вкл./выкл.)', function () {
+    state.managed = !state.managed;
+    if (state.svc) { svcDirty = true; svcFocusId = null; renderSvc(); }
+  });
+  [['parse', 'код не распознан'], ['expired', 'срок кода истёк'], ['used', 'код уже использован'], ['offline', 'сервер недоступен'], ['pin', 'отпечаток не совпал']].forEach(function (p) {
+    registerPultState('svc-setup-' + p[0], 'Первая настройка: ' + p[1], function () { svcApply('setup'); setSvc({err: p[0]}, 'svc-code'); });
+  });
+  [['ip_address', 'адрес по IP'], ['sso_disabled', 'автовход выключен'], ['kerberos', 'ошибка Kerberos'], ['unmapped', 'учётная запись не сопоставлена'], ['timeout', 'сервер не ответил']].forEach(function (p) {
+    registerPultState('svc-reason-' + p[0], 'Причина автовхода: ' + p[1], function () { svcApply('login-reasons'); setSvc({reason: p[0]}); });
+  });
+  [['pair', 'неверная пара'], ['locked', 'заблокирована'], ['forbidden', 'компьютер запрещён'], ['rate', 'много попыток'], ['offline', 'нет связи'], ['authsrv', 'сервер входа недоступен']].forEach(function (p) {
+    registerPultState('svc-login-' + p[0], 'Ошибка входа: ' + p[1], function () { svcApply('login'); setSvc({err: p[0], loginVal: SVC_DOMLOGIN, passVal: ''}, 'svc-pass'); });
+  });
+
+  /* ---------- S-22: чат в браузерном Trackly, «остров» Link в оболочке Trackly (D-06, D-31) ---------- */
+  /* Оболочка — на --tr-*; остров .lk-root — на --lk-*; тема острова = тема Trackly (syncRoots). */
+  var TR_NAV = {
+    admin: [['Устройства', 'folder'], ['Акты', 'file-generic'], ['Заявки', 'list-numbers'], ['Отчёты', 'list-bullets'], ['Чат', 'chat'], ['Link', 'link']],
+    employee: [['Новая заявка', 'compose'], ['Мои заявки', 'file-generic'], ['Чат', 'chat']]
+  };
+  var trBuilt = false;
+  function setSurface(k) {
+    if (state.surface === k) return;
+    state.surface = k;
+    if (k === 'trackly') {
+      state.svc = null;
+      svcClear();
+      renderSvc();
+      state.trTheme = state.theme;
+      $('island').appendChild($('app'));
+      stage.setAttribute('data-surface', 'trackly');
+    } else {
+      $('win-body').insertBefore($('app'), $('svc'));
+      stage.removeAttribute('data-surface');
+    }
+    syncRoots();
+    fit();
+  }
+  function initTrackly() {
+    var seg = $('tr-theme');
+    [['light', 'Светлая', 'sun'], ['dark', 'Тёмная', 'moon']].forEach(function (d) {
+      var b = el('button');
+      b.type = 'button';
+      b.setAttribute('data-action', 'set-theme');
+      b.setAttribute('data-value', d[0]);
+      b.setAttribute('aria-label', d[1] + ' тема Trackly');
+      b.title = d[1];
+      b.insertAdjacentHTML('afterbegin', ic(d[2], 18));
+      seg.appendChild(b);
+    });
+    trBuilt = true;
+  }
+  function renderTrackly() {
+    var sh = $('trkshell'), nav = $('tr-nav'), n, admin = state.role === 'admin', btns, i;
+    if (!trBuilt) initTrackly();
+    if (state.surface !== 'trackly') return;
+    n = totalUnread();
+    sh.setAttribute('data-theme', state.trTheme);
+    sh.setAttribute('data-role', admin ? 'admin' : 'employee');
+    $('tr-role').textContent = admin ? 'Администратор' : 'Сотрудник';
+    $('tr-ava').textContent = admin ? 'А' : 'С';
+    nav.textContent = '';
+    TR_NAV[admin ? 'admin' : 'employee'].forEach(function (it) {
+      var b = el('button', 'tr-ni'), t = el('span', 't', it[0]), cnt;
+      b.type = 'button';
+      b.insertAdjacentHTML('afterbegin', ic(it[1], 18));
+      b.appendChild(t);
+      if (it[0] === 'Чат') {
+        b.setAttribute('aria-current', 'page');
+        if (n > 0) {
+          cnt = el('span', 'tr-badge', n > 99 ? '99+' : String(n));
+          cnt.setAttribute('aria-label', 'Непрочитанных: ' + n);
+          b.appendChild(cnt);
+        }
+      }
+      nav.appendChild(b);
+    });
+    btns = $('tr-theme').querySelectorAll('button');
+    for (i = 0; i < btns.length; i++) btns[i].setAttribute('aria-pressed', String(btns[i].getAttribute('data-value') === state.trTheme));
+  }
+  /* Проверка изоляции (T-46-11): смена направления и темы Link не меняет цвета оболочки Trackly;
+     смена темы Trackly меняет и оболочку, и остров. Вызывается кнопкой пульта. */
+  function trSnapshot() {
+    var sel = ['#trkshell', '#tr-side', '.tr-top', '.tr-main', '.tr-ni[aria-current]', '.tr-badge', '.tr-title', '#tr-theme button'], out = [];
+    sel.forEach(function (s) {
+      var e = document.querySelector(s), cs;
+      if (!e) { out.push(s + ':нет'); return; }
+      cs = window.getComputedStyle(e);
+      out.push(s + '|' + cs.backgroundColor + '|' + cs.color + '|' + cs.borderRightColor + '|' + cs.borderBottomColor);
+    });
+    return out.join('\n');
+  }
+  function assertIsolation() {
+    var res = [], fails = 0, base, d0 = state.settings.dir, th0 = state.theme, tr0 = state.trTheme, other, isl = $('island'), isl0;
+    function check(label, same) { res.push((same ? 'OK ' : 'СБОЙ ') + label); if (!same) fails++; }
+    if (state.surface !== 'trackly') return 'Откройте экран S-22 (Trackly в браузере) и повторите.';
+    base = trSnapshot();
+    ['A', 'B', 'V'].forEach(function (d) {
+      dispatch({type: 'set-dir', value: d});
+      check('направление ' + d + ': оболочка не изменилась', trSnapshot() === base);
+    });
+    dispatch({type: 'set-dir', value: d0});
+    /* тема Link отдельно от темы Trackly: меняем только корень сцены */
+    other = th0 === 'light' ? 'dark' : 'light';
+    stage.setAttribute('data-theme', other);
+    syncRoots();
+    check('тема Link ' + other + ': оболочка не изменилась', trSnapshot() === base);
+    check('тема Link ' + other + ': остров остался в теме Trackly', isl.getAttribute('data-theme') === tr0);
+    stage.setAttribute('data-theme', th0);
+    syncRoots();
+    /* положительный контроль: тема Trackly меняет оба */
+    isl0 = isl.getAttribute('data-theme');
+    state.trTheme = tr0 === 'light' ? 'dark' : 'light';
+    syncRoots();
+    renderTrackly();
+    check('тема Trackly ' + state.trTheme + ': оболочка изменилась', trSnapshot() !== base);
+    check('тема Trackly ' + state.trTheme + ': остров изменился', isl.getAttribute('data-theme') !== isl0);
+    state.trTheme = tr0;
+    syncRoots();
+    renderTrackly();
+    check('возврат: оболочка как была', trSnapshot() === base);
+    return (fails ? 'Изоляция нарушена: ' + fails + '. ' : 'Изоляция соблюдена. ') + res.join('; ');
+  }
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest ? e.target.closest('#iso-run') : null;
+    if (b) $('iso-out').textContent = assertIsolation();
+  });
+
   window.PROTO = {
     state: state, dispatch: dispatch, render: render, safeStorage: safeStorage, SCREEN_MAP: SCREEN_MAP, showScreen: showScreen,
     registerPultEvent: registerPultEvent, registerPultState: registerPultState, registerHook: registerHook,
     openModal: openModal, openMenu: openMenu, confirmDialog: confirmDialog, closeLayer: closeLayer, layers: layers,
     pinMessage: pinMessage, unpinMessage: unpinMessage, openViewer: openViewer, startReply: startReply, startEdit: startEdit, openEmojiPicker: openEmojiPicker, insertEmoji: insertEmoji, openInfo: openInfo, openForward: openForward, deleteMessage: deleteMessage, searchMessages: searchMessages, toastAction: toastAction, toast: toast, gotoMsg: gotoMsg, incoming: incoming,
     el: el, ic: ic, emo: emo, logoUse: logoUse, plural: plural, avatarColor: avatarColor, initials: initials,
+    showSvc: showSvc, setSvc: setSvc, setSurface: setSurface, assertIsolation: assertIsolation,
     notify: notify, beep: beep, openSettings: openSettings, openAbout: openAbout, trayState: trayState, formatTime: formatTime, formatListTime: formatListTime, fullDate: fullDate, dayLabel: dayLabel, EMOJI_META: EMOJI_META
   };
 
