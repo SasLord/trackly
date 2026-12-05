@@ -13,12 +13,16 @@
 mod chat_ws_fanout;
 #[path = "../graceful_shutdown_drain.rs"]
 mod graceful_shutdown_drain;
+#[path = "../im_doc_xss.rs"]
+mod im_doc_xss;
 #[path = "../im_http.rs"]
 mod im_http;
 #[path = "../im_idempotent_send.rs"]
 mod im_idempotent_send;
 #[path = "../im_membership.rs"]
 mod im_membership;
+#[path = "../im_read_only.rs"]
+mod im_read_only;
 #[path = "../im_sync.rs"]
 mod im_sync;
 #[path = "../im_user_disable.rs"]
