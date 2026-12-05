@@ -1,6 +1,6 @@
 ---
 phase: 46
-status: issues_found
+status: resolved
 scope: scripts/check-prototype.mjs, .github/workflows/ci-fast.yml
 counts: { critical: 1, warning: 7, info: 3 }
 reviewed: 2026-12-05
@@ -48,3 +48,11 @@ reviewed: 2026-12-05
   молча перекрывают друг друга.
 - **IN-02** `:586` — окно V-08 для S-19: до следующего `data-screen=` или 8000 символов.
 - **IN-03** `:267-277, 323` — `inlineScripts` по сырому тексту ловит `<script>` в комментариях/строках.
+
+## Исправления (2026-12-05)
+
+Все CR/WR и IN-01/IN-03 исправлены (IN-02 оставлен): CR-01 cc26c37c; WR-01 df4ffe66; WR-02/WR-06/IN-01 15ed9d04;
+WR-03 63bec295; WR-04 fe6ca7b9; WR-05 366ddc64; WR-07 4975faac, 3649c237; IN-03 d23c9962.
+Selftest 29 → 114 мутантов (Node 20.11.0 и 24). Замороженный прототип не менялся, все режимы гейта на нём
+зелёные; пробы CR-01 (`url(//…)`, `accept="*/*"` + `fetch`) и WR-02 (`--dir=/nonexistent` → exit 1)
+перепроверены оркестратором. CI: шаг «Link prototype gate» (`LINK_PHASE_DIR` обновить при архивации фазы).
