@@ -780,6 +780,113 @@ impl SqliteImRepository {
         Ok(v)
     }
 
+    /// D-13: подстановка снимка ревизии, актуального на `hi` (left_seq).
+    /// Строка с `rev <= hi` не менялась после выхода и отдаётся как есть; иначе берётся
+    /// последний снимок с `rev <= hi`, а без снимка отдаётся надгробие (утечки нового
+    /// содержимого нет). Вызывать только для окна вышедшего участника.
+    fn left_effective_on(
+        &self,
+        conn: &Connection,
+        mut row: ImMessageRow,
+        hi: i64,
+    ) -> Result<ImMessageRow, AppError> {
+        if row.rev <= hi {
+            return Ok(row);
+        }
+        if let Some(rev) = self.revision_as_of_on(conn, row.id, hi)? {
+            row.rev = rev.rev;
+            row.body_json = rev.body_json;
+            row.body_text = rev.body_text;
+        } else {
+            row.rev = row.seq;
+            row.body_json = r#"{"v":1,"tombstone":true}"#.to_string();
+            row.body_text = String::new();
+        }
+        Ok(row)
+    }
+
+    /// Строки окна вышедшего участника `[lo, hi]` с подстановкой снимков и
+    /// эффективным `rev > after_rev`. Членство обеспечивает вызывающий: `w` берётся из
+    /// строки `im_members` самого участника (`member_window(visible_from, left_seq)`),
+    /// беседа берётся от `conversations_of_user_on`.
+    fn left_view_rows_on(
+        &self,
+        conn: &Connection,
+        conversation_id: i64,
+        after_rev: i64,
+        w: &VisibleWindow,
+        order_desc_limit: Option<i64>,
+    ) -> Result<Vec<ImMessageRow>, AppError> {
+        let Some(hi) = w.hi_seq else {
+            return Err(AppError::Validation {
+                field: "window".into(),
+                message: "окно исключённого без left_seq".into(),
+            });
+        };
+        // Префильтр rev > after_rev — надмножество: изменённое после выхода имеет
+        // rev > hi, а читатели вызывают с after_rev < hi.
+        let mut sql = format!(
+            "SELECT {MSG_COLS} FROM im_messages WHERE conversation_id = ?1 AND seq >= ?2 \
+             AND seq <= ?3 AND rev > ?4 ORDER BY seq {}",
+            if order_desc_limit.is_some() {
+                "DESC"
+            } else {
+                "ASC"
+            }
+        );
+        if order_desc_limit.is_some() {
+            sql.push_str(" LIMIT ?5");
+        }
+        let mut st = conn.prepare(&sql).map_err(map_rusqlite)?;
+        let raw = if let Some(n) = order_desc_limit {
+            st.query_map(
+                params![conversation_id, w.lo_seq, hi, after_rev, n],
+                map_msg,
+            )
+        } else {
+            st.query_map(params![conversation_id, w.lo_seq, hi, after_rev], map_msg)
+        }
+        .map_err(map_rusqlite)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(map_rusqlite)?;
+        let mut out = Vec::with_capacity(raw.len());
+        for r in raw {
+            let e = self.left_effective_on(conn, r, hi)?;
+            if e.rev > after_rev {
+                out.push(e);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Окно исключённого: сообщения с эффективным `rev > after_rev`, по возрастанию rev.
+    pub fn left_view_after_rev_on(
+        &self,
+        conn: &Connection,
+        conversation_id: i64,
+        after_rev: i64,
+        w: &VisibleWindow,
+        limit: i64,
+    ) -> Result<Vec<ImMessageRow>, AppError> {
+        let mut v = self.left_view_rows_on(conn, conversation_id, after_rev, w, None)?;
+        v.sort_by_key(|r| (r.rev, r.seq));
+        v.truncate(usize::try_from(limit.max(0)).unwrap_or(0));
+        Ok(v)
+    }
+
+    /// Окно исключённого: последние `limit` сообщений по seq, по возрастанию.
+    pub fn left_view_last_page_on(
+        &self,
+        conn: &Connection,
+        conversation_id: i64,
+        w: &VisibleWindow,
+        limit: i64,
+    ) -> Result<Vec<ImMessageRow>, AppError> {
+        let mut v = self.left_view_rows_on(conn, conversation_id, 0, w, Some(limit))?;
+        v.reverse();
+        Ok(v)
+    }
+
     /// Число сообщений окна с `rev > after_rev` — для порога reload.
     pub fn count_after_rev_on(
         &self,

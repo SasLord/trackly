@@ -359,3 +359,124 @@ fn roles_archive_members_and_dialog_peer() {
         Some("Иванов И.И.")
     );
 }
+
+// --- D-13: окно исключённого со снимками ревизий ---
+
+fn edit_after_exit(conn: &Connection, id: i64, rev: i64, text: &str, snapshot: bool) {
+    if snapshot {
+        SqliteImRepository
+            .snapshot_message_revision_on(conn, id, NOW)
+            .unwrap();
+    }
+    conn.execute(
+        "UPDATE im_messages SET rev = ?2, body_text = ?3, body_json = ?4 WHERE id = ?1",
+        rusqlite::params![id, rev, text, format!("{{\"v\":1,\"edited\":\"{text}\"}}")],
+    )
+    .unwrap();
+}
+
+fn left_window(hi: i64) -> trackly_core::domain::im::VisibleWindow {
+    member_window(0, Some(hi))
+}
+
+#[test]
+fn left_view_returns_snapshot_for_message_edited_after_exit() {
+    let (conn, _d, conv) = setup();
+    let repo = SqliteImRepository;
+    let m = post(&conn, conv, 1, None); // seq 1, body_text «привет»
+    let left = 1;
+    let seq = repo.bump_last_seq_on(&conn, conv).unwrap();
+    edit_after_exit(&conn, m, seq, "секрет-1", true);
+    let seq = repo.bump_last_seq_on(&conn, conv).unwrap();
+    edit_after_exit(&conn, m, seq, "секрет-2", true);
+    let v = repo
+        .left_view_last_page_on(&conn, conv, &left_window(left), 50)
+        .unwrap();
+    assert_eq!(v.len(), 1);
+    assert_eq!(v[0].body_text, "привет");
+    assert!(v[0].rev <= left);
+    assert!(!v[0].body_json.contains("секрет"));
+}
+
+#[test]
+fn left_view_tombstone_when_no_snapshot() {
+    let (conn, _d, conv) = setup();
+    let repo = SqliteImRepository;
+    let m = post(&conn, conv, 1, None);
+    let seq = repo.bump_last_seq_on(&conn, conv).unwrap();
+    edit_after_exit(&conn, m, seq, "секрет", false);
+    let v = repo
+        .left_view_last_page_on(&conn, conv, &left_window(1), 50)
+        .unwrap();
+    assert_eq!(v[0].body_json, r#"{"v":1,"tombstone":true}"#);
+    assert_eq!(v[0].body_text, "");
+    assert_eq!(v[0].rev, v[0].seq);
+}
+
+#[test]
+fn left_view_hides_messages_after_exit() {
+    let (conn, _d, conv) = setup();
+    let repo = SqliteImRepository;
+    post(&conn, conv, 1, None);
+    post(&conn, conv, 2, None);
+    post(&conn, conv, 1, None);
+    let v = repo
+        .left_view_last_page_on(&conn, conv, &left_window(1), 50)
+        .unwrap();
+    assert_eq!(v.iter().map(|r| r.seq).collect::<Vec<_>>(), vec![1]);
+    let d = repo
+        .left_view_after_rev_on(&conn, conv, 0, &left_window(1), 50)
+        .unwrap();
+    assert_eq!(d.iter().map(|r| r.seq).collect::<Vec<_>>(), vec![1]);
+}
+
+#[test]
+fn left_view_after_rev_uses_effective_rev() {
+    let (conn, _d, conv) = setup();
+    let repo = SqliteImRepository;
+    let a = post(&conn, conv, 1, None); // seq 1
+    post(&conn, conv, 1, None); // seq 2
+    post(&conn, conv, 1, None); // seq 3
+    let seq = repo.bump_last_seq_on(&conn, conv).unwrap();
+    edit_after_exit(&conn, a, seq, "новое", true);
+    let w = left_window(3);
+    let d = repo.left_view_after_rev_on(&conn, conv, 1, &w, 50).unwrap();
+    // сообщение 1 имеет эффективный rev 1 (не > 1): в дельту не входит
+    assert_eq!(d.iter().map(|r| r.seq).collect::<Vec<_>>(), vec![2, 3]);
+    let all = repo.left_view_after_rev_on(&conn, conv, 0, &w, 50).unwrap();
+    assert_eq!(all.len(), 3);
+    assert_eq!(all[0].body_text, "привет");
+    let lim = repo.left_view_after_rev_on(&conn, conv, 0, &w, 2).unwrap();
+    assert_eq!(lim.len(), 2);
+}
+
+#[test]
+fn left_view_unchanged_message_returned_as_is() {
+    let (conn, _d, conv) = setup();
+    let repo = SqliteImRepository;
+    post(&conn, conv, 1, None);
+    post(&conn, conv, 2, None);
+    let v = repo
+        .left_view_last_page_on(&conn, conv, &left_window(2), 1)
+        .unwrap();
+    assert_eq!(
+        (v.len(), v[0].seq, v[0].body_text.as_str()),
+        (1, 2, "привет")
+    );
+}
+
+#[test]
+fn left_view_ignores_other_conversation() {
+    let (conn, _d, conv) = setup();
+    let repo = SqliteImRepository;
+    let other = repo
+        .create_conversation_on(&conn, "room", Some("Другая"), None, 1, NOW)
+        .unwrap();
+    repo.insert_member_on(&conn, other, 1, "creator", NOW, 0)
+        .unwrap();
+    post(&conn, other, 1, None);
+    let v = repo
+        .left_view_last_page_on(&conn, conv, &left_window(5), 50)
+        .unwrap();
+    assert!(v.is_empty());
+}
