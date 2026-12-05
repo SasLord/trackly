@@ -1,0 +1,705 @@
+//! Серверная схема документа сообщения чата (RTE-09, D-17..D-21).
+//!
+//! Принцип D-17: документ либо целиком соответствует разрешённой схеме, либо
+//! отклоняется целиком — ничего не «вычищается». Валидатор возвращает КАНОНИЧЕСКИЙ
+//! JSON, собранный из уже проверенного `Value` (дубли ключей схлопнуты, последнее
+//! значение побеждает — как в JS `JSON.parse`), и серверную проекцию `plain_text`.
+//! Клиентской строке и клиентскому `body_text` не доверяем.
+//!
+//! JS-зеркало (`ui/src/lib/chat/docSchema.ts`) сверяется с той же фикстурой
+//! `scripts/fixtures/chat-doc/cases.json`.
+//!
+//! Чистая функция, без ввода-вывода (FOUND-01).
+
+use serde_json::{Map, Value};
+
+use super::im::IM_MAX_TEXT_CHARS;
+use super::im_link::is_allowed_href;
+use crate::error::AppError;
+
+/// Потолок сырого JSON в байтах; проверяется ДО парсинга (D-21).
+pub const MAX_RAW_BYTES: usize = 262_144;
+/// Глубина дерева: `doc` = 1 (D-21).
+pub const MAX_DEPTH: usize = 12;
+/// Число узлов (включая `doc` и text-узлы; метки не считаются) (D-21).
+pub const MAX_NODES: usize = 5_000;
+/// Меток на одном text-узле.
+pub const MAX_MARKS_PER_TEXT: usize = 8;
+/// Упоминаний в документе.
+pub const MAX_MENTIONS: usize = 100;
+/// Знаков в подписи упоминания.
+pub const MAX_LABEL_CHARS: usize = 100;
+/// Знаков в эмодзи-последовательности.
+pub const MAX_EMOJI_CHARS: usize = 16;
+/// Максимальный отступ.
+pub const MAX_INDENT: i64 = 4;
+/// Знаков в названии языка блока кода.
+const MAX_LANG_CHARS: usize = 20;
+/// Предел безопасного целого JS (`Number.MAX_SAFE_INTEGER`).
+const MAX_SAFE_INT: i64 = 9_007_199_254_740_991;
+
+/// Тип упоминания.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MentionKind {
+    /// Конкретный пользователь.
+    User(i64),
+    /// «@все».
+    All,
+}
+
+/// Упоминание, извлечённое из документа.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mention {
+    /// Кого упомянули.
+    pub kind: MentionKind,
+    /// Подпись как в документе.
+    pub label: String,
+}
+
+/// Проверенный документ.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValidDoc {
+    /// Канонический JSON (из проверенного `Value`).
+    pub canonical_json: String,
+    /// Серверная проекция в обычный текст (для `body_text` и поиска).
+    pub plain_text: String,
+    /// Упоминания в порядке появления.
+    pub mentions: Vec<Mention>,
+}
+
+/// Отказ валидации документа.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocError {
+    /// Короткий машинный код причины.
+    pub code: &'static str,
+    /// Сообщение для разработчика/журнала.
+    pub message: String,
+}
+
+impl std::fmt::Display for DocError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.code, self.message)
+    }
+}
+
+impl std::error::Error for DocError {}
+
+impl From<DocError> for AppError {
+    fn from(e: DocError) -> Self {
+        AppError::Validation {
+            field: "doc".to_owned(),
+            message: e.to_string(),
+        }
+    }
+}
+
+fn err<T>(code: &'static str, message: impl Into<String>) -> Result<T, DocError> {
+    Err(DocError {
+        code,
+        message: message.into(),
+    })
+}
+
+/// Целое по правилам JS `Number.isSafeInteger`: 1, 1.0 и 1e0 — целые.
+fn as_int(v: &Value) -> Option<i64> {
+    let n = v.as_number()?;
+    let i = if let Some(i) = n.as_i64() {
+        i
+    } else {
+        let f = n.as_f64()?;
+        if f.fract() != 0.0 || f.abs() > MAX_SAFE_INT as f64 {
+            return None;
+        }
+        f as i64
+    };
+    (i.abs() <= MAX_SAFE_INT).then_some(i)
+}
+
+/// Управляющий символ, недопустимый в тексте (табуляция и перевод строки разрешены).
+fn is_bad_text_ctrl(c: char) -> bool {
+    let u = c as u32;
+    (u <= 0x1F && u != 0x09 && u != 0x0A) || u == 0x7F
+}
+
+fn check_text(s: &str, what: &str) -> Result<(), DocError> {
+    if s.chars().any(is_bad_text_ctrl) {
+        return err("control_char", format!("{what}: управляющий символ"));
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Doc,
+    Paragraph,
+    Heading,
+    Blockquote,
+    BulletList,
+    OrderedList,
+    ListItem,
+    CodeBlock,
+    HardBreak,
+    Text,
+    Mention,
+    Emoji,
+    Image,
+    Attachment,
+}
+
+impl Kind {
+    fn parse(t: &str) -> Option<Kind> {
+        Some(match t {
+            "doc" => Kind::Doc,
+            "paragraph" => Kind::Paragraph,
+            "heading" => Kind::Heading,
+            "blockquote" => Kind::Blockquote,
+            "bulletList" => Kind::BulletList,
+            "orderedList" => Kind::OrderedList,
+            "listItem" => Kind::ListItem,
+            "codeBlock" => Kind::CodeBlock,
+            "hardBreak" => Kind::HardBreak,
+            "text" => Kind::Text,
+            "mention" => Kind::Mention,
+            "emoji" => Kind::Emoji,
+            "image" => Kind::Image,
+            "attachment" => Kind::Attachment,
+            _ => return None,
+        })
+    }
+
+    /// Допустим ли узел как блок (ребёнок doc/blockquote/listItem).
+    fn is_block(self) -> bool {
+        matches!(
+            self,
+            Kind::Paragraph
+                | Kind::Heading
+                | Kind::Blockquote
+                | Kind::BulletList
+                | Kind::OrderedList
+                | Kind::CodeBlock
+                | Kind::Image
+                | Kind::Attachment
+        )
+    }
+
+    /// Допустим ли узел как inline (ребёнок paragraph/heading).
+    fn is_inline(self) -> bool {
+        matches!(
+            self,
+            Kind::Text
+                | Kind::HardBreak
+                | Kind::Mention
+                | Kind::Emoji
+                | Kind::Image
+                | Kind::Attachment
+        )
+    }
+}
+
+struct Ctx {
+    nodes: usize,
+    mentions: Vec<Mention>,
+    has_media: bool,
+}
+
+/// Ключи узла: только эти.
+const NODE_KEYS: [&str; 5] = ["type", "attrs", "content", "marks", "text"];
+
+/// Проверить `attrs`: объект (или отсутствует), только разрешённые ключи.
+/// Возвращает карту без `null`-значений (null трактуется как отсутствие).
+fn attrs_of<'a>(
+    obj: &'a Map<String, Value>,
+    allowed: &[&str],
+) -> Result<Vec<(&'a str, &'a Value)>, DocError> {
+    let Some(a) = obj.get("attrs") else {
+        return Ok(Vec::new());
+    };
+    let Some(map) = a.as_object() else {
+        return err("attrs_type", "attrs должен быть объектом");
+    };
+    let mut out = Vec::new();
+    for (k, v) in map {
+        if !allowed.contains(&k.as_str()) {
+            return err("unknown_attr", format!("неизвестный атрибут {k}"));
+        }
+        if !v.is_null() {
+            out.push((k.as_str(), v));
+        }
+    }
+    Ok(out)
+}
+
+fn attr<'a>(list: &[(&str, &'a Value)], name: &str) -> Option<&'a Value> {
+    list.iter().find(|(k, _)| *k == name).map(|(_, v)| *v)
+}
+
+fn check_align_indent(list: &[(&str, &Value)]) -> Result<(), DocError> {
+    if let Some(v) = attr(list, "textAlign") {
+        match v.as_str() {
+            Some("left" | "center" | "right") => {}
+            _ => return err("bad_align", "textAlign вне left/center/right"),
+        }
+    }
+    if let Some(v) = attr(list, "indent") {
+        match as_int(v) {
+            Some(i) if (0..=MAX_INDENT).contains(&i) => {}
+            _ => return err("bad_indent", "indent вне 0..4"),
+        }
+    }
+    Ok(())
+}
+
+fn positive_id(v: &Value, what: &str) -> Result<i64, DocError> {
+    match as_int(v) {
+        Some(i) if i > 0 => Ok(i),
+        _ => err("bad_id", format!("{what}: нужно целое > 0")),
+    }
+}
+
+fn validate_marks(obj: &Map<String, Value>) -> Result<(), DocError> {
+    let Some(marks) = obj.get("marks") else {
+        return Ok(());
+    };
+    let Some(arr) = marks.as_array() else {
+        return err("marks_type", "marks должен быть массивом");
+    };
+    if arr.len() > MAX_MARKS_PER_TEXT {
+        return err("too_many_marks", "слишком много меток");
+    }
+    let mut seen: Vec<&str> = Vec::new();
+    for m in arr {
+        let Some(mo) = m.as_object() else {
+            return err("mark_type", "метка должна быть объектом");
+        };
+        if mo.keys().any(|k| k != "type" && k != "attrs") {
+            return err("mark_key", "лишний ключ метки");
+        }
+        let Some(t) = mo.get("type").and_then(Value::as_str) else {
+            return err("mark_type", "у метки нет type");
+        };
+        if seen.contains(&t) {
+            return err("mark_dup", format!("повтор метки {t}"));
+        }
+        match t {
+            "bold" | "italic" | "underline" | "strike" | "subscript" | "superscript" | "code" => {
+                // Атрибутов нет: attrs отсутствует либо пустой объект.
+                if let Some(a) = mo.get("attrs") {
+                    match a.as_object() {
+                        Some(o) if o.is_empty() => {}
+                        _ => return err("mark_attrs", format!("метка {t} без атрибутов")),
+                    }
+                }
+            }
+            "link" => {
+                let Some(a) = mo.get("attrs").and_then(Value::as_object) else {
+                    return err("link_attrs", "у link нет attrs");
+                };
+                if a.len() != 1 {
+                    return err("link_attrs", "у link единственный атрибут href");
+                }
+                match a.get("href").and_then(Value::as_str) {
+                    Some(h) if is_allowed_href(h) => {}
+                    _ => return err("bad_href", "ссылка не по грамматике D-19"),
+                }
+            }
+            other => return err("unknown_mark", format!("неизвестная метка {other}")),
+        }
+        seen.push(t);
+    }
+    if seen.contains(&"subscript") && seen.contains(&"superscript") {
+        return err("mark_conflict", "subscript и superscript вместе");
+    }
+    Ok(())
+}
+
+fn is_valid_language(s: &str) -> bool {
+    s.chars().count() <= MAX_LANG_CHARS
+        && s.chars()
+            .all(|c| matches!(c, 'a'..='z' | '0'..='9' | '+' | '#' | '.' | '-'))
+}
+
+/// Обойти узел; вернуть проекцию в обычный текст.
+fn walk(v: &Value, depth: usize, ctx: &mut Ctx) -> Result<(Kind, String), DocError> {
+    if depth > MAX_DEPTH {
+        return err("too_deep", "превышена глубина документа");
+    }
+    ctx.nodes += 1;
+    if ctx.nodes > MAX_NODES {
+        return err("too_many_nodes", "превышено число узлов");
+    }
+    let Some(obj) = v.as_object() else {
+        return err("node_type", "узел должен быть объектом");
+    };
+    if obj.keys().any(|k| !NODE_KEYS.contains(&k.as_str())) {
+        return err("node_key", "лишний ключ узла");
+    }
+    let Some(type_name) = obj.get("type").and_then(Value::as_str) else {
+        return err("node_type", "у узла нет type");
+    };
+    let Some(kind) = Kind::parse(type_name) else {
+        return err("unknown_node", format!("неизвестный узел {type_name}"));
+    };
+    if kind != Kind::Text && (obj.contains_key("text") || obj.contains_key("marks")) {
+        return err("node_key", "text/marks только у text-узла");
+    }
+
+    let allowed_attrs: &[&str] = match kind {
+        Kind::Paragraph => &["textAlign", "indent"],
+        Kind::Heading => &["level", "textAlign", "indent"],
+        Kind::OrderedList => &["start"],
+        Kind::CodeBlock => &["language"],
+        Kind::Mention => &["kind", "userId", "label"],
+        Kind::Emoji => &["char"],
+        Kind::Image | Kind::Attachment => &["attachmentId"],
+        _ => &[],
+    };
+    let attrs = attrs_of(obj, allowed_attrs)?;
+
+    // Дети: контейнеры берут массив, листья `content` иметь не могут.
+    let is_leaf = matches!(
+        kind,
+        Kind::HardBreak | Kind::Text | Kind::Mention | Kind::Emoji | Kind::Image | Kind::Attachment
+    );
+    if is_leaf && obj.contains_key("content") {
+        return err("leaf_content", "у листового узла нет content");
+    }
+    let children: &[Value] = if is_leaf {
+        &[]
+    } else {
+        match obj.get("content") {
+            None => &[],
+            Some(Value::Array(a)) => a.as_slice(),
+            Some(_) => return err("content_type", "content должен быть массивом"),
+        }
+    };
+
+    match kind {
+        Kind::Doc => {
+            if depth != 1 {
+                return err("doc_nested", "doc только в корне");
+            }
+        }
+        Kind::Paragraph => check_align_indent(&attrs)?,
+        Kind::Heading => {
+            check_align_indent(&attrs)?;
+            match attr(&attrs, "level").and_then(as_int) {
+                Some(l) if (1..=6).contains(&l) => {}
+                _ => return err("bad_level", "level вне 1..6"),
+            }
+        }
+        Kind::OrderedList => {
+            if let Some(v) = attr(&attrs, "start") {
+                match as_int(v) {
+                    Some(s) if s >= 1 => {}
+                    _ => return err("bad_start", "start должен быть >= 1"),
+                }
+            }
+        }
+        Kind::CodeBlock => {
+            if let Some(v) = attr(&attrs, "language") {
+                match v.as_str() {
+                    Some(s) if is_valid_language(s) => {}
+                    _ => return err("bad_language", "language вне допустимого набора"),
+                }
+            }
+        }
+        Kind::Mention => {
+            let label = match attr(&attrs, "label").and_then(Value::as_str) {
+                Some(l) if l.chars().count() <= MAX_LABEL_CHARS => l,
+                _ => return err("bad_label", "label обязателен, до 100 знаков"),
+            };
+            check_text(label, "label")?;
+            let mk = match attr(&attrs, "kind").and_then(Value::as_str) {
+                Some("all") => {
+                    if attr(&attrs, "userId").is_some() {
+                        return err("mention_all_id", "у @все нет userId");
+                    }
+                    MentionKind::All
+                }
+                Some("user") => match attr(&attrs, "userId") {
+                    Some(id) => MentionKind::User(positive_id(id, "userId")?),
+                    None => return err("mention_user_id", "у user нужен userId"),
+                },
+                _ => return err("bad_mention_kind", "kind: user или all"),
+            };
+            if ctx.mentions.len() >= MAX_MENTIONS {
+                return err("too_many_mentions", "слишком много упоминаний");
+            }
+            ctx.mentions.push(Mention {
+                kind: mk,
+                label: label.to_owned(),
+            });
+            return Ok((kind, format!("@{label}")));
+        }
+        Kind::Emoji => {
+            let ch = match attr(&attrs, "char").and_then(Value::as_str) {
+                Some(c) if !c.is_empty() && c.chars().count() <= MAX_EMOJI_CHARS => c,
+                _ => return err("bad_emoji", "char обязателен, до 16 знаков"),
+            };
+            if ch.chars().any(|c| {
+                matches!(c, '<' | '>' | '&' | '"' | '\'') || (c as u32) < 0x20 || c as u32 == 0x7F
+            }) {
+                return err("bad_emoji", "недопустимый символ в эмодзи");
+            }
+            return Ok((kind, ch.to_owned()));
+        }
+        Kind::Image | Kind::Attachment => {
+            match attr(&attrs, "attachmentId") {
+                Some(id) => {
+                    positive_id(id, "attachmentId")?;
+                }
+                None => return err("bad_id", "attachmentId обязателен"),
+            }
+            ctx.has_media = true;
+            return Ok((kind, String::new()));
+        }
+        Kind::HardBreak => return Ok((kind, "\n".to_owned())),
+        Kind::Text => {
+            let Some(t) = obj.get("text").and_then(Value::as_str) else {
+                return err("bad_text", "text должен быть строкой");
+            };
+            if t.is_empty() {
+                return err("empty_text", "пустой text-узел");
+            }
+            check_text(t, "text")?;
+            validate_marks(obj)?;
+            return Ok((kind, t.to_owned()));
+        }
+        Kind::Blockquote | Kind::BulletList | Kind::ListItem => {}
+    }
+
+    // Контейнеры: проверить состав детей и собрать проекцию.
+    let mut parts: Vec<String> = Vec::with_capacity(children.len());
+    for child in children {
+        let (ck, text) = walk(child, depth + 1, ctx)?;
+        let allowed = match kind {
+            Kind::Doc | Kind::Blockquote | Kind::ListItem => ck.is_block(),
+            Kind::Paragraph | Kind::Heading => ck.is_inline(),
+            Kind::BulletList | Kind::OrderedList => ck == Kind::ListItem,
+            Kind::CodeBlock => ck == Kind::Text,
+            _ => false,
+        };
+        if !allowed {
+            return err(
+                "bad_child",
+                format!("узел {type_name}: недопустимый ребёнок"),
+            );
+        }
+        parts.push(text);
+    }
+    match kind {
+        Kind::Doc | Kind::Blockquote | Kind::BulletList | Kind::OrderedList | Kind::ListItem => {
+            if children.is_empty() {
+                return err("empty_content", format!("{type_name}: пустой content"));
+            }
+        }
+        Kind::CodeBlock => {
+            if children.len() > 1 {
+                return err("bad_child", "codeBlock: не более одного text");
+            }
+            if let Some(Value::Object(o)) = children.first() {
+                if o.get("marks")
+                    .and_then(Value::as_array)
+                    .is_some_and(|a| !a.is_empty())
+                {
+                    return err("bad_child", "text в codeBlock без меток");
+                }
+            }
+        }
+        _ => {}
+    }
+    let joined = match kind {
+        Kind::Paragraph | Kind::Heading | Kind::CodeBlock => parts.concat(),
+        _ => parts.join("\n"),
+    };
+    Ok((kind, joined))
+}
+
+/// Проверить документ сообщения. `raw` — JSON-строка обёртки `{"v":1,"doc":{…}}`.
+///
+/// # Errors
+/// [`DocError`], если документ не соответствует схеме или превышает лимиты (D-17, D-21).
+pub fn validate_doc(raw: &str) -> Result<ValidDoc, DocError> {
+    if raw.len() > MAX_RAW_BYTES {
+        return err("too_large", "документ больше 262144 байт");
+    }
+    let value: Value = match serde_json::from_str(raw) {
+        Ok(v) => v,
+        Err(e) => return err("bad_json", e.to_string()),
+    };
+    let Some(wrapper) = value.as_object() else {
+        return err("wrapper", "обёртка должна быть объектом");
+    };
+    if wrapper.len() != 2 || !wrapper.contains_key("v") || !wrapper.contains_key("doc") {
+        return err("wrapper", "обёртка: ровно ключи v и doc");
+    }
+    if wrapper.get("v").and_then(as_int) != Some(1) {
+        return err("wrapper", "v должен быть 1");
+    }
+    let doc = &wrapper["doc"];
+    if doc.get("type").and_then(Value::as_str) != Some("doc") {
+        return err("wrapper", "корень должен быть doc");
+    }
+    let mut ctx = Ctx {
+        nodes: 0,
+        mentions: Vec::new(),
+        has_media: false,
+    };
+    let (_, plain_text) = walk(doc, 1, &mut ctx)?;
+    if plain_text.chars().count() > IM_MAX_TEXT_CHARS {
+        return err("too_long", "текст длиннее 20000 знаков");
+    }
+    let blank = plain_text.chars().all(|c| matches!(c, ' ' | '\n' | '\t'));
+    if blank && !ctx.has_media {
+        return err("empty_doc", "пустое сообщение");
+    }
+    Ok(ValidDoc {
+        canonical_json: value.to_string(),
+        plain_text,
+        mentions: ctx.mentions,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[derive(serde::Deserialize)]
+    struct Case {
+        id: String,
+        doc: Option<String>,
+        generate: Option<Value>,
+        expect: String,
+        #[serde(rename = "plainText")]
+        plain_text: Option<String>,
+        #[serde(rename = "plainLength")]
+        plain_length: Option<usize>,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Fixture {
+        cases: Vec<Case>,
+        #[serde(rename = "hrefCases")]
+        href_cases: Vec<Value>,
+    }
+
+    /// Развернуть `gen` фикстуры в строку обёртки (формат описан в `_about`).
+    fn expand(g: &Value) -> String {
+        if let Some(d) = g.get("nestBlockquote").and_then(Value::as_u64) {
+            let mut node = json!({"type": "paragraph", "content": [{"type": "text", "text": "x"}]});
+            for _ in 0..d {
+                node = json!({"type": "blockquote", "content": [node]});
+            }
+            return json!({"v": 1, "doc": {"type": "doc", "content": [node]}}).to_string();
+        }
+        let n = usize::try_from(g["times"].as_u64().unwrap_or(0)).unwrap_or(0);
+        let para = if let Some(ch) = g.get("repeatChar").and_then(Value::as_str) {
+            json!({"type": "paragraph", "content": [{"type": "text", "text": ch.repeat(n)}]})
+        } else if let Some(node) = g.get("repeatNode") {
+            json!({"type": "paragraph", "content": vec![node.clone(); n]})
+        } else {
+            panic!("неизвестный gen: {g}");
+        };
+        json!({"v": 1, "doc": {"type": "doc", "content": [para]}}).to_string()
+    }
+
+    #[test]
+    fn golden_chat_doc_fixture() {
+        const RAW: &str = include_str!("../../../../scripts/fixtures/chat-doc/cases.json");
+        let mut v: Value = serde_json::from_str(RAW).expect("фикстура — валидный JSON");
+        // В файле поле называется `gen`; здесь переименовываем для serde-структуры.
+        for c in v["cases"].as_array_mut().expect("cases") {
+            if let Some(g) = c.as_object_mut().and_then(|o| o.remove("gen")) {
+                c["generate"] = g;
+            }
+        }
+        let fixture: Fixture = serde_json::from_value(v).expect("форма фикстуры");
+        let ok_n = fixture.cases.iter().filter(|c| c.expect == "ok").count();
+        let rj_n = fixture
+            .cases
+            .iter()
+            .filter(|c| c.expect == "reject")
+            .count();
+        assert!(ok_n >= 25, "валидных кейсов {ok_n} < 25 — фикстуру урезали");
+        assert!(rj_n >= 60, "отказных кейсов {rj_n} < 60 — фикстуру урезали");
+        assert!(fixture.href_cases.len() >= 40, "hrefCases урезали");
+
+        for c in &fixture.cases {
+            let raw = match (&c.doc, &c.generate) {
+                (Some(d), None) => d.clone(),
+                (None, Some(g)) => expand(g),
+                _ => panic!("кейс {}: нужен ровно один из doc/gen", c.id),
+            };
+            let res = validate_doc(&raw);
+            match c.expect.as_str() {
+                "ok" => {
+                    let ok = res.unwrap_or_else(|e| panic!("кейс {}: ожидали ok, отказ {e}", c.id));
+                    if let Some(p) = &c.plain_text {
+                        assert_eq!(&ok.plain_text, p, "кейс {}: plainText", c.id);
+                    }
+                    if let Some(l) = c.plain_length {
+                        assert_eq!(
+                            ok.plain_text.chars().count(),
+                            l,
+                            "кейс {}: plainLength",
+                            c.id
+                        );
+                    }
+                }
+                "reject" => {
+                    assert!(
+                        res.is_err(),
+                        "кейс {}: ожидали reject, документ принят",
+                        c.id
+                    );
+                }
+                other => panic!("кейс {}: неизвестный expect {other}", c.id),
+            }
+        }
+    }
+
+    #[test]
+    fn canonical_json_collapses_duplicate_keys() {
+        let raw = r#"{"v":1,"doc":{"type":"doc","content":[{"type":"script","type":"paragraph","content":[{"type":"text","text":"x"}]}]}}"#;
+        let ok = validate_doc(raw).expect("последнее значение type — paragraph");
+        assert!(!ok.canonical_json.contains("script"));
+    }
+
+    #[test]
+    fn mentions_are_extracted_in_order() {
+        let raw =
+            json!({"v": 1, "doc": {"type": "doc", "content": [{"type": "paragraph", "content": [
+                {"type": "mention", "attrs": {"kind": "user", "userId": 7, "label": "Иванов И.И."}},
+                {"type": "mention", "attrs": {"kind": "all", "label": "все"}}
+            ]}]}})
+            .to_string();
+        let ok = validate_doc(&raw).expect("ok");
+        assert_eq!(
+            ok.mentions,
+            vec![
+                Mention {
+                    kind: MentionKind::User(7),
+                    label: "Иванов И.И.".into()
+                },
+                Mention {
+                    kind: MentionKind::All,
+                    label: "все".into()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn oversized_raw_rejected_before_parse() {
+        // Заведомо невалидный JSON больше лимита: отказ по размеру, не по парсингу.
+        let raw = "x".repeat(MAX_RAW_BYTES + 1);
+        assert_eq!(validate_doc(&raw).unwrap_err().code, "too_large");
+    }
+
+    #[test]
+    fn body_doc_json_of_im_is_accepted() {
+        let ok = validate_doc(&crate::domain::im::body_doc_json("привет")).expect("ok");
+        assert_eq!(ok.plain_text, "привет");
+    }
+}

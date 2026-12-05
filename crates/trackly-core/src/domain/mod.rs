@@ -12,6 +12,7 @@ pub mod group_values;
 pub mod groups;
 pub mod history_events;
 pub mod im;
+pub mod im_doc;
 pub mod im_link;
 pub mod number_templates;
 pub mod place_movements;

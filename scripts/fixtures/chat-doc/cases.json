@@ -1,6 +1,20 @@
 {
   "_about": [
-    "_stage1"
+    "Golden-фикстура серверной схемы документа сообщения чата (Phase 47, RTE-09, D-17..D-21).",
+    "ЕДИНСТВЕННЫЙ источник истины для ДВУХ независимых реализаций:",
+    "  Rust — trackly_core::domain::im_doc::validate_doc и trackly_core::domain::im_link::is_allowed_href;",
+    "  JS   — ui/src/lib/chat/docSchema.ts (зеркало для редактора, Фаза 49).",
+    "Обе стороны обязаны давать одинаковый вердикт ok/reject на каждом кейсе, а для ok — одинаковую проекцию plainText.",
+    "Запуск: cargo test -p trackly-core --lib domain::im_doc  и  node ui/scripts/check-chat-doc-parity.mjs.",
+    "cases[]: {id, doc | gen, expect: ok|reject, plainText?, plainLength?}. doc — строка JSON обёртки {\"v\":1,\"doc\":{...}}.",
+    "gen — генератор больших документов, обе стороны разворачивают его одинаково (doc = обёртка v:1 над узлом doc):",
+    "  {\"repeatChar\":\"а\",\"times\":N}   — один paragraph с одним text-узлом из символа, повторённого N раз;",
+    "  {\"repeatNode\":{узел},\"times\":N}  — один paragraph, в content которого узел повторён N раз;",
+    "  {\"nestBlockquote\":N}              — N вложенных blockquote вокруг paragraph с text \"x\".",
+    "plainLength — длина проекции в code point (для gen-кейсов, где сам текст не выписывается).",
+    "Глубина считается так: doc = 1, каждый вложенный узел +1; предел 12. Узлы: каждый узел (включая doc и text) = 1; предел 5000; метки не считаются.",
+    "hrefCases[]: {id, href, expect} — грамматика ссылок D-19 отдельно от документа.",
+    "Имена и хосты вымышленные и обязаны такими остаться: репозиторий публичный."
   ],
   "hrefCases": [
     {
@@ -389,5 +403,905 @@
       "expect": "ok"
     }
   ],
-  "cases": []
+  "cases": [
+    {
+      "id": "ok-plain",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"привет\"}]}]}}",
+      "expect": "ok",
+      "plainText": "привет"
+    },
+    {
+      "id": "ok-two-paragraphs",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"Иванов И.И.\"}]}, {\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"Петров П.П.\"}]}]}}",
+      "expect": "ok",
+      "plainText": "Иванов И.И.\nПетров П.П."
+    },
+    {
+      "id": "ok-paragraph-attrs",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\"}], \"attrs\": {\"textAlign\": \"center\", \"indent\": 4}}]}}",
+      "expect": "ok",
+      "plainText": "а"
+    },
+    {
+      "id": "ok-null-attr-values",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\"}], \"attrs\": {\"textAlign\": null, \"indent\": null}}]}}",
+      "expect": "ok",
+      "plainText": "а"
+    },
+    {
+      "id": "ok-heading-1",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"heading\", \"attrs\": {\"level\": 1}, \"content\": [{\"type\": \"text\", \"text\": \"Заголовок\"}]}]}}",
+      "expect": "ok",
+      "plainText": "Заголовок"
+    },
+    {
+      "id": "ok-heading-6-align",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"heading\", \"attrs\": {\"level\": 6, \"textAlign\": \"right\", \"indent\": 1}, \"content\": [{\"type\": \"text\", \"text\": \"h\"}]}]}}",
+      "expect": "ok",
+      "plainText": "h"
+    },
+    {
+      "id": "ok-blockquote-in-blockquote",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"blockquote\", \"content\": [{\"type\": \"blockquote\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"цитата\"}]}]}]}]}}",
+      "expect": "ok",
+      "plainText": "цитата"
+    },
+    {
+      "id": "ok-bullet-list",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"bulletList\", \"content\": [{\"type\": \"listItem\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"один\"}]}]}, {\"type\": \"listItem\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"два\"}]}]}]}]}}",
+      "expect": "ok",
+      "plainText": "один\nдва"
+    },
+    {
+      "id": "ok-ordered-list-start",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"orderedList\", \"attrs\": {\"start\": 3}, \"content\": [{\"type\": \"listItem\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"три\"}]}]}]}]}}",
+      "expect": "ok",
+      "plainText": "три"
+    },
+    {
+      "id": "ok-nested-lists",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"bulletList\", \"content\": [{\"type\": \"listItem\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"a\"}]}, {\"type\": \"orderedList\", \"content\": [{\"type\": \"listItem\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"b\"}]}]}]}]}]}]}}",
+      "expect": "ok",
+      "plainText": "a\nb"
+    },
+    {
+      "id": "ok-code-block-language",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"codeBlock\", \"attrs\": {\"language\": \"c++\"}, \"content\": [{\"type\": \"text\", \"text\": \"int x;\\n\\tint y;\"}]}]}}",
+      "expect": "ok",
+      "plainText": "int x;\n\tint y;"
+    },
+    {
+      "id": "ok-code-block-empty-next-to-text",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"a\"}]}, {\"type\": \"codeBlock\"}]}}",
+      "expect": "ok",
+      "plainText": "a\n"
+    },
+    {
+      "id": "ok-hard-break",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"a\"}, {\"type\": \"hardBreak\"}, {\"type\": \"text\", \"text\": \"b\"}]}]}}",
+      "expect": "ok",
+      "plainText": "a\nb"
+    },
+    {
+      "id": "ok-marks-basic",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"t\", \"marks\": [{\"type\": \"bold\"}, {\"type\": \"italic\"}, {\"type\": \"underline\"}, {\"type\": \"strike\"}]}]}]}}",
+      "expect": "ok",
+      "plainText": "t"
+    },
+    {
+      "id": "ok-mark-subscript",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"2\", \"marks\": [{\"type\": \"subscript\"}]}]}]}}",
+      "expect": "ok",
+      "plainText": "2"
+    },
+    {
+      "id": "ok-mark-superscript",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"2\", \"marks\": [{\"type\": \"superscript\"}]}]}]}}",
+      "expect": "ok",
+      "plainText": "2"
+    },
+    {
+      "id": "ok-mark-code-with-bold",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"x\", \"marks\": [{\"type\": \"code\"}, {\"type\": \"bold\"}]}]}]}}",
+      "expect": "ok",
+      "plainText": "x"
+    },
+    {
+      "id": "ok-mark-empty-attrs",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"x\", \"marks\": [{\"type\": \"bold\", \"attrs\": {}}]}]}]}}",
+      "expect": "ok",
+      "plainText": "x"
+    },
+    {
+      "id": "ok-link-https",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"сайт\", \"marks\": [{\"type\": \"link\", \"attrs\": {\"href\": \"https://srv-demo.example/path?q=1\"}}]}]}]}}",
+      "expect": "ok",
+      "plainText": "сайт"
+    },
+    {
+      "id": "ok-link-unc",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"папка\", \"marks\": [{\"type\": \"link\", \"attrs\": {\"href\": \"\\\\\\\\srv-demo\\\\share\\\\Общая папка\"}}]}]}]}}",
+      "expect": "ok",
+      "plainText": "папка"
+    },
+    {
+      "id": "ok-link-file-host",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"файл\", \"marks\": [{\"type\": \"link\", \"attrs\": {\"href\": \"file://srv-demo/share/a.txt\"}}]}]}]}}",
+      "expect": "ok",
+      "plainText": "файл"
+    },
+    {
+      "id": "ok-link-mailto",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"почта\", \"marks\": [{\"type\": \"link\", \"attrs\": {\"href\": \"mailto:ivanov@srv-demo.example\"}}]}]}]}}",
+      "expect": "ok",
+      "plainText": "почта"
+    },
+    {
+      "id": "ok-link-and-marks",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"x\", \"marks\": [{\"type\": \"link\", \"attrs\": {\"href\": \"http://srv-demo/x\"}}, {\"type\": \"bold\"}, {\"type\": \"italic\"}, {\"type\": \"underline\"}, {\"type\": \"strike\"}, {\"type\": \"code\"}]}]}]}}",
+      "expect": "ok",
+      "plainText": "x"
+    },
+    {
+      "id": "ok-mention-user",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"mention\", \"attrs\": {\"kind\": \"user\", \"userId\": 7, \"label\": \"Иванов И.И.\"}}, {\"type\": \"text\", \"text\": \" привет\"}]}]}}",
+      "expect": "ok",
+      "plainText": "@Иванов И.И. привет"
+    },
+    {
+      "id": "ok-mention-all",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"mention\", \"attrs\": {\"kind\": \"all\", \"label\": \"все\"}}]}]}}",
+      "expect": "ok",
+      "plainText": "@все"
+    },
+    {
+      "id": "ok-emoji",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"ок \"}, {\"type\": \"emoji\", \"attrs\": {\"char\": \"👍\"}}]}]}}",
+      "expect": "ok",
+      "plainText": "ок 👍"
+    },
+    {
+      "id": "ok-emoji-zwj-sequence",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"emoji\", \"attrs\": {\"char\": \"👨\u200d👩\u200d👧\"}}]}]}}",
+      "expect": "ok",
+      "plainText": "👨\u200d👩\u200d👧"
+    },
+    {
+      "id": "ok-image-only",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"image\", \"attrs\": {\"attachmentId\": 5}}]}}",
+      "expect": "ok",
+      "plainText": ""
+    },
+    {
+      "id": "ok-attachment-after-text",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"смотри\"}]}, {\"type\": \"attachment\", \"attrs\": {\"attachmentId\": 9}}]}}",
+      "expect": "ok",
+      "plainText": "смотри\n"
+    },
+    {
+      "id": "ok-inline-image",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"a\"}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 1}}]}]}}",
+      "expect": "ok",
+      "plainText": "a"
+    },
+    {
+      "id": "ok-script-text-is-data",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"<script>alert(1)</script>\"}]}]}}",
+      "expect": "ok",
+      "plainText": "<script>alert(1)</script>"
+    },
+    {
+      "id": "ok-tab-and-newline-in-text",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"a\\tb\\nc\"}]}]}}",
+      "expect": "ok",
+      "plainText": "a\tb\nc"
+    },
+    {
+      "id": "ok-float-integers",
+      "doc": "{\"v\":1.0,\"doc\":{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"mention\",\"attrs\":{\"kind\":\"user\",\"userId\":1.0,\"label\":\"Сидорова А.В.\"}}]}]}}",
+      "expect": "ok",
+      "plainText": "@Сидорова А.В."
+    },
+    {
+      "id": "ok-exp-integer",
+      "doc": "{\"v\":1e0,\"doc\":{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"attrs\":{\"indent\":1e0},\"content\":[{\"type\":\"text\",\"text\":\"x\"}]}]}}",
+      "expect": "ok",
+      "plainText": "x"
+    },
+    {
+      "id": "ok-duplicate-key-last-wins-valid",
+      "doc": "{\"v\":1,\"doc\":{\"type\":\"doc\",\"content\":[{\"type\":\"script\",\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"x\"}]}]}}",
+      "expect": "ok",
+      "plainText": "x"
+    },
+    {
+      "id": "ok-depth-12",
+      "gen": {
+        "nestBlockquote": 9
+      },
+      "expect": "ok",
+      "plainLength": 1
+    },
+    {
+      "id": "ok-text-20000-chars",
+      "gen": {
+        "repeatChar": "а",
+        "times": 20000
+      },
+      "expect": "ok",
+      "plainLength": 20000
+    },
+    {
+      "id": "ok-nodes-5000",
+      "gen": {
+        "repeatNode": {
+          "type": "text",
+          "text": "а"
+        },
+        "times": 4998
+      },
+      "expect": "ok",
+      "plainLength": 4998
+    },
+    {
+      "id": "ok-mentions-100",
+      "gen": {
+        "repeatNode": {
+          "type": "mention",
+          "attrs": {
+            "kind": "user",
+            "userId": 1,
+            "label": "Я"
+          }
+        },
+        "times": 100
+      },
+      "expect": "ok",
+      "plainLength": 200
+    },
+    {
+      "id": "rj-node-html",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"html\", \"content\": []}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-node-script",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"script\"}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-node-iframe",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"iframe\", \"attrs\": {\"src\": \"https://srv-demo.example\"}}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-node-table",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"table\", \"content\": []}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-node-img-onerror",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"img\", \"attrs\": {\"onerror\": \"alert(1)\"}}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-node-reply",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"reply\", \"attrs\": {\"id\": 1}}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-node-type-missing",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"content\": []}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-node-type-not-string",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": 5}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-node-not-object",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [\"текст\"]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-node-null",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [null]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-attr-onclick",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\"}], \"attrs\": {\"onclick\": \"alert(1)\"}}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-attr-style",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\"}], \"attrs\": {\"style\": \"color:red\"}}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-attr-class",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\"}], \"attrs\": {\"class\": \"x\"}}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-image-src",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"image\", \"attrs\": {\"attachmentId\": 1, \"src\": \"http://srv-demo.example/a.png\"}}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-image-url-only",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"image\", \"attrs\": {\"url\": \"http://srv-demo.example/a.png\"}}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-image-no-id",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"image\"}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-attachment-src",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"attachment\", \"attrs\": {\"attachmentId\": 1, \"src\": \"x\"}}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-bullet-start",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"bulletList\", \"attrs\": {\"start\": 1}, \"content\": [{\"type\": \"listItem\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\"}]}]}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-attrs-on-listitem",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"bulletList\", \"content\": [{\"type\": \"listItem\", \"attrs\": {\"x\": 1}, \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\"}]}]}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-mark-unknown-color",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\", \"marks\": [{\"type\": \"textStyle\", \"attrs\": {\"color\": \"red\"}}]}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-mark-duplicate",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\", \"marks\": [{\"type\": \"bold\"}, {\"type\": \"bold\"}]}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-mark-sub-and-sup",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\", \"marks\": [{\"type\": \"subscript\"}, {\"type\": \"superscript\"}]}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-mark-not-array",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\", \"marks\": \"bold\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-mark-not-object",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\", \"marks\": [\"bold\"]}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-mark-extra-key",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\", \"marks\": [{\"type\": \"bold\", \"onclick\": \"x\"}]}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-mark-bold-with-attrs",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\", \"marks\": [{\"type\": \"bold\", \"attrs\": {\"x\": 1}}]}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-mark-link-no-attrs",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\", \"marks\": [{\"type\": \"link\"}]}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-mark-link-extra-attr",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\", \"marks\": [{\"type\": \"link\", \"attrs\": {\"href\": \"https://srv-demo.example\", \"target\": \"_blank\"}}]}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-mark-link-href-not-string",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\", \"marks\": [{\"type\": \"link\", \"attrs\": {\"href\": 5}}]}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-mark-on-codeblock-text",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"codeBlock\", \"content\": [{\"type\": \"text\", \"text\": \"а\", \"marks\": [{\"type\": \"bold\"}]}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-href-javascript",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\", \"marks\": [{\"type\": \"link\", \"attrs\": {\"href\": \"javascript:alert(1)\"}}]}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-href-javascript-mixed",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\", \"marks\": [{\"type\": \"link\", \"attrs\": {\"href\": \"JaVaScRiPt:alert(1)\"}}]}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-href-javascript-tab",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\", \"marks\": [{\"type\": \"link\", \"attrs\": {\"href\": \"java\\tscript:alert(1)\"}}]}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-href-javascript-entity",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\", \"marks\": [{\"type\": \"link\", \"attrs\": {\"href\": \"&#106;avascript:alert(1)\"}}]}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-href-data-html",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\", \"marks\": [{\"type\": \"link\", \"attrs\": {\"href\": \"data:text/html,<script>alert(1)</script>\"}}]}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-href-vbscript",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\", \"marks\": [{\"type\": \"link\", \"attrs\": {\"href\": \"vbscript:msgbox(1)\"}}]}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-href-file-triple-slash-drive",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\", \"marks\": [{\"type\": \"link\", \"attrs\": {\"href\": \"file:///C:/Windows/a.exe\"}}]}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-href-file-localhost",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\", \"marks\": [{\"type\": \"link\", \"attrs\": {\"href\": \"file://localhost/c$/a\"}}]}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-href-device-namespace",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\", \"marks\": [{\"type\": \"link\", \"attrs\": {\"href\": \"\\\\\\\\?\\\\C:\\\\a\"}}]}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-href-protocol-relative",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\", \"marks\": [{\"type\": \"link\", \"attrs\": {\"href\": \"//evil.example/x\"}}]}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-href-userinfo",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\", \"marks\": [{\"type\": \"link\", \"attrs\": {\"href\": \"https://user:pw@srv-demo.example/\"}}]}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-href-bidi",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\", \"marks\": [{\"type\": \"link\", \"attrs\": {\"href\": \"https://srv-demo.example/\u202eexe.txt\"}}]}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-href-drive-path",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\", \"marks\": [{\"type\": \"link\", \"attrs\": {\"href\": \"C:\\\\Windows\\\\a.exe\"}}]}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-href-relative",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\", \"marks\": [{\"type\": \"link\", \"attrs\": {\"href\": \"/x\"}}]}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-href-empty",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\", \"marks\": [{\"type\": \"link\", \"attrs\": {\"href\": \"\"}}]}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-level-0",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"heading\", \"attrs\": {\"level\": 0}, \"content\": [{\"type\": \"text\", \"text\": \"а\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-level-7",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"heading\", \"attrs\": {\"level\": 7}, \"content\": [{\"type\": \"text\", \"text\": \"а\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-level-missing",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"heading\", \"content\": [{\"type\": \"text\", \"text\": \"а\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-level-fraction",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"heading\", \"attrs\": {\"level\": 1.5}, \"content\": [{\"type\": \"text\", \"text\": \"а\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-indent-5",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\"}], \"attrs\": {\"indent\": 5}}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-indent-negative",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\"}], \"attrs\": {\"indent\": -1}}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-indent-string",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\"}], \"attrs\": {\"indent\": \"1\"}}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-align-justify",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\"}], \"attrs\": {\"textAlign\": \"justify\"}}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-attachment-id-0",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"attachment\", \"attrs\": {\"attachmentId\": 0}}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-attachment-id-negative",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"image\", \"attrs\": {\"attachmentId\": -1}}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-attachment-id-fraction",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"image\", \"attrs\": {\"attachmentId\": 1.5}}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-attachment-id-string",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"image\", \"attrs\": {\"attachmentId\": \"1\"}}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-attachment-id-unsafe",
+      "doc": "{\"v\":1,\"doc\":{\"type\":\"doc\",\"content\":[{\"type\":\"image\",\"attrs\":{\"attachmentId\":9007199254740993}}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-ordered-start-0",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"orderedList\", \"attrs\": {\"start\": 0}, \"content\": [{\"type\": \"listItem\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\"}]}]}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-wrapper-v2",
+      "doc": "{\"v\": 2, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-wrapper-v-missing",
+      "doc": "{\"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-wrapper-extra-key",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\"}]}]}, \"html\": \"<b>x</b>\"}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-wrapper-doc-missing",
+      "doc": "{\"v\":1}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-wrapper-array",
+      "doc": "[1]",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-root-not-doc",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\"}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-doc-nested",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\"}]}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-doc-empty-content",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": []}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-doc-content-string",
+      "doc": "{\"v\":1,\"doc\":{\"type\":\"doc\",\"content\":\"текст\"}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-doc-content-null",
+      "doc": "{\"v\":1,\"doc\":{\"type\":\"doc\",\"content\":null}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-doc-content-missing",
+      "doc": "{\"v\":1,\"doc\":{\"type\":\"doc\"}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-node-extra-key",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\"}], \"html\": \"<b>\"}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-attrs-array",
+      "doc": "{\"v\":1,\"doc\":{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"attrs\":[],\"content\":[{\"type\":\"text\",\"text\":\"а\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-attrs-string",
+      "doc": "{\"v\":1,\"doc\":{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"attrs\":\"x\",\"content\":[{\"type\":\"text\",\"text\":\"а\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-text-empty",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-text-missing",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-text-number",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": 5}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-text-with-content",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\", \"content\": []}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-text-in-doc-directly",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"text\", \"text\": \"а\"}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-paragraph-in-paragraph",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\"}]}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-paragraph-in-list",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"bulletList\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\"}]}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-listitem-in-doc",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"listItem\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\"}]}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-listitem-empty",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"bulletList\", \"content\": [{\"type\": \"listItem\", \"content\": []}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-list-empty",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"bulletList\", \"content\": []}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-blockquote-empty",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"blockquote\", \"content\": []}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-text-key-on-paragraph",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"text\": \"а\"}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-hardbreak-with-content",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"hardBreak\", \"content\": []}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-codeblock-two-texts",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"codeBlock\", \"content\": [{\"type\": \"text\", \"text\": \"а\"}, {\"type\": \"text\", \"text\": \"б\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-codeblock-paragraph-child",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"codeBlock\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\"}]}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-codeblock-language-bad",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"codeBlock\", \"attrs\": {\"language\": \"Bad Lang!\"}, \"content\": [{\"type\": \"text\", \"text\": \"а\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-codeblock-language-too-long",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"codeBlock\", \"attrs\": {\"language\": \"aaaaaaaaaaaaaaaaaaaaa\"}, \"content\": [{\"type\": \"text\", \"text\": \"а\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-mention-all-with-userid",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"mention\", \"attrs\": {\"kind\": \"all\", \"userId\": 1, \"label\": \"все\"}}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-mention-user-without-id",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"mention\", \"attrs\": {\"kind\": \"user\", \"label\": \"Иванов И.И.\"}}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-mention-user-id-0",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"mention\", \"attrs\": {\"kind\": \"user\", \"userId\": 0, \"label\": \"а\"}}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-mention-label-101",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"mention\", \"attrs\": {\"kind\": \"all\", \"label\": \"яяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяя\"}}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-mention-label-missing",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"mention\", \"attrs\": {\"kind\": \"all\"}}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-mention-kind-bad",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"mention\", \"attrs\": {\"kind\": \"group\", \"label\": \"а\"}}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-mention-label-control",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"mention\", \"attrs\": {\"kind\": \"all\", \"label\": \"а\\u0001\"}}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-mention-extra-attr",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"mention\", \"attrs\": {\"kind\": \"all\", \"label\": \"а\", \"href\": \"x\"}}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-emoji-lt",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"emoji\", \"attrs\": {\"char\": \"<\"}}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-emoji-amp",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"emoji\", \"attrs\": {\"char\": \"&\"}}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-emoji-quote",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"emoji\", \"attrs\": {\"char\": \"\\\"\"}}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-emoji-empty",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"emoji\", \"attrs\": {\"char\": \"\"}}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-emoji-17-chars",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"emoji\", \"attrs\": {\"char\": \"😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀\"}}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-emoji-control",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"emoji\", \"attrs\": {\"char\": \"\\u0007\"}}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-emoji-missing",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"emoji\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-depth-13",
+      "gen": {
+        "nestBlockquote": 10
+      },
+      "expect": "reject"
+    },
+    {
+      "id": "rj-nodes-5001",
+      "gen": {
+        "repeatNode": {
+          "type": "text",
+          "text": "а"
+        },
+        "times": 4999
+      },
+      "expect": "reject"
+    },
+    {
+      "id": "rj-text-20001-chars",
+      "gen": {
+        "repeatChar": "а",
+        "times": 20001
+      },
+      "expect": "reject"
+    },
+    {
+      "id": "rj-raw-over-262144-bytes",
+      "gen": {
+        "repeatChar": "a",
+        "times": 262200
+      },
+      "expect": "reject"
+    },
+    {
+      "id": "rj-mentions-101",
+      "gen": {
+        "repeatNode": {
+          "type": "mention",
+          "attrs": {
+            "kind": "user",
+            "userId": 1,
+            "label": "Я"
+          }
+        },
+        "times": 101
+      },
+      "expect": "reject"
+    },
+    {
+      "id": "rj-duplicate-key-last-wins-invalid",
+      "doc": "{\"v\":1,\"doc\":{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"type\":\"script\"}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-nul-in-text",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\\u0000б\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-control-u0008",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\\bб\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-control-u001f",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\\u001fб\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-control-u007f",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\u007fб\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-control-cr",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\\rб\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-json-invalid",
+      "doc": "{\"v\":1,\"doc\":",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-not-json",
+      "doc": "привет",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-empty-string",
+      "doc": "",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-lone-surrogate",
+      "doc": "{\"v\":1,\"doc\":{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"\\ud800\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-empty-paragraph-only",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": []}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-whitespace-only",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"  \\t \"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-hardbreak-only",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"hardBreak\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-two-empty-paragraphs",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\"}, {\"type\": \"paragraph\"}]}}",
+      "expect": "reject"
+    }
+  ]
 }
