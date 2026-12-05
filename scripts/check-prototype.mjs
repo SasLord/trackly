@@ -142,16 +142,219 @@ export const CONTRAST_PAIRS = [
 
 // ---------- общие помощники ----------
 
-/** Снимает <!-- -->, /* *\/ и // в script с сохранением длины и нумерации строк. */
-export function stripComments(src) {
-  const blank = (m) => m.replace(/[^\n]/g, ' ');
-  return src
-    .replace(/<!--[\s\S]*?-->/g, blank)
-    .replace(/\/\*[\s\S]*?\*\//g, blank)
-    .replace(/(^|[\s;{}(,])\/\/[^\n]*/g, (m, p) => p + ' '.repeat(m.length - p.length));
+const blankText = (s) => s.replace(/[^\n]/g, ' ');
+
+// ---------- разбор HTML на области (CR-01) ----------
+// Комментарий - понятие языка области: `<!-- -->` только в разметке, `/* */` в <style> и
+// <script>, `//` только в <script>. Строки (и шаблонные строки с `${}`), регулярные выражения
+// JS и значения атрибутов - не комментарии. Регэксп по всему файлу этого не различал:
+// `url(//host)` и `accept="*/*"` прятали код от V-01. Незакрытый комментарий НЕ снимается
+// (строже: всё, что за ним, остаётся видимым гейту).
+
+const JS_REGEX_PREV = new Set(['', '(', ',', '=', ':', '[', '!', '&', '|', '?', '{', '}', ';', '+', '-', '*', '%', '<', '>', '~', '^']);
+const JS_REGEX_KEYWORDS = new Set([
+  'return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'throw', 'case', 'do', 'else',
+  'yield', 'await',
+]);
+const isIdent = (c) => /[A-Za-z0-9_$]/.test(c);
+
+function skipQuoted(src, i, e, q) {
+  for (let j = i + 1; j < e; j++) {
+    const c = src[j];
+    if (c === '\\') j++;
+    else if (c === q) return j + 1;
+    else if (c === '\n' && q !== '`') return j; // незакрытая строка обрывается на переводе строки
+  }
+  return e;
 }
 
-const blankText = (s) => s.replace(/[^\n]/g, ' ');
+/** Литерал RegExp с позиции `/`; -1, если это не литерал (перевод строки до закрывающего `/`). */
+function skipJsRegex(src, i, e) {
+  let cls = false;
+  for (let j = i + 1; j < e; j++) {
+    const c = src[j];
+    if (c === '\n') return -1;
+    if (c === '\\') j++;
+    else if (cls) {
+      if (c === ']') cls = false;
+    } else if (c === '[') cls = true;
+    else if (c === '/') {
+      let k = j + 1;
+      while (k < e && /[a-z]/i.test(src[k])) k++;
+      return k;
+    }
+  }
+  return -1;
+}
+
+function scanJs(src, s, e, blanks) {
+  const tpl = []; // глубина `{` в момент входа в `${` шаблонной строки
+  let depth = 0;
+  let inTpl = false;
+  let prev = '';
+  let prevWord = '';
+  let i = s;
+  while (i < e) {
+    const c = src[i];
+    if (inTpl) {
+      if (c === '\\') i += 2;
+      else if (c === '`') {
+        inTpl = false;
+        prev = 'a';
+        prevWord = '';
+        i++;
+      } else if (c === '$' && src[i + 1] === '{') {
+        tpl.push(depth++);
+        inTpl = false;
+        prev = '{';
+        prevWord = '';
+        i += 2;
+      } else i++;
+      continue;
+    }
+    if (c === ' ' || c === '\t' || c === '\n' || c === '\r') {
+      i++;
+      continue;
+    }
+    if (c === '/' && src[i + 1] === '/') {
+      const nl = src.indexOf('\n', i);
+      const end = nl === -1 || nl > e ? e : nl;
+      blanks.push([i, end]);
+      i = end;
+      continue;
+    }
+    if (c === '/' && src[i + 1] === '*') {
+      const close = src.indexOf('*/', i + 2);
+      if (close !== -1 && close + 2 <= e) {
+        blanks.push([i, close + 2]);
+        i = close + 2;
+      } else i += 2;
+      continue;
+    }
+    if (c === '/') {
+      const k = JS_REGEX_PREV.has(prev) || JS_REGEX_KEYWORDS.has(prevWord) ? skipJsRegex(src, i, e) : -1;
+      if (k !== -1) {
+        i = k;
+        prev = 'a';
+      } else {
+        i++;
+        prev = '/';
+      }
+      prevWord = '';
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      i = skipQuoted(src, i, e, c);
+      prev = 'a';
+      prevWord = '';
+      continue;
+    }
+    if (c === '`') {
+      inTpl = true;
+      i++;
+      continue;
+    }
+    if (isIdent(c)) {
+      let k = i + 1;
+      while (k < e && isIdent(src[k])) k++;
+      prevWord = src.slice(i, k);
+      prev = 'a';
+      i = k;
+      continue;
+    }
+    if (c === '{') depth++;
+    else if (c === '}') {
+      depth--;
+      if (tpl.length && tpl[tpl.length - 1] === depth) {
+        tpl.pop();
+        inTpl = true;
+        i++;
+        continue;
+      }
+    }
+    prev = c;
+    prevWord = '';
+    i++;
+  }
+}
+
+function scanCss(src, s, e, blanks) {
+  let i = s;
+  while (i < e) {
+    const c = src[i];
+    if (c === '"' || c === "'") i = skipQuoted(src, i, e, c);
+    else if (c === '/' && src[i + 1] === '*') {
+      const close = src.indexOf('*/', i + 2);
+      if (close !== -1 && close + 2 <= e) {
+        blanks.push([i, close + 2]);
+        i = close + 2;
+      } else i += 2;
+    } else i++;
+  }
+}
+
+/**
+ * Области HTML: { blanks: [[от, до)] комментариев, scripts/styles: [{ start, end, attrs }] тел }.
+ * Тело <script>/<style> кончается на первом `</script`/`</style` - как у HTML-парсера,
+ * даже внутри строки JS.
+ */
+export function scanHtml(src) {
+  const blanks = [];
+  const scripts = [];
+  const styles = [];
+  const tagRe = /<([a-zA-Z][^\s/>]*)((?:"[^"]*"|'[^']*'|[^'">])*)>/y;
+  const n = src.length;
+  let i = 0;
+  while (i < n) {
+    const lt = src.indexOf('<', i);
+    if (lt === -1) break;
+    if (src.startsWith('<!--', lt)) {
+      const end = src.indexOf('-->', lt + 4);
+      if (end === -1) break; // незакрытый комментарий не снимаем
+      blanks.push([lt, end + 3]);
+      i = end + 3;
+      continue;
+    }
+    tagRe.lastIndex = lt;
+    const m = tagRe.exec(src);
+    if (!m) {
+      i = lt + 1;
+      continue;
+    }
+    i = lt + m[0].length;
+    const tag = m[1].toLowerCase();
+    if (tag !== 'script' && tag !== 'style') continue;
+    const closeRe = new RegExp(`</${tag}(?=[\\s/>])`, 'gi');
+    closeRe.lastIndex = i;
+    const c = closeRe.exec(src);
+    const end = c ? c.index : n;
+    if (tag === 'script') {
+      scripts.push({ start: i, end, attrs: m[2] });
+      scanJs(src, i, end, blanks);
+    } else {
+      styles.push({ start: i, end, attrs: m[2] });
+      scanCss(src, i, end, blanks);
+    }
+    i = end;
+  }
+  return { blanks, scripts, styles };
+}
+
+/** Снимает комментарии по правилам их области (см. scanHtml) с сохранением длины и строк. */
+export function stripComments(src) {
+  const { blanks } = scanHtml(src);
+  if (!blanks.length) return src;
+  blanks.sort((a, b) => a[0] - b[0]);
+  const parts = [];
+  let at = 0;
+  for (const [s, e] of blanks) {
+    if (s < at) continue;
+    parts.push(src.slice(at, s), blankText(src.slice(s, e)));
+    at = e;
+  }
+  parts.push(src.slice(at));
+  return parts.join('');
+}
 
 /** Границы секции по маркерам в сыром тексте: { start, end, closed } либо null. */
 export function sectionRange(src, name) {
@@ -818,6 +1021,8 @@ const ST_AVATARS = ['#B3261E', '#1F5FBF', '#2E7D32', '#7B1FA2', '#C2185B', '#006
 const stBlock = (sel, map) =>
   `${sel}{${Object.entries(map).map(([k, v]) => `${k}:${v};`).join('')}}`;
 const stSlot = (n) => `<i data-slot="${n}"></i>`;
+/** Число свободных слотов s1..sN в разметке базы index.html: по одному на мутанта. */
+const ST_SLOTS = 40;
 
 function stTokens(dirs) {
   const av = Object.fromEntries(ST_AVATARS.map((c, i) => [`--lk-avatar-${i + 1}`, c]));
@@ -832,7 +1037,7 @@ function stTokens(dirs) {
 }
 
 function stScreens(ids) {
-  return ids.map((id) => `<div data-screen="${id}">${id === 'S-19' ? stSlot('s19') : ''}</div>`).join('\n');
+  return ids.map((id) => `<div data-screen="${id}">${id === 'S-19' ? stSlot('scr-19') : ''}</div>`).join('\n');
 }
 
 export function selftestBaseIndex() {
@@ -867,8 +1072,7 @@ export function selftestBaseIndex() {
     '<div data-keys="all">',
     ...KEY_STRINGS_INDEX.map((s) => `<p>${s}</p>`),
     '</div>',
-    stSlot('s1'), stSlot('s2'), stSlot('s3'), stSlot('s4'), stSlot('s5'), stSlot('s6'),
-    stSlot('s7'), stSlot('s8'),
+    ...Array.from({ length: ST_SLOTS }, (_, k) => stSlot(`s${k + 1}`)),
     '<!-- @endsection: screens -->',
     '<!-- @section: about -->',
     '<section id="about"><p>Версия 1.5.0</p><p>Эмодзи: Twemoji, лицензия CC-BY 4.0</p>' + stSlot('about') + '</section>',
@@ -925,6 +1129,15 @@ export function selftestMutants() {
     { name: '@import', file: I, edits: [slot('s3', '<style>@import url(x.css);</style>')], rule: 'V-01', msg: '@import запрещён' },
     { name: 'http-хост в img', file: I, edits: [slot('s4', '<img src="https://cdn.example.org/a.svg" alt="">')], rule: 'V-01', msg: 'внешняя картинка запрещена' },
     { name: 'data:-картинка', file: I, edits: [slot('s5', '<img src="data:image/png;base64,AAAA" alt="">')], rule: 'V-01', msg: 'data:-URI запрещён' },
+    // CR-01: комментарий - понятие языка области; эти вставки прятали код от прежнего stripComments
+    { name: 'url(//…) в CSS', file: I, edits: [slot('s9', '<style>.m{background:url(//cdn.example.org/x.svg)}</style>')], rule: 'V-01', msg: 'url(//…) запрещён' },
+    { name: 'accept="*/*" в разметке, затем fetch', file: I, edits: [slot('s10', '<input type="file" accept="*/*">'), ['var syn=1;', "var syn=1; fetch('x'); /* конец */"]], rule: 'V-01', msg: 'fetch() запрещён' },
+    { name: 'строка "/*" в JS, затем fetch', file: I, edits: [['var syn=1;', "var syn=\"/*\"; fetch('x'); var syt=\"*/\";"]], rule: 'V-01', msg: 'fetch() запрещён' },
+    { name: 'регэксп с /* в JS, затем fetch', file: I, edits: [['var syn=1;', "var syn=/a\\/*/.test('a'); fetch('x'); /* конец */"]], rule: 'V-01', msg: 'fetch() запрещён' },
+    { name: 'шаблонная строка ${}//, затем fetch', file: I, edits: [['var syn=1;', "var syn=`${1}//`; fetch('x');"]], rule: 'V-01', msg: 'fetch() запрещён' },
+    { name: '<link rel=stylesheet>', file: I, edits: [slot('s11', '<link rel="stylesheet" href="x.css">')], rule: 'V-01', msg: 'внешний stylesheet запрещён' },
+    { name: 'WebSocket', file: I, edits: [['var syn=1;', "var syn=1; new WebSocket('wss://trackly.example.local');"]], rule: 'V-01', msg: 'WebSocket() запрещён' },
+    { name: 'type=module', file: I, edits: [slot('s12', '<script type="module">var q=1;</script>')], rule: 'V-01', msg: 'type="module" запрещён' },
     { name: 'iframe', file: I, edits: [slot('s6', '<iframe></iframe>')], rule: 'V-01', msg: 'iframe/object/embed/base запрещены' },
     { name: 'дубль id', file: I, edits: [['id="uniq-b"', 'id="uniq-a"']], rule: 'V-02', msg: 'дубль id="uniq-a"' },
     { name: 'синтаксис inline-скрипта', file: I, edits: [['var syn=1;', 'var syn=;']], rule: 'V-02', msg: 'синтаксис inline-скрипта' },
@@ -942,7 +1155,7 @@ export function selftestMutants() {
     { name: 'e-mail', file: I, edits: [slot('m2', '<p>user@trackly.example.local</p>')], rule: 'V-07', msg: 'e-mail недопустим' },
     { name: 'IPv4', file: I, edits: [slot('m3', '<p>10.20.30.40</p>')], rule: 'V-07', msg: 'IPv4 недопустим' },
     { name: 'слово «канал» в about', file: I, edits: [slot('about', '<p>канал обновлений</p>')], rule: 'V-08', msg: 'слово «канал»' },
-    { name: 'слово «стабильн» на S-19', file: I, edits: [slot('s19', '<p>стабильная версия</p>')], rule: 'V-08', msg: 'слово «стабильн»' },
+    { name: 'слово «стабильн» на S-19', file: I, edits: [slot('scr-19', '<p>стабильная версия</p>')], rule: 'V-08', msg: 'слово «стабильн»' },
     // якорь — целый блок A/light: после поправки Рубежа 1 значение повторяется в трёх направлениях
     {
       name: 'токен --lk-text-3 ниже порога',
@@ -970,6 +1183,9 @@ export function selftestCounters() {
   return [
     { name: 'URL в HTML-комментарии', file: 'index.html', edits: [[stSlot('s1'), '<!-- https://cdn.example.org/x.js -->']] },
     { name: 'https в placeholder', file: 'index.html', edits: [[stSlot('s2'), '<input placeholder="https://trackly.example.local/x">']] },
+    { name: 'URL и fetch в // комментарии JS', file: 'index.html', edits: [['var syn=1;', 'var syn=1; // https://github.com/x fetch(1)']] },
+    { name: 'url(//) и @import в CSS-комментарии', file: 'index.html', edits: [[stSlot('s3'), '<style>/* url(//x) @import */ .m{color:red}</style>']] },
+    { name: 'accept="*/*" без кода', file: 'index.html', edits: [[stSlot('s4'), '<input type="file" accept="*/*">']] },
     { name: 'вымышленное ФИО', file: 'index.html', edits: [[stSlot('m1'), '<p>Сидорова А.В.</p>']] },
   ];
 }
