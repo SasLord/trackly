@@ -117,6 +117,23 @@ fn build_conversation_dto(
 }
 
 /// Сводка одной беседы глазами `user_id`; участие обязательно (иначе NotFound).
+/// Последнее сообщение для превью: исключённому — окно со снимком ревизии (D-13),
+/// остальным — обычное окно.
+fn preview_last_on(
+    repo: &SqliteImRepository,
+    conn: &rusqlite::Connection,
+    conv_id: i64,
+    w: &trackly_core::domain::im::VisibleWindow,
+    left: bool,
+) -> Result<Option<trackly_infra::repos::im_sqlite::ImMessageRow>, AppError> {
+    let v = if left {
+        repo.left_view_last_page_on(conn, conv_id, w, 1)?
+    } else {
+        repo.messages_last_page_on(conn, conv_id, w, 1)?
+    };
+    Ok(v.into_iter().next_back())
+}
+
 fn conversation_dto_on(
     conn: &rusqlite::Connection,
     user_id: i64,
@@ -140,7 +157,7 @@ fn conversation_dto_on(
     };
     let left = m.left_at_utc.is_some() && m.left_seq.is_some();
     let w = member_window(m.visible_from_seq, if left { m.left_seq } else { None });
-    let last = repo.messages_last_page_on(conn, conv_id, &w, 1)?.pop();
+    let last = preview_last_on(&repo, conn, conv_id, &w, left)?;
     let pinned = repo.pins_of_user_on(conn, user_id)?.get(&conv_id).copied();
     let last_seq = if left {
         m.left_seq.unwrap_or(conv.last_seq)
@@ -812,7 +829,7 @@ impl ImService {
                 };
                 let left = m.left_at_utc.is_some() && m.left_seq.is_some();
                 let w = member_window(m.visible_from_seq, if left { m.left_seq } else { None });
-                let last = repo.messages_last_page_on(&tx, conv.id, &w, 1)?.pop();
+                let last = preview_last_on(&repo, &tx, conv.id, &w, left)?;
                 let last_seq = if left {
                     m.left_seq.unwrap_or(conv.last_seq)
                 } else {
@@ -872,12 +889,9 @@ impl ImService {
                 let cursor = cursors.get(&conv.id).copied();
                 let (messages, reload, last_seq, read_only) = match m.left_seq {
                     // D-06: исключённый видит только окно [visible_from, left_seq].
-                    // Дельта rev > cursor допустима: запрос ограничен окном
-                    // (hi_seq и max_rev = left_seq), поэтому сообщения после выхода
-                    // и правки после выхода не просачиваются (D-05). Сообщение,
-                    // изменённое после выхода, из окна выпадает, и копия клиента
-                    // остаётся замороженной: принятое ограничение Фазы 43, снимок
-                    // ревизии или надгробие добавит Фаза 47.
+                    // Окно строится left_view_*: сообщения после выхода не отдаются
+                    // (D-05), а сообщение, изменённое после выхода, приходит снимком
+                    // ревизии на left_seq либо надгробием (D-13, ADR 0003 §8).
                     // CR-01: сводка read_only отдаётся на каждый sync, признак
                     // «знаю о выходе» в курсор не вводится (контракт Link).
                     Some(left_seq) if m.left_at_utc.is_some() => {
@@ -885,31 +899,26 @@ impl ImService {
                         match cursor {
                             Some(c) if c >= left_seq => (Vec::new(), false, left_seq, true),
                             Some(c) => {
-                                let n = repo.count_after_rev_on(&tx, conv.id, c, &w)?;
-                                if n > SYNC_RELOAD_THRESHOLD {
+                                let delta = repo.left_view_after_rev_on(
+                                    &tx,
+                                    conv.id,
+                                    c,
+                                    &w,
+                                    SYNC_RELOAD_THRESHOLD + 1,
+                                )?;
+                                if delta.len() as i64 > SYNC_RELOAD_THRESHOLD {
                                     (
-                                        repo.messages_last_page_on(&tx, conv.id, &w, limit)?,
+                                        repo.left_view_last_page_on(&tx, conv.id, &w, limit)?,
                                         true,
                                         left_seq,
                                         true,
                                     )
                                 } else {
-                                    (
-                                        repo.messages_after_rev_on(
-                                            &tx,
-                                            conv.id,
-                                            c,
-                                            &w,
-                                            SYNC_RELOAD_THRESHOLD,
-                                        )?,
-                                        false,
-                                        left_seq,
-                                        true,
-                                    )
+                                    (delta, false, left_seq, true)
                                 }
                             }
                             None => (
-                                repo.messages_last_page_on(&tx, conv.id, &w, limit)?,
+                                repo.left_view_last_page_on(&tx, conv.id, &w, limit)?,
                                 true,
                                 left_seq,
                                 true,
@@ -963,7 +972,8 @@ impl ImService {
                     m.visible_from_seq,
                     if read_only { m.left_seq } else { None },
                 );
-                let last = repo.messages_last_page_on(&tx, conv.id, &w, 1)?.pop();
+                let left_now = m.left_at_utc.is_some() && m.left_seq.is_some();
+                let last = preview_last_on(&repo, &tx, conv.id, &w, left_now)?;
                 out.push(ImSyncConversationDto {
                     conversation: build_conversation_dto(
                         &conv,

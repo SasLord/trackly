@@ -218,11 +218,15 @@ async fn edit_after_leaving_is_not_delivered() {
     tamper(&ctx, conv, 2, 10, "правка после выхода").await;
     let r = ctx.im.sync(&me, &req(&[])).await.unwrap();
     let seqs: Vec<i64> = r.conversations[0].messages.iter().map(|m| m.seq).collect();
-    assert_eq!(seqs, vec![1, 3], "изменённое после выхода не отдаётся");
+    assert_eq!(seqs, vec![1, 2, 3], "D-13: сообщение остаётся в окне");
     assert!(r.conversations[0]
         .messages
         .iter()
         .all(|m| m.body_text != "правка после выхода"));
+    // Снимка нет: вместо нового текста надгробие.
+    let m2 = &r.conversations[0].messages[1];
+    assert_eq!(m2.body_json, r#"{"v":1,"tombstone":true}"#);
+    assert_eq!(m2.body_text, "");
     // Остальные участники правку видят.
     let other = ctx
         .im
@@ -315,4 +319,133 @@ async fn removed_member_over_threshold_reloads_within_window() {
     assert!(c.reload && c.conversation.read_only);
     assert!(c.messages.len() <= 50);
     assert_eq!(c.messages.last().unwrap().seq, 205);
+}
+
+/// Правка после выхода с записью снимка (как будет делать Фаза 50).
+async fn edit_with_snapshot(ctx: &AppCtx, conv: i64, seq: i64, rev: i64, text: &str) {
+    let text = text.to_string();
+    ctx.writer
+        .execute(move |conn| {
+            let id: i64 = conn
+                .query_row(
+                    "SELECT id FROM im_messages WHERE conversation_id = ?1 AND seq = ?2",
+                    params![conv, seq],
+                    |r| r.get(0),
+                )
+                .map_err(map_rusqlite)?;
+            trackly_infra::repos::SqliteImRepository.snapshot_message_revision_on(
+                conn,
+                id,
+                1_700_000_000,
+            )?;
+            conn.execute(
+                "UPDATE im_messages SET rev = ?2, body_text = ?3, body_json = ?3 WHERE id = ?1",
+                params![id, rev, text],
+            )
+            .map_err(map_rusqlite)?;
+            conn.execute(
+                "UPDATE im_conversations SET last_seq = MAX(last_seq, ?2) WHERE id = ?1",
+                params![conv, rev],
+            )
+            .map_err(map_rusqlite)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+/// D-13: правка после выхода (дважды) не меняет то, что видит исключённый.
+#[tokio::test]
+async fn removed_member_sees_snapshot_after_repeated_edits() {
+    let (ctx, _d) = build_ctx().await;
+    let a = seed_user(&ctx, "is_a10", "Иванов И.И.", "employee").await;
+    let b = seed_user(&ctx, "is_b10", "Петров П.П.", "employee").await;
+    let conv = ctx
+        .im
+        .create_conversation(a, "room", Some("Отдел"), &[b])
+        .await
+        .unwrap();
+    say(&ctx, a, conv, 3).await;
+    ctx.im.remove_member(conv, b).await.unwrap();
+    edit_with_snapshot(&ctx, conv, 2, 10, "новый-текст-1").await;
+    edit_with_snapshot(&ctx, conv, 2, 11, "новый-текст-2").await;
+    let me = ident(b, Role::Employee);
+    let r = ctx.im.sync(&me, &req(&[])).await.unwrap();
+    let m2 = r.conversations[0]
+        .messages
+        .iter()
+        .find(|m| m.seq == 2)
+        .unwrap();
+    assert_eq!(m2.body_text, "сообщение 1");
+    assert!(m2.rev <= 3);
+    assert!(r.conversations[0]
+        .messages
+        .iter()
+        .all(|m| !m.body_text.contains("новый-текст") && !m.body_json.contains("новый-текст")));
+    // Дельта с отстающим курсором: сообщение 2 (эффективный rev 2) не повторяется.
+    let d = ctx.im.sync(&me, &req(&[(conv, 2)])).await.unwrap();
+    let dseqs: Vec<i64> = d.conversations[0].messages.iter().map(|m| m.seq).collect();
+    assert_eq!(dseqs, vec![3]);
+}
+
+/// D-13: превью в im_list у исключённого не показывает правку после выхода.
+#[tokio::test]
+async fn removed_member_list_preview_shows_pre_edit_text() {
+    let (ctx, _d) = build_ctx().await;
+    let a = seed_user(&ctx, "is_a11", "Иванов И.И.", "employee").await;
+    let b = seed_user(&ctx, "is_b11", "Петров П.П.", "employee").await;
+    let conv = ctx
+        .im
+        .create_conversation(a, "room", Some("Отдел"), &[b])
+        .await
+        .unwrap();
+    say(&ctx, a, conv, 2).await;
+    ctx.im.remove_member(conv, b).await.unwrap();
+    edit_with_snapshot(&ctx, conv, 2, 10, "тайная правка").await;
+    let l = ctx.im.list(&ident(b, Role::Employee)).await.unwrap();
+    let last = l.conversations[0].last_message.as_ref().unwrap();
+    assert_eq!(last.body_text, "сообщение 1");
+    // Остальные видят правку.
+    let l = ctx.im.list(&ident(a, Role::Employee)).await.unwrap();
+    assert_eq!(
+        l.conversations[0].last_message.as_ref().unwrap().body_text,
+        "тайная правка"
+    );
+}
+
+/// D-11: вернувшийся видит всю историю, включая время отсутствия; непрочитанные
+/// считаются только после возврата.
+#[tokio::test]
+async fn returned_member_sees_full_history_and_unread_starts_at_return() {
+    let (ctx, _d) = build_ctx().await;
+    let a = seed_user(&ctx, "is_a12", "Иванов И.И.", "employee").await;
+    let b = seed_user(&ctx, "is_b12", "Петров П.П.", "employee").await;
+    let conv = ctx
+        .im
+        .create_conversation(a, "room", Some("Отдел"), &[b])
+        .await
+        .unwrap();
+    say(&ctx, a, conv, 2).await;
+    ctx.im.remove_member(conv, b).await.unwrap();
+    say(&ctx, a, conv, 3).await; // время отсутствия: seq 3..5
+    let owner = ident(a, Role::Employee);
+    ctx.im.members_add(&owner, conv, &[b]).await.unwrap();
+    let me = ident(b, Role::Employee);
+
+    let r = ctx.im.sync(&me, &req(&[])).await.unwrap();
+    let c = &r.conversations[0];
+    let seqs: Vec<i64> = c.messages.iter().map(|m| m.seq).collect();
+    let all_seqs: Vec<i64> = (1..=c.conversation.last_seq).filter(|s| *s <= 5).collect();
+    assert!(all_seqs.iter().all(|s| seqs.contains(s)), "{seqs:?}");
+    assert!(!c.conversation.read_only);
+    assert_eq!(c.conversation.left_seq, None);
+    assert_eq!(c.conversation.last_read_seq, c.conversation.last_seq);
+
+    // Новое сообщение после возврата приходит дельтой и растит last_seq.
+    let before = c.conversation.last_seq;
+    say(&ctx, a, conv, 1).await;
+    let d = ctx.im.sync(&me, &req(&[(conv, before)])).await.unwrap();
+    assert_eq!(d.conversations[0].conversation.last_seq, before + 1);
+    assert_eq!(d.conversations[0].messages.len(), 1);
+    assert!(!d.conversations[0].reload);
 }
