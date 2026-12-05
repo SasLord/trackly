@@ -817,13 +817,13 @@ button.lk-file:hover{background:var(--lk-sunken)}
 .trkdesk{display:none;flex:1;min-width:0;position:relative;justify-content:center;align-items:flex-start;padding:24px 16px 72px}
 .stage[data-surface="trackly"] .trkdesk{display:flex}
 .stage[data-surface="trackly"] .desk{display:none}
-.tr-shell{position:absolute;left:0;top:0;width:1000px;height:700px;transform-origin:0 0;display:grid;grid-template-columns:232px minmax(0,1fr);grid-template-rows:52px minmax(0,1fr);
+.tr-shell{position:absolute;left:0;top:0;width:1000px;height:700px;transform-origin:0 0;display:grid;grid-template-columns:232px minmax(0,1fr);grid-template-rows:auto 52px minmax(0,1fr);
   background:var(--tr-bg);color:var(--tr-text-primary);font:400 14px/1.5 "Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;
   border:1px solid var(--tr-border-strong);border-radius:10px;overflow:hidden;box-shadow:var(--tr-elev-4)}
 .tr-shell[data-role="employee"]{grid-template-columns:184px minmax(0,1fr)}
 .stage[data-size="min"] .tr-shell{width:720px;height:500px;grid-template-columns:200px minmax(0,1fr)}
 .stage[data-size="min"] .tr-shell[data-role="employee"]{grid-template-columns:160px minmax(0,1fr)}
-.tr-side{grid-row:1/3;display:flex;flex-direction:column;min-width:0;background:var(--tr-surface);border-right:1px solid var(--tr-border)}
+.tr-side{grid-column:1;grid-row:2/4;display:flex;flex-direction:column;min-width:0;background:var(--tr-surface);border-right:1px solid var(--tr-border)}
 .tr-brand{flex:none;height:52px;display:flex;align-items:center;gap:8px;padding:0 16px;border-bottom:1px solid var(--tr-border);font-size:16px;font-weight:600;color:var(--tr-text-primary)}
 .tr-mark{width:28px;height:28px;display:grid;place-items:center;border-radius:6px;background:var(--tr-accent);color:var(--tr-on-accent);font-weight:700}
 .tr-nav{display:grid;gap:2px;align-content:start;padding:8px;overflow:auto}
@@ -833,7 +833,7 @@ button.lk-file:hover{background:var(--lk-sunken)}
 .tr-ni svg{flex:none;width:18px;height:18px;display:block}
 .tr-ni .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tr-badge{min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:var(--tr-accent);color:var(--tr-on-accent);font-size:12px;font-weight:600;line-height:20px;text-align:center;font-variant-numeric:tabular-nums}
-.tr-top{display:flex;align-items:center;gap:12px;padding:0 16px;background:var(--tr-surface);border-bottom:1px solid var(--tr-border);min-width:0}
+.tr-top{grid-column:2;grid-row:2;display:flex;align-items:center;gap:12px;padding:0 16px;background:var(--tr-surface);border-bottom:1px solid var(--tr-border);min-width:0}
 .tr-title{margin:0;font-size:16px;font-weight:600;color:var(--tr-text-primary)}
 .tr-sp{flex:1;min-width:0}
 .tr-seg{display:inline-flex;border:1px solid var(--tr-border-strong);border-radius:6px;overflow:hidden}
@@ -843,12 +843,113 @@ button.lk-file:hover{background:var(--lk-sunken)}
 .tr-user{display:flex;align-items:center;gap:8px;color:var(--tr-text-secondary);font-weight:600}
 .tr-ava{width:28px;height:28px;display:grid;place-items:center;border-radius:50%;background:var(--tr-accent-soft);color:var(--tr-accent-text);font-size:12px;font-weight:600}
 .tr-side :focus-visible,.tr-top :focus-visible{outline:2px solid var(--tr-accent);outline-offset:2px}
-.tr-main{position:relative;min-width:0;min-height:0}
+.tr-main{grid-column:2;grid-row:3;position:relative;min-width:0;min-height:0;display:flex;flex-direction:column}
 /* остров: токены --lk-* приходят только от .lk-root[data-dir][data-theme] самого острова */
-.lk-island{position:absolute;inset:0;overflow:hidden;container-type:inline-size;container-name:win;background:var(--lk-bg);color:var(--lk-text)}
+.lk-island{position:relative;flex:1 1 0;min-height:0;overflow:hidden;container-type:inline-size;container-name:win;background:var(--lk-bg);color:var(--lk-text)}
 .lk-island .lk-hdr{display:none}
 .lk-island .lk-app{grid-template-rows:auto minmax(0,1fr)}
 @container win (max-width:560px){.lk-island .lk-app{--lk-sbw:200px;--lk-pnw:240px}}
+
+/* ---------- S-23: «Link → Модерация» в Trackly (--tr-*), баннер расследования, остров только для чтения ---------- */
+.tr-shell [hidden]{display:none!important}
+.tr-inv{grid-column:1/-1;grid-row:1;display:flex;align-items:center;gap:10px;min-height:40px;min-width:0;padding:4px 16px;
+  background:linear-gradient(var(--tr-warning-soft),var(--tr-warning-soft)),var(--tr-surface);color:var(--tr-warning-text);border-bottom:1px solid var(--tr-warning-muted-border);font-weight:600}
+.tr-inv .ic{flex:none}
+.tr-inv .tx{flex:1;min-width:0}
+.tr-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 14px;border:1px solid transparent;border-radius:6px;font:inherit;font-weight:600;line-height:1;cursor:pointer;white-space:nowrap}
+.tr-btn--primary{background:var(--tr-accent);color:var(--tr-on-accent)}
+.tr-btn--primary:hover{background:var(--tr-accent-hover)}
+.tr-btn--secondary{background:var(--tr-surface);color:var(--tr-text-primary);border-color:var(--tr-border-strong)}
+.tr-btn--secondary:hover{background:var(--tr-row-hover)}
+.tr-btn--danger{background:var(--tr-danger);color:var(--tr-text-inverse)}
+.tr-btn--danger:hover{background:var(--tr-danger-hover)}
+.tr-btn--ghost{background:transparent;color:var(--tr-accent-text)}
+.tr-btn--ghost:hover{background:var(--tr-row-hover)}
+.tr-btn--ghost-danger{background:transparent;color:var(--tr-danger-text)}
+.tr-btn--ghost-danger:hover{background:var(--tr-danger-soft)}
+.tr-btn--sm{height:28px;padding:0 10px}
+.tr-btn:disabled{background:var(--tr-n-100);color:var(--tr-text-disabled);border-color:transparent;cursor:not-allowed}
+.tr-btn--icon{width:28px;padding:0;background:transparent;color:var(--tr-text-secondary)}
+.tr-btn--icon:hover{background:var(--tr-row-hover)}
+.tr-shell button:focus-visible,.tr-shell [role="combobox"]:focus-visible,.tr-shell [tabindex="-1"]:focus-visible{outline:2px solid var(--tr-accent);outline-offset:2px}
+.tr-page{flex:1 1 0;min-height:0;overflow:auto;padding:16px 24px 24px;display:flex;flex-direction:column;gap:12px;background:var(--tr-bg)}
+.stage[data-size="min"] .tr-page{padding:12px 12px 16px}
+.tr-invbar{flex:none;display:flex;align-items:center;gap:8px;height:40px;padding:0 12px;background:var(--tr-surface);border-bottom:1px solid var(--tr-border);color:var(--tr-text-secondary)}
+.tr-invbar .crumb{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tr-tabs{flex:none;display:flex;gap:2px;border-bottom:1px solid var(--tr-border);overflow-x:auto;scrollbar-width:none}
+.tr-tab{flex:none;height:36px;padding:0 12px;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;background:transparent;color:var(--tr-text-secondary);font:inherit;font-weight:600;cursor:pointer;white-space:nowrap}
+.tr-tab:hover{color:var(--tr-text-primary)}
+.tr-tab[aria-selected="true"]{color:var(--tr-accent-text);border-bottom-color:var(--tr-accent)}
+.tr-tabs--sub .tr-tab{height:32px;font-weight:500}
+.tr-tabs--sub .tr-tab[aria-selected="true"]{font-weight:600}
+.tr-panel{display:flex;flex-direction:column;gap:12px;min-width:0}
+.tr-panel:focus{outline:none}
+.tr-card{background:var(--tr-surface);border:1px solid var(--tr-border);border-radius:8px;overflow:auto;min-width:0}
+.tr-card-pad{padding:16px 20px;display:grid;gap:12px;justify-items:start}
+.tr-card-pad h3,.tr-empty h3{margin:0;font-size:16px;font-weight:600;color:var(--tr-text-primary)}
+.tr-card-pad p,.tr-empty p{margin:0;color:var(--tr-text-secondary)}
+.tr-card-pad .lead{color:var(--tr-text-primary)}
+.tr-card-act{display:flex;gap:8px;flex-wrap:wrap}
+.tr-tbl{width:100%;border-collapse:collapse}
+.tr-tbl th{padding:8px 12px;text-align:left;font-size:12px;font-weight:600;color:var(--tr-text-secondary);background:var(--tr-group);border-bottom:1px solid var(--tr-border)}
+.tr-tbl td{padding:8px 12px;vertical-align:middle;border-bottom:1px solid var(--tr-border);overflow-wrap:break-word}
+.tr-tbl .dt span{display:block;white-space:nowrap}
+.tr-tbl .dt span+span{color:var(--tr-text-secondary)}
+.tr-tbl tbody tr:last-child td{border-bottom:0}
+.tr-tbl tbody tr:not(.tr-exp):hover td{background:var(--tr-row-hover)}
+.tr-tbl .num{font-variant-numeric:tabular-nums}
+.tr-tbl td.act,.tr-tbl th.act{text-align:right;width:1%}
+.tr-acts{display:flex;flex-direction:column;align-items:flex-end;gap:2px}
+.stage[data-size="min"] .tr-tab{padding:0 8px}
+.stage[data-size="min"] .tr-tbl th,.stage[data-size="min"] .tr-tbl td{padding:8px 6px}
+.stage[data-size="min"] .tr-tbl .tr-btn--sm{padding:0 6px}
+.tr-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.tr-exp td{background:var(--tr-surface-sunken)!important}
+.tr-exp .lbl{display:block;margin-bottom:2px;font-size:12px;font-weight:600;color:var(--tr-text-secondary)}
+.tr-exp .tx{margin:0;color:var(--tr-text-primary);white-space:pre-wrap}
+.tr-bdg{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 8px;border-radius:10px;font-size:12px;font-weight:600;white-space:nowrap;background:var(--tr-surface-sunken);color:var(--tr-text-secondary)}
+.tr-bdg--warn{background:var(--tr-warning-soft);color:var(--tr-warning-text)}
+.tr-bdg--ok{background:var(--tr-success-soft);color:var(--tr-success-text)}
+.tr-lnk{padding:0;border:0;background:transparent;color:var(--tr-accent-text);font:inherit;font-weight:600;text-align:left;cursor:pointer}
+.tr-lnk:hover{text-decoration:underline}
+.tr-who{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.tr-muted{color:var(--tr-text-secondary)}
+.tr-empty{display:grid;justify-items:center;gap:4px;padding:40px 16px;text-align:center}
+.tr-layers{position:absolute;inset:0;z-index:40;pointer-events:none}
+.tr-layers>*{pointer-events:auto}
+.tr-scrim{position:absolute;inset:0;display:grid;place-items:center;background:var(--tr-overlay)}
+.tr-dlg{display:flex;flex-direction:column;width:480px;max-width:calc(100% - 32px);max-height:calc(100% - 32px);background:var(--tr-surface-raised);color:var(--tr-text-primary);border:1px solid var(--tr-border);border-radius:10px;box-shadow:var(--tr-elev-4)}
+.tr-dlg-h{margin:0;padding:16px 20px 8px;font-size:18px;font-weight:600}
+.tr-dlg-b{padding:4px 20px 12px;display:grid;gap:12px;color:var(--tr-text-secondary)}
+.tr-dlg-b p{margin:0}
+.tr-dlg-f{display:flex;justify-content:flex-end;gap:8px;padding:8px 20px 16px}
+.tr-menu{position:absolute;min-width:200px;padding:4px;background:var(--tr-surface-raised);border:1px solid var(--tr-border);border-radius:8px;box-shadow:var(--tr-elev-3)}
+.tr-mi{display:block;width:100%;height:32px;padding:0 10px;border:0;border-radius:4px;background:transparent;color:var(--tr-text-primary);font:inherit;text-align:left;cursor:pointer}
+.tr-mi:hover,.tr-mi:focus-visible{background:var(--tr-row-hover)}
+.tr-mi.danger{color:var(--tr-danger-text)}
+.tr-fld{display:grid;gap:6px}
+.tr-lbl{font-size:12px;font-weight:600;color:var(--tr-text-secondary)}
+.tr-dd{position:relative}
+.tr-dd-b{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;height:36px;padding:0 10px;border:1px solid var(--tr-border-strong);border-radius:6px;background:var(--tr-surface);color:var(--tr-text-primary);font:inherit;text-align:left;cursor:pointer}
+.tr-dd-b[aria-expanded="true"]{border-color:var(--tr-accent)}
+.tr-dd-b .ph{color:var(--tr-text-tertiary)}
+.tr-dd-b .ic{flex:none;color:var(--tr-text-secondary)}
+.tr-dd-l{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:5;max-height:200px;overflow:auto;padding:4px;background:var(--tr-surface-raised);border:1px solid var(--tr-border);border-radius:6px;box-shadow:var(--tr-elev-3)}
+.tr-dd-o{display:flex;align-items:center;gap:8px;min-height:32px;padding:0 8px;border-radius:4px;color:var(--tr-text-primary);cursor:pointer}
+.tr-dd-o.act{background:var(--tr-row-hover)}
+.tr-dd-o[aria-selected="true"]{color:var(--tr-accent-text);font-weight:600}
+.tr-dd-o .ic{margin-left:auto}
+.tr-toasts{position:absolute;right:16px;bottom:16px;z-index:60;display:grid;gap:8px;justify-items:end;pointer-events:none}
+.tr-toast{display:flex;align-items:center;gap:8px;max-width:360px;padding:10px 14px;background:var(--tr-surface-raised);color:var(--tr-text-primary);border:1px solid var(--tr-border);border-left:3px solid var(--tr-success);border-radius:8px;box-shadow:var(--tr-elev-3)}
+.tr-toast .ic{flex:none;color:var(--tr-success)}
+/* остров в режиме расследования: без сайдбара бесед, метка «Чужая беседа», история правок */
+.lk-island.lk-inv .lk-side{display:none}
+.lk-island.lk-inv .lk-body{grid-template-columns:minmax(0,1fr)}
+.lk-badge--inv{background:var(--lk-warning-soft);color:var(--lk-warning-text);margin-left:8px;vertical-align:middle}
+.lk-hist{display:grid;gap:8px}
+.lk-hist-i{padding:8px 12px;border-radius:var(--lk-radius-md);background:var(--lk-sunken)}
+.lk-hist-i .mt{font-size:var(--lk-fs-caption);font-weight:600;color:var(--lk-text-2)}
+.lk-hist-i p{margin:2px 0 0;color:var(--lk-text);overflow-wrap:anywhere}
 
 </style>
 </head>
@@ -1073,6 +1174,11 @@ button.lk-file:hover{background:var(--lk-sunken)}
   <div class="trkdesk" id="trkdesk">
     <div class="win-slot" id="trk-slot">
       <div class="tr-shell" id="trkshell" data-screen="S-22" data-theme="light" data-role="employee" role="application" aria-label="Trackly в браузере">
+        <div class="tr-inv" id="tr-inv" role="status" hidden>
+          <svg class="ic" width="18" height="18" aria-hidden="true"><use href="#i-eye"/></svg>
+          <span class="tx">Режим расследования включён · просмотры записываются в журнал аудита</span>
+          <button class="tr-btn tr-btn--secondary tr-btn--sm" type="button" id="tr-inv-off">Выключить</button>
+        </div>
         <aside class="tr-side" id="tr-side" aria-label="Разделы Trackly">
           <div class="tr-brand"><span class="tr-mark" aria-hidden="true">T</span><span>Trackly</span></div>
           <nav class="tr-nav" id="tr-nav" aria-label="Разделы"></nav>
@@ -1084,8 +1190,12 @@ button.lk-file:hover{background:var(--lk-sunken)}
           <div class="tr-user"><span class="tr-ava" id="tr-ava" aria-hidden="true"></span><span id="tr-role"></span></div>
         </header>
         <main class="tr-main">
+          <div class="tr-page" id="tr-page" data-screen="S-23" hidden></div>
+          <div class="tr-invbar" id="tr-invbar" hidden></div>
           <div class="lk-root lk-island" id="island" data-link-root data-island data-dir="A" data-theme="light"></div>
         </main>
+        <div class="tr-layers" id="tr-layers"></div>
+        <div class="tr-toasts" id="tr-toasts" role="status" aria-live="polite"></div>
       </div>
     </div>
   </div>
@@ -1234,7 +1344,35 @@ var MOCK = {
     {id: 'r3', room: true, title: 'Закупки — архив', members: ['u1', 'u2', 'u3'], creator: 'u2', archived: true, unread: 0},
     {id: 'r4', room: true, title: 'Сервис — без Создателя', members: ['u1', 'u3', 'u4'], creator: null, unread: 0}
   ],
+  foreign: [
+    {id: 'x1', room: true, title: 'Закупки — согласование', members: ['u2', 'u3', 'u5'], creator: 'u2', foreign: true, unread: 0},
+    {id: 'x2', peer: 'u3', title: 'Петров П.П. — Сидорова А.В.', members: ['u2', 'u3'], foreign: true, unread: 0},
+    {id: 'x3', room: true, title: 'Склад — приёмка', members: ['u2', 'u4', 'u5'], creator: 'u5', foreign: true, unread: 0}
+  ],
+  modDeleted: [
+    {id: 'dm1', conv: 'Отдел снабжения', author: 'Петров П.П.', ts: '2026-12-04T16:20', att: 0, text: 'Забыл приложить акт, пришлю заново'},
+    {id: 'dm2', conv: 'Склад — смена', author: 'Кузнецов Д.О.', ts: '2026-12-03T11:05', att: 1, text: 'Накладная во вложении, проверьте количество'},
+    {id: 'dm3', conv: 'Сидорова А.В.', author: 'Иванов И.И.', ts: '2026-12-02T09:40', att: 0, text: 'Перенесём встречу на четверг'}
+  ],
   messages: {
+    x1: [
+      SYS('xa0', '2026-12-04T09:50', 'created', null, 'u2'),
+      T('xa1', 'u2', '2026-12-04T10:00', 'Согласуйте, пожалуйста, график поставки'),
+      T('xa2', 'u3', '2026-12-04T10:12', 'График посмотрела, замечаний нет'),
+      T('xa3', 'u2', '2026-12-04T10:20', 'Поставка во вторник после обеда', {edited: '14:40', versions: ['Поставка в понедельник утром', 'Поставка во вторник', 'Поставка во вторник после обеда'], vts: [null, '12:05', '14:40']}),
+      T('xa4', 'u5', '2026-12-04T10:31', 'Принято, подготовим склад'),
+      T('xa5', 'u3', '2026-12-04T10:40', 'Акт приёмки оформим в среду', {edited: '10:47', versions: ['Акт приёмки оформим во вторник', 'Акт приёмки оформим в среду'], vts: [null, '10:47']})
+    ],
+    x2: [
+      T('xb1', 'u2', '2026-12-04T15:00', 'Добрый день, подскажите по картриджам'),
+      T('xb2', 'u3', '2026-12-04T15:05', 'Добрый день, четыре чёрных и два голубых', {read: true}),
+      T('xb3', 'u2', '2026-12-04T15:07', 'Спасибо, учту')
+    ],
+    x3: [
+      SYS('xc0', '2026-11-28T08:00', 'created', null, 'u5'),
+      T('xc1', 'u5', '2026-11-28T08:10', 'Приёмка завтра с девяти'),
+      T('xc2', 'u2', '2026-11-28T08:15', 'Буду на месте')
+    ],
     r1: [
       SYS('s1', '2026-12-03T09:00', 'created', null, 'u1'),
       SYS('s2', '2026-12-03T09:02', 'added', 'u3'),
@@ -1360,6 +1498,10 @@ var MOCK = {
       apply:function (st, variant) { svcApply(variant || 'connecting'); }},
     {id:'S-22', group:'Trackly (браузер)', title:'Чат в браузерном Trackly', variants:['admin', 'employee'], vlabels:{admin: 'Администратор', employee: 'Сотрудник'},
       apply:function (st, variant) { resetView(); if (variant) state.role = variant; setSurface('trackly'); }},
+    {id:'S-23', group:'Trackly (браузер)', title:'Раздел «Link» → «Модерация»',
+      variants:['deleted', 'rooms', 'investigation-off', 'investigation-on', 'investigation-confirm', 'investigation-open', 'edit-history'],
+      vlabels:{deleted: 'Удалённые сообщения', rooms: 'Комнаты', 'investigation-off': 'Расследование: выключено', 'investigation-on': 'Расследование: список бесед', 'investigation-confirm': 'Расследование: «Это чужая беседа.»', 'investigation-open': 'Расследование: открытая лента', 'edit-history': 'История правок'},
+      apply:function (st, variant) { modApply(variant || 'deleted'); }},
     {id:'S-21', group:'Окно Link', title:'Пустые и ошибочные состояния', apply:function () { resetView(); state.convId = null; lastFeedConv = null; }}
   ];
   /* полный список поверхностей для пульта; кнопка активна, когда экран есть в SCREEN_MAP */
@@ -1461,7 +1603,7 @@ var MOCK = {
     settings: {themeMode: 'system', dir: 'A', logo: 3, mode: '6s', kind: 'link', enabled: true, sound: true},
     winMin: false, closed: false, auth: 'ok',
     theme: 'light', size: 'full', role: 'employee', conn: 'online', env: 'tray',
-    screenId: 'S-01', variant: null, surface: 'win', svc: null, trTheme: 'light', managed: false, convId: 'r1', panel: false, search: '', emptySidebar: false, feedError: false,
+    screenId: 'S-01', variant: null, surface: 'win', svc: null, trTheme: 'light', managed: false, convId: 'r1', foreign: [], modDeleted: [], trPage: 'Чат', linkTab: 'Модерация', modTab: 'deleted', inv: {on: false, sel: null, phase: 'list'}, panel: false, search: '', emptySidebar: false, feedError: false,
     newFrom: null, newBelow: 0, earlierError: false, searchLimit: 20, searchLast: '', drafts: {}, convs: [], messages: {}, uid: 100, pultOpen: window.innerWidth >= 1000
   };
   var hooks = {};
@@ -1473,6 +1615,8 @@ var MOCK = {
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
   function resetData() {
     state.convs = clone(MOCK.convs);
+    state.foreign = clone(MOCK.foreign);
+    state.modDeleted = clone(MOCK.modDeleted);
     state.messages = clone(MOCK.messages);
     state.drafts = {};
     state.convs.forEach(function (c) {
@@ -1482,12 +1626,13 @@ var MOCK = {
   function conv(id) {
     var i;
     for (i = 0; i < state.convs.length; i++) if (state.convs[i].id === id) return state.convs[i];
+    for (i = 0; i < (state.foreign || []).length; i++) if (state.foreign[i].id === id) return state.foreign[i];
     return null;
   }
   function person(id) { return MOCK.people[id]; }
   function name(id) { return person(id) ? person(id).name : ''; }
-  function convTitle(c) { return c.room ? c.title : name(c.peer); }
-  function convMembers(c) { return c.room ? c.members : [MOCK.me, c.peer]; }
+  function convTitle(c) { return c.room || c.foreign ? c.title : name(c.peer); }
+  function convMembers(c) { return c.foreign ? c.members : c.room ? c.members : [MOCK.me, c.peer]; }
   function msgsOf(c) { return state.messages[c.id] || []; }
   function lastTs(c) { var m = msgsOf(c); return m.length ? m[m.length - 1].ts : (c.createdTs || NOW); }
   function peerDisabled(c) { return !c.room && !!person(c.peer).disabled; }
@@ -1551,12 +1696,13 @@ var MOCK = {
     if (t === 'creator-auto') return 'Новый Создатель комнаты: ' + name(m.who);
     if (t === 'creator-admin') return 'Администратор назначил Создателя комнаты: ' + name(m.who);
     if (t === 'archived') return 'Комната перенесена в архив';
+    if (t === 'unarchived') return 'Комната возвращена из архива';
     return '';
   }
 
   /* ---------- аватары ---------- */
   function avatarEl(c, cls) {
-    var a, t = convTitle(c);
+    var a, t = c.foreign && !c.room ? name(c.peer) : convTitle(c);
     if (c.room) {
       a = el('span', 'lk-av lk-av--room' + (cls ? ' ' + cls : ''), t.charAt(0).toUpperCase());
       a.style.background = avatarColor(c.id);
@@ -2119,6 +2265,7 @@ var MOCK = {
     ti = el('div', 'ti');
     if (c.muted) ti.insertAdjacentHTML('afterbegin', ic('bell-off', 14));
     ti.appendChild(el('span', '', convTitle(c)));
+    if (c.foreign) ti.appendChild(el('span', 'lk-badge lk-badge--inv', 'Чужая беседа'));
     ct.appendChild(ti);
     if (c.room) {
       sb = el('button', 'sb', memberCountText(c));
@@ -2137,6 +2284,7 @@ var MOCK = {
       b.insertAdjacentHTML('afterbegin', ic('group', 20));
       h.appendChild(b);
     }
+    if (c.foreign) return;
     b = el('button', 'lk-ib');
     b.type = 'button';
     b.setAttribute('data-action', 'conv-menu');
@@ -2602,12 +2750,14 @@ var MOCK = {
     return layer;
   }
   function roKind(c) {
+    if (c.foreign) return 'inv';
     if (peerDisabled(c)) return 'user';
     if (c.archived) return 'arch';
     if (c.kicked) return 'kick';
     return '';
   }
   var RO_TEXT = {
+    inv: 'Только просмотр · режим расследования',
     user: 'Пользователь отключён. Диалог доступен только для чтения.',
     arch: 'Комната в архиве. Писать в неё нельзя, история сохранена.',
     kick: 'Вас исключили из комнаты. Новые сообщения не приходят.'
@@ -4053,7 +4203,7 @@ var MOCK = {
       list.appendChild(row);
     });
     p.appendChild(list);
-    if (!c.archived && !c.kicked) {
+    if (!c.archived && !c.kicked && !c.foreign) {
       foot = el('div', 'lk-panel-f');
       var lv = el('button', 'lk-link lk-link--danger', 'Покинуть комнату');
       lv.type = 'button';
@@ -4285,6 +4435,13 @@ var MOCK = {
   }
   function resetView() {
     closeAllLayers();
+    trClearLayers();
+    state.trPage = 'Чат';
+    state.linkTab = 'Модерация';
+    state.modTab = 'deleted';
+    state.inv = {on: false, sel: null, phase: 'list'};
+    trOpen = {};
+    trDirty = true;
     svcClear();
     state.svc = null;
     setSurface('win');
@@ -4419,7 +4576,7 @@ var MOCK = {
     menu.setAttribute('role', 'menu');
     items = [];
     if (!ro) items.push({label: 'Ответить', icon: 'reply', fn: function () { startReply(m.id); }});
-    items.push({label: 'Переслать', icon: 'forward', fn: function () { openForward(c, m); }});
+    if (!c.foreign) items.push({label: 'Переслать', icon: 'forward', fn: function () { openForward(c, m); }});
     items.push({label: 'Копировать текст', icon: 'copy', fn: function () { copyText(selText || msgPlain(m)); }});
     if (!ro) {
       items.push(c.pinMsg === m.id
@@ -4428,6 +4585,7 @@ var MOCK = {
     }
     items.push('sep');
     items.push({label: 'Информация', icon: 'info', fn: function () { openInfo(c, m); }});
+    if (c.foreign && m.versions) items.push({label: 'История правок', icon: 'pencil', fn: function () { openHistory(c, m); }});
     if (own) {
       items.push('sep');
       items.push({label: 'Изменить', icon: 'pencil', fn: function () { startEdit(m.id); }});
@@ -4598,7 +4756,7 @@ var MOCK = {
       box.appendChild(s);
     } else {
       s = infoSection('Статус');
-      if (m.a === MOCK.me) {
+      if (m.a === MOCK.me || c.foreign) {
         s.appendChild(el('p', 'st', m.read ? 'Прочитано: ' + readStamp(addMin(m.ts, 2)) : 'Ещё не прочитано'));
         s.appendChild(el('p', 'hn', '✓ — отправлено, ✓✓ — прочитано'));
       } else s.appendChild(el('p', 'st', 'Вы прочитали это сообщение'));
@@ -6126,10 +6284,11 @@ var MOCK = {
     trBuilt = true;
   }
   function renderTrackly() {
-    var sh = $('trkshell'), nav = $('tr-nav'), n, admin = state.role === 'admin', btns, i;
+    var sh = $('trkshell'), nav = $('tr-nav'), n, admin = state.role === 'admin', btns, i, fi;
     if (!trBuilt) initTrackly();
     if (state.surface !== 'trackly') return;
     n = totalUnread();
+    fi = nav.contains(document.activeElement) ? Array.prototype.indexOf.call(nav.children, document.activeElement) : -1;
     sh.setAttribute('data-theme', state.trTheme);
     sh.setAttribute('data-role', admin ? 'admin' : 'employee');
     $('tr-role').textContent = admin ? 'Администратор' : 'Сотрудник';
@@ -6140,8 +6299,9 @@ var MOCK = {
       b.type = 'button';
       b.insertAdjacentHTML('afterbegin', ic(it[1], 18));
       b.appendChild(t);
+      b.addEventListener('click', function () { trNav(it[0]); });
+      if (it[0] === state.trPage) b.setAttribute('aria-current', 'page');
       if (it[0] === 'Чат') {
-        b.setAttribute('aria-current', 'page');
         if (n > 0) {
           cnt = el('span', 'tr-badge', n > 99 ? '99+' : String(n));
           cnt.setAttribute('aria-label', 'Непрочитанных: ' + n);
@@ -6150,6 +6310,8 @@ var MOCK = {
       }
       nav.appendChild(b);
     });
+    if (fi >= 0 && nav.children[fi]) nav.children[fi].focus();
+    renderTrPage();
     btns = $('tr-theme').querySelectorAll('button');
     for (i = 0; i < btns.length; i++) btns[i].setAttribute('aria-pressed', String(btns[i].getAttribute('data-value') === state.trTheme));
   }
@@ -6200,6 +6362,553 @@ var MOCK = {
     var b = e.target.closest ? e.target.closest('#iso-run') : null;
     if (b) $('iso-out').textContent = assertIsolation();
   });
+
+  /* ---------- S-23: раздел «Link» → «Модерация» в браузерном Trackly (ADM-03…06, D-31) ---------- */
+  /* Экран в ДС Trackly (--tr-*); остров Link появляется только в открытой чужой беседе (только чтение, D-06).
+     Все тексты — textContent, innerHTML не используется для данных. Данные вымышленные (MOCK.foreign, MOCK.modDeleted). */
+  var LINK_TABS = ['Входы', 'Коды приглашения', 'Сборки', 'Компьютеры', 'Модерация'];
+  var MOD_TABS = [['deleted', 'Удалённые сообщения'], ['rooms', 'Комнаты'], ['inv', 'Расследование']];
+  var trDirty = true, trFocusKey = null, trSeq = 0, trLayers = [], trOpen = {}, trIslandHidden = false;
+
+  function trRefresh(fk) { trDirty = true; trFocusKey = fk || null; render(); }
+  function trScale() { var sh = $('trkshell'); return sh.getBoundingClientRect().width / sh.offsetWidth || 1; }
+  function trStamp(ts) { var p = ts.split('T'), d = p[0].split('-'); return d[2] + '.' + d[1] + '.' + d[0] + ' ' + p[1]; }
+  function stampNode(ts) {
+    var w = el('div'), p = trStamp(ts).split(' ');
+    w.appendChild(el('span', '', p[0]));
+    w.appendChild(el('span', '', p[1]));
+    return w;
+  }
+  function trBtn(label, kind, fn, extra) {
+    var b = el('button', 'tr-btn tr-btn--' + kind + (extra && extra.sm ? ' tr-btn--sm' : ''), label);
+    b.type = 'button';
+    if (extra && extra.fk) b.setAttribute('data-fk', extra.fk);
+    if (extra && extra.label) b.setAttribute('aria-label', extra.label);
+    b.addEventListener('click', fn);
+    return b;
+  }
+
+  /* --- стек слоёв Trackly: меню и модалки --- */
+  function trCloseLayer(l, restore) {
+    var i = trLayers.indexOf(l);
+    if (i < 0) return;
+    trLayers.splice(i, 1);
+    if (l.el.parentNode) l.el.parentNode.removeChild(l.el);
+    if (l.onClose) l.onClose();
+    if (restore !== false && l.opener && document.body.contains(l.opener) && l.opener.focus) l.opener.focus();
+  }
+  function trClearLayers() {
+    var t = $('tr-toasts');
+    while (trLayers.length) trCloseLayer(trLayers[trLayers.length - 1], false);
+    if (t) t.textContent = '';
+  }
+  function trToast(text) {
+    var t = el('div', 'tr-toast'), host = $('tr-toasts');
+    t.insertAdjacentHTML('afterbegin', ic('check', 16));
+    t.appendChild(el('span', '', text));
+    host.appendChild(t);
+    while (host.children.length > 3) host.removeChild(host.firstChild);
+    window.setTimeout(function () { if (t.parentNode) t.parentNode.removeChild(t); }, 3500);
+  }
+  /* o: {title, body, width, opener, actions:[{label, kind, init, disabled, fn}]} — fn вызывается после закрытия окна */
+  function trModal(o) {
+    var scrim = el('div', 'tr-scrim'), dlg = el('div', 'tr-dlg'), id = 'trd' + (++trSeq), h = el('h2', 'tr-dlg-h', o.title), body = el('div', 'tr-dlg-b'), foot = el('div', 'tr-dlg-f');
+    var layer, initial = null, btns = [];
+    h.id = id;
+    dlg.setAttribute('role', 'dialog');
+    dlg.setAttribute('aria-modal', 'true');
+    dlg.setAttribute('aria-labelledby', id);
+    if (o.width) dlg.style.width = o.width + 'px';
+    body.appendChild(o.body);
+    o.actions.forEach(function (a) {
+      var b = el('button', 'tr-btn tr-btn--' + (a.kind || 'secondary'), a.label);
+      b.type = 'button';
+      if (a.disabled) b.disabled = true;
+      b.addEventListener('click', function () {
+        if (b.disabled) return;
+        trCloseLayer(layer);
+        if (a.fn) a.fn();
+      });
+      foot.appendChild(b);
+      btns.push(b);
+      if (a.init) initial = b;
+    });
+    dlg.appendChild(h);
+    dlg.appendChild(body);
+    dlg.appendChild(foot);
+    scrim.appendChild(dlg);
+    scrim.addEventListener('keydown', function (e) {
+      var f, first, last;
+      if (e.key === 'Escape') { e.preventDefault(); trCloseLayer(layer); return; }
+      if (e.key !== 'Tab') return;
+      f = dlg.querySelectorAll(FOCUSABLE);
+      if (!f.length) return;
+      first = f[0];
+      last = f[f.length - 1];
+      if (e.shiftKey && document.activeElement === first) { last.focus(); e.preventDefault(); }
+      else if (!e.shiftKey && document.activeElement === last) { first.focus(); e.preventDefault(); }
+    });
+    $('tr-layers').appendChild(scrim);
+    layer = {el: scrim, opener: o.opener || document.activeElement, kind: 'modal'};
+    trLayers.push(layer);
+    (initial || dlg.querySelector(FOCUSABLE)).focus();
+    return {layer: layer, buttons: btns};
+  }
+  /* items: [{label, danger, fn}] */
+  function trMenu(anchor, items) {
+    var menu = el('div', 'tr-menu'), layer, sr = $('trkshell').getBoundingClientRect(), ar = anchor.getBoundingClientRect(), s = trScale(), entries = [], left, top;
+    menu.setAttribute('role', 'menu');
+    items.forEach(function (it) {
+      var b = el('button', 'tr-mi' + (it.danger ? ' danger' : ''), it.label);
+      b.type = 'button';
+      b.setAttribute('role', 'menuitem');
+      b.addEventListener('click', function () { trCloseLayer(layer); it.fn(); });
+      menu.appendChild(b);
+      entries.push(b);
+    });
+    menu.addEventListener('keydown', function (e) {
+      var i = entries.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown') { entries[(i + 1) % entries.length].focus(); e.preventDefault(); }
+      else if (e.key === 'ArrowUp') { entries[(i + entries.length - 1) % entries.length].focus(); e.preventDefault(); }
+      else if (e.key === 'Home') { entries[0].focus(); e.preventDefault(); }
+      else if (e.key === 'End') { entries[entries.length - 1].focus(); e.preventDefault(); }
+      else if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); trCloseLayer(layer); }
+    });
+    $('tr-layers').appendChild(menu);
+    left = Math.max(8, (ar.right - sr.left) / s - menu.offsetWidth);
+    top = (ar.bottom - sr.top) / s + 4;
+    if (top + menu.offsetHeight > $('trkshell').offsetHeight - 8) top = Math.max(8, (ar.top - sr.top) / s - menu.offsetHeight - 4);
+    menu.style.left = left + 'px';
+    menu.style.top = top + 'px';
+    layer = {el: menu, opener: anchor, kind: 'menu', onClose: function () { anchor.setAttribute('aria-expanded', 'false'); }};
+    trLayers.push(layer);
+    anchor.setAttribute('aria-expanded', 'true');
+    entries[0].focus();
+  }
+  document.addEventListener('mousedown', function (e) {
+    var top = trLayers.length ? trLayers[trLayers.length - 1] : null;
+    if (top && top.kind === 'menu' && !top.el.contains(e.target) && !(top.opener && top.opener.contains(e.target))) trCloseLayer(top, false);
+  });
+
+  /* --- свой Dropdown Trackly (не нативный select) --- */
+  function trDropdown(o) {
+    var wrap = el('div', 'tr-fld'), id = 'trdd' + (++trSeq), lab = el('span', 'tr-lbl', o.label), dd = el('div', 'tr-dd'), btn = el('button', 'tr-dd-b');
+    var val = el('span', 'v ph', o.placeholder), list = el('div', 'tr-dd-l'), cur = null, act = -1, open = false, nodes = [];
+    lab.id = id + 'l';
+    btn.type = 'button';
+    btn.id = id + 'b';
+    btn.setAttribute('role', 'combobox');
+    btn.setAttribute('aria-haspopup', 'listbox');
+    btn.setAttribute('aria-expanded', 'false');
+    btn.setAttribute('aria-controls', id + 'p');
+    btn.setAttribute('aria-labelledby', id + 'l ' + id + 'b');
+    btn.appendChild(val);
+    btn.insertAdjacentHTML('beforeend', ic('chevron-down', 16));
+    list.id = id + 'p';
+    list.setAttribute('role', 'listbox');
+    list.setAttribute('aria-labelledby', id + 'l');
+    list.hidden = true;
+    o.options.forEach(function (op, i) {
+      var n = el('div', 'tr-dd-o', op.t);
+      n.id = id + 'o' + i;
+      n.setAttribute('role', 'option');
+      n.setAttribute('aria-selected', 'false');
+      n.addEventListener('click', function () { pick(i); });
+      list.appendChild(n);
+      nodes.push(n);
+    });
+    function mark() {
+      nodes.forEach(function (n, i) { n.classList.toggle('act', i === act); });
+      if (act >= 0) btn.setAttribute('aria-activedescendant', nodes[act].id); else btn.removeAttribute('aria-activedescendant');
+    }
+    function setOpen(v) {
+      open = v;
+      list.hidden = !v;
+      btn.setAttribute('aria-expanded', String(v));
+      if (v) { act = Math.max(0, o.options.map(function (x) { return x.v; }).indexOf(cur)); } else act = -1;
+      mark();
+    }
+    function pick(i) {
+      var op = o.options[i];
+      cur = op.v;
+      val.textContent = op.t;
+      val.classList.remove('ph');
+      nodes.forEach(function (n, j) { n.setAttribute('aria-selected', String(j === i)); });
+      setOpen(false);
+      btn.focus();
+      if (o.onChange) o.onChange(cur);
+    }
+    btn.addEventListener('click', function () { setOpen(!open); });
+    btn.addEventListener('keydown', function (e) {
+      var k = e.key;
+      if (!open) {
+        if (k === 'ArrowDown' || k === 'ArrowUp') { setOpen(true); e.preventDefault(); }
+        return;
+      }
+      if (k === 'ArrowDown') { act = (act + 1) % nodes.length; mark(); e.preventDefault(); }
+      else if (k === 'ArrowUp') { act = (act + nodes.length - 1) % nodes.length; mark(); e.preventDefault(); }
+      else if (k === 'Home') { act = 0; mark(); e.preventDefault(); }
+      else if (k === 'End') { act = nodes.length - 1; mark(); e.preventDefault(); }
+      else if (k === 'Enter' || k === ' ') { if (act >= 0) pick(act); e.preventDefault(); }
+      else if (k === 'Escape') { setOpen(false); e.stopPropagation(); e.preventDefault(); }
+      else if (k === 'Tab') setOpen(false);
+    });
+    list.addEventListener('mousedown', function (e) { e.preventDefault(); });
+    dd.addEventListener('focusout', function () { window.setTimeout(function () { if (open && !dd.contains(document.activeElement)) setOpen(false); }, 0); });
+    dd.appendChild(btn);
+    dd.appendChild(list);
+    wrap.appendChild(lab);
+    wrap.appendChild(dd);
+    return {el: wrap, button: btn};
+  }
+
+  /* --- вкладки --- */
+  function trTabs(items, cur, label, sub, prefix, onPick) {
+    var bar = el('div', 'tr-tabs' + (sub ? ' tr-tabs--sub' : '')), btns = [];
+    bar.setAttribute('role', 'tablist');
+    bar.setAttribute('aria-label', label);
+    items.forEach(function (it, i) {
+      var b = el('button', 'tr-tab', it[1]), on = it[0] === cur;
+      b.type = 'button';
+      b.setAttribute('role', 'tab');
+      b.setAttribute('aria-selected', String(on));
+      b.setAttribute('data-fk', prefix + it[0]);
+      b.tabIndex = on ? 0 : -1;
+      b.addEventListener('click', function () { onPick(it[0]); });
+      b.addEventListener('keydown', function (e) {
+        var j = -1;
+        if (e.key === 'ArrowRight') j = (i + 1) % items.length;
+        else if (e.key === 'ArrowLeft') j = (i + items.length - 1) % items.length;
+        else if (e.key === 'Home') j = 0;
+        else if (e.key === 'End') j = items.length - 1;
+        if (j >= 0) { e.preventDefault(); onPick(items[j][0]); }
+      });
+      bar.appendChild(b);
+      btns.push(b);
+    });
+    return bar;
+  }
+  function trEmpty(title, text) {
+    var d = el('div', 'tr-empty');
+    d.appendChild(el('h3', '', title));
+    if (text) d.appendChild(el('p', '', text));
+    return d;
+  }
+  function trTable(label, cols) {
+    var t = el('table', 'tr-tbl'), th = el('thead'), tr = el('tr'), tb = el('tbody');
+    t.setAttribute('aria-label', label);
+    cols.forEach(function (c) {
+      var h = el('th', c ? '' : 'act');
+      h.scope = 'col';
+      if (c) h.textContent = c; else h.appendChild(el('span', 'tr-sr', 'Действия'));
+      tr.appendChild(h);
+    });
+    th.appendChild(tr);
+    t.appendChild(th);
+    t.appendChild(tb);
+    return {table: t, body: tb};
+  }
+  function trRow(tb, cells, cls) {
+    var tr = el('tr', cls || '');
+    cells.forEach(function (c) {
+      var td = el('td', c && c.cls ? c.cls : '');
+      if (c && c.node) td.appendChild(c.node); else td.textContent = c && c.t != null ? c.t : '';
+      if (c && c.span) td.colSpan = c.span;
+      tr.appendChild(td);
+    });
+    tb.appendChild(tr);
+    return tr;
+  }
+
+  /* --- вкладка «Удалённые сообщения» (ADM-03) --- */
+  function modDeleted(host) {
+    var list = state.modDeleted, t, card;
+    if (!list.length) { card = el('div', 'tr-card'); card.appendChild(trEmpty('Удалённых сообщений нет', 'Здесь появятся сообщения, которые удалили сами авторы.')); host.appendChild(card); return; }
+    t = trTable('Удалённые сообщения', ['Беседа', 'Автор', 'Удалено', 'Вложения', '']);
+    list.forEach(function (d) {
+      var acts = el('div', 'tr-acts'), shown = !!trOpen[d.id], show = trBtn(shown ? 'Скрыть' : 'Показать', 'ghost', function () { trOpen[d.id] = !shown; trRefresh('show:' + d.id); }, {sm: true, fk: 'show:' + d.id});
+      show.setAttribute('aria-expanded', String(shown));
+      acts.appendChild(show);
+      acts.appendChild(trBtn('Удалить навсегда', 'ghost-danger', function () { askPurge(d); }, {sm: true, fk: 'purge:' + d.id}));
+      trRow(t.body, [{t: d.conv}, {t: d.author}, {node: stampNode(d.ts), cls: 'num dt'}, {t: String(d.att), cls: 'num'}, {node: acts, cls: 'act'}]);
+      if (shown) {
+        var box = el('div'), lb = el('span', 'lbl', 'Текст удалённого сообщения'), tx = el('p', 'tx', d.text);
+        box.appendChild(lb);
+        box.appendChild(tx);
+        trRow(t.body, [{node: box, span: 5}], 'tr-exp');
+      }
+    });
+    card = el('div', 'tr-card');
+    card.appendChild(t.table);
+    host.appendChild(card);
+  }
+  function askPurge(d) {
+    var box = el('p', '', 'Сообщение и его вложения будут стёрты без возможности восстановления. Действие запишется в журнал аудита.');
+    trModal({title: 'Удалить навсегда?', body: box, opener: document.querySelector('[data-fk="purge:' + d.id + '"]'), actions: [
+      {label: 'Отмена', kind: 'secondary', init: true},
+      {label: 'Удалить навсегда', kind: 'danger', fn: function () {
+        state.modDeleted = state.modDeleted.filter(function (x) { return x.id !== d.id; });
+        delete trOpen[d.id];
+        trToast('Сообщение удалено навсегда');
+        trRefresh('panel');
+      }}
+    ]});
+  }
+
+  /* --- вкладка «Комнаты» (ADM-06) --- */
+  function modRooms(host) {
+    var rooms = state.convs.filter(function (c) { return c.room && !c.removed; }), t, card;
+    if (!rooms.length) { card = el('div', 'tr-card'); card.appendChild(trEmpty('Комнат пока нет')); host.appendChild(card); return; }
+    t = trTable('Комнаты', ['Комната', 'Создатель', 'Участников', 'Состояние', '']);
+    rooms.forEach(function (c) {
+      var who = el('div', 'tr-who'), st = el('span', 'tr-bdg' + (c.archived ? '' : ' tr-bdg--ok'), c.archived ? 'В архиве' : 'Активна'), acts = el('div', 'tr-acts'), more = el('button', 'tr-btn tr-btn--icon');
+      if (c.creator) who.appendChild(el('span', '', name(c.creator)));
+      else who.appendChild(el('span', 'tr-bdg tr-bdg--warn', 'нет Создателя'));
+      more.type = 'button';
+      more.setAttribute('aria-label', 'Действия: ' + c.title);
+      more.title = 'Действия';
+      more.setAttribute('aria-haspopup', 'menu');
+      more.setAttribute('aria-expanded', 'false');
+      more.setAttribute('data-fk', 'room:' + c.id);
+      more.insertAdjacentHTML('afterbegin', ic('more', 20));
+      more.addEventListener('click', function () {
+        var items = [];
+        if (!c.archived) items.push({label: 'Назначить Создателя', fn: function () { askCreator(c); }});
+        items.push(c.archived ? {label: 'Вернуть из архива', fn: function () { doUnarchive(c); }} : {label: 'Архивировать', fn: function () { askArchive(c); }});
+        trMenu(more, items);
+      });
+      acts.appendChild(more);
+      trRow(t.body, [{t: c.title}, {node: who}, {t: String(c.members.length), cls: 'num'}, {node: st}, {node: acts, cls: 'act'}]);
+    });
+    card = el('div', 'tr-card');
+    card.appendChild(t.table);
+    host.appendChild(card);
+  }
+  function askCreator(c) {
+    var box = el('div'), p = el('p', '', 'Комната «' + c.title + '». Выберите участника, который станет Создателем.'), chosen = null, ok;
+    var opts = c.members.filter(function (id) { return !person(id).disabled && id !== c.creator; }).map(function (id) { return {v: id, t: name(id)}; });
+    var dd = trDropdown({label: 'Участник', placeholder: 'Выберите участника', options: opts, onChange: function (v) { chosen = v; ok.disabled = false; }});
+    box.style.display = 'grid';
+    box.style.gap = '12px';
+    box.appendChild(p);
+    box.appendChild(dd.el);
+    ok = null;
+    var m = trModal({title: 'Назначить Создателя', body: box, opener: document.querySelector('[data-fk="room:' + c.id + '"]'), actions: [
+      {label: 'Отмена', kind: 'secondary'},
+      {label: 'Назначить', kind: 'primary', disabled: true, fn: function () {
+        c.creator = chosen;
+        state.messages[c.id].push(SYS(nextId('sn'), NOW, 'creator-admin', chosen));
+        trToast('Создатель назначен');
+        trRefresh('room:' + c.id);
+      }}
+    ]});
+    ok = m.buttons[1];
+    dd.button.focus();
+  }
+  function askArchive(c) {
+    var box = el('p', '', 'Комната «' + c.title + '» станет доступна только для чтения. История сохранится. Вернуть комнату из архива можно здесь же.');
+    trModal({title: 'Архивировать комнату?', body: box, opener: document.querySelector('[data-fk="room:' + c.id + '"]'), actions: [
+      {label: 'Отмена', kind: 'secondary', init: true},
+      {label: 'Архивировать', kind: 'primary', fn: function () {
+        c.archived = true;
+        state.messages[c.id].push(SYS(nextId('sn'), NOW, 'archived'));
+        trToast('Комната перенесена в архив');
+        trRefresh('room:' + c.id);
+      }}
+    ]});
+  }
+  function doUnarchive(c) {
+    c.archived = false;
+    state.messages[c.id].push(SYS(nextId('sn'), NOW, 'unarchived'));
+    trToast('Комната возвращена из архива');
+    trRefresh('room:' + c.id);
+  }
+
+  /* --- вкладка «Расследование» (ADM-04, ADM-05) --- */
+  function invMembersText(c) {
+    var ids = convMembers(c).filter(function (id) { return id !== MOCK.me || !c.foreign; }), n = ids.map(name);
+    return n.length > 3 ? n.slice(0, 3).join(', ') + ' и ещё ' + (n.length - 3) : n.join(', ');
+  }
+  function invLast(c) {
+    var ms = msgsOf(c).filter(function (m) { return m.kind !== 'sys' && !m.deleted; }), m = ms.length ? ms[ms.length - 1] : null;
+    return m ? name(m.a) + ': ' + msgPlain(m) + ' · ' + trStamp(m.ts).slice(0, 5) + ' ' + trStamp(m.ts).slice(11) : '';
+  }
+  function invOn() {
+    var box = el('p', '', 'Вы сможете открывать чужие диалоги и комнаты. Каждый просмотр запишется в журнал аудита. Участники не увидят ваших просмотров в «Информации о сообщении».');
+    trModal({title: 'Включить режим расследования?', body: box, opener: document.querySelector('[data-fk="inv-on"]'), actions: [
+      {label: 'Отмена', kind: 'secondary', init: true},
+      {label: 'Включить режим', kind: 'primary', fn: function () { state.inv.on = true; state.inv.phase = 'list'; trRefresh('tab:inv'); }}
+    ]});
+  }
+  function invOffNow() {
+    invLeave();
+    state.inv.on = false;
+    state.inv.sel = null;
+    state.inv.phase = 'list';
+    trRefresh('tab:inv');
+  }
+  function invLeave() {
+    if (state.inv.phase !== 'open') return;
+    state.inv.phase = 'list';
+    state.inv.sel = null;
+    closeAllLayers();
+    state.convId = 'r1';
+    state.panel = false;
+    lastFeedConv = null;
+    composerKey = null;
+  }
+  function invOpen(id, quiet) {
+    state.inv.sel = id;
+    state.inv.phase = 'open';
+    state.convId = id;
+    state.panel = false;
+    state.emptySidebar = false;
+    lastFeedConv = null;
+    composerKey = null;
+    if (!quiet) trToast('Просмотр записан в журнал аудита');
+  }
+  function modInv(host) {
+    var inv = state.inv, card, p, c, t, own;
+    if (!inv.on) {
+      card = el('div', 'tr-card tr-card-pad');
+      card.appendChild(el('h3', '', 'Режим расследования выключен'));
+      card.appendChild(el('p', '', 'В режиме расследования можно открыть чужие диалоги и комнаты. Каждый просмотр записывается в журнал аудита.'));
+      card.appendChild(trBtn('Включить режим', 'secondary', invOn, {fk: 'inv-on'}));
+      host.appendChild(card);
+      return;
+    }
+    if (inv.phase === 'confirm') {
+      c = conv(inv.sel);
+      card = el('div', 'tr-card tr-card-pad');
+      card.setAttribute('role', 'group');
+      card.setAttribute('aria-label', 'Чужая беседа');
+      card.appendChild(el('h3', '', 'Это чужая беседа.'));
+      card.appendChild(el('p', 'lead', 'Беседа: ' + convTitle(c)));
+      card.appendChild(el('p', '', 'Участники: ' + convMembers(c).map(name).join(', ') + '. Просмотр запишется в журнал аудита.'));
+      p = el('div', 'tr-card-act');
+      p.appendChild(trBtn('Открыть беседу', 'primary', function () { invOpen(c.id); trRefresh('panel'); }, {fk: 'inv-open'}));
+      p.appendChild(trBtn('Назад', 'secondary', function () { inv.phase = 'list'; inv.sel = null; trRefresh('conv:' + c.id); }, {fk: 'inv-back'}));
+      card.appendChild(p);
+      host.appendChild(card);
+      return;
+    }
+    t = trTable('Все беседы', ['Беседа', 'Участники', 'Последнее сообщение']);
+    own = state.convs.filter(function (x) { return x.id === 'r1' || x.id === 'd2'; });
+    state.foreign.concat(own).forEach(function (x) {
+      var cell = el('div', 'tr-who'), b;
+      if (x.foreign) {
+        b = el('button', 'tr-lnk', convTitle(x));
+        b.type = 'button';
+        b.setAttribute('data-fk', 'conv:' + x.id);
+        b.addEventListener('click', function () { inv.sel = x.id; inv.phase = 'confirm'; trRefresh('inv-open'); });
+        cell.appendChild(b);
+        p = el('span', 'tr-bdg tr-bdg--warn');
+        p.insertAdjacentHTML('afterbegin', ic('eye', 14));
+        p.appendChild(document.createTextNode('Чужая беседа'));
+        cell.appendChild(p);
+      } else {
+        b = el('button', 'tr-lnk', convTitle(x));
+        b.type = 'button';
+        b.setAttribute('data-fk', 'conv:' + x.id);
+        b.addEventListener('click', function () { invLeave(); state.trPage = 'Чат'; state.convId = x.id; lastFeedConv = null; trRefresh(); });
+        cell.appendChild(b);
+      }
+      trRow(t.body, [{node: cell}, {t: invMembersText(x)}, {t: invLast(x), cls: 'tr-muted'}]);
+    });
+    card = el('div', 'tr-card');
+    card.appendChild(t.table);
+    host.appendChild(card);
+  }
+
+  /* --- каркас страницы --- */
+  function trPlaceholder(title, text) {
+    var card = el('div', 'tr-card');
+    card.appendChild(trEmpty(title, text));
+    return card;
+  }
+  function renderTrPage() {
+    var pg = $('tr-page'), isl = $('island'), bar = $('tr-invbar'), inv = state.inv, link = state.trPage === 'Link', openInv, chat, panel, l2, b;
+    $('tr-inv').hidden = !inv.on;
+    openInv = link && state.linkTab === 'Модерация' && state.modTab === 'inv' && inv.on && inv.phase === 'open';
+    chat = state.trPage === 'Чат' || openInv;
+    if (trIslandHidden && chat) lastFeedConv = null;
+    trIslandHidden = !chat;
+    isl.hidden = !chat;
+    isl.classList.toggle('lk-inv', openInv);
+    bar.hidden = !openInv;
+    pg.hidden = chat;
+    document.querySelector('.tr-title').textContent = state.trPage;
+    if (!trDirty) return;
+    trDirty = false;
+    bar.textContent = '';
+    if (openInv) {
+      b = trBtn('К списку бесед', 'ghost', function () { invLeave(); trRefresh('conv:' + inv.sel); }, {sm: true, fk: 'inv-list'});
+      b.insertAdjacentHTML('afterbegin', ic('chevron-down', 16));
+      b.firstChild.style.transform = 'rotate(90deg)';
+      bar.appendChild(b);
+      bar.appendChild(el('span', 'crumb', 'Link · Модерация · Расследование'));
+    }
+    pg.textContent = '';
+    if (!link) {
+      pg.appendChild(trPlaceholder('Раздел «' + state.trPage + '»', 'Содержимое раздела в прототипе не рисуется. Баннер режима расследования виден на любом экране Trackly.'));
+    } else {
+      pg.appendChild(trTabs(LINK_TABS.map(function (n) { return [n, n]; }), state.linkTab, 'Разделы Link', false, 'ltab:', function (k) { invLeave(); state.linkTab = k; trRefresh('ltab:' + k); }));
+      panel = el('div', 'tr-panel');
+      panel.setAttribute('role', 'tabpanel');
+      panel.setAttribute('aria-label', state.linkTab);
+      panel.tabIndex = -1;
+      panel.setAttribute('data-fk', 'panel');
+      if (state.linkTab !== 'Модерация') {
+        panel.appendChild(trPlaceholder('Вкладка «' + state.linkTab + '»', 'Вкладка существует с Фаз 44–45; в этом прототипе не рисуется.'));
+      } else {
+        l2 = trTabs(MOD_TABS, state.modTab, 'Модерация', true, 'tab:', function (k) { invLeave(); state.modTab = k; trRefresh('tab:' + k); });
+        panel.appendChild(l2);
+        if (state.modTab === 'deleted') modDeleted(panel);
+        else if (state.modTab === 'rooms') modRooms(panel);
+        else modInv(panel);
+      }
+      pg.appendChild(panel);
+    }
+    if (trFocusKey) {
+      b = document.querySelector('#trkshell [data-fk="' + trFocusKey + '"]');
+      if (b && !b.closest('[hidden]')) b.focus();
+      trFocusKey = null;
+    }
+  }
+  $('tr-inv-off').addEventListener('click', invOffNow);
+
+  /* --- «История правок» (Link-остров, только в расследовании) --- */
+  function openHistory(c, m) {
+    var box = el('div', 'lk-hist'), vs = m.versions, i, it, mt;
+    for (i = vs.length - 1; i >= 0; i--) {
+      it = el('div', 'lk-hist-i');
+      mt = el('div', 'mt', i === 0 ? 'Исходный текст' : 'изменено ' + m.vts[i]);
+      it.appendChild(mt);
+      it.appendChild(el('p', '', vs[i]));
+      box.appendChild(it);
+    }
+    return openModal({title: 'История правок', width: 480, body: box, attrs: 'data-screen="S-23"', actions: [{label: 'Закрыть', kind: 'secondary', init: true}]});
+  }
+  function trNav(p) {
+    invLeave();
+    state.trPage = p;
+    trRefresh();
+  }
+  function modApply(v) {
+    resetView();
+    state.role = 'admin';
+    setSurface('trackly');
+    state.trPage = 'Link';
+    state.linkTab = 'Модерация';
+    state.modTab = v === 'rooms' ? 'rooms' : (v && (v.indexOf('investigation') === 0 || v === 'edit-history')) ? 'inv' : 'deleted';
+    if (v === 'investigation-on' || v === 'investigation-confirm' || v === 'investigation-open' || v === 'edit-history') state.inv.on = true;
+    if (v === 'investigation-confirm') { state.inv.sel = 'x1'; state.inv.phase = 'confirm'; }
+    if (v === 'investigation-open' || v === 'edit-history') invOpen('x1', true);
+    if (v === 'edit-history') window.setTimeout(function () { var c = conv('x1'); if (c && !layers.length) openHistory(c, findMsg(c, 'xa3')); }, 0);
+    trDirty = true;
+  }
+  registerPultState('mod-no-deleted', 'Модерация: нет удалённых сообщений', function () { modApply('deleted'); state.modDeleted = []; trDirty = true; });
+  registerPultState('mod-no-rooms', 'Модерация: нет комнат', function () { modApply('rooms'); state.convs = state.convs.filter(function (c) { return !c.room; }); trDirty = true; });
 
   window.PROTO = {
     state: state, dispatch: dispatch, render: render, safeStorage: safeStorage, SCREEN_MAP: SCREEN_MAP, showScreen: showScreen,
