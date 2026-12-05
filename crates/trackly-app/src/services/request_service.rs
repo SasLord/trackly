@@ -129,7 +129,7 @@ impl RequestService {
             // D-20: сотрудник видит заявку, если он автор или присоединившийся участник.
             let participants = trackly_infra::repos::repairs_sqlite::SqliteRepairRepository
                 .participant_user_ids(&conn, id)?;
-            Ok((RequestDto::from(row), participants))
+            Ok::<_, AppError>((RequestDto::from(row), participants))
         })
         .await
         .map_err(|e| AppError::Internal {

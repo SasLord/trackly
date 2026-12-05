@@ -4,6 +4,8 @@
 //! (`Transaction` разыменовывается). Все запросы параметризованы. Бизнес-проверок
 //! членства и публикации событий здесь нет — это слой сервиса.
 
+use std::collections::HashMap;
+
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use trackly_core::domain::im::VisibleWindow;
 use trackly_core::error::AppError;
@@ -24,6 +26,25 @@ pub struct ImConversationRow {
     pub created_by_user_id: i64,
     pub created_at_utc: i64,
     pub last_seq: i64,
+    pub archived_at_utc: Option<i64>,
+}
+
+/// Строка списка участников комнаты.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImMemberListRow {
+    pub user_id: i64,
+    pub full_name: String,
+    pub role: String,
+    pub joined_at_utc: i64,
+}
+
+/// Ревизия-снимок сообщения (D-13).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImRevisionRow {
+    pub rev: i64,
+    pub body_json: String,
+    pub body_text: String,
+    pub deleted: bool,
 }
 
 /// Строка участника.
@@ -92,6 +113,7 @@ fn map_conv(r: &Row<'_>) -> rusqlite::Result<ImConversationRow> {
         created_by_user_id: r.get(4)?,
         created_at_utc: r.get(5)?,
         last_seq: r.get(6)?,
+        archived_at_utc: r.get(7)?,
     })
 }
 
@@ -204,20 +226,331 @@ impl SqliteImRepository {
         Ok(())
     }
 
+    /// D-02 / D-11: возврат — `joined_at_utc` перезаписывается, видна вся история,
+    /// непрочитанным считается только то, что после входа, роль — `member`.
     pub fn rejoin_member_on(
         &self,
         conn: &Connection,
         conversation_id: i64,
         user_id: i64,
-        visible_from_seq: i64,
+        now: i64,
     ) -> Result<(), AppError> {
         conn.execute(
-            "UPDATE im_members SET left_at_utc = NULL, left_seq = NULL, \
-             visible_from_seq = ?3 WHERE conversation_id = ?1 AND user_id = ?2",
-            params![conversation_id, user_id, visible_from_seq],
+            "UPDATE im_members SET left_at_utc = NULL, left_seq = NULL, joined_at_utc = ?3, \
+             visible_from_seq = 0, role = 'member', \
+             last_read_seq = (SELECT last_seq FROM im_conversations WHERE id = ?1) \
+             WHERE conversation_id = ?1 AND user_id = ?2",
+            params![conversation_id, user_id, now],
         )
         .map_err(map_rusqlite)?;
         Ok(())
+    }
+
+    /// Вход нового участника: вся история (D-11), прочитанным считается всё до входа.
+    pub fn insert_member_joined_on(
+        &self,
+        conn: &Connection,
+        conversation_id: i64,
+        user_id: i64,
+        role: &str,
+        now: i64,
+    ) -> Result<(), AppError> {
+        conn.execute(
+            "INSERT INTO im_members (conversation_id, user_id, role, joined_at_utc, \
+             visible_from_seq, last_read_seq) VALUES (?1, ?2, ?3, ?4, 0, \
+             (SELECT last_seq FROM im_conversations WHERE id = ?1))",
+            params![conversation_id, user_id, role, now],
+        )
+        .map_err(map_rusqlite)?;
+        Ok(())
+    }
+
+    pub fn conversation_row_on(
+        &self,
+        conn: &Connection,
+        id: i64,
+    ) -> Result<Option<ImConversationRow>, AppError> {
+        conn.query_row(
+            "SELECT id, kind, title, dialog_key, created_by_user_id, created_at_utc, \
+             last_seq, archived_at_utc FROM im_conversations WHERE id = ?1",
+            [id],
+            map_conv,
+        )
+        .optional()
+        .map_err(map_rusqlite)
+    }
+
+    pub fn find_dialog_by_key_on(
+        &self,
+        conn: &Connection,
+        key: &str,
+    ) -> Result<Option<i64>, AppError> {
+        conn.query_row(
+            "SELECT id FROM im_conversations WHERE dialog_key = ?1",
+            [key],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(map_rusqlite)
+    }
+
+    /// D-05: архив — колонка.
+    pub fn set_archived_on(
+        &self,
+        conn: &Connection,
+        conversation_id: i64,
+        now: i64,
+    ) -> Result<(), AppError> {
+        conn.execute(
+            "UPDATE im_conversations SET archived_at_utc = ?2 WHERE id = ?1",
+            params![conversation_id, now],
+        )
+        .map_err(map_rusqlite)?;
+        Ok(())
+    }
+
+    /// При передаче роли сначала понижать прежнего Автора, затем повышать нового
+    /// (частичный UNIQUE-индекс не допускает двух действующих Авторов).
+    pub fn set_member_role_on(
+        &self,
+        conn: &Connection,
+        conversation_id: i64,
+        user_id: i64,
+        role: &str,
+    ) -> Result<(), AppError> {
+        conn.execute(
+            "UPDATE im_members SET role = ?3 WHERE conversation_id = ?1 AND user_id = ?2",
+            params![conversation_id, user_id, role],
+        )
+        .map_err(map_rusqlite)?;
+        Ok(())
+    }
+
+    /// Действующие участники комнаты с именами.
+    pub fn member_list_on(
+        &self,
+        conn: &Connection,
+        conversation_id: i64,
+    ) -> Result<Vec<ImMemberListRow>, AppError> {
+        let mut st = conn
+            .prepare(
+                "SELECT m.user_id, u.full_name, m.role, m.joined_at_utc \
+                 FROM im_members m JOIN users u ON u.id = m.user_id \
+                 WHERE m.conversation_id = ?1 AND m.left_at_utc IS NULL \
+                 ORDER BY m.joined_at_utc, m.user_id",
+            )
+            .map_err(map_rusqlite)?;
+        let rows = st
+            .query_map([conversation_id], |r| {
+                Ok(ImMemberListRow {
+                    user_id: r.get(0)?,
+                    full_name: r.get(1)?,
+                    role: r.get(2)?,
+                    joined_at_utc: r.get(3)?,
+                })
+            })
+            .map_err(map_rusqlite)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(map_rusqlite)
+    }
+
+    /// Кандидаты в преемники Автора: (user_id, joined_at_utc) — формат `pick_successor`.
+    pub fn successor_candidates_on(
+        &self,
+        conn: &Connection,
+        conversation_id: i64,
+        exclude_user: i64,
+    ) -> Result<Vec<(i64, i64)>, AppError> {
+        let mut st = conn
+            .prepare(
+                "SELECT m.user_id, m.joined_at_utc FROM im_members m \
+                 JOIN users u ON u.id = m.user_id \
+                 WHERE m.conversation_id = ?1 AND m.left_at_utc IS NULL AND m.user_id <> ?2 \
+                 AND u.is_active = 1 AND u.deleted_at_utc IS NULL AND u.is_system = 0 \
+                 ORDER BY m.joined_at_utc, m.user_id",
+            )
+            .map_err(map_rusqlite)?;
+        let rows = st
+            .query_map(params![conversation_id, exclude_user], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .map_err(map_rusqlite)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(map_rusqlite)
+    }
+
+    /// Комнаты (не диалоги), где пользователь — действующий участник.
+    pub fn active_rooms_of_user_on(
+        &self,
+        conn: &Connection,
+        user_id: i64,
+    ) -> Result<Vec<i64>, AppError> {
+        let mut st = conn
+            .prepare(
+                "SELECT c.id FROM im_members m JOIN im_conversations c ON c.id = m.conversation_id \
+                 WHERE m.user_id = ?1 AND m.left_at_utc IS NULL AND c.kind = 'room' ORDER BY c.id",
+            )
+            .map_err(map_rusqlite)?;
+        let rows = st
+            .query_map([user_id], |r| r.get(0))
+            .map_err(map_rusqlite)?;
+        rows.collect::<Result<Vec<i64>, _>>().map_err(map_rusqlite)
+    }
+
+    /// Люди для выбора: только id и ФИО; отключённые, удалённые, системный и сам
+    /// ищущий исключены в SQL.
+    pub fn active_users_on(
+        &self,
+        conn: &Connection,
+        exclude_user: i64,
+    ) -> Result<Vec<(i64, String)>, AppError> {
+        let mut st = conn
+            .prepare(
+                "SELECT id, full_name FROM users WHERE is_active = 1 \
+                 AND deleted_at_utc IS NULL AND is_system = 0 AND id <> ?1 \
+                 ORDER BY full_name, id",
+            )
+            .map_err(map_rusqlite)?;
+        let rows = st
+            .query_map([exclude_user], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(map_rusqlite)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(map_rusqlite)
+    }
+
+    pub fn user_name_on(&self, conn: &Connection, id: i64) -> Result<Option<String>, AppError> {
+        conn.query_row("SELECT full_name FROM users WHERE id = ?1", [id], |r| {
+            r.get(0)
+        })
+        .optional()
+        .map_err(map_rusqlite)
+    }
+
+    /// Второй участник диалога: (id, ФИО, активен ли).
+    pub fn dialog_peer_on(
+        &self,
+        conn: &Connection,
+        conversation_id: i64,
+        user_id: i64,
+    ) -> Result<Option<(i64, String, bool)>, AppError> {
+        conn.query_row(
+            "SELECT u.id, u.full_name, (u.is_active = 1 AND u.deleted_at_utc IS NULL) \
+             FROM im_members m JOIN users u ON u.id = m.user_id \
+             WHERE m.conversation_id = ?1 AND m.user_id <> ?2 ORDER BY m.user_id LIMIT 1",
+            params![conversation_id, user_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, bool>(2)?)),
+        )
+        .optional()
+        .map_err(map_rusqlite)
+    }
+
+    pub fn pin_count_on(&self, conn: &Connection, user_id: i64) -> Result<i64, AppError> {
+        conn.query_row(
+            "SELECT COUNT(*) FROM im_pins WHERE user_id = ?1",
+            [user_id],
+            |r| r.get(0),
+        )
+        .map_err(map_rusqlite)
+    }
+
+    /// Идемпотентно.
+    pub fn pin_on(
+        &self,
+        conn: &Connection,
+        user_id: i64,
+        conversation_id: i64,
+        now: i64,
+    ) -> Result<(), AppError> {
+        conn.execute(
+            "INSERT OR IGNORE INTO im_pins (user_id, conversation_id, pinned_at_utc) \
+             VALUES (?1, ?2, ?3)",
+            params![user_id, conversation_id, now],
+        )
+        .map_err(map_rusqlite)?;
+        Ok(())
+    }
+
+    pub fn unpin_on(
+        &self,
+        conn: &Connection,
+        user_id: i64,
+        conversation_id: i64,
+    ) -> Result<(), AppError> {
+        conn.execute(
+            "DELETE FROM im_pins WHERE user_id = ?1 AND conversation_id = ?2",
+            params![user_id, conversation_id],
+        )
+        .map_err(map_rusqlite)?;
+        Ok(())
+    }
+
+    pub fn is_pinned_on(
+        &self,
+        conn: &Connection,
+        user_id: i64,
+        conversation_id: i64,
+    ) -> Result<bool, AppError> {
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM im_pins WHERE user_id = ?1 AND conversation_id = ?2)",
+            params![user_id, conversation_id],
+            |r| r.get(0),
+        )
+        .map_err(map_rusqlite)
+    }
+
+    /// conv → pinned_at_utc.
+    pub fn pins_of_user_on(
+        &self,
+        conn: &Connection,
+        user_id: i64,
+    ) -> Result<HashMap<i64, i64>, AppError> {
+        let mut st = conn
+            .prepare("SELECT conversation_id, pinned_at_utc FROM im_pins WHERE user_id = ?1")
+            .map_err(map_rusqlite)?;
+        let rows = st
+            .query_map([user_id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(map_rusqlite)?;
+        rows.collect::<Result<HashMap<_, _>, _>>()
+            .map_err(map_rusqlite)
+    }
+
+    /// D-13: снимок ТЕКУЩЕГО состояния сообщения (до правки/удаления).
+    pub fn snapshot_message_revision_on(
+        &self,
+        conn: &Connection,
+        message_id: i64,
+        now: i64,
+    ) -> Result<(), AppError> {
+        conn.execute(
+            "INSERT OR REPLACE INTO im_message_revisions \
+             (message_id, rev, body_json, body_text, deleted, snapshot_at_utc) \
+             SELECT id, rev, body_json, body_text, deleted_at_utc IS NOT NULL, ?2 \
+             FROM im_messages WHERE id = ?1",
+            params![message_id, now],
+        )
+        .map_err(map_rusqlite)?;
+        Ok(())
+    }
+
+    /// Последняя ревизия с `rev <= max_rev`.
+    pub fn revision_as_of_on(
+        &self,
+        conn: &Connection,
+        message_id: i64,
+        max_rev: i64,
+    ) -> Result<Option<ImRevisionRow>, AppError> {
+        conn.query_row(
+            "SELECT rev, body_json, body_text, deleted FROM im_message_revisions \
+             WHERE message_id = ?1 AND rev <= ?2 ORDER BY rev DESC LIMIT 1",
+            params![message_id, max_rev],
+            |r| {
+                Ok(ImRevisionRow {
+                    rev: r.get(0)?,
+                    body_json: r.get(1)?,
+                    body_text: r.get(2)?,
+                    deleted: r.get(3)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(map_rusqlite)
     }
 
     /// D-04: новый seq/rev одним запросом; вызывать на соединении единственного
@@ -286,7 +619,15 @@ impl SqliteImRepository {
             ],
         )
         .map_err(map_rusqlite)?;
-        Ok(conn.last_insert_rowid())
+        let id = conn.last_insert_rowid();
+        if n.kind == "text" {
+            conn.execute(
+                "INSERT INTO im_messages_fts(rowid, body_norm) VALUES (?1, ?2)",
+                params![id, trackly_core::domain::im::norm_fts(n.body_text)],
+            )
+            .map_err(map_rusqlite)?;
+        }
+        Ok(id)
     }
 
     pub fn get_message_on(
@@ -312,14 +653,14 @@ impl SqliteImRepository {
         let mut st = conn
             .prepare(
                 "SELECT c.id, c.kind, c.title, c.dialog_key, c.created_by_user_id, \
-                 c.created_at_utc, c.last_seq, m.role, m.left_at_utc, m.left_seq, \
+                 c.created_at_utc, c.last_seq, c.archived_at_utc, m.role, m.left_at_utc, m.left_seq, \
                  m.visible_from_seq, m.last_read_seq \
                  FROM im_members m JOIN im_conversations c ON c.id = m.conversation_id \
                  WHERE m.user_id = ?1 ORDER BY c.id",
             )
             .map_err(map_rusqlite)?;
         let rows = st
-            .query_map([user_id], |r| Ok((map_conv(r)?, map_member(r, 7)?)))
+            .query_map([user_id], |r| Ok((map_conv(r)?, map_member(r, 8)?)))
             .map_err(map_rusqlite)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(map_rusqlite)
     }

@@ -272,26 +272,20 @@ impl ImService {
             .await
     }
 
-    /// Только для тестов (D-02). Новый участник и вернувшийся видят беседу
-    /// с `last_seq + 1`: пропущенное за время отсутствия не раскрывается.
+    /// Только для тестов (D-02). Новый участник и вернувшийся видят всю
+    /// историю беседы, включая время отсутствия (D-11).
     pub async fn add_member(&self, conversation_id: i64, user_id: i64) -> Result<(), AppError> {
         let repo = self.repo.clone();
         let now = self.clock.unix_seconds();
         self.writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
-                let last = repo.last_seq_on(&tx, conversation_id)?;
                 match repo.member_row_on(&tx, conversation_id, user_id)? {
-                    None => repo.insert_member_on(
-                        &tx,
-                        conversation_id,
-                        user_id,
-                        "member",
-                        now,
-                        last + 1,
-                    )?,
+                    None => {
+                        repo.insert_member_joined_on(&tx, conversation_id, user_id, "member", now)?
+                    }
                     Some(m) if m.left_at_utc.is_some() => {
-                        repo.rejoin_member_on(&tx, conversation_id, user_id, last + 1)?
+                        repo.rejoin_member_on(&tx, conversation_id, user_id, now)?
                     }
                     Some(_) => {}
                 }

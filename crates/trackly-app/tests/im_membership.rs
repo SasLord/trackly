@@ -144,7 +144,7 @@ async fn validation_errors() {
 }
 
 #[tokio::test]
-async fn dialog_is_idempotent_and_rejoin_hides_gap() {
+async fn dialog_is_idempotent_and_rejoin_shows_full_history() {
     let (ctx, _d) = build_ctx().await;
     let a = seed_user(&ctx, "im_a6", "Иванов И.И.", "employee").await;
     let b = seed_user(&ctx, "im_b6", "Петров П.П.", "employee").await;
@@ -186,6 +186,6 @@ async fn dialog_is_idempotent_and_rejoin_hides_gap() {
         .find(|c| c.conversation.id == room)
         .unwrap();
     let texts: Vec<_> = conv.messages.iter().map(|m| m.body_text.as_str()).collect();
-    assert_eq!(texts, vec!["ты вернулся"]);
+    assert_eq!(texts, vec!["пока тебя нет", "ты вернулся"]);
     assert!(!conv.conversation.read_only);
 }

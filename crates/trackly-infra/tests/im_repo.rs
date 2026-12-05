@@ -115,11 +115,21 @@ fn left_member_is_excluded_from_active_and_keeps_boundary() {
     assert_eq!(row.left_seq, Some(4));
     // вышедшая беседа остаётся в списке пользователя
     assert_eq!(repo.conversations_of_user_on(&conn, 2).unwrap().len(), 1);
-    repo.rejoin_member_on(&conn, conv, 2, 4).unwrap();
+    for _ in 0..4 {
+        repo.bump_last_seq_on(&conn, conv).unwrap();
+    }
+    repo.rejoin_member_on(&conn, conv, 2, NOW + 9).unwrap();
     let row = repo.member_row_on(&conn, conv, 2).unwrap().unwrap();
+    // D-11: вернувшийся видит всю историю; прочитанным считается всё до входа
     assert_eq!(
-        (row.left_at_utc, row.left_seq, row.visible_from_seq),
-        (None, None, 4)
+        (
+            row.left_at_utc,
+            row.left_seq,
+            row.visible_from_seq,
+            row.last_read_seq,
+            row.role.as_str()
+        ),
+        (None, None, 0, 4, "member")
     );
 }
 
@@ -186,4 +196,166 @@ fn after_rev_and_last_page_and_count() {
         .map(|m| m.seq)
         .collect();
     assert_eq!(last, vec![4, 5]);
+}
+
+fn add_users(conn: &Connection) {
+    conn.execute_batch(&format!(
+        "INSERT INTO users (id, login, full_name, role, created_at_utc, updated_at_utc, is_active, is_system, deleted_at_utc) VALUES
+           (3, 'sidorova', 'Сидорова А.В.', 'employee', {NOW}, {NOW}, 1, 0, NULL),
+           (4, 'kuznetsov', 'Кузнецов К.К.', 'employee', {NOW}, {NOW}, 0, 0, NULL),
+           (5, 'sys', 'Администратор', 'admin', {NOW}, {NOW}, 1, 1, NULL),
+           (6, 'gone', 'Удалённый У.У.', 'employee', {NOW}, {NOW}, 1, 0, {NOW});"
+    ))
+    .unwrap();
+}
+
+#[test]
+fn join_gives_full_history_and_marks_prior_read() {
+    let (conn, _d, conv) = setup();
+    add_users(&conn);
+    let repo = SqliteImRepository;
+    post(&conn, conv, 1, None);
+    post(&conn, conv, 1, None);
+    repo.insert_member_joined_on(&conn, conv, 3, "member", NOW + 1)
+        .unwrap();
+    let row = repo.member_row_on(&conn, conv, 3).unwrap().unwrap();
+    assert_eq!((row.visible_from_seq, row.last_read_seq), (0, 2));
+}
+
+#[test]
+fn successors_and_people_filter_inactive_system_deleted() {
+    let (conn, _d, conv) = setup();
+    add_users(&conn);
+    let repo = SqliteImRepository;
+    for (u, t) in [(3, NOW + 5), (4, NOW + 1), (5, NOW + 2), (6, NOW + 3)] {
+        repo.insert_member_joined_on(&conn, conv, u, "member", t)
+            .unwrap();
+    }
+    let c = repo.successor_candidates_on(&conn, conv, 1).unwrap();
+    let ids: Vec<i64> = c.iter().map(|x| x.0).collect();
+    assert_eq!(ids, vec![2, 3]);
+    assert_eq!(trackly_core::domain::im::pick_successor(&c), Some(2));
+    let people = repo.active_users_on(&conn, 1).unwrap();
+    let pids: Vec<i64> = people.iter().map(|x| x.0).collect();
+    assert_eq!(pids, vec![2, 3]);
+}
+
+#[test]
+fn pins_are_personal_idempotent_and_counted() {
+    let (conn, _d, conv) = setup();
+    let repo = SqliteImRepository;
+    repo.pin_on(&conn, 1, conv, NOW).unwrap();
+    repo.pin_on(&conn, 1, conv, NOW + 1).unwrap();
+    assert_eq!(repo.pin_count_on(&conn, 1).unwrap(), 1);
+    assert_eq!(repo.pin_count_on(&conn, 2).unwrap(), 0);
+    assert!(repo.is_pinned_on(&conn, 1, conv).unwrap());
+    assert!(!repo.is_pinned_on(&conn, 2, conv).unwrap());
+    assert_eq!(
+        repo.pins_of_user_on(&conn, 1).unwrap().get(&conv),
+        Some(&NOW)
+    );
+    repo.unpin_on(&conn, 1, conv).unwrap();
+    assert_eq!(repo.pin_count_on(&conn, 1).unwrap(), 0);
+}
+
+#[test]
+fn revisions_snapshot_and_as_of() {
+    let (conn, _d, conv) = setup();
+    let repo = SqliteImRepository;
+    let m = post(&conn, conv, 1, None);
+    repo.snapshot_message_revision_on(&conn, m, NOW).unwrap();
+    conn.execute(
+        "UPDATE im_messages SET rev = 5, body_text = 'правка' WHERE id = ?1",
+        [m],
+    )
+    .unwrap();
+    repo.snapshot_message_revision_on(&conn, m, NOW).unwrap();
+    let old = repo.revision_as_of_on(&conn, m, 4).unwrap().unwrap();
+    assert_eq!((old.rev, old.body_text.as_str()), (1, "привет"));
+    let new = repo.revision_as_of_on(&conn, m, 9).unwrap().unwrap();
+    assert_eq!((new.rev, new.body_text.as_str()), (5, "правка"));
+    assert!(repo.revision_as_of_on(&conn, m, 0).unwrap().is_none());
+}
+
+#[test]
+fn fts_only_for_text_kind_and_norm_yo() {
+    let (conn, _d, conv) = setup();
+    let repo = SqliteImRepository;
+    let mut ids = vec![];
+    for (kind, body) in [
+        ("text", "Ёлка в офисе"),
+        ("system", "Иванов добавил Петрова"),
+    ] {
+        let seq = repo.bump_last_seq_on(&conn, conv).unwrap();
+        ids.push(
+            repo.insert_message_on(
+                &conn,
+                &ImMessageNew {
+                    conversation_id: conv,
+                    seq,
+                    rev: seq,
+                    kind,
+                    author_user_id: Some(1),
+                    client_msg_id: None,
+                    body_json: "{}",
+                    body_text: body,
+                    created_at_utc: NOW,
+                },
+            )
+            .unwrap(),
+        );
+    }
+    let hits = |q: &str| -> Vec<i64> {
+        conn.prepare("SELECT rowid FROM im_messages_fts WHERE im_messages_fts MATCH ?1")
+            .unwrap()
+            .query_map([q], |r| r.get(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect()
+    };
+    assert_eq!(hits("\"елка\""), vec![ids[0]]);
+    assert!(hits("\"добавил\"").is_empty());
+}
+
+#[test]
+fn roles_archive_members_and_dialog_peer() {
+    let (conn, _d, conv) = setup();
+    let repo = SqliteImRepository;
+    repo.set_member_role_on(&conn, conv, 1, "member").unwrap();
+    repo.set_member_role_on(&conn, conv, 2, "creator").unwrap();
+    let list = repo.member_list_on(&conn, conv).unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(
+        list.iter().find(|m| m.user_id == 2).unwrap().role,
+        "creator"
+    );
+    assert!(repo
+        .conversation_row_on(&conn, conv)
+        .unwrap()
+        .unwrap()
+        .archived_at_utc
+        .is_none());
+    repo.set_archived_on(&conn, conv, NOW + 3).unwrap();
+    assert_eq!(
+        repo.conversation_row_on(&conn, conv)
+            .unwrap()
+            .unwrap()
+            .archived_at_utc,
+        Some(NOW + 3)
+    );
+    assert_eq!(repo.active_rooms_of_user_on(&conn, 2).unwrap(), vec![conv]);
+    let d = repo
+        .create_conversation_on(&conn, "dialog", None, Some("1:2"), 1, NOW)
+        .unwrap();
+    repo.insert_member_on(&conn, d, 1, "member", NOW, 0)
+        .unwrap();
+    repo.insert_member_on(&conn, d, 2, "member", NOW, 0)
+        .unwrap();
+    assert_eq!(repo.find_dialog_by_key_on(&conn, "1:2").unwrap(), Some(d));
+    let peer = repo.dialog_peer_on(&conn, d, 1).unwrap().unwrap();
+    assert_eq!(peer, (2, "Петров П.П.".to_string(), true));
+    assert_eq!(
+        repo.user_name_on(&conn, 1).unwrap().as_deref(),
+        Some("Иванов И.И.")
+    );
 }
