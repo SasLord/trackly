@@ -1,8 +1,7 @@
-//! Маршруты мессенджера — Phase 43 Plan 08 (D-02).
-//!
-//! Наружу выставлены только `im_send` и `im_sync`. Создания беседы и изменения
-//! состава среди маршрутов нет. Хендлеры тонкие: авторизация (по членству в
-//! беседе, а не по роли) и вся логика живут в `ImService`; здесь только
+//! Маршруты мессенджера — Phase 43 Plan 08 (`im_send`, `im_sync`) и Phase 47 Plan 06
+//! (люди, диалоги, комнаты, состав, передача роли Автора, закрепление, список).
+//! Хендлеры тонкие: авторизация (по членству в беседе и роли в ней, а не по роли
+//! пользователя) и вся логика живут в `ImService`/`im_ops`; здесь только
 //! `session_identity` и делегирование. Tauri-близнецов нет — в десктопе чат скрыт.
 
 use axum::extract::State;
@@ -11,7 +10,13 @@ use axum::{Json, Router};
 use tower_sessions::Session;
 
 use crate::context::AppCtx;
-use crate::dto::im::{ImSendOutcomeDto, ImSendRequestDto, ImSyncRequestDto, ImSyncResponseDto};
+use crate::dto::im::{
+    ImConversationDto, ImConversationRefDto, ImListResponseDto, ImMemberDto,
+    ImMemberRemoveRequestDto, ImMembersAddRequestDto, ImOpenDialogRequestDto,
+    ImPeopleSearchRequestDto, ImPersonDto, ImPinRequestDto, ImPinResponseDto,
+    ImRoomCreateRequestDto, ImSendOutcomeDto, ImSendRequestDto, ImSyncRequestDto,
+    ImSyncResponseDto, ImTransferAuthorRequestDto,
+};
 use crate::error_axum::AppErrorResponse;
 use crate::http::auth::session_identity;
 
@@ -37,8 +42,123 @@ pub async fn handler_sync(
     Ok(Json(ctx.im.sync(&who, &p).await?))
 }
 
+pub async fn handler_people_search(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<ImPeopleSearchRequestDto>,
+) -> Result<Json<Vec<ImPersonDto>>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    Ok(Json(ctx.im.people_search(&who, &p.query, p.limit).await?))
+}
+
+pub async fn handler_open_dialog(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<ImOpenDialogRequestDto>,
+) -> Result<Json<ImConversationDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    Ok(Json(ctx.im.open_dialog(&who, p.peer_user_id).await?))
+}
+
+pub async fn handler_room_create(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<ImRoomCreateRequestDto>,
+) -> Result<Json<ImConversationDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    Ok(Json(
+        ctx.im
+            .room_create(&who, &p.title, &p.member_user_ids)
+            .await?,
+    ))
+}
+
+pub async fn handler_members_add(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<ImMembersAddRequestDto>,
+) -> Result<Json<ImConversationDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    Ok(Json(
+        ctx.im
+            .members_add(&who, p.conversation_id, &p.user_ids)
+            .await?,
+    ))
+}
+
+pub async fn handler_member_remove(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<ImMemberRemoveRequestDto>,
+) -> Result<Json<ImConversationDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    Ok(Json(
+        ctx.im
+            .member_remove(&who, p.conversation_id, p.user_id)
+            .await?,
+    ))
+}
+
+pub async fn handler_leave(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<ImConversationRefDto>,
+) -> Result<Json<ImConversationDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    Ok(Json(ctx.im.leave(&who, p.conversation_id).await?))
+}
+
+pub async fn handler_transfer_author(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<ImTransferAuthorRequestDto>,
+) -> Result<Json<ImConversationDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    Ok(Json(
+        ctx.im
+            .transfer_author(&who, p.conversation_id, p.user_id)
+            .await?,
+    ))
+}
+
+pub async fn handler_members_list(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<ImConversationRefDto>,
+) -> Result<Json<Vec<ImMemberDto>>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    Ok(Json(ctx.im.members_list(&who, p.conversation_id).await?))
+}
+
+pub async fn handler_pin(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<ImPinRequestDto>,
+) -> Result<Json<ImPinResponseDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    Ok(Json(ctx.im.pin(&who, p.conversation_id, p.pinned).await?))
+}
+
+pub async fn handler_list(
+    State(ctx): State<AppCtx>,
+    session: Session,
+) -> Result<Json<ImListResponseDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    Ok(Json(ctx.im.list(&who).await?))
+}
+
 pub fn router() -> Router<AppCtx> {
     Router::new()
         .route("/api/v1/im_send", post(handler_send))
         .route("/api/v1/im_sync", post(handler_sync))
+        .route("/api/v1/im_people_search", post(handler_people_search))
+        .route("/api/v1/im_open_dialog", post(handler_open_dialog))
+        .route("/api/v1/im_room_create", post(handler_room_create))
+        .route("/api/v1/im_members_add", post(handler_members_add))
+        .route("/api/v1/im_member_remove", post(handler_member_remove))
+        .route("/api/v1/im_leave", post(handler_leave))
+        .route("/api/v1/im_transfer_author", post(handler_transfer_author))
+        .route("/api/v1/im_members_list", post(handler_members_list))
+        .route("/api/v1/im_pin", post(handler_pin))
+        .route("/api/v1/im_list", post(handler_list))
 }

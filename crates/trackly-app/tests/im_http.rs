@@ -13,7 +13,7 @@ use trackly_app::server::rusqlite_session_store::RusqliteSessionStore;
 use trackly_core::auth::Role;
 
 mod im_support;
-use im_support::{build_ctx, cookie, seed_user};
+use im_support::{build_ctx, cookie, cookie_without_user, seed_user, seed_user_with};
 
 fn app(ctx: &AppCtx) -> axum::Router {
     build_router(
@@ -214,6 +214,555 @@ async fn im_sync_membership_limit_and_unknown_route() {
         // Неизвестный im_-маршрут — JSON 404, не index.html.
         let (st, _) = post(&e.ctx, "im_unknown", Some(&e.member), json!({})).await;
         assert_eq!(st, StatusCode::NOT_FOUND);
+    })
+    .await
+    .expect("exceeded 60s");
+}
+
+// ---------------------------------------------------------------------------
+// Phase 47-06: люди, диалоги, комнаты, состав, роль Автора, закрепление, список.
+// ---------------------------------------------------------------------------
+
+const NEW_ROUTES: [&str; 10] = [
+    "im_people_search",
+    "im_open_dialog",
+    "im_room_create",
+    "im_members_add",
+    "im_member_remove",
+    "im_leave",
+    "im_transfer_author",
+    "im_members_list",
+    "im_pin",
+    "im_list",
+];
+
+fn route_body(name: &str) -> Value {
+    match name {
+        "im_people_search" => json!({ "query": "" }),
+        "im_open_dialog" => json!({ "peerUserId": 1 }),
+        "im_room_create" => json!({ "title": "Т", "memberUserIds": [] }),
+        "im_members_add" => json!({ "conversationId": 1, "userIds": [] }),
+        "im_member_remove" => json!({ "conversationId": 1, "userId": 1 }),
+        "im_leave" | "im_members_list" => json!({ "conversationId": 1 }),
+        "im_transfer_author" => json!({ "conversationId": 1, "userId": 1 }),
+        "im_pin" => json!({ "conversationId": 1, "pinned": true }),
+        _ => json!({}),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn new_routes_require_session_and_user_id() {
+    tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        let (ctx, _dir) = build_ctx().await;
+        let no_user = cookie_without_user(&ctx, Role::Employee).await;
+        for name in NEW_ROUTES {
+            let (st, _) = post(&ctx, name, None, route_body(name)).await;
+            assert_eq!(st, StatusCode::UNAUTHORIZED, "{name} без сессии");
+            let (st, body) = post(&ctx, name, Some(&no_user), route_body(name)).await;
+            assert_eq!(st, StatusCode::FORBIDDEN, "{name} без user_id: {body}");
+            assert!(body["code"].is_string(), "{name}: {body}");
+        }
+        let a = seed_user(&ctx, "r6_u", "Иванов И.И.", "employee").await;
+        let c = cookie(&ctx, a, Role::Employee).await;
+        let (st, _) = post(&ctx, "im_nope", Some(&c), json!({})).await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+    })
+    .await
+    .expect("exceeded 60s");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn im_people_search_filters_and_hides_login() {
+    tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        let (ctx, _dir) = build_ctx().await;
+        let me = seed_user(&ctx, "ps_me", "Иванов И.И.", "employee").await;
+        let fed = seed_user(&ctx, "ps_login_secret", "Фёдорова Е.Е.", "admin").await;
+        let _off = seed_user_with(
+            &ctx,
+            "ps_off",
+            "Фёдоров Отключённый",
+            "employee",
+            false,
+            false,
+        )
+        .await;
+        // Системный «Администратор» заводится самим AppCtx (is_system уникален) — он тоже не в выдаче.
+        let c = cookie(&ctx, me, Role::Employee).await;
+
+        let (st, body) = post(
+            &ctx,
+            "im_people_search",
+            Some(&c),
+            json!({ "query": "ФЕДОР" }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{body}");
+        let arr = body.as_array().expect("массив");
+        assert_eq!(arr.len(), 1, "{body}");
+        assert_eq!(arr[0]["userId"], json!(fed));
+        assert_eq!(arr[0]["fullName"], json!("Фёдорова Е.Е."));
+        let keys: Vec<&String> = arr[0].as_object().unwrap().keys().collect();
+        assert_eq!(keys.len(), 2, "только userId и fullName: {body}");
+        assert!(!body.to_string().contains("ps_login_secret"));
+
+        // Пустой запрос: все активные, кроме себя, отключённого и системного.
+        let (_, all) = post(&ctx, "im_people_search", Some(&c), json!({})).await;
+        assert_eq!(all.as_array().unwrap().len(), 1, "{all}");
+
+        // Подстрока ищется и в середине ФИО.
+        let (_, mid) = post(
+            &ctx,
+            "im_people_search",
+            Some(&c),
+            json!({ "query": "е.е." }),
+        )
+        .await;
+        assert_eq!(mid.as_array().unwrap().len(), 1);
+        let (_, none) = post(
+            &ctx,
+            "im_people_search",
+            Some(&c),
+            json!({ "query": "иванов" }),
+        )
+        .await;
+        assert!(none.as_array().unwrap().is_empty(), "сам ищущий исключён");
+    })
+    .await
+    .expect("exceeded 60s");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn im_open_dialog_rules_and_idempotency() {
+    tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        let (ctx, _dir) = build_ctx().await;
+        let a = seed_user(&ctx, "od_a", "Иванов И.И.", "employee").await;
+        let b = seed_user(&ctx, "od_b", "Петров П.П.", "employee").await;
+        let off = seed_user_with(&ctx, "od_off", "Сидоров С.С.", "employee", false, false).await;
+        let ca = cookie(&ctx, a, Role::Employee).await;
+        let cb = cookie(&ctx, b, Role::Employee).await;
+
+        let (st, body) = post(
+            &ctx,
+            "im_open_dialog",
+            Some(&ca),
+            json!({ "peerUserId": a }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{body}");
+        let (st, body) = post(
+            &ctx,
+            "im_open_dialog",
+            Some(&ca),
+            json!({ "peerUserId": off }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::NOT_FOUND, "{body}");
+
+        let (st, d1) = post(
+            &ctx,
+            "im_open_dialog",
+            Some(&ca),
+            json!({ "peerUserId": b }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{d1}");
+        assert_eq!(d1["kind"], json!("dialog"));
+        assert_eq!(d1["peerUserId"], json!(b));
+        assert_eq!(d1["peerFullName"], json!("Петров П.П."));
+        assert_eq!(d1["readOnly"], json!(false));
+        // Со стороны собеседника — тот же диалог.
+        let (_, d2) = post(
+            &ctx,
+            "im_open_dialog",
+            Some(&cb),
+            json!({ "peerUserId": a }),
+        )
+        .await;
+        assert_eq!(d2["id"], d1["id"], "идемпотентно по dialog_key");
+        assert_eq!(d2["peerUserId"], json!(a));
+    })
+    .await
+    .expect("exceeded 60s");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn im_room_lifecycle_roles_and_members() {
+    tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        let (ctx, _dir) = build_ctx().await;
+        let a = seed_user(&ctx, "rl_a", "Иванов И.И.", "employee").await;
+        let b = seed_user(&ctx, "rl_b", "Петров П.П.", "employee").await;
+        let c = seed_user(&ctx, "rl_c", "Сидорова А.А.", "employee").await;
+        let d = seed_user(&ctx, "rl_d", "Кузнецов К.К.", "employee").await;
+        let (ca, cb, cc) = (
+            cookie(&ctx, a, Role::Employee).await,
+            cookie(&ctx, b, Role::Employee).await,
+            cookie(&ctx, c, Role::Employee).await,
+        );
+
+        // Название: пусто и слишком длинное — 400; пробелы обрезаются.
+        let (st, _) = post(&ctx, "im_room_create", Some(&ca), json!({ "title": "   " })).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        let long = "я".repeat(81);
+        let (st, _) = post(&ctx, "im_room_create", Some(&ca), json!({ "title": long })).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        let (st, room) = post(
+            &ctx,
+            "im_room_create",
+            Some(&ca),
+            json!({ "title": "  Общая  ", "memberUserIds": [b, c] }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{room}");
+        assert_eq!(room["title"], json!("Общая"));
+        assert_eq!(room["myRole"], json!("creator"));
+        assert_eq!(room["kind"], json!("room"));
+        assert!(!room.to_string().contains("Создатель"));
+        let conv = room["id"].as_i64().unwrap();
+        // Одинаковое название допустимо (D-15).
+        let (st, dup) = post(
+            &ctx,
+            "im_room_create",
+            Some(&ca),
+            json!({ "title": "Общая" }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{dup}");
+        assert_ne!(dup["id"], room["id"]);
+
+        // Состав: видит участник, посторонний — 404.
+        let (st, list) = post(
+            &ctx,
+            "im_members_list",
+            Some(&cb),
+            json!({ "conversationId": conv }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{list}");
+        let roles: Vec<(&str, &str)> = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| (m["fullName"].as_str().unwrap(), m["role"].as_str().unwrap()))
+            .collect();
+        assert_eq!(roles.len(), 3, "{list}");
+        assert!(roles.contains(&("Иванов И.И.", "creator")));
+        let cd = cookie(&ctx, d, Role::Employee).await;
+        let (st, _) = post(
+            &ctx,
+            "im_members_list",
+            Some(&cd),
+            json!({ "conversationId": conv }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+
+        // Не Автор: добавлять, исключать, передавать — 403.
+        let (st, _) = post(
+            &ctx,
+            "im_members_add",
+            Some(&cb),
+            json!({ "conversationId": conv, "userIds": [d] }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+        let (st, _) = post(
+            &ctx,
+            "im_member_remove",
+            Some(&cb),
+            json!({ "conversationId": conv, "userId": c }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+        let (st, _) = post(
+            &ctx,
+            "im_transfer_author",
+            Some(&cb),
+            json!({ "conversationId": conv, "userId": c }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+
+        // Автор добавляет, исключает.
+        let (st, r) = post(
+            &ctx,
+            "im_members_add",
+            Some(&ca),
+            json!({ "conversationId": conv, "userIds": [d] }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        let (st, _) = post(
+            &ctx,
+            "im_member_remove",
+            Some(&ca),
+            json!({ "conversationId": conv, "userId": d }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+
+        // Выход: участник выходит, дальше состав ему недоступен (403), вернуть может только Автор.
+        let (st, left) = post(
+            &ctx,
+            "im_leave",
+            Some(&cc),
+            json!({ "conversationId": conv }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{left}");
+        assert_eq!(left["readOnly"], json!(true));
+        assert_eq!(left["readOnlyReason"], json!("left"));
+        let (st, _) = post(
+            &ctx,
+            "im_members_list",
+            Some(&cc),
+            json!({ "conversationId": conv }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+        let (st, _) = post(
+            &ctx,
+            "im_members_add",
+            Some(&cc),
+            json!({ "conversationId": conv, "userIds": [c] }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "сам вышедший вернуться не может");
+        let (st, _) = post(
+            &ctx,
+            "im_members_add",
+            Some(&ca),
+            json!({ "conversationId": conv, "userIds": [c] }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+
+        // Передача роли: Автор -> b; теперь b может добавлять, a — нет.
+        let (st, t) = post(
+            &ctx,
+            "im_transfer_author",
+            Some(&ca),
+            json!({ "conversationId": conv, "userId": b }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{t}");
+        assert_eq!(t["myRole"], json!("member"));
+        let (st, _) = post(
+            &ctx,
+            "im_members_add",
+            Some(&ca),
+            json!({ "conversationId": conv, "userIds": [d] }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+        let (st, _) = post(
+            &ctx,
+            "im_members_add",
+            Some(&cb),
+            json!({ "conversationId": conv, "userIds": [d] }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+
+        // Потолок одной операции добавления — 200.
+        let ids: Vec<i64> = (1000..1201).collect();
+        let (st, _) = post(
+            &ctx,
+            "im_members_add",
+            Some(&cb),
+            json!({ "conversationId": conv, "userIds": ids }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+    })
+    .await
+    .expect("exceeded 60s");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn im_pin_limit_and_list_order() {
+    tokio::time::timeout(std::time::Duration::from_secs(120), async {
+        let (ctx, _dir) = build_ctx().await;
+        let a = seed_user(&ctx, "pl_a", "Иванов И.И.", "employee").await;
+        let b = seed_user(&ctx, "pl_b", "Петров П.П.", "employee").await;
+        let ca = cookie(&ctx, a, Role::Employee).await;
+        let cb = cookie(&ctx, b, Role::Employee).await;
+
+        let mut convs = Vec::new();
+        for i in 0..11 {
+            let (st, r) = post(
+                &ctx,
+                "im_room_create",
+                Some(&ca),
+                json!({ "title": format!("Комната {i}"), "memberUserIds": [b] }),
+            )
+            .await;
+            assert_eq!(st, StatusCode::OK, "{r}");
+            convs.push(r["id"].as_i64().unwrap());
+        }
+        for c in &convs[..10] {
+            let (st, r) = post(
+                &ctx,
+                "im_pin",
+                Some(&ca),
+                json!({ "conversationId": c, "pinned": true }),
+            )
+            .await;
+            assert_eq!(st, StatusCode::OK, "{r}");
+        }
+        let (st, r) = post(
+            &ctx,
+            "im_pin",
+            Some(&ca),
+            json!({ "conversationId": convs[10], "pinned": true }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{r}");
+        assert!(
+            r.to_string().contains("Можно закрепить не более 10 бесед"),
+            "{r}"
+        );
+        // Повторное закрепление уже закреплённой — идемпотентно, не 11-я.
+        let (st, r) = post(
+            &ctx,
+            "im_pin",
+            Some(&ca),
+            json!({ "conversationId": convs[0], "pinned": true }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        assert_eq!(r["pinnedCount"], json!(10));
+        // Закреп личный: у b его нет.
+        let (_, lb) = post(&ctx, "im_list", Some(&cb), json!({})).await;
+        assert!(lb["conversations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c["pinnedAtUtc"].is_null()));
+        // Не участник — 404.
+        let stranger = seed_user(&ctx, "pl_x", "Кузнецов К.К.", "employee").await;
+        let cs = cookie(&ctx, stranger, Role::Employee).await;
+        let (st, _) = post(
+            &ctx,
+            "im_pin",
+            Some(&cs),
+            json!({ "conversationId": convs[0], "pinned": true }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::NOT_FOUND);
+
+        // Открепить освобождает место; в списке закреплённые идут первыми.
+        let (_, r) = post(
+            &ctx,
+            "im_pin",
+            Some(&ca),
+            json!({ "conversationId": convs[0], "pinned": false }),
+        )
+        .await;
+        assert_eq!(r["pinnedCount"], json!(9));
+        let (st, r) = post(
+            &ctx,
+            "im_pin",
+            Some(&ca),
+            json!({ "conversationId": convs[10], "pinned": true }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+
+        let (st, list) = post(&ctx, "im_list", Some(&ca), json!({})).await;
+        assert_eq!(st, StatusCode::OK, "{list}");
+        let arr = list["conversations"].as_array().unwrap();
+        assert_eq!(arr.len(), 11);
+        let pinned_flags: Vec<bool> = arr.iter().map(|c| !c["pinnedAtUtc"].is_null()).collect();
+        assert_eq!(pinned_flags.iter().filter(|p| **p).count(), 10);
+        assert!(
+            pinned_flags[..10].iter().all(|p| *p),
+            "закреплённые первыми: {pinned_flags:?}"
+        );
+        assert!(!pinned_flags[10]);
+        assert_eq!(arr[10]["id"], json!(convs[0]));
+        assert!(
+            arr[0]["lastMessage"]["bodyText"].is_string(),
+            "превью: {list}"
+        );
+    })
+    .await
+    .expect("exceeded 120s");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn im_mutators_signal_after_commit_only_on_real_change() {
+    tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        let (ctx, _dir) = build_ctx().await;
+        let a = seed_user(&ctx, "sg_a", "Иванов И.И.", "employee").await;
+        let b = seed_user(&ctx, "sg_b", "Петров П.П.", "employee").await;
+        let c = seed_user(&ctx, "sg_c", "Сидорова А.А.", "employee").await;
+        let (ca, cb) = (
+            cookie(&ctx, a, Role::Employee).await,
+            cookie(&ctx, b, Role::Employee).await,
+        );
+        let mut rb = ctx.im_hub.subscribe(b);
+        let (_, room) = post(
+            &ctx,
+            "im_room_create",
+            Some(&ca),
+            json!({ "title": "Сигналы", "memberUserIds": [b] }),
+        )
+        .await;
+        let conv = room["id"].as_i64().unwrap();
+        assert_eq!(im_support::drain(&mut rb).len(), 1, "создание комнаты");
+
+        // Добавление уже состоящего — без изменений, без сигнала.
+        let (st, _) = post(
+            &ctx,
+            "im_members_add",
+            Some(&ca),
+            json!({ "conversationId": conv, "userIds": [b] }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(im_support::drain(&mut rb).is_empty());
+        // Реальное добавление — сигнал; закрепление и диалог — нет (seq не растёт).
+        post(
+            &ctx,
+            "im_members_add",
+            Some(&ca),
+            json!({ "conversationId": conv, "userIds": [c] }),
+        )
+        .await;
+        assert!(!im_support::drain(&mut rb).is_empty());
+        post(
+            &ctx,
+            "im_pin",
+            Some(&cb),
+            json!({ "conversationId": conv, "pinned": true }),
+        )
+        .await;
+        post(
+            &ctx,
+            "im_open_dialog",
+            Some(&cb),
+            json!({ "peerUserId": a }),
+        )
+        .await;
+        assert!(im_support::drain(&mut rb).is_empty());
+        // Отклонённая операция сигнала не даёт.
+        let (st, _) = post(
+            &ctx,
+            "im_member_remove",
+            Some(&cb),
+            json!({ "conversationId": conv, "userId": c }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+        assert!(im_support::drain(&mut rb).is_empty());
+        post(
+            &ctx,
+            "im_transfer_author",
+            Some(&ca),
+            json!({ "conversationId": conv, "userId": b }),
+        )
+        .await;
+        assert_eq!(im_support::drain(&mut rb).len(), 1);
     })
     .await
     .expect("exceeded 60s");
