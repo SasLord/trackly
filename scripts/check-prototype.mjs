@@ -467,14 +467,15 @@ function blankBlocks(src) {
   );
 }
 
+/** Тела настоящих <script> (по scanHtml): `<script>` в комментарии или строке JS - не скрипт (IN-03). */
 function inlineScripts(src) {
   const out = [];
-  for (const m of src.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)) {
-    const attrs = m[1];
+  for (const sc of scanHtml(src).scripts) {
+    const attrs = sc.attrs;
     if (/\bsrc\s*=/i.test(attrs)) continue;
     const t = /\btype\s*=\s*["']([^"']+)["']/i.exec(attrs);
     if (t && !/^(?:text|application)\/(?:javascript|ecmascript)$/i.test(t[1])) continue;
-    out.push(m[2]);
+    out.push(src.slice(sc.start, sc.end));
   }
   return out;
 }
@@ -1186,6 +1187,8 @@ export function selftestCounters() {
     { name: 'URL и fetch в // комментарии JS', file: 'index.html', edits: [['var syn=1;', 'var syn=1; // https://github.com/x fetch(1)']] },
     { name: 'url(//) и @import в CSS-комментарии', file: 'index.html', edits: [[stSlot('s3'), '<style>/* url(//x) @import */ .m{color:red}</style>']] },
     { name: 'accept="*/*" без кода', file: 'index.html', edits: [[stSlot('s4'), '<input type="file" accept="*/*">']] },
+    // IN-03: `<script>` в HTML-комментарии - не скрипт, его текст не идёт в node --check
+    { name: '<script> в HTML-комментарии', file: 'index.html', edits: [[stSlot('s5'), '<!-- <script>var x=;</script> -->']] },
     { name: 'вымышленное ФИО', file: 'index.html', edits: [[stSlot('m1'), '<p>Сидорова А.В.</p>']] },
   ];
 }
