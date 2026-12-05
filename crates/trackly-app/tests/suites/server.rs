@@ -21,8 +21,14 @@ mod im_http;
 mod im_idempotent_send;
 #[path = "../im_membership.rs"]
 mod im_membership;
+#[path = "../im_people.rs"]
+mod im_people;
+#[path = "../im_pins.rs"]
+mod im_pins;
 #[path = "../im_read_only.rs"]
 mod im_read_only;
+#[path = "../im_rooms.rs"]
+mod im_rooms;
 #[path = "../im_sync.rs"]
 mod im_sync;
 #[path = "../im_user_disable.rs"]

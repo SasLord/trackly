@@ -1,6 +1,8 @@
 //! Помощники для тестов ядра мессенджера (Phase 43). Имена вымышленные.
 #![allow(dead_code)]
 
+pub mod http;
+
 use rusqlite::params;
 use tokio::sync::broadcast::{error::TryRecvError, Receiver};
 use tower_sessions::session::{Id, Record};
