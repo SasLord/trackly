@@ -544,7 +544,8 @@ impl AppCtx {
             )
             .with_admin_logins(config.ad.admin_logins.clone())
             // Phase 44 D-12: блокировка/удаление пользователя отзывает его входы Link.
-            .with_link(link.clone()),
+            .with_link(link.clone())
+            .with_im_hub(im_hub.clone()),
         );
         // Системный пользователь «Администратор» (quick 261117-w2q): от его
         // имени действует десктоп без входа. Идемпотентно; ошибку не глотаем.
@@ -587,7 +588,8 @@ impl AppCtx {
                 ws_broadcast.clone(),
             )
             // Phase 44 D-12: отклонение принятой регистрации отзывает входы Link.
-            .with_link(link.clone()),
+            .with_link(link.clone())
+            .with_im_hub(im_hub.clone()),
         );
 
         // Spawn poll task with child CancellationToken (D-Arch-01, D-Poll-01).

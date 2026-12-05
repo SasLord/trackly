@@ -205,6 +205,8 @@ pub struct AuthService {
     /// Link (Phase 44, D-12): блокировка/удаление пользователя отзывает его входы
     /// Link. `None` = хук выключен (тесты, не собирающие Link).
     pub(crate) link: Option<Arc<crate::services::link_service::LinkService>>,
+    /// Хаб сигналов чата: каскад отключения публикует im_changed после коммита (D-10).
+    pub(crate) im_hub: Option<Arc<crate::services::im_hub::ImHub>>,
 }
 
 impl AuthService {
@@ -226,6 +228,29 @@ impl AuthService {
             directory,
             admin_logins: Arc::new(std::collections::HashSet::new()),
             link: None,
+            im_hub: None,
+        }
+    }
+
+    /// Builder: подключить хаб чата — сигналы каскада отключения (D-10).
+    #[must_use]
+    pub fn with_im_hub(mut self, hub: Arc<crate::services::im_hub::ImHub>) -> Self {
+        self.im_hub = Some(hub);
+        self
+    }
+
+    /// Публикует эффекты каскада отключения ПОСЛЕ коммита писателя (D-10).
+    fn publish_im_effects(&self, effects: &[trackly_infra::repos::im_ops::ImEffect]) {
+        if let Some(hub) = &self.im_hub {
+            for e in effects {
+                hub.publish(
+                    &e.recipients,
+                    crate::services::im_hub::ImSignal::Changed {
+                        conversation_id: e.conversation_id,
+                        rev: e.rev,
+                    },
+                );
+            }
         }
     }
 
@@ -1865,7 +1890,8 @@ impl AuthService {
         let now = self.clock.unix_seconds();
         let caller_id = caller.user_id;
 
-        self.writer
+        let effects = self
+            .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
 
@@ -1995,10 +2021,17 @@ impl AuthService {
                 )
                 .map_err(map_rusqlite)?;
 
+                let effects = if deactivates_user {
+                    trackly_infra::repos::im_ops::detach_user_on(&tx, id, now)?
+                } else {
+                    Vec::new()
+                };
+
                 tx.commit().map_err(map_rusqlite)?;
-                Ok(())
+                Ok(effects)
             })
             .await?;
+        self.publish_im_effects(&effects);
 
         // D-12: блокировка (is_active -> false) отзывает входы Link ПОСЛЕ коммита.
         if deactivates_user {
@@ -2020,7 +2053,8 @@ impl AuthService {
         let now = self.clock.unix_seconds();
         let caller_id = caller.user_id;
 
-        self.writer
+        let effects = self
+            .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
 
@@ -2089,10 +2123,13 @@ impl AuthService {
                 )
                 .map_err(map_rusqlite)?;
 
+                let effects = trackly_infra::repos::im_ops::detach_user_on(&tx, id, now)?;
+
                 tx.commit().map_err(map_rusqlite)?;
-                Ok(())
+                Ok(effects)
             })
             .await?;
+        self.publish_im_effects(&effects);
 
         // D-12: удалённый пользователь теряет входы Link ПОСЛЕ коммита.
         self.revoke_link_logins(id, caller).await;

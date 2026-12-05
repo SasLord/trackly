@@ -53,6 +53,8 @@ pub struct RequestService {
     /// Link (Phase 44, D-12): отклонение уже принятой регистрации мягко удаляет
     /// пользователя — его входы Link отзываются. `None` = хук выключен.
     pub(crate) link: Option<Arc<crate::services::link_service::LinkService>>,
+    /// Хаб сигналов чата: каскад отключения публикует im_changed после коммита (D-10).
+    pub(crate) im_hub: Option<Arc<crate::services::im_hub::ImHub>>,
 }
 
 /// Linked request id from an audit payload (`into_request_id` / `merged_request_id`).
@@ -88,6 +90,29 @@ impl RequestService {
             cartridge_repo: Arc::new(SqliteCartridgeRepository),
             ws_tx,
             link: None,
+            im_hub: None,
+        }
+    }
+
+    /// Builder: подключить хаб чата — сигналы каскада отключения (D-10).
+    #[must_use]
+    pub fn with_im_hub(mut self, hub: Arc<crate::services::im_hub::ImHub>) -> Self {
+        self.im_hub = Some(hub);
+        self
+    }
+
+    /// Публикует эффекты каскада отключения ПОСЛЕ коммита писателя (D-10).
+    fn publish_im_effects(&self, effects: &[trackly_infra::repos::im_ops::ImEffect]) {
+        if let Some(hub) = &self.im_hub {
+            for e in effects {
+                hub.publish(
+                    &e.recipients,
+                    crate::services::im_hub::ImSignal::Changed {
+                        conversation_id: e.conversation_id,
+                        rev: e.rev,
+                    },
+                );
+            }
         }
     }
 
@@ -1122,9 +1147,11 @@ impl RequestService {
             .clone()
             .map(|n| serde_json::json!({ "notes": n }).to_string());
 
-        self.writer
+        let effects = self
+            .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
+                let mut effects = Vec::new();
 
                 // "register" + already-active user = auto-accept path → soft-delete
                 // on reject (T-09-14: revoke access that was already granted).
@@ -1135,6 +1162,11 @@ impl RequestService {
                         rusqlite::params![now, target_user_id],
                     )
                     .map_err(map_rusqlite)?;
+                    effects = trackly_infra::repos::im_ops::detach_user_on(
+                        &tx,
+                        target_user_id,
+                        now,
+                    )?;
                     tx.execute(
                         "INSERT INTO audit_log \
                          (entity_type, entity_id, action, user_id, before_json, after_json, \
@@ -1174,9 +1206,10 @@ impl RequestService {
                 )?;
 
                 tx.commit().map_err(map_rusqlite)?;
-                Ok(())
+                Ok(effects)
             })
             .await?;
+        self.publish_im_effects(&effects);
 
         // D-12: пользователь мягко удалён отклонением регистрации — входы Link
         // отзываются ПОСЛЕ коммита. Сбой не откатывает отклонение (guard проверяет
