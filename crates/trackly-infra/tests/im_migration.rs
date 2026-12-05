@@ -70,7 +70,7 @@ fn v058_creates_im_tables_with_columns() {
     let v: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert!(v >= 59, "user_version {v}");
+    assert!(v >= 63, "user_version {v}");
     assert_eq!(
         cols(&conn, "im_conversations"),
         [
@@ -80,7 +80,8 @@ fn v058_creates_im_tables_with_columns() {
             "dialog_key",
             "created_by_user_id",
             "created_at_utc",
-            "last_seq"
+            "last_seq",
+            "archived_at_utc"
         ]
     );
     assert_eq!(
@@ -163,4 +164,120 @@ fn migration_files_end_with_user_version() {
         last_line("V059__idempotency_keys.sql"),
         "PRAGMA user_version = 59;"
     );
+    assert_eq!(last_line("V063__im_rooms.sql"), "PRAGMA user_version = 63;");
+}
+
+fn seed_room(conn: &Connection) {
+    seed_user(conn);
+    conn.execute(
+        "INSERT INTO im_conversations (id, kind, created_by_user_id, created_at_utc)
+         VALUES (1, 'room', 1, ?1)",
+        [NOW],
+    )
+    .unwrap();
+}
+
+fn add_member(
+    conn: &Connection,
+    user: i64,
+    role: &str,
+    left: Option<i64>,
+) -> rusqlite::Result<usize> {
+    conn.execute(
+        "INSERT INTO im_members (conversation_id, user_id, role, joined_at_utc, left_at_utc)
+         VALUES (1, ?1, ?2, ?3, ?4)",
+        rusqlite::params![user, role, NOW, left],
+    )
+}
+
+#[test]
+fn v063_one_active_creator_per_room() {
+    let (conn, _d) = test_db();
+    seed_room(&conn);
+    add_member(&conn, 1, "creator", None).unwrap();
+    assert!(
+        add_member(&conn, 2, "creator", None).is_err(),
+        "второй Автор"
+    );
+    // вышедший Автор не мешает новому
+    conn.execute("DELETE FROM im_members", []).unwrap();
+    add_member(&conn, 1, "creator", Some(NOW)).unwrap();
+    add_member(&conn, 2, "creator", None).unwrap();
+}
+
+#[test]
+fn v063_archived_column_defaults_null() {
+    let (conn, _d) = test_db();
+    seed_room(&conn);
+    let a: Option<i64> = conn
+        .query_row(
+            "SELECT archived_at_utc FROM im_conversations WHERE id=1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(a, None);
+}
+
+#[test]
+fn v063_fts_trigram_cyrillic() {
+    let (conn, _d) = test_db();
+    conn.execute(
+        "INSERT INTO im_messages_fts(rowid, body_norm) VALUES (1, 'принтер в бухгалтерии')",
+        [],
+    )
+    .unwrap();
+    let n = |q: &str| -> i64 {
+        conn.query_row(
+            "SELECT COUNT(*) FROM im_messages_fts WHERE im_messages_fts MATCH ?1",
+            [q],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(n("\"бухгалт\""), 1);
+    assert_eq!(n("\"БУХГАЛТ\""), 1, "регистр не важен");
+    assert_eq!(n("\"бу\""), 0, "2 знака не находятся");
+    let lower: String = conn
+        .query_row("SELECT lower('Иванов')", [], |r| r.get(0))
+        .unwrap();
+    assert_ne!(lower, "иванов", "lower() SQLite не знает кириллицы");
+}
+
+#[test]
+fn v063_pins_pk_and_revisions_pk() {
+    let (conn, _d) = test_db();
+    conn.execute("INSERT INTO im_pins VALUES (1, 1, ?1)", [NOW])
+        .unwrap();
+    assert!(conn
+        .execute("INSERT INTO im_pins VALUES (1, 1, ?1)", [NOW])
+        .is_err());
+    conn.execute("INSERT INTO im_pins VALUES (2, 1, ?1)", [NOW])
+        .unwrap();
+    conn.execute(
+        "INSERT INTO im_message_revisions (message_id, rev, body_json, body_text) VALUES (1, 1, '{}', 'x')",
+        [],
+    )
+    .unwrap();
+    assert!(conn
+        .execute(
+            "INSERT INTO im_message_revisions (message_id, rev, body_json, body_text) VALUES (1, 1, '{}', 'y')",
+            [],
+        )
+        .is_err());
+}
+
+#[test]
+fn v063_file_is_additive_and_backfills_fts() {
+    let sql = std::fs::read_to_string(format!(
+        "{}/../../migrations/V063__im_rooms.sql",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let code: Vec<&str> = sql
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("--"))
+        .collect();
+    assert!(!code.join("\n").to_lowercase().contains("drop "));
+    assert!(sql.contains("INSERT INTO im_messages_fts"));
 }
