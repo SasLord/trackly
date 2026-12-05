@@ -759,9 +759,13 @@ export function checkApproval(src, file = '46-APPROVAL.md') {
   if (!/^##\s+Рубеж 1\b/m.test(src)) bad('нет раздела «## Рубеж 1»');
   if (!/^##\s+Рубеж 2\b/m.test(src)) bad('нет раздела «## Рубеж 2»');
   if (!/\b\d{4}-\d{2}-\d{2}\b/.test(src)) bad('нет даты YYYY-MM-DD');
-  const q = src.search(/Цитата пользователя/i);
-  if (q === -1) bad('нет блока «Цитата пользователя»');
-  else if (!/утверждаю/i.test(src.slice(q, q + 800))) bad('в цитате нет слова «утверждаю»');
+  // «утверждаю» ищется в цитате раздела «Рубеж 2»: у Рубежа 1 своя цитата (выбор направления),
+  // и проверка по первой цитате файла давала ложный провал (46-14)
+  const r2 = src.search(/^##\s+Рубеж 2\b/m);
+  const sec2 = r2 === -1 ? '' : src.slice(r2);
+  const q = sec2.search(/Цитата пользователя/i);
+  if (q === -1) bad('нет блока «Цитата пользователя» в разделе «Рубеж 2»');
+  else if (!/утверждаю/i.test(sec2.slice(q, q + 800))) bad('в цитате Рубежа 2 нет слова «утверждаю»');
   for (const name of ['index.html', 'rubezh-1.html']) {
     const re = new RegExp(`^\\s*(?:[-*]\\s+)?sha256 ${name.replace('.', '\\.')}: [0-9a-f]{64}\\s*$`, 'm');
     if (!re.test(src)) bad(`нет строки «sha256 ${name}: <64 hex>»`);
@@ -901,12 +905,13 @@ export function selftestBaseRubezh() {
 const ST_APPROVAL = [
   '# Утверждение прототипа', '',
   '## Рубеж 1', 'Дата: 2026-12-05', '',
-  'Цитата пользователя: «утверждаю»', '',
+  'Цитата пользователя: «Направление: А»', '',
   `sha256 index.html: ${'a'.repeat(64)}`,
   `sha256 rubezh-1.html: ${'b'.repeat(64)}`,
   'Коммит прототипа: abc1234',
   'Артефакт: https://example.org/artifact', '',
   '## Рубеж 2', 'Дата: 2026-12-06', '',
+  'Цитата пользователя: «утверждаю»', '',
 ].join('\n');
 
 export function selftestMutants() {
@@ -1045,6 +1050,12 @@ export function selftest() {
   if (apprText != null) {
     if (checkApproval(apprText).some((h) => h.rule === 'V-14')) caught++;
     else fails.push('мутант «APPROVAL без утверждаю» не пойман V-14');
+  }
+  // «утверждаю» только в цитате Рубежа 1 — не утверждение прототипа
+  const apprR1 = stApply(ST_APPROVAL, [['«утверждаю»', '«ок»'], ['«Направление: А»', '«утверждаю»']], 'мутант APPROVAL R1', fails);
+  if (apprR1 != null) {
+    if (checkApproval(apprR1).some((h) => h.rule === 'V-14')) caught++;
+    else fails.push('мутант «утверждаю только в Рубеже 1» не пойман V-14');
   }
 
   // V-15
