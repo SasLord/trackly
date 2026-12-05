@@ -567,6 +567,12 @@
       "plainText": "👨\u200d👩\u200d👧"
     },
     {
+      "id": "ok-emoji-16-astral",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"emoji\", \"attrs\": {\"char\": \"😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀\"}}]}]}}",
+      "expect": "ok",
+      "plainText": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+    },
+    {
       "id": "ok-image-only",
       "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"image\", \"attrs\": {\"attachmentId\": 5}}]}}",
       "expect": "ok",
