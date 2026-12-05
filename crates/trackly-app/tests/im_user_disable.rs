@@ -3,7 +3,7 @@
 //! принятой AD-регистрации. Имена вымышленные.
 
 mod im_support;
-use im_support::{build_ctx, drain, ident, seed_room, seed_user, seed_user_with, system_messages};
+use im_support::{build_ctx, drain, seed_room, seed_user, seed_user_with, system_messages};
 use rusqlite::params;
 use trackly_app::context::AppCtx;
 use trackly_app::dto::auth::UserPatch;
