@@ -26,11 +26,7 @@ pub async fn handler_send(
     Json(p): Json<ImSendRequestDto>,
 ) -> Result<Json<ImSendOutcomeDto>, AppErrorResponse> {
     let who = session_identity(&session).await?;
-    Ok(Json(
-        ctx.im
-            .send(&who, p.conversation_id, &p.client_msg_id, &p.text)
-            .await?,
-    ))
+    Ok(Json(ctx.im.send_request(&who, &p).await?))
 }
 
 pub async fn handler_sync(

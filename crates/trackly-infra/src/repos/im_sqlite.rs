@@ -70,6 +70,7 @@ pub struct ImMessageRow {
     pub body_json: String,
     pub body_text: String,
     pub created_at_utc: i64,
+    pub reply_to_id: Option<i64>,
 }
 
 /// Новое сообщение.
@@ -87,7 +88,7 @@ pub struct ImMessageNew<'a> {
 }
 
 const MSG_COLS: &str = "id, conversation_id, seq, rev, kind, author_user_id, client_msg_id, \
-    body_json, body_text, created_at_utc";
+    body_json, body_text, created_at_utc, reply_to_id";
 
 fn map_msg(r: &Row<'_>) -> rusqlite::Result<ImMessageRow> {
     Ok(ImMessageRow {
@@ -101,6 +102,7 @@ fn map_msg(r: &Row<'_>) -> rusqlite::Result<ImMessageRow> {
         body_json: r.get(7)?,
         body_text: r.get(8)?,
         created_at_utc: r.get(9)?,
+        reply_to_id: r.get(10)?,
     })
 }
 
@@ -628,6 +630,40 @@ impl SqliteImRepository {
             .map_err(map_rusqlite)?;
         }
         Ok(id)
+    }
+
+    /// Проставляет ответ-на после вставки (в той же транзакции).
+    pub fn set_reply_to_on(
+        &self,
+        conn: &Connection,
+        message_id: i64,
+        reply_to_id: i64,
+    ) -> Result<(), AppError> {
+        conn.execute(
+            "UPDATE im_messages SET reply_to_id = ?2 WHERE id = ?1",
+            params![message_id, reply_to_id],
+        )
+        .map_err(map_rusqlite)?;
+        Ok(())
+    }
+
+    /// Сообщение принадлежит этой беседе и попадает в окно участника.
+    pub fn message_in_window_on(
+        &self,
+        conn: &Connection,
+        conversation_id: i64,
+        message_id: i64,
+        w: &VisibleWindow,
+    ) -> Result<bool, AppError> {
+        conn.query_row(
+            "SELECT 1 FROM im_messages WHERE id = ?5 AND conversation_id = ?1 \
+             AND seq >= ?2 AND (?3 IS NULL OR seq <= ?3) AND (?4 IS NULL OR rev <= ?4)",
+            params![conversation_id, w.lo_seq, w.hi_seq, w.max_rev, message_id],
+            |_| Ok(()),
+        )
+        .optional()
+        .map(|o| o.is_some())
+        .map_err(map_rusqlite)
     }
 
     pub fn get_message_on(

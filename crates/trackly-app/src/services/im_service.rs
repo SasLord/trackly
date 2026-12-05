@@ -9,12 +9,15 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use trackly_core::auth::Identity;
-use trackly_core::domain::chat::{exceeds_limit, normalize_text};
+use trackly_core::auth::Role;
+use trackly_core::domain::chat::normalize_text;
 use trackly_core::domain::im::{
-    body_doc_json, can_post, clamp_page_limit, dialog_key, is_valid_client_id, member_window,
-    name_matches, read_only_reason, ADD_MEMBERS_MAX_PER_OP, PEOPLE_SEARCH_LIMIT_DEFAULT,
-    PEOPLE_SEARCH_LIMIT_MAX, PINS_MAX, PIN_LIMIT_MESSAGE, SYNC_RELOAD_THRESHOLD,
+    body_doc_json, can_post_in, clamp_page_limit, dialog_key, is_valid_client_id, member_window,
+    name_matches, read_only_reason, ADD_MEMBERS_MAX_PER_OP, IM_MAX_TEXT_CHARS,
+    PEOPLE_SEARCH_LIMIT_DEFAULT, PEOPLE_SEARCH_LIMIT_MAX, PINS_MAX, PIN_LIMIT_MESSAGE,
+    SYNC_RELOAD_THRESHOLD,
 };
+use trackly_core::domain::im_doc::{validate_doc, MentionKind};
 use trackly_core::error::AppError;
 use trackly_core::primitives::clock::Clock;
 use trackly_infra::db::{pools::ReaderPool, writer_worker::WriterHandle};
@@ -27,7 +30,8 @@ use trackly_infra::repos::im_sqlite::{
 use super::im_hub::{ImHub, ImSignal};
 use crate::dto::im::{
     ImConversationDto, ImLastMessageDto, ImListResponseDto, ImMemberDto, ImMessageDto, ImPersonDto,
-    ImPinResponseDto, ImSendOutcomeDto, ImSyncConversationDto, ImSyncRequestDto, ImSyncResponseDto,
+    ImPinResponseDto, ImSendOutcomeDto, ImSendRequestDto, ImSyncConversationDto, ImSyncRequestDto,
+    ImSyncResponseDto,
 };
 
 /// Не более стольких курсоров учитывается в одном sync (T-43-04-05).
@@ -66,6 +70,7 @@ fn to_dto(row: &ImMessageRow, caller: i64) -> ImMessageDto {
         body_json: row.body_json.clone(),
         body_text: row.body_text.clone(),
         created_at_utc: row.created_at_utc,
+        reply_to_id: row.reply_to_id,
     }
 }
 
@@ -184,7 +189,7 @@ impl ImService {
         self
     }
 
-    /// Отправка сообщения с идемпотентностью по (беседа, автор, client_msg_id).
+    /// Тонкая обёртка над [`Self::send_request`] для простого текста.
     pub async fn send(
         &self,
         caller: &Identity,
@@ -192,20 +197,55 @@ impl ImService {
         client_msg_id: &str,
         text: &str,
     ) -> Result<ImSendOutcomeDto, AppError> {
+        self.send_request(
+            caller,
+            &ImSendRequestDto {
+                conversation_id,
+                client_msg_id: client_msg_id.to_string(),
+                text: Some(text.to_string()),
+                doc: None,
+                reply_to_id: None,
+            },
+        )
+        .await
+    }
+
+    /// Отправка сообщения с идемпотентностью по (беседа, автор, client_msg_id).
+    /// Документ проходит `validate_doc` до писателя (D-17); в БД идут
+    /// канонический JSON и серверная проекция текста (D-21).
+    pub async fn send_request(
+        &self,
+        caller: &Identity,
+        req: &ImSendRequestDto,
+    ) -> Result<ImSendOutcomeDto, AppError> {
         let Some(user_id) = caller.user_id else {
             return Err(AppError::Forbidden);
         };
+        let conversation_id = req.conversation_id;
+        let client_msg_id = req.client_msg_id.as_str();
         if !is_valid_client_id(client_msg_id) {
             return Err(validation("client_msg_id", "недопустимый идентификатор"));
         }
-        let body = normalize_text(text);
-        if body.is_empty() {
-            return Err(validation("text", "пустое сообщение"));
-        }
-        if exceeds_limit(&body) {
-            return Err(validation("text", "сообщение слишком длинное"));
-        }
-        let body_json = body_doc_json(&body);
+        let raw_doc = match (&req.text, &req.doc) {
+            (Some(text), None) => {
+                let body = normalize_text(text);
+                if body.is_empty() {
+                    return Err(validation("text", "пустое сообщение"));
+                }
+                if body.chars().count() > IM_MAX_TEXT_CHARS {
+                    return Err(validation("text", "сообщение слишком длинное"));
+                }
+                body_doc_json(&body)
+            }
+            (None, Some(doc)) => doc.clone(),
+            _ => return Err(validation("body", "нужно ровно одно из полей text или doc")),
+        };
+        let valid = validate_doc(&raw_doc).map_err(|e| validation("doc", &e.to_string()))?;
+        let body_json = valid.canonical_json;
+        let body = valid.plain_text;
+        let mentions = valid.mentions;
+        let reply_to_id = req.reply_to_id;
+        let caller_is_admin = caller.role == Role::Admin;
         let client_id = client_msg_id.to_string();
         let repo = self.repo.clone();
         let now = self.clock.unix_seconds();
@@ -229,8 +269,62 @@ impl ImService {
                 {
                     return Ok(Written::Replay(existing));
                 }
-                if !can_post(member.left_at_utc) {
+                let conv = repo.conversation_row_on(&tx, conversation_id)?.ok_or(
+                    AppError::NotFound {
+                        entity: "im_conversation",
+                        id: conversation_id,
+                    },
+                )?;
+                let is_dialog = conv.kind == "dialog";
+                let peer_active = if is_dialog {
+                    // Диалог с отключённым закрыт в обе стороны: и собеседник, и сам автор.
+                    let self_active: bool = tx
+                        .query_row(
+                            "SELECT is_active = 1 AND deleted_at_utc IS NULL FROM users WHERE id = ?1",
+                            [user_id],
+                            |r| r.get(0),
+                        )
+                        .map_err(map_rusqlite)?;
+                    self_active
+                        && repo
+                            .dialog_peer_on(&tx, conversation_id, user_id)?
+                            .is_none_or(|p| p.2)
+                } else {
+                    true
+                };
+                if !can_post_in(
+                    member.left_at_utc,
+                    conv.archived_at_utc,
+                    is_dialog,
+                    peer_active,
+                ) {
                     return Err(AppError::Forbidden);
+                }
+                if let Some(rid) = reply_to_id {
+                    let w = member_window(member.visible_from_seq, None);
+                    if !repo.message_in_window_on(&tx, conversation_id, rid, &w)? {
+                        return Err(validation("replyToId", "сообщение не найдено в беседе"));
+                    }
+                }
+                for m in &mentions {
+                    match m.kind {
+                        MentionKind::All => {
+                            if member.role != "creator" && !caller_is_admin {
+                                return Err(AppError::Forbidden);
+                            }
+                        }
+                        MentionKind::User(uid) => {
+                            let ok = repo
+                                .member_row_on(&tx, conversation_id, uid)?
+                                .is_some_and(|mm| mm.left_at_utc.is_none());
+                            if !ok {
+                                return Err(validation(
+                                    "doc",
+                                    "упомянут не участник беседы",
+                                ));
+                            }
+                        }
+                    }
                 }
                 let seq = repo.bump_last_seq_on(&tx, conversation_id)?;
                 let inserted = repo.insert_message_on(
@@ -260,6 +354,9 @@ impl ImService {
                     }
                     Err(e) => return Err(e),
                 };
+                if let Some(rid) = reply_to_id {
+                    repo.set_reply_to_on(&tx, id, rid)?;
+                }
                 let recipients = repo.active_member_ids_on(&tx, conversation_id)?;
                 let row = repo.get_message_on(&tx, id)?.ok_or(AppError::NotFound {
                     entity: "im_message",

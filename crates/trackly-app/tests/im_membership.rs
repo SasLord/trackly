@@ -134,7 +134,7 @@ async fn validation_errors() {
         .await
         .unwrap();
     let id = ident(a, Role::Employee);
-    for (cid, text) in [("ok", "   "), ("bad id", "т"), ("ok", &"я".repeat(4001))] {
+    for (cid, text) in [("ok", "   "), ("bad id", "т"), ("ok", &"я".repeat(20_001))] {
         let r = ctx.im.send(&id, conv, cid, text).await;
         assert!(
             matches!(r, Err(AppError::Validation { .. })),

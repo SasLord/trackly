@@ -18,6 +18,8 @@ pub struct ImMessageDto {
     pub body_json: String,
     pub body_text: String,
     pub created_at_utc: i64,
+    #[serde(default)]
+    pub reply_to_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -25,7 +27,14 @@ pub struct ImMessageDto {
 pub struct ImSendRequestDto {
     pub conversation_id: i64,
     pub client_msg_id: String,
-    pub text: String,
+    /// Простой текст; ровно одно из `text` / `doc`.
+    #[serde(default)]
+    pub text: Option<String>,
+    /// JSON-строка обёртки документа `{v, doc}` (валидируется сервером).
+    #[serde(default)]
+    pub doc: Option<String>,
+    #[serde(default)]
+    pub reply_to_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
