@@ -21,6 +21,8 @@ mod im_idempotent_send;
 mod im_membership;
 #[path = "../im_sync.rs"]
 mod im_sync;
+#[path = "../im_user_disable.rs"]
+mod im_user_disable;
 #[path = "../im_ws_fanout.rs"]
 mod im_ws_fanout;
 #[path = "../link_admin.rs"]
