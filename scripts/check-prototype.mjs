@@ -36,15 +36,19 @@
 //
 // Режимы:
 //   node scripts/check-prototype.mjs [файлы...]        полный прогон V-01..V-11 по файлам
-//   node scripts/check-prototype.mjs --all             все *.html из prototype/ (нет - PASS)
-//   node scripts/check-prototype.mjs --final           то же + V-03/V-05 как hard
-//   node scripts/check-prototype.mjs --privacy [файлы] только V-07, принимает .md
+//   node scripts/check-prototype.mjs [--all]           все *.html из каталога прототипа
+//   node scripts/check-prototype.mjs --final           то же + V-03/V-04/V-05/V-10 как hard
+//   node scripts/check-prototype.mjs --privacy [файлы] только V-07, принимает .md; без файлов -
+//        prototype/ (html, md) + 46-APPROVAL.md и 46-LINK-DESIGN-SYSTEM.md рядом с ним
 //   node scripts/check-prototype.mjs --contrast        только V-09 + таблица запасов
 //   node scripts/check-prototype.mjs --ds-coverage F.md   V-15
-//   node scripts/check-prototype.mjs --approval F.md      V-14
+//   node scripts/check-prototype.mjs --approval F.md      V-14 (sha256 против F.md/../prototype/)
 //   node scripts/check-prototype.mjs --selftest        чистая база + мутанты (плана 46-02)
-//   --dir=ПУТЬ переопределяет каталог прототипа (для selftest).
-// Exit: 0 - чисто, 1 - нарушения, 2 - ошибка использования.
+//   --dir=ПУТЬ переопределяет каталог прототипа (фаза архивирована - указать новый путь).
+//   --allow-missing: отсутствие каталога/файлов прототипа - PASS; без флага - FAIL (WR-02).
+//   Режимы (--privacy/--contrast/--ds-coverage/--approval) взаимоисключающие; значение флага -
+//   всё после первого «=».
+// Exit: 0 - чисто, 1 - нарушения (в т.ч. нет прототипа), 2 - ошибка использования.
 //
 // Формулы яркости/контраста скопированы из ui/scripts/check-contrast.mjs (WCAG 2.x); сам скрипт
 // ничего оттуда не загружает. Каркас (stripComments, walk, report, exit) - как в
@@ -1502,8 +1506,10 @@ export function selftest() {
   }
 
   // V-11: бинарь в каталоге прототипа + интеграция main() на временном каталоге
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-selftest-'));
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cp-selftest-'));
+  const tmp = path.join(tmpRoot, 'phase', 'prototype');
   try {
+    fs.mkdirSync(tmp, { recursive: true });
     for (const [f, s] of Object.entries(bases)) fs.writeFileSync(path.join(tmp, f), s);
     const quiet = (fn) => {
       const l = console.log;
@@ -1526,8 +1532,36 @@ export function selftest() {
     const bad = path.join(tmp, 'index.html');
     fs.writeFileSync(bad, stApply(bases['index.html'], [[stSlot('s1'), '<script src="x.js"></script>']], 'main-мутант', fails) ?? '');
     if (quiet(() => main(['--final', `--dir=${tmp}`])) !== 1) fails.push('main(--final) с мутантом должен вернуть 1');
+    fs.writeFileSync(bad, bases['index.html']);
+
+    // WR-02/WR-06/IN-01: отсутствие - ошибка; режимы и флаги
+    const gone = path.join(tmpRoot, 'archived', 'prototype');
+    const expect = (args, code, what) => {
+      const got = quiet(() => main(args));
+      if (got !== code) fails.push(`main(${args.join(' ')}) ${what}: ждали ${code}, получили ${got}`);
+      else caught++;
+    };
+    expect(['--final', `--dir=${gone}`], 1, 'нет каталога прототипа');
+    expect(['--all', `--dir=${gone}`], 1, 'нет каталога прототипа');
+    expect(['--contrast', `--dir=${gone}`], 1, 'нет каталога прототипа');
+    expect(['--privacy', `--dir=${gone}`], 1, 'нет каталога прототипа');
+    expect(['--final', `--dir=${gone}`, '--allow-missing'], 0, 'явное --allow-missing');
+    expect(['--privacy', `--dir=${tmp}`], 1, 'нет артефактов фазы рядом с prototype/');
+    for (const n of PRIVACY_PHASE_FILES) fs.writeFileSync(path.join(tmpRoot, 'phase', n), '# Иванов И.И.\n');
+    expect(['--privacy', `--dir=${tmp}`], 0, 'чистые артефакты фазы');
+    fs.writeFileSync(path.join(tmpRoot, 'phase', '46-01-SUMMARY.md'), 'Образцов О.О. — пример мутанта\n');
+    expect(['--privacy', `--dir=${tmp}`], 0, 'SUMMARY вне охвата --privacy');
+    fs.writeFileSync(path.join(tmpRoot, 'phase', PRIVACY_PHASE_FILES[0]), 'Образцов О.О.\n');
+    expect(['--privacy', `--dir=${tmp}`], 1, 'нарушение в артефакте фазы');
+    expect(['--privacy', '--contrast', `--dir=${tmp}`], 2, 'два режима');
+    expect(['--all', path.join(tmp, 'index.html')], 2, '--all с файлами');
+    expect(['--final=1', `--dir=${tmp}`], 2, 'значение у булева флага');
+    const eqDir = path.join(tmpRoot, 'a=b');
+    fs.mkdirSync(eqDir);
+    fs.writeFileSync(path.join(eqDir, 'APPROVAL.md'), '# x\n');
+    expect([`--approval=${path.join(eqDir, 'APPROVAL.md')}`], 1, 'путь с «=» доходит до V-14');
   } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 
   // V-14 (WR-03): структура, цитата, sha256 против файлов и против коммита
@@ -1592,8 +1626,10 @@ export function selftest() {
 
 // ---------- CLI ----------
 
-const PLANNING_INPUT_RE = /^46-(?:\d\d-PLAN|RESEARCH|UI-SPEC|CONTEXT|PATTERNS|VALIDATION|DISCUSSION-LOG)\.md$/;
-const KNOWN_FLAGS = new Set(['--selftest', '--all', '--final', '--privacy', '--contrast', '--ds-coverage', '--approval']);
+const MODE_FLAGS = new Set(['--privacy', '--contrast', '--ds-coverage', '--approval']);
+const KNOWN_FLAGS = new Set(['--selftest', '--all', '--final', '--allow-missing', ...MODE_FLAGS]);
+/** Артефакты фазы рядом с prototype/, которые сканирует --privacy без аргументов (WR-06). */
+export const PRIVACY_PHASE_FILES = ['46-APPROVAL.md', '46-LINK-DESIGN-SYSTEM.md'];
 
 function usageError(msg) {
   console.error(`${TAG} ${msg}`);
@@ -1604,9 +1640,23 @@ function listProtoHtml(dir) {
   return walk(dir).filter((f) => f.toLowerCase().endsWith('.html')).sort();
 }
 
+/**
+ * Каталог прототипа или его файлы не найдены. По умолчанию это ОШИБКА: при архивации фазы
+ * гейт иначе молча выключается (WR-02). `--allow-missing` - явный выбор «ещё не создан».
+ */
+function missing(o, what) {
+  if (o.allowMissing) {
+    console.log(`${TAG} PASS — ${what} нет (--allow-missing)`);
+    return 0;
+  }
+  console.error(`${TAG} FAIL: ${what} нет; каталог прототипа: ${o.dir} (переопределяется --dir=, ` +
+    'отсутствие разрешает только --allow-missing)');
+  return 1;
+}
+
 export function main(argv) {
   if (argv.includes('--selftest')) return selftest();
-  const o = { all: false, final: false, mode: 'full', files: [], dir: PROTO_DIR, arg: null };
+  const o = { all: false, final: false, allowMissing: false, mode: 'full', files: [], dir: PROTO_DIR, arg: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a.startsWith('--dir=')) {
@@ -1614,11 +1664,17 @@ export function main(argv) {
       continue;
     }
     if (a.startsWith('--')) {
-      const [flag, val] = a.split('=');
+      // значение - всё после ПЕРВОГО «=» (IN-01: split('=') резал пути с «=»)
+      const eq = a.indexOf('=');
+      const flag = eq === -1 ? a : a.slice(0, eq);
+      const val = eq === -1 ? undefined : a.slice(eq + 1);
       if (!KNOWN_FLAGS.has(flag)) return usageError(`неизвестный флаг ${a}`);
+      if (val !== undefined && flag !== '--ds-coverage' && flag !== '--approval') return usageError(`флаг ${flag} без значения`);
       if (flag === '--all') o.all = true;
       else if (flag === '--final') o.final = true;
+      else if (flag === '--allow-missing') o.allowMissing = true;
       else {
+        if (o.mode !== 'full') return usageError(`режимы --${o.mode} и ${flag} взаимоисключающие`);
         o.mode = flag.slice(2);
         if (flag === '--ds-coverage' || flag === '--approval') {
           o.arg = val ?? argv[++i];
@@ -1628,6 +1684,9 @@ export function main(argv) {
       continue;
     }
     o.files.push(path.resolve(a));
+  }
+  if (o.all && (o.files.length || o.mode !== 'full')) {
+    return usageError('--all - весь каталог прототипа; с файлами и режимами не сочетается');
   }
   for (const f of [...o.files, ...(o.arg ? [path.resolve(o.arg)] : [])]) {
     if (!fs.existsSync(f)) return usageError(`нет файла ${f}`);
@@ -1649,19 +1708,21 @@ export function main(argv) {
   }
   if (o.mode === 'ds-coverage') {
     const idx = path.join(o.dir, 'index.html');
-    if (!fs.existsSync(idx)) return usageError(`нет ${idx}`);
+    if (!fs.existsSync(idx)) return missing(o, idx);
     const p = path.resolve(o.arg);
     return finish(checkDsCoverage(fs.readFileSync(idx, 'utf8'), fs.readFileSync(p, 'utf8'), idx), 'все токены описаны');
   }
   if (o.mode === 'privacy') {
     let files = o.files;
     if (!files.length) {
-      const root = o.dir !== PROTO_DIR ? o.dir : PHASE_DIR;
-      // Планировочные входы (PLAN/RESEARCH/UI-SPEC/CONTEXT/...) описывают мутанты и
-      // примеры нарушений словами; их стережёт чёрный список check-privacy. Здесь - артефакты.
-      files = walk(root).filter(
-        (f) => /\.(?:md|html)$/i.test(f) && !PLANNING_INPUT_RE.test(path.basename(f)),
-      );
+      // Узкий охват: сам прототип (html, md) и артефакты фазы рядом с ним. Планы и SUMMARY
+      // описывают мутанты словами; их стережёт чёрный список check-privacy (WR-06).
+      if (!fs.existsSync(o.dir)) return missing(o, `каталога ${o.dir}`);
+      const phase = path.dirname(o.dir);
+      const extra = PRIVACY_PHASE_FILES.map((n) => path.join(phase, n));
+      const absent = extra.filter((f) => !fs.existsSync(f));
+      if (absent.length) return missing(o, absent.join(', '));
+      files = [...walk(o.dir).filter((f) => /\.(?:md|html)$/i.test(f)).sort(), ...extra];
     }
     const hits = files.flatMap((f) => checkPrivacy(fs.readFileSync(f, 'utf8'), { file: f }));
     return finish(hits, `приватность: ${files.length} файл(ов) чисты`);
@@ -1669,11 +1730,9 @@ export function main(argv) {
   if (o.mode === 'contrast') {
     let files = o.files;
     if (!files.length) {
-      files = ['index.html', 'rubezh-1.html'].map((n) => path.join(o.dir, n)).filter((f) => fs.existsSync(f));
-    }
-    if (!files.length) {
-      console.log(`${TAG} PASS — прототип ещё не создан`);
-      return 0;
+      files = APPROVED_FILES.map((n) => path.join(o.dir, n));
+      const absent = files.filter((f) => !fs.existsSync(f));
+      if (absent.length) return missing(o, absent.join(', '));
     }
     const all = [];
     for (const f of files) {
@@ -1693,14 +1752,11 @@ export function main(argv) {
   const useDir = !files.length;
   if (useDir) {
     files = listProtoHtml(o.dir);
-    if (!files.length) {
-      console.log(`${TAG} PASS — прототип ещё не создан`);
-      return 0;
-    }
+    if (!files.length) return missing(o, `*.html в ${o.dir}`);
   }
   const hits = [];
   if (o.final && useDir) {
-    for (const n of ['index.html', 'rubezh-1.html']) {
+    for (const n of APPROVED_FILES) {
       if (!fs.existsSync(path.join(o.dir, n))) {
         hits.push({ file: n, line: 1, rule: 'V-03', msg: 'итоговый файл отсутствует', level: 'error' });
       }
