@@ -435,6 +435,13 @@ const V01_PATTERNS = [
   { re: /\b(?:src|href|xlink:href)\s*=\s*["']data:/gi, msg: 'data:-URI запрещён: только inline SVG/symbol' },
   { re: /\b(?:src|href|action)\s*=\s*["']\/\//gi, msg: 'протокол-относительная ссылка запрещена' },
   { re: /url\(\s*["']?\/\//gi, msg: 'url(//…) запрещён' },
+  // WR-05: любой src/srcset/poster тянет ресурс (в т.ч. относительный путь рядом с html)
+  { re: /(?<![\w-])(?:src|srcset|poster)\s*=/gi, msg: 'src/srcset/poster запрещены: ресурсы только inline' },
+  { re: /<(?:use|image|feimage)\b[^>]*?\s(?:xlink:)?href\s*=\s*(?:\\?["'])?(?![#\\"'])/gi, msg: '<use>/<image> href не на #id запрещён' },
+  { re: /<link\b[^>]*\bhref\s*=/gi, msg: '<link href> запрещён' },
+  { re: /\bimport\s*\(/g, msg: 'import() запрещён' },
+  { re: /\bEventSource\b/g, msg: 'EventSource запрещён' },
+  { re: /\b(?:Shared)?Worker\s*\(|\bserviceWorker\b/g, msg: 'Worker/serviceWorker запрещены' },
 ];
 
 function checkV01(stripped, file) {
@@ -550,14 +557,23 @@ export function expectedScreens(kind) {
   return [];
 }
 
+/**
+ * id из ОБЪЯВЛЕНИЯ `SCREEN_MAP = [...]` (не из первого упоминания имени: строка или чужой
+ * массив перед ним подменяли карту, WR-05). { ids, decls } либо null, если объявления нет.
+ */
 function screenMapIds(stripped) {
-  const at = stripped.search(/\bSCREEN_MAP\b/);
-  if (at === -1) return null;
-  const open = stripped.indexOf('[', at);
-  if (open === -1) return null;
+  const decls = [...stripped.matchAll(/(?<![.\w$])SCREEN_MAP\s*=(?!=)\s*\[/g)];
+  if (!decls.length) return null;
+  const open = decls[0].index + decls[0][0].length - 1;
   const close = matchBracket(stripped, open);
   const body = stripped.slice(open, close === -1 ? stripped.length : close);
-  return [...body.matchAll(/["']?\bid["']?\s*:\s*(['"])([^'"]+)\1/g)].map((m) => m[2]);
+  return { ids: [...body.matchAll(/["']?\bid["']?\s*:\s*(['"])([^'"]+)\1/g)].map((m) => m[2]), decls: decls.length };
+}
+
+function blankStyles(text) {
+  let out = text;
+  for (const st of scanHtml(text).styles) out = out.slice(0, st.start) + blankText(out.slice(st.start, st.end)) + out.slice(st.end);
+  return out;
 }
 
 function checkV03(stripped, file, kind, final) {
@@ -565,7 +581,13 @@ function checkV03(stripped, file, kind, final) {
   const expected = expectedScreens(kind);
   if (!expected.length) return hits;
   const level = final ? 'error' : 'warn';
-  const mapIds = screenMapIds(stripped);
+  const map = screenMapIds(stripped);
+  const mapIds = map ? map.ids : null;
+  if (map && map.decls > 1) {
+    hits.push({ file, line: 1, rule: 'V-03', msg: `SCREEN_MAP объявлен ${map.decls} раз(а), нужен один`, level: 'error' });
+  }
+  // data-screen в CSS (`[data-screen=…]` или тело <style>) - селектор, а не поверхность (WR-05)
+  const noCss = blankStyles(stripped);
   if (mapIds) {
     const seen = new Set();
     for (const id of mapIds) {
@@ -575,7 +597,7 @@ function checkV03(stripped, file, kind, final) {
   }
   let missing = 0;
   for (const id of expected) {
-    const inMarkup = new RegExp(`data-screen=\\\\?["']${id}\\\\?["']`).test(stripped);
+    const inMarkup = new RegExp(`(?<!\\[)data-screen=\\\\?["']${id}\\\\?["']`).test(noCss);
     const inMap = mapIds ? mapIds.includes(id) : false;
     if (!inMarkup) {
       missing++;
@@ -1139,12 +1161,25 @@ export function selftestMutants() {
     { name: '<link rel=stylesheet>', file: I, edits: [slot('s11', '<link rel="stylesheet" href="x.css">')], rule: 'V-01', msg: 'внешний stylesheet запрещён' },
     { name: 'WebSocket', file: I, edits: [['var syn=1;', "var syn=1; new WebSocket('wss://trackly.example.local');"]], rule: 'V-01', msg: 'WebSocket() запрещён' },
     { name: 'type=module', file: I, edits: [slot('s12', '<script type="module">var q=1;</script>')], rule: 'V-01', msg: 'type="module" запрещён' },
+    // WR-05: относительные ресурсы и прочие каналы загрузки
+    { name: 'относительный src', file: I, edits: [slot('s15', '<img src="pic.svg" alt="">')], rule: 'V-01', msg: 'src/srcset/poster запрещены' },
+    { name: 'src в JS', file: I, edits: [['var syn=1;', "var syn=new Image(); syn.src='pic.svg';"]], rule: 'V-01', msg: 'src/srcset/poster запрещены' },
+    { name: '<use href="sprite.svg#">', file: I, edits: [slot('s16', '<svg><use href="sprite.svg#a"/></svg>')], rule: 'V-01', msg: '<use>/<image> href не на #id' },
+    { name: '<use xlink:href> на файл', file: I, edits: [slot('s17', "<svg><use xlink:href='sprite.svg#a'/></svg>")], rule: 'V-01', msg: '<use>/<image> href не на #id' },
+    { name: '<link rel=icon href>', file: I, edits: [slot('s18', '<link rel="icon" href="favicon.svg">')], rule: 'V-01', msg: '<link href> запрещён' },
+    { name: 'import()', file: I, edits: [['var syn=1;', "var syn=1; import('./x.js');"]], rule: 'V-01', msg: 'import() запрещён' },
+    { name: 'EventSource', file: I, edits: [['var syn=1;', "var syn=new EventSource('x');"]], rule: 'V-01', msg: 'EventSource запрещён' },
+    { name: 'Worker', file: I, edits: [['var syn=1;', "var syn=new Worker('w.js');"]], rule: 'V-01', msg: 'Worker/serviceWorker запрещены' },
     { name: 'iframe', file: I, edits: [slot('s6', '<iframe></iframe>')], rule: 'V-01', msg: 'iframe/object/embed/base запрещены' },
     { name: 'дубль id', file: I, edits: [['id="uniq-b"', 'id="uniq-a"']], rule: 'V-02', msg: 'дубль id="uniq-a"' },
     { name: 'синтаксис inline-скрипта', file: I, edits: [['var syn=1;', 'var syn=;']], rule: 'V-02', msg: 'синтаксис inline-скрипта' },
     { name: 'незакрытый тег', file: I, edits: [slot('s7', '<div>')], rule: 'V-02', msg: 'тег <div> не закрыт' },
     { name: 'нет data-screen S-12', file: I, edits: [['data-screen="S-12"', 'data-scr="S-12"']], rule: 'V-03', msg: 'нет data-screen="S-12"' },
     { name: 'нет S-07 в SCREEN_MAP', file: I, edits: [["{id:'S-07',", "{xx:'S-07',"]], rule: 'V-03', msg: "нет {id:'S-07'}" },
+    { name: 'data-screen S-12 только в CSS', file: I, edits: [['data-screen="S-12"', 'data-scr="S-12"'], slot('s13', '<style>.x[data-screen="S-12"]{color:red}</style>')], rule: 'V-03', msg: 'нет data-screen="S-12"' },
+    { name: 'data-screen S-12 только в селекторе JS', file: I, edits: [['data-screen="S-12"', 'data-scr="S-12"'], ['var syn=1;', "var syn=document.querySelector('[data-screen=\"S-12\"]');"]], rule: 'V-03', msg: 'нет data-screen="S-12"' },
+    { name: 'чужой массив после строки SCREEN_MAP', file: I, edits: [["{id:'S-07',", "{xx:'S-07',"], slot('s14', "<script>var mapName='SCREEN_MAP'; var full=[{id:'S-07'}];</script>")], rule: 'V-03', msg: "нет {id:'S-07'}" },
+    { name: 'второе объявление SCREEN_MAP', file: I, edits: [['var syn=1;', 'var syn=1; SCREEN_MAP=[];']], rule: 'V-03', msg: 'SCREEN_MAP объявлен 2 раз' },
     { name: 'нет R1-3 в rubezh', file: R, edits: [['data-screen="R1-3"', 'data-scr="R1-3"']], rule: 'V-03', msg: 'нет data-screen="R1-3"' },
     { name: 'удалён тёмный блок токенов', file: I, edits: [['[data-dir="B"][data-theme="dark"]{', '[data-dir="B"][data-themeX="dark"]{']], rule: 'V-04', msg: 'у направления «B» нет токенов тёмной темы' },
     { name: 'нет переключателя темы', file: I, edits: [['data-action="set-theme"', 'data-action="set-themeX"']], rule: 'V-04', msg: 'нет переключателя темы' },
@@ -1189,6 +1224,8 @@ export function selftestCounters() {
     { name: 'accept="*/*" без кода', file: 'index.html', edits: [[stSlot('s4'), '<input type="file" accept="*/*">']] },
     // IN-03: `<script>` в HTML-комментарии - не скрипт, его текст не идёт в node --check
     { name: '<script> в HTML-комментарии', file: 'index.html', edits: [[stSlot('s5'), '<!-- <script>var x=;</script> -->']] },
+    { name: '<use href="#id">', file: 'index.html', edits: [[stSlot('s6'), '<svg><use href="#i-x"/><use xlink:href="#i-y"/></svg>']] },
+    { name: 'data-src не src', file: 'index.html', edits: [[stSlot('s7'), '<i data-src="1" data-source="1"></i>']] },
     { name: 'вымышленное ФИО', file: 'index.html', edits: [[stSlot('m1'), '<p>Сидорова А.В.</p>']] },
   ];
 }
