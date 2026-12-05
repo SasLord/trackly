@@ -80,6 +80,61 @@ pub fn can_post(left_at_utc: Option<i64>) -> bool {
     left_at_utc.is_none()
 }
 
+/// Потолок текста сообщения мессенджера, знаков (D-21).
+pub const IM_MAX_TEXT_CHARS: usize = 20_000;
+/// Максимум знаков в названии комнаты (D-15).
+pub const ROOM_TITLE_MAX_CHARS: usize = 80;
+/// Потолок участников за одну операцию добавления (D-14); общего лимита состава нет.
+pub const ADD_MEMBERS_MAX_PER_OP: usize = 200;
+/// Максимум закреплённых бесед (D-16).
+pub const PINS_MAX: i64 = 10;
+pub const PEOPLE_SEARCH_LIMIT_DEFAULT: i64 = 20;
+pub const PEOPLE_SEARCH_LIMIT_MAX: i64 = 50;
+pub const PIN_LIMIT_MESSAGE: &str = "Можно закрепить не более 10 бесед";
+
+/// Нормализация `ё→е` (и для FTS-индекса).
+pub fn norm_fts(s: &str) -> String {
+    s.replace('ё', "е").replace('Ё', "Е")
+}
+
+/// Регистронезависимая свёртка с `ё = е` (только Rust: SQLite lower() не знает кириллицы).
+pub fn fold_name(s: &str) -> String {
+    norm_fts(&s.to_lowercase())
+}
+
+/// Совпадение подстроки ФИО (D-08); пустой запрос совпадает со всеми.
+pub fn name_matches(full_name: &str, query: &str) -> bool {
+    let q = query.trim();
+    if q.is_empty() {
+        return true;
+    }
+    fold_name(full_name).contains(&fold_name(q))
+}
+
+/// Название комнаты: trim, 1..=80 знаков, без управляющих символов (D-15).
+pub fn normalize_room_title(raw: &str) -> Result<String, &'static str> {
+    let t = raw.trim();
+    let n = t.chars().count();
+    if n == 0 {
+        return Err("Укажите название комнаты");
+    }
+    if n > ROOM_TITLE_MAX_CHARS {
+        return Err("Название не длиннее 80 знаков");
+    }
+    if t.chars().any(char::is_control) {
+        return Err("В названии недопустимые символы");
+    }
+    Ok(t.to_string())
+}
+
+/// Преемник Автора: кортеж (user_id, joined_at_utc), минимум по (joined, user_id) (D-02).
+pub fn pick_successor(candidates: &[(i64, i64)]) -> Option<i64> {
+    candidates
+        .iter()
+        .min_by_key(|(uid, joined)| (*joined, *uid))
+        .map(|(uid, _)| *uid)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -149,5 +204,42 @@ mod tests {
     fn can_post_only_for_active() {
         assert!(can_post(None));
         assert!(!can_post(Some(1_700_000_000)));
+    }
+
+    #[test]
+    fn norm_fts_folds_yo() {
+        assert_eq!(norm_fts("Ёлкин Ёж"), "Елкин Еж");
+        assert_eq!(norm_fts("Иванов"), "Иванов");
+    }
+
+    #[test]
+    fn name_matches_cases() {
+        assert!(name_matches("Иванов И.И.", "иванов"));
+        assert!(name_matches("Ёлкин А.А.", "елкин"));
+        assert!(name_matches("Елкин А.А.", "ЁЛК"));
+        assert!(name_matches("Иванов И.И.", ""));
+        assert!(name_matches("Иванов И.И.", "  иван "));
+        assert!(!name_matches("Иванов И.И.", "петров"));
+    }
+
+    #[test]
+    fn room_title_rules() {
+        assert_eq!(
+            normalize_room_title("  Отдел снабжения  "),
+            Ok("Отдел снабжения".to_string())
+        );
+        assert!(normalize_room_title("").is_err());
+        assert!(normalize_room_title("   ").is_err());
+        assert!(normalize_room_title(&"я".repeat(80)).is_ok());
+        assert!(normalize_room_title(&"я".repeat(81)).is_err());
+        assert!(normalize_room_title("a\nb").is_err());
+        assert!(normalize_room_title("a\u{0}b").is_err());
+    }
+
+    #[test]
+    fn pick_successor_deterministic() {
+        assert_eq!(pick_successor(&[(7, 100), (5, 100), (9, 50)]), Some(9));
+        assert_eq!(pick_successor(&[(7, 100), (5, 100)]), Some(5));
+        assert_eq!(pick_successor(&[]), None);
     }
 }
