@@ -13,6 +13,8 @@
 mod chat_ws_fanout;
 #[path = "../graceful_shutdown_drain.rs"]
 mod graceful_shutdown_drain;
+#[path = "../im_author_role.rs"]
+mod im_author_role;
 #[path = "../im_doc_xss.rs"]
 mod im_doc_xss;
 #[path = "../im_http.rs"]
@@ -31,6 +33,8 @@ mod im_read_only;
 mod im_rooms;
 #[path = "../im_sync.rs"]
 mod im_sync;
+#[path = "../im_system_messages.rs"]
+mod im_system_messages;
 #[path = "../im_user_disable.rs"]
 mod im_user_disable;
 #[path = "../im_ws_fanout.rs"]
