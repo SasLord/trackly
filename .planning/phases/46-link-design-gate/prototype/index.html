@@ -497,7 +497,6 @@ button.lk-file:hover{background:var(--lk-sunken)}
 .lk-view-st .nav[disabled]{opacity:.4;cursor:default}
 .lk-view-tile{display:grid;justify-items:center;gap:12px;padding:24px 32px;border-radius:var(--lk-radius-lg);background:var(--lk-surface);color:var(--lk-text);border:1px solid var(--lk-border);text-align:center}
 .lk-view-tile .row{display:flex;gap:8px}
-.lk-toast{position:absolute;left:50%;bottom:24px;transform:translateX(-50%);z-index:60;max-width:calc(100% - 32px);padding:8px 16px;border-radius:var(--lk-radius-md);background:var(--lk-surface);color:var(--lk-text);border:1px solid var(--lk-border);box-shadow:var(--lk-shadow-2)}
 
 /* ---------- S-07 редактор, S-09 выбор эмодзи ---------- */
 #composer{container-type:inline-size;container-name:ed}
@@ -626,13 +625,142 @@ button.lk-file:hover{background:var(--lk-sunken)}
 .lk-fwrow .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
 .lk-fwrow .rd{flex:none;width:16px;height:16px;border:2px solid var(--lk-border-strong);border-radius:50%;background:var(--lk-bg)}
 .lk-fwrow[aria-checked="true"] .rd{border-color:var(--lk-accent);box-shadow:inset 0 0 0 3px var(--lk-bg);background:var(--lk-accent)}
-.lk-toast--act{display:flex;align-items:center;gap:12px}
 .lk-row.lk-mres{grid-template-columns:32px minmax(0,1fr) auto;align-items:start}
 .lk-mres .lk-rt{align-self:center}
 .lk-mres .lk-mtx{grid-column:2/4;min-width:0;color:var(--lk-side-text-2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .lk-mres .lk-mtx .au{font-weight:600}
 .lk-mres mark{background:var(--lk-mention-soft);color:var(--lk-text);border-radius:2px}
 .lk-more{display:block;margin:8px 12px;padding:0;border:0;background:transparent;color:var(--lk-accent-on-side);font-weight:600;text-decoration:underline;cursor:pointer}
+/* ---------- S-15/S-16/S-17: тост, своё уведомление, трей (одно семейство карточек) ---------- */
+.lk-toasts{position:absolute;right:16px;bottom:76px;width:360px;max-width:calc(100% - 32px);z-index:45;display:flex;flex-direction:column;gap:8px;pointer-events:none}
+.lk-toasts>*,.lk-ntf>*{pointer-events:auto}
+.lk-ntf{position:absolute;right:16px;bottom:56px;width:360px;z-index:25;display:flex;flex-direction:column;gap:8px;pointer-events:none}
+.lk-nt{position:relative;display:grid;gap:4px;width:100%;padding:12px 16px;background:var(--lk-surface);color:var(--lk-text);border:1px solid var(--lk-border);border-radius:var(--lk-radius-lg);box-shadow:var(--lk-shadow-2);font:400 var(--lk-fs-body)/1.4 var(--lk-font);text-align:left;cursor:pointer;transition:opacity 120ms linear}
+.lk-nt--plain{cursor:default}
+.lk-nt--ment{border-left:3px solid var(--lk-mention-bar);padding-left:14px}
+.lk-nt button,.lk-ntm,.lk-ntm button{font:inherit}
+.lk-nt .ic,.lk-ntm .ic{flex:none;display:block}
+.lk-nt:focus-visible,.lk-nt :focus-visible,.lk-ntm:focus-visible{outline:2px solid var(--lk-focus);outline-offset:2px}
+.lk-nt .top{display:flex;align-items:center;gap:6px;font-size:var(--lk-fs-caption);color:var(--lk-text-3)}
+.lk-nt .top .tm{margin-left:auto;font-variant-numeric:tabular-nums}
+.lk-nt .r1{display:flex;align-items:center;gap:8px;min-width:0}
+.lk-nt .who,.lk-nt .ttl{flex:1;min-width:0;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lk-nt .r1 .lk-ib{flex:none;margin-right:-8px}
+.lk-nt .rm{font-size:var(--lk-fs-caption);color:var(--lk-text-2)}
+.lk-nt .lb{font-size:var(--lk-fs-caption);font-weight:600;color:var(--lk-text-2)}
+.lk-nt .cnt{font-size:var(--lk-fs-caption);font-weight:600;color:var(--lk-accent-text)}
+.lk-nt .tx{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.lk-nt .att{display:flex;align-items:center;gap:6px;color:var(--lk-text-2);font-size:var(--lk-fs-caption)}
+.lk-nt .ft{display:flex;justify-content:flex-end;margin-top:4px}
+.lk-nt .pl{flex:1;min-width:0}
+.lk-btn--sm{height:28px;padding:0 12px}
+.lk-ntm{display:block;width:100%;height:32px;border:1px solid var(--lk-border);border-radius:var(--lk-radius-md);background:var(--lk-surface);color:var(--lk-text);font-size:var(--lk-fs-caption);font-weight:600;cursor:pointer;box-shadow:var(--lk-shadow-1)}
+.lk-ntm:hover{background:var(--lk-sunken)}
+.lk-nt.is-in,.lk-ntm.is-in{animation:lk-nt-in 160ms ease-out}
+.lk-nt.is-out{opacity:0;pointer-events:none}
+@keyframes lk-nt-in{from{opacity:0;transform:translateX(16px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.lk-nt.is-in,.lk-ntm.is-in{animation:none}}
+/* условная системная карточка: серая, не часть ДС Link */
+.lk-ntsys{position:relative;display:grid;gap:2px;width:100%;padding:10px 12px;background:var(--stage-title);color:var(--stage-title-text);border:1px solid var(--stage-frame);border-radius:6px;box-shadow:0 6px 18px rgba(0,0,0,.35);font:400 13px/1.4 var(--lk-font);text-align:left;cursor:pointer;transition:opacity 120ms linear}
+.lk-ntsys.is-in{animation:lk-nt-in 160ms ease-out}
+.lk-ntsys.is-out{opacity:0;pointer-events:none}
+.lk-ntsys button{font:inherit}
+.lk-ntsys .sh{display:flex;align-items:center;gap:6px;font-size:12px;opacity:.8}
+.lk-ntsys .sh .cap{margin-left:auto}
+.lk-ntsys .x{flex:none;width:20px;height:20px;display:grid;place-items:center;border:0;background:transparent;color:inherit;border-radius:4px;cursor:pointer;margin-right:-4px}
+.lk-ntsys .x:hover{background:rgba(127,127,127,.25)}
+.lk-ntsys .who{font-weight:600}
+.lk-ntsys:focus-visible,.lk-ntsys :focus-visible{outline:2px solid #1c6bd6;outline-offset:1px}
+@media (prefers-reduced-motion:reduce){.lk-ntsys.is-in{animation:none}}
+.desk-note{position:absolute;left:50%;bottom:56px;transform:translateX(-50%);z-index:26;padding:8px 16px;border-radius:6px;background:var(--stage-title);color:var(--stage-title-text);border:1px solid var(--stage-frame);box-shadow:0 6px 18px rgba(0,0,0,.35);font-size:13px}
+.win-slot.is-min{visibility:hidden}
+/* трей */
+.tray-ic-w{position:relative;display:block;width:16px;height:16px}
+.tray-dot,.tri .tray-dot{position:absolute;top:-2px;right:-2px;width:6px;height:6px;border-radius:50%;background:var(--lk-tray-dot);box-shadow:0 0 0 1px var(--bar,var(--stage-task))}
+.tray-dot[hidden]{display:none}
+.stage .tray-btn[data-st="offline"] .tray-ic,.stage .tray-btn[data-st="login"] .tray-ic,.stage .tray-btn[data-st="cert"] .tray-ic{color:#8A8F99}
+.tray-menu{position:absolute;z-index:27;min-width:240px;padding:4px;background:var(--stage-title);color:var(--stage-title-text);border:1px solid var(--stage-frame);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.35);font-size:13px}
+.tray-menu button{font:inherit}
+.tm-i{display:block;width:100%;min-height:30px;padding:0 12px;border:0;border-radius:4px;background:transparent;color:inherit;text-align:left;cursor:pointer}
+.tm-i:hover,.tm-i:focus-visible{background:rgba(127,127,127,.22)}
+.tm-i:focus-visible{outline:2px solid #1c6bd6;outline-offset:-2px}
+.tm-i.def{font-weight:600}
+.tm-info{display:block;min-height:30px;padding:6px 12px;opacity:.75}
+.tm-sep{height:1px;margin:4px 0;background:rgba(127,127,127,.35)}
+.tray-sheet{position:absolute;right:316px;bottom:48px;z-index:24;width:480px;padding:12px;background:var(--stage-title);color:var(--stage-title-text);border:1px solid var(--stage-frame);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.35);font-size:12px}
+.tray-sheet[hidden]{display:none}
+.tray-sheet h4{margin:0 0 6px;font-size:12px;font-weight:600}
+.tsh{display:grid;grid-template-columns:120px 1fr 1fr;gap:6px 8px;align-items:center;margin-bottom:10px}
+.tsh .hd{font-weight:600;opacity:.8}
+.tstrip{display:flex;align-items:center;gap:10px;height:48px;padding:0 10px;border-radius:4px;border:1px solid rgba(127,127,127,.35)}
+.tstrip[data-bar="light"]{background:#f3f3f3;--bar:#f3f3f3}
+.tstrip[data-bar="dark"]{background:#1f1f1f;--bar:#1f1f1f}
+.tstrip[data-bar="mac-light"]{background:#e4e4e8;--bar:#e4e4e8;color:#1a1a1a}
+.tstrip[data-bar="mac-dark"]{background:#2b2b30;--bar:#2b2b30;color:#f2f2f2}
+.tri{position:relative;display:block;flex:none}
+.tri svg{display:block;width:100%;height:100%}
+.tri[data-bar="light"]{color:var(--lk-brand-on-light)}
+.tri[data-bar="dark"]{color:var(--lk-brand-on-dark)}
+.tri[data-st="offline"]{color:#8A8F99}
+.tri[data-bar="mac-light"],.tri[data-bar="mac-dark"]{color:inherit}
+.tri[data-bar^="mac"] .tray-dot{background:currentColor}
+.tri[data-bar^="mac"][data-st="offline"]{opacity:.4}
+/* настройки S-18 */
+.lk-dlg[data-screen="S-18"]{max-height:calc(100% - 48px)}
+.lk-dlg[data-screen="S-18"] .lk-dlg-b{padding:0;gap:0;flex-direction:row;flex-basis:470px;overflow:hidden}
+.lk-set{flex:1;min-width:0;min-height:0;display:grid;grid-template-columns:160px minmax(0,1fr);border-top:1px solid var(--lk-border)}
+.lk-set-nav{display:flex;flex-direction:column;gap:2px;padding:8px;background:var(--lk-side);color:var(--lk-side-text);border-right:1px solid var(--lk-border)}
+.lk-set-nav button{display:block;width:100%;height:32px;padding:0 8px;border:0;border-radius:var(--lk-radius-sm);background:transparent;color:var(--lk-side-text);text-align:left;font:inherit;cursor:pointer}
+.lk-set-nav button:hover{background:var(--lk-side-hover)}
+.lk-set-nav button[aria-selected="true"]{background:var(--lk-side-selected);font-weight:600}
+.lk-set-nav button:focus-visible{outline:2px solid var(--lk-focus-side);outline-offset:-2px}
+.lk-set-pane{min-height:0;overflow:auto;padding:16px;scrollbar-width:thin}
+.lk-set-panel{display:flex;flex-direction:column;gap:16px}
+.lk-set-panel[hidden],.lk-set fieldset[hidden]{display:none}
+.lk-set fieldset{border:0;margin:0;padding:0;min-width:0;display:grid;gap:8px}
+.lk-set fieldset:disabled{opacity:.5}
+.lk-set legend,.lk-set-h{padding:0;margin:0 0 4px;font-weight:600}
+.lk-set .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.lk-opt,.lk-sw-row{display:flex;align-items:flex-start;gap:10px;cursor:pointer}
+.lk-opt input{flex:none;margin:2px 0 0;width:16px;height:16px;accent-color:var(--lk-accent)}
+.lk-sw-row{justify-content:space-between}
+.lk-sw-row .tx,.lk-opt .tx{display:grid;gap:2px}
+.lk-set .t{font-weight:400}
+.lk-set .h,.lk-set-note{font-size:var(--lk-fs-caption);color:var(--lk-text-3);margin:0}
+.lk-sw{appearance:none;-webkit-appearance:none;flex:none;position:relative;width:36px;height:20px;margin:0;border-radius:10px;border:1px solid var(--lk-border-strong);background:var(--lk-sunken);cursor:pointer}
+.lk-sw::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--lk-text-2)}
+.lk-sw:checked{background:var(--lk-accent);border-color:var(--lk-accent)}
+.lk-sw:checked::after{transform:translateX(16px);background:var(--lk-on-accent)}
+.lk-sw:disabled{cursor:not-allowed}
+.lk-set :focus-visible{outline:2px solid var(--lk-focus);outline-offset:2px}
+.lk-set-nav :focus-visible{outline-color:var(--lk-focus-side)}
+.lk-cardg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.lk-card{position:relative;display:grid;gap:6px;justify-items:center;padding:8px;border:1px solid var(--lk-border);border-radius:var(--lk-radius-md);background:var(--lk-surface);color:var(--lk-text);font:inherit;cursor:pointer}
+.lk-card[aria-checked="true"]{border:2px solid var(--lk-accent);padding:7px}
+.lk-card .ck{position:absolute;top:4px;right:4px;display:none;color:var(--lk-accent-text)}
+.lk-card[aria-checked="true"] .ck{display:block}
+.lk-mini{display:flex;width:100%;height:56px;border:1px solid var(--lk-border);border-radius:var(--lk-radius-sm);overflow:hidden;background:var(--lk-bg)}
+.lk-mini .sd{flex:none;width:30%;padding:6px 5px;background:var(--lk-side);display:grid;align-content:start;gap:4px}
+.lk-mini .sd i{display:block;height:5px;border-radius:2px;background:var(--lk-side-text-2);opacity:.55}
+.lk-mini .sd i.sel{background:var(--lk-side-selected);opacity:1;height:8px}
+.lk-mini .mn{flex:1;padding:6px;display:grid;align-content:start;gap:4px}
+.lk-mini .mn i{display:block;height:5px;width:70%;border-radius:2px;background:var(--lk-border-strong);opacity:.5}
+.lk-mini .mn i.me{justify-self:end;width:45%;background:var(--lk-accent);opacity:1}
+.lk-lp{display:grid;place-items:center;width:100%;height:56px;color:var(--lk-brand-on-light)}
+.stage[data-theme="dark"] .lk-lp{color:var(--lk-brand-on-dark)}
+/* о программе S-19 */
+.lk-about{display:grid;gap:16px}
+.lk-about .ab-head{display:flex;align-items:center;gap:12px;color:var(--lk-brand-on-light)}
+.stage[data-theme="dark"] .lk-about .ab-head{color:var(--lk-brand-on-dark)}
+.lk-about .ab-name{font:600 var(--lk-fs-display)/1.3 var(--lk-font);color:var(--lk-text)}
+.lk-about .ab-tbl{margin:0;display:grid;gap:8px}
+.lk-about .ab-tbl>div{display:grid;gap:2px}
+.lk-about dt{font-size:var(--lk-fs-caption);color:var(--lk-text-3)}
+.lk-about dd{margin:0;font-size:var(--lk-fs-body);overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
+.lk-about dd.mono{font-family:var(--lk-mono)}
+.lk-about .ab-diag{margin:0;padding:8px;border:1px solid var(--lk-border);border-radius:var(--lk-radius-sm);background:var(--lk-sunken);font:400 var(--lk-fs-caption)/1.5 var(--lk-mono);white-space:pre-wrap;user-select:text;-webkit-user-select:text}
+.lk-about .ab-diag[hidden]{display:none}
+.lk-about .ab-note{margin:0;font-size:var(--lk-fs-caption);color:var(--lk-text-3)}
 </style>
 </head>
 <body>
@@ -837,17 +965,20 @@ button.lk-file:hover{background:var(--lk-sunken)}
               </section>
             </div>
             <div class="lk-layers" id="layers"></div>
+            <div class="lk-toasts" id="toasts" data-screen="S-15" role="status" aria-live="polite"></div>
           </div>
 <!-- @endsection: screens -->
         </div>
       </div>
     </div>
-    <div class="taskbar" id="taskbar">
+    <div class="taskbar" id="taskbar" data-screen="S-17">
       <div class="tray-area">
-        <button class="tray-btn" type="button" id="main-tray" aria-label="Trackly Link"><svg class="tray-ic" data-logo-use width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><use href="#logo-3"/></svg><span class="tip">Trackly Link</span></button>
+        <button class="tray-btn" type="button" id="main-tray" aria-label="Trackly Link" aria-haspopup="menu" data-st="ok"><span class="tray-ic-w"><svg class="tray-ic" data-logo-use width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><use href="#logo-3"/></svg><span class="tray-dot" id="tray-dot" hidden></span></span><span class="tip" id="tray-tip">Trackly Link</span></button>
       </div>
       <div class="clock">14:32</div>
     </div>
+    <div class="lk-ntf lk-root" id="ntf" data-screen="S-16" data-link-root data-dir="A" data-theme="light" role="status" aria-live="polite"></div>
+    <div class="tray-sheet" id="tray-sheet" hidden aria-label="Состояния значка в трее"></div>
   </div>
 
 <!-- @section: pult -->
@@ -905,6 +1036,20 @@ button.lk-file:hover{background:var(--lk-sunken)}
         <button class="pbtn" type="button" data-action="set-notify-kind" data-value="link" aria-pressed="true">Link</button>
         <button class="pbtn" type="button" data-action="set-notify-kind" data-value="system" aria-pressed="false">Системные</button>
       </div>
+      <p class="hint" style="margin:6px 0 0">Системные уведомления: вид условный.</p>
+      <div class="pgrid" style="margin-top:4px">
+        <button class="pbtn" type="button" data-action="set-notify-on" data-value="on" aria-pressed="true">Показывать</button>
+        <button class="pbtn" type="button" data-action="set-notify-on" data-value="off" aria-pressed="false">Выключены</button>
+      </div>
+      <div class="pgrid" style="margin-top:4px">
+        <button class="pbtn" type="button" data-action="set-notify-sound" data-value="on" aria-pressed="true">Звук вкл.</button>
+        <button class="pbtn" type="button" data-action="set-notify-sound" data-value="off" aria-pressed="false">Звук выкл.</button>
+      </div>
+      <h3>Окно Link</h3>
+      <div class="pgrid">
+        <button class="pbtn" type="button" data-action="set-win" data-value="open" aria-pressed="true">В фокусе</button>
+        <button class="pbtn" type="button" data-action="set-win" data-value="min" aria-pressed="false">Свернуть окно Link</button>
+      </div>
       <h3>Событие</h3>
       <div class="pgrid" id="pult-events"></div>
       <h3>Состояние</h3>
@@ -913,6 +1058,23 @@ button.lk-file:hover{background:var(--lk-sunken)}
   </aside>
 <!-- @endsection: pult -->
 </div>
+
+<!-- @section: about -->
+<template id="tpl-about">
+  <div class="lk-about" data-screen="S-19">
+    <div class="ab-head"><svg class="lk-logo" data-logo-use width="48" height="48" viewBox="0 0 24 24" aria-hidden="true"><use href="#logo-3"/></svg><span class="ab-name">Trackly Link</span></div>
+    <dl class="ab-tbl">
+      <div><dt>Версия</dt><dd class="mono">0.0.5</dd></div>
+      <div><dt>WebView2</dt><dd class="mono">131.0.2903.70</dd></div>
+      <div><dt>Папка программы</dt><dd class="mono">C:\Users\ivanov\AppData\Local\Trackly Link</dd></div>
+      <div><dt>Сервер</dt><dd class="mono">trackly.example.local</dd></div>
+      <div><dt>Компьютер</dt><dd class="mono">PC-EXAMPLE-01</dd></div>
+    </dl>
+    <pre class="ab-diag" tabindex="0" hidden></pre>
+    <p class="ab-note">Эмодзи: Twemoji, лицензия CC-BY 4.0</p>
+  </div>
+</template>
+<!-- @endsection: about -->
 
 <!-- @section: emoji-meta -->
 <script>
@@ -1075,6 +1237,11 @@ var MOCK = {
     {id:'S-12', group:'Окно Link', title:'Подтверждения', variants:['delete-message', 'exclude', 'leave'], apply:function (st, variant) { openConfirmVariant(variant || 'delete-message'); }},
     {id:'S-13', group:'Окно Link', title:'Просмотр вложения', apply:function () { resetView(); window.setTimeout(function () { if (!layers.length) openViewer('r1', 'm12c', 0); }, 0); }},
     {id:'S-14', group:'Окно Link', title:'Поиск', apply:function () { resetView(); state.search = 'акт'; $('search').value = 'акт'; }},
+    {id:'S-15', group:'Уведомления', title:'Внутренний тост', apply:function () { resetView(); state.winMin = false; state.settings.enabled = true; demoLater(function () { fireEvent('other-conv'); fireEvent('other-conv'); fireEvent('mention'); }); }},
+    {id:'S-16', group:'Уведомления', title:'Своё уведомление Link', apply:function () { resetView(); state.winMin = true; state.settings.enabled = true; state.settings.kind = 'link'; demoLater(function () { fireEvent('other-conv'); fireEvent('mention'); fireEvent('reply'); fireEvent('burst'); }); }},
+    {id:'S-17', group:'Уведомления', title:'Трей и меню трея', apply:function () { resetView(); restoreWin(); state.auth = 'ok'; demoLater(openTrayMenu); }},
+    {id:'S-18', group:'Окно Link', title:'Настройки', apply:function () { resetView(); restoreWin(); window.setTimeout(function () { if (!layers.length) openSettings(); }, 0); }},
+    {id:'S-19', group:'Окно Link', title:'О программе', apply:function () { resetView(); restoreWin(); window.setTimeout(function () { if (!layers.length) openAbout(); }, 0); }},
     {id:'S-21', group:'Окно Link', title:'Пустые и ошибочные состояния', apply:function () { resetView(); state.convId = null; lastFeedConv = null; }}
   ];
   /* полный список поверхностей для пульта; кнопка активна, когда экран есть в SCREEN_MAP */
@@ -1173,7 +1340,8 @@ var MOCK = {
   /* ---------- состояние ---------- */
   var stage = $('stage');
   var state = {
-    settings: {themeMode: 'system', dir: 'A', logo: 3, notifyHide: '6s', notifyKind: 'link'},
+    settings: {themeMode: 'system', dir: 'A', logo: 3, mode: '6s', kind: 'link', enabled: true, sound: true},
+    winMin: false, closed: false, auth: 'ok',
     theme: 'light', size: 'full', role: 'employee', conn: 'online', env: 'tray',
     screenId: 'S-01', convId: 'r1', panel: false, search: '', emptySidebar: false, feedError: false,
     newFrom: null, newBelow: 0, earlierError: false, searchLimit: 20, searchLast: '', drafts: {}, convs: [], messages: {}, uid: 100, pultOpen: window.innerWidth >= 1000
@@ -1548,6 +1716,7 @@ var MOCK = {
     var mode = state.settings.themeMode;
     state.theme = mode === 'system' ? viewerTheme() : mode;
     stage.setAttribute('data-theme', state.theme);
+    syncRoots();
   }
   function viewerTheme() {
     var t = document.documentElement.getAttribute('data-theme');
@@ -1567,7 +1736,7 @@ var MOCK = {
         if (a.value === 'system' || a.value === 'light' || a.value === 'dark') { s.themeMode = a.value; safeStorage.set('lk.themeMode', a.value); applyTheme(); }
         break;
       case 'set-dir':
-        if (DIRS[a.value]) { s.dir = a.value; safeStorage.set('lk.dir', a.value); stage.setAttribute('data-dir', a.value); }
+        if (DIRS[a.value]) { s.dir = a.value; safeStorage.set('lk.dir', a.value); stage.setAttribute('data-dir', a.value); syncRoots(); }
         break;
       case 'set-logo':
         if (+a.value >= 1 && +a.value <= 3) { s.logo = +a.value; safeStorage.set('lk.logo', String(s.logo)); applyLogo(); }
@@ -1576,8 +1745,11 @@ var MOCK = {
       case 'set-role': state.role = a.value; break;
       case 'set-conn': state.conn = a.value; if (a.value === 'online') flushSending(); break;
       case 'set-env': state.env = a.value; break;
-      case 'set-notify-hide': s.notifyHide = a.value; break;
-      case 'set-notify-kind': s.notifyKind = a.value; break;
+      case 'set-notify-hide': if (a.value === '6s' || a.value === 'sticky') { s.mode = a.value; persist('n.mode', a.value); } break;
+      case 'set-notify-kind': if (a.value === 'link' || a.value === 'system') { s.kind = a.value; persist('n.kind', a.value); } break;
+      case 'set-notify-on': s.enabled = a.value === 'on'; persist('n.on', s.enabled ? '1' : '0'); break;
+      case 'set-notify-sound': s.sound = a.value === 'on'; persist('n.snd', s.sound ? '1' : '0'); break;
+      case 'set-win': state.winMin = a.value === 'min'; if (!state.winMin) { state.closed = false; clearStack(ntfStack); } renderWin(); break;
       case 'select': setConv(a.id); break;
       case 'send': c = conv(a.conv); if (c) { sendMessage(c, a.body || [{t: 'p', c: [a.text || '']}], a.reply); state.stick = true; } break;
       case 'edit-save': c = conv(a.conv); c = c && findMsg(c, a.msg); if (c) { c.body = a.body; c.edited = formatTime(NOW); } break;
@@ -1859,15 +2031,6 @@ var MOCK = {
   }
 
   /* ---------- содержимое сообщений ---------- */
-  var toastTimer = null;
-  function toast(text) {
-    var t = el('div', 'lk-toast', text), old = $('app').querySelector('.lk-toast');
-    if (old) old.parentNode.removeChild(old);
-    t.setAttribute('role', 'status');
-    $('app').appendChild(t);
-    window.clearTimeout(toastTimer);
-    toastTimer = window.setTimeout(function () { if (t.parentNode) t.parentNode.removeChild(t); }, 3000);
-  }
   function fillInline(host, parts, big) {
     parts.forEach(function (p) {
       var n;
@@ -3950,8 +4113,11 @@ var MOCK = {
     if (action === 'set-role') return state.role;
     if (action === 'set-conn') return state.conn;
     if (action === 'set-env') return state.env;
-    if (action === 'set-notify-hide') return s.notifyHide;
-    if (action === 'set-notify-kind') return s.notifyKind;
+    if (action === 'set-notify-hide') return s.mode;
+    if (action === 'set-notify-kind') return s.kind;
+    if (action === 'set-notify-on') return s.enabled ? 'on' : 'off';
+    if (action === 'set-notify-sound') return s.sound ? 'on' : 'off';
+    if (action === 'set-win') return state.winMin ? 'min' : 'open';
     return null;
   }
   function syncPult() {
@@ -3991,6 +4157,11 @@ var MOCK = {
   }
   function resetView() {
     closeAllLayers();
+    clearStack(toastStack);
+    clearStack(ntfStack);
+    closeTrayMenu(false);
+    state.winMin = false;
+    state.closed = false;
     resetData();
     state.search = '';
     $('search').value = '';
@@ -4038,6 +4209,10 @@ var MOCK = {
     renderSidebar();
     renderMain();
     renderPanel();
+    renderTray();
+    renderWin();
+    renderTraySheet();
+    if (settingsSync) settingsSync();
     syncPult();
     if (state.focusEditor) {
       state.focusEditor = false;
@@ -4298,18 +4473,6 @@ var MOCK = {
   }
 
   /* ---------- S-11: переслать сообщение ---------- */
-  function toastAction(text, label, fn) {
-    var t = el('div', 'lk-toast lk-toast--act'), b = el('button', 'lk-link', label), old = $('app').querySelector('.lk-toast');
-    if (old) old.parentNode.removeChild(old);
-    t.setAttribute('role', 'status');
-    t.appendChild(el('span', '', text));
-    b.type = 'button';
-    b.addEventListener('click', function () { if (t.parentNode) t.parentNode.removeChild(t); fn(); });
-    t.appendChild(b);
-    $('app').appendChild(t);
-    window.clearTimeout(toastTimer);
-    toastTimer = window.setTimeout(function () { if (t.parentNode) t.parentNode.removeChild(t); }, 6000);
-  }
   function forwardTo(m, target) {
     var nm = {id: nextId('mn'), a: MOCK.me, ts: NOW, body: clone(m.body), fwd: m.fwd || m.a, state: 'sending'};
     state.messages[target.id].push(nm);
@@ -4596,6 +4759,19 @@ var MOCK = {
     var top = topLayer();
     if (top && top.kind === 'menu' && !top.el.contains(e.target) && !(top.opener && top.opener.contains && top.opener.contains(e.target))) closeLayer(top, false);
   });
+  $('main-tray').addEventListener('click', function () {
+    closeTrayMenu(false);
+    if (state.closed || state.winMin) restoreWin(); else state.winMin = true;
+    render();
+  });
+  $('main-tray').addEventListener('contextmenu', function (e) { e.preventDefault(); if (trayMenu) closeTrayMenu(false); else openTrayMenu(); });
+  document.addEventListener('mousedown', function (e) {
+    if (trayMenu && !trayMenu.contains(e.target) && !$('main-tray').contains(e.target)) closeTrayMenu(false);
+  });
+  (function () {
+    var mn = document.querySelector('.titlebar .wbtn[aria-label="Свернуть"]');
+    if (mn) mn.addEventListener('click', function () { state.winMin = true; render(); });
+  })();
   window.addEventListener('resize', fit);
   window.addEventListener('hashchange', readHash);
   try {
@@ -4632,10 +4808,11 @@ var MOCK = {
   /* события приходят с сервера: обработчики подключат следующие планы, пока кнопки неактивны */
   registerPultEvent('other-conv', 'Пришло сообщение в другую беседу', function (s) {
     var ids = ['d2', 'd3', 'r2'].filter(function (id) { return id !== s.convId; }), c = conv(ids[0]);
-    if (c) incoming(c, [evMsg(senderOf(c), 'Подскажите, акт уже подписан?')]);
+    var m;
+    if (c) { m = evMsg(senderOf(c), 'Подскажите, акт уже подписан?'); m.body.push({t: 'file', name: 'акт.pdf', kind: 'PDF', size: '1,2 МБ'}); incoming(c, [m]); }
   });
-  registerPultEvent('mention', 'Пришло @упоминание', function () {
-    var c = conv('r1');
+  registerPultEvent('mention', 'Пришло @упоминание', function (s) {
+    var c = conv(s.convId === 'r1' && !s.emptySidebar ? 'r4' : 'r1');
     incoming(c, [evMsg('u3', [{at: name(MOCK.me)}, ' посмотрите, пожалуйста, заявку'], {mention: true})]);
   });
   registerPultEvent('burst', 'Пришло 3 сообщения подряд', function (s) {
@@ -4643,7 +4820,15 @@ var MOCK = {
     if (s.convId !== c.id) { s.emptySidebar = false; setConv(c.id); }
     incoming(c, [evMsg(who, 'Накладная подписана'), evMsg(who, 'Картриджи разгружены'), evMsg(who, 'Можно забирать со склада')]);
   });
-  registerPultEvent('reconnect', 'Связь вернулась после обрыва', function (s) { s.conn = 'online'; flushSending(); });
+  registerPultEvent('reply', 'Пришёл ответ на ваше сообщение', function (s) {
+    var id = s.convId === 'd3' && !s.emptySidebar ? 'd2' : 'd3', c = conv(id);
+    incoming(c, [evMsg(senderOf(c), 'Согласен, так и сделаем', {reply: id === 'd3' ? 'g4' : 'e4'})]);
+  });
+  registerPultEvent('reconnect', 'Связь вернулась после обрыва', function (s) { s.conn = 'online'; flushSending(); notifySummary(); });
+
+  registerPultState('tray-login', 'Трей: требуется вход', function (s) { s.auth = s.auth === 'login' ? 'ok' : 'login'; });
+  registerPultState('tray-cert', 'Трей: сертификат изменился', function (s) { s.auth = s.auth === 'cert' ? 'ok' : 'cert'; });
+  registerPultState('tray-menu', 'Трей: меню', function () { openTrayMenu(); });
 
   /* ---------- состояния редактора S-07 / S-09 ---------- */
   registerPultState('ed-aa', 'Редактор: панель «Aa»', function () { edDemo(function () { edSetAa(!ED.aa, true); }); });
@@ -4672,13 +4857,696 @@ var MOCK = {
   registerPultState('confirm-leave', 'Подтверждение: покинуть', function () { openConfirmVariant('leave'); });
   registerPultState('search-many', 'Поиск: много результатов', function () { resetView(); state.search = 'акт'; $('search').value = 'акт'; });
 
+  /* ---------- S-15, S-16, S-17: тост, своё уведомление, трей (D-22…D-28) ---------- */
+  var BEEP_MAX_MS = 400, BEEP_GAP_MS = 2000, NT_MAX = 3, NT_TICK = 250, NT_HIDE_MS = 6000;
+  var toastStack = {host: $('toasts'), items: [], max: NT_MAX, plaque: false, own: false, more: null};
+  var ntfStack = {host: $('ntf'), items: [], max: NT_MAX, plaque: true, own: true, more: null};
+  var audioCtx = null, lastBeep = 0, trayMenu = null, traySig = '';
+  var IS_WIN = /Win/.test(navigator.platform || '');
+  var TRAY_TIPS = {
+    ok: 'Trackly Link',
+    offline: 'Trackly Link — нет связи',
+    login: 'Trackly Link — требуется вход',
+    cert: 'Trackly Link — сертификат сервера изменился'
+  };
+
+  function winFocused() { return !state.winMin; }
+  function renderWin() { $('win-slot').classList.toggle('is-min', !!state.winMin); }
+  function restoreWin() { state.winMin = false; state.closed = false; clearStack(ntfStack); renderWin(); }
+  function syncRoots() {
+    var roots = document.querySelectorAll('[data-link-root]'), i;
+    for (i = 0; i < roots.length; i++) { roots[i].setAttribute('data-dir', state.settings.dir); roots[i].setAttribute('data-theme', state.theme); }
+  }
+
+  /* Звук D-26: Web Audio, два тона 660 и 880 Гц, суммарно не дольше BEEP_MAX_MS, не чаще раза в BEEP_GAP_MS.
+     Вызывается только из обработчиков клика/события пульта; без жеста браузер молча откажет. */
+  function beep(force) {
+    var now = Date.now(), AC, t, len = Math.min(0.13, BEEP_MAX_MS / 1000 / 3);
+    if (!force && now - lastBeep < BEEP_GAP_MS) return;
+    lastBeep = now;
+    try {
+      AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!audioCtx) audioCtx = new AC();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      t = audioCtx.currentTime;
+      [[660, 0], [880, 0.14]].forEach(function (p) {
+        var o = audioCtx.createOscillator(), g = audioCtx.createGain(), at = t + p[1];
+        o.type = 'sine';
+        o.frequency.value = p[0];
+        g.gain.setValueAtTime(0.0001, at);
+        g.gain.exponentialRampToValueAtTime(0.14, at + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.0001, at + len);
+        o.connect(g);
+        g.connect(audioCtx.destination);
+        o.start(at);
+        o.stop(at + len + 0.01);
+      });
+    } catch (e) { /* звук недоступен: песочница или нет жеста пользователя */ }
+  }
+
+  function isSticky(st, it) {
+    if (it.plain) return false;
+    return st.own && (state.settings.mode === 'sticky' || !!it.important);
+  }
+  function findItem(st, key) {
+    var i;
+    for (i = 0; i < st.items.length; i++) if (st.items[i].key === key) return st.items[i];
+    return null;
+  }
+  function removeItem(st, it, animate) {
+    var i = st.items.indexOf(it), node = it.el;
+    if (i < 0) return;
+    st.items.splice(i, 1);
+    it.paused = false;
+    if (animate === false || !node.parentNode) { if (node.parentNode) node.parentNode.removeChild(node); }
+    else {
+      node.classList.add('is-out');
+      window.setTimeout(function () { if (node.parentNode) node.parentNode.removeChild(node); }, 120);
+    }
+    layoutStack(st);
+  }
+  function clearStack(st) {
+    st.items.slice().forEach(function (it) { removeItem(st, it, false); });
+    if (st.more && st.more.parentNode) st.more.parentNode.removeChild(st.more);
+  }
+  function dropConvNotices(cid) {
+    [toastStack, ntfStack].forEach(function (st) {
+      st.items.slice().forEach(function (it) { if (it.evt && it.evt.conv && it.evt.conv.id === cid) removeItem(st, it); });
+    });
+  }
+  function layoutStack(st) {
+    var from = Math.max(0, st.items.length - st.max), vis, want = [], prev = null;
+    if (!st.plaque && from > 0) {
+      st.items.splice(0, from).forEach(function (it) { if (it.el.parentNode) it.el.parentNode.removeChild(it.el); });
+      from = 0;
+    }
+    st.items.forEach(function (it, i) {
+      if (i < from && it.el.parentNode) { it.paused = false; it.el.parentNode.removeChild(it.el); }
+    });
+    vis = st.items.slice(from);
+    if (from > 0) {
+      if (!st.more) st.more = buildMore(st);
+      /* пример текста плашки: «Ещё 4 уведомления» */
+      st.more.textContent = 'Ещё ' + from + ' ' + plural(from, ['уведомление', 'уведомления', 'уведомлений']);
+      want.push(st.more);
+    } else if (st.more && st.more.parentNode) st.more.parentNode.removeChild(st.more);
+    vis.forEach(function (it) { want.push(it.el); });
+    want.forEach(function (node) {
+      var at = prev ? prev.nextSibling : st.host.firstChild;
+      if (at !== node) st.host.insertBefore(node, at);
+      prev = node;
+      if (!node.getAttribute('data-shown')) {
+        node.setAttribute('data-shown', '1');
+        node.classList.add('is-in');
+        window.setTimeout(function () { node.classList.remove('is-in'); }, 220);
+      }
+    });
+  }
+  function buildMore(st) {
+    var b = el('button', 'lk-ntm');
+    b.type = 'button';
+    b.addEventListener('click', function () { restoreWin(); render(); });
+    return b;
+  }
+  function closeBtn(st, it) {
+    var b = el('button', it.sys ? 'x' : 'lk-ib');
+    b.type = 'button';
+    b.setAttribute('aria-label', 'Закрыть');
+    b.title = 'Закрыть';
+    b.insertAdjacentHTML('afterbegin', ic('x', it.sys ? 14 : 16));
+    b.addEventListener('click', function (e) { e.stopPropagation(); removeItem(st, it); });
+    return b;
+  }
+  function openFromNotice(c) {
+    restoreWin();
+    dropConvNotices(c.id);
+    state.search = '';
+    $('search').value = '';
+    state.emptySidebar = false;
+    state.feedError = false;
+    dispatch({type: 'select', id: c.id});
+    c.unread = 0;
+    c.mention = false;
+    state.stick = true;
+    render();
+  }
+  function markRead(c) {
+    c.unread = 0;
+    c.mention = false;
+    dropConvNotices(c.id);
+    render();
+  }
+  function noticeLabel(e) {
+    if (e.mention || e.all) return 'Упоминание';
+    if (e.reply) return 'Ответ на ваше сообщение';
+    return '';
+  }
+  function fillCard(st, it) {
+    var card = it.el, e = it.evt, c = e && e.conv, top, r1, ft, b, lb, n;
+    card.textContent = '';
+    if (it.sys) { fillSys(st, it); return; }
+    card.classList.toggle('lk-nt--ment', !!it.important && !it.plain);
+    if (it.plain) {
+      r1 = el('div', 'r1');
+      r1.appendChild(el('span', 'pl', it.text));
+      if (it.action) {
+        b = el('button', 'lk-link', it.action.label);
+        b.type = 'button';
+        b.addEventListener('click', function (ev) { ev.stopPropagation(); removeItem(st, it); it.action.fn(); });
+        r1.appendChild(b);
+      }
+      r1.appendChild(closeBtn(st, it));
+      card.appendChild(r1);
+      return;
+    }
+    if (st.own) {
+      top = el('div', 'top');
+      top.insertAdjacentHTML('beforeend', logoUse(12));
+      top.appendChild(el('span', '', 'Trackly Link'));
+      top.appendChild(el('span', 'tm', formatTime(NOW)));
+      card.appendChild(top);
+    }
+    r1 = el('div', 'r1');
+    if (it.kind === 'sum') {
+      r1.appendChild(el('span', 'ttl', 'Пока не было связи'));
+      r1.appendChild(closeBtn(st, it));
+      card.appendChild(r1);
+      card.appendChild(el('div', 'tx', '12 новых сообщений в 3 беседах'));
+      ft = el('div', 'ft');
+      b = el('button', 'lk-btn lk-btn--secondary lk-btn--sm', 'Открыть Link');
+      b.type = 'button';
+      b.addEventListener('click', function (ev) { ev.stopPropagation(); removeItem(st, it); restoreWin(); render(); });
+      ft.appendChild(b);
+      card.appendChild(ft);
+      return;
+    }
+    r1.appendChild(personAvatar(e.who));
+    r1.appendChild(el('span', 'who', name(e.who)));
+    r1.appendChild(closeBtn(st, it));
+    card.appendChild(r1);
+    if (c.room) card.appendChild(el('div', 'rm', 'в «' + c.title + '»'));
+    lb = noticeLabel(e);
+    if (lb) card.appendChild(el('div', 'lb', lb));
+    if (it.count > 1) {
+      n = it.count;
+      card.appendChild(el('div', 'cnt', n + ' ' + plural(n, ['новое сообщение', 'новых сообщения', 'новых сообщений'])));
+    }
+    if (e.text) card.appendChild(el('div', 'tx', e.text));
+    if (e.att) {
+      b = el('div', 'att');
+      b.insertAdjacentHTML('afterbegin', ic('paperclip', 16));
+      b.appendChild(el('span', '', e.att));
+      card.appendChild(b);
+    }
+    if (st.own) {
+      ft = el('div', 'ft');
+      b = el('button', 'lk-btn lk-btn--secondary lk-btn--sm', 'Прочитано');
+      b.type = 'button';
+      b.addEventListener('click', function (ev) { ev.stopPropagation(); markRead(c); });
+      ft.appendChild(b);
+      card.appendChild(ft);
+    }
+  }
+  /* условная системная карточка: «вид условный», настоящую рисует ОС */
+  function fillSys(st, it) {
+    var card = it.el, e = it.evt, sh = el('div', 'sh'), line1, line2;
+    card.classList.remove('lk-nt--ment');
+    sh.insertAdjacentHTML('beforeend', logoUse(14));
+    sh.appendChild(el('span', '', 'Trackly Link'));
+    sh.appendChild(el('span', 'cap', 'Системное уведомление, вид условный'));
+    sh.appendChild(closeBtn(st, it));
+    card.appendChild(sh);
+    if (it.kind === 'sum') { line1 = 'Пока не было связи'; line2 = '12 новых сообщений в 3 беседах'; }
+    else {
+      line1 = name(e.who) + (e.conv.room ? ' в «' + e.conv.title + '»' : '');
+      line2 = (noticeLabel(e) ? noticeLabel(e) + ': ' : '') + (it.count > 1 ? it.count + ' ' + plural(it.count, ['новое сообщение', 'новых сообщения', 'новых сообщений']) : (e.text || e.att || ''));
+    }
+    card.appendChild(el('div', 'who', line1));
+    card.appendChild(el('div', '', line2));
+  }
+  function activate(st, it) {
+    if (it.plain) return;
+    if (it.kind === 'sum') { removeItem(st, it); restoreWin(); render(); return; }
+    openFromNotice(it.evt.conv);
+  }
+  function makeItem(st, o) {
+    var it = {key: o.key, kind: o.kind, evt: o.evt || null, count: o.count || 1, important: !!o.important, plain: !!o.plain, sys: !!o.sys,
+      text: o.text, action: o.action || null, left: o.left || NT_HIDE_MS, paused: false}, card = el('div', it.sys ? 'lk-ntsys' : 'lk-nt' + (it.plain ? ' lk-nt--plain' : ''));
+    it.el = card;
+    if (!it.plain) {
+      card.tabIndex = 0;
+      card.setAttribute('role', 'group');
+      card.setAttribute('aria-label', it.kind === 'sum' ? 'Пока не было связи' : name(it.evt.who));
+      card.addEventListener('click', function (ev) { if (ev.target.closest && ev.target.closest('button')) return; activate(st, it); });
+      card.addEventListener('keydown', function (ev) {
+        if (ev.target !== card) return;
+        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); activate(st, it); }
+        else if (ev.key === 'Escape') { ev.stopPropagation(); removeItem(st, it); }
+      });
+    }
+    card.addEventListener('mouseenter', function () { it.paused = true; });
+    card.addEventListener('mouseleave', function () { it.paused = false; });
+    card.addEventListener('focusin', function () { it.paused = true; });
+    card.addEventListener('focusout', function () { it.paused = false; });
+    st.items.push(it);
+    fillCard(st, it);
+    layoutStack(st);
+    return it;
+  }
+  function pushMsg(st, evt, sys) {
+    var key = 'c:' + evt.conv.id + (sys ? ':s' : ''), it = findItem(st, key);
+    if (it) {
+      it.count += evt.count;
+      it.evt = evt;
+      it.important = it.important || evt.important;
+      it.left = NT_HIDE_MS;
+      fillCard(st, it);
+      return it;
+    }
+    return makeItem(st, {key: key, kind: 'msg', evt: evt, count: evt.count, important: evt.important, sys: sys});
+  }
+  function plainToast(text, action, ms) {
+    var key = 'p:' + text, it = findItem(toastStack, key);
+    if (it) { it.left = ms; return it; }
+    return makeItem(toastStack, {key: key, kind: 'plain', plain: true, text: text, action: action, left: ms});
+  }
+  function toast(text) { plainToast(text, null, 3000); }
+  function toastAction(text, label, fn) { plainToast(text, {label: label, fn: fn}, NT_HIDE_MS); }
+  function tickNotices() {
+    [toastStack, ntfStack].forEach(function (st) {
+      var from = Math.max(0, st.items.length - st.max);
+      st.items.slice().forEach(function (it) {
+        if (st.items.indexOf(it) < from || it.paused || isSticky(st, it)) return;
+        it.left -= NT_TICK;
+        if (it.left <= 0) removeItem(st, it);
+      });
+    });
+  }
+
+  /* решатель: куда и показывать ли (ALR-04: выключено — молчим, даже об упоминаниях; ALR-05: заглушённая беседа — только важное) */
+  function notify(evt, current) {
+    var s = state.settings, imp = !!(evt.mention || evt.reply || evt.all);
+    if (!s.enabled) return;
+    if (evt.conv.muted && !imp) return;
+    evt.important = imp;
+    if (winFocused()) {
+      if (current) return;
+      pushMsg(toastStack, evt, false);
+    } else pushMsg(ntfStack, evt, s.kind === 'system');
+    if (s.sound) beep();
+  }
+  function notifySummary() {
+    var s = state.settings, st = winFocused() ? toastStack : ntfStack, it;
+    if (!s.enabled) return;
+    it = findItem(st, 'sum');
+    if (it) { it.left = NT_HIDE_MS; }
+    else makeItem(st, {key: 'sum', kind: 'sum', sys: st.own && s.kind === 'system'});
+    if (s.sound) beep();
+  }
+  function atAll(m) { return JSON.stringify(m.body || []).indexOf('"at":"все"') >= 0; }
+  registerHook('incoming', function (info) {
+    var c = info.conv, msgs = info.msgs, last = msgs[msgs.length - 1], k = bodyKind(last), evt;
+    evt = {
+      conv: c, who: last.a, count: msgs.length,
+      text: k.text ? plainBlocks(last.body) : (k.img && !k.file ? 'Изображение' : ''),
+      att: k.file ? k.file.name : null,
+      mention: !!info.mention,
+      all: msgs.some(atAll),
+      reply: msgs.some(function (m) { var ref = m.reply ? findMsg(c, m.reply) : null; return !!ref && ref.a === MOCK.me; })
+    };
+    notify(evt, info.current);
+  });
+
+  /* ---------- S-17: трей ---------- */
+  function trayState(st) {
+    if (st.auth === 'cert') return 'cert';
+    if (st.auth === 'login') return 'login';
+    if (st.conn === 'offline') return 'offline';
+    if (totalUnread() > 0) return 'unread';
+    return 'ok';
+  }
+  function trayTip(stt, n) {
+    if (stt !== 'unread') return TRAY_TIPS[stt];
+    return 'Trackly Link — ' + n + ' ' + plural(n, ['непрочитанное сообщение', 'непрочитанных сообщения', 'непрочитанных сообщений']);
+  }
+  function renderTray() {
+    var b = $('main-tray'), stt = trayState(state), tip = trayTip(stt, totalUnread());
+    b.setAttribute('data-st', stt);
+    $('tray-dot').hidden = stt !== 'unread';
+    $('tray-tip').textContent = tip;
+    b.title = tip;
+    b.setAttribute('aria-label', tip);
+  }
+  function trayStatusText() {
+    if (state.auth === 'cert') return 'Сертификат сервера изменился';
+    if (state.auth === 'login') return 'Вход не выполнен';
+    return name(MOCK.me) + (state.conn === 'offline' ? ' · нет связи' : ' · в сети');
+  }
+  function closeTrayMenu(back) {
+    if (!trayMenu) return;
+    if (trayMenu.parentNode) trayMenu.parentNode.removeChild(trayMenu);
+    trayMenu = null;
+    if (back && $('main-tray')) $('main-tray').focus();
+  }
+  function deskNote(text) {
+    var n = el('div', 'desk-note', text);
+    n.setAttribute('role', 'status');
+    $('desk').appendChild(n);
+    window.setTimeout(function () { if (n.parentNode) n.parentNode.removeChild(n); }, 3000);
+  }
+  function openTrayMenu() {
+    var m = el('div', 'tray-menu'), btn = $('main-tray'), dr = $('desk').getBoundingClientRect(), br = btn.getBoundingClientRect(), entries = [], items;
+    closeTrayMenu();
+    m.setAttribute('role', 'menu');
+    m.setAttribute('aria-label', 'Меню значка в трее');
+    items = [
+      {label: 'Открыть Link', def: true, fn: function () { restoreWin(); }},
+      'sep',
+      {info: trayStatusText()},
+      'sep',
+      {label: 'Настройки', fn: function () { restoreWin(); render(); openSettings(); }},
+      {label: 'О программе', fn: function () { restoreWin(); render(); openAbout(); }},
+      'sep'
+    ];
+    if (state.auth === 'ok') {
+      items.push({label: 'Выйти из учётной записи', fn: function () { dispatch({type: 'logout'}); if (!hooks.logout) state.auth = 'login'; }});
+      items.push('sep');
+    }
+    items.push({label: 'Закрыть', fn: function () { state.closed = true; state.winMin = true; deskNote('Link закрыт'); }});
+    items.forEach(function (it) {
+      var b;
+      if (it === 'sep') { m.appendChild(el('div', 'tm-sep')); return; }
+      if (it.info) { b = el('div', 'tm-info', it.info); b.setAttribute('role', 'menuitem'); b.setAttribute('aria-disabled', 'true'); m.appendChild(b); return; }
+      b = el('button', 'tm-i' + (it.def ? ' def' : ''), it.label);
+      b.type = 'button';
+      b.setAttribute('role', 'menuitem');
+      b.addEventListener('click', function () { closeTrayMenu(false); it.fn(); render(); });
+      m.appendChild(b);
+      entries.push(b);
+    });
+    m.addEventListener('keydown', function (e) {
+      var i = entries.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown') { entries[(i + 1) % entries.length].focus(); e.preventDefault(); }
+      else if (e.key === 'ArrowUp') { entries[(i - 1 + entries.length) % entries.length].focus(); e.preventDefault(); }
+      else if (e.key === 'Home') { entries[0].focus(); e.preventDefault(); }
+      else if (e.key === 'End') { entries[entries.length - 1].focus(); e.preventDefault(); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeTrayMenu(true); }
+      else if (e.key === 'Tab') { e.preventDefault(); closeTrayMenu(true); }
+    });
+    $('desk').appendChild(m);
+    m.style.right = Math.max(8, Math.round(dr.right - br.right)) + 'px';
+    m.style.bottom = Math.round(dr.bottom - br.top + 6) + 'px';
+    trayMenu = m;
+    if (entries.length) entries[0].focus();
+  }
+  function trayIconEl(stt, px, bar) {
+    var w = el('span', 'tri'), d, ds = Math.max(6, Math.round(px * 0.3));
+    w.setAttribute('data-st', stt);
+    w.setAttribute('data-bar', bar);
+    w.style.width = px + 'px';
+    w.style.height = px + 'px';
+    w.insertAdjacentHTML('beforeend', logoUse(px));
+    if (stt === 'unread') {
+      d = el('span', 'tray-dot');
+      d.style.width = ds + 'px';
+      d.style.height = ds + 'px';
+      w.appendChild(d);
+    }
+    return w;
+  }
+  function renderTraySheet() {
+    var host = $('tray-sheet'), on = state.screenId === 'S-17', sig = [on, state.settings.logo, state.theme].join(), grid, ROWS, MAC;
+    host.hidden = !on;
+    if (!on || sig === traySig) return;
+    traySig = sig;
+    host.textContent = '';
+    host.appendChild(el('h4', '', 'Значок в трее: три состояния, текущий знак'));
+    grid = el('div', 'tsh');
+    grid.appendChild(el('span', 'hd', ''));
+    grid.appendChild(el('span', 'hd', 'Светлая панель'));
+    grid.appendChild(el('span', 'hd', 'Тёмная панель'));
+    ROWS = [['ok', 'Без новых'], ['unread', 'Непрочитанное'], ['offline', 'Серый: нет связи, вход, сертификат']];
+    ROWS.forEach(function (r) {
+      grid.appendChild(el('span', '', r[1]));
+      ['light', 'dark'].forEach(function (bar) {
+        var s = el('div', 'tstrip');
+        s.setAttribute('data-bar', bar);
+        [16, 20, 24, 32].forEach(function (px) { s.appendChild(trayIconEl(r[0], px, bar)); });
+        grid.appendChild(s);
+      });
+    });
+    host.appendChild(grid);
+    host.appendChild(el('h4', '', 'macOS: шаблонный значок (залитая точка, «нет связи» — 40%)'));
+    MAC = el('div', 'tsh');
+    MAC.appendChild(el('span', 'hd', ''));
+    MAC.appendChild(el('span', 'hd', 'Светлая строка меню'));
+    MAC.appendChild(el('span', 'hd', 'Тёмная строка меню'));
+    MAC.appendChild(el('span', '', 'Три состояния'));
+    ['mac-light', 'mac-dark'].forEach(function (bar) {
+      var s = el('div', 'tstrip');
+      s.setAttribute('data-bar', bar);
+      ['ok', 'unread', 'offline'].forEach(function (stt) { s.appendChild(trayIconEl(stt, 20, bar)); });
+      MAC.appendChild(s);
+    });
+    host.appendChild(MAC);
+  }
+
+  /* ---------- S-18: «Настройки» (D-27) ---------- */
+  var settingsSync = null;
+  function persist(k, v) { safeStorage.set('lk.' + k, String(v)); }
+  function optRow(name2, value, title, hint) {
+    var lab = el('label', 'lk-opt'), inp = el('input'), tx = el('span', 'tx');
+    inp.type = 'radio';
+    inp.name = name2;
+    inp.value = value;
+    tx.appendChild(el('span', 't', title));
+    if (hint) tx.appendChild(el('span', 'h', hint));
+    lab.appendChild(inp);
+    lab.appendChild(tx);
+    return lab;
+  }
+  function switchRow(title, hint) {
+    var lab = el('label', 'lk-sw-row'), inp = el('input', 'lk-sw'), tx = el('span', 'tx');
+    inp.type = 'checkbox';
+    inp.setAttribute('role', 'switch');
+    tx.appendChild(el('span', 't', title));
+    if (hint) tx.appendChild(el('span', 'h', hint));
+    lab.appendChild(tx);
+    lab.appendChild(inp);
+    return {lab: lab, inp: inp};
+  }
+  function fieldset(title, srOnly) {
+    var f = el('fieldset'), lg = el('legend', srOnly ? 'sr' : '', title);
+    f.appendChild(lg);
+    return f;
+  }
+  function cardGroup(label, defs, getV, onPick, mkPrev) {
+    var g = el('div', 'lk-cardg'), btns = [];
+    g.setAttribute('role', 'radiogroup');
+    g.setAttribute('aria-label', label);
+    defs.forEach(function (d) {
+      var b = el('button', 'lk-card');
+      b.type = 'button';
+      b.setAttribute('role', 'radio');
+      b.setAttribute('data-v', String(d.v));
+      b.appendChild(mkPrev(d));
+      b.appendChild(el('span', 'nm', d.label));
+      b.insertAdjacentHTML('beforeend', '<span class="ck">' + ic('check', 14) + '</span>');
+      b.addEventListener('click', function () { onPick(d.v); });
+      b.addEventListener('keydown', function (e) {
+        var i = btns.indexOf(b), j = -1;
+        if (e.key === 'ArrowRight' || e.key === 'ArrowDown') j = (i + 1) % btns.length;
+        else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') j = (i - 1 + btns.length) % btns.length;
+        if (j < 0) return;
+        e.preventDefault();
+        btns[j].focus();
+        onPick(defs[j].v);
+      });
+      g.appendChild(b);
+      btns.push(b);
+    });
+    return {el: g, sync: function () {
+      var v = String(getV());
+      btns.forEach(function (b) { var on = b.getAttribute('data-v') === v; b.setAttribute('aria-checked', String(on)); b.tabIndex = on ? 0 : -1; });
+    }};
+  }
+  function miniPrev(d) {
+    var m = el('span', 'lk-mini lk-root'), sd = el('span', 'sd'), mn = el('span', 'mn');
+    m.setAttribute('data-dir', d.v);
+    m.setAttribute('data-theme', state.theme);
+    m.setAttribute('data-mini', '1');
+    sd.appendChild(el('i', 'sel'));
+    sd.appendChild(el('i'));
+    sd.appendChild(el('i'));
+    mn.appendChild(el('i'));
+    mn.appendChild(el('i', 'me'));
+    mn.appendChild(el('i'));
+    m.appendChild(sd);
+    m.appendChild(mn);
+    return m;
+  }
+  function logoPrev(d) {
+    var s = el('span', 'lk-lp');
+    s.insertAdjacentHTML('afterbegin', '<svg class="lk-logo" width="32" height="32" viewBox="0 0 24 24" aria-hidden="true"><use href="#logo-' + d.v + '"/></svg>');
+    return s;
+  }
+  function openSettings() {
+    var box = el('div', 'lk-set'), nav = el('div', 'lk-set-nav'), pane = el('div', 'lk-set-pane'), tabs = [], panels = [], syncs = [];
+    var p1 = el('div', 'lk-set-panel'), p2 = el('div', 'lk-set-panel'), swOn, swSnd, fsKind, fsMode, fsSnd, listen, note, dirG, logoG, fsTheme, platHint;
+    function tabTo(i) {
+      tabs.forEach(function (t, k) { t.setAttribute('aria-selected', String(k === i)); t.tabIndex = k === i ? 0 : -1; panels[k].hidden = k !== i; });
+    }
+    [['Уведомления', p1], ['Оформление', p2]].forEach(function (d, i) {
+      var t = el('button', '', d[0]);
+      t.type = 'button';
+      t.setAttribute('role', 'tab');
+      t.addEventListener('click', function () { tabTo(i); });
+      t.addEventListener('keydown', function (e) {
+        var j = -1;
+        if (e.key === 'ArrowDown') j = (i + 1) % tabs.length;
+        else if (e.key === 'ArrowUp') j = (i - 1 + tabs.length) % tabs.length;
+        if (j < 0) return;
+        e.preventDefault();
+        tabs[j].focus();
+        tabTo(j);
+      });
+      d[1].setAttribute('role', 'tabpanel');
+      d[1].setAttribute('aria-label', d[0]);
+      nav.appendChild(t);
+      tabs.push(t);
+      panels.push(d[1]);
+      pane.appendChild(d[1]);
+    });
+    nav.setAttribute('role', 'tablist');
+    nav.setAttribute('aria-orientation', 'vertical');
+    nav.setAttribute('aria-label', 'Разделы настроек');
+
+    /* Уведомления */
+    swOn = switchRow('Показывать уведомления', 'Если выключить, Link не будет сообщать о новых сообщениях — даже об упоминаниях. Счётчики останутся.');
+    swOn.inp.addEventListener('change', function () { dispatch({type: 'set-notify-on', value: swOn.inp.checked ? 'on' : 'off'}); });
+    p1.appendChild(swOn.lab);
+    fsKind = fieldset('Вид уведомлений');
+    platHint = IS_WIN ? 'Используются стандартные уведомления Windows.' : 'Используются стандартные уведомления системы.';
+    /* на macOS и Linux: «…стандартные уведомления системы.»; на Windows: «…стандартные уведомления Windows.» */
+    fsKind.appendChild(optRow('lk-set-kind', 'link', 'Уведомления Link', 'Появляются над треем, даже если уведомления системы отключены.'));
+    fsKind.appendChild(optRow('lk-set-kind', 'system', 'Уведомления системы', platHint));
+    fsKind.addEventListener('change', function (e) { if (e.target.name === 'lk-set-kind') dispatch({type: 'set-notify-kind', value: e.target.value}); });
+    p1.appendChild(fsKind);
+    fsMode = fieldset('Сколько показывать');
+    fsMode.appendChild(optRow('lk-set-mode', '6s', 'Скрывать через 6 секунд', 'Упоминания и ответы на ваши сообщения остаются, пока вы их не закроете.'));
+    fsMode.appendChild(optRow('lk-set-mode', 'sticky', 'Оставлять до закрытия', ''));
+    fsMode.addEventListener('change', function (e) { if (e.target.name === 'lk-set-mode') dispatch({type: 'set-notify-hide', value: e.target.value}); });
+    p1.appendChild(fsMode);
+    fsSnd = fieldset('Звук', true);
+    swSnd = switchRow('Звук', 'Короткий сигнал при новом сообщении');
+    swSnd.inp.addEventListener('change', function () { dispatch({type: 'set-notify-sound', value: swSnd.inp.checked ? 'on' : 'off'}); });
+    listen = el('button', 'lk-link', 'Прослушать');
+    listen.type = 'button';
+    listen.addEventListener('click', function () { beep(true); });
+    fsSnd.appendChild(swSnd.lab);
+    fsSnd.appendChild(listen);
+    p1.appendChild(fsSnd);
+    note = el('p', 'lk-set-note', 'Отключить уведомления отдельной беседы можно в её меню (⋯ → «Отключить уведомления»).');
+    p1.appendChild(note);
+
+    /* Оформление */
+    fsTheme = fieldset('Тема');
+    fsTheme.appendChild(optRow('lk-set-theme', 'system', 'Как в системе', ''));
+    fsTheme.appendChild(optRow('lk-set-theme', 'light', 'Светлая', ''));
+    fsTheme.appendChild(optRow('lk-set-theme', 'dark', 'Тёмная', ''));
+    fsTheme.addEventListener('change', function (e) { if (e.target.name === 'lk-set-theme') dispatch({type: 'set-theme', value: e.target.value}); });
+    p2.appendChild(fsTheme);
+    dirG = cardGroup('Цветовое оформление', [{v: 'A', label: 'Сланец'}, {v: 'B', label: 'Терракота'}, {v: 'V', label: 'Малина'}],
+      function () { return state.settings.dir; }, function (v) { dispatch({type: 'set-dir', value: v}); }, miniPrev);
+    p2.appendChild(el('div', 'lk-set-h', 'Цветовое оформление'));
+    p2.appendChild(dirG.el);
+    logoG = cardGroup('Значок', [{v: 1, label: 'Звено'}, {v: 2, label: 'Две реплики'}, {v: 3, label: 'l в облачке'}],
+      function () { return state.settings.logo; }, function (v) { dispatch({type: 'set-logo', value: v}); }, logoPrev);
+    p2.appendChild(el('div', 'lk-set-h', 'Значок'));
+    p2.appendChild(logoG.el);
+    p2.appendChild(el('p', 'lk-set-note', 'Так значок выглядит в трее и на панели задач.'));
+
+    syncs.push(dirG.sync, logoG.sync);
+    function sync() {
+      var s = state.settings, i, r, minis;
+      swOn.inp.checked = !!s.enabled;
+      swSnd.inp.checked = !!s.sound;
+      r = fsKind.querySelectorAll('input');
+      for (i = 0; i < r.length; i++) r[i].checked = r[i].value === s.kind;
+      r = fsMode.querySelectorAll('input');
+      for (i = 0; i < r.length; i++) r[i].checked = r[i].value === s.mode;
+      r = fsTheme.querySelectorAll('input');
+      for (i = 0; i < r.length; i++) r[i].checked = r[i].value === s.themeMode;
+      fsKind.disabled = !s.enabled;
+      fsMode.disabled = !s.enabled;
+      fsMode.hidden = s.kind === 'system';
+      fsSnd.disabled = !s.enabled;
+      listen.disabled = !s.sound;
+      minis = box.querySelectorAll('[data-mini]');
+      for (i = 0; i < minis.length; i++) minis[i].setAttribute('data-theme', state.theme);
+      syncs.forEach(function (f) { f(); });
+    }
+    box.appendChild(nav);
+    box.appendChild(pane);
+    tabTo(0);
+    sync();
+    openModal({
+      title: 'Настройки', width: 560, body: box, attrs: 'data-screen="S-18"',
+      actions: [{label: 'Закрыть', kind: 'secondary'}],
+      initial: function () { return pane.querySelector('input:not([disabled])'); },
+      onClose: function () { settingsSync = null; }
+    });
+    settingsSync = sync;
+  }
+
+  /* ---------- S-19: «О программе» (D-32) ---------- */
+  function openAbout() {
+    var box = el('div'), modal;
+    box.appendChild($('tpl-about').content.cloneNode(true));
+    function diagText() {
+      var rows = box.querySelectorAll('.ab-tbl > div'), out = [], i;
+      for (i = 0; i < rows.length; i++) out.push(rows[i].querySelector('dt').textContent + ': ' + rows[i].querySelector('dd').textContent);
+      return out.join('\n');
+    }
+    function showDiag(text) {
+      var pre = box.querySelector('.ab-diag'), sel, rng;
+      pre.textContent = text;
+      pre.hidden = false;
+      try { sel = window.getSelection(); rng = document.createRange(); rng.selectNodeContents(pre); sel.removeAllRanges(); sel.addRange(rng); } catch (e) { /* выделение недоступно */ }
+    }
+    modal = openModal({
+      title: 'О программе', width: 480, body: box,
+      actions: [
+        {label: 'Скопировать диагностику', kind: 'secondary', fn: function () {
+          var b = modal.buttons[0], text = diagText();
+          function done() { b.textContent = 'Скопировано'; window.setTimeout(function () { b.textContent = 'Скопировать диагностику'; }, 2000); }
+          try {
+            if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(text).then(done, function () { showDiag(text); }); return false; }
+          } catch (e) { /* буфер недоступен в песочнице */ }
+          showDiag(text);
+          return false;
+        }},
+        {label: 'Закрыть', kind: 'secondary', init: true}
+      ]
+    });
+    applyLogo();
+    return modal;
+  }
+  registerHook('open:settings', function () { openSettings(); });
+  registerHook('open:about', function () { openAbout(); });
+
+  /* ---------- события пульта: уведомления ---------- */
+  function fireEvent(id) { PULT_EVENTS.forEach(function (it) { if (it.id === id && it.fn) it.fn(state); }); render(); }
+  function demoLater(fn) { window.setTimeout(function () { fn(); render(); }, 0); }
+
   window.PROTO = {
     state: state, dispatch: dispatch, render: render, safeStorage: safeStorage, SCREEN_MAP: SCREEN_MAP, showScreen: showScreen,
     registerPultEvent: registerPultEvent, registerPultState: registerPultState, registerHook: registerHook,
     openModal: openModal, openMenu: openMenu, confirmDialog: confirmDialog, closeLayer: closeLayer, layers: layers,
     pinMessage: pinMessage, unpinMessage: unpinMessage, openViewer: openViewer, startReply: startReply, startEdit: startEdit, openEmojiPicker: openEmojiPicker, insertEmoji: insertEmoji, openInfo: openInfo, openForward: openForward, deleteMessage: deleteMessage, searchMessages: searchMessages, toastAction: toastAction, toast: toast, gotoMsg: gotoMsg, incoming: incoming,
     el: el, ic: ic, emo: emo, logoUse: logoUse, plural: plural, avatarColor: avatarColor, initials: initials,
-    formatTime: formatTime, formatListTime: formatListTime, fullDate: fullDate, dayLabel: dayLabel, EMOJI_META: EMOJI_META
+    notify: notify, beep: beep, openSettings: openSettings, openAbout: openAbout, trayState: trayState, formatTime: formatTime, formatListTime: formatListTime, fullDate: fullDate, dayLabel: dayLabel, EMOJI_META: EMOJI_META
   };
 
   /* ---------- запуск ---------- */
@@ -4687,6 +5555,12 @@ var MOCK = {
     if (d && DIRS[d]) state.settings.dir = d;
     if (l && (l === '1' || l === '2' || l === '3')) state.settings.logo = +l;
     if (t === 'system' || t === 'light' || t === 'dark') state.settings.themeMode = t;
+    var sm = safeStorage.get('lk.n.mode'), sk = safeStorage.get('lk.n.kind'), so = safeStorage.get('lk.n.on'), ss = safeStorage.get('lk.n.snd');
+    if (sm === '6s' || sm === 'sticky') state.settings.mode = sm;
+    if (sk === 'link' || sk === 'system') state.settings.kind = sk;
+    if (so === '0' || so === '1') state.settings.enabled = so === '1';
+    if (ss === '0' || ss === '1') state.settings.sound = ss === '1';
+    window.setInterval(tickNotices, NT_TICK);
     stage.setAttribute('data-dir', state.settings.dir);
     applyTheme();
     applyLogo();
