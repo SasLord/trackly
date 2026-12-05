@@ -367,8 +367,9 @@ body{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"He
 .lk-feed-in{max-width:804px;padding-top:8px}
 .lk-start{margin:16px 0 4px;text-align:center;color:var(--lk-text-2)}
 .lk-sys{margin:10px 0;text-align:center;font-size:var(--lk-fs-caption);color:var(--lk-text-3)}
-.lk-div{display:flex;align-items:center;gap:12px;margin:24px 0 8px;padding:2px 0;font-size:var(--lk-fs-caption);font-weight:600;color:var(--lk-text-3);position:sticky;top:0;z-index:1;background:var(--lk-bg)}
-.lk-div.lk-div--new{position:static;margin:16px 0 8px}
+/* поправка Рубежа 2, раунд 1: фон прилипшего разделителя дат выходит на поля ленты (-16px = padding .lk-feed), перекрывая подсветку сообщений (у .lk-msg поля -8px) */
+.lk-div{display:flex;align-items:center;gap:12px;margin:24px -16px 8px;padding:2px 16px;font-size:var(--lk-fs-caption);font-weight:600;color:var(--lk-text-3);position:sticky;top:0;z-index:1;background:var(--lk-bg)}
+.lk-div.lk-div--new{position:static;margin:16px 0 8px;padding:2px 0}
 .lk-div::before,.lk-div::after{content:"";flex:1;border-top:1px solid var(--lk-border)}
 .lk-div--new{color:var(--lk-accent-text)}
 .lk-div--new::before{border-top-color:var(--lk-accent)}
