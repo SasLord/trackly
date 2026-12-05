@@ -229,7 +229,7 @@ body{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"He
 
 /* ---------- окно Link: общие ---------- */
 .win-body{position:relative;overflow:hidden}
-.lk-app{--lk-sbw:280px;--lk-pnw:320px;position:absolute;inset:0;overflow:hidden;display:grid;grid-template-rows:48px minmax(0,1fr);background:var(--lk-bg);color:var(--lk-text);font:400 var(--lk-fs-body)/1.5 var(--lk-font)}
+.lk-app{--lk-sbw:280px;--lk-pnw:320px;position:absolute;inset:0;overflow:hidden;display:grid;grid-template-rows:48px auto minmax(0,1fr);background:var(--lk-bg);color:var(--lk-text);font:400 var(--lk-fs-body)/1.5 var(--lk-font)}
 @container win (max-width:760px){.lk-app{--lk-sbw:240px;--lk-pnw:280px}}
 .lk-app button{font:inherit}
 .lk-app :focus-visible{outline:2px solid var(--lk-focus);outline-offset:2px}
@@ -363,11 +363,12 @@ body{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"He
 .lk-ct .sb{display:block;max-width:100%;padding:0;border:0;background:transparent;font-size:var(--lk-fs-caption);line-height:1.4;color:var(--lk-text-2);text-align:left}
 .lk-ct button.sb{cursor:pointer;text-decoration:underline;text-decoration-color:transparent}
 .lk-ct button.sb:hover{text-decoration-color:currentColor}
-.lk-feed{overflow:auto;min-height:0;padding:8px 16px 12px;scrollbar-width:thin}
-.lk-feed-in{max-width:776px}
+.lk-feed{overflow:auto;min-height:0;height:100%;padding:0 16px 12px;scrollbar-width:thin}
+.lk-feed-in{max-width:804px;padding-top:8px}
 .lk-start{margin:16px 0 4px;text-align:center;color:var(--lk-text-2)}
 .lk-sys{margin:10px 0;text-align:center;font-size:var(--lk-fs-caption);color:var(--lk-text-3)}
-.lk-div{display:flex;align-items:center;gap:12px;margin:16px 0 8px;font-size:var(--lk-fs-caption);font-weight:600;color:var(--lk-text-3)}
+.lk-div{display:flex;align-items:center;gap:12px;margin:24px 0 8px;padding:2px 0;font-size:var(--lk-fs-caption);font-weight:600;color:var(--lk-text-3);position:sticky;top:0;z-index:1;background:var(--lk-bg)}
+.lk-div.lk-div--new{position:static;margin:16px 0 8px}
 .lk-div::before,.lk-div::after{content:"";flex:1;border-top:1px solid var(--lk-border)}
 .lk-div--new{color:var(--lk-accent-text)}
 .lk-div--new::before{border-top-color:var(--lk-accent)}
@@ -397,9 +398,10 @@ body{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"He
 .lk-st--read{color:var(--lk-accent-text)}
 .lk-fail{display:inline-flex;align-items:center;gap:8px;font-size:var(--lk-fs-caption);font-weight:600;color:var(--lk-danger-text);flex-wrap:wrap}
 .lk-del{display:inline-flex;align-items:center;gap:6px;font-style:italic;color:var(--lk-text-3)}
-.lk-reply{margin:0 0 4px;padding-left:8px;border-left:2px solid var(--lk-border-strong);display:grid}
+.lk-reply{margin:0 0 4px;padding:0 0 0 8px;border:0;border-left:2px solid var(--lk-border-strong);background:transparent;color:var(--lk-text);text-align:left;display:grid;max-width:100%;cursor:pointer}
+.lk-reply[disabled]{cursor:default}
 .lk-reply b{font-size:var(--lk-fs-caption);font-weight:600}
-.lk-reply span{font-size:var(--lk-fs-caption);color:var(--lk-text-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lk-reply span{font-size:var(--lk-fs-caption);color:var(--lk-text-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
 .lk-fwd{font-size:var(--lk-fs-caption);color:var(--lk-text-3);display:flex;align-items:center;gap:4px;margin-bottom:2px}
 .lk-fwdb{padding-left:8px;border-left:2px solid var(--lk-border-strong)}
 .lk-file{display:flex;align-items:center;gap:12px;width:280px;max-width:100%;height:56px;padding:0 12px;border:1px solid var(--lk-border);border-radius:var(--lk-radius-md);background:var(--lk-surface)}
@@ -440,7 +442,64 @@ body{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"He
 .lk-panel-f{flex:none;padding:12px 16px;border-top:1px solid var(--lk-border)}
 .lk-feed{position:relative}
 .lk-feed.is-center{display:grid;place-items:center}
-.lk-flash{background:var(--lk-mention-soft)}
+.lk-flash{animation:lk-flash 2s ease-in forwards}
+@keyframes lk-flash{0%,60%{background:var(--lk-mention-soft)}100%{background:transparent}}
+@media (prefers-reduced-motion:reduce){.lk-flash{animation:none;background:var(--lk-mention-soft)}}
+/* ---------- S-05…S-06, S-13, S-21: лента, закреплённое, просмотр, состояния ---------- */
+.lk-feedw{display:flex;flex-direction:column;min-height:0;min-width:0}
+.lk-fv{position:relative;flex:1;min-height:0}
+.lk-pin{flex:none;display:flex;align-items:center;gap:8px;height:40px;padding:0 4px 0 16px;background:var(--lk-sunken);border-bottom:1px solid var(--lk-border);min-width:0}
+.lk-pin .ic{color:var(--lk-text-3)}
+.lk-pin .pl{flex:none;font-size:var(--lk-fs-caption);font-weight:600;color:var(--lk-text-3)}
+.lk-pin .pt{flex:1;min-width:0;height:40px;padding:0;border:0;background:transparent;color:var(--lk-text);text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
+.lk-jump{position:absolute;z-index:3}
+.lk-jump--up{top:8px;left:50%;transform:translateX(-50%);display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 14px;border:1px solid var(--lk-border);border-radius:16px;background:var(--lk-surface);color:var(--lk-accent-text);box-shadow:var(--lk-shadow-1);font-weight:600;cursor:pointer;white-space:nowrap}
+.lk-jump--down{right:16px;bottom:12px;width:32px;height:32px;display:grid;place-items:center;border:1px solid var(--lk-border);border-radius:50%;background:var(--lk-surface);color:var(--lk-text);box-shadow:var(--lk-shadow-1);cursor:pointer}
+.lk-jump--down .n{position:absolute;top:-8px;right:-6px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--lk-accent);color:var(--lk-on-accent);font:600 11px/18px var(--lk-font);text-align:center;font-variant-numeric:tabular-nums}
+.lk-line--fail{flex-wrap:wrap}
+.lk-line--fail .lk-text{flex:1 1 200px}
+.lk-msg:focus-visible{outline:2px solid var(--lk-focus);outline-offset:-2px}
+.lk-text h1,.lk-text h2,.lk-text h3,.lk-text h4,.lk-text h5,.lk-text h6{margin:8px 0 4px;font-weight:600;line-height:1.3}
+.lk-text>h1:first-child,.lk-text>h2:first-child,.lk-text>h3:first-child,.lk-text>h4:first-child,.lk-text>h5:first-child,.lk-text>h6:first-child{margin-top:0}
+.lk-text h1{font-size:var(--lk-fs-display)}
+.lk-text h2{font-size:var(--lk-fs-heading)}
+.lk-text h3,.lk-text h4{font-size:var(--lk-fs-body)}
+.lk-text h5,.lk-text h6{font-size:var(--lk-fs-caption)}
+.lk-text h6{color:var(--lk-text-2)}
+.lk-text ul ul,.lk-text ul ol,.lk-text ol ul,.lk-text ol ol{margin-top:4px}
+.lk-text .al-center{text-align:center}
+.lk-text .al-right{text-align:right}
+.lk-text .emo--big{width:32px;height:32px;vertical-align:-8px}
+.lk-text a[data-action]{cursor:pointer}
+.lk-pre{position:relative}
+.lk-pre pre{white-space:pre;padding-right:44px}
+.lk-pre .cp{position:absolute;top:4px;right:4px;display:inline-flex;align-items:center;gap:4px;min-width:28px;height:28px;padding:0 6px;border:0;border-radius:var(--lk-radius-sm);background:transparent;color:var(--lk-text-2);font-size:var(--lk-fs-caption);font-weight:600;cursor:pointer}
+.lk-pre .cp:hover{background:var(--lk-border)}
+.lk-imgbtn{display:block;padding:0;border:0;background:transparent;border-radius:var(--lk-radius-md);cursor:pointer;max-width:360px}
+.lk-imgbtn .lk-img{width:100%;height:auto;max-height:240px}
+.lk-files{display:flex;flex-wrap:wrap;gap:8px}
+button.lk-file{font:inherit;color:inherit;text-align:left;cursor:pointer}
+button.lk-file:hover{background:var(--lk-sunken)}
+.lk-earlier{display:flex;align-items:center;justify-content:center;gap:8px;margin:8px 0;font-size:var(--lk-fs-caption);color:var(--lk-text-2)}
+.lk-conn{display:flex;align-items:center;gap:12px;padding:0 16px;background:var(--lk-warning-soft);color:var(--lk-warning-text);border-bottom:1px solid var(--lk-border)}
+.lk-conn:empty{display:block;height:0;padding:0;border:0}
+.lk-conn .ic{color:var(--lk-warning-text)}
+.lk-conn .cm{flex:1;min-width:0;padding:8px 0;font-weight:600}
+.lk-conn .lk-btn{height:28px;margin:4px 0}
+.lk-ro.lk-ro--kick .ic{color:var(--lk-text-3)}
+.lk-view{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--lk-overlay);z-index:1}
+.lk-view-bar{flex:none;display:flex;align-items:center;gap:8px;height:48px;padding:0 8px 0 16px;background:var(--lk-surface);border-bottom:1px solid var(--lk-border)}
+.lk-view-bar .vt{flex:1;min-width:0;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lk-view-bar .vc{font-size:var(--lk-fs-caption);color:var(--lk-text-2);font-variant-numeric:tabular-nums}
+.lk-view-st{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;gap:8px;padding:16px 8px}
+.lk-view-st .vi{flex:1;min-width:0;min-height:0;display:flex;align-items:center;justify-content:center}
+.lk-view-st .vi>svg.lk-img{width:min(100%,560px);height:auto;max-height:100%}
+.lk-view-st .nav{flex:none;width:32px;height:32px;display:grid;place-items:center;border:1px solid var(--lk-border);border-radius:50%;background:var(--lk-surface);color:var(--lk-text);cursor:pointer}
+.lk-view-st .nav[disabled]{opacity:.4;cursor:default}
+.lk-view-tile{display:grid;justify-items:center;gap:12px;padding:24px 32px;border-radius:var(--lk-radius-lg);background:var(--lk-surface);color:var(--lk-text);border:1px solid var(--lk-border);text-align:center}
+.lk-view-tile .row{display:flex;gap:8px}
+.lk-toast{position:absolute;left:50%;bottom:24px;transform:translateX(-50%);z-index:60;max-width:calc(100% - 32px);padding:8px 16px;border-radius:var(--lk-radius-md);background:var(--lk-surface);color:var(--lk-text);border:1px solid var(--lk-border);box-shadow:var(--lk-shadow-2)}
+
 </style>
 </head>
 <body>
@@ -617,6 +676,7 @@ body{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"He
               <div class="lk-seg" id="seg-theme" role="group" aria-label="Тема оформления"></div>
               <button class="lk-acc" type="button" id="acc-btn" aria-haspopup="menu" aria-expanded="false"></button>
             </header>
+            <div class="lk-conn" id="conn" data-screen="S-21" role="status"></div>
             <div class="lk-body">
               <aside class="lk-side" id="side" data-screen="S-02" aria-label="Беседы">
                 <div class="lk-sidetop">
@@ -631,7 +691,14 @@ body{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"He
               </aside>
               <section class="lk-main" id="main" aria-label="Беседа">
                 <div class="lk-chead" id="chead" data-screen="S-04"></div>
-                <div class="lk-feed" id="feed" tabindex="-1"></div>
+                <div class="lk-feedw" id="feedw">
+                  <div class="lk-pin" id="pinbar" data-screen="S-06" hidden></div>
+                  <div class="lk-fv">
+                    <div class="lk-feed" id="feed" data-screen="S-05" tabindex="-1"></div>
+                    <button class="lk-jump lk-jump--up" id="jump-up" type="button" hidden></button>
+                    <button class="lk-jump lk-jump--down" id="jump-down" type="button" aria-label="К последним сообщениям" title="К последним сообщениям" hidden></button>
+                  </div>
+                </div>
                 <div id="composer"></div>
                 <aside class="lk-panel" id="members" aria-label="Участники"></aside>
               </section>
@@ -743,7 +810,7 @@ var MOCK = {
     u5: {id: 'u5', name: 'Сотрудник 5', dept: 'Склад'}
   },
   convs: [
-    {id: 'r1', room: true, title: 'Отдел снабжения', members: ['u1', 'u3', 'u2', 'u4', 'u5'], creator: 'u1', pinned: true, unread: 0},
+    {id: 'r1', room: true, title: 'Отдел снабжения', members: ['u1', 'u3', 'u2', 'u4', 'u5'], creator: 'u1', pinned: true, unread: 0, pinMsg: 'm14'},
     {id: 'd2', peer: 'u2', pinned: true, unread: 3, firstUnread: 'e5'},
     {id: 'r2', room: true, title: 'Склад — смена', members: ['u1', 'u2', 'u4'], creator: 'u2', muted: true, unread: 12, firstUnread: 'f3'},
     {id: 'd3', peer: 'u3', unread: 1, mention: true, firstUnread: 'g7'},
@@ -768,9 +835,18 @@ var MOCK = {
       {id: 'm10', a: 'u2', ts: '2026-12-05T14:20', body: [{t: 'p', c: ['Партия: ', {code: 'PX-2026-12'}]}, {t: 'pre', code: 'принтер: PC-EXAMPLE-01\nстатус: готов'}]},
       {id: 'm11', a: 'u4', ts: '2026-12-05T14:22', body: [{t: 'p', c: ['Инструкция: ', {a: 'https://trackly.example.local/docs/acts', x: 'trackly.example.local/docs/acts'}]}]},
       {id: 'm12', a: 'u2', ts: '2026-12-05T14:23', body: [{t: 'img', w: 240, h: 160, alt: 'Фото накладной'}]},
+      {id: 'm12b', a: 'u2', ts: '2026-12-05T14:24', body: [{t: 'h', n: 1, c: ['Заголовок первого уровня']}, {t: 'h', n: 2, c: ['Второй уровень']}, {t: 'h', n: 3, c: ['Третий уровень']}, {t: 'h', n: 4, c: ['Четвёртый уровень']}, {t: 'h', n: 5, c: ['Пятый уровень']}, {t: 'h', n: 6, c: ['Шестой уровень']}, {t: 'p', c: ['Обычный текст под заголовками']}]},
+      {id: 'm12c', a: 'u2', ts: '2026-12-05T14:24', body: [{t: 'p', c: ['Документы по поставке']}, {t: 'file', name: 'накладная.pdf', kind: 'PDF', size: '1,2 МБ'}, {t: 'file', name: 'список-картриджей.xlsx', kind: 'XLSX', size: '84 КБ'}, {t: 'file', name: 'фото-склада.png', kind: 'PNG', size: '2,4 МБ'}]},
       T('m13', 'u3', '2026-12-05T14:25', 'Спасибо, жду', {reply: 'm3'}),
       T('m14', 'u2', '2026-12-05T14:27', 'Заявка на картриджи согласована', {fwd: 'u3'}),
+      {id: 'm14b', a: 'u4', ts: '2026-12-05T14:27', body: [{t: 'p', c: [{emoji: '1f44d'}, {emoji: '1f389'}]}]},
       {id: 'm15', a: 'u4', ts: '2026-12-05T14:28', body: [], deleted: true},
+      {id: 'm14c', a: 'u3', ts: '2026-12-05T14:29', body: [{t: 'p', c: [{at: 'все'}, ' порядок приёмки на сегодня']},
+        {t: 'ol', items: [['проверить пломбы', {kids: {t: 'ul', items: [['целостность упаковки'], ['совпадение номеров']]}}], ['сверить количество']]},
+        {t: 'p', ind: 1, c: ['Абзац с отступом первого уровня']}, {t: 'p', ind: 2, c: ['Абзац с отступом второго уровня']},
+        {t: 'p', al: 'center', c: ['Строка по центру']}, {t: 'p', al: 'right', c: ['Строка справа']}], mention: true},
+      T('m14d', 'u3', '2026-12-05T14:29', 'Фото вижу, всё читается', {reply: 'm12'}),
+      T('m14e', 'u2', '2026-12-05T14:29', 'Это я уже отправил раньше', {reply: 'm15'}),
       T('m16', 'u1', '2026-12-05T14:30', 'Принято, жду картриджи', {state: 'sending'}),
       T('m17', 'u1', '2026-12-05T14:31', 'Накладную пришлю позже', {state: 'failed'})
     ],
@@ -845,7 +921,11 @@ var MOCK = {
     {id:'S-01', group:'Окно Link', title:'Каркас окна', apply:function () { resetView(); }},
     {id:'S-02', group:'Окно Link', title:'Сайдбар', apply:function () { resetView(); window.setTimeout(function () { $('search').focus(); }, 0); }},
     {id:'S-03', group:'Окно Link', title:'Диалог «Написать»', apply:function () { resetView(); openPicker('new', null, null); }},
-    {id:'S-04', group:'Окно Link', title:'Шапка беседы и «Участники»', apply:function () { resetView(); state.panel = true; }}
+    {id:'S-04', group:'Окно Link', title:'Шапка беседы и «Участники»', apply:function () { resetView(); state.panel = true; }},
+    {id:'S-05', group:'Окно Link', title:'Лента', apply:function () { var c; resetView(); c = conv('r1'); c.unread = 9; c.firstUnread = 'm8'; state.convId = null; lastFeedConv = null; setConv('r1'); }},
+    {id:'S-06', group:'Окно Link', title:'Закреплённое сообщение', apply:function () { resetView(); }},
+    {id:'S-13', group:'Окно Link', title:'Просмотр вложения', apply:function () { resetView(); window.setTimeout(function () { if (!layers.length) openViewer('r1', 'm12c', 0); }, 0); }},
+    {id:'S-21', group:'Окно Link', title:'Пустые и ошибочные состояния', apply:function () { resetView(); state.convId = null; lastFeedConv = null; }}
   ];
   /* полный список поверхностей для пульта; кнопка активна, когда экран есть в SCREEN_MAP */
   var SCREEN_PLAN = [
@@ -946,7 +1026,7 @@ var MOCK = {
     settings: {themeMode: 'system', dir: 'A', logo: 3, notifyHide: '6s', notifyKind: 'link'},
     theme: 'light', size: 'full', role: 'employee', conn: 'online', env: 'tray',
     screenId: 'S-01', convId: 'r1', panel: false, search: '', emptySidebar: false, feedError: false,
-    newFrom: null, drafts: {}, convs: [], messages: {}, uid: 100, pultOpen: window.innerWidth >= 1000
+    newFrom: null, newBelow: 0, earlierError: false, drafts: {}, convs: [], messages: {}, uid: 100, pultOpen: window.innerWidth >= 1000
   };
   var hooks = {};
   var PULT_EVENTS = [];
@@ -1011,7 +1091,7 @@ var MOCK = {
     var out = [], i, b, j;
     for (i = 0; i < blocks.length; i++) {
       b = blocks[i];
-      if (b.t === 'p' || b.t === 'quote') out.push(plainInline(b.c));
+      if (b.t === 'p' || b.t === 'quote' || b.t === 'h') out.push(plainInline(b.c));
       else if (b.t === 'ul' || b.t === 'ol') for (j = 0; j < b.items.length; j++) out.push(plainInline(b.items[j]));
       else if (b.t === 'pre') out.push(b.code.split('\n')[0]);
     }
@@ -1213,6 +1293,8 @@ var MOCK = {
     if (!c || state.convId === id) return;
     state.newFrom = null;
     if (c.unread > 0 && c.firstUnread) state.newFrom = c.firstUnread;
+    state.newBelow = 0;
+    state.earlierError = false;
     c.unread = 0;
     c.mention = false;
     state.convId = id;
@@ -1337,7 +1419,7 @@ var MOCK = {
         break;
       case 'set-size': if (a.value === 'full' || a.value === 'min') { state.size = a.value; stage.setAttribute('data-size', a.value); fit(); } break;
       case 'set-role': state.role = a.value; break;
-      case 'set-conn': state.conn = a.value; break;
+      case 'set-conn': state.conn = a.value; if (a.value === 'online') flushSending(); break;
       case 'set-env': state.env = a.value; break;
       case 'set-notify-hide': s.notifyHide = a.value; break;
       case 'set-notify-kind': s.notifyKind = a.value; break;
@@ -1348,7 +1430,9 @@ var MOCK = {
       case 'remove': c = conv(a.id); if (c) { c.removed = true; if (state.convId === a.id) { state.convId = null; state.panel = false; } } break;
       case 'panel': state.panel = a.open === undefined ? !state.panel : a.open; break;
       case 'react': toggleReaction(a.conv, a.msg, a.e); break;
-      case 'retry': c = conv(a.conv); if (c) { c = findMsg(c, a.msg); if (c) c.state = state.conn === 'offline' ? 'sending' : null; } break;
+      case 'retry': c = conv(a.conv); if (c) { c = findMsg(c, a.msg); if (c) { c.state = 'sending'; if (state.conn !== 'offline') window.setTimeout(function () { if (c.state === 'sending' && state.conn !== 'offline') { c.state = null; render(); } }, 1200); } } break;
+      case 'pin-msg': pinMessage(a.msg, a.conv); return;
+      case 'unpin-msg': unpinMessage(a.conv); return;
       case 'drop': c = conv(a.conv); if (c) state.messages[a.conv] = msgsOf(c).filter(function (m) { return m.id !== a.msg; }); break;
       case 'open': if (hooks['open:' + a.what]) hooks['open:' + a.what](); break;
       case 'logout': if (hooks.logout) hooks.logout(); break;
@@ -1357,15 +1441,31 @@ var MOCK = {
     render();
   }
   function toggleReaction(cid, mid, e) {
-    var c = conv(cid), m = c && findMsg(c, mid), i, r, mine;
-    if (!m) return;
+    var c = conv(cid), m = c && findMsg(c, mid), i, r, mine, old;
+    if (!m || m.deleted) return;
     m.reacts = m.reacts || [];
+    if (!m.mine) m.mine = m.reacts.filter(function (x) { return x.by.indexOf(MOCK.me) >= 0; }).map(function (x) { return x.e; });
     for (i = 0; i < m.reacts.length; i++) if (m.reacts[i].e === e) r = m.reacts[i];
     if (!r) { r = {e: e, by: []}; m.reacts.push(r); }
     mine = r.by.indexOf(MOCK.me) >= 0;
-    if (mine) r.by = r.by.filter(function (x) { return x !== MOCK.me; });
-    else r.by.push(MOCK.me);
+    if (mine) {
+      r.by = r.by.filter(function (x) { return x !== MOCK.me; });
+      m.mine = m.mine.filter(function (x) { return x !== e; });
+    } else {
+      r.by.push(MOCK.me);
+      m.mine.push(e);
+      /* не более 3 своих реакций на сообщение: четвёртая молча снимает самую старую */
+      if (m.mine.length > 3) {
+        old = m.mine.shift();
+        m.reacts.forEach(function (x) { if (x.e === old) x.by = x.by.filter(function (y) { return y !== MOCK.me; }); });
+      }
+    }
     m.reacts = m.reacts.filter(function (x) { return x.by.length > 0; });
+  }
+  function flushSending() {
+    Object.keys(state.messages).forEach(function (k) {
+      state.messages[k].forEach(function (m) { if (m.state === 'sending') m.state = null; });
+    });
   }
   function registerHook(nm, fn) { hooks[nm] = fn; }
 
@@ -1600,17 +1700,28 @@ var MOCK = {
   }
 
   /* ---------- содержимое сообщений ---------- */
-  function fillInline(host, parts) {
+  var toastTimer = null;
+  function toast(text) {
+    var t = el('div', 'lk-toast', text), old = $('app').querySelector('.lk-toast');
+    if (old) old.parentNode.removeChild(old);
+    t.setAttribute('role', 'status');
+    $('app').appendChild(t);
+    window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(function () { if (t.parentNode) t.parentNode.removeChild(t); }, 3000);
+  }
+  function fillInline(host, parts, big) {
     parts.forEach(function (p) {
       var n;
       if (typeof p === 'string') host.appendChild(document.createTextNode(p));
-      else if (p.at) { n = el('span', 'mn' + (p.at === name(MOCK.me) ? ' me' : ''), '@' + p.at); host.appendChild(n); }
-      else if (p.emoji) host.insertAdjacentHTML('beforeend', emo(p.emoji, 20));
-      else if (p.a) {
+      else if (p.at) { n = el('span', 'mn' + (p.at === name(MOCK.me) || p.at === 'все' ? ' me' : ''), '@' + p.at); host.appendChild(n); }
+      else if (p.emoji) {
+        host.insertAdjacentHTML('beforeend', emo(p.emoji, big ? 32 : 20));
+        if (big) host.lastChild.setAttribute('class', 'emo emo--big');
+      } else if (p.a) {
         n = el('a', '', p.x);
         n.href = p.a;
         n.title = p.a;
-        n.addEventListener('click', function (e) { e.preventDefault(); });
+        n.setAttribute('data-action', 'ext-link');
         host.appendChild(n);
       } else if (p.b) host.appendChild(el('strong', '', p.b));
       else if (p.i) host.appendChild(el('em', '', p.i));
@@ -1643,27 +1754,97 @@ var MOCK = {
     s.appendChild(p);
     return s;
   }
-  function fileEl(b) {
-    var t = el('div', 'lk-file'), box = el('div');
-    t.insertAdjacentHTML('afterbegin', '<span class="fi">' + ic(b.kind === 'PDF' ? 'file-pdf' : 'file-generic', 32) + '</span>');
+  function fileIcon(b) { return b.kind === 'PDF' ? 'file-pdf' : (b.kind === 'PNG' || b.kind === 'JPG' ? 'image' : 'file-generic'); }
+  function viewAttrs(n, c, m, idx) {
+    n.type = 'button';
+    n.setAttribute('data-action', 'view');
+    n.setAttribute('data-conv', c.id);
+    n.setAttribute('data-msg', m.id);
+    n.setAttribute('data-idx', String(idx));
+  }
+  function fileEl(b, c, m, idx) {
+    var t = el('button', 'lk-file'), box = el('div');
+    viewAttrs(t, c, m, idx);
+    t.setAttribute('aria-label', 'Открыть вложение: ' + b.name);
+    t.insertAdjacentHTML('afterbegin', '<span class="fi">' + ic(fileIcon(b), 32) + '</span>');
     box.appendChild(el('b', '', b.name));
     box.appendChild(el('span', '', b.kind + ' · ' + b.size));
     t.appendChild(box);
     return t;
   }
-  function bodyEl(blocks) {
-    var host = el('div', 'lk-text');
+  function listEl(b) {
+    var n = el(b.t);
+    b.items.forEach(function (it) {
+      var li = el('li'), kids = null;
+      fillInline(li, it);
+      it.forEach(function (p) { if (p && p.kids) kids = p.kids; });
+      if (kids) li.appendChild(listEl(kids));
+      n.appendChild(li);
+    });
+    return n;
+  }
+  function codeBlockEl(b) {
+    var w = el('div', 'lk-pre'), n = el('pre'), cp = el('button', 'cp');
+    n.appendChild(el('code', '', b.code));
+    cp.type = 'button';
+    cp.setAttribute('data-action', 'copy-code');
+    cp.setAttribute('aria-label', 'Скопировать код');
+    cp.title = 'Скопировать код';
+    cp.insertAdjacentHTML('afterbegin', ic('copy-code', 16));
+    w.appendChild(n);
+    w.appendChild(cp);
+    return w;
+  }
+  function copyCode(btn) {
+    var code = btn.parentNode.querySelector('code'), txt = code ? code.textContent : '', done = el('span', '', 'Скопировано');
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).catch(function () { /* буфер недоступен в песочнице */ });
+    } catch (e) { /* буфер недоступен в песочнице */ }
+    btn.textContent = '';
+    btn.insertAdjacentHTML('afterbegin', ic('check', 16));
+    btn.appendChild(done);
+    btn.title = 'Скопировано';
+    window.setTimeout(function () {
+      btn.textContent = '';
+      btn.insertAdjacentHTML('afterbegin', ic('copy-code', 16));
+      btn.title = 'Скопировать код';
+    }, 2000);
+  }
+  function emojiOnly(blocks) {
+    var n = 0, ok = true;
+    if (blocks.length !== 1 || blocks[0].t !== 'p') return false;
+    blocks[0].c.forEach(function (p) {
+      if (typeof p === 'string') { if (p.trim()) ok = false; } else if (p.emoji) n += 1; else ok = false;
+    });
+    return ok && n >= 1 && n <= 3;
+  }
+  function bodyEl(blocks, c, m) {
+    var host = el('div', 'lk-text'), big = emojiOnly(blocks), ai = 0, files = null;
     blocks.forEach(function (b) {
-      var n, li;
-      if (b.t === 'p') { n = el('p'); fillInline(n, b.c); host.appendChild(n); }
-      else if (b.t === 'quote') { n = el('blockquote'); fillInline(n, b.c); host.appendChild(n); }
-      else if (b.t === 'ul' || b.t === 'ol') {
-        n = el(b.t);
-        b.items.forEach(function (it) { li = el('li'); fillInline(li, it); n.appendChild(li); });
-        host.appendChild(n);
-      } else if (b.t === 'pre') { n = el('pre'); n.appendChild(el('code', '', b.code)); host.appendChild(n); }
-      else if (b.t === 'img') host.appendChild(imageEl(b));
-      else if (b.t === 'file') host.appendChild(fileEl(b));
+      var n;
+      if (b.t !== 'file') files = null;
+      if (b.t === 'p') { n = el('p'); fillInline(n, b.c, big); }
+      else if (b.t === 'h') { n = el('h' + b.n); fillInline(n, b.c); }
+      else if (b.t === 'quote') { n = el('blockquote'); fillInline(n, b.c); }
+      else if (b.t === 'ul' || b.t === 'ol') n = listEl(b);
+      else if (b.t === 'pre') n = codeBlockEl(b);
+      else if (b.t === 'img') {
+        n = el('button', 'lk-imgbtn');
+        viewAttrs(n, c, m, ai);
+        n.setAttribute('aria-label', 'Открыть изображение: ' + b.alt);
+        n.style.width = Math.round(b.w * Math.min(1, 360 / b.w, 240 / b.h)) + 'px';
+        n.appendChild(imageEl(b));
+        ai += 1;
+      } else if (b.t === 'file') {
+        if (!files) { files = el('div', 'lk-files'); host.appendChild(files); }
+        files.appendChild(fileEl(b, c, m, ai));
+        ai += 1;
+        return;
+      }
+      if (!n) return;
+      if (b.ind) n.style.paddingLeft = Math.min(4, b.ind) * 24 + 'px';
+      if (b.al === 'center' || b.al === 'right') n.classList.add('al-' + b.al);
+      host.appendChild(n);
     });
     return host;
   }
@@ -1690,7 +1871,8 @@ var MOCK = {
     t.title = fullDate(m.ts);
     meta.appendChild(t);
     if (m.state === 'sending') { st = el('span'); st.title = 'Отправляется…'; st.insertAdjacentHTML('afterbegin', ic('clock', 12)); meta.appendChild(st); }
-    else if (m.a === MOCK.me && !c.room) {
+    else if (m.a === MOCK.me && !c.room && !m.deleted) {
+      /* галочки только в диалоге 1:1 и только у своих: в комнатах «прочитано» не показываем */
       st = el('span', 'lk-st' + (m.read ? ' lk-st--read' : ''));
       st.title = m.read ? 'Прочитано' : 'Отправлено';
       st.insertAdjacentHTML('afterbegin', ic(m.read ? 'check2' : 'check', 14));
@@ -1698,14 +1880,22 @@ var MOCK = {
     }
     return meta;
   }
+  function snippetOf(m) {
+    var k = bodyKind(m);
+    return k.text ? plainBlocks(m.body) : (k.file ? 'Файл: ' + k.file.name : 'Изображение');
+  }
   function replyEl(m, c) {
-    var ref = findMsg(c, m.reply), box = el('div', 'lk-reply'), k;
-    if (!ref || ref.deleted) { box.appendChild(el('span', '', 'Сообщение удалено')); return box; }
-    k = bodyKind(ref);
+    var ref = findMsg(c, m.reply), box = el('button', 'lk-reply');
+    box.type = 'button';
+    if (!ref || ref.deleted) {
+      box.disabled = true;
+      box.appendChild(el('span', '', 'Сообщение удалено'));
+      return box;
+    }
     box.appendChild(el('b', '', name(ref.a)));
-    box.appendChild(el('span', '', k.text ? plainBlocks(ref.body) : (k.file ? 'Файл: ' + k.file.name : 'Изображение')));
+    box.appendChild(el('span', '', snippetOf(ref)));
     box.setAttribute('data-goto', ref.id);
-    box.style.cursor = 'pointer';
+    box.setAttribute('aria-label', 'Перейти к сообщению: ' + name(ref.a));
     return box;
   }
   function reactsEl(m, c) {
@@ -1728,10 +1918,12 @@ var MOCK = {
   function msgEl(m, c, first) {
     var row = el('div', 'lk-msg' + (first ? ' first' : '') + (m.a === MOCK.me ? ' own' : '') + (m.mention && m.a !== MOCK.me ? ' mention' : '')), col = el('div'), line, text, fwd;
     row.setAttribute('data-msg', m.id);
+    row.tabIndex = -1;
     if (first) row.appendChild(personAvatar(m.a));
     else row.appendChild(el('span', 'lk-avsp'));
     if (first) col.appendChild(el('div', 'lk-who', name(m.a)));
     if (m.deleted) {
+      row.setAttribute('data-deleted', '1');
       line = el('div', 'lk-line');
       text = el('div', 'lk-text');
       fwd = el('span', 'lk-del');
@@ -1739,7 +1931,7 @@ var MOCK = {
       fwd.appendChild(el('span', '', 'Сообщение удалено'));
       text.appendChild(fwd);
       line.appendChild(text);
-      line.appendChild(metaEl({ts: m.ts, a: m.a}, c));
+      line.appendChild(metaEl({ts: m.ts, a: m.a, deleted: true}, c));
       col.appendChild(line);
       row.appendChild(col);
       return row;
@@ -1751,8 +1943,8 @@ var MOCK = {
       fwd.appendChild(el('span', '', 'Переслано · автор: ' + name(m.fwd)));
       col.appendChild(fwd);
     }
-    line = el('div', 'lk-line' + (m.fwd ? ' lk-fwdb' : ''));
-    line.appendChild(bodyEl(m.body));
+    line = el('div', 'lk-line' + (m.fwd ? ' lk-fwdb' : '') + (m.state === 'failed' ? ' lk-line--fail' : ''));
+    line.appendChild(bodyEl(m.body, c, m));
     line.appendChild(metaEl(m, c));
     col.appendChild(line);
     if (m.reacts && m.reacts.length) col.appendChild(reactsEl(m, c));
@@ -1760,7 +1952,17 @@ var MOCK = {
     return row;
   }
   function buildFeed(c) {
-    var wrap = el('div', 'lk-feed-in'), msgs = msgsOf(c), prev = null, lastDay = null;
+    var wrap = el('div', 'lk-feed-in'), msgs = msgsOf(c), prev = null, lastDay = null, rows, er, rl;
+    if (state.earlierError) {
+      er = el('div', 'lk-earlier');
+      er.setAttribute('role', 'alert');
+      er.appendChild(el('span', '', 'Не удалось загрузить более ранние сообщения.'));
+      rl = el('button', 'lk-link', 'Повторить');
+      rl.type = 'button';
+      rl.setAttribute('data-action', 'earlier-retry');
+      er.appendChild(rl);
+      wrap.appendChild(er);
+    }
     if (c.room && (!msgs.length || msgs[0].type === 'created')) wrap.appendChild(el('p', 'lk-start', 'Это начало комнаты «' + c.title + '».'));
     else if (!c.room && !msgs.length) wrap.appendChild(el('p', 'lk-start', 'Это начало вашего диалога. Напишите первое сообщение.'));
     msgs.forEach(function (m) {
@@ -1779,11 +1981,185 @@ var MOCK = {
         prev = null;
         return;
       }
+      /* группа обрывается при смене автора, системной строке, дне и паузе больше 5 минут */
       first = !(prev && prev.a === m.a && minutesOf(m.ts) - minutesOf(prev.ts) <= 5);
       wrap.appendChild(msgEl(m, c, first));
       prev = m;
     });
+    /* roving tabindex: в ленту входим Tab-ом на последнее сообщение, стрелки двигают фокус */
+    rows = wrap.querySelectorAll('.lk-msg');
+    if (rows.length) rows[rows.length - 1].tabIndex = 0;
     return wrap;
+  }
+
+  /* ---------- S-05: переходы по ленте ---------- */
+  function atBottom(f) { return f.scrollHeight - f.scrollTop - f.clientHeight < 40; }
+  function updateJump() {
+    var f = $('feed'), up = $('jump-up'), dn = $('jump-down'), d = $('new-div'), far, hide = f.classList.contains('is-center');
+    far = !hide && f.scrollHeight - f.scrollTop - f.clientHeight > 80;
+    if (!far) state.newBelow = 0;
+    up.hidden = hide || !(d && d.offsetTop + d.offsetHeight < f.scrollTop);
+    dn.hidden = !far;
+    up.textContent = '';
+    up.insertAdjacentHTML('afterbegin', ic('arrow-up', 16));
+    up.appendChild(el('span', '', 'К непрочитанным'));
+    dn.textContent = '';
+    dn.insertAdjacentHTML('afterbegin', ic('arrow-down', 16));
+    if (state.newBelow > 0) {
+      dn.appendChild(el('span', 'n', String(state.newBelow)));
+      dn.setAttribute('aria-label', 'К последним сообщениям: новых ' + state.newBelow);
+    } else dn.setAttribute('aria-label', 'К последним сообщениям');
+  }
+  function gotoMsg(id) {
+    var row = $('feed').querySelector('[data-msg="' + id + '"]');
+    if (!row) return;
+    row.scrollIntoView({block: 'center'});
+    row.classList.remove('lk-flash');
+    void row.offsetWidth;
+    row.classList.add('lk-flash');
+    window.setTimeout(function () { row.classList.remove('lk-flash'); }, 2000);
+  }
+  function incoming(c, msgs) {
+    var cur = state.convId === c.id && !state.emptySidebar, ment = msgs.some(function (m) { return m.mention; });
+    if (cur) { if (atBottom($('feed'))) state.stick = true; else state.newBelow += msgs.length; }
+    else { if (!c.unread) c.firstUnread = msgs[0].id; c.unread = (c.unread || 0) + msgs.length; if (ment) c.mention = true; }
+    state.messages[c.id] = msgsOf(c).concat(msgs);
+    if (hooks.incoming) hooks.incoming({conv: c, msgs: msgs, mention: ment, current: cur});
+  }
+  function evMsg(who, text, extra) {
+    var m = {id: nextId('ev'), a: who, ts: NOW, body: [{t: 'p', c: typeof text === 'string' ? [text] : text}]}, k;
+    if (extra) for (k in extra) if (Object.prototype.hasOwnProperty.call(extra, k)) m[k] = extra[k];
+    return m;
+  }
+  function senderOf(c) {
+    var ids = c.room ? c.members.filter(function (x) { return x !== MOCK.me && !person(x).disabled; }) : [c.peer];
+    return ids[0];
+  }
+
+  /* ---------- S-06: закреплённое сообщение ---------- */
+  /* DECISION-FOR-RUBEZH-2: в беседе одно закреплённое сообщение, закрепление другого заменяет прежнее (default, UI-SPEC §7.8);
+     пользователь подтверждает или меняет на Рубеже 2. */
+  function pinMessage(id, cid) {
+    var c = conv(cid || state.convId);
+    if (!c || !findMsg(c, id)) return;
+    c.pinMsg = id;
+    render();
+  }
+  function unpinMessage(cid) {
+    var c = conv(cid || state.convId);
+    if (!c) return;
+    delete c.pinMsg;
+    render();
+  }
+  function renderPin(c) {
+    var bar = $('pinbar'), m = c && c.pinMsg ? findMsg(c, c.pinMsg) : null, t, x;
+    bar.textContent = '';
+    bar.hidden = !(m && !m.deleted);
+    if (bar.hidden) return;
+    bar.insertAdjacentHTML('afterbegin', ic('paperclip', 16));
+    bar.appendChild(el('span', 'pl', 'Закреплено'));
+    t = el('button', 'pt', name(m.a) + ': ' + snippetOf(m));
+    t.type = 'button';
+    t.setAttribute('data-goto', m.id);
+    t.setAttribute('aria-label', 'Закреплённое сообщение: ' + name(m.a) + '. Перейти к сообщению');
+    bar.appendChild(t);
+    x = el('button', 'lk-ib');
+    x.type = 'button';
+    x.setAttribute('data-action', 'unpin');
+    x.setAttribute('aria-label', 'Открепить');
+    x.title = 'Открепить';
+    x.insertAdjacentHTML('afterbegin', ic('x', 16));
+    bar.appendChild(x);
+  }
+
+  /* ---------- S-13: просмотр вложения ---------- */
+  function attachmentsOf(m) { return m.body.filter(function (b) { return b.t === 'img' || b.t === 'file'; }); }
+  function openViewer(cid, mid, idx) {
+    var c = conv(cid), m = c && findMsg(c, mid), list, scrim, bar, st, vi, title, cnt, prevB, nextB, closeB, dl, layer, at, i = idx || 0, opener = document.activeElement;
+    if (!m) return null;
+    list = attachmentsOf(m);
+    if (!list.length) return null;
+    scrim = el('div', 'lk-view');
+    at = parseAttr('data-screen="S-13"');
+    scrim.setAttribute(at[0], at[1]);
+    scrim.setAttribute('role', 'dialog');
+    scrim.setAttribute('aria-modal', 'true');
+    scrim.setAttribute('aria-label', 'Просмотр вложения');
+    bar = el('div', 'lk-view-bar');
+    title = el('div', 'vt');
+    cnt = el('span', 'vc');
+    dl = el('button', 'lk-btn lk-btn--secondary', 'Скачать');
+    dl.type = 'button';
+    dl.addEventListener('click', function () { toast('Скачивание в песочнице отключено'); });
+    closeB = el('button', 'lk-btn lk-btn--secondary', 'Закрыть');
+    closeB.type = 'button';
+    closeB.title = 'Закрыть (Esc)';
+    closeB.addEventListener('click', function () { closeLayer(layer); });
+    bar.appendChild(title);
+    bar.appendChild(cnt);
+    bar.appendChild(dl);
+    bar.appendChild(closeB);
+    st = el('div', 'lk-view-st');
+    prevB = el('button', 'nav');
+    nextB = el('button', 'nav');
+    [[prevB, 'chevron-down', 'Предыдущее вложение', -1], [nextB, 'chevron-right', 'Следующее вложение', 1]].forEach(function (d) {
+      d[0].type = 'button';
+      d[0].setAttribute('aria-label', d[2]);
+      d[0].title = d[2];
+      d[0].insertAdjacentHTML('afterbegin', ic(d[1], 16));
+      d[0].addEventListener('click', function () { i = (i + d[3] + list.length) % list.length; draw(); });
+    });
+    prevB.firstChild.style.transform = 'rotate(90deg)';
+    vi = el('div', 'vi');
+    st.appendChild(prevB);
+    st.appendChild(vi);
+    st.appendChild(nextB);
+    function draw() {
+      var b = list[i], tile, row, o;
+      title.textContent = b.t === 'img' ? b.alt : b.name;
+      cnt.textContent = list.length > 1 ? (i + 1) + ' из ' + list.length : '';
+      prevB.hidden = nextB.hidden = list.length < 2;
+      vi.textContent = '';
+      if (b.t === 'img') vi.appendChild(imageEl(b));
+      else {
+        tile = el('div', 'lk-view-tile');
+        tile.insertAdjacentHTML('afterbegin', ic(fileIcon(b), 48));
+        tile.appendChild(el('b', '', b.name));
+        tile.appendChild(el('span', '', b.kind + ' · ' + b.size));
+        row = el('div', 'row');
+        o = el('button', 'lk-btn lk-btn--primary', 'Открыть');
+        o.type = 'button';
+        o.addEventListener('click', function () { toast('Открытие в песочнице отключено'); });
+        dl = el('button', 'lk-btn lk-btn--secondary', 'Скачать');
+        dl.type = 'button';
+        dl.addEventListener('click', function () { toast('Скачивание в песочнице отключено'); });
+        row.appendChild(o);
+        row.appendChild(dl);
+        tile.appendChild(row);
+        vi.appendChild(tile);
+      }
+    }
+    scrim.appendChild(bar);
+    scrim.appendChild(st);
+    scrim.addEventListener('keydown', function (e) {
+      var f, first, last;
+      if (e.key === 'ArrowLeft' && list.length > 1) { i = (i - 1 + list.length) % list.length; draw(); e.preventDefault(); }
+      else if (e.key === 'ArrowRight' && list.length > 1) { i = (i + 1) % list.length; draw(); e.preventDefault(); }
+      else if (e.key === 'Tab') {
+        f = scrim.querySelectorAll('button:not([disabled]):not([hidden])');
+        if (!f.length) return;
+        first = f[0];
+        last = f[f.length - 1];
+        if (e.shiftKey && document.activeElement === first) { last.focus(); e.preventDefault(); }
+        else if (!e.shiftKey && document.activeElement === last) { first.focus(); e.preventDefault(); }
+      }
+    });
+    draw();
+    $('layers').appendChild(scrim);
+    layer = {kind: 'modal', el: scrim, opener: opener, onClose: null};
+    layers.push(layer);
+    closeB.focus();
+    return layer;
   }
   function roKind(c) {
     if (peerDisabled(c)) return 'user';
@@ -1828,13 +2204,29 @@ var MOCK = {
     ed.appendChild(send);
     host.appendChild(ed);
   }
+  function renderConn() {
+    var b = $('conn'), r;
+    b.textContent = '';
+    if (state.conn !== 'offline') return;
+    b.insertAdjacentHTML('afterbegin', ic('wifi-off', 16));
+    b.appendChild(el('span', 'cm', 'Нет связи с сервером · переподключение…'));
+    r = el('button', 'lk-btn lk-btn--secondary', 'Повторить сейчас');
+    r.type = 'button';
+    r.setAttribute('data-action', 'conn-retry');
+    b.appendChild(r);
+  }
   function renderMain() {
-    var c = state.emptySidebar ? null : conv(state.convId), main = $('main'), feed = $('feed'), prevTop = feed.scrollTop, changed, key, d;
+    var c = state.emptySidebar ? null : conv(state.convId), main = $('main'), feed = $('feed'), prevTop = feed.scrollTop, changed, key, d, ae = document.activeElement, fk = null, row, sel, tg;
+    if (ae && ae !== feed && feed.contains(ae)) {
+      row = ae.closest('.lk-msg');
+      fk = {conv: state.convId, msg: row ? row.getAttribute('data-msg') : null, act: ae.getAttribute('data-action'), e: ae.getAttribute('data-e')};
+    }
     main.classList.toggle('lk-main--empty', !c);
     $('chead').hidden = !c;
     $('composer').hidden = !c;
     feed.classList.toggle('is-center', !c || state.feedError);
     feed.textContent = '';
+    renderPin(c);
     if (!c) {
       d = el('div', 'lk-nochat');
       d.insertAdjacentHTML('afterbegin', ic('chat', 48));
@@ -1846,6 +2238,7 @@ var MOCK = {
       feed.appendChild(d);
       composerKey = null;
       lastFeedConv = null;
+      updateJump();
       return;
     }
     renderChead(c);
@@ -1867,7 +2260,14 @@ var MOCK = {
       if (d) feed.scrollTop = Math.max(0, d.offsetTop - Math.round(feed.clientHeight / 3));
       else feed.scrollTop = feed.scrollHeight;
     } else feed.scrollTop = prevTop;
-    if (state.stick) { state.stick = false; feed.scrollTop = feed.scrollHeight; }
+    if (state.stick) { state.stick = false; state.newBelow = 0; feed.scrollTop = feed.scrollHeight; }
+    if (fk && fk.conv === c.id && fk.msg && !state.feedError) {
+      sel = '.lk-msg[data-msg="' + fk.msg + '"]';
+      if (fk.act) sel += ' [data-action="' + fk.act + '"]' + (fk.e ? '[data-e="' + fk.e + '"]' : '');
+      tg = feed.querySelector(sel) || feed.querySelector('.lk-msg[data-msg="' + fk.msg + '"]');
+      if (tg) tg.focus({preventScroll: true});
+    }
+    updateJump();
   }
 
   /* ---------- панель «Участники» ---------- */
@@ -2147,6 +2547,8 @@ var MOCK = {
     state.emptySidebar = false;
     state.feedError = false;
     state.newFrom = null;
+    state.newBelow = 0;
+    state.earlierError = false;
     state.convId = null;
     lastFeedConv = null;
     composerKey = null;
@@ -2181,6 +2583,7 @@ var MOCK = {
   /* ---------- отрисовка ---------- */
   function render() {
     renderHeader();
+    renderConn();
     renderSidebar();
     renderMain();
     renderPanel();
@@ -2193,7 +2596,7 @@ var MOCK = {
 
   /* ---------- события ---------- */
   document.addEventListener('click', function (e) {
-    var t = e.target.closest ? e.target.closest('[data-action],[data-conv],[data-person],[data-goto]') : null, a, v, c, row;
+    var t = e.target.closest ? e.target.closest('[data-action],[data-conv],[data-person],[data-goto]') : null, a, v, c;
     if (!t) return;
     a = t.getAttribute('data-action');
     v = t.getAttribute('data-value');
@@ -2204,15 +2607,7 @@ var MOCK = {
       render();
       return;
     }
-    if (!a && t.hasAttribute('data-goto')) {
-      row = document.querySelector('[data-msg="' + t.getAttribute('data-goto') + '"]');
-      if (row) {
-        row.scrollIntoView({block: 'center'});
-        row.classList.add('lk-flash');
-        window.setTimeout(function () { row.classList.remove('lk-flash'); }, 2000);
-      }
-      return;
-    }
+    if (!a && t.hasAttribute('data-goto')) { gotoMsg(t.getAttribute('data-goto')); return; }
     if (!a) return;
     if (a.indexOf('set-') === 0 && a !== 'set-notify-hide' && a !== 'set-notify-kind') dispatch({type: a, value: v});
     else if (a === 'set-notify-hide' || a === 'set-notify-kind') dispatch({type: a, value: v});
@@ -2233,10 +2628,36 @@ var MOCK = {
     else if (a === 'msg-retry') dispatch({type: 'retry', conv: t.getAttribute('data-conv'), msg: t.getAttribute('data-msg')});
     else if (a === 'msg-drop') dispatch({type: 'drop', conv: t.getAttribute('data-conv'), msg: t.getAttribute('data-msg')});
     else if (a === 'feed-retry') { state.feedError = false; render(); }
+    else if (a === 'earlier-retry') { state.earlierError = false; render(); }
+    else if (a === 'conn-retry') { state.conn = 'online'; flushSending(); render(); }
+    else if (a === 'unpin') unpinMessage();
+    else if (a === 'view') openViewer(t.getAttribute('data-conv'), t.getAttribute('data-msg'), +t.getAttribute('data-idx'));
+    else if (a === 'copy-code') copyCode(t);
+    else if (a === 'ext-link') { e.preventDefault(); toast('Откроется во внешнем браузере'); }
     else if (a === 'pult-event') PULT_EVENTS.forEach(function (it) { if (it.id === v && it.fn) { it.fn(state); render(); } });
     else if (a === 'pult-state') PULT_STATES.forEach(function (it) { if (it.id === v && it.fn) { it.fn(state); render(); } });
   });
   $('acc-btn').addEventListener('click', function () { openAccountMenu(); });
+  $('feed').addEventListener('scroll', updateJump);
+  $('jump-down').addEventListener('click', function () { var f = $('feed'); state.newBelow = 0; f.scrollTop = f.scrollHeight; updateJump(); });
+  $('jump-up').addEventListener('click', function () {
+    var f = $('feed'), d = $('new-div');
+    if (d) f.scrollTop = Math.max(0, d.offsetTop - Math.round(f.clientHeight / 3));
+    updateJump();
+  });
+  $('feed').addEventListener('keydown', function (e) {
+    var rows, i, row;
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    row = e.target.closest ? e.target.closest('.lk-msg') : null;
+    if (!row || e.target !== row) return;
+    rows = Array.prototype.slice.call($('feed').querySelectorAll('.lk-msg'));
+    i = rows.indexOf(row) + (e.key === 'ArrowDown' ? 1 : -1);
+    if (i < 0 || i >= rows.length) return;
+    e.preventDefault();
+    rows.forEach(function (r) { r.tabIndex = -1; });
+    rows[i].tabIndex = 0;
+    rows[i].focus();
+  });
   $('search').addEventListener('input', function () { state.search = $('search').value; renderSidebar(); });
   $('search').addEventListener('keydown', function (e) {
     if (e.key === 'Escape' && state.search) { state.search = ''; $('search').value = ''; renderSidebar(); e.stopPropagation(); }
@@ -2303,17 +2724,42 @@ var MOCK = {
   registerPultState('readonly-user', 'Диалог только для чтения', function (s) { s.emptySidebar = false; s.feedError = false; s.convId = null; setConv('d4'); });
   registerPultState('room-archive', 'Комната в архиве', function (s) { s.emptySidebar = false; s.feedError = false; s.convId = null; setConv('r3'); });
   registerPultState('feed-error', 'Ошибка загрузки ленты', function (s) { s.emptySidebar = false; s.feedError = true; });
+  /* ---------- состояния пульта S-21 ---------- */
+  function openConvClean(id) { state.emptySidebar = false; state.feedError = false; state.earlierError = false; state.convId = null; lastFeedConv = null; setConv(id); }
+  registerPultState('no-conv', 'Нет выбранной беседы', function (s) { s.emptySidebar = false; s.feedError = false; s.convId = null; lastFeedConv = null; });
+  registerPultState('new-chat', 'Новая пустая беседа', function (s) { s.emptySidebar = false; s.feedError = false; openDialogWith('u5'); });
+  registerPultState('earlier-error', 'Ошибка подгрузки вверх', function (s) { openConvClean('r1'); s.earlierError = true; });
+  registerPultState('muted', 'Заглушённая беседа', function () { openConvClean('r2'); });
+  registerPultState('kicked', 'Исключили из комнаты', function (s) {
+    if (!conv('r5')) {
+      s.convs.push({id: 'r5', room: true, title: 'Ремонт — выезд', members: ['u2', 'u3'], creator: 'u2', kicked: true, unread: 0});
+      s.messages.r5 = [SYS('k0', '2026-12-04T09:00', 'created', null, 'u2'), T('k1', 'u2', '2026-12-04T09:10', 'Выезд назначен на четверг'), SYS('k2', '2026-12-05T13:00', 'kicked', 'u1')];
+    }
+    openConvClean('r5');
+  });
+  registerPultState('conn-lost', 'Нет связи с сервером', function (s) { s.conn = s.conn === 'offline' ? 'online' : 'offline'; if (s.conn === 'online') flushSending(); });
   registerPultState('search-empty', 'Пустой поиск', function (s) { s.emptySidebar = false; s.search = 'яяя'; $('search').value = 'яяя'; });
   /* события приходят с сервера: обработчики подключат следующие планы, пока кнопки неактивны */
-  registerPultEvent('other-conv', 'Пришло сообщение в другую беседу', null);
-  registerPultEvent('mention', 'Пришло @упоминание', null);
-  registerPultEvent('burst', 'Пришло 3 сообщения подряд', null);
-  registerPultEvent('reconnect', 'Связь вернулась после обрыва', null);
+  registerPultEvent('other-conv', 'Пришло сообщение в другую беседу', function (s) {
+    var ids = ['d2', 'd3', 'r2'].filter(function (id) { return id !== s.convId; }), c = conv(ids[0]);
+    if (c) incoming(c, [evMsg(senderOf(c), 'Подскажите, акт уже подписан?')]);
+  });
+  registerPultEvent('mention', 'Пришло @упоминание', function () {
+    var c = conv('r1');
+    incoming(c, [evMsg('u3', [{at: name(MOCK.me)}, ' посмотрите, пожалуйста, заявку'], {mention: true})]);
+  });
+  registerPultEvent('burst', 'Пришло 3 сообщения подряд', function (s) {
+    var c = conv(s.emptySidebar || !s.convId ? 'r1' : s.convId), who = senderOf(c);
+    if (s.convId !== c.id) { s.emptySidebar = false; setConv(c.id); }
+    incoming(c, [evMsg(who, 'Накладная подписана'), evMsg(who, 'Картриджи разгружены'), evMsg(who, 'Можно забирать со склада')]);
+  });
+  registerPultEvent('reconnect', 'Связь вернулась после обрыва', function (s) { s.conn = 'online'; flushSending(); });
 
   window.PROTO = {
     state: state, dispatch: dispatch, render: render, safeStorage: safeStorage, SCREEN_MAP: SCREEN_MAP, showScreen: showScreen,
     registerPultEvent: registerPultEvent, registerPultState: registerPultState, registerHook: registerHook,
     openModal: openModal, openMenu: openMenu, confirmDialog: confirmDialog, closeLayer: closeLayer, layers: layers,
+    pinMessage: pinMessage, unpinMessage: unpinMessage, openViewer: openViewer, toast: toast, gotoMsg: gotoMsg, incoming: incoming,
     el: el, ic: ic, emo: emo, logoUse: logoUse, plural: plural, avatarColor: avatarColor, initials: initials,
     formatTime: formatTime, formatListTime: formatListTime, fullDate: fullDate, dayLabel: dayLabel, EMOJI_META: EMOJI_META
   };
