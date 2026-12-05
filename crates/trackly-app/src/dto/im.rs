@@ -60,6 +60,118 @@ pub struct ImConversationDto {
     pub last_read_seq: i64,
     pub read_only: bool,
     pub left_seq: Option<i64>,
+    /// Значение БД (`creator`/`member`); подпись «Автор» рисует клиент (D-01).
+    #[serde(default)]
+    pub my_role: Option<String>,
+    #[serde(default)]
+    pub archived: bool,
+    /// `left` / `archived` / `peer_disabled`.
+    #[serde(default)]
+    pub read_only_reason: Option<String>,
+    #[serde(default)]
+    pub pinned_at_utc: Option<i64>,
+    #[serde(default)]
+    pub peer_user_id: Option<i64>,
+    #[serde(default)]
+    pub peer_full_name: Option<String>,
+    #[serde(default)]
+    pub last_message: Option<ImLastMessageDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImLastMessageDto {
+    pub kind: String,
+    pub author_user_id: Option<i64>,
+    pub body_text: String,
+    pub created_at_utc: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImPeopleSearchRequestDto {
+    #[serde(default)]
+    pub query: String,
+    pub limit: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImOpenDialogRequestDto {
+    pub peer_user_id: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImRoomCreateRequestDto {
+    pub title: String,
+    #[serde(default)]
+    pub member_user_ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImMembersAddRequestDto {
+    pub conversation_id: i64,
+    #[serde(default)]
+    pub user_ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImMemberRemoveRequestDto {
+    pub conversation_id: i64,
+    pub user_id: i64,
+}
+
+/// Для `im_leave` и `im_members_list`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImConversationRefDto {
+    pub conversation_id: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImTransferAuthorRequestDto {
+    pub conversation_id: i64,
+    pub user_id: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImPinRequestDto {
+    pub conversation_id: i64,
+    pub pinned: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImPersonDto {
+    pub user_id: i64,
+    pub full_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImMemberDto {
+    pub user_id: i64,
+    pub full_name: String,
+    /// Значение БД: `creator` / `member`.
+    pub role: String,
+    pub joined_at_utc: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImPinResponseDto {
+    pub pinned_count: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImListResponseDto {
+    pub conversations: Vec<ImConversationDto>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

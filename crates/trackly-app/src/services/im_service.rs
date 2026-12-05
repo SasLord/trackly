@@ -12,18 +12,22 @@ use trackly_core::auth::Identity;
 use trackly_core::domain::chat::{exceeds_limit, normalize_text};
 use trackly_core::domain::im::{
     body_doc_json, can_post, clamp_page_limit, dialog_key, is_valid_client_id, member_window,
-    SYNC_RELOAD_THRESHOLD,
+    name_matches, read_only_reason, ADD_MEMBERS_MAX_PER_OP, PEOPLE_SEARCH_LIMIT_DEFAULT,
+    PEOPLE_SEARCH_LIMIT_MAX, PINS_MAX, PIN_LIMIT_MESSAGE, SYNC_RELOAD_THRESHOLD,
 };
 use trackly_core::error::AppError;
 use trackly_core::primitives::clock::Clock;
 use trackly_infra::db::{pools::ReaderPool, writer_worker::WriterHandle};
 use trackly_infra::error_conversions::map_rusqlite;
-use trackly_infra::repos::im_sqlite::{ImMessageNew, ImMessageRow, SqliteImRepository};
+use trackly_infra::repos::im_ops::{self, ImEffect};
+use trackly_infra::repos::im_sqlite::{
+    ImConversationRow, ImMemberRow, ImMessageNew, ImMessageRow, SqliteImRepository,
+};
 
 use super::im_hub::{ImHub, ImSignal};
 use crate::dto::im::{
-    ImConversationDto, ImMessageDto, ImSendOutcomeDto, ImSyncConversationDto, ImSyncRequestDto,
-    ImSyncResponseDto,
+    ImConversationDto, ImLastMessageDto, ImListResponseDto, ImMemberDto, ImMessageDto, ImPersonDto,
+    ImPinResponseDto, ImSendOutcomeDto, ImSyncConversationDto, ImSyncRequestDto, ImSyncResponseDto,
 };
 
 /// Не более стольких курсоров учитывается в одном sync (T-43-04-05).
@@ -63,6 +67,90 @@ fn to_dto(row: &ImMessageRow, caller: i64) -> ImMessageDto {
         body_text: row.body_text.clone(),
         created_at_utc: row.created_at_utc,
     }
+}
+
+/// Сборка сводки беседы для одного участника (общий путь `sync`, `list` и ответов мутаторов).
+/// `read_only_window` — участник вышел (окно заморожено); итоговый `read_only`
+/// включает и остальные причины (архив, отключённый собеседник).
+fn build_conversation_dto(
+    conv: &ImConversationRow,
+    m: &ImMemberRow,
+    peer: Option<&(i64, String, bool)>,
+    pinned_at: Option<i64>,
+    last_seq: i64,
+    left_window: bool,
+    last_message: Option<&ImMessageRow>,
+) -> ImConversationDto {
+    let is_dialog = conv.kind == "dialog";
+    let reason = read_only_reason(
+        m.left_at_utc,
+        conv.archived_at_utc,
+        is_dialog,
+        peer.is_none_or(|p| p.2),
+    );
+    ImConversationDto {
+        id: conv.id,
+        kind: conv.kind.clone(),
+        title: conv.title.clone(),
+        last_seq,
+        last_read_seq: m.last_read_seq,
+        read_only: left_window || reason.is_some(),
+        left_seq: if left_window { m.left_seq } else { None },
+        my_role: Some(m.role.clone()),
+        archived: conv.archived_at_utc.is_some(),
+        read_only_reason: reason.map(|r| r.code().to_string()),
+        pinned_at_utc: pinned_at,
+        peer_user_id: peer.map(|p| p.0),
+        peer_full_name: peer.map(|p| p.1.clone()),
+        last_message: last_message.map(|r| ImLastMessageDto {
+            kind: r.kind.clone(),
+            author_user_id: r.author_user_id,
+            body_text: r.body_text.clone(),
+            created_at_utc: r.created_at_utc,
+        }),
+    }
+}
+
+/// Сводка одной беседы глазами `user_id`; участие обязательно (иначе NotFound).
+fn conversation_dto_on(
+    conn: &rusqlite::Connection,
+    user_id: i64,
+    conv_id: i64,
+) -> Result<ImConversationDto, AppError> {
+    let repo = SqliteImRepository;
+    let not_found = || AppError::NotFound {
+        entity: "im_conversation",
+        id: conv_id,
+    };
+    let conv = repo
+        .conversation_row_on(conn, conv_id)?
+        .ok_or_else(not_found)?;
+    let m = repo
+        .member_row_on(conn, conv_id, user_id)?
+        .ok_or_else(not_found)?;
+    let peer = if conv.kind == "dialog" {
+        repo.dialog_peer_on(conn, conv_id, user_id)?
+    } else {
+        None
+    };
+    let left = m.left_at_utc.is_some() && m.left_seq.is_some();
+    let w = member_window(m.visible_from_seq, if left { m.left_seq } else { None });
+    let last = repo.messages_last_page_on(conn, conv_id, &w, 1)?.pop();
+    let pinned = repo.pins_of_user_on(conn, user_id)?.get(&conv_id).copied();
+    let last_seq = if left {
+        m.left_seq.unwrap_or(conv.last_seq)
+    } else {
+        conv.last_seq
+    };
+    Ok(build_conversation_dto(
+        &conv,
+        &m,
+        peer.as_ref(),
+        pinned,
+        last_seq,
+        left,
+        last.as_ref(),
+    ))
 }
 
 #[derive(Clone)]
@@ -320,6 +408,345 @@ impl ImService {
             .await
     }
 
+    /// Единственное место публикации сигналов мутаторов состава: вызывать только
+    /// ПОСЛЕ коммита писателя и вне его замыкания.
+    fn publish_effect(&self, e: &ImEffect) {
+        if let Some(hub) = &self.hub {
+            hub.publish(
+                &e.recipients,
+                ImSignal::Changed {
+                    conversation_id: e.conversation_id,
+                    rev: e.rev,
+                },
+            );
+        }
+    }
+
+    /// Поиск людей: все активные пользователи любой роли, кроме системного,
+    /// отключённых, удалённых и самого ищущего (D-07). Только ФИО, фильтр в Rust (D-08).
+    pub async fn people_search(
+        &self,
+        caller: &Identity,
+        query: &str,
+        limit: Option<i64>,
+    ) -> Result<Vec<ImPersonDto>, AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let limit = limit
+            .unwrap_or(PEOPLE_SEARCH_LIMIT_DEFAULT)
+            .clamp(1, PEOPLE_SEARCH_LIMIT_MAX) as usize;
+        let query = query.to_string();
+        let repo = self.repo.clone();
+        let readers = self.readers.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = readers.acquire();
+            let all = repo.active_users_on(&conn, user_id)?;
+            Ok::<_, AppError>(
+                all.into_iter()
+                    .filter(|(_, name)| name_matches(name, &query))
+                    .take(limit)
+                    .map(|(id, full_name)| ImPersonDto {
+                        user_id: id,
+                        full_name,
+                    })
+                    .collect(),
+            )
+        })
+        .await
+        .map_err(internal)?
+    }
+
+    /// Диалог 1:1, идемпотентно по `dialog_key`; сигнала нет (seq не растёт).
+    pub async fn open_dialog(
+        &self,
+        caller: &Identity,
+        peer_user_id: i64,
+    ) -> Result<ImConversationDto, AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let now = self.clock.unix_seconds();
+        self.writer
+            .execute(move |conn| {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                let (id, _created) = im_ops::open_dialog_on(&tx, user_id, peer_user_id, now)?;
+                let dto = conversation_dto_on(&tx, user_id, id)?;
+                tx.commit().map_err(map_rusqlite)?;
+                Ok(dto)
+            })
+            .await
+    }
+
+    pub async fn room_create(
+        &self,
+        caller: &Identity,
+        title: &str,
+        member_user_ids: &[i64],
+    ) -> Result<ImConversationDto, AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        if member_user_ids.len() > ADD_MEMBERS_MAX_PER_OP {
+            return Err(validation(
+                "memberUserIds",
+                "Слишком много участников за одну операцию",
+            ));
+        }
+        let title = title.to_string();
+        let ids = member_user_ids.to_vec();
+        let now = self.clock.unix_seconds();
+        let (dto, effect) = self
+            .writer
+            .execute(move |conn| {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                let (conv, effect) = im_ops::create_room_on(&tx, user_id, &title, &ids, now)?;
+                let dto = conversation_dto_on(&tx, user_id, conv)?;
+                tx.commit().map_err(map_rusqlite)?;
+                Ok((dto, effect))
+            })
+            .await?;
+        self.publish_effect(&effect);
+        Ok(dto)
+    }
+
+    /// Добавление/возврат участников — только Автор. Без реальных изменений сигнала нет.
+    pub async fn members_add(
+        &self,
+        caller: &Identity,
+        conversation_id: i64,
+        user_ids: &[i64],
+    ) -> Result<ImConversationDto, AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        if user_ids.len() > ADD_MEMBERS_MAX_PER_OP {
+            return Err(validation(
+                "userIds",
+                "Слишком много участников за одну операцию",
+            ));
+        }
+        let ids = user_ids.to_vec();
+        let now = self.clock.unix_seconds();
+        let (dto, effect) = self
+            .writer
+            .execute(move |conn| {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                let effect = im_ops::add_members_on(&tx, user_id, conversation_id, &ids, now)?;
+                let dto = conversation_dto_on(&tx, user_id, conversation_id)?;
+                tx.commit().map_err(map_rusqlite)?;
+                Ok((dto, effect))
+            })
+            .await?;
+        if let Some(e) = &effect {
+            self.publish_effect(e);
+        }
+        Ok(dto)
+    }
+
+    pub async fn member_remove(
+        &self,
+        caller: &Identity,
+        conversation_id: i64,
+        target_user_id: i64,
+    ) -> Result<ImConversationDto, AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let now = self.clock.unix_seconds();
+        let (dto, effect) = self
+            .writer
+            .execute(move |conn| {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                let effect =
+                    im_ops::remove_member_on(&tx, user_id, conversation_id, target_user_id, now)?;
+                let dto = conversation_dto_on(&tx, user_id, conversation_id)?;
+                tx.commit().map_err(map_rusqlite)?;
+                Ok((dto, effect))
+            })
+            .await?;
+        self.publish_effect(&effect);
+        Ok(dto)
+    }
+
+    /// Выход из комнаты (любой участник); ответ — сводка уже вышедшего (read-only).
+    pub async fn leave(
+        &self,
+        caller: &Identity,
+        conversation_id: i64,
+    ) -> Result<ImConversationDto, AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let now = self.clock.unix_seconds();
+        let (dto, effect) = self
+            .writer
+            .execute(move |conn| {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                let effect = im_ops::leave_on(&tx, user_id, conversation_id, now)?;
+                let dto = conversation_dto_on(&tx, user_id, conversation_id)?;
+                tx.commit().map_err(map_rusqlite)?;
+                Ok((dto, effect))
+            })
+            .await?;
+        self.publish_effect(&effect);
+        Ok(dto)
+    }
+
+    /// Ручная передача роли Автора (D-04).
+    pub async fn transfer_author(
+        &self,
+        caller: &Identity,
+        conversation_id: i64,
+        target_user_id: i64,
+    ) -> Result<ImConversationDto, AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let now = self.clock.unix_seconds();
+        let (dto, effect) = self
+            .writer
+            .execute(move |conn| {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                let effect =
+                    im_ops::transfer_author_on(&tx, user_id, conversation_id, target_user_id, now)?;
+                let dto = conversation_dto_on(&tx, user_id, conversation_id)?;
+                tx.commit().map_err(map_rusqlite)?;
+                Ok((dto, effect))
+            })
+            .await?;
+        self.publish_effect(&effect);
+        Ok(dto)
+    }
+
+    /// Действующие участники; не участник — NotFound, вышедший — Forbidden.
+    pub async fn members_list(
+        &self,
+        caller: &Identity,
+        conversation_id: i64,
+    ) -> Result<Vec<ImMemberDto>, AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let repo = self.repo.clone();
+        let readers = self.readers.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = readers.acquire();
+            let tx = conn.unchecked_transaction().map_err(map_rusqlite)?;
+            let m =
+                repo.member_row_on(&tx, conversation_id, user_id)?
+                    .ok_or(AppError::NotFound {
+                        entity: "im_conversation",
+                        id: conversation_id,
+                    })?;
+            if m.left_at_utc.is_some() {
+                return Err(AppError::Forbidden);
+            }
+            Ok(repo
+                .member_list_on(&tx, conversation_id)?
+                .into_iter()
+                .map(|r| ImMemberDto {
+                    user_id: r.user_id,
+                    full_name: r.full_name,
+                    role: r.role,
+                    joined_at_utc: r.joined_at_utc,
+                })
+                .collect())
+        })
+        .await
+        .map_err(internal)?
+    }
+
+    /// Личное закрепление, не более `PINS_MAX`. Счёт и вставка — в одной транзакции писателя.
+    /// Сигнала нет: seq не меняется, клиент забирает `im_list`.
+    pub async fn pin(
+        &self,
+        caller: &Identity,
+        conversation_id: i64,
+        pinned: bool,
+    ) -> Result<ImPinResponseDto, AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let repo = self.repo.clone();
+        let now = self.clock.unix_seconds();
+        self.writer
+            .execute(move |conn| {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                repo.member_row_on(&tx, conversation_id, user_id)?
+                    .ok_or(AppError::NotFound {
+                        entity: "im_conversation",
+                        id: conversation_id,
+                    })?;
+                if pinned {
+                    if !repo.is_pinned_on(&tx, user_id, conversation_id)?
+                        && repo.pin_count_on(&tx, user_id)? >= PINS_MAX
+                    {
+                        return Err(validation("conversationId", PIN_LIMIT_MESSAGE));
+                    }
+                    repo.pin_on(&tx, user_id, conversation_id, now)?;
+                } else {
+                    repo.unpin_on(&tx, user_id, conversation_id)?;
+                }
+                let pinned_count = repo.pin_count_on(&tx, user_id)?;
+                tx.commit().map_err(map_rusqlite)?;
+                Ok(ImPinResponseDto { pinned_count })
+            })
+            .await
+    }
+
+    /// Список бесед: сначала закреплённые, затем по последнему сообщению (D-16).
+    pub async fn list(&self, caller: &Identity) -> Result<ImListResponseDto, AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let repo = self.repo.clone();
+        let readers = self.readers.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = readers.acquire();
+            let tx = conn.unchecked_transaction().map_err(map_rusqlite)?;
+            let pins = repo.pins_of_user_on(&tx, user_id)?;
+            let mut items: Vec<(i64, ImConversationDto)> = Vec::new();
+            for (conv, m) in repo.conversations_of_user_on(&tx, user_id)? {
+                let peer = if conv.kind == "dialog" {
+                    repo.dialog_peer_on(&tx, conv.id, user_id)?
+                } else {
+                    None
+                };
+                let left = m.left_at_utc.is_some() && m.left_seq.is_some();
+                let w = member_window(m.visible_from_seq, if left { m.left_seq } else { None });
+                let last = repo.messages_last_page_on(&tx, conv.id, &w, 1)?.pop();
+                let last_seq = if left {
+                    m.left_seq.unwrap_or(conv.last_seq)
+                } else {
+                    conv.last_seq
+                };
+                let sort_ts = last
+                    .as_ref()
+                    .map_or(conv.created_at_utc, |r| r.created_at_utc);
+                let dto = build_conversation_dto(
+                    &conv,
+                    &m,
+                    peer.as_ref(),
+                    pins.get(&conv.id).copied(),
+                    last_seq,
+                    left,
+                    last.as_ref(),
+                );
+                items.push((sort_ts, dto));
+            }
+            items.sort_by(|a, b| {
+                let (pa, pb) = (a.1.pinned_at_utc.is_some(), b.1.pinned_at_utc.is_some());
+                pb.cmp(&pa).then(b.0.cmp(&a.0)).then(b.1.id.cmp(&a.1.id))
+            });
+            Ok::<_, AppError>(ImListResponseDto {
+                conversations: items.into_iter().map(|(_, d)| d).collect(),
+            })
+        })
+        .await
+        .map_err(internal)?
+    }
+
     /// Курсорная синхронизация по rev; чтение — одна согласованная транзакция.
     pub async fn sync(
         &self,
@@ -341,6 +768,7 @@ impl ImService {
             let conn = readers.acquire();
             let tx = conn.unchecked_transaction().map_err(map_rusqlite)?;
             let mut out = Vec::new();
+            let pins = repo.pins_of_user_on(&tx, user_id)?;
             // Чужие беседы сюда не попадают вовсе: список строится от членства,
             // id из cursors без членства игнорируются молча.
             for (conv, m) in repo.conversations_of_user_on(&tx, user_id)? {
@@ -429,16 +857,26 @@ impl ImService {
                         }
                     }
                 };
+                let peer = if conv.kind == "dialog" {
+                    repo.dialog_peer_on(&tx, conv.id, user_id)?
+                } else {
+                    None
+                };
+                let w = member_window(
+                    m.visible_from_seq,
+                    if read_only { m.left_seq } else { None },
+                );
+                let last = repo.messages_last_page_on(&tx, conv.id, &w, 1)?.pop();
                 out.push(ImSyncConversationDto {
-                    conversation: ImConversationDto {
-                        id: conv.id,
-                        kind: conv.kind,
-                        title: conv.title,
+                    conversation: build_conversation_dto(
+                        &conv,
+                        &m,
+                        peer.as_ref(),
+                        pins.get(&conv.id).copied(),
                         last_seq,
-                        last_read_seq: m.last_read_seq,
                         read_only,
-                        left_seq: if read_only { m.left_seq } else { None },
-                    },
+                        last.as_ref(),
+                    ),
                     messages: messages.iter().map(|r| to_dto(r, user_id)).collect(),
                     reload,
                 });

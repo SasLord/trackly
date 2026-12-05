@@ -116,10 +116,11 @@ fn require_author_on(
             entity: "conversation",
             id: conv,
         })?;
-    let member = repo
-        .member_row_on(conn, conv, actor)?
-        .filter(|m| m.left_at_utc.is_none())
-        .ok_or(not_found)?;
+    let member = repo.member_row_on(conn, conv, actor)?.ok_or(not_found)?;
+    // Вышедший знает о беседе, но прав Автора не имеет и вернуться сам не может (D-12).
+    if member.left_at_utc.is_some() {
+        return Err(AppError::Forbidden);
+    }
     if row.kind != "room" {
         return Err(validation(
             "conversationId",
