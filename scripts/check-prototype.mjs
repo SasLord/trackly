@@ -788,7 +788,8 @@ export function checkDsCoverage(indexSrc, mdSrc, file = 'index.html') {
 // ---------- selftest (46-02): гейт не вакуумный ----------
 // Чистая база собирается кодом; каждый мутант - правка базы по УНИКАЛЬНОМУ якорю (ровно одно
 // вхождение, иначе selftest падает: неуникальный якорь молча снимает соседнюю проверку).
-// Мутант считается пойманным, только если среди нарушений есть ошибка НУЖНОГО правила.
+// Мутант считается пойманным, только если среди нарушений есть ошибка НУЖНОГО правила с НУЖНЫМ
+// сообщением (подстрока msg обязательна, см. stCaught).
 
 const ST_LIGHT = {
   '--lk-bg': '#FFFFFF', '--lk-side': '#F4F6F8', '--lk-sunken': '#EEF1F4', '--lk-surface': '#FFFFFF',
@@ -919,28 +920,29 @@ export function selftestMutants() {
   const R = 'rubezh-1.html';
   const slot = (n, to) => [`${stSlot(n)}`, to];
   return [
-    { name: 'внешний script src', file: I, edits: [slot('s1', '<script src="x.js"></script>')], rule: 'V-01' },
-    { name: 'fetch(', file: I, edits: [slot('s2', "<script>fetch('x');</script>")], rule: 'V-01' },
-    { name: '@import', file: I, edits: [slot('s3', '<style>@import url(x.css);</style>')], rule: 'V-01' },
-    { name: 'http-хост в img', file: I, edits: [slot('s4', '<img src="https://cdn.example.org/a.svg" alt="">')], rule: 'V-01' },
-    { name: 'data:-картинка', file: I, edits: [slot('s5', '<img src="data:image/png;base64,AAAA" alt="">')], rule: 'V-01' },
-    { name: 'iframe', file: I, edits: [slot('s6', '<iframe></iframe>')], rule: 'V-01' },
-    { name: 'дубль id', file: I, edits: [['id="uniq-b"', 'id="uniq-a"']], rule: 'V-02' },
-    { name: 'синтаксис inline-скрипта', file: I, edits: [['var syn=1;', 'var syn=;']], rule: 'V-02' },
-    { name: 'незакрытый тег', file: I, edits: [slot('s7', '<div>')], rule: 'V-02' },
-    { name: 'нет data-screen S-12', file: I, edits: [['data-screen="S-12"', 'data-scr="S-12"']], rule: 'V-03' },
-    { name: 'нет S-07 в SCREEN_MAP', file: I, edits: [["{id:'S-07',", "{xx:'S-07',"]], rule: 'V-03' },
-    { name: 'нет R1-3 в rubezh', file: R, edits: [['data-screen="R1-3"', 'data-scr="R1-3"']], rule: 'V-03' },
-    { name: 'удалён тёмный блок токенов', file: I, edits: [['[data-dir="B"][data-theme="dark"]{', '[data-dir="B"][data-themeX="dark"]{']], rule: 'V-04' },
-    { name: 'нет переключателя темы', file: I, edits: [['data-action="set-theme"', 'data-action="set-themeX"']], rule: 'V-04' },
-    { name: 'нет направления V (index)', file: I, edits: [['[data-dir="V"][data-theme="light"]{', '[data-dir="V"][data-themeX="light"]{'], ['[data-dir="V"][data-theme="dark"]{', '[data-dir="V"][data-themeX="dark"]{']], rule: 'V-04' },
-    { name: 'нет направления V (rubezh)', file: R, edits: [['[data-dir="V"][data-theme="dark"]{', '[data-dir="V"][data-themeX="dark"]{']], rule: 'V-04' },
-    { name: 'нет ключевой строки', file: I, edits: [['<p>Информация о сообщении</p>', '<p>x</p>']], rule: 'V-05' },
-    { name: 'ФИО вне белого списка', file: I, edits: [slot('m1', '<p data-m="n9">Образцов О.О.</p>')], rule: 'V-07' },
-    { name: 'e-mail', file: I, edits: [slot('m2', '<p>user@trackly.example.local</p>')], rule: 'V-07' },
-    { name: 'IPv4', file: I, edits: [slot('m3', '<p>10.20.30.40</p>')], rule: 'V-07' },
-    { name: 'слово «канал» в about', file: I, edits: [slot('about', '<p>канал обновлений</p>')], rule: 'V-08' },
-    { name: 'слово «стабильн» на S-19', file: I, edits: [slot('s19', '<p>стабильная версия</p>')], rule: 'V-08' },
+    { name: 'внешний script src', file: I, edits: [slot('s1', '<script src="x.js"></script>')], rule: 'V-01', msg: '<script src> запрещён' },
+    { name: 'fetch(', file: I, edits: [slot('s2', "<script>fetch('x');</script>")], rule: 'V-01', msg: 'fetch() запрещён' },
+    { name: '@import', file: I, edits: [slot('s3', '<style>@import url(x.css);</style>')], rule: 'V-01', msg: '@import запрещён' },
+    { name: 'http-хост в img', file: I, edits: [slot('s4', '<img src="https://cdn.example.org/a.svg" alt="">')], rule: 'V-01', msg: 'внешняя картинка запрещена' },
+    { name: 'data:-картинка', file: I, edits: [slot('s5', '<img src="data:image/png;base64,AAAA" alt="">')], rule: 'V-01', msg: 'data:-URI запрещён' },
+    { name: 'iframe', file: I, edits: [slot('s6', '<iframe></iframe>')], rule: 'V-01', msg: 'iframe/object/embed/base запрещены' },
+    { name: 'дубль id', file: I, edits: [['id="uniq-b"', 'id="uniq-a"']], rule: 'V-02', msg: 'дубль id="uniq-a"' },
+    { name: 'синтаксис inline-скрипта', file: I, edits: [['var syn=1;', 'var syn=;']], rule: 'V-02', msg: 'синтаксис inline-скрипта' },
+    { name: 'незакрытый тег', file: I, edits: [slot('s7', '<div>')], rule: 'V-02', msg: 'тег <div> не закрыт' },
+    { name: 'нет data-screen S-12', file: I, edits: [['data-screen="S-12"', 'data-scr="S-12"']], rule: 'V-03', msg: 'нет data-screen="S-12"' },
+    { name: 'нет S-07 в SCREEN_MAP', file: I, edits: [["{id:'S-07',", "{xx:'S-07',"]], rule: 'V-03', msg: "нет {id:'S-07'}" },
+    { name: 'нет R1-3 в rubezh', file: R, edits: [['data-screen="R1-3"', 'data-scr="R1-3"']], rule: 'V-03', msg: 'нет data-screen="R1-3"' },
+    { name: 'удалён тёмный блок токенов', file: I, edits: [['[data-dir="B"][data-theme="dark"]{', '[data-dir="B"][data-themeX="dark"]{']], rule: 'V-04', msg: 'у направления «B» нет токенов тёмной темы' },
+    { name: 'нет переключателя темы', file: I, edits: [['data-action="set-theme"', 'data-action="set-themeX"']], rule: 'V-04', msg: 'нет переключателя темы' },
+    { name: 'нет направления V (index)', file: I, edits: [['[data-dir="V"][data-theme="light"]{', '[data-dir="V"][data-themeX="light"]{'], ['[data-dir="V"][data-theme="dark"]{', '[data-dir="V"][data-themeX="dark"]{']], rule: 'V-04', msg: 'нет направления «V»' },
+    { name: 'нет направления V (rubezh)', file: R, edits: [['[data-dir="V"][data-theme="light"]{', '[data-dir="V"][data-themeX="light"]{'], ['[data-dir="V"][data-theme="dark"]{', '[data-dir="V"][data-themeX="dark"]{']], rule: 'V-04', msg: 'нет направления «V»' },
+    { name: 'нет тёмной темы V (rubezh)', file: R, edits: [['[data-dir="V"][data-theme="dark"]{', '[data-dir="V"][data-themeX="dark"]{']], rule: 'V-04', msg: 'у направления «V» нет токенов тёмной темы' },
+    { name: 'нет ключевой строки', file: I, edits: [['<p>Информация о сообщении</p>', '<p>x</p>']], rule: 'V-05', msg: 'нет ключевой строки «Информация о сообщении»' },
+    { name: 'ФИО вне белого списка', file: I, edits: [slot('m1', '<p data-m="n9">Образцов О.О.</p>')], rule: 'V-07', msg: 'ФИО вне белого списка' },
+    { name: 'e-mail', file: I, edits: [slot('m2', '<p>user@trackly.example.local</p>')], rule: 'V-07', msg: 'e-mail недопустим' },
+    { name: 'IPv4', file: I, edits: [slot('m3', '<p>10.20.30.40</p>')], rule: 'V-07', msg: 'IPv4 недопустим' },
+    { name: 'слово «канал» в about', file: I, edits: [slot('about', '<p>канал обновлений</p>')], rule: 'V-08', msg: 'слово «канал»' },
+    { name: 'слово «стабильн» на S-19', file: I, edits: [slot('s19', '<p>стабильная версия</p>')], rule: 'V-08', msg: 'слово «стабильн»' },
     // якорь — целый блок A/light: после поправки Рубежа 1 значение повторяется в трёх направлениях
     {
       name: 'токен --lk-text-3 ниже порога',
@@ -950,13 +952,15 @@ export function selftestMutants() {
         stBlock('.lk-root[data-dir="A"][data-theme="light"]', { ...ST_LIGHT, '--lk-text-3': '#B0B8C0' }),
       ]],
       rule: 'V-09',
+      msg: 'A light: --lk-text-3 на --lk-bg',
     },
-    { name: 'дубль id символа', file: I, edits: [['id="tw-1f44e"', 'id="tw-1f44d"']], rule: 'V-10' },
+    { name: 'дубль id символа', file: I, edits: [['id="tw-1f44e"', 'id="tw-1f44d"']], rule: 'V-10', msg: 'дубль id символа «tw-1f44d»' },
     {
       name: 'нет атрибуции CC-BY 4.0',
       file: I,
       edits: [['графика CC-BY 4.0', 'графика CC-BY 3.0'], ['лицензия CC-BY 4.0', 'лицензия CC-BY 3.0']],
       rule: 'V-10',
+      msg: '«CC-BY 4.0» для Twemoji',
     },
   ];
 }
@@ -968,6 +972,15 @@ export function selftestCounters() {
     { name: 'https в placeholder', file: 'index.html', edits: [[stSlot('s2'), '<input placeholder="https://trackly.example.local/x">']] },
     { name: 'вымышленное ФИО', file: 'index.html', edits: [[stSlot('m1'), '<p>Сидорова А.В.</p>']] },
   ];
+}
+
+/**
+ * Мутант пойман, только если среди ОШИБОК есть нарушение нужного правила И с нужным сообщением:
+ * иначе мутант «нет направления» засчитывался бы соседней под-проверкой того же правила (WR-07).
+ */
+function stCaught(hits, rule, msg) {
+  if (!msg) throw new Error(`мутант правила ${rule} без msg: ожидаемое сообщение обязательно`);
+  return hits.some((h) => h.level === 'error' && h.rule === rule && h.msg.includes(msg));
 }
 
 function stApply(base, edits, label, fails) {
@@ -1001,10 +1014,10 @@ export function selftest() {
     const text = stApply(bases[m.file], m.edits, `мутант «${m.name}»`, fails);
     if (text == null) continue;
     const hits = checkSource(text, { file: m.file, final: m.final ?? true });
-    if (hits.some((h) => h.rule === m.rule && h.level === 'error')) caught++;
+    if (stCaught(hits, m.rule, m.msg)) caught++;
     else {
-      const got = [...new Set(hits.filter((h) => h.level === 'error').map((h) => h.rule))].join(',') || 'ничего';
-      fails.push(`мутант «${m.name}» не пойман правилом ${m.rule} (сработало: ${got})`);
+      const got = hits.filter((h) => h.level === 'error').map((h) => `[${h.rule}] ${h.msg}`).join('; ') || 'ничего';
+      fails.push(`мутант «${m.name}» не пойман правилом ${m.rule} с сообщением «${m.msg}» (сработало: ${got})`);
     }
   }
 
@@ -1033,7 +1046,7 @@ export function selftest() {
     };
     if (quiet(() => main(['--final', `--dir=${tmp}`])) !== 0) fails.push('main(--final) на чистой базе должен вернуть 0');
     fs.writeFileSync(path.join(tmp, 'x.png'), 'x');
-    if (!checkDirFiles(tmp).some((h) => h.rule === 'V-11')) fails.push('мутант «png в каталоге» не пойман V-11');
+    if (!stCaught(checkDirFiles(tmp), 'V-11', 'бинарный файл «.png»')) fails.push('мутант «png в каталоге» не пойман V-11');
     else caught++;
     if (quiet(() => main(['--final', `--dir=${tmp}`])) !== 1) fails.push('main(--final) с png должен вернуть 1');
     fs.rmSync(path.join(tmp, 'x.png'));
@@ -1048,13 +1061,13 @@ export function selftest() {
   if (checkApproval(ST_APPROVAL).length) fails.push('образец APPROVAL должен проходить V-14');
   const apprText = stApply(ST_APPROVAL, [['«утверждаю»', '«ок»']], 'мутант APPROVAL', fails);
   if (apprText != null) {
-    if (checkApproval(apprText).some((h) => h.rule === 'V-14')) caught++;
+    if (stCaught(checkApproval(apprText), 'V-14', 'нет слова «утверждаю»')) caught++;
     else fails.push('мутант «APPROVAL без утверждаю» не пойман V-14');
   }
   // «утверждаю» только в цитате Рубежа 1 — не утверждение прототипа
   const apprR1 = stApply(ST_APPROVAL, [['«утверждаю»', '«ок»'], ['«Направление: А»', '«утверждаю»']], 'мутант APPROVAL R1', fails);
   if (apprR1 != null) {
-    if (checkApproval(apprR1).some((h) => h.rule === 'V-14')) caught++;
+    if (stCaught(checkApproval(apprR1), 'V-14', 'нет слова «утверждаю»')) caught++;
     else fails.push('мутант «утверждаю только в Рубеже 1» не пойман V-14');
   }
 
@@ -1066,7 +1079,7 @@ export function selftest() {
   }
   const dsMiss = ds.replace('- --lk-focus', '- (убрано)');
   if (dsMiss === ds) fails.push('мутант V-15: якорь «- --lk-focus» не найден');
-  else if (checkDsCoverage(bases['index.html'], `${dsMiss}\n${ST_AVATARS.map((_, i) => `--lk-avatar-${i + 1}`).join('\n')}\n`).some((h) => h.rule === 'V-15')) caught++;
+  else if (stCaught(checkDsCoverage(bases['index.html'], `${dsMiss}\n${ST_AVATARS.map((_, i) => `--lk-avatar-${i + 1}`).join('\n')}\n`), 'V-15', '--lk-focus')) caught++;
   else fails.push('мутант «токен не описан в ДС» не пойман V-15');
 
   if (fails.length) {
