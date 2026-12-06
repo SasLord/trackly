@@ -26,7 +26,7 @@ See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 
 Phase: 47 (chat-server-model) — EXECUTING
 Plan: 10 of 10 (все исполнены)
-Status: Phase 47 — исполнена, идут ревью и верификация
+Status: Phase 47 — исполнена, верификация gaps_found 5/6 (CR-01: сессия отключённого читает чат)
 Last activity: 2026-12-05 -- Phase 47: 10/10 планов исполнено (7 волн, последовательно)
 Last activity (prev2): 2026-12-05 -- Phase 48 context gathered (discuss)
 Last activity (prev): 2026-12-05 -- Phase 46 complete (verify passed 3/3)
