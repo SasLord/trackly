@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, untrack, type Snippet } from 'svelte';
+  import Icon from '@trackly/link-design/Icon.svelte';
   import LkSpinner from '@trackly/link-design/LkSpinner.svelte';
   import { getChatHost } from '../host';
   import {
@@ -15,6 +16,7 @@
   import type { ImConversation } from '../types';
   import ChatToastHost from './ChatToastHost.svelte';
   import Composer from './Composer.svelte';
+  import ConversationMenu from './ConversationMenu.svelte';
   import ConversationHeader from './ConversationHeader.svelte';
   import Feed from './Feed.svelte';
   import NewChatModal from './NewChatModal.svelte';
@@ -29,13 +31,13 @@
   let {
     initialConversationId = null,
     headerActions,
-    oncontextmenu,
+    onmembers,
   }: {
     initialConversationId?: number | null;
-    /** Кнопки справа в шапке («Участники», «Ещё»): Планы 31 и 32. */
+    /** Дополнительные кнопки в шапке слева от «Ещё» (кнопка «Участники», План 32). */
     headerActions?: Snippet<[ImConversation]>;
-    /** Правый клик по строке беседы в сайдбаре (меню беседы, План 31). */
-    oncontextmenu?: (c: ImConversation, e: MouseEvent) => void;
+    /** Пункт меню «Участники»: открыть панель участников (План 32). */
+    onmembers?: (c: ImConversation) => void;
   } = $props();
 
   let selectedId = $state<number | null>(null);
@@ -46,6 +48,11 @@
   let composeOpen = $state(false);
   /** Растёт при закрытии диалога «Написать»: сайдбар перезапрашивает людей (общий стор chatPeople). */
   let requery = $state(0);
+  /** Меню беседы «⋯»: кнопка в шапке или правый клик по строке сайдбара. */
+  let menuTarget = $state<{
+    conversation: ImConversation;
+    anchor: HTMLElement | { x: number; y: number };
+  } | null>(null);
 
   let sel = 0;
   let alive = true;
@@ -107,6 +114,18 @@
     void select(c.id);
   }
 
+  function openRowMenu(c: ImConversation, e: MouseEvent): void {
+    menuTarget = { conversation: c, anchor: { x: e.clientX, y: e.clientY } };
+  }
+
+  function openHeaderMenu(c: ImConversation, e: MouseEvent): void {
+    menuTarget = { conversation: c, anchor: e.currentTarget as HTMLElement };
+  }
+
+  function onLeft(id: number): void {
+    if (id === selectedId) closeSelected();
+  }
+
   function retryOpen(): void {
     if (selectedId !== null) void select(selectedId);
   }
@@ -151,6 +170,20 @@
   });
 </script>
 
+{#snippet headerButtons(c: ImConversation)}
+  {@render headerActions?.(c)}
+  <button
+    type="button"
+    class="more"
+    title="Ещё"
+    aria-label="Ещё"
+    aria-haspopup="menu"
+    onclick={(e) => openHeaderMenu(c, e)}
+  >
+    <Icon name="more" size={18} />
+  </button>
+{/snippet}
+
 <div class="shell">
   <div class="side">
     <SidebarPanel
@@ -160,14 +193,14 @@
       loaded={chatConversations.loaded}
       {onopen}
       oncompose={() => (composeOpen = true)}
-      {oncontextmenu}
+      oncontextmenu={openRowMenu}
       {requery}
     />
   </div>
 
   <section class="area" data-chat-area aria-label="Беседа">
     {#if conversation}
-      <ConversationHeader {conversation} actions={headerActions} />
+      <ConversationHeader {conversation} actions={headerButtons} />
       <div class="feed">
         {#if feedReady}
           {#key conversation.id}
@@ -200,6 +233,12 @@
   onClose={closeCompose}
   {onopen}
 />
+<ConversationMenu
+  target={menuTarget}
+  onclose={() => (menuTarget = null)}
+  {onmembers}
+  onleft={onLeft}
+/>
 <ChatToastHost />
 
 <style>
@@ -230,6 +269,28 @@
     flex: 1;
     min-height: 0;
     min-width: 0;
+  }
+
+  .more {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border: 0;
+    border-radius: var(--lk-radius-sm);
+    background: transparent;
+    color: var(--lk-text-2);
+    cursor: pointer;
+  }
+
+  .more:hover {
+    background: var(--lk-sunken);
+  }
+
+  .more:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--lk-focus);
   }
 
   .wait {
