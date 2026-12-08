@@ -6,7 +6,11 @@
 //
 // Правила (комментарии вырезаются):
 //   [L0] ни одного .svelte в link-ui/src — гейт вакуумный, нарушение;
-//   [L1] App.svelte без LinkLogo / Tabs с «Чат» / <aside / <main / заглушки / StatusLine;
+//   [L1] App.svelte: LkRoot, вкладка «Чат», <aside / <main / заглушка, <AboutModal и
+//        подписка link-open-about, onabout у AccountMenu; нет StatusLine / LinkLogo / Tabs kit;
+//        в файлах каркаса нет --tr-* и компонентов kit; в link-ui нет файлов и упоминаний
+//        StatusLine / LinkLogo / formatStatusLine; AboutModal с полями §11.2 и атрибуцией;
+//        [L7] formatDiagnostics выдаёт ожидаемый текст (выполняется транспилированным);
 //   [L2] tauri.conf.json: размеры 1000x700, минимум 720x500, visible:false, имя и бинарник;
 //   [L3] capabilities/main.json: ровно core:default, window-state:default и
 //        core:window:allow-set-background-color (фон окна под тему, quick 261126-rbg);
@@ -24,6 +28,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import vm from 'node:vm';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -56,6 +62,60 @@ function read(root, rel, violations, code) {
   return fs.readFileSync(p, 'utf8');
 }
 
+/** [L7] Транспилирует linkInfo.ts и проверяет formatDiagnostics на образцах (синхронно, vm). */
+function checkDiagnostics(root, violations, need) {
+  const rel = 'link-ui/src/lib/linkInfo.ts';
+  const src = read(root, rel, violations, 'L7');
+  if (src === null) return;
+  let ts;
+  try {
+    ts = createRequire(path.join(REPO, 'link-ui', 'package.json'))('typescript');
+  } catch {
+    violations.push('[L7] не найден typescript в link-ui (pnpm install)');
+    return;
+  }
+  const js = ts.transpileModule(src, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const mod = { exports: {} };
+  try {
+    vm.runInNewContext(js, {
+      module: mod,
+      exports: mod.exports,
+      require: () => ({ invoke: async () => null }),
+    });
+  } catch (e) {
+    violations.push(`[L7] linkInfo.ts не выполнился: ${e.message}`);
+    return;
+  }
+  const fd = mod.exports.formatDiagnostics;
+  if (typeof fd !== 'function') {
+    violations.push('[L7] linkInfo.ts не экспортирует formatDiagnostics');
+    return;
+  }
+  try {
+    const info = { version: '1.2.3', webview: '120.0', install_path: '/opt/link', computer: 'PC-01' };
+    const full = fd(info, 'srv.example');
+    need(
+      full ===
+        'Версия: 1.2.3\nWebView2: 120.0\nПапка программы: /opt/link\nСервер: srv.example\nКомпьютер: PC-01',
+      `[L7] formatDiagnostics: неожиданный текст «${full}»`,
+    );
+    const noWv = fd({ ...info, webview: null }, null);
+    need(
+      !noWv.includes('WebView2') && noWv.includes('Сервер: —'),
+      '[L7] formatDiagnostics: без WebView2 строки нет, пустой сервер — тире',
+    );
+    const none = fd(null, null);
+    need(
+      none === 'Версия: —\nПапка программы: —\nСервер: —\nКомпьютер: —',
+      `[L7] formatDiagnostics(null): «${none}»`,
+    );
+  } catch (e) {
+    violations.push(`[L7] formatDiagnostics бросил исключение: ${e.message}`);
+  }
+}
+
 /** Возвращает { violations, checks }. */
 export function check(root) {
   const violations = [];
@@ -73,19 +133,76 @@ export function check(root) {
   const app = read(root, 'link-ui/src/App.svelte', violations, 'L1');
   if (app !== null) {
     const a = stripComments(app);
-    need(/<LinkLogo[\s/>]/.test(a), '[L1] App.svelte: нет LinkLogo');
-    need(
-      /<Tabs[\s\S]*?\/>/.test(a) && /label:\s*'Чат'/.test(a),
-      '[L1] App.svelte: нет вкладки «Чат»',
-    );
+    need(/<LkRoot[\s>]/.test(a), '[L1] App.svelte: нет корня LkRoot');
+    need(/<button[^>]*role="tab"[^>]*>Чат<\/button>/.test(a), '[L1] App.svelte: нет вкладки «Чат»');
     need(/<aside[\s>]/.test(a), '[L1] App.svelte: нет <aside');
     need(/<main[\s>]/.test(a), '[L1] App.svelte: нет <main');
     need(a.includes('Здесь скоро будет чат'), '[L1] App.svelte: нет заглушки чата');
-    need(/<StatusLine[\s/>]/.test(a), '[L1] App.svelte: нет StatusLine');
+    need(!/<StatusLine[\s/>]|<LinkLogo[\s/>]/.test(a), '[L1] App.svelte: служебная строка или LinkLogo вернулись');
+    need(!/<Tabs[\s/>]/.test(a), '[L1] App.svelte: Tabs из kit вместо примитивов link-design');
+    need(/<AboutModal[\s/>]/.test(a), '[L1] App.svelte: нет <AboutModal');
+    need(
+      /listen\s*(<[^>]*>)?\s*\(\s*'link-open-about'/.test(a),
+      '[L1] App.svelte: нет подписки на событие link-open-about',
+    );
+    need(/<AccountMenu[\s\S]*?\bonabout=/.test(a), '[L1] App.svelte: AccountMenu без onabout');
     need(/\bscreenFor\s*\(/.test(a), '[L5] App.svelte: экран выбирается не через screenFor');
     need(/<AccountMenu[\s/>]/.test(a), '[L5] App.svelte: нет AccountMenu');
     need(/<OfflineBanner[\s/>]/.test(a), '[L5] App.svelte: нет OfflineBanner');
   }
+
+  // Файлы каркаса целиком на --lk-*: ни --tr-*, ни компонентов kit (D-09).
+  for (const rel of [
+    'link-ui/src/App.svelte',
+    'link-ui/src/components/AccountMenu.svelte',
+    'link-ui/src/components/OfflineBanner.svelte',
+    'link-ui/src/components/AboutModal.svelte',
+  ]) {
+    const t = read(root, rel, violations, 'L1');
+    if (t === null) continue;
+    const c = stripComments(t);
+    need(!/var\(--tr-/.test(c), `[L1] ${rel}: токены --tr-* в каркасе`);
+    need(!/@trackly\/kit\/components\//.test(c), `[L1] ${rel}: компонент kit в каркасе`);
+  }
+
+  const menu = read(root, 'link-ui/src/components/AccountMenu.svelte', violations, 'L1');
+  if (menu !== null) {
+    const m = stripComments(menu);
+    need(
+      />О программе<\/button>/.test(m) && /\bonabout\b/.test(m),
+      '[L1] AccountMenu: нет пункта «О программе» с onabout',
+    );
+  }
+
+  const about = read(root, 'link-ui/src/components/AboutModal.svelte', violations, 'L1');
+  if (about !== null) {
+    const m = stripComments(about);
+    for (const need_ of [
+      'Скопировать диагностику',
+      'Скопировано',
+      'Эмодзи: Twemoji, лицензия CC-BY 4.0',
+      'Папка программы',
+      'Компьютер',
+      'LkModal',
+      'setTimeout(() => (copied = false), 2000)',
+    ])
+      need(m.includes(need_), `[L1] AboutModal: нет «${need_}»`);
+  }
+
+  for (const gone of ['StatusLine', 'LinkLogo']) {
+    need(
+      !fs.existsSync(path.join(srcDir, 'components', `${gone}.svelte`)),
+      `[L1] вернулся файл ${gone}.svelte`,
+    );
+  }
+  for (const f of files.filter((x) => /\.(svelte|ts)$/.test(x))) {
+    need(
+      !/StatusLine|LinkLogo|formatStatusLine/.test(stripComments(fs.readFileSync(f, 'utf8'))),
+      `[L1] ${path.relative(root, f)}: упоминание StatusLine / LinkLogo / formatStatusLine`,
+    );
+  }
+
+  checkDiagnostics(root, violations, need);
 
   const confText = read(root, 'crates/link-app/tauri.conf.json', violations, 'L2');
   if (confText !== null) {
@@ -162,10 +279,28 @@ function copyTree(root) {
 
 function selftest() {
   const mutants = [
-    ['L1', 'link-ui/src/App.svelte', "label: 'Чат'", "label: 'Беседы'"],
+    ['L1', 'link-ui/src/App.svelte', '>Чат</button>', '>Беседы</button>'],
     ['L1', 'link-ui/src/App.svelte', '<aside', '<div'],
     ['L1', 'link-ui/src/App.svelte', 'Здесь скоро будет чат', 'Пусто'],
-    ['L1', 'link-ui/src/App.svelte', '<StatusLine />', ''],
+    ['L1', 'link-ui/src/App.svelte', '<LkRoot dir={DEFAULT_DIR}', '<div data-dir={DEFAULT_DIR}'],
+    ['L1', 'link-ui/src/App.svelte', '<main class="content">', '<main class="content"><StatusLine />'],
+    [
+      'L1',
+      'link-ui/src/App.svelte',
+      "import AccountMenu from './components/AccountMenu.svelte';",
+      "import AccountMenu from './components/AccountMenu.svelte';\n  import Tabs from '@trackly/kit/components/Tabs.svelte';",
+    ],
+    ['L1', 'link-ui/src/App.svelte', "'link-open-about'", "'link-open-abou'"],
+    ['L1', 'link-ui/src/App.svelte', '<AboutModal open', '<div data-open'],
+    ['L1', 'link-ui/src/App.svelte', 'onabout={() => (aboutOpen = true)}', ''],
+    ['L1', 'link-ui/src/App.svelte', 'border-bottom: 2px solid var(--lk-accent);', 'border-bottom: 2px solid var(--tr-accent);'],
+    ['L1', 'link-ui/src/components/AccountMenu.svelte', '>О программе</button>', '>Сведения</button>'],
+    ['L1', 'link-ui/src/components/AboutModal.svelte', 'Эмодзи: Twemoji', 'Эмодзи: Emoji'],
+    ['L1', 'link-ui/src/components/AboutModal.svelte', "'Скопировано'", "'Готово'"],
+    ['L1', 'link-ui/src/lib/linkInfo.ts', 'export function formatDiagnostics', 'export function formatStatusLine'],
+    ['L7', 'link-ui/src/lib/linkInfo.ts', '`Сервер: ${orDash(server)}`', '`Адрес: ${orDash(server)}`'],
+    ['L7', 'link-ui/src/lib/linkInfo.ts', 'if (info?.webview)', 'if (true)'],
+    ['L7', 'link-ui/src/lib/linkInfo.ts', 'return v && v.trim() ? v : \'—\'', 'return v ?? \'\''],
     ['L5', 'link-ui/src/App.svelte', 'screenFor(st)', 'String(st)'],
     ['L5', 'link-ui/src/App.svelte', '<AccountMenu', '<div'],
     ['L5', 'link-ui/src/App.svelte', '<OfflineBanner />', ''],
