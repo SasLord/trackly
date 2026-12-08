@@ -11,6 +11,8 @@ import ReportsPage from './pages/ReportsPage.svelte';
 import UsersPage from './pages/UsersPage.svelte';
 import LinkPage from './features/link/LinkPage.svelte';
 import SettingsPage from './pages/SettingsPage.svelte';
+import ChatScreen from './features/chat/ChatScreen.svelte';
+import { isTauri } from '@trackly/transport/transport.svelte';
 import NotFound from './pages/NotFound.svelte';
 import LoginPage from './features/auth/LoginPage.svelte';
 import EmployeeDevicesPage from './features/employee/EmployeeDevicesPage.svelte';
@@ -31,6 +33,8 @@ export const routes = {
   '/reports': ReportsPage,
   '/users': UsersPage,
   '/link': LinkPage,
+  // Чат только в браузере; в десктопе (isTauri) маршрут отдаёт NotFound (T-48-25-01).
+  '/chat': isTauri ? NotFound : ChatScreen,
   '/settings': SettingsPage,
   '/showcase': ComponentShowcasePage,
   '*': NotFound,
@@ -43,6 +47,7 @@ export const employeeRoutes = {
   '/': RequestsPage,
   '/requests': RequestsPage,
   '/devices': EmployeeDevicesPage,
+  '/chat': ChatScreen,
   '/access-denied': AccessDenied,
   '*': AccessDenied,
 } as const;

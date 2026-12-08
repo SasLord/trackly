@@ -35,6 +35,7 @@ const EXPECTED = [
   ['/', 'RequestsPage'],
   ['/requests', 'RequestsPage'],
   ['/devices', 'EmployeeDevicesPage'],
+  ['/chat', 'ChatScreen'],
   ['/access-denied', 'AccessDenied'],
   ['*', 'AccessDenied'],
 ];
@@ -43,6 +44,7 @@ const IMPORTS = {
   EmployeeDevicesPage: './features/employee/EmployeeDevicesPage.svelte',
   RequestsPage: './pages/RequestsPage.svelte',
   AccessDenied: './pages/AccessDenied.svelte',
+  ChatScreen: './features/chat/ChatScreen.svelte',
 };
 
 function extractBalanced(src, openIdx, open, close) {
@@ -171,6 +173,16 @@ function selftest() {
       "добавлен '/devices-admin'",
       mutate(src, DEV, `${DEV}  '/devices-admin': DevicesPage,\n`, 'add-devices-admin'),
       /\[R2\] лишний ключ '\/devices-admin'/,
+    ],
+    [
+      "удалён '/chat'",
+      mutate(src, "  '/chat': ChatScreen,\n", '', 'rm-chat'),
+      /\[R3\] нет записи '\/chat'/,
+    ],
+    [
+      "'/chat' → NotFound",
+      mutate(src, "  '/chat': ChatScreen,\n", "  '/chat': NotFound,\n", 'chat-notfound'),
+      /\[R3\] '\/chat' → NotFound/,
     ],
     [
       "'*' → NotFound вместо AccessDenied",

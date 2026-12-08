@@ -7,9 +7,13 @@
   import ThemeSwitcher from '@trackly/kit/components/ThemeSwitcher.svelte';
   import { apiCall } from '@trackly/transport/client';
   import UnreadBadge from '@trackly/kit/components/UnreadBadge.svelte';
+  import { isTauri } from '@trackly/transport/transport.svelte';
+  import { chatUnreadTotal } from '../chat/chatBadge.svelte';
   import { unreadStore } from '../requests/chat/unreadStore.svelte';
 
-  const visibleItems = $derived(getVisibleItems((authStore.user?.role as UserRole | null) ?? null));
+  const visibleItems = $derived(
+    getVisibleItems((authStore.user?.role as UserRole | null) ?? null, isTauri),
+  );
 
   const ROLE_LABELS: Record<UserRole, string> = {
     admin: 'Администратор',
@@ -60,6 +64,8 @@
             <span class="nav-label">{entry.label}</span>
             {#if entry.counter === 'requestsUnread'}
               <UnreadBadge count={unreadStore.requestsWithUnread} label="Заявок с непрочитанным" />
+            {:else if entry.counter === 'chatUnread'}
+              <UnreadBadge count={chatUnreadTotal()} label="Непрочитанных сообщений" />
             {/if}
           </a>
         </li>

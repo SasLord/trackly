@@ -5,6 +5,7 @@
   import { startChatRealtime } from '../requests/chat/chatNotifications.svelte';
   import { notifyEntitiesChanged } from '$lib/stores/placeContentEvents.svelte';
   import type { WsEvent } from '../../bindings-phase6';
+  import { startChatBadge, stopChatBadge } from '../chat/chatBadge.svelte';
   import Sidebar from './Sidebar.svelte';
   import { sidebarNav, closeNav } from './layout-state.svelte';
 
@@ -53,12 +54,14 @@
     const unsubscribe = onWsEvent(handleEntitiesWsEvent);
     const unsubscribeResync = onWsResync(handleResync);
     const stopChat = startChatRealtime();
+    startChatBadge();
 
     return () => {
       disposed = true;
       unsubscribe();
       unsubscribeResync();
       stopChat();
+      stopChatBadge();
       unlisten?.();
     };
   });

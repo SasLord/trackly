@@ -8,13 +8,13 @@ export type SidebarItem = {
   /** If set, only users with one of these roles see this item. Omit = visible to all. */
   roles?: UserRole[];
   /** Серверный счётчик у пункта (Фаза 41.5). */
-  counter?: 'requestsUnread';
+  counter?: 'requestsUnread' | 'chatUnread';
 };
 export type SidebarDivider = { kind: 'divider' };
 export type SidebarEntry = SidebarItem | SidebarDivider;
 
-// PINNED: 14 items + 4 dividers = 18 entries — source of truth per UI-SPEC §Copywriting Sidebar.
-// Dividers after: Места (entry 4), Акты (entry 8), Заявки (entry 12), Link (entry 16).
+// PINNED: 15 items + 4 dividers = 19 entries — source of truth per UI-SPEC §Copywriting Sidebar.
+// Dividers after: Места (entry 4), Акты (entry 8), Чат (entry 13), Link (entry 17).
 export const SIDEBAR_ITEMS: SidebarEntry[] = [
   { kind: 'item', route: '/', label: 'Дашборд', phase: 7 },
   { kind: 'item', route: '/map', label: 'Карта', phase: 'v2' },
@@ -27,6 +27,7 @@ export const SIDEBAR_ITEMS: SidebarEntry[] = [
   { kind: 'item', route: '/printers', label: 'Принтеры', phase: 6 },
   { kind: 'item', route: '/cartridges', label: 'Картриджи' },
   { kind: 'item', route: '/requests', label: 'Заявки', phase: 6, counter: 'requestsUnread' },
+  { kind: 'item', route: '/chat', label: 'Чат', phase: 48, counter: 'chatUnread' },
   { kind: 'divider' },
   { kind: 'item', route: '/reports', label: 'Отчёты', phase: 7 },
   { kind: 'item', route: '/users', label: 'Пользователи', phase: 5, roles: ['admin'] },
@@ -39,11 +40,14 @@ export const SIDEBAR_ITEMS: SidebarEntry[] = [
 /**
  * Returns sidebar entries visible to the given role.
  * Items without a `roles` field are visible to everyone.
+ * В десктопе (`isTauri`, передаёт Sidebar) пункт «Чат» скрыт (T-48-25-01).
  * Dividers adjacent to hidden items are preserved (cosmetic—layout handles them).
  */
-export function getVisibleItems(role: UserRole | null): SidebarEntry[] {
+export function getVisibleItems(role: UserRole | null, isTauri = false): SidebarEntry[] {
   return SIDEBAR_ITEMS.filter((entry) => {
     if (entry.kind === 'divider') return true;
+    // Чат в десктопе скрыт (T-48-25-01).
+    if (isTauri && entry.route === '/chat') return false;
     if (!entry.roles) return true;
     if (role === null) return false;
     return entry.roles.includes(role);
