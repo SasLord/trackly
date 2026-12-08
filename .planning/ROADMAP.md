@@ -113,7 +113,7 @@
 | 45.1. Доставка обновлений Link и удобство «Компьютеров» | v1.5 | 14/14 | Complete   | 2026-12-04 |
 | 46. Дизайн-прототипы чата и Link | v1.5 | 16/16 | Complete | 2026-12-05 |
 | 47. Чат — серверная модель | v1.5 | 18/18 | Complete    | 2026-12-08 |
-| 48. Чат — UI-ядро (браузер) | v1.5 | 9/33 | In Progress|  |
+| 48. Чат — UI-ядро (браузер) | v1.5 | 10/33 | In Progress|  |
 | 49. Редактор, эмодзи и вложения | v1.5 | 0/? | Not started | - |
 | 50. Операции над сообщениями | v1.5 | 0/? | Not started | - |
 | 51. Link — чат и уведомления | v1.5 | 0/? | Not started | - |
@@ -687,7 +687,7 @@ Plans:
 
 **Wave 10** *(blocked on Wave 9 completion)*
 
-- [ ] 48-10-PLAN.md — Пакет link-design: генератор токенов --lk-*, гейт паритета check-lk-tokens
+- [x] 48-10-PLAN.md — Пакет link-design: генератор токенов --lk-*, гейт паритета check-lk-tokens
 
 **Wave 11** *(blocked on Wave 10 completion)*
 
