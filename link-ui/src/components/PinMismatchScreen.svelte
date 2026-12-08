@@ -1,9 +1,9 @@
 <script lang="ts">
   // UI-SPEC §6.4 (D-07): только ошибка и сведения для администратора.
   // Ни полей входа, ни кода приглашения, ни способа принять новый сертификат.
-  import AuthShell from '@trackly/kit/components/AuthShell.svelte';
-  import Button from '@trackly/kit/components/Button.svelte';
-  import LinkMark from '@trackly/link-design/LinkMark.svelte';
+  import ServiceCard from './ServiceCard.svelte';
+  import LkButton from '@trackly/link-design/LkButton.svelte';
+  import Icon from '@trackly/link-design/Icon.svelte';
   import AdminPinBlock, { formatFingerprint } from './AdminPinBlock.svelte';
   import ResetEnrollmentModal from './ResetEnrollmentModal.svelte';
   import { recheckPin, quit } from '../lib/linkApi';
@@ -55,20 +55,9 @@
   });
 </script>
 
-<AuthShell maxWidth={400}>
-  <div class="logo"><LinkMark variant={3} size={24} title="Link" /></div>
+<ServiceCard>
   <div class="icon" aria-hidden="true">
-    <!-- 32px: иконка-предупреждение по UI-SPEC §6.4; размер задан атрибутом SVG, не CSS -->
-    <svg viewBox="0 0 24 24" width="32" height="32" fill="none">
-      <path
-        d="M12 3 2 20h20L12 3Z"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linejoin="round"
-      />
-      <path d="M12 10v5" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
-      <circle cx="12" cy="17.5" r="1.2" fill="currentColor" />
-    </svg>
+    <Icon name="warning" size={32} />
   </div>
   <h1 class="title" tabindex="-1">Сертификат сервера изменился</h1>
   <p class="text" role="alert">
@@ -79,61 +68,54 @@
   <AdminPinBlock {server} {expected} {got} />
 
   <div class="actions">
-    <Button variant="secondary" onclick={copyDetails}>
+    <LkButton variant="secondary" onclick={copyDetails}>
       {copied ? 'Скопировано' : 'Скопировать сведения'}
-    </Button>
-    <Button variant="primary" loading={checking} onclick={check}>Проверить снова</Button>
+    </LkButton>
+    <LkButton variant="primary" loading={checking} onclick={check}>Проверить снова</LkButton>
   </div>
   <p class="server">Сервер: {server}</p>
   <div class="reset">
     {#if resetAvailable}
       <!-- D-07: пин не обходится, новый код приносит собственный отпечаток -->
-      <Button variant="ghost" onclick={() => (resetOpen = true)}>Подключиться заново</Button>
+      <LkButton variant="ghost" onclick={() => (resetOpen = true)}>Подключиться заново</LkButton>
     {:else}
       <p class="note">Подключение задано администратором. Сменить сервер можно только у него.</p>
     {/if}
   </div>
   {#if showQuit}
     <div class="quit">
-      <Button variant="link" onclick={() => quit().catch(() => {})}>Закрыть Link</Button>
+      <LkButton variant="link" onclick={() => quit().catch(() => {})}>Закрыть Link</LkButton>
     </div>
   {/if}
-</AuthShell>
+</ServiceCard>
 <ResetEnrollmentModal open={resetOpen} onClose={() => (resetOpen = false)} />
 
 <style lang="scss">
-  .logo {
-    color: var(--lk-accent);
-    display: flex;
-    justify-content: center;
-    margin-bottom: var(--tr-space-md);
-  }
-
   .icon {
     display: flex;
     justify-content: center;
-    margin-bottom: var(--tr-space-sm);
-    color: var(--tr-danger);
+    margin-bottom: var(--lk-space-3);
+    color: var(--lk-danger-text);
   }
 
   .title {
-    margin: 0 0 var(--tr-space-md);
-    font-size: var(--tr-font-size-h3);
-    font-weight: var(--tr-font-weight-semibold);
-    color: var(--tr-text-primary);
+    margin: 0 0 var(--lk-space-4);
+    font-size: var(--lk-fs-heading);
+    font-weight: 600;
+    color: var(--lk-text);
     text-align: center;
   }
 
   .text {
-    margin: 0 0 var(--tr-space-md);
-    font-size: var(--tr-font-size-body);
-    color: var(--tr-text-primary);
+    margin: 0 0 var(--lk-space-4);
+    font-size: var(--lk-fs-body);
+    color: var(--lk-text);
   }
 
   .actions {
     display: flex;
-    gap: var(--tr-space-xs);
-    margin-top: var(--tr-space-md);
+    gap: var(--lk-space-2);
+    margin-top: var(--lk-space-4);
 
     > :global(*) {
       flex: 1;
@@ -141,28 +123,28 @@
   }
 
   .server {
-    margin: var(--tr-space-md) 0 0;
-    font-size: var(--tr-font-size-caption);
-    color: var(--tr-text-tertiary);
+    margin: var(--lk-space-4) 0 0;
+    font-size: var(--lk-fs-caption);
+    color: var(--lk-text-3);
     text-align: center;
   }
 
   .reset {
     display: flex;
     justify-content: center;
-    margin-top: var(--tr-space-xs);
+    margin-top: var(--lk-space-2);
     text-align: center;
   }
 
   .note {
     margin: 0;
-    font-size: var(--tr-font-size-caption);
-    color: var(--tr-text-secondary);
+    font-size: var(--lk-fs-caption);
+    color: var(--lk-text-2);
   }
 
   .quit {
     display: flex;
     justify-content: center;
-    margin-top: var(--tr-space-md);
+    margin-top: var(--lk-space-4);
   }
 </style>

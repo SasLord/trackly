@@ -1,9 +1,8 @@
 <script lang="ts">
   // UI-SPEC §6.2: экран «Подключение…» (старт и автовход). Кнопок нет.
-  import AuthShell from '@trackly/kit/components/AuthShell.svelte';
-  import Spinner from '@trackly/kit/components/Spinner.svelte';
-  import Button from '@trackly/kit/components/Button.svelte';
-  import LinkMark from '@trackly/link-design/LinkMark.svelte';
+  import ServiceCard from './ServiceCard.svelte';
+  import LkSpinner from '@trackly/link-design/LkSpinner.svelte';
+  import LkButton from '@trackly/link-design/LkButton.svelte';
   import { quit } from '../lib/linkApi';
 
   interface Props {
@@ -20,10 +19,9 @@
   const { phase = 'server', server, slow = false, showQuit = false }: Props = $props();
 </script>
 
-<AuthShell maxWidth={400}>
-  <div class="logo"><LinkMark variant={3} size={24} title="Link" /></div>
+<ServiceCard>
   <div class="body" role="status" aria-live="polite">
-    <Spinner size="lg" />
+    <LkSpinner size={24} />
     <p class="text">
       {phase === 'sso' ? 'Выполняется автоматический вход…' : 'Подключение к серверу…'}
     </p>
@@ -36,48 +34,42 @@
   {/if}
   {#if showQuit}
     <div class="quit">
-      <Button variant="link" onclick={() => quit().catch(() => {})}>Закрыть Link</Button>
+      <LkButton variant="link" onclick={() => quit().catch(() => {})}>Закрыть Link</LkButton>
     </div>
   {/if}
-</AuthShell>
+</ServiceCard>
 
 <style lang="scss">
-  .logo {
-    color: var(--lk-accent);
-    display: flex;
-    justify-content: center;
-    margin-bottom: var(--tr-space-md);
-  }
-
   .body {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: var(--tr-space-sm);
+    gap: var(--lk-space-3);
+    color: var(--lk-accent);
   }
 
   .text {
     margin: 0;
-    font-size: var(--tr-font-size-body);
-    color: var(--tr-text-secondary);
+    font-size: var(--lk-fs-body);
+    color: var(--lk-text-2);
     text-align: center;
   }
 
   .caption,
   .server {
     margin: 0;
-    font-size: var(--tr-font-size-caption);
-    color: var(--tr-text-tertiary);
+    font-size: var(--lk-fs-caption);
+    color: var(--lk-text-3);
     text-align: center;
   }
 
   .server {
-    margin-top: var(--tr-space-md);
+    margin-top: var(--lk-space-4);
   }
 
   .quit {
     display: flex;
     justify-content: center;
-    margin-top: var(--tr-space-md);
+    margin-top: var(--lk-space-4);
   }
 </style>

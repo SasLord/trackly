@@ -1,8 +1,9 @@
 <script lang="ts">
   // G-4: подтверждение сброса подключения (T-44-G4-04). Фокус по умолчанию на «Отмена».
   // Запрет при машинном конфиге держит ядро (reset_forbidden); UI лишь скрывает пункт.
-  import Modal from '@trackly/kit/components/Modal.svelte';
-  import Button from '@trackly/kit/components/Button.svelte';
+  import { tick } from 'svelte';
+  import LkModal from '@trackly/link-design/LkModal.svelte';
+  import LkButton from '@trackly/link-design/LkButton.svelte';
   import { resetEnrollment } from '../lib/linkApi';
 
   interface Props {
@@ -19,6 +20,14 @@
     if (open) error = null;
   });
 
+  // Фокус по умолчанию на «Отмена»: LkModal фокусирует первый элемент, перебиваем после него.
+  $effect(() => {
+    if (!open) return;
+    void tick().then(() => {
+      document.querySelector<HTMLElement>('.reset-cancel button')?.focus();
+    });
+  });
+
   async function doReset() {
     busy = true;
     error = null;
@@ -33,11 +42,10 @@
   }
 </script>
 
-<Modal
+<LkModal
   {open}
   title="Подключиться заново?"
-  size="md"
-  initialFocus=".reset-cancel button"
+  width={480}
   onClose={() => {
     if (!busy) onClose();
   }}
@@ -51,22 +59,22 @@
   {/if}
   {#snippet footer()}
     <span class="reset-cancel">
-      <Button variant="secondary" disabled={busy} onclick={onClose}>Отмена</Button>
+      <LkButton variant="secondary" disabled={busy} onclick={onClose}>Отмена</LkButton>
     </span>
-    <Button variant="destructive" loading={busy} onclick={doReset}>Подключиться заново</Button>
+    <LkButton variant="danger" loading={busy} onclick={doReset}>Подключиться заново</LkButton>
   {/snippet}
-</Modal>
+</LkModal>
 
 <style lang="scss">
   .body {
     margin: 0;
-    font-size: var(--tr-font-size-body);
-    color: var(--tr-text-primary);
+    font-size: var(--lk-fs-body);
+    color: var(--lk-text);
   }
 
   .error {
-    margin: var(--tr-space-sm) 0 0;
-    font-size: var(--tr-font-size-body);
-    color: var(--tr-danger-text);
+    margin: var(--lk-space-2) 0 0;
+    font-size: var(--lk-fs-body);
+    color: var(--lk-danger-text);
   }
 </style>

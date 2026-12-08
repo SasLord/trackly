@@ -8,11 +8,10 @@
 <script lang="ts">
   // UI-SPEC §6.3 (D-03): первая настройка по коду приглашения.
   // Кнопки принятия отпечатка и ручного ввода отпечатка нет: пин берётся только из кода.
-  import AuthShell from '@trackly/kit/components/AuthShell.svelte';
-  import FormField from '@trackly/kit/components/FormField.svelte';
-  import Input from '@trackly/kit/components/Input.svelte';
-  import Button from '@trackly/kit/components/Button.svelte';
-  import LinkMark from '@trackly/link-design/LinkMark.svelte';
+  import ServiceCard from './ServiceCard.svelte';
+  import Field from './Field.svelte';
+  import LkCallout from '@trackly/link-design/LkCallout.svelte';
+  import LkButton from '@trackly/link-design/LkButton.svelte';
   import AdminPinBlock from './AdminPinBlock.svelte';
   import { submitInvite, quit } from '../lib/linkApi';
 
@@ -64,8 +63,7 @@
   });
 </script>
 
-<AuthShell maxWidth={400}>
-  <div class="logo"><LinkMark variant={3} size={24} title="Link" /></div>
+<ServiceCard>
   <h1 class="title" tabindex="-1">Подключение к Trackly</h1>
   <p class="lead">
     Введите код приглашения. Его выдаёт администратор Trackly. Код нужен один раз — для подключения
@@ -78,86 +76,60 @@
       submit();
     }}
   >
-    <FormField
-      label="Код приглашения"
+    <Field
       id="invite-code"
+      label="Код приглашения"
       error={fieldError}
       hint="Вставьте код целиком — так, как его прислал администратор."
-    >
-      {#snippet children({ describedBy, invalid })}
-        <!-- spellcheck наследуется от предка; сам Input его не пробрасывает -->
-        <div spellcheck="false">
-          <Input
-            id="invite-code"
-            type="text"
-            mono
-            bind:value={code}
-            disabled={loading}
-            {invalid}
-            aria-describedby={describedBy}
-            autocomplete="off"
-          />
-        </div>
-      {/snippet}
-    </FormField>
+      bind:value={code}
+      disabled={loading}
+      mono
+      autocomplete="off"
+      spellcheck={false}
+    />
 
     {#if pinFailed}
-      <div class="callout" role="alert">
+      <LkCallout tone="danger">
         Сервер не прошёл проверку подлинности. Ничего не сохранено. Обратитесь к администратору.
-      </div>
+      </LkCallout>
       {#if pinDetails}
         <AdminPinBlock {...pinDetails} />
       {/if}
     {/if}
 
-    <Button type="submit" variant="primary" {loading}>Подключить</Button>
+    <LkButton type="submit" variant="primary" {loading}>Подключить</LkButton>
   </form>
   {#if showQuit}
     <div class="quit">
-      <Button variant="link" onclick={() => quit().catch(() => {})}>Закрыть Link</Button>
+      <LkButton variant="link" onclick={() => quit().catch(() => {})}>Закрыть Link</LkButton>
     </div>
   {/if}
-</AuthShell>
+</ServiceCard>
 
 <style lang="scss">
-  .logo {
-    color: var(--lk-accent);
-    display: flex;
-    justify-content: center;
-    margin-bottom: var(--tr-space-md);
-  }
-
   .title {
-    margin: 0 0 var(--tr-space-xl);
-    font-size: var(--tr-font-size-h3);
-    font-weight: var(--tr-font-weight-semibold);
-    color: var(--tr-text-primary);
+    margin: 0 0 var(--lk-space-5);
+    font-size: var(--lk-fs-heading);
+    font-weight: 600;
+    color: var(--lk-text);
     text-align: center;
   }
 
   .lead {
-    margin: 0 0 var(--tr-space-md);
-    font-size: var(--tr-font-size-body);
-    color: var(--tr-text-secondary);
+    margin: 0 0 var(--lk-space-4);
+    font-size: var(--lk-fs-body);
+    color: var(--lk-text-2);
   }
 
   .form {
     display: flex;
     flex-direction: column;
-    gap: var(--tr-space-md);
-  }
-
-  .callout {
-    padding: var(--tr-space-sm) var(--tr-space-md);
-    background: var(--tr-danger-soft);
-    color: var(--tr-danger-text);
-    border-radius: var(--tr-radius-md);
-    font-size: var(--tr-font-size-body);
+    gap: var(--lk-space-4);
   }
 
   .quit {
     display: flex;
     justify-content: center;
-    margin-top: var(--tr-space-md);
+    margin-top: var(--lk-space-4);
   }
 </style>

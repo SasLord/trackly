@@ -15,6 +15,8 @@
 //   [L3] capabilities/main.json: ровно core:default, window-state:default и
 //        core:window:allow-set-background-color (фон окна под тему, quick 261126-rbg);
 //   [L5] App.svelte не использует screenFor / <AccountMenu / <OfflineBanner (план 44-13);
+//   [L8] во ВСЕХ .svelte link-ui/src нет var(--tr-*, компонентов kit, hex/rgba в <style>;
+//        ключевые строки служебных экранов из fixtures/screen-texts.json на месте (план 48-29);
 //   [L6] в link-ui/src есть «Доверять» (кнопки принятия сертификата нет нигде, D-07);
 //   [L4] в link-ui/src есть {@html, fetch(, XMLHttpRequest, WebSocket (сети в webview нет, ADR 0002).
 // Отсутствие файла — нарушение, не SKIP.
@@ -204,6 +206,41 @@ export function check(root) {
 
   checkDiagnostics(root, violations, need);
 
+  // [L8] вся link-ui/src на --lk-*, без kit; тексты служебных экранов сохранены.
+  for (const f of svelte) {
+    const rel = path.relative(root, f);
+    const c = stripComments(fs.readFileSync(f, 'utf8'));
+    need(!/var\(--tr-/.test(c), `[L8] ${rel}: токены --tr-*`);
+    need(!/@trackly\/kit\/components\//.test(c), `[L8] ${rel}: компонент kit`);
+    const style = [...c.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((m) => m[1]).join('\n');
+    need(
+      !/#[0-9a-fA-F]{3,8}\b|rgba?\(/.test(style),
+      `[L8] ${rel}: hex или rgba в <style> (только var(--lk-*))`,
+    );
+  }
+  const textsRel = 'link-ui/scripts/fixtures/screen-texts.json';
+  const textsRaw = read(root, textsRel, violations, 'L8');
+  if (textsRaw !== null) {
+    const norm = (s) => s.replace(/\s+/g, ' ').trim();
+    try {
+      const fx = JSON.parse(textsRaw);
+      let n = 0;
+      for (const [name, strings] of Object.entries(fx)) {
+        if (name.startsWith('_')) continue;
+        const src = read(root, `link-ui/src/components/${name}`, violations, 'L8');
+        if (src === null) continue;
+        const body = norm(stripComments(src));
+        for (const s of strings) {
+          n++;
+          need(body.includes(norm(s)), `[L8] ${name}: нет строки «${s}»`);
+        }
+      }
+      need(n >= 40, `[L8] фикстура screen-texts.json почти пуста (${n} строк)`);
+    } catch {
+      violations.push('[L8] screen-texts.json не разобрался как JSON');
+    }
+  }
+
   const confText = read(root, 'crates/link-app/tauri.conf.json', violations, 'L2');
   if (confText !== null) {
     try {
@@ -266,6 +303,7 @@ function copyTree(root) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'link-layout-'));
   for (const rel of [
     'link-ui/src',
+    'link-ui/scripts/fixtures/screen-texts.json',
     'crates/link-app/tauri.conf.json',
     'crates/link-app/capabilities/main.json',
   ]) {
@@ -326,6 +364,26 @@ function selftest() {
       '"core:default",',
       '"core:default","fs:default",',
     ],
+    ['L8', 'link-ui/src/components/SetupScreen.svelte', 'Подключение к Trackly', 'Подключение'],
+    ['L8', 'link-ui/src/components/LoginScreen.svelte', 'Вход отозван администратором', 'Вход отозван'],
+    ['L8', 'link-ui/src/components/ConnectingScreen.svelte', 'Подключение к серверу…', 'Подключаемся…'],
+    ['L8', 'link-ui/src/components/PinMismatchScreen.svelte', 'Скопировать сведения', 'Копировать'],
+    ['L8', 'link-ui/src/components/ResetEnrollmentModal.svelte', '>Отмена<', '>Назад<'],
+    ['L8', 'link-ui/src/components/AdminPinBlock.svelte', '>Для администратора</p>', '>Служебное</p>'],
+    [
+      'L8',
+      'link-ui/src/components/AdminPinBlock.svelte',
+      'color: var(--lk-text-2);\n  }\n\n  .value {',
+      'color: var(--tr-text-secondary);\n  }\n\n  .value {',
+    ],
+    [
+      'L8',
+      'link-ui/src/components/SetupScreen.svelte',
+      "import Field from './Field.svelte';",
+      "import Field from './Field.svelte';\n  import Input from '@trackly/kit/components/Input.svelte';",
+    ],
+    ['L8', 'link-ui/src/components/Field.svelte', 'color: var(--lk-text-3);', 'color: #888888;'],
+    ['L8', 'link-ui/src/components/ServiceCard.svelte', 'background: var(--lk-surface);', 'background: rgba(0, 0, 0, 0.5);'],
     [
       'L4',
       'link-ui/src/App.svelte',
