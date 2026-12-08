@@ -1,0 +1,34 @@
+// Сброс просачивания стилей Trackly внутрь острова: только внутри .lk-root.
+// Глобальные правила ДС Trackly (focus-visible, скроллбар) перекрываются здесь локально.
+.lk-root {
+  box-sizing: border-box;
+  font-family: var(--lk-font);
+  font-size: var(--lk-fs-body);
+  color: var(--lk-text);
+  background: var(--lk-bg);
+
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  *:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--lk-focus);
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--lk-border-strong);
+    border-radius: var(--lk-radius-sm);
+  }
+}
