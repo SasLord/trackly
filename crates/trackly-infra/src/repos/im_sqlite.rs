@@ -1151,6 +1151,30 @@ impl SqliteImRepository {
         Ok(v)
     }
 
+    /// Страница истории вышедшего участника (D-13): указатели Last/Before/After/Around
+    /// в границах `[visible_from, left_seq]`, содержимое — снимок ревизии на `left_seq`
+    /// либо надгробие. Окно без `left_seq` отвергается (иначе страница стала бы живой).
+    /// `has_newer` всегда `false`: после выхода для участника ничего нет.
+    pub fn left_view_page_on(
+        &self,
+        conn: &Connection,
+        conversation_id: i64,
+        w: &VisibleWindow,
+        pointer: HistoryPointer,
+        limit: i64,
+    ) -> Result<(Vec<ImMessageRow>, bool, bool), AppError> {
+        let Some(hi) = w.hi_seq else {
+            return Err(AppError::Validation {
+                field: "window".into(),
+                message: "окно исключённого без left_seq".into(),
+            });
+        };
+        let (rows, has_older, _) =
+            self.history_page_on(conn, conversation_id, w, pointer, limit)?;
+        debug_assert!(rows.iter().all(|r| r.seq <= hi));
+        Ok((rows, has_older, false))
+    }
+
     /// Число сообщений окна с `rev > after_rev` — для порога reload.
     pub fn count_after_rev_on(
         &self,
