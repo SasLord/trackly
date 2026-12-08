@@ -1,4 +1,5 @@
 import '@trackly/design/global.scss';
+import '@trackly/link-design/global.scss';
 import { mount } from 'svelte';
 import App from './App.svelte';
 import { initTheme } from '@trackly/kit/stores/theme.svelte';

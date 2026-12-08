@@ -21,6 +21,8 @@
 //   [B6] lint link-ui (check-link-layout) реально запускается: скрипт `lint` в link-ui/package.json
 //        зовёт check-link-layout.mjs, а ci-fast.yml и ci-full.yml содержат шаг
 //        `pnpm --dir link-ui lint` (WR-01: гейт был нигде не подключён);
+//   [B7] в packages/chat/src и packages/link-design/src нет var(--tr- и @trackly/kit/components/
+//        (ДС Link и чат изолированы от ДС Trackly);
 //   [B5] если есть `crates/link-app/Cargo.toml`: в нём нет `version.workspace` и есть
 //        литеральная `version = "X.Y.Z"` (D-10: инъекция версии release.yml её не касается).
 //
@@ -197,6 +199,17 @@ export function check(root) {
       v.push('[B5] crates/link-app: version.workspace запрещён (D-10)');
     if (!/^\s*version\s*=\s*"\d+\.\d+\.\d+"/m.test(t)) {
       v.push('[B5] crates/link-app: нет литеральной version = "X.Y.Z" (D-10)');
+    }
+  }
+  // [B7] ДС Link и чат не знают ДС Trackly: ни --tr-*, ни kit/components.
+  for (const pkg of ['chat', 'link-design']) {
+    const dir = path.join(root, 'packages', pkg, 'src');
+    for (const file of walk(dir, null)) {
+      const relFile = posix(path.relative(root, file));
+      const text = stripComments(fs.readFileSync(file, 'utf8'));
+      if (/var\(\s*--tr-/.test(text)) v.push(`[B7] ${relFile}: var(--tr-…) внутри пакета ${pkg}`);
+      if (text.includes('@trackly/kit/components/'))
+        v.push(`[B7] ${relFile}: импорт @trackly/kit/components/ внутри пакета ${pkg}`);
     }
   }
   // [B6]
@@ -376,6 +389,24 @@ function selftest() {
         fs.writeFileSync(path.join(r, 'crates/link-app/Cargo.toml'), GOOD_CARGO);
       },
       null,
+    ],
+    [
+      'var(--tr-) в link-design [B7]',
+      (r) =>
+        fs.writeFileSync(
+          path.join(r, 'packages/link-design/src/b7.scss'),
+          '.lk-root a { color: var(--tr-text); }\n',
+        ),
+      'B7',
+    ],
+    [
+      'kit/components в link-design [B7]',
+      (r) =>
+        fs.writeFileSync(
+          path.join(r, 'packages/link-design/src/b7.ts'),
+          "import B from '@trackly/kit/components/Button.svelte';\n",
+        ),
+      'B7',
     ],
     [
       'пустой packages [B0]',
