@@ -80,6 +80,8 @@ importers:
         specifier: ^5.55.0
         version: 5.55.9(@typescript-eslint/types@8.59.4)
 
+  packages/link-design: {}
+
   packages/transport:
     dependencies:
       '@tauri-apps/api':
