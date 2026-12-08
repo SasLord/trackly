@@ -1,0 +1,156 @@
+// .svelte.ts extension REQUIRED — Svelte 5 runes.
+//
+// Ядро прочтения (CHT-07/CHT-08, D-05/D-06/D-07): решает, какие сообщения прочитаны, и пакетно
+// шлёт im_mark_read. DOM-адаптер (readObserver.ts) только сообщает факты видимости и фокуса.
+// Вызывающий из $effect оборачивает вызовы в untrack. startTracking вызывается ПОСЛЕ
+// `await openConversation(id)`: нужны items и readSeqAtOpen. Собственные сообщения тоже
+// отмечаются видимыми, поэтому курсор автора двигается чтением, а не отправкой.
+import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
+import { getChatHost } from '../host';
+import { buildFeed, firstUnreadSeq } from '../policies/feed';
+import { highestSeq } from '../policies/merge';
+import { READ_RATIO, createReadBatcher, readDecision } from '../policies/readDecision';
+import type { ReadBatcher } from '../policies/readDecision';
+import { chatConversations, upsertConversation } from './conversations.svelte';
+import { chatMessages } from './messages.svelte';
+
+export const chatRead = $state({
+  conversationId: null as number | null,
+  /** seq первого непрочитанного на момент открытия: разделитель «Новые сообщения» (D-06). */
+  dividerSeq: null as number | null,
+  maxVisibleSeq: 0,
+  sentSeq: 0,
+  /** Вкладка на переднем плане И окно в фокусе (по умолчанию нет: ложных «прочитано» не бывает). */
+  foreground: false,
+});
+
+export interface ReadTrackerApi {
+  noteVisible(seq: number, ratio: number, nowMs: number): void;
+  noteHidden(seq: number): void;
+  evaluate(nowMs: number): void;
+  setForeground(state: { visible: boolean; focused: boolean }): void;
+}
+
+interface Candidate {
+  ratio: number;
+  /** Момент, с которого сообщение непрерывно на экране при переднем плане; null — не отсчитывается. */
+  since: number | null;
+}
+
+let candidates = new Map<number, Candidate>();
+let batcher: ReadBatcher | null = null;
+let visibleFlag = false;
+let focusedFlag = false;
+/** Старший seq ленты на момент ухода в фон; null — вкладка на переднем плане. */
+let seenAtHide: number | null = null;
+let session = 0;
+
+function reset(): void {
+  session += 1;
+  batcher?.cancel();
+  batcher = null;
+  candidates = new Map();
+  seenAtHide = null;
+  chatRead.conversationId = null;
+  chatRead.dividerSeq = null;
+  chatRead.maxVisibleSeq = 0;
+  chatRead.sentSeq = 0;
+}
+
+registerUserScopedReset(() => {
+  reset();
+  visibleFlag = false;
+  focusedFlag = false;
+  chatRead.foreground = false;
+});
+
+function feedFor(conversationId: number) {
+  const kind = chatConversations.list.find((c) => c.id === conversationId)?.kind ?? 'dialog';
+  const host = getChatHost();
+  return buildFeed(chatMessages.items, { meId: host.userId() ?? 0, nowSec: host.now(), kind });
+}
+
+/** Начинает отслеживание открытой беседы; разделитель фиксируется по readSeqAtOpen. */
+export function startTracking(conversationId: number, readSeqAtOpen: number): void {
+  reset();
+  const mine = session;
+  chatRead.conversationId = conversationId;
+  chatRead.sentSeq = readSeqAtOpen;
+  chatRead.maxVisibleSeq = readSeqAtOpen;
+  chatRead.dividerSeq = firstUnreadSeq(feedFor(conversationId), readSeqAtOpen);
+  batcher = createReadBatcher({
+    initialSent: readSeqAtOpen,
+    setTimer: (fn, ms) => setTimeout(fn, ms),
+    clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+    send: async (seq) => {
+      const res = await getChatHost().call('im_mark_read', { conversationId, upToSeq: seq });
+      if (mine !== session) return;
+      chatRead.sentSeq = Math.max(chatRead.sentSeq, seq);
+      upsertConversation(res);
+    },
+  });
+  // Открыта в фоне: возврат переставит разделитель, если до того придут чужие сообщения.
+  if (!chatRead.foreground) seenAtHide = highestSeq(chatMessages.items) ?? readSeqAtOpen;
+}
+
+export function stopTracking(): void {
+  reset();
+}
+
+export function noteVisible(seq: number, ratio: number, nowMs: number): void {
+  if (chatRead.conversationId === null) return;
+  const prev = candidates.get(seq);
+  let since = prev?.since ?? null;
+  if (ratio < READ_RATIO) since = null;
+  else if (since === null && chatRead.foreground) since = nowMs;
+  candidates.set(seq, { ratio, since });
+}
+
+export function noteHidden(seq: number): void {
+  candidates.delete(seq);
+}
+
+/** Переводит созревшие кандидаты в прочитанные и передаёт максимум пакетировщику. */
+export function evaluate(nowMs: number): void {
+  if (chatRead.conversationId === null || batcher === null) return;
+  let max = chatRead.maxVisibleSeq;
+  for (const [seq, c] of candidates) {
+    if (c.since === null && c.ratio >= READ_RATIO && chatRead.foreground) c.since = nowMs;
+    const dwell = c.since === null ? 0 : nowMs - c.since;
+    if (readDecision(c.ratio, dwell, visibleFlag, focusedFlag)) {
+      if (seq > max) max = seq;
+      candidates.delete(seq);
+    }
+  }
+  if (max > chatRead.maxVisibleSeq) {
+    chatRead.maxVisibleSeq = max;
+    batcher.mark(max);
+  }
+}
+
+/** Вкладка и фокус: любое изменение обнуляет удержание; возврат из фона переставляет разделитель. */
+export function setForeground(state: { visible: boolean; focused: boolean }): void {
+  const was = chatRead.foreground;
+  visibleFlag = state.visible;
+  focusedFlag = state.focused;
+  const now = state.visible && state.focused;
+  chatRead.foreground = now;
+  for (const c of candidates.values()) c.since = null;
+  const id = chatRead.conversationId;
+  if (id === null) return;
+  if (was && !now) {
+    seenAtHide = highestSeq(chatMessages.items) ?? chatRead.maxVisibleSeq;
+    return;
+  }
+  if (!was && now && seenAtHide !== null) {
+    const hidAt = seenAtHide;
+    seenAtHide = null;
+    const hasNew = chatMessages.items.some((m) => m.seq > hidAt && m.kind === 'text' && !m.isOwn);
+    if (hasNew) {
+      const cursor = Math.max(chatRead.maxVisibleSeq, chatRead.sentSeq);
+      chatRead.dividerSeq = firstUnreadSeq(feedFor(id), cursor);
+    }
+  }
+}
+
+export const readTrackerApi: ReadTrackerApi = { noteVisible, noteHidden, evaluate, setForeground };

@@ -1,0 +1,28 @@
+{
+  "me": 1,
+  "peer": 2,
+  "conversation": {
+    "id": 7,
+    "kind": "dialog",
+    "title": null,
+    "lastSeq": 6,
+    "lastReadSeq": 3,
+    "readOnly": false,
+    "leftSeq": null,
+    "unreadCount": 3,
+    "memberNames": ["Иванов И.И.", "Петров П.П."]
+  },
+  "messages": [
+    { "seq": 1, "own": false },
+    { "seq": 2, "own": true },
+    { "seq": 3, "own": false },
+    { "seq": 4, "own": false },
+    { "seq": 5, "own": true },
+    { "seq": 6, "own": false }
+  ],
+  "readSeqAtOpen": 3,
+  "background": [
+    { "seq": 7, "own": false },
+    { "seq": 8, "own": false }
+  ]
+}
