@@ -40,6 +40,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UI_ROOT = path.resolve(__dirname, '..');
 const TAG = '[check-employee-api]';
 
+// План 48-26: гейт слеп к чату — пакет packages/chat зовёт команды через нелитеральный
+// getChatHost().call(...), а резолвер не знает @trackly/chat/*. Расширять резолвер нельзя
+// без поломки счётных минимумов, поэтому охрана списка команд чата переехала в
+// scripts/check-chat-section.mjs (литералы host.call ⊆ фикстура ⊆ employee_ui_commands()).
 const ENTRIES = [
   'src/features/requests/RequestsPage.svelte',
   'src/features/layout/EmployeeLayout.svelte',

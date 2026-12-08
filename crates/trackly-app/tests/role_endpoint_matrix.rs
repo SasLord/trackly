@@ -6573,6 +6573,54 @@ fn employee_ui_commands() -> Vec<(&'static str, serde_json::Value)> {
         ("chat_unread_summary", json!({})),
         ("dashboard_get_all_widgets", json!({ "period": null })),
         ("employee_devices_list", json!({})),
+        ("im_draft_list", json!({})),
+        (
+            "im_draft_put",
+            json!({ "conversationId": 999999, "body": "Черновик", "format": null }),
+        ),
+        ("im_hide", json!({ "conversationId": 999999 })),
+        (
+            "im_history",
+            json!({ "conversationId": 999999, "limit": 50 }),
+        ),
+        ("im_leave", json!({ "conversationId": 999999 })),
+        ("im_list", json!({})),
+        (
+            "im_mark_read",
+            json!({ "conversationId": 999999, "upToSeq": 1 }),
+        ),
+        (
+            "im_member_remove",
+            json!({ "conversationId": 999999, "userId": 999998 }),
+        ),
+        (
+            "im_members_add",
+            json!({ "conversationId": 999999, "userIds": [999998] }),
+        ),
+        ("im_members_list", json!({ "conversationId": 999999 })),
+        ("im_open_dialog", json!({ "peerUserId": 999998 })),
+        (
+            "im_people_search",
+            json!({ "query": "Иванов", "limit": 20 }),
+        ),
+        (
+            "im_pin",
+            json!({ "conversationId": 999999, "pinned": true }),
+        ),
+        (
+            "im_room_create",
+            json!({ "title": "Отдел закупок", "memberUserIds": [] }),
+        ),
+        (
+            "im_send",
+            json!({ "conversationId": 999999, "clientMsgId": "c0ffee00-0000-4000-8000-000000000001", "text": "Здравствуйте" }),
+        ),
+        ("im_sync", json!({ "cursors": [], "limit": 20 })),
+        (
+            "im_transfer_author",
+            json!({ "conversationId": 999999, "userId": 999998 }),
+        ),
+        ("link_prefs_get", json!({})),
         (
             "repairs_cancel_by_author",
             json!({ "dto": { "requestId": 1, "version": 1 } }),
