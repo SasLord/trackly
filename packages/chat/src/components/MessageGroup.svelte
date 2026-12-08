@@ -1,0 +1,130 @@
+<script lang="ts">
+  import Avatar from '@trackly/link-design/Avatar.svelte';
+  import Icon from '@trackly/link-design/Icon.svelte';
+  import { fullDateTitle, timeHHmm } from '../policies/dates';
+  import type { FeedGroup } from '../policies/feed';
+  import { ownTick } from '../policies/feed';
+  import type { TickConv } from '../policies/feed';
+
+  // Группа сообщений одного автора (UI-SPEC §7.1). Текст сообщения — ТОЛЬКО текстовый узел с
+  // white-space: pre-wrap (ссылок и форматирования в Фазе 48 нет). Мета (время, ✓/✓✓) на каждом
+  // сообщении; data-seq у всех сообщений, включая собственные: на нём держится прочтение (D-05).
+  let { group, conv }: { group: FeedGroup; conv: TickConv } = $props();
+
+  const name = $derived(group.authorFullName ?? '');
+  const avatarId = $derived(group.authorUserId ?? group.firstId);
+</script>
+
+<div class="group" class:own={group.isOwn} data-group={group.key}>
+  {#each group.messages as m, i (m.id)}
+    {@const tick = ownTick(m, conv)}
+    <div class="msg" data-seq={m.seq}>
+      <span class="av">
+        {#if i === 0 && !group.continued}
+          <Avatar kind="person" {name} id={avatarId} size={32} />
+        {/if}
+      </span>
+      <div class="main">
+        {#if i === 0 && !group.continued && group.showAuthor}
+          <div class="author">{name}</div>
+        {/if}
+        <p class="text">
+          <span class="body">{m.bodyText}</span><span class="meta">
+            <time
+              datetime={new Date(m.createdAtUtc * 1000).toISOString()}
+              title={fullDateTitle(m.createdAtUtc)}>{timeHHmm(m.createdAtUtc)}</time
+            >
+            {#if tick === 'sent'}<span class="tick" title="Отправлено"
+                ><Icon name="check" size={12} /></span
+              >{:else if tick === 'read'}<span class="tick read" title="Прочитано"
+                ><Icon name="check-double" size={14} /></span
+              >{/if}
+          </span>
+        </p>
+      </div>
+    </div>
+  {/each}
+</div>
+
+<style>
+  .group {
+    padding: 4px 16px;
+    margin-top: 12px;
+  }
+
+  .msg {
+    display: grid;
+    grid-template-columns: 32px minmax(0, 1fr);
+    column-gap: 12px;
+    margin-top: 4px;
+    border-radius: var(--lk-radius-sm);
+  }
+
+  .msg:first-child {
+    margin-top: 0;
+  }
+
+  .msg:hover {
+    background: color-mix(in srgb, var(--lk-sunken) 60%, transparent);
+  }
+
+  .av {
+    display: inline-flex;
+    align-items: flex-start;
+  }
+
+  .main {
+    min-width: 0;
+    max-width: 760px;
+  }
+
+  .author {
+    color: var(--lk-text);
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .text {
+    margin: 0;
+    color: var(--lk-text);
+    font-size: 14px;
+    line-height: 20px;
+    overflow-wrap: anywhere;
+  }
+
+  .body {
+    white-space: pre-wrap;
+  }
+
+  /* Мета справа внизу: плавает у конца текста, последняя строка не наезжает на неё. */
+  .meta {
+    float: right;
+    margin: 4px 0 0 12px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--lk-text-3);
+    font-size: 12px;
+    line-height: 16px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tick {
+    display: inline-flex;
+  }
+
+  .tick.read {
+    color: var(--lk-accent-text);
+  }
+
+  /* Свои (D-12): А — черта слева на всю группу, Б и В — подложка на всю строку. */
+  :global(.lk-root[data-dir='A']) .group.own {
+    border-left: 2px solid var(--lk-own-bar);
+    padding-left: 14px;
+  }
+
+  :global(.lk-root[data-dir='B']) .group.own,
+  :global(.lk-root[data-dir='V']) .group.own {
+    background: var(--lk-own);
+  }
+</style>

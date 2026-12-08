@@ -8,7 +8,9 @@
 //   [N1] placeNewDivider: «Новые сообщения» перед первым непрочитанным ЧУЖИМ текстовым,
 //        группа режется надвое; firstUnreadSeq согласован;
 //   [N2] repositionNewDivider: возврат во вкладку переставляет разделитель, склеивая группы;
-//   [T1] ownTick: ✓/✓✓ только у своих в диалоге.
+//   [T1] ownTick: ✓/✓✓ только у своих в диалоге;
+//   [S1] anchorScrollTop: позиция после вставки сверху сдвигается на прирост высоты (план 22);
+//   [S2] isNearBottom: допуск 40 px от низа.
 // Ограничение: чистые функции, не рендер (вид ленты проверяется в приложении).
 //
 // Usage: node scripts/check-chat-feed.mjs [--selftest]
@@ -22,6 +24,7 @@ const TAG = '[check-chat-feed]';
 const POL = path.join(PKGS, 'chat/src/policies');
 const REL_F = '../../packages/chat/src/policies/feed.ts';
 const REL_D = '../../packages/chat/src/policies/dates.ts';
+const REL_S = '../../packages/chat/src/policies/scroll.ts';
 const sec = (a) =>
   Math.floor(new Date(a[0], a[1] - 1, a[2], a[3] ?? 0, a[4] ?? 0, a[5] ?? 0).getTime() / 1000);
 
@@ -91,10 +94,46 @@ async function runCases(overrides) {
     const msg = { seq: c.msg.seq, isOwn: c.msg.own, kind: c.msg.kind };
     eq('T1', c.name, feed.ownTick(msg, c.conv), c.want);
   }
+  const scroll = await import(pathToFileURL(path.join(POL, 'scroll.ts')).href);
+  for (const c of fx.scroll.anchor) {
+    const [prevScrollHeight, prevScrollTop, newScrollHeight] = c.in;
+    eq(
+      'S1',
+      c.name,
+      scroll.anchorScrollTop({ prevScrollHeight, prevScrollTop, newScrollHeight }),
+      c.want,
+    );
+  }
+  for (const c of fx.scroll.nearBottom) {
+    const [scrollHeight, scrollTop, clientHeight] = c.m;
+    eq('S2', c.name, scroll.isNearBottom({ scrollHeight, scrollTop, clientHeight }), c.want);
+  }
+  eq('S2', 'константа допуска', scroll.NEAR_BOTTOM_PX, 40);
   return bad;
 }
 
 const MUTANTS = [
+  {
+    name: 'якорь: знак прироста',
+    file: REL_S,
+    from: 'return a.prevScrollTop + (a.newScrollHeight - a.prevScrollHeight);',
+    to: 'return a.prevScrollTop - (a.newScrollHeight - a.prevScrollHeight);',
+    expect: 'S1',
+  },
+  {
+    name: 'допуск у низа 40 -> 4',
+    file: REL_S,
+    from: 'export const NEAR_BOTTOM_PX = 40;',
+    to: 'export const NEAR_BOTTOM_PX = 4;',
+    expect: 'S2',
+  },
+  {
+    name: 'у низа: строгое сравнение',
+    file: REL_S,
+    from: '- m.clientHeight <= tolerancePx;',
+    to: '- m.clientHeight < tolerancePx;',
+    expect: 'S2',
+  },
   {
     name: 'порог группы 300 -> 301',
     file: REL_D,

@@ -87,3 +87,9 @@ export function dayLabel(tsSec: number, nowSec: number): string {
 export function sameGroup(prevSec: number, nextSec: number): boolean {
   return nextSec - prevSec <= 300;
 }
+
+/** Полная дата для `title` времени сообщения: «3 декабря 2026, 14:32» (локальное время, §7.1). */
+export function fullDateTitle(tsSec: number): string {
+  const d = new Date(tsSec * 1000);
+  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}, ${timeHHmm(tsSec)}`;
+}

@@ -7,6 +7,7 @@
 //        раньше «дд.мм», прошлый год «дд.мм.гг»;
 //   [D2] dayLabel: «Сегодня», «Вчера», «Четверг, 3 декабря», прошлый год «3 декабря 2025»;
 //   [D3] sameGroup: граница 5 минут;
+//   [D4] fullDateTitle: «3 декабря 2026, 14:32» для title времени сообщения (план 22);
 //   [P1] previewLine: автор в комнате, «Вы: », системная строка, удалённое, пустой черновик;
 //   [P2] непустой черновик вытесняет превью.
 // Даты строятся локальным конструктором Date: результат не зависит от пояса.
@@ -53,6 +54,8 @@ async function runCases(overrides) {
     dates.sameDay(sec([2026, 12, 8, 23, 59]), sec([2026, 12, 9, 0, 1])),
     false,
   );
+  for (const c of fx.fullDateTitle)
+    eq('D4', `fullDateTitle ${c.ts}`, dates.fullDateTitle(sec(c.ts)), c.want);
   for (const c of fx.preview) {
     const code = c.draft && c.draft.trim() ? 'P2' : 'P1';
     eq(code, c.name, prev.previewLine(c.conv, c.me, c.draft), c.want);
@@ -61,6 +64,13 @@ async function runCases(overrides) {
 }
 
 const MUTANTS = [
+  {
+    name: 'title времени без года',
+    file: REL_D,
+    from: 'return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}, ${timeHHmm(tsSec)}`;',
+    to: 'return `${d.getDate()} ${MONTHS[d.getMonth()]}, ${timeHHmm(tsSec)}`;',
+    expect: 'D4',
+  },
   {
     name: 'граница «вчера» сдвинута',
     file: REL_D,
