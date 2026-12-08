@@ -109,7 +109,8 @@
 <style>
   .composer {
     flex: none;
-    padding: 0 var(--lk-space-4) var(--lk-space-3);
+    /* Верхний отступ — место кольцу фокуса: область ленты с overflow его срезает. */
+    padding: var(--lk-space-1) var(--lk-space-4) var(--lk-space-3);
   }
 
   .box {

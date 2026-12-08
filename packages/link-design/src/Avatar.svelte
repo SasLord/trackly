@@ -44,7 +44,8 @@
     width: var(--lk-av-size);
     height: var(--lk-av-size);
     border-radius: var(--lk-avatar-radius);
-    color: var(--lk-on-accent);
+    /* Инициалы белые в обеих темах (UI-SPEC §7.2): палитра аватаров от темы не зависит. */
+    color: white;
     font-weight: 600;
     font-size: calc(var(--lk-av-size) * 0.4);
     line-height: 1;

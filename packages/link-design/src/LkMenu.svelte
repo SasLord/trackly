@@ -40,6 +40,8 @@
   function mountInIsland(node: HTMLElement) {
     const root = node.closest('.lk-root');
     if (root) root.appendChild(node);
+    // Узел вынесен из своего места: Svelte снимает диапазон родительского блока и его не найдёт.
+    return { destroy: () => node.remove() };
   }
 
   function enabled(): HTMLElement[] {

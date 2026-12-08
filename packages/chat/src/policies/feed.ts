@@ -21,7 +21,7 @@ export interface FeedGroup {
   authorUserId: number | null;
   authorFullName: string | null;
   isOwn: boolean;
-  /** Подпись автора над группой: комната и чужое сообщение. */
+  /** Подпись автора над группой: у всех, включая свои и диалог (UI-SPEC §7.1). */
   showAuthor: boolean;
   messages: ImMessage[];
   /** Вторая половина группы, разрезанной разделителем «Новые сообщения». */
@@ -50,7 +50,7 @@ function isUnreadForeign(m: ImMessage, lastReadSeq: number): boolean {
   return m.seq > lastReadSeq && m.kind === 'text' && !m.isOwn;
 }
 
-function newGroup(m: ImMessage, kind: string, continued: boolean): FeedGroup {
+function newGroup(m: ImMessage, continued: boolean): FeedGroup {
   return {
     type: 'group',
     key: `grp:${m.id}`,
@@ -59,14 +59,14 @@ function newGroup(m: ImMessage, kind: string, continued: boolean): FeedGroup {
     authorUserId: m.authorUserId,
     authorFullName: m.authorFullName ?? null,
     isOwn: m.isOwn,
-    showAuthor: kind === 'room' && !m.isOwn,
+    showAuthor: true,
     messages: [m],
     continued,
   };
 }
 
 /** Лента без разделителя «Новые сообщения». `messages` — по возрастанию seq. */
-export function buildFeed(messages: ImMessage[], opts: FeedOpts): FeedItem[] {
+export function buildFeed(messages: ImMessage[], _opts: FeedOpts): FeedItem[] {
   const out: FeedItem[] = [];
   let cur: FeedGroup | null = null;
   let prev: ImMessage | null = null;
@@ -93,7 +93,7 @@ export function buildFeed(messages: ImMessage[], opts: FeedOpts): FeedItem[] {
       cur.messages.push(m);
       cur.lastId = m.id;
     } else {
-      cur = newGroup(m, opts.kind, false);
+      cur = newGroup(m, false);
       out.push(cur);
     }
     prev = m;

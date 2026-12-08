@@ -2,6 +2,8 @@
   // Экран чата: остров ДС Link на всю область (UI-SPEC §14.1). Тема — Trackly, направление —
   // серверная настройка link_prefs_get (умолчание A); выбора направления в браузере нет (D-08, D-10).
   import { onMount } from 'svelte';
+  import PageHeader from '$lib/components/PageHeader.svelte';
+  import { authStore } from '$lib/stores/auth.svelte';
   import { themeStore } from '@trackly/kit/stores/theme.svelte';
   import { apiCall } from '@trackly/transport/client';
   import LkRoot from '@trackly/link-design/LkRoot.svelte';
@@ -34,14 +36,35 @@
 </script>
 
 <div class="chat-screen">
-  <LkRoot dir={prefs.direction} theme={themeStore.resolved}>
-    <ChatShell />
-  </LkRoot>
+  {#if authStore.user?.role !== 'employee'}
+    <!-- Ниже 1024px боковая панель Trackly спрятана: без шапки с «≡» из чата не выйти. -->
+    <div class="narrow-header"><PageHeader title="Чат" /></div>
+  {/if}
+  <div class="island">
+    <LkRoot dir={prefs.direction} theme={themeStore.resolved}>
+      <ChatShell />
+    </LkRoot>
+  </div>
 </div>
 
 <style lang="scss">
+  @use '@trackly/design/breakpoints' as bp;
+
   .chat-screen {
     height: 100%;
     min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .island {
+    flex: 1;
+    min-height: 0;
+  }
+
+  @media (min-width: bp.$bp-lg) {
+    .narrow-header {
+      display: none;
+    }
   }
 </style>

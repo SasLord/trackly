@@ -184,10 +184,10 @@ const MUTANTS = [
     expect: 'T1',
   },
   {
-    name: 'подпись автора у своих',
+    name: 'нет подписи автора у своих',
     file: REL_F,
-    from: "showAuthor: kind === 'room' && !m.isOwn,",
-    to: "showAuthor: kind === 'room',",
+    from: 'showAuthor: true,',
+    to: 'showAuthor: !m.isOwn,',
     expect: 'F1',
   },
 ];

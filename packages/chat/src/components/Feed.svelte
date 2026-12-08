@@ -46,6 +46,8 @@
   let prevPendingCount = 0;
   let paging = false;
 
+  // Отдельный $derived: объект беседы меняется при каждом обновлении списка, id — нет.
+  const convId = $derived(conversation?.id ?? null);
   const kind = $derived(conversation?.kind ?? 'dialog');
   const sameConv = $derived(
     conversation !== null && chatMessages.conversationId === conversation.id,
@@ -162,7 +164,7 @@
 
   // Другая беседа: прокрутка начинается заново.
   $effect(() => {
-    void conversation?.id;
+    void convId;
     untrack(() => {
       initialDone = false;
       prevTailSeq = null;

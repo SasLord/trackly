@@ -21,6 +21,8 @@
     gap: 12px;
     margin: 24px 0;
     padding: 0 16px;
+    /* Прилипшая строка закрывает текст, проезжающий под ней. */
+    background: var(--lk-bg);
   }
 
   .line {
