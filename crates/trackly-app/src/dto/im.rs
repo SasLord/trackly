@@ -244,3 +244,34 @@ pub struct ImHistoryResponseDto {
 pub struct ImSyncResponseDto {
     pub conversations: Vec<ImSyncConversationDto>,
 }
+
+/// Тело `im_draft_put`: пустое `body` удаляет черновик (D-01).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImDraftPutRequestDto {
+    pub conversation_id: i64,
+    pub body: String,
+    #[serde(default)]
+    pub format: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImDraftPutResponseDto {
+    pub updated_at_utc: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImDraftDto {
+    pub conversation_id: i64,
+    pub body: String,
+    pub format: String,
+    pub updated_at_utc: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImDraftListResponseDto {
+    pub drafts: Vec<ImDraftDto>,
+}

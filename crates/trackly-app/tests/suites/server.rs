@@ -19,6 +19,8 @@ mod im_author_role;
 mod im_caller_active;
 #[path = "../im_doc_xss.rs"]
 mod im_doc_xss;
+#[path = "../im_drafts.rs"]
+mod im_drafts;
 #[path = "../im_history.rs"]
 mod im_history;
 #[path = "../im_http.rs"]

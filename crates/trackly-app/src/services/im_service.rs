@@ -29,7 +29,8 @@ use trackly_infra::repos::im_sqlite::{
 
 use super::im_hub::{ImHub, ImSignal};
 use crate::dto::im::{
-    ImConversationDto, ImHistoryRequestDto, ImHistoryResponseDto, ImLastMessageDto,
+    ImConversationDto, ImDraftDto, ImDraftListResponseDto, ImDraftPutRequestDto,
+    ImDraftPutResponseDto, ImHistoryRequestDto, ImHistoryResponseDto, ImLastMessageDto,
     ImListResponseDto, ImMemberDto, ImMessageDto, ImPersonDto, ImPinResponseDto, ImSendOutcomeDto,
     ImSendRequestDto, ImSyncConversationDto, ImSyncRequestDto, ImSyncResponseDto,
 };
@@ -51,7 +52,7 @@ fn validation(field: &str, message: &str) -> AppError {
 }
 
 enum Written {
-    Sent(ImMessageRow, Vec<i64>),
+    Sent(ImMessageRow, Vec<i64>, bool),
     Replay(ImMessageRow),
 }
 
@@ -514,8 +515,10 @@ impl ImService {
                     entity: "im_message",
                     id,
                 })?;
+                // D-02: отправка стирает черновик беседы в той же транзакции.
+                let had_draft = im_ops::delete_draft_on(&tx, user_id, conversation_id)? > 0;
                 tx.commit().map_err(map_rusqlite)?;
-                Ok(Written::Sent(row, recipients))
+                Ok(Written::Sent(row, recipients, had_draft))
             })
             .await?;
 
@@ -535,9 +538,18 @@ impl ImService {
                 message: to_dto(&row, user_id, &names),
                 replay: true,
             }),
-            Written::Sent(row, recipients) => {
+            Written::Sent(row, recipients, had_draft) => {
                 // D-04: только после коммита, вне замыкания писателя; при replay — нет.
                 if let Some(hub) = &self.hub {
+                    if had_draft {
+                        hub.publish(
+                            &[user_id],
+                            ImSignal::StateChanged {
+                                conversation_id: Some(conversation_id),
+                                scope: "draft".to_string(),
+                            },
+                        );
+                    }
                     hub.publish(
                         &recipients,
                         ImSignal::Changed {
@@ -848,6 +860,137 @@ impl ImService {
                 Ok(ImPinResponseDto { pinned_count })
             })
             .await
+    }
+
+    /// Черновик (D-01/D-02): одна строка на (пользователь, беседа); пустое тело удаляет.
+    /// Сигнал `scope=draft` — только самому пользователю, без текста (D-13).
+    pub async fn draft_put(
+        &self,
+        caller: &Identity,
+        req: &ImDraftPutRequestDto,
+    ) -> Result<ImDraftPutResponseDto, AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let format = req.format.as_deref().unwrap_or("text");
+        if format != "text" {
+            return Err(validation("format", "Недопустимый формат черновика"));
+        }
+        if req.body.chars().count() > IM_MAX_TEXT_CHARS {
+            return Err(validation("body", "черновик слишком длинный"));
+        }
+        let conversation_id = req.conversation_id;
+        let body = req.body.clone();
+        let repo = self.repo.clone();
+        let now = self.clock.unix_seconds();
+        let updated = self
+            .writer
+            .execute(move |conn| {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                im_ops::require_active_caller_on(&tx, user_id)?;
+                let member = repo.member_row_on(&tx, conversation_id, user_id)?.ok_or(
+                    AppError::NotFound {
+                        entity: "im_conversation",
+                        id: conversation_id,
+                    },
+                )?;
+                let conv =
+                    repo.conversation_row_on(&tx, conversation_id)?
+                        .ok_or(AppError::NotFound {
+                            entity: "im_conversation",
+                            id: conversation_id,
+                        })?;
+                let is_dialog = conv.kind == "dialog";
+                let peer_active = if is_dialog {
+                    repo.dialog_peer_on(&tx, conversation_id, user_id)?
+                        .is_none_or(|p| p.2)
+                } else {
+                    true
+                };
+                if !can_post_in(
+                    member.left_at_utc,
+                    conv.archived_at_utc,
+                    is_dialog,
+                    peer_active,
+                ) {
+                    return Err(AppError::Forbidden);
+                }
+                let updated = if body.is_empty() {
+                    im_ops::delete_draft_on(&tx, user_id, conversation_id)?;
+                    now
+                } else {
+                    im_ops::upsert_draft_on(&tx, user_id, conversation_id, &body, "text", now)?;
+                    tx.query_row(
+                        "SELECT updated_at_utc FROM im_drafts \
+                         WHERE user_id = ?1 AND conversation_id = ?2",
+                        [user_id, conversation_id],
+                        |r| r.get::<_, i64>(0),
+                    )
+                    .map_err(map_rusqlite)?
+                };
+                tx.commit().map_err(map_rusqlite)?;
+                Ok(updated)
+            })
+            .await?;
+        if let Some(hub) = &self.hub {
+            hub.publish(
+                &[user_id],
+                ImSignal::StateChanged {
+                    conversation_id: Some(conversation_id),
+                    scope: "draft".to_string(),
+                },
+            );
+        }
+        Ok(ImDraftPutResponseDto {
+            updated_at_utc: updated,
+        })
+    }
+
+    /// Все черновики пользователя, кроме бесед, где писать уже нельзя.
+    pub async fn draft_list(&self, caller: &Identity) -> Result<ImDraftListResponseDto, AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let repo = self.repo.clone();
+        let readers = self.readers.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = readers.acquire();
+            im_ops::require_active_caller_on(&conn, user_id)?;
+            let tx = conn.unchecked_transaction().map_err(map_rusqlite)?;
+            let mut drafts = Vec::new();
+            for d in im_ops::list_drafts_on(&tx, user_id)? {
+                let Some(member) = repo.member_row_on(&tx, d.conversation_id, user_id)? else {
+                    continue;
+                };
+                let Some(conv) = repo.conversation_row_on(&tx, d.conversation_id)? else {
+                    continue;
+                };
+                let is_dialog = conv.kind == "dialog";
+                let peer_active = if is_dialog {
+                    repo.dialog_peer_on(&tx, d.conversation_id, user_id)?
+                        .is_none_or(|p| p.2)
+                } else {
+                    true
+                };
+                if !can_post_in(
+                    member.left_at_utc,
+                    conv.archived_at_utc,
+                    is_dialog,
+                    peer_active,
+                ) {
+                    continue;
+                }
+                drafts.push(ImDraftDto {
+                    conversation_id: d.conversation_id,
+                    body: d.body,
+                    format: d.format,
+                    updated_at_utc: d.updated_at_utc,
+                });
+            }
+            Ok(ImDraftListResponseDto { drafts })
+        })
+        .await
+        .map_err(internal)?
     }
 
     /// Отметка прочтения (Phase 48 D-07): курсор монотонен и не выходит за `last_seq`.
