@@ -248,6 +248,9 @@ async function runCases(overrides) {
   await wait(650);
   expect('T6', marks().length === n, 'после сброса ушла отметка прежнего пользователя');
 
+  // T7
+  const ro = await import(pkgUrl('chat', 'readObserver.ts'));
+  expect('T7', typeof ro.attachReadObserver === 'function', 'attachReadObserver не экспортирован');
   return bad;
 }
 
