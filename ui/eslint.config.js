@@ -42,6 +42,7 @@ const browserGlobals = {
   DOMParser: 'readonly',
   Node: 'readonly',
   MutationObserver: 'readonly',
+  BroadcastChannel: 'readonly',
   ResizeObserver: 'readonly',
   IntersectionObserver: 'readonly',
   Blob: 'readonly',

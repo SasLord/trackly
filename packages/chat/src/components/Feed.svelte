@@ -118,7 +118,7 @@
   }
 
   /** Положение сообщения в содержимом ленты (от её начала); null — сообщения нет. */
-  function offsetOf(el: Element | null): number | null {
+  function offsetOf(el: HTMLElement | null): number | null {
     if (!el || !listEl) return null;
     return el.getBoundingClientRect().top - listEl.getBoundingClientRect().top + listEl.scrollTop;
   }
@@ -144,7 +144,7 @@
       await loadOlder();
       await tick();
       if (listEl && anchor) {
-        const newOffset = offsetOf(listEl.querySelector(`[data-seq="${anchor.seq}"]`));
+        const newOffset = offsetOf(listEl.querySelector<HTMLElement>(`[data-seq="${anchor.seq}"]`));
         if (newOffset !== null && newOffset !== anchor.offset) {
           listEl.scrollTop = anchorScrollTop({
             prevOffset: anchor.offset,
