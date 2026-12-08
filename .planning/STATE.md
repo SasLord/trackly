@@ -9,7 +9,7 @@ progress:
   total_phases: 12
   completed_phases: 7
   total_plans: 169
-  completed_plans: 136
+  completed_plans: 153
   percent: 58
 ---
 
@@ -25,11 +25,13 @@ See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 ## Current Position
 
 Phase: 48 (Чат — UI-ядро)
-Plan: 1 of 33
+Plan: 18 of 33 (48-01…48-17 выполнены; пауза перед 48-18 по просьбе пользователя)
 Status: Executing Phase 48
-Last activity: 2026-12-08 -- Phase 48 planning complete
+Last activity: 2026-12-08 -- Phase 48 paused before plan 48-18 (17/33)
 Last activity (prev2): 2026-12-05 -- Phase 48 context gathered (discuss)
 Last activity (prev): 2026-12-05 -- Phase 46 complete (verify passed 3/3)
+Resume: `/gsd-execute-phase 48` (продолжит с 48-18; планы идут строго подряд)
+Передать исполнителю 48-23: `setOpenConversation(id)` — только пока окно видимо и в фокусе (иначе null), чтобы бейдж считал непрочитанное открытой, но не читаемой беседы; `im_changed`-подписчик `onDraftSignal` — в 48-18.
 Resume file: .planning/phases/48-ui/48-CONTEXT.md
 
 **Отложено из фазы 45.1 (код есть, 17/17 D-NN покрыты автотестами):** живая проверка на Windows пп. 1–12 + раздел C (GPO/HKLM/.cer/вне домена/DMG/AppImage из фазы 45) — `.planning/phases/45.1-link-updates-delivery-and-computers-ux/45.1-HUMAN-UAT.md`. Сборки: Trackly черновик 1.5.0-phase45.1, Link 0.0.4 (ставить вручную) и 0.0.5 (доставлять); артефакты Link живут до ~2026-12-12, потом пересобрать тем же номером. После UAT: перепроверить фазы 45 и 45.1, затем /gsd-secure-phase 45.1. VALIDATION 45.1 — черновик (nyquist_compliant: false).
