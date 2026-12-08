@@ -1,0 +1,34 @@
+<script lang="ts">
+  import LkToast from '@trackly/link-design/LkToast.svelte';
+  import { chatToasts, dismissChatToast } from '../toast.svelte';
+
+  // Стопка тостов острова чата (внутри .lk-root, не системные уведомления).
+</script>
+
+{#if chatToasts.items.length > 0}
+  <div class="host">
+    {#each chatToasts.items as t (t.id)}
+      <div class="item" class:error={t.kind === 'error'}>
+        <LkToast onClose={() => dismissChatToast(t.id)}>{t.text}</LkToast>
+      </div>
+    {/each}
+  </div>
+{/if}
+
+<style>
+  .host {
+    position: fixed;
+    right: var(--lk-space-4);
+    bottom: var(--lk-space-4);
+    z-index: 60;
+    display: flex;
+    flex-direction: column;
+    gap: var(--lk-space-2);
+    align-items: flex-end;
+  }
+
+  .item.error {
+    border-left: 3px solid var(--lk-danger-text);
+    border-radius: var(--lk-radius-lg);
+  }
+</style>

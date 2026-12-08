@@ -69,10 +69,13 @@ async function run(query: string, mine: number): Promise<void> {
   }
 }
 
-/** Ставит запрос в очередь; пустой запрос сбрасывает всё и отменяет ответ в пути. */
-export function searchPeople(raw: string): void {
+/**
+ * Ставит запрос в очередь; пустой запрос сбрасывает всё и отменяет ответ в пути.
+ * `allowEmpty` — выбор людей в диалоге: пустой запрос означает «весь список» (сервер ограничивает).
+ */
+export function searchPeople(raw: string, allowEmpty = false): void {
   const query = raw.trim();
-  if (query === '') {
+  if (query === '' && !allowEmpty) {
     clearAll();
     return;
   }

@@ -14,6 +14,9 @@
 //        отменяют ответ в пути;
 //   [C1/C2] компоненты сайдбара: нет {@html}, нативного select и var(--tr-*; есть кнопка
 //        «Написать» с title и aria-label; сканер сам проверен на плохих образцах;
+//   [N1] newChatState (настоящий policies/newChat.ts): режим, подпись «Начать/Открыть диалог»,
+//        «Создать комнату» неактивна без видимого названия и дольше 80 знаков, себя не выбрать;
+//   [N2] компоненты диалога: im_open_dialog и im_room_create, подсказка про название;
 //   [T2] наборы кодов INVISIBLE_RANGES / SPOOFING_RANGES совпадают с Rust-исходником
 //        (is_invisible_title_char в im.rs, is_spoofing_char в im_doc.rs) — разбор текста.
 // Ограничение: чистые функции; поле ввода и кнопка «Создать комнату» проверяются в приложении.
@@ -30,6 +33,7 @@ const TAG = '[check-chat-search]';
 const POL = path.join(PKGS, 'chat/src/policies');
 const REL_S = '../../packages/chat/src/policies/search.ts';
 const REL_T = '../../packages/chat/src/policies/roomTitle.ts';
+const REL_N = '../../packages/chat/src/policies/newChat.ts';
 const RS_INVIS = path.join(UI, '../crates/trackly-core/src/domain/im.rs');
 const RS_SPOOF = path.join(UI, '../crates/trackly-core/src/domain/im_doc.rs');
 
@@ -107,12 +111,54 @@ async function runCases(overrides) {
     sameSet(expand(title.SPOOFING_RANGES), expand(rustRanges(RS_SPOOF, 'is_spoofing_char'))),
     true,
   );
+  const nc = await import(pathToFileURL(path.join(POL, 'newChat.ts')).href);
+  newChatCases(bad, nc.newChatState, fx.convs);
   await peopleCases(bad);
   componentCases(bad);
   return bad;
 }
 
 const COMP = path.join(PKGS, 'chat/src/components');
+
+/** Кейсы newChatState; convs — из фикстуры (диалог с пользователем 2 есть (беседа 10), с 5 нет, у комнаты 13 peerUserId 3 — не диалог). */
+function newChatCases(bad, state, convs) {
+  const eq = (name, got, want) => {
+    const g = JSON.stringify(got);
+    const w = JSON.stringify(want);
+    if (g !== w) bad.push(`[N1] ${name}: ${g} != ${w}`);
+  };
+  const st = (selected, title = '', meId = 1) =>
+    state({ selected, title, conversations: convs, meId });
+  eq('никого', st([]).mode + st([]).disabled, 'nonetrue');
+  const fresh = st([5]);
+  eq(
+    'новый диалог',
+    [fresh.mode, fresh.label, fresh.disabled, fresh.existingId],
+    ['dialog', 'Начать диалог', false, undefined],
+  );
+  const have = st([2]);
+  eq(
+    'диалог уже есть',
+    [have.mode, have.label, have.disabled, have.existingId],
+    ['dialog', 'Открыть диалог', false, 10],
+  );
+  const roomNo3 = st([3]);
+  eq('комната не считается диалогом', roomNo3.label, 'Начать диалог');
+  eq('себя выбрать нельзя', st([1]).mode, 'none');
+  eq('себя и один — диалог', st([1, 5]).mode, 'dialog');
+  const empty = st([2, 5], '');
+  eq(
+    'комната без названия',
+    [empty.mode, empty.label, empty.disabled, empty.hint],
+    ['room', 'Создать комнату', true, 'Без названия комнату не создать'],
+  );
+  eq('пробелы', st([2, 5], '   ').disabled, true);
+  eq('невидимки', st([2, 5], '\u3164\u200d').disabled, true);
+  eq('видимое название', st([2, 5], 'Склад').disabled, false);
+  eq('ровно 80', st([2, 5], 'я'.repeat(80)).disabled, false);
+  const long = st([2, 5], 'я'.repeat(81));
+  eq('81 знак', [long.disabled, long.hint], [true, 'Название не длиннее 80 знаков']);
+}
 
 /** Нарушения правил разметки компонента чата; чистая функция над текстом. */
 export function scanComponent(src) {
@@ -140,6 +186,11 @@ function componentCases(bad) {
   ];
   for (const [text, want] of probes)
     if (!scanComponent(text).includes(want)) bad.push(`[C2] сканер не видит «${want}»`);
+  const modal = fs.existsSync(path.join(COMP, 'NewChatModal.svelte'))
+    ? fs.readFileSync(path.join(COMP, 'NewChatModal.svelte'), 'utf8')
+    : '';
+  for (const need of ["'im_open_dialog'", "'im_room_create'", 'memberUserIds', 'busy'])
+    if (!modal.includes(need)) bad.push(`[N2] в NewChatModal нет «${need}»`);
   const side = fs.existsSync(path.join(COMP, 'SidebarPanel.svelte'))
     ? fs.readFileSync(path.join(COMP, 'SidebarPanel.svelte'), 'utf8')
     : '';
@@ -373,6 +424,41 @@ const MUTANTS = [
     from: 'if ([...t].length > ROOM_TITLE_MAX)',
     to: 'if (t.length > ROOM_TITLE_MAX)',
     expect: 'T1',
+  },
+  {
+    name: 'при существующем диалоге остаётся «Начать»',
+    file: REL_N,
+    from: "label: 'Открыть диалог',",
+    to: "label: 'Начать диалог',",
+    expect: 'N1',
+  },
+  {
+    name: 'комната не проверяет название',
+    file: REL_N,
+    from: 'disabled: err !== null,',
+    to: "disabled: input.title.trim() === '',",
+    expect: 'N1',
+  },
+  {
+    name: 'подсказка про название снята',
+    file: REL_N,
+    from: 'if (err !== null) state.hint =',
+    to: 'if (false) state.hint =',
+    expect: 'N1',
+  },
+  {
+    name: 'себя можно выбрать',
+    file: REL_N,
+    from: '.filter((id) => id !== input.meId);',
+    to: ';',
+    expect: 'N1',
+  },
+  {
+    name: 'лимит названия 100',
+    file: REL_T,
+    from: 'export const ROOM_TITLE_MAX = 80;',
+    to: 'export const ROOM_TITLE_MAX = 100;',
+    expect: 'N1',
   },
 ];
 
