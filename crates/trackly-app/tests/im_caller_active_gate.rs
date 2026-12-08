@@ -30,9 +30,11 @@ const CALLER_FNS: &[&str] = &[
     "list",
     "sync",
     "history",
+    "draft_put",
+    "draft_list",
 ];
-const TOTAL: usize = 15;
-const CHECKED: usize = 14;
+const TOTAL: usize = 17;
+const CHECKED: usize = 16;
 /// (функция, причина): освобождение действительно, только пока тело вызывает `delegate(`.
 const EXEMPT: &[(&str, &str, &str)] = &[("send", "делегирует в send_request", "send_request(")];
 

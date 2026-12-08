@@ -328,3 +328,45 @@ async fn im_state_changed_reaches_self_everywhere_and_peer_only() {
     .await
     .expect("exceeded 60s");
 }
+
+/// Черновик: кадр scope=draft получают все подключения автора, больше никто; текста нет.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn im_draft_put_signals_author_places_only_without_body() {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        const SECRET: &str = "секретный черновик";
+        let w = world().await;
+        let mut a1 = connect(w.addr, &w.ck_a).await;
+        let mut a2 = connect(w.addr, &w.ck_a).await;
+        let mut b = connect(w.addr, &w.ck_b).await;
+        w.ctx
+            .im
+            .draft_put(
+                &ident(w.a, Role::Employee),
+                &trackly_app::dto::im::ImDraftPutRequestDto {
+                    conversation_id: w.conv1,
+                    body: SECRET.to_string(),
+                    format: None,
+                },
+            )
+            .await
+            .expect("draft_put");
+        for (who, ws) in [("a1", &mut a1), ("a2", &mut a2)] {
+            let (raw, v) = frame(ws, who).await;
+            assert_eq!(v["type"], "im_state_changed", "{who}: {raw}");
+            assert_eq!(v["scope"], "draft", "{who}: {raw}");
+            assert_eq!(v["conversationId"], w.conv1, "{who}: {raw}");
+            assert!(!raw.contains(SECRET), "{who}: текст в кадре: {raw}");
+        }
+        // Контроль для B: первый кадр — сообщение, а не черновик А.
+        w.ctx
+            .im
+            .send(&ident(w.a, Role::Employee), w.conv1, "dr1", "привет")
+            .await
+            .expect("send");
+        let (raw, v) = frame(&mut b, "b").await;
+        assert_eq!(v["type"], "im_changed", "{raw}");
+        w.ctx.shutdown.cancel();
+    })
+    .await
+    .expect("exceeded 60s");
+}

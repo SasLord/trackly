@@ -29,7 +29,7 @@ const VERDICTS: &[(&str, bool, &str)] = &[
     (
         "send_request",
         true,
-        "новое сообщение: сигнал получателям; при replay сигнала нет",
+        "новое сообщение: сигнал получателям; при replay сигнала нет; стирает черновик автора (scope=draft)",
     ),
     (
         "room_create",
@@ -67,6 +67,11 @@ const VERDICTS: &[(&str, bool, &str)] = &[
         "личное закрепление: seq не растёт, клиент берёт im_list",
     ),
     (
+        "draft_put",
+        true,
+        "серверный черновик: сигнал im_state_changed scope=draft самому пользователю, без текста",
+    ),
+    (
         "mark_read",
         true,
         "курсор прочтения: сигнал im_state_changed только при реальном продвижении, после коммита",
@@ -89,6 +94,8 @@ const OPS_MUTATORS: &[&str] = &[
     "detach_user_on",
     "archive_if_empty_on",
     "advance_read_on",
+    "upsert_draft_on",
+    "delete_draft_on",
 ];
 
 /// (файл, функция) допустимых мест вызова мутаций `im_ops`.
@@ -100,6 +107,10 @@ const OPS_CALL_SITES: &[(&str, &str)] = &[
     ("trackly-app/src/services/im_service.rs", "leave"),
     ("trackly-app/src/services/im_service.rs", "transfer_author"),
     ("trackly-app/src/services/im_service.rs", "mark_read"),
+    // draft_put вызывает две мутации (upsert_draft_on и delete_draft_on): по записи на вызов.
+    ("trackly-app/src/services/im_service.rs", "draft_put"),
+    ("trackly-app/src/services/im_service.rs", "draft_put"),
+    ("trackly-app/src/services/im_service.rs", "send_request"),
     ("trackly-app/src/services/auth.rs", "update_user"),
     ("trackly-app/src/services/auth.rs", "delete_user"),
     (
@@ -626,7 +637,7 @@ fn gate_changed_inventory_is_not_vacuous() {
         }
     }
     assert_eq!(owners.len(), VERDICTS.len(), "{owners:?}");
-    assert_eq!(VERDICTS.iter().filter(|(_, p, _)| *p).count(), 7);
+    assert_eq!(VERDICTS.iter().filter(|(_, p, _)| *p).count(), 8);
     assert!(VERDICTS.iter().all(|(_, _, why)| !why.trim().is_empty()));
 }
 
