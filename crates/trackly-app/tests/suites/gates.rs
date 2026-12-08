@@ -47,6 +47,8 @@ mod html_header_parity;
 mod html_page_parity;
 #[path = "../http_route_parity.rs"]
 mod http_route_parity;
+#[path = "../im_caller_active_gate.rs"]
+mod im_caller_active_gate;
 #[path = "../im_changed_gate.rs"]
 mod im_changed_gate;
 #[path = "../im_disable_paths_gate.rs"]
