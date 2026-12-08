@@ -2,15 +2,16 @@
 gsd_state_version: 1.0
 milestone: v1.5
 milestone_name: Trackly Link — клиент и Чат
-status: executing
-last_updated: "2026-12-05T12:59:09.696Z"
-last_activity: 2026-12-05 -- Phase 47 plans 10/10 executed
+status: ready_to_plan
+last_updated: 2026-12-08T02:28:21.957Z
+last_activity: 2026-12-08 -- Phase 47 complete (18/18, verify passed 6/6)
 progress:
   total_phases: 12
-  completed_phases: 6
-  total_plans: 128
-  completed_plans: 118
-  percent: 50
+  completed_phases: 7
+  total_plans: 136
+  completed_plans: 136
+  percent: 58
+stopped_at: Phase 47 complete (18/18) — ready to plan Phase 48 (context gathered)
 ---
 
 # Project State
@@ -20,17 +21,17 @@ progress:
 See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 
 **Core value:** Учёт устройств и картриджей с актами приёма-передачи и историей перемещений должен работать надёжно и быстро в режиме «одной кнопкой» — без обращения к Excel-таблицам, ручного присвоения номеров актов или потери истории при возврате на склад.
-**Current focus:** Phase 47 — chat-server-model
+**Current focus:** Phase 48 — Чат: UI-ядро (браузер)
 
 ## Current Position
 
-Phase: 47 (chat-server-model) — EXECUTING
-Plan: 10 of 10 (все исполнены)
-Status: Phase 47 — исполнена, верификация gaps_found 5/6 (CR-01: сессия отключённого читает чат)
-Last activity: 2026-12-05 -- Phase 47: 10/10 планов исполнено (7 волн, последовательно)
+Phase: 48 (Чат — UI-ядро)
+Plan: Not started
+Status: Ready to plan (контекст собран)
+Last activity: 2026-12-08 -- Phase 47 complete: gap-closure 47-11..47-18, verify passed 6/6; долг GWR-01..04 (47-REVIEW-GAPS.md)
 Last activity (prev2): 2026-12-05 -- Phase 48 context gathered (discuss)
 Last activity (prev): 2026-12-05 -- Phase 46 complete (verify passed 3/3)
-Resume file: .planning/phases/47-chat-server-model/47-CONTEXT.md
+Resume file: .planning/phases/48-ui/48-CONTEXT.md
 
 **Отложено из фазы 45.1 (код есть, 17/17 D-NN покрыты автотестами):** живая проверка на Windows пп. 1–12 + раздел C (GPO/HKLM/.cer/вне домена/DMG/AppImage из фазы 45) — `.planning/phases/45.1-link-updates-delivery-and-computers-ux/45.1-HUMAN-UAT.md`. Сборки: Trackly черновик 1.5.0-phase45.1, Link 0.0.4 (ставить вручную) и 0.0.5 (доставлять); артефакты Link живут до ~2026-12-12, потом пересобрать тем же номером. После UAT: перепроверить фазы 45 и 45.1, затем /gsd-secure-phase 45.1. VALIDATION 45.1 — черновик (nyquist_compliant: false).
 
@@ -47,7 +48,7 @@ Resume file: .planning/phases/47-chat-server-model/47-CONTEXT.md
 
 **Velocity:**
 
-- Total plans completed: 533
+- Total plans completed: 551
 - Average duration: —
 - Total execution time: —
 
@@ -102,6 +103,7 @@ Resume file: .planning/phases/47-chat-server-model/47-CONTEXT.md
 | 42 | 19 | - | - |
 | 43 | 21 | - | - |
 | 44 | 31 | - | - |
+| 47 | 18 | - | - |
 
 **Recent Trend:**
 
