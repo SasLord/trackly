@@ -4,7 +4,7 @@
 перерисовки служебных экранов.
 
 - Источник значений: утверждённый и замороженный `prototype/index.html`.
-- sha256 `index.html` (из `46-APPROVAL.md`, Рубеж 2): `e855de3c31c097bcb8936f5c8a84fe333c93764be9cdb548a36af1c9d64a45e1`
+- sha256 `index.html` (из `46-APPROVAL.md`, Рубеж 2): `0bb95fad02b3995a190ab74fb7baeabaae2fb4e91720d1173aa5de5aa5ea562b`
 - Документ не источник истины: при расхождении права прототип. Покрытие токенов проверяет
   `node scripts/check-prototype.mjs --ds-coverage` (каждое имя `--lk-*` из блоков токенов
   прототипа обязано встретиться здесь).
