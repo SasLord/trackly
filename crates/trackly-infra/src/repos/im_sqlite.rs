@@ -134,6 +134,24 @@ fn map_member(r: &Row<'_>, off: usize) -> rusqlite::Result<ImMemberRow> {
 const WINDOW_SQL: &str = "conversation_id = ?1 AND seq >= ?2 \
     AND (?3 IS NULL OR seq <= ?3) AND (?4 IS NULL OR rev <= ?4)";
 
+/// Страница истории беседы по умолчанию (Фаза 48, `im_history`).
+pub const HISTORY_PAGE_DEFAULT: i64 = 50;
+/// Потолок страницы истории.
+pub const HISTORY_PAGE_MAX: i64 = 200;
+
+/// Откуда брать страницу истории.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HistoryPointer {
+    /// Последняя страница окна.
+    Last,
+    /// Строго старше `seq`.
+    Before(i64),
+    /// Строго новее `seq`.
+    After(i64),
+    /// Вокруг `seq`: сам `seq` и новее — примерно половина, старше — остаток.
+    Around(i64),
+}
+
 impl SqliteImRepository {
     /// Любой Conflict (UNIQUE, CHECK, FK) при вставке. Безопасность держится на
     /// повторном поиске по ключу: не найден — исходная ошибка пробрасывается.
@@ -877,6 +895,153 @@ impl SqliteImRepository {
         let mut v = rows.collect::<Result<Vec<_>, _>>().map_err(map_rusqlite)?;
         v.reverse();
         Ok(v)
+    }
+
+    /// Есть ли в окне сообщение с seq в `[lo, hi]` (границы окна учитываются).
+    fn history_exists_on(
+        &self,
+        conn: &Connection,
+        conversation_id: i64,
+        w: &VisibleWindow,
+        lo: i64,
+        hi: i64,
+    ) -> Result<bool, AppError> {
+        let lo = lo.max(w.lo_seq);
+        let hi = w.hi_seq.map_or(hi, |h| h.min(hi));
+        if lo > hi {
+            return Ok(false);
+        }
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM im_messages WHERE conversation_id = ?1 \
+             AND seq >= ?2 AND seq <= ?3)",
+            params![conversation_id, lo, hi],
+            |r| r.get::<_, bool>(0),
+        )
+        .map_err(map_rusqlite)
+    }
+
+    /// Выборка по seq в границах окна: `seq` в `[lo, hi]`, порядок и лимит заданы.
+    /// Ограничение `rev` окна здесь не применяется: правки после выхода для
+    /// вышедшего участника подменяются снимком (`left_effective_on`).
+    fn history_range_on(
+        &self,
+        conn: &Connection,
+        conversation_id: i64,
+        w: &VisibleWindow,
+        (lo, hi): (i64, i64),
+        desc: bool,
+        limit: i64,
+    ) -> Result<Vec<ImMessageRow>, AppError> {
+        let lo = lo.max(w.lo_seq);
+        let hi = w.hi_seq.map_or(hi, |h| h.min(hi));
+        if lo > hi || limit <= 0 {
+            return Ok(Vec::new());
+        }
+        let mut st = conn
+            .prepare(&format!(
+                "SELECT {MSG_COLS} FROM im_messages WHERE conversation_id = ?1 \
+                 AND seq >= ?2 AND seq <= ?3 ORDER BY seq {} LIMIT ?4",
+                if desc { "DESC" } else { "ASC" }
+            ))
+            .map_err(map_rusqlite)?;
+        let rows = st
+            .query_map(params![conversation_id, lo, hi, limit], map_msg)
+            .map_err(map_rusqlite)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(map_rusqlite)
+    }
+
+    /// Страница истории по возрастанию seq и признаки `(has_older, has_newer)`
+    /// в пределах окна видимости. `limit` приводится к 1..=`HISTORY_PAGE_MAX`.
+    pub fn history_page_on(
+        &self,
+        conn: &Connection,
+        conversation_id: i64,
+        w: &VisibleWindow,
+        pointer: HistoryPointer,
+        limit: i64,
+    ) -> Result<(Vec<ImMessageRow>, bool, bool), AppError> {
+        let limit = limit.clamp(1, HISTORY_PAGE_MAX);
+        let (min, max) = (i64::MIN, i64::MAX);
+        let mut rows = match pointer {
+            HistoryPointer::Last => {
+                let mut v =
+                    self.history_range_on(conn, conversation_id, w, (min, max), true, limit)?;
+                v.reverse();
+                v
+            }
+            HistoryPointer::Before(s) => {
+                let mut v = self.history_range_on(
+                    conn,
+                    conversation_id,
+                    w,
+                    (min, s.saturating_sub(1)),
+                    true,
+                    limit,
+                )?;
+                v.reverse();
+                v
+            }
+            HistoryPointer::After(s) => self.history_range_on(
+                conn,
+                conversation_id,
+                w,
+                (s.saturating_add(1), max),
+                false,
+                limit,
+            )?,
+            HistoryPointer::Around(s) => {
+                let mut after = self.history_range_on(
+                    conn,
+                    conversation_id,
+                    w,
+                    (s, max),
+                    false,
+                    limit - limit / 2,
+                )?;
+                let want_before = limit - after.len() as i64;
+                let mut before = self.history_range_on(
+                    conn,
+                    conversation_id,
+                    w,
+                    (min, s.saturating_sub(1)),
+                    true,
+                    want_before,
+                )?;
+                if (before.len() as i64) < want_before {
+                    // У нижнего края: добираем страницу вверх по seq.
+                    after = self.history_range_on(
+                        conn,
+                        conversation_id,
+                        w,
+                        (s, max),
+                        false,
+                        limit - before.len() as i64,
+                    )?;
+                }
+                before.reverse();
+                before.extend(after);
+                before
+            }
+        };
+        let (ref_lo, ref_hi) = match pointer {
+            HistoryPointer::Last => (w.lo_seq, max),
+            HistoryPointer::Before(s) | HistoryPointer::Around(s) => (s, s),
+            HistoryPointer::After(s) => (s.saturating_add(1), s.saturating_add(1)),
+        };
+        let first = rows.first().map_or(ref_lo, |r| r.seq);
+        let last = rows.last().map_or(ref_hi, |r| r.seq);
+        let has_older = self.history_exists_on(conn, conversation_id, w, min, first - 1)?;
+        let has_newer = if rows.is_empty() {
+            self.history_exists_on(conn, conversation_id, w, last, max)?
+        } else {
+            self.history_exists_on(conn, conversation_id, w, last + 1, max)?
+        };
+        if let Some(hi) = w.hi_seq {
+            for r in &mut rows {
+                *r = self.left_effective_on(conn, r.clone(), hi)?;
+            }
+        }
+        Ok((rows, has_older, has_newer))
     }
 
     /// D-13: подстановка снимка ревизии, актуального на `hi` (left_seq).
