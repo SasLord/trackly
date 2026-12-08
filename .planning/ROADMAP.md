@@ -113,7 +113,7 @@
 | 45.1. Доставка обновлений Link и удобство «Компьютеров» | v1.5 | 14/14 | Complete   | 2026-12-04 |
 | 46. Дизайн-прототипы чата и Link | v1.5 | 16/16 | Complete | 2026-12-05 |
 | 47. Чат — серверная модель | v1.5 | 18/18 | Complete    | 2026-12-08 |
-| 48. Чат — UI-ядро (браузер) | v1.5 | 4/33 | In Progress|  |
+| 48. Чат — UI-ядро (браузер) | v1.5 | 5/33 | In Progress|  |
 | 49. Редактор, эмодзи и вложения | v1.5 | 0/? | Not started | - |
 | 50. Операции над сообщениями | v1.5 | 0/? | Not started | - |
 | 51. Link — чат и уведомления | v1.5 | 0/? | Not started | - |
@@ -667,7 +667,7 @@ Plans:
 
 **Wave 5** *(blocked on Wave 4 completion)*
 
-- [ ] 48-05-PLAN.md — Сервер: im_history (before/after/around), окно видимости
+- [x] 48-05-PLAN.md — Сервер: im_history (before/after/around), окно видимости
 
 **Wave 6** *(blocked on Wave 5 completion)*
 
