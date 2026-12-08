@@ -4,7 +4,8 @@
   "version": "0.0.0",
   "type": "module",
   "exports": {
-    "./*.svelte": "./src/*.svelte",
+    "./components/*": "./src/components/*",
+    "./stores/*": "./src/stores/*.ts",
     "./*": "./src/*.ts"
   },
   "dependencies": {

@@ -7,6 +7,7 @@ import { pushToast } from '@trackly/kit/stores/toast.svelte';
 import { setApiHooks } from '@trackly/transport/client';
 import { setAttachmentsHost } from '@trackly/attachments/host';
 import { authStore } from '$lib/stores/auth.svelte';
+import { installChatHost } from './features/chat/chatHost';
 
 // Реакции на 401/403 транспорта живут здесь (пакет transport не знает auth и тосты).
 // Регистрация строго до mount: первый же apiCall уже должен их видеть.
@@ -19,6 +20,9 @@ setApiHooks({
     pushToast('error', 'Недостаточно прав для этого действия');
   },
 });
+
+// Хост чата: единственный путь пакета чата к API; после setApiHooks, до mount.
+installChatHost();
 
 // Права вложений читаются из auth через хост (пакет attachments не знает auth).
 // Регистрация строго до mount; чтение authStore.user остаётся реактивным.
