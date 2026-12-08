@@ -10,6 +10,12 @@
 //!   поэтому проверка позиционная.
 //! * Прочие места перечислены в `EXEMPT` с причиной и точным числом; новое
 //!   неизвестное место (отключающее или нет) краснит гейт.
+//! * WR-01 (47-17): отключающее место обязано ещё и собрать эффекты ДИАЛОГОВ
+//!   (`dialog_effects_of_user_on(`) между UPDATE и `.commit()`. Оживляющие места
+//!   (`is_active` -> 1 либо `deleted_at_utc` -> NULL) классифицированы: либо в
+//!   `REVIVES` (функция-публикатор собирает эффекты диалогов до commit и
+//!   публикует после), либо в `EXEMPT` с причиной. Новое оживляющее место
+//!   краснит гейт.
 //! * Мутационные доказательства: удаление вызова и перестановка за `.commit()`
 //!   на реальном исходнике для каждого из трёх путей; якоря `count == 1`.
 
@@ -29,20 +35,38 @@ const VERDICTS: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// (файл, функция, число мест, причина): не отключающие `UPDATE users SET`.
-const EXEMPT: &[(&str, &str, usize, &str)] = &[
+/// Оживляющие места: (файл, функция с UPDATE, функция-публикатор, причина).
+/// Публикатор совпадает с владельцем UPDATE, кроме `insert_user_in_tx` (свободная
+/// функция внутри транзакции `create_user`).
+const REVIVES: &[(&str, &str, &str, &str)] = &[
     (
         AUTH,
         "force_admin_activate_pending",
-        1,
-        "оживляет (is_active = 1): автовозврата нет, D-10",
+        "force_admin_activate_pending",
+        "ожидающий обычно без диалогов, но отключённый с открытой заявкой мог их иметь: публикуем (пустой набор безвреден)",
     ),
     (
         AUTH,
         "force_admin_revive_blocked",
-        1,
-        "оживляет (is_active = 1, deleted_at_utc = NULL): автовозврата нет, D-10",
+        "force_admin_revive_blocked",
+        "возврат заблокированного/удалённого админом из AD",
     ),
+    (
+        AUTH,
+        "insert_user_in_tx",
+        "create_user",
+        "ревайв мягко удалённого логина админом",
+    ),
+    (
+        REQ,
+        "approve_ad_register",
+        "approve_ad_register",
+        "активация и ревайв по одобрению AD-заявки (2 UPDATE)",
+    ),
+];
+
+/// (файл, функция, число мест, причина): не отключающие `UPDATE users SET`.
+const EXEMPT: &[(&str, &str, usize, &str)] = &[
     (
         AUTH,
         "force_admin_escalate_active",
@@ -56,19 +80,7 @@ const EXEMPT: &[(&str, &str, usize, &str)] = &[
         AUTH,
         "ensure_system_admin",
         1,
-        "оживляет системного администратора (is_active = 1)",
-    ),
-    (
-        AUTH,
-        "insert_user_in_tx",
-        1,
-        "revive мягко удалённого (is_active = 1, deleted_at_utc = NULL): автовозврата нет, D-10",
-    ),
-    (
-        REQ,
-        "approve_ad_register",
-        2,
-        "оживляющие UPDATE (is_active = 1): автовозврата нет, D-10",
+        "оживляет системного администратора: он вне чата (is_system, D-07), диалогов не имеет",
     ),
 ];
 
@@ -152,6 +164,7 @@ struct Site {
     owner: String,
     pos: usize,
     disabling: bool,
+    reviving: bool,
 }
 
 /// Все `UPDATE users SET …` нормализованного текста.
@@ -167,12 +180,16 @@ fn inventory(s: &str, f: &[(String, usize, usize)]) -> Vec<Site> {
             || assigned_values(set_clause, "deleted_at_utc")
                 .iter()
                 .any(|v| *v != "NULL");
+        let reviving = !disabling
+            && (assigned_values(set_clause, "is_active").contains(&"1")
+                || assigned_values(set_clause, "deleted_at_utc").contains(&"NULL"));
         out.push(Site {
             owner: enclosing(f, pos)
                 .map(|x| x.0.clone())
                 .unwrap_or_else(|| "<top level>".to_string()),
             pos,
             disabling,
+            reviving,
         });
     }
     out
@@ -217,6 +234,15 @@ fn check_file(file: &str, src: &str) -> (Vec<String>, usize) {
                 site.owner
             ));
         }
+        let dialogs_ok = body
+            .match_indices("dialog_effects_of_user_on(")
+            .any(|(p, _)| p > rel_up && p < rel_commit);
+        if !dialogs_ok {
+            v.push(format!(
+                "{file}::{}: dialog_effects_of_user_on( не стоит между UPDATE users и .commit()",
+                site.owner
+            ));
+        }
         let publish_ok = body
             .match_indices("publish_im_effects(")
             .any(|(p, _)| p > rel_commit);
@@ -228,9 +254,75 @@ fn check_file(file: &str, src: &str) -> (Vec<String>, usize) {
         }
     }
 
+    // Оживляющие места: эффекты диалогов до commit, публикация после.
+    for site in sites.iter().filter(|x| x.reviving) {
+        let Some((_, _, publisher, _)) = REVIVES
+            .iter()
+            .find(|(rf, rn, _, _)| *rf == file && *rn == site.owner)
+        else {
+            continue; // не в REVIVES: проверяется как EXEMPT ниже
+        };
+        let Some((_, pstart, pend)) = f.iter().find(|x| x.0 == *publisher) else {
+            v.push(format!("{file}: публикатор `{publisher}` не найден"));
+            continue;
+        };
+        let body = &s[*pstart..*pend];
+        let from = if *publisher == site.owner {
+            site.pos - pstart
+        } else {
+            match body.find(&format!("{}(", site.owner)) {
+                Some(p) => p,
+                None => {
+                    v.push(format!(
+                        "{file}::{publisher}: вызов `{}(` не найден",
+                        site.owner
+                    ));
+                    continue;
+                }
+            }
+        };
+        let Some(rel_commit) = body[from..].find(".commit()").map(|p| p + from) else {
+            v.push(format!(
+                "{file}::{publisher}: после оживления нет .commit()"
+            ));
+            continue;
+        };
+        if !body
+            .match_indices("dialog_effects_of_user_on(")
+            .any(|(p, _)| p > from && p < rel_commit)
+        {
+            v.push(format!(
+                "{file}::{publisher}: оживление `{}` без dialog_effects_of_user_on( до .commit()",
+                site.owner
+            ));
+        }
+        if !body
+            .match_indices("publish_im_effects(")
+            .any(|(p, _)| p > rel_commit)
+        {
+            v.push(format!(
+                "{file}::{publisher}: оживление `{}` без publish_im_effects( ПОСЛЕ .commit()",
+                site.owner
+            ));
+        }
+    }
+    for (rf, rn, _, _) in REVIVES.iter().filter(|(rf, ..)| *rf == file) {
+        if !sites.iter().any(|x| x.reviving && x.owner == *rn) {
+            v.push(format!("{rf}::{rn}: запись REVIVES устарела — места нет"));
+        }
+    }
+
     // Прочие места: точное совпадение с EXEMPT.
     let mut others: Vec<(String, usize)> = Vec::new();
-    for site in sites.iter().filter(|x| !x.disabling) {
+    let in_revives = |owner: &str| {
+        REVIVES
+            .iter()
+            .any(|(rf, rn, _, _)| *rf == file && *rn == owner)
+    };
+    for site in sites
+        .iter()
+        .filter(|x| !(x.disabling || x.reviving && in_revives(&x.owner)))
+    {
         match others.iter_mut().find(|(n, _)| *n == site.owner) {
             Some(e) => e.1 += 1,
             None => others.push((site.owner.clone(), 1)),
@@ -432,4 +524,138 @@ fn mutation_new_disabling_site_is_red() {
         v.iter().any(|m| m.contains("ОТКЛЮЧАЮЩЕЕ")),
         "новый отключающий путь не пойман: {v:#?}"
     );
+}
+
+/// WR-01: (файл, заголовок fn, якорь вызова сборщика эффектов диалогов).
+const DIALOG_PATHS: &[(&str, &str, &str)] = &[
+    (
+        AUTH,
+        "pub async fn update_user(",
+        "trackly_infra::repos::im_ops::dialog_effects_of_user_on(&tx, id)?",
+    ),
+    (
+        AUTH,
+        "pub async fn delete_user(",
+        "trackly_infra::repos::im_ops::dialog_effects_of_user_on(&tx, id)?",
+    ),
+    (
+        REQ,
+        "async fn reject_ad_register(",
+        "trackly_infra::repos::im_ops::dialog_effects_of_user_on(&tx, target_user_id)?",
+    ),
+    // оживляющие места
+    (
+        AUTH,
+        "async fn force_admin_revive_blocked(",
+        "trackly_infra::repos::im_ops::dialog_effects_of_user_on(&tx, user_id)?",
+    ),
+    (
+        AUTH,
+        "async fn force_admin_activate_pending(",
+        "trackly_infra::repos::im_ops::dialog_effects_of_user_on(&tx, user_id)?",
+    ),
+    (
+        AUTH,
+        "pub async fn create_user(",
+        "trackly_infra::repos::im_ops::dialog_effects_of_user_on(&tx, id)?",
+    ),
+    (
+        REQ,
+        "pub async fn approve_ad_register(",
+        "trackly_infra::repos::im_ops::dialog_effects_of_user_on(&tx, target_user_id)?",
+    ),
+];
+
+fn mutated_dialog(idx: usize, f: impl Fn(&str, &str, &str) -> String) -> (Vec<String>, usize) {
+    let (file, header, call) = DIALOG_PATHS[idx];
+    let (auth, req) = (read(AUTH), read(REQ));
+    let src = if file == AUTH { &auth } else { &req };
+    let new = f(src, header, call);
+    if file == AUTH {
+        check(&new, &req)
+    } else {
+        check(&auth, &new)
+    }
+}
+
+#[test]
+fn dialog_calls_unmutated_are_green() {
+    let (v, _) = check(&read(AUTH), &read(REQ));
+    assert!(v.is_empty(), "{v:#?}");
+}
+
+#[test]
+fn mutation_drop_dialog_call_is_red_on_every_path() {
+    for (idx, path) in DIALOG_PATHS.iter().enumerate() {
+        let (v, _) = mutated_dialog(idx, |src, header, call| {
+            mutate_in_fn(src, header, call, "Vec::new()")
+        });
+        assert!(
+            !v.is_empty(),
+            "путь {idx} ({}): снятый вызов эффектов диалогов прошёл",
+            path.1
+        );
+    }
+}
+
+#[test]
+fn mutation_move_dialog_call_after_commit_is_red_on_every_path() {
+    for (idx, path) in DIALOG_PATHS.iter().enumerate() {
+        let (v, _) = mutated_dialog(idx, |src, header, call| {
+            let without = mutate_in_fn(src, header, call, "Vec::new()");
+            mutate_in_fn(
+                &without,
+                header,
+                COMMIT,
+                &format!("{COMMIT} let _late = {call};"),
+            )
+        });
+        assert!(
+            !v.is_empty(),
+            "путь {idx} ({}): вызов за commit прошёл",
+            path.1
+        );
+    }
+}
+
+#[test]
+fn mutation_drop_publish_in_reviving_paths_is_red() {
+    for (idx, path) in DIALOG_PATHS.iter().enumerate().skip(3) {
+        let (v, _) = mutated_dialog(idx, |src, header, _| mutate_in_fn(src, header, PUBLISH, ""));
+        assert!(
+            !v.is_empty(),
+            "оживление {}: снятая публикация прошла",
+            path.1
+        );
+    }
+}
+
+#[test]
+fn mutation_new_reviving_site_is_red() {
+    let auth = read(AUTH);
+    let new = mutate_in_fn(
+        &auth,
+        "pub async fn change_password(",
+        "let now = self.clock.unix_seconds();",
+        "let now = self.clock.unix_seconds(); let _q = \"UPDATE users SET is_active = 1 WHERE id = 1\";",
+    );
+    let (v, _) = check(&new, &read(REQ));
+    assert!(
+        v.iter().any(|m| m.contains("change_password")),
+        "новое оживляющее место не поймано: {v:#?}"
+    );
+}
+
+#[test]
+fn reviving_inventory_is_not_vacuous() {
+    for (file, src) in [(AUTH, read(AUTH)), (REQ, read(REQ))] {
+        let s = normalize(&src);
+        let f = fns(&s);
+        let n = inventory(&s, &f).iter().filter(|x| x.reviving).count();
+        let want_sites = match file {
+            AUTH => 4, // activate_pending, revive_blocked, ensure_system_admin, insert_user_in_tx
+            _ => 2,    // approve_ad_register x2
+        };
+        assert_eq!(n, want_sites, "{file}: число оживляющих мест");
+    }
 }
