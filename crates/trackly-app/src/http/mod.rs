@@ -59,8 +59,12 @@ use crate::server::rusqlite_session_store::RusqliteSessionStore;
 /// middleware an elevated/demoted user keeps the old role until the cookie is reissued —
 /// which surfaced as "admin UI but 403 on data" right after the first SSO login+approval.
 ///
+/// Also revokes the session of a disabled (`is_active = 0`) or deleted user (CR-01, D-10):
+/// the session is flushed and the request continues WITHOUT identity, so protected handlers
+/// answer 401 via `session_identity` while public routes keep working.
+///
 /// Runs inside the session layer (session already loaded). One indexed read per
-/// authenticated request — negligible on a LAN. On any lookup error the session is left
+/// authenticated request — negligible on a LAN. On any lookup error except NotFound the session is left
 /// untouched (never a spurious logout on a transient DB hiccup); role is rewritten only
 /// when it actually differs, to avoid needless session-store writes.
 async fn refresh_session_role(
@@ -71,18 +75,29 @@ async fn refresh_session_role(
 ) -> Response {
     if let Ok(Some(si)) = session.get::<SessionIdentity>("identity").await {
         if let Some(uid) = si.user_id {
-            if let Ok(user) = ctx.auth.get_user_by_id(uid).await {
-                if user.role != si.role {
-                    let _ = session
-                        .insert(
-                            "identity",
-                            SessionIdentity {
-                                user_id: Some(uid),
-                                role: user.role,
-                            },
-                        )
-                        .await;
+            match ctx.auth.get_user_by_id(uid).await {
+                Ok(user) => {
+                    if !user.is_active {
+                        // Отключённый: cookie мертва, дальше запрос идёт без identity.
+                        let _ = session.flush().await;
+                    } else if user.role != si.role {
+                        let _ = session
+                            .insert(
+                                "identity",
+                                SessionIdentity {
+                                    user_id: Some(uid),
+                                    role: user.role,
+                                },
+                            )
+                            .await;
+                    }
                 }
+                Err(trackly_core::error::AppError::NotFound { .. }) => {
+                    // Удалённый (deleted_at_utc): то же, что отключённый.
+                    let _ = session.flush().await;
+                }
+                // Любой иной сбой (диск, БД) сессию не трогает.
+                Err(_) => {}
             }
         }
     }

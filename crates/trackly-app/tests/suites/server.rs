@@ -31,6 +31,8 @@ mod im_pins;
 mod im_read_only;
 #[path = "../im_rooms.rs"]
 mod im_rooms;
+#[path = "../im_session_revocation.rs"]
+mod im_session_revocation;
 #[path = "../im_sync.rs"]
 mod im_sync;
 #[path = "../im_system_messages.rs"]
