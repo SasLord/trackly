@@ -443,6 +443,105 @@ impl SqliteImRepository {
         .map_err(map_rusqlite)
     }
 
+    /// Серверный счётчик непрочитанного: текстовые сообщения чужих авторов с
+    /// `seq` выше курсора прочтения в окне видимости (D-07). Системные строки и
+    /// собственные сообщения не считаются.
+    pub fn unread_count_on(
+        &self,
+        conn: &Connection,
+        conversation_id: i64,
+        user_id: i64,
+        last_read_seq: i64,
+        visible_from_seq: i64,
+    ) -> Result<i64, AppError> {
+        conn.query_row(
+            "SELECT COUNT(*) FROM im_messages WHERE conversation_id = ?1 AND kind = 'text' \
+             AND author_user_id IS NOT NULL AND author_user_id <> ?2 \
+             AND seq > ?3 AND seq >= ?4",
+            params![conversation_id, user_id, last_read_seq, visible_from_seq],
+            |r| r.get(0),
+        )
+        .map_err(map_rusqlite)
+    }
+
+    /// Курсор прочтения собеседника диалога (для галочек).
+    pub fn member_last_read_on(
+        &self,
+        conn: &Connection,
+        conversation_id: i64,
+        user_id: i64,
+    ) -> Result<Option<i64>, AppError> {
+        conn.query_row(
+            "SELECT last_read_seq FROM im_members WHERE conversation_id = ?1 AND user_id = ?2",
+            params![conversation_id, user_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(map_rusqlite)
+    }
+
+    /// ФИО текущих (не вышедших) участников беседы.
+    pub fn member_names_on(
+        &self,
+        conn: &Connection,
+        conversation_id: i64,
+    ) -> Result<Vec<String>, AppError> {
+        let mut st = conn
+            .prepare(
+                "SELECT u.full_name FROM im_members m JOIN users u ON u.id = m.user_id \
+                 WHERE m.conversation_id = ?1 AND m.left_at_utc IS NULL \
+                 ORDER BY u.full_name, u.id",
+            )
+            .map_err(map_rusqlite)?;
+        let rows = st
+            .query_map([conversation_id], |r| r.get::<_, String>(0))
+            .map_err(map_rusqlite)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(map_rusqlite)
+    }
+
+    /// ФИО пользователей по id (для `authorFullName`).
+    pub fn user_names_on(
+        &self,
+        conn: &Connection,
+        ids: &[i64],
+    ) -> Result<std::collections::HashMap<i64, String>, AppError> {
+        let mut out = std::collections::HashMap::new();
+        let mut st = conn
+            .prepare("SELECT full_name FROM users WHERE id = ?1")
+            .map_err(map_rusqlite)?;
+        for id in ids {
+            if out.contains_key(id) {
+                continue;
+            }
+            if let Some(n) = st
+                .query_row([id], |r| r.get::<_, String>(0))
+                .optional()
+                .map_err(map_rusqlite)?
+            {
+                out.insert(*id, n);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Беседы, скрытые пользователем («Убрать из списка», D-14).
+    pub fn hidden_conversation_ids_on(
+        &self,
+        conn: &Connection,
+        user_id: i64,
+    ) -> Result<std::collections::HashSet<i64>, AppError> {
+        let mut st = conn
+            .prepare(
+                "SELECT conversation_id FROM im_members \
+                 WHERE user_id = ?1 AND hidden_at_utc IS NOT NULL",
+            )
+            .map_err(map_rusqlite)?;
+        let rows = st
+            .query_map([user_id], |r| r.get::<_, i64>(0))
+            .map_err(map_rusqlite)?;
+        rows.collect::<Result<_, _>>().map_err(map_rusqlite)
+    }
+
     pub fn pin_count_on(&self, conn: &Connection, user_id: i64) -> Result<i64, AppError> {
         conn.query_row(
             "SELECT COUNT(*) FROM im_pins WHERE user_id = ?1",

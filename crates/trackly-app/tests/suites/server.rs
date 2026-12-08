@@ -41,6 +41,8 @@ mod im_sync;
 mod im_system_messages;
 #[path = "../im_text_hygiene.rs"]
 mod im_text_hygiene;
+#[path = "../im_unread.rs"]
+mod im_unread;
 #[path = "../im_user_disable.rs"]
 mod im_user_disable;
 #[path = "../im_ws_fanout.rs"]

@@ -18,6 +18,7 @@ fn req(cursors: &[(i64, i64)]) -> ImSyncRequestDto {
             })
             .collect(),
         limit: None,
+        conversation_ids: None,
     }
 }
 

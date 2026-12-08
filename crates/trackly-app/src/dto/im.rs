@@ -20,6 +20,9 @@ pub struct ImMessageDto {
     pub created_at_utc: i64,
     #[serde(default)]
     pub reply_to_id: Option<i64>,
+    /// ФИО автора; у системной строки пусто.
+    #[serde(default)]
+    pub author_full_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -57,6 +60,9 @@ pub struct ImSyncRequestDto {
     #[serde(default)]
     pub cursors: Vec<ImCursorDto>,
     pub limit: Option<i64>,
+    /// Если задано, беседы без курсора вне списка пропускаются (Фаза 48).
+    #[serde(default)]
+    pub conversation_ids: Option<Vec<i64>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -85,6 +91,15 @@ pub struct ImConversationDto {
     pub peer_full_name: Option<String>,
     #[serde(default)]
     pub last_message: Option<ImLastMessageDto>,
+    /// Серверный счётчик непрочитанного (D-07).
+    #[serde(default)]
+    pub unread_count: i64,
+    /// Курсор прочтения собеседника диалога (галочки, D-05); в комнате null.
+    #[serde(default)]
+    pub peer_last_read_seq: Option<i64>,
+    /// ФИО текущих участников комнаты; в диалоге пусто.
+    #[serde(default)]
+    pub member_names: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -94,6 +109,8 @@ pub struct ImLastMessageDto {
     pub author_user_id: Option<i64>,
     pub body_text: String,
     pub created_at_utc: i64,
+    #[serde(default)]
+    pub author_full_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

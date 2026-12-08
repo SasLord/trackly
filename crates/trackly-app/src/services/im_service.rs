@@ -54,7 +54,7 @@ enum Written {
     Replay(ImMessageRow),
 }
 
-fn to_dto(row: &ImMessageRow, caller: i64) -> ImMessageDto {
+fn to_dto(row: &ImMessageRow, caller: i64, names: &HashMap<i64, String>) -> ImMessageDto {
     let own = row.author_user_id == Some(caller);
     ImMessageDto {
         id: row.id,
@@ -70,12 +70,80 @@ fn to_dto(row: &ImMessageRow, caller: i64) -> ImMessageDto {
         body_text: row.body_text.clone(),
         created_at_utc: row.created_at_utc,
         reply_to_id: row.reply_to_id,
+        author_full_name: if row.kind == "text" {
+            row.author_user_id.and_then(|a| names.get(&a).cloned())
+        } else {
+            None
+        },
     }
+}
+
+/// ФИО авторов набора сообщений одним проходом.
+fn author_names_on(
+    repo: &SqliteImRepository,
+    conn: &rusqlite::Connection,
+    rows: &[&ImMessageRow],
+) -> Result<HashMap<i64, String>, AppError> {
+    let mut ids: Vec<i64> = rows.iter().filter_map(|r| r.author_user_id).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    repo.user_names_on(conn, &ids)
+}
+
+/// Серверные добавки сводки беседы (Фаза 48): счётчик, прочитанность собеседника,
+/// имена участников и автор превью.
+#[derive(Default)]
+struct ConvExtras {
+    unread_count: i64,
+    peer_last_read_seq: Option<i64>,
+    member_names: Vec<String>,
+    last_author_name: Option<String>,
+}
+
+fn conv_extras_on(
+    repo: &SqliteImRepository,
+    conn: &rusqlite::Connection,
+    user_id: i64,
+    conv: &ImConversationRow,
+    m: &ImMemberRow,
+    peer: Option<&(i64, String, bool)>,
+    last: Option<&ImMessageRow>,
+) -> Result<ConvExtras, AppError> {
+    let left = m.left_at_utc.is_some();
+    // У вышедшего счётчик 0 без запроса (D-07).
+    let unread_count = if left {
+        0
+    } else {
+        repo.unread_count_on(conn, conv.id, user_id, m.last_read_seq, m.visible_from_seq)?
+    };
+    let peer_last_read_seq = match (conv.kind.as_str(), peer) {
+        ("dialog", Some(p)) => repo.member_last_read_on(conn, conv.id, p.0)?,
+        _ => None,
+    };
+    let member_names = if conv.kind == "room" && !left {
+        repo.member_names_on(conn, conv.id)?
+    } else {
+        Vec::new()
+    };
+    let last_author_name = match last {
+        Some(r) if r.kind == "text" => match r.author_user_id {
+            Some(a) => repo.user_names_on(conn, &[a])?.remove(&a),
+            None => None,
+        },
+        _ => None,
+    };
+    Ok(ConvExtras {
+        unread_count,
+        peer_last_read_seq,
+        member_names,
+        last_author_name,
+    })
 }
 
 /// Сборка сводки беседы для одного участника (общий путь `sync`, `list` и ответов мутаторов).
 /// `read_only_window` — участник вышел (окно заморожено); итоговый `read_only`
 /// включает и остальные причины (архив, отключённый собеседник).
+#[allow(clippy::too_many_arguments)]
 fn build_conversation_dto(
     conv: &ImConversationRow,
     m: &ImMemberRow,
@@ -84,6 +152,7 @@ fn build_conversation_dto(
     last_seq: i64,
     left_window: bool,
     last_message: Option<&ImMessageRow>,
+    extras: ConvExtras,
 ) -> ImConversationDto {
     let is_dialog = conv.kind == "dialog";
     let reason = read_only_reason(
@@ -111,7 +180,11 @@ fn build_conversation_dto(
             author_user_id: r.author_user_id,
             body_text: r.body_text.clone(),
             created_at_utc: r.created_at_utc,
+            author_full_name: extras.last_author_name.clone(),
         }),
+        unread_count: extras.unread_count,
+        peer_last_read_seq: extras.peer_last_read_seq,
+        member_names: extras.member_names,
     }
 }
 
@@ -163,6 +236,15 @@ fn conversation_dto_on(
     } else {
         conv.last_seq
     };
+    let extras = conv_extras_on(
+        &repo,
+        conn,
+        user_id,
+        &conv,
+        &m,
+        peer.as_ref(),
+        last.as_ref(),
+    )?;
     Ok(build_conversation_dto(
         &conv,
         &m,
@@ -171,6 +253,7 @@ fn conversation_dto_on(
         last_seq,
         left,
         last.as_ref(),
+        extras,
     ))
 }
 
@@ -435,9 +518,20 @@ impl ImService {
             })
             .await?;
 
+        // Автор отправленного сообщения — вызывающий.
+        let names = {
+            let repo = self.repo.clone();
+            let readers = self.readers.clone();
+            tokio::task::spawn_blocking(move || {
+                let conn = readers.acquire();
+                repo.user_names_on(&conn, &[user_id])
+            })
+            .await
+            .map_err(internal)??
+        };
         match written {
             Written::Replay(row) => Ok(ImSendOutcomeDto {
-                message: to_dto(&row, user_id),
+                message: to_dto(&row, user_id, &names),
                 replay: true,
             }),
             Written::Sent(row, recipients) => {
@@ -452,7 +546,7 @@ impl ImService {
                     );
                 }
                 Ok(ImSendOutcomeDto {
-                    message: to_dto(&row, user_id),
+                    message: to_dto(&row, user_id, &names),
                     replay: false,
                 })
             }
@@ -768,7 +862,11 @@ impl ImService {
             let tx = conn.unchecked_transaction().map_err(map_rusqlite)?;
             let pins = repo.pins_of_user_on(&tx, user_id)?;
             let mut items: Vec<(i64, ImConversationDto)> = Vec::new();
+            let hidden = repo.hidden_conversation_ids_on(&tx, user_id)?;
             for (conv, m) in repo.conversations_of_user_on(&tx, user_id)? {
+                if hidden.contains(&conv.id) {
+                    continue;
+                }
                 let peer = if conv.kind == "dialog" {
                     repo.dialog_peer_on(&tx, conv.id, user_id)?
                 } else {
@@ -785,6 +883,8 @@ impl ImService {
                 let sort_ts = last
                     .as_ref()
                     .map_or(conv.created_at_utc, |r| r.created_at_utc);
+                let extras =
+                    conv_extras_on(&repo, &tx, user_id, &conv, &m, peer.as_ref(), last.as_ref())?;
                 let dto = build_conversation_dto(
                     &conv,
                     &m,
@@ -793,6 +893,7 @@ impl ImService {
                     last_seq,
                     left,
                     last.as_ref(),
+                    extras,
                 );
                 items.push((sort_ts, dto));
             }
@@ -823,6 +924,12 @@ impl ImService {
             let e = cursors.entry(c.conversation_id).or_insert(c.rev);
             *e = (*e).max(c.rev);
         }
+        // T-48-03-01/03: фильтр недоверенный, потолок как у курсоров; чужие id
+        // отсекаются тем же путём (список строится от членства).
+        let only: Option<std::collections::HashSet<i64>> = req
+            .conversation_ids
+            .as_ref()
+            .map(|v| v.iter().copied().take(MAX_CURSORS).collect());
         let repo = self.repo.clone();
         let readers = self.readers.clone();
         tokio::task::spawn_blocking(move || {
@@ -830,11 +937,18 @@ impl ImService {
             im_ops::require_active_caller_on(&conn, user_id)?;
             let tx = conn.unchecked_transaction().map_err(map_rusqlite)?;
             let mut out = Vec::new();
+            let hidden = repo.hidden_conversation_ids_on(&tx, user_id)?;
             let pins = repo.pins_of_user_on(&tx, user_id)?;
             // Чужие беседы сюда не попадают вовсе: список строится от членства,
             // id из cursors без членства игнорируются молча.
             for (conv, m) in repo.conversations_of_user_on(&tx, user_id)? {
+                if hidden.contains(&conv.id) {
+                    continue;
+                }
                 let cursor = cursors.get(&conv.id).copied();
+                if cursor.is_none() && only.as_ref().is_some_and(|o| !o.contains(&conv.id)) {
+                    continue;
+                }
                 let (messages, reload, last_seq, read_only) = match m.left_seq {
                     // D-06: исключённый видит только окно [visible_from, left_seq].
                     // Окно строится left_view_*: сообщения после выхода не отдаются
@@ -927,6 +1041,10 @@ impl ImService {
                 );
                 let left_now = m.left_at_utc.is_some() && m.left_seq.is_some();
                 let last = preview_last_on(&repo, &tx, conv.id, &w, left_now)?;
+                let extras =
+                    conv_extras_on(&repo, &tx, user_id, &conv, &m, peer.as_ref(), last.as_ref())?;
+                let refs: Vec<&ImMessageRow> = messages.iter().collect();
+                let names = author_names_on(&repo, &tx, &refs)?;
                 out.push(ImSyncConversationDto {
                     conversation: build_conversation_dto(
                         &conv,
@@ -936,8 +1054,12 @@ impl ImService {
                         last_seq,
                         read_only,
                         last.as_ref(),
+                        extras,
                     ),
-                    messages: messages.iter().map(|r| to_dto(r, user_id)).collect(),
+                    messages: messages
+                        .iter()
+                        .map(|r| to_dto(r, user_id, &names))
+                        .collect(),
                     reload,
                 });
             }

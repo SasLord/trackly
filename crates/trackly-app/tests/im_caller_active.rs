@@ -105,6 +105,7 @@ async fn run_all(ctx: &AppCtx, who: &Identity, conv: i64, other: i64) -> Vec<&'s
             &ImSyncRequestDto {
                 cursors: vec![],
                 limit: None,
+                conversation_ids: None,
             },
         )
     );
