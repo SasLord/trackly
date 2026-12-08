@@ -1,0 +1,57 @@
+{
+  "merge": [
+    {
+      "name": "больший rev побеждает",
+      "existing": [{ "id": 1, "seq": 1, "rev": 2, "bodyText": "новое" }],
+      "incoming": [{ "id": 1, "seq": 1, "rev": 1, "bodyText": "старое" }],
+      "expect": [{ "id": 1, "rev": 2, "bodyText": "новое" }]
+    },
+    {
+      "name": "новый rev заменяет",
+      "existing": [{ "id": 1, "seq": 1, "rev": 1, "bodyText": "старое" }],
+      "incoming": [{ "id": 1, "seq": 1, "rev": 3, "bodyText": "правка Иванова И.И." }],
+      "expect": [{ "id": 1, "rev": 3, "bodyText": "правка Иванова И.И." }]
+    },
+    {
+      "name": "сортировка по seq",
+      "existing": [{ "id": 5, "seq": 5, "rev": 1 }],
+      "incoming": [
+        { "id": 7, "seq": 7, "rev": 1 },
+        { "id": 3, "seq": 3, "rev": 1 }
+      ],
+      "expect": [{ "id": 3 }, { "id": 5 }, { "id": 7 }]
+    },
+    {
+      "name": "эхо с clientMsgId вытесняет временную запись",
+      "existing": [{ "id": -1, "seq": 9, "rev": 1, "clientMsgId": "c-petrov-1" }],
+      "incoming": [{ "id": 40, "seq": 9, "rev": 1, "clientMsgId": "c-petrov-1" }],
+      "expect": [{ "id": 40 }]
+    }
+  ],
+  "trim": [
+    {
+      "name": "у низа обрезает старые",
+      "count": 503,
+      "atBottom": true,
+      "trimmed": true,
+      "len": 500,
+      "firstSeq": 4
+    },
+    {
+      "name": "не у низа не обрезает",
+      "count": 503,
+      "atBottom": false,
+      "trimmed": false,
+      "len": 503,
+      "firstSeq": 1
+    },
+    {
+      "name": "в пределах потолка",
+      "count": 500,
+      "atBottom": true,
+      "trimmed": false,
+      "len": 500,
+      "firstSeq": 1
+    }
+  ]
+}
