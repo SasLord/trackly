@@ -16,7 +16,7 @@ use crate::dto::im::{
     ImMarkReadRequestDto, ImMemberDto, ImMemberRemoveRequestDto, ImMembersAddRequestDto,
     ImOpenDialogRequestDto, ImPeopleSearchRequestDto, ImPersonDto, ImPinRequestDto,
     ImPinResponseDto, ImRoomCreateRequestDto, ImSendOutcomeDto, ImSendRequestDto, ImSyncRequestDto,
-    ImSyncResponseDto, ImTransferAuthorRequestDto,
+    ImSyncResponseDto, ImTransferAuthorRequestDto, LinkPrefsDto, LinkPrefsSetRequestDto,
 };
 use crate::error_axum::AppErrorResponse;
 use crate::http::auth::session_identity;
@@ -183,6 +183,33 @@ pub async fn handler_draft_list(
     Ok(Json(ctx.im.draft_list(&who).await?))
 }
 
+pub async fn handler_link_prefs_get(
+    State(ctx): State<AppCtx>,
+    session: Session,
+) -> Result<Json<LinkPrefsDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    Ok(Json(ctx.im.link_prefs_get(&who).await?))
+}
+
+pub async fn handler_link_prefs_set(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<LinkPrefsSetRequestDto>,
+) -> Result<Json<LinkPrefsDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    Ok(Json(ctx.im.link_prefs_set(&who, &p).await?))
+}
+
+pub async fn handler_hide(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<ImConversationRefDto>,
+) -> Result<Json<serde_json::Value>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    ctx.im.hide(&who, p.conversation_id).await?;
+    Ok(Json(serde_json::json!({})))
+}
+
 pub fn router() -> Router<AppCtx> {
     Router::new()
         .route("/api/v1/im_send", post(handler_send))
@@ -201,4 +228,7 @@ pub fn router() -> Router<AppCtx> {
         .route("/api/v1/im_list", post(handler_list))
         .route("/api/v1/im_draft_put", post(handler_draft_put))
         .route("/api/v1/im_draft_list", post(handler_draft_list))
+        .route("/api/v1/im_hide", post(handler_hide))
+        .route("/api/v1/link_prefs_get", post(handler_link_prefs_get))
+        .route("/api/v1/link_prefs_set", post(handler_link_prefs_set))
 }

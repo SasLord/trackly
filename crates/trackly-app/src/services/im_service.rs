@@ -32,7 +32,8 @@ use crate::dto::im::{
     ImConversationDto, ImDraftDto, ImDraftListResponseDto, ImDraftPutRequestDto,
     ImDraftPutResponseDto, ImHistoryRequestDto, ImHistoryResponseDto, ImLastMessageDto,
     ImListResponseDto, ImMemberDto, ImMessageDto, ImPersonDto, ImPinResponseDto, ImSendOutcomeDto,
-    ImSendRequestDto, ImSyncConversationDto, ImSyncRequestDto, ImSyncResponseDto,
+    ImSendRequestDto, ImSyncConversationDto, ImSyncRequestDto, ImSyncResponseDto, LinkPrefsDto,
+    LinkPrefsSetRequestDto,
 };
 
 /// Не более стольких курсоров учитывается в одном sync (T-43-04-05).
@@ -860,6 +861,105 @@ impl ImService {
                 Ok(ImPinResponseDto { pinned_count })
             })
             .await
+    }
+
+    /// Оформление пользователя (D-08/D-10): направление и значок; без строки — `A` и 3.
+    pub async fn link_prefs_get(&self, caller: &Identity) -> Result<LinkPrefsDto, AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let readers = self.readers.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = readers.acquire();
+            im_ops::require_active_caller_on(&conn, user_id)?;
+            let (direction, icon) = im_ops::prefs_get_on(&conn, user_id)?;
+            Ok(LinkPrefsDto { direction, icon })
+        })
+        .await
+        .map_err(internal)?
+    }
+
+    /// Запись оформления только в строку пользователя из сессии; значения по белому
+    /// списку. Сигнал `scope=prefs` уходит только самому пользователю.
+    pub async fn link_prefs_set(
+        &self,
+        caller: &Identity,
+        req: &LinkPrefsSetRequestDto,
+    ) -> Result<LinkPrefsDto, AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        if req.direction.is_none() && req.icon.is_none() {
+            return Err(validation("direction", "Не указано, что менять"));
+        }
+        let direction = req.direction.clone();
+        let icon = req.icon;
+        let now = self.clock.unix_seconds();
+        let out = self
+            .writer
+            .execute(move |conn| {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                im_ops::require_active_caller_on(&tx, user_id)?;
+                im_ops::prefs_set_on(&tx, user_id, direction.as_deref(), icon, now)?;
+                let (direction, icon) = im_ops::prefs_get_on(&tx, user_id)?;
+                tx.commit().map_err(map_rusqlite)?;
+                Ok(LinkPrefsDto { direction, icon })
+            })
+            .await?;
+        if let Some(hub) = &self.hub {
+            hub.publish(
+                &[user_id],
+                ImSignal::StateChanged {
+                    conversation_id: None,
+                    scope: "prefs".to_string(),
+                },
+            );
+        }
+        Ok(out)
+    }
+
+    /// «Убрать из списка» (D-14): только для вышедшего/исключённого участника.
+    /// Сигнал `scope=list` — только самому пользователю и только при реальной метке.
+    pub async fn hide(&self, caller: &Identity, conversation_id: i64) -> Result<(), AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let repo = self.repo.clone();
+        let now = self.clock.unix_seconds();
+        let marked = self
+            .writer
+            .execute(move |conn| {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                im_ops::require_active_caller_on(&tx, user_id)?;
+                let member = repo.member_row_on(&tx, conversation_id, user_id)?.ok_or(
+                    AppError::NotFound {
+                        entity: "im_conversation",
+                        id: conversation_id,
+                    },
+                )?;
+                if member.left_at_utc.is_none() {
+                    return Err(validation(
+                        "conversationId",
+                        "Убрать из списка можно только беседу, из которой вы вышли",
+                    ));
+                }
+                let marked = im_ops::hide_on(&tx, conversation_id, user_id, now)?;
+                tx.commit().map_err(map_rusqlite)?;
+                Ok(marked)
+            })
+            .await?;
+        if marked {
+            if let Some(hub) = &self.hub {
+                hub.publish(
+                    &[user_id],
+                    ImSignal::StateChanged {
+                        conversation_id: Some(conversation_id),
+                        scope: "list".to_string(),
+                    },
+                );
+            }
+        }
+        Ok(())
     }
 
     /// Черновик (D-01/D-02): одна строка на (пользователь, беседа); пустое тело удаляет.

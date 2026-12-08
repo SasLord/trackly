@@ -275,3 +275,23 @@ pub struct ImDraftDto {
 pub struct ImDraftListResponseDto {
     pub drafts: Vec<ImDraftDto>,
 }
+
+/// Оформление Link/чата пользователя (D-08/D-10).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkPrefsDto {
+    /// `A` | `B` | `V`.
+    pub direction: String,
+    /// 1..=3.
+    pub icon: i64,
+}
+
+/// Поля userId нет намеренно: пишется только строка пользователя из сессии.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkPrefsSetRequestDto {
+    #[serde(default)]
+    pub direction: Option<String>,
+    #[serde(default)]
+    pub icon: Option<i64>,
+}

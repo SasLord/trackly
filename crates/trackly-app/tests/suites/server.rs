@@ -21,6 +21,8 @@ mod im_caller_active;
 mod im_doc_xss;
 #[path = "../im_drafts.rs"]
 mod im_drafts;
+#[path = "../im_hide.rs"]
+mod im_hide;
 #[path = "../im_history.rs"]
 mod im_history;
 #[path = "../im_http.rs"]
@@ -73,6 +75,8 @@ mod link_devices_channel;
 mod link_devices_manage;
 #[path = "../link_enroll.rs"]
 mod link_enroll;
+#[path = "../link_prefs.rs"]
+mod link_prefs;
 #[path = "../link_revoke.rs"]
 mod link_revoke;
 #[path = "../link_revoked_device.rs"]
