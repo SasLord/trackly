@@ -1030,11 +1030,12 @@ impl SqliteImRepository {
         };
         let first = rows.first().map_or(ref_lo, |r| r.seq);
         let last = rows.last().map_or(ref_hi, |r| r.seq);
-        let has_older = self.history_exists_on(conn, conversation_id, w, min, first - 1)?;
+        let has_older =
+            self.history_exists_on(conn, conversation_id, w, min, first.saturating_sub(1))?;
         let has_newer = if rows.is_empty() {
             self.history_exists_on(conn, conversation_id, w, last, max)?
         } else {
-            self.history_exists_on(conn, conversation_id, w, last + 1, max)?
+            self.history_exists_on(conn, conversation_id, w, last.saturating_add(1), max)?
         };
         if let Some(hi) = w.hi_seq {
             for r in &mut rows {

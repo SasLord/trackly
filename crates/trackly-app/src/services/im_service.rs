@@ -944,6 +944,8 @@ impl ImService {
                     ));
                 }
                 let marked = im_ops::hide_on(&tx, conversation_id, user_id, now)?;
+                // Открепить скрытую негде: без этого она занимала бы место из PINS_MAX навсегда.
+                repo.unpin_on(&tx, user_id, conversation_id)?;
                 tx.commit().map_err(map_rusqlite)?;
                 Ok(marked)
             })
@@ -1250,10 +1252,11 @@ impl ImService {
                         entity: "im_conversation",
                         id: conversation_id,
                     })?;
-            let left = if m.left_at_utc.is_some() {
-                m.left_seq
-            } else {
-                None
+            let left = match (m.left_at_utc, m.left_seq) {
+                (None, _) => None,
+                // Вышедший без границы окна действующим не становится (отказ закрытый).
+                (Some(_), None) => return Err(AppError::Forbidden),
+                (Some(_), seq) => seq,
             };
             let w = member_window(m.visible_from_seq, left);
             // T-48-06-03: ветка выбирается по состоянию участника, не по запросу.
@@ -1309,6 +1312,9 @@ impl ImService {
             for (conv, m) in repo.conversations_of_user_on(&tx, user_id)? {
                 if hidden.contains(&conv.id) {
                     continue;
+                }
+                if m.left_at_utc.is_some() && m.left_seq.is_none() {
+                    continue; // вышедший без границы окна: отказ закрытый
                 }
                 let cursor = cursors.get(&conv.id).copied();
                 if cursor.is_none() && only.as_ref().is_some_and(|o| !o.contains(&conv.id)) {

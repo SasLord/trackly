@@ -83,6 +83,27 @@ async fn hide_is_idempotent() {
     }
 }
 
+/// WR-14: скрытая комната не занимает место закрепления (открепить её уже негде).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hide_frees_pin_slot() {
+    let w = world().await;
+    let pin = |conv: i64, pinned: bool| json!({"conversationId": conv, "pinned": pinned});
+    let (st, body) = post(&w.ctx, "im_pin", &w.ck_b, pin(w.conv, true)).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["pinnedCount"], json!(1));
+    let other = seed_room(&w.ctx, w.b, "Другая", &[]).await;
+    remove_member(&w.ctx, w.conv, w.b).await.unwrap();
+    let (st, body) = hide(&w, &w.ck_b).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    let (st, body) = post(&w.ctx, "im_pin", &w.ck_b, pin(other, true)).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["pinnedCount"],
+        json!(1),
+        "закрепление скрытой осталось"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn hide_active_member_is_400_and_stranger_is_404() {
     let w = world().await;
