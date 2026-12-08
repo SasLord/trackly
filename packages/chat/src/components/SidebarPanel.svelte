@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import Avatar from '@trackly/link-design/Avatar.svelte';
   import Icon from '@trackly/link-design/Icon.svelte';
   import LkSpinner from '@trackly/link-design/LkSpinner.svelte';
@@ -19,6 +20,7 @@
     onopen,
     oncompose,
     oncontextmenu,
+    requery = 0,
   }: {
     conversations: ImConversation[];
     selectedId?: number | null;
@@ -28,6 +30,11 @@
     onopen: (c: ImConversation) => void;
     oncompose: () => void;
     oncontextmenu?: (c: ImConversation, e: MouseEvent) => void;
+    /**
+     * Счётчик перезапроса: диалоги выбора людей чистят общий стор chatPeople при закрытии,
+     * оболочка увеличивает число, и активный поиск восстанавливает секцию «Люди».
+     */
+    requery?: number;
   } = $props();
 
   let query = $state('');
@@ -40,6 +47,13 @@
   const nothing = $derived(
     active && foundConvs.length === 0 && foundPeople.length === 0 && !chatPeople.loading,
   );
+
+  $effect(() => {
+    void requery;
+    untrack(() => {
+      if (normalizeQuery(query) !== '') searchPeople(query);
+    });
+  });
 
   function onQuery(v: string): void {
     notice = '';
