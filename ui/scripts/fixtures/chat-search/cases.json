@@ -1,0 +1,142 @@
+{
+  "me": 1,
+  "convs": [
+    {
+      "id": 10,
+      "kind": "dialog",
+      "title": null,
+      "peerUserId": 2,
+      "peerFullName": "Петров П.П.",
+      "memberNames": []
+    },
+    {
+      "id": 11,
+      "kind": "room",
+      "title": "Бухгалтерия",
+      "memberNames": ["Иванов И.И.", "Сидорова А.В.", "Петров П.П."]
+    },
+    {
+      "id": 12,
+      "kind": "room",
+      "title": "Склад",
+      "memberNames": ["Кузнецов Д.О.", "Фёдоров Ё.Ё."]
+    },
+    {
+      "id": 13,
+      "kind": "room",
+      "title": "Тест",
+      "peerUserId": 3,
+      "memberNames": []
+    }
+  ],
+  "search": [
+    {
+      "q": "пет",
+      "want": [10, 11]
+    },
+    {
+      "q": "ПЕТ",
+      "want": [10, 11]
+    },
+    {
+      "q": "бух",
+      "want": [11]
+    },
+    {
+      "q": "сидор",
+      "want": [11]
+    },
+    {
+      "q": "федоров",
+      "want": [12]
+    },
+    {
+      "q": "фёдоров",
+      "want": [12]
+    },
+    {
+      "q": "  ",
+      "want": [10, 11, 12, 13]
+    },
+    {
+      "q": "яяя",
+      "want": []
+    }
+  ],
+  "people": [
+    {
+      "userId": 1,
+      "fullName": "Петренко С.С."
+    },
+    {
+      "userId": 2,
+      "fullName": "Петров П.П."
+    },
+    {
+      "userId": 3,
+      "fullName": "Петрова М.М."
+    },
+    {
+      "userId": 4,
+      "fullName": "Кузнецов Д.О."
+    }
+  ],
+  "peopleQuery": "петр",
+  "peopleWant": [3],
+  "existingDialog": [
+    {
+      "peer": 2,
+      "want": 10
+    },
+    {
+      "peer": 3,
+      "want": null
+    },
+    {
+      "peer": 12,
+      "want": null
+    }
+  ],
+  "titles": [
+    {
+      "t": "Бухгалтерия",
+      "visible": true,
+      "error": null
+    },
+    {
+      "t": "  ",
+      "visible": false,
+      "error": "Без названия комнату не создать"
+    },
+    {
+      "t": "",
+      "visible": false,
+      "error": "Без названия комнату не создать"
+    },
+    {
+      "t": "ㅤ",
+      "visible": false,
+      "error": "Без названия комнату не создать"
+    },
+    {
+      "t": "­ ‍",
+      "visible": false,
+      "error": "Без названия комнату не создать"
+    },
+    {
+      "t": "᠎⁪",
+      "visible": false,
+      "error": "Без названия комнату не создать"
+    },
+    {
+      "t": "Склад‮",
+      "visible": true,
+      "error": "В названии недопустимые символы"
+    },
+    {
+      "t": "Склад\u0007",
+      "visible": true,
+      "error": "В названии недопустимые символы"
+    }
+  ]
+}
