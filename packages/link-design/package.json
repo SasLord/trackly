@@ -1,0 +1,12 @@
+{
+  "name": "@trackly/link-design",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    "./global.scss": "./src/styles/global.scss",
+    "./tokens.scss": "./src/styles/tokens.scss",
+    "./*.svelte": "./src/*.svelte",
+    "./*": "./src/*.ts"
+  }
+}
