@@ -197,10 +197,7 @@ async function selftest() {
     ['нет :global', mutate(layoutSrc, ':global(.tab.is-active)', '.tab.is-active', 'global')],
     ['нет вкладки чата', mutate(layoutSrc, 'href="#/chat"', 'href="#/other"', 'chat-href')],
     ['чат без фильтра isTauri', mutate(layoutSrc, '{#if !isTauri}', '{#if true}', 'istauri')],
-    [
-      'нет startChatBadge',
-      mutate(layoutSrc, '    startChatBadge();\n', '', 'start-badge'),
-    ],
+    ['нет startChatBadge', mutate(layoutSrc, '    startChatBadge();\n', '', 'start-badge')],
     [
       'бейдж чата вне ссылки',
       mutate(
