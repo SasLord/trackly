@@ -1,0 +1,52 @@
+// Набор иконок ДС Link: сетка 20x20, штрих 1.5, скруглённые концы (ДС §8).
+// Данные узлов из утверждённого прототипа Фазы 46; рендер узлами Svelte, без сырой HTML-разметки.
+
+export type IconNode =
+  | { t: 'path'; d: string }
+  | { t: 'circle'; cx: number; cy: number; r: number }
+  | { t: 'rect'; x: number; y: number; w: number; h: number; rx?: number };
+
+const p = (d: string): IconNode => ({ t: 'path', d });
+const c = (cx: number, cy: number, r: number): IconNode => ({ t: 'circle', cx, cy, r });
+
+export const ICONS = {
+  search: [c(9, 9, 5.5), p('M13.2 13.2L17 17')],
+  compose: [
+    p(
+      'M9 4H5a1.5 1.5 0 0 0-1.5 1.5v9.5A1.5 1.5 0 0 0 5 16.5h9.5A1.5 1.5 0 0 0 16 15v-4M14 3.5l2.5 2.5L9.5 13H7v-2.5z',
+    ),
+  ],
+  pin: [p('M7.5 3h5l-.8 4.6L15 11v1.5H5V11l3.3-3.4zM10 12.5V17')],
+  check: [p('M4.5 10.5l3.5 3.5 7.5-8')],
+  'check-double': [p('M1.5 10.5L5 14l7-7.5M8.5 13.2l.8.8L17.5 6')],
+  send: [p('M17 3L9 11M17 3l-5.5 14-2.5-6-6-2.5z')],
+  'arrow-down': [p('M10 4v12M5 11l5 5 5-5')],
+  'arrow-up': [p('M10 16V4M5 9l5-5 5 5')],
+  group: [
+    c(7.5, 7, 2.7),
+    p(
+      'M2.5 16c0-2.8 2.2-4.6 5-4.6s5 1.8 5 4.6M13 4.6a2.7 2.7 0 0 1 0 4.8M14.5 11.6c1.8.5 3 2 3 4.4',
+    ),
+  ],
+  more: [p('M5 10v.1M10 10v.1M15 10v.1')],
+  close: [p('M5 5l10 10M15 5L5 15')],
+  'user-add': [c(8, 7, 3), p('M2.5 16.5c0-3 2.4-5 5.5-5 1 0 1.9.2 2.7.6M15 11v5M12.5 13.5h5')],
+  leave: [
+    p('M8 3.5H5A1.5 1.5 0 0 0 3.5 5v10A1.5 1.5 0 0 0 5 16.5h3M12.5 6.5L16 10l-3.5 3.5M16 10H8'),
+  ],
+  paperclip: [
+    p(
+      'M15.5 9.5l-5.7 5.7a3.2 3.2 0 0 1-4.5-4.5l6-6a2.1 2.1 0 0 1 3 3l-6 6a1 1 0 0 1-1.5-1.5l5.5-5.5',
+    ),
+  ],
+  info: [c(10, 10, 7), p('M10 9v4.5M10 6.5v.1')],
+  warning: [p('M10 3l8 13.5H2zM10 8v4M10 14.2v.1')],
+  trash: [p('M4 6h12M8 6V4h4v2M5.5 6l.7 10h7.6l.7-10M8.5 9v4.5M11.5 9v4.5')],
+  spinner: [p('M10 3a7 7 0 1 0 7 7')],
+  'chevron-down': [p('M5 8l5 5 5-5')],
+} as const satisfies Record<string, readonly IconNode[]>;
+
+export type IconName = keyof typeof ICONS;
+
+/** Значок «группа» в аватаре комнаты рисуется как `group`. */
+export const LINK_MARK_COUNT = 3;
