@@ -706,7 +706,8 @@ impl AuthService {
     async fn force_admin_activate_pending(&self, user_id: i64) -> Result<UserDto, AppError> {
         let now = self.clock.unix_seconds();
 
-        self.writer
+        let effects = self
+            .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
 
@@ -745,10 +746,14 @@ impl AuthService {
                 )
                 .map_err(map_rusqlite)?;
 
+                // WR-01: возврат пользователя — собеседники узнают о снятии read-only.
+                let effects =
+                    trackly_infra::repos::im_ops::dialog_effects_of_user_on(&tx, user_id)?;
                 tx.commit().map_err(map_rusqlite)?;
-                Ok(())
+                Ok(effects)
             })
             .await?;
+        self.publish_im_effects(&effects);
 
         self.get_user_by_id(user_id).await
     }
@@ -760,7 +765,8 @@ impl AuthService {
     async fn force_admin_revive_blocked(&self, user_id: i64) -> Result<UserDto, AppError> {
         let now = self.clock.unix_seconds();
 
-        self.writer
+        let effects = self
+            .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
 
@@ -784,10 +790,14 @@ impl AuthService {
                 )
                 .map_err(map_rusqlite)?;
 
+                // WR-01: возврат пользователя — собеседники узнают о снятии read-only.
+                let effects =
+                    trackly_infra::repos::im_ops::dialog_effects_of_user_on(&tx, user_id)?;
                 tx.commit().map_err(map_rusqlite)?;
-                Ok(())
+                Ok(effects)
             })
             .await?;
+        self.publish_im_effects(&effects);
 
         self.get_user_by_id(user_id).await
     }
@@ -1514,7 +1524,7 @@ impl AuthService {
         let role = new.role.clone();
         let email = new.email.clone();
 
-        let id = self
+        let (id, effects) = self
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
@@ -1535,10 +1545,13 @@ impl AuthService {
                         audit_payload: None,
                     },
                 )?;
+                // WR-01: ревайв мягко удалённого логина возвращает его диалоги.
+                let effects = trackly_infra::repos::im_ops::dialog_effects_of_user_on(&tx, id)?;
                 tx.commit().map_err(map_rusqlite)?;
-                Ok(id)
+                Ok((id, effects))
             })
             .await?;
+        self.publish_im_effects(&effects);
 
         self.get_user_by_id(id).await
     }
@@ -2021,11 +2034,15 @@ impl AuthService {
                 )
                 .map_err(map_rusqlite)?;
 
-                let effects = if deactivates_user {
+                let mut effects = if deactivates_user {
                     trackly_infra::repos::im_ops::detach_user_on(&tx, id, now)?
                 } else {
                     Vec::new()
                 };
+                // WR-01: смена активности меняет состояние диалогов собеседников.
+                if patch.is_active.is_some() {
+                    effects.extend(trackly_infra::repos::im_ops::dialog_effects_of_user_on(&tx, id)?);
+                }
 
                 tx.commit().map_err(map_rusqlite)?;
                 Ok(effects)
@@ -2123,7 +2140,8 @@ impl AuthService {
                 )
                 .map_err(map_rusqlite)?;
 
-                let effects = trackly_infra::repos::im_ops::detach_user_on(&tx, id, now)?;
+                let mut effects = trackly_infra::repos::im_ops::detach_user_on(&tx, id, now)?;
+                effects.extend(trackly_infra::repos::im_ops::dialog_effects_of_user_on(&tx, id)?);
 
                 tx.commit().map_err(map_rusqlite)?;
                 Ok(effects)

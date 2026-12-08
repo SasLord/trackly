@@ -1002,7 +1002,8 @@ impl RequestService {
         let version = payload.version;
         let role_for_tx = role_str.clone();
 
-        self.writer
+        let effects = self
+            .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
 
@@ -1077,10 +1078,14 @@ impl RequestService {
                     },
                 )?;
 
+                // WR-01: активация/ревайв возвращает диалоги собеседникам.
+                let effects =
+                    trackly_infra::repos::im_ops::dialog_effects_of_user_on(&tx, target_user_id)?;
                 tx.commit().map_err(map_rusqlite)?;
-                Ok(())
+                Ok(effects)
             })
             .await?;
+        self.publish_im_effects(&effects);
 
         let dto = self.get(request_id, caller).await?;
 
@@ -1167,6 +1172,7 @@ impl RequestService {
                         target_user_id,
                         now,
                     )?;
+                    effects.extend(trackly_infra::repos::im_ops::dialog_effects_of_user_on(&tx, target_user_id)?);
                     tx.execute(
                         "INSERT INTO audit_log \
                          (entity_type, entity_id, action, user_id, before_json, after_json, \

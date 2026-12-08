@@ -345,3 +345,115 @@ async fn update_without_deactivation_does_not_touch_rooms() {
     assert_eq!(system_messages(&ctx, conv).await, before);
     assert!(members(&ctx, conv).await.iter().all(|(_, _, l)| !*l));
 }
+
+fn changed_for(sig: &[ImSignal], conv: i64) -> usize {
+    sig.iter()
+        .filter(
+            |s| matches!(s, ImSignal::Changed { conversation_id, .. } if *conversation_id == conv),
+        )
+        .count()
+}
+
+#[tokio::test]
+async fn dialog_peer_gets_changed_on_every_disable_path_and_disabled_gets_none() {
+    for (n, p) in PATHS.into_iter().enumerate() {
+        let (ctx, _d) = build_ctx().await;
+        let a = seed_user(&ctx, &format!("dsg_a{n}"), "Иванов И.И.", "employee").await;
+        let b = seed_user(&ctx, &format!("dsg_b{n}"), "Петров П.П.", "employee").await;
+        let lone = seed_user(&ctx, &format!("dsg_l{n}"), "Сидорова А.В.", "employee").await;
+        let dialog = im_support::create_conversation(&ctx, a, "dialog", None, &[b])
+            .await
+            .unwrap();
+        let mut rx_a = ctx.im_hub.subscribe(a);
+        let mut rx_b = ctx.im_hub.subscribe(b);
+        let mut rx_l = ctx.im_hub.subscribe(lone);
+        drain(&mut rx_a);
+        drain(&mut rx_b);
+        drain(&mut rx_l);
+
+        disable(&ctx, p, b).await;
+
+        let sa = drain(&mut rx_a);
+        assert_eq!(changed_for(&sa, dialog), 1, "{p:?}: собеседник: {sa:?}");
+        let sb = drain(&mut rx_b);
+        assert_eq!(
+            changed_for(&sb, dialog),
+            0,
+            "{p:?}: отключённому сигнала нет"
+        );
+        assert!(drain(&mut rx_l).is_empty(), "{p:?}: посторонний");
+    }
+}
+
+#[tokio::test]
+async fn dialog_peer_gets_changed_on_reenable_via_update() {
+    let (ctx, _d) = build_ctx().await;
+    let a = seed_user(&ctx, "ren_a", "Иванов И.И.", "employee").await;
+    let b = seed_user(&ctx, "ren_b", "Петров П.П.", "employee").await;
+    let dialog = im_support::create_conversation(&ctx, a, "dialog", None, &[b])
+        .await
+        .unwrap();
+    disable_via_update(&ctx, b).await;
+    let mut rx_a = ctx.im_hub.subscribe(a);
+    drain(&mut rx_a);
+    let v = version_of(&ctx, b).await;
+    ctx.auth
+        .update_user(
+            b,
+            v,
+            UserPatch {
+                is_active: Some(true),
+                ..deactivate_patch()
+            },
+            &admin(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(changed_for(&drain(&mut rx_a), dialog), 1);
+}
+
+#[tokio::test]
+async fn dialog_peer_gets_changed_on_create_user_revive() {
+    let (ctx, _d) = build_ctx().await;
+    let a = seed_user(&ctx, "rev_a", "Иванов И.И.", "employee").await;
+    let b = seed_user(&ctx, "rev_b", "Петров П.П.", "employee").await;
+    let dialog = im_support::create_conversation(&ctx, a, "dialog", None, &[b])
+        .await
+        .unwrap();
+    disable_via_delete(&ctx, b).await;
+    let mut rx_a = ctx.im_hub.subscribe(a);
+    drain(&mut rx_a);
+    ctx.auth
+        .create_user(
+            trackly_app::dto::auth::UserNew {
+                login: "rev_b".to_string(),
+                full_name: "Петров П.П.".to_string(),
+                password: "correct-horse-1".to_string(),
+                role: "employee".to_string(),
+                email: None,
+            },
+            &admin(),
+        )
+        .await
+        .expect("revive");
+    assert_eq!(changed_for(&drain(&mut rx_a), dialog), 1);
+}
+
+#[tokio::test]
+async fn refused_disable_sends_no_dialog_signal() {
+    let (ctx, _d) = build_ctx().await;
+    let a = seed_user(&ctx, "rfd_a", "Иванов И.И.", "employee").await;
+    let sys = seed_user_with(&ctx, "rfd_adm", "Смирнов С.С.", "admin", true, false).await;
+    let dialog = im_support::create_conversation(&ctx, a, "dialog", None, &[sys])
+        .await
+        .unwrap();
+    let mut rx_a = ctx.im_hub.subscribe(a);
+    drain(&mut rx_a);
+    let v = version_of(&ctx, sys).await;
+    assert!(ctx
+        .auth
+        .update_user(sys, v, deactivate_patch(), &admin())
+        .await
+        .is_err());
+    assert_eq!(changed_for(&drain(&mut rx_a), dialog), 0);
+}
