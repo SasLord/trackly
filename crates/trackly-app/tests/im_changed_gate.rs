@@ -66,6 +66,11 @@ const VERDICTS: &[(&str, bool, &str)] = &[
         false,
         "личное закрепление: seq не растёт, клиент берёт im_list",
     ),
+    (
+        "mark_read",
+        true,
+        "курсор прочтения: сигнал im_state_changed только при реальном продвижении, после коммита",
+    ),
 ];
 
 /// Метки публикации сигнала.
@@ -83,6 +88,7 @@ const OPS_MUTATORS: &[&str] = &[
     "transfer_author_on",
     "detach_user_on",
     "archive_if_empty_on",
+    "advance_read_on",
 ];
 
 /// (файл, функция) допустимых мест вызова мутаций `im_ops`.
@@ -93,6 +99,7 @@ const OPS_CALL_SITES: &[(&str, &str)] = &[
     ("trackly-app/src/services/im_service.rs", "member_remove"),
     ("trackly-app/src/services/im_service.rs", "leave"),
     ("trackly-app/src/services/im_service.rs", "transfer_author"),
+    ("trackly-app/src/services/im_service.rs", "mark_read"),
     ("trackly-app/src/services/auth.rs", "update_user"),
     ("trackly-app/src/services/auth.rs", "delete_user"),
     (
@@ -619,7 +626,7 @@ fn gate_changed_inventory_is_not_vacuous() {
         }
     }
     assert_eq!(owners.len(), VERDICTS.len(), "{owners:?}");
-    assert_eq!(VERDICTS.iter().filter(|(_, p, _)| *p).count(), 6);
+    assert_eq!(VERDICTS.iter().filter(|(_, p, _)| *p).count(), 7);
     assert!(VERDICTS.iter().all(|(_, _, why)| !why.trim().is_empty()));
 }
 

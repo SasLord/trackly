@@ -15,8 +15,6 @@ use im_support::{
 struct World {
     ctx: AppCtx,
     _dir: tempfile::TempDir,
-    a: i64,
-    b: i64,
     ck_a: String,
     ck_b: String,
     conv: i64,
@@ -40,8 +38,6 @@ async fn world() -> World {
         ck_b: cookie(&ctx, b, Role::Employee).await,
         ctx,
         _dir: dir,
-        a,
-        b,
         conv,
     }
 }
@@ -143,5 +139,4 @@ async fn mark_read_changes_peer_last_read_seq_for_sender() {
         .find(|c| c["id"] == json!(w.conv))
         .unwrap();
     assert_eq!(c["peerLastReadSeq"], json!(3));
-    let _ = w.b;
 }

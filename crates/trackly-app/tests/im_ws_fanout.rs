@@ -263,3 +263,68 @@ async fn identity_without_user_id_connects() {
     .await
     .expect("exceeded 60s");
 }
+
+/// Phase 48-04 (D-07): `im_state_changed` — себе на все места и собеседнику диалога,
+/// без тела; третьему не доходит; no-op не публикует.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn im_state_changed_reaches_self_everywhere_and_peer_only() {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        let w = world().await;
+        let conv3 = im_support::create_conversation(&w.ctx, w.a, "dialog", None, &[w.b])
+            .await
+            .unwrap();
+        let mut a = connect(w.addr, &w.ck_a).await;
+        let mut b1 = connect(w.addr, &w.ck_b).await;
+        let mut b2 = connect(w.addr, &w.ck_b).await;
+        let mut c = connect(w.addr, &w.ck_c).await;
+
+        let out = w
+            .ctx
+            .im
+            .send(&ident(w.a, Role::Employee), conv3, "sc1", SECRET)
+            .await
+            .expect("send");
+        for (who, ws) in [("a", &mut a), ("b1", &mut b1), ("b2", &mut b2)] {
+            let (raw, v) = frame(ws, who).await;
+            assert_eq!(v["type"], "im_changed", "{who}: {raw}");
+        }
+        let seq = out.message.rev;
+        w.ctx
+            .im
+            .mark_read(&ident(w.b, Role::Employee), conv3, seq)
+            .await
+            .expect("mark_read");
+        for (who, ws) in [("a", &mut a), ("b1", &mut b1), ("b2", &mut b2)] {
+            let (raw, v) = frame(ws, who).await;
+            assert_eq!(v["type"], "im_state_changed", "{who}: {raw}");
+            assert_eq!(v["conversationId"], conv3, "{who}: {raw}");
+            assert_eq!(v["scope"], "read", "{who}: {raw}");
+            assert!(!raw.contains(SECRET), "{who}: текст в кадре: {raw}");
+        }
+        // Повтор — no-op: сигнала нет; следующий кадр у A — новое сообщение.
+        w.ctx
+            .im
+            .mark_read(&ident(w.b, Role::Employee), conv3, seq)
+            .await
+            .expect("mark_read noop");
+        w.ctx
+            .im
+            .send(&ident(w.a, Role::Employee), conv3, "sc2", "второе")
+            .await
+            .expect("send2");
+        let (raw, v) = frame(&mut a, "a").await;
+        assert_eq!(v["type"], "im_changed", "no-op опубликовал сигнал: {raw}");
+        // Контроль для C: первый кадр — сигнал беседы 2, а не состояния.
+        w.ctx
+            .im
+            .send(&ident(w.d, Role::Employee), w.conv2, "c1", "контроль")
+            .await
+            .expect("control");
+        let (raw, v) = frame(&mut c, "c").await;
+        assert_eq!(v["type"], "im_changed", "{raw}");
+        assert_eq!(v["conversationId"], w.conv2, "{raw}");
+        w.ctx.shutdown.cancel();
+    })
+    .await
+    .expect("exceeded 60s");
+}
