@@ -1013,8 +1013,12 @@ impl ImService {
                 None
             };
             let w = member_window(m.visible_from_seq, left);
-            let (rows, has_older, has_newer) =
-                repo.history_page_on(&tx, conversation_id, &w, pointer, limit)?;
+            // T-48-06-03: ветка выбирается по состоянию участника, не по запросу.
+            let (rows, has_older, has_newer) = if left.is_some() {
+                repo.left_view_page_on(&tx, conversation_id, &w, pointer, limit)?
+            } else {
+                repo.history_page_on(&tx, conversation_id, &w, pointer, limit)?
+            };
             let refs: Vec<&ImMessageRow> = rows.iter().collect();
             let names = author_names_on(&repo, &tx, &refs)?;
             Ok::<_, AppError>(ImHistoryResponseDto {

@@ -201,3 +201,120 @@ async fn im_history_carries_author_name_and_is_own() {
         .filter(|m| m["kind"] == "text")
         .all(|m| m["isOwn"] == json!(false) && m["authorFullName"] == "Иванов И.И."));
 }
+
+// --- Plan 06: вышедший участник (D-13), T-48-06-01/03 ---
+
+/// Дописывает `n` сообщений автора после текущего хвоста и возвращает новый хвост.
+async fn append(w: &World, n: i64) -> i64 {
+    let conv = w.conv;
+    w.ctx
+        .writer
+        .execute(move |conn| {
+            let base: i64 = conn
+                .query_row(
+                    "SELECT last_seq FROM im_conversations WHERE id = ?1",
+                    [conv],
+                    |r| r.get(0),
+                )
+                .map_err(map_rusqlite)?;
+            for i in 1..=n {
+                let seq = base + i;
+                conn.execute(
+                    "INSERT INTO im_messages (conversation_id, seq, rev, kind, author_user_id, \
+                     body_json, body_text, created_at_utc) \
+                     VALUES (?1, ?2, ?2, 'text', 1, '{}', 'после-выхода', 1700000000)",
+                    rusqlite::params![conv, seq],
+                )
+                .map_err(map_rusqlite)?;
+            }
+            conn.execute(
+                "UPDATE im_conversations SET last_seq = ?2 WHERE id = ?1",
+                rusqlite::params![conv, base + n],
+            )
+            .map_err(map_rusqlite)?;
+            Ok(base + n)
+        })
+        .await
+        .unwrap()
+}
+
+async fn left_world() -> (World, i64) {
+    let w = world(20).await;
+    w.ctx
+        .im
+        .leave(&im_support::ident(w.b, Role::Employee), w.conv)
+        .await
+        .unwrap();
+    let left_top = last_seq(&w.ctx, w.conv).await;
+    // Сообщения после выхода, затем правка старого сообщения без снимка.
+    append(&w, 10).await;
+    (w, left_top)
+}
+
+fn assert_no_leak(body: &Value, left_top: i64) {
+    for m in body["messages"].as_array().unwrap() {
+        assert!(m["seq"].as_i64().unwrap() <= left_top, "{m}");
+        assert_ne!(m["bodyText"], json!("после-выхода"), "{m}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn left_member_last_page_ends_at_left_seq() {
+    let (w, top) = left_world().await;
+    let (st, body) = history(&w, &w.ck_b, json!({ "limit": 200 })).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(*seqs(&body).last().unwrap(), top);
+    assert_eq!(body["hasNewer"], json!(false));
+    assert_no_leak(&body, top);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn left_member_pointers_never_cross_left_seq() {
+    let (w, top) = left_world().await;
+    for q in [
+        json!({ "afterSeq": top - 3 }),
+        json!({ "aroundSeq": top + 3, "limit": 20 }),
+        json!({ "beforeSeq": top + 5 }),
+        json!({ "aroundSeq": top, "limit": 200 }),
+    ] {
+        let (st, body) = history(&w, &w.ck_b, q.clone()).await;
+        assert_eq!(st, StatusCode::OK, "{q} {body}");
+        assert_eq!(body["hasNewer"], json!(false), "{q}");
+        assert_no_leak(&body, top);
+    }
+    // Участник, оставшийся в комнате, видит всё (ветка выбирается по состоянию участника).
+    let (_, body) = history(&w, &w.ck_a, json!({ "limit": 200 })).await;
+    assert_eq!(*seqs(&body).last().unwrap(), top + 10);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn left_member_sees_snapshot_or_tombstone_of_edited_message() {
+    let (w, top) = left_world().await;
+    let conv = w.conv;
+    w.ctx
+        .writer
+        .execute(move |conn| {
+            conn.execute(
+                "UPDATE im_messages SET rev = rev + 1000, body_text = 'правка-секрет', \
+                 body_json = '{\"v\":1,\"x\":\"правка-секрет\"}' \
+                 WHERE conversation_id = ?1 AND kind = 'text' AND seq = ?2",
+                rusqlite::params![conv, top - 2],
+            )
+            .map_err(map_rusqlite)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (_, body) = history(&w, &w.ck_b, json!({ "limit": 200 })).await;
+    let raw = body.to_string();
+    assert!(!raw.contains("правка-секрет"), "{raw}");
+    assert_no_leak(&body, top);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn rejoined_member_gets_full_history_again() {
+    let (w, top) = left_world().await;
+    im_support::add_member(&w.ctx, w.conv, w.b).await.unwrap();
+    let (_, body) = history(&w, &w.ck_b, json!({ "limit": 200 })).await;
+    assert!(*seqs(&body).last().unwrap() > top);
+}
