@@ -16,7 +16,7 @@
 
 import { Buffer } from 'node:buffer';
 import { register } from 'node:module';
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -104,6 +104,9 @@ export const pkgUrl = (pkg, rel, query = '') =>
 
 export const srcUrl = (rel, query = '') => pathToFileURL(path.join(SRC, rel)).href + query;
 
+/** Сколько мутантов проверяется одновременно. */
+const MUTANT_WORKERS = 4;
+
 /** Ждать условие с крайним сроком (без фиксированных пауз). */
 export async function until(cond, ms = 2000) {
   const end = Date.now() + ms;
@@ -142,20 +145,27 @@ export async function gateMain({ tag, scriptUrl, mutants, runCases }) {
     process.stdout.write(JSON.stringify(bad) + '\n');
     process.exit(0);
   }
-  const run = (idx) => {
-    const r = spawnSync(process.execPath, [self], {
-      env: { ...process.env, RUNE_HARNESS_CHILD: '1', RUNE_HARNESS_MUTANT: String(idx) },
-      encoding: 'utf8',
-      timeout: 60000,
+  const run = (idx) =>
+    new Promise((resolve) => {
+      const c = spawn(process.execPath, [self], {
+        env: { ...process.env, RUNE_HARNESS_CHILD: '1', RUNE_HARNESS_MUTANT: String(idx) },
+        timeout: 60000,
+      });
+      let out = '';
+      let err = '';
+      c.stdout.setEncoding('utf8').on('data', (d) => (out += d));
+      c.stderr.setEncoding('utf8').on('data', (d) => (err += d));
+      c.on('error', (e) => resolve([`[CRASH] дочерний процесс не запущен: ${e}`]));
+      c.on('close', (status) => {
+        const line = out.trim().split('\n').pop() || '';
+        try {
+          resolve(JSON.parse(line));
+        } catch {
+          resolve([`[CRASH] дочерний процесс без результата (status ${status}): ${err}`]);
+        }
+      });
     });
-    const line = (r.stdout || '').trim().split('\n').pop() || '';
-    try {
-      return JSON.parse(line);
-    } catch {
-      return [`[CRASH] дочерний процесс без результата (status ${r.status}): ${r.stderr}`];
-    }
-  };
-  const real = run(-1);
+  const real = await run(-1);
   if (real.length > 0) {
     for (const b of real) console.error(`${tag} FAIL — ${b}`);
     process.exit(1);
@@ -165,8 +175,18 @@ export async function gateMain({ tag, scriptUrl, mutants, runCases }) {
     return;
   }
   let missed = 0;
+  // Мутанты большей частью ждут таймеров: несколько процессов сразу, вывод — по порядку.
+  const results = new Array(mutants.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < mutants.length) {
+      const i = next++;
+      results[i] = await run(i);
+    }
+  };
+  await Promise.all(Array.from({ length: MUTANT_WORKERS }, worker));
   mutants.forEach((m, i) => {
-    const bad = run(i);
+    const bad = results[i];
     const crash = bad.find((b) => b.startsWith('[CRASH]'));
     // equivalent: задокументированный эквивалент (одиночное снятие слоя, закрытого соседним) —
     // обязан НЕ менять результат: так эквивалентность подтверждена, а не предположена.
