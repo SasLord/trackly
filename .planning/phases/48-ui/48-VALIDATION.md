@@ -1,0 +1,89 @@
+---
+phase: 48
+slug: ui
+status: draft
+nyquist_compliant: false
+wave_0_complete: false
+created: 2026-12-08
+---
+
+# Phase 48 — Validation Strategy
+
+## Test Infrastructure
+
+| Property | Value |
+|----------|-------|
+| Rust | `cargo test`, агрегаторы `app_server`, `app_gates`, `app_auth`, `infra_tests`; `link-app` — обычные `tests/*.rs` |
+| JS | нет vitest/jsdom; поведенческие гейты `ui/scripts/check-*.mjs` на `_rune-harness.mjs` (+ `--selftest` мутанты) |
+| Config | `ui/package.json` `lint` (цепочка `&&`), `link-ui/package.json` `lint`, `.github/workflows/ci-fast.yml` |
+| Quick run | `cargo test -p trackly-app --test app_server im_` ; `node ui/scripts/check-<имя>.mjs` |
+| Full suite | `cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace --no-fail-fast -- --test-threads=1` (раз на границе волны, в фоне); `pnpm --dir ui lint && pnpm --dir ui svelte-check && pnpm --dir link-ui lint && pnpm --dir link-ui svelte-check && pnpm --dir ui build && pnpm --dir link-ui build` |
+
+## Sampling Rate
+
+- **Per task commit:** точечный `node …check-*.mjs` для затронутого гейта и один скоупленный `cargo test … <фильтр>` (не параллельно).
+- **Per wave merge:** `pnpm --dir ui lint && pnpm --dir ui svelte-check && pnpm --dir link-ui lint && pnpm --dir link-ui svelte-check`; `cargo test -p trackly-app --test app_gates`; для рун-гейтов — прогон под Node 20 (`PATH=~/.nvm/versions/node/v20.11.0/bin:$PATH`).
+- **Phase gate:** сплошной `ci-full` (fmt + clippy + `cargo test --workspace -- --test-threads=1`) один раз, в фоне, вывод в файл вне репо; затем `/gsd-verify-work`.
+- **Max feedback latency:** 180 с (точечные гейты); сплошной прогон — только граница фазы.
+
+## Per-Requirement Verification Map
+
+| Req ID | Behavior | Test Type | Automated Command | File Exists? |
+|--------|----------|-----------|-------------------|-------------|
+| CHT-07 | `unreadCount`, `authorFullName`, `peerLastReadSeq` в `im_list`/`im_sync` | integration | `cargo test -p trackly-app --test app_server im_unread` | ❌ Wave 0 (`tests/im_unread.rs`) |
+| CHT-07 | превью/время/«Черновик:» (чистые функции) | JS behaviour | `node ui/scripts/check-chat-preview.mjs --selftest && node ui/scripts/check-chat-preview.mjs` | ❌ Wave 0 |
+| CHT-07 | поиск беседы/людей, диалог «Написать», фильтр существующих диалогов | JS behaviour | `node ui/scripts/check-chat-search.mjs` | ❌ Wave 0 |
+| CHT-08 | `im_history` before/after/around, окно видимости, вышедший | integration | `cargo test -p trackly-app --test app_server im_history` и `cargo test -p trackly-infra --test infra_tests im_history` | ❌ Wave 0 |
+| CHT-08 | группировка (5 мин, автор, система, день), разделители, дельта при `hasNewer` | JS behaviour | `node ui/scripts/check-chat-feed.mjs` | ❌ Wave 0 |
+| CHT-08 | `im_mark_read` монотонность, no-op для вышедшего, сигнал | integration | `cargo test -p trackly-app --test app_server im_read` | ❌ Wave 0 |
+| D-05/D-06 | решение «прочитано» (видимость × фокус × задержка), позиция разделителя | JS behaviour | `node ui/scripts/check-chat-read-policy.mjs` | ❌ Wave 0 |
+| CHT-09 | отправка: окно ~63 с, replay, неповторяемые коды, сверка по `clientMsgId` | JS behaviour (+ существующий `check-send-retry`) | `node ui/scripts/check-chat-send.mjs && node ui/scripts/check-send-retry.mjs` | ❌ / ✅ |
+| D-12 | возврат неотправленного в черновик после «перезагрузки» без дубля | JS behaviour | `node ui/scripts/check-chat-pending.mjs` | ❌ Wave 0 |
+| CHT-10 | `im_draft_put/list`, стирание при `im_send`, права, сигнал | integration | `cargo test -p trackly-app --test app_server im_drafts` | ❌ Wave 0 |
+| CHT-10 | локальная копия → сервер при реконнекте, очистка при смене пользователя | JS behaviour | `node ui/scripts/check-chat-drafts.mjs` | ❌ Wave 0 |
+| D-08/D-10 | `link_prefs_get/set`: умолчания, белый список, только своя строка | integration | `cargo test -p trackly-app --test app_server link_prefs` | ❌ Wave 0 |
+| CHT-11 | маршруты `/chat` в обоих наборах, скрытие в Tauri, вкладка сотрудника | structural | `node ui/scripts/check-employee-routes.mjs && node ui/scripts/check-employee-tabs.mjs && node ui/scripts/check-sidebar-active.mjs && node ui/scripts/check-chat-section.mjs` | ✅ (правка) / ❌ |
+| CHT-11 | команды сотрудника ↔ фикстура | integration | `cargo test -p trackly-app --test app_auth role_endpoint_matrix::employee_allowed_fixture_sound` и `node ui/scripts/check-employee-api.mjs` | ✅ (правка) |
+| Изоляция | токены только на `.lk-root`, нет `--tr-*` в острове; `islandAttrs` | structural + behaviour | `node ui/scripts/check-lk-island.mjs --selftest && node ui/scripts/check-lk-island.mjs` | ❌ Wave 0 |
+| ДС Link | паритет `tokens.scss` ↔ прототип (имена и значения, 3×2) | structural | `node ui/scripts/check-lk-tokens.mjs --dir=.planning/phases/46-link-design-gate/prototype` | ❌ Wave 0 |
+| Реестры | сигнал, роутинг, активность вызывающего | gates | `cargo test -p trackly-app --test app_gates im_` ; `… --test app_gates http_route_parity` ; `… suite_wiring` | ✅ (правка) |
+| Миграция | V065 схема и `user_version` | infra | `cargo test -p trackly-infra --test infra_tests im_migration` | ✅ (правка) |
+| WS | `im_state_changed` адресаты | integration | `cargo test -p trackly-app --test app_server im_ws_fanout` | ✅ (правка) |
+| GWR-01 | ADR 0003 §7 описывает догрузку независимо от `rev` | doc review | `grep -n "независимо от" docs/adr/0003-chat-model-fts-delivery.md` | ❌ Wave 0 |
+| LNK-13 | `link_info.computer`, трей «О программе», нет `StatusLine` | Rust + structural | `cargo test -p link-app` и `pnpm --dir link-ui lint` | ✅ (правка) |
+| LNK-13 (облик) | служебные экраны и «О программе» на `--lk-*` | structural + manual | `node link-ui/scripts/check-link-layout.mjs` (+ UAT на Windows) | ✅ (правка) |
+| Переименование | прототип/APPROVAL/спека | structural | `node scripts/check-prototype.mjs --selftest && node scripts/check-prototype.mjs --final --dir=.planning/phases/46-link-design-gate/prototype && node scripts/check-prototype.mjs --approval .planning/phases/46-link-design-gate/46-APPROVAL.md` | ✅ (правка) |
+| Приватность | нет реквизитов/ФИО в новых файлах | gate | `node scripts/check-privacy.mjs --hashes scripts/privacy-tokens.sha256` | ✅ |
+
+## Per-Task Verification Map
+
+Заполняется планировщиком по готовым планам (Task ID → Plan → Wave → Requirement → Threat Ref → команда).
+
+## Wave 0 Requirements
+
+Тест создаётся в том же плане, что и проверяемое поведение (отдельной нулевой волны нет).
+
+- [ ] `crates/trackly-app/tests/{im_unread,im_history,im_read,im_drafts,link_prefs}.rs` + подключение в `suites/server.rs` (и `crates/trackly-infra/tests/im_history.rs` в `suites/infra.rs`)
+- [ ] `ui/scripts/check-chat-{preview,search,feed,read-policy,send,pending,drafts,section}.mjs`, `check-lk-island.mjs`, `check-lk-tokens.mjs` (каждый с `--selftest`, подключены в `ui/package.json lint`; `check-lint-selftest-wiring` это проверит)
+- [ ] фикстура `ui/scripts/fixtures/chat-*/cases.json` (вымышленные ФИО) для политик группировки/превью/дат
+- [ ] Расширение `_rune-harness` стабами для `@trackly/chat` (если нужны новые) — проверить, что `inRoots` покрывает `packages/chat/src`
+- [ ] Генератор токенов `scripts/gen-lk-tokens.mjs` (одноразовый, коммитится) + golden `tokens.scss`
+
+## Manual-Only Verifications
+
+| Behavior | Requirement | Why Manual | Test Instructions |
+|----------|-------------|------------|-------------------|
+| Рендер и раскладка острова, смена темы, прокрутка и якорение в браузере по LAN | CHT-07, CHT-08, CHT-11 | Нет DOM-раннера, нужен настоящий движок | План живой UAT (последний) |
+| Две вкладки/два места: черновик, прочтение, обрыв связи ~1 мин | CHT-09, CHT-10 | Нужны живой сокет и фокус окна | План живой UAT |
+| Меню «⋯», панель «Участники», «Сделать Автором» | D-14 | Сквозной сценарий трёх пользователей | План живой UAT |
+| Трей, «О программе», служебные экраны в WebView2 | LNK-13 | Нужен ПК с Windows | План живой UAT, до неё UNVERIFIED |
+
+## Validation Sign-Off
+
+- [ ] All tasks have `<automated>` verify or Wave 0 dependencies
+- [ ] Sampling continuity: no 3 consecutive tasks without automated verify
+- [ ] Wave 0 covers all MISSING references
+- [ ] No watch-mode flags
+- [ ] `nyquist_compliant: true` set in frontmatter
+
+**Approval:** pending
