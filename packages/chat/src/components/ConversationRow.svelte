@@ -1,0 +1,200 @@
+<script lang="ts">
+  import Avatar from '@trackly/link-design/Avatar.svelte';
+  import Icon from '@trackly/link-design/Icon.svelte';
+  import { getChatHost } from '../host';
+  import { listTime } from '../policies/dates';
+  import { previewLine } from '../policies/preview';
+  import type { ImConversation } from '../types';
+
+  // Строка беседы сайдбара (UI-SPEC §6.2). Все тексты — текстовые узлы.
+  let {
+    conversation,
+    selected = false,
+    meId,
+    draft,
+    onopen,
+    oncontextmenu,
+  }: {
+    conversation: ImConversation;
+    selected?: boolean;
+    meId: number | null;
+    /** Текст черновика беседы: вытесняет превью. */
+    draft?: string;
+    onopen: (c: ImConversation) => void;
+    oncontextmenu?: (c: ImConversation, e: MouseEvent) => void;
+  } = $props();
+
+  const isRoom = $derived(conversation.kind === 'room');
+  const title = $derived(
+    (isRoom ? conversation.title : (conversation.peerFullName ?? conversation.title)) ?? '',
+  );
+  const avatarId = $derived(
+    isRoom ? conversation.id : (conversation.peerUserId ?? conversation.id),
+  );
+  const preview = $derived(previewLine(conversation, meId, draft));
+  const peerDisabled = $derived(conversation.readOnlyReason === 'peer_disabled');
+  const pinned = $derived(conversation.pinnedAtUtc != null);
+  const time = $derived(
+    conversation.lastMessage
+      ? listTime(getChatHost().now(), conversation.lastMessage.createdAtUtc)
+      : '',
+  );
+  const unread = $derived(conversation.unreadCount);
+</script>
+
+<button
+  type="button"
+  class="row"
+  class:selected
+  role="option"
+  aria-selected={selected}
+  data-conv={conversation.id}
+  onclick={() => onopen(conversation)}
+  oncontextmenu={(e) => {
+    if (oncontextmenu) {
+      e.preventDefault();
+      oncontextmenu(conversation, e);
+    }
+  }}
+>
+  <span class="av">
+    <Avatar kind={isRoom ? 'room' : 'person'} name={title} id={avatarId} size={32} />
+  </span>
+  <span class="name">
+    <span class="t">{title}</span>
+    {#if peerDisabled}<span class="sfx">· отключён</span>{/if}
+    {#if conversation.archived}<span class="sfx">· архив</span>{/if}
+  </span>
+  <span class="time">
+    {#if pinned}<Icon name="pin" size={12} />{/if}
+    <span>{time}</span>
+  </span>
+  <span class="prev">
+    {#if preview.draft}<span class="dr">Черновик:</span>{/if}
+    <span class="pt" class:it={preview.italic}>{preview.prefix}{preview.text}</span>
+  </span>
+  <span class="cnt-w">
+    {#if unread > 0}
+      <span class="cnt" aria-label="Непрочитанных: {unread}">{unread > 99 ? '99+' : unread}</span>
+    {/if}
+  </span>
+</button>
+
+<style>
+  .row {
+    position: relative;
+    width: 100%;
+    display: grid;
+    grid-template-columns: 32px minmax(0, 1fr) auto;
+    column-gap: 12px;
+    align-items: center;
+    padding: 8px 12px;
+    border: 0;
+    border-radius: var(--lk-radius-md);
+    background: transparent;
+    color: var(--lk-side-text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .row:hover {
+    background: var(--lk-side-hover);
+  }
+
+  .row.selected {
+    background: var(--lk-side-selected);
+    box-shadow: inset 3px 0 0 var(--lk-accent-on-side);
+  }
+
+  .row:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--lk-focus-side);
+  }
+
+  .row.selected:focus-visible {
+    box-shadow:
+      inset 3px 0 0 var(--lk-accent-on-side),
+      0 0 0 2px var(--lk-focus-side);
+  }
+
+  .av {
+    grid-row: 1 / 3;
+    display: inline-flex;
+  }
+
+  .name {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    font-weight: 600;
+  }
+
+  .t {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+
+  .sfx {
+    flex: none;
+    font-size: var(--lk-fs-caption);
+    font-weight: 400;
+    color: var(--lk-side-text-2);
+  }
+
+  .time {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    justify-self: end;
+    font-size: var(--lk-fs-caption);
+    color: var(--lk-side-text-2);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .prev {
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    overflow: hidden;
+    white-space: nowrap;
+    color: var(--lk-side-text-2);
+  }
+
+  .pt {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .pt.it {
+    font-style: italic;
+  }
+
+  .dr {
+    flex: none;
+    font-weight: 600;
+    color: var(--lk-side-text);
+  }
+
+  .cnt-w {
+    justify-self: end;
+  }
+
+  .cnt {
+    display: inline-block;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 10px;
+    background: var(--lk-accent);
+    color: var(--lk-on-accent);
+    font: 600 12px/20px var(--lk-font);
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+</style>

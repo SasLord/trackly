@@ -1,0 +1,260 @@
+<script lang="ts">
+  import Avatar from '@trackly/link-design/Avatar.svelte';
+  import Icon from '@trackly/link-design/Icon.svelte';
+  import LkSpinner from '@trackly/link-design/LkSpinner.svelte';
+  import { getChatHost } from '../host';
+  import { normalizeQuery, peopleForSearch, searchConversations } from '../policies/search';
+  import { upsertConversation } from '../stores/conversations.svelte';
+  import { chatPeople, clearPeopleSearch, searchPeople } from '../stores/peopleSearch.svelte';
+  import type { ImConversation, ImPerson } from '../types';
+  import ConversationList from './ConversationList.svelte';
+  import SearchBar from './SearchBar.svelte';
+
+  // Сайдбар чата (UI-SPEC §6.2): поиск, «Написать», список бесед или результаты поиска.
+  let {
+    conversations,
+    selectedId = null,
+    meId,
+    loaded = true,
+    onopen,
+    oncompose,
+    oncontextmenu,
+  }: {
+    conversations: ImConversation[];
+    selectedId?: number | null;
+    meId: number | null;
+    /** Список бесед уже загружен (до этого «Бесед пока нет» не показываем). */
+    loaded?: boolean;
+    onopen: (c: ImConversation) => void;
+    oncompose: () => void;
+    oncontextmenu?: (c: ImConversation, e: MouseEvent) => void;
+  } = $props();
+
+  let query = $state('');
+  let notice = $state('');
+  let opening = $state(false);
+
+  const active = $derived(normalizeQuery(query) !== '');
+  const foundConvs = $derived(searchConversations(query, conversations));
+  const foundPeople = $derived(peopleForSearch(query, chatPeople.results, conversations, meId));
+  const nothing = $derived(
+    active && foundConvs.length === 0 && foundPeople.length === 0 && !chatPeople.loading,
+  );
+
+  function onQuery(v: string): void {
+    notice = '';
+    searchPeople(v);
+  }
+
+  function onClear(): void {
+    notice = '';
+    clearPeopleSearch();
+  }
+
+  async function openPerson(p: ImPerson): Promise<void> {
+    if (opening) return;
+    opening = true;
+    notice = '';
+    try {
+      const dto = await getChatHost().call('im_open_dialog', { peerUserId: p.userId });
+      upsertConversation(dto);
+      const conv = (dto && typeof dto === 'object' ? (dto as ImConversation) : null) ?? null;
+      if (conv && typeof conv.id === 'number') {
+        query = '';
+        clearPeopleSearch();
+        onopen(conv);
+      }
+    } catch (e) {
+      const code = (e as { code?: string } | null)?.code;
+      notice =
+        code === 'HTTP_404' || code === 'NOT_FOUND'
+          ? 'Сотрудник не найден'
+          : 'Не удалось открыть диалог';
+    } finally {
+      opening = false;
+    }
+  }
+</script>
+
+<aside class="side" aria-label="Беседы">
+  <div class="top">
+    <SearchBar bind:value={query} oninput={onQuery} onclear={onClear} />
+    <button
+      type="button"
+      class="compose"
+      title="Написать"
+      aria-label="Написать"
+      onclick={oncompose}
+    >
+      <Icon name="compose" size={16} />
+    </button>
+  </div>
+
+  {#if notice}
+    <p class="notice" role="alert">{notice}</p>
+  {/if}
+
+  <div class="body">
+    {#if active}
+      {#if foundConvs.length > 0}
+        <div class="sec">Беседы</div>
+        <ConversationList
+          conversations={foundConvs}
+          {selectedId}
+          {meId}
+          grouped={false}
+          {onopen}
+          {oncontextmenu}
+        />
+      {/if}
+      {#if foundPeople.length > 0}
+        <div class="sec">Люди</div>
+        {#each foundPeople as p (p.userId)}
+          <button type="button" class="person" data-person={p.userId} onclick={() => openPerson(p)}>
+            <Avatar name={p.fullName} id={p.userId} size={32} />
+            <span class="pn">{p.fullName}</span>
+          </button>
+        {/each}
+      {/if}
+      {#if chatPeople.loading}
+        <div class="busy"><LkSpinner size={16} label="Поиск" /></div>
+      {/if}
+      {#if nothing}
+        <div class="hint">
+          <b>Ничего не найдено</b>
+          <span>Проверьте написание или поищите другое слово.</span>
+        </div>
+      {/if}
+    {:else if conversations.length > 0}
+      <ConversationList {conversations} {selectedId} {meId} {onopen} {oncontextmenu} />
+    {:else if loaded}
+      <div class="hint">
+        <b>Бесед пока нет</b>
+        <span>Нажмите «Написать», чтобы начать диалог с коллегой или создать комнату.</span>
+      </div>
+    {/if}
+  </div>
+</aside>
+
+<style>
+  .side {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    height: 100%;
+    background: var(--lk-side);
+    color: var(--lk-side-text);
+    border-right: 1px solid var(--lk-border);
+  }
+
+  .top {
+    flex: none;
+    display: flex;
+    gap: 8px;
+    padding: 8px 12px;
+  }
+
+  .compose {
+    flex: none;
+    width: 32px;
+    height: 32px;
+    display: grid;
+    place-items: center;
+    border: 0;
+    border-radius: var(--lk-radius-md);
+    background: var(--lk-accent);
+    color: var(--lk-on-accent);
+    cursor: pointer;
+  }
+
+  .compose:hover {
+    background: var(--lk-accent-hover);
+  }
+
+  .compose:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--lk-focus-side);
+  }
+
+  .notice {
+    margin: 0;
+    padding: 0 12px 8px;
+    font-size: var(--lk-fs-caption);
+    color: var(--lk-danger-text);
+  }
+
+  .body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    scrollbar-width: thin;
+    padding-bottom: 8px;
+  }
+
+  .sec {
+    padding: 8px 12px 4px;
+    font-size: var(--lk-fs-caption);
+    font-weight: 600;
+    color: var(--lk-text-3);
+  }
+
+  .person {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 12px;
+    border: 0;
+    border-radius: var(--lk-radius-md);
+    background: transparent;
+    color: var(--lk-side-text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .person:hover {
+    background: var(--lk-side-hover);
+  }
+
+  .person:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--lk-focus-side);
+  }
+
+  .pn {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 600;
+  }
+
+  /* Индикатор появляется с задержкой: быстрый ответ не мигает. */
+  .busy {
+    display: flex;
+    justify-content: center;
+    padding: 12px;
+    opacity: 0;
+    animation: lk-busy-in 0.15s linear 0.3s forwards;
+  }
+
+  @keyframes lk-busy-in {
+    to {
+      opacity: 1;
+    }
+  }
+
+  .hint {
+    padding: 32px 16px 0;
+    display: grid;
+    gap: 4px;
+    text-align: center;
+    color: var(--lk-side-text-2);
+  }
+
+  .hint b {
+    color: var(--lk-side-text);
+    font-weight: 600;
+  }
+</style>

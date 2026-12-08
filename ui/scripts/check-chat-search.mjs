@@ -8,6 +8,12 @@
 //   [S2] peopleForSearch: без людей с уже открытым диалогом и без себя;
 //   [S3] findExistingDialog: диалог по id собеседника; комната не считается;
 //   [T1] hasVisibleTitle / roomTitleError: пустое, пробелы, невидимки, подмена, лимит 80;
+//   [D1-D6] стор peopleSearch (настоящий peopleSearch.svelte.ts, host.call подменён):
+//        дебаунс 250 мс (серия — один запрос с limit 20), ответ не-массивом игнорируется,
+//        токен гонок (старый ответ не затирает новый), пустой запрос и смена пользователя
+//        отменяют ответ в пути;
+//   [C1/C2] компоненты сайдбара: нет {@html}, нативного select и var(--tr-*; есть кнопка
+//        «Написать» с title и aria-label; сканер сам проверен на плохих образцах;
 //   [T2] наборы кодов INVISIBLE_RANGES / SPOOFING_RANGES совпадают с Rust-исходником
 //        (is_invisible_title_char в im.rs, is_spoofing_char в im_doc.rs) — разбор текста.
 // Ограничение: чистые функции; поле ввода и кнопка «Создать комнату» проверяются в приложении.
@@ -17,7 +23,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { gateMain, installHarness, PKGS, UI } from './_rune-harness.mjs';
+import { stripComments } from './_strip.mjs';
+import { gateMain, installHarness, pkgUrl, PKGS, UI } from './_rune-harness.mjs';
 
 const TAG = '[check-chat-search]';
 const POL = path.join(PKGS, 'chat/src/policies');
@@ -100,8 +107,159 @@ async function runCases(overrides) {
     sameSet(expand(title.SPOOFING_RANGES), expand(rustRanges(RS_SPOOF, 'is_spoofing_char'))),
     true,
   );
+  await peopleCases(bad);
+  componentCases(bad);
   return bad;
 }
+
+const COMP = path.join(PKGS, 'chat/src/components');
+
+/** Нарушения правил разметки компонента чата; чистая функция над текстом. */
+export function scanComponent(src) {
+  const out = [];
+  const code = stripComments(src);
+  if (/\{@html/.test(code)) out.push('{@html}');
+  if (/<select[\s>]/.test(code)) out.push('нативный select');
+  if (/var\(--tr-/.test(code)) out.push('var(--tr-*');
+  return out;
+}
+
+function componentCases(bad) {
+  const files = fs.existsSync(COMP)
+    ? fs.readdirSync(COMP).filter((f) => f.endsWith('.svelte'))
+    : [];
+  if (files.length < 3) bad.push(`[C1] компонентов сайдбара меньше трёх: ${files.length}`);
+  for (const f of files) {
+    const v = scanComponent(fs.readFileSync(path.join(COMP, f), 'utf8'));
+    if (v.length) bad.push(`[C1] ${f}: ${v.join(', ')}`);
+  }
+  const probes = [
+    ['{@html x}', '{@html}'],
+    ['<select><option/></select>', 'нативный select'],
+    ['a{color:var(--tr-text)}', 'var(--tr-*'],
+  ];
+  for (const [text, want] of probes)
+    if (!scanComponent(text).includes(want)) bad.push(`[C2] сканер не видит «${want}»`);
+  const side = fs.existsSync(path.join(COMP, 'SidebarPanel.svelte'))
+    ? fs.readFileSync(path.join(COMP, 'SidebarPanel.svelte'), 'utf8')
+    : '';
+  for (const need of ['title="Написать"', 'aria-label="Написать"', 'Бесед пока нет'])
+    if (!side.includes(need)) bad.push(`[C1] в SidebarPanel нет «${need}»`);
+}
+
+async function peopleCases(bad) {
+  const H = { calls: [], resp: [] };
+  globalThis.__h = H;
+  const hostMod = await import(pkgUrl('chat', 'host.ts'));
+  hostMod.setChatHost({
+    userId: () => 1,
+    now: () => 0,
+    call: async (name, args) => {
+      H.calls.push({ name, args });
+      const next = H.resp.length ? H.resp.shift() : { value: [] };
+      if (next.hold) await next.hold;
+      return next.value;
+    },
+  });
+  const scoped = await import(pkgUrl('kit', 'stores/userScoped.svelte.ts'));
+  const ps = await import(pkgUrl('chat', 'stores/peopleSearch.svelte.ts'));
+  const S = ps.chatPeople;
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const expect = (code, cond, text) => {
+    if (!cond) bad.push(`[${code}] ${text}`);
+  };
+  const person = (id, name) => ({ userId: id, fullName: name });
+  const reset = () => {
+    H.calls = [];
+    H.resp = [];
+    scoped.resetUserScoped();
+  };
+
+  // D1: серия ввода — один запрос после паузы, limit 20.
+  reset();
+  H.resp.push({ value: [person(2, 'Петров П.П.')] });
+  for (const q of ['и', 'ив', 'ива']) ps.searchPeople(q);
+  await wait(100);
+  expect('D1', H.calls.length === 0, `запрос раньше паузы: ${H.calls.length}`);
+  expect('D1', S.loading === true, 'loading не поднят до ответа');
+  await wait(300);
+  expect('D1', H.calls.length === 1, `запросов после серии: ${H.calls.length}`);
+  expect(
+    'D1',
+    JSON.stringify(H.calls[0]?.args) === JSON.stringify({ query: 'ива', limit: 20 }),
+    `аргументы: ${JSON.stringify(H.calls[0]?.args)}`,
+  );
+  expect('D1', S.results.length === 1 && S.loading === false, 'результат не принят');
+
+  // D2: ответ не-массивом игнорируется.
+  reset();
+  H.resp.push({ value: { people: [] } });
+  ps.searchPeople('иван');
+  await wait(350);
+  expect('D2', S.results.length === 0 && S.error === true, 'не-массив принят');
+  reset();
+  H.resp.push({ value: [{ userId: 'x', fullName: 3 }] });
+  ps.searchPeople('иван');
+  await wait(350);
+  expect('D2', S.results.length === 0 && S.error === true, 'массив с чужой формой принят');
+
+  // D3: токен гонок — медленный старый ответ не затирает новый.
+  reset();
+  let release;
+  const gate = new Promise((r) => (release = r));
+  H.resp.push({ hold: gate, value: [person(2, 'Старый')] });
+  H.resp.push({ value: [person(3, 'Новый')] });
+  ps.searchPeople('а');
+  await wait(300);
+  ps.searchPeople('ab');
+  await wait(300);
+  release();
+  await wait(50);
+  expect(
+    'D3',
+    S.results.length === 1 && S.results[0].fullName === 'Новый',
+    `гонка: ${JSON.stringify(S.results)}`,
+  );
+
+  // D4: пустой запрос сбрасывает и отменяет ответ в пути.
+  reset();
+  let rel4;
+  const gate4 = new Promise((r) => (rel4 = r));
+  H.resp.push({ hold: gate4, value: [person(2, 'Поздний')] });
+  ps.searchPeople('а');
+  await wait(300);
+  ps.searchPeople('  ');
+  rel4();
+  await wait(50);
+  expect(
+    'D4',
+    S.results.length === 0 && S.query === '' && S.loading === false,
+    `ответ после очистки принят: ${JSON.stringify(S.results)}`,
+  );
+
+  // D5: смена пользователя отменяет ответ в пути и чистит стор.
+  reset();
+  let rel5;
+  const gate5 = new Promise((r) => (rel5 = r));
+  H.resp.push({ hold: gate5, value: [person(2, 'Чужой')] });
+  ps.searchPeople('а');
+  await wait(300);
+  scoped.resetUserScoped();
+  rel5();
+  await wait(50);
+  expect('D5', S.results.length === 0, `после смены пользователя: ${JSON.stringify(S.results)}`);
+
+  // D6: смена пользователя после ответа тоже чистит результаты.
+  reset();
+  H.resp.push({ value: [person(2, 'Петров П.П.')] });
+  ps.searchPeople('пет');
+  await wait(350);
+  expect('D6', S.results.length === 1, 'нет результата до сброса');
+  scoped.resetUserScoped();
+  expect('D6', S.results.length === 0 && S.query === '', 'результаты пережили смену пользователя');
+}
+
+const PSF = '../../packages/chat/src/stores/peopleSearch.svelte.ts';
 
 const MUTANTS = [
   {
@@ -138,6 +296,55 @@ const MUTANTS = [
     from: "c.kind === 'dialog' && c.peerUserId === peerId",
     to: 'c.peerUserId === peerId',
     expect: 'S3',
+  },
+  {
+    name: 'дебаунс снят',
+    file: PSF,
+    from: 'export const PEOPLE_DEBOUNCE_MS = 250;',
+    to: 'export const PEOPLE_DEBOUNCE_MS = 0;',
+    expect: 'D1',
+  },
+  {
+    name: 'предыдущий таймер не отменяется',
+    file: PSF,
+    from: '  const mine = token;\n  clearTimer();',
+    to: '  const mine = token;',
+    expect: 'D1',
+  },
+  {
+    name: 'лимит выдачи снят',
+    file: PSF,
+    from: 'export const PEOPLE_LIMIT = 20;',
+    to: 'export const PEOPLE_LIMIT = 1000;',
+    expect: 'D1',
+  },
+  {
+    name: 'форма ответа не проверяется',
+    file: PSF,
+    from: '!Array.isArray(res) || !res.every(isPerson)',
+    to: 'false',
+    expect: 'D2',
+  },
+  {
+    name: 'устаревший ответ принимается',
+    file: PSF,
+    from: '    if (mine !== token) return;\n    if (!Array.isArray',
+    to: '    if (!Array.isArray',
+    expect: 'D3',
+  },
+  {
+    name: 'очистка не отменяет ответ в пути',
+    file: PSF,
+    from: 'function clearAll(): void {\n  token += 1;',
+    to: 'function clearAll(): void {',
+    expect: 'D4',
+  },
+  {
+    name: 'сброс при смене пользователя не зарегистрирован',
+    file: PSF,
+    from: 'registerUserScopedReset(clearAll);',
+    to: '',
+    expect: 'D6',
   },
   {
     name: 'филлер Hangul считается видимым',
