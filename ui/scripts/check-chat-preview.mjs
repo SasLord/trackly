@@ -1,0 +1,122 @@
+#!/usr/bin/env node
+// [check-chat-preview] Гейт дат и превью сайдбара чата (Phase 48, план 13, CHT-07, CHT-10).
+//
+// Поведение (стенд _rune-harness, настоящие packages/chat/src/policies/{dates,preview}.ts,
+// данные — fixtures/chat-preview/cases.json, ФИО вымышленные):
+//   [D1] listTime: сегодня «ЧЧ:мм», вчера «вчера», текущая календарная неделя «пн»…,
+//        раньше «дд.мм», прошлый год «дд.мм.гг»;
+//   [D2] dayLabel: «Сегодня», «Вчера», «Четверг, 3 декабря», прошлый год «3 декабря 2025»;
+//   [D3] sameGroup: граница 5 минут;
+//   [P1] previewLine: автор в комнате, «Вы: », системная строка, удалённое, пустой черновик;
+//   [P2] непустой черновик вытесняет превью.
+// Даты строятся локальным конструктором Date: результат не зависит от пояса.
+// Ограничение: чистые функции, не рендер (вид строки беседы проверяется в приложении).
+//
+// Usage: node scripts/check-chat-preview.mjs [--selftest]
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { gateMain, installHarness, PKGS, UI } from './_rune-harness.mjs';
+
+const TAG = '[check-chat-preview]';
+const POL = path.join(PKGS, 'chat/src/policies');
+const REL_D = '../../packages/chat/src/policies/dates.ts';
+const REL_P = '../../packages/chat/src/policies/preview.ts';
+const sec = (a) =>
+  Math.floor(new Date(a[0], a[1] - 1, a[2], a[3] ?? 0, a[4] ?? 0).getTime() / 1000);
+
+async function runCases(overrides) {
+  installHarness({ stubs: {}, overrides });
+  const dates = await import(pathToFileURL(path.join(POL, 'dates.ts')).href);
+  const prev = await import(pathToFileURL(path.join(POL, 'preview.ts')).href);
+  const fx = JSON.parse(
+    fs.readFileSync(path.join(UI, 'scripts/fixtures/chat-preview/cases.json'), 'utf8'),
+  );
+  const bad = [];
+  const eq = (code, name, got, want) => {
+    if (JSON.stringify(got) !== JSON.stringify(want))
+      bad.push(`[${code}] ${name}: ${JSON.stringify(got)} != ${JSON.stringify(want)}`);
+  };
+  const now = sec(fx.now);
+  for (const c of fx.listTime) eq('D1', `listTime ${c.ts}`, dates.listTime(now, sec(c.ts)), c.want);
+  const wed = fx.listTimeNowWednesday;
+  for (const c of wed.cases)
+    eq('D1', `listTime(ср) ${c.ts}`, dates.listTime(sec(wed.now), sec(c.ts)), c.want);
+  for (const c of fx.dayLabel) eq('D2', `dayLabel ${c.ts}`, dates.dayLabel(sec(c.ts), now), c.want);
+  eq('D3', 'sameGroup 5m', dates.sameGroup(1000, 1300), true);
+  eq('D3', 'sameGroup >5m', dates.sameGroup(1000, 1301), false);
+  eq('D3', 'sameDay', dates.sameDay(sec([2026, 12, 8, 0, 1]), sec([2026, 12, 8, 23, 59])), true);
+  eq(
+    'D3',
+    'sameDay разные',
+    dates.sameDay(sec([2026, 12, 8, 23, 59]), sec([2026, 12, 9, 0, 1])),
+    false,
+  );
+  for (const c of fx.preview) {
+    const code = c.draft && c.draft.trim() ? 'P2' : 'P1';
+    eq(code, c.name, prev.previewLine(c.conv, c.me, c.draft), c.want);
+  }
+  return bad;
+}
+
+const MUTANTS = [
+  {
+    name: 'граница «вчера» сдвинута',
+    file: REL_D,
+    from: "if (diff === 1) return 'вчера';",
+    to: "if (diff === 2) return 'вчера';",
+    expect: 'D1',
+  },
+  {
+    name: 'неделя — скользящие 7 дней вместо календарной',
+    file: REL_D,
+    from: 'if (diff <= sinceMonday(nowSec)) return',
+    to: 'if (diff <= 6) return',
+    expect: 'D1',
+  },
+  {
+    name: 'прошлый год без года',
+    file: REL_D,
+    from: 'return d.getFullYear() === now.getFullYear() ? dm :',
+    to: 'return true ? dm :',
+    expect: 'D1',
+  },
+  {
+    name: 'разделитель без дня недели',
+    file: REL_D,
+    from: 'return `${WEEKDAYS_FULL[d.getDay()]}, ${base}`;',
+    to: 'return base;',
+    expect: 'D2',
+  },
+  {
+    name: 'группа ≤ 6 минут',
+    file: REL_D,
+    from: 'return nextSec - prevSec <= 300;',
+    to: 'return nextSec - prevSec <= 360;',
+    expect: 'D3',
+  },
+  {
+    name: 'черновик не вытесняет превью',
+    file: REL_P,
+    from: "if (dr) return { draft: true, prefix: '', text: dr, italic: false };",
+    to: 'if (false) return { draft: true, prefix: "", text: dr, italic: false };',
+    expect: 'P2',
+  },
+  {
+    name: 'своё без «Вы: »',
+    file: REL_P,
+    from: "if (own) prefix = 'Вы: ';",
+    to: "if (own) prefix = '';",
+    expect: 'P1',
+  },
+  {
+    name: 'в диалоге префикс автора',
+    file: REL_P,
+    from: "else if (conv.kind === 'room' && m.authorFullName)",
+    to: 'else if (m.authorFullName)',
+    expect: 'P1',
+  },
+];
+
+await gateMain({ tag: TAG, scriptUrl: import.meta.url, mutants: MUTANTS, runCases });

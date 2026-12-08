@@ -1,0 +1,15 @@
+{
+  "name": "@trackly/chat",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    "./*.svelte": "./src/*.svelte",
+    "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "@trackly/kit": "workspace:*",
+    "@trackly/link-design": "workspace:*",
+    "@trackly/transport": "workspace:*"
+  }
+}

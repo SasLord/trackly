@@ -60,6 +60,18 @@ importers:
         specifier: ^5.55.0
         version: 5.55.9(@typescript-eslint/types@8.59.4)
 
+  packages/chat:
+    dependencies:
+      '@trackly/kit':
+        specifier: workspace:*
+        version: link:../kit
+      '@trackly/link-design':
+        specifier: workspace:*
+        version: link:../link-design
+      '@trackly/transport':
+        specifier: workspace:*
+        version: link:../transport
+
   packages/design: {}
 
   packages/kit:
@@ -117,6 +129,9 @@ importers:
       '@trackly/attachments':
         specifier: workspace:*
         version: link:../packages/attachments
+      '@trackly/chat':
+        specifier: workspace:*
+        version: link:../packages/chat
       '@trackly/design':
         specifier: workspace:*
         version: link:../packages/design

@@ -1,0 +1,141 @@
+{
+  "now": [2026, 12, 8, 12, 0],
+  "listTime": [
+    { "ts": [2026, 12, 8, 9, 5], "want": "09:05" },
+    { "ts": [2026, 12, 8, 23, 59], "want": "23:59" },
+    { "ts": [2026, 12, 7, 23, 59], "want": "вчера" },
+    { "ts": [2026, 12, 6, 10, 0], "want": "06.12" },
+    { "ts": [2026, 12, 3, 10, 0], "want": "03.12" },
+    { "ts": [2025, 12, 3, 10, 0], "want": "03.12.25" }
+  ],
+  "listTimeNowWednesday": {
+    "now": [2026, 12, 9, 12, 0],
+    "cases": [
+      { "ts": [2026, 12, 7, 8, 0], "want": "пн" },
+      { "ts": [2026, 12, 8, 8, 0], "want": "вчера" },
+      { "ts": [2026, 12, 6, 8, 0], "want": "06.12" }
+    ]
+  },
+  "dayLabel": [
+    { "ts": [2026, 12, 8, 0, 1], "want": "Сегодня" },
+    { "ts": [2026, 12, 7, 23, 59], "want": "Вчера" },
+    { "ts": [2026, 12, 3, 12, 0], "want": "Четверг, 3 декабря" },
+    { "ts": [2025, 12, 3, 12, 0], "want": "3 декабря 2025" }
+  ],
+  "preview": [
+    {
+      "name": "комната, чужое",
+      "me": 1,
+      "conv": {
+        "kind": "room",
+        "lastMessage": {
+          "kind": "text",
+          "authorUserId": 2,
+          "bodyText": "Привет",
+          "authorFullName": "Иванов И.И."
+        }
+      },
+      "want": { "draft": false, "prefix": "Иванов И.И.: ", "text": "Привет", "italic": false }
+    },
+    {
+      "name": "комната, своё",
+      "me": 1,
+      "conv": {
+        "kind": "room",
+        "lastMessage": {
+          "kind": "text",
+          "authorUserId": 1,
+          "bodyText": "Привет",
+          "authorFullName": "Петров П.П."
+        }
+      },
+      "want": { "draft": false, "prefix": "Вы: ", "text": "Привет", "italic": false }
+    },
+    {
+      "name": "диалог, чужое без префикса",
+      "me": 1,
+      "conv": {
+        "kind": "dialog",
+        "lastMessage": {
+          "kind": "text",
+          "authorUserId": 2,
+          "bodyText": "Привет",
+          "authorFullName": "Сидорова А.В."
+        }
+      },
+      "want": { "draft": false, "prefix": "", "text": "Привет", "italic": false }
+    },
+    {
+      "name": "диалог, своё",
+      "me": 1,
+      "conv": {
+        "kind": "dialog",
+        "lastMessage": {
+          "kind": "text",
+          "authorUserId": 1,
+          "bodyText": "Привет",
+          "authorFullName": "Кузнецов Д.О."
+        }
+      },
+      "want": { "draft": false, "prefix": "Вы: ", "text": "Привет", "italic": false }
+    },
+    {
+      "name": "системная строка как есть",
+      "me": 1,
+      "conv": {
+        "kind": "room",
+        "lastMessage": {
+          "kind": "system",
+          "authorUserId": null,
+          "bodyText": "В комнату добавлен участник: Сидорова А.В."
+        }
+      },
+      "want": {
+        "draft": false,
+        "prefix": "",
+        "text": "В комнату добавлен участник: Сидорова А.В.",
+        "italic": false
+      }
+    },
+    {
+      "name": "удалённое",
+      "me": 1,
+      "conv": {
+        "kind": "room",
+        "lastMessage": { "kind": "deleted", "authorUserId": 2, "bodyText": "" }
+      },
+      "want": { "draft": false, "prefix": "", "text": "Сообщение удалено", "italic": true }
+    },
+    {
+      "name": "черновик вытесняет превью",
+      "me": 1,
+      "draft": "abc",
+      "conv": {
+        "kind": "room",
+        "lastMessage": {
+          "kind": "text",
+          "authorUserId": 2,
+          "bodyText": "Привет",
+          "authorFullName": "Иванов И.И."
+        }
+      },
+      "want": { "draft": true, "prefix": "", "text": "abc", "italic": false }
+    },
+    {
+      "name": "пробельный черновик не вытесняет",
+      "me": 1,
+      "draft": "   ",
+      "conv": {
+        "kind": "dialog",
+        "lastMessage": { "kind": "text", "authorUserId": 2, "bodyText": "Привет" }
+      },
+      "want": { "draft": false, "prefix": "", "text": "Привет", "italic": false }
+    },
+    {
+      "name": "без сообщений",
+      "me": 1,
+      "conv": { "kind": "dialog", "lastMessage": null },
+      "want": { "draft": false, "prefix": "", "text": "", "italic": false }
+    }
+  ]
+}
