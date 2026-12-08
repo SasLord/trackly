@@ -370,3 +370,55 @@ async fn im_draft_put_signals_author_places_only_without_body() {
     .await
     .expect("exceeded 60s");
 }
+
+/// Оформление и скрытие: кадр scope=prefs / scope=list получают только подключения владельца.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn prefs_and_hide_signal_owner_only() {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        let w = world().await;
+        let mut a1 = connect(w.addr, &w.ck_a).await;
+        let mut a2 = connect(w.addr, &w.ck_a).await;
+        let mut b = connect(w.addr, &w.ck_b).await;
+        w.ctx
+            .im
+            .link_prefs_set(
+                &ident(w.a, Role::Employee),
+                &trackly_app::dto::im::LinkPrefsSetRequestDto {
+                    direction: Some("V".to_string()),
+                    icon: None,
+                },
+            )
+            .await
+            .expect("link_prefs_set");
+        for (who, ws) in [("a1", &mut a1), ("a2", &mut a2)] {
+            let (raw, v) = frame(ws, who).await;
+            assert_eq!(v["type"], "im_state_changed", "{who}: {raw}");
+            assert_eq!(v["scope"], "prefs", "{who}: {raw}");
+            assert!(v["conversationId"].is_null(), "{who}: {raw}");
+        }
+        // B выходит из беседы 1 и скрывает её: кадр scope=list только у B.
+        im_support::remove_member(&w.ctx, w.conv1, w.b)
+            .await
+            .expect("remove");
+        w.ctx
+            .im
+            .hide(&ident(w.b, Role::Employee), w.conv1)
+            .await
+            .expect("hide");
+        let (raw, v) = frame(&mut b, "b").await;
+        assert_eq!(v["type"], "im_state_changed", "{raw}");
+        assert_eq!(v["scope"], "list", "{raw}");
+        assert_eq!(v["conversationId"], w.conv1, "{raw}");
+        // Контроль для A: следующий кадр — сообщение, а не чужое скрытие.
+        w.ctx
+            .im
+            .send(&ident(w.a, Role::Employee), w.conv1, "ph1", "контроль")
+            .await
+            .expect("send");
+        let (raw, v) = frame(&mut a1, "a1").await;
+        assert_eq!(v["type"], "im_changed", "{raw}");
+        w.ctx.shutdown.cancel();
+    })
+    .await
+    .expect("exceeded 60s");
+}

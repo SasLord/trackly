@@ -72,6 +72,16 @@ const VERDICTS: &[(&str, bool, &str)] = &[
         "серверный черновик: сигнал im_state_changed scope=draft самому пользователю, без текста",
     ),
     (
+        "link_prefs_set",
+        true,
+        "оформление: сигнал im_state_changed scope=prefs только самому пользователю",
+    ),
+    (
+        "hide",
+        true,
+        "скрытие беседы вышедшим: сигнал im_state_changed scope=list самому пользователю, только при реальной метке",
+    ),
+    (
         "mark_read",
         true,
         "курсор прочтения: сигнал im_state_changed только при реальном продвижении, после коммита",
@@ -96,6 +106,8 @@ const OPS_MUTATORS: &[&str] = &[
     "advance_read_on",
     "upsert_draft_on",
     "delete_draft_on",
+    "prefs_set_on",
+    "hide_on",
 ];
 
 /// (файл, функция) допустимых мест вызова мутаций `im_ops`.
@@ -110,6 +122,8 @@ const OPS_CALL_SITES: &[(&str, &str)] = &[
     // draft_put вызывает две мутации (upsert_draft_on и delete_draft_on): по записи на вызов.
     ("trackly-app/src/services/im_service.rs", "draft_put"),
     ("trackly-app/src/services/im_service.rs", "draft_put"),
+    ("trackly-app/src/services/im_service.rs", "link_prefs_set"),
+    ("trackly-app/src/services/im_service.rs", "hide"),
     ("trackly-app/src/services/im_service.rs", "send_request"),
     ("trackly-app/src/services/auth.rs", "update_user"),
     ("trackly-app/src/services/auth.rs", "delete_user"),
@@ -637,7 +651,7 @@ fn gate_changed_inventory_is_not_vacuous() {
         }
     }
     assert_eq!(owners.len(), VERDICTS.len(), "{owners:?}");
-    assert_eq!(VERDICTS.iter().filter(|(_, p, _)| *p).count(), 8);
+    assert_eq!(VERDICTS.iter().filter(|(_, p, _)| *p).count(), 10);
     assert!(VERDICTS.iter().all(|(_, _, why)| !why.trim().is_empty()));
 }
 
