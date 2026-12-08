@@ -1,0 +1,26 @@
+{
+  "userA": 7,
+  "userB": 8,
+  "convOpen": 11,
+  "convOther": 12,
+  "serverDraftOther": {
+    "conversationId": 12,
+    "body": "Черновик из другого места",
+    "format": "text",
+    "updatedAtUtc": 1500
+  },
+  "serverDraftOpen": {
+    "conversationId": 11,
+    "body": "Версия с другого ПК",
+    "format": "text",
+    "updatedAtUtc": 1900
+  },
+  "typed": ["П", "Пр", "При", "Прив", "Привет"],
+  "mergeCases": [
+    { "sent": "abc", "current": "abc", "expect": "abc" },
+    { "sent": "abc", "current": "abcd", "expect": "abc\nabcd" },
+    { "sent": "a", "current": "b", "expect": "a\nb" },
+    { "sent": "", "current": "b", "expect": "b" },
+    { "sent": "a", "current": "", "expect": "a" }
+  ]
+}
