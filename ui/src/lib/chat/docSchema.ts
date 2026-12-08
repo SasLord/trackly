@@ -266,11 +266,31 @@ interface Ctx {
   hasMedia: boolean;
 }
 
+/**
+ * Невидимые и bidi-управляющие символы (WR-04). Зеркало Rust `is_spoofing_char`.
+ * U+200D (ZWJ) НЕ входит: он нужен составным эмодзи.
+ */
+function isSpoofingCp(u: number): boolean {
+  return (
+    u === 0x061c ||
+    u === 0x200b ||
+    u === 0x200c ||
+    u === 0x200e ||
+    u === 0x200f ||
+    (u >= 0x202a && u <= 0x202e) ||
+    (u >= 0x2060 && u <= 0x2064) ||
+    (u >= 0x2066 && u <= 0x2069) ||
+    u === 0xfeff
+  );
+}
+
 /** Управляющий символ, недопустимый в тексте (табуляция и перевод строки разрешены). */
 function checkText(s: string, what: string): void {
   for (const ch of s) {
     const u = ch.codePointAt(0) ?? 0;
-    if ((u <= 0x1f && u !== 0x09 && u !== 0x0a) || u === 0x7f) reject(`${what}: control_char`);
+    if ((u <= 0x1f && u !== 0x09 && u !== 0x0a) || u === 0x7f || isSpoofingCp(u)) {
+      reject(`${what}: control_char`);
+    }
   }
 }
 
@@ -481,7 +501,8 @@ function walk(v: unknown, depth: number, ctx: Ctx): { kind: Kind; text: string }
           c === '"' ||
           c === "'" ||
           u < 0x20 ||
-          u === 0x7f
+          u === 0x7f ||
+          isSpoofingCp(u)
         ) {
           reject('bad_emoji');
         }

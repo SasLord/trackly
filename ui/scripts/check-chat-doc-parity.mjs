@@ -34,8 +34,8 @@ const REPO_ROOT = path.resolve(UI_ROOT, '..');
 const DEFAULT_IMPL = path.join(UI_ROOT, 'src/lib/chat/docSchema.ts');
 const FIXTURE = path.join(REPO_ROOT, 'scripts/fixtures/chat-doc/cases.json');
 const TAG = '[check-chat-doc-parity]';
-const MIN_OK = 25;
-const MIN_REJECT = 60;
+const MIN_OK = 41;
+const MIN_REJECT = 132;
 const MIN_HREF = 111;
 
 function parseArgs(argv) {
@@ -187,6 +187,16 @@ const MUTANTS = [
     name: 'кавычки и скобки в пути http(s) разрешены',
     anchor: 'return !hasForbidden(rest, false) && !hasBreaksAttr(after, true);',
     to: 'return !hasForbidden(rest, false);',
+  },
+  {
+    name: 'bidi/невидимые символы в тексте разрешены',
+    anchor: ' || isSpoofingCp(u)) {\n      reject(`${what}: control_char`);',
+    to: ') {\n      reject(`${what}: control_char`);',
+  },
+  {
+    name: 'ZWJ U+200D добавлен в набор невидимых',
+    anchor: '    u === 0x200b ||\n',
+    to: '    u === 0x200b ||\n    u === 0x200d ||\n',
   },
   {
     name: 'хвостовая точка хоста не срезается',
