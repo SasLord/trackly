@@ -30,7 +30,7 @@ Status: Executing Phase 48
 Last activity: 2026-12-08 -- Phase 48: чекпоинт 48-33 Task 2 (живая проверка)
 Last activity (prev2): 2026-12-05 -- Phase 48 context gathered (discuss)
 Last activity (prev): 2026-12-05 -- Phase 46 complete (verify passed 3/3)
-Resume: ответ пользователя по чек-листу 48-33-PLAN.md Task 2, затем `/gsd-execute-phase 48` (верификация и закрытие)
+Resume: ответ пользователя по `.planning/v1.5-WINDOWS-UAT/` (фазы 45, 45.1, 47, 48; Trackly 1.5.0-phase48, Link 0.0.6/0.0.7), затем `/gsd-execute-phase 48` (верификация и закрытие)
 Resume file: .planning/phases/48-ui/48-CONTEXT.md
 
 **Отложено из фазы 45.1 (код есть, 17/17 D-NN покрыты автотестами):** живая проверка на Windows пп. 1–12 + раздел C (GPO/HKLM/.cer/вне домена/DMG/AppImage из фазы 45) — `.planning/phases/45.1-link-updates-delivery-and-computers-ux/45.1-HUMAN-UAT.md`. Сборки: Trackly черновик 1.5.0-phase45.1, Link 0.0.4 (ставить вручную) и 0.0.5 (доставлять); артефакты Link живут до ~2026-12-12, потом пересобрать тем же номером. После UAT: перепроверить фазы 45 и 45.1, затем /gsd-secure-phase 45.1. VALIDATION 45.1 — черновик (nyquist_compliant: false).

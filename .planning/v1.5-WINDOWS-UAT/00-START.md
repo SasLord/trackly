@@ -18,11 +18,11 @@
 
 | Что | Версия | Где | Куда |
 |---|---|---|---|
-| Trackly (сервер) | `1.5.0-phase48` | GitHub → Releases, черновик «Trackly 1.5.0-phase48» | сервер |
-| Link, первая | `0.0.6` | GitHub → Actions → release-link, артефакт `trackly-link-0.0.6-windows` | ставится на ПК руками |
-| Link, вторая | `0.0.7` | то же, `trackly-link-0.0.7-windows` | загружается в Trackly и доставляется сама |
+| Trackly (сервер) | `1.5.0-phase48` | [черновик релиза](https://github.com/SasLord/trackly/releases/tag/untagged-9a90aa6fd6e15f9e5884): `…x64-setup.exe` или `…portable.zip`, что у вас стояло | сервер |
+| Link, первая | `0.0.6` | [сборка 0.0.6](https://github.com/SasLord/trackly/actions/runs/48105021653), внизу Artifacts → `trackly-link-0.0.6-windows` | ставится на ПК руками |
+| Link, вторая | `0.0.7` | [сборка 0.0.7](https://github.com/SasLord/trackly/actions/runs/48105035006), `trackly-link-0.0.7-windows` | загружается в Trackly и доставляется сама |
 
-Черновик и артефакты видны только после входа в GitHub под владельцем. Артефакты Link живут 7 дней.
+Черновик и артефакты видны только после входа в GitHub под владельцем. Артефакты Link живут до 15 декабря 2026, скачайте их сразу.
 
 **0.0.6 и 0.0.7 собраны из одного кода**, отличаются только номером: вторая нужна, чтобы было на что
 обновляться. Прежние 0.0.4 и 0.0.5 больше не нужны, в них нет Фазы 48.
