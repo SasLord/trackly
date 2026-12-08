@@ -15,7 +15,10 @@
 //   [S7] put в полёте, затем send: im_send уходит после put, итог на сервере — без черновика;
 //   [S8] сообщения одной беседы уходят по очереди; [S9] смена пользователя стирает записи и состояние;
 //   [S10] interruptibleSleep: побудка не раньше 250 мс, без побудки — через ms; настоящая пауза
-//        стора прерывается событием online; isRetryableForChat по таблице.
+//        стора прерывается событием online; isRetryableForChat по таблице;
+//   [S11] composerKeyAction/canSend (простое поле ввода, план 23): Enter отправляет, Shift+Enter —
+//        новая строка, при IME-композиции (isComposing, keyCode 229) Enter не отправляет; пустое
+//        и длиннее 20000 знаков не отправляется.
 // Ограничение: настоящая сеть, WebSocket и localStorage — только в приложении (UNVERIFIED до Плана 33).
 //
 // Usage: node scripts/check-chat-send.mjs [--selftest]
@@ -28,6 +31,7 @@ const TAG = '[check-chat-send]';
 const PND = '../../packages/chat/src/stores/pending.svelte.ts';
 const POL = '../../packages/chat/src/policies/sendPolicy.ts';
 const DRF = '../../packages/chat/src/stores/drafts.svelte.ts';
+const KEY = '../../packages/chat/src/policies/composerKeys.ts';
 
 const STUBS = {
   '@trackly/transport/ws': `export function onWsEvent(h) { const s = globalThis.__h.ws; s.add(h); return () => s.delete(h); }
@@ -409,6 +413,29 @@ async function runCases(overrides) {
   );
   expect('S10', H.online.size === 0, 'подписка на online не снята');
 
+  // S11: клавиши и лимит простого поля ввода
+  const ck = await import(pkgUrl('chat', 'policies/composerKeys.ts'));
+  const k = (o) =>
+    ck.composerKeyAction({ key: 'Enter', shiftKey: false, isComposing: false, ...o });
+  expect('S11', k({}) === 'send', 'Enter не отправляет');
+  expect('S11', k({ shiftKey: true }) === 'newline', 'Shift+Enter не новая строка');
+  expect('S11', k({ isComposing: true }) === 'none', 'Enter при IME-композиции действует');
+  expect('S11', k({ keyCode: 229 }) === 'none', 'Enter с keyCode 229 действует');
+  expect('S11', k({ key: 'a' }) === 'none', 'не-Enter действует');
+  expect('S11', ck.canSend('Привет') === true, 'обычный текст не отправляется');
+  expect('S11', ck.canSend('  \n ') === false, 'пробельный текст отправляется');
+  expect('S11', ck.canSend('') === false, 'пустой текст отправляется');
+  expect(
+    'S11',
+    ck.canSend('а'.repeat(ck.COMPOSER_MAX_CHARS)) === true,
+    'ровно лимит не отправляется',
+  );
+  expect(
+    'S11',
+    ck.canSend('а'.repeat(ck.COMPOSER_MAX_CHARS + 1)) === false,
+    'сверх лимита отправляется',
+  );
+
   scoped.resetUserScoped();
   stopDrafts();
   return bad;
@@ -538,6 +565,34 @@ const MUTANTS = [
     from: 'registerUserScopedReset(() => {\n  purgeRememberedUser();\n',
     to: 'registerUserScopedReset(() => {\n',
     expect: 'S9',
+  },
+  {
+    name: 'Enter при IME-композиции отправляет',
+    file: KEY,
+    from: "  if (e.isComposing || e.keyCode === 229) return 'none';\n",
+    to: '',
+    expect: 'S11',
+  },
+  {
+    name: 'Shift+Enter отправляет',
+    file: KEY,
+    from: "  return e.shiftKey ? 'newline' : 'send';",
+    to: "  return 'send';",
+    expect: 'S11',
+  },
+  {
+    name: 'лимит текста снят',
+    file: KEY,
+    from: '  return [...text].length <= COMPOSER_MAX_CHARS;',
+    to: '  return true;',
+    expect: 'S11',
+  },
+  {
+    name: 'пробельный текст отправляется',
+    file: KEY,
+    from: "  if (text.trim() === '') return false;\n",
+    to: '',
+    expect: 'S11',
   },
 ];
 

@@ -42,6 +42,7 @@ export const ICONS = {
   info: [c(10, 10, 7), p('M10 9v4.5M10 6.5v.1')],
   warning: [p('M10 3l8 13.5H2zM10 8v4M10 14.2v.1')],
   trash: [p('M4 6h12M8 6V4h4v2M5.5 6l.7 10h7.6l.7-10M8.5 9v4.5M11.5 9v4.5')],
+  lock: [p('M5.5 9h9v7.5h-9zM7.5 9V6.5a2.5 2.5 0 0 1 5 0V9')],
   spinner: [p('M10 3a7 7 0 1 0 7 7')],
   'chevron-down': [p('M5 8l5 5 5-5')],
 } as const satisfies Record<string, readonly IconNode[]>;
