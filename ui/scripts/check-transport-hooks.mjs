@@ -107,7 +107,7 @@ const MUTANTS = [
   {
     name: 'HTTP 403 зовёт onUnauthorized вместо onForbidden',
     file: CLIENT,
-    from: '      hooks.onForbidden?.(err);\n    }\n    throw err;',
+    from: '      hooks.onForbidden?.(err, name);\n    }\n    throw err;',
     to: '      hooks.onUnauthorized?.(err);\n    }\n    throw err;',
     expect: 'T2',
   },

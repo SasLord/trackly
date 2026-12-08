@@ -7,7 +7,7 @@ import { pushToast } from '@trackly/kit/stores/toast.svelte';
 import { setApiHooks } from '@trackly/transport/client';
 import { setAttachmentsHost } from '@trackly/attachments/host';
 import { authStore } from '$lib/stores/auth.svelte';
-import { installChatHost } from './features/chat/chatHost';
+import { installChatHost, isBackgroundChatCall } from './features/chat/chatHost';
 
 // Реакции на 401/403 транспорта живут здесь (пакет transport не знает auth и тосты).
 // Регистрация строго до mount: первый же apiCall уже должен их видеть.
@@ -16,7 +16,9 @@ setApiHooks({
     authStore.user = null;
     if (typeof window !== 'undefined') window.location.hash = '#/login';
   },
-  onForbidden: () => {
+  onForbidden: (_err, name) => {
+    // Фоновые вызовы чата человек не запускал: отказ обрабатывает сам чат.
+    if (isBackgroundChatCall(name)) return;
     pushToast('error', 'Недостаточно прав для этого действия');
   },
 });

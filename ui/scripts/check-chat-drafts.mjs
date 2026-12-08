@@ -11,6 +11,13 @@
 //   [T4] отправка: beginSend синхронно очищает поле и копию; put в полёте — ready ждёт его; более поздний put из
 //        очереди отброшен; набранное во время отправки сохраняется и переутверждается; ошибка put не воскрешает копию;
 //   [T5] смена/выход пользователя стирает копии ЗАПОМНЕННОГО id, копии нового целы; простая перезагрузка копии сохраняет;
+//        401 без выхода копии сохраняет (WR-12), явный выход стирает, вход другого стирает и их;
+//        put из очереди прежнего пользователя не уходит под новым (CR-04);
+//   [T7] доставка сообщения не стирает новый черновик закрытой беседы (CR-03);
+//   [T8] уходящий текст не возвращается в поле при переключении бесед (WR-05);
+//   [T9] 403 на черновик: копия снята, повторов нет, список перечитан (WR-10);
+//   [T10] отставание часов ПК не уничтожает копию; версия с другого места её вытесняет (WR-11);
+//        копии другой вкладки в общем ключе целы (WR-13);
 //   [T6] restoreText / pickInitial; открытие берёт новейшую из локальной и серверной версий.
 // Ограничение: реальный localStorage, фокус и рендер редактора — только в приложении (UNVERIFIED до Плана 33).
 //
@@ -22,6 +29,7 @@ import { gateMain, installHarness, pkgUrl, until, UI } from './_rune-harness.mjs
 
 const TAG = '[check-chat-drafts]';
 const DRF = '../../packages/chat/src/stores/drafts.svelte.ts';
+const STO = '../../packages/chat/src/storage.ts';
 const MRG = '../../packages/chat/src/policies/draftMerge.ts';
 
 const STUBS = {
@@ -38,6 +46,8 @@ async function runCases(overrides) {
     resync: new Set(),
     calls: [],
     fail: false,
+    forbid: false,
+    serverNow: 2000,
     hold: null,
     user: fx.userA,
     drafts: [],
@@ -61,8 +71,9 @@ async function runCases(overrides) {
       if (name === 'im_draft_list') return { drafts: H.drafts };
       if (name === 'im_draft_put') {
         if (H.hold) await H.hold;
+        if (H.forbid) throw { code: 'FORBIDDEN', message: 'нет прав' };
         if (H.fail) throw new Error('сеть');
-        return { updatedAtUtc: 2000 };
+        return { updatedAtUtc: H.serverNow };
       }
       return {};
     },
@@ -89,6 +100,8 @@ async function runCases(overrides) {
   const reset = () => {
     H.calls = [];
     H.fail = false;
+    H.forbid = false;
+    H.serverNow = 2000;
     H.hold = null;
     H.drafts = [];
     H.user = fx.userA;
@@ -183,7 +196,7 @@ async function runCases(overrides) {
   const s2 = d.beginSend(A);
   expect('T4', s2.text === '', `повторная отправка получила текст: ${s2.text}`);
   await s1.ready;
-  d.clearAfterSend(A);
+  d.clearAfterSend(A, s1.stamp);
   await wait(650);
   expect('T4', puts().length === 0, `put после отправки: ${puts().length}`);
 
@@ -208,7 +221,7 @@ async function runCases(overrides) {
   expect('T4', puts().length === 1, `put из очереди ушёл после отправки: ${puts().length}`);
   expect('T4', D.serverDrafts[A] === undefined, 'put после отправки воскресил серверный черновик');
   expect('T4', !mem.has(keyA), 'put после отправки воскресил локальную копию');
-  d.clearAfterSend(A);
+  d.clearAfterSend(A, s3.stamp);
 
   // T4: набранное во время отправки
   reset();
@@ -217,7 +230,7 @@ async function runCases(overrides) {
   const s4 = d.beginSend(A);
   d.setText(A, 'Новый ввод');
   await s4.ready;
-  d.clearAfterSend(A);
+  d.clearAfterSend(A, s4.stamp);
   expect('T4', D.editorValue === 'Новый ввод', `ввод во время отправки потерян: ${D.editorValue}`);
   H.calls = [];
   await wait(650);
@@ -250,13 +263,156 @@ async function runCases(overrides) {
   scoped.resetUserScoped();
   expect('T5', !mem.has(keyA), 'копии прежнего пользователя пережили смену');
   expect('T5', mem.has(keyB), 'копии нового пользователя стёрты');
-  // выход: null
+  // сессия отозвана (401): копии ждут возвращения
   reset();
   await d.openDraft(A);
   d.setText(A, 'Копия A');
   H.user = null;
   scoped.resetUserScoped();
-  expect('T5', !mem.has(keyA), 'копии не стёрты при выходе');
+  expect('T5', mem.has(keyA), 'отзыв сессии стёр копии');
+  H.user = fx.userB;
+  await d.openDraft(A);
+  expect('T5', !mem.has(keyA), 'вход другого пользователя не стёр копии прежнего');
+  // явный выход
+  reset();
+  await d.openDraft(A);
+  d.setText(A, 'Копия A');
+  st.forgetLocalUser();
+  H.user = null;
+  scoped.resetUserScoped();
+  expect('T5', mem.size === 0, `после выхода осталось: ${[...mem.keys()]}`);
+  // put из очереди прежнего пользователя
+  reset();
+  await d.openDraft(A);
+  H.hold = new Promise((r) => (release = r));
+  d.setText(A, 'a');
+  await wait(650);
+  d.setText(A, 'ab');
+  await wait(650);
+  H.user = fx.userB;
+  scoped.resetUserScoped();
+  H.hold = null;
+  release();
+  await wait(50);
+  expect('T5', puts().length === 1, 'черновик прежнего пользователя ушёл под новым');
+
+  // T7: новый черновик закрытой беседы, связи не было
+  for (const online of [false, true]) {
+    const tag = online ? 'put опередил im_send' : 'без связи';
+    reset();
+    await d.openDraft(A);
+    d.setText(A, 'Отправлено');
+    const s7 = d.beginSend(A);
+    H.fail = !online;
+    d.setText(A, 'Новый черновик');
+    await wait(650);
+    await d.openDraft(B);
+    H.fail = false;
+    H.calls = [];
+    d.clearAfterSend(A, s7.stamp);
+    await wait(650);
+    expect(
+      'T7',
+      puts().length === 1 && puts()[0].args.body === 'Новый черновик',
+      `${tag}: черновик не переутверждён: ${JSON.stringify(puts().map((x) => x.args))}`,
+    );
+    await d.openDraft(A);
+    expect('T7', D.editorValue === 'Новый черновик', `${tag}: в поле: ${D.editorValue}`);
+  }
+  // уходящий текст новым черновиком не становится
+  reset();
+  await d.openDraft(A);
+  d.setText(A, 'Отправлено');
+  await wait(650);
+  const s7b = d.beginSend(A);
+  await d.openDraft(B);
+  H.calls = [];
+  d.clearAfterSend(A, s7b.stamp);
+  await wait(650);
+  expect('T7', puts().length === 0, 'отправленный текст сохранён черновиком');
+
+  // T8
+  reset();
+  await d.openDraft(A);
+  d.setText(A, 'Уходит');
+  await wait(650);
+  H.drafts = [{ conversationId: A, body: 'Уходит', format: 'text', updatedAtUtc: 2000 }];
+  const s8 = d.beginSend(A);
+  await d.openDraft(B);
+  await d.openDraft(A);
+  expect('T8', D.editorValue === '', `уходящий текст вернулся в поле: ${D.editorValue}`);
+  await d.openDraft(B);
+  await d.loadDrafts();
+  await d.openDraft(A);
+  expect('T8', D.editorValue === '', `после ресинка текст вернулся в поле: ${D.editorValue}`);
+  H.calls = [];
+  d.endSend(A, s8.stamp, true);
+  await wait(30);
+  expect(
+    'T8',
+    puts().length === 1 && puts()[0].args.body === '',
+    'удалённое сообщение осталось черновиком на сервере',
+  );
+
+  // T9
+  reset();
+  await d.openDraft(A);
+  H.forbid = true;
+  d.setText(A, 'Исключён');
+  await wait(650);
+  expect('T9', !mem.has(keyA), 'копия не снята после 403');
+  expect('T9', H.calls.filter((c) => c.name === 'im_list').length > 0, 'список не перечитан');
+  H.calls = [];
+  d.setText(A, 'Исключён и пишет');
+  await wait(650);
+  await d.flushLocal();
+  expect('T9', puts().length === 0, `после 403 черновик шлётся снова: ${puts().length}`);
+
+  // T10: часы сервера впереди
+  const server10 = (ts, body) => {
+    H.drafts = [{ conversationId: A, body, format: 'text', updatedAtUtc: ts }];
+  };
+  for (const other of [false, true]) {
+    reset();
+    H.serverNow = 5000;
+    await d.openDraft(A);
+    d.setText(A, 'На сервере');
+    await wait(650);
+    H.fail = true;
+    d.setText(A, 'На сервере и дописано');
+    await wait(650);
+    await d.openDraft(B);
+    H.fail = false;
+    if (other) server10(6000, 'С другого места');
+    else server10(5000, 'На сервере');
+    await d.loadDrafts();
+    H.calls = [];
+    await d.flushLocal();
+    if (other) expect('T10', puts().length === 0, 'копия затёрла версию с другого места');
+    else
+      expect(
+        'T10',
+        puts()[0]?.args.body === 'На сервере и дописано',
+        'отставание часов уничтожило копию',
+      );
+  }
+  // общий ключ: копия другой вкладки
+  reset();
+  await d.openDraft(A);
+  H.fail = true;
+  d.setText(A, 'Вкладка 1');
+  const shared = JSON.parse(mem.get(keyA));
+  shared[String(B)] = { body: 'Вкладка 2', ts: 2000 };
+  mem.set(keyA, JSON.stringify(shared));
+  d.setText(A, 'Вкладка 1 дальше');
+  expect('T10', JSON.parse(mem.get(keyA))[String(B)]?.body === 'Вкладка 2', 'чужая копия затёрта');
+  d.beginSend(A);
+  expect(
+    'T10',
+    JSON.parse(mem.get(keyA) ?? '{}')[String(B)]?.body === 'Вкладка 2',
+    'отправка стёрла копию другой вкладки',
+  );
+  H.fail = false;
   // простая перезагрузка: свежий экземпляр модуля, reset не вызывается
   reset();
   await d.openDraft(A);
@@ -328,29 +484,29 @@ const MUTANTS = [
   {
     name: 'локальная копия не стирается после успеха',
     file: DRF,
-    from: '    dropLocal(conv, stamp);\n  } catch {',
-    to: '  } catch {',
+    from: '    dropLocal(conv, stamp);\n  } catch (e) {',
+    to: '  } catch (e) {',
     expect: 'T2',
   },
   {
     name: 'копии не стираются при смене пользователя',
     file: DRF,
-    from: 'registerUserScopedReset(() => {\n  purgeRememberedUser();\n',
-    to: 'registerUserScopedReset(() => {\n',
+    from: '  releaseUser(getChatHost().userId());\n',
+    to: '',
     expect: 'T5',
   },
   {
     name: 'стирание по текущему id вместо запомненного',
-    file: DRF,
-    from: 'registerUserScopedReset(() => {\n  purgeRememberedUser();\n',
-    to: 'registerUserScopedReset(() => {\n  purgeUser(getChatHost().userId());\n',
+    file: STO,
+    from: 'nextId !== rememberedId) purgeUser(rememberedId);',
+    to: 'nextId !== rememberedId) purgeUser(nextId);',
     expect: 'T5',
   },
   {
     name: 'старт стирает копии (простая перезагрузка)',
     file: DRF,
     from: '  started += 1;\n  if (started === 1) {\n    offs = [',
-    to: '  started += 1;\n  getChatHost().userId();\n  purgeRememberedUser();\n  if (started === 1) {\n    offs = [',
+    to: '  started += 1;\n  releaseUser(-1);\n  if (started === 1) {\n    offs = [',
     expect: 'T5',
   },
   {
@@ -363,22 +519,22 @@ const MUTANTS = [
   {
     name: 'beginSend очищает поле не синхронно',
     file: DRF,
-    from: "  if (open) chatDrafts.editorValue = '';\n  const t = timers.get(conv);",
-    to: '  const t = timers.get(conv);',
+    from: "  if (open) chatDrafts.editorValue = '';\n  cancelTimer(conv);",
+    to: '  cancelTimer(conv);',
     expect: 'T4',
   },
   {
     name: 'clearAfterSend затирает набранное во время отправки',
     file: DRF,
-    from: "  const typed = conv === chatDrafts.conversationId ? chatDrafts.editorValue : '';",
-    to: "  if (conv === chatDrafts.conversationId) chatDrafts.editorValue = '';\n  const typed = conv === chatDrafts.conversationId ? chatDrafts.editorValue : '';",
+    from: '  const open = conv === chatDrafts.conversationId;\n  const typed',
+    to: "  const open = conv === chatDrafts.conversationId;\n  if (open) chatDrafts.editorValue = '';\n  const typed",
     expect: 'T4',
   },
   {
     name: 'ready не ждёт put в полёте',
     file: DRF,
-    from: '  clearedAt.set(conv, ++clock);\n  dropLocal(conv);\n  return { text, ready: tails.get(conv) ?? Promise.resolve() };',
-    to: '  clearedAt.set(conv, ++clock);\n  dropLocal(conv);\n  return { text, ready: Promise.resolve() };',
+    from: '  return { text, ready, stamp };',
+    to: '  return { text, ready: Promise.resolve(), stamp };',
     expect: 'T4',
   },
   {
@@ -391,9 +547,87 @@ const MUTANTS = [
   {
     name: 'открытие игнорирует локальную копию',
     file: MRG,
-    from: 'if (local && (!server || local.ts > server.ts)) return local.body;',
+    from: 'if (local && !isOutdated(local, server)) return local.body;',
     to: 'if (false) return local!.body;',
     expect: 'T6',
+  },
+  {
+    name: 'отзыв сессии стирает копии (WR-12)',
+    file: STO,
+    from: 'if (nextId !== null && nextId !== rememberedId)',
+    to: 'if (nextId !== rememberedId)',
+    expect: 'T5',
+  },
+  {
+    name: 'вход другого не стирает копии прежнего',
+    file: STO,
+    from: '    purgeUser(owner);\n',
+    to: '',
+    expect: 'T5',
+  },
+  {
+    name: 'put прежнего пользователя уходит под новым (CR-04)',
+    file: DRF,
+    from: 'prev.then(() => (sess === session ? fn() : undefined))',
+    to: 'prev.then(() => (sess >= 0 ? fn() : undefined))',
+    expect: 'T5',
+  },
+  {
+    name: 'доставка стирает новый черновик закрытой беседы (CR-03)',
+    file: DRF,
+    from: 'const newer = typedAfter(conv, sentStamp);\n  releaseHold(conv',
+    to: "const newer = '';\n  releaseHold(conv",
+    expect: 'T7',
+  },
+  {
+    name: 'ушедший put не учтён при доставке (CR-03)',
+    file: DRF,
+    from: '    putBody.get(conv),\n  ];',
+    to: '  ];',
+    expect: 'T7',
+  },
+  {
+    name: 'отправленный текст становится черновиком',
+    file: DRF,
+    from: '  let best = sentStamp;',
+    to: '  let best = -1;',
+    equivalent: true,
+    reason: 'beginSend сам снимает всё, что старше метки; сравнение — второй слой',
+  },
+  {
+    name: 'серверный черновик не снят при отправке (WR-05)',
+    file: DRF,
+    from: '  setServerDraft(conv, null);\n  return { text, ready, stamp };',
+    to: '  return { text, ready, stamp };',
+    expect: 'T8',
+  },
+  {
+    name: 'ресинк возвращает уходящий текст (WR-05)',
+    file: DRF,
+    from: "if (d.body !== '' && !isHeld(conv, d.body)) {",
+    to: "if (d.body !== '') {",
+    expect: 'T8',
+  },
+  {
+    name: '403 не снимает копию (WR-10)',
+    file: DRF,
+    from: 'if (sess !== session || !isGoneOrForbidden(e)) return;',
+    to: 'if (sess !== session || e !== null) return;',
+    expect: 'T9',
+  },
+  {
+    name: 'сравнение по часам ПК (WR-11)',
+    file: MRG,
+    from: 'server.ts > (local.base ?? local.ts)',
+    to: 'server.ts > local.ts',
+    expect: 'T10',
+  },
+  {
+    name: 'ключ перезаписывается картой одной вкладки (WR-13)',
+    file: DRF,
+    from: '  const obj = readStored(id);\n  edit(obj);',
+    to: '  const obj: StoredDrafts = {};\n  for (const [c, l] of local) obj[String(c)] = l;\n  edit(obj);',
+    expect: 'T10',
   },
 ];
 

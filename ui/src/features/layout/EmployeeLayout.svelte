@@ -16,6 +16,7 @@
   import ThemeSwitcher from '@trackly/kit/components/ThemeSwitcher.svelte';
   import ActionMenu from '@trackly/kit/components/ActionMenu.svelte';
   import { themeStore, setTheme } from '@trackly/kit/stores/theme.svelte';
+  import { forgetLocalUser } from '@trackly/chat/storage';
   import { apiCall } from '@trackly/transport/client';
   import { authStore } from '$lib/stores/auth.svelte';
   import { connectWs, onWsEvent, onWsResync } from '@trackly/transport/ws';
@@ -148,6 +149,8 @@
       // Even if the server call fails, drop the local session so the user can
       // re-authenticate. apiCall already clears authStore on 401.
     } finally {
+      // Явный выход: на общем компьютере не остаётся ни черновиков, ни неотправленного (D-03).
+      forgetLocalUser();
       authStore.user = null;
       loggingOut = false;
       window.location.hash = '#/login';

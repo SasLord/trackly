@@ -4,6 +4,20 @@ import { apiCall } from '@trackly/transport/client';
 import { setChatHost } from '@trackly/chat/host';
 import { authStore } from '$lib/stores/auth.svelte';
 
+/** Вызовы чата, которые идут сами (сохранение черновика, прочтение, синхронизация). */
+const BACKGROUND: ReadonlySet<string> = new Set([
+  'im_draft_put',
+  'im_draft_list',
+  'im_mark_read',
+  'im_sync',
+  'im_list',
+  'im_history',
+]);
+
+export function isBackgroundChatCall(name: string): boolean {
+  return BACKGROUND.has(name);
+}
+
 /** Один раз из main.ts после setApiHooks. */
 export function installChatHost(): void {
   setChatHost({

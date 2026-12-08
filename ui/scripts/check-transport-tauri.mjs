@@ -238,7 +238,7 @@ const MUTANTS = [
   {
     name: 'client: FORBIDDEN зовёт onUnauthorized',
     file: CLIENT,
-    from: "      } else if (code === 'FORBIDDEN') {\n        hooks.onForbidden?.(err);",
+    from: "      } else if (code === 'FORBIDDEN') {\n        hooks.onForbidden?.(err, name);",
     to: "      } else if (code === 'FORBIDDEN') {\n        hooks.onUnauthorized?.(err);",
     expect: 'C2',
   },

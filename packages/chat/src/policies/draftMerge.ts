@@ -6,6 +6,16 @@ export interface DraftEntry {
   body: string;
   /** Секунды unix: когда запись сделана. */
   ts: number;
+  /**
+   * Серверная метка версии, поверх которой набрана локальная копия. Сравнивать с серверной можно
+   * только её: ts локальной копии — часы ПК. Без неё (старая запись) — ts.
+   */
+  base?: number;
+}
+
+/** Локальная копия устарела: на сервере версия новее той, поверх которой она набрана. */
+export function isOutdated(local: DraftEntry, server: DraftEntry | null): boolean {
+  return server !== null && server.ts > (local.base ?? local.ts);
 }
 
 /**
@@ -21,10 +31,10 @@ export function restoreText(sent: string, current: string): string {
 }
 
 /**
- * Начальное содержимое редактора при открытии беседы: локальная копия, если она новее серверной
- * версии (по ts), иначе серверная. Пусто — когда нет ни той ни другой.
+ * Начальное содержимое редактора при открытии беседы: локальная копия, если серверная версия её
+ * не обогнала, иначе серверная. Пусто — когда нет ни той ни другой.
  */
 export function pickInitial(local: DraftEntry | null, server: DraftEntry | null): string {
-  if (local && (!server || local.ts > server.ts)) return local.body;
+  if (local && !isOutdated(local, server)) return local.body;
   return server ? server.body : '';
 }

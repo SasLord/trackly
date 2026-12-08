@@ -8,6 +8,7 @@
 // возвращается. После перезагрузки reconcileAll сверяет оставшиеся записи с последней
 // страницей im_history по clientMsgId: нашлось — запись снимается, не нашлось — текст
 // возвращается в черновик (сам не уходит). Из $effect вызывать через untrack.
+import { parseAppError } from '@trackly/transport/errors';
 import { newClientId, sendWithRetry } from '@trackly/transport/sendWithRetry';
 import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
 import { getChatHost } from '../host';
@@ -24,6 +25,7 @@ import {
   chatDrafts,
   beginSend,
   clearAfterSend,
+  endSend,
   loadDrafts,
   peekText,
   restore,
@@ -33,6 +35,8 @@ import { subscribeResync } from './realtime.svelte';
 
 /** Сколько открытие беседы ждёт сверку, если сети нет. */
 export const RECONCILE_WAIT_MS = 3000;
+/** Сколько ждать ответа других вкладок на вопрос «чьи это записи». */
+export const TABS_WAIT_MS = 250;
 
 export interface PendingMessage {
   clientMsgId: string;
@@ -40,6 +44,10 @@ export interface PendingMessage {
   text: string;
   status: 'sending' | 'failed';
   createdAtSec: number;
+  /** Метка drafts.beginSend: что набрано позже неё, отправка не стирает. */
+  sentStamp: number;
+  /** Запись легла в хранилище: её исчезновение значит, что текст забрала другая вкладка. */
+  stored: boolean;
 }
 
 interface StoredRecord {
@@ -152,38 +160,107 @@ function dropItem(clientMsgId: string): void {
   chatPending.items = chatPending.items.filter((m) => m.clientMsgId !== clientMsgId);
 }
 
-async function deliver(item: PendingMessage, ready?: Promise<void>): Promise<void> {
-  const sess = session;
+// ---- вкладки: записи неотправленного общие, а отправляет их та вкладка, что создала ----
+
+interface TabMessage {
+  t: 'who' | 'mine';
+  ask: string;
+  ids: string[];
+}
+
+let tabs: BroadcastChannel | null = null;
+const asks = new Map<string, (ids: string[]) => void>();
+
+function tabChannel(): BroadcastChannel | null {
+  if (tabs !== null || typeof BroadcastChannel !== 'function') return tabs;
+  tabs = new BroadcastChannel('trackly:chat:pending');
+  tabs.onmessage = (e: MessageEvent) => {
+    const m = e.data as Partial<TabMessage> | null;
+    if (!m || typeof m.ask !== 'string' || !Array.isArray(m.ids)) return;
+    if (m.t === 'mine') {
+      asks.get(m.ask)?.(m.ids);
+      return;
+    }
+    const wanted = m.ids;
+    const ids = chatPending.items.map((i) => i.clientMsgId).filter((id) => wanted.includes(id));
+    if (ids.length > 0) tabs?.postMessage({ t: 'mine', ask: m.ask, ids } satisfies TabMessage);
+  };
+  return tabs;
+}
+
+/** Какие из записей держат другие открытые вкладки. */
+async function heldByOtherTabs(ids: string[]): Promise<Set<string>> {
+  const held = new Set<string>();
+  const ch = tabChannel();
+  if (ch === null || ids.length === 0) return held;
+  const ask = newClientId();
+  asks.set(ask, (got) => got.forEach((id) => held.add(id)));
+  ch.postMessage({ t: 'who', ask, ids } satisfies TabMessage);
+  await new Promise<void>((resolve) => setTimeout(resolve, TABS_WAIT_MS));
+  asks.delete(ask);
+  return held;
+}
+
+function isStored(userId: number | null, clientMsgId: string): boolean {
+  return userId !== null && readStored(userId).some((r) => r.clientMsgId === clientMsgId);
+}
+
+const CLAIMED = 'CLAIMED_ELSEWHERE';
+
+async function deliver(
+  item: PendingMessage,
+  sess: number,
+  userId: number | null,
+  ready?: Promise<void>,
+): Promise<void> {
+  if (sess !== session) return;
   const host = getChatHost();
   let res: unknown;
   try {
     if (ready) await ready;
     res = await sendWithRetry(
-      () =>
-        host.call('im_send', {
+      async () => {
+        // Автора сервер берёт из сессии: попытка идёт только под тем, кто создал сообщение.
+        if (sess !== session || host.userId() !== userId) {
+          throw { code: 'SESSION_CHANGED', message: '' };
+        }
+        // Текст уже вернулся в черновик другой вкладки: отправить ещё и отсюда — дубль.
+        if (item.stored && !isStored(userId, item.clientMsgId)) {
+          throw { code: CLAIMED, message: '' };
+        }
+        return host.call('im_send', {
           conversationId: item.conversationId,
           clientMsgId: item.clientMsgId,
           text: item.text,
-        }),
+        });
+      },
       { delaysMs: CHAT_RETRY_DELAYS_MS, sleep, isRetryable: isRetryableForChat },
     );
   } catch (e) {
     if (sess !== session) return;
+    if (parseAppError(e).code === CLAIMED) {
+      dropItem(item.clientMsgId);
+      endSend(item.conversationId, item.sentStamp, false);
+      return;
+    }
     if (isUnauthorized(e)) host.onUnauthorized?.();
     setStatus(item.clientMsgId, 'failed');
     return;
   }
   if (sess !== session) return;
   dropItem(item.clientMsgId);
-  storeRemove(uid(), [item.clientMsgId]);
+  storeRemove(userId, [item.clientMsgId]);
   const message = (res as { message?: ImMessage } | null)?.message;
   if (message && typeof message === 'object') ingestLocal(message);
-  clearAfterSend(item.conversationId);
+  clearAfterSend(item.conversationId, item.sentStamp);
 }
 
 function enqueue(item: PendingMessage, ready?: Promise<void>): void {
+  // Сессия и пользователь — на момент постановки, а не на момент, когда дойдёт очередь.
+  const sess = session;
+  const userId = uid();
   const prev = chains.get(item.conversationId) ?? Promise.resolve();
-  const next = prev.then(() => deliver(item, ready)).catch(() => {});
+  const next = prev.then(() => deliver(item, sess, userId, ready)).catch(() => {});
   chains.set(item.conversationId, next);
 }
 
@@ -194,6 +271,7 @@ export function send(conversationId: number): string | null {
   const clientMsgId = newClientId();
   const createdAtSec = getChatHost().now();
   const userId = uid();
+  tabChannel();
   storeAdd({ clientMsgId, conversationId, text, createdAtSec });
   const snap = beginSend(conversationId);
   if (snap.text === '') {
@@ -206,6 +284,8 @@ export function send(conversationId: number): string | null {
     text: snap.text,
     status: 'sending',
     createdAtSec,
+    sentStamp: snap.stamp,
+    stored: isStored(userId, clientMsgId),
   };
   chatPending.items.push(item);
   enqueue(item, snap.ready);
@@ -226,6 +306,7 @@ export function discard(clientMsgId: string): void {
   if (!it || it.status !== 'failed') return;
   dropItem(clientMsgId);
   storeRemove(uid(), [clientMsgId]);
+  endSend(it.conversationId, it.sentStamp, true);
 }
 
 interface LastPage {
@@ -297,6 +378,10 @@ async function doReconcile(): Promise<void> {
     const userId = uid();
     if (userId === null) return;
     const live = new Set(chatPending.items.map((m) => m.clientMsgId));
+    const orphans = readStored(userId).filter((r) => !live.has(r.clientMsgId));
+    const held = await heldByOtherTabs(orphans.map((r) => r.clientMsgId));
+    if (sess !== session) return;
+    for (const id of held) live.add(id);
     const groups = new Map<number, StoredRecord[]>();
     for (const r of readStored(userId)) {
       if (live.has(r.clientMsgId)) continue;

@@ -12,10 +12,11 @@
 // ушедший до отправки, не воскрешает черновик, который стёр im_send.
 import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
 import { getChatHost } from '../host';
-import { pickInitial, restoreText, type DraftEntry } from '../policies/draftMerge';
-import { draftKey, getStorage, noteUser, purgeRememberedUser } from '../storage';
+import { isOutdated, pickInitial, restoreText, type DraftEntry } from '../policies/draftMerge';
+import { isGoneOrForbidden } from '../policies/sendPolicy';
+import { draftKey, getStorage, noteUser, releaseUser } from '../storage';
 import type { ImDraft } from '../types';
-import { onDraftSignal } from './conversations.svelte';
+import { loadConversations, onDraftSignal } from './conversations.svelte';
 import { subscribeResync } from './realtime.svelte';
 
 /** Задержка отправки черновика после последнего изменения. */
@@ -31,7 +32,17 @@ export const chatDrafts = $state({
 });
 
 interface LocalEntry extends DraftEntry {
+  base: number;
   stamp: number;
+  /** Прочитана из хранилища: другая вкладка могла её уже отправить. */
+  hydrated?: boolean;
+}
+
+/** Отправка в пути (или «Не отправлено»): серверный черновик с этими текстами не показывается. */
+interface SendHold {
+  bodies: Set<string>;
+  /** На сервере, вероятно, лежит черновик уходящего текста. */
+  onServer: boolean;
 }
 
 let clock = 0;
@@ -47,7 +58,15 @@ const latest = new Map<number, { text: string; stamp: number }>();
 const clearedAt = new Map<number, number>();
 const tails = new Map<number, Promise<void>>();
 /** Последнее подтверждённое сервером тело беседы (повтор того же текста не отправляется). */
-const putBody = new Map<number, string>();
+const putBody = new Map<number, { text: string; stamp: number }>();
+/** Последнее тело, с которым уходил put (ответ мог не дойти, а запись — пройти). */
+const attempted = new Map<number, string>();
+/** Наибольшая серверная метка черновика беседы, которую мы видели. */
+const seenTs = new Map<number, number>();
+/** Отправки в пути: беседа -> метка beginSend -> что скрыть. */
+const holds = new Map<number, Map<number, SendHold>>();
+/** Беседы, где сервер отказал в черновике (403/404): больше не пишем до нового открытия. */
+const blocked = new Set<number>();
 let started = 0;
 let offs: Array<() => void> = [];
 
@@ -61,6 +80,10 @@ function resetState(): void {
   clearedAt.clear();
   tails.clear();
   putBody.clear();
+  attempted.clear();
+  seenTs.clear();
+  holds.clear();
+  blocked.clear();
   local = new Map();
   hydratedFor = null;
   chatDrafts.editorValue = '';
@@ -70,8 +93,8 @@ function resetState(): void {
 }
 
 registerUserScopedReset(() => {
-  purgeRememberedUser();
   resetState();
+  releaseUser(getChatHost().userId());
 });
 
 function uid(): number | null {
@@ -80,16 +103,35 @@ function uid(): number | null {
   return id;
 }
 
-function persistLocal(): void {
+type StoredDrafts = Record<string, { body: string; ts: number; base?: number }>;
+
+function readStored(id: number): StoredDrafts {
+  const out: StoredDrafts = {};
+  const raw = getStorage().get(draftKey(id));
+  if (!raw) return out;
+  try {
+    const obj = JSON.parse(raw) as Record<string, unknown>;
+    for (const [k, v] of Object.entries(obj)) {
+      const e = v as { body?: unknown; ts?: unknown; base?: unknown } | null;
+      if (!Number.isInteger(Number(k)) || !e) continue;
+      if (typeof e.body !== 'string' || typeof e.ts !== 'number') continue;
+      out[k] = { body: e.body, ts: e.ts };
+      if (typeof e.base === 'number') out[k].base = e.base;
+    }
+  } catch {
+    // битая запись: копий нет
+  }
+  return out;
+}
+
+// Ключ общий на все вкладки: правим в нём только свою беседу, чужие записи не затираем.
+function editStored(edit: (obj: StoredDrafts) => void): void {
   const id = uid();
   if (id === null) return;
-  if (local.size === 0) {
-    getStorage().remove(draftKey(id));
-    return;
-  }
-  const obj: Record<string, DraftEntry> = {};
-  for (const [c, e] of local) obj[String(c)] = { body: e.body, ts: e.ts };
-  getStorage().set(draftKey(id), JSON.stringify(obj));
+  const obj = readStored(id);
+  edit(obj);
+  if (Object.keys(obj).length === 0) getStorage().remove(draftKey(id));
+  else getStorage().set(draftKey(id), JSON.stringify(obj));
 }
 
 /** Читает копии из хранилища один раз на пользователя (после перезагрузки страницы). */
@@ -98,26 +140,30 @@ function hydrateLocal(): void {
   if (id === null || hydratedFor === id) return;
   hydratedFor = id;
   local = new Map();
-  const raw = getStorage().get(draftKey(id));
-  if (!raw) return;
-  try {
-    const obj = JSON.parse(raw) as Record<string, unknown>;
-    for (const [k, v] of Object.entries(obj)) {
-      const conv = Number(k);
-      const e = v as { body?: unknown; ts?: unknown } | null;
-      if (!Number.isInteger(conv) || !e || typeof e.body !== 'string' || typeof e.ts !== 'number')
-        continue;
-      local.set(conv, { body: e.body, ts: e.ts, stamp: ++clock });
-    }
-  } catch {
-    // битая запись: копии нет
+  for (const [k, e] of Object.entries(readStored(id))) {
+    local.set(Number(k), {
+      body: e.body,
+      ts: e.ts,
+      base: e.base ?? e.ts,
+      stamp: ++clock,
+      hydrated: true,
+    });
   }
 }
 
 function writeLocal(conv: number, body: string, stamp: number): void {
   hydrateLocal();
-  local.set(conv, { body, ts: getChatHost().now(), stamp });
-  persistLocal();
+  // Серверных версий ещё не видели: сравнивать не с чем, набранное важнее.
+  const base = chatDrafts.loaded ? (seenTs.get(conv) ?? 0) : Number.MAX_SAFE_INTEGER;
+  const e: LocalEntry = { body, ts: getChatHost().now(), base, stamp };
+  local.set(conv, e);
+  editStored((obj) => {
+    obj[String(conv)] = { body, ts: e.ts, base };
+  });
+}
+
+function sameStored(a: { body: string; ts: number } | undefined, e: LocalEntry): boolean {
+  return !!a && a.body === e.body && a.ts === e.ts;
 }
 
 function dropLocal(conv: number, onlyStamp?: number): void {
@@ -125,17 +171,53 @@ function dropLocal(conv: number, onlyStamp?: number): void {
   if (!e) return;
   if (onlyStamp !== undefined && e.stamp !== onlyStamp) return;
   local.delete(conv);
-  persistLocal();
+  editStored((obj) => {
+    // В хранилище могла лечь более новая копия другой вкладки.
+    if (sameStored(obj[String(conv)], e)) delete obj[String(conv)];
+  });
+}
+
+function cancelTimer(conv: number): void {
+  const t = timers.get(conv);
+  if (t !== undefined) clearTimeout(t);
+  timers.delete(conv);
+}
+
+function setServerDraft(conv: number, entry: DraftEntry | null): void {
+  if (entry === null && !(conv in chatDrafts.serverDrafts)) return;
+  const next = { ...chatDrafts.serverDrafts };
+  if (entry === null) delete next[conv];
+  else next[conv] = entry;
+  chatDrafts.serverDrafts = next;
+}
+
+function noteServerTs(conv: number, ts: number): void {
+  seenTs.set(conv, Math.max(seenTs.get(conv) ?? 0, ts));
+}
+
+/** Текст уже уходит сообщением: показать его ещё и черновиком — значит дать отправить дважды. */
+function isHeld(conv: number, body: string): boolean {
+  for (const h of holds.get(conv)?.values() ?? []) if (h.bodies.has(body)) return true;
+  return false;
+}
+
+function releaseHold(conv: number, stamp: number): SendHold | null {
+  const m = holds.get(conv);
+  const h = m?.get(stamp) ?? null;
+  m?.delete(stamp);
+  if (m && m.size === 0) holds.delete(conv);
+  return h;
 }
 
 function isStale(conv: number, stamp: number): boolean {
   return stamp < (clearedAt.get(conv) ?? 0);
 }
 
-/** Ставит работу в цепочку беседы; ошибки наружу не идут. */
+/** Ставит работу в цепочку беседы; ошибки наружу не идут, работа прежнего пользователя не идёт. */
 function queue(conv: number, fn: () => Promise<void>): Promise<void> {
   const prev = tails.get(conv) ?? Promise.resolve();
-  const next = prev.then(fn).catch(() => {});
+  const sess = session;
+  const next = prev.then(() => (sess === session ? fn() : undefined)).catch(() => {});
   tails.set(conv, next);
   return next;
 }
@@ -161,7 +243,14 @@ export async function loadDrafts(): Promise<void> {
     if (!Array.isArray(list) || !list.every(isDraft)) return;
     const next: Record<number, DraftEntry> = {};
     for (const d of list) {
-      if (d.body !== '') next[d.conversationId] = { body: d.body, ts: d.updatedAtUtc };
+      const conv = d.conversationId;
+      noteServerTs(conv, d.updatedAtUtc);
+      const e = local.get(conv);
+      // Наша же запись, ответ на которую не дошёл: набранное поверх неё не устарело.
+      if (e && attempted.get(conv) === d.body) e.base = Math.max(e.base, d.updatedAtUtc);
+      if (d.body !== '' && !isHeld(conv, d.body)) {
+        next[conv] = { body: d.body, ts: d.updatedAtUtc };
+      }
     }
     chatDrafts.serverDrafts = next;
     chatDrafts.loaded = true;
@@ -175,6 +264,7 @@ export async function openDraft(conv: number): Promise<void> {
   const mine = ++openToken;
   chatDrafts.conversationId = conv;
   chatDrafts.editorValue = '';
+  blocked.delete(conv);
   hydrateLocal();
   if (!chatDrafts.loaded) await loadDrafts();
   if (mine !== openToken || chatDrafts.conversationId !== conv) return;
@@ -186,8 +276,7 @@ export async function openDraft(conv: number): Promise<void> {
     return;
   }
   const e = local.get(conv);
-  const loc = e ? { body: e.body, ts: e.ts } : null;
-  const text = pickInitial(loc, chatDrafts.serverDrafts[conv] ?? null);
+  const text = pickInitial(e ?? null, chatDrafts.serverDrafts[conv] ?? null);
   if (chatDrafts.editorValue !== text) chatDrafts.editorValue = text;
 }
 
@@ -199,25 +288,31 @@ export function closeDraft(): void {
 }
 
 async function doPut(conv: number, body: string, stamp: number): Promise<void> {
-  if (isStale(conv, stamp)) return;
+  if (isStale(conv, stamp) || blocked.has(conv)) return;
   const sess = session;
+  attempted.set(conv, body);
   try {
     const res = await getChatHost().call('im_draft_put', {
       conversationId: conv,
       body,
       format: 'text',
     });
-    if (sess !== session || isStale(conv, stamp)) return;
+    if (sess !== session) return;
     const at = (res as { updatedAtUtc?: unknown } | null)?.updatedAtUtc;
     const ts = typeof at === 'number' ? at : getChatHost().now();
-    putBody.set(conv, body);
-    const next = { ...chatDrafts.serverDrafts };
-    if (body === '') delete next[conv];
-    else next[conv] = { body, ts };
-    chatDrafts.serverDrafts = next;
+    noteServerTs(conv, ts);
+    if (isStale(conv, stamp)) return;
+    putBody.set(conv, { text: body, stamp });
+    setServerDraft(conv, body === '' ? null : { body, ts });
     dropLocal(conv, stamp);
-  } catch {
-    // сервер недоступен: локальная копия остаётся до flushLocal
+  } catch (e) {
+    if (sess !== session || !isGoneOrForbidden(e)) return; // нет связи: копия ждёт flushLocal
+    // Писать в беседу больше нельзя (исключён, архив): копия не нужна, список обновит беседу.
+    blocked.add(conv);
+    cancelTimer(conv);
+    latest.delete(conv);
+    dropLocal(conv);
+    void loadConversations();
   }
 }
 
@@ -225,8 +320,7 @@ function schedule(conv: number, text: string): void {
   const stamp = ++clock;
   latest.set(conv, { text, stamp });
   writeLocal(conv, text, stamp);
-  const old = timers.get(conv);
-  if (old !== undefined) clearTimeout(old);
+  cancelTimer(conv);
   timers.set(
     conv,
     setTimeout(() => {
@@ -244,7 +338,8 @@ export function setText(conv: number, text: string): void {
   if (conv === chatDrafts.conversationId && chatDrafts.editorValue !== text) {
     chatDrafts.editorValue = text;
   }
-  const known = putBody.get(conv) ?? chatDrafts.serverDrafts[conv]?.body ?? '';
+  if (blocked.has(conv)) return;
+  const known = putBody.get(conv)?.text ?? chatDrafts.serverDrafts[conv]?.body ?? '';
   const cur = latest.get(conv);
   // Тот же текст, что уже на сервере, и ничего нового в пути: слать нечего.
   if (!cur && !local.has(conv) && text === known) return;
@@ -260,9 +355,13 @@ export async function flushLocal(): Promise<void> {
       queue(conv, async () => {
         const e = local.get(conv);
         if (!e) return;
-        // Копия старше отправки или старше серверной версии с другого места — не нужна.
-        const srv = chatDrafts.serverDrafts[conv];
-        if (isStale(conv, e.stamp) || (srv && srv.ts > e.ts)) {
+        const id = uid();
+        if (e.hydrated && id !== null && !sameStored(readStored(id)[String(conv)], e)) {
+          local.delete(conv); // копию уже убрала или заменила другая вкладка
+          return;
+        }
+        // Копия старше отправки или обогнана версией с другого места — не нужна.
+        if (isStale(conv, e.stamp) || isOutdated(e, chatDrafts.serverDrafts[conv] ?? null)) {
           dropLocal(conv, e.stamp);
           return;
         }
@@ -278,39 +377,85 @@ export async function flushLocal(): Promise<void> {
  * и ставит метку отправки: повторный Enter сразу видит пустое поле. `ready` завершается, когда
  * ушедший put беседы закончился: im_send вызывается после него.
  */
-export function beginSend(conv: number): { text: string; ready: Promise<void> } {
+export function beginSend(conv: number): { text: string; ready: Promise<void>; stamp: number } {
   const open = conv === chatDrafts.conversationId;
   const text = open ? chatDrafts.editorValue : (latest.get(conv)?.text ?? '');
-  if (text === '') return { text: '', ready: tails.get(conv) ?? Promise.resolve() };
+  const ready = tails.get(conv) ?? Promise.resolve();
+  if (text === '') return { text: '', ready, stamp: 0 };
   if (open) chatDrafts.editorValue = '';
-  const t = timers.get(conv);
-  if (t !== undefined) clearTimeout(t);
-  timers.delete(conv);
+  cancelTimer(conv);
   latest.delete(conv);
-  clearedAt.set(conv, ++clock);
+  const stamp = ++clock;
+  clearedAt.set(conv, stamp);
   dropLocal(conv);
-  return { text, ready: tails.get(conv) ?? Promise.resolve() };
+  // Черновик на сервере сотрёт сам im_send; до того он не должен вернуться в поле рядом с
+  // «Отправляется…» (сам текст уже лежит записью неотправленного).
+  const known = [
+    chatDrafts.serverDrafts[conv]?.body,
+    putBody.get(conv)?.text,
+    attempted.get(conv),
+  ].filter((b): b is string => b !== undefined && b !== '');
+  const byStamp = holds.get(conv) ?? new Map<number, SendHold>();
+  byStamp.set(stamp, { bodies: new Set([text, ...known]), onServer: known.length > 0 });
+  holds.set(conv, byStamp);
+  putBody.delete(conv);
+  attempted.delete(conv);
+  setServerDraft(conv, null);
+  return { text, ready, stamp };
+}
+
+/** Набранное после отправки с меткой sentStamp: новейшее из неушедшего, копии и ушедшего put. */
+function typedAfter(conv: number, sentStamp: number): string {
+  const l = local.get(conv);
+  const all = [
+    latest.get(conv),
+    l ? { text: l.body, stamp: l.stamp } : undefined,
+    putBody.get(conv),
+  ];
+  let best = sentStamp;
+  let text = '';
+  for (const c of all) {
+    if (!c || c.stamp <= best) continue;
+    best = c.stamp;
+    text = c.text;
+  }
+  return text;
 }
 
 /**
- * После успешной отправки: серверный черновик стёрт im_send, превью возвращается к последнему
- * сообщению. Набранное за время отправки сохраняется и переутверждается новым put.
+ * После успешной отправки (sentStamp — метка её beginSend): серверный черновик стёрт im_send,
+ * превью возвращается к последнему сообщению. Набранное ПОСЛЕ отправки, в том числе в уже
+ * закрытой беседе, сохраняется и переутверждается новым put.
  */
-export function clearAfterSend(conv: number): void {
+export function clearAfterSend(conv: number, sentStamp: number): void {
+  const newer = typedAfter(conv, sentStamp);
+  releaseHold(conv, sentStamp);
   clearedAt.set(conv, ++clock);
-  const t = timers.get(conv);
-  if (t !== undefined) clearTimeout(t);
-  timers.delete(conv);
+  cancelTimer(conv);
   latest.delete(conv);
   dropLocal(conv);
   putBody.delete(conv);
-  if (conv in chatDrafts.serverDrafts) {
-    const next = { ...chatDrafts.serverDrafts };
-    delete next[conv];
-    chatDrafts.serverDrafts = next;
-  }
-  const typed = conv === chatDrafts.conversationId ? chatDrafts.editorValue : '';
+  setServerDraft(conv, null);
+  const open = conv === chatDrafts.conversationId;
+  const typed = open && chatDrafts.editorValue !== '' ? chatDrafts.editorValue : newer;
   if (typed !== '') schedule(conv, typed);
+}
+
+/**
+ * Сообщение больше не уходит: удалено пользователем (discarded) или возвращено в черновик другой
+ * вкладкой. Удалённое не должно всплыть черновиком: серверная копия его текста стирается.
+ */
+export function endSend(conv: number, sentStamp: number, discarded: boolean): void {
+  const newer = typedAfter(conv, sentStamp);
+  const h = releaseHold(conv, sentStamp);
+  if (!discarded) {
+    void loadDrafts();
+    return;
+  }
+  const open = conv === chatDrafts.conversationId && chatDrafts.editorValue !== '';
+  if (!h?.onServer || open || newer !== '' || holds.has(conv)) return;
+  const stamp = ++clock;
+  void queue(conv, () => doPut(conv, '', stamp));
 }
 
 /** Текущий текст беседы в черновике (редактор открытой, иначе набранное или сохранённое). */
@@ -323,7 +468,7 @@ export function peekText(conv: number): string {
 function storedText(conv: number): string {
   hydrateLocal();
   const e = local.get(conv);
-  return pickInitial(e ? { body: e.body, ts: e.ts } : null, chatDrafts.serverDrafts[conv] ?? null);
+  return pickInitial(e ?? null, chatDrafts.serverDrafts[conv] ?? null);
 }
 
 /**

@@ -14,6 +14,8 @@
 //   [P7] reconcileAll делит один promise (второй вызов ждёт первую сверку); сброс пользователя сбрасывает его;
 //        awaitReconcile завершается по таймауту, если сети нет;
 //   [P8] возврат склеивается с набранным и с серверным черновиком; равные тексты не удваиваются.
+//   [P9] запись, которую держит другая открытая вкладка, в черновик не возвращается; запись,
+//        которую другая вкладка уже забрала, отсюда не уходит (WR-13).
 // Ограничение: настоящая сеть и localStorage — только в приложении (UNVERIFIED до Плана 33).
 //
 // Usage: node scripts/check-chat-pending.mjs [--selftest]
@@ -287,6 +289,24 @@ async function runCases(overrides) {
     `серверный черновик потерян: ${d.draftPreviewFor(B)}`,
   );
 
+  // P9: вторая вкладка — второй экземпляр стора над тем же хранилищем
+  reset();
+  await d.openDraft(A);
+  d.setText(A, fx.textA);
+  const id9 = p.send(A);
+  await until(() => p.chatPending.items[0]?.status === 'failed');
+  await d.openDraft(B);
+  const tab2 = await import(pkgUrl('chat', 'stores/pending.svelte.ts', '?tab=2'));
+  await tab2.reconcileAll();
+  expect('P9', stored().length === 1, 'вторая вкладка забрала запись первой');
+  expect('P9', d.draftPreviewFor(A) === null, 'отправка первой вкладки стала черновиком второй');
+  mem.delete(keyA);
+  H.calls = [];
+  p.retry(id9);
+  await until(() => p.chatPending.items.length === 0, 500);
+  expect('P9', !H.calls.some((c) => c.name === 'im_send'), 'забранная запись отправлена повторно');
+  expect('P9', p.chatPending.items.length === 0, 'забранная запись осталась в ленте');
+
   scoped.resetUserScoped();
   return bad;
 }
@@ -402,6 +422,20 @@ const MUTANTS = [
     from: '    if (!chatDrafts.loaded) await loadDrafts();\n',
     to: '',
     expect: 'P8',
+  },
+  {
+    name: 'другие вкладки не спрошены (WR-13)',
+    file: PND,
+    from: '    for (const id of held) live.add(id);\n',
+    to: '',
+    expect: 'P9',
+  },
+  {
+    name: 'забранная запись уходит повторно (WR-13)',
+    file: PND,
+    from: 'if (item.stored && !isStored(userId, item.clientMsgId)) {',
+    to: 'if (item.stored && userId === -1) {',
+    expect: 'P9',
   },
 ];
 

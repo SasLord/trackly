@@ -58,15 +58,28 @@ export function pendingKey(userId: number): string {
   return `trackly:chat:pending:${userId}`;
 }
 
+/** id пользователя, чьи копии лежат в хранилище: переживает перезагрузку страницы. */
+const OWNER_KEY = 'trackly:chat:owner';
+
 let rememberedId: number | null = null;
 
+function storedOwner(): number | null {
+  const n = Number(getStorage().get(OWNER_KEY) ?? '');
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
 /**
- * Запоминает id пользователя, под которым пишутся копии. Пока запомненный id не сброшен,
- * другой id не принимается: к моменту сброса хост уже отдаёт нового пользователя (или null),
- * стирать нужно именно прежнего.
+ * Запоминает id пользователя, под которым пишутся копии, и стирает копии прежнего владельца
+ * хранилища, если он другой. Пока запомненный id не сброшен, другой id не принимается.
  */
 export function noteUser(userId: number | null): void {
-  if (userId !== null && rememberedId === null) rememberedId = userId;
+  if (userId === null || rememberedId !== null) return;
+  rememberedId = userId;
+  const owner = storedOwner();
+  if (owner !== userId) {
+    purgeUser(owner);
+    getStorage().set(OWNER_KEY, String(userId));
+  }
 }
 
 export function rememberedUser(): number | null {
@@ -80,8 +93,20 @@ export function purgeUser(userId: number | null): void {
   for (const kind of USER_KINDS) s.remove(`trackly:chat:${kind}:${userId}`);
 }
 
-/** Сброс при смене пользователя: стирает копии ЗАПОМНЕННОГО id и забывает его. */
-export function purgeRememberedUser(): void {
+/**
+ * Сброс при смене пользователя. Вошёл другой — копии прежнего стираются. Никто не вошёл (сессия
+ * отозвана, 401) — копии ждут: вернувшийся тот же человек найдёт неотправленное, вход другого их
+ * сотрёт (noteUser), выход по кнопке — forgetLocalUser.
+ */
+export function releaseUser(nextId: number | null): void {
+  if (nextId !== null && nextId !== rememberedId) purgeUser(rememberedId);
+  rememberedId = null;
+}
+
+/** Явный выход из учётной записи (D-03): на общем компьютере ничего не остаётся. */
+export function forgetLocalUser(): void {
   purgeUser(rememberedId);
+  purgeUser(storedOwner());
+  getStorage().remove(OWNER_KEY);
   rememberedId = null;
 }

@@ -14,6 +14,8 @@
 //   [S6] набранное во время отправки при успехе не стирается;
 //   [S7] put в полёте, затем send: im_send уходит после put, итог на сервере — без черновика;
 //   [S8] сообщения одной беседы уходят по очереди; [S9] смена пользователя стирает записи и состояние;
+//        при отзыве сессии (401, никто не вошёл) запись ждёт и возвращается в черновик (WR-12);
+//   [S12] повторы и очередь прежнего пользователя не уходят под следующим (CR-04);
 //   [S10] interruptibleSleep: побудка не раньше 250 мс, без побудки — через ms; настоящая пауза
 //        стора прерывается событием online; isRetryableForChat по таблице;
 //   [S11] composerKeyAction/canSend (простое поле ввода, план 23): Enter отправляет, Shift+Enter —
@@ -236,10 +238,10 @@ async function runCases(overrides) {
   await until(() => P.items.length === 0);
   expect(
     'S3',
-    sends().length === 1 && sends()[0].args.clientMsgId === id3,
+    sends().length === 1 && sends()[0]?.args.clientMsgId === id3,
     'retry с другим clientMsgId',
   );
-  expect('S3', sends()[0].args.text === fx.text, 'retry с другим текстом');
+  expect('S3', sends()[0]?.args.text === fx.text, 'retry с другим текстом');
 
   // S4: неповторяемые, discard, 401
   for (const status of [400, 403, 404]) {
@@ -306,6 +308,7 @@ async function runCases(overrides) {
   d.setText(A, fx.text);
   p.send(A);
   d.setText(A, fx.typedDuring);
+  await wait(650); // put набранного опередил im_send: сервер сотрёт и его
   rel6();
   await until(() => P.items.length === 0);
   expect('S6', D.editorValue === fx.typedDuring, `набранное стёрто: ${D.editorValue}`);
@@ -368,6 +371,49 @@ async function runCases(overrides) {
   scoped.resetUserScoped();
   expect('S9', !mem.has(pendKey()), 'записи прежнего пользователя пережили смену');
   expect('S9', P.items.length === 0, 'элементы пережили смену пользователя');
+
+  // S9: 401 без выхода
+  reset();
+  await d.openDraft(A);
+  H.sendFn = async () => {
+    H.user = null;
+    scoped.resetUserScoped();
+    throw httpErr(401);
+  };
+  d.setText(A, fx.text);
+  p.send(A);
+  await until(() => sends().length === 1);
+  await wait(20);
+  expect('S9', mem.has(pendKey()), 'отзыв сессии стёр неотправленное');
+  H.user = fx.userA;
+  await p.reconcileAll();
+  expect('S9', d.draftPreviewFor(A) === fx.text, 'после входа текст не вернулся в черновик');
+
+  // S12: общий компьютер
+  reset();
+  await d.openDraft(A);
+  let wake12;
+  p.setPendingSleep(() => new Promise((res) => (wake12 = res)));
+  H.sendFn = async () => {
+    throw netErr;
+  };
+  d.setText(A, fx.text);
+  p.send(A);
+  d.setText(A, fx.textSecond);
+  p.send(A);
+  await until(() => sends().length === 1);
+  H.user = null;
+  scoped.resetUserScoped();
+  H.user = fx.userB;
+  scoped.resetUserScoped();
+  H.sendFn = async (a) => okMsg(a);
+  wake12();
+  await wait(50);
+  expect(
+    'S12',
+    sends().length === 1,
+    `под следующим пользователем ушло сообщений: ${sends().length - 1}`,
+  );
 
   // S10: сон и таблица кодов
   let woke;
@@ -452,8 +498,8 @@ const MUTANTS = [
   {
     name: 'новый clientMsgId на попытку',
     file: PND,
-    from: '          clientMsgId: item.clientMsgId,\n          text: item.text,',
-    to: '          clientMsgId: item.clientMsgId + String(Math.random()).slice(2, 6),\n          text: item.text,',
+    from: '          clientMsgId: item.clientMsgId,\n          text: item.text,\n        });',
+    to: '          clientMsgId: item.clientMsgId + String(Math.random()).slice(2, 6),\n          text: item.text,\n        });',
     expect: 'S1',
   },
   {
@@ -466,14 +512,14 @@ const MUTANTS = [
   {
     name: 'пропуск стирания черновика',
     file: PND,
-    from: '  clearAfterSend(item.conversationId);\n}\n\nfunction enqueue',
+    from: '  clearAfterSend(item.conversationId, item.sentStamp);\n}\n\nfunction enqueue',
     to: '}\n\nfunction enqueue',
-    expect: 'S1',
+    expect: 'S6',
   },
   {
     name: 'запись не снимается после успеха',
     file: PND,
-    from: '  storeRemove(uid(), [item.clientMsgId]);\n  const message',
+    from: '  storeRemove(userId, [item.clientMsgId]);\n  const message',
     to: '  const message',
     expect: 'S1',
   },
@@ -488,7 +534,7 @@ const MUTANTS = [
     name: 'пропуск beginSend',
     file: PND,
     from: '  const snap = beginSend(conversationId);',
-    to: '  const snap = { text, ready: Promise.resolve() };',
+    to: '  const snap = { text, ready: Promise.resolve(), stamp: 0 };',
     expect: 'S5',
   },
   {
@@ -513,8 +559,16 @@ const MUTANTS = [
   {
     name: 'набранное стирается при успехе',
     file: DRF,
-    from: "  const typed = conv === chatDrafts.conversationId ? chatDrafts.editorValue : '';",
-    to: "  if (conv === chatDrafts.conversationId) chatDrafts.editorValue = '';\n  const typed = conv === chatDrafts.conversationId ? chatDrafts.editorValue : '';",
+    edits: [
+      [
+        '  const open = conv === chatDrafts.conversationId;\n  const typed',
+        "  const open = conv === chatDrafts.conversationId;\n  if (open) chatDrafts.editorValue = '';\n  const typed",
+      ],
+      [
+        "chatDrafts.editorValue !== '' ? chatDrafts.editorValue : newer",
+        "chatDrafts.editorValue !== '' ? chatDrafts.editorValue : ''",
+      ],
+    ],
     expect: 'S6',
   },
   {
@@ -541,8 +595,8 @@ const MUTANTS = [
   {
     name: 'discard не стирает запись',
     file: PND,
-    from: '  dropItem(clientMsgId);\n  storeRemove(uid(), [clientMsgId]);\n}',
-    to: '  dropItem(clientMsgId);\n}',
+    from: '  dropItem(clientMsgId);\n  storeRemove(uid(), [clientMsgId]);\n  endSend',
+    to: '  dropItem(clientMsgId);\n  endSend',
     expect: 'S4',
   },
   {
@@ -562,9 +616,36 @@ const MUTANTS = [
   {
     name: 'смена пользователя не стирает записи',
     file: DRF,
-    from: 'registerUserScopedReset(() => {\n  purgeRememberedUser();\n',
-    to: 'registerUserScopedReset(() => {\n',
+    from: '  releaseUser(getChatHost().userId());\n',
+    to: '',
     expect: 'S9',
+  },
+  {
+    name: 'отзыв сессии стирает неотправленное (WR-12)',
+    file: '../../packages/chat/src/storage.ts',
+    from: 'if (nextId !== null && nextId !== rememberedId)',
+    to: 'if (nextId !== rememberedId)',
+    expect: 'S9',
+  },
+  {
+    name: 'попытка не проверяет сессию (CR-04)',
+    file: PND,
+    from: '        if (sess !== session || host.userId() !== userId) {',
+    to: '        if (sess < 0) {',
+    expect: 'S12',
+  },
+  {
+    name: 'сессия захвачена при старте доставки (CR-04)',
+    file: PND,
+    edits: [
+      [
+        'prev.then(() => deliver(item, sess, userId, ready))',
+        'prev.then(() => deliver(item, session, uid(), ready))',
+      ],
+      // второй слой (записи нет в хранилище нового пользователя) снят: он бессилен без localStorage
+      ['if (item.stored && !isStored(userId, item.clientMsgId)) {', 'if (sess < 0) {'],
+    ],
+    expect: 'S12',
   },
   {
     name: 'Enter при IME-композиции отправляет',

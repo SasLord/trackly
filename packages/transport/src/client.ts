@@ -9,8 +9,8 @@ import { isTauri } from './transport.svelte';
 export interface ApiHooks {
   /** 401 / UNAUTHORIZED: сессии нет или она истекла. */
   onUnauthorized?: (err: AppError) => void;
-  /** 403 / FORBIDDEN: действие запрещено ролью. */
-  onForbidden?: (err: AppError) => void;
+  /** 403 / FORBIDDEN: действие запрещено ролью; name — имя команды. */
+  onForbidden?: (err: AppError, name: string) => void;
 }
 
 let hooks: ApiHooks = {};
@@ -50,7 +50,7 @@ export async function apiCall<R>(name: string, args: Record<string, unknown> = {
       if (code === 'UNAUTHORIZED') {
         hooks.onUnauthorized?.(err);
       } else if (code === 'FORBIDDEN') {
-        hooks.onForbidden?.(err);
+        hooks.onForbidden?.(err, name);
       }
       throw err;
     }
@@ -86,7 +86,7 @@ export async function apiCall<R>(name: string, args: Record<string, unknown> = {
     }
     // 403 → хук приложения (тост, D-DENY-01); ошибка всё равно бросается.
     if (res.status === 403) {
-      hooks.onForbidden?.(err);
+      hooks.onForbidden?.(err, name);
     }
     throw err;
   }
