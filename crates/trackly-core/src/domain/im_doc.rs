@@ -587,6 +587,77 @@ pub fn validate_doc(raw: &str) -> Result<ValidDoc, DocError> {
     })
 }
 
+/// Подпись упоминания по умолчанию, если имя после очистки пусто.
+const FALLBACK_MENTION_LABEL: &str = "пользователь";
+
+/// Очистить имя для подписи: без управляющих и spoofing-символов, до `MAX_LABEL_CHARS`.
+fn sanitize_label(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| if matches!(c, '\t' | '\n') { ' ' } else { c })
+        .filter(|c| !is_bad_text_ctrl(*c) && !is_spoofing_char(*c))
+        .collect();
+    let trimmed: String = cleaned.trim().chars().take(MAX_LABEL_CHARS).collect();
+    let trimmed = trimmed.trim_end().to_owned();
+    if trimmed.is_empty() {
+        FALLBACK_MENTION_LABEL.to_owned()
+    } else {
+        trimmed
+    }
+}
+
+fn relabel_walk(node: &mut Value, name_of: &dyn Fn(i64) -> Option<String>) -> Result<(), DocError> {
+    let Some(obj) = node.as_object_mut() else {
+        return Ok(());
+    };
+    if obj.get("type").and_then(Value::as_str) == Some("mention") {
+        let label = {
+            let attrs = obj.get("attrs").and_then(Value::as_object);
+            match attrs.and_then(|a| a.get("kind")).and_then(Value::as_str) {
+                Some("all") => "все".to_owned(),
+                Some("user") => {
+                    let uid = attrs.and_then(|a| a.get("userId")).and_then(as_int);
+                    match uid.and_then(name_of) {
+                        Some(n) => sanitize_label(&n),
+                        None => {
+                            return err("mention_user_unknown", "упомянутый пользователь не найден")
+                        }
+                    }
+                }
+                _ => return err("bad_mention_kind", "kind: user или all"),
+            }
+        };
+        if let Some(a) = obj.get_mut("attrs").and_then(Value::as_object_mut) {
+            a.insert("label".to_owned(), Value::String(label));
+        }
+    }
+    if let Some(content) = obj.get_mut("content").and_then(Value::as_array_mut) {
+        for child in content {
+            relabel_walk(child, name_of)?;
+        }
+    }
+    Ok(())
+}
+
+/// Подставить серверные подписи упоминаний (WR-04, D-17): для `user` — имя из справочника
+/// (`name_of`), для `all` — «все». Результат заново проходит [`validate_doc`].
+///
+/// # Errors
+/// [`DocError`], если упомянутого нет в справочнике или результат не проходит валидацию.
+pub fn relabel_mentions(
+    canonical_json: &str,
+    name_of: &dyn Fn(i64) -> Option<String>,
+) -> Result<ValidDoc, DocError> {
+    let mut value: Value = match serde_json::from_str(canonical_json) {
+        Ok(v) => v,
+        Err(_) => return err("bad_json", "документ не является корректным JSON"),
+    };
+    if let Some(doc) = value.get_mut("doc") {
+        relabel_walk(doc, name_of)?;
+    }
+    validate_doc(&value.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -691,6 +762,58 @@ mod tests {
         let raw = r#"{"v":1,"doc":{"type":"doc","content":[{"type":"script","type":"paragraph","content":[{"type":"text","text":"x"}]}]}}"#;
         let ok = validate_doc(raw).expect("последнее значение type — paragraph");
         assert!(!ok.canonical_json.contains("script"));
+    }
+
+    fn mention_doc(kind: &str, uid: Option<i64>, label: &str) -> String {
+        let mut attrs = json!({"kind": kind, "label": label});
+        if let Some(u) = uid {
+            attrs["userId"] = json!(u);
+        }
+        json!({"v": 1, "doc": {"type": "doc", "content": [{"type": "paragraph", "content": [
+            {"type": "text", "text": "привет "},
+            {"type": "mention", "attrs": attrs}
+        ]}]}})
+        .to_string()
+    }
+
+    #[test]
+    fn relabel_takes_label_from_directory_and_all() {
+        let names = |id: i64| (id == 7).then(|| "Иванов И.И.".to_owned());
+        let raw = mention_doc("user", Some(7), "Администратор Системы");
+        let v = relabel_mentions(&validate_doc(&raw).unwrap().canonical_json, &names).unwrap();
+        assert_eq!(v.mentions[0].label, "Иванов И.И.");
+        assert!(v.plain_text.contains("@Иванов И.И."), "{}", v.plain_text);
+        assert!(!v.canonical_json.contains("Администратор"));
+
+        let raw = mention_doc("all", None, "любая");
+        let v = relabel_mentions(&validate_doc(&raw).unwrap().canonical_json, &names).unwrap();
+        assert_eq!(v.mentions[0].label, "все");
+        assert_eq!(v.mentions.len(), 1);
+    }
+
+    #[test]
+    fn relabel_sanitizes_and_truncates_names() {
+        let long = "Я".repeat(150);
+        let raw = mention_doc("user", Some(1), "x");
+        let canon = validate_doc(&raw).unwrap().canonical_json;
+        let v = relabel_mentions(&canon, &|_| Some("Пет\u{202E}ров\u{1} П.П.".into())).unwrap();
+        assert_eq!(v.mentions[0].label, "Петров П.П.");
+        let v = relabel_mentions(&canon, &|_| Some(long.clone())).unwrap();
+        assert_eq!(v.mentions[0].label.chars().count(), 100);
+        let v = relabel_mentions(&canon, &|_| Some("\u{202E}\u{200B}".into())).unwrap();
+        assert_eq!(v.mentions[0].label, "пользователь");
+        let e = relabel_mentions(&canon, &|_| None).unwrap_err();
+        assert_eq!(e.code, "mention_user_unknown");
+    }
+
+    #[test]
+    fn relabel_leaves_doc_without_mentions_unchanged() {
+        let raw = json!({"v": 1, "doc": {"type": "doc", "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": "просто"}]}]}})
+        .to_string();
+        let before = validate_doc(&raw).unwrap();
+        let after = relabel_mentions(&before.canonical_json, &|_| None).unwrap();
+        assert_eq!(before, after);
     }
 
     #[test]

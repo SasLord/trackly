@@ -17,7 +17,7 @@ use trackly_core::domain::im::{
     PEOPLE_SEARCH_LIMIT_DEFAULT, PEOPLE_SEARCH_LIMIT_MAX, PINS_MAX, PIN_LIMIT_MESSAGE,
     SYNC_RELOAD_THRESHOLD,
 };
-use trackly_core::domain::im_doc::{validate_doc, MentionKind};
+use trackly_core::domain::im_doc::{relabel_mentions, validate_doc, MentionKind};
 use trackly_core::error::AppError;
 use trackly_core::primitives::clock::Clock;
 use trackly_infra::db::{pools::ReaderPool, writer_worker::WriterHandle};
@@ -266,8 +266,8 @@ impl ImService {
             tracing::debug!(conversation_id, code = e.code, "im_send: документ отклонён");
             validation(if is_text_branch { "text" } else { "doc" }, &e.message)
         })?;
-        let body_json = valid.canonical_json;
-        let body = valid.plain_text;
+        let pre_body_json = valid.canonical_json;
+        let pre_body = valid.plain_text;
         let mentions = valid.mentions;
         let reply_to_id = req.reply_to_id;
         let caller_is_admin = caller.role == Role::Admin;
@@ -352,6 +352,43 @@ impl ImService {
                         }
                     }
                 }
+                // WR-04 (D-17): подпись упоминания не доверяется клиенту — имя берётся
+                // из users в той же транзакции; документ перевалидируется.
+                let (body_json, body) = if mentions.is_empty() {
+                    (pre_body_json, pre_body)
+                } else {
+                    let ids: Vec<i64> = mentions
+                        .iter()
+                        .filter_map(|m| match m.kind {
+                            MentionKind::User(u) => Some(u),
+                            MentionKind::All => None,
+                        })
+                        .collect();
+                    let mut names: HashMap<i64, String> = HashMap::new();
+                    if !ids.is_empty() {
+                        let marks = vec!["?"; ids.len()].join(",");
+                        let mut stmt = tx
+                            .prepare(&format!(
+                                "SELECT id, full_name FROM users WHERE id IN ({marks})"
+                            ))
+                            .map_err(map_rusqlite)?;
+                        let rows = stmt
+                            .query_map(rusqlite::params_from_iter(ids.iter()), |r| {
+                                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+                            })
+                            .map_err(map_rusqlite)?;
+                        for row in rows {
+                            let (id, name) = row.map_err(map_rusqlite)?;
+                            names.insert(id, name);
+                        }
+                    }
+                    let relabeled = relabel_mentions(&pre_body_json, &|id| names.get(&id).cloned())
+                        .map_err(|e| {
+                            tracing::debug!(code = e.code, "im_send: подпись упоминания");
+                            validation("doc", &e.message)
+                        })?;
+                    (relabeled.canonical_json, relabeled.plain_text)
+                };
                 let seq = repo.bump_last_seq_on(&tx, conversation_id)?;
                 let inserted = repo.insert_message_on(
                     &tx,

@@ -183,10 +183,22 @@ async fn fixture_corpus_through_im_send() {
                     let again = validate_doc(stored)
                         .unwrap_or_else(|er| panic!("кейс {id}: сохранённое невалидно: {er}"));
                     assert_eq!(again.canonical_json, stored, "кейс {id}: не канонично");
-                    if let Some(p) = c.get("plainText").and_then(Value::as_str) {
+                    // WR-04: подпись упоминания подставляет сервер (users.full_name / «все»),
+                    // поэтому у документов с упоминаниями проекция расходится с фикстурой
+                    // (она описывает чистую валидацию). Фикстура не меняется.
+                    let has_mentions = validate_doc(&raw).is_ok_and(|v| !v.mentions.is_empty());
+                    if let Some(p) = c
+                        .get("plainText")
+                        .and_then(Value::as_str)
+                        .filter(|_| !has_mentions)
+                    {
                         assert_eq!(body["message"]["bodyText"], json!(p), "кейс {id}");
                     }
-                    if let Some(n) = c.get("plainLength").and_then(Value::as_u64) {
+                    if let Some(n) = c
+                        .get("plainLength")
+                        .and_then(Value::as_u64)
+                        .filter(|_| !has_mentions)
+                    {
                         let got = body["message"]["bodyText"]
                             .as_str()
                             .unwrap()

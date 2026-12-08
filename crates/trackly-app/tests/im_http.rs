@@ -65,6 +65,7 @@ struct Env {
     stranger: String,
     left: String,
     employee: String,
+    b_id: i64,
 }
 
 async fn env() -> Env {
@@ -93,6 +94,7 @@ async fn env() -> Env {
         _dir: dir,
         conv,
         other_conv,
+        b_id: b,
     }
 }
 
@@ -847,6 +849,74 @@ async fn im_send_text_normalizes_line_endings_and_reports_field() {
         let text = body.to_string();
         assert!(text.contains("\"doc\""), "{body}");
         assert!(!text.contains("control_char"), "{body}");
+    })
+    .await
+    .expect("exceeded 60s");
+}
+
+fn mention_send(conv: i64, id: &str, kind: &str, uid: Option<i64>, label: &str) -> Value {
+    let mut attrs = json!({"kind": kind, "label": label});
+    if let Some(u) = uid {
+        attrs["userId"] = json!(u);
+    }
+    let doc = json!({"v":1,"doc":{"type":"doc","content":[{"type":"paragraph","content":[
+        {"type":"text","text":"привет "},
+        {"type":"mention","attrs":attrs}]}]}})
+    .to_string();
+    json!({"conversationId": conv, "clientMsgId": id, "doc": doc})
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn im_send_mention_label_comes_from_users_not_client() {
+    tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        let e = env().await;
+        // Автор a упоминает участника b с подменной подписью.
+        let (st, body) = post(
+            &e.ctx,
+            "im_send",
+            Some(&e.member),
+            mention_send(e.conv, "mm1", "user", Some(e.b_id), "Администратор Системы"),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{body}");
+        let stored = body["message"]["bodyJson"].as_str().unwrap_or_default();
+        assert!(stored.contains("Петров П.П."), "{body}");
+        assert!(!stored.contains("Администратор"), "{body}");
+        assert_eq!(sent_text(&body), "привет @Петров П.П.", "{body}");
+
+        // im_sync отдаёт подпись сервера.
+        let (st, sync) = post(
+            &e.ctx,
+            "im_sync",
+            Some(&e.member),
+            json!({"cursors": [], "limit": 50}),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{sync}");
+        let all = sync.to_string();
+        assert!(all.contains("Петров П.П."), "{sync}");
+        assert!(!all.contains("Администратор"), "{sync}");
+
+        // @все от рядового участника остаётся 403.
+        let (st, body) = post(
+            &e.ctx,
+            "im_send",
+            Some(&e.employee),
+            mention_send(e.conv, "mm2", "all", None, "любая"),
+        )
+        .await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "{body}");
+
+        // От Автора комнаты (a) подпись «все».
+        let (st, body) = post(
+            &e.ctx,
+            "im_send",
+            Some(&e.member),
+            mention_send(e.conv, "mm3", "all", None, "любая"),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{body}");
+        assert_eq!(sent_text(&body), "привет @все", "{body}");
     })
     .await
     .expect("exceeded 60s");
