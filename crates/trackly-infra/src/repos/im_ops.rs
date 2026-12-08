@@ -50,6 +50,25 @@ fn is_eligible_user_on(conn: &Connection, id: i64) -> Result<bool, AppError> {
     Ok(n > 0)
 }
 
+/// Эшелон 2 защиты CR-01: вызывающий должен быть активным и не удалённым
+/// (системный пользователь активен и проходит). Иначе `Unauthorized`.
+pub fn require_active_caller_on(conn: &Connection, user_id: i64) -> Result<(), AppError> {
+    use rusqlite::OptionalExtension;
+    let active: Option<bool> = conn
+        .query_row(
+            "SELECT is_active = 1 AND deleted_at_utc IS NULL FROM users WHERE id = ?1",
+            [user_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(map_rusqlite)?;
+    if active == Some(true) {
+        Ok(())
+    } else {
+        Err(AppError::Unauthorized)
+    }
+}
+
 /// Системная строка: bump seq/rev, kind='system', без автора и client_msg_id.
 /// ФИО фиксируется в тексте на момент события.
 fn push_system_on(
@@ -215,15 +234,13 @@ pub fn open_dialog_on(
             "Нельзя начать диалог с самим собой",
         ));
     }
-    if !is_eligible_user_on(conn, peer)? {
-        return Err(user_not_found(peer));
-    }
-    if !is_eligible_user_on(conn, caller)? {
-        return Err(user_not_found(caller));
-    }
+    require_active_caller_on(conn, caller)?;
     let key = dialog_key(caller, peer);
     if let Some(id) = repo.find_dialog_by_key_on(conn, &key)? {
         return Ok((id, false));
+    }
+    if !is_eligible_user_on(conn, peer)? {
+        return Err(user_not_found(peer));
     }
     let conv = repo.create_conversation_on(conn, "dialog", None, Some(&key), caller, now)?;
     repo.insert_member_on(conn, conv, caller, "member", now, 0)?;

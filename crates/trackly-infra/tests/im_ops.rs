@@ -5,7 +5,7 @@ use rusqlite::Connection;
 use trackly_core::error::AppError;
 use trackly_infra::repos::im_ops::{
     add_members_on, archive_if_empty_on, create_room_on, detach_user_on, leave_on, open_dialog_on,
-    remove_member_on, transfer_author_on,
+    remove_member_on, require_active_caller_on, transfer_author_on,
 };
 use trackly_infra::repos::SqliteImRepository;
 use trackly_infra::test_support::test_db;
@@ -480,5 +480,53 @@ fn archived_room_rejects_author_ops() {
     assert!(matches!(
         add_members_on(&e.conn, e.iv, conv, &[e.si], NOW).unwrap_err(),
         AppError::Forbidden
+    ));
+}
+
+#[test]
+fn require_active_caller_rules() {
+    let e = env();
+    assert!(require_active_caller_on(&e.conn, e.iv).is_ok());
+    let off = seed(&e.conn, "off2", "Отключённый Д.Д.", 0, 0);
+    assert!(matches!(
+        require_active_caller_on(&e.conn, off).unwrap_err(),
+        AppError::Unauthorized
+    ));
+    let del = seed(&e.conn, "del2", "Удалённый У.У.", 1, 0);
+    e.conn
+        .execute(
+            "UPDATE users SET deleted_at_utc = ?1 WHERE id = ?2",
+            [NOW, del],
+        )
+        .unwrap();
+    assert!(matches!(
+        require_active_caller_on(&e.conn, del).unwrap_err(),
+        AppError::Unauthorized
+    ));
+    assert!(matches!(
+        require_active_caller_on(&e.conn, 999_999).unwrap_err(),
+        AppError::Unauthorized
+    ));
+}
+
+#[test]
+fn open_dialog_existing_with_disabled_peer_is_returned() {
+    let e = env();
+    let (d, _) = open_dialog_on(&e.conn, e.iv, e.pe, NOW).unwrap();
+    e.conn
+        .execute("UPDATE users SET is_active = 0 WHERE id = ?1", [e.pe])
+        .unwrap();
+    let (again, created) = open_dialog_on(&e.conn, e.iv, e.pe, NOW).unwrap();
+    assert_eq!((d, false), (again, created));
+    // нового диалога с отключённым нет
+    let off = seed(&e.conn, "off3", "Отключённый Т.Т.", 0, 0);
+    assert!(matches!(
+        open_dialog_on(&e.conn, e.iv, off, NOW).unwrap_err(),
+        AppError::NotFound { .. }
+    ));
+    // отключённый вызывающий
+    assert!(matches!(
+        open_dialog_on(&e.conn, e.pe, e.iv, NOW).unwrap_err(),
+        AppError::Unauthorized
     ));
 }
