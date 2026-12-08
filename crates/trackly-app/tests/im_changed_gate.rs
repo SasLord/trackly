@@ -66,21 +66,6 @@ const VERDICTS: &[(&str, bool, &str)] = &[
         false,
         "личное закрепление: seq не растёт, клиент берёт im_list",
     ),
-    (
-        "create_conversation",
-        false,
-        "тестовый хелпер (D-02), в боевом пути не вызывается",
-    ),
-    (
-        "add_member",
-        false,
-        "тестовый хелпер (D-02), в боевом пути не вызывается",
-    ),
-    (
-        "remove_member",
-        false,
-        "тестовый хелпер (D-02), в боевом пути не вызывается",
-    ),
 ];
 
 /// Метки публикации сигнала.
@@ -393,6 +378,27 @@ fn check_changed(src: &str) -> Result<(), String> {
     }
 }
 
+/// Бывшие «тестовые» мутаторы состава: в продакшн-сервисе их быть не должно (WR-07).
+const FORBIDDEN_PUBLIC_FNS: &[&str] = &["create_conversation", "add_member", "remove_member"];
+
+/// Err — список запрещённых `pub fn` / `pub async fn` в нормализованном исходнике.
+fn check_no_bypass_mutators(src: &str) -> Result<(), String> {
+    let s = normalize(src);
+    let mut v = Vec::new();
+    for n in FORBIDDEN_PUBLIC_FNS {
+        for pat in [format!("pub async fn {n}("), format!("pub fn {n}(")] {
+            if s.contains(&pat) {
+                v.push(format!("WR-07: в im_service.rs вернулся `{pat}`"));
+            }
+        }
+    }
+    if v.is_empty() {
+        Ok(())
+    } else {
+        Err(v.join("\n"))
+    }
+}
+
 // ------------------------------------------------------------ гейт C
 
 fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -580,8 +586,28 @@ fn gate_changed_is_published_after_the_writer_await_on_real_source() {
 }
 
 #[test]
+fn gate_no_bypass_mutators_in_production_service() {
+    check_no_bypass_mutators(&read(SERVICE)).unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn mutation_returned_bypass_mutator_is_red() {
+    let real = read(SERVICE);
+    let anchor = "    /// Поиск людей: все активные пользователи любой роли";
+    for n in FORBIDDEN_PUBLIC_FNS {
+        let m = replace_once(
+            &real,
+            anchor,
+            &format!("    pub async fn {n}(&self) -> Result<(), AppError> {{\n        Ok(())\n    }}\n\n{anchor}"),
+        );
+        let err = check_no_bypass_mutators(&m).expect_err("гейт обязан покраснеть");
+        assert!(err.contains(n), "{err}");
+    }
+}
+
+#[test]
 fn gate_changed_inventory_is_not_vacuous() {
-    // Нижняя граница инвентаря: все 11 владельцев писателя найдены, и ровно
+    // Нижняя граница инвентаря: все владельцы писателя найдены, и ровно
     // шесть из них по вердикту публикуют (T-47-47).
     let s = normalize(&read(SERVICE));
     let f = fns(&s);

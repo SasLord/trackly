@@ -119,9 +119,7 @@ async fn env() -> Env {
     );
     let creator = ids[0];
     let members: Vec<i64> = all.iter().copied().filter(|u| *u != creator).collect();
-    let conv = ctx
-        .im
-        .create_conversation(creator, "room", Some("Корпус"), &members)
+    let conv = im_support::create_conversation(&ctx, creator, "room", Some("Корпус"), &members)
         .await
         .unwrap();
     let author = cookie(&ctx, creator, Role::Admin).await;

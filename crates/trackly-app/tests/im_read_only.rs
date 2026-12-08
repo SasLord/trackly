@@ -101,9 +101,7 @@ async fn dialog_with_disabled_peer_is_read_only_both_ways_and_recovers() {
     let (ctx, _d) = build_ctx().await;
     let a = seed_user(&ctx, "ro_a2", "Иванов И.И.", "employee").await;
     let b = seed_user(&ctx, "ro_b2", "Петров П.П.", "employee").await;
-    let conv = ctx
-        .im
-        .create_conversation(a, "dialog", None, &[b])
+    let conv = im_support::create_conversation(&ctx, a, "dialog", None, &[b])
         .await
         .unwrap();
     exec(&ctx, "UPDATE users SET is_active = 0 WHERE id = ?1", b).await;
@@ -145,9 +143,7 @@ async fn sync_reports_read_only_for_disabled_peer_dialog() {
     let (ctx, _d) = build_ctx().await;
     let a = seed_user(&ctx, "ro_a3", "Иванов И.И.", "employee").await;
     let b = seed_user(&ctx, "ro_b3", "Петров П.П.", "employee").await;
-    let conv = ctx
-        .im
-        .create_conversation(a, "dialog", None, &[b])
+    let conv = im_support::create_conversation(&ctx, a, "dialog", None, &[b])
         .await
         .unwrap();
     ctx.im

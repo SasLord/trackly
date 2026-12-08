@@ -184,3 +184,136 @@ pub async fn cookie_without_user(ctx: &AppCtx, role: Role) -> String {
     store.create(&mut record).await.expect("session");
     format!("id={id}")
 }
+
+// --- «Грязные» состояния для тестов (WR-07) ---------------------------------
+// Раньше жили в ImService как `pub` и обходили im_ops (без системных строк,
+// сигнала, смены Автора и автоархива). Теперь — только тестовый код.
+
+fn dirty_validation(field: &str, message: &str) -> trackly_core::error::AppError {
+    trackly_core::error::AppError::Validation {
+        field: field.to_string(),
+        message: message.to_string(),
+    }
+}
+
+/// dialog — ровно двое, идемпотентно по dialog_key; room — создатель с ролью creator.
+pub async fn create_conversation(
+    ctx: &AppCtx,
+    creator_user_id: i64,
+    kind: &str,
+    title: Option<&str>,
+    member_user_ids: &[i64],
+) -> Result<i64, trackly_core::error::AppError> {
+    use trackly_infra::repos::im_sqlite::SqliteImRepository;
+    let mut all: Vec<i64> = vec![creator_user_id];
+    for m in member_user_ids {
+        if !all.contains(m) {
+            all.push(*m);
+        }
+    }
+    let is_dialog = match kind {
+        "dialog" => true,
+        "room" => false,
+        _ => return Err(dirty_validation("kind", "dialog или room")),
+    };
+    if is_dialog && all.len() != 2 {
+        return Err(dirty_validation("members", "диалог — ровно двое"));
+    }
+    let key = is_dialog.then(|| trackly_core::domain::im::dialog_key(all[0], all[1]));
+    let title = title.map(str::to_string);
+    let kind = kind.to_string();
+    let repo = SqliteImRepository;
+    let now = ctx.clock.unix_seconds();
+    ctx.writer
+        .execute(move |conn| {
+            let tx = conn.transaction().map_err(map_rusqlite)?;
+            if let Some(k) = &key {
+                use rusqlite::OptionalExtension;
+                let existing: Option<i64> = tx
+                    .query_row(
+                        "SELECT id FROM im_conversations WHERE dialog_key = ?1",
+                        [k],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                    .map_err(map_rusqlite)?;
+                if let Some(id) = existing {
+                    return Ok(id);
+                }
+            }
+            let id = repo.create_conversation_on(
+                &tx,
+                &kind,
+                title.as_deref(),
+                key.as_deref(),
+                creator_user_id,
+                now,
+            )?;
+            for u in &all {
+                let role = if !is_dialog && *u == creator_user_id {
+                    "creator"
+                } else {
+                    "member"
+                };
+                repo.insert_member_on(&tx, id, *u, role, now, 0)?;
+            }
+            tx.commit().map_err(map_rusqlite)?;
+            Ok(id)
+        })
+        .await
+}
+
+/// Новый участник и вернувшийся видят всю историю беседы (D-11); без сигнала.
+pub async fn add_member(
+    ctx: &AppCtx,
+    conversation_id: i64,
+    user_id: i64,
+) -> Result<(), trackly_core::error::AppError> {
+    use trackly_infra::repos::im_sqlite::SqliteImRepository;
+    let repo = SqliteImRepository;
+    let now = ctx.clock.unix_seconds();
+    ctx.writer
+        .execute(move |conn| {
+            let tx = conn.transaction().map_err(map_rusqlite)?;
+            match repo.member_row_on(&tx, conversation_id, user_id)? {
+                None => {
+                    repo.insert_member_joined_on(&tx, conversation_id, user_id, "member", now)?
+                }
+                Some(m) if m.left_at_utc.is_some() => {
+                    repo.rejoin_member_on(&tx, conversation_id, user_id, now)?
+                }
+                Some(_) => {}
+            }
+            tx.commit().map_err(map_rusqlite)?;
+            Ok(())
+        })
+        .await
+}
+
+/// Помечает выход без системной строки и без сигнала.
+pub async fn remove_member(
+    ctx: &AppCtx,
+    conversation_id: i64,
+    user_id: i64,
+) -> Result<(), trackly_core::error::AppError> {
+    use trackly_infra::repos::im_sqlite::SqliteImRepository;
+    let repo = SqliteImRepository;
+    let now = ctx.clock.unix_seconds();
+    ctx.writer
+        .execute(move |conn| {
+            let tx = conn.transaction().map_err(map_rusqlite)?;
+            let m = repo.member_row_on(&tx, conversation_id, user_id)?.ok_or(
+                trackly_core::error::AppError::NotFound {
+                    entity: "im_member",
+                    id: user_id,
+                },
+            )?;
+            if m.left_at_utc.is_none() {
+                let last = repo.last_seq_on(&tx, conversation_id)?;
+                repo.mark_left_on(&tx, conversation_id, user_id, now, last)?;
+            }
+            tx.commit().map_err(map_rusqlite)?;
+            Ok(())
+        })
+        .await
+}

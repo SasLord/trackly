@@ -74,17 +74,13 @@ async fn env() -> Env {
     let b = seed_user(&ctx, "ih_b", "Петров П.П.", "employee").await;
     let c = seed_user(&ctx, "ih_c", "Сидорова А.А.", "employee").await;
     let d = seed_user(&ctx, "ih_d", "Кузнецов К.К.", "admin").await;
-    let conv = ctx
-        .im
-        .create_conversation(a, "room", Some("Общая"), &[b, c])
+    let conv = im_support::create_conversation(&ctx, a, "room", Some("Общая"), &[b, c])
         .await
         .unwrap();
-    let other_conv = ctx
-        .im
-        .create_conversation(d, "room", Some("Закрытая"), &[])
+    let other_conv = im_support::create_conversation(&ctx, d, "room", Some("Закрытая"), &[])
         .await
         .unwrap();
-    ctx.im.remove_member(conv, c).await.unwrap();
+    im_support::remove_member(&ctx, conv, c).await.unwrap();
     Env {
         member: cookie(&ctx, a, Role::Employee).await,
         employee: cookie(&ctx, b, Role::Employee).await,

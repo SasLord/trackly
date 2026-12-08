@@ -12,9 +12,7 @@ async fn non_member_gets_not_found_even_admin() {
     let a = seed_user(&ctx, "im_a1", "Иванов И.И.", "employee").await;
     let b = seed_user(&ctx, "im_b1", "Петров П.П.", "employee").await;
     let adm = seed_user(&ctx, "im_adm1", "Смирнов С.С.", "admin").await;
-    let conv = ctx
-        .im
-        .create_conversation(a, "dialog", None, &[b])
+    let conv = im_support::create_conversation(&ctx, a, "dialog", None, &[b])
         .await
         .unwrap();
     let r = ctx
@@ -31,14 +29,10 @@ async fn signals_only_to_members() {
     let b = seed_user(&ctx, "im_b2", "Петров П.П.", "employee").await;
     let c = seed_user(&ctx, "im_c2", "Сидорова А.А.", "employee").await;
     let d = seed_user(&ctx, "im_d2", "Кузнецов К.К.", "employee").await;
-    let conv1 = ctx
-        .im
-        .create_conversation(a, "dialog", None, &[b])
+    let conv1 = im_support::create_conversation(&ctx, a, "dialog", None, &[b])
         .await
         .unwrap();
-    let conv2 = ctx
-        .im
-        .create_conversation(c, "dialog", None, &[d])
+    let conv2 = im_support::create_conversation(&ctx, c, "dialog", None, &[d])
         .await
         .unwrap();
     let (mut ra, mut rb, mut rc) = (
@@ -72,9 +66,7 @@ async fn removed_member_stops_receiving() {
     let a = seed_user(&ctx, "im_a3", "Иванов И.И.", "employee").await;
     let b = seed_user(&ctx, "im_b3", "Петров П.П.", "employee").await;
     let c = seed_user(&ctx, "im_c3", "Сидорова А.А.", "employee").await;
-    let conv = ctx
-        .im
-        .create_conversation(a, "room", Some("Отдел"), &[b, c])
+    let conv = im_support::create_conversation(&ctx, a, "room", Some("Отдел"), &[b, c])
         .await
         .unwrap();
     let (mut rb, mut rc) = (ctx.im_hub.subscribe(b), ctx.im_hub.subscribe(c));
@@ -84,7 +76,7 @@ async fn removed_member_stops_receiving() {
         .unwrap();
     assert_eq!(drain(&mut rb).len(), 1, "до исключения получает");
     assert_eq!(drain(&mut rc).len(), 1);
-    ctx.im.remove_member(conv, b).await.unwrap();
+    im_support::remove_member(&ctx, conv, b).await.unwrap();
     ctx.im
         .send(&ident(a, Role::Employee), conv, "m2", "после")
         .await
@@ -98,16 +90,14 @@ async fn removed_member_cannot_send() {
     let (ctx, _d) = build_ctx().await;
     let a = seed_user(&ctx, "im_a4", "Иванов И.И.", "employee").await;
     let b = seed_user(&ctx, "im_b4", "Петров П.П.", "employee").await;
-    let conv = ctx
-        .im
-        .create_conversation(a, "room", Some("Отдел"), &[b])
+    let conv = im_support::create_conversation(&ctx, a, "room", Some("Отдел"), &[b])
         .await
         .unwrap();
     ctx.im
         .send(&ident(b, Role::Employee), conv, "x1", "было")
         .await
         .unwrap();
-    ctx.im.remove_member(conv, b).await.unwrap();
+    im_support::remove_member(&ctx, conv, b).await.unwrap();
     // WR-06 / D-11: повтор уже сохранённого сообщения отвечает replay,
     // а НОВАЯ отправка исключённого по-прежнему 403.
     let r = ctx
@@ -128,9 +118,7 @@ async fn validation_errors() {
     let (ctx, _d) = build_ctx().await;
     let a = seed_user(&ctx, "im_a5", "Иванов И.И.", "employee").await;
     let b = seed_user(&ctx, "im_b5", "Петров П.П.", "employee").await;
-    let conv = ctx
-        .im
-        .create_conversation(a, "dialog", None, &[b])
+    let conv = im_support::create_conversation(&ctx, a, "dialog", None, &[b])
         .await
         .unwrap();
     let id = ident(a, Role::Employee);
@@ -148,29 +136,23 @@ async fn dialog_is_idempotent_and_rejoin_shows_full_history() {
     let (ctx, _d) = build_ctx().await;
     let a = seed_user(&ctx, "im_a6", "Иванов И.И.", "employee").await;
     let b = seed_user(&ctx, "im_b6", "Петров П.П.", "employee").await;
-    let c1 = ctx
-        .im
-        .create_conversation(a, "dialog", None, &[b])
+    let c1 = im_support::create_conversation(&ctx, a, "dialog", None, &[b])
         .await
         .unwrap();
-    let c2 = ctx
-        .im
-        .create_conversation(b, "dialog", None, &[a])
+    let c2 = im_support::create_conversation(&ctx, b, "dialog", None, &[a])
         .await
         .unwrap();
     assert_eq!(c1, c2);
 
-    let room = ctx
-        .im
-        .create_conversation(a, "room", Some("Отдел"), &[b])
+    let room = im_support::create_conversation(&ctx, a, "room", Some("Отдел"), &[b])
         .await
         .unwrap();
-    ctx.im.remove_member(room, b).await.unwrap();
+    im_support::remove_member(&ctx, room, b).await.unwrap();
     ctx.im
         .send(&ident(a, Role::Employee), room, "g1", "пока тебя нет")
         .await
         .unwrap();
-    ctx.im.add_member(room, b).await.unwrap();
+    im_support::add_member(&ctx, room, b).await.unwrap();
     ctx.im
         .send(&ident(a, Role::Employee), room, "g2", "ты вернулся")
         .await

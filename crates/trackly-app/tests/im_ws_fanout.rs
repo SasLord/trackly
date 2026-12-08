@@ -95,14 +95,10 @@ async fn world() -> World {
     let b = seed_user(&ctx, "fw_b", "Петров П.П.", "employee").await;
     let c = seed_user(&ctx, "fw_c", "Сидорова А.А.", "employee").await;
     let d = seed_user(&ctx, "fw_d", "Кузнецов К.К.", "employee").await;
-    let conv1 = ctx
-        .im
-        .create_conversation(a, "room", Some("Первая"), &[b])
+    let conv1 = im_support::create_conversation(&ctx, a, "room", Some("Первая"), &[b])
         .await
         .unwrap();
-    let conv2 = ctx
-        .im
-        .create_conversation(d, "room", Some("Вторая"), &[b, c])
+    let conv2 = im_support::create_conversation(&ctx, d, "room", Some("Вторая"), &[b, c])
         .await
         .unwrap();
     let addr = serve(&ctx).await;
@@ -178,7 +174,9 @@ async fn removed_member_gets_no_further_signals() {
         assert_eq!(v["conversationId"], w.conv1, "{raw}");
         let _ = frame(&mut a, "a до").await;
 
-        w.ctx.im.remove_member(w.conv1, b_id).await.unwrap();
+        im_support::remove_member(&w.ctx, w.conv1, b_id)
+            .await
+            .unwrap();
         w.ctx
             .im
             .send(&author, w.conv1, "p2", "после")

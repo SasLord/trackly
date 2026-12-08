@@ -258,9 +258,7 @@ async fn dialog_untouched_and_no_auto_return_on_revival() {
     let a = seed_user(&ctx, "dlg_a", "Иванов И.И.", "employee").await;
     let b = seed_user(&ctx, "dlg_b", "Петров П.П.", "employee").await;
     let c = seed_user(&ctx, "dlg_c", "Сидорова А.В.", "employee").await;
-    let dialog = ctx
-        .im
-        .create_conversation(a, "dialog", None, &[b])
+    let dialog = im_support::create_conversation(&ctx, a, "dialog", None, &[b])
         .await
         .unwrap();
     let room = seed_room(&ctx, a, "Отдел", &[b, c]).await;

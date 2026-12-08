@@ -9,9 +9,7 @@ async fn replay_returns_original_without_row_or_signal() {
     let (ctx, _d) = build_ctx().await;
     let a = seed_user(&ctx, "ii_a1", "Иванов И.И.", "employee").await;
     let b = seed_user(&ctx, "ii_b1", "Петров П.П.", "employee").await;
-    let conv = ctx
-        .im
-        .create_conversation(a, "dialog", None, &[b])
+    let conv = im_support::create_conversation(&ctx, a, "dialog", None, &[b])
         .await
         .unwrap();
     let mut rb = ctx.im_hub.subscribe(b);
@@ -55,9 +53,7 @@ async fn same_client_id_from_other_author_is_independent() {
     let (ctx, _d) = build_ctx().await;
     let a = seed_user(&ctx, "ii_a2", "Иванов И.И.", "employee").await;
     let b = seed_user(&ctx, "ii_b2", "Петров П.П.", "employee").await;
-    let conv = ctx
-        .im
-        .create_conversation(a, "dialog", None, &[b])
+    let conv = im_support::create_conversation(&ctx, a, "dialog", None, &[b])
         .await
         .unwrap();
     let m1 = ctx
@@ -81,9 +77,7 @@ async fn client_msg_id_hidden_from_non_author() {
     let (ctx, _d) = build_ctx().await;
     let a = seed_user(&ctx, "ii_a3", "Иванов И.И.", "employee").await;
     let b = seed_user(&ctx, "ii_b3", "Петров П.П.", "employee").await;
-    let conv = ctx
-        .im
-        .create_conversation(a, "dialog", None, &[b])
+    let conv = im_support::create_conversation(&ctx, a, "dialog", None, &[b])
         .await
         .unwrap();
     ctx.im
@@ -113,14 +107,12 @@ async fn replay_after_author_removed_still_returns_original() {
     let (ctx, _d) = build_ctx().await;
     let a = seed_user(&ctx, "ii_a4", "Иванов И.И.", "employee").await;
     let b = seed_user(&ctx, "ii_b4", "Петров П.П.", "employee").await;
-    let conv = ctx
-        .im
-        .create_conversation(a, "room", Some("Отдел"), &[b])
+    let conv = im_support::create_conversation(&ctx, a, "room", Some("Отдел"), &[b])
         .await
         .unwrap();
     let me = ident(b, Role::Employee);
     let first = ctx.im.send(&me, conv, "cid-x", "текст").await.unwrap();
-    ctx.im.remove_member(conv, b).await.unwrap();
+    im_support::remove_member(&ctx, conv, b).await.unwrap();
     let mut ra = ctx.im_hub.subscribe(a);
     let again = ctx.im.send(&me, conv, "cid-x", "текст").await.unwrap();
     assert!(again.replay);

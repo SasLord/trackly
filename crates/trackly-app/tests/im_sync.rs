@@ -46,9 +46,7 @@ async fn no_cursor_gives_summary_and_last_page() {
     let (ctx, _d) = build_ctx().await;
     let a = seed_user(&ctx, "is_a1", "Иванов И.И.", "employee").await;
     let b = seed_user(&ctx, "is_b1", "Петров П.П.", "employee").await;
-    let conv = ctx
-        .im
-        .create_conversation(a, "dialog", None, &[b])
+    let conv = im_support::create_conversation(&ctx, a, "dialog", None, &[b])
         .await
         .unwrap();
     say(&ctx, a, conv, 3).await;
@@ -70,9 +68,7 @@ async fn lagging_cursor_gets_delta_and_current_cursor_is_empty() {
     let (ctx, _d) = build_ctx().await;
     let a = seed_user(&ctx, "is_a2", "Иванов И.И.", "employee").await;
     let b = seed_user(&ctx, "is_b2", "Петров П.П.", "employee").await;
-    let conv = ctx
-        .im
-        .create_conversation(a, "dialog", None, &[b])
+    let conv = im_support::create_conversation(&ctx, a, "dialog", None, &[b])
         .await
         .unwrap();
     say(&ctx, a, conv, 5).await;
@@ -90,9 +86,7 @@ async fn too_many_changes_forces_reload() {
     let (ctx, _d) = build_ctx().await;
     let a = seed_user(&ctx, "is_a3", "Иванов И.И.", "employee").await;
     let b = seed_user(&ctx, "is_b3", "Петров П.П.", "employee").await;
-    let conv = ctx
-        .im
-        .create_conversation(a, "dialog", None, &[b])
+    let conv = im_support::create_conversation(&ctx, a, "dialog", None, &[b])
         .await
         .unwrap();
     say(&ctx, a, conv, 205).await;
@@ -113,9 +107,7 @@ async fn foreign_conversation_is_not_disclosed() {
     let a = seed_user(&ctx, "is_a4", "Иванов И.И.", "employee").await;
     let b = seed_user(&ctx, "is_b4", "Петров П.П.", "employee").await;
     let x = seed_user(&ctx, "is_x4", "Кузнецов К.К.", "employee").await;
-    let conv = ctx
-        .im
-        .create_conversation(a, "dialog", None, &[b])
+    let conv = im_support::create_conversation(&ctx, a, "dialog", None, &[b])
         .await
         .unwrap();
     say(&ctx, a, conv, 2).await;
@@ -160,13 +152,11 @@ async fn removed_member_gets_frozen_history_once() {
     let (ctx, _d) = build_ctx().await;
     let a = seed_user(&ctx, "is_a5", "Иванов И.И.", "employee").await;
     let b = seed_user(&ctx, "is_b5", "Петров П.П.", "employee").await;
-    let conv = ctx
-        .im
-        .create_conversation(a, "room", Some("Отдел"), &[b])
+    let conv = im_support::create_conversation(&ctx, a, "room", Some("Отдел"), &[b])
         .await
         .unwrap();
     say(&ctx, a, conv, 3).await;
-    ctx.im.remove_member(conv, b).await.unwrap();
+    im_support::remove_member(&ctx, conv, b).await.unwrap();
     let me = ident(b, Role::Employee);
 
     let before = ctx.im.sync(&me, &req(&[])).await.unwrap();
@@ -202,13 +192,11 @@ async fn edit_after_leaving_is_not_delivered() {
     let (ctx, _d) = build_ctx().await;
     let a = seed_user(&ctx, "is_a6", "Иванов И.И.", "employee").await;
     let b = seed_user(&ctx, "is_b6", "Петров П.П.", "employee").await;
-    let conv = ctx
-        .im
-        .create_conversation(a, "room", Some("Отдел"), &[b])
+    let conv = im_support::create_conversation(&ctx, a, "room", Some("Отдел"), &[b])
         .await
         .unwrap();
     say(&ctx, a, conv, 3).await;
-    ctx.im.remove_member(conv, b).await.unwrap();
+    im_support::remove_member(&ctx, conv, b).await.unwrap();
     let me = ident(b, Role::Employee);
 
     let r = ctx.im.sync(&me, &req(&[])).await.unwrap();
@@ -246,13 +234,11 @@ async fn caught_up_then_removed_gets_read_only_summary() {
     let (ctx, _d) = build_ctx().await;
     let a = seed_user(&ctx, "is_a7", "Иванов И.И.", "employee").await;
     let b = seed_user(&ctx, "is_b7", "Петров П.П.", "employee").await;
-    let conv = ctx
-        .im
-        .create_conversation(a, "room", Some("Отдел"), &[b])
+    let conv = im_support::create_conversation(&ctx, a, "room", Some("Отдел"), &[b])
         .await
         .unwrap();
     say(&ctx, a, conv, 3).await;
-    ctx.im.remove_member(conv, b).await.unwrap();
+    im_support::remove_member(&ctx, conv, b).await.unwrap();
     let me = ident(b, Role::Employee);
 
     for _ in 0..2 {
@@ -280,13 +266,11 @@ async fn removed_member_lagging_cursor_gets_windowed_delta() {
     let (ctx, _d) = build_ctx().await;
     let a = seed_user(&ctx, "is_a8", "Иванов И.И.", "employee").await;
     let b = seed_user(&ctx, "is_b8", "Петров П.П.", "employee").await;
-    let conv = ctx
-        .im
-        .create_conversation(a, "room", Some("Отдел"), &[b])
+    let conv = im_support::create_conversation(&ctx, a, "room", Some("Отдел"), &[b])
         .await
         .unwrap();
     say(&ctx, a, conv, 5).await;
-    ctx.im.remove_member(conv, b).await.unwrap();
+    im_support::remove_member(&ctx, conv, b).await.unwrap();
     say(&ctx, a, conv, 3).await;
     let me = ident(b, Role::Employee);
 
@@ -304,13 +288,11 @@ async fn removed_member_over_threshold_reloads_within_window() {
     let (ctx, _d) = build_ctx().await;
     let a = seed_user(&ctx, "is_a9", "Иванов И.И.", "employee").await;
     let b = seed_user(&ctx, "is_b9", "Петров П.П.", "employee").await;
-    let conv = ctx
-        .im
-        .create_conversation(a, "room", Some("Отдел"), &[b])
+    let conv = im_support::create_conversation(&ctx, a, "room", Some("Отдел"), &[b])
         .await
         .unwrap();
     say(&ctx, a, conv, 205).await;
-    ctx.im.remove_member(conv, b).await.unwrap();
+    im_support::remove_member(&ctx, conv, b).await.unwrap();
     say(&ctx, a, conv, 2).await;
     let me = ident(b, Role::Employee);
 
@@ -360,13 +342,11 @@ async fn removed_member_sees_snapshot_after_repeated_edits() {
     let (ctx, _d) = build_ctx().await;
     let a = seed_user(&ctx, "is_a10", "Иванов И.И.", "employee").await;
     let b = seed_user(&ctx, "is_b10", "Петров П.П.", "employee").await;
-    let conv = ctx
-        .im
-        .create_conversation(a, "room", Some("Отдел"), &[b])
+    let conv = im_support::create_conversation(&ctx, a, "room", Some("Отдел"), &[b])
         .await
         .unwrap();
     say(&ctx, a, conv, 3).await;
-    ctx.im.remove_member(conv, b).await.unwrap();
+    im_support::remove_member(&ctx, conv, b).await.unwrap();
     edit_with_snapshot(&ctx, conv, 2, 10, "новый-текст-1").await;
     edit_with_snapshot(&ctx, conv, 2, 11, "новый-текст-2").await;
     let me = ident(b, Role::Employee);
@@ -394,13 +374,11 @@ async fn removed_member_list_preview_shows_pre_edit_text() {
     let (ctx, _d) = build_ctx().await;
     let a = seed_user(&ctx, "is_a11", "Иванов И.И.", "employee").await;
     let b = seed_user(&ctx, "is_b11", "Петров П.П.", "employee").await;
-    let conv = ctx
-        .im
-        .create_conversation(a, "room", Some("Отдел"), &[b])
+    let conv = im_support::create_conversation(&ctx, a, "room", Some("Отдел"), &[b])
         .await
         .unwrap();
     say(&ctx, a, conv, 2).await;
-    ctx.im.remove_member(conv, b).await.unwrap();
+    im_support::remove_member(&ctx, conv, b).await.unwrap();
     edit_with_snapshot(&ctx, conv, 2, 10, "тайная правка").await;
     let l = ctx.im.list(&ident(b, Role::Employee)).await.unwrap();
     let last = l.conversations[0].last_message.as_ref().unwrap();
@@ -420,13 +398,11 @@ async fn returned_member_sees_full_history_and_unread_starts_at_return() {
     let (ctx, _d) = build_ctx().await;
     let a = seed_user(&ctx, "is_a12", "Иванов И.И.", "employee").await;
     let b = seed_user(&ctx, "is_b12", "Петров П.П.", "employee").await;
-    let conv = ctx
-        .im
-        .create_conversation(a, "room", Some("Отдел"), &[b])
+    let conv = im_support::create_conversation(&ctx, a, "room", Some("Отдел"), &[b])
         .await
         .unwrap();
     say(&ctx, a, conv, 2).await;
-    ctx.im.remove_member(conv, b).await.unwrap();
+    im_support::remove_member(&ctx, conv, b).await.unwrap();
     say(&ctx, a, conv, 3).await; // время отсутствия: seq 3..5
     let owner = ident(a, Role::Employee);
     ctx.im.members_add(&owner, conv, &[b]).await.unwrap();
