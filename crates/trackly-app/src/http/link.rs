@@ -169,6 +169,7 @@ pub(super) async fn verify_device_headers(
 
 /// Сессия для устройства Link: identity + привязка к устройству и входу.
 async fn open_link_session(
+    ctx: &AppCtx,
     session: &Session,
     user: &UserDto,
     device_id: &str,
@@ -176,6 +177,7 @@ async fn open_link_session(
 ) -> Result<(), AppError> {
     // flush → insert identity → expiry (T-05-SF) — внутри establish_session.
     establish_session(
+        ctx,
         session,
         user,
         Expiry::OnInactivity(time::Duration::days(30)),
@@ -322,7 +324,7 @@ pub async fn handler_login(
         Ok(i) => i,
         Err(e) => return internal_err(&e),
     };
-    if let Err(e) = open_link_session(&session, &user, &device_id, issued.login_id).await {
+    if let Err(e) = open_link_session(&ctx, &session, &user, &device_id, issued.login_id).await {
         return internal_err(&e);
     }
     auth_response(&user, LinkMethod::Password, issued.device_token)
@@ -379,7 +381,7 @@ pub async fn complete_sso_login(
         Ok(i) => i,
         Err(e) => return internal_err(&e),
     };
-    if let Err(e) = open_link_session(session, &user, device_id, issued.login_id).await {
+    if let Err(e) = open_link_session(ctx, session, &user, device_id, issued.login_id).await {
         return internal_err(&e);
     }
     let mut resp = auth_response(&user, LinkMethod::Sso, None);
@@ -663,7 +665,7 @@ pub async fn handler_resume(
             "Доступ пользователя закрыт",
         );
     }
-    if let Err(e) = open_link_session(&session, &user, &row.device_id, row.login_id).await {
+    if let Err(e) = open_link_session(&ctx, &session, &user, &row.device_id, row.login_id).await {
         return internal_err(&e);
     }
     let method = if row.method == "sso" {

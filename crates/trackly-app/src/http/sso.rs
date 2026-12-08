@@ -29,13 +29,12 @@ use base64::Engine;
 use serde_json::json;
 use tower_sessions::Session;
 
-use trackly_core::auth::{Identity, Role};
 use trackly_core::error::AppError;
 use trackly_infra::ad::sso::{accept_spnego, SsoOutcome};
 
 use crate::context::AppCtx;
 use crate::error_axum::AppErrorResponse;
-use crate::http::auth::SessionIdentity;
+use crate::http::auth::establish_session;
 
 const NEGOTIATE_PREFIX: &str = "Negotiate ";
 
@@ -70,26 +69,15 @@ async fn issue_sso_session(
 ) -> Result<String, AppError> {
     let user = ctx.auth.sso_login(ad_username, ad_username).await?;
 
-    session.flush().await.map_err(|e| AppError::Internal {
-        source_chain: format!("session flush (sso): {e}"),
-    })?;
-
-    let role = Role::from_str(&user.role)?;
-    let identity = Identity {
-        user_id: Some(user.id),
-        role,
-    };
-    session
-        .insert("identity", SessionIdentity::from(&identity))
-        .await
-        .map_err(|e| AppError::Internal {
-            source_chain: format!("session insert (sso): {e}"),
-        })?;
     // AD SSO happens on a domain machine the user trusts → persistent sliding cookie,
     // same as password login with "remember me".
-    session.set_expiry(Some(tower_sessions::Expiry::OnInactivity(
-        time::Duration::days(30),
-    )));
+    establish_session(
+        ctx,
+        session,
+        &user,
+        tower_sessions::Expiry::OnInactivity(time::Duration::days(30)),
+    )
+    .await?;
 
     Ok(user.full_name)
 }

@@ -165,6 +165,10 @@ fn migration_files_end_with_user_version() {
         "PRAGMA user_version = 59;"
     );
     assert_eq!(last_line("V063__im_rooms.sql"), "PRAGMA user_version = 63;");
+    assert_eq!(
+        last_line("V064__session_epoch.sql"),
+        "PRAGMA user_version = 64;"
+    );
 }
 
 fn seed_room(conn: &Connection) {

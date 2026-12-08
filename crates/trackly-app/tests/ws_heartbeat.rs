@@ -271,3 +271,59 @@ async fn client_ping_gets_pong_and_garbage_is_ignored() {
     .await
     .expect("exceeded 30s");
 }
+
+/// T-47-11-01: живой сокет отключённого закрывается на ближайшем ping, а чужой остаётся.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn socket_of_disabled_user_is_closed() {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let (ctx, _d, admin_cookie) = world().await;
+        let uid = seed_user(&ctx, "hb_off", "Иванов И.И.", "manager").await;
+        let c = cookie(&ctx, uid, Role::Manager).await;
+        // Длинный idle: закрыть сокет может только проверка доступа.
+        let addr = serve_with_timings(
+            &ctx,
+            Some(WsTimings {
+                ping_interval: PING,
+                idle_timeout: Duration::from_secs(60),
+            }),
+        )
+        .await;
+        let mut ws = connect(addr, &c).await;
+        let mut other = connect(addr, &admin_cookie).await;
+        frame(&mut ws, "hello").await;
+        frame(&mut other, "hello other").await;
+        // Пока активен — несколько проверок проходят, сокет жив.
+        tokio::time::sleep(PING * 4).await;
+        ws.send(TMessage::Text(r#"{"type":"ping"}"#.into()))
+            .await
+            .unwrap();
+        assert_eq!(frame(&mut ws, "pong").await["type"], "pong");
+
+        ctx.writer
+            .execute(move |conn| {
+                conn.execute("UPDATE users SET is_active = 0 WHERE id = ?1", [uid])
+                    .map_err(trackly_infra::error_conversions::map_rusqlite)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let closed = tokio::time::timeout(Duration::from_secs(5), async {
+            while let Some(Ok(m)) = ws.next().await {
+                if matches!(m, TMessage::Close(_)) {
+                    break;
+                }
+            }
+        })
+        .await;
+        assert!(closed.is_ok(), "сокет отключённого не закрыт за 5 с");
+
+        other
+            .send(TMessage::Text(r#"{"type":"ping"}"#.into()))
+            .await
+            .unwrap();
+        assert_eq!(frame(&mut other, "other pong").await["type"], "pong");
+        ctx.shutdown.cancel();
+    })
+    .await
+    .expect("exceeded 30s");
+}

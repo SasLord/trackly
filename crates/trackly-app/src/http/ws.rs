@@ -35,6 +35,11 @@
 //! внешняя отмена hyper-соединения до него не доходит. Подробности — в докблоке
 //! функции (отладочная сессия `ws-disconnect-toast-no-show`).
 //!
+//! ## Отзыв доступа (T-47-11-01)
+//!
+//! На каждом `ping_tick` проверяется, что пользователь всё ещё активен и поколение его
+//! сессий не изменилось; иначе сокет закрывается. Сбой чтения БД соединение не рвёт.
+//!
 //! ## Сигналы IM (Phase 43 D-04)
 //!
 //! Отдельная ветка `select!`: `{"type":"im_changed","conversationId":N,"rev":M}` из
@@ -64,10 +69,12 @@ use tower_sessions::Session;
 
 use crate::context::AppCtx;
 use crate::dto::printer::WsEvent;
-use crate::http::auth::session_identity;
+use crate::http::auth::{session_epoch, session_identity};
 use crate::server::ServerShutdown;
+use crate::services::auth::AuthService;
 use crate::services::im_hub::{ImHub, ImSignal};
 use trackly_core::auth::Identity;
+use trackly_core::error::AppError;
 
 /// Сколько ждём отправку прощального Close-кадра при остановке сервера.
 /// Не «сколько нужно», а «сколько не жалко»: кадр — вежливость, а не условие
@@ -174,6 +181,13 @@ pub async fn ws_handler(
             .map(|uid| ctx.link_hub.register(&device_id, uid)),
         _ => None,
     };
+    // Нечитаемая отметка даёт -1: ни с каким поколением не совпадёт.
+    let epoch = session_epoch(&session).await.unwrap_or(-1);
+    let access = identity.user_id.map(|user_id| AccessCheck {
+        auth: ctx.auth.clone(),
+        user_id,
+        epoch,
+    });
     let rx = ctx.ws_broadcast.subscribe();
     // D-04: канал IM только у пользователя с личностью (у системного администратора
     // десктопа user_id нет — ветка IM для него неактивна).
@@ -188,13 +202,31 @@ pub async fn ws_handler(
     }
     ws.on_upgrade(move |socket| async move {
         handle_ws_socket(
-            socket, identity, rx, im_rx, im_hub, shutdown, link_reg, timings,
+            socket, identity, rx, im_rx, im_hub, shutdown, link_reg, access, timings,
         )
         .await;
         if let Some(link) = presence {
             link.notify_device_change();
         }
     })
+}
+
+/// Проверка, что сессия, по которой открыт сокет, ещё действует.
+struct AccessCheck {
+    auth: Arc<AuthService>,
+    user_id: i64,
+    epoch: i64,
+}
+
+impl AccessCheck {
+    async fn is_revoked(&self) -> bool {
+        match self.auth.session_state(self.user_id).await {
+            Ok(state) => state.epoch != self.epoch,
+            Err(AppError::NotFound { .. }) => true,
+            // Сбой БД — не повод рвать соединение (как в refresh_session_role).
+            Err(_) => false,
+        }
+    }
 }
 
 /// WebSocket connection loop.
@@ -219,7 +251,7 @@ pub async fn ws_handler(
 /// открытым, браузерный `ws.onclose` не наступал, и тост D-18 «Соединение с
 /// сервером потеряно» не показывался НИКОГДА (отладочная сессия
 /// `ws-disconnect-toast-no-show`, GAP-1 фазы 41.7).
-// Восемь аргументов: каждый — независимый источник завершения/сигналов соединения.
+// Девять аргументов: каждый — независимый источник завершения/сигналов соединения.
 #[allow(clippy::too_many_arguments)]
 async fn handle_ws_socket(
     socket: WebSocket,
@@ -229,13 +261,18 @@ async fn handle_ws_socket(
     im_hub: Arc<ImHub>,
     shutdown: Option<CancellationToken>,
     link_reg: Option<LinkRegistration>,
+    access: Option<AccessCheck>,
     timings: WsTimings,
 ) {
-    ws_loop(socket, identity, rx, im_rx, shutdown, link_reg, timings).await;
+    ws_loop(
+        socket, identity, rx, im_rx, shutdown, link_reg, access, timings,
+    )
+    .await;
     // Подписка IM снимается при любом выходе; пустые каналы чистятся.
     im_hub.prune();
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn ws_loop(
     mut socket: WebSocket,
     identity: Identity,
@@ -243,6 +280,7 @@ async fn ws_loop(
     mut im_rx: Option<broadcast::Receiver<ImSignal>>,
     shutdown: Option<CancellationToken>,
     link_reg: Option<LinkRegistration>,
+    access: Option<AccessCheck>,
     timings: WsTimings,
 ) {
     let (link_cancel, mut link_signals) = match link_reg {
@@ -341,6 +379,16 @@ async fn ws_loop(
                 break;
             }
             _ = ping_tick.tick() => {
+                if let Some(check) = &access {
+                    if check.is_revoked().await {
+                        let _ = tokio::time::timeout(
+                            CLOSE_SEND_TIMEOUT,
+                            socket.send(Message::Close(None)),
+                        )
+                        .await;
+                        break;
+                    }
+                }
                 if !send_msg(&mut socket, Message::Ping(Vec::new().into())).await {
                     break;
                 }

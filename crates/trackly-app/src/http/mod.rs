@@ -75,25 +75,26 @@ async fn refresh_session_role(
 ) -> Response {
     if let Ok(Some(si)) = session.get::<SessionIdentity>("identity").await {
         if let Some(uid) = si.user_id {
-            match ctx.auth.get_user_by_id(uid).await {
-                Ok(user) => {
-                    if !user.is_active {
-                        // Отключённый: cookie мертва, дальше запрос идёт без identity.
+            match ctx.auth.session_state(uid).await {
+                Ok(state) => {
+                    if auth::session_epoch(&session).await.ok() != Some(state.epoch) {
+                        // С момента входа пользователя отключали или удаляли (T-47-11-01):
+                        // повторное включение старую cookie не оживляет.
                         let _ = session.flush().await;
-                    } else if user.role != si.role {
+                    } else if state.role != si.role {
                         let _ = session
                             .insert(
                                 "identity",
                                 SessionIdentity {
                                     user_id: Some(uid),
-                                    role: user.role,
+                                    role: state.role,
                                 },
                             )
                             .await;
                     }
                 }
                 Err(trackly_core::error::AppError::NotFound { .. }) => {
-                    // Удалённый (deleted_at_utc): то же, что отключённый.
+                    // Отключён или удалён: cookie мертва, дальше запрос идёт без identity.
                     let _ = session.flush().await;
                 }
                 // Любой иной сбой (диск, БД) сессию не трогает.

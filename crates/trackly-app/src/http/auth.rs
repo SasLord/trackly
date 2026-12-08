@@ -105,6 +105,19 @@ impl TryFrom<SessionIdentity> for Identity {
 // Session identity helpers
 // ---------------------------------------------------------------------------
 
+/// Ключ сессии с поколением пользователя (`users.session_epoch`) на момент входа.
+pub const SESSION_EPOCH_KEY: &str = "session_epoch";
+
+/// Поколение, с которым выдана сессия. Сессия без отметки (до V064) — поколение 0.
+/// Нечитаемое значение — ошибка: вызывающий обязан считать сессию недействительной.
+pub async fn session_epoch(session: &Session) -> Result<i64, AppError> {
+    session
+        .get::<i64>(SESSION_EPOCH_KEY)
+        .await
+        .map(Option::unwrap_or_default)
+        .map_err(|_| AppError::Unauthorized)
+}
+
 /// Загрузить Identity из session. Возвращает Unauthorized если сессия не содержит identity.
 pub async fn session_identity(session: &Session) -> Result<Identity, AppError> {
     let si = session
@@ -122,10 +135,17 @@ pub async fn session_identity(session: &Session) -> Result<Identity, AppError> {
 /// Выдать сессию аутентифицированному пользователю: flush (T-05-SF) → insert identity →
 /// expiry. Общая часть `build_auth_login` и входов Link; порядок шагов не менять.
 pub async fn establish_session(
+    ctx: &AppCtx,
     session: &Session,
     user: &UserDto,
     expiry: tower_sessions::Expiry,
 ) -> Result<(), AppError> {
+    // Пользователя могли отключить между проверкой пароля и этой строкой.
+    let epoch = match ctx.auth.session_state(user.id).await {
+        Ok(state) => state.epoch,
+        Err(AppError::NotFound { .. }) => return Err(AppError::Unauthorized),
+        Err(e) => return Err(e),
+    };
     // T-05-SF: flush BEFORE insert (session fixation prevention).
     session.flush().await.map_err(|e| AppError::Internal {
         source_chain: format!("session flush (login): {e}"),
@@ -147,6 +167,12 @@ pub async fn establish_session(
         .await
         .map_err(|e| AppError::Internal {
             source_chain: format!("session insert (login): {e}"),
+        })?;
+    session
+        .insert(SESSION_EPOCH_KEY, epoch)
+        .await
+        .map_err(|e| AppError::Internal {
+            source_chain: format!("session insert (epoch): {e}"),
         })?;
     session.set_expiry(Some(expiry));
     Ok(())
@@ -185,7 +211,7 @@ pub async fn build_auth_login(
     } else {
         tower_sessions::Expiry::OnSessionEnd
     };
-    establish_session(&session, &user, expiry).await?;
+    establish_session(ctx, &session, &user, expiry).await?;
 
     Ok(user)
 }

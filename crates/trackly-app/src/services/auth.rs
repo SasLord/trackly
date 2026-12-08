@@ -178,6 +178,13 @@ fn normalize_login_for_admin_check(login: &str) -> String {
 // AuthService
 // ---------------------------------------------------------------------------
 
+/// То, с чем сверяется сессия на каждом запросе (см. [`AuthService::session_state`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionState {
+    pub role: String,
+    pub epoch: i64,
+}
+
 /// Application service для аутентификации и управления пользователями.
 ///
 /// `Arc`-wrapped fields → Clone O(1) (Tauri State + axum State).
@@ -1669,6 +1676,37 @@ impl AuthService {
         .await
         .map_err(|e| AppError::Internal {
             source_chain: format!("spawn_blocking get_user_by_id: {e}"),
+        })?
+    }
+
+    /// Текущие роль и поколение сессий годного (активного, не удалённого) пользователя
+    /// (T-47-11-01). Отключённый или удалённый — `NotFound`.
+    pub async fn session_state(&self, id: i64) -> Result<SessionState, AppError> {
+        let readers = self.readers.clone();
+        tokio::task::spawn_blocking(move || -> Result<SessionState, AppError> {
+            let conn = readers.acquire();
+            let result = conn.query_row(
+                "SELECT role, session_epoch FROM users \
+                 WHERE id = ?1 AND is_active = 1 AND deleted_at_utc IS NULL",
+                rusqlite::params![id],
+                |r| {
+                    Ok(SessionState {
+                        role: r.get(0)?,
+                        epoch: r.get(1)?,
+                    })
+                },
+            );
+            match result {
+                Ok(state) => Ok(state),
+                Err(rusqlite::Error::QueryReturnedNoRows) => {
+                    Err(AppError::NotFound { entity: "user", id })
+                }
+                Err(e) => Err(map_rusqlite(e)),
+            }
+        })
+        .await
+        .map_err(|e| AppError::Internal {
+            source_chain: format!("spawn_blocking session_state: {e}"),
         })?
     }
 

@@ -9,7 +9,7 @@ use im_support::{build_ctx, cookie, cookie_without_user, seed_room, seed_user};
 use serde_json::{json, Value};
 use tower::ServiceExt;
 use trackly_app::context::AppCtx;
-use trackly_app::dto::auth::UserPatch;
+use trackly_app::dto::auth::{UserNew, UserPatch};
 use trackly_core::auth::{Identity, Role};
 
 fn admin() -> Identity {
@@ -206,6 +206,99 @@ async fn no_user_session_and_role_change_unaffected() {
             .await
             .expect("role change");
         assert_all(&w, &w.ck, StatusCode::OK, "role changed").await;
+    })
+    .await
+    .expect("exceeded 60s");
+}
+
+/// Вход настоящим маршрутом: cookie с поколением, а не собранная руками.
+async fn login(ctx: &AppCtx, login: &str, password: &str) -> String {
+    let res = app(ctx)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/auth_login")
+                .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+                    [127, 0, 0, 1],
+                    50000,
+                ))))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({ "req": { "login": login, "password": password, "remember": true } })
+                        .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK, "вход");
+    let raw = res.headers()["set-cookie"].to_str().unwrap();
+    raw.split(';').next().unwrap().to_string()
+}
+
+fn new_user(login: &str, password: &str, role: &str) -> UserNew {
+    UserNew {
+        login: login.to_string(),
+        full_name: "Сидоров С.С.".to_string(),
+        password: password.to_string(),
+        role: role.to_string(),
+        email: None,
+    }
+}
+
+/// T-47-11-01: за время отключения запросов с cookie НЕ было, сессия цела в БД.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn idle_cookie_stays_dead_after_reenable() {
+    tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        let w = world().await;
+        set_active(&w.ctx, w.uid, false).await;
+        set_active(&w.ctx, w.uid, true).await;
+        assert_all(&w, &w.ck, StatusCode::UNAUTHORIZED, "idle re-enabled").await;
+    })
+    .await
+    .expect("exceeded 60s");
+}
+
+/// T-47-11-01, худший случай: удалённый логин создан заново с ролью admin.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn idle_cookie_stays_dead_after_recreate_as_admin() {
+    tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        let w = world().await;
+        remove(&w.ctx, w.uid).await;
+        let revived = w
+            .ctx
+            .auth
+            .create_user(new_user("ivanov", "NewPassw0rd!", "admin"), &admin())
+            .await
+            .expect("create_user");
+        assert_eq!(revived.id, w.uid, "оживлён тот же id — иначе тест пуст");
+        assert_all(&w, &w.ck, StatusCode::UNAUTHORIZED, "recreated").await;
+    })
+    .await
+    .expect("exceeded 60s");
+}
+
+/// После включения новый вход работает (поколение > 0), а следующее отключение гасит и его.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn fresh_login_works_after_reenable_and_dies_on_next_disable() {
+    tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        let w = world().await;
+        let u = w
+            .ctx
+            .auth
+            .create_user(new_user("sidorov", "Passw0rd!1", "employee"), &admin())
+            .await
+            .expect("create_user");
+        set_active(&w.ctx, u.id, false).await;
+        set_active(&w.ctx, u.id, true).await;
+        let ck = login(&w.ctx, "sidorov", "Passw0rd!1").await;
+        let (st, b) = post(&w.ctx, "im_list", &ck, json!({})).await;
+        assert_eq!(st, StatusCode::OK, "новый вход: {b}");
+
+        set_active(&w.ctx, u.id, false).await;
+        set_active(&w.ctx, u.id, true).await;
+        let (st, _) = post(&w.ctx, "im_list", &ck, json!({})).await;
+        assert_eq!(st, StatusCode::UNAUTHORIZED);
     })
     .await
     .expect("exceeded 60s");
