@@ -1,19 +1,46 @@
 // Прокрутка ленты (UI-SPEC §7.4, CHT-08). Чистый TS без импортов: Node-гейт исполняет файл
 // настоящим кодом. Safari не умеет якорение прокрутки, поэтому позицию после вставки сверху
-// восстанавливаем вручную по приросту scrollHeight (на контейнере overflow-anchor: none).
+// восстанавливаем вручную по сдвигу видимого сообщения (на контейнере overflow-anchor: none).
 
 /** Допуск «лента у низа», px. */
 export const NEAR_BOTTOM_PX = 40;
 
 export interface AnchorInput {
-  prevScrollHeight: number;
-  prevScrollTop: number;
-  newScrollHeight: number;
+  /** Положение сообщения-якоря в содержимом ленты до запроса. */
+  prevOffset: number;
+  /** Оно же после вставки. */
+  newOffset: number;
+  /** Текущая прокрутка: за время запроса человек мог уехать. */
+  scrollTop: number;
 }
 
-/** scrollTop после вставки сверху: прежняя позиция плюс прирост высоты. */
+/** scrollTop после вставки сверху: текущая позиция плюс сдвиг якоря. */
 export function anchorScrollTop(a: AnchorInput): number {
-  return a.prevScrollTop + (a.newScrollHeight - a.prevScrollHeight);
+  return a.scrollTop + (a.newOffset - a.prevOffset);
+}
+
+export interface TailChange {
+  /** Сколько сообщений добавилось снизу. */
+  grew: number;
+  /** Среди них есть своё. */
+  ownTail: boolean;
+  /** Только что нажали «Отправить». */
+  sentNow: boolean;
+  /** Добавила подгрузка страницы вниз, а не новое сообщение. */
+  fromPage: boolean;
+  nearBottom: boolean;
+  hasNewer: boolean;
+}
+
+/**
+ * Хвост ленты изменился: ехать вниз, посчитать на «↓» или ничего (§7.4). Дочитанная страница
+ * вниз не тянет: непрочитанное иначе пролетит мимо и отметится прочитанным (D-05).
+ */
+export function tailAction(c: TailChange): 'bottom' | 'count' | 'none' {
+  if (c.sentNow) return 'bottom';
+  if (c.grew === 0 || c.fromPage) return 'none';
+  if (c.ownTail || (c.nearBottom && !c.hasNewer)) return 'bottom';
+  return 'count';
 }
 
 export interface ScrollMetrics {

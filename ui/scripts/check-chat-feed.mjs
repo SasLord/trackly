@@ -9,8 +9,10 @@
 //        группа режется надвое; firstUnreadSeq согласован;
 //   [N2] repositionNewDivider: возврат во вкладку переставляет разделитель, склеивая группы;
 //   [T1] ownTick: ✓/✓✓ только у своих в диалоге;
-//   [S1] anchorScrollTop: позиция после вставки сверху сдвигается на прирост высоты (план 22);
-//   [S2] isNearBottom: допуск 40 px от низа.
+//   [S1] anchorScrollTop: вставка сверху сдвигает ТЕКУЩУЮ позицию на сдвиг якоря (план 22, WR-15);
+//   [S2] isNearBottom: допуск 40 px от низа;
+//   [S3] tailAction: подгруженная страница ленту вниз не тянет (CR-06);
+//   [F2] ключи ленты уникальны и при переводе часов сервера назад (WR-17).
 // Ограничение: чистые функции, не рендер (вид ленты проверяется в приложении).
 //
 // Usage: node scripts/check-chat-feed.mjs [--selftest]
@@ -48,7 +50,7 @@ function toMsgs(fx, rows) {
 function shape(items) {
   return items.map((it) => {
     if (it.type === 'group') return `grp:${it.firstId}-${it.lastId}`;
-    return it.key;
+    return it.type === 'day' ? `day:${it.dayKey}` : it.key;
   });
 }
 
@@ -73,6 +75,7 @@ async function runCases(overrides) {
   for (const c of fx.feed) {
     const items = build(c);
     eq('F1', c.name, shape(items), c.want);
+    eq('F2', `${c.name} (ключи)`, new Set(items.map((i) => i.key)).size, items.length);
     if (c.showAuthor)
       eq(
         'F1',
@@ -96,17 +99,21 @@ async function runCases(overrides) {
   }
   const scroll = await import(pathToFileURL(path.join(POL, 'scroll.ts')).href);
   for (const c of fx.scroll.anchor) {
-    const [prevScrollHeight, prevScrollTop, newScrollHeight] = c.in;
-    eq(
-      'S1',
-      c.name,
-      scroll.anchorScrollTop({ prevScrollHeight, prevScrollTop, newScrollHeight }),
-      c.want,
-    );
+    const [prevOffset, newOffset, scrollTop] = c.in;
+    eq('S1', c.name, scroll.anchorScrollTop({ prevOffset, newOffset, scrollTop }), c.want);
   }
   for (const c of fx.scroll.nearBottom) {
     const [scrollHeight, scrollTop, clientHeight] = c.m;
     eq('S2', c.name, scroll.isNearBottom({ scrollHeight, scrollTop, clientHeight }), c.want);
+  }
+  for (const c of fx.scroll.tail) {
+    const [grew, ownTail, sentNow, fromPage, nearBottom, hasNewer] = c.in;
+    eq(
+      'S3',
+      c.name,
+      scroll.tailAction({ grew, ownTail, sentNow, fromPage, nearBottom, hasNewer }),
+      c.want,
+    );
   }
   eq('S2', 'константа допуска', scroll.NEAR_BOTTOM_PX, 40);
   return bad;
@@ -116,9 +123,30 @@ const MUTANTS = [
   {
     name: 'якорь: знак прироста',
     file: REL_S,
-    from: 'return a.prevScrollTop + (a.newScrollHeight - a.prevScrollHeight);',
-    to: 'return a.prevScrollTop - (a.newScrollHeight - a.prevScrollHeight);',
+    from: 'return a.scrollTop + (a.newOffset - a.prevOffset);',
+    to: 'return a.scrollTop - (a.newOffset - a.prevOffset);',
     expect: 'S1',
+  },
+  {
+    name: 'подгруженная страница тянет вниз (CR-06)',
+    file: REL_S,
+    from: 'if (c.grew === 0 || c.fromPage)',
+    to: 'if (c.grew === 0)',
+    expect: 'S3',
+  },
+  {
+    name: 'новое сообщение при прокрутке вверх тянет вниз',
+    file: REL_S,
+    from: '(c.nearBottom && !c.hasNewer)',
+    to: '!c.hasNewer',
+    expect: 'S3',
+  },
+  {
+    name: 'ключ дня без id (WR-17)',
+    file: REL_F,
+    from: '`day:${dayKey(m.createdAtUtc)}:${m.id}`',
+    to: '`day:${dayKey(m.createdAtUtc)}`',
+    expect: 'F2',
   },
   {
     name: 'допуск у низа 40 -> 4',

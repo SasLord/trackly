@@ -5,9 +5,15 @@
   import LkSpinner from '@trackly/link-design/LkSpinner.svelte';
   import { getChatHost } from '../host';
   import { buildFeed, placeNewDivider } from '../policies/feed';
-  import { anchorScrollTop, isNearBottom } from '../policies/scroll';
+  import { anchorScrollTop, isNearBottom, tailAction } from '../policies/scroll';
   import { attachReadObserver } from '../readObserver';
-  import { chatMessages, loadNewer, loadOlder, setAtBottom } from '../stores/messages.svelte';
+  import {
+    chatMessages,
+    jumpToLatest,
+    loadNewer,
+    loadOlder,
+    setAtBottom,
+  } from '../stores/messages.svelte';
   import { chatPending } from '../stores/pending.svelte';
   import { chatRead, readTrackerApi } from '../stores/readTracker.svelte';
   import type { ImConversation } from '../types';
@@ -45,6 +51,10 @@
   let prevTailSeq: number | null = null;
   let prevPendingCount = 0;
   let paging = false;
+  /** Идёт подгрузка вниз: её сообщения ленту не прокручивают. */
+  let pagingNewer = false;
+  /** Начальная позиция задана: до того изменение размера ленту не двигает. */
+  let positioned = false;
 
   // Отдельный $derived: объект беседы меняется при каждом обновлении списка, id — нет.
   const convId = $derived(conversation?.id ?? null);
@@ -107,21 +117,41 @@
       el !== null && el.getBoundingClientRect().bottom < listEl.getBoundingClientRect().top;
   }
 
+  /** Положение сообщения в содержимом ленты (от её начала); null — сообщения нет. */
+  function offsetOf(el: Element | null): number | null {
+    if (!el || !listEl) return null;
+    return el.getBoundingClientRect().top - listEl.getBoundingClientRect().top + listEl.scrollTop;
+  }
+
+  /** Первое видимое сообщение: за него держится позиция при вставке сверху. */
+  function visibleAnchor(): { seq: string; offset: number } | null {
+    if (!listEl) return null;
+    const top = listEl.getBoundingClientRect().top;
+    for (const el of listEl.querySelectorAll<HTMLElement>('[data-seq]')) {
+      if (el.getBoundingClientRect().bottom <= top) continue;
+      const offset = offsetOf(el);
+      return offset === null ? null : { seq: el.dataset.seq ?? '', offset };
+    }
+    return null;
+  }
+
   /** Подгрузка вверх с сохранением позиции: Safari якорение не умеет (overflow-anchor: none). */
   async function pageOlder(): Promise<void> {
     if (!listEl || paging || !chatMessages.hasOlder || chatMessages.loading) return;
     paging = true;
-    const prevScrollHeight = listEl.scrollHeight;
-    const prevScrollTop = listEl.scrollTop;
+    const anchor = visibleAnchor();
     try {
       await loadOlder();
       await tick();
-      if (listEl && listEl.scrollHeight !== prevScrollHeight) {
-        listEl.scrollTop = anchorScrollTop({
-          prevScrollHeight,
-          prevScrollTop,
-          newScrollHeight: listEl.scrollHeight,
-        });
+      if (listEl && anchor) {
+        const newOffset = offsetOf(listEl.querySelector(`[data-seq="${anchor.seq}"]`));
+        if (newOffset !== null && newOffset !== anchor.offset) {
+          listEl.scrollTop = anchorScrollTop({
+            prevOffset: anchor.offset,
+            newOffset,
+            scrollTop: listEl.scrollTop,
+          });
+        }
       }
     } finally {
       paging = false;
@@ -132,11 +162,19 @@
   async function pageNewer(): Promise<void> {
     if (paging || !chatMessages.hasNewer || chatMessages.loading) return;
     paging = true;
+    pagingNewer = true;
+    const before = prevTailSeq;
     try {
       await loadNewer();
+      // Эффект хвоста обязан отработать, пока pagingNewer ещё стоит.
+      await tick();
     } finally {
       paging = false;
+      pagingNewer = false;
     }
+    measure();
+    // Страница оказалась короткой, и до низа всё ещё рядом: прокрутки не будет, грузим дальше.
+    if (nearBottom && prevTailSeq !== before) void pageNewer();
   }
 
   /** Лента короче области: прокрутки нет, значит подгружаем историю сами. */
@@ -156,10 +194,15 @@
     measure();
   }
 
-  function jumpDown(): void {
+  async function jumpDown(): Promise<void> {
+    // Хвоста в окне нет: сначала последняя страница, потом прокрутка.
+    if (chatMessages.hasNewer) {
+      await jumpToLatest();
+      await tick();
+    }
     newCount = 0;
     scrollToBottom();
-    if (chatMessages.hasNewer) void pageNewer();
+    measure();
   }
 
   // Другая беседа: прокрутка начинается заново.
@@ -167,6 +210,7 @@
     void convId;
     untrack(() => {
       initialDone = false;
+      positioned = false;
       prevTailSeq = null;
       prevPendingCount = 0;
       newCount = 0;
@@ -187,6 +231,7 @@
       prevPendingCount = pending.length;
       void tick().then(() => {
         if (!scrollToDivider()) scrollToBottom();
+        positioned = true;
         measure();
         fillIfShort();
       });
@@ -212,12 +257,20 @@
       }
       prevTailSeq = tail ?? prevTailSeq;
       prevPendingCount = pendingCount;
-      if (sentNow || ownTail || (grew > 0 && nearBottom && !chatMessages.hasNewer)) {
+      const act = tailAction({
+        grew,
+        ownTail,
+        sentNow,
+        fromPage: pagingNewer,
+        nearBottom,
+        hasNewer: chatMessages.hasNewer,
+      });
+      if (act === 'bottom') {
         void tick().then(() => {
           scrollToBottom();
           measure();
         });
-      } else if (grew > 0) {
+      } else if (act === 'count') {
         newCount += grew;
       }
     });
@@ -225,7 +278,18 @@
 
   onMount(() => {
     if (!listEl) return;
-    return attachReadObserver(listEl, readTrackerApi);
+    const detach = attachReadObserver(listEl, readTrackerApi);
+    // Появилось или выросло поле ввода: лента у низа остаётся у низа.
+    const ro = new ResizeObserver(() => {
+      if (!positioned) return;
+      if (nearBottom && !chatMessages.hasNewer) scrollToBottom();
+      else measure();
+    });
+    ro.observe(listEl);
+    return () => {
+      ro.disconnect();
+      detach();
+    };
   });
 </script>
 
@@ -277,7 +341,13 @@
       {/each}
     {/if}
   </div>
-  <JumpButtons {showUnread} {showDown} {newCount} onunread={jumpUnread} ondown={jumpDown} />
+  <JumpButtons
+    {showUnread}
+    {showDown}
+    {newCount}
+    onunread={jumpUnread}
+    ondown={() => void jumpDown()}
+  />
 </div>
 
 <style>

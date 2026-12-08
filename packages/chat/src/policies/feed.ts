@@ -74,7 +74,8 @@ export function buildFeed(messages: ImMessage[], _opts: FeedOpts): FeedItem[] {
     if (prev === null || !sameDay(prev.createdAtUtc, m.createdAtUtc)) {
       out.push({
         type: 'day',
-        key: `day:${dayKey(m.createdAtUtc)}`,
+        // Дата может повториться (часы сервера переводили назад): ключ — с id сообщения.
+        key: `day:${dayKey(m.createdAtUtc)}:${m.id}`,
         dayKey: dayKey(m.createdAtUtc),
         tsSec: m.createdAtUtc,
       });
