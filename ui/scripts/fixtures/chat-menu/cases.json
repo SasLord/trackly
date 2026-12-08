@@ -9,20 +9,9 @@
         "myRole": "member"
       },
       "want": [
-        [
-          "pin",
-          "Закрепить беседу"
-        ],
-        [
-          "members",
-          "Участники"
-        ],
-        [
-          "leave",
-          "Покинуть комнату",
-          "danger",
-          "sep"
-        ]
+        ["pin", "Закрепить беседу"],
+        ["members", "Участники"],
+        ["leave", "Покинуть комнату", "danger", "sep"]
       ]
     },
     {
@@ -32,20 +21,9 @@
         "pinnedAtUtc": 100
       },
       "want": [
-        [
-          "unpin",
-          "Открепить беседу"
-        ],
-        [
-          "members",
-          "Участники"
-        ],
-        [
-          "leave",
-          "Покинуть комнату",
-          "danger",
-          "sep"
-        ]
+        ["unpin", "Открепить беседу"],
+        ["members", "Участники"],
+        ["leave", "Покинуть комнату", "danger", "sep"]
       ]
     },
     {
@@ -53,12 +31,7 @@
       "conv": {
         "kind": "dialog"
       },
-      "want": [
-        [
-          "pin",
-          "Закрепить беседу"
-        ]
-      ]
+      "want": [["pin", "Закрепить беседу"]]
     },
     {
       "name": "диалог, собеседник отключён",
@@ -67,12 +40,7 @@
         "readOnlyReason": "peer_disabled",
         "pinnedAtUtc": 5
       },
-      "want": [
-        [
-          "unpin",
-          "Открепить беседу"
-        ]
-      ]
+      "want": [["unpin", "Открепить беседу"]]
     },
     {
       "name": "вышедший из комнаты",
@@ -81,14 +49,8 @@
         "readOnlyReason": "left"
       },
       "want": [
-        [
-          "pin",
-          "Закрепить беседу"
-        ],
-        [
-          "hide",
-          "Убрать из списка"
-        ]
+        ["pin", "Закрепить беседу"],
+        ["hide", "Убрать из списка"]
       ]
     },
     {
@@ -98,14 +60,8 @@
         "readOnlyReason": "archived"
       },
       "want": [
-        [
-          "pin",
-          "Закрепить беседу"
-        ],
-        [
-          "members",
-          "Участники"
-        ]
+        ["pin", "Закрепить беседу"],
+        ["members", "Участники"]
       ]
     }
   ],
@@ -248,20 +204,14 @@
             "fullName": "Сидорова А.В.",
             "isAuthor": false,
             "isMe": false,
-            "actions": [
-              "remove",
-              "makeAuthor"
-            ]
+            "actions": ["remove", "makeAuthor"]
           },
           {
             "userId": 3,
             "fullName": "Петров П.П.",
             "isAuthor": false,
             "isMe": false,
-            "actions": [
-              "remove",
-              "makeAuthor"
-            ]
+            "actions": ["remove", "makeAuthor"]
           }
         ]
       }

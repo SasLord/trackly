@@ -9,9 +9,12 @@
   let {
     conversation,
     actions,
+    onsubtitle,
   }: {
     conversation: ImConversation;
     actions?: Snippet<[ImConversation]>;
+    /** Щелчок по строке «N участников» (открыть панель участников). */
+    onsubtitle?: () => void;
   } = $props();
 
   const isRoom = $derived(conversation.kind === 'room');
@@ -34,7 +37,11 @@
   <Avatar kind={isRoom ? 'room' : 'person'} name={title} id={avatarId} size={32} />
   <div class="txt">
     <h2 class="title">{title}</h2>
-    <div class="sub">{subtitle}</div>
+    {#if onsubtitle && isRoom}
+      <button type="button" class="sub link" onclick={onsubtitle}>{subtitle}</button>
+    {:else}
+      <div class="sub">{subtitle}</div>
+    {/if}
   </div>
   <div class="actions">
     {@render actions?.(conversation)}
@@ -72,6 +79,24 @@
   .sub {
     font-size: var(--lk-fs-caption);
     color: var(--lk-text-2);
+  }
+
+  .link {
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
+    font: inherit;
+    font-size: var(--lk-fs-caption);
+  }
+
+  .link:hover {
+    text-decoration: underline;
+  }
+
+  .link:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--lk-focus);
   }
 
   .actions {

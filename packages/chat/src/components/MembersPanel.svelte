@@ -1,0 +1,327 @@
+<script lang="ts">
+  import { onDestroy, onMount } from 'svelte';
+  import Avatar from '@trackly/link-design/Avatar.svelte';
+  import Icon from '@trackly/link-design/Icon.svelte';
+  import LkButton from '@trackly/link-design/LkButton.svelte';
+  import LkConfirm from '@trackly/link-design/LkConfirm.svelte';
+  import LkMenu from '@trackly/link-design/LkMenu.svelte';
+  import { parseAppError } from '@trackly/transport/errors';
+  import { getChatHost } from '../host';
+  import {
+    ACTION_LABELS,
+    memberActions,
+    removeConfirm,
+    transferConfirm,
+    type MemberAction,
+    type MemberRow,
+  } from '../policies/memberActions';
+  import { isUnauthorized } from '../policies/sendPolicy';
+  import { loadConversations } from '../stores/conversations.svelte';
+  import { chatMembers, clearMembers, loadMembers } from '../stores/membership.svelte';
+  import { showChatToast } from '../toast.svelte';
+  import type { ImConversation } from '../types';
+  import AddMembersModal from './AddMembersModal.svelte';
+
+  // Панель «Участники» (UI-SPEC §6.4.2, D-14): состав комнаты; Автору — добавление, исключение,
+  // передача роли. Все видят «Покинуть комнату». Права на сервере проверяются независимо.
+  let {
+    conversation,
+    onclose,
+    onleave,
+  }: {
+    conversation: ImConversation;
+    onclose: () => void;
+    /** «Покинуть комнату»: то же подтверждение, что в меню беседы (его показывает ChatShell). */
+    onleave: (c: ImConversation) => void;
+  } = $props();
+
+  let panelEl = $state<HTMLElement | null>(null);
+  let adding = $state(false);
+  let menu = $state<{ row: MemberRow; anchor: HTMLElement } | null>(null);
+  let confirming = $state<{ kind: MemberAction; row: MemberRow } | null>(null);
+
+  const meId = $derived(getChatHost().userId());
+  const view = $derived(memberActions(conversation, chatMembers.list, meId));
+  const count = $derived(chatMembers.list.length);
+  const canLeave = $derived(conversation.readOnlyReason !== 'archived');
+  const confirmTexts = $derived(
+    confirming
+      ? confirming.kind === 'remove'
+        ? removeConfirm(confirming.row.fullName)
+        : transferConfirm(confirming.row.fullName)
+      : null,
+  );
+
+  function fail(e: unknown): void {
+    if (isUnauthorized(e)) getChatHost().onUnauthorized?.();
+    showChatToast('error', parseAppError(e).message || 'Не удалось выполнить действие');
+  }
+
+  async function refresh(): Promise<void> {
+    await Promise.all([loadMembers(conversation.id), loadConversations()]);
+  }
+
+  async function doConfirm(): Promise<void> {
+    const c = confirming;
+    if (!c) return;
+    try {
+      if (c.kind === 'remove') {
+        await getChatHost().call('im_member_remove', {
+          conversationId: conversation.id,
+          userId: c.row.userId,
+        });
+      } else {
+        await getChatHost().call('im_transfer_author', {
+          conversationId: conversation.id,
+          userId: c.row.userId,
+        });
+      }
+      confirming = null;
+      await refresh();
+    } catch (e) {
+      confirming = null;
+      fail(e);
+    }
+  }
+
+  function onselect(id: string): void {
+    const m = menu;
+    menu = null;
+    if (m && (id === 'remove' || id === 'makeAuthor')) confirming = { kind: id, row: m.row };
+  }
+
+  function onKey(e: KeyboardEvent): void {
+    if (e.key === 'Escape' && !e.defaultPrevented) {
+      e.preventDefault();
+      onclose();
+    }
+  }
+
+  onMount(() => {
+    void loadMembers(conversation.id);
+    panelEl?.focus();
+  });
+  onDestroy(() => clearMembers());
+</script>
+
+<div
+  role="dialog"
+  class="panel"
+  bind:this={panelEl}
+  tabindex="-1"
+  aria-label="Участники"
+  data-members-panel
+  onkeydown={onKey}
+>
+  <header class="head">
+    <h3 class="ttl">Участники{chatMembers.loaded ? ` · ${count}` : ''}</h3>
+    <button type="button" class="x" aria-label="Закрыть" onclick={onclose}>
+      <Icon name="close" size={18} />
+    </button>
+  </header>
+
+  {#if view.canAdd}
+    <div class="add">
+      <LkButton variant="secondary" onclick={() => (adding = true)}>Добавить участников</LkButton>
+    </div>
+  {/if}
+
+  <div class="list">
+    {#each view.rows as row (row.userId)}
+      <div class="row" data-member={row.userId}>
+        <Avatar name={row.fullName} id={row.userId} size={32} />
+        <span class="nm">{row.fullName}</span>
+        {#if row.isAuthor}<span class="badge">Автор</span>{/if}
+        {#if row.isMe}<span class="me">Вы</span>{/if}
+        {#if row.actions.length > 0}
+          <button
+            type="button"
+            class="x"
+            aria-label={`Действия: ${row.fullName}`}
+            aria-haspopup="menu"
+            onclick={(e) => (menu = { row, anchor: e.currentTarget as HTMLElement })}
+          >
+            <Icon name="more" size={18} />
+          </button>
+        {/if}
+      </div>
+    {/each}
+    {#if !chatMembers.loaded}
+      <div class="empty" role="status">
+        {chatMembers.error ? 'Не удалось загрузить участников' : 'Загрузка…'}
+      </div>
+    {:else if count === 0}
+      <div class="empty">В комнате нет участников</div>
+    {/if}
+  </div>
+
+  {#if canLeave}
+    <footer class="foot">
+      <LkButton variant="link" onclick={() => onleave(conversation)}>Покинуть комнату</LkButton>
+    </footer>
+  {/if}
+</div>
+
+{#if menu}
+  {#key menu.row.userId}
+    <LkMenu
+      items={menu.row.actions.map((a) => ({
+        id: a,
+        label: ACTION_LABELS[a],
+        danger: a === 'remove',
+      }))}
+      anchor={menu.anchor}
+      {onselect}
+      onclose={() => (menu = null)}
+      label={`Действия: ${menu.row.fullName}`}
+    />
+  {/key}
+{/if}
+
+<LkConfirm
+  open={confirming !== null}
+  title={confirmTexts?.title ?? ''}
+  text={confirmTexts?.text ?? ''}
+  confirmLabel={confirmTexts?.confirmLabel ?? ''}
+  danger={confirming?.kind === 'remove'}
+  onconfirm={doConfirm}
+  oncancel={() => (confirming = null)}
+/>
+
+<AddMembersModal
+  open={adding}
+  conversationId={conversation.id}
+  {meId}
+  excludeUserIds={chatMembers.list.map((m) => m.userId)}
+  onClose={() => (adding = false)}
+  onadded={refresh}
+/>
+
+<style>
+  .panel {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 5;
+    width: 320px;
+    max-width: 100%;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    background: var(--lk-bg);
+    border-left: 1px solid var(--lk-border);
+    box-shadow: var(--lk-shadow-2);
+    outline: none;
+  }
+
+  @media (max-width: 720px) {
+    .panel {
+      width: 280px;
+    }
+  }
+
+  .head {
+    flex: none;
+    height: 56px;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: var(--lk-space-2);
+    padding: 0 var(--lk-space-3) 0 var(--lk-space-4);
+    border-bottom: 1px solid var(--lk-border);
+  }
+
+  .ttl {
+    flex: 1;
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--lk-text);
+  }
+
+  .x {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    flex: none;
+    border: 0;
+    border-radius: var(--lk-radius-sm);
+    background: transparent;
+    color: var(--lk-text-2);
+    cursor: pointer;
+  }
+
+  .x:hover {
+    background: var(--lk-sunken);
+  }
+
+  .x:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--lk-focus);
+  }
+
+  .add {
+    flex: none;
+    padding: var(--lk-space-3) var(--lk-space-4) 0;
+  }
+
+  .list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: var(--lk-space-2) 0;
+  }
+
+  .row {
+    display: flex;
+    align-items: center;
+    gap: var(--lk-space-2);
+    padding: 6px var(--lk-space-4);
+  }
+
+  .nm {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 14px;
+    color: var(--lk-text);
+  }
+
+  .badge {
+    flex: none;
+    padding: 0 6px;
+    border-radius: var(--lk-radius-sm);
+    background: var(--lk-sunken);
+    color: var(--lk-text-2);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 20px;
+  }
+
+  .me {
+    flex: none;
+    font-size: 12px;
+    color: var(--lk-text-3);
+  }
+
+  .empty {
+    padding: var(--lk-space-4);
+    font-size: var(--lk-fs-caption);
+    color: var(--lk-text-2);
+  }
+
+  .foot {
+    flex: none;
+    padding: var(--lk-space-3) var(--lk-space-4);
+    border-top: 1px solid var(--lk-border);
+  }
+
+  .foot :global(button) {
+    color: var(--lk-danger);
+  }
+</style>

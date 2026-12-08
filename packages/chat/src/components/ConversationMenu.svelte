@@ -63,7 +63,8 @@
     }
   }
 
-  async function askLeave(conv: ImConversation): Promise<void> {
+  /** Показать подтверждение выхода (вызывается и из панели «Участники»). */
+  export async function askLeave(conv: ImConversation): Promise<void> {
     const members = await loadMembers(conv.id);
     const successor = successorOnLeave(members, getChatHost().userId());
     confirming = { conv, text: leaveConfirmText(conv.title ?? '', successor) };

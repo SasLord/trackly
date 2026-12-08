@@ -19,6 +19,7 @@
   import ConversationMenu from './ConversationMenu.svelte';
   import ConversationHeader from './ConversationHeader.svelte';
   import Feed from './Feed.svelte';
+  import MembersPanel from './MembersPanel.svelte';
   import NewChatModal from './NewChatModal.svelte';
   import ReadOnlyBar from './ReadOnlyBar.svelte';
   import SidebarPanel from './SidebarPanel.svelte';
@@ -54,6 +55,10 @@
     anchor: HTMLElement | { x: number; y: number };
   } | null>(null);
 
+  /** Открыта панель «Участники» (беседа — всегда выбранная). */
+  let membersOpen = $state(false);
+  let menuRef = $state<ConversationMenu | null>(null);
+
   let sel = 0;
   let alive = true;
 
@@ -74,6 +79,7 @@
   function closeSelected(): void {
     sel += 1;
     selectedId = null;
+    membersOpen = false;
     feedReady = false;
     draftReady = false;
     stopTracking();
@@ -85,6 +91,7 @@
   async function select(id: number): Promise<void> {
     const mine = ++sel;
     selectedId = id;
+    membersOpen = false;
     feedReady = false;
     draftReady = false;
     stopTracking();
@@ -120,6 +127,16 @@
 
   function openHeaderMenu(c: ImConversation, e: MouseEvent): void {
     menuTarget = { conversation: c, anchor: e.currentTarget as HTMLElement };
+  }
+
+  /** Панель есть только в комнате, из которой не вышли (в диалоге и у вышедшего её нет). */
+  function canShowMembers(c: ImConversation | null): c is ImConversation {
+    return !!c && c.kind === 'room' && c.readOnlyReason !== 'left';
+  }
+
+  function openMembers(c: ImConversation): void {
+    if (c.id !== selectedId) onopen(c);
+    if (canShowMembers(c)) membersOpen = true;
   }
 
   function onLeft(id: number): void {
@@ -172,6 +189,18 @@
 
 {#snippet headerButtons(c: ImConversation)}
   {@render headerActions?.(c)}
+  {#if canShowMembers(c)}
+    <button
+      type="button"
+      class="more"
+      title="Участники"
+      aria-label="Участники"
+      aria-pressed={membersOpen}
+      onclick={() => (membersOpen = !membersOpen)}
+    >
+      <Icon name="group" size={18} />
+    </button>
+  {/if}
   <button
     type="button"
     class="more"
@@ -200,7 +229,11 @@
 
   <section class="area" data-chat-area aria-label="Беседа">
     {#if conversation}
-      <ConversationHeader {conversation} actions={headerButtons} />
+      <ConversationHeader
+        {conversation}
+        actions={headerButtons}
+        onsubtitle={canShowMembers(conversation) ? () => (membersOpen = true) : undefined}
+      />
       <div class="feed">
         {#if feedReady}
           {#key conversation.id}
@@ -220,6 +253,15 @@
           />
         {/key}
       {/if}
+      {#if membersOpen && canShowMembers(conversation)}
+        {#key conversation.id}
+          <MembersPanel
+            {conversation}
+            onclose={() => (membersOpen = false)}
+            onleave={(c) => void menuRef?.askLeave(c)}
+          />
+        {/key}
+      {/if}
     {:else}
       <Feed conversation={null} oncompose={() => (composeOpen = true)} />
     {/if}
@@ -234,9 +276,13 @@
   {onopen}
 />
 <ConversationMenu
+  bind:this={menuRef}
   target={menuTarget}
   onclose={() => (menuTarget = null)}
-  {onmembers}
+  onmembers={(c) => {
+    openMembers(c);
+    onmembers?.(c);
+  }}
   onleft={onLeft}
 />
 <ChatToastHost />
@@ -258,6 +304,7 @@
   }
 
   .area {
+    position: relative;
     flex: 1;
     min-width: 0;
     min-height: 0;
