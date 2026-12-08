@@ -78,7 +78,8 @@ fn main() {
             link_app::commands::link_recheck_pin,
             link_app::commands::link_retry_now,
             link_app::commands::link_form_activity,
-            link_app::commands::link_quit
+            link_app::commands::link_quit,
+            link_app::commands::link_get_prefs
         ])
         .setup(|app| {
             // macOS: без значка в Dock, Link живёт в трее (D-20).

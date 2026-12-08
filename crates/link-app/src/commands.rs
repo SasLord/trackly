@@ -4,6 +4,7 @@
 //! `tests/fixtures/link_commands.json` и константой [`COMMAND_NAMES`].
 
 use link_proto::InviteCode;
+use serde::Serialize;
 use tauri::State;
 
 use crate::authflow::{AuthFlow, AuthResult, Platform};
@@ -27,6 +28,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "link_quit",
     "link_reset_enrollment",
     "link_form_activity",
+    "link_get_prefs",
 ];
 
 /// Проверка кода до любого обращения к сети.
@@ -144,6 +146,55 @@ pub async fn link_retry_sso(rt: State<'_, Runtime>) -> Result<(), LinkCmdError> 
     };
     session.handle.command(Command::External(result)).await;
     Ok(())
+}
+
+/// Настройка оформления Link (D-09): направление A|B|V и значок 1..3.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LinkPrefs {
+    pub direction: String,
+    pub icon: u8,
+}
+
+impl Default for LinkPrefs {
+    fn default() -> Self {
+        Self {
+            direction: "A".to_string(),
+            icon: 3,
+        }
+    }
+}
+
+/// Белый список значений (T-48-30-01): всё прочее заменяется умолчаниями A и 3.
+pub fn normalize_prefs(direction: &serde_json::Value, icon: &serde_json::Value) -> LinkPrefs {
+    let direction = match direction.as_str() {
+        Some(d @ ("A" | "B" | "V")) => d.to_string(),
+        _ => "A".to_string(),
+    };
+    let icon = match icon.as_u64() {
+        Some(i @ 1..=3) => i as u8,
+        _ => 3,
+    };
+    LinkPrefs { direction, icon }
+}
+
+/// Чтение настройки с сервера. Любая ошибка (сеть, 401, разбор) -> умолчания, без показа и записи в журнал.
+pub async fn fetch_prefs(http: &crate::http_client::LinkHttp) -> LinkPrefs {
+    match http
+        .post_json::<_, serde_json::Value>("/api/v1/link_prefs_get", &serde_json::json!({}))
+        .await
+    {
+        Ok(v) => normalize_prefs(&v["direction"], &v["icon"]),
+        Err(_) => LinkPrefs::default(),
+    }
+}
+
+/// D-09: направление и значок после входа. Webview сети не имеет (ADR 0002), настройку не меняет.
+#[tauri::command]
+pub async fn link_get_prefs(rt: State<'_, Runtime>) -> Result<LinkPrefs, ()> {
+    Ok(match rt.session().await {
+        Some(s) => fetch_prefs(&s.http).await,
+        None => LinkPrefs::default(),
+    })
 }
 
 #[tauri::command]
