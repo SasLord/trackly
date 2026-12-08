@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import { mountInIsland } from './portal';
 
   // Меню ДС Link: список действий у кнопки или в точке правого клика. Узел переносится в
   // ближайший .lk-root (не в body): токены и тема острова действуют, изоляция от ДС Trackly
@@ -35,13 +36,6 @@
     if (closed) return;
     closed = true;
     onclose();
-  }
-
-  function mountInIsland(node: HTMLElement) {
-    const root = node.closest('.lk-root');
-    if (root) root.appendChild(node);
-    // Узел вынесен из своего места: Svelte снимает диапазон родительского блока и его не найдёт.
-    return { destroy: () => node.remove() };
   }
 
   function enabled(): HTMLElement[] {

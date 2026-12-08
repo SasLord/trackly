@@ -10,6 +10,8 @@ import type { ImPerson } from '../types';
 
 export const PEOPLE_DEBOUNCE_MS = 250;
 export const PEOPLE_LIMIT = 20;
+/** Выбор людей скрывает уже состоящих в комнате: берём предел сервера, чтобы список не опустел. */
+export const PICKER_LIMIT = 50;
 
 export const chatPeople = $state({
   /** Запрос, для которого лежит results (или который ещё в пути). */
@@ -50,9 +52,9 @@ function isPerson(p: unknown): p is ImPerson {
   );
 }
 
-async function run(query: string, mine: number): Promise<void> {
+async function run(query: string, mine: number, limit: number): Promise<void> {
   try {
-    const res = await getChatHost().call('im_people_search', { query, limit: PEOPLE_LIMIT });
+    const res = await getChatHost().call('im_people_search', { query, limit });
     if (mine !== token) return;
     if (!Array.isArray(res) || !res.every(isPerson)) {
       chatPeople.error = true;
@@ -86,7 +88,7 @@ export function searchPeople(raw: string, allowEmpty = false): void {
   chatPeople.loading = true;
   timer = setTimeout(() => {
     timer = null;
-    void run(query, mine);
+    void run(query, mine, allowEmpty ? PICKER_LIMIT : PEOPLE_LIMIT);
   }, PEOPLE_DEBOUNCE_MS);
 }
 

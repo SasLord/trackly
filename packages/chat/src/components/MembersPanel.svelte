@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte';
+  import { onMount } from 'svelte';
   import Avatar from '@trackly/link-design/Avatar.svelte';
   import Icon from '@trackly/link-design/Icon.svelte';
   import LkButton from '@trackly/link-design/LkButton.svelte';
@@ -16,8 +16,9 @@
     type MemberRow,
   } from '../policies/memberActions';
   import { isUnauthorized } from '../policies/sendPolicy';
-  import { loadConversations } from '../stores/conversations.svelte';
+  import { REFRESH_DEBOUNCE_MS, loadConversations } from '../stores/conversations.svelte';
   import { chatMembers, clearMembers, loadMembers } from '../stores/membership.svelte';
+  import { subscribeFrames } from '../stores/realtime.svelte';
   import { showChatToast } from '../toast.svelte';
   import type { ImConversation } from '../types';
   import AddMembersModal from './AddMembersModal.svelte';
@@ -28,11 +29,14 @@
     conversation,
     onclose,
     onleave,
+    onpickerclose,
   }: {
     conversation: ImConversation;
     onclose: () => void;
     /** «Покинуть комнату»: то же подтверждение, что в меню беседы (его показывает ChatShell). */
     onleave: (c: ImConversation) => void;
+    /** Выбор людей закрыт: он очистил общий поиск людей, сайдбар перезапрашивает свой. */
+    onpickerclose?: () => void;
   } = $props();
 
   let panelEl = $state<HTMLElement | null>(null);
@@ -41,8 +45,12 @@
   let confirming = $state<{ kind: MemberAction; row: MemberRow } | null>(null);
 
   const meId = $derived(getChatHost().userId());
-  const view = $derived(memberActions(conversation, chatMembers.list, meId));
-  const count = $derived(chatMembers.list.length);
+  // Действия идут в conversation.id: чужой состав показывать нельзя.
+  const own = $derived(chatMembers.conversationId === conversation.id);
+  const members = $derived(own ? chatMembers.list : []);
+  const loaded = $derived(own && chatMembers.loaded);
+  const view = $derived(memberActions(conversation, members, meId));
+  const count = $derived(members.length);
   const canLeave = $derived(conversation.readOnlyReason !== 'archived');
   const confirmTexts = $derived(
     confirming
@@ -55,6 +63,11 @@
   function fail(e: unknown): void {
     if (isUnauthorized(e)) getChatHost().onUnauthorized?.();
     showChatToast('error', parseAppError(e).message || 'Не удалось выполнить действие');
+  }
+
+  function closeAdd(): void {
+    adding = false;
+    onpickerclose?.();
   }
 
   async function refresh(): Promise<void> {
@@ -98,10 +111,22 @@
   }
 
   onMount(() => {
-    void loadMembers(conversation.id);
+    const id = conversation.id;
+    void loadMembers(id);
     panelEl?.focus();
+    // Состав мог поменять кто-то другой: сигналы этой беседы перечитывают список.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const off = subscribeFrames((f) => {
+      if (f.type !== 'im_changed' || f.conversationId !== id) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => void loadMembers(id), REFRESH_DEBOUNCE_MS);
+    });
+    return () => {
+      off();
+      clearTimeout(timer);
+      clearMembers(id);
+    };
   });
-  onDestroy(() => clearMembers());
 </script>
 
 <div
@@ -114,7 +139,7 @@
   onkeydown={onKey}
 >
   <header class="head">
-    <h3 class="ttl">Участники{chatMembers.loaded ? ` · ${count}` : ''}</h3>
+    <h3 class="ttl">Участники{loaded ? ` · ${count}` : ''}</h3>
     <button type="button" class="x" aria-label="Закрыть" onclick={onclose}>
       <Icon name="close" size={18} />
     </button>
@@ -146,9 +171,9 @@
         {/if}
       </div>
     {/each}
-    {#if !chatMembers.loaded}
+    {#if !loaded}
       <div class="empty" role="status">
-        {chatMembers.error ? 'Не удалось загрузить участников' : 'Загрузка…'}
+        {own && chatMembers.error ? 'Не удалось загрузить участников' : 'Загрузка…'}
       </div>
     {:else if count === 0}
       <div class="empty">В комнате нет участников</div>
@@ -192,8 +217,8 @@
   open={adding}
   conversationId={conversation.id}
   {meId}
-  excludeUserIds={chatMembers.list.map((m) => m.userId)}
-  onClose={() => (adding = false)}
+  excludeUserIds={members.map((m) => m.userId)}
+  onClose={closeAdd}
   onadded={refresh}
 />
 

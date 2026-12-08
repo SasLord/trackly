@@ -1,8 +1,8 @@
 // .svelte.ts extension REQUIRED — Svelte 5 runes.
 //
 // Участники открытой беседы (im_members_list). Токен гонок: ответ прежнего запроса или
-// прежнего пользователя отбрасывается. Стор общий для меню (преемник Автора) и панели
-// «Участники» (План 32).
+// прежнего пользователя отбрасывается. В стор пишет только панель «Участники» (План 32); меню
+// (преемник Автора) берёт список через fetchMembers, чтобы не подменить состав открытой панели.
 import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
 import { getChatHost } from '../host';
 import type { MenuMember } from '../policies/conversationMenu';
@@ -34,33 +34,36 @@ function isMember(m: unknown): m is MenuMember {
   );
 }
 
-/** Перечитывает участников беседы; возвращает список (пустой при ошибке). */
-export async function loadMembers(conversationId: number): Promise<MenuMember[]> {
+/** Участники беседы без записи в стор (подтверждение выхода); null — не удалось. */
+export async function fetchMembers(conversationId: number): Promise<MenuMember[] | null> {
+  try {
+    const res = await getChatHost().call('im_members_list', { conversationId });
+    return Array.isArray(res) && res.every(isMember) ? res : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Перечитывает участников беседы в стор панели. */
+export async function loadMembers(conversationId: number): Promise<void> {
   const mine = ++token;
   if (chatMembers.conversationId !== conversationId) {
     chatMembers.list = [];
     chatMembers.loaded = false;
   }
   chatMembers.conversationId = conversationId;
-  try {
-    const res = await getChatHost().call('im_members_list', { conversationId });
-    if (mine !== token) return [];
-    if (!Array.isArray(res) || !res.every(isMember)) {
-      chatMembers.error = true;
-      return [];
-    }
+  const res = await fetchMembers(conversationId);
+  if (mine !== token) return;
+  if (res !== null) {
     chatMembers.list = res;
     chatMembers.loaded = true;
-    chatMembers.error = false;
-    return res;
-  } catch {
-    if (mine !== token) return [];
-    chatMembers.error = true;
-    return [];
   }
+  chatMembers.error = res === null;
 }
 
-export function clearMembers(): void {
+/** Очищает стор, если в нём участники этой беседы (панель закрыта). */
+export function clearMembers(conversationId: number): void {
+  if (chatMembers.conversationId !== conversationId) return;
   token += 1;
   chatMembers.conversationId = null;
   chatMembers.list = [];

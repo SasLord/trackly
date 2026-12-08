@@ -12,7 +12,7 @@
   import { chatMessages, closeConversation, openConversation } from '../stores/messages.svelte';
   import { RECONCILE_WAIT_MS, awaitReconcile, reconcileAll } from '../stores/pending.svelte';
   import { startTracking, stopTracking } from '../stores/readTracker.svelte';
-  import { startChatRealtime, stopChatRealtime } from '../stores/realtime.svelte';
+  import { startChatRealtime, stopChatRealtime, subscribeResync } from '../stores/realtime.svelte';
   import type { ImConversation } from '../types';
   import ChatToastHost from './ChatToastHost.svelte';
   import Composer from './Composer.svelte';
@@ -59,6 +59,8 @@
   let membersOpen = $state(false);
   let menuRef = $state<ConversationMenu | null>(null);
 
+  /** Первая загрузка выбранной беседы не удалась: повтор по ресинку и по щелчку. */
+  let openFailed = false;
   let sel = 0;
   let alive = true;
 
@@ -78,6 +80,7 @@
 
   function closeSelected(): void {
     sel += 1;
+    openFailed = false;
     selectedId = null;
     membersOpen = false;
     feedReady = false;
@@ -90,6 +93,7 @@
 
   async function select(id: number): Promise<void> {
     const mine = ++sel;
+    openFailed = false;
     selectedId = id;
     membersOpen = false;
     feedReady = false;
@@ -100,7 +104,10 @@
     if (mine !== sel || !alive) return;
     if (ok) startTracking(id, chatMessages.readSeqAtOpen);
     feedReady = true;
-    if (!ok) return;
+    if (!ok) {
+      openFailed = true;
+      return;
+    }
     // Сверка прошлого сеанса может вернуть текст в черновик: открытие ждёт её, но не дольше таймаута.
     await awaitReconcile(RECONCILE_WAIT_MS);
     if (mine !== sel || !alive) return;
@@ -117,7 +124,7 @@
 
   function onopen(c: ImConversation): void {
     closeCompose();
-    if (c.id === selectedId && feedReady) return;
+    if (c.id === selectedId && feedReady && !openFailed) return;
     void select(c.id);
   }
 
@@ -159,6 +166,9 @@
     startChatRealtime();
     const stopConvs = startChatConversations();
     const stopDrafts = startChatDrafts();
+    const offResync = subscribeResync(() => {
+      if (openFailed && selectedId !== null) void select(selectedId);
+    });
     void (async () => {
       await loadDrafts();
       if (!alive) return;
@@ -180,6 +190,7 @@
       closeDraft();
       closeConversation();
       setOpenConversation(null);
+      offResync();
       stopDrafts();
       stopConvs();
       stopChatRealtime();
@@ -259,6 +270,7 @@
             {conversation}
             onclose={() => (membersOpen = false)}
             onleave={(c) => void menuRef?.askLeave(c)}
+            onpickerclose={() => (requery += 1)}
           />
         {/key}
       {/if}
