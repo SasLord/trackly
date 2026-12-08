@@ -2,42 +2,110 @@
   "items": [
     {
       "name": "комната, участник",
-      "conv": { "kind": "room", "pinnedAtUtc": null, "readOnlyReason": null, "myRole": "member" },
+      "conv": {
+        "kind": "room",
+        "pinnedAtUtc": null,
+        "readOnlyReason": null,
+        "myRole": "member"
+      },
       "want": [
-        ["pin", "Закрепить беседу"],
-        ["members", "Участники"],
-        ["leave", "Покинуть комнату", "danger", "sep"]
+        [
+          "pin",
+          "Закрепить беседу"
+        ],
+        [
+          "members",
+          "Участники"
+        ],
+        [
+          "leave",
+          "Покинуть комнату",
+          "danger",
+          "sep"
+        ]
       ]
     },
     {
       "name": "комната закреплена",
-      "conv": { "kind": "room", "pinnedAtUtc": 100 },
+      "conv": {
+        "kind": "room",
+        "pinnedAtUtc": 100
+      },
       "want": [
-        ["unpin", "Открепить беседу"],
-        ["members", "Участники"],
-        ["leave", "Покинуть комнату", "danger", "sep"]
+        [
+          "unpin",
+          "Открепить беседу"
+        ],
+        [
+          "members",
+          "Участники"
+        ],
+        [
+          "leave",
+          "Покинуть комнату",
+          "danger",
+          "sep"
+        ]
       ]
     },
-    { "name": "диалог", "conv": { "kind": "dialog" }, "want": [["pin", "Закрепить беседу"]] },
+    {
+      "name": "диалог",
+      "conv": {
+        "kind": "dialog"
+      },
+      "want": [
+        [
+          "pin",
+          "Закрепить беседу"
+        ]
+      ]
+    },
     {
       "name": "диалог, собеседник отключён",
-      "conv": { "kind": "dialog", "readOnlyReason": "peer_disabled", "pinnedAtUtc": 5 },
-      "want": [["unpin", "Открепить беседу"]]
+      "conv": {
+        "kind": "dialog",
+        "readOnlyReason": "peer_disabled",
+        "pinnedAtUtc": 5
+      },
+      "want": [
+        [
+          "unpin",
+          "Открепить беседу"
+        ]
+      ]
     },
     {
       "name": "вышедший из комнаты",
-      "conv": { "kind": "room", "readOnlyReason": "left" },
+      "conv": {
+        "kind": "room",
+        "readOnlyReason": "left"
+      },
       "want": [
-        ["pin", "Закрепить беседу"],
-        ["hide", "Убрать из списка"]
+        [
+          "pin",
+          "Закрепить беседу"
+        ],
+        [
+          "hide",
+          "Убрать из списка"
+        ]
       ]
     },
     {
       "name": "архивная комната",
-      "conv": { "kind": "room", "readOnlyReason": "archived" },
+      "conv": {
+        "kind": "room",
+        "readOnlyReason": "archived"
+      },
       "want": [
-        ["pin", "Закрепить беседу"],
-        ["members", "Участники"]
+        [
+          "pin",
+          "Закрепить беседу"
+        ],
+        [
+          "members",
+          "Участники"
+        ]
       ]
     }
   ],
@@ -46,9 +114,24 @@
       "name": "Автор уходит: самый давний из остальных",
       "me": 1,
       "members": [
-        { "userId": 1, "fullName": "Иванов И.И.", "role": "creator", "joinedAtUtc": 10 },
-        { "userId": 3, "fullName": "Петров П.П.", "role": "member", "joinedAtUtc": 30 },
-        { "userId": 2, "fullName": "Сидорова А.В.", "role": "member", "joinedAtUtc": 20 }
+        {
+          "userId": 1,
+          "fullName": "Иванов И.И.",
+          "role": "creator",
+          "joinedAtUtc": 10
+        },
+        {
+          "userId": 3,
+          "fullName": "Петров П.П.",
+          "role": "member",
+          "joinedAtUtc": 30
+        },
+        {
+          "userId": 2,
+          "fullName": "Сидорова А.В.",
+          "role": "member",
+          "joinedAtUtc": 20
+        }
       ],
       "want": "Сидорова А.В."
     },
@@ -56,9 +139,24 @@
       "name": "одинаковое время: меньший userId",
       "me": 1,
       "members": [
-        { "userId": 1, "fullName": "Иванов И.И.", "role": "creator", "joinedAtUtc": 10 },
-        { "userId": 9, "fullName": "Козлов К.К.", "role": "member", "joinedAtUtc": 20 },
-        { "userId": 4, "fullName": "Орлова Н.Н.", "role": "member", "joinedAtUtc": 20 }
+        {
+          "userId": 1,
+          "fullName": "Иванов И.И.",
+          "role": "creator",
+          "joinedAtUtc": 10
+        },
+        {
+          "userId": 9,
+          "fullName": "Козлов К.К.",
+          "role": "member",
+          "joinedAtUtc": 20
+        },
+        {
+          "userId": 4,
+          "fullName": "Орлова Н.Н.",
+          "role": "member",
+          "joinedAtUtc": 20
+        }
       ],
       "want": "Орлова Н.Н."
     },
@@ -66,15 +164,32 @@
       "name": "не Автор: преемника нет",
       "me": 2,
       "members": [
-        { "userId": 1, "fullName": "Иванов И.И.", "role": "creator", "joinedAtUtc": 10 },
-        { "userId": 2, "fullName": "Сидорова А.В.", "role": "member", "joinedAtUtc": 20 }
+        {
+          "userId": 1,
+          "fullName": "Иванов И.И.",
+          "role": "creator",
+          "joinedAtUtc": 10
+        },
+        {
+          "userId": 2,
+          "fullName": "Сидорова А.В.",
+          "role": "member",
+          "joinedAtUtc": 20
+        }
       ],
       "want": null
     },
     {
       "name": "Автор один: преемника нет",
       "me": 1,
-      "members": [{ "userId": 1, "fullName": "Иванов И.И.", "role": "creator", "joinedAtUtc": 10 }],
+      "members": [
+        {
+          "userId": 1,
+          "fullName": "Иванов И.И.",
+          "role": "creator",
+          "joinedAtUtc": 10
+        }
+      ],
       "want": null
     }
   ],
@@ -90,5 +205,242 @@
       "want": "Вы перестанете получать сообщения комнаты «Отдел снабжения». Вернуться можно, если вас снова пригласят."
     }
   ],
-  "title": "Покинуть комнату?"
+  "title": "Покинуть комнату?",
+  "memberActions": [
+    {
+      "name": "Автор живой комнаты",
+      "conv": {
+        "readOnlyReason": null
+      },
+      "members": [
+        {
+          "userId": 1,
+          "fullName": "Иванов И.И.",
+          "role": "creator",
+          "joinedAtUtc": 10
+        },
+        {
+          "userId": 2,
+          "fullName": "Сидорова А.В.",
+          "role": "member",
+          "joinedAtUtc": 20
+        },
+        {
+          "userId": 3,
+          "fullName": "Петров П.П.",
+          "role": "member",
+          "joinedAtUtc": 30
+        }
+      ],
+      "me": 1,
+      "want": {
+        "canAdd": true,
+        "rows": [
+          {
+            "userId": 1,
+            "fullName": "Иванов И.И.",
+            "isAuthor": true,
+            "isMe": true,
+            "actions": []
+          },
+          {
+            "userId": 2,
+            "fullName": "Сидорова А.В.",
+            "isAuthor": false,
+            "isMe": false,
+            "actions": [
+              "remove",
+              "makeAuthor"
+            ]
+          },
+          {
+            "userId": 3,
+            "fullName": "Петров П.П.",
+            "isAuthor": false,
+            "isMe": false,
+            "actions": [
+              "remove",
+              "makeAuthor"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "обычный участник",
+      "conv": {},
+      "members": [
+        {
+          "userId": 1,
+          "fullName": "Иванов И.И.",
+          "role": "creator",
+          "joinedAtUtc": 10
+        },
+        {
+          "userId": 2,
+          "fullName": "Сидорова А.В.",
+          "role": "member",
+          "joinedAtUtc": 20
+        },
+        {
+          "userId": 3,
+          "fullName": "Петров П.П.",
+          "role": "member",
+          "joinedAtUtc": 30
+        }
+      ],
+      "me": 2,
+      "want": {
+        "canAdd": false,
+        "rows": [
+          {
+            "userId": 1,
+            "fullName": "Иванов И.И.",
+            "isAuthor": true,
+            "isMe": false,
+            "actions": []
+          },
+          {
+            "userId": 2,
+            "fullName": "Сидорова А.В.",
+            "isAuthor": false,
+            "isMe": true,
+            "actions": []
+          },
+          {
+            "userId": 3,
+            "fullName": "Петров П.П.",
+            "isAuthor": false,
+            "isMe": false,
+            "actions": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "вышедший Автор",
+      "conv": {
+        "readOnly": true,
+        "readOnlyReason": "left"
+      },
+      "members": [
+        {
+          "userId": 1,
+          "fullName": "Иванов И.И.",
+          "role": "creator",
+          "joinedAtUtc": 10
+        },
+        {
+          "userId": 2,
+          "fullName": "Сидорова А.В.",
+          "role": "member",
+          "joinedAtUtc": 20
+        },
+        {
+          "userId": 3,
+          "fullName": "Петров П.П.",
+          "role": "member",
+          "joinedAtUtc": 30
+        }
+      ],
+      "me": 1,
+      "want": {
+        "canAdd": false,
+        "rows": [
+          {
+            "userId": 1,
+            "fullName": "Иванов И.И.",
+            "isAuthor": true,
+            "isMe": true,
+            "actions": []
+          },
+          {
+            "userId": 2,
+            "fullName": "Сидорова А.В.",
+            "isAuthor": false,
+            "isMe": false,
+            "actions": []
+          },
+          {
+            "userId": 3,
+            "fullName": "Петров П.П.",
+            "isAuthor": false,
+            "isMe": false,
+            "actions": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "архивная комната, Автор",
+      "conv": {
+        "readOnly": true,
+        "archived": true,
+        "readOnlyReason": "archived"
+      },
+      "members": [
+        {
+          "userId": 1,
+          "fullName": "Иванов И.И.",
+          "role": "creator",
+          "joinedAtUtc": 10
+        },
+        {
+          "userId": 2,
+          "fullName": "Сидорова А.В.",
+          "role": "member",
+          "joinedAtUtc": 20
+        },
+        {
+          "userId": 3,
+          "fullName": "Петров П.П.",
+          "role": "member",
+          "joinedAtUtc": 30
+        }
+      ],
+      "me": 1,
+      "want": {
+        "canAdd": false,
+        "rows": [
+          {
+            "userId": 1,
+            "fullName": "Иванов И.И.",
+            "isAuthor": true,
+            "isMe": true,
+            "actions": []
+          },
+          {
+            "userId": 2,
+            "fullName": "Сидорова А.В.",
+            "isAuthor": false,
+            "isMe": false,
+            "actions": []
+          },
+          {
+            "userId": 3,
+            "fullName": "Петров П.П.",
+            "isAuthor": false,
+            "isMe": false,
+            "actions": []
+          }
+        ]
+      }
+    }
+  ],
+  "removeConfirm": {
+    "name": "Петров П.П.",
+    "want": {
+      "title": "Исключить из комнаты?",
+      "text": "Участник: Петров П.П. Он перестанет получать сообщения комнаты. Вернуть его сможет Автор.",
+      "confirmLabel": "Исключить"
+    }
+  },
+  "transferConfirm": {
+    "name": "Сидорова А.В.",
+    "want": {
+      "title": "Сделать Автором?",
+      "text": "Роль Автора перейдёт участнику: Сидорова А.В. Вы останетесь участником комнаты.",
+      "confirmLabel": "Сделать Автором"
+    }
+  }
 }

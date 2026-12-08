@@ -9,6 +9,9 @@
 //        не Автор и единственный участник — null;
 //   [C1] leaveConfirmText: фраза «Роль Автора перейдёт участнику: ФИО» только при преемнике;
 //   [T1] заголовок подтверждения «Покинуть комнату?»;
+//   [A1] memberActions: права Автора на состав (добавить, исключить, передать роль), метки
+//        «Автор»/«Вы», вышедший и архив без управления; [A2] тексты подтверждений исключения
+//        и передачи роли;
 //   [U1] слово «Создател» не встречается в UI-текстах пакета чата.
 // Ограничение: чистая политика; вид меню и фокус подтверждения проверяются в приложении.
 //
@@ -22,10 +25,13 @@ import { gateMain, installHarness, PKGS, UI } from './_rune-harness.mjs';
 const TAG = '[check-chat-menu]';
 const POL = path.join(PKGS, 'chat/src/policies/conversationMenu.ts');
 const REL = '../../packages/chat/src/policies/conversationMenu.ts';
+const POL2 = path.join(PKGS, 'chat/src/policies/memberActions.ts');
+const REL2 = '../../packages/chat/src/policies/memberActions.ts';
 
 async function runCases(overrides) {
   installHarness({ stubs: {}, overrides });
   const m = await import(pathToFileURL(POL).href);
+  const ma = await import(pathToFileURL(POL2).href);
   const fx = JSON.parse(
     fs.readFileSync(path.join(UI, 'scripts/fixtures/chat-menu/cases.json'), 'utf8'),
   );
@@ -52,8 +58,16 @@ async function runCases(overrides) {
       c.want,
     );
   eq('T1', 'заголовок', m.LEAVE_TITLE, fx.title);
-  const src = fs.readFileSync(POL, 'utf8');
-  if (/Создател/.test(src)) bad.push('[U1] «Создател» в conversationMenu.ts');
+  for (const c of fx.memberActions)
+    eq('A1', c.name, ma.memberActions(c.conv, c.members, c.me), c.want);
+  eq('A2', 'исключение', ma.removeConfirm(fx.removeConfirm.name), fx.removeConfirm.want);
+  eq('A2', 'передача роли', ma.transferConfirm(fx.transferConfirm.name), fx.transferConfirm.want);
+  for (const [f, file] of [
+    ['conversationMenu.ts', POL],
+    ['memberActions.ts', POL2],
+  ]) {
+    if (/Создател/.test(fs.readFileSync(file, 'utf8'))) bad.push(`[U1] «Создател» в ${f}`);
+  }
   return bad;
 }
 
@@ -134,6 +148,55 @@ const MUTANTS = [
     from: "export const LEAVE_TITLE = 'Покинуть комнату?';",
     to: "export const LEAVE_TITLE = 'Создатель покидает комнату?';",
     expect: 'T1',
+  },
+  {
+    name: 'обычному участнику доступно управление',
+    file: REL2,
+    from: "!!me && me.role === 'creator'",
+    to: '!!me',
+    expect: 'A1',
+  },
+  {
+    name: 'пропущена метка «Вы»',
+    file: REL2,
+    from: 'const isMe = m.userId === meId;',
+    to: 'const isMe = false;',
+    expect: 'A1',
+  },
+  {
+    name: 'Автор может исключить себя',
+    file: REL2,
+    from: 'actions: iAmAuthor && !isMe ?',
+    to: 'actions: iAmAuthor ?',
+    expect: 'A1',
+  },
+  {
+    name: 'у вышедшего и в архиве управление открыто',
+    file: REL2,
+    from: 'const frozen = !!conv.readOnly || !!conv.archived || !!conv.readOnlyReason;',
+    to: 'const frozen = false;',
+    expect: 'A1',
+  },
+  {
+    name: 'бейдж «Автор» пропал',
+    file: REL2,
+    from: "isAuthor: m.role === 'creator',",
+    to: 'isAuthor: false,',
+    expect: 'A1',
+  },
+  {
+    name: 'заголовок передачи роли «Создатель»',
+    file: REL2,
+    from: "title: 'Сделать Автором?',",
+    to: "title: 'Сделать Создателем?',",
+    expect: 'A2',
+  },
+  {
+    name: 'текст исключения без предупреждения',
+    file: REL2,
+    from: ' Он перестанет получать сообщения комнаты. Вернуть его сможет Автор.',
+    to: '',
+    expect: 'A2',
   },
 ];
 
