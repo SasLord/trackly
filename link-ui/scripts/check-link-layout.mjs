@@ -320,7 +320,7 @@ function selftest() {
     ['L1', 'link-ui/src/App.svelte', '>Чат</button>', '>Беседы</button>'],
     ['L1', 'link-ui/src/App.svelte', '<aside', '<div'],
     ['L1', 'link-ui/src/App.svelte', 'Здесь скоро будет чат', 'Пусто'],
-    ['L1', 'link-ui/src/App.svelte', '<LkRoot dir={DEFAULT_DIR}', '<div data-dir={DEFAULT_DIR}'],
+    ['L1', 'link-ui/src/App.svelte', '<LkRoot dir={$linkPrefs.direction}', '<div data-dir={$linkPrefs.direction}'],
     ['L1', 'link-ui/src/App.svelte', '<main class="content">', '<main class="content"><StatusLine />'],
     [
       'L1',

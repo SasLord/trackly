@@ -1,9 +1,8 @@
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { listen } from '@tauri-apps/api/event';
   import LkRoot from '@trackly/link-design/LkRoot.svelte';
   import LinkMark from '@trackly/link-design/LinkMark.svelte';
-  import { DEFAULT_DIR, DEFAULT_ICON } from '@trackly/link-design/prefs';
   import { setTheme, themeStore } from '@trackly/kit/stores/theme.svelte';
   import AccountMenu from './components/AccountMenu.svelte';
   import AboutModal from './components/AboutModal.svelte';
@@ -13,6 +12,7 @@
   import PinMismatchScreen from './components/PinMismatchScreen.svelte';
   import LoginScreen from './components/LoginScreen.svelte';
   import { linkStore, screenFor } from './lib/linkState';
+  import { linkPrefs } from './lib/linkPrefs';
 
   const THEMES = [
     { key: 'light', label: 'Светлая', aria: 'Светлая тема' },
@@ -49,15 +49,24 @@
   // Признак «трея нет» приходит из Rust, webview его не угадывает (D-20).
   const showQuit = $derived(!$linkStore.tray_available);
   const resetAvailable = $derived($linkStore.reset_available);
+  // D-09: оформление читается один раз при входе; до входа и после выхода умолчания.
+  $effect(() => {
+    const kind = st.kind;
+    untrack(() => {
+      if (kind === 'connected') void linkPrefs.refresh();
+      else if (kind === 'needs_setup' || kind === 'needs_login' || kind === 'revoked')
+        linkPrefs.reset();
+    });
+  });
   const aboutServer = $derived('server' in st ? st.server : null);
 </script>
 
-<LkRoot dir={DEFAULT_DIR} theme={themeStore.resolved}>
+<LkRoot dir={$linkPrefs.direction} theme={themeStore.resolved}>
   {#if screen === 'shell' && (st.kind === 'connected' || st.kind === 'offline')}
     <div class="shell" class:has-banner={st.kind === 'offline'}>
       <header class="topbar">
         <div class="logo-cell">
-          <span class="mark"><LinkMark variant={DEFAULT_ICON} size={24} title="Link" /></span>
+          <span class="mark"><LinkMark variant={$linkPrefs.icon} size={24} title="Link" /></span>
         </div>
         <div class="tabs-cell" role="tablist" aria-label="Разделы Link">
           <button type="button" role="tab" class="tab" aria-selected="true">Чат</button>

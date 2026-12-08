@@ -11,6 +11,8 @@
 //   [S3] каждая команда из link_commands.json (кроме link_info) вызывается в linkApi.ts
 //        строкой 'имя_команды';
 //   [S4] в link-ui/src/lib нет fetch( / XMLHttpRequest / WebSocket;
+//   [S6] App.svelte красит LkRoot и LinkMark из linkPrefs, обновляет их при connected,
+//        нет выбора направления; linkPrefs.ts нормализует ответ белым списком;
 //   [S5] LoginScreen.svelte: кнопка «Проверить сейчас» и вызов retryNow().
 // Отсутствие файла — нарушение, не SKIP.
 //
@@ -37,6 +39,8 @@ const FILES = {
   state: 'link-ui/src/lib/linkState.ts',
   api: 'link-ui/src/lib/linkApi.ts',
   login: 'link-ui/src/components/LoginScreen.svelte',
+  app: 'link-ui/src/App.svelte',
+  prefs: 'link-ui/src/lib/linkPrefs.ts',
   states: 'crates/link-app/tests/fixtures/link_state.json',
   commands: 'crates/link-app/tests/fixtures/link_commands.json',
 };
@@ -132,6 +136,23 @@ export function check(root) {
     need(/\bretryNow\s*\(/.test(lt), '[S5] LoginScreen.svelte не вызывает retryNow()');
   }
 
+  // [S6] серверная настройка оформления подключена (D-09)
+  const appRaw = read(FILES.app, 'S6');
+  if (appRaw !== null) {
+    const at = stripComments(appRaw);
+    need(/<LkRoot[^>]*\bdir=\{\$linkPrefs\.direction\}/.test(at), '[S6] LkRoot в App.svelte не получает dir из linkPrefs');
+    need(/<LinkMark[^>]*\bvariant=\{\$linkPrefs\.icon\}/.test(at), '[S6] LinkMark в App.svelte не получает variant из linkPrefs');
+    need(/kind\s*===\s*'connected'\)\s*void linkPrefs\.refresh\(\)/.test(at), '[S6] App.svelte не перечитывает настройку при connected');
+    need(/linkPrefs\.reset\(\)/.test(at), '[S6] App.svelte не сбрасывает настройку до умолчаний');
+    need(!/<select\b|data-dir=|name="direction"|bind:value=\{\$linkPrefs/.test(at), '[S6] в App.svelte появился выбор направления (это Фаза 51)');
+  }
+  const prefsRaw = read(FILES.prefs, 'S6');
+  if (prefsRaw !== null) {
+    const pt = stripComments(prefsRaw);
+    need(/normalizePrefs\(raw\)/.test(pt), '[S6] linkPrefs.ts не нормализует ответ через normalizePrefs');
+    need(pt.includes('linkGetPrefs'), '[S6] linkPrefs.ts не читает через linkGetPrefs');
+  }
+
   const libDir = path.join(root, 'link-ui', 'src', 'lib');
   for (const f of fs.existsSync(libDir) ? fs.readdirSync(libDir) : []) {
     if (!/\.ts$/.test(f)) continue;
@@ -149,6 +170,7 @@ function copyTree(root) {
   for (const rel of [
     'link-ui/src/lib',
     'link-ui/src/components/LoginScreen.svelte',
+    'link-ui/src/App.svelte',
     'crates/link-app/tests/fixtures/link_state.json',
     'crates/link-app/tests/fixtures/link_commands.json',
   ]) {
@@ -177,6 +199,14 @@ function selftest() {
     ['S3', FILES.api, "'link_retry_now'", "'link_retry_later'"],
     ['S2', FILES.state, 'reset_available: boolean;', 'reset_available_x: boolean;'],
     ['S3', FILES.api, "'link_reset_enrollment'", "'link_reset_other'"],
+    ['S3', FILES.api, "'link_get_prefs'", "'link_get_other'"],
+    ['S3', FILES.commands, '"link_get_prefs"', '"link_get_prefs_new"'],
+    ['S6', FILES.app, 'dir={$linkPrefs.direction}', 'dir="A"'],
+    ['S6', FILES.app, 'variant={$linkPrefs.icon}', 'variant={3}'],
+    ['S6', FILES.app, "if (kind === 'connected') void linkPrefs.refresh();", "if (kind === 'connected') void 0;"],
+    ['S6', FILES.app, 'linkPrefs.reset();', 'void 0;'],
+    ['S6', FILES.app, '<LkRoot ', '<select></select><LkRoot '],
+    ['S6', FILES.prefs, 'normalizePrefs(raw)', 'raw as never'],
     ['S5', FILES.login, 'Проверить сейчас', 'Проверить позже'],
     ['S5', FILES.login, 'await retryNow();', 'await Promise.resolve();'],
     ['S4', FILES.api, 'export const quit', "const leak = () => fetch('/x');\nexport const quit"],

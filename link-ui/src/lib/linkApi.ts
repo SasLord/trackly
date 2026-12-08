@@ -59,3 +59,13 @@ export const retryNow = () => call<void>('link_retry_now');
 export const formActivity = (active: boolean) => call<void>('link_form_activity', { active });
 export const resetEnrollment = () => call<void>('link_reset_enrollment');
 export const quit = () => call<void>('link_quit');
+
+/** Серверная настройка оформления (D-09). Вне Tauri и при любой ошибке — умолчания, без throw. */
+export async function linkGetPrefs(): Promise<unknown> {
+  if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) return null;
+  try {
+    return await invoke<unknown>('link_get_prefs');
+  } catch {
+    return null;
+  }
+}
