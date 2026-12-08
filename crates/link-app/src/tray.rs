@@ -17,6 +17,7 @@ use crate::state::LinkState;
 /// Идентификатор значка в трее.
 pub const TRAY_ID: &str = "main";
 const ID_OPEN: &str = "open";
+const ID_ABOUT: &str = "about";
 const ID_LOGOUT: &str = "logout";
 const ID_QUIT: &str = "quit";
 
@@ -34,6 +35,7 @@ pub enum MenuItemModel {
     Separator,
     /// Неактивная строка состояния.
     Status(String),
+    About,
     Logout,
     Quit,
 }
@@ -83,12 +85,14 @@ fn status_text(state: &LinkState, last_user: Option<&str>) -> String {
     }
 }
 
-/// Модель меню (UI-SPEC §7.2): Открыть, строка состояния, при входе «Выйти из учётной записи», Закрыть.
+/// Модель меню (UI-SPEC §7.2): Открыть, строка состояния, «О программе», при входе «Выйти из учётной записи», Закрыть.
 pub fn menu_model(state: &LinkState, last_user: Option<&str>) -> Vec<MenuItemModel> {
     let mut items = vec![
         MenuItemModel::Open,
         MenuItemModel::Separator,
         MenuItemModel::Status(status_text(state, last_user)),
+        MenuItemModel::Separator,
+        MenuItemModel::About,
         MenuItemModel::Separator,
     ];
     if has_login(state) {
@@ -103,6 +107,7 @@ pub fn menu_model(state: &LinkState, last_user: Option<&str>) -> Vec<MenuItemMod
 #[derive(Clone)]
 pub struct TrayHandlers {
     pub on_open: Arc<dyn Fn(&AppHandle) + Send + Sync>,
+    pub on_about: Arc<dyn Fn(&AppHandle) + Send + Sync>,
     pub on_logout: Arc<dyn Fn(&AppHandle) + Send + Sync>,
     pub on_quit: Arc<dyn Fn(&AppHandle) + Send + Sync>,
 }
@@ -155,6 +160,13 @@ fn build_menu(
                 "status",
                 text,
                 false,
+                None::<&str>,
+            )?)?,
+            MenuItemModel::About => menu.append(&MenuItem::with_id(
+                app,
+                ID_ABOUT,
+                "О программе",
+                true,
                 None::<&str>,
             )?)?,
             MenuItemModel::Logout => menu.append(&MenuItem::with_id(
@@ -210,6 +222,7 @@ pub fn build_tray(
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id().as_ref() {
             ID_OPEN => (on_open)(app),
+            ID_ABOUT => (handlers.on_about)(app),
             ID_LOGOUT => (handlers.on_logout)(app),
             ID_QUIT => (handlers.on_quit)(app),
             _ => {}
@@ -294,6 +307,8 @@ mod tests {
                 Separator,
                 Status(format!("{NAME} · в сети")),
                 Separator,
+                About,
+                Separator,
                 Logout,
                 Separator,
                 Quit
@@ -361,6 +376,20 @@ mod tests {
             pin_mismatch(),
         ] {
             assert_eq!(icon_kind_for(&s), IconKind::Gray);
+        }
+    }
+
+    #[test]
+    fn about_sits_between_status_and_exit_block_in_every_state() {
+        use MenuItemModel::*;
+        for s in [connected(), offline(), needs_login(), pin_mismatch()] {
+            let m = menu_model(&s, Some(NAME));
+            let a = m.iter().position(|i| *i == About).expect("About");
+            assert!(matches!(m[a - 2], Status(_)));
+            assert_eq!(m[a - 1], Separator);
+            assert_eq!(m[a + 1], Separator);
+            assert_eq!(*m.last().unwrap(), Quit);
+            assert_eq!(m.iter().filter(|i| **i == About).count(), 1);
         }
     }
 

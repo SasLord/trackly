@@ -471,6 +471,10 @@ pub fn quit_via(control: &dyn AppControl) {
 pub fn tray_handlers() -> TrayHandlers {
     TrayHandlers {
         on_open: Arc::new(show_and_focus),
+        on_about: Arc::new(|app: &AppHandle| {
+            show_and_focus(app);
+            let _ = app.emit("link-open-about", ());
+        }),
         on_logout: Arc::new(|app: &AppHandle| {
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
