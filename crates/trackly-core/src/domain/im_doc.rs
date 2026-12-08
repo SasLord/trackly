@@ -552,7 +552,7 @@ pub fn validate_doc(raw: &str) -> Result<ValidDoc, DocError> {
     }
     let value: Value = match serde_json::from_str(raw) {
         Ok(v) => v,
-        Err(e) => return err("bad_json", e.to_string()),
+        Err(_) => return err("bad_json", "документ не является корректным JSON"),
     };
     let Some(wrapper) = value.as_object() else {
         return err("wrapper", "обёртка должна быть объектом");

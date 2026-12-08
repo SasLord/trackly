@@ -767,3 +767,87 @@ async fn im_mutators_signal_after_commit_only_on_real_change() {
     .await
     .expect("exceeded 60s");
 }
+
+/// Прочитать `body_text` сообщения из ответа im_send.
+fn sent_text(v: &Value) -> String {
+    v["message"]["body"]
+        .as_str()
+        .or_else(|| v["message"]["bodyText"].as_str())
+        .unwrap_or_default()
+        .to_string()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn im_send_text_normalizes_line_endings_and_reports_field() {
+    tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        let e = env().await;
+        let cases = [
+            ("n1", "строка1\r\nстрока2", "строка1\nстрока2"),
+            ("n2", "а\rб", "а\nб"),
+            ("n3", "а\r\n\r\nб", "а\n\nб"),
+        ];
+        for (id, raw, want) in cases {
+            let (st, body) = post(
+                &e.ctx,
+                "im_send",
+                Some(&e.member),
+                send_body(e.conv, id, raw),
+            )
+            .await;
+            assert_eq!(st, StatusCode::OK, "{id}: {body}");
+            assert_eq!(sent_text(&body), want, "{id}: {body}");
+        }
+        // Повтор CRLF-текста с тем же client_msg_id — replay.
+        let (st, again) = post(
+            &e.ctx,
+            "im_send",
+            Some(&e.member),
+            send_body(e.conv, "n1", "строка1\r\nстрока2"),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{again}");
+        assert_eq!(again["replay"], json!(true));
+
+        // Длина считается после нормализации: 20000 пар CRLF = 20000 знаков (в пределе).
+        let ok_len = "\r\n".repeat(10_000) + &"а".repeat(10_000);
+        let (st, body) = post(
+            &e.ctx,
+            "im_send",
+            Some(&e.member),
+            send_body(e.conv, "n4", &ok_len),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{}", body);
+
+        // Управляющий символ в text: поле text, русское сообщение без кода.
+        let (st, body) = post(
+            &e.ctx,
+            "im_send",
+            Some(&e.member),
+            send_body(e.conv, "n5", "а\u{1}б"),
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{body}");
+        let text = body.to_string();
+        assert!(text.contains("\"text\""), "{body}");
+        assert!(!text.contains("control_char"), "{body}");
+
+        // CR в text-узле документа по-прежнему отклоняется, поле doc.
+        let doc = json!({"v":1,"doc":{"type":"doc","content":[
+            {"type":"paragraph","content":[{"type":"text","text":"а\rб"}]}]}})
+        .to_string();
+        let (st, body) = post(
+            &e.ctx,
+            "im_send",
+            Some(&e.member),
+            json!({"conversationId": e.conv, "clientMsgId": "n6", "doc": doc}),
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{body}");
+        let text = body.to_string();
+        assert!(text.contains("\"doc\""), "{body}");
+        assert!(!text.contains("control_char"), "{body}");
+    })
+    .await
+    .expect("exceeded 60s");
+}

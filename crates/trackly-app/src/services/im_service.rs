@@ -243,9 +243,13 @@ impl ImService {
         if !is_valid_client_id(client_msg_id) {
             return Err(validation("client_msg_id", "недопустимый идентификатор"));
         }
+        let is_text_branch = req.text.is_some() && req.doc.is_none();
         let raw_doc = match (&req.text, &req.doc) {
             (Some(text), None) => {
-                let body = normalize_text(text);
+                // WR-02: CRLF и одиночный CR (Windows, API) приводятся к LF до
+                // проверки длины и валидации; в хранилище только LF.
+                let unified = text.replace("\r\n", "\n").replace('\r', "\n");
+                let body = normalize_text(&unified);
                 if body.is_empty() {
                     return Err(validation("text", "пустое сообщение"));
                 }
@@ -257,7 +261,11 @@ impl ImService {
             (None, Some(doc)) => doc.clone(),
             _ => return Err(validation("body", "нужно ровно одно из полей text или doc")),
         };
-        let valid = validate_doc(&raw_doc).map_err(|e| validation("doc", &e.to_string()))?;
+        let valid = validate_doc(&raw_doc).map_err(|e| {
+            // Код причины только в журнал (без содержимого сообщения); пользователю — русский текст.
+            tracing::debug!(conversation_id, code = e.code, "im_send: документ отклонён");
+            validation(if is_text_branch { "text" } else { "doc" }, &e.message)
+        })?;
         let body_json = valid.canonical_json;
         let body = valid.plain_text;
         let mentions = valid.mentions;
