@@ -2,11 +2,10 @@
   // UI-SPEC §6.5-§6.6: вход, «после выхода» (D-11), «отозван» (D-14).
   // Пароль отправляется только по submit формы и нигде не хранится (D-09, T-44-34, T-44-35).
   import { onDestroy } from 'svelte';
-  import AuthShell from '@trackly/kit/components/AuthShell.svelte';
-  import FormField from '@trackly/kit/components/FormField.svelte';
-  import Input from '@trackly/kit/components/Input.svelte';
-  import Button from '@trackly/kit/components/Button.svelte';
-  import LinkMark from '@trackly/link-design/LinkMark.svelte';
+  import ServiceCard from './ServiceCard.svelte';
+  import Field from './Field.svelte';
+  import LkButton from '@trackly/link-design/LkButton.svelte';
+  import LkCallout from '@trackly/link-design/LkCallout.svelte';
   import ResetEnrollmentModal from './ResetEnrollmentModal.svelte';
   import { login as loginCmd, retrySso, retryNow, quit, formActivity } from '../lib/linkApi';
   import type { LinkState, LoginReason } from '../lib/linkState';
@@ -138,46 +137,51 @@
   });
 </script>
 
-<AuthShell maxWidth={400}>
-  <div class="logo"><LinkMark variant={3} size={24} title="Link" /></div>
+<ServiceCard>
   <h1 class="title" tabindex="-1">Вход в Link</h1>
 
   {#if isRevoked}
-    <div class="callout danger" role="alert">
-      <p class="callout-title">Вход отозван администратором</p>
-      <p class="callout-text">
-        Этот компьютер отключён от Link. Войти снова можно после того, как администратор разрешит
-        компьютер.
-      </p>
-      <div class="callout-actions">
-        <Button variant="secondary" size="sm" loading={checkingNow} onclick={checkNow}>
-          Проверить сейчас
-        </Button>
-      </div>
+    <div class="callout">
+      <LkCallout tone="danger">
+        <p class="callout-title">Вход отозван администратором</p>
+        <p class="callout-text">
+          Этот компьютер отключён от Link. Войти снова можно после того, как администратор разрешит
+          компьютер.
+        </p>
+        <div class="callout-actions">
+          <LkButton variant="secondary" loading={checkingNow} onclick={checkNow}>
+            Проверить сейчас
+          </LkButton>
+        </div>
+      </LkCallout>
     </div>
   {:else if showReason && reason}
-    <div class="callout warning">
-      <p class="callout-title">Автоматический вход не выполнен</p>
-      <p class="callout-text">{REASON_TEXT[reason]}</p>
-      {#if canRetrySso && reason !== 'ip_address' && reason !== 'sso_disabled'}
-        <div class="callout-actions">
-          <Button variant="secondary" size="sm" loading={ssoLoading} onclick={runSso}>
-            Повторить автовход
-          </Button>
-        </div>
-      {/if}
+    <div class="callout">
+      <LkCallout tone="warning">
+        <p class="callout-title">Автоматический вход не выполнен</p>
+        <p class="callout-text">{REASON_TEXT[reason]}</p>
+        {#if canRetrySso && reason !== 'ip_address' && reason !== 'sso_disabled'}
+          <div class="callout-actions">
+            <LkButton variant="secondary" loading={ssoLoading} onclick={runSso}>
+              Повторить автовход
+            </LkButton>
+          </div>
+        {/if}
+      </LkCallout>
     </div>
   {:else if showAfterLogout}
-    <div class="callout info">
-      <p class="callout-text">
-        Вы вышли из учётной записи. Можно войти другим логином или вернуться к автоматическому
-        входу.
-      </p>
-      <div class="callout-actions">
-        <Button variant="secondary" size="sm" loading={ssoLoading} onclick={runSso}>
-          Войти автоматически
-        </Button>
-      </div>
+    <div class="callout">
+      <LkCallout tone="info">
+        <p class="callout-text">
+          Вы вышли из учётной записи. Можно войти другим логином или вернуться к автоматическому
+          входу.
+        </p>
+        <div class="callout-actions">
+          <LkButton variant="secondary" loading={ssoLoading} onclick={runSso}>
+            Войти автоматически
+          </LkButton>
+        </div>
+      </LkCallout>
     </div>
   {/if}
 
@@ -188,44 +192,31 @@
       submit();
     }}
   >
-    <FormField
-      label="Логин"
+    <Field
       id="link-login"
+      label="Логин"
       error={loginError}
       hint="Логин Trackly или доменный, например EXAMPLE\ivanov"
-    >
-      {#snippet children({ describedBy, invalid })}
-        <Input
-          id="link-login"
-          type="text"
-          bind:value={loginValue}
-          disabled={loading}
-          {invalid}
-          aria-describedby={describedBy}
-          autocomplete="username"
-        />
-      {/snippet}
-    </FormField>
+      bind:value={loginValue}
+      disabled={loading}
+      autocomplete="username"
+    />
 
-    <FormField label="Пароль" id="link-password" error={passwordError}>
-      {#snippet children({ describedBy, invalid })}
-        <Input
-          id="link-password"
-          type="password"
-          bind:value={password}
-          disabled={loading}
-          {invalid}
-          aria-describedby={describedBy}
-          autocomplete="current-password"
-        />
-      {/snippet}
-    </FormField>
+    <Field
+      id="link-password"
+      label="Пароль"
+      type="password"
+      error={passwordError}
+      bind:value={password}
+      disabled={loading}
+      autocomplete="current-password"
+    />
 
     {#if formError}
       <div class="form-error" role="alert">{formError}</div>
     {/if}
 
-    <Button type="submit" variant="primary" {loading}>Войти</Button>
+    <LkButton type="submit" variant="primary" {loading}>Войти</LkButton>
 
     {#if !secretsPersistent}
       <p class="caption">
@@ -237,58 +228,30 @@
   <p class="server">Сервер: {linkState.server}</p>
   <div class="reset">
     {#if resetAvailable}
-      <Button variant="ghost" onclick={() => (resetOpen = true)}>Подключиться заново</Button>
+      <LkButton variant="ghost" onclick={() => (resetOpen = true)}>Подключиться заново</LkButton>
     {:else}
       <p class="caption">Подключение задано администратором. Сменить сервер можно только у него.</p>
     {/if}
   </div>
   {#if showQuit}
     <div class="quit">
-      <Button variant="link" onclick={() => quit().catch(() => {})}>Закрыть Link</Button>
+      <LkButton variant="link" onclick={() => quit().catch(() => {})}>Закрыть Link</LkButton>
     </div>
   {/if}
-</AuthShell>
+</ServiceCard>
 <ResetEnrollmentModal open={resetOpen} onClose={() => (resetOpen = false)} />
 
 <style lang="scss">
-  .logo {
-    color: var(--lk-accent);
-    display: flex;
-    justify-content: center;
-    margin-bottom: var(--tr-space-md);
-  }
-
   .title {
-    margin: 0 0 var(--tr-space-xl);
-    font-size: var(--tr-font-size-h3);
-    font-weight: var(--tr-font-weight-semibold);
-    color: var(--tr-text-primary);
+    margin: 0 0 var(--lk-space-5);
+    font-size: var(--lk-fs-heading);
+    font-weight: 600;
+    color: var(--lk-text);
     text-align: center;
   }
 
   .callout {
-    display: flex;
-    flex-direction: column;
-    gap: var(--tr-space-2xs);
-    margin-bottom: var(--tr-space-md);
-    padding: var(--tr-space-sm) var(--tr-space-md);
-    border-radius: var(--tr-radius-md);
-    font-size: var(--tr-font-size-body);
-
-    &.warning {
-      background: var(--tr-warning-soft);
-      color: var(--tr-warning-text);
-    }
-
-    &.danger {
-      background: var(--tr-danger-soft);
-      color: var(--tr-danger-text);
-    }
-
-    &.info {
-      background: var(--tr-surface-sunken);
-      color: var(--tr-text-secondary);
-    }
+    margin-bottom: var(--lk-space-4);
   }
 
   .callout-title,
@@ -297,48 +260,48 @@
   }
 
   .callout-title {
-    font-weight: var(--tr-font-weight-semibold);
+    font-weight: 600;
   }
 
   .callout-actions {
     display: flex;
     justify-content: flex-end;
-    margin-top: var(--tr-space-xs);
+    margin-top: var(--lk-space-2);
   }
 
   .form {
     display: flex;
     flex-direction: column;
-    gap: var(--tr-space-md);
+    gap: var(--lk-space-4);
   }
 
   .form-error {
-    font-size: var(--tr-font-size-body);
-    color: var(--tr-danger-text);
+    font-size: var(--lk-fs-body);
+    color: var(--lk-danger-text);
   }
 
   .caption,
   .server {
     margin: 0;
-    font-size: var(--tr-font-size-caption);
-    color: var(--tr-text-tertiary);
+    font-size: var(--lk-fs-caption);
+    color: var(--lk-text-3);
   }
 
   .server {
-    margin-top: var(--tr-space-md);
+    margin-top: var(--lk-space-4);
     text-align: center;
   }
 
   .reset {
     display: flex;
     justify-content: center;
-    margin-top: var(--tr-space-xs);
+    margin-top: var(--lk-space-2);
     text-align: center;
   }
 
   .quit {
     display: flex;
     justify-content: center;
-    margin-top: var(--tr-space-md);
+    margin-top: var(--lk-space-4);
   }
 </style>

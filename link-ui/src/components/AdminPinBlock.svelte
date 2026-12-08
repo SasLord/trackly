@@ -30,11 +30,11 @@
   </div>
   <div class="row">
     <span class="label">Ожидаемый отпечаток (SPKI):</span>
-    <span class="value tr-mono">{exp}</span>
+    <span class="value mono">{exp}</span>
   </div>
   <div class="row">
     <span class="label">Полученный отпечаток (SPKI):</span>
-    <span class="value tr-mono">{rec}</span>
+    <span class="value mono">{rec}</span>
   </div>
 </div>
 
@@ -42,38 +42,38 @@
   .admin-block {
     display: flex;
     flex-direction: column;
-    gap: var(--tr-space-xs);
-    padding: var(--tr-space-sm) var(--tr-space-md);
-    background: var(--tr-surface-sunken);
-    border-radius: var(--tr-radius-md);
+    gap: var(--lk-space-1);
+    padding: var(--lk-space-2) var(--lk-space-4);
+    background: var(--lk-sunken);
+    border-radius: var(--lk-radius-md);
     text-align: left;
   }
 
   .block-title {
     margin: 0;
-    font-size: var(--tr-font-size-caption);
-    color: var(--tr-text-secondary);
+    font-size: var(--lk-fs-caption);
+    color: var(--lk-text-2);
   }
 
   .row {
     display: flex;
     flex-direction: column;
-    gap: var(--tr-space-2xs);
+    gap: var(--lk-space-1);
   }
 
   .label {
-    font-size: var(--tr-font-size-caption);
-    color: var(--tr-text-secondary);
+    font-size: var(--lk-fs-caption);
+    color: var(--lk-text-2);
   }
 
   .value {
-    font-size: var(--tr-font-size-body);
-    color: var(--tr-text-primary);
+    font-size: var(--lk-fs-body);
+    color: var(--lk-text);
     overflow-wrap: anywhere;
     user-select: text;
   }
 
-  .value.tr-mono {
-    font-size: var(--tr-font-size-mono);
+  .value.mono {
+    font-family: var(--lk-mono);
   }
 </style>
