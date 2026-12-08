@@ -35,7 +35,7 @@
       .then(() => cancelWrap?.querySelector<HTMLElement>('button')?.focus());
   });
 
-  async function confirm(): Promise<void> {
+  async function runConfirm(): Promise<void> {
     if (busy) return;
     busy = true;
     try {
@@ -56,7 +56,7 @@
     <span bind:this={cancelWrap}>
       <LkButton variant="secondary" disabled={busy} onclick={cancel}>Отмена</LkButton>
     </span>
-    <LkButton variant={danger ? 'danger' : 'primary'} loading={busy} onclick={confirm}>
+    <LkButton variant={danger ? 'danger' : 'primary'} loading={busy} onclick={runConfirm}>
       {confirmLabel}
     </LkButton>
   {/snippet}
