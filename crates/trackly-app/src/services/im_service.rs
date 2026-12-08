@@ -271,6 +271,7 @@ impl ImService {
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
+                im_ops::require_active_caller_on(&tx, user_id)?;
                 // Состояние, от которого зависит решение, читается здесь, в писателе (TOCTOU).
                 let member = repo.member_row_on(&tx, conversation_id, user_id)?.ok_or(
                     AppError::NotFound {
@@ -555,6 +556,7 @@ impl ImService {
         let readers = self.readers.clone();
         tokio::task::spawn_blocking(move || {
             let conn = readers.acquire();
+            im_ops::require_active_caller_on(&conn, user_id)?;
             let all = repo.active_users_on(&conn, user_id)?;
             Ok::<_, AppError>(
                 all.into_iter()
@@ -584,6 +586,7 @@ impl ImService {
         self.writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
+                im_ops::require_active_caller_on(&tx, user_id)?;
                 let (id, _created) = im_ops::open_dialog_on(&tx, user_id, peer_user_id, now)?;
                 let dto = conversation_dto_on(&tx, user_id, id)?;
                 tx.commit().map_err(map_rusqlite)?;
@@ -614,6 +617,7 @@ impl ImService {
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
+                im_ops::require_active_caller_on(&tx, user_id)?;
                 let (conv, effect) = im_ops::create_room_on(&tx, user_id, &title, &ids, now)?;
                 let dto = conversation_dto_on(&tx, user_id, conv)?;
                 tx.commit().map_err(map_rusqlite)?;
@@ -646,6 +650,7 @@ impl ImService {
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
+                im_ops::require_active_caller_on(&tx, user_id)?;
                 let effect = im_ops::add_members_on(&tx, user_id, conversation_id, &ids, now)?;
                 let dto = conversation_dto_on(&tx, user_id, conversation_id)?;
                 tx.commit().map_err(map_rusqlite)?;
@@ -672,6 +677,7 @@ impl ImService {
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
+                im_ops::require_active_caller_on(&tx, user_id)?;
                 let effect =
                     im_ops::remove_member_on(&tx, user_id, conversation_id, target_user_id, now)?;
                 let dto = conversation_dto_on(&tx, user_id, conversation_id)?;
@@ -697,6 +703,7 @@ impl ImService {
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
+                im_ops::require_active_caller_on(&tx, user_id)?;
                 let effect = im_ops::leave_on(&tx, user_id, conversation_id, now)?;
                 let dto = conversation_dto_on(&tx, user_id, conversation_id)?;
                 tx.commit().map_err(map_rusqlite)?;
@@ -722,6 +729,7 @@ impl ImService {
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
+                im_ops::require_active_caller_on(&tx, user_id)?;
                 let effect =
                     im_ops::transfer_author_on(&tx, user_id, conversation_id, target_user_id, now)?;
                 let dto = conversation_dto_on(&tx, user_id, conversation_id)?;
@@ -746,6 +754,7 @@ impl ImService {
         let readers = self.readers.clone();
         tokio::task::spawn_blocking(move || {
             let conn = readers.acquire();
+            im_ops::require_active_caller_on(&conn, user_id)?;
             let tx = conn.unchecked_transaction().map_err(map_rusqlite)?;
             let m =
                 repo.member_row_on(&tx, conversation_id, user_id)?
@@ -787,6 +796,7 @@ impl ImService {
         self.writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
+                im_ops::require_active_caller_on(&tx, user_id)?;
                 repo.member_row_on(&tx, conversation_id, user_id)?
                     .ok_or(AppError::NotFound {
                         entity: "im_conversation",
@@ -818,6 +828,7 @@ impl ImService {
         let readers = self.readers.clone();
         tokio::task::spawn_blocking(move || {
             let conn = readers.acquire();
+            im_ops::require_active_caller_on(&conn, user_id)?;
             let tx = conn.unchecked_transaction().map_err(map_rusqlite)?;
             let pins = repo.pins_of_user_on(&tx, user_id)?;
             let mut items: Vec<(i64, ImConversationDto)> = Vec::new();
@@ -880,6 +891,7 @@ impl ImService {
         let readers = self.readers.clone();
         tokio::task::spawn_blocking(move || {
             let conn = readers.acquire();
+            im_ops::require_active_caller_on(&conn, user_id)?;
             let tx = conn.unchecked_transaction().map_err(map_rusqlite)?;
             let mut out = Vec::new();
             let pins = repo.pins_of_user_on(&tx, user_id)?;

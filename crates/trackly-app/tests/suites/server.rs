@@ -15,6 +15,8 @@ mod chat_ws_fanout;
 mod graceful_shutdown_drain;
 #[path = "../im_author_role.rs"]
 mod im_author_role;
+#[path = "../im_caller_active.rs"]
+mod im_caller_active;
 #[path = "../im_doc_xss.rs"]
 mod im_doc_xss;
 #[path = "../im_http.rs"]

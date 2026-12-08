@@ -115,7 +115,13 @@ async fn dialog_with_disabled_peer_is_read_only_both_ways_and_recovers() {
                 &req(conv, &format!("d{i}"), "т"),
             )
             .await;
-        assert!(matches!(r, Err(AppError::Forbidden)), "{who}: {r:?}");
+        // Активный `a` пишет собеседнику-отключённому: 403 (CHT-12, D-10).
+        // Отключённый `b` как ВЫЗЫВАЮЩИЙ: 401, сессия отозвана (CR-01, 47-12).
+        if who == a {
+            assert!(matches!(r, Err(AppError::Forbidden)), "{who}: {r:?}");
+        } else {
+            assert!(matches!(r, Err(AppError::Unauthorized)), "{who}: {r:?}");
+        }
     }
     let (ro, why) = reason_of(&ctx, a, Role::Employee, conv).await;
     assert!(ro);
