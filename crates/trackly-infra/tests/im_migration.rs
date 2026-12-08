@@ -95,7 +95,9 @@ fn v058_creates_im_tables_with_columns() {
             "left_seq",
             "visible_from_seq",
             "last_read_seq",
-            "muted"
+            "muted",
+            "last_read_at_utc",
+            "hidden_at_utc"
         ]
     );
     let m = cols(&conn, "im_messages");
@@ -169,6 +171,50 @@ fn migration_files_end_with_user_version() {
         last_line("V064__session_epoch.sql"),
         "PRAGMA user_version = 64;"
     );
+    assert_eq!(
+        last_line("V065__im_client_state.sql"),
+        "PRAGMA user_version = 65;"
+    );
+}
+
+#[test]
+fn v065_client_state_schema() {
+    let (conn, _d) = test_db();
+    let v: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert!(v >= 65, "user_version {v}");
+    let m = cols(&conn, "im_members");
+    assert!(m.contains(&"last_read_at_utc".to_string()));
+    assert!(m.contains(&"hidden_at_utc".to_string()));
+    assert_eq!(
+        cols(&conn, "im_drafts"),
+        ["user_id", "conversation_id", "body", "format", "updated_at_utc"]
+    );
+    assert_eq!(
+        cols(&conn, "link_user_prefs"),
+        ["user_id", "direction", "icon", "updated_at_utc"]
+    );
+    let bad_dir = conn.execute(
+        "INSERT INTO link_user_prefs (user_id, direction, icon, updated_at_utc) VALUES (1, 'X', 3, 0)",
+        [],
+    );
+    assert!(bad_dir.is_err());
+    let bad_icon = conn.execute(
+        "INSERT INTO link_user_prefs (user_id, direction, icon, updated_at_utc) VALUES (1, 'A', 4, 0)",
+        [],
+    );
+    assert!(bad_icon.is_err());
+    conn.execute(
+        "INSERT INTO im_drafts (user_id, conversation_id, body, updated_at_utc) VALUES (1, 1, 'a', 0)",
+        [],
+    )
+    .unwrap();
+    let dup = conn.execute(
+        "INSERT INTO im_drafts (user_id, conversation_id, body, updated_at_utc) VALUES (1, 1, 'b', 0)",
+        [],
+    );
+    assert!(dup.is_err());
 }
 
 fn seed_room(conn: &Connection) {
