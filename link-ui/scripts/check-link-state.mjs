@@ -140,16 +140,31 @@ export function check(root) {
   const appRaw = read(FILES.app, 'S6');
   if (appRaw !== null) {
     const at = stripComments(appRaw);
-    need(/<LkRoot[^>]*\bdir=\{\$linkPrefs\.direction\}/.test(at), '[S6] LkRoot в App.svelte не получает dir из linkPrefs');
-    need(/<LinkMark[^>]*\bvariant=\{\$linkPrefs\.icon\}/.test(at), '[S6] LinkMark в App.svelte не получает variant из linkPrefs');
-    need(/kind\s*===\s*'connected'\)\s*void linkPrefs\.refresh\(\)/.test(at), '[S6] App.svelte не перечитывает настройку при connected');
+    need(
+      /<LkRoot[^>]*\bdir=\{\$linkPrefs\.direction\}/.test(at),
+      '[S6] LkRoot в App.svelte не получает dir из linkPrefs',
+    );
+    need(
+      /<LinkMark[^>]*\bvariant=\{\$linkPrefs\.icon\}/.test(at),
+      '[S6] LinkMark в App.svelte не получает variant из linkPrefs',
+    );
+    need(
+      /kind\s*===\s*'connected'\)\s*void linkPrefs\.refresh\(\)/.test(at),
+      '[S6] App.svelte не перечитывает настройку при connected',
+    );
     need(/linkPrefs\.reset\(\)/.test(at), '[S6] App.svelte не сбрасывает настройку до умолчаний');
-    need(!/<select\b|data-dir=|name="direction"|bind:value=\{\$linkPrefs/.test(at), '[S6] в App.svelte появился выбор направления (это Фаза 51)');
+    need(
+      !/<select\b|data-dir=|name="direction"|bind:value=\{\$linkPrefs/.test(at),
+      '[S6] в App.svelte появился выбор направления (это Фаза 51)',
+    );
   }
   const prefsRaw = read(FILES.prefs, 'S6');
   if (prefsRaw !== null) {
     const pt = stripComments(prefsRaw);
-    need(/normalizePrefs\(raw\)/.test(pt), '[S6] linkPrefs.ts не нормализует ответ через normalizePrefs');
+    need(
+      /normalizePrefs\(raw\)/.test(pt),
+      '[S6] linkPrefs.ts не нормализует ответ через normalizePrefs',
+    );
     need(pt.includes('linkGetPrefs'), '[S6] linkPrefs.ts не читает через linkGetPrefs');
   }
 
@@ -203,7 +218,12 @@ function selftest() {
     ['S3', FILES.commands, '"link_get_prefs"', '"link_get_prefs_new"'],
     ['S6', FILES.app, 'dir={$linkPrefs.direction}', 'dir="A"'],
     ['S6', FILES.app, 'variant={$linkPrefs.icon}', 'variant={3}'],
-    ['S6', FILES.app, "if (kind === 'connected') void linkPrefs.refresh();", "if (kind === 'connected') void 0;"],
+    [
+      'S6',
+      FILES.app,
+      "if (kind === 'connected') void linkPrefs.refresh();",
+      "if (kind === 'connected') void 0;",
+    ],
     ['S6', FILES.app, 'linkPrefs.reset();', 'void 0;'],
     ['S6', FILES.app, '<LkRoot ', '<select></select><LkRoot '],
     ['S6', FILES.prefs, 'normalizePrefs(raw)', 'raw as never'],

@@ -96,7 +96,12 @@ function checkDiagnostics(root, violations, need) {
     return;
   }
   try {
-    const info = { version: '1.2.3', webview: '120.0', install_path: '/opt/link', computer: 'PC-01' };
+    const info = {
+      version: '1.2.3',
+      webview: '120.0',
+      install_path: '/opt/link',
+      computer: 'PC-01',
+    };
     const full = fd(info, 'srv.example');
     need(
       full ===
@@ -140,7 +145,10 @@ export function check(root) {
     need(/<aside[\s>]/.test(a), '[L1] App.svelte: нет <aside');
     need(/<main[\s>]/.test(a), '[L1] App.svelte: нет <main');
     need(a.includes('Здесь скоро будет чат'), '[L1] App.svelte: нет заглушки чата');
-    need(!/<StatusLine[\s/>]|<LinkLogo[\s/>]/.test(a), '[L1] App.svelte: служебная строка или LinkLogo вернулись');
+    need(
+      !/<StatusLine[\s/>]|<LinkLogo[\s/>]/.test(a),
+      '[L1] App.svelte: служебная строка или LinkLogo вернулись',
+    );
     need(!/<Tabs[\s/>]/.test(a), '[L1] App.svelte: Tabs из kit вместо примитивов link-design');
     need(/<AboutModal[\s/>]/.test(a), '[L1] App.svelte: нет <AboutModal');
     need(
@@ -320,8 +328,18 @@ function selftest() {
     ['L1', 'link-ui/src/App.svelte', '>Чат</button>', '>Беседы</button>'],
     ['L1', 'link-ui/src/App.svelte', '<aside', '<div'],
     ['L1', 'link-ui/src/App.svelte', 'Здесь скоро будет чат', 'Пусто'],
-    ['L1', 'link-ui/src/App.svelte', '<LkRoot dir={$linkPrefs.direction}', '<div data-dir={$linkPrefs.direction}'],
-    ['L1', 'link-ui/src/App.svelte', '<main class="content">', '<main class="content"><StatusLine />'],
+    [
+      'L1',
+      'link-ui/src/App.svelte',
+      '<LkRoot dir={$linkPrefs.direction}',
+      '<div data-dir={$linkPrefs.direction}',
+    ],
+    [
+      'L1',
+      'link-ui/src/App.svelte',
+      '<main class="content">',
+      '<main class="content"><StatusLine />',
+    ],
     [
       'L1',
       'link-ui/src/App.svelte',
@@ -331,14 +349,34 @@ function selftest() {
     ['L1', 'link-ui/src/App.svelte', "'link-open-about'", "'link-open-abou'"],
     ['L1', 'link-ui/src/App.svelte', '<AboutModal open', '<div data-open'],
     ['L1', 'link-ui/src/App.svelte', 'onabout={() => (aboutOpen = true)}', ''],
-    ['L1', 'link-ui/src/App.svelte', 'border-bottom: 2px solid var(--lk-accent);', 'border-bottom: 2px solid var(--tr-accent);'],
-    ['L1', 'link-ui/src/components/AccountMenu.svelte', '>О программе</button>', '>Сведения</button>'],
+    [
+      'L1',
+      'link-ui/src/App.svelte',
+      'border-bottom: 2px solid var(--lk-accent);',
+      'border-bottom: 2px solid var(--tr-accent);',
+    ],
+    [
+      'L1',
+      'link-ui/src/components/AccountMenu.svelte',
+      '>О программе</button>',
+      '>Сведения</button>',
+    ],
     ['L1', 'link-ui/src/components/AboutModal.svelte', 'Эмодзи: Twemoji', 'Эмодзи: Emoji'],
     ['L1', 'link-ui/src/components/AboutModal.svelte', "'Скопировано'", "'Готово'"],
-    ['L1', 'link-ui/src/lib/linkInfo.ts', 'export function formatDiagnostics', 'export function formatStatusLine'],
-    ['L7', 'link-ui/src/lib/linkInfo.ts', '`Сервер: ${orDash(server)}`', '`Адрес: ${orDash(server)}`'],
+    [
+      'L1',
+      'link-ui/src/lib/linkInfo.ts',
+      'export function formatDiagnostics',
+      'export function formatStatusLine',
+    ],
+    [
+      'L7',
+      'link-ui/src/lib/linkInfo.ts',
+      '`Сервер: ${orDash(server)}`',
+      '`Адрес: ${orDash(server)}`',
+    ],
     ['L7', 'link-ui/src/lib/linkInfo.ts', 'if (info?.webview)', 'if (true)'],
-    ['L7', 'link-ui/src/lib/linkInfo.ts', 'return v && v.trim() ? v : \'—\'', 'return v ?? \'\''],
+    ['L7', 'link-ui/src/lib/linkInfo.ts', "return v && v.trim() ? v : '—'", "return v ?? ''"],
     ['L5', 'link-ui/src/App.svelte', 'screenFor(st)', 'String(st)'],
     ['L5', 'link-ui/src/App.svelte', '<AccountMenu', '<div'],
     ['L5', 'link-ui/src/App.svelte', '<OfflineBanner />', ''],
@@ -365,11 +403,26 @@ function selftest() {
       '"core:default","fs:default",',
     ],
     ['L8', 'link-ui/src/components/SetupScreen.svelte', 'Подключение к Trackly', 'Подключение'],
-    ['L8', 'link-ui/src/components/LoginScreen.svelte', 'Вход отозван администратором', 'Вход отозван'],
-    ['L8', 'link-ui/src/components/ConnectingScreen.svelte', 'Подключение к серверу…', 'Подключаемся…'],
+    [
+      'L8',
+      'link-ui/src/components/LoginScreen.svelte',
+      'Вход отозван администратором',
+      'Вход отозван',
+    ],
+    [
+      'L8',
+      'link-ui/src/components/ConnectingScreen.svelte',
+      'Подключение к серверу…',
+      'Подключаемся…',
+    ],
     ['L8', 'link-ui/src/components/PinMismatchScreen.svelte', 'Скопировать сведения', 'Копировать'],
     ['L8', 'link-ui/src/components/ResetEnrollmentModal.svelte', '>Отмена<', '>Назад<'],
-    ['L8', 'link-ui/src/components/AdminPinBlock.svelte', '>Для администратора</p>', '>Служебное</p>'],
+    [
+      'L8',
+      'link-ui/src/components/AdminPinBlock.svelte',
+      '>Для администратора</p>',
+      '>Служебное</p>',
+    ],
     [
       'L8',
       'link-ui/src/components/AdminPinBlock.svelte',
@@ -383,7 +436,12 @@ function selftest() {
       "import Field from './Field.svelte';\n  import Input from '@trackly/kit/components/Input.svelte';",
     ],
     ['L8', 'link-ui/src/components/Field.svelte', 'color: var(--lk-text-3);', 'color: #888888;'],
-    ['L8', 'link-ui/src/components/ServiceCard.svelte', 'background: var(--lk-surface);', 'background: rgba(0, 0, 0, 0.5);'],
+    [
+      'L8',
+      'link-ui/src/components/ServiceCard.svelte',
+      'background: var(--lk-surface);',
+      'background: rgba(0, 0, 0, 0.5);',
+    ],
     [
       'L4',
       'link-ui/src/App.svelte',
