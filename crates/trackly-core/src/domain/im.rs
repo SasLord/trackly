@@ -115,6 +115,14 @@ pub fn name_matches(full_name: &str, query: &str) -> bool {
     fold_name(full_name).contains(&fold_name(q))
 }
 
+/// Символы без видимого начертания, не входящие в `is_spoofing_char` (GWR-04).
+fn is_invisible_title_char(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x3164 | 0x115F | 0x1160 | 0x180E | 0x206A..=0x206F | 0x00AD | 0x200D
+    )
+}
+
 /// Название комнаты: trim, 1..=80 знаков, без управляющих символов (D-15).
 pub fn normalize_room_title(raw: &str) -> Result<String, &'static str> {
     let t = raw.trim();
@@ -129,6 +137,13 @@ pub fn normalize_room_title(raw: &str) -> Result<String, &'static str> {
         .any(|c| c.is_control() || super::im_doc::is_spoofing_char(c))
     {
         return Err("В названии недопустимые символы");
+    }
+    // GWR-04: хотя бы один видимый символ (Hangul-филлеры, Mongolian VS, мягкий перенос,
+    // устаревшие форматные коды и одиночный ZWJ глазу не видны).
+    if t.chars()
+        .all(|c| c.is_whitespace() || is_invisible_title_char(c))
+    {
+        return Err("Название должно содержать видимые символы");
     }
     Ok(t.to_string())
 }
@@ -338,6 +353,22 @@ mod tests {
         assert!(name_matches("Иванов И.И.", ""));
         assert!(name_matches("Иванов И.И.", "  иван "));
         assert!(!name_matches("Иванов И.И.", "петров"));
+    }
+
+    #[test]
+    fn room_title_rejects_invisible_only() {
+        for c in [
+            '\u{3164}', '\u{115F}', '\u{1160}', '\u{180E}', '\u{206A}', '\u{206F}', '\u{00AD}',
+            '\u{200D}',
+        ] {
+            assert!(
+                normalize_room_title(&c.to_string()).is_err(),
+                "{:X}",
+                c as u32
+            );
+            assert!(normalize_room_title(&format!(" {c}{c} ")).is_err());
+        }
+        assert!(normalize_room_title("Бухгалтерия").is_ok());
     }
 
     #[test]

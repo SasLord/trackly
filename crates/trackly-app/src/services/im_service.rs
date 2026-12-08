@@ -248,7 +248,13 @@ impl ImService {
                 // WR-02: CRLF и одиночный CR (Windows, API) приводятся к LF до
                 // проверки длины и валидации; в хранилище только LF.
                 let unified = text.replace("\r\n", "\n").replace('\r', "\n");
-                let body = normalize_text(&unified);
+                // GWR-03: невидимые управляющие символы вычищаются, а не отклоняют
+                // всю вставку; пустой результат — тот же отказ, что у пустого текста.
+                let cleaned: String = unified
+                    .chars()
+                    .filter(|c| !trackly_core::domain::im_doc::is_spoofing_char(*c))
+                    .collect();
+                let body = normalize_text(&cleaned);
                 if body.is_empty() {
                     return Err(validation("text", "пустое сообщение"));
                 }

@@ -39,6 +39,8 @@ mod im_session_revocation;
 mod im_sync;
 #[path = "../im_system_messages.rs"]
 mod im_system_messages;
+#[path = "../im_text_hygiene.rs"]
+mod im_text_hygiene;
 #[path = "../im_user_disable.rs"]
 mod im_user_disable;
 #[path = "../im_ws_fanout.rs"]
