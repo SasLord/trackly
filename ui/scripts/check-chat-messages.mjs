@@ -17,7 +17,14 @@
 //   [S5] reload заменяет окно; пустой reload не затирает;
 //   [S6] потолок 500 у низа, hasOlder=true;
 //   [S7] закрытие/смена беседы/смена пользователя очищают ленту, поздний ответ отбрасывается;
-//   [S8] сетевая ошибка оставляет ленту и ставит error; [S9] ingestLocal сливает по clientMsgId.
+//   [S8] сбой дельты оставляет ленту и тихо ставит syncError, сбой истории — olderError; после
+//        неудачного открытия ресинк ленту не наполняет (её открывает заново оболочка);
+//   [S9] ingestLocal сливает по clientMsgId;
+//   [S10] своё сообщение не двигает курсор im_sync: чужие перед ним запрашиваются и видны (CR-01);
+//   [S11] сигнал, пришедший за время запроса, не теряется при пустом ответе комнаты (WR-01);
+//   [S12] reload при hasNewer окно не трогает; сигнал во время первой загрузки ждёт её (WR-02);
+//   [S13] своё сообщение при hasNewer — переход в конец (WR-03); страница к прежнему окну не вливается;
+//   [S14] новая беседа не затирается im_list, начатым раньше (WR-16).
 //
 // Usage: node scripts/check-chat-messages.mjs [--selftest]
 
@@ -114,6 +121,7 @@ async function runCases(overrides) {
   const emit = (ev) => {
     for (const h of [...H.ws]) h(ev);
   };
+  const tick = () => new Promise((res) => setTimeout(res, 30));
   const callsOf = (n) => H.calls.filter((c) => c.n === n);
   const reset = () => {
     scoped.resetUserScoped();
@@ -331,8 +339,8 @@ async function runCases(overrides) {
   await ms.syncOpen();
   expect(
     'S8',
-    st.items.length === 10 && st.error === true,
-    `items ${st.items.length}, error ${st.error}`,
+    st.items.length === 10 && st.syncError === true && !st.error && !st.olderError,
+    `items ${st.items.length}, error ${st.error}, older ${st.olderError}`,
   );
   H.handlers.im_sync = () => ({ conversations: 'мусор' });
   await ms.syncOpen();
@@ -342,6 +350,20 @@ async function runCases(overrides) {
   };
   const okE = await ms.openConversation(1);
   expect('S8', okE === false && st.error === true, 'ошибка открытия');
+  H.handlers.im_sync = () => syncRes(conv(1, 10, 10, 0), seqs(1, 10));
+  H.calls = [];
+  for (const h of [...H.resync]) h();
+  await tick();
+  expect('S8', st.items.length === 0 && st.error === true, 'ресинк наполнил неоткрытую беседу');
+  reset();
+  cs.upsertConversation(conv(1, 20, 20, 0));
+  H.handlers.im_history = () => page(seqs(11, 20), true, false);
+  await ms.openConversation(1);
+  H.handlers.im_history = () => {
+    throw new TypeError('Failed to fetch');
+  };
+  await ms.loadOlder();
+  expect('S8', st.olderError && !st.syncError && !st.error, 'сбой истории вверх не в olderError');
 
   // S9
   reset();
@@ -355,6 +377,134 @@ async function runCases(overrides) {
     st.items.length === 11 && st.items.at(-1).id === 77,
     `ingestLocal: ${st.items.length}`,
   );
+
+  // Сервер с одной комнатой: дельта по курсору, пусто — беседы в ответе нет.
+  const server = { all: [], reloadAt: 200 };
+  const serverSync = (a) => {
+    const d = server.all.filter((m) => m.rev > a.cursors[0].rev);
+    if (d.length === 0) return { conversations: [] };
+    const c = { ...conv(1, server.all.length, 0, 0), kind: 'room' };
+    return d.length > server.reloadAt
+      ? syncRes(c, server.all.slice(-50), true)
+      : syncRes(c, d, false);
+  };
+  const full = (a, b, extra = {}) => seqs(a, b, extra).map((m) => ({ ...m, rev: m.seq }));
+  const own = (seq) =>
+    msg({ id: seq, seq, rev: seq, clientMsgId: 'c-' + seq, isOwn: true, authorUserId: 1 });
+  const ids = () => st.items.map((m) => m.seq).join();
+
+  // S10
+  reset();
+  server.all = [...full(1, 15), own(16)];
+  cs.upsertConversation(conv(1, 10, 10, 0));
+  H.handlers.im_history = () => page(full(1, 10), false, false);
+  H.handlers.im_sync = serverSync;
+  await ms.openConversation(1);
+  ms.ingestLocal(own(16));
+  for (const h of [...H.resync]) h();
+  await tick();
+  expect('S10', callsOf('im_sync')[0]?.a.cursors[0].rev === 10, 'курсор сдвинут своим сообщением');
+  expect(
+    'S10',
+    ids() ===
+      full(1, 16)
+        .map((m) => m.seq)
+        .join(),
+    `лента: ${ids()}`,
+  );
+
+  // S11
+  reset();
+  server.all = full(1, 10);
+  cs.upsertConversation(conv(1, 10, 10, 0));
+  H.handlers.im_history = () => page(full(1, 10), false, false);
+  await ms.openConversation(1);
+  let free;
+  const held = new Promise((res) => (free = res));
+  H.handlers.im_sync = async (a) => {
+    const out = serverSync(a);
+    if (callsOf('im_sync').length === 1) await held;
+    return out;
+  };
+  emit({ type: 'im_changed', conversationId: 1, rev: 10 });
+  server.all = full(1, 11);
+  emit({ type: 'im_changed', conversationId: 1, rev: 11 });
+  free();
+  await tick();
+  expect('S11', st.items.at(-1).seq === 11, `сообщение за время запроса потеряно: ${ids()}`);
+  expect('S11', st.syncError === false, 'пустой ответ комнаты посчитан сбоем');
+
+  // S12
+  reset();
+  server.all = full(1, 301);
+  cs.upsertConversation(conv(1, 300, 5, 295));
+  H.handlers.im_history = () => page(full(1, 30), false, true);
+  H.handlers.im_sync = serverSync;
+  await ms.openConversation(1);
+  await ms.syncOpen();
+  expect('S12', st.items.length === 30 && st.hasNewer, 'reload выбросил из окна непрочитанного');
+  reset();
+  cs.upsertConversation(conv(1, 300, 5, 295));
+  let loadNow;
+  H.handlers.im_history = () =>
+    new Promise((res) => (loadNow = () => res(page(full(292, 300), true, false))));
+  H.handlers.im_sync = serverSync;
+  const opening = ms.openConversation(1);
+  emit({ type: 'im_changed', conversationId: 1, rev: 301 });
+  await tick();
+  expect('S12', callsOf('im_sync').length === 0, 'дельта запрошена до первой загрузки');
+  loadNow();
+  await opening;
+  await tick();
+  expect('S12', ids() === '292,293,294,295,296,297,298,299,300,301', `после загрузки: ${ids()}`);
+
+  // S13
+  reset();
+  server.all = [...full(1, 200), own(201)];
+  cs.upsertConversation(conv(1, 200, 5, 195));
+  const serverHistory = (a) => {
+    const n = server.all.length;
+    if (a.aroundSeq) return page(server.all.slice(0, 30), false, true);
+    if (a.afterSeq) {
+      const t = server.all.slice(a.afterSeq, a.afterSeq + 50);
+      return page(t, true, a.afterSeq + 50 < n);
+    }
+    return page(server.all.slice(-50), true, false);
+  };
+  let freePage;
+  H.handlers.im_history = async (a) => {
+    const out = serverHistory(a);
+    if (a.afterSeq) await new Promise((res) => (freePage = res));
+    return out;
+  };
+  H.handlers.im_sync = serverSync;
+  await ms.openConversation(1);
+  const paging = ms.loadNewer();
+  ms.ingestLocal(own(201));
+  await tick();
+  expect('S13', st.items.at(-1)?.seq === 201 && !st.hasNewer, `своего сообщения нет: ${ids()}`);
+  freePage?.();
+  await paging;
+  await tick();
+  expect('S13', st.items[0].seq === 152, `страница к прежнему окну дала дыру: ${ids()}`);
+
+  // S14
+  reset();
+  let freeList;
+  H.handlers.im_list = () =>
+    new Promise((res) => (freeList = () => res({ conversations: [conv(1, 1, 1, 0)] })));
+  const listing = cs.loadConversations();
+  cs.upsertConversation(conv(9, 0, 0, 0));
+  freeList();
+  await listing;
+  expect(
+    'S14',
+    cs.chatConversations.list.some((c) => c.id === 9),
+    'устаревший im_list затёр новую беседу',
+  );
+  H.calls = [];
+  await new Promise((res) => setTimeout(res, 700));
+  expect('S14', callsOf('im_list').length === 1, 'список после вставки не перечитан');
   reset();
   return bad;
 }
@@ -406,15 +556,15 @@ const MUTANTS = [
   {
     name: 'sync без conversationIds',
     file: MS_REL,
-    from: '        conversationIds: [id],\n',
+    from: '    conversationIds: [id],\n',
     to: '',
     expect: 'S4',
   },
   {
     name: 'дельта дописывается при hasNewer',
     file: MS_REL,
-    from: '} else if (!chatMessages.hasNewer && msgs.length > 0) {',
-    to: '} else if (msgs.length > 0) {',
+    from: '  if (chatMessages.hasNewer) return true;\n',
+    to: '',
     expect: 'S4',
   },
   {
@@ -448,8 +598,8 @@ const MUTANTS = [
   {
     name: 'ошибка сети затирает ленту',
     file: MS_REL,
-    from: '    chatMessages.error = true;\n  } finally {\n    if (mine === token) syncing = false;',
-    to: '    chatMessages.items = [];\n    chatMessages.error = true;\n  } finally {\n    if (mine === token) syncing = false;',
+    from: '    } catch {\n      ok = false;',
+    to: '    } catch {\n      chatMessages.items = [];\n      ok = false;',
     expect: 'S8',
   },
   {
@@ -458,6 +608,69 @@ const MUTANTS = [
     from: 'applyTrim(mergeMessages(chatMessages.items, [message]));',
     to: 'applyTrim([...chatMessages.items, message]);',
     expect: 'S9',
+  },
+  {
+    name: 'сбой дельты показан как сбой истории',
+    file: MS_REL,
+    from: '    chatMessages.syncError = !ok;',
+    to: '    chatMessages.olderError = !ok;',
+    expect: 'S8',
+  },
+  {
+    name: 'ресинк наполняет неоткрытую беседу',
+    file: MS_REL,
+    from: '  if (id === null || chatMessages.error) return;\n  if (chatMessages.loading) {\n    syncAfterLoad',
+    to: '  if (id === null) return;\n  if (chatMessages.loading) {\n    syncAfterLoad',
+    expect: 'S8',
+  },
+  {
+    name: 'курсор im_sync по ленте вместе со своими (CR-01)',
+    file: MS_REL,
+    from: 'rev: syncedRev }],',
+    to: 'rev: maxRev(chatMessages.items) }],',
+    expect: 'S10',
+  },
+  {
+    name: 'сигнал за время запроса теряется (WR-01)',
+    file: MS_REL,
+    from: '  } while (syncDirty);',
+    to: '  } while (false);',
+    expect: 'S11',
+  },
+  {
+    name: 'reload при hasNewer заменяет окно (WR-02)',
+    file: MS_REL,
+    from: '  if (chatMessages.hasNewer) return true;\n',
+    to: '  if (chatMessages.hasNewer && entry.reload !== true) return true;\n',
+    expect: 'S12',
+  },
+  {
+    name: 'дельта во время первой загрузки (WR-02)',
+    file: MS_REL,
+    from: '  if (chatMessages.loading) {\n    syncAfterLoad = true;\n    return;\n  }\n  if (syncing)',
+    to: '  if (syncing)',
+    expect: 'S12',
+  },
+  {
+    name: 'своё сообщение при hasNewer отбрасывается (WR-03)',
+    file: MS_REL,
+    from: '    void jumpToLatest();\n    return;',
+    to: '    return;',
+    expect: 'S13',
+  },
+  {
+    name: 'страница вливается в заменённое окно',
+    file: MS_REL,
+    from: '    if (mine !== token || g !== gen) return;\n    if (!res) {',
+    to: '    if (mine !== token) return;\n    if (!res) {',
+    expect: 'S13',
+  },
+  {
+    name: 'im_list, начатый раньше, затирает новую беседу (WR-16)',
+    file: '../../packages/chat/src/stores/conversations.svelte.ts',
+    from: '    token += 1;\n    scheduleRefresh();',
+    to: '    scheduleRefresh();',
+    expect: 'S14',
   },
 ];
 

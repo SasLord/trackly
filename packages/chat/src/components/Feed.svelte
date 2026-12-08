@@ -68,7 +68,7 @@
     sameConv && !chatMessages.loading && !chatMessages.error && messages.length === 0,
   );
   const loadFailed = $derived(sameConv && chatMessages.error && messages.length === 0);
-  const olderFailed = $derived(sameConv && chatMessages.error && messages.length > 0);
+  const olderFailed = $derived(sameConv && chatMessages.olderError && messages.length > 0);
   const showUnread = $derived(hasNewDivider && unreadAbove);
   const showDown = $derived(!nearBottom || chatMessages.hasNewer);
 

@@ -16,6 +16,8 @@ import {
 
 /** Окно схлопывания серии сигналов. */
 export const REFRESH_DEBOUNCE_MS = 500;
+/** Предел ожидания: частые сигналы не откладывают перечитывание бесконечно. */
+export const REFRESH_MAX_WAIT_MS = 2000;
 
 export const chatConversations = $state({
   list: [] as ImConversation[],
@@ -27,6 +29,8 @@ export const chatConversations = $state({
 
 let token = 0;
 let timer: ReturnType<typeof setTimeout> | null = null;
+/** Момент первого сигнала серии, мс. */
+let waitingSince = 0;
 let started = 0;
 let offs: Array<() => void> = [];
 const draftHandlers = new Set<() => void>();
@@ -88,11 +92,17 @@ export async function loadConversations(): Promise<void> {
 
 /** Отложенное перечитывание (серия сигналов — один запрос). */
 export function scheduleRefresh(): void {
-  if (timer !== null) clearTimeout(timer);
-  timer = setTimeout(() => {
-    timer = null;
-    void loadConversations();
-  }, REFRESH_DEBOUNCE_MS);
+  const now = Date.now();
+  if (timer === null) waitingSince = now;
+  else clearTimeout(timer);
+  const left = Math.max(0, waitingSince + REFRESH_MAX_WAIT_MS - now);
+  timer = setTimeout(
+    () => {
+      timer = null;
+      void loadConversations();
+    },
+    Math.min(REFRESH_DEBOUNCE_MS, left),
+  );
 }
 
 /** Применяет свежую сводку из ответа действия (im_mark_read, im_pin...) без перечитывания. */
@@ -101,6 +111,9 @@ export function upsertConversation(dto: unknown): void {
   const i = chatConversations.list.findIndex((c) => c.id === dto.id);
   if (i < 0) {
     chatConversations.list = [dto, ...chatConversations.list];
+    // im_list, начатый раньше, новой беседы не знает: его ответ отбрасывается, список перечитается.
+    token += 1;
+    scheduleRefresh();
   } else {
     const next = chatConversations.list.slice();
     next[i] = dto;

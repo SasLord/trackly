@@ -30,11 +30,25 @@ export const chatMessages = $state({
   /** lastReadSeq на момент открытия: якорь разделителя «Новые сообщения» (D-06). */
   readSeqAtOpen: 0,
   loading: false,
+  /** Не удалась первая загрузка беседы. */
   error: false,
+  /** Не удалась подгрузка истории вверх. */
+  olderError: false,
+  /** Не удалась дельта или подгрузка вниз: тихо, повтор по ресинку и прокрутке (D-09). */
+  syncError: false,
   atBottom: true,
 });
 
 let token = 0;
+/** Поколение окна: растёт при замене окна; страница или дельта к прежнему окну не вливается. */
+let gen = 0;
+/**
+ * Курсор im_sync. Двигают его только страницы im_history и дельты im_sync: своё сообщение из
+ * ответа im_send может иметь rev больше ещё не полученных чужих.
+ */
+let syncedRev = 0;
+/** Сигнал пришёл во время первой загрузки: дельту запросить после неё. */
+let syncAfterLoad = false;
 let busy = false;
 let syncing = false;
 let syncDirty = false;
@@ -47,6 +61,9 @@ function teardown(): void {
 
 function clear(): void {
   token += 1;
+  gen += 1;
+  syncedRev = 0;
+  syncAfterLoad = false;
   busy = false;
   syncing = false;
   syncDirty = false;
@@ -57,6 +74,8 @@ function clear(): void {
   chatMessages.readSeqAtOpen = 0;
   chatMessages.loading = false;
   chatMessages.error = false;
+  chatMessages.olderError = false;
+  chatMessages.syncError = false;
   chatMessages.atBottom = true;
 }
 
@@ -87,6 +106,16 @@ function applyTrim(items: ImMessage[]): void {
   const t = trimToCeiling(items, FEED_CEILING, chatMessages.atBottom);
   chatMessages.items = t.items;
   if (t.trimmedOlder) chatMessages.hasOlder = true;
+}
+
+/** Заменяет окно целиком (открытие, переход в конец, reload). */
+function replaceWindow(messages: ImMessage[], hasOlder: boolean, hasNewer: boolean): void {
+  gen += 1;
+  busy = false;
+  chatMessages.items = mergeMessages([], messages);
+  chatMessages.hasOlder = hasOlder;
+  chatMessages.hasNewer = hasNewer;
+  syncedRev = maxRev(messages);
 }
 
 /** Закрывает ленту: очищает окно, снимает подписки; поздние ответы отбрасываются токеном. */
@@ -121,14 +150,16 @@ export async function openConversation(id: number): Promise<boolean> {
       chatMessages.loading = false;
       return false;
     }
-    chatMessages.items = mergeMessages([], page.messages);
-    chatMessages.hasOlder = page.hasOlder;
-    chatMessages.hasNewer = page.hasNewer;
+    replaceWindow(page.messages, page.hasOlder, page.hasNewer);
     chatMessages.readSeqAtOpen = summary
       ? summary.lastReadSeq
       : (highestSeq(chatMessages.items) ?? 0);
     chatMessages.error = false;
     chatMessages.loading = false;
+    if (syncAfterLoad) {
+      syncAfterLoad = false;
+      void syncOpen();
+    }
     return true;
   } catch {
     if (mine !== token) return false;
@@ -145,16 +176,21 @@ async function page(dir: 'older' | 'newer'): Promise<void> {
   const edge = dir === 'older' ? lowestSeq(chatMessages.items) : highestSeq(chatMessages.items);
   if (edge === null) return;
   const mine = token;
+  const g = gen;
   busy = true;
+  const setError = (v: boolean): void => {
+    if (dir === 'older') chatMessages.olderError = v;
+    else chatMessages.syncError = v;
+  };
   const args =
     dir === 'older'
       ? { conversationId: id, beforeSeq: edge }
       : { conversationId: id, afterSeq: edge };
   try {
     const res = parseHistory(await getChatHost().call('im_history', args));
-    if (mine !== token) return;
+    if (mine !== token || g !== gen) return;
     if (!res) {
-      chatMessages.error = true;
+      setError(true);
       return;
     }
     const merged = mergeMessages(chatMessages.items, res.messages);
@@ -163,14 +199,17 @@ async function page(dir: 'older' | 'newer'): Promise<void> {
       chatMessages.hasOlder = res.hasOlder;
     } else {
       chatMessages.hasNewer = res.hasNewer;
+      syncedRev = Math.max(syncedRev, maxRev(res.messages));
       applyTrim(merged);
+      // Пока хвоста не было, дельты отбрасывались: сообщение могло прийти между ними и страницей.
+      if (!res.hasNewer) void syncOpen();
     }
-    chatMessages.error = false;
+    setError(false);
   } catch {
-    if (mine !== token) return;
-    chatMessages.error = true;
+    if (mine !== token || g !== gen) return;
+    setError(true);
   } finally {
-    if (mine === token) busy = false;
+    if (mine === token && g === gen) busy = false;
   }
 }
 
@@ -184,58 +223,92 @@ export function loadNewer(): Promise<void> {
   return page('newer');
 }
 
+/** Переход в конец: окно заменяется последней страницей. false — не удалось. */
+export async function jumpToLatest(): Promise<boolean> {
+  const id = chatMessages.conversationId;
+  if (id === null || chatMessages.loading) return false;
+  const mine = token;
+  try {
+    const res = parseHistory(await getChatHost().call('im_history', { conversationId: id }));
+    if (mine !== token) return false;
+    if (!res) {
+      chatMessages.syncError = true;
+      return false;
+    }
+    replaceWindow(res.messages, res.hasOlder, res.hasNewer);
+    chatMessages.syncError = false;
+    void syncOpen();
+    return true;
+  } catch {
+    if (mine === token) chatMessages.syncError = true;
+    return false;
+  }
+}
+
+/** Один запрос дельты; false — ответ негоден. Вызывающий проверяет токен. */
+async function syncOnce(id: number, mine: number): Promise<boolean> {
+  const g = gen;
+  const res = await getChatHost().call('im_sync', {
+    cursors: [{ conversationId: id, rev: syncedRev }],
+    conversationIds: [id],
+  });
+  if (mine !== token) return true;
+  const list = (res as { conversations?: unknown } | null)?.conversations;
+  if (!Array.isArray(list)) return false;
+  const entry = list.find(
+    (e) => (e as { conversation?: { id?: unknown } } | null)?.conversation?.id === id,
+  ) as { conversation: unknown; messages?: unknown; reload?: unknown } | undefined;
+  // Комната без изменений в ответ не входит: это успех.
+  if (!entry) return true;
+  upsertConversation(entry.conversation);
+  const msgs =
+    Array.isArray(entry.messages) && entry.messages.every(isMessage) ? entry.messages : null;
+  if (!msgs) return false;
+  if (g !== gen) {
+    // Окно заменили, пока шёл запрос: дельта к прежнему окну дала бы дыру.
+    syncDirty = true;
+    return true;
+  }
+  // Хвоста в окне нет: человек читает непрочитанное, ни дельта, ни reload окно не трогают.
+  if (chatMessages.hasNewer) return true;
+  if (entry.reload === true) {
+    // Пустое окно при reload не заменяет локальную копию (беседа только для чтения, ADR §8).
+    if (msgs.length > 0) replaceWindow(msgs, (lowestSeq(msgs) ?? 1) > 1, false);
+  } else if (msgs.length > 0) {
+    syncedRev = Math.max(syncedRev, maxRev(msgs));
+    applyTrim(mergeMessages(chatMessages.items, msgs));
+  }
+  return true;
+}
+
 /** Дельта открытой беседы: im_sync с курсором rev и conversationIds=[id]. */
 export async function syncOpen(): Promise<void> {
   const id = chatMessages.conversationId;
-  if (id === null) return;
+  // Первая загрузка не удалась: окна нет, беседу заново открывает оболочка.
+  if (id === null || chatMessages.error) return;
+  if (chatMessages.loading) {
+    syncAfterLoad = true;
+    return;
+  }
   if (syncing) {
     syncDirty = true;
     return;
   }
   const mine = token;
   syncing = true;
-  try {
-    do {
-      syncDirty = false;
-      const res = await getChatHost().call('im_sync', {
-        cursors: [{ conversationId: id, rev: maxRev(chatMessages.items) }],
-        conversationIds: [id],
-      });
-      if (mine !== token) return;
-      const list = (res as { conversations?: unknown } | null)?.conversations;
-      if (!Array.isArray(list)) {
-        chatMessages.error = true;
-        return;
-      }
-      const entry = list.find(
-        (e) => (e as { conversation?: { id?: unknown } } | null)?.conversation?.id === id,
-      ) as { conversation: unknown; messages?: unknown; reload?: unknown } | undefined;
-      if (!entry) return;
-      upsertConversation(entry.conversation);
-      const msgs =
-        Array.isArray(entry.messages) && entry.messages.every(isMessage) ? entry.messages : null;
-      if (!msgs) {
-        chatMessages.error = true;
-        return;
-      }
-      if (entry.reload === true) {
-        // Пустое окно при reload не заменяет локальную копию (беседа только для чтения, ADR §8).
-        if (msgs.length > 0) {
-          chatMessages.items = mergeMessages([], msgs);
-          chatMessages.hasNewer = false;
-          chatMessages.hasOlder = (lowestSeq(chatMessages.items) ?? 1) > 1;
-        }
-      } else if (!chatMessages.hasNewer && msgs.length > 0) {
-        applyTrim(mergeMessages(chatMessages.items, msgs));
-      }
-      chatMessages.error = false;
-    } while (syncDirty);
-  } catch {
+  do {
+    syncDirty = false;
+    let ok: boolean;
+    try {
+      ok = await syncOnce(id, mine);
+    } catch {
+      ok = false;
+    }
     if (mine !== token) return;
-    chatMessages.error = true;
-  } finally {
-    if (mine === token) syncing = false;
-  }
+    chatMessages.syncError = !ok;
+    // Сигнал, пришедший за время запроса, не теряется при любом исходе.
+  } while (syncDirty);
+  syncing = false;
 }
 
 function onFrame(frame: ImFrame): void {
@@ -244,10 +317,24 @@ function onFrame(frame: ImFrame): void {
   }
 }
 
-/** Своё сообщение из ответа im_send: слияние по id и clientMsgId; вне хвоста окна не пишется. */
+/**
+ * Своё сообщение из ответа im_send: слияние по id и clientMsgId; курсор im_sync не двигает.
+ * Хвоста в окне нет — переход в конец: иначе отправленное не видно и его шлют повторно.
+ */
 export function ingestLocal(message: ImMessage): void {
-  if (chatMessages.conversationId !== message.conversationId || chatMessages.hasNewer) return;
+  if (chatMessages.conversationId !== message.conversationId || chatMessages.error) return;
+  if (chatMessages.loading) {
+    syncAfterLoad = true;
+    return;
+  }
+  if (chatMessages.hasNewer) {
+    void jumpToLatest();
+    return;
+  }
+  const gap = message.seq > (highestSeq(chatMessages.items) ?? 0) + 1;
   applyTrim(mergeMessages(chatMessages.items, [message]));
+  // Перед своим сообщением есть чужие, которых в ленте ещё нет: запросить их сразу.
+  if (gap) void syncOpen();
 }
 
 export function setAtBottom(flag: boolean): void {
