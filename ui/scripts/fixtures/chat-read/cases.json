@@ -1,0 +1,163 @@
+{
+  "decision": [
+    {
+      "r": 0.59,
+      "d": 400,
+      "v": true,
+      "f": true,
+      "want": false
+    },
+    {
+      "r": 0.6,
+      "d": 299,
+      "v": true,
+      "f": true,
+      "want": false
+    },
+    {
+      "r": 0.6,
+      "d": 300,
+      "v": true,
+      "f": true,
+      "want": true
+    },
+    {
+      "r": 1,
+      "d": 9000,
+      "v": false,
+      "f": true,
+      "want": false
+    },
+    {
+      "r": 1,
+      "d": 9000,
+      "v": true,
+      "f": false,
+      "want": false
+    },
+    {
+      "r": 1,
+      "d": 9000,
+      "v": false,
+      "f": false,
+      "want": false
+    }
+  ],
+  "next": [
+    {
+      "max": 40,
+      "sent": 40,
+      "want": null
+    },
+    {
+      "max": 41,
+      "sent": 40,
+      "want": 41
+    },
+    {
+      "max": 30,
+      "sent": 40,
+      "want": null
+    }
+  ],
+  "batcher": [
+    {
+      "name": "серия из 10 отметок за 500 мс — одна отправка с максимумом",
+      "initial": 40,
+      "fails": [],
+      "steps": [
+        ["mark", 41],
+        ["adv", 50],
+        ["mark", 42],
+        ["adv", 50],
+        ["mark", 43],
+        ["adv", 50],
+        ["mark", 44],
+        ["adv", 50],
+        ["mark", 45],
+        ["adv", 50],
+        ["mark", 46],
+        ["adv", 50],
+        ["mark", 47],
+        ["adv", 50],
+        ["mark", 48],
+        ["adv", 50],
+        ["mark", 49],
+        ["adv", 50],
+        ["mark", 50],
+        ["adv", 50]
+      ],
+      "want": [50]
+    },
+    {
+      "name": "раньше окна ничего не уходит",
+      "initial": 0,
+      "fails": [],
+      "steps": [
+        ["mark", 7],
+        ["adv", 499]
+      ],
+      "want": []
+    },
+    {
+      "name": "равное значение не шлётся",
+      "initial": 40,
+      "fails": [],
+      "steps": [
+        ["mark", 40],
+        ["adv", 1000]
+      ],
+      "want": []
+    },
+    {
+      "name": "меньшее значение не откатывает",
+      "initial": 40,
+      "fails": [],
+      "steps": [
+        ["mark", 50],
+        ["adv", 600],
+        ["mark", 45],
+        ["adv", 600]
+      ],
+      "want": [50]
+    },
+    {
+      "name": "после отправки новое большее уходит отдельной отправкой",
+      "initial": 0,
+      "fails": [],
+      "steps": [
+        ["mark", 5],
+        ["adv", 500],
+        ["mark", 9],
+        ["adv", 500]
+      ],
+      "want": [5, 9]
+    },
+    {
+      "name": "ошибка отправки: sent прежний, повтор при следующем триггере",
+      "initial": 0,
+      "fails": [true, false],
+      "steps": [
+        ["mark", 5],
+        ["adv", 500],
+        ["mark", 5],
+        ["adv", 500]
+      ],
+      "want": [5, 5]
+    },
+    {
+      "name": "отметка во время отправки не теряется",
+      "initial": 0,
+      "fails": [],
+      "slow": true,
+      "steps": [
+        ["mark", 5],
+        ["adv", 500],
+        ["mark", 8],
+        ["adv", 500],
+        ["adv", 500]
+      ],
+      "want": [5, 8]
+    }
+  ]
+}

@@ -61,7 +61,11 @@ async function runCases(overrides) {
       bad.push(`[${code}] ${name}: ${JSON.stringify(got)} != ${JSON.stringify(want)}`);
   };
   const build = (c) =>
-    feed.buildFeed(toMsgs(fx, c.msgs), { meId: fx.me, nowSec: sec([2026, 12, 8, 12]), kind: c.kind });
+    feed.buildFeed(toMsgs(fx, c.msgs), {
+      meId: fx.me,
+      nowSec: sec([2026, 12, 8, 12]),
+      kind: c.kind,
+    });
 
   for (const c of fx.feed) {
     const items = build(c);
@@ -122,7 +126,7 @@ const MUTANTS = [
   {
     name: 'возврат не склеивает разрезанные группы',
     file: REL_F,
-    from: 'if (it.type === \'group\' && it.continued && last && last.type === \'group\') {',
+    from: "if (it.type === 'group' && it.continued && last && last.type === 'group') {",
     to: 'if (false) {',
     expect: 'N2',
   },
