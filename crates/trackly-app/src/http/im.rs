@@ -11,7 +11,7 @@ use tower_sessions::Session;
 
 use crate::context::AppCtx;
 use crate::dto::im::{
-    ImConversationDto, ImConversationRefDto, ImListResponseDto, ImMemberDto,
+    ImConversationDto, ImConversationRefDto, ImListResponseDto, ImMarkReadRequestDto, ImMemberDto,
     ImMemberRemoveRequestDto, ImMembersAddRequestDto, ImOpenDialogRequestDto,
     ImPeopleSearchRequestDto, ImPersonDto, ImPinRequestDto, ImPinResponseDto,
     ImRoomCreateRequestDto, ImSendOutcomeDto, ImSendRequestDto, ImSyncRequestDto,
@@ -135,6 +135,19 @@ pub async fn handler_pin(
     Ok(Json(ctx.im.pin(&who, p.conversation_id, p.pinned).await?))
 }
 
+pub async fn handler_mark_read(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<ImMarkReadRequestDto>,
+) -> Result<Json<ImConversationDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    Ok(Json(
+        ctx.im
+            .mark_read(&who, p.conversation_id, p.up_to_seq)
+            .await?,
+    ))
+}
+
 pub async fn handler_list(
     State(ctx): State<AppCtx>,
     session: Session,
@@ -156,5 +169,6 @@ pub fn router() -> Router<AppCtx> {
         .route("/api/v1/im_transfer_author", post(handler_transfer_author))
         .route("/api/v1/im_members_list", post(handler_members_list))
         .route("/api/v1/im_pin", post(handler_pin))
+        .route("/api/v1/im_mark_read", post(handler_mark_read))
         .route("/api/v1/im_list", post(handler_list))
 }

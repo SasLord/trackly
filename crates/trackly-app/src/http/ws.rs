@@ -44,6 +44,8 @@
 //!
 //! Отдельная ветка `select!`: `{"type":"im_changed","conversationId":N,"rev":M}` из
 //! `ImHub` пользователя, без тела сообщения; `is_visible_to` к IM не применяется.
+//! Phase 48 D-07: `{"type":"im_state_changed","conversationId":N|null,"scope":"read"}` —
+//! личное состояние (прочтение), тоже без тела; та же ветка и тот же канал.
 //!
 //! ## Visibility filter (T-06-06-I)
 //!

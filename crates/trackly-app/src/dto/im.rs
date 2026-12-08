@@ -173,6 +173,13 @@ pub struct ImPinRequestDto {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ImMarkReadRequestDto {
+    pub conversation_id: i64,
+    pub up_to_seq: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ImPersonDto {
     pub user_id: i64,
     pub full_name: String,

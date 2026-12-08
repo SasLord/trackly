@@ -849,6 +849,66 @@ impl ImService {
             .await
     }
 
+    /// Отметка прочтения (Phase 48 D-07): курсор монотонен и не выходит за `last_seq`.
+    /// Сигнал `im_state_changed` — только при реальном продвижении, после коммита:
+    /// себе (все места) и, в диалоге, собеседнику (для ✓✓).
+    pub async fn mark_read(
+        &self,
+        caller: &Identity,
+        conversation_id: i64,
+        up_to_seq: i64,
+    ) -> Result<ImConversationDto, AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        if up_to_seq <= 0 {
+            return Err(validation("upToSeq", "должен быть положительным"));
+        }
+        let now = self.clock.unix_seconds();
+        let (dto, advanced, recipients) = self
+            .writer
+            .execute(move |conn| {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                im_ops::require_active_caller_on(&tx, user_id)?;
+                let repo = SqliteImRepository;
+                let conv =
+                    repo.conversation_row_on(&tx, conversation_id)?
+                        .ok_or(AppError::NotFound {
+                            entity: "im_conversation",
+                            id: conversation_id,
+                        })?;
+                repo.member_row_on(&tx, conversation_id, user_id)?
+                    .ok_or(AppError::NotFound {
+                        entity: "im_conversation",
+                        id: conversation_id,
+                    })?;
+                let advanced =
+                    im_ops::advance_read_on(&tx, conversation_id, user_id, up_to_seq, now)?;
+                let mut recipients = vec![user_id];
+                if conv.kind == "dialog" {
+                    if let Some(peer) = repo.dialog_peer_on(&tx, conversation_id, user_id)? {
+                        recipients.push(peer.0);
+                    }
+                }
+                let dto = conversation_dto_on(&tx, user_id, conversation_id)?;
+                tx.commit().map_err(map_rusqlite)?;
+                Ok((dto, advanced, recipients))
+            })
+            .await?;
+        if advanced {
+            if let Some(hub) = &self.hub {
+                hub.publish(
+                    &recipients,
+                    ImSignal::StateChanged {
+                        conversation_id: Some(conversation_id),
+                        scope: "read".to_string(),
+                    },
+                );
+            }
+        }
+        Ok(dto)
+    }
+
     /// Список бесед: сначала закреплённые, затем по последнему сообщению (D-16).
     pub async fn list(&self, caller: &Identity) -> Result<ImListResponseDto, AppError> {
         let Some(user_id) = caller.user_id else {

@@ -20,6 +20,12 @@ pub const IM_CHANNEL_CAPACITY: usize = 256;
 pub enum ImSignal {
     #[serde(rename = "im_changed", rename_all = "camelCase")]
     Changed { conversation_id: i64, rev: i64 },
+    /// Личное состояние изменилось (курсор прочтения и т.п.), без тела (Phase 48 D-07).
+    #[serde(rename = "im_state_changed", rename_all = "camelCase")]
+    StateChanged {
+        conversation_id: Option<i64>,
+        scope: String,
+    },
 }
 
 /// Каналы по пользователям.
@@ -131,5 +137,23 @@ mod tests {
         })
         .unwrap();
         assert_eq!(s, r#"{"type":"im_changed","conversationId":7,"rev":9}"#);
+        let s = serde_json::to_string(&ImSignal::StateChanged {
+            conversation_id: Some(7),
+            scope: "read".into(),
+        })
+        .unwrap();
+        assert_eq!(
+            s,
+            r#"{"type":"im_state_changed","conversationId":7,"scope":"read"}"#
+        );
+        let s = serde_json::to_string(&ImSignal::StateChanged {
+            conversation_id: None,
+            scope: "prefs".into(),
+        })
+        .unwrap();
+        assert_eq!(
+            s,
+            r#"{"type":"im_state_changed","conversationId":null,"scope":"prefs"}"#
+        );
     }
 }
