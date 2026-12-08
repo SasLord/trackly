@@ -11,7 +11,8 @@
 //   [R3] беседа, пропавшая из ответа, исчезает (без слияния); не-массив/без conversations не затирает;
 //   [R4] устаревший ответ отбрасывается токеном; смена пользователя очищает стор;
 //   [R5] ресинк тихо перечитывает список; после stop подписки сняты; повторный start не плодит;
-//   [R6] открытая беседа исключается из суммы, unreadCount её не меняется.
+//   [R6] открытая беседа исключается из суммы, unreadCount её не меняется;
+//   [R7] scope=draft вызывает im_draft_list (стор черновиков) и не вызывает im_list; scope=read — наоборот.
 //
 // Usage: node scripts/check-chat-realtime.mjs [--selftest]
 
@@ -105,6 +106,24 @@ async function runCases(overrides) {
   }
   offD();
   offP();
+  // R7: сигнал draft перечитывает ТОЛЬКО черновики (im_draft_list), read — только список (im_list)
+  const drafts = await import(pkgUrl('chat', 'stores/drafts.svelte.ts'));
+  const stopD = drafts.startChatDrafts();
+  const dlist = () => H.calls.filter((n) => n === 'im_draft_list').length;
+  await settle();
+  const l0 = lists();
+  const dl0 = dlist();
+  emit({ type: 'im_state_changed', conversationId: 2, scope: 'draft' });
+  await until(() => dlist() > dl0, 500);
+  await settle();
+  expect('R7', dlist() === dl0 + 1, `draft: запросов im_draft_list ${dlist() - dl0}`);
+  expect('R7', lists() === l0, `draft перечитал список бесед: ${lists() - l0}`);
+  const dl1 = dlist();
+  emit({ type: 'im_state_changed', conversationId: 2, scope: 'read' });
+  await settle();
+  expect('R7', lists() === l0 + 1, `read: запросов im_list ${lists() - l0}`);
+  expect('R7', dlist() === dl1, 'read перечитал черновики');
+  stopD();
   // R2: дебаунс
   const b0 = lists();
   for (let i = 0; i < 5; i++) emit({ type: 'im_changed', conversationId: 2, rev: 1 });
@@ -242,6 +261,13 @@ const MUTANTS = [
     from: 'subscribeResync(() => void loadConversations())',
     to: '() => {}',
     expect: 'R5',
+  },
+  {
+    name: 'сигнал draft не доходит до подписчиков',
+    file: CONV_REL,
+    from: "    case 'draft':\n      for (const h of [...draftHandlers]) h();",
+    to: "    case 'draft':\n      void draftHandlers;",
+    expect: 'R7',
   },
   {
     name: 'prefs перечитывает список',

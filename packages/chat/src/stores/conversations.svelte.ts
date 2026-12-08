@@ -116,7 +116,7 @@ export function onPrefsSignal(handler: () => void): () => void {
   };
 }
 
-/** Подписчик сигнала draft (черновики; появится в Плане 18); возвращает отписку. */
+/** Подписчик сигнала draft (черновики; подписывается drafts.svelte.ts, обратного импорта нет); возвращает отписку. */
 export function onDraftSignal(handler: () => void): () => void {
   draftHandlers.add(handler);
   return () => {
