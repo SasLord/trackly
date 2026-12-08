@@ -1,0 +1,362 @@
+<script lang="ts">
+  import { onMount, tick, untrack } from 'svelte';
+  import Icon from '@trackly/link-design/Icon.svelte';
+  import LkButton from '@trackly/link-design/LkButton.svelte';
+  import LkSpinner from '@trackly/link-design/LkSpinner.svelte';
+  import { getChatHost } from '../host';
+  import { buildFeed, placeNewDivider } from '../policies/feed';
+  import { anchorScrollTop, isNearBottom } from '../policies/scroll';
+  import { attachReadObserver } from '../readObserver';
+  import { chatMessages, loadNewer, loadOlder, setAtBottom } from '../stores/messages.svelte';
+  import { chatPending } from '../stores/pending.svelte';
+  import { chatRead, readTrackerApi } from '../stores/readTracker.svelte';
+  import type { ImConversation } from '../types';
+  import DayDivider from './DayDivider.svelte';
+  import JumpButtons from './JumpButtons.svelte';
+  import MessageGroup from './MessageGroup.svelte';
+  import NewDivider from './NewDivider.svelte';
+  import PendingMessage from './PendingMessage.svelte';
+  import SystemRow from './SystemRow.svelte';
+
+  // Лента беседы (UI-SPEC §7.1-§7.5, §7.12; CHT-08, CHT-09). Открытие беседы (openConversation,
+  // startTracking) делает оболочка ДО монтирования ленты; лента рисует chatMessages, прокручивает,
+  // подгружает историю и подключает наблюдатель прочтения. Вызовы стора из $effect — в untrack.
+  let {
+    conversation,
+    onretry,
+    oncompose,
+  }: {
+    conversation: ImConversation | null;
+    /** Повторить открытие беседы после ошибки первой загрузки. */
+    onretry?: () => void;
+    /** «Написать» в пустом состоянии «Нет выбранной беседы». */
+    oncompose?: () => void;
+  } = $props();
+
+  const NEAR_TOP_PX = 120;
+
+  let listEl: HTMLElement | undefined = $state();
+  let nearBottom = $state(true);
+  let unreadAbove = $state(false);
+  let newCount = $state(0);
+
+  // Не реактивное: служебное состояние прокрутки.
+  let initialDone = false;
+  let prevTailSeq: number | null = null;
+  let prevPendingCount = 0;
+  let paging = false;
+
+  const kind = $derived(conversation?.kind ?? 'dialog');
+  const sameConv = $derived(
+    conversation !== null && chatMessages.conversationId === conversation.id,
+  );
+  const messages = $derived(sameConv ? chatMessages.items : []);
+  const feed = $derived.by(() => {
+    const host = getChatHost();
+    const base = buildFeed(messages, { meId: host.userId() ?? 0, nowSec: host.now(), kind });
+    // Граница разделителя берётся из readTracker (фиксируется при открытии), не из живого курсора.
+    return chatRead.dividerSeq === null ? base : placeNewDivider(base, chatRead.dividerSeq - 1);
+  });
+  const nowSec = $derived(getChatHost().now());
+  const pending = $derived(
+    conversation ? chatPending.items.filter((p) => p.conversationId === conversation.id) : [],
+  );
+  const hasNewDivider = $derived(feed.some((i) => i.type === 'new'));
+  const empty = $derived(
+    sameConv && !chatMessages.loading && !chatMessages.error && messages.length === 0,
+  );
+  const loadFailed = $derived(sameConv && chatMessages.error && messages.length === 0);
+  const olderFailed = $derived(sameConv && chatMessages.error && messages.length > 0);
+  const showUnread = $derived(hasNewDivider && unreadAbove);
+  const showDown = $derived(!nearBottom || chatMessages.hasNewer);
+
+  function dividerEl(): HTMLElement | null {
+    return listEl?.querySelector<HTMLElement>('#lk-chat-new-divider') ?? null;
+  }
+
+  function scrollToBottom(): void {
+    if (!listEl) return;
+    listEl.scrollTop = listEl.scrollHeight;
+    nearBottom = true;
+    setAtBottom(true);
+  }
+
+  function scrollToDivider(): boolean {
+    const el = dividerEl();
+    if (!el || !listEl) return false;
+    // Разделитель в верхней трети области (§7.4).
+    const top = el.getBoundingClientRect().top - listEl.getBoundingClientRect().top;
+    listEl.scrollTop = Math.max(0, listEl.scrollTop + top - listEl.clientHeight / 3);
+    return true;
+  }
+
+  function measure(): void {
+    if (!listEl) return;
+    const near = isNearBottom({
+      scrollHeight: listEl.scrollHeight,
+      scrollTop: listEl.scrollTop,
+      clientHeight: listEl.clientHeight,
+    });
+    nearBottom = near;
+    setAtBottom(near);
+    if (near) newCount = 0;
+    const el = dividerEl();
+    unreadAbove =
+      el !== null && el.getBoundingClientRect().bottom < listEl.getBoundingClientRect().top;
+  }
+
+  /** Подгрузка вверх с сохранением позиции: Safari якорение не умеет (overflow-anchor: none). */
+  async function pageOlder(): Promise<void> {
+    if (!listEl || paging || !chatMessages.hasOlder || chatMessages.loading) return;
+    paging = true;
+    const prevScrollHeight = listEl.scrollHeight;
+    const prevScrollTop = listEl.scrollTop;
+    try {
+      await loadOlder();
+      await tick();
+      if (listEl && listEl.scrollHeight !== prevScrollHeight) {
+        listEl.scrollTop = anchorScrollTop({
+          prevScrollHeight,
+          prevScrollTop,
+          newScrollHeight: listEl.scrollHeight,
+        });
+      }
+    } finally {
+      paging = false;
+    }
+    measure();
+  }
+
+  async function pageNewer(): Promise<void> {
+    if (paging || !chatMessages.hasNewer || chatMessages.loading) return;
+    paging = true;
+    try {
+      await loadNewer();
+    } finally {
+      paging = false;
+    }
+  }
+
+  /** Лента короче области: прокрутки нет, значит подгружаем историю сами. */
+  function fillIfShort(): void {
+    if (listEl && listEl.scrollHeight <= listEl.clientHeight + NEAR_TOP_PX) void pageOlder();
+  }
+
+  function onscroll(): void {
+    if (!listEl) return;
+    measure();
+    if (listEl.scrollTop < NEAR_TOP_PX) void pageOlder();
+    if (nearBottom) void pageNewer();
+  }
+
+  function jumpUnread(): void {
+    scrollToDivider();
+    measure();
+  }
+
+  function jumpDown(): void {
+    newCount = 0;
+    scrollToBottom();
+    if (chatMessages.hasNewer) void pageNewer();
+  }
+
+  // Другая беседа: прокрутка начинается заново.
+  $effect(() => {
+    void conversation?.id;
+    untrack(() => {
+      initialDone = false;
+      prevTailSeq = null;
+      prevPendingCount = 0;
+      newCount = 0;
+      nearBottom = true;
+      unreadAbove = false;
+    });
+  });
+
+  // Первая отрисовка окна: на разделитель «Новые сообщения», иначе вниз.
+  $effect(() => {
+    const ready = sameConv && !chatMessages.loading && !chatMessages.error;
+    void messages.length;
+    if (!ready) return;
+    untrack(() => {
+      if (initialDone) return;
+      initialDone = true;
+      prevTailSeq = messages.length > 0 ? messages[messages.length - 1].seq : 0;
+      prevPendingCount = pending.length;
+      void tick().then(() => {
+        if (!scrollToDivider()) scrollToBottom();
+        measure();
+        fillIfShort();
+      });
+    });
+  });
+
+  // Хвост ленты изменился: у низа едем вниз, иначе растёт счётчик на «↓» (§7.4).
+  $effect(() => {
+    const tail = messages.length > 0 ? messages[messages.length - 1].seq : null;
+    const pendingCount = pending.length;
+    untrack(() => {
+      if (!initialDone) return;
+      const sentNow = pendingCount > prevPendingCount;
+      let grew = 0;
+      let ownTail = false;
+      if (prevTailSeq !== null && tail !== null && tail > prevTailSeq) {
+        for (const m of messages) {
+          if (m.seq > prevTailSeq) {
+            grew += 1;
+            if (m.isOwn) ownTail = true;
+          }
+        }
+      }
+      prevTailSeq = tail ?? prevTailSeq;
+      prevPendingCount = pendingCount;
+      if (sentNow || ownTail || (grew > 0 && nearBottom && !chatMessages.hasNewer)) {
+        void tick().then(() => {
+          scrollToBottom();
+          measure();
+        });
+      } else if (grew > 0) {
+        newCount += grew;
+      }
+    });
+  });
+
+  onMount(() => {
+    if (!listEl) return;
+    return attachReadObserver(listEl, readTrackerApi);
+  });
+</script>
+
+<div class="wrap">
+  <div class="list" bind:this={listEl} {onscroll} role="log" aria-label="Сообщения беседы">
+    {#if !conversation}
+      <div class="state">
+        <span class="state-icon"><Icon name="compose" size={48} /></span>
+        <p class="state-text">Выберите беседу слева или начните новую</p>
+        {#if oncompose}
+          <LkButton variant="secondary" onclick={oncompose}>Написать</LkButton>
+        {/if}
+      </div>
+    {:else if loadFailed}
+      <div class="state">
+        <p class="state-title">Не удалось загрузить сообщения.</p>
+        {#if onretry}
+          <LkButton variant="secondary" onclick={onretry}>Повторить</LkButton>
+        {/if}
+      </div>
+    {:else if !sameConv || (chatMessages.loading && messages.length === 0)}
+      <div class="state"><LkSpinner size={24} /></div>
+    {:else}
+      {#if olderFailed}
+        <div class="older-fail" role="status">
+          <span>Не удалось загрузить более ранние сообщения.</span>
+          <button type="button" class="link" onclick={() => void pageOlder()}>Повторить</button>
+        </div>
+      {/if}
+      {#if empty && pending.length === 0}
+        <p class="empty">
+          {#if kind === 'room'}Это начало комнаты «{conversation.title ?? ''}».{:else}Это начало
+            вашего диалога. Напишите первое сообщение.{/if}
+        </p>
+      {/if}
+      {#each feed as item (item.key)}
+        {#if item.type === 'day'}
+          <DayDivider tsSec={item.tsSec} {nowSec} />
+        {:else if item.type === 'new'}
+          <NewDivider />
+        {:else if item.type === 'system'}
+          <SystemRow message={item.message} />
+        {:else}
+          <MessageGroup group={item} conv={conversation} />
+        {/if}
+      {/each}
+      {#each pending as p (p.clientMsgId)}
+        <PendingMessage item={p} />
+      {/each}
+    {/if}
+  </div>
+  <JumpButtons {showUnread} {showDown} {newCount} onunread={jumpUnread} ondown={jumpDown} />
+</div>
+
+<style>
+  .wrap {
+    position: relative;
+    height: 100%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .list {
+    flex: 1;
+    min-height: 0;
+    height: 100%;
+    overflow-y: auto;
+    overflow-anchor: none;
+    padding-bottom: 8px;
+    background: var(--lk-bg);
+  }
+
+  .state {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 24px;
+    text-align: center;
+  }
+
+  .state-icon {
+    display: inline-flex;
+    color: var(--lk-text-3);
+  }
+
+  .state-text {
+    margin: 0;
+    color: var(--lk-text-2);
+    font-size: 14px;
+  }
+
+  .state-title {
+    margin: 0;
+    color: var(--lk-text);
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .empty {
+    margin: 24px 16px;
+    color: var(--lk-text-2);
+    font-size: 14px;
+    text-align: center;
+  }
+
+  .older-fail {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 8px 16px;
+    color: var(--lk-text-3);
+    font-size: 12px;
+  }
+
+  .link {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--lk-accent-text);
+    font: inherit;
+    font-weight: 600;
+    text-decoration: underline;
+    cursor: pointer;
+  }
+
+  .link:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--lk-focus);
+    border-radius: var(--lk-radius-sm);
+  }
+</style>
