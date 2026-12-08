@@ -1,0 +1,55 @@
+{
+  "frames": [
+    {
+      "name": "im_changed с rev 3",
+      "frame": { "type": "im_changed", "conversationId": 5, "rev": 3 },
+      "expect": "refresh"
+    },
+    {
+      "name": "im_changed без rev",
+      "frame": { "type": "im_changed", "conversationId": 5 },
+      "expect": "refresh"
+    },
+    {
+      "name": "im_changed без conversationId",
+      "frame": { "type": "im_changed", "rev": 1 },
+      "expect": "none"
+    },
+    {
+      "name": "im_changed строковый conversationId",
+      "frame": { "type": "im_changed", "conversationId": "5", "rev": 1 },
+      "expect": "none"
+    },
+    {
+      "name": "state read",
+      "frame": { "type": "im_state_changed", "conversationId": 5, "scope": "read" },
+      "expect": "refresh"
+    },
+    {
+      "name": "state list без беседы",
+      "frame": { "type": "im_state_changed", "conversationId": null, "scope": "list" },
+      "expect": "refresh"
+    },
+    {
+      "name": "state draft",
+      "frame": { "type": "im_state_changed", "conversationId": 5, "scope": "draft" },
+      "expect": "draft"
+    },
+    {
+      "name": "state prefs",
+      "frame": { "type": "im_state_changed", "conversationId": null, "scope": "prefs" },
+      "expect": "prefs"
+    },
+    {
+      "name": "state без scope",
+      "frame": { "type": "im_state_changed", "conversationId": 5 },
+      "expect": "none"
+    },
+    {
+      "name": "state неизвестный scope",
+      "frame": { "type": "im_state_changed", "conversationId": 5, "scope": "zzz" },
+      "expect": "none"
+    },
+    { "name": "чужой тип", "frame": { "type": "chat_message", "requestId": 1 }, "expect": "none" }
+  ]
+}

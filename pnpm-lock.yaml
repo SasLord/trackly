@@ -71,6 +71,9 @@ importers:
       '@trackly/transport':
         specifier: workspace:*
         version: link:../transport
+      svelte:
+        specifier: ^5.55.0
+        version: 5.55.9(@typescript-eslint/types@8.59.4)
 
   packages/design: {}
 

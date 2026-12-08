@@ -11,5 +11,8 @@
     "@trackly/kit": "workspace:*",
     "@trackly/link-design": "workspace:*",
     "@trackly/transport": "workspace:*"
+  },
+  "peerDependencies": {
+    "svelte": "^5.55.0"
   }
 }

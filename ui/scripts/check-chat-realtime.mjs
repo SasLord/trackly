@@ -1,0 +1,255 @@
+#!/usr/bin/env node
+// [check-chat-realtime] Поведенческий гейт сторов сводки бесед и реального времени (фаза 48, план 15;
+// CHT-07/CHT-08, ADR 0003 §7). Исполняет НАСТОЯЩИЕ realtime.svelte.ts + conversations.svelte.ts +
+// userScoped.svelte.ts через _rune-harness; заглушены только @trackly/transport/ws и host.call.
+// Данные кадров — fixtures/chat-realtime/cases.json (вымышленные).
+//
+// Кейсы:
+//   [R1] im_list -> список в порядке сервера, unreadTotal = сумма unreadCount, loaded;
+//   [R2] кадры из фикстуры: refresh / draft / prefs / none; im_changed с rev не больше известного
+//        перечитывает (GWR-01); серия из 5 кадров — один запрос (дебаунс);
+//   [R3] беседа, пропавшая из ответа, исчезает (без слияния); не-массив/без conversations не затирает;
+//   [R4] устаревший ответ отбрасывается токеном; смена пользователя очищает стор;
+//   [R5] ресинк тихо перечитывает список; после stop подписки сняты; повторный start не плодит;
+//   [R6] открытая беседа исключается из суммы, unreadCount её не меняется.
+//
+// Usage: node scripts/check-chat-realtime.mjs [--selftest]
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { gateMain, installHarness, pkgUrl, until, UI } from './_rune-harness.mjs';
+
+const TAG = '[check-chat-realtime]';
+const CONV = 'chat/stores/conversations.svelte.ts';
+// gateMain применяет overrides к путям от ui/src; пакетные файлы — через относительный путь.
+const CONV_REL = '../../packages/' + CONV.replace('chat/', 'chat/src/');
+
+const STUBS = {
+  '@trackly/transport/ws': `export function onWsEvent(h) { const s = globalThis.__h.ws; s.add(h); return () => s.delete(h); }
+  export function onWsResync(h) { const s = globalThis.__h.resync; s.add(h); return () => s.delete(h); }`,
+};
+
+const conv = (id, unread) => ({
+  id,
+  kind: 'dialog',
+  title: null,
+  lastSeq: 10,
+  lastReadSeq: 10 - unread,
+  readOnly: false,
+  leftSeq: null,
+  unreadCount: unread,
+  memberNames: ['Иванов И.И.', 'Петров П.П.'],
+});
+
+async function runCases(overrides) {
+  const cases = JSON.parse(
+    fs.readFileSync(path.join(UI, 'scripts/fixtures/chat-realtime/cases.json'), 'utf8'),
+  );
+  const H = { ws: new Set(), resync: new Set(), calls: [], list: [], reply: null };
+  H.reply = async (name) => {
+    H.calls.push(name);
+    return { conversations: H.list };
+  };
+  globalThis.__h = H;
+  installHarness({ stubs: STUBS, overrides });
+  const hostMod = await import(pkgUrl('chat', 'host.ts'));
+  hostMod.setChatHost({ call: (n, a) => H.reply(n, a), userId: () => 1, now: () => 0 });
+  const scoped = await import(pkgUrl('kit', 'stores/userScoped.svelte.ts'));
+  const c = await import(pkgUrl('chat', 'stores/conversations.svelte.ts'));
+  const s = c.chatConversations;
+
+  const bad = [];
+  const expect = (code, cond, msg) => {
+    if (!cond) bad.push(`[${code}] ${msg}`);
+  };
+  const emit = (ev) => {
+    for (const h of [...H.ws]) h(ev);
+  };
+  const lists = () => H.calls.filter((n) => n === 'im_list').length;
+  const settle = () => new Promise((r) => setTimeout(r, c.REFRESH_DEBOUNCE_MS + 150));
+
+  // R1
+  H.list = [conv(2, 3), conv(1, 0), conv(3, 4)];
+  const stop = c.startChatConversations();
+  expect(
+    'R5',
+    H.ws.size === 1 && H.resync.size === 1,
+    `подписок: ws ${H.ws.size}, resync ${H.resync.size}`,
+  );
+  const stop2 = c.startChatConversations();
+  expect('R5', H.ws.size === 1 && H.resync.size === 1, 'повторный start плодит подписки');
+  await until(() => s.loaded);
+  expect('R1', s.loaded === true, 'loaded не выставлен');
+  expect('R1', s.list.map((x) => x.id).join() === '2,1,3', `порядок: ${s.list.map((x) => x.id)}`);
+  expect('R1', c.unreadTotal() === 7, `unreadTotal = ${c.unreadTotal()}, ожидалось 7`);
+  stop2();
+  expect('R5', H.ws.size === 1, 'вложенный stop снял подписку раньше времени');
+
+  // R2: фикстура
+  let draft = 0;
+  let prefs = 0;
+  const offD = c.onDraftSignal(() => draft++);
+  const offP = c.onPrefsSignal(() => prefs++);
+  for (const k of cases.frames) {
+    const before = lists();
+    const d0 = draft;
+    const p0 = prefs;
+    emit(k.frame);
+    await settle();
+    const got = lists() > before ? 'refresh' : draft > d0 ? 'draft' : prefs > p0 ? 'prefs' : 'none';
+    expect('R2', got === k.expect, `${k.name}: ${got}, ожидалось ${k.expect}`);
+    if (k.expect === 'refresh') {
+      expect('R2', lists() === before + 1, `${k.name}: запросов ${lists() - before}`);
+    }
+    if (k.expect === 'prefs') expect('R2', lists() === before, `${k.name}: prefs перечитал список`);
+  }
+  offD();
+  offP();
+  // R2: дебаунс
+  const b0 = lists();
+  for (let i = 0; i < 5; i++) emit({ type: 'im_changed', conversationId: 2, rev: 1 });
+  await settle();
+  expect('R2', lists() === b0 + 1, `серия из 5 кадров: запросов ${lists() - b0}`);
+
+  // R3
+  H.list = [conv(2, 3)];
+  emit({ type: 'im_changed', conversationId: 2, rev: 1 });
+  await settle();
+  expect(
+    'R3',
+    s.list.map((x) => x.id).join() === '2',
+    `скрытая беседа осталась: ${s.list.map((x) => x.id)}`,
+  );
+  const keep = JSON.stringify(s.list);
+  for (const broken of [
+    '<!doctype html>',
+    { conversations: null },
+    {},
+    null,
+    { conversations: [{ id: '1' }] },
+  ]) {
+    H.reply = async () => broken;
+    await c.loadConversations();
+    expect(
+      'R3',
+      JSON.stringify(s.list) === keep,
+      `битый ответ ${JSON.stringify(broken)} затёр список`,
+    );
+  }
+  H.reply = async (name) => {
+    H.calls.push(name);
+    return { conversations: H.list };
+  };
+
+  // R6
+  H.list = [conv(2, 3), conv(3, 4)];
+  await c.loadConversations();
+  c.setOpenConversation(3);
+  expect('R6', c.unreadTotal() === 3, `сумма при открытой беседе: ${c.unreadTotal()}`);
+  expect(
+    'R6',
+    s.list.find((x) => x.id === 3).unreadCount === 4,
+    'unreadCount открытой беседы изменён',
+  );
+  c.setOpenConversation(null);
+
+  // R5: ресинк
+  const r0 = lists();
+  for (const h of [...H.resync]) h();
+  await until(() => lists() > r0, 500);
+  expect('R5', lists() === r0 + 1, `ресинк: запросов ${lists() - r0}`);
+
+  // R4
+  let late;
+  H.reply = () =>
+    new Promise((res) => {
+      late = () => res({ conversations: [conv(99, 9)] });
+    });
+  const pending = c.loadConversations();
+  scoped.resetUserScoped();
+  expect(
+    'R4',
+    s.list.length === 0 && s.loaded === false && s.openId === null,
+    `стор после смены пользователя: ${JSON.stringify(s)}`,
+  );
+  late();
+  await pending;
+  expect('R4', s.list.length === 0, 'запоздавший ответ прежнего пользователя перезаписал стор');
+  H.reply = async (name) => {
+    H.calls.push(name);
+    return { conversations: H.list };
+  };
+  const r1 = c.loadConversations();
+  const r2 = c.loadConversations();
+  await Promise.all([r1, r2]);
+  expect('R4', s.list.length === 2, 'после сброса стор не загружается');
+
+  stop();
+  expect(
+    'R5',
+    H.ws.size === 0 && H.resync.size === 0,
+    `после stop: ws ${H.ws.size}, resync ${H.resync.size}`,
+  );
+  return bad;
+}
+
+const MUTANTS = [
+  {
+    name: 'сигнал отбрасывается по rev',
+    file: CONV_REL,
+    from: "  if (frame.type === 'im_changed') {\n    scheduleRefresh();",
+    to: "  if (frame.type === 'im_changed') {\n    if (frame.rev <= 3) return;\n    scheduleRefresh();",
+    expect: 'R2',
+  },
+  {
+    name: 'нет дебаунса',
+    file: CONV_REL,
+    from: '  if (timer !== null) clearTimeout(timer);\n  timer = setTimeout(() => {',
+    to: '  timer = setTimeout(() => {',
+    expect: 'R2',
+  },
+  {
+    name: 'не-массив затирает список',
+    file: CONV_REL,
+    from: '    if (!Array.isArray(conv) || !conv.every(isConversation)) return;',
+    to: '    if (!Array.isArray(conv)) { chatConversations.list = []; return; }',
+    expect: 'R3',
+  },
+  {
+    name: 'пропуск сброса при смене пользователя',
+    file: CONV_REL,
+    from: '  chatConversations.list = [];\n  chatConversations.loaded = false;',
+    to: '  chatConversations.loaded = false;',
+    expect: 'R4',
+  },
+  {
+    name: 'слияние со старым списком (скрытая беседа остаётся)',
+    file: CONV_REL,
+    from: '    chatConversations.list = conv;',
+    to: '    chatConversations.list = [...conv, ...chatConversations.list.filter((o) => !conv.some((n) => n.id === o.id))];',
+    expect: 'R3',
+  },
+  {
+    name: 'снят токен устаревших ответов',
+    file: CONV_REL,
+    from: '    if (mine !== token) return;\n    const conv',
+    to: '    const conv',
+    expect: 'R4',
+  },
+  {
+    name: 'ресинк не подписан',
+    file: CONV_REL,
+    from: 'subscribeResync(() => void loadConversations())',
+    to: '() => {}',
+    expect: 'R5',
+  },
+  {
+    name: 'prefs перечитывает список',
+    file: CONV_REL,
+    from: "    case 'prefs':\n",
+    to: "    case 'prefs':\n      scheduleRefresh();\n",
+    expect: 'R2',
+  },
+];
+
+await gateMain({ tag: TAG, scriptUrl: import.meta.url, mutants: MUTANTS, runCases });
