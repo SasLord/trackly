@@ -97,5 +97,32 @@
       "location": "/Devices"
     },
     "expected": true
+  },
+  {
+    "name": "Чат: точный путь",
+    "fn": "sidebarActivePattern",
+    "input": {
+      "route": "/chat",
+      "location": "/chat"
+    },
+    "expected": true
+  },
+  {
+    "name": "Чат: не Заявки",
+    "fn": "sidebarActivePattern",
+    "input": {
+      "route": "/chat",
+      "location": "/requests"
+    },
+    "expected": false
+  },
+  {
+    "name": "Чат: не префикс-однофамилец",
+    "fn": "sidebarActivePattern",
+    "input": {
+      "route": "/chat",
+      "location": "/chatx"
+    },
+    "expected": false
   }
 ]

@@ -27,7 +27,7 @@ const MODULE_FILE = path.join(UI_ROOT, 'src/features/layout/sidebar-config.ts');
 const LAYOUT_FILE = path.join(UI_ROOT, 'src/features/layout/EmployeeLayout.svelte');
 const FIXTURE = path.join(__dirname, 'fixtures/employee-tabs/cases.json');
 const MIN_CASES = 8;
-const MIN_TABS = 2;
+const MIN_TABS = 3;
 
 function loadTypescript() {
   const require = createRequire(import.meta.url);
@@ -83,9 +83,11 @@ function structural(layoutSrc) {
   const nav = src.slice(navStart, navEnd);
   const iReq = nav.indexOf('href="#/requests"');
   const iDev = nav.indexOf('href="#/devices"');
-  if (iReq < 0 || iDev < 0) v.push('[T1] в nav нет ссылки #/requests и/или #/devices');
-  else if (iReq > iDev)
-    v.push('[T1] порядок вкладок нарушен: «Заявки» должна идти перед «Устройства»');
+  const iChat = nav.indexOf('href="#/chat"');
+  if (iReq < 0 || iDev < 0 || iChat < 0)
+    v.push('[T1] в nav нет ссылки #/requests, #/devices и/или #/chat');
+  else if (iReq > iDev || iDev > iChat)
+    v.push('[T1] порядок вкладок нарушен: «Заявки», «Устройства», «Чат»');
   const anchors = [...nav.matchAll(/<a\b/g)].length;
   if (anchors < MIN_TABS) v.push(`[T1] вкладок ${anchors}, нужно не меньше ${MIN_TABS}`);
 
@@ -103,10 +105,21 @@ function structural(layoutSrc) {
       v.push('[T3] счётчик не внутри ссылки «Заявки» (между href #/requests и #/devices)');
     if (iDev >= 0 && (nav.slice(iDev).match(/requestsWithUnread/g) || []).length)
       v.push('[T3] requestsWithUnread попал во вторую вкладку');
+    if (iChat >= 0) {
+      const chatBadge = nav.search(/<UnreadBadge\b[^>]*chatUnreadTotal\(\)/);
+      if (chatBadge < iChat) v.push('[T3] счётчик чата не внутри ссылки «Чат»');
+      const devPart = nav.slice(iDev, iChat);
+      if (/UnreadBadge/.test(devPart)) v.push('[T3] UnreadBadge попал в «Устройства»');
+    }
   }
 
   if (/import\s+[^;]*Sidebar\.svelte|SIDEBAR_ITEMS/.test(src))
     v.push('[T4] EmployeeLayout тянет Sidebar.svelte/SIDEBAR_ITEMS (D-01)');
+
+  if (!/\{#if\s+!isTauri\s*\}[\s\S]*href="#\/chat"/.test(src))
+    v.push('[T6] вкладка «Чат» не под {#if !isTauri}');
+  if (!/startChatBadge\(\)/.test(src) || !/stopChatBadge\(\)/.test(src))
+    v.push('[T6] нет startChatBadge()/stopChatBadge() в EmployeeLayout');
 
   if (!/:global\(\s*\.tab\.is-active\s*\)\s*\{/.test(src))
     v.push('[T5] правило активной вкладки не через :global(.tab.is-active) - будет вырезано');
@@ -182,6 +195,35 @@ async function selftest() {
       ),
     ],
     ['нет :global', mutate(layoutSrc, ':global(.tab.is-active)', '.tab.is-active', 'global')],
+    ['нет вкладки чата', mutate(layoutSrc, 'href="#/chat"', 'href="#/other"', 'chat-href')],
+    ['чат без фильтра isTauri', mutate(layoutSrc, '{#if !isTauri}', '{#if true}', 'istauri')],
+    [
+      'нет startChatBadge',
+      mutate(layoutSrc, '    startChatBadge();\n', '', 'start-badge'),
+    ],
+    [
+      'бейдж чата вне ссылки',
+      mutate(
+        layoutSrc,
+        '<UnreadBadge count={chatUnreadTotal()} label="Непрочитанных сообщений" />',
+        '',
+        'chat-badge',
+      ),
+    ],
+    [
+      'бейдж в «Устройства»',
+      mutate(
+        mutate(
+          layoutSrc,
+          '<UnreadBadge count={chatUnreadTotal()} label="Непрочитанных сообщений" />',
+          '',
+          'chat-badge2',
+        ),
+        '<span>Устройства</span>',
+        '<span>Устройства</span><UnreadBadge count={chatUnreadTotal()} label="x" />',
+        'dev-badge',
+      ),
+    ],
     [
       'нет aria-label у nav',
       mutate(layoutSrc, 'aria-label="Разделы"', 'aria-label="Меню"', 'aria-label'),

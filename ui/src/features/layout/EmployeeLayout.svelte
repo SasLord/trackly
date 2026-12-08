@@ -11,6 +11,8 @@
   import UnreadBadge from '@trackly/kit/components/UnreadBadge.svelte';
   import { unreadStore, refreshUnread } from '../requests/chat/unreadStore.svelte';
   import { sidebarActivePattern } from './sidebar-config';
+  import { isTauri } from '@trackly/transport/transport.svelte';
+  import { startChatBadge, stopChatBadge, chatUnreadTotal } from '../chat/chatBadge.svelte';
   import ThemeSwitcher from '@trackly/kit/components/ThemeSwitcher.svelte';
   import ActionMenu from '@trackly/kit/components/ActionMenu.svelte';
   import { themeStore, setTheme } from '@trackly/kit/stores/theme.svelte';
@@ -48,6 +50,8 @@
   let routePath = $state(currentPath());
   const requestsCurrent = $derived(requestsPattern.test(routePath));
   const devicesCurrent = $derived(devicesPattern.test(routePath));
+  const chatPattern = sidebarActivePattern('/chat');
+  const chatCurrent = $derived(chatPattern.test(routePath));
 
   // D-WS-01: realtime delivery of the admin's response to the employee's OWN
   // request — toast while the tab is active, system Notification when the
@@ -123,12 +127,14 @@
     const unsubscribe = onWsEvent(handleEmployeeWsEvent);
     const unsubscribeResync = onWsResync(handleResync);
     const stopChat = startChatRealtime();
+    startChatBadge();
 
     return () => {
       disposed = true;
       unsubscribe();
       unsubscribeResync();
       stopChat();
+      stopChatBadge();
       unlisten?.();
     };
   });
@@ -175,6 +181,17 @@
         >
           <span>Устройства</span>
         </a>
+        {#if !isTauri}
+          <a
+            href="#/chat"
+            class="tab"
+            use:active={{ path: sidebarActivePattern('/chat'), className: 'is-active' }}
+            aria-current={chatCurrent ? 'page' : undefined}
+          >
+            <span>Чат</span>
+            <UnreadBadge count={chatUnreadTotal()} label="Непрочитанных сообщений" />
+          </a>
+        {/if}
       </nav>
     </div>
     <div class="employee-header-menu">
