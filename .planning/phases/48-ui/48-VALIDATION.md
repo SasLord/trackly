@@ -2,7 +2,7 @@
 phase: 48
 slug: ui
 status: draft
-nyquist_compliant: false
+nyquist_compliant: true
 wave_0_complete: false
 created: 2026-12-08
 ---
@@ -41,6 +41,7 @@ created: 2026-12-08
 | D-12 | возврат неотправленного в черновик после «перезагрузки» без дубля | JS behaviour | `node ui/scripts/check-chat-pending.mjs` | ❌ Wave 0 |
 | CHT-10 | `im_draft_put/list`, стирание при `im_send`, права, сигнал | integration | `cargo test -p trackly-app --test app_server im_drafts` | ❌ Wave 0 |
 | CHT-10 | локальная копия → сервер при реконнекте, очистка при смене пользователя | JS behaviour | `node ui/scripts/check-chat-drafts.mjs` | ❌ Wave 0 |
+| D-14 | `im_hide`: только вышедшему, скрытая не в im_list/im_sync, rejoin сбрасывает, сигнал scope=list | integration | `cargo test -p trackly-app --test app_server im_hide` | ❌ Wave 0 (`tests/im_hide.rs`, План 08) |
 | D-08/D-10 | `link_prefs_get/set`: умолчания, белый список, только своя строка | integration | `cargo test -p trackly-app --test app_server link_prefs` | ❌ Wave 0 |
 | CHT-11 | маршруты `/chat` в обоих наборах, скрытие в Tauri, вкладка сотрудника | structural | `node ui/scripts/check-employee-routes.mjs && node ui/scripts/check-employee-tabs.mjs && node ui/scripts/check-sidebar-active.mjs && node ui/scripts/check-chat-section.mjs` | ✅ (правка) / ❌ |
 | CHT-11 | команды сотрудника ↔ фикстура | integration | `cargo test -p trackly-app --test app_auth role_endpoint_matrix::employee_allowed_fixture_sound` и `node ui/scripts/check-employee-api.mjs` | ✅ (правка) |
@@ -57,7 +58,78 @@ created: 2026-12-08
 
 ## Per-Task Verification Map
 
-Заполняется планировщиком по готовым планам (Task ID → Plan → Wave → Requirement → Threat Ref → команда).
+Заполнено планировщиком 2026-12-08: 33 плана, 33 волны (ревизия 1: План 24 разделён на 24–26; im_hide и V065.hidden_at_utc — планы 02, 03, 08) (parallelization=false, цепочка depends_on; номер плана = номер волны). Threat Ref — первая-третья запись реестра угроз плана (T-48-NN-0K). Живая проверка человеком — только План 33 Task 2.
+
+| Task ID | План | Волна | Требования | Threat Ref | Тип | Команда проверки | Статус |
+|---------|------|-------|------------|------------|-----|------------------|--------|
+| 01-01 | 01 | 1 | CHT-07, CHT-09 | T-48-01-01 | auto | `grep -c "независимо от" docs/adr/0003-chat-model-fts-delivery.md && ! grep -n "rev <= cursor" docs/adr/0003-chat-model-fts-delivery.md && grep -c "im_state_changed" docs/adr/0003-chat-model-fts-delivery.md` | ⬜ pending |
+| 01-02 | 01 | 1 | CHT-07, CHT-09 | T-48-01-02 | auto | `cargo test -p trackly-core room_title && cargo test -p trackly-app --test app_server im_text_hygiene` | ⬜ pending |
+| 02-01 | 02 | 2 | CHT-10, CHT-08 | T-48-02-01 | auto | `cargo test -p trackly-infra --test infra_tests im_migration` | ⬜ pending |
+| 02-02 | 02 | 2 | CHT-10, CHT-08 | T-48-02-02 | auto | `cargo test -p trackly-infra --test infra_tests im_client_state && cargo test -p trackly-app --test app_gates im_changed_gate` | ⬜ pending |
+| 03-01 | 03 | 3 | CHT-07, CHT-08 | T-48-03-01 | auto | `cargo test -p trackly-app --test app_server im_unread` | ⬜ pending |
+| 03-02 | 03 | 3 | CHT-07, CHT-08 | T-48-03-02 | auto | `cargo test -p trackly-app --test app_server im_unread && cargo test -p trackly-app --test app_server im_sync` | ⬜ pending |
+| 04-01 | 04 | 4 | CHT-07, CHT-08 | T-48-04-01 | auto | `cargo test -p trackly-app --test app_server im_read` | ⬜ pending |
+| 04-02 | 04 | 4 | CHT-07, CHT-08 | T-48-04-02 | auto | `cargo test -p trackly-app --test app_server im_ws_fanout && cargo test -p trackly-app --test app_gates im_ && cargo test -p trackly-app --test app_gates http_route_parity && cargo test -p trackly-app --test app_auth role_endpoint_matrix` | ⬜ pending |
+| 05-01 | 05 | 5 | CHT-08 | T-48-05-01 | auto | `cargo test -p trackly-infra --test infra_tests im_history` | ⬜ pending |
+| 05-02 | 05 | 5 | CHT-08 | T-48-05-02 | auto | `cargo test -p trackly-app --test app_server im_history && cargo test -p trackly-app --test app_gates im_caller_active && cargo test -p trackly-app --test app_gates http_route_parity` | ⬜ pending |
+| 06-01 | 06 | 6 | CHT-08 | T-48-06-01 | auto | `cargo test -p trackly-infra --test infra_tests im_history && cargo test -p trackly-infra --test infra_tests left_view` | ⬜ pending |
+| 06-02 | 06 | 6 | CHT-08 | T-48-06-02 | auto | `cargo test -p trackly-app --test app_server im_history && cargo test -p trackly-app --test app_server im_read_only` | ⬜ pending |
+| 07-01 | 07 | 7 | CHT-10 | T-48-07-01 | auto | `cargo test -p trackly-app --test app_server im_drafts && cargo test -p trackly-app --test app_server im_idempotent_send` | ⬜ pending |
+| 07-02 | 07 | 7 | CHT-10 | T-48-07-02 | auto | `cargo test -p trackly-app --test app_gates im_ && cargo test -p trackly-app --test app_gates http_route_parity && cargo test -p trackly-app --test app_server im_ws_fanout` | ⬜ pending |
+| 08-01 | 08 | 8 | CHT-07, LNK-13 | T-48-08-01 | auto | `cargo test -p trackly-app --test app_server link_prefs` | ⬜ pending |
+| 08-02 | 08 | 8 | CHT-07, LNK-13 | T-48-08-02 | auto | `cargo test -p trackly-app --test app_gates im_ && cargo test -p trackly-app --test app_gates http_route_parity && cargo test -p trackly-app --test app_server im_ws_fanout && cargo test -p trackly-app --test app_auth role_endpoint_matrix` | ⬜ pending |
+| 08-03 | 08 | 8 | CHT-07, LNK-13 | T-48-08-03 | auto | `cargo test -p trackly-app --test app_server im_hide && cargo test -p trackly-app --test app_gates im_ && cargo test -p trackly-app --test app_gates http_route_parity && cargo test -p trackly-app --test app_server im_ws_fanout` | ⬜ pending |
+| 09-01 | 09 | 9 | CHT-07 | T-48-09-01 | auto | `! grep -rn "Создател" .planning/phases/46-link-design-gate/46-UI-SPEC.md .planning/phases/46-link-design-gate/prototype/index.html .planning/phases/46-link-design-gate/prototype/README.md scripts/check-prototype.mjs` | ⬜ pending |
+| 09-02 | 09 | 9 | CHT-07 | T-48-09-02 | auto | `node scripts/check-prototype.mjs --selftest && node scripts/check-prototype.mjs --final --dir=.planning/phases/46-link-design-gate/prototype && node scripts/check-prototype.mjs --contrast --final --dir=.planning/phases/46-link-design-gate/prototype && node scripts/check-prototype.mjs --approval .planning/phases/46-link-design-gate/46-APPROVAL.md && node scripts/check-prototype.mjs --privacy --dir=.planning/phases/46-link-design-gate/prototype && node scripts/check-privacy.mjs --hashes scripts/privacy-tokens.sha256` | ⬜ pending |
+| 10-01 | 10 | 10 | LNK-13, CHT-07 | T-48-10-01 | auto | `node scripts/gen-lk-tokens.mjs && git diff --exit-code packages/link-design/src/styles/tokens.scss; test -f packages/link-design/package.json && pnpm --dir ui exec prettier --check ../packages/link-design` | ⬜ pending |
+| 10-02 | 10 | 10 | LNK-13, CHT-07 | T-48-10-02 | auto | `node ui/scripts/check-lk-tokens.mjs --selftest && node ui/scripts/check-lk-tokens.mjs --dir=.planning/phases/46-link-design-gate/prototype && node ui/scripts/check-lint-selftest-wiring.mjs && pnpm --dir ui lint` | ⬜ pending |
+| 11-01 | 11 | 11 | CHT-07, CHT-11, LNK-13 | T-48-11-01 | auto | `node ui/scripts/check-lk-island.mjs --selftest && node ui/scripts/check-lk-island.mjs` | ⬜ pending |
+| 11-02 | 11 | 11 | CHT-07, CHT-11, LNK-13 | T-48-11-02 | auto | `node ui/scripts/check-workspace-boundaries.mjs --selftest && node ui/scripts/check-workspace-boundaries.mjs && pnpm --dir ui lint && pnpm --dir ui svelte-check && pnpm --dir link-ui lint && pnpm --dir ui build && pnpm --dir link-ui build` | ⬜ pending |
+| 12-01 | 12 | 12 | CHT-07, LNK-13 | T-48-12-01 | auto | `node ui/scripts/check-lk-avatar.mjs --selftest && node ui/scripts/check-lk-avatar.mjs && node ui/scripts/check-lk-island.mjs` | ⬜ pending |
+| 12-02 | 12 | 12 | CHT-07, LNK-13 | T-48-12-02 | auto | `node ui/scripts/check-tokens.mjs && node ui/scripts/check-focus-outline.mjs && node ui/scripts/check-lk-island.mjs && node ui/scripts/check-workspace-boundaries.mjs && pnpm --dir ui svelte-check` | ⬜ pending |
+| 13-01 | 13 | 13 | CHT-07 | T-48-13-01 | auto | `node ui/scripts/check-chat-preview.mjs --selftest && node ui/scripts/check-chat-preview.mjs && node ui/scripts/check-workspace-boundaries.mjs` | ⬜ pending |
+| 13-02 | 13 | 13 | CHT-07 | T-48-13-02 | auto | `node ui/scripts/check-chat-search.mjs --selftest && node ui/scripts/check-chat-search.mjs && pnpm --dir ui lint` | ⬜ pending |
+| 14-01 | 14 | 14 | CHT-08 | T-48-14-01 | auto | `node ui/scripts/check-chat-feed.mjs --selftest && node ui/scripts/check-chat-feed.mjs` | ⬜ pending |
+| 14-02 | 14 | 14 | CHT-08 | T-48-14-02 | auto | `node ui/scripts/check-chat-read-policy.mjs --selftest && node ui/scripts/check-chat-read-policy.mjs && pnpm --dir ui lint` | ⬜ pending |
+| 15-01 | 15 | 15 | CHT-07, CHT-08 | T-48-15-01 | auto | `node ui/scripts/check-ws-resync-registry.mjs --selftest && node ui/scripts/check-ws-resync-registry.mjs && node ui/scripts/check-user-scoped-reset.mjs` | ⬜ pending |
+| 15-02 | 15 | 15 | CHT-07, CHT-08 | T-48-15-02 | auto | `node ui/scripts/check-chat-realtime.mjs --selftest && node ui/scripts/check-chat-realtime.mjs && node ui/scripts/check-user-scoped-reset.mjs && node ui/scripts/check-ws-resync-registry.mjs` | ⬜ pending |
+| 16-01 | 16 | 16 | CHT-08 | T-48-16-01 | auto | `node ui/scripts/check-chat-messages.mjs --selftest && node ui/scripts/check-chat-messages.mjs` | ⬜ pending |
+| 16-02 | 16 | 16 | CHT-08 | T-48-16-02 | auto | `node ui/scripts/check-chat-messages.mjs --selftest && node ui/scripts/check-chat-messages.mjs && node ui/scripts/check-user-scoped-reset.mjs && node ui/scripts/check-ws-resync-registry.mjs && pnpm --dir ui svelte-check` | ⬜ pending |
+| 17-01 | 17 | 17 | CHT-07, CHT-08 | T-48-17-01 | auto | `node ui/scripts/check-chat-read-tracker.mjs --selftest && node ui/scripts/check-chat-read-tracker.mjs && node ui/scripts/check-user-scoped-reset.mjs` | ⬜ pending |
+| 17-02 | 17 | 17 | CHT-07, CHT-08 | T-48-17-02 | auto | `node ui/scripts/check-chat-read-tracker.mjs && pnpm --dir ui svelte-check && node ui/scripts/check-workspace-boundaries.mjs && pnpm --dir ui lint` | ⬜ pending |
+| 18-01 | 18 | 18 | CHT-10, CHT-07 | T-48-18-01 | auto | `node ui/scripts/check-chat-drafts.mjs --selftest && node ui/scripts/check-chat-drafts.mjs && node ui/scripts/check-user-scoped-reset.mjs` | ⬜ pending |
+| 18-02 | 18 | 18 | CHT-10, CHT-07 | T-48-18-02 | auto | `node ui/scripts/check-chat-realtime.mjs --selftest && node ui/scripts/check-chat-realtime.mjs && node ui/scripts/check-chat-drafts.mjs && node ui/scripts/check-ws-resync-registry.mjs` | ⬜ pending |
+| 19-01 | 19 | 19 | CHT-09, CHT-10 | T-48-19-01 | auto | `node ui/scripts/check-chat-send.mjs --selftest && node ui/scripts/check-chat-send.mjs && node ui/scripts/check-send-retry.mjs --selftest && node ui/scripts/check-send-retry.mjs && node ui/scripts/check-user-scoped-reset.mjs` | ⬜ pending |
+| 19-02 | 19 | 19 | CHT-09, CHT-10 | T-48-19-02 | auto | `node ui/scripts/check-chat-pending.mjs --selftest && node ui/scripts/check-chat-pending.mjs && node ui/scripts/check-chat-send.mjs && node ui/scripts/check-chat-drafts.mjs && pnpm --dir ui lint` | ⬜ pending |
+| 20-01 | 20 | 20 | CHT-07 | T-48-20-01 | auto | `pnpm --dir ui svelte-check && node ui/scripts/check-lk-island.mjs && node ui/scripts/check-tokens.mjs && node ui/scripts/check-focus-outline.mjs && node ui/scripts/check-workspace-boundaries.mjs` | ⬜ pending |
+| 20-02 | 20 | 20 | CHT-07 | T-48-20-02 | auto | `node ui/scripts/check-chat-search.mjs --selftest && node ui/scripts/check-chat-search.mjs && pnpm --dir ui svelte-check && pnpm --dir ui lint` | ⬜ pending |
+| 21-01 | 21 | 21 | CHT-07 | T-48-21-01 | auto | `node ui/scripts/check-chat-search.mjs --selftest && node ui/scripts/check-chat-search.mjs` | ⬜ pending |
+| 21-02 | 21 | 21 | CHT-07 | T-48-21-02 | auto | `pnpm --dir ui svelte-check && node ui/scripts/check-lk-island.mjs && node ui/scripts/check-workspace-boundaries.mjs && pnpm --dir ui lint` | ⬜ pending |
+| 22-01 | 22 | 22 | CHT-08, CHT-09 | T-48-22-01 | auto | `node ui/scripts/check-chat-feed.mjs --selftest && node ui/scripts/check-chat-feed.mjs && pnpm --dir ui svelte-check && node ui/scripts/check-lk-island.mjs && node ui/scripts/check-focus-outline.mjs` | ⬜ pending |
+| 22-02 | 22 | 22 | CHT-08, CHT-09 | T-48-22-02 | auto | `pnpm --dir ui svelte-check && node ui/scripts/check-lk-island.mjs && node ui/scripts/check-tokens.mjs && pnpm --dir ui lint` | ⬜ pending |
+| 23-01 | 23 | 23 | CHT-07, CHT-08, CHT-09, CHT-10 | T-48-23-01 | auto | `node ui/scripts/check-chat-send.mjs --selftest && node ui/scripts/check-chat-send.mjs && pnpm --dir ui svelte-check && node ui/scripts/check-focus-outline.mjs` | ⬜ pending |
+| 23-02 | 23 | 23 | CHT-07, CHT-08, CHT-09, CHT-10 | T-48-23-02 | auto | `pnpm --dir ui svelte-check && node ui/scripts/check-lk-island.mjs && node ui/scripts/check-workspace-boundaries.mjs && pnpm --dir ui lint` | ⬜ pending |
+| 24-01 | 24 | 24 | CHT-11, CHT-07, CHT-10 | T-48-24-01 | auto | `pnpm --dir ui svelte-check && node ui/scripts/check-page-body.mjs && node ui/scripts/check-lk-island.mjs && node ui/scripts/check-workspace-boundaries.mjs && pnpm --dir ui lint && pnpm --dir ui build` | ⬜ pending |
+| 24-02 | 24 | 24 | CHT-11, CHT-07, CHT-10 | T-48-24-02 | auto | `pnpm --dir ui svelte-check && node ui/scripts/check-chat-realtime.mjs && node ui/scripts/check-chat-pending.mjs` | ⬜ pending |
+| 25-01 | 25 | 25 | CHT-11 | T-48-25-01 | auto | `pnpm --dir ui svelte-check && pnpm --dir ui build` | ⬜ pending |
+| 25-02 | 25 | 25 | CHT-11 | T-48-25-02 | auto | `node ui/scripts/check-employee-routes.mjs --selftest && node ui/scripts/check-employee-routes.mjs && node ui/scripts/check-sidebar-active.mjs && node ui/scripts/check-groups-section.mjs && pnpm --dir ui lint` | ⬜ pending |
+| 26-01 | 26 | 26 | CHT-11, CHT-07, CHT-08, CHT-09, CHT-10 | T-48-26-01 | auto | `node ui/scripts/check-employee-tabs.mjs --selftest && node ui/scripts/check-employee-tabs.mjs && pnpm --dir ui svelte-check` | ⬜ pending |
+| 26-02 | 26 | 26 | CHT-11, CHT-07, CHT-08, CHT-09, CHT-10 | T-48-26-02 | auto | `cargo test -p trackly-app --test app_auth role_endpoint_matrix && node ui/scripts/check-employee-api.mjs` | ⬜ pending |
+| 26-03 | 26 | 26 | CHT-11, CHT-07, CHT-08, CHT-09, CHT-10 | T-48-26-03 | auto | `node ui/scripts/check-chat-section.mjs --selftest && node ui/scripts/check-chat-section.mjs && pnpm --dir ui lint && pnpm --dir ui svelte-check` | ⬜ pending |
+| 27-01 | 27 | 27 | LNK-13 | T-48-27-01 | auto | `cargo test -p link-app build_link_info && cargo test -p link-app --test commands_contract` | ⬜ pending |
+| 27-02 | 27 | 27 | LNK-13 | T-48-27-02 | auto | `cargo test -p link-app tray && cargo test -p link-app --test commands_contract && cargo clippy -p link-app --all-targets -- -D warnings` | ⬜ pending |
+| 28-01 | 28 | 28 | LNK-13 | T-48-28-01 | auto | `pnpm --dir link-ui svelte-check && pnpm --dir link-ui build && ! grep -rn "var(--tr-\\|@trackly/kit/components" link-ui/src` | ⬜ pending |
+| 28-02 | 28 | 28 | LNK-13 | T-48-28-02 | auto | `node link-ui/scripts/check-link-layout.mjs --selftest && node link-ui/scripts/check-link-layout.mjs && pnpm --dir link-ui lint && pnpm --dir link-ui svelte-check && node scripts/check-link-no-channel-words.mjs` | ⬜ pending |
+| 29-01 | 29 | 29 | LNK-13 | T-48-29-01 | auto | `node link-ui/scripts/check-link-layout.mjs --selftest && node link-ui/scripts/check-link-layout.mjs && pnpm --dir link-ui svelte-check` | ⬜ pending |
+| 29-02 | 29 | 29 | LNK-13 | T-48-29-02 | auto | `node link-ui/scripts/check-link-layout.mjs && node link-ui/scripts/check-link-state.mjs && pnpm --dir link-ui lint && pnpm --dir link-ui svelte-check && pnpm --dir link-ui build` | ⬜ pending |
+| 30-01 | 30 | 30 | LNK-13 | T-48-30-01 | auto | `cargo test -p link-app --test link_prefs && cargo test -p link-app --test commands_contract && cargo clippy -p link-app --all-targets -- -D warnings` | ⬜ pending |
+| 30-02 | 30 | 30 | LNK-13 | T-48-30-02 | auto | `node link-ui/scripts/check-link-state.mjs && node link-ui/scripts/check-link-layout.mjs && pnpm --dir link-ui lint && pnpm --dir link-ui svelte-check && pnpm --dir link-ui build` | ⬜ pending |
+| 31-01 | 31 | 31 | CHT-07 | T-48-31-01 | auto | `pnpm --dir ui svelte-check && node ui/scripts/check-lk-island.mjs && node ui/scripts/check-tokens.mjs && node ui/scripts/check-focus-outline.mjs` | ⬜ pending |
+| 31-02 | 31 | 31 | CHT-07 | T-48-31-02 | auto | `node ui/scripts/check-chat-menu.mjs --selftest && node ui/scripts/check-chat-menu.mjs && pnpm --dir ui svelte-check && pnpm --dir ui lint && cargo test -p trackly-app --test app_auth role_endpoint_matrix` | ⬜ pending |
+| 32-01 | 32 | 32 | CHT-07 | T-48-32-01 | auto | `node ui/scripts/check-chat-menu.mjs --selftest && node ui/scripts/check-chat-menu.mjs` | ⬜ pending |
+| 32-02 | 32 | 32 | CHT-07 | T-48-32-02 | auto | `pnpm --dir ui svelte-check && node ui/scripts/check-lk-island.mjs && node ui/scripts/check-chat-section.mjs && pnpm --dir ui lint && cargo test -p trackly-app --test app_auth role_endpoint_matrix` | ⬜ pending |
+| 33-01 | 33 | 33 | CHT-07, CHT-08, CHT-09, CHT-10, CHT-11, LNK-13 | T-48-33-01 | auto | `pnpm --dir ui lint && pnpm --dir ui svelte-check && pnpm --dir link-ui lint && pnpm --dir link-ui svelte-check && pnpm --dir ui build && pnpm --dir link-ui build && node scripts/check-privacy.mjs --hashes scripts/privacy-tokens.sha256` | ⬜ pending |
+| 33-02 | 33 | 33 | CHT-07, CHT-08, CHT-09, CHT-10, CHT-11, LNK-13 | T-48-33-02 | chk:human-verify | человек: чек-лист пунктов 1–17 (Plan 33 Task 2, checkpoint) | ⬜ pending |
 
 ## Wave 0 Requirements
 

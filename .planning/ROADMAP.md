@@ -647,7 +647,139 @@ Plans:
   6. Служебные экраны Link (подключение, первая настройка, «Сертификат сервера изменился», вход, «Нет связи», шапка и меню учётной записи) перерисованы в ДС Link по `46-LINK-DESIGN-SYSTEM.md`; `link-ui` переведён на токены `--lk-*` с тремя направлениями и тремя значками (пересмотр D-12/D-13 Фазы 42).
   7. В Link есть окно «О программе» (версия, WebView2, папка программы, сервер, компьютер, «Скопировать диагностику») из меню учётной записи и трея; служебная строка пилота убрана.
 
-**Plans**: TBD
+**Plans**: 33 plans
+Plans:
+**Wave 1**
+
+- [ ] 48-01-PLAN.md — ADR 0003 (GWR-01), контракт Фазы 48; GWR-03/GWR-04 на сервере
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
+- [ ] 48-02-PLAN.md — Миграция V065 (черновики, оформление, last_read_at_utc) и операции репозитория
+
+**Wave 3** *(blocked on Wave 2 completion)*
+
+- [ ] 48-03-PLAN.md — Сервер: unreadCount, peerLastReadSeq, memberNames, authorFullName, conversationIds в im_sync
+
+**Wave 4** *(blocked on Wave 3 completion)*
+
+- [ ] 48-04-PLAN.md — Сервер: im_mark_read, сигнал im_state_changed, фанаут, реестры
+
+**Wave 5** *(blocked on Wave 4 completion)*
+
+- [ ] 48-05-PLAN.md — Сервер: im_history (before/after/around), окно видимости
+
+**Wave 6** *(blocked on Wave 5 completion)*
+
+- [ ] 48-06-PLAN.md — Сервер: история вышедшего участника (left_view) и мутационные тесты
+
+**Wave 7** *(blocked on Wave 6 completion)*
+
+- [ ] 48-07-PLAN.md — Сервер: черновики im_draft_put/list, стирание при отправке
+
+**Wave 8** *(blocked on Wave 7 completion)*
+
+- [ ] 48-08-PLAN.md — Сервер: link_prefs_get/set (направление и значок), im_hide («Убрать из списка»), реестры
+
+**Wave 9** *(blocked on Wave 8 completion)*
+
+- [ ] 48-09-PLAN.md — Переименование «Создатель» → «Автор» в UI-SPEC и прототипе (два коммита, APPROVAL)
+
+**Wave 10** *(blocked on Wave 9 completion)*
+
+- [ ] 48-10-PLAN.md — Пакет link-design: генератор токенов --lk-*, гейт паритета check-lk-tokens
+
+**Wave 11** *(blocked on Wave 10 completion)*
+
+- [ ] 48-11-PLAN.md — Остров LkRoot, islandAttrs, гейт изоляции check-lk-island, правило [B7], подключение пакета
+
+**Wave 12** *(blocked on Wave 11 completion)*
+
+- [ ] 48-12-PLAN.md — Примитивы ДС Link: кнопка, поле, модалка, тост, плашка, аватар, иконки, три значка
+
+**Wave 13** *(blocked on Wave 12 completion)*
+
+- [ ] 48-13-PLAN.md — Пакет chat: типы, ChatHost, политики дат/превью/поиска/названия комнаты и гейты
+
+**Wave 14** *(blocked on Wave 13 completion)*
+
+- [ ] 48-14-PLAN.md — Политики ленты (группы, дни, «Новые сообщения», ✓/✓✓) и прочтения (D-05/D-06)
+
+**Wave 15** *(blocked on Wave 14 completion)*
+
+- [ ] 48-15-PLAN.md — Сторы: realtime (im_changed/im_state_changed), список бесед, суммарный счётчик
+
+**Wave 16** *(blocked on Wave 15 completion)*
+
+- [ ] 48-16-PLAN.md — Стор ленты: открытие вокруг непрочитанного, история, дельта, слияние
+
+**Wave 17** *(blocked on Wave 16 completion)*
+
+- [ ] 48-17-PLAN.md — Прочтение: readTracker, DOM-адаптер readObserver, разделитель (D-05/D-06/D-07)
+
+**Wave 18** *(blocked on Wave 17 completion)*
+
+- [ ] 48-18-PLAN.md — Черновики: стор, локальная копия, «последний писавший» (D-01..D-04)
+
+**Wave 19** *(blocked on Wave 18 completion)*
+
+- [ ] 48-19-PLAN.md — Отправка и неотправленные: окно ~1 мин, возврат в черновик (D-11/D-12)
+
+**Wave 20** *(blocked on Wave 19 completion)*
+
+- [ ] 48-20-PLAN.md — Компоненты сайдбара: строки бесед, поиск, пустые состояния
+
+**Wave 21** *(blocked on Wave 20 completion)*
+
+- [ ] 48-21-PLAN.md — Диалог «Написать»: выбор людей, диалог или комната
+
+**Wave 22** *(blocked on Wave 21 completion)*
+
+- [ ] 48-22-PLAN.md — Компоненты ленты: группы, разделители, неотправленные, переходы, якорение
+
+**Wave 23** *(blocked on Wave 22 completion)*
+
+- [ ] 48-23-PLAN.md — Composer, полоса «только чтение», шапка беседы, ChatShell
+
+**Wave 24** *(blocked on Wave 23 completion)*
+
+- [ ] 48-24-PLAN.md — Интеграция: хост чата, ChatScreen с островом, бейдж, сверка при старте
+
+**Wave 25** *(blocked on Wave 24 completion)*
+
+- [ ] 48-25-PLAN.md — Маршрут /chat, пункт сайдбара с бейджем, скрытие в десктопе, гейты маршрутов
+
+**Wave 26** *(blocked on Wave 25 completion)*
+
+- [ ] 48-26-PLAN.md — Вкладка сотрудника, матрица команд ролей, check-chat-section (невакуумная охрана команд)
+
+**Wave 27** *(blocked on Wave 26 completion)*
+
+- [ ] 48-27-PLAN.md — link-app: link_info.computer, пункт трея «О программе» и событие
+
+**Wave 28** *(blocked on Wave 27 completion)*
+
+- [ ] 48-28-PLAN.md — link-ui: каркас на LkRoot, «О программе», удаление служебной строки, гейт каркаса
+
+**Wave 29** *(blocked on Wave 28 completion)*
+
+- [ ] 48-29-PLAN.md — link-ui: служебные экраны в ДС Link (подключение, настройка, сертификат, вход)
+
+**Wave 30** *(blocked on Wave 29 completion)*
+
+- [ ] 48-30-PLAN.md — Link читает серверное оформление (link_get_prefs)
+
+**Wave 31** *(blocked on Wave 30 completion)*
+
+- [ ] 48-31-PLAN.md — Меню «⋯» беседы: закрепить/открепить, покинуть комнату (D-14)
+
+**Wave 32** *(blocked on Wave 31 completion)*
+
+- [ ] 48-32-PLAN.md — Панель «Участники»: добавить, исключить, «Сделать Автором» (D-14)
+
+**Wave 33** *(blocked on Wave 32 completion)*
+
+- [ ] 48-33-PLAN.md — Сплошной прогон и живая проверка пользователем
 
 **UI hint**: yes
 
