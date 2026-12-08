@@ -239,7 +239,7 @@ impl SqliteImRepository {
     ) -> Result<(), AppError> {
         conn.execute(
             "UPDATE im_members SET left_at_utc = NULL, left_seq = NULL, joined_at_utc = ?3, \
-             visible_from_seq = 0, role = 'member', \
+             visible_from_seq = 0, role = 'member', hidden_at_utc = NULL, \
              last_read_seq = (SELECT last_seq FROM im_conversations WHERE id = ?1) \
              WHERE conversation_id = ?1 AND user_id = ?2",
             params![conversation_id, user_id, now],

@@ -189,7 +189,13 @@ fn v065_client_state_schema() {
     assert!(m.contains(&"hidden_at_utc".to_string()));
     assert_eq!(
         cols(&conn, "im_drafts"),
-        ["user_id", "conversation_id", "body", "format", "updated_at_utc"]
+        [
+            "user_id",
+            "conversation_id",
+            "body",
+            "format",
+            "updated_at_utc"
+        ]
     );
     assert_eq!(
         cols(&conn, "link_user_prefs"),

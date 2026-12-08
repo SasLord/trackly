@@ -510,3 +510,183 @@ pub fn dialog_effects_of_user_on(
     }
     Ok(out)
 }
+
+// ---------------------------------------------------------------------------
+// Phase 48: клиентское состояние (курсор прочтения, черновики, оформление, скрытие).
+// ---------------------------------------------------------------------------
+
+/// Допустимые направления оформления Link (D-10).
+pub const PREF_DIRECTIONS: [&str; 3] = ["A", "B", "V"];
+
+/// Серверный черновик (D-01).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImDraftRow {
+    pub conversation_id: i64,
+    pub body: String,
+    pub format: String,
+    pub updated_at_utc: i64,
+}
+
+/// Монотонное продвижение курсора прочтения. `up_to` усекается до `last_seq`
+/// беседы; вышедший участник не меняется. `true` — курсор реально сдвинулся.
+pub fn advance_read_on(
+    conn: &Connection,
+    conv: i64,
+    user: i64,
+    up_to: i64,
+    now: i64,
+) -> Result<bool, AppError> {
+    let before: Option<i64> = conn
+        .query_row(
+            "SELECT last_read_seq FROM im_members \
+             WHERE conversation_id = ?1 AND user_id = ?2 AND left_at_utc IS NULL",
+            params![conv, user],
+            |r| r.get(0),
+        )
+        .map(Some)
+        .or_else(|e| match e {
+            rusqlite::Error::QueryReturnedNoRows => Ok(None),
+            e => Err(e),
+        })
+        .map_err(map_rusqlite)?;
+    let Some(before) = before else {
+        return Ok(false);
+    };
+    conn.execute(
+        "UPDATE im_members SET \
+           last_read_seq = MAX(last_read_seq, \
+             MIN(?3, (SELECT last_seq FROM im_conversations WHERE id = ?1))), \
+           last_read_at_utc = CASE WHEN MIN(?3, \
+             (SELECT last_seq FROM im_conversations WHERE id = ?1)) > last_read_seq \
+             THEN ?4 ELSE last_read_at_utc END \
+         WHERE conversation_id = ?1 AND user_id = ?2 AND left_at_utc IS NULL",
+        params![conv, user, up_to, now],
+    )
+    .map_err(map_rusqlite)?;
+    let after: i64 = conn
+        .query_row(
+            "SELECT last_read_seq FROM im_members WHERE conversation_id = ?1 AND user_id = ?2",
+            params![conv, user],
+            |r| r.get(0),
+        )
+        .map_err(map_rusqlite)?;
+    Ok(after > before)
+}
+
+/// Вставка/обновление черновика; `updated_at_utc` строго растёт.
+pub fn upsert_draft_on(
+    conn: &Connection,
+    user: i64,
+    conv: i64,
+    body: &str,
+    format: &str,
+    now: i64,
+) -> Result<(), AppError> {
+    if format != "text" && format != "doc" {
+        return Err(validation("format", "Недопустимый формат черновика"));
+    }
+    conn.execute(
+        "INSERT INTO im_drafts (user_id, conversation_id, body, format, updated_at_utc) \
+         VALUES (?1, ?2, ?3, ?4, ?5) \
+         ON CONFLICT (user_id, conversation_id) DO UPDATE SET \
+           body = excluded.body, format = excluded.format, \
+           updated_at_utc = MAX(excluded.updated_at_utc, im_drafts.updated_at_utc + 1)",
+        params![user, conv, body, format, now],
+    )
+    .map_err(map_rusqlite)?;
+    Ok(())
+}
+
+/// Число удалённых строк.
+pub fn delete_draft_on(conn: &Connection, user: i64, conv: i64) -> Result<usize, AppError> {
+    conn.execute(
+        "DELETE FROM im_drafts WHERE user_id = ?1 AND conversation_id = ?2",
+        params![user, conv],
+    )
+    .map_err(map_rusqlite)
+}
+
+/// Черновики одного пользователя.
+pub fn list_drafts_on(conn: &Connection, user: i64) -> Result<Vec<ImDraftRow>, AppError> {
+    let mut st = conn
+        .prepare(
+            "SELECT conversation_id, body, format, updated_at_utc FROM im_drafts \
+             WHERE user_id = ?1 ORDER BY conversation_id",
+        )
+        .map_err(map_rusqlite)?;
+    let rows = st
+        .query_map([user], |r| {
+            Ok(ImDraftRow {
+                conversation_id: r.get(0)?,
+                body: r.get(1)?,
+                format: r.get(2)?,
+                updated_at_utc: r.get(3)?,
+            })
+        })
+        .map_err(map_rusqlite)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(map_rusqlite)?;
+    Ok(rows)
+}
+
+/// Оформление; без строки — умолчания (`A`, 3).
+pub fn prefs_get_on(conn: &Connection, user: i64) -> Result<(String, i64), AppError> {
+    match conn.query_row(
+        "SELECT direction, icon FROM link_user_prefs WHERE user_id = ?1",
+        [user],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+    ) {
+        Ok(v) => Ok(v),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(("A".to_string(), 3)),
+        Err(e) => Err(map_rusqlite(e)),
+    }
+}
+
+/// Обновляет только переданные поля; значения проверяются по белому списку.
+pub fn prefs_set_on(
+    conn: &Connection,
+    user: i64,
+    direction: Option<&str>,
+    icon: Option<i64>,
+    now: i64,
+) -> Result<(), AppError> {
+    if let Some(d) = direction {
+        if !PREF_DIRECTIONS.contains(&d) {
+            return Err(validation("direction", "Недопустимое направление"));
+        }
+    }
+    if let Some(i) = icon {
+        if !(1..=3).contains(&i) {
+            return Err(validation("icon", "Недопустимый значок"));
+        }
+    }
+    let (cur_dir, cur_icon) = prefs_get_on(conn, user)?;
+    conn.execute(
+        "INSERT INTO link_user_prefs (user_id, direction, icon, updated_at_utc) \
+         VALUES (?1, ?2, ?3, ?4) \
+         ON CONFLICT (user_id) DO UPDATE SET direction = excluded.direction, \
+           icon = excluded.icon, updated_at_utc = excluded.updated_at_utc",
+        params![
+            user,
+            direction.unwrap_or(&cur_dir),
+            icon.unwrap_or(cur_icon),
+            now
+        ],
+    )
+    .map_err(map_rusqlite)?;
+    Ok(())
+}
+
+/// D-14: «Убрать из списка» — только для вышедшего участника. `true`, если
+/// метка поставлена этим вызовом; повтор метку не меняет.
+pub fn hide_on(conn: &Connection, conv: i64, user: i64, now: i64) -> Result<bool, AppError> {
+    let n = conn
+        .execute(
+            "UPDATE im_members SET hidden_at_utc = ?3 \
+             WHERE conversation_id = ?1 AND user_id = ?2 \
+               AND left_at_utc IS NOT NULL AND hidden_at_utc IS NULL",
+            params![conv, user, now],
+        )
+        .map_err(map_rusqlite)?;
+    Ok(n > 0)
+}
