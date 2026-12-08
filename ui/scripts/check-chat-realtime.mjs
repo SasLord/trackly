@@ -13,12 +13,15 @@
 //   [R5] ресинк тихо перечитывает список; после stop подписки сняты; повторный start не плодит;
 //   [R6] открытая беседа исключается из суммы, unreadCount её не меняется;
 //   [R7] scope=draft вызывает im_draft_list (стор черновиков) и не вызывает im_list; scope=read — наоборот.
+//   [R8] бейдж вне экрана чата: кадр im_changed без ChatShell перечитывает im_list, число меняется;
+//        после остановки бейджа подписки сняты (CR-02);
+//   [R9] непрерывная серия сигналов перечитывает список не позже REFRESH_MAX_WAIT_MS.
 //
 // Usage: node scripts/check-chat-realtime.mjs [--selftest]
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { gateMain, installHarness, pkgUrl, until, UI } from './_rune-harness.mjs';
+import { gateMain, installHarness, pkgUrl, srcUrl, until, UI } from './_rune-harness.mjs';
 
 const TAG = '[check-chat-realtime]';
 const CONV = 'chat/stores/conversations.svelte.ts';
@@ -26,6 +29,7 @@ const CONV = 'chat/stores/conversations.svelte.ts';
 const CONV_REL = '../../packages/' + CONV.replace('chat/', 'chat/src/');
 
 const STUBS = {
+  '@trackly/transport/transport.svelte': 'export const isTauri = false;',
   '@trackly/transport/ws': `export function onWsEvent(h) { const s = globalThis.__h.ws; s.add(h); return () => s.delete(h); }
   export function onWsResync(h) { const s = globalThis.__h.resync; s.add(h); return () => s.delete(h); }`,
 };
@@ -209,6 +213,29 @@ async function runCases(overrides) {
     H.ws.size === 0 && H.resync.size === 0,
     `после stop: ws ${H.ws.size}, resync ${H.resync.size}`,
   );
+
+  // R8: экран чата закрыт, работает только бейдж
+  scoped.resetUserScoped();
+  const auth = await import(srcUrl('lib/stores/auth.svelte.ts'));
+  auth.authStore.user = { id: 1, login: 'ivanov', fullName: 'Иванов И.И.', role: 'employee' };
+  const badge = await import(srcUrl('features/chat/chatBadge.svelte.ts'));
+  H.list = [conv(2, 1)];
+  badge.startChatBadge();
+  await until(() => badge.chatUnreadTotal() === 1);
+  H.list = [conv(2, 5)];
+  emit({ type: 'im_changed', conversationId: 2, rev: 9 });
+  await settle();
+  expect('R8', badge.chatUnreadTotal() === 5, `бейдж после сигнала: ${badge.chatUnreadTotal()}`);
+  // R9
+  const m0 = lists();
+  const t9 = Date.now();
+  while (Date.now() - t9 < c.REFRESH_MAX_WAIT_MS + 600) {
+    emit({ type: 'im_changed', conversationId: 2, rev: 9 });
+    await new Promise((res) => setTimeout(res, 100));
+  }
+  expect('R9', lists() > m0, 'серия сигналов отложила im_list без предела');
+  badge.stopChatBadge();
+  expect('R8', H.ws.size === 0 && H.resync.size === 0, 'остановка бейджа не сняла подписки');
   return bad;
 }
 
@@ -223,8 +250,8 @@ const MUTANTS = [
   {
     name: 'нет дебаунса',
     file: CONV_REL,
-    from: '  if (timer !== null) clearTimeout(timer);\n  timer = setTimeout(() => {',
-    to: '  timer = setTimeout(() => {',
+    from: '  else clearTimeout(timer);\n',
+    to: '',
     expect: 'R2',
   },
   {
@@ -275,6 +302,22 @@ const MUTANTS = [
     from: "    case 'prefs':\n",
     to: "    case 'prefs':\n      scheduleRefresh();\n",
     expect: 'R2',
+  },
+  {
+    name: 'бейдж не подписан на сигналы (CR-02)',
+    file: 'features/chat/chatBadge.svelte.ts',
+    edits: [
+      ['startChatConversations, unreadTotal', 'loadConversations, unreadTotal'],
+      ['  stopList = startChatConversations();', '  void loadConversations();'],
+    ],
+    expect: 'R8',
+  },
+  {
+    name: 'ожидание без предела',
+    file: CONV_REL,
+    from: 'Math.min(REFRESH_DEBOUNCE_MS, left)',
+    to: 'REFRESH_DEBOUNCE_MS',
+    expect: 'R9',
   },
 ];
 
