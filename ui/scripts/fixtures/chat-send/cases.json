@@ -1,0 +1,19 @@
+{
+  "userA": 7,
+  "userB": 8,
+  "conv": 11,
+  "convOther": 12,
+  "text": "Добрый день, коллеги",
+  "textSecond": "Второе сообщение",
+  "typedDuring": "Набрано во время отправки",
+  "windowMs": 63000,
+  "delays": [1000, 2000, 4000, 8000, 8000, 8000, 8000, 8000, 8000, 8000],
+  "serverDraft": {
+    "conversationId": 11,
+    "body": "Старый серверный черновик",
+    "format": "text",
+    "updatedAtUtc": 1500
+  },
+  "retryable": ["NETWORK_ERROR", "HTTP_502", "HTTP_503", "HTTP_504"],
+  "notRetryable": ["HTTP_400", "HTTP_401", "HTTP_403", "HTTP_404", "VALIDATION", "NOT_FOUND"]
+}

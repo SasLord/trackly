@@ -313,10 +313,28 @@ export function clearAfterSend(conv: number): void {
   if (typed !== '') schedule(conv, typed);
 }
 
-/** Возврат неотправленного текста в редактор (D-12): склейка с набранным через перевод строки. */
+/** Текущий текст беседы в черновике (редактор открытой, иначе набранное или сохранённое). */
+export function peekText(conv: number): string {
+  if (conv === chatDrafts.conversationId) return chatDrafts.editorValue;
+  return latest.get(conv)?.text ?? '';
+}
+
+/** Что лежит в черновике закрытой беседы: новейшая из локальной копии и серверной версии. */
+function storedText(conv: number): string {
+  hydrateLocal();
+  const e = local.get(conv);
+  return pickInitial(e ? { body: e.body, ts: e.ts } : null, chatDrafts.serverDrafts[conv] ?? null);
+}
+
+/**
+ * Возврат неотправленного текста в черновик (D-12, только после перезагрузки): склейка с тем,
+ * что уже есть, через перевод строки. Равные тексты не удваиваются.
+ */
 export function restore(conv: number, sentText: string): string {
   const cur =
-    conv === chatDrafts.conversationId ? chatDrafts.editorValue : (latest.get(conv)?.text ?? '');
+    conv === chatDrafts.conversationId
+      ? chatDrafts.editorValue
+      : (latest.get(conv)?.text ?? storedText(conv));
   const merged = restoreText(sentText, cur);
   setText(conv, merged);
   return merged;

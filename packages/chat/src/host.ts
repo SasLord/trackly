@@ -8,6 +8,8 @@ export interface ChatHost {
   userId(): number | null;
   /** Текущее время, секунды unix (подменяется в тестах). */
   now(): number;
+  /** Сессия кончилась (401 при отправке): хост ведёт на вход. Необязателен. */
+  onUnauthorized?(): void;
 }
 
 let host: ChatHost | null = null;

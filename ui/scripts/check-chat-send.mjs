@@ -1,0 +1,544 @@
+#!/usr/bin/env node
+// [check-chat-send] Поведенческий гейт отправки чата (фаза 48, план 19; CHT-09, D-11, D-02;
+// угрозы T-48-19-01 дубль при повторе, T-48-19-02 остатки на общем ПК, T-48-19-03 401 как сбой сети).
+// Исполняет НАСТОЯЩИЕ pending.svelte.ts + sendPolicy.ts + drafts + messages через _rune-harness;
+// заглушены только @trackly/transport/ws, host.call, хранилище (в памяти) и пауза между попытками.
+// Данные — fixtures/chat-send/cases.json (вымышленные).
+//
+//   [S1] окно: 10 сетевых сбоев и успех — один clientMsgId на 11 попыток, паузы 1,2,4,8x7 (63 с),
+//        запись и элемент сняты, сообщение влито в ленту, серверный черновик беседы стёрт;
+//   [S2] replay сервера и эхо раньше ответа — одна копия в ленте;
+//   [S3] не ушло за окно — 'failed', запись цела, текст НЕ в редакторе; retry — тот же clientMsgId;
+//   [S4] 400/403/404 — один вызов и 'failed'; discard стирает запись; 401 — хук onUnauthorized;
+//   [S5] двойной Enter — один im_send; запись в localStorage пишется ДО очистки редактора;
+//   [S6] набранное во время отправки при успехе не стирается;
+//   [S7] put в полёте, затем send: im_send уходит после put, итог на сервере — без черновика;
+//   [S8] сообщения одной беседы уходят по очереди; [S9] смена пользователя стирает записи и состояние;
+//   [S10] interruptibleSleep: побудка не раньше 250 мс, без побудки — через ms; настоящая пауза
+//        стора прерывается событием online; isRetryableForChat по таблице.
+// Ограничение: настоящая сеть, WebSocket и localStorage — только в приложении (UNVERIFIED до Плана 33).
+//
+// Usage: node scripts/check-chat-send.mjs [--selftest]
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { gateMain, installHarness, pkgUrl, until, UI } from './_rune-harness.mjs';
+
+const TAG = '[check-chat-send]';
+const PND = '../../packages/chat/src/stores/pending.svelte.ts';
+const POL = '../../packages/chat/src/policies/sendPolicy.ts';
+const DRF = '../../packages/chat/src/stores/drafts.svelte.ts';
+
+const STUBS = {
+  '@trackly/transport/ws': `export function onWsEvent(h) { const s = globalThis.__h.ws; s.add(h); return () => s.delete(h); }
+  export function onWsResync(h) { const s = globalThis.__h.resync; s.add(h); return () => s.delete(h); }`,
+};
+
+const netErr = { code: 'NETWORK_ERROR', message: 'Нет связи с сервером' };
+const httpErr = (s) => ({ code: `HTTP_${s}`, message: `HTTP ${s}` });
+
+async function runCases(overrides) {
+  const fx = JSON.parse(
+    fs.readFileSync(path.join(UI, 'scripts/fixtures/chat-send/cases.json'), 'utf8'),
+  );
+  const H = {
+    ws: new Set(),
+    resync: new Set(),
+    calls: [],
+    sendFn: null,
+    holdPut: null,
+    user: fx.userA,
+    serverDraft: undefined,
+    drafts: [],
+    unauth: 0,
+    online: new Set(),
+  };
+  globalThis.__h = H;
+  globalThis.addEventListener = (t, h) => t === 'online' && H.online.add(h);
+  globalThis.removeEventListener = (t, h) => t === 'online' && H.online.delete(h);
+  installHarness({ stubs: STUBS, overrides });
+  const mem = new Map();
+  const st = await import(pkgUrl('chat', 'storage.ts'));
+  const pendKey = () => st.pendingKey(fx.userA);
+  const hostMod = await import(pkgUrl('chat', 'host.ts'));
+  const scoped = await import(pkgUrl('kit', 'stores/userScoped.svelte.ts'));
+  const d = await import(pkgUrl('chat', 'stores/drafts.svelte.ts'));
+  const D = d.chatDrafts;
+  const storageSets = [];
+  st.setStorage({
+    get: (k) => (mem.has(k) ? mem.get(k) : null),
+    set: (k, v) => {
+      if (k.includes(':pending:')) storageSets.push({ editor: D.editorValue, v });
+      mem.set(k, v);
+    },
+    remove: (k) => void mem.delete(k),
+  });
+  hostMod.setChatHost({
+    userId: () => H.user,
+    now: () => 2000,
+    onUnauthorized: () => void (H.unauth += 1),
+    call: async (name, args) => {
+      H.calls.push({ name, args });
+      if (name === 'im_draft_list') return { drafts: H.drafts };
+      if (name === 'im_draft_put') {
+        if (H.holdPut) await H.holdPut;
+        H.serverDraft = args.body === '' ? undefined : args.body;
+        return { updatedAtUtc: 2000 };
+      }
+      if (name === 'im_history') return { messages: [], hasOlder: false, hasNewer: false };
+      if (name === 'im_send') {
+        const n = H.calls.filter((c) => c.name === 'im_send').length;
+        const res = await H.sendFn(args, n);
+        H.serverDraft = undefined;
+        return res;
+      }
+      return {};
+    },
+  });
+  const ms = await import(pkgUrl('chat', 'stores/messages.svelte.ts'));
+  const p = await import(pkgUrl('chat', 'stores/pending.svelte.ts'));
+  const pol = await import(pkgUrl('chat', 'policies/sendPolicy.ts'));
+  const P = p.chatPending;
+  const A = fx.conv;
+
+  const bad = [];
+  const expect = (code, cond, text) => {
+    if (!cond) bad.push(`[${code}] ${text}`);
+  };
+  const wait = (ms_) => new Promise((r) => setTimeout(r, ms_));
+  const sends = () => H.calls.filter((c) => c.name === 'im_send');
+  const puts = () => H.calls.filter((c) => c.name === 'im_draft_put');
+  const okMsg = (args, extra = {}) => ({
+    message: {
+      id: 900,
+      conversationId: args.conversationId,
+      seq: 5,
+      rev: 1,
+      kind: 'text',
+      authorUserId: fx.userA,
+      clientMsgId: args.clientMsgId,
+      isOwn: true,
+      bodyJson: '{}',
+      bodyText: args.text,
+      createdAtUtc: 2000,
+    },
+    replay: false,
+    ...extra,
+  });
+  let delays = [];
+  const reset = () => {
+    H.calls = [];
+    H.sendFn = async (a) => okMsg(a);
+    H.holdPut = null;
+    H.user = fx.userA;
+    H.serverDraft = undefined;
+    H.drafts = [];
+    H.unauth = 0;
+    mem.clear();
+    storageSets.length = 0;
+    delays = [];
+    scoped.resetUserScoped();
+    p.setPendingSleep(async (ms_) => void delays.push(ms_));
+  };
+
+  const stopDrafts = d.startChatDrafts();
+  await until(() => D.loaded);
+
+  // S1: окно 63 с, один clientMsgId, влитие и стирание
+  reset();
+  H.drafts = [fx.serverDraft];
+  await d.loadDrafts();
+  await ms.openConversation(A);
+  await d.openDraft(A);
+  let release;
+  const gate = new Promise((r) => (release = r));
+  p.setPendingSleep(async (ms_) => {
+    delays.push(ms_);
+    if (delays.length === 3) await gate;
+  });
+  H.sendFn = async (a, n) => {
+    if (n <= 10) throw netErr;
+    return okMsg(a);
+  };
+  d.setText(A, fx.text);
+  const id1 = p.send(A);
+  expect('S1', typeof id1 === 'string' && id1.length > 0, `send вернул ${id1}`);
+  expect('S1', D.editorValue === '', 'редактор не очищен синхронно');
+  expect('S1', P.items.length === 1 && P.items[0].status === 'sending', 'нет элемента sending');
+  await until(() => delays.length === 3);
+  expect('S1', mem.has(pendKey()), 'записи в localStorage нет, пока идут повторы');
+  expect(
+    'S1',
+    P.items.length === 1 && P.items[0].status === 'sending',
+    'во время повторов не sending',
+  );
+  release();
+  await until(() => P.items.length === 0);
+  expect('S1', sends().length === 11, `попыток im_send: ${sends().length}`);
+  expect(
+    'S1',
+    new Set(sends().map((c) => c.args.clientMsgId)).size === 1 &&
+      sends()[0].args.clientMsgId === id1,
+    'clientMsgId менялся между попытками',
+  );
+  expect('S1', JSON.stringify(delays) === JSON.stringify(fx.delays), `паузы: ${delays}`);
+  expect('S1', delays.reduce((a, b) => a + b, 0) === fx.windowMs, 'сумма окна не 63 с');
+  expect('S1', !mem.has(pendKey()), 'запись не снята после успеха');
+  expect(
+    'S1',
+    ms.chatMessages.items.length === 1,
+    `сообщение не влито: ${ms.chatMessages.items.length}`,
+  );
+  expect(
+    'S1',
+    D.serverDrafts[A] === undefined,
+    'серверный черновик беседы не стёрт (clearAfterSend)',
+  );
+
+  // S2: эхо раньше ответа и replay
+  reset();
+  await ms.openConversation(A);
+  await d.openDraft(A);
+  H.sendFn = async (a) => {
+    ms.ingestLocal(okMsg(a).message);
+    return okMsg(a, { replay: true });
+  };
+  d.setText(A, fx.text);
+  p.send(A);
+  await until(() => P.items.length === 0);
+  expect(
+    'S2',
+    ms.chatMessages.items.length === 1,
+    `дубль в ленте: ${ms.chatMessages.items.length}`,
+  );
+
+  // S3: не ушло за окно, retry тем же id
+  reset();
+  await d.openDraft(A);
+  H.sendFn = async () => {
+    throw netErr;
+  };
+  d.setText(A, fx.text);
+  const id3 = p.send(A);
+  await until(() => P.items[0]?.status === 'failed');
+  expect('S3', sends().length === 11, `попыток до отказа: ${sends().length}`);
+  expect('S3', P.items[0]?.status === 'failed', 'нет статуса failed после окна');
+  expect('S3', mem.has(pendKey()), 'запись исчезла при неудаче');
+  expect('S3', D.editorValue === '', `текст вернулся в редактор при ошибке: ${D.editorValue}`);
+  H.calls = [];
+  H.sendFn = async (a) => okMsg(a);
+  p.retry(id3);
+  expect('S3', P.items[0]?.status === 'sending', 'retry не вернул sending');
+  await until(() => P.items.length === 0);
+  expect(
+    'S3',
+    sends().length === 1 && sends()[0].args.clientMsgId === id3,
+    'retry с другим clientMsgId',
+  );
+  expect('S3', sends()[0].args.text === fx.text, 'retry с другим текстом');
+
+  // S4: неповторяемые, discard, 401
+  for (const status of [400, 403, 404]) {
+    reset();
+    await d.openDraft(A);
+    H.sendFn = async () => {
+      throw httpErr(status);
+    };
+    d.setText(A, fx.text);
+    const id = p.send(A);
+    await until(() => P.items[0]?.status === 'failed');
+    expect('S4', sends().length === 1, `HTTP ${status}: попыток ${sends().length}`);
+    expect('S4', delays.length === 0, `HTTP ${status}: была пауза повтора`);
+    expect('S4', P.items[0]?.status === 'failed', `HTTP ${status}: нет failed`);
+    p.discard(id);
+    expect(
+      'S4',
+      P.items.length === 0 && !mem.has(pendKey()),
+      `HTTP ${status}: discard не стёр запись`,
+    );
+  }
+  reset();
+  await d.openDraft(A);
+  H.sendFn = async () => {
+    throw httpErr(401);
+  };
+  d.setText(A, fx.text);
+  p.send(A);
+  await until(() => P.items[0]?.status === 'failed');
+  expect('S4', sends().length === 1 && delays.length === 0, '401 повторялся как сбой сети');
+  expect('S4', H.unauth === 1, `onUnauthorized вызван ${H.unauth} раз`);
+
+  // S5: двойной Enter, запись до очистки редактора
+  reset();
+  await d.openDraft(A);
+  let rel5;
+  const hold5 = new Promise((r) => (rel5 = r));
+  H.sendFn = async (a) => {
+    await hold5;
+    return okMsg(a);
+  };
+  d.setText(A, fx.text);
+  const first = p.send(A);
+  const second = p.send(A);
+  expect('S5', typeof first === 'string' && second === null, `второй send: ${second}`);
+  expect(
+    'S5',
+    storageSets.length >= 1 && storageSets[0].editor === fx.text,
+    'запись в localStorage после очистки редактора',
+  );
+  rel5();
+  await until(() => P.items.length === 0);
+  expect('S5', sends().length === 1, `двойной Enter дал ${sends().length} im_send`);
+
+  // S6: набранное во время отправки
+  reset();
+  await d.openDraft(A);
+  let rel6;
+  const hold6 = new Promise((r) => (rel6 = r));
+  H.sendFn = async (a) => {
+    await hold6;
+    return okMsg(a);
+  };
+  d.setText(A, fx.text);
+  p.send(A);
+  d.setText(A, fx.typedDuring);
+  rel6();
+  await until(() => P.items.length === 0);
+  expect('S6', D.editorValue === fx.typedDuring, `набранное стёрто: ${D.editorValue}`);
+  await wait(650);
+  expect('S6', H.serverDraft === fx.typedDuring, `набранное не переутверждено: ${H.serverDraft}`);
+
+  // S7: put в полёте, затем send
+  reset();
+  await d.openDraft(A);
+  let rel7;
+  H.holdPut = new Promise((r) => (rel7 = r));
+  d.setText(A, fx.text);
+  await wait(650);
+  expect('S7', puts().length === 1, `put в полёте: ${puts().length}`);
+  p.send(A);
+  await wait(80);
+  expect('S7', sends().length === 0, 'im_send ушёл до завершения put');
+  H.holdPut = null;
+  rel7();
+  await until(() => P.items.length === 0);
+  expect('S7', sends().length === 1, 'im_send не ушёл после put');
+  expect('S7', H.serverDraft === undefined, `на сервере остался черновик: ${H.serverDraft}`);
+
+  // S8: очередность одной беседы
+  reset();
+  await d.openDraft(A);
+  let rel8;
+  const hold8 = new Promise((r) => (rel8 = r));
+  H.sendFn = async (a, n) => {
+    if (n === 1) await hold8;
+    return okMsg(a);
+  };
+  d.setText(A, fx.text);
+  p.send(A);
+  d.setText(A, fx.textSecond);
+  p.send(A);
+  await wait(60);
+  expect('S8', sends().length === 1, `второе ушло, не дожидаясь первого: ${sends().length}`);
+  rel8();
+  await until(() => P.items.length === 0);
+  expect(
+    'S8',
+    sends().length === 2 &&
+      sends()[0].args.text === fx.text &&
+      sends()[1].args.text === fx.textSecond,
+    'порядок отправки нарушен',
+  );
+
+  // S9: смена пользователя
+  reset();
+  await d.openDraft(A);
+  H.sendFn = async () => {
+    throw httpErr(400);
+  };
+  d.setText(A, fx.text);
+  p.send(A);
+  await until(() => P.items[0]?.status === 'failed');
+  expect('S9', mem.has(pendKey()), 'записи нет до смены пользователя');
+  H.user = fx.userB;
+  scoped.resetUserScoped();
+  expect('S9', !mem.has(pendKey()), 'записи прежнего пользователя пережили смену');
+  expect('S9', P.items.length === 0, 'элементы пережили смену пользователя');
+
+  // S10: сон и таблица кодов
+  let woke;
+  const wake = (cb) => {
+    woke = cb;
+    return () => void (woke = null);
+  };
+  let t0 = Date.now();
+  const sl = pol.interruptibleSleep(1500, wake);
+  woke();
+  await sl;
+  let el = Date.now() - t0;
+  expect('S10', el >= 240 && el < 1000, `побудка: ждали ${el} мс (нужно не раньше 250, раньше ms)`);
+  t0 = Date.now();
+  await pol.interruptibleSleep(120, () => () => {});
+  el = Date.now() - t0;
+  expect('S10', el >= 100 && el < 600, `без побудки ждали ${el} мс`);
+  for (const c of fx.retryable)
+    expect('S10', pol.isRetryableForChat({ code: c, message: '' }) === true, `${c} не повторяется`);
+  for (const c of fx.notRetryable)
+    expect('S10', pol.isRetryableForChat({ code: c, message: '' }) === false, `${c} повторяется`);
+  // настоящая пауза стора прерывается online (ресинком)
+  reset();
+  p.setPendingSleep(null);
+  await d.openDraft(A);
+  H.sendFn = async (a, n) => {
+    if (n === 1) throw netErr;
+    return okMsg(a);
+  };
+  d.setText(A, fx.text);
+  t0 = Date.now();
+  p.send(A);
+  await until(() => sends().length === 1);
+  await wait(20);
+  expect('S10', H.online.size === 1, `подписок на online: ${H.online.size}`);
+  for (const h of [...H.online]) h();
+  await until(() => P.items.length === 0, 3000);
+  el = Date.now() - t0;
+  expect(
+    'S10',
+    sends().length === 2 && el < 900,
+    `online не прервал паузу: ${sends().length} попыток, ${el} мс`,
+  );
+  expect('S10', H.online.size === 0, 'подписка на online не снята');
+
+  scoped.resetUserScoped();
+  stopDrafts();
+  return bad;
+}
+
+const MUTANTS = [
+  {
+    name: 'окно 7 с вместо 63',
+    file: POL,
+    from: '  1000, 2000, 4000, 8000, 8000, 8000, 8000, 8000, 8000, 8000,\n',
+    to: '  1000, 2000, 4000,\n',
+    expect: 'S1',
+  },
+  {
+    name: 'новый clientMsgId на попытку',
+    file: PND,
+    from: '          clientMsgId: item.clientMsgId,\n          text: item.text,',
+    to: '          clientMsgId: item.clientMsgId + String(Math.random()).slice(2, 6),\n          text: item.text,',
+    expect: 'S1',
+  },
+  {
+    name: 'повтор на 400',
+    file: POL,
+    from: '  return isNetworkFailure(e);',
+    to: "  return isNetworkFailure(e) || parseAppError(e).code === 'HTTP_400';",
+    expect: 'S4',
+  },
+  {
+    name: 'пропуск стирания черновика',
+    file: PND,
+    from: '  clearAfterSend(item.conversationId);\n}\n\nfunction enqueue',
+    to: '}\n\nfunction enqueue',
+    expect: 'S1',
+  },
+  {
+    name: 'запись не снимается после успеха',
+    file: PND,
+    from: '  storeRemove(uid(), [item.clientMsgId]);\n  const message',
+    to: '  const message',
+    expect: 'S1',
+  },
+  {
+    name: 'текст возвращается в редактор при ошибке',
+    file: PND,
+    from: "    setStatus(item.clientMsgId, 'failed');",
+    to: "    setStatus(item.clientMsgId, 'failed');\n    restore(item.conversationId, item.text);",
+    expect: 'S3',
+  },
+  {
+    name: 'пропуск beginSend',
+    file: PND,
+    from: '  const snap = beginSend(conversationId);',
+    to: '  const snap = { text, ready: Promise.resolve() };',
+    expect: 'S5',
+  },
+  {
+    name: 'запись в localStorage после beginSend',
+    file: PND,
+    edits: [
+      ['  storeAdd({ clientMsgId, conversationId, text, createdAtSec });\n', ''],
+      [
+        '  const snap = beginSend(conversationId);\n',
+        '  const snap = beginSend(conversationId);\n  storeAdd({ clientMsgId, conversationId, text, createdAtSec });\n',
+      ],
+    ],
+    expect: 'S5',
+  },
+  {
+    name: 'ready не ждёт put в полёте',
+    file: PND,
+    from: '  enqueue(item, snap.ready);',
+    to: '  enqueue(item);',
+    expect: 'S7',
+  },
+  {
+    name: 'набранное стирается при успехе',
+    file: DRF,
+    from: "  const typed = conv === chatDrafts.conversationId ? chatDrafts.editorValue : '';",
+    to: "  if (conv === chatDrafts.conversationId) chatDrafts.editorValue = '';\n  const typed = conv === chatDrafts.conversationId ? chatDrafts.editorValue : '';",
+    expect: 'S6',
+  },
+  {
+    name: 'нет очереди беседы',
+    file: PND,
+    from: '  const prev = chains.get(item.conversationId) ?? Promise.resolve();',
+    to: '  const prev = Promise.resolve();',
+    expect: 'S8',
+  },
+  {
+    name: 'retry с новым clientMsgId',
+    file: PND,
+    from: '  enqueue({ ...it });',
+    to: '  enqueue({ ...it, clientMsgId: newClientId() });',
+    expect: 'S3',
+  },
+  {
+    name: '401 без хука',
+    file: PND,
+    from: '    if (isUnauthorized(e)) host.onUnauthorized?.();\n',
+    to: '',
+    expect: 'S4',
+  },
+  {
+    name: 'discard не стирает запись',
+    file: PND,
+    from: '  dropItem(clientMsgId);\n  storeRemove(uid(), [clientMsgId]);\n}',
+    to: '  dropItem(clientMsgId);\n}',
+    expect: 'S4',
+  },
+  {
+    name: 'сон игнорирует побудку',
+    file: POL,
+    from: '    off = wake(() => {\n      if (done || early !== undefined) return;',
+    to: '    off = wake(() => {\n      if (true) return;\n      if (done || early !== undefined) return;',
+    expect: 'S10',
+  },
+  {
+    name: 'побудка без минимальной паузы',
+    file: POL,
+    from: '      const left = MIN_SLEEP_MS - (Date.now() - started);',
+    to: '      const left = 0;',
+    expect: 'S10',
+  },
+  {
+    name: 'смена пользователя не стирает записи',
+    file: DRF,
+    from: 'registerUserScopedReset(() => {\n  purgeRememberedUser();\n',
+    to: 'registerUserScopedReset(() => {\n',
+    expect: 'S9',
+  },
+];
+
+await gateMain({ tag: TAG, scriptUrl: import.meta.url, mutants: MUTANTS, runCases });

@@ -1,0 +1,332 @@
+// .svelte.ts extension REQUIRED — Svelte 5 runes.
+//
+// Отправка сообщений и неотправленное (D-11, D-12, CHT-09). Порядок send: запись в localStorage
+// (ключ по пользователю) -> СИНХРОННО drafts.beginSend (снимок текста, пустой редактор) и
+// элемент 'sending' -> только потом очередь беседы и im_send с ОДНИМ clientMsgId на все
+// попытки (окно автоповтора около минуты). Успех: запись и элемент удалены, сообщение влито,
+// drafts.clearAfterSend. Не ушло: 'failed' («Повторить» / «Удалить»), текст в редактор не
+// возвращается. После перезагрузки reconcileAll сверяет оставшиеся записи с последней
+// страницей im_history по clientMsgId: нашлось — запись снимается, не нашлось — текст
+// возвращается в черновик (сам не уходит). Из $effect вызывать через untrack.
+import { newClientId, sendWithRetry } from '@trackly/transport/sendWithRetry';
+import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
+import { getChatHost } from '../host';
+import {
+  CHAT_RETRY_DELAYS_MS,
+  interruptibleSleep,
+  isGoneOrForbidden,
+  isRetryableForChat,
+  isUnauthorized,
+} from '../policies/sendPolicy';
+import { getStorage, noteUser, pendingKey } from '../storage';
+import type { ImMessage } from '../types';
+import {
+  chatDrafts,
+  beginSend,
+  clearAfterSend,
+  loadDrafts,
+  peekText,
+  restore,
+} from './drafts.svelte';
+import { ingestLocal } from './messages.svelte';
+import { subscribeResync } from './realtime.svelte';
+
+/** Сколько открытие беседы ждёт сверку, если сети нет. */
+export const RECONCILE_WAIT_MS = 3000;
+
+export interface PendingMessage {
+  clientMsgId: string;
+  conversationId: number;
+  text: string;
+  status: 'sending' | 'failed';
+  createdAtSec: number;
+}
+
+interface StoredRecord {
+  clientMsgId: string;
+  conversationId: number;
+  text: string;
+  createdAtSec: number;
+}
+
+export const chatPending = $state({ items: [] as PendingMessage[] });
+
+let session = 0;
+let reconcilePromise: Promise<void> | null = null;
+const chains = new Map<number, Promise<void>>();
+let sleepOverride: ((ms: number) => Promise<void>) | null = null;
+
+/** Подмена паузы между попытками (тесты); null возвращает настоящую. */
+export function setPendingSleep(fn: ((ms: number) => Promise<void>) | null): void {
+  sleepOverride = fn;
+}
+
+/** Побудка сна: событие online окна и открытие WebSocket (ресинк). */
+function wakeSubscribe(cb: () => void): () => void {
+  const g = globalThis as {
+    addEventListener?: (t: string, h: () => void) => void;
+    removeEventListener?: (t: string, h: () => void) => void;
+  };
+  g.addEventListener?.('online', cb);
+  const offResync = subscribeResync(cb);
+  return () => {
+    g.removeEventListener?.('online', cb);
+    offResync();
+  };
+}
+
+function sleep(ms: number): Promise<void> {
+  return sleepOverride ? sleepOverride(ms) : interruptibleSleep(ms, wakeSubscribe);
+}
+
+// Ключи пользователя (draft и pending) стирает сброс drafts.svelte: он запоминает id.
+registerUserScopedReset(() => {
+  session += 1;
+  reconcilePromise = null;
+  chains.clear();
+  chatPending.items = [];
+});
+
+function uid(): number | null {
+  const id = getChatHost().userId();
+  noteUser(id);
+  return id;
+}
+
+function readStored(userId: number): StoredRecord[] {
+  const raw = getStorage().get(pendingKey(userId));
+  if (!raw) return [];
+  try {
+    const arr = JSON.parse(raw) as unknown;
+    if (!Array.isArray(arr)) return [];
+    const out: StoredRecord[] = [];
+    for (const v of arr) {
+      const r = v as Partial<StoredRecord> | null;
+      if (
+        r &&
+        typeof r.clientMsgId === 'string' &&
+        typeof r.conversationId === 'number' &&
+        typeof r.text === 'string' &&
+        typeof r.createdAtSec === 'number'
+      ) {
+        out.push({
+          clientMsgId: r.clientMsgId,
+          conversationId: r.conversationId,
+          text: r.text,
+          createdAtSec: r.createdAtSec,
+        });
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function writeStored(userId: number, list: StoredRecord[]): void {
+  if (list.length === 0) getStorage().remove(pendingKey(userId));
+  else getStorage().set(pendingKey(userId), JSON.stringify(list));
+}
+
+function storeAdd(rec: StoredRecord): void {
+  const id = uid();
+  if (id === null) return;
+  writeStored(id, [...readStored(id).filter((r) => r.clientMsgId !== rec.clientMsgId), rec]);
+}
+
+function storeRemove(userId: number | null, ids: string[]): void {
+  if (userId === null || ids.length === 0) return;
+  const drop = new Set(ids);
+  writeStored(
+    userId,
+    readStored(userId).filter((r) => !drop.has(r.clientMsgId)),
+  );
+}
+
+function setStatus(clientMsgId: string, status: PendingMessage['status']): void {
+  const it = chatPending.items.find((m) => m.clientMsgId === clientMsgId);
+  if (it) it.status = status;
+}
+
+function dropItem(clientMsgId: string): void {
+  chatPending.items = chatPending.items.filter((m) => m.clientMsgId !== clientMsgId);
+}
+
+async function deliver(item: PendingMessage, ready?: Promise<void>): Promise<void> {
+  const sess = session;
+  const host = getChatHost();
+  let res: unknown;
+  try {
+    if (ready) await ready;
+    res = await sendWithRetry(
+      () =>
+        host.call('im_send', {
+          conversationId: item.conversationId,
+          clientMsgId: item.clientMsgId,
+          text: item.text,
+        }),
+      { delaysMs: CHAT_RETRY_DELAYS_MS, sleep, isRetryable: isRetryableForChat },
+    );
+  } catch (e) {
+    if (sess !== session) return;
+    if (isUnauthorized(e)) host.onUnauthorized?.();
+    setStatus(item.clientMsgId, 'failed');
+    return;
+  }
+  if (sess !== session) return;
+  dropItem(item.clientMsgId);
+  storeRemove(uid(), [item.clientMsgId]);
+  const message = (res as { message?: ImMessage } | null)?.message;
+  if (message && typeof message === 'object') ingestLocal(message);
+  clearAfterSend(item.conversationId);
+}
+
+function enqueue(item: PendingMessage, ready?: Promise<void>): void {
+  const prev = chains.get(item.conversationId) ?? Promise.resolve();
+  const next = prev.then(() => deliver(item, ready)).catch(() => {});
+  chains.set(item.conversationId, next);
+}
+
+/** Отправка текста черновика беседы; возвращает clientMsgId или null, если слать нечего. */
+export function send(conversationId: number): string | null {
+  const text = peekText(conversationId);
+  if (text.trim() === '') return null;
+  const clientMsgId = newClientId();
+  const createdAtSec = getChatHost().now();
+  const userId = uid();
+  storeAdd({ clientMsgId, conversationId, text, createdAtSec });
+  const snap = beginSend(conversationId);
+  if (snap.text === '') {
+    storeRemove(userId, [clientMsgId]);
+    return null;
+  }
+  const item: PendingMessage = {
+    clientMsgId,
+    conversationId,
+    text: snap.text,
+    status: 'sending',
+    createdAtSec,
+  };
+  chatPending.items.push(item);
+  enqueue(item, snap.ready);
+  return clientMsgId;
+}
+
+/** «Повторить»: тот же clientMsgId. */
+export function retry(clientMsgId: string): void {
+  const it = chatPending.items.find((m) => m.clientMsgId === clientMsgId);
+  if (!it || it.status !== 'failed') return;
+  it.status = 'sending';
+  enqueue({ ...it });
+}
+
+/** «Удалить»: запись и локальная копия стираются. */
+export function discard(clientMsgId: string): void {
+  const it = chatPending.items.find((m) => m.clientMsgId === clientMsgId);
+  if (!it || it.status !== 'failed') return;
+  dropItem(clientMsgId);
+  storeRemove(uid(), [clientMsgId]);
+}
+
+interface LastPage {
+  own: Set<string>;
+  complete: boolean;
+}
+
+interface HistoryShape {
+  messages: ImMessage[];
+  hasNewer: boolean;
+}
+
+function asHistory(v: unknown): HistoryShape {
+  const r = v as { messages?: unknown; hasNewer?: unknown } | null;
+  if (!r || !Array.isArray(r.messages)) throw new Error('im_history: неверный ответ');
+  return { messages: r.messages as ImMessage[], hasNewer: r.hasNewer === true };
+}
+
+async function fetchLastPage(conversationId: number): Promise<LastPage> {
+  const host = getChatHost();
+  const ask = async (): Promise<HistoryShape> =>
+    asHistory(await host.call('im_history', { conversationId, limit: 50 }));
+  let res = await ask();
+  if (res.hasNewer) res = await ask();
+  const own = new Set<string>();
+  for (const m of res.messages) {
+    if (m && m.isOwn && typeof m.clientMsgId === 'string') own.add(m.clientMsgId);
+  }
+  return { own, complete: !res.hasNewer };
+}
+
+async function reconcileConversation(
+  userId: number,
+  conversationId: number,
+  recs: StoredRecord[],
+  sess: number,
+): Promise<void> {
+  let page: LastPage;
+  try {
+    page = await fetchLastPage(conversationId);
+  } catch (e) {
+    if (sess === session && isGoneOrForbidden(e)) {
+      storeRemove(
+        userId,
+        recs.map((r) => r.clientMsgId),
+      );
+    }
+    return; // сеть недоступна: записи ждут следующего старта
+  }
+  if (sess !== session) return;
+  const missing = (page.complete ? recs.filter((r) => !page.own.has(r.clientMsgId)) : recs)
+    .map((r, i) => ({ r, i }))
+    .sort((a, b) => a.r.createdAtSec - b.r.createdAtSec || a.i - b.i)
+    .map((x) => x.r);
+  if (missing.length > 0) {
+    if (!chatDrafts.loaded) await loadDrafts();
+    if (sess !== session) return;
+    restore(conversationId, missing.map((r) => r.text).join('\n'));
+  }
+  storeRemove(
+    userId,
+    recs.map((r) => r.clientMsgId),
+  );
+}
+
+async function doReconcile(): Promise<void> {
+  const sess = session;
+  try {
+    const userId = uid();
+    if (userId === null) return;
+    const live = new Set(chatPending.items.map((m) => m.clientMsgId));
+    const groups = new Map<number, StoredRecord[]>();
+    for (const r of readStored(userId)) {
+      if (live.has(r.clientMsgId)) continue;
+      const g = groups.get(r.conversationId);
+      if (g) g.push(r);
+      else groups.set(r.conversationId, [r]);
+    }
+    await Promise.all(
+      [...groups].map(([conv, recs]) => reconcileConversation(userId, conv, recs, sess)),
+    );
+  } catch {
+    // сверка не должна падать наружу: записи остаются до следующего старта
+  }
+}
+
+/** Сверка записей прошлого сеанса; параллельные вызовы делят один promise. */
+export function reconcileAll(): Promise<void> {
+  if (reconcilePromise === null) reconcilePromise = doReconcile();
+  return reconcilePromise;
+}
+
+/** Ждёт сверку не дольше timeoutMs (нет сети — открытие беседы не зависает). */
+export function awaitReconcile(timeoutMs: number = RECONCILE_WAIT_MS): Promise<void> {
+  const p = reconcilePromise;
+  if (p === null) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const t = setTimeout(resolve, timeoutMs);
+    void p.then(() => {
+      clearTimeout(t);
+      resolve();
+    });
+  });
+}
