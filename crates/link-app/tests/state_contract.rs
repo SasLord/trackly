@@ -87,11 +87,12 @@ fn event_matches_golden() {
 }
 
 #[test]
-fn commands_fixture_has_eleven_names() {
+fn commands_fixture_has_twelve_names() {
     let v: Vec<String> = serde_json::from_str(include_str!("fixtures/link_commands.json")).unwrap();
-    assert_eq!(v.len(), 11);
+    assert_eq!(v.len(), 12);
     assert!(v.contains(&"link_form_activity".to_string()));
     assert!(v.contains(&"link_info".to_string()));
+    assert!(v.contains(&"link_get_prefs".to_string()));
 }
 
 #[test]

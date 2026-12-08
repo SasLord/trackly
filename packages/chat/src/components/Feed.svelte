@@ -51,6 +51,7 @@
   let prevTailSeq: number | null = null;
   let prevPendingCount = 0;
   let paging = false;
+  let lastClientHeight = 0;
   /** Идёт подгрузка вниз: её сообщения ленту не прокручивают. */
   let pagingNewer = false;
   /** Начальная позиция задана: до того изменение размера ленту не двигает. */
@@ -182,9 +183,25 @@
     if (listEl && listEl.scrollHeight <= listEl.clientHeight + NEAR_TOP_PX) void pageOlder();
   }
 
+  /**
+   * Высота области сменилась (появилось или выросло поле ввода): лента у низа остаётся у низа.
+   * Событие scroll приходит раньше ResizeObserver, поэтому проверяют оба: иначе замер по новой
+   * высоте снял бы nearBottom до того, как лента успела доехать.
+   */
+  function settleResize(): boolean {
+    if (!listEl || listEl.clientHeight === lastClientHeight) return false;
+    lastClientHeight = listEl.clientHeight;
+    if (!positioned) return false;
+    if (nearBottom && !chatMessages.hasNewer) {
+      scrollToBottom();
+      return true;
+    }
+    return false;
+  }
+
   function onscroll(): void {
     if (!listEl) return;
-    measure();
+    if (!settleResize()) measure();
     if (listEl.scrollTop < NEAR_TOP_PX) void pageOlder();
     if (nearBottom) void pageNewer();
   }
@@ -281,9 +298,7 @@
     const detach = attachReadObserver(listEl, readTrackerApi);
     // Появилось или выросло поле ввода: лента у низа остаётся у низа.
     const ro = new ResizeObserver(() => {
-      if (!positioned) return;
-      if (nearBottom && !chatMessages.hasNewer) scrollToBottom();
-      else measure();
+      if (!settleResize() && positioned) measure();
     });
     ro.observe(listEl);
     return () => {
