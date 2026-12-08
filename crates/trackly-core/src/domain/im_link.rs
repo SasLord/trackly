@@ -5,6 +5,17 @@
 //! пробелов» задан ЯВНЫМ списком кодовых точек, а не `char::is_whitespace` — у JS `\s`
 //! другой набор (включает U+FEFF, не включает U+0085).
 //!
+//! Символы, ломающие HTML-атрибут (`"`, `<`, `>`, обратная кавычка, для http(s) ещё `'` и
+//! `\`), отклоняются в самой ссылке (WR-05): безопасность не должна зависеть от того,
+//! как будущий рендер выставит `href`. Закодированные `%22`/`%27`/`%3C`/`%3E`/`%60`
+//! допустимы. Апостроф в mailto, `file://` и UNC РАЗРЕШЁН: он законен в именах файлов и
+//! адресах (O'Brien). Поэтому входное условие Фазы 49 — `href` выставляется только через
+//! DOM (`setAttribute`), а не интерполяцией строки.
+//!
+//! ОСТАТОЧНЫЙ РИСК (IN-01): UNC и `file://` на внешний хост ведут к отправке NTLM-хэша при
+//! клике. Грамматика этого не закрывает (запрет loopback-хостов косметический). UI Фазы 49
+//! обязан показывать полный адрес и просить подтверждение перехода.
+//!
 //! Чистая функция, без ввода-вывода (FOUND-01).
 
 /// Максимальная длина ссылки в code point (не в байтах — паритет с JS).
@@ -37,10 +48,31 @@ fn is_bad_authority_char(c: char) -> bool {
     matches!(c, '@' | '\\' | '<' | '>' | '"' | '\'' | '`')
 }
 
-/// Хост-петля/устройство: `localhost`, `127.*`, `::1`.
+/// Ломает ли символ HTML-атрибут в любой схеме (`"`, `<`, `>`, обратная кавычка).
+/// Апостроф и `\` сюда не входят: см. `breaks_attr_http`.
+fn breaks_attr_common(c: char) -> bool {
+    matches!(c, '"' | '<' | '>' | '`')
+}
+
+/// Для http(s) к общему набору добавляются `'` и `\`.
+fn breaks_attr_http(c: char) -> bool {
+    breaks_attr_common(c) || matches!(c, '\'' | '\\')
+}
+
+/// Хост-петля/устройство: `localhost`, `127.*`, `::1`, `::`, `0.0.0.0`,
+/// `*.ipv6-literal.net`; хвостовые точки срезаются (`localhost.` == `localhost`).
 fn is_loopback_host(host: &str) -> bool {
     let h = host.to_ascii_lowercase();
-    h == "localhost" || h == "::1" || h == "[::1]" || h.starts_with("127.")
+    let h = h.trim_end_matches('.');
+    h.is_empty()
+        || h == "localhost"
+        || h == "::1"
+        || h == "[::1]"
+        || h == "::"
+        || h == "[::]"
+        || h == "0.0.0.0"
+        || h.starts_with("127.")
+        || h.ends_with(".ipv6-literal.net")
 }
 
 /// `\\host\resource` — UNC. `rest` — строка после ведущих `\\`.
@@ -58,7 +90,9 @@ fn unc_allowed(rest: &str) -> bool {
         return false;
     }
     // Хост — без пробела; ресурс может содержать U+0020 (папки с пробелами).
-    !has_forbidden(host, false) && !has_forbidden(resource, true)
+    !has_forbidden(host, false)
+        && !has_forbidden(resource, true)
+        && !rest.chars().any(breaks_attr_common)
 }
 
 /// `file://host/path` — хост обязателен, локальные пути запрещены.
@@ -77,7 +111,9 @@ fn file_allowed(rest: &str) -> bool {
     if host.chars().count() == 1 && host.chars().all(|c| c.is_ascii_alphabetic()) {
         return false;
     }
-    !has_forbidden(host, false) && !has_forbidden(&after[host.len()..], true)
+    !has_forbidden(host, false)
+        && !has_forbidden(&after[host.len()..], true)
+        && !after.chars().any(breaks_attr_common)
 }
 
 /// http(s): `rest` — после `scheme:`.
@@ -102,13 +138,13 @@ fn http_allowed(rest: &str) -> bool {
     if host.is_empty() {
         return false;
     }
-    !has_forbidden(rest, false)
+    !has_forbidden(rest, false) && !after.chars().any(breaks_attr_http)
 }
 
 /// `mailto:` — непустой адрес (до `?`).
 fn mailto_allowed(rest: &str) -> bool {
     let addr = rest.split('?').next().unwrap_or("");
-    !addr.is_empty() && !has_forbidden(rest, false)
+    !addr.is_empty() && !has_forbidden(rest, false) && !rest.chars().any(breaks_attr_common)
 }
 
 /// Разрешена ли ссылка по грамматике D-19.
@@ -151,6 +187,14 @@ mod tests {
     }
 
     /// `include_str!` — фикстура вшита на этапе компиляции (FOUND-01).
+    #[test]
+    fn trailing_dot_loopback_normalised() {
+        assert!(is_loopback_host("localhost."));
+        assert!(is_loopback_host("LOCALHOST.."));
+        assert!(is_loopback_host("127.0.0.1."));
+        assert!(!is_loopback_host("srv-demo."));
+    }
+
     #[test]
     fn golden_href_cases() {
         const RAW: &str = include_str!("../../../../scripts/fixtures/chat-doc/cases.json");

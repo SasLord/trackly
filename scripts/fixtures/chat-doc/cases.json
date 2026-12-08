@@ -401,6 +401,176 @@
       "id": "max-length-2048",
       "href": "https://srv-demo.example/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "expect": "ok"
+    },
+    {
+      "id": "wr05-quote-break",
+      "href": "https://srv-demo/\"><svg/onload=1>",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05-apos-break",
+      "href": "https://srv-demo/'x='y",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05-lt-query",
+      "href": "http://srv-demo/a?q=<b>",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05-gt-path",
+      "href": "http://srv-demo/a>b",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05-dquote-fragment",
+      "href": "http://srv-demo/a#\"x",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05-backtick",
+      "href": "https://srv-demo/a`b",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05-backslash-path",
+      "href": "https://srv-demo/a\\b",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05-backslash-query",
+      "href": "https://srv-demo/a?q=\\x",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05-apos-query",
+      "href": "https://srv-demo/a?q='x",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05-lt-fragment",
+      "href": "https://srv-demo/a#<x",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05-encoded-ok",
+      "href": "https://srv-demo/%22%3C%3E%27%60",
+      "expect": "ok"
+    },
+    {
+      "id": "wr05-query-amp-ok",
+      "href": "https://srv-demo/a?q=1&r=2#frag",
+      "expect": "ok"
+    },
+    {
+      "id": "wr05-mailto-quote",
+      "href": "mailto:a@srv-demo?subject=\"x",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05-mailto-lt",
+      "href": "mailto:a@srv-demo?subject=<x",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05-mailto-backtick",
+      "href": "mailto:a@srv-demo?subject=`x",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05-mailto-apos-ok",
+      "href": "mailto:o'brien@srv-demo",
+      "expect": "ok"
+    },
+    {
+      "id": "wr05-unc-quote",
+      "href": "\\\\srv-demo\\share\\a\"b",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05-unc-gt",
+      "href": "\\\\srv-demo\\share\\a>b",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05-unc-apos-ok",
+      "href": "\\\\srv-demo\\share\\O'Brien",
+      "expect": "ok"
+    },
+    {
+      "id": "wr05-file-lt",
+      "href": "file://srv-demo/a<b",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05-file-backtick",
+      "href": "file://srv-demo/a`b",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05-file-apos-ok",
+      "href": "file://srv-demo/share/O'Brien",
+      "expect": "ok"
+    },
+    {
+      "id": "in01-unc-localhost-dot",
+      "href": "\\\\localhost.\\c$",
+      "expect": "reject"
+    },
+    {
+      "id": "in01-unc-localhost-upper-dot",
+      "href": "\\\\LOCALHOST.\\c$",
+      "expect": "reject"
+    },
+    {
+      "id": "in01-unc-loopback-dot",
+      "href": "\\\\127.0.0.1.\\c$",
+      "expect": "reject"
+    },
+    {
+      "id": "in01-unc-zero",
+      "href": "\\\\0.0.0.0\\c$",
+      "expect": "reject"
+    },
+    {
+      "id": "in01-unc-ipv6-unspec",
+      "href": "\\\\[::]\\c$",
+      "expect": "reject"
+    },
+    {
+      "id": "in01-unc-ipv6-literal",
+      "href": "\\\\a.ipv6-literal.net\\c$",
+      "expect": "reject"
+    },
+    {
+      "id": "in01-unc-ipv6-literal-upper",
+      "href": "\\\\A.IPV6-LITERAL.NET\\c$",
+      "expect": "reject"
+    },
+    {
+      "id": "in01-file-localhost-dot",
+      "href": "file://localhost./c$/a",
+      "expect": "reject"
+    },
+    {
+      "id": "in01-file-zero",
+      "href": "file://0.0.0.0/a",
+      "expect": "reject"
+    },
+    {
+      "id": "in01-file-ipv6-literal",
+      "href": "file://a.ipv6-literal.net/x",
+      "expect": "reject"
+    },
+    {
+      "id": "in01-file-ipv6-unspec",
+      "href": "file://[::]/x",
+      "expect": "reject"
+    },
+    {
+      "id": "in01-unc-host-dot-ok",
+      "href": "\\\\srv-demo.\\share",
+      "expect": "ok"
     }
   ],
   "cases": [
