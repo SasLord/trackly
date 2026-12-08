@@ -78,7 +78,81 @@ async fn lagging_cursor_gets_delta_and_current_cursor_is_empty() {
     assert_eq!(seqs, vec![3, 4, 5]);
     assert!(!r.conversations[0].reload);
     let r = ctx.im.sync(&me, &req(&[(conv, 5)])).await.unwrap();
-    assert!(r.conversations.is_empty(), "курсор равен last_seq");
+    // WR-01 (намеренное изменение): сводка диалога отдаётся и при курсоре == last_seq,
+    // чтобы клиент узнал о read-only без новых сообщений; сообщений в ней нет.
+    assert_eq!(r.conversations.len(), 1, "сводка диалога отдаётся всегда");
+    assert!(r.conversations[0].messages.is_empty());
+    assert!(!r.conversations[0].reload);
+    assert_eq!(r.conversations[0].conversation.last_seq, 5);
+}
+
+#[tokio::test]
+async fn dialog_summary_reflects_peer_disable_and_return_at_current_cursor() {
+    let (ctx, _d) = build_ctx().await;
+    let a = seed_user(&ctx, "is_a7", "Иванов И.И.", "employee").await;
+    let b = seed_user(&ctx, "is_b7", "Петров П.П.", "employee").await;
+    let conv = im_support::create_conversation(&ctx, a, "dialog", None, &[b])
+        .await
+        .unwrap();
+    say(&ctx, a, conv, 2).await;
+    let me = ident(a, Role::Employee);
+    let set = |v: i64| {
+        let ctx = &ctx;
+        async move {
+            ctx.writer
+                .execute(move |conn| {
+                    conn.execute(
+                        "UPDATE users SET is_active = ?2 WHERE id = ?1",
+                        params![b, v],
+                    )
+                    .map_err(map_rusqlite)?;
+                    Ok(())
+                })
+                .await
+                .unwrap();
+        }
+    };
+    set(0).await;
+    let r = ctx.im.sync(&me, &req(&[(conv, 2)])).await.unwrap();
+    let c = &r.conversations[0];
+    assert!(c.conversation.read_only);
+    assert_eq!(
+        c.conversation.read_only_reason.as_deref(),
+        Some("peer_disabled")
+    );
+    assert!(c.messages.is_empty() && !c.reload);
+    assert_eq!(c.conversation.last_seq, 2, "seq диалога не растёт");
+    set(1).await;
+    let r = ctx.im.sync(&me, &req(&[(conv, 2)])).await.unwrap();
+    let c = &r.conversations[0];
+    assert!(!c.conversation.read_only);
+    assert!(c.conversation.read_only_reason.is_none());
+}
+
+#[tokio::test]
+async fn room_at_current_cursor_is_still_omitted() {
+    let (ctx, _d) = build_ctx().await;
+    let a = seed_user(&ctx, "is_a8", "Иванов И.И.", "employee").await;
+    let b = seed_user(&ctx, "is_b8", "Петров П.П.", "employee").await;
+    let conv = im_support::seed_room(&ctx, a, "Отдел", &[b]).await;
+    let last: i64 = ctx
+        .writer
+        .execute(move |conn| {
+            conn.query_row(
+                "SELECT last_seq FROM im_conversations WHERE id = ?1",
+                [conv],
+                |r| r.get(0),
+            )
+            .map_err(map_rusqlite)
+        })
+        .await
+        .unwrap();
+    let r = ctx
+        .im
+        .sync(&ident(b, Role::Employee), &req(&[(conv, last)]))
+        .await
+        .unwrap();
+    assert!(r.conversations.is_empty(), "комнаты ведут себя как раньше");
 }
 
 #[tokio::test]

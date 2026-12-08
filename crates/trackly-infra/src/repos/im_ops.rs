@@ -481,3 +481,32 @@ pub fn detach_user_on(
     }
     Ok(out)
 }
+
+/// Эффекты `Changed` по ДИАЛОГАМ пользователя (WR-01, D-10, CHT-12): состояние
+/// диалога (read-only / peer_disabled) меняется при отключении и возврате
+/// собеседника без новой записи. Только чтение: seq не растёт, строк нет,
+/// `rev = last_seq`. Получатель — только собеседник, и только годный.
+pub fn dialog_effects_of_user_on(
+    conn: &Connection,
+    user_id: i64,
+) -> Result<Vec<ImEffect>, AppError> {
+    let repo = SqliteImRepository;
+    let mut out = Vec::new();
+    for (conv, _member) in repo.conversations_of_user_on(conn, user_id)? {
+        if conv.kind != "dialog" {
+            continue;
+        }
+        let Some((peer_id, _name, _active)) = repo.dialog_peer_on(conn, conv.id, user_id)? else {
+            continue;
+        };
+        if !is_eligible_user_on(conn, peer_id)? {
+            continue;
+        }
+        out.push(ImEffect {
+            conversation_id: conv.id,
+            rev: conv.last_seq,
+            recipients: vec![peer_id],
+        });
+    }
+    Ok(out)
+}

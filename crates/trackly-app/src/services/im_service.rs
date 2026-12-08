@@ -876,6 +876,11 @@ impl ImService {
                                 conv.last_seq,
                                 false,
                             ),
+                            // WR-01: сводка диалога отдаётся всегда — состояние
+                            // read-only (peer_disabled) меняется без новых сообщений.
+                            Some(c) if c >= conv.last_seq && conv.kind == "dialog" => {
+                                (Vec::new(), false, conv.last_seq, false)
+                            }
                             Some(c) if c >= conv.last_seq => continue,
                             Some(c) => {
                                 let n = repo.count_after_rev_on(&tx, conv.id, c, &w)?;

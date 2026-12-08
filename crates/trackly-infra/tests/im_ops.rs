@@ -4,8 +4,8 @@
 use rusqlite::Connection;
 use trackly_core::error::AppError;
 use trackly_infra::repos::im_ops::{
-    add_members_on, archive_if_empty_on, create_room_on, detach_user_on, leave_on, open_dialog_on,
-    remove_member_on, require_active_caller_on, transfer_author_on,
+    add_members_on, archive_if_empty_on, create_room_on, detach_user_on, dialog_effects_of_user_on,
+    leave_on, open_dialog_on, remove_member_on, require_active_caller_on, transfer_author_on,
 };
 use trackly_infra::repos::SqliteImRepository;
 use trackly_infra::test_support::test_db;
@@ -529,4 +529,49 @@ fn open_dialog_existing_with_disabled_peer_is_returned() {
         open_dialog_on(&e.conn, e.pe, e.iv, NOW).unwrap_err(),
         AppError::Unauthorized
     ));
+}
+
+#[test]
+fn dialog_effects_go_only_to_eligible_peer_and_do_not_grow_seq() {
+    let e = env();
+    let (d1, _) = open_dialog_on(&e.conn, e.iv, e.pe, NOW).unwrap();
+    let (d2, _) = open_dialog_on(&e.conn, e.iv, e.si, NOW).unwrap();
+    let _room = room(&e, &[e.pe]); // комнаты эффектов не дают
+    let seq = |c: i64| -> i64 {
+        e.conn
+            .query_row(
+                "SELECT last_seq FROM im_conversations WHERE id = ?1",
+                [c],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    let (s1, s2) = (seq(d1), seq(d2));
+    let msgs_before: i64 = e
+        .conn
+        .query_row("SELECT COUNT(*) FROM im_messages", [], |r| r.get(0))
+        .unwrap();
+    // Отключаемый iv; собеседник si сам отключён — диалог d2 эффекта не даёт.
+    e.conn
+        .execute("UPDATE users SET is_active = 0 WHERE id = ?1", [e.iv])
+        .unwrap();
+    e.conn
+        .execute("UPDATE users SET is_active = 0 WHERE id = ?1", [e.si])
+        .unwrap();
+    let fx = dialog_effects_of_user_on(&e.conn, e.iv).unwrap();
+    assert_eq!(fx.len(), 1);
+    assert_eq!(fx[0].conversation_id, d1);
+    assert_eq!(
+        fx[0].recipients,
+        vec![e.pe],
+        "только собеседник, не отключённый"
+    );
+    assert_eq!(fx[0].rev, s1);
+    assert_eq!((seq(d1), seq(d2)), (s1, s2), "seq не растёт");
+    let msgs_after: i64 = e
+        .conn
+        .query_row("SELECT COUNT(*) FROM im_messages", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(msgs_before, msgs_after, "строк не пишется");
+    assert!(dialog_effects_of_user_on(&e.conn, e.or).unwrap().is_empty());
 }
