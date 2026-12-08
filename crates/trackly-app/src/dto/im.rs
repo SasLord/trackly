@@ -215,6 +215,30 @@ pub struct ImSyncConversationDto {
     pub reload: bool,
 }
 
+/// Запрос страницы истории беседы (Фаза 48): не более одного указателя.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImHistoryRequestDto {
+    pub conversation_id: i64,
+    #[serde(default)]
+    pub before_seq: Option<i64>,
+    #[serde(default)]
+    pub after_seq: Option<i64>,
+    #[serde(default)]
+    pub around_seq: Option<i64>,
+    #[serde(default)]
+    pub limit: Option<i64>,
+}
+
+/// Страница истории по возрастанию seq.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImHistoryResponseDto {
+    pub messages: Vec<ImMessageDto>,
+    pub has_older: bool,
+    pub has_newer: bool,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImSyncResponseDto {

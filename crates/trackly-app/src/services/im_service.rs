@@ -23,14 +23,15 @@ use trackly_infra::db::{pools::ReaderPool, writer_worker::WriterHandle};
 use trackly_infra::error_conversions::map_rusqlite;
 use trackly_infra::repos::im_ops::{self, ImEffect};
 use trackly_infra::repos::im_sqlite::{
-    ImConversationRow, ImMemberRow, ImMessageNew, ImMessageRow, SqliteImRepository,
+    HistoryPointer, ImConversationRow, ImMemberRow, ImMessageNew, ImMessageRow, SqliteImRepository,
+    HISTORY_PAGE_DEFAULT,
 };
 
 use super::im_hub::{ImHub, ImSignal};
 use crate::dto::im::{
-    ImConversationDto, ImLastMessageDto, ImListResponseDto, ImMemberDto, ImMessageDto, ImPersonDto,
-    ImPinResponseDto, ImSendOutcomeDto, ImSendRequestDto, ImSyncConversationDto, ImSyncRequestDto,
-    ImSyncResponseDto,
+    ImConversationDto, ImHistoryRequestDto, ImHistoryResponseDto, ImLastMessageDto,
+    ImListResponseDto, ImMemberDto, ImMessageDto, ImPersonDto, ImPinResponseDto, ImSendOutcomeDto,
+    ImSendRequestDto, ImSyncConversationDto, ImSyncRequestDto, ImSyncResponseDto,
 };
 
 /// Не более стольких курсоров учитывается в одном sync (T-43-04-05).
@@ -963,6 +964,63 @@ impl ImService {
             });
             Ok::<_, AppError>(ImListResponseDto {
                 conversations: items.into_iter().map(|(_, d)| d).collect(),
+            })
+        })
+        .await
+        .map_err(internal)?
+    }
+
+    /// Страница истории беседы (Фаза 48, CHT-08): до, после или вокруг `seq`,
+    /// либо последняя; границы окна видимости участника режутся в SQL.
+    pub async fn history(
+        &self,
+        caller: &Identity,
+        req: &ImHistoryRequestDto,
+    ) -> Result<ImHistoryResponseDto, AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let pointer = match (req.before_seq, req.after_seq, req.around_seq) {
+            (None, None, None) => HistoryPointer::Last,
+            (Some(s), None, None) => HistoryPointer::Before(s),
+            (None, Some(s), None) => HistoryPointer::After(s),
+            (None, None, Some(s)) => HistoryPointer::Around(s),
+            _ => {
+                return Err(validation(
+                    "pointer",
+                    "Укажите не более одного из beforeSeq, afterSeq, aroundSeq",
+                ))
+            }
+        };
+        let limit = req.limit.unwrap_or(HISTORY_PAGE_DEFAULT);
+        let conversation_id = req.conversation_id;
+        let repo = self.repo.clone();
+        let readers = self.readers.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = readers.acquire();
+            im_ops::require_active_caller_on(&conn, user_id)?;
+            let tx = conn.unchecked_transaction().map_err(map_rusqlite)?;
+            // T-48-05-01: членство до чтения; нечлен получает NotFound.
+            let m =
+                repo.member_row_on(&tx, conversation_id, user_id)?
+                    .ok_or(AppError::NotFound {
+                        entity: "im_conversation",
+                        id: conversation_id,
+                    })?;
+            let left = if m.left_at_utc.is_some() {
+                m.left_seq
+            } else {
+                None
+            };
+            let w = member_window(m.visible_from_seq, left);
+            let (rows, has_older, has_newer) =
+                repo.history_page_on(&tx, conversation_id, &w, pointer, limit)?;
+            let refs: Vec<&ImMessageRow> = rows.iter().collect();
+            let names = author_names_on(&repo, &tx, &refs)?;
+            Ok::<_, AppError>(ImHistoryResponseDto {
+                messages: rows.iter().map(|r| to_dto(r, user_id, &names)).collect(),
+                has_older,
+                has_newer,
             })
         })
         .await

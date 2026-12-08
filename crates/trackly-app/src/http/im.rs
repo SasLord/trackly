@@ -11,11 +11,11 @@ use tower_sessions::Session;
 
 use crate::context::AppCtx;
 use crate::dto::im::{
-    ImConversationDto, ImConversationRefDto, ImListResponseDto, ImMarkReadRequestDto, ImMemberDto,
-    ImMemberRemoveRequestDto, ImMembersAddRequestDto, ImOpenDialogRequestDto,
-    ImPeopleSearchRequestDto, ImPersonDto, ImPinRequestDto, ImPinResponseDto,
-    ImRoomCreateRequestDto, ImSendOutcomeDto, ImSendRequestDto, ImSyncRequestDto,
-    ImSyncResponseDto, ImTransferAuthorRequestDto,
+    ImConversationDto, ImConversationRefDto, ImHistoryRequestDto, ImHistoryResponseDto,
+    ImListResponseDto, ImMarkReadRequestDto, ImMemberDto, ImMemberRemoveRequestDto,
+    ImMembersAddRequestDto, ImOpenDialogRequestDto, ImPeopleSearchRequestDto, ImPersonDto,
+    ImPinRequestDto, ImPinResponseDto, ImRoomCreateRequestDto, ImSendOutcomeDto, ImSendRequestDto,
+    ImSyncRequestDto, ImSyncResponseDto, ImTransferAuthorRequestDto,
 };
 use crate::error_axum::AppErrorResponse;
 use crate::http::auth::session_identity;
@@ -36,6 +36,15 @@ pub async fn handler_sync(
 ) -> Result<Json<ImSyncResponseDto>, AppErrorResponse> {
     let who = session_identity(&session).await?;
     Ok(Json(ctx.im.sync(&who, &p).await?))
+}
+
+pub async fn handler_history(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<ImHistoryRequestDto>,
+) -> Result<Json<ImHistoryResponseDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    Ok(Json(ctx.im.history(&who, &p).await?))
 }
 
 pub async fn handler_people_search(
@@ -160,6 +169,7 @@ pub fn router() -> Router<AppCtx> {
     Router::new()
         .route("/api/v1/im_send", post(handler_send))
         .route("/api/v1/im_sync", post(handler_sync))
+        .route("/api/v1/im_history", post(handler_history))
         .route("/api/v1/im_people_search", post(handler_people_search))
         .route("/api/v1/im_open_dialog", post(handler_open_dialog))
         .route("/api/v1/im_room_create", post(handler_room_create))
