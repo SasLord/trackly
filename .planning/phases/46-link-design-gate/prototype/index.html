@@ -1343,7 +1343,7 @@ var MOCK = {
     {id: 'd3', peer: 'u3', unread: 1, mention: true, firstUnread: 'g7'},
     {id: 'd4', peer: 'u4', unread: 0, draft: 'Уточню у склада и отвечу'},
     {id: 'r3', room: true, title: 'Закупки — архив', members: ['u1', 'u2', 'u3'], creator: 'u2', archived: true, unread: 0},
-    {id: 'r4', room: true, title: 'Сервис — без Создателя', members: ['u1', 'u3', 'u4'], creator: null, unread: 0}
+    {id: 'r4', room: true, title: 'Сервис — без Автора', members: ['u1', 'u3', 'u4'], creator: null, unread: 0}
   ],
   foreign: [
     {id: 'x1', room: true, title: 'Закупки — согласование', members: ['u2', 'u3', 'u5'], creator: 'u2', foreign: true, unread: 0},
@@ -1690,12 +1690,12 @@ var MOCK = {
   }
   function sysText(m, c) {
     var t = m.type;
-    if (t === 'created') return 'Комната «' + c.title + '» создана · Создатель: ' + name(m.by);
+    if (t === 'created') return 'Комната «' + c.title + '» создана · Автор: ' + name(m.by);
     if (t === 'added') return 'В комнату добавлен участник: ' + name(m.who);
     if (t === 'left') return 'Комнату покинул участник: ' + name(m.who);
     if (t === 'kicked') return 'Из комнаты исключён участник: ' + name(m.who);
-    if (t === 'creator-auto') return 'Новый Создатель комнаты: ' + name(m.who);
-    if (t === 'creator-admin') return 'Администратор назначил Создателя комнаты: ' + name(m.who);
+    if (t === 'creator-auto') return 'Новый Автор комнаты: ' + name(m.who);
+    if (t === 'creator-admin') return 'Администратор назначил Автора комнаты: ' + name(m.who);
     if (t === 'archived') return 'Комната перенесена в архив';
     if (t === 'unarchived') return 'Комната возвращена из архива';
     return '';
@@ -1949,14 +1949,14 @@ var MOCK = {
     var text = ['Вы перестанете получать сообщения комнаты «' + c.title + '». Вернуться можно, если вас снова пригласят.'], next;
     if (c.creator === MOCK.me) {
       next = successor(c);
-      if (next) text.push('Роль Создателя перейдёт участнику: ' + name(next));
+      if (next) text.push('Роль Автора перейдёт участнику: ' + name(next));
     }
     confirmDialog({title: 'Покинуть комнату?', text: text, confirm: 'Покинуть', icon: 'logout', fn: function () { leaveRoom(c); }});
   }
   function askKick(c, id) {
     confirmDialog({
       title: 'Исключить из комнаты?',
-      text: ['Участник: ' + name(id) + ' Он перестанет получать сообщения комнаты. Вернуть его сможет Создатель.'],
+      text: ['Участник: ' + name(id) + ' Он перестанет получать сообщения комнаты. Вернуть его сможет Автор.'],
       confirm: 'Исключить', icon: 'logout',
       fn: function () { kickMember(c, id); }
     });
@@ -4185,7 +4185,7 @@ var MOCK = {
       var row = el('div', 'lk-mrow'), nm = el('div', 'nm'), mb;
       row.appendChild(personAvatar(id));
       nm.appendChild(el('b', '', name(id)));
-      if (id === c.creator) nm.appendChild(el('span', 'lk-badge', 'Создатель'));
+      if (id === c.creator) nm.appendChild(el('span', 'lk-badge', 'Автор'));
       if (id === MOCK.me) nm.appendChild(el('span', 'lk-badge lk-badge--you', 'Вы'));
       if (person(id).disabled) nm.appendChild(el('span', 'lk-hint', '· отключён'));
       row.appendChild(nm);
@@ -6660,11 +6660,11 @@ var MOCK = {
   function modRooms(host) {
     var rooms = state.convs.filter(function (c) { return c.room && !c.removed; }), t, card;
     if (!rooms.length) { card = el('div', 'tr-card'); card.appendChild(trEmpty('Комнат пока нет')); host.appendChild(card); return; }
-    t = trTable('Комнаты', ['Комната', 'Создатель', 'Участников', 'Состояние', '']);
+    t = trTable('Комнаты', ['Комната', 'Автор', 'Участников', 'Состояние', '']);
     rooms.forEach(function (c) {
       var who = el('div', 'tr-who'), st = el('span', 'tr-bdg' + (c.archived ? '' : ' tr-bdg--ok'), c.archived ? 'В архиве' : 'Активна'), acts = el('div', 'tr-acts'), more = el('button', 'tr-btn tr-btn--icon');
       if (c.creator) who.appendChild(el('span', '', name(c.creator)));
-      else who.appendChild(el('span', 'tr-bdg tr-bdg--warn', 'нет Создателя'));
+      else who.appendChild(el('span', 'tr-bdg tr-bdg--warn', 'нет Автора'));
       more.type = 'button';
       more.setAttribute('aria-label', 'Действия: ' + c.title);
       more.title = 'Действия';
@@ -6674,7 +6674,7 @@ var MOCK = {
       more.insertAdjacentHTML('afterbegin', ic('more', 20));
       more.addEventListener('click', function () {
         var items = [];
-        if (!c.archived) items.push({label: 'Назначить Создателя', fn: function () { askCreator(c); }});
+        if (!c.archived) items.push({label: 'Назначить Автора', fn: function () { askCreator(c); }});
         items.push(c.archived ? {label: 'Вернуть из архива', fn: function () { doUnarchive(c); }} : {label: 'Архивировать', fn: function () { askArchive(c); }});
         trMenu(more, items);
       });
@@ -6686,7 +6686,7 @@ var MOCK = {
     host.appendChild(card);
   }
   function askCreator(c) {
-    var box = el('div'), p = el('p', '', 'Комната «' + c.title + '». Выберите участника, который станет Создателем.'), chosen = null, ok;
+    var box = el('div'), p = el('p', '', 'Комната «' + c.title + '». Выберите участника, который станет Автором.'), chosen = null, ok;
     var opts = c.members.filter(function (id) { return !person(id).disabled && id !== c.creator; }).map(function (id) { return {v: id, t: name(id)}; });
     var dd = trDropdown({label: 'Участник', placeholder: 'Выберите участника', options: opts, onChange: function (v) { chosen = v; ok.disabled = false; }});
     box.style.display = 'grid';
@@ -6694,12 +6694,12 @@ var MOCK = {
     box.appendChild(p);
     box.appendChild(dd.el);
     ok = null;
-    var m = trModal({title: 'Назначить Создателя', body: box, opener: document.querySelector('[data-fk="room:' + c.id + '"]'), actions: [
+    var m = trModal({title: 'Назначить Автора', body: box, opener: document.querySelector('[data-fk="room:' + c.id + '"]'), actions: [
       {label: 'Отмена', kind: 'secondary'},
       {label: 'Назначить', kind: 'primary', disabled: true, fn: function () {
         c.creator = chosen;
         state.messages[c.id].push(SYS(nextId('sn'), NOW, 'creator-admin', chosen));
-        trToast('Создатель назначен');
+        trToast('Автор назначен');
         trRefresh('room:' + c.id);
       }}
     ]});
