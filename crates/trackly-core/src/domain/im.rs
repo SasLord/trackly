@@ -93,6 +93,10 @@ pub const PEOPLE_SEARCH_LIMIT_MAX: i64 = 50;
 pub const PIN_LIMIT_MESSAGE: &str = "Можно закрепить не более 10 бесед";
 
 /// Нормализация `ё→е` (и для FTS-индекса).
+///
+/// Только `ё=е` делает эта функция (Rust). Регистр сворачивает токенайзер FTS5 trigram
+/// (`case_sensitive 0` по умолчанию), а не `norm_fts`; комментарий в V063 в этой части
+/// неточен, но миграция НЕ правится (контрольная сумма refinery).
 pub fn norm_fts(s: &str) -> String {
     s.replace('ё', "е").replace('Ё', "Е")
 }
@@ -121,7 +125,9 @@ pub fn normalize_room_title(raw: &str) -> Result<String, &'static str> {
     if n > ROOM_TITLE_MAX_CHARS {
         return Err("Название не длиннее 80 знаков");
     }
-    if t.chars().any(char::is_control) {
+    if t.chars()
+        .any(|c| c.is_control() || super::im_doc::is_spoofing_char(c))
+    {
         return Err("В названии недопустимые символы");
     }
     Ok(t.to_string())
@@ -307,6 +313,15 @@ mod tests {
     fn can_post_only_for_active() {
         assert!(can_post(None));
         assert!(!can_post(Some(1_700_000_000)));
+    }
+
+    #[test]
+    fn room_title_rejects_spoofing_chars_allows_zwj() {
+        assert!(normalize_room_title("Бухгалтерия\u{202E}").is_err());
+        assert!(normalize_room_title("Отдел\u{200B}1").is_err());
+        assert!(normalize_room_title("Отдел\u{FEFF}1").is_err());
+        assert_eq!(normalize_room_title("Отдел 1").unwrap(), "Отдел 1");
+        assert!(normalize_room_title("Семья \u{1F468}\u{200D}\u{1F469}").is_ok());
     }
 
     #[test]

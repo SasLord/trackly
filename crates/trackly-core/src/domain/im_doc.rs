@@ -121,9 +121,33 @@ fn is_bad_text_ctrl(c: char) -> bool {
     (u <= 0x1F && u != 0x09 && u != 0x0A) || u == 0x7F
 }
 
+/// Невидимые и bidi-управляющие символы, позволяющие подменить видимое имя (WR-04).
+///
+/// U+200D (ZWJ) НЕ входит: он нужен составным эмодзи (семья, профессии) и не меняет
+/// порядок отображения. JS-зеркало `isSpoofingCp` обязано держать тот же перечень.
+pub fn is_spoofing_char(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x061C
+            | 0x200B
+            | 0x200C
+            | 0x200E
+            | 0x200F
+            | 0x202A..=0x202E
+            | 0x2060..=0x2064
+            | 0x2066..=0x2069
+            | 0xFEFF
+    )
+}
+
 fn check_text(s: &str, what: &str) -> Result<(), DocError> {
-    if s.chars().any(is_bad_text_ctrl) {
-        return err("control_char", format!("{what}: управляющий символ"));
+    if s.chars()
+        .any(|c| is_bad_text_ctrl(c) || is_spoofing_char(c))
+    {
+        return err(
+            "control_char",
+            format!("{what}: управляющий или невидимый символ"),
+        );
     }
     Ok(())
 }
@@ -437,7 +461,10 @@ fn walk(v: &Value, depth: usize, ctx: &mut Ctx) -> Result<(Kind, String), DocErr
                 _ => return err("bad_emoji", "char обязателен, до 16 знаков"),
             };
             if ch.chars().any(|c| {
-                matches!(c, '<' | '>' | '&' | '"' | '\'') || (c as u32) < 0x20 || c as u32 == 0x7F
+                matches!(c, '<' | '>' | '&' | '"' | '\'')
+                    || (c as u32) < 0x20
+                    || c as u32 == 0x7F
+                    || is_spoofing_char(c)
             }) {
                 return err("bad_emoji", "недопустимый символ в эмодзи");
             }

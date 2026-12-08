@@ -1478,6 +1478,52 @@
       "id": "rj-two-empty-paragraphs",
       "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\"}, {\"type\": \"paragraph\"}]}}",
       "expect": "reject"
+    },
+    {
+      "id": "rj-text-bidi-rlo",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\\u202eб\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-text-zwsp",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\\u200bб\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-text-bom",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\\ufeffб\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-text-isolate",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\\u2066б\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-text-word-joiner",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\\u2060б\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-text-lrm",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\\u200eб\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-mention-label-rlo",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"mention\", \"attrs\": {\"kind\": \"all\", \"label\": \"а\\u202eб\"}}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-emoji-rlo",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"emoji\", \"attrs\": {\"char\": \"\\u202e\"}}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "ok-text-emoji-zwj",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc68\\u200d\\ud83d\\udc69\\u200d\\ud83d\\udc66\"}]}]}}",
+      "expect": "ok",
+      "plainText": "\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc66"
     }
   ]
 }
