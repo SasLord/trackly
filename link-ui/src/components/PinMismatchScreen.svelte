@@ -3,7 +3,7 @@
   // Ни полей входа, ни кода приглашения, ни способа принять новый сертификат.
   import AuthShell from '@trackly/kit/components/AuthShell.svelte';
   import Button from '@trackly/kit/components/Button.svelte';
-  import LinkLogo from './LinkLogo.svelte';
+  import LinkMark from '@trackly/link-design/LinkMark.svelte';
   import AdminPinBlock, { formatFingerprint } from './AdminPinBlock.svelte';
   import ResetEnrollmentModal from './ResetEnrollmentModal.svelte';
   import { recheckPin, quit } from '../lib/linkApi';
@@ -56,7 +56,7 @@
 </script>
 
 <AuthShell maxWidth={400}>
-  <div class="logo"><LinkLogo /></div>
+  <div class="logo"><LinkMark variant={3} size={24} title="Link" /></div>
   <div class="icon" aria-hidden="true">
     <!-- 32px: иконка-предупреждение по UI-SPEC §6.4; размер задан атрибутом SVG, не CSS -->
     <svg viewBox="0 0 24 24" width="32" height="32" fill="none">
@@ -103,6 +103,7 @@
 
 <style lang="scss">
   .logo {
+    color: var(--lk-accent);
     display: flex;
     justify-content: center;
     margin-bottom: var(--tr-space-md);

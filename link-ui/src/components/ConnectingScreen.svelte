@@ -3,7 +3,7 @@
   import AuthShell from '@trackly/kit/components/AuthShell.svelte';
   import Spinner from '@trackly/kit/components/Spinner.svelte';
   import Button from '@trackly/kit/components/Button.svelte';
-  import LinkLogo from './LinkLogo.svelte';
+  import LinkMark from '@trackly/link-design/LinkMark.svelte';
   import { quit } from '../lib/linkApi';
 
   interface Props {
@@ -21,7 +21,7 @@
 </script>
 
 <AuthShell maxWidth={400}>
-  <div class="logo"><LinkLogo /></div>
+  <div class="logo"><LinkMark variant={3} size={24} title="Link" /></div>
   <div class="body" role="status" aria-live="polite">
     <Spinner size="lg" />
     <p class="text">
@@ -43,6 +43,7 @@
 
 <style lang="scss">
   .logo {
+    color: var(--lk-accent);
     display: flex;
     justify-content: center;
     margin-bottom: var(--tr-space-md);

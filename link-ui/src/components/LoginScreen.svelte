@@ -6,7 +6,7 @@
   import FormField from '@trackly/kit/components/FormField.svelte';
   import Input from '@trackly/kit/components/Input.svelte';
   import Button from '@trackly/kit/components/Button.svelte';
-  import LinkLogo from './LinkLogo.svelte';
+  import LinkMark from '@trackly/link-design/LinkMark.svelte';
   import ResetEnrollmentModal from './ResetEnrollmentModal.svelte';
   import { login as loginCmd, retrySso, retryNow, quit, formActivity } from '../lib/linkApi';
   import type { LinkState, LoginReason } from '../lib/linkState';
@@ -139,7 +139,7 @@
 </script>
 
 <AuthShell maxWidth={400}>
-  <div class="logo"><LinkLogo /></div>
+  <div class="logo"><LinkMark variant={3} size={24} title="Link" /></div>
   <h1 class="title" tabindex="-1">Вход в Link</h1>
 
   {#if isRevoked}
@@ -252,6 +252,7 @@
 
 <style lang="scss">
   .logo {
+    color: var(--lk-accent);
     display: flex;
     justify-content: center;
     margin-bottom: var(--tr-space-md);
