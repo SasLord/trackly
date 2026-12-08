@@ -95,9 +95,33 @@ function isBadAuthorityChar(ch: string): boolean {
   );
 }
 
+/** Ломает ли символ HTML-атрибут в любой схеме (WR-05). Апостроф и `\` — только http(s). */
+function breaksAttrCommon(ch: string): boolean {
+  return ch === '"' || ch === '<' || ch === '>' || ch === '`';
+}
+
+function hasBreaksAttr(s: string, http: boolean): boolean {
+  for (const ch of s) {
+    if (breaksAttrCommon(ch)) return true;
+    if (http && (ch === "'" || ch === '\\')) return true;
+  }
+  return false;
+}
+
+/** Хост-петля/устройство; хвостовые точки срезаются (IN-01). */
 function isLoopbackHost(host: string): boolean {
-  const h = asciiLower(host);
-  return h === 'localhost' || h === '::1' || h === '[::1]' || h.startsWith('127.');
+  const h = asciiLower(host).replace(/\.+$/, '');
+  return (
+    (host !== '' && h === '') || // хост из одних точек
+    h === 'localhost' ||
+    h === '::1' ||
+    h === '[::1]' ||
+    h === '::' ||
+    h === '[::]' ||
+    h === '0.0.0.0' ||
+    h.startsWith('127.') ||
+    h.endsWith('.ipv6-literal.net')
+  );
 }
 
 function uncAllowed(rest: string): boolean {
@@ -108,7 +132,7 @@ function uncAllowed(rest: string): boolean {
   if (host === '' || resource === '') return false;
   if (host === '.' || host === '?' || isLoopbackHost(host)) return false;
   if (host.includes('/')) return false;
-  return !hasForbidden(host, false) && !hasForbidden(resource, true);
+  return !hasForbidden(host, false) && !hasForbidden(resource, true) && !hasBreaksAttr(rest, false);
 }
 
 function fileAllowed(rest: string): boolean {
@@ -119,7 +143,11 @@ function fileAllowed(rest: string): boolean {
   if (host === '' || isLoopbackHost(host)) return false;
   if (host.includes(':') || host.includes('@') || host.includes('\\')) return false;
   if (cpLen(host) === 1 && /^[A-Za-z]$/.test(host)) return false;
-  return !hasForbidden(host, false) && !hasForbidden(after.slice(host.length), true);
+  return (
+    !hasForbidden(host, false) &&
+    !hasForbidden(after.slice(host.length), true) &&
+    !hasBreaksAttr(after, false)
+  );
 }
 
 function httpAllowed(rest: string): boolean {
@@ -145,12 +173,12 @@ function httpAllowed(rest: string): boolean {
     host = authority.split(':')[0] ?? '';
   }
   if (host === '') return false;
-  return !hasForbidden(rest, false);
+  return !hasForbidden(rest, false) && !hasBreaksAttr(after, true);
 }
 
 function mailtoAllowed(rest: string): boolean {
   const addr = rest.split('?')[0] ?? '';
-  return addr !== '' && !hasForbidden(rest, false);
+  return addr !== '' && !hasForbidden(rest, false) && !hasBreaksAttr(rest, false);
 }
 
 /** Разрешена ли ссылка по грамматике D-19. */

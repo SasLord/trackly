@@ -64,7 +64,8 @@ fn breaks_attr_http(c: char) -> bool {
 fn is_loopback_host(host: &str) -> bool {
     let h = host.to_ascii_lowercase();
     let h = h.trim_end_matches('.');
-    h.is_empty()
+    // Хост из одних точек; пустой хост проверяют вызывающие отдельно.
+    (!host.is_empty() && h.is_empty())
         || h == "localhost"
         || h == "::1"
         || h == "[::1]"
