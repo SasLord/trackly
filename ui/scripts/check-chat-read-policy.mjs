@@ -6,7 +6,9 @@
 // данные — fixtures/chat-read/cases.json; таймеры и отправка поддельные, секунд не ждём):
 //   [R1] readDecision: доля ≥ 0.6, удержание ≥ 300 мс, вкладка visible И окно в фокусе;
 //   [R2] nextReadMark: только строго больше уже отправленного, назад не откатывает;
-//   [R3] createReadBatcher: дебаунс 500 мс, максимум серии, без повторов, ошибка не двигает sent.
+//   [R3] createReadBatcher: дебаунс 500 мс, максимум серии, без повторов, ошибка не двигает sent;
+//        сетевая ошибка повторяется сама, уход из беседы отправляет накопленное (WR-04);
+//   [R4] shownRatio: сообщение выше области ленты засчитывается по заполнению области (CR-05).
 // Ограничение: логика без IntersectionObserver и DOM; реальную видимость сообщений в окне
 // проверять в приложении.
 //
@@ -36,6 +38,7 @@ async function scenario(mod, c) {
       timers.set(id, { at: now + ms, fn });
       return id;
     },
+    isRetryable: () => c.retry === true,
     clearTimer: (id) => timers.delete(id),
     send: async (seq) => {
       sends.push(seq);
@@ -46,6 +49,7 @@ async function scenario(mod, c) {
   });
   for (const [op, v] of c.steps) {
     if (op === 'mark') b.mark(v);
+    else if (op !== 'adv') b[op]();
     else {
       now += v;
       for (const [id, t] of [...timers].sort((x, y) => x[1].at - y[1].at)) {
@@ -82,6 +86,7 @@ async function runCases(overrides) {
     eq('R2', `nextReadMark(${c.max}, ${c.sent})`, mod.nextReadMark(c.max, c.sent), c.want);
   eq('R3', 'константы', [mod.READ_RATIO, mod.READ_DWELL_MS, mod.READ_DEBOUNCE_MS], [0.6, 300, 500]);
   for (const c of fx.batcher) eq('R3', c.name, await scenario(mod, c), c.want);
+  for (const c of fx.shown) eq('R4', c.name, mod.shownRatio(...c.in), c.want);
   return bad;
 }
 
@@ -131,16 +136,37 @@ const MUTANTS = [
   {
     name: 'ошибка отправки двигает sent',
     file: REL_R,
-    from: '      await opts.send(seq);\n      sent = seq;\n    } catch {',
-    to: '      sent = seq;\n      await opts.send(seq);\n    } catch {',
+    from: '      await opts.send(seq);\n      sent = seq;\n',
+    to: '      sent = seq;\n      await opts.send(seq);\n',
     expect: 'R3',
   },
   {
     name: 'дебаунс 500 -> 0 (шторм)',
     file: REL_R,
-    from: '    }, READ_DEBOUNCE_MS);',
-    to: '    }, 0);',
+    from: 'ms: number = READ_DEBOUNCE_MS',
+    to: 'ms: number = 0',
     expect: 'R3',
+  },
+  {
+    name: 'нет повтора после ошибки (WR-04)',
+    file: REL_R,
+    from: '        arm(READ_RETRY_MS);\n',
+    to: '',
+    expect: 'R3',
+  },
+  {
+    name: 'уход из беседы теряет накопленное (WR-04)',
+    file: REL_R,
+    from: '      if (!inFlight) void fire();\n    },\n    cancel',
+    to: '    },\n    cancel',
+    expect: 'R3',
+  },
+  {
+    name: 'доля только от сообщения (CR-05)',
+    file: REL_R,
+    from: 'Math.max(ofItem, ofViewport)',
+    to: 'ofItem',
+    expect: 'R4',
   },
 ];
 

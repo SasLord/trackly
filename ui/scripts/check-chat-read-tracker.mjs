@@ -14,6 +14,9 @@
 //   [T5] возврат из фона с новыми чужими сообщениями переставляет разделитель; без новых — не трогает;
 //   [T6] смена беседы и смена пользователя сбрасывают состояние; ответ прежней сессии не пишет в стор;
 //   [T7] readObserver.ts импортируется в Node (без DOM на уровне модуля).
+//   [T8] уход из беседы отправляет прочитанное и гасит счётчик; ресинк повторяет неушедшее (WR-04);
+//   [T9] readObserver на поддельном DOM: сообщение в 40 раз выше ленты читается, хотя пороги
+//        IntersectionObserver больше не пересекаются; едва видимое — нет (CR-05).
 // Ограничение: IntersectionObserver, фокус окна и реальная видимость — только в приложении
 // (UNVERIFIED до живой проверки Плана 33).
 //
@@ -28,7 +31,7 @@ const TRK = '../../packages/chat/src/stores/readTracker.svelte.ts';
 
 const STUBS = {
   '@trackly/transport/ws': `export function onWsEvent(h) { return () => {}; }
-  export function onWsResync(h) { return () => {}; }`,
+  export function onWsResync(h) { const s = globalThis.__h.resync; s.add(h); return () => s.delete(h); }`,
 };
 
 const msg = (m, fx) => ({
@@ -49,7 +52,7 @@ async function runCases(overrides) {
   const fx = JSON.parse(
     fs.readFileSync(path.join(UI, 'scripts/fixtures/chat-read-tracker/cases.json'), 'utf8'),
   );
-  const H = { calls: [], fail: false, hold: null };
+  const H = { calls: [], fail: false, hold: null, resync: new Set() };
   globalThis.__h = H;
   installHarness({ stubs: STUBS, overrides });
   const hostMod = await import(pkgUrl('chat', 'host.ts'));
@@ -58,7 +61,7 @@ async function runCases(overrides) {
     now: () => 2000,
     call: async (name, args) => {
       H.calls.push({ name, args });
-      if (H.fail) throw new Error('сеть');
+      if (H.fail) throw { code: 'NETWORK_ERROR', message: 'нет связи' };
       if (H.hold) await H.hold;
       return { ...fx.conversation, lastReadSeq: args.upToSeq, unreadCount: 6 - args.upToSeq };
     },
@@ -251,6 +254,87 @@ async function runCases(overrides) {
   // T7
   const ro = await import(pkgUrl('chat', 'readObserver.ts'));
   expect('T7', typeof ro.attachReadObserver === 'function', 'attachReadObserver не экспортирован');
+
+  // T8
+  open();
+  t.noteVisible(6, 1, 0);
+  t.evaluate(400);
+  t.stopTracking();
+  await wait(50);
+  expect('T8', marks()[0]?.args.upToSeq === 6, 'уход из беседы потерял прочитанное');
+  expect('T8', conv.chatConversations.list[0].unreadCount === 0, 'счётчик не погас после ухода');
+  const rt = await import(pkgUrl('chat', 'stores/realtime.svelte.ts'));
+  rt.startChatRealtime();
+  open();
+  H.fail = true;
+  t.noteVisible(6, 1, 0);
+  t.evaluate(400);
+  await wait(650);
+  H.fail = false;
+  for (const h of [...H.resync]) h();
+  await wait(50);
+  expect('T8', R.sentSeq === 6, `ресинк не повторил отметку: ${R.sentSeq}`);
+  t.stopTracking();
+  rt.stopChatRealtime();
+
+  // T9
+  let ioCb;
+  globalThis.HTMLElement = class {};
+  globalThis.IntersectionObserver = class {
+    constructor(cb) {
+      ioCb = cb;
+    }
+    observe() {}
+    disconnect() {}
+  };
+  globalThis.MutationObserver = class {
+    observe() {}
+    disconnect() {}
+  };
+  const noop = () => {};
+  globalThis.document = {
+    visibilityState: 'visible',
+    hasFocus: () => true,
+    addEventListener: noop,
+    removeEventListener: noop,
+  };
+  globalThis.window = { addEventListener: noop, removeEventListener: noop };
+  const rect = (top, height) => ({ top, height, bottom: top + height });
+  const box = { top: 0 };
+  const tall = new globalThis.HTMLElement();
+  tall.dataset = { seq: '6' };
+  tall.getBoundingClientRect = () => rect(box.top, 20000);
+  const root = new globalThis.HTMLElement();
+  root.clientHeight = 500;
+  root.getBoundingClientRect = () => rect(0, 500);
+  root.querySelectorAll = () => [tall];
+  open();
+  let clock = 0;
+  const detach = ro.attachReadObserver(root, t.readTrackerApi, { tickMs: 5, now: () => clock });
+  // вошло в область нижним краем ленты: видно 40 px
+  box.top = 460;
+  ioCb([
+    {
+      target: tall,
+      isIntersecting: true,
+      intersectionRatio: 0.002,
+      intersectionRect: { height: 40 },
+      boundingClientRect: { height: 20000 },
+      rootBounds: { height: 500 },
+    },
+  ]);
+  await wait(30);
+  clock = 1000;
+  await wait(30);
+  expect('T9', R.maxVisibleSeq === 3, `едва видимое прочитано: ${R.maxVisibleSeq}`);
+  box.top = -4000; // прокрутили: сообщение заполняет область, событий больше нет
+  await wait(30);
+  clock = 2000;
+  await wait(30);
+  expect('T9', R.maxVisibleSeq === 6, `длинное сообщение не прочитано: ${R.maxVisibleSeq}`);
+  detach();
+  t.stopTracking();
+  scoped.resetUserScoped();
   return bad;
 }
 
@@ -308,15 +392,15 @@ const MUTANTS = [
   {
     name: 'ответ прежней сессии пишет в стор',
     file: TRK,
-    from: '      if (mine !== session) return;\n',
-    to: '',
+    from: '      if (mine !== session) {',
+    to: '      if (user < 0) {',
     expect: 'T6',
   },
   {
     name: 'пропуск сброса при смене пользователя',
     file: TRK,
-    from: 'registerUserScopedReset(() => {\n  reset();\n',
-    to: 'registerUserScopedReset(() => {\n',
+    from: '  userEpoch += 1;\n  reset(false);\n',
+    to: '  userEpoch += 1;\n',
     expect: 'T6',
   },
   {
@@ -325,6 +409,27 @@ const MUTANTS = [
     from: '      upsertConversation(res);\n',
     to: '',
     expect: 'T3',
+  },
+  {
+    name: 'уход из беседы отменяет отметку (WR-04)',
+    file: TRK,
+    from: '  if (flush) batcher?.flush();',
+    to: '  if (flush) batcher?.cancel();',
+    expect: 'T8',
+  },
+  {
+    name: 'ресинк не повторяет отметку (WR-04)',
+    file: TRK,
+    from: '  offResync = subscribeResync(() => batcher?.retryNow());\n',
+    to: '',
+    expect: 'T8',
+  },
+  {
+    name: 'длинное сообщение не меряется (CR-05)',
+    file: '../../packages/chat/src/readObserver.ts',
+    from: '    measureTall();\n',
+    to: '',
+    expect: 'T9',
   },
 ];
 

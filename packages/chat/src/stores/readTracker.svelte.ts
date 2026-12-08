@@ -5,6 +5,7 @@
 // Вызывающий из $effect оборачивает вызовы в untrack. startTracking вызывается ПОСЛЕ
 // `await openConversation(id)`: нужны items и readSeqAtOpen. Собственные сообщения тоже
 // отмечаются видимыми, поэтому курсор автора двигается чтением, а не отправкой.
+import { isNetworkFailure } from '@trackly/transport/sendWithRetry';
 import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
 import { getChatHost } from '../host';
 import { buildFeed, firstUnreadSeq } from '../policies/feed';
@@ -13,6 +14,7 @@ import { READ_RATIO, createReadBatcher, readDecision } from '../policies/readDec
 import type { ReadBatcher } from '../policies/readDecision';
 import { chatConversations, upsertConversation } from './conversations.svelte';
 import { chatMessages } from './messages.svelte';
+import { subscribeResync } from './realtime.svelte';
 
 export const chatRead = $state({
   conversationId: null as number | null,
@@ -43,12 +45,20 @@ let visibleFlag = false;
 let focusedFlag = false;
 /** Старший seq ленты на момент ухода в фон; null — вкладка на переднем плане. */
 let seenAtHide: number | null = null;
+/** Поколение отслеживания беседы. */
 let session = 0;
+/** Поколение пользователя: ответ прежнего пользователя не применяется. */
+let userEpoch = 0;
+let offResync: (() => void) | null = null;
 
-function reset(): void {
+/** flush — уход из беседы: прочитанное уходит сразу; иначе (смена пользователя) отбрасывается. */
+function reset(flush: boolean): void {
   session += 1;
-  batcher?.cancel();
+  if (flush) batcher?.flush();
+  else batcher?.cancel();
   batcher = null;
+  offResync?.();
+  offResync = null;
   candidates = new Map();
   seenAtHide = null;
   chatRead.conversationId = null;
@@ -58,7 +68,8 @@ function reset(): void {
 }
 
 registerUserScopedReset(() => {
-  reset();
+  userEpoch += 1;
+  reset(false);
   visibleFlag = false;
   focusedFlag = false;
   chatRead.foreground = false;
@@ -72,8 +83,9 @@ function feedFor(conversationId: number) {
 
 /** Начинает отслеживание открытой беседы; разделитель фиксируется по readSeqAtOpen. */
 export function startTracking(conversationId: number, readSeqAtOpen: number): void {
-  reset();
+  reset(true);
   const mine = session;
+  const user = userEpoch;
   chatRead.conversationId = conversationId;
   chatRead.sentSeq = readSeqAtOpen;
   chatRead.maxVisibleSeq = readSeqAtOpen;
@@ -82,19 +94,26 @@ export function startTracking(conversationId: number, readSeqAtOpen: number): vo
     initialSent: readSeqAtOpen,
     setTimer: (fn, ms) => setTimeout(fn, ms),
     clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+    isRetryable: isNetworkFailure,
     send: async (seq) => {
       const res = await getChatHost().call('im_mark_read', { conversationId, upToSeq: seq });
-      if (mine !== session) return;
+      if (user !== userEpoch) return;
+      if (mine !== session) {
+        // Беседу уже покинули: счётчик гасим, но убранную из списка не возвращаем.
+        if (chatConversations.list.some((c) => c.id === conversationId)) upsertConversation(res);
+        return;
+      }
       chatRead.sentSeq = Math.max(chatRead.sentSeq, seq);
       upsertConversation(res);
     },
   });
+  offResync = subscribeResync(() => batcher?.retryNow());
   // Открыта в фоне: возврат переставит разделитель, если до того придут чужие сообщения.
   if (!chatRead.foreground) seenAtHide = highestSeq(chatMessages.items) ?? readSeqAtOpen;
 }
 
 export function stopTracking(): void {
-  reset();
+  reset(true);
 }
 
 export function noteVisible(seq: number, ratio: number, nowMs: number): void {
