@@ -320,6 +320,7 @@
   },
   "perGate": {
     "act-delete-confirm": 21,
+    "chat-section": 45,
     "act-number-no-regex-split": 303,
     "action-menu-portal": 223,
     "page-body": 239,
