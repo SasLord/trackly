@@ -10,6 +10,7 @@ pub struct LinkInfo {
     pub version: String,
     pub webview: Option<String>,
     pub install_path: String,
+    pub computer: String,
 }
 
 /// Чистая сборка `LinkInfo`: каталог установки — родитель exe.
@@ -17,6 +18,7 @@ pub fn build_link_info(
     version: &str,
     webview: Option<String>,
     exe: Option<std::path::PathBuf>,
+    computer: Option<String>,
 ) -> LinkInfo {
     let install_path = exe
         .as_deref()
@@ -27,6 +29,7 @@ pub fn build_link_info(
         version: version.to_string(),
         webview,
         install_path,
+        computer: computer.unwrap_or_default(),
     }
 }
 
@@ -36,6 +39,9 @@ fn link_info(app: tauri::AppHandle) -> LinkInfo {
         &app.package_info().version.to_string(),
         tauri::webview_version().ok(),
         std::env::current_exe().ok(),
+        std::env::var("COMPUTERNAME")
+            .or_else(|_| std::env::var("HOSTNAME"))
+            .ok(),
     )
 }
 
@@ -150,7 +156,9 @@ mod tests {
             "0.1.0",
             Some("123.0".into()),
             Some(PathBuf::from("/opt/link/trackly-link")),
+            Some("PC-01".into()),
         );
+        assert_eq!(i.computer, "PC-01");
         assert_eq!(i.version, "0.1.0");
         assert_eq!(i.webview.as_deref(), Some("123.0"));
         assert_eq!(i.install_path, "/opt/link");
@@ -158,8 +166,9 @@ mod tests {
 
     #[test]
     fn info_without_optionals() {
-        let i = build_link_info("0.1.0", None, None);
+        let i = build_link_info("0.1.0", None, None, None);
         assert_eq!(i.webview, None);
         assert_eq!(i.install_path, "");
+        assert_eq!(i.computer, "");
     }
 }
