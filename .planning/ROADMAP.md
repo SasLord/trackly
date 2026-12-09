@@ -837,7 +837,9 @@ Plans:
 
 **Depends on**: Phase 44, Phase 48 (минимум; для полного набора — Phase 50)
 
-**Requirements**: ALR-01, ALR-02, ALR-03, ALR-04, ALR-05, ALR-06, ALR-07, LNK-12
+**Requirements**: ALR-01, ALR-02, ALR-03, ALR-04, ALR-05, ALR-06, ALR-07, LNK-12, LNK-01 (остаток: общие пакеты в Link), LNK-09 (остаток: догрузка после сна)
+
+**Входные условия (из промежуточного аудита v1.5, 2026-12-10)**: (1) CRIT-2 / LNK-01 — в `link-app` команда-прокси к `/api/v1/*` поверх `LinkHttp` с закреплённым отпечатком (CSP `connect-src` fetch к серверу не пускает); Tauri-ветка `packages/transport/src/client.ts` в режиме Link идёт через неё; `link-ui` подключает `@trackly/transport` и `@trackly/chat` (ChatHost уже внедряемый). (2) CRIT-2 — у `packages/attachments` внедряемый хост транспорта, как ChatHost: сейчас `api.ts` жёстко завязан на `apiCall`, raw-invoke `attachments_upload` и схему `trackly-att`. (3) CRIT-1 / LNK-09, DLV-01 — `link-ui` слушает `trackly-event`/`trackly-resync` (их шлёт `crates/link-app/src/runtime.rs`), после сна/переподключения вызывает `im_sync` по курсорам бесед; сценарий «доменный ПК → сон → догрузка» проходит живьём. (4) LNK-12 — `link_prefs_set` получает потребителя; Link подписан на `im_state_changed{scope:'prefs'}`, а не только читает оформление на `connected`.
 
 **Research/spike**: нет (частично Фаза 44: AUMID и тосты). Системные уведомления, иконка в трее и щелчок по уведомлению требуют живой проверки на Windows.
 
