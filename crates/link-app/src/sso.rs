@@ -8,7 +8,7 @@ use std::fmt;
 use std::net::IpAddr;
 
 use base64::Engine as _;
-use link_proto::dto::LINK_SSO_DENIED;
+use link_proto::dto::{LINK_SSO_CLOCK_SKEW, LINK_SSO_DENIED};
 
 use crate::state::LoginReason;
 
@@ -143,13 +143,11 @@ pub enum HttpOutcome {
 pub fn classify(outcome: &HttpOutcome) -> LoginReason {
     match outcome {
         HttpOutcome::Status503 => LoginReason::SsoDisabled,
-        HttpOutcome::Unauthorized { code } => {
-            if code.as_deref() == Some(LINK_SSO_DENIED) {
-                LoginReason::NotMapped
-            } else {
-                LoginReason::Kerberos
-            }
-        }
+        HttpOutcome::Unauthorized { code } => match code.as_deref() {
+            Some(LINK_SSO_DENIED) => LoginReason::NotMapped,
+            Some(LINK_SSO_CLOCK_SKEW) => LoginReason::ClockSkew,
+            _ => LoginReason::Kerberos,
+        },
         HttpOutcome::Network => LoginReason::NoAnswer,
         HttpOutcome::Provider(_) => LoginReason::Kerberos,
     }
@@ -210,6 +208,12 @@ mod tests {
             LoginReason::NotMapped
         );
         assert_eq!(
+            classify(&HttpOutcome::Unauthorized {
+                code: Some(LINK_SSO_CLOCK_SKEW.into())
+            }),
+            LoginReason::ClockSkew
+        );
+        assert_eq!(
             classify(&HttpOutcome::Unauthorized { code: None }),
             LoginReason::Kerberos
         );
@@ -229,6 +233,7 @@ mod tests {
         assert!(!can_retry(LoginReason::SsoDisabled));
         assert!(can_retry(LoginReason::Kerberos));
         assert!(can_retry(LoginReason::NotMapped));
+        assert!(can_retry(LoginReason::ClockSkew));
         assert!(can_retry(LoginReason::NoAnswer));
         // Исход несёт только причину, без секретов.
         assert_eq!(

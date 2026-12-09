@@ -60,6 +60,20 @@ pub enum SsoError {
     Keytab(#[from] super::keytab::KeytabError),
     #[error("sspi negotiate accept failed: {0}")]
     Sspi(String),
+    /// Часы клиента и сервера расходятся больше [`MAX_TIME_SKEW`]: билет годный, но
+    /// отклонён по времени. Отдельно от `Sspi`, чтобы пользователь увидел причину, а не
+    /// «учётная запись не найдена» (живая UAT 2026-12-09).
+    #[error("sspi negotiate accept failed: clock skew: {0}")]
+    ClockSkew(String),
+}
+
+/// Ошибка шага accept: расхождение часов выделяется в [`SsoError::ClockSkew`].
+fn accept_err(e: sspi::Error) -> SsoError {
+    if e.error_type == sspi::ErrorKind::TimeSkew {
+        SsoError::ClockSkew(e.to_string())
+    } else {
+        SsoError::Sspi(e.to_string())
+    }
 }
 
 /// A `NetworkClient` that refuses to do any network I/O. For an offline service-ticket
@@ -149,9 +163,9 @@ pub fn accept_spnego(
     let net = OfflineNetworkClient;
     let result = server
         .accept_security_context_impl(builder)
-        .map_err(|e| SsoError::Sspi(e.to_string()))?
+        .map_err(accept_err)?
         .resolve_with_client(&net)
-        .map_err(|e| SsoError::Sspi(e.to_string()))?;
+        .map_err(accept_err)?;
 
     let reply_token = output.remove(0).buffer;
 
@@ -188,6 +202,14 @@ mod tests {
         assert!(matches!(out, Err(SsoError::NotConfigured)));
         let out2 = accept_spnego("HTTP/web.example.local", b"", "HOST", b"\x01");
         assert!(matches!(out2, Err(SsoError::NotConfigured)));
+    }
+
+    #[test]
+    fn time_skew_is_its_own_error() {
+        let skew = sspi::Error::new(sspi::ErrorKind::TimeSkew, "time skew is too big");
+        assert!(matches!(accept_err(skew), SsoError::ClockSkew(_)));
+        let other = sspi::Error::new(sspi::ErrorKind::InvalidToken, "bad");
+        assert!(matches!(accept_err(other), SsoError::Sspi(_)));
     }
 
     #[test]

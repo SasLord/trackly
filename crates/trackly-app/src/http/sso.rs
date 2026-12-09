@@ -30,7 +30,7 @@ use serde_json::json;
 use tower_sessions::Session;
 
 use trackly_core::error::AppError;
-use trackly_infra::ad::sso::{accept_spnego, SsoOutcome};
+use trackly_infra::ad::sso::{accept_spnego, SsoError, SsoOutcome};
 
 use crate::context::AppCtx;
 use crate::error_axum::AppErrorResponse;
@@ -97,7 +97,15 @@ pub(crate) enum SsoFailure {
     KeytabUnavailable,
     /// The ticket was not accepted (details are logged, never returned).
     Denied,
+    /// The ticket was rejected only because client and server clocks disagree by more than
+    /// Kerberos allows. Safe to tell the user: it names no internals, only what to fix.
+    ClockSkew,
 }
+
+/// Текст для пользователя при расхождении часов (браузер и Link говорят одно и то же).
+pub(crate) const CLOCK_SKEW_MESSAGE: &str =
+    "Часы этого компьютера и сервера расходятся больше чем на 5 минут. \
+     Синхронизируйте время и повторите вход.";
 
 /// A successfully accepted ticket: the AD account and the optional mutual-auth reply.
 pub(crate) struct Negotiated {
@@ -175,6 +183,10 @@ pub(crate) async fn negotiate_identity(
         // Kerberos usually completes in one step; a continuation just re-challenges.
         Ok(SsoOutcome::Continue { reply_token }) => Err(SsoFailure::Challenge(Some(reply_token))),
         Ok(SsoOutcome::Denied) => Err(SsoFailure::Denied),
+        Err(e @ SsoError::ClockSkew(_)) => {
+            tracing::warn!("AD SSO accept failed: {e}");
+            Err(SsoFailure::ClockSkew)
+        }
         Err(e) => {
             // Do not leak internals (bad SPN, keytab mismatch, crypto detail) to the client.
             tracing::warn!("AD SSO accept failed: {e}");
@@ -231,6 +243,11 @@ pub async fn handler_ad_sso(
         Err(SsoFailure::Denied) => (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "Не удалось подтвердить вход через Active Directory" })),
+        )
+            .into_response(),
+        Err(SsoFailure::ClockSkew) => (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": CLOCK_SKEW_MESSAGE })),
         )
             .into_response(),
     }

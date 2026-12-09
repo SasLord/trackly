@@ -19,6 +19,8 @@ pub const LINK_INVITE_EXPIRED: &str = "LINK_INVITE_EXPIRED";
 pub const LINK_INVITE_USED: &str = "LINK_INVITE_USED";
 pub const LINK_SSO_DISABLED: &str = "LINK_SSO_DISABLED";
 pub const LINK_SSO_DENIED: &str = "LINK_SSO_DENIED";
+/// Билет отклонён из-за расхождения часов клиента и сервера.
+pub const LINK_SSO_CLOCK_SKEW: &str = "LINK_SSO_CLOCK_SKEW";
 pub const LINK_BAD_CREDENTIALS: &str = "LINK_BAD_CREDENTIALS";
 pub const LINK_USER_BLOCKED: &str = "LINK_USER_BLOCKED";
 pub const LINK_RATE_LIMITED: &str = "LINK_RATE_LIMITED";

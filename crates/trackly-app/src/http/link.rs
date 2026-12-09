@@ -20,8 +20,8 @@ use link_proto::{
     DeviceStatusResponse, EnrollRequest, EnrollResponse, LinkAuthResponse, LinkError,
     LinkLoginRequest, LinkMethod, LinkUser, ResumeRequest, HEADER_DEVICE, HEADER_SECRET,
     LINK_BAD_CREDENTIALS, LINK_DEVICE_BANNED, LINK_DEVICE_EXISTS, LINK_INVITE_EXPIRED,
-    LINK_INVITE_INVALID, LINK_INVITE_USED, LINK_REVOKED, LINK_SSO_DENIED, LINK_SSO_DISABLED,
-    LINK_USER_BLOCKED,
+    LINK_INVITE_INVALID, LINK_INVITE_USED, LINK_REVOKED, LINK_SSO_CLOCK_SKEW, LINK_SSO_DENIED,
+    LINK_SSO_DISABLED, LINK_USER_BLOCKED,
 };
 use tower_sessions::{Expiry, Session};
 use trackly_core::error::AppError;
@@ -414,6 +414,11 @@ pub async fn handler_sso(
             "Вход через Active Directory недоступен на этом сервере",
         ),
         Err(SsoFailure::Challenge(reply)) => sso_challenge(reply.as_deref()),
+        Err(SsoFailure::ClockSkew) => link_err(
+            StatusCode::UNAUTHORIZED,
+            LINK_SSO_CLOCK_SKEW,
+            crate::http::sso::CLOCK_SKEW_MESSAGE,
+        ),
         Err(SsoFailure::BadToken) | Err(SsoFailure::Denied) => link_err(
             StatusCode::UNAUTHORIZED,
             LINK_SSO_DENIED,

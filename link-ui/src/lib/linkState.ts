@@ -4,7 +4,13 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 
-export type LoginReason = 'ip_address' | 'sso_disabled' | 'kerberos' | 'not_mapped' | 'no_answer';
+export type LoginReason =
+  | 'ip_address'
+  | 'sso_disabled'
+  | 'kerberos'
+  | 'not_mapped'
+  | 'no_answer'
+  | 'clock_skew';
 export type LoginMethod = 'sso' | 'password';
 
 export interface LinkUserView {
