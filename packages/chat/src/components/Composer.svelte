@@ -137,9 +137,8 @@
   .field {
     flex: 1;
     min-width: 0;
-    min-height: 24px;
+    min-height: 32px;
     margin: 0;
-    padding: 0;
     border: 0;
     /* Кольцо фокуса рисует рамка .box (focus-within), у самого поля своего нет. */
     outline: none;
@@ -149,6 +148,15 @@
     color: var(--lk-text);
     font: inherit;
     line-height: 24px;
+    /* Высота поля = высоте кнопки (32): одна строка стоит посередине рамки,
+       а не прижата к низу при align-items: flex-end. */
+    padding: 4px 0;
+  }
+
+  /* Как в LkInput: общее `.lk-root *:focus-visible` не должно рисовать второе кольцо. */
+  .field:focus-visible {
+    outline: none;
+    box-shadow: none;
   }
 
   .field::placeholder {

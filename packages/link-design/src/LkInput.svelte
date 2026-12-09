@@ -111,6 +111,13 @@
     box-shadow: none; /* кольцо фокуса рисует обёртка .box:focus-within */
   }
 
+  /* Общее `.lk-root *:focus-visible` специфичнее `input` — без этого кольцо рисуется
+     второй раз, внутри рамки (двойная обводка). */
+  input:focus-visible {
+    outline: none;
+    box-shadow: none;
+  }
+
   input::placeholder {
     color: var(--lk-text-3);
   }

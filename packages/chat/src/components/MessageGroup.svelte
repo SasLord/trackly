@@ -73,9 +73,9 @@
     align-items: flex-start;
   }
 
+  /* Текст на всю ширину строки: время у правого края строки, а не посреди ленты. */
   .main {
     min-width: 0;
-    max-width: 760px;
   }
 
   .author {

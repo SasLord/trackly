@@ -69,7 +69,6 @@
 
   .main {
     min-width: 0;
-    max-width: 760px;
   }
 
   .text {
