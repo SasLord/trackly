@@ -46,6 +46,27 @@ export interface ImMessage {
   createdAtUtc: number;
   replyToId?: number | null;
   authorFullName?: string | null;
+  /** Цитата ответа, собранная сервером по окну читателя (RTE-06). */
+  replyTo?: ImReplyTo | null;
+  /** Живые вложения сообщения. */
+  attachments?: ImMessageAttachment[];
+}
+
+export interface ImReplyTo {
+  id: number;
+  seq: number;
+  /** false: оригинал до окна читателя; автор и текст не отдаются. */
+  available: boolean;
+  authorFullName: string | null;
+  preview: string | null;
+}
+
+export interface ImMessageAttachment {
+  id: number;
+  name: string;
+  mime: string;
+  size: number;
+  hasThumb: boolean;
 }
 
 export interface ImDraft {

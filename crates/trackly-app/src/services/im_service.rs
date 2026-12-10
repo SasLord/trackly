@@ -12,9 +12,10 @@ use trackly_core::auth::Identity;
 use trackly_core::auth::Role;
 use trackly_core::domain::chat::normalize_text;
 use trackly_core::domain::im::{
-    body_doc_json, can_post_in, clamp_page_limit, is_valid_client_id, member_window, name_matches,
-    read_only_reason, ADD_MEMBERS_MAX_PER_OP, IM_MAX_TEXT_CHARS, PEOPLE_SEARCH_LIMIT_DEFAULT,
-    PEOPLE_SEARCH_LIMIT_MAX, PINS_MAX, PIN_LIMIT_MESSAGE, SYNC_RELOAD_THRESHOLD,
+    body_doc_json, can_post_in, clamp_page_limit, is_valid_client_id, media_preview, member_window,
+    name_matches, read_only_reason, VisibleWindow, ADD_MEMBERS_MAX_PER_OP, IM_MAX_TEXT_CHARS,
+    PEOPLE_SEARCH_LIMIT_DEFAULT, PEOPLE_SEARCH_LIMIT_MAX, PINS_MAX, PIN_LIMIT_MESSAGE,
+    SYNC_RELOAD_THRESHOLD,
 };
 use trackly_core::domain::im_doc::{self, relabel_mentions, validate_doc, MentionKind};
 use trackly_core::error::AppError;
@@ -31,9 +32,10 @@ use super::im_hub::{ImHub, ImSignal};
 use crate::dto::im::{
     ImConversationDto, ImDraftDto, ImDraftListResponseDto, ImDraftPutRequestDto,
     ImDraftPutResponseDto, ImEmojiRecentDto, ImEmojiUseRequestDto, ImHistoryRequestDto,
-    ImHistoryResponseDto, ImLastMessageDto, ImListResponseDto, ImMemberDto, ImMessageDto,
-    ImPersonDto, ImPinResponseDto, ImSendOutcomeDto, ImSendRequestDto, ImSyncConversationDto,
-    ImSyncRequestDto, ImSyncResponseDto, LinkPrefsDto, LinkPrefsSetRequestDto,
+    ImHistoryResponseDto, ImLastMessageDto, ImListResponseDto, ImMemberDto, ImMessageAttachmentDto,
+    ImMessageDto, ImPersonDto, ImPinResponseDto, ImReplyToDto, ImSendOutcomeDto, ImSendRequestDto,
+    ImSyncConversationDto, ImSyncRequestDto, ImSyncResponseDto, LinkPrefsDto,
+    LinkPrefsSetRequestDto,
 };
 
 /// Не более стольких курсоров учитывается в одном sync (T-43-04-05).
@@ -57,7 +59,12 @@ enum Written {
     Replay(ImMessageRow),
 }
 
-fn to_dto(row: &ImMessageRow, caller: i64, names: &HashMap<i64, String>) -> ImMessageDto {
+fn to_dto(
+    row: &ImMessageRow,
+    caller: i64,
+    names: &HashMap<i64, String>,
+    extras: &mut MsgExtras,
+) -> ImMessageDto {
     let own = row.author_user_id == Some(caller);
     ImMessageDto {
         id: row.id,
@@ -78,19 +85,157 @@ fn to_dto(row: &ImMessageRow, caller: i64, names: &HashMap<i64, String>) -> ImMe
         } else {
             None
         },
+        reply_to: extras.reply.remove(&row.id),
+        attachments: extras.attachments.remove(&row.id).unwrap_or_default(),
     }
 }
 
-/// ФИО авторов набора сообщений одним проходом.
-fn author_names_on(
+/// Сборщик вложений и цитат страницы сообщений: единственное место, через которое
+/// проходят history, sync и ответ на отправку (RTE-06, D-06).
+#[derive(Default)]
+struct MsgExtras {
+    reply: HashMap<i64, ImReplyToDto>,
+    attachments: HashMap<i64, Vec<ImMessageAttachmentDto>>,
+}
+
+/// Вложение несёт миниатюру, если это фото (миниатюру строит загрузка).
+fn attachment_has_thumb(mime: &str) -> bool {
+    matches!(
+        mime,
+        "image/jpeg" | "image/png" | "image/webp" | "image/gif"
+    )
+}
+
+/// Первая непустая строка текста, не длиннее 120 знаков.
+fn first_line_preview(text: &str) -> String {
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    if line.chars().count() > 120 {
+        let cut: String = line.chars().take(120).collect();
+        format!("{cut}…")
+    } else {
+        line.to_string()
+    }
+}
+
+/// Превью сообщения: текст, а без текста - правило D-06 по вложениям.
+fn message_preview(body_text: &str, atts: &[ImMessageAttachmentDto]) -> String {
+    let t = first_line_preview(body_text);
+    if !t.is_empty() {
+        return t;
+    }
+    let items: Vec<(String, String)> = atts
+        .iter()
+        .map(|a| (a.mime.clone(), a.name.clone()))
+        .collect();
+    media_preview(&items)
+}
+
+/// Вложения набора сообщений (один запрос) с разбивкой по id сообщения.
+fn attachments_map_on(
+    conn: &rusqlite::Connection,
+    ids: &[i64],
+) -> Result<HashMap<i64, Vec<ImMessageAttachmentDto>>, AppError> {
+    let mut out: HashMap<i64, Vec<ImMessageAttachmentDto>> = HashMap::new();
+    for a in im_ops::attachments_of_messages_on(conn, ids)? {
+        out.entry(a.message_id)
+            .or_default()
+            .push(ImMessageAttachmentDto {
+                id: a.id,
+                has_thumb: attachment_has_thumb(&a.mime),
+                name: a.name,
+                mime: a.mime,
+                size: a.size_bytes,
+            });
+    }
+    Ok(out)
+}
+
+/// Оригинал виден читателю: тот же диалог, seq и ревизия внутри окна (T-49-06-1).
+fn in_window(o: &ImMessageRow, conv_id: i64, w: &VisibleWindow) -> bool {
+    o.conversation_id == conv_id
+        && o.seq >= w.lo_seq
+        && w.hi_seq.is_none_or(|h| o.seq <= h)
+        && w.max_rev.is_none_or(|m| o.rev <= m)
+}
+
+/// Все DTO страницы: имена авторов, вложения (один IN-запрос) и цитаты по окну читателя.
+fn build_dtos_on(
     repo: &SqliteImRepository,
     conn: &rusqlite::Connection,
+    user_id: i64,
+    w: &VisibleWindow,
     rows: &[&ImMessageRow],
-) -> Result<HashMap<i64, String>, AppError> {
-    let mut ids: Vec<i64> = rows.iter().filter_map(|r| r.author_user_id).collect();
-    ids.sort_unstable();
-    ids.dedup();
-    repo.user_names_on(conn, &ids)
+) -> Result<Vec<ImMessageDto>, AppError> {
+    // Оригиналы цитат: в пределах окна, остальные помечаются недоступными.
+    let mut originals: HashMap<i64, Option<ImMessageRow>> = HashMap::new();
+    for r in rows {
+        if let Some(rid) = r.reply_to_id {
+            if let std::collections::hash_map::Entry::Vacant(e) = originals.entry(rid) {
+                let o = repo
+                    .get_message_on(conn, rid)?
+                    .filter(|o| in_window(o, r.conversation_id, w));
+                e.insert(o);
+            }
+        }
+    }
+    // Вложения: сообщения страницы + видимые оригиналы, одним запросом.
+    let mut att_ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
+    att_ids.extend(originals.values().flatten().map(|o| o.id));
+    att_ids.sort_unstable();
+    att_ids.dedup();
+    let atts = attachments_map_on(conn, &att_ids)?;
+    // Имена: авторы страницы и видимых оригиналов.
+    let mut author_ids: Vec<i64> = rows.iter().filter_map(|r| r.author_user_id).collect();
+    author_ids.extend(
+        originals
+            .values()
+            .flatten()
+            .filter_map(|o| o.author_user_id),
+    );
+    author_ids.sort_unstable();
+    author_ids.dedup();
+    let names = repo.user_names_on(conn, &author_ids)?;
+
+    let mut extras = MsgExtras::default();
+    for r in rows {
+        let Some(rid) = r.reply_to_id else { continue };
+        let dto = match originals.get(&rid).and_then(|o| o.as_ref()) {
+            Some(o) => ImReplyToDto {
+                id: o.id,
+                seq: o.seq,
+                available: true,
+                author_full_name: if o.kind == "text" {
+                    o.author_user_id.and_then(|a| names.get(&a).cloned())
+                } else {
+                    None
+                },
+                preview: Some(message_preview(
+                    &o.body_text,
+                    atts.get(&o.id).map(Vec::as_slice).unwrap_or(&[]),
+                )),
+            },
+            None => ImReplyToDto {
+                id: rid,
+                seq: 0,
+                available: false,
+                author_full_name: None,
+                preview: None,
+            },
+        };
+        extras.reply.insert(r.id, dto);
+    }
+    extras.attachments = rows
+        .iter()
+        .filter_map(|r| atts.get(&r.id).map(|v| (r.id, v.clone())))
+        .collect();
+    Ok(rows
+        .iter()
+        .map(|r| to_dto(r, user_id, &names, &mut extras))
+        .collect())
 }
 
 /// Серверные добавки сводки беседы (Фаза 48): счётчик, прочитанность собеседника,
@@ -206,7 +351,17 @@ fn preview_last_on(
     } else {
         repo.messages_last_page_on(conn, conv_id, w, 1)?
     };
-    Ok(v.into_iter().next_back())
+    let mut last = v.into_iter().next_back();
+    // D-06: у сообщения без текста превью сайдбара строится по вложениям (на копии строки).
+    if let Some(r) = last.as_mut() {
+        if r.body_text.trim().is_empty() {
+            let atts = attachments_map_on(conn, &[r.id])?;
+            if let Some(list) = atts.get(&r.id) {
+                r.body_text = message_preview("", list);
+            }
+        }
+    }
+    Ok(last)
 }
 
 fn conversation_dto_on(
@@ -529,20 +684,29 @@ impl ImService {
             })
             .await?;
 
-        // Автор отправленного сообщения — вызывающий.
-        let names = {
+        // DTO собирается тем же сборщиком, что history и sync (окно читателя, вложения, цитата).
+        let row_ref = match &written {
+            Written::Replay(r) | Written::Sent(r, _, _) => r.clone(),
+        };
+        let dto = {
             let repo = self.repo.clone();
             let readers = self.readers.clone();
             tokio::task::spawn_blocking(move || {
                 let conn = readers.acquire();
-                repo.user_names_on(&conn, &[user_id])
+                let m = repo
+                    .member_row_on(&conn, row_ref.conversation_id, user_id)?
+                    .ok_or(AppError::Forbidden)?;
+                let left = m.left_seq.filter(|_| m.left_at_utc.is_some());
+                let w = member_window(m.visible_from_seq, left);
+                let mut v = build_dtos_on(&repo, &conn, user_id, &w, &[&row_ref])?;
+                Ok::<_, AppError>(v.remove(0))
             })
             .await
             .map_err(internal)??
         };
         match written {
-            Written::Replay(row) => Ok(ImSendOutcomeDto {
-                message: to_dto(&row, user_id, &names),
+            Written::Replay(_) => Ok(ImSendOutcomeDto {
+                message: dto,
                 replay: true,
             }),
             Written::Sent(row, recipients, had_draft) => {
@@ -566,7 +730,7 @@ impl ImService {
                     );
                 }
                 Ok(ImSendOutcomeDto {
-                    message: to_dto(&row, user_id, &names),
+                    message: dto,
                     replay: false,
                 })
             }
@@ -1347,9 +1511,9 @@ impl ImService {
                 repo.history_page_on(&tx, conversation_id, &w, pointer, limit)?
             };
             let refs: Vec<&ImMessageRow> = rows.iter().collect();
-            let names = author_names_on(&repo, &tx, &refs)?;
+            let messages = build_dtos_on(&repo, &tx, user_id, &w, &refs)?;
             Ok::<_, AppError>(ImHistoryResponseDto {
-                messages: rows.iter().map(|r| to_dto(r, user_id, &names)).collect(),
+                messages,
                 has_older,
                 has_newer,
             })
@@ -1496,7 +1660,7 @@ impl ImService {
                 let extras =
                     conv_extras_on(&repo, &tx, user_id, &conv, &m, peer.as_ref(), last.as_ref())?;
                 let refs: Vec<&ImMessageRow> = messages.iter().collect();
-                let names = author_names_on(&repo, &tx, &refs)?;
+                let messages_dto = build_dtos_on(&repo, &tx, user_id, &w, &refs)?;
                 out.push(ImSyncConversationDto {
                     conversation: build_conversation_dto(
                         &conv,
@@ -1508,10 +1672,7 @@ impl ImService {
                         last.as_ref(),
                         extras,
                     ),
-                    messages: messages
-                        .iter()
-                        .map(|r| to_dto(r, user_id, &names))
-                        .collect(),
+                    messages: messages_dto,
                     reload,
                 });
             }

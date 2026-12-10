@@ -637,6 +637,46 @@ pub fn discard_user_drafts_files_on(
     Ok(())
 }
 
+/// Метаданные живого вложения сообщения чата (без пути и хэша содержимого).
+#[derive(Debug, Clone)]
+pub struct MessageAttachmentRow {
+    pub message_id: i64,
+    pub id: i64,
+    pub name: String,
+    pub mime: String,
+    pub size_bytes: i64,
+}
+
+/// Живые вложения набора сообщений одним запросом `IN (...)` (без N+1).
+/// Вызывающий передаёт только id сообщений, прошедших окно видимости читателя.
+pub fn attachments_of_messages_on(
+    conn: &Connection,
+    message_ids: &[i64],
+) -> Result<Vec<MessageAttachmentRow>, AppError> {
+    if message_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let marks = vec!["?"; message_ids.len()].join(",");
+    let sql = format!(
+        "SELECT parent_id, id, original_name, mime, size_bytes FROM attachments \
+         WHERE parent_kind = 'im_message' AND deleted_at_utc IS NULL \
+           AND parent_id IN ({marks}) ORDER BY parent_id, id"
+    );
+    let mut st = conn.prepare(&sql).map_err(map_rusqlite)?;
+    let rows = st
+        .query_map(rusqlite::params_from_iter(message_ids.iter()), |r| {
+            Ok(MessageAttachmentRow {
+                message_id: r.get(0)?,
+                id: r.get(1)?,
+                name: r.get(2)?,
+                mime: r.get(3)?,
+                size_bytes: r.get(4)?,
+            })
+        })
+        .map_err(map_rusqlite)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(map_rusqlite)
+}
+
 /// Число удалённых строк.
 pub fn delete_draft_on(conn: &Connection, user: i64, conv: i64) -> Result<usize, AppError> {
     conn.execute(

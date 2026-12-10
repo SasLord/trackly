@@ -23,6 +23,34 @@ pub struct ImMessageDto {
     /// ФИО автора; у системной строки пусто.
     #[serde(default)]
     pub author_full_name: Option<String>,
+    /// Снимок цитируемого сообщения, собранный сервером по окну читателя (RTE-06).
+    #[serde(default)]
+    pub reply_to: Option<ImReplyToDto>,
+    /// Живые вложения сообщения; клиент не ходит за метаданными по id из документа.
+    #[serde(default)]
+    pub attachments: Vec<ImMessageAttachmentDto>,
+}
+
+/// Цитата ответа. При `available = false` автор и текст не отдаются (оригинал
+/// до окна видимости читателя).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImReplyToDto {
+    pub id: i64,
+    pub seq: i64,
+    pub available: bool,
+    pub author_full_name: Option<String>,
+    pub preview: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImMessageAttachmentDto {
+    pub id: i64,
+    pub name: String,
+    pub mime: String,
+    pub size: i64,
+    pub has_thumb: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
