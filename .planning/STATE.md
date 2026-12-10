@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.5
 milestone_name: Trackly Link — клиент и Чат
 status: executing
-last_updated: "2026-12-10T03:33:42.534Z"
-last_activity: 2026-12-10 -- Phase 49 plan 16 complete
+last_updated: "2026-12-10T16:51:15.760Z"
+last_activity: 2026-12-10 -- Phase 49 execution started
 progress:
   total_phases: 12
   completed_phases: 8
-  total_plans: 186
-  completed_plans: 174
+  total_plans: 192
+  completed_plans: 186
   percent: 67
 ---
 
@@ -25,9 +25,9 @@ See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 ## Current Position
 
 Phase: 49 (rich-editor) — EXECUTING
-Plan: 17 of 17
+Plan: 18 of 23 (gap closure 49-18…49-23)
 Status: Executing Phase 49
-Last activity: 2026-12-10 -- Phase 49 plan 16 complete (ответ: кнопка при наведении, меню «Ответить», ReplyBar, ReplyQuote, jumpToMessage; облик кнопки при наведении НЕ показан пользователю — показать на UAT плана 17; живая проверка не выполнялась)
+Last activity: 2026-12-10 -- Phase 49 gap closure started (49-18…49-23, G-1…G-5)
 Last activity (prev9): 2026-12-10 -- Phase 49 plan 15 complete (панель «Aa», плавающее меню, поповер ссылки Ctrl+K; живая проверка не выполнялась)
 Last activity (prev8): 2026-12-10 -- Phase 49 plan 13 complete (рендер DocView без innerHTML, подтверждение UNC/file, медиа, превью D-06; гейты check-chat-render-safety, check-chat-preview)
 Last activity (prev7): 2026-12-10 -- Phase 49 plan 11 complete (окно эмодзи EmojiPicker, серверный стор «Часто используемых», гейт check-chat-emoji R1)
