@@ -12,8 +12,8 @@ use std::sync::Arc;
 use rusqlite::OptionalExtension;
 use trackly_core::auth::{Identity, Role};
 use trackly_core::domain::attachments::{
-    sanitize_file_name, ParentKind, RejectCode, DEFAULT_MAX_BYTES, MAX_BYTES_CEILING,
-    SETTING_MAX_BYTES,
+    sanitize_file_name, ParentKind, RejectCode, DEFAULT_MAX_BYTES, IM_DRAFT_MAX_FILES,
+    MAX_BYTES_CEILING, SETTING_MAX_BYTES,
 };
 use trackly_core::error::AppError;
 use trackly_core::primitives::clock::Clock;
@@ -166,6 +166,96 @@ fn audit_entity(kind: ParentKind) -> &'static str {
         ParentKind::Request | ParentKind::MessageDraft => "request",
         ParentKind::Device => "device",
         ParentKind::Cartridge => "cartridge",
+        // Файлы чата в историю заявок не пишутся (см. `is_im`); значение
+        // нужно только для полноты match.
+        ParentKind::ImDraft | ParentKind::ImMessage => "im_conversation",
+    }
+}
+
+/// Виды родителя мессенджера: без аудита заявок и без `AttachmentsChanged`.
+fn is_im(kind: ParentKind) -> bool {
+    matches!(kind, ParentKind::ImDraft | ParentKind::ImMessage)
+}
+
+/// Доступ к файлам чата (Фаза 49, D-03). Права решает членство в беседе, а не
+/// роль: администратор без членства не читает ни черновики, ни сообщения.
+/// `ImDraft`: parent_id = беседа; Read/Attach/DeleteOwn — активному участнику.
+/// `ImMessage`: parent_id = id сообщения; Read — участнику в окне видимости.
+fn authorize_im(
+    conn: &rusqlite::Connection,
+    parent: ParentRef,
+    caller: &Identity,
+    intent: Intent,
+) -> Result<Perms, AppError> {
+    use trackly_core::domain::im::member_window;
+    use trackly_infra::repos::SqliteImRepository;
+    let repo = SqliteImRepository;
+    let Some(user) = caller.user_id else {
+        return Err(AppError::Forbidden);
+    };
+    match parent.kind {
+        ParentKind::ImDraft => {
+            let conv = repo
+                .conversation_row_on(conn, parent.id)?
+                .ok_or(AppError::NotFound {
+                    entity: "conversation",
+                    id: parent.id,
+                })?;
+            let member = repo
+                .member_row_on(conn, parent.id, user)?
+                .ok_or(AppError::Forbidden)?;
+            if member.left_at_utc.is_some() || conv.archived_at_utc.is_some() {
+                return Err(AppError::Forbidden);
+            }
+            match intent {
+                Intent::Read | Intent::Attach => {}
+                Intent::DeleteOwn { uploaded_by } => {
+                    if uploaded_by != Some(user) {
+                        return Err(AppError::Forbidden);
+                    }
+                }
+                // Администратор чужой черновик не удаляет и не восстанавливает.
+                Intent::DeleteAny | Intent::ManageDeleted => return Err(AppError::Forbidden),
+            }
+            Ok(Perms {
+                can_attach: true,
+                can_delete_any: false,
+                can_manage_deleted: false,
+                readonly: false,
+            })
+        }
+        ParentKind::ImMessage => {
+            // Прямая загрузка в сообщение запрещена всем; удаление тоже.
+            if intent != Intent::Read {
+                return Err(AppError::Forbidden);
+            }
+            let msg = repo
+                .get_message_on(conn, parent.id)?
+                .ok_or(AppError::NotFound {
+                    entity: "message",
+                    id: parent.id,
+                })?;
+            let member = repo
+                .member_row_on(conn, msg.conversation_id, user)?
+                .ok_or(AppError::Forbidden)?;
+            let left_seq = match (member.left_at_utc, member.left_seq) {
+                (Some(_), Some(seq)) => Some(seq),
+                // Вышедший без границы окна ничего не видит.
+                (Some(_), None) => return Err(AppError::Forbidden),
+                (None, _) => None,
+            };
+            let w = member_window(member.visible_from_seq, left_seq);
+            if !repo.message_in_window_on(conn, msg.conversation_id, msg.id, &w)? {
+                return Err(AppError::Forbidden);
+            }
+            Ok(Perms {
+                can_attach: false,
+                can_delete_any: false,
+                can_manage_deleted: false,
+                readonly: true,
+            })
+        }
+        _ => Err(AppError::Forbidden),
     }
 }
 
@@ -241,6 +331,15 @@ impl AttachmentService {
         intent: Intent,
     ) -> Result<Perms, AppError> {
         let readers = self.readers.clone();
+        if is_im(parent.kind) {
+            let caller = caller.clone();
+            return tokio::task::spawn_blocking(move || {
+                let conn = readers.acquire();
+                authorize_im(&conn, parent, &caller, intent)
+            })
+            .await
+            .map_err(internal)?;
+        }
         let draft_attach = parent.kind == ParentKind::MessageDraft && intent == Intent::Attach;
         let (owner, participants) = tokio::task::spawn_blocking(move || {
             let conn = readers.acquire();
@@ -287,6 +386,10 @@ impl AttachmentService {
         let mut items = Vec::new();
         let mut deleted = Vec::new();
         for r in &rows {
+            // D-03: в черновике чата виден только собственный файл.
+            if parent.kind == ParentKind::ImDraft && r.uploaded_by_user_id != caller.user_id {
+                continue;
+            }
             let dto = self.to_dto(r);
             if r.deleted_at_utc.is_some() {
                 deleted.push(dto);
@@ -380,6 +483,12 @@ impl AttachmentService {
             id: row.parent_id,
         };
         let perms = self.authorize(parent, caller, Intent::Read).await?;
+        if parent.kind == ParentKind::ImDraft && row.uploaded_by_user_id != caller.user_id {
+            return Err(AppError::NotFound {
+                entity: "attachment",
+                id,
+            });
+        }
         if row.deleted_at_utc.is_some() && !perms.can_manage_deleted {
             return Err(AppError::NotFound {
                 entity: "attachment",
@@ -505,11 +614,27 @@ impl AttachmentService {
         let kind_str = parent.kind.as_str();
         let entity = audit_entity(parent.kind);
         let parent_id = parent.id;
-        let is_draft = parent.kind == ParentKind::MessageDraft;
+        let is_draft = parent.kind == ParentKind::MessageDraft || is_im(parent.kind);
+        let is_im_draft = parent.kind == ParentKind::ImDraft;
         let row = self
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
+                // D-02: лимит файлов черновика считается внутри писателя.
+                if is_im_draft {
+                    let live: i64 = tx
+                        .query_row(
+                            "SELECT COUNT(*) FROM attachments WHERE parent_kind = 'im_draft' \
+                             AND parent_id = ?1 AND uploaded_by_user_id = ?2 \
+                             AND deleted_at_utc IS NULL",
+                            rusqlite::params![parent_id, user_id],
+                            |r| r.get(0),
+                        )
+                        .map_err(map_rusqlite)?;
+                    if live >= IM_DRAFT_MAX_FILES as i64 {
+                        return Ok(None);
+                    }
+                }
                 let id = repo.insert_on(
                     &tx,
                     &AttachmentNew {
@@ -552,9 +677,12 @@ impl AttachmentService {
                     id,
                 })?;
                 tx.commit().map_err(map_rusqlite)?;
-                Ok(row)
+                Ok(Some(row))
             })
             .await?;
+        let Some(row) = row else {
+            return Ok(reject(RejectCode::TooMany));
+        };
 
         // D-15/D-25: only after the writer returned Ok.
         if !is_draft {
@@ -630,7 +758,7 @@ impl AttachmentService {
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
                 let changed = repo.soft_delete_on(&tx, id, user_id, now)?;
-                if changed {
+                if changed && !is_im(parent.kind) {
                     insert_audit(
                         &audit_repo,
                         &tx,
@@ -647,7 +775,7 @@ impl AttachmentService {
                 Ok(changed)
             })
             .await?;
-        if changed {
+        if changed && !is_im(parent.kind) {
             self.notify_changed(parent).await;
         }
         Ok(())
@@ -960,6 +1088,8 @@ fn load_parent(
             "cartridge",
             "SELECT NULL FROM cartridges WHERE id = ?1 AND deleted_at_utc IS NULL",
         ),
+        // Чат решается в `authorize_im`, события заявок для него не нужны.
+        ParentKind::ImDraft | ParentKind::ImMessage => return Ok((None, Vec::new())),
     };
     let found: Option<Option<i64>> = conn
         .query_row(sql, rusqlite::params![parent.id], |r| r.get(0))
@@ -991,6 +1121,10 @@ fn decide(
     if parent.kind == ParentKind::MessageDraft && intent != Intent::Attach {
         return Err(AppError::Forbidden);
     }
+    // Чат разбирает `authorize_im`; сюда он не попадает.
+    if is_im(parent.kind) {
+        return Err(AppError::Forbidden);
+    }
     let staff = matches!(caller.role, Role::Admin | Role::Manager);
     let admin = matches!(caller.role, Role::Admin);
     let readable = if staff {
@@ -1005,6 +1139,7 @@ fn decide(
             ParentKind::Device => employee_can_read_device(caller, parent.kind, parent.id),
             // Cartridges are never visible to Employee.
             ParentKind::Cartridge => false,
+            ParentKind::ImDraft | ParentKind::ImMessage => false,
         }
     };
     if !readable {
