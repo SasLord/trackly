@@ -9,6 +9,10 @@
 //   [L2] CSS-контракт нумерации в DocView.svelte (текст исходника без комментариев):
 //        counters(list-item, ".") на li::before, list-style: none у ol, у li display: list-item
 //        (block/flex/inline* обнуляют счётчик list-item), ни одного {@html}.
+//   [L3] Editor.svelte: плейсхолдер .ph лежит внутри .surface, у .surface position: relative,
+//        Toolbar стоит в шаблоне ДО .surface (G-1).
+//   [L4] Editor.svelte: нумерация как в ленте: counters(list-item, "."), list-style: none у ol,
+//        у ol > li нет display кроме list-item, отступ ol совпадает с DocView.
 // Ограничение: проверяется структура и текст исходников, не пиксели; вид ленты и редактора
 // закрывает UAT плана 49-23.
 //
@@ -22,6 +26,7 @@ import { gateMain, installHarness, PKGS, UI } from './_rune-harness.mjs';
 const TAG = '[check-chat-markup]';
 const REL_W = '../../packages/chat/src/doc/wireDoc.ts';
 const REL_DV = '../../packages/chat/src/render/DocView.svelte';
+const REL_ED = '../../packages/chat/src/editor/Editor.svelte';
 
 /** Форма дерева: тип, start и порядок детей (без текстов). */
 function shape(n) {
@@ -63,6 +68,7 @@ async function runCases(overrides) {
     if (back !== want) bad.push(`[L1] ${c.name} (bodyToDoc): форма ${back} != ${want}`);
   }
   bad.push(...docViewCases(overrides));
+  bad.push(...editorCases(overrides));
   return bad;
 }
 
@@ -98,6 +104,78 @@ function docViewCases(overrides) {
     const d = /display:\s*([a-z-]+)/.exec(r.body);
     if (d && d[1] !== 'list-item') bad.push(`[L2] у «${r.sel}» display: ${d[1]} вместо list-item`);
   }
+  return bad;
+}
+
+/** Код без комментариев: блочные и построчные. */
+function stripComments(src) {
+  return src
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .split('\n')
+    .filter((l) => !/^\s*\/\//.test(l))
+    .join('\n');
+}
+
+function rulesOf(code) {
+  const style = code.slice(code.indexOf('<style'));
+  return [...style.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({
+    sel: m[1].trim(),
+    body: m[2],
+  }));
+}
+
+/** [L3] и [L4] — текстовый разбор Editor.svelte. */
+function editorCases(overrides) {
+  const bad = [];
+  let src = fs.readFileSync(path.join(PKGS, 'chat/src/editor/Editor.svelte'), 'utf8');
+  for (const [from, to] of overrides[path.join(UI, 'src', REL_ED)] ?? []) {
+    if (src.split(from).length - 1 !== 1) bad.push(`[CRASH] якорь L3/L4 не уникален: ${from}`);
+    src = src.replace(from, to);
+  }
+  const code = stripComments(src);
+  const tpl = code.slice(0, code.indexOf('<style'));
+  const sIdx = tpl.indexOf('<div class="surface">');
+  const phIdx = tpl.indexOf('<span class="ph"');
+  const fmIdx = tpl.indexOf('<FloatingMenu');
+  const tbIdx = tpl.indexOf('<Toolbar');
+  if (sIdx < 0) bad.push('[L3] нет <div class="surface">');
+  else {
+    const close = tpl.slice(0, fmIdx).lastIndexOf('</div>');
+    if (!(phIdx > sIdx && phIdx < close)) bad.push('[L3] .ph вне .surface');
+    if (!(tbIdx >= 0 && tbIdx < sIdx)) bad.push('[L3] Toolbar не стоит до .surface');
+  }
+  const rules = rulesOf(code);
+  const surf = rules.filter((r) => /^\.surface$/.test(r.sel));
+  if (!surf.some((r) => /position:\s*relative/.test(r.body)))
+    bad.push('[L3] у .surface нет position: relative');
+
+  const count = (re) => (code.match(re) ?? []).length;
+  if (count(/counters\(list-item,\s*["']\.["']\)/g) !== 1)
+    bad.push('[L4] нет ровно одного counters(list-item, ".")');
+  const olRules = rules.filter((r) => /ProseMirror ol\)?$/.test(r.sel));
+  if (!olRules.some((r) => /list-style:\s*none/.test(r.body)))
+    bad.push('[L4] у ol нет list-style: none');
+  const liRules = rules.filter((r) => /ol > li\)?$/.test(r.sel));
+  if (!liRules.some((r) => /display:\s*list-item\s*;/.test(r.body)))
+    bad.push('[L4] у ol > li нет display: list-item');
+  for (const r of liRules) {
+    const d = /display:\s*([a-z-]+)/.exec(r.body);
+    if (d && d[1] !== 'list-item') bad.push(`[L4] у «${r.sel}» display: ${d[1]} вместо list-item`);
+  }
+  // Отступ ol совпадает с лентой.
+  const pad = (rs) => {
+    for (const r of rs) {
+      const m = /padding-left:\s*([^;]+);/.exec(r.body);
+      if (m) return m[1].trim();
+    }
+    return null;
+  };
+  const dv = stripComments(
+    fs.readFileSync(path.join(PKGS, 'chat/src/render/DocView.svelte'), 'utf8'),
+  );
+  const dvPad = pad(rulesOf(dv).filter((r) => /ol\.list\)?$/.test(r.sel)));
+  const edPad = pad(olRules);
+  if (!dvPad || dvPad !== edPad) bad.push(`[L4] отступ ol: редактор ${edPad} != лента ${dvPad}`);
   return bad;
 }
 
@@ -143,6 +221,48 @@ const MUTANTS = [
     from: 'display: list-item;',
     to: 'display: block;',
     expect: 'L2',
+  },
+  {
+    name: '.ph вынесен за .surface',
+    file: REL_ED,
+    from: '    {#if empty}\n      <span class="ph" aria-hidden="true">{placeholder}</span>\n    {/if}\n  </div>',
+    to: '  </div>\n    {#if empty}\n      <span class="ph" aria-hidden="true">{placeholder}</span>\n    {/if}',
+    expect: 'L3',
+  },
+  {
+    name: '.surface без position: relative',
+    file: REL_ED,
+    from: '.surface {\n    position: relative;',
+    to: '.surface {\n    position: static;',
+    expect: 'L3',
+  },
+  {
+    name: 'редактор: counters -> counter',
+    file: REL_ED,
+    from: "counters(list-item, '.')",
+    to: "counter(list-item, '.')",
+    expect: 'L4',
+  },
+  {
+    name: 'редактор: ol без list-style: none',
+    file: REL_ED,
+    from: 'padding-left: 32px;\n    list-style: none;\n  }\n\n  .host :global(.ProseMirror ol > li)',
+    to: 'padding-left: 32px;\n  }\n\n  .host :global(.ProseMirror ol > li)',
+    expect: 'L4',
+  },
+  {
+    name: 'редактор: расхождение отступа',
+    file: REL_ED,
+    from: 'padding-left: 32px;\n    list-style: none;\n  }\n\n  .host :global(.ProseMirror ol > li)',
+    to: 'padding-left: 28px;\n    list-style: none;\n  }\n\n  .host :global(.ProseMirror ol > li)',
+    expect: 'L4',
+  },
+  {
+    name: 'редактор: li получает display: block',
+    file: REL_ED,
+    from: 'display: list-item;',
+    to: 'display: block;',
+    expect: 'L4',
   },
 ];
 

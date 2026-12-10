@@ -432,10 +432,12 @@
   {#if toolbarOpen}
     <Toolbar {editor} {rev} {isMac} onLink={openLink} />
   {/if}
-  <div class="host" bind:this={host}></div>
-  {#if empty}
-    <span class="ph" aria-hidden="true">{placeholder}</span>
-  {/if}
+  <div class="surface">
+    <div class="host" bind:this={host}></div>
+    {#if empty}
+      <span class="ph" aria-hidden="true">{placeholder}</span>
+    {/if}
+  </div>
   <FloatingMenu {editor} {rev} {isMac} onLink={openLink} />
   {#if linkUi && editor}
     <LinkPopover
@@ -477,6 +479,15 @@
     flex-direction: column;
   }
 
+  /* Область текста: плейсхолдер отсчитывается от неё, а не от .wrap с панелью «Aa». */
+  .surface {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
   .host {
     flex: 1;
     min-height: 0;
@@ -506,10 +517,35 @@
     color: var(--lk-text-2);
   }
 
-  .host :global(.ProseMirror ul),
-  .host :global(.ProseMirror ol) {
+  .host :global(.ProseMirror ul) {
     margin: 4px 0;
     padding-left: 24px;
+  }
+
+  /* Нумерация как в ленте (DocView): счётчик list-item сам учитывает start и вложенность.
+     У li остаётся display: list-item, иначе счётчик не растёт. */
+  .host :global(.ProseMirror ol) {
+    margin: 4px 0;
+    padding-left: 32px;
+    list-style: none;
+  }
+
+  .host :global(.ProseMirror ol > li) {
+    position: relative;
+    display: list-item;
+    list-style: none;
+  }
+
+  .host :global(.ProseMirror ol > li::before) {
+    content: counters(list-item, '.') '.';
+    position: absolute;
+    top: 0;
+    right: 100%;
+    padding-right: 6px;
+    color: var(--lk-text-2);
+    text-align: right;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
   }
 
   .host :global(.ProseMirror pre) {
