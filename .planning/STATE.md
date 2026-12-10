@@ -25,9 +25,10 @@ See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 ## Current Position
 
 Phase: 49 (rich-editor) — EXECUTING
-Plan: 21 of 23 (gap closure 49-18…49-23; 49-18, 49-19, 49-20, 49-21 выполнены)
+Plan: 22 of 23 (gap closure 49-18…49-23; 49-18, 49-19, 49-20, 49-21, 49-22 выполнены)
 Status: Executing Phase 49
-Last activity: 2026-12-11 -- 49-21 (G-5): ступень NARROW_WIDTH=400 (не измерена, проверяет R-10 плана 49-23), flex-wrap у .bar, гейт ступеней и разметки
+Last activity: 2026-12-11 -- 49-22 (G-1, G-3 редактор): .surface вокруг host и плейсхолдера, нумерация counters(list-item) в ProseMirror, гейт [L3]/[L4]; живая проверка в 49-23
+Prev activity: 49-21 (G-5): ступень NARROW_WIDTH=400 (не измерена, проверяет R-10 плана 49-23), flex-wrap у .bar, гейт ступеней и разметки
 Last activity (prev9): 2026-12-10 -- Phase 49 plan 15 complete (панель «Aa», плавающее меню, поповер ссылки Ctrl+K; живая проверка не выполнялась)
 Last activity (prev8): 2026-12-10 -- Phase 49 plan 13 complete (рендер DocView без innerHTML, подтверждение UNC/file, медиа, превью D-06; гейты check-chat-render-safety, check-chat-preview)
 Last activity (prev7): 2026-12-10 -- Phase 49 plan 11 complete (окно эмодзи EmojiPicker, серверный стор «Часто используемых», гейт check-chat-emoji R1)
