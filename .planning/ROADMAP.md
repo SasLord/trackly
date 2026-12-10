@@ -813,7 +813,7 @@ Plans:
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
-- [ ] 49-04-PLAN.md — im_send: WR-03, перенос вложений, doc-черновик, GWR-03, уборка файлов
+- [x] 49-04-PLAN.md — im_send: WR-03, перенос вложений, doc-черновик, GWR-03, уборка файлов
 - [ ] 49-05-PLAN.md — toWireDoc, textToDoc, plainProjection, TipTap 3.35.0, гейт check-chat-editor-schema
 
 **Wave 3** *(blocked on Wave 2 completion)*
