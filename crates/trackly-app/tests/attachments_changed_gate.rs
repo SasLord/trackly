@@ -320,7 +320,7 @@ fn mutation_reordering_send_before_the_writer_turns_gate_a_red() {
     let moved = mutate_in_fn(
         &m,
         "pub async fn delete(",
-        "if changed {\n            self.notify_changed(parent).await;\n        }",
+        "if changed && !is_im(parent.kind) {\n            self.notify_changed(parent).await;\n        }",
         "",
     );
     assert_eq!(normalize(&moved).matches("notify_changed(").count(), before);
@@ -375,8 +375,8 @@ fn mutation_broadcast_entities_turns_gate_c_red() {
     let m = mutate_in_fn(
         &src,
         "pub async fn delete(",
-        "if changed {\n            self.notify_changed",
-        "let _e = WsEvent::EntitiesChanged;\n        if changed {\n            self.notify_changed",
+        "if changed && !is_im(parent.kind) {\n            self.notify_changed",
+        "let _e = WsEvent::EntitiesChanged;\n        if changed && !is_im(parent.kind) {\n            self.notify_changed",
     );
     assert!(!check_no_tree_reload(&m).is_empty());
 }
