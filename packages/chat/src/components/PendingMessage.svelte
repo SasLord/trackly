@@ -17,7 +17,7 @@
     <span class="av"></span>
     <div class="main">
       <p class="text">
-        <span class="body">{item.text}</span>{#if !failed}<span class="meta"
+        <span class="body">{item.previewText}</span>{#if !failed}<span class="meta"
             ><time title={fullDateTitle(item.createdAtSec)}>{timeHHmm(item.createdAtSec)}</time>
             <span class="clock" title="Отправляется…" role="status">
               <svg

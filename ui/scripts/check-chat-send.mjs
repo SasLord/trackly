@@ -77,6 +77,12 @@ async function runCases(overrides) {
   const scoped = await import(pkgUrl('kit', 'stores/userScoped.svelte.ts'));
   const d = await import(pkgUrl('chat', 'stores/drafts.svelte.ts'));
   const D = d.chatDrafts;
+  const dd = await import(pkgUrl('chat', 'policies/draftDoc.ts'));
+  /** Что должно уйти в im_send для простого текста черновика (документ, не text). */
+  const wireOf = (text) => {
+    const w = dd.buildSendWire(text, []);
+    return w.ok ? w.wire : '<invalid>';
+  };
   const storageSets = [];
   st.setStorage({
     get: (k) => (mem.has(k) ? mem.get(k) : null),
@@ -132,7 +138,7 @@ async function runCases(overrides) {
       clientMsgId: args.clientMsgId,
       isOwn: true,
       bodyJson: '{}',
-      bodyText: args.text,
+      bodyText: args.doc ?? args.text,
       createdAtUtc: 2000,
     },
     replay: false,
@@ -248,7 +254,7 @@ async function runCases(overrides) {
     sends().length === 1 && sends()[0]?.args.clientMsgId === id3,
     'retry с другим clientMsgId',
   );
-  expect('S3', sends()[0]?.args.text === fx.text, 'retry с другим текстом');
+  expect('S3', sends()[0]?.args.doc === wireOf(fx.text), 'retry с другим документом');
 
   // S4: неповторяемые, discard, 401
   for (const status of [400, 403, 404]) {
@@ -359,8 +365,8 @@ async function runCases(overrides) {
   expect(
     'S8',
     sends().length === 2 &&
-      sends()[0].args.text === fx.text &&
-      sends()[1].args.text === fx.textSecond,
+      sends()[0].args.doc === wireOf(fx.text) &&
+      sends()[1].args.doc === wireOf(fx.textSecond),
     'порядок отправки нарушен',
   );
 
@@ -592,6 +598,70 @@ async function runCases(overrides) {
     );
   }
 
+  // S15: документ вместо текста (фаза 49, RTE-01)
+  const para = (t) => ({ type: 'paragraph', content: [{ type: 'text', text: t }] });
+  const bodyOf = (...ps) => {
+    const r = dd.editorJsonToBody({ type: 'doc', content: ps.map(para) });
+    return r.ok ? r.body : '<invalid>';
+  };
+  reset();
+  await d.openDraft(A);
+  const docBody = bodyOf('Первый абзац', 'Второй абзац');
+  d.setDoc(A, docBody);
+  await wait(650);
+  const putDoc = H.calls.filter((c) => c.name === 'im_draft_put').at(-1);
+  expect('S15', putDoc?.args.format === 'doc', `черновик-документ ушёл как ${putDoc?.args.format}`);
+  H.calls = [];
+  const id15 = p.send(A);
+  expect('S15', id15 !== null, 'документ не отправлен');
+  await until(() => P.items.length === 0);
+  const s15 = sends()[0]?.args;
+  expect('S15', s15?.doc !== undefined && s15?.text === undefined, 'im_send без doc или с text');
+  expect('S15', s15?.doc === dd.buildSendWire(docBody, []).wire, 'ушёл не документ из toWireDoc');
+  expect('S15', D.editorValue === '', 'поле не очищено после отправки документа');
+  // только файлы-чипы, без текста: уходит блоками attachment
+  reset();
+  await d.openDraft(A);
+  expect('S15', p.send(A) === null, 'пустое сообщение без файлов отправлено');
+  H.calls = [];
+  let sentHook = 0;
+  const idChip = p.send(A, { attachmentIds: [41, 42], onSent: () => (sentHook += 1) });
+  expect('S15', idChip !== null, 'сообщение из одних файлов не отправлено');
+  await until(() => P.items.length === 0);
+  const chipDoc = JSON.parse(sends()[0]?.args.doc ?? 'null');
+  const chipIds = (chipDoc?.doc?.content ?? [])
+    .filter((n) => n.type === 'attachment')
+    .map((n) => n.attrs.attachmentId);
+  expect('S15', chipIds.join() === '41,42', `блоки attachment: ${chipIds.join()}`);
+  expect('S15', sentHook === 1, `onSent вызван ${sentHook} раз`);
+  // отказ зеркала схемы: ничего не уходит, поле не очищается, показан нейтральный текст
+  reset();
+  await d.openDraft(A);
+  const badBody = JSON.stringify({ v: 1, doc: { type: 'doc', content: [{ type: 'foo' }] } });
+  d.setText(A, badBody);
+  H.calls = [];
+  expect('S15', p.send(A) === null, 'непроверенный документ отправлен');
+  expect('S15', sends().length === 0, 'im_send ушёл с отказом зеркала');
+  expect('S15', D.editorValue === badBody, 'поле очищено до успешной проверки документа');
+  expect('S15', P.sendError === p.SEND_PREPARE_ERROR, `нет нейтрального текста: ${P.sendError}`);
+  // простой текст прежних черновиков читается и уходит документом
+  expect(
+    'S15',
+    JSON.stringify(dd.bodyToDoc('а\nб').content[0].content.map((n) => n.type)) ===
+      '["text","hardBreak","text"]',
+    'text -> документ через textToDoc',
+  );
+  expect('S15', dd.canonBody('{"v":1,"doc":{"type":"doc"}}', 'doc') === '{"doc":{"type":"doc"},"v":1}', 'канонизация doc');
+  expect('S15', dd.editorJsonToBody({ type: 'doc', content: [{ type: 'paragraph' }] }).body === '', 'пустой документ не пуст');
+  expect('S15', ck.canSendDoc('', 1) === true, 'чипы без текста не дают отправить');
+  expect('S15', ck.canSendDoc('', 0) === false, 'пусто с нулём чипов отправляется');
+  expect('S15', ck.canSendDoc(docBody, 0) === true, 'документ с текстом не отправляется');
+  expect('S15', ck.canSendDoc(docBody, 0, ck.COMPOSER_MAX_CHARS + 1) === false, 'лимит по проекции снят');
+  expect('S15', ck.canSendDoc(docBody, 0, ck.COMPOSER_MAX_CHARS) === true, 'ровно лимит по проекции не отправляется');
+  expect('S15', ck.counterText(17999) === null && ck.counterText(18400) === '18\u00a0400 / 20\u00a0000', 'счётчик D-13');
+  expect('S15', ck.composerHint({ suggestOpen: false, inList: true, inCodeBlock: false }, true).includes('⌘+Enter'), 'подсказка списка');
+  expect('S15', ck.composerHint({ suggestOpen: true, inList: true, inCodeBlock: false }, false).startsWith('↑↓'), 'подсказка списка выбора');
+
   scoped.resetUserScoped();
   stopDrafts();
   return bad;
@@ -608,8 +678,8 @@ const MUTANTS = [
   {
     name: 'новый clientMsgId на попытку',
     file: PND,
-    from: '          clientMsgId: item.clientMsgId,\n          text: item.text,\n        });',
-    to: '          clientMsgId: item.clientMsgId + String(Math.random()).slice(2, 6),\n          text: item.text,\n        });',
+    from: '          clientMsgId: item.clientMsgId,\n          doc: item.text,\n        });',
+    to: '          clientMsgId: item.clientMsgId + String(Math.random()).slice(2, 6),\n          doc: item.text,\n        });',
     expect: 'S1',
   },
   {
@@ -643,7 +713,7 @@ const MUTANTS = [
   {
     name: 'пропуск beginSend',
     file: PND,
-    from: '  const snap = beginSend(conversationId);',
+    from: '  const snap = beginSend(conversationId, text);',
     to: '  const snap = { text, ready: Promise.resolve(), stamp: 0 };',
     expect: 'S5',
   },
@@ -653,8 +723,8 @@ const MUTANTS = [
     edits: [
       ['  storeAdd({ clientMsgId, conversationId, text, createdAtSec });\n', ''],
       [
-        '  const snap = beginSend(conversationId);\n',
-        '  const snap = beginSend(conversationId);\n  storeAdd({ clientMsgId, conversationId, text, createdAtSec });\n',
+        '  const snap = beginSend(conversationId, text);\n',
+        '  const snap = beginSend(conversationId, text);\n  storeAdd({ clientMsgId, conversationId, text, createdAtSec });\n',
       ],
     ],
     expect: 'S5',
@@ -828,6 +898,48 @@ const MUTANTS = [
     from: "  if (ctx?.suggestOpen && SUGGEST_KEYS.has(e.key) && !e.isComposing && e.keyCode !== 229)\n    return 'suggest';\n",
     to: '',
     expect: 'S11',
+  },
+  {
+    name: 'отправка без toWireDoc',
+    file: PND,
+    from: '  const text = wire.wire;',
+    to: '  const text = draft;',
+    expect: 'S15',
+  },
+  {
+    name: 'перестановка: поле очищается до проверки документа',
+    file: PND,
+    from: '  const wire = buildSendWire(draft, ids);',
+    to: "  chatDrafts.editorValue = '';\n  const wire = buildSendWire(draft, ids);",
+    expect: 'S15',
+  },
+  {
+    name: 'отказ зеркала не останавливает отправку',
+    file: PND,
+    from: '  if (!wire.ok) {',
+    to: '  if (!wire.ok && false) {',
+    expect: 'S15',
+  },
+  {
+    name: 'canSendDoc игнорирует чипы',
+    file: KEY,
+    from: '  if (!hasText && chipCount <= 0) return false;',
+    to: '  if (!hasText) return false;',
+    expect: 'S15',
+  },
+  {
+    name: 'лимит по проекции снят',
+    file: KEY,
+    from: '  return (plainLen ?? plainLength(body)) <= COMPOSER_MAX_CHARS;',
+    to: '  return true;',
+    expect: 'S15',
+  },
+  {
+    name: 'черновик-документ пишется как text',
+    file: DRF,
+    from: "      format: isWireBody(body) ? 'doc' : 'text',",
+    to: "      format: 'text',",
+    expect: 'S15',
   },
   {
     name: 'markdown-правила bold выключены',

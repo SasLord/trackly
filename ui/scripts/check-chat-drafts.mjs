@@ -511,12 +511,89 @@ async function runCases(overrides) {
     expect('T11', codes(r) === 'too_many', `10 существующих + 1: ${codes(r)}`);
   }
 
+  // T12: черновик как документ (фаза 49, RTE-01)
+  {
+    const dd = await import(pkgUrl('chat', 'policies/draftDoc.ts'));
+    const docBody = dd.stableStringify({
+      v: 1,
+      doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Док' }] }] },
+    });
+    // сервер отдаёт обёртку с другим порядком ключей: в сторе она в нашей канонической форме
+    reset();
+    H.drafts = [
+      {
+        conversationId: A,
+        body: '{"v":1,"doc":{"content":[{"content":[{"text":"Док","type":"text"}],"type":"paragraph"}],"type":"doc"}}',
+        format: 'doc',
+        updatedAtUtc: 1900,
+      },
+    ];
+    await d.loadDrafts();
+    expect('T12', d.chatDrafts.serverDrafts[A]?.body === docBody, `канон: ${d.chatDrafts.serverDrafts[A]?.body}`);
+    // прежний текст остаётся текстом и читается в документ через textToDoc
+    reset();
+    H.drafts = [{ ...fx.serverDraftOpen, updatedAtUtc: 1900 }];
+    await d.loadDrafts();
+    expect('T12', d.chatDrafts.serverDrafts[A]?.body === fx.serverDraftOpen.body, 'текст изменён при чтении');
+    const asDoc = dd.bodyToDoc(fx.serverDraftOpen.body);
+    expect('T12', asDoc.type === 'doc' && asDoc.content[0].content[0].text === fx.serverDraftOpen.body, 'text -> doc');
+    // пустой документ редактора — пустое тело
+    expect('T12', dd.editorJsonToBody({ type: 'doc', content: [{ type: 'paragraph' }] }).body === '', 'пустой документ');
+    // запись: документ уходит форматом doc, пустое тело — text (удаление)
+    reset();
+    await d.openDraft(A);
+    d.setDoc(A, docBody);
+    await wait(650);
+    expect('T12', puts().at(-1)?.args.format === 'doc', `format: ${puts().at(-1)?.args.format}`);
+    expect('T12', puts().at(-1)?.args.body === docBody, 'тело put не равно документу');
+    d.setDoc(A, '');
+    await wait(650);
+    expect('T12', puts().at(-1)?.args.format === 'text' && puts().at(-1)?.args.body === '', 'удаление черновика');
+    // превью сайдбара — проекция, не JSON
+    reset();
+    await d.openDraft(A);
+    d.setDoc(A, docBody);
+    expect('T12', d.draftPreviewFor(A) === 'Док', `превью: ${d.draftPreviewFor(A)}`);
+    // склейка возвращаемого: документ + текст -> документ с обоими абзацами
+    const mr = dd.mergeRestore('первый', docBody);
+    expect('T12', dd.bodyPlain(mr) === 'первый\nДок', `склейка: ${dd.bodyPlain(mr)}`);
+    expect('T12', dd.mergeRestore('a', 'b') === 'a\nb', 'два текста склеиваются прежним способом');
+    expect('T12', dd.mergeRestore(docBody, docBody) === docBody, 'равные тела удваиваются');
+    reset();
+    await d.openDraft(A);
+    d.setDoc(A, docBody);
+    d.restore(A, 'возвращённый');
+    expect('T12', dd.bodyPlain(D.editorValue) === 'возвращённый\nДок', `restore: ${D.editorValue}`);
+    scoped.resetUserScoped();
+  }
+
   stopDrafts();
   stopConv();
   return bad;
 }
 
 const MUTANTS = [
+  {
+    name: 'серверный документ без канонического порядка ключей',
+    file: DRF,
+    from: '      const body = canonBody(d.body, d.format);',
+    to: '      const body = d.body;',
+    expect: 'T12',
+  },
+  {
+    name: 'превью сайдбара показывает JSON документа',
+    file: DRF,
+    from: '    const t = bodyPlain(body);',
+    to: '    const t = body;',
+    expect: 'T12',
+  },
+  {
+    name: 'склейка документов как простого текста',
+    file: DRF,
+    from: '  const merged = mergeRestore(sentText, cur);',
+    to: "  const merged = `${sentText}\\n${cur}`;",
+    expect: 'T12',
+  },
   {
     name: 'чужая версия вталкивается в редактор (D-02)',
     file: DRF,

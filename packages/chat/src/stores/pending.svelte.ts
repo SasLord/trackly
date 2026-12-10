@@ -12,6 +12,7 @@ import { parseAppError } from '@trackly/transport/errors';
 import { newClientId, sendWithRetry } from '@trackly/transport/sendWithRetry';
 import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
 import { getChatHost } from '../host';
+import { bodyPlain, buildSendWire, mergeRestore } from '../policies/draftDoc';
 import {
   CHAT_RETRY_DELAYS_MS,
   interruptibleSleep,
@@ -41,7 +42,10 @@ export const TABS_WAIT_MS = 250;
 export interface PendingMessage {
   clientMsgId: string;
   conversationId: number;
+  /** Тело сообщения: обёртка документа `{"doc":…,"v":1}` (то, что уходит в im_send). */
   text: string;
+  /** Проекция тела в обычный текст: показывается в оптимистичной строке. */
+  previewText: string;
   status: 'sending' | 'failed';
   createdAtSec: number;
   /** Метка drafts.beginSend: что набрано позже неё, отправка не стирает. */
@@ -57,7 +61,22 @@ interface StoredRecord {
   createdAtSec: number;
 }
 
-export const chatPending = $state({ items: [] as PendingMessage[] });
+export const chatPending = $state({
+  items: [] as PendingMessage[],
+  /** Нейтральный текст, если документ не удалось подготовить; поле ввода при этом не очищается. */
+  sendError: null as string | null,
+});
+
+/** Сообщение при отказе зеркала схемы: причина — только в отладочном журнале, без содержимого. */
+export const SEND_PREPARE_ERROR = 'Не удалось подготовить сообщение';
+
+/** Что сделать, когда сообщение подтверждено сервером (очистить чипы файлов черновика). */
+const sentHooks = new Map<string, () => void>();
+
+/** Снять показанную ошибку подготовки (начался новый ввод). */
+export function clearSendError(): void {
+  chatPending.sendError = null;
+}
 
 let session = 0;
 let reconcilePromise: Promise<void> | null = null;
@@ -92,7 +111,9 @@ registerUserScopedReset(() => {
   session += 1;
   reconcilePromise = null;
   chains.clear();
+  sentHooks.clear();
   chatPending.items = [];
+  chatPending.sendError = null;
 });
 
 function uid(): number | null {
@@ -231,7 +252,7 @@ async function deliver(
         return host.call('im_send', {
           conversationId: item.conversationId,
           clientMsgId: item.clientMsgId,
-          text: item.text,
+          doc: item.text,
         });
       },
       { delaysMs: CHAT_RETRY_DELAYS_MS, sleep, isRetryable: isRetryableForChat },
@@ -240,6 +261,7 @@ async function deliver(
     if (sess !== session) return;
     if (parseAppError(e).code === CLAIMED) {
       dropItem(item.clientMsgId);
+      sentHooks.delete(item.clientMsgId);
       endSend(item.conversationId, item.sentStamp, false);
       return;
     }
@@ -250,6 +272,8 @@ async function deliver(
   if (sess !== session) return;
   dropItem(item.clientMsgId);
   storeRemove(userId, [item.clientMsgId]);
+  sentHooks.get(item.clientMsgId)?.();
+  sentHooks.delete(item.clientMsgId);
   const message = (res as { message?: ImMessage } | null)?.message;
   if (message && typeof message === 'object') ingestLocal(message);
   clearAfterSend(item.conversationId, item.sentStamp);
@@ -264,24 +288,44 @@ function enqueue(item: PendingMessage, ready?: Promise<void>): void {
   chains.set(item.conversationId, next);
 }
 
-/** Отправка текста черновика беседы; возвращает clientMsgId или null, если слать нечего. */
-export function send(conversationId: number): string | null {
-  const text = peekText(conversationId);
-  if (text.trim() === '') return null;
+/**
+ * Отправка черновика беседы документом; возвращает clientMsgId или null, если слать нечего или
+ * документ не прошёл проверку (тогда поле не очищается, а `chatPending.sendError` несёт текст).
+ * `attachmentIds` — готовые файлы-чипы (дописываются блоками attachment, кроме уже вставленных
+ * в текст); `onSent` вызывается после подтверждения сервера.
+ */
+export function send(
+  conversationId: number,
+  opts: { attachmentIds?: number[]; onSent?: () => void } = {},
+): string | null {
+  const draft = peekText(conversationId);
+  const ids = opts.attachmentIds ?? [];
+  if (draft.trim() === '' && ids.length === 0) return null;
+  const wire = buildSendWire(draft, ids);
+  if (!wire.ok) {
+    // Причина — без содержимого сообщения.
+    console.debug('chat: документ не прошёл проверку', wire.reason);
+    chatPending.sendError = SEND_PREPARE_ERROR;
+    return null;
+  }
+  chatPending.sendError = null;
+  const text = wire.wire;
   const clientMsgId = newClientId();
   const createdAtSec = getChatHost().now();
   const userId = uid();
   tabChannel();
   storeAdd({ clientMsgId, conversationId, text, createdAtSec });
-  const snap = beginSend(conversationId);
+  const snap = beginSend(conversationId, text);
   if (snap.text === '') {
     storeRemove(userId, [clientMsgId]);
     return null;
   }
+  if (opts.onSent) sentHooks.set(clientMsgId, opts.onSent);
   const item: PendingMessage = {
     clientMsgId,
     conversationId,
     text: snap.text,
+    previewText: bodyPlain(snap.text),
     status: 'sending',
     createdAtSec,
     sentStamp: snap.stamp,
@@ -305,6 +349,7 @@ export function discard(clientMsgId: string): void {
   const it = chatPending.items.find((m) => m.clientMsgId === clientMsgId);
   if (!it || it.status !== 'failed') return;
   dropItem(clientMsgId);
+  sentHooks.delete(clientMsgId);
   storeRemove(uid(), [clientMsgId]);
   endSend(it.conversationId, it.sentStamp, true);
 }
@@ -364,7 +409,11 @@ async function reconcileConversation(
   if (missing.length > 0) {
     if (!chatDrafts.loaded) await loadDrafts();
     if (sess !== session) return;
-    restore(conversationId, missing.map((r) => r.text).join('\n'));
+    // Тела — документы или прежний текст: склеиваются по порядку отправки.
+    restore(
+      conversationId,
+      missing.map((r) => r.text).reduce((acc, t) => mergeRestore(acc, t)),
+    );
   }
   storeRemove(
     userId,

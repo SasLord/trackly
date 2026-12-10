@@ -12,7 +12,8 @@
 // ушедший до отправки, не воскрешает черновик, который стёр im_send.
 import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
 import { getChatHost } from '../host';
-import { isOutdated, pickInitial, restoreText, type DraftEntry } from '../policies/draftMerge';
+import { bodyPlain, canonBody, isWireBody, mergeRestore } from '../policies/draftDoc';
+import { isOutdated, pickInitial, type DraftEntry } from '../policies/draftMerge';
 import { isGoneOrForbidden } from '../policies/sendPolicy';
 import { draftKey, getStorage, noteUser, releaseUser } from '../storage';
 import type { ImDraft } from '../types';
@@ -246,10 +247,12 @@ export async function loadDrafts(): Promise<void> {
       const conv = d.conversationId;
       noteServerTs(conv, d.updatedAtUtc);
       const e = local.get(conv);
+      // Документ приходит в канонической форме сервера: порядок ключей приводится к нашему.
+      const body = canonBody(d.body, d.format);
       // Наша же запись, ответ на которую не дошёл: набранное поверх неё не устарело.
-      if (e && attempted.get(conv) === d.body) e.base = Math.max(e.base, d.updatedAtUtc);
-      if (d.body !== '' && !isHeld(conv, d.body)) {
-        next[conv] = { body: d.body, ts: d.updatedAtUtc };
+      if (e && attempted.get(conv) === body) e.base = Math.max(e.base, d.updatedAtUtc);
+      if (body !== '' && !isHeld(conv, body)) {
+        next[conv] = { body, ts: d.updatedAtUtc };
       }
     }
     chatDrafts.serverDrafts = next;
@@ -295,7 +298,8 @@ async function doPut(conv: number, body: string, stamp: number): Promise<void> {
     const res = await getChatHost().call('im_draft_put', {
       conversationId: conv,
       body,
-      format: 'text',
+      // Редактор пишет документ; прежний простой текст остаётся текстом, пока его не правили.
+      format: isWireBody(body) ? 'doc' : 'text',
     });
     if (sess !== session) return;
     const at = (res as { updatedAtUtc?: unknown } | null)?.updatedAtUtc;
@@ -331,6 +335,11 @@ function schedule(conv: number, text: string): void {
       void queue(conv, () => doPut(conv, cur.text, cur.stamp));
     }, DRAFT_DEBOUNCE_MS),
   );
+}
+
+/** Изменение документа редактора (тело — обёртка документа или ''); то же, что setText. */
+export function setDoc(conv: number, body: string): void {
+  setText(conv, body);
 }
 
 /** Изменение текста редактора: отправка черновика через 500 мс после последнего ввода. */
@@ -377,11 +386,15 @@ export async function flushLocal(): Promise<void> {
  * и ставит метку отправки: повторный Enter сразу видит пустое поле. `ready` завершается, когда
  * ушедший put беседы закончился: im_send вызывается после него.
  */
-export function beginSend(conv: number): { text: string; ready: Promise<void>; stamp: number } {
+export function beginSend(
+  conv: number,
+  /** Готовое к отправке тело (документ с чипами файлов); без него уходит набранное. */
+  sendBody?: string,
+): { text: string; ready: Promise<void>; stamp: number } {
   const open = conv === chatDrafts.conversationId;
   const text = open ? chatDrafts.editorValue : (latest.get(conv)?.text ?? '');
   const ready = tails.get(conv) ?? Promise.resolve();
-  if (text === '') return { text: '', ready, stamp: 0 };
+  if (text === '' && sendBody === undefined) return { text: '', ready, stamp: 0 };
   if (open) chatDrafts.editorValue = '';
   cancelTimer(conv);
   latest.delete(conv);
@@ -401,7 +414,7 @@ export function beginSend(conv: number): { text: string; ready: Promise<void>; s
   putBody.delete(conv);
   attempted.delete(conv);
   setServerDraft(conv, null);
-  return { text, ready, stamp };
+  return { text: sendBody ?? text, ready, stamp };
 }
 
 /** Набранное после отправки с меткой sentStamp: новейшее из неушедшего, копии и ушедшего put. */
@@ -480,23 +493,24 @@ export function restore(conv: number, sentText: string): string {
     conv === chatDrafts.conversationId
       ? chatDrafts.editorValue
       : (latest.get(conv)?.text ?? storedText(conv));
-  const merged = restoreText(sentText, cur);
+  const merged = mergeRestore(sentText, cur);
   setText(conv, merged);
   return merged;
 }
 
 /** Текст превью «Черновик:» для беседы; null — черновика нет. */
 export function draftPreviewFor(conv: number): string | null {
-  if (conv === chatDrafts.conversationId && chatDrafts.editorValue.trim() !== '') {
-    return chatDrafts.editorValue;
-  }
-  if (conv === chatDrafts.conversationId) return null;
+  const shown = (body: string): string | null => {
+    const t = bodyPlain(body);
+    return t.trim() === '' ? null : t;
+  };
+  if (conv === chatDrafts.conversationId) return shown(chatDrafts.editorValue);
   const typed = latest.get(conv);
-  if (typed) return typed.text.trim() === '' ? null : typed.text;
+  if (typed) return shown(typed.text);
   const srv = chatDrafts.serverDrafts[conv];
-  if (srv && srv.body.trim() !== '') return srv.body;
+  if (srv && srv.body.trim() !== '') return shown(srv.body);
   const loc = local.get(conv);
-  return loc && loc.body.trim() !== '' ? loc.body : null;
+  return loc && loc.body.trim() !== '' ? shown(loc.body) : null;
 }
 
 /** Подписки на сигнал draft и ресинк (refcount); возвращает остановку. */

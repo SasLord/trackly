@@ -1,6 +1,8 @@
 // Чистая политика простого поля ввода (UI-SPEC §9.1, CHT-09). Без рун и DOM: проверяется
 // гейтом check-chat-send. Фаза 49 заменит поле на редактор; клавиши и лимит останутся.
 
+import { isWireBody, plainLength } from './draftDoc';
+
 /** Лимит текста сообщения, как IM_MAX_TEXT_CHARS на сервере (сервер всё равно проверяет). */
 export const COMPOSER_MAX_CHARS = 20000;
 
@@ -81,4 +83,37 @@ export function physicalShortcut(e: ComposerKeyEvent): PhysicalShortcut | null {
 export function canSend(text: string): boolean {
   if (text.trim() === '') return false;
   return [...text].length <= COMPOSER_MAX_CHARS;
+}
+
+/**
+ * Можно ли отправить документ: есть содержимое (текст или файлы-чипы) и длина проекции не больше
+ * лимита. `plainLen` — длина по живому документу редактора, когда тело в сторе отстало из-за
+ * отказа зеркала схемы; без неё берётся длина тела.
+ */
+export function canSendDoc(body: string, chipCount: number, plainLen?: number): boolean {
+  const hasText = isWireBody(body) ? true : body.trim() !== '';
+  if (!hasText && chipCount <= 0) return false;
+  return (plainLen ?? plainLength(body)) <= COMPOSER_MAX_CHARS;
+}
+
+/** Что сейчас происходит у курсора: от этого зависит подсказка под полем (UI-SPEC §9.1). */
+export interface ComposerHintContext {
+  suggestOpen: boolean;
+  inList: boolean;
+  inCodeBlock: boolean;
+}
+
+/** Подсказка под полем по контексту; на macOS Ctrl показывается как ⌘. */
+export function composerHint(ctx: ComposerHintContext, isMac: boolean): string {
+  const mod = isMac ? '⌘' : 'Ctrl';
+  if (ctx.suggestOpen) return '↑↓ — выбрать, Enter — вставить, Esc — закрыть';
+  if (ctx.inList || ctx.inCodeBlock) return `Enter — новая строка, ${mod}+Enter — отправить`;
+  return 'Enter — отправить, Shift+Enter — новая строка';
+}
+
+/** Счётчик «18 400 / 20 000» (неразрывный пробел тысяч); null, пока длина меньше 90% лимита. */
+export function counterText(length: number): string | null {
+  if (length < Math.floor(COMPOSER_MAX_CHARS * 0.9)) return null;
+  const f = (n: number): string => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0');
+  return `${f(length)} / ${f(COMPOSER_MAX_CHARS)}`;
 }
