@@ -327,6 +327,7 @@ fn depart_on(
         .unwrap_or(false);
     let seq = push_system_on(conn, conv, event, actor, Some(user), now)?;
     repo.mark_left_on(conn, conv, user, now, seq)?;
+    discard_user_drafts_files_on(conn, conv, user, now)?;
     if was_author {
         // Сначала понижаем прежнего Автора, затем повышаем преемника.
         repo.set_member_role_on(conn, conv, user, "member")?;
@@ -594,6 +595,45 @@ pub fn upsert_draft_on(
         params![user, conv, body, format, now],
     )
     .map_err(map_rusqlite)?;
+    Ok(())
+}
+
+/// WR-03: перенос файла черновика в сообщение. Один UPDATE с полным набором условий
+/// (вид родителя, беседа, автор, не удалён); `false` — файл недоступен автору.
+/// У `im_message` родитель — id сообщения; `message_id` остаётся NULL (он у чата заявок).
+pub fn claim_draft_attachment_on(
+    conn: &Connection,
+    attachment_id: i64,
+    conv: i64,
+    user: i64,
+    message_id: i64,
+) -> Result<bool, AppError> {
+    let n = conn
+        .execute(
+            "UPDATE attachments SET parent_kind = 'im_message', parent_id = ?1 \
+             WHERE id = ?2 AND parent_kind = 'im_draft' AND parent_id = ?3 \
+               AND uploaded_by_user_id = ?4 AND deleted_at_utc IS NULL",
+            params![message_id, attachment_id, conv, user],
+        )
+        .map_err(map_rusqlite)?;
+    Ok(n == 1)
+}
+
+/// D-04: файлы черновика пользователя в беседе помечаются удалёнными (выход/исключение).
+pub fn discard_user_drafts_files_on(
+    conn: &Connection,
+    conv: i64,
+    user: i64,
+    now: i64,
+) -> Result<(), AppError> {
+    conn.execute(
+        "UPDATE attachments SET deleted_at_utc = ?1 \
+         WHERE parent_kind = 'im_draft' AND parent_id = ?2 AND uploaded_by_user_id = ?3 \
+           AND deleted_at_utc IS NULL",
+        params![now, conv, user],
+    )
+    .map_err(map_rusqlite)?;
+    delete_draft_on(conn, user, conv)?;
     Ok(())
 }
 

@@ -336,10 +336,7 @@ impl ImService {
                 let unified = text.replace("\r\n", "\n").replace('\r', "\n");
                 // GWR-03: невидимые управляющие символы вычищаются, а не отклоняют
                 // всю вставку; пустой результат — тот же отказ, что у пустого текста.
-                let cleaned: String = unified
-                    .chars()
-                    .filter(|c| !trackly_core::domain::im_doc::is_spoofing_char(*c))
-                    .collect();
+                let cleaned = trackly_core::domain::im_doc::strip_spoofing(&unified);
                 let body = normalize_text(&cleaned);
                 if body.is_empty() {
                     return Err(validation("text", "пустое сообщение"));
@@ -360,6 +357,7 @@ impl ImService {
         let pre_body_json = valid.canonical_json;
         let pre_body = valid.plain_text;
         let mentions = valid.mentions;
+        let attachment_ids = valid.attachment_ids;
         let reply_to_id = req.reply_to_id;
         let caller_is_admin = caller.role == Role::Admin;
         let client_id = client_msg_id.to_string();
@@ -510,6 +508,14 @@ impl ImService {
                 };
                 if let Some(rid) = reply_to_id {
                     repo.set_reply_to_on(&tx, id, rid)?;
+                }
+                // WR-03/D-03: каждый attachmentId привязывается к живому файлу черновика
+                // этого автора в этой беседе; иначе откат всей отправки.
+                for aid in &attachment_ids {
+                    if !im_ops::claim_draft_attachment_on(&tx, *aid, conversation_id, user_id, id)? {
+                        tracing::debug!(conversation_id, "im_send: вложение недоступно");
+                        return Err(validation("doc", "вложение недоступно"));
+                    }
                 }
                 let recipients = repo.active_member_ids_on(&tx, conversation_id)?;
                 let row = repo.get_message_on(&tx, id)?.ok_or(AppError::NotFound {
@@ -1027,14 +1033,30 @@ impl ImService {
             return Err(AppError::Forbidden);
         };
         let format = req.format.as_deref().unwrap_or("text");
-        if format != "text" {
+        if format != "text" && format != "doc" {
             return Err(validation("format", "Недопустимый формат черновика"));
         }
-        if req.body.chars().count() > IM_MAX_TEXT_CHARS {
-            return Err(validation("body", "черновик слишком длинный"));
-        }
+        let is_doc = format == "doc";
+        let (store_body, draft_empty) = if is_doc {
+            // Лимиты те же, что при отправке; привязка файлов проверяется только при отправке.
+            match validate_doc(&req.body) {
+                Ok(valid) => (valid.canonical_json, false),
+                // Пустой документ без медиа - это «нет черновика» (строка удаляется).
+                Err(e) if e.code == "empty_doc" => (String::new(), true),
+                Err(e) => {
+                    tracing::debug!(code = e.code, "im_draft_put: документ отклонён");
+                    return Err(validation("body", &e.message));
+                }
+            }
+        } else {
+            if req.body.chars().count() > IM_MAX_TEXT_CHARS {
+                return Err(validation("body", "черновик слишком длинный"));
+            }
+            (req.body.clone(), req.body.is_empty())
+        };
+        let draft_format: &'static str = if is_doc { "doc" } else { "text" };
         let conversation_id = req.conversation_id;
-        let body = req.body.clone();
+        let body = store_body;
         let repo = self.repo.clone();
         let now = self.clock.unix_seconds();
         let updated = self
@@ -1069,11 +1091,18 @@ impl ImService {
                 ) {
                     return Err(AppError::Forbidden);
                 }
-                let updated = if body.is_empty() {
+                let updated = if draft_empty {
                     im_ops::delete_draft_on(&tx, user_id, conversation_id)?;
                     now
                 } else {
-                    im_ops::upsert_draft_on(&tx, user_id, conversation_id, &body, "text", now)?;
+                    im_ops::upsert_draft_on(
+                        &tx,
+                        user_id,
+                        conversation_id,
+                        &body,
+                        draft_format,
+                        now,
+                    )?;
                     tx.query_row(
                         "SELECT updated_at_utc FROM im_drafts \
                          WHERE user_id = ?1 AND conversation_id = ?2",
