@@ -819,7 +819,7 @@ Plans:
 **Wave 3** *(blocked on Wave 2 completion)*
 
 - [x] 49-06-PLAN.md — DTO replyTo и attachments[], media_preview (D-06), тесты окна видимости
-- [ ] 49-07-PLAN.md — расширения TipTap: схема редактора внутри серверной, узлы mention/emoji/image/attachment
+- [x] 49-07-PLAN.md — расширения TipTap: схема редактора внутри серверной, узлы mention/emoji/image/attachment
 - [ ] 49-08-PLAN.md — набор Twemoji ~500, русский поиск, конверсия, атрибуция CC-BY 4.0
 - [ ] 49-12-PLAN.md — файлы черновика: лимиты, стор, чипы, подложка перетаскивания
 

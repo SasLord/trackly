@@ -25,9 +25,9 @@ See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 ## Current Position
 
 Phase: 49 (rich-editor) — EXECUTING
-Plan: 7 of 17
+Plan: 8 of 17
 Status: Executing Phase 49
-Last activity: 2026-12-10 -- Phase 49 plan 06 complete (replyTo, attachments[], media_preview D-06)
+Last activity: 2026-12-10 -- Phase 49 plan 07 complete (расширения TipTap, гейт схемы часть B)
 Last activity (prev2): 2026-12-10 -- Phase 49 context gathered (discuss, 22 D-NN)
 Last activity (prev): 2026-12-05 -- Phase 46 complete (verify passed 3/3)
 Resume: `/gsd-plan-phase 49` (контекст 49 собран 2026-12-10); по Фазе 48 по-прежнему открыто: верификация/закрытие как human_needed и `/gsd-secure-phase 48`
