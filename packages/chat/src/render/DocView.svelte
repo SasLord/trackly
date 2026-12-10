@@ -287,6 +287,30 @@
   .doc :global(.li + .li) {
     margin-top: 4px;
   }
+  /* Нумерация: счётчик list-item браузера сам сбрасывается на каждом ol и учитывает start, поэтому
+     многоуровневый счётчик даёт 1., 1.1., 1.2., 2. без своих сбросов. Метка стоит абсолютно слева
+     от содержимого пункта: вёрстка не зависит от пробельных узлов и от float-меты сообщения.
+     У li остаётся display: list-item: при block счётчик list-item не растёт. */
+  .doc :global(ol.list) {
+    padding-left: 32px;
+    list-style: none;
+  }
+  .doc :global(ol.list > li.li) {
+    position: relative;
+    display: list-item;
+    list-style: none;
+  }
+  .doc :global(ol.list > li.li::before) {
+    content: counters(list-item, '.') '.';
+    position: absolute;
+    top: 0;
+    right: 100%;
+    padding-right: 6px;
+    color: var(--lk-text-2);
+    text-align: right;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
   .li :global(.p) {
     margin: 0;
   }

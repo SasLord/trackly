@@ -6,6 +6,9 @@
 //   [L1] путь редактор -> editorJsonToBody -> toWireDoc -> bodyToDoc не теряет и не переставляет
 //        узлы вложенного списка: форма дерева (тип, порядок детей, start) до и после совпадает;
 //        вложенный orderedList остаётся вторым ребёнком своего listItem.
+//   [L2] CSS-контракт нумерации в DocView.svelte (текст исходника без комментариев):
+//        counters(list-item, ".") на li::before, list-style: none у ol, у li display: list-item
+//        (block/flex/inline* обнуляют счётчик list-item), ни одного {@html}.
 // Ограничение: проверяется структура и текст исходников, не пиксели; вид ленты и редактора
 // закрывает UAT плана 49-23.
 //
@@ -18,6 +21,7 @@ import { gateMain, installHarness, PKGS, UI } from './_rune-harness.mjs';
 
 const TAG = '[check-chat-markup]';
 const REL_W = '../../packages/chat/src/doc/wireDoc.ts';
+const REL_DV = '../../packages/chat/src/render/DocView.svelte';
 
 /** Форма дерева: тип, start и порядок детей (без текстов). */
 function shape(n) {
@@ -58,6 +62,42 @@ async function runCases(overrides) {
     const back = JSON.stringify(shape(wire.bodyToDoc(r.body)));
     if (back !== want) bad.push(`[L1] ${c.name} (bodyToDoc): форма ${back} != ${want}`);
   }
+  bad.push(...docViewCases(overrides));
+  return bad;
+}
+
+/** [L2] Текстовый разбор DocView.svelte: мутант подменяется через overrides (якорь уникален). */
+function docViewCases(overrides) {
+  const bad = [];
+  let src = fs.readFileSync(path.join(PKGS, 'chat/src/render/DocView.svelte'), 'utf8');
+  for (const [from, to] of overrides[path.join(UI, 'src', REL_DV)] ?? []) {
+    if (src.split(from).length - 1 !== 1) bad.push(`[CRASH] якорь L2 не уникален: ${from}`);
+    src = src.replace(from, to);
+  }
+  const code = src
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .split('\n')
+    .filter((l) => !/^\s*\/\//.test(l))
+    .join('\n');
+  const count = (re) => (code.match(re) ?? []).length;
+  if (count(/counters\(list-item,\s*["']\.["']\)/g) !== 1)
+    bad.push('[L2] нет ровно одного counters(list-item, ".")');
+  if (count(/\{@html/g) !== 0) bad.push('[L2] в DocView есть {@html}');
+  const style = code.slice(code.indexOf('<style'));
+  const rules = [...style.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({
+    sel: m[1].trim(),
+    body: m[2],
+  }));
+  const olRules = rules.filter((r) => /\bol\b/.test(r.sel) && !/\bli\b/.test(r.sel));
+  if (!olRules.some((r) => /list-style:\s*none/.test(r.body)))
+    bad.push('[L2] у ol нет list-style: none');
+  const liRules = rules.filter((r) => /\bli\b/.test(r.sel) && !/::before/.test(r.sel));
+  if (!liRules.some((r) => /display:\s*list-item\s*;/.test(r.body)))
+    bad.push('[L2] у li нет display: list-item');
+  for (const r of liRules) {
+    const d = /display:\s*([a-z-]+)/.exec(r.body);
+    if (d && d[1] !== 'list-item') bad.push(`[L2] у «${r.sel}» display: ${d[1]} вместо list-item`);
+  }
   return bad;
 }
 
@@ -82,6 +122,27 @@ const MUTANTS = [
     from: "orderedList: ['start'],",
     to: 'orderedList: [],',
     expect: 'L1',
+  },
+  {
+    name: 'counters -> counter (нет многоуровневости)',
+    file: REL_DV,
+    from: "counters(list-item, '.')",
+    to: "counter(list-item, '.')",
+    expect: 'L2',
+  },
+  {
+    name: 'ol без list-style: none',
+    file: REL_DV,
+    from: 'padding-left: 32px;\n    list-style: none;',
+    to: 'padding-left: 32px;',
+    expect: 'L2',
+  },
+  {
+    name: 'li получает display: block',
+    file: REL_DV,
+    from: 'display: list-item;',
+    to: 'display: block;',
+    expect: 'L2',
   },
 ];
 
