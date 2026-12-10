@@ -63,6 +63,7 @@ export const ICONS = {
   ],
   code: [p('M7 6l-4 4 4 4M13 6l4 4-4 4')],
   'code-block': [p('M3.5 4.5h13v11h-13zM8 8l-2 2 2 2M12 8l2 2-2 2')],
+  reply: [p('M8.5 4L3.5 9l5 5M3.5 9H12a4.5 4.5 0 0 1 4.5 4.5V16')],
   'chevron-down': [p('M5 8l5 5 5-5')],
 } as const satisfies Record<string, readonly IconNode[]>;
 

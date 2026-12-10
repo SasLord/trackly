@@ -33,6 +33,7 @@ import {
 } from './drafts.svelte';
 import { ingestLocal } from './messages.svelte';
 import { subscribeResync } from './realtime.svelte';
+import { clearReply, currentReplyId } from './reply.svelte';
 
 /** Сколько открытие беседы ждёт сверку, если сети нет. */
 export const RECONCILE_WAIT_MS = 3000;
@@ -52,6 +53,8 @@ export interface PendingMessage {
   sentStamp: number;
   /** Запись легла в хранилище: её исчезновение значит, что текст забрала другая вкладка. */
   stored: boolean;
+  /** Оригинал ответа (RTE-06): уходит в im_send как replyToId; null — обычное сообщение. */
+  replyToId: number | null;
 }
 
 interface StoredRecord {
@@ -253,6 +256,7 @@ async function deliver(
           conversationId: item.conversationId,
           clientMsgId: item.clientMsgId,
           doc: item.text,
+          ...(item.replyToId !== null ? { replyToId: item.replyToId } : {}),
         });
       },
       { delaysMs: CHAT_RETRY_DELAYS_MS, sleep, isRetryable: isRetryableForChat },
@@ -276,6 +280,10 @@ async function deliver(
   if (message && typeof message === 'object') ingestLocal(message);
   sentHooks.get(item.clientMsgId)?.();
   sentHooks.delete(item.clientMsgId);
+  // Ответ снимается, только если выбран всё тот же оригинал: новый выбор отправка не стирает.
+  if (item.replyToId !== null && currentReplyId(item.conversationId) === item.replyToId) {
+    clearReply(item.conversationId);
+  }
   clearAfterSend(item.conversationId, item.sentStamp);
 }
 
@@ -315,6 +323,8 @@ export function send(
   const userId = uid();
   tabChannel();
   storeAdd({ clientMsgId, conversationId, text, createdAtSec });
+  // Оригинал запоминается в момент отправки: дальше беседа может выбрать другой ответ.
+  const replyToId = currentReplyId(conversationId);
   const snap = beginSend(conversationId, text);
   if (snap.text === '') {
     storeRemove(userId, [clientMsgId]);
@@ -330,6 +340,7 @@ export function send(
     createdAtSec,
     sentStamp: snap.stamp,
     stored: isStored(userId, clientMsgId),
+    replyToId,
   };
   chatPending.items.push(item);
   enqueue(item, snap.ready);

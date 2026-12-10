@@ -710,8 +710,8 @@ const MUTANTS = [
   {
     name: 'новый clientMsgId на попытку',
     file: PND,
-    from: '          clientMsgId: item.clientMsgId,\n          doc: item.text,\n        });',
-    to: '          clientMsgId: item.clientMsgId + String(Math.random()).slice(2, 6),\n          doc: item.text,\n        });',
+    from: '          clientMsgId: item.clientMsgId,\n          doc: item.text,',
+    to: '          clientMsgId: item.clientMsgId + String(Math.random()).slice(2, 6),\n          doc: item.text,',
     expect: 'S1',
   },
   {

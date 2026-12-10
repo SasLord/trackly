@@ -25,6 +25,8 @@
     startChatDraftFiles,
   } from '../stores/draftFiles.svelte';
   import { chatPending, clearSendError, send } from '../stores/pending.svelte';
+  import { chatReply } from '../stores/reply.svelte';
+  import ReplyBar from './ReplyBar.svelte';
 
   // Поле ввода беседы: редактор TipTap (UI-SPEC §9.1, §15; CHT-09, CHT-10, RTE-01, RTE-04, RTE-05,
   // RTE-07, RTE-08). Тело черновика — документ (drafts.setDoc), отправка — send(id): очистка поля
@@ -132,6 +134,17 @@
     a.setContent(bodyToDoc(v));
   });
 
+  // Выбран новый ответ: фокус уходит в редактор (RTE-06). Только DOM, в сторы не пишет.
+  let lastReplyId: number | null = null;
+  $effect(() => {
+    const id = chatReply.byConversation[conversationId]?.id ?? null;
+    const a = api;
+    untrack(() => {
+      if (id !== null && id !== lastReplyId) a?.focus();
+      lastReplyId = id;
+    });
+  });
+
   function toggleAa(): void {
     aaOpen = !aaOpen;
     getStorage().set(AA_KEY, aaOpen ? '1' : '0');
@@ -187,6 +200,7 @@
 <div class="composer" bind:this={composerEl}>
   <DropOverlay target={dropTarget} {conversationId} />
   <div class="box" class:off={disabled}>
+    <ReplyBar {conversationId} onclear={() => api?.focus()} />
     <AttachmentChips
       {conversationId}
       insertedIds={edState.insertedIds}
