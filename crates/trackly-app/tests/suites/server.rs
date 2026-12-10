@@ -41,6 +41,8 @@ mod im_pins;
 mod im_read;
 #[path = "../im_read_only.rs"]
 mod im_read_only;
+#[path = "../im_reply.rs"]
+mod im_reply;
 #[path = "../im_rooms.rs"]
 mod im_rooms;
 #[path = "../im_session_revocation.rs"]

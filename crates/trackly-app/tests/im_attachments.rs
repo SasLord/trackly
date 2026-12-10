@@ -282,3 +282,85 @@ async fn empty_doc_draft_keeps_draft_files() {
         assert!(!state(&w.ctx, aid).await.2, "файл черновика жив (D-04)");
     })
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn history_and_send_outcome_carry_attachment_metadata() {
+    timed!(async {
+        let w = world().await;
+        let who = ident(w.ivanov, Role::Employee);
+        let aid = put_file(&w.ctx, &who, w.conv, 6).await;
+        let (st, r) = send_doc(&w, &w.ck_i, w.conv, "m-0007", &media_doc(&[aid])).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        let sent = &r["message"]["attachments"][0];
+        assert_eq!(sent["id"], json!(aid), "{r}");
+        let mid = r["message"]["id"].as_i64().unwrap();
+        let ck_p = cookie(&w.ctx, w.petrov, Role::Employee).await;
+        let (st, h) = post(
+            &w.ctx,
+            "im_history",
+            &ck_p,
+            json!({ "conversationId": w.conv, "limit": 50 }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{h}");
+        let m = h["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["id"] == json!(mid))
+            .expect("сообщение");
+        let a = &m["attachments"][0];
+        assert_eq!(a["id"], json!(aid));
+        assert_eq!(a["name"], json!("фото.png"));
+        assert_eq!(a["mime"], json!("image/png"));
+        assert!(a["size"].as_i64().unwrap() > 0);
+        assert_eq!(a["hasThumb"], json!(true));
+        // sync несёт то же.
+        let (st, s) = post(
+            &w.ctx,
+            "im_sync",
+            &ck_p,
+            json!({ "cursors": [{ "conversationId": w.conv, "rev": 0 }] }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{s}");
+        assert!(s.to_string().contains("\"attachments\":[{"), "{s}");
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn reader_outside_window_gets_neither_message_nor_attachments() {
+    timed!(async {
+        let w = world().await;
+        let who = ident(w.ivanov, Role::Employee);
+        let aid = put_file(&w.ctx, &who, w.conv, 7).await;
+        let (st, r) = send_doc(&w, &w.ck_i, w.conv, "m-0008", &media_doc(&[aid])).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        let from = r["message"]["seq"].as_i64().unwrap() + 1;
+        let (conv, p) = (w.conv, w.petrov);
+        w.ctx
+            .writer
+            .execute(move |conn| {
+                conn.execute(
+                    "UPDATE im_members SET visible_from_seq = ?3 \
+                     WHERE conversation_id = ?1 AND user_id = ?2",
+                    rusqlite::params![conv, p, from],
+                )
+                .map_err(map_rusqlite)?;
+                Ok(())
+            })
+            .await
+            .expect("window");
+        let ck_p = cookie(&w.ctx, w.petrov, Role::Employee).await;
+        let (st, h) = post(
+            &w.ctx,
+            "im_history",
+            &ck_p,
+            json!({ "conversationId": w.conv, "limit": 50 }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{h}");
+        assert!(!h.to_string().contains("фото.png"), "утечка: {h}");
+        assert!(h["messages"].as_array().unwrap().is_empty(), "{h}");
+    })
+}
