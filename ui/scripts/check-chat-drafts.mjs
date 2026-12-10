@@ -18,7 +18,9 @@
 //   [T9] 403 на черновик: копия снята, повторов нет, список перечитан (WR-10);
 //   [T10] отставание часов ПК не уничтожает копию; версия с другого места её вытесняет (WR-11);
 //        копии другой вкладки в общем ключе целы (WR-13);
-//   [T6] restoreText / pickInitial; открытие берёт новейшую из локальной и серверной версий.
+//   [T6] restoreText / pickInitial; открытие берёт новейшую из локальной и серверной версий;
+//   [T11] checkAddFiles (фаза 49-12, D-01/D-02): лимит 10 файлов с учётом уже загруженных, граница размера,
+//        пустой файл, порядок проверок (размер раньше количества).
 // Ограничение: реальный localStorage, фокус и рендер редактора — только в приложении (UNVERIFIED до Плана 33).
 //
 // Usage: node scripts/check-chat-drafts.mjs [--selftest]
@@ -31,6 +33,7 @@ const TAG = '[check-chat-drafts]';
 const DRF = '../../packages/chat/src/stores/drafts.svelte.ts';
 const STO = '../../packages/chat/src/storage.ts';
 const MRG = '../../packages/chat/src/policies/draftMerge.ts';
+const LIM = '../../packages/chat/src/policies/attachmentLimits.ts';
 
 const STUBS = {
   '@trackly/transport/ws': `export function onWsEvent(h) { const s = globalThis.__h.ws; s.add(h); return () => s.delete(h); }
@@ -461,6 +464,48 @@ async function runCases(overrides) {
   );
   scoped.resetUserScoped();
 
+  // T11: клиентская подсказка лимитов файлов (D-01, D-02)
+  {
+    const lim = await import(pkgUrl('chat', 'policies/attachmentLimits.ts'));
+    const MAXB = 5 * 1024 * 1024;
+    const mk = (n, size = 100) => Array.from({ length: n }, (_, i) => ({ name: `f${i}.txt`, size }));
+    const codes = (r) => r.rejected.map((x) => x.code).join(',');
+    let r = lim.checkAddFiles({ existing: 0, incoming: mk(10), maxBytes: MAXB });
+    expect('T11', r.accepted.length === 10 && r.rejected.length === 0, `10 из 10: ${r.accepted.length}/${r.rejected.length}`);
+    r = lim.checkAddFiles({ existing: 0, incoming: mk(11), maxBytes: MAXB });
+    expect(
+      'T11',
+      r.accepted.length === 10 && codes(r) === 'too_many' && r.rejected[0].name === 'f10.txt',
+      `11-й файл: ${r.accepted.length} ${codes(r)}`,
+    );
+    expect(
+      'T11',
+      r.rejected[0]?.text === 'Не больше 10 файлов в сообщении',
+      `текст too_many: ${r.rejected[0]?.text}`,
+    );
+    r = lim.checkAddFiles({ existing: 3, incoming: mk(9), maxBytes: MAXB });
+    expect(
+      'T11',
+      r.accepted.length === 7 && r.rejected.length === 2 && r.accepted[0].name === 'f0.txt',
+      `3 + 9: принято ${r.accepted.length}, отклонено ${r.rejected.length}`,
+    );
+    r = lim.checkAddFiles({ existing: 0, incoming: mk(1, MAXB), maxBytes: MAXB });
+    expect('T11', r.accepted.length === 1, 'файл ровно maxBytes должен приниматься');
+    r = lim.checkAddFiles({ existing: 0, incoming: mk(1, MAXB + 1), maxBytes: MAXB });
+    expect('T11', r.accepted.length === 0 && codes(r) === 'too_large', `maxBytes+1: ${codes(r)}`);
+    expect(
+      'T11',
+      /больше 5 МБ/.test(r.rejected[0]?.text ?? ''),
+      `текст too_large: ${r.rejected[0]?.text}`,
+    );
+    r = lim.checkAddFiles({ existing: 0, incoming: mk(1, 0), maxBytes: MAXB });
+    expect('T11', r.accepted.length === 0 && codes(r) === 'empty', `пустой файл: ${codes(r)}`);
+    r = lim.checkAddFiles({ existing: 10, incoming: mk(1, MAXB + 1), maxBytes: MAXB });
+    expect('T11', codes(r) === 'too_large', `размер раньше количества: ${codes(r)}`);
+    r = lim.checkAddFiles({ existing: 10, incoming: mk(1), maxBytes: MAXB });
+    expect('T11', codes(r) === 'too_many', `10 существующих + 1: ${codes(r)}`);
+  }
+
   stopDrafts();
   stopConv();
   return bad;
@@ -628,6 +673,34 @@ const MUTANTS = [
     from: '  const obj = readStored(id);\n  edit(obj);',
     to: '  const obj: StoredDrafts = {};\n  for (const [c, l] of local) obj[String(c)] = l;\n  edit(obj);',
     expect: 'T10',
+  },
+  {
+    name: 'лимит не учитывает уже загруженные файлы',
+    file: LIM,
+    from: 'args.existing + accepted.length >= DRAFT_MAX_FILES',
+    to: 'accepted.length >= DRAFT_MAX_FILES',
+    expect: 'T11',
+  },
+  {
+    name: 'граница размера включает maxBytes',
+    file: LIM,
+    from: 'f.size > args.maxBytes',
+    to: 'f.size >= args.maxBytes',
+    expect: 'T11',
+  },
+  {
+    name: 'количество проверяется раньше размера',
+    file: LIM,
+    from: 'args.maxBytes > 0 && f.size > args.maxBytes',
+    to: 'args.existing + accepted.length < DRAFT_MAX_FILES && args.maxBytes > 0 && f.size > args.maxBytes',
+    expect: 'T11',
+  },
+  {
+    name: 'граница количества сдвинута на единицу',
+    file: LIM,
+    from: 'accepted.length >= DRAFT_MAX_FILES',
+    to: 'accepted.length > DRAFT_MAX_FILES',
+    expect: 'T11',
   },
 ];
 
