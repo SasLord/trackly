@@ -114,7 +114,7 @@
 | 46. Дизайн-прототипы чата и Link | v1.5 | 16/16 | Complete | 2026-12-05 |
 | 47. Чат — серверная модель | v1.5 | 18/18 | Complete    | 2026-12-08 |
 | 48. Чат — UI-ядро (браузер) | v1.5 | 32/33 | In Progress|  |
-| 49. Редактор, эмодзи и вложения | v1.5 | 3/17 | In Progress|  |
+| 49. Редактор, эмодзи и вложения | v1.5 | 5/17 | In Progress|  |
 | 50. Операции над сообщениями | v1.5 | 0/? | Not started | - |
 | 51. Link — чат и уведомления | v1.5 | 0/? | Not started | - |
 | 52. Модерация, расследование и UAT на Windows | v1.5 | 0/? | Not started | - |
@@ -814,7 +814,7 @@ Plans:
 **Wave 2** *(blocked on Wave 1 completion)*
 
 - [x] 49-04-PLAN.md — im_send: WR-03, перенос вложений, doc-черновик, GWR-03, уборка файлов
-- [ ] 49-05-PLAN.md — toWireDoc, textToDoc, plainProjection, TipTap 3.35.0, гейт check-chat-editor-schema
+- [x] 49-05-PLAN.md — toWireDoc, textToDoc, plainProjection, TipTap 3.35.0, гейт check-chat-editor-schema
 
 **Wave 3** *(blocked on Wave 2 completion)*
 
