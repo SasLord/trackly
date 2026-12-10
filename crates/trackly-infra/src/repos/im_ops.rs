@@ -677,6 +677,46 @@ pub fn prefs_set_on(
     Ok(())
 }
 
+/// D-18: предел «часто используемых» эмодзи на пользователя.
+pub const EMOJI_RECENT_LIMIT: i64 = 24;
+
+/// Учитывает использование эмодзи и обрезает список до `EMOJI_RECENT_LIMIT`
+/// (вытесняются старейшие по `last_used_at_utc`, при равенстве — с меньшим `uses`).
+pub fn emoji_use_on(conn: &Connection, user: i64, emoji: &str, now: i64) -> Result<(), AppError> {
+    conn.execute(
+        "INSERT INTO im_emoji_recent (user_id, emoji, uses, last_used_at_utc) \
+         VALUES (?1, ?2, 1, ?3) \
+         ON CONFLICT (user_id, emoji) DO UPDATE SET uses = uses + 1, \
+           last_used_at_utc = excluded.last_used_at_utc",
+        params![user, emoji, now],
+    )
+    .map_err(map_rusqlite)?;
+    conn.execute(
+        "DELETE FROM im_emoji_recent WHERE user_id = ?1 AND emoji IN ( \
+           SELECT emoji FROM im_emoji_recent WHERE user_id = ?1 \
+           ORDER BY last_used_at_utc DESC, uses DESC, emoji LIMIT -1 OFFSET ?2)",
+        params![user, EMOJI_RECENT_LIMIT],
+    )
+    .map_err(map_rusqlite)?;
+    Ok(())
+}
+
+/// Список по убыванию `uses`, затем `last_used_at_utc`; до `EMOJI_RECENT_LIMIT`.
+pub fn emoji_recent_list_on(conn: &Connection, user: i64) -> Result<Vec<String>, AppError> {
+    let mut st = conn
+        .prepare(
+            "SELECT emoji FROM im_emoji_recent WHERE user_id = ?1 \
+             ORDER BY uses DESC, last_used_at_utc DESC, emoji LIMIT ?2",
+        )
+        .map_err(map_rusqlite)?;
+    let rows = st
+        .query_map(params![user, EMOJI_RECENT_LIMIT], |r| r.get::<_, String>(0))
+        .map_err(map_rusqlite)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(map_rusqlite)?;
+    Ok(rows)
+}
+
 /// D-14: «Убрать из списка» — только для вышедшего участника. `true`, если
 /// метка поставлена этим вызовом; повтор метку не меняет.
 pub fn hide_on(conn: &Connection, conv: i64, user: i64, now: i64) -> Result<bool, AppError> {

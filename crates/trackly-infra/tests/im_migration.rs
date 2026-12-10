@@ -175,6 +175,33 @@ fn migration_files_end_with_user_version() {
         last_line("V065__im_client_state.sql"),
         "PRAGMA user_version = 65;"
     );
+    assert_eq!(
+        last_line("V066__im_emoji_recent.sql"),
+        "PRAGMA user_version = 66;"
+    );
+}
+
+#[test]
+fn v066_emoji_recent_schema() {
+    let (conn, _d) = test_db();
+    let v: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert!(v >= 66, "user_version {v}");
+    assert_eq!(
+        cols(&conn, "im_emoji_recent"),
+        ["user_id", "emoji", "uses", "last_used_at_utc"]
+    );
+    conn.execute(
+        "INSERT INTO im_emoji_recent (user_id, emoji, last_used_at_utc) VALUES (1, 'a', 0)",
+        [],
+    )
+    .unwrap();
+    let dup = conn.execute(
+        "INSERT INTO im_emoji_recent (user_id, emoji, last_used_at_utc) VALUES (1, 'a', 1)",
+        [],
+    );
+    assert!(dup.is_err(), "PK (user_id, emoji)");
 }
 
 #[test]
