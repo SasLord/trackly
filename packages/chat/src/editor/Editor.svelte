@@ -1,0 +1,489 @@
+<script lang="ts" module>
+  import type { Editor as TipEditor } from '@tiptap/core';
+
+  /** Что Composer узнаёт о редакторе: для подсказки под полем, чипов файлов и кнопок. */
+  export interface EditorState {
+    empty: boolean;
+    inList: boolean;
+    inCodeBlock: boolean;
+    suggestOpen: boolean;
+    /** id картинок вставленных в текст (D-05). */
+    insertedIds: number[];
+  }
+
+  /** Команды редактора для Composer и панели «Aa» (план 15). */
+  export interface EditorApi {
+    focus(): void;
+    insertEmoji(char: string): void;
+    openMention(): void;
+    insertImage(attachmentId: number): void;
+    getJSON(): unknown;
+    clear(): void;
+    /** Заменить содержимое (restore, чужая правка); не порождает onDoc. */
+    setContent(doc: unknown): void;
+    isActive(name: string, attrs?: Record<string, unknown>): boolean;
+    /** Живой редактор для панели форматирования; null до монтирования и после destroy. */
+    instance(): TipEditor | null;
+  }
+</script>
+
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { Editor } from '@tiptap/core';
+  import { mergeAttributes } from '@tiptap/core';
+  import type { SuggestionProps } from '@tiptap/suggestion';
+  import { attachmentUrl } from '@trackly/attachments/api';
+  import { byChar, normalizeEmojiChar, svgUrl, type EmojiItem } from '../emoji/emojiSet';
+  import { composerKeyAction } from '../policies/composerKeys';
+  import { MENTION_ALL_LABEL, type MentionItem, type MentionMember } from '../policies/mentionList';
+  import { getChatHost } from '../host';
+  import { fetchMembers } from '../stores/membership.svelte';
+  import { useEmoji } from '../stores/emojiRecent.svelte';
+  import { Emoji } from './extensions/emoji';
+  import { EmojiAutoReplace } from './extensions/emojiAutoReplace';
+  import { EmojiSuggest } from './extensions/emojiSuggest';
+  import { EmojiSystem } from './extensions/emojiSystem';
+  import { AttachmentImage } from './extensions/image';
+  import { Limits } from './extensions/limits';
+  import { Linkify } from './extensions/linkify';
+  import { mentionSuggestExtension, openMentionList } from './extensions/mentionSuggest';
+  import { Paste } from './extensions/paste';
+  import { PhysicalKeys } from './extensions/physicalKeys';
+  import { buildExtensions } from './extensions/schema';
+  import EmojiSuggestList from './EmojiSuggestList.svelte';
+  import MentionList from './MentionList.svelte';
+
+  // Поверхность TipTap-редактора (Фаза 49, план 14). Editor создаётся в onMount и лежит в
+  // $state.raw: прокси руны над экземпляром ломает ProseMirror. Смену беседы делает
+  // {#key conversationId} в Composer: редактор пересоздаётся. Записей в сторы из $effect нет.
+  let {
+    conversationId,
+    isRoom,
+    placeholder,
+    disabled = false,
+    initialDoc,
+    onDoc,
+    onState,
+    onReady,
+    onSubmit,
+    onLinkShortcut = null,
+    onLimit = null,
+  }: {
+    conversationId: number;
+    isRoom: boolean;
+    placeholder: string;
+    disabled?: boolean;
+    initialDoc: unknown;
+    /** Документ изменился: JSON `editor.getJSON()` (чистку делает toWireDoc). */
+    onDoc: (json: unknown) => void;
+    onState: (s: EditorState) => void;
+    onReady: (api: EditorApi) => void;
+    /** Enter / Ctrl+Enter вне списка подсказок. */
+    onSubmit: () => void;
+    onLinkShortcut?: (() => void) | null;
+    onLimit?: ((reason: 'depth' | 'nodes') => void) | null;
+  } = $props();
+
+  let host: HTMLDivElement | undefined = $state();
+  let editor: TipEditor | null = $state.raw(null);
+  let empty = $state(true);
+
+  interface MentionUi {
+    items: MentionItem[];
+    index: number;
+    rect: globalThis.DOMRect | null;
+    command: (item: MentionItem) => void;
+  }
+  interface EmojiUi {
+    items: EmojiItem[];
+    index: number;
+    rect: globalThis.DOMRect | null;
+    command: (item: EmojiItem) => void;
+  }
+  let mention: MentionUi | null = $state(null);
+  let emojiList: EmojiUi | null = $state(null);
+  let members: MentionMember[] = $state([]);
+  let canAll = $state(false);
+
+  function emojiUrl(char: string): string {
+    const item = byChar.get(normalizeEmojiChar(char));
+    return item ? svgUrl(item.hex) : '';
+  }
+
+  /** Редакторская версия картинки в тексте: превью вложения по id (адрес собираем сами). */
+  const EditorImage = AttachmentImage.extend({
+    renderHTML({ node, HTMLAttributes }) {
+      const id = (node.attrs as { attachmentId: number | null }).attachmentId;
+      return [
+        'img',
+        mergeAttributes(HTMLAttributes, {
+          class: 'inline-image',
+          'data-attachment-id': String(id ?? ''),
+          alt: '',
+          src: id ? attachmentUrl(id, 'thumb') : '',
+        }),
+      ];
+    },
+  });
+
+  function publish(): void {
+    const ed = editor;
+    if (!ed) return;
+    const sel = ed.state.selection.$from;
+    const ids: number[] = [];
+    ed.state.doc.descendants((n) => {
+      if (n.type.name === 'image') {
+        const id = (n.attrs as { attachmentId: number | null }).attachmentId;
+        if (id) ids.push(id);
+      }
+      return true;
+    });
+    let inList = false;
+    for (let d = sel.depth; d > 0; d -= 1) {
+      const t = sel.node(d).type.name;
+      if (t === 'bulletList' || t === 'orderedList') inList = true;
+    }
+    empty = ed.isEmpty;
+    onState({
+      empty: ed.isEmpty,
+      inList,
+      inCodeBlock: sel.parent.type.name === 'codeBlock',
+      suggestOpen: mention !== null || emojiList !== null,
+      insertedIds: ids,
+    });
+  }
+
+  function listKeys<T>(
+    state: { items: T[]; index: number; command: (i: T) => void },
+    set: (index: number) => void,
+    close: () => void,
+    event: KeyboardEvent,
+  ): boolean {
+    const n = state.items.length;
+    if (event.key === 'Escape') {
+      close();
+      return true;
+    }
+    if (n === 0) return false;
+    if (event.key === 'ArrowDown') {
+      set((state.index + 1) % n);
+      return true;
+    }
+    if (event.key === 'ArrowUp') {
+      set((state.index - 1 + n) % n);
+      return true;
+    }
+    if (event.key === 'Enter' || event.key === 'Tab') {
+      state.command(state.items[state.index] as T);
+      return true;
+    }
+    return false;
+  }
+
+  function mentionRender() {
+    return {
+      onStart: (p: SuggestionProps<MentionItem, MentionItem>) => {
+        mention = { items: p.items, index: 0, rect: p.clientRect?.() ?? null, command: p.command };
+        publish();
+      },
+      onUpdate: (p: SuggestionProps<MentionItem, MentionItem>) => {
+        const keep = mention ? Math.min(mention.index, Math.max(p.items.length - 1, 0)) : 0;
+        mention = {
+          items: p.items,
+          index: keep,
+          rect: p.clientRect?.() ?? null,
+          command: p.command,
+        };
+      },
+      onKeyDown: ({ event }: { event: KeyboardEvent }) => {
+        const m = mention;
+        if (!m) return false;
+        return listKeys(
+          m,
+          (i) => (mention = { ...m, index: i }),
+          () => {
+            mention = null;
+            publish();
+          },
+          event,
+        );
+      },
+      onExit: () => {
+        mention = null;
+        publish();
+      },
+    };
+  }
+
+  function emojiRender() {
+    return {
+      onStart: (p: SuggestionProps<EmojiItem, EmojiItem>) => {
+        emojiList = {
+          items: p.items,
+          index: 0,
+          rect: p.clientRect?.() ?? null,
+          command: p.command,
+        };
+        publish();
+      },
+      onUpdate: (p: SuggestionProps<EmojiItem, EmojiItem>) => {
+        const keep = emojiList ? Math.min(emojiList.index, Math.max(p.items.length - 1, 0)) : 0;
+        emojiList = {
+          items: p.items,
+          index: keep,
+          rect: p.clientRect?.() ?? null,
+          command: p.command,
+        };
+      },
+      onKeyDown: ({ event }: { event: KeyboardEvent }) => {
+        const m = emojiList;
+        if (!m) return false;
+        return listKeys(
+          m,
+          (i) => (emojiList = { ...m, index: i }),
+          () => {
+            emojiList = null;
+            publish();
+          },
+          event,
+        );
+      },
+      onExit: () => {
+        emojiList = null;
+        publish();
+      },
+    };
+  }
+
+  onMount(() => {
+    const el = host;
+    if (!el) return;
+    let alive = true;
+    const me = getChatHost().userId();
+    if (isRoom) {
+      void fetchMembers(conversationId).then((list) => {
+        if (!alive || list === null) return;
+        members = list.map((m) => ({ userId: m.userId, fullName: m.fullName }));
+        canAll = list.some((m) => m.userId === me && m.role === 'creator');
+      });
+    }
+
+    const base = buildExtensions({ isRoom }).map((e) => {
+      const name = (e as { name: string }).name;
+      if (name === 'emoji') return Emoji.configure({ resolveUrl: emojiUrl });
+      if (name === 'image') return EditorImage;
+      return e;
+    });
+    const suggest = mentionSuggestExtension({
+      enabled: isRoom,
+      getMembers: () => members,
+      canMentionAll: () => canAll,
+      render: mentionRender,
+    });
+    const ed = new Editor({
+      element: el,
+      extensions: [
+        ...base,
+        Linkify,
+        Paste,
+        PhysicalKeys.configure({ onLinkShortcut }),
+        Limits.configure({ onLimit }),
+        EmojiAutoReplace,
+        EmojiSystem,
+        EmojiSuggest.configure({
+          onUse: (char) => void useEmoji(char),
+          render: emojiRender,
+        }),
+        ...(suggest ? [suggest] : []),
+      ],
+      content: initialDoc as never,
+      editable: !disabled,
+      editorProps: {
+        attributes: {
+          role: 'textbox',
+          'aria-multiline': 'true',
+          'aria-label': placeholder,
+        },
+        handleKeyDown: (view, event) => {
+          const sel = view.state.selection.$from;
+          let inList = false;
+          for (let d = sel.depth; d > 0; d -= 1) {
+            const t = sel.node(d).type.name;
+            if (t === 'bulletList' || t === 'orderedList') inList = true;
+          }
+          const action = composerKeyAction(event, {
+            inList,
+            inCodeBlock: sel.parent.type.name === 'codeBlock',
+            suggestOpen: mention !== null || emojiList !== null,
+          });
+          if (action === 'send' && !view.composing) {
+            event.preventDefault();
+            onSubmit();
+            return true;
+          }
+          // newline, continue, suggest, none: штатные клавиши редактора и списков подсказок.
+          return false;
+        },
+      },
+      onUpdate: ({ editor: e }) => onDoc(e.getJSON()),
+      onTransaction: () => publish(),
+    });
+    editor = ed;
+    publish();
+    onReady({
+      focus: () => ed.commands.focus('end'),
+      insertEmoji: (char) =>
+        void ed.chain().focus().insertContent({ type: 'emoji', attrs: { char } }).run(),
+      openMention: () => openMentionList(ed),
+      insertImage: (id) => void ed.chain().focus().insertAttachmentImage(id).run(),
+      getJSON: () => ed.getJSON(),
+      clear: () => void ed.commands.clearContent(false),
+      setContent: (doc) => void ed.commands.setContent(doc as never, { emitUpdate: false }),
+      isActive: (name, attrs) => ed.isActive(name, attrs),
+      instance: () => (ed.isDestroyed ? null : ed),
+    });
+    if (!disabled) ed.commands.focus('end');
+    return () => {
+      alive = false;
+      ed.destroy();
+      editor = null;
+    };
+  });
+
+  $effect(() => {
+    editor?.setEditable(!disabled);
+  });
+
+  function pickMention(item: MentionItem): void {
+    mention?.command(item);
+  }
+  function pickEmoji(item: EmojiItem): void {
+    emojiList?.command(item);
+  }
+</script>
+
+<div class="wrap">
+  <div class="host" bind:this={host}></div>
+  {#if empty}
+    <span class="ph" aria-hidden="true">{placeholder}</span>
+  {/if}
+  {#if mention}
+    <MentionList
+      items={mention.items}
+      index={mention.index}
+      rect={mention.rect}
+      allLabel={MENTION_ALL_LABEL}
+      onPick={pickMention}
+    />
+  {/if}
+  {#if emojiList}
+    <EmojiSuggestList
+      items={emojiList.items}
+      index={emojiList.index}
+      rect={emojiList.rect}
+      onPick={pickEmoji}
+    />
+  {/if}
+</div>
+
+<style>
+  .wrap {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    min-height: 32px;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .host {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  .host :global(.ProseMirror) {
+    outline: none;
+    min-height: 32px;
+    padding: 4px 0;
+    line-height: 24px;
+    color: var(--lk-text);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  .host :global(.ProseMirror p) {
+    margin: 0;
+  }
+
+  .host :global(.ProseMirror blockquote) {
+    margin: 4px 0;
+    padding-left: 12px;
+    border-left: 3px solid var(--lk-border-strong);
+    color: var(--lk-text-2);
+  }
+
+  .host :global(.ProseMirror ul),
+  .host :global(.ProseMirror ol) {
+    margin: 4px 0;
+    padding-left: 24px;
+  }
+
+  .host :global(.ProseMirror pre) {
+    margin: 4px 0;
+    padding: 8px 12px;
+    border-radius: var(--lk-radius-md);
+    background: var(--lk-sunken);
+    font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+    font-size: var(--lk-fs-caption);
+    line-height: 20px;
+  }
+
+  .host :global(.ProseMirror code) {
+    font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+    background: var(--lk-sunken);
+    border-radius: 4px;
+    padding: 0 4px;
+  }
+
+  .host :global(.ProseMirror pre code) {
+    background: transparent;
+    padding: 0;
+  }
+
+  .host :global(.ProseMirror a) {
+    color: var(--lk-accent);
+    text-decoration: underline;
+  }
+
+  .host :global(.ProseMirror .mention) {
+    padding: 0 4px;
+    border-radius: 4px;
+    background: var(--lk-accent-soft, var(--lk-sunken));
+    color: var(--lk-accent);
+  }
+
+  .host :global(.ProseMirror img.emoji) {
+    width: 20px;
+    height: 20px;
+    vertical-align: -4px;
+  }
+
+  .host :global(.ProseMirror img.inline-image) {
+    max-width: 240px;
+    max-height: 160px;
+    vertical-align: bottom;
+    border-radius: var(--lk-radius-md);
+  }
+
+  .ph {
+    position: absolute;
+    inset: 4px 0 auto 0;
+    line-height: 24px;
+    color: var(--lk-text-3);
+    pointer-events: none;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+</style>
