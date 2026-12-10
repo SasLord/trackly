@@ -2,12 +2,13 @@
 //
 // Фаза 49, план 12: файлы черновика сообщения (RTE-08, D-01..D-05). Источник правды — сервер:
 // после перезагрузки и на другом ПК чипы восстанавливаются из списка вложений `im_draft`
-// (владелец + беседа), localStorage не используется (D-03). Чип живёт, пока жив черновик:
+// (владелец + беседа), браузерное хранилище не используется (D-03). Чип живёт, пока жив черновик:
 // крестик удаляет вложение на сервере, отправка сообщения переносит файлы к нему (D-04).
 import { attachments, uploadAttachment } from '@trackly/attachments/api';
 import { rejectLine } from '@trackly/attachments/rejectText';
 import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
 import { checkAddFiles } from '../policies/attachmentLimits';
+import { fetchDraftFiles } from './draftFilesApi';
 import type { DraftFileChip } from '../types';
 import { subscribeResync } from './realtime.svelte';
 
@@ -91,7 +92,7 @@ export async function loadForConversation(conversationId: number): Promise<void>
   activeConversation = conversationId;
   const mine = epoch;
   try {
-    const dto = await attachments.list(PARENT_KIND, conversationId);
+    const dto = await fetchDraftFiles(conversationId);
     if (mine !== epoch) return;
     if (dto.maxSizeBytes > 0) chatDraftFiles.maxBytes = dto.maxSizeBytes;
     const local = chipsOf(conversationId).filter((c) => c.state !== 'ready');
@@ -136,7 +137,12 @@ function startUpload(conv: number, key: string, file: globalThis.File): void {
     patchChip(conv, key, {
       state: 'error',
       progress: 0,
-      errorText: rejectLine(file.name, res.rejectCode ?? 'network', file.size, chatDraftFiles.maxBytes),
+      errorText: rejectLine(
+        file.name,
+        res.rejectCode ?? 'network',
+        file.size,
+        chatDraftFiles.maxBytes,
+      ),
     });
   });
 }
@@ -233,4 +239,9 @@ export function startChatDraftFiles(): () => void {
     if (activeConversation !== null) void loadForConversation(activeConversation);
   });
   return off;
+}
+
+/** Можно ли повторить загрузку чипа (файл ещё в памяти; отклонённые клиентом повторять нечем). */
+export function canRetry(key: string): boolean {
+  return retryFiles.has(key);
 }
