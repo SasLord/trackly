@@ -20,14 +20,21 @@
 //        стора прерывается событием online; isRetryableForChat по таблице;
 //   [S11] composerKeyAction/canSend (простое поле ввода, план 23): Enter отправляет, Shift+Enter —
 //        новая строка, при IME-композиции (isComposing, keyCode 229) Enter не отправляет; пустое
-//        и длиннее 20000 знаков не отправляется.
+//        и длиннее 20000 знаков не отправляется;
+//        с контекстом редактора (фаза 49, D-11): в списке и блоке кода Enter продолжает блок,
+//        Ctrl/Cmd+Enter отправляет везде, при подсказках клавиши уходят им;
+//   [S13] physicalShortcut (D-11): Ctrl+Б/И/П/Л/Я/Н по event.code на кириллице; на ASCII-раскладке
+//        и при IME-композиции (isComposing, keyCode 229) — null;
+//   [S14] markdown-сокращения (D-08): у bold/italic/code/strike/списков/heading/blockquote/codeBlock
+//        есть addInputRules (настоящий buildExtensions, разворот StarterKit).
 // Ограничение: настоящая сеть, WebSocket и localStorage — только в приложении (UNVERIFIED до Плана 33).
 //
 // Usage: node scripts/check-chat-send.mjs [--selftest]
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { gateMain, installHarness, pkgUrl, until, UI } from './_rune-harness.mjs';
+import { pathToFileURL } from 'node:url';
+import { gateMain, installHarness, pkgUrl, PKGS, until, UI } from './_rune-harness.mjs';
 
 const TAG = '[check-chat-send]';
 const PND = '../../packages/chat/src/stores/pending.svelte.ts';
@@ -482,6 +489,109 @@ async function runCases(overrides) {
     'сверх лимита отправляется',
   );
 
+  // S11: контекст редактора (фаза 49)
+  const ctx = (o) => ({ inList: false, inCodeBlock: false, suggestOpen: false, ...o });
+  const kc = (o, c) =>
+    ck.composerKeyAction({ key: 'Enter', shiftKey: false, isComposing: false, ...o }, c);
+  expect('S11', kc({}, ctx({})) === 'send', 'Enter с пустым контекстом не отправляет');
+  expect('S11', kc({}, ctx({ inList: true })) === 'continue', 'Enter в списке не продолжает блок');
+  expect(
+    'S11',
+    kc({}, ctx({ inCodeBlock: true })) === 'continue',
+    'Enter в блоке кода не продолжает блок',
+  );
+  expect(
+    'S11',
+    kc({ ctrlKey: true }, ctx({ inList: true })) === 'send' &&
+      kc({ metaKey: true }, ctx({ inCodeBlock: true })) === 'send',
+    'Ctrl/Cmd+Enter не отправляет в списке и коде',
+  );
+  expect(
+    'S11',
+    kc({ shiftKey: true }, ctx({ inList: true })) === 'newline',
+    'Shift+Enter в списке не перенос строки',
+  );
+  expect(
+    'S11',
+    kc({ isComposing: true }, ctx({ inList: true })) === 'none',
+    'Enter в списке при IME-композиции действует',
+  );
+  expect(
+    'S11',
+    kc({}, ctx({ suggestOpen: true })) === 'suggest' &&
+      kc({ key: 'Escape' }, ctx({ suggestOpen: true })) === 'suggest' &&
+      kc({ key: 'ArrowDown' }, ctx({ suggestOpen: true })) === 'suggest' &&
+      kc({ key: 'ArrowDown' }, ctx({})) === 'none',
+    'клавиши подсказок',
+  );
+
+  // S13: физические клавиши
+  const ps = (o) => ck.physicalShortcut({ key: 'x', shiftKey: false, isComposing: false, ...o });
+  const cyr = [
+    ['и', 'KeyB', 'bold'],
+    ['ш', 'KeyI', 'italic'],
+    ['г', 'KeyU', 'underline'],
+    ['л', 'KeyK', 'link'],
+    ['я', 'KeyZ', 'undo'],
+    ['н', 'KeyY', 'redo'],
+  ];
+  for (const [key, code, want] of cyr) {
+    expect(
+      'S13',
+      ps({ key, code, ctrlKey: true }) === want && ps({ key, code, metaKey: true }) === want,
+      `Ctrl/Cmd+${key} (${code}) не даёт ${want}`,
+    );
+    expect('S13', ps({ key, code }) === null, `${key} без Ctrl действует`);
+    expect(
+      'S13',
+      ps({ key, code, ctrlKey: true, isComposing: true }) === null,
+      `${key} действует при isComposing`,
+    );
+    expect(
+      'S13',
+      ps({ key, code, ctrlKey: true, keyCode: 229 }) === null,
+      `${key} действует при keyCode 229`,
+    );
+  }
+  expect(
+    'S13',
+    ps({ key: 'я', code: 'KeyZ', ctrlKey: true, shiftKey: true }) === 'redo',
+    'Ctrl+Shift+Я не повтор',
+  );
+  expect(
+    'S13',
+    ps({ key: 'b', code: 'KeyB', ctrlKey: true }) === null &&
+      ps({ key: 'B', code: 'KeyB', ctrlKey: true }) === null,
+    'ASCII-раскладку обрабатывает штатный keymap, а не physicalShortcut',
+  );
+  expect('S13', ps({ key: 'я', code: 'KeyQ', ctrlKey: true }) === null, 'чужая клавиша действует');
+
+  // S14: markdown-сокращения (D-08)
+  const core = await import(
+    pathToFileURL(path.join(PKGS, 'chat/node_modules/@tiptap/core/dist/index.js')).href
+  );
+  const sch = await import(pkgUrl('chat', 'editor/extensions/schema.ts'));
+  const flat = core.flattenExtensions(sch.buildExtensions({ isRoom: true }));
+  for (const name of [
+    'bold',
+    'italic',
+    'code',
+    'strike',
+    'bulletList',
+    'orderedList',
+    'heading',
+    'blockquote',
+    'codeBlock',
+  ]) {
+    const e = flat.find((x) => x.name === name);
+    expect('S14', e !== undefined, `расширение ${name} выпало из редактора`);
+    expect(
+      'S14',
+      e !== undefined && typeof core.getExtensionField(e, 'addInputRules') === 'function',
+      `у ${name} нет addInputRules (markdown-сокращение D-08)`,
+    );
+  }
+
   scoped.resetUserScoped();
   stopDrafts();
   return bad;
@@ -674,6 +784,57 @@ const MUTANTS = [
     from: "  if (text.trim() === '') return false;\n",
     to: '',
     expect: 'S11',
+  },
+  {
+    name: 'physicalShortcut не смотрит на композицию',
+    file: KEY,
+    from: '  if (e.isComposing || e.keyCode === 229) return null;\n',
+    to: '',
+    expect: 'S13',
+  },
+  {
+    name: 'перестановка: Ctrl проверяется после чтения code',
+    file: KEY,
+    edits: [
+      ['  if (!(e.ctrlKey || e.metaKey)) return null;\n', ''],
+      ['  return action;\n', '  return action;\n  if (!(e.ctrlKey || e.metaKey)) return null;\n'],
+    ],
+    expect: 'S13',
+  },
+  {
+    name: 'ASCII-раскладка перехватывается',
+    file: KEY,
+    from: '  if (/^[A-Za-z]$/u.test(e.key)) return null;\n',
+    to: '',
+    expect: 'S13',
+  },
+  {
+    name: 'контекст списка не учитывается',
+    file: KEY,
+    from: "    if ((ctx.inList || ctx.inCodeBlock) && !e.shiftKey) return 'continue';",
+    to: "    if (ctx.inCodeBlock && !e.shiftKey) return 'continue';",
+    expect: 'S11',
+  },
+  {
+    name: 'Ctrl+Enter в списке не отправляет',
+    file: KEY,
+    from: "    if (e.ctrlKey || e.metaKey) return 'send';\n",
+    to: '',
+    expect: 'S11',
+  },
+  {
+    name: 'подсказки не перехватывают клавиши',
+    file: KEY,
+    from: "  if (ctx?.suggestOpen && SUGGEST_KEYS.has(e.key) && !e.isComposing && e.keyCode !== 229)\n    return 'suggest';\n",
+    to: '',
+    expect: 'S11',
+  },
+  {
+    name: 'markdown-правила bold выключены',
+    file: '../../packages/chat/src/editor/extensions/schema.ts',
+    from: '      horizontalRule: false,\n',
+    to: '      horizontalRule: false,\n      bold: false,\n',
+    expect: 'S14',
   },
 ];
 
