@@ -18,6 +18,8 @@ export function rejectLine(name: string, code: string, size: number, maxBytes: n
       return `«${name}» — не удалось преобразовать фото HEIC. Сохраните его в JPEG и приложите снова.`;
     case 'forbidden':
       return `«${name}» — нет доступа к карточке или она удалена.`;
+    case 'too_many':
+      return 'Не больше 10 файлов в сообщении';
     default:
       return `«${name}» — не удалось загрузить. Проверьте подключение и попробуйте ещё раз.`;
   }

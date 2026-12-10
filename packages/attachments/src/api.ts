@@ -84,7 +84,7 @@ function rejected(code: string): AttachmentUploadDto {
 
 /**
  * Загрузка одного файла. Не бросает: отказ приходит в `rejectCode`
- * (`too_large`, `empty`, `type_not_allowed`, `heic_failed`, `forbidden`,
+ * (`too_large`, `empty`, `type_not_allowed`, `heic_failed`, `forbidden`, `too_many`,
  * а для транспортных сбоев `network` / `forbidden`).
  */
 export async function uploadAttachment(

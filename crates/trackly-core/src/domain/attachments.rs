@@ -19,7 +19,16 @@ pub enum ParentKind {
     Cartridge,
     /// Черновик сообщения чата (41.5): файл до отправки сообщения.
     MessageDraft,
+    /// Файл в черновике сообщения чата (Фаза 49, D-03): родитель — беседа,
+    /// файл виден только автору.
+    ImDraft,
+    /// Файл отправленного сообщения чата (Фаза 49): читает участник беседы
+    /// в окне видимости.
+    ImMessage,
 }
+
+/// Максимум живых файлов черновика пары (пользователь, беседа) (D-02).
+pub const IM_DRAFT_MAX_FILES: usize = 10;
 
 impl ParentKind {
     pub fn as_str(self) -> &'static str {
@@ -28,6 +37,8 @@ impl ParentKind {
             ParentKind::Device => "device",
             ParentKind::Cartridge => "cartridge",
             ParentKind::MessageDraft => "message_draft",
+            ParentKind::ImDraft => "im_draft",
+            ParentKind::ImMessage => "im_message",
         }
     }
 
@@ -39,6 +50,8 @@ impl ParentKind {
             "device" => Some(ParentKind::Device),
             "cartridge" => Some(ParentKind::Cartridge),
             "message_draft" => Some(ParentKind::MessageDraft),
+            "im_draft" => Some(ParentKind::ImDraft),
+            "im_message" => Some(ParentKind::ImMessage),
             _ => None,
         }
     }
@@ -52,6 +65,8 @@ pub enum RejectCode {
     TypeNotAllowed,
     HeicFailed,
     Forbidden,
+    /// Больше `IM_DRAFT_MAX_FILES` файлов в черновике (D-02).
+    TooMany,
 }
 
 impl RejectCode {
@@ -62,6 +77,7 @@ impl RejectCode {
             RejectCode::TypeNotAllowed => "type_not_allowed",
             RejectCode::HeicFailed => "heic_failed",
             RejectCode::Forbidden => "forbidden",
+            RejectCode::TooMany => "too_many",
         }
     }
 }
@@ -99,6 +115,8 @@ mod tests {
             ParentKind::Device,
             ParentKind::Cartridge,
             ParentKind::MessageDraft,
+            ParentKind::ImDraft,
+            ParentKind::ImMessage,
         ] {
             assert_eq!(ParentKind::parse(k.as_str()), Some(k));
         }
