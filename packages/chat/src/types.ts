@@ -76,6 +76,11 @@ export interface ImDraft {
   updatedAtUtc: number;
 }
 
+/** «Часто используемые» эмодзи пользователя (D-18): по убыванию частоты. */
+export interface ImEmojiRecent {
+  items: string[];
+}
+
 export interface ImPerson {
   userId: number;
   fullName: string;

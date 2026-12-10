@@ -13,7 +13,8 @@
 //   [C1] convertSystemEmoji: набор -> emoji, флаг/оттенок/ZWJ-семья остаются text (D-17),
 //        FE0F-вариант нормализуется;
 //   [C2] emoticonAt: `:)` после начала/пробела; `8)`, `1)`, `http:/`, `a:)` не заменяются;
-//   [C3] shouldOpenColonSuggest: «:ог» да; «12:30», «http:», «:о», «a:ог» нет.
+//   [C3] shouldOpenColonSuggest: «:ог» да; «12:30», «http:», «:о», «a:ог» нет;
+//   [R1] bumpRecent: поднятие, без дубля, обрезка до 24 (D-18).
 // Ограничение: чистые функции и файлы; окно эмодзи и вставка в редактор проверяются в приложении.
 // Selftest: мутанты настоящих исходников + мутанты копии набора (удалён svg, нет лицензии).
 //
@@ -31,6 +32,7 @@ const REL = '../../packages/chat/src';
 const REL_DATA = `${REL}/emoji/emojiData.ts`;
 const REL_SEARCH = `${REL}/emoji/search.ts`;
 const REL_CONV = `${REL}/policies/emojiConvert.ts`;
+const REL_RECENT = `${REL}/policies/emojiRecent.ts`;
 
 const MIN_SET = 400;
 const MAX_SET = 600;
@@ -217,6 +219,19 @@ async function runCases(overrides) {
   eq('C3', 'http:', conv.shouldOpenColonSuggest('http:'), false);
   eq('C3', 'одна буква', conv.shouldOpenColonSuggest(':о'), false);
   eq('C3', 'вплотную к слову', conv.shouldOpenColonSuggest('a:ог'), false);
+
+  // [R1] «Часто используемые»
+  const { bumpRecent, RECENT_MAX } = await imp('policies/emojiRecent.ts');
+  eq('R1', 'предел', RECENT_MAX, 24);
+  eq('R1', 'пустой список', bumpRecent([], '😀'), ['😀']);
+  eq('R1', 'встаёт первым', bumpRecent(['a', 'b'], 'c'), ['c', 'a', 'b']);
+  eq('R1', 'без дубля, поднятие', bumpRecent(['a', 'b', 'c'], 'c'), ['c', 'a', 'b']);
+  const many = Array.from({ length: 24 }, (_, i) => `e${i}`);
+  const bumped = bumpRecent(many, 'new');
+  eq('R1', 'обрезка до 24', bumped.length, 24);
+  eq('R1', 'обрезка отбрасывает хвост', [bumped[0], bumped[23]], ['new', 'e22']);
+  eq('R1', 'повтор в полном списке', bumpRecent(many, 'e5').length, 24);
+  eq('R1', 'повтор в полном списке: хвост цел', bumpRecent(many, 'e5')[23], 'e23');
   return bad;
 }
 
@@ -301,6 +316,27 @@ const MUTANTS = [
     from: '/(^|\\s):(\\p{L}{2,})$/u',
     to: '/:(\\p{L}{2,})$/u',
     expect: 'C3',
+  },
+  {
+    name: 'bumpRecent не убирает дубль',
+    file: REL_RECENT,
+    from: '...list.filter((c) => c !== char)',
+    to: '...list',
+    expect: 'R1',
+  },
+  {
+    name: 'bumpRecent не обрезает',
+    file: REL_RECENT,
+    from: '.slice(0, max)',
+    to: '',
+    expect: 'R1',
+  },
+  {
+    name: 'перестановка: обрезка до вставки',
+    file: REL_RECENT,
+    from: 'return [char, ...list.filter((c) => c !== char)].slice(0, max);',
+    to: 'return [char, ...list.slice(0, max).filter((c) => c !== char)];',
+    expect: 'R1',
   },
 ];
 
