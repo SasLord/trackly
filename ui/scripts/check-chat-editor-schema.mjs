@@ -1012,6 +1012,33 @@ function runToolbarCases(mod) {
     overflow: [],
   });
   eq('ширина 720', mod.overflowGroups(720).overflow, []);
+  eq('NARROW_WIDTH', mod.NARROW_WIDTH, 400);
+  if (!(mod.NARROW_WIDTH < mod.OVERFLOW_WIDTH)) {
+    console.error(`${TAG} D: NARROW_WIDTH должен быть меньше OVERFLOW_WIDTH`);
+    bad = true;
+  }
+  eq('ширина 400', mod.overflowGroups(400), {
+    inline: ['style', 'marks'],
+    overflow: ['blocks', 'insert'],
+  });
+  eq('ширина 399', mod.overflowGroups(399), {
+    inline: ['style'],
+    overflow: ['marks', 'blocks', 'insert'],
+  });
+  eq('ширина 0', mod.overflowGroups(0), {
+    inline: ['style'],
+    overflow: ['marks', 'blocks', 'insert'],
+  });
+  const ALL = ['style', 'marks', 'blocks', 'insert'];
+  for (let w = 0; w <= 800; w++) {
+    const r = mod.overflowGroups(w);
+    const joined = [...r.inline, ...r.overflow];
+    if (JSON.stringify(joined) !== JSON.stringify(ALL)) {
+      console.error(`${TAG} D: ширина ${w}: группы потеряны, повторены или переставлены`);
+      bad = true;
+      break;
+    }
+  }
   return bad;
 }
 
@@ -1025,6 +1052,21 @@ const TOOLBAR_MUTANTS = [
     name: 'D: порог «Ещё» <= вместо <',
     anchor: 'if (width < OVERFLOW_WIDTH) {',
     to: 'if (width <= OVERFLOW_WIDTH) {',
+  },
+  {
+    name: 'D: порог NARROW_WIDTH <= вместо <',
+    anchor: 'if (width < NARROW_WIDTH) {',
+    to: 'if (width <= NARROW_WIDTH) {',
+  },
+  {
+    name: 'D: узкая ступень оставляет «Начертание» в ленте',
+    anchor: "return { inline: ['style'], overflow: ['marks', 'blocks', 'insert'] };",
+    to: "return { inline: ['style', 'marks'], overflow: ['blocks', 'insert'] };",
+  },
+  {
+    name: 'D: inline и overflow переставлены на средней ступени',
+    anchor: "    return { inline: ['style', 'marks'], overflow: ['blocks', 'insert'] };",
+    to: "    return { overflow: ['style', 'marks'], inline: ['blocks', 'insert'] };",
   },
   {
     name: 'D: перестановка групп 3 и 4',

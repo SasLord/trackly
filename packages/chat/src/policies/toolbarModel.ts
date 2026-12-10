@@ -7,6 +7,12 @@ import { isAllowedHref } from '../doc/docSchema';
 /** Ширина ленты, ниже которой группы 3 и 4 уходят в «Ещё» (§9.2). */
 export const OVERFLOW_WIDTH = 560;
 
+/**
+ * Ниже этой ширины «Начертание» тоже уходит в «Ещё», в ленте остаётся только «Обычный текст» (G-5).
+ * Расчётное значение (около 150 px + 210 px + «Ещё» с запасом), в живом приложении не измерено.
+ */
+export const NARROW_WIDTH = 400;
+
 export type ToolbarGroupId = 'style' | 'marks' | 'blocks' | 'insert';
 
 export interface ToolbarButtonDef {
@@ -128,11 +134,17 @@ export function linkError(href: string): string | null {
   return isAllowedHref(href) ? null : LINK_ERROR_TEXT;
 }
 
-/** Какие группы остаются в ленте, а какие уходят в «Ещё»: при ширине < 560 — 3 и 4. */
+/**
+ * Какие группы остаются в ленте, а какие уходят в «Ещё»: при ширине < 560 — 3 и 4,
+ * при ширине < NARROW_WIDTH — ещё и 2.
+ */
 export function overflowGroups(width: number): {
   inline: ToolbarGroupId[];
   overflow: ToolbarGroupId[];
 } {
+  if (width < NARROW_WIDTH) {
+    return { inline: ['style'], overflow: ['marks', 'blocks', 'insert'] };
+  }
   if (width < OVERFLOW_WIDTH) {
     return { inline: ['style', 'marks'], overflow: ['blocks', 'insert'] };
   }
