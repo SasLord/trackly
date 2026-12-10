@@ -7,12 +7,18 @@
 // вердикты разные. Гейт ИСПОЛНЯЮЩИЙ: прогоняет шумные документы TipTap-формата через
 // `toWireDoc` и проверяет вердикт зеркала `validateDoc` и вид итогового JSON; плюс сверяет
 // `plainProjection` с `validateDoc().plainText` на валидных кейсах golden-фикстуры
-// scripts/fixtures/chat-doc/cases.json. Часть B (с самим TipTap) добавит план 07.
+// scripts/fixtures/chat-doc/cases.json.
+//
+// Часть B: схема редактора (`getSchema(buildExtensions(...))` из packages/chat/src/editor/extensions)
+// ОБЯЗАНА лежать внутри серверной схемы `im_doc.rs`: узлы, метки и атрибуты. Перечень берётся из
+// Rust-исходника (`Kind::parse`, `allowed_attrs`, ветка меток), а не копируется в гейт.
 //
 // Usage:
 //   node scripts/check-chat-editor-schema.mjs                # проверить репозиторий
 //   node scripts/check-chat-editor-schema.mjs --impl=<path>  # проверить копию wireDoc.ts
-//   node scripts/check-chat-editor-schema.mjs --selftest     # мутанты wireDoc.ts должны краснить гейт
+//   node scripts/check-chat-editor-schema.mjs --selftest     # мутанты wireDoc.ts и extensions/*.ts краснят гейт
+//   --ext-dir=<path>  # проверить копию каталога extensions (часть B)
+//   --only=a|b        # только часть A (wireDoc) или только часть B (схема)
 //
 // Node 20-совместимо: TS снимается через `typescript`, модули грузятся из mkdtemp (file:-URL).
 
@@ -28,13 +34,19 @@ const UI_ROOT = path.resolve(__dirname, '..');
 const REPO_ROOT = path.resolve(UI_ROOT, '..');
 const DOC_DIR = path.join(REPO_ROOT, 'packages/chat/src/doc');
 const DEFAULT_IMPL = path.join(DOC_DIR, 'wireDoc.ts');
+const CHAT_ROOT = path.join(REPO_ROOT, 'packages/chat');
+const EXT_DIR = path.join(CHAT_ROOT, 'src/editor/extensions');
+const IM_DOC = path.join(REPO_ROOT, 'crates/trackly-core/src/domain/im_doc.rs');
 const FIXTURE = path.join(REPO_ROOT, 'scripts/fixtures/chat-doc/cases.json');
 const TAG = '[check-chat-editor-schema]';
 
 function parseArgs(argv) {
-  const args = { impl: DEFAULT_IMPL, selftest: false };
+  const args = { impl: DEFAULT_IMPL, extDir: EXT_DIR, only: 'ab', selftest: false };
   for (const arg of argv) {
     if (arg.startsWith('--impl=')) args.impl = path.resolve(process.cwd(), arg.slice(7));
+    else if (arg.startsWith('--ext-dir=')) args.extDir = path.resolve(process.cwd(), arg.slice(10));
+    else if (arg === '--only=a') args.only = 'a';
+    else if (arg === '--only=b') args.only = 'b';
     else if (arg === '--selftest') args.selftest = true;
   }
   return args;
@@ -395,6 +407,323 @@ function runProjection(mod) {
   return { bad, n: ok.length };
 }
 
+// ---------------------------------------------------------------- часть B: схема редактора ⊆ серверной
+
+function sliceBetween(src, from, to) {
+  const i = src.indexOf(from);
+  if (i < 0) fail(`im_doc.rs: не найден маркер «${from}»; гейт устарел относительно сервера`);
+  const j = src.indexOf(to, i + from.length);
+  if (j < 0) fail(`im_doc.rs: не найден маркер «${to}»; гейт устарел относительно сервера`);
+  return src.slice(i + from.length, j);
+}
+
+/** Перечень узлов/меток/атрибутов сервера — прямо из im_doc.rs (источник истины). */
+function readServerSchema() {
+  let src;
+  try {
+    src = fs.readFileSync(IM_DOC, 'utf8');
+  } catch {
+    fail(`не удалось прочитать ${path.relative(REPO_ROOT, IM_DOC)}`);
+  }
+  const kindBody = sliceBetween(src, 'fn parse(t: &str) -> Option<Kind>', '_ => return None');
+  const kindToName = {};
+  for (const m of kindBody.matchAll(/"(\w+)"\s*=>\s*Kind::(\w+)/g)) kindToName[m[2]] = m[1];
+  const nodes = new Set(Object.values(kindToName));
+  const attrBody = sliceBetween(src, 'let allowed_attrs: &[&str] = match kind {', '};');
+  const nodeAttrs = {};
+  for (const m of attrBody.matchAll(/((?:Kind::\w+\s*\|?\s*)+)=>\s*&\[([^\]]*)\]/g)) {
+    const attrs = [...m[2].matchAll(/"(\w+)"/g)].map((x) => x[1]);
+    for (const k of m[1].matchAll(/Kind::(\w+)/g)) nodeAttrs[kindToName[k[1]]] = attrs;
+  }
+  const markBody = sliceBetween(src, 'match t {\n            "bold"', 'other =>');
+  const markSrc = `"bold"${markBody}`;
+  const marks = new Set();
+  for (const m of markSrc.matchAll(/((?:"\w+"\s*\|?\s*)+)=>/g))
+    for (const x of m[1].matchAll(/"(\w+)"/g)) marks.add(x[1]);
+  const linkAt = markSrc.indexOf('"link" =>');
+  const linkBody = linkAt < 0 ? '' : markSrc.slice(linkAt);
+  const linkAttrs = [...linkBody.matchAll(/a\.get\("(\w+)"\)/g)].map((x) => x[1]);
+  if (nodes.size < 14 || marks.size < 8 || !nodeAttrs.heading || linkAttrs.length === 0)
+    fail('разбор im_doc.rs дал неполный перечень (узлов<14, меток<8 или нет attrs): гейт устарел');
+  return { nodes, marks, nodeAttrs, linkAttrs: [...new Set(linkAttrs)] };
+}
+
+/** Снять TS с extensions/*.ts (+ docSchema) в каталог ВНУТРИ packages/chat и импортировать schema. */
+async function loadExtensions(extDir) {
+  const dir = fs.mkdtempSync(path.join(CHAT_ROOT, `.gate-tmp-${process.pid}-`));
+  try {
+    const rewrite = (js) => js.replace(/(from\s+['"])(\.{1,2}\/[^'"]+)(['"])/g, '$1$2.mjs$3');
+    const put = (srcFile, outFile) => {
+      let text;
+      try {
+        text = fs.readFileSync(srcFile, 'utf8');
+      } catch {
+        fail(`не удалось прочитать ${srcFile}`);
+      }
+      fs.mkdirSync(path.dirname(outFile), { recursive: true });
+      fs.writeFileSync(outFile, rewrite(transpile(text, path.basename(srcFile))));
+    };
+    // Файлы берутся по графу импортов от schema.ts (каталог не перечисляется): логический
+    // корень `editor/extensions/` -> extDir, `doc/` -> packages/chat/src/doc.
+    const toSrc = (logical) => {
+      if (logical.startsWith('editor/extensions/'))
+        return path.join(extDir, logical.slice('editor/extensions/'.length));
+      if (logical.startsWith('doc/')) return path.join(DOC_DIR, logical.slice('doc/'.length));
+      return fail(`импорт вне editor/extensions и doc: ${logical}`);
+    };
+    const queue = ['editor/extensions/schema'];
+    const done = new Set();
+    while (queue.length > 0) {
+      const logical = queue.pop();
+      if (done.has(logical)) continue;
+      done.add(logical);
+      const srcFile = `${toSrc(logical)}.ts`;
+      put(srcFile, path.join(dir, `${logical}.mjs`));
+      const text = fs.readFileSync(srcFile, 'utf8');
+      for (const m of text.matchAll(/from\s+['"](\.{1,2}\/[^'"]+)['"]/g))
+        queue.push(path.posix.join(path.posix.dirname(logical), m[1]));
+    }
+    fs.writeFileSync(path.join(dir, 'core.mjs'), "export * from '@tiptap/core';\n");
+    const imp = (p) => import(pathToFileURL(path.join(dir, p)).href);
+    const [schemaMod, core] = await Promise.all([
+      imp('editor/extensions/schema.mjs'),
+      imp('core.mjs'),
+    ]);
+    if (typeof schemaMod.buildExtensions !== 'function')
+      fail('schema.ts не экспортирует buildExtensions');
+    return { buildExtensions: schemaMod.buildExtensions, core };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const OK_ALIGN = ['left', 'center', 'right'];
+
+function checkSchema({ buildExtensions, core }, server) {
+  const bad = [];
+  for (const isRoom of [true, false]) {
+    const tag = `isRoom=${isRoom}`;
+    let exts, schema, flat;
+    try {
+      exts = buildExtensions({ isRoom });
+      flat = core.flattenExtensions(exts);
+      schema = core.getSchema(exts);
+    } catch (e) {
+      bad.push(`${tag}: схема не собирается: ${e.message}`);
+      continue;
+    }
+    const seen = new Set();
+    for (const e of flat) {
+      if (seen.has(e.name)) bad.push(`${tag}: расширение «${e.name}» подключено дважды`);
+      seen.add(e.name);
+    }
+    for (const [name, nt] of Object.entries(schema.nodes)) {
+      if (!server.nodes.has(name)) {
+        bad.push(`${tag}: узел «${name}» не входит в серверную схему`);
+        continue;
+      }
+      const allowed = server.nodeAttrs[name] ?? [];
+      for (const k of Object.keys(nt.spec.attrs ?? {}))
+        if (!allowed.includes(k))
+          bad.push(`${tag}: узел «${name}»: атрибут «${k}» не разрешён сервером`);
+      for (const rule of nt.spec.parseDOM ?? []) {
+        const tagSel = String(rule.tag ?? '');
+        if (/^img/.test(tagSel) && !/\[data-(attachment-id|emoji)/.test(tagSel))
+          bad.push(`${tag}: узел «${name}» разбирает внешний <img> («${tagSel}»), D-05`);
+      }
+    }
+    for (const [name, mt] of Object.entries(schema.marks)) {
+      if (!server.marks.has(name)) {
+        bad.push(`${tag}: метка «${name}» не входит в серверную схему`);
+        continue;
+      }
+      const allowed = name === 'link' ? server.linkAttrs : [];
+      for (const k of Object.keys(mt.spec.attrs ?? {}))
+        if (!allowed.includes(k))
+          bad.push(`${tag}: метка «${name}»: атрибут «${k}» не разрешён сервером`);
+    }
+    if (schema.nodes.horizontalRule) bad.push(`${tag}: horizontalRule в схеме`);
+    // Обязательные узлы: серверный перечень не должен «терять» узлы у редактора.
+    for (const need of [
+      'paragraph',
+      'heading',
+      'blockquote',
+      'bulletList',
+      'orderedList',
+      'listItem',
+      'codeBlock',
+      'hardBreak',
+      'mention',
+      'emoji',
+      'image',
+      'attachment',
+    ])
+      if (!schema.nodes[need]) bad.push(`${tag}: в редакторе нет узла «${need}»`);
+    // Атомы и их место.
+    const atom = (n, inline) => {
+      const nt = schema.nodes[n];
+      if (nt && (!nt.isAtom || nt.isInline !== inline))
+        bad.push(`${tag}: «${n}» должен быть ${inline ? 'inline' : 'block'}-атомом`);
+    };
+    atom('mention', true);
+    atom('emoji', true);
+    atom('image', true);
+    atom('attachment', false);
+    // D-10: language остаётся в схеме; отступ и выравнивание на месте.
+    if (schema.nodes.codeBlock && !('language' in (schema.nodes.codeBlock.spec.attrs ?? {})))
+      bad.push(`${tag}: у codeBlock нет атрибута language (D-10)`);
+    for (const n of ['paragraph', 'heading']) {
+      const a = schema.nodes[n]?.spec.attrs ?? {};
+      if (!('indent' in a) || a.indent.default !== 0)
+        bad.push(`${tag}: «${n}»: indent с default 0 обязателен`);
+      if (!('textAlign' in a)) bad.push(`${tag}: «${n}»: нет textAlign`);
+    }
+    const ol = Object.keys(schema.nodes.orderedList?.spec.attrs ?? {});
+    if (ol.length !== 1 || ol[0] !== 'start')
+      bad.push(`${tag}: у orderedList только start, найдено ${JSON.stringify(ol)}`);
+    // sub/sup взаимоисключающие в обе стороны.
+    for (const [a, b] of [
+      ['subscript', 'superscript'],
+      ['superscript', 'subscript'],
+    ]) {
+      const mt = schema.marks[a];
+      if (
+        mt &&
+        !String(mt.spec.excludes ?? '')
+          .split(/\s+/)
+          .includes(b)
+      )
+        bad.push(`${tag}: «${a}» не исключает «${b}»`);
+    }
+    // TextAlign: только left/center/right.
+    const ta = flat.find((e) => e.name === 'textAlign');
+    const al = ta?.options?.alignments;
+    if (!Array.isArray(al) || al.some((v) => !OK_ALIGN.includes(v)))
+      bad.push(`${tag}: TextAlign.alignments ${JSON.stringify(al)} шире left/center/right`);
+    // Ссылка: грамматика D-19, без автоссылок/открытия по клику.
+    const link = flat.find((e) => e.name === 'link');
+    const o = link?.options ?? {};
+    const uri = o.isAllowedUri;
+    if (typeof uri !== 'function') bad.push(`${tag}: у link нет isAllowedUri`);
+    else {
+      for (const u of [
+        'ftp://h/x',
+        'tel:123',
+        'sms:123',
+        'javascript:alert(1)',
+        '/rel',
+        'data:text/html,x',
+      ])
+        if (uri(u, {})) bad.push(`${tag}: link принимает «${u}»`);
+      if (!uri('https://example.org/a', {})) bad.push(`${tag}: link отвергает https-ссылку`);
+    }
+    for (const k of ['openOnClick', 'autolink', 'linkOnPaste'])
+      if (o[k] !== false) bad.push(`${tag}: link.${k} должен быть false`);
+  }
+  return bad;
+}
+
+const EXT_MUTANTS = [
+  {
+    name: 'B: horizontalRule возвращён',
+    file: 'schema.ts',
+    anchor: '      horizontalRule: false,\n',
+    to: '',
+  },
+  {
+    name: 'B: orderedList держит type',
+    file: 'schema.ts',
+    anchor: 'return { start: { default: 1 } };',
+    to: 'return { start: { default: 1 }, type: { default: null } };',
+  },
+  {
+    name: 'B: штатный Link вместо SafeLink',
+    file: 'schema.ts',
+    anchor: "import { SafeLink } from './safeLink';",
+    to: "import Link from '@tiptap/extension-link';\nconst SafeLink = Link;",
+  },
+  {
+    name: 'B: TextAlign расширен до justify',
+    file: 'schema.ts',
+    anchor: "alignments: ['left', 'center', 'right']",
+    to: "alignments: ['left', 'center', 'right', 'justify']",
+  },
+  {
+    name: 'B: image разбирает любой <img>',
+    file: 'image.ts',
+    anchor: "tag: 'img[data-attachment-id]'",
+    to: "tag: 'img'",
+  },
+  {
+    name: 'B: перестановка — link:false снят, штатный Link стоит ДО SafeLink (дубль имени)',
+    file: 'schema.ts',
+    anchor: '      link: false,\n',
+    to: '',
+  },
+  {
+    name: 'B: subscript не исключает superscript',
+    file: 'schema.ts',
+    anchor: "Subscript.extend({ excludes: 'subscript superscript' })",
+    to: 'Subscript',
+  },
+  {
+    name: 'B: лишний атрибут у mention',
+    file: 'mention.ts',
+    anchor: '      label: {\n',
+    to: '      id: { default: null },\n      label: {\n',
+  },
+  {
+    name: 'B: SafeLink без isAllowedUri',
+    file: 'safeLink.ts',
+    anchor: '  isAllowedUri: (url: string) => isAllowedHref(url),\n',
+    to: '',
+  },
+];
+
+function selftestExt() {
+  let failed = false;
+  const self = fileURLToPath(import.meta.url);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-editor-schema-ext-'));
+  try {
+    const copy = path.join(dir, 'extensions');
+    fs.cpSync(EXT_DIR, copy, { recursive: true });
+    const run = () =>
+      spawnSync(process.execPath, [self, `--ext-dir=${copy}`, '--only=b'], { encoding: 'utf8' });
+    const r0 = run();
+    if (r0.status !== 0) {
+      console.error(`${TAG} selftest: немутированная копия extensions не зелёная\n${r0.stderr}`);
+      failed = true;
+    }
+    for (const m of EXT_MUTANTS) {
+      const file = path.join(EXT_DIR, m.file);
+      const src = fs.readFileSync(file, 'utf8');
+      const count = src.split(m.anchor).length - 1;
+      if (count !== 1) {
+        console.error(
+          `${TAG} selftest: якорь мутанта «${m.name}» встречается ${count} раз, нужен ровно 1`,
+        );
+        failed = true;
+        continue;
+      }
+      fs.writeFileSync(
+        path.join(copy, m.file),
+        src.replace(m.anchor, () => m.to),
+      );
+      const r = run();
+      fs.writeFileSync(path.join(copy, m.file), src);
+      if (r.status === 0) {
+        console.error(`${TAG} selftest: мутант «${m.name}» НЕ покраснил гейт — гейт не несущий`);
+        failed = true;
+      } else {
+        console.error(`${TAG} selftest: мутант «${m.name}» краснит гейт (ок)`);
+      }
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  return failed;
+}
+
 // ---------------------------------------------------------------- мутанты
 
 /** Якорь обязан встречаться РОВНО один раз (иначе мутация снимает гейт у соседа). */
@@ -464,7 +793,9 @@ function selftest(implPath) {
   try {
     const base = path.join(dir, 'base.ts');
     fs.writeFileSync(base, src);
-    const r0 = spawnSync(process.execPath, [self, `--impl=${base}`], { encoding: 'utf8' });
+    const r0 = spawnSync(process.execPath, [self, `--impl=${base}`, '--only=a'], {
+      encoding: 'utf8',
+    });
     if (r0.status !== 0) {
       console.error(`${TAG} selftest: немутированная копия не зелёная\n${r0.stderr}`);
       failed = true;
@@ -483,7 +814,9 @@ function selftest(implPath) {
         file,
         src.replace(m.anchor, () => m.to),
       );
-      const r = spawnSync(process.execPath, [self, `--impl=${file}`], { encoding: 'utf8' });
+      const r = spawnSync(process.execPath, [self, `--impl=${file}`, '--only=a'], {
+        encoding: 'utf8',
+      });
       if (r.status === 0) {
         console.error(`${TAG} selftest: мутант «${m.name}» НЕ покраснил гейт — гейт не несущий`);
         failed = true;
@@ -494,8 +827,11 @@ function selftest(implPath) {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+  if (selftestExt()) failed = true;
   if (failed) fail('самотест гейта не пройден');
-  console.error(`${TAG} SELFTEST PASS — ${MUTANTS.length} мутантов краснят гейт`);
+  console.error(
+    `${TAG} SELFTEST PASS — ${MUTANTS.length + EXT_MUTANTS.length} мутантов краснят гейт (A: ${MUTANTS.length}, B: ${EXT_MUTANTS.length})`,
+  );
 }
 
 async function main() {
@@ -504,18 +840,29 @@ async function main() {
     selftest(DEFAULT_IMPL);
     return;
   }
-  const mod = await loadAll(args.impl);
-  const bad = runCases(mod);
-  const proj = runProjection(mod);
-  bad.push(...proj.bad);
-  const label = path.relative(REPO_ROOT, args.impl);
+  const bad = [];
+  let proj = { n: 0 };
+  if (args.only.includes('a')) {
+    const mod = await loadAll(args.impl);
+    bad.push(...runCases(mod));
+    proj = runProjection(mod);
+    bad.push(...proj.bad);
+  }
+  let schemaNote = '';
+  if (args.only.includes('b')) {
+    const server = readServerSchema();
+    const ext = await loadExtensions(args.extDir);
+    bad.push(...checkSchema(ext, server));
+    schemaNote = `, схема редактора ⊆ серверной (${server.nodes.size} узлов, ${server.marks.size} меток из im_doc.rs)`;
+  }
+  const label = path.relative(REPO_ROOT, args.only.includes('a') ? args.impl : args.extDir);
   for (const b of bad.slice(0, 20)) console.error(`${TAG} ${label} — ${b}`);
   if (bad.length > 0)
     fail(
       `${bad.length} нарушений: документ из редактора не должен уходить на сервер в таком виде.`,
     );
   console.error(
-    `${TAG} PASS — ${CASES.length} враждебных входов, проекция сверена на ${proj.n} кейсах, 0 расхождений`,
+    `${TAG} PASS — ${args.only.includes('a') ? `${CASES.length} враждебных входов, проекция сверена на ${proj.n} кейсах` : 'часть A пропущена'}${schemaNote}, 0 расхождений`,
   );
 }
 

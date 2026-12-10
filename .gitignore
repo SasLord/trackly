@@ -61,3 +61,6 @@ trackly.config.toml
 # intentionally.
 .planning/reference/*
 !.planning/reference/design-system-v2/
+
+# Временные каталоги гейта check-chat-editor-schema
+packages/chat/.gate-tmp-*/
