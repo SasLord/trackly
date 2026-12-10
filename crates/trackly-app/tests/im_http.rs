@@ -221,7 +221,7 @@ async fn im_sync_membership_limit_and_unknown_route() {
 // Phase 47-06: люди, диалоги, комнаты, состав, роль Автора, закрепление, список.
 // ---------------------------------------------------------------------------
 
-const NEW_ROUTES: [&str; 17] = [
+const NEW_ROUTES: [&str; 19] = [
     "im_people_search",
     "im_open_dialog",
     "im_room_create",
@@ -239,6 +239,8 @@ const NEW_ROUTES: [&str; 17] = [
     "im_hide",
     "link_prefs_get",
     "link_prefs_set",
+    "im_emoji_recent_list",
+    "im_emoji_use",
 ];
 
 fn route_body(name: &str) -> Value {
@@ -256,6 +258,7 @@ fn route_body(name: &str) -> Value {
         "im_draft_put" => json!({ "conversationId": 1, "body": "x" }),
         "im_hide" => json!({ "conversationId": 1 }),
         "link_prefs_set" => json!({ "icon": 1 }),
+        "im_emoji_use" => json!({ "emoji": "🙂" }),
         _ => json!({}),
     }
 }

@@ -12,6 +12,8 @@
   "employee_devices_list",
   "im_draft_list",
   "im_draft_put",
+  "im_emoji_recent_list",
+  "im_emoji_use",
   "im_hide",
   "im_history",
   "im_leave",

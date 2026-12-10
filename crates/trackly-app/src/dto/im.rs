@@ -276,6 +276,20 @@ pub struct ImDraftListResponseDto {
     pub drafts: Vec<ImDraftDto>,
 }
 
+/// «Часто используемые» эмодзи пользователя (Phase 49, D-18): по убыванию частоты.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImEmojiRecentDto {
+    pub items: Vec<String>,
+}
+
+/// Запрос «эмодзи использовано».
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImEmojiUseRequestDto {
+    pub emoji: String,
+}
+
 /// Оформление Link/чата пользователя (D-08/D-10).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

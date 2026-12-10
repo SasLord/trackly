@@ -77,6 +77,11 @@ const VERDICTS: &[(&str, bool, &str)] = &[
         "оформление: сигнал im_state_changed scope=prefs только самому пользователю",
     ),
     (
+        "emoji_use",
+        false,
+        "частые эмодзи пользователя: сигнала нет, клиент перечитывает список при открытии окна и на resync",
+    ),
+    (
         "hide",
         true,
         "скрытие беседы вышедшим: сигнал im_state_changed scope=list самому пользователю, только при реальной метке",
@@ -107,6 +112,7 @@ const OPS_MUTATORS: &[&str] = &[
     "upsert_draft_on",
     "delete_draft_on",
     "prefs_set_on",
+    "emoji_use_on",
     "hide_on",
 ];
 
@@ -123,6 +129,7 @@ const OPS_CALL_SITES: &[(&str, &str)] = &[
     ("trackly-app/src/services/im_service.rs", "draft_put"),
     ("trackly-app/src/services/im_service.rs", "draft_put"),
     ("trackly-app/src/services/im_service.rs", "link_prefs_set"),
+    ("trackly-app/src/services/im_service.rs", "emoji_use"),
     ("trackly-app/src/services/im_service.rs", "hide"),
     ("trackly-app/src/services/im_service.rs", "send_request"),
     ("trackly-app/src/services/auth.rs", "update_user"),

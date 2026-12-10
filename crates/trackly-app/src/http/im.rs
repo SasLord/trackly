@@ -12,10 +12,11 @@ use tower_sessions::Session;
 use crate::context::AppCtx;
 use crate::dto::im::{
     ImConversationDto, ImConversationRefDto, ImDraftListResponseDto, ImDraftPutRequestDto,
-    ImDraftPutResponseDto, ImHistoryRequestDto, ImHistoryResponseDto, ImListResponseDto,
-    ImMarkReadRequestDto, ImMemberDto, ImMemberRemoveRequestDto, ImMembersAddRequestDto,
-    ImOpenDialogRequestDto, ImPeopleSearchRequestDto, ImPersonDto, ImPinRequestDto,
-    ImPinResponseDto, ImRoomCreateRequestDto, ImSendOutcomeDto, ImSendRequestDto, ImSyncRequestDto,
+    ImDraftPutResponseDto, ImEmojiRecentDto, ImEmojiUseRequestDto, ImHistoryRequestDto,
+    ImHistoryResponseDto, ImListResponseDto, ImMarkReadRequestDto, ImMemberDto,
+    ImMemberRemoveRequestDto, ImMembersAddRequestDto, ImOpenDialogRequestDto,
+    ImPeopleSearchRequestDto, ImPersonDto, ImPinRequestDto, ImPinResponseDto,
+    ImRoomCreateRequestDto, ImSendOutcomeDto, ImSendRequestDto, ImSyncRequestDto,
     ImSyncResponseDto, ImTransferAuthorRequestDto, LinkPrefsDto, LinkPrefsSetRequestDto,
 };
 use crate::error_axum::AppErrorResponse;
@@ -200,6 +201,23 @@ pub async fn handler_link_prefs_set(
     Ok(Json(ctx.im.link_prefs_set(&who, &p).await?))
 }
 
+pub async fn handler_im_emoji_recent_list(
+    State(ctx): State<AppCtx>,
+    session: Session,
+) -> Result<Json<ImEmojiRecentDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    Ok(Json(ctx.im.emoji_recent_list(&who).await?))
+}
+
+pub async fn handler_im_emoji_use(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<ImEmojiUseRequestDto>,
+) -> Result<Json<ImEmojiRecentDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    Ok(Json(ctx.im.emoji_use(&who, &p).await?))
+}
+
 pub async fn handler_hide(
     State(ctx): State<AppCtx>,
     session: Session,
@@ -231,4 +249,9 @@ pub fn router() -> Router<AppCtx> {
         .route("/api/v1/im_hide", post(handler_hide))
         .route("/api/v1/link_prefs_get", post(handler_link_prefs_get))
         .route("/api/v1/link_prefs_set", post(handler_link_prefs_set))
+        .route(
+            "/api/v1/im_emoji_recent_list",
+            post(handler_im_emoji_recent_list),
+        )
+        .route("/api/v1/im_emoji_use", post(handler_im_emoji_use))
 }

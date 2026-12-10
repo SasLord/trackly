@@ -16,7 +16,7 @@ use trackly_core::domain::im::{
     read_only_reason, ADD_MEMBERS_MAX_PER_OP, IM_MAX_TEXT_CHARS, PEOPLE_SEARCH_LIMIT_DEFAULT,
     PEOPLE_SEARCH_LIMIT_MAX, PINS_MAX, PIN_LIMIT_MESSAGE, SYNC_RELOAD_THRESHOLD,
 };
-use trackly_core::domain::im_doc::{relabel_mentions, validate_doc, MentionKind};
+use trackly_core::domain::im_doc::{self, relabel_mentions, validate_doc, MentionKind};
 use trackly_core::error::AppError;
 use trackly_core::primitives::clock::Clock;
 use trackly_infra::db::{pools::ReaderPool, writer_worker::WriterHandle};
@@ -30,10 +30,10 @@ use trackly_infra::repos::im_sqlite::{
 use super::im_hub::{ImHub, ImSignal};
 use crate::dto::im::{
     ImConversationDto, ImDraftDto, ImDraftListResponseDto, ImDraftPutRequestDto,
-    ImDraftPutResponseDto, ImHistoryRequestDto, ImHistoryResponseDto, ImLastMessageDto,
-    ImListResponseDto, ImMemberDto, ImMessageDto, ImPersonDto, ImPinResponseDto, ImSendOutcomeDto,
-    ImSendRequestDto, ImSyncConversationDto, ImSyncRequestDto, ImSyncResponseDto, LinkPrefsDto,
-    LinkPrefsSetRequestDto,
+    ImDraftPutResponseDto, ImEmojiRecentDto, ImEmojiUseRequestDto, ImHistoryRequestDto,
+    ImHistoryResponseDto, ImLastMessageDto, ImListResponseDto, ImMemberDto, ImMessageDto,
+    ImPersonDto, ImPinResponseDto, ImSendOutcomeDto, ImSendRequestDto, ImSyncConversationDto,
+    ImSyncRequestDto, ImSyncResponseDto, LinkPrefsDto, LinkPrefsSetRequestDto,
 };
 
 /// Не более стольких курсоров учитывается в одном sync (T-43-04-05).
@@ -859,6 +859,58 @@ impl ImService {
                 let pinned_count = repo.pin_count_on(&tx, user_id)?;
                 tx.commit().map_err(map_rusqlite)?;
                 Ok(ImPinResponseDto { pinned_count })
+            })
+            .await
+    }
+
+    /// «Часто используемые» эмодзи пользователя (D-18, RTE-07).
+    pub async fn emoji_recent_list(&self, caller: &Identity) -> Result<ImEmojiRecentDto, AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let readers = self.readers.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = readers.acquire();
+            im_ops::require_active_caller_on(&conn, user_id)?;
+            let items = im_ops::emoji_recent_list_on(&conn, user_id)?;
+            Ok(ImEmojiRecentDto { items })
+        })
+        .await
+        .map_err(internal)?
+    }
+
+    /// Учёт использования эмодзи вызывающим; строка проверяется, набор эмодзи на
+    /// сервере не сверяется. Сигнал не публикуется: клиент перечитывает список сам.
+    pub async fn emoji_use(
+        &self,
+        caller: &Identity,
+        req: &ImEmojiUseRequestDto,
+    ) -> Result<ImEmojiRecentDto, AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let emoji = req.emoji.clone();
+        let n = emoji.chars().count();
+        if n == 0
+            || n > im_doc::MAX_EMOJI_CHARS
+            || emoji.chars().any(|c| {
+                matches!(c, '<' | '>' | '&' | '"' | '\'')
+                    || (c as u32) < 0x20
+                    || c as u32 == 0x7F
+                    || im_doc::is_spoofing_char(c)
+            })
+        {
+            return Err(validation("emoji", "Недопустимое эмодзи"));
+        }
+        let now = self.clock.unix_seconds();
+        self.writer
+            .execute(move |conn| {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                im_ops::require_active_caller_on(&tx, user_id)?;
+                im_ops::emoji_use_on(&tx, user_id, &emoji, now)?;
+                let items = im_ops::emoji_recent_list_on(&tx, user_id)?;
+                tx.commit().map_err(map_rusqlite)?;
+                Ok(ImEmojiRecentDto { items })
             })
             .await
     }
