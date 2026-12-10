@@ -37,7 +37,7 @@
 | те же гейты, Node 20.11.0 | 50/50 зелёных |
 | `node scripts/check-privacy.mjs --hashes scripts/privacy-tokens.sha256` | PASS, 0 нарушений |
 | `git grep "ИНН\|КПП"` по packages/chat, crates/trackly-app/tests, ui/scripts | пусто |
-| сплошной `cargo test --workspace --no-fail-fast -- --test-threads=1` (TRACKLY_AD_MOCK=1, TRACKLY_SNMP_MOCK=1) | ЗАПОЛНИТ ОРКЕСТРАТОР: passed / failed |
+| сплошной `cargo test --workspace --no-fail-fast -- --test-threads=1` (TRACKLY_AD_MOCK=1, TRACKLY_SNMP_MOCK=1) | зелёный: 3907 passed, 0 failed, 8 ignored (48 бинарников, коммит a6ea570d, 2026-12-10) |
 
 ## Протокол U-01…U-20
 
