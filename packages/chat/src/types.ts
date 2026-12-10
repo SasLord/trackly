@@ -106,3 +106,19 @@ export interface ImStateChangedFrame {
 }
 
 export type ImFrame = ImChangedFrame | ImStateChangedFrame;
+
+/** Чип файла черновика сообщения (фаза 49-12). */
+export interface DraftFileChip {
+  /** Локальный ключ: стабилен от выбора файла до удаления. */
+  key: string;
+  /** id вложения на сервере; null, пока файл грузится или отклонён. */
+  attachmentId: number | null;
+  name: string;
+  size: number;
+  mime: string;
+  state: 'uploading' | 'ready' | 'error';
+  /** 0..1; транспорт не отдаёт долю байтов, поэтому 0 пока грузится и 1 по готовности. */
+  progress: number;
+  errorText: string;
+  hasThumb: boolean;
+}
