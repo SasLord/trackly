@@ -53,3 +53,25 @@ export interface ScrollMetrics {
 export function isNearBottom(m: ScrollMetrics, tolerancePx: number = NEAR_BOTTOM_PX): boolean {
   return m.scrollHeight - m.scrollTop - m.clientHeight <= tolerancePx;
 }
+
+export interface MediaSettle {
+  /** Начальная позиция уже задана. */
+  positioned: boolean;
+  nearBottom: boolean;
+  /** В окне нет хвоста беседы. */
+  hasNewer: boolean;
+  /** Идёт подгрузка страницы: якорение позиции важнее. */
+  paging: boolean;
+}
+
+/**
+ * Картинка догрузилась и сдвинула содержимое уже после автоскролла (G-4): тянуть ленту вниз
+ * только если человек был у низа и низ окна совпадает с низом беседы.
+ */
+export function shouldStickOnMediaLoad(c: MediaSettle): boolean {
+  if (!c.positioned) return false;
+  if (!c.nearBottom) return false;
+  if (c.hasNewer) return false;
+  if (c.paging) return false;
+  return true;
+}
