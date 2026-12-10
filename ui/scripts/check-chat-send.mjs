@@ -21,10 +21,14 @@
 //   [S11] composerKeyAction/canSend (простое поле ввода, план 23): Enter отправляет, Shift+Enter —
 //        новая строка, при IME-композиции (isComposing, keyCode 229) Enter не отправляет; пустое
 //        и длиннее 20000 знаков не отправляется;
-//        с контекстом редактора (фаза 49, D-11): в списке и блоке кода Enter продолжает блок,
-//        Ctrl/Cmd+Enter отправляет везде, при подсказках клавиши уходят им;
+//        с контекстом редактора (фаза 49, G-2): режим Enter определяет панель «Aa» (открыта: Enter —
+//        новая строка; закрыта: отправка; Shift+Enter — новый пункт/строка в коде), Ctrl/Cmd+Enter
+//        отправляет везде, при подсказках клавиши уходят им; подсказка и её акцент от панели;
 //   [S13] physicalShortcut (D-11): Ctrl+Б/И/П/Л/Я/Н по event.code на кириллице; на ASCII-раскладке
 //        и при IME-композиции (isComposing, keyCode 229) — null;
+//   [S16] проводка G-2 текстом: Editor передаёт toolbarOpen в composerKeyAction, Composer — в
+//        composerHint/hintAccent и вешает class:accent. Проверяется ТОЛЬКО проводка; живое поведение
+//        Enter, IME и раскладок закрывает UAT-план 49-23.
 //   [S14] markdown-сокращения (D-08): у bold/italic/code/strike/списков/heading/blockquote/codeBlock
 //        есть addInputRules (настоящий buildExtensions, разворот StarterKit).
 // Ограничение: настоящая сеть, WebSocket и localStorage — только в приложении (UNVERIFIED до Плана 33).
@@ -537,7 +541,8 @@ async function runCases(overrides) {
         );
         expect(
           'S11',
-          kc({ ...ko, isComposing: true }, c) === 'none' && kc({ ...ko, keyCode: 229 }, c) === 'none',
+          kc({ ...ko, isComposing: true }, c) === 'none' &&
+            kc({ ...ko, keyCode: 229 }, c) === 'none',
           `IME: панель ${open ? 'открыта' : 'закрыта'}, ${bn}, ${kn} действует`,
         );
       }
@@ -711,9 +716,7 @@ async function runCases(overrides) {
   );
   expect(
     'S15',
-    ck
-      .composerHint({ suggestOpen: true, toolbarOpen: true }, false)
-      .startsWith('↑↓'),
+    ck.composerHint({ suggestOpen: true, toolbarOpen: true }, false).startsWith('↑↓'),
     'подсказка списка выбора',
   );
   expect(
@@ -722,6 +725,28 @@ async function runCases(overrides) {
       ck.hintAccent({ suggestOpen: false, toolbarOpen: false }) === false &&
       ck.hintAccent({ suggestOpen: true, toolbarOpen: true }) === false,
     'акцент подсказки',
+  );
+
+  // S16: проводка режима Enter (комментарии отбрасываются)
+  const code = (rel) =>
+    (overrides[path.resolve(UI, 'src', rel)] ?? [])
+      .reduce((t, [a, b]) => t.replace(a, b), fs.readFileSync(path.resolve(UI, 'src', rel), 'utf8'))
+      .split('\n')
+      .filter((l) => !/^\s*\/\//.test(l))
+      .join('\n');
+  const edSrc = code('../../packages/chat/src/editor/Editor.svelte');
+  const cmpSrc = code('../../packages/chat/src/components/Composer.svelte');
+  expect(
+    'S16',
+    /composerKeyAction\(event, \{\s*toolbarOpen,/.test(edSrc),
+    'Editor не передаёт toolbarOpen в composerKeyAction',
+  );
+  expect(
+    'S16',
+    /composerHint\(\{[^}]*toolbarOpen: aaOpen/.test(cmpSrc) &&
+      /hintAccent\(\{[^}]*toolbarOpen: aaOpen/.test(cmpSrc) &&
+      /class:accent(=\{accent\})?[ >]/.test(cmpSrc),
+    'Composer не связывает подсказку с панелью «Aa»',
   );
 
   scoped.resetUserScoped();
@@ -967,6 +992,20 @@ const MUTANTS = [
     from: '  return ctx.toolbarOpen && !ctx.suggestOpen;',
     to: '  return false;',
     expect: 'S15',
+  },
+  {
+    name: 'Editor не передаёт toolbarOpen в политику',
+    file: '../../packages/chat/src/editor/Editor.svelte',
+    from: '            toolbarOpen,\n            inList,',
+    to: '            inList,',
+    expect: 'S16',
+  },
+  {
+    name: 'Composer без class:accent',
+    file: '../../packages/chat/src/components/Composer.svelte',
+    from: ' class:accent>',
+    to: '>',
+    expect: 'S16',
   },
   {
     name: 'Ctrl+Enter в списке не отправляет',

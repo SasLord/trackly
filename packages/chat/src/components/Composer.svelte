@@ -11,6 +11,7 @@
   import {
     canSendDoc,
     composerHint,
+    hintAccent,
     counterText,
     COMPOSER_MAX_CHARS,
   } from '../policies/composerKeys';
@@ -90,16 +91,11 @@
   );
   const over = $derived(length > COMPOSER_MAX_CHARS);
   const counter = $derived(counterText(length));
+  // G-2: режим Enter определяет панель «Aa»; подсказка акцентная только в этом режиме.
   const hint = $derived(
-    composerHint(
-      {
-        suggestOpen: edState.suggestOpen,
-        inList: edState.inList,
-        inCodeBlock: edState.inCodeBlock,
-      },
-      isMac,
-    ),
+    composerHint({ suggestOpen: edState.suggestOpen, toolbarOpen: aaOpen }, isMac),
   );
+  const accent = $derived(hintAccent({ suggestOpen: edState.suggestOpen, toolbarOpen: aaOpen }));
   const showAt = $derived(roomTitle !== null);
 
   function submit(): void {
@@ -298,7 +294,7 @@
     </div>
   {/if}
   <div class="foot">
-    <span class="hint">{hint}</span>
+    <span class="hint" class:accent>{hint}</span>
     {#if over}
       <span class="count over" role="status">Слишком длинное сообщение</span>
     {:else if chatPending.sendError}
@@ -432,6 +428,10 @@
     margin-top: 4px;
     font-size: var(--lk-fs-caption);
     color: var(--lk-text-3);
+  }
+
+  .hint.accent {
+    color: var(--lk-accent-text);
   }
 
   .count.over {
