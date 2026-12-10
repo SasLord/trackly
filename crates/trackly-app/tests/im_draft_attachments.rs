@@ -1,0 +1,435 @@
+//! Вложения чата (Фаза 49-02): черновик `im_draft` и сообщение `im_message`.
+//! Права по членству (D-03), лимит 10 файлов (D-02), лимит размера (D-01).
+//! Имена вымышленные.
+
+use std::time::Duration;
+
+use axum::http::StatusCode;
+use rusqlite::params;
+use serde_json::json;
+
+use trackly_app::context::AppCtx;
+use trackly_app::dto::attachment::AttachmentUploadDto;
+use trackly_app::services::attachment_service::{ParentRef, ReadKind, StageError};
+use trackly_core::auth::{Identity, Role};
+use trackly_core::domain::attachments::ParentKind;
+use trackly_core::error::AppError;
+use trackly_infra::error_conversions::map_rusqlite;
+use trackly_infra::repos::attachments_sqlite::{AttachmentNew, SqliteAttachmentRepository};
+use trackly_infra::repos::im_sqlite::ImMessageNew;
+use trackly_infra::repos::SqliteImRepository;
+
+mod attachments_support;
+mod im_support;
+use im_support::http::post;
+use im_support::{build_ctx, cookie, ident, seed_room, seed_user};
+
+struct World {
+    ctx: AppCtx,
+    _dir: tempfile::TempDir,
+    ivanov: i64,
+    petrov: i64,
+    sidorov: i64,
+    admin: i64,
+    conv: i64,
+}
+
+async fn world() -> World {
+    let (ctx, dir) = build_ctx().await;
+    let ivanov = seed_user(&ctx, "ia_ivanov", "Иванов И.И.", "employee").await;
+    let petrov = seed_user(&ctx, "ia_petrov", "Петров П.П.", "employee").await;
+    let sidorov = seed_user(&ctx, "ia_sidorov", "Сидоров С.С.", "employee").await;
+    let admin = seed_user(&ctx, "ia_admin", "Админов А.А.", "admin").await;
+    let conv = seed_room(&ctx, ivanov, "Общая", &[petrov]).await;
+    World {
+        ctx,
+        _dir: dir,
+        ivanov,
+        petrov,
+        sidorov,
+        admin,
+        conv,
+    }
+}
+
+fn draft(conv: i64) -> ParentRef {
+    ParentRef {
+        kind: ParentKind::ImDraft,
+        id: conv,
+    }
+}
+
+fn message(id: i64) -> ParentRef {
+    ParentRef {
+        kind: ParentKind::ImMessage,
+        id,
+    }
+}
+
+async fn upload(
+    ctx: &AppCtx,
+    who: &Identity,
+    parent: ParentRef,
+    name: &str,
+    bytes: &[u8],
+) -> Result<AttachmentUploadDto, AppError> {
+    let svc = &ctx.attachments;
+    svc.authorize_attach(who, parent).await?;
+    let limit = svc.effective_limit().await?;
+    let mut staged = svc.begin_staging()?;
+    if let Err(e) = staged.write_chunk(bytes, limit) {
+        return match e {
+            StageError::Reject(c) => Ok(AttachmentUploadDto {
+                attachment: None,
+                reject_code: Some(c.as_code().to_string()),
+            }),
+            StageError::Internal(e) => Err(e),
+        };
+    }
+    svc.ingest(who, parent, name, staged).await
+}
+
+async fn put_png(ctx: &AppCtx, who: &Identity, conv: i64, n: u32) -> AttachmentUploadDto {
+    let bytes = attachments_support::png_sized(8 + n, 9);
+    upload(ctx, who, draft(conv), "фото.png", &bytes)
+        .await
+        .expect("upload")
+}
+
+/// Сообщение беседы и прикреплённый к нему файл; возвращает (message_id, attachment_id).
+async fn seed_message_with_file(ctx: &AppCtx, conv: i64, author: i64) -> (i64, i64) {
+    let now = ctx.clock.unix_seconds();
+    ctx.writer
+        .execute(move |conn| {
+            let tx = conn.transaction().map_err(map_rusqlite)?;
+            let repo = SqliteImRepository;
+            let seq = repo.bump_last_seq_on(&tx, conv)?;
+            let mid = repo.insert_message_on(
+                &tx,
+                &ImMessageNew {
+                    conversation_id: conv,
+                    seq,
+                    rev: seq,
+                    kind: "user",
+                    author_user_id: Some(author),
+                    client_msg_id: None,
+                    body_json: "{}",
+                    body_text: "x",
+                    created_at_utc: now,
+                },
+            )?;
+            let hash = "a1".repeat(32);
+            let aid = SqliteAttachmentRepository.insert_on(
+                &tx,
+                &AttachmentNew {
+                    parent_kind: "im_message",
+                    parent_id: mid,
+                    original_name: "файл.png",
+                    mime: "image/png",
+                    size_bytes: 10,
+                    content_hash: &hash,
+                    uploaded_by_user_id: Some(author),
+                    created_at_utc: now,
+                    message_id: None,
+                },
+            )?;
+            tx.commit().map_err(map_rusqlite)?;
+            Ok((mid, aid))
+        })
+        .await
+        .expect("seed message")
+}
+
+macro_rules! timed {
+    ($body:expr) => {
+        tokio::time::timeout(Duration::from_secs(120), $body)
+            .await
+            .expect("timeout")
+    };
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn im_draft_member_uploads_and_nonmember_forbidden() {
+    timed!(async {
+        let w = world().await;
+        let out = put_png(&w.ctx, &ident(w.petrov, Role::Employee), w.conv, 0).await;
+        assert!(out.attachment.is_some(), "{:?}", out.reject_code);
+        let err = upload(
+            &w.ctx,
+            &ident(w.sidorov, Role::Employee),
+            draft(w.conv),
+            "фото.png",
+            &attachments_support::tiny_png(),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, AppError::Forbidden));
+        // Администратор без членства тоже не загружает.
+        let err = upload(
+            &w.ctx,
+            &ident(w.admin, Role::Admin),
+            draft(w.conv),
+            "фото.png",
+            &attachments_support::tiny_png(),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, AppError::Forbidden));
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn im_draft_eleventh_file_rejected_too_many() {
+    timed!(async {
+        let w = world().await;
+        let who = ident(w.ivanov, Role::Employee);
+        let mut first_id = None;
+        for n in 0..10 {
+            let out = put_png(&w.ctx, &who, w.conv, n).await;
+            let a = out.attachment.expect("first ten pass");
+            first_id.get_or_insert(a.id);
+        }
+        let out = put_png(&w.ctx, &who, w.conv, 10).await;
+        assert!(out.attachment.is_none());
+        assert_eq!(out.reject_code.as_deref(), Some("too_many"));
+        let list = w.ctx.attachments.list(draft(w.conv), &who).await.unwrap();
+        assert_eq!(list.items.len(), 10, "прежние файлы на месте");
+        // Чужой черновик в той же беседе лимит не делит.
+        let other = put_png(&w.ctx, &ident(w.petrov, Role::Employee), w.conv, 11).await;
+        assert!(other.attachment.is_some());
+        // Удалённый файл освобождает место.
+        w.ctx
+            .attachments
+            .delete(&who, first_id.unwrap())
+            .await
+            .unwrap();
+        let out = put_png(&w.ctx, &who, w.conv, 12).await;
+        assert!(out.attachment.is_some(), "{:?}", out.reject_code);
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn im_draft_files_private_to_author_even_for_admin() {
+    timed!(async {
+        let w = world().await;
+        let iv = ident(w.ivanov, Role::Employee);
+        let pe = ident(w.petrov, Role::Employee);
+        let ad = ident(w.admin, Role::Admin);
+        let out = put_png(&w.ctx, &iv, w.conv, 0).await;
+        let id = out.attachment.unwrap().id;
+
+        // Петров (участник) не читает и не удаляет файл Иванова.
+        let err = w
+            .ctx
+            .attachments
+            .open_for_read(id, &pe, ReadKind::File)
+            .await
+            .map(|_| ())
+            .unwrap_err();
+        assert!(matches!(err, AppError::NotFound { .. }), "{err:?}");
+        let err = w.ctx.attachments.delete(&pe, id).await.unwrap_err();
+        assert!(matches!(err, AppError::Forbidden), "{err:?}");
+        // Админ без членства — отказ и на чтение, и на удаление.
+        let err = w
+            .ctx
+            .attachments
+            .open_for_read(id, &ad, ReadKind::File)
+            .await
+            .map(|_| ())
+            .unwrap_err();
+        assert!(matches!(err, AppError::Forbidden), "{err:?}");
+        let err = w.ctx.attachments.delete(&ad, id).await.unwrap_err();
+        assert!(matches!(err, AppError::Forbidden), "{err:?}");
+        // Автор читает.
+        w.ctx
+            .attachments
+            .open_for_read(id, &iv, ReadKind::File)
+            .await
+            .expect("author reads");
+
+        // Через HTTP: чужой список пуст, у автора один файл.
+        let ck_pe = cookie(&w.ctx, w.petrov, Role::Employee).await;
+        let ck_iv = cookie(&w.ctx, w.ivanov, Role::Employee).await;
+        let ck_ad = cookie(&w.ctx, w.admin, Role::Admin).await;
+        let body = json!({ "parentKind": "im_draft", "parentId": w.conv });
+        let (st, v) = post(&w.ctx, "attachments_list", &ck_pe, body.clone()).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(v["items"].as_array().unwrap().len(), 0, "{v}");
+        let (st, v) = post(&w.ctx, "attachments_list", &ck_iv, body.clone()).await;
+        assert_eq!(st, StatusCode::OK, "{v}");
+        assert_eq!(v["items"].as_array().unwrap().len(), 1, "{v}");
+        let (st, _) = post(&w.ctx, "attachments_list", &ck_ad, body).await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn im_draft_list_returns_only_own_files() {
+    timed!(async {
+        let w = world().await;
+        let iv = ident(w.ivanov, Role::Employee);
+        let pe = ident(w.petrov, Role::Employee);
+        put_png(&w.ctx, &iv, w.conv, 0).await;
+        put_png(&w.ctx, &iv, w.conv, 1).await;
+        put_png(&w.ctx, &pe, w.conv, 2).await;
+        let l_iv = w.ctx.attachments.list(draft(w.conv), &iv).await.unwrap();
+        let l_pe = w.ctx.attachments.list(draft(w.conv), &pe).await.unwrap();
+        assert_eq!(l_iv.items.len(), 2);
+        assert!(l_iv
+            .items
+            .iter()
+            .all(|a| a.uploaded_by_id == Some(w.ivanov)));
+        assert_eq!(l_pe.items.len(), 1);
+        assert!(!l_pe.can_delete_any && !l_pe.can_manage_deleted);
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn im_draft_left_member_cannot_upload() {
+    timed!(async {
+        let w = world().await;
+        im_support::remove_member(&w.ctx, w.conv, w.petrov)
+            .await
+            .unwrap();
+        let err = upload(
+            &w.ctx,
+            &ident(w.petrov, Role::Employee),
+            draft(w.conv),
+            "фото.png",
+            &attachments_support::tiny_png(),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, AppError::Forbidden));
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn im_draft_respects_size_limit_setting() {
+    timed!(async {
+        let w = world().await;
+        w.ctx
+            .writer
+            .execute(|conn| {
+                conn.execute(
+                    "INSERT INTO app_settings (key, value, created_at_utc, updated_at_utc) \
+                     VALUES ('attachment_max_bytes', '100', 1700000000, 1700000000) \
+                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    params![],
+                )
+                .map_err(map_rusqlite)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let out = upload(
+            &w.ctx,
+            &ident(w.ivanov, Role::Employee),
+            draft(w.conv),
+            "большой.png",
+            &attachments_support::png_sized(200, 200),
+        )
+        .await
+        .unwrap();
+        assert!(out.attachment.is_none());
+        assert_eq!(out.reject_code.as_deref(), Some("too_large"));
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn im_message_direct_upload_is_forbidden() {
+    timed!(async {
+        let w = world().await;
+        let (mid, _) = seed_message_with_file(&w.ctx, w.conv, w.ivanov).await;
+        for who in [ident(w.ivanov, Role::Employee), ident(w.admin, Role::Admin)] {
+            let err = upload(
+                &w.ctx,
+                &who,
+                message(mid),
+                "фото.png",
+                &attachments_support::tiny_png(),
+            )
+            .await
+            .unwrap_err();
+            assert!(matches!(err, AppError::Forbidden), "{err:?}");
+        }
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn im_message_read_follows_visibility_window() {
+    timed!(async {
+        let w = world().await;
+        let (mid, aid) = seed_message_with_file(&w.ctx, w.conv, w.ivanov).await;
+        let iv = ident(w.ivanov, Role::Employee);
+        let pe = ident(w.petrov, Role::Employee);
+        let si = ident(w.sidorov, Role::Employee);
+        let ad = ident(w.admin, Role::Admin);
+
+        // Участники читают список; сторонний и админ без членства — нет.
+        let l = w.ctx.attachments.list(message(mid), &pe).await.unwrap();
+        assert_eq!(l.items.len(), 1);
+        assert!(l.readonly);
+        for who in [&si, &ad] {
+            let err = w.ctx.attachments.list(message(mid), who).await.unwrap_err();
+            assert!(matches!(err, AppError::Forbidden), "{err:?}");
+        }
+
+        // Новичок: visible_from_seq выше seq сообщения — окно закрыто.
+        im_support::add_member(&w.ctx, w.conv, w.sidorov)
+            .await
+            .unwrap();
+        w.ctx
+            .writer
+            .execute(move |conn| {
+                conn.execute(
+                    "UPDATE im_members SET visible_from_seq = 1000 \
+                     WHERE conversation_id = ?1 AND user_id = ?2",
+                    params![w.conv, w.sidorov],
+                )
+                .map_err(map_rusqlite)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let err = w.ctx.attachments.list(message(mid), &si).await.unwrap_err();
+        assert!(matches!(err, AppError::Forbidden), "{err:?}");
+
+        // Вышедший ДО сообщения (left_seq < seq) — окно закрыто.
+        w.ctx
+            .writer
+            .execute(move |conn| {
+                conn.execute(
+                    "UPDATE im_members SET visible_from_seq = 0, left_at_utc = 1, left_seq = 0 \
+                     WHERE conversation_id = ?1 AND user_id = ?2",
+                    params![w.conv, w.sidorov],
+                )
+                .map_err(map_rusqlite)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let err = w.ctx.attachments.list(message(mid), &si).await.unwrap_err();
+        assert!(matches!(err, AppError::Forbidden), "{err:?}");
+
+        // Чтение файла участником в окне: авторизация проходит (blob в тесте
+        // не создаётся, поэтому допустим NotFound на файл, но не Forbidden).
+        let res = w
+            .ctx
+            .attachments
+            .open_for_read(aid, &iv, ReadKind::File)
+            .await;
+        assert!(
+            !matches!(res, Err(AppError::Forbidden)),
+            "участник в окне не должен получать Forbidden"
+        );
+        let err = w
+            .ctx
+            .attachments
+            .open_for_read(aid, &ad, ReadKind::File)
+            .await
+            .map(|_| ())
+            .unwrap_err();
+        assert!(matches!(err, AppError::Forbidden), "{err:?}");
+    })
+}

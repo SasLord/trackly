@@ -27,6 +27,8 @@ mod attachments_service;
 mod attachments_unavailable_root;
 #[path = "../backup_service.rs"]
 mod backup_service;
+#[path = "../im_draft_attachments.rs"]
+mod im_draft_attachments;
 #[path = "../org_settings.rs"]
 mod org_settings;
 #[path = "../organization_io.rs"]
