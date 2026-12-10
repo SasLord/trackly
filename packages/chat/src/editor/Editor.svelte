@@ -359,7 +359,9 @@
             const t = sel.node(d).type.name;
             if (t === 'bulletList' || t === 'orderedList') inList = true;
           }
+          // G-2: режим Enter определяет панель «Aa»; значение читается в момент нажатия.
           const action = composerKeyAction(event, {
+            toolbarOpen,
             inList,
             inCodeBlock: sel.parent.type.name === 'codeBlock',
             suggestOpen: mention !== null || emojiList !== null,
@@ -368,6 +370,18 @@
             event.preventDefault();
             onSubmit();
             return true;
+          }
+          if (action === 'newlineInCode' && !view.composing) {
+            event.preventDefault();
+            ed.commands.newlineInCode();
+            return true;
+          }
+          if (action === 'splitItem' && !view.composing) {
+            if (ed.commands.splitListItem('listItem')) {
+              event.preventDefault();
+              return true;
+            }
+            return false;
           }
           // newline, continue, suggest, none: штатные клавиши редактора и списков подсказок.
           return false;
