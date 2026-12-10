@@ -746,12 +746,14 @@
     {
       "id": "ok-image-only",
       "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"image\", \"attrs\": {\"attachmentId\": 5}}]}}",
+      "attachmentIds": [5],
       "expect": "ok",
       "plainText": ""
     },
     {
       "id": "ok-attachment-after-text",
       "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"смотри\"}]}, {\"type\": \"attachment\", \"attrs\": {\"attachmentId\": 9}}]}}",
+      "attachmentIds": [9],
       "expect": "ok",
       "plainText": "смотри\n"
     },
@@ -1622,6 +1624,7 @@
     {
       "id": "ok-media-10",
       "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"image\", \"attrs\": {\"attachmentId\": 1}}, {\"type\": \"attachment\", \"attrs\": {\"attachmentId\": 2}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 3}}, {\"type\": \"attachment\", \"attrs\": {\"attachmentId\": 4}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 5}}, {\"type\": \"attachment\", \"attrs\": {\"attachmentId\": 6}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 7}}, {\"type\": \"attachment\", \"attrs\": {\"attachmentId\": 8}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 9}}, {\"type\": \"attachment\", \"attrs\": {\"attachmentId\": 10}}]}}",
+      "attachmentIds": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
       "expect": "ok",
       "plainText": "\n\n\n\n\n\n\n\n\n"
     },

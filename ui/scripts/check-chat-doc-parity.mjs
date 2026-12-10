@@ -5,7 +5,7 @@
 // Схема живёт в двух местах:
 //   Rust — trackly_core::domain::im_doc::validate_doc / im_link::is_allowed_href
 //          (боевая, единственная граница доверия);
-//   JS   — ui/src/lib/chat/docSchema.ts (зеркало для редактора Фазы 49).
+//   JS   — packages/chat/src/doc/docSchema.ts (зеркало для редактора Фазы 49).
 // `svelte-check` и `pnpm build` расхождения формул не ловят: типы совпадают, а
 // вердикты разные. Гейт ИСПОЛНЯЮЩИЙ: вызывает зеркало на каждом кейсе общей
 // golden-фикстуры scripts/fixtures/chat-doc/cases.json (её же с Rust-стороны читает
@@ -31,11 +31,11 @@ import { Buffer } from 'node:buffer';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UI_ROOT = path.resolve(__dirname, '..');
 const REPO_ROOT = path.resolve(UI_ROOT, '..');
-const DEFAULT_IMPL = path.join(UI_ROOT, 'src/lib/chat/docSchema.ts');
+const DEFAULT_IMPL = path.join(REPO_ROOT, 'packages/chat/src/doc/docSchema.ts');
 const FIXTURE = path.join(REPO_ROOT, 'scripts/fixtures/chat-doc/cases.json');
 const TAG = '[check-chat-doc-parity]';
-const MIN_OK = 41;
-const MIN_REJECT = 132;
+const MIN_OK = 45;
+const MIN_REJECT = 150;
 const MIN_HREF = 111;
 
 function parseArgs(argv) {
@@ -148,6 +148,14 @@ function check(mod, { cases, hrefCases }) {
           `кейс ${c.id}: plainText ${JSON.stringify(res.plainText)} != ${JSON.stringify(c.plainText)}`,
         );
       }
+      if (
+        c.attachmentIds !== undefined &&
+        JSON.stringify(res.attachmentIds) !== JSON.stringify(c.attachmentIds)
+      ) {
+        bad.push(
+          `кейс ${c.id}: attachmentIds ${JSON.stringify(res.attachmentIds)} != ${JSON.stringify(c.attachmentIds)}`,
+        );
+      }
       if (c.plainLength !== undefined && [...res.plainText].length !== c.plainLength) {
         bad.push(`кейс ${c.id}: plainLength ${[...res.plainText].length} != ${c.plainLength}`);
       }
@@ -190,8 +198,40 @@ const MUTANTS = [
   },
   {
     name: 'bidi/невидимые символы в тексте разрешены',
-    anchor: ' || isSpoofingCp(u)) {\n      reject(`${what}: control_char`);',
-    to: ') {\n      reject(`${what}: control_char`);',
+    anchor: '  if (hasSpoofing(s)) reject(`${what}: control_char`);\n',
+    to: '',
+  },
+  {
+    name: 'невидимые символы в эмодзи разрешены',
+    anchor: "      if (hasSpoofing(ch)) reject('bad_emoji');\n",
+    to: '',
+  },
+  {
+    name: 'U+3164 снят из набора скрытых символов',
+    anchor: '    u === 0x3164 ||\n',
+    to: '',
+  },
+  {
+    name: 'лимит MAX_MEDIA снят',
+    anchor: "        if (ctx.attachmentIds.length >= MAX_MEDIA) reject('too_many_media');\n",
+    to: '',
+  },
+  {
+    name: 'повтор attachmentId разрешён',
+    anchor: "        if (ctx.attachmentIds.includes(id)) reject('dup_attachment');\n",
+    to: '',
+  },
+  {
+    name: 'проверка dup стоит после push id',
+    anchor:
+      "        if (ctx.attachmentIds.includes(id)) reject('dup_attachment');\n        if (ctx.attachmentIds.length >= MAX_MEDIA) reject('too_many_media');\n        ctx.attachmentIds.push(id);\n",
+    to: "        ctx.attachmentIds.push(id);\n        if (ctx.attachmentIds.includes(id)) reject('dup_attachment');\n        if (ctx.attachmentIds.length >= MAX_MEDIA) reject('too_many_media');\n",
+  },
+  {
+    name: 'одиночный ZWJ разрешён',
+    anchor:
+      'return !(p >= 0 && n < cps.length && isPictographicCp(cps[p]!) && isPictographicCp(cps[n]!));',
+    to: 'return false;',
   },
   {
     name: 'ZWJ U+200D добавлен в набор невидимых',

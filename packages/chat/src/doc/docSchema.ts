@@ -18,6 +18,8 @@ const MAX_DEPTH = 12;
 const MAX_NODES = 5000;
 const MAX_MARKS_PER_TEXT = 8;
 const MAX_MENTIONS = 100;
+/** Медиа-узлов (image + attachment) в документе (D-02). */
+const MAX_MEDIA = 10;
 const MAX_LABEL_CHARS = 100;
 const MAX_EMOJI_CHARS = 16;
 const MAX_INDENT = 4;
@@ -27,7 +29,9 @@ const MAX_TEXT_CHARS = 20000;
 /** Длина ссылки в code point. */
 const HREF_MAX_CHARS = 2048;
 
-export type DocResult = { ok: true; plainText: string } | { ok: false; reason: string };
+export type DocResult =
+  | { ok: true; plainText: string; attachmentIds: number[] }
+  | { ok: false; reason: string };
 
 type Obj = Record<string, unknown>;
 
@@ -42,7 +46,7 @@ function isObj(v: unknown): v is Obj {
 }
 
 function has(o: Obj, k: string): boolean {
-  return Object.prototype.hasOwnProperty.call(o, k);
+  return Object.getOwnPropertyDescriptor(o, k) !== undefined;
 }
 
 function get(o: Obj, k: string): unknown {
@@ -264,11 +268,12 @@ interface Ctx {
   nodes: number;
   mentions: number;
   hasMedia: boolean;
+  attachmentIds: number[];
 }
 
 /**
  * Невидимые и bidi-управляющие символы (WR-04). Зеркало Rust `is_spoofing_char`.
- * U+200D (ZWJ) НЕ входит: он нужен составным эмодзи.
+ * U+200D (ZWJ) НЕ входит: он нужен составным эмодзи; его проверяет `hasSpoofing`.
  */
 function isSpoofingCp(u: number): boolean {
   return (
@@ -284,14 +289,78 @@ function isSpoofingCp(u: number): boolean {
   );
 }
 
+/** Невидимые «пустые» символы вне isSpoofingCp (GWR-04). Зеркало Rust `is_hidden_text_char`. */
+function isHiddenCp(u: number): boolean {
+  return (
+    u === 0x3164 ||
+    u === 0x115f ||
+    u === 0x1160 ||
+    u === 0xffa0 ||
+    u === 0x180e ||
+    (u >= 0x206a && u <= 0x206f) ||
+    u === 0x00ad
+  );
+}
+
+/** Пиктограмма для контекстной проверки ZWJ. Зеркало Rust `is_pictographic`. */
+function isPictographicCp(u: number): boolean {
+  return (
+    (u >= 0x1f000 && u <= 0x1faff) ||
+    (u >= 0x2190 && u <= 0x2bff) ||
+    u === 0x00a9 ||
+    u === 0x00ae ||
+    u === 0x203c ||
+    u === 0x2049 ||
+    u === 0x2122 ||
+    u === 0x2139 ||
+    u === 0x3030 ||
+    u === 0x303d ||
+    u === 0x3297 ||
+    u === 0x3299
+  );
+}
+
+/** Для каждой кодовой точки: true, если это ZWJ вне пары пиктограмм (U+FE0F пропускается). */
+function badZwjFlags(cps: number[]): boolean[] {
+  return cps.map((u, i) => {
+    if (u !== 0x200d) return false;
+    let p = i - 1;
+    while (p >= 0 && cps[p] === 0xfe0f) p--;
+    let n = i + 1;
+    while (n < cps.length && cps[n] === 0xfe0f) n++;
+    return !(p >= 0 && n < cps.length && isPictographicCp(cps[p]!) && isPictographicCp(cps[n]!));
+  });
+}
+
+function toCps(s: string): number[] {
+  return Array.from(s, (ch) => ch.codePointAt(0) ?? 0);
+}
+
+/** Есть ли невидимые/bidi-символы или ZWJ вне пары пиктограмм (GWR-04). Зеркало `contains_spoofing`. */
+export function hasSpoofing(s: string): boolean {
+  const cps = toCps(s);
+  if (cps.some((u) => isSpoofingCp(u) || isHiddenCp(u))) return true;
+  return badZwjFlags(cps).some((b) => b);
+}
+
+/** Удалить подмену из текста. Зеркало Rust `strip_spoofing`. */
+export function stripSpoofing(s: string): string {
+  const cps = toCps(s);
+  const bad = badZwjFlags(cps);
+  return String.fromCodePoint(
+    ...cps.filter((u, i) => !bad[i] && !isSpoofingCp(u) && !isHiddenCp(u)),
+  );
+}
+
 /** Управляющий символ, недопустимый в тексте (табуляция и перевод строки разрешены). */
 function checkText(s: string, what: string): void {
   for (const ch of s) {
     const u = ch.codePointAt(0) ?? 0;
-    if ((u <= 0x1f && u !== 0x09 && u !== 0x0a) || u === 0x7f || isSpoofingCp(u)) {
+    if ((u <= 0x1f && u !== 0x09 && u !== 0x0a) || u === 0x7f) {
       reject(`${what}: control_char`);
     }
   }
+  if (hasSpoofing(s)) reject(`${what}: control_char`);
 }
 
 /** Одиночный суррогат в строке: serde_json отказывает на парсинге, JSON.parse — нет. */
@@ -501,18 +570,23 @@ function walk(v: unknown, depth: number, ctx: Ctx): { kind: Kind; text: string }
           c === '"' ||
           c === "'" ||
           u < 0x20 ||
-          u === 0x7f ||
-          isSpoofingCp(u)
+          u === 0x7f
         ) {
           reject('bad_emoji');
         }
       }
+      if (hasSpoofing(ch)) reject('bad_emoji');
       return { kind, text: ch };
     }
     case 'image':
     case 'attachment':
       if (!attrs.has('attachmentId')) reject('bad_id');
-      positiveId(attrs.get('attachmentId'), 'attachmentId');
+      {
+        const id = positiveId(attrs.get('attachmentId'), 'attachmentId');
+        if (ctx.attachmentIds.includes(id)) reject('dup_attachment');
+        if (ctx.attachmentIds.length >= MAX_MEDIA) reject('too_many_media');
+        ctx.attachmentIds.push(id);
+      }
       ctx.hasMedia = true;
       return { kind, text: '' };
     case 'hardBreak':
@@ -594,7 +668,7 @@ function utf8Len(s: string): number {
   return n;
 }
 
-function run(raw: string): string {
+function run(raw: string): { text: string; attachmentIds: number[] } {
   if (utf8Len(raw) > MAX_RAW_BYTES) reject('too_large');
   let value: unknown;
   try {
@@ -609,7 +683,7 @@ function run(raw: string): string {
   if (asInt(value['v']) !== 1) reject('wrapper');
   const doc = value['doc'];
   if (!isObj(doc) || get(doc, 'type') !== 'doc') reject('wrapper');
-  const ctx: Ctx = { nodes: 0, mentions: 0, hasMedia: false };
+  const ctx: Ctx = { nodes: 0, mentions: 0, hasMedia: false, attachmentIds: [] };
   const { text } = walk(doc, 1, ctx);
   if (cpLen(text) > MAX_TEXT_CHARS) reject('too_long');
   let blank = true;
@@ -620,7 +694,7 @@ function run(raw: string): string {
     }
   }
   if (blank && !ctx.hasMedia) reject('empty_doc');
-  return text;
+  return { text, attachmentIds: ctx.attachmentIds };
 }
 
 /**
@@ -629,7 +703,8 @@ function run(raw: string): string {
  */
 export function validateDoc(raw: string): DocResult {
   try {
-    return { ok: true, plainText: run(raw) };
+    const r = run(raw);
+    return { ok: true, plainText: r.text, attachmentIds: r.attachmentIds };
   } catch (e) {
     if (e instanceof DocReject) return { ok: false, reason: e.message };
     // Любая иная ошибка (например, переполнение стека на патологическом вводе) — отказ.

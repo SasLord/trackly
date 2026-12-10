@@ -760,6 +760,8 @@ mod tests {
         plain_text: Option<String>,
         #[serde(rename = "plainLength")]
         plain_length: Option<usize>,
+        #[serde(rename = "attachmentIds")]
+        attachment_ids: Option<Vec<i64>>,
     }
 
     #[derive(serde::Deserialize)]
@@ -857,8 +859,11 @@ mod tests {
             .iter()
             .filter(|c| c.expect == "reject")
             .count();
-        assert!(ok_n >= 29, "валидных кейсов {ok_n} < 25 — фикстуру урезали");
-        assert!(rj_n >= 75, "отказных кейсов {rj_n} < 60 — фикстуру урезали");
+        assert!(ok_n >= 45, "валидных кейсов {ok_n} < 45 — фикстуру урезали");
+        assert!(
+            rj_n >= 150,
+            "отказных кейсов {rj_n} < 150 — фикстуру урезали"
+        );
         assert!(fixture.href_cases.len() >= 40, "hrefCases урезали");
 
         for c in &fixture.cases {
@@ -873,6 +878,9 @@ mod tests {
                     let ok = res.unwrap_or_else(|e| panic!("кейс {}: ожидали ok, отказ {e}", c.id));
                     if let Some(p) = &c.plain_text {
                         assert_eq!(&ok.plain_text, p, "кейс {}: plainText", c.id);
+                    }
+                    if let Some(ids) = &c.attachment_ids {
+                        assert_eq!(&ok.attachment_ids, ids, "кейс {}: attachmentIds", c.id);
                     }
                     if let Some(l) = c.plain_length {
                         assert_eq!(

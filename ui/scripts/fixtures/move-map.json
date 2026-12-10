@@ -243,6 +243,10 @@
     {
       "from": "ui/src/features/attachments/AttachmentHistory.svelte",
       "to": "packages/attachments/src/AttachmentHistory.svelte"
+    },
+    {
+      "from": "ui/src/lib/chat/docSchema.ts",
+      "to": "packages/chat/src/doc/docSchema.ts"
     }
   ]
 }
