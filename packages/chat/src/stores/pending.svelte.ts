@@ -272,10 +272,10 @@ async function deliver(
   if (sess !== session) return;
   dropItem(item.clientMsgId);
   storeRemove(userId, [item.clientMsgId]);
-  sentHooks.get(item.clientMsgId)?.();
-  sentHooks.delete(item.clientMsgId);
   const message = (res as { message?: ImMessage } | null)?.message;
   if (message && typeof message === 'object') ingestLocal(message);
+  sentHooks.get(item.clientMsgId)?.();
+  sentHooks.delete(item.clientMsgId);
   clearAfterSend(item.conversationId, item.sentStamp);
 }
 
@@ -348,8 +348,8 @@ export function retry(clientMsgId: string): void {
 export function discard(clientMsgId: string): void {
   const it = chatPending.items.find((m) => m.clientMsgId === clientMsgId);
   if (!it || it.status !== 'failed') return;
-  dropItem(clientMsgId);
   sentHooks.delete(clientMsgId);
+  dropItem(clientMsgId);
   storeRemove(uid(), [clientMsgId]);
   endSend(it.conversationId, it.sentStamp, true);
 }

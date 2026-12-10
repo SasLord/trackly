@@ -516,7 +516,10 @@ async function runCases(overrides) {
     const dd = await import(pkgUrl('chat', 'policies/draftDoc.ts'));
     const docBody = dd.stableStringify({
       v: 1,
-      doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Док' }] }] },
+      doc: {
+        type: 'doc',
+        content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Док' }] }],
+      },
     });
     // сервер отдаёт обёртку с другим порядком ключей: в сторе она в нашей канонической форме
     reset();
@@ -529,16 +532,32 @@ async function runCases(overrides) {
       },
     ];
     await d.loadDrafts();
-    expect('T12', d.chatDrafts.serverDrafts[A]?.body === docBody, `канон: ${d.chatDrafts.serverDrafts[A]?.body}`);
+    expect(
+      'T12',
+      d.chatDrafts.serverDrafts[A]?.body === docBody,
+      `канон: ${d.chatDrafts.serverDrafts[A]?.body}`,
+    );
     // прежний текст остаётся текстом и читается в документ через textToDoc
     reset();
     H.drafts = [{ ...fx.serverDraftOpen, updatedAtUtc: 1900 }];
     await d.loadDrafts();
-    expect('T12', d.chatDrafts.serverDrafts[A]?.body === fx.serverDraftOpen.body, 'текст изменён при чтении');
+    expect(
+      'T12',
+      d.chatDrafts.serverDrafts[A]?.body === fx.serverDraftOpen.body,
+      'текст изменён при чтении',
+    );
     const asDoc = dd.bodyToDoc(fx.serverDraftOpen.body);
-    expect('T12', asDoc.type === 'doc' && asDoc.content[0].content[0].text === fx.serverDraftOpen.body, 'text -> doc');
+    expect(
+      'T12',
+      asDoc.type === 'doc' && asDoc.content[0].content[0].text === fx.serverDraftOpen.body,
+      'text -> doc',
+    );
     // пустой документ редактора — пустое тело
-    expect('T12', dd.editorJsonToBody({ type: 'doc', content: [{ type: 'paragraph' }] }).body === '', 'пустой документ');
+    expect(
+      'T12',
+      dd.editorJsonToBody({ type: 'doc', content: [{ type: 'paragraph' }] }).body === '',
+      'пустой документ',
+    );
     // запись: документ уходит форматом doc, пустое тело — text (удаление)
     reset();
     await d.openDraft(A);
@@ -548,7 +567,11 @@ async function runCases(overrides) {
     expect('T12', puts().at(-1)?.args.body === docBody, 'тело put не равно документу');
     d.setDoc(A, '');
     await wait(650);
-    expect('T12', puts().at(-1)?.args.format === 'text' && puts().at(-1)?.args.body === '', 'удаление черновика');
+    expect(
+      'T12',
+      puts().at(-1)?.args.format === 'text' && puts().at(-1)?.args.body === '',
+      'удаление черновика',
+    );
     // превью сайдбара — проекция, не JSON
     reset();
     await d.openDraft(A);
@@ -591,7 +614,7 @@ const MUTANTS = [
     name: 'склейка документов как простого текста',
     file: DRF,
     from: '  const merged = mergeRestore(sentText, cur);',
-    to: "  const merged = `${sentText}\\n${cur}`;",
+    to: '  const merged = `${sentText}\\n${cur}`;',
     expect: 'T12',
   },
   {
@@ -660,7 +683,7 @@ const MUTANTS = [
   {
     name: 'ready не ждёт put в полёте',
     file: DRF,
-    from: '  return { text, ready, stamp };',
+    from: '  return { text: sendBody ?? text, ready, stamp };',
     to: '  return { text, ready: Promise.resolve(), stamp };',
     expect: 'T4',
   },
@@ -724,15 +747,15 @@ const MUTANTS = [
   {
     name: 'серверный черновик не снят при отправке (WR-05)',
     file: DRF,
-    from: '  setServerDraft(conv, null);\n  return { text, ready, stamp };',
-    to: '  return { text, ready, stamp };',
+    from: '  setServerDraft(conv, null);\n  return { text: sendBody ?? text, ready, stamp };',
+    to: '  return { text: sendBody ?? text, ready, stamp };',
     expect: 'T8',
   },
   {
     name: 'ресинк возвращает уходящий текст (WR-05)',
     file: DRF,
-    from: "if (d.body !== '' && !isHeld(conv, d.body)) {",
-    to: "if (d.body !== '') {",
+    from: "if (body !== '' && !isHeld(conv, body)) {",
+    to: "if (body !== '') {",
     expect: 'T8',
   },
   {

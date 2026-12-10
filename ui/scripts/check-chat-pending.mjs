@@ -377,8 +377,8 @@ const MUTANTS = [
   {
     name: 'запись не снимается после возврата',
     file: PND,
-    from: "    restore(conversationId, missing.map((r) => r.text).join('\\n'));\n  }\n  storeRemove(\n    userId,\n    recs.map((r) => r.clientMsgId),\n  );",
-    to: "    restore(conversationId, missing.map((r) => r.text).join('\\n'));\n  }",
+    from: '    restore(\n      conversationId,\n      missing.map((r) => r.text).reduce((acc, t) => mergeRestore(acc, t)),\n    );\n  }\n  storeRemove(\n    userId,\n    recs.map((r) => r.clientMsgId),\n  );',
+    to: '    restore(\n      conversationId,\n      missing.map((r) => r.text).reduce((acc, t) => mergeRestore(acc, t)),\n    );\n  }',
     expect: 'P2',
   },
   {
@@ -405,7 +405,7 @@ const MUTANTS = [
   {
     name: 'набранное затирается возвратом',
     file: DRF,
-    from: '  const merged = restoreText(sentText, cur);',
+    from: '  const merged = mergeRestore(sentText, cur);',
     to: '  const merged = sentText;',
     expect: 'P8',
   },

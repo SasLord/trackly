@@ -651,16 +651,48 @@ async function runCases(overrides) {
       '["text","hardBreak","text"]',
     'text -> документ через textToDoc',
   );
-  expect('S15', dd.canonBody('{"v":1,"doc":{"type":"doc"}}', 'doc') === '{"doc":{"type":"doc"},"v":1}', 'канонизация doc');
-  expect('S15', dd.editorJsonToBody({ type: 'doc', content: [{ type: 'paragraph' }] }).body === '', 'пустой документ не пуст');
+  expect(
+    'S15',
+    dd.canonBody('{"v":1,"doc":{"type":"doc"}}', 'doc') === '{"doc":{"type":"doc"},"v":1}',
+    'канонизация doc',
+  );
+  expect(
+    'S15',
+    dd.editorJsonToBody({ type: 'doc', content: [{ type: 'paragraph' }] }).body === '',
+    'пустой документ не пуст',
+  );
   expect('S15', ck.canSendDoc('', 1) === true, 'чипы без текста не дают отправить');
   expect('S15', ck.canSendDoc('', 0) === false, 'пусто с нулём чипов отправляется');
   expect('S15', ck.canSendDoc(docBody, 0) === true, 'документ с текстом не отправляется');
-  expect('S15', ck.canSendDoc(docBody, 0, ck.COMPOSER_MAX_CHARS + 1) === false, 'лимит по проекции снят');
-  expect('S15', ck.canSendDoc(docBody, 0, ck.COMPOSER_MAX_CHARS) === true, 'ровно лимит по проекции не отправляется');
-  expect('S15', ck.counterText(17999) === null && ck.counterText(18400) === '18\u00a0400 / 20\u00a0000', 'счётчик D-13');
-  expect('S15', ck.composerHint({ suggestOpen: false, inList: true, inCodeBlock: false }, true).includes('⌘+Enter'), 'подсказка списка');
-  expect('S15', ck.composerHint({ suggestOpen: true, inList: true, inCodeBlock: false }, false).startsWith('↑↓'), 'подсказка списка выбора');
+  expect(
+    'S15',
+    ck.canSendDoc(docBody, 0, ck.COMPOSER_MAX_CHARS + 1) === false,
+    'лимит по проекции снят',
+  );
+  expect(
+    'S15',
+    ck.canSendDoc(docBody, 0, ck.COMPOSER_MAX_CHARS) === true,
+    'ровно лимит по проекции не отправляется',
+  );
+  expect(
+    'S15',
+    ck.counterText(17999) === null && ck.counterText(18400) === '18\u00a0400 / 20\u00a0000',
+    'счётчик D-13',
+  );
+  expect(
+    'S15',
+    ck
+      .composerHint({ suggestOpen: false, inList: true, inCodeBlock: false }, true)
+      .includes('⌘+Enter'),
+    'подсказка списка',
+  );
+  expect(
+    'S15',
+    ck
+      .composerHint({ suggestOpen: true, inList: true, inCodeBlock: false }, false)
+      .startsWith('↑↓'),
+    'подсказка списка выбора',
+  );
 
   scoped.resetUserScoped();
   stopDrafts();

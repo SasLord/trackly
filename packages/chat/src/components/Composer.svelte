@@ -1,15 +1,35 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import Icon from '@trackly/link-design/Icon.svelte';
-  import { canSend, composerKeyAction, COMPOSER_MAX_CHARS } from '../policies/composerKeys';
-  import { chatDrafts, setText } from '../stores/drafts.svelte';
-  import { send } from '../stores/pending.svelte';
+  import { plainProjection } from '../doc/plainProjection';
+  import { getChatHost } from '../host';
+  import { getStorage } from '../storage';
+  import AttachmentChips from '../editor/AttachmentChips.svelte';
+  import DropOverlay, { filesFromClipboard } from '../editor/DropOverlay.svelte';
+  import Editor, { type EditorApi, type EditorState } from '../editor/Editor.svelte';
+  import EmojiPicker from '../editor/EmojiPicker.svelte';
+  import {
+    canSendDoc,
+    composerHint,
+    counterText,
+    COMPOSER_MAX_CHARS,
+  } from '../policies/composerKeys';
+  import { bodyToDoc, editorJsonToBody } from '../policies/draftDoc';
+  import { chatDrafts, setDoc } from '../stores/drafts.svelte';
+  import {
+    addFiles,
+    chatDraftFiles,
+    clearAfterSend as clearFiles,
+    loadForConversation,
+    readyIds,
+    startChatDraftFiles,
+  } from '../stores/draftFiles.svelte';
+  import { chatPending, clearSendError, send } from '../stores/pending.svelte';
 
-  // Простое поле ввода (UI-SPEC §9.1, §15; CHT-09, CHT-10). Вся граница ввода — этот файл:
-  // Фаза 49 заменит поле на редактор, остальной экран не меняется. Значение — из черновика
-  // (chatDrafts.editorValue), правка уходит в setText (сохранение через 500 мс). Отправка —
-  // send(id): очистка поля СИНХРОННО внутри beginSend, поэтому повторный Enter видит пустое поле,
-  // а при ошибке текст в поле не возвращается (D-11, D-02). Записей в сторы из $effect нет.
+  // Поле ввода беседы: редактор TipTap (UI-SPEC §9.1, §15; CHT-09, CHT-10, RTE-01, RTE-04, RTE-05,
+  // RTE-07, RTE-08). Тело черновика — документ (drafts.setDoc), отправка — send(id): очистка поля
+  // СИНХРОННО внутри beginSend, при отказе зеркала схемы поле не очищается. Записей в сторы из
+  // $effect нет: правка уходит из обработчиков редактора.
   let {
     conversationId,
     disabled = false,
@@ -22,92 +42,260 @@
   } = $props();
 
   const MAX_HEIGHT_RATIO = 0.4;
-  /** Счётчик знаков появляется, когда до лимита остаётся 10%. */
-  const COUNTER_FROM = Math.floor(COMPOSER_MAX_CHARS * 0.9);
-
-  let el: HTMLTextAreaElement | undefined = $state();
+  const ACCEPT =
+    '.jpg,.jpeg,.png,.webp,.gif,.heic,.heif,.pdf,.doc,.docx,.xls,.xlsx,.odt,.ods,.txt,.csv,.log,.zip,.7z';
+  const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform);
 
   const value = $derived(
     chatDrafts.conversationId === conversationId ? chatDrafts.editorValue : '',
   );
-  const length = $derived([...value].length);
-  const sendable = $derived(!disabled && canSend(value));
+  const chips = $derived(chatDraftFiles.byConversation[conversationId] ?? []);
+  const readyCount = $derived(chips.filter((c) => c.state === 'ready').length);
+  const uploading = $derived(chips.some((c) => c.state === 'uploading'));
   const placeholder = $derived(
     roomTitle !== null && roomTitle !== '' ? `Написать в «${roomTitle}»…` : 'Написать сообщение…',
   );
 
+  let api: EditorApi | null = $state.raw(null);
+  let edState: EditorState = $state({
+    empty: true,
+    inList: false,
+    inCodeBlock: false,
+    suggestOpen: false,
+    insertedIds: [],
+  });
+  /** Длина проекции по живому документу: тело в сторе отстаёт, когда зеркало схемы отказало. */
+  let liveLen: number | null = $state(null);
+  let emojiOpen = $state(false);
+  let maxH = $state(240);
+  let composerEl: HTMLDivElement | undefined = $state();
+  let fileInput: HTMLInputElement | undefined = $state();
+  let dropTarget: HTMLElement | null = $state(null);
+
+  // Что редактор в последний раз отдал в стор: отличие значит, что стор поменяли снаружи
+  // (возврат неотправленного, очистка отправкой) и редактор надо подтянуть.
+  let lastEmitted = untrack(() =>
+    chatDrafts.conversationId === conversationId ? chatDrafts.editorValue : '',
+  );
+  const initialDoc = bodyToDoc(lastEmitted);
+
+  const AA_KEY = 'trackly:chat:aa-panel';
+  let aaOpen = $state(getStorage().get(AA_KEY) === '1');
+
+  const length = $derived(liveLen ?? [...plainProjection(value)].length);
+  const sendable = $derived(
+    !disabled && !uploading && canSendDoc(value, readyCount, liveLen ?? undefined),
+  );
+  const over = $derived(length > COMPOSER_MAX_CHARS);
+  const counter = $derived(counterText(length));
+  const hint = $derived(
+    composerHint(
+      {
+        suggestOpen: edState.suggestOpen,
+        inList: edState.inList,
+        inCodeBlock: edState.inCodeBlock,
+      },
+      isMac,
+    ),
+  );
+  const showAt = $derived(roomTitle !== null);
+
   function submit(): void {
     if (!sendable) return;
-    send(conversationId);
-    el?.focus();
+    const id = send(conversationId, {
+      attachmentIds: readyIds(conversationId),
+      onSent: () => clearFiles(conversationId),
+    });
+    if (id === null) return;
+    lastEmitted = '';
+    liveLen = null;
+    api?.clear();
+    api?.focus();
   }
 
-  function onkeydown(e: KeyboardEvent): void {
-    if (composerKeyAction(e) !== 'send') return;
-    e.preventDefault();
-    submit();
+  function onDoc(json: unknown): void {
+    liveLen = [...plainProjection(JSON.stringify({ v: 1, doc: json }))].length;
+    const r = editorJsonToBody(json);
+    if (!r.ok) return;
+    lastEmitted = r.body;
+    clearSendError();
+    setDoc(conversationId, r.body);
   }
 
-  function oninput(e: Event): void {
-    setText(conversationId, (e.currentTarget as HTMLTextAreaElement).value);
-  }
-
-  // Рост по тексту до 40% высоты области беседы; только DOM, в сторы не пишет.
+  // Стор поменяли снаружи: подтянуть редактор (только DOM редактора, в сторы не пишет).
   $effect(() => {
-    void value;
-    const t = el;
-    if (!t) return;
-    const area = t.closest('[data-chat-area]');
-    const max =
-      (area instanceof HTMLElement ? area.clientHeight : window.innerHeight) * MAX_HEIGHT_RATIO;
-    t.style.height = 'auto';
-    const h = Math.min(t.scrollHeight, Math.max(max, 0));
-    t.style.height = `${h}px`;
-    t.style.overflowY = t.scrollHeight > h ? 'auto' : 'hidden';
+    const v = value;
+    const a = api;
+    if (!a || v === lastEmitted) return;
+    lastEmitted = v;
+    liveLen = null;
+    a.setContent(bodyToDoc(v));
   });
 
+  function toggleAa(): void {
+    aaOpen = !aaOpen;
+    getStorage().set(AA_KEY, aaOpen ? '1' : '0');
+  }
+
+  function pickFiles(e: Event): void {
+    const input = e.currentTarget as HTMLInputElement;
+    const files = Array.from(input.files ?? []);
+    input.value = '';
+    if (files.length > 0) void addFiles(conversationId, files);
+  }
+
+  function onPaste(e: globalThis.ClipboardEvent): void {
+    const files = filesFromClipboard(e);
+    if (files.length === 0) return;
+    e.preventDefault();
+    void addFiles(conversationId, files);
+  }
+
+  function pickEmoji(char: string): void {
+    emojiOpen = false;
+    api?.insertEmoji(char);
+  }
+
+  function outside(e: MouseEvent): void {
+    if (!emojiOpen) return;
+    const t = e.target as globalThis.Element | null;
+    if (t?.closest('[data-emoji-pop], [data-emoji-btn]')) return;
+    emojiOpen = false;
+  }
+
   onMount(() => {
-    if (!disabled) el?.focus();
+    void getChatHost();
+    void loadForConversation(conversationId);
+    const stop = startChatDraftFiles();
+    const area = composerEl?.closest('[data-chat-area]');
+    dropTarget = area instanceof HTMLElement ? area : (composerEl ?? null);
+    const measure = (): void => {
+      const h = area instanceof HTMLElement ? area.clientHeight : window.innerHeight;
+      maxH = Math.max(Math.round(h * MAX_HEIGHT_RATIO), 44);
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    return () => {
+      window.removeEventListener('resize', measure);
+      stop();
+    };
   });
 </script>
 
-<div class="composer">
+<svelte:window onmousedown={outside} />
+
+<div class="composer" bind:this={composerEl}>
+  <DropOverlay target={dropTarget} {conversationId} />
   <div class="box" class:off={disabled}>
-    <textarea
-      bind:this={el}
-      class="field"
-      rows="1"
-      {value}
-      {placeholder}
-      aria-label={placeholder}
-      {disabled}
-      {oninput}
-      {onkeydown}
-    ></textarea>
-    <button
-      type="button"
-      class="send"
-      class:ready={sendable}
-      aria-label="Отправить"
-      title="Отправить"
-      disabled={!sendable}
-      onclick={submit}
-    >
-      <Icon name="send" size={16} />
-    </button>
+    <AttachmentChips
+      {conversationId}
+      insertedIds={edState.insertedIds}
+      onInsertImage={(id) => api?.insertImage(id)}
+    />
+    <div class="field" style:max-height="{maxH}px" onpastecapture={onPaste} role="presentation">
+      {#key conversationId}
+        <Editor
+          {conversationId}
+          isRoom={showAt}
+          {placeholder}
+          {disabled}
+          {initialDoc}
+          {onDoc}
+          onState={(s) => (edState = s)}
+          onReady={(a) => (api = a)}
+          onSubmit={submit}
+        />
+      {/key}
+    </div>
+    <div class="bar">
+      <button
+        type="button"
+        class="tool aa"
+        class:on={aaOpen}
+        aria-pressed={aaOpen}
+        title="Форматирование"
+        aria-label="Форматирование"
+        {disabled}
+        onclick={toggleAa}>Aa</button
+      >
+      <button
+        type="button"
+        class="tool"
+        title="Прикрепить файл"
+        aria-label="Прикрепить файл"
+        {disabled}
+        onclick={() => fileInput?.click()}><Icon name="paperclip" size={18} /></button
+      >
+      <input
+        bind:this={fileInput}
+        class="hidden"
+        type="file"
+        multiple
+        accept={ACCEPT}
+        tabindex="-1"
+        onchange={pickFiles}
+      />
+      <button
+        type="button"
+        class="tool"
+        data-emoji-btn
+        title="Эмодзи"
+        aria-label="Эмодзи"
+        aria-expanded={emojiOpen}
+        {disabled}
+        onclick={() => (emojiOpen = !emojiOpen)}><Icon name="smile" size={18} /></button
+      >
+      {#if showAt}
+        <button
+          type="button"
+          class="tool"
+          title="Упомянуть"
+          aria-label="Упомянуть"
+          {disabled}
+          onclick={() => api?.openMention()}><Icon name="at" size={18} /></button
+        >
+      {/if}
+      <span class="grow"></span>
+      <button
+        type="button"
+        class="send"
+        class:ready={sendable}
+        aria-label="Отправить"
+        title="Отправить"
+        disabled={!sendable}
+        onclick={submit}
+      >
+        <Icon name="send" size={16} />
+      </button>
+    </div>
   </div>
+  {#if emojiOpen}
+    <div class="pop" data-emoji-pop>
+      <EmojiPicker
+        onPick={pickEmoji}
+        onClose={() => {
+          emojiOpen = false;
+          api?.focus();
+        }}
+      />
+    </div>
+  {/if}
   <div class="foot">
-    <span class="hint">Enter — отправить, Shift+Enter — новая строка</span>
-    {#if length >= COUNTER_FROM}
-      <span class="count" class:over={length > COMPOSER_MAX_CHARS} role="status">
-        {length} / {COMPOSER_MAX_CHARS}
-      </span>
+    <span class="hint">{hint}</span>
+    {#if over}
+      <span class="count over" role="status">Слишком длинное сообщение</span>
+    {:else if chatPending.sendError}
+      <span class="count over" role="alert">{chatPending.sendError}</span>
+    {/if}
+    {#if counter}
+      <span class="count" class:over role="status">{counter}</span>
     {/if}
   </div>
 </div>
 
 <style>
   .composer {
+    position: relative;
     flex: none;
     /* Верхний отступ — место кольцу фокуса: область ленты с overflow его срезает. */
     padding: var(--lk-space-1) var(--lk-space-4) var(--lk-space-3);
@@ -115,7 +303,7 @@
 
   .box {
     display: flex;
-    align-items: flex-end;
+    flex-direction: column;
     gap: var(--lk-space-2);
     min-height: 44px;
     padding: 8px 12px;
@@ -135,32 +323,59 @@
   }
 
   .field {
-    flex: 1;
-    min-width: 0;
+    display: flex;
+    flex-direction: column;
     min-height: 32px;
-    margin: 0;
+    min-width: 0;
+  }
+
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .grow {
+    flex: 1;
+  }
+
+  .hidden {
+    display: none;
+  }
+
+  .tool {
+    flex: none;
+    width: 32px;
+    height: 32px;
+    display: grid;
+    place-items: center;
     border: 0;
-    /* Кольцо фокуса рисует рамка .box (focus-within), у самого поля своего нет. */
-    outline: none;
-    box-shadow: none;
-    resize: none;
+    border-radius: var(--lk-radius-md);
     background: transparent;
-    color: var(--lk-text);
+    color: var(--lk-text-2);
     font: inherit;
-    line-height: 24px;
-    /* Высота поля = высоте кнопки (32): одна строка стоит посередине рамки,
-       а не прижата к низу при align-items: flex-end. */
-    padding: 4px 0;
+    cursor: pointer;
   }
 
-  /* Как в LkInput: общее `.lk-root *:focus-visible` не должно рисовать второе кольцо. */
-  .field:focus-visible {
-    outline: none;
-    box-shadow: none;
+  .tool.aa {
+    font-weight: 600;
   }
 
-  .field::placeholder {
+  .tool:hover:not(:disabled),
+  .tool.on {
+    background: var(--lk-sunken);
+    color: var(--lk-text);
+  }
+
+  .tool:disabled {
     color: var(--lk-text-3);
+    cursor: default;
+  }
+
+  .tool:focus-visible,
+  .send:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--lk-focus);
   }
 
   .send {
@@ -186,9 +401,11 @@
     background: var(--lk-accent-hover);
   }
 
-  .send:focus-visible {
-    outline: none;
-    box-shadow: 0 0 0 2px var(--lk-focus);
+  .pop {
+    position: absolute;
+    left: var(--lk-space-4);
+    bottom: calc(100% - var(--lk-space-1));
+    z-index: 40;
   }
 
   .foot {
