@@ -27,6 +27,8 @@ pub const MAX_NODES: usize = 5_000;
 pub const MAX_MARKS_PER_TEXT: usize = 8;
 /// Упоминаний в документе.
 pub const MAX_MENTIONS: usize = 100;
+/// Медиа-узлов (image + attachment) в документе (D-02).
+pub const MAX_MEDIA: usize = 10;
 /// Знаков в подписи упоминания.
 pub const MAX_LABEL_CHARS: usize = 100;
 /// Знаков в эмодзи-последовательности.
@@ -65,6 +67,8 @@ pub struct ValidDoc {
     pub plain_text: String,
     /// Упоминания в порядке появления.
     pub mentions: Vec<Mention>,
+    /// `attachmentId` медиа-узлов в порядке появления (для привязки вложений, WR-03).
+    pub attachment_ids: Vec<i64>,
 }
 
 /// Отказ валидации документа.
@@ -123,8 +127,8 @@ fn is_bad_text_ctrl(c: char) -> bool {
 
 /// Невидимые и bidi-управляющие символы, позволяющие подменить видимое имя (WR-04).
 ///
-/// U+200D (ZWJ) НЕ входит: он нужен составным эмодзи (семья, профессии) и не меняет
-/// порядок отображения. JS-зеркало `isSpoofingCp` обязано держать тот же перечень.
+/// U+200D (ZWJ) НЕ входит: он нужен составным эмодзи (семья, профессии); его контекстно
+/// проверяет [`contains_spoofing`]. JS-зеркало `isSpoofingCp` обязано держать тот же перечень.
 pub fn is_spoofing_char(c: char) -> bool {
     matches!(
         c as u32,
@@ -140,10 +144,85 @@ pub fn is_spoofing_char(c: char) -> bool {
     )
 }
 
-fn check_text(s: &str, what: &str) -> Result<(), DocError> {
-    if s.chars()
-        .any(|c| is_bad_text_ctrl(c) || is_spoofing_char(c))
+/// Невидимые «пустые» символы, не входящие в [`is_spoofing_char`] (GWR-04): хангыль-филлеры,
+/// монгольский разделитель гласных, устаревшие форматирующие U+206A..U+206F, мягкий перенос.
+/// Набор для названия комнаты (`im.rs`) намеренно отдельный и не меняется.
+#[must_use]
+pub fn is_hidden_text_char(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x3164 | 0x115F | 0x1160 | 0xFFA0 | 0x180E | 0x206A..=0x206F | 0x00AD
+    )
+}
+
+/// Пиктограмма для контекстной проверки ZWJ. Таблица общая для Rust, JS-зеркала
+/// (`isPictographicCp`) и фикстуры.
+fn is_pictographic(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x1F000..=0x1FAFF
+            | 0x2190..=0x2BFF
+            | 0x00A9
+            | 0x00AE
+            | 0x203C
+            | 0x2049
+            | 0x2122
+            | 0x2139
+            | 0x3030
+            | 0x303D
+            | 0x3297
+            | 0x3299
+    )
+}
+
+const ZWJ: char = '\u{200D}';
+const VS16: char = '\u{FE0F}';
+
+/// Индексы ZWJ, которые НЕ стоят между двумя пиктограммами (U+FE0F пропускается).
+fn bad_zwj_flags(chars: &[char]) -> Vec<bool> {
+    chars
+        .iter()
+        .enumerate()
+        .map(|(i, &c)| {
+            if c != ZWJ {
+                return false;
+            }
+            let prev = chars[..i].iter().rev().find(|&&x| x != VS16);
+            let next = chars[i + 1..].iter().find(|&&x| x != VS16);
+            !(prev.is_some_and(|&p| is_pictographic(p))
+                && next.is_some_and(|&n| is_pictographic(n)))
+        })
+        .collect()
+}
+
+/// Есть ли в тексте невидимые/bidi-символы или ZWJ вне пары пиктограмм (GWR-04).
+#[must_use]
+pub fn contains_spoofing(s: &str) -> bool {
+    let chars: Vec<char> = s.chars().collect();
+    if chars
+        .iter()
+        .any(|&c| is_spoofing_char(c) || is_hidden_text_char(c))
     {
+        return true;
+    }
+    bad_zwj_flags(&chars).into_iter().any(|b| b)
+}
+
+/// Удалить из текста всё, что [`contains_spoofing`] считает подменой.
+#[must_use]
+pub fn strip_spoofing(s: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    let bad = bad_zwj_flags(&chars);
+    chars
+        .iter()
+        .zip(bad)
+        .filter(|&(&c, b)| !b && !is_spoofing_char(c) && !is_hidden_text_char(c))
+        .map(|(&c, _)| c)
+        .collect()
+}
+
+fn check_text(s: &str, what: &str) -> Result<(), DocError> {
+    if s.chars().any(is_bad_text_ctrl) || contains_spoofing(s) {
         return err(
             "control_char",
             format!("{what}: управляющий или невидимый символ"),
@@ -224,6 +303,7 @@ struct Ctx {
     nodes: usize,
     mentions: Vec<Mention>,
     has_media: bool,
+    attachment_ids: Vec<i64>,
 }
 
 /// Ключи узла: только эти.
@@ -461,11 +541,9 @@ fn walk(v: &Value, depth: usize, ctx: &mut Ctx) -> Result<(Kind, String), DocErr
                 _ => return err("bad_emoji", "char обязателен, до 16 знаков"),
             };
             if ch.chars().any(|c| {
-                matches!(c, '<' | '>' | '&' | '"' | '\'')
-                    || (c as u32) < 0x20
-                    || c as u32 == 0x7F
-                    || is_spoofing_char(c)
-            }) {
+                matches!(c, '<' | '>' | '&' | '"' | '\'') || (c as u32) < 0x20 || c as u32 == 0x7F
+            }) || contains_spoofing(ch)
+            {
                 return err("bad_emoji", "недопустимый символ в эмодзи");
             }
             return Ok((kind, ch.to_owned()));
@@ -473,7 +551,14 @@ fn walk(v: &Value, depth: usize, ctx: &mut Ctx) -> Result<(Kind, String), DocErr
         Kind::Image | Kind::Attachment => {
             match attr(&attrs, "attachmentId") {
                 Some(id) => {
-                    positive_id(id, "attachmentId")?;
+                    let id = positive_id(id, "attachmentId")?;
+                    if ctx.attachment_ids.contains(&id) {
+                        return err("dup_attachment", "повтор attachmentId в документе");
+                    }
+                    if ctx.attachment_ids.len() >= MAX_MEDIA {
+                        return err("too_many_media", "не больше 10 медиа в документе");
+                    }
+                    ctx.attachment_ids.push(id);
                 }
                 None => return err("bad_id", "attachmentId обязателен"),
             }
@@ -571,6 +656,7 @@ pub fn validate_doc(raw: &str) -> Result<ValidDoc, DocError> {
         nodes: 0,
         mentions: Vec::new(),
         has_media: false,
+        attachment_ids: Vec::new(),
     };
     let (_, plain_text) = walk(doc, 1, &mut ctx)?;
     if plain_text.chars().count() > IM_MAX_TEXT_CHARS {
@@ -584,6 +670,7 @@ pub fn validate_doc(raw: &str) -> Result<ValidDoc, DocError> {
         canonical_json: value.to_string(),
         plain_text,
         mentions: ctx.mentions,
+        attachment_ids: ctx.attachment_ids,
     })
 }
 
@@ -592,10 +679,10 @@ const FALLBACK_MENTION_LABEL: &str = "пользователь";
 
 /// Очистить имя для подписи: без управляющих и spoofing-символов, до `MAX_LABEL_CHARS`.
 fn sanitize_label(name: &str) -> String {
-    let cleaned: String = name
+    let cleaned: String = strip_spoofing(name)
         .chars()
         .map(|c| if matches!(c, '\t' | '\n') { ' ' } else { c })
-        .filter(|c| !is_bad_text_ctrl(*c) && !is_spoofing_char(*c))
+        .filter(|c| !is_bad_text_ctrl(*c))
         .collect();
     let trimmed: String = cleaned.trim().chars().take(MAX_LABEL_CHARS).collect();
     let trimmed = trimmed.trim_end().to_owned();
@@ -703,6 +790,57 @@ mod tests {
     }
 
     #[test]
+    fn contains_and_strip_spoofing_table() {
+        let fam = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+        let heart = "\u{2764}\u{FE0F}\u{200D}\u{1F525}";
+        for u in [
+            0x3164u32, 0x115F, 0x1160, 0xFFA0, 0x180E, 0x206A, 0x206F, 0x00AD, 0x200B,
+        ] {
+            let s = format!("а{}б", char::from_u32(u).unwrap());
+            assert!(contains_spoofing(&s), "U+{u:04X}");
+            assert_eq!(strip_spoofing(&s), "аб", "U+{u:04X}");
+        }
+        for s in [
+            "а\u{200D}б",
+            "\u{200D}а",
+            "а\u{200D}",
+            "\u{1F468}\u{200D}",
+            "\u{200D}\u{1F468}",
+        ] {
+            assert!(contains_spoofing(s), "{s:?}");
+            assert!(!strip_spoofing(s).contains('\u{200D}'), "{s:?}");
+        }
+        for s in [fam, heart, "обычный текст"] {
+            assert!(!contains_spoofing(s), "{s:?}");
+            assert_eq!(strip_spoofing(s), s);
+        }
+    }
+
+    fn media_doc(ids: &[i64]) -> String {
+        let nodes: Vec<Value> = ids
+            .iter()
+            .map(|i| json!({"type": "image", "attrs": {"attachmentId": i}}))
+            .collect();
+        json!({"v": 1, "doc": {"type": "doc", "content": nodes}}).to_string()
+    }
+
+    #[test]
+    fn media_limit_dup_and_order() {
+        assert_eq!(MAX_MEDIA, 10);
+        let ok = validate_doc(&media_doc(&[9, 3, 5, 1, 2, 4, 6, 7, 8, 10])).expect("10 медиа");
+        assert_eq!(ok.attachment_ids, vec![9, 3, 5, 1, 2, 4, 6, 7, 8, 10]);
+        let many: Vec<i64> = (1..=11).collect();
+        assert_eq!(
+            validate_doc(&media_doc(&many)).unwrap_err().code,
+            "too_many_media"
+        );
+        assert_eq!(
+            validate_doc(&media_doc(&[4, 4])).unwrap_err().code,
+            "dup_attachment"
+        );
+    }
+
+    #[test]
     fn golden_chat_doc_fixture() {
         const RAW: &str = include_str!("../../../../scripts/fixtures/chat-doc/cases.json");
         let mut v: Value = serde_json::from_str(RAW).expect("фикстура — валидный JSON");
@@ -719,8 +857,8 @@ mod tests {
             .iter()
             .filter(|c| c.expect == "reject")
             .count();
-        assert!(ok_n >= 25, "валидных кейсов {ok_n} < 25 — фикстуру урезали");
-        assert!(rj_n >= 60, "отказных кейсов {rj_n} < 60 — фикстуру урезали");
+        assert!(ok_n >= 29, "валидных кейсов {ok_n} < 25 — фикстуру урезали");
+        assert!(rj_n >= 75, "отказных кейсов {rj_n} < 60 — фикстуру урезали");
         assert!(fixture.href_cases.len() >= 40, "hrefCases урезали");
 
         for c in &fixture.cases {

@@ -3,7 +3,7 @@
     "Golden-фикстура серверной схемы документа сообщения чата (Phase 47, RTE-09, D-17..D-21).",
     "ЕДИНСТВЕННЫЙ источник истины для ДВУХ независимых реализаций:",
     "  Rust — trackly_core::domain::im_doc::validate_doc и trackly_core::domain::im_link::is_allowed_href;",
-    "  JS   — ui/src/lib/chat/docSchema.ts (зеркало для редактора, Фаза 49).",
+    "  JS   — packages/chat/src/doc/docSchema.ts (зеркало для редактора, Фаза 49).",
     "Обе стороны обязаны давать одинаковый вердикт ok/reject на каждом кейсе, а для ok — одинаковую проекцию plainText.",
     "Запуск: cargo test -p trackly-core --lib domain::im_doc  и  node ui/scripts/check-chat-doc-parity.mjs.",
     "cases[]: {id, doc | gen, expect: ok|reject, plainText?, plainLength?}. doc — строка JSON обёртки {\"v\":1,\"doc\":{...}}.",
@@ -14,7 +14,8 @@
     "plainLength — длина проекции в code point (для gen-кейсов, где сам текст не выписывается).",
     "Глубина считается так: doc = 1, каждый вложенный узел +1; предел 12. Узлы: каждый узел (включая doc и text) = 1; предел 5000; метки не считаются.",
     "hrefCases[]: {id, href, expect} — грамматика ссылок D-19 отдельно от документа.",
-    "Имена и хосты вымышленные и обязаны такими остаться: репозиторий публичный."
+    "Имена и хосты вымышленные и обязаны такими остаться: репозиторий публичный.",
+    "Фаза 49: MAX_MEDIA = 10 (image + attachment), повтор attachmentId отказ, невидимые U+3164/U+115F/U+1160/U+FFA0/U+180E/U+206A..U+206F/U+00AD отказ, U+200D допустим только между двумя пиктограммами (U+FE0F пропускается)."
   ],
   "hrefCases": [
     {
@@ -1523,7 +1524,121 @@
       "id": "ok-text-emoji-zwj",
       "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc68\\u200d\\ud83d\\udc69\\u200d\\ud83d\\udc66\"}]}]}}",
       "expect": "ok",
-      "plainText": "\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc66"
+      "plainText": "👨\u200d👩\u200d👦"
+    },
+    {
+      "id": "rj-text-hidden-3164",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"\\u0430\\u3164\\u0431\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-text-hidden-115f",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"\\u0430\\u115f\\u0431\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-text-hidden-1160",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"\\u0430\\u1160\\u0431\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-text-hidden-ffa0",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"\\u0430\\uffa0\\u0431\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-text-hidden-180e",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"\\u0430\\u180e\\u0431\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-text-hidden-206a",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"\\u0430\\u206a\\u0431\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-text-hidden-206f",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"\\u0430\\u206f\\u0431\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-text-hidden-00ad",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"\\u0430\\u00ad\\u0431\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-emoji-hangul-filler",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"emoji\", \"attrs\": {\"char\": \"\\u3164\"}}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-emoji-soft-hyphen",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"emoji\", \"attrs\": {\"char\": \"\\u00ad\"}}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-text-zwj-between-letters",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"\\u0430\\u200d\\u0431\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-text-zwj-at-start",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"\\u200d\\u0430\\u0431\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-text-zwj-at-end",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"\\u0430\\u0431\\u200d\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-text-zwj-only-after-emoji",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc68\\u200d\"}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-emoji-lone-zwj",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"emoji\", \"attrs\": {\"char\": \"\\u200d\"}}]}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "ok-text-zwj-family",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"\\ud83d\\udc68\\u200d\\ud83d\\udc69\\u200d\\ud83d\\udc67\"}]}]}}",
+      "expect": "ok",
+      "plainText": "👨\u200d👩\u200d👧"
+    },
+    {
+      "id": "ok-text-zwj-with-fe0f",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"\\u2764\\ufe0f\\u200d\\ud83d\\udd25\"}]}]}}",
+      "expect": "ok",
+      "plainText": "\u2764\ufe0f\u200d🔥"
+    },
+    {
+      "id": "ok-emoji-zwj-with-fe0f",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"emoji\", \"attrs\": {\"char\": \"\\ud83c\\udff3\\ufe0f\\u200d\\ud83c\\udf08\"}}]}]}}",
+      "expect": "ok",
+      "plainText": "🏳\ufe0f\u200d🌈"
+    },
+    {
+      "id": "ok-media-10",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"image\", \"attrs\": {\"attachmentId\": 1}}, {\"type\": \"attachment\", \"attrs\": {\"attachmentId\": 2}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 3}}, {\"type\": \"attachment\", \"attrs\": {\"attachmentId\": 4}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 5}}, {\"type\": \"attachment\", \"attrs\": {\"attachmentId\": 6}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 7}}, {\"type\": \"attachment\", \"attrs\": {\"attachmentId\": 8}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 9}}, {\"type\": \"attachment\", \"attrs\": {\"attachmentId\": 10}}]}}",
+      "expect": "ok",
+      "plainText": "\n\n\n\n\n\n\n\n\n"
+    },
+    {
+      "id": "rj-media-11",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"image\", \"attrs\": {\"attachmentId\": 1}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 2}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 3}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 4}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 5}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 6}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 7}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 8}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 9}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 10}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 11}}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-media-dup-id",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"image\", \"attrs\": {\"attachmentId\": 7}}, {\"type\": \"attachment\", \"attrs\": {\"attachmentId\": 7}}]}}",
+      "expect": "reject"
+    },
+    {
+      "id": "rj-media-dup-id-inline",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"\\u0430\"}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 3}}]}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 3}}]}}",
+      "expect": "reject"
     }
   ]
 }
