@@ -3,8 +3,8 @@ gsd_state_version: 1.0
 milestone: v1.5
 milestone_name: Trackly Link — клиент и Чат
 status: executing
-last_updated: "2026-12-10T03:28:11.819Z"
-last_activity: 2026-12-10 -- Phase 49 planning complete
+last_updated: "2026-12-10T03:33:42.534Z"
+last_activity: 2026-12-10 -- Phase 49 execution started
 progress:
   total_phases: 12
   completed_phases: 8
@@ -20,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 
 **Core value:** Учёт устройств и картриджей с актами приёма-передачи и историей перемещений должен работать надёжно и быстро в режиме «одной кнопкой» — без обращения к Excel-таблицам, ручного присвоения номеров актов или потери истории при возврате на склад.
-**Current focus:** Phase 48 — Чат: UI-ядро (браузер)
+**Current focus:** Phase 49 — rich-editor
 
 ## Current Position
 
-Phase: 48 (Чат — UI-ядро)
-Plan: 33 of 33 (все выполнены; 48-33 Task 2 — живая проверка ОТЛОЖЕНА пользователем 2026-12-09, ожидается успешной)
-Status: Ready to execute
-Last activity: 2026-12-10 -- Phase 49 planning complete
+Phase: 49 (rich-editor) — EXECUTING
+Plan: 1 of 17
+Status: Executing Phase 49
+Last activity: 2026-12-10 -- Phase 49 execution started
 Last activity (prev2): 2026-12-10 -- Phase 49 context gathered (discuss, 22 D-NN)
 Last activity (prev): 2026-12-05 -- Phase 46 complete (verify passed 3/3)
 Resume: `/gsd-plan-phase 49` (контекст 49 собран 2026-12-10); по Фазе 48 по-прежнему открыто: верификация/закрытие как human_needed и `/gsd-secure-phase 48`
