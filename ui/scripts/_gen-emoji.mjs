@@ -171,7 +171,11 @@ for (const e of [...ru].sort((a, b) => a.order - b.order)) {
   if (!forced) perSub.set(e.subgroup, n + 1);
   const eng = enByHex.get(e.hexcode);
   const emoticons = [].concat(eng?.emoticon ?? []).filter((x) => SAFE_EMOTICONS.has(x));
-  const tags = [...new Set([...(e.tags ?? []), ...(eng?.tags ?? []), ...(eng ? [eng.label] : [])])];
+  // Размер набора попадает в JS-бандл: теги ограничены (ru <= 5, en: название + <= 2 тега).
+  const nameWords = new Set(e.label.toLowerCase().split(/[^\p{L}\p{N}]+/u));
+  const ruTags = (e.tags ?? []).filter((t) => !nameWords.has(t.toLowerCase())).slice(0, 5);
+  const enTags = eng ? [eng.label, ...(eng.tags ?? []).slice(0, 2)] : [];
+  const tags = [...new Set([...ruTags, ...enTags])];
   picked.push({
     char: e.emoji,
     hex,
