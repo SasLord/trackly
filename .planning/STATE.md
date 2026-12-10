@@ -25,9 +25,9 @@ See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 ## Current Position
 
 Phase: 49 (rich-editor) — EXECUTING
-Plan: 9 of 17
+Plan: 13 of 17
 Status: Executing Phase 49
-Last activity: 2026-12-10 -- Phase 49 plan 08 complete (набор эмодзи 509, поиск, конверсия, гейт check-chat-emoji)
+Last activity: 2026-12-10 -- Phase 49 plan 12 complete (файлы черновика: лимиты, стор чипов, AttachmentChips, DropOverlay)
 Last activity (prev3): 2026-12-10 -- Phase 49 plan 07 complete (расширения TipTap, гейт схемы часть B)
 Last activity (prev2): 2026-12-10 -- Phase 49 context gathered (discuss, 22 D-NN)
 Last activity (prev): 2026-12-05 -- Phase 46 complete (verify passed 3/3)
