@@ -1,0 +1,9 @@
+Графика эмодзи (каталог svg/)
+
+Twemoji graphics © Twitter, Inc and other contributors (jdecked/twemoji),
+лицензия CC-BY 4.0: https://creativecommons.org/licenses/by/4.0/
+
+Источник: https://github.com/jdecked/twemoji, тег v17.0.3, каталог assets/svg.
+Файлы скопированы без изменений (отобрана часть набора).
+Названия и ключевые слова (data/emoji-ru.json) подготовлены по emojibase-data
+(MIT) и принадлежат проекту.
