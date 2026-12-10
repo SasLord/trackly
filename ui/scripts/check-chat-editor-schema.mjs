@@ -18,7 +18,8 @@
 //   node scripts/check-chat-editor-schema.mjs --impl=<path>  # проверить копию wireDoc.ts
 //   node scripts/check-chat-editor-schema.mjs --selftest     # мутанты wireDoc.ts и extensions/*.ts краснят гейт
 //   --ext-dir=<path>  # проверить копию каталога extensions (часть B)
-//   --only=a|b        # только часть A (wireDoc) или только часть B (схема)
+//   --only=a|b|c      # только часть A (wireDoc), B (схема) или C (политика списка @)
+//   --mention-impl=<path>  # проверить копию policies/mentionList.ts (часть C)
 //
 // Node 20-совместимо: TS снимается через `typescript`, модули грузятся из mkdtemp (file:-URL).
 
@@ -36,17 +37,27 @@ const DOC_DIR = path.join(REPO_ROOT, 'packages/chat/src/doc');
 const DEFAULT_IMPL = path.join(DOC_DIR, 'wireDoc.ts');
 const CHAT_ROOT = path.join(REPO_ROOT, 'packages/chat');
 const EXT_DIR = path.join(CHAT_ROOT, 'src/editor/extensions');
+const MENTION_LIST = path.join(CHAT_ROOT, 'src/policies/mentionList.ts');
 const IM_DOC = path.join(REPO_ROOT, 'crates/trackly-core/src/domain/im_doc.rs');
 const FIXTURE = path.join(REPO_ROOT, 'scripts/fixtures/chat-doc/cases.json');
 const TAG = '[check-chat-editor-schema]';
 
 function parseArgs(argv) {
-  const args = { impl: DEFAULT_IMPL, extDir: EXT_DIR, only: 'ab', selftest: false };
+  const args = {
+    impl: DEFAULT_IMPL,
+    extDir: EXT_DIR,
+    mention: MENTION_LIST,
+    only: 'abc',
+    selftest: false,
+  };
   for (const arg of argv) {
     if (arg.startsWith('--impl=')) args.impl = path.resolve(process.cwd(), arg.slice(7));
     else if (arg.startsWith('--ext-dir=')) args.extDir = path.resolve(process.cwd(), arg.slice(10));
     else if (arg === '--only=a') args.only = 'a';
     else if (arg === '--only=b') args.only = 'b';
+    else if (arg === '--only=c') args.only = 'c';
+    else if (arg.startsWith('--mention-impl='))
+      args.mention = path.resolve(process.cwd(), arg.slice(15));
     else if (arg === '--selftest') args.selftest = true;
   }
   return args;
@@ -724,6 +735,151 @@ function selftestExt() {
   return failed;
 }
 
+// ---------------------------------------------------------------- часть C: список выбора @ (D-21, D-22)
+
+async function loadMentionList(implPath) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-mention-list-'));
+  try {
+    const file = path.join(dir, 'mentionList.mjs');
+    fs.writeFileSync(file, transpile(fs.readFileSync(implPath, 'utf8'), 'mentionList.ts'));
+    return await import(pathToFileURL(file).href);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** Кейсы filterMentionItems: только текущие активные участники, @все по праву, лимит 6. */
+function runMentionCases(mod) {
+  const bad = [];
+  const f = mod.filterMentionItems;
+  if (typeof f !== 'function') return ['C: mentionList.ts не экспортирует filterMentionItems'];
+  const names = (items) => items.map((i) => (i.kind === 'all' ? '@все' : i.label));
+  const eq = (tag, got, want) => {
+    if (JSON.stringify(got) !== JSON.stringify(want))
+      bad.push(`C: ${tag}: ожидалось ${JSON.stringify(want)}, получено ${JSON.stringify(got)}`);
+  };
+  const team = [
+    { userId: 1, fullName: 'Иванов И.И.' },
+    { userId: 2, fullName: 'Петров П.П.' },
+    { userId: 3, fullName: 'Фёдоров Ф.Ф.', left: true },
+    { userId: 4, fullName: 'Сидоров С.С.', disabled: true },
+    { userId: 5, fullName: 'Пестов П.П.' },
+  ];
+  eq('ушедший и отключённый не в списке', names(f(team, '', { canMentionAll: false })), [
+    'Иванов И.И.',
+    'Петров П.П.',
+    'Пестов П.П.',
+  ]);
+  eq('без права нет @все', names(f(team, '', { canMentionAll: false })).includes('@все'), false);
+  eq('с правом @все первой строкой', names(f(team, '', { canMentionAll: true }))[0], '@все');
+  eq('@все по префиксу «вс»', names(f(team, 'вс', { canMentionAll: true })), ['@все']);
+  eq('@все скрыт, когда запрос не его', names(f(team, 'пет', { canMentionAll: true })), [
+    'Петров П.П.',
+  ]);
+  eq('подстрока без учёта регистра', names(f(team, 'ПЕТ', { canMentionAll: false })), [
+    'Петров П.П.',
+  ]);
+  eq(
+    'ё=е: ушедший «Фёдоров» не возвращается',
+    names(f(team, 'федо', { canMentionAll: false })),
+    [],
+  );
+  const live = [{ userId: 9, fullName: 'Фёдоров Ф.Ф.' }];
+  eq('ё=е в запросе', names(f(live, 'федо', { canMentionAll: false })), ['Фёдоров Ф.Ф.']);
+  eq('пустой результат', f(team, 'яяя', { canMentionAll: false }), []);
+  if (mod.MENTION_EMPTY_TEXT !== 'Нет такого участника')
+    bad.push('C: MENTION_EMPTY_TEXT должен быть «Нет такого участника»');
+  const many = [{ userId: 100, fullName: 'Аааа Ушёл', left: true }];
+  for (let i = 1; i <= 8; i += 1) many.push({ userId: i, fullName: `Аникин ${i}` });
+  const got = f(many, 'ани', { canMentionAll: false });
+  eq('лимит 6 после фильтра', got.length, 6);
+  eq(
+    'ушедший не занимает место в лимите',
+    got.some((i) => i.userId === 100),
+    false,
+  );
+  const ids = f(team, 'пет', { canMentionAll: false }).map((i) => i.userId);
+  eq('userId у участника', ids, [2]);
+  return bad;
+}
+
+const MENTION_MUTANTS = [
+  {
+    name: 'C: фильтр активности снят',
+    anchor: '    if (m.left === true || m.disabled === true) continue;\n',
+    to: '',
+  },
+  {
+    name: 'C: @все показывается без canMentionAll',
+    anchor: 'if (opts.canMentionAll && (q',
+    to: 'if (true && (q',
+  },
+  {
+    name: 'C: @все при чужом запросе',
+    anchor: 'MENTION_ALL_LABEL.startsWith(q)',
+    to: 'true',
+  },
+  {
+    name: 'C: перестановка — лимит до фильтра',
+    anchor: '  for (const m of members) {\n',
+    to: '  for (const m of members.slice(0, MENTION_LIMIT)) {\n',
+  },
+  {
+    name: 'C: лимит снят',
+    anchor: 'users.slice(0, MENTION_LIMIT)',
+    to: 'users',
+  },
+  {
+    name: 'C: ё не приравнивается к е',
+    anchor: ".replaceAll('ё', 'е')",
+    to: '',
+  },
+];
+
+function selftestMention() {
+  let failed = false;
+  const self = fileURLToPath(import.meta.url);
+  const src = fs.readFileSync(MENTION_LIST, 'utf8');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-mention-mut-'));
+  try {
+    const file = path.join(dir, 'mentionList.ts');
+    const run = () =>
+      spawnSync(process.execPath, [self, `--mention-impl=${file}`, '--only=c'], {
+        encoding: 'utf8',
+      });
+    fs.writeFileSync(file, src);
+    const r0 = run();
+    if (r0.status !== 0) {
+      console.error(`${TAG} selftest: немутированный mentionList не зелёный\n${r0.stderr}`);
+      failed = true;
+    }
+    for (const m of MENTION_MUTANTS) {
+      const count = src.split(m.anchor).length - 1;
+      if (count !== 1) {
+        console.error(
+          `${TAG} selftest: якорь мутанта «${m.name}» встречается ${count} раз, нужен ровно 1`,
+        );
+        failed = true;
+        continue;
+      }
+      fs.writeFileSync(
+        file,
+        src.replace(m.anchor, () => m.to),
+      );
+      const r = run();
+      if (r.status === 0) {
+        console.error(`${TAG} selftest: мутант «${m.name}» НЕ покраснил гейт — гейт не несущий`);
+        failed = true;
+      } else {
+        console.error(`${TAG} selftest: мутант «${m.name}» краснит гейт (ок)`);
+      }
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  return failed;
+}
+
 // ---------------------------------------------------------------- мутанты
 
 /** Якорь обязан встречаться РОВНО один раз (иначе мутация снимает гейт у соседа). */
@@ -828,9 +984,10 @@ function selftest(implPath) {
     fs.rmSync(dir, { recursive: true, force: true });
   }
   if (selftestExt()) failed = true;
+  if (selftestMention()) failed = true;
   if (failed) fail('самотест гейта не пройден');
   console.error(
-    `${TAG} SELFTEST PASS — ${MUTANTS.length + EXT_MUTANTS.length} мутантов краснят гейт (A: ${MUTANTS.length}, B: ${EXT_MUTANTS.length})`,
+    `${TAG} SELFTEST PASS — ${MUTANTS.length + EXT_MUTANTS.length + MENTION_MUTANTS.length} мутантов краснят гейт (A: ${MUTANTS.length}, B: ${EXT_MUTANTS.length}, C: ${MENTION_MUTANTS.length})`,
   );
 }
 
@@ -848,6 +1005,11 @@ async function main() {
     proj = runProjection(mod);
     bad.push(...proj.bad);
   }
+  let mentionNote = '';
+  if (args.only.includes('c')) {
+    bad.push(...runMentionCases(await loadMentionList(args.mention)));
+    mentionNote = ', список @ (политика) сверен';
+  }
   let schemaNote = '';
   if (args.only.includes('b')) {
     const server = readServerSchema();
@@ -855,14 +1017,17 @@ async function main() {
     bad.push(...checkSchema(ext, server));
     schemaNote = `, схема редактора ⊆ серверной (${server.nodes.size} узлов, ${server.marks.size} меток из im_doc.rs)`;
   }
-  const label = path.relative(REPO_ROOT, args.only.includes('a') ? args.impl : args.extDir);
+  const label = path.relative(
+    REPO_ROOT,
+    args.only.includes('a') ? args.impl : args.only === 'c' ? args.mention : args.extDir,
+  );
   for (const b of bad.slice(0, 20)) console.error(`${TAG} ${label} — ${b}`);
   if (bad.length > 0)
     fail(
       `${bad.length} нарушений: документ из редактора не должен уходить на сервер в таком виде.`,
     );
   console.error(
-    `${TAG} PASS — ${args.only.includes('a') ? `${CASES.length} враждебных входов, проекция сверена на ${proj.n} кейсах` : 'часть A пропущена'}${schemaNote}, 0 расхождений`,
+    `${TAG} PASS — ${args.only.includes('a') ? `${CASES.length} враждебных входов, проекция сверена на ${proj.n} кейсах` : 'часть A пропущена'}${schemaNote}${mentionNote}, 0 расхождений`,
   );
 }
 
