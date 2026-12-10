@@ -404,6 +404,8 @@
 
   .host :global(.ProseMirror) {
     outline: none;
+    /* Кольцо фокуса рисует рамка композера (focus-within). */
+    box-shadow: none;
     min-height: 32px;
     padding: 4px 0;
     line-height: 24px;

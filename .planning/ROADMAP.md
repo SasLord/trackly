@@ -835,7 +835,7 @@ Plans:
 
 **Wave 6** *(blocked on Wave 5 completion)*
 
-- [ ] 49-14-PLAN.md — сборка редактора: Editor, черновики-документы, Composer, счётчик, подсказка
+- [x] 49-14-PLAN.md — сборка редактора: Editor, черновики-документы, Composer, счётчик, подсказка
 
 **Wave 7** *(blocked on Wave 6 completion)*
 
