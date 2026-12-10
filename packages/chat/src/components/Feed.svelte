@@ -348,7 +348,7 @@
         {:else if item.type === 'system'}
           <SystemRow message={item.message} />
         {:else}
-          <MessageGroup group={item} conv={conversation} />
+          <MessageGroup group={item} conv={conversation} writable={!conversation.readOnly} />
         {/if}
       {/each}
       {#each pending as p (p.clientMsgId)}

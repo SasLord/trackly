@@ -1,5 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import Icon from './Icon.svelte';
+  import type { IconName } from './icons';
   import { mountInIsland } from './portal';
 
   // Меню ДС Link: список действий у кнопки или в точке правого клика. Узел переносится в
@@ -13,6 +15,8 @@
     disabled?: boolean;
     /** Размер шрифта пункта (токен), например список заголовков показывает их своим размером. */
     fontSize?: string;
+    /** Иконка 16 слева от подписи (необязательна). */
+    icon?: IconName;
   }
 
   let {
@@ -21,6 +25,7 @@
     onselect,
     onclose,
     label = 'Меню',
+    minWidth,
   }: {
     items: LkMenuItem[];
     /** Кнопка-якорь (меню под ней, по правому краю) или точка правого клика. */
@@ -28,6 +33,8 @@
     onselect: (id: string) => void;
     onclose: () => void;
     label?: string;
+    /** Минимальная ширина, px (по умолчанию 200). */
+    minWidth?: number;
   } = $props();
 
   let el = $state<HTMLElement | null>(null);
@@ -124,6 +131,7 @@
   use:mountInIsland
   style:left="{pos.left}px"
   style:top="{pos.top}px"
+  style:min-width={minWidth !== undefined ? `${minWidth}px` : undefined}
   onkeydown={onKey}
   onfocusout={onFocusOut}
 >
@@ -138,7 +146,7 @@
       style:font-size={it.fontSize}
       onclick={() => onselect(it.id)}
     >
-      {it.label}
+      {#if it.icon}<Icon name={it.icon} size={16} />{/if}{it.label}
     </button>
   {/each}
 </div>
@@ -162,7 +170,9 @@
   }
 
   .item {
-    display: block;
+    display: flex;
+    align-items: center;
+    gap: var(--lk-space-2);
     width: 100%;
     min-height: 32px;
     padding: 0 var(--lk-space-3);

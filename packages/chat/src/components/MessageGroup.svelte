@@ -2,6 +2,9 @@
   import Avatar from '@trackly/link-design/Avatar.svelte';
   import Icon from '@trackly/link-design/Icon.svelte';
   import { fullDateTitle, timeHHmm } from '../policies/dates';
+  import { canReply } from '../policies/replyPolicy';
+  import { setReply } from '../stores/reply.svelte';
+  import MessageContextMenu from './MessageContextMenu.svelte';
   import type { FeedGroup } from '../policies/feed';
   import { ownTick } from '../policies/feed';
   import type { TickConv } from '../policies/feed';
@@ -11,7 +14,45 @@
   // Группа сообщений одного автора (UI-SPEC §7.1). Тело — документ (DocView, без innerHTML) либо
   // запасной текстовый узел с white-space: pre-wrap. Мета (время, ✓/✓✓) на каждом
   // сообщении; data-seq у всех сообщений, включая собственные: на нём держится прочтение (D-05).
-  let { group, conv }: { group: FeedGroup; conv: TickConv } = $props();
+  // «Ответить» (RTE-06, D-19): кнопка при наведении и пункт контекстного меню (правый клик,
+  // Shift+F10, клавиша «Меню»). Ответ не предлагается в беседе только для чтения, у системных строк.
+  let {
+    group,
+    conv,
+    writable = true,
+  }: { group: FeedGroup; conv: TickConv; writable?: boolean } = $props();
+
+  let menu = $state<{ x: number; y: number; m: ImMessage; el: HTMLElement } | null>(null);
+
+  function replyable(m: ImMessage): boolean {
+    return writable && canReply({ kind: m.kind });
+  }
+
+  function openAt(e: MouseEvent, m: ImMessage): void {
+    if (!replyable(m)) return;
+    e.preventDefault();
+    menu = { x: e.clientX, y: e.clientY, m, el: e.currentTarget as HTMLElement };
+  }
+
+  function onMsgKey(e: KeyboardEvent, m: ImMessage): void {
+    if (!((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu')) return;
+    if (!replyable(m)) return;
+    e.preventDefault();
+    const el = e.currentTarget as HTMLElement;
+    const r = el.getBoundingClientRect();
+    menu = { x: r.left + 44, y: r.top + 8, m, el };
+  }
+
+  function closeMenu(): void {
+    const el = menu?.el;
+    menu = null;
+    // Фокус возвращается на сообщение, с которого меню открыли.
+    if (el && document.contains(el)) el.focus();
+  }
+
+  function reply(m: ImMessage): void {
+    setReply(m.conversationId, m);
+  }
 
   const name = $derived(group.authorFullName ?? '');
   // Документ сообщения; при ошибке разбора или чужом формате — прежний обычный текст.
@@ -35,7 +76,24 @@
   {#each group.messages as m, i (m.id)}
     {@const tick = ownTick(m, conv)}
     {@const doc = parsedDoc(m)}
-    <div class="msg" data-seq={m.seq}>
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <div
+      class="msg"
+      role="article"
+      tabindex="-1"
+      data-seq={m.seq}
+      oncontextmenu={(e) => openAt(e, m)}
+      onkeydown={(e) => onMsgKey(e, m)}
+    >
+      {#if replyable(m)}
+        <button
+          type="button"
+          class="reply-btn"
+          title="Ответить"
+          aria-label="Ответить"
+          onclick={() => reply(m)}><Icon name="reply" size={18} /></button
+        >
+      {/if}
       <span class="av">
         {#if i === 0 && !group.continued}
           <Avatar kind="person" {name} id={avatarId} size={32} />
@@ -72,6 +130,10 @@
   {/each}
 </div>
 
+{#if menu}
+  <MessageContextMenu x={menu.x} y={menu.y} message={menu.m} onReply={reply} onClose={closeMenu} />
+{/if}
+
 <style>
   .group {
     padding: 0 16px;
@@ -79,12 +141,55 @@
   }
 
   .msg {
+    position: relative;
     display: grid;
     grid-template-columns: 32px minmax(0, 1fr);
     column-gap: 12px;
     padding: 2px 8px;
     margin: 0 -8px;
     border-radius: var(--lk-radius-md);
+  }
+
+  .msg:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--lk-focus);
+  }
+
+  /* Кнопка «Ответить» при наведении (D-19): в правом верхнем углу, текст не перекрывает. */
+  .reply-btn {
+    position: absolute;
+    top: -16px;
+    right: 8px;
+    z-index: 1;
+    width: 32px;
+    height: 32px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 1px solid var(--lk-border);
+    border-radius: var(--lk-radius-md);
+    background: var(--lk-surface);
+    color: var(--lk-text-2);
+    box-shadow: var(--lk-shadow-1);
+    cursor: pointer;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .msg:hover .reply-btn,
+  .msg:focus-within .reply-btn {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .reply-btn:hover {
+    background: var(--lk-sunken);
+    color: var(--lk-text);
+  }
+
+  .reply-btn:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--lk-focus);
   }
 
   .msg:first-child {

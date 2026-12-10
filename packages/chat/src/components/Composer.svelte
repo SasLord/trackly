@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, untrack } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import Icon from '@trackly/link-design/Icon.svelte';
   import { plainProjection } from '../doc/plainProjection';
   import { getChatHost } from '../host';
@@ -140,7 +140,8 @@
     const id = chatReply.byConversation[conversationId]?.id ?? null;
     const a = api;
     untrack(() => {
-      if (id !== null && id !== lastReplyId) a?.focus();
+      // После tick: меню ответа к этому моменту уже закрыто и вернуло фокус на сообщение.
+      if (id !== null && id !== lastReplyId) void tick().then(() => a?.focus());
       lastReplyId = id;
     });
   });
