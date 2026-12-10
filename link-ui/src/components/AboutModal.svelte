@@ -69,7 +69,10 @@
       <dt>Компьютер</dt>
       <dd>{dash(info?.computer)}</dd>
     </dl>
-    <p class="attr">Эмодзи: Twemoji, лицензия CC-BY 4.0</p>
+    <p class="attr">
+      Эмодзи: Twemoji (CC-BY 4.0, jdecked/twemoji). Текст лицензии:
+      creativecommons.org/licenses/by/4.0
+    </p>
   </div>
   {#snippet footer()}
     <LkButton variant="secondary" onclick={copy}>
@@ -123,5 +126,7 @@
     margin: 0;
     color: var(--lk-text-3);
     font-size: var(--lk-fs-caption);
+    overflow-wrap: anywhere;
+    user-select: text;
   }
 </style>
