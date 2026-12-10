@@ -37,9 +37,12 @@ export const chatMessages = $state({
   /** Не удалась дельта или подгрузка вниз: тихо, повтор по ресинку и прокрутке (D-09). */
   syncError: false,
   atBottom: true,
+  /** Запрос «прокрутить к сообщению и подсветить» (переход по цитате ответа); n растёт на каждый. */
+  focusReq: null as { seq: number; n: number } | null,
 });
 
 let token = 0;
+let focusN = 0;
 /** Поколение окна: растёт при замене окна; страница или дельта к прежнему окну не вливается. */
 let gen = 0;
 /**
@@ -77,6 +80,7 @@ function clear(): void {
   chatMessages.olderError = false;
   chatMessages.syncError = false;
   chatMessages.atBottom = true;
+  chatMessages.focusReq = null;
 }
 
 registerUserScopedReset(() => {
@@ -241,6 +245,38 @@ export async function jumpToLatest(): Promise<boolean> {
     return true;
   } catch {
     if (mine === token) chatMessages.syncError = true;
+    return false;
+  }
+}
+
+function requestFocus(seq: number): void {
+  focusN += 1;
+  chatMessages.focusReq = { seq, n: focusN };
+}
+
+/**
+ * Переход к сообщению по seq (цитата ответа, RTE-06). Оригинал в окне — сразу просьба ленте
+ * прокрутить и подсветить; вне окна — догрузка im_history вокруг seq, окно заменяется и только
+ * потом просьба. Нет такого сообщения или сбой — false, лента не меняется.
+ */
+export async function jumpToMessage(conversationId: number, seq: number): Promise<boolean> {
+  if (chatMessages.conversationId !== conversationId || chatMessages.loading) return false;
+  if (chatMessages.items.some((m) => m.seq === seq)) {
+    requestFocus(seq);
+    return true;
+  }
+  const mine = token;
+  try {
+    const res = parseHistory(
+      await getChatHost().call('im_history', { conversationId, aroundSeq: seq }),
+    );
+    if (mine !== token || !res) return false;
+    if (!res.messages.some((m) => m.seq === seq)) return false;
+    replaceWindow(res.messages, res.hasOlder, res.hasNewer);
+    requestFocus(seq);
+    void syncOpen();
+    return true;
+  } catch {
     return false;
   }
 }

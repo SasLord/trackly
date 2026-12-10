@@ -24,7 +24,10 @@
 //   [S11] сигнал, пришедший за время запроса, не теряется при пустом ответе комнаты (WR-01);
 //   [S12] reload при hasNewer окно не трогает; сигнал во время первой загрузки ждёт её (WR-02);
 //   [S13] своё сообщение при hasNewer — переход в конец (WR-03); страница к прежнему окну не вливается;
-//   [S14] новая беседа не затирается im_list, начатым раньше (WR-16).
+//   [S14] новая беседа не затирается im_list, начатым раньше (WR-16);
+//   [S15] jumpToMessage (цитата ответа, RTE-06): оригинал в окне — без запроса, просьба прокрутки;
+//        вне окна — im_history aroundSeq=seq, окно заменено, потом просьба; нет в ответе — false,
+//        окно прежнее.
 //
 // Usage: node scripts/check-chat-messages.mjs [--selftest]
 
@@ -505,6 +508,47 @@ async function runCases(overrides) {
   H.calls = [];
   await new Promise((res) => setTimeout(res, 700));
   expect('S14', callsOf('im_list').length === 1, 'список после вставки не перечитан');
+  // S15
+  reset();
+  cs.upsertConversation(conv(1, 300, 300, 0));
+  H.handlers.im_history = (a) =>
+    a.aroundSeq === 40
+      ? page(seqs(31, 60), true, true)
+      : a.aroundSeq === 41000
+        ? page(seqs(31, 60), true, true)
+        : page(seqs(251, 300), true, false);
+  await ms.openConversation(1);
+  H.calls = [];
+  const inWin = await ms.jumpToMessage(1, 280);
+  expect(
+    'S15',
+    inWin === true && callsOf('im_history').length === 0 && st.focusReq?.seq === 280,
+    `в окне: ${inWin}, запросов ${callsOf('im_history').length}, focusReq ${JSON.stringify(st.focusReq)}`,
+  );
+  const focusN0 = st.focusReq?.n ?? 0;
+  const outWin = await ms.jumpToMessage(1, 40);
+  const h15 = callsOf('im_history').filter((c) => c.a.aroundSeq === 40);
+  expect(
+    'S15',
+    outWin === true && h15.length === 1 && h15[0].a.conversationId === 1,
+    `вне окна: ${outWin}, запросов ${h15.length}`,
+  );
+  expect(
+    'S15',
+    st.items[0]?.seq === 31 &&
+      st.hasNewer === true &&
+      st.focusReq?.seq === 40 &&
+      st.focusReq.n > focusN0,
+    `окно не заменено или нет просьбы: ${st.items[0]?.seq} ${JSON.stringify(st.focusReq)}`,
+  );
+  const before15 = st.items.length;
+  const missing = await ms.jumpToMessage(1, 41000);
+  expect(
+    'S15',
+    missing === false && st.items.length === before15 && st.focusReq?.seq === 40,
+    `нет оригинала в ответе: ${missing}`,
+  );
+  expect('S15', (await ms.jumpToMessage(2, 5)) === false, 'чужая беседа');
   reset();
   return bad;
 }
@@ -664,6 +708,27 @@ const MUTANTS = [
     from: '    if (mine !== token || g !== gen) return;\n    if (!res) {',
     to: '    if (mine !== token) return;\n    if (!res) {',
     expect: 'S13',
+  },
+  {
+    name: 'переход вне окна без догрузки (S15)',
+    file: MS_REL,
+    from: "    const res = parseHistory(\n      await getChatHost().call('im_history', { conversationId, aroundSeq: seq }),\n    );",
+    to: '    const res = null;',
+    expect: 'S15',
+  },
+  {
+    name: 'просьба прокрутки не ставится при переходе (S15)',
+    file: MS_REL,
+    from: '    replaceWindow(res.messages, res.hasOlder, res.hasNewer);\n    requestFocus(seq);',
+    to: '    replaceWindow(res.messages, res.hasOlder, res.hasNewer);',
+    expect: 'S15',
+  },
+  {
+    name: 'окно заменяется, даже если оригинала нет в ответе (S15)',
+    file: MS_REL,
+    from: '    if (!res.messages.some((m) => m.seq === seq)) return false;\n',
+    to: '',
+    expect: 'S15',
   },
   {
     name: 'im_list, начатый раньше, затирает новую беседу (WR-16)',

@@ -5,6 +5,7 @@
   import { canReply } from '../policies/replyPolicy';
   import { setReply } from '../stores/reply.svelte';
   import MessageContextMenu from './MessageContextMenu.svelte';
+  import ReplyQuote from './ReplyQuote.svelte';
   import type { FeedGroup } from '../policies/feed';
   import { ownTick } from '../policies/feed';
   import type { TickConv } from '../policies/feed';
@@ -103,6 +104,7 @@
         {#if i === 0 && !group.continued && group.showAuthor}
           <div class="author">{name}</div>
         {/if}
+        {#if m.replyTo}<ReplyQuote reply={m.replyTo} conversationId={m.conversationId} />{/if}
         <div class="text">
           {#if doc}<span class="body doc"
               ><DocView
@@ -194,6 +196,11 @@
 
   .msg:first-child {
     padding-top: 4px;
+  }
+
+  /* Подсветка 2 с после перехода по цитате (ставит и снимает Feed). */
+  .msg:global([data-hl]) {
+    background: var(--lk-accent-soft);
   }
 
   .msg:hover {

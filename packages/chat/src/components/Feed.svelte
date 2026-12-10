@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick, untrack } from 'svelte';
+  import { onDestroy, onMount, tick, untrack } from 'svelte';
   import Icon from '@trackly/link-design/Icon.svelte';
   import LkButton from '@trackly/link-design/LkButton.svelte';
   import LkSpinner from '@trackly/link-design/LkSpinner.svelte';
@@ -292,6 +292,44 @@
       }
     });
   });
+
+  // Переход по цитате ответа (RTE-06): прокрутка к сообщению и подсветка на 2 с. Только DOM.
+  const HIGHLIGHT_MS = 2000;
+  let hlTimer: ReturnType<typeof setTimeout> | null = null;
+  let hlEl: HTMLElement | null = null;
+  let lastFocusN = 0;
+
+  function clearHighlight(): void {
+    if (hlTimer !== null) clearTimeout(hlTimer);
+    hlTimer = null;
+    hlEl?.removeAttribute('data-hl');
+    hlEl = null;
+  }
+
+  $effect(() => {
+    const req = chatMessages.focusReq;
+    untrack(() => {
+      if (!req || req.n === lastFocusN || !sameConv) return;
+      lastFocusN = req.n;
+      void tick().then(() => {
+        const el = listEl?.querySelector<HTMLElement>(`[data-seq="${req.seq}"]`);
+        if (!el || !listEl) return;
+        // Сообщение — в середину области.
+        const top = el.getBoundingClientRect().top - listEl.getBoundingClientRect().top;
+        listEl.scrollTop = Math.max(
+          0,
+          listEl.scrollTop + top - (listEl.clientHeight - el.offsetHeight) / 2,
+        );
+        clearHighlight();
+        el.setAttribute('data-hl', '');
+        hlEl = el;
+        hlTimer = setTimeout(clearHighlight, HIGHLIGHT_MS);
+        measure();
+      });
+    });
+  });
+
+  onDestroy(clearHighlight);
 
   onMount(() => {
     if (!listEl) return;
