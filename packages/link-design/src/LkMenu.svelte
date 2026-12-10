@@ -11,6 +11,8 @@
     danger?: boolean;
     separatorBefore?: boolean;
     disabled?: boolean;
+    /** Размер шрифта пункта (токен), например список заголовков показывает их своим размером. */
+    fontSize?: string;
   }
 
   let {
@@ -133,6 +135,7 @@
       class:danger={it.danger}
       role="menuitem"
       disabled={it.disabled}
+      style:font-size={it.fontSize}
       onclick={() => onselect(it.id)}
     >
       {it.label}

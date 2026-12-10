@@ -1001,6 +1001,7 @@ function runToolbarCases(mod) {
   ]) {
     eq(`linkError(${JSON.stringify(href)}) допустим`, mod.linkError(href), null);
   }
+  eq('плавающее меню', mod.FLOATING_IDS, ['bold', 'italic', 'link', 'code']);
   eq('OVERFLOW_WIDTH', mod.OVERFLOW_WIDTH, 560);
   eq('ширина 559', mod.overflowGroups(559), {
     inline: ['style', 'marks'],

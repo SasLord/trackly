@@ -88,6 +88,9 @@ export function toolbarGroups(isMac: boolean): ToolbarGroup[] {
   ];
 }
 
+/** Кнопки плавающего меню по выделению (§9.3), по порядку. */
+export const FLOATING_IDS = ['bold', 'italic', 'link', 'code'] as const;
+
 export interface HeadingOption {
   id: string;
   label: string;

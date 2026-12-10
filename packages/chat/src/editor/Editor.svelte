@@ -16,6 +16,8 @@
     focus(): void;
     insertEmoji(char: string): void;
     openMention(): void;
+    /** Поповер ссылки (Ctrl/Cmd+K, кнопки панели и плавающего меню). */
+    openLinkPopover(): void;
     insertImage(attachmentId: number): void;
     getJSON(): unknown;
     clear(): void;
@@ -29,8 +31,7 @@
 
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { Editor } from '@tiptap/core';
-  import { mergeAttributes } from '@tiptap/core';
+  import { Editor, getMarkRange, mergeAttributes } from '@tiptap/core';
   import type { SuggestionProps } from '@tiptap/suggestion';
   import { attachmentUrl } from '@trackly/attachments/api';
   import { byChar, normalizeEmojiChar, svgUrl, type EmojiItem } from '../emoji/emojiSet';
@@ -51,7 +52,10 @@
   import { PhysicalKeys } from './extensions/physicalKeys';
   import { buildExtensions } from './extensions/schema';
   import EmojiSuggestList from './EmojiSuggestList.svelte';
+  import FloatingMenu from './FloatingMenu.svelte';
+  import LinkPopover from './LinkPopover.svelte';
   import MentionList from './MentionList.svelte';
+  import Toolbar from './Toolbar.svelte';
 
   // Поверхность TipTap-редактора (Фаза 49, план 14). Editor создаётся в onMount и лежит в
   // $state.raw: прокси руны над экземпляром ломает ProseMirror. Смену беседы делает
@@ -66,7 +70,8 @@
     onState,
     onReady,
     onSubmit,
-    onLinkShortcut = null,
+    toolbarOpen = false,
+    isMac = false,
     onLimit = null,
   }: {
     conversationId: number;
@@ -80,13 +85,44 @@
     onReady: (api: EditorApi) => void;
     /** Enter / Ctrl+Enter вне списка подсказок. */
     onSubmit: () => void;
-    onLinkShortcut?: (() => void) | null;
+    /** Панель «Aa» раскрыта (состояние хранит Composer). */
+    toolbarOpen?: boolean;
+    isMac?: boolean;
     onLimit?: ((reason: 'depth' | 'nodes') => void) | null;
   } = $props();
 
   let host: HTMLDivElement | undefined = $state();
   let editor: TipEditor | null = $state.raw(null);
   let empty = $state(true);
+  /** Растёт с каждой транзакцией: панель и плавающее меню пересчитывают нажатость кнопок. */
+  let rev = $state(0);
+
+  interface LinkUi {
+    range: { from: number; to: number };
+    href: string;
+    text: string;
+    existing: boolean;
+    anchor: { left: number; bottom: number };
+  }
+  let linkUi: LinkUi | null = $state(null);
+
+  function openLink(): void {
+    const ed = editor;
+    if (!ed || ed.isDestroyed || !ed.isEditable) return;
+    const sel = ed.state.selection;
+    let range = { from: sel.from, to: sel.to };
+    let href = '';
+    let existing = false;
+    if (ed.isActive('link')) {
+      existing = true;
+      href = String(ed.getAttributes('link').href ?? '');
+      const r = getMarkRange(sel.$from, ed.schema.marks.link);
+      if (r) range = r;
+    }
+    const text = ed.state.doc.textBetween(range.from, range.to, ' ');
+    const c = ed.view.coordsAtPos(range.from);
+    linkUi = { range, href, text, existing, anchor: { left: c.left, bottom: c.bottom } };
+  }
 
   interface MentionUi {
     items: MentionItem[];
@@ -286,7 +322,7 @@
         ...base,
         Linkify,
         Paste,
-        PhysicalKeys.configure({ onLinkShortcut }),
+        PhysicalKeys.configure({ onLinkShortcut: openLink }),
         Limits.configure({ onLimit }),
         EmojiAutoReplace,
         EmojiSystem,
@@ -305,6 +341,18 @@
           'aria-label': placeholder,
         },
         handleKeyDown: (view, event) => {
+          // Ctrl/Cmd+K на латинской раскладке (на остальных ловит PhysicalKeys по event.code, D-11).
+          if (
+            (event.ctrlKey || event.metaKey) &&
+            !event.shiftKey &&
+            !event.altKey &&
+            event.key.toLowerCase() === 'k' &&
+            !view.composing
+          ) {
+            event.preventDefault();
+            openLink();
+            return true;
+          }
           const sel = view.state.selection.$from;
           let inList = false;
           for (let d = sel.depth; d > 0; d -= 1) {
@@ -326,7 +374,10 @@
         },
       },
       onUpdate: ({ editor: e }) => onDoc(e.getJSON()),
-      onTransaction: () => publish(),
+      onTransaction: () => {
+        rev += 1;
+        publish();
+      },
     });
     editor = ed;
     publish();
@@ -335,6 +386,7 @@
       insertEmoji: (char) =>
         void ed.chain().focus().insertContent({ type: 'emoji', attrs: { char } }).run(),
       openMention: () => openMentionList(ed),
+      openLinkPopover: openLink,
       insertImage: (id) => void ed.chain().focus().insertAttachmentImage(id).run(),
       getJSON: () => ed.getJSON(),
       clear: () => void ed.commands.clearContent(false),
@@ -363,9 +415,24 @@
 </script>
 
 <div class="wrap">
+  {#if toolbarOpen}
+    <Toolbar {editor} {rev} {isMac} onLink={openLink} />
+  {/if}
   <div class="host" bind:this={host}></div>
   {#if empty}
     <span class="ph" aria-hidden="true">{placeholder}</span>
+  {/if}
+  <FloatingMenu {editor} {rev} {isMac} onLink={openLink} />
+  {#if linkUi && editor}
+    <LinkPopover
+      {editor}
+      range={linkUi.range}
+      initialHref={linkUi.href}
+      initialText={linkUi.text}
+      existing={linkUi.existing}
+      anchor={linkUi.anchor}
+      onClose={() => (linkUi = null)}
+    />
   {/if}
   {#if mention}
     <MentionList

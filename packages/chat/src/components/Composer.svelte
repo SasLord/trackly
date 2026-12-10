@@ -204,6 +204,8 @@
           onState={(s) => (edState = s)}
           onReady={(a) => (api = a)}
           onSubmit={submit}
+          toolbarOpen={aaOpen}
+          {isMac}
         />
       {/key}
     </div>
