@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v1.5
 milestone_name: Trackly Link — клиент и Чат
 status: executing
-last_updated: "2026-12-08T07:38:06.417Z"
-last_activity: 2026-12-08 -- Phase 48 planning complete
+last_updated: "2026-12-10T03:28:11.819Z"
+last_activity: 2026-12-10 -- Phase 49 planning complete
 progress:
   total_phases: 12
-  completed_phases: 7
-  total_plans: 169
-  completed_plans: 153
-  percent: 58
+  completed_phases: 8
+  total_plans: 186
+  completed_plans: 169
+  percent: 67
 ---
 
 # Project State
@@ -26,8 +26,8 @@ See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 
 Phase: 48 (Чат — UI-ядро)
 Plan: 33 of 33 (все выполнены; 48-33 Task 2 — живая проверка ОТЛОЖЕНА пользователем 2026-12-09, ожидается успешной)
-Status: Executing Phase 48
-Last activity: 2026-12-09 -- Phase 48: живая проверка отложена; исправления по предпросмотру (4a730fb8, eae7ace8), сборки пересобраны
+Status: Ready to execute
+Last activity: 2026-12-10 -- Phase 49 planning complete
 Last activity (prev2): 2026-12-10 -- Phase 49 context gathered (discuss, 22 D-NN)
 Last activity (prev): 2026-12-05 -- Phase 46 complete (verify passed 3/3)
 Resume: `/gsd-plan-phase 49` (контекст 49 собран 2026-12-10); по Фазе 48 по-прежнему открыто: верификация/закрытие как human_needed и `/gsd-secure-phase 48`
