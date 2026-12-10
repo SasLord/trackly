@@ -18,25 +18,39 @@ export interface ComposerKeyEvent {
   code?: string;
 }
 
-/** Где стоит курсор и открыт ли список подсказок (фаза 49): от этого зависит смысл Enter. */
+/**
+ * Режим и место курсора (фаза 49). G-2, решение пользователя: смысл Enter определяет ТОЛЬКО панель
+ * «Aa» (`toolbarOpen`), а не положение курсора; `inList`/`inCodeBlock` нужны лишь для Shift+Enter.
+ */
 export interface ComposerKeyContext {
+  toolbarOpen: boolean;
   inList: boolean;
   inCodeBlock: boolean;
   suggestOpen: boolean;
 }
 
 /**
- * `continue` — Enter продолжает блок (список, код) штатным поведением редактора;
- * `suggest` — клавишу обрабатывает список подсказок (@, :, эмодзи).
+ * `continue` — Enter обрабатывает сам редактор (панель «Aa» открыта);
+ * `suggest` — клавишу обрабатывает список подсказок (@, :, эмодзи);
+ * `newlineInCode` — перевод строки внутри блока кода (штатный Shift+Enter вышел бы из блока);
+ * `splitItem` — новый пункт списка (панель закрыта, Shift+Enter).
  */
-export type ComposerKeyAction = 'send' | 'newline' | 'none' | 'continue' | 'suggest';
+export type ComposerKeyAction =
+  | 'send'
+  | 'newline'
+  | 'none'
+  | 'continue'
+  | 'suggest'
+  | 'newlineInCode'
+  | 'splitItem';
 
 const SUGGEST_KEYS = new Set(['Enter', 'Tab', 'Escape', 'ArrowUp', 'ArrowDown']);
 
 /**
  * Что делает клавиша: Enter отправляет, Shift+Enter — новая строка, при IME — ничего.
  * С контекстом (редактор фазы 49): при открытых подсказках Enter/Tab/Esc/стрелки — им; Ctrl/Cmd+Enter
- * отправляет везде; в списке и блоке кода Enter продолжает блок.
+ * отправляет везде; при открытой панели «Aa» Enter штатный (новая строка), при закрытой — отправка;
+ * Shift+Enter при закрытой панели: код — перевод строки в коде, список — новый пункт.
  */
 export function composerKeyAction(
   e: ComposerKeyEvent,
@@ -48,7 +62,12 @@ export function composerKeyAction(
   if (e.isComposing || e.keyCode === 229) return 'none';
   if (ctx !== undefined) {
     if (e.ctrlKey || e.metaKey) return 'send';
-    if ((ctx.inList || ctx.inCodeBlock) && !e.shiftKey) return 'continue';
+    if (ctx.toolbarOpen && !e.shiftKey) return 'continue';
+    if (e.shiftKey) {
+      if (ctx.inCodeBlock) return 'newlineInCode';
+      if (!ctx.toolbarOpen && ctx.inList) return 'splitItem';
+      return 'newline';
+    }
   }
   return e.shiftKey ? 'newline' : 'send';
 }
@@ -96,19 +115,23 @@ export function canSendDoc(body: string, chipCount: number, plainLen?: number): 
   return (plainLen ?? plainLength(body)) <= COMPOSER_MAX_CHARS;
 }
 
-/** Что сейчас происходит у курсора: от этого зависит подсказка под полем (UI-SPEC §9.1). */
+/** Что сейчас происходит: открыт ли список подсказок и панель «Aa» (G-2: режим = панель). */
 export interface ComposerHintContext {
   suggestOpen: boolean;
-  inList: boolean;
-  inCodeBlock: boolean;
+  toolbarOpen: boolean;
 }
 
-/** Подсказка под полем по контексту; на macOS Ctrl показывается как ⌘. */
+/** Подсказка под полем по режиму; на macOS Ctrl показывается как ⌘. */
 export function composerHint(ctx: ComposerHintContext, isMac: boolean): string {
   const mod = isMac ? '⌘' : 'Ctrl';
   if (ctx.suggestOpen) return '↑↓ — выбрать, Enter — вставить, Esc — закрыть';
-  if (ctx.inList || ctx.inCodeBlock) return `Enter — новая строка, ${mod}+Enter — отправить`;
+  if (ctx.toolbarOpen) return `Enter — новая строка, ${mod}+Enter — отправить`;
   return 'Enter — отправить, Shift+Enter — новая строка';
+}
+
+/** Подсказка акцентного цвета только в режиме «Aa» и не поверх списка подсказок. */
+export function hintAccent(ctx: ComposerHintContext): boolean {
+  return ctx.toolbarOpen && !ctx.suggestOpen;
 }
 
 /** Счётчик «18 400 / 20 000» (неразрывный пробел тысяч); null, пока длина меньше 90% лимита. */

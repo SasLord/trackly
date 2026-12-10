@@ -495,41 +495,61 @@ async function runCases(overrides) {
     'сверх лимита отправляется',
   );
 
-  // S11: контекст редактора (фаза 49)
-  const ctx = (o) => ({ inList: false, inCodeBlock: false, suggestOpen: false, ...o });
+  // S11: режимы Enter по панели «Aa» (фаза 49, G-2): 2 режима x 3 блока x 4 клавиши x 3 вида ввода
+  const ctx = (o) => ({
+    toolbarOpen: false,
+    inList: false,
+    inCodeBlock: false,
+    suggestOpen: false,
+    ...o,
+  });
   const kc = (o, c) =>
     ck.composerKeyAction({ key: 'Enter', shiftKey: false, isComposing: false, ...o }, c);
-  expect('S11', kc({}, ctx({})) === 'send', 'Enter с пустым контекстом не отправляет');
-  expect('S11', kc({}, ctx({ inList: true })) === 'continue', 'Enter в списке не продолжает блок');
-  expect(
-    'S11',
-    kc({}, ctx({ inCodeBlock: true })) === 'continue',
-    'Enter в блоке кода не продолжает блок',
-  );
-  expect(
-    'S11',
-    kc({ ctrlKey: true }, ctx({ inList: true })) === 'send' &&
-      kc({ metaKey: true }, ctx({ inCodeBlock: true })) === 'send',
-    'Ctrl/Cmd+Enter не отправляет в списке и коде',
-  );
-  expect(
-    'S11',
-    kc({ shiftKey: true }, ctx({ inList: true })) === 'newline',
-    'Shift+Enter в списке не перенос строки',
-  );
-  expect(
-    'S11',
-    kc({ isComposing: true }, ctx({ inList: true })) === 'none',
-    'Enter в списке при IME-композиции действует',
-  );
-  expect(
-    'S11',
-    kc({}, ctx({ suggestOpen: true })) === 'suggest' &&
-      kc({ key: 'Escape' }, ctx({ suggestOpen: true })) === 'suggest' &&
-      kc({ key: 'ArrowDown' }, ctx({ suggestOpen: true })) === 'suggest' &&
-      kc({ key: 'ArrowDown' }, ctx({})) === 'none',
-    'клавиши подсказок',
-  );
+  const blocks = {
+    paragraph: {},
+    list: { inList: true },
+    code: { inCodeBlock: true },
+  };
+  const keys = {
+    enter: {},
+    shift: { shiftKey: true },
+    ctrl: { ctrlKey: true },
+    meta: { metaKey: true },
+  };
+  const want = (open, block, key) => {
+    if (key === 'ctrl' || key === 'meta') return 'send';
+    if (open && key === 'enter') return 'continue';
+    if (key === 'shift') {
+      if (block === 'code') return 'newlineInCode';
+      if (!open && block === 'list') return 'splitItem';
+      return 'newline';
+    }
+    return 'send';
+  };
+  for (const open of [false, true])
+    for (const [bn, bo] of Object.entries(blocks))
+      for (const [kn, ko] of Object.entries(keys)) {
+        const c = ctx({ toolbarOpen: open, ...bo });
+        expect(
+          'S11',
+          kc(ko, c) === want(open, bn, kn),
+          `Enter: панель ${open ? 'открыта' : 'закрыта'}, ${bn}, ${kn}: ${kc(ko, c)}`,
+        );
+        expect(
+          'S11',
+          kc({ ...ko, isComposing: true }, c) === 'none' && kc({ ...ko, keyCode: 229 }, c) === 'none',
+          `IME: панель ${open ? 'открыта' : 'закрыта'}, ${bn}, ${kn} действует`,
+        );
+      }
+  for (const open of [false, true])
+    expect(
+      'S11',
+      kc({}, ctx({ toolbarOpen: open, suggestOpen: true })) === 'suggest' &&
+        kc({ key: 'Escape' }, ctx({ toolbarOpen: open, suggestOpen: true })) === 'suggest' &&
+        kc({ key: 'ArrowDown' }, ctx({ toolbarOpen: open, suggestOpen: true })) === 'suggest' &&
+        kc({ key: 'ArrowDown' }, ctx({ toolbarOpen: open })) === 'none',
+      'клавиши подсказок',
+    );
 
   // S13: физические клавиши
   const ps = (o) => ck.physicalShortcut({ key: 'x', shiftKey: false, isComposing: false, ...o });
@@ -679,19 +699,29 @@ async function runCases(overrides) {
     ck.counterText(17999) === null && ck.counterText(18400) === '18\u00a0400 / 20\u00a0000',
     'счётчик D-13',
   );
+  const H0 = 'Enter — отправить, Shift+Enter — новая строка';
   expect(
     'S15',
-    ck
-      .composerHint({ suggestOpen: false, inList: true, inCodeBlock: false }, true)
-      .includes('⌘+Enter'),
-    'подсказка списка',
+    ck.composerHint({ suggestOpen: false, toolbarOpen: false }, true) === H0 &&
+      ck.composerHint({ suggestOpen: false, toolbarOpen: true }, true) ===
+        'Enter — новая строка, ⌘+Enter — отправить' &&
+      ck.composerHint({ suggestOpen: false, toolbarOpen: true }, false) ===
+        'Enter — новая строка, Ctrl+Enter — отправить',
+    'подсказка режимов',
   );
   expect(
     'S15',
     ck
-      .composerHint({ suggestOpen: true, inList: true, inCodeBlock: false }, false)
+      .composerHint({ suggestOpen: true, toolbarOpen: true }, false)
       .startsWith('↑↓'),
     'подсказка списка выбора',
+  );
+  expect(
+    'S15',
+    ck.hintAccent({ suggestOpen: false, toolbarOpen: true }) === true &&
+      ck.hintAccent({ suggestOpen: false, toolbarOpen: false }) === false &&
+      ck.hintAccent({ suggestOpen: true, toolbarOpen: true }) === false,
+    'акцент подсказки',
   );
 
   scoped.resetUserScoped();
@@ -911,11 +941,32 @@ const MUTANTS = [
     expect: 'S13',
   },
   {
-    name: 'контекст списка не учитывается',
+    name: 'Enter при открытой панели отправляет',
     file: KEY,
-    from: "    if ((ctx.inList || ctx.inCodeBlock) && !e.shiftKey) return 'continue';",
-    to: "    if (ctx.inCodeBlock && !e.shiftKey) return 'continue';",
+    from: "    if (ctx.toolbarOpen && !e.shiftKey) return 'continue';",
+    to: '',
     expect: 'S11',
+  },
+  {
+    name: 'IME: keyCode 229 не учитывается',
+    file: KEY,
+    from: "  if (e.isComposing || e.keyCode === 229) return 'none';",
+    to: "  if (e.isComposing) return 'none';",
+    expect: 'S11',
+  },
+  {
+    name: 'newlineInCode заменён на newline',
+    file: KEY,
+    from: "      if (ctx.inCodeBlock) return 'newlineInCode';",
+    to: "      if (ctx.inCodeBlock) return 'newline';",
+    expect: 'S11',
+  },
+  {
+    name: 'hintAccent всегда false',
+    file: KEY,
+    from: '  return ctx.toolbarOpen && !ctx.suggestOpen;',
+    to: '  return false;',
+    expect: 'S15',
   },
   {
     name: 'Ctrl+Enter в списке не отправляет',
