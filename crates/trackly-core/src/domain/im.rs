@@ -259,9 +259,80 @@ pub fn can_post_in(
     read_only_reason(left_at_utc, archived_at_utc, is_dialog, peer_active).is_none()
 }
 
+/// Склонение существительного после числа по правилам русского языка.
+fn plural_ru<'a>(n: usize, one: &'a str, few: &'a str, many: &'a str) -> &'a str {
+    let m100 = n % 100;
+    let m10 = n % 10;
+    if (11..=14).contains(&m100) {
+        many
+    } else if m10 == 1 {
+        one
+    } else if (2..=4).contains(&m10) {
+        few
+    } else {
+        many
+    }
+}
+
+/// Предельная длина имени файла в строке превью.
+pub const MEDIA_PREVIEW_NAME_MAX: usize = 40;
+
+/// Превью сообщения без текста (D-06): одна картинка - «Изображение», один файл -
+/// «Файл: имя», несколько - «N файл/файла/файлов». Элементы - пары `(mime, имя)`.
+/// Правило зеркалится в JS по общей фикстуре `scripts/fixtures/chat-preview/cases.json`.
+pub fn media_preview(items: &[(String, String)]) -> String {
+    match items {
+        [] => String::new(),
+        [(mime, name)] => {
+            if mime.starts_with("image/") {
+                "Изображение".to_string()
+            } else if name.chars().count() > MEDIA_PREVIEW_NAME_MAX {
+                let cut: String = name.chars().take(MEDIA_PREVIEW_NAME_MAX).collect();
+                format!("Файл: {cut}…")
+            } else {
+                format!("Файл: {name}")
+            }
+        }
+        many => format!(
+            "{} {}",
+            many.len(),
+            plural_ru(many.len(), "файл", "файла", "файлов")
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn media_preview_matches_golden_fixture() {
+        let cases: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../scripts/fixtures/chat-preview/cases.json"
+        ))
+        .unwrap();
+        let arr = cases.as_array().unwrap();
+        assert!(arr.len() >= 14);
+        for c in arr {
+            let items: Vec<(String, String)> = c["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|i| {
+                    (
+                        i["mime"].as_str().unwrap().to_string(),
+                        i["name"].as_str().unwrap().to_string(),
+                    )
+                })
+                .collect();
+            assert_eq!(
+                media_preview(&items),
+                c["expect"].as_str().unwrap(),
+                "{}",
+                c["id"]
+            );
+        }
+    }
 
     #[test]
     fn client_id_accepts_uuid_and_simple() {
