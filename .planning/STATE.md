@@ -4,12 +4,12 @@ milestone: v1.5
 milestone_name: Trackly Link — клиент и Чат
 status: executing
 last_updated: "2026-12-10T03:33:42.534Z"
-last_activity: 2026-12-10 -- Phase 49 plan 14 complete
+last_activity: 2026-12-10 -- Phase 49 plan 15 complete
 progress:
   total_phases: 12
   completed_phases: 8
   total_plans: 186
-  completed_plans: 172
+  completed_plans: 173
   percent: 67
 ---
 
@@ -25,9 +25,9 @@ See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 ## Current Position
 
 Phase: 49 (rich-editor) — EXECUTING
-Plan: 15 of 17
+Plan: 16 of 17
 Status: Executing Phase 49
-Last activity: 2026-12-10 -- Phase 49 plan 14 complete (редактор TipTap в Composer, черновики и отправка документом, списки @ и «:»; живая проверка не выполнялась)
+Last activity: 2026-12-10 -- Phase 49 plan 15 complete (панель «Aa», плавающее меню, поповер ссылки Ctrl+K; живая проверка не выполнялась)
 Last activity (prev8): 2026-12-10 -- Phase 49 plan 13 complete (рендер DocView без innerHTML, подтверждение UNC/file, медиа, превью D-06; гейты check-chat-render-safety, check-chat-preview)
 Last activity (prev7): 2026-12-10 -- Phase 49 plan 11 complete (окно эмодзи EmojiPicker, серверный стор «Часто используемых», гейт check-chat-emoji R1)
 Last activity (prev6): 2026-12-10 -- Phase 49 plan 10 complete (@упоминания в комнатах, «:»-подсказка, автозамена смайликов, системные эмодзи; гейт check-chat-editor-schema часть C)
