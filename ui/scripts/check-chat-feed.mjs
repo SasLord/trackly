@@ -12,6 +12,11 @@
 //   [S1] anchorScrollTop: вставка сверху сдвигает ТЕКУЩУЮ позицию на сдвиг якоря (план 22, WR-15);
 //   [S2] isNearBottom: допуск 40 px от низа;
 //   [S3] tailAction: подгруженная страница ленту вниз не тянет (CR-06);
+//   [S4] shouldStickOnMediaLoad: после загрузки картинки тянем вниз, только если лента была
+//        у низа, позиция задана, хвост в окне и нет подгрузки страницы (G-4, план 49-18);
+//   [S5] проводка в Feed.svelte (текстовый гейт): слушатели load/error в фазе перехвата на
+//        контейнере ленты и вызов shouldStickOnMediaLoad. Проверяется проводка, а не живая
+//        прокрутка (её закрывает UAT-план 49-23);
 //   [F2] ключи ленты уникальны и при переводе часов сервера назад (WR-17).
 // Ограничение: чистые функции, не рендер (вид ленты проверяется в приложении).
 //
@@ -26,6 +31,7 @@ const TAG = '[check-chat-feed]';
 const POL = path.join(PKGS, 'chat/src/policies');
 const REL_F = '../../packages/chat/src/policies/feed.ts';
 const REL_D = '../../packages/chat/src/policies/dates.ts';
+const REL_FEED = '../../packages/chat/src/components/Feed.svelte';
 const REL_S = '../../packages/chat/src/policies/scroll.ts';
 const sec = (a) =>
   Math.floor(new Date(a[0], a[1] - 1, a[2], a[3] ?? 0, a[4] ?? 0, a[5] ?? 0).getTime() / 1000);
@@ -115,11 +121,89 @@ async function runCases(overrides) {
       c.want,
     );
   }
+  for (let bits = 0; bits < 16; bits++) {
+    const c = {
+      positioned: !!(bits & 1),
+      nearBottom: !!(bits & 2),
+      hasNewer: !!(bits & 4),
+      paging: !!(bits & 8),
+    };
+    const want = c.positioned && c.nearBottom && !c.hasNewer && !c.paging;
+    eq('S4', `media ${JSON.stringify(c)}`, scroll.shouldStickOnMediaLoad(c), want);
+  }
+  // [S5] проводка в Feed.svelte (текст без комментариев; мутант подменяется через overrides).
+  const feedPath = path.join(PKGS, 'chat/src/components/Feed.svelte');
+  let feedSrc = fs.readFileSync(feedPath, 'utf8');
+  for (const [from, to] of overrides[path.join(UI, 'src', REL_FEED)] ?? []) {
+    if (feedSrc.split(from).length - 1 !== 1) bad.push(`[CRASH] якорь S5 не уникален: ${from}`);
+    feedSrc = feedSrc.replace(from, to);
+  }
+  const code = feedSrc
+    .split('\n')
+    .filter((l) => !/^\s*\/\//.test(l))
+    .join('\n');
+  const count = (re) => (code.match(re) ?? []).length;
+  eq('S5', 'вызов shouldStickOnMediaLoad(', count(/shouldStickOnMediaLoad\(/g), 1);
+  eq(
+    'S5',
+    'импорт shouldStickOnMediaLoad',
+    /import\s*\{[^}]*shouldStickOnMediaLoad[^}]*\}\s*from '..\/policies\/scroll'/.test(code),
+    true,
+  );
+  for (const ev of ['load', 'error']) {
+    eq(
+      'S5',
+      `add ${ev} в перехвате`,
+      count(new RegExp(`addEventListener\\('${ev}', onMediaSettled, true\\)`, 'g')),
+      1,
+    );
+    eq(
+      'S5',
+      `remove ${ev} в перехвате`,
+      count(new RegExp(`removeEventListener\\('${ev}', onMediaSettled, true\\)`, 'g')),
+      1,
+    );
+  }
   eq('S2', 'константа допуска', scroll.NEAR_BOTTOM_PX, 40);
   return bad;
 }
 
 const MUTANTS = [
+  {
+    name: 'картинка: nearBottom не учитывается',
+    file: REL_S,
+    from: 'if (!c.nearBottom) return false;',
+    to: '',
+    expect: 'S4',
+  },
+  {
+    name: 'картинка: hasNewer не учитывается',
+    file: REL_S,
+    from: 'if (c.hasNewer) return false;',
+    to: '',
+    expect: 'S4',
+  },
+  {
+    name: 'картинка: paging не учитывается',
+    file: REL_S,
+    from: 'if (c.paging) return false;',
+    to: '',
+    expect: 'S4',
+  },
+  {
+    name: 'Feed: нет вызова shouldStickOnMediaLoad',
+    file: REL_FEED,
+    from: 'shouldStickOnMediaLoad({',
+    to: 'Boolean({',
+    expect: 'S5',
+  },
+  {
+    name: 'Feed: слушатель load без перехвата',
+    file: REL_FEED,
+    from: "listEl.addEventListener('load', onMediaSettled, true);",
+    to: "listEl.addEventListener('load', onMediaSettled);",
+    expect: 'S5',
+  },
   {
     name: 'якорь: знак прироста',
     file: REL_S,

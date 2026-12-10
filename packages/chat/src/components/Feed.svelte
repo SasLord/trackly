@@ -5,7 +5,12 @@
   import LkSpinner from '@trackly/link-design/LkSpinner.svelte';
   import { getChatHost } from '../host';
   import { buildFeed, placeNewDivider } from '../policies/feed';
-  import { anchorScrollTop, isNearBottom, tailAction } from '../policies/scroll';
+  import {
+    anchorScrollTop,
+    isNearBottom,
+    shouldStickOnMediaLoad,
+    tailAction,
+  } from '../policies/scroll';
   import { attachReadObserver } from '../readObserver';
   import {
     chatMessages,
@@ -339,7 +344,23 @@
       if (!settleResize() && positioned) measure();
     });
     ro.observe(listEl);
+    // Картинка догрузилась после автоскролла (G-4): у низа остаёмся у низа. load и error не
+    // всплывают, поэтому один слушатель на контейнере в фазе перехвата, а не onload на каждой.
+    const onMediaSettled = (e: Event): void => {
+      if ((e.target as HTMLElement | null)?.tagName !== 'IMG') return;
+      if (
+        !shouldStickOnMediaLoad({ positioned, nearBottom, hasNewer: chatMessages.hasNewer, paging })
+      )
+        return;
+      scrollToBottom();
+      measure();
+    };
+    listEl.addEventListener('load', onMediaSettled, true);
+    listEl.addEventListener('error', onMediaSettled, true);
+    const el = listEl;
     return () => {
+      el.removeEventListener('load', onMediaSettled, true);
+      el.removeEventListener('error', onMediaSettled, true);
       ro.disconnect();
       detach();
     };
