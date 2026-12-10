@@ -88,3 +88,21 @@ async fn text_of_only_spoofing_chars_is_rejected() {
     let (st, body) = send(&w, conv, "th-2", "\u{202A}\u{200B}\u{202C}").await;
     assert_eq!(st, StatusCode::BAD_REQUEST, "{body}");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn doc_with_bidi_control_stays_rejected() {
+    let w = world().await;
+    let conv = seed_room(&w.ctx, w.a, "Отдел", &[w.b]).await;
+    let doc = json!({"v": 1, "doc": {"type": "doc", "content": [
+        {"type": "paragraph", "content": [{"type": "text", "text": "При\u{202A}вет"}]}
+    ]}})
+    .to_string();
+    let (st, body) = post(
+        &w.ctx,
+        "im_send",
+        &w.ck_a,
+        json!({ "conversationId": conv, "clientMsgId": "th-3", "doc": doc }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{body}");
+}

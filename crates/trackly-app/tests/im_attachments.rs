@@ -1,0 +1,284 @@
+//! Вложения в отправке (Фаза 49-04): WR-03 (привязка id внутри писателя), перенос
+//! файлов черновика в сообщение (D-03), лимит 10 (D-02), уборка при выходе (D-04).
+//! Имена вымышленные.
+
+use std::time::Duration;
+
+use axum::http::StatusCode;
+use serde_json::{json, Value};
+
+use trackly_app::context::AppCtx;
+use trackly_app::services::attachment_service::ParentRef;
+use trackly_core::auth::{Identity, Role};
+use trackly_core::domain::attachments::ParentKind;
+use trackly_infra::error_conversions::map_rusqlite;
+
+mod attachments_support;
+mod im_support;
+use im_support::http::post;
+use im_support::{build_ctx, cookie, ident, seed_room, seed_user};
+
+struct World {
+    ctx: AppCtx,
+    _dir: tempfile::TempDir,
+    ivanov: i64,
+    petrov: i64,
+    ck_i: String,
+    conv: i64,
+}
+
+async fn world() -> World {
+    let (ctx, dir) = build_ctx().await;
+    let ivanov = seed_user(&ctx, "sa_ivanov", "Иванов И.И.", "employee").await;
+    let petrov = seed_user(&ctx, "sa_petrov", "Петров П.П.", "employee").await;
+    let conv = seed_room(&ctx, ivanov, "Общая", &[petrov]).await;
+    World {
+        ck_i: cookie(&ctx, ivanov, Role::Employee).await,
+        ctx,
+        _dir: dir,
+        ivanov,
+        petrov,
+        conv,
+    }
+}
+
+/// Загрузка файла в черновик беседы; возвращает id вложения.
+async fn put_file(ctx: &AppCtx, who: &Identity, conv: i64, n: u32) -> i64 {
+    let svc = &ctx.attachments;
+    let parent = ParentRef {
+        kind: ParentKind::ImDraft,
+        id: conv,
+    };
+    svc.authorize_attach(who, parent).await.expect("authorize");
+    let limit = svc.effective_limit().await.expect("limit");
+    let mut staged = svc.begin_staging().expect("staging");
+    let bytes = attachments_support::png_sized(8 + n, 9);
+    assert!(staged.write_chunk(&bytes, limit).is_ok(), "chunk");
+    let out = svc
+        .ingest(who, parent, "фото.png", staged)
+        .await
+        .expect("ingest");
+    out.attachment.expect("принят").id
+}
+
+fn media_doc(ids: &[i64]) -> String {
+    let nodes: Vec<Value> = ids
+        .iter()
+        .map(|i| json!({"type": "image", "attrs": {"attachmentId": i}}))
+        .collect();
+    json!({"v": 1, "doc": {"type": "doc", "content": nodes}}).to_string()
+}
+
+async fn send_doc(w: &World, ck: &str, conv: i64, cid: &str, doc: &str) -> (StatusCode, Value) {
+    post(
+        &w.ctx,
+        "im_send",
+        ck,
+        json!({ "conversationId": conv, "clientMsgId": cid, "doc": doc }),
+    )
+    .await
+}
+
+/// (parent_kind, parent_id, deleted?) вложения.
+async fn state(ctx: &AppCtx, id: i64) -> (String, i64, bool) {
+    ctx.writer
+        .execute(move |conn| {
+            conn.query_row(
+                "SELECT parent_kind, parent_id, deleted_at_utc IS NOT NULL \
+                 FROM attachments WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .map_err(map_rusqlite)
+        })
+        .await
+        .expect("state")
+}
+
+async fn message_count(ctx: &AppCtx, conv: i64) -> i64 {
+    ctx.writer
+        .execute(move |conn| {
+            conn.query_row(
+                "SELECT COUNT(*) FROM im_messages WHERE conversation_id = ?1 AND kind = 'text'",
+                [conv],
+                |r| r.get(0),
+            )
+            .map_err(map_rusqlite)
+        })
+        .await
+        .expect("count")
+}
+
+macro_rules! timed {
+    ($body:expr) => {
+        tokio::time::timeout(Duration::from_secs(120), $body)
+            .await
+            .expect("timeout")
+    };
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn send_moves_draft_file_into_message_and_clears_draft() {
+    timed!(async {
+        let w = world().await;
+        let who = ident(w.ivanov, Role::Employee);
+        let aid = put_file(&w.ctx, &who, w.conv, 1).await;
+        let (st, r) = send_doc(&w, &w.ck_i, w.conv, "m-0001", &media_doc(&[aid])).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        let mid = r["message"]["id"].as_i64().expect("id сообщения");
+        let (kind, parent, deleted) = state(&w.ctx, aid).await;
+        assert_eq!(kind, "im_message");
+        assert_eq!(parent, mid);
+        assert!(!deleted);
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn foreign_draft_file_is_rejected_and_untouched() {
+    timed!(async {
+        let w = world().await;
+        let petrov = ident(w.petrov, Role::Employee);
+        let foreign = put_file(&w.ctx, &petrov, w.conv, 2).await;
+        let (st, r) = send_doc(&w, &w.ck_i, w.conv, "m-0002", &media_doc(&[foreign])).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{r}");
+        assert_eq!(message_count(&w.ctx, w.conv).await, 0, "откат сообщения");
+        let (kind, parent, _) = state(&w.ctx, foreign).await;
+        assert_eq!((kind.as_str(), parent), ("im_draft", w.conv));
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn file_from_other_conversation_is_rejected() {
+    timed!(async {
+        let w = world().await;
+        let who = ident(w.ivanov, Role::Employee);
+        let other = seed_room(&w.ctx, w.ivanov, "Вторая", &[w.petrov]).await;
+        let aid = put_file(&w.ctx, &who, other, 3).await;
+        let (st, r) = send_doc(&w, &w.ck_i, w.conv, "m-0003", &media_doc(&[aid])).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{r}");
+        assert_eq!(message_count(&w.ctx, w.conv).await, 0);
+        assert_eq!(state(&w.ctx, aid).await.0, "im_draft");
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn missing_and_deleted_ids_are_rejected() {
+    timed!(async {
+        let w = world().await;
+        let who = ident(w.ivanov, Role::Employee);
+        let (st, _) = send_doc(&w, &w.ck_i, w.conv, "m-0004", &media_doc(&[987_654])).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        let aid = put_file(&w.ctx, &who, w.conv, 4).await;
+        w.ctx
+            .writer
+            .execute(move |conn| {
+                conn.execute(
+                    "UPDATE attachments SET deleted_at_utc = 1700000100 WHERE id = ?1",
+                    [aid],
+                )
+                .map_err(map_rusqlite)?;
+                Ok(())
+            })
+            .await
+            .expect("delete");
+        let (st, _) = send_doc(&w, &w.ck_i, w.conv, "m-0005", &media_doc(&[aid])).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        assert_eq!(message_count(&w.ctx, w.conv).await, 0);
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn duplicate_id_in_one_doc_is_rejected() {
+    timed!(async {
+        let w = world().await;
+        let who = ident(w.ivanov, Role::Employee);
+        let aid = put_file(&w.ctx, &who, w.conv, 5).await;
+        let (st, _) = send_doc(&w, &w.ck_i, w.conv, "m-0006", &media_doc(&[aid, aid])).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        assert_eq!(state(&w.ctx, aid).await.0, "im_draft");
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn replay_keeps_message_and_moved_id_cannot_be_reused() {
+    timed!(async {
+        let w = world().await;
+        let who = ident(w.ivanov, Role::Employee);
+        let aid = put_file(&w.ctx, &who, w.conv, 6).await;
+        let doc = media_doc(&[aid]);
+        let (st, r1) = send_doc(&w, &w.ck_i, w.conv, "m-0007", &doc).await;
+        assert_eq!(st, StatusCode::OK, "{r1}");
+        let (st, r2) = send_doc(&w, &w.ck_i, w.conv, "m-0007", &doc).await;
+        assert_eq!(st, StatusCode::OK, "{r2}");
+        assert_eq!(r2["replay"], json!(true));
+        assert_eq!(r2["message"]["id"], r1["message"]["id"]);
+        assert_eq!(message_count(&w.ctx, w.conv).await, 1);
+        // Тот же файл уже перенесён: новая отправка с другим clientMsgId отклоняется.
+        let (st, _) = send_doc(&w, &w.ck_i, w.conv, "m-0008", &doc).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        assert_eq!(message_count(&w.ctx, w.conv).await, 1);
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ten_media_pass_eleven_fail() {
+    timed!(async {
+        let w = world().await;
+        let who = ident(w.ivanov, Role::Employee);
+        let mut ids = Vec::new();
+        for n in 0..10 {
+            ids.push(put_file(&w.ctx, &who, w.conv, 10 + n).await);
+        }
+        let mut eleven = ids.clone();
+        eleven.push(ids[0] + 100_000);
+        let (st, _) = send_doc(&w, &w.ck_i, w.conv, "m-0009", &media_doc(&eleven)).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "11 медиа");
+        assert_eq!(message_count(&w.ctx, w.conv).await, 0);
+        let (st, r) = send_doc(&w, &w.ck_i, w.conv, "m-0010", &media_doc(&ids)).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        for id in ids {
+            assert_eq!(state(&w.ctx, id).await.0, "im_message");
+        }
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn leaving_room_discards_only_own_draft_files() {
+    timed!(async {
+        let w = world().await;
+        let ck_p = cookie(&w.ctx, w.petrov, Role::Employee).await;
+        let own = put_file(&w.ctx, &ident(w.petrov, Role::Employee), w.conv, 30).await;
+        let other = put_file(&w.ctx, &ident(w.ivanov, Role::Employee), w.conv, 31).await;
+        let (st, r) = post(
+            &w.ctx,
+            "im_leave",
+            &ck_p,
+            json!({ "conversationId": w.conv }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        assert!(state(&w.ctx, own).await.2, "файлы вышедшего убраны");
+        assert!(!state(&w.ctx, other).await.2, "чужие файлы нетронуты");
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn empty_doc_draft_keeps_draft_files() {
+    timed!(async {
+        let w = world().await;
+        let aid = put_file(&w.ctx, &ident(w.ivanov, Role::Employee), w.conv, 40).await;
+        let blank = json!({"v": 1, "doc": {"type": "doc", "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": " "}]}
+        ]}})
+        .to_string();
+        let (st, r) = post(
+            &w.ctx,
+            "im_draft_put",
+            &w.ck_i,
+            json!({ "conversationId": w.conv, "body": blank, "format": "doc" }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        assert!(!state(&w.ctx, aid).await.2, "файл черновика жив (D-04)");
+    })
+}

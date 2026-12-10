@@ -165,3 +165,64 @@ async fn im_drafts_send_does_not_touch_peer_draft() {
         .unwrap();
     assert_eq!(list(&w, &w.ck_b).await.len(), 1);
 }
+
+fn doc_body(text: &str, ids: &[i64]) -> String {
+    let mut content = Vec::new();
+    if !text.is_empty() {
+        content.push(json!({"type": "paragraph", "content": [{"type": "text", "text": text}]}));
+    }
+    for i in ids {
+        content.push(json!({"type": "image", "attrs": {"attachmentId": i}}));
+    }
+    if content.is_empty() {
+        content.push(json!({"type": "paragraph", "content": [{"type": "text", "text": " "}]}));
+    }
+    json!({"v": 1, "doc": {"type": "doc", "content": content}}).to_string()
+}
+
+async fn put_doc(w: &World, conv: i64, body: &str) -> (StatusCode, Value) {
+    post(
+        &w.ctx,
+        "im_draft_put",
+        &w.ck_a,
+        json!({ "conversationId": conv, "body": body, "format": "doc" }),
+    )
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn im_drafts_doc_format_roundtrip_and_empty_doc_deletes() {
+    let w = world().await;
+    let conv = seed_room(&w.ctx, w.a, "Общая", &[w.b]).await;
+    // Прежний text-черновик читается как есть.
+    assert_eq!(put(&w, &w.ck_a, conv, "старый").await.0, StatusCode::OK);
+    assert_eq!(list(&w, &w.ck_a).await[0]["format"], json!("text"));
+    let (st, r) = put_doc(&w, conv, &doc_body("Привет", &[])).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let l = list(&w, &w.ck_a).await;
+    assert_eq!(l.len(), 1);
+    assert_eq!(l[0]["format"], json!("doc"));
+    // Документ только с медиа непуст; без текста и медиа - удаляет строку.
+    let (st, _) = put_doc(&w, conv, &doc_body("", &[77])).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(list(&w, &w.ck_a).await.len(), 1);
+    let (st, r) = put_doc(&w, conv, &doc_body("", &[])).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert!(list(&w, &w.ck_a).await.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn im_drafts_invalid_doc_and_format_rejected() {
+    let w = world().await;
+    let conv = seed_room(&w.ctx, w.a, "Общая", &[w.b]).await;
+    let (st, _) = put_doc(&w, conv, "{не json").await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let (st, _) = post(
+        &w.ctx,
+        "im_draft_put",
+        &w.ck_a,
+        json!({ "conversationId": conv, "body": "x", "format": "html" }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+}

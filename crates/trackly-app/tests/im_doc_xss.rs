@@ -83,6 +83,7 @@ struct Env {
     ctx: AppCtx,
     _dir: tempfile::TempDir,
     conv: i64,
+    creator: i64,
     author: String,
 }
 
@@ -127,8 +128,30 @@ async fn env() -> Env {
         ctx,
         _dir: dir,
         conv,
+        creator,
         author,
     }
+}
+
+async fn seed_draft_files(e: &Env, ids: &[i64]) {
+    let (conv, creator, ids) = (e.conv, e.creator, ids.to_vec());
+    e.ctx
+        .writer
+        .execute(move |conn| {
+            for id in ids {
+                conn.execute(
+                    "INSERT OR REPLACE INTO attachments (id, parent_kind, parent_id, \
+                     original_name, mime, size_bytes, content_hash, uploaded_by_user_id, \
+                     created_at_utc) VALUES (?1, 'im_draft', ?2, 'файл.png', 'image/png', 10, \
+                     ?3, ?4, 1700000000)",
+                    rusqlite::params![id, conv, "a1".repeat(32), creator],
+                )
+                .map_err(map_rusqlite)?;
+            }
+            Ok(())
+        })
+        .await
+        .expect("seed draft files");
 }
 
 fn doc_body(conv: i64, id: &str, doc: &str) -> Value {
@@ -149,6 +172,12 @@ async fn fixture_corpus_through_im_send() {
                 (None, Some(g)) => expand(g),
                 _ => panic!("кейс {id}: нужен ровно один из doc/gen"),
             };
+            // WR-03: медиа из фикстуры должны быть живыми файлами черновика автора.
+            if c["expect"].as_str() != Some("reject") {
+                if let Ok(v) = validate_doc(&raw) {
+                    seed_draft_files(&e, &v.attachment_ids).await;
+                }
+            }
             let before_n = count_messages(&e.ctx, e.conv).await;
             let before_seq = last_seq(&e.ctx, e.conv).await;
             let (st, body) = post(
