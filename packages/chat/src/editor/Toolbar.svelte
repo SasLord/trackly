@@ -85,6 +85,7 @@
   function moreItems(): LkMenuItem[] {
     const items: LkMenuItem[] = [];
     for (const g of overflow) {
+      if (g.id === 'style') continue;
       let first = true;
       for (const b of g.buttons) {
         if (b.id === 'align') {
@@ -240,6 +241,9 @@
     align-items: center;
     gap: var(--lk-space-1);
     flex: none;
+    flex-wrap: wrap;
+    min-width: 0;
+    row-gap: var(--lk-space-1);
     min-height: 32px;
     padding-bottom: var(--lk-space-2);
     border-bottom: 1px solid var(--lk-border);

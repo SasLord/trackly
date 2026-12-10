@@ -22,6 +22,10 @@
 //   --mention-impl=<path>  # проверить копию policies/mentionList.ts (часть C)
 //   --toolbar-impl=<path>  # проверить копию policies/toolbarModel.ts (часть D: панель «Aa», ссылка)
 //
+// Часть D проверяет модель (ступени overflowGroups) и ТЕКСТ Toolbar.svelte (перенос строки
+// `flex-wrap: wrap`, вызов overflowGroups(width), пропуск группы style в «Ещё»). Реальная ширина
+// и перенос кнопок в живом приложении гейтом не проверяются: их закрывает UAT плана 49-23.
+//
 // Node 20-совместимо: TS снимается через `typescript`, модули грузятся из mkdtemp (file:-URL).
 
 import fs from 'node:fs';
@@ -40,6 +44,7 @@ const CHAT_ROOT = path.join(REPO_ROOT, 'packages/chat');
 const EXT_DIR = path.join(CHAT_ROOT, 'src/editor/extensions');
 const MENTION_LIST = path.join(CHAT_ROOT, 'src/policies/mentionList.ts');
 const TOOLBAR_MODEL = path.join(CHAT_ROOT, 'src/policies/toolbarModel.ts');
+const TOOLBAR_SVELTE = path.join(CHAT_ROOT, 'src/editor/Toolbar.svelte');
 const IM_DOC = path.join(REPO_ROOT, 'crates/trackly-core/src/domain/im_doc.rs');
 const FIXTURE = path.join(REPO_ROOT, 'scripts/fixtures/chat-doc/cases.json');
 const TAG = '[check-chat-editor-schema]';
@@ -1014,8 +1019,7 @@ function runToolbarCases(mod) {
   eq('ширина 720', mod.overflowGroups(720).overflow, []);
   eq('NARROW_WIDTH', mod.NARROW_WIDTH, 400);
   if (!(mod.NARROW_WIDTH < mod.OVERFLOW_WIDTH)) {
-    console.error(`${TAG} D: NARROW_WIDTH должен быть меньше OVERFLOW_WIDTH`);
-    bad = true;
+    bad.push('D: NARROW_WIDTH должен быть меньше OVERFLOW_WIDTH');
   }
   eq('ширина 400', mod.overflowGroups(400), {
     inline: ['style', 'marks'],
@@ -1034,8 +1038,7 @@ function runToolbarCases(mod) {
     const r = mod.overflowGroups(w);
     const joined = [...r.inline, ...r.overflow];
     if (JSON.stringify(joined) !== JSON.stringify(ALL)) {
-      console.error(`${TAG} D: ширина ${w}: группы потеряны, повторены или переставлены`);
-      bad = true;
+      bad.push(`D: ширина ${w}: группы потеряны, повторены или переставлены`);
       break;
     }
   }
@@ -1089,6 +1092,52 @@ const TOOLBAR_MUTANTS = [
     to: "icon: 'link'",
   },
 ];
+
+/** Текстовая проверка Toolbar.svelte (комментарии отбрасываются). */
+function checkToolbarSource(raw) {
+  const src = raw.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+  const bad = [];
+  const bar = /\.bar\s*\{[^}]*\}/.exec(src);
+  if (!bar || !/flex-wrap:\s*wrap/.test(bar[0]))
+    bad.push('Toolbar.svelte: .bar без flex-wrap: wrap');
+  if (!src.includes('overflowGroups(width)')) bad.push('Toolbar.svelte: нет overflowGroups(width)');
+  if (!/g\.id === 'style'\) continue;/.test(src))
+    bad.push("Toolbar.svelte: moreItems не пропускает группу 'style'");
+  return bad;
+}
+
+const TOOLBAR_SVELTE_MUTANTS = [
+  { name: 'D: .bar без flex-wrap', anchor: '    flex-wrap: wrap;\n', to: '' },
+  {
+    name: "D: moreItems не пропускает 'style'",
+    anchor: "      if (g.id === 'style') continue;\n",
+    to: '',
+  },
+];
+
+function selftestToolbarSvelte() {
+  let failed = false;
+  const src = fs.readFileSync(TOOLBAR_SVELTE, 'utf8');
+  if (checkToolbarSource(src).length) {
+    console.error(`${TAG} selftest: немутированный Toolbar.svelte не зелёный`);
+    failed = true;
+  }
+  for (const m of TOOLBAR_SVELTE_MUTANTS) {
+    const count = src.split(m.anchor).length - 1;
+    if (count !== 1) {
+      console.error(`${TAG} selftest: якорь «${m.name}» встречается ${count} раз, нужен ровно 1`);
+      failed = true;
+      continue;
+    }
+    if (checkToolbarSource(src.replace(m.anchor, () => m.to)).length === 0) {
+      console.error(`${TAG} selftest: мутант «${m.name}» НЕ покраснил гейт — гейт не несущий`);
+      failed = true;
+    } else {
+      console.error(`${TAG} selftest: мутант «${m.name}» краснит гейт (ок)`);
+    }
+  }
+  return failed;
+}
 
 function selftestToolbar() {
   let failed = false;
@@ -1240,9 +1289,10 @@ function selftest(implPath) {
   if (selftestExt()) failed = true;
   if (selftestMention()) failed = true;
   if (selftestToolbar()) failed = true;
+  if (selftestToolbarSvelte()) failed = true;
   if (failed) fail('самотест гейта не пройден');
   console.error(
-    `${TAG} SELFTEST PASS — ${MUTANTS.length + EXT_MUTANTS.length + MENTION_MUTANTS.length + TOOLBAR_MUTANTS.length} мутантов краснят гейт (A: ${MUTANTS.length}, B: ${EXT_MUTANTS.length}, C: ${MENTION_MUTANTS.length}, D: ${TOOLBAR_MUTANTS.length})`,
+    `${TAG} SELFTEST PASS — ${MUTANTS.length + EXT_MUTANTS.length + MENTION_MUTANTS.length + TOOLBAR_MUTANTS.length + TOOLBAR_SVELTE_MUTANTS.length} мутантов краснят гейт (A: ${MUTANTS.length}, B: ${EXT_MUTANTS.length}, C: ${MENTION_MUTANTS.length}, D: ${TOOLBAR_MUTANTS.length + TOOLBAR_SVELTE_MUTANTS.length})`,
   );
 }
 
@@ -1268,6 +1318,7 @@ async function main() {
   let toolbarNote = '';
   if (args.only.includes('d')) {
     bad.push(...runToolbarCases(await loadToolbar(args.toolbar)));
+    bad.push(...checkToolbarSource(fs.readFileSync(TOOLBAR_SVELTE, 'utf8')));
     toolbarNote = ', панель «Aa» и ошибка ссылки сверены';
   }
   let schemaNote = '';
