@@ -468,10 +468,15 @@ async function runCases(overrides) {
   {
     const lim = await import(pkgUrl('chat', 'policies/attachmentLimits.ts'));
     const MAXB = 5 * 1024 * 1024;
-    const mk = (n, size = 100) => Array.from({ length: n }, (_, i) => ({ name: `f${i}.txt`, size }));
+    const mk = (n, size = 100) =>
+      Array.from({ length: n }, (_, i) => ({ name: `f${i}.txt`, size }));
     const codes = (r) => r.rejected.map((x) => x.code).join(',');
     let r = lim.checkAddFiles({ existing: 0, incoming: mk(10), maxBytes: MAXB });
-    expect('T11', r.accepted.length === 10 && r.rejected.length === 0, `10 из 10: ${r.accepted.length}/${r.rejected.length}`);
+    expect(
+      'T11',
+      r.accepted.length === 10 && r.rejected.length === 0,
+      `10 из 10: ${r.accepted.length}/${r.rejected.length}`,
+    );
     r = lim.checkAddFiles({ existing: 0, incoming: mk(11), maxBytes: MAXB });
     expect(
       'T11',
