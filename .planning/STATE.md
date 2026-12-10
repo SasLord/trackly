@@ -9,7 +9,7 @@ progress:
   total_phases: 12
   completed_phases: 8
   total_plans: 186
-  completed_plans: 170
+  completed_plans: 171
   percent: 67
 ---
 
@@ -27,7 +27,8 @@ See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 Phase: 49 (rich-editor) — EXECUTING
 Plan: 13 of 17
 Status: Executing Phase 49
-Last activity: 2026-12-10 -- Phase 49 plan 12 complete (файлы черновика: лимиты, стор чипов, AttachmentChips, DropOverlay)
+Last activity: 2026-12-10 -- Phase 49 plan 09 complete (автоссылки UNC/file, вставка Word, клавиши по физической клавише, лимиты; гейт check-chat-linkify-editor)
+Last activity (prev4): 2026-12-10 -- Phase 49 plan 12 complete (файлы черновика: лимиты, стор чипов, AttachmentChips, DropOverlay)
 Last activity (prev3): 2026-12-10 -- Phase 49 plan 07 complete (расширения TipTap, гейт схемы часть B)
 Last activity (prev2): 2026-12-10 -- Phase 49 context gathered (discuss, 22 D-NN)
 Last activity (prev): 2026-12-05 -- Phase 46 complete (verify passed 3/3)

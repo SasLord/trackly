@@ -825,7 +825,7 @@ Plans:
 
 **Wave 4** *(blocked on Wave 3 completion)*
 
-- [ ] 49-09-PLAN.md — автоссылки UNC/file, вставка Word/Outlook, клавиши по физической клавише, Enter/Ctrl+Enter
+- [x] 49-09-PLAN.md — автоссылки UNC/file, вставка Word/Outlook, клавиши по физической клавише, Enter/Ctrl+Enter
 - [ ] 49-10-PLAN.md — @упоминания (комнаты), «:»-подсказка, автозамена смайликов, системные эмодзи
 - [ ] 49-11-PLAN.md — окно эмодзи и стор «Часто используемых»
 
