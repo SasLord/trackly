@@ -1,0 +1,340 @@
+<script lang="ts">
+  import { getChatHost } from '../host';
+  import { byChar, normalizeEmojiChar, svgUrl } from '../emoji/emojiSet';
+  import { classifyHref, needsLinkConfirm } from '../policies/linkPolicy';
+  import type { ImMessageAttachment } from '../types';
+  import CodeBlockView from './CodeBlockView.svelte';
+  import DocView from './DocView.svelte';
+  import LinkConfirm from './LinkConfirm.svelte';
+  import MessageMedia from './MessageMedia.svelte';
+
+  // Рендер документа сообщения (RTE-01..05, 07, 08). Только привязки атрибутов Svelte и текстовые
+  // узлы: ни innerHTML, ни сборки разметки строкой (T-49-13-1; гейт check-chat-render-safety).
+  // Корень вызывается с `node` = узел `doc` и `ctx`; потомки получают тот же `ctx`.
+  type Obj = Record<string, unknown>;
+  interface Mark {
+    type: string;
+    attrs?: { href?: string };
+  }
+  interface Ctx {
+    attachments: ImMessageAttachment[];
+    messageId: number;
+    conversationId: number;
+    /** 1-3 эмодзи без текста: рисуем крупно. */
+    bigEmoji: boolean;
+  }
+
+  let {
+    node,
+    ctx,
+    root = true,
+  }: { node: Obj; ctx: Omit<Ctx, 'bigEmoji'> & { bigEmoji?: boolean }; root?: boolean } = $props();
+
+  const kind = $derived(typeof node['type'] === 'string' ? (node['type'] as string) : '');
+  const attrs = $derived(
+    typeof node['attrs'] === 'object' && node['attrs'] !== null ? (node['attrs'] as Obj) : {},
+  );
+  const children = $derived(Array.isArray(node['content']) ? (node['content'] as Obj[]) : []);
+  const marks = $derived(Array.isArray(node['marks']) ? (node['marks'] as Mark[]) : []);
+  const text = $derived(typeof node['text'] === 'string' ? (node['text'] as string) : '');
+  const align = $derived(
+    typeof attrs['textAlign'] === 'string' ? (attrs['textAlign'] as string) : '',
+  );
+  const indent = $derived(
+    typeof attrs['indent'] === 'number' ? Math.min(4, Math.max(0, attrs['indent'] as number)) : 0,
+  );
+  const level = $derived(
+    typeof attrs['level'] === 'number' ? Math.min(6, Math.max(1, attrs['level'] as number)) : 1,
+  );
+  const start = $derived(typeof attrs['start'] === 'number' ? (attrs['start'] as number) : 1);
+  const meId = $derived(getChatHost().userId());
+
+  /** Плоский текст узла для блока кода. */
+  function plain(n: Obj): string {
+    if (typeof n['text'] === 'string') return n['text'] as string;
+    return Array.isArray(n['content']) ? (n['content'] as Obj[]).map(plain).join('') : '';
+  }
+
+  /** Только эмодзи (1-3), ни текста, ни медиа, ни прочего: крупные. */
+  function onlyFewEmoji(doc: Obj): boolean {
+    let emoji = 0;
+    let other = false;
+    const walk = (n: Obj) => {
+      const t = n['type'];
+      if (t === 'emoji') emoji += 1;
+      else if (t === 'doc' || t === 'paragraph' || t === 'hardBreak') {
+        /* контейнеры */
+      } else other = true;
+      if (Array.isArray(n['content'])) (n['content'] as Obj[]).forEach(walk);
+    };
+    walk(doc);
+    return !other && emoji >= 1 && emoji <= 3;
+  }
+
+  const big = $derived(root ? onlyFewEmoji(node) : (ctx.bigEmoji ?? false));
+  const childCtx = $derived({ ...ctx, bigEmoji: big });
+
+  /** id медиа-узлов корня: image внутри текста, attachment блоками в конце. */
+  function mediaIds(doc: Obj, type: string): number[] {
+    const out: number[] = [];
+    const walk = (n: Obj) => {
+      if (n['type'] === type) {
+        const a = n['attrs'];
+        const id = typeof a === 'object' && a !== null ? (a as Obj)['attachmentId'] : null;
+        if (typeof id === 'number') out.push(id);
+      }
+      if (Array.isArray(n['content'])) (n['content'] as Obj[]).forEach(walk);
+    };
+    walk(doc);
+    return out;
+  }
+  const blockIds = $derived(root ? mediaIds(node, 'attachment') : []);
+
+  let confirmHref = $state<string | null>(null);
+
+  function openLink(e: Event, href: string, visible: string) {
+    const k = classifyHref(href);
+    if (needsLinkConfirm(href, visible)) {
+      e.preventDefault();
+      confirmHref = href;
+      return;
+    }
+    const h = getChatHost();
+    if ((k === 'web' || k === 'mail') && h.openExternal) {
+      e.preventDefault();
+      h.openExternal(href);
+    }
+  }
+
+  function keyOpen(e: KeyboardEvent, href: string) {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    confirmHref = href;
+  }
+</script>
+
+{#snippet marked(t: string, ms: Mark[], i: number)}
+  {#if i >= ms.length}{t}{:else}
+    {@const m = ms[i] as Mark}
+    {#if m.type === 'bold'}<strong>{@render marked(t, ms, i + 1)}</strong>
+    {:else if m.type === 'italic'}<em>{@render marked(t, ms, i + 1)}</em>
+    {:else if m.type === 'underline'}<u>{@render marked(t, ms, i + 1)}</u>
+    {:else if m.type === 'strike'}<s>{@render marked(t, ms, i + 1)}</s>
+    {:else if m.type === 'subscript'}<sub>{@render marked(t, ms, i + 1)}</sub>
+    {:else if m.type === 'superscript'}<sup>{@render marked(t, ms, i + 1)}</sup>
+    {:else if m.type === 'code'}<code class="inline">{@render marked(t, ms, i + 1)}</code>
+    {:else if m.type === 'link' && typeof m.attrs?.href === 'string'}
+      {@const href = m.attrs.href}
+      {@const linkKind = classifyHref(href)}
+      {#if linkKind === 'web' || linkKind === 'mail'}
+        <a
+          class="lnk"
+          {href}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={href}
+          onclick={(e) => openLink(e, href, t)}>{@render marked(t, ms, i + 1)}</a
+        >
+      {:else}
+        <span
+          class="lnk"
+          role="link"
+          tabindex="0"
+          title={href}
+          onclick={() => (confirmHref = href)}
+          onkeydown={(e) => keyOpen(e, href)}>{@render marked(t, ms, i + 1)}</span
+        >
+      {/if}
+    {:else}{@render marked(t, ms, i + 1)}{/if}
+  {/if}
+{/snippet}
+
+{#snippet kids()}
+  {#each children as c, i (i)}
+    <DocView node={c} ctx={childCtx} root={false} />
+  {/each}
+{/snippet}
+
+{#if kind === 'doc'}
+  <div class="doc">
+    {@render kids()}
+    {#if blockIds.length > 0}
+      <MessageMedia
+        attachments={ctx.attachments}
+        messageId={ctx.messageId}
+        conversationId={ctx.conversationId}
+        ids={blockIds}
+        mode="blocks"
+      />
+    {/if}
+  </div>
+{:else if kind === 'paragraph'}
+  <p class="p ind{indent}" style:text-align={align || undefined}>{@render kids()}</p>
+{:else if kind === 'heading'}
+  <div
+    class="h h{level} ind{indent}"
+    role="heading"
+    aria-level={level}
+    style:text-align={align || undefined}
+  >
+    {@render kids()}
+  </div>
+{:else if kind === 'bulletList'}
+  <ul class="list">{@render kids()}</ul>
+{:else if kind === 'orderedList'}
+  <ol class="list" {start}>{@render kids()}</ol>
+{:else if kind === 'listItem'}
+  <li class="li">{@render kids()}</li>
+{:else if kind === 'blockquote'}
+  <blockquote class="bq">{@render kids()}</blockquote>
+{:else if kind === 'codeBlock'}
+  <CodeBlockView text={plain(node)} />
+{:else if kind === 'hardBreak'}
+  <br />
+{:else if kind === 'text'}
+  {@render marked(text, marks, 0)}
+{:else if kind === 'mention'}
+  {@const label = typeof attrs['label'] === 'string' ? (attrs['label'] as string) : ''}
+  {@const mine = attrs['kind'] === 'user' && attrs['userId'] === meId && meId !== null}
+  <span class="chip" class:mine>@{label}</span>
+{:else if kind === 'emoji'}
+  {@const ch = typeof attrs['char'] === 'string' ? (attrs['char'] as string) : ''}
+  {@const item = byChar.get(normalizeEmojiChar(ch))}
+  {@const url = item ? svgUrl(item.hex) : ''}
+  {#if url}
+    <img
+      class="emoji"
+      class:big
+      src={url}
+      alt={ch}
+      draggable="false"
+      width={big ? 32 : 20}
+      height={big ? 32 : 20}
+    />
+  {:else}{ch}{/if}
+{:else if kind === 'image'}
+  {@const id = typeof attrs['attachmentId'] === 'number' ? (attrs['attachmentId'] as number) : 0}
+  <MessageMedia
+    attachments={ctx.attachments}
+    messageId={ctx.messageId}
+    conversationId={ctx.conversationId}
+    ids={[id]}
+    mode="inline"
+  />
+{/if}
+
+{#if root}
+  <LinkConfirm href={confirmHref} onClose={() => (confirmHref = null)} />
+{/if}
+
+<style>
+  .doc {
+    min-width: 0;
+  }
+
+  .p {
+    margin: 0;
+    white-space: pre-wrap;
+  }
+
+  .doc :global(.p + .p),
+  .doc :global(.p + .list),
+  .doc :global(.list + .p) {
+    margin-top: 4px;
+  }
+
+  .ind1 {
+    padding-left: 24px;
+  }
+  .ind2 {
+    padding-left: 48px;
+  }
+  .ind3 {
+    padding-left: 72px;
+  }
+  .ind4 {
+    padding-left: 96px;
+  }
+
+  .h {
+    margin: 8px 0 4px;
+    color: var(--lk-text);
+    font-weight: 600;
+  }
+  .h1 {
+    font-size: 22px;
+    line-height: 28px;
+  }
+  .h2 {
+    font-size: 18px;
+    line-height: 24px;
+  }
+  .h3 {
+    font-size: 16px;
+    line-height: 22px;
+  }
+  .h4,
+  .h5,
+  .h6 {
+    font-size: 14px;
+    line-height: 20px;
+  }
+
+  .list {
+    margin: 0;
+    padding-left: 20px;
+  }
+  .doc :global(.li + .li) {
+    margin-top: 4px;
+  }
+  .li :global(.p) {
+    margin: 0;
+  }
+
+  .bq {
+    margin: 4px 0;
+    padding-left: 12px;
+    border-left: 3px solid var(--lk-border-strong);
+    color: var(--lk-text-2);
+  }
+
+  .inline {
+    padding: 0 4px;
+    background: var(--lk-sunken);
+    border-radius: var(--lk-radius-sm);
+    font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+    font-size: 14px;
+  }
+
+  .lnk {
+    color: var(--lk-accent-text);
+    text-decoration: underline;
+    cursor: pointer;
+  }
+
+  .chip {
+    padding: 0 4px;
+    border-radius: var(--lk-radius-sm);
+    background: var(--lk-accent-soft);
+    color: var(--lk-accent-text);
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .chip.mine {
+    background: var(--lk-mention-soft, color-mix(in srgb, var(--lk-accent) 30%, transparent));
+    color: var(--lk-text);
+  }
+
+  .emoji {
+    width: 20px;
+    height: 20px;
+    vertical-align: -4px;
+  }
+
+  .emoji.big {
+    width: 32px;
+    height: 32px;
+    vertical-align: -8px;
+  }
+</style>

@@ -10,6 +10,10 @@ export interface ChatHost {
   now(): number;
   /** Сессия кончилась (401 при отправке): хост ведёт на вход. Необязателен. */
   onUnauthorized?(): void;
+  /** Открыть web-адрес системным браузером (Link, Фаза 51). Необязателен. */
+  openExternal?(url: string): void;
+  /** Показать путь UNC/file в Проводнике (Link, Фаза 51); ничего не запускает. Необязателен. */
+  openPath?(path: string): void;
 }
 
 let host: ChatHost | null = null;

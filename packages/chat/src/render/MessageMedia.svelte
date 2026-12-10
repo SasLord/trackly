@@ -1,0 +1,205 @@
+<script lang="ts">
+  import AttachmentViewer from '@trackly/attachments/AttachmentViewer.svelte';
+  import AttachmentTypeIcon, {
+    iconKindForMime,
+  } from '@trackly/attachments/AttachmentTypeIcon.svelte';
+  import { attachmentUrl } from '@trackly/attachments/api';
+  import type { AttachmentDto } from '@trackly/attachments/types';
+  import { formatFileSize } from '@trackly/kit/utils/formatFileSize';
+  import type { ImMessageAttachment } from '../types';
+
+  // Вложения сообщения (D-05). Метаданные берутся ТОЛЬКО из attachments[] сообщения: id из
+  // документа без записи — плашка «Файл недоступен», запрос по такому id не выполняется (T-49-13-3).
+  // `inline` — картинка внутри текста (<= 360x240); `blocks` — блоки в конце: картинки сеткой
+  // превью, прочие файлы плитками 280x56.
+  let {
+    attachments,
+    messageId,
+    conversationId,
+    ids,
+    mode,
+  }: {
+    attachments: ImMessageAttachment[];
+    messageId: number;
+    conversationId: number;
+    ids: number[];
+    mode: 'inline' | 'blocks';
+  } = $props();
+
+  const entries = $derived(
+    ids.map((id) => ({ id, item: attachments.find((a) => a.id === id) ?? null })),
+  );
+  const isImg = (a: ImMessageAttachment) => a.mime.toLowerCase().startsWith('image/');
+
+  // Просмотрщик листает все вложения сообщения.
+  const items = $derived<AttachmentDto[]>(
+    attachments.map((a) => ({
+      id: a.id,
+      originalName: a.name,
+      mime: a.mime,
+      sizeBytes: a.size,
+      hasThumbnail: a.hasThumb,
+      viewable: true,
+      missing: false,
+      uploadedByName: null,
+      uploadedById: null,
+      createdAtUtc: 0,
+      deletedByName: null,
+      deletedById: null,
+      deletedAtUtc: null,
+      fromMessage: true,
+    })),
+  );
+
+  let viewerId = $state<number | null>(null);
+  let failed = $state<Record<number, boolean>>({});
+  const imgs = $derived(entries.filter((e) => e.item !== null && isImg(e.item)));
+  const files = $derived(entries.filter((e) => e.item !== null && !isImg(e.item)));
+  const lost = $derived(entries.filter((e) => e.item === null));
+
+  function ext(name: string): string {
+    return name.includes('.') ? (name.split('.').pop() ?? '').toUpperCase() : '';
+  }
+</script>
+
+{#snippet thumb(a: ImMessageAttachment)}
+  <button
+    type="button"
+    class="img"
+    aria-label={`Открыть «${a.name}»`}
+    data-msg={messageId}
+    data-conv={conversationId}
+    onclick={() => (viewerId = a.id)}
+  >
+    {#if a.hasThumb && !failed[a.id]}
+      <img
+        src={attachmentUrl(a.id, 'thumb')}
+        alt={a.name}
+        loading="lazy"
+        onerror={() => (failed[a.id] = true)}
+      />
+    {:else}
+      <span class="noimg">{a.name}</span>
+    {/if}
+  </button>
+{/snippet}
+
+{#snippet gone()}
+  <span class="gone">Файл недоступен</span>
+{/snippet}
+
+{#if mode === 'inline'}
+  {#each entries as e (e.id)}
+    {#if e.item === null}{@render gone()}
+    {:else if isImg(e.item)}{@render thumb(e.item)}
+    {:else}<span class="gone">{e.item.name}</span>{/if}
+  {/each}
+{:else}
+  {#if imgs.length > 0}
+    <div class="grid">
+      {#each imgs as e (e.id)}{@render thumb(e.item as ImMessageAttachment)}{/each}
+    </div>
+  {/if}
+  {#if files.length > 0 || lost.length > 0}
+    <div class="grid">
+      {#each files as e (e.id)}
+        {@const a = e.item as ImMessageAttachment}
+        <button type="button" class="tile" title={a.name} onclick={() => (viewerId = a.id)}>
+          <span class="ico"><AttachmentTypeIcon kind={iconKindForMime(a.mime, a.name)} /></span>
+          <span class="txt">
+            <span class="nm">{a.name}</span>
+            <span class="sub">{ext(a.name)}{ext(a.name) ? ' · ' : ''}{formatFileSize(a.size)}</span>
+          </span>
+        </button>
+      {/each}
+      {#each lost as e (e.id)}{@render gone()}{/each}
+    </div>
+  {/if}
+{/if}
+
+{#if viewerId !== null}
+  <AttachmentViewer {items} startId={viewerId} open={true} onClose={() => (viewerId = null)} />
+{/if}
+
+<style>
+  .grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 6px;
+  }
+
+  .img {
+    display: inline-block;
+    max-width: 360px;
+    max-height: 240px;
+    padding: 0;
+    border: 1px solid var(--lk-border);
+    border-radius: var(--lk-radius-md);
+    background: var(--lk-sunken);
+    overflow: hidden;
+    cursor: zoom-in;
+    vertical-align: middle;
+  }
+
+  .img img {
+    display: block;
+    max-width: 360px;
+    max-height: 240px;
+    object-fit: contain;
+  }
+
+  .noimg {
+    display: block;
+    padding: 16px;
+    color: var(--lk-text-3);
+    font-size: 12px;
+  }
+
+  .tile {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 280px;
+    height: 56px;
+    padding: 0 12px;
+    border: 1px solid var(--lk-border);
+    border-radius: var(--lk-radius-md);
+    background: var(--lk-surface);
+    color: var(--lk-text);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .ico {
+    flex: none;
+    display: inline-flex;
+    width: 32px;
+    height: 32px;
+  }
+
+  .txt {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .nm {
+    overflow: hidden;
+    font-size: 14px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .sub {
+    color: var(--lk-text-3);
+    font-size: 12px;
+  }
+
+  .gone {
+    color: var(--lk-text-3);
+    font-size: 12px;
+    font-style: italic;
+  }
+</style>
