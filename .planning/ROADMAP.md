@@ -831,7 +831,7 @@ Plans:
 
 **Wave 5** *(blocked on Wave 4 completion)*
 
-- [ ] 49-13-PLAN.md — рендер документа без innerHTML, подтверждение UNC/file, медиа, превью D-06, гейт безопасности
+- [x] 49-13-PLAN.md — рендер документа без innerHTML, подтверждение UNC/file, медиа, превью D-06, гейт безопасности
 
 **Wave 6** *(blocked on Wave 5 completion)*
 

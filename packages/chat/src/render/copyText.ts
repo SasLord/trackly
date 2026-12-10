@@ -2,7 +2,7 @@
 // (LAN по http), поэтому запасной путь — временный textarea и execCommand('copy').
 
 /** `host` — элемент внутри острова: запасной textarea вставляется в него, не в document.body. */
-export async function copyText(text: string, host?: Element | null): Promise<boolean> {
+export async function copyText(text: string, host?: HTMLElement | null): Promise<boolean> {
   try {
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);

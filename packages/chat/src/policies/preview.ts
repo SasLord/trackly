@@ -1,6 +1,29 @@
 // Вторая строка беседы в сайдбаре (UI-SPEC §6.2). Возвращает данные, не разметку:
 // рендер — только текстовыми узлами (T-48-13-01).
 
+import { plural } from './plural';
+
+/** Предельная длина имени файла в строке превью (зеркало Rust MEDIA_PREVIEW_NAME_MAX). */
+const MEDIA_NAME_MAX = 40;
+
+/**
+ * Превью сообщения без текста (D-06): одна картинка — «Изображение», один файл — «Файл: имя»,
+ * несколько — «N файл/файла/файлов». Зеркало Rust `media_preview`; сверяется с общей
+ * golden-фикстурой scripts/fixtures/chat-preview/cases.json гейтом check-chat-preview.
+ */
+export function mediaPreview(items: { mime: string; name: string }[]): string {
+  if (items.length === 0) return '';
+  if (items.length === 1) {
+    const it = items[0] as { mime: string; name: string };
+    if (it.mime.startsWith('image/')) return 'Изображение';
+    const chars = [...it.name];
+    return chars.length > MEDIA_NAME_MAX
+      ? `Файл: ${chars.slice(0, MEDIA_NAME_MAX).join('')}…`
+      : `Файл: ${it.name}`;
+  }
+  return `${items.length} ${plural(items.length, ['файл', 'файла', 'файлов'])}`;
+}
+
 export interface PreviewConv {
   kind: string;
   lastMessage?: {
@@ -8,6 +31,8 @@ export interface PreviewConv {
     authorUserId: number | null;
     bodyText: string;
     authorFullName?: string | null;
+    /** Вложения последнего сообщения, если хост их знает (D-06). */
+    media?: { mime: string; name: string }[];
   } | null;
 }
 
@@ -29,7 +54,12 @@ export function previewLine(conv: PreviewConv, meId: number | null, draftBody?: 
   if (m.kind === 'system') return { draft: false, prefix: '', text: m.bodyText, italic: false };
   if (m.kind === 'deleted')
     return { draft: false, prefix: '', text: 'Сообщение удалено', italic: true };
-  const text = m.bodyText.trim() === '' ? 'Вложение' : m.bodyText;
+  const text =
+    m.bodyText.trim() !== ''
+      ? m.bodyText
+      : m.media && m.media.length > 0
+        ? mediaPreview(m.media)
+        : 'Вложение';
   const own = meId !== null && m.authorUserId === meId;
   let prefix = '';
   if (own) prefix = 'Вы: ';

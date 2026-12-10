@@ -9,7 +9,9 @@
 //   [D3] sameGroup: граница 5 минут;
 //   [D4] fullDateTitle: «3 декабря 2026, 14:32» для title времени сообщения (план 22);
 //   [P1] previewLine: автор в комнате, «Вы: », системная строка, удалённое, пустой черновик;
-//   [P2] непустой черновик вытесняет превью.
+//   [P2] непустой черновик вытесняет превью;
+//   [M1] mediaPreview (D-06): все кейсы общей golden-фикстуры scripts/fixtures/chat-preview/cases.json,
+//        той же, что у Rust media_preview (склонение, имя, усечение до 40 знаков).
 // Даты строятся локальным конструктором Date: результат не зависит от пояса.
 // Ограничение: чистые функции, не рендер (вид строки беседы проверяется в приложении).
 //
@@ -60,6 +62,10 @@ async function runCases(overrides) {
     const code = c.draft && c.draft.trim() ? 'P2' : 'P1';
     eq(code, c.name, prev.previewLine(c.conv, c.me, c.draft), c.want);
   }
+  const media = JSON.parse(
+    fs.readFileSync(path.join(UI, '../scripts/fixtures/chat-preview/cases.json'), 'utf8'),
+  );
+  for (const c of media) eq('M1', `mediaPreview ${c.id}`, prev.mediaPreview(c.items), c.expect);
   return bad;
 }
 
@@ -126,6 +132,38 @@ const MUTANTS = [
     from: "else if (conv.kind === 'room' && m.authorFullName)",
     to: 'else if (m.authorFullName)',
     expect: 'P1',
+  },
+  {
+    name: 'склонение без формы «few»',
+    file: REL_P,
+    from: "return `${items.length} ${plural(items.length, ['файл', 'файла', 'файлов'])}`;",
+    to: "return `${items.length} ${plural(items.length, ['файл', 'файлов', 'файлов'])}`;",
+    expect: 'M1',
+  },
+  {
+    name: '«Файл:» без имени',
+    file: REL_P,
+    from: ': `Файл: ${it.name}`;',
+    to: ': `Файл:`;',
+    expect: 'M1',
+  },
+  {
+    name: 'перестановка: усечение имени раньше проверки одной картинки',
+    file: REL_P,
+    edits: [
+      [
+        "    if (it.mime.startsWith('image/')) return 'Изображение';\n    const chars = [...it.name];",
+        "    const chars = [...it.name];\n    if (chars.length > MEDIA_NAME_MAX) return `Файл: ${chars.slice(0, MEDIA_NAME_MAX).join('')}…`;\n    if (it.mime.startsWith('image/')) return 'Изображение';",
+      ],
+    ],
+    expect: 'M1',
+  },
+  {
+    name: 'предел имени 41 знак',
+    file: REL_P,
+    from: 'const MEDIA_NAME_MAX = 40;',
+    to: 'const MEDIA_NAME_MAX = 41;',
+    expect: 'M1',
   },
 ];
 

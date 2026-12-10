@@ -17,7 +17,7 @@
 
   async function copy(e: MouseEvent) {
     if (href === null) return;
-    copied = await copyText(href, e.currentTarget as Element);
+    copied = await copyText(href, e.currentTarget as HTMLElement);
   }
 
   function openWeb() {

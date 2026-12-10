@@ -9,7 +9,7 @@
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   async function copy(e: MouseEvent) {
-    const ok = await copyText(text, e.currentTarget as Element);
+    const ok = await copyText(text, e.currentTarget as HTMLElement);
     if (!ok) return;
     copied = true;
     if (timer) clearTimeout(timer);

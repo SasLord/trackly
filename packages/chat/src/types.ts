@@ -7,6 +7,8 @@ export interface ImLastMessage {
   bodyText: string;
   createdAtUtc: number;
   authorFullName?: string | null;
+  /** Вложения последнего сообщения без текста (D-06); иначе превью берётся из bodyText. */
+  media?: { mime: string; name: string }[];
 }
 
 export interface ImConversation {
