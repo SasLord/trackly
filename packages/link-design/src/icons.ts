@@ -46,6 +46,23 @@ export const ICONS = {
   trash: [p('M4 6h12M8 6V4h4v2M5.5 6l.7 10h7.6l.7-10M8.5 9v4.5M11.5 9v4.5')],
   lock: [p('M5.5 9h9v7.5h-9zM7.5 9V6.5a2.5 2.5 0 0 1 5 0V9')],
   spinner: [p('M10 3a7 7 0 1 0 7 7')],
+  'list-bullet': [p('M7.5 5.5H16M7.5 10H16M7.5 14.5H16M4 5.5v.1M4 10v.1M4 14.5v.1')],
+  'list-number': [
+    p('M8 5.5h8M8 10h8M8 14.5h8M3.5 4.5l1-.7v3.4M3.5 11.5c0-1 2-1 2 0s-2 1.5-2 2.2h2'),
+  ],
+  quote: [p('M4.5 6.5h4v4h-2.5c0 1.2.7 2 2.5 2.2M11.5 6.5h4v4H13c0 1.2.7 2 2.5 2.2')],
+  'indent-in': [p('M3.5 4.5h13M9 8.5h7.5M9 12h7.5M3.5 15.5h13M3.5 8l3 2.2-3 2.2z')],
+  'indent-out': [p('M3.5 4.5h13M9 8.5h7.5M9 12h7.5M3.5 15.5h13M6.5 8l-3 2.2 3 2.2z')],
+  'align-left': [p('M3.5 5h13M3.5 8.5h8M3.5 12h13M3.5 15.5h8')],
+  'align-center': [p('M3.5 5h13M6 8.5h8M3.5 12h13M6 15.5h8')],
+  'align-right': [p('M3.5 5h13M8.5 8.5h8M3.5 12h13M8.5 15.5h8')],
+  link: [
+    p(
+      'M8.5 11.5a3 3 0 0 0 4.2 0l2.6-2.6a3 3 0 0 0-4.2-4.2L10 5.8M11.5 8.5a3 3 0 0 0-4.2 0l-2.6 2.6a3 3 0 0 0 4.2 4.2L10 14.2',
+    ),
+  ],
+  code: [p('M7 6l-4 4 4 4M13 6l4 4-4 4')],
+  'code-block': [p('M3.5 4.5h13v11h-13zM8 8l-2 2 2 2M12 8l2 2-2 2')],
   'chevron-down': [p('M5 8l5 5 5-5')],
 } as const satisfies Record<string, readonly IconNode[]>;
 

@@ -20,6 +20,7 @@
 //   --ext-dir=<path>  # проверить копию каталога extensions (часть B)
 //   --only=a|b|c      # только часть A (wireDoc), B (схема) или C (политика списка @)
 //   --mention-impl=<path>  # проверить копию policies/mentionList.ts (часть C)
+//   --toolbar-impl=<path>  # проверить копию policies/toolbarModel.ts (часть D: панель «Aa», ссылка)
 //
 // Node 20-совместимо: TS снимается через `typescript`, модули грузятся из mkdtemp (file:-URL).
 
@@ -38,6 +39,7 @@ const DEFAULT_IMPL = path.join(DOC_DIR, 'wireDoc.ts');
 const CHAT_ROOT = path.join(REPO_ROOT, 'packages/chat');
 const EXT_DIR = path.join(CHAT_ROOT, 'src/editor/extensions');
 const MENTION_LIST = path.join(CHAT_ROOT, 'src/policies/mentionList.ts');
+const TOOLBAR_MODEL = path.join(CHAT_ROOT, 'src/policies/toolbarModel.ts');
 const IM_DOC = path.join(REPO_ROOT, 'crates/trackly-core/src/domain/im_doc.rs');
 const FIXTURE = path.join(REPO_ROOT, 'scripts/fixtures/chat-doc/cases.json');
 const TAG = '[check-chat-editor-schema]';
@@ -47,7 +49,8 @@ function parseArgs(argv) {
     impl: DEFAULT_IMPL,
     extDir: EXT_DIR,
     mention: MENTION_LIST,
-    only: 'abc',
+    toolbar: TOOLBAR_MODEL,
+    only: 'abcd',
     selftest: false,
   };
   for (const arg of argv) {
@@ -56,6 +59,9 @@ function parseArgs(argv) {
     else if (arg === '--only=a') args.only = 'a';
     else if (arg === '--only=b') args.only = 'b';
     else if (arg === '--only=c') args.only = 'c';
+    else if (arg === '--only=d') args.only = 'd';
+    else if (arg.startsWith('--toolbar-impl='))
+      args.toolbar = path.resolve(process.cwd(), arg.slice(15));
     else if (arg.startsWith('--mention-impl='))
       args.mention = path.resolve(process.cwd(), arg.slice(15));
     else if (arg === '--selftest') args.selftest = true;
@@ -880,6 +886,211 @@ function selftestMention() {
   return failed;
 }
 
+// ---------------------------------------------------------------- часть D: панель «Aa» и ссылка (§9.2-§9.4)
+
+async function loadToolbar(implPath) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-toolbar-'));
+  try {
+    fs.writeFileSync(
+      path.join(dir, 'docSchema.mjs'),
+      transpile(fs.readFileSync(path.join(DOC_DIR, 'docSchema.ts'), 'utf8'), 'docSchema.ts'),
+    );
+    const js = transpile(fs.readFileSync(implPath, 'utf8'), 'toolbarModel.ts').replace(
+      /from\s+['"]\.\.\/doc\/docSchema['"]/g,
+      "from './docSchema.mjs'",
+    );
+    const file = path.join(dir, 'toolbarModel.mjs');
+    fs.writeFileSync(file, js);
+    return await import(pathToFileURL(file).href);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const LINK_ERROR_WANT =
+  'Такую ссылку вставить нельзя: подходят адреса http://, https://, mailto:, file://сервер/папка и \\\\сервер\\папка.';
+
+/** Кейсы панели: порядок групп и кнопок, title по платформе, ошибка ссылки, порог «Ещё». */
+function runToolbarCases(mod) {
+  const bad = [];
+  for (const n of ['toolbarGroups', 'linkError', 'overflowGroups']) {
+    if (typeof mod[n] !== 'function') return [`D: toolbarModel.ts не экспортирует функцию ${n}`];
+  }
+  const eq = (tag, got, want) => {
+    if (JSON.stringify(got) !== JSON.stringify(want))
+      bad.push(`D: ${tag}: ожидалось ${JSON.stringify(want)}, получено ${JSON.stringify(got)}`);
+  };
+  const win = mod.toolbarGroups(false);
+  const mac = mod.toolbarGroups(true);
+  eq(
+    'порядок групп',
+    win.map((g) => g.id),
+    ['style', 'marks', 'blocks', 'insert'],
+  );
+  eq(
+    'кнопки по группам',
+    win.map((g) => g.buttons.map((b) => b.id)),
+    [
+      ['style'],
+      ['bold', 'italic', 'underline', 'strike', 'superscript', 'subscript'],
+      ['bulletList', 'orderedList', 'blockquote', 'outdent', 'indent', 'align'],
+      ['link', 'code', 'codeBlock'],
+    ],
+  );
+  eq(
+    'названия кнопок',
+    win.flatMap((g) => g.buttons.map((b) => b.label)),
+    [
+      'Обычный текст',
+      'Жирный',
+      'Курсив',
+      'Подчёркнутый',
+      'Зачёркнутый',
+      'Верхний индекс',
+      'Нижний индекс',
+      'Маркированный список',
+      'Нумерованный список',
+      'Цитата',
+      'Уменьшить отступ',
+      'Увеличить отступ',
+      'Выравнивание',
+      'Ссылка',
+      'Код',
+      'Блок кода',
+    ],
+  );
+  const ids = win.flatMap((g) => g.buttons.map((b) => b.id));
+  eq('id уникальны', new Set(ids).size, ids.length);
+  const title = (groups, id) => groups.flatMap((g) => g.buttons).find((b) => b.id === id)?.title;
+  eq('title Windows', title(win, 'bold'), 'Жирный · Ctrl+B');
+  eq('title macOS', title(mac, 'bold'), 'Жирный · ⌘B');
+  eq('title ссылки', title(win, 'link'), 'Ссылка · Ctrl+K');
+  eq('title без сочетания', title(win, 'strike'), 'Зачёркнутый');
+  eq('title курсива macOS', title(mac, 'italic'), 'Курсив · ⌘I');
+  eq(
+    'меню-кнопки',
+    win.flatMap((g) => g.buttons.filter((b) => b.menu).map((b) => b.id)),
+    ['style', 'align'],
+  );
+  eq(
+    'стили текста',
+    (mod.headingOptions ?? []).map((o) => [o.label, o.level]),
+    [
+      ['Обычный текст', 0],
+      ['Заголовок 1', 1],
+      ['Заголовок 2', 2],
+      ['Заголовок 3', 3],
+      ['Заголовок 4', 4],
+      ['Заголовок 5', 5],
+      ['Заголовок 6', 6],
+    ],
+  );
+  eq(
+    'выравнивание',
+    (mod.alignOptions ?? []).map((o) => o.id),
+    ['left', 'center', 'right'],
+  );
+  for (const href of ['javascript:alert(1)', 'ftp://example.org/a', 'data:text/html,x', '']) {
+    eq(`linkError(${JSON.stringify(href)})`, mod.linkError(href), LINK_ERROR_WANT);
+  }
+  for (const href of [
+    'https://example.org/a',
+    'http://example.org',
+    'mailto:ivanov@example.org',
+    '\\\\server01\\share',
+  ]) {
+    eq(`linkError(${JSON.stringify(href)}) допустим`, mod.linkError(href), null);
+  }
+  eq('OVERFLOW_WIDTH', mod.OVERFLOW_WIDTH, 560);
+  eq('ширина 559', mod.overflowGroups(559), {
+    inline: ['style', 'marks'],
+    overflow: ['blocks', 'insert'],
+  });
+  eq('ширина 560', mod.overflowGroups(560), {
+    inline: ['style', 'marks', 'blocks', 'insert'],
+    overflow: [],
+  });
+  eq('ширина 720', mod.overflowGroups(720).overflow, []);
+  return bad;
+}
+
+const TOOLBAR_MUTANTS = [
+  {
+    name: 'D: linkError пропускает любую схему',
+    anchor: 'return isAllowedHref(href) ? null : LINK_ERROR_TEXT;',
+    to: 'return null;',
+  },
+  {
+    name: 'D: порог «Ещё» <= вместо <',
+    anchor: 'if (width < OVERFLOW_WIDTH) {',
+    to: 'if (width <= OVERFLOW_WIDTH) {',
+  },
+  {
+    name: 'D: перестановка групп 3 и 4',
+    anchor: "      id: 'blocks',\n",
+    to: "      id: 'insert',\n",
+  },
+  {
+    name: 'D: Заголовок 6 потерян',
+    anchor: "  { id: 'h6', label: 'Заголовок 6', level: 6 },\n",
+    to: '',
+  },
+  {
+    name: 'D: на macOS показан Ctrl',
+    anchor: 'return isMac ? `⌘${letter}` : `Ctrl+${letter}`;',
+    to: 'return `Ctrl+${letter}`;',
+  },
+  {
+    name: 'D: у ссылки нет сочетания',
+    anchor: "key: 'K', icon: 'link'",
+    to: "icon: 'link'",
+  },
+];
+
+function selftestToolbar() {
+  let failed = false;
+  const self = fileURLToPath(import.meta.url);
+  const src = fs.readFileSync(TOOLBAR_MODEL, 'utf8');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-toolbar-mut-'));
+  try {
+    const file = path.join(dir, 'toolbarModel.ts');
+    const run = () =>
+      spawnSync(process.execPath, [self, `--toolbar-impl=${file}`, '--only=d'], {
+        encoding: 'utf8',
+      });
+    fs.writeFileSync(file, src);
+    const r0 = run();
+    if (r0.status !== 0) {
+      console.error(`${TAG} selftest: немутированный toolbarModel не зелёный\n${r0.stderr}`);
+      failed = true;
+    }
+    for (const m of TOOLBAR_MUTANTS) {
+      const count = src.split(m.anchor).length - 1;
+      if (count !== 1) {
+        console.error(
+          `${TAG} selftest: якорь мутанта «${m.name}» встречается ${count} раз, нужен ровно 1`,
+        );
+        failed = true;
+        continue;
+      }
+      fs.writeFileSync(
+        file,
+        src.replace(m.anchor, () => m.to),
+      );
+      const r = run();
+      if (r.status === 0) {
+        console.error(`${TAG} selftest: мутант «${m.name}» НЕ покраснил гейт — гейт не несущий`);
+        failed = true;
+      } else {
+        console.error(`${TAG} selftest: мутант «${m.name}» краснит гейт (ок)`);
+      }
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  return failed;
+}
+
 // ---------------------------------------------------------------- мутанты
 
 /** Якорь обязан встречаться РОВНО один раз (иначе мутация снимает гейт у соседа). */
@@ -985,9 +1196,10 @@ function selftest(implPath) {
   }
   if (selftestExt()) failed = true;
   if (selftestMention()) failed = true;
+  if (selftestToolbar()) failed = true;
   if (failed) fail('самотест гейта не пройден');
   console.error(
-    `${TAG} SELFTEST PASS — ${MUTANTS.length + EXT_MUTANTS.length + MENTION_MUTANTS.length} мутантов краснят гейт (A: ${MUTANTS.length}, B: ${EXT_MUTANTS.length}, C: ${MENTION_MUTANTS.length})`,
+    `${TAG} SELFTEST PASS — ${MUTANTS.length + EXT_MUTANTS.length + MENTION_MUTANTS.length + TOOLBAR_MUTANTS.length} мутантов краснят гейт (A: ${MUTANTS.length}, B: ${EXT_MUTANTS.length}, C: ${MENTION_MUTANTS.length}, D: ${TOOLBAR_MUTANTS.length})`,
   );
 }
 
@@ -1010,6 +1222,11 @@ async function main() {
     bad.push(...runMentionCases(await loadMentionList(args.mention)));
     mentionNote = ', список @ (политика) сверен';
   }
+  let toolbarNote = '';
+  if (args.only.includes('d')) {
+    bad.push(...runToolbarCases(await loadToolbar(args.toolbar)));
+    toolbarNote = ', панель «Aa» и ошибка ссылки сверены';
+  }
   let schemaNote = '';
   if (args.only.includes('b')) {
     const server = readServerSchema();
@@ -1019,7 +1236,13 @@ async function main() {
   }
   const label = path.relative(
     REPO_ROOT,
-    args.only.includes('a') ? args.impl : args.only === 'c' ? args.mention : args.extDir,
+    args.only.includes('a')
+      ? args.impl
+      : args.only === 'c'
+        ? args.mention
+        : args.only === 'd'
+          ? args.toolbar
+          : args.extDir,
   );
   for (const b of bad.slice(0, 20)) console.error(`${TAG} ${label} — ${b}`);
   if (bad.length > 0)
@@ -1027,7 +1250,7 @@ async function main() {
       `${bad.length} нарушений: документ из редактора не должен уходить на сервер в таком виде.`,
     );
   console.error(
-    `${TAG} PASS — ${args.only.includes('a') ? `${CASES.length} враждебных входов, проекция сверена на ${proj.n} кейсах` : 'часть A пропущена'}${schemaNote}${mentionNote}, 0 расхождений`,
+    `${TAG} PASS — ${args.only.includes('a') ? `${CASES.length} враждебных входов, проекция сверена на ${proj.n} кейсах` : 'часть A пропущена'}${schemaNote}${mentionNote}${toolbarNote}, 0 расхождений`,
   );
 }
 
