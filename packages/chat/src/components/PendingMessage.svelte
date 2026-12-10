@@ -57,7 +57,7 @@
 
 <style>
   .group {
-    padding: 4px 16px;
+    padding: 0 16px;
     margin-top: 4px;
   }
 
@@ -65,6 +65,9 @@
     display: grid;
     grid-template-columns: 32px minmax(0, 1fr);
     column-gap: 12px;
+    padding: 2px 8px;
+    margin: 0 -8px;
+    border-radius: var(--lk-radius-md);
   }
 
   .main {

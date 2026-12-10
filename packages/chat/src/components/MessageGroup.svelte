@@ -48,7 +48,7 @@
 
 <style>
   .group {
-    padding: 4px 16px;
+    padding: 0 16px;
     margin-top: 12px;
   }
 
@@ -56,16 +56,17 @@
     display: grid;
     grid-template-columns: 32px minmax(0, 1fr);
     column-gap: 12px;
-    margin-top: 4px;
-    border-radius: var(--lk-radius-sm);
+    padding: 2px 8px;
+    margin: 0 -8px;
+    border-radius: var(--lk-radius-md);
   }
 
   .msg:first-child {
-    margin-top: 0;
+    padding-top: 4px;
   }
 
   .msg:hover {
-    background: color-mix(in srgb, var(--lk-sunken) 60%, transparent);
+    background: color-mix(in srgb, var(--lk-sunken) 55%, transparent);
   }
 
   .av {
