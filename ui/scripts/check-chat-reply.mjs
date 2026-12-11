@@ -8,18 +8,23 @@
 //   [R2] replyLabel: автор как есть, текст усечён до 80 знаков, переводы строк схлопнуты;
 //   [R3] replyLabel: пустой текст + одна картинка -> «Изображение» (mediaPreview, D-06);
 //   [R4] replyLabel: текст приоритетнее вложений (вложение не подменяет непустой текст).
-// Ограничение: чистая политика; кнопка при наведении, меню и переход к оригиналу проверяются
+//   [R5] текстовый разбор MessageGroup.svelte: `.reply-btn` стоит с right >= 72px (время ~34px +
+//        галочка 14px + gap 4px + отступ .msg 8px + запас), то есть левее колонки времени (G-8).
+// Ограничение: положение на экране гейт не проверяет (закрывает план 49-28); чистая политика; кнопка при наведении, меню и переход к оригиналу проверяются
 // в приложении (план 17).
 //
 // Usage: node scripts/check-chat-reply.mjs [--selftest]
 
+import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { gateMain, installHarness, PKGS } from './_rune-harness.mjs';
+import { gateMain, installHarness, PKGS, SRC } from './_rune-harness.mjs';
 
 const TAG = '[check-chat-reply]';
 const POL = path.join(PKGS, 'chat/src/policies/replyPolicy.ts');
 const REL = '../../packages/chat/src/policies/replyPolicy.ts';
+const REL_MG = '../../packages/chat/src/components/MessageGroup.svelte';
+const R5_MIN = 72;
 
 async function runCases(overrides) {
   installHarness({ stubs: {}, overrides });
@@ -69,10 +74,33 @@ async function runCases(overrides) {
     }).snippet,
     'смотри',
   );
+
+  // [R5] положение кнопки «Ответить»; правки мутанта применяются к тексту исходника.
+  const mgPath = path.join(PKGS, 'chat/src/components/MessageGroup.svelte');
+  let src = fs.readFileSync(mgPath, 'utf8');
+  for (const [from, to] of overrides[path.join(SRC, REL_MG)] ?? []) {
+    if (src.split(from).length - 1 !== 1) bad.push(`[R5] якорь мутации не уникален: ${from}`);
+    src = src.replace(from, to);
+  }
+  const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/<!--[\s\S]*?-->/g, '');
+  const rules = [...code.matchAll(/(^|\n)[ \t]*\.reply-btn\s*\{([^}]*)\}/g)];
+  if (rules.length !== 1) bad.push(`[R5] правил .reply-btn { } ${rules.length}, ожидалось 1`);
+  else {
+    const mm = /(?:^|[;\s])right:\s*(\d+)px/.exec(rules[0][2]);
+    if (!mm || Number(mm[1]) < R5_MIN)
+      bad.push(`[R5] .reply-btn right ${mm ? mm[1] + 'px' : 'не задан'} < ${R5_MIN}px`);
+  }
   return bad;
 }
 
 const MUTANTS = [
+  {
+    name: 'кнопка «Ответить» возвращена на right: 8px',
+    file: REL_MG,
+    from: 'right: 80px;',
+    to: 'right: 8px;',
+    expect: 'R5',
+  },
   {
     name: 'системная строка принимает ответ',
     file: REL,
