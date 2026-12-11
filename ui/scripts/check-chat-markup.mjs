@@ -13,6 +13,9 @@
 //        Toolbar стоит в шаблоне ДО .surface (G-1).
 //   [L4] Editor.svelte: нумерация как в ленте: counters(list-item, "."), list-style: none у ol,
 //        у ol > li нет display кроме list-item, отступ ol совпадает с DocView.
+//   [L5] единая шкала заголовков (G-6): токены --lk-h1..6-fs/-lh в tokens.scss (H1 = 26px, не
+//        возрастают к H6, H6 >= 14px), Editor и DocView ссылаются на var(--lk-hN-fs) без литералов,
+//        меню стилей Toolbar берёт --lk-h${level}-fs и не возвращает --lk-fs-display/-heading.
 // Ограничение: проверяется структура и текст исходников, не пиксели; вид ленты и редактора
 // закрывает UAT плана 49-23.
 //
@@ -69,6 +72,7 @@ async function runCases(overrides) {
   }
   bad.push(...docViewCases(overrides));
   bad.push(...editorCases(overrides));
+  bad.push(...headingScaleCases(overrides));
   return bad;
 }
 
@@ -179,6 +183,59 @@ function editorCases(overrides) {
   return bad;
 }
 
+const REL_TB = '../../packages/chat/src/editor/Toolbar.svelte';
+const REL_TK = '../../packages/link-design/src/styles/tokens.scss';
+
+/** Читает исходник потребителя с подменой мутанта (якорь обязан быть уникален). */
+function readWithOverrides(rel, overrides, bad) {
+  let src = fs.readFileSync(path.join(UI, 'src', rel), 'utf8');
+  for (const [from, to] of overrides[path.join(UI, 'src', rel)] ?? []) {
+    if (src.split(from).length - 1 !== 1) bad.push(`[CRASH] якорь L5 не уникален: ${from}`);
+    src = src.replace(from, to);
+  }
+  return stripComments(src);
+}
+
+/** [L5] Единая шкала заголовков: токены и три потребителя. */
+function headingScaleCases(overrides) {
+  const bad = [];
+  const tokens = readWithOverrides(REL_TK, overrides, bad);
+  const fs_ = [];
+  for (let n = 1; n <= 6; n++) {
+    const fsM = new RegExp(`--lk-h${n}-fs:\\s*(\\d+)px;`).exec(tokens);
+    if (!fsM) bad.push(`[L5] в tokens.scss нет --lk-h${n}-fs`);
+    else fs_.push(Number(fsM[1]));
+    if (!new RegExp(`--lk-h${n}-lh:\\s*\\d+px;`).test(tokens))
+      bad.push(`[L5] в tokens.scss нет --lk-h${n}-lh`);
+  }
+  if (fs_.length === 6) {
+    if (fs_[0] !== 26) bad.push(`[L5] H1 = ${fs_[0]}px вместо 26px`);
+    for (let i = 1; i < 6; i++)
+      if (fs_[i] > fs_[i - 1]) bad.push(`[L5] шкала возрастает на H${i + 1}`);
+    if (fs_[5] < 14) bad.push(`[L5] H6 = ${fs_[5]}px меньше обычного текста 14px`);
+  }
+  for (const [rel, selOf] of [
+    [REL_DV, (n) => new RegExp(`^\\.h${n}$`)],
+    [REL_ED, (n) => new RegExp(`ProseMirror h${n}\\)?$`)],
+  ]) {
+    const rules = rulesOf(readWithOverrides(rel, overrides, bad));
+    const who = rel === REL_DV ? 'DocView' : 'Editor';
+    for (let n = 1; n <= 6; n++) {
+      const rs = rules.filter((r) => selOf(n).test(r.sel));
+      if (!rs.some((r) => r.body.includes(`font-size: var(--lk-h${n}-fs)`)))
+        bad.push(`[L5] ${who}: у заголовка H${n} нет font-size: var(--lk-h${n}-fs)`);
+      if (rs.some((r) => /font-size:\s*[\d.]+(px|rem|em)/.test(r.body)))
+        bad.push(`[L5] ${who}: у заголовка H${n} литеральный font-size`);
+    }
+  }
+  const tb = readWithOverrides(REL_TB, overrides, bad);
+  if (!/--lk-h\$\{[^}]+\}-fs/.test(tb))
+    bad.push('[L5] Toolbar: styleItems() не берёт --lk-h${level}-fs');
+  if (/--lk-fs-(display|heading)/.test(tb))
+    bad.push('[L5] Toolbar: вернулся --lk-fs-display/-heading');
+  return bad;
+}
+
 const MUTANTS = [
   {
     name: 'потеря вложенного orderedList',
@@ -263,6 +320,34 @@ const MUTANTS = [
     from: 'display: list-item;',
     to: 'display: block;',
     expect: 'L4',
+  },
+  {
+    name: 'токены: H6 меньше обычного текста',
+    file: REL_TK,
+    from: '--lk-h6-fs: 14px;',
+    to: '--lk-h6-fs: 10px;',
+    expect: 'L5',
+  },
+  {
+    name: 'лента: H1 вернул литерал 22px',
+    file: REL_DV,
+    from: '.h1 {\n    font-size: var(--lk-h1-fs);',
+    to: '.h1 {\n    font-size: 22px;',
+    expect: 'L5',
+  },
+  {
+    name: 'редактор: нет правила H5',
+    file: REL_ED,
+    from: '.host :global(.ProseMirror h5) {',
+    to: '.host :global(.ProseMirror h5x) {',
+    expect: 'L5',
+  },
+  {
+    name: 'меню Toolbar: вернулся --lk-fs-display',
+    file: REL_TB,
+    from: 'fontSize: `var(--lk-h${o.level}-fs)`,',
+    to: "fontSize: 'var(--lk-fs-display)',",
+    expect: 'L5',
   },
 ];
 
