@@ -190,7 +190,8 @@ export function check(root) {
     for (const need_ of [
       'Скопировать диагностику',
       'Скопировано',
-      'Эмодзи: Twemoji, лицензия CC-BY 4.0',
+      'Эмодзи: Twemoji (CC-BY 4.0',
+      'creativecommons.org/licenses/by/4.0',
       'Папка программы',
       'Компьютер',
       'LkModal',
