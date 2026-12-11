@@ -1,0 +1,37 @@
+// Политика «внешний файл или внутреннее перемещение» (Phase 49, план 26, G-9).
+// На Windows (WebView2) Chromium прикладывает перетаскиваемую или копируемую картинку редактора
+// к dataTransfer как ФАЙЛ (types содержит 'Files'). Без различения источника обработчики drop и
+// paste заводят такой файл как новое вложение (`thumb.jpg`). Решает только источник события,
+// а не имя файла. Проверяется гейтом check-chat-file-transfer.
+
+import { isInternalPaste } from './pasteClean';
+
+/** Поверхность редактора: dragstart, начатый внутри неё, это внутреннее перемещение узла. */
+export const EDITOR_SURFACE_SELECTOR = '.ProseMirror';
+
+interface ClosestLike {
+  closest(selector: string): unknown;
+}
+
+/** dragstart начался внутри редактора. */
+export function isInternalDrag(startTarget: unknown): boolean {
+  if (startTarget === null || typeof startTarget !== 'object') return false;
+  const t = startTarget as Partial<ClosestLike>;
+  if (typeof t.closest !== 'function') return false;
+  return t.closest(EDITOR_SURFACE_SELECTOR) != null;
+}
+
+/** Принимать ли файлы из drop: только внешние (проводник), не внутреннее перемещение. */
+export function shouldAcceptDroppedFiles(args: {
+  types: readonly string[];
+  internalDrag: boolean;
+}): boolean {
+  if (args.internalDrag) return false;
+  return args.types.includes('Files');
+}
+
+/** Принимать ли файлы из буфера: не при копировании из самого редактора (`data-pm-slice`). */
+export function shouldAcceptPastedFiles(args: { fileCount: number; html: string }): boolean {
+  if (args.fileCount <= 0) return false;
+  return !isInternalPaste(args.html);
+}
