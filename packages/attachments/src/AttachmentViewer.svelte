@@ -6,12 +6,14 @@
   import Modal from '@trackly/kit/components/Modal.svelte';
   import Button from '@trackly/kit/components/Button.svelte';
   import Spinner from '@trackly/kit/components/Spinner.svelte';
+  import IconZoomMode from '@trackly/kit/components/icons/IconZoomMode.svelte';
   import { saveFile } from '@trackly/kit/utils/saveFile';
   import { formatFileSize } from '@trackly/kit/utils/formatFileSize';
   import { formatDateTimeShort } from '@trackly/kit/utils/date';
   import { attachmentUrl, fetchAttachmentBytes } from './api';
   import { actorLabel } from './labels';
   import type { AttachmentDto } from './types';
+  import { fitSize, loadZoomMode, saveZoomMode, ZOOM_MODES, type ZoomMode } from './zoomMode';
 
   interface Props {
     /** Навигационный набор: просматриваемые непотерянные вложения родителя. */
@@ -32,8 +34,11 @@
   let lastIndex = $state(0);
   let status = $state<Status>('loading');
   let imgLoaded = $state(false);
-  let zoomed = $state(false);
-  let canZoom = $state(false);
+  let zoomMode = $state<ZoomMode>(loadZoomMode());
+  let naturalW = $state(0);
+  let naturalH = $state(0);
+  let stageW = $state(0);
+  let stageH = $state(0);
   let retryTick = $state(0);
   let downloading = $state(false);
   let probeToken = 0;
@@ -63,6 +68,16 @@
         ].join(' · ')
       : '',
   );
+  const imgSize = $derived(
+    fitSize(zoomMode, { w: naturalW, h: naturalH }, { w: stageW, h: stageH }),
+  );
+  const showZoom = $derived(status === 'ready' && isImage && !removed);
+  const ZOOM_LABELS: Record<ZoomMode, string> = {
+    fit: 'Уместить целиком',
+    width: 'По ширине',
+    height: 'По высоте',
+    actual: '100%',
+  };
   const deletedLine = $derived(
     live && live.deletedAtUtc !== null
       ? `Удалено · ${actorLabel(live.deletedByName, live.deletedById)} · ${formatDateTimeShort(live.deletedAtUtc)}`
@@ -75,6 +90,8 @@
     const sid = startId;
     untrack(() => {
       currentId = sid;
+      // Режим мог смениться в другом окне просмотра: читаем при каждом открытии.
+      zoomMode = loadZoomMode();
     });
   });
 
@@ -98,8 +115,8 @@
     void retryTick;
     untrack(() => {
       imgLoaded = false;
-      zoomed = false;
-      canZoom = false;
+      naturalW = 0;
+      naturalH = 0;
       if (flaggedMissing) {
         status = 'missing';
         return;
@@ -146,8 +163,14 @@
 
   function onImgLoad(e: Event) {
     const img = e.currentTarget as globalThis.HTMLImageElement;
+    naturalW = img.naturalWidth;
+    naturalH = img.naturalHeight;
     imgLoaded = true;
-    canZoom = img.naturalWidth > img.clientWidth || img.naturalHeight > img.clientHeight;
+  }
+
+  function chooseZoom(mode: ZoomMode) {
+    zoomMode = mode;
+    saveZoomMode(mode);
   }
 
   async function download() {
@@ -209,7 +232,7 @@
       <p class="deleted-strip">{deletedLine}</p>
     {/if}
 
-    <div class="stage" class:stage-scroll={zoomed}>
+    <div class="stage" bind:clientWidth={stageW} bind:clientHeight={stageH}>
       {#if removed}
         <p class="state-text">Вложение удалено.</p>
       {:else if status === 'missing'}
@@ -237,26 +260,16 @@
 
       {#if !removed && status === 'ready' && current}
         {#if isImage}
-          <button
-            type="button"
-            class="zoom-btn"
-            class:hidden={!imgLoaded}
-            class:zoom-in={canZoom && !zoomed}
-            class:zoom-out={canZoom && zoomed}
-            aria-label={zoomed ? 'Уменьшить' : 'Увеличить'}
-            onclick={() => {
-              if (canZoom) zoomed = !zoomed;
-            }}
-          >
-            <img
-              class="photo"
-              class:photo-full={zoomed}
-              src={fileUrl}
-              alt={current.originalName}
-              onload={onImgLoad}
-              onerror={() => (status = 'error')}
-            />
-          </button>
+          <img
+            class="photo"
+            class:hidden={!imgLoaded || imgSize.width === 0}
+            style:width="{imgSize.width}px"
+            style:height="{imgSize.height}px"
+            src={fileUrl}
+            alt={current.originalName}
+            onload={onImgLoad}
+            onerror={() => (status = 'error')}
+          />
         {:else if isPdf}
           <!-- PDF-IFRAME-NO-SANDBOX: принятый риск 41.3-SECURITY.md (набл. 7). sandbox не
                ставится: замер 2026-11-21 — Chrome и Edge (движок WebView2) не рендерят
@@ -269,6 +282,22 @@
   </div>
 
   {#snippet footer()}
+    {#if showZoom}
+      <div class="zoom-group" role="group" aria-label="Масштаб">
+        {#each ZOOM_MODES as m (m)}
+          <Button
+            variant="ghost"
+            iconOnly
+            ariaLabel={ZOOM_LABELS[m]}
+            title={ZOOM_LABELS[m]}
+            ariaPressed={zoomMode === m}
+            onclick={() => chooseZoom(m)}
+          >
+            <IconZoomMode mode={m} />
+          </Button>
+        {/each}
+      </div>
+    {/if}
     <span class="meta">{metaLine}</span>
     <Button variant="secondary" onclick={onClose}>Закрыть</Button>
     <span data-att-download>
@@ -319,21 +348,12 @@
 
   .stage {
     flex: 1;
-    min-height: 70vh;
+    min-height: 0;
     display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-direction: column;
-    background: var(--tr-surface-sunken);
+    overflow: auto;
+    scrollbar-gutter: stable;
     border-radius: var(--tr-radius-sm);
-    overflow: hidden;
     text-align: center;
-
-    &.stage-scroll {
-      overflow: auto;
-      align-items: flex-start;
-      justify-content: flex-start;
-    }
   }
 
   .state-block {
@@ -343,6 +363,9 @@
     gap: var(--tr-space-xs);
     padding: var(--tr-space-xl);
     max-width: 560px;
+    margin: auto;
+    background: var(--tr-surface-sunken);
+    border-radius: var(--tr-radius-sm);
 
     &.loading {
       flex-direction: row;
@@ -356,6 +379,10 @@
     color: var(--tr-text-primary);
   }
 
+  .stage > .state-text {
+    margin: auto;
+  }
+
   .state-text {
     margin: 0;
     font-size: var(--tr-font-size-body);
@@ -363,44 +390,35 @@
     white-space: normal;
   }
 
-  .zoom-btn {
+  .photo {
     display: block;
-    border: none;
-    padding: 0;
-    margin: 0;
-    background: transparent;
-    cursor: default;
-    max-width: 100%;
+    flex: none;
+    margin: auto;
+    max-width: none;
 
-    &.zoom-in {
-      cursor: zoom-in;
-    }
-    &.zoom-out {
-      cursor: zoom-out;
-      max-width: none;
-    }
     &.hidden {
       display: none;
     }
   }
 
-  .photo {
-    display: block;
-    max-width: 100%;
-    max-height: 70vh;
-    margin: 0 auto;
-
-    &.photo-full {
-      max-width: none;
-      max-height: none;
-    }
-  }
-
   .pdf {
-    width: 100%;
-    height: 75vh;
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    min-height: 0;
     border: none;
     background: var(--tr-surface);
+  }
+
+  .zoom-group {
+    display: flex;
+    gap: var(--tr-space-xs);
+    align-items: center;
+
+    :global([aria-pressed='true']) {
+      background: var(--tr-surface-sunken);
+      color: var(--tr-accent);
+    }
   }
 
   .meta {
