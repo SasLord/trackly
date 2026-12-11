@@ -510,6 +510,54 @@
     margin: 0;
   }
 
+  .host :global(.ProseMirror h1) {
+    margin: 8px 0 4px;
+    color: var(--lk-text);
+    font-size: var(--lk-h1-fs);
+    line-height: var(--lk-h1-lh);
+    font-weight: 600;
+  }
+
+  .host :global(.ProseMirror h2) {
+    margin: 8px 0 4px;
+    color: var(--lk-text);
+    font-size: var(--lk-h2-fs);
+    line-height: var(--lk-h2-lh);
+    font-weight: 600;
+  }
+
+  .host :global(.ProseMirror h3) {
+    margin: 8px 0 4px;
+    color: var(--lk-text);
+    font-size: var(--lk-h3-fs);
+    line-height: var(--lk-h3-lh);
+    font-weight: 600;
+  }
+
+  .host :global(.ProseMirror h4) {
+    margin: 8px 0 4px;
+    color: var(--lk-text);
+    font-size: var(--lk-h4-fs);
+    line-height: var(--lk-h4-lh);
+    font-weight: 600;
+  }
+
+  .host :global(.ProseMirror h5) {
+    margin: 8px 0 4px;
+    color: var(--lk-text);
+    font-size: var(--lk-h5-fs);
+    line-height: var(--lk-h5-lh);
+    font-weight: 600;
+  }
+
+  .host :global(.ProseMirror h6) {
+    margin: 8px 0 4px;
+    color: var(--lk-text);
+    font-size: var(--lk-h6-fs);
+    line-height: var(--lk-h6-lh);
+    font-weight: 600;
+  }
+
   .host :global(.ProseMirror blockquote) {
     margin: 4px 0;
     padding-left: 12px;

@@ -275,6 +275,19 @@
   --lk-fs-body: 14px;
   --lk-fs-heading: 16px;
   --lk-fs-display: 20px;
+  /* Шкала заголовков: единственный источник для Editor, Toolbar-меню и DocView (G-6). */
+  --lk-h1-fs: 26px;
+  --lk-h2-fs: 22px;
+  --lk-h3-fs: 18px;
+  --lk-h4-fs: 16px;
+  --lk-h5-fs: 15px;
+  --lk-h6-fs: 14px;
+  --lk-h1-lh: 32px;
+  --lk-h2-lh: 28px;
+  --lk-h3-lh: 24px;
+  --lk-h4-lh: 22px;
+  --lk-h5-lh: 20px;
+  --lk-h6-lh: 20px;
   --lk-font:
     'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial,
     sans-serif;

@@ -23,6 +23,7 @@ const REPO = path.resolve(path.dirname(__filename), '../..');
 const DEFAULT_DIR = path.join(REPO, '.planning/phases/46-link-design-gate/prototype');
 const DEFAULT_TOKENS = path.join(REPO, 'packages/link-design/src/styles/tokens.scss');
 const TAG = '[check-lk-tokens]';
+const EXTRA_TOKENS = /^--lk-h[1-6]-(fs|lh)$/;
 
 function parseArgs(argv) {
   const a = { dir: DEFAULT_DIR, tokens: DEFAULT_TOKENS, selftest: false };
@@ -112,7 +113,10 @@ function check(dir, tokensFile) {
       if (!(n in td)) errs.push(`«${sel}»: нет токена ${n}`);
       else if (td[n] !== v) errs.push(`«${sel}»: ${n}: прототип «${v}», tokens.scss «${td[n]}»`);
     }
-    for (const n of Object.keys(td)) if (!(n in decls)) errs.push(`«${sel}»: лишний токен ${n}`);
+    // Токены шкалы заголовков (G-6) введены после прототипа: допустимое расширение, значения
+    // и потребителей держит [L5] в check-chat-markup.mjs.
+    for (const n of Object.keys(td))
+      if (!(n in decls) && !EXTRA_TOKENS.test(n)) errs.push(`«${sel}»: лишний токен ${n}`);
   }
   for (const sel of tm.keys())
     if (!pm.has(sel)) errs.push(`в tokens.scss лишний селектор «${sel}»`);

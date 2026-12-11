@@ -262,22 +262,28 @@
     font-weight: 600;
   }
   .h1 {
-    font-size: 22px;
-    line-height: 28px;
+    font-size: var(--lk-h1-fs);
+    line-height: var(--lk-h1-lh);
   }
   .h2 {
-    font-size: 18px;
-    line-height: 24px;
+    font-size: var(--lk-h2-fs);
+    line-height: var(--lk-h2-lh);
   }
   .h3 {
-    font-size: 16px;
-    line-height: 22px;
+    font-size: var(--lk-h3-fs);
+    line-height: var(--lk-h3-lh);
   }
-  .h4,
-  .h5,
+  .h4 {
+    font-size: var(--lk-h4-fs);
+    line-height: var(--lk-h4-lh);
+  }
+  .h5 {
+    font-size: var(--lk-h5-fs);
+    line-height: var(--lk-h5-lh);
+  }
   .h6 {
-    font-size: 14px;
-    line-height: 20px;
+    font-size: var(--lk-h6-fs);
+    line-height: var(--lk-h6-lh);
   }
 
   .list {

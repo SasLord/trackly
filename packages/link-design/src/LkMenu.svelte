@@ -15,6 +15,9 @@
     disabled?: boolean;
     /** Размер шрифта пункта (токен), например список заголовков показывает их своим размером. */
     fontSize?: string;
+    /** Жирность и высота строки пункта (заголовки показываются как в поле и ленте). */
+    fontWeight?: string;
+    lineHeight?: string;
     /** Иконка 16 слева от подписи (необязательна). */
     icon?: IconName;
   }
@@ -144,6 +147,8 @@
       role="menuitem"
       disabled={it.disabled}
       style:font-size={it.fontSize}
+      style:font-weight={it.fontWeight}
+      style:line-height={it.lineHeight}
       onclick={() => onselect(it.id)}
     >
       {#if it.icon}<Icon name={it.icon} size={16} />{/if}{it.label}

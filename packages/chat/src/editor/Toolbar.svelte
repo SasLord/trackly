@@ -70,12 +70,17 @@
   );
 
   function styleItems(): LkMenuItem[] {
-    return headingOptions.map((o) => ({
-      id: o.id,
-      label: o.label,
-      fontSize:
-        o.level === 1 ? 'var(--lk-fs-display)' : o.level === 2 ? 'var(--lk-fs-heading)' : undefined,
-    }));
+    return headingOptions.map((o) =>
+      o.level >= 1 && o.level <= 6
+        ? {
+            id: o.id,
+            label: o.label,
+            fontSize: `var(--lk-h${o.level}-fs)`,
+            fontWeight: '600',
+            lineHeight: `var(--lk-h${o.level}-lh)`,
+          }
+        : { id: o.id, label: o.label },
+    );
   }
 
   function alignItems(): LkMenuItem[] {
