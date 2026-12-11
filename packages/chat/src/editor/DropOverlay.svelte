@@ -20,6 +20,7 @@
   // Фаза 49, план 12 (UI-SPEC §9.7): подложка перетаскивания файлов. Читаем File из HTML5 DnD,
   // пути не используются (в Tauri dragDropEnabled=false). Подложка есть только во время перетаскивания.
   import { addFiles } from '../stores/draftFiles.svelte';
+  import { isInternalDrag, shouldAcceptDroppedFiles } from '../policies/fileTransfer';
 
   interface Props {
     /** Контейнер ленты и редактора, на котором слушаем перетаскивание. */
@@ -31,13 +32,25 @@
   let active = $state(false);
   let depth = 0;
 
+  // G-9: dragstart внутри редактора = перемещение узла; на Windows картинка тогда выглядит как файл.
+  let internalDrag = false;
+
   function hasFiles(e: globalThis.DragEvent): boolean {
-    return Array.from(e.dataTransfer?.types ?? []).includes('Files');
+    return shouldAcceptDroppedFiles({
+      types: Array.from(e.dataTransfer?.types ?? []),
+      internalDrag,
+    });
   }
 
   $effect(() => {
     const el = target;
     if (!el) return;
+    const start = (e: globalThis.DragEvent) => {
+      internalDrag = isInternalDrag(e.target as globalThis.Element | null);
+    };
+    const end = () => {
+      internalDrag = false;
+    };
     const enter = (e: globalThis.DragEvent) => {
       if (!hasFiles(e)) return;
       e.preventDefault();
@@ -58,14 +71,20 @@
       e.preventDefault();
       depth = 0;
       active = false;
+      internalDrag = false;
       const files = Array.from(e.dataTransfer?.files ?? []);
       void addFiles(conversationId, files);
     };
+    el.addEventListener('dragstart', start, true);
+    el.addEventListener('dragend', end, true);
     el.addEventListener('dragenter', enter);
     el.addEventListener('dragover', over);
     el.addEventListener('dragleave', leave);
     el.addEventListener('drop', drop);
     return () => {
+      el.removeEventListener('dragstart', start, true);
+      el.removeEventListener('dragend', end, true);
+      internalDrag = false;
       el.removeEventListener('dragenter', enter);
       el.removeEventListener('dragover', over);
       el.removeEventListener('dragleave', leave);

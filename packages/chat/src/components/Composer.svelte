@@ -5,6 +5,7 @@
   import { getChatHost } from '../host';
   import { getStorage } from '../storage';
   import AttachmentChips from '../editor/AttachmentChips.svelte';
+  import { shouldAcceptPastedFiles } from '../policies/fileTransfer';
   import DropOverlay, { filesFromClipboard } from '../editor/DropOverlay.svelte';
   import Editor, { type EditorApi, type EditorState } from '../editor/Editor.svelte';
   import EmojiPicker from '../editor/EmojiPicker.svelte';
@@ -156,7 +157,13 @@
 
   function onPaste(e: globalThis.ClipboardEvent): void {
     const files = filesFromClipboard(e);
-    if (files.length === 0) return;
+    if (
+      !shouldAcceptPastedFiles({
+        fileCount: files.length,
+        html: e.clipboardData?.getData('text/html') ?? '',
+      })
+    )
+      return;
     e.preventDefault();
     void addFiles(conversationId, files);
   }

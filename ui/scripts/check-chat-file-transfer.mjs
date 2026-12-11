@@ -100,7 +100,7 @@ async function runCases(overrides) {
   if (!/shouldAcceptDroppedFiles\(/.test(dov))
     bad.push('[F4] DropOverlay: нет вызова shouldAcceptDroppedFiles');
   if (!/fileTransfer/.test(com)) bad.push('[F4] Composer не импортирует fileTransfer');
-  const body = /function onPaste\([^)]*\)[^{]*\{([\s\S]*?)\n  \}/.exec(com)?.[1] ?? '';
+  const body = /function onPaste\([^)]*\)[^{]*\{([\s\S]*?)\n {2}\}/.exec(com)?.[1] ?? '';
   const iPol = body.indexOf('shouldAcceptPastedFiles(');
   const iAdd = body.indexOf('addFiles(');
   if (iPol < 0) bad.push('[F4] Composer.onPaste не вызывает shouldAcceptPastedFiles');
@@ -127,8 +127,8 @@ const MUTANTS = [
   {
     name: 'в Composer удалён вызов политики',
     file: REL_CO,
-    from: 'if (!shouldAcceptPastedFiles({',
-    to: 'if (false && !shouldAcceptPastedFiles({',
+    from: '!shouldAcceptPastedFiles({',
+    to: '!(({ fileCount }) => fileCount > 0)({',
     expect: 'F4',
   },
   {
