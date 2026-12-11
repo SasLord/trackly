@@ -25,9 +25,10 @@ See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 ## Current Position
 
 Phase: 49 (rich-editor) — EXECUTING
-Plan: 23 of 23 (gap closure 49-18…49-23 выполнены; новые пробелы G-6…G-10 ждут /gsd-plan-phase 49 --gaps)
-Status: Phase 49 — UAT раунд 2 пройден на Windows, открыты пробелы G-6…G-10
-Last activity: 2026-12-12 -- 49-23: перепроверка R-01…R-12 ok на Windows (1.5.0-phase49 из fb2df342), G-1…G-5 закрыты; новые пробелы G-6 (шкала заголовков как в поле ввода), G-7 (поля в просмотре картинки), G-8 (кнопка «Ответить» перекрывает время), G-9 (Windows: thumb.jpg плодится при перемещении картинки), G-10 (кнопки масштаба в просмотре)
+Plan: 23 of 28 (gap closure раунд 2 спланирован: 49-24 G-6, 49-25 G-8, 49-26 G-9, 49-27 G-7+G-10, 49-28 UAT R-13…R-18; волны 1: 24,25 → 2: 26 → 3: 27 → 4: 28)
+Status: Phase 49 — пробелы G-6…G-10 спланированы (49-24…49-28), готово к /gsd-execute-phase 49 --gaps-only
+Last activity: 2026-12-12 -- plan-phase 49 --gaps: планы 49-24…49-28, чекер 2 итерации (блокеры сняты, 3 предупреждения исправлены оркестратором)
+Last activity (prev11): 2026-12-12 -- 49-23: перепроверка R-01…R-12 ok на Windows (1.5.0-phase49 из fb2df342), G-1…G-5 закрыты; новые пробелы G-6 (шкала заголовков как в поле ввода), G-7 (поля в просмотре картинки), G-8 (кнопка «Ответить» перекрывает время), G-9 (Windows: thumb.jpg плодится при перемещении картинки), G-10 (кнопки масштаба в просмотре)
 Last activity (prev10): 2026-12-11 -- 49-22 (G-1, G-3 редактор): .surface вокруг host и плейсхолдера, нумерация counters(list-item) в ProseMirror, гейт [L3]/[L4]; живая проверка в 49-23
 Prev activity: 49-21 (G-5): ступень NARROW_WIDTH=400 (не измерена, проверяет R-10 плана 49-23), flex-wrap у .bar, гейт ступеней и разметки
 Last activity (prev9): 2026-12-10 -- Phase 49 plan 15 complete (панель «Aa», плавающее меню, поповер ссылки Ctrl+K; живая проверка не выполнялась)
@@ -39,7 +40,7 @@ Last activity (prev4): 2026-12-10 -- Phase 49 plan 12 complete (файлы че�
 Last activity (prev3): 2026-12-10 -- Phase 49 plan 07 complete (расширения TipTap, гейт схемы часть B)
 Last activity (prev2): 2026-12-10 -- Phase 49 context gathered (discuss, 22 D-NN)
 Last activity (prev): 2026-12-05 -- Phase 46 complete (verify passed 3/3)
-Resume: `/gsd-plan-phase 49` (контекст 49 собран 2026-12-10); по Фазе 48 по-прежнему открыто: верификация/закрытие как human_needed и `/gsd-secure-phase 48`
+Resume: `/gsd-execute-phase 49 --gaps-only` (планы 49-24…49-28); по Фазе 48 по-прежнему открыто: верификация/закрытие как human_needed и `/gsd-secure-phase 48`
 Resume file: .planning/phases/49-rich-editor/49-CONTEXT.md
 
 **Отложено из фазы 45.1 (код есть, 17/17 D-NN покрыты автотестами):** живая проверка на Windows пп. 1–12 + раздел C (GPO/HKLM/.cer/вне домена/DMG/AppImage из фазы 45) — `.planning/phases/45.1-link-updates-delivery-and-computers-ux/45.1-HUMAN-UAT.md`. Сборки: Trackly черновик 1.5.0-phase45.1, Link 0.0.4 (ставить вручную) и 0.0.5 (доставлять); артефакты Link живут до ~2026-12-12, потом пересобрать тем же номером. После UAT: перепроверить фазы 45 и 45.1, затем /gsd-secure-phase 45.1. VALIDATION 45.1 — черновик (nyquist_compliant: false).
