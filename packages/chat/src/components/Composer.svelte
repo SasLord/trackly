@@ -229,22 +229,22 @@
       onInsertImage={(id) => api?.insertImage(id)}
     />
     <div class="field" style:max-height="{maxH}px" onpastecapture={onPaste} role="presentation">
-      {#key conversationId}
-        <Editor
-          {conversationId}
-          isRoom={showAt}
-          {placeholder}
-          {disabled}
-          {initialDoc}
-          {onDoc}
-          onLimit={(reason) => (limitNote = limitText(reason))}
-          onState={(s) => (edState = s)}
-          onReady={(a) => (api = a)}
-          onSubmit={submit}
-          toolbarOpen={aaOpen}
-          {isMac}
-        />
-      {/key}
+      <!-- Беседа не меняется у живого Composer: ChatShell пересоздаёт его по ключу беседы
+           (IN-03), поэтому initialDoc и lastEmitted читаются один раз. -->
+      <Editor
+        {conversationId}
+        isRoom={showAt}
+        {placeholder}
+        {disabled}
+        {initialDoc}
+        {onDoc}
+        onLimit={(reason) => (limitNote = limitText(reason))}
+        onState={(s) => (edState = s)}
+        onReady={(a) => (api = a)}
+        onSubmit={submit}
+        toolbarOpen={aaOpen}
+        {isMac}
+      />
     </div>
     <div class="bar">
       <button

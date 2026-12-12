@@ -769,6 +769,14 @@ async function runCases(overrides) {
       /class:accent(=\{accent\})?[ >]/.test(cmpSrc),
     'Composer не связывает подсказку с панелью «Aa»',
   );
+  // IN-03: Composer живёт ровно одну беседу — ChatShell пересоздаёт его по ключу беседы, а
+  // initialDoc/lastEmitted внутри читаются один раз (своего {#key} у Composer нет).
+  const shellSrc = code('../../packages/chat/src/components/ChatShell.svelte');
+  expect(
+    'S17',
+    /\{#key conversation\.id\}\s*<Composer\b/.test(shellSrc) && !/\{#key\b/.test(cmpSrc),
+    'IN-03: Composer не пересоздаётся по беседе в ChatShell или держит свой {#key}',
+  );
   // CR-02: отказ зеркала по живому документу запрещает отправку и показывается.
   const onDocBody = cmpSrc.slice(cmpSrc.indexOf('function onDoc('), cmpSrc.indexOf('$effect('));
   expect(
@@ -1307,7 +1315,7 @@ const MUTANTS = [
   {
     name: 'WR-06: Composer без onLimit',
     file: '../../packages/chat/src/components/Composer.svelte',
-    from: '          onLimit={(reason) => (limitNote = limitText(reason))}\n',
+    from: '        onLimit={(reason) => (limitNote = limitText(reason))}\n',
     to: '',
     expect: 'S17',
   },
@@ -1317,6 +1325,13 @@ const MUTANTS = [
     from: "    ? 'Слишком глубокая вложенность: вставка не выполнена'",
     to: "    ? ''",
     expect: 'S15',
+  },
+  {
+    name: 'IN-03: ChatShell не пересоздаёт Composer по беседе',
+    file: '../../packages/chat/src/components/ChatShell.svelte',
+    from: '{#key conversation.id}\n          <Composer',
+    to: '<Composer',
+    expect: 'S17',
   },
   {
     name: 'черновик-документ пишется как text',
