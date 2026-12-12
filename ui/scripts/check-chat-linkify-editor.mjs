@@ -16,7 +16,10 @@
 //   [L6] проводка DocView.svelte (текст без комментариев): окно LinkConfirm только в `{#if root}` и
 //        читает состояние корня; потомкам уходит ctx={childCtx} с openConfirm: opener; opener —
 //        confirmOpener(root, openOwn, ctx.openConfirm); обработчики ссылок зовут opener, а не
-//        пишут confirmHref; confirmHref пишут только openOwn и onClose окна.
+//        пишут confirmHref; confirmHref пишут только openOwn и onClose окна;
+//   [L7] WR-02: ссылка, разбитая метками на несколько text-узлов, сравнивается с адресом ЦЕЛИКОМ:
+//        linkRunTexts склеивает соседние узлы с одним href, DocView передаёт склейку потомку
+//        (linkText={runs[i]}) и клик берёт её (linkText ?? t); склейка + needsLinkConfirm по кейсам.
 //   [P1..P9] cleanPastedHtml: комментарии и условные блоки, o:p, style/script/meta, картинки,
 //        таблицы, списки Word, атрибуты, опасные ссылки, внутренняя вставка.
 // Ограничение: ProseMirror-плагин linkify, paste.ts и реальный буфер WebView — только в приложении
@@ -258,6 +261,35 @@ async function runCases(overrides) {
     expect('L5', !e2.prevented && st.root === null, 'без хоста web-ссылка не уходит браузеру');
   }
 
+  // L7: ссылка, разбитая метками (WR-02)
+  {
+    const EVIL = 'https://evil.example/a';
+    const lt = (text, href, extra = []) => ({
+      type: 'text',
+      text,
+      marks: [...extra, ...(href ? [{ type: 'link', attrs: { href } }] : [])],
+    });
+    const kids = [
+      lt('см. '),
+      lt('bank.r', EVIL, [{ type: 'bold' }]),
+      lt('u', EVIL),
+      { type: 'emoji', attrs: { char: 'x' } },
+      lt('a', 'https://srv-demo.example/'),
+      lt('b', 'https://srv-demo.example/x'),
+    ];
+    const runs = lo.linkRunTexts(kids);
+    expect(
+      'L7',
+      JSON.stringify(runs) === JSON.stringify([null, 'bank.ru', 'bank.ru', null, 'a', 'b']),
+      `linkRunTexts: ${JSON.stringify(runs)}`,
+    );
+    expect(
+      'L7',
+      lp.needsLinkConfirm(EVIL, runs[1] ?? '') && lp.needsLinkConfirm(EVIL, runs[2] ?? ''),
+      'склеенный «bank.ru» при чужом адресе не требует подтверждения',
+    );
+  }
+
   // L6: проводка DocView.svelte (комментарии отбрасываются)
   const dvPath = path.resolve(UI, 'src', DV);
   const dv = (overrides[dvPath] ?? [])
@@ -307,6 +339,14 @@ async function runCases(overrides) {
     /onclick=\{\(\) => opener\(href\)\}/.test(dv) &&
       /onkeydown=\{\(e\) => keyActivateLink\(e, href, opener\)\}/.test(dv),
     'ссылка без href (UNC/file) не открывает окно через opener',
+  );
+  expect(
+    'L7',
+    /const runs = \$derived\(linkRunTexts\(children\)\);/.test(dv) &&
+      dvUses.length > 0 &&
+      dvUses.every((u) => /\blinkText=\{runs\[i\]\}/.test(u)) &&
+      /openLink\(e, href, linkText \?\? t\)/.test(dv),
+    'DocView не сравнивает адрес с полным текстом ссылки (linkText)',
   );
   return bad;
 }
@@ -402,6 +442,27 @@ const MUTANTS = [
     from: '{#if root}\n  <LinkConfirm',
     to: '{#if !root}\n  <LinkConfirm',
     expect: 'L6',
+  },
+  {
+    name: 'WR-02: соседние куски ссылки не склеиваются',
+    file: LO,
+    from: '    while (j < children.length && linkHref(children[j] as Obj) === href) {',
+    to: '    while (j < i + 1 && j < children.length && linkHref(children[j] as Obj) === href) {',
+    expect: 'L7',
+  },
+  {
+    name: 'WR-02: клик сравнивает только свой кусок',
+    file: DV,
+    from: 'openLink(e, href, linkText ?? t)',
+    to: 'openLink(e, href, t)',
+    expect: 'L7',
+  },
+  {
+    name: 'WR-02: склейка не передаётся потомку',
+    file: DV,
+    from: ' linkText={runs[i]} />',
+    to: ' />',
+    expect: 'L7',
   },
   {
     name: 'комментарии не удаляются',

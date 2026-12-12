@@ -1,4 +1,4 @@
-// Открытие ссылок в отрисованном сообщении (Phase 49, D-12; CR-01 ревью фазы 49).
+// Открытие ссылок в отрисованном сообщении (Phase 49, D-12; CR-01, WR-02 ревью фазы 49).
 // Чистые функции без рун и DOM: проверяются гейтом check-chat-linkify-editor.
 //
 // DocView рекурсивен: ссылка рисуется в экземпляре узла `text` (doc -> paragraph -> text), а
@@ -59,4 +59,48 @@ export function keyActivateLink(
   if (e.key !== 'Enter' && e.key !== ' ') return;
   e.preventDefault();
   open(href);
+}
+
+type Obj = Record<string, unknown>;
+
+/** Адрес метки link у text-узла или null. */
+function linkHref(n: Obj): string | null {
+  if (n['type'] !== 'text' || !Array.isArray(n['marks'])) return null;
+  for (const m of n['marks'] as unknown[]) {
+    if (typeof m !== 'object' || m === null) continue;
+    const mo = m as Obj;
+    const a = mo['attrs'];
+    if (mo['type'] === 'link' && typeof a === 'object' && a !== null) {
+      const h = (a as Obj)['href'];
+      if (typeof h === 'string') return h;
+    }
+  }
+  return null;
+}
+
+/**
+ * Полный видимый текст ссылки для каждого ребёнка абзаца (WR-02). Соседние text-узлы с одним и
+ * тем же адресом ссылки склеиваются: ссылка «bank.r» жирным + «u» обычным показывает «bank.ru»,
+ * и сравнивать с адресом надо склеенный текст, а не кусок. Для не-ссылок — undefined.
+ */
+export function linkRunTexts(children: readonly Obj[]): (string | undefined)[] {
+  const out: (string | undefined)[] = children.map(() => undefined);
+  let i = 0;
+  while (i < children.length) {
+    const href = linkHref(children[i] as Obj);
+    if (href === null) {
+      i += 1;
+      continue;
+    }
+    let j = i;
+    let text = '';
+    while (j < children.length && linkHref(children[j] as Obj) === href) {
+      const t = (children[j] as Obj)['text'];
+      text += typeof t === 'string' ? t : '';
+      j += 1;
+    }
+    for (let k = i; k < j; k++) out[k] = text;
+    i = j;
+  }
+  return out;
 }

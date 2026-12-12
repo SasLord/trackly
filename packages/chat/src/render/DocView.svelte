@@ -6,7 +6,13 @@
   import CodeBlockView from './CodeBlockView.svelte';
   import DocView from './DocView.svelte';
   import LinkConfirm from './LinkConfirm.svelte';
-  import { activateLink, confirmOpener, keyActivateLink, type OpenConfirm } from './linkOpen';
+  import {
+    activateLink,
+    confirmOpener,
+    keyActivateLink,
+    linkRunTexts,
+    type OpenConfirm,
+  } from './linkOpen';
   import MessageMedia from './MessageMedia.svelte';
 
   // Рендер документа сообщения (RTE-01..05, 07, 08). Только привязки атрибутов Svelte и текстовые
@@ -31,10 +37,13 @@
     node,
     ctx,
     root = true,
+    linkText,
   }: {
     node: Obj;
     ctx: Omit<Ctx, 'bigEmoji' | 'openConfirm'> & { bigEmoji?: boolean; openConfirm?: OpenConfirm };
     root?: boolean;
+    /** Полный видимый текст ссылки, в которую входит этот text-узел (WR-02). */
+    linkText?: string;
   } = $props();
 
   const kind = $derived(typeof node['type'] === 'string' ? (node['type'] as string) : '');
@@ -43,6 +52,8 @@
   );
   const children = $derived(Array.isArray(node['content']) ? (node['content'] as Obj[]) : []);
   const marks = $derived(Array.isArray(node['marks']) ? (node['marks'] as Mark[]) : []);
+  // Ссылка, разбитая метками на несколько text-узлов, сравнивается с адресом целиком (WR-02).
+  const runs = $derived(linkRunTexts(children));
   const text = $derived(typeof node['text'] === 'string' ? (node['text'] as string) : '');
   const align = $derived(
     typeof attrs['textAlign'] === 'string' ? (attrs['textAlign'] as string) : '',
@@ -128,7 +139,7 @@
           target="_blank"
           rel="noopener noreferrer"
           title={href}
-          onclick={(e) => openLink(e, href, t)}>{@render marked(t, ms, i + 1)}</a
+          onclick={(e) => openLink(e, href, linkText ?? t)}>{@render marked(t, ms, i + 1)}</a
         >
       {:else}
         <span
@@ -146,7 +157,7 @@
 
 {#snippet kids()}
   {#each children as c, i (i)}
-    <DocView node={c} ctx={childCtx} root={false} />
+    <DocView node={c} ctx={childCtx} root={false} linkText={runs[i]} />
   {/each}
 {/snippet}
 
