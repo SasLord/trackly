@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use trackly_core::auth::Identity;
 use trackly_core::auth::Role;
+use trackly_core::domain::attachments::has_thumbnail_mime;
 use trackly_core::domain::chat::normalize_text;
 use trackly_core::domain::im::{
     body_doc_json, can_post_in, clamp_page_limit, is_valid_client_id, media_preview, member_window,
@@ -98,14 +99,6 @@ struct MsgExtras {
     attachments: HashMap<i64, Vec<ImMessageAttachmentDto>>,
 }
 
-/// Вложение несёт миниатюру, если это фото (миниатюру строит загрузка).
-fn attachment_has_thumb(mime: &str) -> bool {
-    matches!(
-        mime,
-        "image/jpeg" | "image/png" | "image/webp" | "image/gif"
-    )
-}
-
 /// Первая непустая строка текста, не длиннее 120 знаков.
 fn first_line_preview(text: &str) -> String {
     let line = text
@@ -145,7 +138,7 @@ fn attachments_map_on(
             .or_default()
             .push(ImMessageAttachmentDto {
                 id: a.id,
-                has_thumb: attachment_has_thumb(&a.mime),
+                has_thumb: has_thumbnail_mime(&a.mime),
                 name: a.name,
                 mime: a.mime,
                 size: a.size_bytes,

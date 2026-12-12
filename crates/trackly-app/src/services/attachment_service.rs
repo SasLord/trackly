@@ -13,7 +13,7 @@ use rusqlite::OptionalExtension;
 use trackly_core::auth::{Identity, Role};
 use trackly_core::domain::attachments::{
     sanitize_file_name, ParentKind, RejectCode, DEFAULT_MAX_BYTES, IM_DRAFT_MAX_FILES,
-    MAX_BYTES_CEILING, SETTING_MAX_BYTES,
+    MAX_BYTES_CEILING, PHOTO_MIMES, SETTING_MAX_BYTES,
 };
 use trackly_core::error::AppError;
 use trackly_core::primitives::clock::Clock;
@@ -39,8 +39,6 @@ const INLINE_MIMES: [&str; 5] = [
     "image/gif",
     "application/pdf",
 ];
-/// MIME types that get a thumbnail.
-const PHOTO_MIMES: [&str; 4] = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 
 /// Parent object reference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

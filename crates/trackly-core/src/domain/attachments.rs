@@ -30,6 +30,16 @@ pub enum ParentKind {
 /// Максимум живых файлов черновика пары (пользователь, беседа) (D-02).
 pub const IM_DRAFT_MAX_FILES: usize = 10;
 
+/// MIME-типы фото, для которых загрузка строит миниатюру. Единый список для загрузки и для
+/// признака `has_thumb` у вложений сообщения чата (IN-02 ревью фазы 49).
+pub const PHOTO_MIMES: [&str; 4] = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+
+/// Есть ли у вложения с этим MIME миниатюра.
+#[must_use]
+pub fn has_thumbnail_mime(mime: &str) -> bool {
+    PHOTO_MIMES.contains(&mime)
+}
+
 impl ParentKind {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -107,6 +117,16 @@ pub fn sanitize_file_name(raw: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thumbnail_mimes_are_photos_only() {
+        for m in ["image/jpeg", "image/png", "image/webp", "image/gif"] {
+            assert!(has_thumbnail_mime(m), "{m}");
+        }
+        for m in ["image/heic", "application/pdf", "text/plain", ""] {
+            assert!(!has_thumbnail_mime(m), "{m}");
+        }
+    }
 
     #[test]
     fn parent_kind_roundtrip() {
