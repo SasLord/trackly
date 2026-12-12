@@ -122,6 +122,16 @@ export function canSendDoc(
   return (plainLen ?? plainLength(body)) <= COMPOSER_MAX_CHARS;
 }
 
+/**
+ * Нейтральный текст под полем, когда редактор отклонил ввод или вставку по лимиту документа
+ * (WR-06): без него большая вставка просто «не происходит».
+ */
+export function limitText(reason: 'depth' | 'nodes'): string {
+  return reason === 'depth'
+    ? 'Слишком глубокая вложенность: вставка не выполнена'
+    : 'Слишком много элементов: вставка не выполнена';
+}
+
 /** Что сейчас происходит: открыт ли список подсказок и панель «Aa» (G-2: режим = панель). */
 export interface ComposerHintContext {
   suggestOpen: boolean;

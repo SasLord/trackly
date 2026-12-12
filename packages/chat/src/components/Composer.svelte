@@ -15,6 +15,7 @@
     hintAccent,
     counterText,
     COMPOSER_MAX_CHARS,
+    limitText,
   } from '../policies/composerKeys';
   import { bodyToDoc, editorJsonToBody } from '../policies/draftDoc';
   import { chatDrafts, setDoc } from '../stores/drafts.svelte';
@@ -76,6 +77,8 @@
    * нельзя, иначе уйдёт не то, что на экране, а поле очистится.
    */
   let liveInvalid = $state(false);
+  /** Редактор отклонил ввод/вставку по лимиту документа (WR-06); снимается следующей правкой. */
+  let limitNote: string | null = $state(null);
   let emojiOpen = $state(false);
   let maxH = $state(240);
   let composerEl: HTMLDivElement | undefined = $state();
@@ -125,6 +128,7 @@
 
   function onDoc(json: unknown): void {
     liveLen = [...plainProjection(JSON.stringify({ v: 1, doc: json }))].length;
+    limitNote = null;
     const r = editorJsonToBody(json);
     // Слишком длинное показывает свой текст (over); прочие отказы — нейтральный.
     liveInvalid = !r.ok;
@@ -233,6 +237,7 @@
           {disabled}
           {initialDoc}
           {onDoc}
+          onLimit={(reason) => (limitNote = limitText(reason))}
           onState={(s) => (edState = s)}
           onReady={(a) => (api = a)}
           onSubmit={submit}
@@ -318,6 +323,8 @@
     <span class="hint" class:accent>{hint}</span>
     {#if over}
       <span class="count over" role="status">Слишком длинное сообщение</span>
+    {:else if limitNote}
+      <span class="count over" role="status">{limitNote}</span>
     {:else if liveInvalid}
       <span class="count over" role="alert">{SEND_PREPARE_ERROR}</span>
     {:else if chatPending.sendError}

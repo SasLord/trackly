@@ -30,7 +30,8 @@
 //        composerHint/hintAccent и вешает class:accent. Проверяется ТОЛЬКО проводка; живое поведение
 //        Enter, IME и раскладок закрывает UAT-план 49-23.
 //   [S17] CR-02 проводка текстом: Composer отмечает отказ зеркала по ЖИВОМУ документу (liveInvalid)
-//        в onDoc до выхода, передаёт его в canSendDoc и показывает нейтральный текст;
+//        в onDoc до выхода, передаёт его в canSendDoc и показывает нейтральный текст; WR-06:
+//        Composer передаёт Editor onLimit и показывает limitText;
 //   [S18] WR-01: linkWordBefore (настоящий плагин, EditorState из схемы редактора) делает последнее
 //        слово ссылкой, а Editor зовёт его в ветке send ДО onSubmit (порядок, а не наличие);
 //   [S19] WR-03: buildSendWire снимает блоки attachment тела и картинки вне готовых чипов (уходят
@@ -709,6 +710,13 @@ async function runCases(overrides) {
   );
   expect(
     'S15',
+    ck.limitText('depth') !== ck.limitText('nodes') &&
+      ck.limitText('depth').length > 0 &&
+      ck.limitText('nodes').length > 0,
+    'WR-06: нет текста отказа по лимиту документа',
+  );
+  expect(
+    'S15',
     ck.canSendDoc(docBody, 0, 12, true) === false && ck.canSendDoc(docBody, 2, 12, true) === false,
     'CR-02: живой документ отвергнут зеркалом, а отправка разрешена (уйдёт устаревшее тело)',
   );
@@ -772,6 +780,12 @@ async function runCases(overrides) {
     'S17',
     /liveInvalid = !r\.ok;\s*if \(!r\.ok\) return;/.test(onDocBody),
     'onDoc не отмечает отказ зеркала ДО выхода',
+  );
+  expect(
+    'S17',
+    /onLimit=\{\(reason\) => \(limitNote = limitText\(reason\)\)\}/.test(cmpSrc) &&
+      /\{:else if limitNote\}\s*<span[^>]*>\{limitNote\}/.test(cmpSrc),
+    'WR-06: Composer не передаёт onLimit в Editor или не показывает отказ',
   );
   expect(
     'S17',
@@ -1289,6 +1303,20 @@ const MUTANTS = [
     from: '  if (it.replyTarget !== null) restoreReply(it.conversationId, it.replyTarget);\n',
     to: '',
     expect: 'S20',
+  },
+  {
+    name: 'WR-06: Composer без onLimit',
+    file: '../../packages/chat/src/components/Composer.svelte',
+    from: '          onLimit={(reason) => (limitNote = limitText(reason))}\n',
+    to: '',
+    expect: 'S17',
+  },
+  {
+    name: 'WR-06: limitText пустой',
+    file: KEY,
+    from: "    ? 'Слишком глубокая вложенность: вставка не выполнена'",
+    to: "    ? ''",
+    expect: 'S15',
   },
   {
     name: 'черновик-документ пишется как text',
