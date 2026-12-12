@@ -859,10 +859,37 @@ function runMentionCases(mod) {
   );
   const ids = f(team, 'пет', { canMentionAll: false }).map((i) => i.userId);
   eq('userId у участника', ids, [2]);
+  // WR-09: право на «@все» — Автор или администратор, как на сервере.
+  const can = mod.canMentionAllFor;
+  if (typeof can !== 'function')
+    return [...bad, 'C: mentionList.ts не экспортирует canMentionAllFor'];
+  const roles = [
+    { userId: 1, role: 'creator' },
+    { userId: 2, role: 'member' },
+  ];
+  eq('Автор вправе', can(roles, 1, false), true);
+  eq('участник не вправе', can(roles, 2, false), false);
+  eq('администратор-участник вправе', can(roles, 2, true), true);
+  eq('до входа не вправе', can(roles, null, false), false);
+  const edSrc = fs.readFileSync(path.join(CHAT_ROOT, 'src/editor/Editor.svelte'), 'utf8');
+  if (
+    !/canAll = canMentionAllFor\(list, me, getChatHost\(\)\.isAdmin\?\.\(\) === true\);/.test(edSrc)
+  )
+    bad.push('C: Editor не берёт право «@все» из canMentionAllFor с ролью хоста (WR-09)');
   return bad;
 }
 
 const MENTION_MUTANTS = [
+  {
+    name: 'C: WR-09 администратор не вправе писать @все',
+    anchor: '  if (isAdmin) return true;\n',
+    to: '',
+  },
+  {
+    name: 'C: WR-09 любой участник вправе писать @все',
+    anchor: "members.some((m) => m.userId === me && m.role === 'creator')",
+    to: 'members.some((m) => m.userId === me)',
+  },
   {
     name: 'C: фильтр активности снят',
     anchor: '    if (m.left === true || m.disabled === true) continue;\n',

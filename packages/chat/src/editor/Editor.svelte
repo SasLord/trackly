@@ -36,7 +36,12 @@
   import { attachmentUrl } from '@trackly/attachments/api';
   import { byChar, normalizeEmojiChar, svgUrl, type EmojiItem } from '../emoji/emojiSet';
   import { composerKeyAction } from '../policies/composerKeys';
-  import { MENTION_ALL_LABEL, type MentionItem, type MentionMember } from '../policies/mentionList';
+  import {
+    canMentionAllFor,
+    MENTION_ALL_LABEL,
+    type MentionItem,
+    type MentionMember,
+  } from '../policies/mentionList';
   import { getChatHost } from '../host';
   import { fetchMembers } from '../stores/membership.svelte';
   import { useEmoji } from '../stores/emojiRecent.svelte';
@@ -300,7 +305,7 @@
       void fetchMembers(conversationId).then((list) => {
         if (!alive || list === null) return;
         members = list.map((m) => ({ userId: m.userId, fullName: m.fullName }));
-        canAll = list.some((m) => m.userId === me && m.role === 'creator');
+        canAll = canMentionAllFor(list, me, getChatHost().isAdmin?.() === true);
       });
     }
 

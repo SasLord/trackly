@@ -19,6 +19,19 @@ export const MENTION_LIMIT = 6;
 export const MENTION_ALL_LABEL = 'все';
 export const MENTION_EMPTY_TEXT = 'Нет такого участника';
 
+/**
+ * Вправе ли текущий пользователь писать «@все» (WR-09): Автор комнаты или администратор, как
+ * решает сервер (`im_service.rs`, `caller_is_admin`). Подсказка клиента — граница на сервере.
+ */
+export function canMentionAllFor(
+  members: readonly { userId: number; role?: string }[],
+  me: number | null,
+  isAdmin: boolean,
+): boolean {
+  if (isAdmin) return true;
+  return me !== null && members.some((m) => m.userId === me && m.role === 'creator');
+}
+
 function norm(s: string): string {
   return s.toLowerCase().replaceAll('ё', 'е').trim();
 }

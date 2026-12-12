@@ -23,6 +23,7 @@ export function installChatHost(): void {
   setChatHost({
     call: (name, args) => apiCall(name, args as Record<string, unknown>),
     userId: () => authStore.user?.id ?? null,
+    isAdmin: () => authStore.user?.role === 'admin',
     now: () => Math.floor(Date.now() / 1000),
     onUnauthorized: () => {
       authStore.user = null;

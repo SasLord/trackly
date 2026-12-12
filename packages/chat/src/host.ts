@@ -14,6 +14,8 @@ export interface ChatHost {
   openExternal?(url: string): void;
   /** Показать путь UNC/file в Проводнике (Link, Фаза 51); ничего не запускает. Необязателен. */
   openPath?(path: string): void;
+  /** Текущий пользователь — администратор (вправе писать «@все», WR-09). Необязателен. */
+  isAdmin?(): boolean;
 }
 
 let host: ChatHost | null = null;
