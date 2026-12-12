@@ -10,21 +10,32 @@
 //   [L2] хвостовая пунктуация срезается ДО проверки: «\\srv\.» -> null, «https://…/a).» -> без хвоста;
 //   [L3] needsLinkConfirm: UNC/file:// всегда, http/https/mailto — при несовпадении видимого адреса;
 //   [L4] classifyHref по видам;
+//   [L5] открытие ссылки в рекурсивном DocView (CR-01): render/linkOpen.ts исполняется по цепочке
+//        экземпляров doc -> paragraph -> text; клик/Enter по UNC, file://, подменённой и недопустимой
+//        ссылке из экземпляра `text` открывает окно КОРНЯ, а не локальное состояние потомка;
+//   [L6] проводка DocView.svelte (текст без комментариев): окно LinkConfirm только в `{#if root}` и
+//        читает состояние корня; потомкам уходит ctx={childCtx} с openConfirm: opener; opener —
+//        confirmOpener(root, openOwn, ctx.openConfirm); обработчики ссылок зовут opener, а не
+//        пишут confirmHref; confirmHref пишут только openOwn и onClose окна.
 //   [P1..P9] cleanPastedHtml: комментарии и условные блоки, o:p, style/script/meta, картинки,
 //        таблицы, списки Word, атрибуты, опасные ссылки, внутренняя вставка.
 // Ограничение: ProseMirror-плагин linkify, paste.ts и реальный буфер WebView — только в приложении
 // (UNVERIFIED до живой UAT плана 17); здесь доказана чистая логика, которой они пользуются.
+// L6 — текстовая проверка проводки (DOM-стенда для .svelte в проекте нет): вместе с L5 она держит
+// путь «клик в некорневом DocView -> окно корня»; открытие окна в WebView проверяет живая UAT.
 //
 // Usage: node scripts/check-chat-linkify-editor.mjs [--selftest]
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { gateMain, installHarness, pkgUrl } from './_rune-harness.mjs';
+import { gateMain, installHarness, pkgUrl, UI } from './_rune-harness.mjs';
 
 const TAG = '[check-chat-linkify-editor]';
 const LP = '../../packages/chat/src/policies/linkPolicy.ts';
 const PC = '../../packages/chat/src/policies/pasteClean.ts';
+const LO = '../../packages/chat/src/render/linkOpen.ts';
+const DV = '../../packages/chat/src/render/DocView.svelte';
 const FIXTURE = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   '../../scripts/fixtures/chat-doc/cases.json',
@@ -188,6 +199,115 @@ async function runCases(overrides) {
     pc.isInternalPaste('<p data-pm-slice="1 1 []">x</p>') && !pc.isInternalPaste('<p>x</p>'),
     'isInternalPaste не узнаёт копирование внутри редактора',
   );
+  // L5: открытие ссылки по цепочке экземпляров DocView (CR-01)
+  const lo = await import(pkgUrl('chat', 'render/linkOpen.ts'));
+  const chain = () => {
+    const st = { root: null, para: null, text: null };
+    const oRoot = lo.confirmOpener(true, (h) => (st.root = h), undefined);
+    const oPara = lo.confirmOpener(false, (h) => (st.para = h), oRoot);
+    const oText = lo.confirmOpener(false, (h) => (st.text = h), oPara);
+    return { st, oText };
+  };
+  const ev = (key) => ({
+    key,
+    prevented: false,
+    preventDefault() {
+      this.prevented = true;
+    },
+  });
+  for (const [href, visible, why] of [
+    ['\\\\srv-demo\\share', 'x', 'UNC'],
+    ['file://srv-demo/share/a.txt', 'Общая папка', 'file://'],
+    ['https://srv-demo.example/a', 'docs.example.org', 'подмена домена'],
+    ['javascript:x', 'x', 'недопустимый адрес'],
+  ]) {
+    const { st, oText } = chain();
+    const e = ev();
+    const ext = [];
+    lo.activateLink(e, href, visible, oText, (u) => ext.push(u));
+    expect(
+      'L5',
+      st.root === href && st.para === null && st.text === null,
+      `клик (${why}) из экземпляра text: окно корня ${JSON.stringify(st.root)}, потомки ${JSON.stringify([st.para, st.text])}`,
+    );
+    expect(
+      'L5',
+      e.prevented && ext.length === 0,
+      `клик (${why}): переход не погашен или открыт хостом`,
+    );
+    const k = chain();
+    const ke = ev('Enter');
+    lo.keyActivateLink(ke, href, k.oText);
+    expect('L5', k.st.root === href && ke.prevented, `Enter (${why}) не открывает окно корня`);
+    const k2 = chain();
+    lo.keyActivateLink(ev('a'), href, k2.oText);
+    expect('L5', k2.st.root === null, `клавиша «a» (${why}) открыла окно`);
+  }
+  {
+    const { st, oText } = chain();
+    const e = ev();
+    const ext = [];
+    lo.activateLink(e, 'https://srv-demo.example/a', 'документация', oText, (u) => ext.push(u));
+    expect(
+      'L5',
+      st.root === null && e.prevented && ext.join() === 'https://srv-demo.example/a',
+      'обычная web-ссылка: ждали открытие хостом без окна',
+    );
+    const e2 = ev();
+    lo.activateLink(e2, 'https://srv-demo.example/a', 'документация', oText, undefined);
+    expect('L5', !e2.prevented && st.root === null, 'без хоста web-ссылка не уходит браузеру');
+  }
+
+  // L6: проводка DocView.svelte (комментарии отбрасываются)
+  const dvPath = path.resolve(UI, 'src', DV);
+  const dv = (overrides[dvPath] ?? [])
+    .reduce((t, [a, b]) => t.replace(a, b), fs.readFileSync(dvPath, 'utf8'))
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .split('\n')
+    .filter((l) => !/^\s*\/\//.test(l))
+    .join('\n');
+  expect(
+    'L6',
+    /\{#if root\}\s*<LinkConfirm href=\{confirmHref\}/.test(dv) &&
+      (dv.match(/<LinkConfirm\b/g) ?? []).length === 1,
+    'LinkConfirm не в {#if root} или читает не состояние корня',
+  );
+  expect(
+    'L6',
+    /const opener = \$derived\(confirmOpener\(root, openOwn, ctx\.openConfirm\)\);/.test(dv),
+    'opener не из confirmOpener(root, openOwn, ctx.openConfirm)',
+  );
+  expect(
+    'L6',
+    /const childCtx = \$derived\(\{[^}]*\bopenConfirm: opener\b[^}]*\}\)/.test(dv),
+    'childCtx не передаёт потомкам openConfirm: opener',
+  );
+  const dvUses = [...dv.matchAll(/<DocView\b[^>]*>/g)].map((m) => m[0]);
+  expect(
+    'L6',
+    dvUses.length > 0 && dvUses.every((u) => /\bctx=\{childCtx\}/.test(u)),
+    `потомки DocView не получают ctx={childCtx}: ${dvUses.join(' | ')}`,
+  );
+  const writes = [...dv.matchAll(/(?<!let )\bconfirmHref\s*=(?!=)/g)].length;
+  expect(
+    'L6',
+    writes === 2 &&
+      /const openOwn: OpenConfirm = \(h\) => \(confirmHref = h\);/.test(dv) &&
+      /onClose=\{\(\) => \(confirmHref = null\)\}/.test(dv),
+    `confirmHref пишется не только в openOwn и onClose (${writes} записей)`,
+  );
+  expect(
+    'L6',
+    /activateLink\(e, href, visible, opener\b/.test(dv) &&
+      /onclick=\{\(e\) => openLink\(e, href, /.test(dv),
+    'клик по ссылке с href не идёт через activateLink(…, opener)',
+  );
+  expect(
+    'L6',
+    /onclick=\{\(\) => opener\(href\)\}/.test(dv) &&
+      /onkeydown=\{\(e\) => keyActivateLink\(e, href, opener\)\}/.test(dv),
+    'ссылка без href (UNC/file) не открывает окно через opener',
+  );
   return bad;
 }
 
@@ -226,6 +346,62 @@ const MUTANTS = [
     from: '  return normalizeAddress(visibleText) !== normalizeAddress(href);',
     to: '  return false;',
     expect: 'L3',
+  },
+  {
+    name: 'CR-01: некорневой экземпляр открывает своё окно',
+    file: LO,
+    from: '  return inherited ?? own;',
+    to: '  return own;',
+    expect: 'L5',
+  },
+  {
+    name: 'CR-01: клик с подтверждением не открывает окно',
+    file: LO,
+    from: '    e.preventDefault();\n    open(href);\n    return;\n',
+    to: '    e.preventDefault();\n    return;\n',
+    expect: 'L5',
+  },
+  {
+    name: 'CR-01: Enter не открывает окно',
+    file: LO,
+    from: "  if (e.key !== 'Enter' && e.key !== ' ') return;\n  e.preventDefault();\n  open(href);",
+    to: "  if (e.key !== 'Enter' && e.key !== ' ') return;\n  e.preventDefault();",
+    expect: 'L5',
+  },
+  {
+    name: 'CR-01: потомки без openConfirm в ctx',
+    file: DV,
+    from: ', openConfirm: opener });',
+    to: ' });',
+    expect: 'L6',
+  },
+  {
+    name: 'CR-01: исходный дефект — opener всегда свой',
+    file: DV,
+    from: 'const opener = $derived(confirmOpener(root, openOwn, ctx.openConfirm));',
+    to: 'const opener = openOwn;',
+    expect: 'L6',
+  },
+  {
+    name: 'CR-01: клик по ссылке пишет локальное состояние',
+    file: DV,
+    from: 'activateLink(e, href, visible, opener, ',
+    to: 'activateLink(e, href, visible, openOwn, ',
+    expect: 'L6',
+  },
+  {
+    name: 'CR-01: UNC-ссылка пишет confirmHref напрямую',
+    file: DV,
+    from: 'onclick={() => opener(href)}',
+    to: 'onclick={() => (confirmHref = href)}',
+    expect: 'L6',
+  },
+  {
+    name: 'CR-01: окно не только в корне',
+    file: DV,
+    from: '{#if root}\n  <LinkConfirm',
+    to: '{#if !root}\n  <LinkConfirm',
+    expect: 'L6',
   },
   {
     name: 'комментарии не удаляются',

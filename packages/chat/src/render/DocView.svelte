@@ -1,11 +1,12 @@
 <script lang="ts">
   import { getChatHost } from '../host';
   import { byChar, normalizeEmojiChar, svgUrl } from '../emoji/emojiSet';
-  import { classifyHref, needsLinkConfirm } from '../policies/linkPolicy';
+  import { classifyHref } from '../policies/linkPolicy';
   import type { ImMessageAttachment } from '../types';
   import CodeBlockView from './CodeBlockView.svelte';
   import DocView from './DocView.svelte';
   import LinkConfirm from './LinkConfirm.svelte';
+  import { activateLink, confirmOpener, keyActivateLink, type OpenConfirm } from './linkOpen';
   import MessageMedia from './MessageMedia.svelte';
 
   // Рендер документа сообщения (RTE-01..05, 07, 08). Только привязки атрибутов Svelte и текстовые
@@ -22,13 +23,19 @@
     conversationId: number;
     /** 1-3 эмодзи без текста: рисуем крупно. */
     bigEmoji: boolean;
+    /** Открыть окно подтверждения корня (CR-01): у потомков своё окно не рисуется. */
+    openConfirm: OpenConfirm;
   }
 
   let {
     node,
     ctx,
     root = true,
-  }: { node: Obj; ctx: Omit<Ctx, 'bigEmoji'> & { bigEmoji?: boolean }; root?: boolean } = $props();
+  }: {
+    node: Obj;
+    ctx: Omit<Ctx, 'bigEmoji' | 'openConfirm'> & { bigEmoji?: boolean; openConfirm?: OpenConfirm };
+    root?: boolean;
+  } = $props();
 
   const kind = $derived(typeof node['type'] === 'string' ? (node['type'] as string) : '');
   const attrs = $derived(
@@ -71,8 +78,13 @@
     return !other && emoji >= 1 && emoji <= 3;
   }
 
+  // Окно подтверждения ссылки рисуется только в корне; потомки открывают его через ctx (CR-01).
+  let confirmHref = $state<string | null>(null);
+  const openOwn: OpenConfirm = (h) => (confirmHref = h);
+  const opener = $derived(confirmOpener(root, openOwn, ctx.openConfirm));
+
   const big = $derived(root ? onlyFewEmoji(node) : (ctx.bigEmoji ?? false));
-  const childCtx = $derived({ ...ctx, bigEmoji: big });
+  const childCtx = $derived({ ...ctx, bigEmoji: big, openConfirm: opener });
 
   /** id медиа-узлов корня: image внутри текста, attachment блоками в конце. */
   function mediaIds(doc: Obj, type: string): number[] {
@@ -90,26 +102,9 @@
   }
   const blockIds = $derived(root ? mediaIds(node, 'attachment') : []);
 
-  let confirmHref = $state<string | null>(null);
-
   function openLink(e: Event, href: string, visible: string) {
-    const k = classifyHref(href);
-    if (needsLinkConfirm(href, visible)) {
-      e.preventDefault();
-      confirmHref = href;
-      return;
-    }
     const h = getChatHost();
-    if ((k === 'web' || k === 'mail') && h.openExternal) {
-      e.preventDefault();
-      h.openExternal(href);
-    }
-  }
-
-  function keyOpen(e: KeyboardEvent, href: string) {
-    if (e.key !== 'Enter' && e.key !== ' ') return;
-    e.preventDefault();
-    confirmHref = href;
+    activateLink(e, href, visible, opener, h.openExternal?.bind(h));
   }
 </script>
 
@@ -141,8 +136,8 @@
           role="link"
           tabindex="0"
           title={href}
-          onclick={() => (confirmHref = href)}
-          onkeydown={(e) => keyOpen(e, href)}>{@render marked(t, ms, i + 1)}</span
+          onclick={() => opener(href)}
+          onkeydown={(e) => keyActivateLink(e, href, opener)}>{@render marked(t, ms, i + 1)}</span
         >
       {/if}
     {:else}{@render marked(t, ms, i + 1)}{/if}
