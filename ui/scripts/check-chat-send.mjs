@@ -33,6 +33,8 @@
 //        в onDoc до выхода, передаёт его в canSendDoc и показывает нейтральный текст;
 //   [S18] WR-01: linkWordBefore (настоящий плагин, EditorState из схемы редактора) делает последнее
 //        слово ссылкой, а Editor зовёт его в ветке send ДО onSubmit (порядок, а не наличие);
+//   [S19] WR-03: buildSendWire снимает блоки attachment тела и картинки вне готовых чипов (уходят
+//        только живые файлы); mergeRestore не возвращает в поле невидимые блоки attachment;
 //   [S14] markdown-сокращения (D-08): у bold/italic/code/strike/списков/heading/blockquote/codeBlock
 //        есть addInputRules (настоящий buildExtensions, разворот StarterKit).
 // Ограничение: настоящая сеть, WebSocket и localStorage — только в приложении (UNVERIFIED до Плана 33).
@@ -775,6 +777,37 @@ async function runCases(overrides) {
     'отказ зеркала по живому документу не показан',
   );
 
+  // S19: невидимые блоки attachment и картинки удалённых чипов (WR-03)
+  {
+    const img = (id) => ({ type: 'image', attrs: { attachmentId: id } });
+    const att = (id) => ({ type: 'attachment', attrs: { attachmentId: id } });
+    const body = JSON.stringify({
+      v: 1,
+      doc: {
+        type: 'doc',
+        content: [
+          { type: 'paragraph', content: [{ type: 'text', text: 'а' }, img(98), img(5)] },
+          att(99),
+        ],
+      },
+    });
+    const w = dd.buildSendWire(body, [5, 6]);
+    const ids = w.ok ? w.attachmentIds.join() : `отказ ${w.reason}`;
+    expect('S19', ids === '5,6', `в отправку ушли файлы ${ids}, ждали только живые чипы 5,6`);
+    const restored = dd.mergeRestore(w.ok ? w.wire : body, '');
+    expect(
+      'S19',
+      !restored.includes('"attachment"') && restored.includes('"image"'),
+      `возвращённое тело несёт невидимые блоки attachment: ${restored}`,
+    );
+    const onlyChips = dd.buildSendWire('', [7]);
+    expect(
+      'S19',
+      onlyChips.ok && dd.mergeRestore(onlyChips.wire, '') === '',
+      'сообщение из одних чипов вернулось в поле непустым',
+    );
+  }
+
   // S18: автоссылка последнего слова перед Enter-отправкой (WR-01)
   {
     const lk = await import(pkgUrl('chat', 'editor/extensions/linkify.ts'));
@@ -1175,6 +1208,27 @@ const MUTANTS = [
     from: '  view.dispatch(view.state.tr.addMark(start, end, link.create({ href })));',
     to: '  void start;',
     expect: 'S18',
+  },
+  {
+    name: 'WR-03: отправка без чистки медиа тела',
+    file: '../../packages/chat/src/policies/draftDoc.ts',
+    from: '  return toWireDoc(pruneMedia(bodyToDoc(body), new Set(attachmentIds)), { attachmentIds });',
+    to: '  return toWireDoc(bodyToDoc(body), { attachmentIds });',
+    expect: 'S19',
+  },
+  {
+    name: 'WR-03: картинка удалённого чипа остаётся',
+    file: '../../packages/chat/src/policies/draftDoc.ts',
+    from: "        if (typeof id !== 'number' || !keep.has(id)) continue;\n",
+    to: '',
+    expect: 'S19',
+  },
+  {
+    name: 'WR-03: возврат тела с блоками attachment',
+    file: '../../packages/chat/src/policies/draftDoc.ts',
+    from: '  const sent = dropAttachmentBlocks(sentRaw);',
+    to: '  const sent = sentRaw;',
+    expect: 'S19',
   },
   {
     name: 'черновик-документ пишется как text',

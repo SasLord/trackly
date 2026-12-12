@@ -80,9 +80,45 @@ export function editorJsonToBody(json: unknown): BodyResult {
   return { ok: false, reason: res.reason };
 }
 
-/** Обёртка для отправки: документ тела плюс файлы-чипы блоками `attachment` (через toWireDoc). */
+/**
+ * Документ без блоков `attachment` и (если задан `keep`) без картинок `image`, чьих файлов нет среди
+ * готовых чипов (WR-03). Блоки `attachment` в редакторе невидимы (рисуются пустым div): они попадают
+ * туда только из возвращённого тела отправки, а при отправке их заново дописывают чипы. Картинка
+ * удалённого крестиком чипа ссылается на стёртый файл: сервер отверг бы каждую следующую отправку.
+ */
+function pruneMedia(node: Obj, keep: ReadonlySet<number> | null): Obj {
+  if (!Array.isArray(node['content'])) return node;
+  const content: unknown[] = [];
+  for (const c of node['content'] as unknown[]) {
+    if (isObj(c)) {
+      if (c['type'] === 'attachment') continue;
+      if (c['type'] === 'image' && keep !== null) {
+        const a = c['attrs'];
+        const id = isObj(a) ? a['attachmentId'] : null;
+        if (typeof id !== 'number' || !keep.has(id)) continue;
+      }
+      content.push(pruneMedia(c, keep));
+    } else {
+      content.push(c);
+    }
+  }
+  return { ...node, content };
+}
+
+/** Тело без невидимых блоков `attachment` (WR-03); простой текст — как есть. */
+function dropAttachmentBlocks(body: string): string {
+  const w = parseWire(body);
+  if (!w) return body;
+  const r = editorJsonToBody(pruneMedia(w.doc, null));
+  return r.ok ? r.body : body;
+}
+
+/**
+ * Обёртка для отправки: документ тела плюс файлы-чипы блоками `attachment` (через toWireDoc).
+ * Блоки и картинки вне готовых чипов из тела снимаются (WR-03): уходят только живые файлы.
+ */
 export function buildSendWire(body: string, attachmentIds: number[]): WireResult {
-  return toWireDoc(bodyToDoc(body), { attachmentIds });
+  return toWireDoc(pruneMedia(bodyToDoc(body), new Set(attachmentIds)), { attachmentIds });
 }
 
 /** Текст проекции: превью сайдбара, оптимистичная строка, счётчик. Простой текст — как есть. */
@@ -100,7 +136,11 @@ export function plainLength(body: string): number {
  * Склейка возвращаемого неотправленного тела с набранным за это время. Два простых текста —
  * прежняя `restoreText`; если хоть одно тело документ — абзацы склеиваются в один документ.
  */
-export function mergeRestore(sent: string, current: string): string {
+export function mergeRestore(sentRaw: string, currentRaw: string): string {
+  // Возвращённое тело отправки несёт чипы блоками attachment: в редакторе они невидимы и
+  // неудаляемы, а чипы восстанавливаются сами (WR-03).
+  const sent = dropAttachmentBlocks(sentRaw);
+  const current = dropAttachmentBlocks(currentRaw);
   if (!isWireBody(sent) && !isWireBody(current)) return restoreText(sent, current);
   if (sent === current || sent === '') return current;
   if (current === '') return sent;
