@@ -46,7 +46,7 @@
   import { EmojiSystem } from './extensions/emojiSystem';
   import { AttachmentImage } from './extensions/image';
   import { Limits } from './extensions/limits';
-  import { Linkify } from './extensions/linkify';
+  import { Linkify, linkWordBefore } from './extensions/linkify';
   import { mentionSuggestExtension, openMentionList } from './extensions/mentionSuggest';
   import { Paste } from './extensions/paste';
   import { PhysicalKeys } from './extensions/physicalKeys';
@@ -368,6 +368,8 @@
           });
           if (action === 'send' && !view.composing) {
             event.preventDefault();
+            // Автоссылка по Enter (D-09) для последнего слова: плагин Linkify сюда не дойдёт (WR-01).
+            if (view.state.selection.empty) linkWordBefore(view, view.state.selection.from);
             onSubmit();
             return true;
           }

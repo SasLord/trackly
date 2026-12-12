@@ -32,8 +32,12 @@ function linkWords(
   }
 }
 
-/** Слово, оканчивающееся в позиции `at` (курсор), превращается в ссылку, если оно допустимо. */
-function linkWordBefore(view: EditorView, at: number): void {
+/**
+ * Слово, оканчивающееся в позиции `at` (курсор), превращается в ссылку, если оно допустимо.
+ * Экспорт для Editor.svelte: Enter-отправку ловит handleKeyDown из editorProps, а он идёт РАНЬШЕ
+ * плагинов, так что плагин ниже последнее слово перед отправкой не увидит (WR-01).
+ */
+export function linkWordBefore(view: EditorView, at: number): void {
   const link = view.state.schema.marks.link;
   if (link === undefined || view.composing) return;
   const $pos = view.state.doc.resolve(at);

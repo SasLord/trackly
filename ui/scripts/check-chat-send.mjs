@@ -31,6 +31,8 @@
 //        Enter, IME и раскладок закрывает UAT-план 49-23.
 //   [S17] CR-02 проводка текстом: Composer отмечает отказ зеркала по ЖИВОМУ документу (liveInvalid)
 //        в onDoc до выхода, передаёт его в canSendDoc и показывает нейтральный текст;
+//   [S18] WR-01: linkWordBefore (настоящий плагин, EditorState из схемы редактора) делает последнее
+//        слово ссылкой, а Editor зовёт его в ветке send ДО onSubmit (порядок, а не наличие);
 //   [S14] markdown-сокращения (D-08): у bold/italic/code/strike/списков/heading/blockquote/codeBlock
 //        есть addInputRules (настоящий buildExtensions, разворот StarterKit).
 // Ограничение: настоящая сеть, WebSocket и localStorage — только в приложении (UNVERIFIED до Плана 33).
@@ -773,6 +775,54 @@ async function runCases(overrides) {
     'отказ зеркала по живому документу не показан',
   );
 
+  // S18: автоссылка последнего слова перед Enter-отправкой (WR-01)
+  {
+    const lk = await import(pkgUrl('chat', 'editor/extensions/linkify.ts'));
+    const pmState = await import(
+      pathToFileURL(path.join(PKGS, 'chat/node_modules/@tiptap/pm/dist/state/index.js')).href
+    );
+    const schema = core.getSchema(sch.buildExtensions({ isRoom: true }));
+    const linkedAfter = (text) => {
+      const pmDoc = schema.nodeFromJSON({ type: 'doc', content: [para(text)] });
+      let st = pmState.EditorState.create({
+        schema,
+        doc: pmDoc,
+        selection: pmState.TextSelection.atEnd(pmDoc),
+      });
+      const view = {
+        get state() {
+          return st;
+        },
+        composing: false,
+        dispatch(tr) {
+          st = st.apply(tr);
+        },
+      };
+      lk.linkWordBefore(view, st.selection.from);
+      const out = [];
+      st.doc.descendants((n) => {
+        const m = n.marks?.find((x) => x.type.name === 'link');
+        if (n.isText && m) out.push(`${n.text}=${m.attrs.href}`);
+      });
+      return out.join('|');
+    };
+    expect(
+      'S18',
+      linkedAfter('смотри https://srv-demo.example/a') ===
+        'https://srv-demo.example/a=https://srv-demo.example/a',
+      `последнее слово не стало ссылкой: ${linkedAfter('смотри https://srv-demo.example/a')}`,
+    );
+    expect('S18', linkedAfter('C:\\x') === '', 'локальный путь стал ссылкой');
+    const sendBranch = edSrc.slice(edSrc.indexOf("if (action === 'send'"));
+    expect(
+      'S18',
+      /^if \(action === 'send' && !view\.composing\) \{[^}]*?linkWordBefore\(view, view\.state\.selection\.from\);\s*onSubmit\(\);/.test(
+        sendBranch,
+      ),
+      'Editor не ставит автоссылку ДО onSubmit в ветке send',
+    );
+  }
+
   scoped.resetUserScoped();
   stopDrafts();
   return bad;
@@ -1100,6 +1150,31 @@ const MUTANTS = [
     from: '    liveInvalid = !r.ok;\n',
     to: '',
     expect: 'S17',
+  },
+  {
+    name: 'WR-01: send без автоссылки последнего слова',
+    file: '../../packages/chat/src/editor/Editor.svelte',
+    from: '            if (view.state.selection.empty) linkWordBefore(view, view.state.selection.from);\n',
+    to: '',
+    expect: 'S18',
+  },
+  {
+    name: 'WR-01: перестановка — автоссылка после onSubmit',
+    file: '../../packages/chat/src/editor/Editor.svelte',
+    edits: [
+      [
+        '            if (view.state.selection.empty) linkWordBefore(view, view.state.selection.from);\n            onSubmit();\n',
+        '            onSubmit();\n            if (view.state.selection.empty) linkWordBefore(view, view.state.selection.from);\n',
+      ],
+    ],
+    expect: 'S18',
+  },
+  {
+    name: 'WR-01: linkWordBefore не ставит метку',
+    file: '../../packages/chat/src/editor/extensions/linkify.ts',
+    from: '  view.dispatch(view.state.tr.addMark(start, end, link.create({ href })));',
+    to: '  void start;',
+    expect: 'S18',
   },
   {
     name: 'черновик-документ пишется как text',
