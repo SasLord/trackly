@@ -24,6 +24,7 @@
     clearAfterSend as clearFiles,
     loadForConversation,
     readyIds,
+    refreshDraftFiles,
     startChatDraftFiles,
   } from '../stores/draftFiles.svelte';
   import { chatPending, clearSendError, send, SEND_PREPARE_ERROR } from '../stores/pending.svelte';
@@ -106,9 +107,13 @@
 
   function submit(): void {
     if (!sendable) return;
+    const ids = readyIds(conversationId);
     const id = send(conversationId, {
-      attachmentIds: readyIds(conversationId),
-      onSent: () => clearFiles(conversationId),
+      attachmentIds: ids,
+      // Снимаются только ушедшие файлы; добавленные после нажатия остаются (WR-04).
+      onSent: () => clearFiles(conversationId, ids),
+      // Сообщение забрала другая вкладка: чипы сверяются с сервером (WR-04).
+      onUnknown: () => void refreshDraftFiles(conversationId),
     });
     if (id === null) return;
     lastEmitted = '';

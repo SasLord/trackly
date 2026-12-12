@@ -75,6 +75,8 @@ export const SEND_PREPARE_ERROR = 'Не удалось подготовить с
 
 /** Что сделать, когда сообщение подтверждено сервером (очистить чипы файлов черновика). */
 const sentHooks = new Map<string, () => void>();
+/** Исход неизвестен (сообщение забрала другая вкладка): сверить чипы с сервером (WR-04). */
+const unknownHooks = new Map<string, () => void>();
 
 /** Снять показанную ошибку подготовки (начался новый ввод). */
 export function clearSendError(): void {
@@ -115,6 +117,7 @@ registerUserScopedReset(() => {
   reconcilePromise = null;
   chains.clear();
   sentHooks.clear();
+  unknownHooks.clear();
   chatPending.items = [];
   chatPending.sendError = null;
 });
@@ -266,6 +269,8 @@ async function deliver(
     if (parseAppError(e).code === CLAIMED) {
       dropItem(item.clientMsgId);
       sentHooks.delete(item.clientMsgId);
+      unknownHooks.get(item.clientMsgId)?.();
+      unknownHooks.delete(item.clientMsgId);
       endSend(item.conversationId, item.sentStamp, false);
       return;
     }
@@ -280,6 +285,7 @@ async function deliver(
   if (message && typeof message === 'object') ingestLocal(message);
   sentHooks.get(item.clientMsgId)?.();
   sentHooks.delete(item.clientMsgId);
+  unknownHooks.delete(item.clientMsgId);
   // Ответ снимается, только если выбран всё тот же оригинал: новый выбор отправка не стирает.
   if (item.replyToId !== null && currentReplyId(item.conversationId) === item.replyToId) {
     clearReply(item.conversationId);
@@ -304,7 +310,7 @@ function enqueue(item: PendingMessage, ready?: Promise<void>): void {
  */
 export function send(
   conversationId: number,
-  opts: { attachmentIds?: number[]; onSent?: () => void } = {},
+  opts: { attachmentIds?: number[]; onSent?: () => void; onUnknown?: () => void } = {},
 ): string | null {
   const draft = peekText(conversationId);
   const ids = opts.attachmentIds ?? [];
@@ -331,6 +337,7 @@ export function send(
     return null;
   }
   if (opts.onSent) sentHooks.set(clientMsgId, opts.onSent);
+  if (opts.onUnknown) unknownHooks.set(clientMsgId, opts.onUnknown);
   const item: PendingMessage = {
     clientMsgId,
     conversationId,
@@ -360,6 +367,7 @@ export function discard(clientMsgId: string): void {
   const it = chatPending.items.find((m) => m.clientMsgId === clientMsgId);
   if (!it || it.status !== 'failed') return;
   sentHooks.delete(clientMsgId);
+  unknownHooks.delete(clientMsgId);
   dropItem(clientMsgId);
   storeRemove(uid(), [clientMsgId]);
   endSend(it.conversationId, it.sentStamp, true);

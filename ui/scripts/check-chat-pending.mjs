@@ -15,7 +15,8 @@
 //        awaitReconcile завершается по таймауту, если сети нет;
 //   [P8] возврат склеивается с набранным и с серверным черновиком; равные тексты не удваиваются.
 //   [P9] запись, которую держит другая открытая вкладка, в черновик не возвращается; запись,
-//        которую другая вкладка уже забрала, отсюда не уходит (WR-13).
+//        которую другая вкладка уже забрала, отсюда не уходит (WR-13), а её onUnknown зовётся
+//        ровно раз (сверка чипов файлов с сервером, WR-04 ревью фазы 49).
 // Ограничение: настоящая сеть и localStorage — только в приложении (UNVERIFIED до Плана 33).
 //
 // Usage: node scripts/check-chat-pending.mjs [--selftest]
@@ -293,7 +294,9 @@ async function runCases(overrides) {
   reset();
   await d.openDraft(A);
   d.setText(A, fx.textA);
-  const id9 = p.send(A);
+  let unknown9 = 0;
+  let sent9 = 0;
+  const id9 = p.send(A, { onUnknown: () => (unknown9 += 1), onSent: () => (sent9 += 1) });
   await until(() => p.chatPending.items[0]?.status === 'failed');
   await d.openDraft(B);
   const tab2 = await import(pkgUrl('chat', 'stores/pending.svelte.ts', '?tab=2'));
@@ -306,12 +309,24 @@ async function runCases(overrides) {
   await until(() => p.chatPending.items.length === 0, 500);
   expect('P9', !H.calls.some((c) => c.name === 'im_send'), 'забранная запись отправлена повторно');
   expect('P9', p.chatPending.items.length === 0, 'забранная запись осталась в ленте');
+  expect(
+    'P9',
+    unknown9 === 1 && sent9 === 0,
+    `забранная запись: onUnknown ${unknown9}, onSent ${sent9} — чипы не сверяются с сервером (WR-04)`,
+  );
 
   scoped.resetUserScoped();
   return bad;
 }
 
 const MUTANTS = [
+  {
+    name: 'WR-04: забранная запись не зовёт onUnknown',
+    file: PND,
+    from: '      unknownHooks.get(item.clientMsgId)?.();\n',
+    to: '',
+    expect: 'P9',
+  },
   {
     name: 'флаг вместо общего promise',
     file: PND,

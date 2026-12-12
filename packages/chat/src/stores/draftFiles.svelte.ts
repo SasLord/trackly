@@ -90,6 +90,14 @@ async function ensureMaxBytes(): Promise<void> {
 /** Перечитать серверный список файлов черновика беседы (D-03). Загружающиеся и ошибочные чипы остаются. */
 export async function loadForConversation(conversationId: number): Promise<void> {
   activeConversation = conversationId;
+  await refreshDraftFiles(conversationId);
+}
+
+/**
+ * Сверить чипы беседы с сервером, не меняя открытую беседу: сообщение доставила другая вкладка
+ * (WR-04), и id чипов могли уже уйти к сообщению.
+ */
+export async function refreshDraftFiles(conversationId: number): Promise<void> {
   const mine = epoch;
   try {
     const dto = await fetchDraftFiles(conversationId);
@@ -124,6 +132,12 @@ function startUpload(conv: number, key: string, file: globalThis.File): void {
     if (mine !== epoch) return;
     if (res.attachment) {
       retryFiles.delete(key);
+      // Чип убрали крестиком, пока файл грузился (WR-04): файл не должен остаться в im_draft и
+      // всплыть при следующем чтении, заняв слот лимита.
+      if (!chipsOf(conv).some((c) => c.key === key)) {
+        void attachments.remove(res.attachment.id).catch(() => {});
+        return;
+      }
       patchChip(conv, key, {
         attachmentId: res.attachment.id,
         state: 'ready',
@@ -152,7 +166,9 @@ export async function addFiles(conversationId: number, files: globalThis.File[])
   if (files.length === 0) return;
   await ensureMaxBytes();
   const { accepted, rejected } = checkAddFiles({
-    existing: chipsOf(conversationId).length,
+    // Слоты лимита занимают только живые файлы: чипы с ошибкой не загружены (WR-04).
+    existing: chipsOf(conversationId).filter((c) => c.state === 'uploading' || c.state === 'ready')
+      .length,
     incoming: files,
     maxBytes: chatDraftFiles.maxBytes,
   });
@@ -227,10 +243,17 @@ export function readyIds(conversationId: number): number[] {
     .map((c) => c.attachmentId as number);
 }
 
-/** После успешной отправки файлы уже у сообщения: чипы снимаются локально, без серверного удаления. */
-export function clearAfterSend(conversationId: number): void {
-  for (const c of chipsOf(conversationId)) retryFiles.delete(c.key);
-  setChips(conversationId, []);
+/**
+ * После успешной отправки файлы уже у сообщения: их чипы снимаются локально, без серверного
+ * удаления. Только `sentIds` — файлы, добавленные после нажатия «Отправить», в сообщение не
+ * вошли и остаются в черновике (WR-04).
+ */
+export function clearAfterSend(conversationId: number, sentIds: readonly number[]): void {
+  const sent = new Set(sentIds);
+  setChips(
+    conversationId,
+    chipsOf(conversationId).filter((c) => c.attachmentId === null || !sent.has(c.attachmentId)),
+  );
 }
 
 /** Подписка на ресинк: перечитать файлы открытой беседы. Вызывает монтирующий компонент/стор. */
