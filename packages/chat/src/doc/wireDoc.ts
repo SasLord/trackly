@@ -84,8 +84,19 @@ function pickAttrs(type: string, raw: unknown): Obj {
   return out;
 }
 
+/** Без управляющих символов, кроме табуляции и перевода строки: зеркало их отвергает (CR-02, `\v` из Word). */
+function dropControl(s: string): string {
+  let out = '';
+  for (const ch of s) {
+    const u = ch.codePointAt(0) ?? 0;
+    if ((u <= 0x1f && u !== 0x09 && u !== 0x0a) || u === 0x7f) continue;
+    out += ch;
+  }
+  return out;
+}
+
 function cleanText(s: string): string {
-  return stripSpoofing(s.replace(/\r\n?/g, '\n'));
+  return stripSpoofing(dropControl(s.replace(/\r\n?/g, '\n')));
 }
 
 interface Mark {
@@ -158,6 +169,9 @@ function cleanNode(v: unknown, seen: Seen): WNode | null {
     attrs['char'] = cleanText(attrs['char']);
   }
   if ((type === 'image' || type === 'attachment') && typeof attrs['attachmentId'] === 'number') {
+    // Копия картинки внутри поля (Ctrl+C/Ctrl+V) даёт второй узел с тем же id: зеркало отвергло
+    // бы документ целиком (dup_attachment, CR-02). Остаётся первый.
+    if (seen.media.includes(attrs['attachmentId'])) return null;
     seen.media.push(attrs['attachmentId']);
   }
   if (Object.keys(attrs).length > 0) node.attrs = attrs;

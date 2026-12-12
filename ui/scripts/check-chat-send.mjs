@@ -29,6 +29,8 @@
 //   [S16] проводка G-2 текстом: Editor передаёт toolbarOpen в composerKeyAction, Composer — в
 //        composerHint/hintAccent и вешает class:accent. Проверяется ТОЛЬКО проводка; живое поведение
 //        Enter, IME и раскладок закрывает UAT-план 49-23.
+//   [S17] CR-02 проводка текстом: Composer отмечает отказ зеркала по ЖИВОМУ документу (liveInvalid)
+//        в onDoc до выхода, передаёт его в canSendDoc и показывает нейтральный текст;
 //   [S14] markdown-сокращения (D-08): у bold/italic/code/strike/списков/heading/blockquote/codeBlock
 //        есть addInputRules (настоящий buildExtensions, разворот StarterKit).
 // Ограничение: настоящая сеть, WebSocket и localStorage — только в приложении (UNVERIFIED до Плана 33).
@@ -701,6 +703,11 @@ async function runCases(overrides) {
   );
   expect(
     'S15',
+    ck.canSendDoc(docBody, 0, 12, true) === false && ck.canSendDoc(docBody, 2, 12, true) === false,
+    'CR-02: живой документ отвергнут зеркалом, а отправка разрешена (уйдёт устаревшее тело)',
+  );
+  expect(
+    'S15',
     ck.counterText(17999) === null && ck.counterText(18400) === '18\u00a0400 / 20\u00a0000',
     'счётчик D-13',
   );
@@ -747,6 +754,23 @@ async function runCases(overrides) {
       /hintAccent\(\{[^}]*toolbarOpen: aaOpen/.test(cmpSrc) &&
       /class:accent(=\{accent\})?[ >]/.test(cmpSrc),
     'Composer не связывает подсказку с панелью «Aa»',
+  );
+  // CR-02: отказ зеркала по живому документу запрещает отправку и показывается.
+  const onDocBody = cmpSrc.slice(cmpSrc.indexOf('function onDoc('), cmpSrc.indexOf('$effect('));
+  expect(
+    'S17',
+    /canSendDoc\(value, readyCount, liveLen \?\? undefined, liveInvalid\)/.test(cmpSrc),
+    'Composer не передаёт liveInvalid в canSendDoc',
+  );
+  expect(
+    'S17',
+    /liveInvalid = !r\.ok;\s*if \(!r\.ok\) return;/.test(onDocBody),
+    'onDoc не отмечает отказ зеркала ДО выхода',
+  );
+  expect(
+    'S17',
+    /\{:else if liveInvalid\}\s*<span[^>]*role="alert"/.test(cmpSrc),
+    'отказ зеркала по живому документу не показан',
   );
 
   scoped.resetUserScoped();
@@ -1055,6 +1079,27 @@ const MUTANTS = [
     from: '  return (plainLen ?? plainLength(body)) <= COMPOSER_MAX_CHARS;',
     to: '  return true;',
     expect: 'S15',
+  },
+  {
+    name: 'CR-02: canSendDoc игнорирует отказ зеркала',
+    file: KEY,
+    from: '  if (liveInvalid) return false;\n',
+    to: '',
+    expect: 'S15',
+  },
+  {
+    name: 'CR-02: Composer не передаёт liveInvalid',
+    file: '../../packages/chat/src/components/Composer.svelte',
+    from: 'liveLen ?? undefined, liveInvalid),',
+    to: 'liveLen ?? undefined),',
+    expect: 'S17',
+  },
+  {
+    name: 'CR-02: onDoc не отмечает отказ',
+    file: '../../packages/chat/src/components/Composer.svelte',
+    from: '    liveInvalid = !r.ok;\n',
+    to: '',
+    expect: 'S17',
   },
   {
     name: 'черновик-документ пишется как text',

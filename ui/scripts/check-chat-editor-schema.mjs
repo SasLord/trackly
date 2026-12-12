@@ -206,6 +206,12 @@ const CASES = [
     ok: true,
     plainText: 'a\nb',
   },
+  {
+    id: 'одиночный CR — перевод строки, а не вычищенный управляющий',
+    json: doc(p(t('a\rb'))),
+    ok: true,
+    plainText: 'a\nb',
+  },
   { id: 'U+202A в тексте', json: doc(p(t('a\u202ab'))), ok: true, plainText: 'ab' },
   { id: 'U+3164 в тексте', json: doc(p(t('a\u3164b'))), ok: true, plainText: 'ab' },
   {
@@ -311,6 +317,22 @@ const CASES = [
     opts: { attachmentIds: [5, 7] },
     ok: true,
     attachmentIds: [7, 5],
+  },
+  {
+    id: 'CR-02: копия картинки внутри поля — второй узел image снимается',
+    json: doc(
+      p(t('a'), { type: 'image', attrs: { attachmentId: 9 } }),
+      p({ type: 'image', attrs: { attachmentId: 9 } }, t('b')),
+    ),
+    ok: true,
+    attachmentIds: [9],
+    plainText: 'a\nb',
+  },
+  {
+    id: 'CR-02: управляющие \\v \\f \\x01 из Word вычищаются, табуляция остаётся',
+    json: doc(p(t('a\u000bb\u000cc\u0001d\te'))),
+    ok: true,
+    plainText: 'abcd\te',
   },
   {
     id: 'лишний атрибут paragraph',
@@ -1199,8 +1221,8 @@ const MUTANTS = [
   },
   {
     name: 'невидимые символы не чистятся',
-    anchor: "return stripSpoofing(s.replace(/\\r\\n?/g, '\\n'));",
-    to: "return s.replace(/\\r\\n?/g, '\\n');",
+    anchor: "return stripSpoofing(dropControl(s.replace(/\\r\\n?/g, '\\n')));",
+    to: "return dropControl(s.replace(/\\r\\n?/g, '\\n'));",
   },
   {
     name: 'CRLF не нормализуется',
@@ -1235,6 +1257,16 @@ const MUTANTS = [
   {
     name: 'textAlign justify не отбрасывается',
     anchor: "    if (k === 'textAlign' && v !== 'center' && v !== 'right') continue;\n",
+    to: '',
+  },
+  {
+    name: 'CR-02: управляющие символы не чистятся',
+    anchor: "return stripSpoofing(dropControl(s.replace(/\\r\\n?/g, '\\n')));",
+    to: "return stripSpoofing(s.replace(/\\r\\n?/g, '\\n'));",
+  },
+  {
+    name: 'CR-02: дубль image внутри текста не снимается',
+    anchor: "    if (seen.media.includes(attrs['attachmentId'])) return null;\n",
     to: '',
   },
   {

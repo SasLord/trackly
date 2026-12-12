@@ -107,9 +107,16 @@ export function canSend(text: string): boolean {
 /**
  * Можно ли отправить документ: есть содержимое (текст или файлы-чипы) и длина проекции не больше
  * лимита. `plainLen` — длина по живому документу редактора, когда тело в сторе отстало из-за
- * отказа зеркала схемы; без неё берётся длина тела.
+ * отказа зеркала схемы; без неё берётся длина тела. `liveInvalid` — зеркало схемы отвергло живой
+ * документ: тело в сторе устарело, и отправка ушла бы не тем, что на экране (CR-02).
  */
-export function canSendDoc(body: string, chipCount: number, plainLen?: number): boolean {
+export function canSendDoc(
+  body: string,
+  chipCount: number,
+  plainLen?: number,
+  liveInvalid = false,
+): boolean {
+  if (liveInvalid) return false;
   const hasText = isWireBody(body) ? true : body.trim() !== '';
   if (!hasText && chipCount <= 0) return false;
   return (plainLen ?? plainLength(body)) <= COMPOSER_MAX_CHARS;

@@ -26,7 +26,7 @@
     readyIds,
     startChatDraftFiles,
   } from '../stores/draftFiles.svelte';
-  import { chatPending, clearSendError, send } from '../stores/pending.svelte';
+  import { chatPending, clearSendError, send, SEND_PREPARE_ERROR } from '../stores/pending.svelte';
   import { chatReply } from '../stores/reply.svelte';
   import ReplyBar from './ReplyBar.svelte';
 
@@ -70,6 +70,11 @@
   });
   /** Длина проекции по живому документу: тело в сторе отстаёт, когда зеркало схемы отказало. */
   let liveLen: number | null = $state(null);
+  /**
+   * Зеркало схемы отвергло живой документ (CR-02): тело в сторе — прежняя версия, отправлять
+   * нельзя, иначе уйдёт не то, что на экране, а поле очистится.
+   */
+  let liveInvalid = $state(false);
   let emojiOpen = $state(false);
   let maxH = $state(240);
   let composerEl: HTMLDivElement | undefined = $state();
@@ -88,7 +93,7 @@
 
   const length = $derived(liveLen ?? [...plainProjection(value)].length);
   const sendable = $derived(
-    !disabled && !uploading && canSendDoc(value, readyCount, liveLen ?? undefined),
+    !disabled && !uploading && canSendDoc(value, readyCount, liveLen ?? undefined, liveInvalid),
   );
   const over = $derived(length > COMPOSER_MAX_CHARS);
   const counter = $derived(counterText(length));
@@ -108,6 +113,7 @@
     if (id === null) return;
     lastEmitted = '';
     liveLen = null;
+    liveInvalid = false;
     api?.clear();
     api?.focus();
   }
@@ -115,6 +121,8 @@
   function onDoc(json: unknown): void {
     liveLen = [...plainProjection(JSON.stringify({ v: 1, doc: json }))].length;
     const r = editorJsonToBody(json);
+    // Слишком длинное показывает свой текст (over); прочие отказы — нейтральный.
+    liveInvalid = !r.ok;
     if (!r.ok) return;
     lastEmitted = r.body;
     clearSendError();
@@ -128,6 +136,7 @@
     if (!a || v === lastEmitted) return;
     lastEmitted = v;
     liveLen = null;
+    liveInvalid = false;
     a.setContent(bodyToDoc(v));
   });
 
@@ -304,6 +313,8 @@
     <span class="hint" class:accent>{hint}</span>
     {#if over}
       <span class="count over" role="status">Слишком длинное сообщение</span>
+    {:else if liveInvalid}
+      <span class="count over" role="alert">{SEND_PREPARE_ERROR}</span>
     {:else if chatPending.sendError}
       <span class="count over" role="alert">{chatPending.sendError}</span>
     {/if}
