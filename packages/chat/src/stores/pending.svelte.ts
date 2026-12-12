@@ -33,7 +33,8 @@ import {
 } from './drafts.svelte';
 import { ingestLocal } from './messages.svelte';
 import { subscribeResync } from './realtime.svelte';
-import { clearReply, currentReplyId } from './reply.svelte';
+import type { ReplyTarget } from '../policies/replyPolicy';
+import { clearReply, currentReply, restoreReply } from './reply.svelte';
 
 /** Сколько открытие беседы ждёт сверку, если сети нет. */
 export const RECONCILE_WAIT_MS = 3000;
@@ -55,6 +56,8 @@ export interface PendingMessage {
   stored: boolean;
   /** Оригинал ответа (RTE-06): уходит в im_send как replyToId; null — обычное сообщение. */
   replyToId: number | null;
+  /** Снимок выбора ответа: возвращается в беседу, если сообщение удалили неотправленным (WR-05). */
+  replyTarget: ReplyTarget | null;
 }
 
 interface StoredRecord {
@@ -286,10 +289,6 @@ async function deliver(
   sentHooks.get(item.clientMsgId)?.();
   sentHooks.delete(item.clientMsgId);
   unknownHooks.delete(item.clientMsgId);
-  // Ответ снимается, только если выбран всё тот же оригинал: новый выбор отправка не стирает.
-  if (item.replyToId !== null && currentReplyId(item.conversationId) === item.replyToId) {
-    clearReply(item.conversationId);
-  }
   clearAfterSend(item.conversationId, item.sentStamp);
 }
 
@@ -330,12 +329,16 @@ export function send(
   tabChannel();
   storeAdd({ clientMsgId, conversationId, text, createdAtSec });
   // Оригинал запоминается в момент отправки: дальше беседа может выбрать другой ответ.
-  const replyToId = currentReplyId(conversationId);
+  const replyTarget = currentReply(conversationId);
+  const replyToId = replyTarget?.id ?? null;
   const snap = beginSend(conversationId, text);
   if (snap.text === '') {
     storeRemove(userId, [clientMsgId]);
     return null;
   }
+  // Ответ снимается сразу (WR-05): пока сообщение в пути, следующее не должно уйти ответом на
+  // тот же оригинал. При «Удалить» неотправленного он возвращается.
+  if (replyTarget !== null) clearReply(conversationId);
   if (opts.onSent) sentHooks.set(clientMsgId, opts.onSent);
   if (opts.onUnknown) unknownHooks.set(clientMsgId, opts.onUnknown);
   const item: PendingMessage = {
@@ -348,6 +351,7 @@ export function send(
     sentStamp: snap.stamp,
     stored: isStored(userId, clientMsgId),
     replyToId,
+    replyTarget,
   };
   chatPending.items.push(item);
   enqueue(item, snap.ready);
@@ -371,6 +375,7 @@ export function discard(clientMsgId: string): void {
   dropItem(clientMsgId);
   storeRemove(uid(), [clientMsgId]);
   endSend(it.conversationId, it.sentStamp, true);
+  if (it.replyTarget !== null) restoreReply(it.conversationId, it.replyTarget);
 }
 
 interface LastPage {

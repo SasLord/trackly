@@ -35,6 +35,8 @@
 //        слово ссылкой, а Editor зовёт его в ветке send ДО onSubmit (порядок, а не наличие);
 //   [S19] WR-03: buildSendWire снимает блоки attachment тела и картинки вне готовых чипов (уходят
 //        только живые файлы); mergeRestore не возвращает в поле невидимые блоки attachment;
+//   [S20] WR-05: ответ снимается синхронно в send (следующее сообщение, пока первое в пути, уходит
+//        без replyToId), «Удалить» неотправленного возвращает выбор ответа;
 //   [S14] markdown-сокращения (D-08): у bold/italic/code/strike/списков/heading/blockquote/codeBlock
 //        есть addInputRules (настоящий buildExtensions, разворот StarterKit).
 // Ограничение: настоящая сеть, WebSocket и localStorage — только в приложении (UNVERIFIED до Плана 33).
@@ -808,6 +810,50 @@ async function runCases(overrides) {
     );
   }
 
+  // S20: ответ снимается при отправке, а не при доставке (WR-05)
+  {
+    const rp = await import(pkgUrl('chat', 'stores/reply.svelte.ts'));
+    const orig = { id: 77, seq: 3, kind: 'text', authorName: 'Иванов И.И.', bodyText: 'исходное' };
+    reset();
+    await d.openDraft(A);
+    let releaseSend;
+    const held = new Promise((r) => (releaseSend = r));
+    H.sendFn = async (a) => {
+      await held;
+      return okMsg(a);
+    };
+    rp.setReply(A, orig);
+    d.setText(A, 'первое');
+    const r1 = p.send(A);
+    expect(
+      'S20',
+      r1 !== null && rp.currentReplyId(A) === null,
+      'ответ не снят синхронно при отправке',
+    );
+    d.setText(A, 'второе');
+    p.send(A);
+    releaseSend();
+    await until(() => P.items.length === 0);
+    const rs = sends().map((c) => c.args.replyToId ?? null);
+    expect(
+      'S20',
+      rs.join() === '77,',
+      `replyToId отправок: ${JSON.stringify(rs)}, ждали ответ только у первого`,
+    );
+    // не ушло -> «Удалить»: выбор ответа возвращается
+    reset();
+    await d.openDraft(A);
+    H.sendFn = async () => {
+      throw httpErr(400);
+    };
+    rp.setReply(A, orig);
+    d.setText(A, 'третье');
+    const r3 = p.send(A);
+    await until(() => P.items[0]?.status === 'failed');
+    p.discard(r3);
+    expect('S20', rp.currentReplyId(A) === 77, 'удалённое неотправленное не вернуло выбор ответа');
+  }
+
   // S18: автоссылка последнего слова перед Enter-отправкой (WR-01)
   {
     const lk = await import(pkgUrl('chat', 'editor/extensions/linkify.ts'));
@@ -1229,6 +1275,20 @@ const MUTANTS = [
     from: '  const sent = dropAttachmentBlocks(sentRaw);',
     to: '  const sent = sentRaw;',
     expect: 'S19',
+  },
+  {
+    name: 'WR-05: ответ не снимается при отправке',
+    file: PND,
+    from: '  if (replyTarget !== null) clearReply(conversationId);\n',
+    to: '',
+    expect: 'S20',
+  },
+  {
+    name: 'WR-05: «Удалить» не возвращает ответ',
+    file: PND,
+    from: '  if (it.replyTarget !== null) restoreReply(it.conversationId, it.replyTarget);\n',
+    to: '',
+    expect: 'S20',
   },
   {
     name: 'черновик-документ пишется как text',

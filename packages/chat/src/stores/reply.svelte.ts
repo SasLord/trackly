@@ -24,6 +24,17 @@ export function clearReply(conversationId: number): void {
   chatReply.byConversation[conversationId] = null;
 }
 
+/** Текущий выбор ответа беседы (снимок для возврата при отказе доставки, WR-05). */
+export function currentReply(conversationId: number): ReplyTarget | null {
+  return chatReply.byConversation[conversationId] ?? null;
+}
+
+/** Вернуть ответ, снятый отправкой, если в беседе за это время не выбрали другой (WR-05). */
+export function restoreReply(conversationId: number, target: ReplyTarget): void {
+  if (currentReplyId(conversationId) !== null) return;
+  chatReply.byConversation[conversationId] = target;
+}
+
 /** id оригинала для im_send; null — обычное сообщение. */
 export function currentReplyId(conversationId: number): number | null {
   return chatReply.byConversation[conversationId]?.id ?? null;
