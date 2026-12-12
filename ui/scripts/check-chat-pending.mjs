@@ -17,6 +17,8 @@
 //   [P9] запись, которую держит другая открытая вкладка, в черновик не возвращается; запись,
 //        которую другая вкладка уже забрала, отсюда не уходит (WR-13), а её onUnknown зовётся
 //        ровно раз (сверка чипов файлов с сервером, WR-04 ревью фазы 49).
+//   [P10] запись неотправленного хранит выбор ответа; сверка «не найдено» возвращает его вместе
+//        с текстом (IN-04).
 // Ограничение: настоящая сеть и localStorage — только в приложении (UNVERIFIED до Плана 33).
 //
 // Usage: node scripts/check-chat-pending.mjs [--selftest]
@@ -144,6 +146,29 @@ async function runCases(overrides) {
   expect('P2', D.editorValue === fx.textA, `открытая беседа: ${D.editorValue}`);
   expect('P2', stored().length === 0, 'записи не сняты');
   expect('P2', !H.calls.some((c) => c.name === 'im_send'), 'текст ушёл сам');
+
+  // P10: выбор ответа возвращается вместе с текстом (IN-04)
+  {
+    const rp = await import(pkgUrl('chat', 'stores/reply.svelte.ts'));
+    reset();
+    const target = { id: 77, seq: 3, author: 'Иванов И.И.', snippet: 'исходное' };
+    putRecords([
+      { ...rec('c1', A, fx.textA, 100), reply: target },
+      rec('c2', B, fx.textOther, 101),
+    ]);
+    await d.openDraft(A);
+    await p.reconcileAll();
+    expect('P10', rp.currentReplyId(A) === 77, `ответ не вернулся: ${rp.currentReplyId(A)}`);
+    expect('P10', rp.currentReplyId(B) === null, 'ответ появился у беседы без ответа');
+    // запись send несёт выбор ответа
+    reset();
+    await d.openDraft(A);
+    rp.setReply(A, { id: 78, seq: 4, kind: 'text', authorName: 'Петров П.П.', bodyText: 'x' });
+    d.setText(A, fx.textA);
+    p.send(A);
+    expect('P10', stored()[0]?.reply?.id === 78, `запись без ответа: ${mem.get(keyA)}`);
+    await until(() => p.chatPending.items[0]?.status === 'failed');
+  }
 
   // P3: порядок склейки
   reset();
@@ -321,6 +346,27 @@ async function runCases(overrides) {
 
 const MUTANTS = [
   {
+    name: 'IN-04: сверка не возвращает ответ',
+    file: PND,
+    from: '    if (reply) restoreReply(conversationId, reply);\n',
+    to: '',
+    expect: 'P10',
+  },
+  {
+    name: 'IN-04: запись без ответа',
+    file: PND,
+    from: '  storeAdd({ clientMsgId, conversationId, text, createdAtSec, reply: replyTarget });',
+    to: '  storeAdd({ clientMsgId, conversationId, text, createdAtSec });',
+    expect: 'P10',
+  },
+  {
+    name: 'IN-04: чтение записи теряет ответ',
+    file: PND,
+    from: '          reply: isReplyTarget(r.reply) ? r.reply : null,\n',
+    to: '',
+    expect: 'P10',
+  },
+  {
     name: 'WR-04: забранная запись не зовёт onUnknown',
     file: PND,
     from: '      unknownHooks.get(item.clientMsgId)?.();\n',
@@ -392,8 +438,8 @@ const MUTANTS = [
   {
     name: 'запись не снимается после возврата',
     file: PND,
-    from: '    restore(\n      conversationId,\n      missing.map((r) => r.text).reduce((acc, t) => mergeRestore(acc, t)),\n    );\n  }\n  storeRemove(\n    userId,\n    recs.map((r) => r.clientMsgId),\n  );',
-    to: '    restore(\n      conversationId,\n      missing.map((r) => r.text).reduce((acc, t) => mergeRestore(acc, t)),\n    );\n  }',
+    from: '    if (reply) restoreReply(conversationId, reply);\n  }\n  storeRemove(\n    userId,\n    recs.map((r) => r.clientMsgId),\n  );',
+    to: '    if (reply) restoreReply(conversationId, reply);\n  }',
     expect: 'P2',
   },
   {

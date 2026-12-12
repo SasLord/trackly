@@ -65,6 +65,20 @@ interface StoredRecord {
   conversationId: number;
   text: string;
   createdAtSec: number;
+  /** Выбор ответа на момент отправки: после перезагрузки возвращается вместе с текстом (IN-04). */
+  reply?: ReplyTarget | null;
+}
+
+function isReplyTarget(v: unknown): v is ReplyTarget {
+  const r = v as Partial<ReplyTarget> | null;
+  return (
+    !!r &&
+    typeof r === 'object' &&
+    typeof r.id === 'number' &&
+    typeof r.seq === 'number' &&
+    typeof r.author === 'string' &&
+    typeof r.snippet === 'string'
+  );
 }
 
 export const chatPending = $state({
@@ -152,6 +166,7 @@ function readStored(userId: number): StoredRecord[] {
           conversationId: r.conversationId,
           text: r.text,
           createdAtSec: r.createdAtSec,
+          reply: isReplyTarget(r.reply) ? r.reply : null,
         });
       }
     }
@@ -327,10 +342,10 @@ export function send(
   const createdAtSec = getChatHost().now();
   const userId = uid();
   tabChannel();
-  storeAdd({ clientMsgId, conversationId, text, createdAtSec });
   // Оригинал запоминается в момент отправки: дальше беседа может выбрать другой ответ.
   const replyTarget = currentReply(conversationId);
   const replyToId = replyTarget?.id ?? null;
+  storeAdd({ clientMsgId, conversationId, text, createdAtSec, reply: replyTarget });
   const snap = beginSend(conversationId, text);
   if (snap.text === '') {
     storeRemove(userId, [clientMsgId]);
@@ -438,6 +453,12 @@ async function reconcileConversation(
       conversationId,
       missing.map((r) => r.text).reduce((acc, t) => mergeRestore(acc, t)),
     );
+    // Вернулся текст ответа — возвращается и выбор оригинала (последний из ответов, IN-04).
+    const reply = missing
+      .map((r) => r.reply ?? null)
+      .filter((x) => x !== null)
+      .at(-1);
+    if (reply) restoreReply(conversationId, reply);
   }
   storeRemove(
     userId,

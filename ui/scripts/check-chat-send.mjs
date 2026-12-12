@@ -983,10 +983,13 @@ const MUTANTS = [
     name: 'запись в localStorage после beginSend',
     file: PND,
     edits: [
-      ['  storeAdd({ clientMsgId, conversationId, text, createdAtSec });\n', ''],
+      [
+        '  storeAdd({ clientMsgId, conversationId, text, createdAtSec, reply: replyTarget });\n',
+        '',
+      ],
       [
         '  const snap = beginSend(conversationId, text);\n',
-        '  const snap = beginSend(conversationId, text);\n  storeAdd({ clientMsgId, conversationId, text, createdAtSec });\n',
+        '  const snap = beginSend(conversationId, text);\n  storeAdd({ clientMsgId, conversationId, text, createdAtSec, reply: replyTarget });\n',
       ],
     ],
     expect: 'S5',
