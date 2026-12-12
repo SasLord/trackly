@@ -97,6 +97,34 @@ async fn list_is_capped_at_24_and_oldest_evicted() {
     assert!(got.contains(&all[24]));
 }
 
+/// IN-01: вытеснение в порядке списка (по `uses`): частое старое эмодзи не уходит под потоком
+/// разовых новых, а только что использованное новое попадает в заполненный список.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn frequent_emoji_survives_many_new_ones() {
+    let w = world().await;
+    let heavy = "🔥";
+    for _ in 0..5 {
+        let (st, body) = use_emoji(&w, &w.ck_a, heavy).await;
+        assert_eq!(st, StatusCode::OK, "{body}");
+    }
+    // «частое» заметно старше всех следующих: прежнее вытеснение по давности убрало бы его
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    let fresh: Vec<String> = (0..24u32)
+        .map(|i| char::from_u32(0x1F600 + i).unwrap().to_string())
+        .collect();
+    for e in &fresh {
+        let (st, body) = use_emoji(&w, &w.ck_a, e).await;
+        assert_eq!(st, StatusCode::OK, "{body}");
+    }
+    let got = list(&w, &w.ck_a).await;
+    assert_eq!(got.len(), 24);
+    assert_eq!(got[0], heavy, "частое эмодзи вытеснено разовыми: {got:?}");
+    assert!(
+        got.contains(&fresh[23]),
+        "только что использованное не попало в список: {got:?}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn invalid_emoji_is_rejected() {
     let w = world().await;
@@ -107,11 +135,23 @@ async fn invalid_emoji_is_rejected() {
         "a&b".to_string(),
         "\u{202E}".to_string(),
         "\u{7}".to_string(),
+        // IN-01: подмена, которую validate_doc отвергает у узла emoji
+        "\u{3164}".to_string(),
+        "\u{AD}".to_string(),
+        "a\u{200D}b".to_string(),
     ] {
         let (st, body) = use_emoji(&w, &w.ck_a, &bad).await;
         assert_eq!(st, StatusCode::BAD_REQUEST, "{bad:?}: {body}");
     }
     assert!(list(&w, &w.ck_a).await.is_empty());
+}
+
+/// ZWJ между пиктограммами — составное эмодзи, а не подмена.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn zwj_sequence_is_accepted() {
+    let w = world().await;
+    let (st, body) = use_emoji(&w, &w.ck_a, "\u{2764}\u{FE0F}\u{200D}\u{1F525}").await;
+    assert_eq!(st, StatusCode::OK, "{body}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

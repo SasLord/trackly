@@ -760,8 +760,11 @@ pub fn prefs_set_on(
 /// D-18: предел «часто используемых» эмодзи на пользователя.
 pub const EMOJI_RECENT_LIMIT: i64 = 24;
 
-/// Учитывает использование эмодзи и обрезает список до `EMOJI_RECENT_LIMIT`
-/// (вытесняются старейшие по `last_used_at_utc`, при равенстве — с меньшим `uses`).
+/// Учитывает использование эмодзи и обрезает список до `EMOJI_RECENT_LIMIT`.
+///
+/// Вытеснение — в том же порядке, что и список (IN-01): уходят наименее используемые, при
+/// равенстве — давние. Только что использованное эмодзи не вытесняется никогда: иначе новое
+/// (uses = 1) не могло бы попасть в заполненный список часто используемых и копить счёт.
 pub fn emoji_use_on(conn: &Connection, user: i64, emoji: &str, now: i64) -> Result<(), AppError> {
     conn.execute(
         "INSERT INTO im_emoji_recent (user_id, emoji, uses, last_used_at_utc) \
@@ -773,9 +776,9 @@ pub fn emoji_use_on(conn: &Connection, user: i64, emoji: &str, now: i64) -> Resu
     .map_err(map_rusqlite)?;
     conn.execute(
         "DELETE FROM im_emoji_recent WHERE user_id = ?1 AND emoji IN ( \
-           SELECT emoji FROM im_emoji_recent WHERE user_id = ?1 \
-           ORDER BY last_used_at_utc DESC, uses DESC, emoji LIMIT -1 OFFSET ?2)",
-        params![user, EMOJI_RECENT_LIMIT],
+           SELECT emoji FROM im_emoji_recent WHERE user_id = ?1 AND emoji <> ?3 \
+           ORDER BY uses DESC, last_used_at_utc DESC, emoji LIMIT -1 OFFSET ?2)",
+        params![user, EMOJI_RECENT_LIMIT - 1, emoji],
     )
     .map_err(map_rusqlite)?;
     Ok(())

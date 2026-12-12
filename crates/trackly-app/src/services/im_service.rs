@@ -1067,8 +1067,10 @@ impl ImService {
                 matches!(c, '<' | '>' | '&' | '"' | '\'')
                     || (c as u32) < 0x20
                     || c as u32 == 0x7F
-                    || im_doc::is_spoofing_char(c)
             })
+            // Та же проверка подмены, что у узла emoji в validate_doc (IN-01): невидимые и
+            // bidi-символы, «пустые» филлеры, ZWJ вне пары пиктограмм.
+            || im_doc::contains_spoofing(&emoji)
         {
             return Err(validation("emoji", "Недопустимое эмодзи"));
         }
