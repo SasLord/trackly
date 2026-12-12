@@ -11,7 +11,8 @@
 //   [S1] searchEmoji: «сердце», «огонь», «ок», «спасибо», «смех», «fire»; регистр и ё=е;
 //        «ок» не находит «широко» (подстрока внутри слова не совпадение);
 //   [C1] convertSystemEmoji: набор -> emoji, флаг/оттенок/ZWJ-семья остаются text (D-17),
-//        FE0F-вариант нормализуется;
+//        FE0F-вариант нормализуется; узлом становится только явный эмодзи — Emoji_Presentation
+//        или U+FE0F (WR-08): ❤ ↗ ✔ ▶ ‼ ☺ ✉ без FE0F остаются text, ❤️ и 😀 — emoji;
 //   [C2] emoticonAt: `:)` после начала/пробела; `8)`, `1)`, `http:/`, `a:)` не заменяются;
 //   [C3] shouldOpenColonSuggest: «:ог» да; «12:30», «http:», «:о», «a:ог» нет;
 //   [R1] bumpRecent: поднятие, без дубля, обрезка до 24 (D-18).
@@ -196,7 +197,23 @@ async function runCases(overrides) {
   eq('C1', 'ZWJ-цепочка из символов набора остаётся текстом', seg(fire), [['text', fire]]);
   eq('C1', '© остаётся текстом', seg('©'), [['text', '©']]);
   eq('C1', 'FE0F-вариант', seg('❤️')[0]?.[0], 'emoji');
-  eq('C1', 'без FE0F тоже набор', seg('❤')[0]?.[0], 'emoji');
+  eq('C1', 'FE0F-вариант даёт символ набора', seg('❤️'), [['emoji', '❤️']]);
+  eq('C1', 'Emoji_Presentation без FE0F', seg('😀'), [['emoji', '😀']]);
+  // WR-08 (решение 2026-12-12): по умолчанию текстовый символ без U+FE0F остаётся текстом,
+  // даже если он есть в наборе. Наличие в наборе проверяется, иначе кейсы вакуумны.
+  const { byChar } = await imp('emoji/emojiData.ts');
+  for (const c of ['❤', '↗', '✔', '▶', '‼', '☺', '✉']) {
+    if (!byChar.has(c)) bad.push(`[C1] ${c} нет в наборе: проверка «остаётся текстом» вакуумна`);
+    eq('C1', `${c} без FE0F остаётся текстом`, seg(c), [['text', c]]);
+    eq('C1', `${c} с FE0F становится эмодзи`, seg(`${c}\uFE0F`)[0]?.[0], 'emoji');
+  }
+  eq('C1', 'список с ✔ и стрелкой не меняется', seg('✔ готово ↗ далее'), [
+    ['text', '✔ готово ↗ далее'],
+  ]);
+  eq('C1', 'текстовый ❤ рядом с явным 😀', seg('❤😀'), [
+    ['text', '❤'],
+    ['emoji', '😀'],
+  ]);
   eq('C1', 'без эмодзи', seg('привет'), [['text', 'привет']]);
 
   // [C2] смайлики
@@ -276,6 +293,27 @@ const MUTANTS = [
     file: REL_CONV,
     from: '    else pushText(m[0]);',
     to: '    else out.push({ type: "emoji", value: m[0], item: EMOJI[0] });',
+    expect: 'C1',
+  },
+  {
+    name: 'WR-08 возврат: текстовый символ без FE0F становится эмодзи',
+    file: REL_CONV,
+    from: '    const item = isExplicitEmoji(m[0]) ? byChar.get(normalizeEmojiChar(m[0])) : undefined;',
+    to: '    const item = byChar.get(normalizeEmojiChar(m[0]));',
+    expect: 'C1',
+  },
+  {
+    name: 'WR-08: явный U+FE0F не учитывается',
+    file: REL_CONV,
+    from: "  return EMOJI_PRESENTATION.test(cluster) || cluster.includes('\\uFE0F');",
+    to: '  return EMOJI_PRESENTATION.test(cluster);',
+    expect: 'C1',
+  },
+  {
+    name: 'WR-08: Emoji_Presentation не учитывается',
+    file: REL_CONV,
+    from: "  return EMOJI_PRESENTATION.test(cluster) || cluster.includes('\\uFE0F');",
+    to: "  return cluster.includes('\\uFE0F');",
     expect: 'C1',
   },
   {
