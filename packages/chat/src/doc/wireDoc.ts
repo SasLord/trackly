@@ -79,6 +79,10 @@ function pickAttrs(type: string, raw: unknown): Obj {
     if (v === null || v === undefined) continue;
     if (k === 'indent' && v === 0) continue;
     if (k === 'textAlign' && v !== 'center' && v !== 'right') continue;
+    // HTML чужого ProseMirror-редактора несёт `language` (класс подсветки, часто с заглавными) и
+    // `start` = 0: зеркало отвергло бы документ целиком (WR-07). Язык в UI не используется.
+    if (k === 'language') continue;
+    if (k === 'start' && !(typeof v === 'number' && Number.isInteger(v) && v >= 1)) continue;
     out[k] = v;
   }
   return out;

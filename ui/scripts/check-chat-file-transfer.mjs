@@ -2,7 +2,8 @@
 // [check-chat-file-transfer] Гейт политики «внешний файл или внутреннее перемещение»
 // (Phase 49, план 26, G-9). Настоящий packages/chat/src/policies/fileTransfer.ts, данные вымышленные.
 //   [F1] shouldAcceptDroppedFiles: внешний файл принимается, внутреннее перетаскивание нет;
-//   [F2] shouldAcceptPastedFiles: скриншот принимается, копия из редактора (data-pm-slice) нет,
+//   [F2] shouldAcceptPastedFiles: скриншот принимается, копия картинки из редактора (data-pm-slice +
+//        data-attachment-id) нет, срез чужого ProseMirror с настоящим файлом — да (WR-07),
 //        один data-attachment-id маркером не считается, чужой <img src=https> принимается;
 //   [F3] isInternalDrag: null, объект без совпадения, объект внутри .ProseMirror;
 //   [F4] текстовый разбор DropOverlay.svelte и Composer.svelte: проводка политики.
@@ -70,8 +71,17 @@ async function runCases(overrides) {
   eq(
     'F2',
     'копия из редактора',
-    m.shouldAcceptPastedFiles({ fileCount: 1, html: '<img data-pm-slice="1 1 []" src="x">' }),
+    m.shouldAcceptPastedFiles({
+      fileCount: 1,
+      html: '<img data-pm-slice="1 1 []" data-attachment-id="5" src="x">',
+    }),
     false,
+  );
+  eq(
+    'F2',
+    'чужой ProseMirror-редактор с настоящим файлом (WR-07)',
+    m.shouldAcceptPastedFiles({ fileCount: 1, html: '<p data-pm-slice="1 1 []">отчёт</p>' }),
+    true,
   );
   eq(
     'F2',
@@ -111,11 +121,17 @@ async function runCases(overrides) {
 const POLM = (name, from, to, expect) => ({ name, file: REL, from, to, expect });
 const MUTANTS = [
   POLM('drop всегда принимает', 'if (args.internalDrag) return false;', '', 'F1'),
-  POLM('paste без проверки html', 'return !isInternalPaste(args.html);', 'return true;', 'F2'),
+  POLM('paste без проверки html', 'return !isOwnImageCopy(args.html);', 'return true;', 'F2'),
   POLM(
     'маркером считается data-attachment-id',
-    'return !isInternalPaste(args.html);',
-    "return !(isInternalPaste(args.html) || args.html.includes('data-attachment-id'));",
+    '  return isInternalPaste(html) && /\\bdata-attachment-id=/u.test(html);',
+    "  return isInternalPaste(html) || html.includes('data-attachment-id');",
+    'F2',
+  ),
+  POLM(
+    'WR-07: маркером считается один data-pm-slice',
+    '  return isInternalPaste(html) && /\\bdata-attachment-id=/u.test(html);',
+    '  return isInternalPaste(html);',
     'F2',
   ),
   POLM(

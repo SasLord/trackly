@@ -335,6 +335,32 @@ const CASES = [
     plainText: 'abcd\te',
   },
   {
+    id: 'WR-07: language чужого редактора с заглавными снимается',
+    json: doc({ type: 'codeBlock', attrs: { language: 'Python' }, content: [t('x = 1')] }),
+    ok: true,
+    wireExcludes: ['language'],
+  },
+  {
+    id: 'WR-07: orderedList start 0 снимается',
+    json: doc({
+      type: 'orderedList',
+      attrs: { start: 0 },
+      content: [{ type: 'listItem', content: [p(t('x'))] }],
+    }),
+    ok: true,
+    wireExcludes: ['"start"'],
+  },
+  {
+    id: 'orderedList start 3 сохраняется',
+    json: doc({
+      type: 'orderedList',
+      attrs: { start: 3 },
+      content: [{ type: 'listItem', content: [p(t('x'))] }],
+    }),
+    ok: true,
+    wireIncludes: ['"start":3'],
+  },
+  {
     id: 'лишний атрибут paragraph',
     json: doc({ type: 'paragraph', attrs: { foo: 1 }, content: [t('x')] }),
     ok: true,
@@ -1268,6 +1294,23 @@ const MUTANTS = [
     name: 'CR-02: дубль image внутри текста не снимается',
     anchor: "    if (seen.media.includes(attrs['attachmentId'])) return null;\n",
     to: '',
+  },
+  {
+    name: 'WR-07: language чужого редактора остаётся',
+    anchor: "    if (k === 'language') continue;\n",
+    to: '',
+  },
+  {
+    name: 'WR-07: start 0 остаётся',
+    anchor:
+      "    if (k === 'start' && !(typeof v === 'number' && Number.isInteger(v) && v >= 1)) continue;\n",
+    to: '',
+  },
+  {
+    name: 'WR-07: start отбрасывается всегда',
+    anchor:
+      "    if (k === 'start' && !(typeof v === 'number' && Number.isInteger(v) && v >= 1)) continue;\n",
+    to: "    if (k === 'start') continue;\n",
   },
   {
     name: 'перестановка: id пушится до проверки на дубль',
