@@ -17,7 +17,7 @@
     COMPOSER_MAX_CHARS,
     limitText,
   } from '../policies/composerKeys';
-  import { bodyToDoc, editorJsonToBody } from '../policies/draftDoc';
+  import { bodyToDoc, editorJsonToBody, liveLength } from '../policies/draftDoc';
   import { chatDrafts, setDoc } from '../stores/drafts.svelte';
   import {
     addFiles,
@@ -127,7 +127,7 @@
   }
 
   function onDoc(json: unknown): void {
-    liveLen = [...plainProjection(JSON.stringify({ v: 1, doc: json }))].length;
+    liveLen = liveLength(json);
     limitNote = null;
     const r = editorJsonToBody(json);
     // Слишком длинное показывает свой текст (over); прочие отказы — нейтральный.

@@ -708,6 +708,14 @@ async function runCases(overrides) {
     ck.canSendDoc(docBody, 0, ck.COMPOSER_MAX_CHARS) === true,
     'ровно лимит по проекции не отправляется',
   );
+  {
+    const raw = { type: 'doc', content: [para('а\u200bб\u3164в')] };
+    expect(
+      'S15',
+      dd.liveLength(raw) === 3,
+      `IN-05: счётчик считает неочищенный документ: ${dd.liveLength(raw)}`,
+    );
+  }
   expect(
     'S15',
     ck.limitText('depth') !== ck.limitText('nodes') &&
@@ -776,6 +784,11 @@ async function runCases(overrides) {
     'S17',
     /\{#key conversation\.id\}\s*<Composer\b/.test(shellSrc) && !/\{#key\b/.test(cmpSrc),
     'IN-03: Composer не пересоздаётся по беседе в ChatShell или держит свой {#key}',
+  );
+  expect(
+    'S17',
+    /liveLen = liveLength\(json\);/.test(cmpSrc),
+    'IN-05: Composer считает длину не через liveLength',
   );
   // CR-02: отказ зеркала по живому документу запрещает отправку и показывается.
   const onDocBody = cmpSrc.slice(cmpSrc.indexOf('function onDoc('), cmpSrc.indexOf('$effect('));
@@ -1334,6 +1347,20 @@ const MUTANTS = [
     file: '../../packages/chat/src/components/ChatShell.svelte',
     from: '{#key conversation.id}\n          <Composer',
     to: '<Composer',
+    expect: 'S17',
+  },
+  {
+    name: 'IN-05: liveLength по сырому JSON',
+    file: '../../packages/chat/src/policies/draftDoc.ts',
+    from: '  if (w.ok) return [...w.plainText].length;\n',
+    to: '',
+    expect: 'S15',
+  },
+  {
+    name: 'IN-05: Composer считает длину по сырому JSON',
+    file: '../../packages/chat/src/components/Composer.svelte',
+    from: '    liveLen = liveLength(json);',
+    to: '    liveLen = [...JSON.stringify(json)].length;',
     expect: 'S17',
   },
   {

@@ -127,6 +127,17 @@ export function bodyPlain(body: string): string {
   return w ? plainProjection(JSON.stringify({ v: 1, doc: w.doc })) : body;
 }
 
+/**
+ * Длина живого документа редактора для счётчика (IN-05): по проекции ОЧИЩЕННОГО документа
+ * (toWireDoc снимает невидимые и управляющие символы), как её посчитает сервер. Отказ зеркала —
+ * длина по сырому JSON (лучше, чем ничего: счётчик слишком длинного всё равно нужен).
+ */
+export function liveLength(json: unknown): number {
+  const w = toWireDoc(json);
+  if (w.ok) return [...w.plainText].length;
+  return [...plainProjection(JSON.stringify({ v: 1, doc: json }))].length;
+}
+
 /** Длина проекции в символах (кодовые точки), как считает сервер. */
 export function plainLength(body: string): number {
   return [...bodyPlain(body)].length;
