@@ -304,6 +304,48 @@ async fn im_draft_left_member_cannot_upload() {
     })
 }
 
+/// IN-06: в диалог с отключённым собеседником отправить нельзя — загрузить в черновик тоже.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn im_draft_upload_forbidden_when_dialog_peer_disabled() {
+    timed!(async {
+        let w = world().await;
+        let dialog =
+            im_support::create_conversation(&w.ctx, w.ivanov, "dialog", None, &[w.sidorov])
+                .await
+                .unwrap();
+        let iv = ident(w.ivanov, Role::Employee);
+        upload(
+            &w.ctx,
+            &iv,
+            draft(dialog),
+            "фото.png",
+            &attachments_support::tiny_png(),
+        )
+        .await
+        .expect("собеседник активен: загрузка разрешена");
+        let sid = w.sidorov;
+        w.ctx
+            .writer
+            .execute(move |conn| {
+                conn.execute("UPDATE users SET is_active = 0 WHERE id = ?1", [sid])
+                    .map_err(map_rusqlite)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let err = upload(
+            &w.ctx,
+            &iv,
+            draft(dialog),
+            "фото.png",
+            &attachments_support::tiny_png(),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, AppError::Forbidden), "{err:?}");
+    })
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn im_draft_respects_size_limit_setting() {
     timed!(async {

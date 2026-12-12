@@ -206,7 +206,24 @@ fn authorize_im(
                 return Err(AppError::Forbidden);
             }
             match intent {
-                Intent::Read | Intent::Attach => {}
+                Intent::Read => {}
+                // Загрузка — только туда, куда можно отправить (IN-06): в диалог с отключённым
+                // собеседником сообщение не уйдёт, значит и файлы черновика туда не нужны.
+                Intent::Attach => {
+                    let is_dialog = conv.kind == "dialog";
+                    let peer_active = !is_dialog
+                        || repo
+                            .dialog_peer_on(conn, parent.id, user)?
+                            .is_none_or(|p| p.2);
+                    if !trackly_core::domain::im::can_post_in(
+                        member.left_at_utc,
+                        conv.archived_at_utc,
+                        is_dialog,
+                        peer_active,
+                    ) {
+                        return Err(AppError::Forbidden);
+                    }
+                }
                 Intent::DeleteOwn { uploaded_by } => {
                     if uploaded_by != Some(user) {
                         return Err(AppError::Forbidden);
