@@ -1,7 +1,8 @@
 // Хост чата для Trackly: единственный путь пакета чата к сети (apiCall) и источник id
 // пользователя (D-03). Пакет чата про Tauri и auth не знает.
 import { apiCall } from '@trackly/transport/client';
-import { setChatHost } from '@trackly/chat/host';
+import { pushToast } from '@trackly/kit/stores/toast.svelte';
+import { setChatHost, type ChatHost } from '@trackly/chat/host';
 import { authStore } from '$lib/stores/auth.svelte';
 
 /** Вызовы чата, которые идут сами (сохранение черновика, прочтение, синхронизация). */
@@ -20,7 +21,7 @@ export function isBackgroundChatCall(name: string): boolean {
 
 /** Один раз из main.ts после setApiHooks. */
 export function installChatHost(): void {
-  setChatHost({
+  const host: ChatHost = {
     call: (name, args) => apiCall(name, args as Record<string, unknown>),
     userId: () => authStore.user?.id ?? null,
     isAdmin: () => authStore.user?.role === 'admin',
@@ -29,5 +30,23 @@ export function installChatHost(): void {
       authStore.user = null;
       if (typeof window !== 'undefined') window.location.hash = '#/login';
     },
-  });
+  };
+  // Показ пути в Проводнике/Finder есть только в десктопе: в LAN-браузере свойств нет (G-11).
+  if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
+    host.openPathLabel = /mac/i.test(navigator.platform)
+      ? 'Показать в Finder'
+      : 'Открыть в Проводнике';
+    host.openPath = (path: string) => {
+      void apiCall('reveal_share_path', { path }).catch((e: unknown) => {
+        // Адрес в тост и консоль не попадает: фиксированная фраза или текст валидации.
+        const err = e as { code?: string; message?: string } | null;
+        const text =
+          err?.code === 'VALIDATION' && typeof err.message === 'string' && err.message
+            ? err.message
+            : 'Не удалось открыть путь';
+        pushToast('error', text);
+      });
+    };
+  }
+  setChatHost(host);
 }

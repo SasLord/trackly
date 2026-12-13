@@ -29,7 +29,7 @@
   }
 
   function openPath() {
-    if (href === null) return;
+    if (href === null || !isPath) return;
     getChatHost().openPath?.(href);
     onClose();
   }
@@ -54,7 +54,9 @@
         >{copied ? 'Скопировано' : 'Скопировать путь'}</LkButton
       >
       {#if host.openPath}
-        <LkButton variant="primary" onclick={openPath}>Открыть в Проводнике</LkButton>
+        <LkButton variant="primary" onclick={openPath}
+          >{host.openPathLabel ?? 'Открыть в Проводнике'}</LkButton
+        >
       {/if}
     {:else if kind !== 'bad'}
       <LkButton variant="primary" onclick={openWeb}>Открыть</LkButton>
