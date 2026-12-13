@@ -319,7 +319,7 @@ const CASES = [
     attachmentIds: [7, 5],
   },
   {
-    id: 'CR-02: копия картинки внутри поля — второй узел image снимается',
+    id: 'G-12: копия картинки внутри поля — оба узла image остаются',
     json: doc(
       p(t('a'), { type: 'image', attrs: { attachmentId: 9 } }),
       p({ type: 'image', attrs: { attachmentId: 9 } }, t('b')),
@@ -327,6 +327,18 @@ const CASES = [
     ok: true,
     attachmentIds: [9],
     plainText: 'a\nb',
+    check: (w) => {
+      const n = JSON.stringify(w).split('"type":"image"').length - 1;
+      return n === 2 ? null : `узлов image ${n}, ожидалось 2`;
+    },
+  },
+  {
+    id: 'G-12: 51 узел image — отказ too_many_media',
+    json: doc(
+      ...Array.from({ length: 51 }, () => p({ type: 'image', attrs: { attachmentId: 9 } })),
+    ),
+    ok: false,
+    reason: 'too_many_media',
   },
   {
     id: 'CR-02: управляющие \\v \\f \\x01 из Word вычищаются, табуляция остаётся',
@@ -876,6 +888,7 @@ function runMentionCases(mod) {
     !/canAll = canMentionAllFor\(list, me, getChatHost\(\)\.isAdmin\?\.\(\) === true\);/.test(edSrc)
   )
     bad.push('C: Editor не берёт право «@все» из canMentionAllFor с ролью хоста (WR-09)');
+  bad.push(...checkEditorIdsSource(edSrc));
   return bad;
 }
 
@@ -1214,6 +1227,46 @@ function selftestToolbarSvelte() {
   return failed;
 }
 
+/** G-12: insertedIds Editor.svelte не содержит дублей при нескольких копиях одной картинки. */
+function checkEditorIdsSource(src) {
+  const bad = [];
+  if (!/if \(id && !ids\.includes\(id\)\) ids\.push\(id\);/.test(src))
+    bad.push('G-12: Editor.publish() собирает insertedIds с дублями');
+  return bad;
+}
+
+const EDITOR_IDS_MUTANTS = [
+  {
+    name: 'G-12: ids.push без проверки повтора',
+    anchor: 'if (id && !ids.includes(id)) ids.push(id);',
+    to: 'if (id) ids.push(id);',
+  },
+];
+
+function selftestEditorIds() {
+  let failed = false;
+  const src = fs.readFileSync(path.join(CHAT_ROOT, 'src/editor/Editor.svelte'), 'utf8');
+  if (checkEditorIdsSource(src).length) {
+    console.error(`${TAG} selftest: немутированный Editor.svelte не зелёный`);
+    failed = true;
+  }
+  for (const m of EDITOR_IDS_MUTANTS) {
+    const count = src.split(m.anchor).length - 1;
+    if (count !== 1) {
+      console.error(`${TAG} selftest: якорь «${m.name}» встречается ${count} раз, нужен ровно 1`);
+      failed = true;
+      continue;
+    }
+    if (checkEditorIdsSource(src.replace(m.anchor, () => m.to)).length === 0) {
+      console.error(`${TAG} selftest: мутант «${m.name}» НЕ покраснил гейт — гейт не несущий`);
+      failed = true;
+    } else {
+      console.error(`${TAG} selftest: мутант «${m.name}» краснит гейт (ок)`);
+    }
+  }
+  return failed;
+}
+
 function selftestToolbar() {
   let failed = false;
   const self = fileURLToPath(import.meta.url);
@@ -1318,8 +1371,14 @@ const MUTANTS = [
     to: "return stripSpoofing(s.replace(/\\r\\n?/g, '\\n'));",
   },
   {
-    name: 'CR-02: дубль image внутри текста не снимается',
-    anchor: "    if (seen.media.includes(attrs['attachmentId'])) return null;\n",
+    name: 'G-12: повторный image снова снимается',
+    anchor:
+      "    if (!seen.media.includes(attrs['attachmentId'])) seen.media.push(attrs['attachmentId']);\n",
+    to: "    if (seen.media.includes(attrs['attachmentId'])) return null;\n    seen.media.push(attrs['attachmentId']);\n",
+  },
+  {
+    name: 'G-12: id чипа дописывается второй раз',
+    anchor: '      if (seen.media.includes(id)) continue;\n',
     to: '',
   },
   {
@@ -1392,9 +1451,10 @@ function selftest(implPath) {
   if (selftestMention()) failed = true;
   if (selftestToolbar()) failed = true;
   if (selftestToolbarSvelte()) failed = true;
+  if (selftestEditorIds()) failed = true;
   if (failed) fail('самотест гейта не пройден');
   console.error(
-    `${TAG} SELFTEST PASS — ${MUTANTS.length + EXT_MUTANTS.length + MENTION_MUTANTS.length + TOOLBAR_MUTANTS.length + TOOLBAR_SVELTE_MUTANTS.length} мутантов краснят гейт (A: ${MUTANTS.length}, B: ${EXT_MUTANTS.length}, C: ${MENTION_MUTANTS.length}, D: ${TOOLBAR_MUTANTS.length + TOOLBAR_SVELTE_MUTANTS.length})`,
+    `${TAG} SELFTEST PASS — ${MUTANTS.length + EXT_MUTANTS.length + MENTION_MUTANTS.length + TOOLBAR_MUTANTS.length + TOOLBAR_SVELTE_MUTANTS.length + EDITOR_IDS_MUTANTS.length} мутантов краснят гейт (A: ${MUTANTS.length}, B: ${EXT_MUTANTS.length}, C: ${MENTION_MUTANTS.length}, D: ${TOOLBAR_MUTANTS.length + TOOLBAR_SVELTE_MUTANTS.length}, G-12: ${EDITOR_IDS_MUTANTS.length})`,
   );
 }
 

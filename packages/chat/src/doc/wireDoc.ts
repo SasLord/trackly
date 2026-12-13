@@ -173,10 +173,9 @@ function cleanNode(v: unknown, seen: Seen): WNode | null {
     attrs['char'] = cleanText(attrs['char']);
   }
   if ((type === 'image' || type === 'attachment') && typeof attrs['attachmentId'] === 'number') {
-    // Копия картинки внутри поля (Ctrl+C/Ctrl+V) даёт второй узел с тем же id: зеркало отвергло
-    // бы документ целиком (dup_attachment, CR-02). Остаётся первый.
-    if (seen.media.includes(attrs['attachmentId'])) return null;
-    seen.media.push(attrs['attachmentId']);
+    // G-12: копия картинки внутри поля (Ctrl+C/Ctrl+V) — легитимный повтор image с тем же id,
+    // его принимает серверная схема. Здесь id лишь запоминается, чтобы чипы не дописались вторым блоком.
+    if (!seen.media.includes(attrs['attachmentId'])) seen.media.push(attrs['attachmentId']);
   }
   if (Object.keys(attrs).length > 0) node.attrs = attrs;
 

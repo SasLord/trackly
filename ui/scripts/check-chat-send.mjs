@@ -837,6 +837,26 @@ async function runCases(overrides) {
       !restored.includes('"attachment"') && restored.includes('"image"'),
       `возвращённое тело несёт невидимые блоки attachment: ${restored}`,
     );
+    // G-12: повторы image готового чипа остаются все, дописывается только чип без картинки
+    const rep = dd.buildSendWire(
+      JSON.stringify({
+        v: 1,
+        doc: {
+          type: 'doc',
+          content: [
+            { type: 'paragraph', content: [img(41)] },
+            { type: 'paragraph', content: [img(41)] },
+          ],
+        },
+      }),
+      [41, 42],
+    );
+    const repImages = rep.ok ? rep.wire.split('"type":"image"').length - 1 : -1;
+    expect(
+      'S19',
+      rep.ok && repImages === 2 && rep.attachmentIds.join() === '41,42',
+      `G-12: повтор image потерян или id не уникальны (${repImages}, ${rep.ok ? rep.attachmentIds.join() : rep.reason})`,
+    );
     const onlyChips = dd.buildSendWire('', [7]);
     expect(
       'S19',
