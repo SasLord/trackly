@@ -15,7 +15,7 @@
     "Глубина считается так: doc = 1, каждый вложенный узел +1; предел 12. Узлы: каждый узел (включая doc и text) = 1; предел 5000; метки не считаются.",
     "hrefCases[]: {id, href, expect} — грамматика ссылок D-19 отдельно от документа.",
     "Имена и хосты вымышленные и обязаны такими остаться: репозиторий публичный.",
-    "Фаза 49: MAX_MEDIA = 10 (image + attachment), повтор attachmentId отказ, невидимые U+3164/U+115F/U+1160/U+FFA0/U+180E/U+206A..U+206F/U+00AD отказ, U+200D допустим только между двумя пиктограммами (U+FE0F пропускается)."
+    "Фаза 49: MAX_MEDIA = 10 (image + attachment), повтор image того же attachmentId разрешён (уникальный список, потолок MAX_MEDIA_NODES = 50), повтор attachment-блока и смесь image+attachment — отказ, невидимые U+3164/U+115F/U+1160/U+FFA0/U+180E/U+206A..U+206F/U+00AD отказ, U+200D допустим только между двумя пиктограммами (U+FE0F пропускается)."
   ],
   "hrefCases": [
     {
@@ -1640,8 +1640,14 @@
     },
     {
       "id": "rj-media-dup-id-inline",
-      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"\\u0430\"}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 3}}]}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 3}}]}}",
+      "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"\\u0430\"}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 3}}]}, {\"type\": \"attachment\", \"attrs\": {\"attachmentId\": 3}}]}}",
       "expect": "reject"
-    }
+    },
+    {"id": "ok-image-repeat-same-id", "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"image\", \"attrs\": {\"attachmentId\": 5}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 5}}]}}", "attachmentIds": [5], "expect": "ok", "plainText": "\n"},
+    {"id": "ok-image-repeat-in-text", "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"paragraph\", \"content\": [{\"type\": \"text\", \"text\": \"а\"}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 6}}, {\"type\": \"text\", \"text\": \"б\"}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 6}}]}]}}", "attachmentIds": [6], "expect": "ok", "plainText": "аб"},
+    {"id": "ok-media-10-unique-with-repeats", "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"image\", \"attrs\": {\"attachmentId\": 1}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 1}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 2}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 2}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 3}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 3}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 4}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 4}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 5}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 5}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 6}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 6}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 7}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 7}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 8}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 8}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 9}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 9}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 10}}, {\"type\": \"image\", \"attrs\": {\"attachmentId\": 10}}]}}", "attachmentIds": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], "expect": "ok", "plainText": "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n"},
+    {"id": "ok-media-nodes-at-cap", "gen": {"repeatNode": {"type": "image", "attrs": {"attachmentId": 3}}, "times": 50}, "attachmentIds": [3], "expect": "ok", "plainLength": 0},
+    {"id": "rj-media-nodes-over-cap", "gen": {"repeatNode": {"type": "image", "attrs": {"attachmentId": 3}}, "times": 51}, "expect": "reject"},
+    {"id": "rj-attachment-block-repeat", "doc": "{\"v\": 1, \"doc\": {\"type\": \"doc\", \"content\": [{\"type\": \"attachment\", \"attrs\": {\"attachmentId\": 8}}, {\"type\": \"attachment\", \"attrs\": {\"attachmentId\": 8}}]}}", "expect": "reject"}
   ]
 }

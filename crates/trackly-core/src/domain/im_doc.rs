@@ -27,8 +27,11 @@ pub const MAX_NODES: usize = 5_000;
 pub const MAX_MARKS_PER_TEXT: usize = 8;
 /// Упоминаний в документе.
 pub const MAX_MENTIONS: usize = 100;
-/// Медиа-узлов (image + attachment) в документе (D-02).
+/// Уникальных вложений (image + attachment) в документе (D-02).
 pub const MAX_MEDIA: usize = 10;
+/// Потолок медиа-узлов (с учётом повторов image одного вложения): повтор
+/// разрешён, но каждый узел — запрос превью у каждого читателя (защита от DoS).
+pub const MAX_MEDIA_NODES: usize = 50;
 /// Знаков в подписи упоминания.
 pub const MAX_LABEL_CHARS: usize = 100;
 /// Знаков в эмодзи-последовательности.
@@ -304,6 +307,9 @@ struct Ctx {
     mentions: Vec<Mention>,
     has_media: bool,
     attachment_ids: Vec<i64>,
+    /// Вид первого появления каждого id (параллельно `attachment_ids`).
+    attachment_kinds: Vec<Kind>,
+    media_nodes: usize,
 }
 
 /// Ключи узла: только эти.
@@ -552,13 +558,26 @@ fn walk(v: &Value, depth: usize, ctx: &mut Ctx) -> Result<(Kind, String), DocErr
             match attr(&attrs, "attachmentId") {
                 Some(id) => {
                     let id = positive_id(id, "attachmentId")?;
-                    if ctx.attachment_ids.contains(&id) {
-                        return err("dup_attachment", "повтор attachmentId в документе");
+                    let seen = ctx.attachment_ids.iter().position(|x| *x == id);
+                    if let Some(pos) = seen {
+                        if !(kind == Kind::Image && ctx.attachment_kinds[pos] == Kind::Image) {
+                            return err("dup_attachment", "повтор attachmentId в документе");
+                        }
                     }
-                    if ctx.attachment_ids.len() >= MAX_MEDIA {
-                        return err("too_many_media", "не больше 10 медиа в документе");
+                    if ctx.media_nodes >= MAX_MEDIA_NODES {
+                        return err(
+                            "too_many_media",
+                            "не больше 50 картинок и файлов в сообщении",
+                        );
                     }
-                    ctx.attachment_ids.push(id);
+                    if seen.is_none() {
+                        if ctx.attachment_ids.len() >= MAX_MEDIA {
+                            return err("too_many_media", "не больше 10 медиа в документе");
+                        }
+                        ctx.attachment_ids.push(id);
+                        ctx.attachment_kinds.push(kind);
+                    }
+                    ctx.media_nodes += 1;
                 }
                 None => return err("bad_id", "attachmentId обязателен"),
             }
@@ -657,6 +676,8 @@ pub fn validate_doc(raw: &str) -> Result<ValidDoc, DocError> {
         mentions: Vec::new(),
         has_media: false,
         attachment_ids: Vec::new(),
+        attachment_kinds: Vec::new(),
+        media_nodes: 0,
     };
     let (_, plain_text) = walk(doc, 1, &mut ctx)?;
     if plain_text.chars().count() > IM_MAX_TEXT_CHARS {
@@ -836,9 +857,45 @@ mod tests {
             validate_doc(&media_doc(&many)).unwrap_err().code,
             "too_many_media"
         );
+        // Повтор image того же id разрешён, список уникален.
+        let rep = validate_doc(&media_doc(&[4, 4])).expect("повтор image");
+        assert_eq!(rep.attachment_ids, vec![4]);
         assert_eq!(
-            validate_doc(&media_doc(&[4, 4])).unwrap_err().code,
-            "dup_attachment"
+            validate_doc(&media_doc(&[9, 3, 9, 5]))
+                .unwrap()
+                .attachment_ids,
+            vec![9, 3, 5]
+        );
+        // Смесь видов и повтор attachment-блока — dup_attachment.
+        let kinds = |a: &str, b: &str| {
+            json!({"v": 1, "doc": {"type": "doc", "content": [
+                {"type": a, "attrs": {"attachmentId": 7}},
+                {"type": b, "attrs": {"attachmentId": 7}}]}})
+            .to_string()
+        };
+        for (a, b) in [
+            ("image", "attachment"),
+            ("attachment", "image"),
+            ("attachment", "attachment"),
+        ] {
+            assert_eq!(
+                validate_doc(&kinds(a, b)).unwrap_err().code,
+                "dup_attachment",
+                "{a}+{b}"
+            );
+        }
+        // 10 разных id по два узла — ок; 11 разных — отказ.
+        let twice: Vec<i64> = (1..=10).flat_map(|i| [i, i]).collect();
+        assert_eq!(
+            validate_doc(&media_doc(&twice)).unwrap().attachment_ids,
+            (1..=10).collect::<Vec<i64>>()
+        );
+        // Потолок узлов: 50 ок, 51 — too_many_media.
+        assert_eq!(MAX_MEDIA_NODES, 50);
+        assert!(validate_doc(&media_doc(&[3; 50])).is_ok());
+        assert_eq!(
+            validate_doc(&media_doc(&[3; 51])).unwrap_err().code,
+            "too_many_media"
         );
     }
 
