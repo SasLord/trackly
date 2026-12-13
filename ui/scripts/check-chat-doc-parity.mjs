@@ -213,19 +213,33 @@ const MUTANTS = [
   },
   {
     name: 'лимит MAX_MEDIA снят',
-    anchor: "        if (ctx.attachmentIds.length >= MAX_MEDIA) reject('too_many_media');\n",
+    anchor: "          if (ctx.attachmentIds.length >= MAX_MEDIA) reject('too_many_media');\n",
     to: '',
   },
   {
-    name: 'повтор attachmentId разрешён',
-    anchor: "        if (ctx.attachmentIds.includes(id)) reject('dup_attachment');\n",
+    name: 'потолок медиа-узлов снят',
+    anchor: "        if (ctx.mediaNodes >= MAX_MEDIA_NODES) reject('too_many_media');\n",
     to: '',
   },
   {
-    name: 'проверка dup стоит после push id',
-    anchor:
-      "        if (ctx.attachmentIds.includes(id)) reject('dup_attachment');\n        if (ctx.attachmentIds.length >= MAX_MEDIA) reject('too_many_media');\n        ctx.attachmentIds.push(id);\n",
-    to: "        ctx.attachmentIds.push(id);\n        if (ctx.attachmentIds.includes(id)) reject('dup_attachment');\n        if (ctx.attachmentIds.length >= MAX_MEDIA) reject('too_many_media');\n",
+    name: 'повтор image считается новым вложением',
+    anchor: '        if (seen < 0) {\n',
+    to: '        if (true) {\n',
+  },
+  {
+    name: 'повтор attachment-блока разрешён',
+    anchor: "kind === 'image' && ctx.attachmentKinds[seen] === 'image'",
+    to: 'kind === ctx.attachmentKinds[seen]',
+  },
+  {
+    name: 'смесь image+attachment с одним id разрешена',
+    anchor: "kind === 'image' && ctx.attachmentKinds[seen] === 'image'",
+    to: "(kind === 'image' || ctx.attachmentKinds[seen] === 'image')",
+  },
+  {
+    name: 'проверка повтора стоит после push id',
+    anchor: '        const seen = ctx.attachmentIds.indexOf(id);\n',
+    to: '        ctx.attachmentIds.push(id);\n        const seen = ctx.attachmentIds.indexOf(id);\n',
   },
   {
     name: 'одиночный ZWJ разрешён',

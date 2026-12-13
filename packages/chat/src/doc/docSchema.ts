@@ -18,8 +18,13 @@ const MAX_DEPTH = 12;
 const MAX_NODES = 5000;
 const MAX_MARKS_PER_TEXT = 8;
 const MAX_MENTIONS = 100;
-/** Медиа-узлов (image + attachment) в документе (D-02). */
+/** Уникальных вложений (image + attachment) в документе (D-02). */
 const MAX_MEDIA = 10;
+/**
+ * Потолок медиа-узлов с учётом повторов image одного вложения: повтор разрешён,
+ * но каждый узел — запрос превью у каждого читателя (защита от DoS). Зеркало Rust.
+ */
+const MAX_MEDIA_NODES = 50;
 const MAX_LABEL_CHARS = 100;
 const MAX_EMOJI_CHARS = 16;
 const MAX_INDENT = 4;
@@ -269,6 +274,9 @@ interface Ctx {
   mentions: number;
   hasMedia: boolean;
   attachmentIds: number[];
+  /** Вид первого появления каждого id (параллельно `attachmentIds`). */
+  attachmentKinds: Kind[];
+  mediaNodes: number;
 }
 
 /**
@@ -583,9 +591,17 @@ function walk(v: unknown, depth: number, ctx: Ctx): { kind: Kind; text: string }
       if (!attrs.has('attachmentId')) reject('bad_id');
       {
         const id = positiveId(attrs.get('attachmentId'), 'attachmentId');
-        if (ctx.attachmentIds.includes(id)) reject('dup_attachment');
-        if (ctx.attachmentIds.length >= MAX_MEDIA) reject('too_many_media');
-        ctx.attachmentIds.push(id);
+        const seen = ctx.attachmentIds.indexOf(id);
+        if (seen >= 0 && !(kind === 'image' && ctx.attachmentKinds[seen] === 'image')) {
+          reject('dup_attachment');
+        }
+        if (ctx.mediaNodes >= MAX_MEDIA_NODES) reject('too_many_media');
+        if (seen < 0) {
+          if (ctx.attachmentIds.length >= MAX_MEDIA) reject('too_many_media');
+          ctx.attachmentIds.push(id);
+          ctx.attachmentKinds.push(kind);
+        }
+        ctx.mediaNodes += 1;
       }
       ctx.hasMedia = true;
       return { kind, text: '' };
@@ -683,7 +699,14 @@ function run(raw: string): { text: string; attachmentIds: number[] } {
   if (asInt(value['v']) !== 1) reject('wrapper');
   const doc = value['doc'];
   if (!isObj(doc) || get(doc, 'type') !== 'doc') reject('wrapper');
-  const ctx: Ctx = { nodes: 0, mentions: 0, hasMedia: false, attachmentIds: [] };
+  const ctx: Ctx = {
+    nodes: 0,
+    mentions: 0,
+    hasMedia: false,
+    attachmentIds: [],
+    attachmentKinds: [],
+    mediaNodes: 0,
+  };
   const { text } = walk(doc, 1, ctx);
   if (cpLen(text) > MAX_TEXT_CHARS) reject('too_long');
   let blank = true;
