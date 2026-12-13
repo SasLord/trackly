@@ -846,6 +846,15 @@ Plans:
 
 - [x] 49-17-PLAN.md — сплошные гейты и живая UAT (Windows, macOS, LAN-браузер)
 
+**Gap closure, раунд 4 (G-11, G-12; планы 18-28 — пробелы раундов 1-3, см. каталог фазы)**
+
+- [ ] 49-29-PLAN.md — G-11: крейт trackly-reveal (строгий разбор UNC/file, план запуска без исполнения файла)
+- [ ] 49-30-PLAN.md — G-12: повтор image того же вложения в схеме Rust/JS, потолок 50 узлов, фикстура, тесты im_send
+- [ ] 49-31-PLAN.md — G-11: команда reveal_share_path в десктопе, вердикт «без HTTP-маршрута»
+- [ ] 49-33-PLAN.md — G-12: wireDoc без дедупликации, insertedIds без дублей, гейты, UAT R-25
+- [ ] 49-32-PLAN.md — G-11: команда link_reveal_path в Link, обёртка revealPath, UAT R-26
+- [ ] 49-34-PLAN.md — G-11: openPath в хосте Trackly, LinkConfirm, гейт check-chat-reveal, UAT R-27
+
 **UI hint**: yes
 
 ### Phase 50: Операции над сообщениями
