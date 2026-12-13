@@ -175,7 +175,8 @@
     ed.state.doc.descendants((n) => {
       if (n.type.name === 'image') {
         const id = (n.attrs as { attachmentId: number | null }).attachmentId;
-        if (id) ids.push(id);
+        // G-12: копий одной картинки может быть несколько; «вставлено» — пока есть хотя бы одна.
+        if (id && !ids.includes(id)) ids.push(id);
       }
       return true;
     });
