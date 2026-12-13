@@ -39,10 +39,13 @@ export function installChatHost(): void {
     host.openPath = (path: string) => {
       void apiCall('reveal_share_path', { path }).catch((e: unknown) => {
         // Адрес в тост и консоль не попадает: фиксированная фраза или текст валидации.
-        const err = e as { code?: string; message?: string } | null;
+        // Текст для человека — details.message; верхний message — Display AppError с
+        // техническим префиксом «validation [path]: …» (WR-01).
+        const err = e as { code?: string; details?: { message?: unknown } } | null;
+        const human = err?.details?.message;
         const text =
-          err?.code === 'VALIDATION' && typeof err.message === 'string' && err.message
-            ? err.message
+          err?.code === 'VALIDATION' && typeof human === 'string' && human
+            ? human
             : 'Не удалось открыть путь';
         pushToast('error', text);
       });

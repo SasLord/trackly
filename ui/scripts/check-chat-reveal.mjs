@@ -7,7 +7,8 @@
 //   [R2] вызов именно apiCall('reveal_share_path', ...); без plugin-shell/window.open/openExternal/bindings;
 //   [R3] в блоке openPath адрес не попадает в pushToast/console;
 //   [R4] LinkConfirm: openPath выходит по !isPath, кнопка стоит под host.openPath, подпись из openPathLabel;
-//   [R5] ChatHost объявляет openPath? и openPathLabel?.
+//   [R5] ChatHost объявляет openPath? и openPathLabel?;
+//   [R6] текст тоста — details.message (не err.message с префиксом «validation [path]:»).
 //
 // Usage: node scripts/check-chat-reveal.mjs [--selftest]
 
@@ -60,6 +61,12 @@ export function check(src) {
   // R3
   if (/pushToast\([^)]*\$\{|pushToast\([^)]*\bpath\b|console\./.test(block)) {
     bad.push('[R3] адрес попал в тост или консоль');
+  }
+
+  // R6: человеческий текст только из details.message (WR-01).
+  if (!/details\?\.message/.test(block)) bad.push('[R6] текст тоста не из details.message');
+  if (/\berr\??\.message\b/.test(block)) {
+    bad.push('[R6] в тост идёт err.message с техническим префиксом');
   }
 
   // R4
@@ -116,6 +123,13 @@ const MUTANTS = [
     from: '{#if host.openPath}',
     to: '{#if true}',
     expect: 'R4',
+  },
+  {
+    name: 'текст тоста из err.message вместо details.message',
+    file: 'chatHost',
+    from: 'const human = err?.details?.message;',
+    to: 'const human = err?.message;',
+    expect: 'R6',
   },
 ];
 
