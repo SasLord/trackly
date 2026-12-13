@@ -25,6 +25,10 @@ pub fn map_reveal_error(e: RevealError) -> AppError {
             field: "path".into(),
             message: "Общая папка не подключена. Подключите её в Finder и повторите".into(),
         },
+        RevealError::NotFound => AppError::Validation {
+            field: "path".into(),
+            message: "Файл или папка не найдены в подключённой общей папке".into(),
+        },
         RevealError::Failed => AppError::Internal {
             source_chain: "reveal_share_path: не удалось запустить файловый менеджер".into(),
         },
@@ -56,6 +60,7 @@ mod tests {
             RevealError::Invalid,
             RevealError::Unsupported,
             RevealError::NotMounted,
+            RevealError::NotFound,
         ] {
             match map_reveal_error(e) {
                 AppError::Validation { field, message } => {

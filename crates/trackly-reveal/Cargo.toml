@@ -11,3 +11,7 @@ description = "Общее ядро «показать сетевой путь в
 workspace = true
 
 [dependencies]
+
+# WR-04: на macOS точка монтирования smbfs ищется через getfsstat (источник host/share).
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
