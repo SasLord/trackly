@@ -1,377 +1,252 @@
 ---
 phase: 49-rich-editor
-reviewed: 2026-12-12T07:39:59Z
+reviewed: 2026-12-14T00:00:00Z
 depth: standard
-files_reviewed: 95
+scope: "раунд закрытия пробелов 4 (планы 49-29…49-34: G-11, G-12), diff 8f512622..HEAD"
+files_reviewed: 28
 files_reviewed_list:
-  - .gitignore
-  - crates/trackly-app/src/dto/im.rs
-  - crates/trackly-app/src/http/im.rs
-  - crates/trackly-app/src/services/attachment_service.rs
-  - crates/trackly-app/src/services/im_service.rs
-  - crates/trackly-core/src/domain/attachments.rs
-  - crates/trackly-core/src/domain/im.rs
+  - Cargo.toml
+  - crates/trackly-reveal/Cargo.toml
+  - crates/trackly-reveal/src/lib.rs
+  - crates/trackly-app/Cargo.toml
+  - crates/trackly-app/src/tauri_cmds/reveal_path.rs
+  - crates/trackly-app/src/tauri_cmds/mod.rs
+  - crates/trackly-app/src/specta_export.rs
+  - crates/trackly-app/tests/http_route_parity.rs
+  - crates/trackly-app/tests/im_attachments.rs
   - crates/trackly-core/src/domain/im_doc.rs
-  - crates/trackly-infra/src/repos/im_ops.rs
-  - link-ui/scripts/check-link-layout.mjs
-  - link-ui/src/components/AboutModal.svelte
-  - migrations/V066__im_emoji_recent.sql
-  - packages/attachments/src/AttachmentViewer.svelte
-  - packages/attachments/src/api.ts
-  - packages/attachments/src/rejectText.ts
-  - packages/attachments/src/zoomMode.ts
-  - packages/chat/package.json
-  - packages/chat/src/components/Composer.svelte
-  - packages/chat/src/components/Feed.svelte
-  - packages/chat/src/components/MessageContextMenu.svelte
-  - packages/chat/src/components/MessageGroup.svelte
-  - packages/chat/src/components/PendingMessage.svelte
-  - packages/chat/src/components/ReplyBar.svelte
-  - packages/chat/src/components/ReplyQuote.svelte
+  - crates/link-app/Cargo.toml
+  - crates/link-app/src/commands.rs
+  - crates/link-app/src/main.rs
+  - crates/link-app/tests/commands_contract.rs
+  - crates/link-app/tests/fixtures/link_commands.json
+  - link-ui/src/lib/linkApi.ts
   - packages/chat/src/doc/docSchema.ts
-  - packages/chat/src/doc/plainProjection.ts
-  - packages/chat/src/doc/textToDoc.ts
   - packages/chat/src/doc/wireDoc.ts
-  - packages/chat/src/editor/AttachmentChips.svelte
-  - packages/chat/src/editor/DropOverlay.svelte
   - packages/chat/src/editor/Editor.svelte
-  - packages/chat/src/editor/EmojiPicker.svelte
-  - packages/chat/src/editor/EmojiSuggestList.svelte
-  - packages/chat/src/editor/FloatingMenu.svelte
-  - packages/chat/src/editor/LinkPopover.svelte
-  - packages/chat/src/editor/MentionList.svelte
-  - packages/chat/src/editor/Toolbar.svelte
-  - packages/chat/src/editor/extensions/attachment.ts
-  - packages/chat/src/editor/extensions/emoji.ts
-  - packages/chat/src/editor/extensions/emojiAutoReplace.ts
-  - packages/chat/src/editor/extensions/emojiSuggest.ts
-  - packages/chat/src/editor/extensions/emojiSystem.ts
-  - packages/chat/src/editor/extensions/image.ts
-  - packages/chat/src/editor/extensions/indent.ts
-  - packages/chat/src/editor/extensions/limits.ts
-  - packages/chat/src/editor/extensions/linkify.ts
-  - packages/chat/src/editor/extensions/mention.ts
-  - packages/chat/src/editor/extensions/mentionSuggest.ts
-  - packages/chat/src/editor/extensions/paste.ts
-  - packages/chat/src/editor/extensions/physicalKeys.ts
-  - packages/chat/src/editor/extensions/safeLink.ts
-  - packages/chat/src/editor/extensions/schema.ts
-  - packages/chat/src/editor/toolbarCommands.ts
-  - packages/chat/src/emoji/LICENSE-TWEMOJI-GRAPHICS.txt
-  - packages/chat/src/emoji/data/emoji-ru.json
-  - packages/chat/src/emoji/data/emoji-synonyms-ru.json
-  - packages/chat/src/emoji/emojiData.ts
-  - packages/chat/src/emoji/emojiSet.ts
-  - packages/chat/src/emoji/search.ts
   - packages/chat/src/host.ts
-  - packages/chat/src/policies/attachmentLimits.ts
-  - packages/chat/src/policies/composerKeys.ts
-  - packages/chat/src/policies/draftDoc.ts
-  - packages/chat/src/policies/emojiConvert.ts
-  - packages/chat/src/policies/emojiRecent.ts
-  - packages/chat/src/policies/fileTransfer.ts
-  - packages/chat/src/policies/linkPolicy.ts
-  - packages/chat/src/policies/mentionList.ts
-  - packages/chat/src/policies/pasteClean.ts
-  - packages/chat/src/policies/plural.ts
-  - packages/chat/src/policies/preview.ts
-  - packages/chat/src/policies/replyPolicy.ts
-  - packages/chat/src/policies/scroll.ts
-  - packages/chat/src/policies/toolbarModel.ts
-  - packages/chat/src/render/CodeBlockView.svelte
-  - packages/chat/src/render/DocView.svelte
   - packages/chat/src/render/LinkConfirm.svelte
-  - packages/chat/src/render/MessageMedia.svelte
-  - packages/chat/src/render/copyText.ts
-  - packages/chat/src/stores/draftFiles.svelte.ts
-  - packages/chat/src/stores/draftFilesApi.ts
-  - packages/chat/src/stores/drafts.svelte.ts
-  - packages/chat/src/stores/emojiRecent.svelte.ts
-  - packages/chat/src/stores/messages.svelte.ts
-  - packages/chat/src/stores/pending.svelte.ts
-  - packages/chat/src/stores/reply.svelte.ts
-  - packages/chat/src/types.ts
-  - packages/kit/src/components/icons/IconZoomMode.svelte
-  - packages/link-design/src/LkMenu.svelte
-  - packages/link-design/src/icons.ts
-  - packages/link-design/src/styles/tokens.scss
-  - pnpm-lock.yaml
-  - scripts/fixtures/chat-doc/cases.json
-  - scripts/fixtures/chat-preview/cases.json
+  - ui/src/features/chat/chatHost.ts
   - ui/package.json
+  - ui/scripts/check-chat-reveal.mjs
+  - ui/scripts/check-chat-editor-schema.mjs
+  - ui/scripts/check-chat-send.mjs
+  - ui/scripts/check-chat-doc-parity.mjs
+  - scripts/fixtures/chat-doc/cases.json
 findings:
-  critical: 2
-  warning: 9
+  critical: 0
+  warning: 6
   info: 6
-  total: 17
+  total: 12
 status: issues_found
 ---
 
-# Phase 49: отчёт ревью кода
+# Фаза 49: отчёт code review — раунд закрытия пробелов 4 (49-29…49-34)
 
-**Проверено:** 2026-12-12T07:39:59Z
+**Проверено:** 2026-12-14
 **Глубина:** standard
-**Файлов:** 95
+**Файлов:** 28
 **Статус:** issues_found
 
-## Краткий итог
+> Этот отчёт заменяет REVIEW предыдущего раунда (тот уже исправлен и лежит в истории git).
+> Здесь только раунд 4: G-11 (показ сетевого пути в Проводнике/Finder: крейт `trackly-reveal`,
+> Tauri-команда `reveal_share_path`, Link-команда `link_reveal_path`, `ChatHost.openPath` +
+> `LinkConfirm`) и G-12 (повтор узла image с тем же attachmentId: `im_doc.rs`, JS-зеркало,
+> `wireDoc`, `Editor`).
 
-Проверены серверная часть (валидатор документа, привязка вложений к сообщению, права на файлы чата,
-цитаты ответа, «часто используемые» эмодзи, миграция V066) и клиентская (редактор TipTap, вставка,
-перетаскивание, файлы черновика, отправка, рендер документа, подтверждение ссылок, просмотрщик).
+## Итог
 
-Серверная граница доверия выглядит надёжной. `validate_doc` отклоняет документ целиком. Ссылки
-проходят грамматику D-19. Вложение привязывается одним `UPDATE` с полным набором условий: вид
-родителя, беседа, автор, не удалён. Права на `im_draft` и `im_message` решаются членством и окном
-видимости, без опоры на роль. Цитата не раскрывает оригинал за пределами окна читателя. В рендере
-нет `{@html}`/innerHTML, `textAlign` уходит только через `style:`-директиву, адреса картинок
-собираются из id, а не из документа. XSS-вектора в отрисовке документа не найдено.
+**G-12.** Rust (`im_doc.rs:558-581`) и JS-зеркало (`docSchema.ts:591-605`) совпадают по порядку
+проверок (сначала dup, потом потолок узлов, потом лимит уникальных) и по кодам ошибок
+(`dup_attachment`, `too_many_media`). `MAX_MEDIA = 10` и `MAX_MEDIA_NODES = 50` одинаковые.
+`attachment_ids` уникальны, порядок задаёт первое появление id. Привязка в `im_service.rs:662`
+работает с уникальным списком, двойной claim невозможен. Чужой файл в повторе по-прежнему
+отклоняется (тест `repeated_foreign_file_is_still_rejected`). Якоря мутантов паритетного гейта
+уникальны и проверяются на `count !== 1`. В G-12 дефектов не найдено.
 
-Главные дефекты лежат в клиентской логике, и компиляционные гейты их не видят:
+**G-11.** Строгий разбор хороший: запрещённые кодовые точки отсекаются и до, и после
+процентного декодирования. Запрещены `"`, `..`, хвостовые точки и пробелы, `:`/ADS, `\\?\`,
+`\\.\`, однобуквенные «хосты-диски». `"` в сегменте пройти не может, поэтому выйти из
+кавычек в `raw_arg` нельзя. Путь не попадает ни в ошибки, ни в журнал. Уязвимостей уровня
+BLOCKER (инъекция аргументов, прямой запуск файла по голому пути) я не нашёл. Остаются слабые
+места:
 
-1. Модальное окно подтверждения ссылки никогда не показывается: состояние живёт не в том экземпляре
-   рекурсивного `DocView`. UNC/file:// ссылки и ссылки с подменённым текстом «мертвы».
-2. Если зеркало схемы отвергло живой документ (например, после копирования и вставки картинки
-   внутри поля), отправка уходит с **устаревшим** телом из стора, а поле очищается. Набранное
-   пропадает, а собеседник получает не то, что было на экране.
+- В режиме `Dir` `explorer.exe` получает путь в «открывающей» форме, и безопасность держится
+  на снимке `is_dir`.
+- `explorer.exe` ищется по порядку поиска, в который входит каталог приложения.
+- На macOS хост игнорируется.
+- Фильтр loopback неполный.
+- В тост уходит технический префикс `validation [path]:`.
+- В гейте `check-chat-reveal` часть проверок R1 вакуумна.
 
-## Критические проблемы
+Порядок аргументов `explorer.exe` на живой Windows этим ревью не проверен (UNVERIFIED): тесты
+проверяют только форму строки. Подтверждение — шаги R-26/R-27 UAT.
 
-### CR-01: Подтверждение ссылки (LinkConfirm) никогда не открывается: UNC/file:// и подменённые ссылки не работают
+## Warnings
 
-**Файл:** `packages/chat/src/render/DocView.svelte:93-113, 139-146, 226-228`
-**Проблема:** `confirmHref` объявлен как `$state` в КАЖДОМ экземпляре `DocView`, а `<LinkConfirm>`
-рисуется только в корневом (`{#if root}`). Ссылки рендерятся в сниппете `marked`, а он вызывается из
-экземпляра для узла `text`. Такой экземпляр всегда некорневой (`doc → paragraph → text`), поэтому
-`openLink()`/`keyOpen()`/`onclick` пишут `confirmHref` в локальное состояние, которое нигде не
-отображается. Последствия:
-- для UNC и `file://` (`needsLinkConfirm` всегда true) срабатывает `e.preventDefault()`, и
-  ничего не происходит: «Скопировать путь» и «Открыть в Проводнике» (D-12) недостижимы;
-- для `http(s)`/`mailto` с текстом, похожим на другой адрес, клик тоже молча гасится;
-- `span role="link"` для недопустимых адресов по клику и Enter тоже ничего не делает.
+### WR-01: тост показывает технический префикс «validation [path]: …»
 
-Гейт `check-chat-linkify-editor` проверяет только чистую `needsLinkConfirm`, до компонента он не
-доходит. Это рантайм-дефект рун, который svelte-check не видит.
-**Исправление:** держать состояние подтверждения в одном месте и передавать вниз через `ctx`
-(или через контекст):
-```svelte
-<!-- DocView.svelte -->
-interface Ctx { …; openConfirm: (href: string) => void }
-let confirmHref = $state<string | null>(null);           // используется только в root
-const childCtx = $derived({
-  ...ctx,
-  bigEmoji: big,
-  openConfirm: root ? (h: string) => (confirmHref = h) : ctx.openConfirm,
-});
-function openLink(e: Event, href: string, visible: string) {
-  if (needsLinkConfirm(href, visible)) { e.preventDefault(); childCtx.openConfirm(href); return; }
-  …
-}
-```
-Нужна также рантайм-проверка (харнесс или стенд): клик по UNC-ссылке открывает модальное окно.
-
-### CR-02: Отправка уходит со старым телом черновика, если зеркало схемы отвергло живой документ; набранное теряется
-
-**Файл:** `packages/chat/src/components/Composer.svelte:102-122`, `packages/chat/src/stores/pending.svelte.ts:305-318`
-**Проблема:** `onDoc()` при `!r.ok` молча выходит и не обновляет стор: `chatDrafts.editorValue`
-остаётся последней валидной версией. Кнопка «Отправить» при этом активна: `canSendDoc` смотрит на
-`liveLen` (длину живого документа), а не на его валидность. `submit()` вызывает
-`send()` → `peekText()`, и уходит **устаревшее** тело. Затем `api.clear()` стирает то, что
-пользователь видел. Итог: собеседник получает предыдущую версию, весь текст после первого
-отказа зеркала пропадает, ошибка не показывается (`sendError` выставляется только при отказе
-`buildSendWire`, а старое тело валидно).
-
-Состояние достижимо обычными действиями:
-- копирование и вставка картинки внутри того же поля (Ctrl+C/Ctrl+V). Внутренняя вставка
-  (`data-pm-slice`) разбирает `img[data-attachment-id]`, в документе два узла `image` с одним
-  `attachmentId`, `validateDoc` отвечает `dup_attachment`;
-- вставка обычного текста с управляющими символами (`\v`, `\f`: так бывает в тексте из Word).
-  `textToSlice`/`cleanText` их не удаляют, итог `control_char`;
-- вставка HTML от любого другого ProseMirror-редактора (см. WR-07): `codeBlock.language` с
-  заглавными буквами, `orderedList.start = 0`, `mention kind=all` → `bad_language`/`bad_start`/и т. п.
-**Исправление:** отправлять то, что на экране, и не очищать поле при отказе:
+**Файл:** `ui/src/features/chat/chatHost.ts:42-45`
+**Проблема:** `AppError` сериализуется так, что `message = self.to_string()`, а Display у
+`Validation` — `"validation [{field}]: {message}"` (`trackly-core/src/error.rs:117`). Хост берёт
+`err.message`, поэтому пользователь видит, например, «validation [path]: Общая папка не
+подключена. Подключите её в Finder и повторите». На macOS это основной путь ошибки
+(`NotMounted`). В проекте человекочитаемый текст берут из `details.message`
+(`DeviceFormBody.svelte:1310-1312`, с комментарием именно об этом префиксе). Гейт
+`check-chat-reveal` этого не замечает.
+**Исправление:**
 ```ts
-// Composer.svelte
-let docInvalid = $state(false);
-function onDoc(json: unknown): void {
-  liveLen = …;
-  const r = editorJsonToBody(json);
-  docInvalid = !r.ok && r.reason !== 'too_long';
-  if (!r.ok) return;
-  …
-}
-const sendable = $derived(!disabled && !uploading && !docInvalid && canSendDoc(…));
-// и/или в submit(): собирать wire из api.getJSON(), а не из стора
+const err = e as { code?: string; details?: { message?: unknown } } | null;
+const text =
+  err?.code === 'VALIDATION' && typeof err.details?.message === 'string' && err.details.message
+    ? err.details.message
+    : 'Не удалось открыть путь';
 ```
-Кроме того, `wireDoc.cleanNode` должен снимать дубли `image` с одинаковым `attachmentId` (оставлять
-первый) и вычищать управляющие символы, как это сделано для spoofing. Тогда типичная вставка вообще
-не будет ломать документ.
+Добавить в гейт проверку (R3/R6), что текст берётся из `details.message`, и мутант
+`details.message` → `message`.
 
-## Предупреждения
+### WR-02: режим `Dir` передаёт explorer.exe путь в «открывающей» форме; защита держится на снимке `is_dir`
 
-### WR-01: Автоссылка не срабатывает на последнем слове перед Enter-отправкой
+**Файл:** `crates/trackly-reveal/src/lib.rs:237`, `:270-283`, `:300-311`
+**Проблема:** Для `PathKind::Dir` аргумент имеет вид `"\\host\share\x\"`, то есть это голый
+путь (режим «открыть объект»). Хвостовой `\` здесь просто маркер. Слова в шапке крейта
+«голого пути в аргументах нет никогда» для этой ветки неверны. Вид определяется через
+`std::fs::metadata` по SMB, затем отдельно запускается `explorer.exe`. Сервер под контролем
+автора ссылки может:
+(а) между `metadata` и запуском подменить каталог файлом с тем же именем (TOCTOU). Что
+explorer сделает с `"…\file.ext\"`, на живой Windows не проверено;
+(б) отдать каталог с именем вида `name.{CLSID}`. Explorer открывает такую папку как
+shell-junction, а не как обычный каталог.
+В режиме `/select,` ни одной из этих проблем нет: explorer только выделяет объект в
+родителе.
+**Исправление:** всегда строить `/select,"<unc>"`, в том числе для каталогов: папка выделится
+в родителе, для UX этого достаточно. Тогда `detect_kind` (и SMB-запрос до explorer, и
+3-секундное ожидание) не нужен вовсе. Если открытие папки обязательно, отклонять сегменты с
+`.{`/`}` и ограничить `Dir` корнем шары (`rest.is_empty()`).
 
-**Файл:** `packages/chat/src/editor/Editor.svelte:343-373`, `packages/chat/src/editor/extensions/linkify.ts:74-79`
-**Проблема:** ProseMirror сначала вызывает `handleKeyDown` из `editorProps` (прямые props вида) и
-только потом плагины. При закрытой панели «Aa» Enter (и Ctrl/Cmd+Enter всегда) возвращает
-`true` после `onSubmit()`, и `Linkify.handleKeyDown` не вызывается. Сообщение «смотри
-https://example.ru⏎» уходит без ссылки, хотя D-09 обещает автоссылку по Enter. Гейт проверяет
-только `linkCandidate`.
-**Исправление:** перед `onSubmit()` применить автоссылку к слову перед курсором (вынести
-`linkWordBefore` в экспорт и вызвать в ветке `send`) или делать linkify в `toWireDoc` по последнему
-текстовому узлу.
+### WR-03: `Command::new("explorer.exe")` / `"open"` без абсолютного пути
 
-### WR-02: Проверка «текст ссылки не совпадает с адресом» обходится разбиением текста метками
+**Файл:** `crates/trackly-reveal/src/lib.rs:241`, `:251`, `:317`
+**Проблема:** На Windows Rust ищет программу без разделителей пути так: каталог приложения,
+затем System32, затем каталог Windows, затем PATH. `explorer.exe` лежит в `%SystemRoot%`, а не
+в System32, поэтому подложенный `explorer.exe` рядом с `trackly.exe`/`link.exe` найдётся
+раньше. Приложение portable, его каталог по определению доступен на запись (там же БД),
+иногда это общая папка. Клик «Открыть в Проводнике» в чате запустит подложенный бинарник.
+На macOS `open` ищется через PATH.
+**Исправление:**
+```rust
+#[cfg(windows)]
+fn explorer_path() -> std::path::PathBuf {
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+    std::path::Path::new(&root).join("explorer.exe")
+}
+// macOS: program = "/usr/bin/open"
+```
+(Надёжнее брать `GetWindowsDirectoryW`, а не переменную окружения.) Добавить тест, что
+`plan.program` — абсолютный путь.
 
-**Файл:** `packages/chat/src/render/DocView.svelte:126-137`
-**Проблема:** `needsLinkConfirm(href, t)` получает `t`, то есть текст одного text-узла. Ссылка, текст
-которой разбит метками (например, `bank.r` жирным + `u` обычным, оба с `link href=https://evil.example`),
-показывает «bank.ru», но каждая часть по отдельности не похожа на адрес (`looksLikeAddress`
-требует зону из двух и более букв), и подтверждение не запрашивается. Сейчас это маскирует CR-01,
-но после его исправления дыра станет активной.
-**Исправление:** сравнивать полный видимый текст ссылки: склеивать соседние text-узлы абзаца с
-одинаковым `href` до рендера (в `DocView` для `paragraph`/`heading`) и передавать склеенный текст
-в `openLink`.
+### WR-04: macOS игнорирует хост; `\\любой\Macintosh HD\…` показывает локальный файл
 
-### WR-03: Невидимые блоки `attachment` в поле ввода: после удаления чипа отправка падает навсегда
+**Файл:** `crates/trackly-reveal/src/lib.rs:260-267`, `:304-305`
+**Проблема:** `volumes_path` строит `/Volumes/<share>/…` и отбрасывает `host`. Отсюда два
+следствия:
+(1) Ссылка `\\srv-a\docs\report.xlsx` откроет в Finder файл с совершенно другого сервера или с
+локального тома `docs` (флешка). Подтверждение в `LinkConfirm` показывает один адрес, а Finder
+открывает другой.
+(2) `/Volumes/Macintosh HD` — симлинк на `/`. Ссылка `\\srv\Macintosh HD\Users\<u>\…` проходит
+`parse_share_path` и показывает в Finder произвольный локальный путь. Это нарушает контракт
+крейта «только сетевые пути, локальные отклоняются». Файл не запускается (`open -R`), но
+спуфинг и раскрытие локального пути реальны.
+Кроме того, `mounted` проверяет существование всего пути, а не тома. Если файла на
+смонтированной шаре нет, пользователь получит «Общая папка не подключена», что неверно.
+**Исправление:** найти точку монтирования по `statfs`/`getmntinfo`: `f_mntfromname` должно
+совпадать с `//<user@>host/share` (без учёта регистра), `f_fstypename == "smbfs"`. Путь
+строить от найденной `f_mntonname`. Нет такого монтирования — `NotMounted`. Симлинки внутри
+`/Volumes` не следовать (проверять, что `f_mntonname` — именно smbfs).
 
-**Файл:** `packages/chat/src/editor/extensions/attachment.ts:29-38`, `packages/chat/src/policies/draftDoc.ts:103-115`, `packages/chat/src/stores/draftFiles.svelte.ts:197-213`
-**Проблема:** `toWireDoc` дописывает чипы блоками `attachment` в тело отправки. При отказе или
-отмене (`discard` → `restore` → `mergeRestore`) это тело возвращается в черновик и в редактор. Там
-`attachment` рисуется пустым `div` без UI: пользователь его не видит и удалить не может. Если затем
-убрать чип крестиком (вложение удаляется на сервере), в документе остаётся ссылка на удалённый файл.
-Сервер отвечает «вложение недоступно» на каждую следующую отправку, повтор не помогает. Тот же
-эффект даёт удаление чипа картинки, уже вставленной в текст («В тексте»): узел `image` остаётся.
-**Исправление:** при `remove(chip)` удалять из документа редактора узлы `image`/`attachment` с этим
-`attachmentId`. При восстановлении тела снимать блоки `attachment` (они и так восстанавливаются
-чипами). Либо в `toWireDoc` отбрасывать `attachment`-узлы, которых нет среди готовых чипов.
+### WR-05: фильтр loopback обходится числовыми формами IPv4 и локальными псевдохостами
 
-### WR-04: Рассинхрон чипов файлов: осиротевшие загрузки, «пропадающие» чипы, устаревшие id после доставки
+**Файл:** `crates/trackly-reveal/src/lib.rs:83-96` (та же грамматика в
+`packages/chat/src/doc/docSchema.ts:121-134`)
+**Проблема:** Отсекаются только `127.*`, `0.0.0.0`, `localhost` и IPv6-литералы. Windows
+(`inet_addr`/SMB-резолвер) принимает и другие записи loopback: `\\2130706433\c$`,
+`\\0x7f000001\c$`, `\\0177.0.0.1\c$`, `\\0\c$` (= 0.0.0.0). Есть и локальные псевдохосты:
+`\\wsl$\…`, `\\wsl.localhost\…` (ФС WSL на этой машине), `\\tsclient\c\…` (диск RDP-клиента:
+актуально для RDS, на котором работает Link). Теперь крейт — последний рубеж перед запуском
+процесса, а его документированный контракт («loopback отклоняется ДО запуска процесса») не
+выполняется. Тесты `rejects_bad_inputs` / `reveal_precheck_rejects_local_and_loopback_paths`
+этих форм не содержат.
+**Исправление:** отклонять хост, если он целиком состоит из `[0-9a-fx.]` и не является
+каноническим dotted-quad из четырёх десятичных октетов без ведущих нулей, а также если
+каноническая форма даёт `127/8` или `0/8`. Добавить в чёрный список `wsl$`, `wsl.localhost`,
+`tsclient`. Те же правила внести в JS-зеркало и `cases.json`, чтобы не появилось расхождение
+с D-19.
 
-**Файл:** `packages/chat/src/stores/draftFiles.svelte.ts:119-148, 197-213, 231-234`; `packages/chat/src/stores/pending.svelte.ts:265-270`
+### WR-06: гейт `check-chat-reveal` [R1] частично вакуумен
+
+**Файл:** `ui/scripts/check-chat-reveal.mjs:33-45`
 **Проблема:**
-- крестик у чипа в состоянии `uploading`: чип уходит, но загрузка продолжается. После неё
-  `patchChip` по отсутствующему ключу ничего не делает, файл остаётся `im_draft` на сервере,
-  всплывает при следующем `loadForConversation` и занимает один из 10 слотов;
-- `clearAfterSend` (`onSent`) снимает ВСЕ чипы беседы, в том числе добавленные после нажатия
-  «Отправить» (они не вошли в сообщение). Они исчезают из UI, но остаются на сервере и
-  «воскресают» позже;
-- при исходе `CLAIMED` (сообщение доставила другая вкладка) или при сверке после перезагрузки
-  `sentHooks` не вызываются, чипы с уже перенесёнными в сообщение id остаются, и следующая
-  отправка отклоняется сервером целиком («вложение недоступно») до ближайшего ресинка;
-- в `checkAddFiles` чипы с ошибкой тоже считаются в `existing` и занимают слоты лимита.
-**Исправление:** у загрузки держать флаг отмены; если чип удалили, после успешной загрузки
-вызывать `attachments.remove(id)`. В `onSent` снимать только чипы из `attachmentIds` отправки. При
-`CLAIMED` и сверке вызывать `loadForConversation`. В `existing` считать только чипы
-`uploading`/`ready`.
-
-### WR-05: Ответ остаётся выбранным до подтверждения сервера, и следующие сообщения тоже становятся ответами
-
-**Файл:** `packages/chat/src/stores/pending.svelte.ts:281-286, 325-327`
-**Проблема:** `replyToId` берётся при `send()`, но строка ответа снимается только в `deliver()`
-после ответа сервера. Пока сообщение в пути (медленная сеть, офлайн, ретраи), пользователь видит
-ReplyBar и отправляет следующее сообщение, и оно тоже уходит с тем же `replyToId`. Получается серия
-ответов на один оригинал, которой пользователь не задумывал.
-**Исправление:** снимать ответ синхронно в `send()` после успешного `beginSend`, а при отказе
-доставки (`failed` → `discard`) возвращать его (`setReply` по сохранённому `replyToId`).
-
-### WR-06: Отказ транзакции по лимитам документа молчаливый
-
-**Файл:** `packages/chat/src/editor/extensions/limits.ts:48-54`, `packages/chat/src/components/Composer.svelte:215-227`
-**Проблема:** `Limits.filterTransaction` отклоняет вставку или ввод, а сообщить об этом должен
-`onLimit`. Composer `onLimit` не передаёт (в Editor по умолчанию `null`), поэтому большая вставка
-просто «не происходит» без объяснения.
-**Исправление:** передать `onLimit` из Composer и показывать нейтральный текст в `.foot`
-(«Слишком много вложенности / элементов»).
-
-### WR-07: Признак «внутренняя вставка» подделывается любым источником, и очистка HTML пропускается
-
-**Файл:** `packages/chat/src/policies/pasteClean.ts:9-11`, `packages/chat/src/editor/extensions/paste.ts:24-26`, `packages/chat/src/policies/fileTransfer.ts:34-37`
-**Проблема:** `isInternalPaste` проверяет только подстроку `data-pm-slice`. Её содержит HTML из любого
-ProseMirror/TipTap-редактора (вики, трекеры, почтовые веб-клиенты), а также любая страница, которой
-это нужно. Для такого HTML `cleanPastedHtml` не выполняется: атрибуты (`class="language-…"`,
-`start`, `data-*` у упоминаний и эмодзи) доходят до разбора схемы и дают документы, которые зеркало
-отвергает (запускает CR-02). Вставка `span[data-mention data-kind=all]` подсовывает «@все» в обход
-списка участников. Это не XSS (сервер проверит при отправке), но очистка D-07 обходится. Кроме
-того, `shouldAcceptPastedFiles` по тому же признаку отбрасывает реальные файлы, скопированные вместе
-с таким HTML.
-**Исправление:** помечать собственный буфер редактора надёжнее, например через
-`clipboardSerializer`/`transformCopied` добавлять маркер с id сессии редактора. Для чужого HTML
-всегда выполнять `cleanPastedHtml`. В `wireDoc.pickAttrs` дополнительно отбрасывать `language`
-(в UI он не используется) и `start < 1`.
-
-### WR-08: Системная замена эмодзи превращает текстовые символы (↗ ✔ ‼ ▶ ☺ ✉) в картинки и меняет текст
-
-**Файл:** `packages/chat/src/policies/emojiConvert.ts:13-36`, `packages/chat/src/editor/extensions/emojiSystem.ts:157-190`
-**Проблема:** `CLUSTER` ловит любой `\p{Extended_Pictographic}` без требования U+FE0F, а
-`normalizeEmojiChar` убирает FE0F перед поиском в наборе. В наборе есть символы, которые по
-умолчанию отображаются как текст: стрелки ↗↘↙↖↕, ▶, ‼, ⁉, ✔, ✖, ☑, ☺, ✉, ✏ и др. Набранные или
-вставленные из документа (списки с «✔», стрелки) они молча становятся Twemoji-картинками, а в
-проекцию текста попадает `item.char` с добавленным FE0F. Это расходится с D-17 («редкие символы
-остаются текстом») и меняет содержимое вставки.
-**Исправление:** для символов из BMP, которые по умолчанию отображаются как текст, конвертировать
-только при явном U+FE0F в исходном тексте (или вести белый список символов, которые по умолчанию
-отображаются как эмодзи).
-
-### WR-09: «@все» в UI доступно только Автору, хотя сервер и комментарий разрешают и администратору
-
-**Файл:** `packages/chat/src/editor/Editor.svelte:303`, `packages/chat/src/editor/extensions/mentionSuggest.ts:13`
-**Проблема:** `canAll = list.some((m) => m.userId === me && m.role === 'creator')`. Сервер
-(`im_service.rs`, `caller_is_admin`) разрешает «@все» и администратору, интерфейс опций
-(`canMentionAll`) это тоже описывает, но администратор-участник пункта «@все» не увидит.
-**Исправление:** учитывать роль из хоста: `canAll = isCreator || getChatHost().role?.() === 'admin'`
-(или флаг `canMentionAll` в ответе `im_members`).
+(1) Проверка «openPath задан безусловно в литерале хоста» ищет `setChatHost({`. После
+рефакторинга в `chatHost.ts` литерал — `const host: ChatHost = {`, а вызов — `setChatHost(host)`.
+Ветка мертва навсегда: `openPath: (p) => …` в литерале `host` гейт пропустит.
+(2) «Внутри условия» проверяется только как `assign > guard.index`. Если перенести
+`host.openPath = …` ПОСЛЕ закрывающей `}` блока `if`, гейт остаётся зелёным.
+Ни для (1), ни для (2) нет мутанта, поэтому вакуумность selftest не видит (тот же класс,
+что в памяти проекта «счётный гейт слеп к порядку»).
+**Исправление:** вырезать тело if-блока подсчётом скобок от `guard.index` и требовать, чтобы
+`host.openPath =` и `host.openPathLabel =` встречались только в нём. Литерал искать по
+`const host: ChatHost = {`. Добавить мутанты: «openPath в литерале host» и «присваивание
+вынесено за `}`».
 
 ## Info
 
-### IN-01: Валидация `im_emoji_use` слабее, чем у узла emoji, а вытеснение противоречит смыслу «часто используемых»
+### IN-01: текст `RevealError::Unsupported` противоречит отображению в приложении
 
-**Файл:** `crates/trackly-app/src/services/im_service.rs:1054-1086`, `crates/trackly-infra/src/repos/im_ops.rs:761-798`
-**Проблема:** нет проверки `is_hidden_text_char` и ZWJ вне пары пиктограмм (`contains_spoofing`), в
-отличие от `validate_doc`. Вытеснение идёт по `last_used_at_utc`, а список сортируется по `uses`:
-эмодзи, использованное 100 раз, вытесняется 24 разными эмодзи, использованными по одному разу.
-**Исправление:** использовать `contains_spoofing`; вытеснять по `uses ASC, last_used_at_utc ASC`.
+**Файл:** `crates/trackly-reveal/src/lib.rs:40` и `crates/trackly-app/src/tauri_cmds/reveal_path.rs:20-23`
+**Проблема:** Display крейта: «…только в Windows». Адаптер: «…в Windows и macOS». Если кто-то
+возьмёт Display (например, Link в Фазе 51), пользователь получит неверный текст.
+**Исправление:** привести Display к «Windows и macOS» или убрать тексты из крейта.
 
-### IN-02: Дубль списка MIME с миниатюрой
+### IN-02: Link сводит все отказы к `Internal`
 
-**Файл:** `crates/trackly-app/src/services/im_service.rs:102-107`
-**Проблема:** `attachment_has_thumb` повторяет `PHOTO_MIMES` из `attachment_service.rs:43`. Списки
-разойдутся при добавлении формата.
-**Исправление:** вынести константу в `trackly_core::domain::attachments` и использовать в обоих местах.
+**Файл:** `crates/link-app/src/commands.rs:206`, `:217`
+**Проблема:** `Invalid`, `NotMounted`, `Unsupported`, `Failed` и ошибка `JoinError` приходят как
+один код. Хост Link в Фазе 51 не сможет сказать «подключите папку в Finder». Сейчас это не
+ошибка (хост не подключён), но отметить стоит до Фазы 51.
+**Исправление:** отдельные коды без адреса (`InvalidPath`, `NotMounted`, …).
 
-### IN-03: Лишний `{#key conversationId}` и нереактивный `initialDoc` в Composer
+### IN-03: на macOS `Path::exists()` по зависшему SMB-монтированию без таймаута
 
-**Файл:** `packages/chat/src/components/Composer.svelte:81-84, 214-228`
-**Проблема:** Composer уже пересоздаётся по `{#key conversation.id}` в ChatShell. Внутренний `key`
-вводит в заблуждение: если родитель перестанет пересоздавать Composer, Editor пересоздастся со
-старым `initialDoc`, без `loadForConversation` для новой беседы.
-**Исправление:** убрать внутренний `{#key}` или сделать `initialDoc`/`lastEmitted` производными от
-`conversationId`.
+**Файл:** `crates/trackly-reveal/src/lib.rs:304-305`
+**Проблема:** На Windows для SMB есть ожидание 3 с, на macOS `stat` по «мёртвому» smbfs может
+висеть минутами. Каждый клик держит поток `spawn_blocking`, а промис `invoke` не
+разрешается. Если принять WR-04, эта проверка уйдёт на `statfs` точки монтирования, но
+таймаут нужен и там.
 
-### IN-04: `replyToId` не сохраняется в локальной записи неотправленного сообщения
+### IN-04: поток `detect_kind` после таймаута остаётся висеть
 
-**Файл:** `packages/chat/src/stores/pending.svelte.ts:60-65`
-**Проблема:** после перезагрузки сверка возвращает текст в черновик без признака ответа.
-**Исправление:** добавить `replyToId` в `StoredRecord` и восстанавливать выбор ответа.
+**Файл:** `crates/trackly-reveal/src/lib.rs:274-283`
+**Проблема:** После `recv_timeout` поток с `metadata` блокируется дальше (по SMB это до
+десятков секунд). Каждый клик по недоступной шаре оставляет висящий поток. Последствия
+ограничены, и проблема исчезает, если принять WR-02 (`detect_kind` не нужен).
 
-### IN-05: Счётчик длины считает по неочищенному JSON редактора
+### IN-05: числа лимитов прошиты в текстах ошибок
 
-**Файл:** `packages/chat/src/components/Composer.svelte:116`
-**Проблема:** `liveLen` вычисляется по `editor.getJSON()` до `cleanText`/`stripSpoofing`, поэтому
-может слегка расходиться с серверной проекцией.
-**Исправление:** считать по `toWireDoc(json).plainText`, когда он `ok`.
+**Файл:** `crates/trackly-core/src/domain/im_doc.rs:569-575`
+**Проблема:** «не больше 50 картинок…» и «не больше 10 медиа…» записаны литералами рядом с
+`MAX_MEDIA_NODES`/`MAX_MEDIA`. Если поменять константу, текст разойдётся с ней.
+**Исправление:** `format!("не больше {MAX_MEDIA_NODES} …")` (сигнатура `err` принимает `&str`,
+понадобится `String`).
 
-### IN-06: Загрузка в черновик разрешена там, где отправка запрещена; в архиве свои файлы нельзя убрать
+### IN-06: подпись кнопки по устаревшему `navigator.platform`
 
-**Файл:** `crates/trackly-app/src/services/attachment_service.rs:197-225`
-**Проблема:** для `ImDraft` проверяются только `left_at_utc` и `archived_at_utc`, а `can_post_in`
-(неактивный собеседник диалога) не проверяется, поэтому файлы загружаются в беседу, где отправка
-невозможна. В архивной беседе запрещено и `DeleteOwn`, и файлы черновика остаются навсегда.
-**Исправление:** для `Attach` использовать `can_post_in`. `DeleteOwn` своего файла разрешать и в
-архиве (или чистить черновики при архивации, как `discard_user_drafts_files_on` при выходе).
+**Файл:** `ui/src/features/chat/chatHost.ts:36`
+**Проблема:** `navigator.platform` устарел и в будущих WebView может стать пустым; тогда на
+macOS подпись станет «Открыть в Проводнике». Надёжнее спросить платформу у Tauri
+(`@tauri-apps/plugin-os` уже в стеке) или отдавать подпись с бэкенда.
 
 ---
 
-_Проверено: 2026-12-12T07:39:59Z_
+_Проверено: 2026-12-14_
 _Ревьюер: Claude (gsd-code-reviewer)_
 _Глубина: standard_
