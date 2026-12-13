@@ -1,0 +1,13 @@
+[package]
+name = "trackly-reveal"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Общее ядро «показать сетевой путь в Проводнике»: строгий разбор UNC/file:// и план запуска без исполнения файла."
+
+[lints]
+workspace = true
+
+[dependencies]
