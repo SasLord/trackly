@@ -8177,6 +8177,7 @@ dependencies = [
  "tracing-subscriber",
  "trackly-core",
  "trackly-infra",
+ "trackly-reveal",
  "ttf-parser",
  "uuid",
  "windows",

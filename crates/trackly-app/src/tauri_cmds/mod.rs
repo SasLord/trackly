@@ -27,6 +27,7 @@ pub mod printers;
 pub mod repairs;
 pub mod reports;
 pub mod requests;
+pub mod reveal_path;
 pub mod settings_org;
 pub mod system_notify;
 pub mod templates;

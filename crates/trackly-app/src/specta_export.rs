@@ -227,6 +227,8 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::tauri_cmds::settings_org::app_restart,
         // Phase 41.5 gap R2-1: уведомление ОС с кликом, только десктоп.
         crate::tauri_cmds::system_notify::notify_desktop,
+        // Phase 49 G-11: показать сетевой путь в Проводнике, только десктоп.
+        crate::tauri_cmds::reveal_path::reveal_share_path,
         crate::tauri_cmds::settings_org::settings_get_low_stock_threshold,
         crate::tauri_cmds::settings_org::settings_set_low_stock_threshold,
         crate::tauri_cmds::settings_org::settings_get_low_stock_basis,
