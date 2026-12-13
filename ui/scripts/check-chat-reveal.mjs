@@ -3,7 +3,9 @@
 // Структурный: рантайм кнопки доказывает только живая проверка (R-27).
 //
 // Держит:
-//   [R1] openPath в chatHost.ts присваивается только внутри условия на __TAURI_INTERNALS__;
+//   [R1] openPath/openPathLabel в chatHost.ts присваиваются только в ТЕЛЕ if-блока на
+//        __TAURI_INTERNALS__ (тело вырезается подсчётом скобок, а не «индекс после гарда»),
+//        литерал `const host: ChatHost = {` их не содержит, setChatHost получает `host`;
 //   [R2] вызов именно apiCall('reveal_share_path', ...); без plugin-shell/window.open/openExternal/bindings;
 //   [R3] в блоке openPath адрес не попадает в pushToast/console;
 //   [R4] LinkConfirm: openPath выходит по !isPath, кнопка стоит под host.openPath, подпись из openPathLabel;
@@ -24,30 +26,51 @@ const FILES = {
   chatHost: path.resolve(__dirname, '../src/features/chat/chatHost.ts'),
 };
 
+/** Текст между `{` на позиции `open` и парной `}`; `null`, если пары нет. */
+function braceBody(text, open) {
+  if (text[open] !== '{') return null;
+  let depth = 0;
+  for (let i = open; i < text.length; i++) {
+    if (text[i] === '{') depth++;
+    else if (text[i] === '}') {
+      depth--;
+      if (depth === 0) return text.slice(open + 1, i);
+    }
+  }
+  return null;
+}
+
 export function check(src) {
   const bad = [];
   const ch = src.chatHost;
 
-  // R1: присваивание openPath внутри if-блока с __TAURI_INTERNALS__.
+  // R1: присваивания openPath/openPathLabel только в теле if-блока с __TAURI_INTERNALS__.
   const guard = ch.match(
     /if \(typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window\) \{/,
   );
-  const assign = ch.indexOf('host.openPath = ');
+  const body = guard ? braceBody(ch, guard.index + guard[0].length - 1) : null;
   if (!guard) bad.push('[R1] нет условия на __TAURI_INTERNALS__ вокруг openPath');
-  else if (assign < 0 || assign < guard.index) {
-    bad.push('[R1] присваивание openPath вне условия __TAURI_INTERNALS__');
+  else if (body === null) bad.push('[R1] тело if-блока __TAURI_INTERNALS__ не разобрано');
+  for (const name of ['host.openPath = ', 'host.openPathLabel = ']) {
+    const total = ch.split(name).length - 1;
+    const inside = body === null ? 0 : body.split(name).length - 1;
+    if (total !== 1 || inside !== 1) {
+      bad.push(
+        `[R1] «${name.trim()}» вне тела условия __TAURI_INTERNALS__ (всего ${total}, внутри ${inside})`,
+      );
+    }
   }
-  if (
-    assign >= 0 &&
-    ch.indexOf('setChatHost({') >= 0 &&
-    /openPath\s*[:=(]/.test(ch.slice(ch.indexOf('setChatHost({')))
-  ) {
-    bad.push('[R1] openPath задан безусловно в литерале хоста');
+  const lit = ch.match(/const host: ChatHost = \{/);
+  const litBody = lit ? braceBody(ch, lit.index + lit[0].length - 1) : null;
+  if (litBody === null) bad.push('[R1] литерал `const host: ChatHost = {` не найден');
+  else if (/openPath/.test(litBody)) bad.push('[R1] openPath задан безусловно в литерале хоста');
+  if ((ch.match(/setChatHost\(/g) ?? []).length !== 1 || !ch.includes('setChatHost(host);')) {
+    bad.push('[R1] setChatHost вызывается не ровно один раз с `host`');
   }
 
-  // Блок openPath: от присваивания до setChatHost(host).
-  const end = ch.indexOf('setChatHost(host)');
-  const block = assign >= 0 && end > assign ? ch.slice(assign, end) : '';
+  // Блок openPath: от присваивания до конца тела if.
+  const at = body === null ? -1 : body.indexOf('host.openPath = ');
+  const block = at >= 0 ? body.slice(at) : '';
   if (!block) bad.push('[R2] блок openPath не найден');
 
   // R2
@@ -94,6 +117,34 @@ const MUTANTS = [
     file: 'chatHost',
     from: "if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {",
     to: 'if (true) {',
+    expect: 'R1',
+  },
+  {
+    name: 'openPath в литерале host (безусловно)',
+    file: 'chatHost',
+    from: '    onUnauthorized: () => {',
+    to: '    openPath: () => {},\n    onUnauthorized: () => {',
+    expect: 'R1',
+  },
+  {
+    name: 'присваивание openPath вынесено за закрывающую } блока if',
+    file: 'chatHost',
+    from: '    host.openPath = (path: string) => {',
+    to: '  }\n  {\n    host.openPath = (path: string) => {',
+    expect: 'R1',
+  },
+  {
+    name: 'повторное присваивание openPath после блока if',
+    file: 'chatHost',
+    from: '  setChatHost(host);',
+    to: '  host.openPath = () => {};\n  setChatHost(host);',
+    expect: 'R1',
+  },
+  {
+    name: 'setChatHost получает литерал с openPath',
+    file: 'chatHost',
+    from: '  setChatHost(host);',
+    to: '  setChatHost({ ...host, openPath: () => {} });',
     expect: 'R1',
   },
   {
