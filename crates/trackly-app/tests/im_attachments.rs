@@ -188,13 +188,71 @@ async fn missing_and_deleted_ids_are_rejected() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn duplicate_id_in_one_doc_is_rejected() {
+async fn repeated_image_of_same_file_is_accepted_and_claimed_once() {
     timed!(async {
         let w = world().await;
         let who = ident(w.ivanov, Role::Employee);
         let aid = put_file(&w.ctx, &who, w.conv, 5).await;
-        let (st, _) = send_doc(&w, &w.ck_i, w.conv, "m-0006", &media_doc(&[aid, aid])).await;
-        assert_eq!(st, StatusCode::BAD_REQUEST);
+        let doc = media_doc(&[aid, aid, aid]);
+        let (st, r) = send_doc(&w, &w.ck_i, w.conv, "m-0006", &doc).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        let mid = r["message"]["id"].as_i64().expect("id сообщения");
+        let (kind, parent, deleted) = state(&w.ctx, aid).await;
+        assert_eq!((kind.as_str(), parent, deleted), ("im_message", mid, false));
+        assert_eq!(
+            r["message"]["attachments"].as_array().map(Vec::len),
+            Some(1),
+            "одно вложение: {r}"
+        );
+        // Тело сохраняет все три узла image.
+        let msg = r["message"].to_string();
+        assert_eq!(msg.matches("attachmentId").count(), 3, "{msg}");
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn repeated_foreign_file_is_still_rejected() {
+    timed!(async {
+        let w = world().await;
+        let petrov = ident(w.petrov, Role::Employee);
+        let foreign = put_file(&w.ctx, &petrov, w.conv, 21).await;
+        let doc = media_doc(&[foreign, foreign]);
+        let (st, r) = send_doc(&w, &w.ck_i, w.conv, "m-0021", &doc).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{r}");
+        assert_eq!(message_count(&w.ctx, w.conv).await, 0);
+        let (kind, parent, _) = state(&w.ctx, foreign).await;
+        assert_eq!((kind.as_str(), parent), ("im_draft", w.conv));
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn unique_limit_counts_files_not_nodes() {
+    timed!(async {
+        let w = world().await;
+        let who = ident(w.ivanov, Role::Employee);
+        let mut ids = Vec::new();
+        for n in 0..10 {
+            ids.push(put_file(&w.ctx, &who, w.conv, 30 + n).await);
+        }
+        let doubled: Vec<i64> = ids.iter().flat_map(|i| [*i, *i]).collect();
+        let (st, r) = send_doc(&w, &w.ck_i, w.conv, "m-0022", &media_doc(&doubled)).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        for id in ids {
+            assert_eq!(state(&w.ctx, id).await.0, "im_message");
+        }
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn media_nodes_over_cap_rejected() {
+    timed!(async {
+        let w = world().await;
+        let who = ident(w.ivanov, Role::Employee);
+        let aid = put_file(&w.ctx, &who, w.conv, 50).await;
+        let over = vec![aid; 51];
+        let (st, r) = send_doc(&w, &w.ck_i, w.conv, "m-0023", &media_doc(&over)).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{r}");
+        assert_eq!(message_count(&w.ctx, w.conv).await, 0);
         assert_eq!(state(&w.ctx, aid).await.0, "im_draft");
     })
 }
