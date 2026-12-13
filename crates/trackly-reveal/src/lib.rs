@@ -48,7 +48,7 @@ impl fmt::Display for RevealError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Invalid => "Недопустимый сетевой путь",
-            Self::Unsupported => "Открытие сетевых путей поддерживается только в Windows",
+            Self::Unsupported => "Открытие сетевых путей поддерживается только в Windows и macOS",
             Self::NotMounted => "Общая папка не подключена в системе",
             Self::NotFound => "Файл или папка не найдены в подключённой общей папке",
             Self::Failed => "Не удалось открыть путь",
@@ -738,6 +738,15 @@ mod tests {
         for bad in [None, Some(""), Some("."), Some(r"\\srv\w"), Some("rel\\w")] {
             assert_eq!(explorer_program_from(bad), r"C:\Windows\explorer.exe");
         }
+    }
+
+    /// IN-01: текст крейта совпадает с адаптером Trackly (Windows и macOS).
+    #[test]
+    fn unsupported_text_names_both_platforms() {
+        assert_eq!(
+            RevealError::Unsupported.to_string(),
+            "Открытие сетевых путей поддерживается только в Windows и macOS"
+        );
     }
 
     #[test]
