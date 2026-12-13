@@ -59,6 +59,8 @@ export const retryNow = () => call<void>('link_retry_now');
 export const formActivity = (active: boolean) => call<void>('link_form_activity', { active });
 export const resetEnrollment = () => call<void>('link_reset_enrollment');
 export const quit = () => call<void>('link_quit');
+/** G-11: показать сетевой путь в Проводнике (ничего не запускает). Хост чата Фазы 51: ChatHost.openPath. */
+export const revealPath = (path: string) => call<void>('link_reveal_path', { path });
 
 /** Серверная настройка оформления (D-09). Вне Tauri и при любой ошибке — умолчания, без throw. */
 export async function linkGetPrefs(): Promise<unknown> {

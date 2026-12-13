@@ -29,6 +29,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "link_reset_enrollment",
     "link_form_activity",
     "link_get_prefs",
+    "link_reveal_path",
 ];
 
 /// Проверка кода до любого обращения к сети.
@@ -195,6 +196,26 @@ pub async fn link_get_prefs(rt: State<'_, Runtime>) -> Result<LinkPrefs, ()> {
         Some(s) => fetch_prefs(&s.http).await,
         None => LinkPrefs::default(),
     })
+}
+
+/// Проверка сетевого пути до запуска процессов: локальные и loopback-пути отсекаются.
+/// Текст ошибки адреса не содержит.
+pub fn reveal_precheck(path: &str) -> Result<(), LinkCmdError> {
+    trackly_reveal::parse_share_path(path)
+        .map(|_| ())
+        .map_err(|_| LinkCmdError::new(CmdErrorCode::Internal))
+}
+
+/// G-11: показать сетевую папку/файл в Проводнике, ничего не запуская.
+/// Webview сети не имеет (ADR 0002); ни ошибка, ни журнал адреса не содержат.
+#[tauri::command]
+pub async fn link_reveal_path(path: String) -> Result<(), LinkCmdError> {
+    reveal_precheck(&path)?;
+    // Журнала нет намеренно: гейт commands_do_not_return_secrets запрещает tracing в commands.rs.
+    match tokio::task::spawn_blocking(move || trackly_reveal::reveal_share_path(&path)).await {
+        Ok(Ok(())) => Ok(()),
+        _ => Err(LinkCmdError::new(CmdErrorCode::Internal)),
+    }
 }
 
 #[tauri::command]

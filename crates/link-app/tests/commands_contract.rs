@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicI32, Ordering};
 
-use link_app::commands::{precheck_invite, LoginInput, COMMAND_NAMES};
+use link_app::commands::{precheck_invite, reveal_precheck, LoginInput, COMMAND_NAMES};
 use link_app::runtime::{quit_via, AppControl};
 use link_app::state::CmdErrorCode;
 
@@ -130,4 +130,14 @@ fn quit_goes_through_app_control_not_process_exit() {
     ] {
         assert!(!src.contains(concat!("process", "::exit")));
     }
+}
+
+#[test]
+fn reveal_precheck_rejects_local_and_loopback_paths() {
+    for bad in [r"C:\x", "file:///C:/x", r"\\localhost\c$", ""] {
+        let e = reveal_precheck(bad).expect_err(bad);
+        assert_eq!(e.code, CmdErrorCode::Internal);
+    }
+    assert!(reveal_precheck(r"\\srv\docs\a.txt").is_ok());
+    assert!(reveal_precheck("file://srv/docs/a%20b.txt").is_ok());
 }
