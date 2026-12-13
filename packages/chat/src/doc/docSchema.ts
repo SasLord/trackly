@@ -117,6 +117,16 @@ function hasBreaksAttr(s: string, http: boolean): boolean {
   return false;
 }
 
+/** Каждый символ строки удовлетворяет `ok` (цифры без regex-литералов: D-05-гейт). */
+function allChars(s: string, ok: (c: string) => boolean): boolean {
+  for (const c of s) if (!ok(c)) return false;
+  return true;
+}
+
+function isAsciiDigit(c: string): boolean {
+  return c >= '0' && c <= '9';
+}
+
 /**
  * Числовая запись IPv4 в духе `inet_aton`: части через точку, каждая — десятичное число
  * или `0x`-hex (WR-05): `2130706433`, `0x7f000001`, `0177.0.0.1`, `0`.
@@ -125,7 +135,11 @@ function isNumericIpv4Like(h: string): boolean {
   if (h === '') return false;
   return h
     .split('.')
-    .every((p) => (p.startsWith('0x') ? /^[0-9a-f]*$/.test(p.slice(2)) : /^[0-9]+$/.test(p)));
+    .every((p) =>
+      p.startsWith('0x')
+        ? allChars(p.slice(2), (c) => isAsciiDigit(c) || (c >= 'a' && c <= 'f'))
+        : p !== '' && allChars(p, isAsciiDigit),
+    );
 }
 
 /** Канонический dotted-quad: ровно 4 десятичных октета 0..255 без ведущих нулей. */
@@ -134,7 +148,8 @@ function canonicalQuad(h: string): number[] | null {
   if (parts.length !== 4) return null;
   const out: number[] = [];
   for (const p of parts) {
-    if (!/^(0|[1-9][0-9]{0,2})$/.test(p)) return null;
+    if (p === '' || p.length > 3 || !allChars(p, isAsciiDigit)) return null;
+    if (p.length > 1 && p.startsWith('0')) return null;
     const n = Number(p);
     if (n > 255) return null;
     out.push(n);
