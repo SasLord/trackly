@@ -214,7 +214,38 @@ pub struct RevealPlan {
     pub raw_windows_arg: bool,
 }
 
-/// Чистая функция: строит план без ввода-вывода.
+/// Запасной каталог Windows, если `SystemRoot`/`windir` не заданы или не абсолютны.
+const WINDOWS_DIR_FALLBACK: &str = "C:\\Windows";
+
+/// Finder показывает объект через системный `open`, по абсолютному пути (WR-03).
+const MACOS_OPEN: &str = "/usr/bin/open";
+
+/// Абсолютный Windows-путь вида `X:\...` без кавычек.
+fn is_windows_abs_dir(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\' && !s.contains('"')
+}
+
+/// Абсолютный путь к `explorer.exe` от каталога Windows (WR-03). Имя без каталога
+/// искалось бы сначала в каталоге приложения — portable-папка доступна на запись,
+/// и подложенный там `explorer.exe` запустился бы вместо системного.
+fn explorer_program_from(windows_dir: Option<&str>) -> String {
+    let root = windows_dir
+        .filter(|d| is_windows_abs_dir(d))
+        .unwrap_or(WINDOWS_DIR_FALLBACK);
+    format!("{}\\explorer.exe", root.trim_end_matches('\\'))
+}
+
+/// Каталог Windows из окружения: `SystemRoot`, затем `windir`.
+fn explorer_program() -> String {
+    let dir = std::env::var("SystemRoot")
+        .ok()
+        .filter(|d| is_windows_abs_dir(d))
+        .or_else(|| std::env::var("windir").ok());
+    explorer_program_from(dir.as_deref())
+}
+
+/// Строит план без запуска процессов; из окружения читается только каталог Windows.
 pub fn plan_reveal(
     path: &SharePath,
     platform: Platform,
@@ -225,7 +256,7 @@ pub fn plan_reveal(
             // Всегда «выделить в родителе», в том числе для папки (WR-02).
             let arg = format!("/select,\"{}\"", path.as_unc());
             Ok(RevealPlan {
-                program: "explorer.exe".to_string(),
+                program: explorer_program(),
                 args: vec![arg],
                 raw_windows_arg: true,
             })
@@ -235,7 +266,7 @@ pub fn plan_reveal(
                 return Err(RevealError::NotMounted);
             }
             Ok(RevealPlan {
-                program: "open".to_string(),
+                program: MACOS_OPEN.to_string(),
                 args: vec!["-R".to_string(), volumes_path(path)],
                 raw_windows_arg: false,
             })
@@ -367,7 +398,9 @@ mod tests {
             let p = parse_share_path(i).unwrap();
             let unc = p.as_unc();
             let plan = plan_reveal(&p, Platform::Windows, false).unwrap();
-            assert_eq!(plan.program, "explorer.exe");
+            // Абсолютный путь, а не поиск по каталогу приложения (WR-03).
+            assert!(is_windows_abs_dir(&plan.program), "не абсолютный путь");
+            assert!(plan.program.ends_with("\\explorer.exe"));
             assert!(plan.raw_windows_arg);
             // Ровно один аргумент и только форма «выделить»: и для файла, и для папки
             // (WR-02) — голого пути «открыть объект» нет.
@@ -386,12 +419,27 @@ mod tests {
             Err(RevealError::NotMounted)
         );
         let plan = plan_reveal(&p, Platform::MacOs, true).unwrap();
-        assert_eq!(plan.program, "open");
+        assert_eq!(plan.program, "/usr/bin/open");
         assert_eq!(plan.args, vec!["-R", "/Volumes/docs/a.txt"]);
         assert_eq!(
             plan_reveal(&p, Platform::Other, true),
             Err(RevealError::Unsupported)
         );
+    }
+
+    #[test]
+    fn explorer_path_is_absolute() {
+        assert_eq!(
+            explorer_program_from(Some(r"D:\WIN\")),
+            r"D:\WIN\explorer.exe"
+        );
+        assert_eq!(
+            explorer_program_from(Some(r"C:\Windows")),
+            r"C:\Windows\explorer.exe"
+        );
+        for bad in [None, Some(""), Some("."), Some(r"\\srv\w"), Some("rel\\w")] {
+            assert_eq!(explorer_program_from(bad), r"C:\Windows\explorer.exe");
+        }
     }
 
     #[test]
