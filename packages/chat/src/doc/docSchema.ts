@@ -117,15 +117,53 @@ function hasBreaksAttr(s: string, http: boolean): boolean {
   return false;
 }
 
-/** Хост-петля/устройство; хвостовые точки срезаются (IN-01). */
+/**
+ * Числовая запись IPv4 в духе `inet_aton`: части через точку, каждая — десятичное число
+ * или `0x`-hex (WR-05): `2130706433`, `0x7f000001`, `0177.0.0.1`, `0`.
+ */
+function isNumericIpv4Like(h: string): boolean {
+  if (h === '') return false;
+  return h
+    .split('.')
+    .every((p) => (p.startsWith('0x') ? /^[0-9a-f]*$/.test(p.slice(2)) : /^[0-9]+$/.test(p)));
+}
+
+/** Канонический dotted-quad: ровно 4 десятичных октета 0..255 без ведущих нулей. */
+function canonicalQuad(h: string): number[] | null {
+  const parts = h.split('.');
+  if (parts.length !== 4) return null;
+  const out: number[] = [];
+  for (const p of parts) {
+    if (!/^(0|[1-9][0-9]{0,2})$/.test(p)) return null;
+    const n = Number(p);
+    if (n > 255) return null;
+    out.push(n);
+  }
+  return out;
+}
+
+/**
+ * Хост-петля, локальное устройство или неканоническая числовая запись (IN-01, WR-05):
+ * `localhost*`, 127.0.0.0/8, 0.0.0.0/8, любые не-dotted-quad числовые формы IPv4,
+ * IPv6-литералы (любой `:`) и `*.ipv6-literal.net`, `wsl$`, `wsl.localhost`, `tsclient`,
+ * `.`/`?`; хвостовые точки срезаются. Зеркало `is_loopback_host` в im_link.rs и trackly-reveal.
+ */
 function isLoopbackHost(host: string): boolean {
   const h = asciiLower(host).replace(/\.+$/, '');
+  if (isNumericIpv4Like(h)) {
+    // Разрешена только каноническая запись вне 0.0.0.0/8 и 127.0.0.0/8.
+    const q = canonicalQuad(h);
+    return !(q !== null && q[0] !== 0 && q[0] !== 127);
+  }
   return (
     (host !== '' && h === '') || // хост из одних точек
-    h === 'localhost' ||
-    h === '::1' ||
+    h === '?' ||
+    h.startsWith('localhost') ||
+    h === 'wsl$' ||
+    h === 'wsl.localhost' ||
+    h === 'tsclient' ||
+    h.includes(':') ||
     h === '[::1]' ||
-    h === '::' ||
     h === '[::]' ||
     h === '0.0.0.0' ||
     h.startsWith('127.') ||

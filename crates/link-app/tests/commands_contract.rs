@@ -134,7 +134,20 @@ fn quit_goes_through_app_control_not_process_exit() {
 
 #[test]
 fn reveal_precheck_rejects_local_and_loopback_paths() {
-    for bad in [r"C:\x", "file:///C:/x", r"\\localhost\c$", ""] {
+    for bad in [
+        r"C:\x",
+        "file:///C:/x",
+        r"\\localhost\c$",
+        "",
+        // WR-05: числовые формы loopback и локальные псевдохосты.
+        r"\\2130706433\c$",
+        r"\\0x7f000001\c$",
+        r"\\0177.0.0.1\c$",
+        r"\\0\c$",
+        r"\\wsl$\Ubuntu\etc",
+        r"\\wsl.localhost\Ubuntu\etc",
+        r"\\tsclient\c\x",
+    ] {
         let e = reveal_precheck(bad).expect_err(bad);
         assert_eq!(e.code, CmdErrorCode::Internal);
     }

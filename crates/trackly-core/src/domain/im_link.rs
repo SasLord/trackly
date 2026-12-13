@@ -59,17 +59,57 @@ fn breaks_attr_http(c: char) -> bool {
     breaks_attr_common(c) || matches!(c, '\'' | '\\')
 }
 
-/// Хост-петля/устройство: `localhost`, `127.*`, `::1`, `::`, `0.0.0.0`,
-/// `*.ipv6-literal.net`; хвостовые точки срезаются (`localhost.` == `localhost`).
+/// Числовая запись IPv4 в духе `inet_aton`: части через точку, каждая — десятичное число
+/// или `0x`-hex (WR-05). Такие хосты Windows понимает как адрес (`2130706433`,
+/// `0x7f000001`, `0177.0.0.1`, `0` = 127.0.0.1/0.0.0.0).
+fn is_numeric_ipv4_like(h: &str) -> bool {
+    !h.is_empty()
+        && h.split('.').all(|p| match p.strip_prefix("0x") {
+            Some(x) => x.bytes().all(|b| b.is_ascii_hexdigit()),
+            None => !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()),
+        })
+}
+
+/// Канонический dotted-quad: ровно 4 десятичных октета 0..=255 без ведущих нулей.
+fn canonical_quad(h: &str) -> Option<[u8; 4]> {
+    let mut out = [0u8; 4];
+    let mut n = 0;
+    for p in h.split('.') {
+        if n == 4
+            || p.is_empty()
+            || p.len() > 3
+            || !p.bytes().all(|b| b.is_ascii_digit())
+            || (p.len() > 1 && p.starts_with('0'))
+        {
+            return None;
+        }
+        out[n] = p.parse().ok()?;
+        n += 1;
+    }
+    (n == 4).then_some(out)
+}
+
+/// Хост-петля, локальное устройство или неканоническая числовая запись (WR-05):
+/// `localhost*`, `127.0.0.0/8`, `0.0.0.0/8`, любые не-dotted-quad числовые формы IPv4,
+/// IPv6-литералы (любой `:`, в т.ч. `::1`) и `*.ipv6-literal.net`, псевдохосты
+/// `wsl$`, `wsl.localhost`, `tsclient`, а также `.`/`?`; хвостовые точки срезаются.
+/// Правила совпадают у `trackly-reveal`, `im_link` и JS-зеркала `docSchema.ts`.
 fn is_loopback_host(host: &str) -> bool {
     let h = host.to_ascii_lowercase();
     let h = h.trim_end_matches('.');
+    if is_numeric_ipv4_like(h) {
+        // Разрешена только каноническая запись вне 0.0.0.0/8 и 127.0.0.0/8.
+        return !matches!(canonical_quad(h), Some([o, ..]) if o != 0 && o != 127);
+    }
     // Хост из одних точек; пустой хост проверяют вызывающие отдельно.
     (!host.is_empty() && h.is_empty())
-        || h == "localhost"
-        || h == "::1"
+        || h == "?"
+        || h.starts_with("localhost")
+        || h == "wsl$"
+        || h == "wsl.localhost"
+        || h == "tsclient"
+        || h.contains(':')
         || h == "[::1]"
-        || h == "::"
         || h == "[::]"
         || h == "0.0.0.0"
         || h.starts_with("127.")

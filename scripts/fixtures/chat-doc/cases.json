@@ -572,6 +572,176 @@
       "id": "in01-unc-host-dot-ok",
       "href": "\\\\srv-demo.\\share",
       "expect": "ok"
+    },
+    {
+      "id": "wr05r4-unc-dec-loopback",
+      "href": "\\\\2130706433\\c$",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05r4-unc-hex-loopback",
+      "href": "\\\\0x7f000001\\c$",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05r4-unc-hex-upper",
+      "href": "\\\\0X7F000001\\c$",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05r4-unc-octal-loopback",
+      "href": "\\\\0177.0.0.1\\c$",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05r4-unc-hex-octet",
+      "href": "\\\\0x7f.0.0.1\\c$",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05r4-unc-zero",
+      "href": "\\\\0\\c$",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05r4-unc-short-form",
+      "href": "\\\\10.1\\share",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05r4-unc-leading-zero",
+      "href": "\\\\010.0.0.1\\share",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05r4-unc-five-parts",
+      "href": "\\\\1.2.3.4.5\\share",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05r4-unc-octet-overflow",
+      "href": "\\\\192.0.2.256\\share",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05r4-unc-127-net",
+      "href": "\\\\127.255.0.9\\c$",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05r4-unc-zero-net",
+      "href": "\\\\0.1.2.3\\c$",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05r4-unc-ipv6-full-loopback",
+      "href": "\\\\0:0:0:0:0:0:0:1\\c$",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05r4-unc-ipv6-short",
+      "href": "\\\\::1\\c$",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05r4-unc-ipv6-mapped",
+      "href": "\\\\::ffff:127.0.0.1\\c$",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05r4-unc-localhost-suffix",
+      "href": "\\\\localhost6\\c$",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05r4-unc-localhost-domain",
+      "href": "\\\\localhost.localdomain\\c$",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05r4-unc-wsl",
+      "href": "\\\\wsl$\\Ubuntu\\etc",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05r4-unc-wsl-localhost",
+      "href": "\\\\WSL.LOCALHOST\\Ubuntu\\etc",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05r4-unc-tsclient",
+      "href": "\\\\tsclient\\c\\x",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05r4-unc-tsclient-dot",
+      "href": "\\\\TSCLIENT.\\c\\x",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05r4-unc-question",
+      "href": "\\\\?\\x",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05r4-file-dec-loopback",
+      "href": "file://2130706433/c$/a",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05r4-file-hex-loopback",
+      "href": "file://0x7f000001/c$/a",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05r4-file-zero",
+      "href": "file://0/c$/a",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05r4-file-wsl",
+      "href": "file://wsl$/Ubuntu/etc",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05r4-file-wsl-localhost",
+      "href": "file://wsl.localhost/Ubuntu/etc",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05r4-file-tsclient",
+      "href": "file://tsclient/c/x",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05r4-file-localhost-suffix",
+      "href": "file://localhost6/c$/a",
+      "expect": "reject"
+    },
+    {
+      "id": "wr05r4-unc-ipv4-ok",
+      "href": "\\\\192.0.2.10\\share",
+      "expect": "ok"
+    },
+    {
+      "id": "wr05r4-unc-hexlike-name-ok",
+      "href": "\\\\cafe\\share",
+      "expect": "ok"
+    },
+    {
+      "id": "wr05r4-unc-digit-name-ok",
+      "href": "\\\\1c-srv\\share",
+      "expect": "ok"
+    },
+    {
+      "id": "wr05r4-unc-wsl-like-ok",
+      "href": "\\\\wsl-srv\\share",
+      "expect": "ok"
+    },
+    {
+      "id": "wr05r4-file-ipv4-ok",
+      "href": "file://192.0.2.10/share/a.txt",
+      "expect": "ok"
     }
   ],
   "cases": [
