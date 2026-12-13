@@ -4,8 +4,10 @@
 //! 1. строго разбирает его (`parse_share_path`) — только `\\host\share[\...]` и
 //!    `file://host/share[/...]`; всё прочее отклоняется ДО запуска процесса;
 //! 2. строит чистый план запуска (`plan_reveal`) — в Windows это `explorer.exe` с одним
-//!    аргументом: `/select,"<unc>"` для файла и `"<unc>\"` для папки. Голого пути в
-//!    аргументах нет никогда, поэтому файл не исполняется;
+//!    аргументом `/select,"<unc>"` и для файла, и для папки: Проводник открывает родителя
+//!    и выделяет объект, но сам объект не открывает и не исполняет. Голого пути («открыть
+//!    объект») в аргументах нет никогда (WR-02): вид пути не запрашивается по SMB, поэтому
+//!    нет ни гонки «каталог подменили файлом», ни папок-ярлыков `name.{CLSID}`;
 //! 3. исполняет только построенный план (`reveal_share_path`).
 //!
 //! Путь не логируется и не входит в тексты ошибок: он может нести имя сервера
@@ -15,10 +17,6 @@ use std::fmt;
 
 /// Максимальная длина входа в code point (паритет с грамматикой D-19).
 pub const INPUT_MAX_CHARS: usize = 2048;
-
-/// Ожидание определения вида пути на SMB.
-#[cfg(any(windows, test))]
-const KIND_TIMEOUT_SECS: u64 = 3;
 
 /// Ошибка показа пути. Тексты не содержат путь.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -207,13 +205,6 @@ pub enum Platform {
     Other,
 }
 
-/// Вид пути.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PathKind {
-    Dir,
-    FileOrUnknown,
-}
-
 /// План запуска процесса.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RevealPlan {
@@ -226,17 +217,13 @@ pub struct RevealPlan {
 /// Чистая функция: строит план без ввода-вывода.
 pub fn plan_reveal(
     path: &SharePath,
-    kind: PathKind,
     platform: Platform,
     volume_mounted: bool,
 ) -> Result<RevealPlan, RevealError> {
     match platform {
         Platform::Windows => {
-            let unc = path.as_unc();
-            let arg = match kind {
-                PathKind::Dir => format!("\"{unc}\\\""),
-                PathKind::FileOrUnknown => format!("/select,\"{unc}\""),
-            };
+            // Всегда «выделить в родителе», в том числе для папки (WR-02).
+            let arg = format!("/select,\"{}\"", path.as_unc());
             Ok(RevealPlan {
                 program: "explorer.exe".to_string(),
                 args: vec![arg],
@@ -266,27 +253,6 @@ fn volumes_path(path: &SharePath) -> String {
     s
 }
 
-#[cfg(windows)]
-fn detect_kind(path: &SharePath) -> PathKind {
-    use std::sync::mpsc;
-    use std::time::Duration;
-    let unc = path.as_unc();
-    let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        let is_dir = std::fs::metadata(&unc).map(|m| m.is_dir()).unwrap_or(false);
-        let _ = tx.send(is_dir);
-    });
-    match rx.recv_timeout(Duration::from_secs(KIND_TIMEOUT_SECS)) {
-        Ok(true) => PathKind::Dir,
-        _ => PathKind::FileOrUnknown,
-    }
-}
-
-#[cfg(not(windows))]
-fn detect_kind(_path: &SharePath) -> PathKind {
-    PathKind::FileOrUnknown
-}
-
 fn current_platform() -> Platform {
     if cfg!(windows) {
         Platform::Windows
@@ -303,12 +269,7 @@ pub fn reveal_share_path(input: &str) -> Result<(), RevealError> {
     let platform = current_platform();
     let mounted =
         platform == Platform::MacOs && std::path::Path::new(&volumes_path(&path)).exists();
-    let kind = if platform == Platform::Windows {
-        detect_kind(&path)
-    } else {
-        PathKind::FileOrUnknown
-    };
-    let plan = plan_reveal(&path, kind, platform, mounted)?;
+    let plan = plan_reveal(&path, platform, mounted)?;
     run_plan(&plan)
 }
 
@@ -405,19 +366,15 @@ mod tests {
         for i in inputs {
             let p = parse_share_path(i).unwrap();
             let unc = p.as_unc();
-            for kind in [PathKind::Dir, PathKind::FileOrUnknown] {
-                let plan = plan_reveal(&p, kind, Platform::Windows, false).unwrap();
-                assert_eq!(plan.program, "explorer.exe");
-                assert_eq!(plan.args.len(), 1);
-                assert!(plan.raw_windows_arg);
-                let a = &plan.args[0];
-                assert_ne!(a, &unc);
-                assert!(!a.starts_with("\\\\"));
-                match kind {
-                    PathKind::FileOrUnknown => assert!(a.starts_with("/select,")),
-                    PathKind::Dir => assert!(a.ends_with("\\\"")),
-                }
-            }
+            let plan = plan_reveal(&p, Platform::Windows, false).unwrap();
+            assert_eq!(plan.program, "explorer.exe");
+            assert!(plan.raw_windows_arg);
+            // Ровно один аргумент и только форма «выделить»: и для файла, и для папки
+            // (WR-02) — голого пути «открыть объект» нет.
+            assert_eq!(plan.args, vec![format!("/select,\"{unc}\"")]);
+            let a = &plan.args[0];
+            assert!(!a.starts_with("\\\\") && !a.starts_with('"'));
+            assert!(!a.ends_with("\\\""));
         }
     }
 
@@ -425,14 +382,14 @@ mod tests {
     fn macos_and_other_platforms() {
         let p = parse_share_path(r"\\srv\docs\a.txt").unwrap();
         assert_eq!(
-            plan_reveal(&p, PathKind::FileOrUnknown, Platform::MacOs, false),
+            plan_reveal(&p, Platform::MacOs, false),
             Err(RevealError::NotMounted)
         );
-        let plan = plan_reveal(&p, PathKind::FileOrUnknown, Platform::MacOs, true).unwrap();
+        let plan = plan_reveal(&p, Platform::MacOs, true).unwrap();
         assert_eq!(plan.program, "open");
         assert_eq!(plan.args, vec!["-R", "/Volumes/docs/a.txt"]);
         assert_eq!(
-            plan_reveal(&p, PathKind::Dir, Platform::Other, true),
+            plan_reveal(&p, Platform::Other, true),
             Err(RevealError::Unsupported)
         );
     }
@@ -455,6 +412,5 @@ mod tests {
             reveal_share_path(r"C:\Windows\x.exe"),
             Err(RevealError::Invalid)
         );
-        assert_eq!(KIND_TIMEOUT_SECS, 3);
     }
 }
