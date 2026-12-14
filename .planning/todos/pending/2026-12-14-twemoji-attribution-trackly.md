@@ -5,7 +5,7 @@ area: compliance
 milestone: v1.5
 files:
   - ui/src
-  - link-ui/src/lib/AboutModal.svelte
+  - link-ui/src/components/AboutModal.svelte
 ---
 
 ## Problem
