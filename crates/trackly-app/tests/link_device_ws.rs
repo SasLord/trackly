@@ -318,6 +318,14 @@ async fn link_device_ws_open_unhides_device() {
     f.ctx.link.hide_device(DEV_A).await.unwrap();
     assert!(row(&f.ctx, DEV_A).await.hidden);
     let _ws = connect(f.addr, DEV_A, &secret).await;
+    // Скрытие снимается после отправки hello (device_ws_loop), асинхронно к клиенту:
+    // ждём, как в link_device_ws_update_now_*, иначе гонка на медленном раннере macOS.
+    for _ in 0..100 {
+        if !row(&f.ctx, DEV_A).await.hidden {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     assert!(
         !row(&f.ctx, DEV_A).await.hidden,
         "открытие связи возвращает компьютер в список"
