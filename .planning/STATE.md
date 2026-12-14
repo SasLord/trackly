@@ -2,15 +2,16 @@
 gsd_state_version: 1.0
 milestone: v1.5
 milestone_name: Trackly Link — клиент и Чат
-status: executing
-last_updated: "2026-12-10T16:51:15.760Z"
-last_activity: 2026-12-14 -- plan-phase 49 --gaps: планы 49-29…49-34 (G-11, G-12)
+status: ready_to_plan
+last_updated: 2026-12-14T03:18:54.043Z
+last_activity: 2026-12-14 -- Phase 49 закрыта: 49-29…49-34, ревью р.4 исправлено, UAT р.5 пройдена, verify passed 7/7
 progress:
   total_phases: 12
   completed_phases: 8
   total_plans: 192
-  completed_plans: 186
+  completed_plans: 192
   percent: 67
+stopped_at: Phase 49 complete (34/34) — ready to discuss Phase 50
 ---
 
 # Project State
@@ -20,14 +21,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 
 **Core value:** Учёт устройств и картриджей с актами приёма-передачи и историей перемещений должен работать надёжно и быстро в режиме «одной кнопкой» — без обращения к Excel-таблицам, ручного присвоения номеров актов или потери истории при возврате на склад.
-**Current focus:** Phase 49 — rich-editor
+**Current focus:** Phase 50 — операции над сообщениями
 
 ## Current Position
 
-Phase: 49 (rich-editor) — EXECUTING
-Plan: 28 of 34 (gap closure раунд 4: 49-29 крейт trackly-reveal, 49-30 сервер+JS-зеркало G-12, 49-31 десктоп-команда, 49-32 Link-команда, 49-33 клиент wireDoc, 49-34 UI LinkConfirm; волны 1: 29,30 → 2: 31,33 → 3: 32 → 4: 34)
-Status: Phase 49 — пробелы G-11, G-12 спланированы (49-29…49-34), готово к /gsd-execute-phase 49 --gaps-only
-Last activity: 2026-12-14 -- plan-phase 49 --gaps: планы 49-29…49-34, чекер пройден с 1-й итерации (0 блокеров, 3 предупреждения исправлены оркестратором; кнопка Link перенесена во входные условия Фазы 51)
+Phase: 50
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-12-14 -- Phase 49 закрыта (34/34): G-11/G-12 закрыты планами 49-29…49-34, WR-01…WR-06 исправлены, UAT раунд 5 пройдена, VERIFICATION passed 7/7
 Last activity (prev12): 2026-12-12 -- plan-phase 49 --gaps: планы 49-24…49-28, чекер 2 итерации (блокеры сняты, 3 предупреждения исправлены оркестратором)
 Last activity (prev11): 2026-12-12 -- 49-23: перепроверка R-01…R-12 ok на Windows (1.5.0-phase49 из fb2df342), G-1…G-5 закрыты; новые пробелы G-6 (шкала заголовков как в поле ввода), G-7 (поля в просмотре картинки), G-8 (кнопка «Ответить» перекрывает время), G-9 (Windows: thumb.jpg плодится при перемещении картинки), G-10 (кнопки масштаба в просмотре)
 Last activity (prev10): 2026-12-11 -- 49-22 (G-1, G-3 редактор): .surface вокруг host и плейсхолдера, нумерация counters(list-item) в ProseMirror, гейт [L3]/[L4]; живая проверка в 49-23
@@ -59,7 +60,7 @@ Resume file: .planning/phases/49-rich-editor/49-CONTEXT.md
 
 **Velocity:**
 
-- Total plans completed: 551
+- Total plans completed: 585
 - Average duration: —
 - Total execution time: —
 
@@ -115,6 +116,7 @@ Resume file: .planning/phases/49-rich-editor/49-CONTEXT.md
 | 43 | 21 | - | - |
 | 44 | 31 | - | - |
 | 47 | 18 | - | - |
+| 49 | 34 | - | - |
 
 **Recent Trend:**
 
