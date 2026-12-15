@@ -1,0 +1,54 @@
+{
+  "canPin": [
+    {
+      "name": "диалог: любой участник",
+      "ctx": { "kind": "dialog", "myRole": "member", "isAdmin": false, "readOnly": false },
+      "want": true
+    },
+    {
+      "name": "комната: Автор",
+      "ctx": { "kind": "room", "myRole": "creator", "isAdmin": false, "readOnly": false },
+      "want": true
+    },
+    {
+      "name": "комната: администратор",
+      "ctx": { "kind": "room", "myRole": "member", "isAdmin": true, "readOnly": false },
+      "want": true
+    },
+    {
+      "name": "комната: обычный участник",
+      "ctx": { "kind": "room", "myRole": "member", "isAdmin": false, "readOnly": false },
+      "want": false
+    },
+    {
+      "name": "комната: роль неизвестна",
+      "ctx": { "kind": "room", "myRole": null, "isAdmin": false, "readOnly": false },
+      "want": false
+    },
+    {
+      "name": "read-only: Автор не закрепляет",
+      "ctx": { "kind": "room", "myRole": "creator", "isAdmin": false, "readOnly": true },
+      "want": false
+    },
+    {
+      "name": "read-only: диалог",
+      "ctx": { "kind": "dialog", "myRole": "member", "isAdmin": false, "readOnly": true },
+      "want": false
+    }
+  ],
+  "visible": [
+    { "name": "плашка пришла", "conv": { "pinnedMessage": { "id": 7 } }, "want": true },
+    { "name": "null", "conv": { "pinnedMessage": null }, "want": false },
+    { "name": "поля нет", "conv": {}, "want": false }
+  ],
+  "isPinned": [
+    { "name": "то же сообщение", "conv": { "pinnedMessage": { "id": 7 } }, "id": 7, "want": true },
+    {
+      "name": "другое сообщение",
+      "conv": { "pinnedMessage": { "id": 7 } },
+      "id": 8,
+      "want": false
+    },
+    { "name": "нет плашки", "conv": { "pinnedMessage": null }, "id": 7, "want": false }
+  ]
+}
