@@ -1,0 +1,89 @@
+{
+  "popover": [
+    {
+      "name": "пустой список: стартовый набор",
+      "recent": [],
+      "want": ["👍", "❤️", "😂", "😮", "😢", "🙏"]
+    },
+    {
+      "name": "два частых, остальное добор без повторов",
+      "recent": ["🔥", "👍"],
+      "want": ["🔥", "👍", "❤️", "😂", "😮", "😢"]
+    },
+    {
+      "name": "вариант сердца без селектора не дублируется",
+      "recent": ["❤"],
+      "want": ["❤", "👍", "😂", "😮", "😢", "🙏"]
+    },
+    {
+      "name": "больше шести: только первые шесть",
+      "recent": ["🔥", "🎉", "👀", "✅", "🚀", "💡", "😀", "😁"],
+      "want": ["🔥", "🎉", "👀", "✅", "🚀", "💡"]
+    },
+    {
+      "name": "повтор в частых схлопывается",
+      "recent": ["🔥", "🔥", "🎉"],
+      "want": ["🔥", "🎉", "👍", "❤️", "😂", "😮"]
+    }
+  ],
+  "chip": [
+    {
+      "name": "чужая реакция присоединяется",
+      "chip": { "emoji": "👍", "count": 2, "mine": false },
+      "want": { "present": true }
+    },
+    {
+      "name": "своя снимается",
+      "chip": { "emoji": "👍", "count": 1, "mine": true },
+      "want": { "present": false }
+    }
+  ],
+  "canReact": [
+    {
+      "name": "обычное сообщение",
+      "ctx": { "readOnly": false, "deleted": false, "kind": "text", "pending": false },
+      "want": true
+    },
+    {
+      "name": "беседа только для чтения (D-11)",
+      "ctx": { "readOnly": true, "deleted": false, "kind": "text", "pending": false },
+      "want": false
+    },
+    {
+      "name": "удалённое",
+      "ctx": { "readOnly": false, "deleted": true, "kind": "text", "pending": false },
+      "want": false
+    },
+    {
+      "name": "неотправленное",
+      "ctx": { "readOnly": false, "deleted": false, "kind": "text", "pending": true },
+      "want": false
+    },
+    {
+      "name": "системное",
+      "ctx": { "readOnly": false, "deleted": false, "kind": "system", "pending": false },
+      "want": false
+    }
+  ],
+  "mine": [
+    {
+      "name": "моя реакция подсвечена",
+      "reactions": [{ "emoji": "👍", "count": 2, "mine": true }],
+      "emoji": "👍",
+      "want": true
+    },
+    {
+      "name": "чужая не подсвечена",
+      "reactions": [{ "emoji": "👍", "count": 2, "mine": false }],
+      "emoji": "👍",
+      "want": false
+    },
+    {
+      "name": "сердце с селектором и без",
+      "reactions": [{ "emoji": "❤️", "count": 1, "mine": true }],
+      "emoji": "❤",
+      "want": true
+    },
+    { "name": "реакций нет", "reactions": null, "emoji": "👍", "want": false }
+  ]
+}
