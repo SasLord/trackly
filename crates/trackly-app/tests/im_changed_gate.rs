@@ -71,6 +71,11 @@ const VERDICTS: &[(&str, bool, &str)] = &[
         "правка своего сообщения: снимок, rev, FTS в одной транзакции; сигнал получателям после коммита и только при реальном изменении",
     ),
     (
+        "delete",
+        true,
+        "удаление своего сообщения: снимок, rev, затирание тела, FTS, реакции и закреп в одной транзакции; сигнал после коммита и только при реальном изменении",
+    ),
+    (
         "pin",
         false,
         "личное закрепление: seq не растёт, клиент берёт im_list",
@@ -124,6 +129,7 @@ const OPS_MUTATORS: &[&str] = &[
     "emoji_use_on",
     "hide_on",
     "edit_message_on",
+    "delete_message_on",
 ];
 
 /// (файл, функция) допустимых мест вызова мутаций `im_ops`.
@@ -143,6 +149,7 @@ const OPS_CALL_SITES: &[(&str, &str)] = &[
     ("trackly-app/src/services/im_service.rs", "hide"),
     ("trackly-app/src/services/im_service.rs", "send_request"),
     ("trackly-app/src/services/im_service.rs", "edit"),
+    ("trackly-app/src/services/im_service.rs", "delete"),
     ("trackly-app/src/services/auth.rs", "update_user"),
     ("trackly-app/src/services/auth.rs", "delete_user"),
     (
@@ -598,6 +605,9 @@ fn check_revisions(sources: &[(String, String)]) -> Result<usize, String> {
                     .unwrap_or(s.len());
                 let fts_needed = if always_content {
                     clause.starts_with("DELETE").then_some("fts_delete_on(")
+                } else if clause.contains("deleted_at_utc") && clause.contains("body_text") {
+                    // Удаление затирает тело: строка индекса снимается, а не обновляется.
+                    Some("fts_delete_on(")
                 } else if clause.contains("body_text") {
                     Some("fts_update_on(")
                 } else {
@@ -700,7 +710,7 @@ fn gate_changed_inventory_is_not_vacuous() {
         }
     }
     assert_eq!(owners.len(), VERDICTS.len(), "{owners:?}");
-    assert_eq!(VERDICTS.iter().filter(|(_, p, _)| *p).count(), 11);
+    assert_eq!(VERDICTS.iter().filter(|(_, p, _)| *p).count(), 12);
     assert!(VERDICTS.iter().all(|(_, _, why)| !why.trim().is_empty()));
 }
 
@@ -946,6 +956,12 @@ fn with_real_ops(mutated: String) -> Vec<(String, String)> {
 
 const FTS_CALL: &str = "    fts_update_on(conn, message_id, body_text)?;\n";
 const SNAPSHOT_CALL: &str = "    repo.snapshot_message_revision_on(conn, message_id, now)?;\n";
+/// Якоря снимка: сам вызов в `edit_message_on` и `delete_message_on` одинаков, поэтому
+/// каждый якорь включает уникальный хвост (следующий за снимком UPDATE).
+const BUMP_LINE: &str = "    let rev = repo.bump_last_seq_on(conn, conv)?;\n    conn.execute(\n";
+const EDIT_UPDATE_TAIL: &str = "        \"UPDATE im_messages SET body_json = ?2";
+const DELETE_UPDATE_TAIL: &str = "        \"UPDATE im_messages SET deleted_at_utc = ?2";
+const DELETE_FTS_CALL: &str = "    fts_delete_on(conn, message_id)?;\n";
 const BODY_UPDATE_HEAD: &str = "    conn.execute(\n        \"UPDATE im_messages SET body_json = ?2";
 
 #[test]
@@ -988,7 +1004,11 @@ fn mutation_fts_before_the_body_update_is_red() {
 
 #[test]
 fn mutation_edit_without_snapshot_is_red() {
-    let m = replace_once(&read(OPS), SNAPSHOT_CALL, "");
+    let m = replace_once(
+        &read(OPS),
+        &format!("{SNAPSHOT_CALL}{BUMP_LINE}{EDIT_UPDATE_TAIL}"),
+        &format!("{BUMP_LINE}{EDIT_UPDATE_TAIL}"),
+    );
     let err = check_revisions(&with_real_ops(m)).expect_err("красный");
     assert!(
         err.contains("edit_message_on") && err.contains("без снимка"),
@@ -998,11 +1018,70 @@ fn mutation_edit_without_snapshot_is_red() {
 
 #[test]
 fn mutation_edit_snapshot_after_the_write_is_red() {
-    let m = replace_once(&read(OPS), SNAPSHOT_CALL, "");
+    let m = replace_once(
+        &read(OPS),
+        &format!("{SNAPSHOT_CALL}{BUMP_LINE}{EDIT_UPDATE_TAIL}"),
+        &format!("{BUMP_LINE}{EDIT_UPDATE_TAIL}"),
+    );
     let m = replace_once(&m, FTS_CALL, &format!("{FTS_CALL}{SNAPSHOT_CALL}"));
     let err = check_revisions(&with_real_ops(m)).expect_err("красный");
     assert!(
         err.contains("edit_message_on") && err.contains("без снимка"),
+        "{err}"
+    );
+}
+
+#[test]
+fn control_real_delete_message_on_is_green_and_ordered() {
+    let s = normalize(&read(OPS));
+    let from = s
+        .find("pub fn delete_message_on(")
+        .expect("delete_message_on");
+    let body = &s[from..];
+    let snap = body.find("snapshot_message_revision_on(").expect("снимок");
+    let upd = body
+        .find("UPDATE im_messages SET deleted_at_utc")
+        .expect("UPDATE");
+    let fts = body.find("fts_delete_on(conn, message_id").expect("FTS");
+    assert!(snap < upd && upd < fts, "порядок снимок -> запись -> FTS");
+    check_revisions(&workspace_sources()).unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn mutation_delete_without_fts_delete_call_is_red() {
+    let m = replace_once(&read(OPS), DELETE_FTS_CALL, "");
+    let err = check_revisions(&with_real_ops(m)).expect_err("красный");
+    assert!(
+        err.contains("D-07") && err.contains("delete_message_on"),
+        "{err}"
+    );
+}
+
+#[test]
+fn mutation_delete_fts_before_the_write_is_red() {
+    let m = replace_once(&read(OPS), DELETE_FTS_CALL, "");
+    let m = replace_once(
+        &m,
+        &format!("{BUMP_LINE}{DELETE_UPDATE_TAIL}"),
+        &format!("{DELETE_FTS_CALL}{BUMP_LINE}{DELETE_UPDATE_TAIL}"),
+    );
+    let err = check_revisions(&with_real_ops(m)).expect_err("красный");
+    assert!(
+        err.contains("D-07") && err.contains("delete_message_on"),
+        "{err}"
+    );
+}
+
+#[test]
+fn mutation_delete_without_snapshot_is_red() {
+    let m = replace_once(
+        &read(OPS),
+        &format!("{SNAPSHOT_CALL}{BUMP_LINE}{DELETE_UPDATE_TAIL}"),
+        &format!("{BUMP_LINE}{DELETE_UPDATE_TAIL}"),
+    );
+    let err = check_revisions(&with_real_ops(m)).expect_err("красный");
+    assert!(
+        err.contains("delete_message_on") && err.contains("без снимка"),
         "{err}"
     );
 }

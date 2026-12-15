@@ -6573,6 +6573,10 @@ fn employee_ui_commands() -> Vec<(&'static str, serde_json::Value)> {
         ("chat_unread_summary", json!({})),
         ("dashboard_get_all_widgets", json!({ "period": null })),
         ("employee_devices_list", json!({})),
+        (
+            "im_delete",
+            json!({ "conversationId": 999999, "messageId": 999998 }),
+        ),
         ("im_draft_list", json!({})),
         (
             "im_draft_put",

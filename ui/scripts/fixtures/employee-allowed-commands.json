@@ -10,6 +10,7 @@
   "chat_unread_summary",
   "dashboard_get_all_widgets",
   "employee_devices_list",
+  "im_delete",
   "im_draft_list",
   "im_draft_put",
   "im_edit",
