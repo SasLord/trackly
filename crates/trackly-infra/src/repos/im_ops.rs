@@ -1098,3 +1098,74 @@ pub fn react_on(
         .ok_or_else(not_found)?;
     Ok(ReactOutcome { row, changed: true })
 }
+
+/// Итог закрепления/открепления сообщения.
+#[derive(Debug, Clone, Copy)]
+pub struct PinOutcome {
+    /// `false` - состояние уже было нужным, seq не бампался.
+    pub changed: bool,
+}
+
+/// MOP-07, D-15, D-17: закрепление (`Some`) или открепление (`None`) сообщения.
+///
+/// Закрепить можно живое текстовое сообщение из окна `window`; новое заменяет прежнее,
+/// повтор того же - без изменений и без второй системной строки. Открепление строки
+/// не порождает, но бампит `last_seq`, чтобы `im_sync` доставил сводку без плашки.
+pub fn pin_message_on(
+    conn: &Connection,
+    conv: i64,
+    message_id: Option<i64>,
+    actor_id: i64,
+    window: &trackly_core::domain::im::VisibleWindow,
+    now: i64,
+) -> Result<PinOutcome, AppError> {
+    let repo = SqliteImRepository;
+    let current = repo.pinned_of_on(conn, conv)?.map(|p| p.0);
+    let Some(message_id) = message_id else {
+        if current.is_none() {
+            return Ok(PinOutcome { changed: false });
+        }
+        repo.bump_last_seq_on(conn, conv)?;
+        conn.execute(
+            "UPDATE im_conversations SET pinned_message_id = NULL, pinned_by_user_id = NULL, \
+             pinned_at_utc = NULL WHERE id = ?1",
+            params![conv],
+        )
+        .map_err(map_rusqlite)?;
+        return Ok(PinOutcome { changed: true });
+    };
+    let not_found = || AppError::NotFound {
+        entity: "im_message",
+        id: message_id,
+    };
+    let row = repo
+        .get_message_on(conn, message_id)?
+        .ok_or_else(not_found)?;
+    // T-50-32: сообщение другой беседы неотличимо от несуществующего.
+    if row.conversation_id != conv
+        || !repo.message_live_in_window_on(conn, conv, message_id, window)?
+    {
+        return Err(not_found());
+    }
+    if row.kind != "text" {
+        return Err(AppError::Forbidden);
+    }
+    if current == Some(message_id) {
+        return Ok(PinOutcome { changed: false });
+    }
+    conn.execute(
+        "UPDATE im_conversations SET pinned_message_id = ?2, pinned_by_user_id = ?3, \
+         pinned_at_utc = ?4 WHERE id = ?1",
+        params![conv, message_id, actor_id, now],
+    )
+    .map_err(map_rusqlite)?;
+    push_system_on(
+        conn,
+        conv,
+        ImSystemEvent::MessagePinned,
+        Some(actor_id),
+        Some(actor_id),
+        now,
+    )?;
+    Ok(PinOutcome { changed: true })
+}

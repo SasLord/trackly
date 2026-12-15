@@ -319,6 +319,33 @@ impl SqliteImRepository {
         .map_err(map_rusqlite)
     }
 
+    /// Закреплённое сообщение беседы: (id сообщения, кем закреплено, когда).
+    pub fn pinned_of_on(
+        &self,
+        conn: &Connection,
+        conv: i64,
+    ) -> Result<Option<(i64, i64, i64)>, AppError> {
+        let r = conn
+            .query_row(
+                "SELECT pinned_message_id, pinned_by_user_id, pinned_at_utc \
+                 FROM im_conversations WHERE id = ?1",
+                [conv],
+                |r| {
+                    Ok((
+                        r.get::<_, Option<i64>>(0)?,
+                        r.get::<_, Option<i64>>(1)?,
+                        r.get::<_, Option<i64>>(2)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(map_rusqlite)?;
+        Ok(match r {
+            Some((Some(m), by, at)) => Some((m, by.unwrap_or(0), at.unwrap_or(0))),
+            _ => None,
+        })
+    }
+
     pub fn find_dialog_by_key_on(
         &self,
         conn: &Connection,

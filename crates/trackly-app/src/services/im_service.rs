@@ -35,9 +35,9 @@ use crate::dto::im::{
     ImDraftPutRequestDto, ImDraftPutResponseDto, ImEditRequestDto, ImEmojiRecentDto,
     ImEmojiUseRequestDto, ImForwardedFromDto, ImHistoryRequestDto, ImHistoryResponseDto,
     ImLastMessageDto, ImListResponseDto, ImMemberDto, ImMessageAttachmentDto, ImMessageDto,
-    ImPersonDto, ImPinResponseDto, ImReactRequestDto, ImReplyToDto, ImSendOutcomeDto,
-    ImSendRequestDto, ImSyncConversationDto, ImSyncRequestDto, ImSyncResponseDto, LinkPrefsDto,
-    LinkPrefsSetRequestDto,
+    ImMessagePinRequestDto, ImPersonDto, ImPinResponseDto, ImPinnedMessageDto, ImReactRequestDto,
+    ImReplyToDto, ImSendOutcomeDto, ImSendRequestDto, ImSyncConversationDto, ImSyncRequestDto,
+    ImSyncResponseDto, LinkPrefsDto, LinkPrefsSetRequestDto,
 };
 
 /// Не более стольких курсоров учитывается в одном sync (T-43-04-05).
@@ -323,6 +323,7 @@ struct ConvExtras {
     peer_last_read_seq: Option<i64>,
     member_names: Vec<String>,
     last_author_name: Option<String>,
+    pinned_message: Option<ImPinnedMessageDto>,
 }
 
 fn conv_extras_on(
@@ -362,7 +363,61 @@ fn conv_extras_on(
         peer_last_read_seq,
         member_names,
         last_author_name,
+        pinned_message: pinned_message_on(repo, conn, conv.id, m)?,
     })
+}
+
+/// Плашка закрепа глазами участника (D-32): только если закреплённое сообщение входит
+/// в его окно видимости; для вышедшего содержимое - на момент выхода (`left_effective_on`).
+/// Текст - текущая версия (после правки новая), не длиннее 100 знаков.
+fn pinned_message_on(
+    repo: &SqliteImRepository,
+    conn: &rusqlite::Connection,
+    conv_id: i64,
+    m: &ImMemberRow,
+) -> Result<Option<ImPinnedMessageDto>, AppError> {
+    let Some((msg_id, _, _)) = repo.pinned_of_on(conn, conv_id)? else {
+        return Ok(None);
+    };
+    let Some(mut row) = repo.get_message_on(conn, msg_id)? else {
+        return Ok(None);
+    };
+    if row.conversation_id != conv_id || row.seq < m.visible_from_seq {
+        return Ok(None);
+    }
+    if m.left_at_utc.is_some() {
+        let Some(hi) = m.left_seq else {
+            return Ok(None);
+        };
+        if row.seq > hi {
+            return Ok(None);
+        }
+        row = repo.left_effective_on(conn, row, hi)?;
+    }
+    if row.deleted || row.kind != "text" {
+        return Ok(None);
+    }
+    let atts = attachments_map_on(conn, &[row.id])?;
+    let full = message_preview(
+        &row.body_text,
+        atts.get(&row.id).map(Vec::as_slice).unwrap_or(&[]),
+    );
+    let preview = if full.chars().count() > 100 {
+        let cut: String = full.chars().take(100).collect();
+        format!("{cut}…")
+    } else {
+        full
+    };
+    let author_full_name = match row.author_user_id {
+        Some(a) => repo.user_names_on(conn, &[a])?.remove(&a),
+        None => None,
+    };
+    Ok(Some(ImPinnedMessageDto {
+        id: row.id,
+        seq: row.seq,
+        author_full_name,
+        preview,
+    }))
 }
 
 /// Сборка сводки беседы для одного участника (общий путь `sync`, `list` и ответов мутаторов).
@@ -416,7 +471,7 @@ fn build_conversation_dto(
             },
             deleted: r.deleted,
         }),
-        pinned_message: None,
+        pinned_message: extras.pinned_message,
         unread_count: extras.unread_count,
         peer_last_read_seq: extras.peer_last_read_seq,
         member_names: extras.member_names,
@@ -1112,6 +1167,62 @@ impl ImService {
             });
         }
         Ok(dto)
+    }
+
+    /// MOP-07: закрепить (`message_id`) или открепить (`None`) сообщение беседы.
+    /// D-16: в комнате - Автор (creator) или администратор-участник; в диалоге - оба.
+    /// D-11: в read-only беседе нельзя. Сигнал - после коммита и только при изменении.
+    pub async fn message_pin(
+        &self,
+        caller: &Identity,
+        req: &ImMessagePinRequestDto,
+    ) -> Result<Option<ImPinnedMessageDto>, AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let conversation_id = req.conversation_id;
+        let message_id = req.message_id;
+        let caller_is_admin = caller.role == Role::Admin;
+        let repo = self.repo.clone();
+        let now = self.clock.unix_seconds();
+
+        let (changed, rev, pinned, recipients) = self
+            .writer
+            .execute(move |conn| {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                im_ops::require_active_caller_on(&tx, user_id)?;
+                let not_found = || AppError::NotFound {
+                    entity: "im_conversation",
+                    id: conversation_id,
+                };
+                let conv = repo
+                    .conversation_row_on(&tx, conversation_id)?
+                    .ok_or_else(not_found)?;
+                let member = repo
+                    .member_row_on(&tx, conversation_id, user_id)?
+                    .ok_or_else(not_found)?;
+                require_can_write_on(&tx, &repo, conversation_id, &member, user_id)?;
+                if conv.kind != "dialog" && member.role != "creator" && !caller_is_admin {
+                    return Err(AppError::Forbidden);
+                }
+                let w = member_window(member.visible_from_seq, None);
+                let outcome =
+                    im_ops::pin_message_on(&tx, conversation_id, message_id, user_id, &w, now)?;
+                let rev = repo.last_seq_on(&tx, conversation_id)?;
+                let pinned = pinned_message_on(&repo, &tx, conversation_id, &member)?;
+                let recipients = repo.active_member_ids_on(&tx, conversation_id)?;
+                tx.commit().map_err(map_rusqlite)?;
+                Ok((outcome.changed, rev, pinned, recipients))
+            })
+            .await?;
+        if changed {
+            self.publish_effect(&ImEffect {
+                conversation_id,
+                rev,
+                recipients,
+            });
+        }
+        Ok(pinned)
     }
 
     /// Единственное место публикации сигналов мутаторов состава: вызывать только
