@@ -13,6 +13,10 @@
 //!   лежит в функции, которая вызывает `snapshot_message_revision_on(` РАНЬШЕ
 //!   этой записи. Сегодня таких записей нет (есть только `reply_to_id`); гейт
 //!   краснит их появление без снимка — задел Фазы 50.
+//!   Фаза 50-04 добавила два позиционных правила к тому же гейту: D-07 — после записи
+//!   `body_text` (и после `DELETE FROM im_messages`) в той же функции стоит
+//!   `fts_update_on(` / `fts_delete_on(`; любой `SET rev` в `im_messages` лежит в функции,
+//!   где снимок стоит РАНЬШЕ записи (реакции и закрепление бампят `rev` тем же путём).
 //! * Мутационные доказательства: удаление, перестановка, вынос в замыкание,
 //!   незарегистрированная функция; каждый якорь встречается ровно один раз.
 //!
@@ -60,6 +64,11 @@ const VERDICTS: &[(&str, bool, &str)] = &[
         "open_dialog",
         false,
         "диалог без системных строк: seq не растёт, список забирается через im_list",
+    ),
+    (
+        "edit",
+        true,
+        "правка своего сообщения: снимок, rev, FTS в одной транзакции; сигнал получателям после коммита и только при реальном изменении",
     ),
     (
         "pin",
@@ -114,6 +123,7 @@ const OPS_MUTATORS: &[&str] = &[
     "prefs_set_on",
     "emoji_use_on",
     "hide_on",
+    "edit_message_on",
 ];
 
 /// (файл, функция) допустимых мест вызова мутаций `im_ops`.
@@ -132,6 +142,7 @@ const OPS_CALL_SITES: &[(&str, &str)] = &[
     ("trackly-app/src/services/im_service.rs", "emoji_use"),
     ("trackly-app/src/services/im_service.rs", "hide"),
     ("trackly-app/src/services/im_service.rs", "send_request"),
+    ("trackly-app/src/services/im_service.rs", "edit"),
     ("trackly-app/src/services/auth.rs", "update_user"),
     ("trackly-app/src/services/auth.rs", "delete_user"),
     (
@@ -549,13 +560,24 @@ fn check_revisions(sources: &[(String, String)]) -> Result<usize, String> {
         }
         for pat in ["DELETE FROM im_messages", "REPLACE INTO im_messages"] {
             for p in all_positions(&s, pat) {
+                // `DELETE FROM im_messages_fts` — другая таблица (индекс поиска), не сообщение.
+                let next = s[p + pat.len()..].chars().next();
+                if next.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                    continue;
+                }
                 hits.push((p, pat.to_string(), true));
             }
         }
         for (p, clause, always_content) in hits {
             sites += 1;
             let owner = enclosing(&f, p).unwrap_or("<top level>").to_string();
-            let content = always_content || CONTENT_COLUMNS.iter().any(|c| clause.contains(c));
+            // Любой `SET rev = ...` — тоже изменение версии сообщения: снимок обязателен.
+            let bumps_rev = !always_content
+                && clause
+                    .split(',')
+                    .any(|part| part.trim_start().starts_with("rev ="));
+            let content =
+                always_content || bumps_rev || CONTENT_COLUMNS.iter().any(|c| clause.contains(c));
             if content {
                 let (_, start, _) = f
                     .iter()
@@ -567,6 +589,26 @@ fn check_revisions(sources: &[(String, String)]) -> Result<usize, String> {
                     v.push(format!(
                         "D: {file}::{owner} меняет содержимое сообщения ({clause}) без снимка ревизии ДО записи"
                     ));
+                }
+                // D-07: поисковый индекс обновляется ПОСЛЕ записи тела и после удаления строки.
+                let fn_end = f
+                    .iter()
+                    .find(|(n, st, e)| *n == owner && p >= *st && p < *e)
+                    .map(|(_, _, e)| *e)
+                    .unwrap_or(s.len());
+                let fts_needed = if always_content {
+                    clause.starts_with("DELETE").then_some("fts_delete_on(")
+                } else if clause.contains("body_text") {
+                    Some("fts_update_on(")
+                } else {
+                    None
+                };
+                if let Some(call) = fts_needed {
+                    if !s[p..fn_end].contains(call) {
+                        v.push(format!(
+                            "D-07: {file}::{owner} пишет тело сообщения ({clause}), но `{call}` не стоит ПОСЛЕ записи"
+                        ));
+                    }
                 }
             } else if let Some(i) = REVISION_EXEMPT
                 .iter()
@@ -647,7 +689,7 @@ fn mutation_returned_bypass_mutator_is_red() {
 #[test]
 fn gate_changed_inventory_is_not_vacuous() {
     // Нижняя граница инвентаря: все владельцы писателя найдены, и ровно
-    // шесть из них по вердикту публикуют (T-47-47).
+    // одиннадцать из них по вердикту публикуют (T-47-47).
     let s = normalize(&read(SERVICE));
     let f = fns(&s);
     let mut owners: Vec<String> = Vec::new();
@@ -658,7 +700,7 @@ fn gate_changed_inventory_is_not_vacuous() {
         }
     }
     assert_eq!(owners.len(), VERDICTS.len(), "{owners:?}");
-    assert_eq!(VERDICTS.iter().filter(|(_, p, _)| *p).count(), 10);
+    assert_eq!(VERDICTS.iter().filter(|(_, p, _)| *p).count(), 11);
     assert!(VERDICTS.iter().all(|(_, _, why)| !why.trim().is_empty()));
 }
 
@@ -810,7 +852,7 @@ fn mutation_removed_ops_call_site_is_red() {
 
 // ------------------------------------------------------------ мутации гейта D
 
-const CONTENT_FN_WITH_SNAPSHOT: &str = "    pub fn edit_body_on(&self, conn: &Connection, id: i64, now: i64) -> Result<(), AppError> {\n        self.snapshot_message_revision_on(conn, id, now)?;\n        conn.execute(\"UPDATE im_messages SET body_text = ?2 WHERE id = ?1\", params![id, \"x\"]).map_err(map_rusqlite)?;\n        Ok(())\n    }";
+const CONTENT_FN_WITH_SNAPSHOT: &str = "    pub fn edit_body_on(&self, conn: &Connection, id: i64, now: i64) -> Result<(), AppError> {\n        self.snapshot_message_revision_on(conn, id, now)?;\n        conn.execute(\"UPDATE im_messages SET body_text = ?2 WHERE id = ?1\", params![id, \"x\"]).map_err(map_rusqlite)?;\n        crate::repos::im_ops::fts_update_on(conn, id, \"x\")?;\n        Ok(())\n    }";
 
 #[test]
 fn control_content_update_with_snapshot_before_is_green() {
@@ -885,4 +927,114 @@ fn mutation_duplicated_exempt_site_is_red() {
     );
     let err = check_revisions(&with_real_repo(m)).expect_err("красный");
     assert!(err.contains("ожидает ровно одно место"), "{err}");
+}
+
+// ------------------------------------------------------------ Фаза 50-04: FTS и rev (D-07)
+
+const OPS: &str = "../trackly-infra/src/repos/im_ops.rs";
+const OPS_SRC: &str = "trackly-infra/src/repos/im_ops.rs";
+
+fn with_real_ops(mutated: String) -> Vec<(String, String)> {
+    let mut srcs = workspace_sources();
+    let slot = srcs
+        .iter_mut()
+        .find(|(f, _)| f == OPS_SRC)
+        .expect("im_ops.rs");
+    slot.1 = mutated;
+    srcs
+}
+
+const FTS_CALL: &str = "    fts_update_on(conn, message_id, body_text)?;\n";
+const SNAPSHOT_CALL: &str = "    repo.snapshot_message_revision_on(conn, message_id, now)?;\n";
+const BODY_UPDATE_HEAD: &str = "    conn.execute(\n        \"UPDATE im_messages SET body_json = ?2";
+
+#[test]
+fn control_real_edit_message_on_is_green_and_ordered() {
+    // Положительный контроль: реальный порядок снимок -> UPDATE -> FTS проходит гейт.
+    let real = read(OPS);
+    let s = normalize(&real);
+    let snap = s.find("snapshot_message_revision_on(").expect("снимок");
+    let upd = s.find("UPDATE im_messages SET body_json").expect("UPDATE");
+    let fts = s.find("fts_update_on(conn, message_id").expect("FTS");
+    assert!(snap < upd && upd < fts, "порядок снимок -> запись -> FTS");
+    check_revisions(&workspace_sources()).unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn mutation_edit_without_fts_call_is_red() {
+    let m = replace_once(&read(OPS), FTS_CALL, "");
+    let err = check_revisions(&with_real_ops(m)).expect_err("красный");
+    assert!(
+        err.contains("D-07") && err.contains("edit_message_on"),
+        "{err}"
+    );
+}
+
+#[test]
+fn mutation_fts_before_the_body_update_is_red() {
+    // Перестановка: индекс обновлён ДО записи тела, между ними строка не меняется.
+    let m = replace_once(&read(OPS), FTS_CALL, "");
+    let m = replace_once(
+        &m,
+        BODY_UPDATE_HEAD,
+        &format!("{FTS_CALL}{BODY_UPDATE_HEAD}"),
+    );
+    let err = check_revisions(&with_real_ops(m)).expect_err("красный");
+    assert!(
+        err.contains("D-07") && err.contains("edit_message_on"),
+        "{err}"
+    );
+}
+
+#[test]
+fn mutation_edit_without_snapshot_is_red() {
+    let m = replace_once(&read(OPS), SNAPSHOT_CALL, "");
+    let err = check_revisions(&with_real_ops(m)).expect_err("красный");
+    assert!(
+        err.contains("edit_message_on") && err.contains("без снимка"),
+        "{err}"
+    );
+}
+
+#[test]
+fn mutation_edit_snapshot_after_the_write_is_red() {
+    let m = replace_once(&read(OPS), SNAPSHOT_CALL, "");
+    let m = replace_once(&m, FTS_CALL, &format!("{FTS_CALL}{SNAPSHOT_CALL}"));
+    let err = check_revisions(&with_real_ops(m)).expect_err("красный");
+    assert!(
+        err.contains("edit_message_on") && err.contains("без снимка"),
+        "{err}"
+    );
+}
+
+const REV_FN: &str = "\npub fn react_bump_on(conn: &Connection, id: i64, rev: i64) -> Result<(), AppError> {\n    SNAPSHOT_LINE    conn.execute(\"UPDATE im_messages SET rev = ?2 WHERE id = ?1\", params![id, rev]).map_err(map_rusqlite)?;\n    Ok(())\n}\n";
+
+#[test]
+fn control_rev_bump_with_snapshot_before_is_green() {
+    let body = REV_FN.replace(
+        "SNAPSHOT_LINE",
+        "SqliteImRepository.snapshot_message_revision_on(conn, id, 0)?;\n    ",
+    );
+    let m = format!("{}{body}", read(OPS));
+    check_revisions(&with_real_ops(m)).unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn mutation_rev_bump_without_snapshot_is_red() {
+    let body = REV_FN.replace("SNAPSHOT_LINE", "");
+    assert!(!body.contains("snapshot_message_revision_on"));
+    let m = format!("{}{body}", read(OPS));
+    let err = check_revisions(&with_real_ops(m)).expect_err("красный");
+    assert!(
+        err.contains("react_bump_on") && err.contains("без снимка"),
+        "{err}"
+    );
+}
+
+#[test]
+fn mutation_body_write_with_snapshot_but_without_fts_is_red() {
+    let body = "\npub fn rewrite_on(conn: &Connection, id: i64) -> Result<(), AppError> {\n    SqliteImRepository.snapshot_message_revision_on(conn, id, 0)?;\n    conn.execute(\"UPDATE im_messages SET body_text = ?2 WHERE id = ?1\", params![id, \"x\"]).map_err(map_rusqlite)?;\n    Ok(())\n}\n";
+    let m = format!("{}{body}", read(OPS));
+    let err = check_revisions(&with_real_ops(m)).expect_err("красный");
+    assert!(err.contains("D-07") && err.contains("rewrite_on"), "{err}");
 }
