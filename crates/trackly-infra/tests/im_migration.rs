@@ -81,7 +81,10 @@ fn v058_creates_im_tables_with_columns() {
             "created_by_user_id",
             "created_at_utc",
             "last_seq",
-            "archived_at_utc"
+            "archived_at_utc",
+            "pinned_message_id",
+            "pinned_by_user_id",
+            "pinned_at_utc"
         ]
     );
     assert_eq!(
@@ -178,6 +181,10 @@ fn migration_files_end_with_user_version() {
     assert_eq!(
         last_line("V066__im_emoji_recent.sql"),
         "PRAGMA user_version = 66;"
+    );
+    assert_eq!(
+        last_line("V067__im_message_ops.sql"),
+        "PRAGMA user_version = 67;"
     );
 }
 
@@ -363,4 +370,90 @@ fn v063_file_is_additive_and_backfills_fts() {
         .collect();
     assert!(!code.join("\n").to_lowercase().contains("drop "));
     assert!(sql.contains("INSERT INTO im_messages_fts"));
+}
+
+#[test]
+fn v067_message_ops_schema() {
+    let (conn, _d) = test_db();
+    let v: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert!(v >= 67, "user_version {v}");
+    assert_eq!(
+        cols(&conn, "im_reactions"),
+        ["id", "message_id", "user_id", "emoji", "rev", "created_at_utc"]
+    );
+    assert_eq!(
+        cols(&conn, "im_read_advances"),
+        ["conversation_id", "user_id", "up_to_seq", "at_utc"]
+    );
+    let c = cols(&conn, "im_conversations");
+    for name in ["pinned_message_id", "pinned_by_user_id", "pinned_at_utc"] {
+        assert!(c.contains(&name.to_string()), "{name}");
+    }
+    let m = cols(&conn, "im_messages");
+    assert!(m.contains(&"fwd_author_user_id".to_string()));
+    assert!(m.contains(&"fwd_author_name".to_string()));
+    assert!(cols(&conn, "im_message_revisions").contains(&"edited_at_utc".to_string()));
+    conn.execute(
+        "INSERT INTO im_reactions (message_id, user_id, emoji, rev, created_at_utc)
+         VALUES (1, 1, 'a', 1, 0)",
+        [],
+    )
+    .unwrap();
+    let dup = conn.execute(
+        "INSERT INTO im_reactions (message_id, user_id, emoji, rev, created_at_utc)
+         VALUES (1, 1, 'a', 2, 0)",
+        [],
+    );
+    assert!(dup.is_err(), "UNIQUE (message_id, user_id, emoji)");
+}
+
+#[test]
+fn v067_file_is_additive_and_backfill_keeps_time_unknown() {
+    let sql = std::fs::read_to_string(format!(
+        "{}/../../migrations/V067__im_message_ops.sql",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let code: Vec<&str> = sql
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("--"))
+        .collect();
+    let code = code.join("\n");
+    assert!(!code.to_lowercase().contains("drop "));
+    assert!(!code.contains("last_read_at_utc"), "D-31: время не копируется");
+
+    // Бэкфилл на прежних данных: перезапускаем его INSERT на засеянной БД.
+    let (conn, _d) = test_db();
+    seed_room(&conn);
+    conn.execute(
+        "INSERT INTO users (id, login, full_name, role, created_at_utc, updated_at_utc)
+         VALUES (2, 'ivanov', 'Иванов И.И.', 'admin', ?1, ?1)",
+        [NOW],
+    )
+    .unwrap();
+    add_member(&conn, 1, "creator", None).unwrap();
+    add_member(&conn, 2, "member", None).unwrap();
+    conn.execute(
+        "UPDATE im_members SET last_read_seq = 5 WHERE user_id = 1",
+        [],
+    )
+    .unwrap();
+    conn.execute_batch(
+        "DELETE FROM im_read_advances;
+         INSERT INTO im_read_advances (conversation_id, user_id, up_to_seq, at_utc)
+           SELECT conversation_id, user_id, last_read_seq, NULL
+             FROM im_members WHERE last_read_seq > 0;",
+    )
+    .unwrap();
+    let rows: Vec<(i64, i64, Option<i64>)> = conn
+        .prepare("SELECT user_id, up_to_seq, at_utc FROM im_read_advances")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
+    assert_eq!(rows, vec![(1, 5, None)]);
+    assert!(sql.contains("WHERE last_read_seq > 0"));
 }
