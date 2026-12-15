@@ -2,16 +2,15 @@
 gsd_state_version: 1.0
 milestone: v1.5
 milestone_name: Trackly Link — клиент и Чат
-status: ready_to_plan
-last_updated: 2026-12-14T03:18:54.043Z
-last_activity: 2026-12-14 -- Phase 49 закрыта: 49-29…49-34, ревью р.4 исправлено, UAT р.5 пройдена, verify passed 7/7
+status: executing
+last_updated: "2026-12-15T00:17:35.124Z"
+last_activity: 2026-12-15 -- Phase 50 planning complete
 progress:
   total_phases: 12
   completed_phases: 8
-  total_plans: 192
+  total_plans: 211
   completed_plans: 192
   percent: 67
-stopped_at: Phase 50 context gathered — ready to plan (resume: .planning/phases/50-message-operations/50-CONTEXT.md)
 ---
 
 # Project State
@@ -27,8 +26,8 @@ See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 
 Phase: 50
 Plan: Not started
-Status: Ready to plan
-Last activity: 2026-12-15 -- discuss-phase 50: 50-CONTEXT.md, 29 решений D-01…D-29 (правка/удаление без срока, пересылка до 10 бесед — отклонение от UI-SPEC §7.11, кнопка «☺+» при наведении, закреп — Автор комнаты и администратор)
+Status: Ready to execute
+Last activity: 2026-12-15 -- plan-phase 50: 19 планов / 12 волн; исследование + PATTERNS; ответы пользователя D-30..D-32; чекер 2 итерации (B1 цитаты в кэше ответов + 6 WR закрыты)
 Last activity (prev13): 2026-12-14 -- Phase 49 закрыта (34/34): G-11/G-12 закрыты планами 49-29…49-34, WR-01…WR-06 исправлены, UAT раунд 5 пройдена, VERIFICATION passed 7/7
 Last activity (prev12): 2026-12-12 -- plan-phase 49 --gaps: планы 49-24…49-28, чекер 2 итерации (блокеры сняты, 3 предупреждения исправлены оркестратором)
 Last activity (prev11): 2026-12-12 -- 49-23: перепроверка R-01…R-12 ok на Windows (1.5.0-phase49 из fb2df342), G-1…G-5 закрыты; новые пробелы G-6 (шкала заголовков как в поле ввода), G-7 (поля в просмотре картинки), G-8 (кнопка «Ответить» перекрывает время), G-9 (Windows: thumb.jpg плодится при перемещении картинки), G-10 (кнопки масштаба в просмотре)
