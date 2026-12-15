@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v1.5
 milestone_name: Trackly Link — клиент и Чат
 status: executing
-last_updated: "2026-12-15T00:17:35.124Z"
-last_activity: 2026-12-15 -- Phase 50 planning complete
+last_updated: "2026-12-15T11:13:56.611Z"
+last_activity: 2026-12-15 -- Phase 50 execution started
 progress:
   total_phases: 12
-  completed_phases: 8
-  total_plans: 211
-  completed_plans: 192
-  percent: 67
+  completed_phases: 9
+  total_plans: 222
+  completed_plans: 203
+  percent: 75
 ---
 
 # Project State
@@ -20,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 
 **Core value:** Учёт устройств и картриджей с актами приёма-передачи и историей перемещений должен работать надёжно и быстро в режиме «одной кнопкой» — без обращения к Excel-таблицам, ручного присвоения номеров актов или потери истории при возврате на склад.
-**Current focus:** Phase 50 — операции над сообщениями
+**Current focus:** Phase 50 — message-operations
 
 ## Current Position
 
-Phase: 50
-Plan: Not started
-Status: Ready to execute
-Last activity: 2026-12-15 -- plan-phase 50: 19 планов / 12 волн; исследование + PATTERNS; ответы пользователя D-30..D-32; чекер 2 итерации (B1 цитаты в кэше ответов + 6 WR закрыты)
+Phase: 50 (message-operations) — EXECUTING
+Plan: 1 of 19
+Status: Executing Phase 50
+Last activity: 2026-12-15 -- Phase 50 execution started
 Last activity (prev13): 2026-12-14 -- Phase 49 закрыта (34/34): G-11/G-12 закрыты планами 49-29…49-34, WR-01…WR-06 исправлены, UAT раунд 5 пройдена, VERIFICATION passed 7/7
 Last activity (prev12): 2026-12-12 -- plan-phase 49 --gaps: планы 49-24…49-28, чекер 2 итерации (блокеры сняты, 3 предупреждения исправлены оркестратором)
 Last activity (prev11): 2026-12-12 -- 49-23: перепроверка R-01…R-12 ok на Windows (1.5.0-phase49 из fb2df342), G-1…G-5 закрыты; новые пробелы G-6 (шкала заголовков как в поле ввода), G-7 (поля в просмотре картинки), G-8 (кнопка «Ответить» перекрывает время), G-9 (Windows: thumb.jpg плодится при перемещении картинки), G-10 (кнопки масштаба в просмотре)
