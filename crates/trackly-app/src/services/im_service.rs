@@ -15,8 +15,9 @@ use trackly_core::domain::chat::normalize_text;
 use trackly_core::domain::im::{
     body_doc_json, can_post_in, clamp_page_limit, is_valid_client_id, media_preview, member_window,
     name_matches, read_only_reason, validate_emoji, VisibleWindow, ADD_MEMBERS_MAX_PER_OP,
-    EMPTY_DOC_JSON, FORWARD_MAX_TARGETS, IM_MAX_TEXT_CHARS, PEOPLE_SEARCH_LIMIT_DEFAULT,
-    PEOPLE_SEARCH_LIMIT_MAX, PINS_MAX, PIN_LIMIT_MESSAGE, SYNC_RELOAD_THRESHOLD,
+    EMPTY_DOC_JSON, FORWARD_MAX_TARGETS, IM_MAX_TEXT_CHARS, MESSAGE_INFO_ROWS_MAX,
+    PEOPLE_SEARCH_LIMIT_DEFAULT, PEOPLE_SEARCH_LIMIT_MAX, PINS_MAX, PIN_LIMIT_MESSAGE,
+    SYNC_RELOAD_THRESHOLD,
 };
 use trackly_core::domain::im_doc::{self, relabel_mentions, validate_doc, MentionKind};
 use trackly_core::error::AppError;
@@ -34,11 +35,12 @@ use crate::dto::im::{
     ImConversationDto, ImDeleteRequestDto, ImDraftDto, ImDraftListResponseDto,
     ImDraftPutRequestDto, ImDraftPutResponseDto, ImEditRequestDto, ImEmojiRecentDto,
     ImEmojiUseRequestDto, ImForwardRequestDto, ImForwardResponseDto, ImForwardResultDto,
-    ImForwardedFromDto, ImHistoryRequestDto, ImHistoryResponseDto, ImLastMessageDto,
-    ImListResponseDto, ImMemberDto, ImMessageAttachmentDto, ImMessageDto, ImMessagePinRequestDto,
-    ImPersonDto, ImPinResponseDto, ImPinnedMessageDto, ImReactRequestDto, ImReplyToDto,
-    ImSendOutcomeDto, ImSendRequestDto, ImSyncConversationDto, ImSyncRequestDto, ImSyncResponseDto,
-    LinkPrefsDto, LinkPrefsSetRequestDto,
+    ImForwardedFromDto, ImHistoryRequestDto, ImHistoryResponseDto, ImInfoPersonDto,
+    ImInfoReactionDto, ImInfoReaderDto, ImLastMessageDto, ImListResponseDto, ImMemberDto,
+    ImMessageAttachmentDto, ImMessageDto, ImMessageInfoDto, ImMessageInfoRequestDto,
+    ImMessagePinRequestDto, ImPersonDto, ImPinResponseDto, ImPinnedMessageDto, ImReactRequestDto,
+    ImReplyToDto, ImSendOutcomeDto, ImSendRequestDto, ImSyncConversationDto, ImSyncRequestDto,
+    ImSyncResponseDto, LinkPrefsDto, LinkPrefsSetRequestDto,
 };
 
 /// Не более стольких курсоров учитывается в одном sync (T-43-04-05).
@@ -1650,6 +1652,124 @@ impl ImService {
                     joined_at_utc: r.joined_at_utc,
                 })
                 .collect())
+        })
+        .await
+        .map_err(internal)?
+    }
+
+    /// «Информация о сообщении» (MOP-05): прочитавшие со временем, непрочитавшие,
+    /// реакции с ФИО; в диалоге - время прочтения собеседником. Чтение по окну
+    /// видимости вызывающего; нечлен, вне окна и удалённое - NotFound.
+    pub async fn message_info(
+        &self,
+        caller: &Identity,
+        req: &ImMessageInfoRequestDto,
+    ) -> Result<ImMessageInfoDto, AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let conv = req.conversation_id;
+        let message_id = req.message_id;
+        let repo = self.repo.clone();
+        let readers = self.readers.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = readers.acquire();
+            im_ops::require_active_caller_on(&conn, user_id)?;
+            let tx = conn.unchecked_transaction().map_err(map_rusqlite)?;
+            let not_found = || AppError::NotFound {
+                entity: "im_message",
+                id: message_id,
+            };
+            let m = repo
+                .member_row_on(&tx, conv, user_id)?
+                .ok_or_else(not_found)?;
+            let left = m.left_seq.filter(|_| m.left_at_utc.is_some());
+            let w = member_window(m.visible_from_seq, left);
+            let row = repo
+                .get_message_on(&tx, message_id)?
+                .ok_or_else(not_found)?;
+            if row.conversation_id != conv
+                || row.kind != "text"
+                || !repo.message_live_in_window_on(&tx, conv, message_id, &w)?
+            {
+                return Err(not_found());
+            }
+            let conv_row = repo.conversation_row_on(&tx, conv)?.ok_or_else(not_found)?;
+            let mut out = ImMessageInfoDto::default();
+
+            if conv_row.kind == "dialog" {
+                if let Some((peer_id, _, _)) = repo.dialog_peer_on(&tx, conv, user_id)? {
+                    if row.author_user_id != Some(peer_id) {
+                        let peer_read = repo
+                            .member_last_read_on(&tx, conv, peer_id)?
+                            .is_some_and(|l| l >= row.seq);
+                        if peer_read {
+                            let t = repo.read_times_on(&tx, conv, row.seq, &[peer_id])?;
+                            match t.get(&peer_id).copied().flatten() {
+                                Some(at) => out.peer_read_at_utc = Some(at),
+                                None => out.peer_read_time_unknown = true,
+                            }
+                        }
+                    }
+                }
+            } else {
+                let cap = MESSAGE_INFO_ROWS_MAX as usize;
+                let all = repo.message_readers_on(&tx, conv, row.seq, row.author_user_id)?;
+                let ids: Vec<i64> = all.iter().map(|(i, _)| *i).collect();
+                let times = repo.read_times_on(&tx, conv, row.seq, &ids)?;
+                let mut items: Vec<ImInfoReaderDto> = all
+                    .into_iter()
+                    .map(|(id, name)| {
+                        let at = times.get(&id).copied().flatten();
+                        ImInfoReaderDto {
+                            user_id: id,
+                            full_name: name,
+                            read_at_utc: at,
+                            time_unknown: at.is_none(),
+                        }
+                    })
+                    .collect();
+                // Сначала с известным временем (по возрастанию), затем без времени; ФИО - порядок запроса.
+                items.sort_by_key(|r| (r.read_at_utc.is_none(), r.read_at_utc));
+                if items.len() > cap {
+                    items.truncate(cap);
+                    out.readers_more = true;
+                }
+                out.readers = items;
+
+                let mut unread = repo.message_unread_on(
+                    &tx,
+                    conv,
+                    row.seq,
+                    row.author_user_id,
+                    MESSAGE_INFO_ROWS_MAX + 1,
+                )?;
+                if unread.len() > cap {
+                    unread.truncate(cap);
+                    out.unread_more = true;
+                }
+                out.unread = unread
+                    .into_iter()
+                    .map(|(user_id, full_name)| ImInfoPersonDto { user_id, full_name })
+                    .collect();
+            }
+
+            let mut groups: Vec<ImInfoReactionDto> = Vec::new();
+            for (emoji, uid, name) in repo.reaction_users_on(&tx, message_id, w.max_rev)? {
+                let person = ImInfoPersonDto {
+                    user_id: uid,
+                    full_name: name,
+                };
+                match groups.iter_mut().find(|g| g.emoji == emoji) {
+                    Some(g) => g.users.push(person),
+                    None => groups.push(ImInfoReactionDto {
+                        emoji,
+                        users: vec![person],
+                    }),
+                }
+            }
+            out.reactions = groups;
+            Ok(out)
         })
         .await
         .map_err(internal)?

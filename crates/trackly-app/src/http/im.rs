@@ -15,11 +15,12 @@ use crate::dto::im::{
     ImDraftPutRequestDto, ImDraftPutResponseDto, ImEditRequestDto, ImEmojiRecentDto,
     ImEmojiUseRequestDto, ImForwardRequestDto, ImForwardResponseDto, ImHistoryRequestDto,
     ImHistoryResponseDto, ImListResponseDto, ImMarkReadRequestDto, ImMemberDto,
-    ImMemberRemoveRequestDto, ImMembersAddRequestDto, ImMessageDto, ImMessagePinRequestDto,
-    ImOpenDialogRequestDto, ImPeopleSearchRequestDto, ImPersonDto, ImPinRequestDto,
-    ImPinResponseDto, ImPinnedMessageDto, ImReactRequestDto, ImRoomCreateRequestDto,
-    ImSendOutcomeDto, ImSendRequestDto, ImSyncRequestDto, ImSyncResponseDto,
-    ImTransferAuthorRequestDto, LinkPrefsDto, LinkPrefsSetRequestDto,
+    ImMemberRemoveRequestDto, ImMembersAddRequestDto, ImMessageDto, ImMessageInfoDto,
+    ImMessageInfoRequestDto, ImMessagePinRequestDto, ImOpenDialogRequestDto,
+    ImPeopleSearchRequestDto, ImPersonDto, ImPinRequestDto, ImPinResponseDto, ImPinnedMessageDto,
+    ImReactRequestDto, ImRoomCreateRequestDto, ImSendOutcomeDto, ImSendRequestDto,
+    ImSyncRequestDto, ImSyncResponseDto, ImTransferAuthorRequestDto, LinkPrefsDto,
+    LinkPrefsSetRequestDto,
 };
 use crate::error_axum::AppErrorResponse;
 use crate::http::auth::session_identity;
@@ -193,6 +194,15 @@ pub async fn handler_forward(
     Ok(Json(ctx.im.forward(&who, &p).await?))
 }
 
+pub async fn handler_message_info(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<ImMessageInfoRequestDto>,
+) -> Result<Json<ImMessageInfoDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    Ok(Json(ctx.im.message_info(&who, &p).await?))
+}
+
 pub async fn handler_mark_read(
     State(ctx): State<AppCtx>,
     session: Session,
@@ -294,6 +304,7 @@ pub fn router() -> Router<AppCtx> {
         .route("/api/v1/im_react", post(handler_react))
         .route("/api/v1/im_message_pin", post(handler_message_pin))
         .route("/api/v1/im_forward", post(handler_forward))
+        .route("/api/v1/im_message_info", post(handler_message_info))
         .route("/api/v1/im_mark_read", post(handler_mark_read))
         .route("/api/v1/im_list", post(handler_list))
         .route("/api/v1/im_draft_put", post(handler_draft_put))

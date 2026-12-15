@@ -894,6 +894,111 @@ impl SqliteImRepository {
         .map_err(map_rusqlite)
     }
 
+    /// D-24/D-31: время прочтения сообщения с номером `message_seq` по пользователям -
+    /// `at_utc` самого раннего продвижения курсора с `up_to_seq >= message_seq`.
+    /// `None` - время неизвестно (строка бэкфилла с `at_utc NULL` либо курсор без строки).
+    pub fn read_times_on(
+        &self,
+        conn: &Connection,
+        conversation_id: i64,
+        message_seq: i64,
+        user_ids: &[i64],
+    ) -> Result<HashMap<i64, Option<i64>>, AppError> {
+        let mut out = HashMap::new();
+        let mut st = conn
+            .prepare(
+                "SELECT at_utc FROM im_read_advances \
+                 WHERE conversation_id = ?1 AND user_id = ?2 AND up_to_seq >= ?3 \
+                 ORDER BY up_to_seq ASC, rowid ASC LIMIT 1",
+            )
+            .map_err(map_rusqlite)?;
+        for uid in user_ids {
+            let t: Option<Option<i64>> = st
+                .query_row(params![conversation_id, uid, message_seq], |r| r.get(0))
+                .optional()
+                .map_err(map_rusqlite)?;
+            out.insert(*uid, t.flatten());
+        }
+        Ok(out)
+    }
+
+    /// Участники (включая вышедших и исключённых), чей курсор достиг сообщения и
+    /// для кого оно было в окне (`visible_from_seq <= seq`); автор исключён (D-25).
+    pub fn message_readers_on(
+        &self,
+        conn: &Connection,
+        conversation_id: i64,
+        message_seq: i64,
+        author_id: Option<i64>,
+    ) -> Result<Vec<(i64, String)>, AppError> {
+        let mut st = conn
+            .prepare(
+                "SELECT m.user_id, u.full_name FROM im_members m \
+                 JOIN users u ON u.id = m.user_id \
+                 WHERE m.conversation_id = ?1 AND m.last_read_seq >= ?2 \
+                 AND m.visible_from_seq <= ?2 AND (?3 IS NULL OR m.user_id <> ?3) \
+                 ORDER BY u.full_name, m.user_id",
+            )
+            .map_err(map_rusqlite)?;
+        let rows = st
+            .query_map(params![conversation_id, message_seq, author_id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .map_err(map_rusqlite)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(map_rusqlite)
+    }
+
+    /// Действующие участники, ещё не дочитавшие до сообщения (D-25); не больше `limit`.
+    pub fn message_unread_on(
+        &self,
+        conn: &Connection,
+        conversation_id: i64,
+        message_seq: i64,
+        author_id: Option<i64>,
+        limit: i64,
+    ) -> Result<Vec<(i64, String)>, AppError> {
+        let mut st = conn
+            .prepare(
+                "SELECT m.user_id, u.full_name FROM im_members m \
+                 JOIN users u ON u.id = m.user_id \
+                 WHERE m.conversation_id = ?1 AND m.left_at_utc IS NULL \
+                 AND m.last_read_seq < ?2 AND m.visible_from_seq <= ?2 \
+                 AND (?3 IS NULL OR m.user_id <> ?3) \
+                 ORDER BY u.full_name, m.user_id LIMIT ?4",
+            )
+            .map_err(map_rusqlite)?;
+        let rows = st
+            .query_map(
+                params![conversation_id, message_seq, author_id, limit],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(map_rusqlite)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(map_rusqlite)
+    }
+
+    /// Реакции сообщения с именами в порядке постановки: `(эмодзи, user_id, ФИО)`.
+    /// `max_rev` - потолок ревизии для вышедшего зрителя.
+    pub fn reaction_users_on(
+        &self,
+        conn: &Connection,
+        message_id: i64,
+        max_rev: Option<i64>,
+    ) -> Result<Vec<(String, i64, String)>, AppError> {
+        let mut st = conn
+            .prepare(
+                "SELECT r.emoji, r.user_id, u.full_name FROM im_reactions r \
+                 JOIN users u ON u.id = r.user_id \
+                 WHERE r.message_id = ?1 AND (?2 IS NULL OR r.rev <= ?2) ORDER BY r.id",
+            )
+            .map_err(map_rusqlite)?;
+        let rows = st
+            .query_map(params![message_id, max_rev], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .map_err(map_rusqlite)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(map_rusqlite)
+    }
+
     pub fn get_message_on(
         &self,
         conn: &Connection,
