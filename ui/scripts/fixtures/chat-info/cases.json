@@ -1,0 +1,93 @@
+{
+  "now": [2026, 12, 15, 18, 0],
+  "readerLabel": [
+    { "name": "сегодня", "r": { "readAtUtc": [2026, 12, 15, 14, 35] }, "want": "сегодня, 14:35" },
+    { "name": "вчера", "r": { "readAtUtc": [2026, 12, 14, 9, 5] }, "want": "вчера, 09:05" },
+    {
+      "name": "давно",
+      "r": { "readAtUtc": [2026, 12, 3, 14, 32] },
+      "want": "3 декабря 2026, 14:32"
+    },
+    {
+      "name": "время неизвестно (флаг), даже если время пришло",
+      "r": { "readAtUtc": [2026, 12, 15, 14, 35], "timeUnknown": true },
+      "want": "время неизвестно"
+    },
+    { "name": "время неизвестно (null)", "r": { "readAtUtc": null }, "want": "время неизвестно" },
+    { "name": "время неизвестно (нет поля)", "r": {}, "want": "время неизвестно" }
+  ],
+  "dialog": [
+    {
+      "name": "прочитано сегодня",
+      "i": { "peerReadAtUtc": [2026, 12, 15, 14, 35] },
+      "want": "Прочитано: сегодня, 14:35"
+    },
+    { "name": "не прочитано", "i": { "peerReadAtUtc": null }, "want": "Ещё не прочитано" },
+    { "name": "нет поля", "i": {}, "want": "Ещё не прочитано" },
+    {
+      "name": "время неизвестно",
+      "i": { "peerReadTimeUnknown": true },
+      "want": "Прочитано: время неизвестно"
+    }
+  ],
+  "tick": [
+    {
+      "name": "своё в диалоге, не прочитано",
+      "m": { "seq": 5, "isOwn": true, "kind": "text" },
+      "conv": { "kind": "dialog", "peerLastReadSeq": 4 },
+      "want": "sent"
+    },
+    {
+      "name": "своё в диалоге, прочитано",
+      "m": { "seq": 5, "isOwn": true, "kind": "text" },
+      "conv": { "kind": "dialog", "peerLastReadSeq": 5 },
+      "want": "read"
+    },
+    {
+      "name": "чужое",
+      "m": { "seq": 5, "isOwn": false, "kind": "text" },
+      "conv": { "kind": "dialog", "peerLastReadSeq": 9 },
+      "want": null
+    },
+    {
+      "name": "удалённое своё",
+      "m": { "seq": 5, "isOwn": true, "kind": "text", "deleted": true },
+      "conv": { "kind": "dialog", "peerLastReadSeq": 9 },
+      "want": null
+    },
+    {
+      "name": "комната",
+      "m": { "seq": 5, "isOwn": true, "kind": "text" },
+      "conv": { "kind": "room", "peerLastReadSeq": null },
+      "want": null
+    }
+  ],
+  "titles": [
+    { "base": "Прочитали", "count": 3, "want": "Прочитали · 3" },
+    { "base": "Ещё не прочитали", "count": 2, "want": "Ещё не прочитали · 2" }
+  ],
+  "reactions": [
+    {
+      "emoji": "👍",
+      "users": [
+        { "userId": 2, "fullName": "Петров П.П." },
+        { "userId": 3, "fullName": "Сидоров С.С." },
+        { "userId": 4, "fullName": "Козлов К.К." }
+      ]
+    },
+    {
+      "emoji": "❤️",
+      "users": [
+        { "userId": 2, "fullName": "Петров П.П." },
+        { "userId": 5, "fullName": "Смирнов С.С." }
+      ]
+    }
+  ],
+  "tabs": ["Все · 5", "👍 · 3", "❤️ · 2"],
+  "store": {
+    "info": {
+      "readers": [{ "userId": 2, "fullName": "Петров П.П.", "readAtUtc": [2026, 12, 15, 14, 35] }],
+      "unread": [{ "userId": 3, "fullName": "Сидоров С.С." }]
+    }
+  }
+}
