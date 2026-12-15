@@ -6,7 +6,8 @@
 //! ответами через `assert_no_marker`):
 //! - im_history, im_sync, im_list (превью и плашка закрепа), im_members_list,
 //!   ответ самого im_delete, цитата ответа, кадр WS `im_changed`.
-//! - TODO планов 12/14/16: пересылка, информация о сообщении, поиск.
+//! - im_forward (пересылка, план 12): ответ и копия без маркера удалённого.
+//! - TODO планов 14/16: информация о сообщении, поиск.
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -318,6 +319,55 @@ async fn im_visibility_deleted_message_returns_no_reactions_anywhere() {
                 "{route}: реакция удалённого: {v}"
             );
         }
+    })
+    .await
+    .expect("exceeded 120s");
+}
+
+/// Фаза 50-12: ответ пересылки и копия не несут текст удалённого сообщения;
+/// удалённое сообщение переслать нельзя.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn im_visibility_forward_response_and_copy_carry_no_deleted_marker() {
+    tokio::time::timeout(Duration::from_secs(120), async {
+        let w = world().await;
+        let dst = seed_room(&w.ctx, w.ivanov, "Целевая", &[]).await;
+        let live = send(&w, &w.ck_i, "v-0101", "живое сообщение", None).await;
+        let gone = send(&w, &w.ck_i, "v-0102", MARKER, None).await;
+        let (st, del) = post(
+            &w.ctx,
+            "im_delete",
+            &w.ck_i,
+            json!({ "conversationId": w.conv, "messageId": gone["id"] }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{del}");
+        let (st, r) = post(
+            &w.ctx,
+            "im_forward",
+            &w.ck_i,
+            json!({ "sourceConversationId": w.conv, "messageId": gone["id"],
+                    "targets": [{ "conversationId": dst, "clientMsgId": "v-f0001" }] }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::NOT_FOUND, "{r}");
+        assert_no_marker(&[("im_forward(deleted)", r)]);
+        let (st, ok) = post(
+            &w.ctx,
+            "im_forward",
+            &w.ck_i,
+            json!({ "sourceConversationId": w.conv, "messageId": live["id"],
+                    "targets": [{ "conversationId": dst, "clientMsgId": "v-f0002" }] }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{ok}");
+        let (_, hist) = post(
+            &w.ctx,
+            "im_history",
+            &w.ck_i,
+            json!({ "conversationId": dst, "limit": 50 }),
+        )
+        .await;
+        assert_no_marker(&[("im_forward", ok), ("im_history(copy)", hist)]);
     })
     .await
     .expect("exceeded 120s");

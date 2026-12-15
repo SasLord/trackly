@@ -29,6 +29,8 @@ mod im_dto_golden;
 mod im_edit;
 #[path = "../im_emoji_recent.rs"]
 mod im_emoji_recent;
+#[path = "../im_forward.rs"]
+mod im_forward;
 #[path = "../im_hide.rs"]
 mod im_hide;
 #[path = "../im_history.rs"]
