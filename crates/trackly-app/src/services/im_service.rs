@@ -35,8 +35,8 @@ use crate::dto::im::{
     ImDraftPutRequestDto, ImDraftPutResponseDto, ImEditRequestDto, ImEmojiRecentDto,
     ImEmojiUseRequestDto, ImForwardedFromDto, ImHistoryRequestDto, ImHistoryResponseDto,
     ImLastMessageDto, ImListResponseDto, ImMemberDto, ImMessageAttachmentDto, ImMessageDto,
-    ImPersonDto, ImPinResponseDto, ImReplyToDto, ImSendOutcomeDto, ImSendRequestDto,
-    ImSyncConversationDto, ImSyncRequestDto, ImSyncResponseDto, LinkPrefsDto,
+    ImPersonDto, ImPinResponseDto, ImReactRequestDto, ImReplyToDto, ImSendOutcomeDto,
+    ImSendRequestDto, ImSyncConversationDto, ImSyncRequestDto, ImSyncResponseDto, LinkPrefsDto,
     LinkPrefsSetRequestDto,
 };
 
@@ -290,6 +290,24 @@ fn build_dtos_on(
     extras.attachments = rows
         .iter()
         .filter_map(|r| atts.get(&r.id).map(|v| (r.id, v.clone())))
+        .collect();
+    // Реакции живых сообщений страницы одним запросом; для вышедшего - до его выхода.
+    let live_ids: Vec<i64> = rows.iter().filter(|r| !r.deleted).map(|r| r.id).collect();
+    extras.reactions = repo
+        .reactions_of_messages_on(conn, &live_ids, user_id, w.max_rev)?
+        .into_iter()
+        .map(|(id, v)| {
+            (
+                id,
+                v.into_iter()
+                    .map(|(emoji, count, mine)| crate::dto::im::ImReactionDto {
+                        emoji,
+                        count,
+                        mine,
+                    })
+                    .collect(),
+            )
+        })
         .collect();
     Ok(rows
         .iter()
@@ -986,6 +1004,82 @@ impl ImService {
                 require_can_write_on(&tx, &repo, conversation_id, &member, user_id)?;
                 let outcome =
                     im_ops::delete_message_on(&tx, conversation_id, message_id, user_id, now)?;
+                let recipients = repo.active_member_ids_on(&tx, conversation_id)?;
+                tx.commit().map_err(map_rusqlite)?;
+                Ok((outcome, recipients))
+            })
+            .await?;
+
+        let row = outcome.row;
+        let dto = {
+            let repo = self.repo.clone();
+            let readers = self.readers.clone();
+            let row_ref = row.clone();
+            tokio::task::spawn_blocking(move || {
+                let conn = readers.acquire();
+                let m = repo
+                    .member_row_on(&conn, row_ref.conversation_id, user_id)?
+                    .ok_or(AppError::Forbidden)?;
+                let left = m.left_seq.filter(|_| m.left_at_utc.is_some());
+                let w = member_window(m.visible_from_seq, left);
+                let mut v = build_dtos_on(&repo, &conn, user_id, &w, &[&row_ref])?;
+                Ok::<_, AppError>(v.remove(0))
+            })
+            .await
+            .map_err(internal)??
+        };
+        if outcome.changed {
+            self.publish_effect(&ImEffect {
+                conversation_id,
+                rev: row.rev,
+                recipients,
+            });
+        }
+        Ok(dto)
+    }
+
+    /// MOP-03: реакция - идемпотентный set (`present`). D-11: в read-only беседе нельзя;
+    /// D-12: счётчик «частых» и D-14: лимит - в `im_ops::react_on`, в одной транзакции
+    /// писателя. Сигнал - после коммита и только при реальном изменении.
+    pub async fn react(
+        &self,
+        caller: &Identity,
+        req: &ImReactRequestDto,
+    ) -> Result<ImMessageDto, AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        validate_emoji(&req.emoji).map_err(|m| validation("emoji", m))?;
+        let conversation_id = req.conversation_id;
+        let message_id = req.message_id;
+        let emoji = req.emoji.clone();
+        let present = req.present;
+        let repo = self.repo.clone();
+        let now = self.clock.unix_seconds();
+
+        let (outcome, recipients) = self
+            .writer
+            .execute(move |conn| {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                im_ops::require_active_caller_on(&tx, user_id)?;
+                let member = repo.member_row_on(&tx, conversation_id, user_id)?.ok_or(
+                    AppError::NotFound {
+                        entity: "im_conversation",
+                        id: conversation_id,
+                    },
+                )?;
+                require_can_write_on(&tx, &repo, conversation_id, &member, user_id)?;
+                let w = member_window(member.visible_from_seq, None);
+                let outcome = im_ops::react_on(
+                    &tx,
+                    conversation_id,
+                    message_id,
+                    user_id,
+                    &emoji,
+                    present,
+                    &w,
+                    now,
+                )?;
                 let recipients = repo.active_member_ids_on(&tx, conversation_id)?;
                 tx.commit().map_err(map_rusqlite)?;
                 Ok((outcome, recipients))

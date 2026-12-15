@@ -800,6 +800,46 @@ impl SqliteImRepository {
         .map_err(map_rusqlite)
     }
 
+    /// Реакции набора сообщений одним запросом `IN (...)`: по сообщению - список
+    /// `(эмодзи, счётчик, ставил ли зритель)` в стабильном порядке (по первой реакции).
+    /// `max_rev` - потолок ревизии реакции для вышедшего (реакции после выхода не видны).
+    pub fn reactions_of_messages_on(
+        &self,
+        conn: &Connection,
+        message_ids: &[i64],
+        viewer_id: i64,
+        max_rev: Option<i64>,
+    ) -> Result<HashMap<i64, Vec<(String, i64, bool)>>, AppError> {
+        let mut out: HashMap<i64, Vec<(String, i64, bool)>> = HashMap::new();
+        if message_ids.is_empty() {
+            return Ok(out);
+        }
+        let marks = vec!["?"; message_ids.len()].join(",");
+        let sql = format!(
+            "SELECT message_id, emoji, COUNT(*), MAX(user_id = ?1) FROM im_reactions \
+             WHERE (?2 IS NULL OR rev <= ?2) AND message_id IN ({marks}) \
+             GROUP BY message_id, emoji ORDER BY message_id, MIN(id)"
+        );
+        let mut vals: Vec<rusqlite::types::Value> = vec![viewer_id.into(), max_rev.into()];
+        vals.extend(message_ids.iter().map(|i| rusqlite::types::Value::from(*i)));
+        let mut st = conn.prepare(&sql).map_err(map_rusqlite)?;
+        let rows = st
+            .query_map(rusqlite::params_from_iter(vals), |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, i64>(3)? != 0,
+                ))
+            })
+            .map_err(map_rusqlite)?;
+        for r in rows {
+            let (m, e, c, mine) = r.map_err(map_rusqlite)?;
+            out.entry(m).or_default().push((e, c, mine));
+        }
+        Ok(out)
+    }
+
     /// Как `message_in_window_on`, но удалённое сообщение не считается живым
     /// (ответы, реакции, выдача файла).
     pub fn message_live_in_window_on(

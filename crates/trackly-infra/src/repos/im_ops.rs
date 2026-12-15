@@ -9,7 +9,7 @@
 use rusqlite::{params, Connection};
 use trackly_core::domain::im::{
     dialog_key, normalize_room_title, pick_successor, system_body_json, system_text, ImSystemEvent,
-    ADD_MEMBERS_MAX_PER_OP,
+    ADD_MEMBERS_MAX_PER_OP, REACTIONS_PER_USER_MAX,
 };
 use trackly_core::error::AppError;
 
@@ -1003,4 +1003,97 @@ pub fn delete_message_on(
         .get_message_on(conn, message_id)?
         .ok_or_else(not_found)?;
     Ok(DeleteOutcome { row, changed: true })
+}
+
+/// Итог установки реакции.
+#[derive(Debug, Clone)]
+pub struct ReactOutcome {
+    /// Строка сообщения после операции.
+    pub row: super::im_sqlite::ImMessageRow,
+    /// `false` - состояние уже было нужным, `rev` не бампался.
+    pub changed: bool,
+}
+
+/// MOP-03, D-11, D-12, D-14: идемпотентная установка/снятие реакции.
+///
+/// Порядок: проверки -> (при реальном изменении) снимок -> новый seq/rev ->
+/// `rev` сообщения -> строка реакции -> лимит D-14 -> счётчик «частых» (D-12).
+/// Всё в транзакции единственного писателя, поэтому лимит не гонится.
+pub fn react_on(
+    conn: &Connection,
+    conv: i64,
+    message_id: i64,
+    user_id: i64,
+    emoji: &str,
+    present: bool,
+    window: &trackly_core::domain::im::VisibleWindow,
+    now: i64,
+) -> Result<ReactOutcome, AppError> {
+    let repo = SqliteImRepository;
+    let not_found = || AppError::NotFound {
+        entity: "im_message",
+        id: message_id,
+    };
+    let row = repo
+        .get_message_on(conn, message_id)?
+        .ok_or_else(not_found)?;
+    if row.conversation_id != conv
+        || !repo.message_live_in_window_on(conn, conv, message_id, window)?
+    {
+        return Err(not_found());
+    }
+    if row.kind != "text" {
+        return Err(AppError::Forbidden);
+    }
+    let exists: bool = conn
+        .query_row(
+            "SELECT 1 FROM im_reactions WHERE message_id = ?1 AND user_id = ?2 AND emoji = ?3",
+            params![message_id, user_id, emoji],
+            |_| Ok(()),
+        )
+        .map(|_| true)
+        .or_else(|e| match e {
+            rusqlite::Error::QueryReturnedNoRows => Ok(false),
+            e => Err(map_rusqlite(e)),
+        })?;
+    if exists == present {
+        return Ok(ReactOutcome {
+            row,
+            changed: false,
+        });
+    }
+    repo.snapshot_message_revision_on(conn, message_id, now)?;
+    let rev = repo.bump_last_seq_on(conn, conv)?;
+    conn.execute(
+        "UPDATE im_messages SET rev = ?2 WHERE id = ?1",
+        params![message_id, rev],
+    )
+    .map_err(map_rusqlite)?;
+    if present {
+        conn.execute(
+            "INSERT INTO im_reactions (message_id, user_id, emoji, rev, created_at_utc) \
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![message_id, user_id, emoji, rev, now],
+        )
+        .map_err(map_rusqlite)?;
+        // D-14: сверх лимита молча снимаются самые старые (минимальный id).
+        conn.execute(
+            "DELETE FROM im_reactions WHERE id IN ( \
+               SELECT id FROM im_reactions WHERE message_id = ?1 AND user_id = ?2 \
+               ORDER BY id DESC LIMIT -1 OFFSET ?3)",
+            params![message_id, user_id, REACTIONS_PER_USER_MAX],
+        )
+        .map_err(map_rusqlite)?;
+        emoji_use_on(conn, user_id, emoji, now)?;
+    } else {
+        conn.execute(
+            "DELETE FROM im_reactions WHERE message_id = ?1 AND user_id = ?2 AND emoji = ?3",
+            params![message_id, user_id, emoji],
+        )
+        .map_err(map_rusqlite)?;
+    }
+    let row = repo
+        .get_message_on(conn, message_id)?
+        .ok_or_else(not_found)?;
+    Ok(ReactOutcome { row, changed: true })
 }
