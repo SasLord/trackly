@@ -381,7 +381,14 @@ fn v067_message_ops_schema() {
     assert!(v >= 67, "user_version {v}");
     assert_eq!(
         cols(&conn, "im_reactions"),
-        ["id", "message_id", "user_id", "emoji", "rev", "created_at_utc"]
+        [
+            "id",
+            "message_id",
+            "user_id",
+            "emoji",
+            "rev",
+            "created_at_utc"
+        ]
     );
     assert_eq!(
         cols(&conn, "im_read_advances"),
@@ -422,7 +429,10 @@ fn v067_file_is_additive_and_backfill_keeps_time_unknown() {
         .collect();
     let code = code.join("\n");
     assert!(!code.to_lowercase().contains("drop "));
-    assert!(!code.contains("last_read_at_utc"), "D-31: время не копируется");
+    assert!(
+        !code.contains("last_read_at_utc"),
+        "D-31: время не копируется"
+    );
 
     // Бэкфилл на прежних данных: перезапускаем его INSERT на засеянной БД.
     let (conn, _d) = test_db();
