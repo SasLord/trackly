@@ -7,6 +7,7 @@
   import { canReply } from '../policies/replyPolicy';
   import { startEdit } from '../stores/edit.svelte';
   import { openForward } from '../stores/forward.svelte';
+  import { openInfo } from '../stores/messageInfo.svelte';
   import { pinMessage, unpinMessage } from '../stores/pins.svelte';
   import { react } from '../stores/reactions.svelte';
   import { setReply } from '../stores/reply.svelte';
@@ -18,7 +19,7 @@
   import ReactionPopover from './ReactionPopover.svelte';
   import ReplyQuote from './ReplyQuote.svelte';
   import type { FeedGroup } from '../policies/feed';
-  import { ownTick } from '../policies/feed';
+  import { tickFor } from '../policies/infoPolicy';
   import type { TickConv } from '../policies/feed';
   import DocView from '../render/DocView.svelte';
   import type { ImMessage } from '../types';
@@ -130,6 +131,7 @@
   const menuHandlers = $derived({
     reply: (m: ImMessage) => reply(m),
     forward: (m: ImMessage) => openForward(m),
+    info: (m: ImMessage) => void openInfo(m),
     copy: (m: ImMessage) => void copyText(m),
     edit: (m: ImMessage) => void startEdit(m),
     delete: (m: ImMessage) => (deleting = m),
@@ -157,7 +159,7 @@
 
 <div class="group" class:own={group.isOwn} data-group={group.key}>
   {#each group.messages as m, i (m.id)}
-    {@const tick = ownTick(m, conv)}
+    {@const tick = tickFor(m, conv)}
     {@const doc = parsedDoc(m)}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <div

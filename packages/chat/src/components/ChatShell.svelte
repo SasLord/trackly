@@ -21,6 +21,7 @@
   import ConversationHeader from './ConversationHeader.svelte';
   import Feed from './Feed.svelte';
   import ForwardModal from './ForwardModal.svelte';
+  import MessageInfoModal from './MessageInfoModal.svelte';
   import MembersPanel from './MembersPanel.svelte';
   import NewChatModal from './NewChatModal.svelte';
   import PinnedBar from './PinnedBar.svelte';
@@ -310,6 +311,7 @@
     if (c) onopen(c);
   }}
 />
+<MessageInfoModal conversations={chatConversations.list} />
 <ChatToastHost />
 
 <style>
