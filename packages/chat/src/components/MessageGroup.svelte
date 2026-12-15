@@ -4,6 +4,9 @@
   import { fullDateTitle, timeHHmm } from '../policies/dates';
   import { canReply } from '../policies/replyPolicy';
   import { setReply } from '../stores/reply.svelte';
+  import { getChatHost } from '../host';
+  import { showChatToast } from '../toast.svelte';
+  import DeleteMessageModal from './DeleteMessageModal.svelte';
   import MessageContextMenu from './MessageContextMenu.svelte';
   import ReplyQuote from './ReplyQuote.svelte';
   import type { FeedGroup } from '../policies/feed';
@@ -21,7 +24,17 @@
     group,
     conv,
     writable = true,
-  }: { group: FeedGroup; conv: TickConv; writable?: boolean } = $props();
+  }: {
+    group: FeedGroup;
+    conv: TickConv & { myRole?: string | null; pinnedMessage?: { id: number } | null };
+    writable?: boolean;
+  } = $props();
+
+  // Закреплять вправе участник диалога, Автор комнаты и администратор (D-16); сервер проверяет сам.
+  const canPin = $derived(
+    conv.kind === 'dialog' || conv.myRole === 'creator' || getChatHost().isAdmin?.() === true,
+  );
+  let deleting = $state<ImMessage | null>(null);
 
   let menu = $state<{ x: number; y: number; m: ImMessage; el: HTMLElement } | null>(null);
 
@@ -29,15 +42,21 @@
     return writable && canReply({ kind: m.kind, deleted: m.deleted });
   }
 
+  // Меню есть у любого живого пользовательского сообщения; в беседе только для чтения его
+  // состав сужает политика (D-11).
+  function menuable(m: ImMessage): boolean {
+    return canReply({ kind: m.kind, deleted: m.deleted });
+  }
+
   function openAt(e: MouseEvent, m: ImMessage): void {
-    if (!replyable(m)) return;
+    if (!menuable(m)) return;
     e.preventDefault();
     menu = { x: e.clientX, y: e.clientY, m, el: e.currentTarget as HTMLElement };
   }
 
   function onMsgKey(e: KeyboardEvent, m: ImMessage): void {
     if (!((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu')) return;
-    if (!replyable(m)) return;
+    if (!menuable(m)) return;
     e.preventDefault();
     const el = e.currentTarget as HTMLElement;
     const r = el.getBoundingClientRect();
@@ -54,6 +73,27 @@
   function reply(m: ImMessage): void {
     setReply(m.conversationId, m);
   }
+
+  // «Копировать текст»: выделение внутри этого сообщения, иначе весь текст сообщения.
+  async function copyText(m: ImMessage): Promise<void> {
+    const sel = window.getSelection();
+    const el = menu?.el;
+    const picked =
+      sel && !sel.isCollapsed && el && sel.anchorNode && el.contains(sel.anchorNode)
+        ? sel.toString()
+        : '';
+    try {
+      await navigator.clipboard.writeText(picked !== '' ? picked : m.bodyText);
+    } catch {
+      showChatToast('error', 'Не удалось скопировать текст');
+    }
+  }
+
+  const menuHandlers = $derived({
+    reply: (m: ImMessage) => reply(m),
+    copy: (m: ImMessage) => void copyText(m),
+    delete: (m: ImMessage) => (deleting = m),
+  });
 
   const name = $derived(group.authorFullName ?? '');
   // Документ сообщения; при ошибке разбора или чужом формате — прежний обычный текст.
@@ -147,7 +187,25 @@
 </div>
 
 {#if menu}
-  <MessageContextMenu x={menu.x} y={menu.y} message={menu.m} onReply={reply} onClose={closeMenu} />
+  <MessageContextMenu
+    x={menu.x}
+    y={menu.y}
+    message={menu.m}
+    readOnly={!writable}
+    {canPin}
+    pinned={conv.pinnedMessage?.id === menu.m.id}
+    handlers={menuHandlers}
+    onClose={closeMenu}
+  />
+{/if}
+
+{#if deleting}
+  <DeleteMessageModal
+    open={true}
+    conversationId={deleting.conversationId}
+    messageId={deleting.id}
+    onClose={() => (deleting = null)}
+  />
 {/if}
 
 <style>

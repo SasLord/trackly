@@ -1,40 +1,63 @@
 <script lang="ts">
   import LkMenu from '@trackly/link-design/LkMenu.svelte';
+  import { messageMenuItems, type MessageMenuId } from '../policies/messageMenu';
   import type { ImMessage } from '../types';
 
-  // Контекстное меню сообщения (UI-SPEC §7.9, D-19). В Фазе 49 в нём ровно один пункт «Ответить»;
-  // остальные пункты (Переслать, Копировать текст, Закрепить, Информация, Изменить, Удалить)
-  // добавляет Фаза 50 (MOP-04) в массив items ЭТОГО компонента. Каркас — LkMenu: позиция у точки
-  // клика с переворотом у краёв окна, Esc, клик вне, фокус на первом пункте и возврат на сообщение,
-  // role="menu" и role=menuitem у пунктов. Меню не открывается у системных строк и у
-  // неотправленного сообщения: решает вызывающий (replyPolicy.canReply).
+  // Контекстное меню сообщения (UI-SPEC §7.9, D-19, MOP-04). Состав и порядок пунктов даёт
+  // политика messageMenuItems; здесь рисуются только пункты, для которых передан обработчик
+  // в handlers. Остальные подключают следующие планы Фазы 50 (правка, закреп, пересылка,
+  // информация, реакции). Каркас — LkMenu: позиция у точки клика с переворотом у краёв окна,
+  // Esc, клик вне, фокус на первом пункте и возврат на сообщение, role="menu".
   let {
     x,
     y,
     message,
-    onReply,
+    readOnly,
+    canPin,
+    pinned,
+    handlers,
     onClose,
   }: {
     x: number;
     y: number;
     message: ImMessage;
-    onReply: (m: ImMessage) => void;
+    readOnly: boolean;
+    canPin: boolean;
+    pinned: boolean;
+    handlers: Partial<Record<MessageMenuId, (m: ImMessage) => void>>;
     onClose: () => void;
   } = $props();
 
-  const items = [{ id: 'reply', label: 'Ответить', icon: 'reply' as const }];
+  const items = $derived(
+    messageMenuItems({
+      isOwn: message.isOwn,
+      kind: message.kind,
+      deleted: message.deleted === true,
+      pending: false,
+      readOnly,
+      canPin,
+      pinned,
+      hasText: message.bodyText.trim() !== '',
+    }).filter((i) => handlers[i.id] !== undefined),
+  );
+
+  $effect(() => {
+    if (items.length === 0) onClose();
+  });
 
   function onselect(id: string): void {
-    if (id === 'reply') onReply(message);
+    handlers[id as MessageMenuId]?.(message);
     onClose();
   }
 </script>
 
-<LkMenu
-  {items}
-  anchor={{ x, y }}
-  {onselect}
-  onclose={onClose}
-  label="Действия с сообщением"
-  minWidth={220}
-/>
+{#if items.length > 0}
+  <LkMenu
+    {items}
+    anchor={{ x, y }}
+    {onselect}
+    onclose={onClose}
+    label="Действия с сообщением"
+    minWidth={220}
+  />
+{/if}
