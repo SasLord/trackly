@@ -6588,6 +6588,11 @@ fn employee_ui_commands() -> Vec<(&'static str, serde_json::Value)> {
         ),
         ("im_emoji_recent_list", json!({})),
         ("im_emoji_use", json!({ "emoji": "🙂" })),
+        (
+            "im_forward",
+            json!({ "sourceConversationId": 999999, "messageId": 999998,
+                    "targets": [{ "conversationId": 999997, "clientMsgId": "f-0001" }] }),
+        ),
         ("im_hide", json!({ "conversationId": 999999 })),
         (
             "im_history",
