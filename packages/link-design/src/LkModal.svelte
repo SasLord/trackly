@@ -1,6 +1,10 @@
 <script lang="ts">
   import { tick, type Snippet } from 'svelte';
   import Icon from './Icon.svelte';
+  // G-3 (UAT 50): общий перенос в .lk-root снимает узел при уничтожении. Своя копия без destroy
+  // оставляла подложку висеть, когда владельца уничтожал родительский блок (группа сообщений
+  // перестраивалась после удаления) — спиннер «Удалить» крутился вечно.
+  import { mountInIsland } from './portal';
 
   // Модалка ДС Link (§10.6). Монтируется внутрь ближайшего .lk-root (не в body):
   // тема и токены острова действуют, изоляция от ДС Trackly сохраняется.
@@ -28,13 +32,6 @@
   let dialogEl = $state<HTMLElement | null>(null);
   let prevFocus: HTMLElement | null = null;
   let downOnBackdrop = false;
-
-  // Переносит узел подложки в ближайший .lk-root; если острова нет, остаётся на месте.
-  function mountInIsland(node: HTMLElement) {
-    const root = node.closest('.lk-root');
-    if (!root) return;
-    root.appendChild(node);
-  }
 
   $effect(() => {
     if (!open) return;

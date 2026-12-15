@@ -23,7 +23,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { gateMain, installHarness, pkgUrl, until, UI } from './_rune-harness.mjs';
+import { gateMain, installHarness, pkgUrl, SRC, until, UI } from './_rune-harness.mjs';
+import { stripComments } from './_strip.mjs';
 
 const TAG = '[check-chat-edit]';
 const POL = '../../packages/chat/src/policies/editPolicy.ts';
@@ -31,6 +32,8 @@ const KEY = '../../packages/chat/src/policies/composerKeys.ts';
 const EDS = '../../packages/chat/src/stores/edit.svelte.ts';
 const DFS = '../../packages/chat/src/stores/draftFiles.svelte.ts';
 const MSG = '../../packages/chat/src/stores/messages.svelte.ts';
+const COMP = '../../packages/chat/src/components/Composer.svelte';
+const MODAL = '../../packages/link-design/src/LkModal.svelte';
 
 const STUBS = {
   '@trackly/transport/ws': `export function onWsEvent(h) { const s = globalThis.__h.ws; s.add(h); return () => s.delete(h); }
@@ -301,6 +304,36 @@ async function runCases(overrides) {
   expect('E7', ed.chatEdit.messageId === null, 'режим правки пережил удаление сообщения');
   expect('E7', callsOf('im_edit').length === 0, 'сброс звал сервер');
 
+  // E8 (UAT 50, G-1): на переходе в правку и из неё TipTap присылает onUpdate с документом
+  // прежнего режима. Без охраны пустое поле затирало тело правки, а текст правки уходил в
+  // черновик беседы. Рантайм рун Composer харнесс не исполняет — проверяется исходник.
+  const read = (rel) => {
+    const abs = path.join(SRC, rel);
+    let src = fs.readFileSync(abs, 'utf8');
+    for (const [from, to] of overrides[abs] ?? []) {
+      const n = src.split(from).length - 1;
+      if (n !== 1) throw new Error(`якорь мутации встречается ${n} раз в ${rel}: ${from}`);
+      src = src.replace(from, () => to);
+    }
+    return stripComments(src);
+  };
+  const comp = read(COMP);
+  const onDoc = comp.slice(comp.indexOf('function onDoc('), comp.indexOf('setEditBody(r.body)'));
+  expect(
+    'E8',
+    onDoc.includes('if (editing !== wasEditing) return;'),
+    'onDoc пишет в стор до загрузки документа нового режима',
+  );
+  // E9 (UAT 50, G-3): модалка выносится в .lk-root общим действием с destroy; своя копия без
+  // destroy оставляла подложку висеть после уничтожения владельца (спиннер «Удалить»).
+  const modal = read(MODAL);
+  expect(
+    'E9',
+    modal.includes("import { mountInIsland } from './portal';") &&
+      !modal.includes('function mountInIsland'),
+    'LkModal выносит узел без снятия при уничтожении',
+  );
+
   return bad;
 }
 
@@ -409,6 +442,20 @@ const MUTANTS = [
     from: 'if (shouldDropEdit(chatEdit.messageId, incoming)) cancelEdit();',
     to: '',
     expect: 'E7',
+  },
+  {
+    name: 'onDoc без охраны перехода режима (G-1)',
+    file: COMP,
+    from: 'if (editing !== wasEditing) return;',
+    to: '',
+    expect: 'E8',
+  },
+  {
+    name: 'LkModal со своим переносом без destroy (G-3)',
+    file: MODAL,
+    from: "import { mountInIsland } from './portal';",
+    to: "function mountInIsland(node) { node.closest('.lk-root')?.appendChild(node); }",
+    expect: 'E9',
   },
 ];
 
