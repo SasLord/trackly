@@ -2,9 +2,11 @@
   import Avatar from '@trackly/link-design/Avatar.svelte';
   import Icon from '@trackly/link-design/Icon.svelte';
   import { fullDateTitle, timeHHmm } from '../policies/dates';
+  import { canPinIn, isPinned } from '../policies/pinPolicy';
   import { canReact, isMine } from '../policies/reactionPolicy';
   import { canReply } from '../policies/replyPolicy';
   import { startEdit } from '../stores/edit.svelte';
+  import { pinMessage, unpinMessage } from '../stores/pins.svelte';
   import { react } from '../stores/reactions.svelte';
   import { setReply } from '../stores/reply.svelte';
   import { getChatHost } from '../host';
@@ -37,7 +39,12 @@
 
   // Закреплять вправе участник диалога, Автор комнаты и администратор (D-16); сервер проверяет сам.
   const canPin = $derived(
-    conv.kind === 'dialog' || conv.myRole === 'creator' || getChatHost().isAdmin?.() === true,
+    canPinIn({
+      kind: conv.kind,
+      myRole: conv.myRole,
+      isAdmin: getChatHost().isAdmin?.() === true,
+      readOnly: !writable,
+    }),
   );
   let deleting = $state<ImMessage | null>(null);
 
@@ -124,6 +131,8 @@
     copy: (m: ImMessage) => void copyText(m),
     edit: (m: ImMessage) => void startEdit(m),
     delete: (m: ImMessage) => (deleting = m),
+    pin: (m: ImMessage) => void pinMessage(m.conversationId, m.id),
+    unpin: (m: ImMessage) => void unpinMessage(m.conversationId),
   });
 
   const name = $derived(group.authorFullName ?? '');
@@ -240,7 +249,7 @@
     message={menu.m}
     readOnly={!writable}
     {canPin}
-    pinned={conv.pinnedMessage?.id === menu.m.id}
+    pinned={isPinned(conv, menu.m.id)}
     handlers={menuHandlers}
     onReact={reactTo}
     onClose={closeMenu}

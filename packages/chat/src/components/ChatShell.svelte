@@ -3,6 +3,7 @@
   import Icon from '@trackly/link-design/Icon.svelte';
   import LkSpinner from '@trackly/link-design/LkSpinner.svelte';
   import { getChatHost } from '../host';
+  import { pinnedBarVisible } from '../policies/pinPolicy';
   import {
     chatConversations,
     setOpenConversation,
@@ -21,6 +22,7 @@
   import Feed from './Feed.svelte';
   import MembersPanel from './MembersPanel.svelte';
   import NewChatModal from './NewChatModal.svelte';
+  import PinnedBar from './PinnedBar.svelte';
   import ReadOnlyBar from './ReadOnlyBar.svelte';
   import SidebarPanel from './SidebarPanel.svelte';
 
@@ -245,6 +247,9 @@
         actions={headerButtons}
         onsubtitle={canShowMembers(conversation) ? () => (membersOpen = true) : undefined}
       />
+      {#if pinnedBarVisible(conversation)}
+        <PinnedBar {conversation} />
+      {/if}
       <div class="feed">
         {#if feedReady}
           {#key conversation.id}
