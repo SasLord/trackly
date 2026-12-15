@@ -277,6 +277,24 @@ pub fn can_post_in(
     read_only_reason(left_at_utc, archived_at_utc, is_dialog, peer_active).is_none()
 }
 
+/// Проверка эмодзи (D-12): единственная реализация для реакций и «часто используемых».
+/// Отвергает пустую строку, длину свыше `MAX_EMOJI_CHARS`, разметку и управляющие
+/// символы, подмену (невидимые и bidi-символы, ZWJ вне пары пиктограмм) - та же
+/// проверка, что у узла `emoji` в `validate_doc`.
+pub fn validate_emoji(emoji: &str) -> Result<(), &'static str> {
+    let n = emoji.chars().count();
+    if n == 0
+        || n > super::im_doc::MAX_EMOJI_CHARS
+        || emoji.chars().any(|c| {
+            matches!(c, '<' | '>' | '&' | '"' | '\'') || (c as u32) < 0x20 || c as u32 == 0x7F
+        })
+        || super::im_doc::contains_spoofing(emoji)
+    {
+        return Err("Недопустимое эмодзи");
+    }
+    Ok(())
+}
+
 /// Склонение существительного после числа по правилам русского языка.
 fn plural_ru<'a>(n: usize, one: &'a str, few: &'a str, many: &'a str) -> &'a str {
     let m100 = n % 100;
@@ -321,6 +339,15 @@ pub fn media_preview(items: &[(String, String)]) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn validate_emoji_accepts_pictograms_and_rejects_junk() {
+        assert!(validate_emoji("👍").is_ok());
+        assert!(validate_emoji("").is_err());
+        assert!(validate_emoji("<b>").is_err());
+        assert!(validate_emoji("a\u{202E}b").is_err());
+        assert!(validate_emoji(&"😀".repeat(17)).is_err());
+    }
+
     use super::*;
 
     #[test]

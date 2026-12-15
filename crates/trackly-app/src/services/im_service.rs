@@ -14,9 +14,9 @@ use trackly_core::domain::attachments::has_thumbnail_mime;
 use trackly_core::domain::chat::normalize_text;
 use trackly_core::domain::im::{
     body_doc_json, can_post_in, clamp_page_limit, is_valid_client_id, media_preview, member_window,
-    name_matches, read_only_reason, VisibleWindow, ADD_MEMBERS_MAX_PER_OP, EMPTY_DOC_JSON,
-    IM_MAX_TEXT_CHARS, PEOPLE_SEARCH_LIMIT_DEFAULT, PEOPLE_SEARCH_LIMIT_MAX, PINS_MAX,
-    PIN_LIMIT_MESSAGE, SYNC_RELOAD_THRESHOLD,
+    name_matches, read_only_reason, validate_emoji, VisibleWindow, ADD_MEMBERS_MAX_PER_OP,
+    EMPTY_DOC_JSON, IM_MAX_TEXT_CHARS, PEOPLE_SEARCH_LIMIT_DEFAULT, PEOPLE_SEARCH_LIMIT_MAX,
+    PINS_MAX, PIN_LIMIT_MESSAGE, SYNC_RELOAD_THRESHOLD,
 };
 use trackly_core::domain::im_doc::{self, relabel_mentions, validate_doc, MentionKind};
 use trackly_core::error::AppError;
@@ -483,6 +483,165 @@ fn conversation_dto_on(
     ))
 }
 
+/// Подготовка документа к записи: общая для send и edit, чтобы условия не расходились
+/// (D-02, GWR-03/04). Ровно одно из `text` / `doc`; текст: CRLF и CR -> LF, вычистка
+/// невидимых управляющих, нормализация, лимит длины; затем `validate_doc`.
+/// Используют send, edit (react, pin, delete документа не готовят).
+fn prepare_doc(
+    text: Option<&str>,
+    doc: Option<&str>,
+    conversation_id: i64,
+) -> Result<im_doc::ValidDoc, AppError> {
+    let is_text_branch = text.is_some() && doc.is_none();
+    let raw_doc = match (text, doc) {
+        (Some(text), None) => {
+            // WR-02: CRLF и одиночный CR (Windows, API) приводятся к LF до
+            // проверки длины и валидации; в хранилище только LF.
+            let unified = text.replace("\r\n", "\n").replace('\r', "\n");
+            // GWR-03: невидимые управляющие символы вычищаются, а не отклоняют
+            // всю вставку; пустой результат — тот же отказ, что у пустого текста.
+            let cleaned = trackly_core::domain::im_doc::strip_spoofing(&unified);
+            let body = normalize_text(&cleaned);
+            if body.is_empty() {
+                return Err(validation("text", "пустое сообщение"));
+            }
+            if body.chars().count() > IM_MAX_TEXT_CHARS {
+                return Err(validation("text", "сообщение слишком длинное"));
+            }
+            body_doc_json(&body)
+        }
+        (None, Some(doc)) => doc.to_string(),
+        _ => return Err(validation("body", "нужно ровно одно из полей text или doc")),
+    };
+    validate_doc(&raw_doc).map_err(|e| {
+        // Код причины только в журнал (без содержимого сообщения); пользователю — русский текст.
+        tracing::debug!(conversation_id, code = e.code, "im: документ отклонён");
+        validation(if is_text_branch { "text" } else { "doc" }, &e.message)
+    })
+}
+
+/// Проверка упоминаний и подпись из `users` в транзакции писателя: «@все» только
+/// создателю беседы и администратору, упомянутый - действующий участник; подпись
+/// не доверяется клиенту (WR-04, D-17), документ перевалидируется. Используют send и edit.
+#[allow(clippy::too_many_arguments)]
+fn resolve_mentions_on(
+    conn: &rusqlite::Connection,
+    repo: &SqliteImRepository,
+    conversation_id: i64,
+    member: &ImMemberRow,
+    caller_is_admin: bool,
+    mentions: &[im_doc::Mention],
+    pre_body_json: String,
+    pre_body: String,
+) -> Result<(String, String), AppError> {
+    for m in mentions {
+        match m.kind {
+            MentionKind::All => {
+                if member.role != "creator" && !caller_is_admin {
+                    return Err(AppError::Forbidden);
+                }
+            }
+            MentionKind::User(uid) => {
+                let ok = repo
+                    .member_row_on(conn, conversation_id, uid)?
+                    .is_some_and(|mm| mm.left_at_utc.is_none());
+                if !ok {
+                    return Err(validation("doc", "упомянут не участник беседы"));
+                }
+            }
+        }
+    }
+    if mentions.is_empty() {
+        return Ok((pre_body_json, pre_body));
+    }
+    let ids: Vec<i64> = mentions
+        .iter()
+        .filter_map(|m| match m.kind {
+            MentionKind::User(u) => Some(u),
+            MentionKind::All => None,
+        })
+        .collect();
+    let mut names: HashMap<i64, String> = HashMap::new();
+    if !ids.is_empty() {
+        let marks = vec!["?"; ids.len()].join(",");
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT id, full_name FROM users WHERE id IN ({marks})"
+            ))
+            .map_err(map_rusqlite)?;
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(ids.iter()), |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            })
+            .map_err(map_rusqlite)?;
+        for row in rows {
+            let (id, name) = row.map_err(map_rusqlite)?;
+            names.insert(id, name);
+        }
+    }
+    let relabeled =
+        relabel_mentions(&pre_body_json, &|id| names.get(&id).cloned()).map_err(|e| {
+            tracing::debug!(code = e.code, "im: подпись упоминания");
+            validation("doc", &e.message)
+        })?;
+    Ok((relabeled.canonical_json, relabeled.plain_text))
+}
+
+/// Может ли участник писать в беседу прямо сейчас: единственная реализация проверки
+/// права записи (D-11) для send, edit, delete, react, pin и черновиков. Диалог с
+/// отключённым закрыт в обе стороны: и собеседник, и сам автор.
+fn can_write_on(
+    conn: &rusqlite::Connection,
+    repo: &SqliteImRepository,
+    conversation_id: i64,
+    member: &ImMemberRow,
+    user_id: i64,
+) -> Result<bool, AppError> {
+    let conv = repo
+        .conversation_row_on(conn, conversation_id)?
+        .ok_or(AppError::NotFound {
+            entity: "im_conversation",
+            id: conversation_id,
+        })?;
+    let is_dialog = conv.kind == "dialog";
+    let peer_active = if is_dialog {
+        let self_active: bool = conn
+            .query_row(
+                "SELECT is_active = 1 AND deleted_at_utc IS NULL FROM users WHERE id = ?1",
+                [user_id],
+                |r| r.get(0),
+            )
+            .map_err(map_rusqlite)?;
+        self_active
+            && repo
+                .dialog_peer_on(conn, conversation_id, user_id)?
+                .is_none_or(|p| p.2)
+    } else {
+        true
+    };
+    Ok(can_post_in(
+        member.left_at_utc,
+        conv.archived_at_utc,
+        is_dialog,
+        peer_active,
+    ))
+}
+
+/// Как [`can_write_on`], но отказ - `Forbidden`. Используют send, edit, delete, react, pin.
+fn require_can_write_on(
+    conn: &rusqlite::Connection,
+    repo: &SqliteImRepository,
+    conversation_id: i64,
+    member: &ImMemberRow,
+    user_id: i64,
+) -> Result<(), AppError> {
+    if can_write_on(conn, repo, conversation_id, member, user_id)? {
+        Ok(())
+    } else {
+        Err(AppError::Forbidden)
+    }
+}
+
 #[derive(Clone)]
 pub struct ImService {
     pub writer: Arc<WriterHandle>,
@@ -551,32 +710,7 @@ impl ImService {
         if !is_valid_client_id(client_msg_id) {
             return Err(validation("client_msg_id", "недопустимый идентификатор"));
         }
-        let is_text_branch = req.text.is_some() && req.doc.is_none();
-        let raw_doc = match (&req.text, &req.doc) {
-            (Some(text), None) => {
-                // WR-02: CRLF и одиночный CR (Windows, API) приводятся к LF до
-                // проверки длины и валидации; в хранилище только LF.
-                let unified = text.replace("\r\n", "\n").replace('\r', "\n");
-                // GWR-03: невидимые управляющие символы вычищаются, а не отклоняют
-                // всю вставку; пустой результат — тот же отказ, что у пустого текста.
-                let cleaned = trackly_core::domain::im_doc::strip_spoofing(&unified);
-                let body = normalize_text(&cleaned);
-                if body.is_empty() {
-                    return Err(validation("text", "пустое сообщение"));
-                }
-                if body.chars().count() > IM_MAX_TEXT_CHARS {
-                    return Err(validation("text", "сообщение слишком длинное"));
-                }
-                body_doc_json(&body)
-            }
-            (None, Some(doc)) => doc.clone(),
-            _ => return Err(validation("body", "нужно ровно одно из полей text или doc")),
-        };
-        let valid = validate_doc(&raw_doc).map_err(|e| {
-            // Код причины только в журнал (без содержимого сообщения); пользователю — русский текст.
-            tracing::debug!(conversation_id, code = e.code, "im_send: документ отклонён");
-            validation(if is_text_branch { "text" } else { "doc" }, &e.message)
-        })?;
+        let valid = prepare_doc(req.text.as_deref(), req.doc.as_deref(), conversation_id)?;
         let pre_body_json = valid.canonical_json;
         let pre_body = valid.plain_text;
         let mentions = valid.mentions;
@@ -607,100 +741,23 @@ impl ImService {
                 {
                     return Ok(Written::Replay(existing));
                 }
-                let conv = repo.conversation_row_on(&tx, conversation_id)?.ok_or(
-                    AppError::NotFound {
-                        entity: "im_conversation",
-                        id: conversation_id,
-                    },
-                )?;
-                let is_dialog = conv.kind == "dialog";
-                let peer_active = if is_dialog {
-                    // Диалог с отключённым закрыт в обе стороны: и собеседник, и сам автор.
-                    let self_active: bool = tx
-                        .query_row(
-                            "SELECT is_active = 1 AND deleted_at_utc IS NULL FROM users WHERE id = ?1",
-                            [user_id],
-                            |r| r.get(0),
-                        )
-                        .map_err(map_rusqlite)?;
-                    self_active
-                        && repo
-                            .dialog_peer_on(&tx, conversation_id, user_id)?
-                            .is_none_or(|p| p.2)
-                } else {
-                    true
-                };
-                if !can_post_in(
-                    member.left_at_utc,
-                    conv.archived_at_utc,
-                    is_dialog,
-                    peer_active,
-                ) {
-                    return Err(AppError::Forbidden);
-                }
+                require_can_write_on(&tx, &repo, conversation_id, &member, user_id)?;
                 if let Some(rid) = reply_to_id {
                     let w = member_window(member.visible_from_seq, None);
                     if !repo.message_live_in_window_on(&tx, conversation_id, rid, &w)? {
                         return Err(validation("replyToId", "сообщение не найдено в беседе"));
                     }
                 }
-                for m in &mentions {
-                    match m.kind {
-                        MentionKind::All => {
-                            if member.role != "creator" && !caller_is_admin {
-                                return Err(AppError::Forbidden);
-                            }
-                        }
-                        MentionKind::User(uid) => {
-                            let ok = repo
-                                .member_row_on(&tx, conversation_id, uid)?
-                                .is_some_and(|mm| mm.left_at_utc.is_none());
-                            if !ok {
-                                return Err(validation(
-                                    "doc",
-                                    "упомянут не участник беседы",
-                                ));
-                            }
-                        }
-                    }
-                }
-                // WR-04 (D-17): подпись упоминания не доверяется клиенту — имя берётся
-                // из users в той же транзакции; документ перевалидируется.
-                let (body_json, body) = if mentions.is_empty() {
-                    (pre_body_json, pre_body)
-                } else {
-                    let ids: Vec<i64> = mentions
-                        .iter()
-                        .filter_map(|m| match m.kind {
-                            MentionKind::User(u) => Some(u),
-                            MentionKind::All => None,
-                        })
-                        .collect();
-                    let mut names: HashMap<i64, String> = HashMap::new();
-                    if !ids.is_empty() {
-                        let marks = vec!["?"; ids.len()].join(",");
-                        let mut stmt = tx
-                            .prepare(&format!(
-                                "SELECT id, full_name FROM users WHERE id IN ({marks})"
-                            ))
-                            .map_err(map_rusqlite)?;
-                        let rows = stmt
-                            .query_map(rusqlite::params_from_iter(ids.iter()), |r| {
-                                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-                            })
-                            .map_err(map_rusqlite)?;
-                        for row in rows {
-                            let (id, name) = row.map_err(map_rusqlite)?;
-                            names.insert(id, name);
-                        }
-                    }
-                    let relabeled = relabel_mentions(&pre_body_json, &|id| names.get(&id).cloned())
-                        .map_err(|e| {
-                            tracing::debug!(code = e.code, "im_send: подпись упоминания");
-                            validation("doc", &e.message)
-                        })?;
-                    (relabeled.canonical_json, relabeled.plain_text)
-                };
+                let (body_json, body) = resolve_mentions_on(
+                    &tx,
+                    &repo,
+                    conversation_id,
+                    &member,
+                    caller_is_admin,
+                    &mentions,
+                    pre_body_json,
+                    pre_body,
+                )?;
                 let seq = repo.bump_last_seq_on(&tx, conversation_id)?;
                 let inserted = repo.insert_message_on(
                     &tx,
@@ -737,7 +794,8 @@ impl ImService {
                 // WR-03/D-03: каждый attachmentId привязывается к живому файлу черновика
                 // этого автора в этой беседе; иначе откат всей отправки.
                 for aid in &attachment_ids {
-                    if !im_ops::claim_draft_attachment_on(&tx, *aid, conversation_id, user_id, id)? {
+                    if !im_ops::claim_draft_attachment_on(&tx, *aid, conversation_id, user_id, id)?
+                    {
                         tracing::debug!(conversation_id, "im_send: вложение недоступно");
                         return Err(validation("doc", "вложение недоступно"));
                     }
@@ -1130,20 +1188,7 @@ impl ImService {
             return Err(AppError::Forbidden);
         };
         let emoji = req.emoji.clone();
-        let n = emoji.chars().count();
-        if n == 0
-            || n > im_doc::MAX_EMOJI_CHARS
-            || emoji.chars().any(|c| {
-                matches!(c, '<' | '>' | '&' | '"' | '\'')
-                    || (c as u32) < 0x20
-                    || c as u32 == 0x7F
-            })
-            // Та же проверка подмены, что у узла emoji в validate_doc (IN-01): невидимые и
-            // bidi-символы, «пустые» филлеры, ZWJ вне пары пиктограмм.
-            || im_doc::contains_spoofing(&emoji)
-        {
-            return Err(validation("emoji", "Недопустимое эмодзи"));
-        }
+        validate_emoji(&emoji).map_err(|m| validation("emoji", m))?;
         let now = self.clock.unix_seconds();
         self.writer
             .execute(move |conn| {
@@ -1306,27 +1351,7 @@ impl ImService {
                         id: conversation_id,
                     },
                 )?;
-                let conv =
-                    repo.conversation_row_on(&tx, conversation_id)?
-                        .ok_or(AppError::NotFound {
-                            entity: "im_conversation",
-                            id: conversation_id,
-                        })?;
-                let is_dialog = conv.kind == "dialog";
-                let peer_active = if is_dialog {
-                    repo.dialog_peer_on(&tx, conversation_id, user_id)?
-                        .is_none_or(|p| p.2)
-                } else {
-                    true
-                };
-                if !can_post_in(
-                    member.left_at_utc,
-                    conv.archived_at_utc,
-                    is_dialog,
-                    peer_active,
-                ) {
-                    return Err(AppError::Forbidden);
-                }
+                require_can_write_on(&tx, &repo, conversation_id, &member, user_id)?;
                 let updated = if draft_empty {
                     im_ops::delete_draft_on(&tx, user_id, conversation_id)?;
                     now
@@ -1381,22 +1406,7 @@ impl ImService {
                 let Some(member) = repo.member_row_on(&tx, d.conversation_id, user_id)? else {
                     continue;
                 };
-                let Some(conv) = repo.conversation_row_on(&tx, d.conversation_id)? else {
-                    continue;
-                };
-                let is_dialog = conv.kind == "dialog";
-                let peer_active = if is_dialog {
-                    repo.dialog_peer_on(&tx, d.conversation_id, user_id)?
-                        .is_none_or(|p| p.2)
-                } else {
-                    true
-                };
-                if !can_post_in(
-                    member.left_at_utc,
-                    conv.archived_at_utc,
-                    is_dialog,
-                    peer_active,
-                ) {
+                if !can_write_on(&tx, &repo, d.conversation_id, &member, user_id)? {
                     continue;
                 }
                 drafts.push(ImDraftDto {
