@@ -25,6 +25,7 @@
   "im_member_remove",
   "im_members_add",
   "im_members_list",
+  "im_message_info",
   "im_message_pin",
   "im_open_dialog",
   "im_people_search",

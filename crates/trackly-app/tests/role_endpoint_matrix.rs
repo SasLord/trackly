@@ -6614,6 +6614,10 @@ fn employee_ui_commands() -> Vec<(&'static str, serde_json::Value)> {
         ),
         ("im_members_list", json!({ "conversationId": 999999 })),
         (
+            "im_message_info",
+            json!({ "conversationId": 999999, "messageId": 999998 }),
+        ),
+        (
             "im_message_pin",
             json!({ "conversationId": 999999, "messageId": 999998 }),
         ),
