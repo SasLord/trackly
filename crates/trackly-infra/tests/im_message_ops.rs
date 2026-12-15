@@ -117,7 +117,7 @@ fn no_snapshot_after_hi_gives_deleted_tombstone() {
     delete_after_leave(&c, 3);
     let r = left_view_of_3(&c);
     assert!(r.deleted);
-    assert_eq!(r.body_json, r#"{"v":1,"tombstone":true}"#);
+    assert_eq!(r.body_json, r#"{"v":1,"doc":{"type":"doc","content":[]}}"#);
     assert!(r.body_text.is_empty());
 }
 

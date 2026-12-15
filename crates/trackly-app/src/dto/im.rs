@@ -29,6 +29,35 @@ pub struct ImMessageDto {
     /// Живые вложения сообщения; клиент не ходит за метаданными по id из документа.
     #[serde(default)]
     pub attachments: Vec<ImMessageAttachmentDto>,
+    /// Время последней правки (Фаза 50); None — не правилось.
+    #[serde(default)]
+    pub edited_at_utc: Option<i64>,
+    /// Сообщение удалено: тело пустая обёртка, текст, вложения и реакции не отдаются (D-06).
+    #[serde(default)]
+    pub deleted: bool,
+    /// Реакции по эмодзи с признаком «моя» (D-12).
+    #[serde(default)]
+    pub reactions: Vec<ImReactionDto>,
+    /// Первоисточник пересланного сообщения (D-18).
+    #[serde(default)]
+    pub forwarded_from: Option<ImForwardedFromDto>,
+}
+
+/// Реакция одним эмодзи: сколько человек поставили и ставил ли читатель.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImReactionDto {
+    pub emoji: String,
+    pub count: i64,
+    pub mine: bool,
+}
+
+/// Автор первоисточника пересланного сообщения.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImForwardedFromDto {
+    pub author_user_id: Option<i64>,
+    pub author_name: String,
 }
 
 /// Цитата ответа. При `available = false` автор и текст не отдаются (оригинал
@@ -41,6 +70,9 @@ pub struct ImReplyToDto {
     pub available: bool,
     pub author_full_name: Option<String>,
     pub preview: Option<String>,
+    /// Оригинал удалён: автор и превью не отдаются (D-04).
+    #[serde(default)]
+    pub deleted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -128,6 +160,19 @@ pub struct ImConversationDto {
     /// ФИО текущих участников комнаты; в диалоге пусто.
     #[serde(default)]
     pub member_names: Vec<String>,
+    /// Закреплённое в беседе сообщение (D-09); удаление снимает закреп.
+    #[serde(default)]
+    pub pinned_message: Option<ImPinnedMessageDto>,
+}
+
+/// Закреплённое сообщение беседы.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImPinnedMessageDto {
+    pub id: i64,
+    pub seq: i64,
+    pub author_full_name: Option<String>,
+    pub preview: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -139,6 +184,9 @@ pub struct ImLastMessageDto {
     pub created_at_utc: i64,
     #[serde(default)]
     pub author_full_name: Option<String>,
+    /// Последнее сообщение удалено: bodyText пуст.
+    #[serde(default)]
+    pub deleted: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -336,4 +384,168 @@ pub struct LinkPrefsSetRequestDto {
     pub direction: Option<String>,
     #[serde(default)]
     pub icon: Option<i64>,
+}
+
+/// Правка сообщения: ровно одно из `text` / `doc`, как в отправке.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImEditRequestDto {
+    pub conversation_id: i64,
+    pub message_id: i64,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub doc: Option<String>,
+}
+
+/// Удаление сообщения; ответ - `ImMessageDto` с `deleted = true`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImDeleteRequestDto {
+    pub conversation_id: i64,
+    pub message_id: i64,
+}
+
+/// Реакция: идемпотентная установка (`present`), не переключатель.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImReactRequestDto {
+    pub conversation_id: i64,
+    pub message_id: i64,
+    pub emoji: String,
+    pub present: bool,
+}
+
+/// Закрепление сообщения беседы; `message_id = None` - открепить.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImMessagePinRequestDto {
+    pub conversation_id: i64,
+    #[serde(default)]
+    pub message_id: Option<i64>,
+}
+
+/// Одна цель пересылки с собственным идемпотентным ключом.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImForwardTargetDto {
+    pub conversation_id: i64,
+    pub client_msg_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImForwardRequestDto {
+    pub source_conversation_id: i64,
+    pub message_id: i64,
+    #[serde(default)]
+    pub targets: Vec<ImForwardTargetDto>,
+}
+
+/// Итог пересылки в одну цель (D-18): отказ одной цели не рвёт остальные.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImForwardResultDto {
+    pub conversation_id: i64,
+    pub ok: bool,
+    #[serde(default)]
+    pub replay: bool,
+    #[serde(default)]
+    pub message: Option<ImMessageDto>,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImForwardResponseDto {
+    pub results: Vec<ImForwardResultDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImMessageInfoRequestDto {
+    pub conversation_id: i64,
+    pub message_id: i64,
+}
+
+/// Прочитавший; `time_unknown` - время восстановить нельзя (бэкфилл, D-31).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImInfoReaderDto {
+    pub user_id: i64,
+    pub full_name: String,
+    #[serde(default)]
+    pub read_at_utc: Option<i64>,
+    #[serde(default)]
+    pub time_unknown: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImInfoPersonDto {
+    pub user_id: i64,
+    pub full_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImInfoReactionDto {
+    pub emoji: String,
+    pub users: Vec<ImInfoPersonDto>,
+}
+
+/// «Информация о сообщении» (D-25, D-31).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImMessageInfoDto {
+    #[serde(default)]
+    pub readers: Vec<ImInfoReaderDto>,
+    #[serde(default)]
+    pub unread: Vec<ImInfoPersonDto>,
+    #[serde(default)]
+    pub reactions: Vec<ImInfoReactionDto>,
+    /// Диалог: время прочтения собеседником.
+    #[serde(default)]
+    pub peer_read_at_utc: Option<i64>,
+    #[serde(default)]
+    pub peer_read_time_unknown: bool,
+    #[serde(default)]
+    pub readers_more: bool,
+    #[serde(default)]
+    pub unread_more: bool,
+}
+
+/// Поиск по сообщениям доступных читателю бесед (D-29).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImSearchRequestDto {
+    #[serde(default)]
+    pub query: String,
+    #[serde(default)]
+    pub before_id: Option<i64>,
+}
+
+/// Совпадение: `match_start`/`match_len` считаются в знаках `snippet`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImSearchItemDto {
+    pub message_id: i64,
+    pub conversation_id: i64,
+    pub seq: i64,
+    pub created_at_utc: i64,
+    #[serde(default)]
+    pub author_full_name: Option<String>,
+    #[serde(default)]
+    pub conversation_title: Option<String>,
+    pub snippet: String,
+    pub match_start: i64,
+    pub match_len: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImSearchResponseDto {
+    pub items: Vec<ImSearchItemDto>,
+    pub has_more: bool,
 }

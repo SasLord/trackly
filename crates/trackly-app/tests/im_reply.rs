@@ -242,3 +242,144 @@ async fn sidebar_preview_for_file_only_message_uses_media_preview() {
         );
     })
 }
+
+/// Помечает сообщение удалённым как это делает мутатор: снимок прежнего состояния,
+/// затем пометка и подъём rev выше любого left_seq.
+async fn mark_deleted(w: &World, mid: i64) {
+    w.ctx
+        .writer
+        .execute(move |conn| {
+            use trackly_infra::repos::im_sqlite::SqliteImRepository;
+            SqliteImRepository.snapshot_message_revision_on(conn, mid, 1_700_000_050)?;
+            conn.execute(
+                "UPDATE im_messages SET deleted_at_utc = 1700000100, rev = 1000 + id WHERE id = ?1",
+                [mid],
+            )
+            .map_err(map_rusqlite)?;
+            Ok(())
+        })
+        .await
+        .expect("delete");
+}
+
+const EMPTY_DOC: &str = r#"{"v":1,"doc":{"type":"doc","content":[]}}"#;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn deleted_message_is_empty_wrap_without_attachments() {
+    timed!(async {
+        let w = world().await;
+        let m = send(&w, &w.ck_i, "m-0001", "Секретная формулировка", None).await;
+        let id = m["id"].as_i64().unwrap();
+        make_media_only(&w, id, &[("image/png", "схема.png")]).await;
+        mark_deleted(&w, id).await;
+        let msgs = history(&w, &w.ck_s).await;
+        let d = by_id(&msgs, id);
+        assert_eq!(d["deleted"], json!(true), "{d}");
+        assert_eq!(d["bodyJson"], json!(EMPTY_DOC));
+        assert_eq!(d["bodyText"], json!(""));
+        assert_eq!(d["attachments"], json!([]));
+        assert_eq!(d["reactions"], json!([]));
+        assert!(!d.to_string().contains("Секретная"), "утечка: {d}");
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn reply_quote_of_deleted_original_is_marked_deleted() {
+    timed!(async {
+        let w = world().await;
+        let orig = send(&w, &w.ck_i, "m-0001", "Удаляемое сообщение", None).await;
+        let oid = orig["id"].as_i64().unwrap();
+        let rep = send(&w, &w.ck_i, "m-0002", "Ответ", Some(oid)).await;
+        mark_deleted(&w, oid).await;
+        let msgs = history(&w, &w.ck_s).await;
+        let m = by_id(&msgs, rep["id"].as_i64().unwrap());
+        assert_eq!(m["replyTo"]["deleted"], json!(true), "{m}");
+        assert_eq!(m["replyTo"]["available"], json!(false), "{m}");
+        assert!(m["replyTo"]["authorFullName"].is_null(), "{m}");
+        assert!(m["replyTo"]["preview"].is_null(), "{m}");
+        assert!(!m.to_string().contains("Удаляемое"), "утечка: {m}");
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn reply_to_deleted_message_is_rejected() {
+    timed!(async {
+        let w = world().await;
+        let orig = send(&w, &w.ck_i, "m-0001", "Будет удалено", None).await;
+        let oid = orig["id"].as_i64().unwrap();
+        mark_deleted(&w, oid).await;
+        let (st, r) = post(
+            &w.ctx,
+            "im_send",
+            &w.ck_s,
+            json!({ "conversationId": w.conv, "clientMsgId": "m-0002", "text": "ответ",
+                    "replyToId": oid }),
+        )
+        .await;
+        assert_ne!(st, StatusCode::OK, "{r}");
+        assert!(r.to_string().contains("не найдено"), "{r}");
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn sidebar_preview_of_deleted_last_message_is_empty() {
+    timed!(async {
+        let w = world().await;
+        let m = send(&w, &w.ck_i, "m-0001", "Последнее", None).await;
+        mark_deleted(&w, m["id"].as_i64().unwrap()).await;
+        let (st, list) = post(&w.ctx, "im_list", &w.ck_s, json!({})).await;
+        assert_eq!(st, StatusCode::OK, "{list}");
+        let c = list["conversations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == json!(w.conv))
+            .expect("беседа");
+        assert_eq!(c["lastMessage"]["deleted"], json!(true), "{c}");
+        assert_eq!(c["lastMessage"]["bodyText"], json!(""), "{c}");
+    })
+}
+
+/// D-30: вышедший не видит удаления, случившегося после выхода; вложения и цитата
+/// остаются как на момент выхода.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn left_reader_keeps_attachments_and_quote_after_later_delete() {
+    timed!(async {
+        let w = world().await;
+        let orig = send(&w, &w.ck_i, "m-0001", "x", None).await;
+        let oid = orig["id"].as_i64().unwrap();
+        make_media_only(&w, oid, &[("image/png", "схема.png")]).await;
+        let rep = send(&w, &w.ck_i, "m-0002", "Ответ", Some(oid)).await;
+        // Сидоров выходит из комнаты; дальше оригинал удаляется.
+        let (conv, s) = (w.conv, w.sidorov);
+        w.ctx
+            .writer
+            .execute(move |conn| {
+                let last: i64 = conn
+                    .query_row(
+                        "SELECT last_seq FROM im_conversations WHERE id = ?1",
+                        [conv],
+                        |r| r.get(0),
+                    )
+                    .map_err(map_rusqlite)?;
+                conn.execute(
+                    "UPDATE im_members SET left_at_utc = 1700000020, left_seq = ?3 \
+                     WHERE conversation_id = ?1 AND user_id = ?2",
+                    rusqlite::params![conv, s, last],
+                )
+                .map_err(map_rusqlite)?;
+                Ok(())
+            })
+            .await
+            .expect("leave");
+        mark_deleted(&w, oid).await;
+        let msgs = history(&w, &w.ck_s).await;
+        let o = by_id(&msgs, oid);
+        assert_eq!(o["deleted"], json!(false), "{o}");
+        assert_eq!(o["attachments"].as_array().map(Vec::len), Some(1), "{o}");
+        let m = by_id(&msgs, rep["id"].as_i64().unwrap());
+        assert_eq!(m["replyTo"]["available"], json!(true), "{m}");
+        assert_eq!(m["replyTo"]["deleted"], json!(false), "{m}");
+        assert_eq!(m["replyTo"]["preview"], json!("Изображение"), "{m}");
+    })
+}

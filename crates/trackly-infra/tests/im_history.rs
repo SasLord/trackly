@@ -224,7 +224,10 @@ fn left_edited_without_snapshot_is_tombstone() {
         .left_view_page_on(&c, 1, &w, HistoryPointer::Last, 50)
         .unwrap();
     let m15 = rows.iter().find(|r| r.seq == 15).unwrap();
-    assert_eq!(m15.body_json, r#"{"v":1,"tombstone":true}"#);
+    assert_eq!(
+        m15.body_json,
+        r#"{"v":1,"doc":{"type":"doc","content":[]}}"#
+    );
     assert_eq!(m15.body_text, "");
 }
 

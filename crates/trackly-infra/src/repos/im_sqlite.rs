@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
-use trackly_core::domain::im::VisibleWindow;
+use trackly_core::domain::im::{VisibleWindow, EMPTY_DOC_JSON};
 use trackly_core::error::AppError;
 
 use crate::error_conversions::map_rusqlite;
@@ -1085,9 +1085,9 @@ impl SqliteImRepository {
 
     /// D-13: подстановка снимка ревизии, актуального на `hi` (left_seq).
     /// Строка с `rev <= hi` не менялась после выхода и отдаётся как есть; иначе берётся
-    /// последний снимок с `rev <= hi`, а без снимка отдаётся надгробие (утечки нового
+    /// последний снимок с `rev <= hi`, а без снимка отдаётся удалённая строка с пустой обёрткой (утечки нового
     /// содержимого нет). Вызывать только для окна вышедшего участника.
-    fn left_effective_on(
+    pub fn left_effective_on(
         &self,
         conn: &Connection,
         mut row: ImMessageRow,
@@ -1105,7 +1105,7 @@ impl SqliteImRepository {
         } else {
             row.deleted = true;
             row.rev = row.seq;
-            row.body_json = r#"{"v":1,"tombstone":true}"#.to_string();
+            row.body_json = EMPTY_DOC_JSON.to_string();
             row.body_text = String::new();
         }
         Ok(row)

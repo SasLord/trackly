@@ -288,7 +288,7 @@ async fn edit_after_leaving_is_not_delivered() {
         .all(|m| m.body_text != "правка после выхода"));
     // Снимка нет: вместо нового текста надгробие.
     let m2 = &r.conversations[0].messages[1];
-    assert_eq!(m2.body_json, r#"{"v":1,"tombstone":true}"#);
+    assert_eq!(m2.body_json, r#"{"v":1,"doc":{"type":"doc","content":[]}}"#);
     assert_eq!(m2.body_text, "");
     // Остальные участники правку видят.
     let other = ctx

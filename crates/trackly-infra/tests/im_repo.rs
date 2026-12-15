@@ -414,7 +414,10 @@ fn left_view_tombstone_when_no_snapshot() {
     let v = repo
         .left_view_last_page_on(&conn, conv, &left_window(1), 50)
         .unwrap();
-    assert_eq!(v[0].body_json, r#"{"v":1,"tombstone":true}"#);
+    assert_eq!(
+        v[0].body_json,
+        r#"{"v":1,"doc":{"type":"doc","content":[]}}"#
+    );
     assert_eq!(v[0].body_text, "");
     assert_eq!(v[0].rev, v[0].seq);
 }
