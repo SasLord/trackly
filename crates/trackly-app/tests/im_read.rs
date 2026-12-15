@@ -140,3 +140,36 @@ async fn mark_read_changes_peer_last_read_seq_for_sender() {
         .unwrap();
     assert_eq!(c["peerLastReadSeq"], json!(3));
 }
+
+/// Фаза 50-14 (D-24): продвижение курсора пишет ровно одну строку im_read_advances,
+/// повтор и откат назад - ни одной.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mark_read_writes_one_advance_row_per_cursor_advance() {
+    let w = world().await;
+    let count = |w: &World| {
+        let conv = w.conv;
+        let writer = w.ctx.writer.clone();
+        async move {
+            writer
+                .execute(move |conn| {
+                    conn.query_row(
+                        "SELECT COUNT(*) FROM im_read_advances WHERE conversation_id = ?1 \
+                         AND at_utc IS NOT NULL",
+                        [conv],
+                        |r| r.get::<_, i64>(0),
+                    )
+                    .map_err(trackly_infra::error_conversions::map_rusqlite)
+                })
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(count(&w).await, 0);
+    assert_eq!(mark(&w, &w.ck_b, 2).await.0, StatusCode::OK);
+    assert_eq!(count(&w).await, 1);
+    assert_eq!(mark(&w, &w.ck_b, 2).await.0, StatusCode::OK);
+    assert_eq!(mark(&w, &w.ck_b, 1).await.0, StatusCode::OK);
+    assert_eq!(count(&w).await, 1);
+    assert_eq!(mark(&w, &w.ck_b, 3).await.0, StatusCode::OK);
+    assert_eq!(count(&w).await, 2);
+}

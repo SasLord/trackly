@@ -7,7 +7,8 @@
 //! - im_history, im_sync, im_list (превью и плашка закрепа), im_members_list,
 //!   ответ самого im_delete, цитата ответа, кадр WS `im_changed`.
 //! - im_forward (пересылка, план 12): ответ и копия без маркера удалённого.
-//! - TODO планов 14/16: информация о сообщении, поиск.
+//! - im_message_info (план 14): удалённое сообщение - отказ, маркера нет.
+//! - TODO плана 16: поиск.
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -368,6 +369,45 @@ async fn im_visibility_forward_response_and_copy_carry_no_deleted_marker() {
         )
         .await;
         assert_no_marker(&[("im_forward", ok), ("im_history(copy)", hist)]);
+    })
+    .await
+    .expect("exceeded 120s");
+}
+
+/// Фаза 50-14: «Информация о сообщении» для удалённого сообщения - отказ без маркера;
+/// для живого ответ не несёт текст удалённого.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn im_visibility_message_info_for_deleted_is_refused_without_marker() {
+    tokio::time::timeout(Duration::from_secs(120), async {
+        let w = world().await;
+        let live = send(&w, &w.ck_i, "v-0201", "живое сообщение", None).await;
+        let gone = send(&w, &w.ck_i, "v-0202", MARKER, None).await;
+        let (st, del) = post(
+            &w.ctx,
+            "im_delete",
+            &w.ck_i,
+            json!({ "conversationId": w.conv, "messageId": gone["id"] }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{del}");
+        let (st, r) = post(
+            &w.ctx,
+            "im_message_info",
+            &w.ck_i,
+            json!({ "conversationId": w.conv, "messageId": gone["id"] }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::NOT_FOUND, "{r}");
+        assert_no_marker(&[("im_message_info(deleted)", r)]);
+        let (st, ok) = post(
+            &w.ctx,
+            "im_message_info",
+            &w.ck_i,
+            json!({ "conversationId": w.conv, "messageId": live["id"] }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{ok}");
+        assert_no_marker(&[("im_message_info", ok)]);
     })
     .await
     .expect("exceeded 120s");
