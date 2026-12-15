@@ -58,6 +58,12 @@ pub struct ImMemberRow {
     pub last_read_seq: i64,
 }
 
+/// Реакция в выдаче: эмодзи, счётчик, ставил ли зритель.
+pub type ReactionCount = (String, i64, bool);
+
+/// Реакции по id сообщения.
+pub type ReactionsByMessage = HashMap<i64, Vec<ReactionCount>>;
+
 /// Сообщение.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImMessageRow {
@@ -809,8 +815,8 @@ impl SqliteImRepository {
         message_ids: &[i64],
         viewer_id: i64,
         max_rev: Option<i64>,
-    ) -> Result<HashMap<i64, Vec<(String, i64, bool)>>, AppError> {
-        let mut out: HashMap<i64, Vec<(String, i64, bool)>> = HashMap::new();
+    ) -> Result<ReactionsByMessage, AppError> {
+        let mut out: ReactionsByMessage = HashMap::new();
         if message_ids.is_empty() {
             return Ok(out);
         }

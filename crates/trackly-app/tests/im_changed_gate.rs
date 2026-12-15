@@ -76,6 +76,11 @@ const VERDICTS: &[(&str, bool, &str)] = &[
         "удаление своего сообщения: снимок, rev, затирание тела, FTS, реакции и закреп в одной транзакции; сигнал после коммита и только при реальном изменении",
     ),
     (
+        "react",
+        true,
+        "реакция: снимок, rev, строка реакции, лимит и счётчик «частых» в одной транзакции; сигнал после коммита и только при реальном изменении",
+    ),
+    (
         "pin",
         false,
         "личное закрепление: seq не растёт, клиент берёт im_list",
@@ -130,6 +135,7 @@ const OPS_MUTATORS: &[&str] = &[
     "hide_on",
     "edit_message_on",
     "delete_message_on",
+    "react_on",
 ];
 
 /// (файл, функция) допустимых мест вызова мутаций `im_ops`.
@@ -150,6 +156,7 @@ const OPS_CALL_SITES: &[(&str, &str)] = &[
     ("trackly-app/src/services/im_service.rs", "send_request"),
     ("trackly-app/src/services/im_service.rs", "edit"),
     ("trackly-app/src/services/im_service.rs", "delete"),
+    ("trackly-app/src/services/im_service.rs", "react"),
     ("trackly-app/src/services/auth.rs", "update_user"),
     ("trackly-app/src/services/auth.rs", "delete_user"),
     (
@@ -710,7 +717,7 @@ fn gate_changed_inventory_is_not_vacuous() {
         }
     }
     assert_eq!(owners.len(), VERDICTS.len(), "{owners:?}");
-    assert_eq!(VERDICTS.iter().filter(|(_, p, _)| *p).count(), 12);
+    assert_eq!(VERDICTS.iter().filter(|(_, p, _)| *p).count(), 13);
     assert!(VERDICTS.iter().all(|(_, _, why)| !why.trim().is_empty()));
 }
 
@@ -1082,6 +1089,55 @@ fn mutation_delete_without_snapshot_is_red() {
     let err = check_revisions(&with_real_ops(m)).expect_err("красный");
     assert!(
         err.contains("delete_message_on") && err.contains("без снимка"),
+        "{err}"
+    );
+}
+
+const REACT_UPDATE_TAIL: &str = "        \"UPDATE im_messages SET rev = ?2 WHERE id = ?1\",";
+
+#[test]
+fn control_real_react_on_snapshots_before_the_rev_bump() {
+    let s = normalize(&read(OPS));
+    let body = &s[s.find("pub fn react_on(").expect("react_on")..];
+    let snap = body.find("snapshot_message_revision_on(").expect("снимок");
+    let upd = body
+        .find("UPDATE im_messages SET rev = ?2")
+        .expect("UPDATE rev");
+    assert!(snap < upd, "порядок снимок -> бамп rev");
+    check_revisions(&workspace_sources()).unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn mutation_react_without_snapshot_is_red() {
+    let m = replace_once(
+        &read(OPS),
+        &format!("{SNAPSHOT_CALL}{BUMP_LINE}{REACT_UPDATE_TAIL}"),
+        &format!("{BUMP_LINE}{REACT_UPDATE_TAIL}"),
+    );
+    let err = check_revisions(&with_real_ops(m)).expect_err("красный");
+    assert!(
+        err.contains("react_on") && err.contains("без снимка"),
+        "{err}"
+    );
+}
+
+#[test]
+fn mutation_react_snapshot_after_the_rev_bump_is_red() {
+    let m = replace_once(
+        &read(OPS),
+        &format!("{SNAPSHOT_CALL}{BUMP_LINE}{REACT_UPDATE_TAIL}"),
+        &format!("{BUMP_LINE}{REACT_UPDATE_TAIL}"),
+    );
+    let m = replace_once(
+        &m,
+        "    if present {\n        conn.execute(\n            \"INSERT INTO im_reactions",
+        &format!(
+            "{SNAPSHOT_CALL}    if present {{\n        conn.execute(\n            \"INSERT INTO im_reactions"
+        ),
+    );
+    let err = check_revisions(&with_real_ops(m)).expect_err("красный");
+    assert!(
+        err.contains("react_on") && err.contains("без снимка"),
         "{err}"
     );
 }
