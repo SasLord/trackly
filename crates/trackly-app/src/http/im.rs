@@ -12,11 +12,11 @@ use tower_sessions::Session;
 use crate::context::AppCtx;
 use crate::dto::im::{
     ImConversationDto, ImConversationRefDto, ImDraftListResponseDto, ImDraftPutRequestDto,
-    ImDraftPutResponseDto, ImEmojiRecentDto, ImEmojiUseRequestDto, ImHistoryRequestDto,
-    ImHistoryResponseDto, ImListResponseDto, ImMarkReadRequestDto, ImMemberDto,
-    ImMemberRemoveRequestDto, ImMembersAddRequestDto, ImOpenDialogRequestDto,
-    ImPeopleSearchRequestDto, ImPersonDto, ImPinRequestDto, ImPinResponseDto,
-    ImRoomCreateRequestDto, ImSendOutcomeDto, ImSendRequestDto, ImSyncRequestDto,
+    ImDraftPutResponseDto, ImEditRequestDto, ImEmojiRecentDto, ImEmojiUseRequestDto,
+    ImHistoryRequestDto, ImHistoryResponseDto, ImListResponseDto, ImMarkReadRequestDto,
+    ImMemberDto, ImMemberRemoveRequestDto, ImMembersAddRequestDto, ImMessageDto,
+    ImOpenDialogRequestDto, ImPeopleSearchRequestDto, ImPersonDto, ImPinRequestDto,
+    ImPinResponseDto, ImRoomCreateRequestDto, ImSendOutcomeDto, ImSendRequestDto, ImSyncRequestDto,
     ImSyncResponseDto, ImTransferAuthorRequestDto, LinkPrefsDto, LinkPrefsSetRequestDto,
 };
 use crate::error_axum::AppErrorResponse;
@@ -146,6 +146,15 @@ pub async fn handler_pin(
     Ok(Json(ctx.im.pin(&who, p.conversation_id, p.pinned).await?))
 }
 
+pub async fn handler_edit(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<ImEditRequestDto>,
+) -> Result<Json<ImMessageDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    Ok(Json(ctx.im.edit(&who, &p).await?))
+}
+
 pub async fn handler_mark_read(
     State(ctx): State<AppCtx>,
     session: Session,
@@ -242,6 +251,7 @@ pub fn router() -> Router<AppCtx> {
         .route("/api/v1/im_transfer_author", post(handler_transfer_author))
         .route("/api/v1/im_members_list", post(handler_members_list))
         .route("/api/v1/im_pin", post(handler_pin))
+        .route("/api/v1/im_edit", post(handler_edit))
         .route("/api/v1/im_mark_read", post(handler_mark_read))
         .route("/api/v1/im_list", post(handler_list))
         .route("/api/v1/im_draft_put", post(handler_draft_put))

@@ -32,11 +32,11 @@ use trackly_infra::repos::im_sqlite::{
 use super::im_hub::{ImHub, ImSignal};
 use crate::dto::im::{
     ImConversationDto, ImDraftDto, ImDraftListResponseDto, ImDraftPutRequestDto,
-    ImDraftPutResponseDto, ImEmojiRecentDto, ImEmojiUseRequestDto, ImForwardedFromDto,
-    ImHistoryRequestDto, ImHistoryResponseDto, ImLastMessageDto, ImListResponseDto, ImMemberDto,
-    ImMessageAttachmentDto, ImMessageDto, ImPersonDto, ImPinResponseDto, ImReplyToDto,
-    ImSendOutcomeDto, ImSendRequestDto, ImSyncConversationDto, ImSyncRequestDto, ImSyncResponseDto,
-    LinkPrefsDto, LinkPrefsSetRequestDto,
+    ImDraftPutResponseDto, ImEditRequestDto, ImEmojiRecentDto, ImEmojiUseRequestDto,
+    ImForwardedFromDto, ImHistoryRequestDto, ImHistoryResponseDto, ImLastMessageDto,
+    ImListResponseDto, ImMemberDto, ImMessageAttachmentDto, ImMessageDto, ImPersonDto,
+    ImPinResponseDto, ImReplyToDto, ImSendOutcomeDto, ImSendRequestDto, ImSyncConversationDto,
+    ImSyncRequestDto, ImSyncResponseDto, LinkPrefsDto, LinkPrefsSetRequestDto,
 };
 
 /// Не более стольких курсоров учитывается в одном sync (T-43-04-05).
@@ -863,6 +863,95 @@ impl ImService {
                 })
             }
         }
+    }
+
+    /// MOP-01: правка своего сообщения (D-01: без ограничения по времени). Документ
+    /// готовится теми же помощниками, что и в `send_request` (D-02); снимок прежней
+    /// версии, FTS и вложения - в `im_ops::edit_message_on`, в одной транзакции писателя.
+    /// Сигнал - только после коммита и только если `rev` изменился.
+    pub async fn edit(
+        &self,
+        caller: &Identity,
+        req: &ImEditRequestDto,
+    ) -> Result<ImMessageDto, AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let conversation_id = req.conversation_id;
+        let message_id = req.message_id;
+        let valid = prepare_doc(req.text.as_deref(), req.doc.as_deref(), conversation_id)?;
+        let pre_body_json = valid.canonical_json;
+        let pre_body = valid.plain_text;
+        let mentions = valid.mentions;
+        let attachment_ids = valid.attachment_ids;
+        let caller_is_admin = caller.role == Role::Admin;
+        let repo = self.repo.clone();
+        let now = self.clock.unix_seconds();
+
+        let (outcome, recipients) = self
+            .writer
+            .execute(move |conn| {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                im_ops::require_active_caller_on(&tx, user_id)?;
+                let member = repo.member_row_on(&tx, conversation_id, user_id)?.ok_or(
+                    AppError::NotFound {
+                        entity: "im_conversation",
+                        id: conversation_id,
+                    },
+                )?;
+                require_can_write_on(&tx, &repo, conversation_id, &member, user_id)?;
+                let (body_json, body) = resolve_mentions_on(
+                    &tx,
+                    &repo,
+                    conversation_id,
+                    &member,
+                    caller_is_admin,
+                    &mentions,
+                    pre_body_json,
+                    pre_body,
+                )?;
+                let outcome = im_ops::edit_message_on(
+                    &tx,
+                    conversation_id,
+                    message_id,
+                    user_id,
+                    &body_json,
+                    &body,
+                    &attachment_ids,
+                    now,
+                )?;
+                let recipients = repo.active_member_ids_on(&tx, conversation_id)?;
+                tx.commit().map_err(map_rusqlite)?;
+                Ok((outcome, recipients))
+            })
+            .await?;
+
+        let row = outcome.row;
+        let dto = {
+            let repo = self.repo.clone();
+            let readers = self.readers.clone();
+            let row_ref = row.clone();
+            tokio::task::spawn_blocking(move || {
+                let conn = readers.acquire();
+                let m = repo
+                    .member_row_on(&conn, row_ref.conversation_id, user_id)?
+                    .ok_or(AppError::Forbidden)?;
+                let left = m.left_seq.filter(|_| m.left_at_utc.is_some());
+                let w = member_window(m.visible_from_seq, left);
+                let mut v = build_dtos_on(&repo, &conn, user_id, &w, &[&row_ref])?;
+                Ok::<_, AppError>(v.remove(0))
+            })
+            .await
+            .map_err(internal)??
+        };
+        if outcome.changed {
+            self.publish_effect(&ImEffect {
+                conversation_id,
+                rev: row.rev,
+                recipients,
+            });
+        }
+        Ok(dto)
     }
 
     /// Единственное место публикации сигналов мутаторов состава: вызывать только

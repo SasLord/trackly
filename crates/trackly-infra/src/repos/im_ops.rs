@@ -841,3 +841,92 @@ pub fn hide_on(conn: &Connection, conv: i64, user: i64, now: i64) -> Result<bool
         .map_err(map_rusqlite)?;
     Ok(n > 0)
 }
+
+/// Итог правки сообщения.
+#[derive(Debug, Clone)]
+pub struct EditOutcome {
+    /// Строка после правки (при no-op - прежняя).
+    pub row: super::im_sqlite::ImMessageRow,
+    /// `false` - тело и вложения не изменились, `rev` не бампался.
+    pub changed: bool,
+}
+
+/// MOP-01, D-01/D-02/D-07: правка своего текстового сообщения.
+///
+/// Порядок строго: проверки -> снимок прежней версии -> новый seq/rev -> запись тела
+/// -> FTS -> вложения. `attachment_ids` - итоговый набор файлов документа: живые
+/// вложения сообщения, которых в нём нет, помечаются удалёнными; новые берутся из
+/// черновика этого автора в этой беседе (WR-03). Без ограничения по времени (D-01).
+#[allow(clippy::too_many_arguments)]
+pub fn edit_message_on(
+    conn: &Connection,
+    conv: i64,
+    message_id: i64,
+    user_id: i64,
+    body_json: &str,
+    body_text: &str,
+    attachment_ids: &[i64],
+    now: i64,
+) -> Result<EditOutcome, AppError> {
+    let repo = SqliteImRepository;
+    let not_found = || AppError::NotFound {
+        entity: "im_message",
+        id: message_id,
+    };
+    let row = repo
+        .get_message_on(conn, message_id)?
+        .ok_or_else(not_found)?;
+    // T-50-12: сообщение другой беседы неотличимо от несуществующего.
+    if row.conversation_id != conv || row.deleted {
+        return Err(not_found());
+    }
+    if row.kind != "text" || row.author_user_id != Some(user_id) {
+        return Err(AppError::Forbidden);
+    }
+    let current: Vec<i64> = attachments_of_messages_on(conn, &[message_id])?
+        .into_iter()
+        .map(|a| a.id)
+        .collect();
+    let mut wanted: Vec<i64> = attachment_ids.to_vec();
+    wanted.sort_unstable();
+    wanted.dedup();
+    let mut have = current.clone();
+    have.sort_unstable();
+    if row.body_json == body_json && row.body_text == body_text && wanted == have {
+        return Ok(EditOutcome {
+            row,
+            changed: false,
+        });
+    }
+    repo.snapshot_message_revision_on(conn, message_id, now)?;
+    let rev = repo.bump_last_seq_on(conn, conv)?;
+    conn.execute(
+        "UPDATE im_messages SET body_json = ?2, body_text = ?3, rev = ?4, edited_at_utc = ?5 \
+         WHERE id = ?1",
+        params![message_id, body_json, body_text, rev, now],
+    )
+    .map_err(map_rusqlite)?;
+    fts_update_on(conn, message_id, body_text)?;
+    for aid in &wanted {
+        if current.contains(aid) {
+            continue;
+        }
+        if !claim_draft_attachment_on(conn, *aid, conv, user_id, message_id)? {
+            return Err(validation("doc", "вложение недоступно"));
+        }
+    }
+    for aid in &current {
+        if !wanted.contains(aid) {
+            conn.execute(
+                "UPDATE attachments SET deleted_at_utc = ?2 \
+                 WHERE id = ?1 AND parent_kind = 'im_message' AND parent_id = ?3",
+                params![aid, now, message_id],
+            )
+            .map_err(map_rusqlite)?;
+        }
+    }
+    let row = repo
+        .get_message_on(conn, message_id)?
+        .ok_or_else(not_found)?;
+    Ok(EditOutcome { row, changed: true })
+}
