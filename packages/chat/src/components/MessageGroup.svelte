@@ -6,6 +6,7 @@
   import { canReact, isMine } from '../policies/reactionPolicy';
   import { canReply } from '../policies/replyPolicy';
   import { startEdit } from '../stores/edit.svelte';
+  import { openForward } from '../stores/forward.svelte';
   import { pinMessage, unpinMessage } from '../stores/pins.svelte';
   import { react } from '../stores/reactions.svelte';
   import { setReply } from '../stores/reply.svelte';
@@ -128,6 +129,7 @@
 
   const menuHandlers = $derived({
     reply: (m: ImMessage) => reply(m),
+    forward: (m: ImMessage) => openForward(m),
     copy: (m: ImMessage) => void copyText(m),
     edit: (m: ImMessage) => void startEdit(m),
     delete: (m: ImMessage) => (deleting = m),
@@ -205,6 +207,9 @@
             </span>
           </div>
         {:else}
+          {#if m.forwardedFrom}<div class="fwd">
+              Переслано · автор: {m.forwardedFrom.authorName}
+            </div>{/if}
           {#if m.replyTo}<ReplyQuote reply={m.replyTo} conversationId={m.conversationId} />{/if}
           <div class="text">
             {#if doc}<span class="body doc"
@@ -406,6 +411,13 @@
     color: var(--lk-text);
     font-size: 14px;
     font-weight: 600;
+  }
+
+  .fwd {
+    color: var(--lk-text-2);
+    font-size: var(--lk-fs-caption);
+    font-weight: 600;
+    overflow-wrap: anywhere;
   }
 
   .text {

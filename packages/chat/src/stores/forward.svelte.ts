@@ -63,7 +63,7 @@ function parseResults(res: unknown): ImForwardResult[] | null {
   const out: ImForwardResult[] = [];
   for (const r of list) {
     if (typeof r !== 'object' || r === null) return null;
-    const o = r as Record<string, unknown>;
+    const o = r as unknown as Record<string, unknown>;
     if (typeof o.conversationId !== 'number' || typeof o.ok !== 'boolean') return null;
     out.push({
       conversationId: o.conversationId,

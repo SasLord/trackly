@@ -20,6 +20,7 @@
   import ConversationMenu from './ConversationMenu.svelte';
   import ConversationHeader from './ConversationHeader.svelte';
   import Feed from './Feed.svelte';
+  import ForwardModal from './ForwardModal.svelte';
   import MembersPanel from './MembersPanel.svelte';
   import NewChatModal from './NewChatModal.svelte';
   import PinnedBar from './PinnedBar.svelte';
@@ -301,6 +302,13 @@
     onmembers?.(c);
   }}
   onleft={onLeft}
+/>
+<ForwardModal
+  conversations={chatConversations.list}
+  onopenconv={(id) => {
+    const c = chatConversations.list.find((x) => x.id === id);
+    if (c) onopen(c);
+  }}
 />
 <ChatToastHost />
 
