@@ -43,6 +43,8 @@ mod im_membership;
 mod im_people;
 #[path = "../im_pins.rs"]
 mod im_pins;
+#[path = "../im_react.rs"]
+mod im_react;
 #[path = "../im_read.rs"]
 mod im_read;
 #[path = "../im_read_only.rs"]

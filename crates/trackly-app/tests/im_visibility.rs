@@ -264,3 +264,44 @@ async fn im_visibility_delete_signal_frame_carries_no_body_or_marker() {
     .await
     .expect("exceeded 60s");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn im_visibility_deleted_message_returns_no_reactions_anywhere() {
+    tokio::time::timeout(Duration::from_secs(120), async {
+        let w = world().await;
+        let m = send(&w, &w.ck_i, "v-0005", "сообщение с реакцией", None).await;
+        let mid = m["id"].as_i64().unwrap();
+        let (st, r) = post(
+            &w.ctx,
+            "im_react",
+            &w.ck_p,
+            json!({ "conversationId": w.conv, "messageId": mid, "emoji": "👍", "present": true }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        let before = read_all(&w, &w.ck_i).await;
+        assert!(
+            before.iter().any(|(_, v)| v.to_string().contains("👍")),
+            "контроль: до удаления реакция видна"
+        );
+        let (st, del) = post(
+            &w.ctx,
+            "im_delete",
+            &w.ck_i,
+            json!({ "conversationId": w.conv, "messageId": mid }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{del}");
+        let mut all = read_all(&w, &w.ck_i).await;
+        all.extend(read_all(&w, &w.ck_p).await);
+        all.push(("im_delete", del));
+        for (route, v) in &all {
+            assert!(
+                !v.to_string().contains("👍"),
+                "{route}: реакция удалённого: {v}"
+            );
+        }
+    })
+    .await
+    .expect("exceeded 120s");
+}
