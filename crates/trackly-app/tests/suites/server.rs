@@ -23,6 +23,8 @@ mod im_doc_xss;
 mod im_drafts;
 #[path = "../im_dto_golden.rs"]
 mod im_dto_golden;
+#[path = "../im_edit.rs"]
+mod im_edit;
 #[path = "../im_emoji_recent.rs"]
 mod im_emoji_recent;
 #[path = "../im_hide.rs"]
