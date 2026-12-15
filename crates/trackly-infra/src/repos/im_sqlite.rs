@@ -16,6 +16,17 @@ use crate::error_conversions::map_rusqlite;
 #[derive(Debug, Default, Clone)]
 pub struct SqliteImRepository;
 
+/// Строка результата поиска по сообщениям (D-27, D-29).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchHitRow {
+    pub message_id: i64,
+    pub conversation_id: i64,
+    pub seq: i64,
+    pub created_at_utc: i64,
+    pub author_user_id: Option<i64>,
+    pub body_text: String,
+}
+
 /// Беседа.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImConversationRow {
@@ -169,6 +180,27 @@ pub enum HistoryPointer {
     After(i64),
     /// Вокруг `seq`: сам `seq` и новее — примерно половина, старше — остаток.
     Around(i64),
+}
+
+/// Фраза FTS5: нормализованный запрос в кавычках с удвоением кавычек. Операторы
+/// (`AND`, `OR`, `NEAR`, `*`, `-`) внутри фразы - обычный текст.
+fn fts_phrase(q: &str) -> String {
+    format!(
+        "\"{}\"",
+        trackly_core::domain::im::norm_fts(q).replace('"', "\"\"")
+    )
+}
+
+/// Экранирование метасимволов LIKE (`\`, `%`, `_`) под `ESCAPE '\'`.
+fn escape_like(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if matches!(c, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
 }
 
 impl SqliteImRepository {
@@ -761,6 +793,83 @@ impl SqliteImRepository {
         )
         .optional()
         .map_err(map_rusqlite)
+    }
+
+    /// D-27/D-29: поиск по сообщениям всех бесед вызывающего. Членство и окно видимости
+    /// входят в сам SQL (JOIN im_members): окно `visible_from_seq`, у вышедшего
+    /// `seq <= left_seq` и `rev <= left_seq`, скрытые беседы и удалённые не ищутся.
+    /// Запрос от 3 знаков идёт фразой FTS5, 2 знака - через `tr_fold` LIKE с потолком
+    /// просмотра, 1 знак - пустой результат. Результат: новые сначала, `limit` строк.
+    pub fn search_messages_on(
+        &self,
+        conn: &Connection,
+        user_id: i64,
+        query: &str,
+        before_id: Option<i64>,
+        limit: i64,
+    ) -> Result<Vec<SearchHitRow>, AppError> {
+        use trackly_core::domain::im::{fold_name, norm_fts, SEARCH_SHORT_SCAN_MAX};
+        const COLS: &str = "m.id, m.conversation_id, m.seq, m.created_at_utc, \
+                            m.author_user_id, m.body_text";
+        const VISIBLE: &str = "JOIN im_members mem ON mem.conversation_id = m.conversation_id \
+             AND mem.user_id = :me \
+             WHERE m.kind = 'text' AND m.deleted_at_utc IS NULL AND mem.hidden_at_utc IS NULL \
+             AND m.seq >= mem.visible_from_seq \
+             AND (mem.left_at_utc IS NULL OR (mem.left_seq IS NOT NULL \
+                  AND m.seq <= mem.left_seq AND m.rev <= mem.left_seq)) \
+             AND (:before IS NULL OR m.id < :before)";
+        let q = query.trim();
+        let chars = q.chars().count();
+        if chars < 2 || limit <= 0 {
+            return Ok(Vec::new());
+        }
+        let map = |r: &Row<'_>| -> rusqlite::Result<SearchHitRow> {
+            Ok(SearchHitRow {
+                message_id: r.get(0)?,
+                conversation_id: r.get(1)?,
+                seq: r.get(2)?,
+                created_at_utc: r.get(3)?,
+                author_user_id: r.get(4)?,
+                body_text: r.get(5)?,
+            })
+        };
+        if chars >= 3 {
+            let phrase = fts_phrase(q);
+            let sql = format!(
+                "SELECT {COLS} FROM im_messages_fts f JOIN im_messages m ON m.id = f.rowid \
+                 {VISIBLE} AND im_messages_fts MATCH :phrase ORDER BY m.id DESC LIMIT :limit"
+            );
+            let mut st = conn.prepare(&sql).map_err(map_rusqlite)?;
+            let rows = st
+                .query_map(
+                    rusqlite::named_params! {
+                        ":me": user_id, ":before": before_id,
+                        ":phrase": phrase, ":limit": limit
+                    },
+                    map,
+                )
+                .map_err(map_rusqlite)?;
+            return rows.collect::<Result<Vec<_>, _>>().map_err(map_rusqlite);
+        }
+        let like = format!("%{}%", escape_like(&fold_name(&norm_fts(q))));
+        let sql = format!(
+            "SELECT s.id, s.conversation_id, s.seq, s.created_at_utc, s.author_user_id, s.body_text \
+             FROM (SELECT {COLS} FROM im_messages m {VISIBLE} \
+                   ORDER BY m.id DESC LIMIT :scan) s \
+             WHERE tr_fold(s.body_text) LIKE :like ESCAPE '\\' \
+             ORDER BY s.id DESC LIMIT :limit"
+        );
+        let mut st = conn.prepare(&sql).map_err(map_rusqlite)?;
+        let rows = st
+            .query_map(
+                rusqlite::named_params! {
+                    ":me": user_id, ":before": before_id, ":scan": SEARCH_SHORT_SCAN_MAX,
+                    ":like": like, ":limit": limit
+                },
+                map,
+            )
+            .map_err(map_rusqlite)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(map_rusqlite)
     }
 
     pub fn insert_message_on(

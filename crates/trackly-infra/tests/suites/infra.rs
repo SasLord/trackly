@@ -81,6 +81,8 @@ mod im_migration;
 mod im_ops;
 #[path = "../im_repo.rs"]
 mod im_repo;
+#[path = "../im_search.rs"]
+mod im_search;
 #[path = "../link_migration.rs"]
 mod link_migration;
 #[path = "../link_updates_migration.rs"]
