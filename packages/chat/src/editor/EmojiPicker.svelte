@@ -18,8 +18,10 @@
   interface Props {
     onPick: (char: string) => void;
     onClose: () => void;
+    /** false: выбор не считается «использованием» (реакцию учитывает сервер, Фаза 50, D-12). */
+    countUse?: boolean;
   }
-  const { onPick, onClose }: Props = $props();
+  const { onPick, onClose, countUse = true }: Props = $props();
 
   const COLS = 8;
   const RECENT = 'recent';
@@ -89,7 +91,7 @@
   });
 
   function pick(e: EmojiItem) {
-    void useEmoji(e.char);
+    if (countUse) void useEmoji(e.char);
     onPick(e.char);
   }
 

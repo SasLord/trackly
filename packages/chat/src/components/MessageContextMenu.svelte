@@ -1,12 +1,15 @@
 <script lang="ts">
   import LkMenu from '@trackly/link-design/LkMenu.svelte';
   import { messageMenuItems, type MessageMenuId } from '../policies/messageMenu';
+  import { canReact } from '../policies/reactionPolicy';
   import type { ImMessage } from '../types';
+  import ReactionPopover from './ReactionPopover.svelte';
 
   // Контекстное меню сообщения (UI-SPEC §7.9, D-19, MOP-04). Состав и порядок пунктов даёт
   // политика messageMenuItems; здесь рисуются только пункты, для которых передан обработчик
   // в handlers. Остальные подключают следующие планы Фазы 50 (правка, закреп, пересылка,
-  // информация, реакции). Каркас — LkMenu: позиция у точки клика с переворотом у краёв окна,
+  // информация). Над меню встаёт облачко реакций (MOP-03, D-12), если в беседе можно реагировать
+  // (D-11). Каркас — LkMenu: позиция у точки клика с переворотом у краёв окна,
   // Esc, клик вне, фокус на первом пункте и возврат на сообщение, role="menu".
   let {
     x,
@@ -16,6 +19,7 @@
     canPin,
     pinned,
     handlers,
+    onReact,
     onClose,
   }: {
     x: number;
@@ -25,6 +29,8 @@
     canPin: boolean;
     pinned: boolean;
     handlers: Partial<Record<MessageMenuId, (m: ImMessage) => void>>;
+    /** Поставить реакцию из облачка (present=true). */
+    onReact?: (m: ImMessage, emoji: string) => void;
     onClose: () => void;
   } = $props();
 
@@ -41,9 +47,28 @@
     }).filter((i) => handlers[i.id] !== undefined),
   );
 
+  const reactable = $derived(
+    onReact !== undefined &&
+      canReact({
+        readOnly,
+        deleted: message.deleted === true,
+        kind: message.kind,
+        pending: false,
+      }),
+  );
+  let fullEmoji = $state(false);
+
   $effect(() => {
-    if (items.length === 0) onClose();
+    if (items.length === 0 && !reactable) onClose();
   });
+
+  function menuRect(): { left: number; top: number; bottom: number } | null {
+    return (
+      document
+        .querySelector('.lk-menu[aria-label="Действия с сообщением"]')
+        ?.getBoundingClientRect() ?? null
+    );
+  }
 
   function onselect(id: string): void {
     handlers[id as MessageMenuId]?.(message);
@@ -51,7 +76,7 @@
   }
 </script>
 
-{#if items.length > 0}
+{#if items.length > 0 && !fullEmoji}
   <LkMenu
     {items}
     anchor={{ x, y }}
@@ -59,5 +84,19 @@
     onclose={onClose}
     label="Действия с сообщением"
     minWidth={220}
+  />
+{/if}
+
+{#if reactable}
+  <ReactionPopover
+    anchor={menuRect}
+    reactions={message.reactions}
+    shield
+    onFull={() => (fullEmoji = true)}
+    onPick={(emoji) => {
+      onReact?.(message, emoji);
+      onClose();
+    }}
+    {onClose}
   />
 {/if}

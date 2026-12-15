@@ -2,13 +2,17 @@
   import Avatar from '@trackly/link-design/Avatar.svelte';
   import Icon from '@trackly/link-design/Icon.svelte';
   import { fullDateTitle, timeHHmm } from '../policies/dates';
+  import { canReact, isMine } from '../policies/reactionPolicy';
   import { canReply } from '../policies/replyPolicy';
   import { startEdit } from '../stores/edit.svelte';
+  import { react } from '../stores/reactions.svelte';
   import { setReply } from '../stores/reply.svelte';
   import { getChatHost } from '../host';
   import { showChatToast } from '../toast.svelte';
   import DeleteMessageModal from './DeleteMessageModal.svelte';
   import MessageContextMenu from './MessageContextMenu.svelte';
+  import ReactionChips from './ReactionChips.svelte';
+  import ReactionPopover from './ReactionPopover.svelte';
   import ReplyQuote from './ReplyQuote.svelte';
   import type { FeedGroup } from '../policies/feed';
   import { ownTick } from '../policies/feed';
@@ -38,6 +42,31 @@
   let deleting = $state<ImMessage | null>(null);
 
   let menu = $state<{ x: number; y: number; m: ImMessage; el: HTMLElement } | null>(null);
+
+  // Облачко реакций у кнопки «☺+» (D-13): то же облачко, что над контекстным меню.
+  let reactPop = $state<{ m: ImMessage; btn: HTMLElement } | null>(null);
+
+  // Реакции есть у живого отправленного текстового сообщения; в беседе только для чтения их нет (D-11).
+  function reactable(m: ImMessage): boolean {
+    return canReact({
+      readOnly: !writable,
+      deleted: m.deleted === true,
+      kind: m.kind,
+      pending: false,
+    });
+  }
+
+  // Реакция из облачка переключает: своя снимается, иначе ставится. Лимит три держит сервер (D-14).
+  function reactTo(m: ImMessage, emoji: string): void {
+    if (!reactable(m)) return;
+    void react(m.conversationId, m.id, emoji, !isMine(m.reactions, emoji));
+  }
+
+  function closeReactPop(): void {
+    const btn = reactPop?.btn;
+    reactPop = null;
+    if (btn && document.contains(btn)) btn.focus();
+  }
 
   function replyable(m: ImMessage): boolean {
     return writable && canReply({ kind: m.kind, deleted: m.deleted });
@@ -128,6 +157,17 @@
       oncontextmenu={(e) => openAt(e, m)}
       onkeydown={(e) => onMsgKey(e, m)}
     >
+      {#if reactable(m)}
+        <button
+          type="button"
+          class="react-btn"
+          title="Добавить реакцию"
+          aria-label="Добавить реакцию"
+          aria-haspopup="true"
+          onclick={(e) => (reactPop = { m, btn: e.currentTarget as HTMLElement })}
+          ><Icon name="smile" size={18} /><span class="plus" aria-hidden="true">+</span></button
+        >
+      {/if}
       {#if replyable(m)}
         <button
           type="button"
@@ -182,6 +222,11 @@
                 >{/if}
             </span>
           </div>
+          <ReactionChips
+            reactions={m.reactions ?? []}
+            interactive={reactable(m)}
+            onToggle={(emoji, present) => void react(m.conversationId, m.id, emoji, present)}
+          />
         {/if}
       </div>
     </div>
@@ -197,7 +242,20 @@
     {canPin}
     pinned={conv.pinnedMessage?.id === menu.m.id}
     handlers={menuHandlers}
+    onReact={reactTo}
     onClose={closeMenu}
+  />
+{/if}
+
+{#if reactPop}
+  <ReactionPopover
+    anchor={() => reactPop?.btn.getBoundingClientRect() ?? null}
+    reactions={reactPop.m.reactions}
+    onPick={(emoji) => {
+      if (reactPop) reactTo(reactPop.m, emoji);
+      closeReactPop();
+    }}
+    onClose={closeReactPop}
   />
 {/if}
 
@@ -250,6 +308,50 @@
     cursor: pointer;
     opacity: 0;
     pointer-events: none;
+  }
+
+  /* «☺+» (D-13, расширение макета §7.9): слева от «Ответить», по тому же правилу наведения. */
+  .react-btn {
+    position: absolute;
+    top: -16px;
+    right: 120px;
+    z-index: 1;
+    width: 40px;
+    height: 32px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 1px;
+    padding: 0;
+    border: 1px solid var(--lk-border);
+    border-radius: var(--lk-radius-md);
+    background: var(--lk-surface);
+    color: var(--lk-text-2);
+    box-shadow: var(--lk-shadow-1);
+    cursor: pointer;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .react-btn .plus {
+    font-size: 12px;
+    line-height: 1;
+  }
+
+  .msg:hover .react-btn,
+  .msg:focus-within .react-btn {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .react-btn:hover {
+    background: var(--lk-sunken);
+    color: var(--lk-text);
+  }
+
+  .react-btn:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--lk-focus);
   }
 
   .msg:hover .reply-btn,
