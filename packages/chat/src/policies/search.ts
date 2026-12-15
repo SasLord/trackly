@@ -55,3 +55,34 @@ export function peopleForSearch(
       (q === '' || hay(p.fullName).includes(q)),
   );
 }
+
+/** Порог поиска по сообщениям: секция «Сообщения» появляется от 2 знаков запроса (D-27). */
+export const MESSAGE_SEARCH_MIN = 2;
+
+export function messageSearchEnabled(rawQuery: string): boolean {
+  return [...normalizeQuery(rawQuery)].length >= MESSAGE_SEARCH_MIN;
+}
+
+/**
+ * Режет сниппет на три части по позиции совпадения. Индексы сервера — в знаках (кодовых точках),
+ * не в единицах UTF-16. Кривые индексы — весь текст как «до», без подсветки.
+ */
+export function splitSnippet(
+  snippet: string,
+  matchStart: number,
+  matchLen: number,
+): { before: string; match: string; after: string } {
+  const chars = Array.from(snippet);
+  const ok =
+    Number.isInteger(matchStart) &&
+    Number.isInteger(matchLen) &&
+    matchStart >= 0 &&
+    matchLen > 0 &&
+    matchStart + matchLen <= chars.length;
+  if (!ok) return { before: snippet, match: '', after: '' };
+  return {
+    before: chars.slice(0, matchStart).join(''),
+    match: chars.slice(matchStart, matchStart + matchLen).join(''),
+    after: chars.slice(matchStart + matchLen).join(''),
+  };
+}

@@ -12,6 +12,10 @@
 //        дебаунс 250 мс (серия — один запрос с limit 20), ответ не-массивом игнорируется,
 //        токен гонок (старый ответ не затирает новый), пустой запрос и смена пользователя
 //        отменяют ответ в пути;
+//   [MS1] messageSearchEnabled: секция «Сообщения» от 2 знаков; [MS2] splitSnippet по кодовым точкам;
+//   [MS3-MS6] стор messageSearch (im_search): дебаунс 250 мс, токен гонок, форма ответа,
+//        «Показать ещё» передаёт beforeId последнего и дописывает страницу, limit не передаётся;
+//   [MS7] MessageSearchResults: без {@html}, есть jumpToMessage и «Показать ещё»;
 //   [C1/C2] компоненты сайдбара: нет {@html}, нативного select и var(--tr-*; есть кнопка
 //        «Написать» с title и aria-label; сканер сам проверен на плохих образцах;
 //   [N1] newChatState (настоящий policies/newChat.ts): режим, подпись «Начать/Открыть диалог»,
@@ -113,7 +117,12 @@ async function runCases(overrides) {
   );
   const nc = await import(pathToFileURL(path.join(POL, 'newChat.ts')).href);
   newChatCases(bad, nc.newChatState, fx.convs);
+  for (const c of fx.messageEnabled)
+    eq('MS1', `порог «${c.q}»`, search.messageSearchEnabled(c.q), c.want);
+  for (const c of fx.splits)
+    eq('MS2', `сниппет ${JSON.stringify(c.s)}`, search.splitSnippet(c.s, c.start, c.len), c.want);
   await peopleCases(bad);
+  await messageCases(bad);
   componentCases(bad);
   return bad;
 }
@@ -196,6 +205,131 @@ function componentCases(bad) {
     : '';
   for (const need of ['title="Написать"', 'aria-label="Написать"', 'Бесед пока нет'])
     if (!side.includes(need)) bad.push(`[C1] в SidebarPanel нет «${need}»`);
+}
+
+const MSF = '../../packages/chat/src/stores/messageSearch.svelte.ts';
+
+async function messageCases(bad) {
+  const H = { calls: [], resp: [] };
+  globalThis.__h = H;
+  const hostMod = await import(pkgUrl('chat', 'host.ts'));
+  hostMod.setChatHost({
+    userId: () => 1,
+    now: () => 0,
+    call: async (name, args) => {
+      H.calls.push({ name, args });
+      const next = H.resp.length ? H.resp.shift() : { value: { items: [], hasMore: false } };
+      if (next.hold) await next.hold;
+      return next.value;
+    },
+  });
+  const scoped = await import(pkgUrl('kit', 'stores/userScoped.svelte.ts'));
+  const ms = await import(pkgUrl('chat', 'stores/messageSearch.svelte.ts'));
+  const S = ms.chatMessageSearch;
+  const wait = (t) => new Promise((r) => setTimeout(r, t));
+  const expect = (code, cond, text) => {
+    if (!cond) bad.push(`[${code}] ${text}`);
+  };
+  const item = (id, snippet = 'текст') => ({
+    messageId: id,
+    conversationId: 7,
+    seq: id,
+    createdAtUtc: 1000,
+    snippet,
+    matchStart: 0,
+    matchLen: 1,
+  });
+  const reset = () => {
+    H.calls = [];
+    H.resp = [];
+    scoped.resetUserScoped();
+  };
+
+  // MS3: серия ввода — один запрос после паузы, без limit.
+  reset();
+  H.resp.push({ value: { items: [item(5)], hasMore: true } });
+  for (const q of ['сч', 'счё', 'счёт']) ms.searchMessages(q);
+  await wait(100);
+  expect('MS3', H.calls.length === 0, `запрос раньше паузы: ${H.calls.length}`);
+  await wait(300);
+  expect('MS3', H.calls.length === 1, `запросов после серии: ${H.calls.length}`);
+  expect(
+    'MS3',
+    H.calls[0]?.name === 'im_search' &&
+      JSON.stringify(H.calls[0]?.args) === JSON.stringify({ query: 'счёт' }),
+    `вызов: ${JSON.stringify(H.calls[0])}`,
+  );
+  expect('MS3', S.items.length === 1 && S.hasMore === true && S.answered === true, 'не принят');
+
+  // MS4: токен гонок.
+  reset();
+  let release;
+  const gate = new Promise((r) => (release = r));
+  H.resp.push({ hold: gate, value: { items: [item(1, 'старый')], hasMore: false } });
+  H.resp.push({ value: { items: [item(2, 'новый')], hasMore: false } });
+  ms.searchMessages('ab');
+  await wait(300);
+  ms.searchMessages('abc');
+  await wait(300);
+  release();
+  await wait(50);
+  expect(
+    'MS4',
+    S.items.length === 1 && S.items[0].snippet === 'новый',
+    `гонка: ${JSON.stringify(S.items)}`,
+  );
+
+  // MS5: форма ответа.
+  reset();
+  H.resp.push({ value: { items: [{ messageId: 'x' }], hasMore: false } });
+  ms.searchMessages('ab');
+  await wait(350);
+  expect('MS5', S.error === true && S.items.length === 0, 'чужая форма принята');
+  reset();
+  H.resp.push({ value: { items: [], hasMore: 'нет' } });
+  ms.searchMessages('ab');
+  await wait(350);
+  expect('MS5', S.error === true, 'hasMore не boolean принят');
+
+  // MS6: «Показать ещё» — beforeId последнего, страница дописывается.
+  reset();
+  H.resp.push({ value: { items: [item(30), item(20)], hasMore: true } });
+  H.resp.push({ value: { items: [item(10)], hasMore: false } });
+  ms.searchMessages('ab');
+  await wait(350);
+  ms.loadMoreMessages();
+  await wait(50);
+  expect(
+    'MS6',
+    JSON.stringify(H.calls[1]?.args) === JSON.stringify({ query: 'ab', beforeId: 20 }),
+    `аргументы: ${JSON.stringify(H.calls[1]?.args)}`,
+  );
+  expect(
+    'MS6',
+    S.items.map((i) => i.messageId).join() === '30,20,10' && S.hasMore === false,
+    `страница: ${JSON.stringify(S.items.map((i) => i.messageId))}`,
+  );
+
+  // MS6: смена пользователя сбрасывает результаты.
+  reset();
+  H.resp.push({ value: { items: [item(1)], hasMore: false } });
+  ms.searchMessages('ab');
+  await wait(350);
+  scoped.resetUserScoped();
+  expect('MS6', S.items.length === 0 && S.query === '', 'результаты пережили смену пользователя');
+
+  const src = fs.readFileSync(path.join(PKGS, 'chat/src/stores/messageSearch.svelte.ts'), 'utf8');
+  expect(
+    'MS3',
+    !/limit/.test(stripComments(src)),
+    'стор передаёт limit (размер страницы — сервер)',
+  );
+  const res = fs.existsSync(path.join(COMP, 'MessageSearchResults.svelte'))
+    ? fs.readFileSync(path.join(COMP, 'MessageSearchResults.svelte'), 'utf8')
+    : '';
+  for (const need of ['jumpToMessage', 'Показать ещё', 'Ничего не найдено'])
+    if (!res.includes(need)) bad.push(`[MS7] в MessageSearchResults нет «${need}»`);
+  if (/\{@html/.test(stripComments(res))) bad.push('[MS7] в MessageSearchResults {@html}');
 }
 
 async function peopleCases(bad) {
@@ -313,6 +447,62 @@ async function peopleCases(bad) {
 const PSF = '../../packages/chat/src/stores/peopleSearch.svelte.ts';
 
 const MUTANTS = [
+  {
+    name: 'порог поиска по сообщениям 1 знак',
+    file: REL_S,
+    from: 'export const MESSAGE_SEARCH_MIN = 2;',
+    to: 'export const MESSAGE_SEARCH_MIN = 1;',
+    expect: 'MS1',
+  },
+  {
+    name: 'сниппет режется по единицам UTF-16',
+    file: REL_S,
+    from: 'const chars = Array.from(snippet);',
+    to: 'const chars = snippet.split("");',
+    expect: 'MS2',
+  },
+  {
+    name: 'дебаунс поиска по сообщениям снят',
+    file: MSF,
+    from: 'export const MESSAGE_SEARCH_DEBOUNCE_MS = 250;',
+    to: 'export const MESSAGE_SEARCH_DEBOUNCE_MS = 0;',
+    expect: 'MS3',
+  },
+  {
+    name: 'устаревший ответ поиска принимается',
+    file: MSF,
+    from: '    if (mine !== token) return;\n    if (!res) {',
+    to: '    if (!res) {',
+    expect: 'MS4',
+  },
+  {
+    name: 'форма ответа поиска не проверяется',
+    file: MSF,
+    from: "if (!r || !Array.isArray(r.items) || typeof r.hasMore !== 'boolean') return null;",
+    to: 'if (!r) return null;',
+    expect: 'MS5',
+  },
+  {
+    name: 'beforeId не передаётся',
+    file: MSF,
+    from: 'if (more) args.beforeId = beforeId;',
+    to: '',
+    expect: 'MS6',
+  },
+  {
+    name: 'страница заменяет, а не дописывает',
+    file: MSF,
+    from: 'more ? [...chatMessageSearch.items, ...res.items] : res.items',
+    to: 'res.items',
+    expect: 'MS6',
+  },
+  {
+    name: 'сброс поиска при смене пользователя не зарегистрирован',
+    file: MSF,
+    from: 'registerUserScopedReset(clearAll);',
+    to: '',
+    expect: 'MS6',
+  },
   {
     name: 'собеседник с диалогом остаётся в «Люди»',
     file: REL_S,

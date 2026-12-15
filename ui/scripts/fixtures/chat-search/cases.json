@@ -138,5 +138,89 @@
       "visible": true,
       "error": "В названии недопустимые символы"
     }
+  ],
+  "messageEnabled": [
+    {
+      "q": "",
+      "want": false
+    },
+    {
+      "q": "а",
+      "want": false
+    },
+    {
+      "q": " а ",
+      "want": false
+    },
+    {
+      "q": "ав",
+      "want": true
+    },
+    {
+      "q": "Ёж",
+      "want": true
+    }
+  ],
+  "splits": [
+    {
+      "s": "Привет, мир",
+      "start": 0,
+      "len": 6,
+      "want": {
+        "before": "",
+        "match": "Привет",
+        "after": ", мир"
+      }
+    },
+    {
+      "s": "…срок оплаты истёк",
+      "start": 1,
+      "len": 4,
+      "want": {
+        "before": "…",
+        "match": "срок",
+        "after": " оплаты истёк"
+      }
+    },
+    {
+      "s": "😀 счёт",
+      "start": 2,
+      "len": 4,
+      "want": {
+        "before": "😀 ",
+        "match": "счёт",
+        "after": ""
+      }
+    },
+    {
+      "s": "abc",
+      "start": 2,
+      "len": 5,
+      "want": {
+        "before": "abc",
+        "match": "",
+        "after": ""
+      }
+    },
+    {
+      "s": "abc",
+      "start": -1,
+      "len": 2,
+      "want": {
+        "before": "abc",
+        "match": "",
+        "after": ""
+      }
+    },
+    {
+      "s": "abc",
+      "start": 0,
+      "len": 0,
+      "want": {
+        "before": "abc",
+        "match": "",
+        "after": ""
+      }
+    }
   ]
 }
