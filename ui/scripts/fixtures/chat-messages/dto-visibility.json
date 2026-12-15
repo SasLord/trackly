@@ -1,0 +1,181 @@
+{
+  "messages": [
+    {
+      "id": 1,
+      "conversationId": 7,
+      "seq": 1,
+      "rev": 1,
+      "kind": "text",
+      "authorUserId": 1,
+      "clientMsgId": null,
+      "isOwn": false,
+      "bodyJson": "{\"v\":1,\"doc\":{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Привет\"}]}]}}",
+      "bodyText": "Привет",
+      "createdAtUtc": 1700000000,
+      "replyToId": null,
+      "authorFullName": "Иванов И.И.",
+      "replyTo": null,
+      "attachments": [],
+      "editedAtUtc": null,
+      "deleted": false,
+      "reactions": [],
+      "forwardedFrom": null
+    },
+    {
+      "id": 2,
+      "conversationId": 7,
+      "seq": 2,
+      "rev": 5,
+      "kind": "text",
+      "authorUserId": 2,
+      "clientMsgId": "c-0002",
+      "isOwn": true,
+      "bodyJson": "{\"v\":1,\"doc\":{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Исправлено\"}]}]}}",
+      "bodyText": "Исправлено",
+      "createdAtUtc": 1700000000,
+      "replyToId": null,
+      "authorFullName": "Петров П.П.",
+      "replyTo": null,
+      "attachments": [],
+      "editedAtUtc": 1700000100,
+      "deleted": false,
+      "reactions": [],
+      "forwardedFrom": null
+    },
+    {
+      "id": 3,
+      "conversationId": 7,
+      "seq": 3,
+      "rev": 6,
+      "kind": "text",
+      "authorUserId": 1,
+      "clientMsgId": null,
+      "isOwn": false,
+      "bodyJson": "{\"v\":1,\"doc\":{\"type\":\"doc\",\"content\":[]}}",
+      "bodyText": "",
+      "createdAtUtc": 1700000000,
+      "replyToId": null,
+      "authorFullName": "Иванов И.И.",
+      "replyTo": null,
+      "attachments": [],
+      "editedAtUtc": null,
+      "deleted": true,
+      "reactions": [],
+      "forwardedFrom": null
+    },
+    {
+      "id": 4,
+      "conversationId": 7,
+      "seq": 4,
+      "rev": 4,
+      "kind": "text",
+      "authorUserId": 1,
+      "clientMsgId": null,
+      "isOwn": false,
+      "bodyJson": "{\"v\":1,\"doc\":{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Из другой беседы\"}]}]}}",
+      "bodyText": "Из другой беседы",
+      "createdAtUtc": 1700000000,
+      "replyToId": null,
+      "authorFullName": "Иванов И.И.",
+      "replyTo": null,
+      "attachments": [],
+      "editedAtUtc": null,
+      "deleted": false,
+      "reactions": [],
+      "forwardedFrom": {
+        "authorUserId": 3,
+        "authorName": "Сидоров С.С."
+      }
+    },
+    {
+      "id": 5,
+      "conversationId": 7,
+      "seq": 5,
+      "rev": 8,
+      "kind": "text",
+      "authorUserId": 1,
+      "clientMsgId": null,
+      "isOwn": false,
+      "bodyJson": "{\"v\":1,\"doc\":{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"С реакциями\"}]}]}}",
+      "bodyText": "С реакциями",
+      "createdAtUtc": 1700000000,
+      "replyToId": 3,
+      "authorFullName": "Иванов И.И.",
+      "replyTo": {
+        "id": 3,
+        "seq": 3,
+        "available": false,
+        "authorFullName": null,
+        "preview": null,
+        "deleted": true
+      },
+      "attachments": [
+        {
+          "id": 11,
+          "name": "схема.png",
+          "mime": "image/png",
+          "size": 2048,
+          "hasThumb": true
+        }
+      ],
+      "editedAtUtc": null,
+      "deleted": false,
+      "reactions": [
+        {
+          "emoji": "👍",
+          "count": 2,
+          "mine": true
+        },
+        {
+          "emoji": "🎉",
+          "count": 1,
+          "mine": false
+        }
+      ],
+      "forwardedFrom": null
+    }
+  ],
+  "replyTo": {
+    "id": 3,
+    "seq": 3,
+    "available": false,
+    "authorFullName": null,
+    "preview": null,
+    "deleted": true
+  },
+  "conversation": {
+    "id": 7,
+    "kind": "room",
+    "title": "Общая",
+    "lastSeq": 5,
+    "lastReadSeq": 2,
+    "readOnly": false,
+    "leftSeq": null,
+    "myRole": "member",
+    "archived": false,
+    "readOnlyReason": null,
+    "pinnedAtUtc": null,
+    "peerUserId": null,
+    "peerFullName": null,
+    "lastMessage": {
+      "kind": "text",
+      "authorUserId": 1,
+      "bodyText": "",
+      "createdAtUtc": 1700000200,
+      "authorFullName": null,
+      "deleted": true
+    },
+    "unreadCount": 1,
+    "peerLastReadSeq": null,
+    "memberNames": [
+      "Иванов И.И.",
+      "Петров П.П."
+    ],
+    "pinnedMessage": {
+      "id": 4,
+      "seq": 4,
+      "authorFullName": "Иванов И.И.",
+      "preview": "Из другой беседы"
+    }
+  }
+}

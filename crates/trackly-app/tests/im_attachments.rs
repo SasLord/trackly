@@ -422,3 +422,107 @@ async fn reader_outside_window_gets_neither_message_nor_attachments() {
         assert!(h["messages"].as_array().unwrap().is_empty(), "{h}");
     })
 }
+
+/// D-08/D-30: файл удалённого сообщения недоступен участникам, а вышедший до
+/// удаления получает его; удалённое до выхода недоступно и вышедшему.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn deleted_message_file_is_denied_but_left_reader_keeps_it() {
+    use trackly_app::services::attachment_service::Intent;
+    timed!(async {
+        let w = world().await;
+        let who = ident(w.ivanov, Role::Employee);
+        let petrov = ident(w.petrov, Role::Employee);
+        let a1 = put_file(&w.ctx, &who, w.conv, 11).await;
+        let (_, r1) = send_doc(&w, &w.ck_i, w.conv, "m-0011", &media_doc(&[a1])).await;
+        let m1 = r1["message"]["id"].as_i64().unwrap();
+        let a2 = put_file(&w.ctx, &who, w.conv, 12).await;
+        let (_, r2) = send_doc(&w, &w.ck_i, w.conv, "m-0012", &media_doc(&[a2])).await;
+        let m2 = r2["message"]["id"].as_i64().unwrap();
+        let read = |id: i64| ParentRef {
+            kind: ParentKind::ImMessage,
+            id,
+        };
+        // Пока живо: автор и участник читают.
+        for u in [&who, &petrov] {
+            w.ctx
+                .attachments
+                .authorize(read(m1), u, Intent::Read)
+                .await
+                .expect("живое доступно");
+        }
+        // Второе сообщение удаляется до выхода Петрова, затем он выходит, затем удаляется первое.
+        let (conv, p) = (w.conv, w.petrov);
+        // До выхода: удаление не выше left_seq (rev остаётся в окне, снимок не нужен).
+        w.ctx
+            .writer
+            .execute(move |conn| {
+                conn.execute(
+                    "UPDATE im_messages SET deleted_at_utc = 1700000040 WHERE id = ?1",
+                    [m2],
+                )
+                .map_err(map_rusqlite)?;
+                Ok(())
+            })
+            .await
+            .expect("delete before leave");
+        w.ctx
+            .writer
+            .execute(move |conn| {
+                let last: i64 = conn
+                    .query_row(
+                        "SELECT last_seq FROM im_conversations WHERE id = ?1",
+                        [conv],
+                        |r| r.get(0),
+                    )
+                    .map_err(map_rusqlite)?;
+                conn.execute(
+                    "UPDATE im_members SET left_at_utc = 1700000060, left_seq = ?3 \
+                     WHERE conversation_id = ?1 AND user_id = ?2",
+                    rusqlite::params![conv, p, last],
+                )
+                .map_err(map_rusqlite)?;
+                Ok(())
+            })
+            .await
+            .expect("leave");
+        // После выхода: снимок прежнего состояния и подъём rev выше left_seq.
+        w.ctx
+            .writer
+            .execute(move |conn| {
+                use trackly_infra::repos::im_sqlite::SqliteImRepository;
+                SqliteImRepository.snapshot_message_revision_on(conn, m1, 1_700_000_070)?;
+                conn.execute(
+                    "UPDATE im_messages SET deleted_at_utc = 1700000100, rev = 1000 + id \
+                     WHERE id = ?1",
+                    [m1],
+                )
+                .map_err(map_rusqlite)?;
+                Ok(())
+            })
+            .await
+            .expect("delete after leave");
+        // Текущему участнику (автору) файл удалённого недоступен.
+        for m in [m1, m2] {
+            let e = w
+                .ctx
+                .attachments
+                .authorize(read(m), &who, Intent::Read)
+                .await;
+            assert!(e.is_err(), "удалённое недоступно участнику: {m}");
+        }
+        // Вышедший: удалённое после выхода (m1) доступно, удалённое до выхода (m2) - нет.
+        w.ctx
+            .attachments
+            .authorize(read(m1), &petrov, Intent::Read)
+            .await
+            .expect("D-30: удаление после выхода не видно");
+        assert!(w
+            .ctx
+            .attachments
+            .authorize(read(m2), &petrov, Intent::Read)
+            .await
+            .is_err());
+        // Строка вложения остаётся на сервере.
+        assert!(!state(&w.ctx, a1).await.2, "строка вложения жива");
+    })
+}

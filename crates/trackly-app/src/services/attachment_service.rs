@@ -259,8 +259,22 @@ fn authorize_im(
                 (Some(_), None) => return Err(AppError::Forbidden),
                 (None, _) => None,
             };
-            let w = member_window(member.visible_from_seq, left_seq);
-            if !repo.message_in_window_on(conn, msg.conversation_id, msg.id, &w)? {
+            // D-08/D-30: файл удалённого сообщения не выдаётся. Текущему участнику - по
+            // строке; вышедшему - по снимку на `left_seq` (удаление после выхода он не видит,
+            // файл ему по-прежнему выдаётся; строки вложений остаются на сервере).
+            let visible = match left_seq {
+                Some(hi) => {
+                    let mut w = member_window(member.visible_from_seq, Some(hi));
+                    w.max_rev = None;
+                    repo.message_in_window_on(conn, msg.conversation_id, msg.id, &w)?
+                        && !repo.left_effective_on(conn, msg.clone(), hi)?.deleted
+                }
+                None => {
+                    let w = member_window(member.visible_from_seq, None);
+                    repo.message_live_in_window_on(conn, msg.conversation_id, msg.id, &w)?
+                }
+            };
+            if !visible {
                 return Err(AppError::Forbidden);
             }
             Ok(Perms {

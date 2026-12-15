@@ -21,6 +21,8 @@ mod im_caller_active;
 mod im_doc_xss;
 #[path = "../im_drafts.rs"]
 mod im_drafts;
+#[path = "../im_dto_golden.rs"]
+mod im_dto_golden;
 #[path = "../im_emoji_recent.rs"]
 mod im_emoji_recent;
 #[path = "../im_hide.rs"]
