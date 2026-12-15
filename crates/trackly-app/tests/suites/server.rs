@@ -17,6 +17,8 @@ mod graceful_shutdown_drain;
 mod im_author_role;
 #[path = "../im_caller_active.rs"]
 mod im_caller_active;
+#[path = "../im_delete.rs"]
+mod im_delete;
 #[path = "../im_doc_xss.rs"]
 mod im_doc_xss;
 #[path = "../im_drafts.rs"]
@@ -61,6 +63,8 @@ mod im_text_hygiene;
 mod im_unread;
 #[path = "../im_user_disable.rs"]
 mod im_user_disable;
+#[path = "../im_visibility.rs"]
+mod im_visibility;
 #[path = "../im_ws_fanout.rs"]
 mod im_ws_fanout;
 #[path = "../link_admin.rs"]
