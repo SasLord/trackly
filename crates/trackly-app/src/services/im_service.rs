@@ -15,8 +15,8 @@ use trackly_core::domain::chat::normalize_text;
 use trackly_core::domain::im::{
     body_doc_json, can_post_in, clamp_page_limit, is_valid_client_id, media_preview, member_window,
     name_matches, read_only_reason, validate_emoji, VisibleWindow, ADD_MEMBERS_MAX_PER_OP,
-    EMPTY_DOC_JSON, IM_MAX_TEXT_CHARS, PEOPLE_SEARCH_LIMIT_DEFAULT, PEOPLE_SEARCH_LIMIT_MAX,
-    PINS_MAX, PIN_LIMIT_MESSAGE, SYNC_RELOAD_THRESHOLD,
+    EMPTY_DOC_JSON, FORWARD_MAX_TARGETS, IM_MAX_TEXT_CHARS, PEOPLE_SEARCH_LIMIT_DEFAULT,
+    PEOPLE_SEARCH_LIMIT_MAX, PINS_MAX, PIN_LIMIT_MESSAGE, SYNC_RELOAD_THRESHOLD,
 };
 use trackly_core::domain::im_doc::{self, relabel_mentions, validate_doc, MentionKind};
 use trackly_core::error::AppError;
@@ -33,11 +33,12 @@ use super::im_hub::{ImHub, ImSignal};
 use crate::dto::im::{
     ImConversationDto, ImDeleteRequestDto, ImDraftDto, ImDraftListResponseDto,
     ImDraftPutRequestDto, ImDraftPutResponseDto, ImEditRequestDto, ImEmojiRecentDto,
-    ImEmojiUseRequestDto, ImForwardedFromDto, ImHistoryRequestDto, ImHistoryResponseDto,
-    ImLastMessageDto, ImListResponseDto, ImMemberDto, ImMessageAttachmentDto, ImMessageDto,
-    ImMessagePinRequestDto, ImPersonDto, ImPinResponseDto, ImPinnedMessageDto, ImReactRequestDto,
-    ImReplyToDto, ImSendOutcomeDto, ImSendRequestDto, ImSyncConversationDto, ImSyncRequestDto,
-    ImSyncResponseDto, LinkPrefsDto, LinkPrefsSetRequestDto,
+    ImEmojiUseRequestDto, ImForwardRequestDto, ImForwardResponseDto, ImForwardResultDto,
+    ImForwardedFromDto, ImHistoryRequestDto, ImHistoryResponseDto, ImLastMessageDto,
+    ImListResponseDto, ImMemberDto, ImMessageAttachmentDto, ImMessageDto, ImMessagePinRequestDto,
+    ImPersonDto, ImPinResponseDto, ImPinnedMessageDto, ImReactRequestDto, ImReplyToDto,
+    ImSendOutcomeDto, ImSendRequestDto, ImSyncConversationDto, ImSyncRequestDto, ImSyncResponseDto,
+    LinkPrefsDto, LinkPrefsSetRequestDto,
 };
 
 /// Не более стольких курсоров учитывается в одном sync (T-43-04-05).
@@ -716,6 +717,16 @@ fn require_can_write_on(
     }
 }
 
+/// Текст отказа цели пересылки: без содержимого и внутренних деталей.
+fn forward_error_text(e: &AppError) -> &'static str {
+    match e {
+        AppError::Forbidden => "В эту беседу нельзя писать",
+        AppError::NotFound { .. } => "Беседа не найдена",
+        AppError::Validation { .. } => "Сообщение нельзя переслать",
+        _ => "Не удалось переслать",
+    }
+}
+
 #[derive(Clone)]
 pub struct ImService {
     pub writer: Arc<WriterHandle>,
@@ -1223,6 +1234,168 @@ impl ImService {
             });
         }
         Ok(pinned)
+    }
+
+    /// MOP-06: пересылка сообщения в несколько бесед (D-18..D-23). Источник читается как
+    /// эффективное для вызывающего содержимое; право записи в источнике не требуется
+    /// (D-23). Каждая цель - в своём SAVEPOINT: отказ одной не откатывает остальные.
+    /// Сигнал - по одному на каждую успешную не-replay цель, после коммита.
+    pub async fn forward(
+        &self,
+        caller: &Identity,
+        req: &ImForwardRequestDto,
+    ) -> Result<ImForwardResponseDto, AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        if req.targets.is_empty() || req.targets.len() > FORWARD_MAX_TARGETS * 10 {
+            return Err(validation("targets", "недопустимое число бесед"));
+        }
+        let mut targets: Vec<(i64, String)> = Vec::new();
+        for t in &req.targets {
+            if !targets.iter().any(|(c, _)| *c == t.conversation_id) {
+                targets.push((t.conversation_id, t.client_msg_id.clone()));
+            }
+        }
+        if targets.len() > FORWARD_MAX_TARGETS {
+            return Err(validation("targets", "слишком много бесед"));
+        }
+        let source_conv = req.source_conversation_id;
+        let message_id = req.message_id;
+        let repo = self.repo.clone();
+        let now = self.clock.unix_seconds();
+
+        type Done = (i64, Result<(ImMessageRow, bool, Vec<i64>), AppError>);
+        let done: Vec<Done> = self
+            .writer
+            .execute(move |conn| {
+                let mut tx = conn.transaction().map_err(map_rusqlite)?;
+                im_ops::require_active_caller_on(&tx, user_id)?;
+                let not_found = || AppError::NotFound {
+                    entity: "im_message",
+                    id: message_id,
+                };
+                let src_member = repo
+                    .member_row_on(&tx, source_conv, user_id)?
+                    .ok_or_else(not_found)?;
+                let left = src_member
+                    .left_seq
+                    .filter(|_| src_member.left_at_utc.is_some());
+                let w = member_window(src_member.visible_from_seq, left);
+                let src = visible_original(&repo, &tx, message_id, source_conv, &w)?
+                    .ok_or_else(not_found)?;
+                if src.deleted {
+                    return Err(not_found());
+                }
+                if src.kind != "text" {
+                    return Err(AppError::Forbidden);
+                }
+                let author_name = match src.author_user_id {
+                    Some(a) => repo.user_names_on(&tx, &[a])?.remove(&a),
+                    None => None,
+                }
+                .unwrap_or_default();
+                let mut out: Vec<Done> = Vec::new();
+                for (target, client_id) in &targets {
+                    let sp = tx.savepoint().map_err(map_rusqlite)?;
+                    let step = (|| -> Result<(ImMessageRow, bool, Vec<i64>), AppError> {
+                        if !is_valid_client_id(client_id) {
+                            return Err(validation("client_msg_id", "недопустимый идентификатор"));
+                        }
+                        let member = repo.member_row_on(&sp, *target, user_id)?.ok_or(
+                            AppError::NotFound {
+                                entity: "im_conversation",
+                                id: *target,
+                            },
+                        )?;
+                        // Replay раньше права записи, как в send_request (D-11).
+                        if repo
+                            .find_by_client_id_on(&sp, *target, user_id, client_id)?
+                            .is_none()
+                        {
+                            require_can_write_on(&sp, &repo, *target, &member, user_id)?;
+                        }
+                        let copy = im_ops::forward_copy_on(
+                            &sp,
+                            &src,
+                            &author_name,
+                            *target,
+                            user_id,
+                            client_id,
+                            now,
+                        )?;
+                        let recipients = repo.active_member_ids_on(&sp, *target)?;
+                        Ok((copy.row, copy.replay, recipients))
+                    })();
+                    match step {
+                        Ok(v) => {
+                            sp.commit().map_err(map_rusqlite)?;
+                            out.push((*target, Ok(v)));
+                        }
+                        Err(e) => {
+                            drop(sp);
+                            out.push((*target, Err(e)));
+                        }
+                    }
+                }
+                tx.commit().map_err(map_rusqlite)?;
+                Ok(out)
+            })
+            .await?;
+
+        let dtos = {
+            let repo = self.repo.clone();
+            let readers = self.readers.clone();
+            let ok_rows: Vec<ImMessageRow> = done
+                .iter()
+                .filter_map(|(_, r)| r.as_ref().ok().map(|(row, _, _)| row.clone()))
+                .collect();
+            tokio::task::spawn_blocking(move || {
+                let conn = readers.acquire();
+                let mut out: HashMap<i64, ImMessageDto> = HashMap::new();
+                for row in &ok_rows {
+                    let m = repo
+                        .member_row_on(&conn, row.conversation_id, user_id)?
+                        .ok_or(AppError::Forbidden)?;
+                    let left = m.left_seq.filter(|_| m.left_at_utc.is_some());
+                    let w = member_window(m.visible_from_seq, left);
+                    let mut v = build_dtos_on(&repo, &conn, user_id, &w, &[row])?;
+                    out.insert(row.conversation_id, v.remove(0));
+                }
+                Ok::<_, AppError>(out)
+            })
+            .await
+            .map_err(internal)??
+        };
+        let mut results = Vec::with_capacity(done.len());
+        for (target, r) in done {
+            match r {
+                Ok((row, replay, recipients)) => {
+                    if !replay {
+                        self.publish_effect(&ImEffect {
+                            conversation_id: target,
+                            rev: row.rev,
+                            recipients,
+                        });
+                    }
+                    results.push(ImForwardResultDto {
+                        conversation_id: target,
+                        ok: true,
+                        replay,
+                        message: dtos.get(&target).cloned(),
+                        error: None,
+                    });
+                }
+                Err(e) => results.push(ImForwardResultDto {
+                    conversation_id: target,
+                    ok: false,
+                    replay: false,
+                    message: None,
+                    error: Some(forward_error_text(&e).to_string()),
+                }),
+            }
+        }
+        Ok(ImForwardResponseDto { results })
     }
 
     /// Единственное место публикации сигналов мутаторов состава: вызывать только

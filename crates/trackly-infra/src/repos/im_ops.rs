@@ -1169,3 +1169,122 @@ pub fn pin_message_on(
     )?;
     Ok(PinOutcome { changed: true })
 }
+
+/// Итог пересылки в одну беседу.
+#[derive(Debug, Clone)]
+pub struct ForwardCopy {
+    /// Строка копии (или прежняя при повторе).
+    pub row: super::im_sqlite::ImMessageRow,
+    /// `true` - копия с таким `client_msg_id` уже была, ничего не записано.
+    pub replay: bool,
+}
+
+/// Живые вложения сообщения-источника копируются новыми строками `attachments` с тем
+/// же `content_hash` (D-21). Родитель ставится позже, когда известен id копии.
+/// Возвращает карту «старый id -> новый id».
+fn copy_attachments_on(
+    conn: &Connection,
+    src_message_id: i64,
+    caller: i64,
+    now: i64,
+) -> Result<std::collections::HashMap<i64, i64>, AppError> {
+    let mut st = conn
+        .prepare(
+            "SELECT id, original_name, mime, size_bytes, content_hash FROM attachments \
+             WHERE parent_kind = 'im_message' AND parent_id = ?1 AND deleted_at_utc IS NULL \
+             ORDER BY id",
+        )
+        .map_err(map_rusqlite)?;
+    let src: Vec<(i64, String, String, i64, String)> = st
+        .query_map([src_message_id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })
+        .map_err(map_rusqlite)?
+        .collect::<Result<_, _>>()
+        .map_err(map_rusqlite)?;
+    let mut map = std::collections::HashMap::new();
+    for (old, name, mime, size, hash) in src {
+        conn.execute(
+            "INSERT INTO attachments (parent_kind, parent_id, original_name, mime, size_bytes, \
+             content_hash, uploaded_by_user_id, created_at_utc) \
+             VALUES ('im_message', 0, ?1, ?2, ?3, ?4, ?5, ?6)",
+            params![name, mime, size, hash, caller, now],
+        )
+        .map_err(map_rusqlite)?;
+        map.insert(old, conn.last_insert_rowid());
+    }
+    Ok(map)
+}
+
+/// MOP-06, D-19..D-22: независимая копия сообщения в беседу `target_conv`.
+///
+/// `src` - ЭФФЕКТИВНОЕ для вызывающего содержимое источника (окно и снимок на
+/// `left_seq` уже применены сервисом). `fwd_author_*` - исходный автор: у уже
+/// пересланного сообщения остаётся прежним, вложенности нет. Упоминания не
+/// пересчитываются и права на «@все» не проверяются: копия инертна (D-22), признак -
+/// `fwd_author_user_id IS NOT NULL` либо непустое `fwd_author_name`.
+/// Проверка права записи в цель - на вызывающем.
+#[allow(clippy::too_many_arguments)]
+pub fn forward_copy_on(
+    conn: &Connection,
+    src: &super::im_sqlite::ImMessageRow,
+    src_author_name: &str,
+    target_conv: i64,
+    caller_id: i64,
+    client_msg_id: &str,
+    now: i64,
+) -> Result<ForwardCopy, AppError> {
+    let repo = SqliteImRepository;
+    let new_row = |id: i64| -> Result<super::im_sqlite::ImMessageRow, AppError> {
+        repo.get_message_on(conn, id)?.ok_or(AppError::NotFound {
+            entity: "im_message",
+            id,
+        })
+    };
+    if let Some(existing) =
+        repo.find_by_client_id_on(conn, target_conv, caller_id, client_msg_id)?
+    {
+        return Ok(ForwardCopy {
+            row: existing,
+            replay: true,
+        });
+    }
+    let map = copy_attachments_on(conn, src.id, caller_id, now)?;
+    let remapped = trackly_core::domain::im_doc::remap_attachment_ids(&src.body_json, &|id| {
+        map.get(&id).copied()
+    })
+    .map_err(|_| validation("doc", "вложение недоступно"))?;
+    let (fwd_user, fwd_name): (Option<i64>, String) = match &src.fwd_author_name {
+        Some(n) => (src.fwd_author_user_id, n.clone()),
+        None => (src.author_user_id, src_author_name.to_string()),
+    };
+    let seq = repo.bump_last_seq_on(conn, target_conv)?;
+    let id = repo.insert_message_on(
+        conn,
+        &ImMessageNew {
+            conversation_id: target_conv,
+            seq,
+            rev: seq,
+            kind: "text",
+            author_user_id: Some(caller_id),
+            client_msg_id: Some(client_msg_id),
+            body_json: &remapped.canonical_json,
+            body_text: &remapped.plain_text,
+            created_at_utc: now,
+            fwd_author_user_id: fwd_user,
+            fwd_author_name: Some(&fwd_name),
+        },
+    )?;
+    for new_id in map.values() {
+        conn.execute(
+            "UPDATE attachments SET parent_id = ?1 \
+             WHERE id = ?2 AND parent_kind = 'im_message' AND parent_id = 0",
+            params![id, new_id],
+        )
+        .map_err(map_rusqlite)?;
+    }
+    Ok(ForwardCopy {
+        row: new_row(id)?,
+        replay: false,
+    })
+}
