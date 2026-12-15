@@ -9,6 +9,7 @@ import { rejectLine } from '@trackly/attachments/rejectText';
 import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
 import { checkAddFiles } from '../policies/attachmentLimits';
 import { fetchDraftFiles } from './draftFilesApi';
+import { clearEditReserve, isReservedForEdit } from './editReserve';
 import type { DraftFileChip } from '../types';
 import { subscribeResync } from './realtime.svelte';
 
@@ -36,6 +37,7 @@ registerUserScopedReset(() => {
   activeConversation = null;
   queue.length = 0;
   retryFiles.clear();
+  clearEditReserve();
 });
 
 function chipsOf(conv: number): DraftFileChip[] {
@@ -106,7 +108,7 @@ export async function refreshDraftFiles(conversationId: number): Promise<void> {
     const local = chipsOf(conversationId).filter((c) => c.state !== 'ready');
     const pendingIds = new Set(local.map((c) => c.attachmentId).filter((x) => x !== null));
     const ready: DraftFileChip[] = dto.items
-      .filter((a) => !pendingIds.has(a.id))
+      .filter((a) => !pendingIds.has(a.id) && !isReservedForEdit(a.id))
       .map((a) => ({
         key: `srv-${a.id}`,
         attachmentId: a.id,

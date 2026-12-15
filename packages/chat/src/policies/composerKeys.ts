@@ -27,13 +27,19 @@ export interface ComposerKeyContext {
   inList: boolean;
   inCodeBlock: boolean;
   suggestOpen: boolean;
+  /** Фаза 50 (D-03): идёт правка сообщения. */
+  editing?: boolean;
+  /** Фаза 50 (D-03): поле ввода пусто. */
+  fieldEmpty?: boolean;
 }
 
 /**
  * `continue` — Enter обрабатывает сам редактор (панель «Aa» открыта);
  * `suggest` — клавишу обрабатывает список подсказок (@, :, эмодзи);
  * `newlineInCode` — перевод строки внутри блока кода (штатный Shift+Enter вышел бы из блока);
- * `splitItem` — новый пункт списка (панель закрыта, Shift+Enter).
+ * `splitItem` — новый пункт списка (панель закрыта, Shift+Enter);
+ * `editLast` — ↑ в пустом поле: правка последнего своего сообщения (D-03);
+ * `cancelEdit` — Esc в режиме правки (D-03).
  */
 export type ComposerKeyAction =
   | 'send'
@@ -42,7 +48,9 @@ export type ComposerKeyAction =
   | 'continue'
   | 'suggest'
   | 'newlineInCode'
-  | 'splitItem';
+  | 'splitItem'
+  | 'editLast'
+  | 'cancelEdit';
 
 const SUGGEST_KEYS = new Set(['Enter', 'Tab', 'Escape', 'ArrowUp', 'ArrowDown']);
 
@@ -58,6 +66,20 @@ export function composerKeyAction(
 ): ComposerKeyAction {
   if (ctx?.suggestOpen && SUGGEST_KEYS.has(e.key) && !e.isComposing && e.keyCode !== 229)
     return 'suggest';
+  if (ctx?.editing && e.key === 'Escape' && !e.isComposing && e.keyCode !== 229)
+    return 'cancelEdit';
+  if (
+    ctx !== undefined &&
+    ctx.editing !== true &&
+    ctx.fieldEmpty === true &&
+    e.key === 'ArrowUp' &&
+    !e.shiftKey &&
+    !e.ctrlKey &&
+    !e.metaKey &&
+    !e.isComposing &&
+    e.keyCode !== 229
+  )
+    return 'editLast';
   if (e.key !== 'Enter') return 'none';
   if (e.isComposing || e.keyCode === 229) return 'none';
   if (ctx !== undefined) {

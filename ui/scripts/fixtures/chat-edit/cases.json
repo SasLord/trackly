@@ -1,0 +1,139 @@
+{
+  "lastEditable": [
+    {
+      "name": "последнее своё текстовое",
+      "messages": [
+        { "id": 1, "kind": "text", "isOwn": true },
+        { "id": 2, "kind": "text", "isOwn": true },
+        { "id": 3, "kind": "text", "isOwn": false }
+      ],
+      "want": 2
+    },
+    {
+      "name": "удалённое и системное пропускаются",
+      "messages": [
+        { "id": 1, "kind": "text", "isOwn": true },
+        { "id": 2, "kind": "text", "isOwn": true, "deleted": true },
+        { "id": 3, "kind": "system", "isOwn": true }
+      ],
+      "want": 1
+    },
+    {
+      "name": "неотправленное пропускается",
+      "messages": [
+        { "id": 1, "kind": "text", "isOwn": true },
+        { "id": 2, "kind": "text", "isOwn": true, "pending": true }
+      ],
+      "want": 1
+    },
+    {
+      "name": "только чужие",
+      "messages": [{ "id": 1, "kind": "text", "isOwn": false }],
+      "want": null
+    },
+    { "name": "пустая лента", "messages": [], "want": null }
+  ],
+  "keys": [
+    {
+      "name": "стрелка вверх в пустом поле",
+      "key": "ArrowUp",
+      "editing": false,
+      "fieldEmpty": true,
+      "want": "startEditLast"
+    },
+    {
+      "name": "стрелка вверх в непустом поле",
+      "key": "ArrowUp",
+      "editing": false,
+      "fieldEmpty": false,
+      "want": "none"
+    },
+    {
+      "name": "стрелка вверх в правке",
+      "key": "ArrowUp",
+      "editing": true,
+      "fieldEmpty": true,
+      "want": "none"
+    },
+    {
+      "name": "Esc в правке",
+      "key": "Escape",
+      "editing": true,
+      "fieldEmpty": false,
+      "want": "cancelEdit"
+    },
+    {
+      "name": "Esc вне правки",
+      "key": "Escape",
+      "editing": false,
+      "fieldEmpty": true,
+      "want": "none"
+    }
+  ],
+  "composerKeys": [
+    {
+      "name": "ArrowUp в пустом поле",
+      "e": { "key": "ArrowUp", "shiftKey": false, "isComposing": false },
+      "ctx": { "editing": false, "fieldEmpty": true },
+      "want": "editLast"
+    },
+    {
+      "name": "ArrowUp в непустом поле",
+      "e": { "key": "ArrowUp", "shiftKey": false, "isComposing": false },
+      "ctx": { "editing": false, "fieldEmpty": false },
+      "want": "none"
+    },
+    {
+      "name": "ArrowUp при открытых подсказках",
+      "e": { "key": "ArrowUp", "shiftKey": false, "isComposing": false },
+      "ctx": { "editing": false, "fieldEmpty": true, "suggestOpen": true },
+      "want": "suggest"
+    },
+    {
+      "name": "ArrowUp при композиции IME",
+      "e": { "key": "ArrowUp", "shiftKey": false, "isComposing": true },
+      "ctx": { "editing": false, "fieldEmpty": true },
+      "want": "none"
+    },
+    {
+      "name": "Esc в правке",
+      "e": { "key": "Escape", "shiftKey": false, "isComposing": false },
+      "ctx": { "editing": true, "fieldEmpty": false },
+      "want": "cancelEdit"
+    },
+    {
+      "name": "Esc вне правки",
+      "e": { "key": "Escape", "shiftKey": false, "isComposing": false },
+      "ctx": { "editing": false, "fieldEmpty": true },
+      "want": "none"
+    },
+    {
+      "name": "Enter в правке отправляет (сохраняет)",
+      "e": { "key": "Enter", "shiftKey": false, "isComposing": false },
+      "ctx": { "editing": true, "fieldEmpty": false },
+      "want": "send"
+    }
+  ],
+  "save": [
+    { "name": "пусто", "body": "", "chips": 0, "want": false, "reason": "empty" },
+    { "name": "пробелы", "body": "   ", "chips": 0, "want": false, "reason": "empty" },
+    { "name": "текст", "body": "Привет", "chips": 0, "want": true, "reason": null },
+    { "name": "только файл", "body": "", "chips": 1, "want": true, "reason": null },
+    {
+      "name": "живой документ отвергнут",
+      "body": "Привет",
+      "chips": 0,
+      "liveInvalid": true,
+      "want": false,
+      "reason": "invalid"
+    },
+    {
+      "name": "длиннее лимита",
+      "body": "Привет",
+      "chips": 0,
+      "plainLen": 20001,
+      "want": false,
+      "reason": "invalid"
+    }
+  ]
+}

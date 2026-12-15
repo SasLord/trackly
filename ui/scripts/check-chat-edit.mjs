@@ -1,0 +1,415 @@
+#!/usr/bin/env node
+// [check-chat-edit] Гейт правки сообщения (Фаза 50, план 09; MOP-01, D-01..D-04; угроза T-50-28
+// брошенные файлы правки). Исполняет НАСТОЯЩИЕ editPolicy.ts, composerKeys.ts, edit.svelte.ts,
+// draftFiles.svelte.ts, messages.svelte.ts через _rune-harness; заглушены только
+// @trackly/transport/ws, @trackly/attachments/api и host.call. Данные — fixtures/chat-edit/cases.json
+// (вымышленные).
+//
+//   [E1] lastEditable: последнее своё текстовое; чужие, удалённые, системные, неотправленные
+//        пропускаются; править нечего — null;
+//   [E2] editActionForKey и composerKeyAction: ↑ в пустом поле без правки открывает правку (не в
+//        непустом, не при подсказках, не при IME), Esc в правке отменяет, вне правки — прежнее;
+//   [E3] canSave/saveBlockReason: пусто — «empty» (подсказка §9.8), только файлы — можно;
+//   [E4] store: startEdit берёт тело и вложения сообщения, чужое/удалённое не принимает; чипы
+//        правки отдельно от черновика беседы;
+//   [E5] saveEdit: im_edit с conversationId, messageId и документом; результат влит в ленту
+//        (цитаты ответов обновляет requoteReplies), режим сброшен; ошибка: режим остаётся;
+//   [E6] cancelEdit удаляет на сервере только файлы, загруженные для правки (T-50-28); вложение
+//        самого сообщения не трогается; загруженные для правки не попадают в чипы черновика;
+//   [E7] приход deleted=true для редактируемого сообщения сбрасывает правку без вызова im_edit.
+// Ограничение: настоящая сеть, редактор и фокус — только в приложении (UNVERIFIED до UAT).
+//
+// Usage: node scripts/check-chat-edit.mjs [--selftest]
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { gateMain, installHarness, pkgUrl, until, UI } from './_rune-harness.mjs';
+
+const TAG = '[check-chat-edit]';
+const POL = '../../packages/chat/src/policies/editPolicy.ts';
+const KEY = '../../packages/chat/src/policies/composerKeys.ts';
+const EDS = '../../packages/chat/src/stores/edit.svelte.ts';
+const DFS = '../../packages/chat/src/stores/draftFiles.svelte.ts';
+const MSG = '../../packages/chat/src/stores/messages.svelte.ts';
+
+const STUBS = {
+  '@trackly/transport/ws': `export function onWsEvent(h) { const s = globalThis.__h.ws; s.add(h); return () => s.delete(h); }
+  export function onWsResync(h) { const s = globalThis.__h.resync; s.add(h); return () => s.delete(h); }`,
+  '@trackly/attachments/api': `const H = () => globalThis.__h;
+  export const attachments = {
+    getLimit: async () => ({ maxBytes: 1000000 }),
+    remove: async (id) => { H().removed.push(id); },
+    list: async () => ({ items: H().serverList, maxSizeBytes: 1000000 }),
+  };
+  export function uploadAttachment(kind, conv, file) {
+    return new Promise((resolve) => H().uploads.push({ kind, conv, file, resolve }));
+  }`,
+};
+
+const wire = (text) =>
+  JSON.stringify({
+    doc: {
+      content: [{ content: [{ text, type: 'text' }], type: 'paragraph' }],
+      type: 'doc',
+    },
+    v: 1,
+  });
+
+const msg = (o) => ({
+  conversationId: 1,
+  kind: 'text',
+  authorUserId: 2,
+  clientMsgId: null,
+  isOwn: false,
+  bodyJson: '{}',
+  bodyText: '',
+  createdAtUtc: 0,
+  rev: 1,
+  ...o,
+});
+
+async function runCases(overrides) {
+  const fx = JSON.parse(
+    fs.readFileSync(path.join(UI, 'scripts/fixtures/chat-edit/cases.json'), 'utf8'),
+  );
+  const H = {
+    ws: new Set(),
+    resync: new Set(),
+    calls: [],
+    handlers: {},
+    removed: [],
+    uploads: [],
+    serverList: [],
+  };
+  globalThis.__h = H;
+  installHarness({ stubs: STUBS, overrides });
+  const hostMod = await import(pkgUrl('chat', 'host.ts'));
+  hostMod.setChatHost({
+    call: async (n, a) => {
+      H.calls.push({ n, a });
+      const h = H.handlers[n];
+      if (!h) throw new Error('нет обработчика ' + n);
+      return h(a);
+    },
+    userId: () => 1,
+    now: () => 0,
+  });
+  const pol = await import(pkgUrl('chat', 'policies/editPolicy.ts'));
+  const keys = await import(pkgUrl('chat', 'policies/composerKeys.ts'));
+  const bad = [];
+  const eq = (code, name, got, want) => {
+    if (JSON.stringify(got) !== JSON.stringify(want))
+      bad.push(`[${code}] ${name}: ${JSON.stringify(got)} != ${JSON.stringify(want)}`);
+  };
+  const expect = (code, cond, text) => {
+    if (!cond) bad.push(`[${code}] ${text}`);
+  };
+
+  for (const c of fx.lastEditable)
+    eq('E1', c.name, pol.lastEditable(c.messages)?.id ?? null, c.want);
+  for (const c of fx.keys)
+    eq(
+      'E2',
+      `editActionForKey: ${c.name}`,
+      pol.editActionForKey(c.key, { editing: c.editing, fieldEmpty: c.fieldEmpty }),
+      c.want,
+    );
+  for (const c of fx.composerKeys) {
+    const ctx = {
+      toolbarOpen: false,
+      inList: false,
+      inCodeBlock: false,
+      suggestOpen: false,
+      ...c.ctx,
+    };
+    eq('E2', `composerKeyAction: ${c.name}`, keys.composerKeyAction(c.e, ctx), c.want);
+  }
+  for (const c of fx.save) {
+    eq(
+      'E3',
+      `canSave: ${c.name}`,
+      pol.canSave(c.body, c.chips, c.plainLen, c.liveInvalid === true),
+      c.want,
+    );
+    eq(
+      'E3',
+      `saveBlockReason: ${c.name}`,
+      pol.saveBlockReason(c.body, c.chips, c.plainLen, c.liveInvalid === true),
+      c.reason,
+    );
+  }
+
+  // ---- store ----
+  const scoped = await import(pkgUrl('kit', 'stores/userScoped.svelte.ts'));
+  const cs = await import(pkgUrl('chat', 'stores/conversations.svelte.ts'));
+  const ms = await import(pkgUrl('chat', 'stores/messages.svelte.ts'));
+  const ed = await import(pkgUrl('chat', 'stores/edit.svelte.ts'));
+  const df = await import(pkgUrl('chat', 'stores/draftFiles.svelte.ts'));
+  const toast = await import(pkgUrl('chat', 'toast.svelte.ts'));
+  const callsOf = (n) => H.calls.filter((c) => c.n === n);
+  const reset = () => {
+    scoped.resetUserScoped();
+    H.calls = [];
+    H.handlers = {};
+    H.removed = [];
+    H.uploads = [];
+    H.serverList = [];
+  };
+  const att = (id) => ({ id, name: `f${id}.txt`, mime: 'text/plain', size: 10, hasThumb: false });
+  const own = msg({
+    id: 5,
+    seq: 5,
+    isOwn: true,
+    bodyJson: wire('Привет'),
+    bodyText: 'Привет',
+    attachments: [att(7)],
+  });
+  const reply = msg({
+    id: 6,
+    seq: 6,
+    replyToId: 5,
+    replyTo: { id: 5, seq: 5, available: true, authorFullName: 'Иванов И.И.', preview: 'Привет' },
+  });
+  const open = async () => {
+    reset();
+    cs.upsertConversation({
+      id: 1,
+      kind: 'dialog',
+      title: null,
+      lastSeq: 6,
+      lastReadSeq: 6,
+      readOnly: false,
+      leftSeq: null,
+      unreadCount: 0,
+      memberNames: ['Иванов И.И.', 'Петров П.П.'],
+    });
+    H.handlers.im_history = () => ({ messages: [own, reply], hasOlder: false, hasNewer: false });
+    await ms.openConversation(1);
+  };
+
+  // E4
+  await open();
+  expect('E4', ed.startEdit(msg({ id: 9, seq: 9, isOwn: false })) === false, 'чужое принято');
+  expect(
+    'E4',
+    ed.startEdit(msg({ id: 9, seq: 9, isOwn: true, deleted: true })) === false,
+    'удалённое принято',
+  );
+  expect('E4', ed.chatEdit.messageId === null, 'после отказов режим включён');
+  expect('E4', ed.startEdit(own) === true, 'своё не принято');
+  expect('E4', ed.isEditing(1) && !ed.isEditing(2), 'isEditing по беседе');
+  expect('E4', ed.chatEdit.body === own.bodyJson, `тело правки: ${ed.chatEdit.body}`);
+  expect(
+    'E4',
+    ed.chatEdit.files.length === 1 && ed.chatEdit.files[0].attachmentId === 7,
+    'вложение сообщения не стало чипом правки',
+  );
+  expect(
+    'E4',
+    (df.chatDraftFiles.byConversation[1] ?? []).length === 0,
+    'чипы правки попали в черновик',
+  );
+
+  // E5: сохранение
+  H.handlers.im_edit = (a) =>
+    msg({
+      id: 5,
+      seq: 5,
+      rev: 3,
+      isOwn: true,
+      bodyJson: a.doc,
+      bodyText: 'Новый текст',
+      editedAtUtc: 9,
+      attachments: [att(7)],
+    });
+  ed.setEditBody(wire('Новый текст'));
+  const ok = await ed.saveEdit();
+  const ec = callsOf('im_edit');
+  expect('E5', ok === true && ec.length === 1, `saveEdit: ${ok}, вызовов ${ec.length}`);
+  expect(
+    'E5',
+    ec[0]?.a.conversationId === 1 && ec[0]?.a.messageId === 5 && typeof ec[0]?.a.doc === 'string',
+    `аргументы: ${JSON.stringify(ec[0]?.a)}`,
+  );
+  expect('E5', (ec[0]?.a.doc ?? '').includes('Новый текст'), 'в документе нет нового текста');
+  expect('E5', (ec[0]?.a.doc ?? '').includes('"attachmentId":7'), 'вложение 7 не дописано блоком');
+  expect('E5', ed.chatEdit.messageId === null, 'режим не сброшен после сохранения');
+  const items = ms.chatMessages.items;
+  expect(
+    'E5',
+    items.find((m) => m.id === 5)?.bodyText === 'Новый текст',
+    'правка не влита в ленту',
+  );
+  expect(
+    'E5',
+    items.find((m) => m.id === 6)?.replyTo?.preview === 'Новый текст',
+    `цитата ответа не обновилась: ${items.find((m) => m.id === 6)?.replyTo?.preview}`,
+  );
+
+  await open();
+  ed.startEdit(own);
+  H.handlers.im_edit = () => {
+    throw new Error('boom');
+  };
+  toast.chatToasts.items = [];
+  const ok2 = await ed.saveEdit();
+  expect('E5', ok2 === false && ed.chatEdit.messageId === 5, 'при ошибке режим не остался');
+  expect('E5', ed.chatEdit.saving === false, 'saving завис после ошибки');
+  expect('E5', toast.chatToasts.items.length === 1, 'нет тоста ошибки');
+
+  // E6: отмена
+  await open();
+  ed.startEdit(own);
+  await ed.addEditFiles([{ name: 'new.txt', size: 10, type: 'text/plain' }]);
+  await until(() => H.uploads.length === 1);
+  expect(
+    'E6',
+    H.uploads[0]?.kind === 'im_draft' && H.uploads[0]?.conv === 1,
+    'загрузка не в im_draft беседы',
+  );
+  H.uploads[0]?.resolve({ attachment: { id: 91, mime: 'text/plain', hasThumbnail: false } });
+  await until(() => ed.chatEdit.files.some((c) => c.attachmentId === 91));
+  expect('E6', ed.chatEdit.files.length === 2, `чипов правки ${ed.chatEdit.files.length}`);
+  H.serverList = [
+    { id: 91, originalName: 'new.txt', sizeBytes: 10, mime: 'text/plain', hasThumbnail: false },
+  ];
+  await df.refreshDraftFiles(1);
+  expect(
+    'E6',
+    (df.chatDraftFiles.byConversation[1] ?? []).every((c) => c.attachmentId !== 91),
+    'файл правки показан чипом черновика',
+  );
+  ed.cancelEdit();
+  await until(() => H.removed.length > 0, 500);
+  expect('E6', H.removed.join() === '91', `при отмене удалено ${H.removed} (ждали только 91)`);
+  expect(
+    'E6',
+    ed.chatEdit.messageId === null && ed.chatEdit.files.length === 0,
+    'режим не сброшен',
+  );
+  expect('E6', callsOf('im_edit').length === 0, 'отмена звала im_edit');
+
+  // E7: удаление во время правки
+  await open();
+  ed.startEdit(own);
+  // Правка того же сообщения с другой вкладки режим не сбрасывает: сбрасывает только удаление.
+  ms.ingestLocal(
+    msg({ id: 5, seq: 5, rev: 3, isOwn: true, editedAtUtc: 8, bodyText: 'Чужая правка' }),
+  );
+  expect('E7', ed.chatEdit.messageId === 5, 'обычная правка сбросила режим');
+  ms.ingestLocal(msg({ id: 5, seq: 5, rev: 4, isOwn: true, deleted: true, bodyText: '' }));
+  expect('E7', ed.chatEdit.messageId === null, 'режим правки пережил удаление сообщения');
+  expect('E7', callsOf('im_edit').length === 0, 'сброс звал сервер');
+
+  return bad;
+}
+
+const MUTANTS = [
+  {
+    name: 'правка чужого сообщения',
+    file: POL,
+    from: 'return m.isOwn && m.kind',
+    to: 'return m.kind',
+    expect: 'E1',
+  },
+  {
+    name: 'правка удалённого сообщения',
+    file: POL,
+    from: ' && m.deleted !== true && m.pending !== true;',
+    to: ' && m.pending !== true;',
+    expect: 'E1',
+  },
+  {
+    name: 'правка неотправленного',
+    file: POL,
+    from: ' && m.deleted !== true && m.pending !== true;',
+    to: ' && m.deleted !== true;',
+    expect: 'E1',
+  },
+  {
+    name: 'Esc отменяет и вне правки',
+    file: POL,
+    from: "if (key === 'Escape' && ctx.editing)",
+    to: "if (key === 'Escape')",
+    expect: 'E2',
+  },
+  {
+    name: '↑ открывает правку и в непустом поле (политика)',
+    file: POL,
+    from: "if (key === 'ArrowUp' && !ctx.editing && ctx.fieldEmpty)",
+    to: "if (key === 'ArrowUp' && !ctx.editing)",
+    expect: 'E2',
+  },
+  {
+    name: '↑ открывает правку и в непустом поле (клавиши)',
+    file: KEY,
+    from: 'ctx.fieldEmpty === true &&',
+    to: 'true &&',
+    expect: 'E2',
+  },
+  {
+    name: '↑ забирает клавишу у подсказок',
+    file: KEY,
+    from: "  if (ctx?.suggestOpen && SUGGEST_KEYS.has(e.key) && !e.isComposing && e.keyCode !== 229)\n    return 'suggest';",
+    to: '',
+    expect: 'E2',
+  },
+  {
+    name: 'пустую правку можно сохранить',
+    file: POL,
+    from: 'return canSendDoc(body, chipCount, plainLen, liveInvalid);',
+    to: 'return true;',
+    expect: 'E3',
+  },
+  {
+    name: 'чужое сообщение входит в режим правки',
+    file: EDS,
+    from: 'if (!isEditable(m)) return false;',
+    to: '',
+    expect: 'E4',
+  },
+  {
+    name: 'сохранение не вливает результат в ленту',
+    file: EDS,
+    from: "if (res && typeof res === 'object' && 'id' in res) ingestLocal(res);",
+    to: '',
+    expect: 'E5',
+  },
+  {
+    name: 'режим не сбрасывается после сохранения',
+    file: EDS,
+    from: '    uploaded.clear();\n    reset();\n    return true;',
+    to: '    uploaded.clear();\n    return true;',
+    expect: 'E5',
+  },
+  {
+    name: 'при отмене брошенные файлы не удаляются',
+    file: EDS,
+    from: '  if (chatEdit.messageId === null) return;\n  discardUploaded();',
+    to: '  if (chatEdit.messageId === null) return;',
+    expect: 'E6',
+  },
+  {
+    name: 'файл правки виден чипом черновика',
+    file: DFS,
+    from: ' && !isReservedForEdit(a.id)',
+    to: '',
+    expect: 'E6',
+  },
+  {
+    name: 'удаление не сбрасывает правку (политика)',
+    file: POL,
+    from: ' && m.deleted === true);',
+    to: ');',
+    expect: 'E7',
+  },
+  {
+    name: 'удаление не сбрасывает правку (стор сообщений)',
+    file: MSG,
+    from: 'if (shouldDropEdit(chatEdit.messageId, incoming)) cancelEdit();',
+    to: '',
+    expect: 'E7',
+  },
+];
+
+await gateMain({ tag: TAG, scriptUrl: import.meta.url, mutants: MUTANTS, runCases });

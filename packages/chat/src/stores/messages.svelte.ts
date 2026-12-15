@@ -13,9 +13,11 @@ import {
   mergeMessages,
   trimToCeiling,
 } from '../policies/merge';
+import { shouldDropEdit } from '../policies/editPolicy';
 import { requoteReplies } from '../policies/replyPolicy';
 import type { ImConversation, ImFrame, ImMessage } from '../types';
 import { chatConversations, upsertConversation } from './conversations.svelte';
+import { chatEdit, cancelEdit } from './edit.svelte';
 import { clearReply, currentReplyId } from './reply.svelte';
 import {
   startChatRealtime,
@@ -118,7 +120,7 @@ function applyTrim(items: ImMessage[]): void {
  * Слияние принятых сообщений с окном и клиентские последствия изменения оригинала (D-04, D-06):
  * цитаты кэшированных ответов переписываются (ответ сам в дельту не попадает, rev растёт только у
  * оригинала), а выбранный в ReplyBar удалённый оригинал сбрасывается (T-50-16).
- * Точка расширения «план 09»: здесь же сбрасывается состояние правки удалённого сообщения.
+ * Удаление правимого сообщения сбрасывает режим правки без вызова сервера (план 09).
  */
 function mergeAccepted(incoming: ImMessage[]): ImMessage[] {
   let merged = mergeMessages(chatMessages.items, incoming);
@@ -133,6 +135,8 @@ function mergeAccepted(incoming: ImMessage[]): ImMessage[] {
 
 /** Выбранный в ReplyBar оригинал удалён: ответ сбрасывается (T-50-16). */
 function dropDeletedReply(incoming: ImMessage[]): void {
+  // Удалённое сообщение больше не правится: режим правки сбрасывается без вызова сервера (D-01).
+  if (shouldDropEdit(chatEdit.messageId, incoming)) cancelEdit();
   for (const m of incoming) {
     if (m.deleted === true && currentReplyId(m.conversationId) === m.id) {
       clearReply(m.conversationId);
