@@ -116,6 +116,8 @@ async fn seed_message_with_file(ctx: &AppCtx, conv: i64, author: i64) -> (i64, i
                     body_json: "{}",
                     body_text: "x",
                     created_at_utc: now,
+                    fwd_author_user_id: None,
+                    fwd_author_name: None,
                 },
             )?;
             let hash = "a1".repeat(32);

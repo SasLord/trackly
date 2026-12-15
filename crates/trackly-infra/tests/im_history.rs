@@ -285,3 +285,23 @@ fn mutation_anchors_are_unique_in_source() {
         assert_eq!(SRC.matches(a).count(), 1, "якорь не уникален: {a}");
     }
 }
+
+#[test]
+fn left_history_keeps_message_deleted_after_exit_alive_d30() {
+    let (c, _d) = room(10);
+    SqliteImRepository
+        .snapshot_message_revision_on(&c, 4, NOW + 1)
+        .unwrap();
+    c.execute(
+        "UPDATE im_messages SET rev = 20, deleted_at_utc = ?1, body_text = '' WHERE id = 4",
+        [NOW + 2],
+    )
+    .unwrap();
+    let w = member_window(1, Some(8));
+    let (rows, _, _) = SqliteImRepository
+        .history_page_on(&c, 1, &w, HistoryPointer::Last, 50)
+        .unwrap();
+    let r = rows.iter().find(|r| r.seq == 4).unwrap();
+    assert!(!r.deleted);
+    assert_eq!(r.body_text, "x");
+}

@@ -43,6 +43,8 @@ fn post(conn: &Connection, conv: i64, author: i64, client: Option<&str>) -> i64 
             body_json: "{}",
             body_text: "привет",
             created_at_utc: NOW,
+            fwd_author_user_id: None,
+            fwd_author_name: None,
         },
     )
     .unwrap()
@@ -97,6 +99,8 @@ fn duplicate_client_id_is_distinguishable_conflict() {
                 body_json: "{}",
                 body_text: "дубль",
                 created_at_utc: NOW,
+                fwd_author_user_id: None,
+                fwd_author_name: None,
             },
         )
         .unwrap_err();
@@ -300,6 +304,8 @@ fn fts_only_for_text_kind_and_norm_yo() {
                     body_json: "{}",
                     body_text: body,
                     created_at_utc: NOW,
+                    fwd_author_user_id: None,
+                    fwd_author_name: None,
                 },
             )
             .unwrap(),

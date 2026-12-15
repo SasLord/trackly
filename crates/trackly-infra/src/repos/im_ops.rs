@@ -103,6 +103,8 @@ fn push_system_on(
             body_json: &json,
             body_text: &text,
             created_at_utc: now,
+            fwd_author_user_id: None,
+            fwd_author_name: None,
         },
     )?;
     Ok(seq)
@@ -571,7 +573,33 @@ pub fn advance_read_on(
             |r| r.get(0),
         )
         .map_err(map_rusqlite)?;
+    if after > before {
+        // D-24: время продвижения курсора для «прочитано в ...».
+        conn.execute(
+            "INSERT INTO im_read_advances (conversation_id, user_id, up_to_seq, at_utc) \
+             VALUES (?1, ?2, ?3, ?4)",
+            params![conv, user, after, now],
+        )
+        .map_err(map_rusqlite)?;
+    }
     Ok(after > before)
+}
+
+/// D-07: обновить поисковую строку сообщения в той же транзакции, что и правка тела.
+pub fn fts_update_on(conn: &Connection, id: i64, body_text: &str) -> Result<(), AppError> {
+    conn.execute(
+        "UPDATE im_messages_fts SET body_norm = ?2 WHERE rowid = ?1",
+        params![id, trackly_core::domain::im::norm_fts(body_text)],
+    )
+    .map_err(map_rusqlite)?;
+    Ok(())
+}
+
+/// D-07: убрать сообщение из поискового индекса (удаление).
+pub fn fts_delete_on(conn: &Connection, id: i64) -> Result<(), AppError> {
+    conn.execute("DELETE FROM im_messages_fts WHERE rowid = ?1", [id])
+        .map_err(map_rusqlite)?;
+    Ok(())
 }
 
 /// Вставка/обновление черновика; `updated_at_utc` строго растёт.

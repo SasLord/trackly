@@ -73,6 +73,8 @@ mod history_events_repo;
 mod im_client_state;
 #[path = "../im_history.rs"]
 mod im_history;
+#[path = "../im_message_ops.rs"]
+mod im_message_ops;
 #[path = "../im_migration.rs"]
 mod im_migration;
 #[path = "../im_ops.rs"]

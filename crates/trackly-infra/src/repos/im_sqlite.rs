@@ -45,6 +45,7 @@ pub struct ImRevisionRow {
     pub body_json: String,
     pub body_text: String,
     pub deleted: bool,
+    pub edited_at_utc: Option<i64>,
 }
 
 /// Строка участника.
@@ -71,6 +72,11 @@ pub struct ImMessageRow {
     pub body_text: String,
     pub created_at_utc: i64,
     pub reply_to_id: Option<i64>,
+    /// Сообщение удалено (надгробие); строки удалённых не фильтруются (D-06).
+    pub deleted: bool,
+    pub edited_at_utc: Option<i64>,
+    pub fwd_author_user_id: Option<i64>,
+    pub fwd_author_name: Option<String>,
 }
 
 /// Новое сообщение.
@@ -85,10 +91,13 @@ pub struct ImMessageNew<'a> {
     pub body_json: &'a str,
     pub body_text: &'a str,
     pub created_at_utc: i64,
+    pub fwd_author_user_id: Option<i64>,
+    pub fwd_author_name: Option<&'a str>,
 }
 
 const MSG_COLS: &str = "id, conversation_id, seq, rev, kind, author_user_id, client_msg_id, \
-    body_json, body_text, created_at_utc, reply_to_id";
+    body_json, body_text, created_at_utc, reply_to_id, deleted_at_utc IS NOT NULL, \
+    edited_at_utc, fwd_author_user_id, fwd_author_name";
 
 fn map_msg(r: &Row<'_>) -> rusqlite::Result<ImMessageRow> {
     Ok(ImMessageRow {
@@ -103,6 +112,10 @@ fn map_msg(r: &Row<'_>) -> rusqlite::Result<ImMessageRow> {
         body_text: r.get(8)?,
         created_at_utc: r.get(9)?,
         reply_to_id: r.get(10)?,
+        deleted: r.get(11)?,
+        edited_at_utc: r.get(12)?,
+        fwd_author_user_id: r.get(13)?,
+        fwd_author_name: r.get(14)?,
     })
 }
 
@@ -475,7 +488,7 @@ impl SqliteImRepository {
         conn.query_row(
             "SELECT COUNT(*) FROM im_messages WHERE conversation_id = ?1 AND kind = 'text' \
              AND author_user_id IS NOT NULL AND author_user_id <> ?2 \
-             AND seq > ?3 AND seq >= ?4",
+             AND seq > ?3 AND seq >= ?4 AND deleted_at_utc IS NULL",
             params![conversation_id, user_id, last_read_seq, visible_from_seq],
             |r| r.get(0),
         )
@@ -639,8 +652,8 @@ impl SqliteImRepository {
     ) -> Result<(), AppError> {
         conn.execute(
             "INSERT OR REPLACE INTO im_message_revisions \
-             (message_id, rev, body_json, body_text, deleted, snapshot_at_utc) \
-             SELECT id, rev, body_json, body_text, deleted_at_utc IS NOT NULL, ?2 \
+             (message_id, rev, body_json, body_text, deleted, snapshot_at_utc, edited_at_utc) \
+             SELECT id, rev, body_json, body_text, deleted_at_utc IS NOT NULL, ?2, edited_at_utc \
              FROM im_messages WHERE id = ?1",
             params![message_id, now],
         )
@@ -656,7 +669,7 @@ impl SqliteImRepository {
         max_rev: i64,
     ) -> Result<Option<ImRevisionRow>, AppError> {
         conn.query_row(
-            "SELECT rev, body_json, body_text, deleted FROM im_message_revisions \
+            "SELECT rev, body_json, body_text, deleted, edited_at_utc FROM im_message_revisions \
              WHERE message_id = ?1 AND rev <= ?2 ORDER BY rev DESC LIMIT 1",
             params![message_id, max_rev],
             |r| {
@@ -665,6 +678,7 @@ impl SqliteImRepository {
                     body_json: r.get(1)?,
                     body_text: r.get(2)?,
                     deleted: r.get(3)?,
+                    edited_at_utc: r.get(4)?,
                 })
             },
         )
@@ -723,8 +737,9 @@ impl SqliteImRepository {
     ) -> Result<i64, AppError> {
         conn.execute(
             "INSERT INTO im_messages (conversation_id, seq, rev, kind, author_user_id, \
-             client_msg_id, body_json, body_text, created_at_utc) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+             client_msg_id, body_json, body_text, created_at_utc, \
+             fwd_author_user_id, fwd_author_name) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 n.conversation_id,
                 n.seq,
@@ -734,7 +749,9 @@ impl SqliteImRepository {
                 n.client_msg_id,
                 n.body_json,
                 n.body_text,
-                n.created_at_utc
+                n.created_at_utc,
+                n.fwd_author_user_id,
+                n.fwd_author_name
             ],
         )
         .map_err(map_rusqlite)?;
@@ -775,6 +792,27 @@ impl SqliteImRepository {
         conn.query_row(
             "SELECT 1 FROM im_messages WHERE id = ?5 AND conversation_id = ?1 \
              AND seq >= ?2 AND (?3 IS NULL OR seq <= ?3) AND (?4 IS NULL OR rev <= ?4)",
+            params![conversation_id, w.lo_seq, w.hi_seq, w.max_rev, message_id],
+            |_| Ok(()),
+        )
+        .optional()
+        .map(|o| o.is_some())
+        .map_err(map_rusqlite)
+    }
+
+    /// Как `message_in_window_on`, но удалённое сообщение не считается живым
+    /// (ответы, реакции, выдача файла).
+    pub fn message_live_in_window_on(
+        &self,
+        conn: &Connection,
+        conversation_id: i64,
+        message_id: i64,
+        w: &VisibleWindow,
+    ) -> Result<bool, AppError> {
+        conn.query_row(
+            "SELECT 1 FROM im_messages WHERE id = ?5 AND conversation_id = ?1 \
+             AND seq >= ?2 AND (?3 IS NULL OR seq <= ?3) AND (?4 IS NULL OR rev <= ?4) \
+             AND deleted_at_utc IS NULL",
             params![conversation_id, w.lo_seq, w.hi_seq, w.max_rev, message_id],
             |_| Ok(()),
         )
@@ -1062,7 +1100,10 @@ impl SqliteImRepository {
             row.rev = rev.rev;
             row.body_json = rev.body_json;
             row.body_text = rev.body_text;
+            row.deleted = rev.deleted;
+            row.edited_at_utc = rev.edited_at_utc;
         } else {
+            row.deleted = true;
             row.rev = row.seq;
             row.body_json = r#"{"v":1,"tombstone":true}"#.to_string();
             row.body_text = String::new();

@@ -639,6 +639,8 @@ impl ImService {
                         body_json: &body_json,
                         body_text: &body,
                         created_at_utc: now,
+                        fwd_author_user_id: None,
+                        fwd_author_name: None,
                     },
                 );
                 let id = match inserted {
