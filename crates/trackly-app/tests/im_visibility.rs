@@ -141,6 +141,15 @@ async fn im_visibility_marker_absent_after_delete_of_quoted_pinned_edited_messag
             before.iter().any(|(_, v)| v.to_string().contains(MARKER)),
             "до удаления маркер обязан быть виден хотя бы в истории"
         );
+        let list_before = before
+            .iter()
+            .find(|(n, _)| *n == "im_list")
+            .map(|(_, v)| v.to_string())
+            .unwrap();
+        assert!(
+            list_before.contains("pinnedMessage") && list_before.contains(MARKER),
+            "контроль: плашка закрепа до удаления несёт маркер"
+        );
 
         let (st, del) = post(
             &w.ctx,
@@ -154,6 +163,14 @@ async fn im_visibility_marker_absent_after_delete_of_quoted_pinned_edited_messag
         all.extend(read_all(&w, &w.ck_i).await);
         all.push(("im_delete", del));
         assert_no_marker(&all);
+        // MOP-07: плашка с маркером исчезла вместе со снятым закрепом.
+        let (_, list) = post(&w.ctx, "im_list", &w.ck_p, json!({})).await;
+        let conv = list["conversations"]
+            .as_array()
+            .and_then(|a| a.iter().find(|c| c["id"] == json!(w.conv)))
+            .cloned()
+            .expect("беседа в списке");
+        assert!(conv["pinnedMessage"].is_null(), "{conv}");
     })
     .await
     .expect("exceeded 120s");

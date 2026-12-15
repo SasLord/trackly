@@ -39,6 +39,8 @@ mod im_http;
 mod im_idempotent_send;
 #[path = "../im_membership.rs"]
 mod im_membership;
+#[path = "../im_message_pin.rs"]
+mod im_message_pin;
 #[path = "../im_people.rs"]
 mod im_people;
 #[path = "../im_pins.rs"]
