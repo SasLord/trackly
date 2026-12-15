@@ -12,6 +12,8 @@
 //   [A1] memberActions: права Автора на состав (добавить, исключить, передать роль), метки
 //        «Автор»/«Вы», вышедший и архив без управления; [A2] тексты подтверждений исключения
 //        и передачи роли;
+//   [M2] messageMenuItems (план 50-07, MOP-04): порядок пунктов §7.9, read-only (D-11),
+//        закрепление по canPin (D-16), пусто у удалённого/неотправленного/системного;
 //   [U1] слово «Создател» не встречается в UI-текстах пакета чата.
 // Ограничение: чистая политика; вид меню и фокус подтверждения проверяются в приложении.
 //
@@ -27,11 +29,14 @@ const POL = path.join(PKGS, 'chat/src/policies/conversationMenu.ts');
 const REL = '../../packages/chat/src/policies/conversationMenu.ts';
 const POL2 = path.join(PKGS, 'chat/src/policies/memberActions.ts');
 const REL2 = '../../packages/chat/src/policies/memberActions.ts';
+const POL3 = path.join(PKGS, 'chat/src/policies/messageMenu.ts');
+const REL3 = '../../packages/chat/src/policies/messageMenu.ts';
 
 async function runCases(overrides) {
   installHarness({ stubs: {}, overrides });
   const m = await import(pathToFileURL(POL).href);
   const ma = await import(pathToFileURL(POL2).href);
+  const mm = await import(pathToFileURL(POL3).href);
   const fx = JSON.parse(
     fs.readFileSync(path.join(UI, 'scripts/fixtures/chat-menu/cases.json'), 'utf8'),
   );
@@ -60,6 +65,15 @@ async function runCases(overrides) {
   eq('T1', 'заголовок', m.LEAVE_TITLE, fx.title);
   for (const c of fx.memberActions)
     eq('A1', c.name, ma.memberActions(c.conv, c.members, c.me), c.want);
+  for (const c of fx.message) {
+    const got = mm.messageMenuItems(c.ctx).map((i) => {
+      const row = [i.id, i.label];
+      if (i.danger) row.push('danger');
+      if (i.separatorBefore) row.push('sep');
+      return row;
+    });
+    eq('M2', `меню сообщения: ${c.name}`, got, c.want);
+  }
   eq('A2', 'исключение', ma.removeConfirm(fx.removeConfirm.name), fx.removeConfirm.want);
   eq('A2', 'передача роли', ma.transferConfirm(fx.transferConfirm.name), fx.transferConfirm.want);
   for (const [f, file] of [
@@ -197,6 +211,48 @@ const MUTANTS = [
     from: ' Он перестанет получать сообщения комнаты. Вернуть его сможет Автор.',
     to: '',
     expect: 'A2',
+  },
+  {
+    name: 'в read-only доступны правка и ответ',
+    file: REL3,
+    from: 'if (!ctx.readOnly && ctx.isOwn) {',
+    to: 'if (ctx.isOwn) {',
+    expect: 'M2',
+  },
+  {
+    name: 'удаление не danger',
+    file: REL3,
+    from: "label: 'Удалить', danger: true,",
+    to: "label: 'Удалить',",
+    expect: 'M2',
+  },
+  {
+    name: 'порядок: «Информация» перед «Копировать текст»',
+    file: REL3,
+    from: "items.push({ id: 'forward', label: 'Переслать' });",
+    to: "items.push({ id: 'info', label: 'Информация', separatorBefore: true });\n  items.push({ id: 'forward', label: 'Переслать' });",
+    expect: 'M2',
+  },
+  {
+    name: 'закрепить без права canPin',
+    file: REL3,
+    from: 'if (!ctx.readOnly && ctx.canPin) {',
+    to: 'if (!ctx.readOnly) {',
+    expect: 'M2',
+  },
+  {
+    name: 'меню у удалённого сообщения',
+    file: REL3,
+    from: 'if (ctx.deleted || ctx.pending ||',
+    to: 'if (false ||',
+    expect: 'M2',
+  },
+  {
+    name: 'копирование без текста',
+    file: REL3,
+    from: 'if (ctx.hasText) items.push',
+    to: 'if (true) items.push',
+    expect: 'M2',
   },
 ];
 

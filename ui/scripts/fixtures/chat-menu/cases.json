@@ -392,5 +392,208 @@
       "text": "Роль Автора перейдёт участнику: Сидорова А.В. Вы останетесь участником комнаты.",
       "confirmLabel": "Сделать Автором"
     }
-  }
+  },
+  "message": [
+    {
+      "name": "своё, живая беседа",
+      "ctx": {
+        "isOwn": true,
+        "kind": "text",
+        "deleted": false,
+        "pending": false,
+        "readOnly": false,
+        "canPin": true,
+        "pinned": false,
+        "hasText": true
+      },
+      "want": [
+        ["reply", "Ответить"],
+        ["forward", "Переслать"],
+        ["copy", "Копировать текст"],
+        ["pin", "Закрепить"],
+        ["info", "Информация", "sep"],
+        ["edit", "Изменить", "sep"],
+        ["delete", "Удалить", "danger", "sep"]
+      ]
+    },
+    {
+      "name": "чужое",
+      "ctx": {
+        "isOwn": false,
+        "kind": "text",
+        "deleted": false,
+        "pending": false,
+        "readOnly": false,
+        "canPin": true,
+        "pinned": false,
+        "hasText": true
+      },
+      "want": [
+        ["reply", "Ответить"],
+        ["forward", "Переслать"],
+        ["copy", "Копировать текст"],
+        ["pin", "Закрепить"],
+        ["info", "Информация", "sep"]
+      ]
+    },
+    {
+      "name": "только чтение, своё",
+      "ctx": {
+        "isOwn": true,
+        "kind": "text",
+        "deleted": false,
+        "pending": false,
+        "readOnly": true,
+        "canPin": true,
+        "pinned": false,
+        "hasText": true
+      },
+      "want": [
+        ["forward", "Переслать"],
+        ["copy", "Копировать текст"],
+        ["info", "Информация", "sep"]
+      ]
+    },
+    {
+      "name": "только чтение, чужое",
+      "ctx": {
+        "isOwn": false,
+        "kind": "text",
+        "deleted": false,
+        "pending": false,
+        "readOnly": true,
+        "canPin": true,
+        "pinned": false,
+        "hasText": true
+      },
+      "want": [
+        ["forward", "Переслать"],
+        ["copy", "Копировать текст"],
+        ["info", "Информация", "sep"]
+      ]
+    },
+    {
+      "name": "удалённое",
+      "ctx": {
+        "isOwn": true,
+        "kind": "text",
+        "deleted": true,
+        "pending": false,
+        "readOnly": false,
+        "canPin": true,
+        "pinned": false,
+        "hasText": true
+      },
+      "want": []
+    },
+    {
+      "name": "неотправленное",
+      "ctx": {
+        "isOwn": true,
+        "kind": "text",
+        "deleted": false,
+        "pending": true,
+        "readOnly": false,
+        "canPin": true,
+        "pinned": false,
+        "hasText": true
+      },
+      "want": []
+    },
+    {
+      "name": "системное",
+      "ctx": {
+        "isOwn": false,
+        "kind": "system",
+        "deleted": false,
+        "pending": false,
+        "readOnly": false,
+        "canPin": true,
+        "pinned": false,
+        "hasText": true
+      },
+      "want": []
+    },
+    {
+      "name": "без текста",
+      "ctx": {
+        "isOwn": true,
+        "kind": "text",
+        "deleted": false,
+        "pending": false,
+        "readOnly": false,
+        "canPin": true,
+        "pinned": false,
+        "hasText": false
+      },
+      "want": [
+        ["reply", "Ответить"],
+        ["forward", "Переслать"],
+        ["pin", "Закрепить"],
+        ["info", "Информация", "sep"],
+        ["edit", "Изменить", "sep"],
+        ["delete", "Удалить", "danger", "sep"]
+      ]
+    },
+    {
+      "name": "закреплённое",
+      "ctx": {
+        "isOwn": true,
+        "kind": "text",
+        "deleted": false,
+        "pending": false,
+        "readOnly": false,
+        "canPin": true,
+        "pinned": true,
+        "hasText": true
+      },
+      "want": [
+        ["reply", "Ответить"],
+        ["forward", "Переслать"],
+        ["copy", "Копировать текст"],
+        ["unpin", "Открепить"],
+        ["info", "Информация", "sep"],
+        ["edit", "Изменить", "sep"],
+        ["delete", "Удалить", "danger", "sep"]
+      ]
+    },
+    {
+      "name": "закреплять нельзя",
+      "ctx": {
+        "isOwn": false,
+        "kind": "text",
+        "deleted": false,
+        "pending": false,
+        "readOnly": false,
+        "canPin": false,
+        "pinned": false,
+        "hasText": true
+      },
+      "want": [
+        ["reply", "Ответить"],
+        ["forward", "Переслать"],
+        ["copy", "Копировать текст"],
+        ["info", "Информация", "sep"]
+      ]
+    },
+    {
+      "name": "закреплённое, закреплять нельзя",
+      "ctx": {
+        "isOwn": false,
+        "kind": "text",
+        "deleted": false,
+        "pending": false,
+        "readOnly": false,
+        "canPin": false,
+        "pinned": true,
+        "hasText": true
+      },
+      "want": [
+        ["reply", "Ответить"],
+        ["forward", "Переслать"],
+        ["copy", "Копировать текст"],
+        ["info", "Информация", "sep"]
+      ]
+    }
+  ]
 }
