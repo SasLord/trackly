@@ -4,7 +4,7 @@ milestone: v1.5
 milestone_name: Trackly Link — клиент и Чат
 status: executing
 last_updated: "2026-12-15T11:13:56.611Z"
-last_activity: 2026-12-15 -- Phase 50: 18/19 планов исполнено, 50-19 ждёт живой проверки
+last_activity: 2026-12-16 -- Phase 50: UAT раунд 1 (G-1, G-3 исправлены, G-2 не дефект), сборка 1.5.0-phase50 (draft) ждёт перепроверки п. 3, 5, 8 на Windows
 progress:
   total_phases: 12
   completed_phases: 9
@@ -26,7 +26,7 @@ See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 
 Phase: 50 (message-operations) — EXECUTING
 Plan: 19 of 19 (чекпоинт human-verify)
-Status: Executing Phase 50 — 50-01…50-18 исполнены, 50-19 задача 1 (гейты) зелёная, задача 2 ждёт живой проверки пользователя
+Status: Executing Phase 50 — 50-19 задача 2: UAT раунд 1 пройден с замечаниями (G-1, G-3 исправлены в 0c5fab73, G-2 разобран — не дефект); черновик релиза 1.5.0-phase50 из 5312fbf0; ждём перепроверки п. 3, 5, 8
 Last activity: 2026-12-15 -- Phase 50: 18/19 планов; гейты рубежа зелёные (fmt, clippy, lint 119, svelte-check, cargo test --workspace 4070/0/8, Node 20 × 13 check-chat-*, ui build, privacy); чек-лист в 50-HUMAN-UAT.md
 Last activity (prev13): 2026-12-14 -- Phase 49 закрыта (34/34): G-11/G-12 закрыты планами 49-29…49-34, WR-01…WR-06 исправлены, UAT раунд 5 пройдена, VERIFICATION passed 7/7
 Last activity (prev12): 2026-12-12 -- plan-phase 49 --gaps: планы 49-24…49-28, чекер 2 итерации (блокеры сняты, 3 предупреждения исправлены оркестратором)
