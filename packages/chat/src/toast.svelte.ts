@@ -10,6 +10,8 @@ export interface ChatToast {
   id: number;
   kind: 'error' | 'info';
   text: string;
+  /** Кнопка-ссылка в тосте (например «Открыть беседу»). */
+  action?: { label: string; run: () => void };
 }
 
 export const chatToasts = $state({ items: [] as ChatToast[] });
@@ -33,14 +35,18 @@ export function dismissChatToast(id: number): void {
   chatToasts.items = chatToasts.items.filter((x) => x.id !== id);
 }
 
-export function showChatToast(kind: 'error' | 'info', text: string): void {
+export function showChatToast(
+  kind: 'error' | 'info',
+  text: string,
+  action?: { label: string; run: () => void },
+): void {
   const last = chatToasts.items[chatToasts.items.length - 1];
-  if (last && last.kind === kind && last.text === text) {
+  if (last && last.kind === kind && last.text === text && !action) {
     arm(last.id);
     return;
   }
   const id = nextId++;
-  chatToasts.items = [...chatToasts.items, { id, kind, text }];
+  chatToasts.items = [...chatToasts.items, { id, kind, text, action }];
   arm(id);
 }
 

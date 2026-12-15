@@ -9,7 +9,16 @@
   <div class="host">
     {#each chatToasts.items as t (t.id)}
       <div class="item" class:error={t.kind === 'error'}>
-        <LkToast onClose={() => dismissChatToast(t.id)}>{t.text}</LkToast>
+        <LkToast
+          onClose={() => dismissChatToast(t.id)}
+          actionLabel={t.action?.label}
+          onAction={t.action
+            ? () => {
+                t.action?.run();
+                dismissChatToast(t.id);
+              }
+            : undefined}>{t.text}</LkToast
+        >
       </div>
     {/each}
   </div>
