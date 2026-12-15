@@ -930,3 +930,77 @@ pub fn edit_message_on(
         .ok_or_else(not_found)?;
     Ok(EditOutcome { row, changed: true })
 }
+
+/// Итог удаления сообщения.
+#[derive(Debug, Clone)]
+pub struct DeleteOutcome {
+    /// Строка после удаления (при повторе - прежняя, уже удалённая).
+    pub row: super::im_sqlite::ImMessageRow,
+    /// `false` - сообщение уже было удалено, `rev` не бампался.
+    pub changed: bool,
+}
+
+/// MOP-02, D-05..D-09: удаление своего текстового сообщения.
+///
+/// Порядок строго: проверки -> снимок прежней версии -> новый seq/rev -> затирание
+/// тела -> FTS -> реакции -> закреп. Вложения не трогаются (D-08). Повторное удаление
+/// идемпотентно. Без ограничения по времени (D-05).
+pub fn delete_message_on(
+    conn: &Connection,
+    conv: i64,
+    message_id: i64,
+    user_id: i64,
+    now: i64,
+) -> Result<DeleteOutcome, AppError> {
+    let repo = SqliteImRepository;
+    let not_found = || AppError::NotFound {
+        entity: "im_message",
+        id: message_id,
+    };
+    let row = repo
+        .get_message_on(conn, message_id)?
+        .ok_or_else(not_found)?;
+    // T-50-19: сообщение другой беседы неотличимо от несуществующего.
+    if row.conversation_id != conv {
+        return Err(not_found());
+    }
+    if row.kind != "text" || row.author_user_id != Some(user_id) {
+        return Err(AppError::Forbidden);
+    }
+    if row.deleted {
+        return Ok(DeleteOutcome {
+            row,
+            changed: false,
+        });
+    }
+    repo.snapshot_message_revision_on(conn, message_id, now)?;
+    let rev = repo.bump_last_seq_on(conn, conv)?;
+    conn.execute(
+        "UPDATE im_messages SET deleted_at_utc = ?2, deleted_by_user_id = ?3, rev = ?4, \
+         body_json = ?5, body_text = '' WHERE id = ?1",
+        params![
+            message_id,
+            now,
+            user_id,
+            rev,
+            trackly_core::domain::im::EMPTY_DOC_JSON
+        ],
+    )
+    .map_err(map_rusqlite)?;
+    fts_delete_on(conn, message_id)?;
+    conn.execute(
+        "DELETE FROM im_reactions WHERE message_id = ?1",
+        params![message_id],
+    )
+    .map_err(map_rusqlite)?;
+    conn.execute(
+        "UPDATE im_conversations SET pinned_message_id = NULL, pinned_by_user_id = NULL, \
+         pinned_at_utc = NULL WHERE id = ?1 AND pinned_message_id = ?2",
+        params![conv, message_id],
+    )
+    .map_err(map_rusqlite)?;
+    let row = repo
+        .get_message_on(conn, message_id)?
+        .ok_or_else(not_found)?;
+    Ok(DeleteOutcome { row, changed: true })
+}
