@@ -766,6 +766,53 @@ pub fn relabel_mentions(
     validate_doc(&value.to_string())
 }
 
+fn remap_walk(node: &mut Value, map: &dyn Fn(i64) -> Option<i64>) -> Result<(), DocError> {
+    let Some(obj) = node.as_object_mut() else {
+        return Ok(());
+    };
+    if let Some(attrs) = obj.get_mut("attrs").and_then(Value::as_object_mut) {
+        if let Some(old) = attrs.get("attachmentId").and_then(as_int) {
+            match map(old) {
+                Some(new) => {
+                    attrs.insert("attachmentId".to_owned(), Value::from(new));
+                }
+                None => {
+                    return err(
+                        "attachment_unmapped",
+                        "вложение не входит в карту копирования",
+                    )
+                }
+            }
+        }
+    }
+    if let Some(content) = obj.get_mut("content").and_then(Value::as_array_mut) {
+        for child in content {
+            remap_walk(child, map)?;
+        }
+    }
+    Ok(())
+}
+
+/// Заменить `attachmentId` в документе по карте «старый -> новый» (D-21, пересылка).
+/// Id без записи в карте — ошибка: копия не должна ссылаться на чужой файл. Результат
+/// заново проходит [`validate_doc`].
+///
+/// # Errors
+/// [`DocError`], если id отсутствует в карте или результат не проходит валидацию.
+pub fn remap_attachment_ids(
+    canonical_json: &str,
+    map: &dyn Fn(i64) -> Option<i64>,
+) -> Result<ValidDoc, DocError> {
+    let mut value: Value = match serde_json::from_str(canonical_json) {
+        Ok(v) => v,
+        Err(_) => return err("bad_json", "документ не является корректным JSON"),
+    };
+    if let Some(doc) = value.get_mut("doc") {
+        remap_walk(doc, map)?;
+    }
+    validate_doc(&value.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -845,6 +892,28 @@ mod tests {
             .map(|i| json!({"type": "image", "attrs": {"attachmentId": i}}))
             .collect();
         json!({"v": 1, "doc": {"type": "doc", "content": nodes}}).to_string()
+    }
+
+    #[test]
+    fn remap_attachment_ids_maps_and_rejects_unknown() {
+        let src = media_doc(&[3, 5]);
+        let out = remap_attachment_ids(&src, &|id| match id {
+            3 => Some(30),
+            5 => Some(50),
+            _ => None,
+        })
+        .expect("ремап");
+        assert_eq!(out.attachment_ids, vec![30, 50]);
+        let again = validate_doc(&out.canonical_json).expect("валидно");
+        assert_eq!(again.attachment_ids, vec![30, 50]);
+        let e = remap_attachment_ids(&src, &|id| (id == 3).then_some(30)).unwrap_err();
+        assert_eq!(e.code, "attachment_unmapped");
+    }
+
+    #[test]
+    fn empty_doc_json_is_server_only() {
+        // Каноническая пустая обёртка (D-06) - серверная: от клиента её не принимаем.
+        assert!(validate_doc(crate::domain::im::EMPTY_DOC_JSON).is_err());
     }
 
     #[test]

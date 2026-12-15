@@ -134,6 +134,21 @@ pub fn register_sql_functions(conn: &Connection) -> Result<(), AppError> {
     )
     .map_err(|e| AppError::Internal {
         source_chain: format!("register sql function tr_norm failed: {e}"),
+    })?;
+
+    // `tr_fold(text)`: нижний регистр + ё=е (`fold_name`), для коротких запросов поиска
+    // сообщений (Phase 50, D-27). Только в запросах, как и остальные функции.
+    conn.create_scalar_function(
+        "tr_fold",
+        1,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |ctx| {
+            let value: Option<String> = ctx.get(0)?;
+            Ok(value.map(|s| trackly_core::domain::im::fold_name(&s)))
+        },
+    )
+    .map_err(|e| AppError::Internal {
+        source_chain: format!("register sql function tr_fold failed: {e}"),
     })
 }
 
@@ -274,6 +289,20 @@ mod tests {
         apply_writer_pragmas(&conn).expect("writer pragmas");
         let res = display(&conn, "SELECT trackly_act_number('xyz','42',NULL,NULL)");
         assert!(res.is_err(), "неизвестный act_type -> ошибка запроса");
+    }
+
+    #[test]
+    fn tr_fold_fn_folds_case_and_yo_and_null() {
+        let (conn, _d) = fresh_tempfile_conn();
+        apply_writer_pragmas(&conn).expect("pragmas");
+        assert_eq!(
+            display(&conn, "SELECT tr_fold('Ёж МИР')").expect("query"),
+            "еж мир"
+        );
+        let null: Option<String> = conn
+            .query_row("SELECT tr_fold(NULL)", [], |r| r.get(0))
+            .expect("query");
+        assert_eq!(null, None);
     }
 
     #[test]

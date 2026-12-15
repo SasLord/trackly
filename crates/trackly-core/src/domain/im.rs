@@ -88,6 +88,21 @@ pub const ROOM_TITLE_MAX_CHARS: usize = 80;
 pub const ADD_MEMBERS_MAX_PER_OP: usize = 200;
 /// Максимум закреплённых бесед (D-16).
 pub const PINS_MAX: i64 = 10;
+/// Максимум реакций одного пользователя на сообщение (D-14); единственный источник лимита.
+pub const REACTIONS_PER_USER_MAX: i64 = 3;
+/// Максимум адресатов одной пересылки (D-18).
+pub const FORWARD_MAX_TARGETS: usize = 10;
+/// Размер страницы поиска по сообщениям (D-29).
+pub const SEARCH_PAGE: i64 = 20;
+/// Минимум знаков запроса поиска.
+pub const SEARCH_MIN_CHARS: usize = 2;
+/// Потолок строк в окне «Сведения о сообщении».
+pub const MESSAGE_INFO_ROWS_MAX: i64 = 200;
+/// Потолок просматриваемых строк при коротком запросе (путь через `tr_fold`).
+pub const SEARCH_SHORT_SCAN_MAX: i64 = 5000;
+/// Каноническая пустая обёртка документа удалённого сообщения (D-06).
+/// Серверная: `validate_doc` её отвергает (`empty_content`), клиент прислать её не может.
+pub const EMPTY_DOC_JSON: &str = r#"{"v":1,"doc":{"type":"doc","content":[]}}"#;
 pub const PEOPLE_SEARCH_LIMIT_DEFAULT: i64 = 20;
 pub const PEOPLE_SEARCH_LIMIT_MAX: i64 = 50;
 pub const PIN_LIMIT_MESSAGE: &str = "Можно закрепить не более 10 бесед";
@@ -167,6 +182,7 @@ pub enum ImSystemEvent {
     AuthorAuto,
     AuthorTransferred,
     RoomArchived,
+    MessagePinned,
 }
 
 impl ImSystemEvent {
@@ -180,6 +196,7 @@ impl ImSystemEvent {
             Self::AuthorAuto => "author_auto",
             Self::AuthorTransferred => "author_transferred",
             Self::RoomArchived => "room_archived",
+            Self::MessagePinned => "message_pinned",
         }
     }
 }
@@ -195,6 +212,7 @@ pub fn system_text(event: ImSystemEvent, title: &str, name: &str) -> String {
         ImSystemEvent::AuthorAuto => format!("Новый Автор: {name}"),
         ImSystemEvent::AuthorTransferred => format!("Роль Автора передана: {name}"),
         ImSystemEvent::RoomArchived => "Комната перенесена в архив".to_string(),
+        ImSystemEvent::MessagePinned => format!("Закреплено сообщение: {name}"),
     }
 }
 
@@ -498,6 +516,18 @@ mod tests {
             system_text(RoomArchived, "", ""),
             "Комната перенесена в архив"
         );
+        assert_eq!(MessagePinned.code(), "message_pinned");
+        assert_eq!(
+            system_text(MessagePinned, "", "Иванов И.И."),
+            "Закреплено сообщение: Иванов И.И."
+        );
+    }
+
+    #[test]
+    fn message_ops_constants() {
+        assert_eq!(REACTIONS_PER_USER_MAX, 3);
+        assert_eq!(FORWARD_MAX_TARGETS, 10);
+        assert_eq!(SEARCH_PAGE, 20);
     }
 
     #[test]
