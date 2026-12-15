@@ -6,6 +6,8 @@
 //   [R1] нигде нет {@html}, innerHTML, outerHTML, insertAdjacentHTML, document.write;
 //   [R2] в render/DocView.svelte ветка role="link" (UNC/file) БЕЗ атрибута href;
 //   [R3] у каждого target="_blank" в том же теге есть rel="noopener noreferrer";
+//   [R5] «Сообщение удалено» (D-06, D-04) рисуется в MessageGroup и ReplyQuote текстовым узлом по
+//        явному полю deleted (не по разбору body_json) и без разметки из данных (см. R1).
 //   [R4] ПОРЯДОК: ссылка с href стоит только в ветке `{#if}` по условию web/mail, а ветка
 //        role="link" — сразу за ней в `{:else}`. Условие не должно упоминать unc/file/`!==`.
 // Ограничение: текстовый разбор, не рендер; поведение ссылок проверяет живая UAT.
@@ -61,6 +63,21 @@ export function check(files) {
       if (!/rel="noopener noreferrer"/.test(m[0])) bad.push(`[R3] ${rel}: target=_blank без rel`);
     }
   }
+  for (const [rel, field] of [
+    ['components/MessageGroup.svelte', 'm.deleted'],
+    ['components/ReplyQuote.svelte', 'reply.deleted'],
+  ]) {
+    const f = files.get(rel);
+    if (f === undefined) {
+      bad.push(`[R5] нет ${rel}`);
+      continue;
+    }
+    const code = stripComments(f);
+    if (!new RegExp(`\\{#if\\s+${field.replace('.', '\\.')}\\}`).test(code))
+      bad.push(`[R5] ${rel}: нет ветки {#if ${field}}`);
+    if (!/>\s*Сообщение удалено\s*</.test(code))
+      bad.push(`[R5] ${rel}: «Сообщение удалено» не текстовым узлом`);
+  }
   const raw = files.get(DOCVIEW);
   if (raw === undefined) return [...bad, `[R2] нет ${DOCVIEW}`];
   const src = stripComments(raw);
@@ -106,6 +123,30 @@ function mutate(files, rel, fn) {
 const COND = "linkKind === 'web' || linkKind === 'mail'";
 
 const MUTANTS = [
+  [
+    'удалённое: {@html в MessageGroup',
+    'R1',
+    (f) =>
+      mutate(f, 'components/MessageGroup.svelte', (s) =>
+        s.replace('>Сообщение удалено<', '>{@html m.bodyText}<'),
+      ),
+  ],
+  [
+    'удалённое без ветки в ReplyQuote',
+    'R5',
+    (f) =>
+      mutate(f, 'components/ReplyQuote.svelte', (s) =>
+        s.replace('{#if reply.deleted}', '{#if false}'),
+      ),
+  ],
+  [
+    'удалённое в MessageGroup по разбору тела',
+    'R5',
+    (f) =>
+      mutate(f, 'components/MessageGroup.svelte', (s) =>
+        s.replace('{#if m.deleted}', '{#if doc === null}'),
+      ),
+  ],
   [
     '{@html в рендер',
     'R1',

@@ -26,7 +26,7 @@
   let menu = $state<{ x: number; y: number; m: ImMessage; el: HTMLElement } | null>(null);
 
   function replyable(m: ImMessage): boolean {
-    return writable && canReply({ kind: m.kind });
+    return writable && canReply({ kind: m.kind, deleted: m.deleted });
   }
 
   function openAt(e: MouseEvent, m: ImMessage): void {
@@ -104,29 +104,43 @@
         {#if i === 0 && !group.continued && group.showAuthor}
           <div class="author">{name}</div>
         {/if}
-        {#if m.replyTo}<ReplyQuote reply={m.replyTo} conversationId={m.conversationId} />{/if}
-        <div class="text">
-          {#if doc}<span class="body doc"
-              ><DocView
-                node={doc}
-                ctx={{
-                  attachments: m.attachments ?? [],
-                  messageId: m.id,
-                  conversationId: m.conversationId,
-                }}
-              /></span
-            >{:else}<span class="body">{m.bodyText}</span>{/if}<span class="meta">
-            <time
-              datetime={new Date(m.createdAtUtc * 1000).toISOString()}
-              title={fullDateTitle(m.createdAtUtc)}>{timeHHmm(m.createdAtUtc)}</time
-            >
-            {#if tick === 'sent'}<span class="tick" title="Отправлено"
-                ><Icon name="check" size={12} /></span
-              >{:else if tick === 'read'}<span class="tick read" title="Прочитано"
-                ><Icon name="check-double" size={14} /></span
-              >{/if}
-          </span>
-        </div>
+        {#if m.deleted}
+          <div class="text">
+            <span class="body deleted">Сообщение удалено</span><span class="meta">
+              <time
+                datetime={new Date(m.createdAtUtc * 1000).toISOString()}
+                title={fullDateTitle(m.createdAtUtc)}>{timeHHmm(m.createdAtUtc)}</time
+              >
+            </span>
+          </div>
+        {:else}
+          {#if m.replyTo}<ReplyQuote reply={m.replyTo} conversationId={m.conversationId} />{/if}
+          <div class="text">
+            {#if doc}<span class="body doc"
+                ><DocView
+                  node={doc}
+                  ctx={{
+                    attachments: m.attachments ?? [],
+                    messageId: m.id,
+                    conversationId: m.conversationId,
+                  }}
+                /></span
+              >{:else}<span class="body">{m.bodyText}</span>{/if}<span class="meta">
+              {#if m.editedAtUtc != null}<span class="edited" title="Изменено"
+                  ><Icon name="pencil" size={12} />изменено</span
+                >{/if}
+              <time
+                datetime={new Date(m.createdAtUtc * 1000).toISOString()}
+                title={fullDateTitle(m.createdAtUtc)}>{timeHHmm(m.createdAtUtc)}</time
+              >
+              {#if tick === 'sent'}<span class="tick" title="Отправлено"
+                  ><Icon name="check" size={12} /></span
+                >{:else if tick === 'read'}<span class="tick read" title="Прочитано"
+                  ><Icon name="check-double" size={14} /></span
+                >{/if}
+            </span>
+          </div>
+        {/if}
       </div>
     </div>
   {/each}
@@ -255,6 +269,18 @@
 
   .tick {
     display: inline-flex;
+  }
+
+  /* «Сообщение удалено» (UI-SPEC §7.6): курсив, вторичный цвет, без галочек и реакций. */
+  .body.deleted {
+    color: var(--lk-text-3);
+    font-style: italic;
+  }
+
+  .edited {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
   }
 
   .tick.read {

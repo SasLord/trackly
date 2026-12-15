@@ -3,7 +3,7 @@
   import type { ImReplyTo } from '../types';
 
   // Цитата ответа над текстом сообщения (UI-SPEC §7.7): черта 2px, ФИО (12/600), начало оригинала
-  // одной строкой. Оригинал до окна читателя (`available=false`) — «Сообщение недоступно» без
+  // одной строкой. Удалённый оригинал (`deleted`) — «Сообщение удалено», без перехода (D-04). Оригинал до окна читателя (`available=false`) — «Сообщение недоступно» без
   // автора и текста, без перехода. Щелчок или Enter ведут к оригиналу (в том числе вне загруженной
   // истории). Тексты — только узлами Svelte (T-49-16-3).
   let { reply, conversationId }: { reply: ImReplyTo; conversationId: number } = $props();
@@ -13,7 +13,9 @@
   }
 </script>
 
-{#if reply.available}
+{#if reply.deleted}
+  <div class="quote gone"><span class="snip">Сообщение удалено</span></div>
+{:else if reply.available}
   <button type="button" class="quote" title="Перейти к сообщению" onclick={go}>
     <span class="who">{reply.authorFullName ?? ''}</span>
     {#if reply.preview}<span class="snip">{reply.preview}</span>{/if}
