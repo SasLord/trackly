@@ -4,11 +4,22 @@
   import Icon from '@trackly/link-design/Icon.svelte';
   import LkSpinner from '@trackly/link-design/LkSpinner.svelte';
   import { getChatHost } from '../host';
-  import { normalizeQuery, peopleForSearch, searchConversations } from '../policies/search';
+  import {
+    messageSearchEnabled,
+    normalizeQuery,
+    peopleForSearch,
+    searchConversations,
+  } from '../policies/search';
   import { upsertConversation } from '../stores/conversations.svelte';
+  import {
+    chatMessageSearch,
+    clearMessageSearch,
+    searchMessages,
+  } from '../stores/messageSearch.svelte';
   import { chatPeople, clearPeopleSearch, searchPeople } from '../stores/peopleSearch.svelte';
   import type { ImConversation, ImPerson } from '../types';
   import ConversationList from './ConversationList.svelte';
+  import MessageSearchResults from './MessageSearchResults.svelte';
   import SearchBar from './SearchBar.svelte';
 
   // Сайдбар чата (UI-SPEC §6.2): поиск, «Написать», список бесед или результаты поиска.
@@ -20,6 +31,7 @@
     onopen,
     oncompose,
     oncontextmenu,
+    onjump,
     requery = 0,
   }: {
     conversations: ImConversation[];
@@ -30,6 +42,8 @@
     onopen: (c: ImConversation) => void;
     oncompose: () => void;
     oncontextmenu?: (c: ImConversation, e: MouseEvent) => void;
+    /** Открывает беседу результата поиска сообщений и ждёт готовности ленты. */
+    onjump: (conversationId: number) => Promise<void>;
     /**
      * Счётчик перезапроса: диалоги выбора людей чистят общий стор chatPeople при закрытии,
      * оболочка увеличивает число, и активный поиск восстанавливает секцию «Люди».
@@ -44,8 +58,16 @@
   const active = $derived(normalizeQuery(query) !== '');
   const foundConvs = $derived(searchConversations(query, conversations));
   const foundPeople = $derived(peopleForSearch(query, chatPeople.results, conversations, meId));
+  const inMessages = $derived(messageSearchEnabled(query));
   const nothing = $derived(
-    active && foundConvs.length === 0 && foundPeople.length === 0 && !chatPeople.loading,
+    active &&
+      foundConvs.length === 0 &&
+      foundPeople.length === 0 &&
+      !chatPeople.loading &&
+      (!inMessages ||
+        (chatMessageSearch.answered &&
+          !chatMessageSearch.loading &&
+          chatMessageSearch.items.length === 0)),
   );
 
   $effect(() => {
@@ -58,11 +80,14 @@
   function onQuery(v: string): void {
     notice = '';
     searchPeople(v);
+    if (messageSearchEnabled(v)) searchMessages(v);
+    else clearMessageSearch();
   }
 
   function onClear(): void {
     notice = '';
     clearPeopleSearch();
+    clearMessageSearch();
   }
 
   async function openPerson(p: ImPerson): Promise<void> {
@@ -76,6 +101,7 @@
       if (conv && typeof conv.id === 'number') {
         query = '';
         clearPeopleSearch();
+        clearMessageSearch();
         onopen(conv);
       }
     } catch (e) {
@@ -130,7 +156,10 @@
           </button>
         {/each}
       {/if}
-      {#if chatPeople.loading}
+      {#if inMessages}
+        <MessageSearchResults {onjump} />
+      {/if}
+      {#if chatPeople.loading || (inMessages && chatMessageSearch.loading)}
         <div class="busy"><LkSpinner size={16} label="Поиск" /></div>
       {/if}
       {#if nothing}

@@ -132,6 +132,14 @@
     void select(c.id);
   }
 
+  /** Результат поиска сообщений: открывает беседу и ждёт ленты; уже открытая — без перезагрузки. */
+  async function onjump(id: number): Promise<void> {
+    closeCompose();
+    const ready = feedReady && !openFailed;
+    if (id === selectedId && ready) return;
+    await select(id);
+  }
+
   function openRowMenu(c: ImConversation, e: MouseEvent): void {
     menuTarget = { conversation: c, anchor: { x: e.clientX, y: e.clientY } };
   }
@@ -238,6 +246,7 @@
       {onopen}
       oncompose={() => (composeOpen = true)}
       oncontextmenu={openRowMenu}
+      {onjump}
       {requery}
     />
   </div>
