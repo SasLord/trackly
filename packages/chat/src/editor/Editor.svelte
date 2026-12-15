@@ -78,6 +78,8 @@
     toolbarOpen = false,
     isMac = false,
     onLimit = null,
+    editing = false,
+    onEditAction = null,
   }: {
     conversationId: number;
     isRoom: boolean;
@@ -94,6 +96,10 @@
     toolbarOpen?: boolean;
     isMac?: boolean;
     onLimit?: ((reason: 'depth' | 'nodes') => void) | null;
+    /** Фаза 50 (D-03): идёт правка сообщения. */
+    editing?: boolean;
+    /** ↑ в пустом поле / Esc в правке; true — клавиша обработана. */
+    onEditAction?: ((a: 'editLast' | 'cancelEdit') => boolean) | null;
   } = $props();
 
   let host: HTMLDivElement | undefined = $state();
@@ -371,7 +377,16 @@
             inList,
             inCodeBlock: sel.parent.type.name === 'codeBlock',
             suggestOpen: mention !== null || emojiList !== null,
+            editing,
+            fieldEmpty: ed.isEmpty,
           });
+          if ((action === 'editLast' || action === 'cancelEdit') && !view.composing) {
+            if (onEditAction?.(action) === true) {
+              event.preventDefault();
+              return true;
+            }
+            return false;
+          }
           if (action === 'send' && !view.composing) {
             event.preventDefault();
             // Автоссылка по Enter (D-09) для последнего слова: плагин Linkify сюда не дойдёт (WR-01).

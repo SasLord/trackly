@@ -3,6 +3,7 @@
   import Icon from '@trackly/link-design/Icon.svelte';
   import { fullDateTitle, timeHHmm } from '../policies/dates';
   import { canReply } from '../policies/replyPolicy';
+  import { startEdit } from '../stores/edit.svelte';
   import { setReply } from '../stores/reply.svelte';
   import { getChatHost } from '../host';
   import { showChatToast } from '../toast.svelte';
@@ -92,6 +93,7 @@
   const menuHandlers = $derived({
     reply: (m: ImMessage) => reply(m),
     copy: (m: ImMessage) => void copyText(m),
+    edit: (m: ImMessage) => void startEdit(m),
     delete: (m: ImMessage) => (deleting = m),
   });
 

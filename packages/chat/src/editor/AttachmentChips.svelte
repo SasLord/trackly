@@ -7,6 +7,7 @@
   import { formatFileSize } from '@trackly/kit/utils/formatFileSize';
   import Icon from '@trackly/link-design/Icon.svelte';
   import { canRetry, chatDraftFiles, remove, retry } from '../stores/draftFiles.svelte';
+  import type { DraftFileChip } from '../types';
 
   interface Props {
     conversationId: number;
@@ -14,10 +15,24 @@
     onInsertImage: (attachmentId: number) => void;
     /** id картинок, уже вставленных в текст: у них вместо кнопки метка «В тексте». */
     insertedIds?: number[];
+    /** Фаза 50: чипы правки сообщения вместо чипов черновика (вместе с обработчиками). */
+    source?: {
+      chips: DraftFileChip[];
+      onRemove: (key: string) => void;
+      onRetry: (key: string) => void;
+      canRetry: (key: string) => boolean;
+    } | null;
   }
-  const { conversationId, onInsertImage, insertedIds = [] }: Props = $props();
+  const { conversationId, onInsertImage, insertedIds = [], source = null }: Props = $props();
 
-  const chips = $derived(chatDraftFiles.byConversation[conversationId] ?? []);
+  const chips = $derived(
+    source ? source.chips : (chatDraftFiles.byConversation[conversationId] ?? []),
+  );
+  const retryable = (key: string): boolean => (source ? source.canRetry(key) : canRetry(key));
+  const doRetry = (key: string): void =>
+    source ? source.onRetry(key) : retry(conversationId, key);
+  const doRemove = (key: string): void =>
+    source ? source.onRemove(key) : void remove(conversationId, key);
 </script>
 
 {#if chips.length > 0}
@@ -54,9 +69,8 @@
             </span>
           {/if}
         </span>
-        {#if chip.state === 'error' && canRetry(chip.key)}
-          <button type="button" class="link err" onclick={() => retry(conversationId, chip.key)}
-            >Повторить</button
+        {#if chip.state === 'error' && retryable(chip.key)}
+          <button type="button" class="link err" onclick={() => doRetry(chip.key)}>Повторить</button
           >
         {/if}
         <button
@@ -64,7 +78,7 @@
           class="close"
           aria-label="Убрать файл"
           title="Убрать файл"
-          onclick={() => void remove(conversationId, chip.key)}
+          onclick={() => doRemove(chip.key)}
         >
           <Icon name="close" size={14} />
         </button>

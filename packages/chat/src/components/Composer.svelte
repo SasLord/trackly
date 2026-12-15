@@ -30,6 +30,21 @@
   } from '../stores/draftFiles.svelte';
   import { chatPending, clearSendError, send, SEND_PREPARE_ERROR } from '../stores/pending.svelte';
   import { chatReply } from '../stores/reply.svelte';
+  import { EDIT_EMPTY_HINT, lastEditable, saveBlockReason, canSave } from '../policies/editPolicy';
+  import {
+    addEditFiles,
+    cancelEdit,
+    canRetryEdit,
+    chatEdit,
+    isEditing,
+    removeEditFile,
+    retryEditFile,
+    saveEdit,
+    setEditBody,
+    startEdit,
+  } from '../stores/edit.svelte';
+  import { chatMessages } from '../stores/messages.svelte';
+  import EditBar from './EditBar.svelte';
   import ReplyBar from './ReplyBar.svelte';
 
   // Поле ввода беседы: редактор TipTap (UI-SPEC §9.1, §15; CHT-09, CHT-10, RTE-01, RTE-04, RTE-05,
@@ -58,6 +73,23 @@
   const chips = $derived(chatDraftFiles.byConversation[conversationId] ?? []);
   const readyCount = $derived(chips.filter((c) => c.state === 'ready').length);
   const uploading = $derived(chips.some((c) => c.state === 'uploading'));
+  // Фаза 50 (MOP-01): режим правки сообщения в том же редакторе; чипы правки отдельно от черновика.
+  const editing = $derived(isEditing(conversationId));
+  const editChips = $derived(editing ? chatEdit.files : []);
+  const editReady = $derived(editChips.filter((c) => c.state === 'ready').length);
+  const editUploading = $derived(editChips.some((c) => c.state === 'uploading'));
+  const editSource = $derived(
+    editing
+      ? {
+          chips: chatEdit.files,
+          onRemove: removeEditFile,
+          onRetry: retryEditFile,
+          canRetry: canRetryEdit,
+        }
+      : null,
+  );
+  /** Подсказка пустой правки (UI-SPEC §9.8): показывается при попытке сохранить. */
+  let emptyHint = $state(false);
   const placeholder = $derived(
     roomTitle !== null && roomTitle !== '' ? `Написать в «${roomTitle}»…` : 'Написать сообщение…',
   );
@@ -97,18 +129,42 @@
 
   const length = $derived(liveLen ?? [...plainProjection(value)].length);
   const sendable = $derived(
-    !disabled && !uploading && canSendDoc(value, readyCount, liveLen ?? undefined, liveInvalid),
+    editing
+      ? !disabled &&
+          !editUploading &&
+          !chatEdit.saving &&
+          canSave(chatEdit.body, editReady, liveLen ?? undefined, liveInvalid)
+      : !disabled && !uploading && canSendDoc(value, readyCount, liveLen ?? undefined, liveInvalid),
   );
+  // Кнопка правки нажимаема и при пустом тексте: клик показывает подсказку, а не молчит.
+  const saveClickable = $derived(editing && !disabled && !editUploading && !chatEdit.saving);
   const over = $derived(length > COMPOSER_MAX_CHARS);
   const counter = $derived(counterText(length));
   // G-2: режим Enter определяет панель «Aa»; подсказка акцентная только в этом режиме.
   const hint = $derived(
-    composerHint({ suggestOpen: edState.suggestOpen, toolbarOpen: aaOpen }, isMac),
+    editing && !edState.suggestOpen
+      ? 'Enter — сохранить, Esc — отмена'
+      : composerHint({ suggestOpen: edState.suggestOpen, toolbarOpen: aaOpen }, isMac),
   );
   const accent = $derived(hintAccent({ suggestOpen: edState.suggestOpen, toolbarOpen: aaOpen }));
   const showAt = $derived(roomTitle !== null);
 
+  async function doSave(): Promise<void> {
+    if (!saveClickable) return;
+    const reason = saveBlockReason(chatEdit.body, editReady, liveLen ?? undefined, liveInvalid);
+    if (reason === 'empty') {
+      emptyHint = true;
+      return;
+    }
+    if (reason !== null) return;
+    if (await saveEdit()) api?.focus();
+  }
+
   function submit(): void {
+    if (editing) {
+      void doSave();
+      return;
+    }
     if (!sendable) return;
     const ids = readyIds(conversationId);
     const id = send(conversationId, {
@@ -129,10 +185,16 @@
   function onDoc(json: unknown): void {
     liveLen = liveLength(json);
     limitNote = null;
+    emptyHint = false;
     const r = editorJsonToBody(json);
     // Слишком длинное показывает свой текст (over); прочие отказы — нейтральный.
     liveInvalid = !r.ok;
     if (!r.ok) return;
+    if (editing) {
+      // Правка не трогает черновик нового сообщения (T-50-29).
+      setEditBody(r.body);
+      return;
+    }
     lastEmitted = r.body;
     clearSendError();
     setDoc(conversationId, r.body);
@@ -142,7 +204,7 @@
   $effect(() => {
     const v = value;
     const a = api;
-    if (!a || v === lastEmitted) return;
+    if (editing || !a || v === lastEmitted) return;
     lastEmitted = v;
     liveLen = null;
     liveInvalid = false;
@@ -161,6 +223,45 @@
     });
   });
 
+  // Вход в правку и выход из неё: редактор получает тело сообщения, на выходе — черновик беседы.
+  // Только DOM редактора, в сторы не пишет.
+  let wasEditing = false;
+  $effect(() => {
+    const e = editing;
+    const a = api;
+    if (!a) return;
+    untrack(() => {
+      if (e === wasEditing) return;
+      wasEditing = e;
+      liveLen = null;
+      liveInvalid = false;
+      limitNote = null;
+      emptyHint = false;
+      if (e) {
+        a.setContent(bodyToDoc(chatEdit.body));
+      } else {
+        lastEmitted = value;
+        a.setContent(bodyToDoc(value));
+      }
+      void tick().then(() => a.focus());
+    });
+  });
+
+  function onEditAction(a: 'editLast' | 'cancelEdit'): boolean {
+    if (a === 'cancelEdit') {
+      cancelEdit();
+      return true;
+    }
+    if (disabled || chatMessages.conversationId !== conversationId) return false;
+    const m = lastEditable(chatMessages.items);
+    return m !== null && startEdit(m);
+  }
+
+  function takeFiles(files: globalThis.File[]): void {
+    if (editing) void addEditFiles(files);
+    else void addFiles(conversationId, files);
+  }
+
   function toggleAa(): void {
     aaOpen = !aaOpen;
     getStorage().set(AA_KEY, aaOpen ? '1' : '0');
@@ -170,7 +271,7 @@
     const input = e.currentTarget as HTMLInputElement;
     const files = Array.from(input.files ?? []);
     input.value = '';
-    if (files.length > 0) void addFiles(conversationId, files);
+    if (files.length > 0) takeFiles(files);
   }
 
   function onPaste(e: globalThis.ClipboardEvent): void {
@@ -183,7 +284,7 @@
     )
       return;
     e.preventDefault();
-    void addFiles(conversationId, files);
+    takeFiles(files);
   }
 
   function pickEmoji(char: string): void {
@@ -212,6 +313,8 @@
     window.addEventListener('resize', measure);
     return () => {
       window.removeEventListener('resize', measure);
+      // Беседа закрывается: незавершённая правка отменяется, загруженные для неё файлы удаляются.
+      if (isEditing(conversationId)) cancelEdit();
       stop();
     };
   });
@@ -220,11 +323,20 @@
 <svelte:window onmousedown={outside} />
 
 <div class="composer" bind:this={composerEl}>
-  <DropOverlay target={dropTarget} {conversationId} />
+  <DropOverlay
+    target={dropTarget}
+    {conversationId}
+    onFiles={editing ? (f) => void addEditFiles(f) : null}
+  />
   <div class="box" class:off={disabled}>
-    <ReplyBar {conversationId} onclear={() => api?.focus()} />
+    {#if editing}
+      <EditBar {conversationId} onclear={() => api?.focus()} />
+    {:else}
+      <ReplyBar {conversationId} onclear={() => api?.focus()} />
+    {/if}
     <AttachmentChips
       {conversationId}
+      source={editSource}
       insertedIds={edState.insertedIds}
       onInsertImage={(id) => api?.insertImage(id)}
     />
@@ -242,6 +354,8 @@
         onState={(s) => (edState = s)}
         onReady={(a) => (api = a)}
         onSubmit={submit}
+        {editing}
+        {onEditAction}
         toolbarOpen={aaOpen}
         {isMac}
       />
@@ -295,17 +409,31 @@
         >
       {/if}
       <span class="grow"></span>
-      <button
-        type="button"
-        class="send"
-        class:ready={sendable}
-        aria-label="Отправить"
-        title="Отправить"
-        disabled={!sendable}
-        onclick={submit}
-      >
-        <Icon name="send" size={16} />
-      </button>
+      {#if editing}
+        <button
+          type="button"
+          class="send save"
+          class:ready={saveClickable && !over}
+          aria-label="Сохранить изменения"
+          title="Сохранить изменения"
+          disabled={!saveClickable || over}
+          onclick={submit}
+        >
+          <Icon name="check" size={16} />
+        </button>
+      {:else}
+        <button
+          type="button"
+          class="send"
+          class:ready={sendable}
+          aria-label="Отправить"
+          title="Отправить"
+          disabled={!sendable}
+          onclick={submit}
+        >
+          <Icon name="send" size={16} />
+        </button>
+      {/if}
     </div>
   </div>
   {#if emojiOpen}
@@ -321,7 +449,9 @@
   {/if}
   <div class="foot">
     <span class="hint" class:accent>{hint}</span>
-    {#if over}
+    {#if emptyHint}
+      <span class="count over" role="status">{EDIT_EMPTY_HINT}</span>
+    {:else if over}
       <span class="count over" role="status">Слишком длинное сообщение</span>
     {:else if limitNote}
       <span class="count over" role="status">{limitNote}</span>

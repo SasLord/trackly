@@ -26,8 +26,10 @@
     /** Контейнер ленты и редактора, на котором слушаем перетаскивание. */
     target: HTMLElement | null;
     conversationId: number;
+    /** Фаза 50: приёмник файлов вместо черновика (режим правки). */
+    onFiles?: ((files: globalThis.File[]) => void) | null;
   }
-  const { target, conversationId }: Props = $props();
+  const { target, conversationId, onFiles = null }: Props = $props();
 
   let active = $state(false);
   let depth = 0;
@@ -73,7 +75,8 @@
       active = false;
       internalDrag = false;
       const files = Array.from(e.dataTransfer?.files ?? []);
-      void addFiles(conversationId, files);
+      if (onFiles) onFiles(files);
+      else void addFiles(conversationId, files);
     };
     el.addEventListener('dragstart', start, true);
     el.addEventListener('dragend', end, true);
