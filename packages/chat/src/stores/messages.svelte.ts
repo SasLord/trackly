@@ -13,8 +13,10 @@ import {
   mergeMessages,
   trimToCeiling,
 } from '../policies/merge';
+import { requoteReplies } from '../policies/replyPolicy';
 import type { ImConversation, ImFrame, ImMessage } from '../types';
 import { chatConversations, upsertConversation } from './conversations.svelte';
+import { clearReply, currentReplyId } from './reply.svelte';
 import {
   startChatRealtime,
   stopChatRealtime,
@@ -110,6 +112,32 @@ function applyTrim(items: ImMessage[]): void {
   const t = trimToCeiling(items, FEED_CEILING, chatMessages.atBottom);
   chatMessages.items = t.items;
   if (t.trimmedOlder) chatMessages.hasOlder = true;
+}
+
+/**
+ * Слияние принятых сообщений с окном и клиентские последствия изменения оригинала (D-04, D-06):
+ * цитаты кэшированных ответов переписываются (ответ сам в дельту не попадает, rev растёт только у
+ * оригинала), а выбранный в ReplyBar удалённый оригинал сбрасывается (T-50-16).
+ * Точка расширения «план 09»: здесь же сбрасывается состояние правки удалённого сообщения.
+ */
+function mergeAccepted(incoming: ImMessage[]): ImMessage[] {
+  let merged = mergeMessages(chatMessages.items, incoming);
+  for (const m of incoming) {
+    const changed = m.deleted === true || (m.editedAtUtc ?? null) !== null;
+    if (!changed) continue;
+    merged = requoteReplies(merged, m);
+  }
+  dropDeletedReply(incoming);
+  return merged;
+}
+
+/** Выбранный в ReplyBar оригинал удалён: ответ сбрасывается (T-50-16). */
+function dropDeletedReply(incoming: ImMessage[]): void {
+  for (const m of incoming) {
+    if (m.deleted === true && currentReplyId(m.conversationId) === m.id) {
+      clearReply(m.conversationId);
+    }
+  }
 }
 
 /** Заменяет окно целиком (открытие, переход в конец, reload). */
@@ -306,13 +334,19 @@ async function syncOnce(id: number, mine: number): Promise<boolean> {
     return true;
   }
   // Хвоста в окне нет: человек читает непрочитанное, ни дельта, ни reload окно не трогают.
-  if (chatMessages.hasNewer) return true;
+  if (chatMessages.hasNewer) {
+    dropDeletedReply(msgs);
+    return true;
+  }
   if (entry.reload === true) {
     // Пустое окно при reload не заменяет локальную копию (беседа только для чтения, ADR §8).
-    if (msgs.length > 0) replaceWindow(msgs, (lowestSeq(msgs) ?? 1) > 1, false);
+    if (msgs.length > 0) {
+      replaceWindow(msgs, (lowestSeq(msgs) ?? 1) > 1, false);
+      dropDeletedReply(msgs);
+    }
   } else if (msgs.length > 0) {
     syncedRev = Math.max(syncedRev, maxRev(msgs));
-    applyTrim(mergeMessages(chatMessages.items, msgs));
+    applyTrim(mergeAccepted(msgs));
   }
   return true;
 }
@@ -363,12 +397,13 @@ export function ingestLocal(message: ImMessage): void {
     syncAfterLoad = true;
     return;
   }
+  dropDeletedReply([message]);
   if (chatMessages.hasNewer) {
     void jumpToLatest();
     return;
   }
   const gap = message.seq > (highestSeq(chatMessages.items) ?? 0) + 1;
-  applyTrim(mergeMessages(chatMessages.items, [message]));
+  applyTrim(mergeAccepted([message]));
   // Перед своим сообщением есть чужие, которых в ленте ещё нет: запросить их сразу.
   if (gap) void syncOpen();
 }

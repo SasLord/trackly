@@ -9,6 +9,16 @@ export interface ImLastMessage {
   authorFullName?: string | null;
   /** Вложения последнего сообщения без текста (D-06); иначе превью берётся из bodyText. */
   media?: { mime: string; name: string }[];
+  /** Последнее сообщение удалено (D-06): превью «Сообщение удалено» курсивом, текста нет. */
+  deleted?: boolean;
+}
+
+/** Закреплённое сообщение беседы для плашки над лентой. */
+export interface ImPinnedMessage {
+  id: number;
+  seq: number;
+  authorFullName: string | null;
+  preview: string;
 }
 
 export interface ImConversation {
@@ -32,6 +42,21 @@ export interface ImConversation {
   unreadCount: number;
   peerLastReadSeq?: number | null;
   memberNames: string[];
+  /** Закреплённое сообщение беседы (план закрепа); null/нет — не закреплено. */
+  pinnedMessage?: ImPinnedMessage | null;
+}
+
+/** Агрегат реакций на сообщение: `mine` — ставил ли её читатель. */
+export interface ImReaction {
+  emoji: string;
+  count: number;
+  mine: boolean;
+}
+
+/** Метка пересланного сообщения: исходный автор. */
+export interface ImForwardedFrom {
+  authorUserId: number | null;
+  authorName: string;
 }
 
 export interface ImMessage {
@@ -52,6 +77,12 @@ export interface ImMessage {
   replyTo?: ImReplyTo | null;
   /** Живые вложения сообщения. */
   attachments?: ImMessageAttachment[];
+  /** Время правки (UTC, с); метка «изменено» рисуется по нему, не по rev > seq. */
+  editedAtUtc?: number | null;
+  /** Сообщение удалено (D-06): тело пусто, клиент рисует «Сообщение удалено» по этому полю. */
+  deleted?: boolean;
+  reactions?: ImReaction[];
+  forwardedFrom?: ImForwardedFrom | null;
 }
 
 export interface ImReplyTo {
@@ -61,6 +92,8 @@ export interface ImReplyTo {
   available: boolean;
   authorFullName: string | null;
   preview: string | null;
+  /** Оригинал удалён (D-04): «Сообщение удалено», перехода нет. */
+  deleted?: boolean;
 }
 
 export interface ImMessageAttachment {
@@ -98,6 +131,109 @@ export interface ImHistoryResponse {
 export interface LinkPrefs {
   direction: string;
   icon: number;
+}
+
+/** Запросы и ответы маршрутов операций над сообщениями (зеркало dto/im.rs, Фаза 50). */
+export interface ImEditRequest {
+  conversationId: number;
+  messageId: number;
+  text?: string;
+  doc?: string;
+}
+
+export interface ImDeleteRequest {
+  conversationId: number;
+  messageId: number;
+}
+
+/** Идемпотентная установка реакции (`present`), не переключатель. */
+export interface ImReactRequest {
+  conversationId: number;
+  messageId: number;
+  emoji: string;
+  present: boolean;
+}
+
+/** Закрепление сообщения беседы; без messageId — открепить. */
+export interface ImMessagePinRequest {
+  conversationId: number;
+  messageId?: number | null;
+}
+
+export interface ImForwardTarget {
+  conversationId: number;
+  clientMsgId: string;
+}
+
+export interface ImForwardRequest {
+  sourceConversationId: number;
+  messageId: number;
+  targets: ImForwardTarget[];
+}
+
+export interface ImForwardResult {
+  conversationId: number;
+  ok: boolean;
+  replay?: boolean;
+  message?: ImMessage | null;
+  error?: string | null;
+}
+
+export interface ImForwardResponse {
+  results: ImForwardResult[];
+}
+
+export interface ImMessageInfoRequest {
+  conversationId: number;
+  messageId: number;
+}
+
+export interface ImInfoPerson {
+  userId: number;
+  fullName: string;
+}
+
+export interface ImInfoReader extends ImInfoPerson {
+  readAtUtc?: number | null;
+  /** Время прочтения восстановить нельзя (бэкфилл, D-31). */
+  timeUnknown?: boolean;
+}
+
+export interface ImInfoReaction {
+  emoji: string;
+  users: ImInfoPerson[];
+}
+
+export interface ImMessageInfo {
+  readers?: ImInfoReader[];
+  unread?: ImInfoPerson[];
+  reactions?: ImInfoReaction[];
+  peerReadAtUtc?: number | null;
+  peerReadTimeUnknown?: boolean;
+  readersMore?: boolean;
+  unreadMore?: boolean;
+}
+
+export interface ImSearchRequest {
+  query: string;
+  beforeId?: number | null;
+}
+
+export interface ImSearchItem {
+  messageId: number;
+  conversationId: number;
+  seq: number;
+  createdAtUtc: number;
+  authorFullName?: string | null;
+  conversationTitle?: string | null;
+  snippet: string;
+  matchStart: number;
+  matchLen: number;
+}
+
+export interface ImSearchResponse {
+  items: ImSearchItem[];
+  hasMore: boolean;
 }
 
 export interface ImChangedFrame {

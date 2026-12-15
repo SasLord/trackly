@@ -9,6 +9,7 @@
 //   [D3] sameGroup: граница 5 минут;
 //   [D4] fullDateTitle: «3 декабря 2026, 14:32» для title времени сообщения (план 22);
 //   [P1] previewLine: автор в комнате, «Вы: », системная строка, удалённое, пустой черновик;
+//   [P1] явное поле deleted у lastMessage (D-06): курсив, текст не читается;
 //   [P2] непустой черновик вытесняет превью;
 //   [M1] mediaPreview (D-06): все кейсы общей golden-фикстуры scripts/fixtures/chat-preview/cases.json,
 //        той же, что у Rust media_preview (склонение, имя, усечение до 40 знаков).
@@ -62,6 +63,29 @@ async function runCases(overrides) {
     const code = c.draft && c.draft.trim() ? 'P2' : 'P1';
     eq(code, c.name, prev.previewLine(c.conv, c.me, c.draft), c.want);
   }
+  // [P1] явное deleted: «Сообщение удалено» курсивом, bodyText не читается (D-06).
+  const delConv = (extra) => ({
+    kind: 'room',
+    lastMessage: {
+      kind: 'text',
+      authorUserId: 2,
+      bodyText: 'СЕКРЕТ',
+      authorFullName: 'Иванов И.И.',
+      ...extra,
+    },
+  });
+  eq('P1', 'удалённое по полю', prev.previewLine(delConv({ deleted: true }), 1), {
+    draft: false,
+    prefix: '',
+    text: 'Сообщение удалено',
+    italic: true,
+  });
+  eq(
+    'P1',
+    'не удалённое при deleted=false',
+    prev.previewLine(delConv({ deleted: false }), 1).text,
+    'СЕКРЕТ',
+  );
   const media = JSON.parse(
     fs.readFileSync(path.join(UI, '../scripts/fixtures/chat-preview/cases.json'), 'utf8'),
   );
@@ -70,6 +94,13 @@ async function runCases(overrides) {
 }
 
 const MUTANTS = [
+  {
+    name: 'удалённое по полю deleted не учитывается',
+    file: REL_P,
+    from: "if (m.deleted === true || m.kind === 'deleted')",
+    to: "if (m.kind === 'deleted')",
+    expect: 'P1',
+  },
   {
     name: 'title времени без года',
     file: REL_D,

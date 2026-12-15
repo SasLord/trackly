@@ -28,12 +28,16 @@
 //   [S15] jumpToMessage (цитата ответа, RTE-06): оригинал в окне — без запроса, просьба прокрутки;
 //        вне окна — im_history aroundSeq=seq, окно заменено, потом просьба; нет в ответе — false,
 //        окно прежнее.
+//   [S16] изменённый или удалённый оригинал переписывает цитаты кэшированных ответов (дельта и
+//        ingestLocal), прежний текст цитаты не остаётся в ленте, выбранный в ReplyBar удалённый
+//        оригинал сбрасывается (D-04, D-06);
+//   [M4] поля golden-фикстуры dto-visibility.json (общей с Rust to_dto) есть в интерфейсах types.ts.
 //
 // Usage: node scripts/check-chat-messages.mjs [--selftest]
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { gateMain, installHarness, pkgUrl, until, UI } from './_rune-harness.mjs';
+import { gateMain, installHarness, pkgUrl, PKGS, SRC, until, UI } from './_rune-harness.mjs';
 
 const TAG = '[check-chat-messages]';
 const MERGE_REL = '../../packages/chat/src/policies/merge.ts';
@@ -549,12 +553,120 @@ async function runCases(overrides) {
     `нет оригинала в ответе: ${missing}`,
   );
   expect('S15', (await ms.jumpToMessage(2, 5)) === false, 'чужая беседа');
+
+  // S16: изменённый/удалённый оригинал переписывает цитаты кэшированных ответов и сбрасывает ReplyBar
+  const rs = await import(pkgUrl('chat', 'stores/reply.svelte.ts'));
+  const MARK = 'СЕКРЕТНЫЙ-МАРКЕР';
+  const quote = { id: 1, seq: 1, available: true, authorFullName: 'Иванов И.И.', preview: MARK };
+  const s16Window = () => [
+    msg({ id: 1, seq: 1, rev: 1, bodyText: MARK, authorFullName: 'Иванов И.И.' }),
+    msg({ id: 2, seq: 2, rev: 1, replyToId: 1, replyTo: quote }),
+  ];
+  reset();
+  cs.upsertConversation(conv(1, 2, 2, 0));
+  H.handlers.im_history = () => page(s16Window());
+  await ms.openConversation(1);
+  rs.setReply(1, { id: 1, seq: 1, kind: 'text', bodyText: MARK, authorFullName: 'Иванов И.И.' });
+  H.handlers.im_sync = () =>
+    syncRes(conv(1, 3, 2, 0), [
+      msg({ id: 1, seq: 1, rev: 5, deleted: true, bodyText: '', authorFullName: null }),
+    ]);
+  emit({ type: 'im_changed', conversationId: 1, rev: 5 });
+  await until(() => st.items[0]?.deleted === true);
+  const reply16 = st.items.find((m) => m.id === 2);
+  expect(
+    'S16',
+    reply16?.replyTo?.deleted === true && reply16.replyTo.preview === null,
+    `дельта: цитата ответа не переписана: ${JSON.stringify(reply16?.replyTo)}`,
+  );
+  expect('S16', !JSON.stringify(st.items).includes(MARK), 'в ленте остался прежний текст цитаты');
+  expect('S16', rs.currentReplyId(1) === null, 'ReplyBar удалённого не сброшен');
+  // ingestLocal: правка оригинала мутацией
+  reset();
+  cs.upsertConversation(conv(1, 2, 2, 0));
+  H.handlers.im_history = () => page(s16Window());
+  await ms.openConversation(1);
+  ms.ingestLocal(
+    msg({
+      id: 1,
+      seq: 1,
+      rev: 6,
+      bodyText: 'Новый текст',
+      editedAtUtc: 9,
+      authorFullName: 'Иванов И.И.',
+    }),
+  );
+  const reply16b = st.items.find((m) => m.id === 2);
+  expect(
+    'S16',
+    reply16b?.replyTo?.preview === 'Новый текст' && reply16b.replyTo.deleted === false,
+    `ingestLocal: цитата не обновлена: ${JSON.stringify(reply16b?.replyTo)}`,
+  );
+
+  // M4: зеркало DTO в types.ts сверено с golden-фикстурой dto-visibility.json (Rust to_dto)
+  const fx = JSON.parse(
+    fs.readFileSync(path.join(UI, 'scripts/fixtures/chat-messages/dto-visibility.json'), 'utf8'),
+  );
+  let typesSrc = fs.readFileSync(path.join(PKGS, 'chat/src/types.ts'), 'utf8');
+  for (const [from, to] of overrides[path.join(SRC, '../../packages/chat/src/types.ts')] ?? []) {
+    if (typesSrc.split(from).length - 1 !== 1) bad.push(`[M4] якорь мутации не уникален: ${from}`);
+    typesSrc = typesSrc.replace(from, to);
+  }
+  const fields = (iface) => {
+    const m = new RegExp(`export interface ${iface}\\b[^{]*\\{([\\s\\S]*?)\n\\}`).exec(typesSrc);
+    if (!m) return null;
+    return new Set([...m[1].matchAll(/^\s{2}(\w+)\??:/gm)].map((x) => x[1]));
+  };
+  const parity = (iface, obj) => {
+    const f = fields(iface);
+    if (!f) return bad.push(`[M4] в types.ts нет интерфейса ${iface}`);
+    for (const k of Object.keys(obj))
+      if (!f.has(k)) bad.push(`[M4] ${iface}: нет поля ${k} из фикстуры`);
+  };
+  for (const m of fx.messages) parity('ImMessage', m);
+  const withReplyTo = fx.messages.find((m) => m.replyTo);
+  parity('ImReplyTo', withReplyTo.replyTo);
+  parity('ImReaction', withReplyTo.reactions[0]);
+  parity('ImForwardedFrom', fx.messages.find((m) => m.forwardedFrom).forwardedFrom);
+  parity('ImConversation', fx.conversation);
+  parity('ImLastMessage', fx.conversation.lastMessage);
+  parity('ImPinnedMessage', fx.conversation.pinnedMessage);
   reset();
   return bad;
 }
 
 const MS_REL = '../../packages/chat/src/stores/messages.svelte.ts';
+const TYPES_REL = '../../packages/chat/src/types.ts';
+
 const MUTANTS = [
+  {
+    name: 'из types.ts убрано editedAtUtc',
+    file: TYPES_REL,
+    from: '  editedAtUtc?: number | null;\n',
+    to: '',
+    expect: 'M4',
+  },
+  {
+    name: 'из types.ts убрано ImReplyTo.deleted',
+    file: TYPES_REL,
+    from: '  /** Оригинал удалён (D-04): «Сообщение удалено», перехода нет. */\n  deleted?: boolean;\n',
+    to: '',
+    expect: 'M4',
+  },
+  {
+    name: 'цитаты ответов не переписываются при слиянии',
+    file: MS_REL,
+    from: '    merged = requoteReplies(merged, m);',
+    to: '',
+    expect: 'S16',
+  },
+  {
+    name: 'ReplyBar удалённого не сбрасывается',
+    file: MS_REL,
+    from: '      clearReply(m.conversationId);',
+    to: '      void 0;',
+    expect: 'S16',
+  },
   {
     name: 'побеждает меньший rev',
     file: MERGE_REL,
@@ -607,7 +719,7 @@ const MUTANTS = [
   {
     name: 'дельта дописывается при hasNewer',
     file: MS_REL,
-    from: '  if (chatMessages.hasNewer) return true;\n',
+    from: '  if (chatMessages.hasNewer) {\n    dropDeletedReply(msgs);\n    return true;\n  }\n',
     to: '',
     expect: 'S4',
   },
@@ -649,7 +761,7 @@ const MUTANTS = [
   {
     name: 'нет слияния по clientMsgId в ingestLocal',
     file: MS_REL,
-    from: 'applyTrim(mergeMessages(chatMessages.items, [message]));',
+    from: 'applyTrim(mergeAccepted([message]));',
     to: 'applyTrim([...chatMessages.items, message]);',
     expect: 'S9',
   },
@@ -684,8 +796,8 @@ const MUTANTS = [
   {
     name: 'reload при hasNewer заменяет окно (WR-02)',
     file: MS_REL,
-    from: '  if (chatMessages.hasNewer) return true;\n',
-    to: '  if (chatMessages.hasNewer && entry.reload !== true) return true;\n',
+    from: '  if (chatMessages.hasNewer) {\n    dropDeletedReply(msgs);\n    return true;\n  }\n',
+    to: '  if (chatMessages.hasNewer && entry.reload !== true) {\n    dropDeletedReply(msgs);\n    return true;\n  }\n',
     expect: 'S12',
   },
   {
