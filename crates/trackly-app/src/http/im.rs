@@ -18,9 +18,9 @@ use crate::dto::im::{
     ImMemberRemoveRequestDto, ImMembersAddRequestDto, ImMessageDto, ImMessageInfoDto,
     ImMessageInfoRequestDto, ImMessagePinRequestDto, ImOpenDialogRequestDto,
     ImPeopleSearchRequestDto, ImPersonDto, ImPinRequestDto, ImPinResponseDto, ImPinnedMessageDto,
-    ImReactRequestDto, ImRoomCreateRequestDto, ImSendOutcomeDto, ImSendRequestDto,
-    ImSyncRequestDto, ImSyncResponseDto, ImTransferAuthorRequestDto, LinkPrefsDto,
-    LinkPrefsSetRequestDto,
+    ImReactRequestDto, ImRoomCreateRequestDto, ImSearchRequestDto, ImSearchResponseDto,
+    ImSendOutcomeDto, ImSendRequestDto, ImSyncRequestDto, ImSyncResponseDto,
+    ImTransferAuthorRequestDto, LinkPrefsDto, LinkPrefsSetRequestDto,
 };
 use crate::error_axum::AppErrorResponse;
 use crate::http::auth::session_identity;
@@ -203,6 +203,15 @@ pub async fn handler_message_info(
     Ok(Json(ctx.im.message_info(&who, &p).await?))
 }
 
+pub async fn handler_search(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<ImSearchRequestDto>,
+) -> Result<Json<ImSearchResponseDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    Ok(Json(ctx.im.search(&who, &p).await?))
+}
+
 pub async fn handler_mark_read(
     State(ctx): State<AppCtx>,
     session: Session,
@@ -305,6 +314,7 @@ pub fn router() -> Router<AppCtx> {
         .route("/api/v1/im_message_pin", post(handler_message_pin))
         .route("/api/v1/im_forward", post(handler_forward))
         .route("/api/v1/im_message_info", post(handler_message_info))
+        .route("/api/v1/im_search", post(handler_search))
         .route("/api/v1/im_mark_read", post(handler_mark_read))
         .route("/api/v1/im_list", post(handler_list))
         .route("/api/v1/im_draft_put", post(handler_draft_put))

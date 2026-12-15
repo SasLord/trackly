@@ -59,6 +59,8 @@ mod im_read_only;
 mod im_reply;
 #[path = "../im_rooms.rs"]
 mod im_rooms;
+#[path = "../im_search.rs"]
+mod im_search;
 #[path = "../im_session_revocation.rs"]
 mod im_session_revocation;
 #[path = "../im_sync.rs"]

@@ -19,6 +19,7 @@ use trackly_core::domain::im::{
     PEOPLE_SEARCH_LIMIT_DEFAULT, PEOPLE_SEARCH_LIMIT_MAX, PINS_MAX, PIN_LIMIT_MESSAGE,
     SYNC_RELOAD_THRESHOLD,
 };
+use trackly_core::domain::im::{fold_name, SEARCH_MIN_CHARS, SEARCH_PAGE};
 use trackly_core::domain::im_doc::{self, relabel_mentions, validate_doc, MentionKind};
 use trackly_core::error::AppError;
 use trackly_core::primitives::clock::Clock;
@@ -39,8 +40,9 @@ use crate::dto::im::{
     ImInfoReactionDto, ImInfoReaderDto, ImLastMessageDto, ImListResponseDto, ImMemberDto,
     ImMessageAttachmentDto, ImMessageDto, ImMessageInfoDto, ImMessageInfoRequestDto,
     ImMessagePinRequestDto, ImPersonDto, ImPinResponseDto, ImPinnedMessageDto, ImReactRequestDto,
-    ImReplyToDto, ImSendOutcomeDto, ImSendRequestDto, ImSyncConversationDto, ImSyncRequestDto,
-    ImSyncResponseDto, LinkPrefsDto, LinkPrefsSetRequestDto,
+    ImReplyToDto, ImSearchItemDto, ImSearchRequestDto, ImSearchResponseDto, ImSendOutcomeDto,
+    ImSendRequestDto, ImSyncConversationDto, ImSyncRequestDto, ImSyncResponseDto, LinkPrefsDto,
+    LinkPrefsSetRequestDto,
 };
 
 /// Не более стольких курсоров учитывается в одном sync (T-43-04-05).
@@ -1775,6 +1777,68 @@ impl ImService {
         .map_err(internal)?
     }
 
+    /// Поиск по сообщениям (MOP-08, D-27, D-29): членство и окно видимости - в SQL
+    /// репозитория. Короче `SEARCH_MIN_CHARS` знаков - пустой ответ. Сниппет и позиция
+    /// совпадения считаются по оригинальному тексту.
+    pub async fn search(
+        &self,
+        caller: &Identity,
+        req: &ImSearchRequestDto,
+    ) -> Result<ImSearchResponseDto, AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let query = req.query.trim().to_string();
+        let qlen = query.chars().count();
+        if qlen > SEARCH_QUERY_MAX_CHARS {
+            return Err(validation("query", "Запрос слишком длинный"));
+        }
+        if qlen < SEARCH_MIN_CHARS {
+            return Ok(ImSearchResponseDto::default());
+        }
+        let before_id = req.before_id;
+        let repo = self.repo.clone();
+        let readers = self.readers.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = readers.acquire();
+            im_ops::require_active_caller_on(&conn, user_id)?;
+            let mut hits =
+                repo.search_messages_on(&conn, user_id, &query, before_id, SEARCH_PAGE + 1)?;
+            let has_more = hits.len() as i64 > SEARCH_PAGE;
+            hits.truncate(SEARCH_PAGE as usize);
+            let needle = fold_name(&query);
+            let mut items = Vec::with_capacity(hits.len());
+            for h in hits {
+                let author_full_name = match h.author_user_id {
+                    Some(a) => repo.user_name_on(&conn, a)?,
+                    None => None,
+                };
+                let conversation_title = match repo.conversation_row_on(&conn, h.conversation_id)? {
+                    Some(c) if c.kind == "dialog" => repo
+                        .dialog_peer_on(&conn, h.conversation_id, user_id)?
+                        .map(|(_, name, _)| name),
+                    Some(c) => c.title,
+                    None => None,
+                };
+                let (snippet, match_start, match_len) = build_snippet(&h.body_text, &needle);
+                items.push(ImSearchItemDto {
+                    message_id: h.message_id,
+                    conversation_id: h.conversation_id,
+                    seq: h.seq,
+                    created_at_utc: h.created_at_utc,
+                    author_full_name,
+                    conversation_title,
+                    snippet,
+                    match_start,
+                    match_len,
+                });
+            }
+            Ok::<_, AppError>(ImSearchResponseDto { items, has_more })
+        })
+        .await
+        .map_err(internal)?
+    }
+
     /// Личное закрепление, не более `PINS_MAX`. Счёт и вставка — в одной транзакции писателя.
     /// Сигнала нет: seq не меняется, клиент забирает `im_list`.
     pub async fn pin(
@@ -2415,5 +2479,78 @@ impl ImService {
         })
         .await
         .map_err(internal)?
+    }
+}
+
+/// Максимальная длина запроса поиска в знаках.
+const SEARCH_QUERY_MAX_CHARS: usize = 200;
+/// Длина сниппета в знаках (без многоточий).
+const SNIPPET_CHARS: usize = 120;
+
+/// Сниппет вокруг первого совпадения и позиция совпадения в знаках сниппета.
+/// Совпадение ищется по свёртке (`fold_name`) посимвольно, но сниппет режется по
+/// ОРИГИНАЛЬНОМУ тексту: свёртка `ё=е` и регистра длину в знаках не меняет.
+fn build_snippet(body: &str, needle_folded: &str) -> (String, i64, i64) {
+    let chars: Vec<char> = body.chars().collect();
+    let folded: Vec<char> = chars
+        .iter()
+        .map(|c| fold_name(&c.to_string()).chars().next().unwrap_or(*c))
+        .collect();
+    let needle: Vec<char> = needle_folded.chars().collect();
+    let pos = if needle.is_empty() || needle.len() > folded.len() {
+        None
+    } else {
+        (0..=folded.len() - needle.len()).find(|&i| folded[i..i + needle.len()] == needle[..])
+    };
+    let (start, len) = pos.map_or((0, 0), |p| (p, needle.len()));
+    let from = if chars.len() <= SNIPPET_CHARS {
+        0
+    } else {
+        start
+            .saturating_sub((SNIPPET_CHARS.saturating_sub(len)) / 2)
+            .min(chars.len() - SNIPPET_CHARS)
+    };
+    let to = (from + SNIPPET_CHARS).min(chars.len());
+    let mut snippet = String::new();
+    let mut offset = start - from;
+    if from > 0 {
+        snippet.push('…');
+        offset += 1;
+    }
+    snippet.extend(&chars[from..to]);
+    if to < chars.len() {
+        snippet.push('…');
+    }
+    if pos.is_none() {
+        return (snippet, 0, 0);
+    }
+    (snippet, offset as i64, len as i64)
+}
+
+#[cfg(test)]
+mod search_snippet_tests {
+    use super::build_snippet;
+
+    #[test]
+    fn short_text_keeps_whole_and_marks_match() {
+        let (s, st, len) = build_snippet("Заменить ТОНЕР в кабинете", "тонер");
+        assert_eq!(s, "Заменить ТОНЕР в кабинете");
+        assert_eq!((st, len), (9, 5));
+    }
+
+    #[test]
+    fn long_text_is_cut_with_ellipses() {
+        let body = format!("{}тонер{}", "а".repeat(300), "б".repeat(300));
+        let (s, st, len) = build_snippet(&body, "тонер");
+        assert!(s.starts_with('…') && s.ends_with('…'));
+        let m: String = s.chars().skip(st as usize).take(len as usize).collect();
+        assert_eq!(m, "тонер");
+    }
+
+    #[test]
+    fn yo_matches_ye_and_unfound_is_zero() {
+        let (s, st, len) = build_snippet("серый ёж", "еж");
+        assert_eq!((s.as_str(), st, len), ("серый ёж", 6, 2));
+        assert_eq!(build_snippet("абв", "ъъ").1, 0);
     }
 }

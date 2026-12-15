@@ -32,6 +32,7 @@ const CALLER_FNS: &[&str] = &[
     "message_pin",
     "forward",
     "message_info",
+    "search",
     "mark_read",
     "list",
     "sync",
@@ -44,8 +45,8 @@ const CALLER_FNS: &[&str] = &[
     "link_prefs_set",
     "hide",
 ];
-const TOTAL: usize = 28;
-const CHECKED: usize = 27;
+const TOTAL: usize = 29;
+const CHECKED: usize = 28;
 /// (функция, причина): освобождение действительно, только пока тело вызывает `delegate(`.
 const EXEMPT: &[(&str, &str, &str)] = &[("send", "делегирует в send_request", "send_request(")];
 

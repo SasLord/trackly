@@ -32,6 +32,7 @@
   "im_pin",
   "im_react",
   "im_room_create",
+  "im_search",
   "im_send",
   "im_sync",
   "im_transfer_author",

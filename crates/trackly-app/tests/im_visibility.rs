@@ -412,3 +412,43 @@ async fn im_visibility_message_info_for_deleted_is_refused_without_marker() {
     .await
     .expect("exceeded 120s");
 }
+
+/// Фаза 50-16: поиск не возвращает удалённое сообщение (ни по фразе, ни по короткому
+/// запросу), маркера в ответе нет; живое находится.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn im_visibility_search_never_returns_deleted_marker() {
+    tokio::time::timeout(Duration::from_secs(120), async {
+        let w = world().await;
+        let live = send(&w, &w.ck_i, "v-0301", "живое сообщение СЕКРЕТ", None).await;
+        let gone = send(&w, &w.ck_i, "v-0302", MARKER, None).await;
+        let (st, del) = post(
+            &w.ctx,
+            "im_delete",
+            &w.ck_i,
+            json!({ "conversationId": w.conv, "messageId": gone["id"] }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{del}");
+        let mut all = Vec::new();
+        for (name, q) in [
+            ("фраза", "СЕКРЕТНЫЙ_МАРКЕР"),
+            ("коротко", "СЕ"),
+            ("живое", "живое"),
+        ] {
+            for ck in [&w.ck_i, &w.ck_p] {
+                let (st, r) = post(&w.ctx, "im_search", ck, json!({ "query": q })).await;
+                assert_eq!(st, StatusCode::OK, "{name}: {r}");
+                if name == "живое" {
+                    assert_eq!(r["items"][0]["messageId"], live["id"], "{r}");
+                }
+                if q == "СЕКРЕТНЫЙ_МАРКЕР" {
+                    assert!(r["items"].as_array().unwrap().is_empty(), "{r}");
+                }
+                all.push(("im_search", r));
+            }
+        }
+        assert_no_marker(&all);
+    })
+    .await
+    .expect("exceeded 120s");
+}
