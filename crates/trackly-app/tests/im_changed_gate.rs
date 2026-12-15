@@ -81,6 +81,11 @@ const VERDICTS: &[(&str, bool, &str)] = &[
         "реакция: снимок, rev, строка реакции, лимит и счётчик «частых» в одной транзакции; сигнал после коммита и только при реальном изменении",
     ),
     (
+        "message_pin",
+        true,
+        "закреп сообщения: закрепление порождает системную строку, открепление бампит last_seq без строки; сигнал после коммита и только при реальном изменении",
+    ),
+    (
         "pin",
         false,
         "личное закрепление: seq не растёт, клиент берёт im_list",
@@ -136,6 +141,7 @@ const OPS_MUTATORS: &[&str] = &[
     "edit_message_on",
     "delete_message_on",
     "react_on",
+    "pin_message_on",
 ];
 
 /// (файл, функция) допустимых мест вызова мутаций `im_ops`.
@@ -157,6 +163,7 @@ const OPS_CALL_SITES: &[(&str, &str)] = &[
     ("trackly-app/src/services/im_service.rs", "edit"),
     ("trackly-app/src/services/im_service.rs", "delete"),
     ("trackly-app/src/services/im_service.rs", "react"),
+    ("trackly-app/src/services/im_service.rs", "message_pin"),
     ("trackly-app/src/services/auth.rs", "update_user"),
     ("trackly-app/src/services/auth.rs", "delete_user"),
     (
@@ -717,7 +724,7 @@ fn gate_changed_inventory_is_not_vacuous() {
         }
     }
     assert_eq!(owners.len(), VERDICTS.len(), "{owners:?}");
-    assert_eq!(VERDICTS.iter().filter(|(_, p, _)| *p).count(), 13);
+    assert_eq!(VERDICTS.iter().filter(|(_, p, _)| *p).count(), 14);
     assert!(VERDICTS.iter().all(|(_, _, why)| !why.trim().is_empty()));
 }
 
