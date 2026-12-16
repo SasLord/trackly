@@ -23,7 +23,8 @@
 //   [K13] три сообщения подряд одной беседы — одна карточка со счётчиком 3;
 //   [K14] ошибка im_sync не бросает и не оставляет catchingUp;
 //   [K15] после сна прочитанное в другом месте не даёт ни карточки, ни строки сводки; сводка
-//         пересчитывается по прочтению и удалению, при нуле снимается (U-CR-04).
+//         пересчитывается по прочтению и удалению, при нуле снимается (U-CR-04);
+//   [K16] два ресинка подряд не перекрываются — всё в сводки, без шквала карточек (U-WR-01).
 //
 // Usage: node scripts/check-chat-notifier-behavior.mjs [--selftest]
 
@@ -539,6 +540,35 @@ async function runCases(overrides) {
   await settle();
   expect('K15', stack().length === 1, 'правка-упоминание снята неизменным курсором');
 
+  // K16: два ресинка подряд (переподключение + пробуждение) не перекрываются: второй ответ
+  // im_sync приходит позже первого, но тоже идёт в сводку, а не шквалом карточек (U-WR-01).
+  await fresh([conv(1)]);
+  H.listImpl = async () => ({ conversations: [conv(1, { lastSeq: 10, lastRev: 10 })] });
+  let syncN = 0;
+  H.syncImpl = async () => {
+    syncN += 1;
+    if (syncN === 1)
+      return syncReply(conv(1, { lastSeq: 8, lastRev: 8 }), [msg(6), msg(7), msg(8)]);
+    await new Promise((r) => setTimeout(r, 15));
+    return syncReply(conv(1, { lastSeq: 10, lastRev: 10 }), [msg(9), msg(10)]);
+  };
+  for (const h of [...H.resync]) h();
+  for (const h of [...H.resync]) h();
+  await settle();
+  await settle();
+  expect(
+    'K16',
+    !stack().some((i) => i.kind === 'message'),
+    `перекрытые догонки дали карточки: ${stack().map((i) => i.kind)}`,
+  );
+  expect(
+    'K16',
+    stack()
+      .filter((i) => i.kind === 'summary')
+      .reduce((n, i) => n + (i.summary?.messages ?? 0), 0) === 5,
+    `в сводках: ${JSON.stringify(stack().map((i) => i.summary))}`,
+  );
+
   stop();
   return bad;
 }
@@ -648,6 +678,13 @@ const MUTANTS = [
     from: 'm.seq <= c.lastReadSeq && c.lastReadSeq > m.readBase',
     to: 'm.seq <= c.lastReadSeq',
     expect: 'K15',
+  },
+  {
+    name: 'догонки перекрываются (U-WR-01)',
+    file: NF,
+    from: '        void requestCatchUp();',
+    to: '        void catchUp();',
+    expect: 'K16',
   },
 ];
 

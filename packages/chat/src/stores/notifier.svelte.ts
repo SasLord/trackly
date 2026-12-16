@@ -93,6 +93,9 @@ let offs: Array<() => void> = [];
 let epoch = 0;
 let baseLoaded = false;
 let catchingUp = false;
+/** Идущая догонка и флаг «ресинк пришёл во время неё» (U-WR-01): догонки не перекрываются. */
+let catchRun: Promise<void> | null = null;
+let catchAgain = false;
 let lastBadge = -1;
 const cursors = new Map<number, Cursor>();
 const meta = new Map<string, CardMeta>();
@@ -111,6 +114,7 @@ function resetState(): void {
   epoch += 1;
   baseLoaded = false;
   catchingUp = false;
+  catchAgain = false;
   lastBadge = -1;
   cursors.clear();
   meta.clear();
@@ -612,6 +616,30 @@ function emitSummary(): void {
   if (prefs.sound && catchSound !== 'call') catchSound = 'normal';
 }
 
+/**
+ * Ресинк (переподключение, сон): одна догонка за раз. Ресинк во время идущей догонки не
+ * запускает вторую параллельно, а повторяет её после завершения — иначе finally первой снял бы
+ * catchingUp и catchEvents у второй, и её сообщения пошли бы шквалом карточек мимо сводки.
+ */
+function requestCatchUp(): Promise<void> {
+  if (catchRun) {
+    catchAgain = true;
+    return catchRun;
+  }
+  const run = (async () => {
+    try {
+      do {
+        catchAgain = false;
+        await catchUp();
+      } while (catchAgain && deps);
+    } finally {
+      catchRun = null;
+    }
+  })();
+  catchRun = run;
+  return run;
+}
+
 async function catchUp(): Promise<void> {
   if (!deps) return;
   const mine = epoch;
@@ -739,7 +767,7 @@ export function startNotifier(d: NotifierDeps): () => void {
     offs = [
       subscribeFrames(onFrame),
       subscribeResync(() => {
-        void catchUp();
+        void requestCatchUp();
       }),
       stopRoot,
       stopChatRealtime,
