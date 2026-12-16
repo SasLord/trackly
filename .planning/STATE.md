@@ -11,7 +11,7 @@ progress:
   total_plans: 222
   completed_plans: 221
   percent: 75
-stopped_at: Phase 50 complete (19/19) — ready to discuss Phase 51
+stopped_at: Phase 51 context gathered — ready to plan
 ---
 
 # Project State
@@ -27,8 +27,9 @@ See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 
 Phase: 51
 Plan: Not started
-Status: Ready to plan
-Last activity: 2026-12-16 -- Phase 50 закрыта (19/19): код-ревью 7 CR + 11 WR исправлены (сплошной прогон 4081/0/8), UAT раунды 3-4 приняты на Windows (1.5.0-phase50 из eed1fe58), VERIFICATION passed 5/5, MOP-01..08 Complete; долг: S-WR-02 частично, S-WR-04 эвристика, 12 info-находок
+Status: Ready to plan (context gathered)
+Last activity: 2026-12-16 -- Phase 51 context gathered (discuss, D-01…D-27; расширения объёма: реакции как в Telegram, тосты+Notification в браузере, звук упоминаний — внести в REQUIREMENTS)
+Last activity (prev14): 2026-12-16 -- Phase 50 закрыта (19/19): код-ревью 7 CR + 11 WR исправлены (сплошной прогон 4081/0/8), UAT раунды 3-4 приняты на Windows (1.5.0-phase50 из eed1fe58), VERIFICATION passed 5/5, MOP-01..08 Complete; долг: S-WR-02 частично, S-WR-04 эвристика, 12 info-находок
 Last activity (prev13): 2026-12-14 -- Phase 49 закрыта (34/34): G-11/G-12 закрыты планами 49-29…49-34, WR-01…WR-06 исправлены, UAT раунд 5 пройдена, VERIFICATION passed 7/7
 Last activity (prev12): 2026-12-12 -- plan-phase 49 --gaps: планы 49-24…49-28, чекер 2 итерации (блокеры сняты, 3 предупреждения исправлены оркестратором)
 Last activity (prev11): 2026-12-12 -- 49-23: перепроверка R-01…R-12 ok на Windows (1.5.0-phase49 из fb2df342), G-1…G-5 закрыты; новые пробелы G-6 (шкала заголовков как в поле ввода), G-7 (поля в просмотре картинки), G-8 (кнопка «Ответить» перекрывает время), G-9 (Windows: thumb.jpg плодится при перемещении картинки), G-10 (кнопки масштаба в просмотре)
@@ -44,7 +45,7 @@ Last activity (prev3): 2026-12-10 -- Phase 49 plan 07 complete (расширен
 Last activity (prev2): 2026-12-10 -- Phase 49 context gathered (discuss, 22 D-NN)
 Last activity (prev): 2026-12-05 -- Phase 46 complete (verify passed 3/3)
 Resume: `/gsd-execute-phase 49 --gaps-only` (планы 49-29…49-34); по Фазе 48 по-прежнему открыто: верификация/закрытие как human_needed и `/gsd-secure-phase 48`
-Resume file: .planning/phases/49-rich-editor/49-CONTEXT.md
+Resume file: .planning/phases/51-link/51-CONTEXT.md
 
 **Отложено из фазы 45.1 (код есть, 17/17 D-NN покрыты автотестами):** живая проверка на Windows пп. 1–12 + раздел C (GPO/HKLM/.cer/вне домена/DMG/AppImage из фазы 45) — `.planning/phases/45.1-link-updates-delivery-and-computers-ux/45.1-HUMAN-UAT.md`. Сборки: Trackly черновик 1.5.0-phase45.1, Link 0.0.4 (ставить вручную) и 0.0.5 (доставлять); артефакты Link живут до ~2026-12-12, потом пересобрать тем же номером. После UAT: перепроверить фазы 45 и 45.1, затем /gsd-secure-phase 45.1. VALIDATION 45.1 — черновик (nyquist_compliant: false).
 
