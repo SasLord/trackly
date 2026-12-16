@@ -61,6 +61,12 @@ impl AppControl for TauriControl {
 /// Показать, развернуть и сфокусировать главное окно.
 pub fn show_and_focus(app: &AppHandle) {
     if let Some(w) = app.get_webview_window(MAIN_WINDOW) {
+        // D-29: кнопка панели задач выставляется до show(), overlay накладывается заново.
+        let tray_available = app
+            .try_state::<Runtime>()
+            .map(|rt| rt.meta.tray_available)
+            .unwrap_or(true);
+        let _ = crate::window_policy::set_taskbar_presence(&w, tray_available, true);
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();

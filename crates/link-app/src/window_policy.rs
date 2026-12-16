@@ -24,9 +24,36 @@ pub fn close_action(tray_available: bool) -> CloseAction {
     }
 }
 
-/// Прятать ли окно с панели задач. Без трея окно обязано оставаться видимым в панели.
-pub fn skip_taskbar(tray_available: bool) -> bool {
-    tray_available
+/// D-29: есть ли кнопка окна на панели задач. Без трея она есть всегда (D-20); с треем
+/// только пока окно открыто (видимо или свёрнуто), после «закрытия» в трей её нет.
+pub fn taskbar_button_visible(tray_available: bool, window_open: bool) -> bool {
+    !tray_available || window_open
+}
+
+/// Прятать ли окно с панели задач (обратное к `taskbar_button_visible`).
+pub fn skip_taskbar(tray_available: bool, window_open: bool) -> bool {
+    !taskbar_button_visible(tray_available, window_open)
+}
+
+/// D-24: рисовать ли цветную точку-наложение на кнопке панели задач. Только Windows,
+/// только в рабочем состоянии с непрочитанным и только если кнопка существует.
+pub fn overlay_wanted(
+    state: &crate::state::LinkState,
+    unread: u32,
+    button_visible: bool,
+    is_windows: bool,
+) -> bool {
+    is_windows
+        && button_visible
+        && crate::tray::icon_kind_for(state, unread) == crate::tray::IconKind::Dot
+}
+
+/// Сейчас ли у окна есть кнопка на панели задач (для повторного наложения overlay).
+static BUTTON_VISIBLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Текущее присутствие кнопки панели задач.
+pub fn button_visible_now() -> bool {
+    BUTTON_VISIBLE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// D-19: повторный запуск всегда показывает окно уже работающего экземпляра.
@@ -105,10 +132,21 @@ pub fn default_probe() -> Box<dyn TrayProbe> {
     }
 }
 
-/// Применить политику к окну: значок на панели задач по `skip_taskbar`.
-/// Вызов подключает план 17.
-pub fn apply_taskbar_policy(window: &WebviewWindow, tray_available: bool) -> tauri::Result<()> {
-    window.set_skip_taskbar(skip_taskbar(tray_available))
+/// Единственная точка выставления кнопки панели задач (D-29): кнопка есть, пока окно
+/// открыто. После пересоздания кнопки overlay накладывается заново (Pitfall 6).
+pub fn set_taskbar_presence(
+    window: &WebviewWindow,
+    tray_available: bool,
+    open: bool,
+) -> tauri::Result<()> {
+    use tauri::Manager as _;
+    window.set_skip_taskbar(skip_taskbar(tray_available, open))?;
+    BUTTON_VISIBLE.store(
+        taskbar_button_visible(tray_available, open),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    crate::tray::apply_overlay(window.app_handle());
+    Ok(())
 }
 
 /// Обработчик закрытия: отменить закрытие и спрятать/свернуть окно (LNK-04, D-20).
@@ -120,7 +158,10 @@ pub fn apply_close_policy(
 ) -> tauri::Result<()> {
     api.prevent_close();
     match close_action(tray_available) {
-        CloseAction::Hide => window.hide(),
+        CloseAction::Hide => {
+            window.hide()?;
+            set_taskbar_presence(window, tray_available, false)
+        }
         CloseAction::Minimize => window.minimize(),
     }
 }
@@ -143,9 +184,45 @@ mod tests {
     }
 
     #[test]
-    fn skip_taskbar_only_with_tray() {
-        assert!(skip_taskbar(true));
-        assert!(!skip_taskbar(false));
+    fn taskbar_button_table() {
+        // (трей, окно открыто) -> кнопка
+        let rows = [
+            (true, true, true),
+            (true, false, false),
+            (false, true, true),
+            (false, false, true),
+        ];
+        for (tray, open, want) in rows {
+            assert_eq!(taskbar_button_visible(tray, open), want, "{tray} {open}");
+            assert_eq!(skip_taskbar(tray, open), !want);
+        }
+    }
+
+    #[test]
+    fn overlay_wanted_table() {
+        use crate::state::{LinkState, LinkUserView, LoginMethod};
+        let connected = LinkState::Connected {
+            user: LinkUserView {
+                display_name: "Иванов И.И.".into(),
+                login: "ivanov".into(),
+            },
+            method: LoginMethod::Sso,
+            server: "srv".into(),
+        };
+        let offline = LinkState::Offline {
+            server: "srv".into(),
+        };
+        for state in [&connected, &LinkState::Starting, &offline] {
+            let working = !matches!(state, LinkState::Offline { .. });
+            for unread in [0u32, 3] {
+                for button in [false, true] {
+                    for win in [false, true] {
+                        let want = working && unread > 0 && button && win;
+                        assert_eq!(overlay_wanted(state, unread, button, win), want);
+                    }
+                }
+            }
+        }
     }
 
     #[test]

@@ -52,7 +52,7 @@ fn main() {
     use link_app::runtime::{show_and_focus, tray_handlers, Runtime, MAIN_WINDOW};
     use link_app::state::LinkState;
     use link_app::tray::build_tray;
-    use link_app::window_policy::{apply_close_policy, default_probe, detect_tray, skip_taskbar};
+    use link_app::window_policy::{apply_close_policy, default_probe, detect_tray, set_taskbar_presence};
     use tauri_plugin_window_state::StateFlags;
 
     let app = tauri::Builder::default()
@@ -107,9 +107,9 @@ fn main() {
                 }
             }
 
-            // Для обеих веток: значок в панели задач только при живом трее (D-20).
+            // D-29: стартовое окно скрыто; с треем кнопки нет, без трея она есть всегда.
             if let Some(w) = app.get_webview_window(MAIN_WINDOW) {
-                let _ = w.set_skip_taskbar(skip_taskbar(tray_available));
+                let _ = set_taskbar_presence(&w, tray_available, false);
             }
 
             // D-17: автозапуск восстанавливается при каждом старте, пункта отключения нет.

@@ -297,9 +297,15 @@ pub fn toggle_main_window(app: &AppHandle) {
     let visible = window.is_visible().unwrap_or(false);
     let focused = window.is_focused().unwrap_or(false);
     let minimized = window.is_minimized().unwrap_or(false);
+    let tray_available = app
+        .try_state::<crate::runtime::Runtime>()
+        .map(|rt| rt.meta.tray_available)
+        .unwrap_or(true);
     if visible && focused && !minimized {
         let _ = window.hide();
+        let _ = crate::window_policy::set_taskbar_presence(&window, tray_available, false);
     } else {
+        let _ = crate::window_policy::set_taskbar_presence(&window, tray_available, true);
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
@@ -348,8 +354,44 @@ pub fn build_tray(
     builder.icon_as_template(IS_TEMPLATE_ICON).build(app)
 }
 
+/// D-24: наложить (или снять) цветную точку на кнопке панели задач. Только Windows;
+/// «без мигания»: одно и то же наложение повторно не рисуется заново системой при тех же данных.
+pub fn apply_overlay(app: &AppHandle) {
+    let look = look_lock().clone();
+    let Some(state) = look.state.as_ref() else {
+        return;
+    };
+    let want = crate::window_policy::overlay_wanted(
+        state,
+        look.unread,
+        crate::window_policy::button_visible_now(),
+        cfg!(windows),
+    );
+    #[cfg(windows)]
+    if let Some(window) = app.get_webview_window("main") {
+        let image = if want {
+            let (_, dot) = badge_icons::direction_colors(look.direction);
+            Some(Image::new_owned(badge_icons::overlay_dot(dot, 16), 16, 16))
+        } else {
+            None
+        };
+        let _ = window.set_overlay_icon(image);
+    }
+    #[cfg(not(windows))]
+    let _ = (app, want);
+}
+
 /// Применить оформление к значку и подсказке (меню не трогает).
 fn apply_look(app: &AppHandle, look: &TrayLook, state: &LinkState) -> tauri::Result<()> {
+    // LNK-12: значок окна и кнопки панели задач — выбранная форма в цвете направления.
+    if let Some(window) = app.get_webview_window("main") {
+        let (glyph, _) = badge_icons::direction_colors(look.direction);
+        let rgba = badge_icons::render(look.icon, glyph, BadgeState::Normal, 32);
+        if rgba.chunks_exact(4).any(|p| p[3] != 0) {
+            let _ = window.set_icon(Image::new_owned(rgba, 32, 32));
+        }
+    }
+    apply_overlay(app);
     let Some(tray) = app.tray_by_id(TRAY_ID) else {
         return Ok(());
     };
@@ -371,6 +413,9 @@ pub fn update_tray(
     last_user: Option<&str>,
 ) -> tauri::Result<()> {
     let Some(tray) = app.tray_by_id(TRAY_ID) else {
+        // Трея нет, но кнопка панели задач есть: overlay всё равно обновляем.
+        look_lock().state = Some(state.clone());
+        apply_overlay(app);
         return Ok(());
     };
     let look = {
