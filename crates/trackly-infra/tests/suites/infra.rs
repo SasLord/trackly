@@ -77,6 +77,8 @@ mod im_history;
 mod im_message_ops;
 #[path = "../im_migration.rs"]
 mod im_migration;
+#[path = "../im_notify_migration.rs"]
+mod im_notify_migration;
 #[path = "../im_ops.rs"]
 mod im_ops;
 #[path = "../im_repo.rs"]

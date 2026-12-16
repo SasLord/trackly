@@ -233,7 +233,19 @@ fn v065_client_state_schema() {
     );
     assert_eq!(
         cols(&conn, "link_user_prefs"),
-        ["user_id", "direction", "icon", "updated_at_utc"]
+        [
+            "user_id",
+            "direction",
+            "icon",
+            "updated_at_utc",
+            // V068 (Phase 51): тема и настройки уведомлений
+            "theme",
+            "notif_enabled",
+            "notif_kind",
+            "notif_mode",
+            "notif_sound",
+            "notif_reactions"
+        ]
     );
     let bad_dir = conn.execute(
         "INSERT INTO link_user_prefs (user_id, direction, icon, updated_at_utc) VALUES (1, 'X', 3, 0)",
