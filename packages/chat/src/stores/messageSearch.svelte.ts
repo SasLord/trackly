@@ -100,6 +100,8 @@ export function searchMessages(raw: string): void {
   const mine = token;
   clearTimer();
   chatMessageSearch.query = query;
+  // Прежняя выдача остаётся на экране до ответа, но «ещё» к ней уже не относится (C-WR-06).
+  chatMessageSearch.hasMore = false;
   chatMessageSearch.loading = true;
   chatMessageSearch.loadingMore = false;
   chatMessageSearch.error = false;
@@ -112,6 +114,8 @@ export function searchMessages(raw: string): void {
 
 /** «Показать ещё»: следующая страница в прошлое. */
 export function loadMoreMessages(): void {
+  // Новый запрос ждёт паузы или ответа: курсор старой выдачи дал бы разрыв или дубли (C-WR-06).
+  if (chatMessageSearch.loading || timer !== null) return;
   const last = chatMessageSearch.items[chatMessageSearch.items.length - 1];
   if (!last || !chatMessageSearch.hasMore || chatMessageSearch.loadingMore) return;
   chatMessageSearch.loadingMore = true;

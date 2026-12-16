@@ -15,6 +15,8 @@
 //   [MS1] messageSearchEnabled: секция «Сообщения» от 2 знаков; [MS2] splitSnippet по кодовым точкам;
 //   [MS3-MS6] стор messageSearch (im_search): дебаунс 250 мс, токен гонок, форма ответа,
 //        «Показать ещё» передаёт beforeId последнего и дописывает страницу, limit не передаётся;
+//   [MS8] «Показать ещё» во время дебаунса или ответа нового запроса не смешивает выдачи, смена
+//        запроса снимает hasMore (ревью 50, C-WR-06);
 //   [MS7] MessageSearchResults: без {@html}, есть jumpToMessage и «Показать ещё»;
 //   [C1/C2] компоненты сайдбара: нет {@html}, нативного select и var(--tr-*; есть кнопка
 //        «Написать» с title и aria-label; сканер сам проверен на плохих образцах;
@@ -310,6 +312,40 @@ async function messageCases(bad) {
     `страница: ${JSON.stringify(S.items.map((i) => i.messageId))}`,
   );
 
+  // MS8 (ревью 50, C-WR-06): «Показать ещё», пока новый запрос ждёт дебаунса или ответа, не
+  // шлёт страницу нового запроса с курсором старой выдачи; смена запроса снимает hasMore.
+  reset();
+  let free8;
+  const hold8 = new Promise((r) => (free8 = r));
+  H.resp.push({ value: { items: [item(30), item(20)], hasMore: true } });
+  H.resp.push({ hold: hold8, value: { items: [item(9), item(8)], hasMore: true } });
+  H.resp.push({ value: { items: [item(8), item(7)], hasMore: false } });
+  ms.searchMessages('ab');
+  await wait(350);
+  ms.searchMessages('abc');
+  expect('MS8', S.hasMore === false, 'hasMore прежней выдачи остался при новом запросе');
+  ms.loadMoreMessages();
+  await wait(50);
+  expect(
+    'MS8',
+    !H.calls.some((c) => c.args?.beforeId !== undefined),
+    `«ещё» во время дебаунса: ${JSON.stringify(H.calls.map((c) => c.args))}`,
+  );
+  await wait(300);
+  ms.loadMoreMessages();
+  free8();
+  await wait(50);
+  expect(
+    'MS8',
+    !H.calls.some((c) => c.args?.beforeId !== undefined),
+    `«ещё» до ответа нового запроса: ${JSON.stringify(H.calls.map((c) => c.args))}`,
+  );
+  expect(
+    'MS8',
+    S.items.map((i) => i.messageId).join() === '9,8',
+    `выдача смешана: ${S.items.map((i) => i.messageId).join()}`,
+  );
+
   // MS6: смена пользователя сбрасывает результаты.
   reset();
   H.resp.push({ value: { items: [item(1)], hasMore: false } });
@@ -447,6 +483,21 @@ async function peopleCases(bad) {
 const PSF = '../../packages/chat/src/stores/peopleSearch.svelte.ts';
 
 const MUTANTS = [
+  {
+    name: '«Показать ещё» во время нового запроса без своей охраны (C-WR-06)',
+    file: MSF,
+    from: '  if (chatMessageSearch.loading || timer !== null) return;\n',
+    to: '',
+    equivalent: true,
+    reason: 'закрыто сбросом hasMore при смене запроса; охрана — второй слой',
+  },
+  {
+    name: 'hasMore прежней выдачи при новом запросе (C-WR-06)',
+    file: MSF,
+    from: '  chatMessageSearch.hasMore = false;\n  chatMessageSearch.loading = true;',
+    to: '  chatMessageSearch.loading = true;',
+    expect: 'MS8',
+  },
   {
     name: 'порог поиска по сообщениям 1 знак',
     file: REL_S,
