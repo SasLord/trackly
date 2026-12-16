@@ -33,7 +33,21 @@ pub const COMMAND_NAMES: &[&str] = &[
     "link_reveal_path",
     "link_api",
     "link_upload",
+    "link_notify_state",
+    "link_notify_resize",
+    "link_notify_action",
+    "link_notify_hide",
 ];
+
+/// Прокси к серверу доступен только главному окну (T-51-09-01): окно уведомления
+/// показывает чужой текст и вызывать `link_api`/`link_upload` не вправе.
+pub fn is_main_window(label: &str) -> bool {
+    label == crate::runtime::MAIN_WINDOW
+}
+
+fn forbidden() -> ProxyError {
+    ProxyError::new("FORBIDDEN", "Команда недоступна из этого окна")
+}
 
 /// Проверка кода до любого обращения к сети.
 pub fn precheck_invite(code: &str) -> Result<(), LinkCmdError> {
@@ -261,10 +275,14 @@ pub async fn link_reset_enrollment(rt: State<'_, Runtime>) -> Result<(), LinkCmd
 /// запрос идёт поверх `LinkHttp` с закреплённым отпечатком. Журнала нет намеренно.
 #[tauri::command]
 pub async fn link_api(
+    window: tauri::WebviewWindow,
     rt: State<'_, Runtime>,
     name: String,
     args: Option<serde_json::Value>,
 ) -> Result<serde_json::Value, ProxyError> {
+    if !is_main_window(window.label()) {
+        return Err(forbidden());
+    }
     let Some(s) = rt.session().await else {
         return Err(ProxyError::unauthorized());
     };
@@ -276,9 +294,13 @@ pub async fn link_api(
 /// Путь к файлу из webview не принимается.
 #[tauri::command]
 pub async fn link_upload(
+    window: tauri::WebviewWindow,
     rt: State<'_, Runtime>,
     request: tauri::ipc::Request<'_>,
 ) -> Result<serde_json::Value, ProxyError> {
+    if !is_main_window(window.label()) {
+        return Err(forbidden());
+    }
     let Some(s) = rt.session().await else {
         return Err(ProxyError::unauthorized());
     };
@@ -316,4 +338,56 @@ fn percent_decode(s: &str) -> Option<String> {
         }
     }
     String::from_utf8(out).ok()
+}
+
+/// Состояние стопки уведомлений: показать окно (count > 0) или спрятать.
+/// Содержимое только пересылается окну, в журнал не пишется.
+#[tauri::command]
+pub fn link_notify_state(
+    app: tauri::AppHandle,
+    payload: serde_json::Value,
+    count: u32,
+) -> Result<(), LinkCmdError> {
+    crate::notify::apply_state(&app, payload, count);
+    Ok(())
+}
+
+/// Окно уведомления сообщает высоту (логические пиксели); низ закреплён.
+#[tauri::command]
+pub fn link_notify_resize(app: tauri::AppHandle, height: f64) -> Result<(), LinkCmdError> {
+    crate::notify::resize(&app, height);
+    Ok(())
+}
+
+/// Действие карточки: вид из белого списка, ключ пересылается главному окну как строка.
+#[tauri::command]
+pub fn link_notify_action(
+    app: tauri::AppHandle,
+    kind: String,
+    key: String,
+) -> Result<(), LinkCmdError> {
+    if crate::notify::forward_action(&app, &kind, &key) {
+        Ok(())
+    } else {
+        Err(LinkCmdError::new(CmdErrorCode::Internal))
+    }
+}
+
+#[tauri::command]
+pub fn link_notify_hide(app: tauri::AppHandle) -> Result<(), LinkCmdError> {
+    crate::notify::hide(&app);
+    Ok(())
+}
+
+#[cfg(test)]
+mod notify_guard_tests {
+    use super::is_main_window;
+
+    #[test]
+    fn only_main_window_passes() {
+        assert!(is_main_window("main"));
+        assert!(!is_main_window("notify"));
+        assert!(!is_main_window(""));
+        assert!(!is_main_window("Main"));
+    }
 }

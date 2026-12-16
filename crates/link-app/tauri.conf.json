@@ -20,7 +20,8 @@
         "minWidth": 720,
         "minHeight": 500,
         "visible": false,
-        "dragDropEnabled": false
+        "dragDropEnabled": false,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,IntensiveWakeUpThrottling --autoplay-policy=no-user-gesture-required"
       }
     ],
     "security": {

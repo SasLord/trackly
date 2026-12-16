@@ -62,6 +62,14 @@ export const quit = () => call<void>('link_quit');
 /** G-11: показать сетевой путь в Проводнике (ничего не запускает). Хост чата Фазы 51: ChatHost.openPath. */
 export const revealPath = (path: string) => call<void>('link_reveal_path', { path });
 
+/** Окно уведомления (ALR-01): состояние стопки, высота окна, действие карточки, скрытие. */
+export const notifyState = (payload: unknown, count: number) =>
+  call<void>('link_notify_state', { payload, count });
+export const notifyResize = (height: number) => call<void>('link_notify_resize', { height });
+export const notifyAction = (kind: 'open' | 'read' | 'close' | 'more', key: string) =>
+  call<void>('link_notify_action', { kind, key });
+export const notifyHide = () => call<void>('link_notify_hide');
+
 /** Серверная настройка оформления (D-09). Вне Tauri и при любой ошибке — умолчания, без throw. */
 export async function linkGetPrefs(): Promise<unknown> {
   if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) return null;

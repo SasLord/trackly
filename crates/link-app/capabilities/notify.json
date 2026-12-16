@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "notify",
+  "description": "Trackly Link notification window capabilities",
+  "windows": ["notify"],
+  "permissions": ["core:default"]
+}
