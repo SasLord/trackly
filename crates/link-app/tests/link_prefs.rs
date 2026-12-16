@@ -101,3 +101,32 @@ async fn fetch_falls_back_when_network_down() {
     let http = LinkHttp::new("127.0.0.1", 1, pin_of(&id), None).unwrap();
     assert_eq!(fetch_prefs(&http).await, d());
 }
+
+/// Общая golden-фикстура с JS-нормализацией (гейт check-link-prefs-mirror): Rust нормализует
+/// только направление и значок (нужны трею), расхождения по ним недопустимы.
+#[test]
+fn normalize_matches_golden_fixture() {
+    let raw = include_str!("../../../ui/scripts/fixtures/link-prefs-golden.json");
+    let cases: Vec<serde_json::Value> = serde_json::from_str(raw).expect("фикстура разбирается");
+    assert!(cases.len() >= 12, "в фикстуре не меньше 12 случаев");
+    for c in &cases {
+        let input = &c["input"];
+        let null = serde_json::Value::Null;
+        let dir = input.get("direction").unwrap_or(&null);
+        let icon = input.get("icon").unwrap_or(&null);
+        let got = normalize_prefs(dir, icon);
+        let want = &c["expected"];
+        assert_eq!(
+            got.direction,
+            want["direction"].as_str().unwrap(),
+            "direction: {}",
+            c["name"]
+        );
+        assert_eq!(
+            u64::from(got.icon),
+            want["icon"].as_u64().unwrap(),
+            "icon: {}",
+            c["name"]
+        );
+    }
+}

@@ -1,0 +1,277 @@
+[
+  {
+    "name": "null again",
+    "input": null,
+    "expected": {
+      "direction": "A",
+      "icon": 3,
+      "theme": "system",
+      "notifEnabled": true,
+      "notifKind": "own",
+      "notifMode": "timed",
+      "notifSound": true,
+      "notifReactions": true
+    }
+  },
+  {
+    "name": "null",
+    "input": null,
+    "expected": {
+      "direction": "A",
+      "icon": 3,
+      "theme": "system",
+      "notifEnabled": true,
+      "notifKind": "own",
+      "notifMode": "timed",
+      "notifSound": true,
+      "notifReactions": true
+    }
+  },
+  {
+    "name": "string",
+    "input": "abc",
+    "expected": {
+      "direction": "A",
+      "icon": 3,
+      "theme": "system",
+      "notifEnabled": true,
+      "notifKind": "own",
+      "notifMode": "timed",
+      "notifSound": true,
+      "notifReactions": true
+    }
+  },
+  {
+    "name": "array",
+    "input": [1, 2],
+    "expected": {
+      "direction": "A",
+      "icon": 3,
+      "theme": "system",
+      "notifEnabled": true,
+      "notifKind": "own",
+      "notifMode": "timed",
+      "notifSound": true,
+      "notifReactions": true
+    }
+  },
+  {
+    "name": "empty object",
+    "input": {},
+    "expected": {
+      "direction": "A",
+      "icon": 3,
+      "theme": "system",
+      "notifEnabled": true,
+      "notifKind": "own",
+      "notifMode": "timed",
+      "notifSound": true,
+      "notifReactions": true
+    }
+  },
+  {
+    "name": "full valid",
+    "input": {
+      "direction": "V",
+      "icon": 1,
+      "theme": "dark",
+      "notifEnabled": false,
+      "notifKind": "system",
+      "notifMode": "sticky",
+      "notifSound": false,
+      "notifReactions": false
+    },
+    "expected": {
+      "direction": "V",
+      "icon": 1,
+      "theme": "dark",
+      "notifEnabled": false,
+      "notifKind": "system",
+      "notifMode": "sticky",
+      "notifSound": false,
+      "notifReactions": false
+    }
+  },
+  {
+    "name": "bad theme keeps rest",
+    "input": {
+      "direction": "V",
+      "icon": 1,
+      "theme": "blue",
+      "notifEnabled": false,
+      "notifKind": "system",
+      "notifMode": "sticky",
+      "notifSound": false,
+      "notifReactions": false
+    },
+    "expected": {
+      "direction": "V",
+      "icon": 1,
+      "theme": "system",
+      "notifEnabled": false,
+      "notifKind": "system",
+      "notifMode": "sticky",
+      "notifSound": false,
+      "notifReactions": false
+    }
+  },
+  {
+    "name": "bad kind",
+    "input": {
+      "direction": "V",
+      "icon": 1,
+      "theme": "dark",
+      "notifEnabled": false,
+      "notifKind": "loud",
+      "notifMode": "sticky",
+      "notifSound": false,
+      "notifReactions": false
+    },
+    "expected": {
+      "direction": "V",
+      "icon": 1,
+      "theme": "dark",
+      "notifEnabled": false,
+      "notifKind": "own",
+      "notifMode": "sticky",
+      "notifSound": false,
+      "notifReactions": false
+    }
+  },
+  {
+    "name": "bad mode",
+    "input": {
+      "direction": "V",
+      "icon": 1,
+      "theme": "dark",
+      "notifEnabled": false,
+      "notifKind": "system",
+      "notifMode": "never",
+      "notifSound": false,
+      "notifReactions": false
+    },
+    "expected": {
+      "direction": "V",
+      "icon": 1,
+      "theme": "dark",
+      "notifEnabled": false,
+      "notifKind": "system",
+      "notifMode": "timed",
+      "notifSound": false,
+      "notifReactions": false
+    }
+  },
+  {
+    "name": "numeric booleans rejected",
+    "input": {
+      "direction": "V",
+      "icon": 1,
+      "theme": "dark",
+      "notifEnabled": 0,
+      "notifKind": "system",
+      "notifMode": "sticky",
+      "notifSound": 1,
+      "notifReactions": "true"
+    },
+    "expected": {
+      "direction": "V",
+      "icon": 1,
+      "theme": "dark",
+      "notifEnabled": true,
+      "notifKind": "system",
+      "notifMode": "sticky",
+      "notifSound": true,
+      "notifReactions": true
+    }
+  },
+  {
+    "name": "bad direction and icon",
+    "input": {
+      "direction": "Z",
+      "icon": 9,
+      "theme": "dark",
+      "notifEnabled": false,
+      "notifKind": "system",
+      "notifMode": "sticky",
+      "notifSound": false,
+      "notifReactions": false
+    },
+    "expected": {
+      "direction": "A",
+      "icon": 3,
+      "theme": "dark",
+      "notifEnabled": false,
+      "notifKind": "system",
+      "notifMode": "sticky",
+      "notifSound": false,
+      "notifReactions": false
+    }
+  },
+  {
+    "name": "lowercase direction",
+    "input": {
+      "direction": "b",
+      "icon": "2"
+    },
+    "expected": {
+      "direction": "A",
+      "icon": 3,
+      "theme": "system",
+      "notifEnabled": true,
+      "notifKind": "own",
+      "notifMode": "timed",
+      "notifSound": true,
+      "notifReactions": true
+    }
+  },
+  {
+    "name": "partial object",
+    "input": {
+      "theme": "light",
+      "notifSound": false
+    },
+    "expected": {
+      "direction": "A",
+      "icon": 3,
+      "theme": "light",
+      "notifEnabled": true,
+      "notifKind": "own",
+      "notifMode": "timed",
+      "notifSound": false,
+      "notifReactions": true
+    }
+  },
+  {
+    "name": "case sensitive theme",
+    "input": {
+      "theme": "Dark"
+    },
+    "expected": {
+      "direction": "A",
+      "icon": 3,
+      "theme": "system",
+      "notifEnabled": true,
+      "notifKind": "own",
+      "notifMode": "timed",
+      "notifSound": true,
+      "notifReactions": true
+    }
+  },
+  {
+    "name": "extra fields ignored",
+    "input": {
+      "icon": 2,
+      "foo": 1
+    },
+    "expected": {
+      "direction": "A",
+      "icon": 2,
+      "theme": "system",
+      "notifEnabled": true,
+      "notifKind": "own",
+      "notifMode": "timed",
+      "notifSound": true,
+      "notifReactions": true
+    }
+  }
+]
