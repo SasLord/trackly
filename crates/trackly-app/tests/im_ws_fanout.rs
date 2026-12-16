@@ -437,3 +437,55 @@ async fn prefs_and_hide_signal_owner_only() {
     .await
     .expect("exceeded 60s");
 }
+
+/// Phase 51-10 (D-07): кадр `scope=reaction` доходит только владельцу сообщения;
+/// реактор получает лишь обычный `im_changed`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn reaction_state_frame_reaches_message_owner_only() {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        let w = world().await;
+        let author = ident(w.a, Role::Employee);
+        let reactor = ident(w.b, Role::Employee);
+        let sent = w
+            .ctx
+            .im
+            .send(&author, w.conv1, "r1", "текст")
+            .await
+            .expect("send");
+        let mut a = connect(w.addr, &w.ck_a).await;
+        let mut b = connect(w.addr, &w.ck_b).await;
+        w.ctx
+            .im
+            .react(
+                &reactor,
+                &trackly_app::dto::im::ImReactRequestDto {
+                    conversation_id: w.conv1,
+                    message_id: sent.message.id,
+                    emoji: "👍".to_string(),
+                    present: true,
+                },
+            )
+            .await
+            .expect("react");
+        // Владелец: общий im_changed, затем адресный scope=reaction.
+        let (raw, v) = frame(&mut a, "a").await;
+        assert_eq!(v["type"], "im_changed", "{raw}");
+        let (raw, v) = frame(&mut a, "a").await;
+        assert_eq!(v["type"], "im_state_changed", "{raw}");
+        assert_eq!(v["scope"], "reaction", "{raw}");
+        assert_eq!(v["conversationId"], w.conv1, "{raw}");
+        // Реактор: только im_changed; следующий кадр - контрольный, не reaction.
+        let (raw, v) = frame(&mut b, "b").await;
+        assert_eq!(v["type"], "im_changed", "{raw}");
+        w.ctx
+            .im
+            .send(&author, w.conv1, "r2", "контроль")
+            .await
+            .expect("control");
+        let (raw, v) = frame(&mut b, "b control").await;
+        assert_eq!(v["type"], "im_changed", "реактору дошёл чужой кадр: {raw}");
+        w.ctx.shutdown.cancel();
+    })
+    .await
+    .expect("exceeded 60s");
+}

@@ -1313,6 +1313,7 @@ impl ImService {
         let readers = self.readers.clone();
         tokio::task::spawn_blocking(move || {
             let conn = readers.acquire();
+            im_ops::require_active_caller_on(&conn, user_id)?;
             let rows = im_ops::reactions_unread_list_on(&conn, user_id, conversation_id)?;
             Ok(ImReactionsUnreadResponseDto {
                 items: rows

@@ -55,6 +55,8 @@ mod im_people;
 mod im_pins;
 #[path = "../im_react.rs"]
 mod im_react;
+#[path = "../im_reaction_unread.rs"]
+mod im_reaction_unread;
 #[path = "../im_read.rs"]
 mod im_read;
 #[path = "../im_read_only.rs"]

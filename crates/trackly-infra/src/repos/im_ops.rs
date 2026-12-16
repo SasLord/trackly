@@ -1626,6 +1626,25 @@ pub fn reactions_seen_on(
     }
     let mut n = 0;
     for id in message_ids {
+        // T-51-10-01: чужое сообщение и сообщение другой беседы неотличимы от несуществующего.
+        let own: bool = conn
+            .query_row(
+                "SELECT 1 FROM im_messages WHERE id = ?1 AND conversation_id = ?2 \
+                 AND author_user_id = ?3",
+                params![id, conversation_id, owner],
+                |_| Ok(()),
+            )
+            .map(|_| true)
+            .or_else(|e| match e {
+                rusqlite::Error::QueryReturnedNoRows => Ok(false),
+                e => Err(map_rusqlite(e)),
+            })?;
+        if !own {
+            return Err(AppError::NotFound {
+                entity: "im_message",
+                id: *id,
+            });
+        }
         n += conn
             .execute(
                 "DELETE FROM im_reaction_unread \

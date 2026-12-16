@@ -78,7 +78,12 @@ const VERDICTS: &[(&str, bool, &str)] = &[
     (
         "react",
         true,
-        "реакция: снимок, rev, строка реакции, лимит и счётчик «частых» в одной транзакции; сигнал после коммита и только при реальном изменении",
+        "реакция: снимок, rev, строка реакции, лимит, счётчик «частых» и строка непрочитанной реакции владельцу в одной транзакции; сигналы после коммита и только при реальном изменении (участникам - im_changed, владельцу сообщения - scope=reaction)",
+    ),
+    (
+        "reactions_seen",
+        true,
+        "реакции просмотрены (D-08): стираются только строки вызывающего в его беседе; сигнал im_state_changed scope=reaction только ему, после коммита и только при реально стёртых строках",
     ),
     (
         "message_pin",
@@ -152,6 +157,7 @@ const OPS_MUTATORS: &[&str] = &[
     "edit_message_on",
     "delete_message_on",
     "react_on",
+    "reactions_seen_on",
     "pin_message_on",
     "forward_copy_on",
 ];
@@ -176,6 +182,7 @@ const OPS_CALL_SITES: &[(&str, &str)] = &[
     ("trackly-app/src/services/im_service.rs", "edit"),
     ("trackly-app/src/services/im_service.rs", "delete"),
     ("trackly-app/src/services/im_service.rs", "react"),
+    ("trackly-app/src/services/im_service.rs", "reactions_seen"),
     ("trackly-app/src/services/im_service.rs", "message_pin"),
     ("trackly-app/src/services/im_service.rs", "forward"),
     ("trackly-app/src/services/auth.rs", "update_user"),
@@ -738,7 +745,7 @@ fn gate_changed_inventory_is_not_vacuous() {
         }
     }
     assert_eq!(owners.len(), VERDICTS.len(), "{owners:?}");
-    assert_eq!(VERDICTS.iter().filter(|(_, p, _)| *p).count(), 16);
+    assert_eq!(VERDICTS.iter().filter(|(_, p, _)| *p).count(), 17);
     assert!(VERDICTS.iter().all(|(_, _, why)| !why.trim().is_empty()));
 }
 

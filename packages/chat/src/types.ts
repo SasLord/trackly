@@ -42,6 +42,8 @@ export interface ImConversation {
   unreadCount: number;
   /** Непрочитанные обращения к читателю (упоминание, @все, ответ); считается и в заглушённой (D-04). */
   unreadMentionCount?: number;
+  /** Сообщения с непрочитанными реакциями читателя; не зависит от «Уведомлять о реакциях» и заглушения (D-31). */
+  unreadReactionCount?: number;
   /** Максимальная rev окна беседы — стартовый курсор im_sync. */
   lastRev?: number;
   peerLastReadSeq?: number | null;

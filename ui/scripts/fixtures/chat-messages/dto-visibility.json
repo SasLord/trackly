@@ -177,10 +177,7 @@
     },
     "unreadCount": 1,
     "peerLastReadSeq": null,
-    "memberNames": [
-      "Иванов И.И.",
-      "Петров П.П."
-    ],
+    "memberNames": ["Иванов И.И.", "Петров П.П."],
     "pinnedMessage": {
       "id": 4,
       "seq": 4,
@@ -189,6 +186,7 @@
     },
     "muted": false,
     "unreadMentionCount": 0,
+    "unreadReactionCount": 0,
     "lastRev": 0
   }
 }
