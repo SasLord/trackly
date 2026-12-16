@@ -90,7 +90,7 @@ fn event_matches_golden() {
 #[test]
 fn commands_fixture_has_all_names() {
     let v: Vec<String> = serde_json::from_str(include_str!("fixtures/link_commands.json")).unwrap();
-    assert_eq!(v.len(), 23);
+    assert_eq!(v.len(), 24);
     assert!(v.contains(&"link_form_activity".to_string()));
     assert!(v.contains(&"link_reveal_path".to_string()));
     assert!(v.contains(&"link_info".to_string()));

@@ -114,6 +114,8 @@ fn work_rect(app: &AppHandle) -> Option<(Rect, f64)> {
 }
 
 /// Лениво создаёт окно; потом оно только прячется (прогрев WebView2).
+/// Окно создаётся скрытым и показывается только из [`resize`], когда страница
+/// подтвердила готовность (`link_notify_ready`) и сообщила высоту содержимого.
 pub fn ensure_window(app: &AppHandle) -> Option<WebviewWindow<Wry>> {
     if let Some(w) = app.get_webview_window(LABEL) {
         return Some(w);
@@ -134,6 +136,59 @@ pub fn ensure_window(app: &AppHandle) -> Option<WebviewWindow<Wry>> {
     b.build().ok()
 }
 
+/// Рукопожатие окна уведомления (R-CR-01/U-CR-03).
+///
+/// Tauri не буферизует события для ещё не подписавшейся страницы, поэтому Rust хранит
+/// последнее состояние стопки и шлёт событие только после `ready`. Страница забирает
+/// накопленное состояние ответом на `link_notify_ready`. Показ — только из `on_resize`:
+/// окно появляется, когда у него есть содержимое и известна высота (позиция ставится
+/// до показа), и никогда не висит пустым прозрачным прямоугольником поверх всех окон.
+#[derive(Debug, Default)]
+pub struct Gate {
+    ready: bool,
+    want_visible: bool,
+    latest: Option<Value>,
+}
+
+impl Gate {
+    /// Новое состояние. `fresh_window` — окно только что создано (страница ещё не готова).
+    /// Возвращает `true`, если событие можно слать сразу.
+    pub fn on_state(&mut self, payload: Value, count: u32, fresh_window: bool) -> bool {
+        if fresh_window {
+            self.ready = false;
+        }
+        self.want_visible = should_show(count);
+        self.latest = Some(payload);
+        self.ready
+    }
+
+    /// Страница подписалась: отдаёт последнее состояние (или `null`).
+    pub fn on_ready(&mut self) -> Value {
+        self.ready = true;
+        self.latest.clone().unwrap_or(Value::Null)
+    }
+
+    /// Страница сообщила высоту: показывать ли окно.
+    pub fn may_show(&self) -> bool {
+        self.ready && self.want_visible
+    }
+
+    /// Окно спрятано по просьбе страницы.
+    pub fn on_hide(&mut self) {
+        self.want_visible = false;
+    }
+}
+
+static GATE: std::sync::Mutex<Gate> = std::sync::Mutex::new(Gate {
+    ready: false,
+    want_visible: false,
+    latest: None,
+});
+
+fn gate() -> std::sync::MutexGuard<'static, Gate> {
+    GATE.lock().unwrap_or_else(|p| p.into_inner())
+}
+
 /// Ставит окно в угол (низ закреплён) для текущей высоты.
 pub fn reposition(app: &AppHandle, win: &WebviewWindow<Wry>, h_logical: f64) {
     let Some((work, scale)) = work_rect(app) else {
@@ -152,26 +207,47 @@ pub fn show_without_focus(win: &WebviewWindow<Wry>) {
     let _ = win.show();
 }
 
-/// Новое состояние стопки: показать/спрятать окно и передать данные окну.
+/// Новое состояние стопки: запомнить, передать готовой странице, спрятать при пустой стопке.
+/// Показ — только после высоты от страницы ([`resize`]).
 pub fn apply_state(app: &AppHandle, payload: Value, count: u32) {
-    if should_show(count) {
-        if let Some(win) = ensure_window(app) {
-            let _ = app.emit_to(LABEL, "link-notify-state", payload);
-            show_without_focus(&win);
-        }
-    } else {
-        hide(app);
+    let existing = app.get_webview_window(LABEL);
+    if existing.is_none() && !should_show(count) {
+        // Окна нет и показывать нечего: только запомнить, окно не создавать.
+        gate().on_state(payload, count, false);
+        return;
+    }
+    let fresh = existing.is_none();
+    let Some(win) = existing.or_else(|| ensure_window(app)) else {
+        return;
+    };
+    if !should_show(count) {
+        let _ = win.hide();
+    }
+    // Событие шлётся под замком: порядок с ответом на `ready` сохраняется.
+    let mut g = gate();
+    if g.on_state(payload.clone(), count, fresh) {
+        let _ = app.emit_to(LABEL, "link-notify-state", payload);
     }
 }
 
+/// Страница окна подписалась на события: вернуть ей последнее состояние.
+pub fn ready() -> Value {
+    gate().on_ready()
+}
+
 /// Окно само сообщает высоту; низ закреплён, стопка растёт вверх.
+/// Окно показывается здесь, уже на месте и нужного размера.
 pub fn resize(app: &AppHandle, height: f64) {
     if let Some(win) = app.get_webview_window(LABEL) {
         reposition(app, &win, height);
+        if gate().may_show() {
+            show_without_focus(&win);
+        }
     }
 }
 
 pub fn hide(app: &AppHandle) {
+    gate().on_hide();
     if let Some(win) = app.get_webview_window(LABEL) {
         let _ = win.hide();
     }
@@ -269,5 +345,34 @@ mod tests {
         }
         assert!(!valid_action_kind("exec"));
         assert!(!valid_action_kind(""));
+    }
+
+    #[test]
+    fn gate_buffers_until_ready_and_shows_only_after_resize() {
+        let mut g = Gate::default();
+        // Свежее окно: страница не подписана — событие не шлётся, показа нет.
+        assert!(!g.on_state(serde_json::json!({"items": [1]}), 1, true));
+        assert!(!g.may_show());
+        // Пока страница грузится, пришло ещё одно состояние: хранится последнее.
+        assert!(!g.on_state(serde_json::json!({"items": [1, 2]}), 2, false));
+        assert_eq!(g.on_ready(), serde_json::json!({"items": [1, 2]}));
+        // После ready показ разрешён (из resize), следующие состояния шлются сразу.
+        assert!(g.may_show());
+        assert!(g.on_state(serde_json::json!({"items": []}), 0, false));
+        assert!(!g.may_show());
+        assert!(g.on_state(serde_json::json!({"items": [3]}), 1, false));
+        assert!(g.may_show());
+        g.on_hide();
+        assert!(!g.may_show());
+        // Окно пересоздано: снова ждём ready.
+        assert!(!g.on_state(serde_json::json!({"items": [4]}), 1, true));
+        assert!(!g.may_show());
+    }
+
+    #[test]
+    fn gate_ready_without_state_is_null() {
+        let mut g = Gate::default();
+        assert_eq!(g.on_ready(), Value::Null);
+        assert!(!g.may_show());
     }
 }

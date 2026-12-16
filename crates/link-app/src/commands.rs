@@ -37,6 +37,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "link_notify_resize",
     "link_notify_action",
     "link_notify_hide",
+    "link_notify_ready",
     "link_set_unread",
     "link_play_sound",
     "link_set_look",
@@ -375,6 +376,16 @@ pub fn link_notify_action(
     } else {
         Err(LinkCmdError::new(CmdErrorCode::Internal))
     }
+}
+
+/// Страница окна уведомления подписалась на `link-notify-state` (R-CR-01): ответ —
+/// последнее состояние стопки. Только окно `notify`. Содержимое в журнал не пишется.
+#[tauri::command]
+pub fn link_notify_ready(window: tauri::WebviewWindow) -> Result<serde_json::Value, LinkCmdError> {
+    if window.label() != crate::notify::LABEL {
+        return Err(LinkCmdError::new(CmdErrorCode::Internal));
+    }
+    Ok(crate::notify::ready())
 }
 
 #[tauri::command]

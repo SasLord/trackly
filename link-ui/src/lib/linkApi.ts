@@ -69,6 +69,8 @@ export const notifyResize = (height: number) => call<void>('link_notify_resize',
 export const notifyAction = (kind: 'open' | 'read' | 'close' | 'more', key: string) =>
   call<void>('link_notify_action', { kind, key });
 export const notifyHide = () => call<void>('link_notify_hide');
+/** Окно уведомления подписалось на события: ответ — последнее состояние стопки (R-CR-01). */
+export const notifyReady = () => call<unknown>('link_notify_ready');
 
 /** Трей (ALR-02, LNK-12): число бесед с непрочитанным и оформление значка. */
 export const setUnread = (count: number) => call<void>('link_set_unread', { count });

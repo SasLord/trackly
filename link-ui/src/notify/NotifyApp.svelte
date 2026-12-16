@@ -2,12 +2,12 @@
   // Окно уведомления Link (ALR-01, UI-SPEC §4.2): рисует стопку из события link-notify-state,
   // таймеры карточек держит NotifyStack, действия уходят в Rust (notifyAction). Окно не обращается к
   // серверу и не знает про чат-сторы: только текст из события.
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import { listen } from '@tauri-apps/api/event';
   import LkRoot from '@trackly/link-design/LkRoot.svelte';
   import NotifyStack from '@trackly/chat/components/NotifyStack.svelte';
   import type { NotifyItem } from '@trackly/chat/policies/notifyCards';
-  import { notifyAction, notifyResize } from '../lib/linkApi';
+  import { notifyAction, notifyReady, notifyResize } from '../lib/linkApi';
 
   interface NotifyPayload {
     items: NotifyItem[];
@@ -50,26 +50,48 @@
     };
   }
 
+  // Высота содержимого → Rust. Rust показывает окно только после этого сообщения, уже на месте
+  // и нужного размера (R-CR-01). getBoundingClientRect считает раскладку и в скрытом окне.
+  function report(): void {
+    const el = content;
+    if (!el) return;
+    const h = Math.ceil(el.getBoundingClientRect().height);
+    if (h > 0) void notifyResize(h + FIELD * 2).catch(() => {});
+  }
+
+  async function apply(p: unknown): Promise<void> {
+    const next = normalize(p);
+    if (!next) return;
+    view = next;
+    await tick();
+    if (!destroyed) report();
+  }
+
+  // Рукопожатие (R-CR-01/U-CR-03): сначала подписка, затем link_notify_ready. Ответ — состояние,
+  // пришедшее до подписки. Если событие успело прийти раньше ответа, оно новее — ответ не нужен.
+  let gotEvent = false;
   onMount(() => {
     void listen<unknown>('link-notify-state', (e) => {
-      const next = normalize(e.payload);
-      if (next) view = next;
+      gotEvent = true;
+      void apply(e.payload);
     })
-      .then((un) => {
-        if (destroyed) un();
-        else unlisten = un;
+      .then(async (un) => {
+        if (destroyed) {
+          un();
+          return;
+        }
+        unlisten = un;
+        const initial = await notifyReady();
+        if (!gotEvent && !destroyed) await apply(initial);
       })
       .catch(() => {});
   });
 
-  // Высота окна следует за содержимым; низ закреплён в Rust.
+  // Высота окна следует за содержимым (таймеры карточек, перенос строк); низ закреплён в Rust.
   $effect(() => {
     const el = content;
     if (!el) return;
-    const ro = new ResizeObserver(() => {
-      const h = Math.ceil(el.getBoundingClientRect().height);
-      if (h > 0) void notifyResize(h + FIELD * 2).catch(() => {});
-    });
+    const ro = new ResizeObserver(() => report());
     ro.observe(el);
     observer = ro;
     return () => {

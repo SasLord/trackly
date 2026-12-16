@@ -12,7 +12,9 @@
 //   [N4] capabilities/notify.json: разрешения ровно ["core:default"];
 //   [N5] tauri.conf.json: у окна main additionalBrowserArgs содержит autoplay-policy;
 //   [N6] ChatView.svelte запускает startNotifyBridge(;
-//   [N7] notifyBridge содержит setNativeFallback(playSoundNative) (запасной звук подключён).
+//   [N7] notifyBridge содержит setNativeFallback(playSoundNative) (запасной звук подключён);
+//   [N8] NotifyApp вызывает notifyReady( после подписки listen( (рукопожатие R-CR-01: Rust не
+//        шлёт события и не показывает окно, пока страница не подписалась).
 // Отсутствие файла — нарушение, не SKIP.
 //
 // Usage:
@@ -94,7 +96,15 @@ export function check(root) {
     }
   }
   const app = read(FILES.app, 'N2');
-  void app;
+  if (app !== null) {
+    const a = stripComments(app);
+    const iListen = a.search(/\blisten\s*(<[^>]*>)?\s*\(\s*'link-notify-state'/);
+    const iReady = a.search(/\bnotifyReady\s*\(/);
+    need(
+      iListen >= 0 && iReady > iListen,
+      '[N8] NotifyApp не вызывает notifyReady( после listen(\'link-notify-state\')',
+    );
+  }
 
   // N3, N7
   const bridgeRaw = read(FILES.bridge, 'N3');
@@ -202,6 +212,7 @@ function selftest() {
     ['N5', FILES.conf, '--autoplay-policy=no-user-gesture-required', '--no-autoplay'],
     ['N6', FILES.chatView, 'startNotifyBridge((id)', 'noop((id)'],
     ['N7', FILES.bridge, 'setNativeFallback(playSoundNative);', 'void 0;'],
+    ['N8', FILES.app, 'const initial = await notifyReady();', 'const initial = null;'],
   ];
   let bad = 0;
   for (const [code, rel, from, to] of mutants) {
