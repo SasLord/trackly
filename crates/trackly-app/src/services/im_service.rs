@@ -1722,24 +1722,58 @@ impl ImService {
             }
             let conv_row = repo.conversation_row_on(&tx, conv)?.ok_or_else(not_found)?;
             let mut out = ImMessageInfoDto::default();
+            // S-CR-04: вышедшему ответ заморожен на момент выхода - прочтения не позже
+            // `left_at_utc`, без текущего состава («Ещё не прочитали» пусто).
+            let frozen_at = m.left_at_utc.filter(|_| left.is_some());
+            let cap = MESSAGE_INFO_ROWS_MAX as usize;
 
             if conv_row.kind == "dialog" {
                 if let Some((peer_id, _, _)) = repo.dialog_peer_on(&tx, conv, user_id)? {
                     if row.author_user_id != Some(peer_id) {
-                        let peer_read = repo
-                            .member_last_read_on(&tx, conv, peer_id)?
-                            .is_some_and(|l| l >= row.seq);
-                        if peer_read {
-                            let t = repo.read_times_on(&tx, conv, row.seq, &[peer_id])?;
-                            match t.get(&peer_id).copied().flatten() {
-                                Some(at) => out.peer_read_at_utc = Some(at),
-                                None => out.peer_read_time_unknown = true,
+                        if let Some(until) = frozen_at {
+                            let frozen = repo.message_readers_until_on(
+                                &tx,
+                                conv,
+                                row.seq,
+                                row.author_user_id,
+                                until,
+                            )?;
+                            out.peer_read_at_utc = frozen
+                                .into_iter()
+                                .find(|(id, _, _)| *id == peer_id)
+                                .map(|(_, _, at)| at);
+                        } else {
+                            let peer_read = repo
+                                .member_last_read_on(&tx, conv, peer_id)?
+                                .is_some_and(|l| l >= row.seq);
+                            if peer_read {
+                                let t = repo.read_times_on(&tx, conv, row.seq, &[peer_id])?;
+                                match t.get(&peer_id).copied().flatten() {
+                                    Some(at) => out.peer_read_at_utc = Some(at),
+                                    None => out.peer_read_time_unknown = true,
+                                }
                             }
                         }
                     }
                 }
+            } else if let Some(until) = frozen_at {
+                let mut items: Vec<ImInfoReaderDto> = repo
+                    .message_readers_until_on(&tx, conv, row.seq, row.author_user_id, until)?
+                    .into_iter()
+                    .map(|(id, name, at)| ImInfoReaderDto {
+                        user_id: id,
+                        full_name: name,
+                        read_at_utc: Some(at),
+                        time_unknown: false,
+                    })
+                    .collect();
+                items.sort_by_key(|r| r.read_at_utc);
+                if items.len() > cap {
+                    items.truncate(cap);
+                    out.readers_more = true;
+                }
+                out.readers = items;
             } else {
-                let cap = MESSAGE_INFO_ROWS_MAX as usize;
                 let all = repo.message_readers_on(&tx, conv, row.seq, row.author_user_id)?;
                 let ids: Vec<i64> = all.iter().map(|(i, _)| *i).collect();
                 let times = repo.read_times_on(&tx, conv, row.seq, &ids)?;

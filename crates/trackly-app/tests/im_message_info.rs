@@ -373,3 +373,64 @@ async fn im_message_info_caps_rows_and_sets_more_flags() {
         assert_eq!(r["unreadMore"], json!(true));
     })
 }
+
+/// S-CR-04: вышедший видит «Информацию» замороженной на момент выхода. Участник,
+/// добавленный после его выхода, и прочтения после выхода ему не видны; «Ещё не
+/// прочитали» (текущий состав комнаты) не отдаётся. Текущий участник видит всё.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn im_message_info_leaver_sees_reads_frozen_at_leaving() {
+    timed!(async {
+        let w = world().await;
+        let kozlov = seed_user(&w.ctx, "mi_kozlov", "Козлов К.К.", "employee").await;
+        let ck_k = cookie(&w.ctx, kozlov, Role::Employee).await;
+        let m = send_in(&w, w.conv, &w.ck_i, "mi-0031", "договор").await;
+        let (id, seq) = (m["id"].as_i64().unwrap(), m["seq"].as_i64().unwrap());
+        mark(&w, w.conv, &w.ck_p, seq).await;
+        remove_member(&w.ctx, w.conv, w.sidorov).await.unwrap();
+        // После выхода Сидорова: добавлен Козлов, он дочитывает до нового сообщения.
+        im_support::add_member(&w.ctx, w.conv, kozlov)
+            .await
+            .unwrap();
+        let m2 = send_in(&w, w.conv, &w.ck_i, "mi-0032", "после выхода").await;
+        mark(&w, w.conv, &ck_k, m2["seq"].as_i64().unwrap()).await;
+        // Время: Петров прочитал до выхода, Козлов - после.
+        let (conv, p, s, k) = (w.conv, w.petrov, w.sidorov, kozlov);
+        exec_sql(&w, move |c| {
+            c.execute(
+                "UPDATE im_members SET left_at_utc = 1700002000 \
+                 WHERE conversation_id = ?1 AND user_id = ?2",
+                rusqlite::params![conv, s],
+            )
+            .map_err(map_rusqlite)
+            .unwrap();
+            c.execute(
+                "UPDATE im_read_advances SET at_utc = 1700001000 \
+                 WHERE conversation_id = ?1 AND user_id = ?2",
+                rusqlite::params![conv, p],
+            )
+            .map_err(map_rusqlite)
+            .unwrap();
+            c.execute(
+                "UPDATE im_read_advances SET at_utc = 1700003000 \
+                 WHERE conversation_id = ?1 AND user_id = ?2 AND at_utc IS NOT NULL",
+                rusqlite::params![conv, k],
+            )
+            .map_err(map_rusqlite)
+            .unwrap();
+        })
+        .await;
+        let (st, r) = info(&w, w.conv, &w.ck_s, id).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        assert!(
+            !r.to_string().contains("Козлов"),
+            "вышедший узнал о составе после выхода: {r}"
+        );
+        assert_eq!(names(&r["readers"]), vec!["Петров П.П."], "{r}");
+        assert_eq!(r["readers"][0]["readAtUtc"], json!(1_700_001_000), "{r}");
+        assert!(r["unread"].as_array().unwrap().is_empty(), "{r}");
+        // Текущий участник видит и Козлова.
+        let (st, r) = info(&w, w.conv, &w.ck_i, id).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        assert!(r.to_string().contains("Козлов"), "{r}");
+    })
+}

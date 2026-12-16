@@ -1057,6 +1057,41 @@ impl SqliteImRepository {
         rows.collect::<Result<Vec<_>, _>>().map_err(map_rusqlite)
     }
 
+    /// S-CR-04: прочитавшие сообщение глазами вышедшего - ответ, замороженный на момент
+    /// его выхода `until_utc`. Только продвижения курсора с известным временем не позже
+    /// выхода: прочтения после выхода и курсоры без времени (бэкфилл, системная
+    /// установка при входе - момент относительно выхода неизвестен) не показываются,
+    /// иначе вышедший узнавал бы о составе и активности после выхода. Автор исключён.
+    /// Строки: `(user_id, ФИО, время прочтения)`.
+    pub fn message_readers_until_on(
+        &self,
+        conn: &Connection,
+        conversation_id: i64,
+        message_seq: i64,
+        author_id: Option<i64>,
+        until_utc: i64,
+    ) -> Result<Vec<(i64, String, i64)>, AppError> {
+        let mut st = conn
+            .prepare(
+                "SELECT a.user_id, u.full_name, MIN(a.at_utc) FROM im_read_advances a \
+                 JOIN users u ON u.id = a.user_id \
+                 JOIN im_members m ON m.conversation_id = a.conversation_id \
+                   AND m.user_id = a.user_id \
+                 WHERE a.conversation_id = ?1 AND a.up_to_seq >= ?2 \
+                 AND a.at_utc IS NOT NULL AND a.at_utc <= ?4 \
+                 AND m.visible_from_seq <= ?2 AND (?3 IS NULL OR a.user_id <> ?3) \
+                 GROUP BY a.user_id, u.full_name ORDER BY u.full_name, a.user_id",
+            )
+            .map_err(map_rusqlite)?;
+        let rows = st
+            .query_map(
+                params![conversation_id, message_seq, author_id, until_utc],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .map_err(map_rusqlite)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(map_rusqlite)
+    }
+
     /// Действующие участники, ещё не дочитавшие до сообщения (D-25); не больше `limit`.
     pub fn message_unread_on(
         &self,
