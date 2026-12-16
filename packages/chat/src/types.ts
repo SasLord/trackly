@@ -40,6 +40,10 @@ export interface ImConversation {
   peerFullName?: string | null;
   lastMessage?: ImLastMessage | null;
   unreadCount: number;
+  /** Непрочитанные обращения к читателю (упоминание, @все, ответ); считается и в заглушённой (D-04). */
+  unreadMentionCount?: number;
+  /** Максимальная rev окна беседы — стартовый курсор im_sync. */
+  lastRev?: number;
   peerLastReadSeq?: number | null;
   memberNames: string[];
   /** Закреплённое сообщение беседы (план закрепа); null/нет — не закреплено. */
@@ -85,6 +89,10 @@ export interface ImMessage {
   deleted?: boolean;
   reactions?: ImReaction[];
   forwardedFrom?: ImForwardedFrom | null;
+  /** Повод внимания читателя: mention | reply | all | added (считает сервер). */
+  attention?: 'mention' | 'reply' | 'all' | 'added' | null;
+  /** Ревизия, на которой повод появился. */
+  attentionRev?: number | null;
 }
 
 export interface ImReplyTo {

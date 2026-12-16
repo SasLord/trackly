@@ -84,6 +84,7 @@ fn to_dto(
     // Вложения и реакции удалённого не отдаются даже при их наличии в сборщике.
     let attachments = extras.attachments.remove(&row.id).unwrap_or_default();
     let reactions = extras.reactions.remove(&row.id).unwrap_or_default();
+    let attention = extras.attention.remove(&row.id);
     ImMessageDto {
         id: row.id,
         conversation_id: row.conversation_id,
@@ -112,6 +113,8 @@ fn to_dto(
             author_user_id: row.fwd_author_user_id,
             author_name: n.clone(),
         }),
+        attention: attention.map(|(k, _)| k.to_string()),
+        attention_rev: attention.map(|(_, r)| r),
     }
 }
 
@@ -123,6 +126,8 @@ struct MsgExtras {
     attachments: HashMap<i64, Vec<ImMessageAttachmentDto>>,
     /// Реакции наполняет сборка реакций (Фаза 50, план 08).
     reactions: HashMap<i64, Vec<crate::dto::im::ImReactionDto>>,
+    /// Повод внимания читателя (Фаза 51): id -> (вид, ревизия).
+    attention: HashMap<i64, (&'static str, i64)>,
 }
 
 /// Первая непустая строка текста, не длиннее 120 знаков.
@@ -338,6 +343,7 @@ fn build_dtos_on(
             )
         })
         .collect();
+    extras.attention = repo.attention_for_page_on(conn, user_id, rows)?;
     Ok(rows
         .iter()
         .map(|r| to_dto(r, user_id, &names, &mut extras))
@@ -349,6 +355,8 @@ fn build_dtos_on(
 #[derive(Default)]
 struct ConvExtras {
     unread_count: i64,
+    unread_mention_count: i64,
+    last_rev: i64,
     peer_last_read_seq: Option<i64>,
     member_names: Vec<String>,
     last_author_name: Option<String>,
@@ -371,6 +379,16 @@ fn conv_extras_on(
     } else {
         repo.unread_count_on(conn, conv.id, user_id, m.last_read_seq, m.visible_from_seq)?
     };
+    let unread_mention_count = if left {
+        0
+    } else {
+        repo.unread_mention_count_on(conn, conv.id, user_id, m.last_read_seq, m.visible_from_seq)?
+    };
+    // У вышедшего окно заморожено на left_seq: дальше изменений он не увидит.
+    let last_rev = match (left, m.left_seq) {
+        (true, Some(ls)) => ls,
+        _ => repo.last_rev_on(conn, conv.id, m.visible_from_seq)?,
+    };
     let peer_last_read_seq = match (conv.kind.as_str(), peer) {
         ("dialog", Some(p)) => repo.member_last_read_on(conn, conv.id, p.0)?,
         _ => None,
@@ -389,6 +407,8 @@ fn conv_extras_on(
     };
     Ok(ConvExtras {
         unread_count,
+        unread_mention_count,
+        last_rev,
         peer_last_read_seq,
         member_names,
         last_author_name,
@@ -516,6 +536,8 @@ fn build_conversation_dto(
         pinned_message: extras.pinned_message,
         muted: m.muted,
         unread_count: extras.unread_count,
+        unread_mention_count: extras.unread_mention_count,
+        last_rev: extras.last_rev,
         peer_last_read_seq: extras.peer_last_read_seq,
         member_names: extras.member_names,
     }
@@ -635,6 +657,17 @@ fn prepare_doc(
         tracing::debug!(conversation_id, code = e.code, "im: документ отклонён");
         validation(if is_text_branch { "text" } else { "doc" }, &e.message)
     })
+}
+
+/// Адресаты упоминаний документа: id пользователя, `0` = «@все» (таблица `im_mentions`).
+fn mention_targets(mentions: &[im_doc::Mention]) -> Vec<i64> {
+    mentions
+        .iter()
+        .map(|m| match m.kind {
+            MentionKind::User(u) => u,
+            MentionKind::All => 0,
+        })
+        .collect()
 }
 
 /// Проверка упоминаний и подпись из `users` в транзакции писателя: «@все» только
@@ -918,6 +951,16 @@ impl ImService {
                 if let Some(rid) = reply_to_id {
                     repo.set_reply_to_on(&tx, id, rid)?;
                 }
+                // Упоминания пишутся в той же транзакции, что и сообщение (ALR-05).
+                im_ops::mentions_replace_on(
+                    &tx,
+                    id,
+                    conversation_id,
+                    seq,
+                    seq,
+                    &mention_targets(&mentions),
+                    now,
+                )?;
                 // WR-03/D-03: каждый attachmentId привязывается к живому файлу черновика
                 // этого автора в этой беседе; иначе откат всей отправки.
                 for aid in &attachment_ids {
@@ -1047,6 +1090,18 @@ impl ImService {
                     &attachment_ids,
                     now,
                 )?;
+                if outcome.changed {
+                    // D-05/A8: новое упоминание получает rev правки, снятое исчезает.
+                    im_ops::mentions_replace_on(
+                        &tx,
+                        message_id,
+                        conversation_id,
+                        outcome.row.seq,
+                        outcome.row.rev,
+                        &mention_targets(&mentions),
+                        now,
+                    )?;
+                }
                 let recipients = repo.active_member_ids_on(&tx, conversation_id)?;
                 tx.commit().map_err(map_rusqlite)?;
                 Ok((outcome, recipients))

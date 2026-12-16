@@ -41,6 +41,13 @@ pub struct ImMessageDto {
     /// Первоисточник пересланного сообщения (D-18).
     #[serde(default)]
     pub forwarded_from: Option<ImForwardedFromDto>,
+    /// Повод внимания читателя: `mention` | `reply` | `all` | `added` (Фаза 51, D-06).
+    /// Считается сервером по строкам читателя; автор своё сообщение не получает.
+    #[serde(default)]
+    pub attention: Option<String>,
+    /// Ревизия, на которой повод появился: новое упоминание при правке отличается от старого.
+    #[serde(default)]
+    pub attention_rev: Option<i64>,
 }
 
 /// Реакция одним эмодзи: сколько человек поставили и ставил ли читатель.
@@ -154,6 +161,13 @@ pub struct ImConversationDto {
     /// Серверный счётчик непрочитанного (D-07).
     #[serde(default)]
     pub unread_count: i64,
+    /// Непрочитанные обращения к читателю: упоминание, «@все», ответ ему (Фаза 51, D-04).
+    /// Считается и в заглушённой беседе.
+    #[serde(default)]
+    pub unread_mention_count: i64,
+    /// Максимальная rev окна беседы - стартовый курсор `im_sync` для закрытых бесед.
+    #[serde(default)]
+    pub last_rev: i64,
     /// Курсор прочтения собеседника диалога (галочки, D-05); в комнате null.
     #[serde(default)]
     pub peer_last_read_seq: Option<i64>,
