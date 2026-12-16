@@ -9,10 +9,14 @@
   import LkRoot from '@trackly/link-design/LkRoot.svelte';
   import { DEFAULT_PREFS, normalizePrefs, type LinkPrefs } from '@trackly/link-design/prefs';
   import ChatShell from '@trackly/chat/components/ChatShell.svelte';
+  import NotifyToastHost from '@trackly/chat/components/NotifyToastHost.svelte';
+  import { dismissNotify } from '@trackly/chat/stores/notifier.svelte';
+  import { browserToast, registerOpenHandler, targetConv } from './chatNotify.svelte';
   import { onPrefsSignal } from '@trackly/chat/stores/conversations.svelte';
 
   let prefs = $state<LinkPrefs>(DEFAULT_PREFS);
   let alive = true;
+  let shell: ChatShell | null = $state(null);
   let seq = 0;
 
   async function loadPrefs(): Promise<void> {
@@ -28,9 +32,12 @@
   onMount(() => {
     void loadPrefs();
     const off = onPrefsSignal(() => void loadPrefs());
+    // Беседа из уведомления браузера: отложенная просьба забирается при монтировании.
+    const offOpen = registerOpenHandler((id) => shell?.openById(id));
     return () => {
       alive = false;
       off();
+      offOpen();
     };
   });
 </script>
@@ -42,7 +49,16 @@
   {/if}
   <div class="island">
     <LkRoot dir={prefs.direction} theme={themeStore.resolved}>
-      <ChatShell />
+      <ChatShell bind:this={shell} />
+      <NotifyToastHost
+        view={browserToast}
+        onOpen={(it) => {
+          const id = targetConv(it);
+          if (id !== null) shell?.openById(id);
+          dismissNotify(it.key);
+        }}
+        onClose={(it) => dismissNotify(it.key)}
+      />
     </LkRoot>
   </div>
 </div>

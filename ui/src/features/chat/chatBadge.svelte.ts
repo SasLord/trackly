@@ -6,6 +6,7 @@ import { startChatConversations, unreadTotal } from '@trackly/chat/stores/conver
 import { loadDrafts } from '@trackly/chat/stores/drafts.svelte';
 import { reconcileAll } from '@trackly/chat/stores/pending.svelte';
 import { authStore } from '$lib/stores/auth.svelte';
+import { startBrowserNotify, stopBrowserNotify } from './chatNotify.svelte';
 
 let refs = 0;
 let stopList: (() => void) | null = null;
@@ -17,6 +18,8 @@ export function startChatBadge(): void {
   if (refs > 1) return;
   // Список подписан на сигналы и ресинк и вне экрана чата: иначе число замерло бы.
   stopList = startChatConversations();
+  // Тосты, заголовок вкладки, уведомление браузера и звук (D-14, D-15); тот же refcount.
+  startBrowserNotify();
   void (async () => {
     await loadDrafts();
     if (refs === 0) return;
@@ -28,6 +31,7 @@ export function stopChatBadge(): void {
   if (refs === 0) return;
   refs -= 1;
   if (refs > 0) return;
+  stopBrowserNotify();
   stopList?.();
   stopList = null;
 }
