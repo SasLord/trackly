@@ -11,6 +11,7 @@
 //   [C3] прочие коды, строка-отказ, успех -> ни один хук не вызван; без хуков ошибка просто бросается;
 //   [C4] коды `UNAUTHORIZED`/`FORBIDDEN` в crates/trackly-core/src/error.rs совпадают со строками
 //        клиента (звено «Rust -> строка», иначе хуки на десктопе молча не сработают);
+//   [C5] setApiTransport: внедрённая функция вместо invoke, хуки 401 работают; [C6] setApiTransport(null) -> invoke;
 //   [W1] disconnectWs() пока listen() ещё ждёт: когда listen() завершится, подписка снята
 //        (гонка WR-02: подписка жила вечно);
 //   [W2] после такой гонки новый connectWs() даёт ровно одну живую подписку (событие -> один вызов);
@@ -108,6 +109,51 @@ async function runCases(overrides) {
   err = await rejectWith({ code: 'FORBIDDEN', message: 'm' });
   expect('C3', err && err.code === 'FORBIDDEN', 'без хуков ошибка не брошена');
   client.setApiHooks(hooks);
+
+  // [C5] внедрённый транспорт вместо invoke; хуки работают
+  let injected = 0;
+  let invoked = 0;
+  globalThis.__invoke = async () => {
+    invoked += 1;
+    return 'inv';
+  };
+  client.setApiTransport(async (n, a) => {
+    injected += 1;
+    if (n === 'deny') throw { code: 'UNAUTHORIZED', message: 'm' };
+    return { n, a };
+  });
+  const r5 = await client.apiCall('x_cmd', { k: 1 });
+  expect(
+    'C5',
+    injected === 1 && invoked === 0 && r5 && r5.n === 'x_cmd' && r5.a.k === 1,
+    `внедрение: injected=${injected} invoked=${invoked}`,
+  );
+  calls.un = 0;
+  calls.fb = 0;
+  let e5 = null;
+  try {
+    await client.apiCall('deny');
+  } catch (e) {
+    e5 = e;
+  }
+  expect(
+    'C5',
+    calls.un === 1 && calls.fb === 0 && e5 && e5.code === 'UNAUTHORIZED',
+    `хук при внедрении: un=${calls.un}`,
+  );
+  // [C6] сброс -> прежний invoke(name, args)
+  client.setApiTransport(null);
+  let seenArgs = null;
+  globalThis.__invoke = async (n, a) => {
+    seenArgs = [n, a];
+    return 7;
+  };
+  const r6 = await client.apiCall('y_cmd', { z: 2 });
+  expect(
+    'C6',
+    r6 === 7 && seenArgs && seenArgs[0] === 'y_cmd' && seenArgs[1].z === 2,
+    'после setApiTransport(null) не вернулся invoke',
+  );
 
   // [C4] Rust -> строка. error.rs читается с диска; мутации стенда применяем вручную.
   const rsPath = path.join(SRC, ERROR_RS);
@@ -221,6 +267,13 @@ async function runCases(overrides) {
 }
 
 const MUTANTS = [
+  {
+    name: 'client: внедрённый транспорт игнорируется',
+    file: CLIENT,
+    from: 'if (injectedTransport) {',
+    to: 'if (false) {',
+    expect: 'C5',
+  },
   {
     name: 'client: регистр кода не нормализуется',
     file: CLIENT,

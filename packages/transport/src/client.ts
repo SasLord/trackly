@@ -19,6 +19,15 @@ export function setApiHooks(next: ApiHooks): void {
   hooks = next;
 }
 
+/** Внедряемый вызов Tauri (Link: `link_api`). null = прежнее `invoke(name, args)`. */
+export type ApiTransport = (name: string, args: Record<string, unknown>) => Promise<unknown>;
+
+let injectedTransport: ApiTransport | null = null;
+
+export function setApiTransport(next: ApiTransport | null): void {
+  injectedTransport = next;
+}
+
 /**
  * Команды, чьи HTTP-обработчики ЗАКОННО отвечают `text/html` (печатные формы
  * и предпросмотр шаблона). Перечислены от сервера: text/html-обработчики в
@@ -39,6 +48,9 @@ export async function apiCall<R>(name: string, args: Record<string, unknown> = {
   if (isTauri) {
     const { invoke } = await import('@tauri-apps/api/core');
     try {
+      if (injectedTransport) {
+        return (await injectedTransport(name, args)) as R;
+      }
       return await invoke<R>(name, args);
     } catch (e) {
       const err = parseAppError(e);
