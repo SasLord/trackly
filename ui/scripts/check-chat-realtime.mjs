@@ -39,6 +39,7 @@ const STUBS = {
   '@trackly/transport/client': `export async function apiCall() { return {}; }`,
   '$lib/platform/systemNotify': `export function appHasFocus() { return true; }
   export function armPermissionPrompt() { return () => {}; }
+  export function isDesktopApp() { return false; }
   export async function showSystemNotification() { return false; }`,
 };
 
