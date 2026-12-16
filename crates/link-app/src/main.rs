@@ -67,6 +67,9 @@ fn main() {
                 .with_state_flags(StateFlags::all() - StateFlags::VISIBLE)
                 .build(),
         )
+        .register_asynchronous_uri_scheme_protocol("trackly-att", |ctx, request, responder| {
+            link_app::att_protocol::handle(ctx.app_handle().clone(), request, responder)
+        })
         .invoke_handler(tauri::generate_handler![
             link_info,
             link_app::commands::link_get_state,

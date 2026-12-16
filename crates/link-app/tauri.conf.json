@@ -24,7 +24,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
+      "csp": "default-src 'self'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost trackly-att: http://trackly-att.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' data: trackly-att: http://trackly-att.localhost; frame-src trackly-att: http://trackly-att.localhost; media-src trackly-att: http://trackly-att.localhost blob: data:"
     }
   },
   "bundle": {
