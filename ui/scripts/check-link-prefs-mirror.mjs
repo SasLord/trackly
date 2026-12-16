@@ -1,0 +1,232 @@
+#!/usr/bin/env node
+// [check-link-prefs-mirror] Гейт зеркала нормализации настроек Link (Phase 51, план 18,
+// ALR-04, ALR-07, LNK-12, D-19, D-20, D-21).
+//
+// Поведение (стенд _rune-harness, настоящий packages/link-design/src/prefs.ts, данные —
+// fixtures/link-prefs-golden.json; Rust сверяется с той же фикстурой тестом link_prefs.rs):
+//   [M1] normalizePrefs на каждом случае golden-фикстуры даёт ожидаемое;
+//   [M2] белые списки theme/notifKind/notifMode (и направлений) в prefs.ts совпадают со
+//        списками PREF_* в im_ops.rs и с CHECK в V068 (разбор исходников, комментарии
+//        вырезаются; отсутствие файла или списка — нарушение, не SKIP);
+//   [M3] умолчания JS (normalizePrefs({})) совпадают с DEFAULT в V068 и в LinkPrefsRow::default.
+// Ограничение: сверяется текст исходников и нормализация; вид «Настроек» проверяется в приложении.
+//
+// Usage: node scripts/check-link-prefs-mirror.mjs [--selftest]
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { gateMain, installHarness, PKGS, UI } from './_rune-harness.mjs';
+
+const TAG = '[check-link-prefs-mirror]';
+const ROOT = path.resolve(UI, '..');
+const POL = path.join(PKGS, 'link-design/src/prefs.ts');
+const REL = '../../packages/link-design/src/prefs.ts';
+const IM = path.join(ROOT, 'crates/trackly-infra/src/repos/im_ops.rs');
+const REL_IM = '../../crates/trackly-infra/src/repos/im_ops.rs';
+const SQL = path.join(ROOT, 'migrations/V068__link_notify_prefs.sql');
+const REL_SQL = '../../migrations/V068__link_notify_prefs.sql';
+const FIX = path.join(UI, 'scripts/fixtures/link-prefs-golden.json');
+
+const strip = (s) =>
+  s
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^\s*\/\/.*$/gm, '')
+    .replace(/\s\/\/.*$/gm, '')
+    .replace(/^\s*--.*$/gm, '');
+
+/** Читает файл, применяя правки мутанта (якорь обязан быть уникальным). */
+function source(file, overrides) {
+  if (!fs.existsSync(file)) return null;
+  const s = (overrides[file] ?? []).reduce(
+    (acc, [from, to]) => {
+      const n = acc.split(from).length - 1;
+      if (n !== 1) throw new Error(`якорь «${from}» встречается ${n} раз в ${file}`);
+      return acc.replace(from, to);
+    },
+    fs.readFileSync(file, 'utf8'),
+  );
+  return strip(s);
+}
+
+const items = (txt) => [...txt.matchAll(/['"]([^'"]+)['"]/g)].map((m) => m[1]).join(',');
+
+async function runCases(overrides) {
+  installHarness({ stubs: {}, overrides });
+  const m = await import(pathToFileURL(POL).href);
+  const fx = JSON.parse(fs.readFileSync(FIX, 'utf8'));
+  const bad = [];
+  for (const c of fx) {
+    const got = JSON.stringify(m.normalizePrefs(c.input));
+    // порядок ключей фиксирован интерфейсом; сравниваем по ключам фикстуры
+    const want = c.expected;
+    const obj = m.normalizePrefs(c.input);
+    for (const k of Object.keys(want)) {
+      if (obj[k] !== want[k])
+        bad.push(`[M1] ${c.name}: ${k}=${JSON.stringify(obj[k])} != ${JSON.stringify(want[k])}`);
+    }
+    if (Object.keys(obj).length !== Object.keys(want).length)
+      bad.push(`[M1] ${c.name}: набор полей ${got}`);
+  }
+
+  const ovr = {};
+  for (const [k, v] of Object.entries(overrides)) ovr[k] = v;
+  const js = source(POL, ovr);
+  const rs = source(IM, ovr);
+  const sql = source(SQL, ovr);
+  for (const [name, txt] of [
+    ['prefs.ts', js],
+    ['im_ops.rs', rs],
+    ['V068', sql],
+  ])
+    if (txt === null) bad.push(`[M2] нет файла ${name}`);
+  if (js === null || rs === null || sql === null) return bad;
+
+  const grab = (txt, re, what) => {
+    const r = txt.match(re);
+    if (!r) bad.push(`[M2] не найден ${what}`);
+    return r ? items(r[1]) : null;
+  };
+  const lists = [
+    [
+      'theme',
+      /THEMES\s*=\s*\[([^\]]*)\]/,
+      /PREF_THEMES[^=]*=\s*\[([^\]]*)\]/,
+      /theme\s+TEXT[^;]*?CHECK\s*\(\s*theme\s+IN\s*\(([^)]*)\)/,
+    ],
+    [
+      'notifKind',
+      /NOTIF_KINDS\s*=\s*\[([^\]]*)\]/,
+      /PREF_NOTIF_KINDS[^=]*=\s*\[([^\]]*)\]/,
+      /notif_kind\s+TEXT[^;]*?CHECK\s*\(\s*notif_kind\s+IN\s*\(([^)]*)\)/,
+    ],
+    [
+      'notifMode',
+      /NOTIF_MODES\s*=\s*\[([^\]]*)\]/,
+      /PREF_NOTIF_MODES[^=]*=\s*\[([^\]]*)\]/,
+      /notif_mode\s+TEXT[^;]*?CHECK\s*\(\s*notif_mode\s+IN\s*\(([^)]*)\)/,
+    ],
+  ];
+  for (const [name, reJs, reRs, reSql] of lists) {
+    const a = grab(js, reJs, `список ${name} в prefs.ts`);
+    const b = grab(rs, reRs, `PREF_ список ${name} в im_ops.rs`);
+    const c = grab(sql, reSql, `CHECK ${name} в V068`);
+    if (a !== null && b !== null && a !== b) bad.push(`[M2] ${name}: JS «${a}» != Rust «${b}»`);
+    if (a !== null && c !== null && a !== c) bad.push(`[M2] ${name}: JS «${a}» != V068 «${c}»`);
+  }
+  // направления: JS (normalizeDir) принимает A|B|V, как PREF_DIRECTIONS
+  const dirs = grab(rs, /PREF_DIRECTIONS[^=]*=\s*\[([^\]]*)\]/, 'PREF_DIRECTIONS');
+  if (dirs !== null) {
+    const accepted = ['A', 'B', 'V', 'Z', 'a', ''].filter(
+      (d) => m.normalizePrefs({ direction: d }).direction === d,
+    );
+    if (accepted.join(',') !== dirs)
+      bad.push(`[M2] direction: JS «${accepted.join(',')}» != Rust «${dirs}»`);
+  }
+
+  // [M3] умолчания
+  const def = m.normalizePrefs({});
+  const cols = {
+    theme: 'theme',
+    notifEnabled: 'notif_enabled',
+    notifKind: 'notif_kind',
+    notifMode: 'notif_mode',
+    notifSound: 'notif_sound',
+    notifReactions: 'notif_reactions',
+  };
+  const defBlock = rs.match(/impl Default for LinkPrefsRow[\s\S]*?\n\}\n/);
+  if (!defBlock) bad.push('[M3] не найден impl Default for LinkPrefsRow');
+  for (const [key, col] of Object.entries(cols)) {
+    const dm = sql.match(
+      new RegExp(`${col}\\s+(?:TEXT|INTEGER)\\s+NOT NULL\\s+DEFAULT\\s+('?[\\w]+'?)`),
+    );
+    if (!dm) {
+      bad.push(`[M3] нет DEFAULT ${col} в V068`);
+      continue;
+    }
+    const raw = dm[1].replace(/'/g, '');
+    const sqlVal = typeof def[key] === 'boolean' ? raw === '1' : raw;
+    if (sqlVal !== def[key])
+      bad.push(`[M3] ${key}: JS ${JSON.stringify(def[key])} != V068 ${JSON.stringify(sqlVal)}`);
+    if (defBlock) {
+      const rm = defBlock[0].match(
+        new RegExp(`${col}:\\s*("[\\w]+"\\.to_string\\(\\)|true|false)`),
+      );
+      if (!rm) bad.push(`[M3] нет умолчания ${col} в LinkPrefsRow::default`);
+      else {
+        const rv = rm[1].startsWith('"') ? rm[1].slice(1, rm[1].indexOf('"', 1)) : rm[1] === 'true';
+        if (rv !== def[key])
+          bad.push(`[M3] ${key}: JS ${JSON.stringify(def[key])} != Rust ${JSON.stringify(rv)}`);
+      }
+    }
+  }
+  return bad;
+}
+
+const MUTANTS = [
+  {
+    name: 'тема dark убрана из белого списка JS',
+    file: REL,
+    from: "THEMES = ['system', 'light', 'dark'] as const",
+    to: "THEMES = ['system', 'light'] as const",
+    expect: 'M2',
+  },
+  {
+    name: 'режим sticky убран из белого списка JS',
+    file: REL,
+    from: "NOTIF_MODES = ['timed', 'sticky'] as const",
+    to: "NOTIF_MODES = ['timed'] as const",
+    expect: 'M2',
+  },
+  {
+    name: 'вид system убран из PREF_NOTIF_KINDS',
+    file: REL_IM,
+    from: 'PREF_NOTIF_KINDS: [&str; 2] = ["own", "system"]',
+    to: 'PREF_NOTIF_KINDS: [&str; 2] = ["own", "other"]',
+    expect: 'M2',
+  },
+  {
+    name: 'CHECK режима в V068 сужен',
+    file: REL_SQL,
+    from: "CHECK (notif_mode IN ('timed', 'sticky'))",
+    to: "CHECK (notif_mode IN ('timed'))",
+    expect: 'M2',
+  },
+  {
+    name: 'подмена умолчания темы в JS',
+    file: REL,
+    from: "theme: 'system',",
+    to: "theme: 'dark',",
+    expect: 'M3',
+  },
+  {
+    name: 'подмена умолчания звука в Rust',
+    file: REL_IM,
+    from: 'notif_sound: true,\n            notif_reactions: true,\n        }',
+    to: 'notif_sound: false,\n            notif_reactions: true,\n        }',
+    expect: 'M3',
+  },
+  {
+    name: 'числа 0/1 принимаются как булевы',
+    file: REL,
+    from: "return typeof v === 'boolean' ? v : d;",
+    to: "return typeof v === 'boolean' ? v : v === 0 || v === 1 ? v === 1 : d;",
+    expect: 'M1',
+  },
+  {
+    name: 'проверка типа булева переставлена: любое значение приводится',
+    file: REL,
+    from: "return typeof v === 'boolean' ? v : d;",
+    to: 'return v === undefined ? d : Boolean(v);',
+    expect: 'M1',
+  },
+  {
+    name: 'неверная тема не сводится к умолчанию',
+    file: REL,
+    from: '(list as readonly string[]).includes(v) ? (v as T) : d;',
+    to: 'true ? (v as T) : d;',
+    expect: 'M1',
+  },
+];
+
+await gateMain({ tag: TAG, scriptUrl: import.meta.url, mutants: MUTANTS, runCases });

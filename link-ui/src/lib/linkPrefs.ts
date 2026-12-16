@@ -34,13 +34,12 @@ function createLinkPrefs() {
 
   async function refresh(): Promise<void> {
     const my = ++epoch;
-    let raw: unknown = null;
     try {
-      raw = await api<unknown>('link_prefs_get', {});
+      const raw = await api<unknown>('link_prefs_get', {});
+      if (my === epoch) apply(normalizePrefs(raw));
     } catch {
-      return;
+      // сеть недоступна: остаётся прежнее значение
     }
-    if (my === epoch) apply(normalizePrefs(raw));
   }
 
   return {
