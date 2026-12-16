@@ -1,0 +1,507 @@
+#!/usr/bin/env node
+// [check-chat-notifier-behavior] Поведенческий гейт уведомителя чата (фаза 51, план 15;
+// ALR-01, ALR-02, ALR-05, ALR-06, ALR-08, ALR-10, ALR-11; D-05, D-06, D-10, D-12, D-13, D-17,
+// D-18, D-25, D-31). Исполняет НАСТОЯЩИЕ notifier.svelte.ts + conversations.svelte.ts +
+// realtime.svelte.ts + notifyPolicy/notifyCards через _rune-harness. Заглушены: WS и host.call
+// (im_sync, im_list, im_reactions_unread). Имена вымышленные.
+//
+// Кейсы:
+//   [K1]  первая загрузка (в т.ч. непрочитанная реакция и правка старого сообщения) — тишина;
+//   [K2]  новое чужое сообщение закрытой беседы — карточка и звук normal; без фокуса и kind
+//         system — системное уведомление, в стопку не кладётся;
+//   [K3]  заглушённая беседа — ничего;  [K4] упоминание в заглушённой — карточка, звук call;
+//   [K5]  рост lastReadSeq снимает карточку (D-12);  [K6] удаление снимает (D-13);
+//   [K7]  правка обновляет текст без звука;
+//   [K8]  правка с attentionRev больше курсора — edit_mention, без — нет;
+//   [K9]  новая беседа: только строка «добавили», остальное не показывается;
+//   [K10] реакция: карточка с эмодзи; заглушённая — нет; reactions=false — карточки нет, но счёт
+//         бесед считает (D-31); пропавшая реакция снимает карточку;
+//   [K11] ресинк: 5 сообщений в 2 беседах + упоминание → одна сводка {5,2} и карточка упоминания,
+//         ровно один звук;
+//   [K12] свои сообщения, открытая беседа в фокусе, enabled=false — ничего;
+//   [K13] три сообщения подряд одной беседы — одна карточка со счётчиком 3;
+//   [K14] ошибка im_sync не бросает и не оставляет catchingUp.
+//
+// Usage: node scripts/check-chat-notifier-behavior.mjs [--selftest]
+
+import { gateMain, installHarness, pkgUrl } from './_rune-harness.mjs';
+
+const TAG = '[check-chat-notifier-behavior]';
+const NF = '../../packages/chat/src/stores/notifier.svelte.ts';
+
+const STUBS = {
+  '@trackly/transport/ws': `export function onWsEvent(h) { const s = globalThis.__h.ws; s.add(h); return () => s.delete(h); }
+  export function onWsResync(h) { const s = globalThis.__h.resync; s.add(h); return () => s.delete(h); }`,
+};
+
+const conv = (id, o = {}) => ({
+  id,
+  kind: 'room',
+  title: `Группа ${id}`,
+  lastSeq: 5,
+  lastRev: 5,
+  lastReadSeq: 5,
+  readOnly: false,
+  leftSeq: null,
+  unreadCount: 0,
+  memberNames: ['Иванов И.И.', 'Петров П.П.'],
+  ...o,
+});
+const msg = (id, o = {}) => ({
+  id,
+  conversationId: 1,
+  seq: id,
+  rev: id,
+  kind: 'text',
+  authorUserId: 2,
+  clientMsgId: null,
+  isOwn: false,
+  bodyJson: '{}',
+  bodyText: `Текст ${id}`,
+  createdAtUtc: 0,
+  authorFullName: 'Петров П.П.',
+  attention: null,
+  ...o,
+});
+
+const settle = () => new Promise((r) => setTimeout(r, 25));
+
+async function runCases(overrides) {
+  const H = {
+    ws: new Set(),
+    resync: new Set(),
+    calls: [],
+    sys: [],
+    sounds: [],
+    badges: [],
+    focused: true,
+    prefs: { enabled: true, kind: 'own', mode: 'timed', sound: true, reactions: true },
+    reactions: [],
+    syncImpl: async () => ({ conversations: [] }),
+    listImpl: async () => ({ conversations: [] }),
+  };
+  globalThis.__h = H;
+  installHarness({ stubs: STUBS, overrides });
+  const hostMod = await import(pkgUrl('chat', 'host.ts'));
+  hostMod.setChatHost({
+    call: async (n, a) => {
+      H.calls.push({ n, a });
+      if (n === 'im_sync') return H.syncImpl(a);
+      if (n === 'im_list') return H.listImpl(a);
+      if (n === 'im_reactions_unread') {
+        const id = a.conversationId;
+        return { items: H.reactions.filter((r) => id === undefined || r.conversationId === id) };
+      }
+      throw new Error('нет обработчика ' + n);
+    },
+    userId: () => 1,
+    now: () => 0,
+  });
+  const scoped = await import(pkgUrl('kit', 'stores/userScoped.svelte.ts'));
+  const cs = await import(pkgUrl('chat', 'stores/conversations.svelte.ts'));
+  const nf = await import(pkgUrl('chat', 'stores/notifier.svelte.ts'));
+
+  const bad = [];
+  const expect = (code, cond, m) => {
+    if (!cond) bad.push(`[${code}] ${m}`);
+  };
+  const emit = (ev) => {
+    for (const h of [...H.ws]) h(ev);
+  };
+  const changed = (id, rev = 99) => emit({ type: 'im_changed', conversationId: id, rev });
+  const stack = () => nf.getNotifyStack();
+  const syncReply = (c, messages) => ({
+    conversations: [{ conversation: c, messages, reload: false }],
+  });
+  const quiet = () => {
+    H.calls.length = 0;
+    H.sys.length = 0;
+    H.sounds.length = 0;
+  };
+  const fresh = async (list, { keep = false } = {}) => {
+    H.focused = true;
+    H.prefs = { enabled: true, kind: 'own', mode: 'timed', sound: true, reactions: true };
+    H.syncImpl = async () => ({ conversations: [] });
+    quiet();
+    scoped.resetUserScoped();
+    cs.chatConversations.openId = null;
+    cs.chatConversations.list = list;
+    cs.chatConversations.loaded = true;
+    await settle();
+    if (!keep) quiet();
+  };
+
+  const stop = nf.startNotifier({
+    getPrefs: () => H.prefs,
+    windowFocused: () => H.focused,
+    now: () => 0,
+    sinks: {
+      onStack: () => {},
+      onSystem: (it) => H.sys.push(it),
+      onSound: (k) => H.sounds.push(k),
+      onBadge: (n) => H.badges.push(n),
+    },
+  });
+  // Повторный запуск идемпотентен: второй вызов не плодит подписок.
+  const stop2 = nf.startNotifier({
+    getPrefs: () => H.prefs,
+    windowFocused: () => H.focused,
+    now: () => 0,
+    sinks: { onStack() {}, onSystem() {}, onSound() {}, onBadge() {} },
+  });
+  stop2();
+
+  // K1: первая загрузка ничего не показывает.
+  H.reactions = [
+    {
+      messageId: 40,
+      conversationId: 1,
+      seq: 4,
+      reactorUserId: 2,
+      reactorFullName: 'Петров П.П.',
+      emoji: '👍',
+      createdAtUtc: 0,
+      messagePreview: 'Старое',
+    },
+  ];
+  await fresh([conv(1), conv(2)], { keep: true });
+  expect('K1', stack().length === 0, `после загрузки карточек: ${stack().length}`);
+  expect(
+    'K1',
+    H.sounds.length === 0 && H.sys.length === 0,
+    'первая загрузка дала звук/уведомление',
+  );
+  expect('K1', H.badges.length > 0, 'счётчик бесед не опубликован');
+  H.reactions = [];
+  // Правка старого сообщения (seq не больше курсора) после загрузки — не новое.
+  H.syncImpl = async () => syncReply(conv(1), [msg(3, { rev: 6, bodyText: 'Поправили' })]);
+  changed(1);
+  await settle();
+  expect('K1', stack().length === 0, `правка старого сообщения дала карточку: ${stack().length}`);
+
+  // K2
+  await fresh([conv(1), conv(2)]);
+  H.syncImpl = async () => syncReply(conv(1, { lastSeq: 6, lastRev: 6 }), [msg(6)]);
+  changed(1);
+  await settle();
+  expect('K2', stack().length === 1, `карточек: ${stack().length}`);
+  expect('K2', stack()[0]?.kind === 'message', `вид: ${stack()[0]?.kind}`);
+  expect('K2', H.sounds.length === 1 && H.sounds[0] === 'normal', `звук: ${H.sounds}`);
+  const sy = H.calls.find((c) => c.n === 'im_sync');
+  expect(
+    'K2',
+    sy &&
+      sy.a.cursors[0].conversationId === 1 &&
+      sy.a.cursors[0].rev === 5 &&
+      sy.a.conversationIds[0] === 1,
+    `запрос im_sync: ${JSON.stringify(sy?.a)}`,
+  );
+  await fresh([conv(1), conv(2)]);
+  H.focused = false;
+  H.prefs = { ...H.prefs, kind: 'system' };
+  H.syncImpl = async () => syncReply(conv(1), [msg(6)]);
+  changed(1);
+  await settle();
+  expect(
+    'K2',
+    H.sys.length === 1 && stack().length === 0,
+    `системных: ${H.sys.length}, стопка: ${stack().length}`,
+  );
+
+  // K3
+  await fresh([conv(1, { muted: true })]);
+  H.syncImpl = async () => syncReply(conv(1), [msg(6)]);
+  changed(1);
+  await settle();
+  expect('K3', stack().length === 0 && H.sounds.length === 0, 'заглушённая дала карточку');
+
+  // K4
+  await fresh([conv(1, { muted: true })]);
+  H.syncImpl = async () => syncReply(conv(1), [msg(6, { attention: 'mention', attentionRev: 6 })]);
+  changed(1);
+  await settle();
+  expect(
+    'K4',
+    stack().length === 1 && stack()[0].kind === 'mention',
+    `карточек: ${stack().length}`,
+  );
+  expect('K4', H.sounds[0] === 'call', `звук: ${H.sounds}`);
+
+  // K5
+  await fresh([conv(1)]);
+  H.syncImpl = async () => syncReply(conv(1, { lastSeq: 6 }), [msg(6)]);
+  changed(1);
+  await settle();
+  expect('K5', stack().length === 1, 'нет карточки до прочтения');
+  cs.chatConversations.list = [conv(1, { lastSeq: 6, lastReadSeq: 6 })];
+  await settle();
+  expect('K5', stack().length === 0, `карточка не снята по lastReadSeq: ${stack().length}`);
+
+  // K6
+  await fresh([conv(1)]);
+  H.syncImpl = async () => syncReply(conv(1), [msg(6)]);
+  changed(1);
+  await settle();
+  H.syncImpl = async () => syncReply(conv(1), [msg(6, { rev: 7, deleted: true, bodyText: '' })]);
+  changed(1);
+  await settle();
+  expect('K6', stack().length === 0, `удалённое сообщение не сняло карточку: ${stack().length}`);
+
+  // K7
+  await fresh([conv(1)]);
+  H.syncImpl = async () => syncReply(conv(1), [msg(6)]);
+  changed(1);
+  await settle();
+  H.sounds.length = 0;
+  H.syncImpl = async () => syncReply(conv(1), [msg(6, { rev: 7, bodyText: 'Исправлено' })]);
+  changed(1);
+  await settle();
+  expect(
+    'K7',
+    stack().length === 1 && stack()[0].text === 'Исправлено',
+    `текст: ${stack()[0]?.text}`,
+  );
+  expect('K7', H.sounds.length === 0, `правка зазвучала: ${H.sounds}`);
+
+  // K8
+  await fresh([conv(1)]);
+  H.syncImpl = async () =>
+    syncReply(conv(1), [msg(3, { rev: 7, attention: 'mention', attentionRev: 7 })]);
+  changed(1);
+  await settle();
+  expect(
+    'K8',
+    stack().length === 1 && stack()[0].kind === 'edit_mention',
+    `вид: ${stack()[0]?.kind}`,
+  );
+  await fresh([conv(1)]);
+  H.syncImpl = async () =>
+    syncReply(conv(1), [msg(3, { rev: 7, attention: 'mention', attentionRev: 4 })]);
+  changed(1);
+  await settle();
+  expect('K8', stack().length === 0, 'правка без нового упоминания дала карточку');
+
+  // K9
+  await fresh([conv(1)]);
+  cs.chatConversations.list = [conv(1), conv(9, { lastSeq: 3, lastRev: 3, lastReadSeq: 0 })];
+  H.syncImpl = async () =>
+    syncReply(conv(9, { lastSeq: 3, lastRev: 3 }), [
+      msg(1, { conversationId: 9 }),
+      msg(2, {
+        conversationId: 9,
+        kind: 'system',
+        attention: 'added',
+        authorFullName: 'Сидоров С.С.',
+      }),
+      msg(3, { conversationId: 9 }),
+    ]);
+  await settle();
+  const sy9 = H.calls.find((c) => c.n === 'im_sync');
+  expect('K9', sy9 && sy9.a.cursors[0].rev === 0, `курсор новой беседы: ${JSON.stringify(sy9?.a)}`);
+  expect('K9', stack().length === 1 && stack()[0].kind === 'added', `карточек: ${stack().length}`);
+  expect('K9', stack()[0]?.addedBy === 'Сидоров С.С.', `кто добавил: ${stack()[0]?.addedBy}`);
+  H.sounds.length = 0;
+  H.syncImpl = async () => syncReply(conv(9, { lastSeq: 4 }), [msg(4, { conversationId: 9 })]);
+  changed(9);
+  await settle();
+  expect('K9', stack().length === 2, `следующее сообщение не показано: ${stack().length}`);
+
+  // K10
+  const react = (o = {}) => ({
+    messageId: 50,
+    conversationId: 1,
+    seq: 4,
+    reactorUserId: 2,
+    reactorFullName: 'Петров П.П.',
+    emoji: '❤️',
+    createdAtUtc: 0,
+    messagePreview: 'Моё сообщение',
+    ...o,
+  });
+  await fresh([conv(1)]);
+  H.reactions = [react()];
+  emit({ type: 'im_state_changed', conversationId: 1, scope: 'reaction' });
+  await settle();
+  expect(
+    'K10',
+    stack().length === 1 && stack()[0].kind === 'reaction',
+    `карточек: ${stack().length}`,
+  );
+  expect('K10', stack()[0]?.emoji === '❤️', `эмодзи: ${stack()[0]?.emoji}`);
+  expect('K10', H.sounds.length === 0, 'реакция зазвучала');
+  H.reactions = [];
+  emit({ type: 'im_state_changed', conversationId: 1, scope: 'reaction' });
+  await settle();
+  expect('K10', stack().length === 0, 'пропавшая реакция не снята');
+  await fresh([conv(1, { muted: true })]);
+  H.reactions = [react()];
+  emit({ type: 'im_state_changed', conversationId: 1, scope: 'reaction' });
+  await settle();
+  expect('K10', stack().length === 0, 'реакция в заглушённой дала карточку');
+  await fresh([conv(1)]);
+  H.prefs = { ...H.prefs, reactions: false };
+  H.reactions = [react()];
+  emit({ type: 'im_state_changed', conversationId: 1, scope: 'reaction' });
+  cs.chatConversations.list = [conv(1, { unreadReactionCount: 1 })];
+  await settle();
+  expect('K10', stack().length === 0, 'выключенные реакции дали карточку');
+  expect('K10', H.badges[H.badges.length - 1] === 1, `счёт бесед при reactions=false: ${H.badges}`);
+
+  // K11
+  await fresh([conv(1), conv(2)]);
+  const listAfter = [conv(1, { lastSeq: 8, lastRev: 8 }), conv(2, { lastSeq: 8, lastRev: 8 })];
+  H.listImpl = async () => ({ conversations: listAfter });
+  H.syncImpl = async () => ({
+    conversations: [
+      {
+        conversation: listAfter[0],
+        messages: [6, 7, 8].map((i) => msg(i, { conversationId: 1 })),
+        reload: false,
+      },
+      {
+        conversation: listAfter[1],
+        messages: [
+          msg(6, { id: 106, conversationId: 2 }),
+          msg(7, { id: 107, conversationId: 2 }),
+          msg(8, { id: 108, conversationId: 2, attention: 'mention', attentionRev: 8 }),
+        ],
+        reload: false,
+      },
+    ],
+  });
+  for (const h of [...H.resync]) h();
+  await settle();
+  const sum = stack().find((i) => i.kind === 'summary');
+  expect('K11', !!sum, 'нет сводки');
+  expect(
+    'K11',
+    sum?.summary?.messages === 5 && sum?.summary?.conversations === 2,
+    `сводка: ${JSON.stringify(sum?.summary)}`,
+  );
+  expect(
+    'K11',
+    stack().filter((i) => i.kind === 'mention').length === 1,
+    'нет карточки упоминания',
+  );
+  expect('K11', stack().length === 2, `карточек: ${stack().length}`);
+  expect('K11', H.sounds.length === 1, `звуков: ${H.sounds.length}`);
+
+  // K12
+  await fresh([conv(1)]);
+  H.syncImpl = async () => syncReply(conv(1), [msg(6, { isOwn: true, authorUserId: 1 })]);
+  changed(1);
+  await settle();
+  expect('K12', stack().length === 0 && H.sounds.length === 0, 'своё сообщение дало карточку');
+  await fresh([conv(1)]);
+  cs.chatConversations.openId = 1;
+  await settle();
+  H.syncImpl = async () => syncReply(conv(1), [msg(6)]);
+  changed(1);
+  await settle();
+  expect('K12', stack().length === 0, 'открытая беседа в фокусе дала карточку');
+  cs.chatConversations.openId = null;
+  await fresh([conv(1)]);
+  H.prefs = { ...H.prefs, enabled: false };
+  H.syncImpl = async () => syncReply(conv(1), [msg(6)]);
+  changed(1);
+  await settle();
+  expect('K12', stack().length === 0, 'выключенные уведомления дали карточку');
+
+  // K13
+  await fresh([conv(1)]);
+  H.syncImpl = async () => syncReply(conv(1), [msg(6), msg(7), msg(8)]);
+  changed(1);
+  await settle();
+  expect('K13', stack().length === 1, `карточек: ${stack().length}`);
+  expect('K13', stack()[0]?.count === 3, `счётчик: ${stack()[0]?.count}`);
+
+  // K14
+  await fresh([conv(1)]);
+  H.syncImpl = async () => {
+    throw new Error('сеть');
+  };
+  changed(1);
+  await settle();
+  H.listImpl = async () => ({ conversations: [conv(1, { lastSeq: 8, lastRev: 8 })] });
+  for (const h of [...H.resync]) h();
+  await settle();
+  H.syncImpl = async () => syncReply(conv(1, { lastSeq: 9 }), [msg(9)]);
+  changed(1);
+  await settle();
+  expect(
+    'K14',
+    stack().length === 1 && stack()[0].kind === 'message',
+    `после сбоя карточек: ${stack().length}, вид ${stack()[0]?.kind}`,
+  );
+
+  stop();
+  return bad;
+}
+
+const MUTANTS = [
+  {
+    name: 'снятие по lastReadSeq убрано',
+    file: NF,
+    from: 'if (c && m.seq <= c.lastReadSeq) gone.add(key);',
+    to: 'if (false) gone.add(key);',
+    expect: 'K5',
+  },
+  {
+    name: 'реакции базовой загрузки показываются',
+    file: NF,
+    from: '  baseLoaded = true;\n  void loadReactions(null, true);',
+    to: '  baseLoaded = true;\n  void loadReactions(null, false);',
+    expect: 'K1',
+  },
+  {
+    name: 'курсор seq базовой загрузки обнулён',
+    file: NF,
+    from: 'cursors.set(c.id, { rev: c.lastRev ?? 0, lastSeq: c.lastSeq, fresh: false });',
+    to: 'cursors.set(c.id, { rev: c.lastRev ?? 0, lastSeq: 0, fresh: false });',
+    expect: 'K1',
+  },
+  {
+    name: 'снятие catchingUp переставлено до сводки',
+    file: NF,
+    from: '    if (mine !== epoch || !baseLoaded) return;\n    const ids: number[] = [];',
+    to: '    if (mine !== epoch || !baseLoaded) return;\n    catchingUp = false;\n    const ids: number[] = [];',
+    expect: 'K11',
+  },
+  {
+    name: 'finally без снятия catchingUp',
+    file: NF,
+    from: '  } finally {\n    catchingUp = false;\n    const sound = catchSound;',
+    to: '  } finally {\n    const sound = catchSound;',
+    expect: 'K14',
+  },
+  {
+    name: 'звук догонки играет сразу, а не один раз',
+    file: NF,
+    from: '  if (catchingUp) {\n    if (sound',
+    to: '  if (false) {\n    if (sound',
+    expect: 'K11',
+  },
+  {
+    name: 'правка с упоминанием без проверки attentionRev',
+    file: NF,
+    from: 'm.attentionRev > baseRev;',
+    to: 'true;',
+    expect: 'K8',
+  },
+  {
+    name: 'удаление не снимает карточку',
+    file: NF,
+    from: '    if (m.deleted) {\n      removeMessageCard(m.id);\n      continue;\n    }',
+    to: '',
+    expect: 'K6',
+  },
+  {
+    name: 'серия сообщений не сворачивается',
+    file: NF,
+    from: 'const folded = foldBurst(notifyState.items, item);',
+    to: 'const folded = [...notifyState.items, item];',
+    expect: 'K13',
+  },
+];
+
+await gateMain({ tag: TAG, scriptUrl: import.meta.url, mutants: MUTANTS, runCases });

@@ -6638,6 +6638,7 @@ fn employee_ui_commands() -> Vec<(&'static str, serde_json::Value)> {
             "im_react",
             json!({ "conversationId": 999999, "messageId": 999998, "emoji": "🙂", "present": true }),
         ),
+        ("im_reactions_unread", json!({})),
         (
             "im_room_create",
             json!({ "title": "Отдел закупок", "memberUserIds": [] }),
