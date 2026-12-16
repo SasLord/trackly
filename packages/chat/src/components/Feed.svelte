@@ -15,12 +15,14 @@
   import {
     chatMessages,
     jumpToLatest,
+    jumpToMessage,
     loadNewer,
     loadOlder,
     setAtBottom,
   } from '../stores/messages.svelte';
   import { chatPending } from '../stores/pending.svelte';
-  import { chatRead, readTrackerApi } from '../stores/readTracker.svelte';
+  import { chatRead, readTrackerApi, setConfirmedListener } from '../stores/readTracker.svelte';
+  import { chatReactions, nextTarget, noteConfirmed } from '../stores/reactionSeen.svelte';
   import type { ImConversation } from '../types';
   import DayDivider from './DayDivider.svelte';
   import JumpButtons from './JumpButtons.svelte';
@@ -50,6 +52,9 @@
   let nearBottom = $state(true);
   let unreadAbove = $state(false);
   let newCount = $state(0);
+  /** seq сообщений, видимых в области ленты (для кнопки «К непрочитанной реакции»). */
+  let visibleSeqs = $state(new Set<number>());
+  let lastReactionSeq: number | undefined;
 
   // Не реактивное: служебное состояние прокрутки.
   let initialDone = false;
@@ -87,6 +92,13 @@
   const olderFailed = $derived(sameConv && chatMessages.olderError && messages.length > 0);
   const showUnread = $derived(hasNewDivider && unreadAbove);
   const showDown = $derived(!nearBottom || chatMessages.hasNewer);
+  const reactionTarget = $derived(
+    sameConv && chatReactions.conversationId === convId ? nextTarget(visibleSeqs) : null,
+  );
+  const showReaction = $derived(reactionTarget !== null);
+  const reactionCount = $derived(
+    sameConv && chatReactions.conversationId === convId ? chatReactions.items.length : 0,
+  );
 
   function dividerEl(): HTMLElement | null {
     return listEl?.querySelector<HTMLElement>('#lk-chat-new-divider') ?? null;
@@ -119,6 +131,13 @@
     setAtBottom(near);
     if (near) newCount = 0;
     const el = dividerEl();
+    const view = listEl.getBoundingClientRect();
+    const vis = new Set<number>();
+    for (const m of listEl.querySelectorAll<HTMLElement>('[data-seq]')) {
+      const r = m.getBoundingClientRect();
+      if (r.bottom > view.top && r.top < view.bottom) vis.add(Number(m.dataset.seq));
+    }
+    visibleSeqs = vis;
     unreadAbove =
       el !== null && el.getBoundingClientRect().bottom < listEl.getBoundingClientRect().top;
   }
@@ -209,6 +228,14 @@
     if (!settleResize()) measure();
     if (listEl.scrollTop < NEAR_TOP_PX) void pageOlder();
     if (nearBottom) void pageNewer();
+  }
+
+  function jumpReaction(): void {
+    if (convId === null) return;
+    const seq = nextTarget(visibleSeqs, lastReactionSeq);
+    if (seq === null) return;
+    lastReactionSeq = seq;
+    void jumpToMessage(convId, seq);
   }
 
   function jumpUnread(): void {
@@ -334,11 +361,15 @@
     });
   });
 
-  onDestroy(clearHighlight);
+  onDestroy(() => {
+    clearHighlight();
+    setConfirmedListener(null);
+  });
 
   onMount(() => {
     if (!listEl) return;
     const detach = attachReadObserver(listEl, readTrackerApi);
+    setConfirmedListener(noteConfirmed);
     // Появилось или выросло поле ввода: лента у низа остаётся у низа.
     const ro = new ResizeObserver(() => {
       if (!settleResize() && positioned) measure();
@@ -419,6 +450,9 @@
     {showUnread}
     {showDown}
     {newCount}
+    {showReaction}
+    {reactionCount}
+    onreaction={jumpReaction}
     onunread={jumpUnread}
     ondown={() => void jumpDown()}
   />

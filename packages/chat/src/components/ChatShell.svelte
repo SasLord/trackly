@@ -10,7 +10,17 @@
     startChatConversations,
   } from '../stores/conversations.svelte';
   import { closeDraft, loadDrafts, openDraft, startChatDrafts } from '../stores/drafts.svelte';
-  import { chatMessages, closeConversation, openConversation } from '../stores/messages.svelte';
+  import {
+    chatMessages,
+    closeConversation,
+    jumpToMessage,
+    openConversation,
+  } from '../stores/messages.svelte';
+  import {
+    earliestReactionSeq,
+    loadForConversation,
+    resetReactions,
+  } from '../stores/reactionSeen.svelte';
   import { RECONCILE_WAIT_MS, awaitReconcile, reconcileAll } from '../stores/pending.svelte';
   import { startTracking, stopTracking } from '../stores/readTracker.svelte';
   import { startChatRealtime, stopChatRealtime, subscribeResync } from '../stores/realtime.svelte';
@@ -90,12 +100,13 @@
     feedReady = false;
     draftReady = false;
     stopTracking();
+    resetReactions();
     closeDraft();
     closeConversation();
     syncOpenId();
   }
 
-  async function select(id: number): Promise<void> {
+  async function select(id: number, toReaction = false): Promise<void> {
     const mine = ++sel;
     openFailed = false;
     selectedId = id;
@@ -107,10 +118,18 @@
     const ok = await openConversation(id);
     if (mine !== sel || !alive) return;
     if (ok) startTracking(id, chatMessages.readSeqAtOpen);
+    const reactionsLoad = ok ? loadForConversation(id) : null;
     feedReady = true;
     if (!ok) {
       openFailed = true;
       return;
+    }
+    if (toReaction && reactionsLoad) {
+      // Открытие щелчком по строке с непрочитанной реакцией: к самой ранней из них (D-08).
+      await reactionsLoad;
+      if (mine !== sel || !alive) return;
+      const seq = earliestReactionSeq();
+      if (seq !== null) void jumpToMessage(id, seq);
     }
     // Сверка прошлого сеанса может вернуть текст в черновик: открытие ждёт её, но не дольше таймаута.
     await awaitReconcile(RECONCILE_WAIT_MS);
@@ -128,8 +147,13 @@
 
   function onopen(c: ImConversation): void {
     closeCompose();
-    if (c.id === selectedId && feedReady && !openFailed) return;
-    void select(c.id);
+    const toReaction = (c.unreadReactionCount ?? 0) > 0;
+    if (c.id === selectedId && feedReady && !openFailed) {
+      const seq = toReaction ? earliestReactionSeq() : null;
+      if (seq !== null) void jumpToMessage(c.id, seq);
+      return;
+    }
+    void select(c.id, toReaction);
   }
 
   /** Результат поиска сообщений: открывает беседу и ждёт ленты; уже открытая — без перезагрузки. */

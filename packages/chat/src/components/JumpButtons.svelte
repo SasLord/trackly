@@ -6,14 +6,21 @@
     showUnread,
     showDown,
     newCount = 0,
+    showReaction = false,
+    reactionCount = 0,
     onunread,
     ondown,
+    onreaction,
   }: {
     showUnread: boolean;
     showDown: boolean;
     newCount?: number;
+    /** Есть непрочитанная реакция вне видимой области (UI-SPEC §3.4). */
+    showReaction?: boolean;
+    reactionCount?: number;
     onunread: () => void;
     ondown: () => void;
+    onreaction?: () => void;
   } = $props();
 </script>
 
@@ -30,6 +37,21 @@
       <span class="cnt" aria-label="Новых сообщений: {newCount}"
         >{newCount > 99 ? '99+' : newCount}</span
       >
+    {/if}
+  </button>
+{/if}
+{#if showReaction}
+  <button
+    type="button"
+    class="react"
+    class:react--up={showDown}
+    aria-label="К непрочитанной реакции"
+    title="К непрочитанной реакции"
+    onclick={() => onreaction?.()}
+  >
+    <Icon name="heart" size={16} />
+    {#if reactionCount > 0}
+      <span class="rcnt">{reactionCount > 99 ? '99+' : reactionCount}</span>
     {/if}
   </button>
 {/if}
@@ -75,6 +97,47 @@
     cursor: pointer;
   }
 
+  .react {
+    position: absolute;
+    right: 16px;
+    bottom: 12px;
+    z-index: 3;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: 1px solid var(--lk-border);
+    border-radius: 50%;
+    background: var(--lk-surface);
+    color: var(--lk-text-2);
+    box-shadow: var(--lk-shadow-1);
+    cursor: pointer;
+  }
+
+  /* Над «↓» с зазором 8px. */
+  .react--up {
+    bottom: 52px;
+  }
+
+  .rcnt {
+    position: absolute;
+    top: -8px;
+    right: -6px;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: var(--lk-accent);
+    color: var(--lk-on-accent);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 20px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+
   .cnt {
     position: absolute;
     top: -8px;
@@ -92,7 +155,8 @@
   }
 
   .pill:focus-visible,
-  .down:focus-visible {
+  .down:focus-visible,
+  .react:focus-visible {
     outline: none;
     box-shadow:
       var(--lk-shadow-1),
