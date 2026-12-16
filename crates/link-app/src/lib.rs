@@ -12,6 +12,7 @@ pub mod connection;
 pub mod device_channel;
 pub mod enroll;
 pub mod http_client;
+pub mod notify;
 pub mod pin;
 pub mod runtime;
 pub mod secrets;

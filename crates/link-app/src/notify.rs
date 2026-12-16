@@ -1,0 +1,273 @@
+//! Своё уведомление Link (ALR-01, ALR-06): отдельное окно без рамки в углу рабочей области.
+//!
+//! Решения (`place`, `window_height`, `should_show`, `valid_action_kind`) чистые и
+//! проверяются на macOS. Нативная часть (создание окна, показ без фокуса) тонкая.
+//! Журнала нет намеренно: тексты уведомлений в журнал не попадают.
+
+use serde_json::Value;
+use tauri::{
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
+};
+use tauri::{WebviewWindowBuilder, Wry};
+
+use crate::runtime::{show_and_focus, MAIN_WINDOW};
+
+/// Метка окна уведомления.
+pub const LABEL: &str = "notify";
+/// Ширина окна: 360 карточка + 2 x 16 прозрачных поля (UI-SPEC §4.2).
+pub const WIDTH_LOGICAL: f64 = 392.0;
+/// Прозрачное поле вокруг стопки.
+pub const PAD_LOGICAL: f64 = 16.0;
+/// Высота плашки «Ещё N».
+pub const MORE_BADGE_LOGICAL: f64 = 32.0;
+/// Сколько карточек показывается одновременно.
+pub const MAX_CARDS: usize = 3;
+/// Аргументы WebView2: свои значения заменяют штатные, поэтому штатные повторены.
+pub const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,IntensiveWakeUpThrottling --autoplay-policy=no-user-gesture-required";
+
+/// Прямоугольник в физических пикселях.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+fn sane(v: f64, fallback: f64) -> f64 {
+    if v.is_finite() && v > 0.0 {
+        v
+    } else {
+        fallback
+    }
+}
+
+/// Левый верхний угол окна: правый нижний угол окна = правый нижний угол рабочей области.
+/// Поля 16 px входят в прозрачную часть окна, отступа нет.
+pub fn place(work: Rect, scale: f64, w_logical: f64, h_logical: f64) -> (i32, i32) {
+    let scale = sane(scale, 1.0);
+    let w = (w_logical.max(0.0) * scale).round();
+    let h = (h_logical.max(0.0) * scale).round();
+    let w = if w.is_finite() { w } else { 0.0 };
+    let h = if h.is_finite() { h } else { 0.0 };
+    let right = work.x as i64 + work.width as i64;
+    let bottom = work.y as i64 + work.height as i64;
+    ((right - w as i64) as i32, (bottom - h as i64) as i32)
+}
+
+/// Высота окна: показанные карточки (не более трёх) + зазоры + плашка «Ещё N» + поля.
+/// Пустая стопка даёт 0.
+pub fn window_height(card_heights: &[f64], gap: f64) -> f64 {
+    if card_heights.is_empty() {
+        return 0.0;
+    }
+    let gap = if gap.is_finite() && gap > 0.0 {
+        gap
+    } else {
+        0.0
+    };
+    let shown: Vec<f64> = card_heights
+        .iter()
+        .take(MAX_CARDS)
+        .map(|h| if h.is_finite() && *h > 0.0 { *h } else { 0.0 })
+        .collect();
+    let mut total: f64 = shown.iter().sum::<f64>() + gap * (shown.len() as f64 - 1.0);
+    if card_heights.len() > MAX_CARDS {
+        total += gap + MORE_BADGE_LOGICAL;
+    }
+    total + 2.0 * PAD_LOGICAL
+}
+
+/// Окно показывается, только когда в стопке что-то есть.
+pub fn should_show(count: u32) -> bool {
+    count > 0
+}
+
+/// Белый список действий карточки (T-51-09-04).
+pub fn valid_action_kind(kind: &str) -> bool {
+    matches!(kind, "open" | "read" | "close" | "more")
+}
+
+/// Рабочая область монитора, где трей (иначе основного).
+fn work_rect(app: &AppHandle) -> Option<(Rect, f64)> {
+    let tray_pt = app
+        .tray_by_id(crate::tray::TRAY_ID)
+        .and_then(|t| t.rect().ok().flatten())
+        .map(|r| {
+            let p = r.position.to_physical::<f64>(1.0);
+            let s = r.size.to_physical::<f64>(1.0);
+            (p.x + s.width / 2.0, p.y + s.height / 2.0)
+        });
+    let monitor = tray_pt
+        .and_then(|(x, y)| app.monitor_from_point(x, y).ok().flatten())
+        .or_else(|| app.primary_monitor().ok().flatten())?;
+    let wa = monitor.work_area();
+    Some((
+        Rect {
+            x: wa.position.x,
+            y: wa.position.y,
+            width: wa.size.width,
+            height: wa.size.height,
+        },
+        monitor.scale_factor(),
+    ))
+}
+
+/// Лениво создаёт окно; потом оно только прячется (прогрев WebView2).
+pub fn ensure_window(app: &AppHandle) -> Option<WebviewWindow<Wry>> {
+    if let Some(w) = app.get_webview_window(LABEL) {
+        return Some(w);
+    }
+    let b = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("notify.html".into()))
+        .decorations(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .focusable(false)
+        .focused(false)
+        .resizable(false)
+        .visible(false)
+        .shadow(false)
+        .inner_size(WIDTH_LOGICAL, 100.0)
+        .additional_browser_args(BROWSER_ARGS);
+    #[cfg(any(windows, target_os = "macos"))]
+    let b = b.transparent(true);
+    b.build().ok()
+}
+
+/// Ставит окно в угол (низ закреплён) для текущей высоты.
+pub fn reposition(app: &AppHandle, win: &WebviewWindow<Wry>, h_logical: f64) {
+    let Some((work, scale)) = work_rect(app) else {
+        return;
+    };
+    let (x, y) = place(work, scale, WIDTH_LOGICAL, h_logical);
+    let _ = win.set_size(PhysicalSize::new(
+        (WIDTH_LOGICAL * sane(scale, 1.0)).round() as u32,
+        (h_logical.max(1.0) * sane(scale, 1.0)).round() as u32,
+    ));
+    let _ = win.set_position(PhysicalPosition::new(x, y));
+}
+
+/// Показ без перехвата ввода: `show()` и никакого перевода фокуса.
+pub fn show_without_focus(win: &WebviewWindow<Wry>) {
+    let _ = win.show();
+}
+
+/// Новое состояние стопки: показать/спрятать окно и передать данные окну.
+pub fn apply_state(app: &AppHandle, payload: Value, count: u32) {
+    if should_show(count) {
+        if let Some(win) = ensure_window(app) {
+            let _ = app.emit_to(LABEL, "link-notify-state", payload);
+            show_without_focus(&win);
+        }
+    } else {
+        hide(app);
+    }
+}
+
+/// Окно само сообщает высоту; низ закреплён, стопка растёт вверх.
+pub fn resize(app: &AppHandle, height: f64) {
+    if let Some(win) = app.get_webview_window(LABEL) {
+        reposition(app, &win, height);
+    }
+}
+
+pub fn hide(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window(LABEL) {
+        let _ = win.hide();
+    }
+}
+
+/// Действие карточки уходит главному окну; open/more открывают его.
+pub fn forward_action(app: &AppHandle, kind: &str, key: &str) -> bool {
+    if !valid_action_kind(kind) {
+        return false;
+    }
+    let _ = app.emit_to(
+        MAIN_WINDOW,
+        "link-notify-action",
+        serde_json::json!({ "kind": kind, "key": key }),
+    );
+    if matches!(kind, "open" | "more") {
+        show_and_focus(app);
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn r(x: i32, y: i32, w: u32, h: u32) -> Rect {
+        Rect {
+            x,
+            y,
+            width: w,
+            height: h,
+        }
+    }
+
+    #[test]
+    fn place_table() {
+        // (work, scale, h_logical, ожидаемый (x, y))
+        let cases: &[(Rect, f64, f64, (i32, i32))] = &[
+            // панель снизу, 100%
+            (r(0, 0, 1920, 1040), 1.0, 100.0, (1528, 940)),
+            // панель сверху
+            (r(0, 40, 1920, 1040), 1.0, 100.0, (1528, 980)),
+            // панель слева
+            (r(48, 0, 1872, 1080), 1.0, 100.0, (1528, 980)),
+            // панель справа
+            (r(0, 0, 1872, 1080), 1.0, 100.0, (1480, 980)),
+            // 150%
+            (r(0, 0, 2880, 1560), 1.5, 100.0, (2292, 1410)),
+            // 200%
+            (r(0, 0, 3840, 2080), 2.0, 100.0, (3056, 1880)),
+            // второй монитор слева (отрицательный x)
+            (r(-1920, 0, 1920, 1040), 1.0, 100.0, (-392, 940)),
+            // высота 0
+            (r(0, 0, 1920, 1040), 1.0, 0.0, (1528, 1040)),
+        ];
+        for (work, scale, h, want) in cases {
+            assert_eq!(
+                place(*work, *scale, WIDTH_LOGICAL, *h),
+                *want,
+                "{work:?} {scale}"
+            );
+        }
+    }
+
+    #[test]
+    fn place_bad_input_does_not_panic() {
+        let w = r(0, 0, 1920, 1040);
+        let _ = place(w, f64::NAN, WIDTH_LOGICAL, 100.0);
+        let _ = place(w, 0.0, WIDTH_LOGICAL, 100.0);
+        let _ = place(w, -2.0, WIDTH_LOGICAL, 100.0);
+        let _ = place(w, 1.0, f64::NAN, f64::INFINITY);
+        assert_eq!(place(w, f64::NAN, WIDTH_LOGICAL, 100.0), (1528, 940));
+    }
+
+    #[test]
+    fn window_height_table() {
+        assert_eq!(window_height(&[], 8.0), 0.0);
+        assert_eq!(window_height(&[80.0], 8.0), 80.0 + 32.0);
+        assert_eq!(window_height(&[80.0, 80.0], 8.0), 160.0 + 8.0 + 32.0);
+        assert_eq!(window_height(&[80.0; 3], 8.0), 240.0 + 16.0 + 32.0);
+        // четвёртая карточка не растит окно, добавляется плашка «Ещё N»
+        assert_eq!(
+            window_height(&[80.0; 5], 8.0),
+            240.0 + 16.0 + 8.0 + MORE_BADGE_LOGICAL + 32.0
+        );
+        assert!(window_height(&[f64::NAN], 8.0).is_finite());
+    }
+
+    #[test]
+    fn show_rule_and_actions() {
+        assert!(!should_show(0));
+        assert!(should_show(1));
+        for k in ["open", "read", "close", "more"] {
+            assert!(valid_action_kind(k));
+        }
+        assert!(!valid_action_kind("exec"));
+        assert!(!valid_action_kind(""));
+    }
+}
