@@ -17,6 +17,11 @@
 //   [T8] уход из беседы отправляет прочитанное и гасит счётчик; ресинк повторяет неушедшее (WR-04);
 //   [T9] readObserver на поддельном DOM: сообщение в 40 раз выше ленты читается, хотя пороги
 //        IntersectionObserver больше не пересекаются; едва видимое — нет (CR-05).
+//   [T10] реакция на подтверждённо просмотренное сообщение: один пакет im_reactions_seen, сводка перечитана;
+//   [T11] не прошедшее порог или бывшее в фоне сообщение реакцию не гасит;
+//   [T12] nextTarget: самое раннее вне видимой области, повтор — следующее;
+//   [T13] кадр scope reaction перечитывает items; устаревший ответ после закрытия отбрасывается;
+//   [T14] повторное удержание того же сообщения не шлёт второй пакет.
 // Ограничение: IntersectionObserver, фокус окна и реальная видимость — только в приложении
 // (UNVERIFIED до живой проверки Плана 33).
 //
@@ -28,9 +33,10 @@ import { gateMain, installHarness, pkgUrl, UI } from './_rune-harness.mjs';
 
 const TAG = '[check-chat-read-tracker]';
 const TRK = '../../packages/chat/src/stores/readTracker.svelte.ts';
+const RSN = '../../packages/chat/src/stores/reactionSeen.svelte.ts';
 
 const STUBS = {
-  '@trackly/transport/ws': `export function onWsEvent(h) { return () => {}; }
+  '@trackly/transport/ws': `export function onWsEvent(h) { globalThis.__h.ws.add(h); return () => globalThis.__h.ws.delete(h); }
   export function onWsResync(h) { const s = globalThis.__h.resync; s.add(h); return () => s.delete(h); }`,
 };
 
@@ -52,7 +58,16 @@ async function runCases(overrides) {
   const fx = JSON.parse(
     fs.readFileSync(path.join(UI, 'scripts/fixtures/chat-read-tracker/cases.json'), 'utf8'),
   );
-  const H = { calls: [], fail: false, hold: null, resync: new Set() };
+  const H = {
+    calls: [],
+    fail: false,
+    hold: null,
+    resync: new Set(),
+    ws: new Set(),
+    reactions: [],
+    keepOnSeen: false,
+    holdUnread: null,
+  };
   globalThis.__h = H;
   installHarness({ stubs: STUBS, overrides });
   const hostMod = await import(pkgUrl('chat', 'host.ts'));
@@ -61,6 +76,18 @@ async function runCases(overrides) {
     now: () => 2000,
     call: async (name, args) => {
       H.calls.push({ name, args });
+      if (name === 'im_reactions_unread') {
+        const snapshot = H.reactions.map((r) => ({ ...r }));
+        if (H.holdUnread) await H.holdUnread;
+        return { items: snapshot };
+      }
+      if (name === 'im_reactions_seen') {
+        if (!H.keepOnSeen) {
+          H.reactions = H.reactions.filter((r) => !args.messageIds.includes(r.messageId));
+        }
+        return {};
+      }
+      if (name === 'im_list') return { conversations: [{ ...fx.conversation }] };
       if (H.fail) throw { code: 'NETWORK_ERROR', message: 'нет связи' };
       if (H.hold) await H.hold;
       return { ...fx.conversation, lastReadSeq: args.upToSeq, unreadCount: 6 - args.upToSeq };
@@ -71,6 +98,8 @@ async function runCases(overrides) {
   const mess = await import(pkgUrl('chat', 'stores/messages.svelte.ts'));
   const t = await import(pkgUrl('chat', 'stores/readTracker.svelte.ts'));
   const R = t.chatRead;
+  const rs = await import(pkgUrl('chat', 'stores/reactionSeen.svelte.ts'));
+  const rt = await import(pkgUrl('chat', 'stores/realtime.svelte.ts'));
 
   const bad = [];
   const expect = (code, cond, msgText) => {
@@ -263,7 +292,6 @@ async function runCases(overrides) {
   await wait(50);
   expect('T8', marks()[0]?.args.upToSeq === 6, 'уход из беседы потерял прочитанное');
   expect('T8', conv.chatConversations.list[0].unreadCount === 0, 'счётчик не погас после ухода');
-  const rt = await import(pkgUrl('chat', 'stores/realtime.svelte.ts'));
   rt.startChatRealtime();
   open();
   H.fail = true;
@@ -334,6 +362,127 @@ async function runCases(overrides) {
   expect('T9', R.maxVisibleSeq === 6, `длинное сообщение не прочитано: ${R.maxVisibleSeq}`);
   detach();
   t.stopTracking();
+
+  // T10-T14: непрочитанные реакции (ALR-08, D-08)
+  const react = (seq) => ({
+    messageId: 100 + seq,
+    conversationId: fx.conversation.id,
+    seq,
+    reactorUserId: fx.peer,
+    reactorFullName: 'Петров П.П.',
+    emoji: '👍',
+    createdAtUtc: 1000 + seq,
+    messagePreview: 'Текст ' + seq,
+  });
+  const seenCalls = () => H.calls.filter((c) => c.name === 'im_reactions_seen');
+  const listCalls = () => H.calls.filter((c) => c.name === 'im_list');
+  const openReactions = async () => {
+    open();
+    H.reactions = [react(2), react(5)];
+    H.keepOnSeen = false;
+    H.holdUnread = null;
+    await rs.loadForConversation(fx.conversation.id);
+    t.setConfirmedListener(rs.noteConfirmed);
+  };
+  const closeReactions = () => {
+    t.setConfirmedListener(null);
+    t.stopTracking();
+    rs.resetReactions();
+  };
+
+  // T10
+  await openReactions();
+  expect('T10', rs.chatReactions.items.length === 2, `загружено: ${rs.chatReactions.items.length}`);
+  t.noteVisible(5, 1, 0);
+  t.evaluate(400);
+  expect('T10', seenCalls().length === 0, 'пакет без дебаунса');
+  await wait(650);
+  expect('T10', seenCalls().length === 1, `пакетов im_reactions_seen: ${seenCalls().length}`);
+  expect(
+    'T10',
+    JSON.stringify(seenCalls()[0]?.args) ===
+      JSON.stringify({ conversationId: fx.conversation.id, messageIds: [105] }),
+    `аргументы: ${JSON.stringify(seenCalls()[0]?.args)}`,
+  );
+  expect(
+    'T10',
+    rs.chatReactions.items.length === 1 && rs.chatReactions.items[0].seq === 2,
+    'просмотренная реакция не убрана локально',
+  );
+  await wait(700);
+  expect('T10', listCalls().length >= 1, 'сводка беседы не перечитана');
+  closeReactions();
+
+  // T11
+  await openReactions();
+  t.noteVisible(5, 0.3, 0);
+  t.evaluate(5000);
+  t.setForeground({ visible: false, focused: true });
+  t.noteVisible(2, 1, 6000);
+  t.evaluate(8000);
+  await wait(650);
+  expect('T11', seenCalls().length === 0, `погашено без права: ${seenCalls().length}`);
+  expect('T11', rs.chatReactions.items.length === 2, 'реакции убраны без просмотра');
+  closeReactions();
+
+  // T12
+  await openReactions();
+  expect('T12', rs.nextTarget(new Set()) === 2, 'не самое раннее');
+  expect('T12', rs.nextTarget(new Set(), 2) === 5, 'повтор не к следующему');
+  expect('T12', rs.nextTarget(new Set([2])) === 5, 'видимое не пропущено');
+  expect('T12', rs.nextTarget(new Set([2, 5])) === null, 'всё видимо, а цель есть');
+  closeReactions();
+
+  // T13
+  await openReactions();
+  rt.startChatRealtime();
+  H.reactions = [react(5)];
+  const frame = (scope, conversationId) => {
+    for (const h of [...H.ws]) h({ type: 'im_state_changed', scope, conversationId });
+  };
+  frame('reaction', fx.conversation.id);
+  await wait(50);
+  expect('T13', rs.chatReactions.items.length === 1, 'кадр reaction не перечитал items');
+  H.reactions = [];
+  frame('reaction', 99);
+  await wait(50);
+  expect('T13', rs.chatReactions.items.length === 1, 'кадр чужой беседы перечитал items');
+  H.reactions = [react(2), react(5)];
+  let releaseU;
+  H.holdUnread = new Promise((r) => (releaseU = r));
+  frame('reaction', fx.conversation.id);
+  await wait(20);
+  rs.resetReactions();
+  releaseU();
+  await wait(50);
+  expect(
+    'T13',
+    rs.chatReactions.items.length === 0 && rs.chatReactions.conversationId === null,
+    `устаревший ответ применён: ${rs.chatReactions.items.length}`,
+  );
+  rt.stopChatRealtime();
+  closeReactions();
+
+  // T14
+  await openReactions();
+  rt.startChatRealtime();
+  H.keepOnSeen = true;
+  t.noteVisible(5, 1, 0);
+  t.evaluate(400);
+  t.noteVisible(5, 1, 500);
+  t.evaluate(900);
+  await wait(650);
+  expect('T14', seenCalls().length === 1, `пакетов в окне дебаунса: ${seenCalls().length}`);
+  for (const h of [...H.ws]) {
+    h({ type: 'im_state_changed', scope: 'reaction', conversationId: fx.conversation.id });
+  }
+  await wait(50);
+  t.noteVisible(5, 1, 1000);
+  t.evaluate(1400);
+  await wait(650);
+  expect('T14', seenCalls().length === 1, `повтор уже отправленного: ${seenCalls().length}`);
+  rt.stopChatRealtime();
+  closeReactions();
   scoped.resetUserScoped();
   return bad;
 }
@@ -430,6 +579,48 @@ const MUTANTS = [
     from: '    measureTall();\n',
     to: '',
     expect: 'T9',
+  },
+  {
+    name: 'пакет im_reactions_seen не отправляется',
+    file: RSN,
+    from: "call('im_reactions_seen'",
+    to: "call('im_reactions_noop'",
+    expect: 'T10',
+  },
+  {
+    name: 'подтверждённые seq не доходят до слушателя',
+    file: TRK,
+    from: '  if (confirmed.length > 0) confirmedListener?.(confirmed);',
+    to: '  if (confirmed.length > 0) void confirmedListener;',
+    expect: 'T10',
+  },
+  {
+    name: 'реакция гасится до проверки решения о просмотре (перестановка)',
+    file: TRK,
+    from: '    if (readDecision(c.ratio, dwell, visibleFlag, focusedFlag)) {\n      if (seq > max) max = seq;\n      confirmed.push(seq);',
+    to: '    confirmed.push(seq);\n    if (readDecision(c.ratio, dwell, visibleFlag, focusedFlag)) {\n      if (seq > max) max = seq;',
+    expect: 'T11',
+  },
+  {
+    name: 'nextTarget берёт самое позднее, а не раннее',
+    file: RSN,
+    from: '    .sort((a, b) => a - b);',
+    to: '    .sort((a, b) => b - a);',
+    expect: 'T12',
+  },
+  {
+    name: 'устаревший ответ im_reactions_unread применяется',
+    file: RSN,
+    from: '    if (mine !== session) return;\n    const raw =',
+    to: '    const raw =',
+    expect: 'T13',
+  },
+  {
+    name: 'уже отправленные id шлются повторно',
+    file: RSN,
+    from: 'if (r.seq !== seq || sent.has(r.messageId)) continue;',
+    to: 'if (r.seq !== seq) continue;',
+    expect: 'T14',
   },
 ];
 

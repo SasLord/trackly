@@ -145,14 +145,20 @@
     requery += 1;
   }
 
+  /** Повторный щелчок по уже открытой беседе с непрочитанной реакцией: к самой ранней из них. */
+  function jumpToOpenedReaction(id: number): boolean {
+    if (id !== selectedId || !feedReady || openFailed) return false;
+    const seq = earliestReactionSeq();
+    if (seq === null) return false;
+    void jumpToMessage(id, seq);
+    return true;
+  }
+
   function onopen(c: ImConversation): void {
     closeCompose();
     const toReaction = (c.unreadReactionCount ?? 0) > 0;
-    if (c.id === selectedId && feedReady && !openFailed) {
-      const seq = toReaction ? earliestReactionSeq() : null;
-      if (seq !== null) void jumpToMessage(c.id, seq);
-      return;
-    }
+    if (toReaction && jumpToOpenedReaction(c.id)) return;
+    if (c.id === selectedId && feedReady && !openFailed) return;
     void select(c.id, toReaction);
   }
 
