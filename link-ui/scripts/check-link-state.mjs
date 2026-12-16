@@ -20,7 +20,8 @@
 //   [S12] тема из шапки App.svelte пишется через linkPrefs.set({ theme });
 //   [S7] App.svelte без заглушки «Здесь скоро будет чат», с ChatView;
 //   [S8] chatHost.ts: setApiTransport, setChatHost, setAttachmentsHost, link_upload,
-//        «Открыть в Проводнике»;
+//        «Открыть в Проводнике»; userId из реактивного linkUserId ($state в linkUser.svelte.ts,
+//        offline пользователя не сбрасывает — U-WR-11);
 //   [S9] в link-ui/src нет {@html (пустой список исключений);
 //   [S5] LoginScreen.svelte: кнопка «Проверить сейчас» и вызов retryNow().
 // Отсутствие файла — нарушение, не SKIP.
@@ -53,6 +54,7 @@ const FILES = {
   prefsSync: 'packages/link-design/src/prefsSync.ts',
   settings: 'link-ui/src/components/SettingsModal.svelte',
   chatHost: 'link-ui/src/lib/chatHost.ts',
+  linkUser: 'link-ui/src/lib/linkUser.svelte.ts',
   states: 'crates/link-app/tests/fixtures/link_state.json',
   commands: 'crates/link-app/tests/fixtures/link_commands.json',
 };
@@ -243,6 +245,19 @@ export function check(root) {
         `[S8] chatHost.ts: нет «${needle}»`,
       );
     }
+    need(
+      /userId:\s*currentUserId/.test(ht) && /return linkUserId\(\);/.test(ht),
+      '[S8] chatHost.ts: userId не из реактивного linkUserId (U-WR-11)',
+    );
+  }
+  const userRaw = read(FILES.linkUser, 'S8');
+  if (userRaw !== null) {
+    const ut = stripComments(userRaw);
+    need(/\$state\(/.test(ut), '[S8] linkUser.svelte.ts: пользователь не в $state (U-WR-11)');
+    need(
+      /st\.kind !== 'offline'/.test(ut),
+      '[S8] linkUser.svelte.ts: offline сбрасывает пользователя (U-WR-11)',
+    );
   }
 
   // [S9] никакого {@html в link-ui/src (список исключений пуст)
@@ -337,6 +352,9 @@ function selftest() {
     ],
     ['S12', FILES.app, 'void linkPrefs.set({ theme: key });', 'void 0;'],
     ['S8', FILES.chatHost, 'setApiTransport((name', 'void ((name'],
+    ['S8', FILES.chatHost, 'return linkUserId();', 'return null;'],
+    ['S8', FILES.linkUser, "st.kind !== 'offline' && ", ''],
+    ['S8', FILES.linkUser, 'const me = $state({', 'const me = ({'],
     ['S7', FILES.app, '<ChatView />', '<p>Здесь скоро будет чат</p>'],
     ['S9', FILES.app, '<ChatView />', '{@html x}<ChatView />'],
     ['S5', FILES.login, 'Проверить сейчас', 'Проверить позже'],

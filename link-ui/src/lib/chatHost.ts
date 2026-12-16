@@ -1,16 +1,15 @@
 // Хост чата Link: все вызовы идут через link_api (Rust-прокси), webview сети не касается (S4).
-import { get } from 'svelte/store';
 import { setApiHooks, setApiTransport } from '@trackly/transport/client';
 import { setChatHost, type ChatHost } from '@trackly/chat/host';
 import { setAttachmentsHost } from '@trackly/attachments/host';
 import { api, revealPath } from './linkApi';
 import { linkStore } from './linkState';
+import { linkUserId, startLinkUser } from './linkUser.svelte';
 import { initSounds } from './sounds';
 
-/** id пользователя из состояния Link; вне connected/offline-с-пользователем — null. */
+/** id пользователя Link: реактивный и не теряется в offline (U-WR-11). */
 function currentUserId(): number | null {
-  const st = get(linkStore).state;
-  return st.kind === 'connected' ? st.user.id : null;
+  return linkUserId();
 }
 
 let installed = false;
@@ -19,6 +18,7 @@ let installed = false;
 export function installLinkChatHost(): void {
   if (installed) return;
   installed = true;
+  startLinkUser();
   setApiTransport((name, args) => api(name, args));
   setApiHooks({
     // Потеря сессии: состояние Link перечитывается, экран входа выбирает screenFor; без тоста.
