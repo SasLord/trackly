@@ -6,7 +6,7 @@
 import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
 import { newClientId } from '@trackly/transport/sendWithRetry';
 import { getChatHost } from '../host';
-import { buildRequest, canSubmit } from '../policies/forwardPolicy';
+import { buildRequest, canSubmit, toggleTarget } from '../policies/forwardPolicy';
 import { isUnauthorized } from '../policies/sendPolicy';
 import { showChatToast } from '../toast.svelte';
 import type { ImForwardResponse, ImForwardResult, ImMessage } from '../types';
@@ -21,6 +21,12 @@ export const forwardState = $state({
   busy: false,
   /** Ответ сервера по целям; null — ещё не отправляли. */
   results: null as ImForwardResult[] | null,
+  /**
+   * Отмеченные беседы и строка поиска модалки. Живут в сторе, а не в компоненте: ForwardModal
+   * смонтирован всегда, и его $state пережил бы автозакрытие и смену пользователя (C-WR-01).
+   */
+  selected: [] as number[],
+  query: '',
 });
 
 let ids = new Map<number, string>();
@@ -32,6 +38,8 @@ function reset(): void {
   forwardState.source = null;
   forwardState.busy = false;
   forwardState.results = null;
+  forwardState.selected = [];
+  forwardState.query = '';
   ids = new Map();
 }
 
@@ -46,6 +54,11 @@ export function openForward(m: Pick<ImMessage, 'conversationId' | 'id'>): void {
 
 export function closeForward(): void {
   reset();
+}
+
+/** Отметить беседу или снять отметку (не больше FORWARD_MAX). */
+export function toggleForwardTarget(conversationId: number): void {
+  forwardState.selected = toggleTarget(forwardState.selected, conversationId);
 }
 
 function idFor(conversationId: number): string {

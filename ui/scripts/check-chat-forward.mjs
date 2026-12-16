@@ -11,6 +11,8 @@
 //   [F5] submitForward: im_forward с этими аргументами; одна цель и успех — модалка закрыта и тост
 //        «Сообщение переслано» со ссылкой «Открыть беседу» (она вызывает открытие беседы);
 //        несколько целей — модалка остаётся с результатом по целям;
+//   [F7] выбор и поиск модалки в сторе: сброс при открытии, автозакрытии и смене пользователя;
+//        ForwardModal не держит их в своём $state (ревью 50, C-WR-01; исходник компонента);
 //   [F6] ошибка сети: один тост ошибки, результат false, модалка открыта; повтор шлёт те же clientMsgId.
 // Ограничение: вид модалки, подпись «Переслано · автор» и пункт меню проверяются только в приложении
 // (UNVERIFIED).
@@ -19,11 +21,13 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { gateMain, installHarness, pkgUrl, UI } from './_rune-harness.mjs';
+import { gateMain, installHarness, pkgUrl, PKGS, SRC, UI } from './_rune-harness.mjs';
+import { stripComments } from './_strip.mjs';
 
 const TAG = '[check-chat-forward]';
 const POL = '../../packages/chat/src/policies/forwardPolicy.ts';
 const STO = '../../packages/chat/src/stores/forward.svelte.ts';
+const MODAL = '../../packages/chat/src/components/ForwardModal.svelte';
 
 const STUBS = {
   '@trackly/transport/ws': `export function onWsEvent(h) { const s = globalThis.__h.ws; s.add(h); return () => s.delete(h); }
@@ -184,10 +188,57 @@ async function runCases(overrides) {
   await fs_.submitForward([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
   expect('F5', callsOf('im_forward').length === 0, 'пустой выбор или 11 целей ушли на сервер');
 
+  // F7 (ревью 50, C-WR-01): выбор и поиск модалки живут в сторе и сбрасываются при каждом
+  // открытии, автозакрытии после одной цели и смене пользователя: иначе следующее «Переслать»
+  // открывается с прежней отмеченной беседой.
+  open();
+  H.handlers.im_forward = (a) => ({
+    results: a.targets.map((t) => ({ conversationId: t.conversationId, ok: true })),
+  });
+  fs_.toggleForwardTarget(3);
+  fs_.forwardState.query = 'Петров';
+  eq('F7', 'выбор в сторе', fs_.forwardState.selected, [3]);
+  await fs_.submitForward(fs_.forwardState.selected);
+  expect('F7', fs_.forwardState.open === false, 'модалка не закрылась после одной цели');
+  fs_.openForward({ conversationId: 7, id: 43 });
+  eq('F7', 'выбор после повторного открытия', fs_.forwardState.selected, []);
+  eq('F7', 'поиск после повторного открытия', fs_.forwardState.query, '');
+  fs_.toggleForwardTarget(5);
+  scoped.resetUserScoped();
+  eq('F7', 'выбор после смены пользователя', fs_.forwardState.selected, []);
+  const modal = stripComments(
+    fs.readFileSync(path.join(PKGS, 'chat/src/components/ForwardModal.svelte'), 'utf8'),
+  );
+  let modalSrc = modal;
+  for (const [from, to] of overrides[path.join(SRC, MODAL)] ?? []) {
+    const n = modalSrc.split(from).length - 1;
+    if (n !== 1) throw new Error(`якорь мутации встречается ${n} раз в ForwardModal: ${from}`);
+    modalSrc = modalSrc.replace(from, () => to);
+  }
+  expect(
+    'F7',
+    !/let (selected|query) = \$state/.test(modalSrc) && modalSrc.includes('forwardState.selected'),
+    'ForwardModal держит выбор в своём $state (компонент не уничтожается при закрытии)',
+  );
+
   return bad;
 }
 
 const MUTANTS = [
+  {
+    name: 'выбор пересылки не сбрасывается (C-WR-01)',
+    file: STO,
+    from: '  forwardState.selected = [];\n',
+    to: '',
+    expect: 'F7',
+  },
+  {
+    name: 'ForwardModal со своим $state выбора (C-WR-01)',
+    file: MODAL,
+    from: '<script lang="ts">',
+    to: '<script lang="ts">\n  let selected = $state<number[]>([]);',
+    expect: 'F7',
+  },
   {
     name: 'лимит 10 снят',
     file: POL,

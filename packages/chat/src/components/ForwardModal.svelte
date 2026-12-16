@@ -8,9 +8,13 @@
     canSubmit,
     forwardTargets,
     targetDisabled,
-    toggleTarget,
   } from '../policies/forwardPolicy';
-  import { closeForward, forwardState, submitForward } from '../stores/forward.svelte';
+  import {
+    closeForward,
+    forwardState,
+    submitForward,
+    toggleForwardTarget,
+  } from '../stores/forward.svelte';
   import type { ImConversation } from '../types';
 
   // «Переслать сообщение» (UI-SPEC §7.11 с отклонением D-18: чекбоксы вместо радио, до 10 бесед).
@@ -25,10 +29,9 @@
     onopenconv?: (conversationId: number) => void;
   } = $props();
 
-  let query = $state('');
-  let selected = $state<number[]>([]);
-
-  const list = $derived(forwardTargets(conversations, query));
+  // Выбор и поиск — в сторе: сбрасываются при каждом открытии и смене пользователя (C-WR-01).
+  const selected = $derived(forwardState.selected);
+  const list = $derived(forwardTargets(conversations, forwardState.query));
   const results = $derived(forwardState.results);
 
   function titleOf(c: ImConversation): string {
@@ -41,19 +44,18 @@
   }
 
   function close(): void {
-    query = '';
-    selected = [];
     closeForward();
-  }
-
-  function toggle(id: number): void {
-    selected = toggleTarget(selected, id);
   }
 </script>
 
 <LkModal open={forwardState.open} title="Переслать сообщение" width={480} onClose={close}>
   {#if results === null}
-    <LkInput bind:value={query} label="Найти беседу" placeholder="Найти беседу" icon="search" />
+    <LkInput
+      bind:value={forwardState.query}
+      label="Найти беседу"
+      placeholder="Найти беседу"
+      icon="search"
+    />
     <div class="list" role="group" aria-label="Беседы">
       {#each list as c (c.id)}
         <label class="row" class:off={targetDisabled(selected, c.id)}>
@@ -61,7 +63,7 @@
             type="checkbox"
             checked={selected.includes(c.id)}
             disabled={targetDisabled(selected, c.id)}
-            onchange={() => toggle(c.id)}
+            onchange={() => toggleForwardTarget(c.id)}
           />
           <Avatar
             kind={c.kind === 'room' ? 'room' : 'person'}
