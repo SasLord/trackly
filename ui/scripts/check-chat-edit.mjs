@@ -17,6 +17,8 @@
 //   [E6] cancelEdit удаляет на сервере только файлы, загруженные для правки (T-50-28); вложение
 //        самого сообщения не трогается; загруженные для правки не попадают в чипы черновика;
 //   [E7] приход deleted=true для редактируемого сообщения сбрасывает правку без вызова im_edit.
+//   [E11] MessageContextMenu передаёт политике меню признак пересланной копии (D-33, C-CR-03;
+//        проверка исходника: рантайм компонента харнесс не исполняет);
 //   [E10] отмена правки во время сохранения не удаляет файлы, ушедшие с im_edit; успех оставляет
 //        их у сообщения, отказ после отмены удаляет брошенные (ревью 50, C-CR-02);
 // Ограничение: настоящая сеть, редактор и фокус — только в приложении (UNVERIFIED до UAT).
@@ -36,6 +38,7 @@ const DFS = '../../packages/chat/src/stores/draftFiles.svelte.ts';
 const MSG = '../../packages/chat/src/stores/messages.svelte.ts';
 const COMP = '../../packages/chat/src/components/Composer.svelte';
 const MODAL = '../../packages/link-design/src/LkModal.svelte';
+const CTXMENU = '../../packages/chat/src/components/MessageContextMenu.svelte';
 
 const STUBS = {
   '@trackly/transport/ws': `export function onWsEvent(h) { const s = globalThis.__h.ws; s.add(h); return () => s.delete(h); }
@@ -199,6 +202,18 @@ async function runCases(overrides) {
     'E4',
     ed.startEdit(msg({ id: 9, seq: 9, isOwn: true, deleted: true })) === false,
     'удалённое принято',
+  );
+  expect(
+    'E4',
+    ed.startEdit(
+      msg({
+        id: 9,
+        seq: 9,
+        isOwn: true,
+        forwardedFrom: { authorUserId: 3, authorFullName: 'Петров П.П.' },
+      }),
+    ) === false,
+    'пересланная копия принята в правку (D-33)',
   );
   expect('E4', ed.chatEdit.messageId === null, 'после отказов режим включён');
   expect('E4', ed.startEdit(own) === true, 'своё не принято');
@@ -377,10 +392,33 @@ async function runCases(overrides) {
     'LkModal выносит узел без снятия при уничтожении',
   );
 
+  // E11 (ревью 50, C-CR-03, D-33): меню сообщения передаёт политике признак пересланной копии,
+  // иначе «Изменить» остаётся у копии. Рантайм компонента харнесс не исполняет — исходник.
+  const ctxMenu = read(CTXMENU);
+  expect(
+    'E11',
+    ctxMenu.includes('forwarded: message.forwardedFrom != null,'),
+    'MessageContextMenu не передаёт messageMenuItems признак пересланной копии',
+  );
+
   return bad;
 }
 
 const MUTANTS = [
+  {
+    name: 'пересланную копию можно править (C-CR-03)',
+    file: POL,
+    from: '  if (m.forwardedFrom != null) return false;\n',
+    to: '',
+    expect: 'E1',
+  },
+  {
+    name: 'меню не передаёт признак пересланной копии (C-CR-03)',
+    file: CTXMENU,
+    from: 'forwarded: message.forwardedFrom != null,',
+    to: 'forwarded: false,',
+    expect: 'E11',
+  },
   {
     name: 'правка чужого сообщения',
     file: POL,

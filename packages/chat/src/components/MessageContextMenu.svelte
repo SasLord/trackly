@@ -44,6 +44,7 @@
       canPin,
       pinned,
       hasText: message.bodyText.trim() !== '',
+      forwarded: message.forwardedFrom != null,
     }).filter((i) => handlers[i.id] !== undefined),
   );
 

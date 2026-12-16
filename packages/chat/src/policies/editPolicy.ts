@@ -15,10 +15,17 @@ export interface EditableSource {
   isOwn: boolean;
   deleted?: boolean;
   pending?: boolean;
+  /** Метка пересланной копии: не null — копию править нельзя (D-33). */
+  forwardedFrom?: unknown;
 }
 
-/** Своё, текстовое, не удалённое и не неотправленное сообщение (D-01: без ограничения по времени). */
+/**
+ * Своё, текстовое, не удалённое и не неотправленное сообщение (D-01: без ограничения по времени).
+ * Пересланная копия не правится (D-33): иначе над чужим текстом осталась бы подпись
+ * «Переслано · автор: …». Сервер отвечает на такую правку отказом.
+ */
 export function isEditable(m: EditableSource): boolean {
+  if (m.forwardedFrom != null) return false;
   return m.isOwn && m.kind === 'text' && m.deleted !== true && m.pending !== true;
 }
 

@@ -417,6 +417,28 @@
       ]
     },
     {
+      "name": "своё пересланное (D-33): без «Изменить»",
+      "ctx": {
+        "isOwn": true,
+        "kind": "text",
+        "deleted": false,
+        "pending": false,
+        "readOnly": false,
+        "canPin": true,
+        "pinned": false,
+        "hasText": true,
+        "forwarded": true
+      },
+      "want": [
+        ["reply", "Ответить"],
+        ["forward", "Переслать"],
+        ["copy", "Копировать текст"],
+        ["pin", "Закрепить"],
+        ["info", "Информация", "sep"],
+        ["delete", "Удалить", "danger", "sep"]
+      ]
+    },
+    {
       "name": "чужое",
       "ctx": {
         "isOwn": false,

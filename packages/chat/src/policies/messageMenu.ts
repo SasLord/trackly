@@ -1,5 +1,6 @@
 // Пункты контекстного меню сообщения (UI-SPEC §7.9, MOP-04, D-11, D-16).
 // Чистая функция: меню только удобство, права проверяет сервер. Реакции (облачко) — не пункты.
+import { isEditable } from './editPolicy';
 import { canReply } from './replyPolicy';
 
 export type MessageMenuId =
@@ -31,6 +32,8 @@ export interface MessageMenuCtx {
   pinned: boolean;
   /** У сообщения есть текст (для «Копировать текст»). */
   hasText: boolean;
+  /** Пересланная копия: удалить можно, править нельзя (D-33). */
+  forwarded?: boolean;
 }
 
 export function messageMenuItems(ctx: MessageMenuCtx): MessageMenuItem[] {
@@ -48,7 +51,18 @@ export function messageMenuItems(ctx: MessageMenuCtx): MessageMenuItem[] {
   }
   items.push({ id: 'info', label: 'Информация', separatorBefore: true });
   if (!ctx.readOnly && ctx.isOwn) {
-    items.push({ id: 'edit', label: 'Изменить', separatorBefore: true });
+    if (
+      isEditable({
+        id: 0,
+        kind: ctx.kind,
+        isOwn: ctx.isOwn,
+        deleted: ctx.deleted,
+        pending: ctx.pending,
+        forwardedFrom: ctx.forwarded === true ? true : null,
+      })
+    ) {
+      items.push({ id: 'edit', label: 'Изменить', separatorBefore: true });
+    }
     items.push({ id: 'delete', label: 'Удалить', danger: true, separatorBefore: true });
   }
   return items;

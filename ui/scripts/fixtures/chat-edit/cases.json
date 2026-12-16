@@ -27,6 +27,19 @@
       "want": 1
     },
     {
+      "name": "пересланная копия пропускается (D-33)",
+      "messages": [
+        { "id": 1, "kind": "text", "isOwn": true },
+        {
+          "id": 2,
+          "kind": "text",
+          "isOwn": true,
+          "forwardedFrom": { "authorUserId": 3, "authorFullName": "Петров П.П." }
+        }
+      ],
+      "want": 1
+    },
+    {
       "name": "только чужие",
       "messages": [{ "id": 1, "kind": "text", "isOwn": false }],
       "want": null
