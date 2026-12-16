@@ -19,7 +19,9 @@
       "editedAtUtc": null,
       "deleted": false,
       "reactions": [],
-      "forwardedFrom": null
+      "forwardedFrom": null,
+      "attention": null,
+      "attentionRev": null
     },
     {
       "id": 2,
@@ -40,7 +42,9 @@
       "editedAtUtc": 1700000100,
       "deleted": false,
       "reactions": [],
-      "forwardedFrom": null
+      "forwardedFrom": null,
+      "attention": null,
+      "attentionRev": null
     },
     {
       "id": 3,
@@ -61,7 +65,9 @@
       "editedAtUtc": null,
       "deleted": true,
       "reactions": [],
-      "forwardedFrom": null
+      "forwardedFrom": null,
+      "attention": null,
+      "attentionRev": null
     },
     {
       "id": 4,
@@ -85,7 +91,9 @@
       "forwardedFrom": {
         "authorUserId": 3,
         "authorName": "Сидоров С.С."
-      }
+      },
+      "attention": null,
+      "attentionRev": null
     },
     {
       "id": 5,
@@ -132,7 +140,9 @@
           "mine": false
         }
       ],
-      "forwardedFrom": null
+      "forwardedFrom": null,
+      "attention": null,
+      "attentionRev": null
     }
   ],
   "replyTo": {
@@ -167,13 +177,18 @@
     },
     "unreadCount": 1,
     "peerLastReadSeq": null,
-    "memberNames": ["Иванов И.И.", "Петров П.П."],
+    "memberNames": [
+      "Иванов И.И.",
+      "Петров П.П."
+    ],
     "pinnedMessage": {
       "id": 4,
       "seq": 4,
       "authorFullName": "Иванов И.И.",
       "preview": "Из другой беседы"
     },
-    "muted": false
+    "muted": false,
+    "unreadMentionCount": 0,
+    "lastRev": 0
   }
 }

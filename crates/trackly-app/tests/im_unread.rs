@@ -264,3 +264,35 @@ async fn sync_conversation_ids_does_not_drop_cursored() {
         .unwrap();
     assert_eq!(resp.conversations.len(), 1);
 }
+
+#[tokio::test]
+async fn unread_mention_count_is_in_summary_and_not_in_plain_unread() {
+    let r = room().await;
+    // Ответ на моё сообщение: обычный непрочитанный плюс «обращение».
+    let mine = r
+        .ctx
+        .im
+        .send(&ident(r.b, Role::Employee), r.conv, "um-1", "вопрос")
+        .await
+        .unwrap()
+        .message;
+    r.ctx
+        .im
+        .send_request(
+            &ident(r.a, Role::Employee),
+            &trackly_app::dto::im::ImSendRequestDto {
+                conversation_id: r.conv,
+                client_msg_id: "um-2".into(),
+                text: Some("ответ".into()),
+                doc: None,
+                reply_to_id: Some(mine.id),
+            },
+        )
+        .await
+        .unwrap();
+    say(&r.ctx, r.a, r.conv, "plain").await;
+    let s = summary(&r.ctx, r.b, r.conv).await;
+    assert_eq!(s.unread_count, 2);
+    assert_eq!(s.unread_mention_count, 1);
+    assert_eq!(summary(&r.ctx, r.c, r.conv).await.unread_mention_count, 0);
+}

@@ -42,6 +42,8 @@ fn base(id: i64, seq: i64, rev: i64, text: &str) -> ImMessageDto {
         deleted: false,
         reactions: vec![],
         forwarded_from: None,
+        attention: None,
+        attention_rev: None,
     }
 }
 
@@ -142,6 +144,8 @@ fn conversation_with_pinned_message_serializes_as_fixture() {
             deleted: true,
         }),
         unread_count: 1,
+        unread_mention_count: 0,
+        last_rev: 0,
         peer_last_read_seq: None,
         member_names: vec!["Иванов И.И.".into(), "Петров П.П.".into()],
         pinned_message: Some(ImPinnedMessageDto {
