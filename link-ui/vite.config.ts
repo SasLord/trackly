@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import { svelte, vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 import themeInit from '@trackly/design/vite-plugin';
@@ -25,5 +26,12 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
+    // Две страницы: главное окно и окно уведомления (ALR-01).
+    rollupOptions: {
+      input: {
+        main: fileURLToPath(new URL('./index.html', import.meta.url)),
+        notify: fileURLToPath(new URL('./notify.html', import.meta.url)),
+      },
+    },
   },
 });

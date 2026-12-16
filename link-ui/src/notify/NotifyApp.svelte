@@ -1,0 +1,127 @@
+<script lang="ts">
+  // Окно уведомления Link (ALR-01, UI-SPEC §4.2): рисует стопку из события link-notify-state,
+  // таймеры карточек держит NotifyStack, действия уходят в Rust (notifyAction). Окно не обращается к
+  // серверу и не знает про чат-сторы: только текст из события.
+  import { onDestroy, onMount } from 'svelte';
+  import { listen } from '@tauri-apps/api/event';
+  import LkRoot from '@trackly/link-design/LkRoot.svelte';
+  import NotifyStack from '@trackly/chat/components/NotifyStack.svelte';
+  import type { NotifyItem } from '@trackly/chat/policies/notifyCards';
+  import { notifyAction, notifyResize } from '../lib/linkApi';
+
+  interface NotifyPayload {
+    items: NotifyItem[];
+    moreCount: number;
+    moreLabel: string;
+    mode: 'timed' | 'sticky';
+    dir: string;
+    theme: 'light' | 'dark';
+    icon: 1 | 2 | 3;
+  }
+
+  const FIELD = 16;
+
+  let view = $state<NotifyPayload>({
+    items: [],
+    moreCount: 0,
+    moreLabel: '',
+    mode: 'timed',
+    dir: 'A',
+    theme: 'light',
+    icon: 3,
+  });
+  let content = $state<HTMLElement | null>(null);
+  let destroyed = false;
+  let unlisten: (() => void) | null = null;
+  let observer: ResizeObserver | null = null;
+
+  function normalize(p: unknown): NotifyPayload | null {
+    if (!p || typeof p !== 'object') return null;
+    const o = p as Partial<NotifyPayload>;
+    if (!Array.isArray(o.items)) return null;
+    return {
+      items: o.items,
+      moreCount: typeof o.moreCount === 'number' ? o.moreCount : 0,
+      moreLabel: typeof o.moreLabel === 'string' ? o.moreLabel : '',
+      mode: o.mode === 'sticky' ? 'sticky' : 'timed',
+      dir: typeof o.dir === 'string' ? o.dir : 'A',
+      theme: o.theme === 'dark' ? 'dark' : 'light',
+      icon: o.icon === 1 || o.icon === 2 ? o.icon : 3,
+    };
+  }
+
+  onMount(() => {
+    void listen<unknown>('link-notify-state', (e) => {
+      const next = normalize(e.payload);
+      if (next) view = next;
+    })
+      .then((un) => {
+        if (destroyed) un();
+        else unlisten = un;
+      })
+      .catch(() => {});
+  });
+
+  // Высота окна следует за содержимым; низ закреплён в Rust.
+  $effect(() => {
+    const el = content;
+    if (!el) return;
+    const ro = new ResizeObserver(() => {
+      const h = Math.ceil(el.getBoundingClientRect().height);
+      if (h > 0) void notifyResize(h + FIELD * 2).catch(() => {});
+    });
+    ro.observe(el);
+    observer = ro;
+    return () => {
+      ro.disconnect();
+      observer = null;
+    };
+  });
+
+  onDestroy(() => {
+    destroyed = true;
+    unlisten?.();
+    observer?.disconnect();
+  });
+
+  const act = (kind: 'open' | 'read' | 'close' | 'more', key: string) => {
+    void notifyAction(kind, key).catch(() => {});
+  };
+</script>
+
+<LkRoot dir={view.dir} theme={view.theme}>
+  <div class="field">
+    <div class="content" bind:this={content}>
+      {#if view.items.length > 0}
+        <NotifyStack
+          view={{
+            visible: view.items,
+            moreCount: view.moreCount,
+            moreLabel: view.moreLabel,
+            mode: view.mode,
+          }}
+          showHeader={true}
+          icon={view.icon}
+          onOpen={(it) => act('open', it.key)}
+          onRead={(it) => act('read', it.key)}
+          onClose={(it) => act('close', it.key)}
+          onMore={() => act('more', '')}
+        />
+      {/if}
+    </div>
+  </div>
+</LkRoot>
+
+<style>
+  :global(html),
+  :global(body) {
+    background: transparent !important;
+    overflow: hidden;
+  }
+
+  .field {
+    padding: 16px;
+    box-sizing: border-box;
+    width: 392px;
+  }
+</style>
