@@ -38,6 +38,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "link_notify_action",
     "link_notify_hide",
     "link_set_unread",
+    "link_play_sound",
     "link_set_look",
     "link_system_notify",
 ];
@@ -417,6 +418,19 @@ pub fn link_set_unread(
         },
     )
     .map_err(|_| LinkCmdError::new(CmdErrorCode::Internal))
+}
+
+/// Запасной нативный звук (PlaySoundW), когда webview отверг автовоспроизведение.
+/// Только окно `main`; `kind` — белый список `normal`/`call`. Ошибок наружу не бросает.
+#[tauri::command]
+pub fn link_play_sound(window: tauri::WebviewWindow, kind: String) -> bool {
+    if !is_main_window(window.label()) {
+        return false;
+    }
+    match crate::sound::parse_kind(&kind) {
+        Some(k) => crate::sound::play_native(k),
+        None => false,
+    }
 }
 
 /// Направление и значок трея сразу после смены в «Настройках». Только окно `main`.

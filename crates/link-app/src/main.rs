@@ -93,6 +93,7 @@ fn main() {
             link_app::commands::link_notify_action,
             link_app::commands::link_notify_hide,
             link_app::commands::link_set_unread,
+            link_app::commands::link_play_sound,
             link_app::commands::link_set_look,
             link_app::commands::link_system_notify
         ])

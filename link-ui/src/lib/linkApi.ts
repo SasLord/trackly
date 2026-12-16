@@ -72,6 +72,14 @@ export const notifyHide = () => call<void>('link_notify_hide');
 
 /** Трей (ALR-02, LNK-12): число бесед с непрочитанным и оформление значка. */
 export const setUnread = (count: number) => call<void>('link_set_unread', { count });
+/** Запасной нативный звук (ALR-10): при любой ошибке invoke — false. */
+export const playSoundNative = async (kind: 'normal' | 'call'): Promise<boolean> => {
+  try {
+    return (await call<boolean>('link_play_sound', { kind })) === true;
+  } catch {
+    return false;
+  }
+};
 export const setLook = (direction: string, icon: number) =>
   call<void>('link_set_look', { direction, icon });
 
