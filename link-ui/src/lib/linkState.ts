@@ -133,6 +133,15 @@ function createLinkStore() {
         // остаёмся в starting; следующее событие из Rust всё равно придёт
       }
     },
+    /** Перечитать состояние (после UNAUTHORIZED чата): экран входа выберет screenFor. */
+    async refresh(): Promise<void> {
+      if (!inTauri()) return;
+      try {
+        set(await invoke<LinkEvent>('link_get_state'));
+      } catch {
+        // состояние придёт событием link-event
+      }
+    },
   };
 }
 

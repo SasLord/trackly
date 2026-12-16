@@ -13,6 +13,12 @@ importers:
       '@tauri-apps/api':
         specifier: ^2.11.0
         version: 2.12.5
+      '@trackly/attachments':
+        specifier: workspace:*
+        version: link:../packages/attachments
+      '@trackly/chat':
+        specifier: workspace:*
+        version: link:../packages/chat
       '@trackly/design':
         specifier: workspace:*
         version: link:../packages/design
@@ -22,6 +28,9 @@ importers:
       '@trackly/link-design':
         specifier: workspace:*
         version: link:../packages/link-design
+      '@trackly/transport':
+        specifier: workspace:*
+        version: link:../packages/transport
       svelte:
         specifier: ^5.55.0
         version: 5.55.9(@typescript-eslint/types@8.59.4)
