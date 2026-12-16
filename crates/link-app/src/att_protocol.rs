@@ -88,6 +88,50 @@ pub fn safe_mime(mime: &str) -> &str {
     }
 }
 
+/// Типы, которые схема отдаёт как есть (R-WR-02): то же, что сервер показывает inline
+/// (фото и PDF). Всё прочее уходит как `application/octet-stream` вложением, поэтому
+/// активное содержимое (HTML/SVG/скрипт) в webview не исполняется, даже если сервер
+/// когда-то принял такой файл до появления проверки сигнатур.
+pub const INLINE_MIMES: &[&str] = &[
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "image/gif",
+    "application/pdf",
+];
+
+/// Тип ответа: из белого списка или `application/octet-stream`. Параметры (`; charset=…`)
+/// отбрасываются, сравнение без учёта регистра.
+pub fn served_mime(mime: &str) -> &'static str {
+    let base = mime.split(';').next().unwrap_or("").trim();
+    INLINE_MIMES
+        .iter()
+        .find(|m| m.eq_ignore_ascii_case(base))
+        .copied()
+        .unwrap_or("application/octet-stream")
+}
+
+/// CSP документа из схемы (R-WR-02). `sandbox` лишает документ origin-а и скриптов.
+/// PDF — исключение: WebView2/Chrome не рендерят PDF в песочнице (замер 41.3, гейт G15
+/// check-attachments-block); для него защита — строгий тип и `nosniff`.
+pub const SANDBOX_CSP: &str =
+    "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'";
+
+/// Origin-ы окна Link, которым разрешено читать ответы схемы через `fetch` (R-WR-02):
+/// macOS/Linux (`tauri://localhost`), Windows (`http(s)://tauri.localhost`), dev-сервер.
+pub const APP_ORIGINS: &[&str] = &[
+    "tauri://localhost",
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+    "http://localhost:1421",
+];
+
+/// `Access-Control-Allow-Origin` только для origin-а приложения, иначе заголовка нет.
+pub fn allowed_origin(origin: Option<&str>) -> Option<&'static str> {
+    let o = origin?;
+    APP_ORIGINS.iter().find(|a| **a == o).copied()
+}
+
 /// Данные, снятые с ответа сервера.
 pub struct Fetched {
     pub status: u16,
@@ -111,11 +155,14 @@ fn parse_server_disposition(v: &str) -> (Option<String>, bool) {
     (name, inline)
 }
 
-pub fn build_response(f: &Fetched, thumb: bool) -> Response<Vec<u8>> {
-    let disposition = if thumb {
+pub fn build_response(f: &Fetched, thumb: bool, origin: Option<&str>) -> Response<Vec<u8>> {
+    let mime = served_mime(safe_mime(&f.mime));
+    let opaque = mime == "application/octet-stream";
+    let disposition = if thumb && !opaque {
         "inline".to_string()
     } else {
-        content_disposition(f.name.as_deref().unwrap_or(""), f.inline)
+        // Неизвестный тип никогда не показывается inline.
+        content_disposition(f.name.as_deref().unwrap_or(""), f.inline && !opaque)
     };
     let cache = if thumb {
         "private, max-age=3600"
@@ -125,12 +172,18 @@ pub fn build_response(f: &Fetched, thumb: bool) -> Response<Vec<u8>> {
     let status = StatusCode::from_u16(f.status).unwrap_or(StatusCode::OK);
     let mut b = Response::builder()
         .status(status)
-        .header(header::CONTENT_TYPE, safe_mime(&f.mime))
+        .header(header::CONTENT_TYPE, mime)
         .header("X-Content-Type-Options", "nosniff")
-        .header("Access-Control-Allow-Origin", "*")
         .header(header::CONTENT_DISPOSITION, disposition)
         .header(header::CACHE_CONTROL, cache)
-        .header(header::ACCEPT_RANGES, "bytes");
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::VARY, "Origin");
+    if mime != "application/pdf" {
+        b = b.header(header::CONTENT_SECURITY_POLICY, SANDBOX_CSP);
+    }
+    if let Some(o) = allowed_origin(origin) {
+        b = b.header(header::ACCESS_CONTROL_ALLOW_ORIGIN, o);
+    }
     if let Some(cr) = &f.content_range {
         if cr.bytes().all(|c| {
             c.is_ascii_digit() || matches!(c, b' ' | b'-' | b'/' | b'*') || c.is_ascii_alphabetic()
@@ -139,21 +192,25 @@ pub fn build_response(f: &Fetched, thumb: bool) -> Response<Vec<u8>> {
         }
     }
     b.body(f.bytes.clone())
-        .unwrap_or_else(|_| status_response(StatusCode::INTERNAL_SERVER_ERROR))
+        .unwrap_or_else(|_| status_response(StatusCode::INTERNAL_SERVER_ERROR, origin))
 }
 
-/// Пустой ответ (текст ошибки в webview не попадает).
-pub fn status_response(status: StatusCode) -> Response<Vec<u8>> {
-    Response::builder()
+/// Пустой ответ (текст ошибки в webview не попадает). ACAO — только origin-у приложения,
+/// чтобы `fetch` из окна Link различал 404 и сетевой сбой.
+pub fn status_response(status: StatusCode, origin: Option<&str>) -> Response<Vec<u8>> {
+    let mut b = Response::builder()
         .status(status)
         .header("X-Content-Type-Options", "nosniff")
-        .header("Access-Control-Allow-Origin", "*")
-        .body(Vec::new())
-        .expect("static response")
+        .header(header::CONTENT_SECURITY_POLICY, SANDBOX_CSP)
+        .header(header::VARY, "Origin");
+    if let Some(o) = allowed_origin(origin) {
+        b = b.header(header::ACCESS_CONTROL_ALLOW_ORIGIN, o);
+    }
+    b.body(Vec::new()).expect("static response")
 }
 
 /// Ошибка канала -> статус: 404 -> 404, 403/401 -> 403, прочее -> 500.
-pub fn error_response(e: &HttpError) -> Response<Vec<u8>> {
+pub fn error_response(e: &HttpError, origin: Option<&str>) -> Response<Vec<u8>> {
     let status = match e {
         HttpError::Api { status: 404, .. } => StatusCode::NOT_FOUND,
         HttpError::Api {
@@ -161,7 +218,7 @@ pub fn error_response(e: &HttpError) -> Response<Vec<u8>> {
         } => StatusCode::FORBIDDEN,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     };
-    status_response(status)
+    status_response(status, origin)
 }
 
 /// Получить файл или миниатюру у сервера; `range` пробрасывается как есть.
@@ -202,17 +259,23 @@ pub async fn fetch(
     })
 }
 
-async fn serve(app: &tauri::AppHandle, path: &str, range: Option<String>) -> Response<Vec<u8>> {
+async fn serve(
+    app: &tauri::AppHandle,
+    path: &str,
+    range: Option<String>,
+    origin: Option<String>,
+) -> Response<Vec<u8>> {
+    let origin = origin.as_deref();
     let Ok((id, kind)) = parse_uri(path) else {
-        return status_response(StatusCode::NOT_FOUND);
+        return status_response(StatusCode::NOT_FOUND, origin);
     };
     let rt = app.state::<Runtime>();
     let Some(session) = rt.session().await else {
-        return status_response(StatusCode::FORBIDDEN);
+        return status_response(StatusCode::FORBIDDEN, origin);
     };
     match fetch(&session.http, id, kind, range.as_deref()).await {
-        Ok(f) => build_response(&f, kind == Kind::Thumb),
-        Err(e) => error_response(&e),
+        Ok(f) => build_response(&f, kind == Kind::Thumb, origin),
+        Err(e) => error_response(&e, origin),
     }
 }
 
@@ -228,8 +291,13 @@ pub fn handle(
         .get(header::RANGE)
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned);
+    let origin = request
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
     tauri::async_runtime::spawn(async move {
-        responder.respond(serve(&app, &path, range).await);
+        responder.respond(serve(&app, &path, range, origin).await);
     });
 }
 
@@ -271,7 +339,7 @@ mod tests {
 
     #[test]
     fn response_headers_are_safe() {
-        let r = build_response(&fetched("image/png", "Фото.png", true), false);
+        let r = build_response(&fetched("image/png", "Фото.png", true), false, None);
         assert_eq!(r.status(), StatusCode::OK);
         assert_eq!(r.headers()[header::CONTENT_TYPE], "image/png");
         assert_eq!(r.headers()["X-Content-Type-Options"], "nosniff");
@@ -284,10 +352,10 @@ mod tests {
 
     #[test]
     fn non_inline_is_attachment_and_thumb_is_cacheable() {
-        let r = build_response(&fetched("application/zip", "a.zip", false), false);
+        let r = build_response(&fetched("application/zip", "a.zip", false), false, None);
         let cd = r.headers()[header::CONTENT_DISPOSITION].to_str().unwrap();
         assert!(cd.starts_with("attachment;"), "{cd}");
-        let t = build_response(&fetched("image/jpeg", "a.jpg", false), true);
+        let t = build_response(&fetched("image/jpeg", "a.jpg", false), true, None);
         assert!(t.headers()[header::CACHE_CONTROL]
             .to_str()
             .unwrap()
@@ -296,7 +364,11 @@ mod tests {
 
     #[test]
     fn hostile_mime_falls_back() {
-        let r = build_response(&fetched("text/html\r\nSet-Cookie: x=1", "a", false), false);
+        let r = build_response(
+            &fetched("text/html\r\nSet-Cookie: x=1", "a", false),
+            false,
+            None,
+        );
         assert_eq!(
             r.headers()[header::CONTENT_TYPE],
             "application/octet-stream"
@@ -321,36 +393,109 @@ mod tests {
 
     #[test]
     fn range_status_is_passed_through() {
-        let mut f = fetched("video/mp4", "v.mp4", true);
+        let mut f = fetched("application/pdf", "v.pdf", true);
         f.status = 206;
         f.content_range = Some("bytes 0-2/10".into());
-        let r = build_response(&f, false);
+        let r = build_response(&f, false, None);
         assert_eq!(r.status(), StatusCode::PARTIAL_CONTENT);
         assert_eq!(r.headers()[header::CONTENT_RANGE], "bytes 0-2/10");
     }
 
     #[test]
     fn channel_errors_map_to_empty_statuses() {
-        let nf = error_response(&HttpError::Api {
-            status: 404,
-            code: None,
-            message: None,
-        });
+        let nf = error_response(
+            &HttpError::Api {
+                status: 404,
+                code: None,
+                message: None,
+            },
+            None,
+        );
         assert_eq!(nf.status(), StatusCode::NOT_FOUND);
         assert!(nf.body().is_empty());
-        let fb = error_response(&HttpError::Api {
-            status: 403,
-            code: None,
-            message: None,
-        });
+        let fb = error_response(
+            &HttpError::Api {
+                status: 403,
+                code: None,
+                message: None,
+            },
+            None,
+        );
         assert_eq!(fb.status(), StatusCode::FORBIDDEN);
         assert_eq!(
-            error_response(&HttpError::Server(500)).status(),
+            error_response(&HttpError::Server(500), None).status(),
             StatusCode::INTERNAL_SERVER_ERROR
         );
         assert_eq!(
-            error_response(&HttpError::Network).status(),
+            error_response(&HttpError::Network, None).status(),
             StatusCode::INTERNAL_SERVER_ERROR
         );
+    }
+
+    #[test]
+    fn active_content_is_never_served_inline() {
+        for mime in [
+            "text/html",
+            "image/svg+xml",
+            "application/xhtml+xml",
+            "text/javascript",
+            "text/plain",
+            "application/zip",
+            "",
+        ] {
+            let r = build_response(&fetched(mime, "a.html", true), false, None);
+            assert_eq!(
+                r.headers()[header::CONTENT_TYPE],
+                "application/octet-stream",
+                "{mime}"
+            );
+            let cd = r.headers()[header::CONTENT_DISPOSITION].to_str().unwrap();
+            assert!(cd.starts_with("attachment;"), "{mime}: {cd}");
+            assert_eq!(r.headers()[header::CONTENT_SECURITY_POLICY], SANDBOX_CSP);
+            // миниатюра неизвестного типа тоже не inline
+            let t = build_response(&fetched(mime, "a", true), true, None);
+            let cd = t.headers()[header::CONTENT_DISPOSITION].to_str().unwrap();
+            assert!(cd.starts_with("attachment;"), "thumb {mime}: {cd}");
+        }
+        assert_eq!(served_mime("IMAGE/PNG; charset=x"), "image/png");
+    }
+
+    #[test]
+    fn sandbox_csp_everywhere_except_pdf() {
+        let img = build_response(&fetched("image/png", "a.png", true), false, None);
+        assert!(img.headers()[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap()
+            .starts_with("sandbox"));
+        let pdf = build_response(&fetched("application/pdf", "a.pdf", true), false, None);
+        assert_eq!(pdf.headers()[header::CONTENT_TYPE], "application/pdf");
+        assert!(pdf.headers().get(header::CONTENT_SECURITY_POLICY).is_none());
+        let st = status_response(StatusCode::NOT_FOUND, None);
+        assert_eq!(st.headers()[header::CONTENT_SECURITY_POLICY], SANDBOX_CSP);
+    }
+
+    #[test]
+    fn cors_only_for_app_origin() {
+        let f = fetched("image/png", "a.png", true);
+        for o in APP_ORIGINS {
+            let r = build_response(&f, false, Some(o));
+            assert_eq!(r.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], *o);
+            let e = status_response(StatusCode::NOT_FOUND, Some(o));
+            assert_eq!(e.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], *o);
+        }
+        for o in [None, Some("null"), Some("http://evil.example"), Some("*")] {
+            let r = build_response(&f, false, o);
+            assert!(
+                r.headers()
+                    .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                    .is_none(),
+                "{o:?}"
+            );
+            let e = status_response(StatusCode::NOT_FOUND, o);
+            assert!(e
+                .headers()
+                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .is_none());
+        }
     }
 }
