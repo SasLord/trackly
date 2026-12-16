@@ -50,6 +50,12 @@ let session = 0;
 /** Поколение пользователя: ответ прежнего пользователя не применяется. */
 let userEpoch = 0;
 let offResync: (() => void) | null = null;
+let confirmedListener: ((seqs: number[]) => void) | null = null;
+
+/** Слушатель подтверждённо просмотренных seq (реакции гасятся тем же правилом, D-08). */
+export function setConfirmedListener(fn: ((seqs: number[]) => void) | null): void {
+  confirmedListener = fn;
+}
 
 /** flush — уход из беседы: прочитанное уходит сразу; иначе (смена пользователя) отбрасывается. */
 function reset(flush: boolean): void {
@@ -133,14 +139,17 @@ export function noteHidden(seq: number): void {
 export function evaluate(nowMs: number): void {
   if (chatRead.conversationId === null || batcher === null) return;
   let max = chatRead.maxVisibleSeq;
+  const confirmed: number[] = [];
   for (const [seq, c] of candidates) {
     if (c.since === null && c.ratio >= READ_RATIO && chatRead.foreground) c.since = nowMs;
     const dwell = c.since === null ? 0 : nowMs - c.since;
     if (readDecision(c.ratio, dwell, visibleFlag, focusedFlag)) {
       if (seq > max) max = seq;
+      confirmed.push(seq);
       candidates.delete(seq);
     }
   }
+  if (confirmed.length > 0) confirmedListener?.(confirmed);
   if (max > chatRead.maxVisibleSeq) {
     chatRead.maxVisibleSeq = max;
     batcher.mark(max);
