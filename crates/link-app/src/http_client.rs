@@ -54,6 +54,22 @@ pub enum HttpError {
     Decode,
 }
 
+/// Ошибка сырого вызова: транспорт либо статус не 2xx с телом как есть.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RawApiError {
+    Transport(HttpError),
+    Status {
+        status: u16,
+        body: Option<serde_json::Value>,
+    },
+}
+
+impl From<HttpError> for RawApiError {
+    fn from(e: HttpError) -> Self {
+        RawApiError::Transport(e)
+    }
+}
+
 impl From<PinError> for HttpError {
     fn from(e: PinError) -> Self {
         let PinError::Mismatch { expected, got } = e;
@@ -186,6 +202,69 @@ impl LinkHttp {
         self.probe.clear();
         let resp = req.send().await.map_err(|e| self.map_transport(e))?;
         Self::classify(resp).await
+    }
+
+    /// Сырой JSON-вызов для прокси webview: тело ошибки сохраняется целиком (code, message,
+    /// details), `timeout` переопределяет обычные 10 с. Статус 2xx без тела даёт `Null`.
+    pub async fn post_json_raw(
+        &self,
+        path: &str,
+        body: serde_json::Value,
+        timeout: Option<Duration>,
+    ) -> Result<serde_json::Value, RawApiError> {
+        let mut req = self
+            .with_device(self.client.post(self.url(path)?))
+            .json(&body);
+        if let Some(t) = timeout {
+            req = req.timeout(t);
+        }
+        self.finish_raw(req).await
+    }
+
+    /// Multipart-загрузка одного файла (поле `file`); query-параметры передаются как есть.
+    pub async fn post_file_raw(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+        file_name: String,
+        bytes: Vec<u8>,
+        timeout: Duration,
+    ) -> Result<serde_json::Value, RawApiError> {
+        let part = reqwest::multipart::Part::bytes(bytes)
+            .file_name(file_name)
+            .mime_str("application/octet-stream")
+            .map_err(|_| RawApiError::Transport(HttpError::Decode))?;
+        let form = reqwest::multipart::Form::new().part("file", part);
+        let mut url = self.url(path)?;
+        url.query_pairs_mut()
+            .extend_pairs(query.iter().map(|(k, v)| (*k, v.as_str())));
+        let req = self
+            .with_device(self.client.post(url))
+            .multipart(form)
+            .timeout(timeout);
+        self.finish_raw(req).await
+    }
+
+    async fn finish_raw(
+        &self,
+        req: reqwest::RequestBuilder,
+    ) -> Result<serde_json::Value, RawApiError> {
+        self.probe.clear();
+        let resp = req.send().await.map_err(|e| self.map_transport(e))?;
+        let status = resp.status();
+        if status.is_success() {
+            let bytes = resp.bytes().await.map_err(|_| HttpError::Decode)?;
+            if bytes.is_empty() {
+                return Ok(serde_json::Value::Null);
+            }
+            return serde_json::from_slice(&bytes)
+                .map_err(|_| RawApiError::Transport(HttpError::Decode));
+        }
+        let body = resp.json::<serde_json::Value>().await.ok();
+        Err(RawApiError::Status {
+            status: status.as_u16(),
+            body,
+        })
     }
 
     /// Запрос цели обновления: 204 -> `None` (обновлять нечего), 200 -> цель.

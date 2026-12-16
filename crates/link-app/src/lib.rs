@@ -1,6 +1,7 @@
 //! Trackly Link: библиотека клиента. Все модули объявлены здесь заранее (интерфейс-первым):
 //! планы-владельцы заполняют свои файлы и lib.rs не правят.
 
+pub mod api_proxy;
 pub mod authflow;
 pub mod autostart;
 pub mod backoff;

@@ -26,7 +26,7 @@ tauri-plugin-window-state = { workspace = true }
 tauri-plugin-single-instance = { workspace = true }
 link-proto = { workspace = true }
 trackly-reveal = { workspace = true }
-reqwest = { workspace = true }
+reqwest = { workspace = true, features = ["multipart"] }
 tokio-tungstenite = { workspace = true }
 # Stream/Sink поверх tokio-tungstenite (уже в графе trackly-app).
 futures-util = "0.3"
