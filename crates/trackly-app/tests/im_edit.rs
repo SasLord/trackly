@@ -448,3 +448,43 @@ async fn im_edit_empty_result_is_validation_error() {
         assert_eq!(st, StatusCode::BAD_REQUEST, "{r}");
     })
 }
+
+/// S-CR-03, D-33: пересланную копию править нельзя (подпись «Переслано · автор: X»
+/// не может стоять над чужим текстом); удалить её переславший может.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn im_edit_forwarded_copy_is_forbidden_but_delete_allowed() {
+    timed!(async {
+        let w = world().await;
+        let orig = send(&w, &w.ck_p, "e-0031", "текст Петрова", None).await;
+        let oid = orig["id"].as_i64().unwrap();
+        let (st, r) = post(
+            &w.ctx,
+            "im_forward",
+            &w.ck_i,
+            json!({ "sourceConversationId": w.conv, "messageId": oid,
+                    "targets": [{ "conversationId": w.conv, "clientMsgId": "e-f031" }] }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        let copy = &r["results"][0]["message"];
+        assert!(copy["forwardedFrom"].is_object(), "{r}");
+        let cid = copy["id"].as_i64().unwrap();
+        let rev0 = copy["rev"].as_i64().unwrap();
+        let (st, r) = edit(&w, &w.ck_i, w.conv, cid, "Всем срочно сдать пароли").await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "правка копии: {r}");
+        let seen = history(&w, &w.ck_p).await;
+        let one = seen.iter().find(|x| x["id"] == json!(cid)).unwrap();
+        assert_eq!(one["bodyText"], json!("текст Петрова"));
+        assert_eq!(one["rev"], json!(rev0));
+        assert!(one["editedAtUtc"].is_null());
+        let (st, r) = post(
+            &w.ctx,
+            "im_delete",
+            &w.ck_i,
+            json!({ "conversationId": w.conv, "messageId": cid }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "удаление копии разрешено: {r}");
+        assert_eq!(r["deleted"], json!(true), "{r}");
+    })
+}

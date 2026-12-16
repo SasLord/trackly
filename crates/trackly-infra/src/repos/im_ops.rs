@@ -934,6 +934,11 @@ pub fn edit_message_on(
     if row.kind != "text" || row.author_user_id != Some(user_id) {
         return Err(AppError::Forbidden);
     }
+    // D-33 (S-CR-03): пересланная копия - снимок чужого содержимого (D-20) под подписью
+    // «Переслано · автор: X»; правка подделала бы авторство. Удалить копию можно.
+    if row.fwd_author_name.is_some() || row.fwd_author_user_id.is_some() {
+        return Err(AppError::Forbidden);
+    }
     let current: Vec<i64> = attachments_of_messages_on(conn, &[message_id])?
         .into_iter()
         .map(|a| a.id)
