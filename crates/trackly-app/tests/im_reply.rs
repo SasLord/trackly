@@ -68,8 +68,9 @@ async fn make_media_only(w: &World, mid: i64, files: &[(&str, &str)]) {
     w.ctx
         .writer
         .execute(move |conn| {
-            conn.execute("UPDATE im_messages SET body_text = '' WHERE id = ?1", [mid])
-                .map_err(map_rusqlite)?;
+            // Как после настоящей отправки: файлы сообщения - ровно узлы его документа
+            // (набор вложений вышедшего берётся из документа снимка, S-CR-01).
+            let mut nodes = Vec::new();
             for (mime, name) in &files {
                 conn.execute(
                     "INSERT INTO attachments (parent_kind, parent_id, original_name, mime, \
@@ -78,7 +79,21 @@ async fn make_media_only(w: &World, mid: i64, files: &[(&str, &str)]) {
                     rusqlite::params![mid, name, mime],
                 )
                 .map_err(map_rusqlite)?;
+                let kind = if mime.starts_with("image/") {
+                    "image"
+                } else {
+                    "attachment"
+                };
+                nodes.push(
+                    json!({"type": kind, "attrs": {"attachmentId": conn.last_insert_rowid()}}),
+                );
             }
+            let doc = json!({"v": 1, "doc": {"type": "doc", "content": nodes}}).to_string();
+            conn.execute(
+                "UPDATE im_messages SET body_text = '', body_json = ?2 WHERE id = ?1",
+                rusqlite::params![mid, doc],
+            )
+            .map_err(map_rusqlite)?;
             Ok(())
         })
         .await
