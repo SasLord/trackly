@@ -21,7 +21,9 @@
 //   [T11] не прошедшее порог или бывшее в фоне сообщение реакцию не гасит;
 //   [T12] nextTarget: самое раннее вне видимой области, повтор — следующее;
 //   [T13] кадр scope reaction перечитывает items; устаревший ответ после закрытия отбрасывается;
-//   [T14] повторное удержание того же сообщения не шлёт второй пакет.
+//   [T14] повторное удержание того же сообщения не шлёт второй пакет;
+//   [T15] реакция на уже просмотренное видимое сообщение и подтверждение раньше загрузки реакций
+//         гасятся; уход из беседы в окне дебаунса отправляет просмотренное (U-WR-03).
 // Ограничение: IntersectionObserver, фокус окна и реальная видимость — только в приложении
 // (UNVERIFIED до живой проверки Плана 33).
 //
@@ -483,6 +485,60 @@ async function runCases(overrides) {
   expect('T14', seenCalls().length === 1, `повтор уже отправленного: ${seenCalls().length}`);
   rt.stopChatRealtime();
   closeReactions();
+  // T15: реакция на уже просмотренное и не уходившее с экрана сообщение гасится (U-WR-03).
+  await openReactions();
+  rt.startChatRealtime();
+  H.reactions = [react(2)];
+  frame('reaction', fx.conversation.id);
+  await wait(30);
+  t.noteVisible(5, 1, 0);
+  t.evaluate(400);
+  H.reactions = [react(2), react(5)];
+  frame('reaction', fx.conversation.id);
+  await wait(30);
+  t.evaluate(500);
+  t.evaluate(900);
+  await wait(650);
+  expect(
+    'T15',
+    seenCalls().some((c) => c.args.messageIds.includes(105)),
+    `реакция на видимое сообщение не погашена: ${JSON.stringify(seenCalls().map((c) => c.args))}`,
+  );
+  rt.stopChatRealtime();
+  closeReactions();
+  // Подтверждение пришло раньше ответа im_reactions_unread при открытии беседы.
+  open();
+  H.reactions = [react(2), react(5)];
+  H.keepOnSeen = false;
+  let releaseO;
+  H.holdUnread = new Promise((r) => (releaseO = r));
+  const loading = rs.loadForConversation(fx.conversation.id);
+  t.setConfirmedListener(rs.noteConfirmed);
+  t.noteVisible(5, 1, 0);
+  t.evaluate(400);
+  releaseO();
+  await loading;
+  H.holdUnread = null;
+  t.evaluate(500);
+  t.evaluate(900);
+  await wait(650);
+  expect(
+    'T15',
+    seenCalls().some((c) => c.args.messageIds.includes(105)),
+    'подтверждение до загрузки реакций потеряно',
+  );
+  closeReactions();
+  // Уход из беседы в окне дебаунса отправляет просмотренное, а не теряет его.
+  await openReactions();
+  t.noteVisible(5, 1, 0);
+  t.evaluate(400);
+  closeReactions();
+  await wait(30);
+  expect(
+    'T15',
+    seenCalls().length === 1 && seenCalls()[0].args.messageIds.includes(105),
+    `уход из беседы потерял просмотренное: ${seenCalls().length}`,
+  );
   scoped.resetUserScoped();
   return bad;
 }
@@ -506,8 +562,8 @@ const MUTANTS = [
   {
     name: 'падение доли не перезапускает отсчёт',
     file: TRK,
-    from: '  if (ratio < READ_RATIO) since = null;\n  else if',
-    to: '  if (false) since = null;\n  else if',
+    from: '  if (ratio < READ_RATIO) {\n    since = null;',
+    to: '  if (false) {\n    since = null;',
     expect: 'T1',
   },
   {
@@ -583,8 +639,8 @@ const MUTANTS = [
   {
     name: 'пакет im_reactions_seen не отправляется',
     file: RSN,
-    from: "call('im_reactions_seen'",
-    to: "call('im_reactions_noop'",
+    from: "call('im_reactions_seen', { conversationId: id,",
+    to: "call('im_reactions_noop', { conversationId: id,",
     expect: 'T10',
   },
   {
@@ -621,6 +677,20 @@ const MUTANTS = [
     from: 'if (r.seq !== seq || sent.has(r.messageId)) continue;',
     to: 'if (r.seq !== seq) continue;',
     expect: 'T14',
+  },
+  {
+    name: 'просмотренное видимое не предлагается снова (U-WR-03)',
+    file: RSN,
+    from: '    reofferSeen(\n',
+    to: '    void reofferSeen;\n    [].push(\n',
+    expect: 'T15',
+  },
+  {
+    name: 'уход из беседы отбрасывает очередь реакций',
+    file: RSN,
+    from: '  if (flushQueued && leaving !== null && queued.size > 0) {',
+    to: '  if (false) {',
+    expect: 'T15',
   },
 ];
 

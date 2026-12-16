@@ -40,6 +40,12 @@ interface Candidate {
 }
 
 let candidates = new Map<number, Candidate>();
+/**
+ * Подтверждённо просмотренные seq, всё ещё на экране, с последней долей. IntersectionObserver
+ * не сообщает повторно об элементе, который не уходил с экрана, поэтому реакцию, пришедшую на уже
+ * просмотренное видимое сообщение, гасит повторное предложение отсюда (D-08, U-WR-03).
+ */
+let seenOnScreen = new Map<number, number>();
 let batcher: ReadBatcher | null = null;
 let visibleFlag = false;
 let focusedFlag = false;
@@ -66,6 +72,7 @@ function reset(flush: boolean): void {
   offResync?.();
   offResync = null;
   candidates = new Map();
+  seenOnScreen = new Map();
   seenAtHide = null;
   chatRead.conversationId = null;
   chatRead.dividerSeq = null;
@@ -126,13 +133,16 @@ export function noteVisible(seq: number, ratio: number, nowMs: number): void {
   if (chatRead.conversationId === null) return;
   const prev = candidates.get(seq);
   let since = prev?.since ?? null;
-  if (ratio < READ_RATIO) since = null;
-  else if (since === null && chatRead.foreground) since = nowMs;
+  if (ratio < READ_RATIO) {
+    since = null;
+    seenOnScreen.delete(seq);
+  } else if (since === null && chatRead.foreground) since = nowMs;
   candidates.set(seq, { ratio, since });
 }
 
 export function noteHidden(seq: number): void {
   candidates.delete(seq);
+  seenOnScreen.delete(seq);
 }
 
 /** Переводит созревшие кандидаты в прочитанные и передаёт максимум пакетировщику. */
@@ -146,6 +156,7 @@ export function evaluate(nowMs: number): void {
     if (readDecision(c.ratio, dwell, visibleFlag, focusedFlag)) {
       if (seq > max) max = seq;
       confirmed.push(seq);
+      seenOnScreen.set(seq, c.ratio);
       candidates.delete(seq);
     }
   }
@@ -153,6 +164,20 @@ export function evaluate(nowMs: number): void {
   if (max > chatRead.maxVisibleSeq) {
     chatRead.maxVisibleSeq = max;
     batcher.mark(max);
+  }
+}
+
+/**
+ * Снова предложить к просмотру seq, уже подтверждённые и не уходившие с экрана (например, на
+ * сообщение пришла реакция). Они проходят обычное решение — удержание при переднем плане — и
+ * доходят до слушателя подтверждений. Чужая беседа и то, чего на экране нет, игнорируются.
+ */
+export function reofferSeen(conversationId: number, seqs: Iterable<number>): void {
+  if (chatRead.conversationId !== conversationId) return;
+  for (const seq of seqs) {
+    const ratio = seenOnScreen.get(seq);
+    if (ratio === undefined || candidates.has(seq)) continue;
+    candidates.set(seq, { ratio, since: null });
   }
 }
 

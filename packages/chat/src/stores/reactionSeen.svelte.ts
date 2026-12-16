@@ -7,6 +7,7 @@
 import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
 import { getChatHost } from '../host';
 import { scheduleRefresh } from './conversations.svelte';
+import { reofferSeen } from './readTracker.svelte';
 import { subscribeFrames, subscribeResync } from './realtime.svelte';
 
 export interface ChatReactionItem {
@@ -34,7 +35,23 @@ const sent = new Set<number>();
 let offFrames: (() => void) | null = null;
 let offResync: (() => void) | null = null;
 
-function reset(): void {
+/**
+ * flushQueued — уход из беседы: просмотренное за последние 500 мс уходит сразу, как у прочтения
+ * (readTracker reset(true)); смена пользователя (flushQueued=false) очередь отбрасывает (U-WR-03).
+ */
+function reset(flushQueued = false): void {
+  const leaving = chatReactions.conversationId;
+  if (flushQueued && leaving !== null && queued.size > 0) {
+    const ids = [...queued].slice(0, MAX_BATCH);
+    getChatHost()
+      .call('im_reactions_seen', { conversationId: leaving, messageIds: ids })
+      .then(
+        () => scheduleRefresh(),
+        () => {
+          // Тихо: реакция останется непрочитанной до следующего просмотра.
+        },
+      );
+  }
   session += 1;
   if (timer !== null) clearTimeout(timer);
   timer = null;
@@ -48,11 +65,11 @@ function reset(): void {
   chatReactions.items = [];
 }
 
-registerUserScopedReset(reset);
+registerUserScopedReset(() => reset(false));
 
 /** Закрытие беседы: состояние сбрасывается. */
 export function resetReactions(): void {
-  reset();
+  reset(true);
 }
 
 async function fetchItems(conversationId: number): Promise<void> {
@@ -74,6 +91,12 @@ async function fetchItems(conversationId: number): Promise<void> {
       });
     }
     chatReactions.items = next;
+    // Реакция на сообщение, уже просмотренное и не уходившее с экрана, и подтверждение, пришедшее
+    // раньше этого ответа, иначе не дошли бы до noteConfirmed (D-08, U-WR-03).
+    reofferSeen(
+      conversationId,
+      next.map((r) => r.seq),
+    );
   } catch {
     // Сеть: повтор по следующему сигналу или ресинку.
   }
@@ -81,7 +104,7 @@ async function fetchItems(conversationId: number): Promise<void> {
 
 /** Загружает непрочитанные реакции беседы и подписывается на сигналы reaction и ресинк. */
 export async function loadForConversation(conversationId: number): Promise<void> {
-  reset();
+  reset(true);
   chatReactions.conversationId = conversationId;
   offFrames = subscribeFrames((f) => {
     if (f.type !== 'im_state_changed' || f.scope !== 'reaction') return;
