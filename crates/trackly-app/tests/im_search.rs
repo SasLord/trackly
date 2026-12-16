@@ -352,3 +352,29 @@ async fn im_search_dialog_title_is_peer_name() {
         );
     })
 }
+
+/// S-WR-05: запрос длиннее сниппета (до 200 знаков) не даёт подсветку за границей
+/// строки: `matchStart + matchLen` не больше длины сниппета в знаках.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn im_search_long_query_highlight_stays_inside_snippet() {
+    timed!(async {
+        let w = world().await;
+        let q = "тонер замена ".repeat(12).trim().to_string();
+        assert!(q.chars().count() > 120 && q.chars().count() <= 200);
+        let body = format!("{} {} {}", "а".repeat(200), q, "б".repeat(200));
+        send(&w, w.conv, &w.ck_i, "sr-0041", &body).await;
+        let (st, r) = search(&w, &w.ck_i, &q, None).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        let it = &r["items"][0];
+        let snippet_len = it["snippet"].as_str().unwrap().chars().count() as i64;
+        let (start, len) = (
+            it["matchStart"].as_i64().unwrap(),
+            it["matchLen"].as_i64().unwrap(),
+        );
+        assert!(len > 0, "{r}");
+        assert!(
+            start + len <= snippet_len,
+            "подсветка {start}+{len} за границей сниппета {snippet_len}: {r}"
+        );
+    })
+}

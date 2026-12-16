@@ -1876,7 +1876,6 @@ impl ImService {
                 repo.search_messages_on(&conn, user_id, &query, before_id, SEARCH_PAGE + 1)?;
             let has_more = hits.len() as i64 > SEARCH_PAGE;
             hits.truncate(SEARCH_PAGE as usize);
-            let needle = fold_name(&query);
             let mut items = Vec::with_capacity(hits.len());
             for h in hits {
                 let author_full_name = match h.author_user_id {
@@ -1890,7 +1889,7 @@ impl ImService {
                     Some(c) => c.title,
                     None => None,
                 };
-                let (snippet, match_start, match_len) = build_snippet(&h.body_text, &needle);
+                let (snippet, match_start, match_len) = build_snippet(&h.body_text, &query);
                 items.push(ImSearchItemDto {
                     message_id: h.message_id,
                     conversation_id: h.conversation_id,
@@ -2560,16 +2559,22 @@ const SEARCH_QUERY_MAX_CHARS: usize = 200;
 /// Длина сниппета в знаках (без многоточий).
 const SNIPPET_CHARS: usize = 120;
 
+/// Свёртка одного знака для поиска позиции: регистр и `ё=е`, ровно один знак на знак
+/// (у `İ` нижний регистр из двух знаков - берётся первый), чтобы позиции в свёртке и в
+/// оригинале совпадали.
+fn fold_char(c: char) -> char {
+    fold_name(&c.to_string()).chars().next().unwrap_or(c)
+}
+
 /// Сниппет вокруг первого совпадения и позиция совпадения в знаках сниппета.
-/// Совпадение ищется по свёртке (`fold_name`) посимвольно, но сниппет режется по
-/// ОРИГИНАЛЬНОМУ тексту: свёртка `ё=е` и регистра длину в знаках не меняет.
-fn build_snippet(body: &str, needle_folded: &str) -> (String, i64, i64) {
+/// Совпадение ищется по посимвольной свёртке ([`fold_char`]) и текста, и запроса
+/// (S-WR-05: целиковая свёртка запроса расходилась с текстом на знаках вроде `İ`),
+/// а сниппет режется по ОРИГИНАЛЬНОМУ тексту. Подсветка не выходит за сниппет:
+/// при запросе длиннее сниппета `match_len` обрезается до его конца.
+fn build_snippet(body: &str, query: &str) -> (String, i64, i64) {
     let chars: Vec<char> = body.chars().collect();
-    let folded: Vec<char> = chars
-        .iter()
-        .map(|c| fold_name(&c.to_string()).chars().next().unwrap_or(*c))
-        .collect();
-    let needle: Vec<char> = needle_folded.chars().collect();
+    let folded: Vec<char> = chars.iter().map(|c| fold_char(*c)).collect();
+    let needle: Vec<char> = query.chars().map(fold_char).collect();
     let pos = if needle.is_empty() || needle.len() > folded.len() {
         None
     } else {
@@ -2597,7 +2602,8 @@ fn build_snippet(body: &str, needle_folded: &str) -> (String, i64, i64) {
     if pos.is_none() {
         return (snippet, 0, 0);
     }
-    (snippet, offset as i64, len as i64)
+    let shown = len.min(to.saturating_sub(start));
+    (snippet, offset as i64, shown as i64)
 }
 
 #[cfg(test)]
@@ -2618,6 +2624,23 @@ mod search_snippet_tests {
         assert!(s.starts_with('…') && s.ends_with('…'));
         let m: String = s.chars().skip(st as usize).take(len as usize).collect();
         assert_eq!(m, "тонер");
+    }
+
+    #[test]
+    fn query_longer_than_snippet_is_clamped_to_snippet() {
+        let q = "в".repeat(150);
+        let body = format!("{}{}{}", "а".repeat(300), q, "б".repeat(300));
+        let (s, st, len) = build_snippet(&body, &q);
+        assert!(len > 0);
+        assert!(st + len <= s.chars().count() as i64, "{st}+{len}");
+    }
+
+    #[test]
+    fn dotted_capital_i_is_found_per_char() {
+        let (s, st, len) = build_snippet("Город İstanbul", "İstanbul");
+        assert_eq!((s.as_str(), st, len), ("Город İstanbul", 6, 8));
+        let (_, st, len) = build_snippet("Город İstanbul", "istanbul");
+        assert_eq!((st, len), (6, 8));
     }
 
     #[test]
