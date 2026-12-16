@@ -66,7 +66,7 @@ export interface NotifierDeps {
 interface Cursor {
   rev: number;
   lastSeq: number;
-  /** Беседа появилась после базовой загрузки: из ответа берётся только «добавили». */
+  /** Беседа появилась после базовой загрузки: новое — всё после курсора прочтения + «добавили». */
   fresh: boolean;
 }
 
@@ -323,21 +323,27 @@ function handleEntry(entry: unknown): void {
   let maxRev = cur.rev;
   let maxSeq = cur.lastSeq;
   if (cur.fresh) {
-    for (const m of msgs) {
+    // Беседа впервые видна уведомителю (новый диалог, меня добавили в комнату): новым считается
+    // всё чужое после серверного курсора прочтения. История до входа уже прочитана сервером
+    // (курсор ставится на строку «добавили»), сама строка «добавили» — повод всегда (U-CR-01).
+    const readTo = Math.max(known.lastReadSeq ?? 0, conv.lastReadSeq ?? 0);
+    for (const m of [...msgs].sort((x, y) => x.seq - y.seq)) {
       maxRev = Math.max(maxRev, m.rev);
       maxSeq = Math.max(maxSeq, m.seq);
-      if (m.attention === 'added' && !m.isOwn && m.authorUserId !== me && !m.deleted) {
-        raise({
-          event: 'added',
-          attention: 'added',
-          conv: known,
-          convId: conv.id,
-          item: messageItem('added', known, m),
-          seq: m.seq,
-          id: m.id,
-          reaction: false,
-        });
-      }
+      if (m.deleted || m.isOwn || (me !== null && m.authorUserId === me)) continue;
+      const added = m.attention === 'added';
+      if (!added && m.seq <= readTo) continue;
+      const event: NotifyEvent = added ? 'added' : 'message';
+      raise({
+        event,
+        attention: m.attention ?? null,
+        conv: known,
+        convId: conv.id,
+        item: messageItem(event, known, m),
+        seq: m.seq,
+        id: m.id,
+        reaction: false,
+      });
     }
     cur.rev = Math.max(maxRev, conv.lastRev ?? 0);
     cur.lastSeq = Math.max(maxSeq, conv.lastSeq ?? 0);

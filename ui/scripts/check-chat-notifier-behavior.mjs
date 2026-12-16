@@ -13,7 +13,8 @@
 //   [K5]  рост lastReadSeq снимает карточку (D-12);  [K6] удаление снимает (D-13);
 //   [K7]  правка обновляет текст без звука;
 //   [K8]  правка с attentionRev больше курсора — edit_mention, без — нет;
-//   [K9]  новая беседа: только строка «добавили», остальное не показывается;
+//   [K9]  новая беседа: «добавили» + чужое после курсора прочтения (упоминание, первое
+//         сообщение нового диалога); история до входа — нет (U-CR-01);
 //   [K10] реакция: карточка с эмодзи; заглушённая — нет; reactions=false — карточки нет, но счёт
 //         бесед считает (D-31); пропавшая реакция снимает карточку;
 //   [K11] ресинк: 5 сообщений в 2 беседах + упоминание → одна сводка {5,2} и карточка упоминания,
@@ -281,11 +282,13 @@ async function runCases(overrides) {
   await settle();
   expect('K8', stack().length === 0, 'правка без нового упоминания дала карточку');
 
-  // K9
+  // K9: новая беседа. Комната, куда меня добавили: история до входа прочитана сервером (курсор
+  // на строке «добавили»), сама строка — карточка added, упоминание после входа — карточка и звук
+  // call (U-CR-01).
   await fresh([conv(1)]);
-  cs.chatConversations.list = [conv(1), conv(9, { lastSeq: 3, lastRev: 3, lastReadSeq: 0 })];
+  cs.chatConversations.list = [conv(1), conv(9, { lastSeq: 3, lastRev: 3, lastReadSeq: 2 })];
   H.syncImpl = async () =>
-    syncReply(conv(9, { lastSeq: 3, lastRev: 3 }), [
+    syncReply(conv(9, { lastSeq: 3, lastRev: 3, lastReadSeq: 2 }), [
       msg(1, { conversationId: 9 }),
       msg(2, {
         conversationId: 9,
@@ -293,18 +296,46 @@ async function runCases(overrides) {
         attention: 'added',
         authorFullName: 'Сидоров С.С.',
       }),
-      msg(3, { conversationId: 9 }),
+      msg(3, { conversationId: 9, attention: 'mention', attentionRev: 3 }),
     ]);
   await settle();
   const sy9 = H.calls.find((c) => c.n === 'im_sync');
   expect('K9', sy9 && sy9.a.cursors[0].rev === 0, `курсор новой беседы: ${JSON.stringify(sy9?.a)}`);
-  expect('K9', stack().length === 1 && stack()[0].kind === 'added', `карточек: ${stack().length}`);
+  expect(
+    'K9',
+    stack().length === 2 && stack()[0]?.kind === 'added' && stack()[1]?.kind === 'mention',
+    `карточки: ${stack().map((i) => i.kind)}`,
+  );
   expect('K9', stack()[0]?.addedBy === 'Сидоров С.С.', `кто добавил: ${stack()[0]?.addedBy}`);
+  expect('K9', H.sounds.includes('call'), `звук упоминания: ${H.sounds}`);
   H.sounds.length = 0;
   H.syncImpl = async () => syncReply(conv(9, { lastSeq: 4 }), [msg(4, { conversationId: 9 })]);
   changed(9);
   await settle();
-  expect('K9', stack().length === 2, `следующее сообщение не показано: ${stack().length}`);
+  expect('K9', stack().length === 3, `следующее сообщение не показано: ${stack().length}`);
+  // Новый диалог: первое сообщение нового собеседника — карточка и звук (строки «добавили» нет).
+  await fresh([conv(1)]);
+  cs.chatConversations.list = [
+    conv(1),
+    conv(10, {
+      kind: 'dialog',
+      peerFullName: 'Петров П.П.',
+      lastSeq: 1,
+      lastRev: 1,
+      lastReadSeq: 0,
+    }),
+  ];
+  H.syncImpl = async () =>
+    syncReply(conv(10, { kind: 'dialog', lastSeq: 1, lastRev: 1, lastReadSeq: 0 }), [
+      msg(1, { id: 201, conversationId: 10 }),
+    ]);
+  await settle();
+  expect(
+    'K9',
+    stack().length === 1 && stack()[0]?.kind === 'message' && stack()[0]?.convKind === 'dm',
+    `первое сообщение нового диалога: ${stack().map((i) => i.kind)}`,
+  );
+  expect('K9', H.sounds.length === 1 && H.sounds[0] === 'normal', `звук диалога: ${H.sounds}`);
 
   // K10
   const react = (o = {}) => ({
@@ -501,6 +532,20 @@ const MUTANTS = [
     from: 'const folded = foldBurst(notifyState.items, item);',
     to: 'const folded = [...notifyState.items, item];',
     expect: 'K13',
+  },
+  {
+    name: 'новая беседа: только «добавили» (U-CR-01)',
+    file: NF,
+    from: 'if (!added && m.seq <= readTo) continue;',
+    to: 'if (!added) continue;',
+    expect: 'K9',
+  },
+  {
+    name: 'новая беседа: история до входа не отсекается курсором',
+    file: NF,
+    from: 'if (!added && m.seq <= readTo) continue;',
+    to: 'if (!added && m.seq < 0) continue;',
+    expect: 'K9',
   },
 ];
 
