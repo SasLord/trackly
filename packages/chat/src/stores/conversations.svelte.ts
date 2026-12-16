@@ -6,6 +6,8 @@
 // отключения собеседника.
 import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
 import { getChatHost } from '../host';
+import { unreadConvCount, type NotifyConvLike } from '../policies/notifyBadge';
+import { showChatToast } from '../toast.svelte';
 import type { ImConversation, ImFrame } from '../types';
 import {
   startChatRealtime,
@@ -57,14 +59,25 @@ function isConversation(c: unknown): c is ImConversation {
   );
 }
 
-/** Сумма unreadCount с сервера; открытая беседа не мигает бейджем. */
+/**
+ * Число бесед с непрочитанным по политике unreadConvCount (D-23), не сумма сообщений;
+ * открытая беседа не считается.
+ */
 export function unreadTotal(): number {
-  let sum = 0;
-  for (const c of chatConversations.list) {
-    if (c.id === chatConversations.openId) continue;
-    sum += c.unreadCount;
-  }
-  return sum;
+  return unreadConvCount(
+    chatConversations.list.map(toNotifyConv),
+    chatConversations.openId,
+  );
+}
+
+function toNotifyConv(c: ImConversation): NotifyConvLike {
+  return {
+    id: c.id,
+    muted: c.muted === true,
+    unreadCount: c.unreadCount,
+    unreadMentionCount: c.unreadMentionCount ?? 0,
+    unreadReactionCount: c.unreadReactionCount ?? 0,
+  };
 }
 
 /** Открытая беседа исключается из суммарного счётчика; unreadCount беседы не меняется. */
@@ -121,6 +134,36 @@ export function upsertConversation(dto: unknown): void {
   }
 }
 
+export const MUTE_ERROR_TEXT = 'Не удалось изменить уведомления беседы. Повторите попытку.';
+
+/**
+ * Заглушение беседы: значение меняется оптимистично; при ошибке сервера откатывается и
+ * показывается тост. Ответ im_mute (сводка беседы) применяется, иначе список перечитывается.
+ */
+export async function setConversationMuted(id: number, muted: boolean): Promise<void> {
+  const i = chatConversations.list.findIndex((c) => c.id === id);
+  const prev = i < 0 ? undefined : chatConversations.list[i].muted;
+  if (i >= 0) {
+    const next = chatConversations.list.slice();
+    next[i] = { ...next[i], muted };
+    chatConversations.list = next;
+  }
+  try {
+    const res = await getChatHost().call('im_mute', { conversationId: id, muted });
+    const dto = (res as { conversation?: unknown } | null)?.conversation ?? res;
+    if (isConversation(dto)) upsertConversation(dto);
+    else scheduleRefresh();
+  } catch {
+    const j = chatConversations.list.findIndex((c) => c.id === id);
+    if (j >= 0) {
+      const next = chatConversations.list.slice();
+      next[j] = { ...next[j], muted: prev };
+      chatConversations.list = next;
+    }
+    showChatToast('error', MUTE_ERROR_TEXT);
+  }
+}
+
 /** Подписчик сигнала prefs (оформление); возвращает отписку. */
 export function onPrefsSignal(handler: () => void): () => void {
   prefsHandlers.add(handler);
@@ -145,6 +188,8 @@ function handleFrame(frame: ImFrame): void {
   switch (frame.scope) {
     case 'read':
     case 'list':
+    case 'mute':
+    case 'reaction':
       scheduleRefresh();
       break;
     case 'draft':

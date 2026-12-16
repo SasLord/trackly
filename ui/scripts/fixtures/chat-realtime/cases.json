@@ -21,6 +21,16 @@
       "expect": "none"
     },
     {
+      "name": "state mute",
+      "frame": { "type": "im_state_changed", "conversationId": 5, "scope": "mute" },
+      "expect": "refresh"
+    },
+    {
+      "name": "state reaction",
+      "frame": { "type": "im_state_changed", "conversationId": 5, "scope": "reaction" },
+      "expect": "refresh"
+    },
+    {
       "name": "state read",
       "frame": { "type": "im_state_changed", "conversationId": 5, "scope": "read" },
       "expect": "refresh"

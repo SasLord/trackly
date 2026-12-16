@@ -5,7 +5,7 @@
 // Данные кадров — fixtures/chat-realtime/cases.json (вымышленные).
 //
 // Кейсы:
-//   [R1] im_list -> список в порядке сервера, unreadTotal = сумма unreadCount, loaded;
+//   [R1] im_list -> список в порядке сервера, unreadTotal = число бесед с непрочитанным (D-23), loaded;
 //   [R2] кадры из фикстуры: refresh / draft / prefs / none; im_changed с rev не больше известного
 //        перечитывает (GWR-01); серия из 5 кадров — один запрос (дебаунс);
 //   [R3] беседа, пропавшая из ответа, исчезает (без слияния); не-массив/без conversations не затирает;
@@ -15,6 +15,8 @@
 //   [R7] scope=draft вызывает im_draft_list (стор черновиков) и не вызывает im_list; scope=read — наоборот.
 //   [R8] бейдж вне экрана чата: кадр im_changed без ChatShell перечитывает im_list, число меняется;
 //        после остановки бейджа подписки сняты (CR-02);
+//   [R10] заглушение: unreadTotal по политике (muted без @ не считается, реакция считается),
+//        оптимистичный muted, откат с тостом при ошибке im_mute;
 //   [R9] непрерывная серия сигналов перечитывает список не позже REFRESH_MAX_WAIT_MS.
 //
 // Usage: node scripts/check-chat-realtime.mjs [--selftest]
@@ -86,7 +88,7 @@ async function runCases(overrides) {
   await until(() => s.loaded);
   expect('R1', s.loaded === true, 'loaded не выставлен');
   expect('R1', s.list.map((x) => x.id).join() === '2,1,3', `порядок: ${s.list.map((x) => x.id)}`);
-  expect('R1', c.unreadTotal() === 7, `unreadTotal = ${c.unreadTotal()}, ожидалось 7`);
+  expect('R1', c.unreadTotal() === 2, `unreadTotal = ${c.unreadTotal()}, ожидалось 2`);
   stop2();
   expect('R5', H.ws.size === 1, 'вложенный stop снял подписку раньше времени');
 
@@ -168,13 +170,64 @@ async function runCases(overrides) {
   H.list = [conv(2, 3), conv(3, 4)];
   await c.loadConversations();
   c.setOpenConversation(3);
-  expect('R6', c.unreadTotal() === 3, `сумма при открытой беседе: ${c.unreadTotal()}`);
+  expect('R6', c.unreadTotal() === 1, `счёт при открытой беседе: ${c.unreadTotal()}`);
   expect(
     'R6',
     s.list.find((x) => x.id === 3).unreadCount === 4,
     'unreadCount открытой беседы изменён',
   );
   c.setOpenConversation(null);
+
+  // R10: заглушение и счёт бесед (D-23, D-04, D-31)
+  const mk = (id, unread, extra) => ({ ...conv(id, unread), ...extra });
+  H.list = [
+    mk(11, 4, { muted: true }),
+    mk(12, 4, { muted: true, unreadMentionCount: 1 }),
+    mk(13, 0, { unreadReactionCount: 2 }),
+    mk(14, 0, { muted: true, unreadReactionCount: 2 }),
+    mk(15, 9),
+  ];
+  await c.loadConversations();
+  expect('R10', c.unreadTotal() === 3, `счёт бесед с заглушёнными: ${c.unreadTotal()}, ожидалось 3`);
+  const toastMod = await import(pkgUrl('chat', 'toast.svelte.ts'));
+  const mutes = [];
+  H.reply = async (name, a) => {
+    H.calls.push(name);
+    if (name === 'im_mute') {
+      mutes.push(a);
+      await new Promise((r) => setTimeout(r, 30));
+      throw new Error('boom');
+    }
+    return { conversations: H.list };
+  };
+  const pendingMute = c.setConversationMuted(15, true);
+  expect('R10', s.list.find((x) => x.id === 15).muted === true, 'заглушение не оптимистично');
+  await pendingMute;
+  expect('R10', s.list.find((x) => x.id === 15).muted !== true, 'при ошибке muted не откатился');
+  expect(
+    'R10',
+    mutes.length === 1 && mutes[0].conversationId === 15 && mutes[0].muted === true,
+    `аргументы im_mute: ${JSON.stringify(mutes)}`,
+  );
+  expect(
+    'R10',
+    toastMod.chatToasts.items.some(
+      (t) => t.text === 'Не удалось изменить уведомления беседы. Повторите попытку.',
+    ),
+    'нет тоста об ошибке заглушения',
+  );
+  H.reply = async (name) => {
+    H.calls.push(name);
+    return name === 'im_mute' ? {} : { conversations: H.list };
+  };
+  await c.setConversationMuted(15, true);
+  expect('R10', s.list.find((x) => x.id === 15).muted === true, 'успешное заглушение потеряно');
+  await settle();
+  H.list = [conv(2, 3), conv(3, 4)];
+  H.reply = async (name) => {
+    H.calls.push(name);
+    return { conversations: H.list };
+  };
 
   // R5: ресинк
   const r0 = lists();
@@ -222,10 +275,10 @@ async function runCases(overrides) {
   H.list = [conv(2, 1)];
   badge.startChatBadge();
   await until(() => badge.chatUnreadTotal() === 1);
-  H.list = [conv(2, 5)];
+  H.list = [conv(2, 5), conv(3, 1)];
   emit({ type: 'im_changed', conversationId: 2, rev: 9 });
   await settle();
-  expect('R8', badge.chatUnreadTotal() === 5, `бейдж после сигнала: ${badge.chatUnreadTotal()}`);
+  expect('R8', badge.chatUnreadTotal() === 2, `бейдж после сигнала: ${badge.chatUnreadTotal()}`);
   // R9
   const m0 = lists();
   const t9 = Date.now();
@@ -311,6 +364,27 @@ const MUTANTS = [
       ['  stopList = startChatConversations();', '  void loadConversations();'],
     ],
     expect: 'R8',
+  },
+  {
+    name: 'нет отката при ошибке заглушения',
+    file: CONV_REL,
+    from: '      next[j] = { ...next[j], muted: prev };',
+    to: '      next[j] = { ...next[j], muted };',
+    expect: 'R10',
+  },
+  {
+    name: 'счёт бесед — снова сумма сообщений',
+    file: CONV_REL,
+    from: '  return unreadConvCount(',
+    to: '  return chatConversations.list.reduce((a, x) => a + x.unreadCount, 0) + 0 * unreadConvCount(',
+    expect: 'R1',
+  },
+  {
+    name: 'сигнал mute не перечитывает список',
+    file: CONV_REL,
+    from: "    case 'mute':\n",
+    to: '',
+    expect: 'R2',
   },
   {
     name: 'ожидание без предела',
