@@ -204,6 +204,25 @@ impl LinkHttp {
         Self::classify(resp).await
     }
 
+    /// Как `get_stream`, плюс заголовок `Range` (вложения: просмотр видео/PDF по частям).
+    pub async fn get_stream_range(
+        &self,
+        path_and_query: &str,
+        total_timeout: Duration,
+        range: Option<&str>,
+    ) -> Result<Response, HttpError> {
+        let mut req = self
+            .with_device(self.client.get(self.url(path_and_query)?))
+            .timeout(total_timeout);
+        if let Some(r) = range {
+            let v = HeaderValue::from_str(r).map_err(|_| HttpError::Decode)?;
+            req = req.header(reqwest::header::RANGE, v);
+        }
+        self.probe.clear();
+        let resp = req.send().await.map_err(|e| self.map_transport(e))?;
+        Self::classify(resp).await
+    }
+
     /// Сырой JSON-вызов для прокси webview: тело ошибки сохраняется целиком (code, message,
     /// details), `timeout` переопределяет обычные 10 с. Статус 2xx без тела даёт `Null`.
     pub async fn post_json_raw(

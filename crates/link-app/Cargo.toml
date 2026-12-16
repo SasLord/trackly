@@ -45,6 +45,7 @@ tracing = { workspace = true }
 zeroize = { workspace = true }
 base64 = { workspace = true }
 thiserror = { workspace = true }
+percent-encoding = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store = "1.1"

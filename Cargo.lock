@@ -3674,6 +3674,7 @@ dependencies = [
  "futures-util",
  "keyring-core",
  "link-proto",
+ "percent-encoding",
  "rcgen",
  "reqwest 0.13.5",
  "rustls",
