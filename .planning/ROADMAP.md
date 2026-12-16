@@ -907,7 +907,7 @@ Plans:
 
 **Depends on**: Phase 44, Phase 48 (минимум; для полного набора — Phase 50)
 
-**Requirements**: ALR-01, ALR-02, ALR-03, ALR-04, ALR-05, ALR-06, ALR-07, LNK-12, LNK-01 (остаток: общие пакеты в Link), LNK-09 (остаток: догрузка после сна)
+**Requirements**: ALR-01, ALR-02, ALR-03, ALR-04, ALR-05, ALR-06, ALR-07, ALR-08, ALR-09, ALR-10, ALR-11, LNK-12, LNK-01 (остаток: общие пакеты в Link), LNK-09 (остаток: догрузка после сна)
 
 **Входные условия (из промежуточного аудита v1.5, 2026-12-10)**: (1) CRIT-2 / LNK-01 — в `link-app` команда-прокси к `/api/v1/*` поверх `LinkHttp` с закреплённым отпечатком (CSP `connect-src` fetch к серверу не пускает); Tauri-ветка `packages/transport/src/client.ts` в режиме Link идёт через неё; `link-ui` подключает `@trackly/transport` и `@trackly/chat` (ChatHost уже внедряемый). (2) CRIT-2 — у `packages/attachments` внедряемый хост транспорта, как ChatHost: сейчас `api.ts` жёстко завязан на `apiCall`, raw-invoke `attachments_upload` и схему `trackly-att`. (3) CRIT-1 / LNK-09, DLV-01 — `link-ui` слушает `trackly-event`/`trackly-resync` (их шлёт `crates/link-app/src/runtime.rs`), после сна/переподключения вызывает `im_sync` по курсорам бесед; сценарий «доменный ПК → сон → догрузка» проходит живьём. (4) LNK-12 — `link_prefs_set` получает потребителя; Link подписан на `im_state_changed{scope:'prefs'}`, а не только читает оформление на `connected`. (5) G-11 Фазы 49 (перенос) — в `link-ui` задать `ChatHost.openPath = revealPath` (команда `link_reveal_path` из 49-32) с `openPathLabel` «Открыть в Проводнике» и повторить живую проверку R-19 в чате Link.
 
