@@ -16,7 +16,8 @@
 //   [R8] бейдж вне экрана чата: кадр im_changed без ChatShell перечитывает im_list, число меняется;
 //        после остановки бейджа подписки сняты (CR-02);
 //   [R10] заглушение: unreadTotal по политике (muted без @ не считается, реакция считается),
-//        оптимистичный muted, откат с тостом при ошибке im_mute;
+//        оптимистичный muted, откат с тостом при ошибке im_mute; ошибка раннего запроса при
+//        быстрых переключениях не перетирает значение последнего (U-WR-04);
 //   [R9] непрерывная серия сигналов перечитывает список не позже REFRESH_MAX_WAIT_MS.
 //
 // Usage: node scripts/check-chat-realtime.mjs [--selftest]
@@ -232,6 +233,34 @@ async function runCases(overrides) {
   await c.setConversationMuted(15, true);
   expect('R10', s.list.find((x) => x.id === 15).muted === true, 'успешное заглушение потеряно');
   await settle();
+  // Быстрые переключения: ошибка первого запроса не перетирает значение последнего (U-WR-04).
+  H.list = H.list.map((x) => (x.id === 15 ? { ...x, muted: false } : x));
+  await c.loadConversations();
+  let muteN = 0;
+  H.reply = async (name, a) => {
+    H.calls.push(name);
+    if (name === 'im_mute') {
+      muteN += 1;
+      if (muteN === 1) {
+        await new Promise((r) => setTimeout(r, 40));
+        throw new Error('boom');
+      }
+      await new Promise((r) => setTimeout(r, 5));
+      H.list = H.list.map((x) => (x.id === 15 ? { ...x, muted: a.muted } : x));
+      return {};
+    }
+    return { conversations: H.list };
+  };
+  const m1 = c.setConversationMuted(15, true);
+  await c.setConversationMuted(15, false);
+  await c.setConversationMuted(15, true);
+  await m1;
+  expect(
+    'R10',
+    s.list.find((x) => x.id === 15).muted === true,
+    'ошибка раннего im_mute откатила значение позднего',
+  );
+  await settle();
   H.list = [conv(2, 3), conv(3, 4)];
   H.reply = async (name) => {
     H.calls.push(name);
@@ -401,6 +430,13 @@ const MUTANTS = [
     from: 'Math.min(REFRESH_DEBOUNCE_MS, left)',
     to: 'REFRESH_DEBOUNCE_MS',
     expect: 'R9',
+  },
+  {
+    name: 'откат по устаревшему запросу im_mute (U-WR-04)',
+    file: CONV_REL,
+    from: '    if (latest() && j >= 0 && chatConversations.list[j].muted === muted) {',
+    to: '    if (j >= 0) {',
+    expect: 'R10',
   },
 ];
 

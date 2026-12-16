@@ -133,11 +133,21 @@ export function upsertConversation(dto: unknown): void {
 
 export const MUTE_ERROR_TEXT = 'Не удалось изменить уведомления беседы. Повторите попытку.';
 
+/** Номер последнего запроса im_mute по беседе: ответ и откат применяет только последний (U-WR-04). */
+const muteReq = new Map<number, number>();
+let muteSeq = 0;
+
 /**
  * Заглушение беседы: значение меняется оптимистично; при ошибке сервера откатывается и
  * показывается тост. Ответ im_mute (сводка беседы) применяется, иначе список перечитывается.
+ * Ответ или ошибка более раннего запроса (быстрое «заглушить → включить») не трогают значение,
+ * выставленное более поздним; откат пишет прежнее значение, только если в списке всё ещё наше
+ * оптимистичное (его не перезаписало перечитывание scope=mute), и сверяется с сервером.
  */
 export async function setConversationMuted(id: number, muted: boolean): Promise<void> {
+  const req = ++muteSeq;
+  muteReq.set(id, req);
+  const latest = () => muteReq.get(id) === req;
   const i = chatConversations.list.findIndex((c) => c.id === id);
   const prev = i < 0 ? undefined : chatConversations.list[i].muted;
   if (i >= 0) {
@@ -148,15 +158,16 @@ export async function setConversationMuted(id: number, muted: boolean): Promise<
   try {
     const res = await getChatHost().call('im_mute', { conversationId: id, muted });
     const dto = (res as { conversation?: unknown } | null)?.conversation ?? res;
-    if (isConversation(dto)) upsertConversation(dto);
+    if (latest() && isConversation(dto)) upsertConversation(dto);
     else scheduleRefresh();
   } catch {
     const j = chatConversations.list.findIndex((c) => c.id === id);
-    if (j >= 0) {
+    if (latest() && j >= 0 && chatConversations.list[j].muted === muted) {
       const next = chatConversations.list.slice();
       next[j] = { ...next[j], muted: prev };
       chatConversations.list = next;
     }
+    scheduleRefresh();
     showChatToast('error', MUTE_ERROR_TEXT);
   }
 }
