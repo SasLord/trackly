@@ -192,7 +192,7 @@
             aria-current={chatCurrent ? 'page' : undefined}
           >
             <span>Чат</span>
-            <UnreadBadge count={chatUnreadTotal()} label="Непрочитанных сообщений" />
+            <UnreadBadge count={chatUnreadTotal()} label="Бесед с непрочитанным" />
           </a>
         {/if}
       </nav>

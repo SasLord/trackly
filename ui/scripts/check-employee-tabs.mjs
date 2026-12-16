@@ -202,7 +202,7 @@ async function selftest() {
       'бейдж чата вне ссылки',
       mutate(
         layoutSrc,
-        '<UnreadBadge count={chatUnreadTotal()} label="Непрочитанных сообщений" />',
+        '<UnreadBadge count={chatUnreadTotal()} label="Бесед с непрочитанным" />',
         '',
         'chat-badge',
       ),
@@ -212,7 +212,7 @@ async function selftest() {
       mutate(
         mutate(
           layoutSrc,
-          '<UnreadBadge count={chatUnreadTotal()} label="Непрочитанных сообщений" />',
+          '<UnreadBadge count={chatUnreadTotal()} label="Бесед с непрочитанным" />',
           '',
           'chat-badge2',
         ),

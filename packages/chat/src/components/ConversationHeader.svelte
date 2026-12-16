@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import Avatar from '@trackly/link-design/Avatar.svelte';
+  import Icon from '@trackly/link-design/Icon.svelte';
   import { pluralizeRu } from '@trackly/kit/utils/pluralize';
   import type { ImConversation } from '../types';
 
@@ -36,7 +37,11 @@
 <header class="head">
   <Avatar kind={isRoom ? 'room' : 'person'} name={title} id={avatarId} size={32} />
   <div class="txt">
-    <h2 class="title">{title}</h2>
+    <h2 class="title">
+      {#if conversation.muted}<span class="mute" title="Уведомления беседы отключены"
+          ><Icon name="bell-off" size={14} /></span
+        >{/if}{title}
+    </h2>
     {#if onsubtitle && isRoom}
       <button type="button" class="sub link" onclick={onsubtitle}>{subtitle}</button>
     {:else}
@@ -74,6 +79,13 @@
     font-weight: 600;
     line-height: 20px;
     color: var(--lk-text);
+  }
+
+  .mute {
+    display: inline-flex;
+    vertical-align: -2px;
+    margin-right: 4px;
+    color: var(--lk-text-2);
   }
 
   .sub {

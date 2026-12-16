@@ -32,7 +32,7 @@ export function stopChatBadge(): void {
   stopList = null;
 }
 
-/** Суммарное число непрочитанных (открытая беседа не считается). */
+/** Число бесед с непрочитанным по политике unreadConvCount (D-23), не сумма сообщений; открытая беседа не считается. */
 export function chatUnreadTotal(): number {
   return unreadTotal();
 }

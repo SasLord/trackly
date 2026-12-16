@@ -3,6 +3,7 @@
   import Icon from '@trackly/link-design/Icon.svelte';
   import { getChatHost } from '../host';
   import { listTime } from '../policies/dates';
+  import { rowBadges } from '../policies/notifyBadge';
   import { previewLine } from '../policies/preview';
   import type { ImConversation } from '../types';
 
@@ -40,6 +41,25 @@
       : '',
   );
   const unread = $derived(conversation.unreadCount);
+  const muted = $derived(conversation.muted === true);
+  const badges = $derived(
+    rowBadges({
+      id: conversation.id,
+      muted,
+      unreadCount: conversation.unreadCount,
+      unreadMentionCount: conversation.unreadMentionCount ?? 0,
+      unreadReactionCount: conversation.unreadReactionCount ?? 0,
+    }),
+  );
+  // Хвост подписи строки: что скрыто за значками.
+  const ariaTail = $derived(
+    (muted ? ', уведомления отключены' : '') +
+      (badges.mention ? ', вас упомянули' : '') +
+      (badges.reaction ? ', новая реакция на ваше сообщение' : ''),
+  );
+  const ariaLabel = $derived(
+    `${title}${unread > 0 ? `, непрочитанных: ${unread}` : ''}${ariaTail}`,
+  );
 </script>
 
 <button
@@ -48,6 +68,7 @@
   class:selected
   role="option"
   aria-selected={selected}
+  aria-label={ariaTail ? ariaLabel : undefined}
   data-conv={conversation.id}
   onclick={() => onopen(conversation)}
   oncontextmenu={(e) => {
@@ -61,6 +82,7 @@
     <Avatar kind={isRoom ? 'room' : 'person'} name={title} id={avatarId} size={32} />
   </span>
   <span class="name">
+    {#if muted}<span class="mute-ic"><Icon name="bell-off" size={12} /></span>{/if}
     <span class="t">{title}</span>
     {#if peerDisabled}<span class="sfx">· отключён</span>{/if}
     {#if conversation.archived}<span class="sfx">· архив</span>{/if}
@@ -74,8 +96,24 @@
     <span class="pt" class:it={preview.italic}>{preview.prefix}{preview.text}</span>
   </span>
   <span class="cnt-w">
+    {#if badges.reaction}
+      <span
+        class="bdg react"
+        class:bdg--mute={badges.reactionMuted}
+        title="Новая реакция на ваше сообщение"><Icon name="heart" size={12} /></span
+      >
+    {/if}
+    {#if badges.mention}
+      <span class="bdg at" title="Вас упомянули">@</span>
+    {/if}
     {#if unread > 0}
-      <span class="cnt" aria-label="Непрочитанных: {unread}">{unread > 99 ? '99+' : unread}</span>
+      <span
+        class="cnt"
+        class:cnt--mute={badges.countMuted}
+        aria-label={muted
+          ? `Непрочитанных: ${unread}, уведомления отключены`
+          : `Непрочитанных: ${unread}`}>{unread > 99 ? '99+' : unread}</span
+      >
     {/if}
   </span>
 </button>
@@ -182,7 +220,44 @@
   }
 
   .cnt-w {
+    display: flex;
+    align-items: center;
+    gap: 4px;
     justify-self: end;
+  }
+
+  .mute-ic {
+    flex: none;
+    display: inline-flex;
+    color: var(--lk-side-text-2);
+  }
+
+  .bdg {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: var(--lk-accent);
+    color: var(--lk-on-accent);
+    font: 600 12px/20px var(--lk-font);
+  }
+
+  .bdg--mute {
+    background: var(--lk-sunken);
+    color: var(--lk-text-2);
+    border: 1px solid var(--lk-border);
+    box-sizing: border-box;
+  }
+
+  .cnt--mute {
+    background: var(--lk-sunken);
+    color: var(--lk-text-2);
+    border: 1px solid var(--lk-border);
+    box-sizing: border-box;
+    line-height: 18px;
   }
 
   .cnt {

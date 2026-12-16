@@ -64,10 +64,7 @@ function isConversation(c: unknown): c is ImConversation {
  * открытая беседа не считается.
  */
 export function unreadTotal(): number {
-  return unreadConvCount(
-    chatConversations.list.map(toNotifyConv),
-    chatConversations.openId,
-  );
+  return unreadConvCount(chatConversations.list.map(toNotifyConv), chatConversations.openId);
 }
 
 function toNotifyConv(c: ImConversation): NotifyConvLike {

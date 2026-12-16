@@ -188,7 +188,11 @@ async function runCases(overrides) {
     mk(15, 9),
   ];
   await c.loadConversations();
-  expect('R10', c.unreadTotal() === 3, `счёт бесед с заглушёнными: ${c.unreadTotal()}, ожидалось 3`);
+  expect(
+    'R10',
+    c.unreadTotal() === 3,
+    `счёт бесед с заглушёнными: ${c.unreadTotal()}, ожидалось 3`,
+  );
   const toastMod = await import(pkgUrl('chat', 'toast.svelte.ts'));
   const mutes = [];
   H.reply = async (name, a) => {

@@ -68,7 +68,7 @@
             {#if entry.counter === 'requestsUnread'}
               <UnreadBadge count={unreadStore.requestsWithUnread} label="Заявок с непрочитанным" />
             {:else if entry.counter === 'chatUnread'}
-              <UnreadBadge count={chatUnreadTotal()} label="Непрочитанных сообщений" />
+              <UnreadBadge count={chatUnreadTotal()} label="Бесед с непрочитанным" />
             {/if}
           </a>
         </li>
