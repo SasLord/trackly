@@ -52,7 +52,9 @@ fn main() {
     use link_app::runtime::{show_and_focus, tray_handlers, Runtime, MAIN_WINDOW};
     use link_app::state::LinkState;
     use link_app::tray::build_tray;
-    use link_app::window_policy::{apply_close_policy, default_probe, detect_tray, set_taskbar_presence};
+    use link_app::window_policy::{
+        apply_close_policy, default_probe, detect_tray, set_taskbar_presence,
+    };
     use tauri_plugin_window_state::StateFlags;
 
     let app = tauri::Builder::default()

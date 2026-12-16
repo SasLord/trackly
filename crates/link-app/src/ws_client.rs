@@ -28,6 +28,16 @@ pub const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 /// Пока hello не пришёл: серверный IDLE_TIMEOUT по умолчанию.
 const DEFAULT_IDLE: Duration = Duration::from_secs(60);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// LNK-09 / A6: период проверки скачка часов (после сна стенные часы уходят вперёд).
+const CLOCK_CHECK_PERIOD: Duration = Duration::from_secs(5);
+/// Разрыв стенных и монотонных часов, после которого сокет считается мёртвым.
+pub const CLOCK_GAP_THRESHOLD: Duration = Duration::from_secs(30);
+
+/// Стенные часы убежали от монотонных больше чем на `threshold` (сон ПК). Отрицательный
+/// дрейф и малые значения дают ложь; паники при `wall < mono` нет.
+pub fn clock_gap(wall_delta: Duration, mono_delta: Duration, threshold: Duration) -> bool {
+    wall_delta.saturating_sub(mono_delta) > threshold
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum WsFrame {
@@ -112,9 +122,25 @@ impl<S: AsyncRead + AsyncWrite + Unpin> WsConn<S> {
     /// Следующий кадр. Внутри сторож: за `idle` тишины после hello шлёт ping и ждёт любой
     /// кадр `PROBE_TIMEOUT`; не дождался — `Dead`. Отменяема на `.await`.
     pub async fn next_frame(&mut self) -> WsFrame {
+        let mut clock =
+            tokio::time::interval_at(Instant::now() + CLOCK_CHECK_PERIOD, CLOCK_CHECK_PERIOD);
+        clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut last_wall = std::time::SystemTime::now();
+        let mut last_mono = std::time::Instant::now();
         loop {
             let wake = self.probe_deadline.unwrap_or(self.deadline);
             tokio::select! {
+                _ = clock.tick() => {
+                    let now_wall = std::time::SystemTime::now();
+                    let now_mono = std::time::Instant::now();
+                    let wall = now_wall.duration_since(last_wall).unwrap_or_default();
+                    let mono = now_mono.duration_since(last_mono);
+                    last_wall = now_wall;
+                    last_mono = now_mono;
+                    if clock_gap(wall, mono, CLOCK_GAP_THRESHOLD) {
+                        return WsFrame::Dead;
+                    }
+                }
                 msg = self.ws.next() => {
                     let Some(Ok(msg)) = msg else {
                         return WsFrame::Closed { revoked: false };
@@ -292,6 +318,18 @@ mod tests {
             let mut c = WsConn::new(ws.await);
             c.parse_text(text)
         })
+    }
+
+    #[test]
+    fn clock_gap_table() {
+        let s = Duration::from_secs;
+        let t = CLOCK_GAP_THRESHOLD;
+        assert!(!clock_gap(s(5), s(5), t));
+        assert!(!clock_gap(s(35), s(5), t), "ровно порог — ещё норма");
+        assert!(clock_gap(s(36), s(5), t));
+        assert!(clock_gap(s(3600), s(5), t), "сон на час");
+        assert!(!clock_gap(s(1), s(5), t), "стенные отстали: не паникует");
+        assert!(!clock_gap(Duration::ZERO, s(100), t));
     }
 
     #[test]
