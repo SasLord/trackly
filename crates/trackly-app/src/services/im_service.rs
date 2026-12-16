@@ -1714,10 +1714,22 @@ impl ImService {
             let row = repo
                 .get_message_on(&tx, message_id)?
                 .ok_or_else(not_found)?;
-            if row.conversation_id != conv
-                || row.kind != "text"
-                || !repo.message_live_in_window_on(&tx, conv, message_id, &w)?
-            {
+            // S-WR-01: вышедшему окно проверяется без `max_rev` (реакция или правка после
+            // выхода бампит rev, но сообщение в его ленте есть), удалённость - по снимку
+            // на `left_seq` (D-30), как в `authorize_im`.
+            let visible = match left {
+                Some(hi) => {
+                    let outer = VisibleWindow {
+                        lo_seq: w.lo_seq,
+                        hi_seq: w.hi_seq,
+                        max_rev: None,
+                    };
+                    repo.message_in_window_on(&tx, conv, message_id, &outer)?
+                        && !repo.left_effective_on(&tx, row.clone(), hi)?.deleted
+                }
+                None => repo.message_live_in_window_on(&tx, conv, message_id, &w)?,
+            };
+            if row.conversation_id != conv || row.kind != "text" || !visible {
                 return Err(not_found());
             }
             let conv_row = repo.conversation_row_on(&tx, conv)?.ok_or_else(not_found)?;

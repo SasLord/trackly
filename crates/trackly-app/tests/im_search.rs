@@ -115,6 +115,9 @@ async fn im_search_non_member_and_other_conversation_find_nothing() {
     })
 }
 
+/// D-27/D-30, S-WR-01: вышедший ищет по версии на момент выхода. Сообщение, которое
+/// после выхода правили или на которое отреагировали, находится по прежнему тексту
+/// (сниппет - прежний), по новому тексту - нет; новое после выхода и удалённое не ищутся.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn im_search_left_member_does_not_see_edit_or_new_after_leaving() {
     timed!(async {
@@ -140,8 +143,51 @@ async fn im_search_left_member_does_not_see_edit_or_new_after_leaving() {
         )
         .await;
         assert_eq!(st, StatusCode::OK, "{r}");
+        // Реакция после выхода бампит rev сообщения - оно не должно пропасть из поиска.
+        let (st, r) = post(
+            &w.ctx,
+            "im_react",
+            &w.ck_i,
+            json!({ "conversationId": w.conv, "messageId": before["id"], "emoji": "👍", "present": true }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{r}");
         let (_, r) = search(&w, &w.ck_p, "тонер", None).await;
-        assert_eq!(ids(&r), vec![before["id"].as_i64().unwrap()], "{r}");
+        assert_eq!(
+            ids(&r),
+            vec![
+                edited["id"].as_i64().unwrap(),
+                before["id"].as_i64().unwrap()
+            ],
+            "{r}"
+        );
+        let edited_item = &r["items"][0];
+        assert!(
+            edited_item["snippet"]
+                .as_str()
+                .unwrap()
+                .contains("будет правиться"),
+            "сниппет - версия на момент выхода: {r}"
+        );
+        assert!(!r.to_string().contains("исправлен"), "{r}");
+        // По тексту правки после выхода вышедший не находит ничего (и коротким путём).
+        for q in ["исправлен", "сп"] {
+            let (_, r) = search(&w, &w.ck_p, q, None).await;
+            assert!(ids(&r).is_empty(), "{q}: {r}");
+        }
+        // Короткий путь тоже ищет по снимку.
+        let (_, r) = search(&w, &w.ck_p, "ав", None).await;
+        assert_eq!(ids(&r), vec![edited["id"].as_i64().unwrap()], "{r}");
+        // «Информация» о сообщении с реакцией после выхода вышедшему доступна.
+        let (st, r) = post(
+            &w.ctx,
+            "im_message_info",
+            &w.ck_p,
+            json!({ "conversationId": w.conv, "messageId": before["id"] }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        assert!(r["reactions"].as_array().unwrap().is_empty(), "{r}");
         // действующий участник видит живые сообщения, без удалённого
         let (_, r) = search(&w, &w.ck_i, "тонер", None).await;
         assert_eq!(ids(&r).len(), 3, "{r}");

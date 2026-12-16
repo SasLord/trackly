@@ -797,10 +797,106 @@ impl SqliteImRepository {
 
     /// D-27/D-29: поиск по сообщениям всех бесед вызывающего. Членство и окно видимости
     /// входят в сам SQL (JOIN im_members): окно `visible_from_seq`, у вышедшего
-    /// `seq <= left_seq` и `rev <= left_seq`, скрытые беседы и удалённые не ищутся.
+    /// `seq <= left_seq`, скрытые беседы и удалённые не ищутся.
     /// Запрос от 3 знаков идёт фразой FTS5, 2 знака - через `tr_fold` LIKE с потолком
     /// просмотра, 1 знак - пустой результат. Результат: новые сначала, `limit` строк.
+    ///
+    /// S-WR-01: строки вышедшего, не менявшиеся после выхода (`rev <= left_seq`), ищутся
+    /// по индексу; изменённые после выхода (правка, реакция) - по снимку ревизии на
+    /// `left_seq` (`search_left_changed_on`), иначе любая реакция выбрасывала бы
+    /// сообщение из поиска вышедшего, а правка подменяла бы искомый текст.
     pub fn search_messages_on(
+        &self,
+        conn: &Connection,
+        user_id: i64,
+        query: &str,
+        before_id: Option<i64>,
+        limit: i64,
+    ) -> Result<Vec<SearchHitRow>, AppError> {
+        if limit <= 0 {
+            return Ok(Vec::new());
+        }
+        let mut hits = self.search_indexed_on(conn, user_id, query, before_id, limit)?;
+        hits.extend(self.search_left_changed_on(conn, user_id, query, before_id, limit)?);
+        hits.sort_by_key(|h| std::cmp::Reverse(h.message_id));
+        hits.dedup_by_key(|h| h.message_id);
+        hits.truncate(usize::try_from(limit).unwrap_or(0));
+        Ok(hits)
+    }
+
+    /// Окно вышедшего, строки, изменённые после выхода (`rev > left_seq`): текст берётся
+    /// из снимка ревизии на `left_seq`, совпадение - подстрокой со свёрткой регистра и
+    /// `ё = е` (как индекс и короткий путь). Удалённые сейчас не ищутся (D-27); строка без
+    /// снимка или удалённая в снимке - тоже. Просмотр ограничен `SEARCH_SHORT_SCAN_MAX`.
+    fn search_left_changed_on(
+        &self,
+        conn: &Connection,
+        user_id: i64,
+        query: &str,
+        before_id: Option<i64>,
+        limit: i64,
+    ) -> Result<Vec<SearchHitRow>, AppError> {
+        use trackly_core::domain::im::{name_matches, SEARCH_SHORT_SCAN_MAX};
+        let q = query.trim();
+        if q.chars().count() < 2 || limit <= 0 {
+            return Ok(Vec::new());
+        }
+        let mut st = conn
+            .prepare(
+                "SELECT m.id, m.conversation_id, m.seq, m.created_at_utc, m.author_user_id, \
+                 mem.left_seq FROM im_messages m \
+                 JOIN im_members mem ON mem.conversation_id = m.conversation_id \
+                 AND mem.user_id = :me \
+                 WHERE m.kind = 'text' AND m.deleted_at_utc IS NULL \
+                 AND mem.hidden_at_utc IS NULL AND mem.left_at_utc IS NOT NULL \
+                 AND mem.left_seq IS NOT NULL AND m.seq >= mem.visible_from_seq \
+                 AND m.seq <= mem.left_seq AND m.rev > mem.left_seq \
+                 AND (:before IS NULL OR m.id < :before) \
+                 ORDER BY m.id DESC LIMIT :scan",
+            )
+            .map_err(map_rusqlite)?;
+        let cands: Vec<(SearchHitRow, i64)> = st
+            .query_map(
+                rusqlite::named_params! {
+                    ":me": user_id, ":before": before_id, ":scan": SEARCH_SHORT_SCAN_MAX
+                },
+                |r| {
+                    Ok((
+                        SearchHitRow {
+                            message_id: r.get(0)?,
+                            conversation_id: r.get(1)?,
+                            seq: r.get(2)?,
+                            created_at_utc: r.get(3)?,
+                            author_user_id: r.get(4)?,
+                            body_text: String::new(),
+                        },
+                        r.get(5)?,
+                    ))
+                },
+            )
+            .map_err(map_rusqlite)?
+            .collect::<Result<_, _>>()
+            .map_err(map_rusqlite)?;
+        let mut out = Vec::new();
+        for (mut hit, hi) in cands {
+            let Some(rev) = self.revision_as_of_on(conn, hit.message_id, hi)? else {
+                continue;
+            };
+            if rev.deleted || !name_matches(&rev.body_text, q) {
+                continue;
+            }
+            hit.body_text = rev.body_text;
+            out.push(hit);
+            if out.len() as i64 >= limit {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    /// Поиск по индексу (FTS5 / `tr_fold`) среди строк, видимых как есть: у текущего
+    /// участника - живые строки окна, у вышедшего - не менявшиеся после выхода.
+    fn search_indexed_on(
         &self,
         conn: &Connection,
         user_id: i64,
