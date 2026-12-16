@@ -153,13 +153,12 @@ fn message_preview(body_text: &str, atts: &[ImMessageAttachmentDto]) -> String {
     media_preview(&items)
 }
 
-/// Вложения набора сообщений (один запрос) с разбивкой по id сообщения.
-fn attachments_map_on(
-    conn: &rusqlite::Connection,
-    ids: &[i64],
-) -> Result<HashMap<i64, Vec<ImMessageAttachmentDto>>, AppError> {
+/// Строки вложений в DTO с разбивкой по id сообщения.
+fn attachments_by_message(
+    rows: Vec<im_ops::MessageAttachmentRow>,
+) -> HashMap<i64, Vec<ImMessageAttachmentDto>> {
     let mut out: HashMap<i64, Vec<ImMessageAttachmentDto>> = HashMap::new();
-    for a in im_ops::attachments_of_messages_on(conn, ids)? {
+    for a in rows {
         out.entry(a.message_id)
             .or_default()
             .push(ImMessageAttachmentDto {
@@ -170,7 +169,40 @@ fn attachments_map_on(
                 size: a.size_bytes,
             });
     }
-    Ok(out)
+    out
+}
+
+/// Вложения набора сообщений (один запрос) с разбивкой по id сообщения.
+fn attachments_map_on(
+    conn: &rusqlite::Connection,
+    ids: &[i64],
+) -> Result<HashMap<i64, Vec<ImMessageAttachmentDto>>, AppError> {
+    Ok(attachments_by_message(im_ops::attachments_of_messages_on(
+        conn, ids,
+    )?))
+}
+
+/// Вложения строк глазами читателя. Текущему участнику - живые файлы сообщений;
+/// вышедшему (`left`) - файлы ЭФФЕКТИВНОГО документа строки (снимок на `left_seq`,
+/// D-30, S-CR-01): правка после выхода не открывает ему новые файлы и не прячет
+/// прежние. Строки вышедшего вызывающий обязан передать уже подменёнными.
+fn window_attachments_map_on(
+    conn: &rusqlite::Connection,
+    left: bool,
+    rows: &[&ImMessageRow],
+) -> Result<HashMap<i64, Vec<ImMessageAttachmentDto>>, AppError> {
+    let mut live: Vec<&ImMessageRow> = rows.iter().copied().filter(|r| !r.deleted).collect();
+    live.sort_unstable_by_key(|r| r.id);
+    live.dedup_by_key(|r| r.id);
+    if left {
+        let docs: Vec<(i64, &str)> = live.iter().map(|r| (r.id, r.body_json.as_str())).collect();
+        Ok(attachments_by_message(im_ops::attachments_of_docs_on(
+            conn, &docs,
+        )?))
+    } else {
+        let ids: Vec<i64> = live.iter().map(|r| r.id).collect();
+        attachments_map_on(conn, &ids)
+    }
 }
 
 /// Оригинал виден читателю: тот же диалог, seq и ревизия внутри окна (T-49-06-1).
@@ -229,17 +261,9 @@ fn build_dtos_on(
     }
     // Вложения: неудалённые сообщения страницы + видимые неудалённые оригиналы,
     // одним запросом (решение по строке после подстановки снимка, D-30).
-    let mut att_ids: Vec<i64> = rows.iter().filter(|r| !r.deleted).map(|r| r.id).collect();
-    att_ids.extend(
-        originals
-            .values()
-            .flatten()
-            .filter(|o| !o.deleted)
-            .map(|o| o.id),
-    );
-    att_ids.sort_unstable();
-    att_ids.dedup();
-    let atts = attachments_map_on(conn, &att_ids)?;
+    let mut att_rows: Vec<&ImMessageRow> = rows.to_vec();
+    att_rows.extend(originals.values().flatten());
+    let atts = window_attachments_map_on(conn, w.hi_seq.is_some(), &att_rows)?;
     // Имена: авторы страницы и видимых оригиналов.
     let mut author_ids: Vec<i64> = rows.iter().filter_map(|r| r.author_user_id).collect();
     author_ids.extend(
@@ -402,7 +426,7 @@ fn pinned_message_on(
     if row.deleted || row.kind != "text" {
         return Ok(None);
     }
-    let atts = attachments_map_on(conn, &[row.id])?;
+    let atts = window_attachments_map_on(conn, m.left_at_utc.is_some(), &[&row])?;
     let full = message_preview(
         &row.body_text,
         atts.get(&row.id).map(Vec::as_slice).unwrap_or(&[]),
@@ -502,7 +526,7 @@ fn preview_last_on(
     // D-06: у сообщения без текста превью сайдбара строится по вложениям (на копии строки).
     if let Some(r) = last.as_mut() {
         if !r.deleted && r.body_text.trim().is_empty() {
-            let atts = attachments_map_on(conn, &[r.id])?;
+            let atts = window_attachments_map_on(conn, left, &[&*r])?;
             if let Some(list) = atts.get(&r.id) {
                 r.body_text = message_preview("", list);
             }

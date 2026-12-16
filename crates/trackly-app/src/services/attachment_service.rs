@@ -288,6 +288,46 @@ fn authorize_im(
     }
 }
 
+/// S-CR-01 (D-10/D-30): файлы сообщения чата, видимые вышедшему участнику, - ровно те,
+/// на которые ссылается документ снимка на его `left_seq`. Добавленный правкой после
+/// выхода файл ему не выдаётся; убранный правкой после выхода - выдаётся (он есть в
+/// замороженной ленте). `None` - вызывающий не вышел: действует обычное правило по
+/// живым строкам. Вызывать после `authorize_im` (окно и удалённость уже проверены).
+fn im_left_files_on(
+    conn: &rusqlite::Connection,
+    message_id: i64,
+    caller: &Identity,
+) -> Result<Option<std::collections::HashSet<i64>>, AppError> {
+    use trackly_infra::repos::SqliteImRepository;
+    let repo = SqliteImRepository;
+    let Some(user) = caller.user_id else {
+        return Err(AppError::Forbidden);
+    };
+    let Some(msg) = repo.get_message_on(conn, message_id)? else {
+        return Err(AppError::NotFound {
+            entity: "message",
+            id: message_id,
+        });
+    };
+    let member = repo
+        .member_row_on(conn, msg.conversation_id, user)?
+        .ok_or(AppError::Forbidden)?;
+    let hi = match (member.left_at_utc, member.left_seq) {
+        (None, _) => return Ok(None),
+        (Some(_), Some(hi)) => hi,
+        (Some(_), None) => return Err(AppError::Forbidden),
+    };
+    let eff = repo.left_effective_on(conn, msg, hi)?;
+    if eff.deleted {
+        return Ok(Some(std::collections::HashSet::new()));
+    }
+    Ok(Some(
+        trackly_infra::repos::im_ops::doc_attachment_ids(&eff.body_json)
+            .into_iter()
+            .collect(),
+    ))
+}
+
 /// Replaces the extension of `name` with `jpg` (HEIC converted to JPEG).
 fn with_jpg_ext(name: &str) -> String {
     let stem = match name.rsplit_once('.') {
@@ -402,12 +442,21 @@ impl AttachmentService {
         caller: &Identity,
     ) -> Result<AttachmentListDto, AppError> {
         let perms = self.authorize(parent, caller, Intent::Read).await?;
-        let include_deleted = perms.can_manage_deleted;
         let readers = self.readers.clone();
         let repo = self.repo.clone();
-        let rows = tokio::task::spawn_blocking(move || {
+        let who = caller.clone();
+        let (rows, left_files) = tokio::task::spawn_blocking(move || {
             let conn = readers.acquire();
-            repo.list_by_parent_on(&conn, parent.kind.as_str(), parent.id, include_deleted)
+            // S-CR-01: вышедшему - набор файлов снимка, включая убранные правкой позже.
+            let left_files = if parent.kind == ParentKind::ImMessage {
+                im_left_files_on(&conn, parent.id, &who)?
+            } else {
+                None
+            };
+            let include_deleted = perms.can_manage_deleted || left_files.is_some();
+            let rows =
+                repo.list_by_parent_on(&conn, parent.kind.as_str(), parent.id, include_deleted)?;
+            Ok::<_, AppError>((rows, left_files))
         })
         .await
         .map_err(internal)??;
@@ -417,6 +466,17 @@ impl AttachmentService {
         for r in &rows {
             // D-03: в черновике чата виден только собственный файл.
             if parent.kind == ParentKind::ImDraft && r.uploaded_by_user_id != caller.user_id {
+                continue;
+            }
+            if let Some(files) = &left_files {
+                if files.contains(&r.id) {
+                    // В замороженной ленте вышедшего файл жив: удаление после выхода не видно.
+                    let mut dto = self.to_dto(r);
+                    dto.deleted_at_utc = None;
+                    dto.deleted_by_id = None;
+                    dto.deleted_by_name = None;
+                    items.push(dto);
+                }
                 continue;
             }
             let dto = self.to_dto(r);
@@ -518,7 +578,25 @@ impl AttachmentService {
                 id,
             });
         }
-        if row.deleted_at_utc.is_some() && !perms.can_manage_deleted {
+        // S-CR-01: вышедшему - только файлы снимка на `left_seq` (и убранные правкой позже).
+        let left_files = if parent.kind == ParentKind::ImMessage {
+            let readers = self.readers.clone();
+            let who = caller.clone();
+            let mid = parent.id;
+            tokio::task::spawn_blocking(move || {
+                let conn = readers.acquire();
+                im_left_files_on(&conn, mid, &who)
+            })
+            .await
+            .map_err(internal)??
+        } else {
+            None
+        };
+        let hidden = match &left_files {
+            Some(files) => !files.contains(&id),
+            None => row.deleted_at_utc.is_some() && !perms.can_manage_deleted,
+        };
+        if hidden {
             return Err(AppError::NotFound {
                 entity: "attachment",
                 id,

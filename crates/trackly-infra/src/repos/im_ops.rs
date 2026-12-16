@@ -705,6 +705,57 @@ pub fn attachments_of_messages_on(
     rows.collect::<Result<Vec<_>, _>>().map_err(map_rusqlite)
 }
 
+/// Id файлов, на которые ссылается документ сообщения (порядок первого появления).
+/// Невалидный или пустой документ (надгробие, системная строка) - без файлов.
+pub fn doc_attachment_ids(body_json: &str) -> Vec<i64> {
+    trackly_core::domain::im_doc::validate_doc(body_json)
+        .map(|d| d.attachment_ids)
+        .unwrap_or_default()
+}
+
+/// S-CR-01 (D-10/D-30): вложения сообщений по их ЭФФЕКТИВНЫМ документам - для окна
+/// вышедшего участника, где строка уже подменена снимком на `left_seq`. Набор файлов
+/// берётся из документа, а не из текущей таблицы: добавленный правкой после выхода
+/// файл не попадает, убранный правкой после выхода (`deleted_at_utc` выставлен) -
+/// остаётся, как в замороженной ленте. Пары `(id сообщения, body_json)`.
+pub fn attachments_of_docs_on(
+    conn: &Connection,
+    docs: &[(i64, &str)],
+) -> Result<Vec<MessageAttachmentRow>, AppError> {
+    let mut out = Vec::new();
+    for (message_id, body_json) in docs {
+        let ids = doc_attachment_ids(body_json);
+        if ids.is_empty() {
+            continue;
+        }
+        let marks = vec!["?"; ids.len()].join(",");
+        let sql = format!(
+            "SELECT parent_id, id, original_name, mime, size_bytes FROM attachments \
+             WHERE parent_kind = 'im_message' AND parent_id = ? AND id IN ({marks}) \
+             ORDER BY id"
+        );
+        let mut vals: Vec<i64> = Vec::with_capacity(ids.len() + 1);
+        vals.push(*message_id);
+        vals.extend(ids);
+        let mut st = conn.prepare(&sql).map_err(map_rusqlite)?;
+        let rows = st
+            .query_map(rusqlite::params_from_iter(vals.iter()), |r| {
+                Ok(MessageAttachmentRow {
+                    message_id: r.get(0)?,
+                    id: r.get(1)?,
+                    name: r.get(2)?,
+                    mime: r.get(3)?,
+                    size_bytes: r.get(4)?,
+                })
+            })
+            .map_err(map_rusqlite)?;
+        for r in rows {
+            out.push(r.map_err(map_rusqlite)?);
+        }
+    }
+    Ok(out)
+}
+
 /// Число удалённых строк.
 pub fn delete_draft_on(conn: &Connection, user: i64, conv: i64) -> Result<usize, AppError> {
     conn.execute(

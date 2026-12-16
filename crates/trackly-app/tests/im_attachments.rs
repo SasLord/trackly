@@ -526,3 +526,145 @@ async fn deleted_message_file_is_denied_but_left_reader_keeps_it() {
         assert!(!state(&w.ctx, a1).await.2, "строка вложения жива");
     })
 }
+
+/// Первый объект сообщения с `id == mid` в произвольном JSON-ответе.
+fn find_msg(v: &Value, mid: i64) -> Option<Value> {
+    match v {
+        Value::Object(o) => {
+            if o.get("id") == Some(&json!(mid)) && o.contains_key("attachments") {
+                return Some(v.clone());
+            }
+            o.values().find_map(|x| find_msg(x, mid))
+        }
+        Value::Array(a) => a.iter().find_map(|x| find_msg(x, mid)),
+        _ => None,
+    }
+}
+
+/// Id вложений сообщения `mid` в ответе `im_history` для владельца куки.
+async fn history_att_ids(ctx: &AppCtx, ck: &str, conv: i64, mid: i64) -> Vec<i64> {
+    let (st, h) = post(
+        ctx,
+        "im_history",
+        ck,
+        json!({ "conversationId": conv, "limit": 50 }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{h}");
+    let m = h["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == json!(mid))
+        .cloned()
+        .expect("сообщение в истории");
+    m["attachments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["id"].as_i64().unwrap())
+        .collect()
+}
+
+/// S-CR-01 (D-10/D-30): правка после выхода участника меняет файлы сообщения. Вышедший
+/// видит набор файлов на момент выхода: добавленного правкой нет ни в DTO, ни в списке,
+/// ни по прямому адресу; убранный правкой ему по-прежнему виден и выдаётся.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn left_member_sees_files_as_of_leaving_after_edit() {
+    use trackly_app::services::attachment_service::ReadKind;
+    timed!(async {
+        let w = world().await;
+        let who = ident(w.ivanov, Role::Employee);
+        let petrov = ident(w.petrov, Role::Employee);
+        let ck_p = cookie(&w.ctx, w.petrov, Role::Employee).await;
+        let old = put_file(&w.ctx, &who, w.conv, 41).await;
+        let (st, r) = send_doc(&w, &w.ck_i, w.conv, "m-0041", &media_doc(&[old])).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        let mid = r["message"]["id"].as_i64().unwrap();
+        let (st, r) = post(
+            &w.ctx,
+            "im_leave",
+            &ck_p,
+            json!({ "conversationId": w.conv }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        // Правка после выхода: старый файл убран, новый добавлен.
+        let new = put_file(&w.ctx, &who, w.conv, 42).await;
+        let (st, r) = post(
+            &w.ctx,
+            "im_edit",
+            &w.ck_i,
+            json!({ "conversationId": w.conv, "messageId": mid, "doc": media_doc(&[new]) }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        // Текущий участник видит новую версию.
+        assert_eq!(
+            history_att_ids(&w.ctx, &w.ck_i, w.conv, mid).await,
+            vec![new]
+        );
+        // Вышедший: лента (history и sync) - только файл на момент выхода.
+        assert_eq!(
+            history_att_ids(&w.ctx, &ck_p, w.conv, mid).await,
+            vec![old],
+            "утечка нового файла или потеря старого в ленте вышедшего"
+        );
+        let (st, s) = post(
+            &w.ctx,
+            "im_sync",
+            &ck_p,
+            json!({ "cursors": [{ "conversationId": w.conv, "rev": 0 }] }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{s}");
+        let synced: Vec<i64> = find_msg(&s, mid).expect("сообщение в sync")["attachments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["id"].as_i64().unwrap())
+            .collect();
+        assert!(!synced.contains(&new), "sync отдал новый файл: {s}");
+        assert!(synced.contains(&old), "sync потерял старый файл: {s}");
+        // Список вложений сообщения.
+        let parent = ParentRef {
+            kind: ParentKind::ImMessage,
+            id: mid,
+        };
+        let list = w
+            .ctx
+            .attachments
+            .list(parent, &petrov)
+            .await
+            .expect("список");
+        let ids: Vec<i64> = list.items.iter().map(|a| a.id).collect();
+        assert_eq!(ids, vec![old], "список вложений вышедшего");
+        assert!(list.deleted.is_empty());
+        // Прямой адрес.
+        assert!(
+            w.ctx
+                .attachments
+                .open_for_read(new, &petrov, ReadKind::File)
+                .await
+                .is_err(),
+            "файл, добавленный после выхода, выдан вышедшему"
+        );
+        w.ctx
+            .attachments
+            .open_for_read(old, &petrov, ReadKind::File)
+            .await
+            .expect("файл из замороженной ленты выдаётся (D-30)");
+        // Текущему участнику убранный правкой файл не выдаётся, новый - выдаётся.
+        assert!(w
+            .ctx
+            .attachments
+            .open_for_read(old, &who, ReadKind::File)
+            .await
+            .is_err());
+        w.ctx
+            .attachments
+            .open_for_read(new, &who, ReadKind::File)
+            .await
+            .expect("новый файл участнику");
+    })
+}
