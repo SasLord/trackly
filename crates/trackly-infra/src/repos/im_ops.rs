@@ -1329,9 +1329,27 @@ pub fn forward_copy_on(
             id,
         })
     };
+    let (fwd_user, fwd_name): (Option<i64>, String) = match &src.fwd_author_name {
+        Some(n) => (src.fwd_author_user_id, n.clone()),
+        None => (src.author_user_id, src_author_name.to_string()),
+    };
     if let Some(existing) =
         repo.find_by_client_id_on(conn, target_conv, caller_id, client_msg_id)?
     {
+        // S-WR-04: повтор - только копия ЭТОГО источника: та же подпись исходного
+        // автора, тот же текст и число файлов (у удалённой копии - только подпись).
+        // Обычное сообщение или копия другого источника с тем же id - отказ, а не
+        // молчаливый `replay` с чужой строкой. Изменение источника между отправкой и
+        // повтором тоже даёт отказ: копия уже есть, второй она не станет.
+        let same_source = existing.fwd_author_name.as_deref() == Some(fwd_name.as_str())
+            && existing.fwd_author_user_id == fwd_user
+            && (existing.deleted
+                || (existing.body_text == src.body_text
+                    && doc_attachment_ids(&existing.body_json).len()
+                        == doc_attachment_ids(&src.body_json).len()));
+        if !same_source {
+            return Err(validation("client_msg_id", "идентификатор уже использован"));
+        }
         return Ok(ForwardCopy {
             row: existing,
             replay: true,
@@ -1342,10 +1360,6 @@ pub fn forward_copy_on(
         map.get(&id).copied()
     })
     .map_err(|_| validation("doc", "вложение недоступно"))?;
-    let (fwd_user, fwd_name): (Option<i64>, String) = match &src.fwd_author_name {
-        Some(n) => (src.fwd_author_user_id, n.clone()),
-        None => (src.author_user_id, src_author_name.to_string()),
-    };
     let seq = repo.bump_last_seq_on(conn, target_conv)?;
     let id = repo.insert_message_on(
         conn,

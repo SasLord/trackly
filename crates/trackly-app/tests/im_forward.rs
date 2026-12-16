@@ -658,3 +658,40 @@ async fn im_forward_left_member_copies_only_files_as_of_leaving() {
         assert_eq!(copy_hashes(&w, copy).await, vec![hash_of(&w, c).await]);
     })
 }
+
+/// S-WR-04: повтор по `client_msg_id` - только копия того же источника. Совпадение id
+/// с обычным сообщением или с пересылкой другого источника - отказ цели, а не
+/// ложный `replay: true` с чужим сообщением; честный повтор по-прежнему replay.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn im_forward_replay_requires_copy_of_the_same_source() {
+    timed!(async {
+        let w = world().await;
+        let a = send_to(&w, w.src, &w.ck_i, "f-0041", "первый источник").await;
+        let b = send_to(&w, w.src, &w.ck_i, "f-0042", "второй источник").await;
+        // Обычное сообщение Петрова в целевой беседе с тем же id, что у пересылки.
+        send_to(&w, w.dst, &w.ck_p, "f-d041", "своё сообщение").await;
+        let (st, r) = fwd(&w, &w.ck_p, w.src, a, &[(w.dst, "f-d041")]).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        assert_eq!(
+            first(&r)["ok"],
+            json!(false),
+            "чужое сообщение выдано за повтор: {r}"
+        );
+        assert!(first(&r)["message"].is_null(), "{r}");
+        // Пересылка A, затем B с тем же id - отказ; повтор A - честный replay.
+        let (_, r) = fwd(&w, &w.ck_p, w.src, a, &[(w.dst, "f-d042")]).await;
+        assert_eq!(first(&r)["ok"], json!(true), "{r}");
+        let copy_a = first(&r)["message"]["id"].as_i64().unwrap();
+        let (_, r) = fwd(&w, &w.ck_p, w.src, b, &[(w.dst, "f-d042")]).await;
+        assert_eq!(
+            first(&r)["ok"],
+            json!(false),
+            "копия другого источника: {r}"
+        );
+        let (_, r) = fwd(&w, &w.ck_p, w.src, a, &[(w.dst, "f-d042")]).await;
+        assert_eq!(first(&r)["ok"], json!(true), "{r}");
+        assert_eq!(first(&r)["replay"], json!(true), "{r}");
+        assert_eq!(first(&r)["message"]["id"], json!(copy_a), "{r}");
+        assert_eq!(text_count(&w.ctx, w.dst).await, 2);
+    })
+}
