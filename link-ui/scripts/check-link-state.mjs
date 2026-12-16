@@ -13,6 +13,10 @@
 //   [S4] в link-ui/src/lib нет fetch( / XMLHttpRequest / WebSocket;
 //   [S6] App.svelte красит LkRoot и LinkMark из linkPrefs, обновляет их при connected,
 //        нет выбора направления; linkPrefs.ts нормализует ответ белым списком;
+//   [S7] App.svelte без заглушки «Здесь скоро будет чат», с ChatView;
+//   [S8] chatHost.ts: setApiTransport, setChatHost, setAttachmentsHost, link_upload,
+//        «Открыть в Проводнике»;
+//   [S9] в link-ui/src нет {@html (пустой список исключений);
 //   [S5] LoginScreen.svelte: кнопка «Проверить сейчас» и вызов retryNow().
 // Отсутствие файла — нарушение, не SKIP.
 //
@@ -41,6 +45,7 @@ const FILES = {
   login: 'link-ui/src/components/LoginScreen.svelte',
   app: 'link-ui/src/App.svelte',
   prefs: 'link-ui/src/lib/linkPrefs.ts',
+  chatHost: 'link-ui/src/lib/chatHost.ts',
   states: 'crates/link-app/tests/fixtures/link_state.json',
   commands: 'crates/link-app/tests/fixtures/link_commands.json',
 };
@@ -168,6 +173,48 @@ export function check(root) {
     need(pt.includes('linkGetPrefs'), '[S6] linkPrefs.ts не читает через linkGetPrefs');
   }
 
+  // [S7] чат вместо заглушки
+  const appS7 = read(FILES.app, 'S7');
+  if (appS7 !== null) {
+    const at = stripComments(appS7);
+    need(!at.includes('Здесь скоро будет чат'), '[S7] в App.svelte вернулась заглушка чата');
+    need(/<ChatView[\s/>]/.test(at), '[S7] App.svelte не подключает ChatView');
+  }
+
+  // [S8] хост чата Link
+  const hostRaw = read(FILES.chatHost, 'S8');
+  if (hostRaw !== null) {
+    const ht = stripComments(hostRaw);
+    for (const needle of [
+      'setApiTransport',
+      'setChatHost',
+      'setAttachmentsHost',
+      'link_upload',
+      'Открыть в Проводнике',
+    ]) {
+      need(
+        needle.startsWith('set') ? ht.includes(`${needle}(`) : ht.includes(needle),
+        `[S8] chatHost.ts: нет «${needle}»`,
+      );
+    }
+  }
+
+  // [S9] никакого {@html в link-ui/src (список исключений пуст)
+  const walk = (dir) =>
+    fs.existsSync(dir)
+      ? fs.readdirSync(dir, { withFileTypes: true }).flatMap((d) => {
+          const p = path.join(dir, d.name);
+          return d.isDirectory() ? walk(p) : [p];
+        })
+      : [];
+  for (const f of walk(path.join(root, 'link-ui', 'src'))) {
+    if (!/\.(svelte|ts)$/.test(f)) continue;
+    checks++;
+    if (stripComments(fs.readFileSync(f, 'utf8')).includes('{@html')) {
+      violations.push(`[S9] ${path.relative(root, f)}: {@html запрещён`);
+    }
+  }
+
   const libDir = path.join(root, 'link-ui', 'src', 'lib');
   for (const f of fs.existsSync(libDir) ? fs.readdirSync(libDir) : []) {
     if (!/\.ts$/.test(f)) continue;
@@ -184,7 +231,8 @@ function copyTree(root) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'link-state-'));
   for (const rel of [
     'link-ui/src/lib',
-    'link-ui/src/components/LoginScreen.svelte',
+    'link-ui/src/components',
+    'link-ui/src/main.ts',
     'link-ui/src/App.svelte',
     'crates/link-app/tests/fixtures/link_state.json',
     'crates/link-app/tests/fixtures/link_commands.json',
@@ -227,6 +275,9 @@ function selftest() {
     ['S6', FILES.app, 'linkPrefs.reset();', 'void 0;'],
     ['S6', FILES.app, '<LkRoot ', '<select></select><LkRoot '],
     ['S6', FILES.prefs, 'normalizePrefs(raw)', 'raw as never'],
+    ['S8', FILES.chatHost, 'setApiTransport((name', 'void ((name'],
+    ['S7', FILES.app, '<ChatView />', '<p>Здесь скоро будет чат</p>'],
+    ['S9', FILES.app, '<ChatView />', '{@html x}<ChatView />'],
     ['S5', FILES.login, 'Проверить сейчас', 'Проверить позже'],
     ['S5', FILES.login, 'await retryNow();', 'await Promise.resolve();'],
     ['S4', FILES.api, 'export const quit', "const leak = () => fetch('/x');\nexport const quit"],
