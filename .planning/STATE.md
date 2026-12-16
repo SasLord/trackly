@@ -2,16 +2,15 @@
 gsd_state_version: 1.0
 milestone: v1.5
 milestone_name: Trackly Link — клиент и Чат
-status: ready_to_plan
-last_updated: 2026-12-16T13:47:41.859Z
-last_activity: 2026-12-16 -- Phase 50 закрыта (19/19): ревью 7 CR + 11 WR исправлены, UAT раунды 3-4 приняты на Windows, VERIFICATION passed 5/5
+status: executing
+last_updated: "2026-12-16T15:35:51.594Z"
+last_activity: 2026-12-16 -- Phase 51 planning complete
 progress:
   total_phases: 12
-  completed_phases: 9
-  total_plans: 222
-  completed_plans: 221
-  percent: 75
-stopped_at: Phase 51 context gathered — ready to plan
+  completed_phases: 10
+  total_plans: 246
+  completed_plans: 222
+  percent: 83
 ---
 
 # Project State
@@ -27,8 +26,8 @@ See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 
 Phase: 51
 Plan: Not started
-Status: Ready to plan (context gathered)
-Last activity: 2026-12-16 -- Phase 51 context gathered (discuss, D-01…D-27; расширения объёма: реакции как в Telegram, тосты+Notification в браузере, звук упоминаний — внести в REQUIREMENTS)
+Status: Ready to execute
+Last activity: 2026-12-16 -- Phase 51 planning complete
 Last activity (prev14): 2026-12-16 -- Phase 50 закрыта (19/19): код-ревью 7 CR + 11 WR исправлены (сплошной прогон 4081/0/8), UAT раунды 3-4 приняты на Windows (1.5.0-phase50 из eed1fe58), VERIFICATION passed 5/5, MOP-01..08 Complete; долг: S-WR-02 частично, S-WR-04 эвристика, 12 info-находок
 Last activity (prev13): 2026-12-14 -- Phase 49 закрыта (34/34): G-11/G-12 закрыты планами 49-29…49-34, WR-01…WR-06 исправлены, UAT раунд 5 пройдена, VERIFICATION passed 7/7
 Last activity (prev12): 2026-12-12 -- plan-phase 49 --gaps: планы 49-24…49-28, чекер 2 итерации (блокеры сняты, 3 предупреждения исправлены оркестратором)
