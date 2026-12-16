@@ -75,6 +75,10 @@ export const setUnread = (count: number) => call<void>('link_set_unread', { coun
 export const setLook = (direction: string, icon: number) =>
   call<void>('link_set_look', { direction, icon });
 
+/** Системное уведомление ОС (ALR-01); исход: shown | suppressed | unsupported | failed. */
+export const systemNotify = (title: string, body: string, key: string) =>
+  call<string>('link_system_notify', { title, body, key });
+
 /** Серверная настройка оформления (D-09). Вне Tauri и при любой ошибке — умолчания, без throw. */
 export async function linkGetPrefs(): Promise<unknown> {
   if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) return null;

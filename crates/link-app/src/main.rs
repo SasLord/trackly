@@ -93,7 +93,8 @@ fn main() {
             link_app::commands::link_notify_action,
             link_app::commands::link_notify_hide,
             link_app::commands::link_set_unread,
-            link_app::commands::link_set_look
+            link_app::commands::link_set_look,
+            link_app::commands::link_system_notify
         ])
         .setup(|app| {
             // macOS: без значка в Dock, Link живёт в трее (D-20).

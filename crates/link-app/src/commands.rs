@@ -39,6 +39,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "link_notify_hide",
     "link_set_unread",
     "link_set_look",
+    "link_system_notify",
 ];
 
 /// Прокси к серверу доступен только главному окну (T-51-09-01): окно уведомления
@@ -439,6 +440,29 @@ pub fn link_set_look(
         },
     )
     .map_err(|_| LinkCmdError::new(CmdErrorCode::Internal))
+}
+
+/// Системное уведомление ОС (ALR-01). Только окно `main`. Исход: shown|suppressed|unsupported|failed.
+#[tauri::command]
+pub async fn link_system_notify(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    title: String,
+    body: String,
+    key: String,
+) -> Result<String, LinkCmdError> {
+    use crate::system_notify::{sanitize_key, show_toast, truncate, MAX_TEXT_CHARS};
+    if !is_main_window(window.label()) {
+        return Err(LinkCmdError::new(CmdErrorCode::Internal));
+    }
+    let outcome = show_toast(
+        &app,
+        truncate(&title, MAX_TEXT_CHARS),
+        truncate(&body, MAX_TEXT_CHARS),
+        sanitize_key(&key),
+    )
+    .await;
+    Ok(outcome.as_str().to_string())
 }
 
 #[cfg(test)]
