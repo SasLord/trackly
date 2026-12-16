@@ -34,6 +34,11 @@ const STUBS = {
   '@trackly/transport/transport.svelte': 'export const isTauri = false;',
   '@trackly/transport/ws': `export function onWsEvent(h) { const s = globalThis.__h.ws; s.add(h); return () => s.delete(h); }
   export function onWsResync(h) { const s = globalThis.__h.resync; s.add(h); return () => s.delete(h); }`,
+  // chatBadge запускает браузерный мост уведомлений (план 51-21): его границы — пустые заглушки.
+  '@trackly/transport/client': `export async function apiCall() { return {}; }`,
+  '$lib/platform/systemNotify': `export function appHasFocus() { return true; }
+  export function armPermissionPrompt() { return () => {}; }
+  export async function showSystemNotification() { return false; }`,
 };
 
 const conv = (id, unread) => ({
