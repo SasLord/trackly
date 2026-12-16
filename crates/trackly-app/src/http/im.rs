@@ -16,7 +16,7 @@ use crate::dto::im::{
     ImEmojiUseRequestDto, ImForwardRequestDto, ImForwardResponseDto, ImHistoryRequestDto,
     ImHistoryResponseDto, ImListResponseDto, ImMarkReadRequestDto, ImMemberDto,
     ImMemberRemoveRequestDto, ImMembersAddRequestDto, ImMessageDto, ImMessageInfoDto,
-    ImMessageInfoRequestDto, ImMessagePinRequestDto, ImOpenDialogRequestDto,
+    ImMessageInfoRequestDto, ImMessagePinRequestDto, ImMuteRequestDto, ImOpenDialogRequestDto,
     ImPeopleSearchRequestDto, ImPersonDto, ImPinRequestDto, ImPinResponseDto, ImPinnedMessageDto,
     ImReactRequestDto, ImRoomCreateRequestDto, ImSearchRequestDto, ImSearchResponseDto,
     ImSendOutcomeDto, ImSendRequestDto, ImSyncRequestDto, ImSyncResponseDto,
@@ -294,6 +294,16 @@ pub async fn handler_hide(
     Ok(Json(serde_json::json!({})))
 }
 
+pub async fn handler_mute(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<ImMuteRequestDto>,
+) -> Result<Json<serde_json::Value>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    ctx.im.mute(&who, p.conversation_id, p.muted).await?;
+    Ok(Json(serde_json::json!({})))
+}
+
 pub fn router() -> Router<AppCtx> {
     Router::new()
         .route("/api/v1/im_send", post(handler_send))
@@ -320,6 +330,7 @@ pub fn router() -> Router<AppCtx> {
         .route("/api/v1/im_draft_put", post(handler_draft_put))
         .route("/api/v1/im_draft_list", post(handler_draft_list))
         .route("/api/v1/im_hide", post(handler_hide))
+        .route("/api/v1/im_mute", post(handler_mute))
         .route("/api/v1/link_prefs_get", post(handler_link_prefs_get))
         .route("/api/v1/link_prefs_set", post(handler_link_prefs_set))
         .route(

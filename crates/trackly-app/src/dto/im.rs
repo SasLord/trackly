@@ -163,6 +163,9 @@ pub struct ImConversationDto {
     /// Закреплённое в беседе сообщение (D-09); удаление снимает закреп.
     #[serde(default)]
     pub pinned_message: Option<ImPinnedMessageDto>,
+    /// Заглушена ли беседа самим пользователем (Phase 51, D-01/D-03).
+    #[serde(default)]
+    pub muted: bool,
 }
 
 /// Закреплённое сообщение беседы.
@@ -374,6 +377,15 @@ pub struct LinkPrefsDto {
     pub direction: String,
     /// 1..=3.
     pub icon: i64,
+    /// `system` | `light` | `dark` (D-20).
+    pub theme: String,
+    pub notif_enabled: bool,
+    /// `own` | `system`.
+    pub notif_kind: String,
+    /// `timed` | `sticky`.
+    pub notif_mode: String,
+    pub notif_sound: bool,
+    pub notif_reactions: bool,
 }
 
 /// Поля userId нет намеренно: пишется только строка пользователя из сессии.
@@ -384,6 +396,26 @@ pub struct LinkPrefsSetRequestDto {
     pub direction: Option<String>,
     #[serde(default)]
     pub icon: Option<i64>,
+    #[serde(default)]
+    pub theme: Option<String>,
+    #[serde(default)]
+    pub notif_enabled: Option<bool>,
+    #[serde(default)]
+    pub notif_kind: Option<String>,
+    #[serde(default)]
+    pub notif_mode: Option<String>,
+    #[serde(default)]
+    pub notif_sound: Option<bool>,
+    #[serde(default)]
+    pub notif_reactions: Option<bool>,
+}
+
+/// Заглушение беседы; поля userId нет намеренно: пишется строка пользователя из сессии.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImMuteRequestDto {
+    pub conversation_id: i64,
+    pub muted: bool,
 }
 
 /// Правка сообщения: ровно одно из `text` / `doc`, как в отправке.

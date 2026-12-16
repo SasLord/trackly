@@ -449,6 +449,19 @@ fn pinned_message_on(
     }))
 }
 
+fn prefs_dto(r: im_ops::LinkPrefsRow) -> LinkPrefsDto {
+    LinkPrefsDto {
+        direction: r.direction,
+        icon: r.icon,
+        theme: r.theme,
+        notif_enabled: r.notif_enabled,
+        notif_kind: r.notif_kind,
+        notif_mode: r.notif_mode,
+        notif_sound: r.notif_sound,
+        notif_reactions: r.notif_reactions,
+    }
+}
+
 /// Сборка сводки беседы для одного участника (общий путь `sync`, `list` и ответов мутаторов).
 /// `read_only_window` — участник вышел (окно заморожено); итоговый `read_only`
 /// включает и остальные причины (архив, отключённый собеседник).
@@ -501,6 +514,7 @@ fn build_conversation_dto(
             deleted: r.deleted,
         }),
         pinned_message: extras.pinned_message,
+        muted: m.muted,
         unread_count: extras.unread_count,
         peer_last_read_seq: extras.peer_last_read_seq,
         member_names: extras.member_names,
@@ -2000,8 +2014,7 @@ impl ImService {
         tokio::task::spawn_blocking(move || {
             let conn = readers.acquire();
             im_ops::require_active_caller_on(&conn, user_id)?;
-            let (direction, icon) = im_ops::prefs_get_on(&conn, user_id)?;
-            Ok(LinkPrefsDto { direction, icon })
+            Ok(prefs_dto(im_ops::prefs_get_on(&conn, user_id)?))
         })
         .await
         .map_err(internal)?
@@ -2017,21 +2030,29 @@ impl ImService {
         let Some(user_id) = caller.user_id else {
             return Err(AppError::Forbidden);
         };
-        if req.direction.is_none() && req.icon.is_none() {
+        let patch = im_ops::PrefsPatch {
+            direction: req.direction.clone(),
+            icon: req.icon,
+            theme: req.theme.clone(),
+            notif_enabled: req.notif_enabled,
+            notif_kind: req.notif_kind.clone(),
+            notif_mode: req.notif_mode.clone(),
+            notif_sound: req.notif_sound,
+            notif_reactions: req.notif_reactions,
+        };
+        if patch.is_empty() {
             return Err(validation("direction", "Не указано, что менять"));
         }
-        let direction = req.direction.clone();
-        let icon = req.icon;
         let now = self.clock.unix_seconds();
         let out = self
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
                 im_ops::require_active_caller_on(&tx, user_id)?;
-                im_ops::prefs_set_on(&tx, user_id, direction.as_deref(), icon, now)?;
-                let (direction, icon) = im_ops::prefs_get_on(&tx, user_id)?;
+                im_ops::prefs_set_on(&tx, user_id, &patch, now)?;
+                let row = im_ops::prefs_get_on(&tx, user_id)?;
                 tx.commit().map_err(map_rusqlite)?;
-                Ok(LinkPrefsDto { direction, icon })
+                Ok(prefs_dto(row))
             })
             .await?;
         if let Some(hub) = &self.hub {
@@ -2044,6 +2065,38 @@ impl ImService {
             );
         }
         Ok(out)
+    }
+
+    /// Заглушение беседы (Phase 51, D-01): бессрочное, пишется только строка вызывающего.
+    /// Сигнал `scope=mute` уходит только ему (все его места) и только после коммита.
+    pub async fn mute(
+        &self,
+        caller: &Identity,
+        conversation_id: i64,
+        muted: bool,
+    ) -> Result<(), AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        self.writer
+            .execute(move |conn| {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                im_ops::require_active_caller_on(&tx, user_id)?;
+                im_ops::mute_set_on(&tx, user_id, conversation_id, muted)?;
+                tx.commit().map_err(map_rusqlite)?;
+                Ok(())
+            })
+            .await?;
+        if let Some(hub) = &self.hub {
+            hub.publish(
+                &[user_id],
+                ImSignal::StateChanged {
+                    conversation_id: Some(conversation_id),
+                    scope: "mute".to_string(),
+                },
+            );
+        }
+        Ok(())
     }
 
     /// «Убрать из списка» (D-14): только для вышедшего/исключённого участника.
