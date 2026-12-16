@@ -259,7 +259,7 @@ const MUTANTS = [
   {
     name: 'store не вливает ответ в ленту',
     file: STO,
-    from: "if (res && typeof res === 'object' && 'id' in res) ingestLocal(res);",
+    from: "if (res && typeof res === 'object' && 'id' in res) ingestUpdate(res);",
     to: '',
     expect: 'R5',
   },

@@ -412,6 +412,23 @@ export function ingestLocal(message: ImMessage): void {
   if (gap) void syncOpen();
 }
 
+/**
+ * Результат im_react/im_edit/im_delete: сообщение уже есть в окне и обновляется на месте (ревью 50,
+ * C-CR-01). В отличие от ingestLocal окно без хвоста не заменяется последней страницей: иначе
+ * лента уезжает в конец, а курсор прочтения засчитывает неоткрытый промежуток. Сообщения вне
+ * окна не добавляются, курсор im_sync не двигается, дельта не запрашивается.
+ */
+export function ingestUpdate(message: ImMessage): void {
+  if (chatMessages.conversationId !== message.conversationId || chatMessages.error) return;
+  if (chatMessages.loading) {
+    syncAfterLoad = true;
+    return;
+  }
+  dropDeletedReply([message]);
+  if (!chatMessages.items.some((m) => m.id === message.id)) return;
+  chatMessages.items = mergeAccepted([message]);
+}
+
 export function setAtBottom(flag: boolean): void {
   chatMessages.atBottom = flag;
 }

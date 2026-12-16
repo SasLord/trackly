@@ -6,18 +6,18 @@ import { getChatHost } from '../host';
 import { isUnauthorized } from '../policies/sendPolicy';
 import { showChatToast } from '../toast.svelte';
 import type { ImMessage } from '../types';
-import { ingestLocal } from './messages.svelte';
+import { ingestUpdate } from './messages.svelte';
 
 export const DELETE_ERROR_TEXT = 'Не удалось удалить сообщение. Попробуйте ещё раз.';
 
 /**
- * Удалить своё сообщение (im_delete). Результат сливается в ленту через ingestLocal; WS-кадр
+ * Удалить своё сообщение (im_delete). Результат сливается в ленту через ingestUpdate; WS-кадр
  * im_changed придёт остальным. true при успехе; при ошибке тост и false (модалка остаётся).
  */
 export async function deleteMessage(conversationId: number, messageId: number): Promise<boolean> {
   try {
     const res = (await getChatHost().call('im_delete', { conversationId, messageId })) as ImMessage;
-    if (res && typeof res === 'object' && 'id' in res) ingestLocal(res);
+    if (res && typeof res === 'object' && 'id' in res) ingestUpdate(res);
     return true;
   } catch (e) {
     if (isUnauthorized(e)) getChatHost().onUnauthorized?.();

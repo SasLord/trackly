@@ -17,7 +17,7 @@ import { isUnauthorized } from '../policies/sendPolicy';
 import { showChatToast } from '../toast.svelte';
 import type { DraftFileChip, ImMessage } from '../types';
 import { clearEditReserve, releaseForEdit, reserveForEdit } from './editReserve';
-import { ingestLocal } from './messages.svelte';
+import { ingestUpdate } from './messages.svelte';
 
 const PARENT_KIND = 'im_draft';
 
@@ -271,7 +271,7 @@ export function editReadyIds(): number[] {
 /**
  * Сохранить правку (im_edit). Итоговый документ собирается как при отправке: блоки attachment и
  * картинки вне готовых чипов снимаются, чипы дописываются. Результат вливается в ленту
- * (ingestLocal): цитаты ответов обновляются сразу (D-04). Ошибка: тост, режим остаётся.
+ * (ingestUpdate): цитаты ответов обновляются сразу (D-04). Ошибка: тост, режим остаётся.
  */
 export async function saveEdit(): Promise<boolean> {
   const conv = chatEdit.conversationId;
@@ -292,7 +292,7 @@ export async function saveEdit(): Promise<boolean> {
       doc: wire.wire,
     })) as ImMessage;
     if (mine !== token) return false;
-    if (res && typeof res === 'object' && 'id' in res) ingestLocal(res);
+    if (res && typeof res === 'object' && 'id' in res) ingestUpdate(res);
     // Файлы правки теперь у сообщения: серверное удаление при выходе не нужно.
     for (const fid of uploaded) releaseForEdit(fid);
     uploaded.clear();

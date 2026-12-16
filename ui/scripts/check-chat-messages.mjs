@@ -31,6 +31,8 @@
 //   [S16] изменённый или удалённый оригинал переписывает цитаты кэшированных ответов (дельта и
 //        ingestLocal), прежний текст цитаты не остаётся в ленте, выбранный в ReplyBar удалённый
 //        оригинал сбрасывается (D-04, D-06);
+//   [S17] результат im_react/im_edit/im_delete при окне без хвоста обновляет сообщение на месте
+//        (ingestUpdate): окно не заменяется, сообщение вне окна не добавляется (ревью 50, C-CR-01);
 //   [M4] поля golden-фикстуры dto-visibility.json (общей с Rust to_dto) есть в интерфейсах types.ts.
 //
 // Usage: node scripts/check-chat-messages.mjs [--selftest]
@@ -603,6 +605,74 @@ async function runCases(overrides) {
     `ingestLocal: цитата не обновлена: ${JSON.stringify(reply16b?.replyTo)}`,
   );
 
+  // S17 (ревью 50, C-CR-01): результат im_react/im_edit/im_delete при окне без хвоста (открытие
+  // на непрочитанном, переход из поиска/плашки/цитаты) обновляет сообщение на месте: окно не
+  // заменяется последней страницей (иначе хвост на экране и курсор прочтения уезжает в конец).
+  const rx = await import(pkgUrl('chat', 'stores/reactions.svelte.ts'));
+  const ma = await import(pkgUrl('chat', 'stores/messageActions.svelte.ts'));
+  const ed = await import(pkgUrl('chat', 'stores/edit.svelte.ts'));
+  const open17 = async () => {
+    reset();
+    cs.upsertConversation(conv(1, 300, 5, 295));
+    H.handlers.im_history = (a) =>
+      a.aroundSeq ? page(seqs(1, 30, { isOwn: true }), false, true) : page(seqs(251, 300));
+    await ms.openConversation(1);
+    H.calls = [];
+  };
+  const noJump = (name) => {
+    expect(
+      'S17',
+      callsOf('im_history').length === 0 && st.hasNewer === true && st.items[0]?.seq === 1,
+      `${name}: окно заменено (запросов im_history ${callsOf('im_history').length}, первый seq ${st.items[0]?.seq}, hasNewer ${st.hasNewer})`,
+    );
+  };
+  await open17();
+  ms.ingestUpdate(msg({ id: 7, seq: 7, rev: 9, bodyText: 'Обновлено', isOwn: true }));
+  await tick();
+  noJump('ingestUpdate');
+  expect(
+    'S17',
+    st.items.find((m) => m.id === 7)?.bodyText === 'Обновлено',
+    'ingestUpdate не обновил сообщение в окне',
+  );
+  ms.ingestUpdate(msg({ id: 999, seq: 999, rev: 9, isOwn: true }));
+  await tick();
+  expect('S17', !st.items.some((m) => m.id === 999), 'ingestUpdate добавил сообщение вне окна');
+  noJump('ingestUpdate вне окна');
+  await open17();
+  H.handlers.im_react = (a) =>
+    msg({ id: a.messageId, seq: a.messageId, rev: 9, reactions: [{ emoji: a.emoji, count: 1 }] });
+  H.handlers.im_emoji_recent_list = () => ({ items: [] });
+  await rx.react(1, 8, '👍', true);
+  await tick();
+  noJump('реакция');
+  expect(
+    'S17',
+    st.items.find((m) => m.id === 8)?.reactions?.length === 1,
+    'реакция не влита в окно',
+  );
+  await open17();
+  H.handlers.im_delete = (a) =>
+    msg({ id: a.messageId, seq: a.messageId, rev: 9, deleted: true, isOwn: true });
+  await ma.deleteMessage(1, 9);
+  await tick();
+  noJump('удаление');
+  expect('S17', st.items.find((m) => m.id === 9)?.deleted === true, 'удаление не влито в окно');
+  await open17();
+  const m17 = st.items.find((m) => m.id === 10);
+  expect(
+    'S17',
+    m17 !== undefined && ed.startEdit(m17),
+    'правка своего сообщения окна не открылась',
+  );
+  ed.setEditBody('Правка');
+  H.handlers.im_edit = (a) =>
+    msg({ id: a.messageId, seq: a.messageId, rev: 9, isOwn: true, bodyText: 'Правка' });
+  await ed.saveEdit();
+  await tick();
+  noJump('правка');
+  expect('S17', st.items.find((m) => m.id === 10)?.bodyText === 'Правка', 'правка не влита');
+
   // M4: зеркало DTO в types.ts сверено с golden-фикстурой dto-visibility.json (Rust to_dto)
   const fx = JSON.parse(
     fs.readFileSync(path.join(UI, 'scripts/fixtures/chat-messages/dto-visibility.json'), 'utf8'),
@@ -639,6 +709,56 @@ const MS_REL = '../../packages/chat/src/stores/messages.svelte.ts';
 const TYPES_REL = '../../packages/chat/src/types.ts';
 
 const MUTANTS = [
+  {
+    name: 'ingestUpdate при окне без хвоста переходит в конец (C-CR-01)',
+    file: MS_REL,
+    from: '  if (!chatMessages.items.some((m) => m.id === message.id)) return;\n  chatMessages.items = mergeAccepted([message]);',
+    to: '  if (chatMessages.hasNewer) {\n    void jumpToLatest();\n    return;\n  }\n  chatMessages.items = mergeAccepted([message]);',
+    expect: 'S17',
+  },
+  {
+    name: 'ingestUpdate добавляет сообщение вне окна (C-CR-01)',
+    file: MS_REL,
+    from: '  if (!chatMessages.items.some((m) => m.id === message.id)) return;\n',
+    to: '',
+    expect: 'S17',
+  },
+  {
+    name: 'реакция вливается через ingestLocal (C-CR-01)',
+    file: '../../packages/chat/src/stores/reactions.svelte.ts',
+    edits: [
+      [
+        "import { ingestUpdate } from './messages.svelte';",
+        "import { ingestLocal } from './messages.svelte';",
+      ],
+      ["'id' in res) ingestUpdate(res);", "'id' in res) ingestLocal(res);"],
+    ],
+    expect: 'S17',
+  },
+  {
+    name: 'удаление вливается через ingestLocal (C-CR-01)',
+    file: '../../packages/chat/src/stores/messageActions.svelte.ts',
+    edits: [
+      [
+        "import { ingestUpdate } from './messages.svelte';",
+        "import { ingestLocal } from './messages.svelte';",
+      ],
+      ["'id' in res) ingestUpdate(res);", "'id' in res) ingestLocal(res);"],
+    ],
+    expect: 'S17',
+  },
+  {
+    name: 'правка вливается через ingestLocal (C-CR-01)',
+    file: '../../packages/chat/src/stores/edit.svelte.ts',
+    edits: [
+      [
+        "import { ingestUpdate } from './messages.svelte';",
+        "import { ingestLocal } from './messages.svelte';",
+      ],
+      ["'id' in res) ingestUpdate(res);", "'id' in res) ingestLocal(res);"],
+    ],
+    expect: 'S17',
+  },
   {
     name: 'из types.ts убрано editedAtUtc',
     file: TYPES_REL,

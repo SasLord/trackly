@@ -404,7 +404,7 @@ const MUTANTS = [
   {
     name: 'сохранение не вливает результат в ленту',
     file: EDS,
-    from: "if (res && typeof res === 'object' && 'id' in res) ingestLocal(res);",
+    from: "if (res && typeof res === 'object' && 'id' in res) ingestUpdate(res);",
     to: '',
     expect: 'E5',
   },
