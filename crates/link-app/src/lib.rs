@@ -19,6 +19,7 @@ pub mod runtime;
 pub mod secrets;
 pub mod sso;
 pub mod state;
+pub mod system_notify;
 pub mod tray;
 pub mod update;
 pub mod window_policy;
