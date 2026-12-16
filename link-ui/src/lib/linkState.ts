@@ -14,6 +14,7 @@ export type LoginReason =
 export type LoginMethod = 'sso' | 'password';
 
 export interface LinkUserView {
+  id: number;
   display_name: string;
   login: string;
 }
