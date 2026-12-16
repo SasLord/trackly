@@ -7,12 +7,15 @@
   import AccountMenu from './components/AccountMenu.svelte';
   import AboutModal from './components/AboutModal.svelte';
   import OfflineBanner from './components/OfflineBanner.svelte';
+  import ChatView from './components/ChatView.svelte';
   import ConnectingScreen from './components/ConnectingScreen.svelte';
   import SetupScreen from './components/SetupScreen.svelte';
   import PinMismatchScreen from './components/PinMismatchScreen.svelte';
   import LoginScreen from './components/LoginScreen.svelte';
   import { linkStore, screenFor } from './lib/linkState';
   import { linkPrefs } from './lib/linkPrefs';
+  import { installLinkChatHost } from './lib/chatHost';
+  import { chatUnreadConvs, startChatBoot, stopChatBoot } from './lib/chatBoot.svelte';
 
   const THEMES = [
     { key: 'light', label: 'Светлая', aria: 'Светлая тема' },
@@ -58,6 +61,19 @@
         linkPrefs.reset();
     });
   });
+  // Чат живёт, пока пользователь вошёл (connected/offline): хост ставится один раз,
+  // список бесед и счётчик запускаются и гасятся по входу/выходу.
+  const inShell = $derived(st.kind === 'connected' || st.kind === 'offline');
+  $effect(() => {
+    if (!inShell) return;
+    untrack(() => {
+      installLinkChatHost();
+      startChatBoot();
+    });
+    return () => stopChatBoot();
+  });
+  const unread = $derived(chatUnreadConvs());
+  const unreadLabel = $derived(unread > 99 ? '99+' : String(unread));
   const aboutServer = $derived('server' in st ? st.server : null);
 </script>
 
@@ -69,7 +85,16 @@
           <span class="mark"><LinkMark variant={$linkPrefs.icon} size={24} title="Link" /></span>
         </div>
         <div class="tabs-cell" role="tablist" aria-label="Разделы Link">
-          <button type="button" role="tab" class="tab" aria-selected="true">Чат</button>
+          <button
+            type="button"
+            role="tab"
+            class="tab"
+            aria-selected="true"
+            aria-label={unread > 0 ? `Чат, бесед с непрочитанным: ${unread}` : 'Чат'}
+          >
+            Чат
+            {#if unread > 0}<span class="pill" aria-hidden="true">{unreadLabel}</span>{/if}
+          </button>
         </div>
         <AccountMenu
           displayName={st.kind === 'connected' ? st.user.display_name : null}
@@ -95,13 +120,8 @@
       {#if st.kind === 'offline'}
         <OfflineBanner />
       {/if}
-      <aside class="sidebar" aria-label="Список бесед">
-        <p class="sidebar-stub">Беседы появятся здесь</p>
-      </aside>
       <main class="content">
-        <div class="stub">
-          <p class="stub-text">Здесь скоро будет чат</p>
-        </div>
+        <ChatView />
       </main>
     </div>
   {:else if st.kind === 'needs_setup'}
@@ -140,7 +160,7 @@
 
   .shell {
     display: grid;
-    grid-template-columns: 240px minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
     height: 100%;
     min-height: 0;
@@ -200,6 +220,20 @@
     cursor: default;
   }
 
+  .pill {
+    display: inline-block;
+    margin-left: var(--lk-space-2);
+    padding: 0 6px;
+    min-width: 18px;
+    border-radius: 9px;
+    background: var(--lk-accent);
+    color: var(--lk-on-accent);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 18px;
+    text-align: center;
+  }
+
   .theme-cell {
     flex: none;
     display: flex;
@@ -233,41 +267,11 @@
     }
   }
 
-  .sidebar {
-    height: 100%;
-    min-height: 0;
-    overflow-y: auto;
-    padding: var(--lk-space-4);
-    border-right: 1px solid var(--lk-border);
-    background: var(--lk-sunken);
-  }
-
-  .sidebar-stub {
-    margin: 0;
-    color: var(--lk-text-3);
-    font-size: var(--lk-fs-caption);
-  }
-
   .content {
     display: flex;
     flex-direction: column;
     height: 100%;
     min-height: 0;
     overflow: hidden;
-  }
-
-  .stub {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-
-  .stub-text {
-    margin: 0;
-    color: var(--lk-text-2);
-    font-size: var(--lk-fs-heading);
   }
 </style>

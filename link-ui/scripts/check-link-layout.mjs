@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // [check-link-layout] Структурный гейт каркаса Link (фаза 42, план 16; LNK-10, D-14, D-15, D-20).
 //
-// Зачем: раскладка окна (логотип, вкладка «Чат», сайдбар, область содержимого, заглушка,
+// Зачем: раскладка окна (логотип, вкладка «Чат», область содержимого, экран чата,
 // служебная строка), конфигурация окна и права webview не должны тихо деградировать.
 //
 // Правила (комментарии вырезаются):
 //   [L0] ни одного .svelte в link-ui/src — гейт вакуумный, нарушение;
-//   [L1] App.svelte: LkRoot, вкладка «Чат», <aside / <main / заглушка, <AboutModal и
+//   [L1] App.svelte: LkRoot, вкладка «Чат», <main / ChatView, <AboutModal и
 //        подписка link-open-about, onabout у AccountMenu; нет StatusLine / LinkLogo / Tabs kit;
 //        в файлах каркаса нет --tr-* и компонентов kit; в link-ui нет файлов и упоминаний
 //        StatusLine / LinkLogo / formatStatusLine; AboutModal с полями §11.2 и атрибуцией;
@@ -141,10 +141,14 @@ export function check(root) {
   if (app !== null) {
     const a = stripComments(app);
     need(/<LkRoot[\s>]/.test(a), '[L1] App.svelte: нет корня LkRoot');
-    need(/<button[^>]*role="tab"[^>]*>Чат<\/button>/.test(a), '[L1] App.svelte: нет вкладки «Чат»');
-    need(/<aside[\s>]/.test(a), '[L1] App.svelte: нет <aside');
+    need(
+      /<button[^>]*role="tab"[^>]*aria-label=\{[^}]*Чат, бесед с непрочитанным[\s\S]*?<\/button>/.test(
+        a,
+      ),
+      '[L1] App.svelte: нет вкладки «Чат»',
+    );
     need(/<main[\s>]/.test(a), '[L1] App.svelte: нет <main');
-    need(a.includes('Здесь скоро будет чат'), '[L1] App.svelte: нет заглушки чата');
+    need(/<ChatView[\s/>]/.test(a), '[L1] App.svelte: нет <ChatView (экран чата)');
     need(
       !/<StatusLine[\s/>]|<LinkLogo[\s/>]/.test(a),
       '[L1] App.svelte: служебная строка или LinkLogo вернулись',
@@ -326,9 +330,8 @@ function copyTree(root) {
 
 function selftest() {
   const mutants = [
-    ['L1', 'link-ui/src/App.svelte', '>Чат</button>', '>Беседы</button>'],
-    ['L1', 'link-ui/src/App.svelte', '<aside', '<div'],
-    ['L1', 'link-ui/src/App.svelte', 'Здесь скоро будет чат', 'Пусто'],
+    ['L1', 'link-ui/src/App.svelte', 'Чат, бесед с непрочитанным', 'Беседы, непрочитано'],
+    ['L1', 'link-ui/src/App.svelte', '<ChatView />', '<div></div>'],
     [
       'L1',
       'link-ui/src/App.svelte',
@@ -381,7 +384,7 @@ function selftest() {
     ['L5', 'link-ui/src/App.svelte', 'screenFor(st)', 'String(st)'],
     ['L5', 'link-ui/src/App.svelte', '<AccountMenu', '<div'],
     ['L5', 'link-ui/src/App.svelte', '<OfflineBanner />', ''],
-    ['L6', 'link-ui/src/App.svelte', 'Беседы появятся здесь', 'Доверять'],
+    ['L6', 'link-ui/src/App.svelte', '<ChatView />', 'Доверять'],
     ['L2', 'crates/link-app/tauri.conf.json', '"minWidth": 720', '"minWidth": 400'],
     ['L2', 'crates/link-app/tauri.conf.json', '"visible": false', '"visible": true'],
     [
@@ -443,12 +446,7 @@ function selftest() {
       'background: var(--lk-surface);',
       'background: rgba(0, 0, 0, 0.5);',
     ],
-    [
-      'L4',
-      'link-ui/src/App.svelte',
-      '<p class="sidebar-stub">',
-      '<p class="sidebar-stub">{@html x}',
-    ],
+    ['L4', 'link-ui/src/App.svelte', '<ChatView />', '{@html x}<ChatView />'],
   ];
   const base = check(REPO);
   if (base.violations.length) {
