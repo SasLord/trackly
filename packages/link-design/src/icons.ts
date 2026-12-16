@@ -66,6 +66,17 @@ export const ICONS = {
   pencil: [p('M12.5 4.5l3 3L8 15H5v-3zM11 6l3 3')],
   reply: [p('M8.5 4L3.5 9l5 5M3.5 9H12a4.5 4.5 0 0 1 4.5 4.5V16')],
   'chevron-down': [p('M5 8l5 5 5-5')],
+  bell: [p('M5 14h10l-1.3-1.8V8.5a3.7 3.7 0 0 0-7.4 0v3.7zM8.5 16.5a1.6 1.6 0 0 0 3 0')],
+  'bell-off': [
+    p(
+      'M5 14h10l-1.3-1.8V8.5A3.7 3.7 0 0 0 10 4.8M6.3 8.5v3.7L5 14M8.5 16.5a1.6 1.6 0 0 0 3 0M3 3l14 14',
+    ),
+  ],
+  heart: [
+    p(
+      'M10 16.5S3.5 12.6 3.5 7.9A3.2 3.2 0 0 1 10 6.5a3.2 3.2 0 0 1 6.5 1.4c0 4.7-6.5 8.6-6.5 8.6z',
+    ),
+  ],
 } as const satisfies Record<string, readonly IconNode[]>;
 
 export type IconName = keyof typeof ICONS;

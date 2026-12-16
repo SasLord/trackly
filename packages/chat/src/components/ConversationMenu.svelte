@@ -10,12 +10,12 @@
     successorOnLeave,
   } from '../policies/conversationMenu';
   import { isUnauthorized } from '../policies/sendPolicy';
-  import { loadConversations } from '../stores/conversations.svelte';
+  import { loadConversations, setConversationMuted } from '../stores/conversations.svelte';
   import { fetchMembers } from '../stores/membership.svelte';
   import { showChatToast } from '../toast.svelte';
   import type { ImConversation } from '../types';
 
-  // Меню беседы «⋯» (UI-SPEC §6.4.1, D-14): закрепить/открепить, «Участники», «Покинуть комнату»
+  // Меню беседы «⋯» (UI-SPEC §6.4.1, D-14): закрепить/открепить, отключить/включить уведомления (D-01), «Участники», «Покинуть комнату»
   // с подтверждением (§13), «Убрать из списка» для вышедшего. Права на сервере проверяются
   // независимо: меню лишь не предлагает недоступное.
   let {
@@ -90,6 +90,8 @@
     if (!conv) return;
     if (id === 'pin') void pin(conv, true);
     else if (id === 'unpin') void pin(conv, false);
+    else if (id === 'mute') void setConversationMuted(conv.id, true);
+    else if (id === 'unmute') void setConversationMuted(conv.id, false);
     else if (id === 'members') onmembers?.(conv);
     else if (id === 'leave') void askLeave(conv);
     else if (id === 'hide') void hide(conv);

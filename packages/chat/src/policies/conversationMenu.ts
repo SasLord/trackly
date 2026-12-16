@@ -1,10 +1,12 @@
 // Пункты меню беседы «⋯» (UI-SPEC §6.4.1, D-14) и текст подтверждения выхода (§13).
 // Чистые функции: права отражаются составом пунктов, сервер всё равно проверяет сам.
-// «Отключить уведомления» в Фазе 48 нет (Фаза 51).
+// «Отключить / Включить уведомления» стоит сразу после закрепления (Фаза 51, D-01/D-02); у вышедшего его нет.
 
 export interface MenuItem {
-  id: 'pin' | 'unpin' | 'members' | 'leave' | 'hide';
+  id: 'pin' | 'unpin' | 'mute' | 'unmute' | 'members' | 'leave' | 'hide';
   label: string;
+  /** Имя иконки ДС Link (подмножество IconName). */
+  icon?: 'bell' | 'bell-off';
   danger?: boolean;
   separatorBefore?: boolean;
 }
@@ -15,6 +17,8 @@ export interface MenuConv {
   /** `left` | `archived` | `peer_disabled`. */
   readOnlyReason?: string | null;
   myRole?: string | null;
+  /** Беседа заглушена самим пользователем. */
+  muted?: boolean;
 }
 
 export interface MenuMember {
@@ -30,6 +34,13 @@ export function conversationMenuItems(conv: MenuConv): MenuItem[] {
       ? { id: 'unpin', label: 'Открепить беседу' }
       : { id: 'pin', label: 'Закрепить беседу' };
   const items: MenuItem[] = [pin];
+  if (conv.readOnlyReason !== 'left') {
+    items.push(
+      conv.muted === true
+        ? { id: 'unmute', label: 'Включить уведомления', icon: 'bell' }
+        : { id: 'mute', label: 'Отключить уведомления', icon: 'bell-off' },
+    );
+  }
   if (conv.kind !== 'room') return items;
   if (conv.readOnlyReason === 'left') {
     items.push({ id: 'hide', label: 'Убрать из списка' });

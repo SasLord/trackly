@@ -52,6 +52,7 @@ async function runCases(overrides) {
   for (const c of fx.items) {
     const got = m.conversationMenuItems(c.conv).map((i) => {
       const row = [i.id, i.label];
+      if (i.icon) row.push(`icon:${i.icon}`);
       if (i.danger) row.push('danger');
       if (i.separatorBefore) row.push('sep');
       return row;
@@ -145,6 +146,27 @@ const MUTANTS = [
     from: '      isEditable({',
     to: '      true || isEditable({',
     expect: 'M2',
+  },
+  {
+    name: 'пункт уведомлений переставлен перед закреплением (D-01)',
+    file: REL,
+    from: "  const items: MenuItem[] = [pin];\n  if (conv.readOnlyReason !== 'left') {",
+    to: "  const items: MenuItem[] = [];\n  if (conv.readOnlyReason !== 'left') {",
+    expect: 'M1',
+  },
+  {
+    name: 'у вышедшего появился пункт уведомлений',
+    file: REL,
+    from: "if (conv.readOnlyReason !== 'left') {\n    items.push(\n      conv.muted",
+    to: 'if (true) {\n    items.push(\n      conv.muted',
+    expect: 'M1',
+  },
+  {
+    name: 'заглушённая показывает «Отключить»',
+    file: REL,
+    from: 'conv.muted === true',
+    to: 'conv.muted === 12345',
+    expect: 'M1',
   },
   {
     name: 'у диалога появился «Покинуть»',
