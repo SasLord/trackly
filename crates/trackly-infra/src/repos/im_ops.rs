@@ -222,7 +222,7 @@ pub fn create_room_on(
     )?;
     for &id in &members {
         repo.insert_member_joined_on(conn, conv, id, "member", now)?;
-        push_system_on(
+        let seq = push_system_on(
             conn,
             conv,
             ImSystemEvent::MemberAdded,
@@ -230,6 +230,8 @@ pub fn create_room_on(
             Some(id),
             now,
         )?;
+        // D-05: добавленный получает повод; добавивший (создатель) - нет.
+        added_notice_insert_on(conn, conv, id, seq, creator, now)?;
     }
     conn.execute(
         "UPDATE im_members SET last_read_seq = \
@@ -317,6 +319,7 @@ pub fn add_members_on(
             Some(id),
             now,
         )?;
+        added_notice_insert_on(conn, conv, id, seq, actor, now)?;
         // Строка о собственном входе не считается непрочитанной.
         conn.execute(
             "UPDATE im_members SET last_read_seq = ?3 WHERE conversation_id = ?1 AND user_id = ?2",
@@ -1179,6 +1182,8 @@ pub fn delete_message_on(
     )
     .map_err(map_rusqlite)?;
     fts_delete_on(conn, message_id)?;
+    // D-13: упоминания удалённого сообщения стираются, счётчики считаются без него.
+    mentions_clear_on(conn, message_id)?;
     conn.execute(
         "DELETE FROM im_reactions WHERE message_id = ?1",
         params![message_id],
@@ -1503,4 +1508,81 @@ pub fn forward_copy_on(
         row: new_row(id)?,
         replay: false,
     })
+}
+
+/// Phase 51 (ALR-05, D-06): приводит упоминания сообщения к `desired`
+/// (`0` = «@все»). Новые строки получают `rev`, исчезнувшие удаляются,
+/// неизменные не трогаются. Возвращает ровно добавленных.
+pub fn mentions_replace_on(
+    conn: &Connection,
+    message_id: i64,
+    conversation_id: i64,
+    seq: i64,
+    rev: i64,
+    desired: &[i64],
+    now: i64,
+) -> Result<Vec<i64>, AppError> {
+    let mut want: Vec<i64> = desired.to_vec();
+    want.sort_unstable();
+    want.dedup();
+    let mut st = conn
+        .prepare("SELECT user_id FROM im_mentions WHERE message_id = ?1")
+        .map_err(map_rusqlite)?;
+    let have: Vec<i64> = st
+        .query_map([message_id], |r| r.get(0))
+        .map_err(map_rusqlite)?
+        .collect::<Result<_, _>>()
+        .map_err(map_rusqlite)?;
+    for uid in &have {
+        if !want.contains(uid) {
+            conn.execute(
+                "DELETE FROM im_mentions WHERE message_id = ?1 AND user_id = ?2",
+                params![message_id, uid],
+            )
+            .map_err(map_rusqlite)?;
+        }
+    }
+    let mut added = Vec::new();
+    for uid in want {
+        if have.contains(&uid) {
+            continue;
+        }
+        conn.execute(
+            "INSERT INTO im_mentions (message_id, conversation_id, seq, user_id, rev, created_at_utc) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![message_id, conversation_id, seq, uid, rev, now],
+        )
+        .map_err(map_rusqlite)?;
+        added.push(uid);
+    }
+    Ok(added)
+}
+
+/// Удаляет все упоминания сообщения (D-13).
+pub fn mentions_clear_on(conn: &Connection, message_id: i64) -> Result<(), AppError> {
+    conn.execute(
+        "DELETE FROM im_mentions WHERE message_id = ?1",
+        params![message_id],
+    )
+    .map_err(map_rusqlite)?;
+    Ok(())
+}
+
+/// Phase 51 (D-05): метка «вас добавили» для системной строки `seq`.
+pub fn added_notice_insert_on(
+    conn: &Connection,
+    conversation_id: i64,
+    user_id: i64,
+    seq: i64,
+    added_by: i64,
+    now: i64,
+) -> Result<(), AppError> {
+    conn.execute(
+        "INSERT OR IGNORE INTO im_added_notice \
+         (conversation_id, user_id, seq, added_by_user_id, created_at_utc) \
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![conversation_id, user_id, seq, added_by, now],
+    )
+    .map_err(map_rusqlite)?;
+    Ok(())
 }

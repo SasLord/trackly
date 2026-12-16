@@ -563,6 +563,172 @@ impl SqliteImRepository {
         .map_err(map_rusqlite)
     }
 
+    /// Phase 51 (D-04, ALR-05): число непрочитанных сообщений, обращённых к читателю:
+    /// упоминание его, «@все» или ответ на его сообщение. Заглушение не учитывается.
+    /// Старые сообщения без строк `im_mentions` считаются только как ответы (D-30).
+    pub fn unread_mention_count_on(
+        &self,
+        conn: &Connection,
+        conversation_id: i64,
+        user_id: i64,
+        last_read_seq: i64,
+        visible_from_seq: i64,
+    ) -> Result<i64, AppError> {
+        conn.query_row(
+            "SELECT COUNT(*) FROM im_messages m WHERE m.conversation_id = ?1 AND m.kind = 'text' \
+             AND m.author_user_id IS NOT NULL AND m.author_user_id <> ?2 \
+             AND m.seq > ?3 AND m.seq >= ?4 AND m.deleted_at_utc IS NULL \
+             AND (EXISTS (SELECT 1 FROM im_mentions x WHERE x.message_id = m.id \
+                          AND x.user_id IN (?2, 0)) \
+                  OR m.reply_to_id IN (SELECT id FROM im_messages \
+                       WHERE conversation_id = ?1 AND author_user_id = ?2))",
+            params![conversation_id, user_id, last_read_seq, visible_from_seq],
+            |r| r.get(0),
+        )
+        .map_err(map_rusqlite)
+    }
+
+    /// Максимальная `rev` сообщений беседы в окне - стартовый курсор `im_sync` (0, если пусто).
+    pub fn last_rev_on(
+        &self,
+        conn: &Connection,
+        conversation_id: i64,
+        visible_from_seq: i64,
+    ) -> Result<i64, AppError> {
+        conn.query_row(
+            "SELECT COALESCE(MAX(rev), 0) FROM im_messages \
+             WHERE conversation_id = ?1 AND seq >= ?2",
+            params![conversation_id, visible_from_seq],
+            |r| r.get(0),
+        )
+        .map_err(map_rusqlite)
+    }
+
+    /// Признак внимания для страницы сообщений глазами `user_id`: id сообщения ->
+    /// (`mention` | `reply` | `all` | `added`, ревизия). Приоритет mention > reply > all;
+    /// `added` - только у системной строки с меткой для читателя. Свои и удалённые
+    /// сообщения признака не имеют. Три запроса на страницу, не на сообщение.
+    pub fn attention_for_page_on(
+        &self,
+        conn: &Connection,
+        user_id: i64,
+        rows: &[&ImMessageRow],
+    ) -> Result<HashMap<i64, (&'static str, i64)>, AppError> {
+        let mut out: HashMap<i64, (&'static str, i64)> = HashMap::new();
+        let cand: Vec<&ImMessageRow> = rows
+            .iter()
+            .copied()
+            .filter(|r| !r.deleted && r.author_user_id != Some(user_id))
+            .collect();
+        if cand.is_empty() {
+            return Ok(out);
+        }
+        let text_ids: Vec<i64> = cand
+            .iter()
+            .filter(|r| r.kind == "text")
+            .map(|r| r.id)
+            .collect();
+        // Упоминания: mention (моя строка) и all (строка 0).
+        let mut mention: HashMap<i64, i64> = HashMap::new();
+        let mut all: HashMap<i64, i64> = HashMap::new();
+        if !text_ids.is_empty() {
+            let marks = vec!["?"; text_ids.len()].join(",");
+            let mut st = conn
+                .prepare(&format!(
+                    "SELECT message_id, user_id, rev FROM im_mentions \
+                     WHERE user_id IN (?, 0) AND message_id IN ({marks})"
+                ))
+                .map_err(map_rusqlite)?;
+            let mut args: Vec<i64> = vec![user_id];
+            args.extend(&text_ids);
+            let it = st
+                .query_map(rusqlite::params_from_iter(args.iter()), |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, i64>(2)?,
+                    ))
+                })
+                .map_err(map_rusqlite)?;
+            for x in it {
+                let (mid, uid, rev) = x.map_err(map_rusqlite)?;
+                if uid == 0 {
+                    all.insert(mid, rev);
+                } else {
+                    mention.insert(mid, rev);
+                }
+            }
+        }
+        // Ответы на мои сообщения.
+        let reply_ids: Vec<i64> = cand
+            .iter()
+            .filter(|r| r.kind == "text")
+            .filter_map(|r| r.reply_to_id)
+            .collect();
+        let mut mine: std::collections::HashSet<i64> = std::collections::HashSet::new();
+        if !reply_ids.is_empty() {
+            let marks = vec!["?"; reply_ids.len()].join(",");
+            let mut st = conn
+                .prepare(&format!(
+                    "SELECT id FROM im_messages WHERE author_user_id = ? AND id IN ({marks})"
+                ))
+                .map_err(map_rusqlite)?;
+            let mut args: Vec<i64> = vec![user_id];
+            args.extend(&reply_ids);
+            let it = st
+                .query_map(rusqlite::params_from_iter(args.iter()), |r| {
+                    r.get::<_, i64>(0)
+                })
+                .map_err(map_rusqlite)?;
+            for x in it {
+                mine.insert(x.map_err(map_rusqlite)?);
+            }
+        }
+        // Метки «добавили»: пары (беседа, seq) системных строк страницы.
+        let mut added: std::collections::HashSet<(i64, i64)> = std::collections::HashSet::new();
+        let sys: Vec<&ImMessageRow> = cand
+            .iter()
+            .copied()
+            .filter(|r| r.kind == "system")
+            .collect();
+        if !sys.is_empty() {
+            let marks = vec!["?"; sys.len()].join(",");
+            let mut st = conn
+                .prepare(&format!(
+                    "SELECT conversation_id, seq FROM im_added_notice \
+                     WHERE user_id = ? AND seq IN ({marks})"
+                ))
+                .map_err(map_rusqlite)?;
+            let mut args: Vec<i64> = vec![user_id];
+            args.extend(sys.iter().map(|r| r.seq));
+            let it = st
+                .query_map(rusqlite::params_from_iter(args.iter()), |r| {
+                    Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
+                })
+                .map_err(map_rusqlite)?;
+            for x in it {
+                added.insert(x.map_err(map_rusqlite)?);
+            }
+        }
+        for r in cand {
+            if r.kind == "system" {
+                if added.contains(&(r.conversation_id, r.seq)) {
+                    out.insert(r.id, ("added", r.seq));
+                }
+                continue;
+            }
+            if let Some(rev) = mention.get(&r.id) {
+                out.insert(r.id, ("mention", *rev));
+            } else if r.reply_to_id.is_some_and(|rid| mine.contains(&rid)) {
+                // Ответ создаётся один раз: первая ревизия равна seq.
+                out.insert(r.id, ("reply", r.seq));
+            } else if let Some(rev) = all.get(&r.id) {
+                out.insert(r.id, ("all", *rev));
+            }
+        }
+        Ok(out)
+    }
+
     /// Курсор прочтения собеседника диалога (для галочек).
     pub fn member_last_read_on(
         &self,
