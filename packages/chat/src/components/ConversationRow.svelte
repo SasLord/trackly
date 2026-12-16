@@ -252,7 +252,8 @@
     box-sizing: border-box;
   }
 
-  .cnt--mute {
+  /* Двойной класс: `.cnt` ниже по файлу и с той же специфичностью иначе перебивает фон. */
+  .cnt.cnt--mute {
     background: var(--lk-sunken);
     color: var(--lk-text-2);
     border: 1px solid var(--lk-border);
