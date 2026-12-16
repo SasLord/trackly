@@ -337,8 +337,13 @@ async function syncOnce(id: number, mine: number): Promise<boolean> {
     syncDirty = true;
     return true;
   }
-  // Хвоста в окне нет: человек читает непрочитанное, ни дельта, ни reload окно не трогают.
+  // Хвоста в окне нет: человек читает непрочитанное, ни дельта, ни reload окно не заменяют и новых
+  // сообщений не дописывают. Изменения сообщений окна (удаление, правка, реакции) вливаются:
+  // иначе удалённый текст остаётся на экране с рабочим меню (C-WR-04, D-06). Курсор не двигается.
   if (chatMessages.hasNewer) {
+    const inWin = new Set(chatMessages.items.map((m) => m.id));
+    const touched = msgs.filter((m) => inWin.has(m.id));
+    if (touched.length > 0) chatMessages.items = mergeAccepted(touched);
     dropDeletedReply(msgs);
     return true;
   }

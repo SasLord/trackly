@@ -33,6 +33,8 @@
 //        оригинал сбрасывается (D-04, D-06);
 //   [S17] результат im_react/im_edit/im_delete при окне без хвоста обновляет сообщение на месте
 //        (ingestUpdate): окно не заменяется, сообщение вне окна не добавляется (ревью 50, C-CR-01);
+//   [S18] окно без хвоста: дельта вливает изменения сообщений окна (удаление, правка, реакции),
+//        новые не дописывает (ревью 50, C-WR-04);
 //   [M4] поля golden-фикстуры dto-visibility.json (общей с Rust to_dto) есть в интерфейсах types.ts.
 //
 // Usage: node scripts/check-chat-messages.mjs [--selftest]
@@ -673,6 +675,31 @@ async function runCases(overrides) {
   noJump('правка');
   expect('S17', st.items.find((m) => m.id === 10)?.bodyText === 'Правка', 'правка не влита');
 
+  // S18 (ревью 50, C-WR-04): окно без хвоста (переход из поиска, непрочитанное) — дельта не
+  // дописывает новые сообщения, но удаление/правка/реакции сообщений окна вливаются: удалённый
+  // текст не остаётся на экране с рабочим меню (D-06).
+  reset();
+  cs.upsertConversation(conv(1, 300, 5, 295));
+  H.handlers.im_history = () => page(seqs(1, 30, { bodyText: 'Тонер заказан' }), false, true);
+  await ms.openConversation(1);
+  H.handlers.im_sync = () =>
+    syncRes(conv(1, 301, 5, 296), [
+      msg({ id: 5, seq: 5, rev: 50, deleted: true, bodyText: '' }),
+      msg({ id: 301, seq: 301, rev: 51, bodyText: 'Новое' }),
+    ]);
+  await ms.syncOpen();
+  expect(
+    'S18',
+    st.items.find((m) => m.id === 5)?.deleted === true &&
+      st.items.find((m) => m.id === 5)?.bodyText === '',
+    `удаление в окне без хвоста не влито: ${JSON.stringify(st.items.find((m) => m.id === 5))}`,
+  );
+  expect(
+    'S18',
+    st.items.length === 30 && st.hasNewer === true && !st.items.some((m) => m.id === 301),
+    `новое сообщение дописано в окно без хвоста: ${st.items.length}`,
+  );
+
   // M4: зеркало DTO в types.ts сверено с golden-фикстурой dto-visibility.json (Rust to_dto)
   const fx = JSON.parse(
     fs.readFileSync(path.join(UI, 'scripts/fixtures/chat-messages/dto-visibility.json'), 'utf8'),
@@ -709,6 +736,13 @@ const MS_REL = '../../packages/chat/src/stores/messages.svelte.ts';
 const TYPES_REL = '../../packages/chat/src/types.ts';
 
 const MUTANTS = [
+  {
+    name: 'изменения окна без хвоста не вливаются (C-WR-04)',
+    file: MS_REL,
+    from: '    if (touched.length > 0) chatMessages.items = mergeAccepted(touched);\n',
+    to: '',
+    expect: 'S18',
+  },
   {
     name: 'ingestUpdate при окне без хвоста переходит в конец (C-CR-01)',
     file: MS_REL,
@@ -839,8 +873,8 @@ const MUTANTS = [
   {
     name: 'дельта дописывается при hasNewer',
     file: MS_REL,
-    from: '  if (chatMessages.hasNewer) {\n    dropDeletedReply(msgs);\n    return true;\n  }\n',
-    to: '',
+    from: '    if (touched.length > 0) chatMessages.items = mergeAccepted(touched);\n    dropDeletedReply(msgs);\n    return true;\n  }\n',
+    to: '    chatMessages.items = mergeAccepted(msgs);\n    return true;\n  }\n',
     expect: 'S4',
   },
   {
@@ -916,8 +950,8 @@ const MUTANTS = [
   {
     name: 'reload при hasNewer заменяет окно (WR-02)',
     file: MS_REL,
-    from: '  if (chatMessages.hasNewer) {\n    dropDeletedReply(msgs);\n    return true;\n  }\n',
-    to: '  if (chatMessages.hasNewer && entry.reload !== true) {\n    dropDeletedReply(msgs);\n    return true;\n  }\n',
+    from: '  if (chatMessages.hasNewer) {\n    const inWin',
+    to: '  if (chatMessages.hasNewer && entry.reload !== true) {\n    const inWin',
     expect: 'S12',
   },
   {
