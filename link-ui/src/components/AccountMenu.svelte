@@ -15,6 +15,8 @@
     showQuit?: boolean;
     /** Пункт «О программе» (§11.2). */
     onabout?: () => void;
+    /** Пункт «Настройки» (ALR-07). */
+    onsettings?: () => void;
   }
 
   const {
@@ -24,6 +26,7 @@
     connection,
     showQuit = false,
     onabout,
+    onsettings,
   }: Props = $props();
 
   let root = $state<HTMLDivElement | null>(null);
@@ -75,6 +78,11 @@
     logout().catch(() => {});
   }
 
+  function doSettings() {
+    close();
+    onsettings?.();
+  }
+
   function doAbout() {
     close();
     onabout?.();
@@ -113,6 +121,7 @@
         <span class="menu-account-meta">{line2} · {stateWord}</span>
       </div>
       <hr />
+      <button type="button" role="menuitem" onclick={doSettings}>Настройки</button>
       <button type="button" role="menuitem" onclick={doAbout}>О программе</button>
       <button type="button" role="menuitem" onclick={doLogout}>Выйти из учётной записи</button>
       {#if showQuit}

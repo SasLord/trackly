@@ -6,6 +6,7 @@
   import { setTheme, themeStore } from '@trackly/kit/stores/theme.svelte';
   import AccountMenu from './components/AccountMenu.svelte';
   import AboutModal from './components/AboutModal.svelte';
+  import SettingsModal from './components/SettingsModal.svelte';
   import OfflineBanner from './components/OfflineBanner.svelte';
   import ChatView from './components/ChatView.svelte';
   import ConnectingScreen from './components/ConnectingScreen.svelte';
@@ -24,6 +25,7 @@
   ] as const;
 
   let aboutOpen = $state(false);
+  let settingsOpen = $state(false);
   let unlistenAbout: (() => void) | null = null;
   let destroyed = false;
 
@@ -66,6 +68,15 @@
     if (st.kind !== 'connected') return;
     return linkPrefs.bindSignals();
   });
+  // D-20, LNK-12: тема хранится на сервере; до входа и после выхода — «как в системе».
+  // Шапка и «Настройки → Тема» пишут одно значение (linkPrefs.set), откат тоже доходит сюда.
+  $effect(() => {
+    setTheme($linkPrefs.theme);
+  });
+  function pickTheme(key: (typeof THEMES)[number]['key']) {
+    setTheme(key);
+    void linkPrefs.set({ theme: key });
+  }
   // Чат живёт, пока пользователь вошёл (connected/offline): хост ставится один раз,
   // список бесед и счётчик запускаются и гасятся по входу/выходу.
   const inShell = $derived(st.kind === 'connected' || st.kind === 'offline');
@@ -108,6 +119,7 @@
           connection={st.kind === 'connected' ? 'connected' : 'offline'}
           {showQuit}
           onabout={() => (aboutOpen = true)}
+          onsettings={() => (settingsOpen = true)}
         />
         <div class="theme-cell" role="group" aria-label="Переключение темы">
           {#each THEMES as t (t.key)}
@@ -117,7 +129,7 @@
               class:active={themeStore.preference === t.key}
               aria-label={t.aria}
               aria-pressed={themeStore.preference === t.key}
-              onclick={() => setTheme(t.key)}>{t.label}</button
+              onclick={() => pickTheme(t.key)}>{t.label}</button
             >
           {/each}
         </div>
@@ -154,6 +166,12 @@
   {:else}
     <div class="screen"><ConnectingScreen {showQuit} /></div>
   {/if}
+  <SettingsModal
+    open={settingsOpen && (st.kind === 'connected' || st.kind === 'offline')}
+    offline={st.kind === 'offline'}
+    platform={$linkStore.platform}
+    onClose={() => (settingsOpen = false)}
+  />
   <AboutModal open={aboutOpen} server={aboutServer} onClose={() => (aboutOpen = false)} />
 </LkRoot>
 
