@@ -9,7 +9,8 @@
 //   [P5] открытая и в фокусе беседа; [P6] канал; [P7] липкость; [P8] вид звука;
 //   [P9] nextSound: интервал 3 с, «зовут» не гасится ранним обычным; [P10] unreadConvCount (D-23, D-31);
 //   [P11] rowBadges; [P12] догонка; [P13] cardModel (склонения, «Файл: …», усечение);
-//   [P14] stackView/foldBurst/summarize; [P15] systemText; [P16] модули без DOM и рун.
+//   [P14] stackView/foldBurst/summarize; [P15] systemText; [P16] модули без DOM и рун;
+//   [P17] lifeMs (kind x mode); [P18] createCountdown (пауза, двойная пауза, остаток).
 // Мутации: удаление (R-ENABLED, R-MUTE, R-OPEN, B-OPEN), ПЕРЕСТАНОВКА (R-ENABLED после ветки реакции).
 // Ограничение: чистая политика; вид карточек и звук проверяются в приложении.
 //
@@ -27,6 +28,8 @@ const BADGE = path.join(PKGS, 'chat/src/policies/notifyBadge.ts');
 const RELB = '../../packages/chat/src/policies/notifyBadge.ts';
 const CARDS = path.join(PKGS, 'chat/src/policies/notifyCards.ts');
 const RELC = '../../packages/chat/src/policies/notifyCards.ts';
+const LIFE = path.join(PKGS, 'chat/src/policies/notifyLife.ts');
+const RELL = '../../packages/chat/src/policies/notifyLife.ts';
 
 const conv = ([id, muted, unreadCount, unreadMentionCount, unreadReactionCount]) => ({
   id,
@@ -41,6 +44,7 @@ async function runCases(overrides) {
   const pol = await import(pathToFileURL(POL).href);
   const badge = await import(pathToFileURL(BADGE).href);
   const cards = await import(pathToFileURL(CARDS).href);
+  const life = await import(pathToFileURL(LIFE).href);
   const fx = JSON.parse(
     fs.readFileSync(path.join(UI, 'scripts/fixtures/chat-notify/cases.json'), 'utf8'),
   );
@@ -122,7 +126,34 @@ async function runCases(overrides) {
   const f4 = cards.foldBurst([item({ key: 'a' })], item({ key: 'b', convId: 2 }));
   eq('P14', 'другая беседа', f4.length, 2);
 
-  for (const f of [POL, BADGE, CARDS]) {
+  // [P17] время жизни карточки: kind x mode.
+  for (const c of fx.life) eq('P17', c.name, life.lifeMs({ kind: c.kind }, c.mode), c.want);
+  // [P18] обратный отсчёт с паузой.
+  {
+    let t = 0;
+    const cd = life.createCountdown({ ms: 6000, now: () => t });
+    cd.start();
+    t = 2000;
+    cd.pause();
+    t = 12000; // 10 с на паузе
+    eq('P18', 'пауза не сжигает остаток', cd.remaining(), 4000);
+    cd.pause(); // двойная пауза безопасна
+    t = 13000;
+    eq('P18', 'двойная пауза', [cd.remaining(), cd.expired()], [4000, false]);
+    cd.resume();
+    t = 15000;
+    eq('P18', 'остаток после resume', cd.remaining(), 2000);
+    t = 17000;
+    eq('P18', 'доживает остаток', [cd.remaining(), cd.expired()], [0, true]);
+    t = 99000;
+    eq('P18', 'остаток не отрицателен', cd.remaining(), 0);
+    const inf = life.createCountdown({ ms: null, now: () => t });
+    inf.start();
+    t = 999999;
+    eq('P18', 'без срока', [inf.remaining(), inf.expired()], [null, false]);
+  }
+
+  for (const f of [POL, BADGE, CARDS, LIFE]) {
     const src = fs.readFileSync(f, 'utf8');
     if (/\b(document|window)\b|\$state|\$derived|\$effect/.test(src))
       bad.push(`[P16] DOM или руны в ${path.basename(f)}`);
@@ -235,6 +266,24 @@ const MUTANTS = [
     from: "    last.kind === 'message' &&\n    incoming.kind === 'message' &&",
     to: "    incoming.kind !== 'reaction' &&",
     expect: 'P14',
+  },
+  {
+    name: 'важные не висят до закрытия',
+    file: RELL,
+    from: '  if (HOLD_KINDS.includes(item.kind)) return null;\n',
+    to: '',
+    expect: 'P17',
+  },
+  {
+    name: 'перестановка: пауза учитывает остаток после остановки',
+    file: RELL,
+    edits: [
+      [
+        '      left = rest();\n      running = false;\n',
+        '      running = false;\n      left = rest();\n',
+      ],
+    ],
+    expect: 'P18',
   },
 ];
 
