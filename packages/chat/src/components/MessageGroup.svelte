@@ -354,8 +354,12 @@
     line-height: 1;
   }
 
+  /* UAT 50: панель держится только наведением и фокусом С КЛАВИАТУРЫ. Прежний :focus-within
+     оставлял её висеть после щелчка мышью: облачко реакций и меню возвращают фокус на кнопку
+     или сообщение, и в WebView2 он остаётся там, пока пользователь не щёлкнет в другом месте. */
   .msg:hover .react-btn,
-  .msg:focus-within .react-btn {
+  .msg:focus-visible .react-btn,
+  .msg:has(:focus-visible) .react-btn {
     opacity: 1;
     pointer-events: auto;
   }
@@ -371,7 +375,8 @@
   }
 
   .msg:hover .reply-btn,
-  .msg:focus-within .reply-btn {
+  .msg:focus-visible .reply-btn,
+  .msg:has(:focus-visible) .reply-btn {
     opacity: 1;
     pointer-events: auto;
   }

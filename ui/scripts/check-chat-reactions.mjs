@@ -19,11 +19,13 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { gateMain, installHarness, pkgUrl, UI } from './_rune-harness.mjs';
+import { gateMain, installHarness, pkgUrl, SRC, UI } from './_rune-harness.mjs';
+import { stripComments } from './_strip.mjs';
 
 const TAG = '[check-chat-reactions]';
 const POL = '../../packages/chat/src/policies/reactionPolicy.ts';
 const STO = '../../packages/chat/src/stores/reactions.svelte.ts';
+const GRP = '../../packages/chat/src/components/MessageGroup.svelte';
 
 const STUBS = {
   '@trackly/transport/ws': `export function onWsEvent(h) { const s = globalThis.__h.ws; s.add(h); return () => s.delete(h); }
@@ -167,6 +169,26 @@ async function runCases(overrides) {
   expect('R7', toast.chatToasts.items.length === 1, `тостов: ${toast.chatToasts.items.length}`);
   expect('R7', er.chatEmojiRecent.items[0] === '🎉', 'частые изменились при ошибке');
 
+  // R8 (UAT 50, Windows): панель «☺+ / Ответить» держится наведением и фокусом с клавиатуры.
+  // :focus-within оставлял её висеть: облачко и меню возвращают фокус на кнопку или сообщение,
+  // и в WebView2 он остаётся там после щелчка мышью. Рантайм CSS харнесс не исполняет.
+  const abs = path.join(SRC, GRP);
+  let grp = fs.readFileSync(abs, 'utf8');
+  for (const [from, to] of overrides[abs] ?? []) {
+    const n = grp.split(from).length - 1;
+    if (n !== 1) throw new Error(`якорь мутации встречается ${n} раз в ${GRP}: ${from}`);
+    grp = grp.replace(from, () => to);
+  }
+  grp = stripComments(grp);
+  for (const b of ['react-btn', 'reply-btn']) {
+    expect('R8', !grp.includes(`:focus-within .${b}`), `панель .${b} держится :focus-within`);
+    expect(
+      'R8',
+      grp.includes(`.msg:has(:focus-visible) .${b}`),
+      `панель .${b} не видна при фокусе с клавиатуры`,
+    );
+  }
+
   return bad;
 }
 
@@ -261,6 +283,20 @@ const MUTANTS = [
     from: "showChatToast('error', REACT_ERROR_TEXT);",
     to: '',
     expect: 'R7',
+  },
+  {
+    name: 'панель реакций держится :focus-within (UAT 50)',
+    file: GRP,
+    from: '.msg:has(:focus-visible) .react-btn',
+    to: '.msg:focus-within .react-btn',
+    expect: 'R8',
+  },
+  {
+    name: 'панель ответа держится :focus-within (UAT 50)',
+    file: GRP,
+    from: '.msg:has(:focus-visible) .reply-btn',
+    to: '.msg:focus-within .reply-btn',
+    expect: 'R8',
   },
 ];
 
