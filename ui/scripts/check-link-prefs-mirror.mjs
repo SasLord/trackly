@@ -8,7 +8,12 @@
 //   [M2] белые списки theme/notifKind/notifMode (и направлений) в prefs.ts совпадают со
 //        списками PREF_* в im_ops.rs и с CHECK в V068 (разбор исходников, комментарии
 //        вырезаются; отсутствие файла или списка — нарушение, не SKIP);
-//   [M3] умолчания JS (normalizePrefs({})) совпадают с DEFAULT в V068 и в LinkPrefsRow::default.
+//   [M3] умолчания JS (normalizePrefs({})) совпадают с DEFAULT в V068 и в LinkPrefsRow::default;
+//   [M4] поведение очереди настроек (настоящий packages/link-design/src/prefsSync.ts, сервер —
+//        заглушка с задержками): эхо scope=prefs своей записи не пропускает записи из очереди и
+//        не откатывает переключатели (U-CR-02); чтение, начатое до ответа записи, не применяется;
+//        ошибка записи снимает только её patch — показывается подтверждённое сервером (U-WR-05);
+//        сброс (выход) отменяет ещё не начатые записи.
 // Ограничение: сверяется текст исходников и нормализация; вид «Настроек» проверяется в приложении.
 //
 // Usage: node scripts/check-link-prefs-mirror.mjs [--selftest]
@@ -27,6 +32,118 @@ const REL_IM = '../../crates/trackly-infra/src/repos/im_ops.rs';
 const SQL = path.join(ROOT, 'migrations/V068__link_notify_prefs.sql');
 const REL_SQL = '../../migrations/V068__link_notify_prefs.sql';
 const FIX = path.join(UI, 'scripts/fixtures/link-prefs-golden.json');
+const SYNC = path.join(PKGS, 'link-design/src/prefsSync.ts');
+const REL_SYNC = '../../packages/link-design/src/prefsSync.ts';
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Сервер настроек: запись применяется сразу, ответ и эхо — с задержкой; чтение — снимок. */
+function fakeServer(m, { failSet = () => false } = {}) {
+  const srv = { prefs: m.normalizePrefs({}), sets: [], onEcho: null };
+  srv.api = {
+    get: async () => {
+      const snap = { ...srv.prefs };
+      await wait(srv.getDelay ?? 4);
+      return snap;
+    },
+    set: async (patch) => {
+      srv.sets.push(patch);
+      await wait(2);
+      if (failSet(patch)) throw new Error('сервер отказал');
+      srv.prefs = { ...srv.prefs, ...patch };
+      // Сервер шлёт scope=prefs всем сеансам пользователя, в т.ч. пишущему (im_service.rs).
+      srv.onEcho?.();
+      await wait(1);
+      return { ...srv.prefs };
+    },
+  };
+  return srv;
+}
+
+async function behaviour(overrides) {
+  const bad = [];
+  const m = await import(pathToFileURL(POL).href);
+  const { createPrefsSync } = await import(pathToFileURL(SYNC).href);
+
+  // Три переключения подряд; эхо каждой записи перечитывает настройки.
+  {
+    const srv = fakeServer(m);
+    const seen = [];
+    const sync = createPrefsSync(srv.api, (st) => seen.push(st));
+    srv.onEcho = () => void sync.refresh();
+    const a = sync.set({ notifSound: false });
+    const b = sync.set({ notifReactions: false });
+    const c = sync.set({ notifKind: 'system' });
+    const from = seen.length;
+    await Promise.all([a, b, c]);
+    await wait(30);
+    if (srv.sets.length !== 3)
+      bad.push(`[M4] эхо пропустило записи: на сервер ушло ${srv.sets.length}`);
+    const flip = seen
+      .slice(from)
+      .find(
+        (st) =>
+          st.prefs.notifSound !== false ||
+          st.prefs.notifReactions !== false ||
+          st.prefs.notifKind !== 'system',
+      );
+    if (flip) bad.push(`[M4] переключатель отскочил: ${JSON.stringify(flip.prefs)}`);
+    const fin = sync.current();
+    if (fin.failed) bad.push('[M4] успешные записи дали failed');
+  }
+
+  // Чтение (сигнал с другого места), начатое до ответа записи, пришло после него.
+  {
+    const srv = fakeServer(m);
+    srv.getDelay = 12;
+    const seen = [];
+    const sync = createPrefsSync(srv.api, (st) => seen.push(st));
+    const w = sync.set({ notifSound: false });
+    void sync.refresh();
+    await w;
+    await wait(40);
+    const back = seen.find((st) => st.prefs.notifSound !== false);
+    if (back) bad.push('[M4] устаревшее чтение вернуло звук после записи');
+    if (sync.current().prefs.notifSound !== false) bad.push('[M4] итог чтения потерял запись');
+  }
+
+  // Две неудачные записи подряд: показывается подтверждённое сервером, а не patch первой.
+  {
+    const srv = fakeServer(m, { failSet: () => true });
+    const sync = createPrefsSync(srv.api, () => {});
+    const a = sync.set({ notifSound: false });
+    const b = sync.set({ notifReactions: false });
+    await Promise.all([a, b]);
+    const st = sync.current();
+    if (st.prefs.notifSound !== true || st.prefs.notifReactions !== true)
+      bad.push(`[M4] откат показал непринятое сервером: ${JSON.stringify(st.prefs)}`);
+    if (!st.failed) bad.push('[M4] неудачная запись без failed');
+  }
+
+  // Неудача второй записи не снимает успешную первую.
+  {
+    const srv = fakeServer(m, { failSet: (p) => 'notifReactions' in p });
+    const sync = createPrefsSync(srv.api, () => {});
+    await Promise.all([sync.set({ notifSound: false }), sync.set({ notifReactions: false })]);
+    const st = sync.current();
+    if (st.prefs.notifSound !== false || st.prefs.notifReactions !== true)
+      bad.push(`[M4] откат второй записи: ${JSON.stringify(st.prefs)}`);
+  }
+
+  // Выход пользователя отменяет записи, ещё не ушедшие на сервер.
+  {
+    const srv = fakeServer(m);
+    const sync = createPrefsSync(srv.api, () => {});
+    const a = sync.set({ notifSound: false });
+    sync.reset();
+    await a;
+    await wait(10);
+    if (srv.sets.length !== 0) bad.push('[M4] запись прежнего пользователя ушла после сброса');
+    if (sync.current().prefs.notifSound !== true) bad.push('[M4] сброс не вернул умолчания');
+  }
+  void overrides;
+  return bad;
+}
 
 const strip = (s) =>
   s
@@ -55,7 +172,7 @@ async function runCases(overrides) {
   installHarness({ stubs: {}, overrides });
   const m = await import(pathToFileURL(POL).href);
   const fx = JSON.parse(fs.readFileSync(FIX, 'utf8'));
-  const bad = [];
+  const bad = await behaviour(overrides);
   for (const c of fx) {
     const got = JSON.stringify(m.normalizePrefs(c.input));
     // порядок ключей фиксирован интерфейсом; сравниваем по ключам фикстуры
@@ -226,6 +343,34 @@ const MUTANTS = [
     from: '(list as readonly string[]).includes(v) ? (v as T) : d;',
     to: 'true ? (v as T) : d;',
     expect: 'M1',
+  },
+  {
+    name: 'ожидающие записи не накладываются поверх чтения (U-CR-02)',
+    file: REL_SYNC,
+    from: '    pending.length === 0\n',
+    to: '    true\n',
+    expect: 'M4',
+  },
+  {
+    name: 'чтение, начатое до ответа записи, применяется',
+    file: REL_SYNC,
+    from: 'if (writes !== writesDone) {',
+    to: 'if (false) {',
+    expect: 'M4',
+  },
+  {
+    name: 'ошибка записи оставляет её patch (U-WR-05)',
+    file: REL_SYNC,
+    from: '          failed = true;\n',
+    to: '          failed = true;\n          confirmed = normalizePrefs({ ...confirmed, ...patch });\n',
+    expect: 'M4',
+  },
+  {
+    name: 'сброс не отменяет записи в очереди',
+    file: REL_SYNC,
+    from: '        if (re !== resetEpoch) return; // выход пользователя между вызовом и записью\n',
+    to: '',
+    expect: 'M4',
   },
 ];
 

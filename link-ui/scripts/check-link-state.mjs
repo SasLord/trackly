@@ -13,7 +13,8 @@
 //   [S4] в link-ui/src/lib нет fetch( / XMLHttpRequest / WebSocket;
 //   [S6] App.svelte красит LkRoot и LinkMark из linkPrefs, обновляет их при connected,
 //        нет выбора направления (он живёт только в SettingsModal.svelte);
-//        linkPrefs.ts нормализует ответ белым списком;
+//        linkPrefs.ts ведёт настройки через createPrefsSync, а тот нормализует ответы белым
+//        списком (поведение очереди — check-link-prefs-mirror [M4]);
 //   [S10] SettingsModal без «Сохранить», пишет через linkPrefs.set;
 //   [S11] SettingsModal содержит дословные подписи контракта;
 //   [S12] тема из шапки App.svelte пишется через linkPrefs.set({ theme });
@@ -49,6 +50,7 @@ const FILES = {
   login: 'link-ui/src/components/LoginScreen.svelte',
   app: 'link-ui/src/App.svelte',
   prefs: 'link-ui/src/lib/linkPrefs.ts',
+  prefsSync: 'packages/link-design/src/prefsSync.ts',
   settings: 'link-ui/src/components/SettingsModal.svelte',
   chatHost: 'link-ui/src/lib/chatHost.ts',
   states: 'crates/link-app/tests/fixtures/link_state.json',
@@ -177,14 +179,22 @@ export function check(root) {
   if (prefsRaw !== null) {
     const pt = stripComments(prefsRaw);
     need(
-      /normalizePrefs\(raw\)/.test(pt),
-      '[S6] linkPrefs.ts не нормализует ответ через normalizePrefs',
+      /createPrefsSync\(/.test(pt),
+      '[S6] linkPrefs.ts не ведёт настройки через createPrefsSync (U-CR-02)',
     );
     need(
       pt.includes("'link_prefs_get'") && pt.includes("'link_prefs_set'"),
       '[S6] linkPrefs.ts не читает/пишет через link_prefs_get/link_prefs_set (план 51-18)',
     );
     need(pt.includes('bindSignals'), '[S6] linkPrefs.ts не подписывается на сигнал prefs');
+  }
+  const syncRaw = read(FILES.prefsSync, 'S6');
+  if (syncRaw !== null) {
+    const ps = stripComments(syncRaw);
+    need(
+      /normalizePrefs\(raw\)/.test(ps) && /normalizePrefs\(reply\)/.test(ps),
+      '[S6] prefsSync.ts не нормализует ответы чтения и записи через normalizePrefs',
+    );
   }
 
   // [S10], [S11] «Настройки»: без кнопки сохранения, дословные подписи
@@ -270,6 +280,7 @@ function copyTree(root) {
     'link-ui/src/components',
     'link-ui/src/main.ts',
     'link-ui/src/App.svelte',
+    'packages/link-design/src/prefsSync.ts',
     'crates/link-app/tests/fixtures/link_state.json',
     'crates/link-app/tests/fixtures/link_commands.json',
   ]) {
@@ -310,7 +321,8 @@ function selftest() {
     ],
     ['S6', FILES.app, 'linkPrefs.reset();', 'void 0;'],
     ['S6', FILES.app, '<LkRoot ', '<select></select><LkRoot '],
-    ['S6', FILES.prefs, 'normalizePrefs(raw)', 'raw as never'],
+    ['S6', FILES.prefsSync, 'normalizePrefs(raw)', 'raw as never'],
+    ['S6', FILES.prefs, 'createPrefsSync(', 'createOther('],
     [
       'S10',
       FILES.settings,
