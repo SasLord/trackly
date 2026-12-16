@@ -37,6 +37,8 @@ pub const COMMAND_NAMES: &[&str] = &[
     "link_notify_resize",
     "link_notify_action",
     "link_notify_hide",
+    "link_set_unread",
+    "link_set_look",
 ];
 
 /// Прокси к серверу доступен только главному окну (T-51-09-01): окно уведомления
@@ -377,6 +379,88 @@ pub fn link_notify_action(
 pub fn link_notify_hide(app: tauri::AppHandle) -> Result<(), LinkCmdError> {
     crate::notify::hide(&app);
     Ok(())
+}
+
+/// Потолок числа бесед с непрочитанным (T-51-11-02).
+pub const MAX_UNREAD: u32 = 9999;
+
+/// Ограничить число бесед потолком.
+pub fn clamp_unread(count: u32) -> u32 {
+    count.min(MAX_UNREAD)
+}
+
+/// Белый список оформления трея: направление A|B|V (иначе A), значок 1..=3 (иначе 3).
+pub fn normalize_look(direction: &str, icon: i64) -> (char, u8) {
+    let p = normalize_prefs(
+        &serde_json::Value::String(direction.to_string()),
+        &serde_json::Value::from(icon),
+    );
+    (p.direction.chars().next().unwrap_or('A'), p.icon)
+}
+
+/// Число бесед с непрочитанным для значка и подсказки трея. Только окно `main`.
+#[tauri::command]
+pub fn link_set_unread(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    count: u32,
+) -> Result<(), LinkCmdError> {
+    if !is_main_window(window.label()) {
+        return Err(LinkCmdError::new(CmdErrorCode::Internal));
+    }
+    crate::tray::set_look(
+        &app,
+        crate::tray::LookPatch {
+            unread: Some(clamp_unread(count)),
+            ..Default::default()
+        },
+    )
+    .map_err(|_| LinkCmdError::new(CmdErrorCode::Internal))
+}
+
+/// Направление и значок трея сразу после смены в «Настройках». Только окно `main`.
+#[tauri::command]
+pub fn link_set_look(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    direction: String,
+    icon: i64,
+) -> Result<(), LinkCmdError> {
+    if !is_main_window(window.label()) {
+        return Err(LinkCmdError::new(CmdErrorCode::Internal));
+    }
+    let (direction, icon) = normalize_look(&direction, icon);
+    crate::tray::set_look(
+        &app,
+        crate::tray::LookPatch {
+            direction: Some(direction),
+            icon: Some(icon),
+            ..Default::default()
+        },
+    )
+    .map_err(|_| LinkCmdError::new(CmdErrorCode::Internal))
+}
+
+#[cfg(test)]
+mod look_tests {
+    use super::{clamp_unread, normalize_look, MAX_UNREAD};
+
+    #[test]
+    fn look_whitelist() {
+        assert_eq!(normalize_look("B", 1), ('B', 1));
+        assert_eq!(normalize_look("V", 2), ('V', 2));
+        assert_eq!(normalize_look("Z", 9), ('A', 3));
+        assert_eq!(normalize_look("", -4), ('A', 3));
+        assert_eq!(normalize_look("a", 0), ('A', 3));
+        assert_eq!(normalize_look("<script>", i64::MAX), ('A', 3));
+    }
+
+    #[test]
+    fn unread_ceiling() {
+        assert_eq!(MAX_UNREAD, 9999);
+        assert_eq!(clamp_unread(u32::MAX), 9999);
+        assert_eq!(clamp_unread(3), 3);
+    }
 }
 
 #[cfg(test)]

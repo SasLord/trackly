@@ -70,6 +70,11 @@ export const notifyAction = (kind: 'open' | 'read' | 'close' | 'more', key: stri
   call<void>('link_notify_action', { kind, key });
 export const notifyHide = () => call<void>('link_notify_hide');
 
+/** Трей (ALR-02, LNK-12): число бесед с непрочитанным и оформление значка. */
+export const setUnread = (count: number) => call<void>('link_set_unread', { count });
+export const setLook = (direction: string, icon: number) =>
+  call<void>('link_set_look', { direction, icon });
+
 /** Серверная настройка оформления (D-09). Вне Tauri и при любой ошибке — умолчания, без throw. */
 export async function linkGetPrefs(): Promise<unknown> {
   if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) return null;
