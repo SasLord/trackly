@@ -434,3 +434,49 @@ async fn im_message_info_leaver_sees_reads_frozen_at_leaving() {
         assert!(r.to_string().contains("Козлов"), "{r}");
     })
 }
+
+/// S-WR-02 (D-24/D-31): курсор, поставленный системой при добавлении в комнату, не
+/// продвижение чтения. Сообщение до входа не получает время более позднего настоящего
+/// прочтения: участник показывается с «время неизвестно».
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn im_message_info_system_cursor_on_join_does_not_borrow_later_read_time() {
+    timed!(async {
+        let w = world().await;
+        let kozlov = seed_user(&w.ctx, "mi_kozlov2", "Козлов К.К.", "employee").await;
+        let ck_k = cookie(&w.ctx, kozlov, Role::Employee).await;
+        let m = send_in(&w, w.conv, &w.ck_i, "mi-0041", "до входа").await;
+        let id = m["id"].as_i64().unwrap();
+        w.ctx
+            .im
+            .members_add(
+                &im_support::ident(w.ivanov, Role::Employee),
+                w.conv,
+                &[kozlov],
+            )
+            .await
+            .expect("добавление");
+        let m2 = send_in(&w, w.conv, &w.ck_i, "mi-0042", "после входа").await;
+        mark(&w, w.conv, &ck_k, m2["seq"].as_i64().unwrap()).await;
+        let (st, r) = info(&w, w.conv, &w.ck_i, id).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        let k = r["readers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["fullName"] == json!("Козлов К.К."))
+            .cloned()
+            .expect("Козлов в прочитавших");
+        assert_eq!(k["readAtUtc"], Value::Null, "время выдумано: {r}");
+        assert_eq!(k["timeUnknown"], json!(true), "{r}");
+        // Новое сообщение - с настоящим временем прочтения.
+        let (_, r2) = info(&w, w.conv, &w.ck_i, m2["id"].as_i64().unwrap()).await;
+        let k2 = r2["readers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["fullName"] == json!("Козлов К.К."))
+            .cloned()
+            .expect("Козлов прочитал новое");
+        assert!(k2["readAtUtc"].is_i64(), "{r2}");
+    })
+}

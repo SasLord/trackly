@@ -157,6 +157,25 @@ fn require_author_on(
     Ok(row)
 }
 
+/// S-WR-02 (D-24/D-31): системная установка курсора (создание комнаты, добавление,
+/// возврат) - не чтение. На текущий курсор пишется строка продвижения без времени:
+/// сообщения до входа получают «время неизвестно», а более позднее настоящее
+/// продвижение их не «датирует». `user = None` - все участники беседы.
+fn record_system_cursor_on(
+    conn: &Connection,
+    conv: i64,
+    user: Option<i64>,
+) -> Result<(), AppError> {
+    conn.execute(
+        "INSERT INTO im_read_advances (conversation_id, user_id, up_to_seq, at_utc) \
+         SELECT conversation_id, user_id, last_read_seq, NULL FROM im_members \
+         WHERE conversation_id = ?1 AND (?2 IS NULL OR user_id = ?2) AND last_read_seq > 0",
+        params![conv, user],
+    )
+    .map_err(map_rusqlite)?;
+    Ok(())
+}
+
 /// Создание комнаты (D-14, D-15). Автор — `creator`; по строке на каждого
 /// приглашённого; начальные системные строки не считаются непрочитанными.
 pub fn create_room_on(
@@ -218,6 +237,7 @@ pub fn create_room_on(
         [conv],
     )
     .map_err(map_rusqlite)?;
+    record_system_cursor_on(conn, conv, None)?;
     Ok((conv, effect_on(conn, conv)?))
 }
 
@@ -303,6 +323,7 @@ pub fn add_members_on(
             params![conv, id, seq],
         )
         .map_err(map_rusqlite)?;
+        record_system_cursor_on(conn, conv, Some(id))?;
         changed = true;
     }
     if changed {
