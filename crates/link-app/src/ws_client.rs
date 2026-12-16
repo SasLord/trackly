@@ -28,15 +28,90 @@ pub const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 /// Пока hello не пришёл: серверный IDLE_TIMEOUT по умолчанию.
 const DEFAULT_IDLE: Duration = Duration::from_secs(60);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-/// LNK-09 / A6: период проверки скачка часов (после сна стенные часы уходят вперёд).
+/// LNK-09 / A6: период проверки сна ПК.
 const CLOCK_CHECK_PERIOD: Duration = Duration::from_secs(5);
-/// Разрыв стенных и монотонных часов, после которого сокет считается мёртвым.
+/// Сон дольше этого порога считается разрывом: сокет мёртв, нужно переподключение.
 pub const CLOCK_GAP_THRESHOLD: Duration = Duration::from_secs(30);
 
-/// Стенные часы убежали от монотонных больше чем на `threshold` (сон ПК). Отрицательный
-/// дрейф и малые значения дают ложь; паники при `wall < mono` нет.
-pub fn clock_gap(wall_delta: Duration, mono_delta: Duration, threshold: Duration) -> bool {
-    wall_delta.saturating_sub(mono_delta) > threshold
+/// «Полные» часы (идут и во сне) убежали от «бодрых» (только пока ПК не спит) больше чем
+/// на `threshold`: ПК спал. Отрицательный дрейф и малые значения дают ложь; паники при
+/// `total < awake` нет.
+pub fn clock_gap(total_delta: Duration, awake_delta: Duration, threshold: Duration) -> bool {
+    total_delta.saturating_sub(awake_delta) > threshold
+}
+
+/// Отсчёт двух часов от произвольного начала (R-WR-05).
+///
+/// - Windows: `total` — `Instant` (QPC, во сне идёт), `awake` — `QueryUnbiasedInterruptTime`
+///   (сон исключён). Стенные часы не участвуют, поэтому шаг времени по NTP/домену
+///   переподключения не вызывает.
+/// - macOS/Linux: `awake` — `Instant` (mach_absolute_time / CLOCK_MONOTONIC, сон исключён),
+///   `total` — стенные часы. Здесь шаг стенных часов вперёд больше порога тоже даёт
+///   переподключение (безвредно: одно лишнее переподключение).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClockStamp {
+    pub total: Duration,
+    pub awake: Duration,
+}
+
+fn process_origin() -> std::time::Instant {
+    static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    *ORIGIN.get_or_init(std::time::Instant::now)
+}
+
+/// Текущий отсчёт часов платформы.
+#[cfg(windows)]
+pub fn clock_now() -> ClockStamp {
+    let total = std::time::Instant::now().saturating_duration_since(process_origin());
+    let mut ticks: u64 = 0;
+    // SAFETY: указатель на локальную u64; функция только пишет в неё (100-нс единицы).
+    let ok = unsafe {
+        windows::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTime(&mut ticks)
+    };
+    if !ok.as_bool() {
+        // Нет «бодрых» часов: без сторожа сна (сработают idle + проба).
+        return ClockStamp {
+            total,
+            awake: total,
+        };
+    }
+    ClockStamp {
+        total,
+        awake: Duration::from_nanos(ticks.saturating_mul(100)),
+    }
+}
+
+/// Текущий отсчёт часов платформы.
+#[cfg(not(windows))]
+pub fn clock_now() -> ClockStamp {
+    let total = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    ClockStamp {
+        total,
+        awake: std::time::Instant::now().saturating_duration_since(process_origin()),
+    }
+}
+
+/// Сторож сна: база живёт всё время соединения и не сбрасывается кадрами (R-WR-05).
+#[derive(Debug, Clone, Copy)]
+pub struct SleepWatch {
+    last: ClockStamp,
+}
+
+impl SleepWatch {
+    pub fn new(now: ClockStamp) -> Self {
+        Self { last: now }
+    }
+
+    /// Новый отсчёт: `true`, если с прошлого ПК спал дольше порога. База сдвигается всегда
+    /// (часы, ушедшие назад, дают нулевую разницу, а не панику).
+    pub fn check(&mut self, now: ClockStamp) -> bool {
+        let total = now.total.saturating_sub(self.last.total);
+        let awake = now.awake.saturating_sub(self.last.awake);
+        self.last = now;
+        clock_gap(total, awake, CLOCK_GAP_THRESHOLD)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -94,15 +169,27 @@ pub struct WsConn<S> {
     idle: Duration,
     deadline: Instant,
     probe_deadline: Option<Instant>,
+    /// Сторож сна и момент следующей проверки: переживают вызовы `next_frame` (R-WR-05).
+    watch: SleepWatch,
+    next_clock_check: Instant,
+    clock: fn() -> ClockStamp,
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> WsConn<S> {
     pub fn new(ws: WebSocketStream<S>) -> Self {
+        Self::with_clock(ws, clock_now)
+    }
+
+    /// Как [`WsConn::new`], но с заданным источником часов (тесты сторожа сна).
+    pub fn with_clock(ws: WebSocketStream<S>, clock: fn() -> ClockStamp) -> Self {
         Self {
             ws,
             idle: DEFAULT_IDLE,
             deadline: Instant::now() + DEFAULT_IDLE,
             probe_deadline: None,
+            watch: SleepWatch::new(clock()),
+            next_clock_check: Instant::now() + CLOCK_CHECK_PERIOD,
+            clock,
         }
     }
 
@@ -122,24 +209,18 @@ impl<S: AsyncRead + AsyncWrite + Unpin> WsConn<S> {
     /// Следующий кадр. Внутри сторож: за `idle` тишины после hello шлёт ping и ждёт любой
     /// кадр `PROBE_TIMEOUT`; не дождался — `Dead`. Отменяема на `.await`.
     pub async fn next_frame(&mut self) -> WsFrame {
-        let mut clock =
-            tokio::time::interval_at(Instant::now() + CLOCK_CHECK_PERIOD, CLOCK_CHECK_PERIOD);
-        clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        let mut last_wall = std::time::SystemTime::now();
-        let mut last_mono = std::time::Instant::now();
         loop {
             let wake = self.probe_deadline.unwrap_or(self.deadline);
+            // Проверка сна по расписанию соединения: частые кадры её не откладывают.
+            if Instant::now() >= self.next_clock_check {
+                self.next_clock_check = Instant::now() + CLOCK_CHECK_PERIOD;
+                if self.watch.check((self.clock)()) {
+                    return WsFrame::Dead;
+                }
+            }
             tokio::select! {
-                _ = clock.tick() => {
-                    let now_wall = std::time::SystemTime::now();
-                    let now_mono = std::time::Instant::now();
-                    let wall = now_wall.duration_since(last_wall).unwrap_or_default();
-                    let mono = now_mono.duration_since(last_mono);
-                    last_wall = now_wall;
-                    last_mono = now_mono;
-                    if clock_gap(wall, mono, CLOCK_GAP_THRESHOLD) {
-                        return WsFrame::Dead;
-                    }
+                () = tokio::time::sleep_until(self.next_clock_check) => {
+                    // Проверка — в начале следующего круга.
                 }
                 msg = self.ws.next() => {
                     let Some(Ok(msg)) = msg else {
@@ -318,6 +399,92 @@ mod tests {
             let mut c = WsConn::new(ws.await);
             c.parse_text(text)
         })
+    }
+
+    fn st(total: u64, awake: u64) -> ClockStamp {
+        ClockStamp {
+            total: Duration::from_secs(total),
+            awake: Duration::from_secs(awake),
+        }
+    }
+
+    #[test]
+    fn sleep_watch_keeps_baseline_and_survives_backward_clocks() {
+        let mut w = SleepWatch::new(st(1000, 10));
+        assert!(!w.check(st(1005, 15)), "обычный тик");
+        assert!(w.check(st(4605, 20)), "сон на час");
+        assert!(!w.check(st(4610, 25)), "после сна база сдвинулась");
+        // полные часы ушли назад (шаг времени назад): нулевая разница, без паники
+        assert!(!w.check(st(10, 30)));
+        assert!(!w.check(st(15, 35)));
+        // «бодрые» часы ушли назад: тоже без паники; ложное срабатывание допустимо
+        let _ = w.check(st(20, 0));
+    }
+
+    #[test]
+    fn clock_now_is_monotone_enough() {
+        let a = clock_now();
+        let b = clock_now();
+        assert!(b.awake >= a.awake);
+        let mut w = SleepWatch::new(a);
+        assert!(!w.check(b));
+    }
+
+    static FAKE_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    /// Первый отсчёт — база; каждый следующий: полные часы +1 ч (ПК «спал»).
+    fn sleeping_clock() -> ClockStamp {
+        let n = FAKE_CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        st(n * 3600, n)
+    }
+
+    /// R-WR-05: частые кадры (чаще периода проверки) не откладывают проверку сна.
+    #[test]
+    fn chatty_socket_still_detects_sleep() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .start_paused(true)
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let (a, b) = tokio::io::duplex(1 << 16);
+            let client = WebSocketStream::from_raw_socket(
+                a,
+                tokio_tungstenite::tungstenite::protocol::Role::Client,
+                None,
+            )
+            .await;
+            let mut server = WebSocketStream::from_raw_socket(
+                b,
+                tokio_tungstenite::tungstenite::protocol::Role::Server,
+                None,
+            )
+            .await;
+            FAKE_CALLS.store(0, std::sync::atomic::Ordering::SeqCst);
+            let mut c = WsConn::with_clock(client, sleeping_clock);
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    if server
+                        .send(Message::text(r#"{"type":"event","n":1}"#))
+                        .await
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            });
+            let mut events = 0;
+            loop {
+                match c.next_frame().await {
+                    WsFrame::Event(_) => events += 1,
+                    WsFrame::Dead => break,
+                    other => panic!("неожиданный кадр {other:?}"),
+                }
+                assert!(events < 20, "сторож сна так и не сработал");
+            }
+            assert!(events >= 3, "кадры шли до проверки: {events}");
+        });
     }
 
     #[test]
