@@ -1184,6 +1184,8 @@ pub fn delete_message_on(
     fts_delete_on(conn, message_id)?;
     // D-13: упоминания удалённого сообщения стираются, счётчики считаются без него.
     mentions_clear_on(conn, message_id)?;
+    // D-13: непрочитанные реакции удалённого сообщения стираются.
+    reactions_unread_clear_message_on(conn, message_id)?;
     conn.execute(
         "DELETE FROM im_reactions WHERE message_id = ?1",
         params![message_id],
@@ -1282,9 +1284,33 @@ pub fn react_on(
         )
         .map_err(map_rusqlite)?;
         emoji_use_on(conn, user_id, emoji, now)?;
+        // D-07: чужая реакция на сообщение владельца - непрочитанная реакция владельцу.
+        // Учёт не зависит от настройки «Уведомлять о реакциях» (D-10, D-31).
+        if let Some(owner) = row.author_user_id.filter(|o| *o != user_id && !row.deleted) {
+            conn.execute(
+                "INSERT OR IGNORE INTO im_reaction_unread \
+                 (message_id, owner_user_id, conversation_id, seq, reactor_user_id, emoji, created_at_utc) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![message_id, owner, conv, row.seq, user_id, emoji, now],
+            )
+            .map_err(map_rusqlite)?;
+        }
+        // D-14: сверх лимита снятые реакции уносят и свои строки непрочитанных.
+        conn.execute(
+            "DELETE FROM im_reaction_unread WHERE message_id = ?1 AND reactor_user_id = ?2 \
+             AND emoji NOT IN (SELECT emoji FROM im_reactions WHERE message_id = ?1 AND user_id = ?2)",
+            params![message_id, user_id],
+        )
+        .map_err(map_rusqlite)?;
     } else {
         conn.execute(
             "DELETE FROM im_reactions WHERE message_id = ?1 AND user_id = ?2 AND emoji = ?3",
+            params![message_id, user_id, emoji],
+        )
+        .map_err(map_rusqlite)?;
+        // D-13: снятие реакции стирает её строку непрочитанных.
+        conn.execute(
+            "DELETE FROM im_reaction_unread WHERE message_id = ?1 AND reactor_user_id = ?2 AND emoji = ?3",
             params![message_id, user_id, emoji],
         )
         .map_err(map_rusqlite)?;
@@ -1566,6 +1592,122 @@ pub fn mentions_clear_on(conn: &Connection, message_id: i64) -> Result<(), AppEr
     )
     .map_err(map_rusqlite)?;
     Ok(())
+}
+
+/// Удаляет все непрочитанные реакции сообщения (D-13).
+pub fn reactions_unread_clear_message_on(
+    conn: &Connection,
+    message_id: i64,
+) -> Result<(), AppError> {
+    conn.execute(
+        "DELETE FROM im_reaction_unread WHERE message_id = ?1",
+        params![message_id],
+    )
+    .map_err(map_rusqlite)?;
+    Ok(())
+}
+
+/// Потолок messageIds одного вызова `im_reactions_seen` (T-51-10-02).
+pub const REACTIONS_SEEN_MAX: usize = 200;
+
+/// Phase 51 (D-08): владелец увидел реакции на свои сообщения беседы - стираются
+/// только его строки в этой беседе. Возвращает число стёртых строк.
+pub fn reactions_seen_on(
+    conn: &Connection,
+    owner: i64,
+    conversation_id: i64,
+    message_ids: &[i64],
+) -> Result<usize, AppError> {
+    if message_ids.len() > REACTIONS_SEEN_MAX {
+        return Err(validation(
+            "messageIds",
+            "слишком много сообщений за один вызов",
+        ));
+    }
+    let mut n = 0;
+    for id in message_ids {
+        n += conn
+            .execute(
+                "DELETE FROM im_reaction_unread \
+                 WHERE message_id = ?1 AND owner_user_id = ?2 AND conversation_id = ?3",
+                params![id, owner, conversation_id],
+            )
+            .map_err(map_rusqlite)?;
+    }
+    Ok(n)
+}
+
+/// Строка списка непрочитанных реакций владельца.
+#[derive(Debug, Clone)]
+pub struct ReactionUnreadRow {
+    pub message_id: i64,
+    pub conversation_id: i64,
+    pub seq: i64,
+    pub reactor_user_id: i64,
+    pub reactor_name: String,
+    pub emoji: String,
+    pub created_at_utc: i64,
+    /// Первые 120 символов тела неудалённого сообщения.
+    pub preview: String,
+}
+
+/// Phase 51 (D-08): непрочитанные реакции владельца; при `conversation_id = None` -
+/// по всем беседам, где он ещё участник и сообщение входит в его окно видимости
+/// (`seq >= visible_from_seq`). Удалённые и вышедшие беседы не попадают.
+pub fn reactions_unread_list_on(
+    conn: &Connection,
+    owner: i64,
+    conversation_id: Option<i64>,
+) -> Result<Vec<ReactionUnreadRow>, AppError> {
+    let mut st = conn
+        .prepare(
+            "SELECT u.message_id, u.conversation_id, u.seq, u.reactor_user_id, \
+                    COALESCE(r.full_name, ''), u.emoji, u.created_at_utc, m.body_text \
+             FROM im_reaction_unread u \
+             JOIN im_messages m ON m.id = u.message_id AND m.deleted_at_utc IS NULL \
+             JOIN im_members mb ON mb.conversation_id = u.conversation_id \
+                  AND mb.user_id = u.owner_user_id AND mb.left_at_utc IS NULL \
+             LEFT JOIN users r ON r.id = u.reactor_user_id \
+             WHERE u.owner_user_id = ?1 AND (?2 IS NULL OR u.conversation_id = ?2) \
+               AND u.seq >= mb.visible_from_seq \
+             ORDER BY u.created_at_utc, u.message_id, u.reactor_user_id, u.emoji",
+        )
+        .map_err(map_rusqlite)?;
+    let rows = st
+        .query_map(params![owner, conversation_id], |r| {
+            let body: String = r.get(7)?;
+            Ok(ReactionUnreadRow {
+                message_id: r.get(0)?,
+                conversation_id: r.get(1)?,
+                seq: r.get(2)?,
+                reactor_user_id: r.get(3)?,
+                reactor_name: r.get(4)?,
+                emoji: r.get(5)?,
+                created_at_utc: r.get(6)?,
+                preview: body.chars().take(120).collect(),
+            })
+        })
+        .map_err(map_rusqlite)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(map_rusqlite)?;
+    Ok(rows)
+}
+
+/// Число сообщений беседы с непрочитанными реакциями владельца (различные `message_id`).
+pub fn reaction_unread_count_on(
+    conn: &Connection,
+    owner: i64,
+    conversation_id: i64,
+    visible_from_seq: i64,
+) -> Result<i64, AppError> {
+    conn.query_row(
+        "SELECT COUNT(DISTINCT u.message_id) FROM im_reaction_unread u \
+         JOIN im_messages m ON m.id = u.message_id AND m.deleted_at_utc IS NULL \
+         WHERE u.owner_user_id = ?1 AND u.conversation_id = ?2 AND u.seq >= ?3",
+        params![owner, conversation_id, visible_from_seq],
+        |r| r.get(0),
+    )
+    .map_err(map_rusqlite)
 }
 
 /// Phase 51 (D-05): метка «вас добавили» для системной строки `seq`.
