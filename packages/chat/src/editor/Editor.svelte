@@ -23,6 +23,11 @@
     clear(): void;
     /** Заменить содержимое (restore, чужая правка); не порождает onDoc. */
     setContent(doc: unknown): void;
+    /**
+     * Заменить содержимое и начать историю отмены заново (вход в правку и выход из неё, C-WR-03):
+     * Ctrl+Z не возвращает документ другого режима. Не порождает onDoc.
+     */
+    resetContent(doc: unknown): void;
     isActive(name: string, attrs?: Record<string, unknown>): boolean;
     /** Живой редактор для панели форматирования; null до монтирования и после destroy. */
     instance(): TipEditor | null;
@@ -43,6 +48,7 @@
     type MentionMember,
   } from '../policies/mentionList';
   import { getChatHost } from '../host';
+  import { withoutHistory } from './historyReset';
   import { fetchMembers } from '../stores/membership.svelte';
   import { useEmoji } from '../stores/emojiRecent.svelte';
   import { Emoji } from './extensions/emoji';
@@ -428,6 +434,12 @@
       getJSON: () => ed.getJSON(),
       clear: () => void ed.commands.clearContent(false),
       setContent: (doc) => void ed.commands.setContent(doc as never, { emitUpdate: false }),
+      resetContent: (doc) => {
+        ed.commands.setContent(doc as never, { emitUpdate: false });
+        ed.view.updateState(withoutHistory(ed.state));
+        rev += 1;
+        publish();
+      },
       isActive: (name, attrs) => ed.isActive(name, attrs),
       instance: () => (ed.isDestroyed ? null : ed),
     });

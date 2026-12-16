@@ -22,13 +22,16 @@
 //   [E11] MessageContextMenu передаёт политике меню признак пересланной копии (D-33, C-CR-03;
 //        проверка исходника: рантайм компонента харнесс не исполняет);
 //   [E12] длина и признак «Слишком длинное» в правке — по телу правки (C-WR-02; исходник Composer);
+//   [E13] смена режима правка/черновик сбрасывает историю отмены (C-WR-03): withoutHistory на
+//        настоящем prosemirror-history + исходник Editor/Composer;
 // Ограничение: настоящая сеть, редактор и фокус — только в приложении (UNVERIFIED до UAT).
 //
 // Usage: node scripts/check-chat-edit.mjs [--selftest]
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { gateMain, installHarness, pkgUrl, SRC, until, UI } from './_rune-harness.mjs';
+import { pathToFileURL } from 'node:url';
+import { gateMain, installHarness, pkgUrl, PKGS, SRC, until, UI } from './_rune-harness.mjs';
 import { stripComments } from './_strip.mjs';
 
 const TAG = '[check-chat-edit]';
@@ -40,6 +43,8 @@ const MSG = '../../packages/chat/src/stores/messages.svelte.ts';
 const COMP = '../../packages/chat/src/components/Composer.svelte';
 const MODAL = '../../packages/link-design/src/LkModal.svelte';
 const CTXMENU = '../../packages/chat/src/components/MessageContextMenu.svelte';
+const EDITOR = '../../packages/chat/src/editor/Editor.svelte';
+const HRESET = '../../packages/chat/src/editor/historyReset.ts';
 
 const STUBS = {
   '@trackly/transport/ws': `export function onWsEvent(h) { const s = globalThis.__h.ws; s.add(h); return () => s.delete(h); }
@@ -412,6 +417,63 @@ async function runCases(overrides) {
     'длина поля в режиме правки берётся из черновика беседы',
   );
 
+  // E13 (ревью 50, C-WR-03): подмена документа при входе в правку и выходе из неё идёт с
+  // пустой историей отмены — Ctrl+Z в правке не возвращает в поле черновик беседы (и наоборот).
+  // withoutHistory исполняется на настоящем prosemirror-history; редактор TipTap без DOM не
+  // поднять, поэтому вызов из Editor/Composer проверяется по исходнику.
+  const pmDir = path.join(PKGS, 'chat/node_modules/@tiptap/pm/dist');
+  const pmUrl = (sub) => pathToFileURL(path.join(pmDir, sub, 'index.js')).href;
+  const { Schema } = await import(pmUrl('model'));
+  const { EditorState } = await import(pmUrl('state'));
+  const { history, undo, undoDepth } = await import(pmUrl('history'));
+  const hr = await import(pkgUrl('chat', 'editor/historyReset.ts'));
+  const schema = new Schema({
+    nodes: { doc: { content: 'paragraph+' }, paragraph: { content: 'text*' }, text: {} },
+  });
+  const para = (t) =>
+    schema.node('doc', null, [schema.node('paragraph', null, t ? [schema.text(t)] : [])]);
+  let st13 = EditorState.create({ schema, doc: para('Позже допишу'), plugins: [history()] });
+  st13 = st13.apply(st13.tr.insertText('!', 1));
+  // Вход в правку: документ заменён телом сообщения, затем история сброшена.
+  st13 = st13.apply(st13.tr.replaceWith(0, st13.doc.content.size, para('Привет').content));
+  st13 = hr.withoutHistory(st13);
+  expect(
+    'E13',
+    st13.doc.textContent === 'Привет',
+    `документ после сброса: ${st13.doc.textContent}`,
+  );
+  expect('E13', undoDepth(st13) === 0, `история после смены режима: ${undoDepth(st13)} шагов`);
+  let undone = st13;
+  undo(st13, (tr) => (undone = st13.apply(tr)));
+  expect(
+    'E13',
+    undone.doc.textContent === 'Привет',
+    `Ctrl+Z вернул в правку: ${undone.doc.textContent}`,
+  );
+  st13 = st13.apply(st13.tr.insertText('?', 7));
+  expect('E13', undoDepth(st13) === 1, 'правка после сброса не попала в историю');
+  const ed13 = read(EDITOR);
+  const reset13 = ed13.slice(
+    ed13.indexOf('resetContent: (doc) =>'),
+    ed13.indexOf('isActive: (name, attrs)'),
+  );
+  expect(
+    'E13',
+    reset13.includes('ed.view.updateState(withoutHistory(ed.state));'),
+    'Editor.resetContent не сбрасывает историю отмены',
+  );
+  const sw13 = comp.slice(
+    comp.indexOf('let wasEditing = false;'),
+    comp.indexOf('function onEditAction('),
+  );
+  expect(
+    'E13',
+    sw13.includes('a.resetContent(bodyToDoc(chatEdit.body));') &&
+      sw13.includes('a.resetContent(bodyToDoc(value));') &&
+      !sw13.includes('a.setContent('),
+    'смена режима правки подменяет документ с записью в историю отмены',
+  );
+
   return bad;
 }
 
@@ -555,6 +617,34 @@ const MUTANTS = [
     from: '(editing ? plainLength(chatEdit.body) : [...plainProjection(value)].length)',
     to: '[...plainProjection(value)].length',
     expect: 'E12',
+  },
+  {
+    name: 'сброс истории сохраняет историю (C-WR-03)',
+    file: HRESET,
+    from: '  return EditorState.create({',
+    to: '  if (state) return state;\n  return EditorState.create({',
+    expect: 'E13',
+  },
+  {
+    name: 'resetContent без сброса истории (C-WR-03)',
+    file: EDITOR,
+    from: 'ed.view.updateState(withoutHistory(ed.state));',
+    to: '',
+    expect: 'E13',
+  },
+  {
+    name: 'вход в правку через setContent (C-WR-03)',
+    file: COMP,
+    from: 'a.resetContent(bodyToDoc(chatEdit.body));',
+    to: 'a.setContent(bodyToDoc(chatEdit.body));',
+    expect: 'E13',
+  },
+  {
+    name: 'выход из правки через setContent (C-WR-03)',
+    file: COMP,
+    from: 'a.resetContent(bodyToDoc(value));',
+    to: 'a.setContent(bodyToDoc(value));',
+    expect: 'E13',
   },
   {
     name: 'onDoc без охраны перехода режима (G-1)',

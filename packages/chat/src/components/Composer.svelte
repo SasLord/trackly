@@ -234,6 +234,7 @@
   });
 
   // Вход в правку и выход из неё: редактор получает тело сообщения, на выходе — черновик беседы.
+  // История отмены начинается заново: Ctrl+Z не переносит документ другого режима (C-WR-03).
   // Только DOM редактора, в сторы не пишет.
   let wasEditing = false;
   $effect(() => {
@@ -248,10 +249,10 @@
       limitNote = null;
       emptyHint = false;
       if (e) {
-        a.setContent(bodyToDoc(chatEdit.body));
+        a.resetContent(bodyToDoc(chatEdit.body));
       } else {
         lastEmitted = value;
-        a.setContent(bodyToDoc(value));
+        a.resetContent(bodyToDoc(value));
       }
       void tick().then(() => a.focus());
     });
