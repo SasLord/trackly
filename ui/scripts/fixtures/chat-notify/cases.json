@@ -1,0 +1,503 @@
+{
+  "basePrefs": {
+    "enabled": true,
+    "kind": "own",
+    "mode": "timed",
+    "sound": true,
+    "reactions": true
+  },
+  "baseInput": {
+    "event": "message",
+    "attention": null,
+    "isOwn": false,
+    "convMuted": false,
+    "convOpenAndFocused": false,
+    "windowFocused": true,
+    "catchingUp": false
+  },
+  "decide": [
+    { "code": "P1", "name": "своё сообщение", "in": { "isOwn": true }, "want": { "show": false } },
+    {
+      "code": "P1",
+      "name": "своя реакция",
+      "in": { "isOwn": true, "event": "reaction" },
+      "want": { "show": false }
+    },
+    {
+      "code": "P2",
+      "name": "выключено: упоминание",
+      "in": { "attention": "mention" },
+      "prefs": { "enabled": false },
+      "want": { "show": false }
+    },
+    {
+      "code": "P2",
+      "name": "выключено: добавление",
+      "in": { "event": "added", "attention": "added" },
+      "prefs": { "enabled": false },
+      "want": { "show": false }
+    },
+    {
+      "code": "P2",
+      "name": "выключено: реакция",
+      "in": { "event": "reaction" },
+      "prefs": { "enabled": false },
+      "want": { "show": false }
+    },
+    {
+      "code": "P3",
+      "name": "заглушена: упоминание",
+      "in": { "convMuted": true, "attention": "mention" },
+      "want": { "show": true, "priority": "attention" }
+    },
+    {
+      "code": "P3",
+      "name": "заглушена: ответ",
+      "in": { "convMuted": true, "attention": "reply" },
+      "want": { "show": true }
+    },
+    {
+      "code": "P3",
+      "name": "заглушена: @все",
+      "in": { "convMuted": true, "attention": "all" },
+      "want": { "show": true }
+    },
+    {
+      "code": "P3",
+      "name": "заглушена: добавление",
+      "in": { "convMuted": true, "event": "added", "attention": "added" },
+      "want": { "show": true }
+    },
+    {
+      "code": "P3",
+      "name": "заглушена: правка с упоминанием",
+      "in": { "convMuted": true, "event": "edit_mention", "attention": "mention" },
+      "want": { "show": true }
+    },
+    {
+      "code": "P3",
+      "name": "заглушена: обычное",
+      "in": { "convMuted": true },
+      "want": { "show": false }
+    },
+    {
+      "code": "P4",
+      "name": "реакция в заглушённой",
+      "in": { "event": "reaction", "convMuted": true },
+      "want": { "show": false }
+    },
+    {
+      "code": "P4",
+      "name": "реакции выключены",
+      "in": { "event": "reaction" },
+      "prefs": { "reactions": false },
+      "want": { "show": false }
+    },
+    {
+      "code": "P4",
+      "name": "реакция без звука",
+      "in": { "event": "reaction" },
+      "want": { "show": true, "priority": "reaction", "sound": "none" }
+    },
+    {
+      "code": "P5",
+      "name": "открыта и в фокусе",
+      "in": { "convOpenAndFocused": true, "attention": "mention" },
+      "want": { "show": false }
+    },
+    { "code": "P6", "name": "окно в фокусе", "in": {}, "want": { "channel": "toast" } },
+    {
+      "code": "P6",
+      "name": "нет фокуса, свои",
+      "in": { "windowFocused": false },
+      "want": { "channel": "popup" }
+    },
+    {
+      "code": "P6",
+      "name": "нет фокуса, системные",
+      "in": { "windowFocused": false },
+      "prefs": { "kind": "system" },
+      "want": { "channel": "system" }
+    },
+    { "code": "P7", "name": "обычное таймер", "in": {}, "want": { "sticky": false } },
+    {
+      "code": "P7",
+      "name": "важное липнет",
+      "in": { "attention": "reply" },
+      "want": { "sticky": true }
+    },
+    {
+      "code": "P7",
+      "name": "режим «до закрытия»",
+      "in": {},
+      "prefs": { "mode": "sticky" },
+      "want": { "sticky": true }
+    },
+    { "code": "P8", "name": "звук обычный", "in": {}, "want": { "sound": "normal" } },
+    {
+      "code": "P8",
+      "name": "звук «зовут»",
+      "in": { "attention": "mention" },
+      "want": { "sound": "call" }
+    },
+    {
+      "code": "P8",
+      "name": "звук выключен",
+      "in": { "attention": "mention" },
+      "prefs": { "sound": false },
+      "want": { "sound": "none" }
+    },
+    {
+      "code": "P12",
+      "name": "догонка: обычное сворачивается",
+      "in": { "catchingUp": true },
+      "want": { "show": false, "summarize": true }
+    },
+    {
+      "code": "P12",
+      "name": "догонка: упоминание отдельно",
+      "in": { "catchingUp": true, "attention": "mention" },
+      "want": { "show": true, "summarize": false }
+    },
+    {
+      "code": "P12",
+      "name": "догонка: реакция молчит",
+      "in": { "catchingUp": true, "event": "reaction" },
+      "want": { "show": false }
+    }
+  ],
+  "sound": [
+    {
+      "name": "первый обычный",
+      "state": [null, null],
+      "want": "normal",
+      "now": 10000,
+      "play": true
+    },
+    {
+      "name": "второй обычный в 3 с",
+      "state": [9000, null],
+      "want": "normal",
+      "now": 10000,
+      "play": false
+    },
+    {
+      "name": "обычный через 3 с",
+      "state": [7000, null],
+      "want": "normal",
+      "now": 10000,
+      "play": true
+    },
+    {
+      "name": "зовут после раннего обычного",
+      "state": [9500, null],
+      "want": "call",
+      "now": 10000,
+      "play": true
+    },
+    {
+      "name": "обычный после раннего «зовут»",
+      "state": [null, 9500],
+      "want": "normal",
+      "now": 10000,
+      "play": false
+    },
+    {
+      "name": "зовут после зовут",
+      "state": [null, 9500],
+      "want": "call",
+      "now": 10000,
+      "play": false
+    },
+    { "name": "тишина", "state": [null, null], "want": "none", "now": 10000, "play": false }
+  ],
+  "unread": [
+    {
+      "name": "заглушённая без упоминания",
+      "convs": [[1, true, 5, 0, 0]],
+      "open": null,
+      "want": 0
+    },
+    { "name": "заглушённая с упоминанием", "convs": [[1, true, 5, 1, 0]], "open": null, "want": 1 },
+    {
+      "name": "открытая пропускается",
+      "convs": [
+        [1, false, 5, 0, 0],
+        [2, false, 1, 0, 0]
+      ],
+      "open": 1,
+      "want": 1
+    },
+    { "name": "только реакция (D-31)", "convs": [[1, false, 0, 0, 2]], "open": null, "want": 1 },
+    {
+      "name": "заглушённая только с реакцией",
+      "convs": [[1, true, 0, 0, 2]],
+      "open": null,
+      "want": 0
+    },
+    {
+      "name": "беседы, не сообщения",
+      "convs": [
+        [1, false, 40, 0, 0],
+        [2, false, 1, 0, 0]
+      ],
+      "open": null,
+      "want": 2
+    }
+  ],
+  "badges": [
+    {
+      "name": "обычная",
+      "conv": [1, false, 5, 0, 0],
+      "want": {
+        "count": 5,
+        "countMuted": false,
+        "mention": false,
+        "reaction": false,
+        "reactionMuted": false
+      }
+    },
+    {
+      "name": "заглушённая с упоминанием",
+      "conv": [1, true, 5, 1, 0],
+      "want": {
+        "count": 5,
+        "countMuted": true,
+        "mention": true,
+        "reaction": false,
+        "reactionMuted": false
+      }
+    },
+    {
+      "name": "заглушённая с реакцией",
+      "conv": [1, true, 0, 0, 1],
+      "want": {
+        "count": 0,
+        "countMuted": false,
+        "mention": false,
+        "reaction": true,
+        "reactionMuted": true
+      }
+    },
+    {
+      "name": "реакция незаглушённой",
+      "conv": [1, false, 0, 0, 1],
+      "want": {
+        "count": 0,
+        "countMuted": false,
+        "mention": false,
+        "reaction": true,
+        "reactionMuted": false
+      }
+    }
+  ],
+  "summarize": [
+    {
+      "name": "две беседы",
+      "events": [
+        [1, false, "message"],
+        [1, false, "message"],
+        [2, false, "message"]
+      ],
+      "want": { "messages": 3, "conversations": 2, "targetConvId": null }
+    },
+    {
+      "name": "одна беседа, заглушённая и упоминание не в счёт",
+      "events": [
+        [7, false, "message"],
+        [7, false, "message"],
+        [8, true, "message"],
+        [7, false, "mention"]
+      ],
+      "want": { "messages": 2, "conversations": 1, "targetConvId": 7 }
+    }
+  ],
+  "cards": [
+    {
+      "name": "сообщение комнаты",
+      "item": {
+        "kind": "message",
+        "convKind": "room",
+        "convTitle": "Отдел снабжения",
+        "authorName": "Петров П.П.",
+        "text": "Картриджи привезут",
+        "count": 1
+      },
+      "want": {
+        "title": "Петров П.П.",
+        "label": "",
+        "roomLine": "в «Отдел снабжения»",
+        "text": "Картриджи привезут",
+        "bar": false,
+        "canRead": true,
+        "actionLabel": "Прочитано"
+      }
+    },
+    {
+      "name": "диалог без комнаты",
+      "item": {
+        "kind": "message",
+        "convKind": "dm",
+        "convTitle": "Петров П.П.",
+        "authorName": "Петров П.П.",
+        "text": "Привет",
+        "count": 1
+      },
+      "want": { "roomLine": "" }
+    },
+    {
+      "name": "1 новое",
+      "item": { "kind": "message", "count": 1, "text": "а" },
+      "want": { "label": "" }
+    },
+    {
+      "name": "2 новых",
+      "item": { "kind": "message", "count": 2, "text": "а" },
+      "want": { "label": "2 новых сообщения" }
+    },
+    {
+      "name": "5 новых",
+      "item": { "kind": "message", "count": 5, "text": "а" },
+      "want": { "label": "5 новых сообщений" }
+    },
+    {
+      "name": "11 новых",
+      "item": { "kind": "message", "count": 11, "text": "а" },
+      "want": { "label": "11 новых сообщений" }
+    },
+    {
+      "name": "21 новое",
+      "item": { "kind": "message", "count": 21, "text": "а" },
+      "want": { "label": "21 новое сообщение" }
+    },
+    {
+      "name": "упоминание",
+      "item": { "kind": "mention", "text": "эй" },
+      "want": { "label": "Упоминание" }
+    },
+    {
+      "name": "ответ",
+      "item": { "kind": "reply", "text": "эй" },
+      "want": { "label": "Ответ на ваше сообщение" }
+    },
+    {
+      "name": "правка с упоминанием",
+      "item": { "kind": "edit_mention", "text": "эй" },
+      "want": { "label": "Упоминание · сообщение изменено" }
+    },
+    {
+      "name": "реакция",
+      "item": { "kind": "reaction", "emoji": "👍", "text": "Картриджи привезут в четверг" },
+      "want": {
+        "label": "Реакция на ваше сообщение",
+        "text": "👍 на «Картриджи привезут в четверг»",
+        "canRead": false
+      }
+    },
+    {
+      "name": "добавили",
+      "item": {
+        "kind": "added",
+        "convTitle": "Отдел снабжения",
+        "addedBy": "Иванов И.И.",
+        "text": ""
+      },
+      "want": {
+        "label": "Вас добавили в комнату",
+        "text": "Кто добавил: Иванов И.И.",
+        "bar": true,
+        "canRead": false
+      }
+    },
+    {
+      "name": "файл без текста",
+      "item": { "kind": "message", "text": "", "attachmentName": "акт.pdf", "count": 1 },
+      "want": { "text": "Файл: акт.pdf" }
+    },
+    {
+      "name": "картинка без текста",
+      "item": {
+        "kind": "message",
+        "text": "",
+        "attachmentName": "a.png",
+        "isImage": true,
+        "count": 1
+      },
+      "want": { "text": "Изображение" }
+    },
+    {
+      "name": "сводка по нескольким",
+      "item": {
+        "kind": "summary",
+        "count": 12,
+        "summary": { "messages": 12, "conversations": 3, "targetConvId": null }
+      },
+      "want": {
+        "title": "Пока не было связи",
+        "text": "12 новых сообщений в 3 беседах",
+        "actionLabel": "Открыть Link"
+      }
+    },
+    {
+      "name": "сводка по одной",
+      "item": {
+        "kind": "summary",
+        "count": 5,
+        "summary": {
+          "messages": 5,
+          "conversations": 1,
+          "targetConvId": 4,
+          "targetTitle": "Отдел снабжения"
+        }
+      },
+      "want": { "text": "5 новых сообщений · Отдел снабжения", "actionLabel": "Открыть беседу" }
+    }
+  ],
+  "system": [
+    {
+      "name": "комната",
+      "item": {
+        "kind": "message",
+        "convKind": "room",
+        "convTitle": "Отдел снабжения",
+        "authorName": "Петров П.П.",
+        "text": "Привет",
+        "count": 1
+      },
+      "want": { "title": "Петров П.П. в «Отдел снабжения»", "body": "Привет" }
+    },
+    {
+      "name": "диалог с меткой",
+      "item": {
+        "kind": "mention",
+        "convKind": "dm",
+        "convTitle": "Петров П.П.",
+        "authorName": "Петров П.П.",
+        "text": "Привет"
+      },
+      "want": { "title": "Петров П.П.", "body": "Упоминание: Привет" }
+    },
+    {
+      "name": "сводка",
+      "item": {
+        "kind": "summary",
+        "count": 2,
+        "summary": { "messages": 2, "conversations": 2, "targetConvId": null }
+      },
+      "want": { "title": "Пока не было связи", "body": "2 новых сообщения в 2 беседах" }
+    },
+    {
+      "name": "добавили",
+      "item": {
+        "kind": "added",
+        "convTitle": "Отдел снабжения",
+        "addedBy": "Иванов И.И.",
+        "text": ""
+      },
+      "want": {
+        "title": "Отдел снабжения",
+        "body": "Вас добавили в комнату: Кто добавил: Иванов И.И."
+      }
+    }
+  ]
+}
