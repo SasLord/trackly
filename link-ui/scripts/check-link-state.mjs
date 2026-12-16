@@ -170,7 +170,11 @@ export function check(root) {
       /normalizePrefs\(raw\)/.test(pt),
       '[S6] linkPrefs.ts не нормализует ответ через normalizePrefs',
     );
-    need(pt.includes('linkGetPrefs'), '[S6] linkPrefs.ts не читает через linkGetPrefs');
+    need(
+      pt.includes("'link_prefs_get'") && pt.includes("'link_prefs_set'"),
+      '[S6] linkPrefs.ts не читает/пишет через link_prefs_get/link_prefs_set (план 51-18)',
+    );
+    need(pt.includes('bindSignals'), '[S6] linkPrefs.ts не подписывается на сигнал prefs');
   }
 
   // [S7] чат вместо заглушки

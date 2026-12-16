@@ -61,6 +61,11 @@
         linkPrefs.reset();
     });
   });
+  // D-19: сигнал scope=prefs (запись из другого окна) перечитывает настройки.
+  $effect(() => {
+    if (st.kind !== 'connected') return;
+    return linkPrefs.bindSignals();
+  });
   // Чат живёт, пока пользователь вошёл (connected/offline): хост ставится один раз,
   // список бесед и счётчик запускаются и гасятся по входу/выходу.
   const inShell = $derived(st.kind === 'connected' || st.kind === 'offline');
