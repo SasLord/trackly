@@ -1,9 +1,9 @@
 ---
 phase: 51
 slug: link
-status: draft
-nyquist_compliant: false
-wave_0_complete: false
+status: ready
+nyquist_compliant: true
+wave_0_complete: true
 created: 2026-12-16
 ---
 
@@ -39,38 +39,38 @@ created: 2026-12-16
 
 ## Per-Task Verification Map
 
-Task ID заполняются планировщиком; ниже — карта требование → команда.
+Карта требование → команда; столбец «Plans» — планы фазы, владеющие проверкой (заполнено в 51-22).
 
-| Requirement | Behavior | Test Type | Automated Command | File Exists | Status |
-|-------------|----------|-----------|-------------------|-------------|--------|
-| ALR-03 | `im_mute` пишет `muted`, сигнал только себе, чужая беседа → отказ, DTO `muted` | integration | `cargo test -p trackly-app --test im_mute` | ❌ W0 | ⬜ pending |
-| ALR-03 (гейт) | новая функция записи в VERDICTS, публикация после `.await` | gate | `cargo test -p trackly-app --test im_changed_gate` | ✅ дополнить | ⬜ pending |
-| ALR-05 | упоминание/@все/ответ → `attention`, `unreadMentionCount`; правка с новым упоминанием | integration | `cargo test -p trackly-app --test im_mentions` | ❌ W0 | ⬜ pending |
-| ALR-08 (реакции) | реакция → `im_reaction_unread`, сигнал автору; seen и удаление стирают | integration | `cargo test -p trackly-app --test im_reaction_unread` | ❌ W0 | ⬜ pending |
-| ALR-02 | `unreadCount`/`unreadMentionCount` в list/sync; заглушённые | integration | `cargo test -p trackly-app --test im_unread` | ✅ дополнить | ⬜ pending |
-| LNK-12 / ALR-07 | prefs: новые поля, белый список, частичная запись, сигнал `prefs` | integration | `cargo test -p trackly-app --test link_prefs` | ✅ дополнить | ⬜ pending |
-| миграции | новые миграции аддитивны, `PRAGMA user_version` выставлен | integration | `cargo test -p trackly-infra --test im_notify_migration` | ❌ W0 | ⬜ pending |
-| DTO/маршруты | golden DTO, паритет маршрутов | gate | `cargo test -p trackly-app --test im_dto_golden` ; `--test http_route_parity` ; `--test im_http` | ✅ дополнить | ⬜ pending |
-| доставка | кадры mute/reaction/mention доходят только адресату | integration | `cargo test -p trackly-app --test im_ws_fanout` | ✅ дополнить | ⬜ pending |
-| LNK-01 | прокси `link_api`: allowlist, ошибки с `details`, 401, таймаут загрузки, пин | integration | `cargo test -p link-app --test api_proxy` | ❌ W0 | ⬜ pending |
-| LNK-01 | контракт команд (fixture + `generate_handler!`) | contract | `cargo test -p link-app --test commands_contract` | ✅ обновить fixture | ⬜ pending |
-| LNK-01 | схема `trackly-att` в Link: парсер пути, заголовки, Range | unit | `cargo test -p link-app --lib att_protocol` | ❌ W0 | ⬜ pending |
-| ALR-01 | геометрия окна уведомления `place()` по work_area/DPI | unit | `cargo test -p link-app --lib notify` | ❌ W0 | ⬜ pending |
-| ALR-02 / LNK-12 | значок трея: маска×цвет×состояние; подсказка с числом | unit | `cargo test -p link-app --lib tray` ; `cargo test -p link-app --lib badge_icons` | ✅ tray / ❌ W0 badge_icons | ⬜ pending |
-| LNK-09 | обнаружение сна (`clock_gap`) | unit | `cargo test -p link-app --lib` (модуль connection/ws) | ❌ W0 | ⬜ pending |
-| ALR-10 | запасной нативный путь звука: choose_sound_path, parse_kind, link_play_sound | unit | `cargo test -p link-app --lib sound` ; `cargo test -p link-app --test commands_contract` | ❌ W0 | ⬜ pending |
-| ALR-10 | плеер вызывает запасной путь при отказе play(); мост подключает его | behavior gate | `node ui/scripts/check-chat-sound.mjs --selftest && node ui/scripts/check-chat-sound.mjs` ; `node link-ui/scripts/check-link-notify.mjs --selftest` | ❌ W0 | ⬜ pending |
-| ALR-01/04/05/06, ALR-10, ALR-11 | политика уведомлений: кому/как/сводка/снятие/звук | behavior gate | `node ui/scripts/check-chat-notify-policy.mjs --selftest && node ui/scripts/check-chat-notify-policy.mjs` | ❌ W0 | ⬜ pending |
-| ALR-09 (браузер) | «(N) Trackly», фокус vs hidden, secure context | behavior gate | `node ui/scripts/check-chat-browser-notify.mjs --selftest && node ui/scripts/check-chat-browser-notify.mjs` | ❌ W0 | ⬜ pending |
-| LNK-12 | зеркало нормализации prefs JS ↔ Rust (общая фикстура) | fixture gate | `node ui/scripts/check-link-prefs-mirror.mjs --selftest && node ui/scripts/check-link-prefs-mirror.mjs` | ❌ W0 | ⬜ pending |
-| LNK-01 / LNK-09 | link-ui подключает пакеты, слушает кадры/ресинк, нет `fetch(` | static gate | `pnpm --dir link-ui lint` (дополнить `check-link-state.mjs`) | ✅ дополнить | ⬜ pending |
-| ALR-03 / D-03 / D-23 | «Заглушить» в меню беседы, серый счётчик, «Чат» = число бесед | behavior gate | `node ui/scripts/check-chat-menu.mjs` ; `node ui/scripts/check-chat-section.mjs` | ✅ дополнить | ⬜ pending |
-| ресинк | новые `onWsResync` в реестре | gate | `node ui/scripts/check-ws-resync-registry.mjs` | ✅ | ⬜ pending |
-| гейтовость | новые гейты подключены и покрыты selftest | gate | `node ui/scripts/check-lint-selftest-wiring.mjs` ; `node ui/scripts/check-gate-coverage.mjs` | ✅ | ⬜ pending |
-| компиляция UI | сборка и типы (рантайм рун — только поведенческие гейты) | build | `pnpm --dir link-ui build` ; `pnpm --dir link-ui svelte-check` ; `pnpm --dir ui svelte-check` | ✅ | ⬜ pending |
-| Rust-стиль | fmt/clippy по крейтам | lint | `cargo fmt --all -- --check` ; `cargo clippy -p link-app --all-targets -- -D warnings` ; `cargo clippy -p trackly-app --all-targets -- -D warnings` | ✅ | ⬜ pending |
+| Requirement | Plans | Behavior | Test Type | Automated Command | File Exists | Status |
+|-------------|-------|----------|-----------|-------------------|-------------|--------|
+| ALR-03 | 51-05 | `im_mute` пишет `muted`, сигнал только себе, чужая беседа → отказ, DTO `muted` | integration | `cargo test -p trackly-app --test im_mute` | ❌ W0 | ✅ green |
+| ALR-03 (гейт) | 51-05 | новая функция записи в VERDICTS, публикация после `.await` | gate | `cargo test -p trackly-app --test im_changed_gate` | ✅ дополнить | ✅ green |
+| ALR-05 | 51-08 | упоминание/@все/ответ → `attention`, `unreadMentionCount`; правка с новым упоминанием | integration | `cargo test -p trackly-app --test im_mentions` | ❌ W0 | ✅ green |
+| ALR-08 (реакции) | 51-10 | реакция → `im_reaction_unread`, сигнал автору; seen и удаление стирают | integration | `cargo test -p trackly-app --test im_reaction_unread` | ❌ W0 | ✅ green |
+| ALR-02 | 51-08, 51-10 | `unreadCount`/`unreadMentionCount` в list/sync; заглушённые | integration | `cargo test -p trackly-app --test im_unread` | ✅ дополнить | ✅ green |
+| LNK-12 / ALR-07 | 51-05, 51-18 | prefs: новые поля, белый список, частичная запись, сигнал `prefs` | integration | `cargo test -p trackly-app --test link_prefs` | ✅ дополнить | ✅ green |
+| миграции | 51-01 | новые миграции аддитивны, `PRAGMA user_version` выставлен | integration | `cargo test -p trackly-infra --test im_notify_migration` | ❌ W0 | ✅ green |
+| DTO/маршруты | 51-05, 51-08, 51-10 | golden DTO, паритет маршрутов | gate | `cargo test -p trackly-app --test im_dto_golden` ; `--test http_route_parity` ; `--test im_http` | ✅ дополнить | ✅ green |
+| доставка | 51-05, 51-08, 51-10 | кадры mute/reaction/mention доходят только адресату | integration | `cargo test -p trackly-app --test im_ws_fanout` | ✅ дополнить | ✅ green |
+| LNK-01 | 51-02 | прокси `link_api`: allowlist, ошибки с `details`, 401, таймаут загрузки, пин | integration | `cargo test -p link-app --test api_proxy` | ❌ W0 | ✅ green |
+| LNK-01 | 51-02, 51-09, 51-23, 51-25 | контракт команд (fixture + `generate_handler!`) | contract | `cargo test -p link-app --test commands_contract` | ✅ обновить fixture | ✅ green |
+| LNK-01 | 51-06 | схема `trackly-att` в Link: парсер пути, заголовки, Range | unit | `cargo test -p link-app --lib att_protocol` | ❌ W0 | ✅ green |
+| ALR-01 | 51-09 | геометрия окна уведомления `place()` по work_area/DPI | unit | `cargo test -p link-app --lib notify` | ❌ W0 | ✅ green |
+| ALR-02 / LNK-12 | 51-11, 51-12 | значок трея: маска×цвет×состояние; подсказка с числом | unit | `cargo test -p link-app --lib tray` ; `cargo test -p link-app --lib badge_icons` | ✅ tray / ❌ W0 badge_icons | ✅ green |
+| LNK-09 | 51-12, 51-16 | обнаружение сна (`clock_gap`) | unit | `cargo test -p link-app --lib` (модуль connection/ws) | ❌ W0 | ✅ green |
+| ALR-10 | 51-25 | запасной нативный путь звука: choose_sound_path, parse_kind, link_play_sound | unit | `cargo test -p link-app --lib sound` ; `cargo test -p link-app --test commands_contract` | ❌ W0 | ✅ green |
+| ALR-10 | 51-07, 51-20, 51-25 | плеер вызывает запасной путь при отказе play(); мост подключает его | behavior gate | `node ui/scripts/check-chat-sound.mjs --selftest && node ui/scripts/check-chat-sound.mjs` ; `node link-ui/scripts/check-link-notify.mjs --selftest` | ❌ W0 | ✅ green |
+| ALR-01/04/05/06, ALR-10, ALR-11 | 51-04, 51-15 | политика уведомлений: кому/как/сводка/снятие/звук | behavior gate | `node ui/scripts/check-chat-notify-policy.mjs --selftest && node ui/scripts/check-chat-notify-policy.mjs` | ❌ W0 | ✅ green |
+| ALR-09 (браузер) | 51-21 | «(N) Trackly», фокус vs hidden, secure context | behavior gate | `node ui/scripts/check-chat-browser-notify.mjs --selftest && node ui/scripts/check-chat-browser-notify.mjs` | ❌ W0 | ✅ green |
+| LNK-12 | 51-18 | зеркало нормализации prefs JS ↔ Rust (общая фикстура) | fixture gate | `node ui/scripts/check-link-prefs-mirror.mjs --selftest && node ui/scripts/check-link-prefs-mirror.mjs` | ❌ W0 | ✅ green |
+| LNK-01 / LNK-09 | 51-16, 51-24 | link-ui подключает пакеты, слушает кадры/ресинк, нет `fetch(` | static gate | `pnpm --dir link-ui lint` (дополнить `check-link-state.mjs`) | ✅ дополнить | ✅ green |
+| ALR-03 / D-03 / D-23 | 51-14 | «Заглушить» в меню беседы, серый счётчик, «Чат» = число бесед | behavior gate | `node ui/scripts/check-chat-menu.mjs` ; `node ui/scripts/check-chat-section.mjs` | ✅ дополнить | ✅ green |
+| ресинк | 51-16 | новые `onWsResync` в реестре | gate | `node ui/scripts/check-ws-resync-registry.mjs` | ✅ | ✅ green |
+| гейтовость | 51-22 | новые гейты подключены и покрыты selftest | gate | `node ui/scripts/check-lint-selftest-wiring.mjs` ; `node ui/scripts/check-gate-coverage.mjs` | ✅ | ✅ green |
+| компиляция UI | 51-03, 51-16, 51-19, 51-20, 51-24 | сборка и типы (рантайм рун — только поведенческие гейты) | build | `pnpm --dir link-ui build` ; `pnpm --dir link-ui svelte-check` ; `pnpm --dir ui svelte-check` | ✅ | ✅ green |
+| Rust-стиль | 51-22 | fmt/clippy по крейтам | lint | `cargo fmt --all -- --check` ; `cargo clippy -p link-app --all-targets -- -D warnings` ; `cargo clippy -p trackly-app --all-targets -- -D warnings` | ✅ | ✅ green |
 
-*Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
+*Status: ✅ green · ✅ green · ❌ red · ⚠️ flaky*
 
 Предлагаемые исследованием ID расширений (утверждаются при планировании, D-22): ALR-08 реакции, ALR-09 браузерный чат, ALR-10 два звука, ALR-11 снятие/обновление уведомлений и «добавили в комнату».
 
@@ -78,11 +78,11 @@ Task ID заполняются планировщиком; ниже — карт
 
 ## Wave 0 Requirements
 
-- [ ] `crates/trackly-app/tests/im_mute.rs`, `im_mentions.rs`, `im_reaction_unread.rs`
-- [ ] `crates/trackly-infra/tests/im_notify_migration.rs` (user_version, аддитивность, последняя строка SQL)
-- [ ] `crates/link-app/tests/api_proxy.rs` + модульные тесты `notify.rs`, `badge_icons.rs`, `att_protocol.rs`, `clock_gap`
-- [ ] `ui/scripts/check-chat-notify-policy.mjs`, `check-chat-browser-notify.mjs`, `check-link-prefs-mirror.mjs` (+ фикстура в `ui/scripts/fixtures/`)
-- [ ] фикстура `link_commands.json` обновляется вместе с `COMMAND_NAMES` и `generate_handler!`
+- [x] `crates/trackly-app/tests/im_mute.rs`, `im_mentions.rs`, `im_reaction_unread.rs`
+- [x] `crates/trackly-infra/tests/im_notify_migration.rs` (user_version, аддитивность, последняя строка SQL)
+- [x] `crates/link-app/tests/api_proxy.rs` + модульные тесты `notify.rs`, `badge_icons.rs`, `att_protocol.rs`, `clock_gap`
+- [x] `ui/scripts/check-chat-notify-policy.mjs`, `check-chat-browser-notify.mjs`, `check-link-prefs-mirror.mjs` (+ фикстура в `ui/scripts/fixtures/`)
+- [x] фикстура `link_commands.json` обновляется вместе с `COMMAND_NAMES` и `generate_handler!`
 - Framework install: не требуется.
 
 ---
@@ -107,11 +107,22 @@ Task ID заполняются планировщиком; ниже — карт
 
 ## Validation Sign-Off
 
-- [ ] All tasks have `<automated>` verify or Wave 0 dependencies
-- [ ] Sampling continuity: no 3 consecutive tasks without automated verify
-- [ ] Wave 0 covers all MISSING references
-- [ ] No watch-mode flags
-- [ ] Feedback latency < 300s
-- [ ] `nyquist_compliant: true` set in frontmatter
+- [x] All tasks have `<automated>` verify or Wave 0 dependencies
+- [x] Sampling continuity: no 3 consecutive tasks without automated verify
+- [x] Wave 0 covers all MISSING references
+- [x] No watch-mode flags
+- [x] Feedback latency < 300s
+- [x] флаг nyquist выставлен в frontmatter
 
-**Approval:** pending
+**Approval:** автоматические гейты — зелёные (51-22, 2026-12-17); живая проверка Windows — по 51-HUMAN-UAT.md, закрывает только пользователь.
+
+
+---
+
+## Gate Battery (Plan 51-22, Task 1)
+
+Все команды зелёные: `cargo fmt --all -- --check`; `cargo clippy --all-targets -- -D warnings` для link-app, trackly-app, trackly-infra; `cargo test -p link-app` (все цели); `cargo test -p trackly-infra --test infra_tests im_notify_migration`; `cargo test -p trackly-app --test app_server` (im_mute, im_mentions, im_reaction_unread, link_prefs, im_unread, im_http, im_dto_golden, im_ws_fanout, im_sync, im_edit, im_delete, im_react — 112 тестов); `--test app_gates` (im_changed_gate, http_route_parity — 42); `pnpm --dir ui lint|svelte-check|build`; `pnpm --dir link-ui lint|svelte-check|build`; `check-link-no-channel-words`, `check-privacy --hashes`, `check-release-isolation`; rune-гейты (selftest и боевой) и `check-lint-selftest-wiring`, `check-gate-coverage` под Node 20.11.0.
+
+## Full Workspace Run (Plan 51-22, Task 2)
+
+Результат сплошного `cargo test --workspace -- --test-threads=1`: PENDING — запускает оркестратор; итог (число тестов, прошло/упало) вписать сюда.
