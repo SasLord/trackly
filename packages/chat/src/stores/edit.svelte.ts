@@ -43,6 +43,11 @@ let token = 0;
 let seq = 0;
 /** id файлов, загруженных только для правки: при отмене удаляются на сервере. */
 const uploaded = new Set<number>();
+/**
+ * id файлов, ушедших с im_edit, ответа на который ещё нет (ревью 50, C-CR-02). Сервер мог уже
+ * привязать их к сообщению: отмена правки их не удаляет, судьбу решает ответ saveEdit.
+ */
+const inFlight = new Set<number>();
 const retryFiles = new Map<string, globalThis.File>();
 const queue: Array<() => Promise<void>> = [];
 let active = 0;
@@ -60,6 +65,7 @@ function reset(): void {
 
 registerUserScopedReset(() => {
   uploaded.clear();
+  inFlight.clear();
   clearEditReserve();
   maxBytes = 0;
   reset();
@@ -102,9 +108,13 @@ export function setEditBody(body: string): void {
   if (chatEdit.messageId !== null) chatEdit.body = body;
 }
 
-/** Серверное удаление файлов, загруженных только для правки (T-50-28). */
+/**
+ * Серверное удаление файлов, загруженных только для правки (T-50-28). Файлы сохранения в полёте
+ * не трогаются: их судьбу решает ответ im_edit (C-CR-02).
+ */
 function discardUploaded(): void {
   for (const id of uploaded) {
+    if (inFlight.has(id)) continue;
     releaseForEdit(id);
     void removeOnServer(id);
   }
@@ -284,6 +294,8 @@ export async function saveEdit(): Promise<boolean> {
     return false;
   }
   const mine = token;
+  const sent = [...uploaded];
+  for (const fid of sent) inFlight.add(fid);
   chatEdit.saving = true;
   try {
     const res = (await getChatHost().call('im_edit', {
@@ -291,15 +303,28 @@ export async function saveEdit(): Promise<boolean> {
       messageId: id,
       doc: wire.wire,
     })) as ImMessage;
+    // Файлы правки теперь у сообщения, даже если правку успели отменить: не удалять (C-CR-02).
+    for (const fid of sent) {
+      inFlight.delete(fid);
+      releaseForEdit(fid);
+    }
     if (mine !== token) return false;
     if (res && typeof res === 'object' && 'id' in res) ingestUpdate(res);
-    // Файлы правки теперь у сообщения: серверное удаление при выходе не нужно.
     for (const fid of uploaded) releaseForEdit(fid);
     uploaded.clear();
     reset();
     return true;
   } catch (e) {
-    if (mine === token) chatEdit.saving = false;
+    for (const fid of sent) inFlight.delete(fid);
+    if (mine !== token) {
+      // Правку отменили, пока шло сохранение, и оно не удалось: файлы правки брошены (T-50-28).
+      for (const fid of sent) {
+        releaseForEdit(fid);
+        void removeOnServer(fid);
+      }
+      return false;
+    }
+    chatEdit.saving = false;
     if (isUnauthorized(e)) getChatHost().onUnauthorized?.();
     showChatToast('error', EDIT_ERROR_TEXT);
     return false;

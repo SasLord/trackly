@@ -17,6 +17,8 @@
 //   [E6] cancelEdit удаляет на сервере только файлы, загруженные для правки (T-50-28); вложение
 //        самого сообщения не трогается; загруженные для правки не попадают в чипы черновика;
 //   [E7] приход deleted=true для редактируемого сообщения сбрасывает правку без вызова im_edit.
+//   [E10] отмена правки во время сохранения не удаляет файлы, ушедшие с im_edit; успех оставляет
+//        их у сообщения, отказ после отмены удаляет брошенные (ревью 50, C-CR-02);
 // Ограничение: настоящая сеть, редактор и фокус — только в приложении (UNVERIFIED до UAT).
 //
 // Usage: node scripts/check-chat-edit.mjs [--selftest]
@@ -304,6 +306,47 @@ async function runCases(overrides) {
   expect('E7', ed.chatEdit.messageId === null, 'режим правки пережил удаление сообщения');
   expect('E7', callsOf('im_edit').length === 0, 'сброс звал сервер');
 
+  // E10 (ревью 50, C-CR-02): отмена правки во время сохранения не удаляет файлы, ушедшие с
+  // im_edit: сервер мог уже привязать их к сообщению. Успех — файлы остаются у сообщения;
+  // отказ после отмены — брошенные файлы удаляются.
+  const editWithFile = async (fileId) => {
+    await open();
+    ed.startEdit(own);
+    await ed.addEditFiles([{ name: 'scan.pdf', size: 10, type: 'application/pdf' }]);
+    await until(() => H.uploads.length === 1);
+    H.uploads[0]?.resolve({
+      attachment: { id: fileId, mime: 'application/pdf', hasThumbnail: false },
+    });
+    await until(() => ed.chatEdit.files.some((c) => c.attachmentId === fileId));
+  };
+  let answer10;
+  await editWithFile(92);
+  H.handlers.im_edit = () => new Promise((res, rej) => (answer10 = { res, rej }));
+  const saving10 = ed.saveEdit();
+  await until(() => callsOf('im_edit').length === 1);
+  ed.cancelEdit();
+  await new Promise((r) => setTimeout(r, 30));
+  expect('E10', H.removed.length === 0, `отмена в полёте удалила ${H.removed}`);
+  expect('E10', ed.chatEdit.messageId === null, 'отмена в полёте не вышла из режима');
+  answer10?.res(msg({ id: 5, seq: 5, rev: 3, isOwn: true, editedAtUtc: 9 }));
+  await saving10;
+  await new Promise((r) => setTimeout(r, 30));
+  expect('E10', H.removed.length === 0, `после успеха удалено ${H.removed}`);
+  // Следующая правка с отменой не трогает файл, привязанный прежним сохранением.
+  ed.startEdit(own);
+  ed.cancelEdit();
+  await new Promise((r) => setTimeout(r, 30));
+  expect('E10', H.removed.length === 0, `следующая отмена удалила ${H.removed}`);
+  await editWithFile(93);
+  H.handlers.im_edit = () => new Promise((res, rej) => (answer10 = { res, rej }));
+  const failing10 = ed.saveEdit();
+  await until(() => callsOf('im_edit').length === 1);
+  ed.cancelEdit();
+  answer10?.rej(new Error('boom'));
+  await failing10;
+  await until(() => H.removed.length > 0, 500);
+  expect('E10', H.removed.join() === '93', `отказ после отмены: удалено ${H.removed}`);
+
   // E8 (UAT 50, G-1): на переходе в правку и из неё TipTap присылает onUpdate с документом
   // прежнего режима. Без охраны пустое поле затирало тело правки, а текст правки уходил в
   // черновик беседы. Рантайм рун Composer харнесс не исполняет — проверяется исходник.
@@ -442,6 +485,20 @@ const MUTANTS = [
     from: 'if (shouldDropEdit(chatEdit.messageId, incoming)) cancelEdit();',
     to: '',
     expect: 'E7',
+  },
+  {
+    name: 'отмена в полёте удаляет файлы сохранения (C-CR-02)',
+    file: EDS,
+    from: '    if (inFlight.has(id)) continue;\n',
+    to: '',
+    expect: 'E10',
+  },
+  {
+    name: 'отказ после отмены оставляет брошенные файлы (C-CR-02)',
+    file: EDS,
+    from: '        void removeOnServer(fid);\n      }\n      return false;',
+    to: '      }\n      return false;',
+    expect: 'E10',
   },
   {
     name: 'onDoc без охраны перехода режима (G-1)',
