@@ -73,8 +73,16 @@ interface Cursor {
 interface CardMeta {
   convId: number;
   seq: number;
+  /** Серверный курсор прочтения беседы в момент показа: снимает карточку только его рост. */
+  readBase: number;
   ids: Set<number>;
   reaction: boolean;
+}
+
+/** Событие догонки для сводки: seq/id нужны, чтобы пересчитать её по прочтению и удалению. */
+interface CatchEvent extends SummaryEvent {
+  seq: number;
+  id: number;
 }
 
 const notifyState = $state({ items: [] as NotifyItem[] });
@@ -88,13 +96,15 @@ let catchingUp = false;
 let lastBadge = -1;
 const cursors = new Map<number, Cursor>();
 const meta = new Map<string, CardMeta>();
+/** Показанные сводки: ключ карточки -> события, из которых она посчитана (D-17, UI-SPEC §4.3). */
+const summaries = new Map<string, CatchEvent[]>();
 /** Ключ реакции messageId:reactorUserId:emoji -> беседа. */
 const reactionKeys = new Map<string, number>();
 const inflight = new Set<number>();
 const dirty = new Set<number>();
 const pendingFrames = new Set<number>();
 let seqCounter = 0;
-let catchEvents: SummaryEvent[] = [];
+let catchEvents: CatchEvent[] = [];
 let catchSound: NotifySound = 'none';
 
 function resetState(): void {
@@ -104,6 +114,7 @@ function resetState(): void {
   lastBadge = -1;
   cursors.clear();
   meta.clear();
+  summaries.clear();
   reactionKeys.clear();
   inflight.clear();
   dirty.clear();
@@ -144,6 +155,7 @@ function setItems(items: NotifyItem[]): void {
 export function dismissNotify(key: string): void {
   if (!meta.has(key) && !notifyState.items.some((i) => i.key === key)) return;
   meta.delete(key);
+  summaries.delete(key);
   setItems(notifyState.items.filter((i) => i.key !== key));
 }
 
@@ -153,9 +165,57 @@ export function removeNotifyForConversation(convId: number, withReactions = fals
   for (const [key, m] of meta) {
     if (m.convId === convId && (withReactions || !m.reaction)) gone.add(key);
   }
-  if (gone.size === 0) return;
+  const sumChanged = recountSummaries((e) => e.convId === convId);
+  if (gone.size === 0) {
+    if (sumChanged) publish();
+    return;
+  }
   for (const k of gone) meta.delete(k);
   setItems(notifyState.items.filter((i) => !gone.has(i.key)));
+}
+
+/**
+ * Пересчёт сводок без событий, для которых `drop` истинно (прочитано, открыто, удалено);
+ * сводка без сообщений снимается (UI-SPEC §4.3). Меняет стопку на месте; true — было изменение.
+ */
+function recountSummaries(drop: (e: CatchEvent) => boolean): boolean {
+  let changed = false;
+  for (const [key, events] of [...summaries]) {
+    const kept = events.filter((e) => !drop(e));
+    if (kept.length === events.length) continue;
+    changed = true;
+    const s = summarize(kept);
+    if (s.messages === 0) {
+      summaries.delete(key);
+      notifyState.items = notifyState.items.filter((i) => i.key !== key);
+      continue;
+    }
+    summaries.set(key, kept);
+    const target = s.targetConvId === null ? undefined : convOf(s.targetConvId);
+    notifyState.items = notifyState.items.map((i) =>
+      i.key === key
+        ? {
+            ...i,
+            convId: s.targetConvId ?? 0,
+            convKind: target?.kind === 'dialog' ? 'dm' : 'room',
+            convTitle: convTitle(target),
+            count: s.messages,
+            summary: {
+              messages: s.messages,
+              conversations: s.conversations,
+              targetConvId: s.targetConvId,
+              targetTitle: convTitle(target),
+            },
+          }
+        : i,
+    );
+  }
+  return changed;
+}
+
+/** Серверный курсор прочтения беседы: максимум из списка и из ответа im_sync. */
+function readSeqOf(id: number, fromSync?: ImConversation): number {
+  return Math.max(convOf(id)?.lastReadSeq ?? 0, fromSync?.lastReadSeq ?? 0);
 }
 
 function convOf(id: number): ImConversation | undefined {
@@ -269,7 +329,7 @@ function raise(a: RaiseArgs): void {
     prefs,
   });
   if (d.summarize) {
-    catchEvents.push({ convId: a.convId, muted: false, kind: a.item.kind });
+    catchEvents.push({ convId: a.convId, muted: false, kind: a.item.kind, seq: a.seq, id: a.id });
     return;
   }
   if (!d.show) return;
@@ -277,6 +337,7 @@ function raise(a: RaiseArgs): void {
     meta.set(a.item.key, {
       convId: a.convId,
       seq: a.seq,
+      readBase: readSeqOf(a.convId),
       ids: new Set([a.id]),
       reaction: a.reaction,
     });
@@ -291,6 +352,8 @@ function findCardByMessage(id: number): string | null {
 }
 
 function removeMessageCard(id: number): void {
+  // Удалённое сообщение выпадает и из сводки догонки (D-13).
+  if (recountSummaries((e) => e.id === id)) publish();
   const key = findCardByMessage(id);
   if (!key) return;
   const m = meta.get(key);
@@ -326,7 +389,7 @@ function handleEntry(entry: unknown): void {
     // Беседа впервые видна уведомителю (новый диалог, меня добавили в комнату): новым считается
     // всё чужое после серверного курсора прочтения. История до входа уже прочитана сервером
     // (курсор ставится на строку «добавили»), сама строка «добавили» — повод всегда (U-CR-01).
-    const readTo = Math.max(known.lastReadSeq ?? 0, conv.lastReadSeq ?? 0);
+    const readTo = readSeqOf(conv.id, conv);
     for (const m of [...msgs].sort((x, y) => x.seq - y.seq)) {
       maxRev = Math.max(maxRev, m.rev);
       maxSeq = Math.max(maxSeq, m.seq);
@@ -352,6 +415,9 @@ function handleEntry(entry: unknown): void {
   }
   const baseRev = cur.rev;
   const baseSeq = cur.lastSeq;
+  // Прочитанное в другом месте (браузер, RDS, другой ПК) — не повод: ни карточки, ни сводки
+  // после сна (D-12/D-17/D-18, U-CR-04). Строка «добавили» сама стоит на курсоре прочтения.
+  const readTo = readSeqOf(conv.id, conv);
   for (const m of [...msgs].sort((x, y) => x.seq - y.seq)) {
     maxRev = Math.max(maxRev, m.rev);
     maxSeq = Math.max(maxSeq, m.seq);
@@ -360,6 +426,7 @@ function handleEntry(entry: unknown): void {
     if (m.seq > baseSeq) {
       if (m.deleted) continue;
       const attention = m.attention ?? null;
+      if (attention !== 'added' && m.seq <= readTo) continue;
       const event: NotifyEvent = attention === 'added' ? 'added' : 'message';
       raise({
         event,
@@ -411,6 +478,8 @@ async function syncConvs(ids: number[]): Promise<void> {
   const list = (res as { conversations?: unknown } | null)?.conversations;
   if (!Array.isArray(list)) return;
   for (const entry of list) handleEntry(entry);
+  // Курсор прочтения мог уйти вперёд, пока шёл запрос: список после этого может не меняться.
+  sweep();
 }
 
 async function syncOne(id: number): Promise<void> {
@@ -534,15 +603,12 @@ function emitSummary(): void {
       targetTitle: convTitle(target),
     },
   };
-  meta.set(item.key, {
-    convId: item.convId,
-    seq: Number.POSITIVE_INFINITY,
-    ids: new Set(),
-    reaction: false,
-  });
   const focused = deps.windowFocused();
   const prefs = deps.getPrefs();
-  route(item, focused ? 'toast' : prefs.kind === 'system' ? 'system' : 'popup');
+  const channel: NotifyChannel = focused ? 'toast' : prefs.kind === 'system' ? 'system' : 'popup';
+  // Системное уведомление в стопку не попадает: пересчитывать нечего (U-IN-02).
+  if (channel !== 'system') summaries.set(item.key, catchEvents.slice());
+  route(item, channel);
   if (prefs.sound && catchSound !== 'call') catchSound = 'normal';
 }
 
@@ -574,6 +640,7 @@ async function catchUp(): Promise<void> {
     await loadReactions(null, true);
     if (mine !== epoch) return;
     emitSummary();
+    sweep();
   } catch {
     // Тихо.
   } finally {
@@ -638,10 +705,18 @@ function sweep(): void {
   for (const [key, m] of meta) {
     if (m.reaction) continue;
     const c = convOf(m.convId);
-    if (c && m.seq <= c.lastReadSeq) gone.add(key);
+    if (c && m.seq <= c.lastReadSeq && c.lastReadSeq > m.readBase) gone.add(key);
     else if (focused && openId !== null && m.convId === openId) gone.add(key);
   }
-  if (gone.size === 0) return;
+  const sumChanged = recountSummaries((e) => {
+    const c = convOf(e.convId);
+    if (!c) return true;
+    return e.seq <= c.lastReadSeq || (focused && openId !== null && e.convId === openId);
+  });
+  if (gone.size === 0) {
+    if (sumChanged) publish();
+    return;
+  }
   for (const k of gone) meta.delete(k);
   setItems(notifyState.items.filter((i) => !gone.has(i.key)));
 }

@@ -21,7 +21,9 @@
 //         ровно один звук;
 //   [K12] свои сообщения, открытая беседа в фокусе, enabled=false — ничего;
 //   [K13] три сообщения подряд одной беседы — одна карточка со счётчиком 3;
-//   [K14] ошибка im_sync не бросает и не оставляет catchingUp.
+//   [K14] ошибка im_sync не бросает и не оставляет catchingUp;
+//   [K15] после сна прочитанное в другом месте не даёт ни карточки, ни строки сводки; сводка
+//         пересчитывается по прочтению и удалению, при нуле снимается (U-CR-04).
 //
 // Usage: node scripts/check-chat-notifier-behavior.mjs [--selftest]
 
@@ -309,7 +311,8 @@ async function runCases(overrides) {
   expect('K9', stack()[0]?.addedBy === 'Сидоров С.С.', `кто добавил: ${stack()[0]?.addedBy}`);
   expect('K9', H.sounds.includes('call'), `звук упоминания: ${H.sounds}`);
   H.sounds.length = 0;
-  H.syncImpl = async () => syncReply(conv(9, { lastSeq: 4 }), [msg(4, { conversationId: 9 })]);
+  H.syncImpl = async () =>
+    syncReply(conv(9, { lastSeq: 4, lastReadSeq: 2 }), [msg(4, { conversationId: 9 })]);
   changed(9);
   await settle();
   expect('K9', stack().length === 3, `следующее сообщение не показано: ${stack().length}`);
@@ -465,6 +468,77 @@ async function runCases(overrides) {
     `после сбоя карточек: ${stack().length}, вид ${stack()[0]?.kind}`,
   );
 
+  // K15: после сна прочитанное в другом месте не всплывает (U-CR-04, D-12/D-17/D-18). Беседа 1
+  // дочитана в RDS до 8 (вместе с упоминанием) — ни карточки упоминания, ни строк в сводке; беседа
+  // 2 не прочитана — сводка {2,1}. Прочтение в другом месте пересчитывает сводку, ноль — снимает.
+  await fresh([conv(1), conv(2)]);
+  const listSlept = [
+    conv(1, { lastSeq: 8, lastRev: 8, lastReadSeq: 8 }),
+    conv(2, { lastSeq: 7, lastRev: 7 }),
+  ];
+  H.listImpl = async () => ({ conversations: listSlept });
+  H.syncImpl = async () => ({
+    conversations: [
+      {
+        conversation: listSlept[0],
+        messages: [
+          msg(6, { conversationId: 1 }),
+          msg(7, { conversationId: 1 }),
+          msg(8, { conversationId: 1, attention: 'mention', attentionRev: 8 }),
+        ],
+        reload: false,
+      },
+      {
+        conversation: listSlept[1],
+        messages: [msg(6, { id: 206, conversationId: 2 }), msg(7, { id: 207, conversationId: 2 })],
+        reload: false,
+      },
+    ],
+  });
+  for (const h of [...H.resync]) h();
+  await settle();
+  expect(
+    'K15',
+    !stack().some((i) => i.kind === 'mention'),
+    'прочитанное упоминание всплыло после сна',
+  );
+  const sum15 = () => stack().find((i) => i.kind === 'summary');
+  expect(
+    'K15',
+    sum15()?.summary?.messages === 2 && sum15()?.summary?.conversations === 1,
+    `сводка: ${JSON.stringify(sum15()?.summary)}`,
+  );
+  cs.chatConversations.list = [listSlept[0], conv(2, { lastSeq: 7, lastRev: 7, lastReadSeq: 6 })];
+  await settle();
+  expect('K15', sum15()?.summary?.messages === 1, `сводка не пересчитана: ${sum15()?.count}`);
+  cs.chatConversations.list = [listSlept[0], conv(2, { lastSeq: 7, lastRev: 7, lastReadSeq: 7 })];
+  await settle();
+  expect('K15', !sum15(), 'дочитанная сводка не снята');
+  // Удалённое сообщение выпадает из сводки (D-13).
+  await fresh([conv(2)]);
+  H.listImpl = async () => ({ conversations: [listSlept[1]] });
+  H.syncImpl = async () =>
+    syncReply(listSlept[1], [
+      msg(6, { id: 206, conversationId: 2 }),
+      msg(7, { id: 207, conversationId: 2 }),
+    ]);
+  for (const h of [...H.resync]) h();
+  await settle();
+  H.syncImpl = async () =>
+    syncReply(listSlept[1], [msg(7, { id: 207, rev: 9, conversationId: 2, deleted: true })]);
+  changed(2);
+  await settle();
+  expect('K15', sum15()?.summary?.messages === 1, `удаление не пересчитало: ${sum15()?.count}`);
+  // Правка-упоминание старого (прочитанного) сообщения не снимается тем же курсором.
+  await fresh([conv(1)]);
+  H.syncImpl = async () =>
+    syncReply(conv(1), [msg(3, { rev: 7, attention: 'mention', attentionRev: 7 })]);
+  changed(1);
+  await settle();
+  cs.chatConversations.list = [conv(1, { lastRev: 7 })];
+  await settle();
+  expect('K15', stack().length === 1, 'правка-упоминание снята неизменным курсором');
+
   stop();
   return bad;
 }
@@ -473,7 +547,7 @@ const MUTANTS = [
   {
     name: 'снятие по lastReadSeq убрано',
     file: NF,
-    from: 'if (c && m.seq <= c.lastReadSeq) gone.add(key);',
+    from: 'if (c && m.seq <= c.lastReadSeq && c.lastReadSeq > m.readBase) gone.add(key);',
     to: 'if (false) gone.add(key);',
     expect: 'K5',
   },
@@ -489,7 +563,7 @@ const MUTANTS = [
     file: NF,
     from: 'cursors.set(c.id, { rev: c.lastRev ?? 0, lastSeq: c.lastSeq, fresh: false });',
     to: 'cursors.set(c.id, { rev: c.lastRev ?? 0, lastSeq: 0, fresh: false });',
-    expect: 'K1',
+    expect: 'K8',
   },
   {
     name: 'снятие catchingUp переставлено до сводки',
@@ -546,6 +620,34 @@ const MUTANTS = [
     from: 'if (!added && m.seq <= readTo) continue;',
     to: 'if (!added && m.seq < 0) continue;',
     expect: 'K9',
+  },
+  {
+    name: 'новые сообщения без сверки с курсором прочтения (U-CR-04)',
+    file: NF,
+    from: "if (attention !== 'added' && m.seq <= readTo) continue;",
+    to: '',
+    expect: 'K15',
+  },
+  {
+    name: 'сводка не пересчитывается по прочтению',
+    file: NF,
+    from: 'return e.seq <= c.lastReadSeq || (focused',
+    to: 'return false || (focused',
+    expect: 'K15',
+  },
+  {
+    name: 'удаление не трогает сводку',
+    file: NF,
+    from: '  if (recountSummaries((e) => e.id === id)) publish();',
+    to: '',
+    expect: 'K15',
+  },
+  {
+    name: 'снятие карточки без сверки с курсором на момент показа',
+    file: NF,
+    from: 'm.seq <= c.lastReadSeq && c.lastReadSeq > m.readBase',
+    to: 'm.seq <= c.lastReadSeq',
+    expect: 'K15',
   },
 ];
 
