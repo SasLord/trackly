@@ -530,3 +530,19 @@ platforms. A ±1 LSB difference after rounding fails the byte-for-byte check.
 _Reviewed: 2026-12-16T22:02:52Z_
 _Reviewer: Claude (gsd-code-reviewer)_
 _Depth: standard_
+
+## Fix log
+
+_Исправлено: 2026-12-17, gsd-code-fixer, итерация 1. Объём: R-CR-01, U-CR-03, R-WR-01..R-WR-05._
+
+| ID | Статус | Коммит | Что сделано |
+|----|--------|--------|-------------|
+| R-CR-01 | fixed: requires human verification | 2e19cab5 | Рукопожатие: Rust хранит последнее состояние стопки (`notify::Gate`), событие `link-notify-state` шлёт только после команды `link_notify_ready`; страница подписывается, забирает накопленное состояние ответом на ready, меряет высоту (`tick` + `getBoundingClientRect`) и сообщает её. Окно показывается только из `resize`, уже на месте и нужного размера. Команд стало 24 (фикстура, `state_contract`). Гейт `check-link-notify`: правило N8. Живая проверка на Windows (первое уведомление после запуска) не выполнялась. |
+| U-CR-03 | fixed: requires human verification | 2e19cab5 | Та же причина и тот же фикс, что R-CR-01. |
+| R-WR-01 | fixed | 28bed20d | `generate_handler!` обёрнут `commands::guard_invoke`: метка окна сверяется до вызова (`window_may_invoke`). Окну `notify` доступны только `link_notify_ready/resize/action/hide`, окну `main` — остальные. `link_notify_state` дополнительно проверяет `main`. Контрактный тест закрепляет обёртку в `main.rs`. |
+| R-WR-02 | fixed | 2f5ceaee | `trackly-att`: тип только из белого списка (jpeg/png/webp/gif/pdf), прочее отдаётся как `application/octet-stream` вложением. `Content-Security-Policy: sandbox; …` стоит на всех ответах, кроме PDF: WebView2 не рендерит PDF в песочнице (41.3, G15). `ACAO: *` заменён на эхо origin-а окна Link из белого списка. Без этого заголовка `fetch` из окна не прочитал бы ответ. |
+| R-WR-03 | fixed | 6fe082aa | `notify::clamp_height`: нечисловая и неположительная высота отвергается. Остальные значения ограничены потолком 720 логических px и высотой рабочей области. |
+| R-WR-04 | skipped | — | Правка не точечная. Чтобы считать упоминание, добавленное правкой уже прочитанного сообщения, нужен маркер «упоминание увидено» на сервере (миграция V070, счётчик, снятие) **и** клиентский сигнал «увидел». Клиент (`readTracker`) шлёт `im_mark_read` только при росте курсора: гейт `check-chat-read-tracker` T3 запрещает повтор. `im_reactions_seen` принимает только свои сообщения (T-51-10-01). Без клиентской части счётчик либо не загорается (как сейчас), либо не гаснет до следующего прочитанного сообщения. Предлагается отдельный план: endpoint `im_mentions_seen` по образцу `im_reactions_seen`, таблица непрочитанных упоминаний от правки, подтверждение через `setConfirmedListener`. Либо решение в CONTEXT, что поведение намеренное. |
+| R-WR-05 | fixed: requires human verification | 20c3c1c4 | `SleepWatch` и момент следующей проверки хранятся в `WsConn`, кадры их не сбрасывают. На Windows сравниваются QPC и `QueryUnbiasedInterruptTime`: шаг стенного времени переподключения не вызывает. На macOS/Linux — стенные часы против `Instant` (шаг стенных часов вперёд даёт одно лишнее переподключение, это задокументировано). Тест с частыми кадрами проверен мутацией. Ветка `cfg(windows)` на macOS не компилировалась: подпись `QueryUnbiasedInterruptTime` сверена по исходникам windows 0.62.2. |
+
+Гейты: `cargo fmt --all -- --check`, `cargo clippy -p link-app -p trackly-app -p trackly-infra --all-targets -D warnings`, `cargo test -p link-app` — зелёные. `pnpm --dir link-ui lint` (layout/state/notify), `svelte-check`, `build` — зелёные. `check-privacy` — PASS. Наборы trackly (`app_server -- im_`, `app_gates`, `infra_tests -- im_`) не запускались: код trackly-app и trackly-infra не менялся, потому что R-WR-04 пропущен.
