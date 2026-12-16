@@ -6,6 +6,7 @@ pub mod att_protocol;
 pub mod authflow;
 pub mod autostart;
 pub mod backoff;
+pub mod badge_icons;
 pub mod commands;
 pub mod config;
 pub mod connection;
