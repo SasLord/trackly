@@ -4,7 +4,7 @@ milestone: v1.5
 milestone_name: Trackly Link — клиент и Чат
 status: executing
 last_updated: "2026-12-15T11:13:56.611Z"
-last_activity: 2026-12-16 -- Phase 50: UAT раунд 1 (G-1, G-3 исправлены, G-2 не дефект), сборка 1.5.0-phase50 (draft) ждёт перепроверки п. 3, 5, 8 на Windows
+last_activity: 2026-12-16 -- Phase 50: UAT раунд 2 на Windows (п. 3, 5, 8 ok), G-4 исправлен (bc5d3785), 1.5.0-phase50 пересобрана из 4cdf48f8; ждём перепроверки п. 1
 progress:
   total_phases: 12
   completed_phases: 9
