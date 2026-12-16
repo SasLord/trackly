@@ -5,13 +5,14 @@
 //! Серая иконка при `Offline` выставляется вызывающим после задержки ~5 с (D-22):
 //! задержку считает ядро, здесь состояние уже «окончательное».
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, Wry};
 
+use crate::badge_icons::{self, BadgeState};
 use crate::state::LinkState;
 
 /// Идентификатор значка в трее.
@@ -25,7 +26,64 @@ const ID_QUIT: &str = "quit";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IconKind {
     Normal,
+    /// Рабочее состояние с непрочитанным: точка без числа (ALR-02).
+    Dot,
     Gray,
+}
+
+/// Общее оформление трея: число бесед с непрочитанным, направление и значок (D-21, LNK-12).
+/// Пишут `link_set_unread`/`link_set_look`, читает `update_tray`.
+#[derive(Debug, Clone)]
+pub struct TrayLook {
+    pub unread: u32,
+    pub direction: char,
+    pub icon: u8,
+    pub state: Option<LinkState>,
+    pub last_user: Option<String>,
+}
+
+impl Default for TrayLook {
+    fn default() -> Self {
+        Self {
+            unread: 0,
+            direction: 'A',
+            icon: 3,
+            state: None,
+            last_user: None,
+        }
+    }
+}
+
+static LOOK: Mutex<TrayLook> = Mutex::new(TrayLook {
+    unread: 0,
+    direction: 'A',
+    icon: 3,
+    state: None,
+    last_user: None,
+});
+
+fn look_lock() -> std::sync::MutexGuard<'static, TrayLook> {
+    LOOK.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Частичное изменение оформления.
+#[derive(Debug, Clone, Default)]
+pub struct LookPatch {
+    pub unread: Option<u32>,
+    pub direction: Option<char>,
+    pub icon: Option<u8>,
+}
+
+/// Беседа/беседы/бесед по правилам русского склонения.
+pub fn plural_conversations(n: u32) -> &'static str {
+    let (m10, m100) = (n % 10, n % 100);
+    if m10 == 1 && m100 != 11 {
+        "беседа"
+    } else if (2..=4).contains(&m10) && !(12..=14).contains(&m100) {
+        "беседы"
+    } else {
+        "бесед"
+    }
 }
 
 /// Пункт меню трея. Пункта про запуск при входе в систему нет (D-17).
@@ -40,22 +98,38 @@ pub enum MenuItemModel {
     Quit,
 }
 
-/// Подсказка значка по состоянию (UI-SPEC §7.1).
-pub fn tooltip_for(state: &LinkState) -> &'static str {
+/// Подсказка значка по состоянию (UI-SPEC §5.2). `unread` — число бесед с непрочитанным,
+/// не сумма сообщений (D-23).
+pub fn tooltip_for(state: &LinkState, unread: u32) -> String {
     match state {
-        LinkState::Connected { .. } | LinkState::Starting => "Trackly Link",
-        LinkState::Offline { .. } => "Trackly Link — нет связи",
-        LinkState::PinMismatch { .. } => "Trackly Link — сертификат сервера изменился",
+        LinkState::Connected { .. } | LinkState::Starting => {
+            if unread == 0 {
+                "Trackly Link".to_string()
+            } else {
+                format!(
+                    "Trackly Link — {unread} {} с непрочитанным",
+                    plural_conversations(unread)
+                )
+            }
+        }
+        LinkState::Offline { .. } => "Trackly Link — нет связи".to_string(),
+        LinkState::PinMismatch { .. } => "Trackly Link — сертификат сервера изменился".to_string(),
         LinkState::NeedsSetup | LinkState::NeedsLogin { .. } | LinkState::Revoked { .. } => {
-            "Trackly Link — требуется вход"
+            "Trackly Link — требуется вход".to_string()
         }
     }
 }
 
-/// Какой иконкой рисовать состояние (UI-SPEC §7.1).
-pub fn icon_kind_for(state: &LinkState) -> IconKind {
+/// Какой иконкой рисовать состояние (UI-SPEC §5.1): точка только в рабочем состоянии.
+pub fn icon_kind_for(state: &LinkState, unread: u32) -> IconKind {
     match state {
-        LinkState::Connected { .. } | LinkState::Starting => IconKind::Normal,
+        LinkState::Connected { .. } | LinkState::Starting => {
+            if unread > 0 {
+                IconKind::Dot
+            } else {
+                IconKind::Normal
+            }
+        }
         _ => IconKind::Gray,
     }
 }
@@ -122,11 +196,11 @@ const PNG_TEMPLATE_GRAY: &[u8] = include_bytes!("../icons/tray/tray-template-gra
 
 fn icon_bytes(kind: IconKind) -> &'static [u8] {
     match (kind, std::env::consts::OS) {
-        (IconKind::Normal, "windows") => ICO_NORMAL,
+        (IconKind::Normal | IconKind::Dot, "windows") => ICO_NORMAL,
         (IconKind::Gray, "windows") => ICO_GRAY,
-        (IconKind::Normal, "macos") => PNG_TEMPLATE,
+        (IconKind::Normal | IconKind::Dot, "macos") => PNG_TEMPLATE,
         (IconKind::Gray, "macos") => PNG_TEMPLATE_GRAY,
-        (IconKind::Normal, _) => PNG_NORMAL_22,
+        (IconKind::Normal | IconKind::Dot, _) => PNG_NORMAL_22,
         (IconKind::Gray, _) => PNG_GRAY_22,
     }
 }
@@ -137,6 +211,33 @@ const IS_TEMPLATE_ICON: bool = cfg!(target_os = "macos");
 
 fn load_icon(kind: IconKind) -> tauri::Result<Image<'static>> {
     Image::from_bytes(icon_bytes(kind))
+}
+
+/// Сторона растра значка: macOS рисует 18 pt на 2x, остальные берут 32 и масштабируют сами.
+const RENDER_SIZE: u32 = if cfg!(target_os = "macos") { 36 } else { 32 };
+
+/// RGBA значка по оформлению. Непрозрачных пикселей нет — сбой рендера, тогда запасной ассет.
+fn render_rgba(look: &TrayLook, kind: IconKind) -> Vec<u8> {
+    let (glyph, dot) = badge_icons::direction_colors(look.direction);
+    let badge = match kind {
+        IconKind::Normal => BadgeState::Normal,
+        IconKind::Dot => BadgeState::Dot(dot),
+        IconKind::Gray => BadgeState::Gray,
+    };
+    if IS_TEMPLATE_ICON {
+        badge_icons::render_template(look.icon, badge, RENDER_SIZE)
+    } else {
+        badge_icons::render(look.icon, glyph, badge, RENDER_SIZE)
+    }
+}
+
+fn look_icon(look: &TrayLook, kind: IconKind) -> tauri::Result<Image<'static>> {
+    let rgba = render_rgba(look, kind);
+    if rgba.chunks_exact(4).any(|p| p[3] != 0) {
+        Ok(Image::new_owned(rgba, RENDER_SIZE, RENDER_SIZE))
+    } else {
+        load_icon(kind)
+    }
 }
 
 fn build_menu(
@@ -215,9 +316,15 @@ pub fn build_tray(
 ) -> tauri::Result<TrayIcon> {
     let menu = build_menu(app, state, last_user)?;
     let on_open = handlers.on_open.clone();
+    let look = {
+        let mut g = look_lock();
+        g.state = Some(state.clone());
+        g.last_user = last_user.map(str::to_string);
+        g.clone()
+    };
     let builder = TrayIconBuilder::with_id(TRAY_ID)
-        .icon(load_icon(icon_kind_for(state))?)
-        .tooltip(tooltip_for(state))
+        .icon(look_icon(&look, icon_kind_for(state, look.unread))?)
+        .tooltip(tooltip_for(state, look.unread))
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id().as_ref() {
@@ -241,6 +348,21 @@ pub fn build_tray(
     builder.icon_as_template(IS_TEMPLATE_ICON).build(app)
 }
 
+/// Применить оформление к значку и подсказке (меню не трогает).
+fn apply_look(app: &AppHandle, look: &TrayLook, state: &LinkState) -> tauri::Result<()> {
+    let Some(tray) = app.tray_by_id(TRAY_ID) else {
+        return Ok(());
+    };
+    // macOS: `set_icon` сбрасывает признак template, и значок становится чёрным на тёмной
+    // строке меню. Ставим значок и признак атомарно (на Windows/Linux — обычный set_icon).
+    tray.set_icon_with_as_template(
+        Some(look_icon(look, icon_kind_for(state, look.unread))?),
+        IS_TEMPLATE_ICON,
+    )?;
+    tray.set_tooltip(Some(tooltip_for(state, look.unread)))?;
+    Ok(())
+}
+
 /// Обновить значок, подсказку и меню под новое состояние. Перезапуск Explorer
 /// (TaskbarCreated) обрабатывает сам tray-icon.
 pub fn update_tray(
@@ -251,12 +373,41 @@ pub fn update_tray(
     let Some(tray) = app.tray_by_id(TRAY_ID) else {
         return Ok(());
     };
-    // macOS: `set_icon` сбрасывает признак template, и значок становится чёрным на тёмной
-    // строке меню. Ставим значок и признак атомарно (на Windows/Linux — обычный set_icon).
-    tray.set_icon_with_as_template(Some(load_icon(icon_kind_for(state))?), IS_TEMPLATE_ICON)?;
-    tray.set_tooltip(Some(tooltip_for(state)))?;
+    let look = {
+        let mut g = look_lock();
+        g.state = Some(state.clone());
+        g.last_user = last_user.map(str::to_string);
+        g.clone()
+    };
+    apply_look(app, &look, state)?;
     tray.set_menu(Some(build_menu(app, state, last_user)?))?;
     Ok(())
+}
+
+/// Изменить число бесед, направление или значок и перерисовать трей без смены меню.
+/// Перерисовка только при реальном изменении (T-51-11-02).
+pub fn set_look(app: &AppHandle, patch: LookPatch) -> tauri::Result<()> {
+    let (look, changed) = {
+        let mut g = look_lock();
+        let before = (g.unread, g.direction, g.icon);
+        if let Some(u) = patch.unread {
+            g.unread = u;
+        }
+        if let Some(d) = patch.direction {
+            g.direction = d;
+        }
+        if let Some(i) = patch.icon {
+            g.icon = i;
+        }
+        (g.clone(), before != (g.unread, g.direction, g.icon))
+    };
+    if !changed {
+        return Ok(());
+    }
+    match &look.state {
+        Some(state) => apply_look(app, &look, state),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -351,32 +502,84 @@ mod tests {
 
     #[test]
     fn tooltips_follow_ui_spec() {
-        assert_eq!(tooltip_for(&offline()), "Trackly Link — нет связи");
-        assert_eq!(tooltip_for(&connected()), "Trackly Link");
-        assert_eq!(tooltip_for(&LinkState::Starting), "Trackly Link");
-        assert_eq!(tooltip_for(&needs_login()), "Trackly Link — требуется вход");
+        assert_eq!(tooltip_for(&offline(), 0), "Trackly Link — нет связи");
+        assert_eq!(tooltip_for(&connected(), 0), "Trackly Link");
+        assert_eq!(tooltip_for(&LinkState::Starting, 0), "Trackly Link");
         assert_eq!(
-            tooltip_for(&LinkState::NeedsSetup),
+            tooltip_for(&needs_login(), 0),
             "Trackly Link — требуется вход"
         );
         assert_eq!(
-            tooltip_for(&pin_mismatch()),
+            tooltip_for(&LinkState::NeedsSetup, 0),
+            "Trackly Link — требуется вход"
+        );
+        assert_eq!(
+            tooltip_for(&pin_mismatch(), 0),
             "Trackly Link — сертификат сервера изменился"
         );
+        // Серые состояния не показывают число.
+        assert_eq!(tooltip_for(&offline(), 4), "Trackly Link — нет связи");
+    }
+
+    #[test]
+    fn tooltip_counts_conversations_with_declension() {
+        let table = [
+            (1, "беседа"),
+            (2, "беседы"),
+            (5, "бесед"),
+            (11, "бесед"),
+            (21, "беседа"),
+            (22, "беседы"),
+            (25, "бесед"),
+            (111, "бесед"),
+        ];
+        for (n, word) in table {
+            assert_eq!(
+                tooltip_for(&connected(), n),
+                format!("Trackly Link — {n} {word} с непрочитанным"),
+                "n={n}"
+            );
+        }
     }
 
     #[test]
     fn icon_kind_table() {
-        assert_eq!(icon_kind_for(&connected()), IconKind::Normal);
-        assert_eq!(icon_kind_for(&LinkState::Starting), IconKind::Normal);
+        assert_eq!(icon_kind_for(&connected(), 0), IconKind::Normal);
+        assert_eq!(icon_kind_for(&LinkState::Starting, 0), IconKind::Normal);
+        assert_eq!(icon_kind_for(&connected(), 3), IconKind::Dot);
+        assert_eq!(icon_kind_for(&LinkState::Starting, 1), IconKind::Dot);
         for s in [
             offline(),
             needs_login(),
             LinkState::NeedsSetup,
             pin_mismatch(),
         ] {
-            assert_eq!(icon_kind_for(&s), IconKind::Gray);
+            assert_eq!(icon_kind_for(&s, 0), IconKind::Gray);
+            assert_eq!(icon_kind_for(&s, 7), IconKind::Gray);
         }
+    }
+
+    #[test]
+    fn rendered_icon_follows_look() {
+        let look = TrayLook {
+            direction: 'B',
+            icon: 1,
+            ..TrayLook::default()
+        };
+        let other = TrayLook {
+            direction: 'V',
+            icon: 2,
+            ..TrayLook::default()
+        };
+        assert_ne!(
+            render_rgba(&look, IconKind::Normal),
+            render_rgba(&other, IconKind::Normal)
+        );
+        assert_ne!(
+            render_rgba(&look, IconKind::Normal),
+            render_rgba(&look, IconKind::Dot)
+        );
+        assert!(look_icon(&look, IconKind::Dot).is_ok());
     }
 
     #[test]
