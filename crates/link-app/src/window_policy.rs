@@ -203,6 +203,7 @@ mod tests {
         use crate::state::{LinkState, LinkUserView, LoginMethod};
         let connected = LinkState::Connected {
             user: LinkUserView {
+                id: 1,
                 display_name: "Иванов И.И.".into(),
                 login: "ivanov".into(),
             },

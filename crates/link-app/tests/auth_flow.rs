@@ -160,6 +160,7 @@ async fn test1_password_login_stores_token_but_not_password() {
         r,
         AuthResult::Connected {
             user: link_app::state::LinkUserView {
+                id: 1,
                 display_name: "Иванов И.И.".into(),
                 login: "ivanov".into()
             },

@@ -26,6 +26,7 @@ fn samples() -> Vec<LinkState> {
         LinkState::Revoked { server: s.clone() },
         LinkState::Connected {
             user: LinkUserView {
+                id: 1,
                 display_name: "Иванов И.И.".into(),
                 login: "ivanov".into(),
             },
@@ -87,9 +88,9 @@ fn event_matches_golden() {
 }
 
 #[test]
-fn commands_fixture_has_thirteen_names() {
+fn commands_fixture_has_all_names() {
     let v: Vec<String> = serde_json::from_str(include_str!("fixtures/link_commands.json")).unwrap();
-    assert_eq!(v.len(), 13);
+    assert_eq!(v.len(), 22);
     assert!(v.contains(&"link_form_activity".to_string()));
     assert!(v.contains(&"link_reveal_path".to_string()));
     assert!(v.contains(&"link_info".to_string()));

@@ -74,6 +74,7 @@ pub struct AuthFlow<'a> {
 
 fn view(resp: &LinkAuthResponse) -> LinkUserView {
     LinkUserView {
+        id: resp.user.id,
         display_name: resp.user.display_name.clone(),
         login: resp.user.login.clone(),
     }

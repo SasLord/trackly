@@ -38,6 +38,7 @@ pub enum LoginMethod {
 /// Учётная запись для шапки подключённого окна (UI-SPEC §6.7).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LinkUserView {
+    pub id: i64,
     pub display_name: String,
     pub login: String,
 }

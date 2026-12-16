@@ -507,6 +507,7 @@ mod tests {
     fn connected() -> LinkState {
         LinkState::Connected {
             user: LinkUserView {
+                id: 1,
                 display_name: "Иванов И.И.".into(),
                 login: "ivanov".into(),
             },

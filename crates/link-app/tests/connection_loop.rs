@@ -11,6 +11,7 @@ const SERVER: &str = "srv.example.local:8443";
 
 fn user() -> LinkUserView {
     LinkUserView {
+        id: 1,
         display_name: "Иванов И.И.".into(),
         login: "ivanov".into(),
     }
