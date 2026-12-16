@@ -12,7 +12,11 @@
 //        строкой 'имя_команды';
 //   [S4] в link-ui/src/lib нет fetch( / XMLHttpRequest / WebSocket;
 //   [S6] App.svelte красит LkRoot и LinkMark из linkPrefs, обновляет их при connected,
-//        нет выбора направления; linkPrefs.ts нормализует ответ белым списком;
+//        нет выбора направления (он живёт только в SettingsModal.svelte);
+//        linkPrefs.ts нормализует ответ белым списком;
+//   [S10] SettingsModal без «Сохранить», пишет через linkPrefs.set;
+//   [S11] SettingsModal содержит дословные подписи контракта;
+//   [S12] тема из шапки App.svelte пишется через linkPrefs.set({ theme });
 //   [S7] App.svelte без заглушки «Здесь скоро будет чат», с ChatView;
 //   [S8] chatHost.ts: setApiTransport, setChatHost, setAttachmentsHost, link_upload,
 //        «Открыть в Проводнике»;
@@ -45,6 +49,7 @@ const FILES = {
   login: 'link-ui/src/components/LoginScreen.svelte',
   app: 'link-ui/src/App.svelte',
   prefs: 'link-ui/src/lib/linkPrefs.ts',
+  settings: 'link-ui/src/components/SettingsModal.svelte',
   chatHost: 'link-ui/src/lib/chatHost.ts',
   states: 'crates/link-app/tests/fixtures/link_state.json',
   commands: 'crates/link-app/tests/fixtures/link_commands.json',
@@ -160,7 +165,12 @@ export function check(root) {
     need(/linkPrefs\.reset\(\)/.test(at), '[S6] App.svelte не сбрасывает настройку до умолчаний');
     need(
       !/<select\b|data-dir=|name="direction"|bind:value=\{\$linkPrefs/.test(at),
-      '[S6] в App.svelte появился выбор направления (это Фаза 51)',
+      '[S6] в App.svelte появился выбор направления (он допустим только в SettingsModal.svelte)',
+    );
+    // [S12] шапка и «Настройки» пишут одно серверное значение темы
+    need(
+      /linkPrefs\.set\(\{\s*theme\b/.test(at),
+      '[S12] тема из шапки App.svelte не пишется через linkPrefs.set({ theme })',
     );
   }
   const prefsRaw = read(FILES.prefs, 'S6');
@@ -175,6 +185,28 @@ export function check(root) {
       '[S6] linkPrefs.ts не читает/пишет через link_prefs_get/link_prefs_set (план 51-18)',
     );
     need(pt.includes('bindSignals'), '[S6] linkPrefs.ts не подписывается на сигнал prefs');
+  }
+
+  // [S10], [S11] «Настройки»: без кнопки сохранения, дословные подписи
+  const setRaw = read(FILES.settings, 'S10');
+  if (setRaw !== null) {
+    const st = stripComments(setRaw);
+    need(!st.includes('Сохранить'), '[S10] в SettingsModal.svelte появилась «Сохранить»');
+    need(/linkPrefs\.set\(/.test(st), '[S10] SettingsModal.svelte не пишет через linkPrefs.set');
+    for (const label of [
+      'Показывать уведомления',
+      'Вид уведомлений',
+      'Сколько показывать',
+      'Уведомлять о реакциях',
+      'Звук',
+      'Прослушать',
+      'Прослушать сигнал упоминания',
+      'Значок реакции у беседы виден и без уведомления',
+      'Нет связи с сервером — настройки изменить нельзя.',
+      'Не удалось сохранить настройку. Проверьте связь с сервером и повторите.',
+    ]) {
+      need(st.includes(label), `[S11] в SettingsModal.svelte нет подписи «${label}»`);
+    }
   }
 
   // [S7] чат вместо заглушки
@@ -279,6 +311,19 @@ function selftest() {
     ['S6', FILES.app, 'linkPrefs.reset();', 'void 0;'],
     ['S6', FILES.app, '<LkRoot ', '<select></select><LkRoot '],
     ['S6', FILES.prefs, 'normalizePrefs(raw)', 'raw as never'],
+    [
+      'S10',
+      FILES.settings,
+      '<LkButton variant="secondary" onclick={onClose}>Закрыть</LkButton>',
+      '<LkButton variant="primary" onclick={onClose}>Сохранить</LkButton>',
+    ],
+    [
+      'S11',
+      FILES.settings,
+      'Значок реакции у беседы виден и без уведомления.',
+      'Значок реакции у беседы.',
+    ],
+    ['S12', FILES.app, 'void linkPrefs.set({ theme: key });', 'void 0;'],
     ['S8', FILES.chatHost, 'setApiTransport((name', 'void ((name'],
     ['S7', FILES.app, '<ChatView />', '<p>Здесь скоро будет чат</p>'],
     ['S9', FILES.app, '<ChatView />', '{@html x}<ChatView />'],
