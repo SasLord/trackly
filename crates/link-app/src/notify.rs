@@ -78,6 +78,20 @@ pub fn window_height(card_heights: &[f64], gap: f64) -> f64 {
     total + 2.0 * PAD_LOGICAL
 }
 
+/// Потолок высоты окна, логические px (R-WR-03): три карточки с двухстрочным текстом
+/// (по ~200 px с запасом), зазоры, плашка «Ещё N» и поля — меньше 720.
+pub const MAX_HEIGHT_LOGICAL: f64 = 720.0;
+
+/// Высота от страницы -> безопасная высота окна (R-WR-03). Нечисловое и неположительное
+/// значение отвергается (`None`); прочее ограничено потолком и высотой рабочей области.
+pub fn clamp_height(h_logical: f64, work_height_logical: f64) -> Option<f64> {
+    if !h_logical.is_finite() || h_logical <= 0.0 {
+        return None;
+    }
+    let work = sane(work_height_logical, MAX_HEIGHT_LOGICAL);
+    Some(h_logical.min(MAX_HEIGHT_LOGICAL).min(work).max(1.0))
+}
+
 /// Окно показывается, только когда в стопке что-то есть.
 pub fn should_show(count: u32) -> bool {
     count > 0
@@ -194,10 +208,14 @@ pub fn reposition(app: &AppHandle, win: &WebviewWindow<Wry>, h_logical: f64) {
     let Some((work, scale)) = work_rect(app) else {
         return;
     };
+    let scale = sane(scale, 1.0);
+    let Some(h_logical) = clamp_height(h_logical, work.height as f64 / scale) else {
+        return;
+    };
     let (x, y) = place(work, scale, WIDTH_LOGICAL, h_logical);
     let _ = win.set_size(PhysicalSize::new(
-        (WIDTH_LOGICAL * sane(scale, 1.0)).round() as u32,
-        (h_logical.max(1.0) * sane(scale, 1.0)).round() as u32,
+        (WIDTH_LOGICAL * scale).round() as u32,
+        (h_logical * scale).round() as u32,
     ));
     let _ = win.set_position(PhysicalPosition::new(x, y));
 }
@@ -238,6 +256,9 @@ pub fn ready() -> Value {
 /// Окно само сообщает высоту; низ закреплён, стопка растёт вверх.
 /// Окно показывается здесь, уже на месте и нужного размера.
 pub fn resize(app: &AppHandle, height: f64) {
+    if !height.is_finite() || height <= 0.0 {
+        return;
+    }
     if let Some(win) = app.get_webview_window(LABEL) {
         reposition(app, &win, height);
         if gate().may_show() {
@@ -374,5 +395,25 @@ mod tests {
         let mut g = Gate::default();
         assert_eq!(g.on_ready(), Value::Null);
         assert!(!g.may_show());
+    }
+
+    #[test]
+    fn clamp_height_table() {
+        assert_eq!(clamp_height(100.0, 1040.0), Some(100.0));
+        assert_eq!(clamp_height(1e12, 1040.0), Some(MAX_HEIGHT_LOGICAL));
+        assert_eq!(clamp_height(f64::MAX, 1040.0), Some(MAX_HEIGHT_LOGICAL));
+        // маленькая рабочая область ограничивает сильнее потолка
+        assert_eq!(clamp_height(700.0, 500.0), Some(500.0));
+        assert_eq!(clamp_height(0.5, 1040.0), Some(1.0));
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -5.0] {
+            assert_eq!(clamp_height(bad, 1040.0), None, "{bad}");
+        }
+        // нечисловая рабочая область -> только потолок
+        assert_eq!(clamp_height(5000.0, f64::NAN), Some(MAX_HEIGHT_LOGICAL));
+        // окно с потолочной высотой целиком на экране
+        let work = r(0, 0, 1920, 1040);
+        let h = clamp_height(1e9, 1040.0).unwrap();
+        let (_, y) = place(work, 1.0, WIDTH_LOGICAL, h);
+        assert!(y >= 0, "{y}");
     }
 }
