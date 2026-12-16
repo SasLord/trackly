@@ -7,6 +7,7 @@ use link_proto::InviteCode;
 use serde::Serialize;
 use tauri::State;
 
+use crate::api_proxy::{proxy_call, proxy_upload, ProxyError};
 use crate::authflow::{AuthFlow, AuthResult, Platform};
 use crate::connection::Command;
 use crate::runtime::Runtime;
@@ -30,6 +31,8 @@ pub const COMMAND_NAMES: &[&str] = &[
     "link_form_activity",
     "link_get_prefs",
     "link_reveal_path",
+    "link_api",
+    "link_upload",
 ];
 
 /// Проверка кода до любого обращения к сети.
@@ -252,4 +255,65 @@ pub async fn link_quit(rt: State<'_, Runtime>) -> Result<(), LinkCmdError> {
 #[tauri::command]
 pub async fn link_reset_enrollment(rt: State<'_, Runtime>) -> Result<(), LinkCmdError> {
     rt.reset_enrollment().await
+}
+
+/// CRIT-2: единственный путь webview к `/api/v1/*`. Имя проверяется allowlist-ом в Rust,
+/// запрос идёт поверх `LinkHttp` с закреплённым отпечатком. Журнала нет намеренно.
+#[tauri::command]
+pub async fn link_api(
+    rt: State<'_, Runtime>,
+    name: String,
+    args: Option<serde_json::Value>,
+) -> Result<serde_json::Value, ProxyError> {
+    let Some(s) = rt.session().await else {
+        return Err(ProxyError::unauthorized());
+    };
+    proxy_call(&s.http, &name, args.unwrap_or(serde_json::Value::Null)).await
+}
+
+/// Загрузка вложения: тело запроса — байты файла, метаданные в заголовках
+/// `x-att-parent-kind`, `x-att-parent-id`, `x-att-name` (имя URL-кодировано).
+/// Путь к файлу из webview не принимается.
+#[tauri::command]
+pub async fn link_upload(
+    rt: State<'_, Runtime>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<serde_json::Value, ProxyError> {
+    let Some(s) = rt.session().await else {
+        return Err(ProxyError::unauthorized());
+    };
+    let bad = || ProxyError::new("VALIDATION", "Некорректный запрос загрузки");
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(bad());
+    };
+    let header = |k: &str| {
+        request
+            .headers()
+            .get(k)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned)
+    };
+    let kind = header("x-att-parent-kind").ok_or_else(bad)?;
+    let id = header("x-att-parent-id").ok_or_else(bad)?;
+    let name = header("x-att-name").ok_or_else(bad)?;
+    let name = percent_decode(&name).ok_or_else(bad)?;
+    proxy_upload(&s.http, &kind, &id, &name, bytes.clone()).await
+}
+
+/// Разбор `encodeURIComponent`: `%XX` -> байты, результат обязан быть UTF-8.
+fn percent_decode(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let hex = s.get(i + 1..i + 3)?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
 }

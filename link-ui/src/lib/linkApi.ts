@@ -71,3 +71,59 @@ export async function linkGetPrefs(): Promise<unknown> {
     return null;
   }
 }
+
+/** Ошибка прокси: форма {code, message, details} совместима с parseAppError общего транспорта. */
+export interface ProxyError {
+  code: string;
+  message: string;
+  details?: Record<string, unknown>;
+}
+
+function toProxyError(e: unknown): ProxyError {
+  if (e && typeof e === 'object') {
+    const o = e as { code?: unknown; message?: unknown; details?: unknown };
+    if (typeof o.code === 'string' && typeof o.message === 'string') {
+      const err: ProxyError = { code: o.code, message: o.message };
+      if (o.details && typeof o.details === 'object') {
+        err.details = o.details as Record<string, unknown>;
+      }
+      return err;
+    }
+  }
+  return { code: 'NETWORK', message: 'Нет связи с сервером' };
+}
+
+/** CRIT-2: вызов /api/v1/{name} только через Rust (link_api), без fetch. */
+export async function api<T>(name: string, args?: Record<string, unknown>): Promise<T> {
+  if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) {
+    throw toProxyError(null);
+  }
+  try {
+    return await invoke<T>('link_api', { name, args: args ?? {} });
+  } catch (e) {
+    throw toProxyError(e);
+  }
+}
+
+/** Загрузка вложения через link_upload: байты в теле, метаданные в заголовках. */
+export async function upload<T>(
+  parentKind: string,
+  parentId: number,
+  file: globalThis.File,
+): Promise<T> {
+  if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) {
+    throw toProxyError(null);
+  }
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    return await invoke<T>('link_upload', bytes, {
+      headers: {
+        'x-att-parent-kind': parentKind,
+        'x-att-parent-id': String(parentId),
+        'x-att-name': encodeURIComponent(file.name),
+      },
+    });
+  } catch (e) {
+    throw toProxyError(e);
+  }
+}

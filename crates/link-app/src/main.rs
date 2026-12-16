@@ -80,7 +80,9 @@ fn main() {
             link_app::commands::link_form_activity,
             link_app::commands::link_quit,
             link_app::commands::link_get_prefs,
-            link_app::commands::link_reveal_path
+            link_app::commands::link_reveal_path,
+            link_app::commands::link_api,
+            link_app::commands::link_upload
         ])
         .setup(|app| {
             // macOS: без значка в Dock, Link живёт в трее (D-20).
