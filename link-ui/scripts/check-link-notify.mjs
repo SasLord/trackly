@@ -14,7 +14,9 @@
 //   [N6] ChatView.svelte запускает startNotifyBridge(;
 //   [N7] notifyBridge содержит setNativeFallback(playSoundNative) (запасной звук подключён);
 //   [N8] NotifyApp вызывает notifyReady( после подписки listen( (рукопожатие R-CR-01: Rust не
-//        шлёт события и не показывает окно, пока страница не подписалась).
+//        шлёт события и не показывает окно, пока страница не подписалась);
+//   [N9] NotifyStack рисует полосу «Ещё N» кнопкой только под {#if onMore}; без обработчика —
+//        подпись (U-WR-12: в тостах окна Link и браузера кнопка ничего не делала).
 // Отсутствие файла — нарушение, не SKIP.
 //
 // Usage:
@@ -45,6 +47,7 @@ const FILES = {
   capability: 'crates/link-app/capabilities/notify.json',
   conf: 'crates/link-app/tauri.conf.json',
   chatView: 'link-ui/src/components/ChatView.svelte',
+  stack: 'packages/chat/src/components/NotifyStack.svelte',
 };
 
 export function check(root) {
@@ -102,7 +105,7 @@ export function check(root) {
     const iReady = a.search(/\bnotifyReady\s*\(/);
     need(
       iListen >= 0 && iReady > iListen,
-      '[N8] NotifyApp не вызывает notifyReady( после listen(\'link-notify-state\')',
+      "[N8] NotifyApp не вызывает notifyReady( после listen('link-notify-state')",
     );
   }
 
@@ -157,6 +160,19 @@ export function check(root) {
       '[N6] ChatView не запускает startNotifyBridge(',
     );
   }
+
+  // N9
+  const st = read(FILES.stack, 'N9');
+  if (st !== null) {
+    const t = stripComments(st);
+    const iIf = t.search(/\{#if onMore\}/);
+    const iBtn = t.search(/<button[^>]*class="more"/);
+    const iElse = t.indexOf('{:else}', iIf);
+    need(
+      iIf >= 0 && iBtn > iIf && (iElse < 0 || iBtn < iElse),
+      '[N9] NotifyStack: кнопка «Ещё N» не под {#if onMore}',
+    );
+  }
   return { violations, checks };
 }
 
@@ -170,6 +186,7 @@ function copyTree(root) {
     FILES.capability,
     FILES.conf,
     FILES.chatView,
+    FILES.stack,
   ]) {
     const to = path.join(tmp, rel);
     fs.mkdirSync(path.dirname(to), { recursive: true });
@@ -213,6 +230,7 @@ function selftest() {
     ['N6', FILES.chatView, 'startNotifyBridge((id)', 'noop((id)'],
     ['N7', FILES.bridge, 'setNativeFallback(playSoundNative);', 'void 0;'],
     ['N8', FILES.app, 'const initial = await notifyReady();', 'const initial = null;'],
+    ['N9', FILES.stack, '    {#if onMore}\n', '    {#if true}\n'],
   ];
   let bad = 0;
   for (const [code, rel, from, to] of mutants) {

@@ -93,7 +93,12 @@
 
 <div class="stack">
   {#if view.moreCount > 0}
-    <button type="button" class="more" onclick={() => onMore?.()}>{view.moreLabel}</button>
+    <!-- U-WR-12: без обработчика полоса — подпись, а не кнопка, которая ничего не делает. -->
+    {#if onMore}
+      <button type="button" class="more" onclick={onMore}>{view.moreLabel}</button>
+    {:else}
+      <div class="more static" role="status">{view.moreLabel}</div>
+    {/if}
   {/if}
   {#each view.visible as it (it.key)}
     <div class="slot" use:life={{ ms: lifeMs(it, view.mode), expire: () => onClose(it) }}>
@@ -131,7 +136,14 @@
     animation: nt-in 160ms ease-out;
   }
 
-  .more:hover {
+  .more.static {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: default;
+  }
+
+  .more:not(.static):hover {
     background: var(--lk-sunken);
   }
 
