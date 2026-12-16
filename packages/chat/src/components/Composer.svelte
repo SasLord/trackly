@@ -17,7 +17,7 @@
     COMPOSER_MAX_CHARS,
     limitText,
   } from '../policies/composerKeys';
-  import { bodyToDoc, editorJsonToBody, liveLength } from '../policies/draftDoc';
+  import { bodyToDoc, editorJsonToBody, liveLength, plainLength } from '../policies/draftDoc';
   import { chatDrafts, setDoc } from '../stores/drafts.svelte';
   import {
     addFiles,
@@ -127,7 +127,12 @@
   const AA_KEY = 'trackly:chat:aa-panel';
   let aaOpen = $state(getStorage().get(AA_KEY) === '1');
 
-  const length = $derived(liveLen ?? [...plainProjection(value)].length);
+  // В правке до первого нажатия liveLen = null: длина берётся из тела правки (документ или простой
+  // текст старого сообщения), а не из черновика беседы, иначе «Слишком длинное» и счётчик
+  // относятся к другому тексту (C-WR-02).
+  const length = $derived(
+    liveLen ?? (editing ? plainLength(chatEdit.body) : [...plainProjection(value)].length),
+  );
   const sendable = $derived(
     editing
       ? !disabled &&
