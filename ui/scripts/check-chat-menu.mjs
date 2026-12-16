@@ -15,6 +15,8 @@
 //   [M2] messageMenuItems (план 50-07, MOP-04): порядок пунктов §7.9, read-only (D-11),
 //        закрепление по canPin (D-16), пусто у удалённого/неотправленного/системного; у своей
 //        пересланной копии нет «Изменить» (D-33, ревью 50 C-CR-03);
+//   [M3] liveMessage: меню и облачко реакций по актуальному сообщению группы, удалённое — null;
+//        MessageGroup держит id, а не снимок (ревью 50, C-WR-05; исходник компонента);
 //   [U1] слово «Создател» не встречается в UI-текстах пакета чата.
 // Ограничение: чистая политика; вид меню и фокус подтверждения проверяются в приложении.
 //
@@ -23,7 +25,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { gateMain, installHarness, PKGS, UI } from './_rune-harness.mjs';
+import { gateMain, installHarness, PKGS, SRC, UI } from './_rune-harness.mjs';
 
 const TAG = '[check-chat-menu]';
 const POL = path.join(PKGS, 'chat/src/policies/conversationMenu.ts');
@@ -32,6 +34,7 @@ const POL2 = path.join(PKGS, 'chat/src/policies/memberActions.ts');
 const REL2 = '../../packages/chat/src/policies/memberActions.ts';
 const POL3 = path.join(PKGS, 'chat/src/policies/messageMenu.ts');
 const REL3 = '../../packages/chat/src/policies/messageMenu.ts';
+const GRP = '../../packages/chat/src/components/MessageGroup.svelte';
 
 async function runCases(overrides) {
   installHarness({ stubs: {}, overrides });
@@ -83,10 +86,59 @@ async function runCases(overrides) {
   ]) {
     if (/Создател/.test(fs.readFileSync(file, 'utf8'))) bad.push(`[U1] «Создател» в ${f}`);
   }
+
+  // M3 (ревью 50, C-WR-05): меню и облачко реакций берут актуальное сообщение группы по id, а не
+  // снимок на момент открытия; удалённое или пропавшее — null (меню закрывается).
+  const live = [
+    { id: 1, deleted: false, bodyText: 'Новый текст' },
+    { id: 2, deleted: true, bodyText: '' },
+  ];
+  eq('M3', 'живое сообщение', mm.liveMessage(live, 1)?.bodyText ?? null, 'Новый текст');
+  eq('M3', 'удалённое', mm.liveMessage(live, 2), null);
+  eq('M3', 'нет в группе', mm.liveMessage(live, 3), null);
+  // Рантайм MessageGroup харнесс не исполняет — исходник: меню и облачко держат id.
+  const grpAbs = path.join(PKGS, 'chat/src/components/MessageGroup.svelte');
+  let grp = fs.readFileSync(grpAbs, 'utf8');
+  for (const [from, to] of overrides[path.join(SRC, GRP)] ?? []) {
+    const n = grp.split(from).length - 1;
+    if (n !== 1) throw new Error(`якорь мутации встречается ${n} раз в MessageGroup: ${from}`);
+    grp = grp.replace(from, () => to);
+  }
+  if (
+    !grp.includes(
+      'const menuMsg = $derived(menu ? liveMessage(group.messages, menu.id) : null);',
+    ) ||
+    !grp.includes(
+      'const popMsg = $derived(reactPop ? liveMessage(group.messages, reactPop.id) : null);',
+    ) ||
+    /menu\.m\b|reactPop\.m\b/.test(grp)
+  )
+    bad.push('[M3] MessageGroup строит меню или облачко реакций по снимку сообщения');
   return bad;
 }
 
 const MUTANTS = [
+  {
+    name: 'меню удалённого сообщения остаётся (C-WR-05)',
+    file: REL3,
+    from: '  return m && m.deleted !== true ? m : null;',
+    to: '  return m ?? null;',
+    expect: 'M3',
+  },
+  {
+    name: 'меню по снимку сообщения (C-WR-05)',
+    file: GRP,
+    from: 'const menuMsg = $derived(menu ? liveMessage(group.messages, menu.id) : null);',
+    to: 'const menuMsg = $derived(menu ? menu.m : null);',
+    expect: 'M3',
+  },
+  {
+    name: 'облачко по снимку сообщения (C-WR-05)',
+    file: GRP,
+    from: 'const popMsg = $derived(reactPop ? liveMessage(group.messages, reactPop.id) : null);',
+    to: 'const popMsg = $derived(reactPop ? reactPop.m : null);',
+    expect: 'M3',
+  },
   {
     name: '«Изменить» у пересланной копии (C-CR-03)',
     file: REL3,

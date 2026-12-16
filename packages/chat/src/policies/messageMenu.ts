@@ -36,6 +36,19 @@ export interface MessageMenuCtx {
   forwarded?: boolean;
 }
 
+/**
+ * Актуальная версия сообщения для открытого меню или облачка реакций (ревью 50, C-WR-05): по id
+ * из текущей группы, а не снимок на момент открытия. Удалённое или пропавшее — null: меню
+ * закрывается, а не предлагает действия, на которые сервер ответит отказом.
+ */
+export function liveMessage<T extends { id: number; deleted?: boolean }>(
+  messages: readonly T[],
+  id: number,
+): T | null {
+  const m = messages.find((x) => x.id === id);
+  return m && m.deleted !== true ? m : null;
+}
+
 export function messageMenuItems(ctx: MessageMenuCtx): MessageMenuItem[] {
   if (ctx.deleted || ctx.pending || ctx.kind === 'system' || ctx.kind === 'deleted') return [];
   const items: MessageMenuItem[] = [];

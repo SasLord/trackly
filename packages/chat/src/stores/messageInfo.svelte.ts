@@ -65,6 +65,12 @@ export function retryInfo(): Promise<void> {
   return m ? load(m, token) : Promise.resolve();
 }
 
+/** Сообщение удалено: «Информация» о нём закрывается (ревью 50, C-WR-05, D-06). */
+export function closeInfoIfDeleted(messageIds: readonly number[]): void {
+  const m = infoState.message;
+  if (m !== null && messageIds.includes(m.id)) reset();
+}
+
 export function closeInfo(): void {
   reset();
 }

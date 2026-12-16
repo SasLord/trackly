@@ -35,6 +35,8 @@
 //        (ingestUpdate): окно не заменяется, сообщение вне окна не добавляется (ревью 50, C-CR-01);
 //   [S18] окно без хвоста: дельта вливает изменения сообщений окна (удаление, правка, реакции),
 //        новые не дописывает (ревью 50, C-WR-04);
+//   [S19] удаление из дельты или своего im_delete убирает хит поиска и закрывает «Информацию»
+//        о нём (ревью 50, C-WR-05);
 //   [M4] поля golden-фикстуры dto-visibility.json (общей с Rust to_dto) есть в интерфейсах types.ts.
 //
 // Usage: node scripts/check-chat-messages.mjs [--selftest]
@@ -105,6 +107,8 @@ async function runCases(overrides) {
   const expect = (code, cond, msg_) => {
     if (!cond) bad.push(`[${code}] ${msg_}`);
   };
+  const eq19 = (got, want, name) =>
+    expect('S19', JSON.stringify(got) === JSON.stringify(want), `${name}: ${JSON.stringify(got)}`);
 
   for (const k of cases.merge) {
     const out = mg.mergeMessages(k.existing.map(msg), k.incoming.map(msg));
@@ -700,6 +704,47 @@ async function runCases(overrides) {
     `новое сообщение дописано в окно без хвоста: ${st.items.length}`,
   );
 
+  // S19 (ревью 50, C-WR-05): удаление, пришедшее в ленту (дельта или ответ своего im_delete),
+  // убирает сообщение из результатов поиска и закрывает «Информацию» о нём (D-06).
+  const srch = await import(pkgUrl('chat', 'stores/messageSearch.svelte.ts'));
+  const inf = await import(pkgUrl('chat', 'stores/messageInfo.svelte.ts'));
+  const hit = (id) => ({
+    messageId: id,
+    conversationId: 1,
+    seq: id,
+    snippet: 'тонер',
+    matchStart: 0,
+    matchLen: 5,
+  });
+  reset();
+  cs.upsertConversation(conv(1, 10, 10, 0));
+  H.handlers.im_history = () => page(seqs(1, 10, { bodyText: 'Заказал тонер' }));
+  await ms.openConversation(1);
+  srch.chatMessageSearch.items = [hit(4), hit(5)];
+  H.handlers.im_message_info = () => ({ readers: [], unread: [], reactions: [] });
+  await inf.openInfo(st.items.find((m) => m.id === 5));
+  H.handlers.im_sync = () =>
+    syncRes(conv(1, 10, 10, 0), [msg({ id: 5, seq: 5, rev: 9, deleted: true, bodyText: '' })]);
+  await ms.syncOpen();
+  eq19(
+    srch.chatMessageSearch.items.map((i) => i.messageId),
+    [4],
+    'поиск после удаления дельтой',
+  );
+  expect(
+    'S19',
+    inf.infoState.open === false,
+    '«Информация» удалённого сообщения осталась открытой',
+  );
+  await inf.openInfo(st.items.find((m) => m.id === 4));
+  ms.ingestUpdate(msg({ id: 4, seq: 4, rev: 10, deleted: true, bodyText: '' }));
+  eq19(
+    srch.chatMessageSearch.items.map((i) => i.messageId),
+    [],
+    'поиск после своего удаления',
+  );
+  expect('S19', inf.infoState.open === false, '«Информация» после своего удаления осталась');
+
   // M4: зеркало DTO в types.ts сверено с golden-фикстурой dto-visibility.json (Rust to_dto)
   const fx = JSON.parse(
     fs.readFileSync(path.join(UI, 'scripts/fixtures/chat-messages/dto-visibility.json'), 'utf8'),
@@ -736,6 +781,20 @@ const MS_REL = '../../packages/chat/src/stores/messages.svelte.ts';
 const TYPES_REL = '../../packages/chat/src/types.ts';
 
 const MUTANTS = [
+  {
+    name: 'удаление не убирает хит поиска и «Информацию» (C-WR-05)',
+    file: MS_REL,
+    from: '    forgetDeletedHits(gone);\n',
+    to: '',
+    expect: 'S19',
+  },
+  {
+    name: '«Информация» удалённого остаётся открытой (C-WR-05)',
+    file: MS_REL,
+    from: '    closeInfoIfDeleted(gone);\n',
+    to: '',
+    expect: 'S19',
+  },
   {
     name: 'изменения окна без хвоста не вливаются (C-WR-04)',
     file: MS_REL,

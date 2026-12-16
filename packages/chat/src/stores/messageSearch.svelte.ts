@@ -118,6 +118,17 @@ export function loadMoreMessages(): void {
   void run(chatMessageSearch.query, token, last.messageId);
 }
 
+/**
+ * Удалённые сообщения уходят из результатов (ревью 50, C-WR-05, D-06): иначе сниппет с текстом
+ * удалённого остаётся в сайдбаре до следующего ввода. Зовёт лента при удалении.
+ */
+export function forgetDeletedHits(messageIds: readonly number[]): void {
+  if (messageIds.length === 0) return;
+  const gone = new Set(messageIds);
+  if (!chatMessageSearch.items.some((i) => gone.has(i.messageId))) return;
+  chatMessageSearch.items = chatMessageSearch.items.filter((i) => !gone.has(i.messageId));
+}
+
 export function clearMessageSearch(): void {
   clearAll();
 }

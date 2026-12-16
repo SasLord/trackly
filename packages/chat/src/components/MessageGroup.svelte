@@ -2,6 +2,7 @@
   import Avatar from '@trackly/link-design/Avatar.svelte';
   import Icon from '@trackly/link-design/Icon.svelte';
   import { fullDateTitle, timeHHmm } from '../policies/dates';
+  import { liveMessage } from '../policies/messageMenu';
   import { canPinIn, isPinned } from '../policies/pinPolicy';
   import { canReact, isMine } from '../policies/reactionPolicy';
   import { canReply } from '../policies/replyPolicy';
@@ -50,10 +51,14 @@
   );
   let deleting = $state<ImMessage | null>(null);
 
-  let menu = $state<{ x: number; y: number; m: ImMessage; el: HTMLElement } | null>(null);
+  // Меню и облачко держат id, а сообщение берут из группы: правка, реакции и удаление видны сразу,
+  // у удалённого меню закрывается (C-WR-05).
+  let menu = $state<{ x: number; y: number; id: number; el: HTMLElement } | null>(null);
+  const menuMsg = $derived(menu ? liveMessage(group.messages, menu.id) : null);
 
   // Облачко реакций у кнопки «☺+» (D-13): то же облачко, что над контекстным меню.
-  let reactPop = $state<{ m: ImMessage; btn: HTMLElement } | null>(null);
+  let reactPop = $state<{ id: number; btn: HTMLElement } | null>(null);
+  const popMsg = $derived(reactPop ? liveMessage(group.messages, reactPop.id) : null);
 
   // Реакции есть у живого отправленного текстового сообщения; в беседе только для чтения их нет (D-11).
   function reactable(m: ImMessage): boolean {
@@ -90,7 +95,7 @@
   function openAt(e: MouseEvent, m: ImMessage): void {
     if (!menuable(m)) return;
     e.preventDefault();
-    menu = { x: e.clientX, y: e.clientY, m, el: e.currentTarget as HTMLElement };
+    menu = { x: e.clientX, y: e.clientY, id: m.id, el: e.currentTarget as HTMLElement };
   }
 
   function onMsgKey(e: KeyboardEvent, m: ImMessage): void {
@@ -99,7 +104,7 @@
     e.preventDefault();
     const el = e.currentTarget as HTMLElement;
     const r = el.getBoundingClientRect();
-    menu = { x: r.left + 44, y: r.top + 8, m, el };
+    menu = { x: r.left + 44, y: r.top + 8, id: m.id, el };
   }
 
   function closeMenu(): void {
@@ -177,7 +182,7 @@
           title="Добавить реакцию"
           aria-label="Добавить реакцию"
           aria-haspopup="true"
-          onclick={(e) => (reactPop = { m, btn: e.currentTarget as HTMLElement })}
+          onclick={(e) => (reactPop = { id: m.id, btn: e.currentTarget as HTMLElement })}
           ><Icon name="smile" size={18} /><span class="plus" aria-hidden="true">+</span></button
         >
       {/if}
@@ -249,26 +254,26 @@
   {/each}
 </div>
 
-{#if menu}
+{#if menu && menuMsg}
   <MessageContextMenu
     x={menu.x}
     y={menu.y}
-    message={menu.m}
+    message={menuMsg}
     readOnly={!writable}
     {canPin}
-    pinned={isPinned(conv, menu.m.id)}
+    pinned={isPinned(conv, menuMsg.id)}
     handlers={menuHandlers}
     onReact={reactTo}
     onClose={closeMenu}
   />
 {/if}
 
-{#if reactPop}
+{#if reactPop && popMsg}
   <ReactionPopover
     anchor={() => reactPop?.btn.getBoundingClientRect() ?? null}
-    reactions={reactPop.m.reactions}
+    reactions={popMsg.reactions}
     onPick={(emoji) => {
-      if (reactPop) reactTo(reactPop.m, emoji);
+      if (popMsg) reactTo(popMsg, emoji);
       closeReactPop();
     }}
     onClose={closeReactPop}

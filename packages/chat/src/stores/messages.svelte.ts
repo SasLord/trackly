@@ -18,6 +18,8 @@ import { requoteReplies } from '../policies/replyPolicy';
 import type { ImConversation, ImFrame, ImMessage } from '../types';
 import { chatConversations, upsertConversation } from './conversations.svelte';
 import { chatEdit, cancelEdit } from './edit.svelte';
+import { closeInfoIfDeleted } from './messageInfo.svelte';
+import { forgetDeletedHits } from './messageSearch.svelte';
 import { clearReply, currentReplyId } from './reply.svelte';
 import {
   startChatRealtime,
@@ -141,6 +143,12 @@ function dropDeletedReply(incoming: ImMessage[]): void {
     if (m.deleted === true && currentReplyId(m.conversationId) === m.id) {
       clearReply(m.conversationId);
     }
+  }
+  // Снимки вне ленты — результаты поиска и «Информация» — не показывают удалённое (C-WR-05).
+  const gone = incoming.filter((m) => m.deleted === true).map((m) => m.id);
+  if (gone.length > 0) {
+    forgetDeletedHits(gone);
+    closeInfoIfDeleted(gone);
   }
 }
 
