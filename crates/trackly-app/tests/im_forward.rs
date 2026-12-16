@@ -564,3 +564,97 @@ async fn im_forward_signals_each_successful_target_after_commit() {
         assert_eq!(changed, 2, "{sigs:?}");
     })
 }
+
+/// content_hash вложений копии `copy_id` (по id).
+async fn copy_hashes(w: &World, copy_id: i64) -> Vec<String> {
+    w.ctx
+        .writer
+        .execute(move |conn| {
+            let mut st = conn
+                .prepare(
+                    "SELECT content_hash FROM attachments WHERE parent_kind = 'im_message' \
+                     AND parent_id = ?1 ORDER BY id",
+                )
+                .map_err(map_rusqlite)?;
+            let rows = st
+                .query_map([copy_id], |r| r.get(0))
+                .map_err(map_rusqlite)?;
+            rows.collect::<Result<Vec<String>, _>>()
+                .map_err(map_rusqlite)
+        })
+        .await
+        .expect("hashes")
+}
+
+async fn hash_of(w: &World, id: i64) -> String {
+    w.ctx
+        .writer
+        .execute(move |conn| {
+            conn.query_row(
+                "SELECT content_hash FROM attachments WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .map_err(map_rusqlite)
+        })
+        .await
+        .expect("hash")
+}
+
+/// S-CR-02 (D-30): вышедший пересылает сообщение, отредактированное после его выхода.
+/// В копию попадают ровно файлы снимка на момент выхода: добавленный правкой файл не
+/// утекает, убранный правкой файл копируется (пересылка не отклоняется).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn im_forward_left_member_copies_only_files_as_of_leaving() {
+    timed!(async {
+        let w = world().await;
+        let who = ident(w.ivanov, Role::Employee);
+        let a = put_file(&w.ctx, &who, w.src, 31).await;
+        let (st, r) = send_doc(&w, w.src, &w.ck_i, "f-0031", media_doc(&[a])).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        let kept = r["message"]["id"].as_i64().unwrap();
+        let c = put_file(&w.ctx, &who, w.src, 33).await;
+        let (st, r) = send_doc(&w, w.src, &w.ck_i, "f-0032", media_doc(&[c])).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        let swapped = r["message"]["id"].as_i64().unwrap();
+        let (st, r) = post(
+            &w.ctx,
+            "im_leave",
+            &w.ck_p,
+            json!({ "conversationId": w.src }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        // После выхода: в первое добавлен файл B (A сохранён), во втором C заменён на D.
+        let b = put_file(&w.ctx, &who, w.src, 32).await;
+        let d = put_file(&w.ctx, &who, w.src, 34).await;
+        for (mid, doc) in [(kept, media_doc(&[a, b])), (swapped, media_doc(&[d]))] {
+            let (st, r) = post(
+                &w.ctx,
+                "im_edit",
+                &w.ck_i,
+                json!({ "conversationId": w.src, "messageId": mid, "doc": doc.to_string() }),
+            )
+            .await;
+            assert_eq!(st, StatusCode::OK, "{r}");
+        }
+        let (st, r) = fwd(&w, &w.ck_p, w.src, kept, &[(w.dst, "f-x031")]).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        assert_eq!(first(&r)["ok"], json!(true), "{r}");
+        let copy = first(&r)["message"]["id"].as_i64().unwrap();
+        assert_eq!(
+            copy_hashes(&w, copy).await,
+            vec![hash_of(&w, a).await],
+            "в копию утёк файл, добавленный после выхода"
+        );
+        let (st, r) = fwd(&w, &w.ck_p, w.src, swapped, &[(w.dst, "f-x032")]).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        assert_eq!(
+            first(&r)["ok"],
+            json!(true),
+            "D-30: снимок пересылается: {r}"
+        );
+        let copy = first(&r)["message"]["id"].as_i64().unwrap();
+        assert_eq!(copy_hashes(&w, copy).await, vec![hash_of(&w, c).await]);
+    })
+}

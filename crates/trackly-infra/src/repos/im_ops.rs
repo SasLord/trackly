@@ -1230,30 +1230,41 @@ pub struct ForwardCopy {
     pub replay: bool,
 }
 
-/// Живые вложения сообщения-источника копируются новыми строками `attachments` с тем
-/// же `content_hash` (D-21). Родитель ставится позже, когда известен id копии.
-/// Возвращает карту «старый id -> новый id».
+/// Вложения ЭФФЕКТИВНОГО документа источника копируются новыми строками `attachments`
+/// с тем же `content_hash` (D-21). Набор - из документа, а не из текущей таблицы
+/// (S-CR-02, D-30): у вышедшего документ - снимок на `left_seq`, поэтому файл,
+/// добавленный правкой после выхода, в копию не попадает, а убранный правкой позже
+/// (строка с `deleted_at_utc`) - копируется. Родитель ставится позже, когда известен
+/// id копии. Возвращает карту «старый id -> новый id».
 fn copy_attachments_on(
     conn: &Connection,
-    src_message_id: i64,
+    src: &super::im_sqlite::ImMessageRow,
     caller: i64,
     now: i64,
 ) -> Result<std::collections::HashMap<i64, i64>, AppError> {
+    let wanted = doc_attachment_ids(&src.body_json);
+    let mut map = std::collections::HashMap::new();
+    if wanted.is_empty() {
+        return Ok(map);
+    }
+    let marks = vec!["?"; wanted.len()].join(",");
     let mut st = conn
-        .prepare(
+        .prepare(&format!(
             "SELECT id, original_name, mime, size_bytes, content_hash FROM attachments \
-             WHERE parent_kind = 'im_message' AND parent_id = ?1 AND deleted_at_utc IS NULL \
-             ORDER BY id",
-        )
+             WHERE parent_kind = 'im_message' AND parent_id = ? AND id IN ({marks}) \
+             ORDER BY id"
+        ))
         .map_err(map_rusqlite)?;
+    let mut vals: Vec<i64> = Vec::with_capacity(wanted.len() + 1);
+    vals.push(src.id);
+    vals.extend(wanted);
     let src: Vec<(i64, String, String, i64, String)> = st
-        .query_map([src_message_id], |r| {
+        .query_map(rusqlite::params_from_iter(vals.iter()), |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
         })
         .map_err(map_rusqlite)?
         .collect::<Result<_, _>>()
         .map_err(map_rusqlite)?;
-    let mut map = std::collections::HashMap::new();
     for (old, name, mime, size, hash) in src {
         conn.execute(
             "INSERT INTO attachments (parent_kind, parent_id, original_name, mime, size_bytes, \
@@ -1300,7 +1311,7 @@ pub fn forward_copy_on(
             replay: true,
         });
     }
-    let map = copy_attachments_on(conn, src.id, caller_id, now)?;
+    let map = copy_attachments_on(conn, src, caller_id, now)?;
     let remapped = trackly_core::domain::im_doc::remap_attachment_ids(&src.body_json, &|id| {
         map.get(&id).copied()
     })
