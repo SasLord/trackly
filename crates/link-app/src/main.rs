@@ -139,6 +139,12 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            // U-WR-06: фокус главного окна — событием в link-ui (показ из трея, «Открыть»).
+            if window.label() == MAIN_WINDOW {
+                if let tauri::WindowEvent::Focused(focused) = event {
+                    link_app::runtime::emit_main_focus(window.app_handle(), *focused);
+                }
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let tray_available = window
                     .app_handle()

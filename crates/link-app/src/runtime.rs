@@ -42,6 +42,31 @@ pub const BRIDGE_EVENT: &str = "trackly-event";
 pub const RESYNC_EVENT: &str = "trackly-resync";
 /// Метка главного окна.
 pub const MAIN_WINDOW: &str = "main";
+/// Событие главному окну: окно Link видно, не свёрнуто и в фокусе (`bool`). Источник истины для
+/// «тост или окно уведомления» в link-ui: DOM `focus`/`hasFocus()` в WebView2 после показа из
+/// трея становятся true только когда фокус дошёл до контроллера webview (U-WR-06).
+pub const FOCUS_EVENT: &str = "link-window-focus";
+
+/// Чистое правило: окно считается «в фокусе» для уведомлений, только если оно показано, не
+/// свёрнуто и владеет фокусом.
+pub fn main_window_attended(focused: bool, visible: bool, minimized: bool) -> bool {
+    focused && visible && !minimized
+}
+
+/// Сообщить главному окну его состояние фокуса. `focused` — из `WindowEvent::Focused`; видимость и
+/// свёрнутость дочитываются у окна (ошибка запроса = «не видно»).
+pub fn emit_main_focus(app: &AppHandle, focused: bool) {
+    let Some(w) = app.get_webview_window(MAIN_WINDOW) else {
+        return;
+    };
+    let visible = w.is_visible().unwrap_or(false);
+    let minimized = w.is_minimized().unwrap_or(false);
+    let _ = app.emit_to(
+        MAIN_WINDOW,
+        FOCUS_EVENT,
+        main_window_attended(focused, visible, minimized),
+    );
+}
 
 /// Выход из приложения через абстракцию: тесты подставляют фейк, выхода
 /// в обход Tauri в коде нет (T-44-66).
@@ -503,6 +528,15 @@ pub fn tray_handlers() -> TrayHandlers {
 mod tests {
     use super::*;
     use crate::state::{LinkUserView, LoginMethod};
+
+    #[test]
+    fn main_window_attended_only_when_shown_unminimized_and_focused() {
+        // U-WR-06: окно в трее или свёрнутое — не «в фокусе», даже если фокус-событие запоздало.
+        assert!(main_window_attended(true, true, false));
+        assert!(!main_window_attended(false, true, false));
+        assert!(!main_window_attended(true, false, false));
+        assert!(!main_window_attended(true, true, true));
+    }
 
     fn connected() -> LinkState {
         LinkState::Connected {

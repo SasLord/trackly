@@ -16,7 +16,10 @@
 //   [N8] NotifyApp вызывает notifyReady( после подписки listen( (рукопожатие R-CR-01: Rust не
 //        шлёт события и не показывает окно, пока страница не подписалась);
 //   [N9] NotifyStack рисует полосу «Ещё N» кнопкой только под {#if onMore}; без обработчика —
-//        подпись (U-WR-12: в тостах окна Link и браузера кнопка ничего не делала).
+//        подпись (U-WR-12: в тостах окна Link и браузера кнопка ничего не делала);
+//   [N10] фокус Link от Rust (U-WR-06): main.rs на WindowEvent::Focused зовёт emit_main_focus,
+//        имя события FOCUS_EVENT в runtime.rs совпадает с подпиской notifyBridge, DOM-события
+//        берут nativeFocus ?? readFocus() (Rust главнее, DOM — запасной путь).
 // Отсутствие файла — нарушение, не SKIP.
 //
 // Usage:
@@ -48,6 +51,8 @@ const FILES = {
   conf: 'crates/link-app/tauri.conf.json',
   chatView: 'link-ui/src/components/ChatView.svelte',
   stack: 'packages/chat/src/components/NotifyStack.svelte',
+  runtime: 'crates/link-app/src/runtime.rs',
+  main: 'crates/link-app/src/main.rs',
 };
 
 export function check(root) {
@@ -173,6 +178,27 @@ export function check(root) {
       '[N9] NotifyStack: кнопка «Ещё N» не под {#if onMore}',
     );
   }
+
+  // N10
+  const rt = read(FILES.runtime, 'N10');
+  const mn = read(FILES.main, 'N10');
+  if (rt !== null && mn !== null && bridgeRaw !== null) {
+    const ev = stripComments(rt).match(/pub const FOCUS_EVENT: &str = "([^"]+)";/);
+    const b = stripComments(bridgeRaw);
+    const bv = b.match(/const FOCUS_EVENT = '([^']+)';/);
+    need(
+      !!ev && !!bv && ev[1] === bv[1] && /subscribe\(FOCUS_EVENT,/.test(b),
+      '[N10] notifyBridge не подписан на FOCUS_EVENT из runtime.rs (имена расходятся)',
+    );
+    need(
+      /WindowEvent::Focused\(focused\)[\s\S]{0,200}emit_main_focus\(/.test(stripComments(mn)),
+      '[N10] main.rs не шлёт фокус главного окна (WindowEvent::Focused -> emit_main_focus)',
+    );
+    need(
+      /onFocusState\(nativeFocus \?\? readFocus\(\)\)/.test(b),
+      '[N10] DOM-события фокуса не уступают фокусу от Rust',
+    );
+  }
   return { violations, checks };
 }
 
@@ -187,6 +213,8 @@ function copyTree(root) {
     FILES.conf,
     FILES.chatView,
     FILES.stack,
+    FILES.runtime,
+    FILES.main,
   ]) {
     const to = path.join(tmp, rel);
     fs.mkdirSync(path.dirname(to), { recursive: true });
@@ -231,6 +259,19 @@ function selftest() {
     ['N7', FILES.bridge, 'setNativeFallback(playSoundNative);', 'void 0;'],
     ['N8', FILES.app, 'const initial = await notifyReady();', 'const initial = null;'],
     ['N9', FILES.stack, '    {#if onMore}\n', '    {#if true}\n'],
+    [
+      'N10',
+      FILES.runtime,
+      'pub const FOCUS_EVENT: &str = "link-window-focus";',
+      'pub const FOCUS_EVENT: &str = "x";',
+    ],
+    [
+      'N10',
+      FILES.main,
+      'link_app::runtime::emit_main_focus(window.app_handle(), *focused);',
+      'let _ = focused;',
+    ],
+    ['N10', FILES.bridge, 'onFocusState(nativeFocus ?? readFocus())', 'onFocusState(readFocus())'],
   ];
   let bad = 0;
   for (const [code, rel, from, to] of mutants) {

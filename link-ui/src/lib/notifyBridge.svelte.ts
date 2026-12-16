@@ -31,6 +31,8 @@ export const toastView = $state({
 });
 
 const SYSTEM_KEYS_MAX = 50;
+/** Rust: главное окно показано, не свёрнуто и в фокусе (runtime.rs FOCUS_EVENT, U-WR-06). */
+const FOCUS_EVENT = 'link-window-focus';
 
 function setToast(
   v: Pick<NotifierView, 'visible' | 'moreCount' | 'moreLabel'> & { mode: 'timed' | 'sticky' },
@@ -55,6 +57,10 @@ export function startNotifyBridge(openConversation: (convId: number) => void): (
   let stopped = false;
   let prefs: LinkPrefs = DEFAULT_PREFS;
   let focused = typeof document !== 'undefined' && document.hasFocus();
+  // Фокус от Rust (WindowEvent::Focused + видимость) — главный источник: в WebView2 после показа
+  // из трея DOM-фокус приходит, только когда фокус дошёл до контроллера webview. DOM-события —
+  // запасной путь, пока Rust ничего не прислал (U-WR-06).
+  let nativeFocus: boolean | null = null;
   let lastView: NotifierView | null = null;
   let popupShown = false;
   let lookKey = '';
@@ -217,10 +223,15 @@ export function startNotifyBridge(openConversation: (convId: number) => void): (
       })
       .catch(() => {});
   }
+  subscribe(FOCUS_EVENT, (p) => {
+    if (typeof p !== 'boolean') return;
+    nativeFocus = p;
+    onFocusState(p);
+  });
   subscribe('link-notify-action', onAction);
   subscribe('link-system-notify-click', onSystemClick);
 
-  const onDomFocus = (): void => onFocusState(readFocus());
+  const onDomFocus = (): void => onFocusState(nativeFocus ?? readFocus());
   window.addEventListener('focus', onDomFocus);
   window.addEventListener('blur', onDomFocus);
   document.addEventListener('visibilitychange', onDomFocus);

@@ -156,10 +156,13 @@ pub fn apply_close_policy(
     api: &tauri::CloseRequestApi,
     tray_available: bool,
 ) -> tauri::Result<()> {
+    use tauri::Manager as _;
     api.prevent_close();
     match close_action(tray_available) {
         CloseAction::Hide => {
             window.hide()?;
+            // Скрытие в трей не обязано дать Focused(false): сообщаем явно (U-WR-06).
+            crate::runtime::emit_main_focus(window.app_handle(), false);
             set_taskbar_presence(window, tray_available, false)
         }
         CloseAction::Minimize => window.minimize(),

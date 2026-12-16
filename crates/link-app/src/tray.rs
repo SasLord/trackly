@@ -304,6 +304,8 @@ pub fn toggle_main_window(app: &AppHandle) {
     if visible && focused && !minimized {
         let _ = window.hide();
         let _ = crate::window_policy::set_taskbar_presence(&window, tray_available, false);
+        // Скрытие в трей не обязано дать Focused(false): сообщаем явно (U-WR-06).
+        crate::runtime::emit_main_focus(app, false);
     } else {
         let _ = crate::window_policy::set_taskbar_presence(&window, tray_available, true);
         let _ = window.unminimize();
