@@ -24,7 +24,8 @@
 //   [K14] ошибка im_sync не бросает и не оставляет catchingUp;
 //   [K15] после сна прочитанное в другом месте не даёт ни карточки, ни строки сводки; сводка
 //         пересчитывается по прочтению и удалению, при нуле снимается (U-CR-04);
-//   [K16] два ресинка подряд не перекрываются — всё в сводки, без шквала карточек (U-WR-01).
+//   [K16] два ресинка подряд не перекрываются — всё в сводки, без шквала карточек (U-WR-01);
+//   [K17] устаревший полный снимок реакций не снимает свежую карточку (U-WR-02).
 //
 // Usage: node scripts/check-chat-notifier-behavior.mjs [--selftest]
 
@@ -81,6 +82,7 @@ async function runCases(overrides) {
     focused: true,
     prefs: { enabled: true, kind: 'own', mode: 'timed', sound: true, reactions: true },
     reactions: [],
+    fullReactionsDelay: 0,
     syncImpl: async () => ({ conversations: [] }),
     listImpl: async () => ({ conversations: [] }),
   };
@@ -94,7 +96,11 @@ async function runCases(overrides) {
       if (n === 'im_list') return H.listImpl(a);
       if (n === 'im_reactions_unread') {
         const id = a.conversationId;
-        return { items: H.reactions.filter((r) => id === undefined || r.conversationId === id) };
+        // Снимок берётся в момент запроса; полный ответ может прийти позже (K17).
+        const items = H.reactions.filter((r) => id === undefined || r.conversationId === id);
+        if (id === undefined && H.fullReactionsDelay > 0)
+          await new Promise((r) => setTimeout(r, H.fullReactionsDelay));
+        return { items };
       }
       throw new Error('нет обработчика ' + n);
     },
@@ -569,6 +575,21 @@ async function runCases(overrides) {
     `в сводках: ${JSON.stringify(stack().map((i) => i.summary))}`,
   );
 
+  // K17: устаревший полный снимок реакций (ушёл раньше, пришёл позже кадра беседы) не снимает
+  // карточку реакции, иначе следующий кадр показал бы её второй раз (U-WR-02).
+  H.reactions = [];
+  H.fullReactionsDelay = 50;
+  await fresh([conv(1)]);
+  H.reactions = [react()];
+  emit({ type: 'im_state_changed', conversationId: 1, scope: 'reaction' });
+  await settle();
+  expect('K17', stack().length === 1, `карточка реакции не показана: ${stack().length}`);
+  await settle();
+  await settle();
+  expect('K17', stack().length === 1, 'устаревший полный снимок снял карточку реакции');
+  H.fullReactionsDelay = 0;
+  H.reactions = [];
+
   stop();
   return bad;
 }
@@ -685,6 +706,13 @@ const MUTANTS = [
     from: '        void requestCatchUp();',
     to: '        void catchUp();',
     expect: 'K16',
+  },
+  {
+    name: 'снимок реакций без порядка ответов (U-WR-02)',
+    file: NF,
+    from: '      if (reactionsStale(req, cid)) continue;\n      reactionKeys.delete(key);',
+    to: '      reactionKeys.delete(key);',
+    expect: 'K17',
   },
 ];
 

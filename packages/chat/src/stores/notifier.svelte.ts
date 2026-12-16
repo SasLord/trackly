@@ -103,6 +103,9 @@ const meta = new Map<string, CardMeta>();
 const summaries = new Map<string, CatchEvent[]>();
 /** Ключ реакции messageId:reactorUserId:emoji -> беседа. */
 const reactionKeys = new Map<string, number>();
+/** Номер последнего запроса im_reactions_unread по беседе и по всем сразу (U-WR-02). */
+let reactionsReq = 0;
+const reactionsStarted = new Map<number | 'all', number>();
 const inflight = new Set<number>();
 const dirty = new Set<number>();
 const pendingFrames = new Set<number>();
@@ -120,6 +123,7 @@ function resetState(): void {
   meta.clear();
   summaries.clear();
   reactionKeys.clear();
+  reactionsStarted.clear();
   inflight.clear();
   dirty.clear();
   pendingFrames.clear();
@@ -524,8 +528,15 @@ function onFrame(frame: ImFrame): void {
   }
 }
 
+/** Ответ запроса `req` по беседе `cid` устарел: после него ушёл запрос, покрывающий беседу. */
+function reactionsStale(req: number, cid: number): boolean {
+  return Math.max(reactionsStarted.get(cid) ?? 0, reactionsStarted.get('all') ?? 0) > req;
+}
+
 async function loadReactions(convId: number | null, silent: boolean): Promise<void> {
   const mine = epoch;
+  const req = ++reactionsReq;
+  reactionsStarted.set(convId ?? 'all', req);
   try {
     const res = await getChatHost().call(
       'im_reactions_unread',
@@ -548,6 +559,8 @@ async function loadReactions(convId: number | null, silent: boolean): Promise<vo
       if (typeof r?.messageId !== 'number') continue;
       const key = `${r.messageId}:${r.reactorUserId}:${r.emoji}`;
       seen.add(key);
+      // Устаревший снимок не добавляет то, что более свежий ответ уже снял.
+      if (reactionsStale(req, r.conversationId)) continue;
       if (reactionKeys.has(key)) continue;
       reactionKeys.set(key, r.conversationId);
       if (silent || (me !== null && r.reactorUserId === me)) continue;
@@ -577,6 +590,9 @@ async function loadReactions(convId: number | null, silent: boolean): Promise<vo
     for (const [key, cid] of [...reactionKeys]) {
       if (seen.has(key)) continue;
       if (convId !== null && cid !== convId) continue;
+      // Устаревший снимок не снимает то, что добавил более свежий ответ (иначе следующий кадр
+      // показал бы ту же реакцию второй раз).
+      if (reactionsStale(req, cid)) continue;
       reactionKeys.delete(key);
       dismissNotify(`r:${key}`);
     }
