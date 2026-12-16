@@ -17,6 +17,7 @@ pub mod notify;
 pub mod pin;
 pub mod runtime;
 pub mod secrets;
+pub mod sound;
 pub mod sso;
 pub mod state;
 pub mod system_notify;
