@@ -40,7 +40,7 @@ completed: 2026-12-17
 ## Проверки
 - `check-chat-read-tracker` (--selftest, обычный), `check-gate-coverage` — зелёные локально и под Node 20.11.0.
 - svelte-check ui и link-ui: 0 ошибок. check-chat-shell, check-chat-feed (в т.ч. --selftest) зелёные. check-chat-section зелёный.
-- `pnpm --dir ui lint`: см. итог в ответе оркестратору.
+- `pnpm --dir ui lint`: зелёный (EXIT 0).
 - Cargo не запускался (правка Rust-теста — одна строка списка команд).
 
 ## Deviations from Plan
