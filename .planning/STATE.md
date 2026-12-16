@@ -2,15 +2,16 @@
 gsd_state_version: 1.0
 milestone: v1.5
 milestone_name: Trackly Link — клиент и Чат
-status: executing
-last_updated: "2026-12-15T11:13:56.611Z"
-last_activity: 2026-12-16 -- Phase 50: UAT раунд 2 на Windows (п. 3, 5, 8 ok), G-4 исправлен (bc5d3785), 1.5.0-phase50 пересобрана из 4cdf48f8; ждём перепроверки п. 1
+status: ready_to_plan
+last_updated: 2026-12-16T13:47:41.859Z
+last_activity: 2026-12-16 -- Phase 50 закрыта (19/19): ревью 7 CR + 11 WR исправлены, UAT раунды 3-4 приняты на Windows, VERIFICATION passed 5/5
 progress:
   total_phases: 12
   completed_phases: 9
   total_plans: 222
   completed_plans: 221
   percent: 75
+stopped_at: Phase 50 complete (19/19) — ready to discuss Phase 51
 ---
 
 # Project State
@@ -20,14 +21,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 
 **Core value:** Учёт устройств и картриджей с актами приёма-передачи и историей перемещений должен работать надёжно и быстро в режиме «одной кнопкой» — без обращения к Excel-таблицам, ручного присвоения номеров актов или потери истории при возврате на склад.
-**Current focus:** Phase 50 — message-operations
+**Current focus:** Phase 51 — link — чат и уведомления
 
 ## Current Position
 
-Phase: 50 (message-operations) — EXECUTING
-Plan: 19 of 19 (чекпоинт human-verify)
-Status: Executing Phase 50 — 50-19 задача 2: UAT раунд 1 пройден с замечаниями (G-1, G-3 исправлены в 0c5fab73, G-2 разобран — не дефект); черновик релиза 1.5.0-phase50 из 5312fbf0; ждём перепроверки п. 3, 5, 8
-Last activity: 2026-12-15 -- Phase 50: 18/19 планов; гейты рубежа зелёные (fmt, clippy, lint 119, svelte-check, cargo test --workspace 4070/0/8, Node 20 × 13 check-chat-*, ui build, privacy); чек-лист в 50-HUMAN-UAT.md
+Phase: 51
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-12-16 -- Phase 50 закрыта (19/19): код-ревью 7 CR + 11 WR исправлены (сплошной прогон 4081/0/8), UAT раунды 3-4 приняты на Windows (1.5.0-phase50 из eed1fe58), VERIFICATION passed 5/5, MOP-01..08 Complete; долг: S-WR-02 частично, S-WR-04 эвристика, 12 info-находок
 Last activity (prev13): 2026-12-14 -- Phase 49 закрыта (34/34): G-11/G-12 закрыты планами 49-29…49-34, WR-01…WR-06 исправлены, UAT раунд 5 пройдена, VERIFICATION passed 7/7
 Last activity (prev12): 2026-12-12 -- plan-phase 49 --gaps: планы 49-24…49-28, чекер 2 итерации (блокеры сняты, 3 предупреждения исправлены оркестратором)
 Last activity (prev11): 2026-12-12 -- 49-23: перепроверка R-01…R-12 ok на Windows (1.5.0-phase49 из fb2df342), G-1…G-5 закрыты; новые пробелы G-6 (шкала заголовков как в поле ввода), G-7 (поля в просмотре картинки), G-8 (кнопка «Ответить» перекрывает время), G-9 (Windows: thumb.jpg плодится при перемещении картинки), G-10 (кнопки масштаба в просмотре)
@@ -60,7 +61,7 @@ Resume file: .planning/phases/49-rich-editor/49-CONTEXT.md
 
 **Velocity:**
 
-- Total plans completed: 585
+- Total plans completed: 604
 - Average duration: —
 - Total execution time: —
 
@@ -117,6 +118,7 @@ Resume file: .planning/phases/49-rich-editor/49-CONTEXT.md
 | 44 | 31 | - | - |
 | 47 | 18 | - | - |
 | 49 | 34 | - | - |
+| 50 | 19 | - | - |
 
 **Recent Trend:**
 
