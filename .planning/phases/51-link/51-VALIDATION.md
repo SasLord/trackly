@@ -58,6 +58,8 @@ Task ID заполняются планировщиком; ниже — карт
 | ALR-01 | геометрия окна уведомления `place()` по work_area/DPI | unit | `cargo test -p link-app --lib notify` | ❌ W0 | ⬜ pending |
 | ALR-02 / LNK-12 | значок трея: маска×цвет×состояние; подсказка с числом | unit | `cargo test -p link-app --lib tray` ; `cargo test -p link-app --lib badge_icons` | ✅ tray / ❌ W0 badge_icons | ⬜ pending |
 | LNK-09 | обнаружение сна (`clock_gap`) | unit | `cargo test -p link-app --lib` (модуль connection/ws) | ❌ W0 | ⬜ pending |
+| ALR-10 | запасной нативный путь звука: choose_sound_path, parse_kind, link_play_sound | unit | `cargo test -p link-app --lib sound` ; `cargo test -p link-app --test commands_contract` | ❌ W0 | ⬜ pending |
+| ALR-10 | плеер вызывает запасной путь при отказе play(); мост подключает его | behavior gate | `node ui/scripts/check-chat-sound.mjs --selftest && node ui/scripts/check-chat-sound.mjs` ; `node link-ui/scripts/check-link-notify.mjs --selftest` | ❌ W0 | ⬜ pending |
 | ALR-01/04/05/06, ALR-10, ALR-11 | политика уведомлений: кому/как/сводка/снятие/звук | behavior gate | `node ui/scripts/check-chat-notify-policy.mjs --selftest && node ui/scripts/check-chat-notify-policy.mjs` | ❌ W0 | ⬜ pending |
 | ALR-09 (браузер) | «(N) Trackly», фокус vs hidden, secure context | behavior gate | `node ui/scripts/check-chat-browser-notify.mjs --selftest && node ui/scripts/check-chat-browser-notify.mjs` | ❌ W0 | ⬜ pending |
 | LNK-12 | зеркало нормализации prefs JS ↔ Rust (общая фикстура) | fixture gate | `node ui/scripts/check-link-prefs-mirror.mjs --selftest && node ui/scripts/check-link-prefs-mirror.mjs` | ❌ W0 | ⬜ pending |
@@ -93,7 +95,7 @@ Task ID заполняются планировщиком; ниже — карт
 | Позиция над треем: панель снизу/сверху/сбоку, DPI 125/150%, два монитора | ALR-01 | зависит от work_area Windows | переставить панель задач/масштаб, прислать сообщение |
 | Своё уведомление при отключённых политикой уведомлениях Windows; системный тост и клик (AUMID) | ALR-01 | политика ОС, установленная сборка | выключить уведомления Windows → своё окно видно; переключить вид на «системное» → тост, клик открывает беседу |
 | Точка в трее, подсказка с числом, overlay на кнопке панели задач | ALR-02 | Shell Windows | непрочитанное → точка + «N бесед»; прочитать в браузере → гаснет |
-| Звуки при окне, скрытом в трее >10 мин | ALR-10 | автовоспроизведение/троттлинг WebView2 | свернуть в трей, ждать 10 мин, прислать обычное и @упоминание — два разных звука |
+| Звуки при окне, скрытом в трее >10 мин | ALR-10 | автовоспроизведение/троттлинг WebView2 | свернуть в трей, ждать 10 мин, прислать обычное и @упоминание — два разных звука; затем повторить при отказе автовоспроизведения webview — звук играет нативный запасной путь (план 25) |
 | Сон/пробуждение → одна сводка + отдельные упоминания | ALR-06, LNK-09 | реальный сон ПК | усыпить ПК, прислать несколько сообщений и упоминание, разбудить |
 | RDS: два сеанса, прочтение в одном снимает в другом | D-12, D-18 | многосеансовый сервер | открыть Link в двух сеансах, прочитать в одном |
 | Вложения через `trackly-att` в Link, «Открыть в Проводнике» | LNK-01, G-11 | файловая система Windows | открыть картинку/PDF, загрузить файл, «Открыть в Проводнике» |
