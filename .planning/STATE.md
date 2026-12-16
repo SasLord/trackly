@@ -3,8 +3,8 @@ gsd_state_version: 1.0
 milestone: v1.5
 milestone_name: Trackly Link — клиент и Чат
 status: executing
-last_updated: "2026-12-16T16:43:29.811Z"
-last_activity: 2026-12-16 -- Phase 51 planning complete
+last_updated: "2026-12-16T17:04:01.611Z"
+last_activity: 2026-12-16 -- Phase 51 execution started
 progress:
   total_phases: 12
   completed_phases: 10
@@ -20,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 
 **Core value:** Учёт устройств и картриджей с актами приёма-передачи и историей перемещений должен работать надёжно и быстро в режиме «одной кнопкой» — без обращения к Excel-таблицам, ручного присвоения номеров актов или потери истории при возврате на склад.
-**Current focus:** Phase 51 — link — чат и уведомления
+**Current focus:** Phase 51 — link
 
 ## Current Position
 
-Phase: 51
-Plan: Not started
-Status: Ready to execute
-Last activity: 2026-12-16 -- Phase 51 planning complete
+Phase: 51 (link) — EXECUTING
+Plan: 1 of 25
+Status: Executing Phase 51
+Last activity: 2026-12-16 -- Phase 51 execution started
 Last activity (prev14): 2026-12-16 -- Phase 50 закрыта (19/19): код-ревью 7 CR + 11 WR исправлены (сплошной прогон 4081/0/8), UAT раунды 3-4 приняты на Windows (1.5.0-phase50 из eed1fe58), VERIFICATION passed 5/5, MOP-01..08 Complete; долг: S-WR-02 частично, S-WR-04 эвристика, 12 info-находок
 Last activity (prev13): 2026-12-14 -- Phase 49 закрыта (34/34): G-11/G-12 закрыты планами 49-29…49-34, WR-01…WR-06 исправлены, UAT раунд 5 пройдена, VERIFICATION passed 7/7
 Last activity (prev12): 2026-12-12 -- plan-phase 49 --gaps: планы 49-24…49-28, чекер 2 итерации (блокеры сняты, 3 предупреждения исправлены оркестратором)
