@@ -17,6 +17,14 @@ const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 let promptArmed = false;
 
 /**
+ * Десктоп Trackly (Tauri)? Там Web Notification API не участвует: разрешение — у плагина, его
+ * проверяет showSystemNotification (Notification.permission в WebView2 остаётся default).
+ */
+export function isDesktopApp(): boolean {
+  return isTauri;
+}
+
+/**
  * Окно приложения в фокусе? document.hidden НЕ использовать: при переключении между
  * приложениями (а не вкладками) он остаётся false.
  */

@@ -17,6 +17,7 @@
 //   [B8]  notifEnabled=false — ни тоста, ни уведомления, ни звука; заголовок показывает число;
 //   [B9]  stopBrowserNotify возвращает исходный заголовок;
 //   [B10] отказ воспроизведения звука не бросает наружу;
+//   [B11] десктоп Trackly: системный канал не зависит от web-разрешения Notification (U-WR-08);
 //   [B12] вкладка в фокусе на другом экране — уведомление браузера вместо невидимой стопки; уход с
 //         экрана чата снимает стопку; при notifEnabled=false стопка не копится (B8) (U-WR-07).
 //
@@ -38,6 +39,7 @@ const STUBS = {
   '$lib/platform/systemNotify': `
     export function appHasFocus() { return globalThis.__h.focus; }
     export function armPermissionPrompt() { return () => {}; }
+    export function isDesktopApp() { return globalThis.__h.desktop; }
     export async function showSystemNotification(title, body, target) {
       const H = globalThis.__h;
       H.sys.push({ title, body, target });
@@ -86,6 +88,7 @@ async function runCases(overrides) {
     ws: new Set(),
     resync: new Set(),
     focus: true,
+    desktop: false,
     sys: [],
     notifications: [],
     audio: [],
@@ -345,6 +348,17 @@ async function runCases(overrides) {
     `уход с экрана чата не снял стопку: ${nf.getNotifyStack().length}`,
   );
 
+  // B11: десктоп Trackly (Tauri): Notification.permission в WebView2 = default, в WKWebView API нет —
+  // системный канал всё равно идёт в showSystemNotification (разрешение плагина) (U-WR-08).
+  await fresh([conv(1), conv(2)], { focus: false, secure: false });
+  H.desktop = true;
+  const perm = globalThis.Notification.permission;
+  globalThis.Notification.permission = 'default';
+  await newMessage();
+  expect('B11', H.sys.length === 1, `десктоп без web-разрешения: уведомлений ${H.sys.length}`);
+  globalThis.Notification.permission = perm;
+  H.desktop = false;
+
   // B9: остановка возвращает заголовок.
   await fresh([conv(1, { unreadCount: 1 }), conv(2)], { focus: true });
   expect(
@@ -402,8 +416,8 @@ const MUTANTS = [
   {
     name: 'мост не проверяет допуск браузера',
     file: BN,
-    from: '        if (!browserNotifyAllowed({ ...browserEnv(), focused: chatScreenFocused() })) return;\n',
-    to: '',
+    from: '          !isDesktopApp() &&\n          !browserNotifyAllowed({ ...browserEnv(), focused: chatScreenFocused() })\n',
+    to: '          false\n',
     expect: 'B6',
   },
   {
@@ -465,6 +479,13 @@ const MUTANTS = [
     from: '    for (const it of getNotifyStack()) dismissNotify(it.key);\n',
     to: '',
     expect: 'B12',
+  },
+  {
+    name: 'десктоп ждёт web-разрешения Notification (U-WR-08)',
+    file: BN,
+    from: '          !isDesktopApp() &&\n',
+    to: '',
+    expect: 'B11',
   },
 ];
 

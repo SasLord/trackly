@@ -24,6 +24,7 @@ import { browserEnv, browserNotifyAllowed, tabTitle } from '@trackly/chat/polici
 import {
   appHasFocus,
   armPermissionPrompt,
+  isDesktopApp,
   showSystemNotification,
 } from '$lib/platform/systemNotify';
 
@@ -158,8 +159,13 @@ function start(): () => void {
       onSystem(item) {
         // [B-ENABLED-SYSTEM]
         if (!prefs.notifEnabled) return;
-        // [B-SECURE-GATE]
-        if (!browserNotifyAllowed({ ...browserEnv(), focused: chatScreenFocused() })) return;
+        // [B-SECURE-GATE] Браузер: HTTPS/localhost, разрешение Notification, вкладка без фокуса.
+        // Десктоп Trackly: разрешение плагина проверяет showSystemNotification (U-WR-08).
+        if (
+          !isDesktopApp() &&
+          !browserNotifyAllowed({ ...browserEnv(), focused: chatScreenFocused() })
+        )
+          return;
         const t = systemText(item);
         const id = targetConv(item);
         void showSystemNotification(t.title, t.body, {
