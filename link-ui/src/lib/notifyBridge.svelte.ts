@@ -6,14 +6,10 @@
 // Таймеров нет: скрытая страница троттлит их, решения идут по событиям. Тексты не логируются,
 // ошибки команд тихие (следующий кадр или ресинк повторит).
 import { listen } from '@tauri-apps/api/event';
-import { getCurrentWindow } from '@tauri-apps/api/window';
 import { themeStore } from '@trackly/kit/stores/theme.svelte';
 import { getChatHost } from '@trackly/chat/host';
 import { playNotifySound, setNativeFallback } from '@trackly/chat/soundPlayer';
-import {
-  chatConversations,
-  upsertConversation,
-} from '@trackly/chat/stores/conversations.svelte';
+import { chatConversations, upsertConversation } from '@trackly/chat/stores/conversations.svelte';
 import {
   dismissNotify,
   getNotifyStack,
@@ -24,13 +20,7 @@ import {
 import { systemText, type NotifyItem } from '@trackly/chat/policies/notifyCards';
 import { DEFAULT_PREFS, type LinkPrefs } from '@trackly/link-design/prefs';
 import { linkPrefs } from './linkPrefs';
-import {
-  notifyState,
-  playSoundNative,
-  setLook,
-  setUnread,
-  systemNotify,
-} from './linkApi';
+import { notifyState, playSoundNative, setLook, setUnread, systemNotify } from './linkApi';
 
 /** Внутренние тосты в углу окна Link (читает ChatView через NotifyToastHost). */
 export const toastView = $state({
@@ -42,7 +32,9 @@ export const toastView = $state({
 
 const SYSTEM_KEYS_MAX = 50;
 
-function setToast(v: Pick<NotifierView, 'visible' | 'moreCount' | 'moreLabel'> & { mode: 'timed' | 'sticky' }) {
+function setToast(
+  v: Pick<NotifierView, 'visible' | 'moreCount' | 'moreLabel'> & { mode: 'timed' | 'sticky' },
+) {
   toastView.visible = v.visible;
   toastView.moreCount = v.moreCount;
   toastView.moreLabel = v.moreLabel;
@@ -69,8 +61,7 @@ export function startNotifyBridge(openConversation: (convId: number) => void): (
   const offs: Array<() => void> = [];
   const systemKeys = new Map<string, number>();
 
-  const readFocus = (): boolean =>
-    document.visibilityState === 'visible' && document.hasFocus();
+  const readFocus = (): boolean => document.visibilityState === 'visible' && document.hasFocus();
 
   function hidePopup(): void {
     if (!popupShown) return;
@@ -238,16 +229,6 @@ export function startNotifyBridge(openConversation: (convId: number) => void): (
     window.removeEventListener('blur', onDomFocus);
     document.removeEventListener('visibilitychange', onDomFocus);
   });
-  if ('__TAURI_INTERNALS__' in window) {
-    void getCurrentWindow()
-      .onFocusChanged((e) => onFocusState(e.payload))
-      .then((un) => {
-        if (stopped) un();
-        else offs.push(un);
-      })
-      .catch(() => {});
-  }
-
   return () => {
     if (stopped) return;
     stopped = true;

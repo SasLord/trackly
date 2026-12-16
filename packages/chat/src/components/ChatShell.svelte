@@ -192,6 +192,14 @@
     if (id === selectedId) closeSelected();
   }
 
+  /** Открыть беседу по id снаружи (щелчок по карточке уведомления Link); уже открытая — без перезагрузки. */
+  export function openById(id: number): void {
+    closeCompose();
+    const ready = feedReady && !openFailed;
+    if (id === selectedId && ready) return;
+    void select(id);
+  }
+
   function retryOpen(): void {
     if (selectedId !== null) void select(selectedId);
   }

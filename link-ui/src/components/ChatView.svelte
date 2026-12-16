@@ -4,11 +4,18 @@
   import { onDestroy, onMount } from 'svelte';
   import { connectWs } from '@trackly/transport/ws';
   import ChatShell from '@trackly/chat/components/ChatShell.svelte';
+  import NotifyToastHost from '@trackly/chat/components/NotifyToastHost.svelte';
+  import { dismissNotify } from '@trackly/chat/stores/notifier.svelte';
+  import { startNotifyBridge, toastView } from '../lib/notifyBridge.svelte';
 
   let release: (() => void) | null = null;
   let destroyed = false;
+  let shell: ChatShell | null = $state(null);
+  let stopBridge: (() => void) | null = null;
 
   onMount(() => {
+    // Уведомления: тосты, окно, системные уведомления, звук и трей (ALR-01).
+    stopBridge = startNotifyBridge((id) => shell?.openById(id));
     void connectWs().then((rel) => {
       if (destroyed) rel();
       else release = rel;
@@ -18,12 +25,22 @@
   onDestroy(() => {
     destroyed = true;
     release?.();
+    stopBridge?.();
   });
 </script>
 
 <div class="chat-view">
-  <ChatShell />
+  <ChatShell bind:this={shell} />
 </div>
+<NotifyToastHost
+  view={toastView}
+  onOpen={(it) => {
+    const id = it.kind === 'summary' ? (it.summary?.targetConvId ?? null) : it.convId;
+    if (id !== null) shell?.openById(id);
+    dismissNotify(it.key);
+  }}
+  onClose={(it) => dismissNotify(it.key)}
+/>
 
 <style lang="scss">
   .chat-view {

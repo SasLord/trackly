@@ -1,0 +1,247 @@
+#!/usr/bin/env node
+// [check-link-notify] Статический гейт окна уведомления Link (фаза 51, план 20).
+//
+// Зачем: svelte-check и vite build не видят, что окно уведомления осталось без доступа к
+// серверу, что в мосте нет таймеров (скрытая страница их троттлит) и что запасной нативный
+// звук подключён. Комментарии вырезаются перед проверкой.
+//
+// Правила:
+//   [N1] notify.html существует и подключён в vite.config.ts как вход сборки;
+//   [N2] в link-ui/src/notify нет link_api, fetch(, {@html, innerHTML;
+//   [N3] notifyBridge.svelte.ts не содержит setInterval и setTimeout;
+//   [N4] capabilities/notify.json: разрешения ровно ["core:default"];
+//   [N5] tauri.conf.json: у окна main additionalBrowserArgs содержит autoplay-policy;
+//   [N6] ChatView.svelte запускает startNotifyBridge(;
+//   [N7] notifyBridge содержит setNativeFallback(playSoundNative) (запасной звук подключён).
+// Отсутствие файла — нарушение, не SKIP.
+//
+// Usage:
+//   node scripts/check-link-notify.mjs [--root=<копия>]
+//   node scripts/check-link-notify.mjs --selftest
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const REPO = path.resolve(path.dirname(__filename), '..', '..');
+
+export function stripComments(text) {
+  return text
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+}
+
+const FILES = {
+  html: 'link-ui/notify.html',
+  vite: 'link-ui/vite.config.ts',
+  notifyDir: 'link-ui/src/notify',
+  app: 'link-ui/src/notify/NotifyApp.svelte',
+  bridge: 'link-ui/src/lib/notifyBridge.svelte.ts',
+  capability: 'crates/link-app/capabilities/notify.json',
+  conf: 'crates/link-app/tauri.conf.json',
+  chatView: 'link-ui/src/components/ChatView.svelte',
+};
+
+export function check(root) {
+  const violations = [];
+  let checks = 0;
+  const need = (ok, msg) => {
+    checks++;
+    if (!ok) violations.push(msg);
+  };
+  const read = (rel, code) => {
+    const p = path.join(root, rel);
+    if (!fs.existsSync(p)) {
+      violations.push(`[${code}] нет файла ${rel}`);
+      return null;
+    }
+    return fs.readFileSync(p, 'utf8');
+  };
+
+  // N1
+  const html = read(FILES.html, 'N1');
+  const vite = read(FILES.vite, 'N1');
+  if (html !== null && vite !== null) {
+    const v = stripComments(vite);
+    need(
+      /notify\s*:[^\n]*notify\.html/.test(v),
+      '[N1] notify.html не подключён входом в vite.config.ts',
+    );
+    need(
+      /\/src\/notify\/main\.ts/.test(html),
+      '[N1] notify.html не подключает /src/notify/main.ts',
+    );
+  }
+
+  // N2
+  const dir = path.join(root, FILES.notifyDir);
+  if (!fs.existsSync(dir)) violations.push(`[N2] нет каталога ${FILES.notifyDir}`);
+  else {
+    const walk = (d) =>
+      fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => {
+        const p = path.join(d, e.name);
+        return e.isDirectory() ? walk(p) : [p];
+      });
+    for (const f of walk(dir)) {
+      if (!/\.(svelte|ts)$/.test(f)) continue;
+      const t = stripComments(fs.readFileSync(f, 'utf8'));
+      for (const re of [/link_api/, /\bfetch\s*\(/, /\{@html/, /innerHTML/]) {
+        need(!re.test(t), `[N2] ${path.relative(root, f)}: запрещённая конструкция ${re.source}`);
+      }
+    }
+  }
+  const app = read(FILES.app, 'N2');
+  void app;
+
+  // N3, N7
+  const bridgeRaw = read(FILES.bridge, 'N3');
+  if (bridgeRaw !== null) {
+    const b = stripComments(bridgeRaw);
+    need(!/\bsetInterval\b/.test(b), '[N3] notifyBridge содержит setInterval');
+    need(!/\bsetTimeout\b/.test(b), '[N3] notifyBridge содержит setTimeout');
+    need(
+      /setNativeFallback\(\s*playSoundNative\s*\)/.test(b),
+      '[N7] notifyBridge не подключает setNativeFallback(playSoundNative)',
+    );
+  }
+
+  // N4
+  const capRaw = read(FILES.capability, 'N4');
+  if (capRaw !== null) {
+    try {
+      const cap = JSON.parse(capRaw);
+      const perms = cap.permissions;
+      need(
+        Array.isArray(perms) && perms.length === 1 && perms[0] === 'core:default',
+        '[N4] capabilities/notify.json: разрешения должны быть ровно ["core:default"]',
+      );
+    } catch {
+      violations.push('[N4] capabilities/notify.json не разобрался как JSON');
+    }
+  }
+
+  // N5
+  const confRaw = read(FILES.conf, 'N5');
+  if (confRaw !== null) {
+    try {
+      const conf = JSON.parse(confRaw);
+      const wins = conf?.app?.windows ?? [];
+      const main = wins.find((w) => w.label === 'main');
+      need(
+        !!main && /autoplay-policy/.test(main.additionalBrowserArgs ?? ''),
+        '[N5] tauri.conf.json: у окна main нет autoplay-policy в additionalBrowserArgs',
+      );
+    } catch {
+      violations.push('[N5] tauri.conf.json не разобрался как JSON');
+    }
+  }
+
+  // N6
+  const cv = read(FILES.chatView, 'N6');
+  if (cv !== null) {
+    need(
+      /startNotifyBridge\s*\(/.test(stripComments(cv)),
+      '[N6] ChatView не запускает startNotifyBridge(',
+    );
+  }
+  return { violations, checks };
+}
+
+function copyTree(root) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'link-notify-'));
+  for (const rel of [
+    FILES.html,
+    FILES.vite,
+    FILES.notifyDir,
+    FILES.bridge,
+    FILES.capability,
+    FILES.conf,
+    FILES.chatView,
+  ]) {
+    const to = path.join(tmp, rel);
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.cpSync(path.join(root, rel), to, { recursive: true });
+  }
+  return tmp;
+}
+
+function selftest() {
+  const base = check(REPO);
+  if (base.violations.length) {
+    console.error(
+      '[check-link-notify] selftest: чистое дерево красное:\n' + base.violations.join('\n'),
+    );
+    process.exit(1);
+  }
+  const mutants = [
+    // [код, файл, что заменить, на что]; якорь обязан быть уникальным
+    [
+      'N1',
+      FILES.vite,
+      "notify: fileURLToPath(new URL('./notify.html'",
+      "notifyX: fileURLToPath(new URL('./notify.html'",
+    ],
+    ['N2', FILES.app, '<div class="field">', '{@html x}<div class="field">'],
+    ['N2', FILES.app, '<div class="field">', '<div class="field" data-x={fetch("/a")}>'],
+    [
+      'N3',
+      FILES.bridge,
+      'const SYSTEM_KEYS_MAX = 50;',
+      'const SYSTEM_KEYS_MAX = 50;\nsetInterval(() => {}, 1);',
+    ],
+    [
+      'N3',
+      FILES.bridge,
+      'const SYSTEM_KEYS_MAX = 50;',
+      'const SYSTEM_KEYS_MAX = 50;\nsetTimeout(() => {}, 1);',
+    ],
+    ['N4', FILES.capability, '"core:default"', '"core:default", "core:window:default"'],
+    ['N5', FILES.conf, '--autoplay-policy=no-user-gesture-required', '--no-autoplay'],
+    ['N6', FILES.chatView, 'startNotifyBridge((id)', 'noop((id)'],
+    ['N7', FILES.bridge, 'setNativeFallback(playSoundNative);', 'void 0;'],
+  ];
+  let bad = 0;
+  for (const [code, rel, from, to] of mutants) {
+    const tmp = copyTree(REPO);
+    const p = path.join(tmp, rel);
+    const src = fs.readFileSync(p, 'utf8');
+    const n = src.split(from).length - 1;
+    if (n !== 1) {
+      console.error(`  ANCHOR ${rel}: «${from}» встречается ${n} раз (нужно ровно 1)`);
+      bad++;
+      fs.rmSync(tmp, { recursive: true, force: true });
+      continue;
+    }
+    fs.writeFileSync(
+      p,
+      src.replace(from, () => to),
+    );
+    const hit = check(tmp).violations.some((v) => v.startsWith(`[${code}]`));
+    console.log(
+      `  ${hit ? 'ok  ' : 'FAIL'} мутант [${code}] ${path.basename(rel)}: «${from.trim()}»`,
+    );
+    if (!hit) bad++;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+  if (bad) {
+    console.error(`[check-link-notify] selftest: провалов ${bad}`);
+    process.exit(1);
+  }
+  console.log('[check-link-notify] selftest: все мутанты пойманы');
+}
+
+if (process.argv[1] === __filename) {
+  if (process.argv.includes('--selftest')) selftest();
+  else {
+    const arg = process.argv.find((a) => a.startsWith('--root='));
+    const { violations, checks } = check(arg ? path.resolve(arg.slice(7)) : REPO);
+    if (violations.length) {
+      console.error('[check-link-notify] FAIL\n' + violations.join('\n'));
+      process.exit(1);
+    }
+    console.log(`[check-link-notify] PASS (проверено признаков: ${checks})`);
+  }
+}
