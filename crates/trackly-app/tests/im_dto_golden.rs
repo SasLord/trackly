@@ -150,6 +150,7 @@ fn conversation_with_pinned_message_serializes_as_fixture() {
             author_full_name: Some("Иванов И.И.".into()),
             preview: "Из другой беседы".into(),
         }),
+        muted: false,
     };
     assert_eq!(
         serde_json::to_value(conv).unwrap(),

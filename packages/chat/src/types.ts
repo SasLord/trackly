@@ -44,6 +44,8 @@ export interface ImConversation {
   memberNames: string[];
   /** Закреплённое сообщение беседы (план закрепа); null/нет — не закреплено. */
   pinnedMessage?: ImPinnedMessage | null;
+  /** Беседа заглушена самим пользователем (бессрочно, Phase 51 D-01). */
+  muted?: boolean;
 }
 
 /** Агрегат реакций на сообщение: `mine` — ставил ли её читатель. */

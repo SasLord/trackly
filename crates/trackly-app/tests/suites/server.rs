@@ -45,6 +45,8 @@ mod im_membership;
 mod im_message_info;
 #[path = "../im_message_pin.rs"]
 mod im_message_pin;
+#[path = "../im_mute.rs"]
+mod im_mute;
 #[path = "../im_people.rs"]
 mod im_people;
 #[path = "../im_pins.rs"]

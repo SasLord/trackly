@@ -385,7 +385,7 @@ async fn prefs_and_hide_signal_owner_only() {
                 &ident(w.a, Role::Employee),
                 &trackly_app::dto::im::LinkPrefsSetRequestDto {
                     direction: Some("V".to_string()),
-                    icon: None,
+                    ..Default::default()
                 },
             )
             .await
@@ -409,6 +409,21 @@ async fn prefs_and_hide_signal_owner_only() {
         assert_eq!(v["type"], "im_state_changed", "{raw}");
         assert_eq!(v["scope"], "list", "{raw}");
         assert_eq!(v["conversationId"], w.conv1, "{raw}");
+        // Заглушение: кадр scope=mute получают оба места A, B (участник той же беседы) — нет.
+        let (st, body) = im_support::http::post(
+            &w.ctx,
+            "im_mute",
+            &w.ck_a,
+            serde_json::json!({"conversationId": w.conv1, "muted": true}),
+        )
+        .await;
+        assert_eq!(st, axum::http::StatusCode::OK, "{body}");
+        for (who, ws) in [("a1", &mut a1), ("a2", &mut a2)] {
+            let (raw, v) = frame(ws, who).await;
+            assert_eq!(v["type"], "im_state_changed", "{who}: {raw}");
+            assert_eq!(v["scope"], "mute", "{who}: {raw}");
+            assert_eq!(v["conversationId"], w.conv1, "{who}: {raw}");
+        }
         // Контроль для A: следующий кадр — сообщение, а не чужое скрытие.
         w.ctx
             .im

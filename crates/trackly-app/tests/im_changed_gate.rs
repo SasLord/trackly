@@ -116,6 +116,11 @@ const VERDICTS: &[(&str, bool, &str)] = &[
         "скрытие беседы вышедшим: сигнал im_state_changed scope=list самому пользователю, только при реальной метке",
     ),
     (
+        "mute",
+        true,
+        "заглушение: сигнал im_state_changed scope=mute только самому пользователю, после коммита",
+    ),
+    (
         "mark_read",
         true,
         "курсор прочтения: сигнал im_state_changed только при реальном продвижении, после коммита",
@@ -143,6 +148,7 @@ const OPS_MUTATORS: &[&str] = &[
     "prefs_set_on",
     "emoji_use_on",
     "hide_on",
+    "mute_set_on",
     "edit_message_on",
     "delete_message_on",
     "react_on",
@@ -165,6 +171,7 @@ const OPS_CALL_SITES: &[(&str, &str)] = &[
     ("trackly-app/src/services/im_service.rs", "link_prefs_set"),
     ("trackly-app/src/services/im_service.rs", "emoji_use"),
     ("trackly-app/src/services/im_service.rs", "hide"),
+    ("trackly-app/src/services/im_service.rs", "mute"),
     ("trackly-app/src/services/im_service.rs", "send_request"),
     ("trackly-app/src/services/im_service.rs", "edit"),
     ("trackly-app/src/services/im_service.rs", "delete"),
@@ -731,7 +738,7 @@ fn gate_changed_inventory_is_not_vacuous() {
         }
     }
     assert_eq!(owners.len(), VERDICTS.len(), "{owners:?}");
-    assert_eq!(VERDICTS.iter().filter(|(_, p, _)| *p).count(), 15);
+    assert_eq!(VERDICTS.iter().filter(|(_, p, _)| *p).count(), 16);
     assert!(VERDICTS.iter().all(|(_, _, why)| !why.trim().is_empty()));
 }
 

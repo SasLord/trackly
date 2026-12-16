@@ -11,6 +11,15 @@ mod im_support;
 use im_support::http::post;
 use im_support::{build_ctx, cookie, cookie_without_user, seed_user};
 
+/// Полный ответ link_prefs_get: оформление, тема и настройки уведомлений (D-19/D-20).
+fn prefs(direction: &str, icon: i64) -> serde_json::Value {
+    json!({
+        "direction": direction, "icon": icon, "theme": "system",
+        "notifEnabled": true, "notifKind": "own", "notifMode": "timed",
+        "notifSound": true, "notifReactions": true
+    })
+}
+
 struct World {
     ctx: AppCtx,
     _dir: tempfile::TempDir,
@@ -35,7 +44,7 @@ async fn link_prefs_get_defaults_without_row() {
     let w = world().await;
     let (st, body) = post(&w.ctx, "link_prefs_get", &w.ck_a, json!({})).await;
     assert_eq!(st, StatusCode::OK, "{body}");
-    assert_eq!(body, json!({"direction": "A", "icon": 3}));
+    assert_eq!(body, prefs("A", 3));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -44,11 +53,11 @@ async fn link_prefs_set_is_partial() {
     let (st, body) = post(&w.ctx, "link_prefs_set", &w.ck_a, json!({"direction": "V"})).await;
     assert_eq!(st, StatusCode::OK, "{body}");
     let (_, got) = post(&w.ctx, "link_prefs_get", &w.ck_a, json!({})).await;
-    assert_eq!(got, json!({"direction": "V", "icon": 3}));
+    assert_eq!(got, prefs("V", 3));
     let (st, body) = post(&w.ctx, "link_prefs_set", &w.ck_a, json!({"icon": 2})).await;
     assert_eq!(st, StatusCode::OK, "{body}");
     let (_, got) = post(&w.ctx, "link_prefs_get", &w.ck_a, json!({})).await;
-    assert_eq!(got, json!({"direction": "V", "icon": 2}));
+    assert_eq!(got, prefs("V", 2));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -64,7 +73,7 @@ async fn link_prefs_set_rejects_values_outside_whitelist() {
         assert_eq!(st, StatusCode::BAD_REQUEST, "{bad}: {body}");
     }
     let (_, got) = post(&w.ctx, "link_prefs_get", &w.ck_a, json!({})).await;
-    assert_eq!(got, json!({"direction": "A", "icon": 3}));
+    assert_eq!(got, prefs("A", 3));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -80,8 +89,8 @@ async fn link_prefs_are_per_user_and_user_id_in_body_is_ignored() {
     assert_eq!(st, StatusCode::OK, "{body}");
     let (_, a) = post(&w.ctx, "link_prefs_get", &w.ck_a, json!({})).await;
     let (_, b) = post(&w.ctx, "link_prefs_get", &w.ck_b, json!({})).await;
-    assert_eq!(a, json!({"direction": "B", "icon": 1}));
-    assert_eq!(b, json!({"direction": "A", "icon": 3}));
+    assert_eq!(a, prefs("B", 1));
+    assert_eq!(b, prefs("A", 3));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -101,4 +110,46 @@ async fn link_prefs_forbidden_without_user_id() {
         let (st, body) = post(&w.ctx, name, &ck, json!({"icon": 1})).await;
         assert_eq!(st, StatusCode::FORBIDDEN, "{name}: {body}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn link_prefs_extended_fields_partial_and_whitelisted() {
+    let w = world().await;
+    let (st, body) = post(
+        &w.ctx,
+        "link_prefs_set",
+        &w.ck_a,
+        json!({"theme": "dark", "notifSound": false, "notifMode": "sticky"}),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    let (_, got) = post(&w.ctx, "link_prefs_get", &w.ck_a, json!({})).await;
+    let mut want = prefs("A", 3);
+    want["theme"] = json!("dark");
+    want["notifSound"] = json!(false);
+    want["notifMode"] = json!("sticky");
+    assert_eq!(got, want);
+    // второй частичный запрос не затирает прежнее
+    let (st, _) = post(
+        &w.ctx,
+        "link_prefs_set",
+        &w.ck_a,
+        json!({"notifEnabled": false}),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let (_, got) = post(&w.ctx, "link_prefs_get", &w.ck_a, json!({})).await;
+    want["notifEnabled"] = json!(false);
+    assert_eq!(got, want);
+    for bad in [
+        json!({"theme": "red"}),
+        json!({"notifKind": "all"}),
+        json!({"notifMode": "never"}),
+    ] {
+        let (st, body) = post(&w.ctx, "link_prefs_set", &w.ck_a, bad.clone()).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{bad}: {body}");
+    }
+    // у другого пользователя умолчания
+    let (_, b) = post(&w.ctx, "link_prefs_get", &w.ck_b, json!({})).await;
+    assert_eq!(b, prefs("A", 3));
 }
