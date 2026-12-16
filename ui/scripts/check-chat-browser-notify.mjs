@@ -16,7 +16,9 @@
 //   [B7]  заглушённая беседа без упоминания — тишина; упоминание — уведомление;
 //   [B8]  notifEnabled=false — ни тоста, ни уведомления, ни звука; заголовок показывает число;
 //   [B9]  stopBrowserNotify возвращает исходный заголовок;
-//   [B10] отказ воспроизведения звука не бросает наружу.
+//   [B10] отказ воспроизведения звука не бросает наружу;
+//   [B12] вкладка в фокусе на другом экране — уведомление браузера вместо невидимой стопки; уход с
+//         экрана чата снимает стопку; при notifEnabled=false стопка не копится (B8) (U-WR-07).
 //
 // Usage: node scripts/check-chat-browser-notify.mjs [--selftest]
 
@@ -140,6 +142,8 @@ async function runCases(overrides) {
   const nb = await import(pkgUrl('chat', 'policies/notifyBrowser.ts'));
   const cards = await import(pkgUrl('chat', 'policies/notifyCards.ts'));
   const bridge = await import(srcUrl(BN));
+  const nf = await import(pkgUrl('chat', 'stores/notifier.svelte.ts'));
+  let offScreen = null;
   sound.setSoundUrls({ normal: 'n.wav', call: 'c.wav' });
 
   const bad = [];
@@ -176,7 +180,9 @@ async function runCases(overrides) {
   expect('B2', !nb.browserNotifyAllowed({ ...ok, supported: false }), 'нет Notification API');
 
   // Один прогон: перезапуск моста с нужными настройками и окружением.
-  const fresh = async (list, { prefs = {}, secure = true, focus = true } = {}) => {
+  const fresh = async (list, { prefs = {}, secure = true, focus = true, screen = true } = {}) => {
+    offScreen?.();
+    offScreen = null;
     bridge.stopBrowserNotify();
     scoped.resetUserScoped();
     H.clock += 10_000;
@@ -191,6 +197,8 @@ async function runCases(overrides) {
     cs.chatConversations.list = list;
     cs.chatConversations.loaded = true;
     bridge.startBrowserNotify();
+    // Экран чата смонтирован: он регистрирует открытие беседы (ChatScreen.svelte).
+    if (screen) offScreen = bridge.registerOpenHandler(() => {});
     await settle();
     quiet();
   };
@@ -285,6 +293,11 @@ async function runCases(overrides) {
   });
   await newMessage(conv(1, { unreadCount: 2 }));
   expect('B8', toasts() === 0, `тост при notifEnabled=false: ${toasts()}`);
+  expect(
+    'B8',
+    nf.getNotifyStack().length === 0,
+    `стопка копится при notifEnabled=false: ${nf.getNotifyStack().length}`,
+  );
   expect('B8', H.audio.length === 0, `звук при notifEnabled=false: ${H.audio}`);
   expect(
     'B8',
@@ -311,6 +324,27 @@ async function runCases(overrides) {
   expect('B10', !threw, 'отказ воспроизведения звука выбросил исключение');
   expect('B10', toasts() === 1, `тост не показан при отказе звука: ${toasts()}`);
 
+  // B12: вкладка в фокусе, но открыт другой экран (нет NotifyToastHost) — уведомление браузера,
+  // а не невидимая стопка; уход с экрана чата снимает стопку (U-WR-07).
+  await fresh([conv(1), conv(2)], { focus: true, screen: false });
+  await newMessage();
+  expect(
+    'B12',
+    nf.getNotifyStack().length === 0,
+    `стопка без экрана чата: ${nf.getNotifyStack().length}`,
+  );
+  expect('B12', H.sys.length === 1, `уведомление вне экрана чата: ${H.sys.length}`);
+  await fresh([conv(1), conv(2)], { focus: true });
+  await newMessage();
+  expect('B12', toasts() === 1, `тост на экране чата: ${toasts()}`);
+  offScreen?.();
+  offScreen = null;
+  expect(
+    'B12',
+    nf.getNotifyStack().length === 0 && toasts() === 0,
+    `уход с экрана чата не снял стопку: ${nf.getNotifyStack().length}`,
+  );
+
   // B9: остановка возвращает заголовок.
   await fresh([conv(1, { unreadCount: 1 }), conv(2)], { focus: true });
   expect(
@@ -333,7 +367,7 @@ const MUTANTS = [
   {
     name: 'фокус читается по document.hidden',
     file: BN,
-    from: 'windowFocused: () => appHasFocus(),',
+    from: 'windowFocused: () => chatScreenFocused(),',
     to: 'windowFocused: () => !document.hidden,',
     expect: 'B3',
   },
@@ -368,12 +402,14 @@ const MUTANTS = [
   {
     name: 'мост не проверяет допуск браузера',
     file: BN,
-    from: '        if (!browserNotifyAllowed({ ...browserEnv(), focused: appHasFocus() })) return;\n',
+    from: '        if (!browserNotifyAllowed({ ...browserEnv(), focused: chatScreenFocused() })) return;\n',
     to: '',
     expect: 'B6',
   },
   {
     name: 'проверка notifEnabled звука переставлена после вызова',
+    equivalent: true,
+    reason: 'второй слой: уведомитель с enabled=false звука не заказывает (U-WR-07)',
     file: BN,
     edits: [
       ['        // [B-ENABLED-SOUND]\n        if (!prefs.notifEnabled) return;\n', ''],
@@ -386,6 +422,8 @@ const MUTANTS = [
   },
   {
     name: 'проверка notifEnabled снята у системного уведомления',
+    equivalent: true,
+    reason: 'второй слой: уведомитель с enabled=false системное не заказывает (U-WR-07)',
     file: BN,
     from: '        // [B-ENABLED-SYSTEM]\n        if (!prefs.notifEnabled) return;\n',
     to: '',
@@ -393,6 +431,8 @@ const MUTANTS = [
   },
   {
     name: 'тост показывается при выключенных уведомлениях',
+    equivalent: true,
+    reason: 'второй слой: уведомитель с enabled=false стопку не копит (U-WR-07)',
     file: BN,
     from: 'if (!v || !prefs.notifEnabled || v.visible.length === 0) {',
     to: 'if (!v || v.visible.length === 0) {',
@@ -404,6 +444,27 @@ const MUTANTS = [
     from: "    if (typeof document !== 'undefined') document.title = baseTitle;\n  };",
     to: '  };',
     expect: 'B9',
+  },
+  {
+    name: 'уведомитель копит стопку при выключенных уведомлениях (U-WR-07)',
+    file: BN,
+    from: '      enabled: prefs.notifEnabled,',
+    to: '      enabled: true,',
+    expect: 'B8',
+  },
+  {
+    name: 'тост без экрана чата (U-WR-07)',
+    file: BN,
+    from: '  return appHasFocus() && openHandler !== null;',
+    to: '  return appHasFocus();',
+    expect: 'B12',
+  },
+  {
+    name: 'уход с экрана чата не снимает стопку',
+    file: BN,
+    from: '    for (const it of getNotifyStack()) dismissNotify(it.key);\n',
+    to: '',
+    expect: 'B12',
   },
 ];
 

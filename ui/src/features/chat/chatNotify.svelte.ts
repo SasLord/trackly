@@ -6,7 +6,7 @@
 // уведомление браузера (Notification API) и звук. Вид «своё окно Link» к браузеру не применяется.
 //
 // Фокус — document.hasFocus() через appHasFocus(), НЕ document.hidden: при переключении между
-// приложениями hidden остаётся false. По HTTP и без разрешения Notification API не вызывается
+// приложениями hidden остаётся false. Тост — только при открытом экране чата (chatScreenFocused). По HTTP и без разрешения Notification API не вызывается
 // вовсе: остаются счётчик и тосты. Тексты сообщений не логируются, ошибки тихие.
 import { apiCall } from '@trackly/transport/client';
 import { DEFAULT_PREFS, normalizePrefs, type LinkPrefs } from '@trackly/link-design/prefs';
@@ -14,6 +14,7 @@ import { playNotifySound } from '@trackly/chat/soundPlayer';
 import { chatConversations, onPrefsSignal } from '@trackly/chat/stores/conversations.svelte';
 import {
   dismissNotify,
+  getNotifyStack,
   removeNotifyForConversation,
   startNotifier,
   type NotifierView,
@@ -47,7 +48,12 @@ export function requestOpenConversation(convId: number): void {
   else pendingOpen = convId;
 }
 
-/** Экран чата регистрирует открытие беседы и забирает отложенную просьбу; возвращает отписку. */
+/**
+ * Экран чата регистрирует открытие беседы и забирает отложенную просьбу; возвращает отписку.
+ * Зарегистрированный обработчик = экран чата смонтирован: только тогда есть NotifyToastHost и
+ * таймеры карточек. При уходе с экрана стопка снимается — иначе карточки без таймеров копились бы
+ * и всплывали разом при возврате (U-WR-07); непрочитанное остаётся в счётчиках.
+ */
 export function registerOpenHandler(fn: (convId: number) => void): () => void {
   openHandler = fn;
   if (pendingOpen !== null) {
@@ -56,8 +62,19 @@ export function registerOpenHandler(fn: (convId: number) => void): () => void {
     fn(id);
   }
   return () => {
-    if (openHandler === fn) openHandler = null;
+    if (openHandler !== fn) return;
+    openHandler = null;
+    for (const it of getNotifyStack()) dismissNotify(it.key);
   };
+}
+
+/**
+ * Тост виден, только когда вкладка в фокусе И открыт экран чата (на нём NotifyToastHost). Вкладка
+ * в фокусе на другом экране — для уведомителя «не в фокусе»: событие идёт системным каналом, а не
+ * в невидимую стопку (U-WR-07).
+ */
+function chatScreenFocused(): boolean {
+  return appHasFocus() && openHandler !== null;
 }
 
 /** Беседа, к которой относится карточка (для сводки по одной беседе — её цель). */
@@ -110,7 +127,7 @@ function start(): () => void {
   }
 
   function onFocusChange(): void {
-    if (stopped || !appHasFocus()) return;
+    if (stopped || !chatScreenFocused()) return;
     const open = chatConversations.openId;
     if (open !== null) removeNotifyForConversation(open);
   }
@@ -121,16 +138,17 @@ function start(): () => void {
 
   const stopNotifier = startNotifier({
     // Принудительно kind 'system': без фокуса решение уходит в onSystem, в фокусе — в тост.
-    // enabled проходит насквозь: включённость проверяют сами приёмники (см. routeView).
+    // enabled — из настроек: при выключенных уведомлениях уведомитель стопку не копит (U-WR-07);
+    // приёмники проверяют его ещё раз в момент показа (звук догонки играет позже решения).
     getPrefs: () => ({
-      enabled: true,
+      enabled: prefs.notifEnabled,
       kind: 'system',
       mode: prefs.notifMode,
       sound: prefs.notifSound,
       reactions: prefs.notifReactions,
     }),
     // [B-FOCUS-SOURCE]
-    windowFocused: () => appHasFocus(),
+    windowFocused: () => chatScreenFocused(),
     now: () => Date.now(),
     sinks: {
       onStack(view) {
@@ -141,7 +159,7 @@ function start(): () => void {
         // [B-ENABLED-SYSTEM]
         if (!prefs.notifEnabled) return;
         // [B-SECURE-GATE]
-        if (!browserNotifyAllowed({ ...browserEnv(), focused: appHasFocus() })) return;
+        if (!browserNotifyAllowed({ ...browserEnv(), focused: chatScreenFocused() })) return;
         const t = systemText(item);
         const id = targetConv(item);
         void showSystemNotification(t.title, t.body, {
