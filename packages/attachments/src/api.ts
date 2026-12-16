@@ -10,6 +10,7 @@
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { apiCall } from '@trackly/transport/client';
 import { parseAppError } from '@trackly/transport/errors';
+import { fileUrlOverride, uploadCommand } from './host';
 import type {
   AttachmentHistoryEventDto,
   AttachmentLimitDto,
@@ -45,6 +46,8 @@ export const attachments = {
 
 /** URL файла или миниатюры; работает в `<img>`/`<iframe>` обоих режимов. */
 export function attachmentUrl(id: number, kind: AttachmentKind): string {
+  const overridden = fileUrlOverride(id, kind);
+  if (overridden !== null) return overridden;
   if (inTauri()) {
     // convertFileSrc кодирует аргумент через encodeURIComponent: "12/thumb"
     // превратился бы в "12%2Fthumb", и строгий parse_uri ответил бы 404 (G1).
@@ -96,7 +99,7 @@ export async function uploadAttachment(
     if (inTauri()) {
       const { invoke } = await import('@tauri-apps/api/core');
       const bytes = new Uint8Array(await file.arrayBuffer());
-      return await invoke<AttachmentUploadDto>('attachments_upload', bytes, {
+      return await invoke<AttachmentUploadDto>(uploadCommand(), bytes, {
         headers: {
           'x-att-parent-kind': parentKind,
           'x-att-parent-id': String(parentId),
