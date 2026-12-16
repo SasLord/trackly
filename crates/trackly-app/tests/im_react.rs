@@ -386,3 +386,39 @@ async fn im_react_message_delete_erases_reactions() {
         assert_eq!(emojis(&m), vec![]);
     })
 }
+
+/// S-WR-03: реакция - только эмодзи из набора чата. Произвольный текст отклоняется
+/// и не попадает ни в чипы, ни (через реакцию) в «Часто используемые»; `👍` и `👍` с U+FE0F - одна и
+/// та же реакция (один чип, повтор не бампит rev), хранится каноническая форма набора.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn im_react_text_is_rejected_and_variation_selector_is_one_reaction() {
+    timed!(async {
+        let w = world().await;
+        let mid = send(&w, &w.ck_i, "r-0031", "привет").await;
+        for bad in ["abc", "ДУРАК", "+100500", "admin", "👍👍", "\u{FE0F}"] {
+            let (st, r) = react(&w, &w.ck_p, mid, bad, true).await;
+            assert_eq!(st, StatusCode::BAD_REQUEST, "{bad:?}: {r}");
+        }
+        assert_eq!(
+            sql_one(
+                &w,
+                "SELECT COUNT(*) FROM im_reactions WHERE message_id = ?1",
+                mid
+            )
+            .await,
+            0
+        );
+        let (st, r) = react(&w, &w.ck_p, mid, "👍", true).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        let rev = r["rev"].as_i64().unwrap();
+        let (st, r) = react(&w, &w.ck_p, mid, "👍\u{FE0F}", true).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        assert_eq!(r["rev"].as_i64().unwrap(), rev, "та же реакция: {r}");
+        assert_eq!(emojis(&r), vec![("👍".to_string(), 1, true)]);
+        // Текстовая форма сердца без U+FE0F приводится к форме набора (с U+FE0F).
+        let (st, r) = react(&w, &w.ck_p, mid, "\u{2764}", true).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        let got: Vec<String> = emojis(&r).into_iter().map(|(e, _, _)| e).collect();
+        assert_eq!(got, vec!["👍".to_string(), "\u{2764}\u{FE0F}".to_string()]);
+    })
+}

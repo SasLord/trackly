@@ -13,11 +13,11 @@ use trackly_core::auth::Role;
 use trackly_core::domain::attachments::has_thumbnail_mime;
 use trackly_core::domain::chat::normalize_text;
 use trackly_core::domain::im::{
-    body_doc_json, can_post_in, clamp_page_limit, is_valid_client_id, media_preview, member_window,
-    name_matches, read_only_reason, validate_emoji, VisibleWindow, ADD_MEMBERS_MAX_PER_OP,
-    EMPTY_DOC_JSON, FORWARD_MAX_TARGETS, IM_MAX_TEXT_CHARS, MESSAGE_INFO_ROWS_MAX,
-    PEOPLE_SEARCH_LIMIT_DEFAULT, PEOPLE_SEARCH_LIMIT_MAX, PINS_MAX, PIN_LIMIT_MESSAGE,
-    SYNC_RELOAD_THRESHOLD,
+    body_doc_json, can_post_in, canonical_emoji, clamp_page_limit, is_valid_client_id,
+    media_preview, member_window, name_matches, read_only_reason, validate_emoji, VisibleWindow,
+    ADD_MEMBERS_MAX_PER_OP, EMPTY_DOC_JSON, FORWARD_MAX_TARGETS, IM_MAX_TEXT_CHARS,
+    MESSAGE_INFO_ROWS_MAX, PEOPLE_SEARCH_LIMIT_DEFAULT, PEOPLE_SEARCH_LIMIT_MAX, PINS_MAX,
+    PIN_LIMIT_MESSAGE, SYNC_RELOAD_THRESHOLD,
 };
 use trackly_core::domain::im::{fold_name, SEARCH_MIN_CHARS, SEARCH_PAGE};
 use trackly_core::domain::im_doc::{self, relabel_mentions, validate_doc, MentionKind};
@@ -1143,10 +1143,10 @@ impl ImService {
         let Some(user_id) = caller.user_id else {
             return Err(AppError::Forbidden);
         };
-        validate_emoji(&req.emoji).map_err(|m| validation("emoji", m))?;
+        // S-WR-03: только эмодзи набора чата, в канонической форме (U+FE0F не плодит дублей).
+        let emoji = canonical_emoji(&req.emoji).map_err(|m| validation("emoji", m))?;
         let conversation_id = req.conversation_id;
         let message_id = req.message_id;
-        let emoji = req.emoji.clone();
         let present = req.present;
         let repo = self.repo.clone();
         let now = self.clock.unix_seconds();
@@ -1974,8 +1974,11 @@ impl ImService {
         let Some(user_id) = caller.user_id else {
             return Err(AppError::Forbidden);
         };
-        let emoji = req.emoji.clone();
-        validate_emoji(&emoji).map_err(|m| validation("emoji", m))?;
+        // Эмодзи набора - в канонической форме реакций (один ключ в «частых»); прочее -
+        // прежняя проверка D-12 (список личный, всем не показывается).
+        let emoji = canonical_emoji(&req.emoji)
+            .or_else(|_| validate_emoji(&req.emoji).map(|()| req.emoji.clone()))
+            .map_err(|m| validation("emoji", m))?;
         let now = self.clock.unix_seconds();
         self.writer
             .execute(move |conn| {

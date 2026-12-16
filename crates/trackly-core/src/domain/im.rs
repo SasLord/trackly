@@ -277,10 +277,33 @@ pub fn can_post_in(
     read_only_reason(left_at_utc, archived_at_utc, is_dialog, peer_active).is_none()
 }
 
-/// Проверка эмодзи (D-12): единственная реализация для реакций и «часто используемых».
-/// Отвергает пустую строку, длину свыше `MAX_EMOJI_CHARS`, разметку и управляющие
-/// символы, подмену (невидимые и bidi-символы, ZWJ вне пары пиктограмм) - та же
-/// проверка, что у узла `emoji` в `validate_doc`.
+/// Набор эмодзи чата - тот же файл данных, что у клиента
+/// (`packages/chat/src/emoji/data/emoji-ru.json`, вкомпилирован): ключ без U+FE0F ->
+/// каноническая форма набора (с U+FE0F там, где он нужен для эмодзи-представления).
+fn emoji_set() -> &'static std::collections::HashMap<String, String> {
+    static SET: std::sync::OnceLock<std::collections::HashMap<String, String>> =
+        std::sync::OnceLock::new();
+    SET.get_or_init(|| {
+        #[derive(serde::Deserialize)]
+        struct Item {
+            #[serde(rename = "char")]
+            ch: String,
+        }
+        let items: Vec<Item> = serde_json::from_str(include_str!(
+            "../../../../packages/chat/src/emoji/data/emoji-ru.json"
+        ))
+        .unwrap_or_default();
+        items
+            .into_iter()
+            .map(|i| (i.ch.replace('\u{FE0F}', ""), i.ch))
+            .collect()
+    })
+}
+
+/// Проверка эмодзи (D-12): общая для реакций и «часто используемых». Отвергает пустую
+/// строку, длину свыше `MAX_EMOJI_CHARS`, разметку и управляющие символы, подмену
+/// (невидимые и bidi-символы, ZWJ вне пары пиктограмм) - та же проверка, что у узла
+/// `emoji` в `validate_doc`. Принадлежность набору не проверяет - см. [`canonical_emoji`].
 pub fn validate_emoji(emoji: &str) -> Result<(), &'static str> {
     let n = emoji.chars().count();
     if n == 0
@@ -293,6 +316,18 @@ pub fn validate_emoji(emoji: &str) -> Result<(), &'static str> {
         return Err("Недопустимое эмодзи");
     }
     Ok(())
+}
+
+/// Реакция (S-WR-03): строка обязана пройти [`validate_emoji`] и быть одним эмодзи из
+/// набора чата - произвольный текст («ДУРАК», «+100500») всем участникам чипом не
+/// показывается. Возвращает каноническую форму набора: `👍` и `👍` с U+FE0F - одна
+/// реакция и один чип, а не две в лимите D-14.
+pub fn canonical_emoji(emoji: &str) -> Result<String, &'static str> {
+    validate_emoji(emoji)?;
+    emoji_set()
+        .get(&emoji.replace('\u{FE0F}', ""))
+        .cloned()
+        .ok_or("Недопустимое эмодзи")
 }
 
 /// Склонение существительного после числа по правилам русского языка.
@@ -346,6 +381,20 @@ mod tests {
         assert!(validate_emoji("<b>").is_err());
         assert!(validate_emoji("a\u{202E}b").is_err());
         assert!(validate_emoji(&"😀".repeat(17)).is_err());
+    }
+
+    #[test]
+    fn canonical_emoji_is_one_emoji_of_the_chat_set() {
+        assert!(super::emoji_set().len() > 100, "набор вкомпилирован");
+        for bad in ["abc", "ДУРАК", "+100500", "admin", "👍👍", "\u{FE0F}"] {
+            assert!(canonical_emoji(bad).is_err(), "{bad:?}");
+        }
+        assert_eq!(canonical_emoji("👍").unwrap(), "👍");
+        assert_eq!(canonical_emoji("👍\u{FE0F}").unwrap(), "👍");
+        assert_eq!(canonical_emoji("\u{2764}").unwrap(), "\u{2764}\u{FE0F}");
+        assert_eq!(canonical_emoji("❤️").unwrap(), "❤️");
+        // Структурная проверка D-12 (общая с «частыми») прежняя: текст ей не мешает.
+        assert!(validate_emoji("abc").is_ok());
     }
 
     use super::*;
