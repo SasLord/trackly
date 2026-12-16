@@ -4,8 +4,8 @@
 use rusqlite::Connection;
 use trackly_core::error::AppError;
 use trackly_infra::repos::im_ops::{
-    add_members_on, advance_read_on, delete_draft_on, hide_on, list_drafts_on, prefs_get_on,
-    prefs_set_on, upsert_draft_on,
+    add_members_on, advance_read_on, delete_draft_on, hide_on, list_drafts_on, mute_set_on,
+    prefs_get_on, prefs_set_on, upsert_draft_on, PrefsPatch,
 };
 use trackly_infra::repos::SqliteImRepository;
 use trackly_infra::test_support::test_db;
@@ -116,14 +116,66 @@ fn drafts_upsert_list_delete_and_isolation() {
 #[test]
 fn prefs_defaults_partial_update_and_whitelist() {
     let (conn, _d, a, _b) = room();
-    assert_eq!(prefs_get_on(&conn, a).unwrap(), ("A".to_string(), 3));
-    prefs_set_on(&conn, a, Some("B"), None, NOW).unwrap();
-    assert_eq!(prefs_get_on(&conn, a).unwrap(), ("B".to_string(), 3));
-    prefs_set_on(&conn, a, None, Some(1), NOW).unwrap();
-    assert_eq!(prefs_get_on(&conn, a).unwrap(), ("B".to_string(), 1));
-    assert!(prefs_set_on(&conn, a, Some("X"), None, NOW).is_err());
-    assert!(prefs_set_on(&conn, a, None, Some(4), NOW).is_err());
-    assert_eq!(prefs_get_on(&conn, a).unwrap(), ("B".to_string(), 1));
+    let dir_icon = |c: &Connection| {
+        let p = prefs_get_on(c, a).unwrap();
+        (p.direction, p.icon)
+    };
+    assert_eq!(dir_icon(&conn), ("A".to_string(), 3));
+    let patch = |f: &dyn Fn(&mut PrefsPatch)| {
+        let mut p = PrefsPatch::default();
+        f(&mut p);
+        p
+    };
+    prefs_set_on(&conn, a, &patch(&|p| p.direction = Some("B".into())), NOW).unwrap();
+    assert_eq!(dir_icon(&conn), ("B".to_string(), 3));
+    prefs_set_on(&conn, a, &patch(&|p| p.icon = Some(1)), NOW).unwrap();
+    assert_eq!(dir_icon(&conn), ("B".to_string(), 1));
+    assert!(prefs_set_on(&conn, a, &patch(&|p| p.direction = Some("X".into())), NOW).is_err());
+    assert!(prefs_set_on(&conn, a, &patch(&|p| p.icon = Some(4)), NOW).is_err());
+    assert!(prefs_set_on(&conn, a, &patch(&|p| p.theme = Some("red".into())), NOW).is_err());
+    assert!(prefs_set_on(&conn, a, &patch(&|p| p.notif_kind = Some("x".into())), NOW).is_err());
+    assert!(prefs_set_on(&conn, a, &patch(&|p| p.notif_mode = Some("x".into())), NOW).is_err());
+    assert_eq!(dir_icon(&conn), ("B".to_string(), 1));
+    // расширенные поля: умолчания и частичная запись
+    let d = prefs_get_on(&conn, a).unwrap();
+    assert_eq!((d.theme.as_str(), d.notif_kind.as_str()), ("system", "own"));
+    prefs_set_on(
+        &conn,
+        a,
+        &patch(&|p| {
+            p.theme = Some("dark".into());
+            p.notif_sound = Some(false);
+        }),
+        NOW,
+    )
+    .unwrap();
+    let d = prefs_get_on(&conn, a).unwrap();
+    assert_eq!(d.theme, "dark");
+    assert!(!d.notif_sound && d.notif_enabled && d.notif_reactions);
+    assert_eq!(d.direction, "B");
+}
+
+#[test]
+fn mute_sets_own_row_only_and_is_idempotent() {
+    let (conn, _d, a, b) = room();
+    let muted = |u: i64| -> i64 {
+        conn.query_row(
+            "SELECT muted FROM im_members WHERE conversation_id = 1 AND user_id = ?1",
+            [u],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(muted(a), 0);
+    mute_set_on(&conn, a, 1, true).unwrap();
+    mute_set_on(&conn, a, 1, true).unwrap();
+    assert_eq!((muted(a), muted(b)), (1, 0));
+    mute_set_on(&conn, a, 1, false).unwrap();
+    assert_eq!(muted(a), 0);
+    assert!(matches!(
+        mute_set_on(&conn, a, 999, true),
+        Err(AppError::NotFound { .. })
+    ));
 }
 
 fn hidden(conn: &Connection, u: i64) -> Option<i64> {

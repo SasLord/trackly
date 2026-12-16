@@ -809,15 +809,81 @@ pub fn list_drafts_on(conn: &Connection, user: i64) -> Result<Vec<ImDraftRow>, A
     Ok(rows)
 }
 
-/// Оформление; без строки — умолчания (`A`, 3).
-pub fn prefs_get_on(conn: &Connection, user: i64) -> Result<(String, i64), AppError> {
+/// Допустимые темы Link (D-20); те же значения, что CHECK в V068.
+pub const PREF_THEMES: [&str; 3] = ["system", "light", "dark"];
+/// Какие уведомления показывать (D-19).
+pub const PREF_NOTIF_KINDS: [&str; 2] = ["own", "system"];
+/// Режим показа уведомления (D-19).
+pub const PREF_NOTIF_MODES: [&str; 2] = ["timed", "sticky"];
+
+/// Оформление и настройки уведомлений Link одного пользователя.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkPrefsRow {
+    pub direction: String,
+    pub icon: i64,
+    pub theme: String,
+    pub notif_enabled: bool,
+    pub notif_kind: String,
+    pub notif_mode: String,
+    pub notif_sound: bool,
+    pub notif_reactions: bool,
+}
+
+impl Default for LinkPrefsRow {
+    fn default() -> Self {
+        Self {
+            direction: "A".to_string(),
+            icon: 3,
+            theme: "system".to_string(),
+            notif_enabled: true,
+            notif_kind: "own".to_string(),
+            notif_mode: "timed".to_string(),
+            notif_sound: true,
+            notif_reactions: true,
+        }
+    }
+}
+
+/// Частичная запись настроек: пишутся только `Some`-поля.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PrefsPatch {
+    pub direction: Option<String>,
+    pub icon: Option<i64>,
+    pub theme: Option<String>,
+    pub notif_enabled: Option<bool>,
+    pub notif_kind: Option<String>,
+    pub notif_mode: Option<String>,
+    pub notif_sound: Option<bool>,
+    pub notif_reactions: Option<bool>,
+}
+
+impl PrefsPatch {
+    pub fn is_empty(&self) -> bool {
+        *self == PrefsPatch::default()
+    }
+}
+
+/// Настройки; без строки — умолчания.
+pub fn prefs_get_on(conn: &Connection, user: i64) -> Result<LinkPrefsRow, AppError> {
     match conn.query_row(
-        "SELECT direction, icon FROM link_user_prefs WHERE user_id = ?1",
+        "SELECT direction, icon, theme, notif_enabled, notif_kind, notif_mode, notif_sound, \
+         notif_reactions FROM link_user_prefs WHERE user_id = ?1",
         [user],
-        |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+        |r| {
+            Ok(LinkPrefsRow {
+                direction: r.get(0)?,
+                icon: r.get(1)?,
+                theme: r.get(2)?,
+                notif_enabled: r.get::<_, i64>(3)? != 0,
+                notif_kind: r.get(4)?,
+                notif_mode: r.get(5)?,
+                notif_sound: r.get::<_, i64>(6)? != 0,
+                notif_reactions: r.get::<_, i64>(7)? != 0,
+            })
+        },
     ) {
         Ok(v) => Ok(v),
-        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(("A".to_string(), 3)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(LinkPrefsRow::default()),
         Err(e) => Err(map_rusqlite(e)),
     }
 }
@@ -826,34 +892,82 @@ pub fn prefs_get_on(conn: &Connection, user: i64) -> Result<(String, i64), AppEr
 pub fn prefs_set_on(
     conn: &Connection,
     user: i64,
-    direction: Option<&str>,
-    icon: Option<i64>,
+    patch: &PrefsPatch,
     now: i64,
 ) -> Result<(), AppError> {
-    if let Some(d) = direction {
+    if let Some(d) = patch.direction.as_deref() {
         if !PREF_DIRECTIONS.contains(&d) {
             return Err(validation("direction", "Недопустимое направление"));
         }
     }
-    if let Some(i) = icon {
+    if let Some(i) = patch.icon {
         if !(1..=3).contains(&i) {
             return Err(validation("icon", "Недопустимый значок"));
         }
     }
-    let (cur_dir, cur_icon) = prefs_get_on(conn, user)?;
+    if let Some(t) = patch.theme.as_deref() {
+        if !PREF_THEMES.contains(&t) {
+            return Err(validation("theme", "Недопустимая тема"));
+        }
+    }
+    if let Some(k) = patch.notif_kind.as_deref() {
+        if !PREF_NOTIF_KINDS.contains(&k) {
+            return Err(validation("notifKind", "Недопустимый вид уведомлений"));
+        }
+    }
+    if let Some(m) = patch.notif_mode.as_deref() {
+        if !PREF_NOTIF_MODES.contains(&m) {
+            return Err(validation("notifMode", "Недопустимый режим уведомлений"));
+        }
+    }
+    let cur = prefs_get_on(conn, user)?;
     conn.execute(
-        "INSERT INTO link_user_prefs (user_id, direction, icon, updated_at_utc) \
-         VALUES (?1, ?2, ?3, ?4) \
+        "INSERT INTO link_user_prefs (user_id, direction, icon, theme, notif_enabled, \
+           notif_kind, notif_mode, notif_sound, notif_reactions, updated_at_utc) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
          ON CONFLICT (user_id) DO UPDATE SET direction = excluded.direction, \
-           icon = excluded.icon, updated_at_utc = excluded.updated_at_utc",
+           icon = excluded.icon, theme = excluded.theme, \
+           notif_enabled = excluded.notif_enabled, notif_kind = excluded.notif_kind, \
+           notif_mode = excluded.notif_mode, notif_sound = excluded.notif_sound, \
+           notif_reactions = excluded.notif_reactions, \
+           updated_at_utc = excluded.updated_at_utc",
         params![
             user,
-            direction.unwrap_or(&cur_dir),
-            icon.unwrap_or(cur_icon),
+            patch.direction.as_deref().unwrap_or(&cur.direction),
+            patch.icon.unwrap_or(cur.icon),
+            patch.theme.as_deref().unwrap_or(&cur.theme),
+            i64::from(patch.notif_enabled.unwrap_or(cur.notif_enabled)),
+            patch.notif_kind.as_deref().unwrap_or(&cur.notif_kind),
+            patch.notif_mode.as_deref().unwrap_or(&cur.notif_mode),
+            i64::from(patch.notif_sound.unwrap_or(cur.notif_sound)),
+            i64::from(patch.notif_reactions.unwrap_or(cur.notif_reactions)),
             now
         ],
     )
     .map_err(map_rusqlite)?;
+    Ok(())
+}
+
+/// Заглушение беседы участником (D-01): пишет `im_members.muted` строки пользователя.
+/// Нет строки — NotFound; повтор того же значения безвреден.
+pub fn mute_set_on(
+    conn: &Connection,
+    user: i64,
+    conversation_id: i64,
+    muted: bool,
+) -> Result<(), AppError> {
+    let n = conn
+        .execute(
+            "UPDATE im_members SET muted = ?3 WHERE conversation_id = ?1 AND user_id = ?2",
+            params![conversation_id, user, i64::from(muted)],
+        )
+        .map_err(map_rusqlite)?;
+    if n == 0 {
+        return Err(AppError::NotFound {
+            entity: "im_conversation",
+            id: conversation_id,
+        });
+    }
     Ok(())
 }
 

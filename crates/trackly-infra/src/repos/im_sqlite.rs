@@ -67,6 +67,8 @@ pub struct ImMemberRow {
     pub left_seq: Option<i64>,
     pub visible_from_seq: i64,
     pub last_read_seq: i64,
+    /// Бессрочное заглушение беседы этим участником (Phase 51, D-01).
+    pub muted: bool,
 }
 
 /// Реакция в выдаче: эмодзи, счётчик, ставил ли зритель.
@@ -156,6 +158,7 @@ fn map_member(r: &Row<'_>, off: usize) -> rusqlite::Result<ImMemberRow> {
         left_seq: r.get(off + 2)?,
         visible_from_seq: r.get(off + 3)?,
         last_read_seq: r.get(off + 4)?,
+        muted: r.get::<_, i64>(off + 5)? != 0,
     })
 }
 
@@ -253,7 +256,7 @@ impl SqliteImRepository {
         user_id: i64,
     ) -> Result<Option<ImMemberRow>, AppError> {
         conn.query_row(
-            "SELECT role, left_at_utc, left_seq, visible_from_seq, last_read_seq \
+            "SELECT role, left_at_utc, left_seq, visible_from_seq, last_read_seq, muted \
              FROM im_members WHERE conversation_id = ?1 AND user_id = ?2",
             params![conversation_id, user_id],
             |r| map_member(r, 0),
@@ -1263,7 +1266,7 @@ impl SqliteImRepository {
             .prepare(
                 "SELECT c.id, c.kind, c.title, c.dialog_key, c.created_by_user_id, \
                  c.created_at_utc, c.last_seq, c.archived_at_utc, m.role, m.left_at_utc, m.left_seq, \
-                 m.visible_from_seq, m.last_read_seq \
+                 m.visible_from_seq, m.last_read_seq, m.muted \
                  FROM im_members m JOIN im_conversations c ON c.id = m.conversation_id \
                  WHERE m.user_id = ?1 ORDER BY c.id",
             )
