@@ -72,7 +72,8 @@ fn main() {
         .register_asynchronous_uri_scheme_protocol("trackly-att", |ctx, request, responder| {
             link_app::att_protocol::handle(ctx.app_handle().clone(), request, responder)
         })
-        .invoke_handler(tauri::generate_handler![
+        // R-WR-01: каждая команда сверяется с меткой окна до вызова.
+        .invoke_handler(link_app::commands::guard_invoke(tauri::generate_handler![
             link_info,
             link_app::commands::link_get_state,
             link_app::commands::link_submit_invite,
@@ -97,7 +98,7 @@ fn main() {
             link_app::commands::link_play_sound,
             link_app::commands::link_set_look,
             link_app::commands::link_system_notify
-        ])
+        ]))
         .setup(|app| {
             // macOS: без значка в Dock, Link живёт в трее (D-20).
             #[cfg(target_os = "macos")]

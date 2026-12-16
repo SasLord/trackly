@@ -41,6 +41,16 @@ fn generate_handler_equals_fixture() {
 }
 
 #[test]
+fn handler_is_wrapped_by_window_guard() {
+    // R-WR-01: окно уведомления не вправе вызывать команды главного окна.
+    let src = include_str!("../src/main.rs");
+    assert!(
+        src.contains("guard_invoke(tauri::generate_handler!["),
+        "generate_handler! обязан быть обёрнут guard_invoke"
+    );
+}
+
+#[test]
 fn empty_invite_code_is_rejected_without_network() {
     assert_eq!(
         precheck_invite("").unwrap_err().code,

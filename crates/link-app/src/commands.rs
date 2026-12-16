@@ -50,6 +50,51 @@ pub fn is_main_window(label: &str) -> bool {
     label == crate::runtime::MAIN_WINDOW
 }
 
+/// Команды окна уведомления (R-WR-01): только они доступны окну `notify`.
+/// Окно показывает чужой текст, поэтому выход, сброс регистрации, показ путей,
+/// прокси к серверу и прочие команды главного окна ему недоступны.
+pub const NOTIFY_WINDOW_COMMANDS: &[&str] = &[
+    "link_notify_ready",
+    "link_notify_resize",
+    "link_notify_action",
+    "link_notify_hide",
+];
+
+/// Может ли окно `label` вызвать команду `command` (R-WR-01).
+/// `notify` — только [`NOTIFY_WINDOW_COMMANDS`]; `main` — остальные команды из
+/// [`COMMAND_NAMES`]; любое другое окно — ничего.
+pub fn window_may_invoke(label: &str, command: &str) -> bool {
+    let notify_cmd = NOTIFY_WINDOW_COMMANDS.contains(&command);
+    if label == crate::notify::LABEL {
+        return notify_cmd;
+    }
+    is_main_window(label) && !notify_cmd && COMMAND_NAMES.contains(&command)
+}
+
+/// Обёртка над `generate_handler!` (R-WR-01): команда из чужого окна отклоняется до
+/// разбора аргументов. Capability-файлы команд приложения не ограничивают (нет AppManifest),
+/// поэтому проверка метки окна — единственный общий барьер.
+pub fn guard_invoke<F>(
+    handler: F,
+) -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static
+where
+    F: Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static,
+{
+    move |invoke| {
+        let allowed = window_may_invoke(
+            invoke.message.webview_ref().label(),
+            invoke.message.command(),
+        );
+        if !allowed {
+            invoke
+                .resolver
+                .reject(LinkCmdError::new(CmdErrorCode::Internal));
+            return true;
+        }
+        handler(invoke)
+    }
+}
+
 fn forbidden() -> ProxyError {
     ProxyError::new("FORBIDDEN", "Команда недоступна из этого окна")
 }
@@ -350,9 +395,13 @@ fn percent_decode(s: &str) -> Option<String> {
 #[tauri::command]
 pub fn link_notify_state(
     app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
     payload: serde_json::Value,
     count: u32,
 ) -> Result<(), LinkCmdError> {
+    if !is_main_window(window.label()) {
+        return Err(LinkCmdError::new(CmdErrorCode::Internal));
+    }
     crate::notify::apply_state(&app, payload, count);
     Ok(())
 }
@@ -514,7 +563,36 @@ mod look_tests {
 
 #[cfg(test)]
 mod notify_guard_tests {
-    use super::is_main_window;
+    use super::{is_main_window, window_may_invoke, COMMAND_NAMES, NOTIFY_WINDOW_COMMANDS};
+
+    #[test]
+    fn notify_window_gets_only_its_commands() {
+        for c in NOTIFY_WINDOW_COMMANDS {
+            assert!(COMMAND_NAMES.contains(c), "{c} не зарегистрирована");
+            assert!(window_may_invoke("notify", c), "{c}");
+            assert!(!window_may_invoke("main", c), "{c}");
+        }
+        for c in COMMAND_NAMES {
+            if NOTIFY_WINDOW_COMMANDS.contains(c) {
+                continue;
+            }
+            assert!(!window_may_invoke("notify", c), "notify -> {c}");
+            assert!(window_may_invoke("main", c), "main -> {c}");
+        }
+        for c in [
+            "link_logout",
+            "link_reset_enrollment",
+            "link_reveal_path",
+            "link_notify_state",
+            "link_api",
+            "link_quit",
+        ] {
+            assert!(!window_may_invoke("notify", c), "{c}");
+        }
+        assert!(!window_may_invoke("other", "link_get_state"));
+        assert!(!window_may_invoke("", "link_notify_ready"));
+        assert!(!window_may_invoke("main", "link_unknown"));
+    }
 
     #[test]
     fn only_main_window_passes() {
