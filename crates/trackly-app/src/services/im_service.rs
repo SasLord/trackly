@@ -40,9 +40,10 @@ use crate::dto::im::{
     ImInfoReactionDto, ImInfoReaderDto, ImLastMessageDto, ImListResponseDto, ImMemberDto,
     ImMessageAttachmentDto, ImMessageDto, ImMessageInfoDto, ImMessageInfoRequestDto,
     ImMessagePinRequestDto, ImPersonDto, ImPinResponseDto, ImPinnedMessageDto, ImReactRequestDto,
-    ImReplyToDto, ImSearchItemDto, ImSearchRequestDto, ImSearchResponseDto, ImSendOutcomeDto,
-    ImSendRequestDto, ImSyncConversationDto, ImSyncRequestDto, ImSyncResponseDto, LinkPrefsDto,
-    LinkPrefsSetRequestDto,
+    ImReactionUnreadDto, ImReactionsSeenRequestDto, ImReactionsUnreadRequestDto,
+    ImReactionsUnreadResponseDto, ImReplyToDto, ImSearchItemDto, ImSearchRequestDto,
+    ImSearchResponseDto, ImSendOutcomeDto, ImSendRequestDto, ImSyncConversationDto,
+    ImSyncRequestDto, ImSyncResponseDto, LinkPrefsDto, LinkPrefsSetRequestDto,
 };
 
 /// Не более стольких курсоров учитывается в одном sync (T-43-04-05).
@@ -356,6 +357,7 @@ fn build_dtos_on(
 struct ConvExtras {
     unread_count: i64,
     unread_mention_count: i64,
+    unread_reaction_count: i64,
     last_rev: i64,
     peer_last_read_seq: Option<i64>,
     member_names: Vec<String>,
@@ -384,6 +386,11 @@ fn conv_extras_on(
     } else {
         repo.unread_mention_count_on(conn, conv.id, user_id, m.last_read_seq, m.visible_from_seq)?
     };
+    let unread_reaction_count = if left {
+        0
+    } else {
+        im_ops::reaction_unread_count_on(conn, user_id, conv.id, m.visible_from_seq)?
+    };
     // У вышедшего окно заморожено на left_seq: дальше изменений он не увидит.
     let last_rev = match (left, m.left_seq) {
         (true, Some(ls)) => ls,
@@ -408,6 +415,7 @@ fn conv_extras_on(
     Ok(ConvExtras {
         unread_count,
         unread_mention_count,
+        unread_reaction_count,
         last_rev,
         peer_last_read_seq,
         member_names,
@@ -537,6 +545,7 @@ fn build_conversation_dto(
         muted: m.muted,
         unread_count: extras.unread_count,
         unread_mention_count: extras.unread_mention_count,
+        unread_reaction_count: extras.unread_reaction_count,
         last_rev: extras.last_rev,
         peer_last_read_seq: extras.peer_last_read_seq,
         member_names: extras.member_names,
@@ -1250,6 +1259,10 @@ impl ImService {
             .await?;
 
         let row = outcome.row;
+        // D-07: владельцу сообщения - отдельный адресный сигнал scope=reaction (после коммита).
+        let reaction_owner = row
+            .author_user_id
+            .filter(|o| *o != user_id && outcome.changed);
         let dto = {
             let repo = self.repo.clone();
             let readers = self.readers.clone();
@@ -1273,8 +1286,101 @@ impl ImService {
                 rev: row.rev,
                 recipients,
             });
+            if let (Some(owner), Some(hub)) = (reaction_owner, &self.hub) {
+                hub.publish(
+                    &[owner],
+                    ImSignal::StateChanged {
+                        conversation_id: Some(conversation_id),
+                        scope: "reaction".to_string(),
+                    },
+                );
+            }
         }
         Ok(dto)
+    }
+
+    /// Phase 51 (D-08): непрочитанные реакции на сообщения вызывающего. Чтение; владелец -
+    /// только сессия, чужих строк и вне окна видимости не отдаётся.
+    pub async fn reactions_unread(
+        &self,
+        caller: &Identity,
+        req: &ImReactionsUnreadRequestDto,
+    ) -> Result<ImReactionsUnreadResponseDto, AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let conversation_id = req.conversation_id;
+        let readers = self.readers.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = readers.acquire();
+            let rows = im_ops::reactions_unread_list_on(&conn, user_id, conversation_id)?;
+            Ok(ImReactionsUnreadResponseDto {
+                items: rows
+                    .into_iter()
+                    .map(|r| ImReactionUnreadDto {
+                        message_id: r.message_id,
+                        conversation_id: r.conversation_id,
+                        seq: r.seq,
+                        reactor_user_id: r.reactor_user_id,
+                        reactor_full_name: r.reactor_name,
+                        emoji: r.emoji,
+                        created_at_utc: r.created_at_utc,
+                        message_preview: r.preview,
+                    })
+                    .collect(),
+            })
+        })
+        .await
+        .map_err(internal)?
+    }
+
+    /// Phase 51 (D-08): реакции на перечисленные сообщения просмотрены. Стираются только
+    /// строки вызывающего в этой беседе (T-51-10-01); сигнал scope=reaction - только ему,
+    /// после коммита и только при реально стёртых строках.
+    pub async fn reactions_seen(
+        &self,
+        caller: &Identity,
+        req: &ImReactionsSeenRequestDto,
+    ) -> Result<(), AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        if req.message_ids.len() > im_ops::REACTIONS_SEEN_MAX {
+            return Err(validation(
+                "messageIds",
+                "слишком много сообщений за один вызов",
+            ));
+        }
+        let conversation_id = req.conversation_id;
+        let ids = req.message_ids.clone();
+        let erased = self
+            .writer
+            .execute(move |conn| {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                im_ops::require_active_caller_on(&tx, user_id)?;
+                let repo = SqliteImRepository;
+                repo.member_row_on(&tx, conversation_id, user_id)?
+                    .ok_or(AppError::NotFound {
+                        entity: "im_conversation",
+                        id: conversation_id,
+                    })?;
+                let n = im_ops::reactions_seen_on(&tx, user_id, conversation_id, &ids)?;
+                tx.commit().map_err(map_rusqlite)?;
+                Ok(n)
+            })
+            .await?;
+        if erased > 0 {
+            if let Some(hub) = &self.hub {
+                hub.publish(
+                    &[user_id],
+                    ImSignal::StateChanged {
+                        conversation_id: Some(conversation_id),
+                        scope: "reaction".to_string(),
+                    },
+                );
+            }
+        }
+        Ok(())
     }
 
     /// MOP-07: закрепить (`message_id`) или открепить (`None`) сообщение беседы.

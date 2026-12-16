@@ -165,6 +165,10 @@ pub struct ImConversationDto {
     /// Считается и в заглушённой беседе.
     #[serde(default)]
     pub unread_mention_count: i64,
+    /// Сообщения с непрочитанными реакциями читателя (Фаза 51, D-07/D-31); не зависит от
+    /// настройки «Уведомлять о реакциях» и от заглушения.
+    #[serde(default)]
+    pub unread_reaction_count: i64,
     /// Максимальная rev окна беседы - стартовый курсор `im_sync` для закрытых бесед.
     #[serde(default)]
     pub last_rev: i64,
@@ -594,4 +598,40 @@ pub struct ImSearchItemDto {
 pub struct ImSearchResponseDto {
     pub items: Vec<ImSearchItemDto>,
     pub has_more: bool,
+}
+
+/// Phase 51 (D-08): запрос списка непрочитанных реакций; без беседы - по всем.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImReactionsUnreadRequestDto {
+    #[serde(default)]
+    pub conversation_id: Option<i64>,
+}
+
+/// Непрочитанная реакция на сообщение читателя.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImReactionUnreadDto {
+    pub message_id: i64,
+    pub conversation_id: i64,
+    pub seq: i64,
+    pub reactor_user_id: i64,
+    pub reactor_full_name: String,
+    pub emoji: String,
+    pub created_at_utc: i64,
+    pub message_preview: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImReactionsUnreadResponseDto {
+    pub items: Vec<ImReactionUnreadDto>,
+}
+
+/// Phase 51 (D-08): реакции на перечисленные сообщения просмотрены.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImReactionsSeenRequestDto {
+    pub conversation_id: i64,
+    pub message_ids: Vec<i64>,
 }
