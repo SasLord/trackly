@@ -1,0 +1,678 @@
+// .svelte.ts extension REQUIRED — Svelte 5 runes.
+//
+// Уведомитель чата (Phase 51, D-05/D-06/D-10/D-12/D-13/D-17/D-18/D-25/D-31): превращает кадры
+// сервера и дельты im_sync в стопку карточек, звук и счётчик бесед. Решения «показывать ли» и
+// «каким каналом» принимает политика decideNotify; здесь — курсоры, дельты, снятие и догонка.
+//
+// Таймеров автоскрытия в store нет: они живут в компоненте карточек и в окне уведомления
+// (скрытая страница троттлится). Тексты сообщений не логируются, ошибки запросов тихие:
+// повтор придёт со следующим кадром или ресинком.
+import { untrack } from 'svelte';
+import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
+import { getChatHost } from '../host';
+import {
+  clip,
+  foldBurst,
+  stackView,
+  summarize,
+  type NotifyItem,
+  type NotifyKind,
+  type SummaryEvent,
+} from '../policies/notifyCards';
+import {
+  decideNotify,
+  type NotifyAttention,
+  type NotifyChannel,
+  type NotifyDecision,
+  type NotifyEvent,
+  type NotifyPrefs,
+  type NotifySound,
+} from '../policies/notifyPolicy';
+import type { ImConversation, ImFrame, ImMessage } from '../types';
+import { chatConversations, loadConversations, unreadTotal } from './conversations.svelte';
+import {
+  startChatRealtime,
+  stopChatRealtime,
+  subscribeFrames,
+  subscribeResync,
+} from './realtime.svelte';
+
+/** Потолок числа курсоров в одном im_sync при догонке (T-51-15-02). */
+export const SYNC_CURSOR_CAP = 50;
+
+export interface NotifierView {
+  visible: NotifyItem[];
+  moreCount: number;
+  moreLabel: string;
+  mode: NotifyPrefs['mode'];
+  where: 'toast' | 'popup';
+  kind: NotifyPrefs['kind'];
+}
+
+export interface NotifierSinks {
+  onStack(view: NotifierView): void;
+  onSystem(item: NotifyItem): void;
+  onSound(kind: 'normal' | 'call'): void;
+  onBadge(count: number): void;
+}
+
+export interface NotifierDeps {
+  getPrefs(): NotifyPrefs;
+  windowFocused(): boolean;
+  sinks: NotifierSinks;
+  now(): number;
+}
+
+interface Cursor {
+  rev: number;
+  lastSeq: number;
+  /** Беседа появилась после базовой загрузки: из ответа берётся только «добавили». */
+  fresh: boolean;
+}
+
+interface CardMeta {
+  convId: number;
+  seq: number;
+  ids: Set<number>;
+  reaction: boolean;
+}
+
+const notifyState = $state({ items: [] as NotifyItem[] });
+
+let deps: NotifierDeps | null = null;
+let started = 0;
+let offs: Array<() => void> = [];
+let epoch = 0;
+let baseLoaded = false;
+let catchingUp = false;
+let lastBadge = -1;
+const cursors = new Map<number, Cursor>();
+const meta = new Map<string, CardMeta>();
+/** Ключ реакции messageId:reactorUserId:emoji -> беседа. */
+const reactionKeys = new Map<string, number>();
+const inflight = new Set<number>();
+const dirty = new Set<number>();
+const pendingFrames = new Set<number>();
+let seqCounter = 0;
+let catchEvents: SummaryEvent[] = [];
+let catchSound: NotifySound = 'none';
+
+function resetState(): void {
+  epoch += 1;
+  baseLoaded = false;
+  catchingUp = false;
+  lastBadge = -1;
+  cursors.clear();
+  meta.clear();
+  reactionKeys.clear();
+  inflight.clear();
+  dirty.clear();
+  pendingFrames.clear();
+  catchEvents = [];
+  catchSound = 'none';
+  notifyState.items = [];
+  publish();
+}
+
+registerUserScopedReset(resetState);
+
+/** Текущая стопка карточек (копия). */
+export function getNotifyStack(): NotifyItem[] {
+  return notifyState.items.slice();
+}
+
+function publish(): void {
+  if (!deps) return;
+  const prefs = deps.getPrefs();
+  const sv = stackView(notifyState.items);
+  deps.sinks.onStack({
+    visible: sv.visible,
+    moreCount: sv.moreCount,
+    moreLabel: sv.moreLabel,
+    mode: prefs.mode,
+    where: deps.windowFocused() ? 'toast' : 'popup',
+    kind: prefs.kind,
+  });
+}
+
+function setItems(items: NotifyItem[]): void {
+  notifyState.items = items;
+  publish();
+}
+
+/** Снять карточку по ключу (действие окна и тоста). */
+export function dismissNotify(key: string): void {
+  if (!meta.has(key) && !notifyState.items.some((i) => i.key === key)) return;
+  meta.delete(key);
+  setItems(notifyState.items.filter((i) => i.key !== key));
+}
+
+/** Снять карточки беседы; реакции остаются (их снимает просмотр реакций на сервере). */
+export function removeNotifyForConversation(convId: number, withReactions = false): void {
+  const gone = new Set<string>();
+  for (const [key, m] of meta) {
+    if (m.convId === convId && (withReactions || !m.reaction)) gone.add(key);
+  }
+  if (gone.size === 0) return;
+  for (const k of gone) meta.delete(k);
+  setItems(notifyState.items.filter((i) => !gone.has(i.key)));
+}
+
+function convOf(id: number): ImConversation | undefined {
+  return chatConversations.list.find((c) => c.id === id);
+}
+
+function convTitle(c: ImConversation | undefined): string {
+  if (!c) return '';
+  if (c.kind === 'dialog') return c.peerFullName ?? '';
+  return c.title ?? c.memberNames.join(', ');
+}
+
+function isMessage(m: unknown): m is ImMessage {
+  return (
+    !!m &&
+    typeof m === 'object' &&
+    typeof (m as ImMessage).id === 'number' &&
+    typeof (m as ImMessage).seq === 'number' &&
+    typeof (m as ImMessage).rev === 'number'
+  );
+}
+
+function myId(): number | null {
+  try {
+    return getChatHost().userId();
+  } catch {
+    return null;
+  }
+}
+
+function itemKind(event: NotifyEvent, attention: NotifyAttention): NotifyKind {
+  if (event === 'added') return 'added';
+  if (event === 'edit_mention') return 'edit_mention';
+  if (event === 'reaction') return 'reaction';
+  if (attention === 'reply') return 'reply';
+  if (attention === 'mention' || attention === 'all') return 'mention';
+  return 'message';
+}
+
+function messageItem(event: NotifyEvent, c: ImConversation | undefined, m: ImMessage): NotifyItem {
+  const att = m.attachments?.[0];
+  const kind = itemKind(event, m.attention ?? null);
+  return {
+    key: `m:${m.id}`,
+    kind,
+    convId: m.conversationId,
+    convKind: c?.kind === 'dialog' ? 'dm' : 'room',
+    convTitle: convTitle(c),
+    authorName: m.authorFullName ?? 'Участник',
+    text: clip(m.bodyText ?? ''),
+    attachmentName: att?.name,
+    isImage: att ? att.mime.startsWith('image/') : undefined,
+    addedBy: kind === 'added' ? (m.authorFullName ?? undefined) : undefined,
+    count: 1,
+    createdAt: deps?.now() ?? 0,
+  };
+}
+
+function route(item: NotifyItem, channel: NotifyChannel): void {
+  if (!deps) return;
+  if (channel === 'system') {
+    deps.sinks.onSystem(item);
+    return;
+  }
+  if (channel === 'none') return;
+  const folded = foldBurst(notifyState.items, item);
+  const wasFold = folded.length === notifyState.items.length;
+  const last = folded[folded.length - 1];
+  const prev = meta.get(last.key);
+  const add = meta.get(item.key);
+  if (wasFold && prev && add) {
+    prev.seq = Math.max(prev.seq, add.seq);
+    for (const id of add.ids) prev.ids.add(id);
+    meta.delete(item.key);
+  }
+  setItems(folded);
+}
+
+function wantSound(sound: NotifySound): void {
+  if (!deps || sound === 'none') return;
+  if (catchingUp) {
+    if (sound === 'call' || catchSound === 'none') catchSound = sound;
+    return;
+  }
+  deps.sinks.onSound(sound);
+}
+
+interface RaiseArgs {
+  event: NotifyEvent;
+  attention: NotifyAttention;
+  conv: ImConversation | undefined;
+  convId: number;
+  item: NotifyItem;
+  seq: number;
+  id: number;
+  reaction: boolean;
+}
+
+function raise(a: RaiseArgs): void {
+  if (!deps) return;
+  const prefs = deps.getPrefs();
+  const focused = deps.windowFocused();
+  const d: NotifyDecision = decideNotify({
+    event: a.event,
+    attention: a.attention,
+    isOwn: false,
+    convMuted: a.conv?.muted === true,
+    convOpenAndFocused: chatConversations.openId === a.convId && focused,
+    windowFocused: focused,
+    catchingUp,
+    prefs,
+  });
+  if (d.summarize) {
+    catchEvents.push({ convId: a.convId, muted: false, kind: a.item.kind });
+    return;
+  }
+  if (!d.show) return;
+  if (d.channel !== 'system') {
+    meta.set(a.item.key, {
+      convId: a.convId,
+      seq: a.seq,
+      ids: new Set([a.id]),
+      reaction: a.reaction,
+    });
+  }
+  route(a.item, d.channel);
+  wantSound(d.sound);
+}
+
+function findCardByMessage(id: number): string | null {
+  for (const [key, m] of meta) if (m.ids.has(id) && !m.reaction) return key;
+  return null;
+}
+
+function removeMessageCard(id: number): void {
+  const key = findCardByMessage(id);
+  if (!key) return;
+  const m = meta.get(key);
+  if (!m) return;
+  m.ids.delete(id);
+  if (m.ids.size === 0) {
+    dismissNotify(key);
+    return;
+  }
+  setItems(
+    notifyState.items.map((i) => (i.key === key ? { ...i, count: Math.max(1, i.count - 1) } : i)),
+  );
+}
+
+function updateCardText(id: number, text: string): void {
+  const key = findCardByMessage(id);
+  if (!key) return;
+  setItems(notifyState.items.map((i) => (i.key === key ? { ...i, text: clip(text) } : i)));
+}
+
+function handleEntry(entry: unknown): void {
+  const e = entry as { conversation?: ImConversation; messages?: unknown } | null;
+  const conv = e?.conversation;
+  if (!conv || typeof conv.id !== 'number') return;
+  const cur = cursors.get(conv.id);
+  if (!cur) return;
+  const msgs = (Array.isArray(e?.messages) ? e.messages : []).filter(isMessage);
+  const known = convOf(conv.id) ?? conv;
+  const me = myId();
+  let maxRev = cur.rev;
+  let maxSeq = cur.lastSeq;
+  if (cur.fresh) {
+    for (const m of msgs) {
+      maxRev = Math.max(maxRev, m.rev);
+      maxSeq = Math.max(maxSeq, m.seq);
+      if (m.attention === 'added' && !m.isOwn && m.authorUserId !== me && !m.deleted) {
+        raise({
+          event: 'added',
+          attention: 'added',
+          conv: known,
+          convId: conv.id,
+          item: messageItem('added', known, m),
+          seq: m.seq,
+          id: m.id,
+          reaction: false,
+        });
+      }
+    }
+    cur.rev = Math.max(maxRev, conv.lastRev ?? 0);
+    cur.lastSeq = Math.max(maxSeq, conv.lastSeq ?? 0);
+    cur.fresh = false;
+    return;
+  }
+  const baseRev = cur.rev;
+  const baseSeq = cur.lastSeq;
+  for (const m of [...msgs].sort((x, y) => x.seq - y.seq)) {
+    maxRev = Math.max(maxRev, m.rev);
+    maxSeq = Math.max(maxSeq, m.seq);
+    if (m.rev <= baseRev) continue;
+    if (m.isOwn || (me !== null && m.authorUserId === me)) continue;
+    if (m.seq > baseSeq) {
+      if (m.deleted) continue;
+      const attention = m.attention ?? null;
+      const event: NotifyEvent = attention === 'added' ? 'added' : 'message';
+      raise({
+        event,
+        attention,
+        conv: known,
+        convId: conv.id,
+        item: messageItem(event, known, m),
+        seq: m.seq,
+        id: m.id,
+        reaction: false,
+      });
+      continue;
+    }
+    if (m.deleted) {
+      removeMessageCard(m.id);
+      continue;
+    }
+    const mentionEdit =
+      (m.attention === 'mention' || m.attention === 'all') &&
+      typeof m.attentionRev === 'number' &&
+      m.attentionRev > baseRev;
+    if (mentionEdit) {
+      removeMessageCard(m.id);
+      raise({
+        event: 'edit_mention',
+        attention: m.attention ?? null,
+        conv: known,
+        convId: conv.id,
+        item: messageItem('edit_mention', known, m),
+        seq: m.seq,
+        id: m.id,
+        reaction: false,
+      });
+    } else {
+      updateCardText(m.id, m.bodyText ?? '');
+    }
+  }
+  cur.rev = maxRev;
+  cur.lastSeq = maxSeq;
+}
+
+async function syncConvs(ids: number[]): Promise<void> {
+  const mine = epoch;
+  const res = await getChatHost().call('im_sync', {
+    cursors: ids.map((id) => ({ conversationId: id, rev: cursors.get(id)?.rev ?? 0 })),
+    conversationIds: ids,
+  });
+  if (mine !== epoch) return;
+  const list = (res as { conversations?: unknown } | null)?.conversations;
+  if (!Array.isArray(list)) return;
+  for (const entry of list) handleEntry(entry);
+}
+
+async function syncOne(id: number): Promise<void> {
+  if (inflight.has(id)) {
+    dirty.add(id);
+    return;
+  }
+  inflight.add(id);
+  const mine = epoch;
+  try {
+    do {
+      dirty.delete(id);
+      await syncConvs([id]);
+      if (mine !== epoch) return;
+    } while (dirty.has(id));
+  } catch {
+    // Тихо: повтор по следующему кадру или ресинку.
+  } finally {
+    inflight.delete(id);
+  }
+}
+
+function onFrame(frame: ImFrame): void {
+  if (!baseLoaded) return;
+  if (frame.type === 'im_changed') {
+    const id = frame.conversationId;
+    if (!cursors.has(id)) return;
+    if (catchingUp) {
+      pendingFrames.add(id);
+      return;
+    }
+    if (chatConversations.openId === id && deps?.windowFocused()) return;
+    void syncOne(id);
+    return;
+  }
+  if (frame.scope === 'reaction' && frame.conversationId !== null) {
+    void loadReactions(frame.conversationId, false);
+  }
+}
+
+async function loadReactions(convId: number | null, silent: boolean): Promise<void> {
+  const mine = epoch;
+  try {
+    const res = await getChatHost().call(
+      'im_reactions_unread',
+      convId === null ? {} : { conversationId: convId },
+    );
+    if (mine !== epoch) return;
+    const items = (res as { items?: unknown } | null)?.items;
+    if (!Array.isArray(items)) return;
+    const me = myId();
+    const seen = new Set<string>();
+    for (const r of items as Array<{
+      messageId: number;
+      conversationId: number;
+      seq: number;
+      reactorUserId: number;
+      reactorFullName: string;
+      emoji: string;
+      messagePreview: string;
+    }>) {
+      if (typeof r?.messageId !== 'number') continue;
+      const key = `${r.messageId}:${r.reactorUserId}:${r.emoji}`;
+      seen.add(key);
+      if (reactionKeys.has(key)) continue;
+      reactionKeys.set(key, r.conversationId);
+      if (silent || (me !== null && r.reactorUserId === me)) continue;
+      const c = convOf(r.conversationId);
+      raise({
+        event: 'reaction',
+        attention: null,
+        conv: c,
+        convId: r.conversationId,
+        item: {
+          key: `r:${key}`,
+          kind: 'reaction',
+          convId: r.conversationId,
+          convKind: c?.kind === 'dialog' ? 'dm' : 'room',
+          convTitle: convTitle(c),
+          authorName: r.reactorFullName,
+          text: clip(r.messagePreview ?? ''),
+          emoji: r.emoji,
+          count: 1,
+          createdAt: deps?.now() ?? 0,
+        },
+        seq: r.seq,
+        id: r.messageId,
+        reaction: true,
+      });
+    }
+    for (const [key, cid] of [...reactionKeys]) {
+      if (seen.has(key)) continue;
+      if (convId !== null && cid !== convId) continue;
+      reactionKeys.delete(key);
+      dismissNotify(`r:${key}`);
+    }
+  } catch {
+    // Тихо.
+  }
+}
+
+function emitSummary(): void {
+  if (!deps) return;
+  const s = summarize(catchEvents);
+  if (s.messages === 0) return;
+  const target = s.targetConvId === null ? undefined : convOf(s.targetConvId);
+  const item: NotifyItem = {
+    key: `s:${++seqCounter}`,
+    kind: 'summary',
+    convId: s.targetConvId ?? 0,
+    convKind: target?.kind === 'dialog' ? 'dm' : 'room',
+    convTitle: convTitle(target),
+    authorName: '',
+    text: '',
+    count: s.messages,
+    createdAt: deps.now(),
+    summary: {
+      messages: s.messages,
+      conversations: s.conversations,
+      targetConvId: s.targetConvId,
+      targetTitle: convTitle(target),
+    },
+  };
+  meta.set(item.key, {
+    convId: item.convId,
+    seq: Number.POSITIVE_INFINITY,
+    ids: new Set(),
+    reaction: false,
+  });
+  const focused = deps.windowFocused();
+  const prefs = deps.getPrefs();
+  route(item, focused ? 'toast' : prefs.kind === 'system' ? 'system' : 'popup');
+  if (prefs.sound && catchSound !== 'call') catchSound = 'normal';
+}
+
+async function catchUp(): Promise<void> {
+  if (!deps) return;
+  const mine = epoch;
+  catchEvents = [];
+  catchSound = 'none';
+  catchingUp = true; // [N-CATCH]
+  try {
+    await loadConversations();
+    if (mine !== epoch || !baseLoaded) return;
+    const ids: number[] = [];
+    for (const c of chatConversations.list) {
+      const cur = cursors.get(c.id);
+      if (!cur) {
+        cursors.set(c.id, { rev: 0, lastSeq: 0, fresh: true });
+        ids.push(c.id);
+      } else if ((c.lastRev ?? 0) > cur.rev) ids.push(c.id);
+    }
+    for (let i = 0; i < ids.length; i += SYNC_CURSOR_CAP) {
+      try {
+        await syncConvs(ids.slice(i, i + SYNC_CURSOR_CAP));
+      } catch {
+        // Тихо: оставшееся придёт следующим кадром.
+      }
+      if (mine !== epoch) return;
+    }
+    await loadReactions(null, true);
+    if (mine !== epoch) return;
+    emitSummary();
+  } catch {
+    // Тихо.
+  } finally {
+    catchingUp = false;
+    const sound = catchSound;
+    catchSound = 'none';
+    catchEvents = [];
+    if (mine === epoch) {
+      if (sound !== 'none') deps?.sinks.onSound(sound);
+      const again = [...pendingFrames];
+      pendingFrames.clear();
+      for (const id of again) void syncOne(id);
+    }
+  }
+}
+
+function baseline(): void {
+  cursors.clear();
+  for (const c of chatConversations.list) {
+    cursors.set(c.id, { rev: c.lastRev ?? 0, lastSeq: c.lastSeq, fresh: false });
+  }
+  baseLoaded = true;
+  void loadReactions(null, true);
+}
+
+/** Реакция на изменение списка бесед: курсоры, снятие карточек, счётчик. */
+function onListChanged(): void {
+  if (!deps) return;
+  if (!chatConversations.loaded) return;
+  if (!baseLoaded) {
+    baseline();
+  } else if (!catchingUp) {
+    const fresh: number[] = [];
+    for (const c of chatConversations.list) {
+      const cur = cursors.get(c.id);
+      if (!cur) {
+        cursors.set(c.id, { rev: 0, lastSeq: 0, fresh: true });
+        fresh.push(c.id);
+      } else if (chatConversations.openId === c.id && deps.windowFocused() && !inflight.has(c.id)) {
+        // Открытую беседу ведёт лента: курсор уведомителя идёт за списком, иначе при закрытии
+        // прочитанное показалось бы заново.
+        cur.rev = Math.max(cur.rev, c.lastRev ?? 0);
+        cur.lastSeq = Math.max(cur.lastSeq, c.lastSeq);
+      }
+    }
+    for (const id of fresh) void syncOne(id);
+  }
+  sweep();
+  const total = unreadTotal();
+  if (total !== lastBadge) {
+    lastBadge = total;
+    deps.sinks.onBadge(total);
+  }
+}
+
+/** Снятие по серверному курсору прочтения и по открытой беседе в фокусе (D-12, D-18). */
+function sweep(): void {
+  if (!deps) return;
+  const focused = deps.windowFocused();
+  const openId = chatConversations.openId;
+  const gone = new Set<string>();
+  for (const [key, m] of meta) {
+    if (m.reaction) continue;
+    const c = convOf(m.convId);
+    if (c && m.seq <= c.lastReadSeq) gone.add(key);
+    else if (focused && openId !== null && m.convId === openId) gone.add(key);
+  }
+  if (gone.size === 0) return;
+  for (const k of gone) meta.delete(k);
+  setItems(notifyState.items.filter((i) => !gone.has(i.key)));
+}
+
+/** Запускает уведомитель (refcount, повтор идемпотентен); возвращает остановку. */
+export function startNotifier(d: NotifierDeps): () => void {
+  started += 1;
+  if (started === 1) {
+    deps = d;
+    startChatRealtime();
+    const stopRoot = $effect.root(() => {
+      $effect(() => {
+        // Зависимости эффекта: список, загрузка и открытая беседа; остальное без подписки.
+        void chatConversations.list;
+        void chatConversations.loaded;
+        void chatConversations.openId;
+        untrack(onListChanged);
+      });
+    });
+    offs = [
+      subscribeFrames(onFrame),
+      subscribeResync(() => {
+        void catchUp();
+      }),
+      stopRoot,
+      stopChatRealtime,
+    ];
+  }
+  let stopped = false;
+  return () => {
+    if (stopped) return;
+    stopped = true;
+    started -= 1;
+    if (started > 0) return;
+    for (const off of offs) off();
+    offs = [];
+    deps = null;
+    resetState();
+  };
+}
