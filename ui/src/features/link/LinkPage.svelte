@@ -535,10 +535,14 @@
 {#if uploadOpen}
   <UploadBuildModal
     onClose={() => (uploadOpen = false)}
-    onUploaded={(version, created) => {
+    onUploaded={(version, created, replaced) => {
       pushToast(
         'success',
-        created ? `Сборка ${version} загружена` : `Сборка ${version} уже загружена`,
+        created
+          ? `Сборка ${version} загружена`
+          : replaced
+            ? `Сборка ${version} заменена`
+            : `Сборка ${version} уже загружена`,
       );
       uploadOpen = false;
       void loadAll(false);

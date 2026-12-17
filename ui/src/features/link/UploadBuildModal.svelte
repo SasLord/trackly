@@ -9,7 +9,7 @@
 
   interface Props {
     onClose: () => void;
-    onUploaded: (version: string, created: boolean) => void;
+    onUploaded: (version: string, created: boolean, replaced: boolean) => void;
   }
 
   const { onClose, onUploaded }: Props = $props();
@@ -93,7 +93,7 @@
     submitting = true;
     try {
       const res = await uploadBuild({ installer, descriptor, signature });
-      onUploaded(res.version, res.created);
+      onUploaded(res.version, res.created, res.replaced);
     } catch (e: unknown) {
       errorText =
         e instanceof Error && e.message ? e.message : 'Не удалось загрузить сборку. Повторите.';

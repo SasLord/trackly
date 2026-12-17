@@ -194,10 +194,13 @@ pub struct LinkTestMemberDto {
 }
 
 /// Результат загрузки сборки (Phase 45-12): `created = false` — та же сборка
-/// уже была загружена (идемпотентный повтор).
+/// уже была загружена (идемпотентный повтор); `replaced = true` — та же версия
+/// с другим содержимым заменила прежний установщик.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct LinkBuildUploadDto {
     pub build: LinkBuildDto,
     pub created: bool,
+    /// Версия уже была загружена с другим содержимым: установщик заменён.
+    pub replaced: bool,
 }

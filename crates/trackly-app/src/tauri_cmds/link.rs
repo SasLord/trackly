@@ -9,7 +9,8 @@
 //! Управление сборками (Phase 45-12) — `build_link_builds_*`. UI-контракт для
 //! raw-команд (в specta/bindings их нет, вызывать рукописным `invoke`):
 //! - `link_builds_upload`: тело = кадр `[u32 BE len][дескриптор][u32 BE len][подпись][установщик]`
-//!   (`InvokeBody::Raw`), ответ `LinkBuildUploadDto` (`created=false` — уже загружена);
+//!   (`InvokeBody::Raw`), ответ `LinkBuildUploadDto` (`created=false` — уже загружена, `replaced` — та же
+//!   версия с другим содержимым заменила прежний установщик);
 //! - `link_builds_download`: заголовок `x-build-id` (необязателен; нет = текущая стабильная),
 //!   ответ — байты установщика; имя файла UI берёт из `LinkBuildDto.fileName`.
 //!   HTTP-маршруты с теми же именами описаны в `http/link_builds.rs`.
@@ -304,7 +305,7 @@ const MSG_MISMATCH: &str =
     "Установщик не соответствует описанию сборки. Скачайте все три файла из одного релиза заново.";
 
 /// Тексты ошибок загрузки: UI-SPEC §14.
-pub fn build_error_to_app(e: BuildError, version_hint: &str) -> AppError {
+pub fn build_error_to_app(e: BuildError) -> AppError {
     match e {
         BuildError::BadSignature => validation(
             "signature",
@@ -316,12 +317,6 @@ pub fn build_error_to_app(e: BuildError, version_hint: &str) -> AppError {
         BuildError::BadVersion => validation(
             "version",
             "В описании сборки неверный номер версии. Нужен вид 1.2.3.",
-        ),
-        BuildError::VersionConflict => validation(
-            "conflict",
-            format!(
-                "Сборка {version_hint} уже загружена с другим содержимым. Проверьте, что файлы из нужного релиза."
-            ),
         ),
         BuildError::TooLarge => validation("size", MSG_TOO_LARGE),
         BuildError::Internal(e) => e,
@@ -342,13 +337,6 @@ pub fn frame_error_to_app(e: FrameError) -> AppError {
     }
 }
 
-/// Версия из дескриптора для текста конфликта (если дескриптор разбирается).
-fn descriptor_version(descriptor: &[u8]) -> String {
-    link_proto::update::parse_descriptor(descriptor)
-        .map(|d| d.version)
-        .unwrap_or_default()
-}
-
 /// Общая точка приёма разобранного кадра для обоих транспортов.
 pub async fn build_link_builds_upload_parsed(
     ctx: &AppCtx,
@@ -366,7 +354,6 @@ pub async fn build_link_builds_upload_parsed(
         sha256,
     } = frame;
     let uploaded_by = caller.user_id;
-    let version_hint = descriptor_version(&descriptor);
     let out = ctx
         .link_builds
         .add_build(
@@ -379,10 +366,15 @@ pub async fn build_link_builds_upload_parsed(
             uploaded_by,
         )
         .await
-        .map_err(|e| build_error_to_app(e, &version_hint))?;
+        .map_err(build_error_to_app)?;
+    // Замена установщика той же версии: устройствам с этой сборкой — update_hint
+    // после коммита (у кого прежняя сборка скачана, но не поставлена, она отбросится
+    // по несовпадению sha256).
+    ctx.link_hub.hint_devices(&out.affected_device_ids);
     Ok(LinkBuildUploadDto {
         build: out.build,
         created: out.created,
+        replaced: out.replaced,
     })
 }
 

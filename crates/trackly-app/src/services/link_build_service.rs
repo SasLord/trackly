@@ -147,6 +147,22 @@ pub struct DeviceTargetInfo {
 pub struct AddBuildOutcome {
     pub build: LinkBuildDto,
     pub created: bool,
+    /// Версия уже была загружена с другим содержимым: установщик заменён на месте.
+    pub replaced: bool,
+    /// Устройства, которым резолвер отдаёт заменённую сборку (им уходит update_hint).
+    pub affected_device_ids: Vec<String>,
+}
+
+/// Итог записи сборки в задании писателя.
+enum Stored {
+    Created(i64),
+    Same(i64),
+    Replaced {
+        id: i64,
+        /// Прежний sha256, если на его блоб больше не ссылается ни одна сборка.
+        orphan_sha: Option<String>,
+        affected: Vec<String>,
+    },
 }
 
 /// Устройства, чей результат резолвера изменило действие.
@@ -167,8 +183,6 @@ pub enum BuildError {
     HashMismatch,
     #[error("файл не является исполняемым файлом Windows")]
     NotPe,
-    #[error("эта версия уже загружена с другим содержимым")]
-    VersionConflict,
     #[error("файл слишком большой")]
     TooLarge,
     #[error("внутренняя ошибка: {0:?}")]
@@ -584,7 +598,8 @@ impl LinkBuildService {
         .await
         .map_err(|e| BuildError::Internal(internal(e)))??;
 
-        // (5)+(6) идемпотентность, запись блоба и строки в одном задании писателя
+        // (5)+(6) идемпотентность или замена (та же версия, другой sha), запись блоба
+        // и строки в одном задании писателя
         let now = self.clock.unix_seconds();
         let store = self.store.clone();
         let version = desc.version.clone();
@@ -595,7 +610,7 @@ impl LinkBuildService {
             .unwrap_or_else(|| file_name_hint.clone());
         let descriptor_text =
             String::from_utf8(descriptor).map_err(|_| BuildError::BadDescriptor)?;
-        let (id, created) = self
+        let stored = self
             .writer
             .execute(move |conn| {
                 let existing: Option<(i64, String)> = db(conn
@@ -606,15 +621,48 @@ impl LinkBuildService {
                     )
                     .optional())?;
                 if let Some((id, old_sha)) = existing {
-                    if old_sha != sha {
-                        drop(staged);
-                        return Ok(Err(BuildError::VersionConflict));
-                    }
                     // Та же версия и тот же sha: блоб мог пропасть с диска (перенос БД
                     // без каталога, ручная чистка) — повторная загрузка его
                     // восстанавливает; при живом файле commit_staged ничего не меняет.
                     store.commit_staged(staged, &sha)?;
-                    return Ok(Ok((id, false)));
+                    if old_sha == sha {
+                        return Ok(Stored::Same(id));
+                    }
+                    // Та же версия, другое содержимое: пересборка под тем же номером.
+                    // Установщик заменяется на месте, id сохраняется — назначения
+                    // каналов и закрепления компьютеров продолжают указывать на сборку.
+                    db(conn.execute(
+                        "UPDATE link_builds SET sha256 = ?1, size = ?2, file_name = ?3, \
+                            descriptor = ?4, signature = ?5, uploaded_at_utc = ?6, \
+                            uploaded_by_user_id = ?7 \
+                          WHERE id = ?8",
+                        params![
+                            sha,
+                            size as i64,
+                            file_name,
+                            descriptor_text,
+                            signature.trim(),
+                            now,
+                            uploaded_by,
+                            id
+                        ],
+                    ))?;
+                    let still_used: i64 = db(conn.query_row(
+                        "SELECT COUNT(*) FROM link_builds WHERE sha256 = ?1",
+                        [&old_sha],
+                        |r| r.get(0),
+                    ))?;
+                    let mut affected: Vec<String> = snapshot(conn)?
+                        .into_iter()
+                        .filter(|(_, r)| r.2 == Some(id))
+                        .map(|(d, _)| d)
+                        .collect();
+                    affected.sort();
+                    return Ok(Stored::Replaced {
+                        id,
+                        orphan_sha: (still_used == 0).then_some(old_sha),
+                        affected,
+                    });
                 }
                 store.commit_staged(staged, &sha)?;
                 db(conn.execute(
@@ -632,11 +680,31 @@ impl LinkBuildService {
                         uploaded_by
                     ],
                 ))?;
-                Ok(Ok((conn.last_insert_rowid(), true)))
+                Ok(Stored::Created(conn.last_insert_rowid()))
             })
-            .await??;
+            .await?;
+        let (id, created, replaced, affected_device_ids) = match stored {
+            Stored::Created(id) => (id, true, false, Vec::new()),
+            Stored::Same(id) => (id, false, false, Vec::new()),
+            Stored::Replaced {
+                id,
+                orphan_sha,
+                affected,
+            } => {
+                // Прежний установщик не хранится. Удаляем после коммита строки:
+                // неудача оставляет лишь осиротевший файл, а не битую запись.
+                if let Some(old) = orphan_sha {
+                    if let Err(e) = self.store.remove_blob(&old) {
+                        tracing::warn!("прежний установщик Link не удалён: {e:?}");
+                    }
+                }
+                (id, false, true, affected)
+            }
+        };
         if created {
             self.broadcast_link_changed("build_upload");
+        } else if replaced {
+            self.broadcast_link_changed("build_replace");
         }
         let build = self
             .read(move |conn| Ok(build_dtos(conn, Some(id))?.into_iter().next()))
@@ -645,7 +713,12 @@ impl LinkBuildService {
                 entity: "link_build",
                 id,
             }))?;
-        Ok(AddBuildOutcome { build, created })
+        Ok(AddBuildOutcome {
+            build,
+            created,
+            replaced,
+            affected_device_ids,
+        })
     }
 
     /// Сборка для скачивания администратором (D-18): по id, а при `None` текущая

@@ -11,6 +11,11 @@ use trackly_app::services::link_build_service::{
 use trackly_infra::error_conversions::map_rusqlite;
 
 const PUB_A: &str = include_str!("../../link-proto/tests/fixtures/update/pub-a.txt");
+const PUB_C: &str = include_str!("../../link-proto/tests/fixtures/update/pub-c.txt");
+/// Пересборка 0.0.2 под тем же номером: другое содержимое, подпись ключом C.
+const D2R: &[u8] = include_bytes!("../../link-proto/tests/fixtures/update/v0.0.2.rebuild.json");
+const SIG2R: &str = include_str!("../../link-proto/tests/fixtures/update/v0.0.2.rebuild.json.sig");
+const EXE2R: &[u8] = include_bytes!("../../link-proto/tests/fixtures/update/v0.0.2.rebuild.exe");
 const D1: &[u8] = include_bytes!("../../link-proto/tests/fixtures/update/v0.0.1.json");
 const D2: &[u8] = include_bytes!("../../link-proto/tests/fixtures/update/v0.0.2.json");
 const SIG1: &str = include_str!("../../link-proto/tests/fixtures/update/v0.0.1.json.sig");
@@ -37,7 +42,7 @@ async fn fx() -> Fx {
         ctx.clock.clone(),
         dir.path().join("lb-test"),
     )
-    .with_keys(vec![PUB_A.trim().to_string()]);
+    .with_keys(vec![PUB_A.trim().to_string(), PUB_C.trim().to_string()]);
     Fx { ctx, dir, svc }
 }
 
@@ -480,23 +485,112 @@ async fn members_require_existing_subjects_and_add_is_idempotent() {
     assert!(f.svc.members_list().await.unwrap().is_empty());
 }
 
+/// Пересборка под тем же номером версии заменяет установщик на месте: id прежний
+/// (назначения каналов и закрепления живы), метаданные новые, старый блоб удалён.
 #[tokio::test]
-async fn version_conflict_with_different_content() {
+async fn same_version_new_content_replaces_build_in_place() {
     let f = fx().await;
-    upload(&f.svc, D2, SIG2, EXE2).await.unwrap();
-    // другое содержимое под той же подписанной версией невозможно подписать,
-    // поэтому проверяем через повторную вставку строки с иным sha напрямую
+    add_device(&f.ctx, PC1, "PC-EXAMPLE-01", None).await;
+    add_device(&f.ctx, PC2, "PC-EXAMPLE-02", None).await;
+    let (b1, b2) = two_builds(&f).await;
+    f.svc
+        .assign_channel(Channel::Stable, Some(b1), None)
+        .await
+        .unwrap();
+    f.svc
+        .assign_channel(Channel::Test, Some(b2), None)
+        .await
+        .unwrap();
+    f.svc
+        .member_add(SubjectKind::Device, PC1, None)
+        .await
+        .unwrap();
+    f.svc.device_pin_stable(PC2, None).await.unwrap();
+    let root = f.dir.path().join("lb-test");
+    let (_, old_sha) = meta(D2);
+    let (new_size, new_sha) = meta(D2R);
+    assert_ne!(old_sha, new_sha);
+    let old_blob = root.join(&old_sha[..2]).join(&old_sha);
+    assert!(old_blob.is_file());
+
+    let out = upload(&f.svc, D2R, SIG2R, EXE2R).await.unwrap();
+    assert!(!out.created);
+    assert!(out.replaced);
+    assert_eq!(out.build.id, b2, "id сборки сохраняется");
+    assert_eq!(out.build.version, "0.0.2");
+    assert_eq!(out.build.sha256, new_sha);
+    assert_eq!(out.affected_device_ids, vec![PC1.to_string()]);
+
+    // старый файл удалён, новый на месте; сборка 0.0.1 не тронута
+    assert!(!old_blob.exists(), "прежний установщик не хранится");
+    assert!(root.join(&new_sha[..2]).join(&new_sha).is_file());
+    assert_eq!(blob_count(f.dir.path()), 2);
+    assert_eq!(count(&f.ctx, "SELECT COUNT(*) FROM link_builds").await, 2);
+
+    // метаданные строки обновлены целиком
+    let row = f.svc.resolve_target(PC1).await.unwrap().unwrap().build;
+    assert_eq!(row.id, b2);
+    assert_eq!(row.sha256, new_sha);
+    assert_eq!(row.size as u64, new_size);
+    assert_eq!(row.descriptor.as_bytes(), D2R);
+    assert_eq!(row.signature, SIG2R.trim());
+
+    // назначения каналов, состав теста и закрепление не изменились
+    assert_eq!(
+        count(
+            &f.ctx,
+            "SELECT build_id FROM link_channel_state WHERE channel = 'test'"
+        )
+        .await,
+        b2
+    );
+    assert_eq!(
+        count(
+            &f.ctx,
+            "SELECT build_id FROM link_channel_state WHERE channel = 'stable'"
+        )
+        .await,
+        b1
+    );
+    assert_eq!(
+        f.svc.resolve_target(PC2).await.unwrap().unwrap().build.id,
+        b1,
+        "закреплённый в стабильном остаётся на своей сборке"
+    );
+    assert_eq!(f.svc.members_list().await.unwrap().len(), 1);
+
+    // повтор той же пересборки — идемпотентен
+    let again = upload(&f.svc, D2R, SIG2R, EXE2R).await.unwrap();
+    assert!(!again.created && !again.replaced);
+    assert_eq!(again.build.id, b2);
+    assert_eq!(blob_count(f.dir.path()), 2);
+}
+
+/// Блоб, на который ссылается другая сборка, при замене не удаляется.
+#[tokio::test]
+async fn replace_keeps_blob_still_referenced_by_another_build() {
+    let f = fx().await;
+    let (b1, b2) = two_builds(&f).await;
+    let (_, old_sha) = meta(D2);
+    // искусственно: 0.0.1 указывает на тот же блоб, что и 0.0.2
+    let sha = old_sha.clone();
     f.ctx
         .writer
-        .execute(|conn| {
-            conn.execute("UPDATE link_builds SET sha256 = ?1", ["0".repeat(64)])
-                .map_err(map_rusqlite)?;
+        .execute(move |conn| {
+            conn.execute(
+                "UPDATE link_builds SET sha256 = ?1 WHERE id = ?2",
+                rusqlite::params![sha, b1],
+            )
+            .map_err(map_rusqlite)?;
             Ok(())
         })
         .await
         .unwrap();
-    let r = upload(&f.svc, D2, SIG2, EXE2).await;
-    assert!(matches!(r, Err(BuildError::VersionConflict)), "{r:?}");
+    let out = upload(&f.svc, D2R, SIG2R, EXE2R).await.unwrap();
+    assert!(out.replaced);
+    assert_eq!(out.build.id, b2);
+    let root = f.dir.path().join("lb-test");
+    assert!(root.join(&old_sha[..2]).join(&old_sha).is_file());
 }
 
 #[tokio::test]

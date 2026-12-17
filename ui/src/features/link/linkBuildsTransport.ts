@@ -9,6 +9,8 @@ import { buildUploadFrame } from './buildFrame';
 interface LinkBuildUploadDto {
   build: LinkBuildDto;
   created: boolean;
+  /** Та же версия с другим содержимым: прежний установщик заменён. */
+  replaced: boolean;
 }
 
 const GENERIC_UPLOAD_ERROR = 'Не удалось загрузить сборку. Повторите.';
@@ -34,7 +36,7 @@ export async function uploadBuild(files: {
   installer: globalThis.File;
   descriptor: globalThis.File;
   signature: globalThis.File;
-}): Promise<{ version: string; created: boolean }> {
+}): Promise<{ version: string; created: boolean; replaced: boolean }> {
   const frame = buildUploadFrame(
     await bytesOf(files.descriptor),
     await bytesOf(files.signature),
@@ -74,7 +76,7 @@ export async function uploadBuild(files: {
     }
     dto = (await res.json()) as LinkBuildUploadDto;
   }
-  return { version: dto.build.version, created: dto.created };
+  return { version: dto.build.version, created: dto.created, replaced: dto.replaced === true };
 }
 
 function safeBaseName(raw: string): string {

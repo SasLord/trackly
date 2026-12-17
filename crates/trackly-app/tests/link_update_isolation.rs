@@ -20,6 +20,11 @@ use trackly_app::services::link_service::DeviceMeta;
 use trackly_core::auth::Identity;
 
 const PUB_A: &str = include_str!("../../link-proto/tests/fixtures/update/pub-a.txt");
+const PUB_C: &str = include_str!("../../link-proto/tests/fixtures/update/pub-c.txt");
+/// Пересборка 0.0.2 под тем же номером: другое содержимое, подпись ключом C.
+const D2R: &[u8] = include_bytes!("../../link-proto/tests/fixtures/update/v0.0.2.rebuild.json");
+const SIG2R: &str = include_str!("../../link-proto/tests/fixtures/update/v0.0.2.rebuild.json.sig");
+const EXE2R: &[u8] = include_bytes!("../../link-proto/tests/fixtures/update/v0.0.2.rebuild.exe");
 const D1: &[u8] = include_bytes!("../../link-proto/tests/fixtures/update/v0.0.1.json");
 const D2: &[u8] = include_bytes!("../../link-proto/tests/fixtures/update/v0.0.2.json");
 const SIG1: &str = include_str!("../../link-proto/tests/fixtures/update/v0.0.1.json.sig");
@@ -112,7 +117,7 @@ async fn fx() -> Fx {
         ctx.clock.clone(),
         dir.path().join("lb-iso"),
     )
-    .with_keys(vec![PUB_A.trim().to_string()]);
+    .with_keys(vec![PUB_A.trim().to_string(), PUB_C.trim().to_string()]);
     let (b1, sha1) = upload(&svc, D1, SIG1, EXE1).await;
     let (b2, sha2) = upload(&svc, D2, SIG2, EXE2).await;
     ctx.link_builds = Arc::new(svc);
@@ -444,4 +449,49 @@ async fn reupload_restores_download_after_blob_loss() {
     let (st, _, bytes) = raw(&f.app, "GET", &download_uri(&f.sha1), DEV_STABLE, s, None).await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(bytes, EXE1);
+}
+
+/// Пересборка 0.0.2 под тем же номером: клиент на прежней версии получает новый
+/// sha256, прежний установщик больше не скачивается. Клиент, уже стоящий на 0.0.2,
+/// по протоколу (сравнение только версии, D-12) получает 204 — его переустанавливают
+/// вручную.
+#[tokio::test]
+async fn replaced_build_is_offered_with_new_sha_and_old_blob_is_gone() {
+    let f = fx().await;
+    let t = &f.secret_test;
+    let new_sha = link_proto::update::parse_descriptor(D2R).unwrap().sha256;
+    let (st, _, body) = check(&f, DEV_TEST, t, "0.0.1").await;
+    assert_eq!(st, StatusCode::OK);
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["sha256"], f.sha2.as_str());
+
+    let svc = f.ctx.link_builds.clone();
+    let (b, sha) = upload(&svc, D2R, SIG2R, EXE2R).await;
+    assert_eq!((b, sha.as_str()), (f.b2, new_sha.as_str()));
+
+    let (st, _, body) = check(&f, DEV_TEST, t, "0.0.1").await;
+    assert_eq!(st, StatusCode::OK);
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["version"], "0.0.2");
+    assert_eq!(v["sha256"], new_sha.as_str());
+    assert_eq!(v["descriptor"].as_str().unwrap().as_bytes(), D2R);
+    assert_eq!(v["signature"], SIG2R.trim());
+    // ответ проходит клиентскую проверку подписи и согласованности
+    let target: link_proto::UpdateTarget = serde_json::from_slice(&body).unwrap();
+    let keys = [PUB_A.trim(), PUB_C.trim()];
+    link_proto::update::verify_descriptor(&keys, target.descriptor.as_bytes(), &target.signature)
+        .unwrap();
+
+    let (st, _, _) = raw(&f.app, "GET", &download_uri(&f.sha2), DEV_TEST, t, None).await;
+    assert_eq!(st, StatusCode::NOT_FOUND, "прежний установщик не отдаётся");
+    let (st, _, bytes) = raw(&f.app, "GET", &download_uri(&new_sha), DEV_TEST, t, None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(bytes, EXE2R);
+
+    let (st, _, _) = check(&f, DEV_TEST, t, "0.0.2").await;
+    assert_eq!(
+        st,
+        StatusCode::NO_CONTENT,
+        "равная версия: сравнение только по версии"
+    );
 }

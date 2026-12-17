@@ -26,6 +26,11 @@ use trackly_app::services::link_service::DeviceMeta;
 use trackly_core::auth::Role;
 
 const PUB_A: &str = include_str!("../../link-proto/tests/fixtures/update/pub-a.txt");
+const PUB_C: &str = include_str!("../../link-proto/tests/fixtures/update/pub-c.txt");
+/// Пересборка 0.0.2 под тем же номером: другое содержимое, подпись ключом C.
+const D2R: &[u8] = include_bytes!("../../link-proto/tests/fixtures/update/v0.0.2.rebuild.json");
+const SIG2R: &str = include_str!("../../link-proto/tests/fixtures/update/v0.0.2.rebuild.json.sig");
+const EXE2R: &[u8] = include_bytes!("../../link-proto/tests/fixtures/update/v0.0.2.rebuild.exe");
 const D1: &[u8] = include_bytes!("../../link-proto/tests/fixtures/update/v0.0.1.json");
 const D2: &[u8] = include_bytes!("../../link-proto/tests/fixtures/update/v0.0.2.json");
 const SIG1: &str = include_str!("../../link-proto/tests/fixtures/update/v0.0.1.json.sig");
@@ -63,7 +68,7 @@ async fn fx() -> Fx {
         ctx.clock.clone(),
         dir.path().join("lb-adm"),
     )
-    .with_keys(vec![PUB_A.trim().to_string()]);
+    .with_keys(vec![PUB_A.trim().to_string(), PUB_C.trim().to_string()]);
     ctx.link_builds = Arc::new(svc);
     for (dev, host) in [(DEV1, "PC-EXAMPLE-01"), (DEV2, "PC-EXAMPLE-02")] {
         enroll(&ctx, admin, dev, host).await;
@@ -272,6 +277,47 @@ async fn valid_upload_is_created_once_and_listed() {
     let list = call(&f, "link_builds_list", json!({})).await;
     assert_eq!(list.status, StatusCode::OK);
     assert_eq!(list.json().as_array().unwrap().len(), 1);
+}
+
+/// Пересборка той же версии через HTTP: `replaced`, id прежний, назначение
+/// канала живо, файл заменён, устройствам с этой сборкой уходит update_hint.
+#[tokio::test]
+async fn reupload_of_same_version_replaces_installer() {
+    let f = fx().await;
+    let b2 = upload_ok(&f, D2, SIG2, EXE2).await;
+    call(
+        &f,
+        "link_builds_assign",
+        json!({"channel":"stable","buildId":b2}),
+    )
+    .await;
+    let mut r1 = f.ctx.link_hub.register(DEV1, 1);
+    let mut r2 = f.ctx.link_hub.register(DEV2, 2);
+    let root = f.dir.path().join("lb-adm");
+    assert_eq!(file_count(&root), 1);
+
+    let r = upload(&f, frame(D2R, SIG2R, EXE2R)).await;
+    assert_eq!(r.status, StatusCode::OK);
+    let j = r.json();
+    assert_eq!(j["created"], false);
+    assert_eq!(j["replaced"], true);
+    assert_eq!(j["build"]["id"].as_i64().unwrap(), b2);
+    assert_eq!(j["build"]["isStable"], true, "назначение канала сохранено");
+    let new_sha = link_proto::update::parse_descriptor(D2R).unwrap().sha256;
+    assert_eq!(j["build"]["sha256"], new_sha.as_str());
+    assert_eq!(r1.signals.try_recv(), Ok(LinkSignal::UpdateHint));
+    assert_eq!(r2.signals.try_recv(), Ok(LinkSignal::UpdateHint));
+    assert_eq!(file_count(&root), 1, "прежний установщик удалён");
+
+    // скачивание администратором отдаёт новый файл
+    let r = call(&f, "link_builds_download", json!({})).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.bytes, EXE2R);
+
+    // список: одна сборка 0.0.2
+    let r = call(&f, "link_builds_list", json!({})).await;
+    let list = r.json();
+    assert_eq!(list.as_array().unwrap().len(), 1);
 }
 
 #[tokio::test]
