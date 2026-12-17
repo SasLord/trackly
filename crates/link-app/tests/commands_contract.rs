@@ -164,3 +164,27 @@ fn reveal_precheck_rejects_local_and_loopback_paths() {
     assert!(reveal_precheck(r"\\srv\docs\a.txt").is_ok());
     assert!(reveal_precheck("file://srv/docs/a%20b.txt").is_ok());
 }
+
+/// Команда, которая может СОЗДАТЬ окно, обязана быть `async`: синхронная команда Tauri на
+/// Windows идёт в главном потоке, и `WebviewWindowBuilder::build()` из неё взаимоблокируется —
+/// Link зависал целиком при первом своём уведомлении (живой UAT фазы 51).
+#[test]
+fn window_creating_commands_are_async() {
+    let src = include_str!("../src/commands.rs");
+    assert!(
+        src.contains("pub async fn link_notify_state("),
+        "link_notify_state создаёт окно уведомления и должна быть async"
+    );
+    // Синхронная команда не должна строить окна напрямую.
+    for (i, chunk) in src.split("#[tauri::command]").enumerate().skip(1) {
+        let head = chunk.trim_start();
+        if head.starts_with("pub fn ") {
+            let body_end = chunk.find("\n}\n").unwrap_or(chunk.len());
+            let body = &chunk[..body_end];
+            assert!(
+                !body.contains("ensure_window") && !body.contains("WebviewWindowBuilder"),
+                "синхронная команда #{i} строит окно — сделайте её async"
+            );
+        }
+    }
+}

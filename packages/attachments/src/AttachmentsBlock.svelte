@@ -11,8 +11,7 @@
   import RowChevron from '@trackly/kit/components/icons/RowChevron.svelte';
   import { onWsEvent, onWsResync } from '@trackly/transport/ws';
   import { pushToast } from '@trackly/kit/stores/toast.svelte';
-  import { currentUser } from './host';
-  import { saveFile } from '@trackly/kit/utils/saveFile';
+  import { currentUser, saveAttachmentFile } from './host';
   import AttachmentTile from './AttachmentTile.svelte';
   import AttachmentViewer from './AttachmentViewer.svelte';
   import { rejectLine } from './rejectText';
@@ -347,7 +346,7 @@
   async function download(item: AttachmentDto) {
     try {
       const buf = await fetchAttachmentBytes(item.id);
-      await saveFile(new Uint8Array(buf), item.originalName, item.mime);
+      await saveAttachmentFile(new Uint8Array(buf), item.originalName, item.mime);
     } catch {
       pushToast('error', 'Не удалось скачать файл. Попробуйте ещё раз.');
     }

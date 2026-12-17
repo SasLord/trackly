@@ -2,7 +2,7 @@
 import { setApiHooks, setApiTransport } from '@trackly/transport/client';
 import { setChatHost, type ChatHost } from '@trackly/chat/host';
 import { setAttachmentsHost } from '@trackly/attachments/host';
-import { api, revealPath } from './linkApi';
+import { api, revealPath, saveFileNative } from './linkApi';
 import { linkStore } from './linkState';
 import { linkUserId, startLinkUser } from './linkUser.svelte';
 import { initSounds } from './sounds';
@@ -46,6 +46,8 @@ export function installLinkChatHost(): void {
       return id === null ? null : { id, role: 'employee' };
     },
     uploadCommand: 'link_upload',
+    // «Скачать»: у webview Link нет плагинов dialog/fs — диалог и запись в Rust.
+    saveFile: (bytes, name) => saveFileNative(bytes, name),
   });
   initSounds();
 }

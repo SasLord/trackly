@@ -132,6 +132,17 @@ export async function api<T>(name: string, args?: Record<string, unknown>): Prom
   }
 }
 
+/** Сохранение вложения на диск: нативный диалог в Rust (link_save_file), байты в теле. */
+export async function saveFileNative(
+  bytes: Uint8Array,
+  name: string,
+): Promise<'saved' | 'cancelled'> {
+  const r = await invoke<string>('link_save_file', bytes, {
+    headers: { 'x-att-name': encodeURIComponent(name) },
+  });
+  return r === 'saved' ? 'saved' : 'cancelled';
+}
+
 /** Загрузка вложения через link_upload: байты в теле, метаданные в заголовках. */
 export async function upload<T>(
   parentKind: string,

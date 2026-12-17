@@ -23,6 +23,7 @@ path = "src/main.rs"
 # tray-icon только здесь: серверное приложение трея не получает.
 tauri = { workspace = true, features = ["tray-icon", "image-png", "image-ico"] }
 tauri-plugin-window-state = { workspace = true }
+tauri-plugin-dialog = { workspace = true }
 tauri-plugin-single-instance = { workspace = true }
 link-proto = { workspace = true }
 trackly-reveal = { workspace = true }

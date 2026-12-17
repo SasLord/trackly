@@ -3,11 +3,11 @@
   // Рендерится блоком вложений как СОСЕДНИЙ Modal верхнего уровня (не внутри
   // чужого Modal-контента). Тосты не выводит: все состояния — внутри тела.
   import { untrack } from 'svelte';
+  import { saveAttachmentFile } from './host';
   import Modal from '@trackly/kit/components/Modal.svelte';
   import Button from '@trackly/kit/components/Button.svelte';
   import Spinner from '@trackly/kit/components/Spinner.svelte';
   import IconZoomMode from '@trackly/kit/components/icons/IconZoomMode.svelte';
-  import { saveFile } from '@trackly/kit/utils/saveFile';
   import { formatFileSize } from '@trackly/kit/utils/formatFileSize';
   import { formatDateTimeShort } from '@trackly/kit/utils/date';
   import { attachmentUrl, fetchAttachmentBytes } from './api';
@@ -178,7 +178,7 @@
     downloading = true;
     try {
       const buf = await fetchAttachmentBytes(current.id);
-      await saveFile(new Uint8Array(buf), current.originalName, current.mime);
+      await saveAttachmentFile(new Uint8Array(buf), current.originalName, current.mime);
     } catch {
       // Без тоста (D-13): состояние ошибки показывает тело при повторном открытии.
     } finally {

@@ -33,6 +33,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "link_reveal_path",
     "link_api",
     "link_upload",
+    "link_save_file",
     "link_notify_state",
     "link_notify_resize",
     "link_notify_action",
@@ -372,6 +373,65 @@ pub async fn link_upload(
     proxy_upload(&s.http, &kind, &id, &name, bytes.clone()).await
 }
 
+/// Сохранение вложения на диск (живой UAT 51: «Скачать» в Link молчал — плагинов dialog/fs
+/// у webview Link нет). Байты в теле, имя в заголовке `x-att-name` (URL-кодировано).
+/// Путь выбирает пользователь в нативном диалоге Rust; путь из webview не принимается.
+/// Ответ: `"saved"` или `"cancelled"`. Только главное окно.
+#[tauri::command]
+pub async fn link_save_file(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    request: tauri::ipc::Request<'_>,
+) -> Result<String, LinkCmdError> {
+    use tauri_plugin_dialog::DialogExt;
+    if !is_main_window(window.label()) {
+        return Err(LinkCmdError::new(CmdErrorCode::Internal));
+    }
+    let bad = || LinkCmdError::new(CmdErrorCode::Internal);
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(bad());
+    };
+    let name = request
+        .headers()
+        .get("x-att-name")
+        .and_then(|v| v.to_str().ok())
+        .and_then(percent_decode)
+        .ok_or_else(bad)?;
+    let suggested = safe_file_name(&name);
+    let bytes = bytes.clone();
+    let dialog = app.dialog().file().set_file_name(&suggested);
+    // Блокирующий диалог — вне главного потока и вне async-исполнителя.
+    let picked = tokio::task::spawn_blocking(move || dialog.blocking_save_file())
+        .await
+        .map_err(|_| bad())?;
+    let Some(path) = picked.and_then(|p| p.into_path().ok()) else {
+        return Ok("cancelled".into());
+    };
+    tokio::task::spawn_blocking(move || std::fs::write(path, bytes))
+        .await
+        .map_err(|_| bad())?
+        .map_err(|_| bad())?;
+    Ok("saved".into())
+}
+
+/// Имя файла для диалога: без разделителей пути и управляющих символов.
+pub fn safe_file_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.').to_string();
+    if trimmed.is_empty() {
+        "файл".into()
+    } else {
+        trimmed
+    }
+}
+
 /// Разбор `encodeURIComponent`: `%XX` -> байты, результат обязан быть UTF-8.
 fn percent_decode(s: &str) -> Option<String> {
     let b = s.as_bytes();
@@ -392,8 +452,12 @@ fn percent_decode(s: &str) -> Option<String> {
 
 /// Состояние стопки уведомлений: показать окно (count > 0) или спрятать.
 /// Содержимое только пересылается окну, в журнал не пишется.
+///
+/// ОБЯЗАТЕЛЬНО `async`: при первом показе команда создаёт окно уведомления, а синхронная
+/// команда Tauri на Windows выполняется в главном потоке, и `WebviewWindowBuilder::build()`
+/// из неё взаимоблокируется — Link зависал целиком (живой UAT 51 на Windows).
 #[tauri::command]
-pub fn link_notify_state(
+pub async fn link_notify_state(
     app: tauri::AppHandle,
     window: tauri::WebviewWindow,
     payload: serde_json::Value,

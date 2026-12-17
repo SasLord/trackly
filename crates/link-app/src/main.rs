@@ -69,6 +69,8 @@ fn main() {
                 .with_state_flags(StateFlags::all() - StateFlags::VISIBLE)
                 .build(),
         )
+        // Диалог «Сохранить как» для link_save_file (вызывается только из Rust).
+        .plugin(tauri_plugin_dialog::init())
         .register_asynchronous_uri_scheme_protocol("trackly-att", |ctx, request, responder| {
             link_app::att_protocol::handle(ctx.app_handle().clone(), request, responder)
         })
@@ -89,6 +91,7 @@ fn main() {
             link_app::commands::link_reveal_path,
             link_app::commands::link_api,
             link_app::commands::link_upload,
+            link_app::commands::link_save_file,
             link_app::commands::link_notify_state,
             link_app::commands::link_notify_resize,
             link_app::commands::link_notify_action,
