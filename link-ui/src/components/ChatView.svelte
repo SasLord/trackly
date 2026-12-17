@@ -7,6 +7,11 @@
   import NotifyToastHost from '@trackly/chat/components/NotifyToastHost.svelte';
   import { dismissNotify } from '@trackly/chat/stores/notifier.svelte';
   import { startNotifyBridge, toastView } from '../lib/notifyBridge.svelte';
+  import { installLinkChatHost } from '../lib/chatHost';
+
+  // Хост чата ставится при инициализации, ДО монтирования ChatShell: дочерние onMount
+  // в Svelte 5 идут раньше $effect родителя (App.svelte), и getChatHost() падал при входе.
+  installLinkChatHost();
 
   let release: (() => void) | null = null;
   let destroyed = false;

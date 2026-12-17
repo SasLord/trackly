@@ -143,6 +143,9 @@ pub fn ensure_window(app: &AppHandle) -> Option<WebviewWindow<Wry>> {
         .resizable(false)
         .visible(false)
         .shadow(false)
+        // macOS: окно без фокуса иначе глотает первый щелчок как активацию приложения —
+        // «Прочитано»/«Закрыть» не срабатывали, а стопка уезжала тостом в главное окно.
+        .accept_first_mouse(true)
         .inner_size(WIDTH_LOGICAL, 100.0)
         .additional_browser_args(BROWSER_ARGS);
     #[cfg(any(windows, target_os = "macos"))]

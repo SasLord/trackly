@@ -19,6 +19,8 @@
 //   [S11] SettingsModal содержит дословные подписи контракта;
 //   [S12] тема из шапки App.svelte пишется через linkPrefs.set({ theme });
 //   [S7] App.svelte без заглушки «Здесь скоро будет чат», с ChatView;
+//   [S13] ChatView.svelte ставит хост чата (installLinkChatHost()) на верхнем уровне скрипта,
+//        до onMount: дочерний ChatShell монтируется раньше $effect родителя (живой UAT 51);
 //   [S8] chatHost.ts: setApiTransport, setChatHost, setAttachmentsHost, link_upload,
 //        «Открыть в Проводнике»; userId из реактивного linkUserId ($state в linkUser.svelte.ts,
 //        offline пользователя не сбрасывает — U-WR-11);
@@ -54,6 +56,7 @@ const FILES = {
   prefsSync: 'packages/link-design/src/prefsSync.ts',
   settings: 'link-ui/src/components/SettingsModal.svelte',
   chatHost: 'link-ui/src/lib/chatHost.ts',
+  chatView: 'link-ui/src/components/ChatView.svelte',
   linkUser: 'link-ui/src/lib/linkUser.svelte.ts',
   states: 'crates/link-app/tests/fixtures/link_state.json',
   commands: 'crates/link-app/tests/fixtures/link_commands.json',
@@ -221,6 +224,17 @@ export function check(root) {
     }
   }
 
+  // [S13] хост чата до монтирования ChatShell
+  const cvRaw = read(FILES.chatView, 'S13');
+  if (cvRaw !== null) {
+    const cv = stripComments(cvRaw);
+    const call = cv.search(/^\s{2}installLinkChatHost\(\);/m);
+    const mount = cv.indexOf('onMount(');
+    need(
+      call !== -1 && (mount === -1 || call < mount),
+      '[S13] ChatView.svelte не ставит хост чата на верхнем уровне скрипта до onMount',
+    );
+  }
   // [S7] чат вместо заглушки
   const appS7 = read(FILES.app, 'S7');
   if (appS7 !== null) {
@@ -356,6 +370,7 @@ function selftest() {
     ['S8', FILES.linkUser, "st.kind !== 'offline' && ", ''],
     ['S8', FILES.linkUser, 'const me = $state({', 'const me = ({'],
     ['S7', FILES.app, '<ChatView />', '<p>Здесь скоро будет чат</p>'],
+    ['S13', FILES.chatView, '  installLinkChatHost();\n', ''],
     ['S9', FILES.app, '<ChatView />', '{@html x}<ChatView />'],
     ['S5', FILES.login, 'Проверить сейчас', 'Проверить позже'],
     ['S5', FILES.login, 'await retryNow();', 'await Promise.resolve();'],
