@@ -2,6 +2,10 @@
 // Сетевых вызовов в webview нет: всё идёт через Rust (ADR 0002).
 import { invoke } from '@tauri-apps/api/core';
 import type { CmdError, CmdErrorCode, LinkEvent } from './linkState';
+import { toProxyError } from './proxyError';
+
+export { toProxyError };
+export type { ProxyError } from './proxyError';
 
 const KNOWN: ReadonlySet<string> = new Set<CmdErrorCode>([
   'empty_code',
@@ -97,27 +101,6 @@ export async function linkGetPrefs(): Promise<unknown> {
   } catch {
     return null;
   }
-}
-
-/** Ошибка прокси: форма {code, message, details} совместима с parseAppError общего транспорта. */
-export interface ProxyError {
-  code: string;
-  message: string;
-  details?: Record<string, unknown>;
-}
-
-function toProxyError(e: unknown): ProxyError {
-  if (e && typeof e === 'object') {
-    const o = e as { code?: unknown; message?: unknown; details?: unknown };
-    if (typeof o.code === 'string' && typeof o.message === 'string') {
-      const err: ProxyError = { code: o.code, message: o.message };
-      if (o.details && typeof o.details === 'object') {
-        err.details = o.details as Record<string, unknown>;
-      }
-      return err;
-    }
-  }
-  return { code: 'NETWORK', message: 'Нет связи с сервером' };
 }
 
 /** CRIT-2: вызов /api/v1/{name} только через Rust (link_api), без fetch. */

@@ -64,6 +64,9 @@ impl ProxyError {
     }
 }
 
+/// Коды совпадают с браузерным `apiCall` (packages/transport/src/client.ts): сетевой сбой —
+/// `NETWORK_ERROR`, статус без кода в теле — `HTTP_{status}`. Иначе общий `sendWithRetry` /
+/// `isNetworkFailure` не повторял бы отправку в Link.
 impl From<RawApiError> for ProxyError {
     fn from(e: RawApiError) -> Self {
         match e {
@@ -73,7 +76,7 @@ impl From<RawApiError> for ProxyError {
             RawApiError::Transport(HttpError::Decode) => {
                 Self::new("DECODE", "Не удалось разобрать ответ сервера")
             }
-            RawApiError::Transport(_) => Self::new("NETWORK", "Нет связи с сервером"),
+            RawApiError::Transport(_) => Self::new("NETWORK_ERROR", "Нет связи с сервером"),
             RawApiError::Status { status, body } => {
                 let field = |k: &str| {
                     body.as_ref()
@@ -83,14 +86,12 @@ impl From<RawApiError> for ProxyError {
                 };
                 let details = body.as_ref().and_then(|b| b.get("details")).cloned();
                 let (code, msg) = match status {
-                    401 => ("UNAUTHORIZED", "Требуется вход"),
-                    403 => ("FORBIDDEN", "Недостаточно прав"),
-                    _ => ("SERVER_ERROR", "Ошибка сервера"),
-                };
-                let code = if status == 401 || status == 403 {
-                    code.to_string()
-                } else {
-                    field("code").unwrap_or_else(|| code.to_string())
+                    401 => ("UNAUTHORIZED".to_string(), "Требуется вход"),
+                    403 => ("FORBIDDEN".to_string(), "Недостаточно прав"),
+                    _ => (
+                        field("code").unwrap_or_else(|| format!("HTTP_{status}")),
+                        "Ошибка сервера",
+                    ),
                 };
                 Self {
                     code,
@@ -137,4 +138,48 @@ pub async fn proxy_upload(
     )
     .await
     .map_err(ProxyError::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FIXTURE: &str = include_str!("../../../link-ui/scripts/fixtures/proxy-error-codes.json");
+
+    fn raw(input: &Value) -> RawApiError {
+        match input["kind"].as_str().unwrap() {
+            "network" => RawApiError::Transport(HttpError::Network),
+            "decode" => RawApiError::Transport(HttpError::Decode),
+            "pin_mismatch" => RawApiError::Transport(HttpError::PinMismatch {
+                expected: "a".into(),
+                got: "b".into(),
+            }),
+            "status" => RawApiError::Status {
+                status: input["status"].as_u64().unwrap() as u16,
+                body: input
+                    .get("body_code")
+                    .map(|c| serde_json::json!({ "code": c })),
+            },
+            k => panic!("неизвестный вид входа: {k}"),
+        }
+    }
+
+    #[test]
+    fn proxy_codes_match_golden_fixture() {
+        let rows: Vec<Value> = serde_json::from_str(FIXTURE).unwrap();
+        for r in &rows {
+            let got = ProxyError::from(raw(&r["input"])).code;
+            assert_eq!(got, r["code"].as_str().unwrap(), "случай {}", r["case"]);
+        }
+        // Охрана от вакуумности: таблица обязана покрывать все варианты входа.
+        let has = |k: &str| rows.iter().any(|r| r["input"]["kind"] == k);
+        assert!(has("network") && has("decode") && has("pin_mismatch") && has("status"));
+        for st in [401u64, 403, 500, 502, 503, 504] {
+            assert!(
+                rows.iter().any(|r| r["input"]["status"] == st),
+                "нет статуса {st}"
+            );
+        }
+        assert!(rows.iter().any(|r| r["input"]["body_code"].is_string()));
+    }
 }

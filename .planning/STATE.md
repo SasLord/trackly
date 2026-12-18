@@ -2,15 +2,16 @@
 gsd_state_version: 1.0
 milestone: v1.5
 milestone_name: Trackly Link — клиент и Чат
-status: executing
-last_updated: "2026-12-16T17:04:01.611Z"
-last_activity: 2026-12-16 -- Phase 51 execution started
+status: ready_to_plan
+last_updated: 2026-12-18T02:51:01.424Z
+last_activity: 2026-12-18 -- Phase 51 закрыта (25/25), живая проверка на Windows пройдена
 progress:
   total_phases: 12
-  completed_phases: 10
+  completed_phases: 11
   total_plans: 247
-  completed_plans: 222
-  percent: 83
+  completed_plans: 247
+  percent: 92
+stopped_at: Phase 51 complete (25/25) — ready to discuss Phase 52
 ---
 
 # Project State
@@ -20,14 +21,16 @@ progress:
 See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 
 **Core value:** Учёт устройств и картриджей с актами приёма-передачи и историей перемещений должен работать надёжно и быстро в режиме «одной кнопкой» — без обращения к Excel-таблицам, ручного присвоения номеров актов или потери истории при возврате на склад.
-**Current focus:** Phase 51 — link
+**Current focus:** Phase 52 — модерация, расследование и сквозная uat на windows
 
 ## Current Position
 
-Phase: 51 (link) — EXECUTING
-Plan: 1 of 25
-Status: Executing Phase 51
-Last activity: 2026-12-16 -- Phase 51 execution started
+Phase: 52
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-12-18 -- Completed quick task 261218-e2x: WARNING-1/2 аудита v1.5 (коды прокси Link, im.rs в роль-матрице); аудит v1.5 42–51 = tech_debt
+Last activity (prev16): 2026-12-18 -- Phase 51 закрыта (25/25): код-ревью 5 CR + 17 WR (20 исправлено), стенд (браузер + Link на macOS) нашёл 3 дефекта, живая проверка Windows за 3 раунда (deadlock окна уведомления, «Скачать», прозрачный фон) — пройдена 2026-12-18; VERIFICATION passed; ALR-01..11, LNK-01/09/12 Complete; долг R-WR-04, U-WR-09
+Last activity (prev15): 2026-12-16 -- Phase 51 execution started
 Last activity (prev14): 2026-12-16 -- Phase 50 закрыта (19/19): код-ревью 7 CR + 11 WR исправлены (сплошной прогон 4081/0/8), UAT раунды 3-4 приняты на Windows (1.5.0-phase50 из eed1fe58), VERIFICATION passed 5/5, MOP-01..08 Complete; долг: S-WR-02 частично, S-WR-04 эвристика, 12 info-находок
 Last activity (prev13): 2026-12-14 -- Phase 49 закрыта (34/34): G-11/G-12 закрыты планами 49-29…49-34, WR-01…WR-06 исправлены, UAT раунд 5 пройдена, VERIFICATION passed 7/7
 Last activity (prev12): 2026-12-12 -- plan-phase 49 --gaps: планы 49-24…49-28, чекер 2 итерации (блокеры сняты, 3 предупреждения исправлены оркестратором)
@@ -61,7 +64,7 @@ Resume file: .planning/phases/51-link/51-CONTEXT.md
 
 **Velocity:**
 
-- Total plans completed: 604
+- Total plans completed: 629
 - Average duration: —
 - Total execution time: —
 
@@ -119,6 +122,7 @@ Resume file: .planning/phases/51-link/51-CONTEXT.md
 | 47 | 18 | - | - |
 | 49 | 34 | - | - |
 | 50 | 19 | - | - |
+| 51 | 25 | - | - |
 
 **Recent Trend:**
 
@@ -1483,6 +1487,7 @@ Nyquist-покрытия; тройное дублирование предика
 | Date | Slug | Summary | Status |
 |------|------|---------|--------|
 | 2026-12-18 | link-windows-polish | 261218-uy2: правки Trackly Link с Windows — реакции и время одной строкой, значок плашки связи, шапка сайдбара 56px и поля строк, светлый сайдбар Малины, «свои» чертой во всех темах, «Оставлять до закрытия» по умолчанию (V070), сигналы громче на 11-12 дБ. Живая проверка на Windows не выполнялась. | complete ✓ |
+| 2026-12-18 | link-retry-codes-and-im-routes-in-role-m | 261218-e2x: WARNING-1/2 аудита v1.5. Прокси Link отдаёт `NETWORK_ERROR`/`HTTP_{status}` как браузерный `apiCall` — автоповтор `im_send`/`im_mark_read` работает и в Link (фикстура `proxy-error-codes.json` + Rust-тест + гейт `check-link-proxy-errors` в `pnpm lint`, мутации ловятся). `im.rs`, `history.rs`, `link_device_ws.rs` в инвентаре роль-матрицы, кейс `link_prefs_set_role_matrix`. `2f3724cc`, `9dc28aa8`; живой обрыв связи в Link на Windows — UNVERIFIED. | complete ✓ |
 | 2026-12-18 | link-build-replace-same-version | 261218-0y3: повторная загрузка сборки Link той же версии с другим sha256 заменяет установщик на месте (id прежний — каналы/тест/закрепления живы; старый блоб удалён; update_hint; тост «заменена»). Клиенты, уже стоящие на этой версии, переустанавливаются вручную (клиент сравнивает только версию). 4176/0, `a86a9d58`. | complete ✓ |
 | 2026-12-10 | chat-message-row-padding | 261210-bem: строка сообщения чата по ДС §10.3 / прототипу 46 — padding 2×8, `margin: 0 -8px`, `--lk-radius-md`, без зазора между строками группы, подложка hover 55% (`MessageGroup`, `PendingMessage`). Гейты lint / svelte-check / build зелёные, `1985db99`; живой ховер в LAN-браузере — за пользователем. | complete ✓ |
 | 2026-12-08 | session-generation-revoke | 261208-dd1: T-47-11-01 / GWR-02 — поколение сессий пользователя (V064, триггер): старая cookie не оживает после отключения или удаления; WebSocket отключённого закрывается на ping; SSO через establish_session (GIN-06). 3781 тест, `2d161363`. | complete ✓ |
