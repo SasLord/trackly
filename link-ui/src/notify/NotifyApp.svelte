@@ -141,6 +141,13 @@
     overflow: hidden;
   }
 
+  /* Остров ДС красит свой фон (island.scss: background: var(--lk-bg)); в окне уведомления
+     вокруг карточки должно быть прозрачно — иначе на Windows виден тёмный прямоугольник
+     (живой UAT 51, раунд 2). Специфичнее правила острова. */
+  :global(body .lk-root) {
+    background: transparent;
+  }
+
   .field {
     padding: 16px;
     box-sizing: border-box;

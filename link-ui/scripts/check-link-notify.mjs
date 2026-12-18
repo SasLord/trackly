@@ -17,6 +17,8 @@
 //        шлёт события и не показывает окно, пока страница не подписалась);
 //   [N9] NotifyStack рисует полосу «Ещё N» кнопкой только под {#if onMore}; без обработчика —
 //        подпись (U-WR-12: в тостах окна Link и браузера кнопка ничего не делала);
+//   [N11] NotifyApp делает прозрачным фон острова (:global(body .lk-root) { background: transparent }):
+//        иначе вокруг карточки на Windows тёмный прямоугольник (живой UAT 51, раунд 2);
 //   [N10] фокус Link от Rust (U-WR-06): main.rs на WindowEvent::Focused зовёт emit_main_focus,
 //        имя события FOCUS_EVENT в runtime.rs совпадает с подпиской notifyBridge, DOM-события
 //        берут nativeFocus ?? readFocus() (Rust главнее, DOM — запасной путь).
@@ -111,6 +113,10 @@ export function check(root) {
     need(
       iListen >= 0 && iReady > iListen,
       "[N8] NotifyApp не вызывает notifyReady( после listen('link-notify-state')",
+    );
+    need(
+      /:global\(body \.lk-root\)\s*\{\s*background:\s*transparent;/.test(app),
+      '[N11] NotifyApp не делает фон острова прозрачным (тёмный прямоугольник вокруг карточки)',
     );
   }
 
@@ -258,6 +264,12 @@ function selftest() {
     ['N6', FILES.chatView, 'startNotifyBridge((id)', 'noop((id)'],
     ['N7', FILES.bridge, 'setNativeFallback(playSoundNative);', 'void 0;'],
     ['N8', FILES.app, 'const initial = await notifyReady();', 'const initial = null;'],
+    [
+      'N11',
+      FILES.app,
+      ':global(body .lk-root) {\n    background: transparent;',
+      ':global(body .lk-root) {\n    background: var(--lk-bg);',
+    ],
     ['N9', FILES.stack, '    {#if onMore}\n', '    {#if true}\n'],
     [
       'N10',
