@@ -7347,8 +7347,11 @@ fn http_routes_covered_by_role_matrix() {
         include_str!("../src/http/group_types.rs"),
         include_str!("../src/http/groups.rs"),
         include_str!("../src/http/health.rs"),
+        include_str!("../src/http/history.rs"),
+        include_str!("../src/http/im.rs"),
         include_str!("../src/http/link.rs"),
         include_str!("../src/http/link_builds.rs"),
+        include_str!("../src/http/link_device_ws.rs"),
         include_str!("../src/http/number_templates.rs"),
         include_str!("../src/http/organization.rs"),
         include_str!("../src/http/places.rs"),
@@ -7510,4 +7513,77 @@ async fn history_get_timeline_role_matrix() {
     })
     .await
     .expect("history_get_timeline_role_matrix exceeded 60s");
+}
+
+/// Оформление Link/чата (Phase 48, CHT-07): самообслуживание для любой аутентифицированной
+/// роли, пишется только в строку пользователя из сессии. Отдельная функция, а не кейс
+/// монолита: Admin и Manager ходят так же, как Employee. Ответ разбирается как JSON с
+/// полем `icon`; `spa_fallback` на отсутствующий маршрут отдаёт index.html, тест краснеет.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn link_prefs_set_role_matrix() {
+    tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        let env = gt_env().await;
+        let name = "link_prefs_set";
+        let payload = json!({ "icon": 2 });
+
+        // HTTP: без сессии 401.
+        let (status, _) = post_with_cookie_json(
+            gt_app(&env.ctx),
+            "/api/v1/link_prefs_set",
+            payload.clone(),
+            None,
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::UNAUTHORIZED,
+            "без сессии → {name} → ожидался 401, получен {status}"
+        );
+
+        // HTTP: любая аутентифицированная роль — 200 и записанное значение.
+        for (who, cookie) in [
+            ("employee", &env.employee_cookie),
+            ("manager", &env.manager_cookie),
+            ("admin", &env.admin_cookie),
+        ] {
+            let (status, body) = gt_post(&env, cookie, "link_prefs_set", payload.clone()).await;
+            assert_eq!(
+                status,
+                StatusCode::OK,
+                "{who} → {name} → ожидался 200, получен {status} ({body})"
+            );
+            assert_eq!(
+                body["icon"],
+                json!(2),
+                "{who}: ответ без icon=2 (spa_fallback вместо роута?): {body}"
+            );
+        }
+
+        // HTTP: пустой патч — 4xx с JSON-кодом ошибки, не index.html.
+        let (status, body) = gt_post(&env, &env.manager_cookie, "link_prefs_set", json!({})).await;
+        assert!(
+            status.is_client_error(),
+            "пустой патч → ожидался 4xx, получен {status} ({body})"
+        );
+        assert!(
+            body["code"].is_string(),
+            "пустой патч: в ответе нет кода ошибки: {body}"
+        );
+
+        // Tauri-путь: без пользователя в идентичности — Forbidden.
+        let anon = Identity {
+            user_id: None,
+            role: Role::Admin,
+        };
+        let req: trackly_app::dto::im::LinkPrefsSetRequestDto =
+            serde_json::from_value(payload.clone()).expect("LinkPrefsSetRequestDto");
+        let res = env.ctx.im.link_prefs_set(&anon, &req).await;
+        assert!(
+            matches!(res, Err(AppError::Forbidden)),
+            "без user_id (Tauri) → ожидали Forbidden, получили {res:?}"
+        );
+        env.ctx.shutdown.cancel();
+    })
+    .await
+    .expect("link_prefs_set_role_matrix exceeded 60s");
 }
