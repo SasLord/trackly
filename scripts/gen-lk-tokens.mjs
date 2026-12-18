@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { applyOverrides } from './lk-token-overrides.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_DIR = path.join(REPO, '.planning/phases/46-link-design-gate/prototype');
@@ -15,7 +16,7 @@ const OUT = path.join(REPO, 'packages/link-design/src/styles/tokens.scss');
 export function extractRules(html) {
   const m = html.match(/<!-- @section: tokens -->([\s\S]*?)<!-- @endsection: tokens -->/);
   if (!m) throw new Error('блок @section: tokens не найден');
-  const css = m[1]
+  const css = applyOverrides(m[1])
     .replace(/<\/?style>/g, '')
     .replace(/\/\*[\s\S]*?\*\//g, '');
   const rules = [];
@@ -35,7 +36,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const rules = extractRules(fs.readFileSync(file, 'utf8'));
   const raw =
     '// СГЕНЕРИРОВАНО scripts/gen-lk-tokens.mjs, не править вручную.\n' +
-    '// Источник: утверждённый прототип Фазы 46 (блок @section: tokens).\n' +
+    '// Источник: прототип Фазы 46 (@section: tokens) + scripts/lk-token-overrides.mjs.\n' +
     rules.join('\n') + '\n';
   const p = spawnSync(
     'pnpm',

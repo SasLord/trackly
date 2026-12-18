@@ -2,7 +2,7 @@
 // [check-lk-tokens] Гейт паритета токенов ДС Link (Phase 48, LNK-13, CHT-07).
 //
 // Сверяет packages/link-design/src/styles/tokens.scss с блоком `@section: tokens`
-// утверждённого прототипа Фазы 46: множества селекторов, имён и значений должны
+// утверждённого прототипа Фазы 46 с поправками scripts/lk-token-overrides.mjs: множества селекторов, имён и значений должны
 // совпасть точно (после нормализации пробелов, регистра и кавычек — prettier
 // переписывает их в tokens.scss). Отдельно: `--lk-*` только в селекторах `.lk-root…`,
 // никаких правил на :root, html, body (ДС §12, UI-SPEC §14.1).
@@ -17,6 +17,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { applyOverrides } from '../../scripts/lk-token-overrides.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const REPO = path.resolve(path.dirname(__filename), '../..');
@@ -73,7 +74,7 @@ function protoRules(dir) {
   const sec = html.match(/<!-- @section: tokens -->([\s\S]*?)<!-- @endsection: tokens -->/);
   if (!sec) return { error: 'в прототипе нет блока @section: tokens' };
   return {
-    rules: parseRules(sec[1].replace(/<\/?style>/g, '')).filter((r) =>
+    rules: parseRules(applyOverrides(sec[1]).replace(/<\/?style>/g, '')).filter((r) =>
       r.sel.startsWith('.lk-root'),
     ),
   };
@@ -195,4 +196,4 @@ if (errs.length) {
   for (const e of errs) console.error(`  - ${e}`);
   process.exit(1);
 }
-console.log(`${TAG} PASS — токены tokens.scss совпадают с прототипом`);
+console.log(`${TAG} PASS — токены tokens.scss совпадают с прототипом и поправками`);
