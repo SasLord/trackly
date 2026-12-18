@@ -121,7 +121,9 @@
 <style>
   .row {
     position: relative;
-    width: 100%;
+    /* Ширина за вычетом полей: button не растягивается сам. */
+    width: calc(100% - 4px);
+    margin: 1px 2px;
     display: grid;
     grid-template-columns: 32px minmax(0, 1fr) auto;
     column-gap: 12px;

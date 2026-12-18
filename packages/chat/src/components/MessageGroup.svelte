@@ -162,13 +162,31 @@
   const avatarId = $derived(group.authorUserId ?? group.firstId);
 </script>
 
+{#snippet meta(m: ImMessage, tick: ReturnType<typeof tickFor>)}
+  <span class="meta">
+    {#if m.editedAtUtc != null}<span class="edited" title="Изменено"
+        ><Icon name="pencil" size={12} />изменено</span
+      >{/if}
+    <time
+      datetime={new Date(m.createdAtUtc * 1000).toISOString()}
+      title={fullDateTitle(m.createdAtUtc)}>{timeHHmm(m.createdAtUtc)}</time
+    >
+    {#if tick === 'sent'}<span class="tick" title="Отправлено"><Icon name="check" size={12} /></span
+      >{:else if tick === 'read'}<span class="tick read" title="Прочитано"
+        ><Icon name="check-double" size={14} /></span
+      >{/if}
+  </span>
+{/snippet}
+
 <div class="group" class:own={group.isOwn} data-group={group.key}>
   {#each group.messages as m, i (m.id)}
     {@const tick = tickFor(m, conv)}
     {@const doc = parsedDoc(m)}
+    {@const reacted = !m.deleted && (m.reactions?.length ?? 0) > 0}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <div
       class="msg"
+      class:reacted
       role="article"
       tabindex="-1"
       data-seq={m.seq}
@@ -228,26 +246,22 @@
                     conversationId: m.conversationId,
                   }}
                 /></span
-              >{:else}<span class="body">{m.bodyText}</span>{/if}<span class="meta">
-              {#if m.editedAtUtc != null}<span class="edited" title="Изменено"
-                  ><Icon name="pencil" size={12} />изменено</span
-                >{/if}
-              <time
-                datetime={new Date(m.createdAtUtc * 1000).toISOString()}
-                title={fullDateTitle(m.createdAtUtc)}>{timeHHmm(m.createdAtUtc)}</time
-              >
-              {#if tick === 'sent'}<span class="tick" title="Отправлено"
-                  ><Icon name="check" size={12} /></span
-                >{:else if tick === 'read'}<span class="tick read" title="Прочитано"
-                  ><Icon name="check-double" size={14} /></span
-                >{/if}
-            </span>
+              >{:else}<span class="body">{m.bodyText}</span>{/if}{#if !reacted}{@render meta(
+                m,
+                tick,
+              )}{/if}
           </div>
-          <ReactionChips
-            reactions={m.reactions ?? []}
-            interactive={reactable(m)}
-            onToggle={(emoji, present) => void react(m.conversationId, m.id, emoji, present)}
-          />
+          {#if reacted}
+            <!-- Реакции и время одной строкой: иначе над чипами остаётся пустая строка времени. -->
+            <div class="foot">
+              <ReactionChips
+                reactions={m.reactions ?? []}
+                interactive={reactable(m)}
+                onToggle={(emoji, present) => void react(m.conversationId, m.id, emoji, present)}
+              />
+              {@render meta(m, tick)}
+            </div>
+          {/if}
         {/if}
       </div>
     </div>
@@ -400,6 +414,26 @@
     padding-top: 4px;
   }
 
+  /* Отступ над текстом и под чипами на глаз одинаков: у строки текста сверху свой запас ~5px. */
+  .msg.reacted {
+    padding-top: 4px;
+    padding-bottom: 8px;
+  }
+
+  .foot {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    margin-top: 4px;
+  }
+
+  .foot .meta {
+    flex: none;
+    float: none;
+    margin-top: 0;
+    margin-bottom: 4px;
+  }
+
   /* Подсветка 2 с после перехода по цитате (ставит и снимает Feed). */
   .msg:global([data-hl]) {
     background: var(--lk-accent-soft);
@@ -482,14 +516,10 @@
     color: var(--lk-accent-text);
   }
 
-  /* Свои (D-12): А — черта слева на всю группу, Б и В — подложка на всю строку. */
-  :global(.lk-root[data-dir='A']) .group.own {
+  /* Свои: черта слева на всю группу во всех направлениях. Подложки нет: наведение на ней
+     выглядело вырезом (замечание с Windows 2026-12-18, пересмотр D-12). */
+  .group.own {
     border-left: 2px solid var(--lk-own-bar);
     padding-left: 14px;
-  }
-
-  :global(.lk-root[data-dir='B']) .group.own,
-  :global(.lk-root[data-dir='V']) .group.own {
-    background: var(--lk-own);
   }
 </style>

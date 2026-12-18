@@ -102,7 +102,9 @@
   }
 
   .hit {
-    width: 100%;
+    /* Ширина за вычетом полей: button не растягивается сам. */
+    width: calc(100% - 4px);
+    margin: 1px 2px;
     display: grid;
     gap: 2px;
     padding: 8px 12px;

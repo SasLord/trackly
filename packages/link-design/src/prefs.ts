@@ -34,7 +34,7 @@ export const DEFAULT_PREFS: LinkPrefs = {
   theme: 'system',
   notifEnabled: true,
   notifKind: 'own',
-  notifMode: 'timed',
+  notifMode: 'sticky',
   notifSound: true,
   notifReactions: true,
 };

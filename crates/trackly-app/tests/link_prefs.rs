@@ -15,7 +15,7 @@ use im_support::{build_ctx, cookie, cookie_without_user, seed_user};
 fn prefs(direction: &str, icon: i64) -> serde_json::Value {
     json!({
         "direction": direction, "icon": icon, "theme": "system",
-        "notifEnabled": true, "notifKind": "own", "notifMode": "timed",
+        "notifEnabled": true, "notifKind": "own", "notifMode": "sticky",
         "notifSound": true, "notifReactions": true
     })
 }
@@ -119,7 +119,7 @@ async fn link_prefs_extended_fields_partial_and_whitelisted() {
         &w.ctx,
         "link_prefs_set",
         &w.ck_a,
-        json!({"theme": "dark", "notifSound": false, "notifMode": "sticky"}),
+        json!({"theme": "dark", "notifSound": false, "notifMode": "timed"}),
     )
     .await;
     assert_eq!(st, StatusCode::OK, "{body}");
@@ -127,7 +127,7 @@ async fn link_prefs_extended_fields_partial_and_whitelisted() {
     let mut want = prefs("A", 3);
     want["theme"] = json!("dark");
     want["notifSound"] = json!(false);
-    want["notifMode"] = json!("sticky");
+    want["notifMode"] = json!("timed");
     assert_eq!(got, want);
     // второй частичный запрос не затирает прежнее
     let (st, _) = post(

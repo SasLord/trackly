@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // [gen-link-sounds] Детерминированная генерация звуков уведомлений Link (Phase 51, D-27).
 // Чистый Node без зависимостей и без Math.random: повторный запуск даёт побайтово те же файлы.
-//   message.wav — два мягких тона (660 и 880 Гц), 340 мс;
-//   mention.wav — три восходящих тона (660, 880, 1100 Гц), 540 мс, громче, без клиппинга.
+//   message.wav — два тона (880 и 1175 Гц), 380 мс;
+//   mention.wav — три восходящих тона (880, 1175, 1568 Гц), 570 мс, ещё громче.
+// Громкость (замечание с Windows 2026-12-18): пик почти полный, обертоны, медленное затухание и
+// частоты 1-3 кГц, где слух чувствительнее; tanh держит пик без жёсткого клиппинга.
 // Формат: PCM 16 бит, моно, 22050 Гц.
 //
 // Usage: node scripts/gen-link-sounds.mjs [--check]
@@ -14,15 +16,19 @@ import { fileURLToPath } from 'node:url';
 const RATE = 22050;
 const OUT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../packages/chat/src/sounds');
 
-/** Один тон: синус, атака 5 мс, экспоненциальное затухание. */
-function tone(freq, ms, amp) {
+/** Один тон: основная частота и два обертона, атака 5 мс, затухание, мягкое ограничение. */
+function tone(freq, ms, amp, drive) {
   const n = Math.round((RATE * ms) / 1000);
   const attack = Math.round(RATE * 0.005);
   const out = new Array(n);
   for (let i = 0; i < n; i++) {
     const t = i / RATE;
-    const env = Math.min(1, i / attack) * Math.exp((-6 * i) / n);
-    out[i] = amp * env * Math.sin(2 * Math.PI * freq * t);
+    const env = Math.min(1, i / attack) * Math.exp((-2.5 * i) / n);
+    // Спад последних 8 мс до нуля: медленное затухание иначе щёлкает на стыке тонов.
+    const rel = Math.min(1, (n - 1 - i) / (RATE * 0.008));
+    const w = 2 * Math.PI * freq * t;
+    const v = Math.sin(w) + 0.45 * Math.sin(2 * w) + 0.2 * Math.sin(3 * w);
+    out[i] = (amp * Math.tanh(drive * env * rel * v)) / Math.tanh(drive * 1.5);
   }
   return out;
 }
@@ -48,8 +54,12 @@ function wav(samples) {
 }
 
 const FILES = {
-  'message.wav': wav([...tone(660, 170, 0.4), ...tone(880, 170, 0.4)]),
-  'mention.wav': wav([...tone(660, 180, 0.7), ...tone(880, 180, 0.7), ...tone(1100, 180, 0.7)]),
+  'message.wav': wav([...tone(880, 190, 0.85, 1.2), ...tone(1175, 190, 0.85, 1.2)]),
+  'mention.wav': wav([
+    ...tone(880, 190, 0.97, 2),
+    ...tone(1175, 190, 0.97, 2),
+    ...tone(1568, 190, 0.97, 2),
+  ]),
 };
 
 if (process.argv.includes('--check')) {

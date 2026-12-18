@@ -96,8 +96,8 @@
   --lk-accent-hover: #93401e;
   --lk-accent-soft: #f6ebe4;
   --lk-focus: #a84b24;
-  --lk-own: #fbf0e7;
-  --lk-own-bar: transparent;
+  --lk-own: transparent;
+  --lk-own-bar: #a84b24;
   --lk-danger: #b3261e;
   --lk-danger-text: #9e211a;
   --lk-danger-soft: #f6e3df;
@@ -134,8 +134,8 @@
   --lk-accent-hover: #ee9a72;
   --lk-accent-soft: #3b281f;
   --lk-focus: #e58457;
-  --lk-own: #28201a;
-  --lk-own-bar: transparent;
+  --lk-own: transparent;
+  --lk-own-bar: #e58457;
   --lk-danger: #f2766b;
   --lk-danger-text: #f7998f;
   --lk-danger-soft: #422824;
@@ -155,11 +155,11 @@
 .lk-root[data-dir='V'][data-theme='light'] {
   --lk-bg: #ffffff;
   --lk-surface: #ffffff;
-  --lk-side: #1f1d2a;
-  --lk-side-text: #edebf5;
-  --lk-side-text-2: #aba7c0;
-  --lk-side-hover: #2a2838;
-  --lk-side-selected: #3a2540;
+  --lk-side: #f7f2f6;
+  --lk-side-text: #1c1b22;
+  --lk-side-text-2: #524f66;
+  --lk-side-hover: #eee5ec;
+  --lk-side-selected: #f4dde8;
   --lk-sunken: #f2f1f6;
   --lk-text: #1c1b22;
   --lk-text-2: #524f66;
@@ -172,14 +172,14 @@
   --lk-accent-hover: #932659;
   --lk-accent-soft: #f6eaf0;
   --lk-focus: #a82d66;
-  --lk-own: #fbf1f6;
-  --lk-own-bar: transparent;
+  --lk-own: transparent;
+  --lk-own-bar: #a82d66;
   --lk-danger: #c8371d;
   --lk-danger-text: #ac2f18;
   --lk-danger-soft: #f8e7e4;
   --lk-on-danger: #ffffff;
-  --lk-accent-on-side: #e2689f;
-  --lk-focus-side: #e2689f;
+  --lk-accent-on-side: #a82d66;
+  --lk-focus-side: #a82d66;
   --lk-tray-dot: #d93b78;
   --lk-brand-on-light: #a82d66;
   --lk-brand-on-dark: #e2689f;
@@ -210,8 +210,8 @@
   --lk-accent-hover: #ea86b3;
   --lk-accent-soft: #372332;
   --lk-focus: #e2689f;
-  --lk-own: #211d27;
-  --lk-own-bar: transparent;
+  --lk-own: transparent;
+  --lk-own-bar: #e2689f;
   --lk-danger: #f27a5e;
   --lk-danger-text: #f69c86;
   --lk-danger-soft: #3e2829;

@@ -127,10 +127,40 @@ fn v069_creates_empty_tables_and_does_not_backfill() {
 }
 
 #[test]
+fn v070_moves_existing_rows_to_sticky_and_keeps_other_prefs() {
+    let dir = TempDir::new().unwrap();
+    let mut conn = open_at(&dir, 69);
+    conn.execute(
+        "INSERT INTO link_user_prefs (user_id, theme, notif_mode, notif_sound, updated_at_utc)
+           VALUES (1, 'dark', 'timed', 0, ?1), (2, 'system', 'sticky', 1, ?1)",
+        [NOW],
+    )
+    .unwrap();
+    migrations::run_up_to(&mut conn, 70).unwrap();
+    assert_eq!(count(&conn, "PRAGMA user_version"), 70);
+    assert_eq!(
+        count(
+            &conn,
+            "SELECT COUNT(*) FROM link_user_prefs WHERE notif_mode = 'sticky'"
+        ),
+        2
+    );
+    assert_eq!(
+        count(
+            &conn,
+            "SELECT COUNT(*) FROM link_user_prefs
+               WHERE user_id = 1 AND theme = 'dark' AND notif_sound = 0"
+        ),
+        1
+    );
+}
+
+#[test]
 fn migration_files_are_additive_and_end_with_user_version() {
     for (file, v) in [
         ("V068__link_notify_prefs.sql", 68),
         ("V069__im_mentions_reaction_unread.sql", 69),
+        ("V070__link_notify_sticky_default.sql", 70),
     ] {
         assert_eq!(last_line(file), format!("PRAGMA user_version = {v};"));
         let code: String = sql_of(file)

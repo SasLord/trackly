@@ -3,11 +3,23 @@
   import Icon from './Icon.svelte';
 
   // Плашка состояния (§10.6): цвет не единственный носитель смысла — есть иконка и текст.
-  let { tone = 'info', children }: { tone?: 'info' | 'warning' | 'danger'; children?: Snippet } =
-    $props();
+  // align: 'center' для однострочной плашки с кнопкой, иначе иконка у первой строки текста.
+  let {
+    tone = 'info',
+    align = 'start',
+    children,
+  }: {
+    tone?: 'info' | 'warning' | 'danger';
+    align?: 'start' | 'center';
+    children?: Snippet;
+  } = $props();
 </script>
 
-<div class="lk-callout {tone}" role={tone === 'danger' ? 'alert' : 'status'}>
+<div
+  class="lk-callout {tone}"
+  class:center={align === 'center'}
+  role={tone === 'danger' ? 'alert' : 'status'}
+>
   <Icon name={tone === 'info' ? 'info' : 'warning'} size={16} />
   <div class="body">{@render children?.()}</div>
 </div>
@@ -20,6 +32,9 @@
     padding: var(--lk-space-2) var(--lk-space-4);
     border-radius: var(--lk-radius-md);
     font-size: var(--lk-fs-body);
+  }
+  .center {
+    align-items: center;
   }
   .info {
     background: var(--lk-sunken);

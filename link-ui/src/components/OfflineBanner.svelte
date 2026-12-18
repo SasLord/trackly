@@ -19,7 +19,7 @@
 </script>
 
 <div class="banner">
-  <LkCallout tone="warning">
+  <LkCallout tone="warning" align="center">
     <span class="row">
       <span class="text">Нет связи с сервером · переподключение…</span>
       <LkButton variant="secondary" {loading} onclick={retry}>Повторить сейчас</LkButton>

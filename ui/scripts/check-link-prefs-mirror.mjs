@@ -9,6 +9,8 @@
 //        списками PREF_* в im_ops.rs и с CHECK в V068 (разбор исходников, комментарии
 //        вырезаются; отсутствие файла или списка — нарушение, не SKIP);
 //   [M3] умолчания JS (normalizePrefs({})) совпадают с DEFAULT в V068 и в LinkPrefsRow::default;
+//        умолчание, сменённое позже, берётся из V070 (DEFAULT столбца в SQLite не изменить, строки
+//        всегда вставляет Rust с явным значением);
 //   [M4] поведение очереди настроек (настоящий packages/link-design/src/prefsSync.ts, сервер —
 //        заглушка с задержками): эхо scope=prefs своей записи не пропускает записи из очереди и
 //        не откатывает переключатели (U-CR-02); чтение, начатое до ответа записи, не применяется;
@@ -31,6 +33,7 @@ const IM = path.join(ROOT, 'crates/trackly-infra/src/repos/im_ops.rs');
 const REL_IM = '../../crates/trackly-infra/src/repos/im_ops.rs';
 const SQL = path.join(ROOT, 'migrations/V068__link_notify_prefs.sql');
 const REL_SQL = '../../migrations/V068__link_notify_prefs.sql';
+const SQL_70 = path.join(ROOT, 'migrations/V070__link_notify_sticky_default.sql');
 const FIX = path.join(UI, 'scripts/fixtures/link-prefs-golden.json');
 const SYNC = path.join(PKGS, 'link-design/src/prefsSync.ts');
 const REL_SYNC = '../../packages/link-design/src/prefsSync.ts';
@@ -251,6 +254,7 @@ async function runCases(overrides) {
     notifSound: 'notif_sound',
     notifReactions: 'notif_reactions',
   };
+  const sql70 = fs.readFileSync(SQL_70, 'utf8').replace(/--.*$/gm, '');
   const defBlock = rs.match(/impl Default for LinkPrefsRow[\s\S]*?\n\}\n/);
   if (!defBlock) bad.push('[M3] не найден impl Default for LinkPrefsRow');
   for (const [key, col] of Object.entries(cols)) {
@@ -261,7 +265,8 @@ async function runCases(overrides) {
       bad.push(`[M3] нет DEFAULT ${col} в V068`);
       continue;
     }
-    const raw = dm[1].replace(/'/g, '');
+    const moved = sql70.match(new RegExp(`SET ${col} = ('?[\\w]+'?)`));
+    const raw = (moved ?? dm)[1].replace(/'/g, '');
     const sqlVal = typeof def[key] === 'boolean' ? raw === '1' : raw;
     if (sqlVal !== def[key])
       bad.push(`[M3] ${key}: JS ${JSON.stringify(def[key])} != V068 ${JSON.stringify(sqlVal)}`);
@@ -321,6 +326,13 @@ const MUTANTS = [
     file: REL_IM,
     from: 'notif_sound: true,\n            notif_reactions: true,\n        }',
     to: 'notif_sound: false,\n            notif_reactions: true,\n        }',
+    expect: 'M3',
+  },
+  {
+    name: 'подмена умолчания режима в Rust',
+    file: REL_IM,
+    from: 'notif_mode: "sticky".to_string()',
+    to: 'notif_mode: "timed".to_string()',
     expect: 'M3',
   },
   {

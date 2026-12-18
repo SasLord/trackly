@@ -147,13 +147,8 @@
     border-radius: var(--lk-radius-sm);
   }
 
-  :global(.lk-root[data-dir='A']) .group.own {
+  .group.own {
     border-left: 2px solid var(--lk-own-bar);
     padding-left: 14px;
-  }
-
-  :global(.lk-root[data-dir='B']) .group.own,
-  :global(.lk-root[data-dir='V']) .group.own {
-    background: var(--lk-own);
   }
 </style>

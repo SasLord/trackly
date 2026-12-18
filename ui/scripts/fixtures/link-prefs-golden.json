@@ -8,7 +8,7 @@
       "theme": "system",
       "notifEnabled": true,
       "notifKind": "own",
-      "notifMode": "timed",
+      "notifMode": "sticky",
       "notifSound": true,
       "notifReactions": true
     }
@@ -22,7 +22,7 @@
       "theme": "system",
       "notifEnabled": true,
       "notifKind": "own",
-      "notifMode": "timed",
+      "notifMode": "sticky",
       "notifSound": true,
       "notifReactions": true
     }
@@ -36,7 +36,7 @@
       "theme": "system",
       "notifEnabled": true,
       "notifKind": "own",
-      "notifMode": "timed",
+      "notifMode": "sticky",
       "notifSound": true,
       "notifReactions": true
     }
@@ -50,7 +50,7 @@
       "theme": "system",
       "notifEnabled": true,
       "notifKind": "own",
-      "notifMode": "timed",
+      "notifMode": "sticky",
       "notifSound": true,
       "notifReactions": true
     }
@@ -64,7 +64,7 @@
       "theme": "system",
       "notifEnabled": true,
       "notifKind": "own",
-      "notifMode": "timed",
+      "notifMode": "sticky",
       "notifSound": true,
       "notifReactions": true
     }
@@ -156,7 +156,7 @@
       "theme": "dark",
       "notifEnabled": false,
       "notifKind": "system",
-      "notifMode": "timed",
+      "notifMode": "sticky",
       "notifSound": false,
       "notifReactions": false
     }
@@ -219,7 +219,7 @@
       "theme": "system",
       "notifEnabled": true,
       "notifKind": "own",
-      "notifMode": "timed",
+      "notifMode": "sticky",
       "notifSound": true,
       "notifReactions": true
     }
@@ -236,7 +236,7 @@
       "theme": "light",
       "notifEnabled": true,
       "notifKind": "own",
-      "notifMode": "timed",
+      "notifMode": "sticky",
       "notifSound": false,
       "notifReactions": true
     }
@@ -252,7 +252,7 @@
       "theme": "system",
       "notifEnabled": true,
       "notifKind": "own",
-      "notifMode": "timed",
+      "notifMode": "sticky",
       "notifSound": true,
       "notifReactions": true
     }
@@ -269,7 +269,7 @@
       "theme": "system",
       "notifEnabled": true,
       "notifKind": "own",
-      "notifMode": "timed",
+      "notifMode": "sticky",
       "notifSound": true,
       "notifReactions": true
     }

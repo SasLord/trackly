@@ -840,7 +840,7 @@ impl Default for LinkPrefsRow {
             theme: "system".to_string(),
             notif_enabled: true,
             notif_kind: "own".to_string(),
-            notif_mode: "timed".to_string(),
+            notif_mode: "sticky".to_string(),
             notif_sound: true,
             notif_reactions: true,
         }

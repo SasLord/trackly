@@ -192,9 +192,14 @@
 
   .top {
     flex: none;
+    /* Как шапка беседы: 56px вместе с нижней границей (здесь прозрачной), центры совпадают. */
+    height: 56px;
+    box-sizing: border-box;
     display: flex;
+    align-items: center;
     gap: 8px;
-    padding: 8px 12px;
+    padding: 0 12px;
+    border-bottom: 1px solid transparent;
   }
 
   .compose {
@@ -242,7 +247,9 @@
   }
 
   .person {
-    width: 100%;
+    /* Ширина за вычетом полей: button не растягивается сам. */
+    width: calc(100% - 4px);
+    margin: 1px 2px;
     display: flex;
     align-items: center;
     gap: 12px;
