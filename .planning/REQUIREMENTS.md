@@ -144,7 +144,7 @@
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| LNK-01 | Phase 51 | Pending — сборка и общие пакеты в ui/ готовы (ф.42); в Link транспорт/чат/вложения не работают (CRIT-2 аудита 2026-12-10), доделывает Фаза 51; автоматика зелёная, ждёт живой проверки 51-22 |
+| LNK-01 | Phase 51 | Complete — живая UAT Ф.51 на Windows пройдена 2026-12-18 |
 | LNK-10 | Phase 42 | Complete |
 | DST-06 | Phase 42 | Partial — доменные ПК подтверждены (2026-12-02), RDS/GPO не проверены; блок с планирования Фазы 45 снят |
 | DLV-01 | Phase 43 | Complete |
@@ -158,9 +158,9 @@
 | LNK-06 | Phase 44 | Complete |
 | LNK-07 | Phase 44 | Complete |
 | LNK-08 | Phase 44 | Complete |
-| LNK-09 | Phase 51 | Pending — «нет связи» и переподключение готовы (ф.44); догрузка после сна не доходит до link-ui (CRIT-1 аудита 2026-12-10), доделывает Фаза 51; автоматика зелёная, ждёт живой проверки 51-22 |
+| LNK-09 | Phase 51 | Complete — живая UAT Ф.51 на Windows пройдена 2026-12-18 |
 | LNK-11 | Phase 44 | Pending (Linux GNOME не проверен вживую; см. 44-HUMAN-UAT.md) |
-| LNK-12 | Phase 51 | Pending — автоматика зелёная, ждёт живой проверки 51-22 |
+| LNK-12 | Phase 51 | Complete — живая UAT Ф.51 на Windows пройдена 2026-12-18 |
 | LNK-13 | Phase 48 | Pending |
 | DST-01 | Phase 45 | Pending |
 | DST-02 | Phase 45 | Pending |
@@ -206,17 +206,17 @@
 | MOP-06 | Phase 50 | Complete |
 | MOP-07 | Phase 50 | Complete |
 | MOP-08 | Phase 50 | Complete |
-| ALR-01 | Phase 51 | Pending — автоматика зелёная, ждёт живой проверки 51-22 |
-| ALR-02 | Phase 51 | Pending — автоматика зелёная, ждёт живой проверки 51-22 |
-| ALR-03 | Phase 51 | Pending — автоматика зелёная, ждёт живой проверки 51-22 |
-| ALR-04 | Phase 51 | Pending — автоматика зелёная, ждёт живой проверки 51-22 |
-| ALR-05 | Phase 51 | Pending — автоматика зелёная, ждёт живой проверки 51-22 |
-| ALR-06 | Phase 51 | Pending — автоматика зелёная, ждёт живой проверки 51-22 |
-| ALR-07 | Phase 51 | Pending — автоматика зелёная, ждёт живой проверки 51-22 |
-| ALR-08 | Phase 51 | Pending — автоматика зелёная, ждёт живой проверки 51-22 |
-| ALR-09 | Phase 51 | Pending — автоматика зелёная, ждёт живой проверки 51-22 |
-| ALR-10 | Phase 51 | Pending — автоматика зелёная, ждёт живой проверки 51-22 |
-| ALR-11 | Phase 51 | Pending — автоматика зелёная, ждёт живой проверки 51-22 |
+| ALR-01 | Phase 51 | Complete — живая UAT Ф.51 на Windows пройдена 2026-12-18 |
+| ALR-02 | Phase 51 | Complete — живая UAT Ф.51 на Windows пройдена 2026-12-18 |
+| ALR-03 | Phase 51 | Complete — живая UAT Ф.51 на Windows пройдена 2026-12-18 |
+| ALR-04 | Phase 51 | Complete — живая UAT Ф.51 на Windows пройдена 2026-12-18 |
+| ALR-05 | Phase 51 | Complete — живая UAT Ф.51 на Windows пройдена 2026-12-18 |
+| ALR-06 | Phase 51 | Complete — живая UAT Ф.51 на Windows пройдена 2026-12-18 |
+| ALR-07 | Phase 51 | Complete — живая UAT Ф.51 на Windows пройдена 2026-12-18 |
+| ALR-08 | Phase 51 | Complete — живая UAT Ф.51 на Windows пройдена 2026-12-18 |
+| ALR-09 | Phase 51 | Complete — живая UAT Ф.51 на Windows пройдена 2026-12-18 |
+| ALR-10 | Phase 51 | Complete — живая UAT Ф.51 на Windows пройдена 2026-12-18 |
+| ALR-11 | Phase 51 | Complete — живая UAT Ф.51 на Windows пройдена 2026-12-18 |
 | ADM-03 | Phase 52 | Pending |
 | ADM-04 | Phase 52 | Pending |
 | ADM-05 | Phase 52 | Pending |
