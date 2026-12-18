@@ -49,8 +49,11 @@
   const current = $derived(options[index]);
 
   function show(): void {
-    if (disabled) return;
+    if (disabled || !btn) return;
     active = index;
+    // Ширина до появления списка: с нулевой текст ломается, высота меряется завышенной, и
+    // открытый вверх список при первом показе уезжал.
+    pos.width = btn.getBoundingClientRect().width;
     open = true;
   }
 
@@ -242,6 +245,9 @@
   }
 
   .list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
     position: fixed;
     z-index: 60;
     box-sizing: border-box;
