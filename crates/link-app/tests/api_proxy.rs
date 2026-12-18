@@ -115,7 +115,7 @@ async fn network_failure_is_network() {
     let e = proxy_call(&http, "im_list", serde_json::json!({}))
         .await
         .unwrap_err();
-    assert_eq!(e.code, "NETWORK");
+    assert_eq!(e.code, "NETWORK_ERROR");
 }
 
 #[tokio::test]
