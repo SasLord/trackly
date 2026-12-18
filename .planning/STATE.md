@@ -28,7 +28,8 @@ See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 Phase: 52
 Plan: Not started
 Status: Ready to plan
-Last activity: 2026-12-18 -- Phase 51 закрыта (25/25): код-ревью 5 CR + 17 WR (20 исправлено), стенд (браузер + Link на macOS) нашёл 3 дефекта, живая проверка Windows за 3 раунда (deadlock окна уведомления, «Скачать», прозрачный фон) — пройдена 2026-12-18; VERIFICATION passed; ALR-01..11, LNK-01/09/12 Complete; долг R-WR-04, U-WR-09
+Last activity: 2026-12-18 -- Completed quick task 261218-e2x: WARNING-1/2 аудита v1.5 (коды прокси Link, im.rs в роль-матрице); аудит v1.5 42–51 = tech_debt
+Last activity (prev16): 2026-12-18 -- Phase 51 закрыта (25/25): код-ревью 5 CR + 17 WR (20 исправлено), стенд (браузер + Link на macOS) нашёл 3 дефекта, живая проверка Windows за 3 раунда (deadlock окна уведомления, «Скачать», прозрачный фон) — пройдена 2026-12-18; VERIFICATION passed; ALR-01..11, LNK-01/09/12 Complete; долг R-WR-04, U-WR-09
 Last activity (prev15): 2026-12-16 -- Phase 51 execution started
 Last activity (prev14): 2026-12-16 -- Phase 50 закрыта (19/19): код-ревью 7 CR + 11 WR исправлены (сплошной прогон 4081/0/8), UAT раунды 3-4 приняты на Windows (1.5.0-phase50 из eed1fe58), VERIFICATION passed 5/5, MOP-01..08 Complete; долг: S-WR-02 частично, S-WR-04 эвристика, 12 info-находок
 Last activity (prev13): 2026-12-14 -- Phase 49 закрыта (34/34): G-11/G-12 закрыты планами 49-29…49-34, WR-01…WR-06 исправлены, UAT раунд 5 пройдена, VERIFICATION passed 7/7
@@ -1485,6 +1486,7 @@ Nyquist-покрытия; тройное дублирование предика
 
 | Date | Slug | Summary | Status |
 |------|------|---------|--------|
+| 2026-12-18 | link-retry-codes-and-im-routes-in-role-m | 261218-e2x: WARNING-1/2 аудита v1.5. Прокси Link отдаёт `NETWORK_ERROR`/`HTTP_{status}` как браузерный `apiCall` — автоповтор `im_send`/`im_mark_read` работает и в Link (фикстура `proxy-error-codes.json` + Rust-тест + гейт `check-link-proxy-errors` в `pnpm lint`, мутации ловятся). `im.rs`, `history.rs`, `link_device_ws.rs` в инвентаре роль-матрицы, кейс `link_prefs_set_role_matrix`. `2f3724cc`, `9dc28aa8`; живой обрыв связи в Link на Windows — UNVERIFIED. | complete ✓ |
 | 2026-12-18 | link-build-replace-same-version | 261218-0y3: повторная загрузка сборки Link той же версии с другим sha256 заменяет установщик на месте (id прежний — каналы/тест/закрепления живы; старый блоб удалён; update_hint; тост «заменена»). Клиенты, уже стоящие на этой версии, переустанавливаются вручную (клиент сравнивает только версию). 4176/0, `a86a9d58`. | complete ✓ |
 | 2026-12-10 | chat-message-row-padding | 261210-bem: строка сообщения чата по ДС §10.3 / прототипу 46 — padding 2×8, `margin: 0 -8px`, `--lk-radius-md`, без зазора между строками группы, подложка hover 55% (`MessageGroup`, `PendingMessage`). Гейты lint / svelte-check / build зелёные, `1985db99`; живой ховер в LAN-браузере — за пользователем. | complete ✓ |
 | 2026-12-08 | session-generation-revoke | 261208-dd1: T-47-11-01 / GWR-02 — поколение сессий пользователя (V064, триггер): старая cookie не оживает после отключения или удаления; WebSocket отключённого закрывается на ping; SSO через establish_session (GIN-06). 3781 тест, `2d161363`. | complete ✓ |
