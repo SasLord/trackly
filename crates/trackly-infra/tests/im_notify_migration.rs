@@ -156,11 +156,36 @@ fn v070_moves_existing_rows_to_sticky_and_keeps_other_prefs() {
 }
 
 #[test]
+fn v071_adds_sound_set_with_default_and_check() {
+    let dir = TempDir::new().unwrap();
+    let mut conn = open_at(&dir, 70);
+    conn.execute(
+        "INSERT INTO link_user_prefs (user_id, updated_at_utc) VALUES (1, ?1)",
+        [NOW],
+    )
+    .unwrap();
+    migrations::run_up_to(&mut conn, 71).unwrap();
+    assert_eq!(count(&conn, "PRAGMA user_version"), 71);
+    assert_eq!(
+        count(
+            &conn,
+            "SELECT COUNT(*) FROM link_user_prefs WHERE notif_sound_set = 'bright'"
+        ),
+        1
+    );
+    for (v, ok) in [("soft", true), ("bell", true), ("loud", false)] {
+        let r = conn.execute("UPDATE link_user_prefs SET notif_sound_set = ?1", [v]);
+        assert_eq!(r.is_ok(), ok, "{v}");
+    }
+}
+
+#[test]
 fn migration_files_are_additive_and_end_with_user_version() {
     for (file, v) in [
         ("V068__link_notify_prefs.sql", 68),
         ("V069__im_mentions_reaction_unread.sql", 69),
         ("V070__link_notify_sticky_default.sql", 70),
+        ("V071__link_notify_sound_set.sql", 71),
     ] {
         assert_eq!(last_line(file), format!("PRAGMA user_version = {v};"));
         let code: String = sql_of(file)

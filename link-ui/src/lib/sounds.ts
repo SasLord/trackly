@@ -1,8 +1,7 @@
-// Звуки чата: файлы собирает vite как ассеты 'self' (CSP media-src), URL отдаём плееру пакета.
+// Звуки чата: URL файлов наборов отдаём плееру пакета.
+import { SOUND_URLS } from '@trackly/chat/soundAssets';
 import { setSoundUrls } from '@trackly/chat/soundPlayer';
-import normalUrl from '@trackly/chat/sounds/message.wav?url';
-import callUrl from '@trackly/chat/sounds/mention.wav?url';
 
 export function initSounds(): void {
-  setSoundUrls({ normal: normalUrl, call: callUrl });
+  setSoundUrls(SOUND_URLS);
 }

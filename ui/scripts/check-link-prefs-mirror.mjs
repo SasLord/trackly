@@ -34,6 +34,7 @@ const REL_IM = '../../crates/trackly-infra/src/repos/im_ops.rs';
 const SQL = path.join(ROOT, 'migrations/V068__link_notify_prefs.sql');
 const REL_SQL = '../../migrations/V068__link_notify_prefs.sql';
 const SQL_70 = path.join(ROOT, 'migrations/V070__link_notify_sticky_default.sql');
+const SQL_71 = path.join(ROOT, 'migrations/V071__link_notify_sound_set.sql');
 const FIX = path.join(UI, 'scripts/fixtures/link-prefs-golden.json');
 const SYNC = path.join(PKGS, 'link-design/src/prefsSync.ts');
 const REL_SYNC = '../../packages/link-design/src/prefsSync.ts';
@@ -193,11 +194,13 @@ async function runCases(overrides) {
   for (const [k, v] of Object.entries(overrides)) ovr[k] = v;
   const js = source(POL, ovr);
   const rs = source(IM, ovr);
-  const sql = source(SQL, ovr);
+  const sql68 = source(SQL, ovr);
+  const sql71 = source(SQL_71, ovr);
+  const sql = sql68 === null || sql71 === null ? null : `${sql68}\n${sql71}`;
   for (const [name, txt] of [
     ['prefs.ts', js],
     ['im_ops.rs', rs],
-    ['V068', sql],
+    ['V068/V071', sql],
   ])
     if (txt === null) bad.push(`[M2] нет файла ${name}`);
   if (js === null || rs === null || sql === null) return bad;
@@ -226,6 +229,12 @@ async function runCases(overrides) {
       /PREF_NOTIF_MODES[^=]*=\s*\[([^\]]*)\]/,
       /notif_mode\s+TEXT[^;]*?CHECK\s*\(\s*notif_mode\s+IN\s*\(([^)]*)\)/,
     ],
+    [
+      'notifSoundSet',
+      /SOUND_SETS\s*=\s*\[([^\]]*)\]/,
+      /PREF_SOUND_SETS[^=]*=\s*\[([^\]]*)\]/,
+      /notif_sound_set\s+TEXT[^;]*?CHECK\s*\(\s*notif_sound_set\s+IN\s*\(([^)]*)\)/,
+    ],
   ];
   for (const [name, reJs, reRs, reSql] of lists) {
     const a = grab(js, reJs, `список ${name} в prefs.ts`);
@@ -253,6 +262,7 @@ async function runCases(overrides) {
     notifMode: 'notif_mode',
     notifSound: 'notif_sound',
     notifReactions: 'notif_reactions',
+    notifSoundSet: 'notif_sound_set',
   };
   const sql70 = fs.readFileSync(SQL_70, 'utf8').replace(/--.*$/gm, '');
   const defBlock = rs.match(/impl Default for LinkPrefsRow[\s\S]*?\n\}\n/);
@@ -324,9 +334,16 @@ const MUTANTS = [
   {
     name: 'подмена умолчания звука в Rust',
     file: REL_IM,
-    from: 'notif_sound: true,\n            notif_reactions: true,\n        }',
-    to: 'notif_sound: false,\n            notif_reactions: true,\n        }',
+    from: 'notif_sound: true,\n            notif_reactions: true,\n            notif_sound_set',
+    to: 'notif_sound: false,\n            notif_reactions: true,\n            notif_sound_set',
     expect: 'M3',
+  },
+  {
+    name: 'набор bell убран из белого списка JS',
+    file: REL,
+    from: "SOUND_SETS = ['bright', 'soft', 'bell'] as const",
+    to: "SOUND_SETS = ['bright', 'soft'] as const",
+    expect: 'M2',
   },
   {
     name: 'подмена умолчания режима в Rust',

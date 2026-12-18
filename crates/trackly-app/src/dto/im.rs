@@ -404,6 +404,8 @@ pub struct LinkPrefsDto {
     pub notif_mode: String,
     pub notif_sound: bool,
     pub notif_reactions: bool,
+    /// `bright` | `soft` | `bell`.
+    pub notif_sound_set: String,
 }
 
 /// Поля userId нет намеренно: пишется только строка пользователя из сессии.
@@ -426,6 +428,8 @@ pub struct LinkPrefsSetRequestDto {
     pub notif_sound: Option<bool>,
     #[serde(default)]
     pub notif_reactions: Option<bool>,
+    #[serde(default)]
+    pub notif_sound_set: Option<String>,
 }
 
 /// Заглушение беседы; поля userId нет намеренно: пишется строка пользователя из сессии.

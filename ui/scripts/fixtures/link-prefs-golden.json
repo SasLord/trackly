@@ -10,7 +10,8 @@
       "notifKind": "own",
       "notifMode": "sticky",
       "notifSound": true,
-      "notifReactions": true
+      "notifReactions": true,
+      "notifSoundSet": "bright"
     }
   },
   {
@@ -24,7 +25,8 @@
       "notifKind": "own",
       "notifMode": "sticky",
       "notifSound": true,
-      "notifReactions": true
+      "notifReactions": true,
+      "notifSoundSet": "bright"
     }
   },
   {
@@ -38,7 +40,8 @@
       "notifKind": "own",
       "notifMode": "sticky",
       "notifSound": true,
-      "notifReactions": true
+      "notifReactions": true,
+      "notifSoundSet": "bright"
     }
   },
   {
@@ -52,7 +55,8 @@
       "notifKind": "own",
       "notifMode": "sticky",
       "notifSound": true,
-      "notifReactions": true
+      "notifReactions": true,
+      "notifSoundSet": "bright"
     }
   },
   {
@@ -66,7 +70,8 @@
       "notifKind": "own",
       "notifMode": "sticky",
       "notifSound": true,
-      "notifReactions": true
+      "notifReactions": true,
+      "notifSoundSet": "bright"
     }
   },
   {
@@ -89,7 +94,8 @@
       "notifKind": "system",
       "notifMode": "sticky",
       "notifSound": false,
-      "notifReactions": false
+      "notifReactions": false,
+      "notifSoundSet": "bright"
     }
   },
   {
@@ -112,7 +118,8 @@
       "notifKind": "system",
       "notifMode": "sticky",
       "notifSound": false,
-      "notifReactions": false
+      "notifReactions": false,
+      "notifSoundSet": "bright"
     }
   },
   {
@@ -135,7 +142,8 @@
       "notifKind": "own",
       "notifMode": "sticky",
       "notifSound": false,
-      "notifReactions": false
+      "notifReactions": false,
+      "notifSoundSet": "bright"
     }
   },
   {
@@ -158,7 +166,8 @@
       "notifKind": "system",
       "notifMode": "sticky",
       "notifSound": false,
-      "notifReactions": false
+      "notifReactions": false,
+      "notifSoundSet": "bright"
     }
   },
   {
@@ -181,7 +190,8 @@
       "notifKind": "system",
       "notifMode": "sticky",
       "notifSound": true,
-      "notifReactions": true
+      "notifReactions": true,
+      "notifSoundSet": "bright"
     }
   },
   {
@@ -204,7 +214,8 @@
       "notifKind": "system",
       "notifMode": "sticky",
       "notifSound": false,
-      "notifReactions": false
+      "notifReactions": false,
+      "notifSoundSet": "bright"
     }
   },
   {
@@ -221,7 +232,8 @@
       "notifKind": "own",
       "notifMode": "sticky",
       "notifSound": true,
-      "notifReactions": true
+      "notifReactions": true,
+      "notifSoundSet": "bright"
     }
   },
   {
@@ -238,7 +250,8 @@
       "notifKind": "own",
       "notifMode": "sticky",
       "notifSound": false,
-      "notifReactions": true
+      "notifReactions": true,
+      "notifSoundSet": "bright"
     }
   },
   {
@@ -254,7 +267,8 @@
       "notifKind": "own",
       "notifMode": "sticky",
       "notifSound": true,
-      "notifReactions": true
+      "notifReactions": true,
+      "notifSoundSet": "bright"
     }
   },
   {
@@ -271,7 +285,42 @@
       "notifKind": "own",
       "notifMode": "sticky",
       "notifSound": true,
-      "notifReactions": true
+      "notifReactions": true,
+      "notifSoundSet": "bright"
+    }
+  },
+  {
+    "name": "набор звуков bell",
+    "input": {
+      "notifSoundSet": "bell"
+    },
+    "expected": {
+      "direction": "A",
+      "icon": 3,
+      "theme": "system",
+      "notifEnabled": true,
+      "notifKind": "own",
+      "notifMode": "sticky",
+      "notifSound": true,
+      "notifReactions": true,
+      "notifSoundSet": "bell"
+    }
+  },
+  {
+    "name": "неизвестный набор звуков",
+    "input": {
+      "notifSoundSet": "loud"
+    },
+    "expected": {
+      "direction": "A",
+      "icon": 3,
+      "theme": "system",
+      "notifEnabled": true,
+      "notifKind": "own",
+      "notifMode": "sticky",
+      "notifSound": true,
+      "notifReactions": true,
+      "notifSoundSet": "bright"
     }
   }
 ]

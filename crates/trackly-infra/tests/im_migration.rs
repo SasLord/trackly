@@ -244,7 +244,9 @@ fn v065_client_state_schema() {
             "notif_kind",
             "notif_mode",
             "notif_sound",
-            "notif_reactions"
+            "notif_reactions",
+            // V071: набор звуков
+            "notif_sound_set"
         ]
     );
     let bad_dir = conn.execute(

@@ -145,12 +145,14 @@ fn prefs_defaults_partial_update_and_whitelist() {
         &patch(&|p| {
             p.theme = Some("dark".into());
             p.notif_sound = Some(false);
+            p.notif_sound_set = Some("bell".into());
         }),
         NOW,
     )
     .unwrap();
     let d = prefs_get_on(&conn, a).unwrap();
     assert_eq!(d.theme, "dark");
+    assert_eq!(d.notif_sound_set, "bell");
     assert!(!d.notif_sound && d.notif_enabled && d.notif_reactions);
     assert_eq!(d.direction, "B");
 }

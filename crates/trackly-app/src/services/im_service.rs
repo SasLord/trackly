@@ -487,6 +487,7 @@ fn prefs_dto(r: im_ops::LinkPrefsRow) -> LinkPrefsDto {
         notif_mode: r.notif_mode,
         notif_sound: r.notif_sound,
         notif_reactions: r.notif_reactions,
+        notif_sound_set: r.notif_sound_set,
     }
 }
 
@@ -2201,6 +2202,7 @@ impl ImService {
             notif_mode: req.notif_mode.clone(),
             notif_sound: req.notif_sound,
             notif_reactions: req.notif_reactions,
+            notif_sound_set: req.notif_sound_set.clone(),
         };
         if patch.is_empty() {
             return Err(validation("direction", "Не указано, что менять"));

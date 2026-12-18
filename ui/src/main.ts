@@ -8,8 +8,7 @@ import { setApiHooks } from '@trackly/transport/client';
 import { setAttachmentsHost } from '@trackly/attachments/host';
 import { authStore } from '$lib/stores/auth.svelte';
 import { setSoundUrls } from '@trackly/chat/soundPlayer';
-import normalSoundUrl from '@trackly/chat/sounds/message.wav?url';
-import callSoundUrl from '@trackly/chat/sounds/mention.wav?url';
+import { SOUND_URLS } from '@trackly/chat/soundAssets';
 import { installChatHost, isBackgroundChatCall } from './features/chat/chatHost';
 
 // Реакции на 401/403 транспорта живут здесь (пакет transport не знает auth и тосты).
@@ -30,7 +29,7 @@ setApiHooks({
 installChatHost();
 
 // Звуки уведомлений чата: файлы собирает vite, URL отдаём плееру пакета (D-26).
-setSoundUrls({ normal: normalSoundUrl, call: callSoundUrl });
+setSoundUrls(SOUND_URLS);
 
 // Права вложений читаются из auth через хост (пакет attachments не знает auth).
 // Регистрация строго до mount; чтение authStore.user остаётся реактивным.

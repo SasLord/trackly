@@ -1,8 +1,14 @@
 #!/usr/bin/env node
 // [gen-link-sounds] Детерминированная генерация звуков уведомлений Link (Phase 51, D-27).
 // Чистый Node без зависимостей и без Math.random: повторный запуск даёт побайтово те же файлы.
+// Наборы (выбор в «Настройках» Link, notifSoundSet):
+//  «Звонкие» (bright, умолчание):
 //   message.wav — два тона (880 и 1175 Гц), 380 мс;
 //   mention.wav — три восходящих тона (880, 1175, 1568 Гц), 570 мс, ещё громче.
+//  «Мягкие» (soft) — прежние сигналы, те же ноты и затухание, поднята громкость:
+//   soft-message.wav (660, 880 Гц), soft-mention.wav (660, 880, 1100 Гц);
+//  «Колокольчик» (bell) — негармонические обертоны и долгий отзвук:
+//   bell-message.wav — один удар, bell-mention.wav — два удара вверх.
 // Громкость (замечание с Windows 2026-12-18): пик почти полный, обертоны, медленное затухание и
 // частоты 1-3 кГц, где слух чувствительнее; tanh держит пик без жёсткого клиппинга.
 // Формат: PCM 16 бит, моно, 22050 Гц.
@@ -33,6 +39,36 @@ function tone(freq, ms, amp, drive) {
   return out;
 }
 
+/** Мягкий тон первой версии: чистый синус, атака 5 мс, быстрое затухание. */
+function softTone(freq, ms, amp) {
+  const n = Math.round((RATE * ms) / 1000);
+  const attack = Math.round(RATE * 0.005);
+  return Array.from({ length: n }, (_, i) => {
+    const env = Math.min(1, i / attack) * Math.exp((-6 * i) / n);
+    return amp * env * Math.sin((2 * Math.PI * freq * i) / RATE);
+  });
+}
+
+/** Удары колокольчика [частота, начало мс]: обертоны 1 / 2,76 / 5,4, верхние гаснут быстрее. */
+function bell(strikes, ms, amp) {
+  const n = Math.round((RATE * ms) / 1000);
+  const out = new Array(n).fill(0);
+  for (const [freq, at] of strikes) {
+    const from = Math.round((RATE * at) / 1000);
+    for (let i = from; i < n; i++) {
+      const t = (i - from) / RATE;
+      const w = 2 * Math.PI * freq * t;
+      const v =
+        Math.exp(-5 * t) * Math.sin(w) +
+        0.5 * Math.exp(-9 * t) * Math.sin(2.76 * w) +
+        0.25 * Math.exp(-16 * t) * Math.sin(5.4 * w);
+      out[i] += Math.min(1, t / 0.003) * v;
+    }
+  }
+  // Спад последних 60 мс до нуля: отзвук не обрывается щелчком.
+  return out.map((v, i) => amp * Math.tanh(1.3 * v) * Math.min(1, (n - 1 - i) / (RATE * 0.06)));
+}
+
 function wav(samples) {
   const data = Buffer.alloc(samples.length * 2);
   samples.forEach((s, i) => data.writeInt16LE(Math.round(Math.max(-1, Math.min(1, s)) * 32767), i * 2));
@@ -60,6 +96,23 @@ const FILES = {
     ...tone(1175, 190, 0.97, 2),
     ...tone(1568, 190, 0.97, 2),
   ]),
+  'soft-message.wav': wav([...softTone(660, 170, 0.95), ...softTone(880, 170, 0.95)]),
+  'soft-mention.wav': wav([
+    ...softTone(660, 180, 1.12),
+    ...softTone(880, 180, 1.12),
+    ...softTone(1100, 180, 1.12),
+  ]),
+  'bell-message.wav': wav(bell([[1047, 0]], 600, 0.9)),
+  'bell-mention.wav': wav(
+    bell(
+      [
+        [1047, 0],
+        [1397, 220],
+      ],
+      880,
+      0.98,
+    ),
+  ),
 };
 
 if (process.argv.includes('--check')) {

@@ -818,6 +818,8 @@ pub const PREF_THEMES: [&str; 3] = ["system", "light", "dark"];
 pub const PREF_NOTIF_KINDS: [&str; 2] = ["own", "system"];
 /// Режим показа уведомления (D-19).
 pub const PREF_NOTIF_MODES: [&str; 2] = ["timed", "sticky"];
+/// Набор звуков уведомлений (V071); те же значения в `prefs.ts` и `link-app/src/sound.rs`.
+pub const PREF_SOUND_SETS: [&str; 3] = ["bright", "soft", "bell"];
 
 /// Оформление и настройки уведомлений Link одного пользователя.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -830,6 +832,7 @@ pub struct LinkPrefsRow {
     pub notif_mode: String,
     pub notif_sound: bool,
     pub notif_reactions: bool,
+    pub notif_sound_set: String,
 }
 
 impl Default for LinkPrefsRow {
@@ -843,6 +846,7 @@ impl Default for LinkPrefsRow {
             notif_mode: "sticky".to_string(),
             notif_sound: true,
             notif_reactions: true,
+            notif_sound_set: "bright".to_string(),
         }
     }
 }
@@ -858,6 +862,7 @@ pub struct PrefsPatch {
     pub notif_mode: Option<String>,
     pub notif_sound: Option<bool>,
     pub notif_reactions: Option<bool>,
+    pub notif_sound_set: Option<String>,
 }
 
 impl PrefsPatch {
@@ -870,7 +875,7 @@ impl PrefsPatch {
 pub fn prefs_get_on(conn: &Connection, user: i64) -> Result<LinkPrefsRow, AppError> {
     match conn.query_row(
         "SELECT direction, icon, theme, notif_enabled, notif_kind, notif_mode, notif_sound, \
-         notif_reactions FROM link_user_prefs WHERE user_id = ?1",
+         notif_reactions, notif_sound_set FROM link_user_prefs WHERE user_id = ?1",
         [user],
         |r| {
             Ok(LinkPrefsRow {
@@ -882,6 +887,7 @@ pub fn prefs_get_on(conn: &Connection, user: i64) -> Result<LinkPrefsRow, AppErr
                 notif_mode: r.get(5)?,
                 notif_sound: r.get::<_, i64>(6)? != 0,
                 notif_reactions: r.get::<_, i64>(7)? != 0,
+                notif_sound_set: r.get(8)?,
             })
         },
     ) {
@@ -923,16 +929,22 @@ pub fn prefs_set_on(
             return Err(validation("notifMode", "Недопустимый режим уведомлений"));
         }
     }
+    if let Some(v) = patch.notif_sound_set.as_deref() {
+        if !PREF_SOUND_SETS.contains(&v) {
+            return Err(validation("notifSoundSet", "Недопустимый набор звуков"));
+        }
+    }
     let cur = prefs_get_on(conn, user)?;
     conn.execute(
         "INSERT INTO link_user_prefs (user_id, direction, icon, theme, notif_enabled, \
-           notif_kind, notif_mode, notif_sound, notif_reactions, updated_at_utc) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
+           notif_kind, notif_mode, notif_sound, notif_reactions, notif_sound_set, updated_at_utc) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) \
          ON CONFLICT (user_id) DO UPDATE SET direction = excluded.direction, \
            icon = excluded.icon, theme = excluded.theme, \
            notif_enabled = excluded.notif_enabled, notif_kind = excluded.notif_kind, \
            notif_mode = excluded.notif_mode, notif_sound = excluded.notif_sound, \
            notif_reactions = excluded.notif_reactions, \
+           notif_sound_set = excluded.notif_sound_set, \
            updated_at_utc = excluded.updated_at_utc",
         params![
             user,
@@ -944,6 +956,10 @@ pub fn prefs_set_on(
             patch.notif_mode.as_deref().unwrap_or(&cur.notif_mode),
             i64::from(patch.notif_sound.unwrap_or(cur.notif_sound)),
             i64::from(patch.notif_reactions.unwrap_or(cur.notif_reactions)),
+            patch
+                .notif_sound_set
+                .as_deref()
+                .unwrap_or(&cur.notif_sound_set),
             now
         ],
     )

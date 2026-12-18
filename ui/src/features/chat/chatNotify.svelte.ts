@@ -182,7 +182,9 @@ function start(): () => void {
         // [B-ENABLED-SOUND]
         if (!prefs.notifEnabled) return;
         // Без жеста пользователя браузер отклоняет воспроизведение: ошибка глотается плеером.
-        void playNotifySound(kind, { enabled: prefs.notifSound }).catch(() => {});
+        void playNotifySound(kind, { enabled: prefs.notifSound, set: prefs.notifSoundSet }).catch(
+          () => {},
+        );
       },
       onBadge(count) {
         if (typeof document !== 'undefined') document.title = tabTitle(baseTitle, count);

@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // [check-chat-sound] Гейт звуков уведомлений Link (Phase 51, план 07; D-25/D-26/D-27).
 //
-//   [S1] WAV: RIFF/WAVE, PCM 16 бит, моно; message ≤ 0,4 с, mention ≤ 0,6 с; размер < 50 КБ;
+//   [S1] WAV всех наборов: RIFF/WAVE, PCM 16 бит, моно; длина и размер < 50 КБ; не тише
+//        -20 dBFS RMS (замечание «слишком тихие»);
 //   [S2] детерминизм: scripts/gen-link-sounds.mjs --check;
+//   [S4] набор звуков: играет выбранный, неизвестный — умолчание, запасному пути уходит он же;
 //   [S3] поведение проигрывателя (настоящий soundPlayer.ts в стенде): enabled, антидребезг 3 с,
 //        «зовут» не гасится ранним обычным, предпросмотр без антидребезга, без URL — тишина,
 //        запасной нативный путь при отказе play() (один раз; не при enabled=false/антидребезге).
@@ -35,6 +37,13 @@ function wavInfo(buf) {
   return { fmt, ch, rate, bits, seconds: dataLen / (rate * ch * (bits / 8)) };
 }
 
+function rmsDb(buf) {
+  let sum = 0;
+  let n = 0;
+  for (let i = 44; i + 1 < buf.length; i += 2, n++) sum += (buf.readInt16LE(i) / 32768) ** 2;
+  return 10 * Math.log10(sum / n);
+}
+
 async function runCases(overrides) {
   installHarness({ stubs: {}, overrides });
   const bad = [];
@@ -46,6 +55,10 @@ async function runCases(overrides) {
   for (const [name, maxSec] of [
     ['message.wav', 0.4],
     ['mention.wav', 0.6],
+    ['soft-message.wav', 0.4],
+    ['soft-mention.wav', 0.6],
+    ['bell-message.wav', 0.65],
+    ['bell-mention.wav', 0.9],
   ]) {
     const buf = fs.readFileSync(path.join(SOUNDS, name));
     const w = wavInfo(buf);
@@ -55,6 +68,8 @@ async function runCases(overrides) {
     }
     if (w.fmt !== 1 || w.bits !== 16 || w.ch !== 1) bad.push(`[S1] ${name}: не PCM16 моно`);
     if (w.seconds > maxSec) bad.push(`[S1] ${name}: ${w.seconds} с > ${maxSec} с`);
+    const rms = rmsDb(buf);
+    if (rms < -20) bad.push(`[S1] ${name}: тихо, ${rms.toFixed(1)} dBFS RMS`);
     if (buf.length >= 50 * 1024) bad.push(`[S1] ${name}: ${buf.length} байт ≥ 50 КБ`);
   }
 
@@ -62,7 +77,10 @@ async function runCases(overrides) {
   if (gen.status !== 0) bad.push(`[S2] файлы расходятся с генератором: ${gen.stderr.trim()}`);
 
   const load = async (tag) => import(pathToFileURL(PLAYER).href + `?${tag}`);
-  const urls = { normal: 'n.wav', call: 'c.wav' };
+  const urls = {
+    bright: { normal: 'n.wav', call: 'c.wav' },
+    bell: { normal: 'bn.wav', call: 'bc.wav' },
+  };
   const rec = (opts = {}) => {
     const played = [];
     const createAudio = (url) => ({
@@ -198,6 +216,33 @@ async function runCases(overrides) {
     eq('S3', 'без запасного — false без исключения', [thrown2, res3], [false, false]);
   }
 
+  {
+    // Набор звуков: выбранный, неизвестный плееру — умолчание, запасному пути уходит тот же набор.
+    const p = await load('f');
+    p.setSoundUrls(urls);
+    const r = rec();
+    const play = (set, now) =>
+      p.playNotifySound('call', { enabled: true, set, now, createAudio: r.createAudio });
+    await play('bell', 10000);
+    await play('soft', 20000);
+    await play(undefined, 30000);
+    await p.previewSound('normal', { enabled: true, set: 'bell', createAudio: r.createAudio });
+    eq('S4', 'набор звуков', r.played, ['bc.wav', 'c.wav', 'c.wav', 'bn.wav']);
+    const got = [];
+    p.setNativeFallback((kind, set) => {
+      got.push([kind, set]);
+      return true;
+    });
+    const bad2 = rec({ reject: true });
+    const o = { enabled: true, set: 'bell', createAudio: bad2.createAudio };
+    await p.previewSound('normal', o);
+    await p.playNotifySound('call', { ...o, now: 40000 });
+    eq('S4', 'набор уходит запасному пути', got, [
+      ['normal', 'bell'],
+      ['call', 'bell'],
+    ]);
+  }
+
   // Якоря мутаций уникальны.
   for (const [file, edits] of Object.entries(overrides)) {
     const src = fs.readFileSync(path.resolve(SRC, path.relative(SRC, file)), 'utf8');
@@ -214,6 +259,13 @@ const THROTTLE =
 
 const MUTANTS = [
   {
+    name: 'набор звуков не учитывается',
+    file: REL,
+    from: 'urls?.[set] ?? urls?.[DEFAULT_SOUND_SET]',
+    to: 'urls?.[DEFAULT_SOUND_SET]',
+    expect: 'S4',
+  },
+  {
     name: 'удалено S-ENABLED',
     file: REL,
     from: '  // [S-ENABLED]\n  if (!opts.enabled) return false;\n',
@@ -226,8 +278,8 @@ const MUTANTS = [
     edits: [
       [THROTTLE, ''],
       [
-        '  return attempt(kind, url, opts.createAudio ?? defaultAudio);\n}\n\n/** Кнопки',
-        '  const ok = await attempt(kind, url, opts.createAudio ?? defaultAudio);\n  const r = nextSound(state, kind, opts.now ?? Date.now());\n  if (r.play) state = r.state;\n  return ok;\n}\n\n/** Кнопки',
+        '  return attempt(kind, set, url, opts.createAudio ?? defaultAudio);\n}\n\n/** Кнопки',
+        '  const ok = await attempt(kind, set, url, opts.createAudio ?? defaultAudio);\n  const r = nextSound(state, kind, opts.now ?? Date.now());\n  if (r.play) state = r.state;\n  return ok;\n}\n\n/** Кнопки',
       ],
     ],
     expect: 'S3',
@@ -235,7 +287,7 @@ const MUTANTS = [
   {
     name: 'удалён вызов запасного пути',
     file: REL,
-    from: '    return runFallback(kind);\n',
+    from: '    return runFallback(kind, set);\n',
     to: '    return false;\n',
     expect: 'S3',
   },

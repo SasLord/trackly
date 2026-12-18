@@ -545,15 +545,18 @@ pub fn link_set_unread(
 }
 
 /// Запасной нативный звук (PlaySoundW), когда webview отверг автовоспроизведение.
-/// Только окно `main`; `kind` — белый список `normal`/`call`. Ошибок наружу не бросает.
+/// Только окно `main`; `kind` и `set` — белые списки. Ошибок наружу не бросает.
 #[tauri::command]
-pub fn link_play_sound(window: tauri::WebviewWindow, kind: String) -> bool {
+pub fn link_play_sound(window: tauri::WebviewWindow, kind: String, set: String) -> bool {
     if !is_main_window(window.label()) {
         return false;
     }
-    match crate::sound::parse_kind(&kind) {
-        Some(k) => crate::sound::play_native(k),
-        None => false,
+    match (
+        crate::sound::parse_kind(&kind),
+        crate::sound::parse_set(&set),
+    ) {
+        (Some(k), Some(s)) => crate::sound::play_native(k, s),
+        _ => false,
     }
 }
 

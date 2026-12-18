@@ -163,7 +163,7 @@ export function startNotifyBridge(openConversation: (convId: number) => void): (
       },
       onSound(kind) {
         if (!prefs.notifEnabled) return;
-        void playNotifySound(kind, { enabled: prefs.notifSound });
+        void playNotifySound(kind, { enabled: prefs.notifSound, set: prefs.notifSoundSet });
       },
       onBadge(count) {
         void setUnread(count).catch(() => {});

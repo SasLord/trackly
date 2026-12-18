@@ -17,6 +17,11 @@ export type NotifKind = (typeof NOTIF_KINDS)[number];
 export const NOTIF_MODES = ['timed', 'sticky'] as const;
 export type NotifMode = (typeof NOTIF_MODES)[number];
 
+/** Набор звуков уведомлений: звонкие (умолчание), мягкие (прежние), колокольчик. */
+export const SOUND_SETS = ['bright', 'soft', 'bell'] as const;
+export type SoundSet = (typeof SOUND_SETS)[number];
+export const DEFAULT_SOUND_SET: SoundSet = 'bright';
+
 export interface LinkPrefs {
   direction: Dir;
   icon: Icon;
@@ -25,6 +30,7 @@ export interface LinkPrefs {
   notifKind: NotifKind;
   notifMode: NotifMode;
   notifSound: boolean;
+  notifSoundSet: SoundSet;
   notifReactions: boolean;
 }
 
@@ -36,6 +42,7 @@ export const DEFAULT_PREFS: LinkPrefs = {
   notifKind: 'own',
   notifMode: 'sticky',
   notifSound: true,
+  notifSoundSet: DEFAULT_SOUND_SET,
   notifReactions: true,
 };
 
@@ -59,6 +66,7 @@ export function normalizePrefs(x: unknown): LinkPrefs {
     notifKind: pickOf(NOTIF_KINDS, o.notifKind, DEFAULT_PREFS.notifKind),
     notifMode: pickOf(NOTIF_MODES, o.notifMode, DEFAULT_PREFS.notifMode),
     notifSound: pickBool(o.notifSound, DEFAULT_PREFS.notifSound),
+    notifSoundSet: pickOf(SOUND_SETS, o.notifSoundSet, DEFAULT_PREFS.notifSoundSet),
     notifReactions: pickBool(o.notifReactions, DEFAULT_PREFS.notifReactions),
   };
 }

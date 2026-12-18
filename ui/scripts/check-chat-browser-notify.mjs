@@ -147,7 +147,7 @@ async function runCases(overrides) {
   const bridge = await import(srcUrl(BN));
   const nf = await import(pkgUrl('chat', 'stores/notifier.svelte.ts'));
   let offScreen = null;
-  sound.setSoundUrls({ normal: 'n.wav', call: 'c.wav' });
+  sound.setSoundUrls({ bright: { normal: 'n.wav', call: 'c.wav' } });
 
   const bad = [];
   const expect = (code, cond, m) => {
@@ -428,8 +428,8 @@ const MUTANTS = [
     edits: [
       ['        // [B-ENABLED-SOUND]\n        if (!prefs.notifEnabled) return;\n', ''],
       [
-        'void playNotifySound(kind, { enabled: prefs.notifSound }).catch(() => {});',
-        'void playNotifySound(kind, { enabled: prefs.notifSound }).catch(() => {});\n        if (!prefs.notifEnabled) return;',
+        'void playNotifySound(kind, { enabled: prefs.notifSound, set: prefs.notifSoundSet }).catch(\n          () => {},\n        );',
+        'void playNotifySound(kind, { enabled: prefs.notifSound, set: prefs.notifSoundSet }).catch(\n          () => {},\n        );\n        if (!prefs.notifEnabled) return;',
       ],
     ],
     expect: 'B8',

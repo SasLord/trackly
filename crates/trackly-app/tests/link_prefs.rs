@@ -16,7 +16,7 @@ fn prefs(direction: &str, icon: i64) -> serde_json::Value {
     json!({
         "direction": direction, "icon": icon, "theme": "system",
         "notifEnabled": true, "notifKind": "own", "notifMode": "sticky",
-        "notifSound": true, "notifReactions": true
+        "notifSound": true, "notifReactions": true, "notifSoundSet": "bright"
     })
 }
 
@@ -119,7 +119,7 @@ async fn link_prefs_extended_fields_partial_and_whitelisted() {
         &w.ctx,
         "link_prefs_set",
         &w.ck_a,
-        json!({"theme": "dark", "notifSound": false, "notifMode": "timed"}),
+        json!({"theme": "dark", "notifSound": false, "notifMode": "timed", "notifSoundSet": "soft"}),
     )
     .await;
     assert_eq!(st, StatusCode::OK, "{body}");
@@ -128,6 +128,7 @@ async fn link_prefs_extended_fields_partial_and_whitelisted() {
     want["theme"] = json!("dark");
     want["notifSound"] = json!(false);
     want["notifMode"] = json!("timed");
+    want["notifSoundSet"] = json!("soft");
     assert_eq!(got, want);
     // второй частичный запрос не затирает прежнее
     let (st, _) = post(
@@ -145,6 +146,7 @@ async fn link_prefs_extended_fields_partial_and_whitelisted() {
         json!({"theme": "red"}),
         json!({"notifKind": "all"}),
         json!({"notifMode": "never"}),
+        json!({"notifSoundSet": "loud"}),
     ] {
         let (st, body) = post(&w.ctx, "link_prefs_set", &w.ck_a, bad.clone()).await;
         assert_eq!(st, StatusCode::BAD_REQUEST, "{bad}: {body}");

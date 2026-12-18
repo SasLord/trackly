@@ -79,9 +79,9 @@ export const notifyReady = () => call<unknown>('link_notify_ready');
 /** Трей (ALR-02, LNK-12): число бесед с непрочитанным и оформление значка. */
 export const setUnread = (count: number) => call<void>('link_set_unread', { count });
 /** Запасной нативный звук (ALR-10): при любой ошибке invoke — false. */
-export const playSoundNative = async (kind: 'normal' | 'call'): Promise<boolean> => {
+export const playSoundNative = async (kind: 'normal' | 'call', set: string): Promise<boolean> => {
   try {
-    return (await call<boolean>('link_play_sound', { kind })) === true;
+    return (await call<boolean>('link_play_sound', { kind, set })) === true;
   } catch {
     return false;
   }

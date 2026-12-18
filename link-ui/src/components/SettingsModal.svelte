@@ -4,6 +4,7 @@
   import { onDestroy } from 'svelte';
   import LkModal from '@trackly/link-design/LkModal.svelte';
   import LkButton from '@trackly/link-design/LkButton.svelte';
+  import LkSelect from '@trackly/link-design/LkSelect.svelte';
   import LkSwitch from '@trackly/link-design/LkSwitch.svelte';
   import LinkMark from '@trackly/link-design/LinkMark.svelte';
   import Icon from '@trackly/link-design/Icon.svelte';
@@ -13,6 +14,7 @@
     type Icon as IconId,
     type LinkPrefs,
     type PrefTheme,
+    type SoundSet,
   } from '@trackly/link-design/prefs';
   import { previewSound } from '@trackly/chat/soundPlayer';
   import { linkPrefs, type PrefsState } from '../lib/linkPrefs';
@@ -64,12 +66,24 @@
     { v: 3, label: 'l в облачке' },
   ];
 
+  const SOUND_OPTS: { v: SoundSet; label: string; hint: string }[] = [
+    { v: 'bright', label: 'Звонкие', hint: 'Громкие и яркие' },
+    { v: 'soft', label: 'Мягкие', hint: 'Спокойные, прежние' },
+    { v: 'bell', label: 'Колокольчик', hint: 'Звон с отзвуком' },
+  ];
+
   function set(patch: Partial<LinkPrefs>) {
     void linkPrefs.set(patch);
   }
 
   function preview(kind: 'normal' | 'call') {
-    void previewSound(kind, { enabled: prefs.notifSound });
+    void previewSound(kind, { enabled: prefs.notifSound, set: prefs.notifSoundSet });
+  }
+
+  // Выбранный набор сразу слышно: играет его обычный сигнал.
+  function pickSounds(v: SoundSet) {
+    set({ notifSoundSet: v });
+    void previewSound('normal', { enabled: prefs.notifSound, set: v });
   }
 </script>
 
@@ -183,6 +197,17 @@
           disabled={subLocked}
           onchange={(v) => set({ notifSound: v })}
         />
+        <div class="sounds">
+          <span class="legend" id="sound-set-label">Набор звуков</span>
+          <LkSelect
+            value={prefs.notifSoundSet}
+            options={SOUND_OPTS}
+            labelledby="sound-set-label"
+            icon="bell"
+            disabled={subLocked || !prefs.notifSound}
+            onchange={pickSounds}
+          />
+        </div>
         <div class="links">
           <button
             type="button"
@@ -393,14 +418,20 @@
     color: var(--lk-text-3);
   }
 
+  .sounds {
+    max-width: 280px;
+  }
+
   .links {
     display: flex;
-    gap: var(--lk-space-4);
+    flex-wrap: wrap;
+    gap: 0 var(--lk-space-4);
   }
 
   .linkbtn {
     height: 32px;
     padding: 0;
+    white-space: nowrap;
     border: 0;
     background: transparent;
     color: var(--lk-accent-text);
