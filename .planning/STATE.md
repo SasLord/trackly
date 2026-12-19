@@ -4,14 +4,14 @@ milestone: v1.5
 milestone_name: Trackly Link — клиент и Чат
 status: ready_to_plan
 last_updated: 2026-12-18T02:51:01.424Z
-last_activity: 2026-12-19 -- Phase 52 context gathered (discuss, 24 D-NN)
+last_activity: 2026-12-19 -- Phase 52 UI-SPEC approved (checker, 1 раунд правок)
 progress:
   total_phases: 12
   completed_phases: 11
   total_plans: 247
   completed_plans: 247
   percent: 92
-stopped_at: Phase 52 context gathered (24 D-NN) — ready to plan
+stopped_at: Phase 52 UI-SPEC approved — ready to plan
 ---
 
 # Project State
@@ -28,7 +28,8 @@ See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 Phase: 52
 Plan: Not started
 Status: Ready to plan
-Last activity: 2026-12-19 -- Phase 52 context gathered (discuss, 24 D-NN)
+Last activity: 2026-12-19 -- Phase 52 UI-SPEC approved (checker, 1 раунд правок)
+Last activity (prev18): 2026-12-19 -- Phase 52 context gathered (discuss, 24 D-NN)
 Last activity (prev17): 2026-12-18 -- Completed quick task 261218-e2x: WARNING-1/2 аудита v1.5 (коды прокси Link, im.rs в роль-матрице); аудит v1.5 42–51 = tech_debt
 Last activity (prev16): 2026-12-18 -- Phase 51 закрыта (25/25): код-ревью 5 CR + 17 WR (20 исправлено), стенд (браузер + Link на macOS) нашёл 3 дефекта, живая проверка Windows за 3 раунда (deadlock окна уведомления, «Скачать», прозрачный фон) — пройдена 2026-12-18; VERIFICATION passed; ALR-01..11, LNK-01/09/12 Complete; долг R-WR-04, U-WR-09
 Last activity (prev15): 2026-12-16 -- Phase 51 execution started
@@ -1584,9 +1585,9 @@ Nyquist-покрытия; тройное дублирование предика
 
 ## Session Continuity
 
-Last session: 2026-12-04
-Stopped at: Phase 45.1 UI-SPEC approved
-Resume file: .planning/phases/45.1-link-updates-delivery-and-computers-ux/45.1-UI-SPEC.md
+Last session: 2026-12-19
+Stopped at: Phase 52 UI-SPEC approved
+Resume file: .planning/phases/52-uat-windows/52-UI-SPEC.md
 
 None
 
