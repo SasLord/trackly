@@ -4,14 +4,14 @@ milestone: v1.5
 milestone_name: Trackly Link — клиент и Чат
 status: ready_to_plan
 last_updated: 2026-12-18T02:51:01.424Z
-last_activity: 2026-12-18 -- Phase 51 закрыта (25/25), живая проверка на Windows пройдена
+last_activity: 2026-12-19 -- Phase 52 context gathered (discuss, 24 D-NN)
 progress:
   total_phases: 12
   completed_phases: 11
   total_plans: 247
   completed_plans: 247
   percent: 92
-stopped_at: Phase 51 complete (25/25) — ready to discuss Phase 52
+stopped_at: Phase 52 context gathered (24 D-NN) — ready to plan
 ---
 
 # Project State
@@ -28,7 +28,8 @@ See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 Phase: 52
 Plan: Not started
 Status: Ready to plan
-Last activity: 2026-12-18 -- Completed quick task 261218-e2x: WARNING-1/2 аудита v1.5 (коды прокси Link, im.rs в роль-матрице); аудит v1.5 42–51 = tech_debt
+Last activity: 2026-12-19 -- Phase 52 context gathered (discuss, 24 D-NN)
+Last activity (prev17): 2026-12-18 -- Completed quick task 261218-e2x: WARNING-1/2 аудита v1.5 (коды прокси Link, im.rs в роль-матрице); аудит v1.5 42–51 = tech_debt
 Last activity (prev16): 2026-12-18 -- Phase 51 закрыта (25/25): код-ревью 5 CR + 17 WR (20 исправлено), стенд (браузер + Link на macOS) нашёл 3 дефекта, живая проверка Windows за 3 раунда (deadlock окна уведомления, «Скачать», прозрачный фон) — пройдена 2026-12-18; VERIFICATION passed; ALR-01..11, LNK-01/09/12 Complete; долг R-WR-04, U-WR-09
 Last activity (prev15): 2026-12-16 -- Phase 51 execution started
 Last activity (prev14): 2026-12-16 -- Phase 50 закрыта (19/19): код-ревью 7 CR + 11 WR исправлены (сплошной прогон 4081/0/8), UAT раунды 3-4 приняты на Windows (1.5.0-phase50 из eed1fe58), VERIFICATION passed 5/5, MOP-01..08 Complete; долг: S-WR-02 частично, S-WR-04 эвристика, 12 info-находок
@@ -47,7 +48,7 @@ Last activity (prev3): 2026-12-10 -- Phase 49 plan 07 complete (расширен
 Last activity (prev2): 2026-12-10 -- Phase 49 context gathered (discuss, 22 D-NN)
 Last activity (prev): 2026-12-05 -- Phase 46 complete (verify passed 3/3)
 Resume: `/gsd-execute-phase 49 --gaps-only` (планы 49-29…49-34); по Фазе 48 по-прежнему открыто: верификация/закрытие как human_needed и `/gsd-secure-phase 48`
-Resume file: .planning/phases/51-link/51-CONTEXT.md
+Resume file: .planning/phases/52-uat-windows/52-CONTEXT.md
 
 **Отложено из фазы 45.1 (код есть, 17/17 D-NN покрыты автотестами):** живая проверка на Windows пп. 1–12 + раздел C (GPO/HKLM/.cer/вне домена/DMG/AppImage из фазы 45) — `.planning/phases/45.1-link-updates-delivery-and-computers-ux/45.1-HUMAN-UAT.md`. Сборки: Trackly черновик 1.5.0-phase45.1, Link 0.0.4 (ставить вручную) и 0.0.5 (доставлять); артефакты Link живут до ~2026-12-12, потом пересобрать тем же номером. После UAT: перепроверить фазы 45 и 45.1, затем /gsd-secure-phase 45.1. VALIDATION 45.1 — черновик (nyquist_compliant: false).
 
