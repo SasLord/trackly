@@ -15,6 +15,7 @@ created: 2026-12-19
 
 ## Test Infrastructure
 
+| Property | Value |
 |----------|-------|
 | Framework | Rust: `cargo test` (suite-бинарники `autotests=false`); UI: Node-гейты `ui/scripts/check-*.mjs` на рун-стенде `_rune-harness.mjs`; `svelte-check` |
 | Config file | `crates/trackly-app/Cargo.toml` (`[[test]]`, `tests/suites/*.rs`), `ui/package.json` (`lint`) |
@@ -29,6 +30,7 @@ created: 2026-12-19
 
 ## Sampling Rate
 
+- **Per task commit:** точечный `cargo test -p trackly-app --test <suite> -- <фильтр>` (одна цель) + соответствующий `node ui/scripts/check-*.mjs [--selftest]`.
 - **Per wave merge:** `app_server`, `app_gates`, `app_auth`, `infra_tests`, `trackly-core`, `export_bindings`; `pnpm --dir ui lint` + `svelte-check` + `link-ui` (отдельные команды); полный `cargo test --workspace` — один раз в фоне на границе волны.
 - **Phase gate:** сплошной прогон зелёный, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all -- --check`, `check-privacy` на HEAD, затем остановка D-20 → сборки → UAT → `/gsd-verify-work`.
 
@@ -36,6 +38,7 @@ created: 2026-12-19
 
 ## Requirement → Test Map
 
+| Req ID | Behavior | Test Type | Automated Command | File Exists? |
 |--------|----------|-----------|-------------------|-------------|
 | ADM-04 | режим выключен → чтение чужого = `InvestigationOff` (409), включён → читает; админ без режима по-прежнему не читает | integration | `cargo test -p trackly-app --test app_server -- chatmod_mode` | ❌ Wave 0 (`tests/chatmod_mode.rs`) |
 | ADM-04 | таймаут 1 ч / выход / потеря роли / рестарт → `mode_off` с причиной, парность в журнале | integration (часы подменяемы `Clock`) | `… -- chatmod_mode_pairing` | ❌ Wave 0 |
@@ -69,6 +72,7 @@ created: 2026-12-19
 
 ## Wave 0 Requirements
 
+- [ ] `crates/trackly-app/tests/chatmod_*.rs` (см. таблицу) + подключение в `tests/suites/server.rs`; `chatmod_load.rs` — отдельный `[[test]]`
 - [ ] расширение `im_changed_gate`/`im_caller_active_gate` на список файлов
 - [ ] `crates/trackly-infra/tests/` тест V072 (по образцу `im_notify_migration.rs`) и триггеров журнала
 - [ ] фикстура DTO `purged` для `ui/scripts/fixtures/chat-messages/dto-visibility.json` + `im_dto_golden.rs`
