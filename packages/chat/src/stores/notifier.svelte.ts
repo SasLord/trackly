@@ -382,6 +382,11 @@ function updateCardText(id: number, text: string): void {
   setItems(notifyState.items.map((i) => (i.key === key ? { ...i, text: clip(text) } : i)));
 }
 
+/** Удалено или стёрто навсегда (purged, Фаза 52): карточка снимается, нового уведомления нет. */
+function isGone(m: ImMessage): boolean {
+  return m.deleted === true || m.purged === true;
+}
+
 function handleEntry(entry: unknown): void {
   const e = entry as { conversation?: ImConversation; messages?: unknown } | null;
   const conv = e?.conversation;
@@ -401,7 +406,7 @@ function handleEntry(entry: unknown): void {
     for (const m of [...msgs].sort((x, y) => x.seq - y.seq)) {
       maxRev = Math.max(maxRev, m.rev);
       maxSeq = Math.max(maxSeq, m.seq);
-      if (m.deleted || m.isOwn || (me !== null && m.authorUserId === me)) continue;
+      if (isGone(m) || m.isOwn || (me !== null && m.authorUserId === me)) continue;
       const added = m.attention === 'added';
       if (!added && m.seq <= readTo) continue;
       const event: NotifyEvent = added ? 'added' : 'message';
@@ -432,7 +437,7 @@ function handleEntry(entry: unknown): void {
     if (m.rev <= baseRev) continue;
     if (m.isOwn || (me !== null && m.authorUserId === me)) continue;
     if (m.seq > baseSeq) {
-      if (m.deleted) continue;
+      if (isGone(m)) continue;
       const attention = m.attention ?? null;
       if (attention !== 'added' && m.seq <= readTo) continue;
       const event: NotifyEvent = attention === 'added' ? 'added' : 'message';
@@ -448,7 +453,7 @@ function handleEntry(entry: unknown): void {
       });
       continue;
     }
-    if (m.deleted) {
+    if (isGone(m)) {
       removeMessageCard(m.id);
       continue;
     }

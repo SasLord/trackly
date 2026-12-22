@@ -257,6 +257,19 @@ async function runCases(overrides) {
   await settle();
   expect('K6', stack().length === 0, `удалённое сообщение не сняло карточку: ${stack().length}`);
 
+  // K6 (Фаза 52): стёртое навсегда снимает карточку так же, без нового уведомления.
+  await fresh([conv(1)]);
+  H.syncImpl = async () => syncReply(conv(1), [msg(6)]);
+  changed(1);
+  await settle();
+  expect('K6', stack().length === 1, 'нет карточки до стирания');
+  H.sounds.length = 0;
+  H.syncImpl = async () => syncReply(conv(1), [msg(6, { rev: 7, purged: true, bodyText: '' })]);
+  changed(1);
+  await settle();
+  expect('K6', stack().length === 0, `purged не снял карточку: ${stack().length}`);
+  expect('K6', H.sounds.length === 0, `стирание зазвучало: ${H.sounds}`);
+
   // K7
   await fresh([conv(1)]);
   H.syncImpl = async () => syncReply(conv(1), [msg(6)]);
@@ -647,7 +660,7 @@ const MUTANTS = [
   {
     name: 'удаление не снимает карточку',
     file: NF,
-    from: '    if (m.deleted) {\n      removeMessageCard(m.id);\n      continue;\n    }',
+    from: '    if (isGone(m)) {\n      removeMessageCard(m.id);\n      continue;\n    }',
     to: '',
     expect: 'K6',
   },
