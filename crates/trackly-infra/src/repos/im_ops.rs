@@ -14,7 +14,7 @@ use trackly_core::domain::im::{
 use trackly_core::error::AppError;
 
 use super::im_sqlite::{ImConversationRow, ImMessageNew};
-use super::SqliteImRepository;
+use super::{SqliteAttachmentRepository, SqliteImRepository};
 use crate::error_conversions::map_rusqlite;
 
 /// Результат операции: что опубликовать после коммита.
@@ -1217,6 +1217,92 @@ pub fn delete_message_on(
         .get_message_on(conn, message_id)?
         .ok_or_else(not_found)?;
     Ok(DeleteOutcome { row, changed: true })
+}
+
+/// Итог стирания сообщения навсегда.
+#[derive(Debug, Clone)]
+pub struct PurgeOutcome {
+    /// Хеши файлов, на которые не осталось ни одной ссылки: вызывающий удаляет blob
+    /// ПОСЛЕ коммита (при ошибке файла строки уже стёрты, остаток уберёт чистка сирот).
+    pub hashes_to_remove: Vec<String>,
+    /// Сигнал членам беседы: исчезновение доходит дельтой по `rev`.
+    pub effect: ImEffect,
+}
+
+/// ADM-03, D-10, D-11, D-13: стирание уже удалённого сообщения навсегда.
+///
+/// Строка остаётся надгробием (`purged_at_utc`, новый `rev`, обнулённые автор, клиентский
+/// id, пересылка и ответ), чтобы исчезновение дошло до клиентов дельтой. Снимок ревизии
+/// здесь НЕ делается: он сохранил бы текст. Версии сообщения, поисковая запись и все
+/// строки вложений (живые и убранные правкой) удаляются безвозвратно; копии пересылки
+/// живут своими строками, поэтому файл подлежит удалению только при нуле ссылок.
+/// Без собственной транзакции: вызывается внутри транзакции единственного писателя.
+pub fn purge_message_on(
+    conn: &Connection,
+    conv: i64,
+    mid: i64,
+    now: i64,
+) -> Result<PurgeOutcome, AppError> {
+    let repo = SqliteImRepository;
+    let not_found = || AppError::NotFound {
+        entity: "im_message",
+        id: mid,
+    };
+    let row = repo.get_message_on(conn, mid)?.ok_or_else(not_found)?;
+    // T-50-19: сообщение другой беседы неотличимо от несуществующего.
+    if row.conversation_id != conv {
+        return Err(not_found());
+    }
+    if !row.deleted {
+        return Err(validation(
+            "message_id",
+            "стереть навсегда можно только удалённое сообщение",
+        ));
+    }
+    if row.purged {
+        return Err(validation("message_id", "сообщение уже стёрто"));
+    }
+    let hashes: Vec<String> = {
+        let mut st = conn
+            .prepare(
+                "SELECT DISTINCT content_hash FROM attachments \
+                 WHERE parent_kind = 'im_message' AND parent_id = ?1 ORDER BY content_hash",
+            )
+            .map_err(map_rusqlite)?;
+        let rows = st
+            .query_map([mid], |r| r.get::<_, String>(0))
+            .map_err(map_rusqlite)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(map_rusqlite)?
+    };
+    let rev = repo.bump_last_seq_on(conn, conv)?;
+    conn.execute(
+        "UPDATE im_messages SET purged_at_utc = ?2, author_user_id = NULL, \
+         client_msg_id = NULL, fwd_author_user_id = NULL, fwd_author_name = NULL, \
+         reply_to_id = NULL, rev = ?3 WHERE id = ?1",
+        params![mid, now, rev],
+    )
+    .map_err(map_rusqlite)?;
+    conn.execute(
+        "DELETE FROM im_message_revisions WHERE message_id = ?1",
+        params![mid],
+    )
+    .map_err(map_rusqlite)?;
+    fts_delete_on(conn, mid)?;
+    conn.execute(
+        "DELETE FROM attachments WHERE parent_kind = 'im_message' AND parent_id = ?1",
+        params![mid],
+    )
+    .map_err(map_rusqlite)?;
+    let mut hashes_to_remove = Vec::new();
+    for h in hashes {
+        if SqliteAttachmentRepository.count_by_hash_on(conn, &h, None)? == 0 {
+            hashes_to_remove.push(h);
+        }
+    }
+    Ok(PurgeOutcome {
+        hashes_to_remove,
+        effect: effect_on(conn, conv)?,
+    })
 }
 
 /// Итог установки реакции.

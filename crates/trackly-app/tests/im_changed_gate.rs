@@ -266,6 +266,17 @@ const REVISION_EXEMPT: &[(&str, &str, &str)] = &[(
     "reply_to_id: ссылка «ответ на» не меняет тело и не удаляет сообщение",
 )];
 
+/// (файл, функция, причина): поимённые владельцы стирания навсегда (Фаза 52, D-10).
+/// Их запись `UPDATE im_messages ... purged_at_utc` освобождена от снимка ревизии (снимок
+/// хранил бы текст) и от `fts_update_on`; взамен действует под-гейт `check_purge_bodies`.
+/// Освобождение только по имени: такая же запись в любой другой функции остаётся красной.
+/// `REVISION_EXEMPT` для этого не годится: его ветка достижима лишь для НЕконтентных записей.
+const PURGE_EXEMPT: &[(&str, &str, &str)] = &[(
+    "trackly-infra/src/repos/im_ops.rs",
+    "purge_message_on",
+    "стирание: единственный писатель, удаляющий историю версий; снимок хранил бы текст",
+)];
+
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
 }
@@ -623,6 +634,7 @@ fn check_revisions(sources: &[(String, String)]) -> Result<usize, String> {
     let mut v = Vec::new();
     let mut sites = 0usize;
     let mut exempt_seen: Vec<usize> = vec![0; REVISION_EXEMPT.len()];
+    let mut purge_seen: Vec<usize> = vec![0; PURGE_EXEMPT.len()];
     for (file, src) in sources {
         let s = normalize(src);
         let f = fns(&s);
@@ -657,7 +669,23 @@ fn check_revisions(sources: &[(String, String)]) -> Result<usize, String> {
                     .any(|part| part.trim_start().starts_with("rev ="));
             let content =
                 always_content || bumps_rev || CONTENT_COLUMNS.iter().any(|c| clause.contains(c));
-            if content {
+            let purge_owner = PURGE_EXEMPT
+                .iter()
+                .position(|(ef, eo, _)| *ef == file.as_str() && *eo == owner);
+            if let (true, Some(i)) = (content, purge_owner) {
+                // Стирание: снимка и fts_update_on не требуется, нужен fts_delete_on ПОСЛЕ записи.
+                purge_seen[i] += 1;
+                let fn_end = f
+                    .iter()
+                    .find(|(n, st, e)| *n == owner && p >= *st && p < *e)
+                    .map(|(_, _, e)| *e)
+                    .unwrap_or(s.len());
+                if !s[p..fn_end].contains("fts_delete_on(") {
+                    v.push(format!(
+                        "D-07: {file}::{owner} стирает сообщение ({clause}), но `fts_delete_on(` не стоит ПОСЛЕ записи"
+                    ));
+                }
+            } else if content {
                 let (_, start, _) = f
                     .iter()
                     .find(|(n, st, e)| *n == owner && p >= *st && p < *e)
@@ -712,8 +740,63 @@ fn check_revisions(sources: &[(String, String)]) -> Result<usize, String> {
             ));
         }
     }
+    for (i, (f, o, _)) in PURGE_EXEMPT.iter().enumerate() {
+        if purge_seen[i] != 1 {
+            v.push(format!(
+                "D: стирание {f}::{o} ожидает ровно одну запись UPDATE im_messages, найдено {}",
+                purge_seen[i]
+            ));
+        }
+    }
     if v.is_empty() {
         Ok(sites)
+    } else {
+        Err(v.join("\n"))
+    }
+}
+
+/// Под-гейт стирания: в теле владельца есть `DELETE FROM im_message_revisions` и
+/// `fts_delete_on(`; нет `snapshot_message_revision_on(` (иначе текст сохранился бы в
+/// версии) и нет `DELETE FROM im_messages` (надгробие, а не удаление строки: иначе
+/// исчезновение не дойдёт дельтой по `rev`).
+fn check_purge_bodies(sources: &[(String, String)]) -> Result<usize, String> {
+    let mut v = Vec::new();
+    let mut checked = 0usize;
+    for (file, owner, _) in PURGE_EXEMPT {
+        let Some((_, src)) = sources.iter().find(|(f, _)| f == file) else {
+            v.push(format!("P: нет файла {file}"));
+            continue;
+        };
+        let s = normalize(src);
+        let f = fns(&s);
+        let Some((_, start, end)) = f.iter().find(|(n, _, _)| n == owner) else {
+            v.push(format!("P: в {file} нет функции {owner}"));
+            continue;
+        };
+        checked += 1;
+        let body = &s[*start..*end];
+        for need in ["DELETE FROM im_message_revisions", "fts_delete_on("] {
+            if !body.contains(need) {
+                v.push(format!("P: {file}::{owner} не содержит `{need}`"));
+            }
+        }
+        if body.contains("snapshot_message_revision_on(") {
+            v.push(format!(
+                "P: {file}::{owner} делает снимок ревизии: он сохранил бы стёртый текст"
+            ));
+        }
+        let pat = "DELETE FROM im_messages";
+        for p in all_positions(body, pat) {
+            let next = body[p + pat.len()..].chars().next();
+            if !next.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                v.push(format!(
+                    "P: {file}::{owner} удаляет строку im_messages: нужно надгробие"
+                ));
+            }
+        }
+    }
+    if v.is_empty() {
+        Ok(checked)
     } else {
         Err(v.join("\n"))
     }
@@ -826,6 +909,12 @@ fn mutation_moderation_writer_function_without_verdict_is_red() {
 fn gate_call_sites_of_im_ops_mutations_match_the_written_list() {
     let n = check_call_sites(&workspace_sources()).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(n, OPS_CALL_SITES.len(), "число мест вызова");
+}
+
+#[test]
+fn gate_purge_bodies_on_real_sources() {
+    let n = check_purge_bodies(&workspace_sources()).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(n, PURGE_EXEMPT.len(), "под-гейт стирания не вакуумен");
 }
 
 #[test]
@@ -1273,4 +1362,104 @@ fn mutation_body_write_with_snapshot_but_without_fts_is_red() {
     let m = format!("{}{body}", read(OPS));
     let err = check_revisions(&with_real_ops(m)).expect_err("красный");
     assert!(err.contains("D-07") && err.contains("rewrite_on"), "{err}");
+}
+
+// ------------------------------------------------------------ Фаза 52-05: стирание навсегда
+
+const PURGE_FTS_CALL: &str = "    fts_delete_on(conn, mid)?;\n";
+const PURGE_REVISIONS_DELETE: &str = "\"DELETE FROM im_message_revisions WHERE message_id = ?1\"";
+const PURGE_UPDATE_HEAD: &str = "\"UPDATE im_messages SET purged_at_utc = ?2";
+
+#[test]
+fn control_real_purge_message_on_is_green() {
+    check_revisions(&workspace_sources()).unwrap_or_else(|e| panic!("{e}"));
+    check_purge_bodies(&workspace_sources()).unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn mutation_snapshot_inside_purge_is_red() {
+    // Снимок перед стиранием сохранил бы текст в ревизиях: гейт D молчит (освобождено), под-гейт красный.
+    let m = replace_once(
+        &read(OPS),
+        "    let rev = repo.bump_last_seq_on(conn, conv)?;\n    conn.execute(\n        \"UPDATE im_messages SET purged_at_utc = ?2",
+        "    repo.snapshot_message_revision_on(conn, mid, now)?;\n    let rev = repo.bump_last_seq_on(conn, conv)?;\n    conn.execute(\n        \"UPDATE im_messages SET purged_at_utc = ?2",
+    );
+    let err = check_purge_bodies(&with_real_ops(m)).expect_err("красный");
+    assert!(
+        err.contains("purge_message_on") && err.contains("снимок ревизии"),
+        "{err}"
+    );
+}
+
+#[test]
+fn mutation_purge_without_fts_delete_is_red() {
+    let m = replace_once(&read(OPS), PURGE_FTS_CALL, "");
+    let srcs = with_real_ops(m);
+    let e1 = check_purge_bodies(&srcs).expect_err("красный под-гейт");
+    assert!(e1.contains("fts_delete_on("), "{e1}");
+    let e2 = check_revisions(&srcs).expect_err("красный гейт D");
+    assert!(
+        e2.contains("D-07") && e2.contains("purge_message_on"),
+        "{e2}"
+    );
+}
+
+#[test]
+fn mutation_purge_without_revisions_delete_is_red() {
+    let m = replace_once(
+        &read(OPS),
+        PURGE_REVISIONS_DELETE,
+        "\"SELECT ?1 WHERE ?1 IS NULL\"",
+    );
+    let err = check_purge_bodies(&with_real_ops(m)).expect_err("красный");
+    assert!(err.contains("DELETE FROM im_message_revisions"), "{err}");
+}
+
+#[test]
+fn mutation_purge_deleting_the_row_is_red() {
+    // Строку нельзя удалять: дельта по rev не принесёт исчезновение.
+    let m = replace_once(
+        &read(OPS),
+        PURGE_FTS_CALL,
+        &format!(
+            "{PURGE_FTS_CALL}    conn.execute(\"DELETE FROM im_messages WHERE id = ?1\", params![mid]).map_err(map_rusqlite)?;\n"
+        ),
+    );
+    let err = check_purge_bodies(&with_real_ops(m)).expect_err("красный");
+    assert!(err.contains("удаляет строку im_messages"), "{err}");
+}
+
+#[test]
+fn mutation_unlisted_purge_clone_is_red() {
+    // Освобождение действует только по имени: тот же UPDATE в другой функции без снимка красный.
+    let body = "\npub fn purge_clone_on(conn: &Connection, id: i64) -> Result<(), AppError> {\n    conn.execute(\"UPDATE im_messages SET purged_at_utc = ?2 WHERE id = ?1\", params![id, 0]).map_err(map_rusqlite)?;\n    fts_delete_on(conn, id)?;\n    Ok(())\n}\n";
+    let m = format!("{}{body}", read(OPS));
+    let err = check_revisions(&with_real_ops(m)).expect_err("красный");
+    assert!(
+        err.contains("purge_clone_on") && err.contains("без снимка ревизии"),
+        "{err}"
+    );
+}
+
+#[test]
+fn mutation_purge_update_duplicated_is_red() {
+    // Две записи в освобождённой функции: освобождение ожидает ровно одну.
+    let m = replace_once(
+        &read(OPS),
+        PURGE_REVISIONS_DELETE,
+        &format!(
+            "\"UPDATE im_messages SET purged_at_utc = ?2 WHERE id = ?1\", params![mid, now]).map_err(map_rusqlite)?;\n    conn.execute({PURGE_REVISIONS_DELETE}"
+        ),
+    );
+    let err = check_revisions(&with_real_ops(m)).expect_err("красный");
+    assert!(err.contains("ровно одну запись"), "{err}");
+}
+
+#[test]
+fn purge_update_anchor_is_unique_in_real_source() {
+    // Страховка якорей мутаций: ни один не молчит из-за потери уникальности.
+    let real = read(OPS);
+    for a in [PURGE_FTS_CALL, PURGE_REVISIONS_DELETE, PURGE_UPDATE_HEAD] {
+        assert_eq!(real.matches(a).count(), 1, "якорь не уникален: {a}");
+    }
 }

@@ -4,9 +4,9 @@
 
 use rusqlite::{params, Connection};
 use trackly_core::domain::im::member_window;
-use trackly_infra::repos::im_ops::fts_delete_on;
+use trackly_infra::repos::im_ops::{fts_delete_on, purge_message_on};
 use trackly_infra::repos::im_sqlite::HistoryPointer;
-use trackly_infra::repos::SqliteImRepository;
+use trackly_infra::repos::{SqliteAttachmentRepository, SqliteImRepository};
 use trackly_infra::test_support::test_db;
 
 const NOW: i64 = 1_700_000_000;
@@ -181,4 +181,175 @@ fn purge_row_without_tombstone_has_purged_false() {
         .messages_window_on(&c, 1, &w, 50)
         .unwrap();
     assert!(rows.iter().all(|r| !r.purged));
+}
+
+// --- импорты Task 2 используются ниже ---
+
+fn attach(conn: &Connection, msg: i64, hash: &str, deleted: bool) -> i64 {
+    conn.execute(
+        "INSERT INTO attachments (parent_kind, parent_id, original_name, mime, size_bytes, \
+         content_hash, uploaded_by_user_id, created_at_utc, deleted_at_utc) \
+         VALUES ('im_message', ?1, 'схема.png', 'image/png', 10, ?2, 1, ?3, ?4)",
+        params![msg, hash, NOW, deleted.then_some(NOW + 1)],
+    )
+    .unwrap();
+    conn.last_insert_rowid()
+}
+
+fn count(conn: &Connection, sql: &str, id: i64) -> i64 {
+    conn.query_row(sql, [id], |r| r.get(0)).unwrap()
+}
+
+#[test]
+fn purge_message_wipes_text_versions_fts_and_attachments() {
+    let (c, _d) = world();
+    soft_delete(&c, 3, 7);
+    c.execute("UPDATE im_conversations SET last_seq = 7 WHERE id = 1", [])
+        .unwrap();
+    // версия вышедшего участника (D-11) хранится в ревизиях
+    assert_eq!(
+        count(
+            &c,
+            "SELECT COUNT(*) FROM im_message_revisions WHERE message_id = ?1",
+            3
+        ),
+        1
+    );
+    attach(&c, 3, "hash-a", false);
+    attach(&c, 3, "hash-a-old", true);
+    let out = purge_message_on(&c, 1, 3, NOW + 10).unwrap();
+    assert_eq!(out.effect.conversation_id, 1);
+    let mut hashes = out.hashes_to_remove.clone();
+    hashes.sort();
+    assert_eq!(hashes, vec!["hash-a".to_string(), "hash-a-old".to_string()]);
+    let (author, client, fwd, reply, purged, rev, body): (
+        Option<i64>,
+        Option<String>,
+        Option<String>,
+        Option<i64>,
+        Option<i64>,
+        i64,
+        String,
+    ) = c
+        .query_row(
+            "SELECT author_user_id, client_msg_id, fwd_author_name, reply_to_id, \
+             purged_at_utc, rev, body_text FROM im_messages WHERE id = 3",
+            [],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ))
+            },
+        )
+        .unwrap();
+    assert_eq!((author, client, fwd, reply), (None, None, None, None));
+    assert_eq!(purged, Some(NOW + 10));
+    assert_eq!(rev, 8, "новый rev из счётчика беседы");
+    assert!(body.is_empty());
+    assert_eq!(
+        count(
+            &c,
+            "SELECT COUNT(*) FROM im_message_revisions WHERE message_id = ?1",
+            3
+        ),
+        0
+    );
+    assert_eq!(
+        count(
+            &c,
+            "SELECT COUNT(*) FROM attachments WHERE parent_kind = 'im_message' AND parent_id = ?1",
+            3
+        ),
+        0
+    );
+    assert_eq!(
+        count(
+            &c,
+            "SELECT COUNT(*) FROM im_messages_fts WHERE rowid = ?1",
+            3
+        ),
+        0
+    );
+    // строка осталась ради дельты
+    assert_eq!(
+        count(&c, "SELECT COUNT(*) FROM im_messages WHERE id = ?1", 3),
+        1
+    );
+}
+
+#[test]
+fn purge_keeps_blob_referenced_by_forwarded_copy() {
+    let (c, _d) = world();
+    soft_delete(&c, 3, 7);
+    attach(&c, 3, "shared", false);
+    attach(&c, 5, "shared", false); // копия пересылки в другом сообщении
+    let out = purge_message_on(&c, 1, 3, NOW + 10).unwrap();
+    assert!(
+        out.hashes_to_remove.is_empty(),
+        "на хеш осталась ссылка копии"
+    );
+    let n = SqliteAttachmentRepository
+        .count_by_hash_on(&c, "shared", None)
+        .unwrap();
+    assert_eq!(n, 1);
+    assert_eq!(
+        count(
+            &c,
+            "SELECT COUNT(*) FROM attachments WHERE parent_id = ?1",
+            5
+        ),
+        1,
+        "строка копии не тронута"
+    );
+}
+
+#[test]
+fn purge_rejects_foreign_conversation_not_deleted_and_repeat() {
+    let (c, _d) = world();
+    c.execute(
+        "INSERT INTO im_conversations (id, kind, title, created_by_user_id, created_at_utc, last_seq) \
+         VALUES (2, 'room', 'Другая', 1, ?1, 0)",
+        [NOW],
+    )
+    .unwrap();
+    soft_delete(&c, 3, 7);
+    // чужая беседа неотличима от несуществующего
+    assert!(matches!(
+        purge_message_on(&c, 2, 3, NOW + 10),
+        Err(trackly_core::error::AppError::NotFound { .. })
+    ));
+    // не удалено
+    assert!(matches!(
+        purge_message_on(&c, 1, 4, NOW + 10),
+        Err(trackly_core::error::AppError::Validation { .. })
+    ));
+    purge_message_on(&c, 1, 3, NOW + 10).unwrap();
+    // повтор
+    assert!(matches!(
+        purge_message_on(&c, 1, 3, NOW + 11),
+        Err(trackly_core::error::AppError::Validation { .. })
+    ));
+}
+
+#[test]
+fn purge_does_not_touch_replies_to_it() {
+    let (c, _d) = world();
+    c.execute("UPDATE im_messages SET reply_to_id = 3 WHERE id = 5", [])
+        .unwrap();
+    soft_delete(&c, 3, 7);
+    purge_message_on(&c, 1, 3, NOW + 10).unwrap();
+    let r: Option<i64> = c
+        .query_row(
+            "SELECT reply_to_id FROM im_messages WHERE id = 5",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(r, Some(3), "цитата деградирует на чтении, а не в данных");
 }
