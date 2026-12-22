@@ -10,6 +10,7 @@ import { authStore } from '$lib/stores/auth.svelte';
 import { setSoundUrls } from '@trackly/chat/soundPlayer';
 import { SOUND_URLS } from '@trackly/chat/soundAssets';
 import { installChatHost, isBackgroundChatCall } from './features/chat/chatHost';
+import { noteServerOff, resetOnForbidden } from './features/link/moderation/modeStore.svelte';
 
 // Реакции на 401/403 транспорта живут здесь (пакет transport не знает auth и тосты).
 // Регистрация строго до mount: первый же apiCall уже должен их видеть.
@@ -18,7 +19,14 @@ setApiHooks({
     authStore.user = null;
     if (typeof window !== 'undefined') window.location.hash = '#/login';
   },
+  // 409 INVESTIGATION_OFF (фаза 52): режим расследования выключен — не «нет прав».
+  // Ветка стоит ДО onForbidden и общий тост не показывает (гейт check-chat-moderation, M2).
+  onInvestigationOff: () => {
+    noteServerOff();
+  },
   onForbidden: (_err, name) => {
+    // Ролевой 403 на модерации (администратора понизили): режим и чужие данные сбрасываются.
+    if (name.startsWith('chatmod_')) resetOnForbidden();
     // Фоновые вызовы чата человек не запускал: отказ обрабатывает сам чат.
     if (isBackgroundChatCall(name)) return;
     pushToast('error', 'Недостаточно прав для этого действия');

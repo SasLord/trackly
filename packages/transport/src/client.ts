@@ -1,4 +1,4 @@
-import { parseAppError, type AppError } from './errors';
+import { isInvestigationOff, parseAppError, type AppError } from './errors';
 import { isTauri } from './transport.svelte';
 
 /**
@@ -11,6 +11,11 @@ export interface ApiHooks {
   onUnauthorized?: (err: AppError) => void;
   /** 403 / FORBIDDEN: действие запрещено ролью; name — имя команды. */
   onForbidden?: (err: AppError, name: string) => void;
+  /**
+   * 409 / INVESTIGATION_OFF (фаза 52): режим расследования выключен. Это НЕ отказ по роли:
+   * хук onForbidden на него не вызывается (иначе тост «Недостаточно прав»), действие не повторяется.
+   */
+  onInvestigationOff?: (err: AppError, name: string) => void;
 }
 
 let hooks: ApiHooks = {};
@@ -54,6 +59,10 @@ export async function apiCall<R>(name: string, args: Record<string, unknown> = {
       return await invoke<R>(name, args);
     } catch (e) {
       const err = parseAppError(e);
+      if (isInvestigationOff(err)) {
+        hooks.onInvestigationOff?.(err, name);
+        throw err;
+      }
       // У Tauri-ошибок нет HTTP-статуса: отказ авторизации определяется по коду
       // `AppError`. Сравнение нормализовано (регистр не важен), чтобы расхождение
       // `UNAUTHORIZED` / `Unauthorized` не отключало хуки молча (WR-03). Звено
@@ -91,6 +100,11 @@ export async function apiCall<R>(name: string, args: Record<string, unknown> = {
         message: `Сервер вернул ошибку (HTTP ${res.status})`,
         details: { status: res.status },
       };
+    }
+    // «Режим расследования выключен» (409): свой хук, ролевой onForbidden не вызывается.
+    if (isInvestigationOff(err)) {
+      hooks.onInvestigationOff?.(err, name);
+      throw err;
     }
     // 401 → хук приложения (сброс пользователя, переход на вход).
     if (res.status === 401) {

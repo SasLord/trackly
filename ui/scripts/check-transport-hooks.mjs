@@ -14,6 +14,7 @@
 //   [T2] HTTP 403 -> onForbidden ровно один раз, onUnauthorized не вызван, ошибка брошена;
 //   [T3] HTTP 500 и успех -> ни один хук не вызван;
 //   [T4] без зарегистрированных хуков 401/403 просто бросают ошибку (безопасное значение по умолчанию);
+//   [T6] HTTP 409 INVESTIGATION_OFF (и тот же код под 403) -> onInvestigationOff, onForbidden НЕ вызван;
 //   [T5] main.ts регистрирует setApiHooks с onUnauthorized и onForbidden ДО mount(...).
 //
 // Usage: node scripts/check-transport-hooks.mjs [--selftest]
@@ -49,10 +50,11 @@ async function runCases(overrides) {
       return e;
     }
   };
-  const calls = { un: 0, fb: 0 };
+  const calls = { un: 0, fb: 0, io: 0 };
   const reset = () => {
     calls.un = 0;
     calls.fb = 0;
+    calls.io = 0;
   };
   mod.setApiHooks({
     onUnauthorized: () => {
@@ -60,6 +62,9 @@ async function runCases(overrides) {
     },
     onForbidden: () => {
       calls.fb += 1;
+    },
+    onInvestigationOff: () => {
+      calls.io += 1;
     },
   });
 
@@ -70,6 +75,21 @@ async function runCases(overrides) {
   err = await call(mkRes(403, { code: 'FORBIDDEN', message: 'm' }));
   expect('T2', calls.fb === 1 && calls.un === 0, `403: un=${calls.un} fb=${calls.fb}`);
   expect('T2', err && err.code === 'FORBIDDEN', `403: ошибка ${JSON.stringify(err)}`);
+  reset();
+  err = await call(mkRes(409, { code: 'INVESTIGATION_OFF', message: 'm' }));
+  expect(
+    'T6',
+    calls.io === 1 && calls.fb === 0 && calls.un === 0,
+    `409: io=${calls.io} fb=${calls.fb}`,
+  );
+  expect('T6', err && err.code === 'INVESTIGATION_OFF', '409: ошибка не брошена');
+  reset();
+  err = await call(mkRes(403, { code: 'INVESTIGATION_OFF', message: 'm' }));
+  expect(
+    'T6',
+    calls.io === 1 && calls.fb === 0,
+    `403 с кодом режима: io=${calls.io} fb=${calls.fb}`,
+  );
   reset();
   err = await call(mkRes(500, { code: 'X', message: 'm' }));
   expect('T3', calls.un === 0 && calls.fb === 0 && err, `500: un=${calls.un} fb=${calls.fb}`);
@@ -117,6 +137,13 @@ const MUTANTS = [
     from: '    if (res.status === 401) {',
     to: '    if (res.status >= 400) {',
     expect: 'T3',
+  },
+  {
+    name: 'INVESTIGATION_OFF уходит в onForbidden',
+    file: CLIENT,
+    from: '    if (isInvestigationOff(err)) {\n      hooks.onInvestigationOff?.(err, name);\n      throw err;\n    }\n    // 401',
+    to: '    // 401',
+    expect: 'T6',
   },
   {
     name: 'без хуков ошибка глотается',
