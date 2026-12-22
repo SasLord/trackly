@@ -1,0 +1,1 @@
+- 52-20: pnpm lint: prettier-замечание в packages/transport/src/errors.ts (до плана, не тронут)
