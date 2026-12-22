@@ -140,6 +140,11 @@ tokio-tungstenite = "0.29"
 name = "stand_ui_move"
 path = "tests/stand_ui_move.rs"
 
+# Нагрузочный тест D-24 (300 WS-клиентов, 50 000 сообщений); только вручную: #[ignore].
+[[test]]
+name = "chatmod_load"
+path = "tests/chatmod_load.rs"
+
 [[test]]
 name = "app_acts"
 path = "tests/suites/acts.rs"
