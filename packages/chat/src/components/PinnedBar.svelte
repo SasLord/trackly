@@ -10,23 +10,38 @@
   // Рисуется, только когда сервер прислал pinnedMessage; крестик «Открепить» — Автору комнаты,
   // администратору и участникам диалога (D-16). Щелчок прокручивает ленту к сообщению (jumpToMessage)
   // и подсвечивает его. Автор и превью выводятся текстовыми узлами, не разметкой (T-50-40).
-  let { conversation }: { conversation: ImConversation } = $props();
+  // Чужая лента (Фаза 52): `foreign` — без getChatHost() и общих сторов; переход через onJump
+  // снаружи, «Открепить» не показывается никогда.
+  let {
+    conversation,
+    foreign = false,
+    onJump,
+  }: {
+    conversation: ImConversation;
+    foreign?: boolean;
+    onJump?: (seq: number) => void;
+  } = $props();
 
   const pinned = $derived(conversation.pinnedMessage ?? null);
   const canUnpin = $derived(
-    canUnpinFromBar({
-      kind: conversation.kind,
-      myRole: conversation.myRole,
-      isAdmin: getChatHost().isAdmin?.() === true,
-      readOnly: conversation.readOnly,
-    }),
+    foreign
+      ? false
+      : canUnpinFromBar({
+          kind: conversation.kind,
+          myRole: conversation.myRole,
+          isAdmin: getChatHost().isAdmin?.() === true,
+          readOnly: conversation.readOnly,
+        }),
   );
 
   function jump(): void {
-    if (pinned) void jumpToMessage(conversation.id, pinned.seq);
+    if (!pinned) return;
+    if (foreign) onJump?.(pinned.seq);
+    else void jumpToMessage(conversation.id, pinned.seq);
   }
 
   function unpin(): void {
+    if (foreign) return;
     void unpinMessage(conversation.id);
   }
 </script>

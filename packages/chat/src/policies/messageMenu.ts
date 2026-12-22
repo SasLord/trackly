@@ -10,6 +10,7 @@ export type MessageMenuId =
   | 'pin'
   | 'unpin'
   | 'info'
+  | 'history'
   | 'edit'
   | 'delete';
 

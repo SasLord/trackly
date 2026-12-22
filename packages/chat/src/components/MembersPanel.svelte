@@ -6,7 +6,7 @@
   import LkConfirm from '@trackly/link-design/LkConfirm.svelte';
   import LkMenu from '@trackly/link-design/LkMenu.svelte';
   import { parseAppError } from '@trackly/transport/errors';
-  import { getChatHost } from '../host';
+  import { getChatHost, type ForeignMember } from '../host';
   import {
     ACTION_LABELS,
     memberActions,
@@ -30,11 +30,20 @@
     onclose,
     onleave,
     onpickerclose,
+    foreign = false,
+    foreignMembers = [],
   }: {
     conversation: ImConversation;
     onclose: () => void;
     /** «Покинуть комнату»: то же подтверждение, что в меню беседы (его показывает ChatShell). */
-    onleave: (c: ImConversation) => void;
+    onleave?: (c: ImConversation) => void;
+    /**
+     * Чужая лента (Фаза 52): панель только для чтения. Список приходит снаружи, общий стор
+     * участников, getChatHost() и мутации не трогаются; «Добавить», меню строк и «Покинуть
+     * комнату» отсутствуют.
+     */
+    foreign?: boolean;
+    foreignMembers?: ForeignMember[];
     /** Выбор людей закрыт: он очистил общий поиск людей, сайдбар перезапрашивает свой. */
     onpickerclose?: () => void;
   } = $props();
@@ -44,14 +53,27 @@
   let menu = $state<{ row: MemberRow; anchor: HTMLElement } | null>(null);
   let confirming = $state<{ kind: MemberAction; row: MemberRow } | null>(null);
 
-  const meId = $derived(getChatHost().userId());
+  const meId = $derived(foreign ? null : getChatHost().userId());
   // Действия идут в conversation.id: чужой состав показывать нельзя.
-  const own = $derived(chatMembers.conversationId === conversation.id);
-  const members = $derived(own ? chatMembers.list : []);
-  const loaded = $derived(own && chatMembers.loaded);
-  const view = $derived(memberActions(conversation, members, meId));
+  const own = $derived(!foreign && chatMembers.conversationId === conversation.id);
+  const members = $derived(foreign ? foreignMembers : own ? chatMembers.list : []);
+  const loaded = $derived(foreign || (own && chatMembers.loaded));
+  const view = $derived(
+    foreign
+      ? {
+          canAdd: false,
+          rows: foreignMembers.map((m) => ({
+            userId: m.userId,
+            fullName: m.fullName,
+            isAuthor: m.role === 'creator',
+            isMe: false,
+            actions: [] as MemberAction[],
+          })),
+        }
+      : memberActions(conversation, members, meId),
+  );
   const count = $derived(members.length);
-  const canLeave = $derived(conversation.readOnlyReason !== 'archived');
+  const canLeave = $derived(!foreign && conversation.readOnlyReason !== 'archived');
   const confirmTexts = $derived(
     confirming
       ? confirming.kind === 'remove'
@@ -61,6 +83,7 @@
   );
 
   function fail(e: unknown): void {
+    if (foreign) return;
     if (isUnauthorized(e)) getChatHost().onUnauthorized?.();
     showChatToast('error', parseAppError(e).message || 'Не удалось выполнить действие');
   }
@@ -71,12 +94,13 @@
   }
 
   async function refresh(): Promise<void> {
+    if (foreign) return;
     await Promise.all([loadMembers(conversation.id), loadConversations()]);
   }
 
   async function doConfirm(): Promise<void> {
     const c = confirming;
-    if (!c) return;
+    if (foreign || !c) return;
     try {
       if (c.kind === 'remove') {
         await getChatHost().call('im_member_remove', {
@@ -111,6 +135,10 @@
   }
 
   onMount(() => {
+    if (foreign) {
+      panelEl?.focus();
+      return;
+    }
     const id = conversation.id;
     void loadMembers(id);
     panelEl?.focus();
@@ -173,7 +201,7 @@
     {/each}
     {#if !loaded}
       <div class="empty" role="status">
-        {own && chatMembers.error ? 'Не удалось загрузить участников' : 'Загрузка…'}
+        {own && !foreign && chatMembers.error ? 'Не удалось загрузить участников' : 'Загрузка…'}
       </div>
     {:else if count === 0}
       <div class="empty">В комнате нет участников</div>
@@ -182,12 +210,12 @@
 
   {#if canLeave}
     <footer class="foot">
-      <LkButton variant="link" onclick={() => onleave(conversation)}>Покинуть комнату</LkButton>
+      <LkButton variant="link" onclick={() => onleave?.(conversation)}>Покинуть комнату</LkButton>
     </footer>
   {/if}
 </div>
 
-{#if menu}
+{#if menu && !foreign}
   {#key menu.row.userId}
     <LkMenu
       items={menu.row.actions.map((a) => ({
@@ -203,24 +231,26 @@
   {/key}
 {/if}
 
-<LkConfirm
-  open={confirming !== null}
-  title={confirmTexts?.title ?? ''}
-  text={confirmTexts?.text ?? ''}
-  confirmLabel={confirmTexts?.confirmLabel ?? ''}
-  danger={confirming?.kind === 'remove'}
-  onconfirm={doConfirm}
-  oncancel={() => (confirming = null)}
-/>
+{#if !foreign}
+  <LkConfirm
+    open={confirming !== null}
+    title={confirmTexts?.title ?? ''}
+    text={confirmTexts?.text ?? ''}
+    confirmLabel={confirmTexts?.confirmLabel ?? ''}
+    danger={confirming?.kind === 'remove'}
+    onconfirm={doConfirm}
+    oncancel={() => (confirming = null)}
+  />
 
-<AddMembersModal
-  open={adding}
-  conversationId={conversation.id}
-  {meId}
-  excludeUserIds={members.map((m) => m.userId)}
-  onClose={closeAdd}
-  onadded={refresh}
-/>
+  <AddMembersModal
+    open={adding}
+    conversationId={conversation.id}
+    {meId}
+    excludeUserIds={members.map((m) => m.userId)}
+    onClose={closeAdd}
+    onadded={refresh}
+  />
+{/if}
 
 <style>
   .panel {

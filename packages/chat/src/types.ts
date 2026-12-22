@@ -91,6 +91,12 @@ export interface ImMessage {
   deleted?: boolean;
   /** Стёрто навсегда (Фаза 52): надгробие дельты, у него же `deleted` true; mergeMessages удаляет такую строку из ленты без следа (D-10). Старый сервер поле не шлёт = false. */
   purged?: boolean;
+  /** Чужая лента (Фаза 52, D-04): когда удалили; поле только у сообщений режима расследования. */
+  deletedAtUtc?: number | null;
+  /** Чужая лента: удалил администратор (подпись «удалил администратор»). */
+  deletedByAdmin?: boolean;
+  /** Чужая лента: тело удалённого сообщения (документ JSON); у живых и в обычной ленте нет. */
+  deletedBody?: string | null;
   reactions?: ImReaction[];
   forwardedFrom?: ImForwardedFrom | null;
   /** Повод внимания читателя: mention | reply | all | added (считает сервер). */

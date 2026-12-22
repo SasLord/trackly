@@ -193,8 +193,12 @@ async function runCases(overrides) {
   const panel = read(PANEL);
   expect(
     'L5',
-    /const members = \$derived\(own \? chatMembers\.list : \[\]\);/.test(panel) &&
-      /const own = \$derived\(chatMembers\.conversationId === conversation\.id\);/.test(panel) &&
+    /const members = \$derived\(foreign \? foreignMembers : own \? chatMembers\.list : \[\]\);/.test(
+      panel,
+    ) &&
+      /const own = \$derived\(!foreign && chatMembers\.conversationId === conversation\.id\);/.test(
+        panel,
+      ) &&
       panel.split('chatMembers.list').length === 2,
     'панель рисует состав без сверки беседы',
   );
@@ -310,8 +314,8 @@ const MUTANTS = [
   {
     name: 'панель без сверки беседы (WR-07)',
     file: PANEL,
-    from: '$derived(own ? chatMembers.list : [])',
-    to: '$derived(chatMembers.list)',
+    from: 'foreignMembers : own ? chatMembers.list : []',
+    to: 'foreignMembers : chatMembers.list',
     expect: 'L5',
   },
   {

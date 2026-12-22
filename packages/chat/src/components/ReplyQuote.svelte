@@ -6,15 +6,33 @@
   // одной строкой. Удалённый оригинал (`deleted`) — «Сообщение удалено», без перехода (D-04). Оригинал до окна читателя (`available=false`) — «Сообщение недоступно» без
   // автора и текста, без перехода. Щелчок или Enter ведут к оригиналу (в том числе вне загруженной
   // истории). Тексты — только узлами Svelte (T-49-16-3).
-  let { reply, conversationId }: { reply: ImReplyTo; conversationId: number } = $props();
+  // Чужая лента (Фаза 52): `foreign` — переход только через onJump снаружи, общий стор чата не
+  // трогается; без onJump цитата не кликается (запасной заслон).
+  let {
+    reply,
+    conversationId,
+    foreign = false,
+    onJump,
+  }: {
+    reply: ImReplyTo;
+    conversationId: number;
+    foreign?: boolean;
+    onJump?: (seq: number) => void;
+  } = $props();
 
   function go(): void {
-    void jumpToMessage(conversationId, reply.seq);
+    if (foreign) onJump?.(reply.seq);
+    else void jumpToMessage(conversationId, reply.seq);
   }
 </script>
 
 {#if reply.deleted}
   <div class="quote gone"><span class="snip">Сообщение удалено</span></div>
+{:else if reply.available && foreign && !onJump}
+  <div class="quote gone">
+    <span class="who">{reply.authorFullName ?? ''}</span>
+    {#if reply.preview}<span class="snip">{reply.preview}</span>{/if}
+  </div>
 {:else if reply.available}
   <button type="button" class="quote" title="Перейти к сообщению" onclick={go}>
     <span class="who">{reply.authorFullName ?? ''}</span>

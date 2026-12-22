@@ -1,5 +1,6 @@
 // Адаптер хоста: пакет чата не знает про сеть приложения. Trackly и Link подставляют свой
 // `call` (сетевой клиент / invoke) один раз при монтировании экрана.
+import type { ImMessage, ImMessageInfo } from './types';
 
 export interface ChatHost {
   /** Вызов серверной операции im_* по имени; ошибки пробрасываются как есть. */
@@ -33,4 +34,39 @@ export function setChatHost(h: ChatHost | null): void {
 export function getChatHost(): ChatHost {
   if (!host) throw new Error('ChatHost не задан: вызовите setChatHost при монтировании чата');
   return host;
+}
+
+/**
+ * Внедряемые обработчики «чужой ленты» (Фаза 52, режим расследования): компоненты чата в режиме
+ * foreign не обращаются к getChatHost() и общим сторам, а зовут только эти обработчики. Нет
+ * обработчика: действие не показывается (запасной заслон), а не уходит в общий стор.
+ */
+export interface ForeignHandlers {
+  /** Перейти к сообщению внутри этой же ленты (цитата, плашка закреплённого). */
+  jump?(seq: number): void;
+  /** «Информация». */
+  info?(m: ImMessage): void;
+  /** «История правок». */
+  history?(m: ImMessage): void;
+  /** «Удалить» (подтверждение показывает владелец ленты). */
+  delete?(m: ImMessage): void;
+}
+
+/** Данные «Информации о сообщении» чужой ленты: источник снаружи (chatmod_message_info). */
+export interface ForeignInfoSource {
+  open: boolean;
+  message: ImMessage | null;
+  info: ImMessageInfo | null;
+  loading: boolean;
+  error: boolean;
+  onClose: () => void;
+  onRetry: () => void;
+}
+
+/** Участник для панели «Участники» чужой ленты (только чтение). */
+export interface ForeignMember {
+  userId: number;
+  fullName: string;
+  /** `creator` — бейдж «Автор». */
+  role?: string;
 }

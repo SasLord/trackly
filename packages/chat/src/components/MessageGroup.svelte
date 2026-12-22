@@ -12,7 +12,7 @@
   import { pinMessage, unpinMessage } from '../stores/pins.svelte';
   import { react } from '../stores/reactions.svelte';
   import { setReply } from '../stores/reply.svelte';
-  import { getChatHost } from '../host';
+  import { getChatHost, type ForeignHandlers } from '../host';
   import { showChatToast } from '../toast.svelte';
   import DeleteMessageModal from './DeleteMessageModal.svelte';
   import MessageContextMenu from './MessageContextMenu.svelte';
@@ -34,27 +34,43 @@
     group,
     conv,
     writable = true,
+    foreign = false,
+    foreignHandlers = {},
   }: {
     group: FeedGroup;
     conv: TickConv & { myRole?: string | null; pinnedMessage?: { id: number } | null };
     writable?: boolean;
+    /**
+     * Чужая лента (Фаза 52, режим расследования): компонент не обращается к общим сторам чата и
+     * getChatHost(); ответ, правка, пересылка, закреп и реакции отсутствуют, а не отключены.
+     * Действия меню приходят только из foreignHandlers; нет обработчика: пункта нет.
+     */
+    foreign?: boolean;
+    foreignHandlers?: ForeignHandlers;
   } = $props();
 
   // Закреплять вправе участник диалога, Автор комнаты и администратор (D-16); сервер проверяет сам.
   const canPin = $derived(
-    canPinIn({
-      kind: conv.kind,
-      myRole: conv.myRole,
-      isAdmin: getChatHost().isAdmin?.() === true,
-      readOnly: !writable,
-    }),
+    foreign
+      ? false
+      : canPinIn({
+          kind: conv.kind,
+          myRole: conv.myRole,
+          isAdmin: getChatHost().isAdmin?.() === true,
+          readOnly: !writable,
+        }),
   );
   let deleting = $state<ImMessage | null>(null);
 
   // Меню и облачко держат id, а сообщение берут из группы: правка, реакции и удаление видны сразу,
   // у удалённого меню закрывается (C-WR-05).
   let menu = $state<{ x: number; y: number; id: number; el: HTMLElement } | null>(null);
-  const menuMsg = $derived(menu ? liveMessage(group.messages, menu.id) : null);
+  const liveMenuMsg = $derived(menu ? liveMessage(group.messages, menu.id) : null);
+  // Чужая лента: удалённое сообщение остаётся целью меню («Копировать текст», «История правок»).
+  const foreignMenuMsg = $derived(
+    menu ? (group.messages.find((x) => x.id === menu?.id) ?? null) : null,
+  );
+  const menuMsg = $derived(foreign ? foreignMenuMsg : liveMenuMsg);
 
   // Облачко реакций у кнопки «☺+» (D-13): то же облачко, что над контекстным меню.
   let reactPop = $state<{ id: number; btn: HTMLElement } | null>(null);
@@ -62,6 +78,7 @@
 
   // Реакции есть у живого отправленного текстового сообщения; в беседе только для чтения их нет (D-11).
   function reactable(m: ImMessage): boolean {
+    if (foreign) return false;
     return canReact({
       readOnly: !writable,
       deleted: m.deleted === true,
@@ -72,7 +89,7 @@
 
   // Реакция из облачка переключает: своя снимается, иначе ставится. Лимит три держит сервер (D-14).
   function reactTo(m: ImMessage, emoji: string): void {
-    if (!reactable(m)) return;
+    if (foreign || !reactable(m)) return;
     void react(m.conversationId, m.id, emoji, !isMine(m.reactions, emoji));
   }
 
@@ -83,12 +100,13 @@
   }
 
   function replyable(m: ImMessage): boolean {
-    return writable && canReply({ kind: m.kind, deleted: m.deleted });
+    return !foreign && writable && canReply({ kind: m.kind, deleted: m.deleted });
   }
 
   // Меню есть у любого живого пользовательского сообщения; в беседе только для чтения его
   // состав сужает политика (D-11).
   function menuable(m: ImMessage): boolean {
+    if (foreign) return m.kind !== 'system' && m.kind !== 'deleted';
     return canReply({ kind: m.kind, deleted: m.deleted });
   }
 
@@ -115,6 +133,7 @@
   }
 
   function reply(m: ImMessage): void {
+    if (foreign) return;
     setReply(m.conversationId, m);
   }
 
@@ -133,16 +152,37 @@
     }
   }
 
-  const menuHandlers = $derived({
-    reply: (m: ImMessage) => reply(m),
-    forward: (m: ImMessage) => openForward(m),
-    info: (m: ImMessage) => void openInfo(m),
+  // Обычная лента: действия через общие сторы. В чужой ленте набор пуст (запасной заслон).
+  const storeMenuHandlers = $derived(
+    foreign
+      ? {}
+      : {
+          reply: (m: ImMessage) => reply(m),
+          forward: (m: ImMessage) => openForward(m),
+          info: (m: ImMessage) => void openInfo(m),
+          copy: (m: ImMessage) => void copyText(m),
+          edit: (m: ImMessage) => void startEdit(m),
+          delete: (m: ImMessage) => (deleting = m),
+          pin: (m: ImMessage) => void pinMessage(m.conversationId, m.id),
+          unpin: (m: ImMessage) => void unpinMessage(m.conversationId),
+        },
+  );
+
+  // Чужая лента: только внедряемые обработчики; «Копировать текст» локален (буфер обмена).
+  const foreignMenuHandlers = $derived({
     copy: (m: ImMessage) => void copyText(m),
-    edit: (m: ImMessage) => void startEdit(m),
-    delete: (m: ImMessage) => (deleting = m),
-    pin: (m: ImMessage) => void pinMessage(m.conversationId, m.id),
-    unpin: (m: ImMessage) => void unpinMessage(m.conversationId),
+    ...(foreignHandlers.info ? { info: (m: ImMessage) => foreignHandlers.info?.(m) } : {}),
+    ...(foreignHandlers.history ? { history: (m: ImMessage) => foreignHandlers.history?.(m) } : {}),
+    ...(foreignHandlers.delete ? { delete: (m: ImMessage) => foreignHandlers.delete?.(m) } : {}),
   });
+
+  const menuHandlers = $derived(foreign ? foreignMenuHandlers : storeMenuHandlers);
+
+  // Переключение чипа реакции (обычная лента); в чужой ленте чипы не нажимаются.
+  function toggleReaction(m: ImMessage, emoji: string, present: boolean): void {
+    if (foreign) return;
+    void react(m.conversationId, m.id, emoji, present);
+  }
 
   const name = $derived(group.authorFullName ?? '');
   // Документ сообщения; при ошибке разбора или чужом формате — прежний обычный текст.
@@ -235,7 +275,12 @@
           {#if m.forwardedFrom}<div class="fwd">
               Переслано · автор: {m.forwardedFrom.authorName}
             </div>{/if}
-          {#if m.replyTo}<ReplyQuote reply={m.replyTo} conversationId={m.conversationId} />{/if}
+          {#if m.replyTo}<ReplyQuote
+              reply={m.replyTo}
+              conversationId={m.conversationId}
+              onJump={foreign ? foreignHandlers.jump : undefined}
+              {foreign}
+            />{/if}
           <div class="text">
             {#if doc}<span class="body doc"
                 ><DocView
@@ -257,7 +302,7 @@
               <ReactionChips
                 reactions={m.reactions ?? []}
                 interactive={reactable(m)}
-                onToggle={(emoji, present) => void react(m.conversationId, m.id, emoji, present)}
+                onToggle={(emoji, present) => toggleReaction(m, emoji, present)}
               />
               {@render meta(m, tick)}
             </div>
@@ -294,7 +339,7 @@
   />
 {/if}
 
-{#if deleting}
+{#if deleting && !foreign}
   <DeleteMessageModal
     open={true}
     conversationId={deleting.conversationId}

@@ -2,7 +2,7 @@
   import Avatar from '@trackly/link-design/Avatar.svelte';
   import LkButton from '@trackly/link-design/LkButton.svelte';
   import LkModal from '@trackly/link-design/LkModal.svelte';
-  import { getChatHost } from '../host';
+  import { getChatHost, type ForeignInfoSource } from '../host';
   import { fullDateTitle } from '../policies/dates';
   import {
     DIALOG_LEGEND,
@@ -20,13 +20,36 @@
   // «Реакции» с вкладками-чипами; диалог 1:1: одна строка о прочтении и пояснение значков. Время
   // прочтения форматируется из readAtUtc сервера (D-24); нет времени — «время неизвестно» (D-31).
   // Имена и эмодзи выводятся текстовыми узлами.
-  let { conversations }: { conversations: ImConversation[] } = $props();
+  // Чужая лента (Фаза 52): `foreign` + `foreignSource` — данные снаружи, общий infoState и
+  // getChatHost() не читаются; вид прежний.
+  let {
+    conversations,
+    foreign = false,
+    foreignSource = undefined,
+  }: {
+    conversations: ImConversation[];
+    foreign?: boolean;
+    foreignSource?: ForeignInfoSource;
+  } = $props();
 
-  const m = $derived(infoState.message);
-  const info = $derived(infoState.info);
+  const isOpen = $derived(foreign ? (foreignSource?.open ?? false) : infoState.open);
+  const isLoading = $derived(foreign ? (foreignSource?.loading ?? false) : infoState.loading);
+  const hasError = $derived(foreign ? (foreignSource?.error ?? false) : infoState.error);
+  const m = $derived(foreign ? (foreignSource?.message ?? null) : infoState.message);
+  const info = $derived(foreign ? (foreignSource?.info ?? null) : infoState.info);
+
+  function close(): void {
+    if (foreign) foreignSource?.onClose();
+    else closeInfo();
+  }
+
+  function retry(): void {
+    if (foreign) foreignSource?.onRetry();
+    else void retryInfo();
+  }
   const conv = $derived(m ? conversations.find((c) => c.id === m.conversationId) : undefined);
   const isDialog = $derived(conv?.kind === 'dialog');
-  const now = $derived(getChatHost().now());
+  const now = $derived(foreign ? Math.floor(Date.now() / 1000) : getChatHost().now());
   const readers = $derived(info?.readers ?? []);
   const unread = $derived(info?.unread ?? []);
   const reactions = $derived(info?.reactions ?? []);
@@ -37,11 +60,11 @@
 
   $effect(() => {
     // Новая «Информация» — снова вкладка «Все».
-    if (infoState.open && m) tab = null;
+    if (isOpen && m) tab = null;
   });
 </script>
 
-<LkModal open={infoState.open} title="Информация о сообщении" width={560} onClose={closeInfo}>
+<LkModal open={isOpen} title="Информация о сообщении" width={560} onClose={close}>
   {#if m}
     <div class="msg">
       <div class="meta">
@@ -52,12 +75,12 @@
     </div>
   {/if}
 
-  {#if infoState.loading && info === null}
+  {#if isLoading && info === null}
     <div class="state" role="status">Загрузка…</div>
-  {:else if infoState.error}
+  {:else if hasError}
     <div class="state" role="alert">
       <span>{INFO_ERROR_TEXT}</span>
-      <LkButton variant="secondary" onclick={() => void retryInfo()}>Повторить</LkButton>
+      <LkButton variant="secondary" onclick={retry}>Повторить</LkButton>
     </div>
   {:else if info !== null}
     {#if isDialog}
@@ -114,7 +137,7 @@
     {/if}
   {/if}
   {#snippet footer()}
-    <LkButton variant="primary" onclick={closeInfo}>Закрыть</LkButton>
+    <LkButton variant="primary" onclick={close}>Закрыть</LkButton>
   {/snippet}
 </LkModal>
 

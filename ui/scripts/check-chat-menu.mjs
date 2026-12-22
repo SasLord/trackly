@@ -107,7 +107,7 @@ async function runCases(overrides) {
   }
   if (
     !grp.includes(
-      'const menuMsg = $derived(menu ? liveMessage(group.messages, menu.id) : null);',
+      'const liveMenuMsg = $derived(menu ? liveMessage(group.messages, menu.id) : null);',
     ) ||
     !grp.includes(
       'const popMsg = $derived(reactPop ? liveMessage(group.messages, reactPop.id) : null);',
@@ -129,8 +129,8 @@ const MUTANTS = [
   {
     name: 'меню по снимку сообщения (C-WR-05)',
     file: GRP,
-    from: 'const menuMsg = $derived(menu ? liveMessage(group.messages, menu.id) : null);',
-    to: 'const menuMsg = $derived(menu ? menu.m : null);',
+    from: 'const liveMenuMsg = $derived(menu ? liveMessage(group.messages, menu.id) : null);',
+    to: 'const liveMenuMsg = $derived(menu ? menu.m : null);',
     expect: 'M3',
   },
   {

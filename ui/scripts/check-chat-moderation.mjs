@@ -18,6 +18,11 @@
 //   [M4] в moderation/* и Layout нет нативного <select, слова «Создатель», цветовых литералов;
 //        в InvestigationTab нет полей ввода (D-03: причина не спрашивается) и дословный заголовок
 //        подтверждения; все 18 имён CHATMOD_ROUTES есть в modApi.ts (паритет с Rust);
+//   [F1] (план 10) компоненты чужой ленты (MessageGroup, PinnedBar, ReplyQuote, MessageInfoModal,
+//        MembersPanel) принимают `foreign = false`; объявление скрипта, зовущее общий стор или
+//        getChatHost(), обязано упоминать `foreign`; объявление `foreign*` их не зовёт вовсе;
+//        в разметке такие обращения допустимы только рядом с `foreign`; DeleteMessageModal — только
+//        под `!foreign`;
 //   [M5] LinkPage: «Модерация» — последняя вкладка, ModerationTab подключён, кнопка шапки
 //        «Выпустить код приглашения» на ней не показывается.
 // --selftest: мутации РЕАЛЬНЫХ файлов обязаны краснеть, чистые — зеленеть; якоря уникальны.
@@ -46,6 +51,97 @@ const MODE_STORE = `${MOD_DIR}/modeStore.svelte.ts`;
 const INVESTIGATION = `${MOD_DIR}/InvestigationTab.svelte`;
 const CLIENT = '../packages/transport/src/client.ts';
 const RUST_DTO = '../crates/trackly-app/src/dto/chat_moderation.rs';
+const CHAT_COMP = '../packages/chat/src/components';
+
+/** Компоненты чужой ленты: вызовы (имя + `(`) и состояния (имя), которых foreign не касается. */
+const FOREIGN_COMPONENTS = {
+  [`${CHAT_COMP}/MessageGroup.svelte`]: {
+    calls: [
+      'getChatHost',
+      'setReply',
+      'startEdit',
+      'openForward',
+      'openInfo',
+      'pinMessage',
+      'unpinMessage',
+      'react',
+      'deleteMessage',
+      'jumpToMessage',
+    ],
+    state: [],
+  },
+  [`${CHAT_COMP}/PinnedBar.svelte`]: {
+    calls: ['getChatHost', 'jumpToMessage', 'unpinMessage'],
+    state: [],
+  },
+  [`${CHAT_COMP}/ReplyQuote.svelte`]: { calls: ['jumpToMessage'], state: [] },
+  [`${CHAT_COMP}/MessageInfoModal.svelte`]: {
+    calls: ['getChatHost', 'closeInfo', 'retryInfo'],
+    state: ['infoState'],
+  },
+  [`${CHAT_COMP}/MembersPanel.svelte`]: {
+    calls: ['getChatHost', 'loadMembers', 'clearMembers', 'loadConversations', 'subscribeFrames'],
+    state: ['chatMembers'],
+  },
+};
+
+/** Верхнеуровневые объявления скрипта (отступ в 2 пробела) -> [{head, text}]. */
+function scriptDecls(script) {
+  const lines = script.split('\n');
+  const out = [];
+  let cur = null;
+  for (const ln of lines) {
+    if (/^ {2}(?:export )?(?:async function|function|const|let|onMount|\$effect)\b/.test(ln)) {
+      cur = { head: ln.trim(), text: ln };
+      out.push(cur);
+    } else if (cur) cur.text += `\n${ln}`;
+  }
+  return out;
+}
+
+function scanForeign(files, v) {
+  for (const [p, spec] of Object.entries(FOREIGN_COMPONENTS)) {
+    const raw = files.get(p);
+    if (raw === undefined) {
+      v.push(`[F1] нет ${p}`);
+      continue;
+    }
+    const src = stripComments(raw);
+    const sm = /<script[^>]*>([\s\S]*?)<\/script>/.exec(src);
+    if (!sm) {
+      v.push(`[F1] ${p}: нет <script>`);
+      continue;
+    }
+    const script = sm[1];
+    const markup = src.slice(sm.index + sm[0].length).replace(/<style[\s\S]*$/, '');
+    const hit = (t) => new RegExp(spec.calls.includes(t) ? `\\b${t}\\s*\\(` : `\\b${t}\\b`);
+    const all = [...spec.calls, ...spec.state];
+    if (!/\bforeign\s*=\s*false\b/.test(script)) v.push(`[F1] ${p}: нет пропса foreign = false`);
+    for (const d of scriptDecls(script)) {
+      const used = all.filter((t) => hit(t).test(d.text));
+      if (used.length === 0) continue;
+      if (/^(?:const|let|function|async function)\s+foreign/i.test(d.head))
+        v.push(
+          `[F1] ${p}: объявление «${d.head.slice(0, 40)}» чужой ленты зовёт ${used.join(', ')}`,
+        );
+      else if (!/\bforeign\b/.test(d.text))
+        v.push(`[F1] ${p}: «${d.head.slice(0, 40)}» зовёт ${used.join(', ')} без проверки foreign`);
+    }
+    for (const t of all) {
+      const re = new RegExp(hit(t).source, 'g');
+      for (const m of markup.matchAll(re)) {
+        const before = markup.slice(Math.max(0, m.index - 80), m.index);
+        if (!/\bforeign\b/.test(before.slice(before.lastIndexOf('\n') + 1)))
+          v.push(`[F1] ${p}: разметка обращается к ${t} без foreign рядом`);
+      }
+    }
+    if (p.endsWith('MessageGroup.svelte')) {
+      const i = markup.indexOf('<DeleteMessageModal');
+      if (i < 0 || !/!foreign/.test(markup.slice(Math.max(0, i - 80), i)))
+        v.push(`[F1] ${p}: DeleteMessageModal не под !foreign`);
+    }
+  }
+}
 
 /** Общие сторы и хосты чата: из moderation/* их тянуть нельзя (изолированная чужая лента). */
 const CHAT_IMPORT =
@@ -131,6 +227,8 @@ export function scan(files) {
       v.push('[M2] client.ts: onInvestigationOff должна стоять раньше onForbidden в обеих ветках');
   }
 
+  scanForeign(files, v);
+
   // M3 / M4 по файлам moderation/*
   const modFiles = [...files.keys()].filter((p) => p.startsWith(`${MOD_DIR}/`));
   if (modFiles.length < 7) v.push(`[M3] найдено файлов модерации ${modFiles.length} < 7`);
@@ -204,6 +302,7 @@ function loadReal() {
   for (const p of [LAYOUT, EMPLOYEE_LAYOUT, MAIN, LINK_PAGE]) add(p, path.join(UI_ROOT, p));
   for (const p of listModFiles(UI_ROOT)) add(p, path.join(UI_ROOT, p));
   add(CLIENT, path.join(UI_ROOT, CLIENT));
+  for (const p of Object.keys(FOREIGN_COMPONENTS)) add(p, path.join(UI_ROOT, p));
   add(RUST_DTO, path.join(UI_ROOT, RUST_DTO));
   return m;
 }
@@ -362,6 +461,53 @@ function selftest() {
       /\[M5\].*кнопка шапки/,
     ],
   ];
+  const GRP = `${CHAT_COMP}/MessageGroup.svelte`;
+  const foreignMutants = [
+    [
+      'чужая лента: «Удалить» прямым вызовом общего стора',
+      mutate(
+        real,
+        GRP,
+        '...(foreignHandlers.delete ? { delete: (m: ImMessage) => foreignHandlers.delete?.(m) } : {}),',
+        'delete: (m: ImMessage) => void deleteMessage(m.conversationId, m.id),',
+        'f1-delete',
+      ),
+      /\[F1\].*зовёт deleteMessage/,
+    ],
+    [
+      'чужая лента: снят заслон в reply()',
+      mutate(real, GRP, 'if (foreign) return;\n    setReply(', 'setReply(', 'f1-reply'),
+      /\[F1\].*setReply/,
+    ],
+    [
+      'чужая лента: DeleteMessageModal без !foreign',
+      mutate(real, GRP, '{#if deleting && !foreign}', '{#if deleting}', 'f1-modal'),
+      /\[F1\].*DeleteMessageModal/,
+    ],
+    [
+      'чужая лента: панель участников читает хост без foreign',
+      mutate(
+        real,
+        `${CHAT_COMP}/MembersPanel.svelte`,
+        'foreign ? null : getChatHost().userId()',
+        'getChatHost().userId()',
+        'f1-members',
+      ),
+      /\[F1\].*getChatHost/,
+    ],
+    [
+      'чужая лента: плашка закреплённого без заслона «Открепить»',
+      mutate(
+        real,
+        `${CHAT_COMP}/PinnedBar.svelte`,
+        '    foreign\n      ? false\n      : canUnpinFromBar({',
+        '    canUnpinFromBar({',
+        'f1-pinned',
+      ),
+      /\[F1\].*getChatHost/,
+    ],
+  ];
+  mutants.push(...foreignMutants);
   let bad = 0;
   for (const [label, files, re] of mutants) {
     const out = scan(files);
