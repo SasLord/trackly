@@ -166,8 +166,8 @@ fn record_system_cursor_on(
     user: Option<i64>,
 ) -> Result<(), AppError> {
     conn.execute(
-        "INSERT INTO im_read_advances (conversation_id, user_id, up_to_seq, at_utc) \
-         SELECT conversation_id, user_id, last_read_seq, NULL FROM im_members \
+        "INSERT INTO im_read_advances (conversation_id, user_id, up_to_seq, at_utc, synthetic) \
+         SELECT conversation_id, user_id, last_read_seq, NULL, 1 FROM im_members \
          WHERE conversation_id = ?1 AND (?2 IS NULL OR user_id = ?2) AND last_read_seq > 0",
         params![conv, user],
     )
@@ -767,8 +767,8 @@ pub fn advance_read_on(
     if after > before {
         // D-24: время продвижения курсора для «прочитано в ...».
         conn.execute(
-            "INSERT INTO im_read_advances (conversation_id, user_id, up_to_seq, at_utc) \
-             VALUES (?1, ?2, ?3, ?4)",
+            "INSERT INTO im_read_advances (conversation_id, user_id, up_to_seq, at_utc, synthetic) \
+             VALUES (?1, ?2, ?3, ?4, 0)",
             params![conv, user, after, now],
         )
         .map_err(map_rusqlite)?;

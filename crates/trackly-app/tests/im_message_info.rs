@@ -480,3 +480,73 @@ async fn im_message_info_system_cursor_on_join_does_not_borrow_later_read_time()
         assert!(k2["readAtUtc"].is_i64(), "{r2}");
     })
 }
+
+/// S-WR-02 (52-38): системная установка курсора пишет synthetic = 1, настоящий mark_read
+/// - synthetic = 0; «время неизвестно» определяется признаком, а не только пустым at_utc.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn im_message_info_synthetic_flag_hides_time_and_real_mark_read_clears_it() {
+    timed!(async {
+        let w = world().await;
+        let kozlov = seed_user(&w.ctx, "mi_kozlov3", "Козлов К.К.", "employee").await;
+        let ck_k = cookie(&w.ctx, kozlov, Role::Employee).await;
+        let m = send_in(&w, w.conv, &w.ck_i, "mi-0051", "до входа").await;
+        let id = m["id"].as_i64().unwrap();
+        w.ctx
+            .im
+            .members_add(
+                &im_support::ident(w.ivanov, Role::Employee),
+                w.conv,
+                &[kozlov],
+            )
+            .await
+            .expect("добавление");
+        let (conv, uid) = (w.conv, kozlov);
+        let count = move |c: &rusqlite::Connection, syn: i64| -> i64 {
+            c.query_row(
+                "SELECT COUNT(*) FROM im_read_advances \
+                 WHERE conversation_id = ?1 AND user_id = ?2 AND synthetic = ?3",
+                rusqlite::params![conv, uid, syn],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        let n_syn: i64 = w
+            .ctx
+            .writer
+            .execute(move |c| Ok(count(c, 1)))
+            .await
+            .unwrap();
+        assert_eq!(n_syn, 1, "системная строка должна быть synthetic = 1");
+        // Даже если у системной строки появится время, «Информация» его не показывает.
+        exec_sql(&w, move |c| {
+            c.execute(
+                "UPDATE im_read_advances SET at_utc = 1900000000 \
+                 WHERE conversation_id = ?1 AND user_id = ?2 AND synthetic = 1",
+                rusqlite::params![conv, uid],
+            )
+            .map_err(map_rusqlite)
+            .unwrap();
+        })
+        .await;
+        let (_, r) = info(&w, w.conv, &w.ck_i, id).await;
+        let k = r["readers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["fullName"] == json!("Козлов К.К."))
+            .cloned()
+            .expect("Козлов в прочитавших");
+        assert_eq!(k["readAtUtc"], Value::Null, "{r}");
+        assert_eq!(k["timeUnknown"], json!(true), "{r}");
+        // Настоящее чтение пишет synthetic = 0.
+        let m2 = send_in(&w, w.conv, &w.ck_i, "mi-0052", "после входа").await;
+        mark(&w, w.conv, &ck_k, m2["seq"].as_i64().unwrap()).await;
+        let n_real: i64 = w
+            .ctx
+            .writer
+            .execute(move |c| Ok(count(c, 0)))
+            .await
+            .unwrap();
+        assert_eq!(n_real, 1, "настоящий mark_read должен писать synthetic = 0");
+    })
+}

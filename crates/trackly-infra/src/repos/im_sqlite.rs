@@ -1422,7 +1422,7 @@ impl SqliteImRepository {
         let mut out = HashMap::new();
         let mut st = conn
             .prepare(
-                "SELECT at_utc FROM im_read_advances \
+                "SELECT CASE WHEN synthetic = 1 THEN NULL ELSE at_utc END FROM im_read_advances \
                  WHERE conversation_id = ?1 AND user_id = ?2 AND up_to_seq >= ?3 \
                  ORDER BY up_to_seq ASC, rowid ASC LIMIT 1",
             )
@@ -1484,7 +1484,7 @@ impl SqliteImRepository {
                  JOIN im_members m ON m.conversation_id = a.conversation_id \
                    AND m.user_id = a.user_id \
                  WHERE a.conversation_id = ?1 AND a.up_to_seq >= ?2 \
-                 AND a.at_utc IS NOT NULL AND a.at_utc <= ?4 \
+                 AND a.synthetic = 0 AND a.at_utc IS NOT NULL AND a.at_utc <= ?4 \
                  AND m.visible_from_seq <= ?2 AND (?3 IS NULL OR a.user_id <> ?3) \
                  GROUP BY a.user_id, u.full_name ORDER BY u.full_name, a.user_id",
             )

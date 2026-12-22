@@ -69,6 +69,8 @@ mod im_info_frozen;
 mod im_membership;
 #[path = "../im_mentions.rs"]
 mod im_mentions;
+#[path = "../im_mentions_edit.rs"]
+mod im_mentions_edit;
 #[path = "../im_message_info.rs"]
 mod im_message_info;
 #[path = "../im_message_pin.rs"]
