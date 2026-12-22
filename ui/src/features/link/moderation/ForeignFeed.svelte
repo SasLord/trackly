@@ -4,13 +4,15 @@
   // полоса «Только просмотр». Остров собран из готовых компонентов чата в режиме foreign, но НЕ из
   // общей оболочки чата и не из её ленты: у чужой ленты свой стор (foreignFeedStore), она не
   // читает общие сторы, не двигает прочтение и не трогает черновики и счётчики.
-  // Не делает здесь: «История правок» и скачивание вложений с записью (план 52-39); живое
-  // обновление (его нет по решению: вместо него «Обновить», записи в журнал не создаёт).
+  // «История правок» и скачивание вложений с записью в журнал (план 52-39, D-06). Живого
+  // обновления нет по решению: вместо него «Обновить», записи в журнал не создаёт.
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import Button from '@trackly/kit/components/Button.svelte';
   import { pushToast } from '@trackly/kit/stores/toast.svelte';
   import { themeStore } from '@trackly/kit/stores/theme.svelte';
+  import { isInvestigationOff } from '@trackly/transport/errors';
   import { apiCall } from '@trackly/transport/client';
+  import { setDownloadGuard } from '@trackly/attachments/host';
   import Icon from '@trackly/link-design/Icon.svelte';
   import LkConfirm from '@trackly/link-design/LkConfirm.svelte';
   import LkRoot from '@trackly/link-design/LkRoot.svelte';
@@ -40,9 +42,12 @@
     TEXT_RETRY,
     TOAST_DELETE_FAILED,
     TOAST_DELETED,
+    TOAST_DOWNLOAD_LOG_FAILED,
     keepPosition,
   } from './foreignFeedView';
-  import type { ModConversationOpenResponse } from './modApi';
+  import { modApi, type ModConversationOpenResponse } from './modApi';
+  import { registerClear } from './modeStore.svelte';
+  import RevisionsModal from './RevisionsModal.svelte';
 
   interface Props {
     /** Результат открытия беседы (запись в журнале уже сделана карточкой «Открыть беседу»). */
@@ -80,9 +85,9 @@
   const showFirstError = $derived(st.loadError && st.items.length === 0 && !st.refreshing);
   const showEmpty = $derived(!st.refreshing && !st.loadError && st.items.length === 0);
 
-  // Действия меню приходят только отсюда. «История правок» подключит план 52-39: пока обработчика
-  // нет, пункт в меню не показывается (запасной заслон).
+  // Действия меню приходят только отсюда; нет обработчика — пункта в меню нет (запасной заслон).
   const foreignHandlers = {
+    history: (m: ImMessage) => feed.openRevisions(m),
     jump: (seq: number) => void jump(seq),
     info: (m: ImMessage) => feed.openInfo(m),
     delete: (m: ImMessage) => {
@@ -99,6 +104,31 @@
     onClose: feed.closeInfo,
     onRetry: feed.retryInfo,
   });
+
+  /**
+   * Страж скачивания (D-06): «Скачать» в просмотре вложения сначала пишет в журнал и только потом
+   * сохраняет файл. Без записи (ошибка, режим выключен) файл не сохраняется. Просмотр самой
+   * записи не создаёт: он входит в открытие беседы.
+   */
+  async function logDownload(attachmentId: number): Promise<boolean> {
+    const inRevisions = st.revisions.open ? st.revisions.message : null;
+    const msg =
+      inRevisions ?? st.items.find((m) => (m.attachments ?? []).some((a) => a.id === attachmentId));
+    const convId = st.conversationId;
+    if (!msg || convId === null) return false;
+    try {
+      await modApi.fileDownloadLog({
+        conversationId: convId,
+        messageId: msg.id,
+        attachmentId,
+      });
+      return true;
+    } catch (e) {
+      // 409 (режим выключен) разбирает транспорт: лента закроется сама, тост по режиму уже показан.
+      if (!isInvestigationOff(e)) pushToast('error', TOAST_DOWNLOAD_LOG_FAILED);
+      return false;
+    }
+  }
 
   async function loadPrefs(): Promise<void> {
     try {
@@ -244,6 +274,14 @@
     }
   }
 
+  // Режим выключился (или 409): окна и меню закрываются, загруженные тексты стираются (D-01).
+  const offModeClear = registerClear(() => {
+    confirming = null;
+    membersOpen = false;
+    feed.closeRevisions();
+  });
+  const offGuard = setDownloadGuard(logDownload);
+
   onMount(() => {
     foreignFeedUi.open = true;
     void loadPrefs();
@@ -276,6 +314,8 @@
 
   onDestroy(() => {
     alive = false;
+    offGuard();
+    offModeClear();
     clearHighlight();
     foreignFeedUi.open = false;
     feed.destroy();
@@ -407,6 +447,15 @@
           {/if}
         </section>
         <MessageInfoModal conversations={[conv]} foreign foreignSource={infoSource} />
+        <RevisionsModal
+          open={st.revisions.open}
+          message={st.revisions.message}
+          revisions={st.revisions.list}
+          loading={st.revisions.loading}
+          error={st.revisions.error}
+          onClose={feed.closeRevisions}
+          onRetry={feed.retryRevisions}
+        />
         <LkConfirm
           open={confirming !== null}
           title="Удалить сообщение?"

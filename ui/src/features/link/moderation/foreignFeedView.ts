@@ -12,6 +12,7 @@ import type {
   ModConversationOpenResponse,
   ModMessageInfoResponse,
   ModParticipantDto,
+  ModRevisionDto,
 } from './modApi';
 
 export const FOREIGN_PAGE = 50;
@@ -25,6 +26,11 @@ export const TOAST_DELETE_FAILED = 'Не удалось удалить сооб�
 export const DELETE_TEXT =
   'Сообщение исчезнет у всех участников. Вместо него останется пометка «Сообщение удалено». Текст и файлы останутся в «Удалённых сообщениях», пока их не удалят навсегда. Действие запишется в журнал аудита.';
 export const DELETE_LABEL = 'Удалить';
+export const REV_TITLE = 'История правок';
+export const REV_ERROR = 'Не удалось загрузить историю правок.';
+export const REV_REMOVED = 'Убрано при правке';
+export const TOAST_DOWNLOAD_LOG_FAILED =
+  'Не удалось записать скачивание в журнал. Файл не сохранён.';
 export const PATH_TEXT = 'Link · Модерация · Расследование';
 
 /** Серверное сообщение чужой ленты -> сообщение компонентов чата. Реакций, цитат и закрепа в DTO нет. */
@@ -166,4 +172,48 @@ export function isAlreadyDeleted(e: unknown): boolean {
   if (e === null || typeof e !== 'object') return false;
   const x = e as { code?: unknown; details?: { field?: unknown } };
   return x.code === 'VALIDATION' && x.details?.field === 'message_id';
+}
+
+const MONTHS = [
+  'января',
+  'февраля',
+  'марта',
+  'апреля',
+  'мая',
+  'июня',
+  'июля',
+  'августа',
+  'сентября',
+  'октября',
+  'ноября',
+  'декабря',
+];
+
+/** «5 декабря 2026, 14:40» (локальное время, с годом). */
+export function revisionDate(sec: number): string {
+  const d = new Date(sec * 1000);
+  const two = (n: number): string => String(n).padStart(2, '0');
+  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}, ${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+
+/** Подпись версии: «изменено …» или «Исходный текст · …». */
+export function revisionLabel(r: Pick<ModRevisionDto, 'atUtc' | 'original'>): string {
+  return r.original
+    ? `Исходный текст · ${revisionDate(r.atUtc)}`
+    : `изменено ${revisionDate(r.atUtc)}`;
+}
+
+/** От новой версии к исходной (исходная — последней), при равном времени — по прежнему порядку. */
+export function sortRevisions(list: readonly ModRevisionDto[]): ModRevisionDto[] {
+  return list
+    .map((r, i) => ({ r, i }))
+    .sort(
+      (a, b) => Number(a.r.original) - Number(b.r.original) || b.r.atUtc - a.r.atUtc || a.i - b.i,
+    )
+    .map((x) => x.r);
+}
+
+/** Подпись недоступного файла версии. */
+export function unavailableLabel(name: string): string {
+  return `${name} · Файл недоступен`;
 }

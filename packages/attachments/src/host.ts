@@ -19,6 +19,26 @@ export interface AttachmentsHost {
   saveFile?(bytes: Uint8Array, name: string, mime: string): Promise<'saved' | 'cancelled'>;
 }
 
+/**
+ * Страж скачивания (Фаза 52, D-06): приложение регистрирует функцию, которая вызывается ДО
+ * сохранения файла. `false` — сохранение отменяется. Нет стража: сохранение идёт как прежде.
+ */
+export type DownloadGuard = (attachmentId: number) => Promise<boolean>;
+let downloadGuard: DownloadGuard | null = null;
+
+/** Поставить (или снять, `null`) стража скачивания; возвращает функцию снятия именно этого стража. */
+export function setDownloadGuard(next: DownloadGuard | null): () => void {
+  downloadGuard = next;
+  return () => {
+    if (downloadGuard === next) downloadGuard = null;
+  };
+}
+
+/** Страж разрешил сохранение (или стража нет). */
+export async function allowDownload(attachmentId: number): Promise<boolean> {
+  return downloadGuard ? downloadGuard(attachmentId) : true;
+}
+
 let host: AttachmentsHost = { currentUser: () => null };
 
 export function setAttachmentsHost(next: AttachmentsHost): void {

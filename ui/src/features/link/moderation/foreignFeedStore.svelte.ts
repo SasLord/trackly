@@ -13,12 +13,13 @@ import {
   markDeleted,
   mergeLatest,
   mergeOlder,
+  sortRevisions,
   toConversation,
   toForeignMembers,
   toImMessage,
   toMessageInfo,
 } from './foreignFeedView';
-import { modApi, type ModConversationOpenResponse } from './modApi';
+import { modApi, type ModConversationOpenResponse, type ModRevisionDto } from './modApi';
 import { registerClear } from './modeStore.svelte';
 
 /** Чужая лента сейчас открыта: вкладки страницы «Link» прячутся (UI-SPEC §5.4). */
@@ -45,6 +46,14 @@ export function createForeignFeed() {
       loading: false,
       error: false,
     },
+    /** Окно «История правок»: версии (чужие тексты) живут только здесь и стираются в clear(). */
+    revisions: {
+      open: false,
+      message: null as ImMessage | null,
+      list: [] as ModRevisionDto[],
+      loading: false,
+      error: false,
+    },
   });
   // Поколение: ответ, пришедший после clear() или нового open(), отбрасывается.
   let gen = 0;
@@ -66,6 +75,11 @@ export function createForeignFeed() {
     state.info.data = null;
     state.info.loading = false;
     state.info.error = false;
+    state.revisions.open = false;
+    state.revisions.message = null;
+    state.revisions.list = [];
+    state.revisions.loading = false;
+    state.revisions.error = false;
   }
   const offClear = registerClear(clear);
 
@@ -193,6 +207,43 @@ export function createForeignFeed() {
     if (state.info.message) void loadInfo(state.info.message);
   }
 
+  async function loadRevisions(m: ImMessage): Promise<void> {
+    const id = state.conversationId;
+    if (id === null) return;
+    const my = gen;
+    state.revisions.loading = true;
+    state.revisions.error = false;
+    try {
+      const res = await modApi.revisions({ conversationId: id, messageId: m.id });
+      if (my !== gen) return;
+      state.revisions.list = sortRevisions(res.revisions);
+    } catch (e) {
+      if (my !== gen) return;
+      if (isInvestigationOff(e)) clear();
+      else state.revisions.error = true;
+    } finally {
+      if (my === gen) state.revisions.loading = false;
+    }
+  }
+
+  function openRevisions(m: ImMessage): void {
+    state.revisions.open = true;
+    state.revisions.message = m;
+    state.revisions.list = [];
+    void loadRevisions(m);
+  }
+
+  function closeRevisions(): void {
+    state.revisions.open = false;
+    state.revisions.message = null;
+    state.revisions.list = [];
+    state.revisions.error = false;
+  }
+
+  function retryRevisions(): void {
+    if (state.revisions.message) void loadRevisions(state.revisions.message);
+  }
+
   /** Лента закрыта: тексты забываются, подписка на выключение режима снимается. */
   function destroy(): void {
     clear();
@@ -208,6 +259,9 @@ export function createForeignFeed() {
     openInfo,
     closeInfo,
     retryInfo,
+    openRevisions,
+    closeRevisions,
+    retryRevisions,
     clear,
     destroy,
   };

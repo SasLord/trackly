@@ -56,6 +56,14 @@
 //   [M18] ForeignFeed: «Удалить сообщение?» ровно один раз, LkConfirm danger «Удалить», ReadOnlyBar
 //        inspect, foreign у MessageGroup/MembersPanel/MessageInfoModal, Esc не обрабатывается,
 //        вкладки скрываются флагом foreignFeedUi, лента монтируется только в ветке «opened».
+//   [M24] (план 39) «История правок»: RevisionsModal — LkModal width 480, «История правок», DocView
+//        для тела версии, без {@html}, «Убрано при правке» ровно один раз, «Файл недоступен»;
+//        порядок версий (sortRevisions) и подписи (revisionLabel) по golden-примеру;
+//   [M25] скачивание из чужой ленты: страж (setDownloadGuard) вызывает chatmod_file_download_log;
+//        в AttachmentViewer.download() страж стоит РАНЬШЕ сохранения файла (D-06, T-52-39-02);
+//   [M26] выключение режима (D-01, T-52-39-01): clear() стора стирает версии правок, лента
+//        регистрирует registerClear с закрытием меню и окон, InvestigationTab при режиме не «on»
+//        сбрасывает открытую беседу.
 // --selftest: мутации РЕАЛЬНЫХ файлов обязаны краснеть, чистые — зеленеть; якоря уникальны.
 //
 // Usage: node scripts/check-chat-moderation.mjs [--selftest]
@@ -95,6 +103,8 @@ const FOREIGN_FEED = `${MOD_DIR}/ForeignFeed.svelte`;
 const FOREIGN_STORE = `${MOD_DIR}/foreignFeedStore.svelte.ts`;
 const FOREIGN_VIEW = `${MOD_DIR}/foreignFeedView.ts`;
 const MODERATION_TAB = `${MOD_DIR}/ModerationTab.svelte`;
+const REVISIONS_MODAL = `${MOD_DIR}/RevisionsModal.svelte`;
+const ATT_VIEWER = '../packages/attachments/src/AttachmentViewer.svelte';
 const FOREIGN_FIXTURE = 'scripts/fixtures/chat-moderation/foreign-feed.json';
 const ACTIONS_RS = '../crates/trackly-infra/src/repos/im_moderation_sqlite.rs';
 /** Контракт журнала: 11 значений action (UI-SPEC §6). */
@@ -502,7 +512,7 @@ function scanForeignFeed(files, v, code) {
       store.match(
         /isInvestigationOff\(e\)\) clear\(\)|isInvestigationOff\(e\)\) \{\s*clear\(\)/g,
       ) ?? []
-    ).length < 4
+    ).length < 5
   )
     v.push(
       '[M16] foreignFeedStore: 409 INVESTIGATION_OFF должен очищать состояние в каждом вызове',
@@ -692,6 +702,114 @@ function scanForeignFeed(files, v, code) {
   }
 }
 
+/** «История правок», запись скачивания и выключение режима (план 39): M24-M26. */
+function scanRevisions(files, v, code) {
+  const rm = code(REVISIONS_MODAL);
+  const feed = code(FOREIGN_FEED);
+  const store = code(FOREIGN_STORE);
+  const viewSrc = files.get(FOREIGN_VIEW);
+  const viewer = code(ATT_VIEWER);
+  const inv = code(INVESTIGATION);
+  if (rm === null) v.push(`[M24] нет ${REVISIONS_MODAL}`);
+  else {
+    const flat = rm.replace(/\s+/g, ' ');
+    if (!/<LkModal\b(?:(?!\/>)[\s\S])*?width=\{480\}/.test(flat) || !/\{REV_TITLE\}/.test(rm))
+      v.push('[M24] RevisionsModal: не LkModal width 480 с заголовком REV_TITLE');
+    if (!/<DocView\b/.test(rm)) v.push('[M24] RevisionsModal: тело версии не через DocView');
+    if (/\{@html/.test(rm)) v.push('[M24] RevisionsModal: {@html}');
+    if ((rm.match(/REV_REMOVED/g) ?? []).length !== 2 || !/a\.removedByEdit/.test(rm))
+      v.push('[M24] RevisionsModal: подпись «Убрано при правке» не по removedByEdit');
+    if (!/unavailableLabel\(a\.name\)/.test(rm))
+      v.push('[M24] RevisionsModal: нет подписи «{имя} · Файл недоступен»');
+    if (!/<LkSpinner\b/.test(rm) || !/REV_ERROR/.test(rm) || !/TEXT_RETRY/.test(rm))
+      v.push('[M24] RevisionsModal: нет загрузки / ошибки с «Повторить»');
+  }
+  if (viewSrc === undefined || feed === null || store === null) return;
+  try {
+    const fv = evalTs(viewSrc, 'foreignFeedView.ts');
+    const rev = (atUtc, original) => ({
+      atUtc,
+      original,
+      bodyJson: '',
+      bodyText: '',
+      attachments: [],
+    });
+    const sorted = fv
+      .sortRevisions([rev(100, true), rev(300, false), rev(200, false)])
+      .map((r) => r.atUtc)
+      .join(',');
+    if (sorted !== '300,200,100')
+      v.push(`[M24] sortRevisions: от новой к исходной, получено ${sorted}`);
+    if (fv.REV_REMOVED !== 'Убрано при правке' || fv.REV_TITLE !== 'История правок')
+      v.push('[M24] foreignFeedView: тексты REV_*');
+    if (fv.unavailableLabel('a.pdf') !== 'a.pdf · Файл недоступен')
+      v.push('[M24] unavailableLabel');
+    const at = new Date(2026, 11, 5, 14, 40).getTime() / 1000;
+    if (fv.revisionLabel({ atUtc: at, original: false }) !== 'изменено 5 декабря 2026, 14:40')
+      v.push('[M24] revisionLabel: «изменено 5 декабря 2026, 14:40»');
+    if (
+      fv.revisionLabel({ atUtc: at, original: true }) !== 'Исходный текст · 5 декабря 2026, 14:40'
+    )
+      v.push('[M24] revisionLabel: «Исходный текст · …»');
+  } catch (e) {
+    v.push(`[M24] foreignFeedView не разобран: ${e.message}`);
+  }
+  if (!/history:\s*\(m: ImMessage\) => feed\.openRevisions\(m\)/.test(feed))
+    v.push('[M24] ForeignFeed: пункт «История правок» не подключён к openRevisions');
+  if (!/<RevisionsModal\b/.test(feed)) v.push('[M24] ForeignFeed: нет <RevisionsModal');
+  if ((store.match(/\bmodApi\.revisions\(/g) ?? []).length !== 1)
+    v.push('[M24] foreignFeedStore: chatmod_revisions зовётся не ровно один раз');
+
+  // M25: страж пишет в журнал; в просмотрщике он стоит раньше сохранения.
+  const guardFn = /async function logDownload\([^)]*\)[^{]*\{([\s\S]*?)\n {2}\}\n/.exec(feed);
+  if (!guardFn || (guardFn[1].match(/modApi\.fileDownloadLog\(/g) ?? []).length !== 1)
+    v.push('[M25] ForeignFeed: logDownload не зовёт chatmod_file_download_log ровно один раз');
+  if (!/setDownloadGuard\(logDownload\)/.test(feed))
+    v.push('[M25] ForeignFeed: страж скачивания не зарегистрирован');
+  if (!/offGuard\(\)/.test(feed))
+    v.push('[M25] ForeignFeed: страж не снимается при закрытии ленты');
+  if ((feed.match(/modApi\.fileDownloadLog\(/g) ?? []).length !== 1)
+    v.push('[M25] ForeignFeed: chatmod_file_download_log зовётся не ровно один раз');
+  if (viewer === null) v.push(`[M25] нет ${ATT_VIEWER}`);
+  else {
+    const fn = /async function download\(\)\s*\{([\s\S]*?)\n {2}\}\n/.exec(viewer);
+    const body = fn ? fn[1] : '';
+    const iGuard = body.search(/await allowDownload\(/);
+    const iFetch = body.search(/fetchAttachmentBytes\(/);
+    const iSave = body.search(/await saveAttachmentFile\(/);
+    if (iGuard < 0 || iSave < 0 || iFetch < 0 || iGuard > iFetch || iGuard > iSave)
+      v.push('[M25] AttachmentViewer.download(): страж скачивания должен стоять раньше сохранения');
+    if (!/if \(!\(await allowDownload\([^)]*\)\)\) return;/.test(body))
+      v.push('[M25] AttachmentViewer.download(): отказ стража не отменяет сохранение');
+  }
+
+  // M26
+  const clearFn = /function clear\(\): void \{([\s\S]*?)\n {2}\}\n/.exec(store);
+  if (!clearFn || !/state\.revisions\.list = \[\];/.test(clearFn[1]))
+    v.push('[M26] foreignFeedStore: clear() не стирает версии правок');
+  if (!clearFn || !/state\.revisions\.open = false;/.test(clearFn[1]))
+    v.push('[M26] foreignFeedStore: clear() не закрывает окно «История правок»');
+  const rc = /registerClear\(\(\) => \{([\s\S]*?)\n {2}\}\);/.exec(feed);
+  if (
+    !rc ||
+    !/confirming = null;/.test(rc[1]) ||
+    !/membersOpen = false;/.test(rc[1]) ||
+    !/feed\.closeRevisions\(\);/.test(rc[1])
+  )
+    v.push(
+      '[M26] ForeignFeed: registerClear не закрывает подтверждение, участников и историю правок',
+    );
+  if (!/offModeClear\(\)/.test(feed)) v.push('[M26] ForeignFeed: registerClear не снимается');
+  if (inv !== null) {
+    const eff =
+      /\$effect\(\(\) => \{\s*if \(modeStore\.state !== 'on'\) \{([\s\S]*?)\}\s*\}\);/.exec(inv);
+    if (!eff || !/view = 'list';/.test(eff[1]) || !/opened = null;/.test(eff[1]))
+      v.push('[M26] InvestigationTab: при режиме не «on» открытая беседа не сбрасывается');
+    if (!/Режим расследования выключен/.test(inv))
+      v.push('[M26] InvestigationTab: нет карточки «Режим расследования выключен»');
+  }
+}
+
 /** @param {Map<string,string>} files путь (от ui/) -> исходник */
 export function scan(files) {
   const v = [];
@@ -838,6 +956,7 @@ export function scan(files) {
   scanTabs(files, v, code);
   scanInvestigation(files, v, code);
   scanForeignFeed(files, v, code);
+  scanRevisions(files, v, code);
   return v;
 }
 
@@ -853,6 +972,7 @@ function loadReal() {
   add(RUST_DTO, path.join(UI_ROOT, RUST_DTO));
   add(ACTIONS_RS, path.join(UI_ROOT, ACTIONS_RS));
   add(FOREIGN_FIXTURE, path.join(UI_ROOT, FOREIGN_FIXTURE));
+  add(ATT_VIEWER, path.join(UI_ROOT, ATT_VIEWER));
   return m;
 }
 
@@ -1305,6 +1425,81 @@ function selftest() {
         'm18-branch',
       ),
       /\[M18\].*ForeignFeed/,
+    ],
+  );
+  mutants.push(
+    [
+      'в «Истории правок» пропала подпись «Убрано при правке»',
+      mutate(real, REVISIONS_MODAL, '{#if a.removedByEdit}', '{#if false}', 'm24-removed'),
+      /\[M24\].*Убрано при правке/,
+    ],
+    [
+      'версии идут от исходной к новой',
+      mutate(real, FOREIGN_VIEW, 'b.r.atUtc - a.r.atUtc', 'a.r.atUtc - b.r.atUtc', 'm24-sort'),
+      /\[M24\].*sortRevisions/,
+    ],
+    [
+      'тело версии без DocView',
+      mutate(real, REVISIONS_MODAL, '<DocView', '<span', 'm24-docview'),
+      /\[M24\].*DocView/,
+    ],
+    [
+      'страж скачивания не пишет в журнал',
+      mutate(
+        real,
+        FOREIGN_FEED,
+        'await modApi.fileDownloadLog({',
+        'await Promise.resolve({',
+        'm25-log',
+      ),
+      /\[M25\].*logDownload/,
+    ],
+    [
+      'в просмотрщике страж стоит после сохранения (перестановка)',
+      mutate(
+        real,
+        ATT_VIEWER,
+        `      if (!(await allowDownload(current.id))) return;
+      const buf = await fetchAttachmentBytes(current.id);
+      await saveAttachmentFile(new Uint8Array(buf), current.originalName, current.mime);`,
+        `      const buf = await fetchAttachmentBytes(current.id);
+      await saveAttachmentFile(new Uint8Array(buf), current.originalName, current.mime);
+      if (!(await allowDownload(current.id))) return;`,
+        'm25-order',
+      ),
+      /\[M25\].*раньше сохранения/,
+    ],
+    [
+      'отказ стража не отменяет сохранение',
+      mutate(
+        real,
+        ATT_VIEWER,
+        'if (!(await allowDownload(current.id))) return;',
+        'await allowDownload(current.id);',
+        'm25-deny',
+      ),
+      /\[M25\].*отказ стража/,
+    ],
+    [
+      'clear() не стирает версии правок',
+      mutate(
+        real,
+        FOREIGN_STORE,
+        '    state.revisions.list = [];\n    state.revisions.loading',
+        '    state.revisions.loading',
+        'm26-clear',
+      ),
+      /\[M26\].*clear\(\) не стирает/,
+    ],
+    [
+      'лента не закрывает окна при выключении режима',
+      mutate(real, FOREIGN_FEED, '    feed.closeRevisions();\n  });', '  });', 'm26-feed'),
+      /\[M26\].*registerClear не закрывает/,
+    ],
+    [
+      'InvestigationTab не сбрасывает беседу при выключении режима',
+      mutate(real, INVESTIGATION, '      opened = null;\n    }\n  });', '    }\n  });', 'm26-inv'),
+      /\[M26\].*не сбрасывается/,
     ],
   );
   let bad = 0;
