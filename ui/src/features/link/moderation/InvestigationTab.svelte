@@ -1,20 +1,62 @@
 <script lang="ts">
   // Подвкладка «Расследование» (фаза 52, план 06; ADM-04, UI-SPEC §5.1, §7). В этом плане
-  // только карточка режима: состояния unknown / error / off / offAuto / on. Список бесед
-  // (состояние on) наполняет план 14. Подтверждение включения — Modal (D-03: поле ввода не
+  // карточка режима (unknown / error / off / offAuto) и, при включённом режиме, список бесед с
+  // промежуточным экраном перед чужой беседой (план 14, D-05). Подтверждение включения — Modal (D-03: поле ввода не
   // спрашивается, только флаг). Состояние берётся из стора, который сверяется с сервером (D-01).
-  import { tick } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
   import Button from '@trackly/kit/components/Button.svelte';
   import Modal from '@trackly/kit/components/Modal.svelte';
   import Spinner from '@trackly/kit/components/Spinner.svelte';
   import { pushToast } from '@trackly/kit/stores/toast.svelte';
-  import { modeStore, refresh, setEnabled } from './modeStore.svelte';
+  import ConversationsList from './ConversationsList.svelte';
+  import OpenConversationCard from './OpenConversationCard.svelte';
+  import type { ModConversationOpenResponse, ModConversationRowDto } from './modApi';
+  import { modeStore, refresh, registerClear, setEnabled } from './modeStore.svelte';
 
   let confirmOpen = $state(false);
   let enabling = $state(false);
   // «Режим выключился: час без просмотров…» держится до ухода с вкладки.
   let autoNote = $state(modeStore.state === 'offAuto');
   let cardEl = $state<HTMLElement | null>(null);
+
+  // Экран внутри вкладки (в адрес не попадает): список -> промежуточный экран -> открытая беседа.
+  // Список остаётся смонтированным под экраном, поэтому поиск и прокрутка сохраняются.
+  let view = $state<'list' | 'card' | 'opened'>('list');
+  let selected = $state<ModConversationRowDto | null>(null);
+  let opened = $state<ModConversationOpenResponse | null>(null);
+  let listRef = $state<{ focusRow: (id: number) => void } | null>(null);
+
+  function selectForeign(row: ModConversationRowDto) {
+    selected = row;
+    view = 'card';
+  }
+
+  async function backToList() {
+    const id = selected?.id;
+    view = 'list';
+    opened = null;
+    await tick();
+    if (id !== undefined) listRef?.focusRow(id);
+  }
+
+  function onOpened(res: ModConversationOpenResponse) {
+    // Передача результата в чужую ленту (план 52-16): до неё беседа только держится в памяти.
+    opened = res;
+    view = 'opened';
+  }
+
+  // Режим выключился (или ещё не включён): чужое забывается, экран возвращается к списку.
+  $effect(() => {
+    if (modeStore.state !== 'on') {
+      view = 'list';
+      selected = null;
+      opened = null;
+    }
+  });
+  const offClear = registerClear(() => {
+    opened = null;
+  });
+  onDestroy(offClear);
 
   const isOff = $derived(modeStore.state === 'off' || modeStore.state === 'offAuto');
   const isPending = $derived(modeStore.state === 'unknown' || modeStore.state === 'loading');
@@ -74,8 +116,25 @@
       </p>
       <Button variant="secondary" onclick={() => (confirmOpen = true)}>Включить режим</Button>
     </div>
-  {:else}
-    <div class="conversations-region" data-mod-sub="investigation-list"></div>
+  {:else if modeStore.state === 'on'}
+    <div class="conversations-region" data-mod-sub="investigation-list">
+      <div class="list-layer" class:covered={view !== 'list'} inert={view !== 'list'}>
+        <ConversationsList bind:this={listRef} onSelectForeign={selectForeign} />
+      </div>
+      {#if view === 'card' && selected}
+        <div class="overlay">
+          <OpenConversationCard row={selected} onBack={() => void backToList()} {onOpened} />
+        </div>
+      {:else if view === 'opened' && opened}
+        <!-- Заглушка до плана 52-16: сюда встанет ForeignFeed с результатом открытия. -->
+        <div class="overlay">
+          <div class="mode-card">
+            <h2 class="mode-title">{opened.conversation.title}</h2>
+            <Button variant="secondary" onclick={() => void backToList()}>К списку бесед</Button>
+          </div>
+        </div>
+      {/if}
+    </div>
   {/if}
 </div>
 
@@ -172,7 +231,30 @@
   }
 
   .conversations-region {
+    position: relative;
+    display: flex;
+    flex-direction: column;
     flex: 1 1 auto;
     min-height: 0;
+  }
+
+  .list-layer {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+
+    // Под промежуточным экраном список остаётся в разметке (прокрутка и поиск сохраняются).
+    &.covered {
+      visibility: hidden;
+    }
+  }
+
+  .overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--tr-bg, var(--tr-surface));
   }
 </style>
