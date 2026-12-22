@@ -38,8 +38,10 @@ pub const VIA_DESKTOP: &str = "desktop";
 pub struct ModeStateDto {
     pub active: bool,
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub since_utc: Option<i64>,
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub expires_at_utc: Option<i64>,
     /// `browser` | `desktop`; None, когда режим выключен.
     #[serde(default)]
@@ -60,21 +62,27 @@ pub struct ModLogListRequestDto {
     #[serde(default)]
     pub action_group: Option<String>,
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub actor_user_id: Option<i64>,
     #[serde(default)]
     pub conversation_query: Option<String>,
     /// Курсор: id последней полученной строки.
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub before_id: Option<i64>,
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub limit: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModLogRowDto {
+    #[specta(type = i32)]
     pub id: i64,
+    #[specta(type = i32)]
     pub at_utc: i64,
+    #[specta(type = i32)]
     pub actor_user_id: i64,
     pub actor_name: String,
     /// `browser` | `desktop`.
@@ -85,6 +93,7 @@ pub struct ModLogRowDto {
     #[serde(default)]
     pub second_line: Option<String>,
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub conversation_id: Option<i64>,
     #[serde(default)]
     pub conversation_title: Option<String>,
@@ -95,6 +104,7 @@ pub struct ModLogRowDto {
 pub struct ModLogListResponseDto {
     pub rows: Vec<ModLogRowDto>,
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub next_before_id: Option<i64>,
 }
 
@@ -106,20 +116,26 @@ pub struct DeletedListRequestDto {
     #[serde(default)]
     pub query: Option<String>,
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub before_id: Option<i64>,
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub limit: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct DeletedRowDto {
+    #[specta(type = i32)]
     pub conversation_id: i64,
     pub conversation_title: String,
+    #[specta(type = i32)]
     pub message_id: i64,
     pub author_name: String,
+    #[specta(type = i32)]
     pub deleted_at_utc: i64,
     pub deleted_by_admin: bool,
+    #[specta(type = i32)]
     pub attachment_count: i64,
 }
 
@@ -128,13 +144,16 @@ pub struct DeletedRowDto {
 pub struct DeletedListResponseDto {
     pub rows: Vec<DeletedRowDto>,
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub next_before_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageRefDto {
+    #[specta(type = i32)]
     pub conversation_id: i64,
+    #[specta(type = i32)]
     pub message_id: i64,
 }
 
@@ -142,6 +161,7 @@ pub struct MessageRefDto {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct FileDownloadLogRequestDto {
+    #[specta(type = i32)]
     pub attachment_id: i64,
 }
 
@@ -149,9 +169,11 @@ pub struct FileDownloadLogRequestDto {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModAttachmentDto {
+    #[specta(type = i32)]
     pub id: i64,
     pub name: String,
     pub mime: String,
+    #[specta(type = i32)]
     pub size: i64,
     #[serde(default)]
     pub unavailable: bool,
@@ -184,14 +206,17 @@ pub struct ModConversationsListRequestDto {
     #[serde(default)]
     pub query: Option<String>,
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub offset: Option<i64>,
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub limit: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModConversationRowDto {
+    #[specta(type = i32)]
     pub id: i64,
     pub title: String,
     pub kind: String,
@@ -200,9 +225,11 @@ pub struct ModConversationRowDto {
     pub archived: bool,
     /// Первые три участника.
     pub participants: Vec<String>,
+    #[specta(type = i32)]
     pub rest_count: i64,
     /// Время последнего сообщения; текст не отдаётся.
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub last_message_at_utc: Option<i64>,
 }
 
@@ -210,12 +237,14 @@ pub struct ModConversationRowDto {
 #[serde(rename_all = "camelCase")]
 pub struct ModConversationsListResponseDto {
     pub rows: Vec<ModConversationRowDto>,
+    #[specta(type = i32)]
     pub total: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModParticipantDto {
+    #[specta(type = i32)]
     pub user_id: i64,
     pub name: String,
     pub role: String,
@@ -226,24 +255,32 @@ pub struct ModParticipantDto {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatModMessageDto {
+    #[specta(type = i32)]
     pub id: i64,
+    #[specta(type = i32)]
     pub conversation_id: i64,
+    #[specta(type = i32)]
     pub seq: i64,
+    #[specta(type = i32)]
     pub rev: i64,
     pub kind: String,
+    #[specta(type = Option<i32>)]
     pub author_user_id: Option<i64>,
     #[serde(default)]
     pub author_full_name: Option<String>,
     pub body_json: String,
     pub body_text: String,
+    #[specta(type = i32)]
     pub created_at_utc: i64,
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub edited_at_utc: Option<i64>,
     #[serde(default)]
     pub attachments: Vec<ModAttachmentDto>,
     #[serde(default)]
     pub deleted: bool,
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub deleted_at_utc: Option<i64>,
     #[serde(default)]
     pub deleted_by_admin: bool,
@@ -255,6 +292,7 @@ pub struct ChatModMessageDto {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModConversationOpenRequestDto {
+    #[specta(type = i32)]
     pub conversation_id: i64,
 }
 
@@ -270,11 +308,14 @@ pub struct ModConversationOpenResponseDto {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModHistoryRequestDto {
+    #[specta(type = i32)]
     pub conversation_id: i64,
     /// Страница старше этого seq; None — самая свежая.
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub before_seq: Option<i64>,
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub limit: Option<i64>,
 }
 
@@ -288,10 +329,13 @@ pub struct ModHistoryResponseDto {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModMessageInfoResponseDto {
+    #[specta(type = i32)]
     pub message_id: i64,
     pub author_name: String,
+    #[specta(type = i32)]
     pub created_at_utc: i64,
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub edited_at_utc: Option<i64>,
     pub reads: Vec<ModReadRowDto>,
 }
@@ -299,15 +343,18 @@ pub struct ModMessageInfoResponseDto {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModReadRowDto {
+    #[specta(type = i32)]
     pub user_id: i64,
     pub name: String,
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub read_at_utc: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModRevisionDto {
+    #[specta(type = i32)]
     pub at_utc: i64,
     /// Первая версия (оригинал).
     pub original: bool,
@@ -325,8 +372,11 @@ pub struct ModRevisionsResponseDto {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModFileDownloadLogRequestDto {
+    #[specta(type = i32)]
     pub conversation_id: i64,
+    #[specta(type = i32)]
     pub message_id: i64,
+    #[specta(type = i32)]
     pub attachment_id: i64,
 }
 
@@ -339,19 +389,23 @@ pub struct ModRoomsListRequestDto {
     #[serde(default)]
     pub state: Option<String>,
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub offset: Option<i64>,
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub limit: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModRoomRowDto {
+    #[specta(type = i32)]
     pub conversation_id: i64,
     pub title: String,
     #[serde(default)]
     pub author_name: Option<String>,
     pub no_author: bool,
+    #[specta(type = i32)]
     pub active_members: i64,
     pub archived: bool,
 }
@@ -360,12 +414,14 @@ pub struct ModRoomRowDto {
 #[serde(rename_all = "camelCase")]
 pub struct ModRoomsListResponseDto {
     pub rows: Vec<ModRoomRowDto>,
+    #[specta(type = i32)]
     pub total: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModPeopleSearchRequestDto {
+    #[specta(type = i32)]
     pub conversation_id: i64,
     pub query: String,
 }
@@ -373,6 +429,7 @@ pub struct ModPeopleSearchRequestDto {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModPersonDto {
+    #[specta(type = i32)]
     pub user_id: i64,
     pub name: String,
     pub is_member: bool,
@@ -387,21 +444,26 @@ pub struct ModPeopleSearchResponseDto {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModAuthorAssignRequestDto {
+    #[specta(type = i32)]
     pub conversation_id: i64,
+    #[specta(type = i32)]
     pub author_user_id: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModRoomArchiveRequestDto {
+    #[specta(type = i32)]
     pub conversation_id: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModRoomUnarchiveRequestDto {
+    #[specta(type = i32)]
     pub conversation_id: i64,
     /// Кому вернуть роль Автора при разархивации; необязателен.
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub author_user_id: Option<i64>,
 }

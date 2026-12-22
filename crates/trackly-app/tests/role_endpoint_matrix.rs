@@ -8201,3 +8201,41 @@ async fn chatmod_room_unarchive_role_matrix() {
     .await
     .expect("chatmod_room_unarchive_role_matrix exceeded 60s");
 }
+
+/// Фаза 52-18 (ADM-04): Tauri-путь модерации закрыт ролью так же, как HTTP. Хелперы
+/// `build_chatmod_*` отказывают Employee и Manager (Forbidden) ДО обращения к сервису.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn chatmod_tauri_helpers_role_matrix() {
+    use trackly_app::dto::chat_moderation::{
+        MessageRefDto, ModLogListRequestDto, ModRoomsListRequestDto,
+    };
+    use trackly_app::services::im_moderation_service::ModKey;
+    use trackly_app::tauri_cmds::chat_moderation as cm;
+
+    tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        let (ctx, _dir) = make_test_ctx().await.expect("ctx");
+        for role in [Role::Employee, Role::Manager] {
+            let label = format!("{role:?}");
+            let who = Identity {
+                user_id: Some(1),
+                role,
+            };
+            let msg = MessageRefDto {
+                conversation_id: 1,
+                message_id: 1,
+            };
+            let r1 = cm::build_chatmod_mode_get(&ctx, &who, ModKey::Desktop).await;
+            assert!(matches!(r1, Err(AppError::Forbidden)), "{label}: {r1:?}");
+            let r2 = cm::build_chatmod_log_list(&ctx, &who, ModLogListRequestDto::default()).await;
+            assert!(matches!(r2, Err(AppError::Forbidden)), "{label}: {r2:?}");
+            let r3 =
+                cm::build_chatmod_rooms_list(&ctx, &who, ModRoomsListRequestDto::default()).await;
+            assert!(matches!(r3, Err(AppError::Forbidden)), "{label}: {r3:?}");
+            let r4 = cm::build_chatmod_message_purge(&ctx, &who, ModKey::Desktop, msg).await;
+            assert!(matches!(r4, Err(AppError::Forbidden)), "{label}: {r4:?}");
+        }
+        ctx.shutdown.cancel();
+    })
+    .await
+    .expect("chatmod_tauri_helpers_role_matrix exceeded 60s");
+}
