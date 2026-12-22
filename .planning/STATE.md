@@ -24,9 +24,10 @@ See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 
 ## Current Position
 
-Plan: 17 of 40 (выполнены 52-01, 52-02, 52-03, 52-04, 52-05, 52-06, 52-07, 52-08, 52-09, 52-10, 52-11, 52-12, 52-13, 52-14, 52-20, 52-21, 52-40)
+Plan: 18 of 40 (выполнены 52-01, 52-02, 52-03, 52-04, 52-05, 52-06, 52-07, 52-08, 52-09, 52-10, 52-11, 52-12, 52-13, 52-14, 52-20, 52-21, 52-37, 52-40)
 Status: Ready to execute
-Last activity: 2026-12-22 -- Phase 52 plan 14 complete (список бесед расследования, промежуточный экран; гейты M11-M14, M23; живая проверка не выполнялась)
+Last activity: 2026-12-22 -- Phase 52 plan 37 complete (файлы чужих бесед в режиме: /file, /thumb, trackly-att; журнал скачивания chatmod_file_download_log; живая проверка не выполнялась)
+Last activity (prev): 2026-12-22 -- Phase 52 plan 14 complete (список бесед расследования, промежуточный экран; гейты M11-M14, M23; живая проверка не выполнялась)
 Last activity (prev18): 2026-12-19 -- Phase 52 context gathered (discuss, 24 D-NN)
 Last activity (prev17): 2026-12-18 -- Completed quick task 261218-e2x: WARNING-1/2 аудита v1.5 (коды прокси Link, im.rs в роль-матрице); аудит v1.5 42–51 = tech_debt
 Last activity (prev16): 2026-12-18 -- Phase 51 закрыта (25/25): код-ревью 5 CR + 17 WR (20 исправлено), стенд (браузер + Link на macOS) нашёл 3 дефекта, живая проверка Windows за 3 раунда (deadlock окна уведомления, «Скачать», прозрачный фон) — пройдена 2026-12-18; VERIFICATION passed; ALR-01..11, LNK-01/09/12 Complete; долг R-WR-04, U-WR-09
