@@ -809,6 +809,25 @@ impl LinkService {
         Ok(())
     }
 
+    /// W-3: у устройства есть действующие входы, и все их владельцы отключены или
+    /// удалены. Устройство без действующих входов владельца не имеет — не блокируется.
+    pub async fn device_owner_blocked(&self, device_id: &str) -> Result<bool, AppError> {
+        let did = device_id.to_string();
+        self.read(move |conn| {
+            let (active, live): (i64, i64) = db(conn.query_row(
+                "SELECT COUNT(*), \
+                        COALESCE(SUM(u.id IS NOT NULL AND u.is_active = 1 \
+                                     AND u.deleted_at_utc IS NULL), 0) \
+                   FROM link_logins l LEFT JOIN users u ON u.id = l.user_id \
+                  WHERE l.device_id = ?1 AND l.revoked_at_utc IS NULL",
+                [&did],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            ))?;
+            Ok(active > 0 && live == 0)
+        })
+        .await
+    }
+
     pub async fn allow_device(&self, device_id: &str) -> Result<(), AppError> {
         let did = device_id.to_string();
         self.writer

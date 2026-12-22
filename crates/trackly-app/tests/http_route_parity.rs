@@ -518,17 +518,48 @@ fn tauri_commands() -> BTreeSet<String> {
     cmds
 }
 
+/// Значение константы пути `link_proto::PATH_*`, на которую ссылается `.route(...)`.
+fn link_path_const(name: &str) -> Option<&'static str> {
+    use link_proto as p;
+    Some(match name {
+        "PATH_ENROLL" => p::PATH_ENROLL,
+        "PATH_AUTH_LOGIN" => p::PATH_AUTH_LOGIN,
+        "PATH_AUTH_SSO" => p::PATH_AUTH_SSO,
+        "PATH_RESUME" => p::PATH_RESUME,
+        "PATH_LOGOUT" => p::PATH_LOGOUT,
+        "PATH_DEVICE_STATUS" => p::PATH_DEVICE_STATUS,
+        "PATH_PREFS_GET" => p::PATH_PREFS_GET,
+        "PATH_UPDATE_CHECK" => p::PATH_UPDATE_CHECK,
+        "PATH_UPDATE_DOWNLOAD" => p::PATH_UPDATE_DOWNLOAD,
+        "PATH_DEVICE_WS" => p::PATH_DEVICE_WS,
+        _ => return None,
+    })
+}
+
 /// R: зарегистрированные пути `/api/v1/<name>` по `src/http/*.rs`.
 /// `\s*` в регулярке покрывает многострочный `.route(\n "…",\n …)`.
 /// Класс `[\w/{}]` ловит и вложенные пути (`attachments/{id}/file`): иначе GET-маршруты
 /// вложений были бы невидимы для гейта.
 fn http_routes() -> BTreeSet<String> {
     let re = regex::Regex::new(r#"\.route\(\s*"/api/v1/([\w/{}]+)""#).expect("regex");
+    // Пути Link (52-23, W-1) заданы константами `link_proto::PATH_*`: имя константы
+    // раскрываем в значение, иначе маршруты исчезли бы из инвентаря гейта.
+    let re_const = regex::Regex::new(r"\.route\(\s*link_proto::(PATH_\w+)").expect("regex");
     let mut routes = BTreeSet::new();
     let mut raw = 0usize;
     for (_label, src) in read_rs_dir("src/http") {
         for c in re.captures_iter(&src) {
             routes.insert(c[1].to_string());
+            raw += 1;
+        }
+        for c in re_const.captures_iter(&src) {
+            let value = link_path_const(&c[1]).unwrap_or_else(|| {
+                panic!(
+                    "константа link_proto::{} не внесена в link_path_const",
+                    &c[1]
+                )
+            });
+            routes.insert(value.trim_start_matches("/api/v1/").to_string());
             raw += 1;
         }
     }

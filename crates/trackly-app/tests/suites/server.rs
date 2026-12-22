@@ -127,6 +127,8 @@ mod link_contract_paths;
 mod link_device_state;
 #[path = "../link_device_status.rs"]
 mod link_device_status;
+#[path = "../link_device_status_owner.rs"]
+mod link_device_status_owner;
 #[path = "../link_device_ws.rs"]
 mod link_device_ws;
 #[path = "../link_devices_channel.rs"]

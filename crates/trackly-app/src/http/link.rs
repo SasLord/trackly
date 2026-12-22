@@ -454,7 +454,16 @@ pub async fn handler_device_status(
         .verify_device_from(device_id, secret, ip.as_deref())
         .await
     {
-        Ok(()) => (StatusCode::OK, Json(DeviceStatusResponse { banned: false })).into_response(),
+        Ok(()) => {
+            // W-3: владелец входа отключён или удалён — тот же ответ, что у запрещённого
+            // устройства, без раскрытия причины.
+            match ctx.link.device_owner_blocked(device_id).await {
+                Ok(banned) => {
+                    (StatusCode::OK, Json(DeviceStatusResponse { banned })).into_response()
+                }
+                Err(e) => crate::error_axum::AppErrorResponse(e).into_response(),
+            }
+        }
         Err(DeviceError::Banned) => {
             (StatusCode::OK, Json(DeviceStatusResponse { banned: true })).into_response()
         }
