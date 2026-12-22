@@ -7,6 +7,8 @@ import { ownTick, type TickConv } from './feed';
 
 export const TIME_UNKNOWN_TEXT = 'время неизвестно';
 export const DIALOG_UNREAD_TEXT = 'Ещё не прочитано';
+export const FROZEN_INFO_TEXT = 'Нет данных: вы больше не участник комнаты.';
+export const ALL_READ_TEXT = 'Все прочитали';
 export const DIALOG_LEGEND = '✓ — отправлено, ✓✓ — прочитано';
 
 /** «сегодня, 14:35» / «вчера, 14:35» / «3 декабря 2026, 14:35» (локальное время, секунды unix). */
@@ -86,4 +88,9 @@ export function tabPeople(
     .flatMap((r) =>
       r.users.map((u) => ({ userId: u.userId, fullName: u.fullName, emoji: r.emoji })),
     );
+}
+
+/** Пустой список «Ещё не прочитали»: у вышедшего данные заморожены, «Все прочитали» было бы ложью. */
+export function unreadEmptyText(info: { frozen?: boolean } | null | undefined): string {
+  return info?.frozen === true ? FROZEN_INFO_TEXT : ALL_READ_TEXT;
 }

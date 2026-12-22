@@ -67,6 +67,7 @@
       (!inMessages ||
         (chatMessageSearch.answered &&
           !chatMessageSearch.loading &&
+          !chatMessageSearch.hasMore &&
           chatMessageSearch.items.length === 0)),
   );
 

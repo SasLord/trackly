@@ -10,6 +10,7 @@
 //   [I2] dialogReadLine: «Прочитано: …» / «Ещё не прочитано» (D-26);
 //   [I3] tickFor: ✓/✓✓ только на своих неудалённых сообщениях диалога по peerLastReadSeq;
 //   [I4] sectionTitle и reactionTabs: «Прочитали · 3», «Все · 5», «👍 · 3»;
+//   [I6] unreadEmptyText: у вышедшего «Нет данных: вы больше не участник комнаты.», иначе «Все прочитали»;
 //   [I5] store: im_message_info с conversationId/messageId; ошибка — флаг error, «Повторить»
 //        вызывает снова; удалённое сообщение «Информацию» не открывает.
 // Ограничение: вид модалки проверяется только в приложении (UNVERIFIED).
@@ -18,10 +19,11 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { gateMain, installHarness, pkgUrl, UI } from './_rune-harness.mjs';
+import { gateMain, installHarness, pkgUrl, PKGS, SRC, UI } from './_rune-harness.mjs';
 
 const TAG = '[check-chat-info]';
 const POL = '../../packages/chat/src/policies/infoPolicy.ts';
+const MODAL = '../../packages/chat/src/components/MessageInfoModal.svelte';
 const STO = '../../packages/chat/src/stores/messageInfo.svelte.ts';
 
 const STUBS = {
@@ -80,6 +82,28 @@ async function runCases(overrides) {
   eq('I4', 'люди 👍', pol.tabPeople(fx.reactions, '👍').length, 3);
   expect('I4', pol.moreNote(5) === 'Показаны первые 5', 'пометка потолка');
 
+  // I6: у вышедшего пустой «Ещё не прочитали» — текст «Нет данных…», а не «Все прочитали».
+  eq('I6', 'активный', pol.unreadEmptyText({ frozen: false }), 'Все прочитали');
+  eq('I6', 'нет поля', pol.unreadEmptyText({}), 'Все прочитали');
+  eq('I6', 'нет данных', pol.unreadEmptyText(null), 'Все прочитали');
+  eq(
+    'I6',
+    'вышедший',
+    pol.unreadEmptyText({ frozen: true }),
+    'Нет данных: вы больше не участник комнаты.',
+  );
+  let modalSrc = fs.readFileSync(
+    path.join(PKGS, 'chat/src/components/MessageInfoModal.svelte'),
+    'utf8',
+  );
+  for (const [from, to] of overrides[path.join(SRC, MODAL)] ?? []) {
+    const n = modalSrc.split(from).length - 1;
+    if (n !== 1) throw new Error(`якорь мутации встречается ${n} раз в MessageInfoModal: ${from}`);
+    modalSrc = modalSrc.replace(from, () => to);
+  }
+  expect('I6', modalSrc.includes('unreadEmptyText(info)'), 'модалка не берёт текст у политики');
+  expect('I6', !modalSrc.includes('>Все прочитали<'), 'в модалке зашит текст «Все прочитали»');
+
   // ---- store ----
   const scoped = await import(pkgUrl('kit', 'stores/userScoped.svelte.ts'));
   const st = await import(pkgUrl('chat', 'stores/messageInfo.svelte.ts'));
@@ -120,6 +144,20 @@ async function runCases(overrides) {
 }
 
 const MUTANTS = [
+  {
+    name: 'у вышедшего «Все прочитали» (ветка frozen снята)',
+    file: POL,
+    from: 'return info?.frozen === true ? FROZEN_INFO_TEXT : ALL_READ_TEXT;',
+    to: 'return ALL_READ_TEXT;',
+    expect: 'I6',
+  },
+  {
+    name: 'модалка не использует текст политики',
+    file: MODAL,
+    from: '{unreadEmptyText(info)}',
+    to: 'Все прочитали',
+    expect: 'I6',
+  },
   {
     name: 'при timeUnknown подставляется время',
     file: POL,

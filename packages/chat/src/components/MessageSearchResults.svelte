@@ -26,6 +26,16 @@
     chatMessageSearch.answered &&
       !chatMessageSearch.loading &&
       !chatMessageSearch.error &&
+      !chatMessageSearch.hasMore &&
+      chatMessageSearch.items.length === 0,
+  );
+  // Сервер упёрся в потолок просмотра (короткий запрос): на странице пусто, но «ещё» есть. Курсора
+  // у пустой страницы нет, поэтому честно говорим, что просмотрена только часть (S-IN-04).
+  const partial = $derived(
+    chatMessageSearch.answered &&
+      !chatMessageSearch.loading &&
+      !chatMessageSearch.error &&
+      chatMessageSearch.hasMore &&
       chatMessageSearch.items.length === 0,
   );
 
@@ -83,6 +93,13 @@
     <button type="button" class="more-btn" onclick={() => searchMessages(chatMessageSearch.query)}>
       Повторить
     </button>
+  </div>
+{/if}
+
+{#if partial}
+  <div class="hint">
+    <b>Совпадений в недавней переписке нет</b>
+    <span>Просмотрена только часть истории. Введите три знака и больше — поиск будет полным.</span>
   </div>
 {/if}
 

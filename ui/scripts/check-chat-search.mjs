@@ -33,7 +33,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { stripComments } from './_strip.mjs';
-import { gateMain, installHarness, pkgUrl, PKGS, UI } from './_rune-harness.mjs';
+import { gateMain, installHarness, pkgUrl, PKGS, SRC, UI } from './_rune-harness.mjs';
 
 const TAG = '[check-chat-search]';
 const POL = path.join(PKGS, 'chat/src/policies');
@@ -69,7 +69,7 @@ function sameSet(a, b) {
 }
 
 async function runCases(overrides) {
-  installHarness({ stubs: {}, overrides });
+  installHarness({ stubs: WS_STUBS, overrides });
   const search = await import(pathToFileURL(path.join(POL, 'search.ts')).href);
   const title = await import(pathToFileURL(path.join(POL, 'roomTitle.ts')).href);
   const fx = JSON.parse(
@@ -124,7 +124,7 @@ async function runCases(overrides) {
   for (const c of fx.splits)
     eq('MS2', `сниппет ${JSON.stringify(c.s)}`, search.splitSnippet(c.s, c.start, c.len), c.want);
   await peopleCases(bad);
-  await messageCases(bad);
+  await messageCases(bad, overrides);
   componentCases(bad);
   return bad;
 }
@@ -209,10 +209,15 @@ function componentCases(bad) {
     if (!side.includes(need)) bad.push(`[C1] в SidebarPanel нет «${need}»`);
 }
 
+const WS_STUBS = {
+  '@trackly/transport/ws': `export function onWsEvent(h) { const s = globalThis.__h.ws; s.add(h); return () => s.delete(h); }
+  export function onWsResync(h) { const s = globalThis.__h.resync; s.add(h); return () => s.delete(h); }`,
+};
+const RES = '../../packages/chat/src/components/MessageSearchResults.svelte';
 const MSF = '../../packages/chat/src/stores/messageSearch.svelte.ts';
 
-async function messageCases(bad) {
-  const H = { calls: [], resp: [] };
+async function messageCases(bad, overrides) {
+  const H = { calls: [], resp: [], ws: new Set(), resync: new Set() };
   globalThis.__h = H;
   const hostMod = await import(pkgUrl('chat', 'host.ts'));
   hostMod.setChatHost({
@@ -354,6 +359,69 @@ async function messageCases(bad) {
   scoped.resetUserScoped();
   expect('MS6', S.items.length === 0 && S.query === '', 'результаты пережили смену пользователя');
 
+  // MS9 (S-IN-04, клиент): страница с пустым items и hasMore=true (упор сервера в потолок скана)
+  // принимается как есть: клиент доверяет серверному признаку и не сообщает «Ничего не найдено».
+  reset();
+  H.resp.push({ value: { items: [], hasMore: true } });
+  ms.searchMessages('ъщ');
+  await wait(350);
+  expect('MS9', S.answered === true && S.hasMore === true, 'hasMore пустой страницы потерян');
+  // «Показать ещё» после непустой страницы при hasMore остаётся доступной.
+  reset();
+  H.resp.push({ value: { items: [item(30)], hasMore: true } });
+  H.resp.push({ value: { items: [], hasMore: true } });
+  ms.searchMessages('ъщ');
+  await wait(350);
+  ms.loadMoreMessages();
+  await wait(50);
+  expect(
+    'MS9',
+    H.calls.some((c) => c.args?.beforeId === 30) && S.hasMore === true,
+    'пустая страница «ещё» сняла hasMore, хотя сервер сказал true',
+  );
+
+  // MS10 («висящий результат»): после перехода к результату просьба фокуса и подсветка не
+  // переживают открытие другой беседы (не воспроизведено на момент плана 52-24; защита).
+  reset();
+  const msgs = await import(pkgUrl('chat', 'stores/messages.svelte.ts'));
+  const page = (n) => ({
+    messages: [
+      {
+        id: n,
+        seq: n,
+        rev: n,
+        conversationId: 7,
+        kind: 'text',
+        authorUserId: 2,
+        clientMsgId: null,
+        isOwn: false,
+        bodyJson: '{}',
+        bodyText: 'x',
+        createdAtUtc: 0,
+        deleted: false,
+      },
+    ],
+    hasOlder: false,
+    hasNewer: false,
+  });
+  H.resp.length = 0;
+  H.resp.push({ value: page(1) });
+  await msgs.openConversation(7);
+  const jumped = await msgs.jumpToMessage(7, 1);
+  expect(
+    'MS10',
+    jumped === true && msgs.chatMessages.focusReq !== null,
+    'просьба фокуса не поставлена',
+  );
+  H.resp.push({ value: page(2) });
+  await msgs.openConversation(8);
+  expect(
+    'MS10',
+    msgs.chatMessages.focusReq === null,
+    'подсветка прежнего результата пережила открытие другой беседы',
+  );
+  msgs.closeConversation();
+
   const src = fs.readFileSync(path.join(PKGS, 'chat/src/stores/messageSearch.svelte.ts'), 'utf8');
   expect(
     'MS3',
@@ -363,6 +431,15 @@ async function messageCases(bad) {
   const res = fs.existsSync(path.join(COMP, 'MessageSearchResults.svelte'))
     ? fs.readFileSync(path.join(COMP, 'MessageSearchResults.svelte'), 'utf8')
     : '';
+  // MS9: «Ничего не найдено» не при hasMore (пустая страница упёрлась в потолок скана).
+  let resSrc = res;
+  for (const [from, to] of overrides[path.join(SRC, RES)] ?? []) {
+    const n = resSrc.split(from).length - 1;
+    if (n !== 1) throw new Error(`якорь мутации встречается ${n} раз в MessageSearchResults`);
+    resSrc = resSrc.replace(from, () => to);
+  }
+  if (!/!chatMessageSearch\.hasMore &&\s*chatMessageSearch\.items\.length === 0/.test(resSrc))
+    bad.push('[MS9] «Ничего не найдено» показывается при hasMore=true');
   for (const need of ['jumpToMessage', 'Показать ещё', 'Ничего не найдено'])
     if (!res.includes(need)) bad.push(`[MS7] в MessageSearchResults нет «${need}»`);
   if (/\{@html/.test(stripComments(res))) bad.push('[MS7] в MessageSearchResults {@html}');
@@ -483,6 +560,20 @@ async function peopleCases(bad) {
 const PSF = '../../packages/chat/src/stores/peopleSearch.svelte.ts';
 
 const MUTANTS = [
+  {
+    name: 'пустая страница с hasMore показывает «Ничего не найдено» (S-IN-04)',
+    file: RES,
+    from: '      !chatMessageSearch.hasMore &&\n      chatMessageSearch.items.length === 0,\n  );\n  //',
+    to: '      chatMessageSearch.items.length === 0,\n  );\n  //',
+    expect: 'MS9',
+  },
+  {
+    name: 'подсветка результата переживает открытие другой беседы',
+    file: '../../packages/chat/src/stores/messages.svelte.ts',
+    from: '  chatMessages.focusReq = null;\n}',
+    to: '}',
+    expect: 'MS10',
+  },
   {
     name: '«Показать ещё» во время нового запроса без своей охраны (C-WR-06)',
     file: MSF,

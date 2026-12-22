@@ -12,6 +12,7 @@
     readerLabel,
     sectionTitle,
     tabPeople,
+    unreadEmptyText,
   } from '../policies/infoPolicy';
   import { INFO_ERROR_TEXT, closeInfo, infoState, retryInfo } from '../stores/messageInfo.svelte';
   import type { ImConversation } from '../types';
@@ -107,7 +108,9 @@
             <span class="nm">{u.fullName}</span>
           </div>
         {/each}
-        {#if unread.length === 0}<div class="none">Все прочитали</div>{/if}
+        {#if unread.length === 0}
+          <div class={info.frozen === true ? 'frozen' : 'none'}>{unreadEmptyText(info)}</div>
+        {/if}
         {#if info.unreadMore}<div class="more">{moreNote(unread.length)}</div>{/if}
       </section>
     {/if}
@@ -226,6 +229,11 @@
   .t {
     font-size: 12px;
     color: var(--lk-text-3);
+  }
+
+  .frozen {
+    font-size: 14px;
+    color: var(--lk-text-2);
   }
 
   .none,
