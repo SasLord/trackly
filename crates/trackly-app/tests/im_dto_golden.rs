@@ -40,6 +40,7 @@ fn base(id: i64, seq: i64, rev: i64, text: &str) -> ImMessageDto {
         attachments: vec![],
         edited_at_utc: None,
         deleted: false,
+        purged: false,
         reactions: vec![],
         forwarded_from: None,
         attention: None,
@@ -100,12 +101,20 @@ fn messages_serialize_as_fixture() {
     ];
     rich.reply_to_id = Some(3);
     rich.reply_to = Some(deleted_reply());
+    // Надгробие стирания навсегда (Фаза 52): автора и текста нет, deleted и purged.
+    let mut purged = base(6, 6, 9, "");
+    purged.body_json = EMPTY_DOC.into();
+    purged.author_user_id = None;
+    purged.author_full_name = None;
+    purged.deleted = true;
+    purged.purged = true;
     let got = serde_json::to_value(vec![
         base(1, 1, 1, "Привет"),
         edited,
         deleted,
         forwarded,
         rich,
+        purged,
     ])
     .unwrap();
     assert_eq!(got, fixture()["messages"]);

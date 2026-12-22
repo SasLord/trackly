@@ -89,6 +89,8 @@ export interface ImMessage {
   editedAtUtc?: number | null;
   /** Сообщение удалено (D-06): тело пусто, клиент рисует «Сообщение удалено» по этому полю. */
   deleted?: boolean;
+  /** Стёрто навсегда (Фаза 52): надгробие дельты, у него же `deleted` true; обработка клиентом - отдельным планом. */
+  purged?: boolean;
   reactions?: ImReaction[];
   forwardedFrom?: ImForwardedFrom | null;
   /** Повод внимания читателя: mention | reply | all | added (считает сервер). */

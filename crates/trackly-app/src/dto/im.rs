@@ -35,6 +35,10 @@ pub struct ImMessageDto {
     /// Сообщение удалено: тело пустая обёртка, текст, вложения и реакции не отдаются (D-06).
     #[serde(default)]
     pub deleted: bool,
+    /// Стёрто навсегда (Фаза 52, D-10): надгробие в дельте по `rev`, клиент убирает строку.
+    /// У такой строки `deleted` тоже true, тело пустое, автора и вложений нет.
+    #[serde(default)]
+    pub purged: bool,
     /// Реакции по эмодзи с признаком «моя» (D-12).
     #[serde(default)]
     pub reactions: Vec<ImReactionDto>,

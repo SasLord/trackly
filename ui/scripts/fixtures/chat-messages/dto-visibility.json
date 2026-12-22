@@ -18,6 +18,7 @@
       "attachments": [],
       "editedAtUtc": null,
       "deleted": false,
+      "purged": false,
       "reactions": [],
       "forwardedFrom": null,
       "attention": null,
@@ -41,6 +42,7 @@
       "attachments": [],
       "editedAtUtc": 1700000100,
       "deleted": false,
+      "purged": false,
       "reactions": [],
       "forwardedFrom": null,
       "attention": null,
@@ -64,6 +66,7 @@
       "attachments": [],
       "editedAtUtc": null,
       "deleted": true,
+      "purged": false,
       "reactions": [],
       "forwardedFrom": null,
       "attention": null,
@@ -87,6 +90,7 @@
       "attachments": [],
       "editedAtUtc": null,
       "deleted": false,
+      "purged": false,
       "reactions": [],
       "forwardedFrom": {
         "authorUserId": 3,
@@ -128,6 +132,7 @@
       ],
       "editedAtUtc": null,
       "deleted": false,
+      "purged": false,
       "reactions": [
         {
           "emoji": "👍",
@@ -140,6 +145,30 @@
           "mine": false
         }
       ],
+      "forwardedFrom": null,
+      "attention": null,
+      "attentionRev": null
+    },
+    {
+      "id": 6,
+      "conversationId": 7,
+      "seq": 6,
+      "rev": 9,
+      "kind": "text",
+      "authorUserId": null,
+      "clientMsgId": null,
+      "isOwn": false,
+      "bodyJson": "{\"v\":1,\"doc\":{\"type\":\"doc\",\"content\":[]}}",
+      "bodyText": "",
+      "createdAtUtc": 1700000000,
+      "replyToId": null,
+      "authorFullName": null,
+      "replyTo": null,
+      "attachments": [],
+      "editedAtUtc": null,
+      "deleted": true,
+      "purged": true,
+      "reactions": [],
       "forwardedFrom": null,
       "attention": null,
       "attentionRev": null

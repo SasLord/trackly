@@ -96,6 +96,9 @@ pub struct ImMessageRow {
     pub edited_at_utc: Option<i64>,
     pub fwd_author_user_id: Option<i64>,
     pub fwd_author_name: Option<String>,
+    /// Надгробие стирания навсегда (Фаза 52, D-10): строка живёт только ради доставки
+    /// дельтой по `rev`, страничные чтения её не отдают.
+    pub purged: bool,
 }
 
 /// Новое сообщение.
@@ -116,7 +119,7 @@ pub struct ImMessageNew<'a> {
 
 const MSG_COLS: &str = "id, conversation_id, seq, rev, kind, author_user_id, client_msg_id, \
     body_json, body_text, created_at_utc, reply_to_id, deleted_at_utc IS NOT NULL, \
-    edited_at_utc, fwd_author_user_id, fwd_author_name";
+    edited_at_utc, fwd_author_user_id, fwd_author_name, purged_at_utc IS NOT NULL";
 
 fn map_msg(r: &Row<'_>) -> rusqlite::Result<ImMessageRow> {
     Ok(ImMessageRow {
@@ -135,6 +138,7 @@ fn map_msg(r: &Row<'_>) -> rusqlite::Result<ImMessageRow> {
         edited_at_utc: r.get(12)?,
         fwd_author_user_id: r.get(13)?,
         fwd_author_name: r.get(14)?,
+        purged: r.get(15)?,
     })
 }
 
@@ -363,7 +367,9 @@ impl SqliteImRepository {
         let r = conn
             .query_row(
                 "SELECT pinned_message_id, pinned_by_user_id, pinned_at_utc \
-                 FROM im_conversations WHERE id = ?1",
+                 FROM im_conversations c WHERE c.id = ?1 AND (pinned_message_id IS NULL \
+                 OR EXISTS (SELECT 1 FROM im_messages m WHERE m.id = c.pinned_message_id \
+                            AND m.purged_at_utc IS NULL))",
                 [conv],
                 |r| {
                     Ok((
@@ -556,7 +562,7 @@ impl SqliteImRepository {
         conn.query_row(
             "SELECT COUNT(*) FROM im_messages WHERE conversation_id = ?1 AND kind = 'text' \
              AND author_user_id IS NOT NULL AND author_user_id <> ?2 \
-             AND seq > ?3 AND seq >= ?4 AND deleted_at_utc IS NULL",
+             AND seq > ?3 AND seq >= ?4 AND deleted_at_utc IS NULL AND purged_at_utc IS NULL",
             params![conversation_id, user_id, last_read_seq, visible_from_seq],
             |r| r.get(0),
         )
@@ -578,6 +584,7 @@ impl SqliteImRepository {
             "SELECT COUNT(*) FROM im_messages m WHERE m.conversation_id = ?1 AND m.kind = 'text' \
              AND m.author_user_id IS NOT NULL AND m.author_user_id <> ?2 \
              AND m.seq > ?3 AND m.seq >= ?4 AND m.deleted_at_utc IS NULL \
+             AND m.purged_at_utc IS NULL \
              AND (EXISTS (SELECT 1 FROM im_mentions x WHERE x.message_id = m.id \
                           AND x.user_id IN (?2, 0)) \
                   OR m.reply_to_id IN (SELECT id FROM im_messages \
@@ -589,6 +596,7 @@ impl SqliteImRepository {
     }
 
     /// Максимальная `rev` сообщений беседы в окне - стартовый курсор `im_sync` (0, если пусто).
+    /// Надгробия учитываются: курсор не должен отставать от стирания.
     pub fn last_rev_on(
         &self,
         conn: &Connection,
@@ -1016,7 +1024,7 @@ impl SqliteImRepository {
                  mem.left_seq FROM im_messages m \
                  JOIN im_members mem ON mem.conversation_id = m.conversation_id \
                  AND mem.user_id = :me \
-                 WHERE m.kind = 'text' AND m.deleted_at_utc IS NULL \
+                 WHERE m.kind = 'text' AND m.deleted_at_utc IS NULL AND m.purged_at_utc IS NULL \
                  AND mem.hidden_at_utc IS NULL AND mem.left_at_utc IS NOT NULL \
                  AND mem.left_seq IS NOT NULL AND m.seq >= mem.visible_from_seq \
                  AND m.seq <= mem.left_seq AND m.rev > mem.left_seq \
@@ -1078,8 +1086,8 @@ impl SqliteImRepository {
                             m.author_user_id, m.body_text";
         const VISIBLE: &str = "JOIN im_members mem ON mem.conversation_id = m.conversation_id \
              AND mem.user_id = :me \
-             WHERE m.kind = 'text' AND m.deleted_at_utc IS NULL AND mem.hidden_at_utc IS NULL \
-             AND m.seq >= mem.visible_from_seq \
+             WHERE m.kind = 'text' AND m.deleted_at_utc IS NULL AND m.purged_at_utc IS NULL \
+             AND mem.hidden_at_utc IS NULL AND m.seq >= mem.visible_from_seq \
              AND (mem.left_at_utc IS NULL OR (mem.left_seq IS NOT NULL \
                   AND m.seq <= mem.left_seq AND m.rev <= mem.left_seq)) \
              AND (:before IS NULL OR m.id < :before)";
@@ -1444,6 +1452,7 @@ impl SqliteImRepository {
     }
 
     /// Сообщения окна с `rev > after_rev`, по возрастанию rev.
+    /// Надгробия стирания НЕ фильтруются: исчезновение доходит до клиента дельтой.
     pub fn messages_after_rev_on(
         &self,
         conn: &Connection,
@@ -1485,7 +1494,7 @@ impl SqliteImRepository {
         let mut st = conn
             .prepare(&format!(
                 "SELECT {MSG_COLS} FROM im_messages WHERE {WINDOW_SQL} \
-                 ORDER BY seq ASC LIMIT ?5"
+                 AND purged_at_utc IS NULL ORDER BY seq ASC LIMIT ?5"
             ))
             .map_err(map_rusqlite)?;
         let rows = st
@@ -1508,7 +1517,7 @@ impl SqliteImRepository {
         let mut st = conn
             .prepare(&format!(
                 "SELECT {MSG_COLS} FROM im_messages WHERE {WINDOW_SQL} \
-                 ORDER BY seq DESC LIMIT ?5"
+                 AND purged_at_utc IS NULL ORDER BY seq DESC LIMIT ?5"
             ))
             .map_err(map_rusqlite)?;
         let rows = st
@@ -1538,7 +1547,7 @@ impl SqliteImRepository {
         }
         conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM im_messages WHERE conversation_id = ?1 \
-             AND seq >= ?2 AND seq <= ?3)",
+             AND seq >= ?2 AND seq <= ?3 AND purged_at_utc IS NULL)",
             params![conversation_id, lo, hi],
             |r| r.get::<_, bool>(0),
         )
@@ -1565,7 +1574,8 @@ impl SqliteImRepository {
         let mut st = conn
             .prepare(&format!(
                 "SELECT {MSG_COLS} FROM im_messages WHERE conversation_id = ?1 \
-                 AND seq >= ?2 AND seq <= ?3 ORDER BY seq {} LIMIT ?4",
+                 AND seq >= ?2 AND seq <= ?3 AND purged_at_utc IS NULL \
+                 ORDER BY seq {} LIMIT ?4",
                 if desc { "DESC" } else { "ASC" }
             ))
             .map_err(map_rusqlite)?;
@@ -1720,7 +1730,7 @@ impl SqliteImRepository {
         // rev > hi, а читатели вызывают с after_rev < hi.
         let mut sql = format!(
             "SELECT {MSG_COLS} FROM im_messages WHERE conversation_id = ?1 AND seq >= ?2 \
-             AND seq <= ?3 AND rev > ?4 ORDER BY seq {}",
+             AND seq <= ?3 AND rev > ?4 AND purged_at_utc IS NULL ORDER BY seq {}",
             if order_desc_limit.is_some() {
                 "DESC"
             } else {
@@ -1805,6 +1815,7 @@ impl SqliteImRepository {
     }
 
     /// Число сообщений окна с `rev > after_rev` — для порога reload.
+    /// Надгробия считаются (как в `messages_after_rev_on`): надгробие нужно дельте.
     pub fn count_after_rev_on(
         &self,
         conn: &Connection,

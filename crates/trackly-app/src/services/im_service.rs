@@ -109,6 +109,7 @@ fn to_dto(
         attachments: if deleted { Vec::new() } else { attachments },
         edited_at_utc: row.edited_at_utc,
         deleted,
+        purged: row.purged,
         reactions: if deleted { Vec::new() } else { reactions },
         forwarded_from: row.fwd_author_name.as_ref().map(|n| ImForwardedFromDto {
             author_user_id: row.fwd_author_user_id,

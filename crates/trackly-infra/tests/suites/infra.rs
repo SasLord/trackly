@@ -85,6 +85,8 @@ mod im_moderation_repo;
 mod im_notify_migration;
 #[path = "../im_ops.rs"]
 mod im_ops;
+#[path = "../im_purge.rs"]
+mod im_purge;
 #[path = "../im_repo.rs"]
 mod im_repo;
 #[path = "../im_search.rs"]
