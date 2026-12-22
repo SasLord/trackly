@@ -7332,6 +7332,41 @@ const ROUTE_MATRIX_EXEMPT: &[(&str, &str)] = &[
 ];
 // ROUTE-MATRIX-EXEMPT-END
 
+/// Файлы `src/http/*.rs`, намеренно не входящие в список источников матрицы (имя, причина).
+const HTTP_SOURCES_EXEMPT: &[(&str, &str)] = &[];
+
+/// Закрывает класс «забыли файл»: каждый файл каталога `src/http/` обязан быть в списке
+/// источников `http_routes_covered_by_role_matrix` либо освобождён с причиной.
+#[test]
+fn http_sources_list_covers_every_file_of_the_directory() {
+    let me = include_str!("role_endpoint_matrix.rs");
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/http");
+    let mut missing = Vec::new();
+    let mut seen = 0usize;
+    for e in std::fs::read_dir(&dir).expect("src/http читается") {
+        let name = e.unwrap().file_name().to_string_lossy().to_string();
+        if !name.ends_with(".rs") {
+            continue;
+        }
+        seen += 1;
+        let needle = format!("include_str!(\"../src/http/{name}\")");
+        let listed = me
+            .lines()
+            .any(|l| !l.trim_start().starts_with("//") && l.contains(&needle));
+        let exempt = HTTP_SOURCES_EXEMPT
+            .iter()
+            .any(|(n, why)| *n == name && !why.trim().is_empty());
+        if !listed && !exempt {
+            missing.push(name);
+        }
+    }
+    assert!(seen >= 30, "каталог src/http прочитан не полностью: {seen}");
+    assert!(
+        missing.is_empty(),
+        "файлы src/http вне списка источников роль-матрицы: {missing:?}"
+    );
+}
+
 #[test]
 fn http_routes_covered_by_role_matrix() {
     let sources: &[&str] = &[
@@ -7341,6 +7376,7 @@ fn http_routes_covered_by_role_matrix() {
         include_str!("../src/http/auth.rs"),
         include_str!("../src/http/cartridges.rs"),
         include_str!("../src/http/chat.rs"),
+        include_str!("../src/http/chat_moderation.rs"),
         include_str!("../src/http/dashboard.rs"),
         include_str!("../src/http/devices.rs"),
         include_str!("../src/http/employee_devices.rs"),

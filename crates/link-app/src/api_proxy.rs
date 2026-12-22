@@ -144,6 +144,37 @@ pub async fn proxy_upload(
 mod tests {
     use super::*;
 
+    /// Модерация чата (Фаза 52) в Link закрыта: префикс `chatmod_` не пропускается.
+    /// Имена повторяют контракт `CHATMOD_ROUTES` (link-app не зависит от trackly-app).
+    #[test]
+    fn api_name_rejects_chatmod_routes() {
+        let names = [
+            "chatmod_mode_get",
+            "chatmod_mode_set",
+            "chatmod_log_list",
+            "chatmod_deleted_list",
+            "chatmod_deleted_show",
+            "chatmod_message_purge",
+            "chatmod_message_delete",
+            "chatmod_conversations_list",
+            "chatmod_conversation_open",
+            "chatmod_history",
+            "chatmod_message_info",
+            "chatmod_revisions",
+            "chatmod_file_download_log",
+            "chatmod_rooms_list",
+            "chatmod_people_search",
+            "chatmod_author_assign",
+            "chatmod_room_archive",
+            "chatmod_room_unarchive",
+        ];
+        assert_eq!(names.len(), 18);
+        for n in names {
+            assert!(!api_name_allowed(n), "{n} не должен проходить прокси");
+        }
+        assert!(api_name_allowed("im_sync"), "контроль: im_ проходит");
+    }
+
     const FIXTURE: &str = include_str!("../../../link-ui/scripts/fixtures/proxy-error-codes.json");
 
     fn raw(input: &Value) -> RawApiError {

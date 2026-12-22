@@ -11,6 +11,8 @@
 use std::path::PathBuf;
 
 const SERVICE: &str = "src/services/im_service.rs";
+/// Сервис модерации (Фаза 52): тот же гейт, свои числа; растут планами, добавляющими функции с caller.
+const SERVICE_MOD: &str = "src/services/im_moderation_service.rs";
 const CHECK: &str = "require_active_caller_on(";
 
 /// Все функции с `caller: &Identity` (точный инвентарь).
@@ -53,8 +55,46 @@ const CHECKED: usize = 31;
 /// (функция, причина): освобождение действительно, только пока тело вызывает `delegate(`.
 const EXEMPT: &[(&str, &str, &str)] = &[("send", "делегирует в send_request", "send_request(")];
 
+/// Инвентарь модерации: на каркасе пуст.
+const CALLER_FNS_MOD: &[&str] = &[];
+const TOTAL_MOD: usize = 0;
+const CHECKED_MOD: usize = 0;
+/// (функция, причина, делегат): системные функции без caller сюда не входят — у них нет `caller`.
+/// Закрытие режима по таймауту/выходу/рестарту (close_key, sweep, restore_unpaired) — системный
+/// вызов без caller; вердикт «публикация false» записывается в im_changed_gate (VERDICTS_MOD).
+const EXEMPT_MOD: &[(&str, &str, &str)] = &[];
+
+/// Описание одного проверяемого файла сервиса.
+struct Inv {
+    callers: &'static [&'static str],
+    total: usize,
+    checked: usize,
+    exempt: &'static [(&'static str, &'static str, &'static str)],
+    /// `require_mode(` стоит после `require_active_caller_on(` и раньше любого обращения к данным.
+    mode_order: bool,
+}
+
+const INV_IM: Inv = Inv {
+    callers: CALLER_FNS,
+    total: TOTAL,
+    checked: CHECKED,
+    exempt: EXEMPT,
+    mode_order: false,
+};
+const INV_MOD: Inv = Inv {
+    callers: CALLER_FNS_MOD,
+    total: TOTAL_MOD,
+    checked: CHECKED_MOD,
+    exempt: EXEMPT_MOD,
+    mode_order: true,
+};
+
 fn read_service() -> String {
-    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(SERVICE);
+    read_file(SERVICE)
+}
+
+fn read_file(rel: &str) -> String {
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(rel);
     std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("read {}: {e}", p.display()))
 }
 
@@ -149,6 +189,12 @@ fn replace_once(src: &str, anchor: &str, with: &str) -> String {
 }
 
 fn check(src: &str) -> Result<(), String> {
+    check_inv(src, &INV_IM)
+}
+
+fn check_inv(src: &str, inv: &Inv) -> Result<(), String> {
+    let (total, expected_checked, exempt, caller_fns) =
+        (inv.total, inv.checked, inv.exempt, inv.callers);
     let s = normalize(src);
     let f = fns(&s);
     let mut v: Vec<String> = Vec::new();
@@ -157,16 +203,16 @@ fn check(src: &str) -> Result<(), String> {
         .filter(|(_, a, b)| s[*a..*b].contains("caller: &Identity"))
         .collect();
     let names: Vec<&str> = with_caller.iter().map(|(n, _, _)| n.as_str()).collect();
-    if names.len() != TOTAL {
+    if names.len() != total {
         v.push(format!(
-            "инвентарь: функций с caller {}, ожидалось {TOTAL}: {names:?}",
+            "инвентарь: функций с caller {}, ожидалось {total}: {names:?}",
             names.len()
         ));
     }
     let mut checked = 0usize;
     for (name, a, b) in &with_caller {
         let body = &s[*a..*b];
-        if let Some((_, _, delegate)) = EXEMPT.iter().find(|(n, _, _)| n == name) {
+        if let Some((_, _, delegate)) = exempt.iter().find(|(n, _, _)| n == name) {
             if !body.contains(delegate) {
                 v.push(format!(
                     "`{name}`: освобождение недействительно, нет вызова {delegate}"
@@ -174,7 +220,7 @@ fn check(src: &str) -> Result<(), String> {
             }
             continue;
         }
-        if !CALLER_FNS.contains(&name.as_str()) {
+        if !caller_fns.contains(&name.as_str()) {
             v.push(format!(
                 "`{name}`: функция с caller вне инвентаря и без проверки"
             ));
@@ -205,6 +251,24 @@ fn check(src: &str) -> Result<(), String> {
                     .collect::<Vec<_>>()
             })
             .min();
+        if inv.mode_order {
+            if let Some(m) = body[anchor..].find("require_mode(").map(|p| p + anchor) {
+                if m < check_at {
+                    v.push(format!(
+                        "`{name}`: require_mode( раньше require_active_caller_on("
+                    ));
+                    continue;
+                }
+                if let Some(o) = first_other {
+                    if o < m {
+                        v.push(format!(
+                            "`{name}`: проверка режима позже первого обращения к данным"
+                        ));
+                        continue;
+                    }
+                }
+            }
+        }
         if let Some(o) = first_other {
             if o < check_at {
                 v.push(format!(
@@ -215,9 +279,9 @@ fn check(src: &str) -> Result<(), String> {
         }
         checked += 1;
     }
-    if checked != CHECKED {
+    if checked != expected_checked {
         v.push(format!(
-            "проверяющих функций {checked}, ожидалось {CHECKED}"
+            "проверяющих функций {checked}, ожидалось {expected_checked}"
         ));
     }
     if v.is_empty() {
@@ -225,6 +289,81 @@ fn check(src: &str) -> Result<(), String> {
     } else {
         Err(v.join("; "))
     }
+}
+
+#[test]
+fn moderation_service_caller_inventory_is_exact() {
+    let src = read_file(SERVICE_MOD);
+    assert_eq!(CALLER_FNS_MOD.len(), TOTAL_MOD);
+    check_inv(&src, &INV_MOD).unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// Синтетический исходник модерации для мутационных доказательств порядка и инвентаря.
+const MOD_FIXTURE_OK: &str =
+    "pub async fn probe_one(&self, caller: &Identity) -> Result<(), AppError> {
+    self.writer.execute(move |conn| {
+        let tx = conn.transaction()?;
+        im_ops::require_active_caller_on(&tx, user_id)?;
+        require_mode(&tx, now)?;
+        repo.touch(&tx)?;
+        Ok(())
+    }).await
+}
+";
+
+const INV_PROBE: Inv = Inv {
+    callers: &["probe_one"],
+    total: 1,
+    checked: 1,
+    exempt: &[],
+    mode_order: true,
+};
+
+#[test]
+fn moderation_fixture_baseline_is_green() {
+    check_inv(MOD_FIXTURE_OK, &INV_PROBE).expect("эталон обязан быть зелёным");
+}
+
+#[test]
+fn mutant_moderation_remove_active_caller_is_red() {
+    let m = replace_once(
+        MOD_FIXTURE_OK,
+        "        im_ops::require_active_caller_on(&tx, user_id)?;\n",
+        "",
+    );
+    let e = check_inv(&m, &INV_PROBE).expect_err("гейт обязан краснеть");
+    assert!(e.contains("`probe_one`"), "{e}");
+}
+
+#[test]
+fn mutant_moderation_swap_mode_and_caller_is_red() {
+    let m = replace_once(
+        MOD_FIXTURE_OK,
+        "        im_ops::require_active_caller_on(&tx, user_id)?;\n        require_mode(&tx, now)?;\n",
+        "        require_mode(&tx, now)?;\n        im_ops::require_active_caller_on(&tx, user_id)?;\n",
+    );
+    let e = check_inv(&m, &INV_PROBE).expect_err("гейт обязан краснеть");
+    assert!(e.contains("раньше"), "{e}");
+}
+
+#[test]
+fn mutant_moderation_mode_after_repo_is_red() {
+    let m = replace_once(
+        MOD_FIXTURE_OK,
+        "        require_mode(&tx, now)?;\n        repo.touch(&tx)?;\n",
+        "        repo.touch(&tx)?;\n        require_mode(&tx, now)?;\n",
+    );
+    let e = check_inv(&m, &INV_PROBE).expect_err("гейт обязан краснеть");
+    assert!(e.contains("режима"), "{e}");
+}
+
+#[test]
+fn mutant_moderation_new_caller_fn_without_check_is_red() {
+    let m = format!(
+        "{MOD_FIXTURE_OK}pub async fn probe_two(&self, caller: &Identity) -> Result<(), AppError> {{\n    let _ = caller;\n    Ok(())\n}}\n"
+    );
+    let e = check_inv(&m, &INV_PROBE).expect_err("гейт обязан краснеть");
+    assert!(e.contains("`probe_two`"), "{e}");
 }
 
 #[test]

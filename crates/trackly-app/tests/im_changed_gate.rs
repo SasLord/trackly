@@ -26,6 +26,13 @@
 use std::path::{Path, PathBuf};
 
 const SERVICE: &str = "src/services/im_service.rs";
+/// Сервис модерации (Фаза 52): свои вердикты, существующие числа im_service не меняются.
+/// Вердикт обязан быть у КАЖДОГО владельца writer.execute, включая системные функции
+/// без caller (close_key, sweep, restore_unpaired: публикация false).
+const SERVICE_MOD: &str = "src/services/im_moderation_service.rs";
+const VERDICTS_MOD: &[(&str, bool, &str)] = &[];
+/// Сколько функций модерации публикуют; поднимается планами 07 и 17.
+const PUBLISHING_MOD: usize = 0;
 const REPO: &str = "../trackly-infra/src/repos/im_sqlite.rs";
 
 /// Функция -> (публикует `im_changed` после писателя, причина).
@@ -385,6 +392,10 @@ fn replace_once(src: &str, anchor: &str, with: &str) -> String {
 
 /// Позиционная проверка `im_service.rs`; Err — список нарушений.
 fn check_changed(src: &str) -> Result<(), String> {
+    check_changed_with(src, VERDICTS)
+}
+
+fn check_changed_with(src: &str, verdicts: &[(&str, bool, &str)]) -> Result<(), String> {
     let s = normalize(src);
     let f = fns(&s);
     let mut v: Vec<String> = Vec::new();
@@ -398,18 +409,18 @@ fn check_changed(src: &str) -> Result<(), String> {
         }
     }
     for o in &owners {
-        if !VERDICTS.iter().any(|(n, _, _)| n == o) {
+        if !verdicts.iter().any(|(n, _, _)| n == o) {
             v.push(format!("B: writer.execute в функции без вердикта `{o}`"));
         }
     }
-    for (n, _, _) in VERDICTS {
+    for (n, _, _) in verdicts {
         if !owners.iter().any(|o| o == n) {
             v.push(format!("B: вердикт для `{n}`, но writer.execute не найден"));
         }
     }
 
     // A: порядок внутри каждой функции с вердиктом.
-    for (name, publishes, _) in VERDICTS {
+    for (name, publishes, _) in verdicts {
         let Some((_, start, end)) = f.iter().find(|(n, _, _)| n == name) else {
             v.push(format!("A: функция `{name}` не найдена"));
             continue;
@@ -455,7 +466,7 @@ fn check_changed(src: &str) -> Result<(), String> {
         for p in all_positions(&s, m) {
             let owner = enclosing(&f, p).unwrap_or("?");
             let allowed = PUBLISH_HELPERS.contains(&owner)
-                || VERDICTS.iter().any(|(n, pb, _)| *n == owner && *pb);
+                || verdicts.iter().any(|(n, pb, _)| *n == owner && *pb);
             if !allowed {
                 v.push(format!(
                     "A: публикация `{m}` вне перечисленных функций (в `{owner}`)"
@@ -747,6 +758,42 @@ fn gate_changed_inventory_is_not_vacuous() {
     assert_eq!(owners.len(), VERDICTS.len(), "{owners:?}");
     assert_eq!(VERDICTS.iter().filter(|(_, p, _)| *p).count(), 17);
     assert!(VERDICTS.iter().all(|(_, _, why)| !why.trim().is_empty()));
+}
+
+#[test]
+fn gate_changed_moderation_service_is_covered() {
+    check_changed_with(&read(SERVICE_MOD), VERDICTS_MOD).unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn gate_changed_moderation_inventory_is_not_vacuous() {
+    let s = normalize(&read(SERVICE_MOD));
+    let f = fns(&s);
+    let mut owners_mod: Vec<String> = Vec::new();
+    for p in all_positions(&s, "writer.execute(") {
+        let o = enclosing(&f, p).unwrap_or("?").to_string();
+        if !owners_mod.contains(&o) {
+            owners_mod.push(o);
+        }
+    }
+    assert_eq!(owners_mod.len(), VERDICTS_MOD.len(), "{owners_mod:?}");
+    assert_eq!(
+        VERDICTS_MOD.iter().filter(|(_, p, _)| *p).count(),
+        PUBLISHING_MOD
+    );
+    assert!(VERDICTS_MOD
+        .iter()
+        .all(|(_, _, why)| !why.trim().is_empty()));
+}
+
+#[test]
+fn mutation_moderation_writer_function_without_verdict_is_red() {
+    let m = format!(
+        "{}\n    pub async fn rogue_mod(&self) -> Result<(), AppError> {{\n        self.writer.execute(move |_c| Ok(())).await\n    }}\n",
+        read(SERVICE_MOD)
+    );
+    let err = check_changed_with(&m, VERDICTS_MOD).expect_err("гейт обязан покраснеть");
+    assert!(err.contains("без вердикта `rogue_mod`"), "{err}");
 }
 
 #[test]
