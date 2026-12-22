@@ -4,12 +4,12 @@ milestone: v1.5
 milestone_name: Trackly Link — клиент и Чат
 status: executing
 last_updated: "2026-12-22T05:09:59.150Z"
-last_activity: "2026-12-22 -- Phase 52 plan 25 complete (V073 im_mention_unread + synthetic; серверный учёт упоминаний от правки, маршрут im_mentions_seen, mentionUnseen в DTO; живая проверка не выполнялась)"
+last_activity: "2026-12-22 -- Phase 52 plan 26 complete (клиент im_mentions_seen: mentionSeen store, единый слушатель в Feed, гейт check-chat-mention-seen; живая проверка не выполнялась)"
 progress:
   total_phases: 12
   completed_phases: 11
   total_plans: 287
-  completed_plans: 275
+  completed_plans: 276
   percent: 92
 ---
 
@@ -24,7 +24,7 @@ See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 
 ## Current Position
 
-Plan: 27 of 40 (выполнены 52-01, 52-02, 52-03, 52-04, 52-05, 52-06, 52-07, 52-08, 52-09, 52-10, 52-11, 52-12, 52-13, 52-14, 52-15, 52-16, 52-17, 52-18, 52-19, 52-20, 52-21, 52-22, 52-23, 52-24, 52-37, 52-39, 52-40)
+Plan: 28 of 40 (выполнены 52-01, 52-02, 52-03, 52-04, 52-05, 52-06, 52-07, 52-08, 52-09, 52-10, 52-11, 52-12, 52-13, 52-14, 52-15, 52-16, 52-17, 52-18, 52-19, 52-20, 52-21, 52-22, 52-23, 52-24, 52-25, 52-26, 52-37, 52-39, 52-40)
 Status: Ready to execute
 Last activity: 2026-12-22 -- Phase 52 plan 24 complete (клиентский долг чата: copyText по http, русские причины пересылки, текст для вышедшего в «Информации», пустая страница поиска с hasMore, гард '/chat'; «висящий результат» не воспроизведён; живая проверка не выполнялась)
 Last activity (prev000000): 2026-12-22 -- Phase 52 plan 22 complete (has_more короткого поиска при упоре в потолок, ImMessageInfoDto.frozen, GIN-01 исправлен в open_dialog_on, GWR-04 подтверждён; живая проверка не выполнялась)
