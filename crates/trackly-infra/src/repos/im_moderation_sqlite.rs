@@ -6,6 +6,8 @@
 //! репозиторий в него ничего не добавляет. Запросов на изменение или удаление строк
 //! журнала здесь нет, их отклоняют и триггеры БД.
 
+use std::collections::HashMap;
+
 use rusqlite::{params_from_iter, Connection};
 use trackly_core::error::AppError;
 
@@ -83,6 +85,8 @@ pub struct ModLogFilter {
     pub actions: Vec<String>,
     pub actor_user_id: Option<i64>,
     pub conversation_id: Option<i64>,
+    /// Беседы, подошедшие под поиск по названию и участникам; `Some(пусто)` — ничего.
+    pub conversation_ids: Option<Vec<i64>>,
 }
 
 /// Включение режима без выключения.
@@ -151,6 +155,15 @@ impl SqliteImModerationRepository {
             sql.push_str(" AND conversation_id = ?");
             args.push(c.into());
         }
+        if let Some(ids) = &filter.conversation_ids {
+            if ids.is_empty() {
+                sql.push_str(" AND 0");
+            } else {
+                let ph = vec!["?"; ids.len()].join(",");
+                sql.push_str(&format!(" AND conversation_id IN ({ph})"));
+                args.extend(ids.iter().copied().map(Into::into));
+            }
+        }
         if let Some((at, id)) = cursor {
             sql.push_str(" AND (at_utc < ? OR (at_utc = ? AND id < ?))");
             args.push(at.into());
@@ -177,6 +190,142 @@ impl SqliteImModerationRepository {
             .collect::<Result<Vec<_>, _>>()
             .map_err(map_rusqlite)?;
         Ok(rows)
+    }
+
+    /// Время записи журнала по id (для курсора страницы).
+    pub fn at_of_on(&self, conn: &Connection, id: i64) -> Result<Option<i64>, AppError> {
+        use rusqlite::OptionalExtension;
+        conn.query_row(
+            "SELECT at_utc FROM im_moderation_log WHERE id = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(map_rusqlite)
+    }
+
+    /// Беседы, чьё название или ФИО участника содержит запрос (без учёта регистра и ё/е).
+    /// Тексты сообщений не участвуют. Потолок выборки — 5000 бесед.
+    pub fn conversation_ids_matching_on(
+        &self,
+        conn: &Connection,
+        query: &str,
+    ) -> Result<Vec<i64>, AppError> {
+        let mut like = String::from("%");
+        for c in trackly_core::domain::im::fold_name(query).chars() {
+            if matches!(c, '\\' | '%' | '_') {
+                like.push('\\');
+            }
+            like.push(c);
+        }
+        like.push('%');
+        let mut stmt = conn
+            .prepare(
+                "SELECT c.id FROM im_conversations c
+                  WHERE tr_fold(c.title) LIKE ?1 ESCAPE '\\'
+                     OR EXISTS (SELECT 1 FROM im_members m JOIN users u ON u.id = m.user_id
+                                 WHERE m.conversation_id = c.id
+                                   AND tr_fold(u.full_name) LIKE ?1 ESCAPE '\\')
+                  LIMIT 5000",
+            )
+            .map_err(map_rusqlite)?;
+        let ids = stmt
+            .query_map([like], |r| r.get(0))
+            .map_err(map_rusqlite)?
+            .collect::<Result<Vec<i64>, _>>()
+            .map_err(map_rusqlite)?;
+        Ok(ids)
+    }
+
+    /// Названия бесед на момент чтения: комната — её название, диалог — «A — B» по
+    /// участникам (по возрастанию id). Беседы, которых уже нет, в результате отсутствуют.
+    pub fn conversation_titles_on(
+        &self,
+        conn: &Connection,
+        ids: &[i64],
+    ) -> Result<HashMap<i64, String>, AppError> {
+        let mut out: HashMap<i64, String> = HashMap::new();
+        if ids.is_empty() {
+            return Ok(out);
+        }
+        let ph = vec!["?"; ids.len()].join(",");
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT id, kind, title FROM im_conversations WHERE id IN ({ph})"
+            ))
+            .map_err(map_rusqlite)?;
+        let mut dialogs: Vec<i64> = Vec::new();
+        let rows = stmt
+            .query_map(params_from_iter(ids.iter()), |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                ))
+            })
+            .map_err(map_rusqlite)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(map_rusqlite)?;
+        for (id, kind, title) in rows {
+            if kind == "dialog" {
+                dialogs.push(id);
+            } else {
+                out.insert(id, title.unwrap_or_default());
+            }
+        }
+        if !dialogs.is_empty() {
+            let ph = vec!["?"; dialogs.len()].join(",");
+            let mut stmt = conn
+                .prepare(&format!(
+                    "SELECT m.conversation_id, u.full_name
+                       FROM im_members m LEFT JOIN users u ON u.id = m.user_id
+                      WHERE m.conversation_id IN ({ph})
+                      ORDER BY m.conversation_id, m.user_id"
+                ))
+                .map_err(map_rusqlite)?;
+            let pairs = stmt
+                .query_map(params_from_iter(dialogs.iter()), |r| {
+                    Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?))
+                })
+                .map_err(map_rusqlite)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(map_rusqlite)?;
+            let mut names: HashMap<i64, Vec<String>> = HashMap::new();
+            for (c, n) in pairs {
+                names.entry(c).or_default().push(n.unwrap_or_default());
+            }
+            for id in dialogs {
+                out.insert(id, names.remove(&id).unwrap_or_default().join(" — "));
+            }
+        }
+        Ok(out)
+    }
+
+    /// ФИО пользователей на момент чтения.
+    pub fn user_names_on(
+        &self,
+        conn: &Connection,
+        ids: &[i64],
+    ) -> Result<HashMap<i64, String>, AppError> {
+        let mut out = HashMap::new();
+        if ids.is_empty() {
+            return Ok(out);
+        }
+        let ph = vec!["?"; ids.len()].join(",");
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT id, full_name FROM users WHERE id IN ({ph})"
+            ))
+            .map_err(map_rusqlite)?;
+        let rows = stmt
+            .query_map(params_from_iter(ids.iter()), |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            })
+            .map_err(map_rusqlite)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(map_rusqlite)?;
+        out.extend(rows);
+        Ok(out)
     }
 
     /// Режимы с `mode_on`, но без `mode_off` (парность журнала, D-06).

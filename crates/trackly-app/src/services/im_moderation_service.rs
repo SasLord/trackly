@@ -19,10 +19,15 @@ use trackly_core::error::AppError;
 use trackly_core::primitives::clock::Clock;
 use trackly_infra::db::{pools::ReaderPool, writer_worker::WriterHandle};
 use trackly_infra::error_conversions::map_rusqlite;
-use trackly_infra::repos::im_moderation_sqlite::{NewModLogEntry, SqliteImModerationRepository};
+use trackly_infra::repos::im_moderation_sqlite::{
+    actions_of_group, ModLogFilter, ModLogRow, NewModLogEntry, SqliteImModerationRepository,
+};
 use trackly_infra::repos::im_ops;
 
 use super::attachment_store::AttachmentStore;
+use crate::dto::chat_moderation::{
+    ModLogListRequestDto, ModLogListResponseDto, ModLogRowDto, ModeStateDto, VIA_DESKTOP,
+};
 
 /// Срок бездействия режима, секунды (D-01). Единственный источник срока в продакшене.
 pub const MODE_IDLE_SECS: i64 = 3600;
@@ -261,6 +266,80 @@ fn write_mode_off(
     Ok(())
 }
 
+/// Подпись канала десктопа в журнале (D-02): не зависит от `actor_user_id`.
+pub const DESKTOP_ACTOR_LABEL: &str = "Администратор (десктоп)";
+/// Страница журнала по умолчанию.
+const LOG_PAGE_DEFAULT: i64 = 50;
+
+/// «дд.мм.гггг чч:мм» по московскому времени (приложение однопоясное).
+fn fmt_msk(ts: i64) -> Option<String> {
+    let off = time::UtcOffset::from_hms(3, 0, 0).ok()?;
+    let dt = time::OffsetDateTime::from_unix_timestamp(ts)
+        .ok()?
+        .to_offset(off);
+    Some(format!(
+        "{:02}.{:02}.{} {:02}:{:02}",
+        dt.day(),
+        u8::from(dt.month()),
+        dt.year(),
+        dt.hour(),
+        dt.minute()
+    ))
+}
+
+/// Идентификаторы пользователей, ФИО которых нужны для вторых строк журнала.
+fn detail_user_ids(row: &ModLogRow) -> Vec<i64> {
+    let Some(d) = parse_detail(row) else {
+        return Vec::new();
+    };
+    ["msg_author_user_id", "target_user_id"]
+        .iter()
+        .filter_map(|k| d.get(*k).and_then(|v| v.as_i64()))
+        .collect()
+}
+
+fn parse_detail(row: &ModLogRow) -> Option<serde_json::Value> {
+    row.detail_json
+        .as_deref()
+        .and_then(|s| serde_json::from_str(s).ok())
+}
+
+/// Вторая строка «Действия» (UI-SPEC §6): собирается на сервере из `action` и
+/// `detail_json`; клиент показывает как есть. Текстов сообщений и имён файлов
+/// здесь нет: автор берётся по id на момент чтения, время и автор сообщения - из
+/// `detail_json`, записанного при действии.
+fn second_line(row: &ModLogRow, names: &HashMap<i64, String>) -> Option<String> {
+    let d = parse_detail(row);
+    let get_i = |k: &str| d.as_ref().and_then(|d| d.get(k)).and_then(|v| v.as_i64());
+    let name_of = |k: &str| get_i(k).and_then(|id| names.get(&id).cloned());
+    match row.action.as_str() {
+        "mode_off" => match d
+            .as_ref()
+            .and_then(|d| d.get("reason"))
+            .and_then(|v| v.as_str())
+        {
+            Some("timeout") => Some("час без просмотров чужих бесед".to_string()),
+            Some("logout") => Some("выход из учётной записи".to_string()),
+            Some("no_admin_rights") => Some("нет прав администратора".to_string()),
+            Some("restart") => Some("Trackly был закрыт или перезапущен".to_string()),
+            _ => None,
+        },
+        "revisions_open" | "file_download" | "deleted_show" | "message_delete"
+        | "message_purge" => {
+            let when = get_i("msg_created_at").and_then(fmt_msk)?;
+            let author = name_of("msg_author_user_id");
+            Some(match author {
+                Some(a) => format!("сообщение от {when} · автор: {a}"),
+                None => format!("сообщение от {when}"),
+            })
+        }
+        "author_assign" | "room_unarchive" => {
+            name_of("target_user_id").map(|n| format!("Автор: {n}"))
+        }
+        _ => None,
+    }
+}
+
 pub struct ImModerationService {
     pub writer: Arc<WriterHandle>,
     pub readers: Arc<ReaderPool>,
@@ -436,6 +515,174 @@ impl ImModerationService {
                 Ok(true)
             })
             .await
+    }
+
+    /// Состояние режима для ключа вызывающего (D-01): только чтение, срок НЕ продлевается.
+    /// `expiresAtUtc` - серверный срок `last_seen + idle`, по нему клиент гасит баннер сам.
+    pub async fn mode_get(&self, caller: &Identity, key: ModKey) -> Result<ModeStateDto, AppError> {
+        authorize(caller, &Action::ModerateChat)?;
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let readers = self.readers.clone();
+        let registry = self.registry.clone();
+        let now = self.clock.unix_seconds();
+        tokio::task::spawn_blocking(move || {
+            let conn = readers.acquire();
+            im_ops::require_active_caller_on(&conn, user_id)?;
+            let live = registry
+                .get(&key)
+                .filter(|st| st.actor_user_id == user_id && !registry.is_expired(st, now));
+            Ok(match live {
+                Some(st) => ModeStateDto {
+                    active: true,
+                    since_utc: Some(st.since),
+                    expires_at_utc: Some(st.last_seen + registry.idle_secs()),
+                    via: Some(st.via.as_str().to_string()),
+                },
+                None => ModeStateDto {
+                    active: false,
+                    since_utc: None,
+                    expires_at_utc: None,
+                    via: None,
+                },
+            })
+        })
+        .await
+        .map_err(|e| AppError::Internal {
+            source_chain: format!("mode_get join: {e}"),
+        })?
+    }
+
+    /// Включение или выключение режима кнопкой (причины нет, D-03). Делегирует в
+    /// `mode_enable` / `mode_disable`, где стоят проверки и запись журнала.
+    pub async fn mode_set(
+        &self,
+        caller: &Identity,
+        key: ModKey,
+        enabled: bool,
+    ) -> Result<ModeStateDto, AppError> {
+        if enabled {
+            self.mode_enable(caller, key.clone()).await?;
+        } else {
+            self.mode_disable(caller, key.clone(), ModeOffReason::Button)
+                .await?;
+        }
+        self.mode_get(caller, key).await
+    }
+
+    /// Страница журнала (D-07, D-08): новые сверху, без режима, без текстов сообщений.
+    pub async fn log_list(
+        &self,
+        caller: &Identity,
+        req: ModLogListRequestDto,
+    ) -> Result<ModLogListResponseDto, AppError> {
+        authorize(caller, &Action::ModerateChat)?;
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let actions: Vec<String> = match req.action_group.as_deref() {
+            None | Some("") | Some("all") => Vec::new(),
+            Some(g) => actions_of_group(g)
+                .ok_or_else(|| AppError::Validation {
+                    field: "actionGroup".to_string(),
+                    message: "неизвестная группа действий".to_string(),
+                })?
+                .iter()
+                .map(|a| a.to_string())
+                .collect(),
+        };
+        let limit = req.limit.unwrap_or(LOG_PAGE_DEFAULT).clamp(
+            1,
+            trackly_infra::repos::im_moderation_sqlite::MOD_LOG_MAX_LIMIT,
+        );
+        let query = req
+            .conversation_query
+            .as_deref()
+            .map(str::trim)
+            .filter(|q| !q.is_empty())
+            .map(str::to_string);
+        let (actor, before_id) = (req.actor_user_id, req.before_id);
+        let repo = self.repo.clone();
+        let readers = self.readers.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = readers.acquire();
+            im_ops::require_active_caller_on(&conn, user_id)?;
+            let tx = conn.unchecked_transaction().map_err(map_rusqlite)?;
+            let conversation_ids = match &query {
+                Some(q) => Some(repo.conversation_ids_matching_on(&tx, q)?),
+                None => None,
+            };
+            let cursor = match before_id {
+                Some(id) => match repo.at_of_on(&tx, id)? {
+                    Some(at) => Some((at, id)),
+                    None => {
+                        return Ok(ModLogListResponseDto {
+                            rows: Vec::new(),
+                            next_before_id: None,
+                        })
+                    }
+                },
+                None => None,
+            };
+            let filter = ModLogFilter {
+                actions,
+                actor_user_id: actor,
+                conversation_id: None,
+                conversation_ids,
+            };
+            let rows = repo.list_on(&tx, &filter, cursor, limit)?;
+            let mut user_ids: Vec<i64> = rows.iter().filter_map(|r| r.actor_user_id).collect();
+            for r in &rows {
+                user_ids.extend(detail_user_ids(r));
+            }
+            user_ids.sort_unstable();
+            user_ids.dedup();
+            let names = repo.user_names_on(&tx, &user_ids)?;
+            let mut conv_ids: Vec<i64> = rows.iter().filter_map(|r| r.conversation_id).collect();
+            conv_ids.sort_unstable();
+            conv_ids.dedup();
+            let titles = repo.conversation_titles_on(&tx, &conv_ids)?;
+            let next_before_id = if rows.len() as i64 == limit {
+                rows.last().map(|r| r.id)
+            } else {
+                None
+            };
+            let out = rows
+                .iter()
+                .map(|r| {
+                    let actor_name = r
+                        .actor_user_id
+                        .and_then(|id| names.get(&id).cloned())
+                        .unwrap_or_default();
+                    let actor_label = if r.via == VIA_DESKTOP {
+                        DESKTOP_ACTOR_LABEL.to_string()
+                    } else {
+                        actor_name.clone()
+                    };
+                    ModLogRowDto {
+                        id: r.id,
+                        at_utc: r.at_utc,
+                        actor_user_id: r.actor_user_id.unwrap_or(0),
+                        actor_name,
+                        via: r.via.clone(),
+                        actor_label,
+                        action: r.action.clone(),
+                        second_line: second_line(r, &names),
+                        conversation_id: r.conversation_id,
+                        conversation_title: r.conversation_id.and_then(|c| titles.get(&c).cloned()),
+                    }
+                })
+                .collect();
+            Ok(ModLogListResponseDto {
+                rows: out,
+                next_before_id,
+            })
+        })
+        .await
+        .map_err(|e| AppError::Internal {
+            source_chain: format!("log_list join: {e}"),
+        })?
     }
 
     /// Закрытие режима по ключу системой: выход, потеря роли, отключение учётной записи

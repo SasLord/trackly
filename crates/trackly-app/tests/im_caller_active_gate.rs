@@ -56,13 +56,17 @@ const CHECKED: usize = 31;
 const EXEMPT: &[(&str, &str, &str)] = &[("send", "делегирует в send_request", "send_request(")];
 
 /// Инвентарь модерации: на каркасе пуст.
-const CALLER_FNS_MOD: &[&str] = &["mode_enable", "mode_disable"];
-const TOTAL_MOD: usize = 2;
-const CHECKED_MOD: usize = 2;
+const CALLER_FNS_MOD: &[&str] = &["mode_enable", "mode_disable", "mode_get", "log_list"];
+const TOTAL_MOD: usize = 5;
+const CHECKED_MOD: usize = 4;
 /// (функция, причина, делегат): системные функции без caller сюда не входят — у них нет `caller`.
 /// Закрытие режима по таймауту/выходу/рестарту (close_key, sweep, restore_unpaired) — системный
 /// вызов без caller; вердикт «публикация false» записывается в im_changed_gate (VERDICTS_MOD).
-const EXEMPT_MOD: &[(&str, &str, &str)] = &[];
+const EXEMPT_MOD: &[(&str, &str, &str)] = &[(
+    "mode_set",
+    "делегирует в mode_enable / mode_disable, где стоят проверки",
+    "mode_enable(",
+)];
 
 /// Описание одного проверяемого файла сервиса.
 struct Inv {
@@ -294,7 +298,7 @@ fn check_inv(src: &str, inv: &Inv) -> Result<(), String> {
 #[test]
 fn moderation_service_caller_inventory_is_exact() {
     let src = read_file(SERVICE_MOD);
-    assert_eq!(CALLER_FNS_MOD.len(), TOTAL_MOD);
+    assert_eq!(CALLER_FNS_MOD.len() + EXEMPT_MOD.len(), TOTAL_MOD);
     check_inv(&src, &INV_MOD).unwrap_or_else(|e| panic!("{e}"));
 }
 
