@@ -7,6 +7,7 @@
 //
 // Сверка с сервером: старт приложения, возврат фокуса окну, onWsResync и срок expiresAtUtc,
 // сообщённый сервером. Всё подвешено в startModeSync() — одно место.
+import { untrack } from 'svelte';
 import { pushToast } from '@trackly/kit/stores/toast.svelte';
 import { onWsResync } from '@trackly/transport/ws';
 import { modApi, type ModeStateDto } from './modApi';
@@ -185,7 +186,9 @@ export function resetMode(): void {
  * ставит таймер сам (armTimer). Возвращает функцию остановки.
  */
 export function startModeSync(): () => void {
-  void refresh();
+  // refresh() синхронно читает и пишет modeStore.state. Без untrack вызывающий $effect подписался бы
+  // на стор и перезапускал сам себя без конца (гейт check-mode-sync-effect).
+  untrack(() => void refresh());
   const onFocus = () => {
     void refresh();
   };
