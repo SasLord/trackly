@@ -183,6 +183,8 @@ export interface ModFileDownloadLogRequest {
 
 export interface ModRoomsListRequest {
   query?: string;
+  /** `active` | `archived`; без поля - все комнаты. */
+  state?: 'active' | 'archived';
   offset?: number;
   limit?: number;
 }
