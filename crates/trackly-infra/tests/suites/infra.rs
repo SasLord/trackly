@@ -95,6 +95,8 @@ mod im_purge;
 mod im_repo;
 #[path = "../im_revisions.rs"]
 mod im_revisions;
+#[path = "../im_rooms_admin.rs"]
+mod im_rooms_admin;
 #[path = "../im_search.rs"]
 mod im_search;
 #[path = "../link_migration.rs"]
