@@ -19,6 +19,8 @@ mod chatmod_author_assign;
 mod chatmod_deleted_show;
 #[path = "../chatmod_desktop.rs"]
 mod chatmod_desktop;
+#[path = "../chatmod_link.rs"]
+mod chatmod_link;
 #[path = "../chatmod_log_counts.rs"]
 mod chatmod_log_counts;
 #[path = "../chatmod_mode.rs"]
