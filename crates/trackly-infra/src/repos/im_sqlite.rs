@@ -445,6 +445,20 @@ impl SqliteImRepository {
         Ok(())
     }
 
+    /// Возврат комнаты из архива (ADM-06).
+    pub fn unset_archived_on(
+        &self,
+        conn: &Connection,
+        conversation_id: i64,
+    ) -> Result<(), AppError> {
+        conn.execute(
+            "UPDATE im_conversations SET archived_at_utc = NULL WHERE id = ?1",
+            params![conversation_id],
+        )
+        .map_err(map_rusqlite)?;
+        Ok(())
+    }
+
     /// При передаче роли сначала понижать прежнего Автора, затем повышать нового
     /// (частичный UNIQUE-индекс не допускает двух действующих Авторов).
     pub fn set_member_role_on(

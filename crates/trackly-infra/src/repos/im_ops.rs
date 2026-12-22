@@ -271,6 +271,49 @@ pub fn open_dialog_on(
     Ok((conv, true))
 }
 
+/// Добавление ОДНОГО участника (новая строка либо возврат вышедшего): проверка
+/// допустимости, системная строка «добавлен участник», метка «вас добавили»,
+/// курсор. Вызывающий отсёк уже действующих участников. Возвращает seq строки.
+pub fn add_one_member_on(
+    conn: &Connection,
+    conv: i64,
+    actor: i64,
+    target: i64,
+    now: i64,
+) -> Result<i64, AppError> {
+    let repo = SqliteImRepository;
+    let id = target;
+    let existing = repo.member_row_on(conn, conv, id)?;
+    if !is_eligible_user_on(conn, id)? {
+        return Err(validation(
+            "userIds",
+            "Нельзя добавить отключённого или несуществующего пользователя",
+        ));
+    }
+    if existing.is_some() {
+        repo.rejoin_member_on(conn, conv, id, now)?;
+    } else {
+        repo.insert_member_joined_on(conn, conv, id, "member", now)?;
+    }
+    let seq = push_system_on(
+        conn,
+        conv,
+        ImSystemEvent::MemberAdded,
+        Some(actor),
+        Some(id),
+        now,
+    )?;
+    added_notice_insert_on(conn, conv, id, seq, actor, now)?;
+    // Строка о собственном входе не считается непрочитанной.
+    conn.execute(
+        "UPDATE im_members SET last_read_seq = ?3 WHERE conversation_id = ?1 AND user_id = ?2",
+        params![conv, id, seq],
+    )
+    .map_err(map_rusqlite)?;
+    record_system_cursor_on(conn, conv, Some(id))?;
+    Ok(seq)
+}
+
 /// Добавление/возврат участников — только Автор (D-12). `None` — изменений нет.
 pub fn add_members_on(
     conn: &Connection,
@@ -299,33 +342,7 @@ pub fn add_members_on(
         if matches!(&existing, Some(m) if m.left_at_utc.is_none()) {
             continue;
         }
-        if !is_eligible_user_on(conn, id)? {
-            return Err(validation(
-                "userIds",
-                "Нельзя добавить отключённого или несуществующего пользователя",
-            ));
-        }
-        if existing.is_some() {
-            repo.rejoin_member_on(conn, conv, id, now)?;
-        } else {
-            repo.insert_member_joined_on(conn, conv, id, "member", now)?;
-        }
-        let seq = push_system_on(
-            conn,
-            conv,
-            ImSystemEvent::MemberAdded,
-            Some(actor),
-            Some(id),
-            now,
-        )?;
-        added_notice_insert_on(conn, conv, id, seq, actor, now)?;
-        // Строка о собственном входе не считается непрочитанной.
-        conn.execute(
-            "UPDATE im_members SET last_read_seq = ?3 WHERE conversation_id = ?1 AND user_id = ?2",
-            params![conv, id, seq],
-        )
-        .map_err(map_rusqlite)?;
-        record_system_cursor_on(conn, conv, Some(id))?;
+        add_one_member_on(conn, conv, actor, id, now)?;
         changed = true;
     }
     if changed {
@@ -446,6 +463,153 @@ pub fn leave_on(conn: &Connection, user: i64, conv: i64, now: i64) -> Result<ImE
         return Err(validation("conversationId", "Из диалога выйти нельзя"));
     }
     depart_on(conn, conv, user, ImSystemEvent::MemberLeft, Some(user), now)?;
+    effect_on(conn, conv)
+}
+
+fn room_state_conflict(reason: &str) -> AppError {
+    AppError::Conflict {
+        reason: reason.to_string(),
+    }
+}
+
+/// Комната (kind=room) без проверки прав: вызывающий сервис проверил Admin.
+fn room_row_on(conn: &Connection, conv: i64) -> Result<ImConversationRow, AppError> {
+    let row = SqliteImRepository
+        .conversation_row_on(conn, conv)?
+        .ok_or(AppError::NotFound {
+            entity: "conversation",
+            id: conv,
+        })?;
+    if row.kind != "room" {
+        return Err(validation(
+            "conversationId",
+            "Операция доступна только для комнат",
+        ));
+    }
+    Ok(row)
+}
+
+fn current_author_on(conn: &Connection, conv: i64) -> Result<Option<i64>, AppError> {
+    conn.query_row(
+        "SELECT user_id FROM im_members WHERE conversation_id = ?1 \
+         AND role = 'creator' AND left_at_utc IS NULL",
+        [conv],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(map_rusqlite)
+}
+
+/// Назначение Автора без проверки архива. Порядок шагов диктует UNIQUE-индекс
+/// `uq_im_members_one_creator`: добавить цель, понизить текущего, повысить цель.
+fn assign_author_core_on(
+    conn: &Connection,
+    admin: i64,
+    conv: i64,
+    target: i64,
+    now: i64,
+) -> Result<(), AppError> {
+    let repo = SqliteImRepository;
+    if !is_eligible_user_on(conn, target)? {
+        return Err(validation(
+            "authorUserId",
+            "Нельзя назначить отключённого или несуществующего пользователя",
+        ));
+    }
+    let current = current_author_on(conn, conv)?;
+    if current == Some(target) {
+        return Err(room_state_conflict("Этот пользователь уже Автор комнаты"));
+    }
+    let active = repo
+        .member_row_on(conn, conv, target)?
+        .is_some_and(|m| m.left_at_utc.is_none());
+    if !active {
+        add_one_member_on(conn, conv, admin, target, now)?;
+    }
+    if let Some(prev) = current {
+        repo.set_member_role_on(conn, conv, prev, "member")?;
+    }
+    repo.set_member_role_on(conn, conv, target, "creator")?;
+    push_system_on(
+        conn,
+        conv,
+        ImSystemEvent::AuthorAssignedByAdmin,
+        Some(admin),
+        Some(target),
+        now,
+    )?;
+    Ok(())
+}
+
+/// Администратор назначает Автором любого активного пользователя (D-15).
+pub fn assign_author_on(
+    conn: &Connection,
+    admin: i64,
+    conv: i64,
+    target: i64,
+    now: i64,
+) -> Result<ImEffect, AppError> {
+    let row = room_row_on(conn, conv)?;
+    if row.archived_at_utc.is_some() {
+        return Err(room_state_conflict("Комната в архиве"));
+    }
+    assign_author_core_on(conn, admin, conv, target, now)?;
+    effect_on(conn, conv)
+}
+
+/// Администратор переносит комнату в архив.
+pub fn archive_room_on(
+    conn: &Connection,
+    admin: i64,
+    conv: i64,
+    now: i64,
+) -> Result<ImEffect, AppError> {
+    let repo = SqliteImRepository;
+    let row = room_row_on(conn, conv)?;
+    if row.archived_at_utc.is_some() {
+        return Err(room_state_conflict("Комната уже в архиве"));
+    }
+    repo.set_archived_on(conn, conv, now)?;
+    push_system_on(
+        conn,
+        conv,
+        ImSystemEvent::RoomArchived,
+        Some(admin),
+        None,
+        now,
+    )?;
+    effect_on(conn, conv)
+}
+
+/// Возврат из архива (D-16). Без действующего Автора нужен `author`: архив
+/// снимается и Автор назначается в одной операции.
+pub fn unarchive_room_on(
+    conn: &Connection,
+    admin: i64,
+    conv: i64,
+    author: Option<i64>,
+    now: i64,
+) -> Result<ImEffect, AppError> {
+    let repo = SqliteImRepository;
+    let row = room_row_on(conn, conv)?;
+    if row.archived_at_utc.is_none() {
+        return Err(room_state_conflict("Комната не в архиве"));
+    }
+    if author.is_none() && current_author_on(conn, conv)?.is_none() {
+        return Err(validation("authorUserId", "AUTHOR_REQUIRED"));
+    }
+    repo.unset_archived_on(conn, conv)?;
+    push_system_on(
+        conn,
+        conv,
+        ImSystemEvent::RoomUnarchived,
+        Some(admin),
+        None,
+        now,
+    )?;
+    if let Some(target) = author {
+        assign_author_core_on(conn, admin, conv, target, now)?;
+    }
     effect_on(conn, conv)
 }
 
