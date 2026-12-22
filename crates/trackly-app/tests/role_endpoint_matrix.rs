@@ -7404,7 +7404,7 @@ fn http_routes_covered_by_role_matrix() {
         include_str!("../src/http/ws.rs"),
     ];
     let re = regex::Regex::new(r#""/api/v1/(\w+)""#).unwrap();
-    let routes: std::collections::BTreeSet<String> = sources
+    let mut routes: std::collections::BTreeSet<String> = sources
         .iter()
         .flat_map(|s| {
             re.captures_iter(s)
@@ -7412,6 +7412,32 @@ fn http_routes_covered_by_role_matrix() {
                 .collect::<Vec<_>>()
         })
         .collect();
+    // Пути Link (52-23, W-1) заданы константами `link_proto::PATH_*`: имя константы
+    // раскрываем в значение, иначе маршруты Link выпали бы из инвентаря матрицы.
+    let re_const = regex::Regex::new(r"\.route\(\s*link_proto::(PATH_\w+)").unwrap();
+    for s in sources {
+        for c in re_const.captures_iter(s) {
+            use link_proto as p;
+            let value = match &c[1] {
+                "PATH_ENROLL" => p::PATH_ENROLL,
+                "PATH_AUTH_LOGIN" => p::PATH_AUTH_LOGIN,
+                "PATH_AUTH_SSO" => p::PATH_AUTH_SSO,
+                "PATH_RESUME" => p::PATH_RESUME,
+                "PATH_LOGOUT" => p::PATH_LOGOUT,
+                "PATH_DEVICE_STATUS" => p::PATH_DEVICE_STATUS,
+                "PATH_PREFS_GET" => p::PATH_PREFS_GET,
+                "PATH_UPDATE_CHECK" => p::PATH_UPDATE_CHECK,
+                "PATH_UPDATE_DOWNLOAD" => p::PATH_UPDATE_DOWNLOAD,
+                "PATH_DEVICE_WS" => p::PATH_DEVICE_WS,
+                other => panic!("константа link_proto::{other} не раскрыта в роль-матрице"),
+            };
+            // Вложенные пути (`…/{id}/…`) регулярка литералов тоже не берёт: только `\w+`.
+            let name = value.trim_start_matches("/api/v1/");
+            if name.chars().all(|ch| ch.is_alphanumeric() || ch == '_') {
+                routes.insert(name.to_string());
+            }
+        }
+    }
 
     // Текст матрицы без массива EXEMPT и без строк-комментариев.
     let me = include_str!("role_endpoint_matrix.rs");
