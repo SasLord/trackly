@@ -39,6 +39,15 @@ function removeItem(clientMsgId: string) {
   pending.items = pending.items.filter((p) => p.clientMsgId !== clientMsgId);
 }
 
+// WR-03: clientMsgId своих сообщений в последней загруженной ленте по заявке. Нужен, чтобы сверить
+// запись в момент перехода в failed (лента могла прийти, пока запись ещё «Отправляется…»).
+const seenByRequest = new Map<number, Set<string>>();
+
+function markFailed(requestId: number, clientMsgId: string) {
+  if (seenByRequest.get(requestId)?.has(clientMsgId)) removeItem(clientMsgId);
+  else setStatus(clientMsgId, 'failed');
+}
+
 function setStatus(clientMsgId: string, status: 'sending' | 'failed') {
   pending.items = pending.items.map((p) => (p.clientMsgId === clientMsgId ? { ...p, status } : p));
 }
@@ -63,7 +72,7 @@ async function dispatch(
     return { kind: 'sent', message: outcome.message };
   } catch (error) {
     if (isNetworkFailure(error)) {
-      setStatus(clientMsgId, 'failed');
+      markFailed(requestId, clientMsgId);
       return { kind: 'failed', clientMsgId };
     }
     if (!keepOnDomainFailure) removeItem(clientMsgId);
@@ -122,6 +131,7 @@ export function returnToDraft(clientMsgId: string): string | null {
  */
 export function reconcileWithFeed(requestId: number, clientMsgIds: Iterable<string>): void {
   const seen = new Set(clientMsgIds);
+  seenByRequest.set(requestId, seen);
   if (seen.size === 0) return;
   const keep = pending.items.filter(
     (p) => !(p.requestId === requestId && p.status === 'failed' && seen.has(p.clientMsgId)),
@@ -131,4 +141,5 @@ export function reconcileWithFeed(requestId: number, clientMsgIds: Iterable<stri
 
 registerUserScopedReset(() => {
   pending.items = [];
+  seenByRequest.clear();
 });

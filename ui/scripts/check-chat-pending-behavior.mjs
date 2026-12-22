@@ -346,6 +346,47 @@ async function runCases(overrides) {
     expect('P15c', st.pending.items === before, 'P15c: массив переприсвоен без изменений');
   });
 
+  // P16 (WR-03): лента пришла, пока запись «Отправляется…»; затем переход в failed — двойника нет
+  await guard('P16', async () => {
+    reset();
+    let release;
+    H.gate = new Promise((res) => (release = res));
+    H.queue = ['net', 'net', 'net', 'net'];
+    const p = st.submitMessage(1, 'f', [], noSleep);
+    const id = st.pending.items[0].clientMsgId;
+    st.reconcileWithFeed(1, [id]);
+    expect(
+      'P16',
+      st.pending.items.length === 1,
+      'P16: «Отправляется…» снята сверкой раньше времени',
+    );
+    release();
+    const r = await p;
+    expect(
+      'P16',
+      r.kind === 'failed' && st.pending.items.length === 0,
+      `P16: двойник «Не отправлено» остался ${JSON.stringify(st.pending.items)}`,
+    );
+  });
+  await guard('P16b', async () => {
+    reset();
+    // не доставлено: лента без нашего id (и чужая заявка) — запись остаётся failed
+    let release;
+    H.gate = new Promise((res) => (release = res));
+    H.queue = ['net', 'net', 'net', 'net'];
+    const p = st.submitMessage(1, 'g', [], noSleep);
+    const id = st.pending.items[0].clientMsgId;
+    st.reconcileWithFeed(1, ['other']);
+    st.reconcileWithFeed(2, [id]);
+    release();
+    await p;
+    expect(
+      'P16b',
+      st.pending.items.length === 1 && st.pending.items[0].status === 'failed',
+      'P16b: недоставленное сообщение потеряно',
+    );
+  });
+
   // C1-C4: структурные правила компонентов
   // Мутанты применяются и к структурным правилам: те же правки, что получает загрузчик модулей.
   const rd = (f) => {
@@ -358,6 +399,19 @@ async function runCases(overrides) {
     return stripComments(text);
   };
   {
+    // P16c: сброс пользователя забывает ленту (clientMsgId случайны, поведением не поймать).
+    {
+      const full = path.join(SRC, PS);
+      let t = fs.readFileSync(full, 'utf8');
+      for (const [from, to] of (overrides && overrides[full]) || []) t = t.replace(from, to);
+      t = stripComments(t);
+      const ri = t.indexOf('registerUserScopedReset(');
+      expect(
+        'P16c',
+        ri >= 0 && t.slice(ri).includes('seenByRequest.clear()'),
+        'P16c: сброс пользователя не очищает seenByRequest',
+      );
+    }
     const comp = rd('ChatComposer.svelte');
     expect(
       'C1',
@@ -433,7 +487,7 @@ const MUTANTS = [
   {
     name: 'запись снимается при сетевом сбое',
     file: PS,
-    from: "if (isNetworkFailure(error)) {\n      setStatus(clientMsgId, 'failed');",
+    from: 'if (isNetworkFailure(error)) {\n      markFailed(requestId, clientMsgId);',
     to: 'if (isNetworkFailure(error)) {\n      removeItem(clientMsgId);',
     expect: 'P2',
   },
@@ -454,8 +508,8 @@ const MUTANTS = [
   {
     name: 'resetUserScoped не очищает',
     file: PS,
-    from: '  pending.items = [];\n});',
-    to: '});',
+    from: '  pending.items = [];\n  seenByRequest.clear();\n});',
+    to: '  seenByRequest.clear();\n});',
     expect: 'P8',
   },
   {
@@ -545,8 +599,8 @@ const MUTANTS = [
   {
     name: 'WR-01: запись снимается до проверки canPost',
     file: CHAT + 'RequestChat.svelte',
-    from: "if (!canPost || draft.requestId !== requestId) return;\n    const item = pendingFor(requestId).find((p) => p.clientMsgId === clientMsgId);",
-    to: "const item = pendingFor(requestId).find((p) => p.clientMsgId === clientMsgId);\n    returnToDraft(clientMsgId);\n    if (!canPost || draft.requestId !== requestId) return;",
+    from: 'if (!canPost || draft.requestId !== requestId) return;\n    const item = pendingFor(requestId).find((p) => p.clientMsgId === clientMsgId);',
+    to: 'const item = pendingFor(requestId).find((p) => p.clientMsgId === clientMsgId);\n    returnToDraft(clientMsgId);\n    if (!canPost || draft.requestId !== requestId) return;',
     expect: 'W1',
   },
   {
@@ -569,6 +623,27 @@ const MUTANTS = [
     from: 'for (const chip of sentChips) {',
     to: 'for (const chip of [...draft.chips]) {',
     expect: 'W2',
+  },
+  {
+    name: 'WR-03: сверка только в load()',
+    file: PS,
+    from: 'if (isNetworkFailure(error)) {\n      markFailed(requestId, clientMsgId);',
+    to: "if (isNetworkFailure(error)) {\n      setStatus(clientMsgId, 'failed');",
+    expect: 'P16',
+  },
+  {
+    name: 'WR-03: сверка при failed игнорирует заявку',
+    file: PS,
+    from: 'seenByRequest.get(requestId)?.has(clientMsgId)',
+    to: '[...seenByRequest.values()].some((x) => x.has(clientMsgId))',
+    expect: 'P16b',
+  },
+  {
+    name: 'WR-03: сброс пользователя не забывает ленту',
+    file: PS,
+    from: '  seenByRequest.clear();\n',
+    to: '',
+    expect: 'P16c',
   },
   {
     name: 'сверка переприсваивает без изменений',
