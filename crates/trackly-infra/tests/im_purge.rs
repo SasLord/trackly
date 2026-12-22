@@ -200,6 +200,17 @@ fn count(conn: &Connection, sql: &str, id: i64) -> i64 {
     conn.query_row(sql, [id], |r| r.get(0)).unwrap()
 }
 
+/// Поля надгробия: автор, клиентский id, автор пересылки, ответ, метка, rev, тело.
+type TombstoneRow = (
+    Option<i64>,
+    Option<String>,
+    Option<String>,
+    Option<i64>,
+    Option<i64>,
+    i64,
+    String,
+);
+
 #[test]
 fn purge_message_wipes_text_versions_fts_and_attachments() {
     let (c, _d) = world();
@@ -222,15 +233,7 @@ fn purge_message_wipes_text_versions_fts_and_attachments() {
     let mut hashes = out.hashes_to_remove.clone();
     hashes.sort();
     assert_eq!(hashes, vec!["hash-a".to_string(), "hash-a-old".to_string()]);
-    let (author, client, fwd, reply, purged, rev, body): (
-        Option<i64>,
-        Option<String>,
-        Option<String>,
-        Option<i64>,
-        Option<i64>,
-        i64,
-        String,
-    ) = c
+    let (author, client, fwd, reply, purged, rev, body): TombstoneRow = c
         .query_row(
             "SELECT author_user_id, client_msg_id, fwd_author_name, reply_to_id, \
              purged_at_utc, rev, body_text FROM im_messages WHERE id = 3",
@@ -352,4 +355,73 @@ fn purge_does_not_touch_replies_to_it() {
         )
         .unwrap();
     assert_eq!(r, Some(3), "цитата деградирует на чтении, а не в данных");
+}
+
+// --- доставка надгробия (Task 3) ---
+
+#[test]
+fn purge_delivery_offline_client_gets_tombstone_by_delta() {
+    let (c, _d) = world();
+    soft_delete(&c, 3, 7);
+    c.execute("UPDATE im_conversations SET last_seq = 7 WHERE id = 1", [])
+        .unwrap();
+    // клиент синхронизировался на rev 7 (сообщение уже было «удалено»)
+    purge_message_on(&c, 1, 3, NOW + 10).unwrap();
+    let repo = SqliteImRepository;
+    let w = member_window(1, None);
+    let delta = repo.messages_after_rev_on(&c, 1, 7, &w, 50).unwrap();
+    assert_eq!(delta.len(), 1);
+    assert_eq!((delta[0].id, delta[0].rev), (3, 8));
+    assert!(delta[0].purged && delta[0].deleted);
+    assert!(delta[0].body_text.is_empty());
+    assert_eq!(delta[0].author_user_id, None);
+    assert_eq!(repo.last_rev_on(&c, 1, 1).unwrap(), 8);
+}
+
+#[test]
+fn purge_delivery_full_reload_page_has_no_tombstone() {
+    let (c, _d) = world();
+    soft_delete(&c, 3, 7);
+    c.execute("UPDATE im_conversations SET last_seq = 7 WHERE id = 1", [])
+        .unwrap();
+    purge_message_on(&c, 1, 3, NOW + 10).unwrap();
+    let w = member_window(1, None);
+    let (rows, _, _) = SqliteImRepository
+        .history_page_on(&c, 1, &w, HistoryPointer::Last, 50)
+        .unwrap();
+    assert_eq!(seqs(&rows), vec![1, 2, 4, 5, 6]);
+    assert!(rows.iter().all(|r| !r.purged));
+}
+
+#[test]
+fn purge_delivery_left_member_loses_frozen_snapshot() {
+    let (c, _d) = world();
+    // участник вышел на seq 5; сообщение 3 удалили уже после выхода: у него остаётся снимок
+    soft_delete(&c, 3, 7);
+    c.execute("UPDATE im_conversations SET last_seq = 7 WHERE id = 1", [])
+        .unwrap();
+    let repo = SqliteImRepository;
+    let w = member_window(1, Some(5));
+    let (before, _, _) = repo
+        .left_view_page_on(&c, 1, &w, HistoryPointer::Last, 50)
+        .unwrap();
+    let frozen = before.iter().find(|r| r.seq == 3).expect("снимок виден");
+    assert!(!frozen.deleted);
+    assert_eq!(frozen.body_text, "текст 3");
+    purge_message_on(&c, 1, 3, NOW + 10).unwrap();
+    // версия вышедшего исчезла вместе со стиранием (D-11): ни страница, ни дельта её не отдают
+    let (after, _, _) = repo
+        .left_view_page_on(&c, 1, &w, HistoryPointer::Last, 50)
+        .unwrap();
+    assert!(after.iter().all(|r| r.seq != 3));
+    let delta = repo.left_view_after_rev_on(&c, 1, 0, &w, 50).unwrap();
+    assert!(delta.iter().all(|r| r.seq != 3));
+    let revs: i64 = c
+        .query_row(
+            "SELECT COUNT(*) FROM im_message_revisions WHERE message_id = 3",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(revs, 0);
 }
