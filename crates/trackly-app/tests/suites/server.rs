@@ -99,6 +99,8 @@ mod im_search_has_more;
 mod im_session_revocation;
 #[path = "../im_sync.rs"]
 mod im_sync;
+#[path = "../im_system_admin_dialog.rs"]
+mod im_system_admin_dialog;
 #[path = "../im_system_messages.rs"]
 mod im_system_messages;
 #[path = "../im_text_hygiene.rs"]

@@ -258,6 +258,10 @@ pub fn open_dialog_on(
         ));
     }
     require_active_caller_on(conn, caller)?;
+    // GIN-01: системный «Администратор» не собеседник (как и в `create_room_on`).
+    if !is_eligible_user_on(conn, caller)? {
+        return Err(user_not_found(caller));
+    }
     let key = dialog_key(caller, peer);
     if let Some(id) = repo.find_dialog_by_key_on(conn, &key)? {
         return Ok((id, false));
