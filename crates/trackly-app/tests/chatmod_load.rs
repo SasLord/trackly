@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use futures_util::StreamExt;
 use rusqlite::params;
 use serde_json::Value;
-use tokio::net::TcpStream;
+use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::Message as TMessage;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
@@ -78,8 +78,8 @@ async fn serve(ctx: &AppCtx) -> SocketAddr {
         ctx,
         RusqliteSessionStore::new(ctx.writer.clone(), ctx.readers.clone()),
     );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = TcpListener::local_addr(&listener).unwrap();
     tokio::spawn(async move {
         let _ = axum::serve(
             listener,
@@ -297,7 +297,7 @@ async fn chatmod_load() {
             .await,
         );
     }
-    let admin = seed_user(&ctx, "load_admin", "Админов А.А.", "admin").await;
+    let admin = seed_user(&ctx, "load_admin", "Иванов И.И.", "admin").await;
     let _ = admin;
 
     // A: одна комната на 300 участников.
