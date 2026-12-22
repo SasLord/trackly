@@ -1,9 +1,9 @@
 ---
 phase: 49
 slug: rich-editor
-status: draft
-nyquist_compliant: false
-wave_0_complete: false
+status: validated
+nyquist_compliant: true
+wave_0_complete: true
 created: 2026-12-10
 ---
 
@@ -39,17 +39,17 @@ created: 2026-12-10
 
 | Req | Behavior | Test Type | Automated Command | File Exists | Status |
 |-----|----------|-----------|-------------------|-------------|--------|
-| RTE-01/02/03 | Выводимая из расширений схема ⊆ серверной; `toWireDoc` режет `type:null`, `target/rel`, `horizontalRule` | gate (Node) | `node ui/scripts/check-chat-editor-schema.mjs --selftest && node ui/scripts/check-chat-editor-schema.mjs` | ❌ W0 | ⬜ pending |
-| RTE-03 | Автоссылка UNC/file/mailto/http = `isAllowedHref` | gate (Node) | `node ui/scripts/check-chat-linkify-editor.mjs` | ❌ W0 | ⬜ pending |
-| RTE-04 / WR-03 | Чужой/несуществующий/удалённый `attachmentId` → отказ; повтор по `clientMsgId` идемпотентен | Rust integration | `cargo test -p trackly-app --test im_attachments` | ❌ W0 | ⬜ pending |
-| RTE-05 | `@все` только Автор/админ; диалог без упоминаний; релейбл ушедшего | Rust integration | `cargo test -p trackly-app --test im_http` | ✅ расширить | ⬜ pending |
-| RTE-06 | `replyTo` не раскрывает текст до `visible_from_seq` | Rust integration | `cargo test -p trackly-app --test im_reply` | ❌ W0 | ⬜ pending |
-| RTE-07 | Набор ↔ SVG ↔ данные; русский поиск; конверсия системного эмодзи | gate (Node) | `node ui/scripts/check-chat-emoji.mjs` | ❌ W0 | ⬜ pending |
-| RTE-07 / D-18 | «Часто используемые» на сервере по пользователю | Rust integration | `cargo test -p trackly-app --test im_emoji_recent` | ❌ W0 | ⬜ pending |
-| RTE-08 | Лимит файла, ≤10 файлов (клиент+сервер), перенос на отправке, права чтения `ImMessage` | Rust integration | `cargo test -p trackly-app --test im_attachments` | ❌ W0 | ⬜ pending |
-| GWR-03/04 | Чистка невидимых в `text`, U+3164/U+115F/одиночный U+200D | фикстура Rust+JS | `cargo test -p trackly-core --lib domain::im_doc && node ui/scripts/check-chat-doc-parity.mjs` | ✅ расширить | ⬜ pending |
-| Рендер | Нет `{@html}`/`innerHTML`; UNC/file без `href`; ссылки через атрибуты | grep-gate + мутация | `node ui/scripts/check-chat-render-safety.mjs --selftest` | ❌ W0 | ⬜ pending |
-| Миграция | V066 ставит `PRAGMA user_version = 66` | Rust | тест последней строки миграции | ❌ W0 | ⬜ pending |
+| RTE-01/02/03 | Выводимая из расширений схема ⊆ серверной; `toWireDoc` режет `type:null`, `target/rel`, `horizontalRule` | gate (Node) | `node ui/scripts/check-chat-editor-schema.mjs --selftest && node ui/scripts/check-chat-editor-schema.mjs` | ✅ | ✅ green |
+| RTE-03 | Автоссылка UNC/file/mailto/http = `isAllowedHref` | gate (Node) | `node ui/scripts/check-chat-linkify-editor.mjs` | ✅ | ✅ green |
+| RTE-04 / WR-03 | Чужой/несуществующий/удалённый `attachmentId` → отказ; повтор по `clientMsgId` идемпотентен | Rust integration | `cargo test -p trackly-app --test im_attachments` | ✅ | ✅ green |
+| RTE-05 | `@все` только Автор/админ; диалог без упоминаний; релейбл ушедшего | Rust integration | `cargo test -p trackly-app --test im_http` | ✅ | ✅ green |
+| RTE-06 | `replyTo` не раскрывает текст до `visible_from_seq` | Rust integration | `cargo test -p trackly-app --test im_reply` | ✅ | ✅ green |
+| RTE-07 | Набор ↔ SVG ↔ данные; русский поиск; конверсия системного эмодзи | gate (Node) | `node ui/scripts/check-chat-emoji.mjs` | ✅ | ✅ green |
+| RTE-07 / D-18 | «Часто используемые» на сервере по пользователю | Rust integration | `cargo test -p trackly-app --test im_emoji_recent` | ✅ | ✅ green |
+| RTE-08 | Лимит файла, ≤10 файлов (клиент+сервер), перенос на отправке, права чтения `ImMessage` | Rust integration | `cargo test -p trackly-app --test im_attachments` | ✅ | ✅ green |
+| GWR-03/04 | Чистка невидимых в `text`, U+3164/U+115F/одиночный U+200D | фикстура Rust+JS | `cargo test -p trackly-core --lib domain::im_doc && node ui/scripts/check-chat-doc-parity.mjs` | ✅ | ✅ green |
+| Рендер | Нет `{@html}`/`innerHTML`; UNC/file без `href`; ссылки через атрибуты | grep-gate + мутация | `node ui/scripts/check-chat-render-safety.mjs --selftest` | ✅ | ✅ green |
+| Миграция | V066 ставит `PRAGMA user_version = 66` | Rust | тест последней строки миграции | ✅ | ✅ green |
 
 *Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
 
@@ -57,13 +57,13 @@ created: 2026-12-10
 
 ## Wave 0 Requirements
 
-- [ ] `ui/scripts/check-chat-editor-schema.mjs` — схема расширений ⊆ серверной; `toWireDoc` на враждебных входах; мутационный `--selftest` по реальному исходнику
-- [ ] `ui/scripts/check-chat-emoji.mjs` — набор ↔ SVG ↔ данные; поиск; конверсия
-- [ ] `ui/scripts/check-chat-render-safety.mjs` — греп-гейт + мутация-перестановка (не только удаление)
-- [ ] Перенос `docSchema.ts` в `packages/chat/src/doc/` кодемодом; обновить `DEFAULT_IMPL` в `check-chat-doc-parity.mjs` и `pinned` в `gate-coverage.baseline.json`
-- [ ] Расширить `cases.json` (GWR-03/04, `MAX_MEDIA`, дубликат id) и счётчики `MIN_OK/MIN_REJECT/MIN_HREF`
-- [ ] Rust-тесты `im_attachments`, `im_reply`, `im_emoji_recent` + паритет маршрутов и матрица ролей
-- [ ] Гейты проверены под Node 20 (`nvm use 20.11.0`)
+- [x] `ui/scripts/check-chat-editor-schema.mjs` — схема расширений ⊆ серверной; `toWireDoc` на враждебных входах; мутационный `--selftest` по реальному исходнику
+- [x] `ui/scripts/check-chat-emoji.mjs` — набор ↔ SVG ↔ данные; поиск; конверсия
+- [x] `ui/scripts/check-chat-render-safety.mjs` — греп-гейт + мутация-перестановка (не только удаление)
+- [x] Перенос `docSchema.ts` в `packages/chat/src/doc/` кодемодом; обновить `DEFAULT_IMPL` в `check-chat-doc-parity.mjs` и `pinned` в `gate-coverage.baseline.json`
+- [x] Расширить `cases.json` (GWR-03/04, `MAX_MEDIA`, дубликат id) и счётчики `MIN_OK/MIN_REJECT/MIN_HREF`
+- [x] Rust-тесты `im_attachments`, `im_reply`, `im_emoji_recent` + паритет маршрутов и матрица ролей
+- [x] Гейты проверены под Node 20 (`nvm use 20.11.0`)
 
 ---
 
@@ -83,11 +83,31 @@ created: 2026-12-10
 
 ## Validation Sign-Off
 
-- [ ] All tasks have `<automated>` verify or Wave 0 dependencies
-- [ ] Sampling continuity: no 3 consecutive tasks without automated verify
-- [ ] Wave 0 covers all MISSING references
-- [ ] No watch-mode flags
-- [ ] Feedback latency < 120s
-- [ ] `nyquist_compliant: true` set in frontmatter
+- [x] All tasks have `<automated>` verify or Wave 0 dependencies
+- [x] Sampling continuity: no 3 consecutive tasks without automated verify
+- [x] Wave 0 covers all MISSING references
+- [x] No watch-mode flags
+- [x] Feedback latency < 120s
+- [x] `nyquist_compliant: true` set in frontmatter
 
-**Approval:** pending
+**Approval:** автоматика зелёная 2026-12-22 (план 52-29); раздел Manual-Only закрыт живой UAT фазы 49 (р.5) и проверкой фазы 52
+
+---
+
+## Аудит Nyquist 2026-12-22 (план 52-29)
+
+Каждая автоматическая команда карты выполнена на HEAD, `TRACKLY_AD_MOCK=1 TRACKLY_SNMP_MOCK=1`:
+
+| Команда | Результат |
+|---------|-----------|
+| `check-chat-editor-schema`, `check-chat-emoji`, `check-chat-render-safety`, `check-chat-doc-parity`, `check-chat-linkify-editor` (`--selftest` и основной прогон, Node 24) | код 0 |
+| `cargo test -p trackly-app --test app_attachments -- im_attachments` | 16 passed |
+| `cargo test -p trackly-app --test app_server -- im_http im_reply im_emoji_recent` | 29 passed |
+| `cargo test -p trackly-core --lib domain::im_doc` | 12 passed |
+| `cargo test -p trackly-infra --test infra_tests -- im_migration` (V066, `user_version = 66`) | 20 passed |
+
+Строки карты, у которых в таблице стоял «❌ W0», больше не содержат отсутствующих файлов: все Wave 0 артефакты существуют. Расхождение: в карте проверка гейтов под Node 20 не повторялась в этом аудите (CI-паритет Node 20.11 пройден на рубеже 52-28, см. 52-BOUNDARY-RUN.md).
+
+## Что не покрыто
+
+Автоматикой не покрыто и остаётся ручным (раздел Manual-Only): IME и раскладки, Enter-поведение в списках и блоке кода, вставка из Word/Outlook, drag-and-drop и буфер ОС, кнопка «Ответить» при наведении. Эти пункты проверены живой UAT фазы 49 и повторяются в сквозной проверке фазы 52.

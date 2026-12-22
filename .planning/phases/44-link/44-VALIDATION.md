@@ -1,7 +1,7 @@
 ---
 phase: 44
 slug: link
-status: draft
+status: validated
 nyquist_compliant: true
 wave_0_complete: true
 created: 2026-11-27
@@ -112,7 +112,7 @@ created: 2026-11-27
 - [x] Feedback latency < 120s
 - [x] `nyquist_compliant: true` set in frontmatter
 
-**Approval:** pending (автоматика зелёная 2026-11-28; статус approved - после живой проверки, раздел Manual-Only)
+**Approval:** автоматика зелёная 2026-11-28 и подтверждена повторно 2026-12-22 (план 52-29); статус `approved` - только после живой проверки, раздел Manual-Only (план 52-34)
 
 ---
 
@@ -145,3 +145,13 @@ created: 2026-11-27
 | Gaps found | 0 (9 строк карты дописаны, тесты уже были) |
 | Resolved | 0 |
 | Escalated | 0 (2 пункта добавлены в Manual-Only) |
+
+---
+
+## Аудит Nyquist 2026-12-22 (план 52-29)
+
+Повторно выполнены на HEAD, `TRACKLY_AD_MOCK=1 TRACKLY_SNMP_MOCK=1`: `cargo test -p link-proto` (15+6+4 passed), `cargo test -p link-app` (все наборы зелёные, 114 в основном), `cargo test -p trackly-infra --test infra_tests -- link_migration im_migration` (20 passed). Остальные строки карты (серверные `link_*`, `http_route_parity`, `server::tls`, node-гейты, lint/svelte-check обоих UI, privacy) покрыты сплошным прогоном рубежа 52-28 (`52-BOUNDARY-RUN.md`: `cargo test --workspace` passed 4380, failed 0; `pnpm --dir ui lint` и `pnpm --dir link-ui lint` код 0 на Node 24 и Node 20.11).
+
+## Что не покрыто
+
+Раздел Manual-Only целиком: автовход по DNS-имени и SPN, трей и оболочка Windows, автозапуск (LNK-03), RDS (LNK-05), GNOME без AppIndicator (LNK-11, Linux), keyring на всех ОС, подмена сертификата и сон/пробуждение вживую, обёртка `Runtime::reset_enrollment`, внешний вид PageBody. Автоматика зелёная, поэтому `status: validated`; `approved` выставляется после живой проверки плана 52-34.

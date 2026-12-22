@@ -17,6 +17,7 @@ key-files:
 decisions:
   - "Окно исключённого читает сообщения по seq в [lo, left_seq] без фильтра rev; затем каждая строка с rev > left_seq заменяется снимком (revision_as_of_on) либо надгробием"
   - "Превью last_message (list, sync, conversation_dto_on) для вышедшего тоже идёт через left_view, иначе список утекал бы правкой после выхода"
+requirements-completed: [CHT-03, CHT-06]
 metrics:
   tasks: 2
   completed: 2026-12-05
