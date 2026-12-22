@@ -7916,3 +7916,122 @@ async fn chatmod_deleted_show_role_matrix() {
     .await
     .expect("chatmod_deleted_show_role_matrix exceeded 60s");
 }
+
+/// Фаза 52 (ADM-04): чтение чужих бесед закрыто ролью Admin и режимом: 401 без сессии,
+/// 403 Manager и Employee, 409 INVESTIGATION_OFF у администратора без режима (для всех
+/// четырёх, включая список), 200 в режиме.
+async fn chatmod_foreign_read_role_matrix(name: &'static str) {
+    let env = gt_env().await;
+    let author = env.employee.clone();
+    let peer = env.manager.user_id.expect("manager id");
+    let conv = env
+        .ctx
+        .im
+        .room_create(&author, "Отдел снабжения", &[peer])
+        .await
+        .expect("room")
+        .id;
+    let sent = env
+        .ctx
+        .im
+        .send(&author, conv, "c-1", "тестовое сообщение")
+        .await
+        .expect("send");
+    let mid = sent.message.id;
+    let (payload, marker) = match name {
+        "chatmod_conversations_list" => (json!({}), "rows"),
+        "chatmod_conversation_open" | "chatmod_history" => {
+            (json!({ "conversationId": conv }), "messages")
+        }
+        _ => (json!({ "conversationId": conv, "messageId": mid }), "reads"),
+    };
+    let (status, _) = post_with_cookie_json(
+        gt_app(&env.ctx),
+        &format!("/api/v1/{name}"),
+        payload.clone(),
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "без сессии → {name} → ожидался 401, получен {status}"
+    );
+    for (who, cookie) in [
+        ("employee", &env.employee_cookie),
+        ("manager", &env.manager_cookie),
+    ] {
+        let (status, body) = gt_post(&env, cookie, name, payload.clone()).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "{who} → {name} → ожидался 403, получен {status} ({body})"
+        );
+    }
+    let (status, body) = gt_post(&env, &env.admin_cookie, name, payload.clone()).await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "admin без режима → {name} → ожидался 409, получен {status} ({body})"
+    );
+    assert_eq!(body["code"], json!("INVESTIGATION_OFF"), "{body}");
+    let (status, body) = gt_post(
+        &env,
+        &env.admin_cookie,
+        "chatmod_mode_set",
+        json!({ "enabled": true }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = gt_post(&env, &env.admin_cookie, name, payload).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "admin → {name} → ожидался 200, получен {status} ({body})"
+    );
+    assert!(
+        body.get(marker).is_some(),
+        "admin → {name}: в ответе нет поля {marker} (spa_fallback вместо роута?): {body}"
+    );
+    env.ctx.shutdown.cancel();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn chatmod_conversations_list_role_matrix() {
+    tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        chatmod_foreign_read_role_matrix("chatmod_conversations_list"),
+    )
+    .await
+    .expect("chatmod_conversations_list_role_matrix exceeded 60s");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn chatmod_conversation_open_role_matrix() {
+    tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        chatmod_foreign_read_role_matrix("chatmod_conversation_open"),
+    )
+    .await
+    .expect("chatmod_conversation_open_role_matrix exceeded 60s");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn chatmod_history_role_matrix() {
+    tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        chatmod_foreign_read_role_matrix("chatmod_history"),
+    )
+    .await
+    .expect("chatmod_history_role_matrix exceeded 60s");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn chatmod_message_info_role_matrix() {
+    tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        chatmod_foreign_read_role_matrix("chatmod_message_info"),
+    )
+    .await
+    .expect("chatmod_message_info_role_matrix exceeded 60s");
+}

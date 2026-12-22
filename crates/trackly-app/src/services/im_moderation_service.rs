@@ -23,14 +23,19 @@ use trackly_infra::repos::im_moderation_sqlite::{
     actions_of_group, ModLogFilter, ModLogRow, NewModLogEntry, SqliteImModerationRepository,
 };
 use trackly_infra::repos::im_ops::{self, ImEffect};
-use trackly_infra::repos::im_sqlite::SqliteImRepository;
+use trackly_infra::repos::im_sqlite::{
+    ForeignMessageRow, HistoryPointer, ModConversationRow, SqliteImRepository,
+};
 
 use super::attachment_store::AttachmentStore;
 use super::im_hub::{ImHub, ImSignal};
 use crate::dto::chat_moderation::{
-    DeletedListRequestDto, DeletedListResponseDto, DeletedRowDto, DeletedShowResponseDto,
-    MessageRefDto, ModActionResponseDto, ModAttachmentDto, ModLogListRequestDto,
-    ModLogListResponseDto, ModLogRowDto, ModeStateDto, VIA_DESKTOP,
+    ChatModMessageDto, DeletedListRequestDto, DeletedListResponseDto, DeletedRowDto,
+    DeletedShowResponseDto, MessageRefDto, ModActionResponseDto, ModAttachmentDto,
+    ModConversationOpenRequestDto, ModConversationOpenResponseDto, ModConversationRowDto,
+    ModConversationsListRequestDto, ModConversationsListResponseDto, ModHistoryRequestDto,
+    ModHistoryResponseDto, ModLogListRequestDto, ModLogListResponseDto, ModLogRowDto,
+    ModMessageInfoResponseDto, ModParticipantDto, ModReadRowDto, ModeStateDto, VIA_DESKTOP,
 };
 
 /// Срок бездействия режима, секунды (D-01). Единственный источник срока в продакшене.
@@ -341,6 +346,104 @@ fn second_line(row: &ModLogRow, names: &HashMap<i64, String>) -> Option<String> 
             name_of("target_user_id").map(|n| format!("Автор: {n}"))
         }
         _ => None,
+    }
+}
+
+/// Потолок страницы чужой истории и списка бесед.
+const FOREIGN_PAGE_MAX: i64 = 200;
+
+fn conv_row_dto(r: ModConversationRow, title: String) -> ModConversationRowDto {
+    ModConversationRowDto {
+        id: r.id,
+        title,
+        kind: r.kind,
+        foreign: r.foreign,
+        archived: r.archived,
+        participants: r.participants,
+        rest_count: r.rest_count,
+        last_message_at_utc: r.last_message_at_utc,
+    }
+}
+
+/// Сообщения чужой ленты: собственный DTO, не `to_dto` мессенджера (тот зачищает удалённое).
+/// Полей `is_own`/`mine` нет: администратор не автор. Только чтение.
+fn mod_messages_on(
+    conn: &rusqlite::Connection,
+    store: &AttachmentStore,
+    rows: Vec<ForeignMessageRow>,
+) -> Result<Vec<ChatModMessageDto>, AppError> {
+    let mut author_ids: Vec<i64> = rows
+        .iter()
+        .filter(|r| r.row.kind == "text")
+        .filter_map(|r| r.row.author_user_id)
+        .collect();
+    author_ids.sort_unstable();
+    author_ids.dedup();
+    let names = SqliteImRepository.user_names_on(conn, &author_ids)?;
+    let docs: Vec<(i64, &str)> = rows
+        .iter()
+        .filter(|r| r.row.kind == "text")
+        .map(|r| (r.row.id, r.row.body_json.as_str()))
+        .collect();
+    let att_rows = im_ops::attachments_of_docs_on(conn, &docs)?;
+    let att_ids: Vec<i64> = att_rows.iter().map(|a| a.id).collect();
+    let state = im_ops::attachment_state_on(conn, &att_ids)?;
+    let mut by_msg: HashMap<i64, Vec<ModAttachmentDto>> = HashMap::new();
+    for a in att_rows {
+        let (hash, removed) = state.get(&a.id).cloned().unwrap_or_default();
+        let on_disk = store.blob_path(&hash).is_ok_and(|p| p.is_file());
+        by_msg
+            .entry(a.message_id)
+            .or_default()
+            .push(ModAttachmentDto {
+                id: a.id,
+                name: a.name,
+                mime: a.mime,
+                size: a.size_bytes,
+                unavailable: !on_disk,
+                removed_by_edit: removed,
+            });
+    }
+    Ok(rows
+        .into_iter()
+        .map(|f| {
+            let r = f.row;
+            ChatModMessageDto {
+                author_full_name: if r.kind == "text" {
+                    r.author_user_id.and_then(|a| names.get(&a).cloned())
+                } else {
+                    None
+                },
+                attachments: by_msg.remove(&r.id).unwrap_or_default(),
+                id: r.id,
+                conversation_id: r.conversation_id,
+                seq: r.seq,
+                rev: r.rev,
+                kind: r.kind,
+                author_user_id: r.author_user_id,
+                body_json: r.body_json,
+                body_text: r.body_text,
+                created_at_utc: r.created_at_utc,
+                edited_at_utc: r.edited_at_utc,
+                deleted: r.deleted,
+                deleted_at_utc: f.deleted_at_utc,
+                deleted_by_admin: f.deleted_by_admin,
+                deleted_body: None,
+            }
+        })
+        .collect())
+}
+
+fn not_found_conv(id: i64) -> AppError {
+    AppError::NotFound {
+        entity: "im_conversation",
+        id,
+    }
+}
+
+fn join_err(what: &str, e: tokio::task::JoinError) -> AppError {
+    AppError::Internal {
+        source_chain: format!("{what} join: {e}"),
     }
 }
 
@@ -952,6 +1055,243 @@ impl ImModerationService {
             body_text: body.body_text,
             attachments,
         })
+    }
+
+    /// ADM-04, D-01: список всех бесед. Только в режиме (серверная проверка), срок режима
+    /// НЕ продлевается (`Touch::No`), журнал не пишется. Тексты сообщений не отдаются:
+    /// у последнего сообщения только время.
+    pub async fn conversations_list(
+        &self,
+        caller: &Identity,
+        key: ModKey,
+        req: ModConversationsListRequestDto,
+    ) -> Result<ModConversationsListResponseDto, AppError> {
+        authorize(caller, &Action::ModerateChat)?;
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let who = caller.clone();
+        let limit = req
+            .limit
+            .unwrap_or(LOG_PAGE_DEFAULT)
+            .clamp(1, FOREIGN_PAGE_MAX);
+        let offset = req.offset.unwrap_or(0).max(0);
+        let query = req
+            .query
+            .as_deref()
+            .map(str::trim)
+            .filter(|q| !q.is_empty())
+            .map(str::to_string);
+        let repo = self.repo.clone();
+        let registry = self.registry.clone();
+        let readers = self.readers.clone();
+        let now = self.clock.unix_seconds();
+        tokio::task::spawn_blocking(move || {
+            let conn = readers.acquire();
+            im_ops::require_active_caller_on(&conn, user_id)?;
+            registry.require_mode(&who, &key, Touch::No, now)?;
+            let tx = conn.unchecked_transaction().map_err(map_rusqlite)?;
+            let (rows, total) = SqliteImRepository.conversations_all_on(
+                &tx,
+                user_id,
+                query.as_deref(),
+                offset,
+                limit,
+            )?;
+            let ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
+            let titles = repo.conversation_titles_on(&tx, &ids)?;
+            let rows = rows
+                .into_iter()
+                .map(|r| {
+                    let title = titles.get(&r.id).cloned().unwrap_or_default();
+                    conv_row_dto(r, title)
+                })
+                .collect();
+            Ok(ModConversationsListResponseDto { rows, total })
+        })
+        .await
+        .map_err(|e| join_err("conversations_list", e))?
+    }
+
+    /// ADM-04, D-05: «Открыть беседу» - одно нажатие, одна запись `conv_open` в той же
+    /// транзакции, где проверен режим. Отдаёт сводку, полный состав и первую страницу
+    /// чужой истории. Прочтения не двигаются.
+    pub async fn conversation_open(
+        &self,
+        caller: &Identity,
+        key: ModKey,
+        req: &ModConversationOpenRequestDto,
+    ) -> Result<ModConversationOpenResponseDto, AppError> {
+        authorize(caller, &Action::ModerateChat)?;
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let who = caller.clone();
+        let conv = req.conversation_id;
+        let repo = self.repo.clone();
+        let registry = self.registry.clone();
+        let store = self.store.clone();
+        let now = self.clock.unix_seconds();
+        self.writer
+            .execute(move |conn| {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                im_ops::require_active_caller_on(&tx, user_id)?;
+                let st = registry.require_mode(&who, &key, Touch::Yes, now)?;
+                let summary = SqliteImRepository
+                    .conversation_mod_row_on(&tx, user_id, conv)?
+                    .ok_or_else(|| not_found_conv(conv))?;
+                let title = repo
+                    .conversation_titles_on(&tx, &[conv])?
+                    .remove(&conv)
+                    .unwrap_or_default();
+                repo.insert_on(
+                    &tx,
+                    &NewModLogEntry {
+                        at_utc: now,
+                        actor_user_id: Some(user_id),
+                        via: st.via.as_str().to_string(),
+                        action: "conv_open".to_string(),
+                        conversation_id: Some(conv),
+                        mode_id: Some(st.mode_id.clone()),
+                        detail_json: None,
+                    },
+                )?;
+                let participants = SqliteImRepository
+                    .mod_participants_on(&tx, conv)?
+                    .into_iter()
+                    .map(|p| ModParticipantDto {
+                        user_id: p.user_id,
+                        name: p.name,
+                        role: p.role,
+                        active: p.active,
+                    })
+                    .collect();
+                let (rows, has_more, _) = SqliteImRepository.foreign_history_page_on(
+                    &tx,
+                    conv,
+                    HistoryPointer::Last,
+                    LOG_PAGE_DEFAULT,
+                )?;
+                let messages = mod_messages_on(&tx, &store, rows)?;
+                tx.commit().map_err(map_rusqlite)?;
+                Ok(ModConversationOpenResponseDto {
+                    conversation: conv_row_dto(summary, title),
+                    participants,
+                    messages,
+                    has_more,
+                })
+            })
+            .await
+    }
+
+    /// ADM-04, D-05: страница чужой истории (прокрутка, догрузка, «Обновить»). Журнала нет;
+    /// срок режима продлевается (`Touch::Yes`, D-01); прочтения не двигаются.
+    pub async fn history(
+        &self,
+        caller: &Identity,
+        key: ModKey,
+        req: &ModHistoryRequestDto,
+    ) -> Result<ModHistoryResponseDto, AppError> {
+        authorize(caller, &Action::ModerateChat)?;
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let who = caller.clone();
+        let conv = req.conversation_id;
+        let limit = req
+            .limit
+            .unwrap_or(LOG_PAGE_DEFAULT)
+            .clamp(1, FOREIGN_PAGE_MAX);
+        let pointer = req
+            .before_seq
+            .map_or(HistoryPointer::Last, HistoryPointer::Before);
+        let registry = self.registry.clone();
+        let readers = self.readers.clone();
+        let store = self.store.clone();
+        let now = self.clock.unix_seconds();
+        tokio::task::spawn_blocking(move || {
+            let conn = readers.acquire();
+            im_ops::require_active_caller_on(&conn, user_id)?;
+            registry.require_mode(&who, &key, Touch::Yes, now)?;
+            let tx = conn.unchecked_transaction().map_err(map_rusqlite)?;
+            SqliteImRepository
+                .conversation_row_on(&tx, conv)?
+                .ok_or_else(|| not_found_conv(conv))?;
+            let (rows, has_more, _) =
+                SqliteImRepository.foreign_history_page_on(&tx, conv, pointer, limit)?;
+            Ok(ModHistoryResponseDto {
+                messages: mod_messages_on(&tx, &store, rows)?,
+                has_more,
+            })
+        })
+        .await
+        .map_err(|e| join_err("history", e))?
+    }
+
+    /// ADM-04: «Информация о сообщении» чужой беседы. Список «прочитали» строится по
+    /// участникам беседы (`im_members`), администратора-неучастника в нём нет
+    /// структурно: просмотр ничего не пишет в прочтения. Журнала нет (D-05), срок режима
+    /// продлевается.
+    pub async fn message_info(
+        &self,
+        caller: &Identity,
+        key: ModKey,
+        req: &MessageRefDto,
+    ) -> Result<ModMessageInfoResponseDto, AppError> {
+        authorize(caller, &Action::ModerateChat)?;
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let who = caller.clone();
+        let (conv, mid) = (req.conversation_id, req.message_id);
+        let registry = self.registry.clone();
+        let readers = self.readers.clone();
+        let now = self.clock.unix_seconds();
+        tokio::task::spawn_blocking(move || {
+            let conn = readers.acquire();
+            im_ops::require_active_caller_on(&conn, user_id)?;
+            registry.require_mode(&who, &key, Touch::Yes, now)?;
+            let tx = conn.unchecked_transaction().map_err(map_rusqlite)?;
+            let not_found = || AppError::NotFound {
+                entity: "im_message",
+                id: mid,
+            };
+            let row = SqliteImRepository
+                .get_message_on(&tx, mid)?
+                .ok_or_else(not_found)?;
+            if row.conversation_id != conv || row.kind != "text" || row.purged {
+                return Err(not_found());
+            }
+            let author_name = match row.author_user_id {
+                Some(a) => SqliteImRepository
+                    .user_names_on(&tx, &[a])?
+                    .remove(&a)
+                    .unwrap_or_default(),
+                None => String::new(),
+            };
+            let readers_all =
+                SqliteImRepository.message_readers_on(&tx, conv, row.seq, row.author_user_id)?;
+            let ids: Vec<i64> = readers_all.iter().map(|(i, _)| *i).collect();
+            let times = SqliteImRepository.read_times_on(&tx, conv, row.seq, &ids)?;
+            let mut reads: Vec<ModReadRowDto> = readers_all
+                .into_iter()
+                .map(|(user_id, name)| ModReadRowDto {
+                    read_at_utc: times.get(&user_id).copied().flatten(),
+                    user_id,
+                    name,
+                })
+                .collect();
+            reads.sort_by_key(|r| (r.read_at_utc.is_none(), r.read_at_utc));
+            Ok(ModMessageInfoResponseDto {
+                message_id: mid,
+                author_name,
+                created_at_utc: row.created_at_utc,
+                edited_at_utc: row.edited_at_utc,
+                reads,
+            })
+        })
+        .await
+        .map_err(|e| join_err("message_info", e))?
     }
 
     /// Закрытие режима по ключу системой: выход, потеря роли, отключение учётной записи

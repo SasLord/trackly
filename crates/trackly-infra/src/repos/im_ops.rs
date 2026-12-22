@@ -728,6 +728,28 @@ pub fn attachments_of_messages_on(
     rows.collect::<Result<Vec<_>, _>>().map_err(map_rusqlite)
 }
 
+/// Состояние файлов по id (только чтение): `(хеш содержимого, убран правкой)`.
+/// Id без строки в таблице в результате отсутствуют.
+pub fn attachment_state_on(
+    conn: &Connection,
+    ids: &[i64],
+) -> Result<std::collections::HashMap<i64, (String, bool)>, AppError> {
+    let mut out = std::collections::HashMap::new();
+    let mut st = conn
+        .prepare("SELECT content_hash, deleted_at_utc IS NOT NULL FROM attachments WHERE id = ?1")
+        .map_err(map_rusqlite)?;
+    for id in ids {
+        if let Some(v) = st
+            .query_row([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))
+            .optional()
+            .map_err(map_rusqlite)?
+        {
+            out.insert(*id, v);
+        }
+    }
+    Ok(out)
+}
+
 /// Id файлов, на которые ссылается документ сообщения (порядок первого появления).
 /// Невалидный или пустой документ (надгробие, системная строка) - без файлов.
 pub fn doc_attachment_ids(body_json: &str) -> Vec<i64> {

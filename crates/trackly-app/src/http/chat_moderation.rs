@@ -12,8 +12,10 @@ use trackly_core::error::AppError;
 use crate::context::AppCtx;
 use crate::dto::chat_moderation::{
     DeletedListRequestDto, DeletedListResponseDto, DeletedShowResponseDto, MessageRefDto,
-    ModActionResponseDto, ModLogListRequestDto, ModLogListResponseDto, ModeSetRequestDto,
-    ModeStateDto,
+    ModActionResponseDto, ModConversationOpenRequestDto, ModConversationOpenResponseDto,
+    ModConversationsListRequestDto, ModConversationsListResponseDto, ModHistoryRequestDto,
+    ModHistoryResponseDto, ModLogListRequestDto, ModLogListResponseDto, ModMessageInfoResponseDto,
+    ModeSetRequestDto, ModeStateDto,
 };
 use crate::error_axum::AppErrorResponse;
 use crate::http::auth::session_identity;
@@ -95,6 +97,46 @@ pub async fn handler_deleted_show(
     Ok(Json(ctx.chatmod.deleted_show(&who, key, &p).await?))
 }
 
+pub async fn handler_conversations_list(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<ModConversationsListRequestDto>,
+) -> Result<Json<ModConversationsListResponseDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    let key = session_key(&session)?;
+    Ok(Json(ctx.chatmod.conversations_list(&who, key, p).await?))
+}
+
+pub async fn handler_conversation_open(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<ModConversationOpenRequestDto>,
+) -> Result<Json<ModConversationOpenResponseDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    let key = session_key(&session)?;
+    Ok(Json(ctx.chatmod.conversation_open(&who, key, &p).await?))
+}
+
+pub async fn handler_history(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<ModHistoryRequestDto>,
+) -> Result<Json<ModHistoryResponseDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    let key = session_key(&session)?;
+    Ok(Json(ctx.chatmod.history(&who, key, &p).await?))
+}
+
+pub async fn handler_message_info(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<MessageRefDto>,
+) -> Result<Json<ModMessageInfoResponseDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    let key = session_key(&session)?;
+    Ok(Json(ctx.chatmod.message_info(&who, key, &p).await?))
+}
+
 pub fn router() -> Router<AppCtx> {
     Router::new()
         .route("/api/v1/chatmod_mode_get", post(handler_mode_get))
@@ -102,6 +144,16 @@ pub fn router() -> Router<AppCtx> {
         .route("/api/v1/chatmod_log_list", post(handler_log_list))
         .route("/api/v1/chatmod_deleted_list", post(handler_deleted_list))
         .route("/api/v1/chatmod_deleted_show", post(handler_deleted_show))
+        .route(
+            "/api/v1/chatmod_conversations_list",
+            post(handler_conversations_list),
+        )
+        .route(
+            "/api/v1/chatmod_conversation_open",
+            post(handler_conversation_open),
+        )
+        .route("/api/v1/chatmod_history", post(handler_history))
+        .route("/api/v1/chatmod_message_info", post(handler_message_info))
         .route("/api/v1/chatmod_message_purge", post(handler_message_purge))
         .route(
             "/api/v1/chatmod_message_delete",
