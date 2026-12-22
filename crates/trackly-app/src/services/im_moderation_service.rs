@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde_json::json;
 use trackly_core::auth::{authorize, Action, Identity, Role};
+use trackly_core::domain::im::{name_matches, PEOPLE_SEARCH_LIMIT_MAX};
 use trackly_core::error::AppError;
 use trackly_core::primitives::clock::Clock;
 use trackly_infra::db::{pools::ReaderPool, writer_worker::WriterHandle};
@@ -33,11 +34,14 @@ use super::im_hub::{ImHub, ImSignal};
 use crate::dto::chat_moderation::{
     ChatModMessageDto, DeletedListRequestDto, DeletedListResponseDto, DeletedRowDto,
     DeletedShowResponseDto, FileDownloadLogRequestDto, MessageRefDto, ModActionResponseDto,
-    ModAttachmentDto, ModConversationOpenRequestDto, ModConversationOpenResponseDto,
-    ModConversationRowDto, ModConversationsListRequestDto, ModConversationsListResponseDto,
-    ModHistoryRequestDto, ModHistoryResponseDto, ModLogListRequestDto, ModLogListResponseDto,
-    ModLogRowDto, ModMessageInfoResponseDto, ModParticipantDto, ModReadRowDto, ModRevisionDto,
-    ModRevisionsResponseDto, ModeStateDto, VIA_DESKTOP,
+    ModAttachmentDto, ModAuthorAssignRequestDto, ModConversationOpenRequestDto,
+    ModConversationOpenResponseDto, ModConversationRowDto, ModConversationsListRequestDto,
+    ModConversationsListResponseDto, ModHistoryRequestDto, ModHistoryResponseDto,
+    ModLogListRequestDto, ModLogListResponseDto, ModLogRowDto, ModMessageInfoResponseDto,
+    ModParticipantDto, ModPeopleSearchRequestDto, ModPeopleSearchResponseDto, ModPersonDto,
+    ModReadRowDto, ModRevisionDto, ModRevisionsResponseDto, ModRoomArchiveRequestDto,
+    ModRoomRowDto, ModRoomUnarchiveRequestDto, ModRoomsListRequestDto, ModRoomsListResponseDto,
+    ModeStateDto, VIA_DESKTOP,
 };
 
 /// Срок бездействия режима, секунды (D-01). Единственный источник срока в продакшене.
@@ -1113,6 +1117,223 @@ impl ImModerationService {
         })
         .await
         .map_err(|e| join_err("conversations_list", e))?
+    }
+
+    /// ADM-06, D-06: список комнат для управления. Режим расследования не нужен: в строке
+    /// ни одного текста сообщения. Порядок: активные, затем архив; внутри по названию.
+    /// Пагинация по 50 (потолок 200).
+    pub async fn rooms_list(
+        &self,
+        caller: &Identity,
+        req: ModRoomsListRequestDto,
+    ) -> Result<ModRoomsListResponseDto, AppError> {
+        authorize(caller, &Action::ModerateChat)?;
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let limit = req
+            .limit
+            .unwrap_or(LOG_PAGE_DEFAULT)
+            .clamp(1, FOREIGN_PAGE_MAX);
+        let offset = req.offset.unwrap_or(0).max(0);
+        let query = req
+            .query
+            .as_deref()
+            .map(str::trim)
+            .filter(|q| !q.is_empty())
+            .map(str::to_string);
+        let archived = match req.state.as_deref() {
+            Some("active") => Some(false),
+            Some("archived") => Some(true),
+            _ => None,
+        };
+        let readers = self.readers.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = readers.acquire();
+            im_ops::require_active_caller_on(&conn, user_id)?;
+            let tx = conn.unchecked_transaction().map_err(map_rusqlite)?;
+            let (rows, total) =
+                SqliteImRepository.rooms_all_on(&tx, query.as_deref(), archived, offset, limit)?;
+            let rows = rows
+                .into_iter()
+                .map(|r| ModRoomRowDto {
+                    conversation_id: r.id,
+                    title: r.title,
+                    no_author: r.author_name.is_none(),
+                    author_name: r.author_name,
+                    active_members: r.active_members,
+                    archived: r.archived,
+                })
+                .collect();
+            Ok(ModRoomsListResponseDto { rows, total })
+        })
+        .await
+        .map_err(|e| join_err("rooms_list", e))?
+    }
+
+    /// ADM-06, D-15: поиск людей для назначения Автора. Правила отбора общие с обычным
+    /// поиском людей чата (`active_users_on`); текущий Автор комнаты в выдачу не входит.
+    pub async fn people_search(
+        &self,
+        caller: &Identity,
+        req: ModPeopleSearchRequestDto,
+    ) -> Result<ModPeopleSearchResponseDto, AppError> {
+        authorize(caller, &Action::ModerateChat)?;
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let conv = req.conversation_id;
+        let query = req.query;
+        let readers = self.readers.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = readers.acquire();
+            im_ops::require_active_caller_on(&conn, user_id)?;
+            let repo = SqliteImRepository;
+            let tx = conn.unchecked_transaction().map_err(map_rusqlite)?;
+            let author = repo.active_author_id_on(&tx, conv)?;
+            let members = repo.active_member_ids_on(&tx, conv)?;
+            // Администратор не участник поиска «себя»: исключения по id нет, id 0 не существует.
+            let all = repo.active_users_on(&tx, 0)?;
+            let people = all
+                .into_iter()
+                .filter(|(id, name)| Some(*id) != author && name_matches(name, &query))
+                .take(PEOPLE_SEARCH_LIMIT_MAX as usize)
+                .map(|(id, name)| ModPersonDto {
+                    user_id: id,
+                    name,
+                    is_member: members.contains(&id),
+                })
+                .collect();
+            Ok(ModPeopleSearchResponseDto { people })
+        })
+        .await
+        .map_err(|e| join_err("people_search", e))?
+    }
+
+    /// ADM-06, D-15: назначение Автора любому активному пользователю. Режим не нужен
+    /// (D-17); журнал `author_assign` - в той же транзакции.
+    pub async fn author_assign(
+        &self,
+        caller: &Identity,
+        key: ModKey,
+        req: &ModAuthorAssignRequestDto,
+    ) -> Result<ModActionResponseDto, AppError> {
+        authorize(caller, &Action::ModerateChat)?;
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let (conv, target) = (req.conversation_id, req.author_user_id);
+        let repo = self.repo.clone();
+        let now = self.clock.unix_seconds();
+        let via = key.via();
+        let effect = self
+            .writer
+            .execute(move |conn| {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                im_ops::require_active_caller_on(&tx, user_id)?;
+                let effect = im_ops::assign_author_on(&tx, user_id, conv, target, now)?;
+                repo.insert_on(
+                    &tx,
+                    &NewModLogEntry {
+                        at_utc: now,
+                        actor_user_id: Some(user_id),
+                        via: via.as_str().to_string(),
+                        action: "author_assign".to_string(),
+                        conversation_id: Some(conv),
+                        mode_id: None,
+                        detail_json: Some(json!({ "target_user_id": target })),
+                    },
+                )?;
+                tx.commit().map_err(map_rusqlite)?;
+                Ok(effect)
+            })
+            .await?;
+        self.publish_effect(&effect);
+        Ok(ModActionResponseDto { changed: true })
+    }
+
+    /// ADM-06: перенос комнаты в архив; журнал `room_archive` в той же транзакции.
+    pub async fn room_archive(
+        &self,
+        caller: &Identity,
+        key: ModKey,
+        req: &ModRoomArchiveRequestDto,
+    ) -> Result<ModActionResponseDto, AppError> {
+        authorize(caller, &Action::ModerateChat)?;
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let conv = req.conversation_id;
+        let repo = self.repo.clone();
+        let now = self.clock.unix_seconds();
+        let via = key.via();
+        let effect = self
+            .writer
+            .execute(move |conn| {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                im_ops::require_active_caller_on(&tx, user_id)?;
+                let effect = im_ops::archive_room_on(&tx, user_id, conv, now)?;
+                repo.insert_on(
+                    &tx,
+                    &NewModLogEntry {
+                        at_utc: now,
+                        actor_user_id: Some(user_id),
+                        via: via.as_str().to_string(),
+                        action: "room_archive".to_string(),
+                        conversation_id: Some(conv),
+                        mode_id: None,
+                        detail_json: None,
+                    },
+                )?;
+                tx.commit().map_err(map_rusqlite)?;
+                Ok(effect)
+            })
+            .await?;
+        self.publish_effect(&effect);
+        Ok(ModActionResponseDto { changed: true })
+    }
+
+    /// ADM-06, D-16: возврат из архива. У комнаты без действующего Автора нужен
+    /// `authorUserId` (иначе `AUTHOR_REQUIRED`, ничего не меняется); журнал
+    /// `room_unarchive` - в той же транзакции.
+    pub async fn room_unarchive(
+        &self,
+        caller: &Identity,
+        key: ModKey,
+        req: &ModRoomUnarchiveRequestDto,
+    ) -> Result<ModActionResponseDto, AppError> {
+        authorize(caller, &Action::ModerateChat)?;
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let (conv, author) = (req.conversation_id, req.author_user_id);
+        let repo = self.repo.clone();
+        let now = self.clock.unix_seconds();
+        let via = key.via();
+        let effect = self
+            .writer
+            .execute(move |conn| {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                im_ops::require_active_caller_on(&tx, user_id)?;
+                let effect = im_ops::unarchive_room_on(&tx, user_id, conv, author, now)?;
+                repo.insert_on(
+                    &tx,
+                    &NewModLogEntry {
+                        at_utc: now,
+                        actor_user_id: Some(user_id),
+                        via: via.as_str().to_string(),
+                        action: "room_unarchive".to_string(),
+                        conversation_id: Some(conv),
+                        mode_id: None,
+                        detail_json: author.map(|a| json!({ "target_user_id": a })),
+                    },
+                )?;
+                tx.commit().map_err(map_rusqlite)?;
+                Ok(effect)
+            })
+            .await?;
+        self.publish_effect(&effect);
+        Ok(ModActionResponseDto { changed: true })
     }
 
     /// ADM-04, D-05: «Открыть беседу» - одно нажатие, одна запись `conv_open` в той же

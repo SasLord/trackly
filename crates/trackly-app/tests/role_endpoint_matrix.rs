@@ -8078,3 +8078,126 @@ async fn chatmod_file_download_log_role_matrix() {
     .await
     .expect("chatmod_file_download_log_role_matrix exceeded 60s");
 }
+
+/// Фаза 52 (ADM-06): список комнат, поиск людей, назначение Автора, архив и возврат
+/// закрыты ролью Admin. Режим расследования не нужен: администратор получает 200 сразу.
+async fn chatmod_rooms_role_matrix(name: &'static str) {
+    use trackly_app::dto::chat_moderation::ModRoomArchiveRequestDto;
+    use trackly_app::services::im_moderation_service::ModKey;
+    let env = gt_env().await;
+    let author = env.employee.clone();
+    let peer = env.manager.user_id.expect("manager id");
+    let conv = env
+        .ctx
+        .im
+        .room_create(&author, "Отдел снабжения", &[peer])
+        .await
+        .expect("room")
+        .id;
+    if name == "chatmod_room_unarchive" {
+        env.ctx
+            .chatmod
+            .room_archive(
+                &env.admin,
+                ModKey::Desktop,
+                &ModRoomArchiveRequestDto {
+                    conversation_id: conv,
+                },
+            )
+            .await
+            .expect("archive before unarchive");
+    }
+    let (payload, field) = match name {
+        "chatmod_rooms_list" => (json!({}), "rows"),
+        "chatmod_people_search" => (json!({ "conversationId": conv, "query": "" }), "people"),
+        "chatmod_author_assign" => (
+            json!({ "conversationId": conv, "authorUserId": peer }),
+            "changed",
+        ),
+        _ => (json!({ "conversationId": conv }), "changed"),
+    };
+    let (status, _) = post_with_cookie_json(
+        gt_app(&env.ctx),
+        &format!("/api/v1/{name}"),
+        payload.clone(),
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "без сессии → {name} → ожидался 401, получен {status}"
+    );
+    for (who, cookie) in [
+        ("employee", &env.employee_cookie),
+        ("manager", &env.manager_cookie),
+    ] {
+        let (status, body) = gt_post(&env, cookie, name, payload.clone()).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "{who} → {name} → ожидался 403, получен {status} ({body})"
+        );
+    }
+    let (status, body) = gt_post(&env, &env.admin_cookie, name, payload).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "admin → {name} → ожидался 200, получен {status} ({body})"
+    );
+    assert!(
+        body.get(field).is_some(),
+        "admin → {name}: в ответе нет поля {field} (spa_fallback вместо роута?): {body}"
+    );
+    env.ctx.shutdown.cancel();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn chatmod_rooms_list_role_matrix() {
+    tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        chatmod_rooms_role_matrix("chatmod_rooms_list"),
+    )
+    .await
+    .expect("chatmod_rooms_list_role_matrix exceeded 60s");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn chatmod_people_search_role_matrix() {
+    tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        chatmod_rooms_role_matrix("chatmod_people_search"),
+    )
+    .await
+    .expect("chatmod_people_search_role_matrix exceeded 60s");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn chatmod_author_assign_role_matrix() {
+    tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        chatmod_rooms_role_matrix("chatmod_author_assign"),
+    )
+    .await
+    .expect("chatmod_author_assign_role_matrix exceeded 60s");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn chatmod_room_archive_role_matrix() {
+    tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        chatmod_rooms_role_matrix("chatmod_room_archive"),
+    )
+    .await
+    .expect("chatmod_room_archive_role_matrix exceeded 60s");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn chatmod_room_unarchive_role_matrix() {
+    tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        chatmod_rooms_role_matrix("chatmod_room_unarchive"),
+    )
+    .await
+    .expect("chatmod_room_unarchive_role_matrix exceeded 60s");
+}

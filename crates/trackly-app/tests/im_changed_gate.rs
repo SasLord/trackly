@@ -86,9 +86,24 @@ const VERDICTS_MOD: &[(&str, bool, &str)] = &[
         false,
         "скачивание файла чужой беседы: только запись file_download в журнал в той же транзакции, сигнала нет, имя файла в журнал не пишется",
     ),
+    (
+        "author_assign",
+        true,
+        "назначение Автора администратором: системные строки и смена ролей, сигнал im_changed активным членам после коммита; режим не нужен (D-17)",
+    ),
+    (
+        "room_archive",
+        true,
+        "перенос комнаты в архив: системная строка, сигнал im_changed членам после коммита; режим не нужен (D-17)",
+    ),
+    (
+        "room_unarchive",
+        true,
+        "возврат комнаты из архива (с Автором или без): сигнал im_changed активным членам после коммита; режим не нужен (D-17)",
+    ),
 ];
 /// Сколько функций модерации публикуют; поднимается планами 07 и 17.
-const PUBLISHING_MOD: usize = 2;
+const PUBLISHING_MOD: usize = 5;
 const REPO: &str = "../trackly-infra/src/repos/im_sqlite.rs";
 
 /// Функция -> (публикует `im_changed` после писателя, причина).
@@ -261,6 +276,24 @@ const OPS_CALL_SITES: &[(&str, &str)] = &[
     (
         "trackly-app/src/services/im_moderation_service.rs",
         "message_purge",
+    ),
+    (
+        "trackly-app/src/services/im_moderation_service.rs",
+        "author_assign",
+    ),
+    (
+        "trackly-app/src/services/im_moderation_service.rs",
+        "room_archive",
+    ),
+    // room_unarchive: подстрока `archive_room_on(` совпадает и внутри `unarchive_room_on(`,
+    // поэтому один вызов считается дважды - по записи на совпадение (как draft_put).
+    (
+        "trackly-app/src/services/im_moderation_service.rs",
+        "room_unarchive",
+    ),
+    (
+        "trackly-app/src/services/im_moderation_service.rs",
+        "room_unarchive",
     ),
     ("trackly-app/src/services/auth.rs", "update_user"),
     ("trackly-app/src/services/auth.rs", "delete_user"),

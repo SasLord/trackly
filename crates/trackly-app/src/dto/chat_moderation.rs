@@ -335,6 +335,9 @@ pub struct ModFileDownloadLogRequestDto {
 pub struct ModRoomsListRequestDto {
     #[serde(default)]
     pub query: Option<String>,
+    /// Фильтр «Состояние»: `active` - активные, `archived` - в архиве; иначе все.
+    #[serde(default)]
+    pub state: Option<String>,
     #[serde(default)]
     pub offset: Option<i64>,
     #[serde(default)]

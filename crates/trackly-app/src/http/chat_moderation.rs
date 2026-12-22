@@ -12,11 +12,13 @@ use trackly_core::error::AppError;
 use crate::context::AppCtx;
 use crate::dto::chat_moderation::{
     DeletedListRequestDto, DeletedListResponseDto, DeletedShowResponseDto,
-    FileDownloadLogRequestDto, MessageRefDto, ModActionResponseDto, ModConversationOpenRequestDto,
-    ModConversationOpenResponseDto, ModConversationsListRequestDto,
+    FileDownloadLogRequestDto, MessageRefDto, ModActionResponseDto, ModAuthorAssignRequestDto,
+    ModConversationOpenRequestDto, ModConversationOpenResponseDto, ModConversationsListRequestDto,
     ModConversationsListResponseDto, ModHistoryRequestDto, ModHistoryResponseDto,
     ModLogListRequestDto, ModLogListResponseDto, ModMessageInfoResponseDto,
-    ModRevisionsResponseDto, ModeSetRequestDto, ModeStateDto,
+    ModPeopleSearchRequestDto, ModPeopleSearchResponseDto, ModRevisionsResponseDto,
+    ModRoomArchiveRequestDto, ModRoomUnarchiveRequestDto, ModRoomsListRequestDto,
+    ModRoomsListResponseDto, ModeSetRequestDto, ModeStateDto,
 };
 use crate::error_axum::AppErrorResponse;
 use crate::http::auth::session_identity;
@@ -158,6 +160,54 @@ pub async fn handler_file_download_log(
     Ok(Json(ctx.chatmod.file_download_log(&who, key, &p).await?))
 }
 
+pub async fn handler_rooms_list(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<ModRoomsListRequestDto>,
+) -> Result<Json<ModRoomsListResponseDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    Ok(Json(ctx.chatmod.rooms_list(&who, p).await?))
+}
+
+pub async fn handler_people_search(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<ModPeopleSearchRequestDto>,
+) -> Result<Json<ModPeopleSearchResponseDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    Ok(Json(ctx.chatmod.people_search(&who, p).await?))
+}
+
+pub async fn handler_author_assign(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<ModAuthorAssignRequestDto>,
+) -> Result<Json<ModActionResponseDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    let key = session_key(&session)?;
+    Ok(Json(ctx.chatmod.author_assign(&who, key, &p).await?))
+}
+
+pub async fn handler_room_archive(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<ModRoomArchiveRequestDto>,
+) -> Result<Json<ModActionResponseDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    let key = session_key(&session)?;
+    Ok(Json(ctx.chatmod.room_archive(&who, key, &p).await?))
+}
+
+pub async fn handler_room_unarchive(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<ModRoomUnarchiveRequestDto>,
+) -> Result<Json<ModActionResponseDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    let key = session_key(&session)?;
+    Ok(Json(ctx.chatmod.room_unarchive(&who, key, &p).await?))
+}
+
 pub fn router() -> Router<AppCtx> {
     Router::new()
         .route("/api/v1/chatmod_mode_get", post(handler_mode_get))
@@ -179,6 +229,14 @@ pub fn router() -> Router<AppCtx> {
         .route(
             "/api/v1/chatmod_file_download_log",
             post(handler_file_download_log),
+        )
+        .route("/api/v1/chatmod_rooms_list", post(handler_rooms_list))
+        .route("/api/v1/chatmod_people_search", post(handler_people_search))
+        .route("/api/v1/chatmod_author_assign", post(handler_author_assign))
+        .route("/api/v1/chatmod_room_archive", post(handler_room_archive))
+        .route(
+            "/api/v1/chatmod_room_unarchive",
+            post(handler_room_unarchive),
         )
         .route("/api/v1/chatmod_message_purge", post(handler_message_purge))
         .route(

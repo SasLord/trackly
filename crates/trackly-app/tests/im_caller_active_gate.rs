@@ -71,9 +71,14 @@ const CALLER_FNS_MOD: &[&str] = &[
     "message_info",
     "revisions",
     "file_download_log",
+    "rooms_list",
+    "people_search",
+    "author_assign",
+    "room_archive",
+    "room_unarchive",
 ];
-const TOTAL_MOD: usize = 15;
-const CHECKED_MOD: usize = 14;
+const TOTAL_MOD: usize = 20;
+const CHECKED_MOD: usize = 19;
 /// (функция, причина, делегат): системные функции без caller сюда не входят — у них нет `caller`.
 /// Закрытие режима по таймауту/выходу/рестарту (close_key, sweep, restore_unpaired) — системный
 /// вызов без caller; вердикт «публикация false» записывается в im_changed_gate (VERDICTS_MOD).

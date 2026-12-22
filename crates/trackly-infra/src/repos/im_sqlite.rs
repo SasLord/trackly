@@ -1892,6 +1892,18 @@ pub struct ModConversationRow {
     pub rest_count: i64,
 }
 
+/// Строка списка комнат администратора (Фаза 52, ADM-06): без текстов сообщений.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModRoomRow {
+    pub id: i64,
+    pub title: String,
+    /// ФИО действующего Автора; `None` - у комнаты нет действующего Автора.
+    pub author_name: Option<String>,
+    /// Действующие участники без системной записи.
+    pub active_members: i64,
+    pub archived: bool,
+}
+
 /// Участник беседы для администратора.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModParticipantRow {
@@ -1947,6 +1959,74 @@ impl SqliteImRepository {
             .map_err(map_rusqlite)?;
         let rows = self.mod_conv_rows_on(conn, admin_id, &like, None, offset.max(0), limit)?;
         Ok((rows, total))
+    }
+
+    /// Список комнат для управления (ADM-06): активные, затем архив; внутри по названию.
+    /// `archived`: `None` - все, `Some(false)` - активные, `Some(true)` - в архиве.
+    /// Поиск - по названию (регистр и `ё = е` не различаются). Только чтение.
+    pub fn rooms_all_on(
+        &self,
+        conn: &Connection,
+        query: Option<&str>,
+        archived: Option<bool>,
+        offset: i64,
+        limit: i64,
+    ) -> Result<(Vec<ModRoomRow>, i64), AppError> {
+        const FILTER: &str = "c.kind = 'room' \
+            AND (?1 IS NULL OR tr_fold(c.title) LIKE ?1 ESCAPE '\\') \
+            AND (?2 IS NULL OR (c.archived_at_utc IS NOT NULL) = ?2)";
+        let like = query.map(like_of);
+        let total: i64 = conn
+            .query_row(
+                &format!("SELECT COUNT(*) FROM im_conversations c WHERE {FILTER}"),
+                params![like, archived],
+                |r| r.get(0),
+            )
+            .map_err(map_rusqlite)?;
+        let mut st = conn
+            .prepare(&format!(
+                "SELECT c.id, COALESCE(c.title, ''), c.archived_at_utc IS NOT NULL, \
+                        (SELECT u.full_name FROM im_members m JOIN users u ON u.id = m.user_id \
+                          WHERE m.conversation_id = c.id AND m.role = 'creator' \
+                            AND m.left_at_utc IS NULL), \
+                        (SELECT COUNT(*) FROM im_members m JOIN users u ON u.id = m.user_id \
+                          WHERE m.conversation_id = c.id AND m.left_at_utc IS NULL \
+                            AND u.is_system = 0) \
+                   FROM im_conversations c WHERE {FILTER} \
+                  ORDER BY (c.archived_at_utc IS NOT NULL), tr_fold(COALESCE(c.title, '')), c.id \
+                  LIMIT ?3 OFFSET ?4"
+            ))
+            .map_err(map_rusqlite)?;
+        let rows = st
+            .query_map(params![like, archived, limit, offset.max(0)], |r| {
+                Ok(ModRoomRow {
+                    id: r.get(0)?,
+                    title: r.get(1)?,
+                    archived: r.get(2)?,
+                    author_name: r.get(3)?,
+                    active_members: r.get(4)?,
+                })
+            })
+            .map_err(map_rusqlite)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(map_rusqlite)?;
+        Ok((rows, total))
+    }
+
+    /// Действующий Автор комнаты (роль `creator`, не вышел).
+    pub fn active_author_id_on(
+        &self,
+        conn: &Connection,
+        conversation_id: i64,
+    ) -> Result<Option<i64>, AppError> {
+        conn.query_row(
+            "SELECT user_id FROM im_members WHERE conversation_id = ?1 \
+             AND role = 'creator' AND left_at_utc IS NULL",
+            [conversation_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(map_rusqlite)
     }
 
     /// Сводка одной беседы в том же виде, что строка списка.
