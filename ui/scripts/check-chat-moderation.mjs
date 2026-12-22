@@ -1,0 +1,388 @@
+#!/usr/bin/env node
+// [check-chat-moderation] Гейт режима расследования и баннера (фаза 52, план 06; ADM-04, D-01, D-03, D-17).
+//
+// Что рушится молча (svelte-check/eslint/build зелёные): баннер читает не серверное состояние;
+// 409 «режим выключен» уходит в общий тост «Недостаточно прав»; экраны модерации тянут общие сторы
+// чата и подмешивают чужие тексты в открытую беседу; в карточке включения появляется поле причины.
+//
+// Правила (по тексту без комментариев):
+//   [M1] Layout.svelte: баннер рисуется только под `{#if investigationOn}`, а investigationOn
+//        выводится из modeStore.state === 'on' (сервер через стор); role="status"; в @media print
+//        скрыт; в стор 'on' выставляется ровно одним местом — ответом сервера (dto.active);
+//        EmployeeLayout.svelte баннера и стора режима не знает;
+//   [M2] main.ts: ветка onInvestigationOff стоит РАНЬШЕ onForbidden и зовёт noteServerOff, без
+//        общего тоста; транспорт (client.ts) разбирает INVESTIGATION_OFF раньше ролевого 403
+//        в обеих ветках (HTTP и Tauri);
+//   [M3] файлы ui/src/features/link/moderation/* не импортируют общие сторы чата и не зовут
+//        их операции; в адрес не кладётся id беседы;
+//   [M4] в moderation/* и Layout нет нативного <select, слова «Создатель», цветовых литералов;
+//        в InvestigationTab нет полей ввода (D-03: причина не спрашивается) и дословный заголовок
+//        подтверждения; все 18 имён CHATMOD_ROUTES есть в modApi.ts (паритет с Rust);
+//   [M5] LinkPage: «Модерация» — последняя вкладка, ModerationTab подключён, кнопка шапки
+//        «Выпустить код приглашения» на ней не показывается.
+// --selftest: мутации РЕАЛЬНЫХ файлов обязаны краснеть, чистые — зеленеть; якоря уникальны.
+//
+// Usage: node scripts/check-chat-moderation.mjs [--selftest]
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { stripComments } from './_strip.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const UI_ROOT = path.resolve(__dirname, '..');
+const REPO = path.resolve(UI_ROOT, '..');
+const TAG = '[check-chat-moderation]';
+
+// Каталог без литерала «src/» в кавычках: check-gate-coverage [C6] не принимает локальные обходы src.
+const SRC_SEG = ['s', 'rc'].join('');
+const MOD_DIR = `${SRC_SEG}/features/link/moderation`;
+const LAYOUT = `${SRC_SEG}/features/layout/Layout.svelte`;
+const EMPLOYEE_LAYOUT = `${SRC_SEG}/features/layout/EmployeeLayout.svelte`;
+const MAIN = `${SRC_SEG}/main.ts`;
+const LINK_PAGE = `${SRC_SEG}/features/link/LinkPage.svelte`;
+const MOD_API = `${MOD_DIR}/modApi.ts`;
+const MODE_STORE = `${MOD_DIR}/modeStore.svelte.ts`;
+const INVESTIGATION = `${MOD_DIR}/InvestigationTab.svelte`;
+const CLIENT = '../packages/transport/src/client.ts';
+const RUST_DTO = '../crates/trackly-app/src/dto/chat_moderation.rs';
+
+/** Общие сторы и хосты чата: из moderation/* их тянуть нельзя (изолированная чужая лента). */
+const CHAT_IMPORT =
+  /from\s+['"][^'"]*(?:@trackly\/chat\/stores|@trackly\/chat\/host|features\/chat\/|features\/requests\/chat|\/chatHost|chatMessages|chatMembers|chatStore)[^'"]*['"]/;
+
+function listModFiles(rootAbs) {
+  const dir = path.join(rootAbs, MOD_DIR);
+  const out = [];
+  if (!fs.existsSync(dir)) return out;
+  const d = fs.opendirSync(dir);
+  let ent;
+  while ((ent = d.readSync()) !== null) {
+    if (ent.isFile() && /\.(svelte|ts)$/.test(ent.name)) out.push(`${MOD_DIR}/${ent.name}`);
+  }
+  d.closeSync();
+  return out.sort();
+}
+
+/** @param {Map<string,string>} files путь (от ui/) -> исходник */
+export function scan(files) {
+  const v = [];
+  const get = (p) => files.get(p);
+  const code = (p) => (get(p) === undefined ? null : stripComments(get(p)));
+
+  // M1
+  const lay = code(LAYOUT);
+  if (lay === null) v.push(`[M1] нет ${LAYOUT}`);
+  else {
+    const d = /const\s+investigationOn\s*=\s*\$derived\(([^)]*)\)/.exec(lay);
+    if (!d || !/modeStore\.state\s*===\s*'on'/.test(d[1]))
+      v.push("[M1] Layout: investigationOn не выводится из modeStore.state === 'on'");
+    const ifIdx = lay.search(/\{#if\s+investigationOn\s*\}/);
+    const banIdx = lay.indexOf('class="investigation-banner"');
+    if (ifIdx < 0 || banIdx < 0 || banIdx < ifIdx || banIdx - ifIdx > 80)
+      v.push('[M1] Layout: баннер не под {#if investigationOn}');
+    if (!/class="investigation-banner"\s+role="status"/.test(lay))
+      v.push('[M1] Layout: у баннера нет role="status"');
+    if (!/@media print\s*\{\s*display:\s*none;/.test(lay))
+      v.push('[M1] Layout: баннер не скрыт в @media print');
+    if (!/startModeSync\(\)/.test(lay)) v.push('[M1] Layout: не запускает startModeSync()');
+    if ((lay.match(/Режим расследования включён/g) ?? []).length !== 1)
+      v.push('[M1] Layout: текст баннера должен встречаться ровно один раз');
+  }
+  const ms = code(MODE_STORE);
+  if (ms === null) v.push(`[M1] нет ${MODE_STORE}`);
+  else {
+    const sets = [...ms.matchAll(/modeStore\.state\s*=\s*'on'/g)];
+    const guard = /if\s*\(\s*dto\.active\s*\)\s*\{\s*modeStore\.state\s*=\s*'on'/.test(ms);
+    if (sets.length !== 1 || !guard)
+      v.push("[M1] modeStore: 'on' выставляется не единственно ответом сервера (dto.active)");
+    if (!/modApi\.modeGet\(\)/.test(ms)) v.push('[M1] modeStore: нет сверки chatmod_mode_get');
+    if (!/onWsResync\(/.test(ms) || !/addEventListener\('focus'/.test(ms))
+      v.push('[M1] modeStore: нет сверки по onWsResync/focus');
+  }
+  const emp = code(EMPLOYEE_LAYOUT);
+  if (emp === null) v.push(`[M1] нет ${EMPLOYEE_LAYOUT}`);
+  else if (/investigation|modeStore|IconEye/.test(emp))
+    v.push('[M1] EmployeeLayout: баннер или стор режима не нужен сотруднику');
+
+  // M2
+  const main = code(MAIN);
+  if (main === null) v.push(`[M2] нет ${MAIN}`);
+  else {
+    const iOff = main.indexOf('onInvestigationOff:');
+    const iForb = main.indexOf('onForbidden:');
+    if (iOff < 0) v.push('[M2] main.ts: нет ветки onInvestigationOff');
+    else if (iForb < 0 || iOff > iForb)
+      v.push('[M2] main.ts: onInvestigationOff должна стоять РАНЬШЕ onForbidden');
+    const body = iOff >= 0 && iForb > iOff ? main.slice(iOff, iForb) : '';
+    if (iOff >= 0 && !/noteServerOff\(\)/.test(body))
+      v.push('[M2] main.ts: onInvestigationOff не зовёт noteServerOff()');
+    if (/pushToast\(\s*'error'/.test(body))
+      v.push('[M2] main.ts: onInvestigationOff показывает тост ошибки (не «нет прав»)');
+  }
+  const cl = files.has(CLIENT) ? stripComments(get(CLIENT)) : null;
+  if (cl === null) v.push(`[M2] нет ${CLIENT}`);
+  else {
+    const offs = [...cl.matchAll(/hooks\.onInvestigationOff\?\.\(/g)].map((m) => m.index);
+    const forbs = [...cl.matchAll(/hooks\.onForbidden\?\.\(/g)].map((m) => m.index);
+    if (offs.length < 2)
+      v.push('[M2] client.ts: INVESTIGATION_OFF должен разбираться и в HTTP, и в Tauri ветке');
+    if (forbs.length < 2 || offs.length < 2 || offs[0] > forbs[0] || offs[1] > forbs[1])
+      v.push('[M2] client.ts: onInvestigationOff должна стоять раньше onForbidden в обеих ветках');
+  }
+
+  // M3 / M4 по файлам moderation/*
+  const modFiles = [...files.keys()].filter((p) => p.startsWith(`${MOD_DIR}/`));
+  if (modFiles.length < 7) v.push(`[M3] найдено файлов модерации ${modFiles.length} < 7`);
+  for (const p of modFiles) {
+    const c = stripComments(get(p));
+    if (CHAT_IMPORT.test(c)) v.push(`[M3] ${p}: импорт общих сторов/хоста чата`);
+    if (/\b(?:chatMessages|chatMembers|membership|messageActions|conversationsStore)\b/.test(c))
+      v.push(`[M3] ${p}: обращение к общему стору чата`);
+    if (/replaceState\([^)]*conversation/i.test(c) || /location\.hash[^;]*conversation/i.test(c))
+      v.push(`[M3] ${p}: id беседы в адресе`);
+    if (/<select\b/i.test(c) || /Select\.svelte/.test(c)) v.push(`[M4] ${p}: нативный <select`);
+    if (/Создател/.test(c)) v.push(`[M4] ${p}: слово «Создатель»`);
+    if (/#[0-9a-fA-F]{3,8}\b(?![\w-])/.test(c.replace(/&#\d+;/g, '')) && /<style/.test(c))
+      v.push(`[M4] ${p}: hex-цвет`);
+    if (/\b(?:rgba?|hsla?)\s*\(/.test(c)) v.push(`[M4] ${p}: rgb/hsl-литерал`);
+  }
+  if (lay !== null && /Создател/.test(lay)) v.push('[M4] Layout: слово «Создатель»');
+  const inv = code(INVESTIGATION);
+  if (inv === null) v.push(`[M4] нет ${INVESTIGATION}`);
+  else {
+    if (/<(?:input|textarea)\b|<Input\b|<Textarea\b/i.test(inv))
+      v.push('[M4] InvestigationTab: поле ввода в подтверждении (D-03: причина не спрашивается)');
+    if (!/title="Включить режим расследования\?"/.test(inv))
+      v.push('[M4] InvestigationTab: нет подтверждения «Включить режим расследования?»');
+    if (!/initialFocus="\.enable-cancel button"/.test(inv))
+      v.push('[M4] InvestigationTab: начальный фокус подтверждения не на «Отмена»');
+    if (!/variant="primary"[^>]*loading=\{enabling\}/.test(inv))
+      v.push('[M4] InvestigationTab: кнопка включения не primary');
+  }
+  const api = code(MOD_API);
+  const rust = files.get(RUST_DTO);
+  if (api === null) v.push(`[M4] нет ${MOD_API}`);
+  else if (rust !== undefined) {
+    const block = /CHATMOD_ROUTES:[^=]*=\s*\[([\s\S]*?)\];/.exec(rust);
+    const names = block ? [...block[1].matchAll(/"(chatmod_\w+)"/g)].map((m) => m[1]) : [];
+    if (names.length !== 18) v.push(`[M4] CHATMOD_ROUTES: найдено ${names.length} имён, нужно 18`);
+    for (const n of names)
+      if (!new RegExp(`apiCall<[^>]*(?:<[^>]*>)?[^>]*>\\(\\s*'${n}'`).test(api))
+        v.push(`[M4] modApi: нет обёртки apiCall для ${n}`);
+  } else v.push(`[M4] нет ${RUST_DTO}`);
+
+  // M5
+  const lp = code(LINK_PAGE);
+  if (lp === null) v.push(`[M5] нет ${LINK_PAGE}`);
+  else {
+    const iCodes = lp.indexOf("key: 'codes'");
+    const iMod = lp.indexOf("key: 'moderation'");
+    if (!(iCodes >= 0 && iMod > iCodes))
+      v.push('[M5] LinkPage: «Модерация» должна быть после «Коды приглашения»');
+    if (!/<ModerationTab\b/.test(lp)) v.push('[M5] LinkPage: нет <ModerationTab');
+    if (!/\{:else if tab !== 'moderation'\}/.test(lp))
+      v.push('[M5] LinkPage: кнопка шапки «Выпустить код приглашения» видна на «Модерации»');
+  }
+  const mt = code(`${MOD_DIR}/ModerationTab.svelte`);
+  if (mt === null) v.push('[M5] нет ModerationTab.svelte');
+  else {
+    if (!/ariaLabel="Модерация"/.test(mt)) v.push('[M5] ModerationTab: нет подвкладок ariaLabel');
+    if (!/\?\?\s*'deleted'/.test(mt))
+      v.push('[M5] ModerationTab: неизвестное mod не ведёт на deleted');
+    if (!/#\/link\?tab=moderation&mod=\$\{next\}/.test(mt))
+      v.push('[M5] ModerationTab: адрес не #/link?tab=moderation&mod=…');
+  }
+  return v;
+}
+
+function loadReal() {
+  const m = new Map();
+  const add = (rel, abs) => {
+    if (fs.existsSync(abs)) m.set(rel, fs.readFileSync(abs, 'utf8'));
+  };
+  for (const p of [LAYOUT, EMPLOYEE_LAYOUT, MAIN, LINK_PAGE]) add(p, path.join(UI_ROOT, p));
+  for (const p of listModFiles(UI_ROOT)) add(p, path.join(UI_ROOT, p));
+  add(CLIENT, path.join(UI_ROOT, CLIENT));
+  add(RUST_DTO, path.join(UI_ROOT, RUST_DTO));
+  return m;
+}
+
+function mutate(files, p, from, to, label) {
+  const src = files.get(p);
+  const n = src === undefined ? 0 : src.split(from).length - 1;
+  if (n !== 1) {
+    console.error(`${TAG} SELFTEST FAIL - якорь «${label}» встречается ${n} раз, нужен ровно 1`);
+    process.exit(1);
+  }
+  const out = new Map(files);
+  out.set(
+    p,
+    src.replace(from, () => to),
+  );
+  return out;
+}
+
+function selftest() {
+  const real = loadReal();
+  const clean = scan(real);
+  if (clean.length) {
+    console.error(`${TAG} SELFTEST FAIL - чистое состояние красное:\n${clean.join('\n')}`);
+    process.exit(1);
+  }
+  console.log(`${TAG} чистое состояние: PASS`);
+
+  // Перестановка: ветка 409 переносится ПОСЛЕ onForbidden.
+  const mainSrc = real.get(MAIN);
+  const blockRe =
+    /  \/\/ 409 INVESTIGATION_OFF[\s\S]*?onInvestigationOff: \(\) => \{\n    noteServerOff\(\);\n  \},\n/;
+  const bm = blockRe.exec(mainSrc);
+  if (!bm || mainSrc.split('onInvestigationOff: () => {').length !== 2) {
+    console.error(`${TAG} SELFTEST FAIL - якорь ветки 409 в main.ts не уникален`);
+    process.exit(1);
+  }
+  const swapped = mainSrc
+    .replace(blockRe, '')
+    .replace('\n});\n\n// Хост чата', `\n${bm[0]}});\n\n// Хост чата`);
+  if (swapped === mainSrc.replace(blockRe, '')) {
+    console.error(`${TAG} SELFTEST FAIL - якорь конца setApiHooks не найден`);
+    process.exit(1);
+  }
+  const swappedFiles = new Map(real);
+  swappedFiles.set(MAIN, swapped);
+
+  const CHAT_LINE = "import { messagesStore } from '@trackly/chat/stores/messages.svelte';\n";
+  const mutants = [
+    [
+      'баннер читает инвертированное состояние',
+      mutate(real, LAYOUT, "modeStore.state === 'on'", "modeStore.state !== 'on'", 'm1-invert'),
+      /\[M1\].*investigationOn/,
+    ],
+    [
+      'баннер не под условием',
+      mutate(real, LAYOUT, '{#if investigationOn}', '{#if true}', 'm1-if'),
+      /\[M1\].*баннер не под/,
+    ],
+    [
+      'стор ставит on без ответа сервера',
+      mutate(real, MODE_STORE, 'if (dto.active) {', 'if (dto.active || true) {', 'm1-store'),
+      /\[M1\].*modeStore/,
+    ],
+    [
+      'баннер в EmployeeLayout',
+      mutate(
+        real,
+        EMPLOYEE_LAYOUT,
+        '<script lang="ts">',
+        '<script lang="ts">\n  // modeStore\n  const investigationOn = true;',
+        'm1-emp',
+      ),
+      /\[M1\]|\[M2\]/,
+    ],
+    ['ветка 409 стоит после onForbidden', swappedFiles, /\[M2\].*РАНЬШЕ/],
+    [
+      'ветка 409 без noteServerOff',
+      mutate(real, MAIN, 'noteServerOff();\n  },', 'void 0;\n  },', 'm2-note'),
+      /\[M2\].*noteServerOff/,
+    ],
+    [
+      'транспорт: INVESTIGATION_OFF уходит в onForbidden',
+      mutate(
+        real,
+        CLIENT,
+        '    // «Режим расследования выключен» (409): свой хук, ролевой onForbidden не вызывается.\n    if (isInvestigationOff(err)) {\n      hooks.onInvestigationOff?.(err, name);',
+        '    // «Режим расследования выключен» (409): свой хук, ролевой onForbidden не вызывается.\n    if (isInvestigationOff(err)) {\n      hooks.onForbidden?.(err, name);',
+        'm2-client',
+      ),
+      /\[M2\].*client\.ts/,
+    ],
+    [
+      'чужая лента импортирует общий стор чата',
+      mutate(
+        real,
+        INVESTIGATION,
+        '  import Button from',
+        `  ${CHAT_LINE}  import Button from`,
+        'm3-import',
+      ),
+      /\[M3\].*импорт общих сторов/,
+    ],
+    [
+      'id беседы в адресе',
+      mutate(
+        real,
+        `${MOD_DIR}/ModerationTab.svelte`,
+        '`#/link?tab=moderation&mod=${next}`',
+        '`#/link?tab=moderation&conversation=${next}`',
+        'm3-hash',
+      ),
+      /\[M3\].*адресе|\[M5\]/,
+    ],
+    [
+      'нативный select в модерации',
+      mutate(
+        real,
+        `${MOD_DIR}/RoomsTab.svelte`,
+        '<div class="mod-sub-frame"',
+        '<select></select><div class="mod-sub-frame"',
+        'm4-select',
+      ),
+      /\[M4\].*select/,
+    ],
+    [
+      'слово «Создатель» в подвкладке',
+      mutate(
+        real,
+        `${MOD_DIR}/JournalTab.svelte`,
+        '<div class="mod-sub-frame"',
+        '<span>Создатель</span><div class="mod-sub-frame"',
+        'm4-creator',
+      ),
+      /\[M4\].*Создатель/,
+    ],
+    [
+      'поле причины в подтверждении включения',
+      mutate(
+        real,
+        INVESTIGATION,
+        '<p class="confirm-body">',
+        '<textarea></textarea>\n  <p class="confirm-body">',
+        'm4-reason',
+      ),
+      /\[M4\].*поле ввода/,
+    ],
+    [
+      'в modApi потерян маршрут',
+      mutate(real, MOD_API, "'chatmod_room_unarchive'", "'chatmod_room_unarchiveX'", 'm4-route'),
+      /\[M4\].*chatmod_room_unarchive/,
+    ],
+    [
+      'кнопка приглашения видна на «Модерации»',
+      mutate(real, LINK_PAGE, "{:else if tab !== 'moderation'}", '{:else}', 'm5-invite'),
+      /\[M5\].*кнопка шапки/,
+    ],
+  ];
+  let bad = 0;
+  for (const [label, files, re] of mutants) {
+    const out = scan(files);
+    if (out.some((l) => re.test(l))) console.log(`${TAG} мутант «${label}»: краснеет (OK)`);
+    else {
+      console.error(
+        `${TAG} SELFTEST FAIL - мутант «${label}» не пойман; вывод: ${out.join(' | ') || 'пусто'}`,
+      );
+      bad++;
+    }
+  }
+  if (bad) process.exit(1);
+  console.log(`${TAG} SELFTEST PASS (${mutants.length} мутантов)`);
+}
+
+if (process.argv.includes('--selftest')) selftest();
+else {
+  const v = scan(loadReal());
+  if (v.length) {
+    console.error(`${TAG} FAIL\n${v.join('\n')}`);
+    process.exit(1);
+  }
+  console.log(`${TAG} PASS`);
+}

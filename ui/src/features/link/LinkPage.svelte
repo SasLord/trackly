@@ -30,14 +30,16 @@
   import InvitesTab from './InvitesTab.svelte';
   import InviteModal from './InviteModal.svelte';
   import BuildsTab from './BuildsTab.svelte';
+  import ModerationTab from './moderation/ModerationTab.svelte';
   import UploadBuildModal from './UploadBuildModal.svelte';
   import AssignBuildModal from './AssignBuildModal.svelte';
   import { downloadBuild } from './linkBuildsTransport';
 
-  type TabKey = 'logins' | 'computers' | 'builds' | 'codes';
+  type TabKey = 'logins' | 'computers' | 'builds' | 'codes' | 'moderation';
 
   function tabFromHash(): TabKey {
     const h = window.location.hash;
+    if (/[?&]tab=moderation\b/.test(h)) return 'moderation';
     if (/[?&]tab=codes\b/.test(h)) return 'codes';
     if (/[?&]tab=builds\b/.test(h)) return 'builds';
     return /[?&]tab=computers\b/.test(h) ? 'computers' : 'logins';
@@ -86,6 +88,7 @@
     { key: 'computers', label: 'Компьютеры', count: computers.length },
     { key: 'builds', label: 'Сборки' },
     { key: 'codes', label: 'Коды приглашения' },
+    { key: 'moderation', label: 'Модерация' },
   ]);
 
   let seq = 0;
@@ -144,13 +147,15 @@
 
   function onTabChange(key: string) {
     const next: TabKey =
-      key === 'codes'
-        ? 'codes'
-        : key === 'builds'
-          ? 'builds'
-          : key === 'computers'
-            ? 'computers'
-            : 'logins';
+      key === 'moderation'
+        ? 'moderation'
+        : key === 'codes'
+          ? 'codes'
+          : key === 'builds'
+            ? 'builds'
+            : key === 'computers'
+              ? 'computers'
+              : 'logins';
     tab = next;
     if (next !== 'computers') focusDeviceId = null;
     window.history.replaceState(null, '', next === 'logins' ? '#/link' : `#/link?tab=${next}`);
@@ -458,7 +463,7 @@
     {#snippet actions()}
       {#if tab === 'builds'}
         <Button variant="primary" onclick={() => (uploadOpen = true)}>Загрузить сборку</Button>
-      {:else}
+      {:else if tab !== 'moderation'}
         <Button variant="primary" onclick={() => (inviteOpen = true)}
           >Выпустить код приглашения</Button
         >
@@ -466,7 +471,7 @@
     {/snippet}
   </PageHeader>
 
-  <PageBody scroll="self">
+  <PageBody scroll={tab === 'moderation' ? 'contain' : 'self'}>
     <div class="tabs">
       <Tabs
         variant="underline"
@@ -518,6 +523,8 @@
         onAddMember={addMember}
         onRemoveMember={removeMember}
       />
+    {:else if tab === 'moderation'}
+      <ModerationTab />
     {:else}
       <InvitesTab
         {invites}
