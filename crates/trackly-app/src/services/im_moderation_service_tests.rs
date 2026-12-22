@@ -223,3 +223,158 @@ async fn restore_unpaired_writes_restart_at_last_known_time() {
     assert_eq!(l[1].2.as_deref(), Some(r#"{"reason":"restart"}"#));
     assert_eq!(l[1].3, 10_000);
 }
+
+fn link(device: &str, instance: &str, user_id: i64) -> ModKey {
+    ModKey::Link {
+        device_id: device.into(),
+        instance: instance.into(),
+        user_id,
+    }
+}
+
+/// Второй администратор (id = 2).
+async fn add_second_admin(w: &WriterHandle) {
+    w.execute(|c| {
+        c.execute(
+            "INSERT INTO users (login, full_name, role, created_at_utc, updated_at_utc) \
+             VALUES ('mod_admin2', 'Петров П.П.', 'admin', 1700000000, 1700000000)",
+            [],
+        )
+        .map_err(map_rusqlite)?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+async fn rows(svc: &ImModerationService, actor_user_id: Option<i64>) -> Vec<ModLogRowDto> {
+    svc.log_list(
+        &admin(1),
+        ModLogListRequestDto {
+            actor_user_id,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap()
+    .rows
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn link_key_writes_via_link_with_suffixed_label() {
+    let (svc, _c, writer, _r, _d) = setup(100).await;
+    add_second_admin(&writer).await;
+    let k = link("dev-1", "inst-1", 2);
+    let st = svc.mode_set(&admin(2), k, true).await.unwrap();
+    assert_eq!(st.via.as_deref(), Some("link"));
+    let l = rows(&svc, None).await;
+    assert_eq!(l.len(), 1);
+    assert_eq!(l[0].via, "link");
+    assert_eq!(l[0].actor_label, "Петров П.П. (Link)");
+    assert_eq!(l[0].actor_name, "Петров П.П.");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn link_mode_is_isolated_from_browser_and_desktop() {
+    let (svc, _c, _w, _r, _d) = setup(100).await;
+    let a = admin(1);
+    let l = link("dev-1", "inst-1", 1);
+    let others = [ModKey::Session("s".into()), ModKey::Desktop];
+    svc.mode_enable(&a, l.clone()).await.unwrap();
+    for k in &others {
+        assert!(svc.require_mode(&a, k, Touch::No).is_err(), "{k:?}");
+        assert!(!svc.mode_get(&a, k.clone()).await.unwrap().active);
+    }
+    svc.mode_disable(&a, l.clone(), ModeOffReason::Button)
+        .await
+        .unwrap();
+    for k in &others {
+        svc.mode_enable(&a, k.clone()).await.unwrap();
+    }
+    assert!(svc.require_mode(&a, &l, Touch::No).is_err());
+    assert!(!svc.mode_get(&a, l).await.unwrap().active);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn close_link_modes_closes_only_stale_modes_of_device() {
+    let (svc, _c, writer, _r, _d) = setup(100).await;
+    add_second_admin(&writer).await;
+    let stale = [
+        (1, link("dev-1", "inst-old", 1)),
+        (2, link("dev-1", "inst-new", 2)),
+    ];
+    let kept = [
+        (1, link("dev-1", "inst-new", 1)),
+        (1, link("dev-2", "inst-old", 1)),
+        (1, ModKey::Session("s".into())),
+        (1, ModKey::Desktop),
+    ];
+    for (user, k) in stale.iter().chain(kept.iter()) {
+        svc.mode_enable(&admin(*user), k.clone()).await.unwrap();
+    }
+    let keep = Some(("inst-new", 1));
+    assert_eq!(svc.close_link_modes("dev-1", keep).await.unwrap(), 2);
+    assert_eq!(svc.close_link_modes("dev-1", keep).await.unwrap(), 0);
+    for (_, k) in &stale {
+        assert!(svc.registry.get(k).is_none(), "{k:?}");
+    }
+    for (_, k) in &kept {
+        assert!(svc.registry.get(k).is_some(), "{k:?}");
+    }
+    let off: Vec<ModLogRowDto> = rows(&svc, None)
+        .await
+        .into_iter()
+        .filter(|r| r.action == "mode_off")
+        .collect();
+    assert_eq!(off.len(), 2);
+    for r in &off {
+        assert_eq!(r.via, "link");
+        assert_eq!(r.second_line.as_deref(), Some("Link был закрыт"));
+    }
+    let detail = log(&writer).await.pop().unwrap().2;
+    assert_eq!(detail.as_deref(), Some(r#"{"reason":"link_closed"}"#));
+    // без keep закрывается и оставшийся режим этого устройства
+    assert_eq!(svc.close_link_modes("dev-1", None).await.unwrap(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn close_link_modes_records_expired_mode_as_timeout() {
+    let (svc, clock, writer, _r, _d) = setup(100).await;
+    let k = link("dev-1", "inst-old", 1);
+    svc.mode_enable(&admin(1), k.clone()).await.unwrap();
+    clock.0.store(10_500, Ordering::SeqCst);
+    assert_eq!(svc.close_link_modes("dev-1", None).await.unwrap(), 1);
+    let l = log(&writer).await;
+    assert_eq!(l[1].2.as_deref(), Some(r#"{"reason":"timeout"}"#));
+    assert_eq!(l[1].3, 10_000 + 100);
+    assert!(svc.registry.get(&k).is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn actor_filter_returns_all_three_channels() {
+    let (svc, _c, writer, _r, _d) = setup(100).await;
+    add_second_admin(&writer).await;
+    for k in [
+        ModKey::Session("s".into()),
+        ModKey::Desktop,
+        link("dev-1", "inst-1", 2),
+    ] {
+        svc.mode_enable(&admin(2), k).await.unwrap();
+    }
+    svc.mode_enable(&admin(1), ModKey::Session("other".into()))
+        .await
+        .unwrap();
+    let mut got: Vec<(String, String)> = rows(&svc, Some(2))
+        .await
+        .into_iter()
+        .map(|r| (r.via, r.actor_label))
+        .collect();
+    got.sort();
+    let want = [
+        ("browser", "Петров П.П."),
+        ("desktop", DESKTOP_ACTOR_LABEL),
+        ("link", "Петров П.П. (Link)"),
+    ]
+    .map(|(v, l)| (v.to_string(), l.to_string()));
+    assert_eq!(got, want);
+}
