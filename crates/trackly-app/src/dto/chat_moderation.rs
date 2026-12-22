@@ -1,10 +1,10 @@
-//! Контракт модерации чата (Фаза 52). Маршруты `chatmod_*` существуют только в HTTP,
-//! Tauri-близнецов нет (десктоп действует от системного «Администратора»), поэтому
-//! specta не нужна — обычный serde. Имена маршрутов зафиксированы в [`CHATMOD_ROUTES`]
-//! и далее не переименовываются. Ни одно имя не начинается с `im_`, а Link-прокси
-//! отклоняет всё с префиксом `chatmod_`.
+//! Контракт модерации чата (Фаза 52). Одни и те же DTO служат HTTP-маршрутам и
+//! Tauri-близнецам `chatmod_*` (план 52-18), поэтому на них `specta::Type`. Имена
+//! маршрутов зафиксированы в [`CHATMOD_ROUTES`] и далее не переименовываются. Ни одно
+//! имя не начинается с `im_`, а Link-прокси отклоняет всё с префиксом `chatmod_`.
 
 use serde::{Deserialize, Serialize};
+use specta::Type;
 
 /// 18 маршрутов модерации (после префикса `/api/`).
 pub const CHATMOD_ROUTES: [&str; 18] = [
@@ -33,7 +33,7 @@ pub const VIA_BROWSER: &str = "browser";
 pub const VIA_DESKTOP: &str = "desktop";
 
 /// Состояние режима расследования. Срок серверный (D-01).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModeStateDto {
     pub active: bool,
@@ -47,14 +47,14 @@ pub struct ModeStateDto {
 }
 
 /// Причины у включения нет (D-03): только флаг; лишнее поле (например `reason`) отклоняется.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ModeSetRequestDto {
     pub enabled: bool,
 }
 
 /// Фильтр журнала. `action_group`: all | mode | views | deletions | rooms.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModLogListRequestDto {
     #[serde(default)]
@@ -70,7 +70,7 @@ pub struct ModLogListRequestDto {
     pub limit: Option<i64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModLogRowDto {
     pub id: i64,
@@ -90,7 +90,7 @@ pub struct ModLogRowDto {
     pub conversation_title: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModLogListResponseDto {
     pub rows: Vec<ModLogRowDto>,
@@ -99,7 +99,7 @@ pub struct ModLogListResponseDto {
 }
 
 /// Список удалённых (D-09): отдаётся всегда, без режима.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct DeletedListRequestDto {
     /// Фильтр «Беседа или автор»: название беседы, участник диалога или автор сообщения.
@@ -111,7 +111,7 @@ pub struct DeletedListRequestDto {
     pub limit: Option<i64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct DeletedRowDto {
     pub conversation_id: i64,
@@ -123,7 +123,7 @@ pub struct DeletedRowDto {
     pub attachment_count: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct DeletedListResponseDto {
     pub rows: Vec<DeletedRowDto>,
@@ -131,7 +131,7 @@ pub struct DeletedListResponseDto {
     pub next_before_id: Option<i64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageRefDto {
     pub conversation_id: i64,
@@ -139,14 +139,14 @@ pub struct MessageRefDto {
 }
 
 /// Запись о скачивании файла чужой беседы (D-06): только id вложения, имени файла нет.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct FileDownloadLogRequestDto {
     pub attachment_id: i64,
 }
 
 /// Вложение в теле «Показать»/версиях; `unavailable` — файла на диске уже нет.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModAttachmentDto {
     pub id: i64,
@@ -161,7 +161,7 @@ pub struct ModAttachmentDto {
 }
 
 /// Тело «Показать» — только в режиме (D-09).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct DeletedShowResponseDto {
     pub body_json: String,
@@ -170,7 +170,7 @@ pub struct DeletedShowResponseDto {
 }
 
 /// Итог действия администратора над сообщением (удаление, стирание навсегда).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModActionResponseDto {
     pub changed: bool,
@@ -178,7 +178,7 @@ pub struct ModActionResponseDto {
 
 /// Список бесед расследования: ТОЛЬКО в режиме, иначе 409 INVESTIGATION_OFF; срок
 /// не продлевается и журнал не пишется.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModConversationsListRequestDto {
     #[serde(default)]
@@ -189,7 +189,7 @@ pub struct ModConversationsListRequestDto {
     pub limit: Option<i64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModConversationRowDto {
     pub id: i64,
@@ -206,14 +206,14 @@ pub struct ModConversationRowDto {
     pub last_message_at_utc: Option<i64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModConversationsListResponseDto {
     pub rows: Vec<ModConversationRowDto>,
     pub total: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModParticipantDto {
     pub user_id: i64,
@@ -223,7 +223,7 @@ pub struct ModParticipantDto {
 }
 
 /// Сообщение для администратора: поля обычного сообщения плюс признаки удаления.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatModMessageDto {
     pub id: i64,
@@ -252,13 +252,13 @@ pub struct ChatModMessageDto {
     pub deleted_body: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModConversationOpenRequestDto {
     pub conversation_id: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModConversationOpenResponseDto {
     pub conversation: ModConversationRowDto,
@@ -267,7 +267,7 @@ pub struct ModConversationOpenResponseDto {
     pub has_more: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModHistoryRequestDto {
     pub conversation_id: i64,
@@ -278,14 +278,14 @@ pub struct ModHistoryRequestDto {
     pub limit: Option<i64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModHistoryResponseDto {
     pub messages: Vec<ChatModMessageDto>,
     pub has_more: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModMessageInfoResponseDto {
     pub message_id: i64,
@@ -296,7 +296,7 @@ pub struct ModMessageInfoResponseDto {
     pub reads: Vec<ModReadRowDto>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModReadRowDto {
     pub user_id: i64,
@@ -305,7 +305,7 @@ pub struct ModReadRowDto {
     pub read_at_utc: Option<i64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModRevisionDto {
     pub at_utc: i64,
@@ -316,13 +316,13 @@ pub struct ModRevisionDto {
     pub attachments: Vec<ModAttachmentDto>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModRevisionsResponseDto {
     pub revisions: Vec<ModRevisionDto>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModFileDownloadLogRequestDto {
     pub conversation_id: i64,
@@ -330,7 +330,7 @@ pub struct ModFileDownloadLogRequestDto {
     pub attachment_id: i64,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModRoomsListRequestDto {
     #[serde(default)]
@@ -344,7 +344,7 @@ pub struct ModRoomsListRequestDto {
     pub limit: Option<i64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModRoomRowDto {
     pub conversation_id: i64,
@@ -356,21 +356,21 @@ pub struct ModRoomRowDto {
     pub archived: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModRoomsListResponseDto {
     pub rows: Vec<ModRoomRowDto>,
     pub total: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModPeopleSearchRequestDto {
     pub conversation_id: i64,
     pub query: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModPersonDto {
     pub user_id: i64,
@@ -378,26 +378,26 @@ pub struct ModPersonDto {
     pub is_member: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModPeopleSearchResponseDto {
     pub people: Vec<ModPersonDto>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModAuthorAssignRequestDto {
     pub conversation_id: i64,
     pub author_user_id: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModRoomArchiveRequestDto {
     pub conversation_id: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModRoomUnarchiveRequestDto {
     pub conversation_id: i64,
