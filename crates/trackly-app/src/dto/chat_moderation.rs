@@ -46,9 +46,9 @@ pub struct ModeStateDto {
     pub via: Option<String>,
 }
 
-/// Причины у включения нет (D-03): только флаг.
+/// Причины у включения нет (D-03): только флаг; лишнее поле (например `reason`) отклоняется.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ModeSetRequestDto {
     pub enabled: bool,
 }

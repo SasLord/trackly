@@ -11,6 +11,8 @@
 
 #[path = "../chat_ws_fanout.rs"]
 mod chat_ws_fanout;
+#[path = "../chatmod_mode.rs"]
+mod chatmod_mode;
 #[path = "../graceful_shutdown_drain.rs"]
 mod graceful_shutdown_drain;
 #[path = "../im_author_role.rs"]

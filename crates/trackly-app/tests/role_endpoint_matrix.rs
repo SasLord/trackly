@@ -7623,3 +7623,74 @@ async fn link_prefs_set_role_matrix() {
     .await
     .expect("link_prefs_set_role_matrix exceeded 60s");
 }
+
+/// Фаза 52 (ADM-04): маршруты режима и журнала модерации закрыты ролью Admin.
+/// Без сессии 401, Employee и Manager 403, Admin 200 с полем DTO в теле (иначе
+/// `spa_fallback` отдал бы index.html с ложным 200).
+async fn chatmod_role_matrix(name: &'static str, payload: serde_json::Value, field: &'static str) {
+    let env = gt_env().await;
+    let (status, _) = post_with_cookie_json(
+        gt_app(&env.ctx),
+        &format!("/api/v1/{name}"),
+        payload.clone(),
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "без сессии → {name} → ожидался 401, получен {status}"
+    );
+    for (who, cookie) in [
+        ("employee", &env.employee_cookie),
+        ("manager", &env.manager_cookie),
+    ] {
+        let (status, body) = gt_post(&env, cookie, name, payload.clone()).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "{who} → {name} → ожидался 403, получен {status} ({body})"
+        );
+    }
+    let (status, body) = gt_post(&env, &env.admin_cookie, name, payload).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "admin → {name} → ожидался 200, получен {status} ({body})"
+    );
+    assert!(
+        body.get(field).is_some(),
+        "admin → {name}: в ответе нет поля {field} (spa_fallback вместо роута?): {body}"
+    );
+    env.ctx.shutdown.cancel();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn chatmod_mode_get_role_matrix() {
+    tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        chatmod_role_matrix("chatmod_mode_get", json!({}), "active"),
+    )
+    .await
+    .expect("chatmod_mode_get_role_matrix exceeded 60s");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn chatmod_mode_set_role_matrix() {
+    tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        chatmod_role_matrix("chatmod_mode_set", json!({ "enabled": true }), "active"),
+    )
+    .await
+    .expect("chatmod_mode_set_role_matrix exceeded 60s");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn chatmod_log_list_role_matrix() {
+    tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        chatmod_role_matrix("chatmod_log_list", json!({}), "rows"),
+    )
+    .await
+    .expect("chatmod_log_list_role_matrix exceeded 60s");
+}

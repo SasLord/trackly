@@ -1,10 +1,62 @@
-//! Маршруты модерации чата `chatmod_*` (Фаза 52). Хендлеры тонкие и появятся
-//! в следующих планах; Link-прокси эти имена не пропускает.
+//! Маршруты модерации чата `chatmod_*` (Фаза 52). Хендлеры тонкие: `session_identity`,
+//! ключ режима из идентификатора сеанса и делегирование в `ImModerationService`; роль
+//! Admin проверяет сервис (`authorize ModerateChat`). Tauri-близнецов пока нет (план
+//! 52-18); Link-прокси эти имена не пропускает.
 
-use axum::Router;
+use axum::extract::State;
+use axum::routing::post;
+use axum::{Json, Router};
+use tower_sessions::Session;
+use trackly_core::error::AppError;
 
 use crate::context::AppCtx;
+use crate::dto::chat_moderation::{
+    ModLogListRequestDto, ModLogListResponseDto, ModeSetRequestDto, ModeStateDto,
+};
+use crate::error_axum::AppErrorResponse;
+use crate::http::auth::session_identity;
+use crate::services::im_moderation_service::ModKey;
+
+/// Ключ режима - идентификатор текущего сеанса: другой сеанс того же администратора
+/// режима не видит (D-01, D-02).
+fn session_key(session: &Session) -> Result<ModKey, AppError> {
+    session
+        .id()
+        .map(|id| ModKey::Session(id.to_string()))
+        .ok_or(AppError::Unauthorized)
+}
+
+pub async fn handler_mode_get(
+    State(ctx): State<AppCtx>,
+    session: Session,
+) -> Result<Json<ModeStateDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    let key = session_key(&session)?;
+    Ok(Json(ctx.chatmod.mode_get(&who, key).await?))
+}
+
+pub async fn handler_mode_set(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<ModeSetRequestDto>,
+) -> Result<Json<ModeStateDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    let key = session_key(&session)?;
+    Ok(Json(ctx.chatmod.mode_set(&who, key, p.enabled).await?))
+}
+
+pub async fn handler_log_list(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<ModLogListRequestDto>,
+) -> Result<Json<ModLogListResponseDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    Ok(Json(ctx.chatmod.log_list(&who, p).await?))
+}
 
 pub fn router() -> Router<AppCtx> {
     Router::new()
+        .route("/api/v1/chatmod_mode_get", post(handler_mode_get))
+        .route("/api/v1/chatmod_mode_set", post(handler_mode_set))
+        .route("/api/v1/chatmod_log_list", post(handler_log_list))
 }

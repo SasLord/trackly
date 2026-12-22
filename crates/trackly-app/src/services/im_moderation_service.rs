@@ -562,6 +562,7 @@ impl ImModerationService {
         key: ModKey,
         enabled: bool,
     ) -> Result<ModeStateDto, AppError> {
+        authorize(caller, &Action::ModerateChat)?;
         if enabled {
             self.mode_enable(caller, key.clone()).await?;
         } else {

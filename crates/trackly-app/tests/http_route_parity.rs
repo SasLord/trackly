@@ -420,6 +420,18 @@ const ROUTE_WITHOUT_CMD: &[Verdict] = &[
                  tauri::ipc::Response без specta, её диспетчеризует main.rs; HTTP — ServeFile \
                  с заголовками вложения",
     },
+    Verdict {
+        name: "chatmod_mode_get",
+        reason: "ВРЕМЕННО: команда Tauri chatmod_* появится в плане 52-18; запись удаляет план 52-18",
+    },
+    Verdict {
+        name: "chatmod_mode_set",
+        reason: "ВРЕМЕННО: команда Tauri chatmod_* появится в плане 52-18; запись удаляет план 52-18",
+    },
+    Verdict {
+        name: "chatmod_log_list",
+        reason: "ВРЕМЕННО: команда Tauri chatmod_* появится в плане 52-18; запись удаляет план 52-18",
+    },
 ];
 
 /// Нижние границы: защита от «регулярка перестала совпадать → инвентарь пуст
