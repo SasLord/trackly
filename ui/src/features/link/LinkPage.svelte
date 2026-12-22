@@ -31,6 +31,7 @@
   import InviteModal from './InviteModal.svelte';
   import BuildsTab from './BuildsTab.svelte';
   import ModerationTab from './moderation/ModerationTab.svelte';
+  import { foreignFeedUi } from './moderation/foreignFeedStore.svelte';
   import UploadBuildModal from './UploadBuildModal.svelte';
   import AssignBuildModal from './AssignBuildModal.svelte';
   import { downloadBuild } from './linkBuildsTransport';
@@ -46,6 +47,8 @@
   }
 
   let tab = $state<TabKey>(tabFromHash());
+  // Открытая чужая лента (Модерация · Расследование): вкладки и поля страницы скрыты.
+  const foreignOpen = $derived(tab === 'moderation' && foreignFeedUi.open);
   let logins = $state<LinkLoginRowDto[]>([]);
   let banned = $state<BannedDeviceDto[]>([]);
   let invites = $state<InviteRowDto[]>([]);
@@ -471,16 +474,18 @@
     {/snippet}
   </PageHeader>
 
-  <PageBody scroll={tab === 'moderation' ? 'contain' : 'self'}>
-    <div class="tabs">
-      <Tabs
-        variant="underline"
-        ariaLabel="Разделы Link"
-        {tabs}
-        active={tab}
-        onchange={onTabChange}
-      />
-    </div>
+  <PageBody scroll={tab === 'moderation' ? 'contain' : 'self'} flush={foreignOpen}>
+    {#if !foreignOpen}
+      <div class="tabs">
+        <Tabs
+          variant="underline"
+          ariaLabel="Разделы Link"
+          {tabs}
+          active={tab}
+          onchange={onTabChange}
+        />
+      </div>
+    {/if}
 
     {#if tab === 'logins'}
       <LoginsTab

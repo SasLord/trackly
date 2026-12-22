@@ -47,6 +47,15 @@
 //        на заголовке (tabindex=-1), Esc = «Назад»;
 //   [M23] список бесед запрашивается только в ветке «режим включён» InvestigationTab; отказ
 //        INVESTIGATION_OFF от списка не показывается ошибкой (стор переводит в off хук транспорта).
+//   [M15] (план 16) чужая лента (ForeignFeed, foreignFeedStore, foreignFeedView) не импортирует
+//        общие сторы чата, не подключает общую оболочку чата и её ленту, readObserver/readTracker
+//        и не зовёт операции общих сторов; «Удалить навсегда» и chatmod_message_purge в ней нет;
+//   [M16] clear() стора обнуляет items и зарегистрирован через registerClear (D-01, T-52-16-01);
+//   [M17] foreignFeedView по golden-фикстуре foreign-feed.json: удалённые сообщения читаются
+//        содержимым (D-04), слияние страниц, markDeleted, удержание позиции, шапка беседы;
+//   [M18] ForeignFeed: «Удалить сообщение?» ровно один раз, LkConfirm danger «Удалить», ReadOnlyBar
+//        inspect, foreign у MessageGroup/MembersPanel/MessageInfoModal, Esc не обрабатывается,
+//        вкладки скрываются флагом foreignFeedUi, лента монтируется только в ветке «opened».
 // --selftest: мутации РЕАЛЬНЫХ файлов обязаны краснеть, чистые — зеленеть; якоря уникальны.
 //
 // Usage: node scripts/check-chat-moderation.mjs [--selftest]
@@ -82,6 +91,11 @@ const INVESTIGATION_VIEW = `${MOD_DIR}/investigationView.ts`;
 const CONV_LIST = `${MOD_DIR}/ConversationsList.svelte`;
 const OPEN_CARD = `${MOD_DIR}/OpenConversationCard.svelte`;
 const JOURNAL_VIEW = `${MOD_DIR}/journalView.ts`;
+const FOREIGN_FEED = `${MOD_DIR}/ForeignFeed.svelte`;
+const FOREIGN_STORE = `${MOD_DIR}/foreignFeedStore.svelte.ts`;
+const FOREIGN_VIEW = `${MOD_DIR}/foreignFeedView.ts`;
+const MODERATION_TAB = `${MOD_DIR}/ModerationTab.svelte`;
+const FOREIGN_FIXTURE = 'scripts/fixtures/chat-moderation/foreign-feed.json';
 const ACTIONS_RS = '../crates/trackly-infra/src/repos/im_moderation_sqlite.rs';
 /** Контракт журнала: 11 значений action (UI-SPEC §6). */
 const ACTIONS_11 = [
@@ -443,6 +457,241 @@ function scanInvestigation(files, v, code) {
   }
 }
 
+/** Чужая лента (план 16): M15-M18. */
+function scanForeignFeed(files, v, code) {
+  const feed = code(FOREIGN_FEED);
+  const store = code(FOREIGN_STORE);
+  const viewSrc = files.get(FOREIGN_VIEW);
+  if (feed === null) v.push(`[M15] нет ${FOREIGN_FEED}`);
+  if (store === null) v.push(`[M15] нет ${FOREIGN_STORE}`);
+  if (viewSrc === undefined) v.push(`[M15] нет ${FOREIGN_VIEW}`);
+  if (feed === null || store === null || viewSrc === undefined) return;
+
+  // M15: изоляция от общих сторов чата.
+  const sharedStores =
+    /(?:@trackly\/chat\/stores|chat\/src\/stores|\/stores\/(?:messages|readTracker|reply|edit|pins|reactions|messageInfo|membership)\b)/;
+  const banned =
+    /\b(?:ChatShell|readObserver|attachReadObserver|readTracker|startTracking|chatMessages|chatMembers|openConversation|jumpToMessage|setReply|startEdit|openForward|pinMessage)\b|(?<![A-Za-z])Feed\.svelte/;
+  for (const [name, src] of [
+    [FOREIGN_FEED, feed],
+    [FOREIGN_STORE, store],
+    [FOREIGN_VIEW, stripComments(viewSrc)],
+  ]) {
+    if (sharedStores.test(src)) v.push(`[M15] ${name}: импорт общих сторов чата`);
+    const hit = banned.exec(src);
+    if (hit) v.push(`[M15] ${name}: общая оболочка или операция чата «${hit[0]}»`);
+  }
+  if (/Удалить навсегда|\.messagePurge\(/.test(feed + store))
+    v.push(
+      '[M15] чужая лента: «Удалить навсегда» не нужно (D-14: только вкладка «Удалённые сообщения»)',
+    );
+  if (/\{@html/.test(feed)) v.push('[M15] ForeignFeed: {@html}');
+  if (/Escape/.test(feed)) v.push('[M15] ForeignFeed: обработка Esc (лента Esc не закрывает)');
+  if (!/<LkRoot\b/.test(feed)) v.push('[M15] ForeignFeed: остров не в LkRoot');
+
+  // M16
+  const clearFn = /function clear\(\): void \{([\s\S]*?)\n {2}\}\n/.exec(store);
+  if (!clearFn || !/state\.items = \[\];/.test(clearFn[1]))
+    v.push('[M16] foreignFeedStore: clear() не обнуляет items');
+  if (!/registerClear\(clear\)/.test(store))
+    v.push('[M16] foreignFeedStore: clear не зарегистрирован через registerClear');
+  if (!/function destroy\(\)[\s\S]*?clear\(\)/.test(store))
+    v.push('[M16] foreignFeedStore: destroy() не очищает состояние');
+  if (
+    (
+      store.match(
+        /isInvestigationOff\(e\)\) clear\(\)|isInvestigationOff\(e\)\) \{\s*clear\(\)/g,
+      ) ?? []
+    ).length < 4
+  )
+    v.push(
+      '[M16] foreignFeedStore: 409 INVESTIGATION_OFF должен очищать состояние в каждом вызове',
+    );
+  if ((store.match(/\bmodApi\.messageDelete\(/g) ?? []).length !== 1)
+    v.push('[M16] foreignFeedStore: chatmod_message_delete зовётся не ровно один раз');
+
+  // M17
+  const fixRaw = files.get(FOREIGN_FIXTURE);
+  if (fixRaw === undefined) v.push(`[M17] нет ${FOREIGN_FIXTURE}`);
+  else {
+    try {
+      const fv = evalTs(viewSrc, 'foreignFeedView.ts');
+      const dtos = JSON.parse(fixRaw).messages;
+      const ims = dtos.map((d) => fv.toImMessage(d));
+      const bodyText = (m) => {
+        const doc = JSON.parse(m.deletedBody ?? m.bodyJson).doc;
+        return doc.content[0].content[0].text;
+      };
+      const byId = new Map(ims.map((m) => [m.id, m]));
+      const bad = (msg) => v.push(`[M17] foreignFeedView: ${msg}`);
+      if (ims.length !== 6) bad(`в фикстуре 6 сообщений, получено ${ims.length}`);
+      const del = byId.get(103);
+      const delAdm = byId.get(104);
+      if (!del || del.deleted !== true || bodyText(del) !== 'Удалено автором')
+        bad('удалённое автором сообщение не читается содержимым (D-04)');
+      if (!delAdm || delAdm.deleted !== true || bodyText(delAdm) !== 'Удалено администратором')
+        bad('удалённое администратором сообщение не читается содержимым (D-04)');
+      if (!del || del.deletedAtUtc !== 1700000400 || del.deletedByAdmin !== false)
+        bad('удалённое автором: deletedAtUtc/deletedByAdmin');
+      if (!delAdm || delAdm.deletedAtUtc !== 1700000450 || delAdm.deletedByAdmin !== true)
+        bad('удалённое администратором: deletedAtUtc/deletedByAdmin');
+      const live = byId.get(101);
+      if (!live || live.deleted !== false || 'deletedAtUtc' in live)
+        bad('у живого сообщения не должно быть полей удаления');
+      if (byId.get(105)?.kind !== 'system') bad('системная строка потеряла вид');
+      if (byId.get(106)?.attachments?.[0]?.hasThumb !== true) bad('у картинки нет hasThumb');
+      if (byId.get(102)?.editedAtUtc !== 1700000260) bad('время правки потеряно');
+      if (ims.some((m) => m.isOwn !== false)) bad('чужое сообщение помечено своим');
+
+      const mk = (id, seq) => ({ ...live, id, seq });
+      const ids = (a) => a.map((m) => m.id).join(',');
+      if (ids(fv.mergeOlder([mk(3, 3), mk(4, 4)], [mk(1, 1), mk(2, 2), mk(3, 3)])) !== '1,2,3,4')
+        bad('mergeOlder: дубли или порядок');
+      if (
+        ids(fv.mergeLatest([mk(1, 1), mk(2, 2), mk(3, 3)], [mk(2, 2), mk(3, 3), mk(4, 4)])) !==
+        '1,2,3,4'
+      )
+        bad('mergeLatest: старые остаются, страница заменяет окно без дублей');
+      if (ids(fv.mergeLatest([mk(1, 1), mk(2, 2), mk(3, 3)], [mk(1, 1), mk(3, 3)])) !== '1,3')
+        bad('mergeLatest: стёртое навсегда должно исчезнуть');
+      if (fv.mergeLatest([mk(1, 1)], []).length !== 0) bad('mergeLatest: пустая страница -> пусто');
+      const md = fv.markDeleted([live, del], 101, 1700009999);
+      if (
+        md[0].deleted !== true ||
+        md[0].deletedAtUtc !== 1700009999 ||
+        md[0].deletedByAdmin !== true
+      )
+        bad('markDeleted не переводит сообщение в «Удалено»');
+      if (bodyText(md[0]) !== 'Обычное сообщение') bad('markDeleted потерял содержимое');
+      if (md[1] !== del) bad('markDeleted трогает уже удалённое');
+      if (fv.keepPosition({ prevOffset: 100, newOffset: 160, scrollTop: 40 }) !== 100)
+        bad('keepPosition: сдвиг якоря');
+
+      const part = (userId, name, role, active) => ({ userId, name, role, active });
+      const row = (kind, archived) => ({
+        id: 7,
+        title: 'Т',
+        kind,
+        foreign: true,
+        archived,
+        participants: [],
+        restCount: 0,
+      });
+      const room = fv.toConversation({
+        conversation: row('room', false),
+        participants: [
+          part(1, 'А', 'creator', true),
+          part(2, 'Б', 'member', true),
+          part(3, 'В', 'member', true),
+          part(4, 'Г', 'member', false),
+        ],
+        messages: [],
+        hasMore: false,
+      });
+      if (room.memberNames.length !== 3 || room.readOnly !== true || room.readOnlyReason !== null)
+        bad('toConversation(комната): только действующие участники, readOnly');
+      const arch = fv.toConversation({
+        conversation: row('room', true),
+        participants: [],
+        messages: [],
+        hasMore: false,
+      });
+      if (arch.readOnlyReason !== 'archived') bad('toConversation: архивная комната');
+      const dlg = fv.toConversation({
+        conversation: row('dialog', false),
+        participants: [part(1, 'А', 'member', true), part(2, 'Б', 'member', false)],
+        messages: [],
+        hasMore: false,
+      });
+      if (dlg.readOnlyReason !== 'peer_disabled') bad('toConversation: «Пользователь отключён»');
+      if (
+        fv.toForeignMembers(
+          room.memberNames.length
+            ? [part(1, 'А', 'creator', true), part(4, 'Г', 'member', false)]
+            : [],
+        ).length !== 1
+      )
+        bad('toForeignMembers: ушедшие не в списке');
+      const info = fv.toMessageInfo({
+        messageId: 1,
+        authorName: 'А',
+        createdAtUtc: 1,
+        reads: [
+          { userId: 2, name: 'Б', readAtUtc: 5 },
+          { userId: 3, name: 'В', readAtUtc: null },
+        ],
+      });
+      if (info.readers.length !== 1 || info.unread.length !== 1)
+        bad('toMessageInfo: прочитали / не прочитали');
+      if (
+        !fv.isAlreadyDeleted({ code: 'VALIDATION', details: { field: 'message_id' } }) ||
+        fv.isAlreadyDeleted({ code: 'VALIDATION', details: { field: 'x' } }) ||
+        fv.isAlreadyDeleted(null)
+      )
+        bad('isAlreadyDeleted');
+      if (
+        !/Действие запишется в журнал аудита\./.test(fv.DELETE_TEXT) ||
+        !/Вместо него останется пометка «Сообщение удалено»\./.test(fv.DELETE_TEXT)
+      )
+        bad('текст подтверждения удаления не по §7');
+      if (
+        fv.TOAST_DELETED !== 'Сообщение удалено' ||
+        fv.TOAST_DELETE_FAILED !== 'Не удалось удалить сообщение. Повторите.'
+      )
+        bad('тексты тостов удаления');
+    } catch (e) {
+      v.push(`[M17] foreignFeedView не разобран: ${e.message}`);
+    }
+  }
+
+  // M18
+  const flat = feed.replace(/\s+/g, ' ');
+  if ((feed.match(/Удалить сообщение\?/g) ?? []).length !== 1)
+    v.push('[M18] ForeignFeed: заголовок «Удалить сообщение?» должен встречаться ровно один раз');
+  if (
+    !/<LkConfirm\b(?:(?!\/>)[\s\S])*?\sdanger\s/.test(flat) ||
+    !/confirmLabel=\{DELETE_LABEL\}/.test(feed)
+  )
+    v.push('[M18] ForeignFeed: подтверждение удаления не LkConfirm danger с кнопкой «Удалить»');
+  if (!/<ReadOnlyBar variant="inspect"/.test(feed))
+    v.push('[M18] ForeignFeed: нет <ReadOnlyBar variant="inspect"');
+  if (!/<MessageGroup\b(?:(?!\/>)[\s\S])*?\sforeign\s/.test(flat))
+    v.push('[M18] ForeignFeed: MessageGroup без foreign');
+  if (!/<MembersPanel\b(?:(?!\/>)[\s\S])*?\sforeign\s/.test(flat))
+    v.push('[M18] ForeignFeed: MembersPanel без foreign');
+  if (!/<MessageInfoModal\b(?:(?!\/>)[\s\S])*?\sforeign\s/.test(flat))
+    v.push('[M18] ForeignFeed: MessageInfoModal без foreign');
+  if (!/Чужая беседа/.test(feed)) v.push('[M18] ForeignFeed: нет метки «Чужая беседа»');
+  if (!/К списку бесед/.test(feed) || !/>\s*Обновить\s*</.test(feed))
+    v.push('[M18] ForeignFeed: нет «К списку бесед» / «Обновить»');
+  if (
+    (store.match(/foreignFeedUi/g) ?? []).length < 1 ||
+    !/foreignFeedUi\.open = true/.test(feed) ||
+    !/foreignFeedUi\.open = false/.test(feed)
+  )
+    v.push(
+      '[M18] ForeignFeed: флаг foreignFeedUi (скрытие вкладок) не выставляется и не снимается',
+    );
+  const mt = code(MODERATION_TAB);
+  if (mt !== null && !/\{#if !foreignFeedUi\.open\}\s*<div class="moderation-subtabs">/.test(mt))
+    v.push('[M18] ModerationTab: подвкладки не скрываются при открытой чужой ленте');
+  const lp = code(LINK_PAGE);
+  if (lp !== null && !/\{#if !foreignOpen\}\s*<div class="tabs">/.test(lp))
+    v.push('[M18] LinkPage: вкладки не скрываются при открытой чужой ленте');
+  const inv = code(INVESTIGATION);
+  if (inv !== null) {
+    const iOpened = inv.indexOf("view === 'opened'");
+    const iFeed = inv.indexOf('<ForeignFeed');
+    if (
+      iOpened < 0 ||
+      iFeed < iOpened ||
+      inv.split('<ForeignFeed').length !== 2 ||
+      /\{\/if\}|\{:else\}/.test(inv.slice(iOpened, iFeed))
+    )
+      v.push('[M18] InvestigationTab: <ForeignFeed монтируется не только в ветке «opened»');
+  }
+}
+
 /** @param {Map<string,string>} files путь (от ui/) -> исходник */
 export function scan(files) {
   const v = [];
@@ -588,6 +837,7 @@ export function scan(files) {
   }
   scanTabs(files, v, code);
   scanInvestigation(files, v, code);
+  scanForeignFeed(files, v, code);
   return v;
 }
 
@@ -602,6 +852,7 @@ function loadReal() {
   for (const p of [...Object.keys(FOREIGN_COMPONENTS), READONLY_BAR]) add(p, path.join(UI_ROOT, p));
   add(RUST_DTO, path.join(UI_ROOT, RUST_DTO));
   add(ACTIONS_RS, path.join(UI_ROOT, ACTIONS_RS));
+  add(FOREIGN_FIXTURE, path.join(UI_ROOT, FOREIGN_FIXTURE));
   return m;
 }
 
@@ -915,6 +1166,145 @@ function selftest() {
         'm23-off',
       ),
       /\[M23\].*modeGone/,
+    ],
+  );
+
+  mutants.push(
+    [
+      'чужая лента: стор тянет общий стор чата',
+      mutate(
+        real,
+        FOREIGN_STORE,
+        'import { isInvestigationOff }',
+        "import { chatMessages } from '@trackly/chat/stores/messages.svelte';\nimport { isInvestigationOff }",
+        'm15-store',
+      ),
+      /\[M15\].*импорт общих сторов/,
+    ],
+    [
+      'чужая лента: подключена общая оболочка чата',
+      mutate(
+        real,
+        FOREIGN_FEED,
+        'import Button from',
+        "import ChatShell from '@trackly/chat/components/ChatShell.svelte';\n  import Button from",
+        'm15-shell',
+      ),
+      /\[M15\].*оболочка/,
+    ],
+    [
+      'чужая лента: «Удалить навсегда» в ленте',
+      mutate(
+        real,
+        FOREIGN_FEED,
+        'confirmLabel={DELETE_LABEL}',
+        'confirmLabel="Удалить навсегда"',
+        'm15-purge',
+      ),
+      /\[M15\].*Удалить навсегда|\[M18\]/,
+    ],
+    [
+      'чужая лента: Esc закрывает ленту',
+      mutate(
+        real,
+        FOREIGN_FEED,
+        'const NEAR_TOP_PX = 120;',
+        "const NEAR_TOP_PX = 120;\n  const ESC = 'Escape';",
+        'm15-esc',
+      ),
+      /\[M15\].*Esc/,
+    ],
+    [
+      'стор не зарегистрирован в registerClear',
+      mutate(
+        real,
+        FOREIGN_STORE,
+        'const offClear = registerClear(clear);',
+        'const offClear = (): void => {};',
+        'm16-register',
+      ),
+      /\[M16\].*registerClear/,
+    ],
+    [
+      'clear() не обнуляет items',
+      mutate(real, FOREIGN_STORE, 'state.items = [];', 'void 0;', 'm16-items'),
+      /\[M16\].*items/,
+    ],
+    [
+      'при 409 история не очищается',
+      mutate(
+        real,
+        FOREIGN_STORE,
+        'if (isInvestigationOff(e)) clear();\n      else state.olderError = true;',
+        'if (isInvestigationOff(e)) void 0;\n      else state.olderError = true;',
+        'm16-409',
+      ),
+      /\[M16\].*409/,
+    ],
+    [
+      'удалённое сообщение теряет время удаления',
+      mutate(
+        real,
+        FOREIGN_VIEW,
+        'deletedAtUtc: d.deletedAtUtc ?? null,',
+        'deletedAtUtc: null,',
+        'm17-deletedat',
+      ),
+      /\[M17\].*deletedAtUtc/,
+    ],
+    [
+      'mergeLatest дублирует первое сообщение страницы',
+      mutate(
+        real,
+        FOREIGN_VIEW,
+        'items.filter((m) => m.seq < first)',
+        'items.filter((m) => m.seq <= first)',
+        'm17-merge',
+      ),
+      /\[M17\].*mergeLatest/,
+    ],
+    [
+      'markDeleted не помечает удалившего администратора',
+      mutate(
+        real,
+        FOREIGN_VIEW,
+        'deletedAtUtc: atUtc, deletedByAdmin: true,',
+        'deletedAtUtc: atUtc, deletedByAdmin: false,',
+        'm17-markdeleted',
+      ),
+      /\[M17\].*markDeleted/,
+    ],
+    [
+      'удаление без подтверждения danger',
+      mutate(real, FOREIGN_FEED, '          danger\n', '', 'm18-danger'),
+      /\[M18\].*LkConfirm danger/,
+    ],
+    [
+      'MessageGroup чужой ленты без foreign',
+      mutate(
+        real,
+        FOREIGN_FEED,
+        '                        foreign\n                        {foreignHandlers}',
+        '                        {foreignHandlers}',
+        'm18-foreign',
+      ),
+      /\[M18\].*MessageGroup без foreign/,
+    ],
+    [
+      'вкладки Link не скрываются при открытой ленте',
+      mutate(real, MODERATION_TAB, '{#if !foreignFeedUi.open}', '{#if true}', 'm18-tabs'),
+      /\[M18\].*подвкладки/,
+    ],
+    [
+      'ForeignFeed монтируется вне ветки opened',
+      mutate(
+        real,
+        INVESTIGATION,
+        "{:else if view === 'opened' && opened}",
+        '{:else}',
+        'm18-branch',
+      ),
+      /\[M18\].*ForeignFeed/,
     ],
   );
   let bad = 0;

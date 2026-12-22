@@ -9,6 +9,7 @@
   import Spinner from '@trackly/kit/components/Spinner.svelte';
   import { pushToast } from '@trackly/kit/stores/toast.svelte';
   import ConversationsList from './ConversationsList.svelte';
+  import ForeignFeed from './ForeignFeed.svelte';
   import OpenConversationCard from './OpenConversationCard.svelte';
   import type { ModConversationOpenResponse, ModConversationRowDto } from './modApi';
   import { modeStore, refresh, registerClear, setEnabled } from './modeStore.svelte';
@@ -40,7 +41,7 @@
   }
 
   function onOpened(res: ModConversationOpenResponse) {
-    // Передача результата в чужую ленту (план 52-16): до неё беседа только держится в памяти.
+    // Результат открытия уходит в чужую ленту (ForeignFeed); id беседы в адрес не попадает.
     opened = res;
     view = 'opened';
   }
@@ -126,12 +127,8 @@
           <OpenConversationCard row={selected} onBack={() => void backToList()} {onOpened} />
         </div>
       {:else if view === 'opened' && opened}
-        <!-- Заглушка до плана 52-16: сюда встанет ForeignFeed с результатом открытия. -->
         <div class="overlay">
-          <div class="mode-card">
-            <h2 class="mode-title">{opened.conversation.title}</h2>
-            <Button variant="secondary" onclick={() => void backToList()}>К списку бесед</Button>
-          </div>
+          <ForeignFeed {opened} onBack={() => void backToList()} />
         </div>
       {/if}
     </div>

@@ -8,13 +8,15 @@
      */
     scroll?: 'contain' | 'self';
     gap?: 'sm';
+    /** Без полей: содержимое занимает всю область (открытая чужая лента Link, фаза 52). */
+    flush?: boolean;
     children: Snippet;
   }
 
-  const { scroll = 'contain', gap, children }: Props = $props();
+  const { scroll = 'contain', gap, flush = false, children }: Props = $props();
 </script>
 
-<div class="page-body" class:self={scroll === 'self'} class:gap-sm={gap === 'sm'}>
+<div class="page-body" class:self={scroll === 'self'} class:gap-sm={gap === 'sm'} class:flush>
   {@render children()}
 </div>
 
@@ -38,6 +40,10 @@
   .page-body.self {
     display: block;
     overflow: auto;
+  }
+
+  .page-body.flush {
+    padding: 0;
   }
 
   .page-body.gap-sm {

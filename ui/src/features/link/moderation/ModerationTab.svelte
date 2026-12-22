@@ -9,6 +9,7 @@
   import RoomsTab from './RoomsTab.svelte';
   import InvestigationTab from './InvestigationTab.svelte';
   import JournalTab from './JournalTab.svelte';
+  import { foreignFeedUi } from './foreignFeedStore.svelte';
 
   type ModKey = 'deleted' | 'rooms' | 'investigation' | 'journal';
 
@@ -35,15 +36,18 @@
 </script>
 
 <div class="moderation-tab">
-  <div class="moderation-subtabs">
-    <Tabs
-      variant="underline"
-      ariaLabel="Модерация"
-      tabs={MOD_TABS}
-      active={mod}
-      onchange={onModChange}
-    />
-  </div>
+  <!-- Открытая чужая лента занимает всё место: подвкладки скрыты (UI-SPEC §5.4). -->
+  {#if !foreignFeedUi.open}
+    <div class="moderation-subtabs">
+      <Tabs
+        variant="underline"
+        ariaLabel="Модерация"
+        tabs={MOD_TABS}
+        active={mod}
+        onchange={onModChange}
+      />
+    </div>
+  {/if}
 
   <div class="moderation-body">
     {#if mod === 'rooms'}
