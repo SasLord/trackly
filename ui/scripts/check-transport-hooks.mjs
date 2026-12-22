@@ -90,6 +90,7 @@ async function runCases(overrides) {
     calls.io === 1 && calls.fb === 0,
     `403 с кодом режима: io=${calls.io} fb=${calls.fb}`,
   );
+  expect('T6', err && err.code === 'INVESTIGATION_OFF', '403 с кодом режима: ошибка не брошена');
   reset();
   err = await call(mkRes(500, { code: 'X', message: 'm' }));
   expect('T3', calls.un === 0 && calls.fb === 0 && err, `500: un=${calls.un} fb=${calls.fb}`);
