@@ -6,6 +6,7 @@
   import {
     FORWARD_MAX,
     canSubmit,
+    forwardFailReason,
     forwardTargets,
     targetDisabled,
   } from '../policies/forwardPolicy';
@@ -84,9 +85,7 @@
       {#each results as r (r.conversationId)}
         <li class:fail={!r.ok}>
           <span class="nm">{titleById(r.conversationId)}</span>
-          <span class="st"
-            >{r.ok ? 'Переслано' : `Не удалось переслать: ${r.error ?? 'ошибка'}`}</span
-          >
+          <span class="st">{r.ok ? 'Переслано' : forwardFailReason(r.error)}</span>
         </li>
       {/each}
     </ul>

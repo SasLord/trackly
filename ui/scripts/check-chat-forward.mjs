@@ -13,6 +13,7 @@
 //        несколько целей — модалка остаётся с результатом по целям;
 //   [F7] выбор и поиск модалки в сторе: сброс при открытии, автозакрытии и смене пользователя;
 //        ForwardModal не держит их в своём $state (ревью 50, C-WR-01; исходник компонента);
+//   [F8] причина отказа по цели: русская, неизвестный код — общий текст (C-IN-03);
 //   [F6] ошибка сети: один тост ошибки, результат false, модалка открыта; повтор шлёт те же clientMsgId.
 // Ограничение: вид модалки, подпись «Переслано · автор» и пункт меню проверяются только в приложении
 // (UNVERIFIED).
@@ -85,6 +86,19 @@ async function runCases(overrides) {
   });
   expect('F4', !('comment' in req), 'в запросе есть поле комментария (D-19)');
   expect('F4', Object.keys(req).length === 3, 'в запросе лишние поля');
+
+  // F8 (C-IN-03): причина отказа по цели русская; неизвестный код и пустое значение не
+  // показываются сырыми.
+  eq('F8', 'известная причина', pol.forwardFailReason('Беседа не найдена'), 'Беседа не найдена.');
+  eq('F8', 'код сервера', pol.forwardFailReason('forbidden'), 'В эту беседу нельзя писать.');
+  eq(
+    'F8',
+    'неизвестный код',
+    pol.forwardFailReason('ERR_X_42'),
+    'Не удалось переслать. Повторите.',
+  );
+  eq('F8', 'пусто', pol.forwardFailReason(null), 'Не удалось переслать. Повторите.');
+  eq('F8', 'без значения', pol.forwardFailReason(undefined), 'Не удалось переслать. Повторите.');
 
   // ---- store ----
   const scoped = await import(pkgUrl('kit', 'stores/userScoped.svelte.ts'));
@@ -221,10 +235,30 @@ async function runCases(overrides) {
     'ForwardModal держит выбор в своём $state (компонент не уничтожается при закрытии)',
   );
 
+  expect(
+    'F8',
+    modalSrc.includes('forwardFailReason(r.error)') && !modalSrc.includes('r.error ??'),
+    'ForwardModal показывает сырой r.error вместо причины из политики',
+  );
+
   return bad;
 }
 
 const MUTANTS = [
+  {
+    name: 'неизвестный код пересылки показывается сырым (C-IN-03)',
+    file: POL,
+    from: 'return FORWARD_REASONS[error.trim()] ?? FORWARD_FAIL_GENERIC;',
+    to: 'return FORWARD_REASONS[error.trim()] ?? error;',
+    expect: 'F8',
+  },
+  {
+    name: 'ForwardModal выводит r.error напрямую (C-IN-03)',
+    file: MODAL,
+    from: 'forwardFailReason(r.error)',
+    to: "(r.error ?? 'ошибка')",
+    expect: 'F8',
+  },
   {
     name: 'выбор пересылки не сбрасывается (C-WR-01)',
     file: STO,

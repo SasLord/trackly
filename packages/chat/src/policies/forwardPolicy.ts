@@ -55,3 +55,22 @@ export function buildRequest(
     })),
   };
 }
+
+/** Общая причина: неизвестный или пустой код отказа (C-IN-03). */
+export const FORWARD_FAIL_GENERIC = 'Не удалось переслать. Повторите.';
+
+// Известные причины сервера (im_service::forward_error_text) и их русский вид.
+const FORWARD_REASONS: Record<string, string> = {
+  'В эту беседу нельзя писать': 'В эту беседу нельзя писать.',
+  'Беседа не найдена': 'Беседа не найдена.',
+  'Сообщение нельзя переслать': 'Сообщение нельзя переслать.',
+  forbidden: 'В эту беседу нельзя писать.',
+  not_found: 'Беседа не найдена.',
+  validation: 'Сообщение нельзя переслать.',
+};
+
+/** Причина отказа по цели для показа: сырой код наружу не выходит (T-52-24-01). */
+export function forwardFailReason(error: string | null | undefined): string {
+  if (error == null) return FORWARD_FAIL_GENERIC;
+  return FORWARD_REASONS[error.trim()] ?? FORWARD_FAIL_GENERIC;
+}

@@ -13,6 +13,7 @@
   import { react } from '../stores/reactions.svelte';
   import { setReply } from '../stores/reply.svelte';
   import { getChatHost, type ForeignHandlers } from '../host';
+  import { copyText as copyToClipboard } from '../render/copyText';
   import { showChatToast } from '../toast.svelte';
   import DeleteMessageModal from './DeleteMessageModal.svelte';
   import MessageContextMenu from './MessageContextMenu.svelte';
@@ -145,11 +146,11 @@
       sel && !sel.isCollapsed && el && sel.anchorNode && el.contains(sel.anchorNode)
         ? sel.toString()
         : '';
-    try {
-      await navigator.clipboard.writeText(picked !== '' ? picked : m.bodyText);
-    } catch {
-      showChatToast('error', 'Не удалось скопировать текст');
-    }
+    const ok = await copyToClipboard(
+      picked !== '' ? picked : m.bodyText,
+      el ?? document.querySelector<HTMLElement>('.lk-root'),
+    );
+    if (!ok) showChatToast('error', 'Не удалось скопировать текст');
   }
 
   // Обычная лента: действия через общие сторы. В чужой ленте набор пуст (запасной заслон).

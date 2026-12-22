@@ -21,6 +21,7 @@
 //        «Переслать», «Закрепить», «Изменить»; «История правок» только у изменённого; удалённое —
 //        «Копировать текст» и «История правок»; MessageContextMenu передаёт политике foreign и
 //        признак правки (исходник компонента);
+//   [M5] «Копировать текст» через render/copyText, без прямого navigator.clipboard (C-IN-02);
 //   [U1] слово «Создател» не встречается в UI-текстах пакета чата.
 // Ограничение: чистая политика; вид меню и фокус подтверждения проверяются в приложении.
 //
@@ -120,6 +121,10 @@ async function runCases(overrides) {
     /menu\.m\b|reactPop\.m\b/.test(grp)
   )
     bad.push('[M3] MessageGroup строит меню или облачко реакций по снимку сообщения');
+  // M5 (C-IN-02): «Копировать текст» идёт через render/copyText (запасной execCommand для http в
+  // LAN), а не напрямую через navigator.clipboard.
+  if (/navigator\.clipboard/.test(grp) || !grp.includes("from '../render/copyText'"))
+    bad.push('[M5] MessageGroup копирует напрямую через navigator.clipboard, без render/copyText');
   // M4: исходник MessageContextMenu отдаёт политике foreign и признак правки.
   let ctxSrc = fs.readFileSync(
     path.join(PKGS, 'chat/src/components/MessageContextMenu.svelte'),
@@ -137,6 +142,13 @@ async function runCases(overrides) {
 }
 
 const MUTANTS = [
+  {
+    name: 'копирование напрямую через navigator.clipboard (C-IN-02)',
+    file: GRP,
+    from: 'const ok = await copyToClipboard(',
+    to: 'const ok = await navigator.clipboard.writeText(',
+    expect: 'M5',
+  },
   {
     name: 'чужая лента: добавлен «Ответить»',
     file: REL3,
