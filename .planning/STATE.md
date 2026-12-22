@@ -24,9 +24,10 @@ See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 
 ## Current Position
 
-Plan: 21 of 40 (выполнены 52-01, 52-02, 52-03, 52-04, 52-05, 52-06, 52-07, 52-08, 52-09, 52-10, 52-11, 52-12, 52-13, 52-14, 52-15, 52-16, 52-17, 52-20, 52-21, 52-37, 52-40)
+Plan: 22 of 40 (выполнены 52-01, 52-02, 52-03, 52-04, 52-05, 52-06, 52-07, 52-08, 52-09, 52-10, 52-11, 52-12, 52-13, 52-14, 52-15, 52-16, 52-17, 52-20, 52-21, 52-37, 52-39, 52-40)
 Status: Ready to execute
-Last activity: 2026-12-22 -- Phase 52 plan 17 complete (chatmod_rooms_list/people_search/author_assign/room_archive/room_unarchive: сервис, маршруты, журнал target_user_id, гейты; временные вердикты паритета до 52-18; живая проверка не выполнялась)
+Last activity: 2026-12-22 -- Phase 52 plan 39 complete (RevisionsModal «История правок», страж скачивания в host вложений: chatmod_file_download_log до сохранения, clear() стирает версии; гейты M24-M26; живая проверка не выполнялась)
+Last activity (prev00): 2026-12-22 -- Phase 52 plan 17 complete (chatmod_rooms_list/people_search/author_assign/room_archive/room_unarchive: сервис, маршруты, журнал target_user_id, гейты; временные вердикты паритета до 52-18; живая проверка не выполнялась)
 Last activity (prev0): 2026-12-22 -- Phase 52 plan 16 complete (открытая чужая лента: ForeignFeed, изолированный стор, удаление с LkConfirm; гейты M15-M18; тело удалённого берётся из bodyJson; живая проверка не выполнялась)
 Last activity (prev2): 2026-12-22 -- Phase 52 plan 15 complete (assign_author_on, archive_room_on, unarchive_room_on, add_one_member_on; AUTHOR_REQUIRED; гейт im_changed_gate расширен)
 Last activity (prev1): 2026-12-22 -- Phase 52 plan 37 complete (файлы чужих бесед в режиме: /file, /thumb, trackly-att; журнал скачивания chatmod_file_download_log; живая проверка не выполнялась)
