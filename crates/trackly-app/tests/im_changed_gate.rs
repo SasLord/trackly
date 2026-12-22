@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 const SERVICE: &str = "src/services/im_service.rs";
 /// Сервис модерации (Фаза 52): свои вердикты, существующие числа im_service не меняются.
 /// Вердикт обязан быть у КАЖДОГО владельца writer.execute, включая системные функции
-/// без caller (close_key, sweep, restore_unpaired: публикация false).
+/// без caller (close_key, sweep, close_link_modes, restore_unpaired: публикация false).
 const SERVICE_MOD: &str = "src/services/im_moderation_service.rs";
 const VERDICTS_MOD: &[(&str, bool, &str)] = &[
     (
@@ -50,6 +50,11 @@ const VERDICTS_MOD: &[(&str, bool, &str)] = &[
         "sweep",
         false,
         "системный вызов без caller: закрытие просроченных режимов записью timeout, сигнала нет",
+    ),
+    (
+        "close_link_modes",
+        false,
+        "системный вызов без caller: закрытие режимов прежнего запуска Link, сигнала нет",
     ),
     (
         "restore_unpaired",

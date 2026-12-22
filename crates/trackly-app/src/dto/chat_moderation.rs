@@ -31,6 +31,8 @@ pub const CHATMOD_ROUTES: [&str; 18] = [
 /// Канал действия администратора: подпись «Администратор (десктоп)» выводится из него (D-02).
 pub const VIA_BROWSER: &str = "browser";
 pub const VIA_DESKTOP: &str = "desktop";
+/// Клиент Trackly Link (D-25): подпись «ФИО (Link)».
+pub const VIA_LINK: &str = "link";
 
 /// Состояние режима расследования. Срок серверный (D-01).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
@@ -43,7 +45,7 @@ pub struct ModeStateDto {
     #[serde(default)]
     #[specta(type = Option<i32>)]
     pub expires_at_utc: Option<i64>,
-    /// `browser` | `desktop`; None, когда режим выключен.
+    /// `browser` | `desktop` | `link`; None, когда режим выключен.
     #[serde(default)]
     pub via: Option<String>,
 }
@@ -85,7 +87,7 @@ pub struct ModLogRowDto {
     #[specta(type = i32)]
     pub actor_user_id: i64,
     pub actor_name: String,
-    /// `browser` | `desktop`.
+    /// `browser` | `desktop` | `link`.
     pub via: String,
     /// Готовая подпись, например «Администратор (десктоп)».
     pub actor_label: String,

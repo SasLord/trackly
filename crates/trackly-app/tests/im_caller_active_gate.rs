@@ -81,7 +81,7 @@ const CALLER_FNS_MOD: &[&str] = &[
 const TOTAL_MOD: usize = 20;
 const CHECKED_MOD: usize = 19;
 /// (функция, причина, делегат): системные функции без caller сюда не входят — у них нет `caller`.
-/// Закрытие режима по таймауту/выходу/рестарту (close_key, sweep, restore_unpaired) — системный
+/// Закрытие режима по таймауту/выходу/рестарту (close_key, sweep, close_link_modes, restore_unpaired) — системный
 /// вызов без caller; вердикт «публикация false» записывается в im_changed_gate (VERDICTS_MOD).
 const EXEMPT_MOD: &[(&str, &str, &str)] = &[(
     "mode_set",

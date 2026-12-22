@@ -41,17 +41,23 @@ use crate::dto::chat_moderation::{
     ModParticipantDto, ModPeopleSearchRequestDto, ModPeopleSearchResponseDto, ModPersonDto,
     ModReadRowDto, ModRevisionDto, ModRevisionsResponseDto, ModRoomArchiveRequestDto,
     ModRoomRowDto, ModRoomUnarchiveRequestDto, ModRoomsListRequestDto, ModRoomsListResponseDto,
-    ModeStateDto, VIA_DESKTOP,
+    ModeStateDto, VIA_DESKTOP, VIA_LINK,
 };
 
 /// Срок бездействия режима, секунды (D-01). Единственный источник срока в продакшене.
 pub const MODE_IDLE_SECS: i64 = 3600;
 
-/// Ключ режима: сеанс браузера или десктоп (D-02).
+/// Ключ режима: сеанс браузера, десктоп (D-02) или запуск клиента Link (D-25).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ModKey {
     Session(String),
     Desktop,
+    /// `user_id` в ключе не даёт другому пользователю того же запуска унаследовать режим.
+    Link {
+        device_id: String,
+        instance: String,
+        user_id: i64,
+    },
 }
 
 impl ModKey {
@@ -60,6 +66,7 @@ impl ModKey {
         match self {
             ModKey::Session(_) => Via::Browser,
             ModKey::Desktop => Via::Desktop,
+            ModKey::Link { .. } => Via::Link,
         }
     }
 }
@@ -69,6 +76,7 @@ impl ModKey {
 pub enum Via {
     Browser,
     Desktop,
+    Link,
 }
 
 impl Via {
@@ -76,6 +84,7 @@ impl Via {
         match self {
             Via::Browser => "browser",
             Via::Desktop => "desktop",
+            Via::Link => VIA_LINK,
         }
     }
 }
@@ -88,6 +97,8 @@ pub enum ModeOffReason {
     Logout,
     NoAdminRights,
     Restart,
+    /// Прежний запуск клиента Link закрыт (D-25).
+    LinkClosed,
 }
 
 impl ModeOffReason {
@@ -98,6 +109,7 @@ impl ModeOffReason {
             ModeOffReason::Logout => "logout",
             ModeOffReason::NoAdminRights => "no_admin_rights",
             ModeOffReason::Restart => "restart",
+            ModeOffReason::LinkClosed => "link_closed",
         }
     }
 }
@@ -215,6 +227,29 @@ impl ModerationRegistry {
         v
     }
 
+    /// Режимы Link устройства, кроме пары (instance, user_id) из `keep`.
+    pub fn link_modes(
+        &self,
+        device_id: &str,
+        keep: Option<(&str, i64)>,
+    ) -> Vec<(ModKey, ModState)> {
+        let mut v: Vec<(ModKey, ModState)> = self
+            .lock()
+            .iter()
+            .filter(|(k, _)| match k {
+                ModKey::Link {
+                    device_id: d,
+                    instance,
+                    user_id,
+                } => d == device_id && keep != Some((instance.as_str(), *user_id)),
+                ModKey::Session(_) | ModKey::Desktop => false,
+            })
+            .map(|(k, st)| (k.clone(), st.clone()))
+            .collect();
+        v.sort_by_key(|(_, st)| st.since);
+        v
+    }
+
     /// Режим ли это с таким `mode_id` в реестре.
     pub fn has_mode_id(&self, mode_id: &str) -> bool {
         self.lock().values().any(|st| st.mode_id == mode_id)
@@ -283,6 +318,15 @@ fn write_mode_off(
 
 /// Подпись канала десктопа в журнале (D-02): не зависит от `actor_user_id`.
 pub const DESKTOP_ACTOR_LABEL: &str = "Администратор (десктоп)";
+/// Подпись «Кто» по каналу записи: десктоп - константа, Link - «ФИО (Link)» (D-25).
+/// Строится на сервере, поэтому одинакова в журнале Trackly и Link.
+fn actor_label(via: &str, name: &str) -> String {
+    match via {
+        VIA_DESKTOP => DESKTOP_ACTOR_LABEL.to_string(),
+        VIA_LINK => format!("{name} (Link)"),
+        _ => name.to_string(),
+    }
+}
 /// Страница журнала по умолчанию.
 const LOG_PAGE_DEFAULT: i64 = 50;
 
@@ -337,6 +381,7 @@ fn second_line(row: &ModLogRow, names: &HashMap<i64, String>) -> Option<String> 
             Some("logout") => Some("выход из учётной записи".to_string()),
             Some("no_admin_rights") => Some("нет прав администратора".to_string()),
             Some("restart") => Some("Trackly был закрыт или перезапущен".to_string()),
+            Some("link_closed") => Some("Link был закрыт".to_string()),
             _ => None,
         },
         "revisions_open" | "file_download" | "deleted_show" | "message_delete"
@@ -793,11 +838,7 @@ impl ImModerationService {
                         .actor_user_id
                         .and_then(|id| names.get(&id).cloned())
                         .unwrap_or_default();
-                    let actor_label = if r.via == VIA_DESKTOP {
-                        DESKTOP_ACTOR_LABEL.to_string()
-                    } else {
-                        actor_name.clone()
-                    };
+                    let actor_label = actor_label(&r.via, &actor_name);
                     ModLogRowDto {
                         id: r.id,
                         at_utc: r.at_utc,
@@ -1728,6 +1769,49 @@ impl ImModerationService {
                         &st.mode_id,
                         ModeOffReason::Timeout,
                         st.last_seen + registry.idle_secs(),
+                    )?;
+                }
+                tx.commit().map_err(map_rusqlite)?;
+                for (k, _) in &due {
+                    registry.remove(k);
+                }
+                Ok(due.len())
+            })
+            .await
+    }
+
+    /// Закрывает режимы прежних запусков Link этого устройства (D-25): все, кроме пары
+    /// (instance, user_id) из `keep`. Просроченный закрывается как `timeout` временем
+    /// `last_seen + срок`. Возвращает число закрытых. Системный вызов без caller.
+    pub async fn close_link_modes(
+        &self,
+        device_id: &str,
+        keep: Option<(&str, i64)>,
+    ) -> Result<usize, AppError> {
+        if self.registry.link_modes(device_id, keep).is_empty() {
+            return Ok(0);
+        }
+        let repo = self.repo.clone();
+        let registry = self.registry.clone();
+        let now = self.clock.unix_seconds();
+        let device_id = device_id.to_string();
+        let keep = keep.map(|(instance, user_id)| (instance.to_string(), user_id));
+        self.writer
+            .execute(move |conn| {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                let keep = keep.as_ref().map(|(i, u)| (i.as_str(), *u));
+                // Повторно под писателем: реестр мог измениться до транзакции.
+                let due = registry.link_modes(&device_id, keep);
+                for (_, st) in &due {
+                    let (reason, at) = registry.close_plan(st, ModeOffReason::LinkClosed, now);
+                    write_mode_off(
+                        &repo,
+                        &tx,
+                        Some(st.actor_user_id),
+                        st.via.as_str(),
+                        &st.mode_id,
+                        reason,
+                        at,
                     )?;
                 }
                 tx.commit().map_err(map_rusqlite)?;
