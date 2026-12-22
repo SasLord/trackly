@@ -319,10 +319,12 @@
   }
 
   function onToDraft(clientMsgId: string) {
+    // WR-01: запись снимается только если текст есть куда вернуть; иначе она остаётся в очереди.
+    if (!canPost || draft.requestId !== requestId) return;
     const item = pendingFor(requestId).find((p) => p.clientMsgId === clientMsgId);
     const hadFiles = (item?.draftIds.length ?? 0) > 0;
     const text = returnToDraft(clientMsgId);
-    if (text === null || draft.requestId !== requestId) return;
+    if (text === null) return;
     draft.text = restoreText(text, draft.text);
     if (hadFiles) {
       draft.errors = [
@@ -502,7 +504,7 @@
           {/if}
         {/each}
         {#each pendingList as p (p.clientMsgId)}
-          <ChatPendingMessage item={p} {onRetry} {onToDraft} />
+          <ChatPendingMessage item={p} {canPost} {onRetry} {onToDraft} />
         {/each}
         {#if !hasMessages && pendingList.length === 0}
           <li class="empty">

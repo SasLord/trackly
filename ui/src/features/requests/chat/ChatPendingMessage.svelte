@@ -7,11 +7,12 @@
 
   interface Props {
     item: PendingMessage;
+    canPost: boolean;
     onRetry: (_clientMsgId: string) => void;
     onToDraft: (_clientMsgId: string) => void;
   }
 
-  const { item, onRetry, onToDraft }: Props = $props();
+  const { item, canPost, onRetry, onToDraft }: Props = $props();
 
   const failed = $derived(item.status === 'failed');
 </script>
@@ -25,7 +26,9 @@
     {/if}
   </div>
   <div class="status" class:failed role="status">
-    {#if failed}
+    {#if failed && !canPost}
+      <span class="status-text">Заявка закрыта — сообщение не отправлено</span>
+    {:else if failed}
       <span class="status-text">Не отправлено</span>
       <Button variant="link" size="sm" onclick={() => onRetry(item.clientMsgId)}>Повторить</Button>
       <Button variant="link" size="sm" onclick={() => onToDraft(item.clientMsgId)}
@@ -64,6 +67,7 @@
   }
   .text {
     display: block;
+    user-select: text;
     white-space: pre-wrap;
   }
   .files {

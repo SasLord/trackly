@@ -381,6 +381,42 @@ async function runCases(overrides) {
       rd('ChatPendingMessage.svelte').includes('onToDraft(item.clientMsgId)'),
       'C4: нет onToDraft в ChatPendingMessage',
     );
+
+    // W1 (WR-01): onToDraft проверяет canPost и заявку ДО снятия записи из очереди.
+    const oi = rc.indexOf('function onToDraft(');
+    const obody = oi >= 0 ? rc.slice(oi, rc.indexOf('\n  }\n', oi)) : '';
+    const guardAt = obody.indexOf('if (!canPost || draft.requestId !== requestId) return;');
+    const takeAt = obody.indexOf('returnToDraft(');
+    expect(
+      'W1',
+      guardAt >= 0 && takeAt >= 0 && guardAt < takeAt,
+      'W1: onToDraft снимает запись до проверки canPost/заявки',
+    );
+    // W1b: на закрытой заявке вместо кнопок — строка о закрытии; canPost передан в пузырь.
+    const pm = rd('ChatPendingMessage.svelte');
+    expect(
+      'W1b',
+      pm.includes('Заявка закрыта — сообщение не отправлено') &&
+        pm.includes('failed && !canPost') &&
+        pm.indexOf('failed && !canPost') < pm.indexOf('onRetry(item.clientMsgId)') &&
+        rc.includes('<ChatPendingMessage item={p} {canPost}'),
+      'W1b: пузырь закрытой заявки не отключает «Повторить»/«В поле ввода»',
+    );
+    // W2 (WR-02): снимок чипов берётся до цикла загрузки и им же определяется очистка.
+    const comp2 = rd('ChatComposer.svelte');
+    const si = comp2.indexOf('async function send()');
+    const sbody = si >= 0 ? comp2.slice(si, comp2.indexOf('</script>', si)) : '';
+    const snapAt = sbody.indexOf('const sentChips = [...draft.chips];');
+    const loopAt = sbody.indexOf('for (const chip of sentChips)');
+    expect(
+      'W2',
+      snapAt >= 0 &&
+        loopAt > snapAt &&
+        sbody.includes('const sentChipIds = new Set(sentChips.map(') &&
+        sbody.indexOf('sentChipIds = ') < loopAt &&
+        !sbody.includes('draft.chips.map((c) => c.id)'),
+      'W2: снимок чипов берётся не до цикла загрузки или очистка идёт по текущим чипам',
+    );
   }
 
   return bad;
@@ -505,6 +541,34 @@ const MUTANTS = [
     from: 'p.requestId === requestId && p.status === ',
     to: 'p.status === ',
     expect: 'P15',
+  },
+  {
+    name: 'WR-01: запись снимается до проверки canPost',
+    file: CHAT + 'RequestChat.svelte',
+    from: "if (!canPost || draft.requestId !== requestId) return;\n    const item = pendingFor(requestId).find((p) => p.clientMsgId === clientMsgId);",
+    to: "const item = pendingFor(requestId).find((p) => p.clientMsgId === clientMsgId);\n    returnToDraft(clientMsgId);\n    if (!canPost || draft.requestId !== requestId) return;",
+    expect: 'W1',
+  },
+  {
+    name: 'WR-01: пузырь закрытой заявки снова с кнопками',
+    file: CHAT + 'ChatPendingMessage.svelte',
+    from: '{#if failed && !canPost}',
+    to: '{#if false}',
+    expect: 'W1b',
+  },
+  {
+    name: 'WR-02: очистка по текущим чипам',
+    file: CHAT + 'ChatComposer.svelte',
+    from: 'const sentChipIds = new Set(sentChips.map((c) => c.id));',
+    to: 'const sentChipIds = new Set(draft.chips.map((c) => c.id));',
+    expect: 'W2',
+  },
+  {
+    name: 'WR-02: цикл загрузки идёт по живому списку чипов',
+    file: CHAT + 'ChatComposer.svelte',
+    from: 'for (const chip of sentChips) {',
+    to: 'for (const chip of [...draft.chips]) {',
+    expect: 'W2',
   },
   {
     name: 'сверка переприсваивает без изменений',
