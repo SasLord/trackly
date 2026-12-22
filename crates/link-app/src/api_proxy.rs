@@ -2,6 +2,9 @@
 //!
 //! Закреплённый отпечаток (ADR 0002) проверяется только в Rust, поэтому fetch из webview
 //! не используется. Модуль ничего не пишет в журнал: тела, пути и имена файлов не логируются.
+//!
+//! Прокси — только транспорт: права (администратор, режим расследования) решает сервер.
+//! Модерация открыта точным списком [`CHATMOD_ALLOWED`], а не префиксом (D-25).
 
 use std::time::Duration;
 
@@ -21,7 +24,26 @@ pub const ADMIN_ATTACHMENTS: &[&str] = &[
 ];
 
 /// Маршруты модерации чата, открытые для Link (D-25).
-pub const CHATMOD_ALLOWED: &[&str] = &[];
+pub const CHATMOD_ALLOWED: &[&str] = &[
+    "chatmod_mode_get",
+    "chatmod_mode_set",
+    "chatmod_log_list",
+    "chatmod_deleted_list",
+    "chatmod_deleted_show",
+    "chatmod_message_purge",
+    "chatmod_message_delete",
+    "chatmod_conversations_list",
+    "chatmod_conversation_open",
+    "chatmod_history",
+    "chatmod_message_info",
+    "chatmod_revisions",
+    "chatmod_file_download_log",
+    "chatmod_rooms_list",
+    "chatmod_people_search",
+    "chatmod_author_assign",
+    "chatmod_room_archive",
+    "chatmod_room_unarchive",
+];
 
 /// Допустимо ли имя маршрута: `^[a-z0-9_]+$` и разрешённый префикс.
 pub fn api_name_allowed(name: &str) -> bool {
@@ -37,6 +59,9 @@ pub fn api_name_allowed(name: &str) -> bool {
     }
     if name.starts_with("link_prefs_") {
         return name == "link_prefs_get" || name == "link_prefs_set";
+    }
+    if name.starts_with("chatmod_") {
+        return CHATMOD_ALLOWED.contains(&name);
     }
     if name.starts_with("attachments_") {
         return !ADMIN_ATTACHMENTS.contains(&name);
