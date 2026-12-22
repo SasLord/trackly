@@ -41,9 +41,7 @@ export const INVESTIGATION_OFF = 'INVESTIGATION_OFF';
 
 export function isInvestigationOff(e: unknown): boolean {
   return (
-    e !== null &&
-    typeof e === 'object' &&
-    (e as Record<string, unknown>).code === INVESTIGATION_OFF
+    e !== null && typeof e === 'object' && (e as Record<string, unknown>).code === INVESTIGATION_OFF
   );
 }
 
