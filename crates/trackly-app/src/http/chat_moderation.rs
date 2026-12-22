@@ -11,10 +11,11 @@ use trackly_core::error::AppError;
 
 use crate::context::AppCtx;
 use crate::dto::chat_moderation::{
-    DeletedListRequestDto, DeletedListResponseDto, DeletedShowResponseDto, MessageRefDto,
-    ModActionResponseDto, ModConversationOpenRequestDto, ModConversationOpenResponseDto,
-    ModConversationsListRequestDto, ModConversationsListResponseDto, ModHistoryRequestDto,
-    ModHistoryResponseDto, ModLogListRequestDto, ModLogListResponseDto, ModMessageInfoResponseDto,
+    DeletedListRequestDto, DeletedListResponseDto, DeletedShowResponseDto,
+    FileDownloadLogRequestDto, MessageRefDto, ModActionResponseDto, ModConversationOpenRequestDto,
+    ModConversationOpenResponseDto, ModConversationsListRequestDto,
+    ModConversationsListResponseDto, ModHistoryRequestDto, ModHistoryResponseDto,
+    ModLogListRequestDto, ModLogListResponseDto, ModMessageInfoResponseDto,
     ModRevisionsResponseDto, ModeSetRequestDto, ModeStateDto,
 };
 use crate::error_axum::AppErrorResponse;
@@ -147,6 +148,16 @@ pub async fn handler_revisions(
     Ok(Json(ctx.chatmod.revisions(&who, key, &p).await?))
 }
 
+pub async fn handler_file_download_log(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<FileDownloadLogRequestDto>,
+) -> Result<Json<ModActionResponseDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    let key = session_key(&session)?;
+    Ok(Json(ctx.chatmod.file_download_log(&who, key, &p).await?))
+}
+
 pub fn router() -> Router<AppCtx> {
     Router::new()
         .route("/api/v1/chatmod_mode_get", post(handler_mode_get))
@@ -165,6 +176,10 @@ pub fn router() -> Router<AppCtx> {
         .route("/api/v1/chatmod_history", post(handler_history))
         .route("/api/v1/chatmod_message_info", post(handler_message_info))
         .route("/api/v1/chatmod_revisions", post(handler_revisions))
+        .route(
+            "/api/v1/chatmod_file_download_log",
+            post(handler_file_download_log),
+        )
         .route("/api/v1/chatmod_message_purge", post(handler_message_purge))
         .route(
             "/api/v1/chatmod_message_delete",

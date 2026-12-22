@@ -19,7 +19,7 @@ use tower::ServiceExt;
 use tower_http::services::ServeFile;
 use tower_sessions::Session;
 
-use crate::attachments_protocol::{content_disposition, safe_mime};
+use crate::attachments_protocol::{content_disposition, open_for_read_or_moderation, safe_mime};
 use crate::context::AppCtx;
 use crate::dto::attachment::{
     AttachmentHistoryEventDto, AttachmentLimitDto, AttachmentListDto, AttachmentUploadDto,
@@ -28,6 +28,7 @@ use crate::dto::attachment::{
 use crate::error_axum::AppErrorResponse;
 use crate::http::auth::session_identity;
 use crate::services::attachment_service::{ReadKind, StageError};
+use crate::services::im_moderation_service::ModKey;
 use crate::tauri_cmds::attachments::{
     build_attachments_delete, build_attachments_get_limit, build_attachments_history,
     build_attachments_list, build_attachments_purge, build_attachments_report,
@@ -270,7 +271,12 @@ async fn serve(
     req: Request,
 ) -> Result<Response, AppErrorResponse> {
     let who = identity(&session).await?;
-    let opened = ctx.attachments.open_for_read(id, &who, kind).await?;
+    // Обычная проверка, затем (только Admin в режиме) `open_for_moderation` (ADM-04).
+    let key = session
+        .id()
+        .map(|sid| ModKey::Session(sid.to_string()))
+        .ok_or(AppError::Unauthorized)?;
+    let opened = open_for_read_or_moderation(&ctx, &who, key, id, kind).await?;
     let thumb = kind == ReadKind::Thumb;
 
     // ServeFile keeps Range / If-Range / conditional handling.

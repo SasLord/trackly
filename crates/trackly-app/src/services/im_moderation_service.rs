@@ -19,6 +19,7 @@ use trackly_core::error::AppError;
 use trackly_core::primitives::clock::Clock;
 use trackly_infra::db::{pools::ReaderPool, writer_worker::WriterHandle};
 use trackly_infra::error_conversions::map_rusqlite;
+use trackly_infra::repos::attachments_sqlite::SqliteAttachmentRepository;
 use trackly_infra::repos::im_moderation_sqlite::{
     actions_of_group, ModLogFilter, ModLogRow, NewModLogEntry, SqliteImModerationRepository,
 };
@@ -31,11 +32,11 @@ use super::attachment_store::AttachmentStore;
 use super::im_hub::{ImHub, ImSignal};
 use crate::dto::chat_moderation::{
     ChatModMessageDto, DeletedListRequestDto, DeletedListResponseDto, DeletedRowDto,
-    DeletedShowResponseDto, MessageRefDto, ModActionResponseDto, ModAttachmentDto,
-    ModConversationOpenRequestDto, ModConversationOpenResponseDto, ModConversationRowDto,
-    ModConversationsListRequestDto, ModConversationsListResponseDto, ModHistoryRequestDto,
-    ModHistoryResponseDto, ModLogListRequestDto, ModLogListResponseDto, ModLogRowDto,
-    ModMessageInfoResponseDto, ModParticipantDto, ModReadRowDto, ModRevisionDto,
+    DeletedShowResponseDto, FileDownloadLogRequestDto, MessageRefDto, ModActionResponseDto,
+    ModAttachmentDto, ModConversationOpenRequestDto, ModConversationOpenResponseDto,
+    ModConversationRowDto, ModConversationsListRequestDto, ModConversationsListResponseDto,
+    ModHistoryRequestDto, ModHistoryResponseDto, ModLogListRequestDto, ModLogListResponseDto,
+    ModLogRowDto, ModMessageInfoResponseDto, ModParticipantDto, ModReadRowDto, ModRevisionDto,
     ModRevisionsResponseDto, ModeStateDto, VIA_DESKTOP,
 };
 
@@ -1386,6 +1387,71 @@ impl ImModerationService {
                     })
                     .collect();
                 Ok(ModRevisionsResponseDto { revisions })
+            })
+            .await
+    }
+
+    /// Продлевает срок режима после реально выданного чужого файла (D-01). Проверка
+    /// режима для выдачи идёт с `Touch::No`: продление только за успешный просмотр.
+    pub fn touch_mode(&self, key: &ModKey) -> Result<(), AppError> {
+        self.registry.touch(key, self.clock.unix_seconds())
+    }
+
+    /// ADM-04, D-06, Q4: явная запись о скачивании файла чужой беседы. Клиент вызывает
+    /// её перед сохранением; технически просмотр и скачивание неотличимы, поэтому журнал
+    /// есть подотчётность добросовестного администратора, а не защита от злонамеренного
+    /// (ограничение записано в ADR 0003). В `detail_json` - беседа, время и автор
+    /// сообщения и id вложения; имени файла нет (D-08). Продлевает срок режима.
+    pub async fn file_download_log(
+        &self,
+        caller: &Identity,
+        key: ModKey,
+        req: &FileDownloadLogRequestDto,
+    ) -> Result<ModActionResponseDto, AppError> {
+        authorize(caller, &Action::ModerateChat)?;
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let who = caller.clone();
+        let aid = req.attachment_id;
+        let repo = self.repo.clone();
+        let registry = self.registry.clone();
+        let now = self.clock.unix_seconds();
+        self.writer
+            .execute(move |conn| {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                im_ops::require_active_caller_on(&tx, user_id)?;
+                let st = registry.require_mode(&who, &key, Touch::Yes, now)?;
+                let not_found = || AppError::NotFound {
+                    entity: "attachment",
+                    id: aid,
+                };
+                let att = SqliteAttachmentRepository
+                    .get_by_id_on(&tx, aid)?
+                    .filter(|a| a.parent_kind == "im_message")
+                    .ok_or_else(not_found)?;
+                let msg = SqliteImRepository
+                    .get_message_on(&tx, att.parent_id)?
+                    .filter(|m| !m.purged)
+                    .ok_or_else(not_found)?;
+                repo.insert_on(
+                    &tx,
+                    &NewModLogEntry {
+                        at_utc: now,
+                        actor_user_id: Some(user_id),
+                        via: st.via.as_str().to_string(),
+                        action: "file_download".to_string(),
+                        conversation_id: Some(msg.conversation_id),
+                        mode_id: Some(st.mode_id.clone()),
+                        detail_json: Some(json!({
+                            "msg_created_at": msg.created_at_utc,
+                            "msg_author_user_id": msg.author_user_id,
+                            "attachment_id": aid,
+                        })),
+                    },
+                )?;
+                tx.commit().map_err(map_rusqlite)?;
+                Ok(ModActionResponseDto { changed: true })
             })
             .await
     }

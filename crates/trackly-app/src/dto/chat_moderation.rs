@@ -138,6 +138,13 @@ pub struct MessageRefDto {
     pub message_id: i64,
 }
 
+/// Запись о скачивании файла чужой беседы (D-06): только id вложения, имени файла нет.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileDownloadLogRequestDto {
+    pub attachment_id: i64,
+}
+
 /// Вложение в теле «Показать»/версиях; `unavailable` — файла на диске уже нет.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

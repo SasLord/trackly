@@ -641,6 +641,83 @@ impl AttachmentService {
         }
     }
 
+    /// Фаза 52 (ADM-04, D-06): файл чужой беседы администратору в режиме расследования.
+    /// Отдаёт любой файл сообщения чата (включая удалённые сообщения и убранные правкой
+    /// файлы), но НЕ стёртое навсегда (строки или сообщения уже нет - `NotFound`).
+    /// Доступ даёт только `mode` - состояние, которое вернула проверка режима
+    /// (`ImModerationService::require_mode`); здесь повторно проверяются роль Admin и
+    /// владелец режима. `authorize_im` и `open_for_read` не ослаблены: сюда попадают
+    /// только после их отказа.
+    pub async fn open_for_moderation(
+        &self,
+        caller: &Identity,
+        mode: &crate::services::im_moderation_service::ModState,
+        id: i64,
+        kind: ReadKind,
+    ) -> Result<OpenedAttachment, AppError> {
+        if caller.role != Role::Admin || caller.user_id != Some(mode.actor_user_id) {
+            return Err(AppError::InvestigationOff);
+        }
+        let readers = self.readers.clone();
+        let repo = self.repo.clone();
+        let not_found = AppError::NotFound {
+            entity: "attachment",
+            id,
+        };
+        let row = tokio::task::spawn_blocking(move || {
+            use trackly_infra::repos::SqliteImRepository;
+            let conn = readers.acquire();
+            let Some(row) = repo.get_by_id_on(&conn, id)? else {
+                return Ok(None);
+            };
+            if row.parent_kind != ParentKind::ImMessage.as_str() {
+                return Ok(None);
+            }
+            let msg = SqliteImRepository.get_message_on(&conn, row.parent_id)?;
+            Ok::<_, AppError>(msg.filter(|m| !m.purged).map(|_| row))
+        })
+        .await
+        .map_err(internal)??
+        .ok_or(not_found)?;
+        let not_file = AppError::NotFound {
+            entity: "attachment_file",
+            id,
+        };
+        match kind {
+            ReadKind::File => {
+                let path = self.store.blob_path(&row.content_hash)?;
+                if !path.is_file() {
+                    return Err(not_file);
+                }
+                Ok(OpenedAttachment {
+                    path,
+                    mime: row.mime.clone(),
+                    original_name: row.original_name.clone(),
+                    size: row.size_bytes,
+                    inline: INLINE_MIMES.contains(&row.mime.as_str()),
+                })
+            }
+            ReadKind::Thumb => {
+                if !PHOTO_MIMES.contains(&row.mime.as_str()) {
+                    return Err(not_file);
+                }
+                let path = self.store.thumb_path(&row.content_hash)?;
+                let size = std::fs::metadata(&path)
+                    .ok()
+                    .filter(|m| m.is_file())
+                    .map(|m| m.len() as i64)
+                    .ok_or(not_file)?;
+                Ok(OpenedAttachment {
+                    path,
+                    mime: "image/jpeg".to_string(),
+                    original_name: row.original_name.clone(),
+                    size,
+                    inline: true,
+                })
+            }
+        }
+    }
+
     /// Access check before the first body byte is read (D-04).
     pub async fn authorize_attach(
         &self,

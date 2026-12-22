@@ -7947,6 +7947,25 @@ async fn chatmod_foreign_read_role_matrix(name: &'static str) {
             json!({ "conversationId": conv, "messageId": mid }),
             "revisions",
         ),
+        "chatmod_file_download_log" => {
+            // Файл сообщения чужой беседы: строку вложения заводим напрямую.
+            let aid = env
+                .ctx
+                .writer
+                .execute(move |c| {
+                    c.execute(
+                        "INSERT INTO attachments (parent_kind, parent_id, original_name, mime, \
+                         size_bytes, content_hash, created_at_utc) \
+                         VALUES ('im_message', ?1, 'f.png', 'image/png', 1, 'aa', 1)",
+                        [mid],
+                    )
+                    .map_err(trackly_infra::error_conversions::map_rusqlite)?;
+                    Ok(c.last_insert_rowid())
+                })
+                .await
+                .expect("attachment row");
+            (json!({ "attachmentId": aid }), "changed")
+        }
         _ => (json!({ "conversationId": conv, "messageId": mid }), "reads"),
     };
     let (status, _) = post_with_cookie_json(
@@ -8048,4 +8067,14 @@ async fn chatmod_revisions_role_matrix() {
     )
     .await
     .expect("chatmod_revisions_role_matrix exceeded 60s");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn chatmod_file_download_log_role_matrix() {
+    tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        chatmod_foreign_read_role_matrix("chatmod_file_download_log"),
+    )
+    .await
+    .expect("chatmod_file_download_log_role_matrix exceeded 60s");
 }

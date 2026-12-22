@@ -13,7 +13,9 @@ use tauri::http::{header, Response, StatusCode};
 
 use crate::context::AppCtx;
 use crate::services::attachment_service::{OpenedAttachment, ReadKind};
+use crate::services::im_moderation_service::{ModKey, Touch};
 use crate::tauri_cmds::users::resolve_tauri_identity;
+use trackly_core::auth::{Identity, Role};
 use trackly_core::error::AppError;
 
 /// Upper bound of a file served through the scheme.
@@ -127,6 +129,34 @@ pub fn error_response(e: &AppError) -> Response<Vec<u8>> {
     status_response(status)
 }
 
+/// Единый путь выдачи файла для LAN и `trackly-att`: сначала обычная проверка
+/// (`open_for_read`, членство не ослаблено); только при её отказе администратору с
+/// включённым режимом расследования файл отдаёт `open_for_moderation` (Фаза 52, ADM-04).
+/// Без режима, для Manager и Employee возвращается прежняя ошибка. Просмотр продлевает
+/// срок режима.
+pub async fn open_for_read_or_moderation(
+    ctx: &AppCtx,
+    who: &Identity,
+    key: ModKey,
+    id: i64,
+    kind: ReadKind,
+) -> Result<OpenedAttachment, AppError> {
+    match ctx.attachments.open_for_read(id, who, kind).await {
+        Err(e @ (AppError::Forbidden | AppError::NotFound { .. })) if who.role == Role::Admin => {
+            let Ok(mode) = ctx.chatmod.require_mode(who, &key, Touch::No) else {
+                return Err(e);
+            };
+            let opened = ctx
+                .attachments
+                .open_for_moderation(who, &mode, id, kind)
+                .await?;
+            ctx.chatmod.touch_mode(&key)?;
+            Ok(opened)
+        }
+        other => other,
+    }
+}
+
 async fn serve(ctx: &AppCtx, path: &str) -> Response<Vec<u8>> {
     let Ok((id, kind)) = parse_uri(path) else {
         return status_response(StatusCode::NOT_FOUND);
@@ -135,7 +165,8 @@ async fn serve(ctx: &AppCtx, path: &str) -> Response<Vec<u8>> {
         Ok(i) => i,
         Err(e) => return error_response(&e),
     };
-    let opened = match ctx.attachments.open_for_read(id, &identity, kind).await {
+    let opened = match open_for_read_or_moderation(ctx, &identity, ModKey::Desktop, id, kind).await
+    {
         Ok(o) => o,
         Err(e) => return error_response(&e),
     };
