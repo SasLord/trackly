@@ -252,6 +252,6 @@
     inset: 0;
     display: flex;
     flex-direction: column;
-    background: var(--tr-bg, var(--tr-surface));
+    background: var(--tr-surface);
   }
 </style>
