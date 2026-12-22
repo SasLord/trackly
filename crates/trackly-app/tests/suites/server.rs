@@ -13,6 +13,8 @@
 mod chat_ws_fanout;
 #[path = "../chatmod_admin_delete.rs"]
 mod chatmod_admin_delete;
+#[path = "../chatmod_author_assign.rs"]
+mod chatmod_author_assign;
 #[path = "../chatmod_deleted_show.rs"]
 mod chatmod_deleted_show;
 #[path = "../chatmod_log_counts.rs"]
@@ -29,6 +31,8 @@ mod chatmod_purge;
 mod chatmod_purge_delivery;
 #[path = "../chatmod_revisions.rs"]
 mod chatmod_revisions;
+#[path = "../chatmod_room_archive.rs"]
+mod chatmod_room_archive;
 #[path = "../graceful_shutdown_drain.rs"]
 mod graceful_shutdown_drain;
 #[path = "../im_author_role.rs"]
