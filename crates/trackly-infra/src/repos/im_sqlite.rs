@@ -1033,15 +1033,31 @@ impl SqliteImRepository {
         before_id: Option<i64>,
         limit: i64,
     ) -> Result<Vec<SearchHitRow>, AppError> {
+        self.search_messages_scan_on(conn, user_id, query, before_id, limit)
+            .map(|(hits, _)| hits)
+    }
+
+    /// То же, что `search_messages_on`, плюс признак `scan_exhausted` (S-IN-04): короткий
+    /// путь (2 знака) просмотрел `SEARCH_SHORT_SCAN_MAX` строк и упёрся в потолок, значит
+    /// за ним могут быть ещё совпадения, даже если на странице их меньше лимита.
+    pub fn search_messages_scan_on(
+        &self,
+        conn: &Connection,
+        user_id: i64,
+        query: &str,
+        before_id: Option<i64>,
+        limit: i64,
+    ) -> Result<(Vec<SearchHitRow>, bool), AppError> {
         if limit <= 0 {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), false));
         }
-        let mut hits = self.search_indexed_on(conn, user_id, query, before_id, limit)?;
-        hits.extend(self.search_left_changed_on(conn, user_id, query, before_id, limit)?);
+        let (mut hits, ex_a) = self.search_indexed_on(conn, user_id, query, before_id, limit)?;
+        let (more, ex_b) = self.search_left_changed_on(conn, user_id, query, before_id, limit)?;
+        hits.extend(more);
         hits.sort_by_key(|h| std::cmp::Reverse(h.message_id));
         hits.dedup_by_key(|h| h.message_id);
         hits.truncate(usize::try_from(limit).unwrap_or(0));
-        Ok(hits)
+        Ok((hits, ex_a || ex_b))
     }
 
     /// Окно вышедшего, строки, изменённые после выхода (`rev > left_seq`): текст берётся
@@ -1055,11 +1071,11 @@ impl SqliteImRepository {
         query: &str,
         before_id: Option<i64>,
         limit: i64,
-    ) -> Result<Vec<SearchHitRow>, AppError> {
+    ) -> Result<(Vec<SearchHitRow>, bool), AppError> {
         use trackly_core::domain::im::{name_matches, SEARCH_SHORT_SCAN_MAX};
         let q = query.trim();
         if q.chars().count() < 2 || limit <= 0 {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), false));
         }
         let mut st = conn
             .prepare(
@@ -1097,6 +1113,7 @@ impl SqliteImRepository {
             .map_err(map_rusqlite)?
             .collect::<Result<_, _>>()
             .map_err(map_rusqlite)?;
+        let scan_exhausted = cands.len() as i64 >= SEARCH_SHORT_SCAN_MAX;
         let mut out = Vec::new();
         for (mut hit, hi) in cands {
             let Some(rev) = self.revision_as_of_on(conn, hit.message_id, hi)? else {
@@ -1111,7 +1128,7 @@ impl SqliteImRepository {
                 break;
             }
         }
-        Ok(out)
+        Ok((out, scan_exhausted))
     }
 
     /// Поиск по индексу (FTS5 / `tr_fold`) среди строк, видимых как есть: у текущего
@@ -1123,7 +1140,7 @@ impl SqliteImRepository {
         query: &str,
         before_id: Option<i64>,
         limit: i64,
-    ) -> Result<Vec<SearchHitRow>, AppError> {
+    ) -> Result<(Vec<SearchHitRow>, bool), AppError> {
         use trackly_core::domain::im::{fold_name, norm_fts, SEARCH_SHORT_SCAN_MAX};
         const COLS: &str = "m.id, m.conversation_id, m.seq, m.created_at_utc, \
                             m.author_user_id, m.body_text";
@@ -1137,7 +1154,7 @@ impl SqliteImRepository {
         let q = query.trim();
         let chars = q.chars().count();
         if chars < 2 || limit <= 0 {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), false));
         }
         let map = |r: &Row<'_>| -> rusqlite::Result<SearchHitRow> {
             Ok(SearchHitRow {
@@ -1165,8 +1182,25 @@ impl SqliteImRepository {
                     map,
                 )
                 .map_err(map_rusqlite)?;
-            return rows.collect::<Result<Vec<_>, _>>().map_err(map_rusqlite);
+            return rows
+                .collect::<Result<Vec<_>, _>>()
+                .map(|v| (v, false))
+                .map_err(map_rusqlite);
         }
+        // Просмотрено ли ровно потолок строк окна (S-IN-04).
+        let scanned: i64 = conn
+            .query_row(
+                &format!(
+                    "SELECT COUNT(*) FROM (SELECT 1 FROM im_messages m {VISIBLE} \
+                     ORDER BY m.id DESC LIMIT :scan)"
+                ),
+                rusqlite::named_params! {
+                    ":me": user_id, ":before": before_id, ":scan": SEARCH_SHORT_SCAN_MAX
+                },
+                |r| r.get(0),
+            )
+            .map_err(map_rusqlite)?;
+        let scan_exhausted = scanned >= SEARCH_SHORT_SCAN_MAX;
         let like = format!("%{}%", escape_like(&fold_name(&norm_fts(q))));
         let sql = format!(
             "SELECT s.id, s.conversation_id, s.seq, s.created_at_utc, s.author_user_id, s.body_text \
@@ -1185,7 +1219,9 @@ impl SqliteImRepository {
                 map,
             )
             .map_err(map_rusqlite)?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(map_rusqlite)
+        rows.collect::<Result<Vec<_>, _>>()
+            .map(|v| (v, scan_exhausted))
+            .map_err(map_rusqlite)
     }
 
     pub fn insert_message_on(

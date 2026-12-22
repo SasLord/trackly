@@ -91,6 +91,8 @@ mod im_reply;
 mod im_rooms;
 #[path = "../im_search.rs"]
 mod im_search;
+#[path = "../im_search_has_more.rs"]
+mod im_search_has_more;
 #[path = "../im_session_revocation.rs"]
 mod im_session_revocation;
 #[path = "../im_sync.rs"]

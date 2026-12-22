@@ -2050,9 +2050,10 @@ impl ImService {
         tokio::task::spawn_blocking(move || {
             let conn = readers.acquire();
             im_ops::require_active_caller_on(&conn, user_id)?;
-            let mut hits =
-                repo.search_messages_on(&conn, user_id, &query, before_id, SEARCH_PAGE + 1)?;
-            let has_more = hits.len() as i64 > SEARCH_PAGE;
+            let (mut hits, scan_exhausted) =
+                repo.search_messages_scan_on(&conn, user_id, &query, before_id, SEARCH_PAGE + 1)?;
+            // S-IN-04: короткий поиск упёрся в потолок скана - «Показать ещё» остаётся.
+            let has_more = hits.len() as i64 > SEARCH_PAGE || scan_exhausted;
             hits.truncate(SEARCH_PAGE as usize);
             let mut items = Vec::with_capacity(hits.len());
             for h in hits {
