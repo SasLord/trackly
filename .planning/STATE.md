@@ -24,9 +24,9 @@ See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 
 ## Current Position
 
-Plan: 32 of 40 (выполнены 52-01, 52-02, 52-03, 52-04, 52-05, 52-06, 52-07, 52-08, 52-09, 52-10, 52-11, 52-12, 52-13, 52-14, 52-15, 52-16, 52-17, 52-18, 52-19, 52-20, 52-21, 52-22, 52-23, 52-24, 52-25, 52-26, 52-27, 52-28, 52-29, 52-30, 52-37, 52-39, 52-40)
+Plan: 33 of 40 (выполнены 52-01, 52-02, 52-03, 52-04, 52-05, 52-06, 52-07, 52-08, 52-09, 52-10, 52-11, 52-12, 52-13, 52-14, 52-15, 52-16, 52-17, 52-18, 52-19, 52-20, 52-21, 52-22, 52-23, 52-24, 52-25, 52-26, 52-27, 52-28, 52-29, 52-30, 52-31, 52-37, 52-39, 52-40)
 Status: Ready to execute
-Last activity: 2026-12-22 -- Phase 52 plan 30 complete (стенд D-20: stand_moderation, 52-D20-STAND.md; смоук по API и автовыключение 90 с подтверждены, глазами НЕ проверено; сервер не оставлен). Ранее: plan 28 complete (рубеж: все гейты и сплошной прогон зелёные, 4380 passed / 0 failed; 52-BOUNDARY-RUN.md). Ранее: plan 27 (нагрузочный тест chatmod_load: 300 WS, 50 000 сообщений, release, все пороги Q9 пройдены, 52-LOAD-RESULT.md)
+Last activity: 2026-12-22 -- Phase 52 plan 31 complete (52-UAT-CHECKLIST.md: карта дедупликации, блок A 24 пункта, блок B 26 пунктов; живых действий не было). Ранее: plan 30 complete (стенд D-20: stand_moderation, 52-D20-STAND.md; смоук по API и автовыключение 90 с подтверждены, глазами НЕ проверено; сервер не оставлен). Ранее: plan 28 complete (рубеж: все гейты и сплошной прогон зелёные, 4380 passed / 0 failed; 52-BOUNDARY-RUN.md). Ранее: plan 27 (нагрузочный тест chatmod_load: 300 WS, 50 000 сообщений, release, все пороги Q9 пройдены, 52-LOAD-RESULT.md)
 Last activity (prev): 2026-12-22 -- Phase 52 plan 24 complete (клиентский долг чата: copyText по http, русские причины пересылки, текст для вышедшего в «Информации», пустая страница поиска с hasMore, гард '/chat'; «висящий результат» не воспроизведён; живая проверка не выполнялась)
 Last activity (prev000000): 2026-12-22 -- Phase 52 plan 22 complete (has_more короткого поиска при упоре в потолок, ImMessageInfoDto.frozen, GIN-01 исправлен в open_dialog_on, GWR-04 подтверждён; живая проверка не выполнялась)
 Last activity (prev00000): 2026-12-22 -- Phase 52 plan 19 complete (вкладка «Комнаты»: таблица, AssignAuthorModal, возврат с обязательным Автором, гейт M20-M22; живая проверка не выполнялась)
@@ -1594,7 +1594,7 @@ Nyquist-покрытия; тройное дублирование предика
 ## Session Continuity
 
 Last session: 2026-12-22T05:09:59.139Z
-Stopped at: Completed 52-29-PLAN.md
+Stopped at: Completed 52-31-PLAN.md
 Resume file: .planning/phases/52-uat-windows/52-UI-SPEC.md
 
 None
