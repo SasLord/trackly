@@ -19,6 +19,7 @@ use trackly_core::error::AppError;
 use crate::context::AppCtx;
 use crate::dto::auth::{AdSettingsDto, AuthStatusDto, LoginRequest, UserDto, UserNew};
 use crate::error_axum::AppErrorResponse;
+use crate::services::im_moderation_service::ModeOffReason;
 
 // ---------------------------------------------------------------------------
 // Payload structs
@@ -105,6 +106,25 @@ impl TryFrom<SessionIdentity> for Identity {
 // Session identity helpers
 // ---------------------------------------------------------------------------
 
+/// Закрывает режим расследования, привязанный к идентификатору сеанса (D-01), записью
+/// `mode_off` с причиной. Вызывать ДО `session.flush()` / `cycle_id()`: после них
+/// идентификатор уже другой, и режим остался бы в реестре без хозяина. Реестр лежит только
+/// в памяти (T-52-40-04): в данные сессии режим не пишется. Сбой журнала не мешает
+/// выходу из системы, но пишется в лог (без текстов сообщений).
+pub async fn close_session_mode(ctx: &AppCtx, session: &Session, reason: ModeOffReason) {
+    use crate::services::im_moderation_service::ModKey;
+    let Some(id) = session.id() else {
+        return;
+    };
+    let key = ModKey::Session(id.to_string());
+    if ctx.chatmod.registry.get(&key).is_none() {
+        return;
+    }
+    if let Err(e) = ctx.chatmod.close_key(key, reason).await {
+        tracing::warn!("chatmod: не удалось закрыть режим сеанса: {e}");
+    }
+}
+
 /// Ключ сессии с поколением пользователя (`users.session_epoch`) на момент входа.
 pub const SESSION_EPOCH_KEY: &str = "session_epoch";
 
@@ -146,6 +166,8 @@ pub async fn establish_session(
         Err(AppError::NotFound { .. }) => return Err(AppError::Unauthorized),
         Err(e) => return Err(e),
     };
+    // D-01: режим прежнего сеанса закрывается ДО flush/cycle_id (id ещё прежний).
+    close_session_mode(ctx, session, ModeOffReason::Logout).await;
     // T-05-SF: flush BEFORE insert (session fixation prevention).
     session.flush().await.map_err(|e| AppError::Internal {
         source_chain: format!("session flush (login): {e}"),
@@ -243,7 +265,9 @@ pub async fn build_auth_bootstrap(
 }
 
 /// Logout — flush session.
-pub async fn build_auth_logout(session: Session) -> Result<(), AppError> {
+pub async fn build_auth_logout(ctx: &AppCtx, session: Session) -> Result<(), AppError> {
+    // D-01: режим закрывается с причиной logout ДО flush (после него id сеанса потерян).
+    close_session_mode(ctx, &session, ModeOffReason::Logout).await;
     session.flush().await.map_err(|e| AppError::Internal {
         source_chain: format!("session flush (logout): {e}"),
     })
@@ -408,8 +432,11 @@ pub async fn handler_auth_bootstrap(
     ))
 }
 
-pub async fn handler_logout(session: Session) -> Result<Json<()>, AppErrorResponse> {
-    build_auth_logout(session)
+pub async fn handler_logout(
+    State(ctx): State<AppCtx>,
+    session: Session,
+) -> Result<Json<()>, AppErrorResponse> {
+    build_auth_logout(&ctx, session)
         .await
         .map_err(AppErrorResponse::from)?;
     Ok(Json(()))

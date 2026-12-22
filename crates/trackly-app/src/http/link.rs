@@ -700,6 +700,13 @@ pub async fn handler_logout(State(ctx): State<AppCtx>, session: Session) -> Resp
     if let Err(e) = ctx.link.logout(login_id).await {
         return internal_err(&e);
     }
+    // Сеанс Link режима не несёт; закрытие по ключу сеанса безвредно и единообразно (D-01).
+    crate::http::auth::close_session_mode(
+        &ctx,
+        &session,
+        crate::services::im_moderation_service::ModeOffReason::Logout,
+    )
+    .await;
     if let Err(e) = session.flush().await {
         tracing::error!("Link: не удалось сбросить сессию при выходе: {e}");
         return link_err(

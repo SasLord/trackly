@@ -50,6 +50,7 @@ use tower_sessions::{cookie::SameSite, Expiry, Session, SessionManagerLayer};
 use crate::context::AppCtx;
 use crate::http::auth::SessionIdentity;
 use crate::server::rusqlite_session_store::RusqliteSessionStore;
+use crate::services::im_moderation_service::ModeOffReason;
 
 /// Refresh the session's cached role from the DB on each request, so a role change (e.g.
 /// an admin elevating an AD-SSO-registered user from «Сотрудник» to «Администратор»)
@@ -81,8 +82,16 @@ async fn refresh_session_role(
                     if auth::session_epoch(&session).await.ok() != Some(state.epoch) {
                         // С момента входа пользователя отключали или удаляли (T-47-11-01):
                         // повторное включение старую cookie не оживляет.
+                        // D-01: режим закрывается до flush, пока id сеанса известен.
+                        auth::close_session_mode(&ctx, &session, ModeOffReason::NoAdminRights)
+                            .await;
                         let _ = session.flush().await;
                     } else if state.role != si.role {
+                        // Потеря роли администратора закрывает режим (D-01).
+                        if state.role != trackly_core::auth::Role::Admin.as_str() {
+                            auth::close_session_mode(&ctx, &session, ModeOffReason::NoAdminRights)
+                                .await;
+                        }
                         let _ = session
                             .insert(
                                 "identity",
@@ -96,6 +105,7 @@ async fn refresh_session_role(
                 }
                 Err(trackly_core::error::AppError::NotFound { .. }) => {
                     // Отключён или удалён: cookie мертва, дальше запрос идёт без identity.
+                    auth::close_session_mode(&ctx, &session, ModeOffReason::NoAdminRights).await;
                     let _ = session.flush().await;
                 }
                 // Любой иной сбой (диск, БД) сессию не трогает.
@@ -132,6 +142,8 @@ async fn link_guard(
         match ctx.link.is_login_valid(login_id).await {
             Ok(valid) => {
                 if !valid {
+                    // Сеанс Link режима не несёт; закрытие по ключу сеанса безвредно и единообразно.
+                    auth::close_session_mode(&ctx, &session, ModeOffReason::NoAdminRights).await;
                     let _ = session.flush().await;
                     return link::link_err(
                         axum::http::StatusCode::UNAUTHORIZED,

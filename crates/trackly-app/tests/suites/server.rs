@@ -13,6 +13,8 @@
 mod chat_ws_fanout;
 #[path = "../chatmod_mode.rs"]
 mod chatmod_mode;
+#[path = "../chatmod_mode_pairing.rs"]
+mod chatmod_mode_pairing;
 #[path = "../graceful_shutdown_drain.rs"]
 mod graceful_shutdown_drain;
 #[path = "../im_author_role.rs"]
@@ -135,6 +137,8 @@ mod server_drain_on_stop;
 mod server_hot_toggle;
 #[path = "../server_start_resilience.rs"]
 mod server_start_resilience;
+#[path = "../session_flush_sites.rs"]
+mod session_flush_sites;
 #[path = "../supervisor.rs"]
 mod supervisor;
 #[path = "../tls_server_smoke.rs"]

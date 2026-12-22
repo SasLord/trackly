@@ -629,6 +629,17 @@ impl AppCtx {
             });
         }
 
+        // D-06: режимы, оставшиеся от прежнего процесса, получают mode_off(restart) ДО приёма
+        // запросов; сбой журнала не валит запуск.
+        match chatmod.restore_unpaired().await {
+            Ok(0) => {}
+            Ok(n) => tracing::info!(
+                count = n,
+                "chatmod: закрыто непарных режимов после перезапуска"
+            ),
+            Err(e) => tracing::warn!("chatmod: restore_unpaired не выполнен: {e}"),
+        }
+
         Ok(Self {
             writer,
             readers,

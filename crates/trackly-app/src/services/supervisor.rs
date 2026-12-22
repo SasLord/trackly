@@ -44,6 +44,10 @@ pub async fn run_supervisor(ctx: AppCtx) {
             _ = interval.tick() => {
                 let now = ctx.clock.unix_seconds();
                 tick(&ctx, now).await;
+                // D-01: режим расследования, не продлённый 3600 с, закрывается записью timeout.
+                if let Err(e) = ctx.chatmod.sweep(now).await {
+                    tracing::warn!("chatmod: sweep не выполнен: {e}");
+                }
             }
             _ = ctx.shutdown.cancelled() => {
                 tracing::info!("Supervisor: shutdown signal received — exiting");
