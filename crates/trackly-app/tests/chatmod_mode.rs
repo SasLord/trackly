@@ -324,3 +324,249 @@ async fn chatmod_mode_set_by_non_admin_is_forbidden_and_leaves_no_trace() {
     assert_eq!(v["rows"].as_array().unwrap().len(), 0, "{v}");
     env.ctx.shutdown.cancel();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn chatmod_mode_log_desktop_channel_label_ignores_actor_user() {
+    let env = env().await;
+    insert_log(
+        &env.ctx,
+        env.admin_id,
+        "desktop",
+        "mode_on",
+        None,
+        1_800_000_000,
+        None,
+    )
+    .await;
+    let v = log(&env, json!({})).await;
+    let r = &v["rows"][0];
+    assert_eq!(r["actorLabel"], json!("Администратор (десктоп)"), "{v}");
+    assert_eq!(r["via"], json!("desktop"));
+    assert_eq!(r["actorUserId"], json!(env.admin_id));
+    env.ctx.shutdown.cancel();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn chatmod_mode_log_second_lines_follow_the_table() {
+    let env = env().await;
+    let ctx = &env.ctx;
+    let petrov = seed_user(ctx, "chatmod_petrov2", "Петров П.П.", "employee").await;
+    let target = seed_user(ctx, "chatmod_obraztsov", "Образцов О.О.", "employee").await;
+    let room = create_conversation(ctx, petrov, "room", Some("Комната"), &[])
+        .await
+        .unwrap();
+    let a = env.admin_id;
+    // 2026-12-05 11:32 UTC = 14:32 по Москве.
+    let msg_at = 1_796_470_320_i64;
+    let detail = json!({ "msg_created_at": msg_at, "msg_author_user_id": petrov });
+    insert_log(
+        ctx,
+        a,
+        "browser",
+        "message_delete",
+        Some(room),
+        1_800_000_001,
+        Some(detail),
+    )
+    .await;
+    insert_log(
+        ctx,
+        a,
+        "browser",
+        "author_assign",
+        Some(room),
+        1_800_000_002,
+        Some(json!({ "target_user_id": target })),
+    )
+    .await;
+    for (i, reason) in ["timeout", "logout", "no_admin_rights", "restart", "button"]
+        .into_iter()
+        .enumerate()
+    {
+        insert_log(
+            ctx,
+            a,
+            "browser",
+            "mode_off",
+            None,
+            1_800_000_010 + i as i64,
+            Some(json!({ "reason": reason })),
+        )
+        .await;
+    }
+    let v = log(&env, json!({})).await;
+    let rows = v["rows"].as_array().unwrap();
+    let line = |action: &str, n: usize| -> Value {
+        rows.iter()
+            .filter(|r| r["action"] == json!(action))
+            .nth(n)
+            .unwrap()["secondLine"]
+            .clone()
+    };
+    assert_eq!(
+        line("message_delete", 0),
+        json!("сообщение от 05.12.2026 14:32 · автор: Петров П.П.")
+    );
+    assert_eq!(line("author_assign", 0), json!("Автор: Образцов О.О."));
+    // Новые сверху: button, restart, no_admin_rights, logout, timeout.
+    assert!(line("mode_off", 0).is_null());
+    assert_eq!(
+        line("mode_off", 1),
+        json!("Trackly был закрыт или перезапущен")
+    );
+    assert_eq!(line("mode_off", 2), json!("нет прав администратора"));
+    assert_eq!(line("mode_off", 3), json!("выход из учётной записи"));
+    assert_eq!(line("mode_off", 4), json!("час без просмотров чужих бесед"));
+    env.ctx.shutdown.cancel();
+}
+
+/// D-08: ни в `detail_json` записей, созданных сценариями, ни в ответе журнала нет ключей
+/// с текстом сообщения или именем файла.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn chatmod_mode_log_has_no_message_text_or_file_name_keys() {
+    const FORBIDDEN: [&str; 6] = ["body", "text", "file_name", "filename", "name", "body_text"];
+    fn walk(v: &Value, found: &mut Vec<String>) {
+        match v {
+            Value::Object(m) => {
+                for (k, x) in m {
+                    if FORBIDDEN.contains(&k.to_lowercase().as_str()) {
+                        found.push(k.clone());
+                    }
+                    walk(x, found);
+                }
+            }
+            Value::Array(a) => a.iter().for_each(|x| walk(x, found)),
+            _ => {}
+        }
+    }
+    let env = env().await;
+    mode(&env, &env.admin_cookie, true).await;
+    mode(&env, &env.admin_cookie, false).await;
+    let details: Vec<Option<String>> = env
+        .ctx
+        .writer
+        .execute(|conn| {
+            let mut st = conn
+                .prepare("SELECT detail_json FROM im_moderation_log")
+                .map_err(map_rusqlite)?;
+            let rows = st
+                .query_map([], |r| r.get(0))
+                .map_err(map_rusqlite)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(map_rusqlite)?;
+            Ok(rows)
+        })
+        .await
+        .unwrap();
+    assert_eq!(details.len(), 2);
+    let mut found = Vec::new();
+    for d in details.into_iter().flatten() {
+        walk(&serde_json::from_str::<Value>(&d).unwrap(), &mut found);
+    }
+    let resp = log(&env, json!({})).await;
+    for r in resp["rows"].as_array().unwrap() {
+        for k in r.as_object().unwrap().keys() {
+            if FORBIDDEN.contains(&k.to_lowercase().as_str()) {
+                found.push(k.clone());
+            }
+        }
+    }
+    assert!(found.is_empty(), "запрещённые ключи в журнале: {found:?}");
+    env.ctx.shutdown.cancel();
+}
+
+/// D-08: записи журнала неизменяемы на уровне БД, API записи и удаления нет.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn chatmod_mode_log_is_immutable() {
+    let env = env().await;
+    mode(&env, &env.admin_cookie, true).await;
+    let upd = env
+        .ctx
+        .writer
+        .execute(|conn| {
+            conn.execute("UPDATE im_moderation_log SET action = 'x'", [])
+                .map_err(map_rusqlite)
+        })
+        .await;
+    assert!(upd.is_err(), "UPDATE журнала обязан падать");
+    let del = env
+        .ctx
+        .writer
+        .execute(|conn| {
+            conn.execute("DELETE FROM im_moderation_log", [])
+                .map_err(map_rusqlite)
+        })
+        .await;
+    assert!(del.is_err(), "DELETE журнала обязан падать");
+    for name in [
+        "chatmod_log_delete",
+        "chatmod_log_export",
+        "chatmod_log_write",
+    ] {
+        let res = im_support::http::app(&env.ctx)
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/v1/{name}"))
+                    .header("content-type", "application/json")
+                    .header("cookie", &env.admin_cookie)
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            res.status(),
+            StatusCode::NOT_FOUND,
+            "{name}: маршрута быть не должно"
+        );
+    }
+    let v = log(&env, json!({})).await;
+    assert_eq!(v["rows"].as_array().unwrap().len(), 1);
+    env.ctx.shutdown.cancel();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn chatmod_mode_log_paginates_120_rows_as_50_50_20() {
+    let env = env().await;
+    for i in 0..120_i64 {
+        // Часть записей с одинаковым временем: порядок держится на (at_utc, id).
+        insert_log(
+            &env.ctx,
+            env.admin_id,
+            "browser",
+            "conv_open",
+            None,
+            1_800_000_000 + i / 3,
+            None,
+        )
+        .await;
+    }
+    let mut seen: Vec<i64> = Vec::new();
+    let mut sizes = Vec::new();
+    let mut before: Option<i64> = None;
+    loop {
+        let mut req = json!({ "limit": 50 });
+        if let Some(b) = before {
+            req["beforeId"] = json!(b);
+        }
+        let v = log(&env, req).await;
+        let rows = v["rows"].as_array().unwrap();
+        sizes.push(rows.len());
+        seen.extend(rows.iter().map(|r| r["id"].as_i64().unwrap()));
+        match v["nextBeforeId"].as_i64() {
+            Some(b) => before = Some(b),
+            None => break,
+        }
+    }
+    assert_eq!(sizes, [50, 50, 20]);
+    assert_eq!(seen.len(), 120);
+    let mut uniq = seen.clone();
+    uniq.sort_unstable();
+    uniq.dedup();
+    assert_eq!(uniq.len(), 120, "дубли или пропуски");
+    // Потолок страницы.
+    let big = log(&env, json!({ "limit": 100000 })).await;
+    assert_eq!(big["rows"].as_array().unwrap().len(), 120);
+    env.ctx.shutdown.cancel();
+}
