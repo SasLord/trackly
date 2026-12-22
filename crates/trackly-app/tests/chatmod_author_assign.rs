@@ -158,7 +158,7 @@ async fn people_search_marks_members_and_applies_the_chat_rules() {
         let w = world().await;
         let sys_id = sql_i64(&w, "SELECT id FROM users WHERE is_system = 1", vec![]).await;
         let _out = seed_user(&w.ctx, "cm_outsider", "Образцов О.О.", "employee").await;
-        let _yo = seed_user(&w.ctx, "cm_yo", "Ёлкин Е.Е.", "employee").await;
+        let _yo = seed_user(&w.ctx, "cm_yo", "Ёлочкин", "employee").await;
         let _off = seed_user_with(&w.ctx, "cm_off", "Сидоров С.С.", "employee", false, false).await;
         let (st, r) = post(
             &w.ctx,
@@ -183,12 +183,12 @@ async fn people_search_marks_members_and_applies_the_chat_rules() {
             &w.ctx,
             "chatmod_people_search",
             &w.ck_admin,
-            json!({ "conversationId": w.conv, "query": "ЕЛКИН" }),
+            json!({ "conversationId": w.conv, "query": "ЕЛОЧКИН" }),
         )
         .await;
         assert_eq!(st, StatusCode::OK, "{r}");
         assert_eq!(r["people"].as_array().unwrap().len(), 1, "{r}");
-        assert_eq!(r["people"][0]["name"], json!("Ёлкин Е.Е."));
+        assert_eq!(r["people"][0]["name"], json!("Ёлочкин"));
         w.ctx.shutdown.cancel();
     })
     .await

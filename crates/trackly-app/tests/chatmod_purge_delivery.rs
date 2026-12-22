@@ -30,7 +30,7 @@ async fn serve(ctx: &AppCtx) -> SocketAddr {
         RusqliteSessionStore::new(ctx.writer.clone(), ctx.readers.clone()),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
+    let addr = tokio::net::TcpListener::local_addr(&listener).unwrap();
     tokio::spawn(async move {
         let _ = axum::serve(
             listener,

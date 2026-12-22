@@ -122,8 +122,8 @@ fn thumb_path(a: i64) -> String {
 
 /// Посторонние Manager и Employee (не участники беседы): (cookie менеджера, cookie сотрудника).
 async fn outsiders(w: &World) -> (String, String) {
-    let mgr = seed_user(&w.ctx, "cm_mgr", "Кузнецов К.К.", "manager").await;
-    let emp = seed_user(&w.ctx, "cm_emp", "Орлова О.О.", "employee").await;
+    let mgr = seed_user(&w.ctx, "cm_mgr", "Петров П.П.", "manager").await;
+    let emp = seed_user(&w.ctx, "cm_emp", "Сидорова А.В.", "employee").await;
     (
         cookie(&w.ctx, mgr, Role::Manager).await,
         cookie(&w.ctx, emp, Role::Employee).await,
@@ -398,7 +398,7 @@ async fn chatmod_attachments_desktop_branch_uses_desktop_key_only() {
             .expect("эскиз в режиме десктопа");
         assert_eq!(t.mime, "image/jpeg");
         // Не-администратор с чужим ключом получает прежний отказ.
-        let mgr_id = seed_user(&w.ctx, "cm_mgr2", "Кузнецов К.К.", "manager").await;
+        let mgr_id = seed_user(&w.ctx, "cm_mgr2", "Петров П.П.", "manager").await;
         let mgr = ident(mgr_id, Role::Manager);
         let r = open_for_read_or_moderation(&w.ctx, &mgr, ModKey::Desktop, a, ReadKind::File).await;
         assert!(matches!(r, Err(AppError::Forbidden)), "{r:?}");
