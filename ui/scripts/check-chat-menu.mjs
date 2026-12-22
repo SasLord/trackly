@@ -17,6 +17,10 @@
 //        пересланной копии нет «Изменить» (D-33, ревью 50 C-CR-03);
 //   [M3] liveMessage: меню и облачко реакций по актуальному сообщению группы, удалённое — null;
 //        MessageGroup держит id, а не снимок (ревью 50, C-WR-05; исходник компонента);
+//   [M4] messageMenuItems с foreign (фаза 52, план 10, D-12, §5.5): чужая лента без «Ответить»,
+//        «Переслать», «Закрепить», «Изменить»; «История правок» только у изменённого; удалённое —
+//        «Копировать текст» и «История правок»; MessageContextMenu передаёт политике foreign и
+//        признак правки (исходник компонента);
 //   [U1] слово «Создател» не встречается в UI-текстах пакета чата.
 // Ограничение: чистая политика; вид меню и фокус подтверждения проверяются в приложении.
 //
@@ -35,6 +39,7 @@ const REL2 = '../../packages/chat/src/policies/memberActions.ts';
 const POL3 = path.join(PKGS, 'chat/src/policies/messageMenu.ts');
 const REL3 = '../../packages/chat/src/policies/messageMenu.ts';
 const GRP = '../../packages/chat/src/components/MessageGroup.svelte';
+const CTX = '../../packages/chat/src/components/MessageContextMenu.svelte';
 
 async function runCases(overrides) {
   installHarness({ stubs: {}, overrides });
@@ -115,10 +120,58 @@ async function runCases(overrides) {
     /menu\.m\b|reactPop\.m\b/.test(grp)
   )
     bad.push('[M3] MessageGroup строит меню или облачко реакций по снимку сообщения');
+  // M4: исходник MessageContextMenu отдаёт политике foreign и признак правки.
+  let ctxSrc = fs.readFileSync(
+    path.join(PKGS, 'chat/src/components/MessageContextMenu.svelte'),
+    'utf8',
+  );
+  for (const [from, to] of overrides[path.join(SRC, CTX)] ?? []) {
+    const n = ctxSrc.split(from).length - 1;
+    if (n !== 1)
+      throw new Error(`якорь мутации встречается ${n} раз в MessageContextMenu: ${from}`);
+    ctxSrc = ctxSrc.replace(from, () => to);
+  }
+  if (!/foreign,\s*edited: message\.editedAtUtc != null,/.test(ctxSrc))
+    bad.push('[M4] MessageContextMenu не передаёт политике foreign и признак правки');
   return bad;
 }
 
 const MUTANTS = [
+  {
+    name: 'чужая лента: добавлен «Ответить»',
+    file: REL3,
+    from: "out.push({ id: 'info', label: 'Информация', separatorBefore: out.length > 0 });",
+    to: "out.push({ id: 'reply', label: 'Ответить' });\n  out.push({ id: 'info', label: 'Информация', separatorBefore: out.length > 0 });",
+    expect: 'M2',
+  },
+  {
+    name: 'чужая лента: убран «Удалить» у обычного',
+    file: REL3,
+    from: "  out.push({ id: 'delete', danger: true, label: 'Удалить', separatorBefore: true });",
+    to: '',
+    expect: 'M2',
+  },
+  {
+    name: 'чужая лента: «История правок» у неизменённого',
+    file: REL3,
+    from: "  if (ctx.edited === true) out.push({ id: 'history', label: 'История правок' });\n  out.push({ id: 'delete'",
+    to: "  out.push({ id: 'history', label: 'История правок' });\n  out.push({ id: 'delete'",
+    expect: 'M2',
+  },
+  {
+    name: 'ветка foreign включена для всех (обычная лента изменилась)',
+    file: REL3,
+    from: 'if (ctx.foreign === true) return foreignMenuItems(ctx);',
+    to: 'if (true) return foreignMenuItems(ctx);',
+    expect: 'M2',
+  },
+  {
+    name: 'MessageContextMenu не передаёт foreign политике',
+    file: CTX,
+    from: 'foreign,\n      edited: message.editedAtUtc != null,',
+    to: 'edited: message.editedAtUtc != null,',
+    expect: 'M4',
+  },
   {
     name: 'меню удалённого сообщения остаётся (C-WR-05)',
     file: REL3,

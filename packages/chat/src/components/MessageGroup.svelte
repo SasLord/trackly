@@ -188,7 +188,10 @@
   // Документ сообщения; при ошибке разбора или чужом формате — прежний обычный текст.
   function parsedDoc(m: ImMessage): Record<string, unknown> | null {
     try {
-      const v: unknown = JSON.parse(m.bodyJson);
+      // Чужая лента: тело удалённого приходит в deletedBody (документ JSON), иначе в bodyJson.
+      const v: unknown = JSON.parse(
+        foreign && m.deleted && m.deletedBody ? m.deletedBody : m.bodyJson,
+      );
       if (typeof v !== 'object' || v === null) return null;
       const d = (v as Record<string, unknown>)['doc'];
       return typeof d === 'object' && d !== null && (d as Record<string, unknown>)['type'] === 'doc'
@@ -197,6 +200,13 @@
     } catch {
       return null;
     }
+  }
+
+  // «05.12.2026 14:40» (локальное время): подпись удалённого в чужой ленте.
+  function deletedStamp(sec: number): string {
+    const d = new Date(sec * 1000);
+    const two = (n: number): string => String(n).padStart(2, '0');
+    return `${two(d.getDate())}.${two(d.getMonth() + 1)}.${d.getFullYear()} ${timeHHmm(sec)}`;
   }
 
   const avatarId = $derived(group.authorUserId ?? group.firstId);
@@ -216,6 +226,46 @@
         ><Icon name="check-double" size={14} /></span
       >{/if}
   </span>
+{/snippet}
+
+{#snippet live(
+  m: ImMessage,
+  doc: Record<string, unknown> | null,
+  reacted: boolean,
+  tick: ReturnType<typeof tickFor>,
+)}
+  {#if m.forwardedFrom}<div class="fwd">
+      Переслано · автор: {m.forwardedFrom.authorName}
+    </div>{/if}
+  {#if m.replyTo}<ReplyQuote
+      reply={m.replyTo}
+      conversationId={m.conversationId}
+      onJump={foreign ? foreignHandlers.jump : undefined}
+      {foreign}
+    />{/if}
+  <div class="text">
+    {#if doc}<span class="body doc"
+        ><DocView
+          node={doc}
+          ctx={{
+            attachments: m.attachments ?? [],
+            messageId: m.id,
+            conversationId: m.conversationId,
+          }}
+        /></span
+      >{:else}<span class="body">{m.bodyText}</span>{/if}{#if !reacted}{@render meta(m, tick)}{/if}
+  </div>
+  {#if reacted}
+    <!-- Реакции и время одной строкой: иначе над чипами остаётся пустая строка времени. -->
+    <div class="foot">
+      <ReactionChips
+        reactions={m.reactions ?? []}
+        interactive={reactable(m)}
+        onToggle={(emoji, present) => toggleReaction(m, emoji, present)}
+      />
+      {@render meta(m, tick)}
+    </div>
+  {/if}
 {/snippet}
 
 <div class="group" class:own={group.isOwn} data-group={group.key}>
@@ -263,50 +313,28 @@
           <div class="author">{name}</div>
         {/if}
         {#if m.deleted}
-          <div class="text">
-            <span class="body deleted">Сообщение удалено</span><span class="meta">
-              <time
-                datetime={new Date(m.createdAtUtc * 1000).toISOString()}
-                title={fullDateTitle(m.createdAtUtc)}>{timeHHmm(m.createdAtUtc)}</time
+          {#if foreign}
+            <!-- Чужая лента (D-04): содержимое удалённого на подложке, без зачёркивания и прозрачности. -->
+            <div class="del-label">
+              <Icon name="trash" size={12} /><span class="del-w">Удалено</span><span
+                >{` · ${deletedStamp(m.deletedAtUtc ?? m.createdAtUtc)}`}{m.deletedByAdmin
+                  ? ' · удалил администратор'
+                  : ''}</span
               >
-            </span>
-          </div>
-        {:else}
-          {#if m.forwardedFrom}<div class="fwd">
-              Переслано · автор: {m.forwardedFrom.authorName}
-            </div>{/if}
-          {#if m.replyTo}<ReplyQuote
-              reply={m.replyTo}
-              conversationId={m.conversationId}
-              onJump={foreign ? foreignHandlers.jump : undefined}
-              {foreign}
-            />{/if}
-          <div class="text">
-            {#if doc}<span class="body doc"
-                ><DocView
-                  node={doc}
-                  ctx={{
-                    attachments: m.attachments ?? [],
-                    messageId: m.id,
-                    conversationId: m.conversationId,
-                  }}
-                /></span
-              >{:else}<span class="body">{m.bodyText}</span>{/if}{#if !reacted}{@render meta(
-                m,
-                tick,
-              )}{/if}
-          </div>
-          {#if reacted}
-            <!-- Реакции и время одной строкой: иначе над чипами остаётся пустая строка времени. -->
-            <div class="foot">
-              <ReactionChips
-                reactions={m.reactions ?? []}
-                interactive={reactable(m)}
-                onToggle={(emoji, present) => toggleReaction(m, emoji, present)}
-              />
-              {@render meta(m, tick)}
+            </div>
+            <div class="del-box">{@render live(m, doc, reacted, tick)}</div>
+          {:else}
+            <div class="text">
+              <span class="body deleted">Сообщение удалено</span><span class="meta">
+                <time
+                  datetime={new Date(m.createdAtUtc * 1000).toISOString()}
+                  title={fullDateTitle(m.createdAtUtc)}>{timeHHmm(m.createdAtUtc)}</time
+                >
+              </span>
             </div>
           {/if}
+        {:else}
+          {@render live(m, doc, reacted, tick)}
         {/if}
       </div>
     </div>
@@ -322,7 +350,8 @@
     {canPin}
     pinned={isPinned(conv, menuMsg.id)}
     handlers={menuHandlers}
-    onReact={reactTo}
+    {foreign}
+    onReact={foreign ? undefined : reactTo}
     onClose={closeMenu}
   />
 {/if}
@@ -549,6 +578,27 @@
   .body.deleted {
     color: var(--lk-text-3);
     font-style: italic;
+  }
+
+  /* Удалённое в чужой ленте (D-04, §5.4): метка над содержимым и подложка; текст читается. */
+  .del-label {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-bottom: 4px;
+    color: var(--lk-text-2);
+    font-size: 12px;
+    line-height: 16px;
+  }
+
+  .del-w {
+    font-weight: 600;
+  }
+
+  .del-box {
+    padding: 8px 12px;
+    border-radius: var(--lk-radius-md);
+    background: var(--lk-sunken);
   }
 
   .edited {

@@ -35,6 +35,32 @@ export interface MessageMenuCtx {
   hasText: boolean;
   /** Пересланная копия: удалить можно, править нельзя (D-33). */
   forwarded?: boolean;
+  /**
+   * Чужая лента режима расследования (Фаза 52, D-12): отдельный состав меню. Без признака
+   * состав прежний, «Истории правок» в обычной ленте нет даже при включённом режиме.
+   */
+  foreign?: boolean;
+  /** Сообщение правилось (для «История правок» в чужой ленте). */
+  edited?: boolean;
+}
+
+/**
+ * Меню чужой ленты (UI-SPEC §5.5, D-12): «Ответить», «Переслать», «Закрепить», «Изменить» нет вовсе,
+ * не отключены. Обычное: копировать, информация, история правок (только изменённое), удалить.
+ * Удалённое: копировать и история правок. Системная строка и неотправленное: меню нет.
+ */
+function foreignMenuItems(ctx: MessageMenuCtx): MessageMenuItem[] {
+  if (ctx.pending || ctx.kind === 'system' || ctx.kind === 'deleted') return [];
+  const out: MessageMenuItem[] = [];
+  if (ctx.hasText) out.push({ id: 'copy', label: 'Копировать текст' });
+  if (ctx.deleted) {
+    if (ctx.edited === true) out.push({ id: 'history', label: 'История правок' });
+    return out;
+  }
+  out.push({ id: 'info', label: 'Информация', separatorBefore: out.length > 0 });
+  if (ctx.edited === true) out.push({ id: 'history', label: 'История правок' });
+  out.push({ id: 'delete', danger: true, label: 'Удалить', separatorBefore: true });
+  return out;
 }
 
 /**
@@ -51,6 +77,7 @@ export function liveMessage<T extends { id: number; deleted?: boolean }>(
 }
 
 export function messageMenuItems(ctx: MessageMenuCtx): MessageMenuItem[] {
+  if (ctx.foreign === true) return foreignMenuItems(ctx);
   if (ctx.deleted || ctx.pending || ctx.kind === 'system' || ctx.kind === 'deleted') return [];
   const items: MessageMenuItem[] = [];
   if (!ctx.readOnly && canReply({ kind: ctx.kind, pending: ctx.pending, deleted: ctx.deleted })) {

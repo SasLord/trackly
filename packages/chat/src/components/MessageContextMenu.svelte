@@ -19,6 +19,7 @@
     canPin,
     pinned,
     handlers,
+    foreign = false,
     onReact,
     onClose,
   }: {
@@ -29,6 +30,8 @@
     canPin: boolean;
     pinned: boolean;
     handlers: Partial<Record<MessageMenuId, (m: ImMessage) => void>>;
+    /** Чужая лента (Фаза 52): состав меню §5.5, облачка реакций нет. */
+    foreign?: boolean;
     /** Поставить реакцию из облачка (present=true). */
     onReact?: (m: ImMessage, emoji: string) => void;
     onClose: () => void;
@@ -45,11 +48,14 @@
       pinned,
       hasText: message.bodyText.trim() !== '',
       forwarded: message.forwardedFrom != null,
+      foreign,
+      edited: message.editedAtUtc != null,
     }).filter((i) => handlers[i.id] !== undefined),
   );
 
   const reactable = $derived(
-    onReact !== undefined &&
+    !foreign &&
+      onReact !== undefined &&
       canReact({
         readOnly,
         deleted: message.deleted === true,

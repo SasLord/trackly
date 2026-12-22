@@ -649,6 +649,169 @@
         ["copy", "Копировать текст"],
         ["info", "Информация", "sep"]
       ]
+    },
+    {
+      "name": "чужая лента: обычное неизменённое",
+      "ctx": {
+        "isOwn": false,
+        "kind": "text",
+        "deleted": false,
+        "pending": false,
+        "readOnly": false,
+        "canPin": true,
+        "pinned": false,
+        "hasText": true,
+        "foreign": true
+      },
+      "want": [
+        ["copy", "Копировать текст"],
+        ["info", "Информация", "sep"],
+        ["delete", "Удалить", "danger", "sep"]
+      ]
+    },
+    {
+      "name": "чужая лента: обычное изменённое",
+      "ctx": {
+        "isOwn": false,
+        "kind": "text",
+        "deleted": false,
+        "pending": false,
+        "readOnly": false,
+        "canPin": true,
+        "pinned": false,
+        "hasText": true,
+        "foreign": true,
+        "edited": true
+      },
+      "want": [
+        ["copy", "Копировать текст"],
+        ["info", "Информация", "sep"],
+        ["history", "История правок"],
+        ["delete", "Удалить", "danger", "sep"]
+      ]
+    },
+    {
+      "name": "чужая лента: обычное без текста (картинка)",
+      "ctx": {
+        "isOwn": false,
+        "kind": "text",
+        "deleted": false,
+        "pending": false,
+        "readOnly": false,
+        "canPin": true,
+        "pinned": false,
+        "hasText": false,
+        "foreign": true
+      },
+      "want": [
+        ["info", "Информация"],
+        ["delete", "Удалить", "danger", "sep"]
+      ]
+    },
+    {
+      "name": "чужая лента: удалённое неизменённое",
+      "ctx": {
+        "isOwn": false,
+        "kind": "text",
+        "deleted": true,
+        "pending": false,
+        "readOnly": false,
+        "canPin": true,
+        "pinned": false,
+        "hasText": true,
+        "foreign": true
+      },
+      "want": [["copy", "Копировать текст"]]
+    },
+    {
+      "name": "чужая лента: удалённое изменённое",
+      "ctx": {
+        "isOwn": false,
+        "kind": "text",
+        "deleted": true,
+        "pending": false,
+        "readOnly": false,
+        "canPin": true,
+        "pinned": false,
+        "hasText": true,
+        "foreign": true,
+        "edited": true
+      },
+      "want": [
+        ["copy", "Копировать текст"],
+        ["history", "История правок"]
+      ]
+    },
+    {
+      "name": "чужая лента: удалённое без текста и правок",
+      "ctx": {
+        "isOwn": false,
+        "kind": "text",
+        "deleted": true,
+        "pending": false,
+        "readOnly": false,
+        "canPin": true,
+        "pinned": false,
+        "hasText": false,
+        "foreign": true
+      },
+      "want": []
+    },
+    {
+      "name": "чужая лента: системная строка",
+      "ctx": {
+        "isOwn": false,
+        "kind": "system",
+        "deleted": false,
+        "pending": false,
+        "readOnly": false,
+        "canPin": true,
+        "pinned": false,
+        "hasText": true,
+        "foreign": true
+      },
+      "want": []
+    },
+    {
+      "name": "чужая лента: архив и закреплённое всё равно без ответа и закрепа",
+      "ctx": {
+        "isOwn": true,
+        "kind": "text",
+        "deleted": false,
+        "pending": false,
+        "readOnly": true,
+        "canPin": true,
+        "pinned": true,
+        "hasText": true,
+        "foreign": true
+      },
+      "want": [
+        ["copy", "Копировать текст"],
+        ["info", "Информация", "sep"],
+        ["delete", "Удалить", "danger", "sep"]
+      ]
+    },
+    {
+      "name": "обычная лента: «История правок» нет даже у изменённого",
+      "ctx": {
+        "isOwn": false,
+        "kind": "text",
+        "deleted": false,
+        "pending": false,
+        "readOnly": false,
+        "canPin": true,
+        "pinned": false,
+        "hasText": true,
+        "foreign": false,
+        "edited": true
+      },
+      "want": [
+        ["reply", "Ответить"],
+        ["forward", "Переслать"],
+        ["copy", "Копировать текст"],
+        ["pin", "Закрепить"],
+        ["info", "Информация", "sep"]
+      ]
     }
   ]
 }
