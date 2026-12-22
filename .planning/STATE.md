@@ -3,8 +3,8 @@ gsd_state_version: 1.0
 milestone: v1.5
 milestone_name: Trackly Link — клиент и Чат
 status: executing
-last_updated: "2026-12-21T23:49:08.251Z"
-last_activity: 2026-12-21 -- Phase 52 planning complete
+last_updated: "2026-12-22T00:00:13.117Z"
+last_activity: 2026-12-22 -- Phase 52 execution started
 progress:
   total_phases: 12
   completed_phases: 11
@@ -20,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 
 **Core value:** Учёт устройств и картриджей с актами приёма-передачи и историей перемещений должен работать надёжно и быстро в режиме «одной кнопкой» — без обращения к Excel-таблицам, ручного присвоения номеров актов или потери истории при возврате на склад.
-**Current focus:** Phase 52 — модерация, расследование и сквозная uat на windows
+**Current focus:** Phase 52 — uat-windows
 
 ## Current Position
 
-Phase: 52
-Plan: Not started
-Status: Ready to execute
-Last activity: 2026-12-21 -- Phase 52 planning complete
+Phase: 52 (uat-windows) — EXECUTING
+Plan: 1 of 40
+Status: Executing Phase 52
+Last activity: 2026-12-22 -- Phase 52 execution started
 Last activity (prev18): 2026-12-19 -- Phase 52 context gathered (discuss, 24 D-NN)
 Last activity (prev17): 2026-12-18 -- Completed quick task 261218-e2x: WARNING-1/2 аудита v1.5 (коды прокси Link, im.rs в роль-матрице); аудит v1.5 42–51 = tech_debt
 Last activity (prev16): 2026-12-18 -- Phase 51 закрыта (25/25): код-ревью 5 CR + 17 WR (20 исправлено), стенд (браузер + Link на macOS) нашёл 3 дефекта, живая проверка Windows за 3 раунда (deadlock окна уведомления, «Скачать», прозрачный фон) — пройдена 2026-12-18; VERIFICATION passed; ALR-01..11, LNK-01/09/12 Complete; долг R-WR-04, U-WR-09
