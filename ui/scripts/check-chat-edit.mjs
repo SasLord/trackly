@@ -593,7 +593,7 @@ const MUTANTS = [
   {
     name: 'удаление не сбрасывает правку (стор сообщений)',
     file: MSG,
-    from: 'if (shouldDropEdit(chatEdit.messageId, incoming)) cancelEdit();',
+    from: 'if (shouldDropEdit(chatEdit.messageId, asDeleted)) cancelEdit();',
     to: '',
     expect: 'E7',
   },

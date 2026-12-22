@@ -38,7 +38,6 @@ import { stripComments } from './_strip.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UI_ROOT = path.resolve(__dirname, '..');
-const REPO = path.resolve(UI_ROOT, '..');
 const TAG = '[check-chat-moderation]';
 
 // Каталог без литерала «src/» в кавычках: check-gate-coverage [C6] не принимает локальные обходы src.
@@ -349,7 +348,7 @@ function selftest() {
   // Перестановка: ветка 409 переносится ПОСЛЕ onForbidden.
   const mainSrc = real.get(MAIN);
   const blockRe =
-    /  \/\/ 409 INVESTIGATION_OFF[\s\S]*?onInvestigationOff: \(\) => \{\n    noteServerOff\(\);\n  \},\n/;
+    / {2}\/\/ 409 INVESTIGATION_OFF[\s\S]*?onInvestigationOff: \(\) => \{\n {4}noteServerOff\(\);\n {2}\},\n/;
   const bm = blockRe.exec(mainSrc);
   if (!bm || mainSrc.split('onInvestigationOff: () => {').length !== 2) {
     console.error(`${TAG} SELFTEST FAIL - якорь ветки 409 в main.ts не уникален`);
