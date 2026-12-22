@@ -378,7 +378,8 @@ impl AppCtx {
                 readers.clone(),
                 attachment_store.clone(),
                 clock.clone(),
-            ),
+            )
+            .with_im_hub(im_hub.clone()),
         );
         let attachments = Arc::new(
             AttachmentService::new(

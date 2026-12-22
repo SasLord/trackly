@@ -22,11 +22,14 @@ use trackly_infra::error_conversions::map_rusqlite;
 use trackly_infra::repos::im_moderation_sqlite::{
     actions_of_group, ModLogFilter, ModLogRow, NewModLogEntry, SqliteImModerationRepository,
 };
-use trackly_infra::repos::im_ops;
+use trackly_infra::repos::im_ops::{self, ImEffect};
+use trackly_infra::repos::im_sqlite::SqliteImRepository;
 
 use super::attachment_store::AttachmentStore;
+use super::im_hub::{ImHub, ImSignal};
 use crate::dto::chat_moderation::{
-    ModLogListRequestDto, ModLogListResponseDto, ModLogRowDto, ModeStateDto, VIA_DESKTOP,
+    MessageRefDto, ModActionResponseDto, ModLogListRequestDto, ModLogListResponseDto, ModLogRowDto,
+    ModeStateDto, VIA_DESKTOP,
 };
 
 /// Срок бездействия режима, секунды (D-01). Единственный источник срока в продакшене.
@@ -348,6 +351,8 @@ pub struct ImModerationService {
     pub clock: Arc<dyn Clock + Send + Sync>,
     pub registry: Arc<ModerationRegistry>,
     repo: SqliteImModerationRepository,
+    /// Хаб сигналов мессенджера; `None` в фикстурах без хаба: публикация пропускается.
+    hub: Option<Arc<ImHub>>,
 }
 
 impl ImModerationService {
@@ -404,6 +409,28 @@ impl ImModerationService {
             clock,
             registry: Arc::new(registry),
             repo: SqliteImModerationRepository,
+            hub: None,
+        }
+    }
+
+    /// Подключает хаб сигналов: исчезновение сообщения доходит до онлайн-участников.
+    #[must_use]
+    pub fn with_im_hub(mut self, hub: Arc<ImHub>) -> Self {
+        self.hub = Some(hub);
+        self
+    }
+
+    /// Единственное место публикации сигналов модерации: только ПОСЛЕ коммита писателя
+    /// и вне его замыкания.
+    fn publish_effect(&self, e: &ImEffect) {
+        if let Some(hub) = &self.hub {
+            hub.publish(
+                &e.recipients,
+                ImSignal::Changed {
+                    conversation_id: e.conversation_id,
+                    rev: e.rev,
+                },
+            );
         }
     }
 
@@ -684,6 +711,117 @@ impl ImModerationService {
         .map_err(|e| AppError::Internal {
             source_chain: format!("log_list join: {e}"),
         })?
+    }
+
+    /// ADM-03, D-10, D-14: стирание одного уже удалённого сообщения навсегда. От режима
+    /// расследования не зависит (D-09). Журнал `message_purge` пишется в той же транзакции;
+    /// файлы удаляются ПОСЛЕ коммита и только при нуле ссылок на `content_hash` (D-13).
+    pub async fn message_purge(
+        &self,
+        caller: &Identity,
+        key: ModKey,
+        req: &MessageRefDto,
+    ) -> Result<ModActionResponseDto, AppError> {
+        authorize(caller, &Action::ModerateChat)?;
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let (conv, mid) = (req.conversation_id, req.message_id);
+        let repo = self.repo.clone();
+        let now = self.clock.unix_seconds();
+        let via = key.via();
+        let outcome = self
+            .writer
+            .execute(move |conn| {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                im_ops::require_active_caller_on(&tx, user_id)?;
+                // Метаданные ДО стирания: автор обнуляется надгробием.
+                let meta = SqliteImRepository
+                    .get_message_on(&tx, mid)?
+                    .filter(|r| r.conversation_id == conv)
+                    .map(|r| (r.created_at_utc, r.author_user_id));
+                let outcome = im_ops::purge_message_on(&tx, conv, mid, now)?;
+                let (created, author) = meta.unwrap_or((0, None));
+                repo.insert_on(
+                    &tx,
+                    &NewModLogEntry {
+                        at_utc: now,
+                        actor_user_id: Some(user_id),
+                        via: via.as_str().to_string(),
+                        action: "message_purge".to_string(),
+                        conversation_id: Some(conv),
+                        mode_id: None,
+                        detail_json: Some(json!({
+                            "msg_created_at": created,
+                            "msg_author_user_id": author,
+                        })),
+                    },
+                )?;
+                tx.commit().map_err(map_rusqlite)?;
+                Ok(outcome)
+            })
+            .await?;
+        self.publish_effect(&outcome.effect);
+        // Файлы - после коммита; ошибка файла оставляет сироту для чистки, не строку.
+        for h in &outcome.hashes_to_remove {
+            if let Err(e) = self.store.remove_blob(h) {
+                tracing::warn!("chatmod purge: blob removal failed: {e}");
+            }
+        }
+        Ok(ModActionResponseDto { changed: true })
+    }
+
+    /// ADM-03, D-12: удаление чужого неудалённого сообщения администратором. Требует
+    /// включённый режим (иначе `InvestigationOff`); срок режима не продлевается.
+    /// Обычное мягкое удаление, журнал `message_delete` в той же транзакции.
+    pub async fn message_delete(
+        &self,
+        caller: &Identity,
+        key: ModKey,
+        req: &MessageRefDto,
+    ) -> Result<ModActionResponseDto, AppError> {
+        authorize(caller, &Action::ModerateChat)?;
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let who = caller.clone();
+        let (conv, mid) = (req.conversation_id, req.message_id);
+        let repo = self.repo.clone();
+        let registry = self.registry.clone();
+        let now = self.clock.unix_seconds();
+        let (row_rev, recipients) = self
+            .writer
+            .execute(move |conn| {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                im_ops::require_active_caller_on(&tx, user_id)?;
+                let st = registry.require_mode(&who, &key, Touch::No, now)?;
+                let outcome = im_ops::delete_message_as_admin_on(&tx, conv, mid, user_id, now)?;
+                repo.insert_on(
+                    &tx,
+                    &NewModLogEntry {
+                        at_utc: now,
+                        actor_user_id: Some(user_id),
+                        via: st.via.as_str().to_string(),
+                        action: "message_delete".to_string(),
+                        conversation_id: Some(conv),
+                        mode_id: Some(st.mode_id.clone()),
+                        detail_json: Some(json!({
+                            "msg_created_at": outcome.row.created_at_utc,
+                            "msg_author_user_id": outcome.row.author_user_id,
+                        })),
+                    },
+                )?;
+                let recipients = SqliteImRepository.active_member_ids_on(&tx, conv)?;
+                tx.commit().map_err(map_rusqlite)?;
+                Ok((outcome.row.rev, recipients))
+            })
+            .await?;
+        self.publish_effect(&ImEffect {
+            conversation_id: conv,
+            rev: row_rev,
+            recipients,
+        });
+        Ok(ModActionResponseDto { changed: true })
     }
 
     /// Закрытие режима по ключу системой: выход, потеря роли, отключение учётной записи

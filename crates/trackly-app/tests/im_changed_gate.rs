@@ -56,9 +56,19 @@ const VERDICTS_MOD: &[(&str, bool, &str)] = &[
         false,
         "системный вызов без caller: парность журнала при старте (restart), сигнала нет",
     ),
+    (
+        "message_purge",
+        true,
+        "стирание навсегда: сигнал im_changed членам беседы после коммита, файлы удаляются после сигнала",
+    ),
+    (
+        "message_delete",
+        true,
+        "удаление чужого сообщения администратором: сигнал im_changed членам беседы после коммита",
+    ),
 ];
 /// Сколько функций модерации публикуют; поднимается планами 07 и 17.
-const PUBLISHING_MOD: usize = 0;
+const PUBLISHING_MOD: usize = 2;
 const REPO: &str = "../trackly-infra/src/repos/im_sqlite.rs";
 
 /// Функция -> (публикует `im_changed` после писателя, причина).
@@ -220,6 +230,14 @@ const OPS_CALL_SITES: &[(&str, &str)] = &[
     ("trackly-app/src/services/im_service.rs", "reactions_seen"),
     ("trackly-app/src/services/im_service.rs", "message_pin"),
     ("trackly-app/src/services/im_service.rs", "forward"),
+    (
+        "trackly-app/src/services/im_moderation_service.rs",
+        "message_delete",
+    ),
+    (
+        "trackly-app/src/services/im_moderation_service.rs",
+        "message_purge",
+    ),
     ("trackly-app/src/services/auth.rs", "update_user"),
     ("trackly-app/src/services/auth.rs", "delete_user"),
     (

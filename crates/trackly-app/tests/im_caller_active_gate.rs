@@ -56,9 +56,16 @@ const CHECKED: usize = 31;
 const EXEMPT: &[(&str, &str, &str)] = &[("send", "делегирует в send_request", "send_request(")];
 
 /// Инвентарь модерации: на каркасе пуст.
-const CALLER_FNS_MOD: &[&str] = &["mode_enable", "mode_disable", "mode_get", "log_list"];
-const TOTAL_MOD: usize = 5;
-const CHECKED_MOD: usize = 4;
+const CALLER_FNS_MOD: &[&str] = &[
+    "mode_enable",
+    "mode_disable",
+    "mode_get",
+    "log_list",
+    "message_purge",
+    "message_delete",
+];
+const TOTAL_MOD: usize = 7;
+const CHECKED_MOD: usize = 6;
 /// (функция, причина, делегат): системные функции без caller сюда не входят — у них нет `caller`.
 /// Закрытие режима по таймауту/выходу/рестарту (close_key, sweep, restore_unpaired) — системный
 /// вызов без caller; вердикт «публикация false» записывается в im_changed_gate (VERDICTS_MOD).

@@ -159,7 +159,7 @@ pub struct DeletedShowResponseDto {
     pub attachments: Vec<ModAttachmentDto>,
 }
 
-/// Стёртых навсегда сообщений нет совсем (D-04, D-10): purge помечает удалённым, не стирает.
+/// Итог действия администратора над сообщением (удаление, стирание навсегда).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModActionResponseDto {
