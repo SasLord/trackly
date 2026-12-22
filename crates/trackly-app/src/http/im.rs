@@ -15,13 +15,13 @@ use crate::dto::im::{
     ImDraftPutRequestDto, ImDraftPutResponseDto, ImEditRequestDto, ImEmojiRecentDto,
     ImEmojiUseRequestDto, ImForwardRequestDto, ImForwardResponseDto, ImHistoryRequestDto,
     ImHistoryResponseDto, ImListResponseDto, ImMarkReadRequestDto, ImMemberDto,
-    ImMemberRemoveRequestDto, ImMembersAddRequestDto, ImMessageDto, ImMessageInfoDto,
-    ImMessageInfoRequestDto, ImMessagePinRequestDto, ImMuteRequestDto, ImOpenDialogRequestDto,
-    ImPeopleSearchRequestDto, ImPersonDto, ImPinRequestDto, ImPinResponseDto, ImPinnedMessageDto,
-    ImReactRequestDto, ImReactionsSeenRequestDto, ImReactionsUnreadRequestDto,
-    ImReactionsUnreadResponseDto, ImRoomCreateRequestDto, ImSearchRequestDto, ImSearchResponseDto,
-    ImSendOutcomeDto, ImSendRequestDto, ImSyncRequestDto, ImSyncResponseDto,
-    ImTransferAuthorRequestDto, LinkPrefsDto, LinkPrefsSetRequestDto,
+    ImMemberRemoveRequestDto, ImMembersAddRequestDto, ImMentionsSeenRequestDto, ImMessageDto,
+    ImMessageInfoDto, ImMessageInfoRequestDto, ImMessagePinRequestDto, ImMuteRequestDto,
+    ImOpenDialogRequestDto, ImPeopleSearchRequestDto, ImPersonDto, ImPinRequestDto,
+    ImPinResponseDto, ImPinnedMessageDto, ImReactRequestDto, ImReactionsSeenRequestDto,
+    ImReactionsUnreadRequestDto, ImReactionsUnreadResponseDto, ImRoomCreateRequestDto,
+    ImSearchRequestDto, ImSearchResponseDto, ImSendOutcomeDto, ImSendRequestDto, ImSyncRequestDto,
+    ImSyncResponseDto, ImTransferAuthorRequestDto, LinkPrefsDto, LinkPrefsSetRequestDto,
 };
 use crate::error_axum::AppErrorResponse;
 use crate::http::auth::session_identity;
@@ -196,6 +196,16 @@ pub async fn handler_reactions_seen(
     Ok(Json(serde_json::json!({})))
 }
 
+pub async fn handler_mentions_seen(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<ImMentionsSeenRequestDto>,
+) -> Result<Json<serde_json::Value>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    ctx.im.mentions_seen(&who, &p).await?;
+    Ok(Json(serde_json::json!({})))
+}
+
 pub async fn handler_message_pin(
     State(ctx): State<AppCtx>,
     session: Session,
@@ -346,6 +356,7 @@ pub fn router() -> Router<AppCtx> {
             post(handler_reactions_unread),
         )
         .route("/api/v1/im_reactions_seen", post(handler_reactions_seen))
+        .route("/api/v1/im_mentions_seen", post(handler_mentions_seen))
         .route("/api/v1/im_message_pin", post(handler_message_pin))
         .route("/api/v1/im_forward", post(handler_forward))
         .route("/api/v1/im_message_info", post(handler_message_info))

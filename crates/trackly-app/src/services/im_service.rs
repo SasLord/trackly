@@ -38,12 +38,13 @@ use crate::dto::im::{
     ImEmojiUseRequestDto, ImForwardRequestDto, ImForwardResponseDto, ImForwardResultDto,
     ImForwardedFromDto, ImHistoryRequestDto, ImHistoryResponseDto, ImInfoPersonDto,
     ImInfoReactionDto, ImInfoReaderDto, ImLastMessageDto, ImListResponseDto, ImMemberDto,
-    ImMessageAttachmentDto, ImMessageDto, ImMessageInfoDto, ImMessageInfoRequestDto,
-    ImMessagePinRequestDto, ImPersonDto, ImPinResponseDto, ImPinnedMessageDto, ImReactRequestDto,
-    ImReactionUnreadDto, ImReactionsSeenRequestDto, ImReactionsUnreadRequestDto,
-    ImReactionsUnreadResponseDto, ImReplyToDto, ImSearchItemDto, ImSearchRequestDto,
-    ImSearchResponseDto, ImSendOutcomeDto, ImSendRequestDto, ImSyncConversationDto,
-    ImSyncRequestDto, ImSyncResponseDto, LinkPrefsDto, LinkPrefsSetRequestDto,
+    ImMentionsSeenRequestDto, ImMessageAttachmentDto, ImMessageDto, ImMessageInfoDto,
+    ImMessageInfoRequestDto, ImMessagePinRequestDto, ImPersonDto, ImPinResponseDto,
+    ImPinnedMessageDto, ImReactRequestDto, ImReactionUnreadDto, ImReactionsSeenRequestDto,
+    ImReactionsUnreadRequestDto, ImReactionsUnreadResponseDto, ImReplyToDto, ImSearchItemDto,
+    ImSearchRequestDto, ImSearchResponseDto, ImSendOutcomeDto, ImSendRequestDto,
+    ImSyncConversationDto, ImSyncRequestDto, ImSyncResponseDto, LinkPrefsDto,
+    LinkPrefsSetRequestDto,
 };
 
 /// Не более стольких курсоров учитывается в одном sync (T-43-04-05).
@@ -117,6 +118,7 @@ fn to_dto(
         }),
         attention: attention.map(|(k, _)| k.to_string()),
         attention_rev: attention.map(|(_, r)| r),
+        mention_unseen: !deleted && extras.mention_unseen.contains(&row.id),
     }
 }
 
@@ -130,6 +132,8 @@ struct MsgExtras {
     reactions: HashMap<i64, Vec<crate::dto::im::ImReactionDto>>,
     /// Повод внимания читателя (Фаза 51): id -> (вид, ревизия).
     attention: HashMap<i64, (&'static str, i64)>,
+    /// Сообщения страницы с непросмотренным упоминанием от правки (Фаза 52, R-WR-04).
+    mention_unseen: std::collections::HashSet<i64>,
 }
 
 /// Первая непустая строка текста, не длиннее 120 знаков.
@@ -346,6 +350,7 @@ fn build_dtos_on(
         })
         .collect();
     extras.attention = repo.attention_for_page_on(conn, user_id, rows)?;
+    extras.mention_unseen = repo.mention_unseen_for_page_on(conn, user_id, rows)?;
     Ok(rows
         .iter()
         .map(|r| to_dto(r, user_id, &names, &mut extras))
@@ -1103,7 +1108,7 @@ impl ImService {
                 )?;
                 if outcome.changed {
                     // D-05/A8: новое упоминание получает rev правки, снятое исчезает.
-                    im_ops::mentions_replace_on(
+                    let added = im_ops::mentions_replace_on(
                         &tx,
                         message_id,
                         conversation_id,
@@ -1111,6 +1116,16 @@ impl ImService {
                         outcome.row.rev,
                         &mention_targets(&mentions),
                         now,
+                    )?;
+                    // R-WR-04: упоминание прочитанного сообщения, добавленное правкой.
+                    im_ops::mention_unread_record_on(
+                        &tx,
+                        conversation_id,
+                        message_id,
+                        outcome.row.seq,
+                        outcome.row.rev,
+                        outcome.row.author_user_id,
+                        &added,
                     )?;
                 }
                 let recipients = repo.active_member_ids_on(&tx, conversation_id)?;
@@ -1379,6 +1394,48 @@ impl ImService {
                     ImSignal::StateChanged {
                         conversation_id: Some(conversation_id),
                         scope: "reaction".to_string(),
+                    },
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Фаза 52 (R-WR-04): упоминания от правок беседы просмотрены. Стираются только строки
+    /// вызывающего в этой беседе; сигнал scope=read (счётчик обращений изменился; клиенты перечитывают сводку) - только ему, после коммита и только
+    /// при реально стёртых строках.
+    pub async fn mentions_seen(
+        &self,
+        caller: &Identity,
+        req: &ImMentionsSeenRequestDto,
+    ) -> Result<(), AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let conversation_id = req.conversation_id;
+        let erased = self
+            .writer
+            .execute(move |conn| {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                im_ops::require_active_caller_on(&tx, user_id)?;
+                let repo = SqliteImRepository;
+                repo.member_row_on(&tx, conversation_id, user_id)?
+                    .ok_or(AppError::NotFound {
+                        entity: "im_conversation",
+                        id: conversation_id,
+                    })?;
+                let n = im_ops::mentions_seen_on(&tx, user_id, conversation_id)?;
+                tx.commit().map_err(map_rusqlite)?;
+                Ok(n)
+            })
+            .await?;
+        if erased > 0 {
+            if let Some(hub) = &self.hub {
+                hub.publish(
+                    &[user_id],
+                    ImSignal::StateChanged {
+                        conversation_id: Some(conversation_id),
+                        scope: "read".to_string(),
                     },
                 );
             }

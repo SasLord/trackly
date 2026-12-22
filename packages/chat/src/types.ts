@@ -103,6 +103,8 @@ export interface ImMessage {
   attention?: 'mention' | 'reply' | 'all' | 'added' | null;
   /** Ревизия, на которой повод появился. */
   attentionRev?: number | null;
+  /** Упоминание добавлено правкой прочитанного сообщения и ещё не снято (считает сервер). */
+  mentionUnseen?: boolean;
 }
 
 export interface ImReplyTo {

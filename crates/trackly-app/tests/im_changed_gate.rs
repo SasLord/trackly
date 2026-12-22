@@ -164,6 +164,11 @@ const VERDICTS: &[(&str, bool, &str)] = &[
         "реакции просмотрены (D-08): стираются только строки вызывающего в его беседе; сигнал im_state_changed scope=reaction только ему, после коммита и только при реально стёртых строках",
     ),
     (
+        "mentions_seen",
+        true,
+        "упоминания от правок просмотрены (R-WR-04): стираются только строки вызывающего в его беседе; сигнал im_state_changed scope=read только ему, после коммита и только при реально стёртых строках",
+    ),
+    (
         "message_pin",
         true,
         "закреп сообщения: закрепление порождает системную строку, открепление бампит last_seq без строки; сигнал после коммита и только при реальном изменении",
@@ -242,6 +247,8 @@ const OPS_MUTATORS: &[&str] = &[
     "purge_message_on",
     "react_on",
     "reactions_seen_on",
+    "mentions_seen_on",
+    "mention_unread_record_on",
     "pin_message_on",
     "forward_copy_on",
 ];
@@ -263,10 +270,13 @@ const OPS_CALL_SITES: &[(&str, &str)] = &[
     ("trackly-app/src/services/im_service.rs", "hide"),
     ("trackly-app/src/services/im_service.rs", "mute"),
     ("trackly-app/src/services/im_service.rs", "send_request"),
+    // edit вызывает две мутации (edit_message_on и mention_unread_record_on): по записи на вызов.
+    ("trackly-app/src/services/im_service.rs", "edit"),
     ("trackly-app/src/services/im_service.rs", "edit"),
     ("trackly-app/src/services/im_service.rs", "delete"),
     ("trackly-app/src/services/im_service.rs", "react"),
     ("trackly-app/src/services/im_service.rs", "reactions_seen"),
+    ("trackly-app/src/services/im_service.rs", "mentions_seen"),
     ("trackly-app/src/services/im_service.rs", "message_pin"),
     ("trackly-app/src/services/im_service.rs", "forward"),
     (
@@ -943,7 +953,7 @@ fn gate_changed_inventory_is_not_vacuous() {
         }
     }
     assert_eq!(owners.len(), VERDICTS.len(), "{owners:?}");
-    assert_eq!(VERDICTS.iter().filter(|(_, p, _)| *p).count(), 17);
+    assert_eq!(VERDICTS.iter().filter(|(_, p, _)| *p).count(), 18);
     assert!(VERDICTS.iter().all(|(_, _, why)| !why.trim().is_empty()));
 }
 

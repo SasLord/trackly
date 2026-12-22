@@ -406,7 +406,13 @@ fn v067_message_ops_schema() {
     );
     assert_eq!(
         cols(&conn, "im_read_advances"),
-        ["conversation_id", "user_id", "up_to_seq", "at_utc"]
+        [
+            "conversation_id",
+            "user_id",
+            "up_to_seq",
+            "at_utc",
+            "synthetic"
+        ]
     );
     let c = cols(&conn, "im_conversations");
     for name in ["pinned_message_id", "pinned_by_user_id", "pinned_at_utc"] {

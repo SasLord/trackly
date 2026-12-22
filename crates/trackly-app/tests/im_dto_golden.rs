@@ -46,6 +46,7 @@ fn base(id: i64, seq: i64, rev: i64, text: &str) -> ImMessageDto {
         forwarded_from: None,
         attention: None,
         attention_rev: None,
+        mention_unseen: false,
     }
 }
 

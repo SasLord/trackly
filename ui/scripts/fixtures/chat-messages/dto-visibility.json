@@ -22,7 +22,8 @@
       "reactions": [],
       "forwardedFrom": null,
       "attention": null,
-      "attentionRev": null
+      "attentionRev": null,
+      "mentionUnseen": false
     },
     {
       "id": 2,
@@ -46,7 +47,8 @@
       "reactions": [],
       "forwardedFrom": null,
       "attention": null,
-      "attentionRev": null
+      "attentionRev": null,
+      "mentionUnseen": false
     },
     {
       "id": 3,
@@ -70,7 +72,8 @@
       "reactions": [],
       "forwardedFrom": null,
       "attention": null,
-      "attentionRev": null
+      "attentionRev": null,
+      "mentionUnseen": false
     },
     {
       "id": 4,
@@ -97,7 +100,8 @@
         "authorName": "Сидоров С.С."
       },
       "attention": null,
-      "attentionRev": null
+      "attentionRev": null,
+      "mentionUnseen": false
     },
     {
       "id": 5,
@@ -147,7 +151,8 @@
       ],
       "forwardedFrom": null,
       "attention": null,
-      "attentionRev": null
+      "attentionRev": null,
+      "mentionUnseen": false
     },
     {
       "id": 6,
@@ -171,7 +176,8 @@
       "reactions": [],
       "forwardedFrom": null,
       "attention": null,
-      "attentionRev": null
+      "attentionRev": null,
+      "mentionUnseen": false
     }
   ],
   "replyTo": {

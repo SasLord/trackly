@@ -52,6 +52,10 @@ pub struct ImMessageDto {
     /// Ревизия, на которой повод появился: новое упоминание при правке отличается от старого.
     #[serde(default)]
     pub attention_rev: Option<i64>,
+    /// Упоминание читателя добавлено правкой уже прочитанного сообщения и ещё не снято
+    /// (есть строка `im_mention_unread`). `attention`/`attentionRev` этим признаком не меняются.
+    #[serde(default)]
+    pub mention_unseen: bool,
 }
 
 /// Реакция одним эмодзи: сколько человек поставили и ставил ли читатель.
@@ -638,6 +642,13 @@ pub struct ImReactionUnreadDto {
 #[serde(rename_all = "camelCase")]
 pub struct ImReactionsUnreadResponseDto {
     pub items: Vec<ImReactionUnreadDto>,
+}
+
+/// Фаза 52 (R-WR-04): упоминания от правок в беседе просмотрены.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImMentionsSeenRequestDto {
+    pub conversation_id: i64,
 }
 
 /// Phase 51 (D-08): реакции на перечисленные сообщения просмотрены.

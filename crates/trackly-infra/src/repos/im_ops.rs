@@ -1908,6 +1908,12 @@ pub fn mentions_replace_on(
                 params![message_id, uid],
             )
             .map_err(map_rusqlite)?;
+            // R-WR-04: упоминание снято правкой - непросмотренная метка исчезает вместе с ним.
+            conn.execute(
+                "DELETE FROM im_mention_unread WHERE message_id = ?1 AND user_id = ?2",
+                params![message_id, uid],
+            )
+            .map_err(map_rusqlite)?;
         }
     }
     let mut added = Vec::new();
@@ -1933,7 +1939,59 @@ pub fn mentions_clear_on(conn: &Connection, message_id: i64) -> Result<(), AppEr
         params![message_id],
     )
     .map_err(map_rusqlite)?;
+    conn.execute(
+        "DELETE FROM im_mention_unread WHERE message_id = ?1",
+        params![message_id],
+    )
+    .map_err(map_rusqlite)?;
     Ok(())
+}
+
+/// Фаза 52 (R-WR-04): правка добавила упоминание пользователей `added` (id > 0, «@все»
+/// не учитывается). Тем из них, кто активный участник беседы, не автор и уже прочитал
+/// сообщение (`seq <= last_read_seq`, `seq >= visible_from_seq`), пишется строка
+/// `im_mention_unread`; остальным обычный счёт по seq работает сам. Возвращает число
+/// записанных строк.
+pub fn mention_unread_record_on(
+    conn: &Connection,
+    conversation_id: i64,
+    message_id: i64,
+    seq: i64,
+    rev: i64,
+    author_user_id: Option<i64>,
+    added: &[i64],
+) -> Result<usize, AppError> {
+    let mut n = 0;
+    for uid in added {
+        if *uid <= 0 || Some(*uid) == author_user_id {
+            continue;
+        }
+        n += conn
+            .execute(
+                "INSERT OR IGNORE INTO im_mention_unread \
+                 (conversation_id, user_id, message_id, rev) \
+                 SELECT ?1, ?2, ?3, ?4 FROM im_members \
+                  WHERE conversation_id = ?1 AND user_id = ?2 AND left_at_utc IS NULL \
+                    AND last_read_seq >= ?5 AND visible_from_seq <= ?5",
+                params![conversation_id, uid, message_id, rev, seq],
+            )
+            .map_err(map_rusqlite)?;
+    }
+    Ok(n)
+}
+
+/// Фаза 52 (R-WR-04): `im_mentions_seen` - читатель увидел упоминания от правок беседы;
+/// стираются только его строки в этой беседе. Возвращает число стёртых строк.
+pub fn mentions_seen_on(
+    conn: &Connection,
+    user_id: i64,
+    conversation_id: i64,
+) -> Result<usize, AppError> {
+    conn.execute(
+        "DELETE FROM im_mention_unread WHERE user_id = ?1 AND conversation_id = ?2",
+        params![user_id, conversation_id],
+    )
+    .map_err(map_rusqlite)
 }
 
 /// Удаляет все непрочитанные реакции сообщения (D-13).

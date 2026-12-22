@@ -623,19 +623,73 @@ impl SqliteImRepository {
         last_read_seq: i64,
         visible_from_seq: i64,
     ) -> Result<i64, AppError> {
-        conn.query_row(
-            "SELECT COUNT(*) FROM im_messages m WHERE m.conversation_id = ?1 AND m.kind = 'text' \
-             AND m.author_user_id IS NOT NULL AND m.author_user_id <> ?2 \
-             AND m.seq > ?3 AND m.seq >= ?4 AND m.deleted_at_utc IS NULL \
-             AND m.purged_at_utc IS NULL \
-             AND (EXISTS (SELECT 1 FROM im_mentions x WHERE x.message_id = m.id \
-                          AND x.user_id IN (?2, 0)) \
-                  OR m.reply_to_id IN (SELECT id FROM im_messages \
-                       WHERE conversation_id = ?1 AND author_user_id = ?2))",
-            params![conversation_id, user_id, last_read_seq, visible_from_seq],
-            |r| r.get(0),
-        )
-        .map_err(map_rusqlite)
+        let fresh: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM im_messages m WHERE m.conversation_id = ?1 \
+                 AND m.kind = 'text' \
+                 AND m.author_user_id IS NOT NULL AND m.author_user_id <> ?2 \
+                 AND m.seq > ?3 AND m.seq >= ?4 AND m.deleted_at_utc IS NULL \
+                 AND m.purged_at_utc IS NULL \
+                 AND (EXISTS (SELECT 1 FROM im_mentions x WHERE x.message_id = m.id \
+                              AND x.user_id IN (?2, 0)) \
+                      OR m.reply_to_id IN (SELECT id FROM im_messages \
+                           WHERE conversation_id = ?1 AND author_user_id = ?2))",
+                params![conversation_id, user_id, last_read_seq, visible_from_seq],
+                |r| r.get(0),
+            )
+            .map_err(map_rusqlite)?;
+        // R-WR-04: упоминания, добавленные правкой уже прочитанного (seq <= last_read_seq);
+        // seq > last_read_seq посчитаны выше, второй раз не считаются.
+        let edited: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM im_mention_unread u \
+                 JOIN im_messages m ON m.id = u.message_id \
+                 WHERE u.user_id = ?2 AND u.conversation_id = ?1 AND m.conversation_id = ?1 \
+                 AND m.kind = 'text' AND m.author_user_id <> ?2 \
+                 AND m.seq <= ?3 AND m.seq >= ?4 AND m.deleted_at_utc IS NULL \
+                 AND m.purged_at_utc IS NULL",
+                params![conversation_id, user_id, last_read_seq, visible_from_seq],
+                |r| r.get(0),
+            )
+            .map_err(map_rusqlite)?;
+        Ok(fresh + edited)
+    }
+
+    /// Фаза 52 (R-WR-04): id сообщений страницы, по которым у читателя есть строка
+    /// `im_mention_unread` (упоминание от правки прочитанного, ещё не снятое).
+    pub fn mention_unseen_for_page_on(
+        &self,
+        conn: &Connection,
+        user_id: i64,
+        rows: &[&ImMessageRow],
+    ) -> Result<std::collections::HashSet<i64>, AppError> {
+        let ids: Vec<i64> = rows
+            .iter()
+            .filter(|r| !r.deleted && r.kind == "text" && r.author_user_id != Some(user_id))
+            .map(|r| r.id)
+            .collect();
+        let mut out = std::collections::HashSet::new();
+        if ids.is_empty() {
+            return Ok(out);
+        }
+        let marks = vec!["?"; ids.len()].join(",");
+        let mut st = conn
+            .prepare(&format!(
+                "SELECT message_id FROM im_mention_unread \
+                 WHERE user_id = ? AND message_id IN ({marks})"
+            ))
+            .map_err(map_rusqlite)?;
+        let mut args: Vec<i64> = vec![user_id];
+        args.extend(&ids);
+        let it = st
+            .query_map(rusqlite::params_from_iter(args.iter()), |r| {
+                r.get::<_, i64>(0)
+            })
+            .map_err(map_rusqlite)?;
+        for x in it {
+            out.insert(x.map_err(map_rusqlite)?);
+        }
+        Ok(out)
     }
 
     /// Максимальная `rev` сообщений беседы в окне - стартовый курсор `im_sync` (0, если пусто).
