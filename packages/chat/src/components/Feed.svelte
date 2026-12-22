@@ -533,8 +533,9 @@
     padding-bottom: 8px;
     background: var(--lk-bg);
   }
-  .list:focus {
+  .list:focus-visible {
     outline: none;
+    box-shadow: inset 0 0 0 2px var(--lk-focus);
   }
 
   .state {
