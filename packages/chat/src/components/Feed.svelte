@@ -25,6 +25,7 @@
   import { chatPending } from '../stores/pending.svelte';
   import { chatRead, readTrackerApi, setConfirmedListener } from '../stores/readTracker.svelte';
   import { chatReactions, nextTarget, noteConfirmed } from '../stores/reactionSeen.svelte';
+  import { noteMentionConfirmed } from '../stores/mentionSeen.svelte';
   import type { ImConversation } from '../types';
   import DayDivider from './DayDivider.svelte';
   import JumpButtons from './JumpButtons.svelte';
@@ -418,7 +419,11 @@
   onMount(() => {
     if (!listEl) return;
     const detach = attachReadObserver(listEl, readTrackerApi);
-    setConfirmedListener(noteConfirmed);
+    // Один слушатель подтверждённых просмотров: реакции и упоминания от правки гасятся вместе.
+    setConfirmedListener((seqs) => {
+      noteConfirmed(seqs);
+      noteMentionConfirmed(seqs);
+    });
     // Появилось или выросло поле ввода: лента у низа остаётся у низа.
     const ro = new ResizeObserver(() => {
       if (!settleResize() && positioned) measure();
