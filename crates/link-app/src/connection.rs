@@ -239,7 +239,7 @@ use crate::ws_client::{WsConn, WsError, WsFrame};
 pub const WS_PATH: &str = "/api/v1/ws";
 
 /// Путь опроса статуса устройства (G-2): работает без сессии, по device_id/device_secret.
-pub const PATH_DEVICE_STATUS: &str = "/api/v1/link_device_status";
+pub use link_proto::PATH_DEVICE_STATUS;
 
 /// Ответ сервера на опрос статуса устройства.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -21,10 +21,9 @@ use crate::secrets::{login_token_key, Secret, TokenStore};
 use crate::sso::{can_retry, classify, plan_sso, HttpOutcome, SsoPlan, SsoProvider};
 use crate::state::{CmdErrorCode, LinkCmdError, LinkUserView, LoginMethod, LoginReason};
 
-const PATH_LOGIN: &str = "/api/v1/link_auth_login";
-const PATH_SSO: &str = "/api/v1/link_auth_sso";
-const PATH_RESUME: &str = "/api/v1/link_resume";
-const PATH_LOGOUT: &str = "/api/v1/link_logout";
+use link_proto::{
+    PATH_AUTH_LOGIN as PATH_LOGIN, PATH_AUTH_SSO as PATH_SSO, PATH_LOGOUT, PATH_RESUME,
+};
 
 /// Платформа выполнения: автовход (SSO) существует только на Windows (D-09, D-15).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

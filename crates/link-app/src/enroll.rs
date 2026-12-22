@@ -151,7 +151,7 @@ pub async fn setup_with_invite(
     };
     tracing::info!("регистрация устройства на сервере");
     let resp: EnrollResponse = http
-        .post_json("/api/v1/link_enroll", &req)
+        .post_json(link_proto::PATH_ENROLL, &req)
         .await
         .map_err(|e| map_http(e, &server))?;
 

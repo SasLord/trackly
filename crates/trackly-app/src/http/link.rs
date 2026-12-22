@@ -1069,18 +1069,18 @@ macro_rules! own_governor {
 pub fn router() -> Router<AppCtx> {
     // Свои корзины rate limit у enroll и у входа паролем: не делим с auth_login.
     let enroll = Router::new()
-        .route("/api/v1/link_enroll", post(handler_enroll))
+        .route(link_proto::PATH_ENROLL, post(handler_enroll))
         .route_layer(own_governor!());
     let login = Router::new()
-        .route("/api/v1/link_auth_login", post(handler_login))
+        .route(link_proto::PATH_AUTH_LOGIN, post(handler_login))
         .route_layer(own_governor!());
     let status = Router::new()
-        .route("/api/v1/link_device_status", post(handler_device_status))
+        .route(link_proto::PATH_DEVICE_STATUS, post(handler_device_status))
         .route_layer(own_governor!());
     // Проверка обновления: на RDS/NAT за одним IP сидит много Link, поэтому burst
     // с запасом (60 с шагом 1/с); скачивание — отдельная корзина и семафор сервиса.
     let update_check = Router::new()
-        .route("/api/v1/link_update_check", post(handler_update_check))
+        .route(link_proto::PATH_UPDATE_CHECK, post(handler_update_check))
         .route_layer(tower_governor::GovernorLayer::new(Arc::new(
             tower_governor::governor::GovernorConfigBuilder::default()
                 .per_second(1)
@@ -1089,7 +1089,10 @@ pub fn router() -> Router<AppCtx> {
                 .expect("governor config build failed"),
         )));
     let update_download = Router::new()
-        .route("/api/v1/link_update_download", get(handler_update_download))
+        .route(
+            link_proto::PATH_UPDATE_DOWNLOAD,
+            get(handler_update_download),
+        )
         .route_layer(tower_governor::GovernorLayer::new(Arc::new(
             tower_governor::governor::GovernorConfigBuilder::default()
                 .per_second(1)
@@ -1100,7 +1103,7 @@ pub fn router() -> Router<AppCtx> {
     // Связь устройства (WS по заголовкам, без сессии): burst с запасом на NAT/RDS.
     let device_ws = Router::new()
         .route(
-            "/api/v1/link_device_ws",
+            link_proto::PATH_DEVICE_WS,
             get(super::link_device_ws::handler_device_ws),
         )
         .route_layer(tower_governor::GovernorLayer::new(Arc::new(
@@ -1118,7 +1121,7 @@ pub fn router() -> Router<AppCtx> {
         .merge(enroll)
         .merge(login)
         .merge(status)
-        .route("/api/v1/link_auth_sso", get(handler_sso))
-        .route("/api/v1/link_resume", post(handler_resume))
-        .route("/api/v1/link_logout", post(handler_logout))
+        .route(link_proto::PATH_AUTH_SSO, get(handler_sso))
+        .route(link_proto::PATH_RESUME, post(handler_resume))
+        .route(link_proto::PATH_LOGOUT, post(handler_logout))
 }

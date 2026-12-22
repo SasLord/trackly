@@ -356,7 +356,7 @@ pub fn router() -> Router<AppCtx> {
         .route("/api/v1/im_draft_list", post(handler_draft_list))
         .route("/api/v1/im_hide", post(handler_hide))
         .route("/api/v1/im_mute", post(handler_mute))
-        .route("/api/v1/link_prefs_get", post(handler_link_prefs_get))
+        .route(link_proto::PATH_PREFS_GET, post(handler_link_prefs_get))
         .route("/api/v1/link_prefs_set", post(handler_link_prefs_set))
         .route(
             "/api/v1/im_emoji_recent_list",

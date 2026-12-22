@@ -121,6 +121,8 @@ mod link_auth;
 mod link_build_service;
 #[path = "../link_builds_admin.rs"]
 mod link_builds_admin;
+#[path = "../link_contract_paths.rs"]
+mod link_contract_paths;
 #[path = "../link_device_state.rs"]
 mod link_device_state;
 #[path = "../link_device_status.rs"]

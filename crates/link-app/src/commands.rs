@@ -249,7 +249,7 @@ pub fn normalize_prefs(direction: &serde_json::Value, icon: &serde_json::Value) 
 /// Чтение настройки с сервера. Любая ошибка (сеть, 401, разбор) -> умолчания, без показа и записи в журнал.
 pub async fn fetch_prefs(http: &crate::http_client::LinkHttp) -> LinkPrefs {
     match http
-        .post_json::<_, serde_json::Value>("/api/v1/link_prefs_get", &serde_json::json!({}))
+        .post_json::<_, serde_json::Value>(link_proto::PATH_PREFS_GET, &serde_json::json!({}))
         .await
     {
         Ok(v) => normalize_prefs(&v["direction"], &v["icon"]),

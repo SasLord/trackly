@@ -15,6 +15,16 @@ pub const FRAME_UPDATE_HINT: &str = "update_hint";
 pub const FRAME_UPDATE_NOW: &str = "update_now";
 pub const FRAME_CLIENT_STATE: &str = "client_state";
 pub const PATH_DEVICE_WS: &str = "/api/v1/link_device_ws";
+/// Пути входа и устройства: одна запись для клиента и сервера (W-1).
+pub const PATH_ENROLL: &str = "/api/v1/link_enroll";
+pub const PATH_AUTH_LOGIN: &str = "/api/v1/link_auth_login";
+pub const PATH_AUTH_SSO: &str = "/api/v1/link_auth_sso";
+pub const PATH_RESUME: &str = "/api/v1/link_resume";
+pub const PATH_LOGOUT: &str = "/api/v1/link_logout";
+pub const PATH_DEVICE_STATUS: &str = "/api/v1/link_device_status";
+pub const PATH_PREFS_GET: &str = "/api/v1/link_prefs_get";
+/// Версия протокола служебных кадров (поле `protocol` в hello), которую понимает Link.
+pub const SUPPORTED_WS_PROTOCOL: u32 = 1;
 /// Предел размера кадра client_state (D-09).
 pub const CLIENT_STATE_MAX_BYTES: usize = 1024;
 
