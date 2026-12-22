@@ -23,6 +23,8 @@
 //        getChatHost(), обязано упоминать `foreign`; объявление `foreign*` их не зовёт вовсе;
 //        в разметке такие обращения допустимы только рядом с `foreign`; DeleteMessageModal — только
 //        под `!foreign`;
+//   [F2] ReadOnlyBar: вариант «inspect» (иконка eye, role="status", точный текст «Только просмотр ·
+//        режим расследования»).
 //   [M5] LinkPage: «Модерация» — последняя вкладка, ModerationTab подключён, кнопка шапки
 //        «Выпустить код приглашения» на ней не показывается.
 // --selftest: мутации РЕАЛЬНЫХ файлов обязаны краснеть, чистые — зеленеть; якоря уникальны.
@@ -52,6 +54,7 @@ const INVESTIGATION = `${MOD_DIR}/InvestigationTab.svelte`;
 const CLIENT = '../packages/transport/src/client.ts';
 const RUST_DTO = '../crates/trackly-app/src/dto/chat_moderation.rs';
 const CHAT_COMP = '../packages/chat/src/components';
+const READONLY_BAR = `${CHAT_COMP}/ReadOnlyBar.svelte`;
 
 /** Компоненты чужой ленты: вызовы (имя + `(`) и состояния (имя), которых foreign не касается. */
 const FOREIGN_COMPONENTS = {
@@ -229,6 +232,18 @@ export function scan(files) {
 
   scanForeign(files, v);
 
+  const rob = code(READONLY_BAR);
+  if (rob === null) v.push(`[F2] нет ${READONLY_BAR}`);
+  else {
+    if ((rob.match(/Только просмотр · режим расследования/g) ?? []).length !== 1)
+      v.push(
+        '[F2] ReadOnlyBar: точный текст «Только просмотр · режим расследования» не ровно один',
+      );
+    if (!/variant\s*===\s*'inspect'/.test(rob)) v.push("[F2] ReadOnlyBar: нет варианта 'inspect'");
+    if (!/name=\{inspect \? 'eye' : 'lock'\}/.test(rob)) v.push('[F2] ReadOnlyBar: нет иконки eye');
+    if (!/role="status"/.test(rob)) v.push('[F2] ReadOnlyBar: нет role="status"');
+  }
+
   // M3 / M4 по файлам moderation/*
   const modFiles = [...files.keys()].filter((p) => p.startsWith(`${MOD_DIR}/`));
   if (modFiles.length < 7) v.push(`[M3] найдено файлов модерации ${modFiles.length} < 7`);
@@ -302,7 +317,7 @@ function loadReal() {
   for (const p of [LAYOUT, EMPLOYEE_LAYOUT, MAIN, LINK_PAGE]) add(p, path.join(UI_ROOT, p));
   for (const p of listModFiles(UI_ROOT)) add(p, path.join(UI_ROOT, p));
   add(CLIENT, path.join(UI_ROOT, CLIENT));
-  for (const p of Object.keys(FOREIGN_COMPONENTS)) add(p, path.join(UI_ROOT, p));
+  for (const p of [...Object.keys(FOREIGN_COMPONENTS), READONLY_BAR]) add(p, path.join(UI_ROOT, p));
   add(RUST_DTO, path.join(UI_ROOT, RUST_DTO));
   return m;
 }
@@ -507,6 +522,24 @@ function selftest() {
       /\[F1\].*getChatHost/,
     ],
   ];
+  foreignMutants.push(
+    [
+      'ReadOnlyBar: текст варианта inspect изменён',
+      mutate(
+        real,
+        READONLY_BAR,
+        "'Только просмотр · режим расследования'",
+        "'Только просмотр'",
+        'f2-text',
+      ),
+      /\[F2\].*текст/,
+    ],
+    [
+      'ReadOnlyBar: у inspect вместо eye замок',
+      mutate(real, READONLY_BAR, "inspect ? 'eye' : 'lock'", "inspect ? 'lock' : 'lock'", 'f2-eye'),
+      /\[F2\].*eye/,
+    ],
+  );
   mutants.push(...foreignMutants);
   let bad = 0;
   for (const [label, files, re] of mutants) {
