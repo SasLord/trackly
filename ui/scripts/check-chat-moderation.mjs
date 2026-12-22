@@ -64,6 +64,14 @@
 //   [M26] выключение режима (D-01, T-52-39-01): clear() стора стирает версии правок, лента
 //        регистрирует registerClear с закрытием меню и окон, InvestigationTab при режиме не «on»
 //        сбрасывает открытую беседу.
+//   [M20] (план 19) roomsView: menuItemsFor (активная, архивная, без Автора), needsAuthorOnUnarchive
+//        (есть Автор, нет Автора, 0 участников), порядок «активные, затем архив»;
+//   [M21] AssignAuthorModal: поле Автора — Dropdown variant="combobox", «Начните вводить фамилию»
+//        один раз, primary disabled, пока выбора нет (в режиме возврата тоже), закрытие без
+//        выбора не вызывает возврат; RoomsTab: подтверждение «Архивировать комнату?» с фокусом
+//        на «Отмена», AUTHOR_REQUIRED открывает окно выбора;
+//   [M22] вкладка «Комнаты» без нативного select, variant="select" в окне выбора Автора и
+//        слова «Создатель» (роль называется «Автор»).
 // --selftest: мутации РЕАЛЬНЫХ файлов обязаны краснеть, чистые — зеленеть; якоря уникальны.
 //
 // Usage: node scripts/check-chat-moderation.mjs [--selftest]
@@ -104,6 +112,9 @@ const FOREIGN_STORE = `${MOD_DIR}/foreignFeedStore.svelte.ts`;
 const FOREIGN_VIEW = `${MOD_DIR}/foreignFeedView.ts`;
 const MODERATION_TAB = `${MOD_DIR}/ModerationTab.svelte`;
 const REVISIONS_MODAL = `${MOD_DIR}/RevisionsModal.svelte`;
+const ROOMS_TAB = `${MOD_DIR}/RoomsTab.svelte`;
+const ASSIGN_MODAL = `${MOD_DIR}/AssignAuthorModal.svelte`;
+const ROOMS_VIEW = `${MOD_DIR}/roomsView.ts`;
 const ATT_VIEWER = '../packages/attachments/src/AttachmentViewer.svelte';
 const FOREIGN_FIXTURE = 'scripts/fixtures/chat-moderation/foreign-feed.json';
 const ACTIONS_RS = '../crates/trackly-infra/src/repos/im_moderation_sqlite.rs';
@@ -243,6 +254,123 @@ function evalTs(src, name) {
 }
 
 const deepEq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+/** Вкладка «Комнаты» (план 19): M20-M22. */
+function scanRooms(files, v, code) {
+  // M20
+  const rvSrc = files.get(ROOMS_VIEW);
+  if (rvSrc === undefined) v.push(`[M20] нет ${ROOMS_VIEW}`);
+  else {
+    try {
+      const rv = evalTs(rvSrc, 'roomsView.ts');
+      const labels = (r) => rv.menuItemsFor(r).map((i) => i.label);
+      const active = { archived: false, noAuthor: false, activeMembers: 3 };
+      const ownerless = { archived: false, noAuthor: true, activeMembers: 3 };
+      const archived = { archived: true, noAuthor: false, activeMembers: 3 };
+      const menuCases = [
+        ['активная', labels(active), ['Назначить Автора', 'Архивировать']],
+        ['активная без Автора', labels(ownerless), ['Назначить Автора', 'Архивировать']],
+        ['в архиве', labels(archived), ['Вернуть из архива']],
+      ];
+      for (const [label, got, want] of menuCases)
+        if (!deepEq(got, want)) v.push(`[M20] menuItemsFor «${label}»: ${JSON.stringify(got)}`);
+      const need = rv.needsAuthorOnUnarchive;
+      const needCases = [
+        ['есть Автор', need({ noAuthor: false, activeMembers: 3 }), false],
+        ['нет Автора', need({ noAuthor: true, activeMembers: 3 }), true],
+        ['0 участников', need({ noAuthor: false, activeMembers: 0 }), true],
+      ];
+      for (const [label, got, want] of needCases)
+        if (got !== want) v.push(`[M20] needsAuthorOnUnarchive «${label}»: ${got}`);
+      const order = rv
+        .sortRooms([
+          { id: 1, archived: true },
+          { id: 2, archived: false },
+          { id: 3, archived: true },
+          { id: 4, archived: false },
+        ])
+        .map((r) => r.id);
+      if (!deepEq(order, [2, 4, 1, 3])) v.push(`[M20] sortRooms: ${JSON.stringify(order)}`);
+      if (rv.stateParam('all') !== undefined || rv.stateParam('archived') !== 'archived')
+        v.push('[M20] stateParam: «Все» не передаётся, «В архиве» уходит как archived');
+      if (!rv.isAuthorRequired({ code: 'VALIDATION', details: { message: 'AUTHOR_REQUIRED' } }))
+        v.push('[M20] isAuthorRequired не узнаёт AUTHOR_REQUIRED');
+      if (rv.isAuthorRequired({ code: 'VALIDATION', details: { message: 'другое' } }))
+        v.push('[M20] isAuthorRequired принимает чужую ошибку проверки');
+      if (!rv.isStateConflict({ code: 'CONFLICT' }))
+        v.push('[M20] isStateConflict не узнаёт CONFLICT');
+      if (rv.sectionOf({ isMember: true }, 'assign') !== 'Участники комнаты')
+        v.push('[M20] sectionOf: участник должен быть в «Участники комнаты»');
+      if (rv.sectionOf({ isMember: false }, 'assign') !== 'Другие сотрудники')
+        v.push('[M20] sectionOf: неучастник должен быть в «Другие сотрудники»');
+      if (rv.sectionOf({ isMember: true }, 'unarchive') !== 'Сотрудники')
+        v.push('[M20] sectionOf: при возврате одна секция «Сотрудники»');
+      if (!rv.showNotMemberHint({ isMember: false }, 'assign'))
+        v.push('[M20] нет подсказки для неучастника');
+      if (rv.showNotMemberHint({ isMember: false }, 'unarchive'))
+        v.push('[M20] подсказка о неучастнике при возврате не нужна');
+      if (rv.showNotMemberHint(null, 'assign')) v.push('[M20] подсказка без выбранного человека');
+    } catch (e) {
+      v.push(`[M20] roomsView не разобран: ${e.message}`);
+    }
+    if (
+      (rvSrc.match(/Сотрудник не состоит в комнате и будет добавлен в неё\./g) ?? []).length !== 1
+    )
+      v.push('[M20] roomsView: подсказка о неучастнике должна встречаться ровно один раз');
+  }
+
+  // M21
+  const am = code(ASSIGN_MODAL);
+  if (am === null) v.push(`[M21] нет ${ASSIGN_MODAL}`);
+  else {
+    if (!/variant="combobox"/.test(am)) v.push('[M21] AssignAuthorModal: поле Автора не combobox');
+    if ((am.match(/Начните вводить фамилию/g) ?? []).length !== 1)
+      v.push('[M21] AssignAuthorModal: плейсхолдер «Начните вводить фамилию» не ровно один');
+    if (!/disabled=\{picked === null\}/.test(am))
+      v.push('[M21] AssignAuthorModal: primary должна быть disabled, пока никто не выбран');
+    if (!/if \(who === null \|\| submitting\) return;/.test(am))
+      v.push('[M21] AssignAuthorModal: отправка без выбора не отсекается');
+    if (!/modApi\.peopleSearch\(/.test(am))
+      v.push('[M21] AssignAuthorModal: поиск людей идёт не через сервер (peopleSearch)');
+    if (!/modApi\.roomUnarchive\(room\.conversationId, who\.userId\)/.test(am))
+      v.push('[M21] AssignAuthorModal: возврат из архива не передаёт выбранного Автора');
+    if (!/onQueryInput/.test(am) || !/picked = null/.test(am))
+      v.push('[M21] AssignAuthorModal: правка текста не снимает выбор');
+    if (!/Не удалось загрузить список сотрудников\./.test(am) || !/role="alert"/.test(am))
+      v.push('[M21] AssignAuthorModal: нет ошибки поиска с role="alert"');
+  }
+  const rt = code(ROOMS_TAB);
+  if (rt === null) v.push(`[M21] нет ${ROOMS_TAB}`);
+  else {
+    if ((rt.match(/Архивировать комнату\?/g) ?? []).length !== 1)
+      v.push('[M21] RoomsTab: заголовок «Архивировать комнату?» не ровно один');
+    if (!/initialFocus="\.archive-cancel button"/.test(rt))
+      v.push('[M21] RoomsTab: фокус подтверждения архивирования не на «Отмена»');
+    if (!/variant="destructive"[^]{0,160}?>\s*Архивировать\s*<\/Button>/.test(rt))
+      v.push('[M21] RoomsTab: «Архивировать» не destructive');
+    if (!/isAuthorRequired\(e\)\) picker = \{ mode: 'unarchive'/.test(rt))
+      v.push('[M21] RoomsTab: AUTHOR_REQUIRED не открывает окно выбора Автора');
+    if (!/needsAuthorOnUnarchive\(room\)/.test(rt))
+      v.push('[M21] RoomsTab: возврат без Автора не открывает окно сразу');
+    if (!/variant="ghost-sm"/.test(rt) || !/label=\{'Действия: ' \+ room\.title\}/.test(rt))
+      v.push('[M21] RoomsTab: ActionMenu ghost-sm с подписью «Действия: {название}»');
+    if (!/oncontextmenu=/.test(rt) || !/openAt\(/.test(rt))
+      v.push('[M21] RoomsTab: правый клик по строке не открывает меню');
+    if (!/onWsResync\(/.test(rt)) v.push('[M21] RoomsTab: нет обновления по onWsResync');
+    if (/investigation|modeStore/i.test(rt))
+      v.push('[M21] RoomsTab: операции с комнатами не должны зависеть от режима расследования');
+  }
+
+  // M22
+  for (const p of [ROOMS_TAB, ASSIGN_MODAL, ROOMS_VIEW]) {
+    const c = code(p);
+    if (c === null) continue;
+    if (/<select\b/i.test(c)) v.push(`[M22] ${p}: нативный select`);
+    if (/Создател/.test(c)) v.push(`[M22] ${p}: слово «Создатель»`);
+  }
+  if (am !== null && /variant="select"/.test(am))
+    v.push('[M22] AssignAuthorModal: поле Автора не должно быть variant="select"');
+}
 
 /** Вкладки «Удалённые сообщения» и «Журнал» (план 12): M7-M10. */
 function scanTabs(files, v, code) {
@@ -957,6 +1085,7 @@ export function scan(files) {
   scanInvestigation(files, v, code);
   scanForeignFeed(files, v, code);
   scanRevisions(files, v, code);
+  scanRooms(files, v, code);
   return v;
 }
 
@@ -1091,8 +1220,8 @@ function selftest() {
       mutate(
         real,
         `${MOD_DIR}/RoomsTab.svelte`,
-        '<div class="mod-sub-frame"',
-        '<select></select><div class="mod-sub-frame"',
+        '<div class="rooms-tab"',
+        '<select></select><div class="rooms-tab"',
         'm4-select',
       ),
       /\[M4\].*select/,
@@ -1500,6 +1629,40 @@ function selftest() {
       'InvestigationTab не сбрасывает беседу при выключении режима',
       mutate(real, INVESTIGATION, '      opened = null;\n    }\n  });', '    }\n  });', 'm26-inv'),
       /\[M26\].*не сбрасывается/,
+    ],
+  );
+  mutants.push(
+    [
+      'комната без Автора не требует выбора при возврате',
+      mutate(
+        real,
+        ROOMS_VIEW,
+        'return room.noAuthor || room.activeMembers === 0;',
+        'return room.activeMembers === 0;',
+        'm20-need',
+      ),
+      /\[M20\].*needsAuthorOnUnarchive/,
+    ],
+    [
+      'primary окна выбора Автора доступна без выбора',
+      mutate(real, ASSIGN_MODAL, 'disabled={picked === null}', 'disabled={false}', 'm21-disabled'),
+      /\[M21\].*disabled/,
+    ],
+    [
+      'поле Автора стало variant="select"',
+      mutate(real, ASSIGN_MODAL, 'variant="combobox"', 'variant="select"', 'm22-select'),
+      /\[M22\].*variant="select"|\[M21\].*combobox/,
+    ],
+    [
+      'слово «Создатель» во вкладке «Комнаты»',
+      mutate(
+        real,
+        ROOMS_TAB,
+        '<th>Комната</th>',
+        '<th>Комната</th><th>Создатель</th>',
+        'm22-creator',
+      ),
+      /\[M22\].*Создатель/,
     ],
   );
   let bad = 0;
