@@ -39,6 +39,7 @@ export interface ModLogListResponse {
 }
 
 export interface DeletedListRequest {
+  query?: string;
   beforeId?: number;
   limit?: number;
 }

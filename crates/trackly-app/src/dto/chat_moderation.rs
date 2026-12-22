@@ -102,6 +102,9 @@ pub struct ModLogListResponseDto {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeletedListRequestDto {
+    /// Фильтр «Беседа или автор»: название беседы, участник диалога или автор сообщения.
+    #[serde(default)]
+    pub query: Option<String>,
     #[serde(default)]
     pub before_id: Option<i64>,
     #[serde(default)]

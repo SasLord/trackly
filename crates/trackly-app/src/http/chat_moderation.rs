@@ -11,8 +11,9 @@ use trackly_core::error::AppError;
 
 use crate::context::AppCtx;
 use crate::dto::chat_moderation::{
-    MessageRefDto, ModActionResponseDto, ModLogListRequestDto, ModLogListResponseDto,
-    ModeSetRequestDto, ModeStateDto,
+    DeletedListRequestDto, DeletedListResponseDto, DeletedShowResponseDto, MessageRefDto,
+    ModActionResponseDto, ModLogListRequestDto, ModLogListResponseDto, ModeSetRequestDto,
+    ModeStateDto,
 };
 use crate::error_axum::AppErrorResponse;
 use crate::http::auth::session_identity;
@@ -75,11 +76,32 @@ pub async fn handler_message_delete(
     Ok(Json(ctx.chatmod.message_delete(&who, key, &p).await?))
 }
 
+pub async fn handler_deleted_list(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<DeletedListRequestDto>,
+) -> Result<Json<DeletedListResponseDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    Ok(Json(ctx.chatmod.deleted_list(&who, p).await?))
+}
+
+pub async fn handler_deleted_show(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<MessageRefDto>,
+) -> Result<Json<DeletedShowResponseDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    let key = session_key(&session)?;
+    Ok(Json(ctx.chatmod.deleted_show(&who, key, &p).await?))
+}
+
 pub fn router() -> Router<AppCtx> {
     Router::new()
         .route("/api/v1/chatmod_mode_get", post(handler_mode_get))
         .route("/api/v1/chatmod_mode_set", post(handler_mode_set))
         .route("/api/v1/chatmod_log_list", post(handler_log_list))
+        .route("/api/v1/chatmod_deleted_list", post(handler_deleted_list))
+        .route("/api/v1/chatmod_deleted_show", post(handler_deleted_show))
         .route("/api/v1/chatmod_message_purge", post(handler_message_purge))
         .route(
             "/api/v1/chatmod_message_delete",

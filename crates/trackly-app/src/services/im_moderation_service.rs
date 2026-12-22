@@ -28,8 +28,9 @@ use trackly_infra::repos::im_sqlite::SqliteImRepository;
 use super::attachment_store::AttachmentStore;
 use super::im_hub::{ImHub, ImSignal};
 use crate::dto::chat_moderation::{
-    MessageRefDto, ModActionResponseDto, ModLogListRequestDto, ModLogListResponseDto, ModLogRowDto,
-    ModeStateDto, VIA_DESKTOP,
+    DeletedListRequestDto, DeletedListResponseDto, DeletedRowDto, DeletedShowResponseDto,
+    MessageRefDto, ModActionResponseDto, ModAttachmentDto, ModLogListRequestDto,
+    ModLogListResponseDto, ModLogRowDto, ModeStateDto, VIA_DESKTOP,
 };
 
 /// Срок бездействия режима, секунды (D-01). Единственный источник срока в продакшене.
@@ -822,6 +823,135 @@ impl ImModerationService {
             recipients,
         });
         Ok(ModActionResponseDto { changed: true })
+    }
+
+    /// ADM-03, D-09: список удалённых сообщений. Отдаётся ВСЕГДА, режим не нужен: в строке
+    /// только метаданные (беседа, автор, дата удаления, признак «удалил администратор»,
+    /// число вложений), тела нет. Серверная пагинация по 50 (потолок 200) с курсором.
+    pub async fn deleted_list(
+        &self,
+        caller: &Identity,
+        req: DeletedListRequestDto,
+    ) -> Result<DeletedListResponseDto, AppError> {
+        authorize(caller, &Action::ModerateChat)?;
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let limit = req.limit.unwrap_or(LOG_PAGE_DEFAULT).clamp(
+            1,
+            trackly_infra::repos::im_moderation_sqlite::MOD_LOG_MAX_LIMIT,
+        );
+        let query = req
+            .query
+            .as_deref()
+            .map(str::trim)
+            .filter(|q| !q.is_empty())
+            .map(str::to_string);
+        let before_id = req.before_id;
+        let repo = self.repo.clone();
+        let readers = self.readers.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = readers.acquire();
+            im_ops::require_active_caller_on(&conn, user_id)?;
+            let tx = conn.unchecked_transaction().map_err(map_rusqlite)?;
+            let page = im_ops::deleted_list_on(&tx, query.as_deref(), before_id, limit)?;
+            let mut conv_ids: Vec<i64> = page.rows.iter().map(|r| r.conversation_id).collect();
+            conv_ids.sort_unstable();
+            conv_ids.dedup();
+            let titles = repo.conversation_titles_on(&tx, &conv_ids)?;
+            let rows = page
+                .rows
+                .into_iter()
+                .map(|r| DeletedRowDto {
+                    conversation_title: titles.get(&r.conversation_id).cloned().unwrap_or_default(),
+                    conversation_id: r.conversation_id,
+                    message_id: r.message_id,
+                    author_name: r.author_name,
+                    deleted_at_utc: r.deleted_at_utc,
+                    deleted_by_admin: r.deleted_by_admin,
+                    attachment_count: r.attachment_count,
+                })
+                .collect();
+            Ok(DeletedListResponseDto {
+                rows,
+                next_before_id: page.next_before_id,
+            })
+        })
+        .await
+        .map_err(|e| AppError::Internal {
+            source_chain: format!("deleted_list join: {e}"),
+        })?
+    }
+
+    /// ADM-03, D-04, D-09: «Показать» тело удалённого сообщения. ТОЛЬКО в режиме:
+    /// `require_mode` - первая проверка после активности вызывающего, в той же транзакции,
+    /// где пишется журнал `deleted_show` (время и автор сообщения, без текста, D-08).
+    /// Без режима - 409 `INVESTIGATION_OFF`, текст не читается вовсе.
+    pub async fn deleted_show(
+        &self,
+        caller: &Identity,
+        key: ModKey,
+        req: &MessageRefDto,
+    ) -> Result<DeletedShowResponseDto, AppError> {
+        authorize(caller, &Action::ModerateChat)?;
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let who = caller.clone();
+        let (conv, mid) = (req.conversation_id, req.message_id);
+        let repo = self.repo.clone();
+        let registry = self.registry.clone();
+        let now = self.clock.unix_seconds();
+        let body = self
+            .writer
+            .execute(move |conn| {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                im_ops::require_active_caller_on(&tx, user_id)?;
+                let st = registry.require_mode(&who, &key, Touch::Yes, now)?;
+                let body = im_ops::deleted_body_on(&tx, conv, mid)?;
+                repo.insert_on(
+                    &tx,
+                    &NewModLogEntry {
+                        at_utc: now,
+                        actor_user_id: Some(user_id),
+                        via: st.via.as_str().to_string(),
+                        action: "deleted_show".to_string(),
+                        conversation_id: Some(conv),
+                        mode_id: Some(st.mode_id.clone()),
+                        detail_json: Some(json!({
+                            "msg_created_at": body.created_at_utc,
+                            "msg_author_user_id": body.author_user_id,
+                        })),
+                    },
+                )?;
+                tx.commit().map_err(map_rusqlite)?;
+                Ok(body)
+            })
+            .await?;
+        let attachments = body
+            .attachments
+            .into_iter()
+            .map(|a| {
+                let on_disk = a
+                    .content_hash
+                    .as_deref()
+                    .and_then(|h| self.store.blob_path(h).ok())
+                    .is_some_and(|p| p.is_file());
+                ModAttachmentDto {
+                    id: a.id,
+                    name: a.name,
+                    mime: a.mime,
+                    size: a.size_bytes,
+                    unavailable: !on_disk,
+                    removed_by_edit: a.removed_by_edit,
+                }
+            })
+            .collect();
+        Ok(DeletedShowResponseDto {
+            body_json: body.body_json,
+            body_text: body.body_text,
+            attachments,
+        })
     }
 
     /// Закрытие режима по ключу системой: выход, потеря роли, отключение учётной записи
