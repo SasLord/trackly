@@ -37,6 +37,16 @@
 //        фокус подтверждения на «Отмена», тексты чистятся через registerClear (T-52-12-01);
 //   [M10] deletedView.nextFocusAfterPurge: следующая / предыдущая / поиск; «Скрыть» и
 //        collapseAll убирают текст из состояния.
+//   [M11] (план 14) investigationView: participantsLabel (0, 1, 3, 5 участников) и
+//        lastMessageLabel(null) = «—»;
+//   [M12] ConversationsList: в таблице нет текста последнего сообщения (O-11), нет нативного
+//        select, есть метка «Чужая беседа»;
+//   [M13] chatmodConversationOpen вызывается ровно в одном месте — в обработчике «Открыть беседу»
+//        промежуточного экрана (D-05: одно нажатие = одна запись журнала);
+//   [M14] промежуточный экран: повторное нажатие заблокировано (loading + ранний возврат), фокус
+//        на заголовке (tabindex=-1), Esc = «Назад»;
+//   [M23] список бесед запрашивается только в ветке «режим включён» InvestigationTab; отказ
+//        INVESTIGATION_OFF от списка не показывается ошибкой (стор переводит в off хук транспорта).
 // --selftest: мутации РЕАЛЬНЫХ файлов обязаны краснеть, чистые — зеленеть; якоря уникальны.
 //
 // Usage: node scripts/check-chat-moderation.mjs [--selftest]
@@ -68,6 +78,9 @@ const READONLY_BAR = `${CHAT_COMP}/ReadOnlyBar.svelte`;
 const DELETED_TAB = `${MOD_DIR}/DeletedTab.svelte`;
 const JOURNAL_TAB = `${MOD_DIR}/JournalTab.svelte`;
 const DELETED_VIEW = `${MOD_DIR}/deletedView.ts`;
+const INVESTIGATION_VIEW = `${MOD_DIR}/investigationView.ts`;
+const CONV_LIST = `${MOD_DIR}/ConversationsList.svelte`;
+const OPEN_CARD = `${MOD_DIR}/OpenConversationCard.svelte`;
 const JOURNAL_VIEW = `${MOD_DIR}/journalView.ts`;
 const ACTIONS_RS = '../crates/trackly-infra/src/repos/im_moderation_sqlite.rs';
 /** Контракт журнала: 11 значений action (UI-SPEC §6). */
@@ -334,6 +347,102 @@ function scanTabs(files, v, code) {
   }
 }
 
+/** Вкладка «Расследование», список и промежуточный экран (план 14): M11-M14, M23. */
+function scanInvestigation(files, v, code) {
+  // M11
+  const ivSrc = files.get(INVESTIGATION_VIEW);
+  if (ivSrc === undefined) v.push(`[M11] нет ${INVESTIGATION_VIEW}`);
+  else {
+    try {
+      const iv = evalTs(ivSrc, 'investigationView.ts');
+      const p = iv.participantsLabel;
+      const cases = [
+        ['0 участников', p([], 0), '—'],
+        ['1 участник', p(['Петров П.П.'], 0), 'Петров П.П.'],
+        ['3 участника', p(['А', 'Б', 'В'], 0), 'А, Б, В'],
+        ['5 участников', p(['А', 'Б', 'В'], 2), 'А, Б, В и ещё 2'],
+      ];
+      for (const [label, got, want] of cases)
+        if (got !== want) v.push(`[M11] participantsLabel «${label}»: «${got}», нужно «${want}»`);
+      if (iv.lastMessageLabel(null) !== '—') v.push('[M11] lastMessageLabel(null) должен быть «—»');
+      if (iv.lastMessageLabel(5, (n) => `дата${n}`) !== 'дата5')
+        v.push('[M11] lastMessageLabel не форматирует дату');
+    } catch (e) {
+      v.push(`[M11] investigationView не разобран: ${e.message}`);
+    }
+  }
+
+  const modFiles = [...files.keys()].filter((f) => f.startsWith(`${MOD_DIR}/`));
+  const countIn = (re, only) =>
+    modFiles
+      .filter((f) => (only === undefined ? true : f === only))
+      .reduce((n, f) => n + (stripComments(files.get(f)).match(re) ?? []).length, 0);
+
+  // M12
+  const cl = code(CONV_LIST);
+  if (cl === null) v.push(`[M12] нет ${CONV_LIST}`);
+  else {
+    if (/lastMessage(?:Text|Body|Preview)|bodyText|bodyJson/i.test(cl))
+      v.push('[M12] ConversationsList: текст последнего сообщения в списке (O-11, T-52-14-01)');
+    if (/<select\b/i.test(cl)) v.push('[M12] ConversationsList: нативный select');
+    if ((cl.match(/<th>/g) ?? []).length !== 3)
+      v.push('[M12] ConversationsList: колонок должно быть ровно три');
+    if (!/Чужая беседа/.test(cl)) v.push('[M12] ConversationsList: нет метки «Чужая беседа»');
+    if (!/В архиве/.test(cl)) v.push('[M12] ConversationsList: нет метки «В архиве»');
+  }
+
+  // M13
+  const openCalls = countIn(/\bmodApi\.conversationOpen\(/g);
+  const cardCalls = countIn(/\bmodApi\.conversationOpen\(/g, OPEN_CARD);
+  if (openCalls !== 1 || cardCalls !== 1)
+    v.push(
+      `[M13] chatmod_conversation_open зовётся ${openCalls} раз(а) (в карточке ${cardCalls}), нужно ровно одно — в карточке`,
+    );
+  const card = code(OPEN_CARD);
+  if (card === null) v.push(`[M13] нет ${OPEN_CARD}`);
+  else {
+    const fn = /async function open\(\)\s*\{([\s\S]*?)\n {2}\}\n/.exec(card);
+    if (!fn || !/modApi\.conversationOpen\(/.test(fn[1]))
+      v.push('[M13] OpenConversationCard: вызов не в обработчике open()');
+    // M14
+    if (!fn || !/if \(opening\) return;\s*opening = true;/.test(fn[1]))
+      v.push('[M14] OpenConversationCard: повторное нажатие не блокируется в open()');
+    if (!/variant="primary"\s+loading=\{opening\}[^\n]*>Открыть беседу</.test(card))
+      v.push('[M14] OpenConversationCard: «Открыть беседу» не primary с loading={opening}');
+    if (!/tabindex="-1"/.test(card) || !/headingEl\?\.focus\(\)/.test(card))
+      v.push('[M14] OpenConversationCard: фокус при появлении не на заголовке (tabindex=-1)');
+    if ((card.match(/Это чужая беседа\./g) ?? []).length !== 1)
+      v.push('[M14] OpenConversationCard: «Это чужая беседа.» должно быть ровно одно');
+    if (!/e\.key !== 'Escape'/.test(card) || !/onBack\(\)/.test(card))
+      v.push('[M14] OpenConversationCard: Esc не ведёт на «Назад»');
+  }
+
+  // M23
+  const listCalls = countIn(/\bmodApi\.conversationsList\(/g);
+  const listInList = countIn(/\bmodApi\.conversationsList\(/g, CONV_LIST);
+  if (listCalls < 1 || listCalls !== listInList)
+    v.push('[M23] chatmod_conversations_list зовётся не только из ConversationsList');
+  const inv = code(INVESTIGATION);
+  if (inv !== null) {
+    const iOn = inv.indexOf("{:else if modeStore.state === 'on'}");
+    const iList = inv.indexOf('<ConversationsList');
+    const between = iOn >= 0 && iList > iOn ? inv.slice(iOn, iList) : '';
+    if (iOn < 0 || iList < iOn || /\{\/if\}|\{:else\}/.test(between))
+      v.push(
+        "[M23] InvestigationTab: <ConversationsList вне ветки «режим включён» (state === 'on')",
+      );
+    if (inv.split('<ConversationsList').length !== 2)
+      v.push('[M23] InvestigationTab: <ConversationsList должен встречаться один раз');
+  }
+  if (cl !== null) {
+    const mg = /function modeGone\(e: unknown\): boolean \{([\s\S]*?)\n {2}\}/.exec(cl);
+    if (!mg || !/isInvestigationOff\(/.test(mg[1]) || !/modeStore\.state !== 'on'/.test(mg[1]))
+      v.push('[M23] ConversationsList: modeGone не различает INVESTIGATION_OFF и режим не «on»');
+    if ((cl.match(/if \(modeGone\(e\)\) return;/g) ?? []).length !== 2)
+      v.push('[M23] ConversationsList: отказ режима показывается как ошибка списка');
+  }
+}
+
 /** @param {Map<string,string>} files путь (от ui/) -> исходник */
 export function scan(files) {
   const v = [];
@@ -478,6 +587,7 @@ export function scan(files) {
       v.push('[M5] ModerationTab: адрес не #/link?tab=moderation&mod=…');
   }
   scanTabs(files, v, code);
+  scanInvestigation(files, v, code);
   return v;
 }
 
@@ -751,6 +861,60 @@ function selftest() {
         'm10-focus',
       ),
       /\[M10\].*nextFocusAfterPurge/,
+    ],
+    [
+      'список бесед: колонка с текстом последнего сообщения',
+      mutate(
+        real,
+        CONV_LIST,
+        '<th>Последнее сообщение</th>',
+        '<th>Последнее сообщение</th><th>{lastMessageText}</th>',
+        'm12-text',
+      ),
+      /\[M12\]/,
+    ],
+    [
+      'второй вызов chatmod_conversation_open в списке',
+      mutate(
+        real,
+        CONV_LIST,
+        '    onSelectForeign(row);',
+        '    void modApi.conversationOpen(row.id);\n    onSelectForeign(row);',
+        'm13-second',
+      ),
+      /\[M13\]/,
+    ],
+    [
+      'снята блокировка повторного нажатия «Открыть беседу»',
+      mutate(
+        real,
+        OPEN_CARD,
+        'if (opening) return;\n    opening = true;',
+        'opening = true;',
+        'm14-double',
+      ),
+      /\[M14\].*повторное нажатие/,
+    ],
+    [
+      'фокус промежуточного экрана не на заголовке',
+      mutate(real, OPEN_CARD, 'headingEl?.focus();', 'void 0;', 'm14-focus'),
+      /\[M14\].*фокус/,
+    ],
+    [
+      'список бесед вынесен за ветку «режим включён»',
+      mutate(real, INVESTIGATION, "{:else if modeStore.state === 'on'}", '{:else}', 'm23-branch'),
+      /\[M23\].*вне ветки/,
+    ],
+    [
+      'отказ INVESTIGATION_OFF от списка показывается ошибкой',
+      mutate(
+        real,
+        CONV_LIST,
+        "isInvestigationOff(e as never) || modeStore.state !== 'on'",
+        'false',
+        'm23-off',
+      ),
+      /\[M23\].*modeGone/,
     ],
   );
   let bad = 0;
