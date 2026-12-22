@@ -151,7 +151,11 @@
     resetRejected();
     try {
       const draftIds: number[] = [];
-      for (const chip of [...draft.chips]) {
+      // WR-02: снимок чипов берётся один раз ДО загрузки; файлы, приложенные во время неё,
+      // остаются в поле ввода и не удаляются неотправленными.
+      const sentChips = [...draft.chips];
+      const sentChipIds = new Set(sentChips.map((c) => c.id));
+      for (const chip of sentChips) {
         const res = await uploadDraft(sentFor, chip.file);
         if (draft.requestId !== sentFor) return;
         if (res.rejectCode !== null || res.attachment === null) {
@@ -171,7 +175,6 @@
       // WR-03: текст и чипы фиксируются до отправки; поле очищается сразу (запись в очереди
       // зарегистрирована синхронно), поэтому набранное за время автоповторов не стирается.
       const sentText = draft.text;
-      const sentChipIds = new Set(draft.chips.map((c) => c.id));
       const settled = submitMessage(sentFor, sentText, draftIds);
       if (draft.requestId === sentFor) draft.text = '';
       const result = await settled;
