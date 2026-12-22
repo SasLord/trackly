@@ -85,6 +85,11 @@ export function analyzeLine(line, cfg, disabled = new Set()) {
   const on = (c) => !disabled.has(c);
 
   if (on('FIO')) {
+    // допустимые вымышленные имена вырезаем заранее, чтобы хвост «А.В. Слово» не давал ложного обратного совпадения
+    for (const re0 of [FIO_SHORT_RE, FIO_FULL_RE]) {
+      re0.lastIndex = 0;
+      line = line.replace(re0, (m) => (cfg.fio.has(normFio(m)) ? ' ' : m));
+    }
     for (const re of [FIO_SHORT_RE, FIO_SHORT_REV_RE, FIO_FULL_RE]) {
       re.lastIndex = 0;
       for (const m of line.matchAll(re)) {
