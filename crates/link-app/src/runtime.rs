@@ -138,6 +138,7 @@ impl TauriSink {
                 secrets_persistent: meta.secrets_persistent,
                 platform: meta.platform.clone(),
                 reset_available: meta.reset_available,
+                update_required: false,
             }),
             last_user: StdMutex::new(None),
             update_hint: Arc::new(Notify::new()),

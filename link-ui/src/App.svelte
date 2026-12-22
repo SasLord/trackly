@@ -8,6 +8,7 @@
   import AboutModal from './components/AboutModal.svelte';
   import SettingsModal from './components/SettingsModal.svelte';
   import OfflineBanner from './components/OfflineBanner.svelte';
+  import UpdateRequiredBanner from './components/UpdateRequiredBanner.svelte';
   import ChatView from './components/ChatView.svelte';
   import ConnectingScreen from './components/ConnectingScreen.svelte';
   import SetupScreen from './components/SetupScreen.svelte';
@@ -53,6 +54,7 @@
   const screen = $derived(screenFor(st));
   // Признак «трея нет» приходит из Rust, webview его не угадывает (D-20).
   const showQuit = $derived(!$linkStore.tray_available);
+  const updateRequired = $derived($linkStore.update_required);
   const resetAvailable = $derived($linkStore.reset_available);
   // D-09: оформление читается один раз при входе; до входа и после выхода умолчания.
   $effect(() => {
@@ -95,7 +97,7 @@
 
 <LkRoot dir={$linkPrefs.direction} theme={themeStore.resolved}>
   {#if screen === 'shell' && (st.kind === 'connected' || st.kind === 'offline')}
-    <div class="shell" class:has-banner={st.kind === 'offline'}>
+    <div class="shell" class:has-banner={st.kind === 'offline' || updateRequired}>
       <header class="topbar">
         <div class="logo-cell">
           <span class="mark"><LinkMark variant={$linkPrefs.icon} size={24} title="Link" /></span>
@@ -134,8 +136,11 @@
           {/each}
         </div>
       </header>
-      {#if st.kind === 'offline'}
-        <OfflineBanner />
+      {#if st.kind === 'offline' || updateRequired}
+        <div class="banners">
+          {#if updateRequired}<UpdateRequiredBanner />{/if}
+          {#if st.kind === 'offline'}<OfflineBanner />{/if}
+        </div>
       {/if}
       <main class="content">
         <ChatView />
@@ -190,6 +195,12 @@
     overflow: hidden;
     background: var(--lk-bg);
     color: var(--lk-text);
+  }
+
+  .banners {
+    grid-column: 1 / -1;
+    display: grid;
+    gap: var(--lk-space-1);
   }
 
   .shell.has-banner {

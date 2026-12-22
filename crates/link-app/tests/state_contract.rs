@@ -82,6 +82,7 @@ fn event_matches_golden() {
         secrets_persistent: false,
         platform: "windows".into(),
         reset_available: true,
+        update_required: false,
     };
     assert_eq!(serde_json::to_value(&ev).unwrap(), fixture()["event"]);
     assert_eq!(LINK_EVENT, "link-event");

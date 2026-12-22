@@ -43,6 +43,8 @@ export interface LinkEvent {
   platform: string;
   /** false при машинном link.toml: сменить сервер может только администратор (D-26). */
   reset_available: boolean;
+  /** Версия протокола сервера не совпала с версией Link: показать плашку «Обновите Link» (W-2). */
+  update_required: boolean;
 }
 
 export type CmdErrorCode =
@@ -97,6 +99,7 @@ export const INITIAL_EVENT: LinkEvent = {
   secrets_persistent: true,
   platform: '',
   reset_available: false,
+  update_required: false,
 };
 
 const inTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;

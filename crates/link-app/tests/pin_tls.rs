@@ -526,7 +526,8 @@ async fn ws_connects_by_pin_with_cookie_and_parses_frames() {
     assert_eq!(
         ws.next_frame().await,
         WsFrame::Hello {
-            idle_timeout_secs: 60
+            idle_timeout_secs: 60,
+            protocol: Some(1),
         }
     );
     assert_eq!(ws.next_frame().await, WsFrame::ResyncRequired);
@@ -589,7 +590,8 @@ async fn ws_watchdog_pings_then_declares_dead() {
     assert_eq!(
         conn.next_frame().await,
         WsFrame::Hello {
-            idle_timeout_secs: 30
+            idle_timeout_secs: 30,
+            protocol: Some(1),
         }
     );
     let started = tokio::time::Instant::now();
@@ -615,7 +617,8 @@ async fn ws_watchdog_pong_keeps_connection_alive() {
     assert_eq!(
         conn.next_frame().await,
         WsFrame::Hello {
-            idle_timeout_secs: 30
+            idle_timeout_secs: 30,
+            protocol: Some(1),
         }
     );
     tokio::spawn(async move {

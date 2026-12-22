@@ -172,6 +172,13 @@ pub struct Machine<S: EventSink> {
     ctx: ReduceCtx,
     sink: std::sync::Arc<S>,
     meta: EventMeta,
+    update_required: bool,
+}
+
+/// Совместима ли версия протокола из hello с версией Link. Нет поля — совместима
+/// (старые серверы).
+pub fn protocol_compatible(server: Option<u32>) -> bool {
+    server.is_none_or(|p| p == link_proto::SUPPORTED_WS_PROTOCOL)
 }
 
 impl<S: EventSink> Machine<S> {
@@ -188,7 +195,35 @@ impl<S: EventSink> Machine<S> {
             ctx,
             sink,
             meta,
+            update_required: false,
         }
+    }
+
+    pub fn update_required(&self) -> bool {
+        self.update_required
+    }
+
+    fn event(&self, state: LinkState) -> LinkEvent {
+        LinkEvent {
+            state,
+            tray_available: self.meta.tray_available,
+            secrets_persistent: self.meta.secrets_persistent,
+            platform: self.meta.platform.clone(),
+            reset_available: self.meta.reset_available,
+            update_required: self.update_required,
+        }
+    }
+
+    /// Поставить/снять флаг «нужно обновление Link»; `true`, если флаг изменился
+    /// (приёмник получил событие с новым значением).
+    pub fn set_update_required(&mut self, value: bool) -> bool {
+        if self.update_required == value {
+            return false;
+        }
+        self.update_required = value;
+        let ev = self.event(self.state.clone());
+        self.sink.state_changed(&ev);
+        true
     }
 
     pub fn state(&self) -> &LinkState {
@@ -202,13 +237,8 @@ impl<S: EventSink> Machine<S> {
             return false;
         }
         self.state = next.clone();
-        self.sink.state_changed(&LinkEvent {
-            state: next,
-            tray_available: self.meta.tray_available,
-            secrets_persistent: self.meta.secrets_persistent,
-            platform: self.meta.platform.clone(),
-            reset_available: self.meta.reset_available,
-        });
+        let ev = self.event(next);
+        self.sink.state_changed(&ev);
         true
     }
 }
@@ -757,7 +787,10 @@ impl<T: Transport, S: EventSink> ConnectionSupervisor<T, S> {
                 Driven::Done(WsFrame::UpdateHint) => self.sink.update_hint(),
                 Driven::Done(WsFrame::UpdateNow) => self.sink.update_now(),
                 // Сервер заговорил: связь здорова, пауза переподключения начинается заново.
-                Driven::Done(WsFrame::Hello { .. }) => self.backoff.reset(),
+                Driven::Done(WsFrame::Hello { protocol, .. }) => {
+                    self.backoff.reset();
+                    self.check_protocol(protocol);
+                }
                 Driven::Done(WsFrame::Closed { revoked: true }) => {
                     // D-14: токен стереть, флаг поставить, цикл остановить.
                     let t = self.t.clone();
@@ -778,6 +811,16 @@ impl<T: Transport, S: EventSink> ConnectionSupervisor<T, S> {
                 Driven::Cmd(c) => return self.on_command(c).await,
                 Driven::Stop => return Phase::Stop,
             }
+        }
+    }
+
+    /// W-2: несовместимый протокол не рвёт соединение молча. Флаг «нужно обновление»
+    /// выставляется один раз, проверка обновления запрашивается тем же сигналом, что
+    /// и `update_hint`; совместимый hello флаг снимает.
+    fn check_protocol(&mut self, protocol: Option<u32>) {
+        let compatible = protocol_compatible(protocol);
+        if self.machine.set_update_required(!compatible) && !compatible {
+            self.sink.update_hint();
         }
     }
 

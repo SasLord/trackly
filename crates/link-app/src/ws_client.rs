@@ -118,6 +118,8 @@ impl SleepWatch {
 pub enum WsFrame {
     Hello {
         idle_timeout_secs: u64,
+        /// Версия протокола из hello сервера; `None` у старых серверов без поля.
+        protocol: Option<u32>,
     },
     ResyncRequired,
     /// Серверный сигнал «проверь обновление» (D-08). В webview не уходит (D-07).
@@ -269,8 +271,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin> WsConn<S> {
                     .unwrap_or(DEFAULT_IDLE.as_secs());
                 self.idle = Duration::from_secs(secs);
                 self.deadline = Instant::now() + self.idle;
+                let protocol = v
+                    .get("protocol")
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|p| u32::try_from(p).ok());
                 Some(WsFrame::Hello {
                     idle_timeout_secs: secs,
+                    protocol,
                 })
             }
             Some("pong") => None,

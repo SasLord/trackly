@@ -112,7 +112,10 @@ impl LinkHttp {
         let (config, probe) = build_client_config(pin);
         let tls = Arc::new(config);
         let jar = Arc::new(Jar::default());
+        // LAN-сервер с закреплённым отпечатком (ADR 0002): системный прокси не
+        // используется, как и для WS (W-4).
         let client = reqwest::Client::builder()
+            .no_proxy()
             .tls_backend_preconfigured((*tls).clone())
             .http1_only()
             .cookie_provider(jar.clone())

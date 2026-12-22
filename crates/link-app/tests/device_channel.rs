@@ -85,6 +85,7 @@ impl DeviceLink for Link {
 fn hello() -> WsFrame {
     WsFrame::Hello {
         idle_timeout_secs: 60,
+        protocol: None,
     }
 }
 

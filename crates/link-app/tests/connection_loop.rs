@@ -43,11 +43,13 @@ struct FakeSink {
     resyncs: Mutex<usize>,
     hints: Mutex<usize>,
     nows: Mutex<usize>,
+    required: Mutex<Vec<bool>>,
 }
 
 impl EventSink for FakeSink {
     fn state_changed(&self, ev: &LinkEvent) {
         self.states.lock().unwrap().push(ev.state.clone());
+        self.required.lock().unwrap().push(ev.update_required);
     }
     fn bridge_event(&self, payload: serde_json::Value) {
         self.events.lock().unwrap().push(payload);
@@ -367,6 +369,7 @@ impl Transport for MockTransport {
 fn hello() -> WsFrame {
     WsFrame::Hello {
         idle_timeout_secs: 60,
+        protocol: None,
     }
 }
 
@@ -477,6 +480,64 @@ async fn loop_resync_required_frame_is_silent() {
     sleep_ms(500).await;
     assert_eq!(resyncs(&sink), 1);
     assert_eq!(sink.states.lock().unwrap().len(), 1, "смены состояния нет");
+    h.stop().await;
+}
+
+fn hello_protocol(p: Option<u32>) -> WsFrame {
+    WsFrame::Hello {
+        idle_timeout_secs: 60,
+        protocol: p,
+    }
+}
+
+#[test]
+fn protocol_compatibility_rules() {
+    use link_app::connection::protocol_compatible;
+    assert!(protocol_compatible(None), "старый сервер без поля");
+    assert!(protocol_compatible(Some(link_proto::SUPPORTED_WS_PROTOCOL)));
+    assert!(!protocol_compatible(Some(
+        link_proto::SUPPORTED_WS_PROTOCOL + 1
+    )));
+}
+
+#[tokio::test(start_paused = true)]
+async fn loop_incompatible_protocol_sets_update_required_and_requests_check() {
+    let t = MockTransport::new();
+    t.script_connects(vec![Ok(vec![
+        hello_protocol(Some(link_proto::SUPPORTED_WS_PROTOCOL + 1)),
+        WsFrame::Event(serde_json::json!({"type": "x"})),
+    ])]);
+    let sink = Arc::new(FakeSink::default());
+    let h = start(&t, &sink);
+    sleep_ms(500).await;
+    assert_eq!(
+        *sink.hints.lock().unwrap(),
+        1,
+        "проверка обновления запрошена один раз"
+    );
+    assert!(
+        sink.required.lock().unwrap().contains(&true),
+        "флаг выставлен"
+    );
+    assert_eq!(
+        sink.events.lock().unwrap().len(),
+        1,
+        "соединение не оборвано: кадры после hello доходят"
+    );
+    h.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn loop_compatible_protocol_leaves_flag_off() {
+    let t = MockTransport::new();
+    t.script_connects(vec![Ok(vec![hello_protocol(Some(
+        link_proto::SUPPORTED_WS_PROTOCOL,
+    ))])]);
+    let sink = Arc::new(FakeSink::default());
+    let h = start(&t, &sink);
+    sleep_ms(500).await;
+    assert_eq!(*sink.hints.lock().unwrap(), 0);
+    assert!(!sink.required.lock().unwrap().contains(&true));
     h.stop().await;
 }
 

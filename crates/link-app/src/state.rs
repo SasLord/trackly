@@ -86,6 +86,8 @@ pub struct LinkEvent {
     pub platform: String,
     /// Можно ли сбросить подключение (false при машинном конфиге, D-26).
     pub reset_available: bool,
+    /// Версия протокола сервера не совпала с версией Link: нужно обновить Link (W-2).
+    pub update_required: bool,
 }
 
 /// Код ошибки команды (таблицы UI-SPEC §6.3 и §6.5).
