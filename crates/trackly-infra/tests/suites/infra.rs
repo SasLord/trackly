@@ -87,6 +87,8 @@ mod im_migration;
 mod im_moderation_migration;
 #[path = "../im_moderation_repo.rs"]
 mod im_moderation_repo;
+#[path = "../im_moderation_via_link_migration.rs"]
+mod im_moderation_via_link_migration;
 #[path = "../im_notify_migration.rs"]
 mod im_notify_migration;
 #[path = "../im_ops.rs"]
