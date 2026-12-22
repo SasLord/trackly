@@ -6,6 +6,16 @@
   import { notifyEntitiesChanged } from '$lib/stores/placeContentEvents.svelte';
   import type { WsEvent } from '../../bindings-phase6';
   import { startChatBadge, stopChatBadge } from '../chat/chatBadge.svelte';
+  import Button from '@trackly/kit/components/Button.svelte';
+  import IconEye from '@trackly/kit/components/icons/IconEye.svelte';
+  import { pushToast } from '@trackly/kit/stores/toast.svelte';
+  import { authStore } from '$lib/stores/auth.svelte';
+  import {
+    modeStore,
+    resetMode,
+    setEnabled as setInvestigationMode,
+    startModeSync,
+  } from '../link/moderation/modeStore.svelte';
   import Sidebar from './Sidebar.svelte';
   import { sidebarNav, closeNav } from './layout-state.svelte';
 
@@ -35,6 +45,35 @@
   // D-08/D-10: после обрыва/Lagged перечитываем всё (пустой список = «всё»), без сброса ввода.
   function handleResync(): void {
     notifyEntitiesChanged([], { all: true });
+  }
+
+  // Баннер режима расследования (фаза 52, план 06): состояние только с сервера (modeStore),
+  // клиент сам его не решает. Сверку держит один вызов startModeSync, и только у администратора:
+  // у менеджера chatmod_* отвечает 403, лишний тост «нет прав» не нужен.
+  const isAdmin = $derived(authStore.user?.role === 'admin');
+  const investigationOn = $derived(isAdmin && modeStore.state === 'on');
+  let switchingOff = $state(false);
+
+  $effect(() => {
+    if (!isAdmin) return;
+    const stop = startModeSync();
+    return () => {
+      stop();
+      // Выход или смена пользователя: состояние режима и загруженное чужое забываются.
+      resetMode();
+    };
+  });
+
+  async function switchOffInvestigation() {
+    if (switchingOff) return;
+    switchingOff = true;
+    try {
+      await setInvestigationMode(false);
+    } catch {
+      pushToast('error', 'Не удалось выключить режим. Повторите.');
+    } finally {
+      switchingOff = false;
+    }
   }
 
   onMount(() => {
@@ -133,7 +172,21 @@
 
 <a href="#main" class="skip-link">Перейти к основному содержимому</a>
 
-<div class="app-layout">
+<div class="app-layout" class:with-banner={investigationOn}>
+  {#if investigationOn}
+    <div class="investigation-banner" role="status">
+      <span class="investigation-banner__icon"><IconEye size={18} /></span>
+      <span class="investigation-banner__text"
+        >Режим расследования включён · просмотры записываются в журнал аудита</span
+      >
+      <Button
+        variant="secondary"
+        size="sm"
+        loading={switchingOff}
+        onclick={() => void switchOffInvestigation()}>Выключить</Button
+      >
+    </div>
+  {/if}
   {#if sidebarNav.open && !isDesktop}
     <div
       class="nav-backdrop"
@@ -176,6 +229,53 @@
     height: 100vh;
     overflow: hidden;
     background: var(--tr-surface);
+  }
+
+  // Баннер режима расследования — первая строка сетки на всю ширину. Без баннера
+  // правила не применяются и раскладка не меняется.
+  .app-layout.with-banner {
+    grid-template-rows: auto minmax(0, 1fr);
+
+    .sidebar-container,
+    .content {
+      height: 100%;
+      min-height: 0;
+    }
+  }
+
+  .investigation-banner {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    gap: var(--tr-space-sm);
+    min-height: 40px;
+    padding: 4px 16px;
+    // Непрозрачная подложка: полупрозрачный --tr-warning-soft не должен просвечивать на экран.
+    background: linear-gradient(var(--tr-warning-soft), var(--tr-warning-soft)), var(--tr-surface);
+    color: var(--tr-warning-text);
+    font-size: var(--tr-font-size-body);
+    font-weight: 600;
+    border-bottom: 1px solid var(--tr-warning-muted-border);
+
+    &__icon {
+      display: inline-flex;
+      flex-shrink: 0;
+    }
+
+    &__text {
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+
+    @media (max-width: 767px) {
+      // Текст в две строки, «Выключить» справа.
+      align-items: flex-start;
+      padding-block: 6px;
+    }
+
+    @media print {
+      display: none;
+    }
   }
 
   .sidebar-container {
