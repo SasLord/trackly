@@ -127,7 +127,7 @@ function applyTrim(items: ImMessage[]): void {
 function mergeAccepted(incoming: ImMessage[]): ImMessage[] {
   let merged = mergeMessages(chatMessages.items, incoming);
   for (const m of incoming) {
-    const changed = m.deleted === true || (m.editedAtUtc ?? null) !== null;
+    const changed = m.deleted === true || m.purged === true || (m.editedAtUtc ?? null) !== null;
     if (!changed) continue;
     merged = requoteReplies(merged, m);
   }
@@ -138,14 +138,16 @@ function mergeAccepted(incoming: ImMessage[]): ImMessage[] {
 /** Выбранный в ReplyBar оригинал удалён: ответ сбрасывается (T-50-16). */
 function dropDeletedReply(incoming: ImMessage[]): void {
   // Удалённое сообщение больше не правится: режим правки сбрасывается без вызова сервера (D-01).
-  if (shouldDropEdit(chatEdit.messageId, incoming)) cancelEdit();
+  // Надгробие purged (Фаза 52) считается удалением и здесь, даже если `deleted` не выставлен.
+  const asDeleted = incoming.map((m) => (m.purged === true ? { ...m, deleted: true } : m));
+  if (shouldDropEdit(chatEdit.messageId, asDeleted)) cancelEdit();
   for (const m of incoming) {
-    if (m.deleted === true && currentReplyId(m.conversationId) === m.id) {
+    if ((m.deleted === true || m.purged === true) && currentReplyId(m.conversationId) === m.id) {
       clearReply(m.conversationId);
     }
   }
   // Снимки вне ленты — результаты поиска и «Информация» — не показывают удалённое (C-WR-05).
-  const gone = incoming.filter((m) => m.deleted === true).map((m) => m.id);
+  const gone = incoming.filter((m) => m.deleted === true || m.purged === true).map((m) => m.id);
   if (gone.length > 0) {
     forgetDeletedHits(gone);
     closeInfoIfDeleted(gone);

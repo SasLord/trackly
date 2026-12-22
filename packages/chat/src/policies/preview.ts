@@ -35,6 +35,8 @@ export interface PreviewConv {
     media?: { mime: string; name: string }[];
     /** Явный признак удаления (D-06): текст не читается, превью «Сообщение удалено». */
     deleted?: boolean;
+    /** Стёрто навсегда (Фаза 52): сервер подменяет превью предыдущим сообщением, строку не рисуем. */
+    purged?: boolean;
   } | null;
 }
 
@@ -52,7 +54,7 @@ export function previewLine(conv: PreviewConv, meId: number | null, draftBody?: 
   const dr = (draftBody ?? '').trim();
   if (dr) return { draft: true, prefix: '', text: dr, italic: false };
   const m = conv.lastMessage;
-  if (!m) return { draft: false, prefix: '', text: '', italic: false };
+  if (!m || m.purged === true) return { draft: false, prefix: '', text: '', italic: false };
   if (m.kind === 'system') return { draft: false, prefix: '', text: m.bodyText, italic: false };
   // Удалённое: по явному полю deleted (D-06), bodyText не читается.
   if (m.deleted === true || m.kind === 'deleted')

@@ -82,7 +82,7 @@ export function requoteReplies(items: ImMessage[], changed: ImMessage): ImMessag
       preview: null,
     };
     const replyTo: ImReplyTo =
-      changed.deleted === true
+      changed.deleted === true || changed.purged === true
         ? { ...prev, available: false, deleted: true, authorFullName: null, preview: null }
         : {
             ...prev,

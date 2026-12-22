@@ -37,6 +37,9 @@
 //        новые не дописывает (ревью 50, C-WR-04);
 //   [S19] удаление из дельты или своего im_delete убирает хит поиска и закрывает «Информацию»
 //        о нём (ревью 50, C-WR-05);
+//   [S20] purged (Фаза 52, D-10/D-11): надгробие убирает строку из ленты без следа и независимо от
+//        порядка в пачке, снимает ответ, правку, «Информацию», хит поиска; цитата в ответе на
+//        стёртое становится «Сообщение удалено»; поле purged общей фикстуры сверено с types.ts;
 //   [M4] поля golden-фикстуры dto-visibility.json (общей с Rust to_dto) есть в интерфейсах types.ts.
 //
 // Usage: node scripts/check-chat-messages.mjs [--selftest]
@@ -745,6 +748,68 @@ async function runCases(overrides) {
   );
   expect('S19', inf.infoState.open === false, '«Информация» после своего удаления осталась');
 
+  // S20 (Фаза 52, D-10/D-11): стёртое навсегда исчезает из ленты и из всех производных.
+  const fxP = JSON.parse(
+    fs.readFileSync(path.join(UI, 'scripts/fixtures/chat-messages/dto-visibility.json'), 'utf8'),
+  );
+  const tomb = fxP.messages.find((m) => m.purged === true);
+  expect('S20', tomb && tomb.deleted === true, 'в фикстуре нет надгробия purged');
+  const ids20 = (a) => a.map((m) => m.id);
+  const base20 = [1, 2, 3].map((i) => msg({ id: i, seq: i, rev: 1, bodyText: 'x' }));
+  const t2 = msg({ id: 2, seq: 2, rev: 9, deleted: true, purged: true, bodyText: '' });
+  const withStale = mg.mergeMessages(base20, [t2]);
+  expect(
+    'S20',
+    JSON.stringify(ids20(withStale)) === '[1,3]',
+    `строка осталась: ${ids20(withStale)}`,
+  );
+  const idem = mg.mergeMessages(withStale, [t2]);
+  expect('S20', JSON.stringify(ids20(idem)) === '[1,3]', 'повтор надгробия не идемпотентен');
+  const stale2 = msg({ id: 2, seq: 2, rev: 1, bodyText: 'x' });
+  for (const inc of [
+    [t2, stale2],
+    [stale2, t2],
+  ]) {
+    const r = mg.mergeMessages(base20, inc);
+    expect('S20', JSON.stringify(ids20(r)) === '[1,3]', `порядок пачки влияет: ${ids20(r)}`);
+  }
+  const newOnly = mg.mergeMessages([], [t2]);
+  expect('S20', newOnly.length === 0, 'надгробие вставлено в пустое окно');
+  const oldSrv = mg.mergeMessages(base20, [msg({ id: 2, seq: 2, rev: 2, bodyText: 'y' })]);
+  expect('S20', oldSrv.length === 3 && oldSrv[1].bodyText === 'y', 'сервер без purged сломан');
+
+  // Стор: ответ, правка, «Информация», хит поиска, цитата.
+  reset();
+  cs.upsertConversation(conv(1, 10, 10, 0));
+  const rep = msg({
+    id: 8,
+    seq: 8,
+    rev: 1,
+    bodyText: 'ответ',
+    replyToId: 5,
+    replyTo: { id: 5, seq: 5, available: true, authorFullName: 'Иванов И.И.', preview: 'x' },
+  });
+  H.handlers.im_history = () => page([...seqs(1, 7, { bodyText: 'Заказал тонер' }), rep]);
+  await ms.openConversation(1);
+  srch.chatMessageSearch.items = [hit(5), hit(4)];
+  await inf.openInfo(st.items.find((m) => m.id === 5));
+  H.handlers.im_sync = () =>
+    syncRes(conv(1, 10, 10, 0), [msg({ id: 5, seq: 5, rev: 9, purged: true })]);
+  await ms.syncOpen();
+  expect('S20', !st.items.some((m) => m.id === 5), 'стёртая строка осталась в ленте');
+  eq19(
+    srch.chatMessageSearch.items.map((i) => i.messageId),
+    [4],
+    'поиск после purged',
+  );
+  expect('S20', inf.infoState.open === false, '«Информация» стёртого осталась открытой');
+  const quoteP = st.items.find((m) => m.id === 8)?.replyTo;
+  expect(
+    'S20',
+    quoteP && quoteP.deleted === true && quoteP.available === false && quoteP.preview === null,
+    `цитата на стёртое: ${JSON.stringify(quoteP)}`,
+  );
+
   // M4: зеркало DTO в types.ts сверено с golden-фикстурой dto-visibility.json (Rust to_dto)
   const fx = JSON.parse(
     fs.readFileSync(path.join(UI, 'scripts/fixtures/chat-messages/dto-visibility.json'), 'utf8'),
@@ -781,6 +846,29 @@ const MS_REL = '../../packages/chat/src/stores/messages.svelte.ts';
 const TYPES_REL = '../../packages/chat/src/types.ts';
 
 const MUTANTS = [
+  {
+    name: 'mergeMessages не удаляет строку purged (D-10)',
+    file: MERGE_REL,
+    edits: [
+      ['  for (const id of purged) byId.delete(id);\n', ''],
+      ['    if (purged.has(m.id)) continue;\n', ''],
+    ],
+    expect: 'S20',
+  },
+  {
+    name: 'пачка purged зависит от порядка (D-10)',
+    file: MERGE_REL,
+    from: '    if (purged.has(m.id)) continue;\n',
+    to: '    if (m.purged === true) continue;\n',
+    expect: 'S20',
+  },
+  {
+    name: 'purged не снимает хит поиска и «Информацию» (D-11)',
+    file: MS_REL,
+    from: 'm.deleted === true || m.purged === true).map((m) => m.id);',
+    to: 'm.deleted === true).map((m) => m.id);',
+    expect: 'S20',
+  },
   {
     name: 'удаление не убирает хит поиска и «Информацию» (C-WR-05)',
     file: MS_REL,

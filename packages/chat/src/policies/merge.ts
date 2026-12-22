@@ -8,11 +8,20 @@ export const FEED_CEILING = 500;
  * Объединение по id с сортировкой по seq. При совпадении id побеждает больший rev (равный —
  * входящее). Входящее с clientMsgId вытесняет временную запись с тем же clientMsgId и другим id:
  * эхо, пришедшее раньше ответа im_send, не создаёт дубля.
+ *
+ * Стёртое навсегда (purged, Фаза 52, D-10): надгробие удаляет запись по id и не вставляется; это
+ * ЕДИНСТВЕННОЕ место, где purged превращается в удаление строки. Результат не зависит от порядка
+ * внутри `incoming`: любая версия того же id в пачке, в т.ч. устаревшая, отбрасывается. Старый
+ * сервер поле не присылает: отсутствие purged = false.
  */
 export function mergeMessages(existing: ImMessage[], incoming: ImMessage[]): ImMessage[] {
   const byId = new Map<number, ImMessage>();
   for (const m of existing) byId.set(m.id, m);
+  const purged = new Set<number>();
+  for (const m of incoming) if (m.purged === true) purged.add(m.id);
+  for (const id of purged) byId.delete(id);
   for (const m of incoming) {
+    if (purged.has(m.id)) continue;
     if (m.clientMsgId) {
       for (const [id, e] of byId) {
         if (e.clientMsgId === m.clientMsgId && id !== m.id) byId.delete(id);

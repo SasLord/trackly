@@ -89,7 +89,7 @@ export interface ImMessage {
   editedAtUtc?: number | null;
   /** Сообщение удалено (D-06): тело пусто, клиент рисует «Сообщение удалено» по этому полю. */
   deleted?: boolean;
-  /** Стёрто навсегда (Фаза 52): надгробие дельты, у него же `deleted` true; обработка клиентом - отдельным планом. */
+  /** Стёрто навсегда (Фаза 52): надгробие дельты, у него же `deleted` true; mergeMessages удаляет такую строку из ленты без следа (D-10). Старый сервер поле не шлёт = false. */
   purged?: boolean;
   reactions?: ImReaction[];
   forwardedFrom?: ImForwardedFrom | null;
