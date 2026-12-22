@@ -8,6 +8,8 @@
   import {
     anchorScrollTop,
     isNearBottom,
+    nextFocusSeq,
+    removalAnchorSeq,
     shouldStickOnMediaLoad,
     tailAction,
   } from '../policies/scroll';
@@ -254,6 +256,53 @@
     measure();
   }
 
+  // Сообщение стёрто навсегда и исчезло из ленты (Фаза 52, D-10): позиция чтения не прыгает, фокус
+  // со стёртой строки переходит на соседнюю. Эффект .pre видит ещё старый DOM, поэтому якорь и
+  // фокус снимаются до перерисовки, а сдвиг применяется после неё. Анимации нет; тостов нет.
+  let rowSeqs: number[] = [];
+  let rowsConv: number | null = null;
+  $effect.pre(() => {
+    const next = messages.map((m) => m.seq);
+    const cid = convId;
+    untrack(() => {
+      const prev = rowSeqs;
+      rowSeqs = next;
+      const sameRows = rowsConv === cid;
+      rowsConv = cid;
+      if (!listEl || !sameRows || !positioned || paging || prev.length === 0) return;
+      const kept = new Set(next);
+      if (!prev.some((s) => !kept.has(s))) return;
+      const first = visibleAnchor();
+      const holdSeq = removalAnchorSeq(prev, next, first ? Number(first.seq) : null);
+      const focusedRow = document.activeElement?.closest<HTMLElement>('[data-seq]') ?? null;
+      const focusedSeq =
+        focusedRow && listEl.contains(focusedRow) ? Number(focusedRow.dataset.seq) : null;
+      const focusTo = focusedSeq !== null && !kept.has(focusedSeq);
+      const focusSeq = focusTo ? nextFocusSeq(prev, next, focusedSeq) : null;
+      void tick().then(() => {
+        if (!listEl) return;
+        if (holdSeq !== null && first) {
+          const newOffset = offsetOf(listEl.querySelector<HTMLElement>(`[data-seq="${holdSeq}"]`));
+          if (newOffset !== null && newOffset !== first.offset) {
+            listEl.scrollTop = anchorScrollTop({
+              prevOffset: first.offset,
+              newOffset,
+              scrollTop: listEl.scrollTop,
+            });
+          }
+        }
+        if (focusTo) {
+          const target =
+            focusSeq === null
+              ? listEl
+              : (listEl.querySelector<HTMLElement>(`[data-seq="${focusSeq}"]`) ?? listEl);
+          target.focus({ preventScroll: true });
+        }
+        measure();
+      });
+    });
+  });
+
   // Другая беседа: прокрутка начинается заново.
   $effect(() => {
     void convId;
@@ -399,7 +448,15 @@
 </script>
 
 <div class="wrap">
-  <div class="list" bind:this={listEl} {onscroll} role="log" aria-label="Сообщения беседы">
+  <!-- tabindex: на ленту уходит фокус, когда стёрта последняя строка в фокусе (Фаза 52). -->
+  <div
+    class="list"
+    bind:this={listEl}
+    {onscroll}
+    role="log"
+    tabindex="-1"
+    aria-label="Сообщения беседы"
+  >
     {#if !conversation}
       <div class="state">
         <span class="state-icon"><Icon name="compose" size={48} /></span>
@@ -475,6 +532,9 @@
     overflow-anchor: none;
     padding-bottom: 8px;
     background: var(--lk-bg);
+  }
+  .list:focus {
+    outline: none;
   }
 
   .state {

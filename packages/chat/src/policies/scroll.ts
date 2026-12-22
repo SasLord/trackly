@@ -75,3 +75,46 @@ export function shouldStickOnMediaLoad(c: MediaSettle): boolean {
   if (c.paging) return false;
   return true;
 }
+
+/**
+ * За какое сообщение держать прокрутку, когда строки исчезли (Фаза 52, D-10): за первое видимое,
+ * если оно пережило исчезновение и хотя бы одна исчезнувшая строка была выше него. Иначе null:
+ * исчезновение в видимой области и ниже позицию не двигает, а если исчезло само первое видимое,
+ * держаться не за что. Сдвиг считает Feed через anchorScrollTop по настоящим смещениям в DOM,
+ * поэтому высоты разделителей дня и отступов группы учтены точно.
+ */
+export function removalAnchorSeq(
+  prevSeqs: readonly number[],
+  nextSeqs: readonly number[],
+  firstVisibleSeq: number | null,
+): number | null {
+  if (firstVisibleSeq === null) return null;
+  const kept = new Set(nextSeqs);
+  if (!kept.has(firstVisibleSeq)) return null;
+  const at = prevSeqs.indexOf(firstVisibleSeq);
+  for (let i = 0; i < at; i++) {
+    if (!kept.has(prevSeqs[i] as number)) return firstVisibleSeq;
+  }
+  return null;
+}
+
+/**
+ * Куда уйдёт фокус, если строка со стёртым сообщением была в фокусе: на следующее сообщение, иначе
+ * на предыдущее, иначе null (контейнер ленты). Берутся только пережившие строки.
+ */
+export function nextFocusSeq(
+  prevSeqs: readonly number[],
+  nextSeqs: readonly number[],
+  focusedSeq: number,
+): number | null {
+  const at = prevSeqs.indexOf(focusedSeq);
+  if (at < 0) return null;
+  const kept = new Set(nextSeqs);
+  for (let i = at + 1; i < prevSeqs.length; i++) {
+    if (kept.has(prevSeqs[i] as number)) return prevSeqs[i] as number;
+  }
+  for (let i = at - 1; i >= 0; i--) {
+    if (kept.has(prevSeqs[i] as number)) return prevSeqs[i] as number;
+  }
+  return null;
+}

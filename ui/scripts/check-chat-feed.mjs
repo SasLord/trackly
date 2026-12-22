@@ -17,6 +17,10 @@
 //   [S5] проводка в Feed.svelte (текстовый гейт): слушатели load/error в фазе перехвата на
 //        контейнере ленты и вызов shouldStickOnMediaLoad. Проверяется проводка, а не живая
 //        прокрутка (её закрывает UAT-план 49-23);
+//   [R1] исчезновение строки (Фаза 52, D-10): removalAnchorSeq держит прокрутку за первое видимое
+//        сообщение, только если оно пережило и стёртая строка была выше; nextFocusSeq: следующее,
+//        иначе предыдущее, иначе null; buildFeed пересобирает группы, пустой разделитель дня
+//        исчезает, новый на пустом месте не появляется; проводка в Feed.svelte (текстовый гейт);
 //   [F2] ключи ленты уникальны и при переводе часов сервера назад (WR-17).
 // Ограничение: чистые функции, не рендер (вид ленты проверяется в приложении).
 //
@@ -131,6 +135,71 @@ async function runCases(overrides) {
     const want = c.positioned && c.nearBottom && !c.hasNewer && !c.paging;
     eq('S4', `media ${JSON.stringify(c)}`, scroll.shouldStickOnMediaLoad(c), want);
   }
+  // [R1] исчезновение строки (Фаза 52, D-10).
+  const P = [1, 2, 3, 4, 5, 6];
+  eq(
+    'R1',
+    'выше видимой: держимся за первое видимое',
+    scroll.removalAnchorSeq(P, [1, 3, 4, 5, 6], 4),
+    4,
+  );
+  eq(
+    'R1',
+    'в видимой области: позиция не двигается',
+    scroll.removalAnchorSeq(P, [1, 2, 3, 4, 6], 3),
+    null,
+  );
+  eq(
+    'R1',
+    'ниже видимой: позиция не двигается',
+    scroll.removalAnchorSeq(P, [1, 2, 3, 4, 5], 3),
+    null,
+  );
+  eq('R1', 'исчезло само первое видимое', scroll.removalAnchorSeq(P, [1, 2, 3, 5, 6], 4), null);
+  eq(
+    'R1',
+    'исчезло и первое видимое, и выше него',
+    scroll.removalAnchorSeq(P, [1, 3, 5, 6], 4),
+    null,
+  );
+  eq('R1', 'нет видимых', scroll.removalAnchorSeq(P, [1, 3, 4, 5, 6], null), null);
+  eq('R1', 'исчезло несколько выше видимой', scroll.removalAnchorSeq(P, [3, 4, 5, 6], 5), 5);
+  eq('R1', 'фокус: следующее сообщение', scroll.nextFocusSeq(P, [1, 2, 4, 5, 6], 3), 4);
+  eq('R1', 'фокус: следующее пропускает тоже стёртое', scroll.nextFocusSeq(P, [1, 2, 6], 3), 6);
+  eq('R1', 'фокус: нет следующего — предыдущее', scroll.nextFocusSeq(P, [1, 2, 3, 4, 5], 6), 5);
+  eq('R1', 'фокус: единственная строка — лента', scroll.nextFocusSeq([7], [], 7), null);
+  eq('R1', 'фокус: строки нет в старом списке', scroll.nextFocusSeq(P, P, 99), null);
+  const rows = (list) => toMsgs(fx, list);
+  const t0 = [2026, 12, 8, 10, 0];
+  const t1 = [2026, 12, 8, 10, 1];
+  const t2 = [2026, 12, 8, 10, 2];
+  const base = [
+    [1, fx.me, 'text', t0],
+    [2, 2, 'text', t1],
+    [3, fx.me, 'text', t2],
+  ];
+  const mk = (list) =>
+    feed.buildFeed(rows(list), { meId: fx.me, nowSec: sec([2026, 12, 8, 12]), kind: 'dialog' });
+  const withoutId = (id) => base.filter((r) => r[0] !== id);
+  eq('R1', 'группы: до удаления три группы', mk(base).filter((i) => i.type === 'group').length, 3);
+  const merged = mk(withoutId(2)).filter((i) => i.type === 'group');
+  eq('R1', 'группы: соседи одного автора склеиваются', merged.length, 1);
+  eq('R1', 'группы: в склейке оба сообщения', [merged[0].firstId, merged[0].lastId], [1, 3]);
+  const twoDays = [
+    [1, fx.me, 'text', [2026, 12, 7, 10, 0]],
+    [2, 2, 'text', t0],
+  ];
+  const daysOf = (list) => mk(list).filter((i) => i.type === 'day').length;
+  eq('R1', 'разделитель дня: два дня', daysOf(twoDays), 2);
+  eq('R1', 'разделитель дня: пустой день исчезает', daysOf(twoDays.filter((r) => r[0] !== 2)), 1);
+  eq('R1', 'разделитель дня: пустая лента без разделителей', mk([]).length, 0);
+  eq(
+    'R1',
+    'последняя группа дня удалена: лента кончается предыдущей группой',
+    shape(mk(withoutId(3))).filter((k) => k.startsWith('grp')).length,
+    2,
+  );
+  // [R1] проводка в Feed.svelte проверяется ниже вместе с S5.
   // [S5] проводка в Feed.svelte (текст без комментариев; мутант подменяется через overrides).
   const feedPath = path.join(PKGS, 'chat/src/components/Feed.svelte');
   let feedSrc = fs.readFileSync(feedPath, 'utf8');
@@ -164,11 +233,49 @@ async function runCases(overrides) {
       1,
     );
   }
+  eq('R1', 'вызов removalAnchorSeq(', count(/removalAnchorSeq\(/g), 1);
+  eq('R1', 'вызов nextFocusSeq(', count(/nextFocusSeq\(/g), 1);
+  eq('R1', 'эффект до перерисовки', count(/\$effect\.pre\(/g), 1);
   eq('S2', 'константа допуска', scroll.NEAR_BOTTOM_PX, 40);
   return bad;
 }
 
 const MUTANTS = [
+  {
+    name: 'исчезновение: компенсация не нужна выше видимой (R1)',
+    file: REL_S,
+    from: 'if (!kept.has(prevSeqs[i] as number)) return firstVisibleSeq;',
+    to: 'if (!kept.has(prevSeqs[i] as number)) return null;',
+    expect: 'R1',
+  },
+  {
+    name: 'исчезновение: держимся за стёртое первое видимое (R1)',
+    file: REL_S,
+    from: 'if (!kept.has(firstVisibleSeq)) return null;',
+    to: '',
+    expect: 'R1',
+  },
+  {
+    name: 'фокус: сначала предыдущее вместо следующего (R1)',
+    file: REL_S,
+    from: 'for (let i = at + 1; i < prevSeqs.length; i++) {',
+    to: 'for (let i = at + 1; i < at + 1; i++) {',
+    expect: 'R1',
+  },
+  {
+    name: 'фокус: предыдущее не рассматривается (R1)',
+    file: REL_S,
+    from: 'for (let i = at - 1; i >= 0; i--) {',
+    to: 'for (let i = at - 1; i >= at; i--) {',
+    expect: 'R1',
+  },
+  {
+    name: 'Feed: нет вызова removalAnchorSeq (R1)',
+    file: REL_FEED,
+    from: 'removalAnchorSeq(prev, next,',
+    to: 'Number(prev, next,',
+    expect: 'R1',
+  },
   {
     name: 'картинка: nearBottom не учитывается',
     file: REL_S,
