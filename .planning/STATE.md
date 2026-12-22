@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v1.5
 milestone_name: Trackly Link — клиент и Чат
 status: executing
-last_updated: "2026-12-22T00:07:01.698Z"
-last_activity: 2026-12-22
+last_updated: "2026-12-22T05:09:59.150Z"
+last_activity: "2026-12-22 -- Phase 52 plan 25 complete (V073 im_mention_unread + synthetic; серверный учёт упоминаний от правки, маршрут im_mentions_seen, mentionUnseen в DTO; живая проверка не выполнялась)"
 progress:
   total_phases: 12
   completed_phases: 11
   total_plans: 287
-  completed_plans: 253
-  percent: 86
+  completed_plans: 275
+  percent: 92
 ---
 
 # Project State
@@ -1592,8 +1592,8 @@ Nyquist-покрытия; тройное дублирование предика
 
 ## Session Continuity
 
-Last session: 2026-12-19
-Stopped at: Phase 52 UI-SPEC approved
+Last session: 2026-12-22T05:09:59.139Z
+Stopped at: Completed 52-25-PLAN.md
 Resume file: .planning/phases/52-uat-windows/52-UI-SPEC.md
 
 None
