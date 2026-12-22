@@ -18,12 +18,13 @@ use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use link_proto::{
     DeviceStatusResponse, EnrollRequest, EnrollResponse, LinkAuthResponse, LinkError,
-    LinkLoginRequest, LinkMethod, LinkUser, ResumeRequest, HEADER_DEVICE, HEADER_SECRET,
-    LINK_BAD_CREDENTIALS, LINK_DEVICE_BANNED, LINK_DEVICE_EXISTS, LINK_INVITE_EXPIRED,
-    LINK_INVITE_INVALID, LINK_INVITE_USED, LINK_REVOKED, LINK_SSO_CLOCK_SKEW, LINK_SSO_DENIED,
-    LINK_SSO_DISABLED, LINK_USER_BLOCKED,
+    LinkLoginRequest, LinkMethod, LinkUser, ResumeRequest, HEADER_DEVICE, HEADER_INSTANCE,
+    HEADER_SECRET, LINK_BAD_CREDENTIALS, LINK_DEVICE_BANNED, LINK_DEVICE_EXISTS,
+    LINK_INVITE_EXPIRED, LINK_INVITE_INVALID, LINK_INVITE_USED, LINK_REVOKED, LINK_SSO_CLOCK_SKEW,
+    LINK_SSO_DENIED, LINK_SSO_DISABLED, LINK_USER_BLOCKED,
 };
 use tower_sessions::{Expiry, Session};
+use trackly_core::auth::{authorize, Action, Identity, Role};
 use trackly_core::error::AppError;
 
 use crate::context::AppCtx;
@@ -35,6 +36,7 @@ use crate::dto::link::{
 use crate::error_axum::AppErrorResponse;
 use crate::http::auth::{establish_session, session_identity};
 use crate::http::sso::{negotiate_header, negotiate_identity, SsoFailure};
+use crate::services::im_moderation_service::ModKey;
 use crate::services::link_service::{
     DeviceError, DeviceMeta, EnrollError, LoginMethod, ResumeError,
 };
@@ -44,6 +46,8 @@ use crate::tauri_cmds::link as link_cmds;
 pub const SESSION_DEVICE_KEY: &str = "link_device_id";
 /// Ключ сессии: запись входа Link (для выхода и отзыва).
 pub const SESSION_LOGIN_KEY: &str = "link_login_id";
+/// Ключ сессии: отметка запуска клиента Link (D-25).
+pub const SESSION_INSTANCE_KEY: &str = "link_instance";
 
 /// Имена публичных маршрутов Link (вне session-гейта). Остальные `link_*` — админ-API.
 pub const PUBLIC_ROUTES: [&str; 9] = [
@@ -65,6 +69,7 @@ const LINK_NO_SESSION: &str = "LINK_NO_SESSION";
 const LINK_INTERNAL: &str = "LINK_INTERNAL";
 
 const MAX_META_LEN: usize = 128;
+const MAX_INSTANCE_LEN: usize = 64;
 
 // ---------------------------------------------------------------------------
 // Ответы
@@ -167,23 +172,44 @@ pub(super) async fn verify_device_headers(
     Ok(device_id.to_string())
 }
 
-/// Сессия для устройства Link: identity + привязка к устройству и входу.
+/// Отметка запуска из заголовка; пустая, если заголовка нет или он не годится.
+fn launch_instance(headers: &HeaderMap) -> String {
+    headers
+        .get(HEADER_INSTANCE)
+        .and_then(|v| v.to_str().ok())
+        .filter(|v| v.len() <= MAX_INSTANCE_LEN && v.is_ascii())
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// Сессия для устройства Link: identity + привязка к устройству, запуску и входу.
 async fn open_link_session(
     ctx: &AppCtx,
     session: &Session,
     user: &UserDto,
     device_id: &str,
+    instance: &str,
     login_id: i64,
 ) -> Result<(), AppError> {
+    // Ключ режима, который получит новый сеанс (D-25).
+    let keep = ModKey::Link {
+        device_id: device_id.to_string(),
+        instance: instance.to_string(),
+        user_id: user.id,
+    };
     // flush → insert identity → expiry (T-05-SF) — внутри establish_session.
     establish_session(
         ctx,
         session,
         user,
         Expiry::OnInactivity(time::Duration::days(30)),
+        Some(&keep),
     )
     .await?;
-    for (k, v) in [(SESSION_DEVICE_KEY, device_id.to_string())] {
+    for (k, v) in [
+        (SESSION_DEVICE_KEY, device_id),
+        (SESSION_INSTANCE_KEY, instance),
+    ] {
         session.insert(k, v).await.map_err(|e| AppError::Internal {
             source_chain: format!("session insert (link device): {e}"),
         })?;
@@ -194,7 +220,27 @@ async fn open_link_session(
         .map_err(|e| AppError::Internal {
             source_chain: format!("session insert (link login): {e}"),
         })?;
+    // D-25: режимы прежних запусков и других пользователей этого устройства закрываются
+    // причиной «Link был закрыт». Сбой журнала вход не срывает.
+    if let Err(e) = ctx
+        .chatmod
+        .close_link_modes(device_id, Some((instance, user.id)))
+        .await
+    {
+        tracing::warn!("chatmod: не удалось закрыть прежние режимы Link: {e}");
+    }
     Ok(())
+}
+
+/// Право модерации по серверной матрице ролей, а не по строке роли у клиента (D-25).
+fn can_moderate(user: &UserDto) -> bool {
+    Role::from_str(&user.role).is_ok_and(|role| {
+        let who = Identity {
+            user_id: Some(user.id),
+            role,
+        };
+        authorize(&who, &Action::ModerateChat).is_ok()
+    })
 }
 
 fn auth_response(user: &UserDto, method: LinkMethod, device_token: Option<String>) -> Response {
@@ -205,6 +251,7 @@ fn auth_response(user: &UserDto, method: LinkMethod, device_token: Option<String
                 id: user.id,
                 login: user.login.clone(),
                 display_name: user.full_name.clone(),
+                can_moderate: can_moderate(user),
             },
             method,
             device_token,
@@ -324,7 +371,17 @@ pub async fn handler_login(
         Ok(i) => i,
         Err(e) => return internal_err(&e),
     };
-    if let Err(e) = open_link_session(&ctx, &session, &user, &device_id, issued.login_id).await {
+    let instance = launch_instance(&headers);
+    if let Err(e) = open_link_session(
+        &ctx,
+        &session,
+        &user,
+        &device_id,
+        &instance,
+        issued.login_id,
+    )
+    .await
+    {
         return internal_err(&e);
     }
     auth_response(&user, LinkMethod::Password, issued.device_token)
@@ -351,6 +408,7 @@ fn sso_challenge(reply: Option<&[u8]>) -> Response {
 pub async fn complete_sso_login(
     ctx: &AppCtx,
     session: &Session,
+    headers: &HeaderMap,
     device_id: &str,
     ad_username: &str,
     reply_token: &[u8],
@@ -381,7 +439,10 @@ pub async fn complete_sso_login(
         Ok(i) => i,
         Err(e) => return internal_err(&e),
     };
-    if let Err(e) = open_link_session(ctx, session, &user, device_id, issued.login_id).await {
+    let instance = launch_instance(headers);
+    if let Err(e) =
+        open_link_session(ctx, session, &user, device_id, &instance, issued.login_id).await
+    {
         return internal_err(&e);
     }
     let mut resp = auth_response(&user, LinkMethod::Sso, None);
@@ -407,7 +468,17 @@ pub async fn handler_sso(
             Err(resp) => return *resp,
         };
     match negotiate_identity(&ctx, &headers).await {
-        Ok(n) => complete_sso_login(&ctx, &session, &device_id, &n.username, &n.reply_token).await,
+        Ok(n) => {
+            complete_sso_login(
+                &ctx,
+                &session,
+                &headers,
+                &device_id,
+                &n.username,
+                &n.reply_token,
+            )
+            .await
+        }
         Err(SsoFailure::Disabled) | Err(SsoFailure::KeytabUnavailable) => link_err(
             StatusCode::SERVICE_UNAVAILABLE,
             LINK_SSO_DISABLED,
@@ -679,7 +750,17 @@ pub async fn handler_resume(
             "Доступ пользователя закрыт",
         );
     }
-    if let Err(e) = open_link_session(&ctx, &session, &user, &row.device_id, row.login_id).await {
+    let instance = launch_instance(&headers);
+    if let Err(e) = open_link_session(
+        &ctx,
+        &session,
+        &user,
+        &row.device_id,
+        &instance,
+        row.login_id,
+    )
+    .await
+    {
         return internal_err(&e);
     }
     let method = if row.method == "sso" {
@@ -709,7 +790,7 @@ pub async fn handler_logout(State(ctx): State<AppCtx>, session: Session) -> Resp
     if let Err(e) = ctx.link.logout(login_id).await {
         return internal_err(&e);
     }
-    // Сеанс Link режима не несёт; закрытие по ключу сеанса безвредно и единообразно (D-01).
+    // D-25: выход выключает режим Link этого запуска («выход из учётной записи»).
     crate::http::auth::close_session_mode(
         &ctx,
         &session,

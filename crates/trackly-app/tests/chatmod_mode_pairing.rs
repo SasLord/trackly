@@ -224,6 +224,7 @@ async fn chatmod_pairing_relogin_into_same_session_closes_previous_mode() {
         &session,
         &user,
         tower_sessions::Expiry::OnSessionEnd,
+        None,
     )
     .await
     .expect("establish_session");

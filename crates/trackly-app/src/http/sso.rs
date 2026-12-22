@@ -76,6 +76,7 @@ async fn issue_sso_session(
         session,
         &user,
         tower_sessions::Expiry::OnInactivity(time::Duration::days(30)),
+        None,
     )
     .await?;
 

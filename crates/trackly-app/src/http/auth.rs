@@ -19,7 +19,8 @@ use trackly_core::error::AppError;
 use crate::context::AppCtx;
 use crate::dto::auth::{AdSettingsDto, AuthStatusDto, LoginRequest, UserDto, UserNew};
 use crate::error_axum::AppErrorResponse;
-use crate::services::im_moderation_service::ModeOffReason;
+use crate::http::link::{SESSION_DEVICE_KEY, SESSION_INSTANCE_KEY};
+use crate::services::im_moderation_service::{ModKey, ModeOffReason};
 
 // ---------------------------------------------------------------------------
 // Payload structs
@@ -106,17 +107,46 @@ impl TryFrom<SessionIdentity> for Identity {
 // Session identity helpers
 // ---------------------------------------------------------------------------
 
-/// Закрывает режим расследования, привязанный к идентификатору сеанса (D-01), записью
-/// `mode_off` с причиной. Вызывать ДО `session.flush()` / `cycle_id()`: после них
-/// идентификатор уже другой, и режим остался бы в реестре без хозяина. Реестр лежит только
-/// в памяти (T-52-40-04): в данные сессии режим не пишется. Сбой журнала не мешает
-/// выходу из системы, но пишется в лог (без текстов сообщений).
+/// Единственное место построения ключа режима по серверному сеансу (D-01, D-25).
+/// Сеанс с отметкой устройства (её ставит только вход Link) даёт [`ModKey::Link`] с
+/// пользователем из identity сеанса; любой другой — ключ по идентификатору сеанса.
+/// Заголовки и тело запроса на выбор канала не влияют (T-52-42-02).
+pub async fn mod_key(session: &Session) -> Result<ModKey, AppError> {
+    let device = session
+        .get::<String>(SESSION_DEVICE_KEY)
+        .await
+        .map_err(|_| AppError::Unauthorized)?;
+    let Some(device_id) = device else {
+        return session
+            .id()
+            .map(|id| ModKey::Session(id.to_string()))
+            .ok_or(AppError::Unauthorized);
+    };
+    let user_id = session_identity(session)
+        .await?
+        .user_id
+        .ok_or(AppError::Unauthorized)?;
+    let instance = session
+        .get::<String>(SESSION_INSTANCE_KEY)
+        .await
+        .map_err(|_| AppError::Unauthorized)?
+        .unwrap_or_default();
+    Ok(ModKey::Link {
+        device_id,
+        instance,
+        user_id,
+    })
+}
+
+/// Закрывает режим расследования сеанса (D-01) записью `mode_off` с причиной. Вызывать ДО
+/// `session.flush()` / `cycle_id()`: после них ключ по сеансу уже не построить, и режим
+/// остался бы в реестре без хозяина. Реестр лежит только в памяти (T-52-40-04): в данные
+/// сессии режим не пишется. Сбой журнала не мешает выходу из системы, но пишется в лог
+/// (без текстов сообщений).
 pub async fn close_session_mode(ctx: &AppCtx, session: &Session, reason: ModeOffReason) {
-    use crate::services::im_moderation_service::ModKey;
-    let Some(id) = session.id() else {
+    let Ok(key) = mod_key(session).await else {
         return;
     };
-    let key = ModKey::Session(id.to_string());
     if ctx.chatmod.registry.get(&key).is_none() {
         return;
     }
@@ -154,11 +184,16 @@ pub async fn session_identity(session: &Session) -> Result<Identity, AppError> {
 
 /// Выдать сессию аутентифицированному пользователю: flush (T-05-SF) → insert identity →
 /// expiry. Общая часть `build_auth_login` и входов Link; порядок шагов не менять.
+///
+/// `keep_mode` — ключ режима, который получит новый сеанс (вход Link). Если у прежнего
+/// сеанса тот же ключ, это переподключение того же запуска, и режим не закрывается
+/// (D-25). Браузерные входы передают `None`.
 pub async fn establish_session(
     ctx: &AppCtx,
     session: &Session,
     user: &UserDto,
     expiry: tower_sessions::Expiry,
+    keep_mode: Option<&ModKey>,
 ) -> Result<(), AppError> {
     // Пользователя могли отключить между проверкой пароля и этой строкой.
     let epoch = match ctx.auth.session_state(user.id).await {
@@ -167,7 +202,13 @@ pub async fn establish_session(
         Err(e) => return Err(e),
     };
     // D-01: режим прежнего сеанса закрывается ДО flush/cycle_id (id ещё прежний).
-    close_session_mode(ctx, session, ModeOffReason::Logout).await;
+    let keeps = match keep_mode {
+        Some(keep) => mod_key(session).await.is_ok_and(|prev| prev == *keep),
+        None => false,
+    };
+    if !keeps {
+        close_session_mode(ctx, session, ModeOffReason::Logout).await;
+    }
     // T-05-SF: flush BEFORE insert (session fixation prevention).
     session.flush().await.map_err(|e| AppError::Internal {
         source_chain: format!("session flush (login): {e}"),
@@ -233,7 +274,7 @@ pub async fn build_auth_login(
     } else {
         tower_sessions::Expiry::OnSessionEnd
     };
-    establish_session(ctx, &session, &user, expiry).await?;
+    establish_session(ctx, &session, &user, expiry, None).await?;
 
     Ok(user)
 }

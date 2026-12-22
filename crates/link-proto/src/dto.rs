@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 
 pub const HEADER_DEVICE: &str = "x-link-device";
 pub const HEADER_SECRET: &str = "x-link-secret";
+/// Отметка запуска клиента Link: шлётся при любом входе, случайна на каждый запуск
+/// (D-25). Допустимы непустые до 64 ASCII-символов; иначе сервер считает её пустой.
+pub const HEADER_INSTANCE: &str = "x-trackly-link-instance";
 
 /// Код WS Close-кадра, которым сервер рвёт соединение отозванного устройства/входа
 /// (D-23, пишется в ws_auth_middleware плана 14; читает ws_client Link).
@@ -97,6 +100,9 @@ pub struct LinkUser {
     pub id: i64,
     pub login: String,
     pub display_name: String,
+    /// Право модерации чата по решению сервера (D-25). Старый ответ без поля — `false`.
+    #[serde(default)]
+    pub can_moderate: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,6 +159,7 @@ mod tests {
                 id: 1,
                 login: "ivanov".into(),
                 display_name: "Иванов И.И.".into(),
+                can_moderate: true,
             },
             method: LinkMethod::Sso,
             device_token: Some("t".into()),
@@ -199,8 +206,23 @@ mod tests {
     fn constants_are_stable() {
         assert_eq!(HEADER_DEVICE, "x-link-device");
         assert_eq!(HEADER_SECRET, "x-link-secret");
+        assert_eq!(HEADER_INSTANCE, "x-trackly-link-instance");
         assert_eq!(LINK_REVOKED, "LINK_REVOKED");
         assert_eq!(LINK_RATE_LIMITED, "LINK_RATE_LIMITED");
         assert_eq!(LINK_INVITE_EXPIRED, "LINK_INVITE_EXPIRED");
+    }
+
+    #[test]
+    fn link_user_can_moderate_is_camel_case_and_defaults_to_false() {
+        let old: LinkUser =
+            serde_json::from_str(r#"{"id":1,"login":"ivanov","displayName":"Иванов И.И."}"#)
+                .unwrap();
+        assert!(!old.can_moderate);
+        let new = LinkUser {
+            can_moderate: true,
+            ..old
+        };
+        let json = serde_json::to_value(&new).unwrap();
+        assert_eq!(json["canModerate"], serde_json::json!(true));
     }
 }

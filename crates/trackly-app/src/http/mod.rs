@@ -142,7 +142,7 @@ async fn link_guard(
         match ctx.link.is_login_valid(login_id).await {
             Ok(valid) => {
                 if !valid {
-                    // Сеанс Link режима не несёт; закрытие по ключу сеанса безвредно и единообразно.
+                    // Отозванный вход Link: режим этого запуска закрывается до сброса сессии.
                     auth::close_session_mode(&ctx, &session, ModeOffReason::NoAdminRights).await;
                     let _ = session.flush().await;
                     return link::link_err(

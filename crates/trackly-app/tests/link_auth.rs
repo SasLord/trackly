@@ -598,7 +598,7 @@ async fn link_auth_sso_distinguishes_disabled_challenge_denied() {
 async fn sso_probe(State(ctx): State<AppCtx>, session: Session, headers: HeaderMap) -> Response {
     let user = headers["x-test-user"].to_str().unwrap().to_string();
     let dev = headers["x-test-device"].to_str().unwrap().to_string();
-    complete_sso_login(&ctx, &session, &dev, &user, &[]).await
+    complete_sso_login(&ctx, &session, &headers, &dev, &user, &[]).await
 }
 
 #[tokio::test]

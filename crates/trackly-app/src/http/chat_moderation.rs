@@ -1,5 +1,5 @@
 //! Маршруты модерации чата `chatmod_*` (Фаза 52). Хендлеры тонкие: `session_identity`,
-//! ключ режима из идентификатора сеанса и делегирование в `ImModerationService`; роль
+//! ключ режима по сеансу (`mod_key`: браузер или Link, D-25) и делегирование в `ImModerationService`; роль
 //! Admin проверяет сервис (`authorize ModerateChat`). Tauri-близнецы и общие
 //! `build_chatmod_*` - в `tauri_cmds/chat_moderation.rs` (план 52-18); Link-прокси эти имена не пропускает.
 
@@ -7,7 +7,6 @@ use axum::extract::State;
 use axum::routing::post;
 use axum::{Json, Router};
 use tower_sessions::Session;
-use trackly_core::error::AppError;
 
 use crate::context::AppCtx;
 use crate::dto::chat_moderation::{
@@ -21,25 +20,15 @@ use crate::dto::chat_moderation::{
     ModRoomsListResponseDto, ModeSetRequestDto, ModeStateDto,
 };
 use crate::error_axum::AppErrorResponse;
-use crate::http::auth::session_identity;
-use crate::services::im_moderation_service::ModKey;
+use crate::http::auth::{mod_key, session_identity};
 use crate::tauri_cmds::chat_moderation as chatmod_cmds;
-
-/// Ключ режима - идентификатор текущего сеанса: другой сеанс того же администратора
-/// режима не видит (D-01, D-02).
-fn session_key(session: &Session) -> Result<ModKey, AppError> {
-    session
-        .id()
-        .map(|id| ModKey::Session(id.to_string()))
-        .ok_or(AppError::Unauthorized)
-}
 
 pub async fn handler_mode_get(
     State(ctx): State<AppCtx>,
     session: Session,
 ) -> Result<Json<ModeStateDto>, AppErrorResponse> {
     let who = session_identity(&session).await?;
-    let key = session_key(&session)?;
+    let key = mod_key(&session).await?;
     Ok(Json(
         chatmod_cmds::build_chatmod_mode_get(&ctx, &who, key).await?,
     ))
@@ -51,7 +40,7 @@ pub async fn handler_mode_set(
     Json(p): Json<ModeSetRequestDto>,
 ) -> Result<Json<ModeStateDto>, AppErrorResponse> {
     let who = session_identity(&session).await?;
-    let key = session_key(&session)?;
+    let key = mod_key(&session).await?;
     Ok(Json(
         chatmod_cmds::build_chatmod_mode_set(&ctx, &who, key, p).await?,
     ))
@@ -74,7 +63,7 @@ pub async fn handler_message_purge(
     Json(p): Json<MessageRefDto>,
 ) -> Result<Json<ModActionResponseDto>, AppErrorResponse> {
     let who = session_identity(&session).await?;
-    let key = session_key(&session)?;
+    let key = mod_key(&session).await?;
     Ok(Json(
         chatmod_cmds::build_chatmod_message_purge(&ctx, &who, key, p).await?,
     ))
@@ -86,7 +75,7 @@ pub async fn handler_message_delete(
     Json(p): Json<MessageRefDto>,
 ) -> Result<Json<ModActionResponseDto>, AppErrorResponse> {
     let who = session_identity(&session).await?;
-    let key = session_key(&session)?;
+    let key = mod_key(&session).await?;
     Ok(Json(
         chatmod_cmds::build_chatmod_message_delete(&ctx, &who, key, p).await?,
     ))
@@ -109,7 +98,7 @@ pub async fn handler_deleted_show(
     Json(p): Json<MessageRefDto>,
 ) -> Result<Json<DeletedShowResponseDto>, AppErrorResponse> {
     let who = session_identity(&session).await?;
-    let key = session_key(&session)?;
+    let key = mod_key(&session).await?;
     Ok(Json(
         chatmod_cmds::build_chatmod_deleted_show(&ctx, &who, key, p).await?,
     ))
@@ -121,7 +110,7 @@ pub async fn handler_conversations_list(
     Json(p): Json<ModConversationsListRequestDto>,
 ) -> Result<Json<ModConversationsListResponseDto>, AppErrorResponse> {
     let who = session_identity(&session).await?;
-    let key = session_key(&session)?;
+    let key = mod_key(&session).await?;
     Ok(Json(
         chatmod_cmds::build_chatmod_conversations_list(&ctx, &who, key, p).await?,
     ))
@@ -133,7 +122,7 @@ pub async fn handler_conversation_open(
     Json(p): Json<ModConversationOpenRequestDto>,
 ) -> Result<Json<ModConversationOpenResponseDto>, AppErrorResponse> {
     let who = session_identity(&session).await?;
-    let key = session_key(&session)?;
+    let key = mod_key(&session).await?;
     Ok(Json(
         chatmod_cmds::build_chatmod_conversation_open(&ctx, &who, key, p).await?,
     ))
@@ -145,7 +134,7 @@ pub async fn handler_history(
     Json(p): Json<ModHistoryRequestDto>,
 ) -> Result<Json<ModHistoryResponseDto>, AppErrorResponse> {
     let who = session_identity(&session).await?;
-    let key = session_key(&session)?;
+    let key = mod_key(&session).await?;
     Ok(Json(
         chatmod_cmds::build_chatmod_history(&ctx, &who, key, p).await?,
     ))
@@ -157,7 +146,7 @@ pub async fn handler_message_info(
     Json(p): Json<MessageRefDto>,
 ) -> Result<Json<ModMessageInfoResponseDto>, AppErrorResponse> {
     let who = session_identity(&session).await?;
-    let key = session_key(&session)?;
+    let key = mod_key(&session).await?;
     Ok(Json(
         chatmod_cmds::build_chatmod_message_info(&ctx, &who, key, p).await?,
     ))
@@ -169,7 +158,7 @@ pub async fn handler_revisions(
     Json(p): Json<MessageRefDto>,
 ) -> Result<Json<ModRevisionsResponseDto>, AppErrorResponse> {
     let who = session_identity(&session).await?;
-    let key = session_key(&session)?;
+    let key = mod_key(&session).await?;
     Ok(Json(
         chatmod_cmds::build_chatmod_revisions(&ctx, &who, key, p).await?,
     ))
@@ -181,7 +170,7 @@ pub async fn handler_file_download_log(
     Json(p): Json<FileDownloadLogRequestDto>,
 ) -> Result<Json<ModActionResponseDto>, AppErrorResponse> {
     let who = session_identity(&session).await?;
-    let key = session_key(&session)?;
+    let key = mod_key(&session).await?;
     Ok(Json(
         chatmod_cmds::build_chatmod_file_download_log(&ctx, &who, key, p).await?,
     ))
@@ -215,7 +204,7 @@ pub async fn handler_author_assign(
     Json(p): Json<ModAuthorAssignRequestDto>,
 ) -> Result<Json<ModActionResponseDto>, AppErrorResponse> {
     let who = session_identity(&session).await?;
-    let key = session_key(&session)?;
+    let key = mod_key(&session).await?;
     Ok(Json(
         chatmod_cmds::build_chatmod_author_assign(&ctx, &who, key, p).await?,
     ))
@@ -227,7 +216,7 @@ pub async fn handler_room_archive(
     Json(p): Json<ModRoomArchiveRequestDto>,
 ) -> Result<Json<ModActionResponseDto>, AppErrorResponse> {
     let who = session_identity(&session).await?;
-    let key = session_key(&session)?;
+    let key = mod_key(&session).await?;
     Ok(Json(
         chatmod_cmds::build_chatmod_room_archive(&ctx, &who, key, p).await?,
     ))
@@ -239,7 +228,7 @@ pub async fn handler_room_unarchive(
     Json(p): Json<ModRoomUnarchiveRequestDto>,
 ) -> Result<Json<ModActionResponseDto>, AppErrorResponse> {
     let who = session_identity(&session).await?;
-    let key = session_key(&session)?;
+    let key = mod_key(&session).await?;
     Ok(Json(
         chatmod_cmds::build_chatmod_room_unarchive(&ctx, &who, key, p).await?,
     ))

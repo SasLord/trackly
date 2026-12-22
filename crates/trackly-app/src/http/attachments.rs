@@ -26,9 +26,8 @@ use crate::dto::attachment::{
     IntegrityReportDto,
 };
 use crate::error_axum::AppErrorResponse;
-use crate::http::auth::session_identity;
+use crate::http::auth::{mod_key, session_identity};
 use crate::services::attachment_service::{ReadKind, StageError};
-use crate::services::im_moderation_service::ModKey;
 use crate::tauri_cmds::attachments::{
     build_attachments_delete, build_attachments_get_limit, build_attachments_history,
     build_attachments_list, build_attachments_purge, build_attachments_report,
@@ -272,10 +271,8 @@ async fn serve(
 ) -> Result<Response, AppErrorResponse> {
     let who = identity(&session).await?;
     // Обычная проверка, затем (только Admin в режиме) `open_for_moderation` (ADM-04).
-    let key = session
-        .id()
-        .map(|sid| ModKey::Session(sid.to_string()))
-        .ok_or(AppError::Unauthorized)?;
+    // Тот же ключ режима, что у маршрутов `chatmod_*` (D-25).
+    let key = mod_key(&session).await?;
     let opened = open_for_read_or_moderation(&ctx, &who, key, id, kind).await?;
     let thumb = kind == ReadKind::Thumb;
 
