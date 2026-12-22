@@ -6,7 +6,7 @@
 //! [`ImEffect`], публикует вызывающий сервис после коммита. Один кодовый путь
 //! для `ImService`, каскада отключения в `AuthService` и `RequestService`.
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use trackly_core::domain::im::{
     dialog_key, normalize_room_title, pick_successor, system_body_json, system_text, ImSystemEvent,
     ADD_MEMBERS_MAX_PER_OP, REACTIONS_PER_USER_MAX,
@@ -53,7 +53,6 @@ fn is_eligible_user_on(conn: &Connection, id: i64) -> Result<bool, AppError> {
 /// Эшелон 2 защиты CR-01: вызывающий должен быть активным и не удалённым
 /// (системный пользователь активен и проходит). Иначе `Unauthorized`.
 pub fn require_active_caller_on(conn: &Connection, user_id: i64) -> Result<(), AppError> {
-    use rusqlite::OptionalExtension;
     let active: Option<bool> = conn
         .query_row(
             "SELECT is_active = 1 AND deleted_at_utc IS NULL FROM users WHERE id = ?1",
@@ -1899,4 +1898,219 @@ pub fn added_notice_insert_on(
     )
     .map_err(map_rusqlite)?;
     Ok(())
+}
+
+/// Строка списка удалённых сообщений (ADM-03, D-09): только метаданные, без тела.
+#[derive(Debug, Clone)]
+pub struct DeletedListRow {
+    pub conversation_id: i64,
+    pub message_id: i64,
+    /// Имя автора на момент чтения; пусто, если учётной записи уже нет.
+    pub author_name: String,
+    pub deleted_at_utc: i64,
+    /// Удалил не автор сообщения (удаление администратором, D-12).
+    pub deleted_by_admin: bool,
+    /// Все строки вложений сообщения, включая убранные правкой.
+    pub attachment_count: i64,
+}
+
+/// Страница списка удалённых; `next_before_id` - id последней строки, если страница полна.
+#[derive(Debug, Clone)]
+pub struct DeletedPage {
+    pub rows: Vec<DeletedListRow>,
+    pub next_before_id: Option<i64>,
+}
+
+/// Список удалённых, но не стёртых навсегда текстовых сообщений: новые удалённые сверху,
+/// курсор по `(deleted_at_utc, id)` (передаётся id последней строки прошлой страницы),
+/// фильтр по названию беседы, участникам диалога и имени автора. Только чтение; тело
+/// сообщения не выбирается (T-52-09-02).
+pub fn deleted_list_on(
+    conn: &Connection,
+    query: Option<&str>,
+    before_id: Option<i64>,
+    limit: i64,
+) -> Result<DeletedPage, AppError> {
+    let cursor = match before_id {
+        Some(id) => {
+            let at: Option<i64> = conn
+                .query_row(
+                    "SELECT deleted_at_utc FROM im_messages WHERE id = ?1",
+                    [id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(map_rusqlite)?
+                .flatten();
+            match at {
+                Some(at) => Some((at, id)),
+                None => {
+                    return Ok(DeletedPage {
+                        rows: Vec::new(),
+                        next_before_id: None,
+                    })
+                }
+            }
+        }
+        None => None,
+    };
+    let like: Option<String> = query.map(|q| {
+        let mut like = String::from("%");
+        for c in trackly_core::domain::im::fold_name(q).chars() {
+            if matches!(c, '\\' | '%' | '_') {
+                like.push('\\');
+            }
+            like.push(c);
+        }
+        like.push('%');
+        like
+    });
+    let (cur_at, cur_id) = match cursor {
+        Some((a, i)) => (Some(a), Some(i)),
+        None => (None, None),
+    };
+    let mut st = conn
+        .prepare(
+            "SELECT m.conversation_id, m.id, COALESCE(u.full_name, ''), m.deleted_at_utc, \
+                    (m.deleted_by_user_id IS NOT NULL AND m.author_user_id IS NOT NULL \
+                     AND m.deleted_by_user_id <> m.author_user_id), \
+                    (SELECT COUNT(*) FROM attachments a \
+                      WHERE a.parent_kind = 'im_message' AND a.parent_id = m.id) \
+               FROM im_messages m \
+               JOIN im_conversations c ON c.id = m.conversation_id \
+               LEFT JOIN users u ON u.id = m.author_user_id \
+              WHERE m.kind = 'text' AND m.deleted_at_utc IS NOT NULL \
+                AND m.purged_at_utc IS NULL \
+                AND (?1 IS NULL \
+                     OR tr_fold(c.title) LIKE ?1 ESCAPE '\\' \
+                     OR tr_fold(u.full_name) LIKE ?1 ESCAPE '\\' \
+                     OR EXISTS (SELECT 1 FROM im_members mm JOIN users uu ON uu.id = mm.user_id \
+                                 WHERE mm.conversation_id = c.id \
+                                   AND tr_fold(uu.full_name) LIKE ?1 ESCAPE '\\')) \
+                AND (?2 IS NULL OR m.deleted_at_utc < ?2 \
+                     OR (m.deleted_at_utc = ?2 AND m.id < ?3)) \
+              ORDER BY m.deleted_at_utc DESC, m.id DESC \
+              LIMIT ?4",
+        )
+        .map_err(map_rusqlite)?;
+    let rows = st
+        .query_map(params![like, cur_at, cur_id, limit], |r| {
+            Ok(DeletedListRow {
+                conversation_id: r.get(0)?,
+                message_id: r.get(1)?,
+                author_name: r.get(2)?,
+                deleted_at_utc: r.get(3)?,
+                deleted_by_admin: r.get(4)?,
+                attachment_count: r.get(5)?,
+            })
+        })
+        .map_err(map_rusqlite)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(map_rusqlite)?;
+    let next_before_id = if rows.len() as i64 == limit {
+        rows.last().map(|r| r.message_id)
+    } else {
+        None
+    };
+    Ok(DeletedPage {
+        rows,
+        next_before_id,
+    })
+}
+
+/// Вложение в теле удалённого сообщения.
+#[derive(Debug, Clone)]
+pub struct DeletedBodyAttachment {
+    pub id: i64,
+    pub name: String,
+    pub mime: String,
+    pub size_bytes: i64,
+    /// Хеш содержимого; `None`, если строки вложения уже нет (файла не показать).
+    pub content_hash: Option<String>,
+    /// Вложение убрано правкой (строка помечена удалённой).
+    pub removed_by_edit: bool,
+}
+
+/// Тело удалённого сообщения для «Показать» (ADM-03, D-04).
+#[derive(Debug, Clone)]
+pub struct DeletedBody {
+    pub body_json: String,
+    pub body_text: String,
+    pub attachments: Vec<DeletedBodyAttachment>,
+    /// Время создания и автор нужны журналу «Показать»; автор может быть неизвестен.
+    pub created_at_utc: i64,
+    pub author_user_id: Option<i64>,
+}
+
+/// Тело удалённого сообщения: последний ЖИВОЙ снимок (`deleted = 0`, максимальный `rev`).
+/// Нет снимка - пустой документ. Вложения по документу снимка через
+/// `attachments_of_docs_on`, включая убранные правкой. Чужая беседа, неудалённое и стёртое
+/// навсегда сообщения неотличимы от несуществующего (`NotFound`, T-52-09-04). Только чтение;
+/// режим проверяет сервис.
+pub fn deleted_body_on(conn: &Connection, conv: i64, mid: i64) -> Result<DeletedBody, AppError> {
+    let not_found = || AppError::NotFound {
+        entity: "im_message",
+        id: mid,
+    };
+    let row = SqliteImRepository
+        .get_message_on(conn, mid)?
+        .ok_or_else(not_found)?;
+    if row.conversation_id != conv || row.kind != "text" || !row.deleted || row.purged {
+        return Err(not_found());
+    }
+    let snap: Option<(String, String)> = conn
+        .query_row(
+            "SELECT body_json, body_text FROM im_message_revisions \
+             WHERE message_id = ?1 AND deleted = 0 ORDER BY rev DESC LIMIT 1",
+            [mid],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(map_rusqlite)?;
+    let (body_json, body_text) = snap.unwrap_or_else(|| {
+        (
+            trackly_core::domain::im::EMPTY_DOC_JSON.to_string(),
+            String::new(),
+        )
+    });
+    let rows = attachments_of_docs_on(conn, &[(mid, body_json.as_str())])?;
+    let mut meta = conn
+        .prepare("SELECT content_hash, deleted_at_utc IS NOT NULL FROM attachments WHERE id = ?1")
+        .map_err(map_rusqlite)?;
+    let mut attachments = Vec::new();
+    let mut seen = Vec::new();
+    for a in rows {
+        let (hash, removed): (Option<String>, bool) = meta
+            .query_row([a.id], |r| Ok((Some(r.get(0)?), r.get(1)?)))
+            .map_err(map_rusqlite)?;
+        seen.push(a.id);
+        attachments.push(DeletedBodyAttachment {
+            id: a.id,
+            name: a.name,
+            mime: a.mime,
+            size_bytes: a.size_bytes,
+            content_hash: hash,
+            removed_by_edit: removed,
+        });
+    }
+    // Документ ссылается на файл, строки которого нет: показываем как недоступный.
+    for id in doc_attachment_ids(&body_json) {
+        if !seen.contains(&id) {
+            attachments.push(DeletedBodyAttachment {
+                id,
+                name: String::new(),
+                mime: String::new(),
+                size_bytes: 0,
+                content_hash: None,
+                removed_by_edit: false,
+            });
+        }
+    }
+    Ok(DeletedBody {
+        body_json,
+        body_text,
+        attachments,
+        created_at_utc: row.created_at_utc,
+        author_user_id: row.author_user_id,
+    })
 }
