@@ -27,6 +27,8 @@ mod chatmod_no_read_effect;
 mod chatmod_purge;
 #[path = "../chatmod_purge_delivery.rs"]
 mod chatmod_purge_delivery;
+#[path = "../chatmod_revisions.rs"]
+mod chatmod_revisions;
 #[path = "../graceful_shutdown_drain.rs"]
 mod graceful_shutdown_drain;
 #[path = "../im_author_role.rs"]
