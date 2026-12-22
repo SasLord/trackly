@@ -140,6 +140,11 @@ tokio-tungstenite = "0.29"
 name = "stand_ui_move"
 path = "tests/stand_ui_move.rs"
 
+# Стенд «Модерации чата» для остановки D-20 (фаза 52); только вручную: #[ignore].
+[[test]]
+name = "stand_moderation"
+path = "tests/stand_moderation.rs"
+
 # Нагрузочный тест D-24 (300 WS-клиентов, 50 000 сообщений); только вручную: #[ignore].
 [[test]]
 name = "chatmod_load"
