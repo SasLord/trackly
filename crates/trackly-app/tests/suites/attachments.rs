@@ -27,6 +27,8 @@ mod attachments_service;
 mod attachments_unavailable_root;
 #[path = "../backup_service.rs"]
 mod backup_service;
+#[path = "../chatmod_attachments.rs"]
+mod chatmod_attachments;
 #[path = "../im_attachments.rs"]
 mod im_attachments;
 #[path = "../im_draft_attachments.rs"]
