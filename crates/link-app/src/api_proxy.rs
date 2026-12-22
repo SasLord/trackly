@@ -20,6 +20,9 @@ pub const ADMIN_ATTACHMENTS: &[&str] = &[
     "attachments_purge",
 ];
 
+/// Маршруты модерации чата, открытые для Link (D-25).
+pub const CHATMOD_ALLOWED: &[&str] = &[];
+
 /// Допустимо ли имя маршрута: `^[a-z0-9_]+$` и разрешённый префикс.
 pub fn api_name_allowed(name: &str) -> bool {
     if name.is_empty()
@@ -142,34 +145,59 @@ pub async fn proxy_upload(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
 
-    /// Модерация чата (Фаза 52) в Link закрыта: префикс `chatmod_` не пропускается.
-    /// Имена повторяют контракт `CHATMOD_ROUTES` (link-app не зависит от trackly-app).
+    /// Исходник серверного контракта: link-app от trackly-app не зависит, поэтому паритет
+    /// сверяется по содержимому файла (D-25).
+    const SERVER_DTO: &str = include_str!("../../trackly-app/src/dto/chat_moderation.rs");
+
+    /// Имена из массива `CHATMOD_ROUTES` серверного файла.
+    fn server_chatmod_routes() -> Vec<&'static str> {
+        let from = SERVER_DTO
+            .split_once("pub const CHATMOD_ROUTES")
+            .expect("в серверном DTO нет CHATMOD_ROUTES")
+            .1;
+        let body = from
+            .split_once("= [")
+            .and_then(|(_, rest)| rest.split_once("];"))
+            .expect("не разобран массив CHATMOD_ROUTES")
+            .0;
+        body.split('"').skip(1).step_by(2).collect()
+    }
+
+    /// Набор прокси совпадает с серверным поимённо (множествами, не числом).
     #[test]
-    fn api_name_rejects_chatmod_routes() {
-        let names = [
-            "chatmod_mode_get",
-            "chatmod_mode_set",
-            "chatmod_log_list",
-            "chatmod_deleted_list",
-            "chatmod_deleted_show",
-            "chatmod_message_purge",
-            "chatmod_message_delete",
-            "chatmod_conversations_list",
-            "chatmod_conversation_open",
-            "chatmod_history",
-            "chatmod_message_info",
-            "chatmod_revisions",
-            "chatmod_file_download_log",
-            "chatmod_rooms_list",
-            "chatmod_people_search",
-            "chatmod_author_assign",
-            "chatmod_room_archive",
-            "chatmod_room_unarchive",
-        ];
-        assert_eq!(names.len(), 18);
-        for n in names {
+    fn chatmod_allowed_matches_server_routes() {
+        let server = server_chatmod_routes();
+        assert!(!server.is_empty(), "разбор серверного файла вернул пусто");
+        let server_set: BTreeSet<&str> = server.iter().copied().collect();
+        let ours: BTreeSet<&str> = CHATMOD_ALLOWED.iter().copied().collect();
+        assert_eq!(server_set.len(), server.len(), "дубли на сервере");
+        assert_eq!(ours.len(), CHATMOD_ALLOWED.len(), "дубли в прокси");
+        assert_eq!(ours, server_set);
+    }
+
+    #[test]
+    fn api_name_allows_every_server_chatmod_route() {
+        let server = server_chatmod_routes();
+        assert!(!server.is_empty());
+        for n in server {
+            assert!(api_name_allowed(n), "{n} должен проходить прокси");
+        }
+    }
+
+    /// Пропуск по точному имени, а не по префиксу `chatmod_`.
+    #[test]
+    fn api_name_rejects_other_chatmod_names() {
+        for n in [
+            "chatmod_unknown",
+            "chatmod_",
+            "chatmod_mode_set/..",
+            "chatmod_mode_get_x",
+            "CHATMOD_MODE_GET",
+        ] {
             assert!(!api_name_allowed(n), "{n} не должен проходить прокси");
         }
         assert!(api_name_allowed("im_sync"), "контроль: im_ проходит");
