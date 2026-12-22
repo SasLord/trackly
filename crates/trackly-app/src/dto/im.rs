@@ -572,6 +572,10 @@ pub struct ImMessageInfoDto {
     pub readers_more: bool,
     #[serde(default)]
     pub unread_more: bool,
+    /// Вызывающий - вышедший участник: данные заморожены на момент выхода, «Все прочитали»
+    /// о нём сказать нельзя (клиент пишет «Нет данных»).
+    #[serde(default)]
+    pub frozen: bool,
 }
 
 /// Поиск по сообщениям доступных читателю бесед (D-29).

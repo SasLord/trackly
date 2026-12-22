@@ -4,8 +4,9 @@
 use serde_json::Value;
 
 use trackly_app::dto::im::{
-    ImConversationDto, ImForwardedFromDto, ImLastMessageDto, ImMessageAttachmentDto, ImMessageDto,
-    ImPinnedMessageDto, ImReactionDto, ImReplyToDto,
+    ImConversationDto, ImForwardedFromDto, ImInfoReaderDto, ImLastMessageDto,
+    ImMessageAttachmentDto, ImMessageDto, ImMessageInfoDto, ImPinnedMessageDto, ImReactionDto,
+    ImReplyToDto,
 };
 
 const FIXTURE: &str = include_str!(concat!(
@@ -169,5 +170,23 @@ fn conversation_with_pinned_message_serializes_as_fixture() {
     assert_eq!(
         serde_json::to_value(conv).unwrap(),
         fixture()["conversation"]
+    );
+}
+
+#[test]
+fn message_info_frozen_serializes_as_fixture() {
+    let info = ImMessageInfoDto {
+        readers: vec![ImInfoReaderDto {
+            user_id: 2,
+            full_name: "Петров П.П.".into(),
+            read_at_utc: Some(1_700_000_100),
+            time_unknown: false,
+        }],
+        frozen: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        serde_json::to_value(info).unwrap(),
+        fixture()["messageInfoFrozen"]
     );
 }

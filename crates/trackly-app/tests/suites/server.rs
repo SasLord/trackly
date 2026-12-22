@@ -63,6 +63,8 @@ mod im_history;
 mod im_http;
 #[path = "../im_idempotent_send.rs"]
 mod im_idempotent_send;
+#[path = "../im_info_frozen.rs"]
+mod im_info_frozen;
 #[path = "../im_membership.rs"]
 mod im_membership;
 #[path = "../im_mentions.rs"]

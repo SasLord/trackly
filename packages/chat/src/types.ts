@@ -232,6 +232,8 @@ export interface ImMessageInfo {
   peerReadTimeUnknown?: boolean;
   readersMore?: boolean;
   unreadMore?: boolean;
+  /** Вышедший участник: данные заморожены на момент выхода. */
+  frozen?: boolean;
 }
 
 export interface ImSearchRequest {

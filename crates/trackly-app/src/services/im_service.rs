@@ -1911,7 +1911,10 @@ impl ImService {
                 return Err(not_found());
             }
             let conv_row = repo.conversation_row_on(&tx, conv)?.ok_or_else(not_found)?;
-            let mut out = ImMessageInfoDto::default();
+            let mut out = ImMessageInfoDto {
+                frozen: left.is_some(),
+                ..Default::default()
+            };
             // S-CR-04: вышедшему ответ заморожен на момент выхода - прочтения не позже
             // `left_at_utc`, без текущего состава («Ещё не прочитали» пусто).
             let frozen_at = m.left_at_utc.filter(|_| left.is_some());

@@ -217,5 +217,17 @@
     "unreadMentionCount": 0,
     "unreadReactionCount": 0,
     "lastRev": 0
+  },
+  "messageInfoFrozen": {
+    "readers": [
+      { "userId": 2, "fullName": "Петров П.П.", "readAtUtc": 1700000100, "timeUnknown": false }
+    ],
+    "unread": [],
+    "reactions": [],
+    "peerReadAtUtc": null,
+    "peerReadTimeUnknown": false,
+    "readersMore": false,
+    "unreadMore": false,
+    "frozen": true
   }
 }

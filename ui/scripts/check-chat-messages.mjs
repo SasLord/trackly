@@ -838,6 +838,7 @@ async function runCases(overrides) {
   parity('ImConversation', fx.conversation);
   parity('ImLastMessage', fx.conversation.lastMessage);
   parity('ImPinnedMessage', fx.conversation.pinnedMessage);
+  parity('ImMessageInfo', fx.messageInfoFrozen);
   reset();
   return bad;
 }
