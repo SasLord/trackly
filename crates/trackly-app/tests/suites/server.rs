@@ -11,10 +11,16 @@
 
 #[path = "../chat_ws_fanout.rs"]
 mod chat_ws_fanout;
+#[path = "../chatmod_admin_delete.rs"]
+mod chatmod_admin_delete;
 #[path = "../chatmod_mode.rs"]
 mod chatmod_mode;
 #[path = "../chatmod_mode_pairing.rs"]
 mod chatmod_mode_pairing;
+#[path = "../chatmod_purge.rs"]
+mod chatmod_purge;
+#[path = "../chatmod_purge_delivery.rs"]
+mod chatmod_purge_delivery;
 #[path = "../graceful_shutdown_drain.rs"]
 mod graceful_shutdown_drain;
 #[path = "../im_author_role.rs"]
