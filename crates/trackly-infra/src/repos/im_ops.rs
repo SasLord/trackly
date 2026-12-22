@@ -1183,6 +1183,25 @@ pub fn delete_message_on(
             changed: false,
         });
     }
+    delete_message_core_on(conn, conv, message_id, user_id, now)
+}
+
+/// Общее ядро удаления: снимок прежней версии, новый seq/rev, затирание тела, FTS,
+/// упоминания, реакции, закреп. Предусловия (беседа, вид, авторство или режим
+/// расследования, «ещё не удалено») проверяет вызывающая обёртка. `deleted_by` пишется
+/// в `deleted_by_user_id`: автор или администратор (Фаза 52, D-12).
+fn delete_message_core_on(
+    conn: &Connection,
+    conv: i64,
+    message_id: i64,
+    deleted_by: i64,
+    now: i64,
+) -> Result<DeleteOutcome, AppError> {
+    let repo = SqliteImRepository;
+    let not_found = || AppError::NotFound {
+        entity: "im_message",
+        id: message_id,
+    };
     repo.snapshot_message_revision_on(conn, message_id, now)?;
     let rev = repo.bump_last_seq_on(conn, conv)?;
     conn.execute(
@@ -1191,7 +1210,7 @@ pub fn delete_message_on(
         params![
             message_id,
             now,
-            user_id,
+            deleted_by,
             rev,
             trackly_core::domain::im::EMPTY_DOC_JSON
         ],
@@ -1217,6 +1236,38 @@ pub fn delete_message_on(
         .get_message_on(conn, message_id)?
         .ok_or_else(not_found)?;
     Ok(DeleteOutcome { row, changed: true })
+}
+
+/// ADM-03, D-12: удаление чужого (или любого) неудалённого текстового сообщения
+/// администратором в режиме расследования (режим проверяет сервис). Обычное мягкое
+/// удаление: `deleted_by_user_id` - администратор. Автор и право писать в беседу НЕ
+/// проверяются: работает в архивной комнате и в диалоге с отключённым собеседником.
+pub fn delete_message_as_admin_on(
+    conn: &Connection,
+    conv: i64,
+    message_id: i64,
+    admin_user_id: i64,
+    now: i64,
+) -> Result<DeleteOutcome, AppError> {
+    let repo = SqliteImRepository;
+    let not_found = || AppError::NotFound {
+        entity: "im_message",
+        id: message_id,
+    };
+    let row = repo
+        .get_message_on(conn, message_id)?
+        .ok_or_else(not_found)?;
+    // T-50-19: сообщение другой беседы неотличимо от несуществующего.
+    if row.conversation_id != conv {
+        return Err(not_found());
+    }
+    if row.kind != "text" {
+        return Err(AppError::Forbidden);
+    }
+    if row.deleted {
+        return Err(validation("message_id", "сообщение уже удалено"));
+    }
+    delete_message_core_on(conn, conv, message_id, admin_user_id, now)
 }
 
 /// Итог стирания сообщения навсегда.

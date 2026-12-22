@@ -425,3 +425,32 @@ fn purge_delivery_left_member_loses_frozen_snapshot() {
         .unwrap();
     assert_eq!(revs, 0);
 }
+
+#[test]
+fn admin_delete_marks_admin_as_deleter_in_archived_room() {
+    use trackly_infra::repos::im_ops::delete_message_as_admin_on;
+    let (c, _d) = world();
+    // архивная комната: право писать у участников нет, администратору оно не нужно
+    c.execute(
+        "UPDATE im_conversations SET archived_at_utc = ?1 WHERE id = 1",
+        [NOW],
+    )
+    .unwrap();
+    // сообщение 2 написал пользователь 1, удаляет пользователь 2 (не автор)
+    let out = delete_message_as_admin_on(&c, 1, 2, 2, NOW + 5).unwrap();
+    assert!(out.changed);
+    assert!(out.row.deleted);
+    let by: i64 = c
+        .query_row(
+            "SELECT deleted_by_user_id FROM im_messages WHERE id = 2",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(by, 2);
+    // повтор: сообщение уже удалено
+    assert!(delete_message_as_admin_on(&c, 1, 2, 2, NOW + 6).is_err());
+    // чужая беседа неотличима от несуществующего
+    let e = delete_message_as_admin_on(&c, 99, 3, 2, NOW + 7).unwrap_err();
+    assert!(matches!(e, trackly_core::error::AppError::NotFound { .. }));
+}

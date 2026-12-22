@@ -189,6 +189,8 @@ const OPS_MUTATORS: &[&str] = &[
     "mute_set_on",
     "edit_message_on",
     "delete_message_on",
+    "delete_message_as_admin_on",
+    "purge_message_on",
     "react_on",
     "reactions_seen_on",
     "pin_message_on",
@@ -1232,8 +1234,8 @@ fn mutation_edit_snapshot_after_the_write_is_red() {
 fn control_real_delete_message_on_is_green_and_ordered() {
     let s = normalize(&read(OPS));
     let from = s
-        .find("pub fn delete_message_on(")
-        .expect("delete_message_on");
+        .find("fn delete_message_core_on(")
+        .expect("delete_message_core_on");
     let body = &s[from..];
     let snap = body.find("snapshot_message_revision_on(").expect("снимок");
     let upd = body
@@ -1249,7 +1251,7 @@ fn mutation_delete_without_fts_delete_call_is_red() {
     let m = replace_once(&read(OPS), DELETE_FTS_CALL, "");
     let err = check_revisions(&with_real_ops(m)).expect_err("красный");
     assert!(
-        err.contains("D-07") && err.contains("delete_message_on"),
+        err.contains("D-07") && err.contains("delete_message_core_on"),
         "{err}"
     );
 }
@@ -1264,7 +1266,7 @@ fn mutation_delete_fts_before_the_write_is_red() {
     );
     let err = check_revisions(&with_real_ops(m)).expect_err("красный");
     assert!(
-        err.contains("D-07") && err.contains("delete_message_on"),
+        err.contains("D-07") && err.contains("delete_message_core_on"),
         "{err}"
     );
 }
@@ -1278,7 +1280,7 @@ fn mutation_delete_without_snapshot_is_red() {
     );
     let err = check_revisions(&with_real_ops(m)).expect_err("красный");
     assert!(
-        err.contains("delete_message_on") && err.contains("без снимка"),
+        err.contains("delete_message_core_on") && err.contains("без снимка"),
         "{err}"
     );
 }
