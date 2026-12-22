@@ -73,6 +73,8 @@ mod history_events_repo;
 mod im_client_state;
 #[path = "../im_deleted.rs"]
 mod im_deleted;
+#[path = "../im_foreign.rs"]
+mod im_foreign;
 #[path = "../im_history.rs"]
 mod im_history;
 #[path = "../im_message_ops.rs"]

@@ -1831,3 +1831,232 @@ impl SqliteImRepository {
         .map_err(map_rusqlite)
     }
 }
+
+/// Строка списка бесед расследования (Фаза 52, ADM-04): без текстов сообщений.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModConversationRow {
+    pub id: i64,
+    pub kind: String,
+    /// Название комнаты; у диалога `None` (название собирает сервис).
+    pub title: Option<String>,
+    pub archived: bool,
+    /// Администратор не действующий участник беседы.
+    pub foreign: bool,
+    /// Время последнего неудалённого текстового сообщения; тело не выбирается.
+    pub last_message_at_utc: Option<i64>,
+    /// Первые три участника по ФИО (без системной записи и удалённых).
+    pub participants: Vec<String>,
+    pub rest_count: i64,
+}
+
+/// Участник беседы для администратора.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModParticipantRow {
+    pub user_id: i64,
+    pub name: String,
+    pub role: String,
+    /// Состоит в беседе сейчас (не вышел и не исключён).
+    pub active: bool,
+}
+
+/// Сообщение чужой ленты: строка плюс признаки удаления. У удалённого `row.body_*` -
+/// последний живой снимок (D-04), а не пустая обёртка.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForeignMessageRow {
+    pub row: ImMessageRow,
+    pub deleted_at_utc: Option<i64>,
+    /// Удалил не автор сообщения.
+    pub deleted_by_admin: bool,
+}
+
+/// Подстрока поиска -> шаблон LIKE по свёрнутому тексту.
+fn like_of(query: &str) -> String {
+    let mut like = String::from("%");
+    for c in trackly_core::domain::im::fold_name(query).chars() {
+        if matches!(c, '\\' | '%' | '_') {
+            like.push('\\');
+        }
+        like.push(c);
+    }
+    like.push('%');
+    like
+}
+
+impl SqliteImRepository {
+    /// Все беседы (комнаты и диалоги) для расследования. Порядок: по последнему
+    /// сообщению (новые сверху), затем по id. Поиск - по названию комнаты и ФИО
+    /// участников, не по текстам. Только чтение. `total` - число подходящих бесед.
+    pub fn conversations_all_on(
+        &self,
+        conn: &Connection,
+        admin_id: i64,
+        query: Option<&str>,
+        offset: i64,
+        limit: i64,
+    ) -> Result<(Vec<ModConversationRow>, i64), AppError> {
+        let like = query.map(like_of);
+        let total: i64 = conn
+            .query_row(
+                &format!("SELECT COUNT(*) FROM im_conversations c WHERE {MOD_CONV_FILTER}"),
+                params![like, Option::<i64>::None],
+                |r| r.get(0),
+            )
+            .map_err(map_rusqlite)?;
+        let rows = self.mod_conv_rows_on(conn, admin_id, &like, None, offset.max(0), limit)?;
+        Ok((rows, total))
+    }
+
+    /// Сводка одной беседы в том же виде, что строка списка.
+    pub fn conversation_mod_row_on(
+        &self,
+        conn: &Connection,
+        admin_id: i64,
+        conversation_id: i64,
+    ) -> Result<Option<ModConversationRow>, AppError> {
+        Ok(self
+            .mod_conv_rows_on(conn, admin_id, &None, Some(conversation_id), 0, 1)?
+            .into_iter()
+            .next())
+    }
+
+    fn mod_conv_rows_on(
+        &self,
+        conn: &Connection,
+        admin_id: i64,
+        like: &Option<String>,
+        only_id: Option<i64>,
+        offset: i64,
+        limit: i64,
+    ) -> Result<Vec<ModConversationRow>, AppError> {
+        let mut st = conn
+            .prepare(&format!(
+                "SELECT c.id, c.kind, c.title, c.archived_at_utc IS NOT NULL, \
+                        NOT EXISTS (SELECT 1 FROM im_members am \
+                                     WHERE am.conversation_id = c.id AND am.user_id = ?3 \
+                                       AND am.left_at_utc IS NULL), \
+                        (SELECT MAX(m.created_at_utc) FROM im_messages m \
+                          WHERE m.conversation_id = c.id AND m.kind = 'text' \
+                            AND m.deleted_at_utc IS NULL AND m.purged_at_utc IS NULL) AS last_at \
+                   FROM im_conversations c WHERE {MOD_CONV_FILTER} \
+                  ORDER BY COALESCE(last_at, 0) DESC, c.id DESC LIMIT ?4 OFFSET ?5"
+            ))
+            .map_err(map_rusqlite)?;
+        let mut rows = st
+            .query_map(params![like, only_id, admin_id, limit, offset], |r| {
+                Ok(ModConversationRow {
+                    id: r.get(0)?,
+                    kind: r.get(1)?,
+                    title: r.get(2)?,
+                    archived: r.get(3)?,
+                    foreign: r.get(4)?,
+                    last_message_at_utc: r.get(5)?,
+                    participants: Vec::new(),
+                    rest_count: 0,
+                })
+            })
+            .map_err(map_rusqlite)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(map_rusqlite)?;
+        let mut names = conn
+            .prepare(
+                "SELECT u.full_name FROM im_members m JOIN users u ON u.id = m.user_id \
+                  WHERE m.conversation_id = ?1 AND m.left_at_utc IS NULL \
+                    AND u.is_system = 0 AND u.deleted_at_utc IS NULL \
+                  ORDER BY u.full_name, u.id",
+            )
+            .map_err(map_rusqlite)?;
+        for row in &mut rows {
+            let all = names
+                .query_map([row.id], |r| r.get::<_, String>(0))
+                .map_err(map_rusqlite)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(map_rusqlite)?;
+            row.rest_count = all.len().saturating_sub(3) as i64;
+            row.participants = all.into_iter().take(3).collect();
+        }
+        Ok(rows)
+    }
+
+    /// Полный состав беседы с признаком «состоит сейчас»; системная запись и удалённые
+    /// учётные записи не показываются.
+    pub fn mod_participants_on(
+        &self,
+        conn: &Connection,
+        conversation_id: i64,
+    ) -> Result<Vec<ModParticipantRow>, AppError> {
+        let mut st = conn
+            .prepare(
+                "SELECT m.user_id, u.full_name, m.role, m.left_at_utc IS NULL \
+                   FROM im_members m JOIN users u ON u.id = m.user_id \
+                  WHERE m.conversation_id = ?1 AND u.is_system = 0 AND u.deleted_at_utc IS NULL \
+                  ORDER BY m.left_at_utc IS NOT NULL, m.joined_at_utc, m.user_id",
+            )
+            .map_err(map_rusqlite)?;
+        let rows = st
+            .query_map([conversation_id], |r| {
+                Ok(ModParticipantRow {
+                    user_id: r.get(0)?,
+                    name: r.get(1)?,
+                    role: r.get(2)?,
+                    active: r.get(3)?,
+                })
+            })
+            .map_err(map_rusqlite)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(map_rusqlite)
+    }
+
+    /// Страница чужой истории: окно «всё» (`member_window(0, None)`), стёртые навсегда
+    /// исключены, прочтения не двигаются (записи нет вовсе). Удалённые отдаются телом из
+    /// последнего живого снимка (D-04). Признаки `(has_older, has_newer)` как у
+    /// `history_page_on`.
+    pub fn foreign_history_page_on(
+        &self,
+        conn: &Connection,
+        conversation_id: i64,
+        pointer: HistoryPointer,
+        limit: i64,
+    ) -> Result<(Vec<ForeignMessageRow>, bool, bool), AppError> {
+        let w = trackly_core::domain::im::member_window(0, None);
+        let (rows, older, newer) =
+            self.history_page_on(conn, conversation_id, &w, pointer, limit)?;
+        let mut meta = conn
+            .prepare("SELECT deleted_at_utc, deleted_by_user_id FROM im_messages WHERE id = ?1")
+            .map_err(map_rusqlite)?;
+        let mut snap = conn
+            .prepare(
+                "SELECT body_json, body_text FROM im_message_revisions \
+                  WHERE message_id = ?1 AND deleted = 0 ORDER BY rev DESC LIMIT 1",
+            )
+            .map_err(map_rusqlite)?;
+        let mut out = Vec::with_capacity(rows.len());
+        for mut row in rows {
+            let (mut deleted_at, mut by_admin) = (None, false);
+            if row.deleted && row.kind == "text" {
+                let (at, by): (Option<i64>, Option<i64>) = meta
+                    .query_row([row.id], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .map_err(map_rusqlite)?;
+                deleted_at = at;
+                by_admin = matches!((by, row.author_user_id), (Some(b), Some(a)) if b != a);
+                let s: Option<(String, String)> = snap
+                    .query_row([row.id], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .optional()
+                    .map_err(map_rusqlite)?;
+                let (j, t) = s.unwrap_or_else(|| (EMPTY_DOC_JSON.to_string(), String::new()));
+                row.body_json = j;
+                row.body_text = t;
+            }
+            out.push(ForeignMessageRow {
+                row,
+                deleted_at_utc: deleted_at,
+                deleted_by_admin: by_admin,
+            });
+        }
+        Ok((out, older, newer))
+    }
+}
+
+/// Общий фильтр списка бесед расследования: ?1 - шаблон LIKE или NULL, ?2 - один id или NULL.
+const MOD_CONV_FILTER: &str = "(?2 IS NULL OR c.id = ?2) AND (?1 IS NULL \
+    OR tr_fold(c.title) LIKE ?1 ESCAPE '\\' \
+    OR EXISTS (SELECT 1 FROM im_members mm JOIN users uu ON uu.id = mm.user_id \
+                WHERE mm.conversation_id = c.id AND tr_fold(uu.full_name) LIKE ?1 ESCAPE '\\'))";
