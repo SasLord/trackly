@@ -1,0 +1,26 @@
+{
+  "_comment": "Допустимые значения для эвристического аудита приватности. Только вымышленные имена и документационные значения. Реальные данные сюда НЕ вносить.",
+  "fictional_fio": [
+    "Иванов И.И.",
+    "Петров П.П.",
+    "Сидорова А.В.",
+    "Сидоров С.С.",
+    "Образцов О.О."
+  ],
+  "allowed_domain": "example.local",
+  "doc_domains": ["example.com", "example.org", "example.net"],
+  "domain_suffixes": ["local", "lan", "corp", "test", "internal", "ru", "com", "net", "org", "su", "io", "app", "dev", "rs", "info", "biz"],
+  "file_extensions": [
+    "rs", "ts", "js", "mjs", "cjs", "json", "md", "svelte", "scss", "css", "html", "toml", "yml", "yaml", "txt", "sql", "sh", "lock", "png", "svg", "rcgen", "cfg", "ini", "xml", "ps1", "bat", "cmd", "nsi", "nsh", "tsx", "jsx", "map", "pem", "csv", "log", "db"
+  ],
+  "git_markers": ["commit", "коммит", "sha", "git", "ревизия", "ревизии", "hash", "хэш", "хеш"],
+  "public_hosts": [
+    "github.com", "docs.rs", "crates.io", "npmjs.com", "www.npmjs.com", "tauri.app", "v2.tauri.app",
+    "svelte.dev", "rust-lang.org", "doc.rust-lang.org", "developer.mozilla.org", "microsoft.com",
+    "learn.microsoft.com", "w3.org", "www.w3.org", "ietf.org", "datatracker.ietf.org", "rfc-editor.org",
+    "nodejs.org", "pnpm.io", "sqlite.org", "www.sqlite.org", "twemoji.twitter.com", "githubusercontent.com",
+    "raw.githubusercontent.com", "gitlab.com", "stackoverflow.com", "wikipedia.org", "en.wikipedia.org",
+    "ru.wikipedia.org", "openssl.org", "mozilla.org", "google.com", "apple.com", "developer.apple.com",
+    "anthropic.com", "claude.com", "code.claude.com", "docs.github.com", "ldap.com", "samba.org"
+  ]
+}
