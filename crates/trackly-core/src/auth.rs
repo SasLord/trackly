@@ -98,6 +98,8 @@ pub enum Action {
     ManageUsers,
     /// Изменение глобальных настроек приложения. Admin only.
     ManageSettings,
+    /// Модерация чатов (режим расследования, журнал, удаление). Admin only.
+    ModerateChat,
     /// Создание, изменение, удаление устройств. Admin | Manager.
     MutateDevices,
     /// Создание, изменение, удаление актов приёма-передачи. Admin | Manager.
@@ -146,6 +148,7 @@ pub enum Action {
 /// |--------------------|-------|---------|----------|
 /// | ManageUsers        | ✓     | ✗       | ✗        |
 /// | ManageSettings     | ✓     | ✗       | ✗        |
+/// | ModerateChat       | ✓     | ✗       | ✗        |
 /// | MutateDevices      | ✓     | ✓       | ✗        |
 /// | MutateActs         | ✓     | ✓       | ✗        |
 /// | MutateCartridges   | ✓     | ✓       | ✗        |
@@ -168,6 +171,7 @@ pub fn authorize(identity: &Identity, action: &Action) -> Result<(), AppError> {
         // Pitfall 3 and `authorize_manager_mutate_places_forbidden`.
         Action::ManageUsers
         | Action::ManageSettings
+        | Action::ModerateChat
         | Action::MutatePlaces
         | Action::ManageGroupTypes => {
             matches!(identity.role, Role::Admin)
@@ -260,6 +264,23 @@ mod tests {
             role: Role::Admin,
         };
         assert!(authorize(&id, &Action::ManageUsers).is_ok());
+    }
+
+    #[test]
+    fn authorize_moderate_chat_admin_only() {
+        let mk = |role| Identity {
+            user_id: Some(1),
+            role,
+        };
+        assert!(authorize(&mk(Role::Admin), &Action::ModerateChat).is_ok());
+        assert!(matches!(
+            authorize(&mk(Role::Manager), &Action::ModerateChat),
+            Err(AppError::Forbidden)
+        ));
+        assert!(matches!(
+            authorize(&mk(Role::Employee), &Action::ModerateChat),
+            Err(AppError::Forbidden)
+        ));
     }
 
     // authorize — Manager denials

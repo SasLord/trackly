@@ -104,6 +104,11 @@ pub enum AppError {
     #[error("write queue busy (5s timeout)")]
     WriteQueueBusy,
 
+    /// Режим расследования чата выключен (Phase 52, D-01). Отдельный вариант
+    /// (HTTP 409), чтобы клиент не путал его с 403 «Недостаточно прав».
+    #[error("investigation mode is off")]
+    InvestigationOff,
+
     /// Файл БД создан более новой версией бинаря, чем текущая.
     #[error("database from newer version: binary={binary}, file={file}")]
     DatabaseFromNewerVersion {
@@ -208,6 +213,7 @@ impl AppError {
             Self::Conflict { .. } => "CONFLICT",
             Self::OptimisticLockMismatch { .. } => "OPTIMISTIC_LOCK_MISMATCH",
             Self::WriteQueueBusy => "WRITE_QUEUE_BUSY",
+            Self::InvestigationOff => "INVESTIGATION_OFF",
             Self::DatabaseFromNewerVersion { .. } => "DATABASE_FROM_NEWER_VERSION",
             Self::Validation { .. } => "VALIDATION",
             Self::Unauthorized => "UNAUTHORIZED",
@@ -237,6 +243,7 @@ impl AppError {
                 "actual": actual,
             }),
             Self::WriteQueueBusy => json!({}),
+            Self::InvestigationOff => json!({}),
             Self::DatabaseFromNewerVersion { binary, file } => {
                 json!({ "binary": binary, "file": file })
             }
@@ -339,6 +346,7 @@ mod tests {
             "OPTIMISTIC_LOCK_MISMATCH"
         );
         assert_eq!(AppError::WriteQueueBusy.code(), "WRITE_QUEUE_BUSY");
+        assert_eq!(AppError::InvestigationOff.code(), "INVESTIGATION_OFF");
         assert_eq!(
             AppError::DatabaseFromNewerVersion {
                 binary: 12,
@@ -435,6 +443,13 @@ mod tests {
         let v = ser(&AppError::WriteQueueBusy);
         assert_eq!(v["code"], "WRITE_QUEUE_BUSY");
         assert!(v["details"].is_object());
+        assert_eq!(v["details"].as_object().expect("obj").len(), 0);
+    }
+
+    #[test]
+    fn serialize_investigation_off_empty_details() {
+        let v = ser(&AppError::InvestigationOff);
+        assert_eq!(v["code"], "INVESTIGATION_OFF");
         assert_eq!(v["details"].as_object().expect("obj").len(), 0);
     }
 

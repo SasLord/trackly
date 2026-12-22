@@ -3,7 +3,7 @@
 //!
 //! HTTP-маппинг:
 //! - NotFound → 404
-//! - Conflict / OptimisticLockMismatch / AlreadyInGroup → 409
+//! - Conflict / OptimisticLockMismatch / AlreadyInGroup / InvestigationOff → 409
 //! - WriteQueueBusy / ServiceUnavailable → 503
 //! - DatabaseFromNewerVersion / Internal → 500
 //! - Validation → 400
@@ -35,6 +35,7 @@ impl IntoResponse for AppErrorResponse {
             AppError::AlreadyInGroup { .. } => StatusCode::CONFLICT,
             AppError::OptimisticLockMismatch { .. } => StatusCode::CONFLICT,
             AppError::WriteQueueBusy => StatusCode::SERVICE_UNAVAILABLE,
+            AppError::InvestigationOff => StatusCode::CONFLICT,
             AppError::DatabaseFromNewerVersion { .. } => StatusCode::INTERNAL_SERVER_ERROR,
             AppError::Validation { .. } => StatusCode::BAD_REQUEST,
             AppError::Unauthorized => StatusCode::UNAUTHORIZED,

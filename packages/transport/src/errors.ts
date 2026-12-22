@@ -35,6 +35,18 @@ export function isAlreadyInGroup(e: unknown): e is AppError & { details: Already
   );
 }
 
+/// Код отказа «режим расследования выключен» (HTTP 409, не 403): общий
+/// обработчик «Недостаточно прав» на него не срабатывает.
+export const INVESTIGATION_OFF = 'INVESTIGATION_OFF';
+
+export function isInvestigationOff(e: unknown): boolean {
+  return (
+    e !== null &&
+    typeof e === 'object' &&
+    (e as Record<string, unknown>).code === INVESTIGATION_OFF
+  );
+}
+
 export function parseAppError(e: unknown): AppError {
   if (
     e !== null &&

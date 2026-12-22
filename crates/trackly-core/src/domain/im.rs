@@ -183,6 +183,10 @@ pub enum ImSystemEvent {
     AuthorTransferred,
     RoomArchived,
     MessagePinned,
+    /// Администратор назначил Автора (Phase 52, D-15).
+    AuthorAssignedByAdmin,
+    /// Комната возвращена из архива (Phase 52, D-16).
+    RoomUnarchived,
 }
 
 impl ImSystemEvent {
@@ -197,6 +201,8 @@ impl ImSystemEvent {
             Self::AuthorTransferred => "author_transferred",
             Self::RoomArchived => "room_archived",
             Self::MessagePinned => "message_pinned",
+            Self::AuthorAssignedByAdmin => "author_assigned_by_admin",
+            Self::RoomUnarchived => "room_unarchived",
         }
     }
 }
@@ -213,6 +219,8 @@ pub fn system_text(event: ImSystemEvent, title: &str, name: &str) -> String {
         ImSystemEvent::AuthorTransferred => format!("Роль Автора передана: {name}"),
         ImSystemEvent::RoomArchived => "Комната перенесена в архив".to_string(),
         ImSystemEvent::MessagePinned => format!("Закреплено сообщение: {name}"),
+        ImSystemEvent::AuthorAssignedByAdmin => format!("Администратор назначил Автора: {name}"),
+        ImSystemEvent::RoomUnarchived => "Комната возвращена из архива".to_string(),
     }
 }
 
@@ -555,6 +563,21 @@ mod tests {
         assert_eq!(pick_successor(&[(7, 100), (5, 100), (9, 50)]), Some(9));
         assert_eq!(pick_successor(&[(7, 100), (5, 100)]), Some(5));
         assert_eq!(pick_successor(&[]), None);
+    }
+
+    #[test]
+    fn system_text_phase52_events() {
+        use ImSystemEvent::*;
+        assert_eq!(AuthorAssignedByAdmin.code(), "author_assigned_by_admin");
+        assert_eq!(RoomUnarchived.code(), "room_unarchived");
+        assert_eq!(
+            system_text(AuthorAssignedByAdmin, "", "Сидорова А.В."),
+            "Администратор назначил Автора: Сидорова А.В."
+        );
+        assert_eq!(
+            system_text(RoomUnarchived, "", ""),
+            "Комната возвращена из архива"
+        );
     }
 
     #[test]
