@@ -1593,7 +1593,7 @@ Nyquist-покрытия; тройное дублирование предика
 ## Session Continuity
 
 Last session: 2026-12-22T05:09:59.139Z
-Stopped at: Completed 52-25-PLAN.md
+Stopped at: Completed 52-38-PLAN.md
 Resume file: .planning/phases/52-uat-windows/52-UI-SPEC.md
 
 None
