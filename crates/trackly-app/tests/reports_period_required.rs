@@ -182,6 +182,18 @@ fn minimal_ctx() -> (AppCtx, TempDir) {
             std::env::temp_dir().join("trackly-link-builds-unused"),
         ),
     );
+    let chatmod = std::sync::Arc::new(
+        trackly_app::services::im_moderation_service::ImModerationService::new(
+            writer.clone(),
+            readers.clone(),
+            std::sync::Arc::new(
+                trackly_app::services::attachment_store::AttachmentStore::new(
+                    std::env::temp_dir().join("trackly-chatmod-unused"),
+                ),
+            ),
+            clock.clone(),
+        ),
+    );
     let ctx = AppCtx {
         writer,
         readers,
@@ -198,6 +210,7 @@ fn minimal_ctx() -> (AppCtx, TempDir) {
         link,
         link_builds,
         im,
+        chatmod,
         paths: paths_arc,
         org_db,
         reports,

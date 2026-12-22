@@ -30,7 +30,33 @@ const SERVICE: &str = "src/services/im_service.rs";
 /// Вердикт обязан быть у КАЖДОГО владельца writer.execute, включая системные функции
 /// без caller (close_key, sweep, restore_unpaired: публикация false).
 const SERVICE_MOD: &str = "src/services/im_moderation_service.rs";
-const VERDICTS_MOD: &[(&str, bool, &str)] = &[];
+const VERDICTS_MOD: &[(&str, bool, &str)] = &[
+    (
+        "mode_enable",
+        false,
+        "режим расследования: запись mode_on в журнал, сигнала мессенджера нет",
+    ),
+    (
+        "mode_disable",
+        false,
+        "выключение режима: запись mode_off в журнал, сигнала мессенджера нет",
+    ),
+    (
+        "close_key",
+        false,
+        "системный вызов без caller: закрытие режима при выходе или потере роли, сигнала нет",
+    ),
+    (
+        "sweep",
+        false,
+        "системный вызов без caller: закрытие просроченных режимов записью timeout, сигнала нет",
+    ),
+    (
+        "restore_unpaired",
+        false,
+        "системный вызов без caller: парность журнала при старте (restart), сигнала нет",
+    ),
+];
 /// Сколько функций модерации публикуют; поднимается планами 07 и 17.
 const PUBLISHING_MOD: usize = 0;
 const REPO: &str = "../trackly-infra/src/repos/im_sqlite.rs";

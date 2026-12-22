@@ -158,9 +158,21 @@ pub struct AppCtx {
     pub link_builds: Arc<crate::services::link_build_service::LinkBuildService>,
     /// Ядро мессенджера: send/sync/состав беседы (Phase 43).
     pub im: Arc<crate::services::im_service::ImService>,
+    /// Модерация чата: режим расследования и журнал (Phase 52, ADM-04).
+    pub chatmod: Arc<crate::services::im_moderation_service::ImModerationService>,
 }
 
 impl AppCtx {
+    /// Подменяет сервис модерации после сборки (управляемые часы и срок в тестах и на стенде).
+    #[doc(hidden)]
+    pub fn with_chatmod(
+        mut self,
+        svc: Arc<crate::services::im_moderation_service::ImModerationService>,
+    ) -> Self {
+        self.chatmod = svc;
+        self
+    }
+
     /// TLS-сведения запущенного сервера (`None`, если сервер остановлен).
     ///
     /// Читатель для выпуска кода-приглашения Link: без повторного чтения TLS с диска.
@@ -360,6 +372,14 @@ impl AppCtx {
                 "attachments directory unavailable at startup: {e}"
             );
         }
+        let chatmod = Arc::new(
+            crate::services::im_moderation_service::ImModerationService::new(
+                writer.clone(),
+                readers.clone(),
+                attachment_store.clone(),
+                clock.clone(),
+            ),
+        );
         let attachments = Arc::new(
             AttachmentService::new(
                 writer.clone(),
@@ -650,6 +670,7 @@ impl AppCtx {
             link,
             link_builds,
             im,
+            chatmod,
         })
     }
 }

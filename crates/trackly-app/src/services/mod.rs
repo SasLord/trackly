@@ -13,7 +13,7 @@ pub mod act_service;
 pub(crate) mod attachment_admin;
 pub mod attachment_media;
 pub mod attachment_service;
-pub(crate) mod attachment_store;
+pub mod attachment_store;
 pub mod auth;
 pub mod backup_service;
 pub mod cartridge_service;
