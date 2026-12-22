@@ -30,6 +30,7 @@ pub mod group_type_service;
 pub(crate) mod history_events;
 pub mod history_service;
 pub mod im_hub;
+pub mod im_moderation_service;
 pub mod im_service;
 pub mod link_build_frame;
 pub mod link_build_service;

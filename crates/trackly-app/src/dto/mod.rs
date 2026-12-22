@@ -11,6 +11,7 @@ pub mod attachment;
 pub mod auth;
 pub mod cartridge;
 pub mod chat;
+pub mod chat_moderation;
 pub mod device;
 pub mod device_status;
 pub mod device_type;
