@@ -59,6 +59,35 @@ pub struct ImRevisionRow {
     pub edited_at_utc: Option<i64>,
 }
 
+/// Вложение версии правки; `removed_by_edit` - файл есть в более ранней версии и
+/// отсутствует в следующей за ней (его убрала эта правка).
+#[derive(Debug, Clone)]
+pub struct RevisionAttachment {
+    pub row: super::im_ops::MessageAttachmentRow,
+    pub removed_by_edit: bool,
+}
+
+/// Одна версия сообщения в истории правок.
+#[derive(Debug, Clone)]
+pub struct RevisionVersion {
+    /// Время версии: `edited_at_utc`, у исходного текста - `created_at_utc`.
+    pub at_utc: i64,
+    pub original: bool,
+    pub body_json: String,
+    pub body_text: String,
+    pub attachments: Vec<RevisionAttachment>,
+    /// Id файлов документа версии, строки которых в таблице уже нет.
+    pub missing_attachment_ids: Vec<i64>,
+}
+
+/// История правок сообщения: версии от новой к исходной.
+#[derive(Debug, Clone)]
+pub struct MessageRevisions {
+    pub created_at_utc: i64,
+    pub author_user_id: Option<i64>,
+    pub versions: Vec<RevisionVersion>,
+}
+
 /// Строка участника.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImMemberRow {
@@ -2003,6 +2032,92 @@ impl SqliteImRepository {
             })
             .map_err(map_rusqlite)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(map_rusqlite)
+    }
+
+    /// История правок сообщения чужой беседы (только чтение, ADM-05). Снимок делается на
+    /// каждый бамп `rev` (правка, реакция, закреп), поэтому версии дедуплицируются по
+    /// `edited_at_utc`: в группе остаётся последний снимок, у неудалённого сообщения -
+    /// сама строка. `NULL` = исходный текст со временем `created_at_utc`. Удалённое
+    /// сообщение отдаёт только живые снимки. Чужая беседа и стёртое навсегда - `NotFound`.
+    pub fn revisions_for_on(
+        &self,
+        conn: &Connection,
+        conv: i64,
+        mid: i64,
+    ) -> Result<MessageRevisions, AppError> {
+        let not_found = || AppError::NotFound {
+            entity: "im_message",
+            id: mid,
+        };
+        let row = self.get_message_on(conn, mid)?.ok_or_else(not_found)?;
+        if row.conversation_id != conv || row.kind != "text" || row.purged {
+            return Err(not_found());
+        }
+        // (ключ группы, тело) от новой к старой; первый встреченный ключ побеждает.
+        let mut cands: Vec<(Option<i64>, String, String)> = Vec::new();
+        if !row.deleted {
+            cands.push((
+                row.edited_at_utc,
+                row.body_json.clone(),
+                row.body_text.clone(),
+            ));
+        }
+        let mut st = conn
+            .prepare(
+                "SELECT edited_at_utc, body_json, body_text FROM im_message_revisions \
+                 WHERE message_id = ?1 AND deleted = 0 ORDER BY rev DESC",
+            )
+            .map_err(map_rusqlite)?;
+        let snaps = st
+            .query_map([mid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .map_err(map_rusqlite)?;
+        for s in snaps {
+            cands.push(s.map_err(map_rusqlite)?);
+        }
+        let mut seen: Vec<Option<i64>> = Vec::new();
+        let mut uniq: Vec<(Option<i64>, String, String)> = Vec::new();
+        for c in cands {
+            if !seen.contains(&c.0) {
+                seen.push(c.0);
+                uniq.push(c);
+            }
+        }
+        uniq.sort_by_key(|c| std::cmp::Reverse(c.0.unwrap_or(i64::MIN)));
+        let id_sets: Vec<Vec<i64>> = uniq
+            .iter()
+            .map(|c| super::im_ops::doc_attachment_ids(&c.1))
+            .collect();
+        let mut versions = Vec::with_capacity(uniq.len());
+        for (i, (edited, body_json, body_text)) in uniq.iter().enumerate() {
+            let rows = super::im_ops::attachments_of_docs_on(conn, &[(mid, body_json.as_str())])?;
+            // Версия новее (индекс i - 1): файл, которого в ней нет, убран той правкой.
+            let newer = i.checked_sub(1).map(|n| &id_sets[n]);
+            let missing_attachment_ids = id_sets[i]
+                .iter()
+                .copied()
+                .filter(|id| !rows.iter().any(|r| r.id == *id))
+                .collect();
+            let attachments = rows
+                .into_iter()
+                .map(|r| RevisionAttachment {
+                    removed_by_edit: newer.is_some_and(|n| !n.contains(&r.id)),
+                    row: r,
+                })
+                .collect();
+            versions.push(RevisionVersion {
+                at_utc: edited.unwrap_or(row.created_at_utc),
+                original: edited.is_none(),
+                body_json: body_json.clone(),
+                body_text: body_text.clone(),
+                attachments,
+                missing_attachment_ids,
+            });
+        }
+        Ok(MessageRevisions {
+            created_at_utc: row.created_at_utc,
+            author_user_id: row.author_user_id,
+            versions,
+        })
     }
 
     /// Страница чужой истории: окно «всё» (`member_window(0, None)`), стёртые навсегда

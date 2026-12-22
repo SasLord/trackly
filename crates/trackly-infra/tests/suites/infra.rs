@@ -93,6 +93,8 @@ mod im_ops;
 mod im_purge;
 #[path = "../im_repo.rs"]
 mod im_repo;
+#[path = "../im_revisions.rs"]
+mod im_revisions;
 #[path = "../im_search.rs"]
 mod im_search;
 #[path = "../link_migration.rs"]

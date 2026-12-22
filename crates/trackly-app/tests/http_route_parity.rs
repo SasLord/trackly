@@ -464,6 +464,10 @@ const ROUTE_WITHOUT_CMD: &[Verdict] = &[
         name: "chatmod_message_info",
         reason: "ВРЕМЕННО: команда Tauri chatmod_* появится в плане 52-18; запись удаляет план 52-18",
     },
+    Verdict {
+        name: "chatmod_revisions",
+        reason: "ВРЕМЕННО: команда Tauri chatmod_* появится в плане 52-18; запись удаляет план 52-18",
+    },
 ];
 
 /// Нижние границы: защита от «регулярка перестала совпадать → инвентарь пуст

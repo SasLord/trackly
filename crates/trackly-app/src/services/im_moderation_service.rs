@@ -35,7 +35,8 @@ use crate::dto::chat_moderation::{
     ModConversationOpenRequestDto, ModConversationOpenResponseDto, ModConversationRowDto,
     ModConversationsListRequestDto, ModConversationsListResponseDto, ModHistoryRequestDto,
     ModHistoryResponseDto, ModLogListRequestDto, ModLogListResponseDto, ModLogRowDto,
-    ModMessageInfoResponseDto, ModParticipantDto, ModReadRowDto, ModeStateDto, VIA_DESKTOP,
+    ModMessageInfoResponseDto, ModParticipantDto, ModReadRowDto, ModRevisionDto,
+    ModRevisionsResponseDto, ModeStateDto, VIA_DESKTOP,
 };
 
 /// Срок бездействия режима, секунды (D-01). Единственный источник срока в продакшене.
@@ -1292,6 +1293,101 @@ impl ImModerationService {
         })
         .await
         .map_err(|e| join_err("message_info", e))?
+    }
+
+    /// ADM-05, D-06: история правок сообщения чужой беседы. Только в режиме; открытие
+    /// пишет одну запись `revisions_open` (беседа, время и автор сообщения, без текста,
+    /// D-08) в той же транзакции. Версии дедуплицированы по времени правки, вложения
+    /// каждой версии берутся из её снимка, убранные правкой помечены.
+    pub async fn revisions(
+        &self,
+        caller: &Identity,
+        key: ModKey,
+        req: &MessageRefDto,
+    ) -> Result<ModRevisionsResponseDto, AppError> {
+        authorize(caller, &Action::ModerateChat)?;
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let who = caller.clone();
+        let (conv, mid) = (req.conversation_id, req.message_id);
+        let repo = self.repo.clone();
+        let registry = self.registry.clone();
+        let store = self.store.clone();
+        let now = self.clock.unix_seconds();
+        self.writer
+            .execute(move |conn| {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                im_ops::require_active_caller_on(&tx, user_id)?;
+                let st = registry.require_mode(&who, &key, Touch::Yes, now)?;
+                let data = SqliteImRepository.revisions_for_on(&tx, conv, mid)?;
+                let ids: Vec<i64> = data
+                    .versions
+                    .iter()
+                    .flat_map(|v| v.attachments.iter().map(|a| a.row.id))
+                    .collect();
+                let state = im_ops::attachment_state_on(&tx, &ids)?;
+                repo.insert_on(
+                    &tx,
+                    &NewModLogEntry {
+                        at_utc: now,
+                        actor_user_id: Some(user_id),
+                        via: st.via.as_str().to_string(),
+                        action: "revisions_open".to_string(),
+                        conversation_id: Some(conv),
+                        mode_id: Some(st.mode_id.clone()),
+                        detail_json: Some(json!({
+                            "msg_created_at": data.created_at_utc,
+                            "msg_author_user_id": data.author_user_id,
+                        })),
+                    },
+                )?;
+                tx.commit().map_err(map_rusqlite)?;
+                let revisions = data
+                    .versions
+                    .into_iter()
+                    .map(|v| {
+                        let mut attachments: Vec<ModAttachmentDto> = v
+                            .attachments
+                            .into_iter()
+                            .map(|a| {
+                                let hash = state.get(&a.row.id).map(|s| s.0.clone());
+                                let on_disk = hash
+                                    .as_deref()
+                                    .and_then(|h| store.blob_path(h).ok())
+                                    .is_some_and(|p| p.is_file());
+                                ModAttachmentDto {
+                                    id: a.row.id,
+                                    name: a.row.name,
+                                    mime: a.row.mime,
+                                    size: a.row.size_bytes,
+                                    unavailable: !on_disk,
+                                    removed_by_edit: a.removed_by_edit,
+                                }
+                            })
+                            .collect();
+                        attachments.extend(v.missing_attachment_ids.into_iter().map(|id| {
+                            ModAttachmentDto {
+                                id,
+                                name: String::new(),
+                                mime: String::new(),
+                                size: 0,
+                                unavailable: true,
+                                removed_by_edit: false,
+                            }
+                        }));
+                        ModRevisionDto {
+                            at_utc: v.at_utc,
+                            original: v.original,
+                            body_json: v.body_json,
+                            body_text: v.body_text,
+                            attachments,
+                        }
+                    })
+                    .collect();
+                Ok(ModRevisionsResponseDto { revisions })
+            })
+            .await
     }
 
     /// Закрытие режима по ключу системой: выход, потеря роли, отключение учётной записи

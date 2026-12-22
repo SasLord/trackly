@@ -15,7 +15,7 @@ use crate::dto::chat_moderation::{
     ModActionResponseDto, ModConversationOpenRequestDto, ModConversationOpenResponseDto,
     ModConversationsListRequestDto, ModConversationsListResponseDto, ModHistoryRequestDto,
     ModHistoryResponseDto, ModLogListRequestDto, ModLogListResponseDto, ModMessageInfoResponseDto,
-    ModeSetRequestDto, ModeStateDto,
+    ModRevisionsResponseDto, ModeSetRequestDto, ModeStateDto,
 };
 use crate::error_axum::AppErrorResponse;
 use crate::http::auth::session_identity;
@@ -137,6 +137,16 @@ pub async fn handler_message_info(
     Ok(Json(ctx.chatmod.message_info(&who, key, &p).await?))
 }
 
+pub async fn handler_revisions(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<MessageRefDto>,
+) -> Result<Json<ModRevisionsResponseDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    let key = session_key(&session)?;
+    Ok(Json(ctx.chatmod.revisions(&who, key, &p).await?))
+}
+
 pub fn router() -> Router<AppCtx> {
     Router::new()
         .route("/api/v1/chatmod_mode_get", post(handler_mode_get))
@@ -154,6 +164,7 @@ pub fn router() -> Router<AppCtx> {
         )
         .route("/api/v1/chatmod_history", post(handler_history))
         .route("/api/v1/chatmod_message_info", post(handler_message_info))
+        .route("/api/v1/chatmod_revisions", post(handler_revisions))
         .route("/api/v1/chatmod_message_purge", post(handler_message_purge))
         .route(
             "/api/v1/chatmod_message_delete",

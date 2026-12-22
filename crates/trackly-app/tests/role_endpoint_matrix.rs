@@ -7943,6 +7943,10 @@ async fn chatmod_foreign_read_role_matrix(name: &'static str) {
         "chatmod_conversation_open" | "chatmod_history" => {
             (json!({ "conversationId": conv }), "messages")
         }
+        "chatmod_revisions" => (
+            json!({ "conversationId": conv, "messageId": mid }),
+            "revisions",
+        ),
         _ => (json!({ "conversationId": conv, "messageId": mid }), "reads"),
     };
     let (status, _) = post_with_cookie_json(
@@ -8034,4 +8038,14 @@ async fn chatmod_message_info_role_matrix() {
     )
     .await
     .expect("chatmod_message_info_role_matrix exceeded 60s");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn chatmod_revisions_role_matrix() {
+    tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        chatmod_foreign_read_role_matrix("chatmod_revisions"),
+    )
+    .await
+    .expect("chatmod_revisions_role_matrix exceeded 60s");
 }
