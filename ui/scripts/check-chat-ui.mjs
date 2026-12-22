@@ -1680,7 +1680,7 @@ function selftest(files) {
       expect: 'C17',
       make: swapText(
         `${CHAT}RequestChat.svelte`,
-        '<ChatPendingMessage item={p} {onRetry} {onToDraft} />',
+        '<ChatPendingMessage item={p} {canPost} {onRetry} {onToDraft} />',
         '',
       ),
     },
