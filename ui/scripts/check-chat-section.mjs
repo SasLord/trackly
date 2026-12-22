@@ -124,6 +124,10 @@ function check(w) {
     ]) {
       if (!/'\/chat':[^\n]*ChatScreen/.test(b))
         v.push(`[S1] '/chat' не ведёт на ChatScreen в ${name}`);
+      // CHT-11: в наборе персонала (его получает десктоп) безусловной регистрации '/chat' нет.
+      // employeeRoutes выбирается по роли employee и в десктопе недостижим (комментарий в routes.ts).
+      if (name === 'routes' && !/'\/chat':\s*isTauri\s*\?/.test(b))
+        v.push(`[S6] '/chat' в ${name} без гарда isTauri (раздел скрыт в десктопе)`);
     }
   }
   // S2
@@ -266,6 +270,16 @@ function selftest() {
     [
       'убран маршрут сотрудника',
       (x) => (x.routes = mutate(x.routes, "'/chat': ChatScreen,", '', 'route-emp')),
+    ],
+    [
+      'маршрут персонала без гарда isTauri (CHT-11)',
+      (x) =>
+        (x.routes = mutate(
+          x.routes,
+          "'/chat': isTauri ? NotFound : ChatScreen,",
+          "'/chat': ChatScreen,",
+          'route-staff-guard',
+        )),
     ],
     [
       'убран маршрут персонала',

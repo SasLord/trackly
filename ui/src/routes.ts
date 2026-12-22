@@ -47,6 +47,9 @@ export const employeeRoutes = {
   '/': RequestsPage,
   '/requests': RequestsPage,
   '/devices': EmployeeDevicesPage,
+  // CHT-11: раздел «Чат» скрыт в десктопе. Маршрут сотрудника там недостижим: десктоп действует от
+  // системного администратора (набор routes выше, с гардом isTauri), employeeRoutes выбирается
+  // только по роли employee в браузере.
   '/chat': ChatScreen,
   '/access-denied': AccessDenied,
   '*': AccessDenied,
