@@ -1,1 +1,3 @@
 - 52-20: pnpm lint: prettier-замечание в packages/transport/src/errors.ts (до плана, не тронут)
+- 52-10: `node ui/scripts/check-chat-edit.mjs --selftest` падает (CRASH): якорь `if (shouldDropEdit(chatEdit.messageId, incoming)) cancelEdit();` встречается 0 раз в packages/chat/src/stores/messages.svelte.ts (файл планом 10 не тронут; якорь потерян раньше, вероятно планом 08). Без --selftest гейт зелёный.
+- 52-10: eslint ui/scripts/check-chat-moderation.mjs: `REPO` не используется (стр. 39) и `no-regex-spaces` (стр. ~337, мутант ветки 409) — от плана 06, не тронуто.
