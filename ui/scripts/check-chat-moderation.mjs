@@ -27,12 +27,23 @@
 //        режим расследования»).
 //   [M5] LinkPage: «Модерация» — последняя вкладка, ModerationTab подключён, кнопка шапки
 //        «Выпустить код приглашения» на ней не показывается.
+//   [M7] (план 12) journalView: ровно 11 action контракта (паритет с ACTION_GROUPS в Rust),
+//        русская строка у каждого, без слов «текст сообщения»; mode_off со второй строкой —
+//        «выключен автоматически»;
+//   [M8] JournalTab только для чтения: в таблице нет кнопок над записями, а в файле слов
+//        «Удалить»/«Экспорт»/«Очистить» (D-08, T-52-12-02);
+//   [M9] DeletedTab: подтверждение содержит «Пересланные копии не удаляются», нет чекбоксов,
+//        «Показать» disabled при режиме не «on», «Удалить навсегда» от режима не зависит,
+//        фокус подтверждения на «Отмена», тексты чистятся через registerClear (T-52-12-01);
+//   [M10] deletedView.nextFocusAfterPurge: следующая / предыдущая / поиск; «Скрыть» и
+//        collapseAll убирают текст из состояния.
 // --selftest: мутации РЕАЛЬНЫХ файлов обязаны краснеть, чистые — зеленеть; якоря уникальны.
 //
 // Usage: node scripts/check-chat-moderation.mjs [--selftest]
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { stripComments } from './_strip.mjs';
 
@@ -54,6 +65,25 @@ const CLIENT = '../packages/transport/src/client.ts';
 const RUST_DTO = '../crates/trackly-app/src/dto/chat_moderation.rs';
 const CHAT_COMP = '../packages/chat/src/components';
 const READONLY_BAR = `${CHAT_COMP}/ReadOnlyBar.svelte`;
+const DELETED_TAB = `${MOD_DIR}/DeletedTab.svelte`;
+const JOURNAL_TAB = `${MOD_DIR}/JournalTab.svelte`;
+const DELETED_VIEW = `${MOD_DIR}/deletedView.ts`;
+const JOURNAL_VIEW = `${MOD_DIR}/journalView.ts`;
+const ACTIONS_RS = '../crates/trackly-infra/src/repos/im_moderation_sqlite.rs';
+/** Контракт журнала: 11 значений action (UI-SPEC §6). */
+const ACTIONS_11 = [
+  'mode_on',
+  'mode_off',
+  'conv_open',
+  'revisions_open',
+  'file_download',
+  'deleted_show',
+  'message_delete',
+  'message_purge',
+  'author_assign',
+  'room_archive',
+  'room_unarchive',
+];
 
 /** Компоненты чужой ленты: вызовы (имя + `(`) и состояния (имя), которых foreign не касается. */
 const FOREIGN_COMPONENTS = {
@@ -160,6 +190,148 @@ function listModFiles(rootAbs) {
   }
   d.closeSync();
   return out.sort();
+}
+
+/** Грузит чистый .ts-модуль без рантайм-импортов (Node 20 в CI .ts не импортирует). */
+function evalTs(src, name) {
+  const ts = createRequire(import.meta.url)('typescript');
+  const js = ts.transpileModule(src, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+    fileName: name,
+    reportDiagnostics: false,
+  }).outputText;
+  const mod = { exports: {} };
+  new Function('exports', 'module', js)(mod.exports, mod);
+  return mod.exports;
+}
+
+const deepEq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+/** Вкладки «Удалённые сообщения» и «Журнал» (план 12): M7-M10. */
+function scanTabs(files, v, code) {
+  // M7
+  const jvSrc = files.get(JOURNAL_VIEW);
+  if (jvSrc === undefined) v.push(`[M7] нет ${JOURNAL_VIEW}`);
+  else {
+    try {
+      const jv = evalTs(jvSrc, 'journalView.ts');
+      const keys = Object.keys(jv.ACTION_LABELS ?? {});
+      if (!deepEq([...keys].sort(), [...ACTIONS_11].sort()))
+        v.push(
+          `[M7] journalView: ACTION_LABELS не равен 11 действиям контракта: ${keys.join(',')}`,
+        );
+      for (const k of ACTIONS_11) {
+        const t = jv.ACTION_LABELS?.[k];
+        if (typeof t !== 'string' || !/[А-Яа-яЁё]/.test(t))
+          v.push(`[M7] journalView: нет русской строки для ${k}`);
+        else if (/текст сообщени/i.test(t))
+          v.push(`[M7] journalView: «${k}» называет текст сообщения`);
+      }
+      if (jv.actionText?.('mode_off', 'час без просмотров чужих бесед') !== jv.MODE_OFF_AUTO)
+        v.push('[M7] journalView: mode_off со второй строкой не «выключен автоматически»');
+      if (jv.actionText?.('mode_off', null) !== jv.ACTION_LABELS?.mode_off)
+        v.push('[M7] journalView: mode_off без причины должен быть «выключен»');
+    } catch (e) {
+      v.push(`[M7] journalView не разобран: ${e.message}`);
+    }
+  }
+  const rs = files.get(ACTIONS_RS);
+  if (rs !== undefined) {
+    const found = new Set(
+      [
+        ...stripComments(rs).matchAll(
+          /"((?:mode|conv|revisions|file|deleted|message|author|room)_\w+)"/g,
+        ),
+      ]
+        .map((m) => m[1])
+        .filter((a) => a !== 'message_info'),
+    );
+    for (const a of ACTIONS_11)
+      if (!found.has(a)) v.push(`[M7] ${ACTIONS_RS}: действие ${a} из контракта не найдено`);
+  }
+
+  // M8
+  const jt = code(JOURNAL_TAB);
+  if (jt === null) v.push(`[M8] нет ${JOURNAL_TAB}`);
+  else {
+    const each = /\{#each rows as row[^}]*\}([\s\S]*?)\{\/each\}/.exec(jt);
+    if (!each) v.push('[M8] JournalTab: нет цикла по строкам журнала');
+    else if (/<button\b|<Button\b|\bonclick=|<ActionMenu\b/i.test(each[1]))
+      v.push('[M8] JournalTab: в строке журнала есть кнопка или обработчик');
+    if (/Удалить|Экспорт|Очистить/.test(jt))
+      v.push('[M8] JournalTab: слова «Удалить»/«Экспорт»/«Очистить» (журнал только для чтения)');
+  }
+
+  // M9
+  const dt = code(DELETED_TAB);
+  if (dt === null) v.push(`[M9] нет ${DELETED_TAB}`);
+  else {
+    const flat = dt.replace(/\s+/g, ' ');
+    if ((flat.match(/Пересланные копии не удаляются\./g) ?? []).length !== 1)
+      v.push('[M9] DeletedTab: в подтверждении нет фразы «Пересланные копии не удаляются.»');
+    if (!/title="Удалить навсегда\?"/.test(dt))
+      v.push('[M9] DeletedTab: нет заголовка «Удалить навсегда?»');
+    if (!/initialFocus="\.purge-cancel button"/.test(dt))
+      v.push('[M9] DeletedTab: начальный фокус подтверждения не на «Отмена»');
+    if (/type="checkbox"|<Checkbox\b/.test(dt))
+      v.push('[M9] DeletedTab: чекбокс (массовых действий нет, D-14)');
+    if (!/const modeOn = \$derived\(modeStore\.state === 'on'\)/.test(dt))
+      v.push("[M9] DeletedTab: modeOn не выводится из modeStore.state === 'on'");
+    if (
+      !/disabled=\{!modeOn\}[^>]*?\s*ariaDescribedby=\{[^}]*HINT_ID[^}]*\}[\s\S]{0,120}?Показать/.test(
+        dt,
+      )
+    )
+      v.push('[M9] DeletedTab: «Показать» не disabled при выключенном режиме или без подсказки');
+    const purgeBtn = /data-purge=\{v\.key\}>([\s\S]*?)<\/span>/.exec(dt);
+    if (!purgeBtn || /modeOn|modeStore/.test(purgeBtn[1]))
+      v.push('[M9] DeletedTab: «Удалить навсегда» не должна зависеть от режима');
+    if (!/registerClear\(\(\) => \{\s*expanded = collapseAll\(\)/.test(dt))
+      v.push('[M9] DeletedTab: выключение режима не очищает раскрытые тексты (registerClear)');
+    if (!/modApi\.messagePurge\(/.test(dt) || !/modApi\.deletedShow\(/.test(dt))
+      v.push('[M9] DeletedTab: не зовёт chatmod_message_purge / chatmod_deleted_show');
+  }
+
+  // M10
+  const dvSrc = files.get(DELETED_VIEW);
+  if (dvSrc === undefined) v.push(`[M10] нет ${DELETED_VIEW}`);
+  else {
+    try {
+      const dv = evalTs(dvSrc, 'deletedView.ts');
+      const row = (key) => ({ kind: 'row', key });
+      const f = dv.nextFocusAfterPurge;
+      const cases = [
+        ['следующая', f(['a', 'b', 'c'], 0), row('b')],
+        ['следующая из середины', f(['a', 'b', 'c'], 1), row('c')],
+        ['предыдущая (последняя строка)', f(['a', 'b', 'c'], 2), row('b')],
+        ['поиск (единственная)', f(['a'], 0), { kind: 'search' }],
+        ['поиск (пусто)', f([], 0), { kind: 'search' }],
+      ];
+      for (const [label, got, want] of cases)
+        if (!deepEq(got, want))
+          v.push(`[M10] nextFocusAfterPurge «${label}»: ${JSON.stringify(got)}`);
+      const m0 = dv.withEntry({}, 'k', { status: 'ready', text: 'секрет', attachments: [] });
+      if (dv.expandedState(m0, 'k') !== 'ready')
+        v.push('[M10] expandedState не видит раскрытую строку');
+      if (JSON.stringify(dv.withoutEntry(m0, 'k')).includes('секрет'))
+        v.push('[M10] withoutEntry оставляет текст в состоянии');
+      if (Object.keys(dv.collapseAll()).length !== 0) v.push('[M10] collapseAll оставляет строки');
+      if (
+        dv.formatDeletedRow({
+          conversationId: 1,
+          conversationTitle: 'К',
+          messageId: 2,
+          authorName: 'А',
+          deletedAtUtc: 3,
+          deletedByAdmin: true,
+          attachmentCount: 0,
+        }).byAdminLine !== 'удалил администратор'
+      )
+        v.push('[M10] formatDeletedRow: нет «удалил администратор»');
+    } catch (e) {
+      v.push(`[M10] deletedView не разобран: ${e.message}`);
+    }
+  }
 }
 
 /** @param {Map<string,string>} files путь (от ui/) -> исходник */
@@ -305,6 +477,7 @@ export function scan(files) {
     if (!/#\/link\?tab=moderation&mod=\$\{next\}/.test(mt))
       v.push('[M5] ModerationTab: адрес не #/link?tab=moderation&mod=…');
   }
+  scanTabs(files, v, code);
   return v;
 }
 
@@ -318,6 +491,7 @@ function loadReal() {
   add(CLIENT, path.join(UI_ROOT, CLIENT));
   for (const p of [...Object.keys(FOREIGN_COMPONENTS), READONLY_BAR]) add(p, path.join(UI_ROOT, p));
   add(RUST_DTO, path.join(UI_ROOT, RUST_DTO));
+  add(ACTIONS_RS, path.join(UI_ROOT, ACTIONS_RS));
   return m;
 }
 
@@ -447,8 +621,8 @@ function selftest() {
       mutate(
         real,
         `${MOD_DIR}/JournalTab.svelte`,
-        '<div class="mod-sub-frame"',
-        '<span>Создатель</span><div class="mod-sub-frame"',
+        '<div class="journal-tab">',
+        '<span>Создатель</span><div class="journal-tab">',
         'm4-creator',
       ),
       /\[M4\].*Создатель/,
@@ -540,6 +714,45 @@ function selftest() {
     ],
   );
   mutants.push(...foreignMutants);
+  mutants.push(
+    [
+      'подтверждение стирания без фразы о пересланных копиях',
+      mutate(real, DELETED_TAB, 'Пересланные копии не', 'Копии не', 'm9-copies'),
+      /\[M9\].*Пересланные копии/,
+    ],
+    [
+      '«Показать» всегда активна',
+      mutate(real, DELETED_TAB, 'disabled={!modeOn}', 'disabled={false}', 'm9-show'),
+      /\[M9\].*«Показать»/,
+    ],
+    [
+      'в журнале появилась кнопка «Удалить»',
+      mutate(
+        real,
+        JOURNAL_TAB,
+        '<td class="wrap">{v.conversation}</td>',
+        '<td class="wrap">{v.conversation}<Button variant="ghost" size="sm">Удалить</Button></td>',
+        'm8-button',
+      ),
+      /\[M8\]/,
+    ],
+    [
+      'журнал: потеряна строка mode_on',
+      mutate(real, JOURNAL_VIEW, "  mode_on: 'Режим расследования включён',\n", '', 'm7-label'),
+      /\[M7\].*11 действиям/,
+    ],
+    [
+      'фокус после стирания уходит на предыдущую строку вместо следующей',
+      mutate(
+        real,
+        DELETED_VIEW,
+        "if (idx + 1 < keys.length) return { kind: 'row', key: keys[idx + 1] };",
+        "if (idx + 1 < keys.length) return { kind: 'row', key: keys[idx - 1] };",
+        'm10-focus',
+      ),
+      /\[M10\].*nextFocusAfterPurge/,
+    ],
+  );
   let bad = 0;
   for (const [label, files, re] of mutants) {
     const out = scan(files);
