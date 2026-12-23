@@ -134,7 +134,7 @@ impl Link {
         let issued = w
             .ctx
             .link
-            .create_invite("trackly.example.test", 8443, [7u8; 32], 3600, w.admin)
+            .create_invite("trackly.example.local", 8443, [7u8; 32], 3600, w.admin)
             .await
             .unwrap();
         let decoded = link_proto::InviteCode::decode(&issued.code).unwrap();
@@ -535,7 +535,7 @@ async fn chatmod_link_relogin_with_the_same_cookie_keeps_the_mode() {
         assert!(log_rows(&f.w, "mode_off").await.is_empty());
 
         // Другой пользователь с тем же cookie режим прежнего закрывает «выходом».
-        f.user("lk_admin2", "Иванова И.И.", "admin").await;
+        f.user("lk_admin2", "Сидоров С.С.", "admin").await;
         let other = f.login("lk_admin2", "run-1", Some(&ck)).await;
         assert!(!active(ctx, &other.cookie).await);
         let reasons = off_reasons(ctx, &other.cookie).await;
