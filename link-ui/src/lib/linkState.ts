@@ -17,6 +17,8 @@ export interface LinkUserView {
   id: number;
   display_name: string;
   login: string;
+  /** Право модерации по ответу входа (D-25): только видимость пункта, права проверяет сервер. */
+  can_moderate: boolean;
 }
 
 export type LinkState =

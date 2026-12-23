@@ -2,7 +2,7 @@
 //!
 //! Не логируем и не кладём в Debug: Authorization, Cookie, X-Link-Secret, тела входа.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use reqwest::cookie::{CookieStore, Jar};
@@ -12,12 +12,16 @@ use reqwest::{Method, Response, StatusCode, Url};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
-use link_proto::dto::{HEADER_DEVICE, HEADER_SECRET};
+use link_proto::dto::{HEADER_DEVICE, HEADER_INSTANCE, HEADER_SECRET};
 
 use crate::pin::{build_client_config, classify_tls_error, PinError, PinProbe};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Отметка запуска (D-25): случайна, одна на процесс, живёт только в памяти — ни на диск,
+/// ни в журнал не пишется. По ней сервер отличает перезапуск Link от переподключения.
+static LAUNCH_INSTANCE: LazyLock<String> = LazyLock::new(|| uuid::Uuid::new_v4().to_string());
 
 /// Учётные данные устройства (D-03): идентификатор и секрет. Debug секрет скрывает.
 #[derive(Clone)]
@@ -177,8 +181,13 @@ impl LinkHttp {
         HttpError::Network
     }
 
-    /// Заголовки устройства (секрет помечен чувствительным).
+    /// Заголовки устройства (секрет помечен чувствительным) и отметка запуска. Отметку
+    /// сервер читает только при входе, но ставится она на все запросы: ни один путь входа
+    /// не может её пропустить.
     fn with_device(&self, mut req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        if let Ok(v) = HeaderValue::from_str(&LAUNCH_INSTANCE) {
+            req = req.header(HeaderName::from_static(HEADER_INSTANCE), v);
+        }
         if let Some(d) = &self.device {
             if let Ok(v) = HeaderValue::from_str(&d.device_id) {
                 req = req.header(HeaderName::from_static(HEADER_DEVICE), v);

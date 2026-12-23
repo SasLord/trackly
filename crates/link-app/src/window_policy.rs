@@ -4,7 +4,7 @@
 //! (план 20). LNK-04: закрытие прячет окно в трей; D-20: без системного трея окно остаётся
 //! на панели задач и сворачивается, чтобы Link не потерялся.
 
-use tauri::WebviewWindow;
+use tauri::{AppHandle, Emitter as _, WebviewWindow};
 
 /// Что делает крестик окна.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,6 +18,11 @@ pub enum CloseAction {
 /// Событие главному окну без полезной нагрузки: окно ушло в трей или свёрнуто крестиком
 /// (D-25). Webview стирает загруженные чужие тексты; режим расследования не выключается.
 pub const HIDDEN_EVENT: &str = "link-window-hidden";
+
+/// Сообщить главному окну, что его убрали с глаз ([`HIDDEN_EVENT`]).
+pub fn emit_window_hidden(app: &AppHandle) {
+    let _ = app.emit_to(crate::runtime::MAIN_WINDOW, HIDDEN_EVENT, ());
+}
 
 /// Решение по закрытию окна.
 pub fn close_action(tray_available: bool) -> CloseAction {
@@ -162,6 +167,7 @@ pub fn apply_close_policy(
 ) -> tauri::Result<()> {
     use tauri::Manager as _;
     api.prevent_close();
+    emit_window_hidden(window.app_handle());
     match close_action(tray_available) {
         CloseAction::Hide => {
             window.hide()?;

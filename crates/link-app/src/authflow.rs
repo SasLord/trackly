@@ -76,7 +76,7 @@ fn view(resp: &LinkAuthResponse) -> LinkUserView {
         id: resp.user.id,
         display_name: resp.user.display_name.clone(),
         login: resp.user.login.clone(),
-        can_moderate: false,
+        can_moderate: resp.user.can_moderate,
     }
 }
 
