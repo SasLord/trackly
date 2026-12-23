@@ -6,11 +6,13 @@
 // и перезапускал сам себя: у администратора падал весь интерфейс (effect_update_depth_exceeded).
 // svelte-check, eslint, сборка и текстовые гейты этого не видят.
 //
-// Исполняет НАСТОЯЩИЙ modeStore.svelte.ts на клиентском рантайме Svelte; заменены modApi, тосты и ws.
+// Исполняет НАСТОЯЩИЙ modeStore.svelte.ts (пакет chatmod) на клиентском рантайме Svelte; заменены
+// modApi и ws, тост внедряется через setModToast, как это делает клиент.
 //   [S1] эффект с телом как в Layout отрабатывает один раз, ошибки глубины нет;
 //   [S2] ответы сервера «включён» и «выключен» доходят до стора и эффект не перезапускают;
 //   [S3] остановка: стор забыт, повторный запуск возможен;
-//   [S4] Layout зовёт startModeSync из $effect с очисткой stop() + resetMode().
+//   [S4] Layout зовёт startModeSync из $effect с очисткой stop() + resetMode();
+//   [S5] выключение режима сервером показывает info-тост через внедрённую функцию.
 //
 // Usage: node scripts/check-mode-sync-effect.mjs [--selftest]
 
@@ -21,7 +23,7 @@ import { pathToFileURL } from 'node:url';
 import { gateMain, installHarness, SRC, srcUrl, UI, until } from './_rune-harness.mjs';
 
 const TAG = '[check-mode-sync-effect]';
-const STORE = 'features/link/moderation/modeStore.svelte.ts';
+const STORE = '../../packages/chatmod/src/modeStore.svelte.ts';
 const LAYOUT = 'features/layout/Layout.svelte';
 
 // В Node пакет svelte отдаёт серверную сборку, где untrack ничего не снимает: берём клиентскую.
@@ -34,7 +36,6 @@ async function runCases(overrides) {
   installHarness({
     stubs: {
       svelte: `export { untrack } from '${CLIENT}';`,
-      '@trackly/kit/stores/toast.svelte': 'export const pushToast = () => {};',
       '@trackly/transport/ws': 'export const onWsResync = () => () => {};',
       './modApi': 'export const modApi = { modeGet: () => globalThis.__modeGet() };',
     },
@@ -48,6 +49,8 @@ async function runCases(overrides) {
   globalThis.__modeGet = async () => reply;
   const $ = await import(CLIENT);
   const store = await import(srcUrl(STORE));
+  const toasts = [];
+  store.setModToast((kind, text) => toasts.push([kind, text]));
 
   let runs = 0;
   const mount = () =>
@@ -82,6 +85,11 @@ async function runCases(overrides) {
   await settle();
   expect('S2', store.modeStore.state === 'off', `после «выключен»: ${store.modeStore.state}`);
   expect('S2', runs === 1, `смена режима перезапустила эффект (${runs})`);
+  expect(
+    'S5',
+    JSON.stringify(toasts) === JSON.stringify([['info', store.MODE_OFF_TOAST]]),
+    `тост выключения режима: ${JSON.stringify(toasts)}`,
+  );
 
   destroy();
   expect('S3', store.modeStore.state === 'unknown', `после остановки: ${store.modeStore.state}`);
@@ -108,6 +116,20 @@ const MUTANTS = [
     from: 'untrack(() => void refresh());',
     to: 'void refresh();',
     expect: 'S1',
+  },
+  {
+    name: 'setModToast не запоминает функцию клиента',
+    file: STORE,
+    from: 'toast = fn;',
+    to: 'void fn;',
+    expect: 'S5',
+  },
+  {
+    name: 'выключение режима не показывает тост',
+    file: STORE,
+    from: "toast('info', reason",
+    to: "void ('info', reason",
+    expect: 'S5',
   },
 ];
 

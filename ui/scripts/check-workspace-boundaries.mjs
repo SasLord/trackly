@@ -21,8 +21,10 @@
 //   [B6] lint link-ui (check-link-layout) реально запускается: скрипт `lint` в link-ui/package.json
 //        зовёт check-link-layout.mjs, а ci-fast.yml и ci-full.yml содержат шаг
 //        `pnpm --dir link-ui lint` (WR-01: гейт был нигде не подключён);
-//   [B7] в packages/chat/src и packages/link-design/src нет var(--tr- и @trackly/kit/components/
-//        (ДС Link и чат изолированы от ДС Trackly);
+//   [B7] в packages/chat/src, packages/chatmod/src и packages/link-design/src нет var(--tr- и
+//        @trackly/kit/components/ (ДС Link, чат и модерация изолированы от ДС Trackly); chatmod к
+//        тому же не берёт kit-тосты (клиент внедряет свои через setModToast, D-25); пустой скан
+//        любого из трёх пакетов — нарушение;
 //   [B5] если есть `crates/link-app/Cargo.toml`: в нём нет `version.workspace` и есть
 //        литеральная `version = "X.Y.Z"` (D-10: инъекция версии release.yml её не касается).
 //
@@ -201,15 +203,19 @@ export function check(root) {
       v.push('[B5] crates/link-app: нет литеральной version = "X.Y.Z" (D-10)');
     }
   }
-  // [B7] ДС Link и чат не знают ДС Trackly: ни --tr-*, ни kit/components.
-  for (const pkg of ['chat', 'link-design']) {
+  // [B7] ДС Link, чат и модерация не знают ДС Trackly: ни --tr-*, ни kit/components.
+  for (const pkg of ['chat', 'chatmod', 'link-design']) {
     const dir = path.join(root, 'packages', pkg, 'src');
-    for (const file of walk(dir, null)) {
+    const files = walk(dir, null);
+    if (files.length === 0) v.push(`[B7] packages/${pkg}/src пуст или отсутствует`);
+    for (const file of files) {
       const relFile = posix(path.relative(root, file));
       const text = stripComments(fs.readFileSync(file, 'utf8'));
       if (/var\(\s*--tr-/.test(text)) v.push(`[B7] ${relFile}: var(--tr-…) внутри пакета ${pkg}`);
       if (text.includes('@trackly/kit/components/'))
         v.push(`[B7] ${relFile}: импорт @trackly/kit/components/ внутри пакета ${pkg}`);
+      if (pkg === 'chatmod' && text.includes('@trackly/kit/stores/toast'))
+        v.push(`[B7] ${relFile}: kit-тосты внутри пакета chatmod (нужен setModToast)`);
     }
   }
   // [B6]
@@ -406,6 +412,38 @@ function selftest() {
           path.join(r, 'packages/link-design/src/b7.ts'),
           "import B from '@trackly/kit/components/Button.svelte';\n",
         ),
+      'B7',
+    ],
+    [
+      'var(--tr-) в chatmod [B7]',
+      (r) =>
+        fs.writeFileSync(
+          path.join(r, 'packages/chatmod/src/b7.ts'),
+          "export const c = 'var(--tr-text)';\n",
+        ),
+      'B7',
+    ],
+    [
+      'kit/components в chatmod [B7]',
+      (r) =>
+        fs.writeFileSync(
+          path.join(r, 'packages/chatmod/src/b7.ts'),
+          "import B from '@trackly/kit/components/Button.svelte';\n",
+        ),
+      'B7',
+    ],
+    [
+      'kit-тосты в chatmod [B7]',
+      (r) =>
+        fs.writeFileSync(
+          path.join(r, 'packages/chatmod/src/b7.ts'),
+          "import { pushToast } from '@trackly/kit/stores/toast.svelte';\n",
+        ),
+      'B7',
+    ],
+    [
+      'chatmod/src исчез [B7]',
+      (r) => fs.rmSync(path.join(r, 'packages/chatmod/src'), { recursive: true, force: true }),
       'B7',
     ],
     [

@@ -12,10 +12,11 @@
 //        EmployeeLayout.svelte баннера и стора режима не знает;
 //   [M2] main.ts: ветка onInvestigationOff стоит РАНЬШЕ onForbidden и зовёт noteServerOff, без
 //        общего тоста; транспорт (client.ts) разбирает INVESTIGATION_OFF раньше ролевого 403
-//        в обеих ветках (HTTP и Tauri);
-//   [M3] файлы ui/src/features/link/moderation/* не импортируют общие сторы чата и не зовут
-//        их операции; в адрес не кладётся id беседы;
-//   [M4] в moderation/* и Layout нет нативного <select, слова «Создатель», цветовых литералов;
+//        в обеих ветках (HTTP и Tauri); main.ts передаёт pushToast в setModToast (пакет chatmod
+//        тостов не знает: без этого тост выключения режима молча пропадает);
+//   [M3] файлы packages/chatmod/src/* и ui/src/features/link/moderation/* не импортируют общие
+//        сторы чата и не зовут их операции; в адрес не кладётся id беседы;
+//   [M4] в обоих каталогах и Layout нет нативного <select, слова «Создатель», цветовых литералов;
 //        в InvestigationTab нет полей ввода (D-03: причина не спрашивается) и дословный заголовок
 //        подтверждения; все 18 имён CHATMOD_ROUTES есть в modApi.ts (паритет с Rust);
 //   [F1] (план 10) компоненты чужой ленты (MessageGroup, PinnedBar, ReplyQuote, MessageInfoModal,
@@ -89,12 +90,19 @@ const TAG = '[check-chat-moderation]';
 // Каталог без литерала «src/» в кавычках: check-gate-coverage [C6] не принимает локальные обходы src.
 const SRC_SEG = ['s', 'rc'].join('');
 const MOD_DIR = `${SRC_SEG}/features/link/moderation`;
+/** Общая логика Trackly и Link (фаза 52, план 44, D-25). */
+const PKG_DIR = `../packages/chatmod/${SRC_SEG}`;
+/** Каталоги модерации и минимум файлов в каждом (пропажа каталога = красный, не пропуск). */
+const MOD_DIRS = [
+  [MOD_DIR, 9],
+  [PKG_DIR, 9],
+];
 const LAYOUT = `${SRC_SEG}/features/layout/Layout.svelte`;
 const EMPLOYEE_LAYOUT = `${SRC_SEG}/features/layout/EmployeeLayout.svelte`;
 const MAIN = `${SRC_SEG}/main.ts`;
 const LINK_PAGE = `${SRC_SEG}/features/link/LinkPage.svelte`;
-const MOD_API = `${MOD_DIR}/modApi.ts`;
-const MODE_STORE = `${MOD_DIR}/modeStore.svelte.ts`;
+const MOD_API = `${PKG_DIR}/modApi.ts`;
+const MODE_STORE = `${PKG_DIR}/modeStore.svelte.ts`;
 const INVESTIGATION = `${MOD_DIR}/InvestigationTab.svelte`;
 const CLIENT = '../packages/transport/src/client.ts';
 const RUST_DTO = '../crates/trackly-app/src/dto/chat_moderation.rs';
@@ -102,19 +110,19 @@ const CHAT_COMP = '../packages/chat/src/components';
 const READONLY_BAR = `${CHAT_COMP}/ReadOnlyBar.svelte`;
 const DELETED_TAB = `${MOD_DIR}/DeletedTab.svelte`;
 const JOURNAL_TAB = `${MOD_DIR}/JournalTab.svelte`;
-const DELETED_VIEW = `${MOD_DIR}/deletedView.ts`;
-const INVESTIGATION_VIEW = `${MOD_DIR}/investigationView.ts`;
+const DELETED_VIEW = `${PKG_DIR}/deletedView.ts`;
+const INVESTIGATION_VIEW = `${PKG_DIR}/investigationView.ts`;
 const CONV_LIST = `${MOD_DIR}/ConversationsList.svelte`;
 const OPEN_CARD = `${MOD_DIR}/OpenConversationCard.svelte`;
-const JOURNAL_VIEW = `${MOD_DIR}/journalView.ts`;
+const JOURNAL_VIEW = `${PKG_DIR}/journalView.ts`;
 const FOREIGN_FEED = `${MOD_DIR}/ForeignFeed.svelte`;
-const FOREIGN_STORE = `${MOD_DIR}/foreignFeedStore.svelte.ts`;
-const FOREIGN_VIEW = `${MOD_DIR}/foreignFeedView.ts`;
+const FOREIGN_STORE = `${PKG_DIR}/foreignFeedStore.svelte.ts`;
+const FOREIGN_VIEW = `${PKG_DIR}/foreignFeedView.ts`;
 const MODERATION_TAB = `${MOD_DIR}/ModerationTab.svelte`;
-const REVISIONS_MODAL = `${MOD_DIR}/RevisionsModal.svelte`;
+const REVISIONS_MODAL = `${PKG_DIR}/RevisionsModal.svelte`;
 const ROOMS_TAB = `${MOD_DIR}/RoomsTab.svelte`;
 const ASSIGN_MODAL = `${MOD_DIR}/AssignAuthorModal.svelte`;
-const ROOMS_VIEW = `${MOD_DIR}/roomsView.ts`;
+const ROOMS_VIEW = `${PKG_DIR}/roomsView.ts`;
 const ATT_VIEWER = '../packages/attachments/src/AttachmentViewer.svelte';
 const FOREIGN_FIXTURE = 'scripts/fixtures/chat-moderation/foreign-feed.json';
 const ACTIONS_RS = '../crates/trackly-infra/src/repos/im_moderation_sqlite.rs';
@@ -223,22 +231,27 @@ function scanForeign(files, v) {
   }
 }
 
-/** Общие сторы и хосты чата: из moderation/* их тянуть нельзя (изолированная чужая лента). */
+/** Общие сторы и хосты чата: из модерации их тянуть нельзя (изолированная чужая лента). */
 const CHAT_IMPORT =
   /from\s+['"][^'"]*(?:@trackly\/chat\/stores|@trackly\/chat\/host|features\/chat\/|features\/requests\/chat|\/chatHost|chatMessages|chatMembers|chatStore)[^'"]*['"]/;
 
 function listModFiles(rootAbs) {
-  const dir = path.join(rootAbs, MOD_DIR);
   const out = [];
-  if (!fs.existsSync(dir)) return out;
-  const d = fs.opendirSync(dir);
-  let ent;
-  while ((ent = d.readSync()) !== null) {
-    if (ent.isFile() && /\.(svelte|ts)$/.test(ent.name)) out.push(`${MOD_DIR}/${ent.name}`);
+  for (const [modDir] of MOD_DIRS) {
+    const dir = path.join(rootAbs, modDir);
+    if (!fs.existsSync(dir)) continue;
+    const d = fs.opendirSync(dir);
+    let ent;
+    while ((ent = d.readSync()) !== null) {
+      if (ent.isFile() && /\.(svelte|ts)$/.test(ent.name)) out.push(`${modDir}/${ent.name}`);
+    }
+    d.closeSync();
   }
-  d.closeSync();
   return out.sort();
 }
+
+const inDir = (p, dir) => p.startsWith(`${dir}/`);
+const isModFile = (p) => MOD_DIRS.some(([dir]) => inDir(p, dir));
 
 /** Грузит чистый .ts-модуль без рантайм-импортов (Node 20 в CI .ts не импортирует). */
 function evalTs(src, name) {
@@ -524,7 +537,7 @@ function scanInvestigation(files, v, code) {
     }
   }
 
-  const modFiles = [...files.keys()].filter((f) => f.startsWith(`${MOD_DIR}/`));
+  const modFiles = [...files.keys()].filter(isModFile);
   const countIn = (re, only) =>
     modFiles
       .filter((f) => (only === undefined ? true : f === only))
@@ -994,6 +1007,16 @@ export function scan(files) {
     if (/pushToast\(\s*'error'/.test(body))
       v.push('[M2] main.ts: onInvestigationOff показывает тост ошибки (не «нет прав»)');
   }
+  if (main !== null) {
+    if (
+      !/import\s*\{[^}]*\bpushToast\b[^}]*\}\s*from\s*'@trackly\/kit\/stores\/toast\.svelte'/.test(
+        main,
+      )
+    )
+      v.push('[M1] main.ts: pushToast не из kit-тостов');
+    if (!/^setModToast\(pushToast\);/m.test(main))
+      v.push('[M1] main.ts: не передаёт pushToast в setModToast (тост выключения режима пропадёт)');
+  }
   const cl = files.has(CLIENT) ? stripComments(get(CLIENT)) : null;
   if (cl === null) v.push(`[M2] нет ${CLIENT}`);
   else {
@@ -1019,9 +1042,12 @@ export function scan(files) {
     if (!/role="status"/.test(rob)) v.push('[F2] ReadOnlyBar: нет role="status"');
   }
 
-  // M3 / M4 по файлам moderation/*
-  const modFiles = [...files.keys()].filter((p) => p.startsWith(`${MOD_DIR}/`));
-  if (modFiles.length < 7) v.push(`[M3] найдено файлов модерации ${modFiles.length} < 7`);
+  // M3 / M4 по файлам модерации обоих каталогов
+  const modFiles = [...files.keys()].filter(isModFile);
+  for (const [dir, min] of MOD_DIRS) {
+    const n = modFiles.filter((p) => inDir(p, dir)).length;
+    if (n < min) v.push(`[M3] ${dir}: файлов модерации ${n} < ${min}`);
+  }
   for (const p of modFiles) {
     const c = stripComments(get(p));
     if (CHAT_IMPORT.test(c)) v.push(`[M3] ${p}: импорт общих сторов/хоста чата`);
@@ -1663,6 +1689,56 @@ function selftest() {
         'm22-creator',
       ),
       /\[M22\].*Создатель/,
+    ],
+  );
+  mutants.push(
+    [
+      'main.ts не передаёт тост в пакет модерации',
+      mutate(real, MAIN, 'setModToast(pushToast);', '', 'm1-toast'),
+      /\[M1\].*setModToast/,
+    ],
+    [
+      'пакет: импорт общего стора чата в modApi',
+      mutate(
+        real,
+        MOD_API,
+        'import { apiCall }',
+        `${CHAT_LINE}import { apiCall }`,
+        'm3-pkg-import',
+      ),
+      /\[M3\].*chatmod.*modApi.*импорт общих сторов/,
+    ],
+    [
+      'пакет: слово «Создатель» в «Истории правок»',
+      mutate(real, REVISIONS_MODAL, '<DocView', '<span>Создатель</span><DocView', 'm4-pkg-creator'),
+      /\[M4\].*RevisionsModal.*Создатель/,
+    ],
+    [
+      'пакет: цветовой литерал в «Истории правок»',
+      mutate(
+        real,
+        REVISIONS_MODAL,
+        '<style>',
+        '<style>\n  .x {\n    color: #ff0000;\n  }',
+        'm4-pkg-hex',
+      ),
+      /\[M4\].*RevisionsModal.*hex/,
+    ],
+    [
+      'пакет: второй вызов chatmod_conversation_open в сторе чужой ленты',
+      mutate(
+        real,
+        FOREIGN_STORE,
+        'const offClear = registerClear(clear);',
+        'const offClear = registerClear(clear);\n  void modApi.conversationOpen(0);',
+        'm13-pkg',
+      ),
+      /\[M13\]/,
+    ],
+    [
+      'пакет модерации пропал из скана',
+      new Map([...real].filter(([p]) => !inDir(p, PKG_DIR))),
+      /\[M3\].*chatmod.*файлов модерации 0/,
     ],
   );
   let bad = 0;
