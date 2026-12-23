@@ -20,6 +20,7 @@
     pinned,
     handlers,
     foreign = false,
+    foreignDisabled = false,
     onReact,
     onClose,
   }: {
@@ -32,6 +33,8 @@
     handlers: Partial<Record<MessageMenuId, (m: ImMessage) => void>>;
     /** Чужая лента (Фаза 52): состав меню §5.5, облачка реакций нет. */
     foreign?: boolean;
+    /** Чужая лента без связи: всё, кроме «Копировать текст», неактивно. */
+    foreignDisabled?: boolean;
     /** Поставить реакцию из облачка (present=true). */
     onReact?: (m: ImMessage, emoji: string) => void;
     onClose: () => void;
@@ -50,7 +53,9 @@
       forwarded: message.forwardedFrom != null,
       foreign,
       edited: message.editedAtUtc != null,
-    }).filter((i) => handlers[i.id] !== undefined),
+    })
+      .filter((i) => handlers[i.id] !== undefined)
+      .map((i) => ({ ...i, disabled: foreign && foreignDisabled && i.id !== 'copy' })),
   );
 
   const reactable = $derived(

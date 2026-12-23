@@ -1669,7 +1669,13 @@ function selftest() {
     ],
     [
       'MessageGroup чужой ленты без foreign',
-      mutate(real, FOREIGN_BODY, 'foreign {foreignHandlers}', '{foreignHandlers}', 'm18-foreign'),
+      mutate(
+        real,
+        FOREIGN_BODY,
+        'foreign\n                  {foreignHandlers}',
+        '{foreignHandlers}',
+        'm18-foreign',
+      ),
       /\[M18\].*MessageGroup без foreign/,
     ],
     [

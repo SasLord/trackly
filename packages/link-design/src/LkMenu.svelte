@@ -74,7 +74,8 @@
     const maxY = window.innerHeight - h - 8;
     pos = { left: Math.max(8, Math.min(x, maxX)), top: Math.max(8, Math.min(y, maxY)) };
     const prev = document.activeElement as HTMLElement | null;
-    void tick().then(() => enabled()[0]?.focus());
+    // Все пункты неактивны — фокус на самом меню, чтобы работал Esc.
+    void tick().then(() => (enabled()[0] ?? el)?.focus());
     return () => {
       if (prev && document.contains(prev)) prev.focus?.();
     };

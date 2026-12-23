@@ -37,6 +37,7 @@
     writable = true,
     foreign = false,
     foreignHandlers = {},
+    foreignDisabled = false,
   }: {
     group: FeedGroup;
     conv: TickConv & { myRole?: string | null; pinnedMessage?: { id: number } | null };
@@ -48,6 +49,8 @@
      */
     foreign?: boolean;
     foreignHandlers?: ForeignHandlers;
+    /** Чужая лента без связи: пункты меню, кроме «Копировать текст», неактивны. */
+    foreignDisabled?: boolean;
   } = $props();
 
   // Закреплять вправе участник диалога, Автор комнаты и администратор (D-16); сервер проверяет сам.
@@ -352,6 +355,7 @@
     pinned={isPinned(conv, menuMsg.id)}
     handlers={menuHandlers}
     {foreign}
+    {foreignDisabled}
     onReact={foreign ? undefined : reactTo}
     onClose={closeMenu}
   />

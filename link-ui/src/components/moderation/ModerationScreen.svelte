@@ -11,6 +11,7 @@
     TAB_JOURNAL,
     TAB_ROOMS,
   } from '@trackly/chatmod/texts';
+  import { foreignFeedUi } from '@trackly/chatmod/foreignFeedStore.svelte';
   import { leaveModeration, moderation, type ModTab } from '../../lib/moderation.svelte';
   import DeletedTab from './DeletedTab.svelte';
   import InvestigationTab from './InvestigationTab.svelte';
@@ -42,27 +43,30 @@
 </script>
 
 <section class="moderation" aria-label={MODERATION_LABEL}>
-  <div class="strip">
-    <LkButton variant="ghost" onclick={leaveModeration}>
-      <span class="back-icon"><Icon name="chevron-down" size={16} /></span>
-      К чату
-    </LkButton>
-    <h1>{MODERATION_LABEL}</h1>
-  </div>
-  <div class="tabs" role="tablist" aria-label={MODERATION_LABEL} bind:this={tablist}>
-    {#each TABS as t (t.key)}
-      <button
-        type="button"
-        role="tab"
-        class="tab"
-        aria-selected={moderation.tab === t.key}
-        tabindex={moderation.tab === t.key ? 0 : -1}
-        onclick={() => (moderation.tab = t.key)}
-        onkeydown={onKey}>{t.label}</button
-      >
-    {/each}
-  </div>
-  <div class="body" role="tabpanel">
+  <!-- Открыта чужая лента: полосу даёт она сама, вкладки скрыты. Тело не пересоздаётся. -->
+  {#if !foreignFeedUi.open}
+    <div class="strip">
+      <LkButton variant="ghost" onclick={leaveModeration}>
+        <span class="back-icon"><Icon name="chevron-down" size={16} /></span>
+        К чату
+      </LkButton>
+      <h1>{MODERATION_LABEL}</h1>
+    </div>
+    <div class="tabs" role="tablist" aria-label={MODERATION_LABEL} bind:this={tablist}>
+      {#each TABS as t (t.key)}
+        <button
+          type="button"
+          role="tab"
+          class="tab"
+          aria-selected={moderation.tab === t.key}
+          tabindex={moderation.tab === t.key ? 0 : -1}
+          onclick={() => (moderation.tab = t.key)}
+          onkeydown={onKey}>{t.label}</button
+        >
+      {/each}
+    </div>
+  {/if}
+  <div class="body" class:full={foreignFeedUi.open} role="tabpanel">
     {#if moderation.offline}
       <p class="offline">Нет связи с сервером — действия модерации недоступны.</p>
     {/if}
@@ -156,6 +160,15 @@
 
     @media (max-width: 859px) {
       padding: var(--lk-space-4);
+    }
+  }
+
+  .body.full {
+    gap: 0;
+    padding: 0;
+
+    .offline {
+      padding: var(--lk-space-1) var(--lk-space-4);
     }
   }
 

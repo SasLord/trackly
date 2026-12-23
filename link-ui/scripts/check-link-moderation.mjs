@@ -20,6 +20,11 @@
 //   [LM11] ответ поиска людей клиент не отсеивает (правило «ё = е» на сервере);
 //   [LM12] AUTHOR_REQUIRED и возврат без Автора открывают окно выбора; меню комнаты берётся из
 //          roomsView.menuItemsFor;
+//   [LM13] чужая лента изолирована: ForeignFeedScreen без своего LkRoot, на общей ForeignFeedBody;
+//          в файлах «Расследования» нет импортов сторов, хоста и оболочки чата;
+//   [LM14] «Открыть беседу» имеет loading и ранний возврат ДО вызова, conversationOpen в link-ui
+//          вызывается ровно в одном месте;
+//   [LM15] подложка промежуточного экрана — var(--lk-bg) (R-2);
 //   [LM16] тосты и уведомления видны на «Модерации»: App монтирует ChatToastHost и NotifyToastHost
 //          один раз вне скрытого контейнера, ChatView отключает встроенный хост ChatShell;
 //   [LM17] скрытая беседа не открыта на экране: ChatView передаёт chatHidden, syncOpenId и
@@ -54,6 +59,13 @@ const DELETED = `${DIR}/DeletedTab.svelte`;
 const JOURNAL = `${DIR}/JournalTab.svelte`;
 const ROOMS = `${DIR}/RoomsTab.svelte`;
 const PICKER = `${DIR}/AssignAuthorModal.svelte`;
+const INVESTIGATION = `${DIR}/InvestigationTab.svelte`;
+const CONV_LIST = `${DIR}/ConversationsList.svelte`;
+const OPEN_CARD = `${DIR}/OpenConversationCard.svelte`;
+const FOREIGN = `${DIR}/ForeignFeedScreen.svelte`;
+/** Импорты, через которые чужое могло бы попасть в чат Link (или чат — в чужую ленту). */
+const CHAT_STATE =
+  /from\s+['"][^'"]*(?:@trackly\/chat\/(?:stores|host|components\/Chat)|\/chatHost|\/chatBoot|\/ChatView|\/notifyBridge)[^'"]*['"]/;
 const TEXTS = 'packages/chatmod/src/texts.ts';
 const CHAT = 'packages/chat/src';
 const SHELL = `${CHAT}/components/ChatShell.svelte`;
@@ -281,6 +293,44 @@ export function check(root) {
     need(/menuItemsFor\(menu\.room\)/.test(rooms), '[LM12] RoomsTab: пункты меню не из roomsView');
   }
 
+  for (const rel of [FOREIGN, INVESTIGATION, CONV_LIST, OPEN_CARD]) {
+    const src = read(rel, 'LM13');
+    if (src !== null)
+      need(!CHAT_STATE.test(src), `[LM13] ${rel}: импорт сторов, хоста или оболочки чата`);
+  }
+  const foreign = read(FOREIGN, 'LM13');
+  if (foreign !== null) {
+    need(!/LkRoot/.test(foreign), '[LM13] ForeignFeedScreen: второй LkRoot');
+    need(
+      /<ForeignFeedBody\s[\s\S]*?bind:this=\{body\}/.test(foreign),
+      '[LM13] ForeignFeedScreen: лента не на общей ForeignFeedBody',
+    );
+  }
+  const card = read(OPEN_CARD, 'LM14');
+  if (card !== null) {
+    need(
+      /<LkButton\s+variant="primary"\s+loading=\{opening\}[\s\S]{0,120}?>\{OPEN_BUTTON\}<\/LkButton/.test(
+        card,
+      ),
+      '[LM14] OpenConversationCard: у «Открыть беседу» нет loading',
+    );
+    need(
+      /async function open\(\)[^{]*\{\s*if \(opening \|\| moderation\.offline\) return;\s*opening = true;[\s\S]*?modApi\.conversationOpen\(/.test(
+        card,
+      ),
+      '[LM14] OpenConversationCard: нет раннего возврата до вызова открытия',
+    );
+  }
+  const opens = files.reduce((n, [, src]) => n + src.split('conversationOpen(').length - 1, 0);
+  need(opens === 1, `[LM14] conversationOpen вызывается ${opens} раз (нужно ровно 1)`);
+  const tab = read(INVESTIGATION, 'LM15');
+  if (tab !== null)
+    need(
+      /\n {2}\.overlay \{[^{}]*background: var\(--lk-bg\);[^{}]*\}/.test(tab) &&
+        (tab.match(/<div class="overlay">/g) ?? []).length === 2,
+      '[LM15] InvestigationTab: подложка промежуточного экрана не var(--lk-bg)',
+    );
+
   const view = read(VIEW, 'LM16');
   const shell = read(SHELL, 'LM16');
   if (app !== null) {
@@ -475,6 +525,36 @@ function selftest() {
     ['LM12', ROOMS, 'if (needsAuthorOnUnarchive(room)) {', 'if (false) {'],
     ['LM12', ROOMS, 'menuItemsFor(menu.room)', '[...ITEMS]'],
     ['LM12', ROOMS, '<AssignAuthorModal\n', '<div\n'],
+    ['LM13', FOREIGN, '<div class="feed">', '<div class="feed"><LkRoot></LkRoot>'],
+    [
+      'LM13',
+      FOREIGN,
+      "import { showChatToast } from '@trackly/chat/toast.svelte';",
+      "import { showChatToast } from '@trackly/chat/toast.svelte';\n  import { chatMessages } from '@trackly/chat/stores/messages.svelte';",
+    ],
+    [
+      'LM13',
+      INVESTIGATION,
+      "import { showChatToast } from '@trackly/chat/toast.svelte';",
+      "import ChatShell from '@trackly/chat/components/ChatShell.svelte';",
+    ],
+    ['LM13', FOREIGN, '<ForeignFeedBody\n', '<div\n'],
+    ['LM14', OPEN_CARD, 'loading={opening}\n', ''],
+    ['LM14', OPEN_CARD, 'if (opening || moderation.offline) return;', ''],
+    // перестановка: возврат стоит после вызова
+    [
+      'LM14',
+      OPEN_CARD,
+      'if (opening || moderation.offline) return;\n    opening = true;\n    try {\n      const res = await modApi.conversationOpen(row.id);',
+      'opening = true;\n    try {\n      const res = await modApi.conversationOpen(row.id);\n      if (opening || moderation.offline) return;',
+    ],
+    ['LM14', CONV_LIST, 'else onSelectForeign(row);', 'else void modApi.conversationOpen(row.id);'],
+    [
+      'LM15',
+      INVESTIGATION,
+      'min-height: 0;\n    background: var(--lk-bg);',
+      'min-height: 0;\n    background: var(--lk-surface);',
+    ],
     ['LM16', VIEW, 'externalToasts\n', ''],
     ['LM16', SHELL, '{#if !externalToasts}\n  <ChatToastHost />\n{/if}', '<ChatToastHost />'],
     // перестановка: стопка тостов перенесена внутрь скрываемого чата

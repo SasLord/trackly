@@ -51,10 +51,15 @@
     onToast: (kind: 'success' | 'error', text: string) => void;
     /** «Идёт обновление» для кнопки в полосе клиента (только чтение снаружи). */
     refreshing?: boolean;
+    /**
+     * Нет связи с сервером (Link, UI-SPEC §13.8): пункты меню сообщения, кроме «Копировать текст»,
+     * и повторы загрузки неактивны, открытое подтверждение закрывается. Trackly не передаёт.
+     */
+    disabled?: boolean;
   }
   // refreshing читает только клиент (bind:refreshing): линтер не видит чтения снаружи.
   // eslint-disable-next-line no-useless-assignment
-  let { opened, onToast, refreshing = $bindable(false) }: Props = $props();
+  let { opened, onToast, refreshing = $bindable(false), disabled = false }: Props = $props();
 
   const NEAR_TOP_PX = 120;
   const HIGHLIGHT_MS = 2000;
@@ -172,7 +177,7 @@
 
   /** Подгрузка вверх с удержанием позиции (Safari якорение не умеет: overflow-anchor: none). */
   async function pageOlder(): Promise<void> {
-    if (!listEl || paging || !st.hasOlder || st.loadingOlder) return;
+    if (!listEl || disabled || paging || !st.hasOlder || st.loadingOlder) return;
     paging = true;
     const anchor = visibleAnchor();
     try {
@@ -204,7 +209,7 @@
 
   /** «Обновить» из полосы клиента. */
   export async function refresh(): Promise<void> {
-    if (st.refreshing) return;
+    if (st.refreshing || disabled) return;
     const atBottom = nearBottom;
     const anchor = visibleAnchor();
     const ok = await feed.refresh();
@@ -247,7 +252,7 @@
 
   async function confirmDelete(): Promise<void> {
     const m = confirming;
-    if (!m) return;
+    if (!m || disabled) return;
     const r = await feed.deleteMessage(m);
     if (r === 'ok') {
       confirming = null;
@@ -263,6 +268,11 @@
       confirming = null;
     }
   }
+
+  // Без связи удалить нечего: открытое подтверждение закрывается.
+  $effect(() => {
+    if (disabled) confirming = null;
+  });
 
   // Режим выключился (или 409): окна и меню закрываются, загруженные тексты стираются (D-01).
   const offModeClear = registerClear(() => {
@@ -351,13 +361,15 @@
           {:else if showFirstError}
             <div class="state">
               <p class="state-title">{TEXT_LOAD_FAILED}</p>
-              <LkButton variant="secondary" onclick={() => void refresh()}>{TEXT_RETRY}</LkButton>
+              <LkButton variant="secondary" {disabled} onclick={() => void refresh()}
+                >{TEXT_RETRY}</LkButton
+              >
             </div>
           {:else}
             {#if st.olderError}
               <div class="older-fail" role="status">
                 <span>{TEXT_OLDER_FAILED}</span>
-                <button type="button" class="link" onclick={() => void pageOlder()}
+                <button type="button" class="link" {disabled} onclick={() => void pageOlder()}
                   >{TEXT_RETRY}</button
                 >
               </div>
@@ -371,7 +383,14 @@
               {:else if item.type === 'system'}
                 <SystemRow message={item.message} />
               {:else if item.type === 'group'}
-                <MessageGroup group={item} {conv} writable={false} foreign {foreignHandlers} />
+                <MessageGroup
+                  group={item}
+                  {conv}
+                  writable={false}
+                  foreign
+                  {foreignHandlers}
+                  foreignDisabled={disabled}
+                />
               {/if}
             {/each}
           {/if}
