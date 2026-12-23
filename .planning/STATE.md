@@ -4,12 +4,12 @@ milestone: v1.5
 milestone_name: Trackly Link — клиент и Чат
 status: executing
 last_updated: "2026-12-23T00:00:00.000Z"
-last_activity: "2026-12-23 -- Phase 52 plan 46 complete (D-25: каркас «Модерации» в Link)"
+last_activity: "2026-12-23 -- Phase 52 plan 52 complete (D-25: тосты и уведомления при скрытом чате)"
 progress:
   total_phases: 12
   completed_phases: 11
   total_plans: 299
-  completed_plans: 289
+  completed_plans: 290
   percent: 92
 ---
 
@@ -24,9 +24,10 @@ See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 
 ## Current Position
 
-Plan: 42 of 52 (выполнены 52-01, 52-02, 52-03, 52-04, 52-05, 52-06, 52-07, 52-08, 52-09, 52-10, 52-11, 52-12, 52-13, 52-14, 52-15, 52-16, 52-17, 52-18, 52-19, 52-20, 52-21, 52-22, 52-23, 52-24, 52-25, 52-26, 52-27, 52-28, 52-29, 52-30, 52-31, 52-32, 52-37, 52-39, 52-40, 52-41, 52-42, 52-43, 52-44, 52-45, 52-46)
-Status: Ready to execute (следующий 52-52; цепочка 52-52→52-47…52-51→52-33…52-36, волны 24–37)
-Last activity: 2026-12-23 -- Phase 52 plan 46 complete (экран «Модерация» в Link: пункт меню, вкладки-каркасы, баннер, гейт check-link-moderation; lint, svelte-check, сборки зелёные; живая проверка не выполнялась)
+Plan: 43 of 52 (выполнены 52-01, 52-02, 52-03, 52-04, 52-05, 52-06, 52-07, 52-08, 52-09, 52-10, 52-11, 52-12, 52-13, 52-14, 52-15, 52-16, 52-17, 52-18, 52-19, 52-20, 52-21, 52-22, 52-23, 52-24, 52-25, 52-26, 52-27, 52-28, 52-29, 52-30, 52-31, 52-32, 52-37, 52-39, 52-40, 52-41, 52-42, 52-43, 52-44, 52-45, 52-46, 52-52)
+Status: Ready to execute (следующий 52-47; цепочка 52-47…52-51→52-33…52-36, волны 24–37)
+Last activity: 2026-12-23 -- Phase 52 plan 52 complete (тосты и уведомления при открытой «Модерации», скрытая беседа не читается; гейты зелёные; живая проверка не выполнялась)
+Last activity (prev-46): 2026-12-23 -- Phase 52 plan 46 complete (экран «Модерация» в Link: пункт меню, вкладки-каркасы, баннер, гейт check-link-moderation; lint, svelte-check, сборки зелёные; живая проверка не выполнялась)
 Last activity (prev-45): 2026-12-23 -- Phase 52 plan 45 complete (ForeignFeedBody, @trackly/chatmod/texts; lint, svelte-check, сборки зелёные; живая проверка не выполнялась)
 Last activity (prev-44): 2026-12-23 -- Phase 52 plan 44 complete (@trackly/chatmod, setModToast; lint ui и link-ui, svelte-check, сборки зелёные; живая проверка не выполнялась)
 Last activity (prev-43): 2026-12-23 -- Phase 52 plan 43 complete (CHATMOD_ALLOWED, x-trackly-link-instance, LinkUserView.can_moderate, link-window-hidden; link-app 290 passed; живая проверка не выполнялась)
