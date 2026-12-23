@@ -16,6 +16,11 @@
     setEnabled as setInvestigationMode,
     startModeSync,
   } from '@trackly/chatmod/modeStore.svelte';
+  import {
+    MODE_BANNER_OFF_BUTTON,
+    MODE_BANNER_TEXT,
+    TOAST_DISABLE_FAILED,
+  } from '@trackly/chatmod/texts';
   import Sidebar from './Sidebar.svelte';
   import { sidebarNav, closeNav } from './layout-state.svelte';
 
@@ -70,7 +75,7 @@
     try {
       await setInvestigationMode(false);
     } catch {
-      pushToast('error', 'Не удалось выключить режим. Повторите.');
+      pushToast('error', TOAST_DISABLE_FAILED);
     } finally {
       switchingOff = false;
     }
@@ -176,14 +181,12 @@
   {#if investigationOn}
     <div class="investigation-banner" role="status">
       <span class="investigation-banner__icon"><IconEye size={18} /></span>
-      <span class="investigation-banner__text"
-        >Режим расследования включён · просмотры записываются в журнал аудита</span
-      >
+      <span class="investigation-banner__text">{MODE_BANNER_TEXT}</span>
       <Button
         variant="secondary"
         size="sm"
         loading={switchingOff}
-        onclick={() => void switchOffInvestigation()}>Выключить</Button
+        onclick={() => void switchOffInvestigation()}>{MODE_BANNER_OFF_BUTTON}</Button
       >
     </div>
   {/if}

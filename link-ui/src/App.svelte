@@ -10,6 +10,18 @@
   import OfflineBanner from './components/OfflineBanner.svelte';
   import UpdateRequiredBanner from './components/UpdateRequiredBanner.svelte';
   import ChatView from './components/ChatView.svelte';
+  import ModBanner from './components/moderation/ModBanner.svelte';
+  import ModerationScreen from './components/moderation/ModerationScreen.svelte';
+  import { modeStore } from '@trackly/chatmod/modeStore.svelte';
+  import {
+    followLinkState,
+    leaveModeration,
+    moderation,
+    onWindowHidden,
+    onWindowShown,
+    openModeration,
+    startModeration,
+  } from './lib/moderation.svelte';
   import ConnectingScreen from './components/ConnectingScreen.svelte';
   import SetupScreen from './components/SetupScreen.svelte';
   import PinMismatchScreen from './components/PinMismatchScreen.svelte';
@@ -27,8 +39,18 @@
 
   let aboutOpen = $state(false);
   let settingsOpen = $state(false);
-  let unlistenAbout: (() => void) | null = null;
+  const unlisteners: (() => void)[] = [];
   let destroyed = false;
+
+  /** Подписка на событие Rust; после уничтожения компонента снимается сразу. */
+  function subscribeNative(event: string, fn: (payload: unknown) => void) {
+    void listen(event, (e) => fn(e.payload))
+      .then((un) => {
+        if (destroyed) un();
+        else unlisteners.push(un);
+      })
+      .catch(() => {});
+  }
 
   onMount(() => {
     void linkStore.init();
@@ -39,15 +61,20 @@
       })
         .then((un) => {
           if (destroyed) un();
-          else unlistenAbout = un;
+          else unlisteners.push(un);
         })
         .catch(() => {});
+      // «Модерация»: окно ушло в трей — чужие тексты стираются; снова видно — перечитать.
+      subscribeNative('link-window-hidden', () => onWindowHidden());
+      subscribeNative('link-window-focus', (visible) => {
+        if (visible === true) onWindowShown();
+      });
     }
   });
 
   onDestroy(() => {
     destroyed = true;
-    unlistenAbout?.();
+    for (const un of unlisteners) un();
   });
 
   const st = $derived($linkStore.state);
@@ -90,14 +117,31 @@
     });
     return () => stopChatBoot();
   });
+  // «Модерация» (D-25): признак права и сверка режима. Эффект зависит только от canModerate,
+  // который переживает offline (R-1, гейт check-mode-sync-effect).
+  $effect(() => {
+    followLinkState(st);
+  });
+  const canModerate = $derived(moderation.canModerate);
+  $effect(() => {
+    if (!canModerate) return;
+    return startModeration();
+  });
+  const screenOpen = $derived(canModerate && moderation.open);
+  const investigationOn = $derived(canModerate && modeStore.state === 'on');
   const unread = $derived(chatUnreadConvs());
   const unreadLabel = $derived(unread > 99 ? '99+' : String(unread));
   const aboutServer = $derived('server' in st ? st.server : null);
 </script>
 
+<svelte:window onfocus={onWindowShown} />
+
 <LkRoot dir={$linkPrefs.direction} theme={themeStore.resolved}>
   {#if screen === 'shell' && (st.kind === 'connected' || st.kind === 'offline')}
-    <div class="shell" class:has-banner={st.kind === 'offline' || updateRequired}>
+    <div
+      class="shell"
+      class:has-banner={st.kind === 'offline' || updateRequired || investigationOn}
+    >
       <header class="topbar">
         <div class="logo-cell">
           <span class="mark"><LinkMark variant={$linkPrefs.icon} size={24} title="Link" /></span>
@@ -107,8 +151,10 @@
             type="button"
             role="tab"
             class="tab"
-            aria-selected="true"
+            class:away={screenOpen}
+            aria-selected={!screenOpen}
             aria-label={unread > 0 ? `Чат, бесед с непрочитанным: ${unread}` : 'Чат'}
+            onclick={leaveModeration}
           >
             Чат
             {#if unread > 0}<span class="pill" aria-hidden="true">{unreadLabel}</span>{/if}
@@ -122,6 +168,8 @@
           {showQuit}
           onabout={() => (aboutOpen = true)}
           onsettings={() => (settingsOpen = true)}
+          {canModerate}
+          onmoderation={openModeration}
         />
         <div class="theme-cell" role="group" aria-label="Переключение темы">
           {#each THEMES as t (t.key)}
@@ -136,14 +184,19 @@
           {/each}
         </div>
       </header>
-      {#if st.kind === 'offline' || updateRequired}
+      {#if st.kind === 'offline' || updateRequired || investigationOn}
         <div class="banners">
           {#if updateRequired}<UpdateRequiredBanner />{/if}
           {#if st.kind === 'offline'}<OfflineBanner />{/if}
+          {#if investigationOn}<ModBanner />{/if}
         </div>
       {/if}
       <main class="content">
-        <ChatView />
+        <!-- Чат не выгружается: WebSocket, уведомления, трей и счётчик работают как обычно. -->
+        <div class="chat-pane" hidden={screenOpen}>
+          <ChatView />
+        </div>
+        {#if screenOpen}<ModerationScreen />{/if}
       </main>
     </div>
   {:else if st.kind === 'needs_setup'}
@@ -252,6 +305,11 @@
     font: inherit;
     font-weight: 600;
     cursor: default;
+
+    &.away {
+      border-bottom-color: transparent;
+      cursor: pointer;
+    }
   }
 
   .pill {
@@ -307,5 +365,17 @@
     height: 100%;
     min-height: 0;
     overflow: hidden;
+  }
+
+  .chat-pane {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+
+    // Без этого правила display:flex перебивает атрибут hidden.
+    &[hidden] {
+      display: none;
+    }
   }
 </style>

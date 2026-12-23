@@ -17,6 +17,9 @@
     onabout?: () => void;
     /** Пункт «Настройки» (ALR-07). */
     onsettings?: () => void;
+    /** Право модерации от сервера (D-25): без него пункта «Модерация» нет. */
+    canModerate?: boolean;
+    onmoderation?: () => void;
   }
 
   const {
@@ -27,6 +30,8 @@
     showQuit = false,
     onabout,
     onsettings,
+    canModerate = false,
+    onmoderation,
   }: Props = $props();
 
   let root = $state<HTMLDivElement | null>(null);
@@ -78,6 +83,11 @@
     logout().catch(() => {});
   }
 
+  function doModeration() {
+    close();
+    onmoderation?.();
+  }
+
   function doSettings() {
     close();
     onsettings?.();
@@ -121,6 +131,10 @@
         <span class="menu-account-meta">{line2} · {stateWord}</span>
       </div>
       <hr />
+      {#if canModerate}
+        <button type="button" role="menuitem" onclick={doModeration}>Модерация</button>
+        <hr />
+      {/if}
       <button type="button" role="menuitem" onclick={doSettings}>Настройки</button>
       <button type="button" role="menuitem" onclick={doAbout}>О программе</button>
       <button type="button" role="menuitem" onclick={doLogout}>Выйти из учётной записи</button>

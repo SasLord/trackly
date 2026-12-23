@@ -30,6 +30,10 @@ export const FORBIDDEN_TOAST = 'Недостаточно прав для это�
 
 // ---- режим расследования (§5.1) ----
 
+export const MODE_BANNER_TEXT =
+  'Режим расследования включён · просмотры записываются в журнал аудита';
+export const MODE_BANNER_OFF_BUTTON = 'Выключить';
+export const TOAST_DISABLE_FAILED = 'Не удалось выключить режим. Повторите.';
 
 export const ENABLE_BUTTON = 'Включить режим';
 export const ENABLE_CONFIRM_TITLE = 'Включить режим расследования?';

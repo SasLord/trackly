@@ -1074,8 +1074,13 @@ export function scan(files) {
     if (!/@media print\s*\{\s*display:\s*none;/.test(lay))
       v.push('[M1] Layout: баннер не скрыт в @media print');
     if (!/startModeSync\(\)/.test(lay)) v.push('[M1] Layout: не запускает startModeSync()');
-    if ((lay.match(/Режим расследования включён/g) ?? []).length !== 1)
-      v.push('[M1] Layout: текст баннера должен встречаться ровно один раз');
+    // Текст общий с баннером Link и живёт в texts.ts (план 46).
+    if (
+      (lay.match(/\{MODE_BANNER_TEXT\}/g) ?? []).length !== 1 ||
+      /Режим расследования включён/.test(lay) ||
+      !/MODE_BANNER_TEXT\s*=\s*'Режим расследования включён ·/.test(get(TEXTS) ?? '')
+    )
+      v.push('[M1] Layout: текст баннера должен встречаться ровно один раз (MODE_BANNER_TEXT)');
   }
   const ms = code(MODE_STORE);
   if (ms === null) v.push(`[M1] нет ${MODE_STORE}`);
@@ -1279,6 +1284,11 @@ function selftest() {
 
   const CHAT_LINE = "import { messagesStore } from '@trackly/chat/stores/messages.svelte';\n";
   const mutants = [
+    [
+      'текст баннера набран в Layout заново',
+      mutate(real, LAYOUT, '{MODE_BANNER_TEXT}', 'Режим расследования включён', 'm1-text'),
+      /\[M1\].*текст баннера/,
+    ],
     [
       'баннер читает инвертированное состояние',
       mutate(real, LAYOUT, "modeStore.state === 'on'", "modeStore.state !== 'on'", 'm1-invert'),

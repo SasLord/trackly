@@ -1,16 +1,20 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import Icon from './Icon.svelte';
+  import type { IconName } from './icons';
 
   // Плашка состояния (§10.6): цвет не единственный носитель смысла — есть иконка и текст.
   // align: 'center' для однострочной плашки с кнопкой, иначе иконка у первой строки текста.
   let {
     tone = 'info',
     align = 'start',
+    icon,
     children,
   }: {
     tone?: 'info' | 'warning' | 'danger';
     align?: 'start' | 'center';
+    /** Своя иконка вместо стандартной для тона. */
+    icon?: IconName;
     children?: Snippet;
   } = $props();
 </script>
@@ -20,7 +24,7 @@
   class:center={align === 'center'}
   role={tone === 'danger' ? 'alert' : 'status'}
 >
-  <Icon name={tone === 'info' ? 'info' : 'warning'} size={16} />
+  <Icon name={icon ?? (tone === 'info' ? 'info' : 'warning')} size={16} />
   <div class="body">{@render children?.()}</div>
 </div>
 

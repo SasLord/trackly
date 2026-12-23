@@ -8,6 +8,7 @@
   import { dismissNotify } from '@trackly/chat/stores/notifier.svelte';
   import { startNotifyBridge, toastView } from '../lib/notifyBridge.svelte';
   import { installLinkChatHost } from '../lib/chatHost';
+  import { setConversationOpener } from '../lib/moderation.svelte';
 
   // Хост чата ставится при инициализации, ДО монтирования ChatShell: дочерние onMount
   // в Svelte 5 идут раньше $effect родителя (App.svelte), и getChatHost() падал при входе.
@@ -17,10 +18,13 @@
   let destroyed = false;
   let shell: ChatShell | null = $state(null);
   let stopBridge: (() => void) | null = null;
+  let stopOpener: (() => void) | null = null;
 
   onMount(() => {
     // Уведомления: тосты, окно, системные уведомления, звук и трей (ALR-01).
     stopBridge = startNotifyBridge((id) => shell?.openById(id));
+    // «Модерация»: своя беседа открывается здесь (D-25).
+    stopOpener = setConversationOpener((id) => shell?.openById(id));
     void connectWs().then((rel) => {
       if (destroyed) rel();
       else release = rel;
@@ -31,6 +35,7 @@
     destroyed = true;
     release?.();
     stopBridge?.();
+    stopOpener?.();
   });
 </script>
 

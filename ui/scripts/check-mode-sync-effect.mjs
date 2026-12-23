@@ -16,6 +16,7 @@
 //
 // Link (план 52-46): исполняет НАСТОЯЩИЙ link-ui/src/lib/moderation.svelte.ts в двух эффектах,
 // как в App.svelte.
+//   [S6] App зовёт followLinkState и startModeration из эффектов той же формы, что здесь;
 //   [S7] один запуск сверки, нет effect_update_depth_exceeded;
 //   [S8] connected -> offline -> connected не перезапускает сверку и не сбрасывает режим;
 //   [S9] окно в трее и обратно: чужое стёрто, режим жив, reload растёт; уход с экрана — тоже
@@ -33,6 +34,7 @@ const TAG = '[check-mode-sync-effect]';
 const STORE = '../../packages/chatmod/src/modeStore.svelte.ts';
 const LAYOUT = 'features/layout/Layout.svelte';
 const LINK = '../../link-ui/src/lib/moderation.svelte.ts';
+const LINK_APP = '../../link-ui/src/App.svelte';
 
 // В Node пакет svelte отдаёт серверную сборку, где untrack ничего не снимает: берём клиентскую.
 const req = createRequire(pathToFileURL(path.join(UI, 'package.json')));
@@ -45,6 +47,15 @@ async function runLinkCases($, store) {
   const expect = (code, cond, msg) => {
     if (!cond) bad.push(`[${code}] ${msg}`);
   };
+  const app = fs.readFileSync(path.join(SRC, LINK_APP), 'utf8');
+  expect(
+    'S6',
+    /\$effect\(\(\) => \{\s*followLinkState\(st\);\s*\}\);\s*const canModerate = \$derived\(moderation\.canModerate\);\s*\$effect\(\(\) => \{\s*if \(!canModerate\) return;\s*return startModeration\(\);\s*\}\);/.test(
+      app,
+    ),
+    'App: форма эффектов модерации изменилась — обновите тело эффектов в этом гейте',
+  );
+
   const lk = await import(srcUrl(LINK));
   const m = lk.moderation;
   const forbidden = [];
