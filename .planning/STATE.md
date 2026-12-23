@@ -4,12 +4,12 @@ milestone: v1.5
 milestone_name: Trackly Link — клиент и Чат
 status: executing
 last_updated: "2026-12-23T00:00:00.000Z"
-last_activity: "2026-12-23 -- Phase 52 plan 43 complete (D-25 Link: прокси chatmod_*, отметка запуска, can_moderate, link-window-hidden)"
+last_activity: "2026-12-23 -- Phase 52 plan 44 complete (D-25: общий пакет @trackly/chatmod, гейты перенацелены)"
 progress:
   total_phases: 12
   completed_phases: 11
   total_plans: 299
-  completed_plans: 286
+  completed_plans: 287
   percent: 92
 ---
 
@@ -24,9 +24,10 @@ See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 
 ## Current Position
 
-Plan: 39 of 52 (выполнены 52-01, 52-02, 52-03, 52-04, 52-05, 52-06, 52-07, 52-08, 52-09, 52-10, 52-11, 52-12, 52-13, 52-14, 52-15, 52-16, 52-17, 52-18, 52-19, 52-20, 52-21, 52-22, 52-23, 52-24, 52-25, 52-26, 52-27, 52-28, 52-29, 52-30, 52-31, 52-32, 52-37, 52-39, 52-40, 52-41, 52-42, 52-43)
-Status: Ready to execute (следующий 52-44; цепочка 52-44→…→52-52→52-47…52-51→52-33…52-36, волны 24–37)
-Last activity: 2026-12-23 -- Phase 52 plan 43 complete (CHATMOD_ALLOWED, x-trackly-link-instance, LinkUserView.can_moderate, link-window-hidden; link-app 290 passed; живая проверка не выполнялась)
+Plan: 40 of 52 (выполнены 52-01, 52-02, 52-03, 52-04, 52-05, 52-06, 52-07, 52-08, 52-09, 52-10, 52-11, 52-12, 52-13, 52-14, 52-15, 52-16, 52-17, 52-18, 52-19, 52-20, 52-21, 52-22, 52-23, 52-24, 52-25, 52-26, 52-27, 52-28, 52-29, 52-30, 52-31, 52-32, 52-37, 52-39, 52-40, 52-41, 52-42, 52-43, 52-44)
+Status: Ready to execute (следующий 52-45; цепочка 52-45→…→52-52→52-47…52-51→52-33…52-36, волны 24–37)
+Last activity: 2026-12-23 -- Phase 52 plan 44 complete (@trackly/chatmod, setModToast; lint ui и link-ui, svelte-check, сборки зелёные; живая проверка не выполнялась)
+Last activity (prev-43): 2026-12-23 -- Phase 52 plan 43 complete (CHATMOD_ALLOWED, x-trackly-link-instance, LinkUserView.can_moderate, link-window-hidden; link-app 290 passed; живая проверка не выполнялась)
 Last activity (prev-42): 2026-12-23 -- Phase 52 plan 42 complete (mod_key по сеансу, x-trackly-link-instance, LinkUser.canModerate, chatmod_link.rs; app_server 619 passed; живая проверка не выполнялась)
 Last activity (prev-41): 2026-12-23 -- Phase 52 plan 41 complete (V074 канал link в журнале; ModKey::Link, «ФИО (Link)», close_link_modes для 52-42; живая проверка не выполнялась)
 Last activity (prev-0): 2026-12-23 -- plan-phase 52: планы 52-41…52-52 под D-25 (12 планов, последовательно); plan-checker: 1 блокер + 6 предупреждений → ревизия → PASSED; решения 25/25; UI-SPEC §13/§14 не подписан ui-checker; 2 расхождения §13.8 (запись «Link был закрыт» при следующем запуске; перезапуск сервера) открыты для пользователя.
