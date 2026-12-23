@@ -22,7 +22,7 @@ import { DEFAULT_PREFS, type LinkPrefs } from '@trackly/link-design/prefs';
 import { linkPrefs } from './linkPrefs';
 import { notifyState, playSoundNative, setLook, setUnread, systemNotify } from './linkApi';
 
-/** Внутренние тосты в углу окна Link (читает ChatView через NotifyToastHost). */
+/** Внутренние тосты в углу окна Link (читает App через NotifyToastHost). */
 export const toastView = $state({
   visible: [] as NotifyItem[],
   moreCount: 0,
@@ -53,7 +53,8 @@ function targetConv(item: NotifyItem): number | null {
   return item.convId;
 }
 
-export function startNotifyBridge(openConversation: (convId: number) => void): () => void {
+/** openConversation(null) — нажатие на карточку без одной беседы: показать чат. */
+export function startNotifyBridge(openConversation: (convId: number | null) => void): () => void {
   let stopped = false;
   let prefs: LinkPrefs = DEFAULT_PREFS;
   let focused = typeof document !== 'undefined' && document.hasFocus();
@@ -196,7 +197,7 @@ export function startNotifyBridge(openConversation: (convId: number) => void): (
     if (!item) return;
     if (kind === 'open') {
       const id = targetConv(item);
-      if (id !== null) openConversation(id);
+      openConversation(id);
       dismissNotify(key);
     } else if (kind === 'read') {
       const id = targetConv(item);
@@ -212,7 +213,7 @@ export function startNotifyBridge(openConversation: (convId: number) => void): (
     const id = systemKeys.get(p);
     if (id === undefined) return;
     systemKeys.delete(p);
-    if (id >= 0) openConversation(id);
+    openConversation(id >= 0 ? id : null);
   }
 
   function subscribe<T>(event: string, fn: (payload: unknown) => void): void {

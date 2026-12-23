@@ -65,6 +65,10 @@
   let prevPendingCount = 0;
   let paging = false;
   let lastClientHeight = 0;
+  // Ленту скрывает приложение (display: none): высота нулевая, замеры по ней ложны, а движок
+  // может сбросить прокрутку. Позиция запоминается последним замером на видимой ленте.
+  let lastTop = 0;
+  let wasHidden = false;
   /** Идёт подгрузка вниз: её сообщения ленту не прокручивают. */
   let pagingNewer = false;
   /** Начальная позиция задана: до того изменение размера ленту не двигает. */
@@ -124,7 +128,8 @@
   }
 
   function measure(): void {
-    if (!listEl) return;
+    if (!listEl || listEl.clientHeight === 0) return;
+    lastTop = listEl.scrollTop;
     const near = isNearBottom({
       scrollHeight: listEl.scrollHeight,
       scrollTop: listEl.scrollTop,
@@ -165,7 +170,8 @@
 
   /** Подгрузка вверх с сохранением позиции: Safari якорение не умеет (overflow-anchor: none). */
   async function pageOlder(): Promise<void> {
-    if (!listEl || paging || !chatMessages.hasOlder || chatMessages.loading) return;
+    if (!listEl || listEl.clientHeight === 0) return;
+    if (paging || !chatMessages.hasOlder || chatMessages.loading) return;
     paging = true;
     const anchor = visibleAnchor();
     try {
@@ -216,7 +222,18 @@
    * высоте снял бы nearBottom до того, как лента успела доехать.
    */
   function settleResize(): boolean {
-    if (!listEl || listEl.clientHeight === lastClientHeight) return false;
+    if (!listEl) return false;
+    if (listEl.clientHeight === 0) {
+      wasHidden = true;
+      return true;
+    }
+    if (wasHidden) {
+      wasHidden = false;
+      lastClientHeight = listEl.clientHeight;
+      restoreAfterHidden();
+      return true;
+    }
+    if (listEl.clientHeight === lastClientHeight) return false;
     lastClientHeight = listEl.clientHeight;
     if (!positioned) return false;
     if (nearBottom && !chatMessages.hasNewer) {
@@ -226,9 +243,18 @@
     return false;
   }
 
+  /** Лента снова видна: у низа — к низу (там могли прибавиться сообщения), иначе где были. */
+  function restoreAfterHidden(): void {
+    if (!listEl || !positioned) return;
+    if (nearBottom && !chatMessages.hasNewer) scrollToBottom();
+    else listEl.scrollTop = lastTop;
+    measure();
+  }
+
   function onscroll(): void {
     if (!listEl) return;
     if (!settleResize()) measure();
+    if (listEl.clientHeight === 0) return;
     if (listEl.scrollTop < NEAR_TOP_PX) void pageOlder();
     if (nearBottom) void pageNewer();
   }

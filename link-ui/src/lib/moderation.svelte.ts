@@ -105,6 +105,11 @@ export function onModerationForbidden(): void {
   else resetOnForbidden();
 }
 
+/** Экран «Модерация» показан, чат в это время скрыт. */
+export function moderationScreenOpen(): boolean {
+  return moderation.canModerate && moderation.open;
+}
+
 export function openModeration(): void {
   if (moderation.canModerate) moderation.open = true;
 }

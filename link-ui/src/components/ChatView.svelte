@@ -1,14 +1,17 @@
 <script lang="ts">
-  // Экран чата Link: ChatShell (тосты внутри него); события сервера (trackly-event, trackly-resync)
+  // Экран чата Link: ChatShell (тосты монтирует App — этот экран бывает скрыт); события сервера (trackly-event, trackly-resync)
   // доходят через connectWs, после ресинка список и лента перечитываются по im_sync.
   import { onDestroy, onMount } from 'svelte';
   import { connectWs } from '@trackly/transport/ws';
   import ChatShell from '@trackly/chat/components/ChatShell.svelte';
-  import NotifyToastHost from '@trackly/chat/components/NotifyToastHost.svelte';
-  import { dismissNotify } from '@trackly/chat/stores/notifier.svelte';
-  import { startNotifyBridge, toastView } from '../lib/notifyBridge.svelte';
+  import { startNotifyBridge } from '../lib/notifyBridge.svelte';
   import { installLinkChatHost } from '../lib/chatHost';
-  import { setConversationOpener } from '../lib/moderation.svelte';
+  import {
+    leaveModeration,
+    moderationScreenOpen,
+    openOwnConversation,
+    setConversationOpener,
+  } from '../lib/moderation.svelte';
 
   // Хост чата ставится при инициализации, ДО монтирования ChatShell: дочерние onMount
   // в Svelte 5 идут раньше $effect родителя (App.svelte), и getChatHost() падал при входе.
@@ -22,7 +25,10 @@
 
   onMount(() => {
     // Уведомления: тосты, окно, системные уведомления, звук и трей (ALR-01).
-    stopBridge = startNotifyBridge((id) => shell?.openById(id));
+    // Нажатие на уведомление уводит с «Модерации» в чат (D-25).
+    stopBridge = startNotifyBridge((id) =>
+      id === null ? leaveModeration() : openOwnConversation(id),
+    );
     // «Модерация»: своя беседа открывается здесь (D-25).
     stopOpener = setConversationOpener((id) => shell?.openById(id));
     void connectWs().then((rel) => {
@@ -40,17 +46,13 @@
 </script>
 
 <div class="chat-view">
-  <ChatShell bind:this={shell} />
+  <ChatShell
+    bind:this={shell}
+    externalToasts
+    chatHidden={moderationScreenOpen()}
+    onreveal={leaveModeration}
+  />
 </div>
-<NotifyToastHost
-  view={toastView}
-  onOpen={(it) => {
-    const id = it.kind === 'summary' ? (it.summary?.targetConvId ?? null) : it.convId;
-    if (id !== null) shell?.openById(id);
-    dismissNotify(it.key);
-  }}
-  onClose={(it) => dismissNotify(it.key)}
-/>
 
 <style lang="scss">
   .chat-view {

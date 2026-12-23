@@ -49,6 +49,10 @@ let seenOnScreen = new Map<number, number>();
 let batcher: ReadBatcher | null = null;
 let visibleFlag = false;
 let focusedFlag = false;
+/** Что сообщает DOM-адаптер; visibleFlag/focusedFlag — то же с учётом скрытой оболочки. */
+let windowState = { visible: false, focused: false };
+/** Чат скрыт другим экраном приложения: окно активно, но ленты пользователь не видит. */
+let chatHidden = false;
 /** Старший seq ленты на момент ухода в фон; null — вкладка на переднем плане. */
 let seenAtHide: number | null = null;
 /** Поколение отслеживания беседы. */
@@ -83,6 +87,7 @@ function reset(flush: boolean): void {
 registerUserScopedReset(() => {
   userEpoch += 1;
   reset(false);
+  windowState = { visible: false, focused: false };
   visibleFlag = false;
   focusedFlag = false;
   chatRead.foreground = false;
@@ -183,10 +188,25 @@ export function reofferSeen(conversationId: number, seqs: Iterable<number>): voi
 
 /** Вкладка и фокус: любое изменение обнуляет удержание; возврат из фона переставляет разделитель. */
 export function setForeground(state: { visible: boolean; focused: boolean }): void {
+  windowState = { visible: state.visible, focused: state.focused };
+  applyForeground();
+}
+
+/**
+ * Чат скрыт или снова показан внутри приложения (экран «Модерация» в Link, D-25). Для прочтения
+ * скрытый чат равен окну в фоне: атрибут hidden не виден ни фокусу, ни visibilityState.
+ */
+export function setReadHidden(hidden: boolean): void {
+  if (hidden === chatHidden) return;
+  chatHidden = hidden;
+  applyForeground();
+}
+
+function applyForeground(): void {
   const was = chatRead.foreground;
-  visibleFlag = state.visible;
-  focusedFlag = state.focused;
-  const now = state.visible && state.focused;
+  visibleFlag = windowState.visible && !chatHidden;
+  focusedFlag = windowState.focused && !chatHidden;
+  const now = visibleFlag && focusedFlag;
   chatRead.foreground = now;
   for (const c of candidates.values()) c.since = null;
   const id = chatRead.conversationId;

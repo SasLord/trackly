@@ -22,7 +22,7 @@
     resetReactions,
   } from '../stores/reactionSeen.svelte';
   import { RECONCILE_WAIT_MS, awaitReconcile, reconcileAll } from '../stores/pending.svelte';
-  import { startTracking, stopTracking } from '../stores/readTracker.svelte';
+  import { setReadHidden, startTracking, stopTracking } from '../stores/readTracker.svelte';
   import { startChatRealtime, stopChatRealtime, subscribeResync } from '../stores/realtime.svelte';
   import type { ImConversation } from '../types';
   import ChatToastHost from './ChatToastHost.svelte';
@@ -47,12 +47,21 @@
     initialConversationId = null,
     headerActions,
     onmembers,
+    externalToasts = false,
+    chatHidden = false,
+    onreveal,
   }: {
     initialConversationId?: number | null;
     /** Дополнительные кнопки в шапке слева от «Ещё» (кнопка «Участники», План 32). */
     headerActions?: Snippet<[ImConversation]>;
     /** Пункт меню «Участники»: открыть панель участников (План 32). */
     onmembers?: (c: ImConversation) => void;
+    /** Стопку тостов (ChatToastHost) монтирует приложение — вне узла, который оно скрывает. */
+    externalToasts?: boolean;
+    /** Чат скрыт другим экраном приложения: открытой беседы на экране нет. */
+    chatHidden?: boolean;
+    /** Действие в тосте открывает беседу скрытого чата: приложению пора его показать. */
+    onreveal?: () => void;
   } = $props();
 
   let selectedId = $state<number | null>(null);
@@ -89,7 +98,7 @@
   }
 
   function syncOpenId(): void {
-    setOpenConversation(selectedId !== null && foreground() ? selectedId : null);
+    setOpenConversation(selectedId !== null && !chatHidden && foreground() ? selectedId : null);
   }
 
   function closeSelected(): void {
@@ -204,6 +213,15 @@
     if (selectedId !== null) void select(selectedId);
   }
 
+  // Чат скрыли или показали: окно при этом фокуса не меняет, пересинхронизация — по признаку.
+  $effect(() => {
+    const hidden = chatHidden;
+    untrack(() => {
+      setReadHidden(hidden);
+      syncOpenId();
+    });
+  });
+
   // Открытая беседа исчезла из списка (убрана пунктом «Убрать из списка» или недоступна): закрыть.
   $effect(() => {
     if (!chatConversations.loaded || selectedId === null) return;
@@ -237,6 +255,7 @@
       window.removeEventListener('focus', onFg);
       window.removeEventListener('blur', onFg);
       stopTracking();
+      setReadHidden(false);
       closeDraft();
       closeConversation();
       setOpenConversation(null);
@@ -355,11 +374,15 @@
   conversations={chatConversations.list}
   onopenconv={(id) => {
     const c = chatConversations.list.find((x) => x.id === id);
-    if (c) onopen(c);
+    if (!c) return;
+    if (chatHidden) onreveal?.();
+    onopen(c);
   }}
 />
 <MessageInfoModal conversations={chatConversations.list} />
-<ChatToastHost />
+{#if !externalToasts}
+  <ChatToastHost />
+{/if}
 
 <style>
   .shell {

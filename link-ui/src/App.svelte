@@ -10,6 +10,10 @@
   import OfflineBanner from './components/OfflineBanner.svelte';
   import UpdateRequiredBanner from './components/UpdateRequiredBanner.svelte';
   import ChatView from './components/ChatView.svelte';
+  import ChatToastHost from '@trackly/chat/components/ChatToastHost.svelte';
+  import NotifyToastHost from '@trackly/chat/components/NotifyToastHost.svelte';
+  import { dismissNotify } from '@trackly/chat/stores/notifier.svelte';
+  import { toastView } from './lib/notifyBridge.svelte';
   import ModBanner from './components/moderation/ModBanner.svelte';
   import ModerationScreen from './components/moderation/ModerationScreen.svelte';
   import { modeStore } from '@trackly/chatmod/modeStore.svelte';
@@ -17,9 +21,11 @@
     followLinkState,
     leaveModeration,
     moderation,
+    moderationScreenOpen,
     onWindowHidden,
     onWindowShown,
     openModeration,
+    openOwnConversation,
     startModeration,
   } from './lib/moderation.svelte';
   import ConnectingScreen from './components/ConnectingScreen.svelte';
@@ -127,7 +133,7 @@
     if (!canModerate) return;
     return startModeration();
   });
-  const screenOpen = $derived(canModerate && moderation.open);
+  const screenOpen = $derived(moderationScreenOpen());
   const investigationOn = $derived(canModerate && modeStore.state === 'on');
   const unread = $derived(chatUnreadConvs());
   const unreadLabel = $derived(unread > 99 ? '99+' : String(unread));
@@ -199,6 +205,18 @@
         {#if screenOpen}<ModerationScreen />{/if}
       </main>
     </div>
+    <!-- Тосты и уведомления — вне скрываемого чата: видны и на «Модерации» (D-25). -->
+    <NotifyToastHost
+      view={toastView}
+      onOpen={(it) => {
+        const id = it.kind === 'summary' ? (it.summary?.targetConvId ?? null) : it.convId;
+        if (id !== null) openOwnConversation(id);
+        else leaveModeration();
+        dismissNotify(it.key);
+      }}
+      onClose={(it) => dismissNotify(it.key)}
+    />
+    <ChatToastHost />
   {:else if st.kind === 'needs_setup'}
     <div class="screen"><SetupScreen {showQuit} /></div>
   {:else if st.kind === 'pin_mismatch'}
