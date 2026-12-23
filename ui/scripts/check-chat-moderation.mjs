@@ -95,7 +95,7 @@ const PKG_DIR = `../packages/chatmod/${SRC_SEG}`;
 /** Каталоги модерации и минимум файлов в каждом (пропажа каталога = красный, не пропуск). */
 const MOD_DIRS = [
   [MOD_DIR, 9],
-  [PKG_DIR, 9],
+  [PKG_DIR, 10],
 ];
 const LAYOUT = `${SRC_SEG}/features/layout/Layout.svelte`;
 const EMPLOYEE_LAYOUT = `${SRC_SEG}/features/layout/EmployeeLayout.svelte`;
@@ -116,6 +116,8 @@ const CONV_LIST = `${MOD_DIR}/ConversationsList.svelte`;
 const OPEN_CARD = `${MOD_DIR}/OpenConversationCard.svelte`;
 const JOURNAL_VIEW = `${PKG_DIR}/journalView.ts`;
 const FOREIGN_FEED = `${MOD_DIR}/ForeignFeed.svelte`;
+/** Общее тело чужой ленты (план 45, D-25); ForeignFeed — обёртка Trackly с полосой и островом. */
+const FOREIGN_BODY = `${PKG_DIR}/ForeignFeedBody.svelte`;
 const FOREIGN_STORE = `${PKG_DIR}/foreignFeedStore.svelte.ts`;
 const FOREIGN_VIEW = `${PKG_DIR}/foreignFeedView.ts`;
 const MODERATION_TAB = `${MOD_DIR}/ModerationTab.svelte`;
@@ -610,13 +612,15 @@ function scanInvestigation(files, v, code) {
 
 /** Чужая лента (план 16): M15-M18. */
 function scanForeignFeed(files, v, code) {
-  const feed = code(FOREIGN_FEED);
+  const feed = code(FOREIGN_BODY);
+  const shell = code(FOREIGN_FEED);
   const store = code(FOREIGN_STORE);
   const viewSrc = files.get(FOREIGN_VIEW);
-  if (feed === null) v.push(`[M15] нет ${FOREIGN_FEED}`);
+  if (feed === null) v.push(`[M15] нет ${FOREIGN_BODY}`);
+  if (shell === null) v.push(`[M15] нет ${FOREIGN_FEED}`);
   if (store === null) v.push(`[M15] нет ${FOREIGN_STORE}`);
   if (viewSrc === undefined) v.push(`[M15] нет ${FOREIGN_VIEW}`);
-  if (feed === null || store === null || viewSrc === undefined) return;
+  if (feed === null || shell === null || store === null || viewSrc === undefined) return;
 
   // M15: изоляция от общих сторов чата.
   const sharedStores =
@@ -624,7 +628,8 @@ function scanForeignFeed(files, v, code) {
   const banned =
     /\b(?:ChatShell|readObserver|attachReadObserver|readTracker|startTracking|chatMessages|chatMembers|openConversation|jumpToMessage|setReply|startEdit|openForward|pinMessage)\b|(?<![A-Za-z])Feed\.svelte/;
   for (const [name, src] of [
-    [FOREIGN_FEED, feed],
+    [FOREIGN_BODY, feed],
+    [FOREIGN_FEED, shell],
     [FOREIGN_STORE, store],
     [FOREIGN_VIEW, stripComments(viewSrc)],
   ]) {
@@ -632,13 +637,17 @@ function scanForeignFeed(files, v, code) {
     const hit = banned.exec(src);
     if (hit) v.push(`[M15] ${name}: общая оболочка или операция чата «${hit[0]}»`);
   }
-  if (/Удалить навсегда|\.messagePurge\(/.test(feed + store))
+  if (/Удалить навсегда|\.messagePurge\(/.test(feed + shell + store))
     v.push(
       '[M15] чужая лента: «Удалить навсегда» не нужно (D-14: только вкладка «Удалённые сообщения»)',
     );
-  if (/\{@html/.test(feed)) v.push('[M15] ForeignFeed: {@html}');
-  if (/Escape/.test(feed)) v.push('[M15] ForeignFeed: обработка Esc (лента Esc не закрывает)');
-  if (!/<LkRoot\b/.test(feed)) v.push('[M15] ForeignFeed: остров не в LkRoot');
+  if (/\{@html/.test(feed + shell)) v.push('[M15] чужая лента: {@html}');
+  if (/Escape/.test(feed + shell))
+    v.push('[M15] чужая лента: обработка Esc (лента Esc не закрывает)');
+  if (!/<LkRoot\b[^>]*>\s*<ForeignFeedBody\b/.test(shell))
+    v.push('[M15] ForeignFeed: остров не в LkRoot');
+  if (/LkRoot|var\(--tr-|pushToast|themeStore/.test(feed))
+    v.push('[M15] ForeignFeedBody: остров, токены Trackly или kit-тост в общем теле (D-25)');
 
   // M16
   const clearFn = /function clear\(\): void \{([\s\S]*?)\n {2}\}\n/.exec(store);
@@ -798,30 +807,43 @@ function scanForeignFeed(files, v, code) {
   // M18
   const flat = feed.replace(/\s+/g, ' ');
   if ((feed.match(/Удалить сообщение\?/g) ?? []).length !== 1)
-    v.push('[M18] ForeignFeed: заголовок «Удалить сообщение?» должен встречаться ровно один раз');
+    v.push(
+      '[M18] ForeignFeedBody: заголовок «Удалить сообщение?» должен встречаться ровно один раз',
+    );
   if (
     !/<LkConfirm\b(?:(?!\/>)[\s\S])*?\sdanger\s/.test(flat) ||
     !/confirmLabel=\{DELETE_LABEL\}/.test(feed)
   )
-    v.push('[M18] ForeignFeed: подтверждение удаления не LkConfirm danger с кнопкой «Удалить»');
+    v.push('[M18] ForeignFeedBody: подтверждение удаления не LkConfirm danger с кнопкой «Удалить»');
   if (!/<ReadOnlyBar variant="inspect"/.test(feed))
-    v.push('[M18] ForeignFeed: нет <ReadOnlyBar variant="inspect"');
+    v.push('[M18] ForeignFeedBody: нет <ReadOnlyBar variant="inspect"');
   if (!/<MessageGroup\b(?:(?!\/>)[\s\S])*?\sforeign\s/.test(flat))
-    v.push('[M18] ForeignFeed: MessageGroup без foreign');
+    v.push('[M18] ForeignFeedBody: MessageGroup без foreign');
   if (!/<MembersPanel\b(?:(?!\/>)[\s\S])*?\sforeign\s/.test(flat))
-    v.push('[M18] ForeignFeed: MembersPanel без foreign');
+    v.push('[M18] ForeignFeedBody: MembersPanel без foreign');
   if (!/<MessageInfoModal\b(?:(?!\/>)[\s\S])*?\sforeign\s/.test(flat))
-    v.push('[M18] ForeignFeed: MessageInfoModal без foreign');
-  if (!/Чужая беседа/.test(feed)) v.push('[M18] ForeignFeed: нет метки «Чужая беседа»');
-  if (!/К списку бесед/.test(feed) || !/>\s*Обновить\s*</.test(feed))
+    v.push('[M18] ForeignFeedBody: MessageInfoModal без foreign');
+  if (!/Чужая беседа/.test(feed)) v.push('[M18] ForeignFeedBody: нет метки «Чужая беседа»');
+  if (!/К списку бесед/.test(shell) || !/>\s*Обновить\s*</.test(shell))
     v.push('[M18] ForeignFeed: нет «К списку бесед» / «Обновить»');
+  if (
+    !/onclick=\{\(\) => void body\?\.refresh\(\)\}/.test(shell) ||
+    !/bind:this=\{body\}/.test(shell)
+  )
+    v.push('[M18] ForeignFeed: «Обновить» не зовёт refresh() тела ленты');
+  if (!/loading=\{refreshing\}/.test(shell) || !/\bbind:refreshing\b/.test(shell))
+    v.push('[M18] ForeignFeed: кнопка «Обновить» не видит состояние обновления тела');
+  if (!/refreshing = st\.refreshing;/.test(feed) || !/export async function refresh\(\)/.test(feed))
+    v.push('[M18] ForeignFeedBody: нет refresh() или refreshing наружу');
+  if (!/onToast=\{pushToast\}/.test(shell))
+    v.push('[M18] ForeignFeed: телу не передан показ тостов (onToast)');
   if (
     (store.match(/foreignFeedUi/g) ?? []).length < 1 ||
     !/foreignFeedUi\.open = true/.test(feed) ||
     !/foreignFeedUi\.open = false/.test(feed)
   )
     v.push(
-      '[M18] ForeignFeed: флаг foreignFeedUi (скрытие вкладок) не выставляется и не снимается',
+      '[M18] ForeignFeedBody: флаг foreignFeedUi (скрытие вкладок) не выставляется и не снимается',
     );
   const mt = code(MODERATION_TAB);
   if (mt !== null && !/\{#if !foreignFeedUi\.open\}\s*<div class="moderation-subtabs">/.test(mt))
@@ -846,7 +868,7 @@ function scanForeignFeed(files, v, code) {
 /** «История правок», запись скачивания и выключение режима (план 39): M24-M26. */
 function scanRevisions(files, v, code) {
   const rm = code(REVISIONS_MODAL);
-  const feed = code(FOREIGN_FEED);
+  const feed = code(FOREIGN_BODY);
   const store = code(FOREIGN_STORE);
   const viewSrc = files.get(FOREIGN_VIEW);
   const viewer = code(ATT_VIEWER);
@@ -896,21 +918,21 @@ function scanRevisions(files, v, code) {
     v.push(`[M24] foreignFeedView не разобран: ${e.message}`);
   }
   if (!/history:\s*\(m: ImMessage\) => feed\.openRevisions\(m\)/.test(feed))
-    v.push('[M24] ForeignFeed: пункт «История правок» не подключён к openRevisions');
-  if (!/<RevisionsModal\b/.test(feed)) v.push('[M24] ForeignFeed: нет <RevisionsModal');
+    v.push('[M24] ForeignFeedBody: пункт «История правок» не подключён к openRevisions');
+  if (!/<RevisionsModal\b/.test(feed)) v.push('[M24] ForeignFeedBody: нет <RevisionsModal');
   if ((store.match(/\bmodApi\.revisions\(/g) ?? []).length !== 1)
     v.push('[M24] foreignFeedStore: chatmod_revisions зовётся не ровно один раз');
 
   // M25: страж пишет в журнал; в просмотрщике он стоит раньше сохранения.
   const guardFn = /async function logDownload\([^)]*\)[^{]*\{([\s\S]*?)\n {2}\}\n/.exec(feed);
   if (!guardFn || (guardFn[1].match(/modApi\.fileDownloadLog\(/g) ?? []).length !== 1)
-    v.push('[M25] ForeignFeed: logDownload не зовёт chatmod_file_download_log ровно один раз');
+    v.push('[M25] ForeignFeedBody: logDownload не зовёт chatmod_file_download_log ровно один раз');
   if (!/setDownloadGuard\(logDownload\)/.test(feed))
-    v.push('[M25] ForeignFeed: страж скачивания не зарегистрирован');
+    v.push('[M25] ForeignFeedBody: страж скачивания не зарегистрирован');
   if (!/offGuard\(\)/.test(feed))
-    v.push('[M25] ForeignFeed: страж не снимается при закрытии ленты');
+    v.push('[M25] ForeignFeedBody: страж не снимается при закрытии ленты');
   if ((feed.match(/modApi\.fileDownloadLog\(/g) ?? []).length !== 1)
-    v.push('[M25] ForeignFeed: chatmod_file_download_log зовётся не ровно один раз');
+    v.push('[M25] ForeignFeedBody: chatmod_file_download_log зовётся не ровно один раз');
   if (viewer === null) v.push(`[M25] нет ${ATT_VIEWER}`);
   else {
     const fn = /async function download\(\)\s*\{([\s\S]*?)\n {2}\}\n/.exec(viewer);
@@ -938,9 +960,9 @@ function scanRevisions(files, v, code) {
     !/feed\.closeRevisions\(\);/.test(rc[1])
   )
     v.push(
-      '[M26] ForeignFeed: registerClear не закрывает подтверждение, участников и историю правок',
+      '[M26] ForeignFeedBody: registerClear не закрывает подтверждение, участников и историю правок',
     );
-  if (!/offModeClear\(\)/.test(feed)) v.push('[M26] ForeignFeed: registerClear не снимается');
+  if (!/offModeClear\(\)/.test(feed)) v.push('[M26] ForeignFeedBody: registerClear не снимается');
   if (inv !== null) {
     const eff =
       /\$effect\(\(\) => \{\s*if \(modeStore\.state !== 'on'\) \{([\s\S]*?)\}\s*\}\);/.exec(inv);
@@ -1460,9 +1482,9 @@ function selftest() {
       'чужая лента: подключена общая оболочка чата',
       mutate(
         real,
-        FOREIGN_FEED,
-        'import Button from',
-        "import ChatShell from '@trackly/chat/components/ChatShell.svelte';\n  import Button from",
+        FOREIGN_BODY,
+        'import Icon from',
+        "import ChatShell from '@trackly/chat/components/ChatShell.svelte';\n  import Icon from",
         'm15-shell',
       ),
       /\[M15\].*оболочка/,
@@ -1471,7 +1493,7 @@ function selftest() {
       'чужая лента: «Удалить навсегда» в ленте',
       mutate(
         real,
-        FOREIGN_FEED,
+        FOREIGN_BODY,
         'confirmLabel={DELETE_LABEL}',
         'confirmLabel="Удалить навсегда"',
         'm15-purge',
@@ -1482,7 +1504,7 @@ function selftest() {
       'чужая лента: Esc закрывает ленту',
       mutate(
         real,
-        FOREIGN_FEED,
+        FOREIGN_BODY,
         'const NEAR_TOP_PX = 120;',
         "const NEAR_TOP_PX = 120;\n  const ESC = 'Escape';",
         'm15-esc',
@@ -1551,18 +1573,12 @@ function selftest() {
     ],
     [
       'удаление без подтверждения danger',
-      mutate(real, FOREIGN_FEED, '          danger\n', '', 'm18-danger'),
+      mutate(real, FOREIGN_BODY, '    danger\n', '', 'm18-danger'),
       /\[M18\].*LkConfirm danger/,
     ],
     [
       'MessageGroup чужой ленты без foreign',
-      mutate(
-        real,
-        FOREIGN_FEED,
-        '                        foreign\n                        {foreignHandlers}',
-        '                        {foreignHandlers}',
-        'm18-foreign',
-      ),
+      mutate(real, FOREIGN_BODY, 'foreign {foreignHandlers}', '{foreignHandlers}', 'm18-foreign'),
       /\[M18\].*MessageGroup без foreign/,
     ],
     [
@@ -1602,7 +1618,7 @@ function selftest() {
       'страж скачивания не пишет в журнал',
       mutate(
         real,
-        FOREIGN_FEED,
+        FOREIGN_BODY,
         'await modApi.fileDownloadLog({',
         'await Promise.resolve({',
         'm25-log',
@@ -1648,7 +1664,7 @@ function selftest() {
     ],
     [
       'лента не закрывает окна при выключении режима',
-      mutate(real, FOREIGN_FEED, '    feed.closeRevisions();\n  });', '  });', 'm26-feed'),
+      mutate(real, FOREIGN_BODY, '    feed.closeRevisions();\n  });', '  });', 'm26-feed'),
       /\[M26\].*registerClear не закрывает/,
     ],
     [
@@ -1657,6 +1673,30 @@ function selftest() {
       /\[M26\].*не сбрасывается/,
     ],
   );
+  const SHELL_MUTANTS = [
+    [
+      'обёртка: остров без LkRoot',
+      '<LkRoot dir={prefs.direction} theme={themeStore.resolved}>',
+      '<div>',
+      /\[M15\].*LkRoot/,
+    ],
+    ['обёртка: «Обновить» мимо тела', 'body?.refresh()', 'undefined', /\[M18\].*refresh\(\) тела/],
+    ['обёртка: нет bind:refreshing', 'bind:refreshing {opened}', '{opened}', /\[M18\].*состояние/],
+    ['обёртка: тосты не переданы', 'onToast={pushToast}', 'onToast={() => {}}', /\[M18\].*onToast/],
+  ];
+  for (const [label, from, to, re] of SHELL_MUTANTS)
+    mutants.push([label, mutate(real, FOREIGN_FEED, from, to, label), re]);
+  mutants.push([
+    'тело ленты берёт токены Trackly',
+    mutate(
+      real,
+      FOREIGN_BODY,
+      '  .area {',
+      '  .area {\n    color: var(--tr-text-primary);',
+      'm15-tr',
+    ),
+    /\[M15\].*общем теле/,
+  ]);
   mutants.push(
     [
       'комната без Автора не требует выбора при возврате',
