@@ -14,6 +14,13 @@
 //   [S4] Layout зовёт startModeSync из $effect с очисткой stop() + resetMode();
 //   [S5] выключение режима сервером показывает info-тост через внедрённую функцию.
 //
+// Link (план 52-46): исполняет НАСТОЯЩИЙ link-ui/src/lib/moderation.svelte.ts в двух эффектах,
+// как в App.svelte.
+//   [S7] один запуск сверки, нет effect_update_depth_exceeded;
+//   [S8] connected -> offline -> connected не перезапускает сверку и не сбрасывает режим;
+//   [S9] окно в трее и обратно: чужое стёрто, режим жив, reload растёт; уход с экрана — тоже
+//        очистка без выключения; выход и потеря прав гасят сверку.
+//
 // Usage: node scripts/check-mode-sync-effect.mjs [--selftest]
 
 import fs from 'node:fs';
@@ -25,6 +32,7 @@ import { gateMain, installHarness, SRC, srcUrl, UI, until } from './_rune-harnes
 const TAG = '[check-mode-sync-effect]';
 const STORE = '../../packages/chatmod/src/modeStore.svelte.ts';
 const LAYOUT = 'features/layout/Layout.svelte';
+const LINK = '../../link-ui/src/lib/moderation.svelte.ts';
 
 // В Node пакет svelte отдаёт серверную сборку, где untrack ничего не снимает: берём клиентскую.
 const req = createRequire(pathToFileURL(path.join(UI, 'package.json')));
@@ -32,23 +40,132 @@ const CLIENT = pathToFileURL(
   path.join(path.dirname(req.resolve('svelte/package.json')), 'src/internal/client/index.js'),
 ).href;
 
+async function runLinkCases($, store) {
+  const bad = [];
+  const expect = (code, cond, msg) => {
+    if (!cond) bad.push(`[${code}] ${msg}`);
+  };
+  const lk = await import(srcUrl(LINK));
+  const m = lk.moderation;
+  const forbidden = [];
+  globalThis.__chatToast = (kind, text) => forbidden.push([kind, text]);
+  let asked = 0;
+  const reply = { active: true, expiresAtUtc: Math.floor(Date.now() / 1000) + 3600, via: 'link' };
+  globalThis.__modeGet = async () => {
+    asked += 1;
+    return reply;
+  };
+  let cleared = 0;
+  const unregister = store.registerClear(() => (cleared += 1));
+  const user = { id: 1, display_name: 'Петров П.П.', login: 'petrov', can_moderate: true };
+  const connected = () => ({ kind: 'connected', user, method: 'password', server: 'srv' });
+
+  const src = $.state({ kind: 'starting' });
+  let runs = 0;
+  let destroy;
+  const settle = async () => {
+    await new Promise((r) => setTimeout(r, 0));
+    $.flush();
+  };
+  const go = async (st) => {
+    $.set(src, st);
+    $.flush();
+    await settle();
+  };
+  try {
+    destroy = $.effect_root(() => {
+      $.user_effect(() => {
+        lk.followLinkState($.get(src));
+      });
+      const can = $.derived(() => m.canModerate);
+      $.user_effect(() => {
+        if (!$.get(can)) return;
+        runs += 1;
+        return lk.startModeration();
+      });
+    });
+    $.flush();
+    expect('S7', m.canModerate === false, 'пункт виден до подключения');
+    await go(connected());
+    expect('S7', await until(() => store.modeStore.state === 'on'), 'режим не сверен');
+    await settle();
+    expect('S7', runs === 1, `сверка запущена ${runs} раз вместо одного`);
+
+    await go({ kind: 'offline', server: 'srv' });
+    expect('S8', m.offline && m.canModerate, 'в offline потерян признак администратора');
+    expect('S8', store.modeStore.state === 'on', `offline сбросил режим: ${store.modeStore.state}`);
+    let before = m.reload;
+    await go(connected());
+    expect('S8', runs === 1, `обрыв связи перезапустил сверку (${runs})`);
+    expect('S8', !m.offline && m.reload === before + 1, 'после связи вкладка не перечитана');
+
+    lk.openModeration();
+    before = m.reload;
+    let was = cleared;
+    lk.onWindowHidden();
+    lk.onWindowHidden();
+    expect('S9', m.hidden && cleared === was + 1, 'окно в трее: чужое не стёрто ровно один раз');
+    expect('S9', m.open && store.modeStore.state === 'on', 'трей закрыл экран или выключил режим');
+    const askedBefore = asked;
+    lk.onWindowShown();
+    lk.onWindowShown();
+    await settle();
+    expect('S9', !m.hidden && m.reload === before + 1, `после показа reload: ${m.reload}`);
+    expect('S9', asked === askedBefore + 1, 'после показа режим не сверен');
+    was = cleared;
+    lk.leaveModeration();
+    expect('S9', !m.open && cleared === was + 1, 'уход с экрана не стёр чужое');
+    expect('S9', store.modeStore.state === 'on', 'уход с экрана выключил режим');
+
+    lk.openModeration();
+    lk.onModerationForbidden();
+    lk.onModerationForbidden();
+    $.flush();
+    expect('S9', !m.canModerate && !m.open, '403 не убрал пункт и экран');
+    expect('S9', store.modeStore.state === 'unknown', `после 403: ${store.modeStore.state}`);
+    expect('S9', forbidden.length === 1, `тост «нет прав»: ${forbidden.length}`);
+    await go(connected());
+    expect('S9', !m.canModerate && runs === 1, '403 забыт без переподключения');
+
+    await go({ kind: 'needs_login' });
+    await go(connected());
+    expect('S9', m.canModerate && runs === 2, `повторный вход: ${runs}`);
+    await go({ kind: 'needs_login' });
+    expect('S9', !m.canModerate && store.modeStore.state === 'unknown', 'выход не забыл режим');
+  } catch (e) {
+    bad.push(`[S7] эффект зациклился: ${e && e.message}`);
+  }
+  try {
+    destroy?.();
+  } catch {
+    // после зацикливания корень эффектов может быть уже разрушен
+  }
+  unregister();
+  return bad;
+}
+
 async function runCases(overrides) {
   installHarness({
     stubs: {
       svelte: `export { untrack } from '${CLIENT}';`,
       '@trackly/transport/ws': 'export const onWsResync = () => () => {};',
       './modApi': 'export const modApi = { modeGet: () => globalThis.__modeGet() };',
+      '@trackly/chat/toast.svelte':
+        'export const showChatToast = (k, t) => globalThis.__chatToast(k, t);',
     },
     overrides,
+    roots: [path.resolve(UI, '..', 'link-ui', 'src')],
   });
   const bad = [];
   const expect = (code, cond, msg) => {
     if (!cond) bad.push(`[${code}] ${msg}`);
   };
-  let reply = { active: true, expiresAtUtc: Math.floor(Date.now() / 1000) + 3600, via: 'browser' };
-  globalThis.__modeGet = async () => reply;
   const $ = await import(CLIENT);
   const store = await import(srcUrl(STORE));
+  // Кейсы Link идут первыми: у них свои заглушки ответа сервера.
+  bad.push(...(await runLinkCases($, store)));
+  let reply = { active: true, expiresAtUtc: Math.floor(Date.now() / 1000) + 3600, via: 'browser' };
+  globalThis.__modeGet = async () => reply;
   const toasts = [];
   store.setModToast((kind, text) => toasts.push([kind, text]));
 
@@ -74,7 +191,7 @@ async function runCases(overrides) {
     destroy = mount();
     $.flush();
   } catch (e) {
-    return [`[S1] эффект зациклился: ${e && e.message}`];
+    return [...bad, `[S1] эффект зациклился: ${e && e.message}`];
   }
   expect('S1', runs === 1, `эффект выполнен ${runs} раз вместо одного`);
 
@@ -116,6 +233,43 @@ const MUTANTS = [
     from: 'untrack(() => void refresh());',
     to: 'void refresh();',
     expect: 'S1',
+  },
+  {
+    name: 'Link: запуск сверки без untrack (оба слоя)',
+    file: LINK,
+    from: 'untrack(() => startModeSync())',
+    to: 'startModeSync()',
+    also: [[STORE, [['untrack(() => void refresh());', 'void refresh();']]]],
+    expect: 'S7',
+  },
+  {
+    name: 'Link: внешний untrack держит эффект без внутреннего',
+    file: STORE,
+    from: 'untrack(() => void refresh());',
+    to: 'void refresh();',
+    expect: 'S1',
+    notExpect: 'S7',
+  },
+  {
+    name: 'Link: canModerate из состояния напрямую (offline гасит сверку)',
+    file: LINK,
+    from: 'moderation.offline = true;',
+    to: 'moderation.offline = true;\n        moderation.canModerate = false;',
+    expect: 'S8',
+  },
+  {
+    name: 'Link: уход в трей не стирает чужое',
+    file: LINK,
+    from: 'moderation.hidden = true;\n  clearLoaded();',
+    to: 'moderation.hidden = true;',
+    expect: 'S9',
+  },
+  {
+    name: 'Link: показ окна не перечитывает вкладку',
+    file: LINK,
+    from: 'void refresh();\n  moderation.reload += 1;\n}',
+    to: 'void refresh();\n}',
+    expect: 'S9',
   },
   {
     name: 'setModToast не запоминает функцию клиента',

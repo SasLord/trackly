@@ -41,6 +41,7 @@ export async function initialize(data) {
 }
 function inRoots(p) {
   if (p.startsWith(cfg.src)) return true;
+  if (cfg.extra.some((root) => p.startsWith(root + path.sep))) return true;
   const rel = path.relative(cfg.pkgs, p);
   return !rel.startsWith('..') && !path.isAbsolute(rel) && /^[^/\\\\]+[/\\\\]src[/\\\\]/.test(rel);
 }
@@ -92,9 +93,9 @@ export async function load(url, ctx, next) {
 `;
 
 /** Регистрирует хуки. Вызывать до первого динамического import() тестируемых модулей. */
-export function installHarness({ stubs = {}, overrides = {} } = {}) {
+export function installHarness({ stubs = {}, overrides = {}, roots = [] } = {}) {
   register('data:text/javascript;base64,' + Buffer.from(HOOKS).toString('base64'), {
-    data: { ui: UI, src: SRC, pkgs: PKGS, stubs, overrides },
+    data: { ui: UI, src: SRC, pkgs: PKGS, stubs, overrides, extra: roots },
   });
 }
 
@@ -123,6 +124,8 @@ export async function until(cond, ms = 2000) {
  * дополнительно каждый мутант НАСТОЯЩЕГО исходника обязан покраснеть ожидаемым кейсом.
  *
  * mutants: [{ name, file (отн. src), from, to | edits: [[from, to], ...], expect (код кейса) }]
+ *   also: [[file, [[from, to], ...]], ...] — снятие того же слоя в других файлах; notExpect —
+ *   код кейса, который краснеть НЕ должен.
  *   либо { ..., equivalent: true, reason } — одиночное снятие, обязанное НЕ менять результат.
  *   edits применяются по порядку — так строится перестановка (вырезать + вставить ниже).
  * runCases(overrides) → Promise<string[]> нарушений «[КОД] текст».
@@ -135,6 +138,7 @@ export async function gateMain({ tag, scriptUrl, mutants, runCases }) {
     if (idx >= 0) {
       const m = mutants[idx];
       overrides[path.join(SRC, m.file)] = m.edits ?? [[m.from, m.to]];
+      for (const [file, edits] of m.also ?? []) overrides[path.join(SRC, file)] = edits;
     }
     let bad;
     try {
@@ -201,7 +205,10 @@ export async function gateMain({ tag, scriptUrl, mutants, runCases }) {
       }
       return;
     }
-    const ok = !crash && bad.some((b) => b.startsWith(`[${m.expect}]`));
+    const ok =
+      !crash &&
+      bad.some((b) => b.startsWith(`[${m.expect}]`)) &&
+      !(m.notExpect && bad.some((b) => b.startsWith(`[${m.notExpect}]`)));
     console.log(`${tag} мутант «${m.name}»: ${ok ? 'обнаружен' : 'НЕ ОБНАРУЖЕН'} [${m.expect}]`);
     if (!ok) {
       missed++;

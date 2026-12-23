@@ -1,10 +1,13 @@
 // Хост чата Link: все вызовы идут через link_api (Rust-прокси), webview сети не касается (S4).
 import { setApiHooks, setApiTransport } from '@trackly/transport/client';
 import { setChatHost, type ChatHost } from '@trackly/chat/host';
+import { showChatToast } from '@trackly/chat/toast.svelte';
+import { noteServerOff, setModToast } from '@trackly/chatmod/modeStore.svelte';
 import { setAttachmentsHost } from '@trackly/attachments/host';
 import { api, revealPath, saveFileNative } from './linkApi';
 import { linkStore } from './linkState';
 import { linkUserId, startLinkUser } from './linkUser.svelte';
+import { onModerationForbidden } from './moderation.svelte';
 import { initSounds } from './sounds';
 
 /** id пользователя Link: реактивный и не теряется в offline (U-WR-11). */
@@ -20,10 +23,20 @@ export function installLinkChatHost(): void {
   installed = true;
   startLinkUser();
   setApiTransport((name, args) => api(name, args));
+  // Тосты пакета модерации идут в стопку чата Link.
+  setModToast(showChatToast);
   setApiHooks({
     // Потеря сессии: состояние Link перечитывается, экран входа выбирает screenFor; без тоста.
     onUnauthorized: () => {
       void linkStore.refresh();
+    },
+    // 409: режим выключен на сервере (не «нет прав», действие не повторяется).
+    onInvestigationOff: () => {
+      noteServerOff();
+    },
+    // Ролевой 403 только модерации: отказы чата обрабатывает сам чат.
+    onForbidden: (_err, name) => {
+      if (name.startsWith('chatmod_')) onModerationForbidden();
     },
   });
   const isWindows = typeof navigator !== 'undefined' && /win/i.test(navigator.userAgent);

@@ -124,6 +124,14 @@ function apply(dto: ModeStateDto): void {
   goOff(modeStore.state === 'on' ? guessOffReason() : 'other');
 }
 
+/**
+ * Стереть загруженные чужие данные, не выключая режим и без тоста: уход с экрана модерации и
+ * уход окна в трей (Link, D-25, L-14).
+ */
+export function clearLoaded(): void {
+  untrack(runClear);
+}
+
 /** Сверка с сервером. Устаревший ответ (пришёл позже более нового запроса) отбрасывается. */
 export async function refresh(): Promise<void> {
   const my = ++seq;

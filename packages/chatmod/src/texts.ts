@@ -26,7 +26,10 @@ export const COL_CONVERSATION = 'Беседа';
 export const COL_ACTIONS = 'Действия';
 export const BADGE_ARCHIVED = 'В архиве';
 
+export const FORBIDDEN_TOAST = 'Недостаточно прав для этого действия';
+
 // ---- режим расследования (§5.1) ----
+
 
 export const ENABLE_BUTTON = 'Включить режим';
 export const ENABLE_CONFIRM_TITLE = 'Включить режим расследования?';
