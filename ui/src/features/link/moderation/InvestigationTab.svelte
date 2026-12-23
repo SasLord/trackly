@@ -11,8 +11,8 @@
   import ConversationsList from './ConversationsList.svelte';
   import ForeignFeed from './ForeignFeed.svelte';
   import OpenConversationCard from './OpenConversationCard.svelte';
-  import type { ModConversationOpenResponse, ModConversationRowDto } from './modApi';
-  import { modeStore, refresh, registerClear, setEnabled } from './modeStore.svelte';
+  import type { ModConversationOpenResponse, ModConversationRowDto } from '@trackly/chatmod/modApi';
+  import { modeStore, refresh, registerClear, setEnabled } from '@trackly/chatmod/modeStore.svelte';
 
   let confirmOpen = $state(false);
   let enabling = $state(false);

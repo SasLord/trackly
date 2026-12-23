@@ -8,7 +8,6 @@
 // Сверка с сервером: старт приложения, возврат фокуса окну, onWsResync и срок expiresAtUtc,
 // сообщённый сервером. Всё подвешено в startModeSync() — одно место.
 import { untrack } from 'svelte';
-import { pushToast } from '@trackly/kit/stores/toast.svelte';
 import { onWsResync } from '@trackly/transport/ws';
 import { modApi, type ModeStateDto } from './modApi';
 
@@ -34,6 +33,17 @@ export const modeStore = $state({
   expiresAtUtc: null as number | null,
   via: null as string | null,
 });
+
+type ModToast = (kind: 'info' | 'error', text: string) => void;
+let toast: ModToast = () => {};
+
+/**
+ * Тосты у каждого клиента свои (Trackly — kit, Link — своя ДС), пакет их не знает.
+ * Клиент передаёт функцию показа один раз, до mount; по умолчанию тост не показывается.
+ */
+export function setModToast(fn: ModToast): void {
+  toast = fn;
+}
 
 type OffListener = (reason: ModeOffReason) => void;
 const offListeners = new Set<OffListener>();
@@ -69,7 +79,7 @@ function announce(reason: ModeOffReason): void {
   const now = Date.now();
   if (now - lastAnnounceAt < ANNOUNCE_GAP_MS) return;
   lastAnnounceAt = now;
-  pushToast('info', reason === 'timeout' ? MODE_OFF_TIMEOUT_TOAST : MODE_OFF_TOAST);
+  toast('info', reason === 'timeout' ? MODE_OFF_TIMEOUT_TOAST : MODE_OFF_TOAST);
 }
 
 function armTimer(): void {

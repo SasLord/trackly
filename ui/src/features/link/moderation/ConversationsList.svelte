@@ -16,7 +16,7 @@
   import { onWsResync } from '@trackly/transport/ws';
   import Table from '$lib/components/Table.svelte';
   import { requestOpenConversation } from '../../chat/chatNotify.svelte';
-  import { modApi, type ModConversationRowDto } from './modApi';
+  import { modApi, type ModConversationRowDto } from '@trackly/chatmod/modApi';
   import {
     KIND_OPTIONS,
     PAGE_SIZE,
@@ -27,8 +27,8 @@
     participantsLabel,
     rowKind,
     type KindFilter,
-  } from './investigationView';
-  import { modeStore } from './modeStore.svelte';
+  } from '@trackly/chatmod/investigationView';
+  import { modeStore } from '@trackly/chatmod/modeStore.svelte';
 
   interface Props {
     /** Щелчок по чужой беседе: открыть промежуточный экран (сама беседа не читается). */

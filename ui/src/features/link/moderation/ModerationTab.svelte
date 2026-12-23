@@ -9,7 +9,7 @@
   import RoomsTab from './RoomsTab.svelte';
   import InvestigationTab from './InvestigationTab.svelte';
   import JournalTab from './JournalTab.svelte';
-  import { foreignFeedUi } from './foreignFeedStore.svelte';
+  import { foreignFeedUi } from '@trackly/chatmod/foreignFeedStore.svelte';
 
   type ModKey = 'deleted' | 'rooms' | 'investigation' | 'journal';
 

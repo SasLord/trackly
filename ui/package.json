@@ -25,6 +25,7 @@
     "@tauri-apps/plugin-shell": "^2.3.1",
     "@trackly/attachments": "workspace:*",
     "@trackly/chat": "workspace:*",
+    "@trackly/chatmod": "workspace:*",
     "@trackly/design": "workspace:*",
     "@trackly/kit": "workspace:*",
     "@trackly/link-design": "workspace:*",

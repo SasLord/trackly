@@ -6,9 +6,13 @@
   import { onMount } from 'svelte';
   import Button from '@trackly/kit/components/Button.svelte';
   import { pushToast } from '@trackly/kit/stores/toast.svelte';
-  import { modApi, type ModConversationOpenResponse, type ModConversationRowDto } from './modApi';
-  import { participantsLabel } from './investigationView';
-  import { modeStore } from './modeStore.svelte';
+  import {
+    modApi,
+    type ModConversationOpenResponse,
+    type ModConversationRowDto,
+  } from '@trackly/chatmod/modApi';
+  import { participantsLabel } from '@trackly/chatmod/investigationView';
+  import { modeStore } from '@trackly/chatmod/modeStore.svelte';
 
   interface Props {
     row: ModConversationRowDto;

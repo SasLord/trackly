@@ -10,7 +10,7 @@
   import { formatDateTimeShort } from '@trackly/kit/utils/date';
   import { onWsResync } from '@trackly/transport/ws';
   import Table from '$lib/components/Table.svelte';
-  import { modApi, type ModLogRowDto } from './modApi';
+  import { modApi, type ModLogRowDto } from '@trackly/chatmod/modApi';
   import {
     ACTION_FILTER_OPTIONS,
     footerText,
@@ -18,7 +18,7 @@
     mergeActors,
     type ActionGroup,
     type ActorOption,
-  } from './journalView';
+  } from '@trackly/chatmod/journalView';
 
   const SEARCH_DELAY_MS = 250;
   const PAGE_SIZE = 50;

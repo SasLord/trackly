@@ -247,6 +247,42 @@
     {
       "from": "ui/src/lib/chat/docSchema.ts",
       "to": "packages/chat/src/doc/docSchema.ts"
+    },
+    {
+      "from": "ui/src/features/link/moderation/modApi.ts",
+      "to": "packages/chatmod/src/modApi.ts"
+    },
+    {
+      "from": "ui/src/features/link/moderation/modeStore.svelte.ts",
+      "to": "packages/chatmod/src/modeStore.svelte.ts"
+    },
+    {
+      "from": "ui/src/features/link/moderation/foreignFeedStore.svelte.ts",
+      "to": "packages/chatmod/src/foreignFeedStore.svelte.ts"
+    },
+    {
+      "from": "ui/src/features/link/moderation/foreignFeedView.ts",
+      "to": "packages/chatmod/src/foreignFeedView.ts"
+    },
+    {
+      "from": "ui/src/features/link/moderation/deletedView.ts",
+      "to": "packages/chatmod/src/deletedView.ts"
+    },
+    {
+      "from": "ui/src/features/link/moderation/roomsView.ts",
+      "to": "packages/chatmod/src/roomsView.ts"
+    },
+    {
+      "from": "ui/src/features/link/moderation/investigationView.ts",
+      "to": "packages/chatmod/src/investigationView.ts"
+    },
+    {
+      "from": "ui/src/features/link/moderation/journalView.ts",
+      "to": "packages/chatmod/src/journalView.ts"
+    },
+    {
+      "from": "ui/src/features/link/moderation/RevisionsModal.svelte",
+      "to": "packages/chatmod/src/RevisionsModal.svelte"
     }
   ]
 }

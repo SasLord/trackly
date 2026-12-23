@@ -31,7 +31,7 @@
   import { buildFeed } from '@trackly/chat/policies/feed';
   import { isNearBottom } from '@trackly/chat/policies/scroll';
   import type { ImMessage } from '@trackly/chat/types';
-  import { createForeignFeed, foreignFeedUi } from './foreignFeedStore.svelte';
+  import { createForeignFeed, foreignFeedUi } from '@trackly/chatmod/foreignFeedStore.svelte';
   import {
     DELETE_LABEL,
     DELETE_TEXT,
@@ -44,10 +44,10 @@
     TOAST_DELETED,
     TOAST_DOWNLOAD_LOG_FAILED,
     keepPosition,
-  } from './foreignFeedView';
-  import { modApi, type ModConversationOpenResponse } from './modApi';
-  import { registerClear } from './modeStore.svelte';
-  import RevisionsModal from './RevisionsModal.svelte';
+  } from '@trackly/chatmod/foreignFeedView';
+  import { modApi, type ModConversationOpenResponse } from '@trackly/chatmod/modApi';
+  import { registerClear } from '@trackly/chatmod/modeStore.svelte';
+  import RevisionsModal from '@trackly/chatmod/RevisionsModal.svelte';
 
   interface Props {
     /** Результат открытия беседы (запись в журнале уже сделана карточкой «Открыть беседу»). */

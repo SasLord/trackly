@@ -31,7 +31,7 @@
   import InviteModal from './InviteModal.svelte';
   import BuildsTab from './BuildsTab.svelte';
   import ModerationTab from './moderation/ModerationTab.svelte';
-  import { foreignFeedUi } from './moderation/foreignFeedStore.svelte';
+  import { foreignFeedUi } from '@trackly/chatmod/foreignFeedStore.svelte';
   import UploadBuildModal from './UploadBuildModal.svelte';
   import AssignBuildModal from './AssignBuildModal.svelte';
   import { downloadBuild } from './linkBuildsTransport';

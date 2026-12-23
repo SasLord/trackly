@@ -16,7 +16,7 @@
   import { onWsResync } from '@trackly/transport/ws';
   import Table from '$lib/components/Table.svelte';
   import AssignAuthorModal from './AssignAuthorModal.svelte';
-  import { modApi, type ModRoomRowDto } from './modApi';
+  import { modApi, type ModRoomRowDto } from '@trackly/chatmod/modApi';
   import {
     footerText,
     isAuthorRequired,
@@ -30,7 +30,7 @@
     STATE_FILTERS,
     type RoomAction,
     type RoomStateFilter,
-  } from './roomsView';
+  } from '@trackly/chatmod/roomsView';
 
   const SEARCH_DELAY_MS = 250;
 

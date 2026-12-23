@@ -8,7 +8,7 @@
   import Dropdown from '@trackly/kit/components/Dropdown.svelte';
   import Modal from '@trackly/kit/components/Modal.svelte';
   import { pushToast } from '@trackly/kit/stores/toast.svelte';
-  import { modApi, type ModPersonDto, type ModRoomRowDto } from './modApi';
+  import { modApi, type ModPersonDto, type ModRoomRowDto } from '@trackly/chatmod/modApi';
   import {
     isStateConflict,
     NOT_MEMBER_HINT,
@@ -17,7 +17,7 @@
     sectionOf,
     showNotMemberHint,
     type PickerMode,
-  } from './roomsView';
+  } from '@trackly/chatmod/roomsView';
 
   interface Props {
     mode: PickerMode;

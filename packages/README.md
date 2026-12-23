@@ -1,8 +1,14 @@
 # packages/ — общие пакеты фронтенда
 
 Рабочие пакеты pnpm-монорепо: `@trackly/design`, `@trackly/kit`, `@trackly/transport`,
-`@trackly/attachments`. Их потребители — `ui/` (Trackly) и `link-ui/` (Trackly Link).
+`@trackly/attachments`, `@trackly/chat`, `@trackly/chatmod`, `@trackly/link-design`. Их потребители — `ui/` (Trackly) и `link-ui/` (Trackly Link).
 Решение о составе — ADR 0001.
+
+`@trackly/chatmod` — общая логика модерации чата (фаза 52, D-25): обёртки `chatmod_*`, чистые
+функции экранов, стор режима расследования, стор чужой ленты и окно «История правок». Экраны-вкладки
+у каждого клиента свои. Тосты клиент внедряет через `setModToast` из
+`@trackly/chatmod/modeStore.svelte` (до `mount`): без этого тост о выключении режима не покажется.
+Пакет не берёт `--tr-*`, компоненты и тосты kit Trackly (гейт `[B7]`).
 
 ## Правило содержимого
 

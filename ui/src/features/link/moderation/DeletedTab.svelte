@@ -18,8 +18,8 @@
   import { formatFileSize } from '@trackly/kit/utils/formatFileSize';
   import { onWsResync } from '@trackly/transport/ws';
   import Table from '$lib/components/Table.svelte';
-  import { modApi, type DeletedRowDto } from './modApi';
-  import { modeStore, registerClear, setEnabled } from './modeStore.svelte';
+  import { modApi, type DeletedRowDto } from '@trackly/chatmod/modApi';
+  import { modeStore, registerClear, setEnabled } from '@trackly/chatmod/modeStore.svelte';
   import {
     NO_TEXT,
     PAGE_SIZE,
@@ -37,7 +37,7 @@
     withEntry,
     withoutEntry,
     type ExpandMap,
-  } from './deletedView';
+  } from '@trackly/chatmod/deletedView';
 
   const SEARCH_DELAY_MS = 250;
   const HINT_ID = 'mod-deleted-show-hint';

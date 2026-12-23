@@ -88,7 +88,8 @@ function relativeSpec(fromAbs, toAbs) {
   return r;
 }
 
-function classify(fromRel) {
+/** batch — абсолютные пути файлов текущей партии: импорт соседа по партии не непакетный. */
+function classify(fromRel, batch = new Set()) {
   const abs = path.join(REPO, fromRel);
   const text = fs.readFileSync(abs, 'utf8');
   const bad = [];
@@ -96,6 +97,7 @@ function classify(fromRel) {
     const spec = m[3];
     const r = resolveSpec(spec, abs);
     const target = r ? rel(r) : spec;
+    if (r && matchFile(r, batch)) continue;
     if (
       /(^|\/)bindings(\.|$)/.test(spec) ||
       /(^|\/)auth(\.svelte)?(\.ts)?$/.test(spec) ||
@@ -113,8 +115,9 @@ function main(argv) {
   const mode = argv[0];
   if (mode === '--classify') {
     let failed = false;
+    const batch = new Set(argv.slice(1).map((f) => path.join(REPO, f)));
     for (const f of argv.slice(1)) {
-      const bad = classify(f);
+      const bad = classify(f, batch);
       console.log(`${f}: ${bad.length ? 'НЕЛЬЗЯ переносить: ' + bad.join(', ') : 'чисто'}`);
       if (bad.length) failed = true;
     }
@@ -129,8 +132,9 @@ function main(argv) {
     if (!from || !to) throw new Error(`[codemod] ожидалось from=to: ${a}`);
     return { from, to };
   });
+  const batch = new Set(moves.map((m) => path.join(REPO, m.from)));
   for (const mv of moves) {
-    const bad = classify(mv.from);
+    const bad = classify(mv.from, batch);
     if (bad.length) {
       console.error(`[codemod] ${mv.from} тянет непакетный код: ${bad.join(', ')}`);
       process.exit(1);
@@ -171,7 +175,7 @@ function main(argv) {
       const toRel = fromAbs.get(hit).to;
       let ns;
       if (importerMoved && pkgOf(rel(outAbs)) === pkgOf(toRel)) {
-        ns = relativeSpec(outAbs, path.join(REPO, toRel));
+        ns = relativeSpec(outAbs, path.join(REPO, toRel)).replace(/\.ts$/, '');
       } else {
         ns = pkgSpecifier(toRel);
       }

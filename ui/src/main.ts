@@ -10,7 +10,7 @@ import { authStore } from '$lib/stores/auth.svelte';
 import { setSoundUrls } from '@trackly/chat/soundPlayer';
 import { SOUND_URLS } from '@trackly/chat/soundAssets';
 import { installChatHost, isBackgroundChatCall } from './features/chat/chatHost';
-import { noteServerOff, resetOnForbidden } from './features/link/moderation/modeStore.svelte';
+import { noteServerOff, resetOnForbidden, setModToast } from '@trackly/chatmod/modeStore.svelte';
 
 // Реакции на 401/403 транспорта живут здесь (пакет transport не знает auth и тосты).
 // Регистрация строго до mount: первый же apiCall уже должен их видеть.
@@ -35,6 +35,9 @@ setApiHooks({
 
 // Хост чата: единственный путь пакета чата к API; после setApiHooks, до mount.
 installChatHost();
+
+// Тосты модерации: пакет chatmod не знает kit-тостов Trackly, показ внедряется здесь (до mount).
+setModToast(pushToast);
 
 // Звуки уведомлений чата: файлы собирает vite, URL отдаём плееру пакета (D-26).
 setSoundUrls(SOUND_URLS);

@@ -1,0 +1,20 @@
+{
+  "name": "@trackly/chatmod",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    "./RevisionsModal.svelte": "./src/RevisionsModal.svelte",
+    "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "@trackly/attachments": "workspace:*",
+    "@trackly/chat": "workspace:*",
+    "@trackly/kit": "workspace:*",
+    "@trackly/link-design": "workspace:*",
+    "@trackly/transport": "workspace:*"
+  },
+  "peerDependencies": {
+    "svelte": "^5.55.0"
+  }
+}

@@ -15,7 +15,7 @@
     resetMode,
     setEnabled as setInvestigationMode,
     startModeSync,
-  } from '../link/moderation/modeStore.svelte';
+  } from '@trackly/chatmod/modeStore.svelte';
   import Sidebar from './Sidebar.svelte';
   import { sidebarNav, closeNav } from './layout-state.svelte';
 
