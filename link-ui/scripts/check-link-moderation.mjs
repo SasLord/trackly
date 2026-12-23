@@ -15,6 +15,11 @@
 //          подтверждается LkConfirm danger;
 //   [LM8]  DeletedTab стирает раскрытые тексты хуком registerClear;
 //   [LM9]  JournalTab только читает: один вызов logList, ни кнопок, ни подтверждений;
+//   [LM10] выбор Автора — только явный: кнопка действия неактивна без выбранной строки, правка
+//          текста снимает выбор;
+//   [LM11] ответ поиска людей клиент не отсеивает (правило «ё = е» на сервере);
+//   [LM12] AUTHOR_REQUIRED и возврат без Автора открывают окно выбора; меню комнаты берётся из
+//          roomsView.menuItemsFor;
 //   [LM16] тосты и уведомления видны на «Модерации»: App монтирует ChatToastHost и NotifyToastHost
 //          один раз вне скрытого контейнера, ChatView отключает встроенный хост ChatShell;
 //   [LM17] скрытая беседа не открыта на экране: ChatView передаёт chatHidden, syncOpenId и
@@ -47,6 +52,8 @@ const SCREEN = `${DIR}/ModerationScreen.svelte`;
 const BANNER = `${DIR}/ModBanner.svelte`;
 const DELETED = `${DIR}/DeletedTab.svelte`;
 const JOURNAL = `${DIR}/JournalTab.svelte`;
+const ROOMS = `${DIR}/RoomsTab.svelte`;
+const PICKER = `${DIR}/AssignAuthorModal.svelte`;
 const TEXTS = 'packages/chatmod/src/texts.ts';
 const CHAT = 'packages/chat/src';
 const SHELL = `${CHAT}/components/ChatShell.svelte`;
@@ -239,6 +246,41 @@ export function check(root) {
     );
   }
 
+  const picker = read(PICKER, 'LM10');
+  if (picker !== null) {
+    need(
+      /<LkButton variant="primary" disabled=\{picked === null\}/.test(picker),
+      '[LM10] AssignAuthorModal: кнопка действия активна без выбранной строки',
+    );
+    need(
+      /function setQuery\([^)]*\)[^{]*\{(?:(?!\n {2}\})[\s\S])*?picked = null;/.test(picker) &&
+        /if \(who === null\b/.test(picker),
+      '[LM10] AssignAuthorModal: правка текста не снимает выбор или действие идёт без выбора',
+    );
+    need(
+      /people = res\.people;/.test(picker) &&
+        !/\.(filter|includes|startsWith|indexOf\(query|match|search|localeCompare|toLowerCase|toLocaleLowerCase)\(/.test(
+          picker.replace(/all\.indexOf\(/g, ''),
+        ),
+      '[LM11] AssignAuthorModal: ответ поиска отсеивается на клиенте',
+    );
+  }
+  const rooms = read(ROOMS, 'LM12');
+  if (rooms !== null) {
+    need(
+      /if \(isAuthorRequired\(e\)\) picker = \{ mode: 'unarchive', room \};/.test(rooms),
+      '[LM12] RoomsTab: AUTHOR_REQUIRED не открывает окно выбора',
+    );
+    need(
+      /if \(needsAuthorOnUnarchive\(room\)\) \{\s*picker = \{ mode: 'unarchive', room \};\s*return;/.test(
+        rooms,
+      ),
+      '[LM12] RoomsTab: возврат без Автора не открывает окно выбора',
+    );
+    need(/\{#if picker\}\s*<AssignAuthorModal/.test(rooms), '[LM12] RoomsTab: окна выбора нет');
+    need(/menuItemsFor\(menu\.room\)/.test(rooms), '[LM12] RoomsTab: пункты меню не из roomsView');
+  }
+
   const view = read(VIEW, 'LM16');
   const shell = read(SHELL, 'LM16');
   if (app !== null) {
@@ -409,6 +451,30 @@ function selftest() {
     ],
     ['LM9', JOURNAL, 'modApi.logList({', 'modApi.messagePurge({'],
     ['LM9', JOURNAL, '<div class="panel">', '<div class="panel"><LkButton>x</LkButton>'],
+    ['LM10', PICKER, 'disabled={picked === null}', 'disabled={false}'],
+    ['LM10', PICKER, '    picked = null;\n', ''],
+    ['LM10', PICKER, 'if (who === null || ', 'if ('],
+    [
+      'LM11',
+      PICKER,
+      'people = res.people;',
+      'people = res.people.filter((p) => p.name.includes(query));',
+    ],
+    [
+      'LM11',
+      PICKER,
+      'orderPeople(people, mode)',
+      'orderPeople(people, mode).filter((p) => p.name.toLowerCase())',
+    ],
+    [
+      'LM12',
+      ROOMS,
+      "if (isAuthorRequired(e)) picker = { mode: 'unarchive', room };\n      else ",
+      '',
+    ],
+    ['LM12', ROOMS, 'if (needsAuthorOnUnarchive(room)) {', 'if (false) {'],
+    ['LM12', ROOMS, 'menuItemsFor(menu.room)', '[...ITEMS]'],
+    ['LM12', ROOMS, '<AssignAuthorModal\n', '<div\n'],
     ['LM16', VIEW, 'externalToasts\n', ''],
     ['LM16', SHELL, '{#if !externalToasts}\n  <ChatToastHost />\n{/if}', '<ChatToastHost />'],
     // перестановка: стопка тостов перенесена внутрь скрываемого чата

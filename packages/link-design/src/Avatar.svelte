@@ -14,7 +14,7 @@
     kind?: 'person' | 'room';
     name: string;
     id: number | string;
-    size?: 20 | 32 | 40;
+    size?: 20 | 24 | 32 | 40;
   } = $props();
 
   const text = $derived(kind === 'room' ? roomLetter(name) : initials(name));
