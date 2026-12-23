@@ -11,6 +11,10 @@
 //   [LM6]  в components/moderation нет нативного select, слова «Создатель», цветовых литералов;
 //   [LM18] строка «нет связи» ровно одна и только в ModerationScreen; «Выключить» в баннере
 //          неактивна без связи;
+//   [LM7]  «Показать» зависит от режима и связи, «Удалить навсегда» — только от связи, стирание
+//          подтверждается LkConfirm danger;
+//   [LM8]  DeletedTab стирает раскрытые тексты хуком registerClear;
+//   [LM9]  JournalTab только читает: один вызов logList, ни кнопок, ни подтверждений;
 //   [LM16] тосты и уведомления видны на «Модерации»: App монтирует ChatToastHost и NotifyToastHost
 //          один раз вне скрытого контейнера, ChatView отключает встроенный хост ChatShell;
 //   [LM17] скрытая беседа не открыта на экране: ChatView передаёт chatHidden, syncOpenId и
@@ -41,6 +45,8 @@ const MENU = `${SRC}/components/AccountMenu.svelte`;
 const DIR = `${SRC}/components/moderation`;
 const SCREEN = `${DIR}/ModerationScreen.svelte`;
 const BANNER = `${DIR}/ModBanner.svelte`;
+const DELETED = `${DIR}/DeletedTab.svelte`;
+const JOURNAL = `${DIR}/JournalTab.svelte`;
 const TEXTS = 'packages/chatmod/src/texts.ts';
 const CHAT = 'packages/chat/src';
 const SHELL = `${CHAT}/components/ChatShell.svelte`;
@@ -191,6 +197,48 @@ export function check(root) {
       `[LM6] ${rel}: цветовой литерал в <style>`,
     );
   }
+  const deleted = read(DELETED, 'LM7');
+  if (deleted !== null) {
+    need(
+      /const modeOn = \$derived\(modeStore\.state === 'on'\)/.test(deleted) &&
+        /const offline = \$derived\(moderation\.offline\)/.test(deleted),
+      '[LM7] DeletedTab: режим и связь не из modeStore.state и moderation.offline',
+    );
+    need(
+      /disabled=\{!modeOn \|\| offline\}(?:(?!<\/LkButton>)[\s\S])*?>\{SHOW_BUTTON\}<\/LkButton/.test(
+        deleted,
+      ),
+      '[LM7] DeletedTab: «Показать» не зависит от режима и связи',
+    );
+    need(
+      /<LkButton variant="ghost" disabled=\{offline\} onclick=\{\(\) => \(purgeTarget = row\)\}\s*>\{PURGE_BUTTON\}/.test(
+        deleted,
+      ),
+      '[LM7] DeletedTab: «Удалить навсегда» должна зависеть только от связи',
+    );
+    need(
+      /<LkConfirm(?:(?!\/>)[\s\S])*?confirmLabel=\{PURGE_BUTTON\}\s*danger\s/.test(deleted) &&
+        deleted.split('modApi.messagePurge').length === 2,
+      '[LM7] DeletedTab: стирание не через LkConfirm danger',
+    );
+    need(
+      /registerClear\(\(\) => \{\s*expanded = collapseAll\(\);\s*viewer = null;/.test(deleted),
+      '[LM8] DeletedTab: раскрытые тексты не стираются хуком registerClear',
+    );
+  }
+  const journal = read(JOURNAL, 'LM9');
+  if (journal !== null) {
+    const calls = journal.match(/modApi\.\w+/g) ?? [];
+    need(
+      calls.length === 1 && calls[0] === 'modApi.logList',
+      '[LM9] JournalTab: вызовы кроме logList',
+    );
+    need(
+      !/<button\b|<LkButton\b|<LkConfirm\b|<LkModal\b|<LkMenu\b/.test(journal),
+      '[LM9] JournalTab: кнопки или окна в журнале только для чтения',
+    );
+  }
+
   const view = read(VIEW, 'LM16');
   const shell = read(SHELL, 'LM16');
   if (app !== null) {
@@ -344,6 +392,23 @@ function selftest() {
     ['LM18', BANNER, 'disabled={moderation.offline}', ''],
     ['LM18', SCREEN, '{#if moderation.offline}', '{#if false}'],
     ['LM18', BANNER, '<div class="banner">', `<div class="banner" title="${OFFLINE_LINE}">`],
+    ['LM7', DELETED, 'disabled={!modeOn || offline}', 'disabled={offline}'],
+    ['LM7', DELETED, 'disabled={!modeOn || offline}', 'disabled={!modeOn}'],
+    [
+      'LM7',
+      DELETED,
+      'disabled={offline} onclick={() => (purgeTarget = row)}',
+      'disabled={!modeOn || offline} onclick={() => (purgeTarget = row)}',
+    ],
+    ['LM7', DELETED, '  danger\n', ''],
+    [
+      'LM8',
+      DELETED,
+      'registerClear(() => {\n    expanded = collapseAll();',
+      'registerClear(() => {',
+    ],
+    ['LM9', JOURNAL, 'modApi.logList({', 'modApi.messagePurge({'],
+    ['LM9', JOURNAL, '<div class="panel">', '<div class="panel"><LkButton>x</LkButton>'],
     ['LM16', VIEW, 'externalToasts\n', ''],
     ['LM16', SHELL, '{#if !externalToasts}\n  <ChatToastHost />\n{/if}', '<ChatToastHost />'],
     // перестановка: стопка тостов перенесена внутрь скрываемого чата
