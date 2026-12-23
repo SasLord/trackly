@@ -51,6 +51,7 @@
   import { moderation } from '../../lib/moderation.svelte';
   import { createPagedList } from '../../lib/pagedList.svelte';
   import AssignAuthorModal from './AssignAuthorModal.svelte';
+  import ModBadge from './ModBadge.svelte';
   import ModTable from './ModTable.svelte';
 
   const SEARCH_ID = 'mod-rooms-search';
@@ -253,7 +254,7 @@
         <td class="wrap">{room.title}</td>
         <td class="wrap">
           {#if room.noAuthor}
-            <span class="lk-badge lk-badge--inv">{NO_AUTHOR_BADGE}</span>
+            <ModBadge inv>{NO_AUTHOR_BADGE}</ModBadge>
           {:else}
             {room.authorName ?? ''}
           {/if}
@@ -261,7 +262,7 @@
         <td>{room.activeMembers}</td>
         <td class="nowrap">
           {#if room.archived}
-            <span class="lk-badge">{stateLabel(room)}</span>
+            <ModBadge>{stateLabel(room)}</ModBadge>
           {:else}
             {stateLabel(room)}
           {/if}
@@ -373,23 +374,5 @@
 
   td.actions {
     text-align: right;
-  }
-
-  /* Метки прототипа (.lk-badge, .lk-badge--inv); в таблице без левого отступа. */
-  .lk-badge {
-    display: inline-block;
-    padding: 0 6px;
-    border-radius: var(--lk-radius-sm);
-    background: var(--lk-sunken);
-    color: var(--lk-text-2);
-    font-size: var(--lk-fs-caption);
-    font-weight: 600;
-    line-height: 20px;
-    white-space: nowrap;
-  }
-
-  .lk-badge--inv {
-    background: var(--lk-warning-soft);
-    color: var(--lk-warning-text);
   }
 </style>
