@@ -10,7 +10,13 @@
 //   [LM5]  накрывающие слои в components/moderation не на --lk-sunken и --lk-side (R-2);
 //   [LM6]  в components/moderation нет нативного select, слова «Создатель», цветовых литералов;
 //   [LM18] строка «нет связи» ровно одна и только в ModerationScreen; «Выключить» в баннере
-//          неактивна без связи.
+//          неактивна без связи;
+//   [LM16] тосты и уведомления видны на «Модерации»: App монтирует ChatToastHost и NotifyToastHost
+//          один раз вне скрытого контейнера, ChatView отключает встроенный хост ChatShell;
+//   [LM17] скрытая беседа не открыта на экране: ChatView передаёт chatHidden, syncOpenId и
+//          прочтение его учитывают, нажатие на уведомление уводит в чат;
+//   [LM19] лента скрытого чата не замеряется и после показа возвращается на место;
+//   [LM20] в packages/chat нет слушателей клавиш на window/document (скрытый чат не берёт Esc).
 //
 // Поведение (эффекты, offline, трей) держит ui/scripts/check-mode-sync-effect.mjs.
 // Чего гейт не видит: визуальный результат и WebView2 (проверяется вручную).
@@ -36,6 +42,10 @@ const DIR = `${SRC}/components/moderation`;
 const SCREEN = `${DIR}/ModerationScreen.svelte`;
 const BANNER = `${DIR}/ModBanner.svelte`;
 const TEXTS = 'packages/chatmod/src/texts.ts';
+const CHAT = 'packages/chat/src';
+const SHELL = `${CHAT}/components/ChatShell.svelte`;
+const FEED = `${CHAT}/components/Feed.svelte`;
+const VIEW = `${SRC}/components/ChatView.svelte`;
 const OFFLINE_LINE = 'Нет связи с сервером — действия модерации недоступны.';
 
 function walk(dir, out = []) {
@@ -181,12 +191,111 @@ export function check(root) {
       `[LM6] ${rel}: цветовой литерал в <style>`,
     );
   }
+  const view = read(VIEW, 'LM16');
+  const shell = read(SHELL, 'LM16');
+  if (app !== null) {
+    const after = app.indexOf('</main>');
+    for (const host of ['<ChatToastHost', '<NotifyToastHost']) {
+      const total = files.reduce((n, [, src]) => n + src.split(host).length - 1, 0);
+      need(
+        total === 1 && after >= 0 && app.indexOf(host) > after,
+        `[LM16] ${host}>: нужен ровно один в App после </main>, вне скрытого чата`,
+      );
+    }
+  }
+  if (view !== null) {
+    need(
+      /<ChatShell[^>]*\sexternalToasts\s/.test(view),
+      '[LM16] ChatView: встроенный хост тостов ChatShell не отключён',
+    );
+    need(
+      /chatHidden=\{moderationScreenOpen\(\)\}/.test(view),
+      '[LM17] ChatView: признак скрытого чата не передан',
+    );
+    need(
+      /startNotifyBridge\(\(id\) =>\s*id === null \? leaveModeration\(\) : openOwnConversation\(id\),?\s*\)/.test(
+        view,
+      ),
+      '[LM17] ChatView: нажатие на уведомление не уводит с «Модерации» в чат',
+    );
+  }
+  if (shell !== null) {
+    need(
+      /\{#if !externalToasts\}\s*<ChatToastHost \/>\s*\{\/if\}/.test(shell) &&
+        shell.split('<ChatToastHost').length === 2,
+      '[LM16] ChatShell: встроенный ChatToastHost не под externalToasts',
+    );
+    need(
+      /setOpenConversation\(selectedId !== null && !chatHidden && foreground\(\) \? selectedId : null\)/.test(
+        shell,
+      ) && (shell.match(/setOpenConversation\((?!null\))/g) ?? []).length === 1,
+      '[LM17] ChatShell: syncOpenId не учитывает скрытый чат',
+    );
+    need(
+      /const hidden = chatHidden;\s*untrack\(\(\) => \{\s*setReadHidden\(hidden\);\s*syncOpenId\(\);/.test(
+        shell,
+      ),
+      '[LM17] ChatShell: смена признака не пересинхронизирует прочтение и открытую беседу',
+    );
+  }
+
+  const feed = read(FEED, 'LM19');
+  if (feed !== null) {
+    const body = (name) =>
+      feed.match(new RegExp(`function ${name}\\([^)]*\\)[^{]*\\{([\\s\\S]*?)\\n {2}\\}`))?.[1] ??
+      '';
+    const ordered = (src, ...parts) => {
+      let at = -1;
+      return parts.every((p) => (at = src.indexOf(p, at + 1)) >= 0);
+    };
+    const settle = body('settleResize');
+    need(
+      settle.indexOf('listEl.clientHeight === lastClientHeight') >
+        settle.indexOf('restoreAfterHidden()'),
+      '[LM19] Feed: высоты сравниваются раньше распознавания скрытия',
+    );
+    need(
+      ordered(
+        body('settleResize'),
+        'listEl.clientHeight === 0',
+        'wasHidden = true',
+        'if (wasHidden)',
+        'restoreAfterHidden()',
+        'listEl.clientHeight === lastClientHeight',
+      ),
+      '[LM19] Feed: скрытие не распознаётся раньше сравнения высот — позиция потеряется',
+    );
+    need(
+      ordered(body('measure'), 'listEl.clientHeight === 0) return', 'lastTop = listEl.scrollTop'),
+      '[LM19] Feed: замер скрытой ленты затирает позицию',
+    );
+    need(
+      /listEl\.clientHeight === 0\) return/.test(body('pageOlder')),
+      '[LM19] Feed: скрытая лента подгружает историю',
+    );
+    need(
+      /listEl\.scrollTop = lastTop/.test(body('restoreAfterHidden')),
+      '[LM19] Feed: позиция после показа не восстанавливается',
+    );
+  }
+
+  const chat = walk(path.join(root, CHAT)).filter((f) => /\.(svelte|ts)$/.test(f));
+  need(chat.length > 20, '[LM20] packages/chat почти пуст — гейт вакуумный');
+  for (const f of chat) {
+    const src = stripComments(fs.readFileSync(f, 'utf8'));
+    need(
+      !/<svelte:(window|document|body)\b[^>]*\sonkey|\b(window|document)\.addEventListener\(\s*['"]key/.test(
+        src,
+      ),
+      `[LM20] ${path.basename(f)}: глобальный слушатель клавиш — скрытый чат поймает Esc`,
+    );
+  }
   return { violations };
 }
 
 function copyTree() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'link-moderation-'));
-  for (const rel of [SRC, TEXTS]) {
+  for (const rel of [SRC, TEXTS, CHAT]) {
     const to = path.join(tmp, rel);
     fs.mkdirSync(path.dirname(to), { recursive: true });
     fs.cpSync(path.join(REPO, rel), to, { recursive: true });
@@ -235,6 +344,39 @@ function selftest() {
     ['LM18', BANNER, 'disabled={moderation.offline}', ''],
     ['LM18', SCREEN, '{#if moderation.offline}', '{#if false}'],
     ['LM18', BANNER, '<div class="banner">', `<div class="banner" title="${OFFLINE_LINE}">`],
+    ['LM16', VIEW, 'externalToasts\n', ''],
+    ['LM16', SHELL, '{#if !externalToasts}\n  <ChatToastHost />\n{/if}', '<ChatToastHost />'],
+    // перестановка: стопка тостов перенесена внутрь скрываемого чата
+    [
+      'LM16',
+      APP,
+      '          <ChatView />\n        </div>',
+      '          <ChatView />\n          <ChatToastHost />\n        </div>',
+    ],
+    ['LM17', VIEW, 'chatHidden={moderationScreenOpen()}', ''],
+    ['LM17', SHELL, '!chatHidden && ', ''],
+    ['LM17', SHELL, 'setReadHidden(hidden);', ''],
+    ['LM17', VIEW, ': openOwnConversation(id)', ': shell?.openById(id)'],
+    [
+      'LM19',
+      FEED,
+      'if (!listEl || listEl.clientHeight === 0) return;\n    lastTop',
+      'if (!listEl) return;\n    lastTop',
+    ],
+    // перестановка: сравнение высот раньше распознавания скрытия
+    [
+      'LM19',
+      FEED,
+      'if (!listEl) return false;\n    if (listEl.clientHeight === 0) {',
+      'if (!listEl || listEl.clientHeight === lastClientHeight) return false;\n    if (listEl.clientHeight === 0) {',
+    ],
+    ['LM19', FEED, 'else listEl.scrollTop = lastTop;', ''],
+    [
+      'LM20',
+      SHELL,
+      '<div class="shell">',
+      '<svelte:window onkeydown={closeSelected} />\n<div class="shell">',
+    ],
   ];
   const base = check(REPO);
   if (base.violations.length) {

@@ -22,6 +22,8 @@
 //   [T12] nextTarget: самое раннее вне видимой области, повтор — следующее;
 //   [T13] кадр scope reaction перечитывает items; устаревший ответ после закрытия отбрасывается;
 //   [T14] повторное удержание того же сообщения не шлёт второй пакет;
+//   [T16] чат скрыт другим экраном (setReadHidden, D-25): не читается, события окна признак не
+//        перебивают, после показа удержание начинается заново;
 //   [T15] реакция на уже просмотренное видимое сообщение и подтверждение раньше загрузки реакций
 //         гасятся; уход из беседы в окне дебаунса отправляет просмотренное (U-WR-03).
 // Ограничение: IntersectionObserver, фокус окна и реальная видимость — только в приложении
@@ -539,11 +541,49 @@ async function runCases(overrides) {
     seenCalls().length === 1 && seenCalls()[0].args.messageIds.includes(105),
     `уход из беседы потерял просмотренное: ${seenCalls().length}`,
   );
+  // T16
+  open();
+  t.setReadHidden(true);
+  t.noteVisible(4, 1, 0);
+  t.evaluate(1000);
+  expect('T16', R.maxVisibleSeq === 3, `в скрытом чате прочитано: ${R.maxVisibleSeq}`);
+  t.setForeground(FG);
+  t.noteVisible(4, 1, 2000);
+  t.evaluate(3000);
+  expect('T16', R.maxVisibleSeq === 3, `событие окна перебило скрытие: ${R.maxVisibleSeq}`);
+  t.setReadHidden(false);
+  t.evaluate(3100);
+  expect('T16', R.maxVisibleSeq === 3, `удержание не начато заново: ${R.maxVisibleSeq}`);
+  t.evaluate(3500);
+  expect('T16', R.maxVisibleSeq === 4, `после показа не прочитано: ${R.maxVisibleSeq}`);
+  t.stopTracking();
+  // беседа открыта, пока чат скрыт
+  t.setReadHidden(true);
+  open();
+  t.noteVisible(4, 1, 0);
+  t.evaluate(1000);
+  expect('T16', R.maxVisibleSeq === 3, `открытая в скрытом чате прочитана: ${R.maxVisibleSeq}`);
+  t.stopTracking();
+  t.setReadHidden(false);
   scoped.resetUserScoped();
   return bad;
 }
 
 const MUTANTS = [
+  {
+    name: 'скрытие чата не учитывается (D-25)',
+    file: TRK,
+    from: '  chatHidden = hidden;\n',
+    to: '',
+    expect: 'T16',
+  },
+  {
+    name: 'событие окна перебивает скрытие (D-25)',
+    file: TRK,
+    from: 'visibleFlag = windowState.visible && !chatHidden;\n  focusedFlag = windowState.focused && !chatHidden;',
+    to: 'visibleFlag = windowState.visible;\n  focusedFlag = windowState.focused;',
+    expect: 'T16',
+  },
   {
     name: 'решение без учёта переднего плана',
     file: TRK,
