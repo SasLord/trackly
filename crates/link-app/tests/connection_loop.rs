@@ -14,6 +14,7 @@ fn user() -> LinkUserView {
         id: 1,
         display_name: "Иванов И.И.".into(),
         login: "ivanov".into(),
+        can_moderate: false,
     }
 }
 

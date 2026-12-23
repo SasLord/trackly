@@ -15,6 +15,10 @@ pub enum CloseAction {
     Minimize,
 }
 
+/// Событие главному окну без полезной нагрузки: окно ушло в трей или свёрнуто крестиком
+/// (D-25). Webview стирает загруженные чужие тексты; режим расследования не выключается.
+pub const HIDDEN_EVENT: &str = "link-window-hidden";
+
 /// Решение по закрытию окна.
 pub fn close_action(tray_available: bool) -> CloseAction {
     if tray_available {
@@ -209,6 +213,7 @@ mod tests {
                 id: 1,
                 display_name: "Иванов И.И.".into(),
                 login: "ivanov".into(),
+                can_moderate: false,
             },
             method: LoginMethod::Sso,
             server: "srv".into(),
@@ -249,6 +254,37 @@ mod tests {
         } else {
             assert!(got);
         }
+    }
+
+    /// Тело функции из исходника: от её объявления до первой закрывающей скобки в колонке 0.
+    fn body_of(src: &'static str, name: &str) -> &'static str {
+        let from = src.split_once(name).expect("функция не найдена").1;
+        from.split_once("\n}\n").expect("конец функции не найден").0
+    }
+
+    /// D-25: уход в трей (крестик и левый клик по значку) и сворачивание по крестику
+    /// сообщаются webview. Окно Tauri в тесте не создать, поэтому проверяется исходник.
+    #[test]
+    fn hiding_the_main_window_notifies_the_webview() {
+        assert_eq!(HIDDEN_EVENT, "link-window-hidden");
+        let close = body_of(
+            include_str!("window_policy.rs"),
+            "pub fn apply_close_policy(",
+        );
+        let emit = close.find("emit_window_hidden(").expect("крестик молчит");
+        let branch = close.find("match close_action").expect("нет ветвления");
+        assert!(
+            emit < branch,
+            "событие обязано уходить и при Hide, и при Minimize"
+        );
+
+        let toggle = body_of(include_str!("tray.rs"), "pub fn toggle_main_window(");
+        let hide_branch = toggle.split_once("} else {").expect("нет ветки показа").0;
+        assert!(hide_branch.contains("window.hide()"));
+        assert!(
+            hide_branch.contains("emit_window_hidden("),
+            "клик по значку молчит"
+        );
     }
 
     #[test]

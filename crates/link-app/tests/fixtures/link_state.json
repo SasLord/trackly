@@ -18,7 +18,7 @@
     "revoked": { "kind": "revoked", "server": "trackly.example.local" },
     "connected": {
       "kind": "connected",
-      "user": { "id": 1, "display_name": "Иванов И.И.", "login": "ivanov" },
+      "user": { "id": 1, "display_name": "Иванов И.И.", "login": "ivanov", "can_moderate": true },
       "method": "sso",
       "server": "trackly.example.local"
     },

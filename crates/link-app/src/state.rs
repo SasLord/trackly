@@ -41,6 +41,9 @@ pub struct LinkUserView {
     pub id: i64,
     pub display_name: String,
     pub login: String,
+    /// Право модерации чата по ответу входа (D-25). Влияет только на видимость пункта:
+    /// права проверяет сервер.
+    pub can_moderate: bool,
 }
 
 /// Конечный автомат экранов окна Link (UI-SPEC §6.1).

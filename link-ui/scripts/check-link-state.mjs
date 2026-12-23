@@ -8,6 +8,8 @@
 //   [S1] каждый kind из link_state.json есть в union LinkState (linkState.ts) и в
 //        switch screenFor (case 'kind');
 //   [S2] каждое поле каждого состояния и поля события есть в linkState.ts;
+//   [S14] поля connected.user в фикстуре и interface LinkUserView совпадают в обе стороны
+//        (в том числе can_moderate, D-25);
 //   [S3] каждая команда из link_commands.json (кроме link_info) вызывается в linkApi.ts
 //        строкой 'имя_команды';
 //   [S4] в link-ui/src/lib нет fetch( / XMLHttpRequest / WebSocket;
@@ -114,6 +116,19 @@ export function check(root) {
             `[S2] поле '${field}' состояния '${kind}' отсутствует в union LinkState`,
           );
         }
+      }
+      // [S14] зеркало учётной записи: сверка множеств полей, а не только наличие
+      const userStart = ts.indexOf('export interface LinkUserView');
+      const userIface = userStart >= 0 ? ts.slice(userStart, ts.indexOf('\n}', userStart)) : '';
+      const tsFields = [...userIface.matchAll(/^\s+(\w+)\??\s*:/gm)].map((m) => m[1]);
+      const fxFields = Object.keys(fx.states?.connected?.user ?? {});
+      need(tsFields.length > 0, '[S14] в linkState.ts не найден interface LinkUserView');
+      need(fxFields.length > 0, '[S14] в link_state.json нет connected.user');
+      for (const f of fxFields) {
+        need(tsFields.includes(f), `[S14] поле '${f}' из фикстуры отсутствует в LinkUserView`);
+      }
+      for (const f of tsFields) {
+        need(fxFields.includes(f), `[S14] поле '${f}' из LinkUserView отсутствует в фикстуре`);
       }
       const ifaceStart = ts.indexOf('export interface LinkEvent');
       // только тело интерфейса: INITIAL_EVENT ниже по файлу тоже содержит эти поля

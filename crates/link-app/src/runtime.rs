@@ -545,6 +545,7 @@ mod tests {
                 id: 1,
                 display_name: "Иванов И.И.".into(),
                 login: "ivanov".into(),
+                can_moderate: false,
             },
             method: LoginMethod::Password,
             server: "s".into(),

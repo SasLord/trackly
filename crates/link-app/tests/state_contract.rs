@@ -29,6 +29,7 @@ fn samples() -> Vec<LinkState> {
                 id: 1,
                 display_name: "Иванов И.И.".into(),
                 login: "ivanov".into(),
+                can_moderate: true,
             },
             method: LoginMethod::Sso,
             server: s.clone(),

@@ -470,6 +470,7 @@ mod tests {
                 id: 1,
                 display_name: NAME.into(),
                 login: "ivanov".into(),
+                can_moderate: false,
             },
             method: LoginMethod::Sso,
             server: "srv".into(),

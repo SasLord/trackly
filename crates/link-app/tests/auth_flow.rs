@@ -162,7 +162,8 @@ async fn test1_password_login_stores_token_but_not_password() {
             user: link_app::state::LinkUserView {
                 id: 1,
                 display_name: "Иванов И.И.".into(),
-                login: "ivanov".into()
+                login: "ivanov".into(),
+                can_moderate: false,
             },
             method: LoginMethod::Password
         }
@@ -577,4 +578,90 @@ async fn on_api_error_revokes_only_for_revoking_codes() {
     assert!(f.on_api_error("LINK_BAD_CREDENTIALS").is_none());
     assert_eq!(f.on_api_error("LINK_REVOKED"), Some(AuthResult::Revoked));
     assert!(e.token().is_none() && e.state_on_disk().revoked);
+}
+
+const INSTANCE_HEADER: &str = "x-trackly-link-instance:";
+
+/// Значение отметки запуска из заголовков запроса мока.
+fn instance_of(srv: &MockSrv, path: &str) -> String {
+    let req = srv.last(path).expect("запроса не было");
+    req.head
+        .lines()
+        .find_map(|l| l.strip_prefix(INSTANCE_HEADER))
+        .unwrap_or_else(|| panic!("нет отметки запуска в {path}"))
+        .trim()
+        .to_string()
+}
+
+/// D-25: все пути входа и два клиента одного процесса шлют одну и ту же отметку запуска.
+#[tokio::test]
+async fn every_login_path_sends_the_same_launch_instance() {
+    let mut a = env(DOMAIN, standard()).await;
+    let (none, _) = no_sso();
+    a.flow(&none, Platform::Other)
+        .password_login("ivanov", Secret::new("Секрет-123"))
+        .await
+        .unwrap();
+    let password = instance_of(&a.srv, "/api/v1/link_auth_login");
+
+    a.flow(&none, Platform::Other).startup_auth().await;
+    let resume = instance_of(&a.srv, "/api/v1/link_resume");
+
+    let mut b = env(DOMAIN, standard()).await;
+    let (sso, _) = CountSso::new(Ok(b"t".to_vec()));
+    b.flow(&sso, Platform::Windows).startup_auth().await;
+    let sso_value = instance_of(&b.srv, "/api/v1/link_auth_sso");
+
+    let parsed = uuid::Uuid::parse_str(&password).expect("отметка запуска не UUID");
+    assert_eq!(parsed.get_version_num(), 4);
+    assert_eq!(password, resume);
+    assert_eq!(password, sso_value, "два клиента одного процесса");
+
+    // Отметка живёт только в памяти: в каталоге состояния её нет.
+    let mut files = 0;
+    for entry in std::fs::read_dir(a.tmp.path()).unwrap() {
+        let text = std::fs::read_to_string(entry.unwrap().path()).unwrap();
+        assert!(!text.contains(&password));
+        files += 1;
+    }
+    assert!(files > 0, "каталог состояния пуст, проверка вакуумна");
+}
+
+fn can_moderate_of(r: AuthResult) -> bool {
+    match r {
+        AuthResult::Connected { user, .. } => user.can_moderate,
+        other => panic!("ожидался вход: {other:?}"),
+    }
+}
+
+/// D-25: признак администратора берётся из ответа входа на всех трёх путях.
+#[tokio::test]
+async fn can_moderate_comes_from_the_login_response_on_every_path() {
+    for flag in [true, false] {
+        let body = format!(
+            r#"{{"user":{{"id":1,"login":"ivanov","displayName":"Иванов И.И.","canModerate":{flag}}},"method":"password"}}"#
+        );
+        let handler = {
+            let body = body.clone();
+            routes(move |_| json(200, &body))
+        };
+
+        let mut a = env(DOMAIN, handler.clone()).await;
+        let (none, _) = no_sso();
+        let r = a
+            .flow(&none, Platform::Other)
+            .password_login("ivanov", Secret::new("Секрет-123"))
+            .await
+            .unwrap();
+        assert_eq!(can_moderate_of(r), flag, "пароль");
+
+        a.set_token("tok-old");
+        let r = a.flow(&none, Platform::Other).startup_auth().await;
+        assert_eq!(can_moderate_of(r), flag, "возобновление");
+
+        let mut b = env(DOMAIN, handler).await;
+        let (sso, _) = CountSso::new(Ok(b"t".to_vec()));
+        let r = b.flow(&sso, Platform::Windows).startup_auth().await;
+        assert_eq!(can_moderate_of(r), flag, "SSO");
+    }
 }
