@@ -38,6 +38,37 @@
     withoutEntry,
     type ExpandMap,
   } from '@trackly/chatmod/deletedView';
+  import {
+    CANCEL_BUTTON,
+    LOADING_MORE,
+    LOAD_MORE_FAILED,
+    NOTHING_FOUND,
+    NOTHING_FOUND_BODY,
+    COL_CONVERSATION,
+    COL_ACTIONS,
+    ENABLE_BUTTON,
+    ENABLE_CONFIRM_TITLE,
+    ENABLE_CONFIRM_TEXT,
+    TOAST_ENABLE_FAILED,
+    DELETED_SEARCH,
+    COL_AUTHOR,
+    COL_DELETED_AT,
+    COL_ATTACHMENTS,
+    DELETED_LOAD_FAILED,
+    DELETED_EMPTY,
+    DELETED_EMPTY_BODY,
+    SHOW_BUTTON,
+    HIDE_BUTTON,
+    MESSAGE_LOAD_FAILED,
+    DELETED_TEXT_LABEL,
+    PURGE_BUTTON,
+    PURGE_CONFIRM_TITLE,
+    PURGE_CONFIRM_TEXT,
+    TOAST_PURGED,
+    TOAST_ALREADY_PURGED,
+    TOAST_PURGE_FAILED,
+  } from '@trackly/chatmod/texts';
+  import { TEXT_RETRY } from '@trackly/chatmod/foreignFeedView';
 
   const SEARCH_DELAY_MS = 250;
   const HINT_ID = 'mod-deleted-show-hint';
@@ -206,12 +237,12 @@
       rows = rows.filter((r) => rowKey(r) !== key);
       expanded = withoutEntry(expanded, key);
       purgeTarget = null;
-      if (res.changed) pushToast('success', 'Сообщение удалено навсегда');
-      else pushToast('info', 'Сообщение уже удалено навсегда');
+      if (res.changed) pushToast('success', TOAST_PURGED);
+      else pushToast('info', TOAST_ALREADY_PURGED);
       focusAfterPurge(target);
       void load({ skeleton: false, keepDepth: true });
     } catch {
-      pushToast('error', 'Не удалось удалить навсегда. Повторите.');
+      pushToast('error', TOAST_PURGE_FAILED);
     } finally {
       purging = false;
     }
@@ -229,7 +260,7 @@
       await setEnabled(true);
       enableOpen = false;
     } catch {
-      pushToast('error', 'Не удалось включить режим. Повторите.');
+      pushToast('error', TOAST_ENABLE_FAILED);
     } finally {
       enabling = false;
     }
@@ -250,21 +281,21 @@
 </script>
 
 {#snippet head()}
-  <th>Беседа</th>
-  <th>Автор</th>
-  <th>Удалено</th>
-  <th>Вложения</th>
-  <th class="th-actions"><span class="sr-only">Действия</span></th>
+  <th>{COL_CONVERSATION}</th>
+  <th>{COL_AUTHOR}</th>
+  <th>{COL_DELETED_AT}</th>
+  <th>{COL_ATTACHMENTS}</th>
+  <th class="th-actions"><span class="sr-only">{COL_ACTIONS}</span></th>
 {/snippet}
 
 {#snippet footer()}
   {#if loadingMore}
-    Загрузка…
+    {LOADING_MORE}
   {:else if moreError}
     <span class="foot-error">
-      Не удалось загрузить ещё.
+      {LOAD_MORE_FAILED}
       <Button variant="link" onclick={() => ((moreError = false), void loadMore())}>
-        Повторить
+        {TEXT_RETRY}
       </Button>
     </span>
   {:else}
@@ -274,12 +305,12 @@
 
 <div class="deleted-tab" bind:this={root}>
   <div class="panel">
-    <label class="sr-only" for={SEARCH_ID}>Беседа или автор</label>
+    <label class="sr-only" for={SEARCH_ID}>{DELETED_SEARCH}</label>
     <div class="search">
       <Input
         id={SEARCH_ID}
         type="search"
-        placeholder="Беседа или автор"
+        placeholder={DELETED_SEARCH}
         bind:value={query}
         oninput={onQueryInput}
       />
@@ -289,15 +320,15 @@
   {#if !modeOn && rows.length > 0}
     <p class="hint" id={HINT_ID}>
       {SHOW_HINT}
-      <Button variant="link" onclick={() => (enableOpen = true)}>Включить режим</Button>
+      <Button variant="link" onclick={() => (enableOpen = true)}>{ENABLE_BUTTON}</Button>
     </p>
   {/if}
 
   {#if firstError}
     <div class="error-block" role="alert">
-      <p class="error-text">Не удалось загрузить удалённые сообщения.</p>
+      <p class="error-text">{DELETED_LOAD_FAILED}</p>
       <Button variant="secondary" size="sm" onclick={() => void load({ skeleton: true })}>
-        Повторить
+        {TEXT_RETRY}
       </Button>
     </div>
   {:else}
@@ -307,10 +338,8 @@
         {head}
         {loading}
         empty={!loading && rows.length === 0}
-        emptyTitle={filtered ? 'Ничего не найдено' : 'Удалённых сообщений нет'}
-        emptyBody={filtered
-          ? 'Измените запрос или сбросьте фильтр.'
-          : 'Здесь появятся сообщения, которые удалили авторы или администратор.'}
+        emptyTitle={filtered ? NOTHING_FOUND : DELETED_EMPTY}
+        emptyBody={filtered ? NOTHING_FOUND_BODY : DELETED_EMPTY_BODY}
         minWidth="760px"
         fillHeight
         onNearEnd={() => void loadMore()}
@@ -331,7 +360,7 @@
             <td class="actions">
               <div class="action-row">
                 {#if open}
-                  <Button variant="ghost" size="sm" onclick={() => hide(row)}>Скрыть</Button>
+                  <Button variant="ghost" size="sm" onclick={() => hide(row)}>{HIDE_BUTTON}</Button>
                 {:else}
                   <Button
                     variant="ghost"
@@ -340,12 +369,12 @@
                     ariaDescribedby={modeOn ? undefined : HINT_ID}
                     onclick={() => void show(row)}
                   >
-                    Показать
+                    {SHOW_BUTTON}
                   </Button>
                 {/if}
                 <span class="danger-action" data-purge={v.key}>
                   <Button variant="ghost" size="sm" onclick={() => (purgeTarget = row)}>
-                    Удалить навсегда
+                    {PURGE_BUTTON}
                   </Button>
                 </span>
               </div>
@@ -359,10 +388,10 @@
                   {#if entry.status === 'loading'}
                     <Spinner size="sm" />
                   {:else if entry.status === 'error'}
-                    <p class="error-text">Не удалось загрузить сообщение.</p>
-                    <Button variant="link" onclick={() => void show(row)}>Повторить</Button>
+                    <p class="error-text">{MESSAGE_LOAD_FAILED}</p>
+                    <Button variant="link" onclick={() => void show(row)}>{TEXT_RETRY}</Button>
                   {:else}
-                    <div class="expand-label">Текст удалённого сообщения</div>
+                    <div class="expand-label">{DELETED_TEXT_LABEL}</div>
                     {#if bodyOrNull(entry.text) !== null}
                       <div class="expand-body">{entry.text}</div>
                     {:else}
@@ -406,7 +435,7 @@
 
 <Modal
   open={purgeTarget !== null}
-  title="Удалить навсегда?"
+  title={PURGE_CONFIRM_TITLE}
   size="md"
   initialFocus=".purge-cancel button"
   onClose={() => {
@@ -414,24 +443,23 @@
   }}
 >
   <p class="confirm-body">
-    Сообщение и его вложения будут стёрты без возможности восстановления. Пересланные копии не
-    удаляются. Действие запишется в журнал аудита.
+    {PURGE_CONFIRM_TEXT}
   </p>
   {#snippet footer()}
     <span class="purge-cancel">
       <Button variant="secondary" disabled={purging} onclick={() => (purgeTarget = null)}>
-        Отмена
+        {CANCEL_BUTTON}
       </Button>
     </span>
     <Button variant="destructive" loading={purging} onclick={() => void confirmPurge()}>
-      Удалить навсегда
+      {PURGE_BUTTON}
     </Button>
   {/snippet}
 </Modal>
 
 <Modal
   open={enableOpen}
-  title="Включить режим расследования?"
+  title={ENABLE_CONFIRM_TITLE}
   size="md"
   initialFocus=".enable-cancel button"
   onClose={() => {
@@ -439,17 +467,16 @@
   }}
 >
   <p class="confirm-body">
-    Вы сможете открывать чужие диалоги и комнаты. Каждый просмотр запишется в журнал аудита.
-    Участники не увидят ваших просмотров в «Информации о сообщении».
+    {ENABLE_CONFIRM_TEXT}
   </p>
   {#snippet footer()}
     <span class="enable-cancel">
       <Button variant="secondary" disabled={enabling} onclick={() => (enableOpen = false)}>
-        Отмена
+        {CANCEL_BUTTON}
       </Button>
     </span>
     <Button variant="primary" loading={enabling} onclick={() => void confirmEnable()}>
-      Включить режим
+      {ENABLE_BUTTON}
     </Button>
   {/snippet}
 </Modal>

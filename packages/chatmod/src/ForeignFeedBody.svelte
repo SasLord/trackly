@@ -42,6 +42,7 @@
   import { modApi, type ModConversationOpenResponse } from './modApi';
   import { registerClear } from './modeStore.svelte';
   import RevisionsModal from './RevisionsModal.svelte';
+  import { FOREIGN_BADGE, MEMBERS_BUTTON, FEED_LABEL, DELETE_CONFIRM_TITLE } from './texts';
 
   interface Props {
     /** Результат открытия беседы (запись в журнале уже сделана). */
@@ -51,6 +52,8 @@
     /** «Идёт обновление» для кнопки в полосе клиента (только чтение снаружи). */
     refreshing?: boolean;
   }
+  // refreshing читает только клиент (bind:refreshing): линтер не видит чтения снаружи.
+  // eslint-disable-next-line no-useless-assignment
   let { opened, onToast, refreshing = $bindable(false) }: Props = $props();
 
   const NEAR_TOP_PX = 120;
@@ -308,13 +311,13 @@
 </script>
 
 {#snippet headerActions()}
-  <span class="badge-inv">Чужая беседа</span>
+  <span class="badge-inv">{FOREIGN_BADGE}</span>
   {#if canShowMembers}
     <button
       type="button"
       class="more"
-      title="Участники"
-      aria-label="Участники"
+      title={MEMBERS_BUTTON}
+      aria-label={MEMBERS_BUTTON}
       aria-pressed={membersOpen}
       onclick={() => (membersOpen = !membersOpen)}
     >
@@ -324,7 +327,7 @@
 {/snippet}
 
 {#if conv}
-  <section class="area" data-foreign-feed aria-label="Чужая беседа">
+  <section class="area" data-foreign-feed aria-label={FOREIGN_BADGE}>
     <ConversationHeader
       conversation={conv}
       actions={headerActions}
@@ -341,7 +344,7 @@
           {onscroll}
           role="log"
           tabindex="-1"
-          aria-label="Сообщения беседы"
+          aria-label={FEED_LABEL}
         >
           {#if showFirstSpinner}
             <div class="state"><LkSpinner size={24} /></div>
@@ -406,7 +409,7 @@
   />
   <LkConfirm
     open={confirming !== null}
-    title="Удалить сообщение?"
+    title={DELETE_CONFIRM_TITLE}
     text={DELETE_TEXT}
     confirmLabel={DELETE_LABEL}
     danger

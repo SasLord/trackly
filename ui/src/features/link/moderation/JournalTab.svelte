@@ -19,10 +19,25 @@
     type ActionGroup,
     type ActorOption,
   } from '@trackly/chatmod/journalView';
+  import {
+    LOADING_MORE,
+    LOAD_MORE_FAILED,
+    NOTHING_FOUND,
+    NOTHING_FOUND_BODY,
+    FILTER_ALL,
+    COL_CONVERSATION,
+    COL_WHEN,
+    COL_WHO,
+    COL_ACTION,
+    JOURNAL_LOAD_FAILED,
+    JOURNAL_EMPTY,
+    JOURNAL_EMPTY_BODY,
+  } from '@trackly/chatmod/texts';
+  import { TEXT_RETRY } from '@trackly/chatmod/foreignFeedView';
 
   const SEARCH_DELAY_MS = 250;
   const PAGE_SIZE = 50;
-  const ALL_ACTORS: ActorOption = { id: 'all', label: 'Все' };
+  const ALL_ACTORS: ActorOption = { id: 'all', label: FILTER_ALL };
 
   let rows = $state<ModLogRowDto[]>([]);
   let nextCursor = $state<number | null>(null);
@@ -39,7 +54,7 @@
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
   const groupLabel = $derived(ACTION_FILTER_OPTIONS.find((o) => o.id === group)?.label ?? '');
-  const actorLabel = $derived(actors.find((a) => a.id === actor)?.label ?? 'Все');
+  const actorLabel = $derived(actors.find((a) => a.id === actor)?.label ?? FILTER_ALL);
   const filtered = $derived(group !== 'all' || actor !== 'all' || query.trim() !== '');
 
   function request(extra: { beforeId?: number; limit: number }) {
@@ -131,20 +146,20 @@
 </script>
 
 {#snippet head()}
-  <th>Когда</th>
-  <th>Кто</th>
-  <th>Действие</th>
-  <th>Беседа</th>
+  <th>{COL_WHEN}</th>
+  <th>{COL_WHO}</th>
+  <th>{COL_ACTION}</th>
+  <th>{COL_CONVERSATION}</th>
 {/snippet}
 
 {#snippet footer()}
   {#if loadingMore}
-    Загрузка…
+    {LOADING_MORE}
   {:else if moreError}
     <span class="foot-error">
-      Не удалось загрузить ещё.
+      {LOAD_MORE_FAILED}
       <Button variant="link" onclick={() => ((moreError = false), void loadMore())}>
-        Повторить
+        {TEXT_RETRY}
       </Button>
     </span>
   {:else}
@@ -154,25 +169,25 @@
 
 <div class="journal-tab">
   <div class="panel">
-    <label class="sr-only" for="mod-journal-search">Беседа</label>
+    <label class="sr-only" for="mod-journal-search">{COL_CONVERSATION}</label>
     <div class="search">
       <Input
         id="mod-journal-search"
         type="search"
-        placeholder="Беседа"
+        placeholder={COL_CONVERSATION}
         bind:value={query}
         oninput={onQueryInput}
       />
     </div>
     <div class="filter">
-      <span class="filter-name">Действие</span>
+      <span class="filter-name">{COL_ACTION}</span>
       <div class="filter-dropdown">
         <Dropdown
           variant="select"
           flat={true}
           searchable={false}
           value={groupLabel}
-          placeholder="Все действия"
+          placeholder={ACTION_FILTER_OPTIONS[0].label}
           loading={false}
           groups={[...ACTION_FILTER_OPTIONS]}
           getGroupId={(o) => o.id}
@@ -190,14 +205,14 @@
       </div>
     </div>
     <div class="filter">
-      <span class="filter-name">Кто</span>
+      <span class="filter-name">{COL_WHO}</span>
       <div class="filter-dropdown">
         <Dropdown
           variant="select"
           flat={true}
           searchable={false}
           value={actorLabel}
-          placeholder="Все"
+          placeholder={FILTER_ALL}
           loading={false}
           groups={actors}
           getGroupId={(o) => o.id}
@@ -218,9 +233,9 @@
 
   {#if firstError}
     <div class="error-block" role="alert">
-      <p class="error-text">Не удалось загрузить журнал.</p>
+      <p class="error-text">{JOURNAL_LOAD_FAILED}</p>
       <Button variant="secondary" size="sm" onclick={() => void load({ skeleton: true })}>
-        Повторить
+        {TEXT_RETRY}
       </Button>
     </div>
   {:else}
@@ -230,10 +245,8 @@
         {head}
         {loading}
         empty={!loading && rows.length === 0}
-        emptyTitle={filtered ? 'Ничего не найдено' : 'Записей пока нет'}
-        emptyBody={filtered
-          ? 'Измените запрос или сбросьте фильтр.'
-          : 'Здесь появятся действия администраторов в модерации чата.'}
+        emptyTitle={filtered ? NOTHING_FOUND : JOURNAL_EMPTY}
+        emptyBody={filtered ? NOTHING_FOUND_BODY : JOURNAL_EMPTY_BODY}
         minWidth="760px"
         fillHeight
         onNearEnd={() => void loadMore()}

@@ -18,6 +18,7 @@
   import AssignAuthorModal from './AssignAuthorModal.svelte';
   import { modApi, type ModRoomRowDto } from '@trackly/chatmod/modApi';
   import {
+    ARCHIVE_LABEL,
     footerText,
     isAuthorRequired,
     isStateConflict,
@@ -31,6 +32,34 @@
     type RoomAction,
     type RoomStateFilter,
   } from '@trackly/chatmod/roomsView';
+  import {
+    CANCEL_BUTTON,
+    LOADING_MORE,
+    LOAD_MORE_FAILED,
+    NOTHING_FOUND,
+    NOTHING_FOUND_BODY,
+    FILTER_ALL,
+    COL_ACTIONS,
+    COL_AUTHOR,
+    ROOMS_SEARCH,
+    ROOMS_STATE_FILTER,
+    COL_ROOM,
+    COL_MEMBER_COUNT,
+    COL_STATE,
+    ROOMS_LOAD_FAILED,
+    ROOMS_EMPTY,
+    ROOMS_EMPTY_BODY,
+    NO_AUTHOR_BADGE,
+    roomActionsLabel,
+    ARCHIVE_CONFIRM_TITLE,
+    archiveConfirmText,
+    TOAST_ARCHIVED,
+    TOAST_ARCHIVE_FAILED,
+    TOAST_UNARCHIVED,
+    TOAST_UNARCHIVE_FAILED,
+    TOAST_ROOM_CHANGED,
+  } from '@trackly/chatmod/texts';
+  import { TEXT_RETRY } from '@trackly/chatmod/foreignFeedView';
 
   const SEARCH_DELAY_MS = 250;
 
@@ -48,7 +77,7 @@
   const menus: Record<number, ReturnType<typeof ActionMenu> | undefined> = {};
 
   const filtered = $derived(query.trim() !== '' || filter !== 'all');
-  const filterLabel = $derived(STATE_FILTERS.find((f) => f.value === filter)?.label ?? 'Все');
+  const filterLabel = $derived(STATE_FILTERS.find((f) => f.value === filter)?.label ?? FILTER_ALL);
   const visible = $derived(sortRooms(rows));
 
   function request(offset: number, limit: number) {
@@ -129,7 +158,7 @@
   let unarchivingId = $state<number | null>(null);
 
   function refreshAfterConflict() {
-    pushToast('info', 'Состояние комнаты изменилось. Список обновлён.');
+    pushToast('info', TOAST_ROOM_CHANGED);
     void load({ skeleton: false, keepDepth: true });
   }
 
@@ -143,12 +172,12 @@
     unarchivingId = room.conversationId;
     try {
       await modApi.roomUnarchive(room.conversationId);
-      pushToast('success', 'Комната возвращена из архива');
+      pushToast('success', TOAST_UNARCHIVED);
       void load({ skeleton: false, keepDepth: true });
     } catch (e) {
       if (isAuthorRequired(e)) picker = { mode: 'unarchive', room };
       else if (isStateConflict(e)) refreshAfterConflict();
-      else pushToast('error', 'Не удалось вернуть комнату из архива. Повторите.');
+      else pushToast('error', TOAST_UNARCHIVE_FAILED);
     } finally {
       unarchivingId = null;
     }
@@ -161,14 +190,14 @@
     try {
       await modApi.roomArchive(room.conversationId);
       archiveTarget = null;
-      pushToast('success', 'Комната перенесена в архив');
+      pushToast('success', TOAST_ARCHIVED);
       void load({ skeleton: false, keepDepth: true });
     } catch (e) {
       if (isStateConflict(e)) {
         archiveTarget = null;
         refreshAfterConflict();
       } else {
-        pushToast('error', 'Не удалось архивировать комнату. Повторите.');
+        pushToast('error', TOAST_ARCHIVE_FAILED);
       }
     } finally {
       archiving = false;
@@ -202,21 +231,21 @@
 </script>
 
 {#snippet head()}
-  <th>Комната</th>
-  <th>Автор</th>
-  <th>Участников</th>
-  <th>Состояние</th>
-  <th class="th-actions"><span class="sr-only">Действия</span></th>
+  <th>{COL_ROOM}</th>
+  <th>{COL_AUTHOR}</th>
+  <th>{COL_MEMBER_COUNT}</th>
+  <th>{COL_STATE}</th>
+  <th class="th-actions"><span class="sr-only">{COL_ACTIONS}</span></th>
 {/snippet}
 
 {#snippet footer()}
   {#if loadingMore}
-    Загрузка…
+    {LOADING_MORE}
   {:else if moreError}
     <span class="foot-error">
-      Не удалось загрузить ещё.
+      {LOAD_MORE_FAILED}
       <Button variant="link" onclick={() => ((moreError = false), void loadMore())}>
-        Повторить
+        {TEXT_RETRY}
       </Button>
     </span>
   {:else}
@@ -226,25 +255,25 @@
 
 <div class="rooms-tab" data-mod-sub="rooms">
   <div class="panel">
-    <label class="sr-only" for="mod-rooms-search">Название комнаты</label>
+    <label class="sr-only" for="mod-rooms-search">{ROOMS_SEARCH}</label>
     <div class="search">
       <Input
         id="mod-rooms-search"
         type="search"
-        placeholder="Название комнаты"
+        placeholder={ROOMS_SEARCH}
         bind:value={query}
         oninput={onQueryInput}
       />
     </div>
     <div class="filter">
-      <span class="filter-name">Состояние</span>
+      <span class="filter-name">{ROOMS_STATE_FILTER}</span>
       <div class="filter-dropdown">
         <Dropdown
           variant="select"
           flat={true}
           searchable={false}
           value={filterLabel}
-          placeholder="Все"
+          placeholder={FILTER_ALL}
           loading={false}
           groups={[...STATE_FILTERS]}
           getGroupId={(o) => o.value}
@@ -265,9 +294,9 @@
 
   {#if firstError}
     <div class="error-block" role="alert">
-      <p class="error-text">Не удалось загрузить комнаты.</p>
+      <p class="error-text">{ROOMS_LOAD_FAILED}</p>
       <Button variant="secondary" size="sm" onclick={() => void load({ skeleton: true })}>
-        Повторить
+        {TEXT_RETRY}
       </Button>
     </div>
   {:else}
@@ -277,10 +306,8 @@
         {head}
         {loading}
         empty={!loading && rows.length === 0}
-        emptyTitle={filtered ? 'Ничего не найдено' : 'Комнат пока нет'}
-        emptyBody={filtered
-          ? 'Измените запрос или сбросьте фильтр.'
-          : 'Комнаты появятся здесь, когда их создадут в чате.'}
+        emptyTitle={filtered ? NOTHING_FOUND : ROOMS_EMPTY}
+        emptyBody={filtered ? NOTHING_FOUND_BODY : ROOMS_EMPTY_BODY}
         minWidth="680px"
         fillHeight
         onNearEnd={() => void loadMore()}
@@ -291,7 +318,7 @@
             <td class="wrap">{room.title}</td>
             <td class="wrap">
               {#if room.noAuthor}
-                <Badge variant="warning">нет Автора</Badge>
+                <Badge variant="warning">{NO_AUTHOR_BADGE}</Badge>
               {:else}
                 {room.authorName ?? ''}
               {/if}
@@ -303,7 +330,7 @@
             <td class="actions">
               <ActionMenu
                 variant="ghost-sm"
-                label={'Действия: ' + room.title}
+                label={roomActionsLabel(room.title)}
                 bind:this={menus[room.conversationId]}
               >
                 {#each menuItemsFor(room) as item (item.key)}
@@ -327,7 +354,7 @@
 
 <Modal
   open={archiveTarget !== null}
-  title="Архивировать комнату?"
+  title={ARCHIVE_CONFIRM_TITLE}
   size="md"
   initialFocus=".archive-cancel button"
   onClose={() => {
@@ -335,17 +362,16 @@
   }}
 >
   <p class="confirm-body">
-    Комната «{archiveTarget?.title ?? ''}» станет доступна только для чтения. История сохранится.
-    Вернуть комнату из архива можно здесь же.
+    {archiveConfirmText(archiveTarget?.title ?? '')}
   </p>
   {#snippet footer()}
     <span class="archive-cancel">
       <Button variant="secondary" disabled={archiving} onclick={() => (archiveTarget = null)}>
-        Отмена
+        {CANCEL_BUTTON}
       </Button>
     </span>
     <Button variant="destructive" loading={archiving} onclick={() => void confirmArchive()}>
-      Архивировать
+      {ARCHIVE_LABEL}
     </Button>
   {/snippet}
 </Modal>

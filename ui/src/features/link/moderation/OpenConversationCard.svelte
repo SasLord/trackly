@@ -13,6 +13,15 @@
   } from '@trackly/chatmod/modApi';
   import { participantsLabel } from '@trackly/chatmod/investigationView';
   import { modeStore } from '@trackly/chatmod/modeStore.svelte';
+  import {
+    BACK_BUTTON,
+    OPEN_TITLE,
+    OPEN_BUTTON,
+    TOAST_OPEN_LOGGED,
+    TOAST_OPEN_FAILED,
+    openConversationLine,
+    openParticipantsLine,
+  } from '@trackly/chatmod/texts';
 
   interface Props {
     row: ModConversationRowDto;
@@ -35,11 +44,11 @@
     opening = true;
     try {
       const res = await modApi.conversationOpen(row.id);
-      pushToast('success', 'Просмотр записан в журнал аудита');
+      pushToast('success', TOAST_OPEN_LOGGED);
       onOpened(res);
     } catch {
       // Режим выключился (409): хук транспорта уже сообщил и вернул карточку режима.
-      if (modeStore.state === 'on') pushToast('error', 'Не удалось открыть беседу. Повторите.');
+      if (modeStore.state === 'on') pushToast('error', TOAST_OPEN_FAILED);
       opening = false;
     }
   }
@@ -54,15 +63,14 @@
 <svelte:window onkeydown={onKeydown} />
 
 <section class="card" aria-labelledby="mod-open-title">
-  <h2 id="mod-open-title" class="title" tabindex="-1" bind:this={headingEl}>Это чужая беседа.</h2>
-  <p class="line">Беседа: {row.title}</p>
+  <h2 id="mod-open-title" class="title" tabindex="-1" bind:this={headingEl}>{OPEN_TITLE}</h2>
+  <p class="line">{openConversationLine(row.title)}</p>
   <p class="line secondary">
-    Участники: {participantsLabel(row.participants, row.restCount)}. Просмотр запишется в журнал
-    аудита.
+    {openParticipantsLine(participantsLabel(row.participants, row.restCount))}
   </p>
   <div class="actions">
-    <Button variant="primary" loading={opening} onclick={() => void open()}>Открыть беседу</Button>
-    <Button variant="secondary" disabled={opening} onclick={onBack}>Назад</Button>
+    <Button variant="primary" loading={opening} onclick={() => void open()}>{OPEN_BUTTON}</Button>
+    <Button variant="secondary" disabled={opening} onclick={onBack}>{BACK_BUTTON}</Button>
   </div>
 </section>
 

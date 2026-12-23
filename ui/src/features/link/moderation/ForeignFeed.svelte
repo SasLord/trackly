@@ -12,6 +12,7 @@
   import ForeignFeedBody from '@trackly/chatmod/ForeignFeedBody.svelte';
   import { PATH_TEXT } from '@trackly/chatmod/foreignFeedView';
   import type { ModConversationOpenResponse } from '@trackly/chatmod/modApi';
+  import { BACK_TO_LIST, REFRESH_BUTTON } from '@trackly/chatmod/texts';
 
   interface Props {
     /** Результат открытия беседы (запись в журнале уже сделана карточкой «Открыть беседу»). */
@@ -65,11 +66,11 @@
           stroke-linejoin="round"
         />
       </svg>
-      К списку бесед
+      {BACK_TO_LIST}
     </Button>
     <span class="path" title={PATH_TEXT}>{PATH_TEXT}</span>
     <Button variant="ghost" size="sm" loading={refreshing} onclick={() => void body?.refresh()}>
-      Обновить
+      {REFRESH_BUTTON}
     </Button>
   </div>
 

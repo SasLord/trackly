@@ -29,6 +29,23 @@
     type KindFilter,
   } from '@trackly/chatmod/investigationView';
   import { modeStore } from '@trackly/chatmod/modeStore.svelte';
+  import {
+    LOADING_MORE,
+    LOAD_MORE_FAILED,
+    NOTHING_FOUND,
+    NOTHING_FOUND_BODY,
+    FILTER_ALL,
+    COL_CONVERSATION,
+    BADGE_ARCHIVED,
+    CONV_SEARCH,
+    CONV_KIND_FILTER,
+    COL_PARTICIPANTS,
+    COL_LAST_MESSAGE,
+    CONV_LOAD_FAILED,
+    CONV_EMPTY,
+    FOREIGN_BADGE,
+  } from '@trackly/chatmod/texts';
+  import { TEXT_RETRY } from '@trackly/chatmod/foreignFeedView';
 
   interface Props {
     /** Щелчок по чужой беседе: открыть промежуточный экран (сама беседа не читается). */
@@ -52,7 +69,7 @@
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
   const visible = $derived(rows.filter((r) => matchesKind(r, kind)));
-  const kindLabel = $derived(KIND_OPTIONS.find((o) => o.id === kind)?.label ?? 'Все');
+  const kindLabel = $derived(KIND_OPTIONS.find((o) => o.id === kind)?.label ?? FILTER_ALL);
   const filtered = $derived(kind !== 'all' || query.trim() !== '');
   const hasMore = $derived(rows.length < total);
 
@@ -162,19 +179,19 @@
 </script>
 
 {#snippet head()}
-  <th>Беседа</th>
-  <th>Участники</th>
-  <th>Последнее сообщение</th>
+  <th>{COL_CONVERSATION}</th>
+  <th>{COL_PARTICIPANTS}</th>
+  <th>{COL_LAST_MESSAGE}</th>
 {/snippet}
 
 {#snippet footer()}
   {#if loadingMore}
-    Загрузка…
+    {LOADING_MORE}
   {:else if moreError}
     <span class="foot-error">
-      Не удалось загрузить ещё.
+      {LOAD_MORE_FAILED}
       <Button variant="link" onclick={() => ((moreError = false), void loadMore())}>
-        Повторить
+        {TEXT_RETRY}
       </Button>
     </span>
   {:else}
@@ -184,25 +201,25 @@
 
 <div class="conversations" bind:this={rootEl}>
   <div class="panel">
-    <label class="sr-only" for="mod-conversations-search">Беседа или участник</label>
+    <label class="sr-only" for="mod-conversations-search">{CONV_SEARCH}</label>
     <div class="search">
       <Input
         id="mod-conversations-search"
         type="search"
-        placeholder="Беседа или участник"
+        placeholder={CONV_SEARCH}
         bind:value={query}
         oninput={onQueryInput}
       />
     </div>
     <div class="filter">
-      <span class="filter-name">Тип</span>
+      <span class="filter-name">{CONV_KIND_FILTER}</span>
       <div class="filter-dropdown">
         <Dropdown
           variant="select"
           flat={true}
           searchable={false}
           value={kindLabel}
-          placeholder="Все"
+          placeholder={FILTER_ALL}
           loading={false}
           groups={[...KIND_OPTIONS]}
           getGroupId={(o) => o.id}
@@ -223,9 +240,9 @@
 
   {#if firstError}
     <div class="error-block" role="alert">
-      <p class="error-text">Не удалось загрузить беседы.</p>
+      <p class="error-text">{CONV_LOAD_FAILED}</p>
       <Button variant="secondary" size="sm" onclick={() => void load({ skeleton: true })}>
-        Повторить
+        {TEXT_RETRY}
       </Button>
     </div>
   {:else}
@@ -235,8 +252,8 @@
         {head}
         {loading}
         empty={!loading && visible.length === 0 && !loadingMore}
-        emptyTitle={filtered ? 'Ничего не найдено' : 'Бесед пока нет'}
-        emptyBody={filtered ? 'Измените запрос или сбросьте фильтр.' : undefined}
+        emptyTitle={filtered ? NOTHING_FOUND : CONV_EMPTY}
+        emptyBody={filtered ? NOTHING_FOUND_BODY : undefined}
         minWidth="760px"
         fillHeight
         onNearEnd={() => void loadMore()}
@@ -252,11 +269,11 @@
                 </span>
                 {#if k.foreign}
                   <Badge variant="warning" size="sm">
-                    <span class="badge-inner"><IconEye size={14} />Чужая беседа</span>
+                    <span class="badge-inner"><IconEye size={14} />{FOREIGN_BADGE}</span>
                   </Badge>
                 {/if}
                 {#if k.archived}
-                  <Badge variant="default" size="sm">В архиве</Badge>
+                  <Badge variant="default" size="sm">{BADGE_ARCHIVED}</Badge>
                 {/if}
               </span>
             </td>

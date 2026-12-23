@@ -10,14 +10,21 @@
   import InvestigationTab from './InvestigationTab.svelte';
   import JournalTab from './JournalTab.svelte';
   import { foreignFeedUi } from '@trackly/chatmod/foreignFeedStore.svelte';
+  import {
+    MODERATION_LABEL,
+    TAB_DELETED,
+    TAB_ROOMS,
+    TAB_INVESTIGATION,
+    TAB_JOURNAL,
+  } from '@trackly/chatmod/texts';
 
   type ModKey = 'deleted' | 'rooms' | 'investigation' | 'journal';
 
   const MOD_TABS = [
-    { key: 'deleted', label: 'Удалённые сообщения' },
-    { key: 'rooms', label: 'Комнаты' },
-    { key: 'investigation', label: 'Расследование' },
-    { key: 'journal', label: 'Журнал' },
+    { key: 'deleted', label: TAB_DELETED },
+    { key: 'rooms', label: TAB_ROOMS },
+    { key: 'investigation', label: TAB_INVESTIGATION },
+    { key: 'journal', label: TAB_JOURNAL },
   ];
 
   function modFromHash(): ModKey {
@@ -41,7 +48,7 @@
     <div class="moderation-subtabs">
       <Tabs
         variant="underline"
-        ariaLabel="Модерация"
+        ariaLabel={MODERATION_LABEL}
         tabs={MOD_TABS}
         active={mod}
         onchange={onModChange}

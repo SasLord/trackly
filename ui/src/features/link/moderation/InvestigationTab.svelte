@@ -13,6 +13,18 @@
   import OpenConversationCard from './OpenConversationCard.svelte';
   import type { ModConversationOpenResponse, ModConversationRowDto } from '@trackly/chatmod/modApi';
   import { modeStore, refresh, registerClear, setEnabled } from '@trackly/chatmod/modeStore.svelte';
+  import {
+    CANCEL_BUTTON,
+    ENABLE_BUTTON,
+    ENABLE_CONFIRM_TITLE,
+    ENABLE_CONFIRM_TEXT,
+    TOAST_ENABLE_FAILED,
+    MODE_CHECK_FAILED,
+    MODE_AUTO_OFF_NOTE,
+    MODE_OFF_TITLE,
+    MODE_OFF_TEXT,
+  } from '@trackly/chatmod/texts';
+  import { TEXT_RETRY } from '@trackly/chatmod/foreignFeedView';
 
   let confirmOpen = $state(false);
   let enabling = $state(false);
@@ -88,7 +100,7 @@
       await tick();
       document.getElementById('mod-conversations-search')?.focus();
     } catch {
-      pushToast('error', 'Не удалось включить режим. Повторите.');
+      pushToast('error', TOAST_ENABLE_FAILED);
     } finally {
       enabling = false;
     }
@@ -102,20 +114,19 @@
     </div>
   {:else if modeStore.state === 'error'}
     <div class="error-block" role="alert">
-      <p class="error-text">Не удалось проверить режим расследования.</p>
-      <Button variant="secondary" size="sm" onclick={() => void refresh()}>Повторить</Button>
+      <p class="error-text">{MODE_CHECK_FAILED}</p>
+      <Button variant="secondary" size="sm" onclick={() => void refresh()}>{TEXT_RETRY}</Button>
     </div>
   {:else if isOff}
     <div class="mode-card" bind:this={cardEl}>
       {#if autoNote}
-        <p class="auto-note">Режим выключился: час без просмотров чужих бесед.</p>
+        <p class="auto-note">{MODE_AUTO_OFF_NOTE}</p>
       {/if}
-      <h2 class="mode-title">Режим расследования выключен</h2>
+      <h2 class="mode-title">{MODE_OFF_TITLE}</h2>
       <p class="mode-text">
-        В режиме расследования можно открыть чужие диалоги и комнаты. Каждый просмотр записывается в
-        журнал аудита.
+        {MODE_OFF_TEXT}
       </p>
-      <Button variant="secondary" onclick={() => (confirmOpen = true)}>Включить режим</Button>
+      <Button variant="secondary" onclick={() => (confirmOpen = true)}>{ENABLE_BUTTON}</Button>
     </div>
   {:else if modeStore.state === 'on'}
     <div class="conversations-region" data-mod-sub="investigation-list">
@@ -137,7 +148,7 @@
 
 <Modal
   open={confirmOpen}
-  title="Включить режим расследования?"
+  title={ENABLE_CONFIRM_TITLE}
   size="md"
   initialFocus=".enable-cancel button"
   onClose={() => {
@@ -145,17 +156,16 @@
   }}
 >
   <p class="confirm-body">
-    Вы сможете открывать чужие диалоги и комнаты. Каждый просмотр запишется в журнал аудита.
-    Участники не увидят ваших просмотров в «Информации о сообщении».
+    {ENABLE_CONFIRM_TEXT}
   </p>
   {#snippet footer()}
     <span class="enable-cancel">
       <Button variant="secondary" disabled={enabling} onclick={() => (confirmOpen = false)}>
-        Отмена
+        {CANCEL_BUTTON}
       </Button>
     </span>
     <Button variant="primary" loading={enabling} onclick={() => void confirmEnable()}
-      >Включить режим</Button
+      >{ENABLE_BUTTON}</Button
     >
   {/snippet}
 </Modal>

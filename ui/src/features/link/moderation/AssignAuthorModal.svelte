@@ -10,7 +10,9 @@
   import { pushToast } from '@trackly/kit/stores/toast.svelte';
   import { modApi, type ModPersonDto, type ModRoomRowDto } from '@trackly/chatmod/modApi';
   import {
+    ASSIGN_LABEL,
     isStateConflict,
+    UNARCHIVE_LABEL,
     NOT_MEMBER_HINT,
     orderPeople,
     pickerIntro,
@@ -18,6 +20,19 @@
     showNotMemberHint,
     type PickerMode,
   } from '@trackly/chatmod/roomsView';
+  import {
+    CANCEL_BUTTON,
+    TOAST_UNARCHIVED,
+    TOAST_UNARCHIVE_FAILED,
+    TOAST_ROOM_CHANGED,
+    ASSIGN_BUTTON,
+    AUTHOR_FIELD,
+    NEW_AUTHOR_FIELD,
+    AUTHOR_PLACEHOLDER,
+    PEOPLE_LOAD_FAILED,
+    TOAST_AUTHOR_ASSIGNED,
+    TOAST_ASSIGN_FAILED,
+  } from '@trackly/chatmod/texts';
 
   interface Props {
     mode: PickerMode;
@@ -40,8 +55,8 @@
   let searchSeq = 0;
 
   const ordered = $derived(orderPeople(people, mode));
-  const title = $derived(mode === 'unarchive' ? 'Вернуть из архива' : 'Назначить Автора');
-  const primaryLabel = $derived(mode === 'unarchive' ? 'Вернуть из архива' : 'Назначить');
+  const title = $derived(mode === 'unarchive' ? UNARCHIVE_LABEL : ASSIGN_LABEL);
+  const primaryLabel = $derived(mode === 'unarchive' ? UNARCHIVE_LABEL : ASSIGN_BUTTON);
   const hint = $derived(showNotMemberHint(picked, mode));
 
   async function runSearch(q: string) {
@@ -83,23 +98,18 @@
     try {
       if (mode === 'unarchive') {
         await modApi.roomUnarchive(room.conversationId, who.userId);
-        pushToast('success', 'Комната возвращена из архива');
+        pushToast('success', TOAST_UNARCHIVED);
       } else {
         await modApi.authorAssign(room.conversationId, who.userId);
-        pushToast('success', 'Автор назначен');
+        pushToast('success', TOAST_AUTHOR_ASSIGNED);
       }
       onDone();
     } catch (e) {
       if (isStateConflict(e)) {
-        pushToast('info', 'Состояние комнаты изменилось. Список обновлён.');
+        pushToast('info', TOAST_ROOM_CHANGED);
         onDone();
       } else {
-        pushToast(
-          'error',
-          mode === 'unarchive'
-            ? 'Не удалось вернуть комнату из архива. Повторите.'
-            : 'Не удалось назначить Автора. Повторите.',
-        );
+        pushToast('error', mode === 'unarchive' ? TOAST_UNARCHIVE_FAILED : TOAST_ASSIGN_FAILED);
       }
     } finally {
       submitting = false;
@@ -117,14 +127,14 @@
   <p class="intro">{pickerIntro(mode, room.title, !room.noAuthor)}</p>
   <div class="author-field">
     <label class="field-label" for={SEARCH_ID}>
-      {mode === 'unarchive' ? 'Автор' : 'Новый Автор'}
+      {mode === 'unarchive' ? AUTHOR_FIELD : NEW_AUTHOR_FIELD}
     </label>
     <Dropdown
       variant="combobox"
       flat={true}
       id={SEARCH_ID}
       value={query}
-      placeholder="Начните вводить фамилию"
+      placeholder={AUTHOR_PLACEHOLDER}
       invalid={searchError}
       loading={searching}
       groups={ordered}
@@ -143,13 +153,13 @@
       onPickMember={() => {}}
     />
     {#if searchError}
-      <p class="field-error" role="alert">Не удалось загрузить список сотрудников.</p>
+      <p class="field-error" role="alert">{PEOPLE_LOAD_FAILED}</p>
     {:else if hint}
       <p class="field-hint">{NOT_MEMBER_HINT}</p>
     {/if}
   </div>
   {#snippet footer()}
-    <Button variant="secondary" disabled={submitting} onclick={close}>Отмена</Button>
+    <Button variant="secondary" disabled={submitting} onclick={close}>{CANCEL_BUTTON}</Button>
     <Button
       variant="primary"
       disabled={picked === null}

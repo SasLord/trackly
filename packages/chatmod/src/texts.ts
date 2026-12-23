@@ -1,0 +1,132 @@
+// Тексты «Модерации», общие для Trackly и Link (фаза 52, план 45; D-25, UI-SPEC §3–§8).
+//
+// Здесь строки вкладок, окон, подтверждений, пустых состояний, ошибок и тостов экранов.
+// Строки, живущие рядом со своей логикой (*View.ts, modeStore), сюда не копируются.
+// Без рантайм-импортов: модуль грузится гейтом check-chat-moderation в Node.
+
+// ---- подвкладки (§2) ----
+
+export const MODERATION_LABEL = 'Модерация';
+export const TAB_DELETED = 'Удалённые сообщения';
+export const TAB_ROOMS = 'Комнаты';
+export const TAB_INVESTIGATION = 'Расследование';
+export const TAB_JOURNAL = 'Журнал';
+
+// ---- общее ----
+
+export const CANCEL_BUTTON = 'Отмена';
+export const BACK_BUTTON = 'Назад';
+export const LOADING_MORE = 'Загрузка…';
+export const LOAD_MORE_FAILED = 'Не удалось загрузить ещё.';
+export const NOTHING_FOUND = 'Ничего не найдено';
+export const NOTHING_FOUND_BODY = 'Измените запрос или сбросьте фильтр.';
+export const FILTER_ALL = 'Все';
+
+export const COL_CONVERSATION = 'Беседа';
+export const COL_ACTIONS = 'Действия';
+export const BADGE_ARCHIVED = 'В архиве';
+
+// ---- режим расследования (§5.1) ----
+
+export const ENABLE_BUTTON = 'Включить режим';
+export const ENABLE_CONFIRM_TITLE = 'Включить режим расследования?';
+export const ENABLE_CONFIRM_TEXT =
+  'Вы сможете открывать чужие диалоги и комнаты. Каждый просмотр запишется в журнал аудита. Участники не увидят ваших просмотров в «Информации о сообщении».';
+export const TOAST_ENABLE_FAILED = 'Не удалось включить режим. Повторите.';
+export const MODE_CHECK_FAILED = 'Не удалось проверить режим расследования.';
+export const MODE_AUTO_OFF_NOTE = 'Режим выключился: час без просмотров чужих бесед.';
+export const MODE_OFF_TITLE = 'Режим расследования выключен';
+export const MODE_OFF_TEXT =
+  'В режиме расследования можно открыть чужие диалоги и комнаты. Каждый просмотр записывается в журнал аудита.';
+
+// ---- список бесед и промежуточный экран (§5.2, §5.3) ----
+
+export const CONV_SEARCH = 'Беседа или участник';
+export const CONV_KIND_FILTER = 'Тип';
+export const COL_PARTICIPANTS = 'Участники';
+export const COL_LAST_MESSAGE = 'Последнее сообщение';
+export const CONV_LOAD_FAILED = 'Не удалось загрузить беседы.';
+export const CONV_EMPTY = 'Бесед пока нет';
+export const FOREIGN_BADGE = 'Чужая беседа';
+
+export const OPEN_TITLE = 'Это чужая беседа.';
+export const OPEN_BUTTON = 'Открыть беседу';
+export const TOAST_OPEN_LOGGED = 'Просмотр записан в журнал аудита';
+export const TOAST_OPEN_FAILED = 'Не удалось открыть беседу. Повторите.';
+export function openConversationLine(title: string): string {
+  return `Беседа: ${title}`;
+}
+export function openParticipantsLine(participants: string): string {
+  return `Участники: ${participants}. Просмотр запишется в журнал аудита.`;
+}
+
+// ---- чужая лента (§5.4) ----
+
+export const BACK_TO_LIST = 'К списку бесед';
+export const REFRESH_BUTTON = 'Обновить';
+export const MEMBERS_BUTTON = 'Участники';
+export const FEED_LABEL = 'Сообщения беседы';
+export const DELETE_CONFIRM_TITLE = 'Удалить сообщение?';
+
+// ---- удалённые сообщения (§3) ----
+
+export const DELETED_SEARCH = 'Беседа или автор';
+export const COL_AUTHOR = 'Автор';
+export const COL_DELETED_AT = 'Удалено';
+export const COL_ATTACHMENTS = 'Вложения';
+export const DELETED_LOAD_FAILED = 'Не удалось загрузить удалённые сообщения.';
+export const DELETED_EMPTY = 'Удалённых сообщений нет';
+export const DELETED_EMPTY_BODY =
+  'Здесь появятся сообщения, которые удалили авторы или администратор.';
+export const SHOW_BUTTON = 'Показать';
+export const HIDE_BUTTON = 'Скрыть';
+export const MESSAGE_LOAD_FAILED = 'Не удалось загрузить сообщение.';
+export const DELETED_TEXT_LABEL = 'Текст удалённого сообщения';
+export const PURGE_BUTTON = 'Удалить навсегда';
+export const PURGE_CONFIRM_TITLE = 'Удалить навсегда?';
+export const PURGE_CONFIRM_TEXT =
+  'Сообщение и его вложения будут стёрты без возможности восстановления. Пересланные копии не удаляются. Действие запишется в журнал аудита.';
+export const TOAST_PURGED = 'Сообщение удалено навсегда';
+export const TOAST_ALREADY_PURGED = 'Сообщение уже удалено навсегда';
+export const TOAST_PURGE_FAILED = 'Не удалось удалить навсегда. Повторите.';
+
+// ---- комнаты и выбор Автора (§4) ----
+
+export const ROOMS_SEARCH = 'Название комнаты';
+export const ROOMS_STATE_FILTER = 'Состояние';
+export const COL_ROOM = 'Комната';
+export const COL_MEMBER_COUNT = 'Участников';
+export const COL_STATE = 'Состояние';
+export const ROOMS_LOAD_FAILED = 'Не удалось загрузить комнаты.';
+export const ROOMS_EMPTY = 'Комнат пока нет';
+export const ROOMS_EMPTY_BODY = 'Комнаты появятся здесь, когда их создадут в чате.';
+export const NO_AUTHOR_BADGE = 'нет Автора';
+export function roomActionsLabel(title: string): string {
+  return `Действия: ${title}`;
+}
+export const ARCHIVE_CONFIRM_TITLE = 'Архивировать комнату?';
+export function archiveConfirmText(title: string): string {
+  return `Комната «${title}» станет доступна только для чтения. История сохранится. Вернуть комнату из архива можно здесь же.`;
+}
+export const TOAST_ARCHIVED = 'Комната перенесена в архив';
+export const TOAST_ARCHIVE_FAILED = 'Не удалось архивировать комнату. Повторите.';
+export const TOAST_UNARCHIVED = 'Комната возвращена из архива';
+export const TOAST_UNARCHIVE_FAILED = 'Не удалось вернуть комнату из архива. Повторите.';
+export const TOAST_ROOM_CHANGED = 'Состояние комнаты изменилось. Список обновлён.';
+
+export const ASSIGN_BUTTON = 'Назначить';
+export const AUTHOR_FIELD = 'Автор';
+export const NEW_AUTHOR_FIELD = 'Новый Автор';
+export const AUTHOR_PLACEHOLDER = 'Начните вводить фамилию';
+export const PEOPLE_LOAD_FAILED = 'Не удалось загрузить список сотрудников.';
+export const TOAST_AUTHOR_ASSIGNED = 'Автор назначен';
+export const TOAST_ASSIGN_FAILED = 'Не удалось назначить Автора. Повторите.';
+
+// ---- журнал (§6) ----
+
+export const COL_WHEN = 'Когда';
+export const COL_WHO = 'Кто';
+export const COL_ACTION = 'Действие';
+export const JOURNAL_LOAD_FAILED = 'Не удалось загрузить журнал.';
+export const JOURNAL_EMPTY = 'Записей пока нет';
+export const JOURNAL_EMPTY_BODY = 'Здесь появятся действия администраторов в модерации чата.';

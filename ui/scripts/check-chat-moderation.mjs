@@ -28,6 +28,10 @@
 //        режим расследования»).
 //   [M5] LinkPage: «Модерация» — последняя вкладка, ModerationTab подключён, кнопка шапки
 //        «Выпустить код приглашения» на ней не показывается.
+//   Тексты (план 45, D-25): правила M4, M5, M9, M12, M14, M18, M21 и M26 требуют строку ровно один раз
+//        в packages/chatmod/src/texts.ts и использование её константы в компоненте;
+//   [M27] в компонентах модерации Trackly и в теле чужой ленты нет набранных строк (кириллицы вне
+//        комментариев и стилей): тексты берутся из texts.ts и *View.ts, чтобы клиенты не разошлись;
 //   [M7] (план 12) journalView: ровно 11 action контракта (паритет с ACTION_GROUPS в Rust),
 //        русская строка у каждого, без слов «текст сообщения»; mode_off со второй строкой —
 //        «выключен автоматически»;
@@ -95,7 +99,7 @@ const PKG_DIR = `../packages/chatmod/${SRC_SEG}`;
 /** Каталоги модерации и минимум файлов в каждом (пропажа каталога = красный, не пропуск). */
 const MOD_DIRS = [
   [MOD_DIR, 9],
-  [PKG_DIR, 10],
+  [PKG_DIR, 11],
 ];
 const LAYOUT = `${SRC_SEG}/features/layout/Layout.svelte`;
 const EMPLOYEE_LAYOUT = `${SRC_SEG}/features/layout/EmployeeLayout.svelte`;
@@ -118,6 +122,7 @@ const JOURNAL_VIEW = `${PKG_DIR}/journalView.ts`;
 const FOREIGN_FEED = `${MOD_DIR}/ForeignFeed.svelte`;
 /** Общее тело чужой ленты (план 45, D-25); ForeignFeed — обёртка Trackly с полосой и островом. */
 const FOREIGN_BODY = `${PKG_DIR}/ForeignFeedBody.svelte`;
+const TEXTS = `${PKG_DIR}/texts.ts`;
 const FOREIGN_STORE = `${PKG_DIR}/foreignFeedStore.svelte.ts`;
 const FOREIGN_VIEW = `${PKG_DIR}/foreignFeedView.ts`;
 const MODERATION_TAB = `${MOD_DIR}/ModerationTab.svelte`;
@@ -268,6 +273,81 @@ function evalTs(src, name) {
   return mod.exports;
 }
 
+/** Тексты, закреплённые правилами: [правило, компонент, константа texts.ts, точная строка]. */
+const TEXT_PINS = [
+  ['M5', MODERATION_TAB, 'MODERATION_LABEL', 'Модерация'],
+  ['M4', INVESTIGATION, 'ENABLE_CONFIRM_TITLE', 'Включить режим расследования?'],
+  [
+    'M9',
+    DELETED_TAB,
+    'PURGE_CONFIRM_TEXT',
+    'Сообщение и его вложения будут стёрты без возможности восстановления. Пересланные копии не удаляются. Действие запишется в журнал аудита.',
+  ],
+  ['M9', DELETED_TAB, 'PURGE_CONFIRM_TITLE', 'Удалить навсегда?'],
+  ['M9', DELETED_TAB, 'SHOW_BUTTON', 'Показать'],
+  ['M12', CONV_LIST, 'FOREIGN_BADGE', 'Чужая беседа'],
+  ['M12', CONV_LIST, 'BADGE_ARCHIVED', 'В архиве'],
+  ['M14', OPEN_CARD, 'OPEN_TITLE', 'Это чужая беседа.'],
+  ['M14', OPEN_CARD, 'OPEN_BUTTON', 'Открыть беседу'],
+  ['M18', FOREIGN_BODY, 'DELETE_CONFIRM_TITLE', 'Удалить сообщение?'],
+  ['M18', FOREIGN_BODY, 'FOREIGN_BADGE', 'Чужая беседа'],
+  ['M18', FOREIGN_FEED, 'BACK_TO_LIST', 'К списку бесед'],
+  ['M18', FOREIGN_FEED, 'REFRESH_BUTTON', 'Обновить'],
+  ['M21', ASSIGN_MODAL, 'AUTHOR_PLACEHOLDER', 'Начните вводить фамилию'],
+  ['M21', ASSIGN_MODAL, 'PEOPLE_LOAD_FAILED', 'Не удалось загрузить список сотрудников.'],
+  ['M21', ROOMS_TAB, 'ARCHIVE_CONFIRM_TITLE', 'Архивировать комнату?'],
+  ['M26', INVESTIGATION, 'MODE_OFF_TITLE', 'Режим расследования выключен'],
+];
+
+const IMPORT_STMT = /^\s*import\s[\s\S]*?from\s+['"][^'"]*['"];/gm;
+
+function scanTexts(files, v, code) {
+  const src = files.get(TEXTS);
+  if (src === undefined) {
+    v.push(`[M4] нет ${TEXTS}`);
+    return;
+  }
+  let texts;
+  try {
+    texts = evalTs(src, 'texts.ts');
+  } catch (e) {
+    v.push(`[M4] texts.ts не разобран: ${e.message}`);
+    return;
+  }
+  const flatSrc = stripComments(src);
+  for (const [rule, comp, name, value] of TEXT_PINS) {
+    if (texts[name] !== value) v.push(`[${rule}] texts.ts: ${name} не равна «${value}»`);
+    if (flatSrc.split(`'${value}'`).length !== 2)
+      v.push(`[${rule}] texts.ts: строка «${value}» должна быть ровно один раз`);
+    const c = code(comp);
+    if (c === null) continue; // пропажу файла называет правило самого компонента
+    const body = c.replace(IMPORT_STMT, '').replace(/<style[\s\S]*$/, '');
+    if (!new RegExp(`\\b${name}\\b`).test(body))
+      v.push(`[${rule}] ${comp}: константа ${name} не используется`);
+  }
+
+  // M21: подпись меню строки называет комнату.
+  if (texts.roomActionsLabel?.('К') !== 'Действия: К')
+    v.push('[M21] texts.ts: roomActionsLabel не «Действия: {название}»');
+
+  // M8: импорт из texts.ts не должен приносить в журнал слова действий над записями.
+  const jt = code(JOURNAL_TAB);
+  const imp =
+    jt === null ? null : /import\s*\{([^}]*)\}\s*from\s*'@trackly\/chatmod\/texts'/.exec(jt);
+  for (const name of imp ? imp[1].split(',').map((n) => n.trim()) : [])
+    if (/Удалить|Экспорт|Очистить/.test(String(texts[name] ?? '')))
+      v.push(`[M8] JournalTab: константа ${name} приносит «Удалить»/«Экспорт»/«Очистить»`);
+
+  // M27: набранных строк в компонентах нет.
+  const comps = [...files.keys()].filter(
+    (p) => (inDir(p, MOD_DIR) && p.endsWith('.svelte')) || p === FOREIGN_BODY,
+  );
+  for (const p of comps) {
+    const hit = /[^\n]*[А-Яа-яЁё][^\n]*/.exec(code(p).replace(/<style[\s\S]*$/, ''));
+    if (hit) v.push(`[M27] ${p}: набранная строка вместо texts.ts «${hit[0].trim().slice(0, 60)}»`);
+  }
+}
+
 const deepEq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 /** Вкладка «Комнаты» (план 19): M20-M22. */
@@ -289,6 +369,8 @@ function scanRooms(files, v, code) {
       ];
       for (const [label, got, want] of menuCases)
         if (!deepEq(got, want)) v.push(`[M20] menuItemsFor «${label}»: ${JSON.stringify(got)}`);
+      if (rv.ARCHIVE_LABEL !== 'Архивировать')
+        v.push('[M21] roomsView: ARCHIVE_LABEL не «Архивировать»');
       const need = rv.needsAuthorOnUnarchive;
       const needCases = [
         ['есть Автор', need({ noAuthor: false, activeMembers: 3 }), false],
@@ -339,8 +421,8 @@ function scanRooms(files, v, code) {
   if (am === null) v.push(`[M21] нет ${ASSIGN_MODAL}`);
   else {
     if (!/variant="combobox"/.test(am)) v.push('[M21] AssignAuthorModal: поле Автора не combobox');
-    if ((am.match(/Начните вводить фамилию/g) ?? []).length !== 1)
-      v.push('[M21] AssignAuthorModal: плейсхолдер «Начните вводить фамилию» не ровно один');
+    if ((am.match(/placeholder=\{AUTHOR_PLACEHOLDER\}/g) ?? []).length !== 1)
+      v.push('[M21] AssignAuthorModal: плейсхолдер не AUTHOR_PLACEHOLDER');
     if (!/disabled=\{picked === null\}/.test(am))
       v.push('[M21] AssignAuthorModal: primary должна быть disabled, пока никто не выбран');
     if (!/if \(who === null \|\| submitting\) return;/.test(am))
@@ -351,23 +433,23 @@ function scanRooms(files, v, code) {
       v.push('[M21] AssignAuthorModal: возврат из архива не передаёт выбранного Автора');
     if (!/onQueryInput/.test(am) || !/picked = null/.test(am))
       v.push('[M21] AssignAuthorModal: правка текста не снимает выбор');
-    if (!/Не удалось загрузить список сотрудников\./.test(am) || !/role="alert"/.test(am))
+    if (!/\{PEOPLE_LOAD_FAILED\}/.test(am) || !/role="alert"/.test(am))
       v.push('[M21] AssignAuthorModal: нет ошибки поиска с role="alert"');
   }
   const rt = code(ROOMS_TAB);
   if (rt === null) v.push(`[M21] нет ${ROOMS_TAB}`);
   else {
-    if ((rt.match(/Архивировать комнату\?/g) ?? []).length !== 1)
-      v.push('[M21] RoomsTab: заголовок «Архивировать комнату?» не ровно один');
+    if ((rt.match(/title=\{ARCHIVE_CONFIRM_TITLE\}/g) ?? []).length !== 1)
+      v.push('[M21] RoomsTab: заголовок подтверждения не ARCHIVE_CONFIRM_TITLE');
     if (!/initialFocus="\.archive-cancel button"/.test(rt))
       v.push('[M21] RoomsTab: фокус подтверждения архивирования не на «Отмена»');
-    if (!/variant="destructive"[^]{0,160}?>\s*Архивировать\s*<\/Button>/.test(rt))
+    if (!/variant="destructive"[^]{0,160}?>\s*\{ARCHIVE_LABEL\}\s*<\/Button>/.test(rt))
       v.push('[M21] RoomsTab: «Архивировать» не destructive');
     if (!/isAuthorRequired\(e\)\) picker = \{ mode: 'unarchive'/.test(rt))
       v.push('[M21] RoomsTab: AUTHOR_REQUIRED не открывает окно выбора Автора');
     if (!/needsAuthorOnUnarchive\(room\)/.test(rt))
       v.push('[M21] RoomsTab: возврат без Автора не открывает окно сразу');
-    if (!/variant="ghost-sm"/.test(rt) || !/label=\{'Действия: ' \+ room\.title\}/.test(rt))
+    if (!/variant="ghost-sm"/.test(rt) || !/label=\{roomActionsLabel\(room\.title\)\}/.test(rt))
       v.push('[M21] RoomsTab: ActionMenu ghost-sm с подписью «Действия: {название}»');
     if (!/oncontextmenu=/.test(rt) || !/openAt\(/.test(rt))
       v.push('[M21] RoomsTab: правый клик по строке не открывает меню');
@@ -446,11 +528,10 @@ function scanTabs(files, v, code) {
   const dt = code(DELETED_TAB);
   if (dt === null) v.push(`[M9] нет ${DELETED_TAB}`);
   else {
-    const flat = dt.replace(/\s+/g, ' ');
-    if ((flat.match(/Пересланные копии не удаляются\./g) ?? []).length !== 1)
-      v.push('[M9] DeletedTab: в подтверждении нет фразы «Пересланные копии не удаляются.»');
-    if (!/title="Удалить навсегда\?"/.test(dt))
-      v.push('[M9] DeletedTab: нет заголовка «Удалить навсегда?»');
+    if (!/<p class="confirm-body">\s*\{PURGE_CONFIRM_TEXT\}\s*<\/p>/.test(dt))
+      v.push('[M9] DeletedTab: в подтверждении стирания не PURGE_CONFIRM_TEXT');
+    if (!/title=\{PURGE_CONFIRM_TITLE\}/.test(dt))
+      v.push('[M9] DeletedTab: заголовок подтверждения не PURGE_CONFIRM_TITLE');
     if (!/initialFocus="\.purge-cancel button"/.test(dt))
       v.push('[M9] DeletedTab: начальный фокус подтверждения не на «Отмена»');
     if (/type="checkbox"|<Checkbox\b/.test(dt))
@@ -458,7 +539,7 @@ function scanTabs(files, v, code) {
     if (!/const modeOn = \$derived\(modeStore\.state === 'on'\)/.test(dt))
       v.push("[M9] DeletedTab: modeOn не выводится из modeStore.state === 'on'");
     if (
-      !/disabled=\{!modeOn\}[^>]*?\s*ariaDescribedby=\{[^}]*HINT_ID[^}]*\}[\s\S]{0,120}?Показать/.test(
+      !/disabled=\{!modeOn\}[^>]*?\s*ariaDescribedby=\{[^}]*HINT_ID[^}]*\}[\s\S]{0,120}?\{SHOW_BUTTON\}/.test(
         dt,
       )
     )
@@ -554,8 +635,8 @@ function scanInvestigation(files, v, code) {
     if (/<select\b/i.test(cl)) v.push('[M12] ConversationsList: нативный select');
     if ((cl.match(/<th>/g) ?? []).length !== 3)
       v.push('[M12] ConversationsList: колонок должно быть ровно три');
-    if (!/Чужая беседа/.test(cl)) v.push('[M12] ConversationsList: нет метки «Чужая беседа»');
-    if (!/В архиве/.test(cl)) v.push('[M12] ConversationsList: нет метки «В архиве»');
+    if (!/\{FOREIGN_BADGE\}/.test(cl)) v.push('[M12] ConversationsList: нет метки «Чужая беседа»');
+    if (!/\{BADGE_ARCHIVED\}/.test(cl)) v.push('[M12] ConversationsList: нет метки «В архиве»');
   }
 
   // M13
@@ -574,12 +655,12 @@ function scanInvestigation(files, v, code) {
     // M14
     if (!fn || !/if \(opening\) return;\s*opening = true;/.test(fn[1]))
       v.push('[M14] OpenConversationCard: повторное нажатие не блокируется в open()');
-    if (!/variant="primary"\s+loading=\{opening\}[^\n]*>Открыть беседу</.test(card))
+    if (!/variant="primary"\s+loading=\{opening\}[^\n]*>\{OPEN_BUTTON\}</.test(card))
       v.push('[M14] OpenConversationCard: «Открыть беседу» не primary с loading={opening}');
     if (!/tabindex="-1"/.test(card) || !/headingEl\?\.focus\(\)/.test(card))
       v.push('[M14] OpenConversationCard: фокус при появлении не на заголовке (tabindex=-1)');
-    if ((card.match(/Это чужая беседа\./g) ?? []).length !== 1)
-      v.push('[M14] OpenConversationCard: «Это чужая беседа.» должно быть ровно одно');
+    if ((card.match(/>\{OPEN_TITLE\}</g) ?? []).length !== 1)
+      v.push('[M14] OpenConversationCard: заголовок OPEN_TITLE должен быть ровно один');
     if (!/e\.key !== 'Escape'/.test(card) || !/onBack\(\)/.test(card))
       v.push('[M14] OpenConversationCard: Esc не ведёт на «Назад»');
   }
@@ -637,7 +718,7 @@ function scanForeignFeed(files, v, code) {
     const hit = banned.exec(src);
     if (hit) v.push(`[M15] ${name}: общая оболочка или операция чата «${hit[0]}»`);
   }
-  if (/Удалить навсегда|\.messagePurge\(/.test(feed + shell + store))
+  if (/Удалить навсегда|\bPURGE_[A-Z_]+\b|\.messagePurge\(/.test(feed + shell + store))
     v.push(
       '[M15] чужая лента: «Удалить навсегда» не нужно (D-14: только вкладка «Удалённые сообщения»)',
     );
@@ -806,10 +887,8 @@ function scanForeignFeed(files, v, code) {
 
   // M18
   const flat = feed.replace(/\s+/g, ' ');
-  if ((feed.match(/Удалить сообщение\?/g) ?? []).length !== 1)
-    v.push(
-      '[M18] ForeignFeedBody: заголовок «Удалить сообщение?» должен встречаться ровно один раз',
-    );
+  if ((feed.match(/title=\{DELETE_CONFIRM_TITLE\}/g) ?? []).length !== 1)
+    v.push('[M18] ForeignFeedBody: заголовок «Удалить сообщение?» должен быть ровно один');
   if (
     !/<LkConfirm\b(?:(?!\/>)[\s\S])*?\sdanger\s/.test(flat) ||
     !/confirmLabel=\{DELETE_LABEL\}/.test(feed)
@@ -823,8 +902,8 @@ function scanForeignFeed(files, v, code) {
     v.push('[M18] ForeignFeedBody: MembersPanel без foreign');
   if (!/<MessageInfoModal\b(?:(?!\/>)[\s\S])*?\sforeign\s/.test(flat))
     v.push('[M18] ForeignFeedBody: MessageInfoModal без foreign');
-  if (!/Чужая беседа/.test(feed)) v.push('[M18] ForeignFeedBody: нет метки «Чужая беседа»');
-  if (!/К списку бесед/.test(shell) || !/>\s*Обновить\s*</.test(shell))
+  if (!/>\{FOREIGN_BADGE\}</.test(feed)) v.push('[M18] ForeignFeedBody: нет метки «Чужая беседа»');
+  if (!/\{BACK_TO_LIST\}/.test(shell) || !/>\s*\{REFRESH_BUTTON\}\s*</.test(shell))
     v.push('[M18] ForeignFeed: нет «К списку бесед» / «Обновить»');
   if (
     !/onclick=\{\(\) => void body\?\.refresh\(\)\}/.test(shell) ||
@@ -968,7 +1047,7 @@ function scanRevisions(files, v, code) {
       /\$effect\(\(\) => \{\s*if \(modeStore\.state !== 'on'\) \{([\s\S]*?)\}\s*\}\);/.exec(inv);
     if (!eff || !/view = 'list';/.test(eff[1]) || !/opened = null;/.test(eff[1]))
       v.push('[M26] InvestigationTab: при режиме не «on» открытая беседа не сбрасывается');
-    if (!/Режим расследования выключен/.test(inv))
+    if (!/>\{MODE_OFF_TITLE\}</.test(inv))
       v.push('[M26] InvestigationTab: нет карточки «Режим расследования выключен»');
   }
 }
@@ -1089,7 +1168,7 @@ export function scan(files) {
   else {
     if (/<(?:input|textarea)\b|<Input\b|<Textarea\b/i.test(inv))
       v.push('[M4] InvestigationTab: поле ввода в подтверждении (D-03: причина не спрашивается)');
-    if (!/title="Включить режим расследования\?"/.test(inv))
+    if (!/title=\{ENABLE_CONFIRM_TITLE\}/.test(inv))
       v.push('[M4] InvestigationTab: нет подтверждения «Включить режим расследования?»');
     if (!/initialFocus="\.enable-cancel button"/.test(inv))
       v.push('[M4] InvestigationTab: начальный фокус подтверждения не на «Отмена»');
@@ -1123,7 +1202,8 @@ export function scan(files) {
   const mt = code(`${MOD_DIR}/ModerationTab.svelte`);
   if (mt === null) v.push('[M5] нет ModerationTab.svelte');
   else {
-    if (!/ariaLabel="Модерация"/.test(mt)) v.push('[M5] ModerationTab: нет подвкладок ariaLabel');
+    if (!/ariaLabel=\{MODERATION_LABEL\}/.test(mt))
+      v.push('[M5] ModerationTab: нет подвкладок ariaLabel');
     if (!/\?\?\s*'deleted'/.test(mt))
       v.push('[M5] ModerationTab: неизвестное mod не ведёт на deleted');
     if (!/#\/link\?tab=moderation&mod=\$\{next\}/.test(mt))
@@ -1134,6 +1214,7 @@ export function scan(files) {
   scanForeignFeed(files, v, code);
   scanRevisions(files, v, code);
   scanRooms(files, v, code);
+  scanTexts(files, v, code);
   return v;
 }
 
@@ -1375,7 +1456,7 @@ function selftest() {
   mutants.push(
     [
       'подтверждение стирания без фразы о пересланных копиях',
-      mutate(real, DELETED_TAB, 'Пересланные копии не', 'Копии не', 'm9-copies'),
+      mutate(real, TEXTS, 'Пересланные копии не', 'Копии не', 'm9-copies'),
       /\[M9\].*Пересланные копии/,
     ],
     [
@@ -1415,8 +1496,8 @@ function selftest() {
       mutate(
         real,
         CONV_LIST,
-        '<th>Последнее сообщение</th>',
-        '<th>Последнее сообщение</th><th>{lastMessageText}</th>',
+        '<th>{COL_LAST_MESSAGE}</th>',
+        '<th>{COL_LAST_MESSAGE}</th><th>{lastMessageText}</th>',
         'm12-text',
       ),
       /\[M12\]/,
@@ -1724,8 +1805,8 @@ function selftest() {
       mutate(
         real,
         ROOMS_TAB,
-        '<th>Комната</th>',
-        '<th>Комната</th><th>Создатель</th>',
+        '<th>{COL_ROOM}</th>',
+        '<th>{COL_ROOM}</th><th>Создатель</th>',
         'm22-creator',
       ),
       /\[M22\].*Создатель/,
@@ -1781,6 +1862,59 @@ function selftest() {
       /\[M3\].*chatmod.*файлов модерации 0/,
     ],
   );
+  const textMutants = [
+    [
+      'строка подтверждения изменена в texts.ts',
+      TEXTS,
+      "'Удалить сообщение?'",
+      "'Удалить?'",
+      /\[M18\].*DELETE_CONFIRM_TITLE/,
+    ],
+    [
+      'заголовок включения режима изменён в texts.ts',
+      TEXTS,
+      "'Включить режим расследования?'",
+      "'Включить режим?'",
+      /\[M4\].*ENABLE_CONFIRM_TITLE/,
+    ],
+    [
+      'вторая копия строки в texts.ts',
+      TEXTS,
+      "export const REFRESH_BUTTON = 'Обновить';",
+      "export const REFRESH_BUTTON = 'Обновить';\nexport const REFRESH_COPY = 'Обновить';",
+      /\[M18\].*ровно один раз/,
+    ],
+    [
+      'константа есть, но компонент набирает строку заново',
+      OPEN_CARD,
+      '>{OPEN_BUTTON}<',
+      '>Открыть беседу<',
+      /\[M14\].*OPEN_BUTTON/,
+    ],
+    [
+      'набранная строка в компоненте мимо texts.ts',
+      ROOMS_TAB,
+      '>{NO_AUTHOR_BADGE}<',
+      '>без Автора<',
+      /\[M27\].*RoomsTab/,
+    ],
+    [
+      'журнал берёт текст стирания из texts.ts',
+      JOURNAL_TAB,
+      '    COL_WHEN,\n',
+      '    COL_WHEN,\n    PURGE_BUTTON,\n',
+      /\[M8\].*PURGE_BUTTON/,
+    ],
+    [
+      'чужая лента берёт подпись стирания из texts.ts',
+      FOREIGN_BODY,
+      'confirmLabel={DELETE_LABEL}',
+      'confirmLabel={PURGE_BUTTON}',
+      /\[M15\].*Удалить навсегда/,
+    ],
+  ];
+  for (const [label, p, from, to, re] of textMutants)
+    mutants.push([label, mutate(real, p, from, to, label), re]);
   let bad = 0;
   for (const [label, files, re] of mutants) {
     const out = scan(files);
