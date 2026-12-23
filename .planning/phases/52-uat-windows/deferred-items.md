@@ -2,3 +2,6 @@
 - 52-10: `node ui/scripts/check-chat-edit.mjs --selftest` падает (CRASH): якорь `if (shouldDropEdit(chatEdit.messageId, incoming)) cancelEdit();` встречается 0 раз в packages/chat/src/stores/messages.svelte.ts (файл планом 10 не тронут; якорь потерян раньше, вероятно планом 08). Без --selftest гейт зелёный.
 - 52-10: eslint ui/scripts/check-chat-moderation.mjs: `REPO` не используется (стр. 39) и `no-regex-spaces` (стр. ~337, мутант ветки 409) — от плана 06, не тронуто.
 - 52-25: `role_endpoint_matrix::http_routes_covered_by_role_matrix` красный: «ROUTE_MATRIX_EXEMPT: link_enroll нет в роутере» — маршрут link_enroll в http/link.rs не литерал "/api/v1/link_enroll" (регулярка теста его не видит); до плана, не тронут. — ИСПРАВЛЕНО оркестратором (569cb5d0): матрица раскрывает link_proto::PATH_*.
+- 52-51: cargo-deny по расписанию на origin/main красный (прогоны 2026-12-19…22): RUSTSEC-2026-0649, -0650, -0659 на serde_json 1.0.154 и yanked-версии serde, serde_core, serde_derive, pin-project-lite. Лок-файл этим планом не менялся. Решить до релиза (cargo update и повторный прогон).
+- 52-51: ci-fast на двух последних пушах в main отменён по timeout-minutes: 45 (ci-full на тех же коммитах зелёный).
+- 52-51: на локальном Node 20.11.0 `pnpm --dir ui svelte-check` падает на packages/svelte.config.js (ESM без type: module); на Node 20.20.2 (CI) и 24 зелёный.
