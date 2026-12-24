@@ -42,7 +42,13 @@
   import { modApi, type ModConversationOpenResponse } from './modApi';
   import { registerClear } from './modeStore.svelte';
   import RevisionsModal from './RevisionsModal.svelte';
-  import { FOREIGN_BADGE, MEMBERS_BUTTON, FEED_LABEL, DELETE_CONFIRM_TITLE } from './texts';
+  import {
+    FOREIGN_BADGE,
+    OWN_INVESTIGATION_BADGE,
+    MEMBERS_BUTTON,
+    FEED_LABEL,
+    DELETE_CONFIRM_TITLE,
+  } from './texts';
 
   interface Props {
     /** Результат открытия беседы (запись в журнале уже сделана). */
@@ -321,7 +327,9 @@
 </script>
 
 {#snippet headerActions()}
-  <span class="badge-inv">{FOREIGN_BADGE}</span>
+  <span class="badge-inv"
+    >{#if opened.conversation.foreign}{FOREIGN_BADGE}{:else}{OWN_INVESTIGATION_BADGE}{/if}</span
+  >
   {#if canShowMembers}
     <button
       type="button"
@@ -337,7 +345,11 @@
 {/snippet}
 
 {#if conv}
-  <section class="area" data-foreign-feed aria-label={FOREIGN_BADGE}>
+  <section
+    class="area"
+    data-foreign-feed
+    aria-label={opened.conversation.foreign ? FOREIGN_BADGE : OWN_INVESTIGATION_BADGE}
+  >
     <ConversationHeader
       conversation={conv}
       actions={headerActions}

@@ -16,6 +16,7 @@
   import {
     BACK_BUTTON,
     OPEN_TITLE,
+    OPEN_TITLE_OWN,
     OPEN_BUTTON,
     TOAST_OPEN_LOGGED,
     TOAST_OPEN_FAILED,
@@ -63,7 +64,9 @@
 <svelte:window onkeydown={onKeydown} />
 
 <section class="card" aria-labelledby="mod-open-title">
-  <h2 id="mod-open-title" class="title" tabindex="-1" bind:this={headingEl}>{OPEN_TITLE}</h2>
+  <h2 id="mod-open-title" class="title" tabindex="-1" bind:this={headingEl}>
+    {#if row.foreign}{OPEN_TITLE}{:else}{OPEN_TITLE_OWN}{/if}
+  </h2>
   <p class="line">{openConversationLine(row.title)}</p>
   <p class="line secondary">
     {openParticipantsLine(participantsLabel(row.participants, row.restCount))}

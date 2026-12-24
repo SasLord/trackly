@@ -36,7 +36,7 @@
     NOTHING_FOUND,
     NOTHING_FOUND_BODY,
   } from '@trackly/chatmod/texts';
-  import { moderation, openOwnConversation } from '../../lib/moderation.svelte';
+  import { moderation } from '../../lib/moderation.svelte';
   import { createPagedList, type PagedList } from '../../lib/pagedList.svelte';
   import ModBadge from './ModBadge.svelte';
   import ModTable from './ModTable.svelte';
@@ -118,9 +118,9 @@
   }
 
   function choose(row: ModConversationRowDto): void {
-    // Своя беседа открывается на экране чата Link: без метки и промежуточного экрана.
-    if (rowKind(row).own) openOwnConversation(row.id);
-    else onSelectForeign(row);
+    // Своя беседа тоже открывается в ленте расследования: там виден текст удалённых сообщений,
+    // а в обычном чате только заглушка (решение пользователя 2026-12-24, живая проверка ф.52).
+    onSelectForeign(row);
   }
 
   let root = $state<HTMLElement | null>(null);

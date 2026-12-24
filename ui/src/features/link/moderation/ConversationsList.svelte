@@ -15,7 +15,6 @@
   import { isInvestigationOff } from '@trackly/transport/errors';
   import { onWsResync } from '@trackly/transport/ws';
   import Table from '$lib/components/Table.svelte';
-  import { requestOpenConversation } from '../../chat/chatNotify.svelte';
   import { modApi, type ModConversationRowDto } from '@trackly/chatmod/modApi';
   import {
     KIND_OPTIONS,
@@ -149,12 +148,8 @@
   }
 
   function choose(row: ModConversationRowDto) {
-    if (rowKind(row).own) {
-      // Своя беседа: обычный раздел «Чат», никакой метки и промежуточного экрана.
-      requestOpenConversation(row.id);
-      window.location.hash = '#/chat';
-      return;
-    }
+    // Своя беседа тоже открывается в ленте расследования: там виден текст удалённых сообщений
+    // (решение пользователя 2026-12-24, живая проверка ф.52).
     onSelectForeign(row);
   }
 

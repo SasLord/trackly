@@ -272,6 +272,8 @@
     grid-column: 1 / -1;
     display: grid;
     gap: var(--lk-space-1);
+    /* Граница снизу, как у шапки сверху: плашки не сливаются с чатом (живая проверка ф.52). */
+    border-bottom: 1px solid var(--lk-border);
   }
 
   .shell.has-banner {

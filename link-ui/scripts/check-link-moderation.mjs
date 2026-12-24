@@ -548,7 +548,12 @@ function selftest() {
       'if (opening || moderation.offline) return;\n    opening = true;\n    try {\n      const res = await modApi.conversationOpen(row.id);',
       'opening = true;\n    try {\n      const res = await modApi.conversationOpen(row.id);\n      if (opening || moderation.offline) return;',
     ],
-    ['LM14', CONV_LIST, 'else onSelectForeign(row);', 'else void modApi.conversationOpen(row.id);'],
+    [
+      'LM14',
+      CONV_LIST,
+      '    onSelectForeign(row);\n',
+      '    void modApi.conversationOpen(row.id);\n',
+    ],
     [
       'LM15',
       INVESTIGATION,

@@ -55,8 +55,11 @@ export const COL_LAST_MESSAGE = 'Последнее сообщение';
 export const CONV_LOAD_FAILED = 'Не удалось загрузить беседы.';
 export const CONV_EMPTY = 'Бесед пока нет';
 export const FOREIGN_BADGE = 'Чужая беседа';
+/** Своя беседа в ленте расследования (живая проверка ф.52, 2026-12-24): с текстом удалённых. */
+export const OWN_INVESTIGATION_BADGE = 'Своя беседа · расследование';
 
 export const OPEN_TITLE = 'Это чужая беседа.';
+export const OPEN_TITLE_OWN = 'Это ваша беседа. В ленте расследования видны удалённые сообщения.';
 export const OPEN_BUTTON = 'Открыть беседу';
 export const TOAST_OPEN_LOGGED = 'Просмотр записан в журнал аудита';
 export const TOAST_OPEN_FAILED = 'Не удалось открыть беседу. Повторите.';

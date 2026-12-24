@@ -288,9 +288,16 @@ const TEXT_PINS = [
   ['M12', CONV_LIST, 'FOREIGN_BADGE', 'Чужая беседа'],
   ['M12', CONV_LIST, 'BADGE_ARCHIVED', 'В архиве'],
   ['M14', OPEN_CARD, 'OPEN_TITLE', 'Это чужая беседа.'],
+  [
+    'M14',
+    OPEN_CARD,
+    'OPEN_TITLE_OWN',
+    'Это ваша беседа. В ленте расследования видны удалённые сообщения.',
+  ],
   ['M14', OPEN_CARD, 'OPEN_BUTTON', 'Открыть беседу'],
   ['M18', FOREIGN_BODY, 'DELETE_CONFIRM_TITLE', 'Удалить сообщение?'],
   ['M18', FOREIGN_BODY, 'FOREIGN_BADGE', 'Чужая беседа'],
+  ['M18', FOREIGN_BODY, 'OWN_INVESTIGATION_BADGE', 'Своя беседа · расследование'],
   ['M18', FOREIGN_FEED, 'BACK_TO_LIST', 'К списку бесед'],
   ['M18', FOREIGN_FEED, 'REFRESH_BUTTON', 'Обновить'],
   ['M21', ASSIGN_MODAL, 'AUTHOR_PLACEHOLDER', 'Начните вводить фамилию'],
@@ -659,8 +666,14 @@ function scanInvestigation(files, v, code) {
       v.push('[M14] OpenConversationCard: «Открыть беседу» не primary с loading={opening}');
     if (!/tabindex="-1"/.test(card) || !/headingEl\?\.focus\(\)/.test(card))
       v.push('[M14] OpenConversationCard: фокус при появлении не на заголовке (tabindex=-1)');
-    if ((card.match(/>\{OPEN_TITLE\}</g) ?? []).length !== 1)
-      v.push('[M14] OpenConversationCard: заголовок OPEN_TITLE должен быть ровно один');
+    // Своя беседа тоже открывается через карточку (2026-12-24): заголовок выбирается по row.foreign.
+    if (
+      (card.match(/\{#if row\.foreign\}\{OPEN_TITLE\}\{:else\}\{OPEN_TITLE_OWN\}\{\/if\}/g) ?? [])
+        .length !== 1
+    )
+      v.push(
+        '[M14] OpenConversationCard: заголовок OPEN_TITLE / OPEN_TITLE_OWN должен быть ровно один',
+      );
     if (!/e\.key !== 'Escape'/.test(card) || !/onBack\(\)/.test(card))
       v.push('[M14] OpenConversationCard: Esc не ведёт на «Назад»');
   }
@@ -902,7 +915,12 @@ function scanForeignFeed(files, v, code) {
     v.push('[M18] ForeignFeedBody: MembersPanel без foreign');
   if (!/<MessageInfoModal\b(?:(?!\/>)[\s\S])*?\sforeign\s/.test(flat))
     v.push('[M18] ForeignFeedBody: MessageInfoModal без foreign');
-  if (!/>\{FOREIGN_BADGE\}</.test(feed)) v.push('[M18] ForeignFeedBody: нет метки «Чужая беседа»');
+  if (
+    !/\{#if opened\.conversation\.foreign\}\{FOREIGN_BADGE\}\{:else\}\{OWN_INVESTIGATION_BADGE\}\{\/if\}/.test(
+      feed,
+    )
+  )
+    v.push('[M18] ForeignFeedBody: нет метки «Чужая беседа» / «Своя беседа · расследование»');
   if (!/\{BACK_TO_LIST\}/.test(shell) || !/>\s*\{REFRESH_BUTTON\}\s*</.test(shell))
     v.push('[M18] ForeignFeed: нет «К списку бесед» / «Обновить»');
   if (
