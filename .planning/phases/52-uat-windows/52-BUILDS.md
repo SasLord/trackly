@@ -45,29 +45,41 @@
 - В `52-UAT-CHECKLIST.md` сняты A-14…A-18 и A-23: они требуют нескольких версий. П-7 и П-8 переписаны на 0.0.12.
 - Следующий номер Link — не ниже **0.0.13**.
 
+## Пересборка после живой проверки (2026-12-24)
+
+Замечания пользователя по модерации в Link: нет границы под плашкой; своя беседа из «Расследования»
+открывалась в обычном чате, где удалённые сообщения видны только заглушкой. Исправлено в `0cd94b82`.
+Своя беседа теперь открывается в ленте расследования (Link и Trackly), под плашками Link есть граница.
+
+| Продукт | Версия | Запуск | Итог |
+|---|---|---|---|
+| Trackly | 1.5.0-phase52 (тот же номер, черновик пересоздан) | [51494667888](https://github.com/SasLord/trackly/actions/runs/51494667888) | Windows и Linux success; macOS снят (раннер arm64 не выдан), перезапущен |
+| Link | **0.0.13** | [51494673918](https://github.com/SasLord/trackly/actions/runs/51494673918) | Windows и Linux success; macOS снят (раннер arm64 не выдан), перезапущен |
+
+Link 0.0.12 заменён на 0.0.13 и удалён из локальной папки. Следующий номер Link — не ниже **0.0.14**.
+Артефакт Link для Windows смотреть на странице первой попытки запуска: после перезапуска GitHub показывает
+только файлы последней попытки.
+
 ## Где лежит
 
 - Черновик релиза Trackly: https://github.com/SasLord/trackly/releases (draft «Trackly 1.5.0-phase52», тега нет).
-- Локально: `~/trackly-uat-builds/1.5.0-phase52/` — `trackly/` и `link-0.0.12/` (артефакты Link на GitHub хранятся 7 дней).
+- Локально: `~/trackly-uat-builds/1.5.0-phase52/` — `trackly/` и `link-0.0.13/` (только Windows; macOS ждёт перезапуска).
 
 ## Что ставить
 
 1. Сервер (Windows): `trackly-v1.5.0-phase52-windows-x64-portable.zip` в новую папку (П-2…П-5).
-2. «Link → Сборки → Загрузить сборку»: из `link-0.0.12/trackly-link-0.0.12-windows/` выбрать три файла —
-   `Trackly Link_0.0.12_x64-setup.exe`, `link-release.json`, `link-release.json.sig`; стабильный = 0.0.12.
-3. Клиенты с 0.0.11 обновятся сами; на чистый ПК — тот же `setup.exe`.
+2. «Link → Сборки → Загрузить сборку»: из `link-0.0.13/` выбрать три файла —
+   `Trackly Link_0.0.13_x64-setup.exe`, `link-release.json`, `link-release.json.sig`; стабильный = 0.0.13.
+3. Клиенты с 0.0.11/0.0.12 обновятся сами; на чистый ПК — тот же `setup.exe`.
 
-## SHA-256
+## SHA-256 (действующие сборки)
 
 ```
-1585dbeb54135b0c4f035b95192b1314b85c47340eeabbfc9d3a977117a1d11b  Trackly Link_0.0.12_x64-setup.exe
-201670645d9c48eb2c35562c9b7f84253a720a3935e9b467b30389149c9397a3  link-release.json (0.0.12)
-8db7c39f308a9b764fd29c428c783b35b74035f2284b0d22c029ec9d253245d9  link-release.json.sig (0.0.12)
-9abfd66ea8084d137c57e45338979c4d2ba18871a1338aaaf585c698aadf3963  Trackly Link_0.0.12_aarch64.dmg
-b720d8896056a978b2d4386921458a343c620202c3b1cdd96495ecb9e28f9733  Trackly Link_0.0.12_amd64.AppImage
-137ac0064e42b1f9c21fca799b6520bdf38b8c7918b76433a19058946fc66664  trackly-v1.5.0-phase52-windows-x64-portable.zip
-49bbc38dfb33037eb61d1cef19225f76dc2cc325e7ddc8d13baea64a618f51c2  Trackly_1.5.0-phase52_x64-setup.exe
-02063391bfd9788b67fec32d7560c33ee8249614c6e78df0d7bf1ebe55e7430f  Trackly_1.5.0-phase52_aarch64.dmg
-850d9d362b1bc1e9fb053fb27dc66ae73b3d0fd3b3b08445fbee5eea8460796b  Trackly_1.5.0-phase52_amd64.AppImage
-07f0a211cf4027991093b6e7fbf5565c2a8ae54e1a0e1dcb187358f0564eef82  Trackly_1.5.0-phase52_amd64.deb
+38f90e0b162cf56694e7e41c604df2ce451eba9d8027162953e43c749478e7c6  Trackly Link_0.0.13_x64-setup.exe
+36141b52934cc67204d3fde17263761bd5de4005485a62d969755d73b7e36bc4  link-release.json (0.0.13)
+19e32e6125add5fa1c8678a1295c42be421668efc76751f2afb2ae1c7083f2e0  link-release.json.sig (0.0.13)
+5079612522c303100e44d21692f712265abca39d5a1a8259b42b83712df96388  trackly-v1.5.0-phase52-windows-x64-portable.zip
+da910cab78258ceff450f52ec4e242b4f90175407ddf1d6bb2d231fd16285522  Trackly_1.5.0-phase52_x64-setup.exe
+e4f1c86e0f7b00aa8cd5aa6aefe0bca10aa0e69d5c34bdee73eeeca3c72f7adf  Trackly_1.5.0-phase52_amd64.AppImage
+cf6c688716978fdaf1bc8975bda548f51f371413fbb0b9bd724602444ae6d3e4  Trackly_1.5.0-phase52_amd64.deb
 ```
