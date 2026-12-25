@@ -41,6 +41,8 @@ mod security_headers;
 mod session_survives_restart;
 #[path = "../settings_ad.rs"]
 mod settings_ad;
+#[path = "../tx_rollback_accounts.rs"]
+mod tx_rollback_accounts;
 #[path = "../users_crud.rs"]
 mod users_crud;
 #[path = "../users_http_camelcase.rs"]
