@@ -2,7 +2,7 @@
   // Plan 07-11 Task 1: Settings sub-section switch-bar (GAP-S2).
   // Splits the Settings page into per-subsection views matching the component layout.
   // Plan 28-05 Task 1 (D-06): bespoke tab-bar replaced with the shared Tabs primitive
-  // (variant="underline", no count — 6 sections have no counters).
+  // (variant="underline", no count — sections have no counters).
   import Tabs from '@trackly/kit/components/Tabs.svelte';
 
   const SECTIONS = [
@@ -12,6 +12,7 @@
     { key: 'threshold', label: 'Порог остатка' },
     { key: 'templates', label: 'Шаблоны' },
     { key: 'ad', label: 'Active Directory' },
+    { key: 'about', label: 'О программе' },
   ] as const;
 
   interface Props {

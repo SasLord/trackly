@@ -6,6 +6,7 @@
   import ThresholdSettings from '../features/settings/ThresholdSettings.svelte';
   import TemplateEditor from '../features/settings/TemplateEditor.svelte';
   import ActiveDirectorySettings from '../features/settings/ActiveDirectorySettings.svelte';
+  import AboutSettings from '../features/settings/AboutSettings.svelte';
   import SettingsSubNav from '../features/settings/SettingsSubNav.svelte';
   import PageHeader from '$lib/components/PageHeader.svelte';
   import { untrack } from 'svelte';
@@ -14,7 +15,7 @@
   // FE-WR-13: `#/settings?section=org` (ссылка из меню «Вставка» поля номера)
   // открывает нужный раздел. Неизвестное/отсутствующее значение — прежнее
   // поведение: первая вкладка.
-  const SECTION_KEYS = ['network', 'org', 'storage', 'threshold', 'templates', 'ad'];
+  const SECTION_KEYS = ['network', 'org', 'storage', 'threshold', 'templates', 'ad', 'about'];
 
   function sectionFromQuery(qs: string | undefined): string | null {
     const s = new URLSearchParams(qs ?? '').get('section');
@@ -62,6 +63,9 @@
     {:else if activeSection === 'ad'}
       <!-- Active Directory (SET-10) -->
       <ActiveDirectorySettings />
+    {:else if activeSection === 'about'}
+      <!-- О программе: версия и атрибуция Twemoji (DBT-03) -->
+      <AboutSettings />
     {/if}
   </div>
 </div>

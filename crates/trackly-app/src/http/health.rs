@@ -1,4 +1,5 @@
-//! `GET /api/v1/health` axum handler. Делегирует `build_health` (общий с
+//! `GET|POST /api/v1/health` axum handler (POST — для `apiCall`, который всегда шлёт POST).
+//! Делегирует `build_health` (общий с
 //! Tauri command в `tauri_cmds/health.rs`), что обеспечивает байт-идентичный
 //! JSON на проводе между двумя транспортами (Phase 1 success criterion #5).
 
@@ -18,7 +19,7 @@ pub async fn get_health(State(ctx): State<AppCtx>) -> Json<HealthDto> {
 /// Сборщик роутера. `AppCtx` подключается через `.with_state(ctx)` на
 /// callsite (так удобнее тестам делать свой ctx).
 pub fn router() -> Router<AppCtx> {
-    Router::new().route("/api/v1/health", get(get_health))
+    Router::new().route("/api/v1/health", get(get_health).post(get_health))
 }
 
 #[cfg(test)]
@@ -281,5 +282,33 @@ mod tests {
         })
         .await
         .expect("get_health exceeded 30 s budget — Linux-CI deadlock pattern");
+    }
+
+    /// LAN-браузер ходит через `apiCall`, то есть POST с телом `{}` (раздел «О программе»).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn post_health_returns_200_and_health_dto() {
+        tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            let (ctx, _guard) = minimal_ctx().await;
+            let app = router().with_state(ctx);
+            let res = app
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/api/v1/health")
+                        .header("content-type", "application/json")
+                        .body(Body::from("{}"))
+                        .expect("build request"),
+                )
+                .await
+                .expect("oneshot");
+            assert_eq!(res.status(), 200);
+            let bytes = axum::body::to_bytes(res.into_body(), 1024 * 1024)
+                .await
+                .expect("read body");
+            let dto: HealthDto = serde_json::from_slice(&bytes).expect("deserialize");
+            assert_eq!(dto.version, env!("CARGO_PKG_VERSION"));
+        })
+        .await
+        .expect("post_health exceeded 30 s budget");
     }
 }
