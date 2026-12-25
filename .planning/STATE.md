@@ -1,17 +1,16 @@
 ---
 gsd_state_version: 1.0
-milestone: v1.5
-milestone_name: Trackly Link — клиент и Чат
-status: milestone_complete
-last_updated: "2026-12-25T03:53:50.069Z"
-last_activity: "2026-12-25 -- веха v1.5 заархивирована (тег v1.5)"
+milestone: v1.6
+milestone_name: Объявления и Заявки в Link
+status: planning
+last_updated: "2026-12-25T04:57:12.272Z"
+last_activity: 2026-12-25
 progress:
-  total_phases: 12
-  completed_phases: 12
-  total_plans: 299
-  completed_plans: 299
-  percent: 100
-stopped_at: v1.5 archived — next /gsd-new-milestone
+  total_phases: 0
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
@@ -25,60 +24,10 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 
 ## Current Position
 
-Plan: Not started
-Status: v1.5 shipped and archived 2026-12-25 (milestones/v1.5-*, тег v1.5); далее /gsd-new-milestone. Сборки: Trackly 1.5.0-phase52 (черновик, релизного тега v1.5.0 нет), Link 0.0.13 (следующий ≥ 0.0.14)
-Last activity: 2026-12-25 -- /gsd-complete-milestone v1.5: архив, тег v1.5
-Last activity (prev-close): 2026-12-25 -- Phase 52 verified, веха v1.5 завершена (DST-04 Partial, LNK-11 и UPD-04 Pending — долг)
-Last activity (prev-35): 2026-12-25 -- Phase 52 plans 34, 35 complete (живая проверка блоков A и B пройдена; U-1, U-2 исправлены в 0cd94b82)
-Last activity (prev-51): 2026-12-23 -- Phase 52 plan 51 complete (рубеж после D-25 зелёный: passed 4402, failed 0, ignored 10; до релиза — cargo-deny, см. deferred-items)
-Last activity (prev-50): 2026-12-23 -- Phase 52 plan 50 complete (в чек-лист добавлены B-27…B-36, в карту валидации 24 строки; живая проверка не выполнялась)
-Last activity (prev-49): 2026-12-23 -- Phase 52 plan 49 complete (вкладка «Расследование» и чужая лента в Link; гейты зелёные; живая проверка не выполнялась)
-Last activity (prev-48): 2026-12-23 -- Phase 52 plan 48 complete (вкладка «Комнаты» и выбор Автора в Link; гейты зелёные; живая проверка не выполнялась)
-Last activity (prev-47): 2026-12-23 -- Phase 52 plan 47 complete (вкладки «Удалённые сообщения» и «Журнал» в Link, pagedList и ModTable; гейты зелёные; живая проверка не выполнялась)
-Last activity (prev-52): 2026-12-23 -- Phase 52 plan 52 complete (тосты и уведомления при открытой «Модерации», скрытая беседа не читается; гейты зелёные; живая проверка не выполнялась)
-Last activity (prev-46): 2026-12-23 -- Phase 52 plan 46 complete (экран «Модерация» в Link: пункт меню, вкладки-каркасы, баннер, гейт check-link-moderation; lint, svelte-check, сборки зелёные; живая проверка не выполнялась)
-Last activity (prev-45): 2026-12-23 -- Phase 52 plan 45 complete (ForeignFeedBody, @trackly/chatmod/texts; lint, svelte-check, сборки зелёные; живая проверка не выполнялась)
-Last activity (prev-44): 2026-12-23 -- Phase 52 plan 44 complete (@trackly/chatmod, setModToast; lint ui и link-ui, svelte-check, сборки зелёные; живая проверка не выполнялась)
-Last activity (prev-43): 2026-12-23 -- Phase 52 plan 43 complete (CHATMOD_ALLOWED, x-trackly-link-instance, LinkUserView.can_moderate, link-window-hidden; link-app 290 passed; живая проверка не выполнялась)
-Last activity (prev-42): 2026-12-23 -- Phase 52 plan 42 complete (mod_key по сеансу, x-trackly-link-instance, LinkUser.canModerate, chatmod_link.rs; app_server 619 passed; живая проверка не выполнялась)
-Last activity (prev-41): 2026-12-23 -- Phase 52 plan 41 complete (V074 канал link в журнале; ModKey::Link, «ФИО (Link)», close_link_modes для 52-42; живая проверка не выполнялась)
-Last activity (prev-0): 2026-12-23 -- plan-phase 52: планы 52-41…52-52 под D-25 (12 планов, последовательно); plan-checker: 1 блокер + 6 предупреждений → ревизия → PASSED; решения 25/25; UI-SPEC §13/§14 не подписан ui-checker; 2 расхождения §13.8 (запись «Link был закрыт» при следующем запуске; перезапуск сервера) открыты для пользователя.
-Last activity (prev-1): 2026-12-23 -- Phase 52 plan 32 complete (D-20 ОДОБРЕНО пользователем; исправлены зацикливание эффекта режима и плашка; D-25 — «Модерация» в клиенте Link, планы не составлены, 52-33 ждёт). Ранее: plan 31 complete (52-UAT-CHECKLIST.md: карта дедупликации, блок A 24 пункта, блок B 26 пунктов; живых действий не было). Ранее: plan 30 complete (стенд D-20: stand_moderation, 52-D20-STAND.md; смоук по API и автовыключение 90 с подтверждены, глазами НЕ проверено; сервер не оставлен). Ранее: plan 28 complete (рубеж: все гейты и сплошной прогон зелёные, 4380 passed / 0 failed; 52-BOUNDARY-RUN.md). Ранее: plan 27 (нагрузочный тест chatmod_load: 300 WS, 50 000 сообщений, release, все пороги Q9 пройдены, 52-LOAD-RESULT.md)
-Last activity (prev): 2026-12-22 -- Phase 52 plan 24 complete (клиентский долг чата: copyText по http, русские причины пересылки, текст для вышедшего в «Информации», пустая страница поиска с hasMore, гард '/chat'; «висящий результат» не воспроизведён; живая проверка не выполнялась)
-Last activity (prev000000): 2026-12-22 -- Phase 52 plan 22 complete (has_more короткого поиска при упоре в потолок, ImMessageInfoDto.frozen, GIN-01 исправлен в open_dialog_on, GWR-04 подтверждён; живая проверка не выполнялась)
-Last activity (prev00000): 2026-12-22 -- Phase 52 plan 19 complete (вкладка «Комнаты»: таблица, AssignAuthorModal, возврат с обязательным Автором, гейт M20-M22; живая проверка не выполнялась)
-Last activity (prev0000): 2026-12-22 -- Phase 52 plan 18 complete (десктоп: 18 команд chatmod_* и общие build_chatmod_* для двух транспортов, ModKey::Desktop, подпись «Администратор (десктоп)» по каналу; временные вердикты паритета chatmod_* сняты; живая проверка не выполнялась)
-Last activity (prev000): 2026-12-22 -- Phase 52 plan 39 complete (RevisionsModal «История правок», страж скачивания в host вложений: chatmod_file_download_log до сохранения, clear() стирает версии; гейты M24-M26; живая проверка не выполнялась)
-Last activity (prev00): 2026-12-22 -- Phase 52 plan 17 complete (chatmod_rooms_list/people_search/author_assign/room_archive/room_unarchive: сервис, маршруты, журнал target_user_id, гейты; временные вердикты паритета до 52-18; живая проверка не выполнялась)
-Last activity (prev0): 2026-12-22 -- Phase 52 plan 16 complete (открытая чужая лента: ForeignFeed, изолированный стор, удаление с LkConfirm; гейты M15-M18; тело удалённого берётся из bodyJson; живая проверка не выполнялась)
-Last activity (prev2): 2026-12-22 -- Phase 52 plan 15 complete (assign_author_on, archive_room_on, unarchive_room_on, add_one_member_on; AUTHOR_REQUIRED; гейт im_changed_gate расширен)
-Last activity (prev1): 2026-12-22 -- Phase 52 plan 37 complete (файлы чужих бесед в режиме: /file, /thumb, trackly-att; журнал скачивания chatmod_file_download_log; живая проверка не выполнялась)
-Last activity (prev): 2026-12-22 -- Phase 52 plan 14 complete (список бесед расследования, промежуточный экран; гейты M11-M14, M23; живая проверка не выполнялась)
-Last activity (prev18): 2026-12-19 -- Phase 52 context gathered (discuss, 24 D-NN)
-Last activity (prev17): 2026-12-18 -- Completed quick task 261218-e2x: WARNING-1/2 аудита v1.5 (коды прокси Link, im.rs в роль-матрице); аудит v1.5 42–51 = tech_debt
-Last activity (prev16): 2026-12-18 -- Phase 51 закрыта (25/25): код-ревью 5 CR + 17 WR (20 исправлено), стенд (браузер + Link на macOS) нашёл 3 дефекта, живая проверка Windows за 3 раунда (deadlock окна уведомления, «Скачать», прозрачный фон) — пройдена 2026-12-18; VERIFICATION passed; ALR-01..11, LNK-01/09/12 Complete; долг R-WR-04, U-WR-09
-Last activity (prev15): 2026-12-16 -- Phase 51 execution started
-Last activity (prev14): 2026-12-16 -- Phase 50 закрыта (19/19): код-ревью 7 CR + 11 WR исправлены (сплошной прогон 4081/0/8), UAT раунды 3-4 приняты на Windows (1.5.0-phase50 из eed1fe58), VERIFICATION passed 5/5, MOP-01..08 Complete; долг: S-WR-02 частично, S-WR-04 эвристика, 12 info-находок
-Last activity (prev13): 2026-12-14 -- Phase 49 закрыта (34/34): G-11/G-12 закрыты планами 49-29…49-34, WR-01…WR-06 исправлены, UAT раунд 5 пройдена, VERIFICATION passed 7/7
-Last activity (prev12): 2026-12-12 -- plan-phase 49 --gaps: планы 49-24…49-28, чекер 2 итерации (блокеры сняты, 3 предупреждения исправлены оркестратором)
-Last activity (prev11): 2026-12-12 -- 49-23: перепроверка R-01…R-12 ok на Windows (1.5.0-phase49 из fb2df342), G-1…G-5 закрыты; новые пробелы G-6 (шкала заголовков как в поле ввода), G-7 (поля в просмотре картинки), G-8 (кнопка «Ответить» перекрывает время), G-9 (Windows: thumb.jpg плодится при перемещении картинки), G-10 (кнопки масштаба в просмотре)
-Last activity (prev10): 2026-12-11 -- 49-22 (G-1, G-3 редактор): .surface вокруг host и плейсхолдера, нумерация counters(list-item) в ProseMirror, гейт [L3]/[L4]; живая проверка в 49-23
-Prev activity: 49-21 (G-5): ступень NARROW_WIDTH=400 (не измерена, проверяет R-10 плана 49-23), flex-wrap у .bar, гейт ступеней и разметки
-Last activity (prev9): 2026-12-10 -- Phase 49 plan 15 complete (панель «Aa», плавающее меню, поповер ссылки Ctrl+K; живая проверка не выполнялась)
-Last activity (prev8): 2026-12-10 -- Phase 49 plan 13 complete (рендер DocView без innerHTML, подтверждение UNC/file, медиа, превью D-06; гейты check-chat-render-safety, check-chat-preview)
-Last activity (prev7): 2026-12-10 -- Phase 49 plan 11 complete (окно эмодзи EmojiPicker, серверный стор «Часто используемых», гейт check-chat-emoji R1)
-Last activity (prev6): 2026-12-10 -- Phase 49 plan 10 complete (@упоминания в комнатах, «:»-подсказка, автозамена смайликов, системные эмодзи; гейт check-chat-editor-schema часть C)
-Last activity (prev5): 2026-12-10 -- Phase 49 plan 09 complete (автоссылки UNC/file, вставка Word, клавиши по физической клавише, лимиты; гейт check-chat-linkify-editor)
-Last activity (prev4): 2026-12-10 -- Phase 49 plan 12 complete (файлы черновика: лимиты, стор чипов, AttachmentChips, DropOverlay)
-Last activity (prev3): 2026-12-10 -- Phase 49 plan 07 complete (расширения TipTap, гейт схемы часть B)
-Last activity (prev2): 2026-12-10 -- Phase 49 context gathered (discuss, 22 D-NN)
-Last activity (prev): 2026-12-05 -- Phase 46 complete (verify passed 3/3)
-Resume: `/gsd-execute-phase 49 --gaps-only` (планы 49-29…49-34); по Фазе 48 по-прежнему открыто: верификация/закрытие как human_needed и `/gsd-secure-phase 48`
-Resume file: .planning/phases/52-uat-windows/52-CONTEXT.md
-
-**Отложено из фазы 45.1 (код есть, 17/17 D-NN покрыты автотестами):** живая проверка на Windows пп. 1–12 + раздел C (GPO/HKLM/.cer/вне домена/DMG/AppImage из фазы 45) — `.planning/phases/45.1-link-updates-delivery-and-computers-ux/45.1-HUMAN-UAT.md`. Сборки: Trackly черновик 1.5.0-phase45.1, Link 0.0.4 (ставить вручную) и 0.0.5 (доставлять); артефакты Link живут до ~2026-12-12, потом пересобрать тем же номером. После UAT: перепроверить фазы 45 и 45.1, затем /gsd-secure-phase 45.1. VALIDATION 45.1 — черновик (nyquist_compliant: false).
-
-**Отложено из фазы 44 (живая проверка, код есть):** LNK-03 автозапуск после перезагрузки (п.12), LNK-05 RDS (п.17), LNK-11 Linux GNOME (п.18–19) — см. `.planning/phases/44-link/44-HUMAN-UAT.md`. Проверить вместе с пилотом установки (Фаза 42, DST-06) по `docs/pilot/WINDOWS-NETWORK-GUIDE.md`.
+Phase: Not started (defining requirements)
+Plan: —
+Status: Defining requirements
+Last activity: 2026-12-25 — Milestone v1.6 started
 
 ### Phase 6 gap-closure decisions (2026-06-15)
 
