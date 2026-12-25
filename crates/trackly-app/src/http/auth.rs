@@ -408,15 +408,14 @@ pub async fn build_settings_set_ad(
     let caller = session_identity(session).await?;
     trackly_core::auth::authorize(&caller, &Action::ManageSettings)?;
 
-    ctx.auth.set_ad_enabled(payload.enabled, &caller).await?;
     ctx.auth
-        .set_ad_auto_accept(payload.auto_accept, &caller)
-        .await?;
-    ctx.auth
-        .set_ad_sso_enabled(payload.sso_enabled, &caller)
-        .await?;
-
-    Ok(())
+        .set_ad_settings(
+            payload.enabled,
+            payload.auto_accept,
+            payload.sso_enabled,
+            &caller,
+        )
+        .await
 }
 
 /// Проверить доступность AD-сервера (admin-действие "Проверить подключение",

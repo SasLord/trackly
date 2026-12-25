@@ -1345,6 +1345,39 @@ impl AuthService {
             .await
     }
 
+    /// Записывает `ad_enabled`, `ad_auto_accept` и `ad_sso_enabled` одной
+    /// транзакцией (сохранение формы настроек AD). Требует `ManageSettings`.
+    pub async fn set_ad_settings(
+        &self,
+        enabled: bool,
+        auto_accept: bool,
+        sso_enabled: bool,
+        caller: &Identity,
+    ) -> Result<(), AppError> {
+        authorize(caller, &Action::ManageSettings)?;
+        let now = self.clock.unix_seconds();
+        self.writer
+            .execute(move |conn| {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                for (key, enabled) in [
+                    ("ad_enabled", enabled),
+                    ("ad_auto_accept", auto_accept),
+                    ("ad_sso_enabled", sso_enabled),
+                ] {
+                    let value = if enabled { "1" } else { "0" };
+                    tx.execute(
+                        "INSERT INTO app_settings (key, value, created_at_utc, updated_at_utc) \
+                         VALUES (?1, ?2, ?3, ?3) \
+                         ON CONFLICT(key) DO UPDATE SET value = ?2, updated_at_utc = ?3",
+                        rusqlite::params![key, value, now],
+                    )
+                    .map_err(map_rusqlite)?;
+                }
+                tx.commit().map_err(map_rusqlite)
+            })
+            .await
+    }
+
     /// Читает `ad_sso_enabled` из `app_settings` (passwordless Kerberos/SPNEGO
     /// вход). По умолчанию `false`. Отдельный тумблер от `ad_enabled`: LDAPS-вход
     /// логином/паролем и AD-SSO включаются независимо.

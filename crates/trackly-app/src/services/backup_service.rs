@@ -241,16 +241,17 @@ impl BackupService {
         let now = self.clock.unix_seconds();
         self.writer
             .execute(move |conn| {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
                 if let Some(folder) = patch.backup_folder {
-                    upsert_setting(conn, "backup_folder", &folder, now)?;
+                    upsert_setting(&tx, "backup_folder", &folder, now)?;
                 }
                 if let Some(schedule) = patch.schedule {
-                    upsert_setting(conn, "backup_schedule", &schedule, now)?;
+                    upsert_setting(&tx, "backup_schedule", &schedule, now)?;
                 }
                 if let Some(retention) = patch.retention {
-                    upsert_setting(conn, "backup_retention", &retention.to_string(), now)?;
+                    upsert_setting(&tx, "backup_retention", &retention.to_string(), now)?;
                 }
-                Ok(())
+                tx.commit().map_err(map_rusqlite)
             })
             .await
     }

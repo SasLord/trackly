@@ -205,9 +205,21 @@ pub async fn build_settings_set_network(
         });
     }
 
-    let host = patch.host.clone();
-    let port_str = patch.port.to_string();
-    let cert_path = patch.cert_path.clone();
+    save_network_settings(ctx, patch).await
+}
+
+/// Записать три сетевых ключа `app_settings` одной транзакцией. Общая часть
+/// HTTP и Tauri: права и диапазон порта проверяет вызывающий.
+pub(crate) async fn save_network_settings(
+    ctx: &AppCtx,
+    patch: NetworkPatch,
+) -> Result<(), AppError> {
+    let NetworkPatch {
+        host,
+        port,
+        cert_path,
+    } = patch;
+    let port_str = port.to_string();
     let now = ctx.clock.unix_seconds();
 
     ctx.writer
@@ -217,20 +229,16 @@ pub async fn build_settings_set_network(
                               VALUES (?1, ?2, ?3, ?3) \
                               ON CONFLICT(key) DO UPDATE SET value = ?2, updated_at_utc = ?3";
 
-            conn.execute(upsert_sql, rusqlite::params!["server_host", host, now])
-                .map(|_| ())
-                .map_err(map_rusqlite)?;
-
-            conn.execute(upsert_sql, rusqlite::params!["server_port", port_str, now])
-                .map(|_| ())
-                .map_err(map_rusqlite)?;
-
-            conn.execute(
-                upsert_sql,
-                rusqlite::params!["server_cert_path", cert_path, now],
-            )
-            .map(|_| ())
-            .map_err(map_rusqlite)
+            let tx = conn.transaction().map_err(map_rusqlite)?;
+            for (key, value) in [
+                ("server_host", &host),
+                ("server_port", &port_str),
+                ("server_cert_path", &cert_path),
+            ] {
+                tx.execute(upsert_sql, rusqlite::params![key, value, now])
+                    .map_err(map_rusqlite)?;
+            }
+            tx.commit().map_err(map_rusqlite)
         })
         .await
 }

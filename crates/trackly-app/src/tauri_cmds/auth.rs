@@ -18,7 +18,6 @@ use crate::server::tls;
 use crate::server::{start_server, ServerHandle};
 use trackly_core::auth::Action;
 use trackly_core::error::AppError;
-use trackly_infra::error_conversions::map_rusqlite;
 
 // ---------------------------------------------------------------------------
 // build_* helpers
@@ -320,34 +319,7 @@ pub async fn build_settings_set_network_tauri(
         });
     }
 
-    let host = patch.host.clone();
-    let port_str = patch.port.to_string();
-    let cert_path = patch.cert_path.clone();
-    let now = ctx.clock.unix_seconds();
-
-    ctx.writer
-        .execute(move |conn| {
-            let upsert_sql =
-                "INSERT INTO app_settings (key, value, created_at_utc, updated_at_utc) \
-                              VALUES (?1, ?2, ?3, ?3) \
-                              ON CONFLICT(key) DO UPDATE SET value = ?2, updated_at_utc = ?3";
-
-            conn.execute(upsert_sql, rusqlite::params!["server_host", host, now])
-                .map(|_| ())
-                .map_err(map_rusqlite)?;
-
-            conn.execute(upsert_sql, rusqlite::params!["server_port", port_str, now])
-                .map(|_| ())
-                .map_err(map_rusqlite)?;
-
-            conn.execute(
-                upsert_sql,
-                rusqlite::params!["server_cert_path", cert_path, now],
-            )
-            .map(|_| ())
-            .map_err(map_rusqlite)
-        })
-        .await
+    crate::http::settings::save_network_settings(ctx, patch).await
 }
 
 #[tauri::command]
@@ -465,15 +437,14 @@ pub async fn build_settings_set_ad_tauri(
     let caller = crate::tauri_cmds::users::resolve_tauri_identity(ctx).await?;
     trackly_core::auth::authorize(&caller, &Action::ManageSettings)?;
 
-    ctx.auth.set_ad_enabled(payload.enabled, &caller).await?;
     ctx.auth
-        .set_ad_auto_accept(payload.auto_accept, &caller)
-        .await?;
-    ctx.auth
-        .set_ad_sso_enabled(payload.sso_enabled, &caller)
-        .await?;
-
-    Ok(())
+        .set_ad_settings(
+            payload.enabled,
+            payload.auto_accept,
+            payload.sso_enabled,
+            &caller,
+        )
+        .await
 }
 
 #[tauri::command]

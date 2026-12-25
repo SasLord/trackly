@@ -373,7 +373,8 @@ impl OrgDbService {
         let write_result = self
             .writer
             .execute(move |conn| {
-                conn.execute(
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                tx.execute(
                     "UPDATE org_settings \
                      SET org_name=?2, inn=?3, kpp=?4, address=?5, \
                          updated_at_utc=?6, version=version+1 \
@@ -384,7 +385,7 @@ impl OrgDbService {
                 .map_err(map_rusqlite)?;
 
                 if let Some((logo_bytes, logo_mime)) = logo_bytes_opt {
-                    conn.execute(
+                    tx.execute(
                         "UPDATE org_settings \
                          SET logo_blob=?2, logo_mime=?3 \
                          WHERE id=1",
@@ -393,7 +394,7 @@ impl OrgDbService {
                     .map(|_| ())
                     .map_err(map_rusqlite)?;
                 }
-                Ok(())
+                tx.commit().map_err(map_rusqlite)
             })
             .await;
 
