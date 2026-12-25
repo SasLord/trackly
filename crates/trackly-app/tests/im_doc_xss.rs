@@ -59,8 +59,25 @@ async fn post(ctx: &AppCtx, cookie: &str, body: Value) -> (StatusCode, Value) {
     )
 }
 
+/// Таблица `rows` x `cols` из ячеек с пустым абзацем.
+fn grid(rows: usize, cols: usize) -> Value {
+    let cell = json!({"type": "tableCell", "content": [{"type": "paragraph"}]});
+    let row = json!({"type": "tableRow", "content": vec![cell; cols]});
+    json!({"type": "table", "content": vec![row; rows]})
+}
+
 /// Развернуть `gen` фикстуры (формат описан в `_about`).
 fn expand(g: &Value) -> String {
+    if let Some(tables) = g.get("tables").and_then(Value::as_array) {
+        let nodes: Vec<Value> = tables
+            .iter()
+            .map(|t| {
+                let dim = |i: usize| usize::try_from(t[i].as_u64().unwrap()).unwrap();
+                grid(dim(0), dim(1))
+            })
+            .collect();
+        return json!({"v": 1, "doc": {"type": "doc", "content": nodes}}).to_string();
+    }
     if let Some(d) = g.get("nestBlockquote").and_then(Value::as_u64) {
         let mut node = json!({"type": "paragraph", "content": [{"type": "text", "text": "x"}]});
         for _ in 0..d {
@@ -239,10 +256,10 @@ async fn fixture_corpus_through_im_send() {
             processed += 1;
         }
         assert!(
-            processed >= 85,
+            processed >= 260,
             "обработано {processed} кейсов — фикстуру урезали"
         );
-        assert!(oks >= 25 && rejects >= 60, "ok={oks} reject={rejects}");
+        assert!(oks >= 60 && rejects >= 200, "ok={oks} reject={rejects}");
     })
     .await
     .expect("таймаут корпуса");
@@ -341,4 +358,153 @@ async fn external_image_and_event_handlers_rejected_by_name() {
         assert!(b["code"].is_string(), "{id}: {b}");
     }
     assert_eq!(count_messages(&e.ctx, e.conv).await, n);
+}
+
+fn cell(text: &str, attrs: Value) -> Value {
+    json!({"type": "tableCell", "attrs": attrs, "content": [
+        {"type": "paragraph", "content": [{"type": "text", "text": text}]}]})
+}
+
+fn table_row(cells: Vec<Value>) -> Value {
+    json!({"type": "tableRow", "content": cells})
+}
+
+fn wrap(nodes: Vec<Value>) -> String {
+    json!({"v": 1, "doc": {"type": "doc", "content": nodes}}).to_string()
+}
+
+fn one_table(rows: Vec<Value>) -> String {
+    wrap(vec![json!({"type": "table", "content": rows})])
+}
+
+/// Сетки, которые редактор не выдаёт: их может прислать только клиент мимо редактора.
+fn hostile_grids() -> Vec<(&'static str, String)> {
+    let span = |attrs: Value| one_table(vec![table_row(vec![cell("а", attrs)])]);
+    let plain = || cell("а", json!({}));
+    vec![
+        ("colspan-1e9", span(json!({"colspan": 1_000_000_000}))),
+        ("rowspan-1e9", span(json!({"rowspan": 1_000_000_000}))),
+        ("cells-501", wrap(vec![grid(25, 20), grid(1, 1)])),
+        (
+            "overlap",
+            one_table(vec![
+                table_row(vec![plain(), cell("б", json!({"rowspan": 2}))]),
+                table_row(vec![cell("в", json!({"colspan": 2}))]),
+            ]),
+        ),
+        (
+            "ragged",
+            one_table(vec![
+                table_row(vec![plain(), plain()]),
+                table_row(vec![plain()]),
+            ]),
+        ),
+        (
+            "table-in-list",
+            wrap(vec![
+                json!({"type": "bulletList", "content": [{"type": "listItem",
+                "content": [{"type": "paragraph"}, grid(1, 1)]}]}),
+            ]),
+        ),
+        ("cell-style", span(json!({"style": "color:red"}))),
+        ("cell-onclick", span(json!({"onclick": "alert(1)"}))),
+    ]
+}
+
+/// Принятая таблица с объединениями по обоим направлениям.
+fn good_table() -> String {
+    one_table(vec![
+        table_row(vec![
+            cell("Позиция", json!({"colspan": 2})),
+            cell("Кабинет 101", json!({"rowspan": 2})),
+        ]),
+        table_row(vec![cell("Картридж", json!({})), cell("2", json!({}))]),
+    ])
+}
+
+/// Всё, что пишет правка сообщения: тело, проекция, отметка правки и число ревизий.
+async fn stored(e: &Env, mid: i64) -> (String, String, Option<i64>, i64) {
+    e.ctx
+        .writer
+        .execute(move |conn| {
+            conn.query_row(
+                "SELECT body_json, body_text, edited_at_utc, \
+                 (SELECT COUNT(*) FROM im_message_revisions WHERE message_id = ?1) \
+                 FROM im_messages WHERE id = ?1",
+                [mid],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .map_err(map_rusqlite)
+        })
+        .await
+        .expect("сообщение")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hostile_tables_rejected_on_send_and_edit() {
+    tokio::time::timeout(std::time::Duration::from_secs(120), async {
+        let e = env().await;
+        let (st, sent) = post(
+            &e.ctx,
+            &e.author,
+            doc_body(e.conv, "tbl-base", &good_table()),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{sent}");
+        let mid = sent["message"]["id"].as_i64().unwrap();
+        let before = stored(&e, mid).await;
+        let before_n = count_messages(&e.ctx, e.conv).await;
+        let before_seq = last_seq(&e.ctx, e.conv).await;
+
+        for (id, raw) in hostile_grids() {
+            let (st, b) = post(&e.ctx, &e.author, doc_body(e.conv, id, &raw)).await;
+            assert_eq!(st, StatusCode::BAD_REQUEST, "send {id}: {b}");
+            assert!(b["code"].is_string(), "send {id}: {b}");
+
+            let (st, b) = im_support::http::post(
+                &e.ctx,
+                "im_edit",
+                &e.author,
+                json!({"conversationId": e.conv, "messageId": mid, "doc": raw}),
+            )
+            .await;
+            assert_eq!(st, StatusCode::BAD_REQUEST, "edit {id}: {b}");
+            assert!(b["code"].is_string(), "edit {id}: {b}");
+
+            assert_eq!(count_messages(&e.ctx, e.conv).await, before_n, "{id}");
+            assert_eq!(last_seq(&e.ctx, e.conv).await, before_seq, "{id}");
+            assert_eq!(stored(&e, mid).await, before, "edit {id}: тело изменилось");
+        }
+    })
+    .await
+    .expect("таймаут");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn accepted_table_reaches_reader_unchanged() {
+    let e = env().await;
+    let raw = good_table();
+    let (st, sent) = post(&e.ctx, &e.author, doc_body(e.conv, "tbl-sync", &raw)).await;
+    assert_eq!(st, StatusCode::OK, "{sent}");
+    let mid = sent["message"]["id"].as_i64().unwrap();
+    let reader = cookie(&e.ctx, 7, Role::Employee).await;
+    let (st, sync) = im_support::http::post(
+        &e.ctx,
+        "im_sync",
+        &reader,
+        json!({"cursors": [{"conversationId": e.conv, "rev": 0}]}),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{sync}");
+    let got = sync["conversations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|c| c["messages"].as_array().unwrap())
+        .find(|m| m["id"] == json!(mid))
+        .unwrap_or_else(|| panic!("сообщения нет в sync: {sync}"));
+    assert_eq!(got["bodyJson"], sent["message"]["bodyJson"]);
+    // Сетка у получателя та же, что прислал отправитель: сервер ничего не нормализует.
+    let body: Value = serde_json::from_str(got["bodyJson"].as_str().unwrap()).unwrap();
+    assert_eq!(body, serde_json::from_str::<Value>(&raw).unwrap());
 }
