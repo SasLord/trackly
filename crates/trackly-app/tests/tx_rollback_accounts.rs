@@ -13,7 +13,7 @@ use trackly_app::context::AppCtx;
 use trackly_app::dto::auth::UserPatch;
 use trackly_app::dto::printer::WsEvent;
 use trackly_app::dto::request::RequestTransitionPayload;
-use trackly_app::services::AuthService;
+use trackly_app::services::{seed_supervisor_tasks, AuthService};
 use trackly_core::auth::{Identity, Role};
 use trackly_core::error::AppError;
 use trackly_core::ports::ad_directory::AdDirectory;
@@ -323,4 +323,54 @@ async fn tx_rollback_force_admin_activate_pending() {
 #[tokio::test]
 async fn tx_rollback_force_admin_revive_blocked() {
     force_admin_case("employee", false, false).await;
+}
+
+#[tokio::test]
+async fn tx_rollback_record_check_keeps_version() {
+    let (ctx, _d) = build_ctx().await;
+    exec_sql(
+        &ctx,
+        "INSERT INTO link_devices (device_id, secret_hash, client_version, first_seen_utc) \
+         VALUES ('dev-tx-2', x'00', '0.0.1', 1700000000); \
+         CREATE TRIGGER fail_check BEFORE UPDATE OF last_check_utc ON link_devices \
+         BEGIN SELECT RAISE(ABORT, 'boom_check'); END",
+    )
+    .await;
+    let mut rx = ctx.ws_broadcast.subscribe();
+
+    let res = ctx.link_builds.record_check("dev-tx-2", "0.0.2").await;
+
+    assert_from_trigger(res, "boom_check");
+    assert_eq!(
+        rows(
+            &ctx,
+            "SELECT client_version||'|'||quote(last_check_utc) FROM link_devices"
+        ),
+        vec!["0.0.1|NULL".to_string()]
+    );
+    assert_eq!(link_events(&mut rx), 0);
+}
+
+#[tokio::test]
+async fn tx_rollback_seed_supervisor_tasks_is_all_or_nothing() {
+    let (ctx, _d) = build_ctx().await;
+    exec_sql(
+        &ctx,
+        "DELETE FROM scheduled_tasks; \
+         CREATE TRIGGER fail_seed BEFORE INSERT ON scheduled_tasks \
+         WHEN NEW.name = 'log_retention' \
+         BEGIN SELECT RAISE(ABORT, 'boom_seed'); END",
+    )
+    .await;
+
+    let res = seed_supervisor_tasks(&ctx.writer, 1_700_000_000).await;
+
+    assert_from_trigger(res, "boom_seed");
+    assert!(rows(&ctx, "SELECT name FROM scheduled_tasks").is_empty());
+
+    exec_sql(&ctx, "DROP TRIGGER fail_seed").await;
+    seed_supervisor_tasks(&ctx.writer, 1_700_000_000)
+        .await
+        .expect("seed");
+    assert_eq!(rows(&ctx, "SELECT name FROM scheduled_tasks").len(), 2);
 }
