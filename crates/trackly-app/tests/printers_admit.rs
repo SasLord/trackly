@@ -272,9 +272,10 @@ async fn a1_admit_creates_single_printer_row_with_network() {
         .await
         .expect("admit must succeed (INT-26: no UNIQUE violation)");
 
-        assert_eq!(admitted.len(), 1);
-        assert_eq!(admitted[0].ip_address.as_deref(), Some(KNOWN_IP));
-        assert!(admitted[0].community_configured);
+        assert!(admitted.failed.is_empty(), "{:?}", admitted.failed);
+        assert_eq!(admitted.created.len(), 1);
+        assert_eq!(admitted.created[0].ip_address.as_deref(), Some(KNOWN_IP));
+        assert!(admitted.created[0].community_configured);
 
         assert_eq!(
             count(&ctx, "SELECT COUNT(*) FROM devices WHERE type_id = 2"),
@@ -303,7 +304,7 @@ async fn a2_repeat_admit_is_skipped_as_duplicate() {
         )
         .await
         .expect("first admit");
-        assert_eq!(first.len(), 1);
+        assert_eq!(first.created.len(), 1);
 
         let second = build_printers_admit(
             &ctx,
@@ -313,7 +314,17 @@ async fn a2_repeat_admit_is_skipped_as_duplicate() {
         )
         .await
         .expect("second admit");
-        assert!(second.is_empty(), "duplicate IP must be skipped");
+        assert!(
+            second.created.is_empty(),
+            "duplicate IP must not be created"
+        );
+        assert_eq!(second.failed.len(), 1);
+        assert_eq!(second.failed[0].ip, KNOWN_IP);
+        assert_eq!(second.failed[0].error_code, "Duplicate");
+        assert_eq!(
+            second.failed[0].error_message,
+            "Принтер с этим адресом уже существует"
+        );
         assert_eq!(
             count(&ctx, "SELECT COUNT(*) FROM devices WHERE type_id = 2"),
             1
@@ -334,8 +345,12 @@ async fn a3_invalid_ip_leaves_no_orphan_device() {
             vec!["192.0.2.10:161".to_string()],
             COMMUNITY.to_string(),
         )
-        .await;
-        assert!(res.is_err(), "address with port must be rejected");
+        .await
+        .expect("per-address failure is reported, not returned as Err");
+        assert!(res.created.is_empty(), "address with port must be rejected");
+        assert_eq!(res.failed.len(), 1);
+        assert_eq!(res.failed[0].ip, "192.0.2.10:161");
+        assert!(res.failed[0].error_code.starts_with("Validation"));
         assert_eq!(count(&ctx, "SELECT COUNT(*) FROM devices"), 0);
         assert_eq!(count(&ctx, "SELECT COUNT(*) FROM printers"), 0);
     })
@@ -391,7 +406,7 @@ async fn a4_admit_numbers_by_remembered_printer_template() {
         )
         .await
         .expect("admit");
-        assert_eq!(admitted.len(), 2);
+        assert_eq!(admitted.created.len(), 2);
 
         let numbers = printer_numbers(&ctx);
         assert_eq!(numbers.len(), 2);
@@ -437,6 +452,120 @@ async fn a5_admit_without_remembered_template_leaves_number_empty() {
         .await
         .expect("admit");
         assert_eq!(printer_numbers(&ctx), vec![None]);
+    })
+    .await
+    .expect("timeout");
+}
+
+// ---------------------------------------------------------------------------
+// 53-05 (D-14): частичный результат пакетной приёмки.
+// ---------------------------------------------------------------------------
+
+async fn admit(ctx: &AppCtx, ips: &[&str]) -> trackly_app::dto::printer::PrinterAdmitReport {
+    build_printers_admit(
+        ctx,
+        &Identity::trusted_admin(),
+        ips.iter().map(|s| s.to_string()).collect(),
+        COMMUNITY.to_string(),
+    )
+    .await
+    .expect("admit returns a report")
+}
+
+fn assert_counts(ctx: &AppCtx, expected: i64) {
+    assert_eq!(count(ctx, "SELECT COUNT(*) FROM devices"), expected);
+    assert_eq!(count(ctx, "SELECT COUNT(*) FROM printers"), expected);
+}
+
+#[tokio::test]
+async fn admit_partial_occupied_second_address_is_reported_and_rest_created() {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let (ctx, _dir) = minimal_ctx();
+        admit(&ctx, &[KNOWN_IP_2]).await;
+
+        let report = admit(&ctx, &[KNOWN_IP, KNOWN_IP_2, "192.0.2.20"]).await;
+
+        let created: Vec<_> = report
+            .created
+            .iter()
+            .map(|p| p.ip_address.clone().unwrap_or_default())
+            .collect();
+        assert_eq!(created, vec![KNOWN_IP, "192.0.2.20"]);
+        assert_eq!(report.failed.len(), 1);
+        assert_eq!(report.failed[0].ip, KNOWN_IP_2);
+        assert!(report.failed[0].error_message.contains("уже существует"));
+        assert_eq!(printer_net_by_ip(&ctx, KNOWN_IP).len(), 1);
+        assert_eq!(printer_net_by_ip(&ctx, "192.0.2.20").len(), 1);
+        assert_counts(&ctx, 3);
+    })
+    .await
+    .expect("timeout");
+}
+
+#[tokio::test]
+async fn admit_partial_invalid_middle_address_leaves_no_rows() {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let (ctx, _dir) = minimal_ctx();
+        let report = admit(&ctx, &[KNOWN_IP, "192.0.2.10:161", KNOWN_IP_2]).await;
+        assert_eq!(report.created.len(), 2);
+        assert_eq!(report.failed.len(), 1);
+        assert_eq!(report.failed[0].ip, "192.0.2.10:161");
+        assert_counts(&ctx, 2);
+    })
+    .await
+    .expect("timeout");
+}
+
+/// T-53-13: ошибка базы по одному адресу — общий русский текст без деталей,
+/// устройство этого адреса откатывается вместе со строкой printers.
+#[tokio::test]
+async fn admit_partial_database_error_is_generic_and_rolled_back() {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let (ctx, _dir) = minimal_ctx();
+        ctx.writer
+            .execute(|conn| {
+                conn.execute_batch(
+                    "CREATE TRIGGER fail_one_admit BEFORE INSERT ON printers \
+                     WHEN NEW.ip_address = '192.168.1.101' \
+                     BEGIN SELECT RAISE(ABORT, 'internal-detail-marker'); END;",
+                )
+                .map_err(trackly_infra::error_conversions::map_rusqlite)
+            })
+            .await
+            .expect("trigger");
+
+        let report = admit(&ctx, &[KNOWN_IP, KNOWN_IP_2, "192.0.2.20"]).await;
+
+        assert_eq!(report.created.len(), 2);
+        assert_eq!(report.failed.len(), 1);
+        let failure = &report.failed[0];
+        assert_eq!(failure.ip, KNOWN_IP_2);
+        assert!(!failure.error_message.contains("internal-detail-marker"));
+        assert!(!failure.error_message.contains(COMMUNITY));
+        assert_counts(&ctx, 2);
+    })
+    .await
+    .expect("timeout");
+}
+
+/// T-53-14: проверка прав стоит до цикла — без права отчёта нет, записей нет.
+#[tokio::test]
+async fn admit_partial_without_mutate_printers_right_is_rejected_entirely() {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let (ctx, _dir) = minimal_ctx();
+        let employee = Identity {
+            user_id: None,
+            role: trackly_core::auth::Role::Employee,
+        };
+        let res = build_printers_admit(
+            &ctx,
+            &employee,
+            vec![KNOWN_IP.to_string(), KNOWN_IP_2.to_string()],
+            COMMUNITY.to_string(),
+        )
+        .await;
+        assert!(matches!(res, Err(trackly_core::error::AppError::Forbidden)));
+        assert_counts(&ctx, 0);
     })
     .await
     .expect("timeout");

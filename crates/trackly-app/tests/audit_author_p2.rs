@@ -299,7 +299,7 @@ async fn snmp_admit_uses_status_by_code_and_author() {
         )
         .await
         .expect("admit");
-        assert_eq!(admitted.len(), 1);
+        assert_eq!(admitted.created.len(), 1);
 
         let status = scalar(
             &ctx,
