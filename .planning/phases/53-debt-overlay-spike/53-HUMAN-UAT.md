@@ -2,14 +2,22 @@
 
 ## Сборки
 
-Заполняется после запуска сборок (план 53-11, задача 2).
+BUILD_SHA: a51ce63cfe1cbdfc995a0f7a8079e18eb60f61cf
+LINK_RUN_ID: 51765925198
+APP_RUN_ID: 51765929556
 
-BUILD_SHA: не заполнено
-LINK_RUN_ID: не заполнено
-APP_RUN_ID: не заполнено
-
-- Trackly Link: не заполнено
-- Trackly: не заполнено
+- Trackly Link **0.0.14**: [запуск release-link](https://github.com/SasLord/trackly/actions/runs/51765925198). Артефакты
+  `trackly-link-0.0.14-windows` и `trackly-link-0.0.14-linux`, хранятся до 2027-01-01.
+  **macOS-сборки Link нет:** GitHub дважды не выдал раннер (задание `build-macos` отменено без
+  единого шага), поэтому запуск целиком помечен как failure. Пункты macOS (блок A) выполняются из
+  локальной сборки по инструкции блока; что не проверено — `UNVERIFIED`.
+- Trackly **1.6.0-phase53**: [запуск release](https://github.com/SasLord/trackly/actions/runs/51765929556) (success, Windows, macOS, Linux),
+  [черновик релиза](https://github.com/SasLord/trackly/releases/tag/untagged-4b6c2af43181ee0b48d3):
+  `Trackly_1.6.0-phase53_x64-setup.exe`, portable ZIP, `aarch64.dmg`, AppImage, deb, `SHA256SUMS`.
+  Черновик не публиковать.
+- [ci-fast](https://github.com/SasLord/trackly/actions/runs/51765927831) на `BUILD_SHA`: success.
+  [ci-full](https://github.com/SasLord/trackly/actions/runs/51765927783): ubuntu и windows success, macOS отменён (раннер не выдан),
+  `procmon` из-за этого пропущен.
 
 **Артефакты `release-link` живут 7 дней.** Если Windows-прогон отложен (D-03) дольше, сборку Link
 нужно повторить до начала прогона:
