@@ -380,6 +380,78 @@ pub fn media_preview(items: &[(String, String)]) -> String {
     }
 }
 
+/// Разделитель текстов ячеек в превью таблицы (D-15).
+const TABLE_CELL_SEPARATOR: &str = " · ";
+/// Превью таблицы без единого слова (D-15).
+const EMPTY_TABLE_PREVIEW: &str = "Таблица";
+
+/// Текст узла без проверки схемы: та же проекция, что у `validate_doc`.
+fn node_text(node: &serde_json::Value) -> String {
+    let attr = |name: &str| node["attrs"][name].as_str().unwrap_or("");
+    let children = || {
+        node["content"]
+            .as_array()
+            .map(|c| c.iter().map(node_text).collect::<Vec<_>>())
+            .unwrap_or_default()
+    };
+    match node["type"].as_str().unwrap_or("") {
+        "text" => node["text"].as_str().unwrap_or("").to_string(),
+        "hardBreak" => "\n".to_string(),
+        "mention" => format!("@{}", attr("label")),
+        "emoji" => attr("char").to_string(),
+        "image" | "attachment" => String::new(),
+        "paragraph" | "heading" | "codeBlock" => children().concat(),
+        _ => children().join("\n"),
+    }
+}
+
+/// Текст сообщения для превью (D-15). Без таблицы - `body_text` как есть. С таблицей: текст
+/// блоков до первой таблицы, иначе тексты её ячеек через « · », для пустой - «Таблица».
+/// Таблица бывает только прямым ребёнком `doc`. Зеркало JS `previewText`, общая фикстура
+/// `scripts/fixtures/chat-preview/table-cases.json`.
+pub fn preview_text(body_json: &str, body_text: &str) -> String {
+    // Дешёвый предфильтр: превью строится на каждую строку сайдбара.
+    if !body_json.contains("\"table\"") {
+        return body_text.to_string();
+    }
+    let Ok(body) = serde_json::from_str::<serde_json::Value>(body_json) else {
+        return body_text.to_string();
+    };
+    let Some(blocks) = body["doc"]["content"].as_array() else {
+        return body_text.to_string();
+    };
+    let Some(at) = blocks.iter().position(|b| b["type"] == "table") else {
+        return body_text.to_string();
+    };
+    let before = blocks[..at]
+        .iter()
+        .map(node_text)
+        .collect::<Vec<_>>()
+        .join("\n");
+    if !before.trim().is_empty() {
+        return before;
+    }
+    let cells: Vec<String> = blocks[at]["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row["content"].as_array())
+        .flatten()
+        .map(|cell| {
+            node_text(cell)
+                .replace(['\n', '\t'], " ")
+                .trim()
+                .to_string()
+        })
+        .filter(|t| !t.is_empty())
+        .collect();
+    if cells.is_empty() {
+        EMPTY_TABLE_PREVIEW.to_string()
+    } else {
+        cells.join(TABLE_CELL_SEPARATOR)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

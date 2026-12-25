@@ -1,6 +1,7 @@
 // Вторая строка беседы в сайдбаре (UI-SPEC §6.2). Возвращает данные, не разметку:
 // рендер — только текстовыми узлами (T-48-13-01).
 
+import { plainProjection } from '../doc/plainProjection';
 import { plural } from './plural';
 
 /** Предельная длина имени файла в строке превью (зеркало Rust MEDIA_PREVIEW_NAME_MAX). */
@@ -22,6 +23,45 @@ export function mediaPreview(items: { mime: string; name: string }[]): string {
       : `Файл: ${it.name}`;
   }
   return `${items.length} ${plural(items.length, ['файл', 'файла', 'файлов'])}`;
+}
+
+/** Разделитель текстов ячеек в превью таблицы (D-15). */
+const TABLE_CELL_SEPARATOR = ' · ';
+/** Превью таблицы без единого слова (D-15). */
+const EMPTY_TABLE_PREVIEW = 'Таблица';
+
+interface PreviewNode {
+  type?: string;
+  content?: PreviewNode[];
+}
+
+const nodeText = (doc: unknown): string => plainProjection(JSON.stringify({ v: 1, doc }));
+
+/**
+ * Текст сообщения для превью (D-15). Без таблицы — `bodyText` как есть. С таблицей: текст блоков
+ * до первой таблицы, иначе тексты её ячеек через « · », для пустой — «Таблица». Зеркало Rust
+ * `preview_text`; сверяется с общей фикстурой scripts/fixtures/chat-preview/table-cases.json.
+ */
+export function previewText(bodyJson: string | undefined, bodyText: string): string {
+  if (!bodyJson?.includes('"table"')) return bodyText;
+  let blocks: PreviewNode[];
+  try {
+    const v = JSON.parse(bodyJson) as { doc?: { content?: unknown } } | null;
+    const content = v?.doc?.content;
+    if (!Array.isArray(content)) return bodyText;
+    blocks = content as PreviewNode[];
+  } catch {
+    return bodyText;
+  }
+  const at = blocks.findIndex((b) => b?.type === 'table');
+  if (at < 0) return bodyText;
+  const before = nodeText({ type: 'doc', content: blocks.slice(0, at) });
+  if (before.trim() !== '') return before;
+  const cells = (blocks[at]?.content ?? [])
+    .flatMap((row) => row.content ?? [])
+    .map((cell) => nodeText(cell).trim())
+    .filter((t) => t !== '');
+  return cells.length > 0 ? cells.join(TABLE_CELL_SEPARATOR) : EMPTY_TABLE_PREVIEW;
 }
 
 export interface PreviewConv {
