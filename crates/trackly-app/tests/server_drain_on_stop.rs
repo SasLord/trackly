@@ -36,6 +36,8 @@ use axum::Router;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_util::sync::CancellationToken;
+use trackly_core::error::AppError;
+use trackly_infra::db::writer_worker::WriterHandle;
 
 use trackly_app::server::{start_server, tls};
 
@@ -210,6 +212,22 @@ struct Harness {
     started: tokio::sync::mpsc::UnboundedReceiver<()>,
 }
 
+/// Поднять сервер с заданным Router на свободном порту через обычный `start_server`.
+async fn spawn_server(router: Router) -> (SocketAddr, CancellationToken) {
+    let bundle = tls::generate_self_signed("127.0.0.1").expect("tls bundle");
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("local_addr");
+
+    let server_token = CancellationToken::new();
+    let token_clone = server_token.clone();
+    tokio::spawn(async move {
+        start_server(router, listener, bundle.acceptor, token_clone)
+            .await
+            .expect("start_server");
+    });
+    (addr, server_token)
+}
+
 async fn start_harness() -> Harness {
     let (started_tx, started) = tokio::sync::mpsc::unbounded_channel();
 
@@ -226,17 +244,7 @@ async fn start_harness() -> Harness {
         }),
     );
 
-    let bundle = tls::generate_self_signed("127.0.0.1").expect("tls bundle");
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("local_addr");
-
-    let server_token = CancellationToken::new();
-    let token_clone = server_token.clone();
-    tokio::spawn(async move {
-        start_server(router, listener, bundle.acceptor, token_clone)
-            .await
-            .expect("start_server");
-    });
+    let (addr, server_token) = spawn_server(router).await;
 
     Harness {
         addr,
@@ -306,6 +314,148 @@ async fn stopping_server_lets_in_flight_request_finish_but_refuses_new_ones() {
              новые запросы — иначе LAN-браузер продолжает дёргать API по открытому \
              keep-alive соединению (ради этого дроп и вводился в GAP-1). Пришло: {after_stop:?}"
         );
+    })
+    .await
+    .expect("test exceeded 60s budget");
+}
+
+// ---------------------------------------------------------------------------
+// D-11: запрос с настоящей записью переживает занятого писателя и обрыв клиента
+// ---------------------------------------------------------------------------
+
+/// Сколько чужое задание держит писателя: дольше прежних 3 с ожидания.
+const WRITER_BUSY: Duration = Duration::from_secs(4);
+
+struct WriteProbe {
+    router: Router,
+    /// Обработчик вошёл в работу.
+    started: tokio::sync::mpsc::UnboundedReceiver<()>,
+    /// Выполнилось действие ПОСЛЕ `.await?` записи (на его месте в сервисах — рассылки).
+    after_write: tokio::sync::mpsc::UnboundedReceiver<()>,
+    writer: WriterHandle,
+    _dir: tempfile::TempDir,
+}
+
+/// Router с настоящим `WriterHandle`: `GET /write` пишет строку и сообщает о
+/// действии после `.await`.
+fn write_probe() -> WriteProbe {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let conn = rusqlite::Connection::open(dir.path().join("drain.db")).expect("open");
+    trackly_infra::db::pragmas::apply_writer_pragmas(&conn).expect("pragmas");
+    conn.execute("CREATE TABLE probe (v TEXT NOT NULL)", [])
+        .expect("create table");
+    let writer = WriterHandle::spawn(conn);
+
+    let (started_tx, started) = tokio::sync::mpsc::unbounded_channel();
+    let (after_tx, after_write) = tokio::sync::mpsc::unbounded_channel();
+    let handler_writer = writer.clone();
+    let router = Router::new().route(
+        "/write",
+        get(move || {
+            let writer = handler_writer.clone();
+            let started = started_tx.clone();
+            let after = after_tx.clone();
+            async move {
+                let _ = started.send(());
+                writer
+                    .execute(|c| {
+                        c.execute("INSERT INTO probe (v) VALUES ('row')", [])
+                            .map(|_| ())
+                            .map_err(|e| AppError::Internal {
+                                source_chain: e.to_string(),
+                            })
+                    })
+                    .await
+                    .expect("write");
+                let _ = after.send(());
+                BODY
+            }
+        }),
+    );
+
+    WriteProbe {
+        router,
+        started,
+        after_write,
+        writer,
+        _dir: dir,
+    }
+}
+
+/// Занять писателя чужим заданием и дождаться, пока оно начнёт выполняться.
+async fn occupy_writer(writer: &WriterHandle, hold: Duration) {
+    let (taken_tx, taken_rx) = tokio::sync::oneshot::channel();
+    let writer = writer.clone();
+    tokio::spawn(async move {
+        let _ = writer
+            .execute(move |_| {
+                let _ = taken_tx.send(());
+                std::thread::sleep(hold);
+                Ok(())
+            })
+            .await;
+    });
+    taken_rx.await.expect("писатель не взял задание");
+}
+
+async fn row_count(writer: &WriterHandle) -> i64 {
+    writer
+        .execute(|c| {
+            c.query_row("SELECT COUNT(*) FROM probe", [], |r| r.get(0))
+                .map_err(|e| AppError::Internal {
+                    source_chain: e.to_string(),
+                })
+        })
+        .await
+        .expect("count")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn request_waiting_for_busy_writer_gets_response_after_server_stop() {
+    tokio::time::timeout(BUDGET, async {
+        let mut p = write_probe();
+        let (addr, server_token) = spawn_server(p.router.clone()).await;
+        let mut conn = connect_tls(addr).await;
+        occupy_writer(&p.writer, WRITER_BUSY).await;
+
+        write_request(&mut conn, "/write").await;
+        p.started.recv().await.expect("обработчик не стартовал");
+        server_token.cancel();
+
+        let response = tokio::time::timeout(READ_WINDOW, read_response(&mut conn))
+            .await
+            .expect("чтение ответа не уложилось в окно")
+            .expect("соединение брошено, пока запись стояла в очереди писателя");
+        assert!(
+            response.contains("200") && response.contains(BODY),
+            "{response}"
+        );
+        p.after_write
+            .try_recv()
+            .expect("действие после .await не выполнено");
+        assert_eq!(row_count(&p.writer).await, 1);
+    })
+    .await
+    .expect("test exceeded 60s budget");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn client_disconnect_does_not_cancel_started_request() {
+    tokio::time::timeout(BUDGET, async {
+        let mut p = write_probe();
+        let (addr, _server_token) = spawn_server(p.router.clone()).await;
+        let mut conn = connect_tls(addr).await;
+        occupy_writer(&p.writer, Duration::from_secs(1)).await;
+
+        write_request(&mut conn, "/write").await;
+        p.started.recv().await.expect("обработчик не стартовал");
+        drop(conn);
+
+        tokio::time::timeout(READ_WINDOW, p.after_write.recv())
+            .await
+            .expect("клиент оборвал соединение — действие после .await не выполнено")
+            .expect("канал закрыт");
+        assert_eq!(row_count(&p.writer).await, 1);
     })
     .await
     .expect("test exceeded 60s budget");
