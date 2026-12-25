@@ -3,6 +3,7 @@ created: 2026-12-14T12:00:00.000Z
 title: Атрибуция Twemoji (CC-BY 4.0) в Trackly — где показывать
 area: compliance
 milestone: v1.5
+resolves_phase: 53
 files:
   - ui/src
   - link-ui/src/components/AboutModal.svelte

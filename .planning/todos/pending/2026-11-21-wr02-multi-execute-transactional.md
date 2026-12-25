@@ -3,6 +3,7 @@ created: 2026-11-21T12:00:00.000Z
 title: Хвост WR-02 ревью 41.7 — сервисные методы с несколькими writer.execute (транзакционный редизайн) + живая UAT остановки сервера
 area: quality
 milestone: v1.4
+resolves_phase: 53
 files:
   - crates/trackly-app/src/server/mod.rs
   - crates/trackly-infra/src/db/writer_worker.rs

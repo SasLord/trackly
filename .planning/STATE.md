@@ -6,7 +6,7 @@ status: planning
 last_updated: "2026-12-25T04:57:12.272Z"
 last_activity: 2026-12-25
 progress:
-  total_phases: 0
+  total_phases: 10
   completed_phases: 0
   total_plans: 0
   completed_plans: 0
@@ -20,14 +20,15 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 
 **Core value:** Учёт устройств и картриджей с актами приёма-передачи и историей перемещений должен работать надёжно и быстро в режиме «одной кнопкой» — без обращения к Excel-таблицам, ручного присвоения номеров актов или потери истории при возврате на склад.
-**Current focus:** Planning next milestone (v1.6 — Объявления и Заявки в Link)
+**Current focus:** v1.6 — Объявления и Заявки в Link, Phase 53 (долг v1.5 и спайк окна)
 
 ## Current Position
 
-Phase: Not started (defining requirements)
+Phase: 53 of 62 (Долг v1.5 и спайк окна «поверх всех») — not started
 Plan: —
-Status: Defining requirements
-Last activity: 2026-12-25 — Milestone v1.6 started
+Status: Ready to plan
+Last activity: 2026-12-25 — создан ROADMAP v1.6 (фазы 53–62, 61/61 требований)
+Progress: [░░░░░░░░░░] 0%
 
 ### Phase 6 gap-closure decisions (2026-06-15)
 
@@ -607,6 +608,7 @@ Last activity: 2026-12-25 — Milestone v1.6 started
 - Phase 41.12 inserted after Phase 41.11: Три находки аудита вехи 2026-10-20: INT-14 неверный хардкод type_id -> подпись (импорт CSV молча создаёт устройства не того типа), INT-15 удаление устройства и картриджа вне реестра инвалидации, INT-07 гейт формата пути с фиксированным списком вместо скана (URGENT)
 - Phase 41.13 inserted after Phase 41.2: Принтеры: подключение к АРМ — членство в группе как источник «подключённости» + выбор USB-хоста; найдено пользователем на UAT 41.2 (URGENT)
 - Phase 45.1 inserted after Phase 45: Доставка обновлений Link и удобство «Компьютеров» (по UAT фазы 45) (URGENT)
+- v1.6 roadmap created (2026-12-25): фазы 53–62, 61 требование; после Фазы 56 ветки заявок (57–58) и объявлений (59–61) независимы; заявки в Link — в объёме всего Trackly (включая акты, печать и `ad_register`); аудитория «все» у объявлений динамическая; Фаза 60 требует UI-SPEC или прототип.
 
 ### Decisions
 
@@ -1566,7 +1568,7 @@ Nyquist-покрытия; тройное дублирование предика
 ## Session Continuity
 
 Last session: 2026-12-25
-Stopped at: Phase 52 complete — веха v1.5 завершена, готова к /gsd-complete-milestone v1.5
+Stopped at: ROADMAP v1.6 создан, ждёт одобрения; Phase 53 не начата
 Resume file: None
 
 None
@@ -1714,4 +1716,4 @@ Acknowledged and deferred at v1.2 milestone close (2026-07-29). Historical debt 
 
 ## Operator Next Steps
 
-- Start the next milestone with /gsd-new-milestone
+- Одобрить ROADMAP v1.6, затем /gsd-discuss-phase 53

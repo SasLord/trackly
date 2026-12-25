@@ -117,6 +117,69 @@
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
+| ANN-01 | Phase 60 | Pending |
+| ANN-02 | Phase 60 | Pending |
+| ANN-03 | Phase 60 | Pending |
+| ANN-04 | Phase 60 | Pending |
+| ANN-05 | Phase 59 | Pending |
+| ANN-06 | Phase 59 | Pending |
+| ANN-07 | Phase 61 | Pending |
+| ANN-08 | Phase 60 | Pending |
+| ANN-09 | Phase 60 | Pending |
+| ANN-10 | Phase 60 | Pending |
+| ANN-11 | Phase 60 | Pending |
+| ANN-12 | Phase 60 | Pending |
+| ANN-13 | Phase 60 | Pending |
+| ANN-14 | Phase 60 | Pending |
+| ANN-15 | Phase 60 | Pending |
+| ANN-16 | Phase 60 | Pending |
+| ANN-17 | Phase 60 | Pending |
+| ANN-18 | Phase 59 | Pending |
+| ANN-19 | Phase 60 | Pending |
+| ANN-20 | Phase 59 | Pending |
+| PRS-01 | Phase 61 | Pending |
+| PRS-02 | Phase 61 | Pending |
+| PRS-03 | Phase 61 | Pending |
+| PRS-04 | Phase 61 | Pending |
+| PRS-05 | Phase 61 | Pending |
+| PRS-06 | Phase 61 | Pending |
+| PRS-07 | Phase 61 | Pending |
+| PRS-08 | Phase 61 | Pending |
+| PRS-09 | Phase 61 | Pending |
+| PRS-10 | Phase 61 | Pending |
+| PRS-11 | Phase 61 | Pending |
+| EDR-01 | Phase 59 | Pending |
+| EDR-02 | Phase 59 | Pending |
+| EDR-03 | Phase 59 | Pending |
+| EDR-04 | Phase 59 | Pending |
+| LRQ-01 | Phase 57 | Pending |
+| LRQ-02 | Phase 57 | Pending |
+| LRQ-03 | Phase 58 | Pending |
+| LRQ-04 | Phase 58 | Pending |
+| LRQ-05 | Phase 57 | Pending |
+| LRQ-06 | Phase 57 | Pending |
+| RCH-01 | Phase 56 | Pending |
+| RCH-02 | Phase 55 | Pending |
+| RCH-03 | Phase 56 | Pending |
+| RCH-04 | Phase 56 | Pending |
+| RCH-05 | Phase 56 | Pending |
+| RCH-06 | Phase 56 | Pending |
+| RCH-07 | Phase 57 | Pending |
+| RTE-10 | Phase 54 | Pending |
+| RTE-11 | Phase 54 | Pending |
+| RTE-12 | Phase 54 | Pending |
+| RTE-13 | Phase 54 | Pending |
+| RTE-14 | Phase 54 | Pending |
+| RTE-15 | Phase 54 | Pending |
+| RTE-16 | Phase 54 | Pending |
+| DBT-01 | Phase 53 | Pending |
+| DBT-02 | Phase 53 | Pending |
+| DBT-03 | Phase 53 | Pending |
+| LNK-11 | Phase 62 | Pending |
+| DST-04 | Phase 62 | Pending |
+| UPD-04 | Phase 62 | Pending |
+
+**Coverage:** 61/61 требований сопоставлены фазам 53–62; без фазы и дублей нет.
 
 ---
 *Requirements defined: 2026-12-25*
