@@ -998,3 +998,188 @@ fn tx_atomicity_read_calls_are_read_only() {
         assert!(definitions > 0, "{name}: определение не найдено");
     }
 }
+
+// ---------------------------------------------------------------------------
+// Мутации реального исходника (в памяти)
+// ---------------------------------------------------------------------------
+
+/// Заменить `anchor` внутри функции `func` файла `file`. Якорь обязан
+/// встречаться в этой функции ровно один раз, а имя функции — один раз в файле.
+fn mutate(
+    sources: &mut [(String, String)],
+    file: &str,
+    func: &str,
+    anchor: &str,
+    replacement: &str,
+) {
+    let src = &mut sources
+        .iter_mut()
+        .find(|(rel, _)| rel == file)
+        .unwrap_or_else(|| panic!("нет файла {file}"))
+        .1;
+    let p = prepare(src);
+    let found: Vec<_> = parse_fns(&p)
+        .into_iter()
+        .filter(|f| f.name == func)
+        .collect();
+    assert_eq!(found.len(), 1, "{file}::{func}: функция не уникальна");
+    let (open, close) = found[0].body;
+    let body = &src[open..=close];
+    assert_eq!(
+        body.matches(anchor).count(),
+        1,
+        "{file}::{func}: якорь не уникален: {anchor}"
+    );
+    let mutated = body.replacen(anchor, replacement, 1);
+    assert_ne!(body, mutated, "мутация ничего не изменила");
+    src.replace_range(open..=close, &mutated);
+}
+
+/// На исходном тексте нарушения (`rule`, функция) нет, после мутаций — есть.
+fn assert_caught(file: &str, func: &str, edits: &[(&str, &str)], rule: Rule) {
+    let hit = |v: &Violation| v.rule == rule && v.file == file && v.func == func;
+    let mut sources = load_sources();
+    assert!(
+        !violations(&analyze(&sources)).iter().any(hit),
+        "нарушение есть ещё до мутации"
+    );
+    for (anchor, replacement) in edits {
+        mutate(&mut sources, file, func, anchor, replacement);
+    }
+    let after = violations(&analyze(&sources));
+    assert!(
+        after.iter().any(hit),
+        "гейт не заметил мутацию {file}::{func} ({rule:?}): {after:#?}"
+    );
+}
+
+const BACKUP: &str = "services/backup_service.rs";
+const AUTH: &str = "services/auth.rs";
+const OPEN_TX: &str = "let tx = conn.transaction().map_err(map_rusqlite)?;";
+const WRITER: &str = "self.writer";
+
+#[test]
+fn tx_atomicity_mutation_m1_transaction_removed() {
+    assert_caught(
+        BACKUP,
+        "set_config",
+        &[(OPEN_TX, "let tx = conn;")],
+        Rule::SingleMissing,
+    );
+}
+
+#[test]
+fn tx_atomicity_mutation_m2_second_writer_execute() {
+    assert_caught(
+        AUTH,
+        "change_password",
+        &[(
+            WRITER,
+            "self.writer.execute(move |conn| drop_sessions(conn)).await?;\n        self.writer",
+        )],
+        Rule::MultiMissing,
+    );
+}
+
+#[test]
+fn tx_atomicity_mutation_m3_write_in_loop() {
+    // Одной правкой: незакрытая скобка между двумя правками сдвинула бы тело функции.
+    let statement = r#"        self.writer
+            .execute(move |conn| {
+                conn.execute(
+                    "UPDATE users SET password_hash = ?1, updated_at_utc = ?2, version = version + 1 \
+                     WHERE id = ?3 AND deleted_at_utc IS NULL",
+                    rusqlite::params![new_hash, now, user_id],
+                )
+                .map(|_| ())
+                .map_err(map_rusqlite)
+            })
+            .await"#;
+    let looped = format!("for _ in 0..2 {{\n{statement}?;\n        }}");
+    assert_caught(
+        AUTH,
+        "change_password",
+        &[(statement, looped.as_str())],
+        Rule::MultiMissing,
+    );
+}
+
+#[test]
+fn tx_atomicity_mutation_m4_write_added_to_single_write() {
+    assert_caught(
+        AUTH,
+        "change_password",
+        &[(
+            ".execute(move |conn| {",
+            ".execute(move |conn| {\n                conn.execute(\"DELETE FROM sessions\", [])?;",
+        )],
+        Rule::SingleMismatch,
+    );
+}
+
+#[test]
+fn tx_atomicity_mutation_m5_write_moved_after_commit() {
+    assert_caught(
+        BACKUP,
+        "set_config",
+        &[(
+            "tx.commit().map_err(map_rusqlite)",
+            "tx.commit().map_err(map_rusqlite)?;\n                upsert_setting(conn, \"backup_folder\", \"x\", now)",
+        )],
+        Rule::OutsideTx,
+    );
+}
+
+#[test]
+fn tx_atomicity_mutation_m6_write_through_other_service() {
+    assert_caught(
+        AUTH,
+        "reset_password",
+        &[(WRITER, "self.link.logout(1).await?;\n        self.writer")],
+        Rule::MultiMissing,
+    );
+}
+
+/// M7: прежняя форма `PlaceService::create` — запись до открытия транзакции.
+#[test]
+fn tx_atomicity_mutation_m7_write_before_transaction() {
+    assert_caught(
+        "services/place_service.rs",
+        "create",
+        &[
+            (OPEN_TX, ""),
+            ("repo.create_in_tx(&tx,", "repo.create(conn,"),
+            (
+                "audit_repo.insert(",
+                "let tx = conn.transaction().map_err(map_rusqlite)?;\n                audit_repo.insert(",
+            ),
+        ],
+        Rule::OutsideTx,
+    );
+}
+
+#[test]
+fn tx_atomicity_mutation_m8_extra_write_in_exempted_function() {
+    assert_caught(
+        "services/im_moderation_service.rs",
+        "mode_set",
+        &[(
+            "self.mode_get(caller, key).await",
+            "self.mode_enable(caller, key.clone()).await?;\n        self.mode_get(caller, key).await",
+        )],
+        Rule::MultiMismatch,
+    );
+}
+
+#[test]
+fn tx_atomicity_mutation_m9_transaction_split_in_two() {
+    assert_caught(
+        BACKUP,
+        "set_config",
+        &[(
+            "if let Some(schedule) = patch.schedule {",
+            "tx.commit().map_err(map_rusqlite)?;\n                let tx = conn.transaction().map_err(map_rusqlite)?;\n                if let Some(schedule) = patch.schedule {",
+        )],
+        Rule::MultiMissing,
+    );
+}
