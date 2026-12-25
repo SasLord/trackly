@@ -338,8 +338,9 @@ pub async fn seed_supervisor_tasks(
 ) -> Result<(), AppError> {
     writer
         .execute(move |conn| {
+            let tx = conn.transaction().map_err(map_rusqlite)?;
             // db_backup: next_run_at_utc = NULL (не активен пока не задан backup_folder)
-            conn.execute(
+            tx.execute(
                 "INSERT OR IGNORE INTO scheduled_tasks (name, status, next_run_at_utc) \
                  VALUES ('db_backup', 'idle', NULL)",
                 [],
@@ -347,13 +348,14 @@ pub async fn seed_supervisor_tasks(
             .map_err(map_rusqlite)?;
 
             // log_retention: следующий запуск = сейчас (catch-up — фаилит на первом тике)
-            conn.execute(
+            tx.execute(
                 "INSERT OR IGNORE INTO scheduled_tasks (name, status, next_run_at_utc) \
                  VALUES ('log_retention', 'idle', ?1)",
                 params![now],
             )
             .map_err(map_rusqlite)?;
 
+            tx.commit().map_err(map_rusqlite)?;
             Ok(())
         })
         .await

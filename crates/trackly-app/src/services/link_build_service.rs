@@ -613,7 +613,8 @@ impl LinkBuildService {
         let stored = self
             .writer
             .execute(move |conn| {
-                let existing: Option<(i64, String)> = db(conn
+                let tx = db(conn.transaction())?;
+                let existing: Option<(i64, String)> = db(tx
                     .query_row(
                         "SELECT id, sha256 FROM link_builds WHERE version = ?1",
                         [&version],
@@ -631,7 +632,7 @@ impl LinkBuildService {
                     // Та же версия, другое содержимое: пересборка под тем же номером.
                     // Установщик заменяется на месте, id сохраняется — назначения
                     // каналов и закрепления компьютеров продолжают указывать на сборку.
-                    db(conn.execute(
+                    db(tx.execute(
                         "UPDATE link_builds SET sha256 = ?1, size = ?2, file_name = ?3, \
                             descriptor = ?4, signature = ?5, uploaded_at_utc = ?6, \
                             uploaded_by_user_id = ?7 \
@@ -647,17 +648,18 @@ impl LinkBuildService {
                             id
                         ],
                     ))?;
-                    let still_used: i64 = db(conn.query_row(
+                    let still_used: i64 = db(tx.query_row(
                         "SELECT COUNT(*) FROM link_builds WHERE sha256 = ?1",
                         [&old_sha],
                         |r| r.get(0),
                     ))?;
-                    let mut affected: Vec<String> = snapshot(conn)?
+                    let mut affected: Vec<String> = snapshot(&tx)?
                         .into_iter()
                         .filter(|(_, r)| r.2 == Some(id))
                         .map(|(d, _)| d)
                         .collect();
                     affected.sort();
+                    db(tx.commit())?;
                     return Ok(Stored::Replaced {
                         id,
                         orphan_sha: (still_used == 0).then_some(old_sha),
@@ -665,7 +667,7 @@ impl LinkBuildService {
                     });
                 }
                 store.commit_staged(staged, &sha)?;
-                db(conn.execute(
+                db(tx.execute(
                     "INSERT INTO link_builds (version, sha256, size, file_name, descriptor, \
                         signature, uploaded_at_utc, uploaded_by_user_id) \
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -680,7 +682,9 @@ impl LinkBuildService {
                         uploaded_by
                     ],
                 ))?;
-                Ok(Stored::Created(conn.last_insert_rowid()))
+                let id = tx.last_insert_rowid();
+                db(tx.commit())?;
+                Ok(Stored::Created(id))
             })
             .await?;
         let (id, created, replaced, affected_device_ids) = match stored {
@@ -1033,17 +1037,19 @@ impl LinkBuildService {
         let changed = self
             .writer
             .execute(move |conn| {
-                let changed = db(conn.execute(
+                let tx = db(conn.transaction())?;
+                let changed = db(tx.execute(
                     "UPDATE link_devices SET client_version = ?1 \
                       WHERE device_id = ?2 AND (client_version IS NULL OR client_version <> ?1)",
                     params![ver, did],
                 ))?;
                 // Время последней проверки пишется всегда; события от одного
                 // только времени нет.
-                db(conn.execute(
+                db(tx.execute(
                     "UPDATE link_devices SET last_check_utc = ?1 WHERE device_id = ?2",
                     params![now, did],
                 ))?;
+                db(tx.commit())?;
                 Ok(changed)
             })
             .await?;
