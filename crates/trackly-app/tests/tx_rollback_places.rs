@@ -79,7 +79,11 @@ fn assert_rolled_back<T: std::fmt::Debug>(
         format!("{err:?}").contains("boom_audit"),
         "ошибка должна происходить от триггера: {err:?}"
     );
-    assert_eq!(snapshot(ctx), before, "изменение места пережило сбой аудита");
+    assert_eq!(
+        snapshot(ctx),
+        before,
+        "изменение места пережило сбой аудита"
+    );
 }
 
 #[tokio::test]

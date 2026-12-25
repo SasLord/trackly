@@ -13,21 +13,11 @@
 //! it fetches the non-archived `place_full_paths` candidate set and filters in
 //! Rust with `.to_lowercase().contains(...)` (RESEARCH Common Pitfall 2).
 //!
-//! `PlaceRepository`'s mutating methods (`create`/`rename`/`archive`/`unarchive`)
-//! take `&mut Self::Conn` (`&mut rusqlite::Connection`) directly — Plan 04
-//! deliberately did NOT add `_in_tx`-style `&Transaction` variants (see
-//! 39-04-SUMMARY.md's "one query definition per shape" decision). Because
-//! `rusqlite::Transaction` only implements `Deref<Target = Connection>` (no
-//! `DerefMut`), a `&mut Transaction` can never satisfy `&mut Self::Conn` — so
-//! every mutation here calls the repo method directly on the writer closure's
-//! own `&mut Connection` (each call is its own autocommitted SQLite statement,
-//! matching Plan 02/04's port design), then opens a short-lived `conn.transaction()`
-//! purely to insert the `audit_log` row via the shared `SqliteAuditLogRepository`
-//! (mirrors `CartridgeService`/`PrinterService`'s `audit_repo.insert(&tx, AuditEntry
-//! {...})` convention). `move_node`/`delete_hard` (Task 2) are internally atomic
-//! already (Plan 04's `SqlitePlaceRepository` opens its own transaction for the
-//! cycle-check+UPDATE / subtree-stats+DELETE compound operations) — this service
-//! calls them as a single unit, then separately audit-logs the result.
+//! Каждая мутация — одно замыкание писателя и одна транзакция (DBT-02, фаза
+//! 53): чтение «до», изменение места и строка `audit_log` коммитятся вместе.
+//! Методы трейта `PlaceRepository` берут `&mut Connection`, а `Transaction`
+//! даёт только `&Connection`, поэтому сервис зовёт варианты
+//! `SqlitePlaceRepository::*_in_tx` на `&tx`.
 
 use crate::services::group_place::{move_group_in_tx, GroupMoveDeps};
 use crate::services::plural::ru_plural;
@@ -210,11 +200,12 @@ impl PlaceService {
         let row: PlaceRow = self
             .writer
             .execute(move |conn| {
-                let id = match repo.create(conn, &new, now) {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                let id = match repo.create_in_tx(&tx, &new, now) {
                     Ok(id) => id,
                     Err(err) if Self::is_duplicate_name_conflict(&err) => {
                         return Err(Self::duplicate_name_error(
-                            conn,
+                            &tx,
                             &repo,
                             new.parent_id,
                             &new.name,
@@ -222,10 +213,9 @@ impl PlaceService {
                     }
                     Err(other) => return Err(other),
                 };
-                let row = repo.get(conn, id)?;
+                let row = repo.get(&tx, id)?;
 
                 let after_json = Self::to_after_json(&PlaceDto::from(row.clone()))?;
-                let tx = conn.transaction().map_err(map_rusqlite)?;
                 audit_repo.insert(
                     &tx,
                     AuditEntry {
@@ -269,15 +259,16 @@ impl PlaceService {
         let row: PlaceRow = self
             .writer
             .execute(move |conn| {
-                let before = repo.get(conn, id)?;
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                let before = repo.get(&tx, id)?;
                 let before_parent_id = before.parent_id;
                 let before_json = Self::to_after_json(&PlaceDto::from(before))?;
 
-                let row = match repo.rename(conn, id, &name, version, now) {
+                let row = match repo.rename_in_tx(&tx, id, &name, version, now) {
                     Ok(row) => row,
                     Err(err) if Self::is_duplicate_name_conflict(&err) => {
                         return Err(Self::duplicate_name_error(
-                            conn,
+                            &tx,
                             &repo,
                             before_parent_id,
                             &name,
@@ -287,7 +278,6 @@ impl PlaceService {
                 };
 
                 let after_json = Self::to_after_json(&PlaceDto::from(row.clone()))?;
-                let tx = conn.transaction().map_err(map_rusqlite)?;
                 audit_repo.insert(
                     &tx,
                     AuditEntry {
@@ -337,11 +327,12 @@ impl PlaceService {
         let row: PlaceRow = self
             .writer
             .execute(move |conn| {
-                let before = repo.get(conn, id)?;
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                let before = repo.get(&tx, id)?;
                 let before_json = Self::to_after_json(&PlaceDto::from(before))?;
 
-                let row = repo.set_path_variant(
-                    conn,
+                let row = repo.set_path_variant_in_tx(
+                    &tx,
                     id,
                     path_variant_override.as_deref(),
                     version,
@@ -349,7 +340,6 @@ impl PlaceService {
                 )?;
 
                 let after_json = Self::to_after_json(&PlaceDto::from(row.clone()))?;
-                let tx = conn.transaction().map_err(map_rusqlite)?;
                 audit_repo.insert(
                     &tx,
                     AuditEntry {
@@ -395,16 +385,16 @@ impl PlaceService {
         let (row, old_parent_id): (PlaceRow, Option<i64>) = self
             .writer
             .execute(move |conn| {
-                let before = repo.get(conn, id)?;
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                let before = repo.get(&tx, id)?;
                 let old_parent_id = before.parent_id;
                 let before_json = Self::to_after_json(&PlaceDto::from(before))?;
 
-                // Cycle check + UPDATE run atomically inside SqlitePlaceRepository's
-                // own transaction (Pattern 3, Plan 04) — not re-wrapped here.
-                let row = repo.move_node(conn, id, new_parent_id, version, now)?;
+                // Проверка цикла (Pattern 3, Plan 04), UPDATE и аудит — в одной
+                // транзакции (DBT-02).
+                let row = repo.move_node_in_tx(&tx, id, new_parent_id, version, now)?;
 
                 let after_json = Self::to_after_json(&PlaceDto::from(row.clone()))?;
-                let tx = conn.transaction().map_err(map_rusqlite)?;
                 audit_repo.insert(
                     &tx,
                     AuditEntry {
@@ -472,19 +462,19 @@ impl PlaceService {
 
         self.writer
             .execute(move |conn| {
-                let before = repo.get(conn, id)?;
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                let before = repo.get(&tx, id)?;
                 let before_json = Self::to_after_json(&PlaceDto::from(before))?;
 
                 if archived {
-                    repo.archive(conn, id, version, now)?;
+                    repo.archive_in_tx(&tx, id, version, now)?;
                 } else {
-                    repo.unarchive(conn, id, version, now)?;
+                    repo.unarchive_in_tx(&tx, id, version, now)?;
                 }
 
-                let after = repo.get(conn, id)?;
+                let after = repo.get(&tx, id)?;
                 let after_json = Self::to_after_json(&PlaceDto::from(after))?;
 
-                let tx = conn.transaction().map_err(map_rusqlite)?;
                 audit_repo.insert(
                     &tx,
                     AuditEntry {
@@ -563,13 +553,13 @@ impl PlaceService {
         let parent_id: Option<i64> = self
             .writer
             .execute(move |conn| {
-                let before = repo.get(conn, id)?;
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                let before = repo.get(&tx, id)?;
                 let parent_id = before.parent_id;
                 let before_json = Self::to_after_json(&PlaceDto::from(before))?;
 
-                repo.delete_hard(conn, id, version)?;
+                repo.delete_hard_in_tx(&tx, id, version)?;
 
-                let tx = conn.transaction().map_err(map_rusqlite)?;
                 audit_repo.insert(
                     &tx,
                     AuditEntry {

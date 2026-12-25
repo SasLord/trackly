@@ -547,10 +547,18 @@ fn full_path_impl(conn: &Connection, id: i64) -> Result<String, AppError> {
     })
 }
 
-impl PlaceRepository for SqlitePlaceRepository {
-    type Conn = Connection;
-
-    fn create(&self, conn: &mut Self::Conn, new: &PlaceNew, now_utc: i64) -> Result<i64, AppError> {
+// Варианты мутаций на чужом соединении (DBT-02, фаза 53): своей транзакции не
+// открывают, поэтому вызывающий объединяет изменение места с записью аудита в
+// одну `Transaction` (она разыменовывается в `&Connection`). `move_node_in_tx` и
+// `delete_hard_in_tx` обязаны вызываться ВНУТРИ транзакции: проверка и запись
+// в них — несколько операторов.
+impl SqlitePlaceRepository {
+    pub fn create_in_tx(
+        &self,
+        conn: &Connection,
+        new: &PlaceNew,
+        now_utc: i64,
+    ) -> Result<i64, AppError> {
         conn.execute(
             "INSERT INTO places \
              (parent_id, kind, name, level, is_storage, sort_order, notes, \
@@ -570,6 +578,209 @@ impl PlaceRepository for SqlitePlaceRepository {
         .map_err(map_rusqlite)?;
 
         Ok(conn.last_insert_rowid())
+    }
+
+    pub fn rename_in_tx(
+        &self,
+        conn: &Connection,
+        id: i64,
+        name: &str,
+        version: i64,
+        now_utc: i64,
+    ) -> Result<PlaceRow, AppError> {
+        let affected = conn
+            .execute(
+                "UPDATE places SET name = ?1, updated_at_utc = ?2, version = version + 1 \
+                 WHERE id = ?3 AND version = ?4 AND deleted_at_utc IS NULL",
+                rusqlite::params![name, now_utc, id, version],
+            )
+            .map_err(map_rusqlite)?;
+
+        if affected == 0 {
+            return Err(resolve_cas_failure(conn, id, version));
+        }
+
+        get_impl(conn, id)
+    }
+
+    pub fn set_path_variant_in_tx(
+        &self,
+        conn: &Connection,
+        id: i64,
+        path_variant_override: Option<&str>,
+        version: i64,
+        now_utc: i64,
+    ) -> Result<PlaceRow, AppError> {
+        let affected = conn
+            .execute(
+                "UPDATE places SET path_variant_override = ?1, updated_at_utc = ?2, \
+                 version = version + 1 \
+                 WHERE id = ?3 AND version = ?4 AND deleted_at_utc IS NULL",
+                rusqlite::params![path_variant_override, now_utc, id, version],
+            )
+            .map_err(map_rusqlite)?;
+
+        if affected == 0 {
+            return Err(resolve_cas_failure(conn, id, version));
+        }
+
+        get_impl(conn, id)
+    }
+
+    pub fn move_node_in_tx(
+        &self,
+        conn: &Connection,
+        id: i64,
+        new_parent_id: Option<i64>,
+        version: i64,
+        now_utc: i64,
+    ) -> Result<PlaceRow, AppError> {
+        // Pattern 3 (39-RESEARCH.md): cycle check runs FIRST, inside the same
+        // transaction as the UPDATE below. Moving to root (`None`) can never
+        // create a cycle, so the check only runs for `Some(new_parent_id)`.
+        if let Some(np) = new_parent_id {
+            let is_cycle: i64 = conn
+                .query_row(
+                    "WITH RECURSIVE ancestors(id) AS (
+                        SELECT parent_id FROM places WHERE id = ?1
+                        UNION ALL
+                        SELECT p.parent_id FROM places p
+                        JOIN ancestors a ON p.id = a.id
+                        WHERE p.parent_id IS NOT NULL
+                     )
+                     SELECT EXISTS(
+                       SELECT 1 WHERE ?1 = ?2
+                       UNION ALL
+                       SELECT 1 FROM ancestors WHERE id = ?2
+                     )",
+                    rusqlite::params![np, id],
+                    |r| r.get(0),
+                )
+                .map_err(map_rusqlite)?;
+
+            if is_cycle != 0 {
+                return Err(AppError::Validation {
+                    field: "parent_id".to_string(),
+                    message:
+                        "Нельзя переместить место внутрь самого себя или своего вложенного места."
+                            .to_string(),
+                });
+            }
+        }
+
+        let affected = conn
+            .execute(
+                "UPDATE places SET parent_id = ?1, updated_at_utc = ?2, version = version + 1 \
+                 WHERE id = ?3 AND version = ?4 AND deleted_at_utc IS NULL",
+                rusqlite::params![new_parent_id, now_utc, id, version],
+            )
+            .map_err(map_rusqlite)?;
+
+        if affected == 0 {
+            return Err(resolve_cas_failure(conn, id, version));
+        }
+
+        get_impl(conn, id)
+    }
+
+    pub fn archive_in_tx(
+        &self,
+        conn: &Connection,
+        id: i64,
+        version: i64,
+        now_utc: i64,
+    ) -> Result<(), AppError> {
+        let affected = conn
+            .execute(
+                "UPDATE places SET archived_at_utc = ?1, updated_at_utc = ?1, version = version + 1 \
+                 WHERE id = ?2 AND version = ?3 AND deleted_at_utc IS NULL",
+                rusqlite::params![now_utc, id, version],
+            )
+            .map_err(map_rusqlite)?;
+
+        if affected == 0 {
+            return Err(resolve_cas_failure(conn, id, version));
+        }
+        Ok(())
+    }
+
+    pub fn unarchive_in_tx(
+        &self,
+        conn: &Connection,
+        id: i64,
+        version: i64,
+        now_utc: i64,
+    ) -> Result<(), AppError> {
+        let affected = conn
+            .execute(
+                "UPDATE places SET archived_at_utc = NULL, updated_at_utc = ?1, version = version + 1 \
+                 WHERE id = ?2 AND version = ?3 AND deleted_at_utc IS NULL",
+                rusqlite::params![now_utc, id, version],
+            )
+            .map_err(map_rusqlite)?;
+
+        if affected == 0 {
+            return Err(resolve_cas_failure(conn, id, version));
+        }
+        Ok(())
+    }
+
+    pub fn delete_hard_in_tx(
+        &self,
+        conn: &Connection,
+        id: i64,
+        version: i64,
+    ) -> Result<(), AppError> {
+        // D-14 (literal, not negotiable): no cascade, no auto-reparenting.
+        // Pattern 2 subtree-stats runs first; any non-zero count blocks the
+        // delete with exact counts (not a generic refusal). `ON DELETE
+        // RESTRICT` FKs (Plan 01) are defense-in-depth behind this check
+        // (T-39-04-02).
+        let stats = subtree_stats_impl(conn, id)?;
+        // `nested_places` уже считает ВСЕХ потомков, включая прямых детей:
+        // прибавлять к нему `direct_children` — значит посчитать их дважды.
+        // Сервисный слой (D-14, `build_delete_blocked_message`) тоже берёт `nested_places`.
+        // CR-01: `referencing_act_count` тоже блокирует удаление — D-16 замораживает
+        // ссылку акта на место даже после того, как все устройства уехали, так что
+        // место с нулевыми остальными счётчиками всё ещё может быть undeletable.
+        // BLOCKER-1 (аудит вехи v1.4, 2026-09-17): та же форма дефекта для
+        // `place_movements.from_place_id`/`to_place_id` (V040, `ON DELETE
+        // RESTRICT`) — без этого слагаемого предполётная проверка считает
+        // место безопасным для удаления, а реальный DELETE падает на FK.
+        let total = stats.nested_places
+            + stats.device_count
+            + stats.cartridge_count
+            + stats.referencing_act_count
+            + stats.referencing_movement_count;
+        if total > 0 {
+            return Err(AppError::Conflict {
+                reason: format!(
+                    "Нельзя удалить место: содержит {} вложенных мест, {} устройств, {} картриджей, {} актов, {} перемещений.",
+                    stats.nested_places, stats.device_count, stats.cartridge_count, stats.referencing_act_count, stats.referencing_movement_count,
+                ),
+            });
+        }
+
+        let affected = conn
+            .execute(
+                "DELETE FROM places WHERE id = ?1 AND version = ?2",
+                rusqlite::params![id, version],
+            )
+            .map_err(map_place_delete_error)?;
+
+        if affected == 0 {
+            return Err(resolve_cas_failure(conn, id, version));
+        }
+
+        Ok(())
+    }
+}
+
+impl PlaceRepository for SqlitePlaceRepository {
+    type Conn = Connection;
+
+    fn create(&self, conn: &mut Self::Conn, new: &PlaceNew, now_utc: i64) -> Result<i64, AppError> {
+        self.create_in_tx(conn, new, now_utc)
     }
 
     fn get(&self, conn: &Self::Conn, id: i64) -> Result<PlaceRow, AppError> {
@@ -619,19 +830,7 @@ impl PlaceRepository for SqlitePlaceRepository {
         version: i64,
         now_utc: i64,
     ) -> Result<PlaceRow, AppError> {
-        let affected = conn
-            .execute(
-                "UPDATE places SET name = ?1, updated_at_utc = ?2, version = version + 1 \
-                 WHERE id = ?3 AND version = ?4 AND deleted_at_utc IS NULL",
-                rusqlite::params![name, now_utc, id, version],
-            )
-            .map_err(map_rusqlite)?;
-
-        if affected == 0 {
-            return Err(resolve_cas_failure(conn, id, version));
-        }
-
-        get_impl(conn, id)
+        self.rename_in_tx(conn, id, name, version, now_utc)
     }
 
     fn set_path_variant(
@@ -642,20 +841,7 @@ impl PlaceRepository for SqlitePlaceRepository {
         version: i64,
         now_utc: i64,
     ) -> Result<PlaceRow, AppError> {
-        let affected = conn
-            .execute(
-                "UPDATE places SET path_variant_override = ?1, updated_at_utc = ?2, \
-                 version = version + 1 \
-                 WHERE id = ?3 AND version = ?4 AND deleted_at_utc IS NULL",
-                rusqlite::params![path_variant_override, now_utc, id, version],
-            )
-            .map_err(map_rusqlite)?;
-
-        if affected == 0 {
-            return Err(resolve_cas_failure(conn, id, version));
-        }
-
-        get_impl(conn, id)
+        self.set_path_variant_in_tx(conn, id, path_variant_override, version, now_utc)
     }
 
     fn move_node(
@@ -667,53 +853,7 @@ impl PlaceRepository for SqlitePlaceRepository {
         now_utc: i64,
     ) -> Result<PlaceRow, AppError> {
         let tx = conn.transaction().map_err(map_rusqlite)?;
-
-        // Pattern 3 (39-RESEARCH.md): cycle check runs FIRST, inside the same
-        // transaction as the UPDATE below. Moving to root (`None`) can never
-        // create a cycle, so the check only runs for `Some(new_parent_id)`.
-        if let Some(np) = new_parent_id {
-            let is_cycle: i64 = tx
-                .query_row(
-                    "WITH RECURSIVE ancestors(id) AS (
-                        SELECT parent_id FROM places WHERE id = ?1
-                        UNION ALL
-                        SELECT p.parent_id FROM places p
-                        JOIN ancestors a ON p.id = a.id
-                        WHERE p.parent_id IS NOT NULL
-                     )
-                     SELECT EXISTS(
-                       SELECT 1 WHERE ?1 = ?2
-                       UNION ALL
-                       SELECT 1 FROM ancestors WHERE id = ?2
-                     )",
-                    rusqlite::params![np, id],
-                    |r| r.get(0),
-                )
-                .map_err(map_rusqlite)?;
-
-            if is_cycle != 0 {
-                return Err(AppError::Validation {
-                    field: "parent_id".to_string(),
-                    message:
-                        "Нельзя переместить место внутрь самого себя или своего вложенного места."
-                            .to_string(),
-                });
-            }
-        }
-
-        let affected = tx
-            .execute(
-                "UPDATE places SET parent_id = ?1, updated_at_utc = ?2, version = version + 1 \
-                 WHERE id = ?3 AND version = ?4 AND deleted_at_utc IS NULL",
-                rusqlite::params![new_parent_id, now_utc, id, version],
-            )
-            .map_err(map_rusqlite)?;
-
-        if affected == 0 {
-            return Err(resolve_cas_failure(&tx, id, version));
-        }
-
-        let row = get_impl(&tx, id)?;
+        let row = self.move_node_in_tx(&tx, id, new_parent_id, version, now_utc)?;
         tx.commit().map_err(map_rusqlite)?;
         Ok(row)
     }
@@ -725,18 +865,7 @@ impl PlaceRepository for SqlitePlaceRepository {
         version: i64,
         now_utc: i64,
     ) -> Result<(), AppError> {
-        let affected = conn
-            .execute(
-                "UPDATE places SET archived_at_utc = ?1, updated_at_utc = ?1, version = version + 1 \
-                 WHERE id = ?2 AND version = ?3 AND deleted_at_utc IS NULL",
-                rusqlite::params![now_utc, id, version],
-            )
-            .map_err(map_rusqlite)?;
-
-        if affected == 0 {
-            return Err(resolve_cas_failure(conn, id, version));
-        }
-        Ok(())
+        self.archive_in_tx(conn, id, version, now_utc)
     }
 
     fn unarchive(
@@ -746,64 +875,12 @@ impl PlaceRepository for SqlitePlaceRepository {
         version: i64,
         now_utc: i64,
     ) -> Result<(), AppError> {
-        let affected = conn
-            .execute(
-                "UPDATE places SET archived_at_utc = NULL, updated_at_utc = ?1, version = version + 1 \
-                 WHERE id = ?2 AND version = ?3 AND deleted_at_utc IS NULL",
-                rusqlite::params![now_utc, id, version],
-            )
-            .map_err(map_rusqlite)?;
-
-        if affected == 0 {
-            return Err(resolve_cas_failure(conn, id, version));
-        }
-        Ok(())
+        self.unarchive_in_tx(conn, id, version, now_utc)
     }
 
     fn delete_hard(&self, conn: &mut Self::Conn, id: i64, version: i64) -> Result<(), AppError> {
         let tx = conn.transaction().map_err(map_rusqlite)?;
-
-        // D-14 (literal, not negotiable): no cascade, no auto-reparenting.
-        // Pattern 2 subtree-stats runs first; any non-zero count blocks the
-        // delete with exact counts (not a generic refusal). `ON DELETE
-        // RESTRICT` FKs (Plan 01) are defense-in-depth behind this check
-        // (T-39-04-02).
-        let stats = subtree_stats_impl(&tx, id)?;
-        // `nested_places` уже считает ВСЕХ потомков, включая прямых детей:
-        // прибавлять к нему `direct_children` — значит посчитать их дважды.
-        // Сервисный слой (D-14, `build_delete_blocked_message`) тоже берёт `nested_places`.
-        // CR-01: `referencing_act_count` тоже блокирует удаление — D-16 замораживает
-        // ссылку акта на место даже после того, как все устройства уехали, так что
-        // место с нулевыми остальными счётчиками всё ещё может быть undeletable.
-        // BLOCKER-1 (аудит вехи v1.4, 2026-09-17): та же форма дефекта для
-        // `place_movements.from_place_id`/`to_place_id` (V040, `ON DELETE
-        // RESTRICT`) — без этого слагаемого предполётная проверка считает
-        // место безопасным для удаления, а реальный DELETE падает на FK.
-        let total = stats.nested_places
-            + stats.device_count
-            + stats.cartridge_count
-            + stats.referencing_act_count
-            + stats.referencing_movement_count;
-        if total > 0 {
-            return Err(AppError::Conflict {
-                reason: format!(
-                    "Нельзя удалить место: содержит {} вложенных мест, {} устройств, {} картриджей, {} актов, {} перемещений.",
-                    stats.nested_places, stats.device_count, stats.cartridge_count, stats.referencing_act_count, stats.referencing_movement_count,
-                ),
-            });
-        }
-
-        let affected = tx
-            .execute(
-                "DELETE FROM places WHERE id = ?1 AND version = ?2",
-                rusqlite::params![id, version],
-            )
-            .map_err(map_place_delete_error)?;
-
-        if affected == 0 {
-            return Err(resolve_cas_failure(&tx, id, version));
-        }
-
+        self.delete_hard_in_tx(&tx, id, version)?;
         tx.commit().map_err(map_rusqlite)?;
         Ok(())
     }
