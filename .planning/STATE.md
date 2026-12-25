@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v1.5
 milestone_name: Trackly Link — клиент и Чат
 status: executing
-last_updated: "2026-12-23T00:00:00.000Z"
-last_activity: "2026-12-23 -- Phase 52 plan 51 complete (рубеж после D-25 зелёный)"
+last_updated: "2026-12-25T00:00:00.000Z"
+last_activity: "2026-12-25 -- Phase 52 plan 36 complete (закрытие фазы, ждёт verify)"
 progress:
   total_phases: 12
   completed_phases: 11
   total_plans: 299
-  completed_plans: 295
-  percent: 92
+  completed_plans: 298
+  percent: 99
 ---
 
 # Project State
@@ -24,9 +24,11 @@ See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 
 ## Current Position
 
-Plan: 49 of 52 (выполнены 52-01, 52-02, 52-03, 52-04, 52-05, 52-06, 52-07, 52-08, 52-09, 52-10, 52-11, 52-12, 52-13, 52-14, 52-15, 52-16, 52-17, 52-18, 52-19, 52-20, 52-21, 52-22, 52-23, 52-24, 52-25, 52-26, 52-27, 52-28, 52-29, 52-30, 52-31, 52-32, 52-37, 52-39, 52-40, 52-41, 52-42, 52-43, 52-44, 52-45, 52-46, 52-52, 52-47, 52-48, 52-49, 52-50, 52-51, 52-33)
-Status: Ждёт живой проверки (52-34/52-35 — человек; сборки готовы: Trackly 1.5.0-phase52 черновик, Link 0.0.12)
-Last activity: 2026-12-23 -- Phase 52 plan 51 complete (рубеж после D-25 зелёный: passed 4402, failed 0, ignored 10; до релиза — cargo-deny, см. deferred-items)
+Plan: 52 of 52 (выполнены все: 52-01, 52-02, 52-03, 52-04, 52-05, 52-06, 52-07, 52-08, 52-09, 52-10, 52-11, 52-12, 52-13, 52-14, 52-15, 52-16, 52-17, 52-18, 52-19, 52-20, 52-21, 52-22, 52-23, 52-24, 52-25, 52-26, 52-27, 52-28, 52-29, 52-30, 52-31, 52-32, 52-33, 52-34, 52-35, 52-36, 52-37, 52-38, 52-39, 52-40, 52-41, 52-42, 52-43, 52-44, 52-45, 52-46, 52-47, 52-48, 52-49, 52-50, 52-51, 52-52; последними — 52-34, 52-35, 52-36)
+Status: Все планы фазы 52 выполнены; живая проверка пройдена («Весь чек-лист пройден», дефектов нет); ждёт /gsd-verify-work 52. Сборки: Trackly 1.5.0-phase52 (черновик, тега нет), Link 0.0.13 (следующий номер Link ≥ 0.0.14)
+Last activity: 2026-12-25 -- Phase 52 plan 36 complete (закрытие: Complete ADM-03…06, LNK-03/05/13, DST-01…03/05/06, CHT-07…11; DST-04 Partial, LNK-11 и UPD-04 Pending; ADR 0004 Accepted; VALIDATION nyquist_compliant true)
+Last activity (prev-35): 2026-12-25 -- Phase 52 plans 34, 35 complete (живая проверка блоков A и B пройдена; U-1, U-2 исправлены в 0cd94b82)
+Last activity (prev-51): 2026-12-23 -- Phase 52 plan 51 complete (рубеж после D-25 зелёный: passed 4402, failed 0, ignored 10; до релиза — cargo-deny, см. deferred-items)
 Last activity (prev-50): 2026-12-23 -- Phase 52 plan 50 complete (в чек-лист добавлены B-27…B-36, в карту валидации 24 строки; живая проверка не выполнялась)
 Last activity (prev-49): 2026-12-23 -- Phase 52 plan 49 complete (вкладка «Расследование» и чужая лента в Link; гейты зелёные; живая проверка не выполнялась)
 Last activity (prev-48): 2026-12-23 -- Phase 52 plan 48 complete (вкладка «Комнаты» и выбор Автора в Link; гейты зелёные; живая проверка не выполнялась)
@@ -1362,6 +1364,9 @@ Recent decisions affecting current work:
 - [Quick 261121-heg]: NEW-6 — сотрудник не видит вложений устройства в v1.4: employee_can_read_device = false осознанно (D-27 41.3 остаётся в силе, 41.6 вложения не открывала); открытие — только отдельным решением.
 - [Phase 52]: 52-41: канал Link — отдельный ключ режима (устройство, запуск, пользователь) и via=link (V074); подпись «ФИО (Link)» строится на сервере; close_link_modes(device_id, keep) — для транспорта 52-42, который строит ключ только из аутентифицированного пользователя
 - [Phase 52]: 52-42: ключ режима Link строится только из серверного сеанса (mod_key); переподключение того же запуска режим не выключает; клиент 52-43 обязан слать x-trackly-link-instance при каждом входе и не сохранять cookie между запусками
+- [Phase 52]: 52-36: DST-04 Partial — macOS verified (A-13), Linux перенесён долгом (D-23); LNK-11 Pending
+- [Phase 52]: 52-36: UPD-04 Pending — A-23 снят пользователем 2026-12-23, живьём не проверен; UPD-01/05/06 остаются Complete по Фазе 45
+- [Phase 52]: 52-36: ADR 0004 Accepted — RDS (A-12) и GPO (A-01…A-08) пройдены, DST-06 закрыт
 
 ### Pending Todos
 
@@ -1608,9 +1613,9 @@ Nyquist-покрытия; тройное дублирование предика
 
 ## Session Continuity
 
-Last session: 2026-12-22T05:09:59.139Z
-Stopped at: Completed 52-31-PLAN.md
-Resume file: .planning/phases/52-uat-windows/52-UI-SPEC.md
+Last session: 2026-12-25T00:00:00.000Z
+Stopped at: Completed 52-36-PLAN.md
+Resume file: None (следующий шаг — /gsd-verify-work 52)
 
 None
 
