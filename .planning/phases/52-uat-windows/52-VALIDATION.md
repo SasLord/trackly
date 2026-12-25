@@ -41,24 +41,24 @@ created: 2026-12-19
 
 | Req ID | Behavior | Test Type | Automated Command | File Exists? |
 |--------|----------|-----------|-------------------|-------------|
-| ADM-04 | режим выключен → чтение чужого = `InvestigationOff` (409), включён → читает; админ без режима по-прежнему не читает | integration | `cargo test -p trackly-app --test app_server -- chatmod_mode` | ❌ Wave 0 (`tests/chatmod_mode.rs`) |
-| ADM-04 | таймаут 1 ч / выход / потеря роли / рестарт → `mode_off` с причиной, парность в журнале | integration (часы подменяемы `Clock`) | `… -- chatmod_mode_pairing` | ❌ Wave 0 |
-| ADM-04 | просмотр не двигает `last_read_seq`, `im_read_advances`, не виден в `message_info` | integration | `… -- chatmod_no_read_effect` | ❌ Wave 0 |
-| ADM-04 | журнал: «Открыть беседу» = одна запись, история/догрузка — ноль | integration | `… -- chatmod_log_counts` | ❌ Wave 0 |
-| ADM-03 | «Показать» без режима → отказ; с режимом → текст из снимка и вложения, запись журнала | integration | `… -- chatmod_deleted_show` | ❌ Wave 0 |
-| ADM-03 | стирание: тело/версии/вложения/blob, копия-пересылка нетронута, цитата `deleted`, журнал без текста | integration + `app_attachments` | `… -- chatmod_purge` | ❌ Wave 0 |
-| ADM-03 | доставка: онлайн-член получает `im_changed`; офлайн-курсор получает `purged` в дельте; reload-страница без надгробия; вышедший не видит снимка | integration (`im_support`, настоящий WS) | `… -- chatmod_purge_delivery` | ❌ Wave 0 |
-| ADM-03 | удаление чужого (D-12): архивная комната, диалог с отключённым; `deleted_by≠author` | integration | `… -- chatmod_admin_delete` | ❌ Wave 0 |
-| ADM-05 | история правок: дедупликация по `edited_at_utc`, вложения версий, «Убрано при правке» | integration | `… -- chatmod_revisions` | ❌ Wave 0 |
-| ADM-06 | assign Author: неучастник — две строки, прежний остаётся участником, исключены system/отключённые | integration | `… -- chatmod_author_assign` | ❌ Wave 0 |
-| ADM-06 | archive/unarchive, обязательный Автор без активного Автора, гонка → «нужен Автор» | integration | `… -- chatmod_room_archive` | ❌ Wave 0 |
-| D-08 | `UPDATE/DELETE im_moderation_log` → ABORT; мутация «снять триггер» краснит тест | infra | `cargo test -p trackly-infra --test infra_tests -- im_moderation` | ❌ Wave 0 |
-| все | роли: без сессии 401, Manager/Employee 403, Admin 200; Tauri-путь | `app_auth` | `cargo test -p trackly-app --test app_auth -- role_endpoint_matrix` | ✅ расширить |
-| все | паритет команд/маршрутов, `chatmod_*` не проходит Link-прокси | `app_gates` | `cargo test -p trackly-app --test app_gates -- http_route_parity` / `cargo test -p link-app api_name` | ✅ расширить |
-| все | инвентари `im_changed`/`im_caller_active` охватывают новый файл | `app_gates` | `cargo test -p trackly-app --test app_gates -- im_changed_gate im_caller_active_gate` | ✅ расширить |
-| D-18 | каждая «take»-позиция долга | по месту (UI-гейты, `app_server`) | см. F6 | частично ✅ |
-| D-24 | нагрузка 300 подключений / 50k | `#[ignore]` | `cargo test -p trackly-app --test chatmod_load --release -- --ignored --nocapture` | ❌ Wave 0 |
-| SC-4 | живая UAT | manual-only (Windows/RDS/macOS) | чек-лист `52-UAT-CHECKLIST.md` | ❌ создаётся в фазе |
+| ADM-04 | режим выключен → чтение чужого = `InvestigationOff` (409), включён → читает; админ без режима по-прежнему не читает | integration | `cargo test -p trackly-app --test app_server -- chatmod_mode` | ✅ `tests/chatmod_mode.rs` |
+| ADM-04 | таймаут 1 ч / выход / потеря роли / рестарт → `mode_off` с причиной, парность в журнале | integration (часы подменяемы `Clock`) | `… -- chatmod_mode_pairing` | ✅ `tests/chatmod_mode_pairing.rs` |
+| ADM-04 | просмотр не двигает `last_read_seq`, `im_read_advances`, не виден в `message_info` | integration | `… -- chatmod_no_read_effect` | ✅ `tests/chatmod_no_read_effect.rs` |
+| ADM-04 | журнал: «Открыть беседу» = одна запись, история/догрузка — ноль | integration | `… -- chatmod_log_counts` | ✅ `tests/chatmod_log_counts.rs` |
+| ADM-03 | «Показать» без режима → отказ; с режимом → текст из снимка и вложения, запись журнала | integration | `… -- chatmod_deleted_show` | ✅ `tests/chatmod_deleted_show.rs` |
+| ADM-03 | стирание: тело/версии/вложения/blob, копия-пересылка нетронута, цитата `deleted`, журнал без текста | integration + `app_attachments` | `… -- chatmod_purge` | ✅ `tests/chatmod_purge.rs` |
+| ADM-03 | доставка: онлайн-член получает `im_changed`; офлайн-курсор получает `purged` в дельте; reload-страница без надгробия; вышедший не видит снимка | integration (`im_support`, настоящий WS) | `… -- chatmod_purge_delivery` | ✅ `tests/chatmod_purge_delivery.rs` |
+| ADM-03 | удаление чужого (D-12): архивная комната, диалог с отключённым; `deleted_by≠author` | integration | `… -- chatmod_admin_delete` | ✅ `tests/chatmod_admin_delete.rs` |
+| ADM-05 | история правок: дедупликация по `edited_at_utc`, вложения версий, «Убрано при правке» | integration | `… -- chatmod_revisions` | ✅ `tests/chatmod_revisions.rs` |
+| ADM-06 | assign Author: неучастник — две строки, прежний остаётся участником, исключены system/отключённые | integration | `… -- chatmod_author_assign` | ✅ `tests/chatmod_author_assign.rs` |
+| ADM-06 | archive/unarchive, обязательный Автор без активного Автора, гонка → «нужен Автор» | integration | `… -- chatmod_room_archive` | ✅ `tests/chatmod_room_archive.rs` |
+| D-08 | `UPDATE/DELETE im_moderation_log` → ABORT; мутация «снять триггер» краснит тест | infra | `cargo test -p trackly-infra --test infra_tests -- im_moderation` | ✅ `trackly-infra/tests/im_moderation_migration.rs` (`v072_log_is_append_only`) |
+| все | роли: без сессии 401, Manager/Employee 403, Admin 200; Tauri-путь | `app_auth` | `cargo test -p trackly-app --test app_auth -- role_endpoint_matrix` | ✅ расширено |
+| все | паритет команд/маршрутов, `chatmod_*` не проходит Link-прокси | `app_gates` | `cargo test -p trackly-app --test app_gates -- http_route_parity` / `cargo test -p link-app api_name` | ✅ расширено |
+| все | инвентари `im_changed`/`im_caller_active` охватывают новый файл | `app_gates` | `cargo test -p trackly-app --test app_gates -- im_changed_gate im_caller_active_gate` | ✅ расширено |
+| D-18 | каждая «take»-позиция долга | по месту (UI-гейты, `app_server`) | см. F6 | ✅ (`52-DEBT-DISPOSITION.md`) |
+| D-24 | нагрузка 300 подключений / 50k | `#[ignore]` | `cargo test -p trackly-app --test chatmod_load --release -- --ignored --nocapture` | ✅ `tests/chatmod_load.rs` (`52-LOAD-RESULT.md`) |
+| SC-4 | живая UAT | manual-only (Windows/RDS/macOS) | чек-лист `52-UAT-CHECKLIST.md` | ✅ `52-UAT-CHECKLIST.md` (UAT 9/9, `52-UAT-RESULTS.md`) |
 
 ---
 
@@ -256,3 +256,13 @@ created: 2026-12-19
 - Живая проверка: `.planning/phases/52-uat-windows/52-UAT-RESULTS.md`, чек-лист `52-UAT-CHECKLIST.md`
 - Долг: `.planning/phases/52-uat-windows/52-DEBT-DISPOSITION.md`, раздел «Фаза 52: итог долга» в `.planning/v1.5-MILESTONE-AUDIT.md`
 - Сборки: `.planning/phases/52-uat-windows/52-BUILDS.md` (Trackly 1.5.0-phase52, черновик без тега; Link 0.0.13, следующий номер ≥ 0.0.14)
+
+## Validation Audit 2026-12-25
+
+| Metric | Count |
+|--------|-------|
+| Gaps found | 0 |
+| Resolved | 0 |
+| Escalated | 0 |
+
+Повторный аудит `/gsd-validate-phase 52` (состояние A). Все 18 строк «Requirement → Test Map» сопоставлены с существующими тестами (14 файлов `crates/trackly-app/tests/chatmod_*.rs`, `trackly-infra/tests/im_moderation_*.rs`, расширенные `app_auth`/`app_gates`); колонка «File Exists?» обновлена — до аудита она оставалась в состоянии планирования («❌ Wave 0»). После рубежа `52-BOUNDARY-RUN.md` (passed 4402, failed 0) в код попал один коммит 0cd94b82 — только фронтенд (Link/Trackly «Расследование»), закреплён гейтами `check-chat-moderation` (selftest 78 мутантов) и `check-link-moderation` (selftest 54 мутанта); оба перепрогнаны при аудите — PASS. Ручная проверка — только SC-4 (живая UAT, пройдена 9/9). `nyquist_compliant: true` подтверждён.
