@@ -201,7 +201,7 @@ impl PlaceService {
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
-                let id = match repo.create_in_tx(&tx, &new, now) {
+                let id = match repo.create_place_in_tx(&tx, &new, now) {
                     Ok(id) => id,
                     Err(err) if Self::is_duplicate_name_conflict(&err) => {
                         return Err(Self::duplicate_name_error(

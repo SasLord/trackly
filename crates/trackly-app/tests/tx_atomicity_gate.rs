@@ -1148,7 +1148,7 @@ fn tx_atomicity_mutation_m7_write_before_transaction() {
         "create",
         &[
             (OPEN_TX, ""),
-            ("repo.create_in_tx(&tx,", "repo.create(conn,"),
+            ("repo.create_place_in_tx(&tx,", "repo.create(conn,"),
             (
                 "audit_repo.insert(",
                 "let tx = conn.transaction().map_err(map_rusqlite)?;\n                audit_repo.insert(",

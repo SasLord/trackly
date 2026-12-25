@@ -553,7 +553,7 @@ fn full_path_impl(conn: &Connection, id: i64) -> Result<String, AppError> {
 // `delete_hard_in_tx` обязаны вызываться ВНУТРИ транзакции: проверка и запись
 // в них — несколько операторов.
 impl SqlitePlaceRepository {
-    pub fn create_in_tx(
+    pub fn create_place_in_tx(
         &self,
         conn: &Connection,
         new: &PlaceNew,
@@ -780,7 +780,7 @@ impl PlaceRepository for SqlitePlaceRepository {
     type Conn = Connection;
 
     fn create(&self, conn: &mut Self::Conn, new: &PlaceNew, now_utc: i64) -> Result<i64, AppError> {
-        self.create_in_tx(conn, new, now_utc)
+        self.create_place_in_tx(conn, new, now_utc)
     }
 
     fn get(&self, conn: &Self::Conn, id: i64) -> Result<PlaceRow, AppError> {
