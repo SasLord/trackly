@@ -28,11 +28,37 @@
 //! 7. Self-test branch: print diagnostics, drop AppCtx (which cancels shutdown + drops log_guard), exit 0.
 //! 8. Normal branch: stub message (Plan 05/Phase 2 wires Tauri Builder).
 
+use std::time::Duration;
 use tauri::{Emitter, Manager};
 use trackly_app::context::AppCtx;
 use trackly_app::services::run_supervisor;
 use trackly_app::webview_env;
 use trackly_infra::Paths;
+
+/// Верхняя граница ожидания начатых запросов и очереди писателя на выходе (D-15).
+const EXIT_DRAIN_CEILING: Duration = Duration::from_secs(15);
+
+/// Остановить приём новых запросов и дождаться начатых и очереди писателя.
+///
+/// Без этого `std::process::exit` после цикла событий обрывает запрос между
+/// коммитом и ответом клиенту и теряет ещё не выполненные задания писателя.
+async fn drain_before_exit(ctx: &AppCtx) {
+    ctx.shutdown.cancel();
+    ctx.request_tracker.close();
+    let drained = tokio::time::timeout(EXIT_DRAIN_CEILING, async {
+        ctx.request_tracker.wait().await;
+        ctx.writer.drain().await
+    })
+    .await;
+    match drained {
+        Ok(Ok(())) => tracing::info!("exit: requests and writer queue drained"),
+        Ok(Err(e)) => tracing::warn!("exit: writer drain failed: {e}"),
+        Err(_elapsed) => tracing::warn!(
+            "exit: drain did not finish in {}s, exiting anyway",
+            EXIT_DRAIN_CEILING.as_secs()
+        ),
+    }
+}
 
 fn main() -> anyhow::Result<()> {
     // Step 1: resolve all paths from current_exe().
@@ -196,9 +222,11 @@ fn main() -> anyhow::Result<()> {
         // Arc-based/Clone, so this is a cheap handle clone, not a duplicate
         // channel).
         let ws_broadcast = ctx.ws_broadcast.clone();
+        let exit_ctx = ctx.clone();
+        let runtime = tokio::runtime::Handle::current();
 
         let builder = trackly_app::specta_export::builder();
-        tauri::Builder::default()
+        let app = tauri::Builder::default()
             .plugin(tauri_plugin_single_instance::init(|_app, _args, _cwd| {
                 tracing::info!("single-instance: second launch ignored");
             }))
@@ -301,8 +329,16 @@ fn main() -> anyhow::Result<()> {
 
                 Ok(())
             })
-            .run(tauri::generate_context!())
+            .build(tauri::generate_context!())
             .expect("tauri runtime failed");
+
+        // D-15: закрытие окна, Cmd+Q и `request_restart` (app_restart) приходят
+        // сюда событием `Exit`; после возврата из обработчика процесс завершается.
+        app.run(move |_app, event| {
+            if let tauri::RunEvent::Exit = event {
+                tokio::task::block_in_place(|| runtime.block_on(drain_before_exit(&exit_ctx)));
+            }
+        });
         Ok::<(), anyhow::Error>(())
     })?;
 

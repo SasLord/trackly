@@ -105,8 +105,20 @@ impl WriterHandle {
     }
 
     /// Дождаться выполнения всех заданий, поставленных в очередь до этого вызова.
+    ///
+    /// Ставит пустое задание в ту же FIFO-очередь и ждёт его. `send_timeout`
+    /// намеренно не действует: на выходе из приложения полная очередь — повод
+    /// подождать, а не `WriteQueueBusy`. Верхнюю границу задаёт вызывающий.
     pub async fn drain(&self) -> Result<(), AppError> {
-        Ok(())
+        let (reply_tx, reply_rx) = oneshot::channel();
+        let job: BoxedJob = Box::new(move |_conn| {
+            let _ = reply_tx.send(());
+        });
+        self.tx
+            .send(job)
+            .await
+            .map_err(|_| AppError::WriteQueueBusy)?;
+        reply_rx.await.map_err(map_oneshot_recv)
     }
 }
 
