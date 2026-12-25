@@ -304,6 +304,10 @@ pub fn ready(window: &WebviewWindow) {
     if window.show().is_err() {
         return;
     }
+    // После этого не вызывать `set_always_on_top` и `set_visible_on_all_workspaces`:
+    // они перезапишут уровень и поведение окна.
+    #[cfg(target_os = "macos")]
+    raise_above_system(window);
     place(window, rect);
     let Some(generation) = session().arm() else {
         return;
@@ -315,6 +319,37 @@ pub fn ready(window: &WebviewWindow) {
             close_all(&app);
         }
     });
+}
+
+/// macOS без плагинов и приватных API (D-05): уровень выше строки меню и присутствие на всех
+/// рабочих столах, в том числе рядом с чужим полноэкранным окном. Достаточно ли этого,
+/// решает живая проверка.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn raise_above_system(window: &WebviewWindow) {
+    use objc2_app_kit::{NSStatusWindowLevel, NSWindow, NSWindowCollectionBehavior};
+
+    let target = window.clone();
+    let queued = window.run_on_main_thread(move || {
+        let Ok(ptr) = target.ns_window() else {
+            tracing::warn!("спайк: NSWindow недоступен");
+            return;
+        };
+        // SAFETY: замыкание выполняется на главном потоке; `target` держит окно, а указатель
+        // из `ns_window` при живом окне ссылается на его NSWindow. Null отсеивается `as_ref`.
+        let Some(ns) = (unsafe { ptr.cast::<NSWindow>().as_ref() }) else {
+            return;
+        };
+        ns.setLevel(NSStatusWindowLevel + 1);
+        ns.setCollectionBehavior(
+            NSWindowCollectionBehavior::CanJoinAllSpaces
+                | NSWindowCollectionBehavior::FullScreenAuxiliary
+                | NSWindowCollectionBehavior::Stationary,
+        );
+    });
+    if let Err(e) = queued {
+        tracing::warn!("спайк: уровень окна не задан: {e}");
+    }
 }
 
 /// `destroy`, а не `close`: запрос закрытия у окон спайка отменяется обработчиком в `main.rs`.
