@@ -67,6 +67,8 @@ fn main() {
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 .with_state_flags(StateFlags::all() - StateFlags::VISIBLE)
+                // Окна спайка `announce-*` не запоминаются и не восстанавливаются.
+                .with_filter(|label| !link_app::overlay::is_overlay_label(label))
                 .build(),
         )
         // Диалог «Сохранить как» для link_save_file (вызывается только из Rust).
@@ -144,6 +146,13 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            // Окна спайка: крестик и Alt+F4 ничего не делают, их убирает только `destroy`.
+            if link_app::overlay::is_overlay_label(window.label()) {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                }
+                return;
+            }
             // U-WR-06: фокус главного окна — событием в link-ui (показ из трея, «Открыть»).
             if window.label() == MAIN_WINDOW {
                 if let tauri::WindowEvent::Focused(focused) = event {
