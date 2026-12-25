@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-25T07:50:02.000Z"
+last_updated: "2026-12-25T08:16:54.000Z"
 last_activity: 2026-12-25
 progress:
   total_phases: 10
   completed_phases: 0
   total_plans: 12
-  completed_plans: 5
+  completed_plans: 6
   percent: 0
 ---
 
@@ -25,10 +25,10 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 53 (debt-overlay-spike) — EXECUTING
-Plan: 6 of 12
+Plan: 7 of 12
 Status: Ready to execute
 Last activity: 2026-12-25
-Progress: [████░░░░░░] 42%
+Progress: [█████░░░░░] 50%
 
 ### Phase 6 gap-closure decisions (2026-06-15)
 
@@ -557,6 +557,7 @@ Progress: [████░░░░░░] 42%
 | Phase 53 P03 | 16min | 2 tasks | 6 files |
 | Phase 53 P04 | 9min | 2 tasks | 8 files |
 | Phase 53 P05 | 30min | 2 tasks | 8 files |
+| Phase 53 P06 | 21min | 2 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -1331,6 +1332,7 @@ Recent decisions affecting current work:
 - [Phase 53]: 53-03: атрибуция Twemoji только в «Настройки → О программе», защищена check-about-attribution.mjs; DBT-03 остаётся Pending до 53-11/53-12
 - [Phase 53]: 53-04: сбой отзыва входов Link откатывает блокировку, удаление и отклонение AD-заявки (прежнее D-12 фазы 44 отменено, DBT-02)
 - [Phase 53]: 53-05: printers_admit отдаёт PrinterAdmitReport { created, failed }; занятый IP — в failed (Duplicate), DBT-02 остаётся Pending
+- [Phase 53]: 53-06: гейт tx_atomicity в app_gates; шесть методов мест переведены на одну транзакцию с аудитом (вариант A); DBT-02 остаётся Pending
 
 ### Pending Todos
 
@@ -1578,7 +1580,7 @@ Nyquist-покрытия; тройное дублирование предика
 ## Session Continuity
 
 Last session: 2026-12-25
-Stopped at: Completed 53-05-PLAN.md
+Stopped at: Completed 53-06-PLAN.md
 Resume file: None
 
 None
