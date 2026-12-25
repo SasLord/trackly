@@ -103,12 +103,19 @@ impl WriterHandle {
             .map_err(map_send_timeout)?;
         reply_rx.await.map_err(map_oneshot_recv)?
     }
+
+    /// Дождаться выполнения всех заданий, поставленных в очередь до этого вызова.
+    pub async fn drain(&self) -> Result<(), AppError> {
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::db::pragmas::apply_writer_pragmas;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
     use tempfile::TempDir;
 
     fn fresh_conn() -> (Connection, TempDir) {
@@ -210,6 +217,71 @@ mod tests {
                 assert!(source_chain.contains("writer worker"), "got {source_chain}");
             }
             other => panic!("expected Internal, got {other:?}"),
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn drain_waits_for_all_previously_queued_jobs() {
+        let (conn, _guard) = fresh_conn();
+        let writer = WriterHandle::spawn(conn);
+        let done = Arc::new(AtomicUsize::new(0));
+        let jobs: Vec<_> = (0..3)
+            .map(|_| {
+                let writer = writer.clone();
+                let done = done.clone();
+                tokio::spawn(async move {
+                    writer
+                        .execute(move |_c| {
+                            std::thread::sleep(Duration::from_millis(200));
+                            done.fetch_add(1, Ordering::SeqCst);
+                            Ok::<(), AppError>(())
+                        })
+                        .await
+                })
+            })
+            .collect();
+        // Задания поставлены, но их результатов никто из нас не ждал.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        writer.drain().await.expect("drain");
+
+        assert_eq!(done.load(Ordering::SeqCst), 3);
+        for job in jobs {
+            job.await.expect("join").expect("execute");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn drain_on_full_queue_waits_instead_of_busy() {
+        let (conn, _guard) = fresh_conn();
+        let writer = WriterHandle::spawn_with_capacity(conn, 1)
+            .with_send_timeout(Duration::from_millis(100));
+        let done = Arc::new(AtomicUsize::new(0));
+        let mut jobs = Vec::new();
+        for _ in 0..2 {
+            let writer = writer.clone();
+            let done = done.clone();
+            jobs.push(tokio::spawn(async move {
+                writer
+                    .execute(move |_c| {
+                        std::thread::sleep(Duration::from_millis(400));
+                        done.fetch_add(1, Ordering::SeqCst);
+                        Ok::<(), AppError>(())
+                    })
+                    .await
+            }));
+            // Первое задание занимает worker, второе — единственное место очереди.
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        writer
+            .drain()
+            .await
+            .expect("drain не должен отдавать WriteQueueBusy");
+
+        assert_eq!(done.load(Ordering::SeqCst), 2);
+        for job in jobs {
+            job.await.expect("join").expect("execute");
         }
     }
 }
