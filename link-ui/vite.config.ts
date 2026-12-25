@@ -26,11 +26,12 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
-    // Две страницы: главное окно и окно уведомления (ALR-01).
+    // Три страницы: главное окно, окно уведомления (ALR-01) и тест окна поверх всех (SC-53-4).
     rollupOptions: {
       input: {
         main: fileURLToPath(new URL('./index.html', import.meta.url)),
         notify: fileURLToPath(new URL('./notify.html', import.meta.url)),
+        announce: fileURLToPath(new URL('./announce.html', import.meta.url)),
       },
     },
   },
