@@ -2,16 +2,16 @@
 gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
-status: ready_to_plan
+status: executing
 last_updated: "2026-12-26T12:00:00.000Z"
-last_activity: 2026-12-26
+last_activity: 2026-12-26 -- Phase 54 planning complete (14 планов, 8 волн)
 progress:
   total_phases: 10
   completed_phases: 1
-  total_plans: 12
+  total_plans: 26
   completed_plans: 12
   percent: 10
-stopped_at: Phase 54 context gathered (19 D-NN) — ready to plan Phase 54
+stopped_at: Phase 54 planned (14 планов / 8 волн, проверка пройдена) — ready to execute
 ---
 
 # Project State
@@ -27,8 +27,8 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 
 Phase: 54
 Plan: Not started
-Status: Ready to plan (ф.53 закрыта с human_needed — см. «Deferred Items (Phase 53 close)»)
-Last activity: 2026-12-26
+Status: Ready to execute (план-чекер пройден на итерации 2)
+Last activity: 2026-12-26 -- Phase 54 planning complete (14 планов, 8 волн)
 Progress: [██████████] 100% планов фазы 53
 
 ### Phase 6 gap-closure decisions (2026-06-15)

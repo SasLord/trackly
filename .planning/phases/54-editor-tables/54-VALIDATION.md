@@ -63,7 +63,7 @@ created: 2026-12-26
 - [ ] `ui/scripts/check-chat-table.mjs` (с `--selftest`, подключён в `pnpm lint`)
 - [ ] `scripts/fixtures/chat-doc/table-corpus.json` + Rust-тест, читающий тот же файл
 - [ ] фикстура превью таблиц в `scripts/fixtures/chat-preview/`
-- [ ] обезличенные образцы HTML Word/Excel (снимаются на Windows; без реальных данных)
+- [ ] вымышленные фрагменты HTML по структуре Word/Excel (план 54-10, вручную); реальный буфер Windows — в HUMAN-UAT (план 54-13), обезличивать до коммита
 
 ---
 
