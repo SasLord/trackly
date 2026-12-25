@@ -62,6 +62,27 @@ pub struct PrinterDto {
     pub version: i64,
 }
 
+/// Адрес, по которому пакетная приёмка не завела принтер (D-14).
+///
+/// Community сюда не попадает; внутренние ошибки заменены общим текстом (T-53-13).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct PrinterAdmitFailure {
+    /// Адрес из запроса.
+    pub ip: String,
+    /// `Duplicate` или код варианта AppError (как в `RowError`).
+    pub error_code: String,
+    /// Причина по-русски.
+    pub error_message: String,
+}
+
+/// Итог `printers_admit`: общей транзакции на пакет нет, каждый принтер
+/// создаётся атомарно, поэтому часть адресов может не пройти (D-14).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct PrinterAdmitReport {
+    pub created: Vec<PrinterDto>,
+    pub failed: Vec<PrinterAdmitFailure>,
+}
+
 impl From<PrinterRow> for PrinterDto {
     fn from(r: PrinterRow) -> Self {
         Self {

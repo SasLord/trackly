@@ -9,8 +9,9 @@ use crate::context::AppCtx;
 use crate::dto::device::DeviceNew;
 use crate::dto::number_template::TemplateContextDto;
 use crate::dto::printer::{
-    CompatibleModelAggregateDto, DiscoveredPrinterDto, Pagination, PrinterCompatibleAggregatesDto,
-    PrinterCreateBlockDto, PrinterDto, PrinterFilter, PrinterListResponse, PrinterReadingDto,
+    CompatibleModelAggregateDto, DiscoveredPrinterDto, Pagination, PrinterAdmitFailure,
+    PrinterAdmitReport, PrinterCompatibleAggregatesDto, PrinterCreateBlockDto, PrinterDto,
+    PrinterFilter, PrinterListResponse, PrinterReadingDto,
 };
 use crate::tauri_cmds::users::resolve_tauri_identity;
 use trackly_core::auth::{authorize, Action, Identity};
@@ -134,10 +135,15 @@ pub async fn build_printers_discover(
 /// Admit: создаёт принтеры из результатов discovery (PRN-01).
 ///
 /// Для каждого выбранного IP:
-///   1. Проверяет дубликат по IP в таблице printers — пропускает если уже есть.
+///   1. Проверяет дубликат по IP в таблице printers — занятый адрес идёт в `failed`.
 ///   2. Probe через SNMP для получения sys_name/model (если probe не ответил — заводит минимальный принтер).
 ///   3. Создаёт device (`type_id` = PRINTER_TYPE_ID, статус «на складе» по коду) через DeviceService ВМЕСТЕ со
 ///      строкой printers (IP + community) — одна транзакция, `sync_printer_row_in_tx`.
+///
+/// D-14 (53-05): общей транзакции на пакет нет. Ошибка любого адреса (в том
+/// числе занятый IP) попадает в `failed`, остальные адреса обрабатываются
+/// дальше. Без права `MutatePrinters` вызов отклоняется целиком до цикла.
+/// Рассылки шлёт `create_with_printer_block` на каждый созданный принтер.
 ///
 /// Quick 261105-s6s (INT-26): отдельного шага `create_from_device` больше нет —
 /// он вставлял строку printers второй раз и падал на `device_id UNIQUE`.
@@ -146,136 +152,201 @@ pub async fn build_printers_admit(
     caller: &Identity,
     selected_ips: Vec<String>,
     community: String,
-) -> Result<Vec<PrinterDto>, AppError> {
+) -> Result<PrinterAdmitReport, AppError> {
     authorize(caller, &Action::MutatePrinters)?;
 
-    let mut results = Vec::new();
+    let mut report = PrinterAdmitReport {
+        created: Vec::new(),
+        failed: Vec::new(),
+    };
 
-    for ip in &selected_ips {
-        // --- Check for duplicate IP in printers table ---
-        let ip_clone = ip.clone();
-        let readers = ctx.printers.readers.clone();
-        let repo = ctx.printers.printer_repo.clone();
-        let is_duplicate = tokio::task::spawn_blocking(move || -> bool {
-            let conn = readers.acquire();
-            let filter = CoreFilter {
-                status: None,
-                search: None,
-            };
-            let page = CorePagination {
-                offset: 0,
-                limit: 10_000,
-            };
-            if let Ok((rows, _)) = repo.list(&conn, &filter, &page) {
-                rows.iter()
-                    .any(|r| r.ip_address.as_deref() == Some(&ip_clone))
-            } else {
-                false
+    for ip in selected_ips {
+        match admit_one(ctx, caller, &ip, &community).await {
+            Ok(Some(printer)) => report.created.push(printer),
+            Ok(None) => report.failed.push(PrinterAdmitFailure {
+                ip,
+                error_code: "Duplicate".to_string(),
+                error_message: "Принтер с этим адресом уже существует".to_string(),
+            }),
+            Err(e) => {
+                tracing::warn!(error = %e, ip = %ip, "admit: принтер не заведён");
+                report.failed.push(admit_failure(ip, &e));
             }
-        })
-        .await
-        .unwrap_or(false);
-
-        if is_duplicate {
-            continue;
         }
-
-        // --- Probe for device name / model ---
-        let probe_result = ctx
-            .printers
-            .snmp_client
-            .probe(ip, &community)
-            .await
-            .ok()
-            .flatten();
-        let device_name = probe_result
-            .as_ref()
-            .and_then(|p| {
-                // Prefer sys_name if non-empty, fallback to sys_descr truncated
-                if !p.sys_name.trim().is_empty() {
-                    Some(p.sys_name.clone())
-                } else if !p.sys_descr.trim().is_empty() {
-                    Some(p.sys_descr.chars().take(120).collect())
-                } else {
-                    None
-                }
-            })
-            .unwrap_or_else(|| format!("Принтер {ip}"));
-
-        // --- INT-13: номер по запомненному шаблону «Новый принтер» ---
-        // Так же, как окно создания принтера: следующий номер запомненного
-        // шаблона контекста PrinterCreate. Peek на КАЖДОЙ итерации — после
-        // предыдущей вставки счётчик уже сдвинулся.
-        let inventory_no = next_printer_create_number(ctx).await;
-
-        // --- Create device type=Принтер (PRINTER_TYPE_ID, INT-31; статус по умолчанию по коду) ---
-        // Phase 40.2 Plan 08: `create_with_printer_block` returns
-        // `DeviceSaveOutcome`; it never runs the script-mix check (only
-        // `reject_if_occupied` for a non-empty number), so `NeedsConfirmation`
-        // is structurally unreachable here; handled defensively rather than
-        // panicking in production code.
-        let default_status_id = default_device_status_id(ctx).await?;
-        let new_device = DeviceNew {
-            type_id: PRINTER_TYPE_ID,
-            name: device_name,
-            inventory_no: inventory_no.clone(),
-            serial_no: None,
-            model: probe_result
-                .as_ref()
-                .map(|p| p.sys_descr.chars().take(120).collect()),
-            specs: None,
-            kit: None,
-            state: None,
-            // SNMP discovery/admit has no place source at this call site
-            // (no PlacePicker-selected payload — device is auto-created from
-            // an IP probe); place stays unassigned, D-07 (place optional).
-            place_id: None,
-            status_id: default_status_id,
-            origin_group_id: None,
-        };
-        let printer_block = PrinterCreateBlockDto {
-            ip_address: Some(ip.clone()),
-            community: Some(community.clone()),
-            usb_host_device_id: None,
-        };
-        let devices = ctx.devices.with_author(caller.user_id);
-        let device_outcome = match devices
-            .create_with_printer_block(new_device.clone(), Some(printer_block.clone()))
-            .await
-        {
-            // Номер заняли между peek и вставкой (гонка) — принтер не теряем:
-            // один повтор без номера.
-            Err(AppError::Conflict { .. }) if inventory_no.is_some() => {
-                devices
-                    .create_with_printer_block(
-                        DeviceNew {
-                            inventory_no: None,
-                            ..new_device
-                        },
-                        Some(printer_block),
-                    )
-                    .await?
-            }
-            other => other?,
-        };
-        let device = match device_outcome {
-            crate::dto::device::DeviceSaveOutcome::Created(dto) => *dto,
-            crate::dto::device::DeviceSaveOutcome::NeedsConfirmation(warning) => {
-                return Err(AppError::Internal {
-                    source_chain: format!(
-                        "unexpected NeedsConfirmation from device create with no number: {warning:?}"
-                    ),
-                });
-            }
-        };
-
-        // --- Строка printers уже создана в транзакции устройства (INT-26) ---
-        let printer_dto = ctx.printers.get_by_device_id(device.id).await?;
-
-        results.push(printer_dto);
     }
 
-    Ok(results)
+    Ok(report)
+}
+
+/// Сопоставление ошибки адреса с кодом и русским текстом (по образцу
+/// `import_csv_commit`). Тексты SQLite и `source_chain` наружу не уходят.
+fn admit_failure(ip: String, e: &AppError) -> PrinterAdmitFailure {
+    let internal = || "Внутренняя ошибка. Подробности — в журнале приложения.".to_string();
+    let (error_code, error_message) = match e {
+        AppError::Validation { field, message } => (format!("Validation:{field}"), message.clone()),
+        AppError::NotFound { .. } => ("NotFound".to_string(), "Запись не найдена".to_string()),
+        // Свои причины конфликта написаны по-русски; латиница без кириллицы —
+        // сырой текст ограничения SQLite, его не показываем (T-53-13).
+        AppError::Conflict { reason } => {
+            let readable = reason.chars().any(|c| matches!(c, 'а'..='я' | 'А'..='Я'));
+            let message = if readable {
+                reason.clone()
+            } else {
+                "Конфликт данных при сохранении принтера".to_string()
+            };
+            ("Conflict".to_string(), message)
+        }
+        AppError::WriteQueueBusy => (
+            "WriteQueueBusy".to_string(),
+            "База занята записью. Повторите попытку.".to_string(),
+        ),
+        _ => ("Internal".to_string(), internal()),
+    };
+    PrinterAdmitFailure {
+        ip,
+        error_code,
+        error_message,
+    }
+}
+
+/// Приёмка одного адреса; `Ok(None)` — адрес уже занят принтером.
+async fn admit_one(
+    ctx: &AppCtx,
+    caller: &Identity,
+    ip: &str,
+    community: &str,
+) -> Result<Option<PrinterDto>, AppError> {
+    // --- Check for duplicate IP in printers table ---
+    let ip_clone = ip.to_string();
+    let readers = ctx.printers.readers.clone();
+    let repo = ctx.printers.printer_repo.clone();
+    let is_duplicate = tokio::task::spawn_blocking(move || -> bool {
+        let conn = readers.acquire();
+        let filter = CoreFilter {
+            status: None,
+            search: None,
+        };
+        let page = CorePagination {
+            offset: 0,
+            limit: 10_000,
+        };
+        if let Ok((rows, _)) = repo.list(&conn, &filter, &page) {
+            rows.iter()
+                .any(|r| r.ip_address.as_deref() == Some(&ip_clone))
+        } else {
+            false
+        }
+    })
+    .await
+    .unwrap_or(false);
+
+    if is_duplicate {
+        return Ok(None);
+    }
+
+    // --- Probe for device name / model ---
+    let probe_result = ctx
+        .printers
+        .snmp_client
+        .probe(ip, community)
+        .await
+        .ok()
+        .flatten();
+    let device_name = probe_result
+        .as_ref()
+        .and_then(|p| {
+            // Prefer sys_name if non-empty, fallback to sys_descr truncated
+            if !p.sys_name.trim().is_empty() {
+                Some(p.sys_name.clone())
+            } else if !p.sys_descr.trim().is_empty() {
+                Some(p.sys_descr.chars().take(120).collect())
+            } else {
+                None
+            }
+        })
+        .unwrap_or_else(|| format!("Принтер {ip}"));
+
+    // --- INT-13: номер по запомненному шаблону «Новый принтер» ---
+    // Так же, как окно создания принтера: следующий номер запомненного
+    // шаблона контекста PrinterCreate. Peek на КАЖДОЙ итерации — после
+    // предыдущей вставки счётчик уже сдвинулся.
+    let inventory_no = next_printer_create_number(ctx).await;
+
+    // --- Create device type=Принтер (PRINTER_TYPE_ID, INT-31; статус по умолчанию по коду) ---
+    // Phase 40.2 Plan 08: `create_with_printer_block` returns
+    // `DeviceSaveOutcome`; it never runs the script-mix check (only
+    // `reject_if_occupied` for a non-empty number), so `NeedsConfirmation`
+    // is structurally unreachable here; handled defensively rather than
+    // panicking in production code.
+    let default_status_id = default_device_status_id(ctx).await?;
+    let new_device = DeviceNew {
+        type_id: PRINTER_TYPE_ID,
+        name: device_name,
+        inventory_no: inventory_no.clone(),
+        serial_no: None,
+        model: probe_result
+            .as_ref()
+            .map(|p| p.sys_descr.chars().take(120).collect()),
+        specs: None,
+        kit: None,
+        state: None,
+        // SNMP discovery/admit has no place source at this call site
+        // (no PlacePicker-selected payload — device is auto-created from
+        // an IP probe); place stays unassigned, D-07 (place optional).
+        place_id: None,
+        status_id: default_status_id,
+        origin_group_id: None,
+    };
+    let printer_block = PrinterCreateBlockDto {
+        ip_address: Some(ip.to_string()),
+        community: Some(community.to_string()),
+        usb_host_device_id: None,
+    };
+    let devices = ctx.devices.with_author(caller.user_id);
+    let device_outcome = match devices
+        .create_with_printer_block(new_device.clone(), Some(printer_block.clone()))
+        .await
+    {
+        // Номер заняли между peek и вставкой (гонка) — принтер не теряем:
+        // один повтор без номера.
+        Err(AppError::Conflict { .. }) if inventory_no.is_some() => {
+            devices
+                .create_with_printer_block(
+                    DeviceNew {
+                        inventory_no: None,
+                        ..new_device
+                    },
+                    Some(printer_block),
+                )
+                .await?
+        }
+        other => other?,
+    };
+    let device = match device_outcome {
+        crate::dto::device::DeviceSaveOutcome::Created(dto) => *dto,
+        crate::dto::device::DeviceSaveOutcome::NeedsConfirmation(warning) => {
+            return Err(AppError::Internal {
+                source_chain: format!(
+                    "unexpected NeedsConfirmation from device create with no number: {warning:?}"
+                ),
+            });
+        }
+    };
+
+    // --- Строка printers уже создана в транзакции устройства (INT-26) ---
+    // Запись уже закоммичена: сбой чтения нельзя выдавать за «не заведён».
+    let printer_dto = ctx
+        .printers
+        .get_by_device_id(device.id)
+        .await
+        .map_err(|e| {
+            tracing::warn!(error = %e, device_id = device.id, "admit: принтер не прочитан");
+            AppError::Conflict {
+                reason: "Принтер заведён, но его данные не прочитаны — обновите список".to_string(),
+            }
+        })?;
+
+    Ok(Some(printer_dto))
 }
 
 /// On-demand refresh (poll) одного принтера (D-Poll-01).
@@ -404,7 +475,7 @@ pub async fn printers_admit(
     state: tauri::State<'_, AppCtx>,
     selected_ips: Vec<String>,
     community: String,
-) -> Result<Vec<PrinterDto>, AppError> {
+) -> Result<PrinterAdmitReport, AppError> {
     let caller = resolve_tauri_identity(state.inner()).await?;
     build_printers_admit(state.inner(), &caller, selected_ips, community).await
 }
