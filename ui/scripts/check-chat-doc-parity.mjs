@@ -117,6 +117,17 @@ function expand(g) {
     for (let i = 0; i < g.nestBlockquote; i++) node = { type: 'blockquote', content: [node] };
     return wrap(node);
   }
+  if (Array.isArray(g.tables)) {
+    const cell = { type: 'tableCell', content: [{ type: 'paragraph' }] };
+    const content = g.tables.map(([rows, cols]) => ({
+      type: 'table',
+      content: Array.from({ length: rows }, () => ({
+        type: 'tableRow',
+        content: Array.from({ length: cols }, () => cell),
+      })),
+    }));
+    return JSON.stringify({ v: 1, doc: { type: 'doc', content } });
+  }
   const n = g.times ?? 0;
   if (typeof g.repeatChar === 'string') {
     return wrap({ type: 'paragraph', content: [{ type: 'text', text: g.repeatChar.repeat(n) }] });
@@ -161,6 +172,8 @@ function check(mod, { cases, hrefCases }) {
       }
     } else if (res.ok) {
       bad.push(`кейс ${c.id}: ожидали reject, документ принят`);
+    } else if (c.reason !== undefined && res.reason.split(' ')[0] !== c.reason) {
+      bad.push(`кейс ${c.id}: причина «${res.reason}», ожидали «${c.reason}»`);
     }
   }
   for (const c of hrefCases) {
@@ -251,6 +264,21 @@ const MUTANTS = [
     name: 'ZWJ U+200D добавлен в набор невидимых',
     anchor: '    u === 0x200b ||\n',
     to: '    u === 0x200b ||\n    u === 0x200d ||\n',
+  },
+  {
+    name: 'проверка наложения ячеек снята',
+    anchor: "        if ((occupied[y]! & mask) !== 0) reject('table_overlap');\n",
+    to: '',
+  },
+  {
+    name: 'проверка прямоугольности таблицы снята',
+    anchor: "  if (occupied.some((m) => m !== full)) reject('table_ragged');\n",
+    to: '',
+  },
+  {
+    name: 'лимит площади таблиц снят',
+    anchor: "  if (ctx.tableCells > MAX_TABLE_CELLS) reject('table_too_many_cells');\n",
+    to: '',
   },
   {
     name: 'хвостовая точка хоста не срезается',

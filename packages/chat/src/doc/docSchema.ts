@@ -28,6 +28,11 @@ const MAX_MEDIA_NODES = 50;
 const MAX_LABEL_CHARS = 100;
 const MAX_EMOJI_CHARS = 16;
 const MAX_INDENT = 4;
+/** Таблицы (D-06, D-24). Лимит ячеек — площадь сеток, а не число узлов ячеек. */
+const MAX_TABLE_COLS = 20;
+const MAX_TABLE_ROWS = 100;
+const MAX_TABLE_CELLS = 500;
+const MAX_TABLES = 5;
 const MAX_LANG_CHARS = 20;
 /** Знаков в проекции в обычный текст. */
 const MAX_TEXT_CHARS = 20000;
@@ -280,7 +285,11 @@ type Kind =
   | 'mention'
   | 'emoji'
   | 'image'
-  | 'attachment';
+  | 'attachment'
+  | 'table'
+  | 'tableRow'
+  | 'tableCell'
+  | 'tableHeader';
 
 const KINDS: readonly string[] = [
   'doc',
@@ -297,6 +306,10 @@ const KINDS: readonly string[] = [
   'emoji',
   'image',
   'attachment',
+  'table',
+  'tableRow',
+  'tableCell',
+  'tableHeader',
 ];
 
 const BLOCKS: readonly Kind[] = [
@@ -311,6 +324,10 @@ const BLOCKS: readonly Kind[] = [
 ];
 const INLINES: readonly Kind[] = ['text', 'hardBreak', 'mention', 'emoji', 'image', 'attachment'];
 const LEAVES: readonly Kind[] = ['hardBreak', 'text', 'mention', 'emoji', 'image', 'attachment'];
+/** Что может быть прямым ребёнком ячейки. */
+const CELL_BLOCKS: readonly Kind[] = ['paragraph', 'bulletList', 'orderedList'];
+/** Чего не может быть нигде в поддереве ячейки. */
+const NOT_IN_CELL: readonly Kind[] = ['heading', 'blockquote', 'codeBlock', 'table', 'attachment'];
 const NODE_KEYS: readonly string[] = ['type', 'attrs', 'content', 'marks', 'text'];
 const PLAIN_MARKS: readonly string[] = [
   'bold',
@@ -330,6 +347,9 @@ interface Ctx {
   /** Вид первого появления каждого id (параллельно `attachmentIds`). */
   attachmentKinds: Kind[];
   mediaNodes: number;
+  tables: number;
+  /** Суммарная площадь сеток всех таблиц. */
+  tableCells: number;
 }
 
 /**
@@ -524,8 +544,48 @@ function isKind(t: string): t is Kind {
   return KINDS.includes(t);
 }
 
-/** Обойти узел; вернуть вид и проекцию в обычный текст. */
-function walk(v: unknown, depth: number, ctx: Ctx): { kind: Kind; text: string } {
+/** `colspan`/`rowspan` уже проверенной ячейки; отсутствие и `null` = 1. */
+function spanOf(cell: unknown, key: string): number {
+  const attrs = isObj(cell) ? get(cell, 'attrs') : undefined;
+  const v = isObj(attrs) ? asInt(get(attrs, key)) : null;
+  return v ?? 1;
+}
+
+/**
+ * Строки таблицы складываются в полный прямоугольник без наложений; площадь идёт в
+ * `ctx.tableCells`. Зеркало Rust `check_grid`: занятость — битовые маски, число строк и
+ * диапазоны span уже проверены.
+ */
+function checkGrid(rows: unknown[], ctx: Ctx): void {
+  const occupied = new Array<number>(rows.length).fill(0);
+  rows.forEach((row, r) => {
+    const content = isObj(row) ? get(row, 'content') : undefined;
+    let c = 0;
+    for (const cell of Array.isArray(content) ? content : []) {
+      const cs = spanOf(cell, 'colspan');
+      const rs = spanOf(cell, 'rowspan');
+      while (c < MAX_TABLE_COLS && (occupied[r]! & (1 << c)) !== 0) c++;
+      if (c + cs > MAX_TABLE_COLS) reject('table_too_wide');
+      if (r + rs > rows.length) reject('table_rowspan');
+      const mask = ((1 << cs) - 1) << c;
+      for (let y = r; y < r + rs; y++) {
+        if ((occupied[y]! & mask) !== 0) reject('table_overlap');
+        occupied[y] = occupied[y]! | mask;
+      }
+      c += cs;
+    }
+  });
+  const full = occupied[0]!;
+  if (full === 0 || (full & (full + 1)) !== 0) reject('table_ragged');
+  if (occupied.some((m) => m !== full)) reject('table_ragged');
+  let width = 0;
+  for (let m = full; m !== 0; m >>>= 1) width++;
+  ctx.tableCells += width * rows.length;
+  if (ctx.tableCells > MAX_TABLE_CELLS) reject('table_too_many_cells');
+}
+
+/** Обойти узел; вернуть вид и проекцию в обычный текст. `inCell` — внутри ячейки. */
+function walk(v: unknown, depth: number, inCell: boolean, ctx: Ctx): { kind: Kind; text: string } {
   if (depth > MAX_DEPTH) reject('too_deep');
   ctx.nodes += 1;
   if (ctx.nodes > MAX_NODES) reject('too_many_nodes');
@@ -536,6 +596,7 @@ function walk(v: unknown, depth: number, ctx: Ctx): { kind: Kind; text: string }
   if (!isKind(typeName)) return reject('unknown_node');
   const kind: Kind = typeName;
   if (kind !== 'text' && (has(v, 'text') || has(v, 'marks'))) reject('node_key');
+  if (inCell && NOT_IN_CELL.includes(kind)) reject('bad_child');
 
   let allowedAttrs: readonly string[] = [];
   switch (kind) {
@@ -560,6 +621,10 @@ function walk(v: unknown, depth: number, ctx: Ctx): { kind: Kind; text: string }
     case 'image':
     case 'attachment':
       allowedAttrs = ['attachmentId'];
+      break;
+    case 'tableCell':
+    case 'tableHeader':
+      allowedAttrs = ['colspan', 'rowspan'];
       break;
     default:
       break;
@@ -598,6 +663,23 @@ function walk(v: unknown, depth: number, ctx: Ctx): { kind: Kind; text: string }
       if (attrs.has('language')) {
         const l = attrs.get('language');
         if (typeof l !== 'string' || !isValidLanguage(l)) reject('bad_language');
+      }
+      break;
+    case 'table':
+      if (children.length === 0) reject('empty_content');
+      if (children.length > MAX_TABLE_ROWS) reject('table_too_many_rows');
+      if (ctx.tables >= MAX_TABLES) reject('too_many_tables');
+      ctx.tables += 1;
+      break;
+    case 'tableCell':
+    case 'tableHeader':
+      if (attrs.has('colspan')) {
+        const n = asInt(attrs.get('colspan'));
+        if (n === null || n < 1 || n > MAX_TABLE_COLS) reject('bad_colspan');
+      }
+      if (attrs.has('rowspan')) {
+        const n = asInt(attrs.get('rowspan'));
+        if (n === null || n < 1 || n > MAX_TABLE_ROWS) reject('bad_rowspan');
       }
       break;
     case 'mention': {
@@ -674,11 +756,25 @@ function walk(v: unknown, depth: number, ctx: Ctx): { kind: Kind; text: string }
 
   // Контейнеры: проверить состав детей и собрать проекцию.
   const parts: string[] = [];
+  const childInCell = inCell || kind === 'tableCell' || kind === 'tableHeader';
   for (const child of children) {
-    const r = walk(child, depth + 1, ctx);
+    const r = walk(child, depth + 1, childInCell, ctx);
     let allowed = false;
     switch (kind) {
       case 'doc':
+        // Таблица — только прямой ребёнок doc, поэтому в BLOCKS её нет.
+        allowed = BLOCKS.includes(r.kind) || r.kind === 'table';
+        break;
+      case 'table':
+        allowed = r.kind === 'tableRow';
+        break;
+      case 'tableRow':
+        allowed = r.kind === 'tableCell' || r.kind === 'tableHeader';
+        break;
+      case 'tableCell':
+      case 'tableHeader':
+        allowed = CELL_BLOCKS.includes(r.kind);
+        break;
       case 'blockquote':
       case 'listItem':
         allowed = BLOCKS.includes(r.kind);
@@ -706,7 +802,12 @@ function walk(v: unknown, depth: number, ctx: Ctx): { kind: Kind; text: string }
     case 'bulletList':
     case 'orderedList':
     case 'listItem':
+    case 'tableCell':
+    case 'tableHeader':
       if (children.length === 0) reject('empty_content');
+      break;
+    case 'table':
+      checkGrid(children, ctx);
       break;
     case 'codeBlock': {
       if (children.length > 1) reject('bad_child');
@@ -720,10 +821,12 @@ function walk(v: unknown, depth: number, ctx: Ctx): { kind: Kind; text: string }
     default:
       break;
   }
-  const joined =
-    kind === 'paragraph' || kind === 'heading' || kind === 'codeBlock'
-      ? parts.join('')
-      : parts.join('\n');
+  let joined: string;
+  if (kind === 'paragraph' || kind === 'heading' || kind === 'codeBlock') joined = parts.join('');
+  else if (kind === 'tableRow') joined = parts.join('\t');
+  else if (kind === 'tableCell' || kind === 'tableHeader') {
+    joined = parts.join('\n').replace(/[\n\t]/g, ' ');
+  } else joined = parts.join('\n');
   return { kind, text: joined };
 }
 
@@ -759,8 +862,10 @@ function run(raw: string): { text: string; attachmentIds: number[] } {
     attachmentIds: [],
     attachmentKinds: [],
     mediaNodes: 0,
+    tables: 0,
+    tableCells: 0,
   };
-  const { text } = walk(doc, 1, ctx);
+  const { text } = walk(doc, 1, false, ctx);
   if (cpLen(text) > MAX_TEXT_CHARS) reject('too_long');
   let blank = true;
   for (const ch of text) {
@@ -769,7 +874,8 @@ function run(raw: string): { text: string; attachmentIds: number[] } {
       break;
     }
   }
-  if (blank && !ctx.hasMedia) reject('empty_doc');
+  // Пустая таблица — содержимое: у неё есть видимая сетка.
+  if (blank && !ctx.hasMedia && ctx.tables === 0) reject('empty_doc');
   return { text, attachmentIds: ctx.attachmentIds };
 }
 

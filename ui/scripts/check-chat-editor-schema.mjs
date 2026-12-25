@@ -378,6 +378,59 @@ const CASES = [
     ok: true,
     wireExcludes: ['foo'],
   },
+  {
+    id: 'таблица: colwidth, align и span=1 не передаются, пустой абзац после неё срезан',
+    json: doc(
+      {
+        type: 'table',
+        content: [
+          {
+            type: 'tableRow',
+            content: [
+              {
+                type: 'tableHeader',
+                attrs: { colspan: 2, rowspan: 1, colwidth: null, align: null },
+                content: [p(t('Кабинет 101'))],
+              },
+            ],
+          },
+          {
+            type: 'tableRow',
+            content: [
+              {
+                type: 'tableCell',
+                attrs: { colspan: 1, rowspan: 1, colwidth: [120], align: 'left' },
+                content: [p(t('а'))],
+              },
+              {
+                type: 'tableCell',
+                attrs: { colspan: 1, rowspan: 1 },
+                content: [{ type: 'paragraph' }],
+              },
+            ],
+          },
+        ],
+      },
+      { type: 'paragraph', attrs: { textAlign: null, indent: 0 } },
+      { type: 'paragraph' },
+    ),
+    opts: { attachmentIds: [5] },
+    ok: true,
+    attachmentIds: [5],
+    plainText: 'Кабинет 101\nа\t\n',
+    wireIncludes: ['"attrs":{"colspan":2}'],
+    wireExcludes: ['colwidth', 'align', 'rowspan', '"colspan":1'],
+    check: (w) => {
+      const types = w.doc.content.map((n) => n.type).join(',');
+      return types === 'table,attachment' ? null : `узлы doc: ${types}`;
+    },
+  },
+  {
+    id: 'пустой абзац после обычного текста не срезается',
+    json: doc(p(t('x')), { type: 'paragraph' }),
+    ok: true,
+    check: (w) => (w.doc.content.length === 2 ? null : 'пустой абзац срезан без таблицы'),
+  },
   { id: 'не doc', json: p(t('x')), ok: false, reason: 'wrapper' },
   {
     id: 'content не массив',
@@ -457,6 +510,17 @@ function expand(g) {
     let node = { type: 'paragraph', content: [{ type: 'text', text: 'x' }] };
     for (let i = 0; i < g.nestBlockquote; i++) node = { type: 'blockquote', content: [node] };
     return wrap(node);
+  }
+  if (Array.isArray(g.tables)) {
+    const cell = { type: 'tableCell', content: [{ type: 'paragraph' }] };
+    const content = g.tables.map(([rows, cols]) => ({
+      type: 'table',
+      content: Array.from({ length: rows }, () => ({
+        type: 'tableRow',
+        content: Array.from({ length: cols }, () => cell),
+      })),
+    }));
+    return JSON.stringify({ v: 1, doc: { type: 'doc', content } });
   }
   const n = g.times ?? 0;
   if (typeof g.repeatChar === 'string')

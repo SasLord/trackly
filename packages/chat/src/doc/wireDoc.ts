@@ -48,6 +48,11 @@ const NODE_ATTRS: Readonly<Record<string, readonly string[]>> = {
   emoji: ['char'],
   image: ['attachmentId'],
   attachment: ['attachmentId'],
+  table: [],
+  tableRow: [],
+  // `colwidth` и `align` редактора сервер не принимает: они здесь отбрасываются.
+  tableCell: ['colspan', 'rowspan'],
+  tableHeader: ['colspan', 'rowspan'],
 };
 
 const LEAF_NODES: readonly string[] = [
@@ -78,6 +83,7 @@ function pickAttrs(type: string, raw: unknown): Obj {
     const v = raw[k];
     if (v === null || v === undefined) continue;
     if (k === 'indent' && v === 0) continue;
+    if ((k === 'colspan' || k === 'rowspan') && v === 1) continue;
     if (k === 'textAlign' && v !== 'center' && v !== 'right') continue;
     // HTML чужого ProseMirror-редактора несёт `language` (класс подсветки, часто с заглавными) и
     // `start` = 0: зеркало отвергло бы документ целиком (WR-07). Язык в UI не используется.
@@ -214,6 +220,17 @@ function mergeText(nodes: WNode[]): WNode[] {
   return out;
 }
 
+/**
+ * Срезать пустые абзацы после последней таблицы: редактор сам дописывает абзац за таблицей,
+ * чтобы из неё можно было выйти курсором, и без среза открытие на правку меняло бы документ
+ * (D-19). Абзацы после другого содержимого не трогаются.
+ */
+function trimAfterTable(content: WNode[]): void {
+  let end = content.length;
+  while (end > 0 && content[end - 1]!.type === 'paragraph' && !content[end - 1]!.content) end--;
+  if (end > 0 && content[end - 1]!.type === 'table') content.length = end;
+}
+
 /** Привести документ редактора к серверной схеме и проверить зеркалом. */
 export function toWireDoc(json: unknown, opts: WireOptions = {}): WireResult {
   try {
@@ -222,6 +239,7 @@ export function toWireDoc(json: unknown, opts: WireOptions = {}): WireResult {
     const doc = cleanNode(json, seen);
     if (!doc) return { ok: false, reason: 'wrapper' };
     const content = doc.content ?? [];
+    trimAfterTable(content);
     for (const id of opts.attachmentIds ?? []) {
       if (seen.media.includes(id)) continue;
       seen.media.push(id);

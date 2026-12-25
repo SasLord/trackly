@@ -38,6 +38,15 @@ pub const MAX_LABEL_CHARS: usize = 100;
 pub const MAX_EMOJI_CHARS: usize = 16;
 /// Максимальный отступ.
 pub const MAX_INDENT: i64 = 4;
+/// Столбцов в таблице (D-06, D-24).
+pub const MAX_TABLE_COLS: usize = 20;
+/// Строк в таблице (D-06, D-24).
+pub const MAX_TABLE_ROWS: usize = 100;
+/// Ячеек на сообщение: площадь сеток (строки на столбцы после раскладки), а не число
+/// узлов ячеек (D-06, D-24).
+pub const MAX_TABLE_CELLS: usize = 500;
+/// Таблиц в сообщении (D-06, D-24).
+pub const MAX_TABLES: usize = 5;
 /// Знаков в названии языка блока кода.
 const MAX_LANG_CHARS: usize = 20;
 /// Предел безопасного целого JS (`Number.MAX_SAFE_INTEGER`).
@@ -250,6 +259,10 @@ enum Kind {
     Emoji,
     Image,
     Attachment,
+    Table,
+    TableRow,
+    TableCell,
+    TableHeader,
 }
 
 impl Kind {
@@ -269,6 +282,10 @@ impl Kind {
             "emoji" => Kind::Emoji,
             "image" => Kind::Image,
             "attachment" => Kind::Attachment,
+            "table" => Kind::Table,
+            "tableRow" => Kind::TableRow,
+            "tableCell" => Kind::TableCell,
+            "tableHeader" => Kind::TableHeader,
             _ => return None,
         })
     }
@@ -310,6 +327,9 @@ struct Ctx {
     /// Вид первого появления каждого id (параллельно `attachment_ids`).
     attachment_kinds: Vec<Kind>,
     media_nodes: usize,
+    tables: usize,
+    /// Суммарная площадь сеток всех таблиц.
+    table_cells: usize,
 }
 
 /// Ключи узла: только эти.
@@ -428,8 +448,61 @@ fn is_valid_language(s: &str) -> bool {
             .all(|c| matches!(c, 'a'..='z' | '0'..='9' | '+' | '#' | '.' | '-'))
 }
 
-/// Обойти узел; вернуть проекцию в обычный текст.
-fn walk(v: &Value, depth: usize, ctx: &mut Ctx) -> Result<(Kind, String), DocError> {
+/// `colspan`/`rowspan` уже проверенной ячейки; отсутствие и `null` = 1.
+fn span_of(cell: &Value, key: &str) -> usize {
+    cell.get("attrs")
+        .and_then(|a| a.get(key))
+        .and_then(as_int)
+        .and_then(|i| usize::try_from(i).ok())
+        .unwrap_or(1)
+}
+
+/// Проверить, что строки таблицы складываются в полный прямоугольник без наложений, и
+/// учесть его площадь в `ctx.table_cells`. Занятость — битовые маски фиксированного
+/// размера: память не зависит от присланных `colspan`/`rowspan` (T-54-01).
+///
+/// Вызывается после обхода детей: число строк (1..=[`MAX_TABLE_ROWS`]) и диапазоны span
+/// уже проверены.
+fn check_grid(rows: &[Value], ctx: &mut Ctx) -> Result<(), DocError> {
+    let mut occupied = [0u32; MAX_TABLE_ROWS];
+    for (r, row) in rows.iter().enumerate() {
+        let cells = row.get("content").and_then(Value::as_array);
+        let mut c = 0usize;
+        for cell in cells.into_iter().flatten() {
+            let (cs, rs) = (span_of(cell, "colspan"), span_of(cell, "rowspan"));
+            while c < MAX_TABLE_COLS && occupied[r] & (1 << c) != 0 {
+                c += 1;
+            }
+            if c + cs > MAX_TABLE_COLS {
+                return err("table_too_wide", "в таблице больше 20 столбцов");
+            }
+            if r + rs > rows.len() {
+                return err("table_rowspan", "rowspan выходит за последнюю строку");
+            }
+            let mask = ((1u32 << cs) - 1) << c;
+            for slot in &mut occupied[r..r + rs] {
+                if *slot & mask != 0 {
+                    return err("table_overlap", "ячейки таблицы накладываются");
+                }
+                *slot |= mask;
+            }
+            c += cs;
+        }
+    }
+    let full = occupied[0];
+    if full == 0 || full & (full + 1) != 0 || occupied[..rows.len()].iter().any(|&m| m != full) {
+        return err("table_ragged", "таблица не прямоугольная");
+    }
+    let area = (full.count_ones() as usize).checked_mul(rows.len());
+    ctx.table_cells = match area.and_then(|a| ctx.table_cells.checked_add(a)) {
+        Some(total) if total <= MAX_TABLE_CELLS => total,
+        _ => return err("table_too_many_cells", "больше 500 ячеек в сообщении"),
+    };
+    Ok(())
+}
+
+/// Обойти узел; вернуть проекцию в обычный текст. `in_cell` — узел внутри ячейки таблицы.
+fn walk(v: &Value, depth: usize, in_cell: bool, ctx: &mut Ctx) -> Result<(Kind, String), DocError> {
     if depth > MAX_DEPTH {
         return err("too_deep", "превышена глубина документа");
     }
@@ -452,6 +525,15 @@ fn walk(v: &Value, depth: usize, ctx: &mut Ctx) -> Result<(Kind, String), DocErr
     if kind != Kind::Text && (obj.contains_key("text") || obj.contains_key("marks")) {
         return err("node_key", "text/marks только у text-узла");
     }
+    // Запрет действует на всё поддерево ячейки, а не только на её прямых детей.
+    if in_cell
+        && matches!(
+            kind,
+            Kind::Heading | Kind::Blockquote | Kind::CodeBlock | Kind::Table | Kind::Attachment
+        )
+    {
+        return err("bad_child", format!("узел {type_name} недопустим в ячейке"));
+    }
 
     let allowed_attrs: &[&str] = match kind {
         Kind::Paragraph => &["textAlign", "indent"],
@@ -461,6 +543,7 @@ fn walk(v: &Value, depth: usize, ctx: &mut Ctx) -> Result<(Kind, String), DocErr
         Kind::Mention => &["kind", "userId", "label"],
         Kind::Emoji => &["char"],
         Kind::Image | Kind::Attachment => &["attachmentId"],
+        Kind::TableCell | Kind::TableHeader => &["colspan", "rowspan"],
         _ => &[],
     };
     let attrs = attrs_of(obj, allowed_attrs)?;
@@ -596,15 +679,50 @@ fn walk(v: &Value, depth: usize, ctx: &mut Ctx) -> Result<(Kind, String), DocErr
             validate_marks(obj)?;
             return Ok((kind, t.to_owned()));
         }
-        Kind::Blockquote | Kind::BulletList | Kind::ListItem => {}
+        Kind::Table => {
+            // Всё дешёвое — до обхода строк.
+            if children.is_empty() {
+                return err("empty_content", "table: пустой content");
+            }
+            if children.len() > MAX_TABLE_ROWS {
+                return err("table_too_many_rows", "в таблице больше 100 строк");
+            }
+            if ctx.tables >= MAX_TABLES {
+                return err("too_many_tables", "не больше 5 таблиц в сообщении");
+            }
+            ctx.tables += 1;
+        }
+        Kind::TableCell | Kind::TableHeader => {
+            if let Some(v) = attr(&attrs, "colspan") {
+                match as_int(v) {
+                    Some(i) if (1..=MAX_TABLE_COLS as i64).contains(&i) => {}
+                    _ => return err("bad_colspan", "colspan вне 1..20"),
+                }
+            }
+            if let Some(v) = attr(&attrs, "rowspan") {
+                match as_int(v) {
+                    Some(i) if (1..=MAX_TABLE_ROWS as i64).contains(&i) => {}
+                    _ => return err("bad_rowspan", "rowspan вне 1..100"),
+                }
+            }
+        }
+        Kind::Blockquote | Kind::BulletList | Kind::ListItem | Kind::TableRow => {}
     }
 
     // Контейнеры: проверить состав детей и собрать проекцию.
     let mut parts: Vec<String> = Vec::with_capacity(children.len());
+    let child_in_cell = in_cell || matches!(kind, Kind::TableCell | Kind::TableHeader);
     for child in children {
-        let (ck, text) = walk(child, depth + 1, ctx)?;
+        let (ck, text) = walk(child, depth + 1, child_in_cell, ctx)?;
         let allowed = match kind {
-            Kind::Doc | Kind::Blockquote | Kind::ListItem => ck.is_block(),
+            // Таблица — только прямой ребёнок doc, поэтому в `is_block` её нет.
+            Kind::Doc => ck.is_block() || ck == Kind::Table,
+            Kind::Blockquote | Kind::ListItem => ck.is_block(),
+            Kind::Table => ck == Kind::TableRow,
+            Kind::TableRow => matches!(ck, Kind::TableCell | Kind::TableHeader),
+            Kind::TableCell | Kind::TableHeader => {
+                matches!(ck, Kind::Paragraph | Kind::BulletList | Kind::OrderedList)
+            }
             Kind::Paragraph | Kind::Heading => ck.is_inline(),
             Kind::BulletList | Kind::OrderedList => ck == Kind::ListItem,
             Kind::CodeBlock => ck == Kind::Text,
@@ -619,7 +737,13 @@ fn walk(v: &Value, depth: usize, ctx: &mut Ctx) -> Result<(Kind, String), DocErr
         parts.push(text);
     }
     match kind {
-        Kind::Doc | Kind::Blockquote | Kind::BulletList | Kind::OrderedList | Kind::ListItem => {
+        Kind::Doc
+        | Kind::Blockquote
+        | Kind::BulletList
+        | Kind::OrderedList
+        | Kind::ListItem
+        | Kind::TableCell
+        | Kind::TableHeader => {
             if children.is_empty() {
                 return err("empty_content", format!("{type_name}: пустой content"));
             }
@@ -637,10 +761,14 @@ fn walk(v: &Value, depth: usize, ctx: &mut Ctx) -> Result<(Kind, String), DocErr
                 }
             }
         }
+        Kind::Table => check_grid(children, ctx)?,
         _ => {}
     }
     let joined = match kind {
         Kind::Paragraph | Kind::Heading | Kind::CodeBlock => parts.concat(),
+        Kind::TableRow => parts.join("\t"),
+        // Одна ячейка — одно поле строки: свои разделители внутри неё не нужны.
+        Kind::TableCell | Kind::TableHeader => parts.join("\n").replace(['\n', '\t'], " "),
         _ => parts.join("\n"),
     };
     Ok((kind, joined))
@@ -678,13 +806,16 @@ pub fn validate_doc(raw: &str) -> Result<ValidDoc, DocError> {
         attachment_ids: Vec::new(),
         attachment_kinds: Vec::new(),
         media_nodes: 0,
+        tables: 0,
+        table_cells: 0,
     };
-    let (_, plain_text) = walk(doc, 1, &mut ctx)?;
+    let (_, plain_text) = walk(doc, 1, false, &mut ctx)?;
     if plain_text.chars().count() > IM_MAX_TEXT_CHARS {
         return err("too_long", "текст длиннее 20000 знаков");
     }
     let blank = plain_text.chars().all(|c| matches!(c, ' ' | '\n' | '\t'));
-    if blank && !ctx.has_media {
+    // Пустая таблица — содержимое: у неё есть видимая сетка.
+    if blank && !ctx.has_media && ctx.tables == 0 {
         return err("empty_doc", "пустое сообщение");
     }
     Ok(ValidDoc {
@@ -824,6 +955,7 @@ mod tests {
         doc: Option<String>,
         generate: Option<Value>,
         expect: String,
+        reason: Option<String>,
         #[serde(rename = "plainText")]
         plain_text: Option<String>,
         #[serde(rename = "plainLength")]
@@ -841,6 +973,18 @@ mod tests {
 
     /// Развернуть `gen` фикстуры в строку обёртки (формат описан в `_about`).
     fn expand(g: &Value) -> String {
+        if let Some(tables) = g.get("tables").and_then(Value::as_array) {
+            let cell = json!({"type": "tableCell", "content": [{"type": "paragraph"}]});
+            let nodes: Vec<Value> = tables
+                .iter()
+                .map(|t| {
+                    let dim = |i: usize| usize::try_from(t[i].as_u64().unwrap()).unwrap();
+                    let row = json!({"type": "tableRow", "content": vec![cell.clone(); dim(1)]});
+                    json!({"type": "table", "content": vec![row; dim(0)]})
+                })
+                .collect();
+            return json!({"v": 1, "doc": {"type": "doc", "content": nodes}}).to_string();
+        }
         if let Some(d) = g.get("nestBlockquote").and_then(Value::as_u64) {
             let mut node = json!({"type": "paragraph", "content": [{"type": "text", "text": "x"}]});
             for _ in 0..d {
@@ -1018,11 +1162,12 @@ mod tests {
                     }
                 }
                 "reject" => {
-                    assert!(
-                        res.is_err(),
-                        "кейс {}: ожидали reject, документ принят",
-                        c.id
-                    );
+                    let Err(e) = res else {
+                        panic!("кейс {}: ожидали reject, документ принят", c.id);
+                    };
+                    if let Some(reason) = &c.reason {
+                        assert_eq!(e.code, reason, "кейс {}: код отказа", c.id);
+                    }
                 }
                 other => panic!("кейс {}: неизвестный expect {other}", c.id),
             }

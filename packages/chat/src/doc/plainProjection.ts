@@ -27,9 +27,14 @@ function project(node: unknown): string {
       return '';
     default: {
       const children = Array.isArray(node['content']) ? node['content'].map(project) : [];
-      return type === 'paragraph' || type === 'heading' || type === 'codeBlock'
-        ? children.join('')
-        : children.join('\n');
+      if (type === 'paragraph' || type === 'heading' || type === 'codeBlock') {
+        return children.join('');
+      }
+      if (type === 'tableRow') return children.join('\t');
+      if (type === 'tableCell' || type === 'tableHeader') {
+        return children.join('\n').replace(/[\n\t]/g, ' ');
+      }
+      return children.join('\n');
     }
   }
 }
