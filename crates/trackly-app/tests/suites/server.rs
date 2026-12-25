@@ -177,6 +177,8 @@ mod session_flush_sites;
 mod supervisor;
 #[path = "../tls_server_smoke.rs"]
 mod tls_server_smoke;
+#[path = "../tx_rollback_requests.rs"]
+mod tx_rollback_requests;
 #[path = "../tx_rollback_settings.rs"]
 mod tx_rollback_settings;
 #[path = "../ws_broadcast_fanout.rs"]
