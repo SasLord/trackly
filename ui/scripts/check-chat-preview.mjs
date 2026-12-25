@@ -13,6 +13,8 @@
 //   [P2] непустой черновик вытесняет превью;
 //   [M1] mediaPreview (D-06): все кейсы общей golden-фикстуры scripts/fixtures/chat-preview/cases.json,
 //        той же, что у Rust media_preview (склонение, имя, усечение до 40 знаков).
+//   [M2] previewText (D-15): все кейсы scripts/fixtures/chat-preview/table-cases.json, той же, что
+//        у Rust preview_text (текст до таблицы, ячейки через « · », «Таблица»).
 // Даты строятся локальным конструктором Date: результат не зависит от пояса.
 // Ограничение: чистые функции, не рендер (вид строки беседы проверяется в приложении).
 //
@@ -90,6 +92,15 @@ async function runCases(overrides) {
     fs.readFileSync(path.join(UI, '../scripts/fixtures/chat-preview/cases.json'), 'utf8'),
   );
   for (const c of media) eq('M1', `mediaPreview ${c.id}`, prev.mediaPreview(c.items), c.expect);
+  // [M2] превью сообщения с таблицей (D-15): общая фикстура с Rust preview_text.
+  const tables = JSON.parse(
+    fs.readFileSync(path.join(UI, '../scripts/fixtures/chat-preview/table-cases.json'), 'utf8'),
+  );
+  if (tables.length < 13) bad.push(`[M2] фикстура table-cases.json мала: ${tables.length}`);
+  for (const c of tables) {
+    const bodyJson = c.doc ? JSON.stringify({ v: 1, doc: c.doc }) : c.bodyJson;
+    eq('M2', `previewText ${c.id}`, prev.previewText(bodyJson, c.bodyText), c.expect);
+  }
   return bad;
 }
 
@@ -188,6 +199,20 @@ const MUTANTS = [
       ],
     ],
     expect: 'M1',
+  },
+  {
+    name: 'ячейки превью без разделителя « · »',
+    file: REL_P,
+    from: "const TABLE_CELL_SEPARATOR = ' · ';",
+    to: "const TABLE_CELL_SEPARATOR = ' ';",
+    expect: 'M2',
+  },
+  {
+    name: 'текст до таблицы не учитывается',
+    file: REL_P,
+    from: "if (before.trim() !== '') return before;",
+    to: "if (before === '\\u0000') return before;",
+    expect: 'M2',
   },
   {
     name: 'предел имени 41 знак',

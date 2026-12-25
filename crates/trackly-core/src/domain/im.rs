@@ -437,6 +437,28 @@ mod tests {
     }
 
     #[test]
+    fn preview_text_matches_golden_fixture() {
+        let cases: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../scripts/fixtures/chat-preview/table-cases.json"
+        ))
+        .unwrap();
+        let arr = cases.as_array().unwrap();
+        assert!(arr.len() >= 13);
+        for c in arr {
+            let body_json = match c.get("doc") {
+                Some(doc) => serde_json::json!({ "v": 1, "doc": doc }).to_string(),
+                None => c["bodyJson"].as_str().unwrap().to_string(),
+            };
+            assert_eq!(
+                super::preview_text(&body_json, c["bodyText"].as_str().unwrap()),
+                c["expect"].as_str().unwrap(),
+                "{}",
+                c["id"]
+            );
+        }
+    }
+
+    #[test]
     fn client_id_accepts_uuid_and_simple() {
         assert!(is_valid_client_id("123e4567-e89b-12d3-a456-426614174000"));
         assert!(is_valid_client_id("a_B-9"));
