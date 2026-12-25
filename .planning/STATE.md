@@ -2,15 +2,16 @@
 gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
-status: verifying
+status: ready_to_plan
 last_updated: "2026-12-26T12:00:00.000Z"
 last_activity: 2026-12-26
 progress:
   total_phases: 10
-  completed_phases: 0
+  completed_phases: 1
   total_plans: 12
   completed_plans: 12
-  percent: 0
+  percent: 10
+stopped_at: Phase 53 complete (12/12, верификация human_needed, живые проверки отложены) — ready to discuss Phase 54
 ---
 
 # Project State
@@ -20,13 +21,13 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 
 **Core value:** Учёт устройств и картриджей с актами приёма-передачи и историей перемещений должен работать надёжно и быстро в режиме «одной кнопкой» — без обращения к Excel-таблицам, ручного присвоения номеров актов или потери истории при возврате на склад.
-**Current focus:** Phase 53 — debt-overlay-spike
+**Current focus:** Phase 54 — таблицы в редакторе
 
 ## Current Position
 
-Phase: 53 (debt-overlay-spike) — human_needed
-Plan: 12 of 12 (планы выполнены, фаза не закрыта)
-Status: живые проверки отложены пользователем, не пройдены (53-12-SUMMARY.md); DBT-02, DBT-03 Pending; RDS и мониторы подтвердить до фазы 61
+Phase: 54
+Plan: Not started
+Status: Ready to plan (ф.53 закрыта с human_needed — см. «Deferred Items (Phase 53 close)»)
 Last activity: 2026-12-26
 Progress: [██████████] 100% планов фазы 53
 
@@ -41,7 +42,7 @@ Progress: [██████████] 100% планов фазы 53
 
 **Velocity:**
 
-- Total plans completed: 681
+- Total plans completed: 693
 - Average duration: —
 - Total execution time: —
 
@@ -101,6 +102,7 @@ Progress: [██████████] 100% планов фазы 53
 | 50 | 19 | - | - |
 | 51 | 25 | - | - |
 | 52 | 52 | - | - |
+| 53 | 12 | - | - |
 
 **Recent Trend:**
 
@@ -1628,6 +1630,21 @@ Acknowledged and deferred at v1.2 milestone close (2026-07-29). Historical debt 
 | verification_gap | ? | human_needed |
 | verification_gap | ? | human_needed |
 | verification_gap | ? | gaps_found |
+
+## Deferred Items (Phase 53 close, 2026-12-26)
+
+Фаза 53 закрыта со статусом верификации `human_needed` (11/14): пользователь отложил живые проверки
+(«давай продолжать разработку»), они не пройдены. Долг закрывать пакетом.
+
+| Category | Item | Status | Причина |
+|----------|------|--------|---------|
+| uat_gap | 53-HUMAN-UAT: RDS (S-11..S-14), два монитора (S-09, S-10), блок D (лог) | pending | обязательно до `/gsd-plan-phase 61` (D-03, PRS-10) |
+| uat_gap | 53-HUMAN-UAT: блоки E (D-11/D-15), F («О программе»), G, I, H, остаток A/B | pending | DBT-02 ждёт E, DBT-03 ждёт F |
+| impl | S-10: окна announce создаются в момент показа — новый монитор не покрывается | for phase 61 | PRS-10 это гарантирует — реализовать, а не только проверить |
+| debt | Установка картриджа из заявки — два запроса (`RequestDetail.svelte`, `handleInstallSuccess`) | pending | решение пользователя 2026-12-26: одна серверная операция «установить и закрыть заявку» в одной транзакции (критерий 2 ROADMAP ф.53) |
+| review | 53-REVIEW WR-01..WR-07 (обход трекера через `start_server_on_addr`, выход не ждёт Tauri-команд/фоновых задач, принтер «создан, но не прочитан», проверка занятого IP молча отключается, слепые зоны гейта атомарности, синхронный `link_announce_close` на WebView2, поколение окон в `ready()`) | pending | advisory; WR-06 — до фазы 61 |
+| bug | Неполная секция `[server]` (нет `cert_path`) → падение debug-сборки на macOS (`deferred-items.md`) | pending | вне объёма ф.53 |
+| ci | ci-full / release-link: macOS-раннер не выдан | pending | Link 0.0.14 без macOS-сборки |
 
 ## Deferred Items (v1.5 close, 2026-12-25)
 
