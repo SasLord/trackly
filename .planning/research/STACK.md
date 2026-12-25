@@ -1,200 +1,235 @@
-# Technology Stack — milestone v1.5 «Trackly Link — клиент и Чат»
+# Stack Research
 
-**Project:** Trackly (SUBSEQUENT milestone: only NEW capabilities)
-**Researched:** 2026-11-25
-**Scope:** новый крейт-клиент Link, трей/автозапуск, NSIS per-user, апдейтер, SPNEGO-клиент, pinning, rich-text чат, эмодзи, FTS5, надёжная WS-доставка.
-**Overall confidence:** MEDIUM-HIGH (версии сверены с crates.io/npm 2026-11-25; SSPI-клиент и pinning-схема — требуют спайка).
+**Domain:** v1.6 «Объявления и Заявки в Link» — только новое поверх стека v1.5
+**Researched:** 2026-12-25
+**Confidence:** HIGH для таблиц и Windows-оверлея по коду библиотек; LOW для перекрытия полноэкранных приложений на macOS и для Wayland
 
-Базовые факты репозитория (Cargo.toml / package.json, не CLAUDE.md): Rust 1.92.0, rusqlite 0.41, refinery 0.10, tauri 2 (lock — 2.12.x), specta `=2.0.0-rc.22`, tauri-specta `=2.0.0-rc.21`, tokio-rustls 0.26, rustls 0.23 (feature `ring`), ldap3 0.12.1 `tls-rustls-ring`, tower-sessions 0.15, `windows` 0.62 (только `UI_Notifications`), svelte ^5.55, vite ^6, @sveltejs/vite-plugin-svelte ^5.1, svelte-spa-router, pnpm 10.17.
+## Итог
 
-## Recommended Stack — Rust (Link client + server additions)
+- **Новая npm-зависимость одна:** `@tiptap/extension-table@3.35.0`.
+- **Новых Rust-крейтов для Windows и сервера не нужно.** Оверлей делается штатным Tauri 2.12.7.
+- **Для macOS** нужна прямая зависимость `objc2-app-kit 0.3` (уже есть в `Cargo.lock`, 0.3.2), чтобы поднять уровень окна.
+- **Для «Редактора», аудитории, комментариев, «Ознакомлен», тостов, вкладки «Заявки», миграции чата и долга** библиотек не добавлять.
 
-### Tauri-плагины клиента (все официальные, v2, MIT/Apache-2.0)
+## Recommended Stack
 
-| Crate / npm | Версия (проверено) | Purpose | Why / интеграция |
-|---|---|---|---|
-| `tauri` | `2` (актуальна 2.12.7; уже в workspace) | Оболочка Link | Трей — встроенная фича `tray-icon` (добавить в features клиента); смена иконки трея `TrayIcon::set_icon` для «точки непрочитанного». Никакого отдельного плагина трея. |
-| `tauri-plugin-autostart` / `@tauri-apps/plugin-autostart` | 2.7.0 | Автозапуск | Windows: ключ `HKCU\...\Run` (per-user, без админа — совпадает с моделью per-user NSIS); macOS: `MacosLauncher::LaunchAgent` (user LaunchAgent; при желании login item), Linux: `~/.config/autostart/*.desktop`. Передавать аргумент `--hidden`, чтобы старт с системой не показывал окно. |
-| `tauri-plugin-single-instance` | 2 (2.5.5; уже в workspace) | Один экземпляр | Колбэк второго запуска -> показать/вывести окно из трея. Уже используется в Trackly — переиспользовать. |
-| `tauri-plugin-updater` / `@tauri-apps/plugin-updater` | 2.14.1 (MSRV 1.90 — ок для 1.92) | Автообновление | Только в Link (в Trackly portable — по-прежнему НЕ подключать). См. раздел «Updater». |
-| `tauri-plugin-notification` | 2 (2.8.1; уже в workspace) | Системные уведомления | Уже решены грабли 41.5 (клик по тосту, `POWERSHELL_APP_ID` для unpackaged). Link установлен через NSIS -> AUMID/ярлык в меню «Пуск» создаёт установщик, это упрощает toast по сравнению с portable; всё равно проверить на Windows. Вынести `notify_desktop` в общий крейт. |
-| `tauri-plugin-window-state` | 2.5.0 | Запоминание размера/позиции окна чата | Опционально; флаги без `VISIBLE`, чтобы не ломать «старт скрытым». |
-| `tauri-plugin-opener` | 2.7.3 | Открытие внешних ссылок из сообщений | Для Link заменяет `shell.open` (в Trackly остаётся shell). Ограничить схемы http/https через capability. |
-| `keyring-core` + `windows-native-keyring-store` + `apple-native-keyring-store` + `zbus-secret-service-keyring-store` | 1.1.0 / 1.1.0 / 1.0.3 / 1.0.1 | Хранение токена в ОС | keyring 4.x (4.2.0) — тонкий фасад; рекомендуемый путь авторов — `keyring-core` + отдельный крейт хранилища под платформу (`cfg(target_os)`). Альтернатива «keyring 4 с default feature `v1`» проще, но тянет лишнее; брать модульный вариант. Windows Credential Manager (DPAPI) — per-user, без админа. На Linux без Secret Service (headless/WSL) — fallback: токен только в памяти + повторный вход (НЕ писать токен в файл открытым текстом). MEDIUM: API v4 менялся — проверить спайком. |
+### Core Technologies (уже есть, версии из репозитория)
 
-Overlay (v1.6, полноэкранное always-on-top): осуществимо на чистом Tauri 2 `WebviewWindowBuilder` (`always_on_top(true)`, `fullscreen(true)`/`maximized`, `decorations(false)`, `skip_taskbar(true)`, `focused`), отдельная метка окна и отдельный route SPA. Windows — работает; macOS — поверх fullscreen-приложений требует NSWindow level/`visible_on_all_workspaces` (частично через Tauri, остаток — `objc2` вручную); Linux/Wayland — always-on-top ненадёжен (X11 ок). Вердикт: YES на Windows (primary), MAYBE macOS/Linux. Новых зависимостей в v1.5 не нужно. (HIGH для Windows, LOW для Wayland.)
+| Technology | Version | Роль в новых функциях | Примечание |
+|------------|---------|-----------------------|------------|
+| Tauri (`tauri` / `tao` / `wry`) | 2.12.7 / 0.37.3 / 0.57.3 (`Cargo.lock`) | Окна настойчивого объявления | Версию не поднимать ради этой вехи |
+| TipTap (`@tiptap/core`, `pm` и расширения) | 3.35.0, точные пины | Таблицы в редакторе | `packages/chat/package.json` |
+| `trackly-core::domain::im_doc` | свой код | Валидация таблиц | Расширяется, без крейтов JSON Schema |
 
-### Сетевой слой клиента (Rust-сторона): pinning + SPNEGO + WS
+### Supporting Libraries (добавить)
 
-| Crate | Версия | Purpose | Why |
-|---|---|---|---|
-| `reqwest` | 0.13.5, `default-features = false`, features `rustls` (или `rustls-tls`-эквивалент 0.13), `json`, `stream`, `multipart` | HTTP-клиент Link (REST, загрузка вложений, апдейтер использует свой внутренний) | Проверить точные имена фич TLS в 0.13 (в 0.13 rustls стал дефолтным бэкендом, провайдер по умолчанию — aws-lc). Проект везде на `ring` -> принудительно использовать `use_preconfigured_tls(rustls::ClientConfig)` с ring-провайдером и своим verifier, `native-tls` не включать. |
-| `rustls` (уже есть, 0.23.46) | 0.23 + `dangerous_configuration` API (`ServerCertVerifier`) | Pinning самоподписанного сертификата | Кастомный `ServerCertVerifier`: сравнивает SHA-256 DER-сертификата (или SPKI) листа с сохранённым отпечатком; chain/hostname не проверяются (LAN-хост по IP/имени). `sha2` уже в workspace. Модель: отпечаток вводится/подтверждается пользователем при первом подключении (TOFU с показом отпечатка) либо передаётся в конфиге установщика/GPO-скрипта; смена отпечатка = жёсткая ошибка + явное подтверждение. Серверный сертификат генерирует `rcgen` (уже есть). |
-| `tokio-tungstenite` | 0.30.0 (в dev-deps сейчас 0.29 — выровнять) | WS-клиент Link | `Connector::Rustls(ClientConfig)` с тем же verifier -> один pinned-конфиг на HTTP и WS. Feature `rustls-tls-native-roots` НЕ нужна (корни не используются). |
-| `windows` (уже 0.62, расширить features) | 0.62 | SPNEGO через родной SSPI | Фичи `Win32_Security_Authentication_Identity`, `Win32_Security_Credentials`, `Win32_Foundation`. `AcquireCredentialsHandleW("Negotiate", SECPKG_CRED_OUTBOUND, NULL identity)` -> `InitializeSecurityContextW` с SPN `HTTP/<fqdn сервера>` -> base64 -> `Authorization: Negotiate`. Текущие креды сеанса — ровно то, что нужно (без пароля). ~150 LOC под `cfg(windows)`, свой тонкий модуль + mock-трейт для macOS-разработки (как AD_MOCK). Рекомендовано. |
+| Library | Version | Purpose | Почему |
+|---------|---------|---------|--------|
+| `@tiptap/extension-table` | **3.35.0** (точно) | `Table`, `TableRow`, `TableCell`, `TableHeader` | Peer-зависимости на `core` и `pm` точные (`3.35.0`). Latest на сегодня 3.35.3, но тогда пришлось бы поднимать весь набор TipTap и перепроверять гейты редактора. Отдельные `extension-table-row/cell/header` не нужны, всё экспортируется из одного пакета. |
+| `prosemirror-tables` | 1.8.5 (транзитивно через `@tiptap/pm/tables`) | Команды и `CellSelection` | Напрямую не устанавливать |
+| `objc2-app-kit` | 0.3 (macOS target в `link-app`) | `NSWindow.level`, `collectionBehavior` | `always_on_top` в tao даёт только `NSFloatingWindowLevel`, он **ниже Dock и строки меню** |
 
-Рассмотренные и отклонённые для SPNEGO-клиента:
-- **`sspi` 0.23.1** (Devolutions, MSRV 1.93!) — pure-Rust Kerberos/NTLM; на Windows умеет обёртку над нативным SSPI, но документация про «текущего пользователя без пароля» скупа, API генераторов тяжёл, MSRV 1.93 > тулчейна 1.92. Не брать.
-- **`kenobi` 0.4.2 / `kenobi-windows` 0.3.1** — кроссплатформенный Negotiate-клиент (SSPI/GSSAPI), маленький автор, документация 9%. LOW. Только как референс реализации.
-- `cross-krb5` / `libgssapi` — для macOS/Linux Kerberos; в v1.5 НЕ нужны (там логин/пароль; AD-пользователи с Mac/Linux — редкий случай, отложить).
-- `reqwest` «negotiate» из коробки отсутствует; обработку 401 `WWW-Authenticate: Negotiate` + многошаговый обмен делать вручную (сервер уже реализует SPNEGO в `http/sso.rs` — клиентский токен должен быть совместим с его обработчиком; проверить, что серверный путь принимает токен из не-браузерного клиента, и что результат — сессионный токен, а не cookie).
-- Почему не SSO через webview: WebView2 сам умеет Negotiate только для интранет-зон и не даёт получить токен для хранения; на самоподписанном сертификате webview вообще отказывает.
+## Installation
 
-### Все запросы идут через Rust, а не через fetch из webview (архитектурное решение)
+```bash
+pnpm --filter @trackly/chat add @tiptap/extension-table@3.35.0 --save-exact
+```
 
-Рекомендация: в Link webview НЕ ходит в сеть сам. Причины: (1) WebView2/WKWebView отвергают самоподписанный серверный сертификат, обход есть только на Windows (`ServerCertificateErrorDetected`), нет в WKWebView — единый путь возможен только через Rust; (2) pinning и SPNEGO живут в Rust; (3) токен из keyring не попадает в JS; (4) CSP можно закрыть `connect-src 'self' ipc:`.
-- Общий фронтенд получает интерфейс `Transport` (`request(method, path, body)`, `subscribe(ws)`): `BrowserTransport` (fetch + cookie, как сейчас в Trackly) и `TauriTransport` (`invoke('api_request')`, события `ws:event` через `Channel`/`emit`). Расширить существующий слой `ui/src/lib/api` под эту абстракцию; специфичные для Tauri-десктопа Trackly «команды» остаются как есть.
-- Картинки/вложения в `<img>`/`<video>`: зарегистрировать custom URI scheme (`register_asynchronous_uri_scheme_protocol("link", ...)`), который берёт ресурс через pinned-клиент. Без этого вложения чата в клиенте не отобразятся.
-- НЕ использовать `tauri-plugin-http` 2.9.0: поверх reqwest, но без хука под кастомный `ClientConfig` — pinning не подключить.
+```toml
+# crates/link-app/Cargo.toml
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3", features = ["NSWindow"] }
+```
 
-### Updater: схема, подпись, откат, per-user
+---
 
-| Решение | Детали |
-|---|---|
-| Endpoint | `plugins.updater.endpoints = ["https://<сервер>/api/v1/link/update/{{target}}/{{arch}}/{{current_version}}"]` — динамический, отвечает 204 или 200 JSON `{version,url,signature,notes,pub_date}` (проверено по официальной документации). Канал определяется ТОЛЬКО на сервере по identity клиента (токен пользователя + идентификатор ПК) — в URL/клиенте канала нет, что и требует PROJECT.md. Кастомные переменные URL не поддерживаются — идентичность передавать заголовками (`UpdaterBuilder::header`) из Rust. |
-| TLS апдейтера | Updater использует собственный reqwest; самоподписанный сертификат сервера не пройдёт. Варианты: (a) собирать апдейтер в Rust через `app.updater_builder()` и добавлять доверенный корень (`UpdaterBuilder` принимает `proxy/headers/timeout`, но не rustls-конфиг — проверить спайком, LOW); (b) надёжнее: Rust-код Link сам делает `GET` метаданных через pinned-клиент, скачивает артефакт во временный файл, проверяет minisign-подпись `minisign-verify` 0.3.0 и запускает установщик (NSIS `/S`). Это потеря удобства плагина, но снимает проблему TLS и упрощает откат. Рекомендация: **спайк в первой фазе клиента, на выходе — выбор (a)/(b)**; закладывать (b) как запасной план. |
-| Откат (downgrade) | Поддержан официально: `updater_builder().version_comparator(\|current, update\| update.version != current)` — сервер сам решает, какую версию отдать (в том числе старую). Комбинируется с динамическим endpoint. |
-| Подпись | `tauri signer generate` -> ed25519 (minisign-формат). Публичный ключ — в `tauri.conf.json` (`plugins.updater.pubkey`, строка, не путь). Приватный — только секрет CI (`TAURI_SIGNING_PRIVATE_KEY` + `_PASSWORD`), `bundle.createUpdaterArtifacts: true`. Серверу нужны `.sig` и артефакт; сервер НЕ подписывает. |
-| Windows per-user | `bundle.windows.nsis.installMode = "currentUser"` (дефолт; ставит в `%LOCALAPPDATA%`, админ не нужен — подтверждено документацией). Апдейтер `windows.installMode = "passive"` (дефолт) или `"quiet"`: quiet работает без админа именно для user-wide установок — наш случай. Переход перемашинной установки -> per-user не поддерживать (ломает апдейтер: правка в Program Files требует админа). |
-| Тихая установка для GPO | NSIS-установщик Tauri принимает стандартные `/S` (тихо), `/D=<путь>` (последним). Документация Tauri их не перечисляет — проверить на реальном Windows (MEDIUM). Скрипт входа: «если нет `%LOCALAPPDATA%\Link\` -> `\\share\Link-setup.exe /S`». WebView2: `webviewInstallMode = embedBootstrapper` (1.8 МБ) либо `offlineInstaller` (+127 МБ) для ПК без интернета — решить по сети организации (Windows 10/11 обычно уже имеют WebView2). Идентификатор приложения Link — отдельный от Trackly (`identifier`), иначе общие хранилища webview/конфликты NSIS. |
-| macOS / Linux | `.app`/DMG (ручная установка, автозапуск плагином), AppImage (self-update плагина работает с AppImage). Подпись macOS — как сейчас (`signingIdentity: "-"`), апдейтер на macOS с ad-hoc подписью — проверить поведение Gatekeeper (LOW; допустимо «обновление только Windows» в v1.5). |
-| CI | `tauri-apps/tauri-action@v0` с `includeUpdaterJson: false` (JSON-манифест генерирует сервер), артефакты и `.sig` загружаются как релиз-ассеты и импортируются сервером (раздел «Link» -> релизы/каналы). Теги клиента отдельным префиксом (`link-v*`), чтобы не триггерить `release.yml` Trackly (`v*.*.*`). |
+## 1. Настойчивое объявление: окно поверх всех окон
 
-### Серверная часть: надёжная доставка, чат, поиск
+### Схема
 
-| Что | Решение | Why |
-|---|---|---|
-| Порядковые номера и догрузка | Без новых крейтов. Таблица `chat_events`/поле `seq INTEGER` per-conversation (монотонный счётчик, выдаётся внутри single-writer транзакции) + per-user `event_seq` для личных сигналов (прочитано, упоминание); WS-пуш содержит `seq`; клиент хранит курсор и после `Lagged`/реконнекта/сна запрашивает `GET /sync?cursor=...`. | `tokio::sync::broadcast(128)` остаётся каналом «пинка»; источник истины — БД. `Lagged` -> просто триггер ресинка. Single-writer уже гарантирует отсутствие дыр. |
-| Валидация rich-text JSON | Без внешнего крейта: строго типизированная модель в `trackly-core` (`serde` enum `Node`/`Mark` с `#[serde(tag="type")]`, `deny_unknown_fields`, белый список типов/атрибутов, лимиты глубины/размера/числа узлов, allowlist схем URL `http/https/mailto`, `src` картинок — только ссылки на вложения Trackly), округляющая «десериализация = валидация». Из дерева же извлекается plain-text для FTS5 и превью в уведомлениях. DTO — через `specta` (уже есть) -> TS-типы. | Крейт `prosemirror` 0.5.2 (Rust-порт модели) — молодой, избыточен; `jsonschema` 0.63.1 + `schemars` 1.2.3 — альтернатива для декларативной схемы, но хуже сообщения об ошибках и дубль с serde-типами. Не брать. |
-| Санитизация | Рендер на клиенте из JSON (собственный Svelte-рендерер узлов или `@tiptap/html` `generateHTML` + DOMPurify) — НЕ хранить HTML. Серверу `ammonia` 4.2.5 нужен только если сервер когда-либо отдаёт HTML (письма/печать) — в v1.5 не добавлять. | JSON-схема сводит XSS-поверхность к рендереру; HTML в БД не нужен. |
-| Поиск по сообщениям | SQLite FTS5 (уже в проекте с кириллическим токенайзером): виртуальная таблица `chat_messages_fts` (external content + триггеры или явное обновление из single-writer), индексируется plain-text из JSON. Права: фильтровать по участию в диалоге/комнате ДО выдачи (JOIN с членством). Без новых зависимостей; миграция refinery + `PRAGMA user_version` (см. память про V050). | |
-| Реакции/прочтения/упоминания | Обычные таблицы SQLite; лимит «3 реакции» и «самая старая снимается» — в транзакции сервиса. | |
+- **Одно окно на монитор**, метки `announce-0..N`, третья страница Vite `link-ui/announce.html`.
+- Окно получает содержимое событием от главного окна и отправляет действия обратно. Это тот же паттерн, что у `notify.rs` (`Gate`, ready, затем show). `link_api` из этих окон не открывать.
+- Затемнение рисует CSS: прозрачное окно с фоном `rgba(0,0,0,.6)` и карточкой по центру. Карточка на основном мониторе, на остальных только фон.
+- Картинки грузятся по существующей схеме `trackly-att:`: обработчик не проверяет метку окна, CSP общий.
 
-## Recommended Stack — Frontend
+### API Tauri 2
 
-### Монорепо / общий пакет
-- **pnpm workspace** (`pnpm-workspace.yaml`): пакеты `packages/ui-core` (общие компоненты, токены SCSS, API-клиент `Transport`, чат-фича, сгенерированные specta-биндинги), `ui/` (Trackly), `link-ui/` (Link, свой `vite.config`, свой роутинг/окна). Биндинги: один `bindings.ts` из `tests/export_bindings.rs` (сейчас `prebuild` в `ui/package.json` запускает cargo test) — общий пакет импортирует его; экспорт DTO для Link делать тем же тестом (или `trackly-core` держит DTO, оба приложения подтягивают). Важный риск: линт-скрипты `ui/scripts/check-*.mjs` ищут файлы по путям `ui/src/...` — при переносе в `packages/` их пути ломаются (память про JS-зеркала и гейты); переносить поэтапно с правкой путей и `check-lint-selftest-wiring`.
-- Новых инструментов сборки не нужно (Vite 6 + `@sveltejs/vite-plugin-svelte` ^5 + `svelte-spa-router` — остаются).
+```rust
+WebviewWindowBuilder::new(app, label, WebviewUrl::App("announce.html".into()))
+    .decorations(false)
+    .transparent(true)
+    .shadow(false)
+    .always_on_top(true)
+    .visible_on_all_workspaces(true)
+    .skip_taskbar(true)
+    .resizable(false)
+    .minimizable(false)
+    .maximizable(false)
+    .closable(false)
+    .visible(false)
+    .additional_browser_args(crate::notify::BROWSER_ARGS) // обязательно те же аргументы
+    .build()?;
+// затем: set_position(PhysicalPosition = monitor.position())
+//        set_size(PhysicalSize = monitor.size())   // size, не work_area: накрыть панель задач
+//        show(); set_focus() (только на основном мониторе)
+```
 
-### Rich-text редактор: TipTap 3 (все MIT, версии 3.35.0 на 2026-11-25)
+- **Геометрию задавать физическими пикселями после `build()`.** Логические координаты билдера ошибаются при разном DPI мониторов. После переноса на монитор с другим DPI перепроверить размер.
+- **`set_fullscreen` не использовать на Windows, macOS и X11.** На macOS он уводит окно в отдельный Space. Исключение: Wayland (ниже).
+- **Мониторы:** `available_monitors()`. Пока попап открыт, опрашивать набор раз в 1–2 с и пересоздавать окна (подключили монитор, пристыковали ноутбук, переподключились по RDP).
+- **Аргументы WebView2** у всех окон одного профиля должны совпадать, иначе окно не создастся.
+- Команда, создающая окно, должна быть `async` (урок Фазы 51).
 
-| npm | Версия | Назначение |
-|---|---|---|
-| `@tiptap/core`, `@tiptap/pm` | ^3.35 | Ядро, ProseMirror (single `@tiptap/pm` — обязателен, иначе дубли prosemirror-* и сломанные плагины) |
-| `@tiptap/starter-kit` | ^3.35 | В v3 включает bold/italic/strike/code/heading/blockquote/lists/code-block/history, а также Underline и Link (TipTap 3 перенёс их в StarterKit; проверить `configure`/`false`-отключение на спайке — страница доков при проверке вернула 404, MEDIUM) |
-| `@tiptap/extension-table` (экспортирует Table, TableRow, TableCell, TableHeader, TableKit) | ^3.35 | Таблицы; `mergeCells`/`splitCell`/`toggleHeaderRow` — команды на базе `prosemirror-tables` (MIT, OSS) — объединение ячеек покрыто БЕСПЛАТНО |
-| `@tiptap/extension-subscript`, `@tiptap/extension-superscript` | ^3.35 | Индексы |
-| `@tiptap/extension-text-align` | ^3.35 | Выравнивание |
-| `@tiptap/extension-image` | ^3.35 | Картинки (src ограничить схемой вложений; настроить node view) |
-| `@tiptap/extension-mention` + `@tiptap/suggestion` | ^3.35 | @упоминания (popup — свой Svelte-компонент + `@floating-ui/dom` ^1.8) |
-| `@tiptap/extension-text-style` (при необходимости) | ^3.35 | Не нужен, если нет цветов/размеров — не брать |
-| `@tiptap/extension-code-block-lowlight` + `lowlight` 3.3.0 | ^3.35 / ^3.3 | Подсветка кода — ОПЦИОНАЛЬНО (в списке требований просто «код»); по умолчанию обойтись StarterKit CodeBlock без подсветки |
-| `svelte-tiptap` | 3.0.2 (peer: svelte ^5, @tiptap ^3, `@floating-ui/dom`, bubble/floating-menu) | Обёртка под Svelte 5. Это тонкая обвязка (`createEditor`, `EditorContent`) — допустимо, но можно и без неё: `new Editor({ element })` + `$effect` cleanup. Рекомендация: взять напрямую `@tiptap/core` (без обёртки), чтобы не зависеть от темпа обновлений стороннего пакета; MEDIUM. |
-| Отступ (indent) | Собственное расширение `Indent` (глобальный атрибут на paragraph/heading, ограничение 0..N) ~40 LOC; готовое — только в Pro/сторонних. | Не брать Pro-расширения: `@tiptap-pro/*` и «Tiptap Cloud» — платные/реестр с токеном; в публичном репо недопустимо. |
-| Ответ на сообщение | Не расширение редактора — отдельное поле `reply_to_message_id` в модели сообщения + UI-панель над редактором. | |
+### Запрет закрытия
 
-Хранение: `editor.getJSON()` -> ProseMirror JSON -> сервер валидирует (см. выше) -> рендер на клиенте. Версия схемы документа (`schema_version`) хранить в строке сообщения для будущих миграций.
-Версионирование: зафиксировать все `@tiptap/*` на ОДНУ версию (pnpm `overrides`/exact), иначе v3 минорные расхождения ломают типы.
+| Что | Как |
+|-----|-----|
+| Alt+F4, Cmd+W, системное закрытие | `closable(false)` плюс `CloseRequested` → `api.prevent_close()` для меток `announce-*` |
+| Закрытие по кнопке | Команда приложения → `window.destroy()` на всех `announce-*` (минует `CloseRequested`) |
+| Esc | Не вешать обработчик. `Modal` из kit не использовать: он закрывается по Esc |
+| F5, Ctrl+R, Ctrl+P, контекстное меню | `preventDefault` в JS страницы оверлея |
+| «Закрыть» в трее, установщик обновления | Не блокировать: `app.exit(0)` должен проходить |
 
-### Эмодзи: Twemoji (jdecked fork)
+### Точки интеграции (обязательные правки существующего кода)
 
-| Вариант | Лицензия | Вердикт |
-|---|---|---|
-| **Twemoji jdecked v17.0.3** (Emoji 17, релиз 2026-06-01) | код MIT, графика **CC-BY 4.0** (нужна атрибуция) | **Выбор.** Единый SVG-набор, знакомый вид, поддерживается, npm `@twemoji/api` 17.0.3 / `@twemoji/parser` 17.0.2 (MIT). Атрибуция -> `THIRD-PARTY-NOTICES.md` (уже ресурс бандла) + экран «О программе». |
-| Fluent Emoji (Microsoft) | MIT | Хорош визуально («Flat»), но большие наборы, нестандартные имена файлов, более громоздкий пайплайн; запасной вариант. |
-| OpenMoji | CC-BY-SA 4.0 | ShareAlike — избегать. |
-| Noto Emoji (Google) | OFL/Apache-2.0 (шрифт) / Apache-2.0 | Работает, но тяжелее; не нужен. |
+1. **`main.rs::on_window_event`** сейчас применяет `apply_close_policy` к **любому** окну. Без ветки для `announce-*` перед ней Alt+F4 спрячет оверлей в трей.
+2. **`commands.rs::window_may_invoke`**: добавить белый список команд оверлея, иначе всё будет отклонено.
+3. **`capabilities/announce.json`**: `"windows": ["announce-*"]`, `core:default`.
+4. **`tauri-plugin-window-state`** (2.5.0): исключить метки через `with_filter`, иначе плагин восстановит старую геометрию поверх выставленной.
+5. **`link-ui/vite.config.ts`**: третий `input`.
 
-- Доставка: SVG не тянуть из CDN (LAN без интернета). Положить подмножество `assets/svg/*.svg` (~3.7k файлов, единицы МБ) в статику (`public/emoji/`), копируя по скрипту из версии-тега при сборке (НЕ коммитить 3.7k файлов вручную без скрипта/хэша — решить: коммит прюненного набора + `THIRD-PARTY-NOTICES`). Отдавать с `Cache-Control: immutable`; грузить лениво (`loading="lazy"`), в Link — через `link://`-протокол или встроить в ресурсы приложения. Embedded в `rust-embed` бинарь сервера — +несколько МБ, приемлемо.
-- Парсинг текста -> эмодзи: `@twemoji/parser` (MIT) даёт позиции и пути к SVG; в сообщении хранить Unicode-символы (поиск/копирование работают), подменять на `<img class="emoji" alt="😀">` при рендере и в редакторе (inline atom-ноду `emoji` с `alt`). `emoji-regex-xs` 2.0.1 — лёгкая альтернатива для детекции.
-- Данные и русский поиск для пикера: `emojibase-data` 18.0.0 (MIT) — локаль `ru` с названиями и тегами, группы, `skins`. Фильтровать по `version <= 17`, чтобы не показывать эмодзи без SVG (Emojibase 18 новее Twemoji 17).
-- Компонент пикера: **писать свой** на Svelte 5 (виртуализованная сетка по категориям, недавние/частые в localStorage, поиск по ru-тегам, тон кожи). `emoji-picker-element` 1.29.1 (Apache-2.0, web component, IndexedDB) рендерит нативные глифы — не даёт единый SVG-вид без обходов; не брать.
+### Платформы
 
-### Прочее на фронте
+**Windows (основная)**
+- `set_focus()` в tao вызывает `SetForegroundWindow`, при отказе эмулирует нажатие Alt и повторяет. Дополнительный код на `windows` crate не нужен. Фокус всё равно не гарантирован.
+- Повторный `set_always_on_top(true)` ничего не делает: tao применяет только изменившиеся флаги. Чтобы вернуть окно наверх, нужно `false`, затем `true`. Делать это по `Focused(false)` с ограничением частоты, не в тугом цикле.
+- Win+D и Alt+Tab не блокируются. После них восстанавливать окно.
+- **Не перекрываются:** экран блокировки, UAC (secure desktop), полноэкранный эксклюзивный Direct3D. Это пределы ОС, записать их в требования. Хуки клавиатуры и режим киоска не делать.
 
-| npm | Версия | Зачем |
-|---|---|---|
-| `@tauri-apps/api` | ^2.12 | `Channel`, события, `invoke` для `TauriTransport` (уже есть ^2.11) |
-| `@tauri-apps/plugin-autostart` / `-updater` / `-opener` / `-window-state` | 2.7.0 / 2.14.1 / 2.7.3 / 2.5.0 | Только в `link-ui` |
-| `dompurify` 3.5.0 (MPL-2.0 OR Apache-2.0) | ^3.5 | Защитный слой, если рендер идёт через HTML-строку; если свой рендер узлов — не нужен. Предпочтительно свой рендерер (нет HTML-строк). |
-| `@tauri-apps/cli` | ^2.12 (сейчас ^2.11) | Тот же CLI для обоих приложений; `link-ui` вызывает через `pnpm --filter`. |
+**macOS**
+- Выставить уровень выше строки меню (например, `NSStatusWindowLevel + 1`) и `FullScreenAuxiliary | CanJoinAllSpaces` через `ns_window()` на главном потоке.
+- Перекрытие **чужих полноэкранных приложений** обычным `NSWindow` ненадёжно (LOW). Обычное решение: превратить окно в неактивирующий `NSPanel` (`tauri-nspanel 2.1.1`, MIT/Apache-2.0). Сначала сделать без плагина и проверить вживую. Плагин добавлять только если требование это подтвердит: он включает `macos-private-api`.
+- Прозрачность: в коде Tauri 2.12.7 флаг `transparent` передаётся в webview без условия по feature, хотя документация Tauri требует `macos-private-api` (источники расходятся). Проверить вживую; если фон непрозрачный, включить feature.
+- Cmd+Q и Cmd+H проверить вживую.
 
-## Структура workspace (интеграция)
+**Linux (вторичная)**
+- X11: `always_on_top` (`keep_above`) и позиционирование работают как подсказки оконному менеджеру.
+- Wayland: приложение не может само позиционировать окно, `keep_above` не действует. Фолбэк: `set_fullscreen(true)` по мониторам плюс `set_focus`, без гарантии «поверх всех». Прозрачность зависит от композитора.
+- `gtk-layer-shell` не добавлять: GNOME не поддерживает wlr-layer-shell.
 
-- Новый крейт `crates/trackly-client` (Tauri 2, `[[bin]] name="link"`), в `members` корневого `Cargo.toml`; свой `tauri.conf.json` (`identifier` отдельный, `bundle.createUpdaterArtifacts`, NSIS `currentUser`). Зависит от `trackly-core` (DTO, валидатор rich-text) — НЕ от `trackly-app`/`trackly-infra` (в клиент не должны попасть rusqlite/axum/ldap3 -> меньше размер, чище лицензии).
-- Общие зависимости — через `[workspace.dependencies]` (новые: `reqwest`, `tokio-tungstenite`, `keyring-core` + store-крейты, плагины autostart/updater/opener/window-state).
-- Убедиться, что workspace feature-unification не воспроизводит историю с `snmp2`/`zip` (память: unification на Windows ломает сборку) — после добавления `reqwest`/`rustls` провайдеров прогнать `cargo tree -d` и Windows-CI на отдельном крейте; провайдер rustls — только `ring` (в клиенте `aws-lc-rs` не включать: C-toolchain/NASM на Windows CI).
-- CI: отдельный job/workflow `link-release` (теги `link-v*.*.*`), тест клиента с `TRACKLY_*_MOCK` для SSPI/keyring.
+### Поведенческий риск
+
+Окно крадёт фокус во время набора текста, и Enter или пробел сразу нажмут кнопку. Не давать кнопке автофокус и включать её с задержкой около 1 с.
+
+Факт закрытия и ознакомления хранить на сервере: после перезапуска Link незакрытое объявление показывается снова. Это заменяет попытки сделать окно «неубиваемым».
+
+---
+
+## 2. Таблицы TipTap
+
+### Форма JSON (проверено по исходникам 3.35.0)
+
+```json
+{ "type": "table", "content": [
+  { "type": "tableRow", "content": [
+    { "type": "tableHeader",
+      "attrs": { "colspan": 2, "rowspan": 1, "colwidth": null, "align": null },
+      "content": [ { "type": "paragraph" } ] } ] },
+  { "type": "tableRow" }
+] }
+```
+
+| Узел | Атрибуты | Содержимое в библиотеке |
+|------|----------|--------------------------|
+| `table` | нет | `tableRow+` |
+| `tableRow` | нет | `(tableCell \| tableHeader)*` |
+| `tableCell`, `tableHeader` | `colspan` (1), `rowspan` (1), `colwidth` (`null` или `number[]`), `align` (`null`, `left`, `center`, `right`) | `block+` |
+
+Особенности, на которых ломается строгий валидатор:
+
+1. **`attrs_of` проверяет имя ключа раньше, чем `null`.** `colwidth: null` и `align: null` из `getJSON()` дадут `unknown_attr`, и сообщение отклонится целиком. `toWireDoc` должен их убирать.
+2. **Пустая строка законна.** После объединения ячеек по вертикали на всю ширину `tableRow` остаётся без `content`. Правило `empty_content` на строку не распространять.
+3. **`colwidth` может содержать `0`** (ширина не задана): prosemirror-tables вставляет нули при добавлении колонки в объединённую ячейку.
+4. **`table` входит в группу `block`**, то есть библиотека разрешает вложенные таблицы и таблицы в списках и цитатах.
+
+### Решения для схемы (сервер, зеркало `docSchema.ts`, `wireDoc.ts`)
+
+- `table` только прямым ребёнком `doc`. Вложенности нет.
+- В ячейке: `paragraph`, `bulletList`, `orderedList`, `image`. Минимум один блок.
+- Атрибуты на проводе: только `colspan`, `rowspan` (целые ≥ 1).
+- Изменение ширины колонок не включать (`resizable: false`), `colwidth` и `align` не принимать. В требованиях их нет. Если ширины понадобятся: `colwidth` это `null` или массив длиной ровно `colspan` из целых `0..=2000`.
+- **Проверка сетки в Rust** (своя, около 60 строк): разложить ячейки в матрицу с учётом `rowspan` сверху; отклонять наложение, выход `rowspan` за последнюю строку, дырки и непрямоугольную таблицу.
+- Лимиты от DoS (предложение): колонок ≤ 20, строк ≤ 100, ячеек ≤ 500. `colspan` и `rowspan` ограничить **до** выделения матрицы.
+- `MAX_DEPTH = 12` поднимать не нужно: `doc > table > tableRow > tableCell > paragraph > text` это 6 уровней.
+- `plain_text`: ячейки через пробел или таб, строки через `\n`.
+- Расширить общую фикстуру `scripts/fixtures/chat-doc/cases.json` реальным выводом команд merge и split, а не только рукописным JSON.
+
+### Интеграция в редактор и рендер
+
+| Место | Что сделать |
+|-------|-------------|
+| `editor/extensions/schema.ts` | Добавить 4 узла; сузить `content` ячеек через `.extend` |
+| `editor/extensions/limits.ts` | `filterTransaction`: отклонять таблицу не на верхнем уровне и сверх лимитов |
+| `editor/extensions/indent.ts` | Сейчас перехватывает Tab вне списков. Внутри таблицы возвращать `false`, иначе не будет перехода по ячейкам |
+| `policies/pasteClean.ts` | Сейчас `tablesToRows` разворачивает таблицы в строки. Решить, сохранять ли вставку из Word и Excel |
+| `render/DocView.svelte` | Ветки для таблицы. **Ветки «неизвестный узел» нет:** старый клиент молча не покажет таблицу. Добавить фолбэк и учесть, что macOS и Linux обновляются вручную |
+| Стили | `.selectedCell`, горизонтальная прокрутка широкой таблицы в узком пузыре |
+| Команды | `insertTable`, `addRow*`, `addColumn*`, `deleteRow/Column/Table`, `mergeCells`, `splitCell` уже есть |
+
+Таблицы появятся во всех местах с общим редактором (чат, заявки, объявления). Отдельного профиля схемы для объявлений не заводить.
+
+---
+
+## 3. Остальное: без новых библиотек
+
+- **Тосты** новых объявлений: существующее окно `notify`. `tauri-plugin-notification` в Link не добавлять: на доменных ПК уведомления Windows отключены.
+- **Картинки в объявлениях:** узел `image` и механизм вложений чата. Лимит `MAX_MEDIA = 10` действует и здесь.
+- **WARNING-1:** сейчас `WS_PROTOCOL_VERSION` (`trackly-app/src/http/ws.rs`) и `SUPPORTED_WS_PROTOCOL` (`link-proto/src/update.rs`). Оставить одну константу в `link-proto` и переэкспортировать на сервере: `trackly-app` уже зависит от крейта.
+- **Linux без трея:** код уже есть (`detect_tray`, `zbus 5`). Долг это живая проверка, а не стек.
 
 ## Alternatives Considered
 
-| Category | Recommended | Alternative | Why Not |
-|---|---|---|---|
-| Сеть клиента | Всё через Rust (pinned reqwest/tungstenite) | fetch/WebSocket из webview | Самоподписанный сертификат; pinning невозможен в WKWebView; токен в JS |
-| HTTP-плагин | свой reqwest | `tauri-plugin-http` | Нет хука под `ClientConfig`-pinning |
-| SPNEGO | `windows` 0.62 SSPI напрямую | `sspi` 0.23.1 | MSRV 1.93 > 1.92, тяжёл API; |
-| SPNEGO | `windows` | `kenobi` 0.4.2 | Малый проект, документация слабая |
-| Секреты | `keyring-core` + store-крейты | `keyring` 4 default `v1`/`cli` | Тянет лишние хранилища; рекомендуемый авторами модульный путь |
-| Редактор | TipTap 3 (MIT) | Lexical / Milkdown / Quill | Требуются таблицы с объединением ячеек + упоминания + JSON-схема; TipTap/ProseMirror — единственный с готовым `prosemirror-tables` |
-| Редактор | `@tiptap/core` напрямую | `svelte-tiptap` 3.0.2 | Лишний слой; допустим, если нужна готовая BubbleMenu-обвязка |
-| Эмодзи | Twemoji jdecked | Fluent / OpenMoji / Noto | Лицензия (SA), вес, громоздкость |
-| Пикер | свой + emojibase-data (ru) | `emoji-picker-element` | Нативные глифы, IndexedDB, не тот вид |
-| Валидация JSON | serde-типы в core | `jsonschema`/`schemars`, `prosemirror` crate | Дублирование схемы, незрелость |
-| Апдейтер | плагин + (при проблемах TLS) собственный загрузчик | сторонний Squirrel/MSIX | Лишнее; плагин покрывает подпись/откат |
+| Recommended | Alternative | When to Use Alternative |
+|-------------|-------------|-------------------------|
+| Окно на каждый монитор | Одно окно на весь виртуальный рабочий стол | Не брать: ломается при разном DPI и несмежных мониторах, не работает на Wayland |
+| `objc2-app-kit`, уровень окна | `tauri-nspanel 2.1.1` | Если нужно перекрывать полноэкранные приложения на macOS и простой вариант это не даёт |
+| `@tiptap/extension-table` | Свои узлы на `prosemirror-tables` | Нет причин: расширение тонкое и даёт готовые команды |
+| Своя проверка сетки | Крейт `jsonschema` | Не подходит: прямоугольность сетки схемой не выражается, а валидатор уже написан вручную |
 
-## What NOT to add
+## What NOT to Use
 
-- `tauri-plugin-updater` в **Trackly** (portable) — по-прежнему нет; только Link.
-- `native-tls`/OpenSSL, `reqwest` с `default-tls`, `aws-lc-rs` — только rustls+ring.
-- `@tiptap-pro/*`, Tiptap Cloud, коллаборативные расширения (Hocuspocus/Y.js) — платные/не нужны (нет совместного редактирования).
-- `emoji-picker-element`, `twemoji` (оригинальный twitter/twemoji, заброшен), CDN-ссылки на SVG (LAN без интернета).
-- Службу Windows/`windows-service` — сессия 0 не показывает трей/окна (решение зафиксировано в PROJECT.md).
-- `libgssapi`/`cross-krb5` в v1.5 (macOS/Linux Kerberos) — отложить.
-- Отдельную очередь сообщений (Redis/NATS/MQTT) — достаточно SQLite seq + broadcast-«пинок».
-- `ammonia` на сервере и HTML-хранение сообщений.
-- `sqlx`, ORM — прежнее решение rusqlite/single-writer сохраняется.
-- Хранение токена в файле/`tauri-plugin-store` — только ОС-хранилище (keyring).
-- Реальные имена/организацию в фикстурах чата и THIRD-PARTY-NOTICES — только вымышленные («Иванов И.И.»).
+| Avoid | Why | Use Instead |
+|-------|-----|-------------|
+| `set_fullscreen` / `simple_fullscreen` для оверлея (кроме Wayland) | Отдельный Space на macOS, один монитор | Окно по границам монитора |
+| Глобальные хуки клавиатуры, блокировка ввода, kiosk mode | Антивирусы принимают за вредонос, на RDS мешает другим задачам | `prevent_close` и серверное состояние «не закрыто» |
+| `webview2-com` ради отключения accelerator keys | Лишняя unsafe-обвязка | `preventDefault` в странице |
+| `dialog`-попап внутри главного окна | Не перекрывает другие приложения, главное окно обычно в трее | Отдельные окна |
+| `@tiptap/extension-table@latest` при ядре 3.35.0 | Конфликт точных peer-зависимостей | Точный пин 3.35.0 |
+| `TableKit` с настройками по умолчанию | `content: 'block+'` шире серверной схемы | Четыре расширения с сужением |
 
-## Installation (иллюстративно)
+## Version Compatibility
 
-```bash
-# Rust — клиент (workspace.dependencies добавить; features сверить на спайке)
-cargo add -p trackly-client tauri-plugin-autostart@2 tauri-plugin-updater@2 tauri-plugin-opener@2 tauri-plugin-window-state@2
-cargo add -p trackly-client reqwest@0.13 --no-default-features --features json,stream,multipart   # + rustls-фича по документации 0.13
-cargo add -p trackly-client tokio-tungstenite@0.30 keyring-core@1 minisign-verify@0.3   # minisign-verify — только если путь (b)
-# windows-native-keyring-store / apple-native-keyring-store / zbus-secret-service-keyring-store — под cfg(target_os)
-# windows 0.62: добавить features Win32_Security_Authentication_Identity, Win32_Security_Credentials, Win32_Foundation
+| Package A | Compatible With | Notes |
+|-----------|-----------------|-------|
+| `@tiptap/extension-table@3.35.0` | `@tiptap/core@3.35.0`, `@tiptap/pm@3.35.0` | Точные peer-зависимости |
+| `@tiptap/pm@3.35.0` | `prosemirror-tables ^1.8.5` | 1.8.5 — текущая |
+| `tauri-nspanel 2.1.1` (если понадобится) | `tauri ^2.8.5` + `macos-private-api` | Совместим с 2.12.7 по semver, не проверено сборкой |
 
-# Frontend
-pnpm add @tiptap/core@^3.35 @tiptap/pm@^3.35 @tiptap/starter-kit@^3.35 @tiptap/extension-table@^3.35 \
-  @tiptap/extension-subscript @tiptap/extension-superscript @tiptap/extension-text-align \
-  @tiptap/extension-image @tiptap/extension-mention @tiptap/suggestion @floating-ui/dom \
-  @twemoji/parser emojibase-data
-pnpm --filter link-ui add @tauri-apps/plugin-autostart @tauri-apps/plugin-updater @tauri-apps/plugin-opener @tauri-apps/plugin-window-state
-```
+## Открытые вопросы (проверить спайком в фазе оверлея)
 
-## Confidence & спайки (для фаз)
-
-| Тема | Confidence | Что проверить до планирования |
-|---|---|---|
-| Плагины Tauri (autostart/updater/single-instance/window-state), версии | HIGH | — |
-| Updater: формат, подпись, downgrade, per-user | HIGH (док Tauri) | Работа апдейтера с самоподписанным TLS сервера (спайк: (a) vs (b)) — LOW |
-| NSIS `/S` для GPO | MEDIUM | Проверка на реальной Windows (флаг не описан в доках Tauri) |
-| SPNEGO через `windows` SSPI | MEDIUM | Спайк на доменном ПК; серверный `sso.rs` должен принимать токен из не-браузерного клиента |
-| keyring-core модульный путь | MEDIUM | API v4/keyring-core сменился — проверить на всех 3 ОС |
-| reqwest 0.13 + rustls ring + кастомный verifier | MEDIUM | Имена фич и `use_preconfigured_tls` в 0.13 |
-| TipTap 3 набор, MIT, объединение ячеек | HIGH (npm, лицензии) / MEDIUM (состав StarterKit) | |
-| Twemoji jdecked, лицензии | HIGH | Решить способ поставки SVG |
-| Overlay v1.6 | HIGH Windows / LOW Wayland | — |
-| Пути lint-гейтов при переезде фронта в `packages/` | HIGH риск | Миграция с правкой `ui/scripts/check-*.mjs` |
+1. macOS: перекрытие полноэкранного приложения и строки меню на двух мониторах; прозрачность.
+2. Windows: захват фокуса, когда Link в трее и пользователь печатает в другом приложении; смешанный DPI; RDS и переподключение.
+3. Wayland: что реально даёт фолбэк. Согласовать, что на Linux гарантия «поверх всех» не обещается.
 
 ## Sources
 
-- crates.io API (версии/MSRV на 2026-11-25): tauri 2.12.7, tauri-plugin-autostart 2.7.0, -updater 2.14.1, -single-instance 2.5.5, -notification 2.8.1, -window-state 2.5.0, -opener 2.7.3, -http 2.9.0, keyring 4.2.0, keyring-core 1.1.0, windows-native-keyring-store 1.1.0, apple-native-keyring-store 1.0.3, reqwest 0.13.5, tokio-tungstenite 0.30.0, rustls 0.23.46, sspi 0.23.1 (MSRV 1.93), kenobi 0.4.2, minisign-verify 0.3.0, ammonia 4.2.5, prosemirror 0.5.2
-- npm registry: @tiptap/* 3.35.0 (MIT), svelte-tiptap 3.0.2, @twemoji/api 17.0.3 (MIT AND CC-BY-4.0), @twemoji/parser 17.0.2, emojibase-data 18.0.0, emoji-picker-element 1.29.1, dompurify 3.5.0
-- https://v2.tauri.app/plugin/updater/ — динамический endpoint, version_comparator/downgrade, installMode (HIGH)
-- https://v2.tauri.app/distribute/windows-installer/ — NSIS `currentUser`, webviewInstallMode (HIGH)
-- https://github.com/jdecked/twemoji — MIT (код) / CC-BY 4.0 (графика), Emoji 17.0, v17.0.3 (HIGH)
-- https://github.com/open-source-cooperative/keyring-rs — модульная архитектура keyring-core (MEDIUM)
-- https://github.com/Devolutions/sspi-rs, https://docs.rs/crate/kenobi/latest — оценка SPNEGO-клиентов (LOW-MEDIUM)
+- Код репозитория: `Cargo.lock`, `crates/link-app/src/{main,notify,commands,window_policy}.rs`, `crates/trackly-core/src/domain/im_doc.rs`, `packages/chat/src/*` — HIGH
+- Исходники `tao 0.37.3`, `tauri 2.12.7`, `tauri-runtime-wry 2.12.5`, `wry 0.57.3` из cargo registry — HIGH (что делает код; поведение ОС вживую не проверялось)
+- npm: `@tiptap/extension-table@3.35.0`, `prosemirror-tables@1.8.5`, распакованные исходники — HIGH
+- [tauri#9557](https://github.com/tauri-apps/tauri/issues/9557) (открыт), [Apple forums 826308](https://developer.apple.com/forums/thread/826308), [tauri-nspanel](https://github.com/ahkohd/tauri-nspanel) — LOW/MEDIUM для fullscreen на macOS
+- [Wayland #183: позиционирование окон](https://gitlab.freedesktop.org/wayland/wayland/-/issues/183), [Mozilla: keep_above на Wayland](https://bugzilla.mozilla.org/show_bug.cgi?id=1921683) — MEDIUM
+- Уровни окон macOS относительно Dock и строки меню, пределы Windows (UAC, блокировка, exclusive fullscreen) — из знаний о платформах, проверить вживую
+
+---
+*Stack research for: Trackly v1.6*
+*Researched: 2026-12-25*

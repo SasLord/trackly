@@ -1,377 +1,285 @@
-# Architecture: интеграция Link-клиента и подсистемы Чат (v1.5)
+# Architecture Research
 
-**Domain:** десктоп-мессенджер Link + чат на сервере Trackly + автообновление клиента с сервера
-**Researched:** 2026-11-25
-**Scope:** только интеграция НОВОГО в существующую архитектуру (v1.0-архив: `.planning/research/v1.0/`)
-**Overall confidence:** MEDIUM-HIGH (структура кода прочитана; три пункта помечены как требующие спайка, см. «Research flags»)
+**Domain:** Trackly v1.6 «Объявления и Заявки в Link» — новые функции поверх существующей архитектуры
+**Researched:** 2026-12-25
+**Confidence:** HIGH по фактам о коде (прочитан HEAD); MEDIUM по предлагаемому дизайну; LOW по поведению полноэкранного окна поверх всех окон (нужен спайк на Windows/RDS)
 
-Все пути ниже проверены по репозиторию на 2026-11-25. Последняя миграция: `V057__history_events.sql`, значит новые начинаются с `V058`.
-
----
-
-## 0. Что в коде определяет решения (факты)
-
-| Факт | Где | Следствие |
-|------|-----|-----------|
-| Один `broadcast::channel(128)` с `WsEvent` на всех; фильтр только `is_visible_to(&Identity)` (роль + user_id) | `context.rs` (`ws_broadcast`), `http/ws.rs`, `dto/printer.rs` | Членство в комнате выразить нельзя -> для чата нужен отдельный маршрутизатор по пользователям |
-| `Lagged(n)` -> `continue` без уведомления клиента; клиент не умеет догрузку | `http/ws.rs` (Pitfall 5) | События теряются молча; чинить надо на уровне протокола, не размера буфера |
-| Сессии: `tower-sessions` + `RusqliteSessionStore`, cookie `Secure`, `SameSite::Strict`, 30 дней inactivity; `SessionIdentity {user_id, role}`; `refresh_session_role` | `http/mod.rs`, `server/rusqlite_session_store.rs` | Cookie-сессию можно переиспользовать для не-браузера (reqwest cookie store), но не из webview другого origin |
-| SPNEGO-эндпоинт `GET /api/v1/auth_ad_sso` (серверная сторона, `sspi`, keytab); выдаёт ту же сессию | `http/sso.rs` | Клиенту нужна только клиентская сторона Negotiate; серверная уже есть |
-| Транспорт SPA: `apiCall(name,args)` -> `invoke` в Tauri, иначе `POST /api/v1/{name}`; WS: `/api/v1/ws` в браузере, `listen('trackly-event')` в Tauri | `ui/src/lib/api/client.ts`, `lib/api/ws.ts`, `stores/transport.svelte.ts` | Контракт «имя + JSON-args» уже транспорт-агностичен: Link-прокси может его повторить 1:1 |
-| Запрос-чат: `chat_messages` (неизменяемые, `request_id`), `chat_reads` (`last_message_id`), `chat_mutes`; лента = слияние с `audit_log` на чтении; видимость через `request_visibility_clause` | `V054`, `V055`, `services/chat_service.rs`, `repos/chat_sqlite.rs` | Привязан к жизненному циклу заявки и аудиту; имена таблиц `chat_*` заняты |
-| Вложения: `attachments(parent_kind, parent_id, content_hash, ...)`, без FK и CHECK, файл адресуется хэшем; `ParentKind` в Rust | `V050`, `trackly-core/src/domain/attachments.rs` | Новый родитель = новый вариант enum, без перестройки таблицы |
-| `Action` + `authorize(&Identity,&Action)`; `employeeRoutes` в `ui/src/routes.ts` (всё лишнее -> `AccessDenied`) | `trackly-core/src/auth.rs`, `ui/src/routes.ts` | Новые маршруты и действия надо вносить в обе карты; есть гейты `check-employee-routes.mjs` |
-| `ui/package.json`: `prebuild` запускает `cargo test -p trackly-app --test export_bindings`; `pnpm lint` = ~90 `check-*.mjs`, многие грепают пути `ui/src/...` | `ui/package.json` | Перенос файлов в общий пакет ломает гейты по путям; сборка Link-UI не должна требовать прогона cargo |
-| `release.yml`: триггер `v*.*.*`, инъекция версии в `workspace.package.version` и `tauri.conf.json`, `ui/pnpm-lock.yaml`, `working-directory: ui`, Windows с vcpkg heic (до 90 мин) | `.github/workflows/release.yml` | Второй Tauri-аппарат в workspace унаследует ЧУЖУЮ версию; нужен отдельный workflow |
-| TLS: самоподписанный `rcgen`, ручной accept-loop hyper+tokio-rustls, `TlsBundle` | `server/tls.rs`, `server/mod.rs` | Есть готовый источник отпечатка сертификата для пиннинга |
-| Единственный писатель (mpsc 256, таймаут 5 с), рассылка событий ПОСЛЕ `.await?` и вне замыкания записи (D-04) | `context.rs`, `services/entities_broadcast.rs` | Назначение `seq` внутри замыкания записи тривиально монотонно; публикация событий — по тому же правилу |
+Пометки: **НОВОЕ** — новый компонент, **ИЗМ** — изменение существующего.
 
 ---
 
-## 1. Монорепо: раскладка, общий фронтенд, сборка
+## Ключевые решения (коротко)
 
-### Целевая раскладка
-
-```
-Cargo.toml                       # members += crates/trackly-proto, crates/link-app
-crates/
-  trackly-core/                  # + domain/im/*, domain/link/* (чистые правила), Action'ы
-  trackly-infra/                 # + repos/im_sqlite.rs, repos/link_sqlite.rs
-  trackly-proto/        NEW      # serde+specta DTO, общие для сервера и клиента (БЕЗ tauri, БЕЗ rusqlite)
-  trackly-app/                   # + services/im_*, services/link_*, http/im.rs, http/link*.rs, server/ im_hub
-  link-app/             NEW      # Tauri 2 клиент (tray, autostart, HTTP/WS-клиент, updater)
-migrations/                      # V058+ 
-pnpm-workspace.yaml     NEW      # packages: ui, link-ui, packages/*
-packages/
-  design/               NEW      # _tokens.scss, _breakpoints.scss, global-reset, шрифты, SVG-эмодзи
-  kit/                  NEW      # Modal, Dropdown, ContextMenu/ActionMenu, Toast, Tooltip (то, что нужно чату)
-  transport/            NEW      # интерфейс ApiTransport/EventSource + реализации (invoke / fetch / link-proxy)
-  attachments/          NEW      # вынос ui/src/features/attachments (AttachmentTile/Viewer/Block)
-  messenger/            NEW      # весь UI чата (новый код, в общем пакете С САМОГО НАЧАЛА)
-  proto-ts/             NEW      # сгенерированные specta-биндинги trackly-proto (закоммичены)
-ui/                              # Trackly SPA (импортирует packages/*)
-link-ui/                NEW      # SPA клиента Link (тонкая оболочка над packages/messenger)
-```
-
-### Решения
-
-1. **`trackly-proto` вместо зависимости клиента от `trackly-app`.** `trackly-app` — это весь сервер + Tauri + PDF + krilla; клиенту он не нужен. В `trackly-proto` идут ТОЛЬКО новые DTO (IM, Link, auth-ответы клиента). Существующие `dto/*` не переносить (риск и нулевая польза). Зависимости: `serde`, `specta`, `time`. `trackly-app` зависит от `trackly-proto`; `link-app` — тоже. Confidence: HIGH.
-2. **Версия `link-app` собственная.** В `link-app/Cargo.toml` НЕ `version.workspace = true`. Иначе существующий шаг `release.yml` («perl -0pi … первое version = в Cargo.toml») подменит версию Link версией Trackly. Версионирование Link — независимое (теги `link-v*.*.*`).
-3. **Отдельный workflow `release-link.yml`** (триггер `link-v*.*.*`), а не вторая матрица в `release.yml`: другие каденции, Link не нужен heic/vcpkg (Windows-сборка быстрее), падение одного не блокирует другой. Общие шаги (toolchain, rust-cache, Linux-зависимости, NSIS-prefetch с повторами) вынести в composite action `.github/actions/tauri-setup`, чтобы не копировать 200 строк с закреплёнными хэшами. Триггер `v*.*.*` существующего workflow не пересекается с `link-v*`. Confidence: HIGH.
-4. **Ключ подписи updater:** отдельная пара ed25519 для Link; приватный ключ — секрет репозитория (`TAURI_SIGNING_PRIVATE_KEY`), публичный — в `link-app/tauri.conf.json` (`plugins.updater.pubkey`, строка содержимого, не путь) и в сервере (проверка при загрузке релиза).
-5. **Общий фронтенд — workspace-пакеты «как исходники»** (без собственной сборки): `exports` с условием `svelte`, `resolve.dedupe: ['svelte']`, SCSS через `sass.loadPaths`/`@use '@trackly/design/tokens'`. Один корневой `pnpm-lock.yaml`.
-6. **Что выносить, а что нет (границы риска):**
-   - Выносить сразу: `design` (токены), `kit` (только нужные чату компоненты), `transport`, `attachments`.
-   - `messenger` — новый код, пишется в пакете сразу; НЕ пытаться переиспользовать/переносить `ui/src/features/requests/chat/*` (там 15 гейтов и UAT 41.5; брать только идеи: `linkify`, `chatDates`, паттерн драфтов — копированием, не перемещением).
-   - Остальные `features/*` остаются в `ui/`.
-7. **Перенос ломает гейты:** `ui/package.json` -> `lint` содержит ~90 скриптов, часть грепает пути `ui/src/...` (`check-attachments-block.mjs`, `check-tokens.mjs`, `check-contrast.mjs`, `check-focus-outline.mjs`). При выносе обновить пути СКРИПТОВ в том же коммите и прогнать `--selftest` (урок «гейт, слепой к перемещению, зелёный впустую»). Скрипты, проверяющие токены/контраст, должны запускаться и для `packages/design` и `link-ui`.
-8. **Биндинги.** Сейчас `bindings.ts` создаётся тестом `export_bindings` в `prebuild`. Для `link-ui` так нельзя (сборка UI не должна тянуть cargo). Решение: `packages/proto-ts/bindings.ts` генерируется тестом `trackly-proto` и КОММИТИТСЯ; в CI — гейт дрейфа (regen + `git diff --exit-code`). `ui/prebuild` остаётся как есть.
-9. **Подводные камни сборки:**
-   - `tauri::generate_context!` требует существующий `frontendDist` при компиляции -> `cargo clippy --workspace` в `ci-fast` упадёт без `link-ui/dist` (та же «ui/dist seed gotcha», что уже известна). В `ci-fast` собирать `link-ui` до clippy или сеять заглушку.
-   - `ci-fast` — один последовательный job (первый красный шаг скрывает остальные): добавлять шаги Link ПОСЛЕ существующих и в отдельный job, чтобы красный Link не маскировал Trackly и наоборот.
-   - Унификация features в одном workspace (прецедент: `snmp2`/`zip`): `link-app` тянет `reqwest`(rustls), `tokio-tungstenite`, клиентский SSPI. Собирать релиз строго `-p link-app` / `-p trackly-app`; в CI добавить `cargo tree -d` проверку и `cargo deny`.
-   - `tauri.conf.json` Link: свой `identifier` (например `org.trackly.link`), `bundle.targets` nsis/dmg/appimage, `createUpdaterArtifacts: true`, NSIS `installMode: currentUser` (дефолт Tauri 2; соответствует «без прав администратора, %LOCALAPPDATA%»).
-   - Плагины Link: `tray-icon` (фича tauri), `autostart`, `single-instance`, `notification`, `updater`; `shell`/`fs`/`dialog` без нужды не подключать (меньше capability).
+| Вопрос | Решение | Почему |
+|---|---|---|
+| Комментарии объявлений и чат заявок | Переиспользовать `im_conversations` / `im_messages` с **новыми kind** `request` и `announcement`. Отдельные таблицы только для самих объявлений | Rich-text, реакции, правка, ревизии, упоминания, идемпотентность уже есть. Отдельные таблицы означали бы третью копию чата |
+| Почему не `kind='room'` | Новые значения kind, **без строк `im_members`** | Комнатные правила (Автор, преемник, архив, модерационный список `c.kind='room'`, поиск, счётчики) не должны их захватить |
+| Аудитория объявления | **Снимок при публикации** (строка на получателя) | Стабильная статистика «кто не ознакомился»; новый сотрудник не получает пачку старых настойчивых попапов |
+| Попап офлайн-клиентам | **Состояние, а не событие**: запрос «что ждёт ознакомления» при старте, ресинке и по сигналу | События не хранятся; `resync` в Link шлётся только после обрыва (`had_loss`), при первом подключении его нет |
+| События объявлений | Адресный `ImHub` (новые варианты `ImSignal`), не `WsEvent` | Получатели известны в транзакции; аудитория не утекает в broadcast |
+| События чата заявок | Оставить `WsEvent::ChatMessage` / `ChatReadChanged` | Их уже доставляет мост в десктоп; правила видимости готовы; `ImHub` в десктоп не мостится |
+| Версия WS-протокола | Не повышать: новые кадры аддитивны | Старый Link пересылает неизвестный `type` в webview как `Event` (`ws_client.rs::parse_text`) |
 
 ---
 
-## 2. Транспорт клиент <-> сервер
-
-### Рекомендация: все сетевые вызовы идут через Rust-часть Link; webview сети не видит
+## Обзор системы
 
 ```
- Link webview (Svelte, packages/messenger)
-   apiCall(name,args)  --invoke('api_call')-->  Rust: LinkTransport
-   onEvent(...)        <--emit('link-event')--      reqwest (rustls, pinned cert, cookie jar)
-   <img src="link-att://...">  <--URI scheme--      tokio-tungstenite WS (+heartbeat, backoff, cursor-sync)
-                                                    SSPI Negotiate (Windows) / пароль
-                                                      |  HTTPS (self-signed, pinned)
-                                                      v
-                                                Trackly server  /api/v1/*, /api/v1/ws
+ link-app (Rust)                    link-ui (webview)
+ ├ supervisor / ws_client           ├ ChatView (есть)
+ ├ api_proxy  ИЗМ (allowlist)  <──> ├ RequestsView        НОВОЕ
+ ├ notify window (есть)             ├ AnnouncementsView   НОВОЕ
+ └ announce window     НОВОЕ   <──> └ announce.html       НОВОЕ
+        │ HTTPS + WS
+ trackly-app
+ ├ http/{im, chat ИЗМ, announcements НОВОЕ, ws}
+ ├ tauri_cmds/{chat ИЗМ, users ИЗМ}          (десктоп Trackly)
+ ├ services/{im_service ИЗМ, chat_service ИЗМ, announcement_service НОВОЕ,
+ │           conversation_access НОВОЕ, attachment_service ИЗМ}
+ └ im_hub ИЗМ (новые сигналы)
+ trackly-core: domain/{im_doc ИЗМ (таблицы), announcements НОВОЕ}
+ trackly-infra: repos/{announcements_sqlite НОВОЕ, im_* ИЗМ}; migrations V075+
+ SQLite: single writer + reader pool
 ```
 
-**Почему не fetch/WS из webview (проверено по коду сервера):**
+### Новое и изменяемое
 
-| Проблема | Факт |
-|----------|------|
-| Origin | Webview Tauri живёт на `tauri://localhost` / `http://tauri.localhost`; сервер не имеет CORS-слоя вообще; CSP сервера `connect-src 'self' wss:` относится к ЕГО страницам, а не к чужому origin |
-| Cookie | `SameSite::Strict` + `Secure`: кросс-сайтовые запросы из webview cookie не получат |
-| Самоподписанный сертификат | WebView2/WKWebView покажут ошибку сертификата; управлять доверием из JS нельзя; пиннинг в webview невозможен |
-| SPNEGO | Встроенная аутентификация WebView2 зависит от allowlist/зоны интрасети и не даёт контроля над ошибками; нативный SSPI из Rust предсказуем |
-| Безопасность rich-text | Чат рендерит чужой контент; без доступа webview к сети XSS не может эксфильтровать данные (CSP Link: `connect-src ipc: http://ipc.localhost` — сети нет) |
-
-**Цена решения:** (а) слой прокси; (б) бинарные загрузки/скачивание; (в) события. Смягчение:
-- **Один универсальный Tauri-command `api_call(name, args)`**, проксирующий `POST /api/v1/{name}` с JSON — ровно контракт, который уже у `apiCall`. На стороне Rust — allowlist имён (`im_*`, `link_*`, `auth_*`, `attachments_*`), чтобы скомпрометированный webview не дёргал админские маршруты (сервер всё равно авторизует по роли — это второй рубеж).
-- **Вложения**: прецедент есть — `attachments_protocol.rs` (кастомная URI-схема в Trackly). В Link — схема `link-att://{id}`: Rust стримит из сервера с сессионной cookie. Загрузка — команда принимает путь/байты и шлёт multipart.
-- **События**: Rust держит WS, превращает кадры в `emit('link-event', payload)` — та же форма, что `trackly-event` у десктопа, поэтому `packages/transport` реализует единый интерфейс `EventSource`.
-
-**Пиннинг сертификата (закрепление):** TOFU + явное подтверждение. При первой настройке пользователь/скрипт GPO задаёт `server=host:port` и опционально `pin=sha256:<отпечаток>`; без `pin` клиент показывает отпечаток (в формате, который сервер уже умеет показывать в настройках) и просит подтвердить. Хранится SHA-256 SPKI/DER листа; своя `rustls::ServerCertVerifier` сравнивает отпечаток (имя хоста игнорируется — IP/смена имён в LAN). Смена сертификата на сервере -> клиент уходит в состояние «отпечаток изменился», не подключается молча. Confidence: HIGH (стандартный rustls-паттерн).
-
-**Автообновление и самоподписанный TLS.** Плагин updater использует собственный reqwest, а не наш верификатор. По документации плагина конфиг содержит флаги небезопасного TLS (`dangerousInsecureTransportProtocol` подтверждён; флаг принятия невалидных сертификатов виден в исходнике, в странице документации не описан -> MEDIUM). Рекомендация: updater работает с отключённой проверкой цепочки TLS, поскольку целостность обеспечивается ed25519-подписью артефакта (проверяется плагином), а ВСЕ остальные запросы идут через закреплённый клиент. Остаточный риск — подмена манифеста с откатом на более старую подписанную версию; закрывается `version_comparator` (см. п.5). Если флаг в конкретной версии плагина отсутствует — запасной путь: проверка и скачивание собственным закреплённым клиентом + ручной запуск установщика после `minisign-verify` (хуже: переписываем часть плагина). **Требует спайка в фазе обновлений.**
-
-### Аутентификация не-браузера
-
-**Решение: переиспользовать `tower-sessions` + добавить долгоживущие «учётные данные устройства».**
-
-1. **Сессия** — как есть. Rust-клиент хранит cookie в jar. Все 112 вызовов `session_identity()` и `refresh_session_role` работают без изменений. SameSite/Secure не мешают (клиент не браузер).
-2. **Вход:**
-   - Доменный ПК: `GET /api/v1/auth_ad_sso` с токеном SPNEGO, сгенерированным нативно (Windows SSPI `InitializeSecurityContext` с текущими учётными данными; цель SPN берётся из SPN сервера, который клиент получает в ответе «401 Negotiate»/из настройки). Сервер НЕ меняется (`http/sso.rs` как есть). На macOS/Linux — вход паролем (Kerberos-клиент вне объёма).
-   - Вне домена: `POST /api/v1/auth_login` (существующий, с rate-limit governor; клиент учитывает 429).
-3. **Продление без повторного ввода (вне домена):** при успешном входе сервер выдаёт `device_token` (256 бит случайных, на сервере хранится SHA-256 хэш; Argon2 тут избыточен — токен высокоэнтропийный), привязанный к паре `(user_id, device_id)`. Новый эндпоинт `POST /api/v1/link_resume` меняет `device_token` на свежую сессию. Хранение на клиенте: DPAPI (Windows) / Keychain (macOS) / Secret Service или защищённый файл (Linux) через крейт `keyring`. Токен отзывается админом («клиенты» -> «отключить») и при блокировке пользователя. Пароль нигде не сохраняется (инвариант CLAUDE.md).
-4. **Сессия живёт 30 дней inactivity** (как сейчас); у клиента она практически бессрочна за счёт resume/SSO.
-
-### Идентичность устройства (нужна для каналов по компьютерам и для v1.7)
-
-- `device_id` — UUIDv4, генерируется клиентом при первом запуске, лежит рядом с `device_secret` в защищённом хранилище.
-- `link_devices` (новая таблица): `device_id`, `hostname`, `os`, `arch`, `client_version`, `first_seen`, `last_seen`, `last_ip`, `last_user_id`, `secret_hash`, `channel_override NULL`, `revoked_at NULL`.
-- **Регистрация до входа:** запрос обновления приходит ДО логина (экран входа тоже должен обновляться) -> `device_id` передаётся заголовком `X-Link-Device`, при первом контакте сервер создаёт запись и возвращает `device_secret` (TOFU), дальше подпись/секрет обязательны для привязки токенов. Для выбора канала достаточно `device_id` (подмена даёт злоумышленнику лишь смену канала, подписи артефактов это не обходит); для v1.7 (инвентаризация) и привязки токенов — `device_secret`.
-- Компьютер ≠ пользователь: на одном ПК могут входить разные пользователи; `link_devices.last_user_id` — информация, не ключ.
-- Для v1.7 в `link_devices` позже добавляется ссылка на АРМ (`group_id`); сейчас НЕ добавлять (YAGNI), но имя таблицы и `device_id` проектировать как стабильный публичный идентификатор.
+| Компонент | Статус | Суть |
+|---|---|---|
+| `domain/announcements.rs` | НОВОЕ | приоритет, инварианты (`persistent` только у важного), `can_set_priority(role, is_editor)`, лимиты |
+| `services/announcement_service.rs`, `repos/announcements_sqlite.rs`, `http/announcements.rs`, `dto/announcement.rs` | НОВОЕ | публикация, список, ack, статистика, отзыв |
+| Единый вычислитель доступа к беседе | НОВОЕ | диспетчеризация по `kind`, см. паттерн 1 |
+| `im_service.rs` (≈2900 строк) | ИЗМ | вместо прямого `member_row_on` — вычислитель; операции над сообщением работают для всех kind |
+| `chat_service.rs` | ИЗМ | `chat_feed` читает `im_messages`; отправка принимает документ |
+| `tauri_cmds/chat.rs` + `http/chat.rs` | ИЗМ | добавить `chat_edit`, `chat_delete`, `chat_react`, кандидатов упоминаний |
+| `attachment_service.rs`, `ParentKind` | ИЗМ | родители `announcement`, `announcement_draft`; чтение файлов бесед нового типа |
+| `users` + `UserDto`/`UserPatch` + экран «Пользователи» | ИЗМ | `is_editor` |
+| `domain/im_doc.rs`, `docSchema.ts`, `wireDoc.ts`, `DocView.svelte`, фикстура `scripts/fixtures/chat-doc/cases.json` | ИЗМ | таблицы |
+| `link-app/api_proxy.rs` | ИЗМ | сейчас пропускает только `im_`, `link_prefs_`, `chatmod_`, `attachments_`; добавить `ann_`, `chat_` и **явный список** маршрутов заявок |
+| Пакет `@trackly/requests` | НОВОЕ | вынос из `ui/src/features/requests` |
+| Пакет `@trackly/announcements` (или каталог в `link-ui`) | НОВОЕ | потребитель один (Link), поэтому достаточно `link-ui/src/components/announcements` |
 
 ---
 
-## 3. Модель данных чата
+## Модель данных
 
-### Решение по связи с запросным чатом: **оставить раздельно**
+### Беседы (миграция, перестройка `im_conversations`)
 
-Запросный чат (V054/V055) неизменяем, ключ `request_id`, видимость выводится из заявки, лента сливается с `audit_log`, непрочитанное считается по `last_message_id`+`last_audit_id`. Новый чат — изменяемый (правка, мягкое/жёсткое удаление, реакции), членство явное, ключ — беседа. Слияние потребовало бы либо ломать «сообщения неизменяемы (D-22)» и 15 гейтов, либо пустить заявку через `conversation`-абстракцию (это ровно тема v1.6 «Заявки в Link»). Для v1.5: две подсистемы, префикс новых таблиц `im_` (не `chat_`: имена заняты, и в коде/событиях `ChatMessage`/`ChatReadChanged` уже означают заявки). В v1.6 клиент Link показывает переписку заявки через существующие `chat_*` эндпоинты. Confidence: HIGH.
+`CHECK (kind IN ('dialog','room'))` из V058 нельзя расширить через `ALTER`. Нужна перестройка таблицы: `CREATE new` → `INSERT ... SELECT` всех колонок (включая `archived_at_utc`, `pinned_*`) → `DROP` → `RENAME` → `PRAGMA user_version`.
 
-### Схема (миграция V058+, каждая — с `PRAGMA user_version = N`; только CREATE, без перестройки старых таблиц; FK на `users` не ставить — как в V050/V054, записи переживают удаление учётки)
+- Внешних ключей на `im_conversations` нет (проверено grep `REFERENCES im_`), каскада не будет. Раннер и так выключает FK вне транзакции.
+- Новые значения: `'request'`, `'announcement'`. Новые колонки: `request_id INTEGER NULL` с частичным UNIQUE-индексом. Связь объявления с беседой хранить в `announcements.conversation_id`.
+- Беседа заявки создаётся в той же транзакции, что и заявка с чатом (или лениво при первом сообщении, внутри того же замыкания писателя). `ad_register` беседы не получает.
+
+### Объявления
 
 ```sql
-im_conversations(
-  id INTEGER PK AUTOINCREMENT,
-  kind TEXT NOT NULL,                 -- 'dialog' | 'room'
-  title TEXT NULL,                    -- NULL у dialog
-  dialog_key TEXT NULL UNIQUE,        -- 'minUid:maxUid' для dialog => один диалог на пару
-  created_by_user_id INTEGER NOT NULL,
-  created_at_utc INTEGER NOT NULL,
-  last_seq INTEGER NOT NULL DEFAULT 0 -- счётчик seq (см. §4); растёт на ЛЮБОЕ изменение сообщений
-)
-
-im_members(
-  conversation_id INTEGER NOT NULL,
-  user_id INTEGER NOT NULL,
-  role TEXT NOT NULL,                 -- 'creator' | 'member'
-  joined_at_utc INTEGER NOT NULL,
-  left_at_utc INTEGER NULL,           -- мягкий выход: история бесед сохраняется
-  visible_from_seq INTEGER NOT NULL DEFAULT 0,
-  last_read_seq INTEGER NOT NULL DEFAULT 0,
-  muted INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (conversation_id, user_id)
-)
-
-im_messages(
-  id INTEGER PK AUTOINCREMENT,
-  conversation_id INTEGER NOT NULL,
-  seq INTEGER NOT NULL,               -- порядок создания внутри беседы, без пропусков
-  rev INTEGER NOT NULL,               -- значение last_seq на момент ПОСЛЕДНЕГО изменения (курсор синхронизации)
-  kind TEXT NOT NULL DEFAULT 'user',  -- 'user' | 'system' (состав, смена Создателя)
-  author_user_id INTEGER NULL,
-  client_msg_id TEXT NULL,            -- идемпотентность повторной отправки
-  body_json TEXT NOT NULL,            -- версионируемый документ {v:1, doc:{...}}
-  body_text TEXT NOT NULL,            -- ВЫВОДИТСЯ СЕРВЕРОМ из doc; для FTS и превью
-  reply_to_id INTEGER NULL,
-  created_at_utc INTEGER NOT NULL,
-  edited_at_utc INTEGER NULL,
-  deleted_at_utc INTEGER NULL, deleted_by_user_id INTEGER NULL,
-  purged_at_utc INTEGER NULL,         -- жёсткое удаление = надгробие, не DELETE
-  UNIQUE (conversation_id, seq),
-  UNIQUE (conversation_id, author_user_id, client_msg_id)
-)
-CREATE INDEX idx_im_messages_rev ON im_messages (conversation_id, rev);
-
-im_reactions(message_id, user_id, emoji, created_at_utc, PRIMARY KEY (message_id, user_id, emoji))
-im_read_advances(conversation_id, user_id, up_to_seq, at_utc)  -- журнал продвижений указателя
-im_mentions(message_id, user_id)                               -- из узлов mention документа
--- FTS5 (внешний контент, триггеры insert/update/delete):
-CREATE VIRTUAL TABLE im_messages_fts USING fts5(body_text, content='im_messages', content_rowid='id', tokenize='trigram');
+announcements(id, author_user_id, priority TEXT CHECK(priority IN ('normal','important')),
+  persistent INTEGER, title, body_json, body_text, conversation_id,
+  client_request_id, published_at_utc, revoked_at_utc, revoked_by_user_id)
+  -- UNIQUE(author_user_id, client_request_id)
+announcement_recipients(announcement_id, user_id, acked_at_utc, opened_at_utc,
+  comments_read_seq, PRIMARY KEY(announcement_id, user_id))
+  -- индекс (user_id, acked_at_utc)
+users.is_editor INTEGER NOT NULL DEFAULT 0
 ```
 
-### Ключевые решения
+`title` в исходном описании не назван — уточнить в требованиях.
 
-- **Жёсткое удаление = надгробие** (`purged_at_utc`, `body_json='{}'`, `body_text=''`, файлы вложений удаляются), строка остаётся: иначе в `seq` образуется дыра, ломаются `reply_to_id`, курсорная синхронизация и контракт «seq без пропусков». Триггер FTS обнуляет текст. Мягкое удаление: сервер для не-админа отдаёт только `{id, seq, deleted:true}` — тело в ответ не попадает (редакция на сервере, не в UI).
-- **Указатель чтения: на участника (`last_read_seq`), а не на сообщение.** Дёшево (одна строка/участник, а не N×M), «непрочитано = сообщения с seq > указателя от других». Для «Информации о сообщении» («кто и КОГДА прочитал») указатель сам времени не хранит -> журнал `im_read_advances` (одна строка на продвижение, продвижения дебаунсить на клиенте ~1-2 с): время прочтения сообщения = `min(at_utc)` среди продвижений с `up_to_seq >= seq`. Если «когда» достаточно приблизительно, журнал можно пропустить (тогда `last_read_at` в `im_members`) — решение за пользователем, по умолчанию рекомендую журнал.
-- **Создатель:** `role='creator'` ровно у одного активного участника комнаты; выход Создателя в ТОЙ ЖЕ транзакции передаёт роль самому раннему по `joined_at_utc` участнику (+ системное сообщение). Правило — чистая функция в `trackly-core/src/domain/im/` (юнит-тесты на пустую комнату, единственного участника, одновременный выход). Диалог 1:1: ролей нет, добавить участника нельзя.
-- **Реакции ≤ 3 на пользователя на сообщение:** в замыкании записи вставка 4-й удаляет самую старую (`ORDER BY created_at_utc, rowid`) и это ОДНО изменение сообщения (`rev`++). Правило — в `domain/im`.
-- **Rich-документ:** хранить JSON-документ редактора (ProseMirror/TipTap-совместимый), НЕ HTML. Сервер валидирует по белому списку узлов/марок, глубине/размеру; `body_text` и `im_mentions` извлекает сам (клиентскому `body_text` не доверять); ссылки — только `http/https/mailto`; картинки — только ссылки на `attachment:{id}` (внешние URL запрещены: нет трекинг-пикселей, CSP `img-src 'self' data: blob:` остаётся). Рендер — на клиенте по той же схеме, отсутствие HTML-инъекции структурное. Валидатор — Rust, в `trackly-core` (по образцу `domain/chat`: `normalize_text`, `exceeds_limit`).
-- **Вложения:** добавить `ParentKind::ImMessage` и `ParentKind::ImDraft` (по образцу `MessageDraft`); таблица `attachments` не меняется. Доступ — по членству в беседе (+ `visible_from_seq`). Просмотрщик — тот же `AttachmentViewer` через пакет `packages/attachments`.
-- **Поиск:** FTS5 `trigram` (подстрочные совпадения по-русски, без стеммера; индекс больше, при масштабе организации несущественно). Запрос ВСЕГДА соединяется с `im_members` вызывающего (`left_at IS NULL`, `seq >= visible_from_seq`, `deleted_at IS NULL`) ВНУТРИ SQL — иначе фильтрация после `LIMIT` теряет результаты и утекают счётчики. Подтвердить, что `rusqlite` `bundled` собран с FTS5 и `trigram` (тест миграции).
-- **Диалог «со всеми пользователями»:** поиск собеседника — по `users` (не по `im_members`); создание диалога идемпотентно через `dialog_key`.
-- **Что НЕ делать:** история правок сообщений (вне ТЗ), статусы набора текста/присутствие (требуют эфемерного канала, вне ТЗ), счётчик «прочитано» на сообщение.
+**Аудитория.** «Все по умолчанию» означает снимок: все активные, не удалённые, не `is_system` пользователи на момент публикации (тот же фильтр, что в `active_users_on`). Клиент передаёт `{all: true}` или список id, сервер разворачивает внутри транзакции писателя.
+- Новый пользователь старых объявлений не видит. Если захочется иначе — это отдельное решение; задним числом это `INSERT` строк, схема не меняется.
+- Отключённые позже получатели остаются в таблице; статистика помечает или исключает их при чтении, не удаляя.
+- Автор получает строку с `acked_at_utc = published_at_utc` или не получает вовсе; в статистике себя не показывает.
+- Открытие не равно ознакомлению: `opened_at_utc` гасит бейдж, `acked_at_utc` ставит только кнопка.
+
+### Состояние прочтения
+
+Строки `im_members` для `request`/`announcement` **не создавать**:
+- чат заявки: оставить `chat_reads` (там же `last_audit_id` для событий заявки) и `chat_mutes`;
+- комментарии объявления: `announcement_recipients.comments_read_seq`.
+
+Так списки бесед, глобальный поиск, пересылка и счётчики, соединяющиеся с членством, исключают новые kind сами. Всё равно нужна инвентаризация запросов без JOIN с членством: модерационный список (`MOD_CONV_FILTER`), расследование, непрочитанные реакции и упоминания, «Информация о сообщении» (кто прочитал).
 
 ---
 
-## 4. Надёжная доставка
+## Паттерны
 
-### Принцип: сигнал + догрузка (signal-and-pull). Корректность держится на курсорной синхронизации, поток WS — лишь подсказка
+### Паттерн 1: единый вычислитель доступа по kind
 
-**Курсор.** У каждой беседы `last_seq` растёт при ЛЮБОМ изменении сообщений (создание, правка, мягкое/жёсткое удаление, реакция, системное сообщение). Новое сообщение получает `seq = rev = ++last_seq`; прочие изменения только обновляют `rev = ++last_seq`. Назначение — в замыкании единственного писателя (`UPDATE im_conversations SET last_seq = last_seq+1 WHERE id=? RETURNING last_seq`), поэтому монотонность и отсутствие пропусков структурные, без блокировок. Клиент хранит `cursor[conv]` = максимальный применённый `rev`.
+```rust
+// одна функция, вызывается и на читателе, и повторно внутри писателя (TOCTOU)
+fn access_on(conn, conv_id, caller: &Identity) -> Result<ConvAccess>;
+// ConvAccess { can_read, can_post, can_react, can_edit_own, can_delete_any, window, recipients }
+```
 
-**Синхронизация без журнала событий (state-sync):** `POST im_sync {cursors:[{conversation_id, rev}], limit}`. Сервер отвечает для каждой беседы пользователя:
-- неизвестная клиенту -> сводка (название, состав, `last_seq`, мой `last_read_seq`) + последняя страница сообщений;
-- известная, `rev` отстал -> все сообщения с `rev > cursor` (полные DTO вместе с агрегатом реакций; идемпотентно применимо); если изменений больше порога — `reload:true` (клиент сбрасывает кэш беседы и берёт последнюю страницу);
-- беседы, где пользователь больше не участник, -> `removed:[ids]`.
-Изменения состава/названия фиксируются системным сообщением (получают `seq` и едут тем же курсором) + актуальная сводка в ответе sync.
-Это снимает проблему «нужен неограниченный журнал событий и повторное применение дельт»: восстановление всегда = «дай состояние строк, изменённых после курсора».
+| kind | читать | писать | получатели сигнала |
+|---|---|---|---|
+| dialog / room | членство (как сейчас) | `can_post_in` | активные участники |
+| request | Admin/Manager, автор, участник заявки; не удалена; не `ad_register` | то же + `can_post_status` | событие `WsEvent::ChatMessage` (видимость уже описана) |
+| announcement | получатель или автор; не отозвано | то же | получатели + автор |
 
-**Поток (hint):** событие содержит только `{conversation_id, rev}` (и тип: `im_changed`, `im_removed`, `im_read` для моего указателя с другого устройства), БЕЗ тела сообщения. Клиент: `rev == cursor+1` -> одиночная догрузка; иначе `im_sync`. Тело текста по общему broadcast не ходит никогда (прецедент: `WsEvent::ChatMessage` несёт только id).
+Его же используют `authorize_im` во вложениях и trackly-att. Для `request` роль решает доступ, для `dialog/room` — нет (администратор без членства не читает). Эту разницу закрепить тестами таблицы истинности.
 
-**Маршрутизация по пользователям (новый компонент `ImHub`):**
-- Новый `AppCtx.im_hub: Arc<ImHub>` (рядом с `ws_broadcast`). Структура: `DashMap<user_id, broadcast::Sender<ImSignal>>` (ёмкость 256, создаётся лениво при первом сокете пользователя; пустые — чистятся).
-- Получатели определяются сервисом ВНУТРИ замыкания записи (читает `im_members` в той же транзакции) и возвращаются наружу; публикация — ПОСЛЕ `.await?` и вне замыкания (правило D-04 из `entities_broadcast.rs`). Так откат не создаёт ложных событий, а удалённый из беседы участник получает только `im_removed`.
-- Авторизация фан-аута структурна: сигнал физически не попадает в канал пользователя, не являющегося получателем; `is_visible_to` для IM НЕ используется. Старый `WsEvent` и `ws_broadcast` для IM не расширять.
-- `http/ws.rs`: `handle_ws_socket` дополнительно подписывается на `im_hub.subscribe(user_id)` второй веткой `select!`. Тот же маршрут `/api/v1/ws` и та же cookie-аутентификация -> Link-клиент (Rust, `tokio-tungstenite`) и браузер идентичны.
+В чате заявки и комментариях выключить: пересылку из них (утечка за пределы аудитории), «@все». Кандидаты упоминаний — только те, кто имеет доступ.
 
-**Исправление `Lagged` (долг v1.5-SEEDS) — в двух местах:**
-1. Ветка `Lagged(n)` в `ws.rs` вместо `continue` отправляет клиенту кадр `{"type":"resync_required"}` (для общего канала и для канала IM). 
-2. Клиент (`ui/src/lib/api/ws.ts` и `packages/transport`) на `resync_required` И на каждый успешный `onopen` после обрыва вызывает `resync` всех подписчиков (существующие хранилища перечитывают данные; IM делает `im_sync`). Дополнительно: сервер шлёт `hello` первым кадром; серверный ping каждые ~25 с и таймаут отсутствия pong ~60 с (сейчас сервер игнорирует входящие и не обнаруживает полуоткрытые сокеты после сна ноутбука — для клиента, живущего днями, это обязательно).
-Увеличение буфера 128 — не решение; не делать.
+### Паттерн 2: операции по id сообщения общие, лента своя
 
-**Идемпотентность отправки:** `client_msg_id` (UUID от клиента) + `UNIQUE(conversation_id, author, client_msg_id)`: повтор после обрыва возвращает уже созданное сообщение. Исходящая очередь клиента — только в памяти/легковесно (оффлайн-режим вне ТЗ), но идемпотентность закладывается сейчас.
+`chat_feed` остаётся серверным слиянием (сообщения + события аудита + события вложений, сортировка по времени, без пагинации), но элемент-сообщение становится `ImMessage`. Во фронтенде пакет `@trackly/chat` получает встраиваемый компонент ветки (`Thread`) на `MessageGroup` + `Composer` с внедряемыми обработчиками — по образцу `ForeignHandlers` в `host.ts`. `Feed`, завязанный на сторы и `getChatHost()`, напрямую не переиспользуется. Тот же `Thread` — для комментариев.
 
-**Нагрузка на писателя:** отправка сообщения, реакция, продвижение указателя чтения — всё записи через единственную очередь (mpsc 256, таймаут 5 с). Указатель чтения дебаунсить на клиенте и сливать на сервере (не писать, если `up_to_seq <= last_read_seq`). При ≤20-100 одновременных пользователей достаточно; следить в тестах нагрузки.
+### Паттерн 3: сервисная операция = одно замыкание писателя
 
-**Десктоп Trackly (Tauri-оболочка сервера):** действует от системного «Администратора» (`users.is_system`) — у него нет личности для мессенджера. Рекомендация: в десктопной оболочке Trackly раздел чата скрыт (`isTauri`), чат доступен в браузерной SPA и Link; поэтому tauri_cmds-близнецы для IM-команд пользователя НЕ создаются (осознанное отступление от «один DTO, два транспорта»; проверить, нет ли гейта паритета http<->tauri_cmds, и при наличии — внести исключение). Админские команды раздела «Link» (§6) — двухтранспортные как обычно. **Решение для пользователя (открытый вопрос).**
+Публикация объявления (строка + получатели + беседа + привязка черновых вложений + ревалидация прав редактора) — одна транзакция; сигналы только после коммита. Так новый код не пополняет долг WR-02.
+
+### Паттерн 4: сигнал без тела + догрузка
+
+```rust
+ImSignal::AnnouncementsChanged { announcement_id: Option<i64> }  // "ann_changed"
+// комментарии: существующий ImSignal::Changed { conversation_id, rev }
+```
+
+Получатели: публикация и отзыв — вся аудитория и автор; ack — автор и сам пользователь (другие устройства). Фильтр общего чата в клиенте должен игнорировать `im_changed` неизвестной ему беседы, иначе комментарий вызовет лишнюю перезагрузку списка бесед или ложный тост — проверить в `realtime.svelte.ts` и `notifier.svelte.ts`.
 
 ---
 
-## 5. Сервис обновлений
+## Потоки данных
 
-### Данные и хранение
-
-```
-link_releases(id, version, target, arch, file_name, sha256, size_bytes, signature TEXT, notes,
-              created_at_utc, uploaded_by_user_id, yanked_at_utc NULL)
-              UNIQUE(version, target, arch)
-link_channel_heads(channel TEXT, target TEXT, arch TEXT, release_id)       -- PRIMARY KEY (channel,target,arch)
-link_user_channel(user_id PK, channel TEXT)                                 -- переопределение для пользователя
-link_devices.channel_override TEXT NULL                                     -- переопределение для компьютера (§2)
-link_settings: default_channel='stable', min_supported_version (принудительное обновление)
-```
-
-Файлы: `<каталог БД>/link_releases/<version>/<file>` (portable: рядом с БД, как вложения; путь настраиваемый — учесть известный открытый вопрос «attachments_path валит запуск»: не наследовать эту ошибку, создавать каталог лениво с понятной ошибкой). Метаданные — в БД, имя на диске не доверять (только из `sha256`+`version`).
-
-**Публикация:** GitHub-релиз Link собирает CI (подписанные артефакты + `.sig`); администратор скачивает и загружает в Trackly (раздел «Link» -> «Релизы»: файл + `.sig`; Tauri-команда принимает путь файла, HTTP — multipart; лимит тела поднять ТОЛЬКО на этом маршруте). Сервер на LAN не обязан иметь выход в интернет. При загрузке сервер проверяет подпись публичным ключом Link (`minisign-verify`, ключ — константа/настройка сервера): неподписанный или чужой артефакт отвергается ДО публикации. Приватного ключа на сервере нет и быть не должно. Загрузка создаёт релиз «неопубликованным»; «Назначить каналу» двигает `link_channel_heads`.
-
-### Эффективный канал (правило приоритета)
-
-`канал = channel_override(компьютер) ?? channel(пользователь) ?? default (stable)`.
-Компьютер > пользователь > умолчание: тестовую машину нельзя случайно «вытянуть» входом обычного пользователя, и поведение объяснимо одной строкой в админке («тестовый — потому что назначен компьютеру»). До входа действуют только компьютер и умолчание. Чистая функция в `trackly-core/src/domain/link/` с таблицей истинности в тестах; в админском UI колонка «эффективный канал» + источник. Клиент канала не знает, в UI Link нет ни слова «канал/тестовый».
-
-**Откат:** перенос головы канала на более старый релиз. Для приёма версии НИЖЕ текущей плагин требует `version_comparator` (по документации: сравнение `update.version != current`). Решение: клиент использует comparator «не равно», а защиту от навязанного старья даёт сервер (`min_supported_version`) и подпись. `yanked_at_utc` — исключить релиз из выдачи без удаления файла.
-
-### Контракт эндпоинта (совместим с `tauri-plugin-updater`, проверено по документации плагина)
+### Настойчивое объявление
 
 ```
-GET /api/v1/link/update/{target}/{arch}/{current_version}
-    заголовки: X-Link-Device: <uuid> (+ session cookie, если есть)
-    200 {"version":"1.2.3","url":"https://<server>/api/v1/link/artifact/<release_id>",
-         "signature":"<содержимое .sig>","notes":"...","pub_date":"<RFC3339>"}
-    204 если обновления нет
-GET /api/v1/link/artifact/{release_id}      -- ТОЛЬКО для известного device_id; отдаёт файл потоково
+ann_publish → writer tx (announcements + recipients + conversation) → commit
+  → ImHub.publish(recipients, AnnouncementsChanged)
+Link онлайн:  trackly-event → announcements store → ann_pending
+Link офлайн:  старт / вход / trackly-resync → ann_pending (acked IS NULL, не отозвано, мне)
+  → persistent в очереди → команда Rust (async) → окно `announce`
+  → «Ознакомлен» → ann_ack → окно закрывается / следующее из очереди
 ```
 
-- `target` = `windows|darwin|linux`, `arch` = `x86_64|aarch64` (шаблонные переменные плагина; пользовательские переменные плагин не поддерживает — идентичность устройства передаётся заголовком через builder: `app.updater_builder().header(...).endpoints(vec![url])`, поэтому проверка обновления запускается из Rust, не из JS).
-- Маршруты ДОЛЖНЫ быть зарегистрированы явно: иначе `spa_fallback` вернёт `/api/` -> 404 JSON (поведение уже есть, F17), а клиент увидит «нет релиза» вместо ошибки; добавить тест на 204 vs 404 и на формат JSON.
-- Целостность — подпись ed25519 (плагин проверяет `pubkey`). Установка Windows — NSIS currentUser; режим `passive`/`quiet`: `quiet` допустим именно потому, что установка пользовательская (по документации «quiet» работает только для user-wide). Перезапуск после обновления — штатный (`on_before_exit`/restart).
-- Раздача первичной установки: `GET /api/v1/link/download/{target}` (текущий stable-установщик) + страница в Trackly для ПК без клиента; для GPO-скрипта — стабильный URL с `?device=` не нужен.
+- Решает, что показать, главный webview (как сейчас уведомления: `notifyBridge` → окно `notify`); окно создаёт Rust. Команда обязана быть `async`: синхронная с `WebviewWindowBuilder::build()` на Windows зависает (комментарий в `commands.rs`, UAT Ф.51).
+- Окно: `always_on_top`, без рамки, `skip_taskbar`, `transparent`, по размеру монитора (не OS-fullscreen: на macOS это отдельный Space); `CloseRequested` отменяется, Esc не обрабатывается. Нескольким мониторам — окно на каждый либо затемнение только основного (решить на спайке).
+- Отдельный capability-файл и HTML-вход (`announce.html`), по образцу `notify.json`.
+- Отзыв или ack на другом устройстве приходит сигналом и закрывает окно.
+- Кнопка закрытия = «Ознакомлен». Если нужна раздельная «Закрыть», понадобится `dismissed_at` — уточнить в требованиях.
+- Не настойчивые: тост только на живой сигнал; после долгого офлайна — один сводный тост, не лавина.
+- Гарантии «нельзя обойти» нет (диспетчер задач, выход из Link, защищённый рабочий стол). Это стоит записать в требованиях.
+
+### Сообщение в чате заявки
+
+```
+chat_send(doc) → access_on → validate_doc → writer tx (im_messages + вложения + FTS)
+  → WsEvent::ChatMessage  → браузер (http/ws), десктоп (desktop_event_bridge), Link (trackly-event)
+```
+
+Десктоп Trackly действует от системного «Администратора» (`resolve_tauri_identity`), и чат заявок там работает сегодня. Решение «чата в десктопе нет» касается диалогов и комнат, а чат заявок должен остаться: новые операции обязательно получают Tauri-команды. Убедиться, что `require_active_caller_on` пропускает системную учётку.
 
 ---
 
-## 6. Раздел «Link» в Trackly и права
+## Авторизация по транспортам
 
-**Новые `Action`** (`trackly-core/src/auth.rs`; `authorize` — исчерпывающий `match`, добавить в таблицу тестов):
+| Операции | Tauri | HTTP | Где проверка |
+|---|---|---|---|
+| `ann_*` | нет | да (Link) | `AnnouncementService` |
+| `chat_*` (заявка) | да | да | вычислитель доступа |
+| `users_update` с `is_editor` | да | да | `ManageUsers` |
+| `requests_*` и прочее для вкладки Link | есть | есть | без изменений; в Link только расширить allowlist |
 
-| Action | Роли | Что открывает |
-|--------|------|---------------|
-| `UseMessenger` | Admin, Manager, Employee | Все пользовательские `im_*` эндпоинты (чтение/запись только своих бесед; членство проверяет сервис, как `ChatService::authorize`) |
-| `ManageLink` | Admin | Релизы, назначение каналов (пользователь/компьютер/голова канала), отзыв клиентов, `min_supported_version`, настройки |
-| `ModerateMessenger` | Admin | Список мягко удалённых сообщений (только удалённых; чужие НЕудалённые диалоги админу не видны), жёсткое удаление |
-| `ReadLinkClients` (опц.) | Admin, Manager | Только чтение списка подключённых клиентов |
-
-Модерация пишет в `audit_log` (просмотр удалённого и purge — с автором действия). Админ НЕ становится участником бесед.
-
-**UI:** новый маршрут `/link` в `ui/src/routes.ts` (`pages/LinkPage.svelte` с вкладками «Релизы», «Клиенты», «Модерация») ТОЛЬКО в карте для Admin/Manager; в `employeeRoutes` добавить `/chat` (мессенджер доступен сотруднику) и НЕ добавлять `/link` (остаётся `AccessDenied` через `'*'`); обновить `check-employee-routes.mjs`/`check-employee-tabs.mjs` и боковое меню. Маршрут `/chat` — и в admin-карту. «Подключённые клиенты» = `link_devices` + онлайн-признак из `ImHub`/реестра сокетов (в памяти).
+- «Редактор» не вносить в `Identity` и матрицу `authorize()`. Проверять в сервисе объявлений: `role == Admin || users.is_editor`, читая флаг внутри транзакции писателя — снятие действует сразу, сессии сбрасывать не нужно.
+- Обычное объявление — любой вошедший с `user_id`; важное и настойчивое — только Admin/Редактор. Приоритет проверяет сервер, UI лишь прячет выбор.
+- Ack — только свой (`user_id` из сессии, не из payload). Статистика — только автору (администратору — открытый вопрос). Чужой id объявления → NotFound.
+- «Только в Link» — ограничение интерфейса. Сервер не обязан отличать браузерную сессию от Link; это не граница безопасности.
+- Allowlist прокси: для заявок перечислять имена и добавить гейт против серверных маршрутов, как `chatmod_allowed_matches_server_routes`.
+- Ловушка `spa_fallback`: пропущенный маршрут отвечает 200 с `index.html`. Для каждой новой команды нужен HTTP-тест.
 
 ---
 
-## 7. Рекомендуемый порядок фаз v1.5 (нумерация с 42)
+## Миграция комментариев заявок
 
-Заметка: прежние «42–45» (карта) перенесены в v1.8; вторичное использование номеров допустимо только после согласования с ROADMAP.
+**Не чистый SQL.** Документ надо строить в Rust: старый текст может содержать управляющие и bidi-символы, которые `validate_doc` отклоняет (нужен `strip_spoofing`), а `body_text` и FTS требуют нормализации. Refinery Rust-миграции возвращают только SQL, поэтому:
 
-| # | Фаза | Содержание | Зависит от |
-|---|------|-----------|-----------|
-| 42 | Монорепо-основа | `pnpm-workspace`, `packages/design|kit|transport|attachments` (перенос токенов/kit/вложений + починка гейтов), `trackly-proto` + `proto-ts` с гейтом дрейфа, каркас `link-app`/`link-ui` (пустое окно, трей, NSIS currentUser собирается), `release-link.yml` в dry-run, composite action, независимая версия | — |
-| 43 | Фундамент доставки | `resync_required` вместо молчаливого `Lagged`, серверный ping/`hello`, клиентский resync на `onopen`, `ImHub` (пока без IM-сервиса) + тесты «медленный потребитель», «чужой пользователь не получает» | 42 (частично; серверную часть можно параллельно) |
-| 44 | Клиент: транспорт и вход | Rust `LinkTransport` (reqwest rustls, пиннинг TOFU, cookie jar), `api_call` с allowlist, WS-клиент с backoff/heartbeat, `link_devices`, `device_token`/`link_resume`, вход паролем и SPNEGO (нативный SSPI), автозапуск, single-instance, хранилище секретов | 42, 43 |
-| 45 | Обновления и дистрибуция | `link_releases`/каналы/эндпоинт, загрузка и проверка подписи, раздел «Link»: Релизы + Клиенты (минимум), updater в клиенте, откат, NSIS-инструкция GPO, E2E «0.0.1 -> 0.0.2», проверка обоих каналов | 44 |
-| 46 | Дизайн-прототипы (ворота) | Интерактивные прототипы экранов чата (список бесед, диалог/комната, редактор, реакции, «Информация о сообщении», поиск, уведомления/трей, раздел «Link»). Работа не зависит от кода и должна идти ПАРАЛЛЕЛЬНО фазам 43-45; результат утверждается до UI-фаз чата | — (старт сразу) |
-| 47 | Чат: сервер | Миграции `im_*` + FTS5, `domain/im` (правила Создателя, лимит реакций, валидатор документа), `ImService` + HTTP, `im_sync`, `ParentKind::Im*`, `Action`'ы, модерация, тесты инвариантов (seq без пропусков, матрица доступа, фан-аут, идемпотентность) | 43 |
-| 48 | Чат: UI-ядро (SPA) | `packages/messenger`: список бесед, диалоги/комнаты, отправка простого текста, непрочитанное, указатель чтения, `im_sync`-клиент, маршрут `/chat` в Trackly (браузер) | 46, 47, 42 |
-| 49 | Чат: редактор и вложения | Rich-редактор (заголовки… таблицы с объединением ячеек, код, @упоминания, ответ), SVG-эмодзи, вложения с просмотром | 48 |
-| 50 | Чат: сообщения-операции | Правка («карандаш»), мягкое/жёсткое удаление, реакции с облачком/меню, «Информация о сообщении», поиск | 49 |
-| 51 | Link: чат и уведомления | Подключение `packages/messenger` в `link-ui`, тосты/системные уведомления, mute, счётчики, индикатор в иконке трея, «закрыть только из меню трея» | 44, 48 (параллельно 49-50, догоняет по функциям) |
-| 52 | Раздел «Link» (довершение) и закрытие | Вкладка «Модерация», каналы по пользователям/компьютерам в UI, сквозной UAT на Windows (SPNEGO, GPO-установка, обновление), аудит приватности фикстур | 45, 50, 51 |
+1. SQL-миграция: перестройка `im_conversations`, служебные колонки/индексы.
+2. Разовый Rust-backfill после refinery внутри `db/migrations.rs` (чтобы `run_up_to` в тестах обновления его покрывал), **одна транзакция**, флаг в `app_settings` пишется в ней же; до старта сервера.
+
+Правила переноса:
+
+| Что | Как |
+|---|---|
+| Беседы | по одной на каждую заявку, где есть сообщения (включая мягко удалённые заявки) |
+| Сообщения | вставлять в порядке старого `id`: новые id и `seq` сохраняют порядок; `rev = seq`; `created_at_utc`, автор, `client_msg_id` копируются |
+| Текст | многострочный → параграфы/`hardBreak`; после сборки прогнать `validate_doc`; отказ → текст-заглушка без потери оригинала (старые таблицы остаются). Лимит старого чата 4000 знаков < 20000 |
+| Только вложения (пустой текст) | узлы `image`/`attachment` в документ; свыше `MAX_MEDIA = 10` остаются списком файлов сообщения |
+| `attachments.message_id` | переписать на новые id через временную таблицу соответствия (диапазоны id пересекаются — обновлять одним `UPDATE`). `parent_kind='request'` **не менять**: на нём держатся права 41.3, блок вложений заявки и объединение |
+| `chat_reads.last_message_id` | `map[max(old_id <= mark)]`; порядок сохранён, поэтому перенос точный |
+| `moved_from_request_id` | колонка в `im_messages` или боковая таблица — пометка «из заявки №N» не должна пропасть |
+| `chat_messages` | не удалять и не писать в неё (страховка и сверка счётчиков) |
+
+**Объединение ремонтных заявок** (`repair_service::merge_into_open` → `move_messages_on`) переписать: перенос в другую беседу требует новых `seq`/`rev` от целевой, сброса конфликтующего `client_msg_id` и сохранения связи вложений. Хронология в ленте сохранится, потому что `chat_feed` сортирует по времени, а не по `seq`.
+
+Тесты: обновление с V074 на засеянной БД (объединённые заявки, удалённая заявка, сообщение только с файлами, символы-спуфинг), повторный запуск, сверка количества и непрочитанных.
+
+---
+
+## Таблицы в редакторе
+
+- Узлы `table`, `tableRow`, `tableCell`, `tableHeader`; атрибуты `colspan`/`rowspan` (+`colwidth`, если нужна ширина). Обёртка остаётся `v: 1`.
+- Валидатор отклоняет несогласованную сетку (пересечения, дыры, разная ширина строк) и имеет лимиты на строки, столбцы и span. Проверить, что `MAX_DEPTH = 12` хватает для списка внутри ячейки внутри цитаты.
+- Синхронно: `im_doc.rs`, `docSchema.ts`, `wireDoc.ts` (`NODE_ATTRS`), `plainProjection.ts`, `DocView.svelte`, фикстура.
+- Старый Link получит сообщение с неизвестным узлом. Проверить, что `DocView` тогда делает (не проверено); желателен откат на `body_text`.
+
+---
+
+## Долг: стыки с кодом
+
+- **WARNING-1: констант три, а не две** — `trackly-app/src/http/ws.rs::WS_PROTOCOL_VERSION`, `link-proto/src/update.rs::SUPPORTED_WS_PROTOCOL` и `packages/transport/src/ws.ts::WS_PROTOCOL_VERSION`. Rust: сервер берёт значение из `link_proto` (зависимость уже есть). TS: гейт сверки в `pnpm lint`.
+- **WR-02:** инвентарь в todo датирован 2026-11-21 — переснять. `request_service::transition` пересекается с переносом чата, поэтому делать раньше.
+
+---
+
+## Анти-паттерны
+
+1. **Комнаты с участниками под заявки и комментарии.** Членство пришлось бы синхронизировать с ролями, участниками заявки и аудиторией; комнаты всплывут в списках чатов. Вместо этого — вычисляемый доступ.
+2. **Свои таблицы комментариев.** Реакции, правка, ревизии, вложения дублируются.
+3. **Попап по событию.** Офлайн-клиент его потеряет. Только состояние на сервере.
+4. **Аудитория в `WsEvent`.** Список получателей уедет всем клиентам канала.
+5. **Импорт `bindings*` или `$lib` в пакет заявок.** Запрещено `packages/README.md` и гейтом границ.
+6. **Backfill несколькими `writer.execute` или лениво при чтении.** Частично перенесённая история хуже неперенесённой.
+
+---
+
+## Порядок сборки и разбиение на фазы
+
+v1.5 закончилась Фазой 52, номера ниже предварительные.
+
+| Фаза | Содержание | Зависит от | Исследование |
+|---|---|---|---|
+| **53. Долг-фундамент** | WARNING-1 (три константы + гейт), WR-02, атрибуция Twemoji | — | нет |
+| **54. Таблицы в редакторе** | схема, JS-зеркало, редактор, рендер, откат у старых клиентов | — | да: `@tiptap/extension-table` 3.35, объединение ячеек |
+| **55. Типы бесед и доступ** | перестройка `im_conversations`, вычислитель, инвентаризация запросов; поведение чата не меняется | — | нет |
+| **56. Чат заявок на новой модели** | backfill, серверные операции (Tauri + HTTP), `Thread`, UI Trackly, объединение заявок | 55 (54 желательно) | да: перенос и merge |
+| **57. Вынос UI заявок в пакет** | чистый рефакторинг, host-адаптер; Trackly ведёт себя так же | 56 | да: объём |
+| **58. Вкладка «Заявки» в Link** | allowlist, host, тема Link, уведомления, счётчики | 57 | частично |
+| **59. Объявления: сервер** | Редактор, таблицы БД, сервис, маршруты, вложения, сигналы | 53, 55 | нет |
+| **60. Объявления в Link** | сайдбар, создание, аудитория, «Ознакомлен», статистика, комментарии, тосты | 54, 56 (`Thread`), 59 | UI-SPEC/прототип |
+| **61. Настойчивый попап** | окно, очередь, офлайн, мультимонитор | 59, 60 | **да, спайк в начале** |
+| **62. Сквозная живая проверка** | Windows, RDS, обновление старой БД и старого Link; долг LNK-11, DST-04, UPD-04 | всё | нет |
 
 **Обоснование порядка**
-- Обновления (45) РАНЬШЕ чата: клиент без работающего самообновления нельзя «исправить потом» на сотнях ПК без прав администратора; сначала доказываем, что цепочка CI -> подпись -> сервер -> канал -> клиент работает на пустом приложении.
-- Доставка (43) и серверная модель (47) — до любого UI: UI строится поверх проверенного контракта `im_sync`.
-- Прототипы (46) идут параллельно, чтобы не блокировать 48.
-- 51 можно вести параллельно 49-50: сначала доставляется ядро (диалоги, текст, непрочитанное), затем наращивается.
+- 55 раньше 56 и 59: оба держатся на новых kind, и перестройку таблицы лучше проверить без изменения поведения.
+- 56 до 57: не выносить в пакет код чата, который тут же заменяется.
+- 54 до 60: объявления сразу получают финальный редактор, а Link обновляется под новые узлы один раз.
+- Ветки 57–58 (заявки) и 59–61 (объявления) после 56 независимы. Если объявления важнее — их можно поставить перед 57.
+- Спайк окна (61) стоит провести рано, отдельно от фазы: это единственный технически неизвестный элемент.
 
-**Research flags для фаз**
-- **44 — нужен спайк (HIGH риск):** клиентский SPNEGO на Windows из Rust (нативный SSPI против клиента крейта `sspi`; выбор SPN; поведение вне домена/на «странных» ПК); пиннинг и хранение секретов (`keyring`) на трёх ОС; живая проверка на Windows (dev на macOS, домена нет — реальный AD недоступен, значит верификация через ручную UAT, как в 31/32).
-- **45 — спайк:** принимает ли актуальный `tauri-plugin-updater` небезопасный TLS для самоподписанного сервера (флаг в конфиге/builder) и как ведёт себя `version_comparator` при откате; подпись и порядок `createUpdaterArtifacts` для NSIS/AppImage/macOS (`.app.tar.gz`).
-- **47 — проверить тестом:** FTS5 + `trigram` в сборке `rusqlite bundled`; поведение `UNIQUE(conversation_id, author, client_msg_id)` с NULL-ами.
-- **49 — отдельное исследование редактора** (выбор TipTap/ProseMirror в Svelte 5, объединение ячеек таблицы, схема документа, мобильные ограничения нет) — относится к STACK, но схема документа влияет на валидатор из 47: зафиксировать схему узлов ДО 47.
-- **42 — стандартные паттерны**, но высокая механическая цена (гейты по путям): закладывать запас.
-- **48/50/51:** стандартные паттерны при готовых 43/47.
+**Самая большая по объёму — 57–58.** `features/requests` вместе с чатом — около 8 тысяч строк, с зависимостями от `bindings*`, `$lib` (`PlacePicker`, `PersonAutocomplete`, стор auth и статусов), `acts/PdfPreviewModal` и `--tr-*`. Уточнить в требованиях, нужны ли в Link все действия персонала (ремонтные перемещения, акты, печать) или только подача, просмотр, переписка и смена статуса.
 
 ---
 
-## Компоненты: новое и изменяемое
+## Открытые вопросы для требований
 
-| Компонент | Статус | Файлы |
-|-----------|--------|-------|
-| `trackly-proto` | NEW | `crates/trackly-proto/` |
-| `link-app` | NEW | `crates/link-app/` (трей, `LinkTransport`, updater, SSPI, хранилище секретов) |
-| `link-ui`, `packages/*` | NEW | корень репозитория |
-| `ImHub`, `ImService`, `LinkService` (релизы/каналы/устройства) | NEW | `crates/trackly-app/src/services/`, `server/im_hub.rs` |
-| `http/im.rs`, `http/link.rs`, `http/link_update.rs` | NEW | `crates/trackly-app/src/http/` (+ `.merge(...)` в `build_router`) |
-| `repos/im_sqlite.rs`, `repos/link_sqlite.rs` | NEW | `crates/trackly-infra/src/repos/` |
-| `domain/im/*`, `domain/link/*` | NEW | `crates/trackly-core/src/domain/` |
-| `migrations/V058..` | NEW | `migrations/` (каждая с `PRAGMA user_version`) |
-| `http/ws.rs` | MODIFIED | `resync_required`, `hello`, ping/pong, ветка `ImHub` |
-| `context.rs` (`AppCtx`) | MODIFIED | поля `im`, `im_hub`, `link` (+ `build()`); `desktop_event_bridge.rs` — без изменений (IM в десктопе скрыт) |
-| `http/mod.rs` | MODIFIED | merge новых роутеров; `DefaultBodyLimit` на маршруте загрузки релиза |
-| `trackly-core/src/auth.rs` | MODIFIED | 3-4 новых `Action`, тесты |
-| `domain/attachments.rs` | MODIFIED | `ParentKind::ImMessage`, `ImDraft` |
-| `ui/src/lib/api/ws.ts`, `client.ts`, `routes.ts`, лейауты | MODIFIED | `resync`, маршруты `/chat`, `/link`, пункты меню |
-| `.github/workflows/*`, `ci-fast.yml` | MODIFIED/NEW | `release-link.yml`, composite action, отдельный job Link |
-
-## Anti-patterns (специфичные для v1.5)
-
-- **Расширять `WsEvent`/`ws_broadcast` событиями чата.** Фильтр по `Identity` не знает членства, тело сообщения утечёт всем или потребует копии членства в событии.
-- **Сливать IM с `chat_messages` запросов.** Ломает неизменяемость D-22 и 15 гейтов 41.5.
-- **Физически удалять строку сообщения.** Дыра в `seq`, висячие `reply_to_id`, потеря контракта курсора.
-- **Доверять `body_text`/HTML от клиента.** Источник правды — документ, валидируемый сервером.
-- **Сеть из webview Link.** Самоподписанный TLS, SameSite, CORS и эксфильтрация при XSS в rich-тексте.
-- **Выкатывать клиент без работающего обновления** — исправить будет нечем.
-- **`version.workspace = true` у Link** при существующей инъекции версии в `release.yml`.
-- **Фикстуры чата с реальными ФИО/названиями** (жёсткое условие приватности): только вымышленные («Иванов И.И.», «Петров П.П.»); прогон `scripts/check-privacy.mjs` до коммита, включая `.planning/`.
-
-## Масштаб
-
-| Показатель | ~50 пользователей | ~500 | Замечание |
-|-----------|-------------------|------|-----------|
-| Одновременные WS | 50 (по одному на пользователя; Link + браузер = до 2) | 500-1000 | `DashMap` по пользователям, tokio достаточно |
-| Записи чата | единицы/с | десятки/с | Единственный писатель + очередь 256; указатель чтения дебаунсить |
-| FTS trigram | мегабайты | сотни МБ | Приемлемо; при росте — смена токенайзера |
-| Файлы релизов | ~30-80 МБ/версия/платформа | — | Хранить N последних, остальные архивировать вручную |
+1. Можно ли редактировать опубликованное объявление? (В описании этого нет; предлагается только отзыв, иначе непонятно, к какой версии относится «Ознакомлен».)
+2. Кто может отозвать или удалить чужое объявление и комментарии; видит ли администратор объявления не из своей аудитории и их статистику?
+3. Попадают ли комментарии объявлений и чат заявок в модерацию и расследование v1.5?
+4. Есть ли у объявления заголовок?
+5. Объём вкладки «Заявки» в Link по ролям (см. выше).
 
 ## Источники
 
-- Код репозитория (пути в каждом разделе) — HIGH.
-- Tauri updater: `https://v2.tauri.app/plugin/updater/` (формат ответа 200/204, шаблонные переменные, `version_comparator`, `installMode`, `endpoints()`/`header()` в builder) — HIGH; Context7 `/tauri-apps/plugins-workspace` (`UpdaterBuilder::endpoints`, валидация https, применение флагов небезопасного TLS к reqwest-клиенту при `check`) — MEDIUM (имя флага принятия невалидных сертификатов проверить спайком).
-- Остальное (SSPI-клиент, `keyring`, FTS5 trigram в `rusqlite bundled`, схема TipTap) — знание модели, НЕ проверено по актуальной документации: LOW до спайков.
+Код репозитория на HEAD (`dfdd45ba`): `migrations/V050, V054, V055, V058, V059, V063, V065, V067, V069`; `trackly-core/src/{auth.rs, domain/{im,im_doc,chat,requests}.rs}`; `trackly-app/src/{http/{ws,chat,im}.rs, services/{im_hub,im_service,chat_service,attachment_service,repair_service}.rs, dto/printer.rs, desktop_event_bridge.rs, tauri_cmds/{chat,users}.rs}`; `trackly-infra/src/{db/migrations.rs, repos/{im_sqlite,chat_sqlite}.rs}`; `link-app/src/{api_proxy,connection,ws_client,runtime,notify,commands}.rs`; `link-proto/src/update.rs`; `packages/{README.md, chat, transport}`; `.planning/{PROJECT.md, v1.6-REQUIREMENTS.md, todos/pending/2026-11-21-*}`; `docs/adr/0003`. Внешние источники не использовались.
