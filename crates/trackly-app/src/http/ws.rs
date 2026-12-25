@@ -87,7 +87,7 @@ pub(crate) const CLOSE_SEND_TIMEOUT: Duration = Duration::from_secs(1);
 const SEND_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Версия протокола служебных кадров (поле `protocol` в hello).
-pub const WS_PROTOCOL_VERSION: u32 = 1;
+pub const WS_PROTOCOL_VERSION: u32 = link_proto::SUPPORTED_WS_PROTOCOL;
 
 /// Период серверных Ping (D-13: константа, не настройка).
 pub const PING_INTERVAL: Duration = Duration::from_secs(25);
