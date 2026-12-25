@@ -100,7 +100,9 @@ fn main() {
             link_app::commands::link_set_unread,
             link_app::commands::link_play_sound,
             link_app::commands::link_set_look,
-            link_app::commands::link_system_notify
+            link_app::commands::link_system_notify,
+            link_app::commands::link_announce_ready,
+            link_app::commands::link_announce_close
         ]))
         .setup(|app| {
             // macOS: без значка в Dock, Link живёт в трее (D-20).

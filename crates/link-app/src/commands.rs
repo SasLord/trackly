@@ -43,6 +43,8 @@ pub const COMMAND_NAMES: &[&str] = &[
     "link_play_sound",
     "link_set_look",
     "link_system_notify",
+    "link_announce_ready",
+    "link_announce_close",
 ];
 
 /// Прокси к серверу доступен только главному окну (T-51-09-01): окно уведомления
@@ -61,15 +63,23 @@ pub const NOTIFY_WINDOW_COMMANDS: &[&str] = &[
     "link_notify_hide",
 ];
 
+/// Команды окон спайка `announce-*` (фаза 53): только они доступны этим окнам.
+pub const ANNOUNCE_WINDOW_COMMANDS: &[&str] = &["link_announce_ready", "link_announce_close"];
+
 /// Может ли окно `label` вызвать команду `command` (R-WR-01).
-/// `notify` — только [`NOTIFY_WINDOW_COMMANDS`]; `main` — остальные команды из
-/// [`COMMAND_NAMES`]; любое другое окно — ничего.
+/// `announce-*` — только [`ANNOUNCE_WINDOW_COMMANDS`]; `notify` — только
+/// [`NOTIFY_WINDOW_COMMANDS`]; `main` — остальные команды из [`COMMAND_NAMES`];
+/// любое другое окно — ничего.
 pub fn window_may_invoke(label: &str, command: &str) -> bool {
+    let announce_cmd = ANNOUNCE_WINDOW_COMMANDS.contains(&command);
+    if crate::overlay::is_overlay_label(label) {
+        return announce_cmd;
+    }
     let notify_cmd = NOTIFY_WINDOW_COMMANDS.contains(&command);
     if label == crate::notify::LABEL {
         return notify_cmd;
     }
-    is_main_window(label) && !notify_cmd && COMMAND_NAMES.contains(&command)
+    is_main_window(label) && !notify_cmd && !announce_cmd && COMMAND_NAMES.contains(&command)
 }
 
 /// Обёртка над `generate_handler!` (R-WR-01): команда из чужого окна отклоняется до
@@ -507,6 +517,29 @@ pub fn link_notify_hide(app: tauri::AppHandle) -> Result<(), LinkCmdError> {
     Ok(())
 }
 
+/// Страница окна спайка отрисована: показать окно. Без флага и из чужого окна — отказ.
+#[tauri::command]
+pub fn link_announce_ready(window: tauri::WebviewWindow) -> Result<(), LinkCmdError> {
+    if !crate::overlay::caller_allowed(crate::overlay::spike_enabled(), window.label()) {
+        return Err(LinkCmdError::new(CmdErrorCode::Internal));
+    }
+    crate::overlay::ready(&window);
+    Ok(())
+}
+
+/// Кнопка «Закрыть тест»: уничтожить все окна спайка.
+#[tauri::command]
+pub fn link_announce_close(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+) -> Result<(), LinkCmdError> {
+    if !crate::overlay::caller_allowed(crate::overlay::spike_enabled(), window.label()) {
+        return Err(LinkCmdError::new(CmdErrorCode::Internal));
+    }
+    crate::overlay::close_all(&app);
+    Ok(())
+}
+
 /// Потолок числа бесед с непрочитанным (T-51-11-02).
 pub const MAX_UNREAD: u32 = 9999;
 
@@ -630,7 +663,10 @@ mod look_tests {
 
 #[cfg(test)]
 mod notify_guard_tests {
-    use super::{is_main_window, window_may_invoke, COMMAND_NAMES, NOTIFY_WINDOW_COMMANDS};
+    use super::{
+        is_main_window, window_may_invoke, ANNOUNCE_WINDOW_COMMANDS, COMMAND_NAMES,
+        NOTIFY_WINDOW_COMMANDS,
+    };
 
     #[test]
     fn notify_window_gets_only_its_commands() {
@@ -640,7 +676,7 @@ mod notify_guard_tests {
             assert!(!window_may_invoke("main", c), "{c}");
         }
         for c in COMMAND_NAMES {
-            if NOTIFY_WINDOW_COMMANDS.contains(c) {
+            if NOTIFY_WINDOW_COMMANDS.contains(c) || ANNOUNCE_WINDOW_COMMANDS.contains(c) {
                 continue;
             }
             assert!(!window_may_invoke("notify", c), "notify -> {c}");
@@ -659,6 +695,26 @@ mod notify_guard_tests {
         assert!(!window_may_invoke("other", "link_get_state"));
         assert!(!window_may_invoke("", "link_notify_ready"));
         assert!(!window_may_invoke("main", "link_unknown"));
+    }
+
+    #[test]
+    fn announce_windows_get_only_their_commands() {
+        assert_eq!(
+            ANNOUNCE_WINDOW_COMMANDS,
+            ["link_announce_ready", "link_announce_close"]
+        );
+        for c in COMMAND_NAMES {
+            let own = ANNOUNCE_WINDOW_COMMANDS.contains(c);
+            assert_eq!(window_may_invoke("announce-0", c), own, "announce-0 -> {c}");
+            assert_eq!(window_may_invoke("announce-7", c), own, "announce-7 -> {c}");
+            if own {
+                assert!(!window_may_invoke("main", c), "main -> {c}");
+                assert!(!window_may_invoke("notify", c), "notify -> {c}");
+            }
+        }
+        for c in ["link_api", "link_quit", "link_upload"] {
+            assert!(!window_may_invoke("announce-0", c), "{c}");
+        }
     }
 
     #[test]

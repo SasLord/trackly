@@ -13,6 +13,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, Tray
 use tauri::{AppHandle, Manager, Wry};
 
 use crate::badge_icons::{self, BadgeState};
+use crate::overlay::{self, SpikeAction};
 use crate::state::LinkState;
 
 /// Идентификатор значка в трее.
@@ -95,6 +96,8 @@ pub enum MenuItemModel {
     Status(String),
     About,
     Logout,
+    /// Пункт спайка окна «поверх всех», только за флагом.
+    Spike(SpikeAction),
     Quit,
 }
 
@@ -160,7 +163,8 @@ fn status_text(state: &LinkState, last_user: Option<&str>) -> String {
 }
 
 /// Модель меню (UI-SPEC §7.2): Открыть, строка состояния, «О программе», при входе «Выйти из учётной записи», Закрыть.
-pub fn menu_model(state: &LinkState, last_user: Option<&str>) -> Vec<MenuItemModel> {
+/// `spike` добавляет перед «Закрыть» пункты теста окна «поверх всех».
+pub fn menu_model(state: &LinkState, last_user: Option<&str>, spike: bool) -> Vec<MenuItemModel> {
     let mut items = vec![
         MenuItemModel::Open,
         MenuItemModel::Separator,
@@ -171,6 +175,10 @@ pub fn menu_model(state: &LinkState, last_user: Option<&str>) -> Vec<MenuItemMod
     ];
     if has_login(state) {
         items.push(MenuItemModel::Logout);
+        items.push(MenuItemModel::Separator);
+    }
+    if spike {
+        items.extend(SpikeAction::ALL.map(MenuItemModel::Spike));
         items.push(MenuItemModel::Separator);
     }
     items.push(MenuItemModel::Quit);
@@ -246,8 +254,15 @@ fn build_menu(
     last_user: Option<&str>,
 ) -> tauri::Result<Menu<Wry>> {
     let menu = Menu::new(app)?;
-    for item in menu_model(state, last_user) {
+    for item in menu_model(state, last_user, overlay::spike_enabled()) {
         match item {
+            MenuItemModel::Spike(action) => menu.append(&MenuItem::with_id(
+                app,
+                action.id(),
+                action.title(),
+                true,
+                None::<&str>,
+            )?)?,
             MenuItemModel::Open => menu.append(&MenuItem::with_id(
                 app,
                 ID_OPEN,
@@ -341,7 +356,11 @@ pub fn build_tray(
             ID_ABOUT => (handlers.on_about)(app),
             ID_LOGOUT => (handlers.on_logout)(app),
             ID_QUIT => (handlers.on_quit)(app),
-            _ => {}
+            id => {
+                if let Some(action) = SpikeAction::from_id(id) {
+                    overlay::run(app, action);
+                }
+            }
         })
         .on_tray_icon_event(|tray, event| {
             // На Linux события клика нет: остаётся только меню.
@@ -502,7 +521,7 @@ mod tests {
     fn connected_menu_matches_ui_spec() {
         use MenuItemModel::*;
         assert_eq!(
-            menu_model(&connected(), None),
+            menu_model(&connected(), None, false),
             vec![
                 Open,
                 Separator,
@@ -518,9 +537,40 @@ mod tests {
     }
 
     #[test]
+    fn spike_items_only_behind_flag() {
+        let states = [
+            connected(),
+            offline(),
+            needs_login(),
+            pin_mismatch(),
+            LinkState::Starting,
+            LinkState::NeedsSetup,
+            LinkState::Revoked {
+                server: "srv".into(),
+            },
+        ];
+        for s in states {
+            let off = menu_model(&s, Some(NAME), false);
+            assert!(!off.iter().any(|i| matches!(i, MenuItemModel::Spike(_))));
+
+            let mut on = menu_model(&s, Some(NAME), true);
+            assert_eq!(on.pop(), Some(MenuItemModel::Quit));
+            assert_eq!(on.pop(), Some(MenuItemModel::Separator));
+            let tail = on.split_off(on.len() - 4);
+            assert_eq!(
+                tail,
+                SpikeAction::ALL.map(MenuItemModel::Spike).to_vec(),
+                "четыре пункта перед «Закрыть»"
+            );
+            on.push(MenuItemModel::Quit);
+            assert_eq!(on, off, "остальное меню не меняется");
+        }
+    }
+
+    #[test]
     fn status_line_per_state() {
         let status = |s: &LinkState, u: Option<&str>| {
-            menu_model(s, u)
+            menu_model(s, u, false)
                 .into_iter()
                 .find_map(|i| match i {
                     MenuItemModel::Status(t) => Some(t),
@@ -540,14 +590,14 @@ mod tests {
             },
         ] {
             assert_eq!(status(&s, None), "Вход не выполнен");
-            assert!(!menu_model(&s, None).contains(&MenuItemModel::Logout));
+            assert!(!menu_model(&s, None, false).contains(&MenuItemModel::Logout));
         }
         assert_eq!(
             status(&pin_mismatch(), None),
             "Сертификат сервера изменился"
         );
-        assert!(!menu_model(&pin_mismatch(), None).contains(&MenuItemModel::Logout));
-        assert!(menu_model(&offline(), Some(NAME)).contains(&MenuItemModel::Logout));
+        assert!(!menu_model(&pin_mismatch(), None, false).contains(&MenuItemModel::Logout));
+        assert!(menu_model(&offline(), Some(NAME), false).contains(&MenuItemModel::Logout));
     }
 
     #[test]
@@ -636,7 +686,7 @@ mod tests {
     fn about_sits_between_status_and_exit_block_in_every_state() {
         use MenuItemModel::*;
         for s in [connected(), offline(), needs_login(), pin_mismatch()] {
-            let m = menu_model(&s, Some(NAME));
+            let m = menu_model(&s, Some(NAME), false);
             let a = m.iter().position(|i| *i == About).expect("About");
             assert!(matches!(m[a - 2], Status(_)));
             assert_eq!(m[a - 1], Separator);
@@ -650,7 +700,7 @@ mod tests {
     fn no_autostart_item_in_any_menu() {
         // D-17: в модели нет варианта автозапуска, а тексты не содержат слова.
         for s in [connected(), offline(), needs_login(), pin_mismatch()] {
-            for item in menu_model(&s, Some(NAME)) {
+            for item in menu_model(&s, Some(NAME), false) {
                 if let MenuItemModel::Status(t) = item {
                     assert!(!t.to_lowercase().contains("автозапуск"));
                 }

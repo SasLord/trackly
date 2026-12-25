@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "announce",
+  "description": "Trackly Link always-on-top test window capabilities (spike, phase 53)",
+  "windows": ["announce-*"],
+  "permissions": ["core:default"]
+}
