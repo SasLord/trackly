@@ -9,20 +9,33 @@
 - macOS, release-сборка, один монитор (прогон 53-10): кнопка «Закрыть тест» один раз закрыла окно
   (нажал пользователь). Windows и несколько мониторов не проверялись.
 
+## Результаты живой проверки (пользователь, в чате, 2026-12-26)
+
+Дословно: «Объявление поверх окон пройдено успешно. С двумя мониторами проверю позже, давай
+продолжать разработку.» На уточняющий вопрос «где и поверх чего окно проверено и сработало?» выбраны
+варианты:
+
+- «Windows»: окно перекрыло обычные окна и панель задач на Windows (один монитор);
+- «macOS»: окно перекрыло обычные окна и строку меню на Mac (один монитор);
+- «Чужой полный экран»: перекрыло полноэкранное приложение / слайд-шоу в отмеченных ОС (Windows и
+  macOS).
+
+Вариант «RDS» не выбран. Сборка, скриншоты и значения из `spike-overlay.log` не переданы.
+
 ## Таблица «сценарий × ОС»
 
 | № | Сценарий | macOS | Windows | RDS | Linux X11 | Linux Wayland | Состояние ОС (из лога) |
 |---|----------|-------|---------|-----|-----------|---------------|------------------------|
-| S-01 | Обычное окно другой программы | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | |
-| S-02 | Панель задач (Windows) или строка меню и Dock (macOS) | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | |
-| S-03 | Чужой полноэкранный режим | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | |
-| S-04 | PowerPoint, слайд-шоу | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | |
+| S-01 | Обычное окно другой программы | перекрывает | перекрывает | UNVERIFIED | UNVERIFIED | UNVERIFIED | |
+| S-02 | Панель задач (Windows) или строка меню и Dock (macOS) | перекрывает ¹ | перекрывает | UNVERIFIED | UNVERIFIED | UNVERIFIED | |
+| S-03 | Чужой полноэкранный режим | перекрывает | перекрывает | UNVERIFIED | UNVERIFIED | UNVERIFIED | |
+| S-04 | PowerPoint, слайд-шоу ² | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | |
 | S-05 | Эксклюзивный полноэкранный Direct3D | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | |
 | S-06 | Демонстрация экрана в конференции (видно ли окно участникам) | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | |
 | S-07 | Блокировка экрана | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | |
 | S-08 | Запрос UAC (macOS: запрос пароля администратора) | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | |
-| S-09 | Два монитора с разным масштабом | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | |
-| S-10 | Монитор подключён во время показа (покрыт ли новый) | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | |
+| S-09 | Два монитора с разным масштабом ³ | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | |
+| S-10 | Монитор подключён во время показа (покрыт ли новый) ³ | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | |
 | S-11 | RDS, активный сеанс | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | |
 | S-12 | RDS, отключённый сеанс | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | |
 | S-13 | RDS, переподключение | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | |
@@ -31,6 +44,13 @@
 | S-16 | Alt+F4 / Cmd+W / Cmd+Q, Enter, пробел, Esc | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | |
 | S-17 | Win+D, Alt+Tab (macOS: Cmd+Tab, Mission Control) | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | |
 | S-18 | Прозрачность в release без `macos-private-api` | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED | |
+
+¹ Для macOS пользователь назвал обычные окна и строку меню; панель Dock отдельно не названа.
+
+² Сообщено вместе с S-03 как «полноэкранное приложение / слайд-шоу», PowerPoint отдельно не
+подтверждён.
+
+³ Пользователь проверит позже (два монитора). Все результаты S-01..S-03 получены на одном мониторе.
 
 Строки, не имеющие смысла для ОС (RDS для macOS, `macos-private-api` для Windows), остаются
 `UNVERIFIED` и на гарантию не влияют.
@@ -55,22 +75,30 @@
 | Эксклюзивный Direct3D | UNVERIFIED | UNVERIFIED | UNVERIFIED |
 | Отключённый сеанс | UNVERIFIED | UNVERIFIED | UNVERIFIED |
 
+**Выводы на сейчас:** по логу не проверено ни одно состояние — значения из `spike-overlay.log` не
+передавались. Какие состояния реально определяются для отложенного показа, пока неизвестно; блок D
+чек-листа остаётся за человеком и нужен до `/gsd-plan-phase 61`.
+
 Демонстрацию экрана код отдельно не определяет ни на одной ОС: фиксируется только то, что в это
 время показывают `quns` или `presentation`.
 
 ## Предлагаемая формулировка PRS-10
 
-Черновик из исследования, до живой проверки. Окончательный текст составляется в плане 53-12 строго
-по заполненной таблице и вносится в `.planning/REQUIREMENTS.md` только после утверждения
-пользователем:
+Составлена по заполненной таблице. В `.planning/REQUIREMENTS.md` не внесена, ждёт утверждения.
 
-> Настойчивое окно показывается на всех мониторах поверх других окон настолько, насколько позволяет
-> ОС. Гарантии нет: экран блокировки, запрос UAC, эксклюзивный полноэкранный Direct3D, Linux Wayland
-> и то, что покажет спайк.
+> «Поверх всех окон» гарантируется на Windows и macOS: Настойчивое окно перекрывает обычные окна других программ, панель задач Windows, строку меню macOS и чужое полноэкранное приложение (проверено на одном мониторе). Не гарантируется (исключения ОС): экран блокировки, запрос UAC (macOS — запрос пароля администратора), эксклюзивный полноэкранный Direct3D, Linux Wayland. Не проверено и в гарантию пока не входит: RDS, несколько мониторов и подключение монитора во время показа, панель Dock, слайд-шоу PowerPoint и Keynote, демонстрация экрана в конференции, фокус ввода и системные клавиши, Linux X11
+
+Отличия от действующего текста:
+
+- RDS убран из гарантии: ни один сценарий S-11..S-14 не проверен.
+- Экран блокировки, UAC, эксклюзивный Direct3D и Wayland — исключения из исследования, живьём не
+  проверялись; в гарантию они не входят в любом случае.
+- Всё из перечня «не проверено» можно перевести в гарантию только после живой проверки.
 
 ## Решение по NSPanel (macOS)
 
-Не принято: зависит от строки S-03.
+NSPanel не требуется (S-03 macOS перекрывает). `tauri-nspanel` и `macos-private-api` не добавляются,
+код `crates/link-app` не менялся. Проверено на одном мониторе.
 
 ## Утверждение
 
