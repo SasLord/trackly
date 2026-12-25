@@ -4,30 +4,31 @@ milestone: v1.5
 milestone_name: Trackly Link — клиент и Чат
 status: milestone_complete
 last_updated: "2026-12-25T03:53:50.069Z"
-last_activity: "2026-12-25 -- Phase 52 verified (UAT 9/0/1), веха v1.5 завершена"
+last_activity: "2026-12-25 -- веха v1.5 заархивирована (тег v1.5)"
 progress:
   total_phases: 12
   completed_phases: 12
   total_plans: 299
   completed_plans: 299
   percent: 100
-stopped_at: Milestone complete (Phase 52 was final phase)
+stopped_at: v1.5 archived — next /gsd-new-milestone
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
+See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 
 **Core value:** Учёт устройств и картриджей с актами приёма-передачи и историей перемещений должен работать надёжно и быстро в режиме «одной кнопкой» — без обращения к Excel-таблицам, ручного присвоения номеров актов или потери истории при возврате на склад.
-**Current focus:** Milestone complete
+**Current focus:** Planning next milestone (v1.6 — Объявления и Заявки в Link)
 
 ## Current Position
 
 Plan: Not started
-Status: Milestone complete — фаза 52 проверена (/gsd-verify-work 52: 9 пройдено, 0 замечаний, 1 снят; secure 157/157); далее /gsd-complete-milestone v1.5. Сборки: Trackly 1.5.0-phase52 (черновик, тега нет), Link 0.0.13 (следующий ≥ 0.0.14)
-Last activity: 2026-12-25 -- Phase 52 verified, веха v1.5 завершена (DST-04 Partial, LNK-11 и UPD-04 Pending — долг)
+Status: v1.5 shipped and archived 2026-12-25 (milestones/v1.5-*, тег v1.5); далее /gsd-new-milestone. Сборки: Trackly 1.5.0-phase52 (черновик, релизного тега v1.5.0 нет), Link 0.0.13 (следующий ≥ 0.0.14)
+Last activity: 2026-12-25 -- /gsd-complete-milestone v1.5: архив, тег v1.5
+Last activity (prev-close): 2026-12-25 -- Phase 52 verified, веха v1.5 завершена (DST-04 Partial, LNK-11 и UPD-04 Pending — долг)
 Last activity (prev-35): 2026-12-25 -- Phase 52 plans 34, 35 complete (живая проверка блоков A и B пройдена; U-1, U-2 исправлены в 0cd94b82)
 Last activity (prev-51): 2026-12-23 -- Phase 52 plan 51 complete (рубеж после D-25 зелёный: passed 4402, failed 0, ignored 10; до релиза — cargo-deny, см. deferred-items)
 Last activity (prev-50): 2026-12-23 -- Phase 52 plan 50 complete (в чек-лист добавлены B-27…B-36, в карту валидации 24 строки; живая проверка не выполнялась)
@@ -1658,6 +1659,27 @@ Acknowledged and deferred at v1.2 milestone close (2026-07-29). Historical debt 
 | verification_gap | ? | human_needed |
 | verification_gap | ? | human_needed |
 | verification_gap | ? | gaps_found |
+
+## Deferred Items (v1.5 close, 2026-12-25)
+
+Пре-закрытийный `audit-open` (`gsd-tools.cjs`): 22 пункта; подтверждены пользователем и отложены.
+
+| Category | Item | Status | Причина |
+|----------|------|--------|---------|
+| verification | 42-VERIFICATION | human_needed | живая часть закрыта Фазой 52 (DST-06 Complete) |
+| verification | 45-VERIFICATION | human_needed | живая часть закрыта Фазой 52, кроме Linux (DST-04) и UPD-04 |
+| verification | 45.1-VERIFICATION | human_needed | живая часть закрыта Фазой 52 |
+| verification | 48-VERIFICATION | human_needed | живая часть закрыта Фазой 52 (CHT-07..11 Complete) |
+| uat_gap | 44-HUMAN-UAT, 45-HUMAN-UAT, 45.1-HUMAN-UAT | partial | невыполненные пункты — Linux (D-23) и снятый A-23 |
+| uat_gap | 44-WINDOWS-UAT-GUIDE, 49/50-HUMAN-UAT, 51-HUMAN-UAT, 52-UAT-CHECKLIST, 52-UAT-RESULTS | unknown/passed | ложное срабатывание: нестандартный статус, сценарии пройдены |
+| uat_gap | 03.1/10/11-HUMAN-UAT (v1.0/v1.1) | accepted | перенесено с закрытия v1.4 |
+| quick_task | 261126-rbg, 261202-qb6, 261218-e2x | unknown | ложное срабатывание: SUMMARY есть (`<id>-SUMMARY.md`) |
+| todo | 2026-11-21-wr02-multi-execute-transactional | pending | качество, кандидат будущей вехи |
+| todo | 2026-12-14-twemoji-attribution-trackly | pending | атрибуция Twemoji в Trackly (лицензия) |
+| debug | knowledge-base | n/a | ложное срабатывание: служебная база знаний |
+
+Требования-долг: DST-04 (Linux), LNK-11, UPD-04; межфазный WARNING-1 (версия WS-протокола) — в
+`.planning/v1.6-REQUIREMENTS.md`. CI: зависимости обновлены под cargo-deny (c51dee57) перед закрытием.
 
 ## Deferred Items (v1.4 close, 2026-11-25)
 
