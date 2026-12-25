@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-25T06:59:26.767Z"
+last_updated: "2026-12-25T07:15:59.039Z"
 last_activity: 2026-12-25
 progress:
   total_phases: 10
   completed_phases: 0
   total_plans: 12
-  completed_plans: 2
+  completed_plans: 3
   percent: 0
 ---
 
@@ -25,10 +25,10 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 53 (debt-overlay-spike) — EXECUTING
-Plan: 3 of 12
+Plan: 4 of 12
 Status: Ready to execute
 Last activity: 2026-12-25
-Progress: [██░░░░░░░░] 17%
+Progress: [███░░░░░░░] 25%
 
 ### Phase 6 gap-closure decisions (2026-06-15)
 
@@ -554,6 +554,7 @@ Progress: [██░░░░░░░░] 17%
 | Phase 41.13 P09 | ~1h (холодные cargo-сборки) | 2 tasks | 8 files |
 | Phase 53 P01 | 17min | 1 tasks | 3 files |
 | Phase 53 P02 | 6min | 2 tasks | 8 files |
+| Phase 53 P03 | 16min | 2 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -1325,6 +1326,7 @@ Recent decisions affecting current work:
 - [Phase 52]: 52-36: ADR 0004 Accepted — RDS (A-12) и GPO (A-01…A-08) пройдены, DST-06 закрыт
 - [Phase 53]: Phase 53-01: версия WS-протокола — алиас на link_proto в ws.rs, литерал в ws.ts сверяется гейтом check-ws-protocol-version
 - [Phase 53]: DBT-02: отдельные set_ad_* оставлены для тестов; форма настроек AD сохраняется только через set_ad_settings (одна транзакция)
+- [Phase 53]: 53-03: атрибуция Twemoji только в «Настройки → О программе», защищена check-about-attribution.mjs; DBT-03 остаётся Pending до 53-11/53-12
 
 ### Pending Todos
 
