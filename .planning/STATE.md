@@ -2,15 +2,16 @@
 gsd_state_version: 1.0
 milestone: v1.5
 milestone_name: Trackly Link — клиент и Чат
-status: executing
-last_updated: "2026-12-25T00:00:00.000Z"
-last_activity: "2026-12-25 -- Phase 52 plan 36 complete (закрытие фазы, ждёт verify)"
+status: milestone_complete
+last_updated: "2026-12-25T03:53:50.069Z"
+last_activity: "2026-12-25 -- Phase 52 verified (UAT 9/0/1), веха v1.5 завершена"
 progress:
   total_phases: 12
-  completed_phases: 11
+  completed_phases: 12
   total_plans: 299
-  completed_plans: 298
-  percent: 99
+  completed_plans: 299
+  percent: 100
+stopped_at: Milestone complete (Phase 52 was final phase)
 ---
 
 # Project State
@@ -20,13 +21,13 @@ progress:
 See: .planning/PROJECT.md (updated 2026-11-25 — start of v1.5)
 
 **Core value:** Учёт устройств и картриджей с актами приёма-передачи и историей перемещений должен работать надёжно и быстро в режиме «одной кнопкой» — без обращения к Excel-таблицам, ручного присвоения номеров актов или потери истории при возврате на склад.
-**Current focus:** Phase 52 — uat-windows
+**Current focus:** Milestone complete
 
 ## Current Position
 
-Plan: 52 of 52 (выполнены все: 52-01, 52-02, 52-03, 52-04, 52-05, 52-06, 52-07, 52-08, 52-09, 52-10, 52-11, 52-12, 52-13, 52-14, 52-15, 52-16, 52-17, 52-18, 52-19, 52-20, 52-21, 52-22, 52-23, 52-24, 52-25, 52-26, 52-27, 52-28, 52-29, 52-30, 52-31, 52-32, 52-33, 52-34, 52-35, 52-36, 52-37, 52-38, 52-39, 52-40, 52-41, 52-42, 52-43, 52-44, 52-45, 52-46, 52-47, 52-48, 52-49, 52-50, 52-51, 52-52; последними — 52-34, 52-35, 52-36)
-Status: Все планы фазы 52 выполнены; живая проверка пройдена («Весь чек-лист пройден», дефектов нет); ждёт /gsd-verify-work 52. Сборки: Trackly 1.5.0-phase52 (черновик, тега нет), Link 0.0.13 (следующий номер Link ≥ 0.0.14)
-Last activity: 2026-12-25 -- Phase 52 plan 36 complete (закрытие: Complete ADM-03…06, LNK-03/05/13, DST-01…03/05/06, CHT-07…11; DST-04 Partial, LNK-11 и UPD-04 Pending; ADR 0004 Accepted; VALIDATION nyquist_compliant true)
+Plan: Not started
+Status: Milestone complete — фаза 52 проверена (/gsd-verify-work 52: 9 пройдено, 0 замечаний, 1 снят; secure 157/157); далее /gsd-complete-milestone v1.5. Сборки: Trackly 1.5.0-phase52 (черновик, тега нет), Link 0.0.13 (следующий ≥ 0.0.14)
+Last activity: 2026-12-25 -- Phase 52 verified, веха v1.5 завершена (DST-04 Partial, LNK-11 и UPD-04 Pending — долг)
 Last activity (prev-35): 2026-12-25 -- Phase 52 plans 34, 35 complete (живая проверка блоков A и B пройдена; U-1, U-2 исправлены в 0cd94b82)
 Last activity (prev-51): 2026-12-23 -- Phase 52 plan 51 complete (рубеж после D-25 зелёный: passed 4402, failed 0, ignored 10; до релиза — cargo-deny, см. deferred-items)
 Last activity (prev-50): 2026-12-23 -- Phase 52 plan 50 complete (в чек-лист добавлены B-27…B-36, в карту валидации 24 строки; живая проверка не выполнялась)
@@ -89,7 +90,7 @@ Resume file: .planning/phases/52-uat-windows/52-CONTEXT.md
 
 **Velocity:**
 
-- Total plans completed: 629
+- Total plans completed: 681
 - Average duration: —
 - Total execution time: —
 
@@ -148,6 +149,7 @@ Resume file: .planning/phases/52-uat-windows/52-CONTEXT.md
 | 49 | 34 | - | - |
 | 50 | 19 | - | - |
 | 51 | 25 | - | - |
+| 52 | 52 | - | - |
 
 **Recent Trend:**
 
@@ -1613,9 +1615,9 @@ Nyquist-покрытия; тройное дублирование предика
 
 ## Session Continuity
 
-Last session: 2026-12-25T00:00:00.000Z
-Stopped at: Completed 52-36-PLAN.md
-Resume file: None (следующий шаг — /gsd-verify-work 52)
+Last session: 2026-12-25
+Stopped at: Phase 52 complete — веха v1.5 завершена, готова к /gsd-complete-milestone v1.5
+Resume file: None
 
 None
 
