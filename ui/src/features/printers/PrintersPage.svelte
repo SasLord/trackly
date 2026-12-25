@@ -297,6 +297,7 @@
     discoveryOpen = false;
     void refresh();
   }}
+  onPartial={(_n) => void refresh()}
 />
 
 <DeviceFormModal

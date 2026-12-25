@@ -10,14 +10,17 @@
   import { pushToast } from '@trackly/kit/stores/toast.svelte';
   import { printers } from './api';
   import type { DiscoveredPrinterDto } from '../../bindings-phase6';
+  import type { PrinterAdmitReport } from '../../bindings';
 
   interface Props {
     open: boolean;
     onClose: () => void;
     onSuccess: (_created: number) => void;
+    /** Заведена только часть принтеров: обновить список, окно не закрывать. */
+    onPartial: (_created: number) => void;
   }
 
-  const { open, onClose, onSuccess }: Props = $props();
+  const { open, onClose, onSuccess, onPartial }: Props = $props();
 
   let ipStart = $state('');
   let ipEnd = $state('');
@@ -27,6 +30,7 @@
   let discovered = $state<DiscoveredPrinterDto[]>([]);
   let selected = $state<Set<number>>(new Set());
   let scanned = $state(false);
+  let report = $state<PrinterAdmitReport | null>(null);
 
   // Reset on open.
   $effect(() => {
@@ -39,6 +43,7 @@
       discovered = [];
       selected = new Set();
       scanned = false;
+      report = null;
     }
   });
 
@@ -65,6 +70,7 @@
     scanned = false;
     discovered = [];
     selected = new Set();
+    report = null;
     try {
       discovered = await printers.discover(
         ipStart.trim(),
@@ -87,10 +93,23 @@
     if (selectedIps.length === 0) return;
     creating = true;
     try {
-      const admitted = await printers.admit(selectedIps, community.trim() || 'public');
-      const count = admitted.length;
-      pushToast('success', `Заведено принтеров: ${count}`);
-      onSuccess(count);
+      const result = await printers.admit(selectedIps, community.trim() || 'public');
+      const count = result.created.length;
+      if (result.failed.length === 0) {
+        pushToast('success', `Заведено принтеров: ${count}`);
+        onSuccess(count);
+        return;
+      }
+      report = result;
+      // Заведённые и уже занятые адреса снимаются с выбора и блокируются,
+      // чтобы повторное нажатие не отправило их снова.
+      const taken = new Set([
+        ...result.created.map((p) => p.ipAddress),
+        ...result.failed.filter((f) => f.error_code === 'Duplicate').map((f) => f.ip),
+      ]);
+      selected = new Set([...selected].filter((idx) => !taken.has(discovered[idx]?.ip)));
+      discovered = discovered.map((d) => (taken.has(d.ip) ? { ...d, isDuplicate: true } : d));
+      if (count > 0) onPartial(count);
     } catch (e: unknown) {
       const msg =
         e && typeof e === 'object' && 'message' in e
@@ -132,6 +151,23 @@
     </div>
   </div>
 
+  {#if report}
+    <div class="admit-report" role="status">
+      <p class="report-summary">
+        Заведено: <strong>{report.created.length}</strong>, не заведено:
+        <strong>{report.failed.length}</strong>.
+      </p>
+      <ul class="error-list">
+        {#each report.failed as failure, i (i)}
+          <li>
+            <span class="error-ip tr-mono">{failure.ip}</span>
+            — {failure.error_message}
+          </li>
+        {/each}
+      </ul>
+    </div>
+  {/if}
+
   {#if scanning}
     <div class="scanning-state">
       <Spinner size="md" />
@@ -145,7 +181,7 @@
   {/if}
 
   {#snippet footer()}
-    <Button variant="secondary" onclick={onClose}>Отмена</Button>
+    <Button variant="secondary" onclick={onClose}>{report ? 'Закрыть' : 'Отмена'}</Button>
     {#if scanned}
       <Button
         variant="primary"
@@ -191,6 +227,41 @@
     justify-content: center;
     color: var(--tr-text-secondary);
     font-size: var(--tr-font-size-body);
+  }
+
+  .admit-report {
+    margin-top: var(--tr-space-md);
+  }
+
+  .report-summary {
+    font-size: var(--tr-font-size-body);
+    color: var(--tr-text-primary);
+    margin: 0 0 var(--tr-space-xs);
+  }
+
+  .error-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    max-height: 200px;
+    overflow-y: auto;
+    border: 1px solid var(--tr-border);
+    border-radius: var(--tr-radius-xs);
+    font-size: var(--tr-font-size-body);
+    color: var(--tr-text-primary);
+
+    li {
+      padding: var(--tr-space-2xs) var(--tr-space-xs);
+      border-bottom: 1px solid var(--tr-border);
+
+      &:last-child {
+        border-bottom: none;
+      }
+    }
+  }
+
+  .error-ip {
+    font-weight: var(--tr-font-weight-semibold);
   }
 
   .results-section {

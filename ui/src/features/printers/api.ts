@@ -11,7 +11,11 @@ import type {
   PrinterListResponse,
   PrinterReadingDto,
 } from '../../bindings-phase6';
-import type { Pagination, PrinterCompatibleAggregatesDto } from '../../bindings';
+import type {
+  Pagination,
+  PrinterAdmitReport,
+  PrinterCompatibleAggregatesDto,
+} from '../../bindings';
 
 export const printers = {
   list: (filter: PrinterFilter, pagination: Pagination) =>
@@ -30,7 +34,7 @@ export const printers = {
     apiCall<DiscoveredPrinterDto[]>('printers_discover', { ipStart, ipEnd, community }),
 
   admit: (selectedIps: string[], community: string) =>
-    apiCall<PrinterDto[]>('printers_admit', { selectedIps, community }),
+    apiCall<PrinterAdmitReport>('printers_admit', { selectedIps, community }),
 
   refresh: (id: number) => apiCall<PrinterDto>('printers_refresh', { id }),
 
