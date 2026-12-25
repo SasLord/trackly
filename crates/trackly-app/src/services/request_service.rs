@@ -33,6 +33,7 @@ use crate::dto::request::{
     ApproveAdRegisterDto, RequestCountsDto, RequestCreateDto, RequestDto, RequestHistoryEntryDto,
     RequestListResponse, RequestPrinterOptionDto, RequestTransitionPayload,
 };
+use crate::services::link_service::revoke_user_logins_on;
 use crate::services::repair_service::is_staff;
 
 /// Application service for request lifecycle. `Arc`-fields keep `Clone` O(1).
@@ -1152,7 +1153,9 @@ impl RequestService {
             .clone()
             .map(|n| serde_json::json!({ "notes": n }).to_string());
 
-        let effects = self
+        let revoke_link = ad_subtype_was_register && user_is_active && self.link.is_some();
+
+        let (effects, revoked) = self
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
@@ -1211,26 +1214,29 @@ impl RequestService {
                     },
                 )?;
 
+                // DBT-02: пользователь мягко удалён отклонением — входы Link
+                // отзываются той же транзакцией.
+                let revoked = if revoke_link {
+                    Some(revoke_user_logins_on(
+                        &tx,
+                        target_user_id,
+                        user_id.unwrap_or(0),
+                        false,
+                        now,
+                    )?)
+                } else {
+                    None
+                };
+
                 tx.commit().map_err(map_rusqlite)?;
-                Ok(effects)
+                Ok((effects, revoked))
             })
             .await?;
         self.publish_im_effects(&effects);
 
-        // D-12: пользователь мягко удалён отклонением регистрации — входы Link
-        // отзываются ПОСЛЕ коммита. Сбой не откатывает отклонение (guard проверяет
-        // users.deleted_at_utc независимо).
-        if ad_subtype_was_register && user_is_active {
-            if let Some(link) = &self.link {
-                if let Err(e) = link
-                    .revoke_user_logins(target_user_id, user_id.unwrap_or(0), false)
-                    .await
-                {
-                    tracing::warn!(
-                        "link: не удалось отозвать входы пользователя {target_user_id}: {e}"
-                    );
-                }
-            }
+        // Разрыв соединений Link — только после успешного коммита.
+        if let (Some(link), Some((_, devices))) = (&self.link, &revoked) {
+            link.apply_user_revoke_effects(target_user_id, devices);
         }
 
         let dto = self.get(request_id, caller).await?;

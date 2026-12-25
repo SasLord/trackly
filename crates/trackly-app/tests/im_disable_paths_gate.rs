@@ -73,7 +73,7 @@ const EXEMPT: &[(&str, &str, usize, &str)] = &[
         1,
         "только роль admin у активного",
     ),
-    (AUTH, "sync_active_user_name", 1, "только full_name"),
+    (AUTH, "sync_active_user_name_on", 1, "только full_name"),
     (AUTH, "change_password", 1, "смена пароля"),
     (AUTH, "reset_password", 1, "сброс пароля"),
     (

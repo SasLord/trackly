@@ -10,7 +10,7 @@ use std::sync::Arc;
 use argon2::password_hash::rand_core::{OsRng, RngCore};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
 use trackly_core::error::AppError;
 use trackly_core::primitives::clock::Clock;
@@ -30,6 +30,42 @@ const MAX_FIELD_LEN: usize = 200;
 
 fn db<T>(r: rusqlite::Result<T>) -> Result<T, AppError> {
     r.map_err(map_rusqlite)
+}
+
+/// Отзыв входов пользователя на чужой транзакции (DBT-02): блокировка,
+/// удаление и отклонение заявки отзывают входы атомарно с переходом.
+/// Возвращает число отозванных входов и запрещённые устройства.
+pub(crate) fn revoke_user_logins_on(
+    tx: &Connection,
+    user_id: i64,
+    admin_id: i64,
+    ban_devices: bool,
+    now: i64,
+) -> Result<(usize, Vec<String>), AppError> {
+    let devices: Vec<String> = {
+        let mut st = db(tx.prepare(
+            "SELECT DISTINCT device_id FROM link_logins \
+              WHERE user_id = ?1 AND revoked_at_utc IS NULL",
+        ))?;
+        let rows = db(st.query_map([user_id], |r| r.get(0)))?;
+        db(rows.collect::<rusqlite::Result<Vec<String>>>())?
+    };
+    let n = db(tx.execute(
+        "UPDATE link_logins SET revoked_at_utc = ?1, revoked_by_user_id = ?2 \
+         WHERE user_id = ?3 AND revoked_at_utc IS NULL",
+        params![now, admin_id, user_id],
+    ))?;
+    if ban_devices {
+        for d in &devices {
+            db(tx.execute(
+                "UPDATE link_devices SET revoked_at_utc = ?1, \
+                 revoked_by_user_id = ?2 \
+                 WHERE device_id = ?3 AND revoked_at_utc IS NULL",
+                params![now, admin_id, d],
+            ))?;
+        }
+    }
+    Ok((n, if ban_devices { devices } else { Vec::new() }))
 }
 
 fn internal(e: tokio::task::JoinError) -> AppError {
@@ -415,7 +451,8 @@ impl LinkService {
         let did = device_id.to_string();
         self.writer
             .execute(move |conn| {
-                let exists: Option<i64> = db(conn
+                let tx = db(conn.transaction())?;
+                let exists: Option<i64> = db(tx
                     .query_row(
                         "SELECT 1 FROM link_devices WHERE device_id = ?1",
                         [&did],
@@ -429,18 +466,19 @@ impl LinkService {
                     });
                 }
                 let changed = if hide {
-                    db(conn.execute(
+                    db(tx.execute(
                         "UPDATE link_devices SET hidden_at_utc = ?1 \
                          WHERE device_id = ?2 AND hidden_at_utc IS NULL",
                         params![now, did],
                     ))?
                 } else {
-                    db(conn.execute(
+                    db(tx.execute(
                         "UPDATE link_devices SET hidden_at_utc = NULL \
                          WHERE device_id = ?1 AND hidden_at_utc IS NOT NULL",
                         params![did],
                     ))?
                 };
+                db(tx.commit())?;
                 Ok(changed > 0)
             })
             .await
@@ -1141,39 +1179,24 @@ impl LinkService {
             .writer
             .execute(move |conn| {
                 let tx = db(conn.transaction())?;
-                let devices: Vec<String> = {
-                    let mut st = db(tx.prepare(
-                        "SELECT DISTINCT device_id FROM link_logins \
-                          WHERE user_id = ?1 AND revoked_at_utc IS NULL",
-                    ))?;
-                    let rows = db(st.query_map([user_id], |r| r.get(0)))?;
-                    db(rows.collect::<rusqlite::Result<Vec<String>>>())?
-                };
-                let n = db(tx.execute(
-                    "UPDATE link_logins SET revoked_at_utc = ?1, revoked_by_user_id = ?2 \
-                     WHERE user_id = ?3 AND revoked_at_utc IS NULL",
-                    params![now, admin_id, user_id],
-                ))?;
-                if ban_devices {
-                    for d in &devices {
-                        db(tx.execute(
-                            "UPDATE link_devices SET revoked_at_utc = ?1, \
-                             revoked_by_user_id = ?2 \
-                             WHERE device_id = ?3 AND revoked_at_utc IS NULL",
-                            params![now, admin_id, d],
-                        ))?;
-                    }
-                }
+                let out = revoke_user_logins_on(&tx, user_id, admin_id, ban_devices, now)?;
                 db(tx.commit())?;
-                Ok((n, if ban_devices { devices } else { Vec::new() }))
+                Ok(out)
             })
             .await?;
+        self.apply_user_revoke_effects(user_id, &devices);
+        Ok(count)
+    }
+
+    /// Побочные эффекты отзыва входов пользователя. Вызывать ТОЛЬКО после
+    /// успешного коммита транзакции с [`revoke_user_logins_on`]; `devices` —
+    /// то, что вернул помощник.
+    pub fn apply_user_revoke_effects(&self, user_id: i64, devices: &[String]) {
         self.hub.revoke_user(user_id);
-        for d in &devices {
+        for d in devices {
             self.hub.revoke_device(d);
         }
         self.broadcast_link_changed("revoke_user_logins");
-        Ok(count)
     }
 
     pub async fn list_active_logins(&self) -> Result<Vec<ActiveLoginRow>, AppError> {

@@ -16,6 +16,7 @@ use argon2::{
     password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
     Algorithm, Argon2, Params, Version,
 };
+use rusqlite::Connection;
 use rusqlite::OptionalExtension;
 use tracing::warn;
 
@@ -33,6 +34,7 @@ use crate::dto::auth::{
 };
 use crate::dto::device::Pagination;
 use crate::dto::printer::WsEvent;
+use crate::services::link_service::revoke_user_logins_on;
 
 // ---------------------------------------------------------------------------
 // Free functions (CPU-bound crypto — always spawn_blocking)
@@ -156,6 +158,54 @@ enum NameSource {
     Fallback,
 }
 
+/// Имя из каталога, которое разрешено записать в `full_name`, или `None`
+/// (quick task 260805-wik, SSO-01). Anti-corruption guards:
+/// 1. `name_source != NameSource::Directory` (D-1) — имя, переданное
+///    вызывающим, не доказуемо получено из каталога (сбой AD или весь путь
+///    проверки пароля, D-2). Безусловная запись позволила бы одному сбою AD
+///    затереть ФИО всех активных пользователей голыми логинами.
+/// 2. Пустое или пробельное имя (D-3 №1).
+/// 3. Имя равно логину без учёта регистра (D-3 №2) — на случай ошибочно
+///    проставленного `Directory` у запасного значения.
+fn directory_name_to_store<'a>(
+    login: &str,
+    candidate_name: &'a str,
+    name_source: NameSource,
+) -> Option<&'a str> {
+    if name_source != NameSource::Directory {
+        return None;
+    }
+    let trimmed = candidate_name.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case(login.trim()) {
+        return None;
+    }
+    Some(trimmed)
+}
+
+/// Записывает ФИО из каталога на переданном соединении или транзакции
+/// (DBT-02: ветки принудительного админа пишут его вместе с ролью). Совпадающее
+/// имя не поднимает `version` (D-5). Строки `audit_log` нет: это обычная
+/// системная синхронизация поля из каталога.
+fn sync_active_user_name_on(
+    conn: &Connection,
+    user_id: i64,
+    login: &str,
+    candidate_name: &str,
+    name_source: NameSource,
+    now: i64,
+) -> Result<(), AppError> {
+    let Some(name) = directory_name_to_store(login, candidate_name, name_source) else {
+        return Ok(());
+    };
+    conn.execute(
+        "UPDATE users SET full_name = ?1, updated_at_utc = ?2, version = version + 1 \
+         WHERE id = ?3 AND deleted_at_utc IS NULL AND full_name <> ?1",
+        rusqlite::params![name, now, user_id],
+    )
+    .map(|_| ())
+    .map_err(map_rusqlite)
+}
+
 /// Normalize a login for `admin_logins` matching (Phase 32, SSO-02, D-09):
 /// strip `@domain` (UPN) suffix, strip `DOMAIN\` (NetBIOS) prefix, lowercase.
 ///
@@ -266,20 +316,6 @@ impl AuthService {
     pub fn with_link(mut self, link: Arc<crate::services::link_service::LinkService>) -> Self {
         self.link = Some(link);
         self
-    }
-
-    /// D-12: после коммита блокировки/удаления отзывает все входы пользователя Link
-    /// (устройства остаются разрешёнными). Сбой не откатывает операцию: `link_guard`
-    /// всё равно проверяет `users.is_active` на каждом запросе.
-    async fn revoke_link_logins(&self, user_id: i64, caller: &Identity) {
-        if let Some(link) = &self.link {
-            if let Err(e) = link
-                .revoke_user_logins(user_id, caller.user_id.unwrap_or(0), false)
-                .await
-            {
-                tracing::warn!("link: не удалось отозвать входы пользователя {user_id}: {e}");
-            }
-        }
     }
 
     /// Builder: настроить список доверенных доменных логинов, получающих
@@ -640,18 +676,15 @@ impl AuthService {
                     .await
             }
             Some(u) if u.is_active && !u.deleted => {
-                self.force_admin_escalate_active(u.id, u.role).await?;
-                self.sync_active_user_name(u.id, login, display_name, name_source)
+                self.force_admin_escalate_active(u.id, u.role, login, display_name, name_source)
                     .await
             }
             Some(u) if !u.is_active && !u.deleted && u.has_open_register_request => {
-                self.force_admin_activate_pending(u.id).await?;
-                self.sync_active_user_name(u.id, login, display_name, name_source)
+                self.force_admin_activate_pending(u.id, login, display_name, name_source)
                     .await
             }
             Some(u) => {
-                self.force_admin_revive_blocked(u.id).await?;
-                self.sync_active_user_name(u.id, login, display_name, name_source)
+                self.force_admin_revive_blocked(u.id, login, display_name, name_source)
                     .await
             }
         }
@@ -710,8 +743,15 @@ impl AuthService {
     /// auto-complete the dangling open `ad_register`/`register` request in
     /// the SAME writer tx, so it doesn't linger for an admin to
     /// approve/reject a user who is already an active Administrator.
-    async fn force_admin_activate_pending(&self, user_id: i64) -> Result<UserDto, AppError> {
+    async fn force_admin_activate_pending(
+        &self,
+        user_id: i64,
+        login: &str,
+        display_name: &str,
+        name_source: NameSource,
+    ) -> Result<UserDto, AppError> {
         let now = self.clock.unix_seconds();
+        let (login, display_name) = (login.to_string(), display_name.to_string());
 
         let effects = self
             .writer
@@ -753,6 +793,8 @@ impl AuthService {
                 )
                 .map_err(map_rusqlite)?;
 
+                sync_active_user_name_on(&tx, user_id, &login, &display_name, name_source, now)?;
+
                 // WR-01: возврат пользователя — собеседники узнают о снятии read-only.
                 let effects =
                     trackly_infra::repos::im_ops::dialog_effects_of_user_on(&tx, user_id)?;
@@ -769,8 +811,15 @@ impl AuthService {
     /// manual block/soft-delete): revive as active admin
     /// (`deleted_at_utc = NULL`), mirroring
     /// `request_service.rs::approve_ad_register`'s "restore" branch shape.
-    async fn force_admin_revive_blocked(&self, user_id: i64) -> Result<UserDto, AppError> {
+    async fn force_admin_revive_blocked(
+        &self,
+        user_id: i64,
+        login: &str,
+        display_name: &str,
+        name_source: NameSource,
+    ) -> Result<UserDto, AppError> {
         let now = self.clock.unix_seconds();
+        let (login, display_name) = (login.to_string(), display_name.to_string());
 
         let effects = self
             .writer
@@ -797,6 +846,8 @@ impl AuthService {
                 )
                 .map_err(map_rusqlite)?;
 
+                sync_active_user_name_on(&tx, user_id, &login, &display_name, name_source, now)?;
+
                 // WR-01: возврат пользователя — собеседники узнают о снятии read-only.
                 let effects =
                     trackly_infra::repos::im_ops::dialog_effects_of_user_on(&tx, user_id)?;
@@ -816,8 +867,12 @@ impl AuthService {
         &self,
         user_id: i64,
         prior_role: String,
+        login: &str,
+        display_name: &str,
+        name_source: NameSource,
     ) -> Result<UserDto, AppError> {
         let now = self.clock.unix_seconds();
+        let (login, display_name) = (login.to_string(), display_name.to_string());
 
         self.writer
             .execute(move |conn| {
@@ -843,6 +898,8 @@ impl AuthService {
                     ],
                 )
                 .map_err(map_rusqlite)?;
+
+                sync_active_user_name_on(&tx, user_id, &login, &display_name, name_source, now)?;
 
                 tx.commit().map_err(map_rusqlite)?;
                 Ok(())
@@ -1769,30 +1826,9 @@ impl AuthService {
         })?
     }
 
-    /// Синхронизирует `full_name` существующего активного AD/SSO
-    /// пользователя с directory-resolved именем (quick task 260805-wik,
-    /// closes SSO-01 gap: `on_ad_bind_success`'s active-user branch used to
-    /// discard `display_name` entirely and just re-read the stale row).
-    ///
-    /// Anti-corruption guards (in order) — ANY of these skips the UPDATE and
-    /// returns the CURRENT row unchanged:
-    /// 1. `name_source != NameSource::Directory` (D-1) — the caller-supplied
-    ///    name is not provably directory-resolved (AD outage/misconfig
-    ///    degrade branch, or the entire password-bind path per D-2). Writing
-    ///    unconditionally here would let a single AD outage silently
-    ///    overwrite every active user's real ФИО with their bare login.
-    /// 2. Trimmed candidate is empty/whitespace-only (D-3 guard #1).
-    /// 3. Trimmed candidate equals the login itself, case-insensitively
-    ///    (D-3 guard #2) — belt-and-braces even if `name_source` were ever
-    ///    mis-wired to `Directory` for a fallback value.
-    /// 4. Trimmed candidate equals the currently stored `full_name` exactly
-    ///    (D-5) — a normal steady-state login (name unchanged) stays a pure
-    ///    read, no pointless `UPDATE`/`version` bump on every sign-in.
-    ///
-    /// No `audit_log` row is written — this is a routine, system-triggered
-    /// directory field sync, not an admin-initiated action (mirrors
-    /// `change_password`'s single-statement `UPDATE` shape, no manual
-    /// transaction wrapper).
+    /// Синхронизация ФИО уже активного пользователя (в том числе уже
+    /// действующего принудительного админа). Защиты — в
+    /// [`directory_name_to_store`]; без изменения имени писатель не трогается.
     async fn sync_active_user_name(
         &self,
         user_id: i64,
@@ -1801,38 +1837,17 @@ impl AuthService {
         name_source: NameSource,
     ) -> Result<UserDto, AppError> {
         let current = self.get_by_login(login).await?;
-
-        // D-1: only a genuinely directory-resolved name may ever be written.
-        if name_source != NameSource::Directory {
-            return Ok(current);
-        }
-
-        let trimmed = candidate_name.trim();
-        // D-3 guard #1: empty/whitespace-only candidate.
-        if trimmed.is_empty() {
-            return Ok(current);
-        }
-        // D-3 guard #2: candidate equals the bare login (case-insensitive) —
-        // belt-and-braces even on the trusted branch.
-        if trimmed.eq_ignore_ascii_case(login.trim()) {
-            return Ok(current);
-        }
-        // D-5: no-op when the resolved name already matches what's stored.
-        if trimmed == current.full_name {
-            return Ok(current);
+        match directory_name_to_store(login, candidate_name, name_source) {
+            // D-5: no-op when the resolved name already matches what's stored.
+            Some(name) if name != current.full_name => {}
+            _ => return Ok(current),
         }
 
         let now = self.clock.unix_seconds();
-        let new_name = trimmed.to_string();
+        let (login, candidate_name) = (login.to_string(), candidate_name.to_string());
         self.writer
             .execute(move |conn| {
-                conn.execute(
-                    "UPDATE users SET full_name = ?1, updated_at_utc = ?2, version = version + 1 \
-                     WHERE id = ?3 AND deleted_at_utc IS NULL",
-                    rusqlite::params![new_name, now, user_id],
-                )
-                .map(|_| ())
-                .map_err(map_rusqlite)
+                sync_active_user_name_on(conn, user_id, &login, &candidate_name, name_source, now)
             })
             .await?;
 
@@ -1974,7 +1989,9 @@ impl AuthService {
         let now = self.clock.unix_seconds();
         let caller_id = caller.user_id;
 
-        let effects = self
+        let revoke_link = deactivates_user && self.link.is_some();
+
+        let (effects, revoked) = self
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
@@ -2115,15 +2132,29 @@ impl AuthService {
                     effects.extend(trackly_infra::repos::im_ops::dialog_effects_of_user_on(&tx, id)?);
                 }
 
+                // DBT-02: входы Link отзываются той же транзакцией — сбой отзыва
+                // откатывает всю операцию.
+                let revoked = if revoke_link {
+                    Some(revoke_user_logins_on(
+                        &tx,
+                        id,
+                        caller_id.unwrap_or(0),
+                        false,
+                        now,
+                    )?)
+                } else {
+                    None
+                };
+
                 tx.commit().map_err(map_rusqlite)?;
-                Ok(effects)
+                Ok((effects, revoked))
             })
             .await?;
         self.publish_im_effects(&effects);
 
-        // D-12: блокировка (is_active -> false) отзывает входы Link ПОСЛЕ коммита.
-        if deactivates_user {
-            self.revoke_link_logins(id, caller).await;
+        // Разрыв соединений Link — только после успешного коммита.
+        if let (Some(link), Some((_, devices))) = (&self.link, &revoked) {
+            link.apply_user_revoke_effects(id, devices);
         }
 
         self.get_user_by_id(id).await
@@ -2141,7 +2172,9 @@ impl AuthService {
         let now = self.clock.unix_seconds();
         let caller_id = caller.user_id;
 
-        let effects = self
+        let revoke_link = self.link.is_some();
+
+        let (effects, revoked) = self
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
@@ -2214,14 +2247,30 @@ impl AuthService {
                 let mut effects = trackly_infra::repos::im_ops::detach_user_on(&tx, id, now)?;
                 effects.extend(trackly_infra::repos::im_ops::dialog_effects_of_user_on(&tx, id)?);
 
+                // DBT-02: входы Link отзываются той же транзакцией — сбой отзыва
+                // откатывает всю операцию.
+                let revoked = if revoke_link {
+                    Some(revoke_user_logins_on(
+                        &tx,
+                        id,
+                        caller_id.unwrap_or(0),
+                        false,
+                        now,
+                    )?)
+                } else {
+                    None
+                };
+
                 tx.commit().map_err(map_rusqlite)?;
-                Ok(effects)
+                Ok((effects, revoked))
             })
             .await?;
         self.publish_im_effects(&effects);
 
-        // D-12: удалённый пользователь теряет входы Link ПОСЛЕ коммита.
-        self.revoke_link_logins(id, caller).await;
+        // Разрыв соединений Link — только после успешного коммита.
+        if let (Some(link), Some((_, devices))) = (&self.link, &revoked) {
+            link.apply_user_revoke_effects(id, devices);
+        }
         Ok(())
     }
 
