@@ -2,14 +2,14 @@
 gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
-status: executing
-last_updated: "2026-12-25T19:43:13.540Z"
-last_activity: 2026-12-25
+status: verifying
+last_updated: "2026-12-26T12:00:00.000Z"
+last_activity: 2026-12-26
 progress:
   total_phases: 10
   completed_phases: 0
   total_plans: 12
-  completed_plans: 11
+  completed_plans: 12
   percent: 0
 ---
 
@@ -24,11 +24,11 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 
 ## Current Position
 
-Phase: 53 (debt-overlay-spike) — EXECUTING
-Plan: 12 of 12
-Status: Ready to execute (53-12: живая проверка пользователем по 53-HUMAN-UAT.md)
-Last activity: 2026-12-25
-Progress: [█████████░] 92%
+Phase: 53 (debt-overlay-spike) — human_needed
+Plan: 12 of 12 (планы выполнены, фаза не закрыта)
+Status: живые проверки отложены пользователем, не пройдены (53-12-SUMMARY.md); DBT-02, DBT-03 Pending; RDS и мониторы подтвердить до фазы 61
+Last activity: 2026-12-26
+Progress: [██████████] 100% планов фазы 53
 
 ### Phase 6 gap-closure decisions (2026-06-15)
 
