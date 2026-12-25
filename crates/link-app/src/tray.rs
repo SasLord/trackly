@@ -556,11 +556,19 @@ mod tests {
             let mut on = menu_model(&s, Some(NAME), true);
             assert_eq!(on.pop(), Some(MenuItemModel::Quit));
             assert_eq!(on.pop(), Some(MenuItemModel::Separator));
-            let tail = on.split_off(on.len() - 4);
+            let tail = on.split_off(on.len() - 5);
             assert_eq!(
                 tail,
                 SpikeAction::ALL.map(MenuItemModel::Spike).to_vec(),
-                "четыре пункта перед «Закрыть»"
+                "пять пунктов перед «Закрыть»"
+            );
+            assert_eq!(
+                tail.last(),
+                Some(&MenuItemModel::Spike(SpikeAction::RecordOnly))
+            );
+            assert_eq!(
+                SpikeAction::RecordOnly.title(),
+                "Тест: только записывать состояние (2 мин)"
             );
             on.push(MenuItemModel::Quit);
             assert_eq!(on, off, "остальное меню не меняется");

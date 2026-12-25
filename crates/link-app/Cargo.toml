@@ -45,6 +45,7 @@ keyring-core = { workspace = true }
 tracing = { workspace = true }
 zeroize = { workspace = true }
 base64 = { workspace = true }
+time = { workspace = true }
 thiserror = { workspace = true }
 percent-encoding = { workspace = true }
 
@@ -53,10 +54,13 @@ windows-native-keyring-store = "1.1"
 cross-krb5 = "0.5"
 winreg = { workspace = true }
 tauri-winrt-notification = { workspace = true }
-windows = { workspace = true, features = ["Win32_Media_Audio", "Win32_System_WindowsProgramming"] }
+windows = { workspace = true, features = ["Win32_Media_Audio", "Win32_System_WindowsProgramming", "Win32_System_StationsAndDesktops", "Win32_UI_Shell"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1.0.3", features = ["keychain"] }
+# Спайк окна «поверх всех» (фаза 53): обе версии уже в графе tauri.
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSWindow"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus-secret-service-keyring-store = { version = "1.0.1", features = ["rt-tokio-crypto-rust"] }

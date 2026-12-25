@@ -13,6 +13,7 @@ use tauri::{
 };
 
 use crate::notify::{Rect, BROWSER_ARGS};
+use crate::os_state;
 
 /// Переменная окружения, включающая спайк.
 pub const SPIKE_ENV: &str = "TRACKLY_LINK_SPIKE_OVERLAY";
@@ -54,15 +55,18 @@ pub enum SpikeAction {
     ShowDelayed,
     ShowOpaque,
     Remove,
+    /// Окна не показываются, пишется только состояние ОС.
+    RecordOnly,
 }
 
 impl SpikeAction {
     /// Порядок пунктов в меню.
-    pub const ALL: [SpikeAction; 4] = [
+    pub const ALL: [SpikeAction; 5] = [
         SpikeAction::ShowNow,
         SpikeAction::ShowDelayed,
         SpikeAction::ShowOpaque,
         SpikeAction::Remove,
+        SpikeAction::RecordOnly,
     ];
 
     pub fn id(self) -> &'static str {
@@ -71,6 +75,7 @@ impl SpikeAction {
             SpikeAction::ShowDelayed => "announce_delayed",
             SpikeAction::ShowOpaque => "announce_opaque",
             SpikeAction::Remove => "announce_remove",
+            SpikeAction::RecordOnly => "announce_record",
         }
     }
 
@@ -80,6 +85,7 @@ impl SpikeAction {
             SpikeAction::ShowDelayed => "Тест: показать через 10 с",
             SpikeAction::ShowOpaque => "Тест: непрозрачный фон",
             SpikeAction::Remove => "Тест: убрать окно",
+            SpikeAction::RecordOnly => "Тест: только записывать состояние (2 мин)",
         }
     }
 
@@ -178,6 +184,7 @@ pub fn run(app: &AppHandle, action: SpikeAction) {
     if !spike_enabled() {
         return;
     }
+    os_state::start_session(app);
     let (delay, opaque) = match action {
         SpikeAction::ShowNow => (Duration::ZERO, false),
         SpikeAction::ShowDelayed => (SHOW_DELAY, false),
@@ -186,6 +193,7 @@ pub fn run(app: &AppHandle, action: SpikeAction) {
             close_all(app);
             return;
         }
+        SpikeAction::RecordOnly => return,
     };
     let request = session().new_request();
     let app = app.clone();
@@ -193,6 +201,21 @@ pub fn run(app: &AppHandle, action: SpikeAction) {
         tokio::time::sleep(delay).await;
         open(app, request, opaque).await;
     });
+}
+
+/// Мониторы в физических пикселях. Пустой список возможен (отключённый сеанс RDS).
+pub fn monitors(app: &AppHandle) -> tauri::Result<Vec<MonitorInfo>> {
+    Ok(app
+        .available_monitors()?
+        .iter()
+        .map(|m| MonitorInfo {
+            x: m.position().x,
+            y: m.position().y,
+            width: m.size().width,
+            height: m.size().height,
+            scale: m.scale_factor(),
+        })
+        .collect())
 }
 
 /// Заменить прежний набор окон новым: по окну на каждый монитор, все скрыты до [`ready`].
@@ -208,17 +231,8 @@ async fn open(app: AppHandle, request: u64, opaque: bool) {
         }
         tokio::time::sleep(DESTROY_WAIT_STEP).await;
     }
-    let monitors: Vec<MonitorInfo> = match app.available_monitors() {
-        Ok(list) => list
-            .iter()
-            .map(|m| MonitorInfo {
-                x: m.position().x,
-                y: m.position().y,
-                width: m.size().width,
-                height: m.size().height,
-                scale: m.scale_factor(),
-            })
-            .collect(),
+    let monitors = match monitors(&app) {
+        Ok(list) => list,
         Err(e) => {
             tracing::warn!("спайк: список мониторов недоступен: {e}");
             return;
