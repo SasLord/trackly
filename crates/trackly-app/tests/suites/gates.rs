@@ -63,3 +63,5 @@ mod specta_roundtrip;
 mod suite_wiring;
 #[path = "../tauri_shell_scope.rs"]
 mod tauri_shell_scope;
+#[path = "../tx_atomicity_gate.rs"]
+mod tx_atomicity_gate;
