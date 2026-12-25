@@ -12,7 +12,7 @@ use trackly_infra::error_conversions::map_rusqlite;
 
 mod im_support;
 use im_support::http::post;
-use im_support::{build_ctx, cookie, seed_room, seed_user};
+use im_support::{build_ctx, cookie, remove_member, seed_room, seed_user, table_doc};
 
 struct World {
     ctx: AppCtx,
@@ -396,5 +396,73 @@ async fn left_reader_keeps_attachments_and_quote_after_later_delete() {
         assert_eq!(m["replyTo"]["available"], json!(true), "{m}");
         assert_eq!(m["replyTo"]["deleted"], json!(false), "{m}");
         assert_eq!(m["replyTo"]["preview"], json!("Изображение"), "{m}");
+    })
+}
+
+async fn send_doc(w: &World, cid: &str, doc: String, reply: Option<i64>) -> Value {
+    let (st, r) = post(
+        &w.ctx,
+        "im_send",
+        &w.ck_i,
+        json!({ "conversationId": w.conv, "clientMsgId": cid, "doc": doc, "replyToId": reply }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    r["message"].clone()
+}
+
+/// Последнее сообщение комнаты в сайдбаре читателя.
+async fn sidebar_text(w: &World, ck: &str) -> Value {
+    let (st, r) = post(&w.ctx, "im_list", ck, json!({})).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    r["conversations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == json!(w.conv))
+        .expect("беседа")["lastMessage"]["bodyText"]
+        .clone()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn table_message_preview_in_sidebar_and_quote() {
+    timed!(async {
+        let w = world().await;
+        let doc = table_doc(&[&["Картридж", "Кабинет"], &["CE285A", "Кабинет 101"]]);
+        let orig = send_doc(&w, "t-0001", doc, None).await;
+        // body_text остаётся проекцией с табами: превью его не подменяет в самом сообщении.
+        assert_eq!(
+            orig["bodyText"],
+            json!("Картридж\tКабинет\nCE285A\tКабинет 101")
+        );
+        let cells = json!("Картридж · Кабинет · CE285A · Кабинет 101");
+        assert_eq!(sidebar_text(&w, &w.ck_s).await, cells);
+        let rep = send(&w, &w.ck_i, "t-0002", "Принято", orig["id"].as_i64()).await;
+        let msgs = history(&w, &w.ck_s).await;
+        let m = by_id(&msgs, rep["id"].as_i64().unwrap());
+        assert_eq!(m["replyTo"]["preview"], cells, "{m}");
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn table_preview_of_left_member_uses_snapshot() {
+    timed!(async {
+        let w = world().await;
+        let orig = send_doc(&w, "t-0001", table_doc(&[&["до", "выхода"]]), None).await;
+        remove_member(&w.ctx, w.conv, w.sidorov).await.unwrap();
+        let before = sidebar_text(&w, &w.ck_s).await;
+        let (st, r) = post(
+            &w.ctx,
+            "im_edit",
+            &w.ck_i,
+            json!({ "conversationId": w.conv, "messageId": orig["id"],
+                    "doc": table_doc(&[&["после", "правки"]]) }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        let after = sidebar_text(&w, &w.ck_s).await;
+        assert_eq!(before, after, "правка после выхода не видна");
+        assert!(!after.to_string().contains("правки"), "утечка: {after}");
+        assert_eq!(sidebar_text(&w, &w.ck_i).await, json!("после · правки"));
     })
 }

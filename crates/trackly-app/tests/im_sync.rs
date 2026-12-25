@@ -1,7 +1,7 @@
 //! Курсорная синхронизация IM (Phase 43-04, DLV-01, D-06). Имена вымышленные.
 
 mod im_support;
-use im_support::{build_ctx, ident, seed_user};
+use im_support::{build_ctx, ident, seed_user, table_doc};
 use rusqlite::params;
 use trackly_app::context::AppCtx;
 use trackly_app::dto::im::{ImCursorDto, ImSyncRequestDto};
@@ -499,4 +499,33 @@ async fn returned_member_sees_full_history_and_unread_starts_at_return() {
     assert_eq!(d.conversations[0].conversation.last_seq, before + 1);
     assert_eq!(d.conversations[0].messages.len(), 1);
     assert!(!d.conversations[0].reload);
+}
+
+#[tokio::test]
+async fn sync_summary_shows_table_cells_and_delta_keeps_body_text() {
+    let (ctx, _d) = build_ctx().await;
+    let a = seed_user(&ctx, "is_at", "Иванов И.И.", "employee").await;
+    let b = seed_user(&ctx, "is_bt", "Петров П.П.", "employee").await;
+    let conv = im_support::create_conversation(&ctx, a, "dialog", None, &[b])
+        .await
+        .unwrap();
+    let cookie = im_support::cookie(&ctx, a, Role::Employee).await;
+    let (st, r) = im_support::http::post(
+        &ctx,
+        "im_send",
+        &cookie,
+        serde_json::json!({ "conversationId": conv, "clientMsgId": "is-t001",
+                            "doc": table_doc(&[&["Картридж", "CE285A"]]) }),
+    )
+    .await;
+    assert!(st.is_success(), "{r}");
+    let r = ctx
+        .im
+        .sync(&ident(b, Role::Employee), &req(&[]))
+        .await
+        .unwrap();
+    let c = &r.conversations[0];
+    let last = c.conversation.last_message.as_ref().expect("превью");
+    assert_eq!(last.body_text, "Картридж · CE285A");
+    assert_eq!(c.messages[0].body_text, "Картридж\tCE285A");
 }

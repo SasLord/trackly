@@ -14,6 +14,7 @@ import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
 import { getChatHost } from '../host';
 import { bodyPlain, canonBody, isWireBody, mergeRestore } from '../policies/draftDoc';
 import { isOutdated, pickInitial, type DraftEntry } from '../policies/draftMerge';
+import { previewText } from '../policies/preview';
 import { isGoneOrForbidden } from '../policies/sendPolicy';
 import { draftKey, getStorage, noteUser, releaseUser } from '../storage';
 import type { ImDraft } from '../types';
@@ -501,8 +502,10 @@ export function restore(conv: number, sentText: string): string {
 /** Текст превью «Черновик:» для беседы; null — черновика нет. */
 export function draftPreviewFor(conv: number): string | null {
   const shown = (body: string): string | null => {
+    // Документ с таблицей идёт по D-15: пустая таблица даёт «Таблица», а не пустую строку.
     const t = bodyPlain(body);
-    return t.trim() === '' ? null : t;
+    const line = isWireBody(body) ? previewText(body, t) : t;
+    return line.trim() === '' ? null : line;
   };
   if (conv === chatDrafts.conversationId) return shown(chatDrafts.editorValue);
   const typed = latest.get(conv);

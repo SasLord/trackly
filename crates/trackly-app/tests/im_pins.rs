@@ -9,7 +9,7 @@ use trackly_core::auth::Role;
 
 mod im_support;
 use im_support::http::post;
-use im_support::{build_ctx, cookie, ident, last_seq, seed_room, seed_user};
+use im_support::{build_ctx, cookie, ident, last_seq, seed_room, seed_user, table_doc};
 
 struct World {
     ctx: AppCtx,
@@ -200,4 +200,40 @@ async fn im_pin_works_for_member_who_left() {
     let (st, body) = pin(&w, &w.ck_b, conv, true).await;
     assert_eq!(st, StatusCode::OK, "закрепление не запись в беседу: {body}");
     assert_eq!(body["pinnedCount"], json!(1));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pinned_table_message_preview_lists_cells() {
+    let w = world().await;
+    let conv = seed_room(&w.ctx, w.a, "Склад", &[w.b]).await;
+    let (st, r) = post(
+        &w.ctx,
+        "im_send",
+        &w.ck_a,
+        json!({ "conversationId": conv, "clientMsgId": "pt-0001",
+                "doc": table_doc(&[&["Картридж", "CE285A"], &["Кол-во", "2 шт."]]) }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let (st, r) = post(
+        &w.ctx,
+        "im_message_pin",
+        &w.ck_a,
+        json!({ "conversationId": conv, "messageId": r["message"]["id"] }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let (st, body) = post(&w.ctx, "im_list", &w.ck_b, json!({})).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    let c = body["conversations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == json!(conv))
+        .expect("беседа");
+    assert_eq!(
+        c["pinnedMessage"]["preview"],
+        json!("Картридж · CE285A · Кол-во · 2 шт."),
+        "{c}"
+    );
 }

@@ -8,8 +8,8 @@
 
 use rusqlite::{params, Connection, OptionalExtension};
 use trackly_core::domain::im::{
-    dialog_key, normalize_room_title, pick_successor, system_body_json, system_text, ImSystemEvent,
-    ADD_MEMBERS_MAX_PER_OP, REACTIONS_PER_USER_MAX,
+    dialog_key, normalize_room_title, pick_successor, preview_text, system_body_json, system_text,
+    ImSystemEvent, ADD_MEMBERS_MAX_PER_OP, REACTIONS_PER_USER_MAX,
 };
 use trackly_core::error::AppError;
 
@@ -2066,7 +2066,7 @@ pub struct ReactionUnreadRow {
     pub reactor_name: String,
     pub emoji: String,
     pub created_at_utc: i64,
-    /// Первые 120 символов тела неудалённого сообщения.
+    /// Первые 120 символов текста превью неудалённого сообщения (таблица - по D-15).
     pub preview: String,
 }
 
@@ -2081,7 +2081,8 @@ pub fn reactions_unread_list_on(
     let mut st = conn
         .prepare(
             "SELECT u.message_id, u.conversation_id, u.seq, u.reactor_user_id, \
-                    COALESCE(r.full_name, ''), u.emoji, u.created_at_utc, m.body_text \
+                    COALESCE(r.full_name, ''), u.emoji, u.created_at_utc, m.body_text, \
+                    m.body_json \
              FROM im_reaction_unread u \
              JOIN im_messages m ON m.id = u.message_id AND m.deleted_at_utc IS NULL \
              JOIN im_members mb ON mb.conversation_id = u.conversation_id \
@@ -2095,6 +2096,7 @@ pub fn reactions_unread_list_on(
     let rows = st
         .query_map(params![owner, conversation_id], |r| {
             let body: String = r.get(7)?;
+            let body_json: String = r.get(8)?;
             Ok(ReactionUnreadRow {
                 message_id: r.get(0)?,
                 conversation_id: r.get(1)?,
@@ -2103,7 +2105,7 @@ pub fn reactions_unread_list_on(
                 reactor_name: r.get(4)?,
                 emoji: r.get(5)?,
                 created_at_utc: r.get(6)?,
-                preview: body.chars().take(120).collect(),
+                preview: preview_text(&body_json, &body).chars().take(120).collect(),
             })
         })
         .map_err(map_rusqlite)?

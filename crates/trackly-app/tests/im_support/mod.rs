@@ -317,3 +317,23 @@ pub async fn remove_member(
         })
         .await
 }
+
+/// JSON-строка документа с одной таблицей: строки из простых текстов ячеек.
+pub fn table_doc(rows: &[&[&str]]) -> String {
+    let rows: Vec<serde_json::Value> = rows
+        .iter()
+        .map(|cells| {
+            let cells: Vec<serde_json::Value> = cells
+                .iter()
+                .map(|t| {
+                    serde_json::json!({"type": "tableCell", "content": [
+                        {"type": "paragraph", "content": [{"type": "text", "text": t}]}]})
+                })
+                .collect();
+            serde_json::json!({"type": "tableRow", "content": cells})
+        })
+        .collect();
+    serde_json::json!({"v": 1, "doc": {"type": "doc", "content": [
+        {"type": "table", "content": rows}]}})
+    .to_string()
+}

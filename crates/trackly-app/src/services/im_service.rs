@@ -14,8 +14,8 @@ use trackly_core::domain::attachments::has_thumbnail_mime;
 use trackly_core::domain::chat::normalize_text;
 use trackly_core::domain::im::{
     body_doc_json, can_post_in, canonical_emoji, clamp_page_limit, is_valid_client_id,
-    media_preview, member_window, name_matches, read_only_reason, validate_emoji, VisibleWindow,
-    ADD_MEMBERS_MAX_PER_OP, EMPTY_DOC_JSON, FORWARD_MAX_TARGETS, IM_MAX_TEXT_CHARS,
+    media_preview, member_window, name_matches, preview_text, read_only_reason, validate_emoji,
+    VisibleWindow, ADD_MEMBERS_MAX_PER_OP, EMPTY_DOC_JSON, FORWARD_MAX_TARGETS, IM_MAX_TEXT_CHARS,
     MESSAGE_INFO_ROWS_MAX, PEOPLE_SEARCH_LIMIT_DEFAULT, PEOPLE_SEARCH_LIMIT_MAX, PINS_MAX,
     PIN_LIMIT_MESSAGE, SYNC_RELOAD_THRESHOLD,
 };
@@ -151,9 +151,9 @@ fn first_line_preview(text: &str) -> String {
     }
 }
 
-/// Превью сообщения: текст, а без текста - правило D-06 по вложениям.
-fn message_preview(body_text: &str, atts: &[ImMessageAttachmentDto]) -> String {
-    let t = first_line_preview(body_text);
+/// Превью сообщения: текст (для таблицы - по D-15), а без текста - правило D-06 по вложениям.
+fn message_preview(body_json: &str, body_text: &str, atts: &[ImMessageAttachmentDto]) -> String {
+    let t = first_line_preview(&preview_text(body_json, body_text));
     if !t.is_empty() {
         return t;
     }
@@ -311,6 +311,7 @@ fn build_dtos_on(
                     None
                 },
                 preview: Some(message_preview(
+                    &o.body_json,
                     &o.body_text,
                     atts.get(&o.id).map(Vec::as_slice).unwrap_or(&[]),
                 )),
@@ -462,6 +463,7 @@ fn pinned_message_on(
     }
     let atts = window_attachments_map_on(conn, m.left_at_utc.is_some(), &[&row])?;
     let full = message_preview(
+        &row.body_json,
         &row.body_text,
         atts.get(&row.id).map(Vec::as_slice).unwrap_or(&[]),
     );
@@ -575,12 +577,16 @@ fn preview_last_on(
         repo.messages_last_page_on(conn, conv_id, w, 1)?
     };
     let mut last = v.into_iter().next_back();
-    // D-06: у сообщения без текста превью сайдбара строится по вложениям (на копии строки).
+    // Превью сайдбара (на копии строки; у вышедшего это уже снимок на left_seq):
+    // таблица - по D-15, сообщение без текста - по вложениям (D-06).
     if let Some(r) = last.as_mut() {
-        if !r.deleted && r.body_text.trim().is_empty() {
-            let atts = window_attachments_map_on(conn, left, &[&*r])?;
-            if let Some(list) = atts.get(&r.id) {
-                r.body_text = message_preview("", list);
+        if !r.deleted {
+            r.body_text = preview_text(&r.body_json, &r.body_text);
+            if r.body_text.trim().is_empty() {
+                let atts = window_attachments_map_on(conn, left, &[&*r])?;
+                if let Some(list) = atts.get(&r.id) {
+                    r.body_text = message_preview("", "", list);
+                }
             }
         }
     }

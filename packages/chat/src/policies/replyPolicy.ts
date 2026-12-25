@@ -1,6 +1,6 @@
 // Ответ на сообщение (RTE-06, D-19): кому можно отвечать и как подписывать цитату в строке ответа.
 // Чистые функции: сервер всё равно проверяет принадлежность оригинала беседе и окно читателя.
-import { mediaPreview } from './preview';
+import { mediaPreview, previewText } from './preview';
 import type { ImMessage, ImReplyTo } from '../types';
 
 /** Сколько знаков начала сообщения показывает строка ответа. */
@@ -18,6 +18,7 @@ export interface ReplyCandidate {
 export interface ReplySource extends ReplyCandidate {
   id: number;
   seq: number;
+  bodyJson: string;
   bodyText: string;
   authorFullName?: string | null;
   attachments?: { mime: string; name: string }[];
@@ -41,7 +42,7 @@ export interface ReplyTarget {
 /** Автор и начало текста; без текста — «Изображение» или «Файл: имя» (D-06). */
 export function replyLabel(m: ReplySource): { author: string; snippet: string } {
   const author = m.authorFullName ?? '';
-  const flat = m.bodyText.replace(/\s+/g, ' ').trim();
+  const flat = previewText(m.bodyJson, m.bodyText).replace(/\s+/g, ' ').trim();
   if (flat === '') {
     return { author, snippet: mediaPreview(m.attachments ?? []) };
   }
@@ -54,7 +55,7 @@ const QUOTE_LINE_MAX = 120;
 /** Превью цитаты: первая непустая строка до 120 знаков, без текста — по вложениям (D-06). */
 function quotePreview(m: ImMessage): string {
   const line =
-    m.bodyText
+    previewText(m.bodyJson, m.bodyText)
       .split('\n')
       .map((l) => l.trim())
       .find((l) => l !== '') ?? '';

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { previewText } from '../policies/preview';
   import Avatar from '@trackly/link-design/Avatar.svelte';
   import LkButton from '@trackly/link-design/LkButton.svelte';
   import LkModal from '@trackly/link-design/LkModal.svelte';
@@ -72,7 +73,7 @@
         <span class="who">{m.authorFullName ?? ''}</span>
         <span class="when">{fullDateTitle(m.createdAtUtc)}</span>
       </div>
-      <div class="text">{m.bodyText}</div>
+      <div class="text">{previewText(m.bodyJson, m.bodyText)}</div>
     </div>
   {/if}
 

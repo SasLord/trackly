@@ -11,7 +11,7 @@ use trackly_infra::error_conversions::map_rusqlite;
 
 mod im_support;
 use im_support::http::post;
-use im_support::{build_ctx, cookie, drain, seed_room, seed_user};
+use im_support::{build_ctx, cookie, drain, seed_room, seed_user, table_doc};
 
 struct World {
     ctx: AppCtx,
@@ -301,4 +301,30 @@ async fn u9_list_and_sync_expose_unread_reaction_count() {
         .cloned()
         .expect("беседа в sync");
     assert_eq!(c["conversation"]["unreadReactionCount"], 1, "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn u10_table_message_preview_lists_cells() {
+    let w = world().await;
+    let (st, r) = post(
+        &w.ctx,
+        "im_send",
+        &w.ck_i,
+        json!({ "conversationId": w.conv, "clientMsgId": "ru-t001",
+                "doc": table_doc(&[&["Картридж", "CE285A"]]) }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    react(
+        &w,
+        &w.ck_p,
+        r["message"]["id"].as_i64().unwrap(),
+        "👍",
+        true,
+    )
+    .await;
+    let items = unread_list(&w, &w.ck_i, Some(w.conv)).await;
+    assert_eq!(items.len(), 1, "{items:?}");
+    let text = items[0].to_string();
+    assert!(text.contains("Картридж · CE285A"), "{text}");
 }

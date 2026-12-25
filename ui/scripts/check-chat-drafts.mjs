@@ -577,6 +577,27 @@ async function runCases(overrides) {
     await d.openDraft(A);
     d.setDoc(A, docBody);
     expect('T12', d.draftPreviewFor(A) === 'Док', `превью: ${d.draftPreviewFor(A)}`);
+    // черновик с таблицей идёт по D-15: ячейки через « · », пустая таблица - «Таблица»
+    const tableBody = (...texts) => {
+      const cells = texts.map((t) => ({
+        type: 'tableCell',
+        content: [
+          t ? { type: 'paragraph', content: [{ type: 'text', text: t }] } : { type: 'paragraph' },
+        ],
+      }));
+      return dd.stableStringify({
+        v: 1,
+        doc: {
+          type: 'doc',
+          content: [{ type: 'table', content: [{ type: 'tableRow', content: cells }] }],
+        },
+      });
+    };
+    d.setDoc(A, tableBody('Картридж', 'CE285A'));
+    expect('T13', d.draftPreviewFor(A) === 'Картридж · CE285A', `таблица: ${d.draftPreviewFor(A)}`);
+    d.setDoc(A, tableBody('', ''));
+    expect('T13', d.draftPreviewFor(A) === 'Таблица', `пустая таблица: ${d.draftPreviewFor(A)}`);
+    d.setDoc(A, docBody);
     // склейка возвращаемого: документ + текст -> документ с обоими абзацами
     const mr = dd.mergeRestore('первый', docBody);
     expect('T12', dd.bodyPlain(mr) === 'первый\nДок', `склейка: ${dd.bodyPlain(mr)}`);
@@ -792,6 +813,13 @@ const MUTANTS = [
     from: 'f.size > args.maxBytes',
     to: 'f.size >= args.maxBytes',
     expect: 'T11',
+  },
+  {
+    name: 'черновик с таблицей показывается проекцией, а не по D-15',
+    file: DRF,
+    from: 'const line = isWireBody(body) ? previewText(body, t) : t;',
+    to: 'const line = t;',
+    expect: 'T13',
   },
   {
     name: 'количество проверяется раньше размера',

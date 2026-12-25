@@ -11,7 +11,7 @@ use trackly_infra::error_conversions::map_rusqlite;
 
 mod im_support;
 use im_support::http::post;
-use im_support::{build_ctx, cookie, remove_member, seed_room, seed_user};
+use im_support::{build_ctx, cookie, remove_member, seed_room, seed_user, table_doc};
 
 struct World {
     ctx: AppCtx,
@@ -376,5 +376,25 @@ async fn im_search_long_query_highlight_stays_inside_snippet() {
             start + len <= snippet_len,
             "подсветка {start}+{len} за границей сниппета {snippet_len}: {r}"
         );
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn im_search_finds_text_in_table_cell() {
+    timed!(async {
+        let w = world().await;
+        let (st, r) = post(
+            &w.ctx,
+            "im_send",
+            &w.ck_i,
+            json!({ "conversationId": w.conv, "clientMsgId": "sr-t001",
+                    "doc": table_doc(&[&["Позиция", "Кабинет"], &["Фотобарабан", "101"]]) }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        let mid = r["message"]["id"].as_i64().unwrap();
+        let (st, found) = search(&w, &w.ck_p, "фотобарабан", None).await;
+        assert_eq!(st, StatusCode::OK, "{found}");
+        assert_eq!(ids(&found), vec![mid], "{found}");
     })
 }

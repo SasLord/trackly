@@ -28,6 +28,7 @@ import {
   type NotifyPrefs,
   type NotifySound,
 } from '../policies/notifyPolicy';
+import { previewText } from '../policies/preview';
 import type { ImConversation, ImFrame, ImMessage } from '../types';
 import { chatConversations, loadConversations, unreadTotal } from './conversations.svelte';
 import {
@@ -273,7 +274,7 @@ function messageItem(event: NotifyEvent, c: ImConversation | undefined, m: ImMes
     convKind: c?.kind === 'dialog' ? 'dm' : 'room',
     convTitle: convTitle(c),
     authorName: m.authorFullName ?? 'Участник',
-    text: clip(m.bodyText ?? ''),
+    text: clip(previewText(m.bodyJson, m.bodyText ?? '')),
     attachmentName: att?.name,
     isImage: att ? att.mime.startsWith('image/') : undefined,
     addedBy: kind === 'added' ? (m.authorFullName ?? undefined) : undefined,
@@ -474,7 +475,7 @@ function handleEntry(entry: unknown): void {
         reaction: false,
       });
     } else {
-      updateCardText(m.id, m.bodyText ?? '');
+      updateCardText(m.id, previewText(m.bodyJson, m.bodyText ?? ''));
     }
   }
   cur.rev = maxRev;
