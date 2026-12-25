@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-25T08:54:33.000Z"
+last_updated: "2026-12-25T09:10:55.000Z"
 last_activity: 2026-12-25
 progress:
   total_phases: 10
   completed_phases: 0
   total_plans: 12
-  completed_plans: 8
+  completed_plans: 9
   percent: 0
 ---
 
@@ -25,10 +25,10 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 53 (debt-overlay-spike) — EXECUTING
-Plan: 9 of 12
+Plan: 10 of 12
 Status: Ready to execute
 Last activity: 2026-12-25
-Progress: [███████░░░] 67%
+Progress: [████████░░] 75%
 
 ### Phase 6 gap-closure decisions (2026-06-15)
 
@@ -1337,6 +1337,7 @@ Recent decisions affecting current work:
 - [Phase 53]: 53-06: гейт tx_atomicity в app_gates; шесть методов мест переведены на одну транзакцию с аудитом (вариант A); DBT-02 остаётся Pending
 - [Phase 53]: 53-07: запросы и соединения сервера живут в AppCtx.request_tracker, выход ждёт их и writer.drain не дольше 15 с
 - [Phase 53]: 53-08: спайк окна «поверх всех» за TRACKLY_LINK_SPIKE_OVERLAY=1; страница announce.html — 53-09, живое поведение окон не проверено (чек-лист 53-12)
+- [Phase 53]: 53-09: страница announce.html готова; ready шлётся после двух кадров с запасом 200 мс; нажатия Enter/Space/Esc и окно на живой ОС не проверены (53-12)
 
 ### Pending Todos
 
@@ -1584,7 +1585,7 @@ Nyquist-покрытия; тройное дублирование предика
 ## Session Continuity
 
 Last session: 2026-12-25
-Stopped at: Completed 53-08-PLAN.md
+Stopped at: Completed 53-09-PLAN.md
 Resume file: None
 
 None
