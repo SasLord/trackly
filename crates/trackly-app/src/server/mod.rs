@@ -28,31 +28,24 @@ pub mod link_hub;
 pub mod rusqlite_session_store;
 pub mod tls;
 
+use axum::http::StatusCode;
+use axum::response::IntoResponse;
 use axum::Router;
 use hyper_util::rt::TokioIo;
 use std::net::SocketAddr;
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
 use tower::ServiceExt;
 
-/// Сколько даём УЖЕ НАЧАТОМУ запросу доехать до ответа после остановки сервера
-/// (WR-02 ревью фазы 41.7).
+/// Потолок ожидания начатого запроса после остановки сервера (D-11).
 ///
-/// Это не «graceful drain» в смысле «дождаться всех» — цикл `accept` обрывается
-/// сразу, новые запросы на живых соединениях отклоняются сразу
-/// (`graceful_shutdown` = `disable_keep_alive`), и ждём мы ровно один начатый
-/// запрос на соединение.
-///
-/// Верхняя граница нужна, потому что ждать бесконечно нельзя: зависший
-/// обработчик держал бы задачу соединения вечно. 3 секунды выбраны как
-/// компромисс с `WriterHandle::send_timeout` (5 с): типичная LAN-мутация
-/// укладывается в единицы миллисекунд, так что грейс покрывает её с запасом, но
-/// НЕ покрывает полностью патологический случай «очередь записи занята почти
-/// весь свой таймаут». Остаток окна — принятый риск, ограниченный сверху
-/// грейсом вместо прежнего «всегда» (до WR-02 соединение бросалось мгновенно,
-/// т.е. окно было 100%).
-const DRAIN_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
+/// Это не ожидаемая длительность запроса, а защита только от зависших
+/// соединений: очередь записи не отменяема, и прежние 3 секунды бросали запрос,
+/// пока писатель был занят. Цикл `accept` по-прежнему обрывается сразу, новые
+/// запросы на живых соединениях не принимаются (`graceful_shutdown`).
+pub const IN_FLIGHT_CEILING: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Токен остановки ЭТОГО инстанса сервера, прокинутый в расширения запроса.
 ///
@@ -152,7 +145,7 @@ pub struct ServerHandle {
 /// (см. отладочную сессию `ws-disconnect-toast-no-show`, GAP-1 фазы 41.7).
 ///
 /// Закрытие при этом НЕ мгновенное для уже начатого запроса: ему даётся
-/// [`DRAIN_GRACE`] на то, чтобы доехать до ответа (WR-02 — очередь записи не
+/// [`IN_FLIGHT_CEILING`] на то, чтобы доехать до ответа (WR-02 — очередь записи не
 /// отменяема, и мгновенный дроп коммитил запись, оставляя клиента с
 /// транспортной ошибкой). Новые запросы на живых соединениях не принимаются с
 /// самого момента отмены. Подробности — в [`serve_connection_inner`].
@@ -166,6 +159,31 @@ pub async fn start_server(
     listener: TcpListener,
     tls_acceptor: TlsAcceptor,
     shutdown: CancellationToken,
+) -> anyhow::Result<()> {
+    start_server_with_drain(
+        app,
+        listener,
+        tls_acceptor,
+        shutdown,
+        TaskTracker::new(),
+        IN_FLIGHT_CEILING,
+    )
+    .await
+}
+
+/// [`start_server`] с внешним трекером задач и потолком ожидания (D-11, D-15).
+///
+/// В `tracker` порождаются и задачи соединений, и задачи обработчиков запросов:
+/// выход из приложения ждёт их через `tracker.wait()`. Задача соединения нужна
+/// там же, чтобы готовый ответ успел уйти клиенту. При остановке сервера трекер
+/// не закрывается — после повторного включения он используется снова.
+pub async fn start_server_with_drain(
+    app: Router,
+    listener: TcpListener,
+    tls_acceptor: TlsAcceptor,
+    shutdown: CancellationToken,
+    tracker: TaskTracker,
+    ceiling: std::time::Duration,
 ) -> anyhow::Result<()> {
     let addr = listener.local_addr()?;
     tracing::info!("HTTPS server listening on {addr}");
@@ -189,7 +207,8 @@ pub async fn start_server(
                         // цикл accept, а уже установленные соединения жили
                         // вечно (детали — в `serve_connection_inner`).
                         let conn_shutdown = shutdown.clone();
-                        tokio::spawn(async move {
+                        let request_tracker = tracker.clone();
+                        tracker.spawn(async move {
                             // Реакция на отмену токена живёт ВНУТРИ
                             // `serve_connection_inner`: она разная на разных
                             // стадиях соединения (рукопожатие бросаем, начатый
@@ -202,6 +221,8 @@ pub async fn start_server(
                                 app_clone,
                                 peer_addr,
                                 conn_shutdown,
+                                request_tracker,
+                                ceiling,
                             )
                             .await;
                         });
@@ -229,8 +250,8 @@ pub async fn start_server(
 /// * **Обслуживание HTTP** — `graceful_shutdown()` (он же
 ///   `disable_keep_alive`): УЖЕ НАЧАТЫЙ запрос доезжает до ответа, НОВЫЕ на
 ///   этом соединении не принимаются, после ответа соединение закрывается.
-///   Ограничено сверху [`DRAIN_GRACE`], чтобы зависший обработчик не держал
-///   задачу вечно.
+///   Ограничено сверху `ceiling` ([`IN_FLIGHT_CEILING`]), чтобы зависшее
+///   соединение не держало задачу вечно.
 ///
 /// Почему не дроп future соединения (как было до WR-02): очередь записи
 /// НЕ ОТМЕНЯЕМА. `WriterHandle::execute` отправляет замыкание в mpsc и ждёт
@@ -247,14 +268,21 @@ pub async fn start_server(
 /// `on_upgrade`), поэтому задача соединения выходит ещё до остановки сервера, а
 /// `graceful_shutdown` на апгрейженном соединении — no-op (`inner` уже `None`).
 /// WS закрывается ветвью `ServerShutdown` внутри `http::ws::handle_ws_socket`,
-/// и именно поэтому drain-grace НЕ возвращает GAP-1 (гарантия закреплена
+/// и именно поэтому ожидание запроса НЕ возвращает GAP-1 (гарантия закреплена
 /// тестом `ws_close_on_server_stop`).
+///
+/// Обработчик выполняется отдельной задачей из `tracker` (D-11): hyper роняет
+/// future сервиса при обрыве клиента и по потолку ожидания, а задача при этом
+/// доводит запись и всё, что идёт после `.await`, до конца. Паника задачи
+/// превращается в ответ 500.
 async fn serve_connection_inner(
     tls: TlsAcceptor,
     stream: tokio::net::TcpStream,
     app: Router,
     peer_addr: SocketAddr,
     shutdown: CancellationToken,
+    tracker: TaskTracker,
+    ceiling: std::time::Duration,
 ) {
     let handshake = tokio::select! {
         _ = shutdown.cancelled() => {
@@ -283,7 +311,17 @@ async fn serve_connection_inner(
                 req.extensions_mut()
                     .insert(ServerShutdown(shutdown_for_req.clone()));
                 // Clone Router for each request — Router is cheap Clone
-                app.clone().oneshot(req)
+                let handler = tracker.spawn(app.clone().oneshot(req));
+                async move {
+                    Ok::<_, std::convert::Infallible>(match handler.await {
+                        Ok(Ok(response)) => response,
+                        Ok(Err(never)) => match never {},
+                        Err(e) => {
+                            tracing::error!("request task failed: {e}");
+                            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+                        }
+                    })
+                }
             });
             // `.with_upgrades()` is REQUIRED for WebSocket support.
             // axum's `WebSocketUpgrade` emits a 101 response and then
@@ -308,11 +346,11 @@ async fn serve_connection_inner(
                     // но начатый доводим до ответа — иначе уже закоммиченная
                     // запись осталась бы без ответа клиенту (WR-02).
                     conn.as_mut().graceful_shutdown();
-                    match tokio::time::timeout(DRAIN_GRACE, conn.as_mut()).await {
+                    match tokio::time::timeout(ceiling, conn.as_mut()).await {
                         Ok(res) => Some(res),
                         Err(_elapsed) => {
                             tracing::debug!(
-                                "server stopped — drain grace expired, dropping connection from {peer_addr}"
+                                "server stopped — in-flight ceiling expired, dropping connection from {peer_addr}"
                             );
                             None
                         }
@@ -341,7 +379,15 @@ pub async fn start_server_on_addr(
     shutdown: CancellationToken,
 ) -> anyhow::Result<()> {
     let listener = TcpListener::bind(addr).await?;
-    start_server(app, listener, tls_acceptor, shutdown).await
+    start_server_with_drain(
+        app,
+        listener,
+        tls_acceptor,
+        shutdown,
+        TaskTracker::new(),
+        IN_FLIGHT_CEILING,
+    )
+    .await
 }
 
 /// Запустить сервер по настройкам приложения при старте (G-1, фаза 44).
@@ -401,8 +447,18 @@ async fn try_start_configured_server(ctx: &crate::context::AppCtx) -> anyhow::Re
     let child_token = ctx.shutdown.child_token();
     let cancel = child_token.clone();
     let tls_info = TlsInfo::from_bundle(&tls_bundle, &host, port);
+    let tracker = ctx.request_tracker.clone();
     let task = tokio::spawn(async move {
-        if let Err(e) = start_server(router, listener, tls_bundle.acceptor, child_token).await {
+        if let Err(e) = start_server_with_drain(
+            router,
+            listener,
+            tls_bundle.acceptor,
+            child_token,
+            tracker,
+            IN_FLIGHT_CEILING,
+        )
+        .await
+        {
             tracing::error!("server error: {e}");
         }
     });

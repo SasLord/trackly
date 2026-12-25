@@ -22,6 +22,7 @@ use std::sync::Arc;
 
 use rusqlite::{Connection, OpenFlags};
 use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
 use tracing_appender::non_blocking::WorkerGuard;
 
 use trackly_core::error::AppError;
@@ -63,6 +64,9 @@ pub struct AppCtx {
     /// Cooperative shutdown token. Phase 5+ слушает в axum-серверах и
     /// background tasks.
     pub shutdown: CancellationToken,
+    /// Задачи соединений и запросов всех инстансов HTTPS-сервера; выход из
+    /// приложения дожидается их (D-15).
+    pub request_tracker: TaskTracker,
     /// Удерживает background writer-thread tracing-appender'а живым на
     /// всё время жизни AppCtx. Drop → flush + join thread.
     pub log_guard: Arc<WorkerGuard>,
@@ -648,6 +652,7 @@ impl AppCtx {
             config: Arc::new(config),
             clock,
             shutdown,
+            request_tracker: TaskTracker::new(),
             log_guard: Arc::new(log_guard),
             schema_version,
             devices,

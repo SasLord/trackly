@@ -39,13 +39,14 @@ use tokio_util::sync::CancellationToken;
 use trackly_core::error::AppError;
 use trackly_infra::db::writer_worker::WriterHandle;
 
-use trackly_app::server::{start_server, tls};
+use tokio_util::task::TaskTracker;
+use trackly_app::server::{start_server, start_server_with_drain, tls};
 
 const BUDGET: Duration = Duration::from_secs(60);
 /// Сколько обработчик «работает» после того, как сообщил о старте. Должно быть
-/// заметно больше задержки доставки отмены и заметно меньше `DRAIN_GRACE` (3 с).
+/// заметно больше задержки доставки отмены и заметно меньше окна чтения.
 const HANDLER_WORK: Duration = Duration::from_millis(400);
-/// Запас на чтение ответа: грейс 3 с плюс накладные.
+/// Запас на чтение ответа: занятый писатель плюс накладные.
 const READ_WINDOW: Duration = Duration::from_secs(10);
 const BODY: &str = "drained-ok";
 
@@ -459,4 +460,144 @@ async fn client_disconnect_does_not_cancel_started_request() {
     })
     .await
     .expect("test exceeded 60s budget");
+}
+
+/// Зависший обработчик не держит соединение дольше потолка; его задача при этом
+/// остаётся в трекере — выход из приложения видит незаконченную работу.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hung_request_connection_is_dropped_after_ceiling() {
+    tokio::time::timeout(BUDGET, async {
+        let (started_tx, mut started) = tokio::sync::mpsc::unbounded_channel();
+        let router = Router::new().route(
+            "/hang",
+            get(move || {
+                let tx = started_tx.clone();
+                async move {
+                    let _ = tx.send(());
+                    std::future::pending::<()>().await;
+                    BODY
+                }
+            }),
+        );
+        let bundle = tls::generate_self_signed("127.0.0.1").expect("tls bundle");
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("local_addr");
+        let server_token = CancellationToken::new();
+        let tracker = TaskTracker::new();
+        tokio::spawn(start_server_with_drain(
+            router,
+            listener,
+            bundle.acceptor,
+            server_token.clone(),
+            tracker.clone(),
+            Duration::from_millis(500),
+        ));
+
+        let mut conn = connect_tls(addr).await;
+        write_request(&mut conn, "/hang").await;
+        started.recv().await.expect("обработчик не стартовал");
+        server_token.cancel();
+
+        let response = tokio::time::timeout(Duration::from_secs(5), read_response(&mut conn))
+            .await
+            .expect("соединение не оборвано по потолку");
+        assert!(response.is_none(), "{response:?}");
+        assert_eq!(
+            tracker.len(),
+            1,
+            "в трекере обязана остаться задача запроса"
+        );
+    })
+    .await
+    .expect("test exceeded 60s budget");
+}
+
+/// Паника обработчика отдаёт клиенту 500, а не обрывает соединение.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn panicking_request_task_answers_500() {
+    tokio::time::timeout(BUDGET, async {
+        let router = Router::new().route(
+            "/panic",
+            get(|| async {
+                if true {
+                    panic!("intentional panic for test");
+                }
+                BODY
+            }),
+        );
+        let (addr, _server_token) = spawn_server(router).await;
+        let mut conn = connect_tls(addr).await;
+        write_request(&mut conn, "/panic").await;
+        let response = tokio::time::timeout(READ_WINDOW, read_response(&mut conn))
+            .await
+            .expect("чтение не уложилось в окно")
+            .expect("соединение закрыто без ответа");
+        assert!(response.starts_with("HTTP/1.1 500"), "{response}");
+    })
+    .await
+    .expect("test exceeded 60s budget");
+}
+
+// ---------------------------------------------------------------------------
+// D-15: в `src/` сервер запускается только с трекером AppCtx
+// ---------------------------------------------------------------------------
+
+fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    for entry in std::fs::read_dir(dir).expect("read_dir") {
+        let path = entry.expect("entry").path();
+        if path.is_dir() {
+            rust_files(&path, out);
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            out.push(path);
+        }
+    }
+}
+
+/// Число вызовов `name(` по границе слова, без объявлений и строк-комментариев.
+fn call_count(source: &str, name: &str) -> usize {
+    let needle = format!("{name}(");
+    source
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .map(|line| {
+            line.match_indices(&needle)
+                .filter(|(at, _)| {
+                    let before = &line[..*at];
+                    !before.ends_with("fn ")
+                        && !before
+                            .chars()
+                            .next_back()
+                            .is_some_and(|c| c.is_alphanumeric() || c == '_')
+                })
+                .count()
+        })
+        .sum()
+}
+
+#[test]
+fn src_starts_server_only_with_request_tracker() {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    rust_files(&src, &mut files);
+
+    let mut tracked = 0;
+    let mut ctx_trackers = 0;
+    let mut bare = Vec::new();
+    for file in files {
+        let source = std::fs::read_to_string(&file).expect("read");
+        tracked += call_count(&source, "start_server_with_drain");
+        ctx_trackers += source.matches("ctx.request_tracker.clone()").count();
+        if call_count(&source, "start_server") > 0 {
+            bare.push(file);
+        }
+    }
+    assert!(tracked >= 3, "обход не нашёл вызовы запуска: {tracked}");
+    assert_eq!(
+        ctx_trackers, 3,
+        "трекер AppCtx передают старт приложения и оба переключателя сервера"
+    );
+    assert!(
+        bare.is_empty(),
+        "start_server без трекера AppCtx — выход не дождётся запросов: {bare:?}"
+    );
 }

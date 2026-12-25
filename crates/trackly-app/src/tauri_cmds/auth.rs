@@ -15,7 +15,7 @@ use crate::http::auth::{RequestAdRestoreRequest, SetAdPayload};
 use crate::http::settings::NetworkPatch;
 use crate::server::rusqlite_session_store::RusqliteSessionStore;
 use crate::server::tls;
-use crate::server::{start_server, ServerHandle};
+use crate::server::{start_server_with_drain, ServerHandle, IN_FLIGHT_CEILING};
 use trackly_core::auth::Action;
 use trackly_core::error::AppError;
 
@@ -147,6 +147,7 @@ async fn build_server_toggle_tauri_inner(
 
     let child_token = ctx.shutdown.child_token();
     let cancel = child_token.clone();
+    let tracker = ctx.request_tracker.clone();
 
     let task = tokio::spawn(async move {
         let listener = match tokio::net::TcpListener::bind(addr).await {
@@ -156,7 +157,16 @@ async fn build_server_toggle_tauri_inner(
                 return;
             }
         };
-        if let Err(e) = start_server(router, listener, tls_bundle.acceptor, child_token).await {
+        if let Err(e) = start_server_with_drain(
+            router,
+            listener,
+            tls_bundle.acceptor,
+            child_token,
+            tracker,
+            IN_FLIGHT_CEILING,
+        )
+        .await
+        {
             tracing::error!("server error: {e}");
         }
     });

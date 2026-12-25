@@ -233,6 +233,7 @@ mod tests {
             config: Arc::new(config),
             clock,
             shutdown: CancellationToken::new(),
+            request_tracker: Default::default(),
             log_guard: Arc::new(log_guard),
             schema_version: 15,
             devices,

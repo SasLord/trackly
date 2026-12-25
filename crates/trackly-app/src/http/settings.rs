@@ -24,7 +24,7 @@ use crate::error_axum::AppErrorResponse;
 use crate::http::auth::session_identity;
 use crate::server::rusqlite_session_store::RusqliteSessionStore;
 use crate::server::tls;
-use crate::server::{start_server, ServerHandle};
+use crate::server::{start_server_with_drain, ServerHandle, IN_FLIGHT_CEILING};
 
 // ---------------------------------------------------------------------------
 // Payload structs
@@ -345,6 +345,7 @@ async fn build_server_toggle_inner(
     // Дочерний CancellationToken — не трогает мастер AppCtx.shutdown.
     let child_token = ctx.shutdown.child_token();
     let cancel = child_token.clone();
+    let tracker = ctx.request_tracker.clone();
 
     let task = tokio::spawn(async move {
         let listener = match tokio::net::TcpListener::bind(addr).await {
@@ -354,7 +355,16 @@ async fn build_server_toggle_inner(
                 return;
             }
         };
-        if let Err(e) = start_server(router, listener, tls_bundle.acceptor, child_token).await {
+        if let Err(e) = start_server_with_drain(
+            router,
+            listener,
+            tls_bundle.acceptor,
+            child_token,
+            tracker,
+            IN_FLIGHT_CEILING,
+        )
+        .await
+        {
             tracing::error!("server error: {e}");
         }
     });
