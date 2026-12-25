@@ -3,7 +3,7 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-25T23:14:28.703Z"
+last_updated: "2026-12-25T23:14:36.109Z"
 last_activity: 2026-12-25
 progress:
   total_phases: 10
@@ -561,6 +561,7 @@ Progress: [█████░░░░░] 50%
 | Phase 53 P06 | 21min | 2 tasks | 6 files |
 | Phase 53 P07 | 17min | 2 tasks | 7 files |
 | Phase 53 P08 | 19min | 2 tasks | 10 files |
+| Phase 54 P01 | 19min | 2 tasks | 8 files |
 
 ## Accumulated Context
 
@@ -1340,6 +1341,7 @@ Recent decisions affecting current work:
 - [Phase 53]: 53-08: спайк окна «поверх всех» за TRACKLY_LINK_SPIKE_OVERLAY=1; страница announce.html — 53-09, живое поведение окон не проверено (чек-лист 53-12)
 - [Phase 53]: 53-09: страница announce.html готова; ready шлётся после двух кадров с запасом 200 мс; нажатия Enter/Space/Esc и окно на живой ОС не проверены (53-12)
 - [Phase 53]: 53-11: лог спайка spike-overlay.log остаётся в пользовательском каталоге Link (принято пользователем); сборки для стенда — Link 0.0.14 (без macOS: раннер не выдан) и черновик Trackly 1.6.0-phase53
+- [Phase 54]: 54-01: лимит 500 ячеек — сумма площадей сеток по всем таблицам сообщения; пустая таблица не считается пустым сообщением; RTE-12 не отмечен (сделана только серверная поддержка span)
 
 ### Pending Todos
 
