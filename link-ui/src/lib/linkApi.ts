@@ -76,6 +76,10 @@ export const notifyHide = () => call<void>('link_notify_hide');
 /** Окно уведомления подписалось на события: ответ — последнее состояние стопки (R-CR-01). */
 export const notifyReady = () => call<unknown>('link_notify_ready');
 
+// Окна `announce-*` (спайк окна «поверх всех», фаза 53): другим окнам Rust эти команды не даёт.
+export const announceReady = () => call<void>('link_announce_ready');
+export const announceClose = () => call<void>('link_announce_close');
+
 /** Трей (ALR-02, LNK-12): число бесед с непрочитанным и оформление значка. */
 export const setUnread = (count: number) => call<void>('link_set_unread', { count });
 /** Запасной нативный звук (ALR-10): при любой ошибке invoke — false. */
