@@ -85,7 +85,7 @@
 
 ### Долг v1.5 (DBT)
 
-- [ ] **DBT-01**: Версия WS-протокола задаётся одним источником; гейт сверяет все три копии (`http/ws.rs`, `link-proto/src/update.rs`, `packages/transport/src/ws.ts`) — WARNING-1
+- [x] **DBT-01**: Версия WS-протокола задаётся одним источником; гейт сверяет все три копии (`http/ws.rs`, `link-proto/src/update.rs`, `packages/transport/src/ws.ts`) — WARNING-1
 - [ ] **DBT-02**: Сервисные методы с несколькими `writer.execute` выполняются одной транзакцией (WR-02; инвентарь переснять от репозитория)
 - [ ] **DBT-03**: Атрибуция Twemoji (CC-BY 4.0) показана в Trackly
 - [ ] **LNK-11**: Link на Linux без системного трея остаётся доступен — проверено вживую
@@ -172,7 +172,7 @@
 | RTE-14 | Phase 54 | Pending |
 | RTE-15 | Phase 54 | Pending |
 | RTE-16 | Phase 54 | Pending |
-| DBT-01 | Phase 53 | Pending |
+| DBT-01 | Phase 53 | Complete |
 | DBT-02 | Phase 53 | Pending |
 | DBT-03 | Phase 53 | Pending |
 | LNK-11 | Phase 62 | Pending |
