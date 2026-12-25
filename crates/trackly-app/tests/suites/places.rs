@@ -39,3 +39,5 @@ mod places_move_groups;
 mod places_search;
 #[path = "../places_service_crud.rs"]
 mod places_service_crud;
+#[path = "../tx_rollback_places.rs"]
+mod tx_rollback_places;
