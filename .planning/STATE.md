@@ -24,10 +24,10 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 
 ## Current Position
 
-Phase: 53 of 62 (Долг v1.5 и спайк окна «поверх всех») — not started
+Phase: 53 of 62 (Долг v1.5 и спайк окна «поверх всех») — context gathered
 Plan: —
 Status: Ready to plan
-Last activity: 2026-12-25 — создан ROADMAP v1.6 (фазы 53–62, 61/61 требований)
+Last activity: 2026-12-25 — собран контекст фазы 53 (.planning/phases/53-debt-overlay-spike/53-CONTEXT.md, D-01..D-12)
 Progress: [░░░░░░░░░░] 0%
 
 ### Phase 6 gap-closure decisions (2026-06-15)
