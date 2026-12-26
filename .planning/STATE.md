@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-26T23:28:00.000Z"
-last_activity: "2026-12-27 - 55.1-10: модерация Trackly и Link знает вид «для всех»"
+last_updated: "2026-12-27T01:00:00.000Z"
+last_activity: "2026-12-27 - 55.1-09: выход, возврат и «Открыть для всех» в чате"
 progress:
   total_phases: 14
   completed_phases: 3
   total_plans: 52
-  completed_plans: 50
+  completed_plans: 51
   percent: 21
 ---
 
@@ -25,10 +25,15 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 55.1 (room-for-everyone) — EXECUTING
-Plan: 09 of 12 (выполнены 01, 02, 03, 04, 05, 06, 07, 08, 10, 12)
+Plan: 11 of 12 (выполнены 01, 02, 03, 04, 05, 06, 07, 08, 09, 10, 12)
 Status: Ready to execute
-Last activity: 2026-12-27 - 55.1-10: модерация Trackly и Link знает вид «для всех»
+Last activity: 2026-12-27 - 55.1-09: выход, возврат и «Открыть для всех» в чате
 Progress: [██░░░░░░░░] 21% (веха v1.6: 3 из 14 фаз)
+
+### 55.1-09 decisions (2026-12-27)
+
+- Link: администратор для чата — `moderation.canModerate`; вместе с «Открыть для всех» включаются закрепление и «@все» (паритет с Trackly).
+- Действия с комнатой «для всех» в запущенном приложении не проверены — список в 55.1-09-SUMMARY, живая проверка в плане 11.
 
 ### 55.1-10 decisions (2026-12-27)
 
