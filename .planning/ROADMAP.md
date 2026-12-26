@@ -296,7 +296,7 @@ Plans:
 
 **Notes**: `kind` беседы строковый: ввести enum с `match` без `_` и тест «вид × операция», чтобы новый вид не получил молча поведение комнаты.
 
-**Plans:** 10/10 plans complete
+**Plans:** 10/14 plans executed
 Plans:
 **Wave 1**
 
@@ -337,6 +337,19 @@ Plans:
 **Wave 10** *(blocked on Wave 9 completion)*
 
 - [x] 55-10-PLAN.md — Полный прогон и живая проверка
+
+**Wave 11** *(gap closure: реактивный доступ к заявке)*
+
+- [ ] 55-11-PLAN.md — События access_changed и request_removed, гейт мутаций доступа
+
+**Wave 12** *(blocked on Wave 11 completion)*
+
+- [ ] 55-12-PLAN.md — Обновление роли открытого сокета, тесты, мост десктопа
+- [ ] 55-13-PLAN.md — UI: закрытие карточки и обновление списка
+
+**Wave 13** *(blocked on Wave 12 completion)*
+
+- [ ] 55-14-PLAN.md — Полный прогон и живая проверка
 
 ### Phase 56: Чат заявок на модели чата
 
