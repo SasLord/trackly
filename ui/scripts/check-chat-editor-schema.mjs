@@ -891,7 +891,155 @@ function checkTableSchema(ext, toWireDoc) {
   return bad;
 }
 
+// Клавиши и markdown-сокращения в таблице (D-04).
+
+/** Нажатие Tab / Shift+Tab по всей цепочке keymap редактора в порядке приоритетов. */
+function pressTab(ed, shift = false) {
+  const event = {
+    key: 'Tab',
+    keyCode: 9,
+    shiftKey: shift,
+    ctrlKey: false,
+    altKey: false,
+    metaKey: false,
+    preventDefault() {},
+  };
+  const view = fakeView(ed);
+  return ed.extensionManager.plugins.some((pl) => pl.props.handleKeyDown?.call(pl, view, event));
+}
+
+function fakeView(ed) {
+  return {
+    get state() {
+      return ed.state;
+    },
+    dispatch: (tr) => ed.view.dispatch(tr),
+    endOfTextblock: () => false,
+    composing: false,
+  };
+}
+
+/** Набор по одному символу через input rules; несработавший символ вставляется как есть. */
+function typeText(ed, text) {
+  for (const ch of text) {
+    const { from } = ed.state.selection;
+    const view = fakeView(ed);
+    const insert = () => ed.state.tr.insertText(ch, from, from);
+    const handled = ed.extensionManager.plugins.some((pl) =>
+      pl.props.handleTextInput?.call(pl, view, from, from, ch, insert),
+    );
+    if (!handled) ed.view.dispatch(insert());
+  }
+}
+
+const table = (...rows) => ({ type: 'table', content: rows });
+const row = (...cells) => ({ type: 'tableRow', content: cells });
+const cell = (...content) => ({ type: 'tableCell', content });
+
+/** Номер ячейки с курсором (по порядку в документе), -1 — курсор вне таблицы. */
+function cellIndex(ed) {
+  const { from } = ed.state.selection;
+  let i = -1;
+  let found = -1;
+  ed.state.doc.descendants((node, pos) => {
+    if (node.type.name !== 'tableCell' && node.type.name !== 'tableHeader') return true;
+    i++;
+    if (from > pos && from < pos + node.nodeSize) found = i;
+    return false;
+  });
+  return found;
+}
+
+function checkTableKeys(ext) {
+  const bad = [];
+  const { core } = ext;
+  const bullets = { type: 'bulletList', content: [li(p(t('а'))), li(p(t('б')))] };
+  const grid = () => doc(table(row(cell(p(t('в'))), cell(bullets)), row(cell(emptyP), cell(emptyP))));
+  // Текстовые блоки сетки по порядку: 0 «в», 1 «а», 2 «б», 3 и 4 — пустые ячейки второй строки.
+  const run = (block, check) => {
+    const ed = makeEditor(ext, grid());
+    caretAt(ed, core, textblockPos(ed, block));
+    check(ed, JSON.stringify(ed.getJSON().content[0]));
+    ed.destroy();
+  };
+  const tableJson = (ed) => JSON.stringify(ed.getJSON().content[0]);
+  const same = (id, ed, before) => {
+    if (tableJson(ed) !== before) bad.push(`${id}: таблица изменилась`);
+  };
+  run(0, (ed, before) => {
+    if (!pressTab(ed)) bad.push('Tab в ячейке не обработан');
+    if (cellIndex(ed) !== 1) bad.push(`Tab в ячейке: курсор в ячейке ${cellIndex(ed)}, не в 1`);
+    same('Tab в ячейке', ed, before);
+  });
+  // Второй пункт списка: без уступки таблице Tab вложил бы его в первый.
+  run(2, (ed, before) => {
+    if (!pressTab(ed)) bad.push('Tab в списке ячейки не обработан');
+    if (cellIndex(ed) !== 2) bad.push(`Tab в списке ячейки: курсор в ячейке ${cellIndex(ed)}, не в 2`);
+    same('Tab в списке ячейки', ed, before);
+  });
+  run(3, (ed, before) => {
+    if (!pressTab(ed, true)) bad.push('Shift+Tab в ячейке не обработан');
+    if (cellIndex(ed) !== 1) bad.push(`Shift+Tab: курсор в ячейке ${cellIndex(ed)}, не в 1`);
+    same('Shift+Tab', ed, before);
+  });
+  run(0, (ed, before) => {
+    const from = ed.state.selection.from;
+    // Необработанный Shift+Tab увёл бы фокус из поля.
+    if (!pressTab(ed, true)) bad.push('Shift+Tab в первой ячейке отдан браузеру');
+    if (ed.state.selection.from !== from) bad.push('Shift+Tab в первой ячейке сдвинул курсор');
+    same('Shift+Tab в первой ячейке', ed, before);
+  });
+  run(4, (ed) => {
+    if (!pressTab(ed)) bad.push('Tab в последней ячейке не обработан');
+    const rows = ed.getJSON().content[0].content.length;
+    if (rows !== 3) bad.push(`Tab в последней ячейке: строк ${rows}, не 3`);
+    if (cellIndex(ed) !== 4) bad.push(`Tab в последней ячейке: курсор в ячейке ${cellIndex(ed)}`);
+  });
+  // Вне таблицы поведение Indent прежнее.
+  const out = makeEditor(ext, doc(p(t('а'))));
+  caretAt(out, core, textblockPos(out, 0));
+  const indent = () => out.getJSON().content[0].attrs?.indent;
+  if (!pressTab(out) || indent() !== 1) bad.push('Tab вне таблицы не дал отступ 1');
+  if (!pressTab(out, true) || indent() !== 0) bad.push('Shift+Tab вне таблицы не снял отступ');
+  out.destroy();
+  // Контроль: набор действительно проходит через input rules.
+  const control = makeEditor(ext, doc(emptyP));
+  caretAt(control, core, 1);
+  typeText(control, '# ');
+  if (control.getJSON().content[0].type !== 'heading')
+    bad.push('контроль: «# » вне таблицы не дал заголовок, набор не проходит input rules');
+  control.destroy();
+  for (const shortcut of ['# ', '> ', '``` ']) {
+    run(3, (ed) => {
+      typeText(ed, shortcut);
+      const cells = ed.getJSON().content[0].content[1].content;
+      const got = JSON.stringify(cells[0].content.map((n) => [n.type, n.content?.[0]?.text]));
+      if (cells.length !== 2 || got !== JSON.stringify([['paragraph', shortcut]]))
+        bad.push(`«${shortcut}» в ячейке: ${got}`);
+    });
+  }
+  return bad;
+}
+
 const EXT_MUTANTS = [
+  {
+    name: 'B: Indent перехватывает Tab в таблице',
+    file: 'indent.ts',
+    anchor: "Tab: () => {\n        if (this.editor.isActive('table')) return false;\n        if (this.editor.isActive('listItem')) return false;\n        this.editor.commands.indent();",
+    to: "Tab: () => {\n        if (this.editor.isActive('listItem')) return false;\n        this.editor.commands.indent();",
+  },
+  {
+    name: 'B: Indent перехватывает Shift+Tab в таблице',
+    file: 'indent.ts',
+    anchor: "'Shift-Tab': () => {\n        if (this.editor.isActive('table')) return false;\n",
+    to: "'Shift-Tab': () => {\n",
+  },
+  {
+    name: 'B: Shift+Tab в первой ячейке отдан дальше по цепочке',
+    file: 'table.ts',
+    anchor: '        this.editor.commands.goToPreviousCell();\n        return true;\n',
+    to: '        return this.editor.commands.goToPreviousCell();\n',
+  },
   {
     name: 'B: table возвращена в группу block',
     file: 'table.ts',
@@ -1706,6 +1854,7 @@ async function main() {
     bad.push(...checkSchema(ext, server));
     const { toWireDoc } = await loadAll(args.impl);
     bad.push(...checkTableSchema(ext, toWireDoc));
+    bad.push(...checkTableKeys(ext));
     schemaNote = `, схема редактора ⊆ серверной (${server.nodes.size} узлов, ${server.marks.size} меток из im_doc.rs)`;
   }
   const label = path.relative(
