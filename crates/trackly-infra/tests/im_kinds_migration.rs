@@ -140,10 +140,11 @@ fn seed_74(conn: &Connection) {
 }
 
 fn upgraded(dir: &TempDir) -> Connection {
-    let mut conn = open_at(dir, 74);
+    let conn = open_at(dir, 74);
     seed_74(&conn);
-    migrations::run_up_to(&mut conn, 75).expect("migrate to 75");
-    conn
+    drop(conn);
+    // Переоткрытие, как при обновлении приложения.
+    open_at(dir, 75)
 }
 
 fn insert_conv(
@@ -200,19 +201,33 @@ fn v075_existing_rows_survive_column_for_column() {
     assert_eq!(count(&conn, "SELECT COUNT(*) FROM im_reader_state"), 0);
 }
 
-#[test]
-fn v075_deleted_max_id_is_not_reused() {
-    let dir = TempDir::new().unwrap();
-    let conn = upgraded(&dir);
-    let id = insert_conv(&conn, "room", None, None).expect("insert");
+fn assert_id_not_reused(conn: &Connection) {
+    let id = insert_conv(conn, "room", None, None).expect("insert");
     assert!(id > DELETED_MAX_ID, "id {id}");
     assert_eq!(
         count(
-            &conn,
-            "SELECT COUNT(*) FROM sqlite_sequence WHERE name LIKE 'im_conversations%'"
+            conn,
+            "SELECT COUNT(*) FROM main.sqlite_sequence WHERE name LIKE 'im_conversations%'"
         ),
         1
     );
+}
+
+#[test]
+fn v075_deleted_max_id_is_not_reused() {
+    let dir = TempDir::new().unwrap();
+    assert_id_not_reused(&upgraded(&dir));
+}
+
+/// Соединение, прошедшее V015, держит `temp.sqlite_sequence`, которая
+/// перекрывает основную: миграция обязана называть схему `main`.
+#[test]
+fn v075_deleted_max_id_is_not_reused_on_the_same_connection() {
+    let dir = TempDir::new().unwrap();
+    let mut conn = open_at(&dir, 74);
+    seed_74(&conn);
+    migrations::run_up_to(&mut conn, 75).expect("migrate to 75");
+    assert_id_not_reused(&conn);
 }
 
 #[test]
