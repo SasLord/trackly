@@ -9,7 +9,7 @@ progress:
   total_phases: 10
   completed_phases: 1
   total_plans: 26
-  completed_plans: 16
+  completed_plans: 17
   percent: 10
 ---
 
@@ -25,10 +25,10 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 54 (editor-tables) — EXECUTING
-Plan: 4 of 14
+Plan: 5 of 14
 Status: Ready to execute
 Last activity: 2026-12-26
-Progress: [██████░░░░] 62%
+Progress: [███████░░░] 65%
 
 ### Phase 6 gap-closure decisions (2026-06-15)
 
@@ -564,6 +564,7 @@ Progress: [██████░░░░] 62%
 | Phase 54 P01 | 19min | 2 tasks | 8 files |
 | Phase 54 P02 | 30min | 2 tasks | 17 files |
 | Phase 54 P03 | 60min | 2 tasks | 6 files |
+| Phase 54 P04 | 45min | 2 tasks | 8 files |
 
 ## Accumulated Context
 
@@ -1346,6 +1347,7 @@ Recent decisions affecting current work:
 - [Phase 54]: 54-01: лимит 500 ячеек — сумма площадей сеток по всем таблицам сообщения; пустая таблица не считается пустым сообщением; RTE-12 не отмечен (сделана только серверная поддержка span)
 - [Phase 54]: 54-02: превью таблицы без текста до неё — ячейки только первой таблицы; body_text и FTS не меняются; RTE-15 не отмечен (сделаны превью и поиск)
 - [Phase 54]: 54-03: table разрешена только прямым ребёнком doc; вставка своей командой insertChatTable; Shift+Tab в первой ячейке поглощается; RTE-10 и RTE-15 не отмечены
+- [Phase 54]: 54-04: пределы таблиц проверяет одна docLimitViolation по всему документу; непомерная сетка не раскладывается через TableMap; RTE-11 и RTE-12 не отмечены (кнопок ещё нет)
 
 ### Pending Todos
 
@@ -1593,7 +1595,7 @@ Nyquist-покрытия; тройное дублирование предика
 ## Session Continuity
 
 Last session: 2026-12-26
-Stopped at: Phase 54 context gathered
+Stopped at: Completed 54-04-PLAN.md
 Resume file: .planning/phases/54-editor-tables/54-CONTEXT.md
 
 None
