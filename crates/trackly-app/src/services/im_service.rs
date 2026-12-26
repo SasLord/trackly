@@ -616,7 +616,9 @@ fn conversation_dto_on(
         id: conv_id,
     };
     let ConvAccess {
-        conv, member: m, ..
+        conv,
+        member: m,
+        can_write,
     } = im_access::access_on(conn, conv_id, user_id)?.ok_or_else(not_found)?;
     let peer = dialog_peer_of_on(&repo, conn, &conv, user_id)?;
     let left = m.left_at_utc.is_some() && m.left_seq.is_some();
@@ -637,7 +639,7 @@ fn conversation_dto_on(
         peer.as_ref(),
         last.as_ref(),
     )?;
-    Ok(build_conversation_dto(
+    let mut dto = build_conversation_dto(
         &conv,
         &m,
         peer.as_ref(),
@@ -646,7 +648,10 @@ fn conversation_dto_on(
         left,
         last.as_ref(),
         extras,
-    ))
+    );
+    // Закрытая заявка запрещает запись без причины из `read_only_reason`.
+    dto.read_only |= !can_write;
+    Ok(dto)
 }
 
 /// Подготовка документа к записи: общая для send и edit, чтобы условия не расходились
@@ -1396,12 +1401,13 @@ impl ImService {
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
                 im_ops::require_active_caller_on(&tx, user_id)?;
-                let repo = SqliteImRepository;
-                repo.member_row_on(&tx, conversation_id, user_id)?
-                    .ok_or(AppError::NotFound {
-                        entity: "im_conversation",
-                        id: conversation_id,
-                    })?;
+                require_access_on(
+                    &tx,
+                    conversation_id,
+                    user_id,
+                    "im_conversation",
+                    conversation_id,
+                )?;
                 let n = im_ops::reactions_seen_on(&tx, user_id, conversation_id, &ids)?;
                 tx.commit().map_err(map_rusqlite)?;
                 Ok(n)
@@ -1438,12 +1444,13 @@ impl ImService {
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
                 im_ops::require_active_caller_on(&tx, user_id)?;
-                let repo = SqliteImRepository;
-                repo.member_row_on(&tx, conversation_id, user_id)?
-                    .ok_or(AppError::NotFound {
-                        entity: "im_conversation",
-                        id: conversation_id,
-                    })?;
+                require_access_on(
+                    &tx,
+                    conversation_id,
+                    user_id,
+                    "im_conversation",
+                    conversation_id,
+                )?;
                 let n = im_ops::mentions_seen_on(&tx, user_id, conversation_id)?;
                 tx.commit().map_err(map_rusqlite)?;
                 Ok(n)
@@ -2222,11 +2229,16 @@ impl ImService {
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
                 im_ops::require_active_caller_on(&tx, user_id)?;
-                repo.member_row_on(&tx, conversation_id, user_id)?
-                    .ok_or(AppError::NotFound {
-                        entity: "im_conversation",
-                        id: conversation_id,
-                    })?;
+                let access = require_access_on(
+                    &tx,
+                    conversation_id,
+                    user_id,
+                    "im_conversation",
+                    conversation_id,
+                )?;
+                if !access.conv.kind.allows_personal_pin() {
+                    return Err(AppError::Forbidden);
+                }
                 if pinned {
                     if !repo.is_pinned_on(&tx, user_id, conversation_id)?
                         && repo.pin_count_on(&tx, user_id)? >= PINS_MAX
@@ -2366,6 +2378,13 @@ impl ImService {
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
                 im_ops::require_active_caller_on(&tx, user_id)?;
+                require_access_on(
+                    &tx,
+                    conversation_id,
+                    user_id,
+                    "im_conversation",
+                    conversation_id,
+                )?;
                 im_ops::mute_set_on(&tx, user_id, conversation_id, muted)?;
                 tx.commit().map_err(map_rusqlite)?;
                 Ok(())
@@ -2396,13 +2415,20 @@ impl ImService {
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
                 im_ops::require_active_caller_on(&tx, user_id)?;
-                let member = repo.member_row_on(&tx, conversation_id, user_id)?.ok_or(
-                    AppError::NotFound {
-                        entity: "im_conversation",
-                        id: conversation_id,
-                    },
+                let access = require_access_on(
+                    &tx,
+                    conversation_id,
+                    user_id,
+                    "im_conversation",
+                    conversation_id,
                 )?;
-                if member.left_at_utc.is_none() {
+                match access.conv.kind {
+                    ConversationKind::Dialog | ConversationKind::Room => {}
+                    ConversationKind::Request | ConversationKind::Announcement => {
+                        return Err(AppError::Forbidden);
+                    }
+                }
+                if access.member.left_at_utc.is_none() {
                     return Err(validation(
                         "conversationId",
                         "Убрать из списка можно только беседу, из которой вы вышли",
