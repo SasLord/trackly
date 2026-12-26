@@ -16,7 +16,9 @@
 //   - действия меню (`editor/tableActions.ts`): «Строка заголовков» переключает ровно первую
 //     строку при любой форме таблицы, после удалений курсор в соседней ячейке или в абзаце на
 //     месте таблицы, правый клик не сбрасывает выделение ячеек;
-//   - открытие документа из корпуса на правку не меняет сетку (D-19).
+//   - открытие документа из корпуса на правку не меняет сетку (D-19);
+//   - сетка вставки (`policies/tableGrid.ts`): выравнивание, обрезка пустых краёв до проверки
+//     предела, тексты отказа UI-SPEC §6 и грубый потолок по сырому HTML (D-08, D-10, D-11, D-24).
 //
 // Usage:
 //   node scripts/check-chat-table.mjs              # проверить репозиторий
@@ -28,6 +30,7 @@
 //   --corpus=<path>      # сверять копию корпуса
 //   --menu-impl=<path>   # меню взять из копии tableMenu.ts
 //   --actions-impl=<path> # действия взять из копии tableActions.ts
+//   --grid-impl=<path>   # сетку вставки взять из копии tableGrid.ts
 //
 // Node 20-совместимо: TS снимается через `typescript`, модули пишутся во временный каталог
 // внутри packages/chat (чтобы разрешались голые импорты `@tiptap/*`).
@@ -49,6 +52,7 @@ const IM_DOC = path.join(REPO_ROOT, 'crates/trackly-core/src/domain/im_doc.rs');
 const TAG = '[check-chat-table]';
 const TABLE_MENU = path.join(CHAT_ROOT, 'src/policies/tableMenu.ts');
 const TABLE_ACTIONS = path.join(CHAT_ROOT, 'src/editor/tableActions.ts');
+const TABLE_GRID = path.join(CHAT_ROOT, 'src/policies/tableGrid.ts');
 const CORPUS = path.join(REPO_ROOT, 'scripts/fixtures/chat-doc/table-corpus.json');
 const SEED = 54;
 const SCENARIOS = 600;
@@ -63,10 +67,12 @@ function parseArgs(argv) {
     corpus: CORPUS,
     menuImpl: TABLE_MENU,
     actionsImpl: TABLE_ACTIONS,
+    gridImpl: TABLE_GRID,
   };
   const paths = {
     '--menu-impl=': 'menuImpl',
     '--actions-impl=': 'actionsImpl',
+    '--grid-impl=': 'gridImpl',
     '--ext-dir=': 'extDir',
     '--doc-schema=': 'docSchema',
     '--im-doc=': 'imDoc',
@@ -117,20 +123,23 @@ function transpile(tsSource, label) {
 }
 
 /** Схема редактора, `Limits`, `toWireDoc` и `validateDoc` — по графу относительных импортов. */
-async function loadModules(extDir, menuImpl, actionsImpl) {
+async function loadModules({ extDir, menuImpl, actionsImpl, gridImpl }) {
   const dir = fs.mkdtempSync(path.join(CHAT_ROOT, `.gate-tmp-${process.pid}-`));
   try {
     const rewrite = (js) => js.replace(/(from\s+['"])(\.{1,2}\/[^'"]+)(['"])/g, '$1$2.mjs$3');
+    const overrides = {
+      'policies/tableMenu': menuImpl,
+      'policies/tableGrid': gridImpl,
+      'editor/tableActions': actionsImpl,
+    };
     const toSrc = (logical) => {
-      if (logical === 'policies/tableMenu') return menuImpl.replace(/\.ts$/, '');
-      if (logical === 'editor/tableActions') return actionsImpl.replace(/\.ts$/, '');
+      if (overrides[logical]) return overrides[logical].replace(/\.ts$/, '');
       if (logical.startsWith('editor/extensions/'))
         return path.join(extDir, logical.slice('editor/extensions/'.length));
-      if (logical.startsWith('doc/')) return path.join(DOC_DIR, logical.slice('doc/'.length));
-      return fail(`импорт вне editor/extensions и doc: ${logical}`);
+      return path.join(CHAT_ROOT, 'src', logical);
     };
     const queue = ['editor/extensions/schema', 'editor/extensions/limits', 'doc/wireDoc'];
-    queue.push('policies/tableMenu', 'editor/tableActions');
+    queue.push('policies/tableMenu', 'editor/tableActions', 'policies/tableGrid');
     const done = new Set();
     while (queue.length > 0) {
       const logical = queue.pop();
@@ -153,7 +162,7 @@ async function loadModules(extDir, menuImpl, actionsImpl) {
       ].join('\n'),
     );
     const imp = (p) => import(pathToFileURL(path.join(dir, p)).href);
-    const [schema, limits, wire, docSchema, core, menu, actions] = await Promise.all(
+    const [schema, limits, wire, docSchema, core, menu, actions, grid] = await Promise.all(
       [
         'editor/extensions/schema.mjs',
         'editor/extensions/limits.mjs',
@@ -162,6 +171,7 @@ async function loadModules(extDir, menuImpl, actionsImpl) {
         'core.mjs',
         'policies/tableMenu.mjs',
         'editor/tableActions.mjs',
+        'policies/tableGrid.mjs',
       ].map(imp),
     );
     return {
@@ -174,6 +184,7 @@ async function loadModules(extDir, menuImpl, actionsImpl) {
       validateDoc: docSchema.validateDoc,
       tableMenuItems: menu.tableMenuItems,
       actions,
+      grid,
     };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -955,6 +966,155 @@ function checkCorpus(m, args) {
   return [...bad, ...checkReopen(m, wires)];
 }
 
+// ---------------------------------------------------------------- сетка вставки (D-08, D-10, D-11)
+
+/** Абстрактная ячейка: `x` — с содержимым, пустая строка — пустая. */
+const g = (data = '', colspan = 1, rowspan = 1, header = false) => ({
+  colspan,
+  rowspan,
+  header,
+  empty: data === '',
+  data: data === '' ? null : data,
+});
+/** `данные:colspan×rowspan`, пустая ячейка — точка. */
+const gridView = (rows) =>
+  rows.map((r) => r.map((c) => `${c.data ?? '.'}:${c.colspan}x${c.rowspan}`).join(' ')).join(' / ');
+
+const AREA = (n) =>
+  `Слишком много ячеек: в сообщении получится ${n}, можно не больше 500. Приложите таблицу файлом.`;
+
+function checkGrid(m) {
+  const bad = [];
+  const { normalizeGrid, trimEmptyEdges, prepareGrid, measure, refusalText } = m.grid;
+  const eq = (id, got, want) => {
+    if (JSON.stringify(got) !== JSON.stringify(want))
+      bad.push(`сетка, ${id}: ${JSON.stringify(got)}, ожидали ${JSON.stringify(want)}`);
+  };
+  const run = (id, body) => {
+    try {
+      body();
+    } catch (e) {
+      bad.push(`сетка, ${id}: исключение ${e.message}`);
+    }
+  };
+
+  run('выравнивание', () => {
+    const valid = [[g('a', 2, 1, true)], [g('b', 1, 2), g('c')], [g('d')]];
+    eq('верная сетка без изменений', normalizeGrid(valid), valid);
+    eq(
+      'рваные строки',
+      gridView(normalizeGrid([[g('a')], [g('b'), g('c'), g('d')], []])),
+      'a:1x1 .:1x1 .:1x1 / b:1x1 c:1x1 d:1x1 / .:1x1 .:1x1 .:1x1',
+    );
+    eq(
+      'rowspan за концом',
+      gridView(normalizeGrid([[g('a', 1, 5), g('b')], [g('c')]])),
+      'a:1x2 b:1x1 / c:1x1',
+    );
+    eq(
+      'colspan налезает на объединение сверху',
+      gridView(normalizeGrid([[g('a'), g('b', 1, 2)], [g('c', 2)]])),
+      'a:1x1 b:1x2 / c:1x1',
+    );
+    eq('непомерный colspan', normalizeGrid([[g('a', 1e9)]]), null);
+    eq('непомерная площадь', normalizeGrid([[g('a', 4000)], ...Array(4000).fill([])]), null);
+  });
+
+  run('обрезка краёв', () => {
+    const e = g();
+    eq(
+      'пустые края и внутренние пустые',
+      gridView(
+        trimEmptyEdges([
+          [e, e, e, e, e],
+          [e, g('a'), e, g('b'), e],
+          [e, e, e, e, e],
+          [e, g('c'), e, e, e],
+          [e, e, e, e, e],
+        ]),
+      ),
+      'a:1x1 .:1x1 b:1x1 / .:1x1 .:1x1 .:1x1 / c:1x1 .:1x1 .:1x1',
+    );
+    eq(
+      'объединения уменьшаются',
+      gridView(
+        trimEmptyEdges(
+          normalizeGrid([[g('заголовок', 3)], [g('a', 1, 2), g('b'), e], [e, e]]),
+        ),
+      ),
+      'заголовок:2x1 / a:1x2 b:1x1 / .:1x1',
+    );
+    eq('одна объединённая', gridView(trimEmptyEdges([[g('a', 3, 1)]])), 'a:1x1');
+    const blank = [[e, e], [e, e]];
+    eq('целиком пустая не меняется', trimEmptyEdges(blank), blank);
+  });
+
+  const row = (filled, empty = 0) => [
+    ...Array.from({ length: filled }, () => g('x')),
+    ...Array.from({ length: empty }, () => g()),
+  ];
+  const sheet = (rows, cols) => Array.from({ length: rows }, () => row(cols));
+  const verdict = (raws, already = { cells: 0, tables: 0 }) =>
+    refusalText(measure(raws.map(prepareGrid), already));
+
+  run('пределы и тексты', () => {
+    const cols = (n) =>
+      `Таблица слишком большая: ${n}, можно не больше 20. Приложите её файлом.`;
+    eq('34 столбца', verdict([sheet(1, 34)]), cols('34 столбца'));
+    eq('21 столбец', verdict([sheet(1, 21)]), cols('21 столбец'));
+    eq('25 столбцов', verdict([sheet(1, 25)]), cols('25 столбцов'));
+    eq(
+      '250 строк',
+      verdict([sheet(250, 1)]),
+      'Таблица слишком большая: 250 строк, можно не больше 100. Приложите её файлом.',
+    );
+    eq('оба превышения', verdict([sheet(250, 34)]), cols('34 столбца'));
+    eq('640 ячеек', verdict([sheet(32, 20)]), AREA(640));
+    eq('площадь с уже набранным', verdict([sheet(10, 10)], { cells: 401, tables: 1 }), AREA(501));
+    eq('ровно 500', verdict([sheet(25, 20)]), null);
+    eq(
+      '7 таблиц',
+      verdict(Array.from({ length: 3 }, () => sheet(1, 1)), { cells: 4, tables: 4 }),
+      'Слишком много таблиц: получится 7, в сообщении можно не больше 5. ' +
+        'Отправьте остальные отдельным сообщением.',
+    );
+    eq(
+      'сначала обрезка, потом предел',
+      verdict([[row(19, 6), row(19, 6)]]),
+      null,
+    );
+  });
+
+  run('сырой HTML', () => {
+    const { oversizedHtmlRefusal } = m.grid;
+    const html = (cells) => `<table><tr>${cells}</tr></table>`;
+    eq('обычная таблица', oversizedHtmlRefusal(html('<td>a</td>'.repeat(2000))), null);
+    eq('2001 ячейка', oversizedHtmlRefusal(html('<td></td>'.repeat(2001))), AREA(2001));
+    eq('сумма span 5000', oversizedHtmlRefusal(html('<td colspan="100" rowspan="50">')), null);
+    eq('colspan', oversizedHtmlRefusal(html('<td colspan="100000">')), AREA(100000));
+    eq('без кавычек, th', oversizedHtmlRefusal(html('<TH COLSPAN=5001>')), AREA(5001));
+    eq(
+      'угловая скобка в атрибуте',
+      oversizedHtmlRefusal(html('<td title=">" colspan="6000">')),
+      AREA(6000),
+    );
+    eq(
+      'числовые ссылки в значении',
+      oversizedHtmlRefusal(html('<td colspan="&#54;&#x30;00">')),
+      AREA(6000),
+    );
+    eq(
+      'поддельный data-pm-slice',
+      oversizedHtmlRefusal(
+        '<p data-pm-slice="1 1 [&quot;table&quot;,null,&quot;tableRow&quot;,null,' +
+          '&quot;tableCell&quot;,{&quot;colspan&quot;:1e9}]">a</p>',
+      ),
+      AREA(1000000001 - 1),
+    );
+  });
+  return bad;
+}
+
 // ---------------------------------------------------------------- равенство констант
 
 function checkConstants(args) {
@@ -963,6 +1123,7 @@ function checkConstants(args) {
     'limits.ts': read(path.join(args.extDir, 'limits.ts')),
     'docSchema.ts': read(args.docSchema),
     'im_doc.rs': read(args.imDoc),
+    'tableGrid.ts': read(args.gridImpl),
   };
   for (const name of LIMIT_NAMES) {
     const values = Object.entries(sources).map(([file, src]) => {
@@ -1082,6 +1243,30 @@ const MUTANTS = [
     to: 'pub const MAX_TABLES: usize = 6;',
   },
   {
+    name: 'обрезка после лимита',
+    file: 'grid',
+    from: '  return grid === null ? null : trimEmptyEdges(grid);\n',
+    to: '  return grid;\n',
+  },
+  {
+    name: 'без выравнивания',
+    file: 'grid',
+    from: '      if (!taken[r]![c]) placed[r]!.push({ col: c, cell: filler<T>() });\n',
+    to: '',
+  },
+  {
+    name: 'нет потолка по сырому HTML',
+    file: 'grid',
+    from: 'spans > HTML_MAX_SPAN_SUM',
+    to: 'spans < 0',
+  },
+  {
+    name: 'константа tableGrid.ts разошлась',
+    file: 'grid',
+    from: 'export const MAX_TABLE_ROWS = 100;',
+    to: 'export const MAX_TABLE_ROWS = 101;',
+  },
+  {
     name: 'корпус правили руками',
     file: 'corpus',
     from: '"_about"',
@@ -1103,6 +1288,7 @@ function selftest() {
       // Копия лежит в policies/ по логическому пути: относительные импорты не меняются.
       menu: [path.join(tmp, 'tableMenu.ts'), TABLE_MENU, '--menu-impl='],
       actions: [path.join(tmp, 'tableActions.ts'), TABLE_ACTIONS, '--actions-impl='],
+      grid: [path.join(tmp, 'tableGrid.ts'), TABLE_GRID, '--grid-impl='],
     };
     // Копия каталога extensions лежит на той же глубине, что и оригинал, не будучи им.
     fs.cpSync(EXT_DIR, extCopy, { recursive: true });
@@ -1137,17 +1323,18 @@ function selftest() {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.selftest) return selftest();
-  const m = await loadModules(args.extDir, args.menuImpl, args.actionsImpl);
+  const m = await loadModules(args);
   const bad = [
     ...checkConstants(args),
     ...checkLimits(m),
     ...checkMenu(m),
     ...checkActions(m),
     ...checkCorpus(m, args),
+    ...checkGrid(m),
   ];
   if (bad.length > 0) fail(`\n  ${bad.join('\n  ')}`);
   console.log(
-    `${TAG} PASS — пределы таблиц, меню и действия, корпус команд, открытие без изменений`,
+    `${TAG} PASS — пределы таблиц, меню и действия, корпус команд, открытие без изменений, вставка`,
   );
 }
 
