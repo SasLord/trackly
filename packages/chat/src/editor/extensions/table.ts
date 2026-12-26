@@ -19,7 +19,21 @@ declare module '@tiptap/core' {
 /** Корень документа: `table` не входит в группу `block`, поэтому разрешена только здесь. */
 const Doc = Node.create({ name: 'doc', topNode: true, content: '(block | table)+' });
 
-const ChatTable = Table.extend({ group: '' }).configure({ resizable: false, cellMinWidth: 80 });
+const ChatTable = Table.extend({
+  group: '',
+  addKeyboardShortcuts() {
+    return {
+      ...this.parent?.(),
+      // В первой ячейке идти некуда: нажатие всё равно поглощается, иначе фокус уйдёт из поля,
+      // а список в ячейке потеряет вложенность.
+      'Shift-Tab': () => {
+        if (!this.editor.isActive('table')) return false;
+        this.editor.commands.goToPreviousCell();
+        return true;
+      },
+    };
+  },
+}).configure({ resizable: false, cellMinWidth: 80 });
 
 /** В ячейке только то, что принимает сервер; `colwidth` и `align` из атрибутов убраны. */
 const cellConfig = {

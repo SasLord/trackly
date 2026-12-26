@@ -19,7 +19,10 @@ function clamp(n: number): number {
   return Math.min(MAX_INDENT, Math.max(0, n));
 }
 
-/** Отступ абзаца и заголовка 0..4; в списках Tab/Shift+Tab остаются вложенностью. */
+/**
+ * Отступ абзаца и заголовка 0..4; в списках Tab/Shift+Tab остаются вложенностью, в таблице
+ * переходят по ячейкам (D-04).
+ */
 export const Indent = Extension.create({
   name: 'indent',
 
@@ -74,11 +77,13 @@ export const Indent = Extension.create({
   addKeyboardShortcuts() {
     return {
       Tab: () => {
+        if (this.editor.isActive('table')) return false;
         if (this.editor.isActive('listItem')) return false;
         this.editor.commands.indent();
         return true;
       },
       'Shift-Tab': () => {
+        if (this.editor.isActive('table')) return false;
         if (this.editor.isActive('listItem')) return false;
         this.editor.commands.outdent();
         return true;

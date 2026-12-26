@@ -783,6 +783,8 @@ const li = (...content) => ({ type: 'listItem', content });
 
 /** Редактор без DOM (`element: null`): настоящие команды, keymap и input rules расширений. */
 function makeEditor({ buildExtensions, core }, content) {
+  // В Node 20 (CI) нет `navigator`, а keymap ядра TipTap спрашивает у него платформу.
+  if (!globalThis.navigator) globalThis.navigator = { platform: '', userAgent: '' };
   return new core.Editor({
     element: null,
     extensions: buildExtensions({ isRoom: true }),
@@ -954,7 +956,8 @@ function checkTableKeys(ext) {
   const bad = [];
   const { core } = ext;
   const bullets = { type: 'bulletList', content: [li(p(t('а'))), li(p(t('б')))] };
-  const grid = () => doc(table(row(cell(p(t('в'))), cell(bullets)), row(cell(emptyP), cell(emptyP))));
+  const grid = () =>
+    doc(table(row(cell(p(t('в'))), cell(bullets)), row(cell(emptyP), cell(emptyP))));
   // Текстовые блоки сетки по порядку: 0 «в», 1 «а», 2 «б», 3 и 4 — пустые ячейки второй строки.
   const run = (block, check) => {
     const ed = makeEditor(ext, grid());
@@ -974,7 +977,8 @@ function checkTableKeys(ext) {
   // Второй пункт списка: без уступки таблице Tab вложил бы его в первый.
   run(2, (ed, before) => {
     if (!pressTab(ed)) bad.push('Tab в списке ячейки не обработан');
-    if (cellIndex(ed) !== 2) bad.push(`Tab в списке ячейки: курсор в ячейке ${cellIndex(ed)}, не в 2`);
+    if (cellIndex(ed) !== 2)
+      bad.push(`Tab в списке ячейки: курсор в ячейке ${cellIndex(ed)}, не в 2`);
     same('Tab в списке ячейки', ed, before);
   });
   run(3, (ed, before) => {
@@ -1025,7 +1029,8 @@ const EXT_MUTANTS = [
   {
     name: 'B: Indent перехватывает Tab в таблице',
     file: 'indent.ts',
-    anchor: "Tab: () => {\n        if (this.editor.isActive('table')) return false;\n        if (this.editor.isActive('listItem')) return false;\n        this.editor.commands.indent();",
+    anchor:
+      "Tab: () => {\n        if (this.editor.isActive('table')) return false;\n        if (this.editor.isActive('listItem')) return false;\n        this.editor.commands.indent();",
     to: "Tab: () => {\n        if (this.editor.isActive('listItem')) return false;\n        this.editor.commands.indent();",
   },
   {
@@ -1043,8 +1048,8 @@ const EXT_MUTANTS = [
   {
     name: 'B: table возвращена в группу block',
     file: 'table.ts',
-    anchor: "Table.extend({ group: '' })",
-    to: "Table.extend({ group: 'block' })",
+    anchor: "  group: '',\n",
+    to: "  group: 'block',\n",
   },
   {
     name: 'B: ячейка держит colwidth и align',
