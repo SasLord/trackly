@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-26T13:29:52.525Z"
-last_activity: 2026-12-26 -- Phase 55 planning complete
+last_updated: "2026-12-26T13:43:34.448Z"
+last_activity: 2026-12-26
 progress:
   total_phases: 10
   completed_phases: 2
   total_plans: 36
-  completed_plans: 26
+  completed_plans: 27
   percent: 20
 ---
 
@@ -20,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 
 **Core value:** Учёт устройств и картриджей с актами приёма-передачи и историей перемещений должен работать надёжно и быстро в режиме «одной кнопкой» — без обращения к Excel-таблицам, ручного присвоения номеров актов или потери истории при возврате на склад.
-**Current focus:** Phase 55 — виды бесед и единый доступ
+**Current focus:** Phase 55 — conversation-kinds-access
 
 ## Current Position
 
-Phase: 55
-Plan: Not started
+Phase: 55 (conversation-kinds-access) — EXECUTING
+Plan: 2 of 10
 Status: Ready to execute
-Last activity: 2026-12-26 -- Phase 55 planning complete
+Last activity: 2026-12-26
 Progress: [██░░░░░░░░] 20% (веха v1.6: 2 из 10 фаз)
 
 ### Phase 6 gap-closure decisions (2026-06-15)
@@ -569,6 +569,7 @@ Progress: [██░░░░░░░░] 20% (веха v1.6: 2 из 10 фаз)
 | Phase 54 P06 | 20min | 2 tasks | 6 files |
 | Phase 54 P10 | 30min | 2 tasks | 4 files |
 | Phase 54 P09 | 30min | 2 tasks | 6 files |
+| Phase 55 P01 | 3min | 2 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -1357,6 +1358,7 @@ Recent decisions affecting current work:
 - [Phase 54]: 54-14: при склейке сверх пределов таблиц разворачиваются в абзацы только таблицы возвращаемой части; отказ по длине и прочим пределам ведёт себя по-прежнему (одно из тел теряется)
 - [Phase 54]: 54-09: «Строка заголовков» переключает первую строку своим действием (toggleHeaderRow движка пропускал первую ячейку); RTE-10..12 не отмечены до живой проверки (план 13)
 - [Phase 54]: 54-12: абзац о ручном обновлении Link — body в release.yml и --notes в release-link.yml; черновики релизов не наблюдались, проверить перед тегом; фазовый гейт зелёный (cargo test 4490/0/10)
+- [Phase 55]: 55-01: ConversationKind без PartialEq; для Request все политики вида false (A1), Announcement закрыт (D-07)
 
 ### Pending Todos
 
@@ -1605,9 +1607,9 @@ Nyquist-покрытия; тройное дублирование предика
 
 ## Session Continuity
 
-Last session: 2026-12-26
-Stopped at: Completed 54-12-PLAN.md
-Resume file: .planning/phases/54-editor-tables/54-CONTEXT.md
+Last session: 2026-12-26T13:43:34.437Z
+Stopped at: Completed 55-01-PLAN.md
+Resume file: None
 
 None
 
