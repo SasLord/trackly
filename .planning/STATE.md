@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-26T13:57:45.434Z"
+last_updated: "2026-12-26T14:08:00.000Z"
 last_activity: 2026-12-26
 progress:
   total_phases: 10
   completed_phases: 2
   total_plans: 36
-  completed_plans: 29
+  completed_plans: 30
   percent: 20
 ---
 
@@ -25,7 +25,7 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 55 (conversation-kinds-access) — EXECUTING
-Plan: 4 of 10
+Plan: 5 of 10
 Status: Ready to execute
 Last activity: 2026-12-26
 Progress: [██░░░░░░░░] 20% (веха v1.6: 2 из 10 фаз)
@@ -1363,6 +1363,7 @@ Recent decisions affecting current work:
 - [Phase 55]: 55-01: ConversationKind без PartialEq; для Request все политики вида false (A1), Announcement закрыт (D-07)
 - [Phase 55]: 55-02: V075 ввела request/announcement, request_id и im_reader_state; sqlite_sequence при перестройке таблиц писать только как main.sqlite_sequence (temp из V015 перекрывает); RCH-02 ещё Pending
 - [Phase 55]: 55-03: вид беседы типизирован; Announcement закрыт для записи и черновиков; доступ всё ещё по im_members до планов 04-07
+- [Phase 55]: 55-04: доступ к беседе - im_access::access_on (Request не читает im_members, A2: закрытая заявка только на чтение); личное состояние Request в im_reader_state; SQL-пути видят только dialog/room; сервисы переводятся в 05-07
 
 ### Pending Todos
 
@@ -1611,8 +1612,8 @@ Nyquist-покрытия; тройное дублирование предика
 
 ## Session Continuity
 
-Last session: 2026-12-26T13:57:45.423Z
-Stopped at: Completed 55-03-PLAN.md
+Last session: 2026-12-26T14:08:00.000Z
+Stopped at: Completed 55-04-PLAN.md
 Resume file: None
 
 None
