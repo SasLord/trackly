@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-25T23:14:36.109Z"
+last_updated: "2026-12-26T04:15:03.552Z"
 last_activity: 2026-12-26
 progress:
   total_phases: 10
   completed_phases: 1
   total_plans: 26
-  completed_plans: 22
+  completed_plans: 23
   percent: 10
 ---
 
@@ -25,10 +25,10 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 54 (editor-tables) — EXECUTING
-Plan: 9 of 14
+Plan: 10 of 14
 Status: Ready to execute
 Last activity: 2026-12-26
-Progress: [████████░░] 85%
+Progress: [█████████░] 88%
 
 ### Phase 6 gap-closure decisions (2026-06-15)
 
@@ -567,6 +567,7 @@ Progress: [████████░░] 85%
 | Phase 54 P04 | 45min | 2 tasks | 8 files |
 | Phase 54 P06 | 20min | 2 tasks | 6 files |
 | Phase 54 P10 | 30min | 2 tasks | 4 files |
+| Phase 54 P09 | 30min | 2 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -1353,6 +1354,7 @@ Recent decisions affecting current work:
 - [Phase 54]: 54-06: апостроф ставится и перед формулой с ведущими пробелами или кавычками; RTE-15 не отмечен; буфер живьём не проверен
 - [Phase 54]: 54-10: таблица при вставке остаётся таблицей; mso-ignore:colspan раскрывается в пустые ячейки; RTE-14 не отмечен (пределы — план 11, живая проверка — план 13)
 - [Phase 54]: 54-14: при склейке сверх пределов таблиц разворачиваются в абзацы только таблицы возвращаемой части; отказ по длине и прочим пределам ведёт себя по-прежнему (одно из тел теряется)
+- [Phase 54]: 54-09: «Строка заголовков» переключает первую строку своим действием (toggleHeaderRow движка пропускал первую ячейку); RTE-10..12 не отмечены до живой проверки (план 13)
 
 ### Pending Todos
 
