@@ -228,7 +228,10 @@ async fn chat_unread_mark_read_forbidden_cases_and_no_identity() {
             ctx.chat
                 .mark_read(&ident(stranger, Role::Employee), r)
                 .await,
-            Err(AppError::Forbidden)
+            Err(AppError::NotFound {
+                entity: "request",
+                ..
+            })
         ));
         assert!(matches!(
             ctx.chat

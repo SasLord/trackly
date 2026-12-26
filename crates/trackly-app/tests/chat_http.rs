@@ -158,17 +158,20 @@ async fn chat_http_access_by_role() {
             assert!(body["items"].is_array(), "{who}: не лента: {body}");
             assert_eq!(body["canPost"], json!(true), "{who}: canPost");
         }
-        // Посторонний сотрудник: 403 на всех четырёх маршрутах с requestId.
+        // Посторонний сотрудник: 404 на всех пяти маршрутах с requestId.
         let stranger = Some(env.stranger.as_str());
-        for (name, body) in [
+        let routes = [
             ("chat_feed", json!({ "requestId": rid })),
             ("chat_send", send_body(rid, "Привет")),
             ("chat_mark_read", json!({ "requestId": rid })),
             ("chat_set_muted", json!({ "requestId": rid, "muted": true })),
             ("chat_discard_drafts", json!({ "requestId": rid })),
-        ] {
+        ];
+        let mut denied = Vec::new();
+        for (name, body) in routes.clone() {
             let (st, resp) = post(&env, name, stranger, body).await;
-            assert_eq!(st, StatusCode::FORBIDDEN, "stranger {name}: {resp}");
+            assert_eq!(st, StatusCode::NOT_FOUND, "stranger {name}: {resp}");
+            denied.push((st, resp));
         }
         // Автор не видит чат чужой заявки.
         let (st, _) = post(
@@ -178,7 +181,7 @@ async fn chat_http_access_by_role() {
             json!({ "requestId": env.other_request_id }),
         )
         .await;
-        assert_eq!(st, StatusCode::FORBIDDEN);
+        assert_eq!(st, StatusCode::NOT_FOUND);
         // Без сессии: 401 на всех пяти маршрутах.
         for (name, body) in [
             ("chat_feed", json!({ "requestId": rid })),
@@ -190,6 +193,16 @@ async fn chat_http_access_by_role() {
         ] {
             let (st, _, _) = post_raw(&env, &format!("/api/v1/{name}"), None, body).await;
             assert_eq!(st, StatusCode::UNAUTHORIZED, "no session {name}");
+        }
+        // D-04: отказ постороннему неотличим от ответа по несуществующей заявке.
+        // Заявка с тем же id удаляется, чтобы тела сравнивались целиком.
+        chat_support::soft_delete_request(&env.ctx, rid).await;
+        for ((name, body), before) in routes.into_iter().zip(denied) {
+            let missing = post(&env, name, stranger, body).await;
+            assert_eq!(
+                before, missing,
+                "{name}: чужая заявка отличима от несуществующей"
+            );
         }
         env.ctx.shutdown.cancel();
     })
@@ -368,7 +381,7 @@ async fn chat_http_set_muted_roundtrip() {
             json!({ "requestId": rid, "muted": false }),
         )
         .await;
-        assert_eq!(st, StatusCode::FORBIDDEN);
+        assert_eq!(st, StatusCode::NOT_FOUND);
         let (_, sum) = post(&env, "chat_unread_summary", Some(&env.author), json!({})).await;
         assert_eq!(muted_ids(&sum), vec![rid], "{sum}");
 

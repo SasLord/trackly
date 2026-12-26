@@ -177,7 +177,13 @@ async fn chat_send_no_chat_and_forbidden() {
             .send(&ident(stranger, Role::Employee), r, "текст", &[], None)
             .await
             .unwrap_err();
-        assert!(matches!(err, AppError::Forbidden));
+        assert!(matches!(
+            err,
+            AppError::NotFound {
+                entity: "request",
+                ..
+            }
+        ));
         let anon = Identity {
             user_id: None,
             role: Role::Employee,
@@ -187,7 +193,13 @@ async fn chat_send_no_chat_and_forbidden() {
             .send(&anon, r, "текст", &[], None)
             .await
             .unwrap_err();
-        assert!(matches!(err, AppError::Forbidden));
+        assert!(matches!(
+            err,
+            AppError::NotFound {
+                entity: "request",
+                ..
+            }
+        ));
         assert_eq!(count(&ctx, "SELECT COUNT(*) FROM chat_messages").await, 0);
     })
 }

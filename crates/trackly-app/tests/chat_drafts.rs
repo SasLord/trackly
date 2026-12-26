@@ -143,7 +143,13 @@ async fn chat_drafts_discard_access_rules() {
             .discard_drafts(&ident(stranger, Role::Employee), r)
             .await
             .unwrap_err();
-        assert!(matches!(err, AppError::Forbidden));
+        assert!(matches!(
+            err,
+            AppError::NotFound {
+                entity: "request",
+                ..
+            }
+        ));
         // A closed request can still be cleaned up by a participant.
         ctx.writer
             .execute(move |conn| {

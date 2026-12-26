@@ -175,7 +175,16 @@ async fn attachments_draft_upload_roles_and_status() {
             )
             .await
             .unwrap_err();
-            assert!(matches!(err, AppError::Forbidden), "stranger {status}");
+            assert!(
+                matches!(
+                    err,
+                    AppError::NotFound {
+                        entity: "request",
+                        ..
+                    }
+                ),
+                "stranger {status}: {err:?}"
+            );
         }
 
         for status in ["completed", "rejected", "cancelled"] {
@@ -190,6 +199,27 @@ async fn attachments_draft_upload_roles_and_status() {
             .await
             .unwrap_err();
             assert!(matches!(err, AppError::Forbidden), "closed {status}");
+
+            // D-04: постороннему статус заявки не виден.
+            let err = upload(
+                &ctx,
+                &ident(stranger, Role::Employee),
+                draft(r),
+                "фото.png",
+                &attachments_support::tiny_png(),
+            )
+            .await
+            .unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    AppError::NotFound {
+                        entity: "request",
+                        ..
+                    }
+                ),
+                "stranger closed {status}: {err:?}"
+            );
         }
 
         let ad = seed_request(&ctx, author, "ad_register", "open").await;
@@ -299,6 +329,81 @@ async fn attachments_draft_hidden_from_public_paths() {
     })
 }
 
+/// D-04: файл черновика чужой заявки по id неотличим от отсутствующего; список и
+/// история черновиков - от отсутствующей заявки. Вложения самой заявки - прежний 403.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn attachments_draft_stranger_not_found_by_id() {
+    timed!(async {
+        let (ctx, _dir) = fixture::make_test_ctx().await;
+        let author = seed_user(&ctx, "ivanov", "Иванов И.И.", "employee").await;
+        let stranger = seed_user(&ctx, "kuznetsov", "Кузнецов К.К.", "employee").await;
+        let r = seed_request(&ctx, author, "free_form", "open").await;
+        let id = upload(
+            &ctx,
+            &ident(author, Role::Employee),
+            draft(r),
+            "фото.png",
+            &attachments_support::tiny_png(),
+        )
+        .await
+        .unwrap()
+        .attachment
+        .unwrap()
+        .id;
+        let who = ident(stranger, Role::Employee);
+        let svc = &ctx.attachments;
+
+        let by_id = [
+            svc.open_for_read(id, &who, ReadKind::File).await.err(),
+            svc.open_for_read(id, &who, ReadKind::Thumb).await.err(),
+            svc.delete(&who, id).await.err(),
+            svc.restore(&who, id).await.err(),
+            svc.purge(&who, id).await.err(),
+        ];
+        for (i, err) in by_id.into_iter().enumerate() {
+            assert!(
+                matches!(
+                    err,
+                    Some(AppError::NotFound {
+                        entity: "attachment",
+                        id: found,
+                    }) if found == id
+                ),
+                "by id {i}: {err:?}"
+            );
+        }
+        let by_parent = [
+            svc.list(draft(r), &who).await.err(),
+            svc.history(&who, draft(r)).await.err(),
+            svc.list(draft(r), &ident_ghost()).await.err(),
+        ];
+        for (i, err) in by_parent.into_iter().enumerate() {
+            assert!(
+                matches!(
+                    err,
+                    Some(AppError::NotFound {
+                        entity: "request",
+                        ..
+                    })
+                ),
+                "by parent {i}: {err:?}"
+            );
+        }
+        // Вложения самой заявки - вне чата, прежний отказ.
+        assert!(matches!(
+            svc.list(req(r), &who).await,
+            Err(AppError::Forbidden)
+        ));
+    })
+}
+
+fn ident_ghost() -> Identity {
+    Identity {
+        user_id: None,
+        role: Role::Employee,
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn attachments_draft_from_message_flag() {
     timed!(async {
@@ -354,7 +459,7 @@ async fn attachments_draft_from_message_flag() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn attachments_draft_http_stranger_forbidden() {
+async fn attachments_draft_http_stranger_not_found() {
     timed!(async {
         let (ctx, _dir) = fixture::make_test_ctx().await;
         let author = ctx
@@ -437,7 +542,7 @@ async fn attachments_draft_http_stranger_forbidden() {
         )
         .await
         .unwrap();
-        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
     })
 }
 

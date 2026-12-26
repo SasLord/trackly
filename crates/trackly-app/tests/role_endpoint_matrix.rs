@@ -5491,7 +5491,7 @@ async fn attachments_role_matrix_http() {
 }
 
 /// Чат заявки (Phase 41.5 plan 17, MSG-03, T-41.5-30/34): сотрудник-автор и
-/// Manager/Admin допущены, посторонний сотрудник получает 403 на четырёх
+/// Manager/Admin допущены, посторонний сотрудник получает 404 на пяти
 /// маршрутах с requestId. Отдельная функция: фильтр cargo не видит кейсы в монолите.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn chat_role_matrix_http() {
@@ -5558,14 +5558,14 @@ async fn chat_role_matrix_http() {
         }
         let (st, resp) = gt_post(&env, &env.employee_cookie, "chat_unread_summary", json!({})).await;
         assert_eq!(st, StatusCode::OK, "employee -> chat_unread_summary: {resp}");
-        // Посторонний сотрудник (и автор чужой заявки): 403.
+        // Посторонний сотрудник (и автор чужой заявки): 404.
         for (who, cookie, rid) in [
             ("other employee", &other_cookie, own),
             ("employee(foreign)", &env.employee_cookie, foreign),
         ] {
             for (name, body) in bodies(rid) {
                 let (st, resp) = gt_post(&env, cookie, name, body).await;
-                assert_eq!(st, StatusCode::FORBIDDEN, "{who} -> {name}: {st} {resp}");
+                assert_eq!(st, StatusCode::NOT_FOUND, "{who} -> {name}: {st} {resp}");
             }
         }
         env.ctx.shutdown.cancel();

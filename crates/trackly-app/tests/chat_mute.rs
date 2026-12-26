@@ -87,7 +87,10 @@ async fn chat_mute_forbidden_cases() {
             ctx.chat
                 .set_muted(&ident(stranger, Role::Employee), r, true)
                 .await,
-            Err(AppError::Forbidden)
+            Err(AppError::NotFound {
+                entity: "request",
+                ..
+            })
         ));
         for (id, role) in [(author, Role::Employee), (adm, Role::Admin)] {
             assert!(matches!(

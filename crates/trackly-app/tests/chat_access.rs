@@ -44,11 +44,17 @@ async fn chat_access_roles_matrix() {
         let denied = ident(stranger, Role::Employee);
         assert!(matches!(
             ctx.chat.feed(&denied, r).await,
-            Err(AppError::Forbidden)
+            Err(AppError::NotFound {
+                entity: "request",
+                ..
+            })
         ));
         assert!(matches!(
             ctx.chat.mark_read(&denied, r).await,
-            Err(AppError::Forbidden)
+            Err(AppError::NotFound {
+                entity: "request",
+                ..
+            })
         ));
     })
 }
@@ -96,11 +102,17 @@ async fn chat_access_missing_deleted_and_no_identity() {
         };
         assert!(matches!(
             ctx.chat.feed(&ghost, r).await,
-            Err(AppError::Forbidden)
+            Err(AppError::NotFound {
+                entity: "request",
+                ..
+            })
         ));
         assert!(matches!(
             ctx.chat.mark_read(&ghost, r).await,
-            Err(AppError::Forbidden)
+            Err(AppError::NotFound {
+                entity: "request",
+                ..
+            })
         ));
 
         soft_delete_request(&ctx, r).await;
