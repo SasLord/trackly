@@ -10,6 +10,7 @@ import { AttachmentImage } from './image';
 import { Indent } from './indent';
 import { Mention } from './mention';
 import { SafeLink } from './safeLink';
+import { tableExtensions } from './table';
 
 /** Нумерованный список: из атрибутов остаётся только `start` (серверная схема). */
 const SafeOrderedList = OrderedList.extend({
@@ -26,12 +27,14 @@ const SafeOrderedList = OrderedList.extend({
 export function buildExtensions(opts: { isRoom: boolean }): Extensions {
   return [
     StarterKit.configure({
+      document: false,
       heading: { levels: [1, 2, 3, 4, 5, 6] },
       horizontalRule: false,
       link: false,
       orderedList: false,
     }),
     SafeOrderedList,
+    ...tableExtensions,
     SafeLink,
     TextAlign.configure({
       types: ['paragraph', 'heading'],

@@ -629,7 +629,10 @@ async function loadExtensions(extDir) {
       for (const m of text.matchAll(/from\s+['"](\.{1,2}\/[^'"]+)['"]/g))
         queue.push(path.posix.join(path.posix.dirname(logical), m[1]));
     }
-    fs.writeFileSync(path.join(dir, 'core.mjs'), "export * from '@tiptap/core';\n");
+    fs.writeFileSync(
+      path.join(dir, 'core.mjs'),
+      "export * from '@tiptap/core';\nexport { NodeSelection, TextSelection } from '@tiptap/pm/state';\n",
+    );
     const imp = (p) => import(pathToFileURL(path.join(dir, p)).href);
     const [schemaMod, core] = await Promise.all([
       imp('editor/extensions/schema.mjs'),
@@ -703,6 +706,10 @@ function checkSchema({ buildExtensions, core }, server) {
       'emoji',
       'image',
       'attachment',
+      'table',
+      'tableRow',
+      'tableCell',
+      'tableHeader',
     ])
       if (!schema.nodes[need]) bad.push(`${tag}: в редакторе нет узла «${need}»`);
     // Атомы и их место.
@@ -769,7 +776,152 @@ function checkSchema({ buildExtensions, core }, server) {
   return bad;
 }
 
+// ---------------------------------------------------------------- таблицы (Phase 54)
+
+const emptyP = { type: 'paragraph' };
+const li = (...content) => ({ type: 'listItem', content });
+
+/** Редактор без DOM (`element: null`): настоящие команды, keymap и input rules расширений. */
+function makeEditor({ buildExtensions, core }, content) {
+  return new core.Editor({
+    element: null,
+    extensions: buildExtensions({ isRoom: true }),
+    content,
+  });
+}
+
+/** Позиция внутри n-го (с нуля) текстового блока документа. */
+function textblockPos(ed, n) {
+  const found = [];
+  ed.state.doc.descendants((node, pos) => {
+    if (node.isTextblock) found.push(pos + 1 + node.content.size);
+    return true;
+  });
+  return found[n];
+}
+
+function caretAt(ed, core, pos) {
+  ed.view.dispatch(ed.state.tr.setSelection(core.TextSelection.create(ed.state.doc, pos)));
+}
+
+const topTypes = (ed) =>
+  ed
+    .getJSON()
+    .content.map((n) => n.type)
+    .join(',');
+
+function checkTableSchema(ext, toWireDoc) {
+  const bad = [];
+  const { core } = ext;
+  const probe = makeEditor(ext, doc(emptyP));
+  const { schema } = probe;
+  const flat = probe.extensionManager.extensions;
+  probe.destroy();
+  const { nodes } = schema;
+  if (!nodes.table || !nodes.tableCell || !nodes.tableHeader) return ['в редакторе нет таблиц'];
+  if (nodes.table.isInGroup('block')) bad.push('table входит в группу block');
+  if (!nodes.doc.contentMatch.matchType(nodes.table)) bad.push('doc не принимает table');
+  for (const holder of ['blockquote', 'listItem', 'tableCell', 'tableHeader']) {
+    if (nodes[holder].contentMatch.matchType(nodes.table))
+      bad.push(`${holder} принимает table первым ребёнком`);
+  }
+  for (const name of ['tableCell', 'tableHeader']) {
+    const attrs = Object.keys(nodes[name].spec.attrs ?? {}).join(',');
+    if (attrs !== 'colspan,rowspan') bad.push(`${name}: атрибуты «${attrs}», не colspan,rowspan`);
+    for (const inner of ['heading', 'codeBlock', 'blockquote', 'attachment', 'table'])
+      if (nodes[name].contentMatch.matchType(nodes[inner])) bad.push(`${name} принимает ${inner}`);
+  }
+  const tableExt = flat.find((e) => e.name === 'table');
+  if (tableExt?.options?.resizable !== false) bad.push('table.resizable должен быть false');
+
+  // insertChatTable: куда встаёт таблица и что уходит на сервер.
+  const INSERT = [
+    { id: 'пустой абзац заменяется', content: [emptyP], block: 0, top: 'table' },
+    { id: 'после абзаца с текстом', content: [p(t('а'))], block: 0, top: 'paragraph,table' },
+    {
+      id: 'курсор в списке: после списка',
+      content: [{ type: 'bulletList', content: [li(p(t('а')))] }],
+      block: 0,
+      top: 'bulletList,table',
+    },
+    {
+      id: 'пустой абзац в цитате не заменяется',
+      content: [{ type: 'blockquote', content: [emptyP] }],
+      block: 0,
+      top: 'blockquote,table',
+    },
+  ];
+  for (const c of INSERT) {
+    const ed = makeEditor(ext, doc(...c.content));
+    caretAt(ed, core, textblockPos(ed, c.block));
+    if (!ed.commands.insertChatTable?.({ cols: 3, rows: 2 })) {
+      bad.push(`insertChatTable «${c.id}»: команда не выполнилась`);
+      ed.destroy();
+      continue;
+    }
+    // trailingNode дописывает пустой абзац за таблицей; в wire его нет.
+    const top = topTypes(ed).replace(/,paragraph$/, '');
+    if (top !== c.top) bad.push(`insertChatTable «${c.id}»: узлы doc «${top}», ожидали «${c.top}»`);
+    const made = ed.getJSON().content.find((n) => n.type === 'table');
+    const shape = (made?.content ?? [])
+      .map((r) => r.content.map((x) => x.type).join('+'))
+      .join(' / ');
+    const th = 'tableHeader+tableHeader+tableHeader';
+    const td = 'tableCell+tableCell+tableCell';
+    if (shape !== `${th} / ${td}`) bad.push(`insertChatTable «${c.id}»: сетка «${shape}»`);
+    const { $from } = ed.state.selection;
+    if ($from.node($from.depth - 1).type.name !== 'tableHeader' || $from.index(-2) !== 0)
+      bad.push(`insertChatTable «${c.id}»: курсор не в первой ячейке`);
+    const w = toWireDoc(ed.getJSON());
+    if (!w.ok) bad.push(`insertChatTable «${c.id}»: toWireDoc отказал (${w.reason})`);
+    const before = JSON.stringify(ed.getJSON());
+    if (ed.commands.insertChatTable({ cols: 2, rows: 2 }) !== false)
+      bad.push(`insertChatTable «${c.id}»: внутри таблицы не вернула false`);
+    if (JSON.stringify(ed.getJSON()) !== before)
+      bad.push(`insertChatTable «${c.id}»: внутри таблицы документ изменился`);
+    ed.destroy();
+  }
+  // Выделен блок-атом верхнего уровня (глубина 0).
+  const ed = makeEditor(ext, doc({ type: 'attachment', attrs: { attachmentId: 1 } }));
+  ed.view.dispatch(ed.state.tr.setSelection(core.NodeSelection.create(ed.state.doc, 0)));
+  ed.commands.insertChatTable?.({ cols: 1, rows: 1 });
+  if (!topTypes(ed).startsWith('attachment,table'))
+    bad.push(`insertChatTable при выделенном файле: узлы doc «${topTypes(ed)}»`);
+  ed.destroy();
+  return bad;
+}
+
 const EXT_MUTANTS = [
+  {
+    name: 'B: table возвращена в группу block',
+    file: 'table.ts',
+    anchor: "Table.extend({ group: '' })",
+    to: "Table.extend({ group: 'block' })",
+  },
+  {
+    name: 'B: ячейка держит colwidth и align',
+    file: 'table.ts',
+    anchor: 'return { colspan: parent.colspan, rowspan: parent.rowspan };',
+    to: 'return parent;',
+  },
+  {
+    name: 'B: первая строка без заголовка',
+    file: 'table.ts',
+    anchor: "r === 0 ? 'tableHeader' : 'tableCell'",
+    to: "'tableCell'",
+  },
+  {
+    name: 'B: таблица встаёт на место курсора, а не после блока',
+    file: 'table.ts',
+    anchor: '$from.depth > 0 ? $from.after(1) : to',
+    to: '$from.depth > 0 ? $from.pos : to',
+  },
+  {
+    name: 'B: insertChatTable работает внутри таблицы',
+    file: 'table.ts',
+    anchor: "if ($from.node(d).type.name === 'table') return false;",
+    to: '',
+  },
   {
     name: 'B: horizontalRule возвращён',
     file: 'schema.ts',
@@ -1552,6 +1704,8 @@ async function main() {
     const server = readServerSchema();
     const ext = await loadExtensions(args.extDir);
     bad.push(...checkSchema(ext, server));
+    const { toWireDoc } = await loadAll(args.impl);
+    bad.push(...checkTableSchema(ext, toWireDoc));
     schemaNote = `, схема редактора ⊆ серверной (${server.nodes.size} узлов, ${server.marks.size} меток из im_doc.rs)`;
   }
   const label = path.relative(

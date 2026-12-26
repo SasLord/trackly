@@ -20,6 +20,7 @@
     "@tiptap/extension-ordered-list": "3.35.0",
     "@tiptap/extension-subscript": "3.35.0",
     "@tiptap/extension-superscript": "3.35.0",
+    "@tiptap/extension-table": "3.35.0",
     "@tiptap/extension-text-align": "3.35.0",
     "@tiptap/pm": "3.35.0",
     "@tiptap/starter-kit": "3.35.0",
