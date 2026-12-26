@@ -20,7 +20,9 @@
 //        копии другой вкладки в общем ключе целы (WR-13);
 //   [T6] restoreText / pickInitial; открытие берёт новейшую из локальной и серверной версий;
 //   [T11] checkAddFiles (фаза 49-12, D-01/D-02): лимит 10 файлов с учётом уже загруженных, граница размера,
-//        пустой файл, порядок проверок (размер раньше количества).
+//        пустой файл, порядок проверок (размер раньше количества);
+//   [T14] склейка возвращаемого с таблицами (фаза 54-14): сверх пределов таблиц таблицы отправленного
+//        разворачиваются в абзацы с табами, текст не теряется; в пределах лимита таблицы сохраняются.
 // Ограничение: реальный localStorage, фокус и рендер редактора — только в приложении (UNVERIFIED до Плана 33).
 //
 // Usage: node scripts/check-chat-drafts.mjs [--selftest]
@@ -34,6 +36,7 @@ const DRF = '../../packages/chat/src/stores/drafts.svelte.ts';
 const STO = '../../packages/chat/src/storage.ts';
 const MRG = '../../packages/chat/src/policies/draftMerge.ts';
 const LIM = '../../packages/chat/src/policies/attachmentLimits.ts';
+const DOC = '../../packages/chat/src/policies/draftDoc.ts';
 
 const STUBS = {
   '@trackly/transport/ws': `export function onWsEvent(h) { const s = globalThis.__h.ws; s.add(h); return () => s.delete(h); }
@@ -611,12 +614,125 @@ async function runCases(overrides) {
     scoped.resetUserScoped();
   }
 
+  // T14: склейка с таблицами не теряет возвращённое (фаза 54-14, T-54-27)
+  {
+    const dd = await import(pkgUrl('chat', 'policies/draftDoc.ts'));
+    const para = (t) =>
+      t ? { type: 'paragraph', content: [{ type: 'text', text: t }] } : { type: 'paragraph' };
+    const table = (rows) => ({
+      type: 'table',
+      content: rows.map((r) => ({
+        type: 'tableRow',
+        content: r.map((t) => ({ type: 'tableCell', content: [para(t)] })),
+      })),
+    });
+    const wire = (...content) => dd.stableStringify({ v: 1, doc: { type: 'doc', content } });
+    const tables = (body) => body.split('"type":"table"').length - 1;
+    const three = (p) => wire(...[1, 2, 3].map((n) => table([[`${p}${n}а`, `${p}${n}б`]])));
+    const lines = (p) => [1, 2, 3].map((n) => `${p}${n}а\t${p}${n}б`).join('\n');
+
+    const six = dd.mergeRestore(three('отпр'), three('набр'));
+    expect(
+      'T14',
+      dd.bodyPlain(six) === `${lines('отпр')}\n${lines('набр')}`,
+      `6 таблиц: ${JSON.stringify(dd.bodyPlain(six))}`,
+    );
+    expect('T14', tables(six) === 3, `6 таблиц: осталось таблиц ${tables(six)}, ждали 3 набранных`);
+
+    // площадь: 20×15 + 20×15 = 600 > 500
+    const big = (p) =>
+      wire(
+        table(
+          Array.from({ length: 15 }, (_, r) =>
+            Array.from({ length: 20 }, (_, c) => (r === 0 && c === 0 ? p : '')),
+          ),
+        ),
+      );
+    const area = dd.mergeRestore(big('отправленное'), big('набранное'));
+    expect(
+      'T14',
+      dd.bodyPlain(area).includes('отправленное') && dd.bodyPlain(area).includes('набранное'),
+      'площадь больше 500: потерян текст',
+    );
+    expect('T14', tables(area) === 1, `площадь: таблиц ${tables(area)}, ждали 1 набранную`);
+
+    const fit = dd.mergeRestore(wire(table([['х', 'у']])), wire(table([['z', 'w']])));
+    expect('T14', tables(fit) === 2, `в пределах лимита таблицы сохранены: ${tables(fit)}`);
+
+    // оформление и упоминание внутри ячейки переживают разворачивание; перенос — пробелом
+    const rich = wire(
+      {
+        type: 'table',
+        content: [
+          {
+            type: 'tableRow',
+            content: [
+              {
+                type: 'tableCell',
+                content: [
+                  {
+                    type: 'paragraph',
+                    content: [
+                      { type: 'text', text: 'жирный', marks: [{ type: 'bold' }] },
+                      { type: 'hardBreak' },
+                      { type: 'mention', attrs: { kind: 'all', label: 'все' } },
+                    ],
+                  },
+                  para('второй'),
+                ],
+              },
+              { type: 'tableCell', content: [para('')] },
+            ],
+          },
+        ],
+      },
+      ...[1, 2].map(() => table([['']])),
+    );
+    const flat = dd.mergeRestore(rich, three('набр'));
+    expect(
+      'T14',
+      dd.bodyPlain(flat).split('\n')[0] === 'жирный @все второй\t',
+      `ячейка: ${JSON.stringify(dd.bodyPlain(flat).split('\n')[0])}`,
+    );
+    expect(
+      'T14',
+      flat.includes('"type":"bold"') && flat.includes('"type":"mention"'),
+      'оформление или упоминание потеряны',
+    );
+
+    const emptyOnly = wire(table([['', '']]));
+    expect(
+      'T14',
+      tables(dd.mergeRestore(emptyOnly, '')) === 1,
+      'пустая таблица вернулась пустым телом',
+    );
+
+    // тот же путь через стор
+    reset();
+    await d.openDraft(A);
+    d.setDoc(A, three('набр'));
+    d.restore(A, three('отпр'));
+    expect(
+      'T14',
+      dd.bodyPlain(D.editorValue) === `${lines('отпр')}\n${lines('набр')}`,
+      `restore: ${JSON.stringify(dd.bodyPlain(D.editorValue))}`,
+    );
+    scoped.resetUserScoped();
+  }
+
   stopDrafts();
   stopConv();
   return bad;
 }
 
 const MUTANTS = [
+  {
+    name: 'сверх пределов таблиц возвращённое отбрасывается',
+    file: DOC,
+    from: '  if (!a.some(hasTable)) return current;',
+    to: '  return current;',
+    expect: 'T14',
+  },
   {
     name: 'серверный документ без канонического порядка ключей',
     file: DRF,
