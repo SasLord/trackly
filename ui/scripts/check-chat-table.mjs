@@ -7,14 +7,20 @@
 //   - таблица не растёт сверх 20 столбцов, 100 строк, 500 ячеек площади и 5 таблиц;
 //   - внутри ячейки на любой глубине не появляется то, чего сервер не принимает;
 //   - разъединение и удаления на границе проходят;
-//   - четыре константы пределов равны в limits.ts, docSchema.ts и im_doc.rs.
+//   - четыре константы пределов равны в limits.ts, docSchema.ts и im_doc.rs;
+//   - всё, что выдают команды строк, столбцов, объединения и разъединения, принимает зеркало
+//     сервера, а выборка этих документов лежит в scripts/fixtures/chat-doc/table-corpus.json (её же
+//     читает Rust-тест `golden_table_corpus`);
+//   - открытие документа из корпуса на правку не меняет сетку (D-19).
 //
 // Usage:
 //   node scripts/check-chat-table.mjs              # проверить репозиторий
-//   node scripts/check-chat-table.mjs --selftest   # мутанты limits.ts и констант краснят гейт
+//   node scripts/check-chat-table.mjs --write      # перегенерировать корпус
+//   node scripts/check-chat-table.mjs --selftest   # мутанты limits.ts, констант и корпуса краснят гейт
 //   --ext-dir=<path>     # проверить копию каталога packages/chat/src/editor/extensions
 //   --doc-schema=<path>  # константы взять из копии docSchema.ts
 //   --im-doc=<path>      # константы взять из копии im_doc.rs
+//   --corpus=<path>      # сверять копию корпуса
 //
 // Node 20-совместимо: TS снимается через `typescript`, модули пишутся во временный каталог
 // внутри packages/chat (чтобы разрешались голые импорты `@tiptap/*`).
@@ -34,13 +40,23 @@ const EXT_DIR = path.join(CHAT_ROOT, 'src/editor/extensions');
 const DOC_SCHEMA = path.join(DOC_DIR, 'docSchema.ts');
 const IM_DOC = path.join(REPO_ROOT, 'crates/trackly-core/src/domain/im_doc.rs');
 const TAG = '[check-chat-table]';
+const CORPUS = path.join(REPO_ROOT, 'scripts/fixtures/chat-doc/table-corpus.json');
+const SEED = 54;
+const SCENARIOS = 600;
+const CORPUS_SIZE = 50;
 const LIMIT_NAMES = ['MAX_TABLE_COLS', 'MAX_TABLE_ROWS', 'MAX_TABLE_CELLS', 'MAX_TABLES'];
 
 function parseArgs(argv) {
-  const args = { extDir: EXT_DIR, docSchema: DOC_SCHEMA, imDoc: IM_DOC, selftest: false };
-  const paths = { '--ext-dir=': 'extDir', '--doc-schema=': 'docSchema', '--im-doc=': 'imDoc' };
+  const args = { extDir: EXT_DIR, docSchema: DOC_SCHEMA, imDoc: IM_DOC, corpus: CORPUS };
+  const paths = {
+    '--ext-dir=': 'extDir',
+    '--doc-schema=': 'docSchema',
+    '--im-doc=': 'imDoc',
+    '--corpus=': 'corpus',
+  };
   for (const arg of argv) {
     if (arg === '--selftest') args.selftest = true;
+    else if (arg === '--write') args.write = true;
     else {
       const flag = Object.keys(paths).find((f) => arg.startsWith(f));
       if (flag) args[paths[flag]] = path.resolve(process.cwd(), arg.slice(flag.length));
@@ -455,6 +471,195 @@ function checkLimits(m) {
   return bad;
 }
 
+// ---------------------------------------------------------------- корпус команд
+
+/** mulberry32: один и тот же seed даёт один и тот же корпус на любой версии Node. */
+function makeRandom(seed) {
+  let a = seed >>> 0;
+  return (n) => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), a | 1);
+    t = (t ^ (t + Math.imul(t ^ (t >>> 7), t | 61))) >>> 0;
+    return (((t ^ (t >>> 14)) >>> 0) % n) >>> 0;
+  };
+}
+
+const TEXTS = ['Иванов И.И.', 'Петров П.П.', 'ячейка', 'итого', '10 шт.'];
+
+/** Выделить прямоугольник ячеек и объединить; в трети случаев — на всю ширину таблицы. */
+function mergeRandom(m, ed, rnd) {
+  const cells = cellPositions(ed);
+  let anchorCell = cells[rnd(cells.length)];
+  let headCell = cells[rnd(cells.length)];
+  if (rnd(3) === 0) {
+    const [tablePos] = positions(ed, 'table');
+    const map = m.TableMap.get(ed.state.doc.nodeAt(tablePos));
+    const top = rnd(map.height);
+    const bottom = top + rnd(map.height - top);
+    anchorCell = tablePos + 1 + map.map[top * map.width];
+    headCell = tablePos + 1 + map.map[bottom * map.width + map.width - 1];
+  }
+  ed.commands.setCellSelection({ anchorCell, headCell });
+  return ed.commands.mergeCells();
+}
+
+function splitRandom(m, ed, rnd) {
+  const all = cellPositions(ed);
+  const spanned = [];
+  all.forEach((pos, i) => {
+    const { colspan, rowspan } = ed.state.doc.nodeAt(pos).attrs;
+    if (colspan > 1 || rowspan > 1) spanned.push(i);
+  });
+  if (spanned.length === 0) return false;
+  caretInCell(m, ed, spanned[rnd(spanned.length)]);
+  return ed.commands.splitCell();
+}
+
+/** Команда над курсором в случайной ячейке. */
+const atRandomCell = (command) => (m, ed, rnd) => {
+  caretInCell(m, ed, rnd(cellPositions(ed).length));
+  return command(ed, rnd);
+};
+
+const STEPS = {
+  addRowBefore: atRandomCell((ed) => ed.commands.addRowBefore()),
+  addRowAfter: atRandomCell((ed) => ed.commands.addRowAfter()),
+  addColumnBefore: atRandomCell((ed) => ed.commands.addColumnBefore()),
+  addColumnAfter: atRandomCell((ed) => ed.commands.addColumnAfter()),
+  deleteRow: atRandomCell((ed) => ed.commands.deleteRow()),
+  deleteColumn: atRandomCell((ed) => ed.commands.deleteColumn()),
+  toggleHeaderRow: atRandomCell((ed) => ed.commands.toggleHeaderRow()),
+  type: atRandomCell((ed, rnd) => {
+    ed.view.dispatch(ed.state.tr.insertText(TEXTS[rnd(TEXTS.length)]));
+    return true;
+  }),
+  mergeCells: mergeRandom,
+  splitCell: splitRandom,
+};
+/** Объединение повторено: без него почти не бывает объединённых ячеек и пустых строк. */
+const STEP_NAMES = [...Object.keys(STEPS), 'mergeCells', 'mergeCells'];
+
+function features(wireDoc) {
+  const found = new Set();
+  for (const block of wireDoc.doc.content) {
+    if (block.type !== 'table') continue;
+    for (const row of block.content) {
+      if (!row.content) found.add('emptyRow');
+      for (const c of row.content ?? []) {
+        if (c.attrs?.colspan > 1) found.add('colspan');
+        if (c.attrs?.rowspan > 1) found.add('rowspan');
+      }
+    }
+  }
+  return found;
+}
+
+/** Случайные цепочки команд; каждый промежуточный документ обязан пройти `validateDoc`. */
+function generate(m, bad) {
+  const rnd = makeRandom(SEED);
+  const wires = new Set();
+  const done = Object.fromEntries(Object.keys(STEPS).map((name) => [name, 0]));
+  for (let n = 0; n < SCENARIOS && bad.length === 0; n += 1) {
+    const { ed, log } = makeEditor(m, doc(emptyP));
+    const size = { cols: 1 + rnd(5), rows: 1 + rnd(5) };
+    const trace = [`insert ${size.cols}x${size.rows}`];
+    try {
+      ed.commands.insertChatTable(size);
+      const steps = 2 + rnd(10);
+      for (let i = 0; i < steps; i += 1) {
+        const name = STEP_NAMES[rnd(STEP_NAMES.length)];
+        trace.push(name);
+        if (STEPS[name](m, ed, rnd)) done[name] += 1;
+        const out = m.toWireDoc(ed.getJSON());
+        const verdict = out.ok ? m.validateDoc(out.wire) : out;
+        if (!verdict.ok) {
+          bad.push(`сценарий ${n} (${trace.join(', ')}): сервер не примет — ${verdict.reason}`);
+          break;
+        }
+        wires.add(out.wire);
+      }
+      if (log.reasons.length > 0) bad.push(`сценарий ${n}: сработал предел ${log.reasons[0]}`);
+    } catch (e) {
+      bad.push(`сценарий ${n} (${trace.join(', ')}): исключение ${e.message}`);
+    } finally {
+      ed.destroy();
+    }
+  }
+  for (const [name, count] of Object.entries(done))
+    if (bad.length === 0 && count < 50) bad.push(`команда ${name} сработала всего ${count} раз`);
+  return [...wires];
+}
+
+/** Выборка: по 10 документов на каждую особенность, остальные — равномерно по всему прогону. */
+function pickCorpus(wires) {
+  const picked = new Set();
+  for (const feature of ['emptyRow', 'colspan', 'rowspan']) {
+    let left = 10;
+    for (const wire of wires) {
+      if (left === 0) break;
+      if (picked.has(wire) || !features(JSON.parse(wire)).has(feature)) continue;
+      picked.add(wire);
+      left -= 1;
+    }
+  }
+  const stride = Math.max(1, Math.floor(wires.length / CORPUS_SIZE));
+  for (let i = 0; i < wires.length && picked.size < CORPUS_SIZE; i += stride) picked.add(wires[i]);
+  return wires.filter((wire) => picked.has(wire));
+}
+
+const CORPUS_ABOUT =
+  'Выход настоящих команд таблиц редактора. Не править руками: ' +
+  'node ui/scripts/check-chat-table.mjs --write';
+
+const serializeCorpus = (wires) =>
+  `{\n  "_about": ${JSON.stringify(CORPUS_ABOUT)},\n  "docs": [\n    ${wires.join(',\n    ')}\n  ]\n}\n`;
+
+/** Открытие на правку: ни начальное содержимое, ни `setContent` не меняют сетку (D-19). */
+function checkReopen(m, wires) {
+  const bad = [];
+  let trailing = 0;
+  const reopen = (wire, how) => {
+    const source = JSON.parse(wire).doc;
+    const { ed } = makeEditor(m, how === 'content' ? source : doc(emptyP));
+    try {
+      if (how === 'setContent') ed.commands.setContent(source, { emitUpdate: false });
+      const { TextSelection } = m;
+      ed.view.dispatch(ed.state.tr.setSelection(TextSelection.atStart(ed.state.doc)));
+      ed.view.dispatch(ed.state.tr.setSelection(TextSelection.atEnd(ed.state.doc)));
+      if (source.content.at(-1).type === 'table') {
+        if (ed.state.doc.lastChild.type.name === 'paragraph') trailing += 1;
+        else bad.push('TrailingNode не дописал абзац: проверка D-19 ничего не проверяет');
+      }
+      const out = m.toWireDoc(ed.getJSON());
+      if (!out.ok) bad.push(`${how}: после открытия отказ (${out.reason})`);
+      else if (out.wire !== wire) bad.push(`${how}: документ изменился при открытии: ${wire}`);
+    } finally {
+      ed.destroy();
+    }
+  };
+  for (const wire of wires) {
+    reopen(wire, 'content');
+    reopen(wire, 'setContent');
+  }
+  if (trailing === 0) bad.push('в корпусе нет документа, оканчивающегося таблицей');
+  return bad.slice(0, 5);
+}
+
+function checkCorpus(m, args) {
+  const bad = [];
+  const wires = pickCorpus(generate(m, bad));
+  if (bad.length > 0) return bad;
+  const found = new Set(wires.flatMap((wire) => [...features(JSON.parse(wire))]));
+  for (const feature of ['colspan', 'rowspan', 'emptyRow'])
+    if (!found.has(feature)) bad.push(`в корпусе нет документа с признаком ${feature}`);
+  if (wires.length < 40) bad.push(`в корпусе ${wires.length} документов < 40`);
+  const expected = serializeCorpus(wires);
+  if (args.write) fs.writeFileSync(args.corpus, expected);
+  else if (read(args.corpus) !== expected)
+    bad.push('table-corpus.json разошёлся с командами редактора: перегенерировать через --write');
+  return [...bad, ...checkReopen(m, wires)];
+}
+
 // ---------------------------------------------------------------- равенство констант
 
 function checkConstants(args) {
@@ -533,6 +738,12 @@ const MUTANTS = [
     from: 'pub const MAX_TABLES: usize = 5;',
     to: 'pub const MAX_TABLES: usize = 6;',
   },
+  {
+    name: 'корпус правили руками',
+    file: 'corpus',
+    from: '"_about"',
+    to: '"about"',
+  },
 ];
 
 function selftest() {
@@ -545,6 +756,7 @@ function selftest() {
       limits: [path.join(extCopy, 'limits.ts'), path.join(EXT_DIR, 'limits.ts'), '--ext-dir='],
       docSchema: [path.join(tmp, 'docSchema.ts'), DOC_SCHEMA, '--doc-schema='],
       imDoc: [path.join(tmp, 'im_doc.rs'), IM_DOC, '--im-doc='],
+      corpus: [path.join(tmp, 'table-corpus.json'), CORPUS, '--corpus='],
     };
     // Копия каталога extensions лежит на той же глубине, что и оригинал, не будучи им.
     fs.cpSync(EXT_DIR, extCopy, { recursive: true });
@@ -580,9 +792,9 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.selftest) return selftest();
   const m = await loadModules(args.extDir);
-  const bad = [...checkConstants(args), ...checkLimits(m)];
+  const bad = [...checkConstants(args), ...checkLimits(m), ...checkCorpus(m, args)];
   if (bad.length > 0) fail(`\n  ${bad.join('\n  ')}`);
-  console.log(`${TAG} PASS — пределы таблиц`);
+  console.log(`${TAG} PASS — пределы таблиц, корпус команд, открытие без изменений`);
 }
 
 await main();

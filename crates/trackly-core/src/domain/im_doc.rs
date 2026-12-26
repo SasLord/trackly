@@ -1174,6 +1174,24 @@ mod tests {
         }
     }
 
+    /// Выход настоящих команд таблиц редактора (`check-chat-table.mjs --write`): всё, что
+    /// редактор умеет собрать из строк, столбцов и объединений, сервер принимает.
+    #[test]
+    fn golden_table_corpus() {
+        const RAW: &str = include_str!("../../../../scripts/fixtures/chat-doc/table-corpus.json");
+        let v: Value = serde_json::from_str(RAW).expect("корпус — валидный JSON");
+        let docs = v["docs"].as_array().expect("docs");
+        assert!(
+            docs.len() >= 40,
+            "документов {} < 40 — корпус урезали",
+            docs.len()
+        );
+        for (i, doc) in docs.iter().enumerate() {
+            validate_doc(&doc.to_string())
+                .unwrap_or_else(|e| panic!("документ корпуса {i}: отказ {e}"));
+        }
+    }
+
     #[test]
     fn canonical_json_collapses_duplicate_keys() {
         let raw = r#"{"v":1,"doc":{"type":"doc","content":[{"type":"script","type":"paragraph","content":[{"type":"text","text":"x"}]}]}}"#;
