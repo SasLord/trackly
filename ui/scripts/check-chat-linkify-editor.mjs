@@ -21,7 +21,9 @@
 //        linkRunTexts склеивает соседние узлы с одним href, DocView передаёт склейку потомку
 //        (linkText={runs[i]}) и клик берёт её (linkText ?? t); склейка + needsLinkConfirm по кейсам.
 //   [P1..P9] cleanPastedHtml: комментарии и условные блоки, o:p, style/script/meta, картинки,
-//        таблицы, списки Word, атрибуты, опасные ссылки, внутренняя вставка.
+//        таблицы, списки Word, атрибуты, опасные ссылки, внутренняя вставка;
+//   [P10..P17] таблицы Word/Excel (Phase 54, D-09): span, оформление, блоки в ячейке, вложенность,
+//        скрытая строка и mso-ignore Excel.
 // Ограничение: ProseMirror-плагин linkify, paste.ts и реальный буфер WebView — только в приложении
 // (UNVERIFIED до живой UAT плана 17); здесь доказана чистая логика, которой они пользуются.
 // L6 — текстовая проверка проводки (DOM-стенда для .svelte в проекте нет): вместе с L5 она держит
@@ -70,9 +72,57 @@ const PASTE = [
   ],
   [
     'P5',
-    'таблица 2x2',
+    'таблица 2x2 остаётся таблицей',
     '<table><tbody><tr><td><p>Иванов И.И.</p></td><td>Петров П.П.</td></tr><tr><td>1</td><td>2</td></tr></tbody></table>',
-    '<p>Иванов И.И.\tПетров П.П.</p><p>1\t2</p>',
+    '<table><tbody><tr><td><p>Иванов И.И.</p></td><td>Петров П.П.</td></tr><tr><td>1</td><td>2</td></tr></tbody></table>',
+  ],
+  [
+    'P10',
+    'colspan и rowspan: целые в 1..101',
+    '<table><tr><td colspan=3 rowspan="2">a</td><th colspan=\'1000\' rowspan=101>b</th></tr><tr><td colspan=0 rowspan=-1>c</td><td colspan="abc" rowspan="2.5" data-colspan="7">d</td></tr></table>',
+    '<table><tr><td colspan="3" rowspan="2">a</td><th colspan="101" rowspan="101">b</th></tr><tr><td>c</td><td>d</td></tr></table>',
+  ],
+  [
+    'P11',
+    'оформление таблицы, colgroup, col, thead, подпись',
+    '<table class=x style="width:9pt" width=10 border=1 bgcolor=red><caption>Итог</caption><colgroup><col width=5 style="x"></colgroup><col span=2><thead><tr height=20 bgcolor=red><th class=y width=5 style="color:red"><b style="x">h</b></th></tr></thead></table>',
+    '<p>Итог</p><table><tr><th><b>h</b></th></tr></table>',
+  ],
+  [
+    'P12',
+    'заголовок, pre и цитата в ячейке -> абзац, вне таблицы остаются',
+    '<h2>до</h2><table><tr><td><h1 class=a>A</h1><h6>B</h6></td><td><pre>x\ny</pre></td><td><blockquote>q</blockquote><blockquote><blockquote><p>r</p></blockquote></blockquote></td></tr></table><blockquote>после</blockquote><pre>k</pre>',
+    '<h2>до</h2><table><tr><td><p>A</p><p>B</p></td><td><p>x<br>y</p></td><td><p>q</p><p>r</p></td></tr></table><blockquote>после</blockquote><pre>k</pre>',
+  ],
+  [
+    'P13',
+    'вложенная таблица -> строки текста',
+    '<table><tr><td><table><tr><td>a</td><td>b</td></tr><tr><td><table><tr><td>c</td></tr></table></td></tr></table></td><td>z</td></tr></table><p>хвост</p>',
+    '<table><tr><td><p>a\tb</p><p>c</p></td><td>z</td></tr></table><p>хвост</p>',
+  ],
+  [
+    'P14',
+    'скрытая строка выравнивания Excel',
+    "<table><tr><td>a</td></tr><![if supportMisalignedColumns]><tr height=0 style='display:none'><td width=87 style='width:65pt'></td></tr><![endif]></table>",
+    '<table><tr><td>a</td></tr></table>',
+  ],
+  [
+    'P15',
+    'mso-ignore:colspan не объединение',
+    "<table><tr><td colspan=3 style='mso-ignore:colspan'>длинный текст</td><td colspan=2>объединение</td></tr></table>",
+    '<table><tr><td>длинный текст</td><td></td><td></td><td colspan="2">объединение</td></tr></table>',
+  ],
+  [
+    'P16',
+    'фрагмент Word',
+    "<html xmlns:o=\"urn:o\"><head><style>td{}</style></head><body><!--StartFragment--><table class=MsoTableGrid border=1 cellspacing=0 style='border-collapse:collapse;mso-yfti-tbllook:1184'><tr style='mso-yfti-irow:0'><td width=312 valign=top style='width:233.75pt'><p class=MsoNormal><b style='mso-bidi-font-weight:normal'><span lang=RU>Устройство<o:p></o:p></span></b></p></td></tr></table><!--EndFragment--></body></html>",
+    '<html><body><table><tr><td><p><b><span>Устройство</span></b></p></td></tr></table></body></html>',
+  ],
+  [
+    'P17',
+    'фрагмент Excel',
+    "<table border=0 cellpadding=0 width=174 style='border-collapse:collapse'><!--StartFragment--><col width=87 span=2 style='width:65pt'><tr height=20 style='height:15.0pt'><td height=20 class=xl65 width=87 style='height:15.0pt'>Картридж</td><td class=xl65 align=right x:num>12</td></tr><!--EndFragment--></table>",
+    '<table><tr><td>Картридж</td><td>12</td></tr></table>',
   ],
   [
     'P6',
@@ -196,6 +246,13 @@ async function runCases(overrides) {
   for (const [code, name, input, want] of PASTE) {
     const got = pc.cleanPastedHtml(input);
     expect(code, got === want, `${name}: ${JSON.stringify(got)} != ${JSON.stringify(want)}`);
+  }
+  // P15: раскрытие mso-ignore ограничено по числу добавляемых ячеек (T-54-20)
+  {
+    const wide = "<td colspan=101 style='mso-ignore:colspan'>a</td>".repeat(200);
+    const cells = (pc.cleanPastedHtml(`<table><tr>${wide}</tr></table>`).match(/<td\b/g) ?? [])
+      .length;
+    expect('P15', cells <= 1200, `раскрытие mso-ignore не ограничено: ${cells} ячеек`);
   }
   expect(
     'P9',
@@ -493,11 +550,74 @@ const MUTANTS = [
     expect: 'P4',
   },
   {
-    name: 'таблица не разворачивается',
+    name: 'таблицы не очищаются',
     file: PC,
-    from: '  h = tablesToRows(h);\n',
+    from: '  h = cleanTables(h);\n',
     to: '',
+    expect: 'P11',
+  },
+  {
+    name: 'таблица снова разворачивается в абзацы',
+    file: PC,
+    from: '  h = cleanTables(h);\n',
+    to: '  h = tableToRows(h);\n',
     expect: 'P5',
+  },
+  {
+    name: 'span без верхней границы',
+    file: PC,
+    from: 'Math.min(n, MAX_SPAN)',
+    to: 'n',
+    expect: 'P10',
+  },
+  {
+    name: 'span 0 не снимается',
+    file: PC,
+    from: 'n < 1 ? null : ',
+    to: '',
+    expect: 'P10',
+  },
+  {
+    name: 'span ячейки срезается вместе с атрибутами',
+    file: PC,
+    from: "if (tag === 'td' || tag === 'th') {",
+    to: "if (tag === 'xx') {",
+    expect: 'P10',
+  },
+  {
+    name: 'вложенная таблица не разворачивается',
+    file: PC,
+    from: '  t = flattenNested(t);\n',
+    to: '',
+    expect: 'P13',
+  },
+  {
+    name: 'скрытая строка остаётся',
+    file: PC,
+    from: "  t = t.replace(HIDDEN_ROW, '');\n",
+    to: '',
+    expect: 'P14',
+  },
+  {
+    name: 'mso-ignore:colspan остаётся объединением',
+    file: PC,
+    from: '  t = expandIgnoredColspan(t, budget);\n',
+    to: '',
+    expect: 'P15',
+  },
+  {
+    name: 'раскрытие mso-ignore без предела',
+    file: PC,
+    from: ' || extra > budget.left',
+    to: '',
+    expect: 'P15',
+  },
+  {
+    name: 'блоки в ячейке не заменяются',
+    file: PC,
+    from: '  t = blocksToParagraphs(t);\n',
+    to: '',
+    expect: 'P12',
   },
   {
     name: 'списки Word не распознаются',

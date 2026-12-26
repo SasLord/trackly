@@ -4,7 +4,8 @@
 //   [F1] shouldAcceptDroppedFiles: внешний файл принимается, внутреннее перетаскивание нет;
 //   [F2] shouldAcceptPastedFiles: скриншот принимается, копия картинки из редактора (data-pm-slice +
 //        data-attachment-id) нет, срез чужого ProseMirror с настоящим файлом — да (WR-07),
-//        один data-attachment-id маркером не считается, чужой <img src=https> принимается;
+//        один data-attachment-id маркером не считается, чужой <img src=https> принимается,
+//        HTML с таблицей (Excel кладёт рядом картинку) не принимается (Phase 54);
 //   [F3] isInternalDrag: null, объект без совпадения, объект внутри .ProseMirror;
 //   [F4] текстовый разбор DropOverlay.svelte и Composer.svelte: проводка политики.
 // Ограничение: поведение WebView2 на Windows гейт не проверяет (подтверждает человек, план 49-28).
@@ -97,6 +98,25 @@ async function runCases(overrides) {
     true,
   );
 
+  eq(
+    'F2',
+    'таблица Excel с картинкой рядом',
+    m.shouldAcceptPastedFiles({ fileCount: 1, html: '<html><table border=0><tr></tr></table>' }),
+    false,
+  );
+  eq(
+    'F2',
+    'таблица в другом регистре',
+    m.shouldAcceptPastedFiles({ fileCount: 1, html: '<TABLE>\n<TR></TR></TABLE>' }),
+    false,
+  );
+  eq(
+    'F2',
+    'тег с похожим именем не таблица',
+    m.shouldAcceptPastedFiles({ fileCount: 1, html: '<tableau-viz></tableau-viz>' }),
+    true,
+  );
+
   eq('F3', 'null', m.isInternalDrag(null), false);
   eq('F3', 'не Element', m.isInternalDrag('x'), false);
   eq('F3', 'вне редактора', m.isInternalDrag({ closest: () => null }), false);
@@ -122,6 +142,7 @@ const POLM = (name, from, to, expect) => ({ name, file: REL, from, to, expect })
 const MUTANTS = [
   POLM('drop всегда принимает', 'if (args.internalDrag) return false;', '', 'F1'),
   POLM('paste без проверки html', 'return !isOwnImageCopy(args.html);', 'return true;', 'F2'),
+  POLM('таблица принимается как файл', 'if (TABLE_HTML.test(args.html)) return false;', '', 'F2'),
   POLM(
     'маркером считается data-attachment-id',
     '  return isInternalPaste(html) && /\\bdata-attachment-id=/u.test(html);',
