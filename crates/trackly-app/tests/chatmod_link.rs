@@ -415,6 +415,7 @@ fn body_for(route: &str, conv: i64, user: i64) -> Value {
         "chatmod_conversation_open"
         | "chatmod_history"
         | "chatmod_room_archive"
+        | "chatmod_room_open_to_all"
         | "chatmod_room_unarchive" => json!({ "conversationId": conv }),
         "chatmod_file_download_log" => {
             json!({ "conversationId": conv, "messageId": 1, "attachmentId": 1 })

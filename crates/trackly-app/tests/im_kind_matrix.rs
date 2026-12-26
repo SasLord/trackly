@@ -73,6 +73,8 @@ enum Op {
     ModAuthorAssign,
     ModRoomArchive,
     ModRoomUnarchive,
+    OpenToAll,
+    ModRoomOpenToAll,
 }
 
 const MESSAGE_OPS: &[Op] = &[
@@ -109,6 +111,7 @@ const ROSTER_OPS: &[Op] = &[
     Op::Return,
     Op::TransferAuthor,
     Op::MembersList,
+    Op::OpenToAll,
 ];
 const MODERATION_OPS: &[Op] = &[
     Op::ModConversationsList,
@@ -126,6 +129,7 @@ const MODERATION_OPS: &[Op] = &[
     Op::ModAuthorAssign,
     Op::ModRoomArchive,
     Op::ModRoomUnarchive,
+    Op::ModRoomOpenToAll,
 ];
 
 fn all_ops() -> Vec<Op> {
@@ -175,6 +179,8 @@ fn route(op: Op) -> &'static str {
         Op::ModAuthorAssign => "chatmod_author_assign",
         Op::ModRoomArchive => "chatmod_room_archive",
         Op::ModRoomUnarchive => "chatmod_room_unarchive",
+        Op::OpenToAll => "im_room_open_to_all",
+        Op::ModRoomOpenToAll => "chatmod_room_open_to_all",
     }
 }
 
@@ -212,6 +218,7 @@ enum Out {
     Validation,
     Forbidden,
     NotFound,
+    Conflict,
 }
 
 /// Ожидание ячейки для имеющего доступ (для расследования - Администратор в режиме).
@@ -230,6 +237,8 @@ fn everyone_cell(op: Op) -> Out {
     match op {
         // D-06, D-07: состав вычисляется.
         Op::MembersAdd | Op::MemberRemove | Op::Hide => Out::Validation,
+        // D-04: обратного перехода и повторного открытия нет.
+        Op::OpenToAll | Op::ModRoomOpenToAll => Out::Conflict,
         Op::Send
         | Op::SendMention
         | Op::SendMentionAll
@@ -318,6 +327,7 @@ fn dialog_cell(op: Op) -> Out {
         Op::Return => Out::NotFound,
         Op::ModRoomsList => Out::Absent,
         Op::ModAuthorAssign | Op::ModRoomArchive | Op::ModRoomUnarchive => Out::Validation,
+        Op::OpenToAll | Op::ModRoomOpenToAll => Out::Validation,
     }
 }
 
@@ -345,7 +355,9 @@ fn room_cell(op: Op) -> Out {
         | Op::MembersAdd
         | Op::MemberRemove
         | Op::Leave
-        | Op::TransferAuthor => Out::Ok,
+        | Op::TransferAuthor
+        | Op::OpenToAll
+        | Op::ModRoomOpenToAll => Out::Ok,
         Op::Return => Out::NotFound,
         Op::DraftList | Op::ReactionsUnread | Op::List | Op::Sync | Op::Search => Out::Present,
         Op::ModConversationOpen
@@ -387,9 +399,12 @@ fn request_cell(op: Op) -> Out {
         // A1/A2: допущение до Фазы 56 - в списках, sync и поиске беседы заявки нет.
         Op::ReactionsUnread | Op::List | Op::Sync | Op::Search => Out::Absent,
         // Операции комнаты: имеющему доступ - явный отказ.
-        Op::MembersAdd | Op::MemberRemove | Op::Leave | Op::TransferAuthor | Op::MembersList => {
-            Out::Validation
-        }
+        Op::MembersAdd
+        | Op::MemberRemove
+        | Op::Leave
+        | Op::TransferAuthor
+        | Op::MembersList
+        | Op::OpenToAll => Out::Validation,
         // A1/A2: допущение до Фазы 56 - расследование и управление комнатами не видят заявок.
         Op::ModConversationOpen
         | Op::ModHistory
@@ -401,7 +416,8 @@ fn request_cell(op: Op) -> Out {
         | Op::ModDeletedShow
         | Op::ModAuthorAssign
         | Op::ModRoomArchive
-        | Op::ModRoomUnarchive => Out::NotFound,
+        | Op::ModRoomUnarchive
+        | Op::ModRoomOpenToAll => Out::NotFound,
         Op::ModConversationsList | Op::ModDeletedList | Op::ModPeopleSearch | Op::ModRoomsList => {
             Out::Absent
         }
@@ -445,7 +461,9 @@ fn announcement_cell(op: Op) -> Out {
         | Op::ModDeletedShow
         | Op::ModAuthorAssign
         | Op::ModRoomArchive
-        | Op::ModRoomUnarchive => Out::NotFound,
+        | Op::ModRoomUnarchive
+        | Op::OpenToAll
+        | Op::ModRoomOpenToAll => Out::NotFound,
         Op::DraftList
         | Op::ReactionsUnread
         | Op::List
@@ -485,7 +503,8 @@ fn outsider_cell(op: Op) -> Out {
         | Op::MemberRemove
         | Op::Leave
         | Op::Return
-        | Op::TransferAuthor => Out::NotFound,
+        | Op::TransferAuthor
+        | Op::OpenToAll => Out::NotFound,
         Op::DraftList | Op::ReactionsUnread | Op::List | Op::Sync | Op::Search => Out::Absent,
         Op::ModConversationsList
         | Op::ModConversationOpen
@@ -501,7 +520,8 @@ fn outsider_cell(op: Op) -> Out {
         | Op::ModPeopleSearch
         | Op::ModAuthorAssign
         | Op::ModRoomArchive
-        | Op::ModRoomUnarchive => Out::Forbidden,
+        | Op::ModRoomUnarchive
+        | Op::ModRoomOpenToAll => Out::Forbidden,
     }
 }
 
@@ -719,6 +739,7 @@ fn classify(op: Op, conv: i64, peer: i64, st: StatusCode, body: &Value) -> Out {
         StatusCode::BAD_REQUEST => return Out::Validation,
         StatusCode::FORBIDDEN => return Out::Forbidden,
         StatusCode::NOT_FOUND => return Out::NotFound,
+        StatusCode::CONFLICT => return Out::Conflict,
         StatusCode::OK => {}
         other => panic!("{op:?}: неожиданный статус {other}: {body}"),
     }
@@ -783,7 +804,9 @@ fn classify(op: Op, conv: i64, peer: i64, st: StatusCode, body: &Value) -> Out {
         | Op::ModDeletedShow
         | Op::ModAuthorAssign
         | Op::ModRoomArchive
-        | Op::ModRoomUnarchive => Out::Ok,
+        | Op::ModRoomUnarchive
+        | Op::OpenToAll
+        | Op::ModRoomOpenToAll => Out::Ok,
     }
 }
 
@@ -944,7 +967,9 @@ async fn cell(
         | Op::ModConversationOpen
         | Op::ModHistory
         | Op::ModRoomArchive
-        | Op::ModRoomUnarchive => by_conv,
+        | Op::ModRoomUnarchive
+        | Op::OpenToAll
+        | Op::ModRoomOpenToAll => by_conv,
         Op::MessageInfo
         | Op::Delete
         | Op::MessagePin

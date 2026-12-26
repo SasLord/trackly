@@ -6649,6 +6649,7 @@ fn employee_ui_commands() -> Vec<(&'static str, serde_json::Value)> {
             "im_room_create",
             json!({ "title": "Отдел закупок", "memberUserIds": [] }),
         ),
+        ("im_room_open_to_all", json!({ "conversationId": 999999 })),
         ("im_room_return", json!({ "conversationId": 999999 })),
         ("im_search", json!({ "query": "тонер" })),
         (
@@ -8219,6 +8220,16 @@ async fn chatmod_room_archive_role_matrix() {
     )
     .await
     .expect("chatmod_room_archive_role_matrix exceeded 60s");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn chatmod_room_open_to_all_role_matrix() {
+    tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        chatmod_rooms_role_matrix("chatmod_room_open_to_all"),
+    )
+    .await
+    .expect("room_open_to_all role matrix exceeded 60s");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

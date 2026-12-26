@@ -106,9 +106,14 @@ const VERDICTS_MOD: &[(&str, bool, &str)] = &[
         true,
         "возврат комнаты из архива (с Автором или без): сигнал im_changed активным членам после коммита; режим не нужен (D-17)",
     ),
+    (
+        "room_open_to_all",
+        true,
+        "открытие комнаты для всех: смена вида и системная строка, сигнал im_changed всем получившим доступ после коммита; режим не нужен",
+    ),
 ];
 /// Сколько функций модерации публикуют; поднимается планами 07 и 17.
-const PUBLISHING_MOD: usize = 5;
+const PUBLISHING_MOD: usize = 6;
 const REPO: &str = "../trackly-infra/src/repos/im_sqlite.rs";
 
 /// Функция -> (публикует `im_changed` после писателя, причина).
@@ -142,6 +147,11 @@ const VERDICTS: &[(&str, bool, &str)] = &[
         "room_return",
         true,
         "возврат в комнату «для всех»: сигнал im_state_changed scope=list самому пользователю, только если он выходил",
+    ),
+    (
+        "room_open_to_all",
+        true,
+        "открытие комнаты для всех: смена вида и системная строка, сигнал получившим доступ",
     ),
     (
         "transfer_author",
@@ -240,6 +250,8 @@ const OPS_MUTATORS: &[&str] = &[
     "remove_member_on",
     "leave_on",
     "return_to_room_on",
+    "open_room_to_all_on",
+    "open_room_to_all_as_admin_on",
     "transfer_author_on",
     "add_one_member_on",
     "assign_author_on",
@@ -276,6 +288,7 @@ const OPS_CALL_SITES: &[(&str, &str)] = &[
     ("trackly-app/src/services/im_service.rs", "member_remove"),
     ("trackly-app/src/services/im_service.rs", "leave"),
     ("trackly-app/src/services/im_service.rs", "room_return"),
+    ("trackly-app/src/services/im_service.rs", "room_open_to_all"),
     ("trackly-app/src/services/im_service.rs", "transfer_author"),
     ("trackly-app/src/services/im_service.rs", "mark_read"),
     // draft_put вызывает две мутации (upsert_draft_on и delete_draft_on): по записи на вызов.
@@ -320,6 +333,10 @@ const OPS_CALL_SITES: &[(&str, &str)] = &[
     (
         "trackly-app/src/services/im_moderation_service.rs",
         "room_unarchive",
+    ),
+    (
+        "trackly-app/src/services/im_moderation_service.rs",
+        "room_open_to_all",
     ),
     ("trackly-app/src/services/auth.rs", "update_user"),
     ("trackly-app/src/services/auth.rs", "delete_user"),
@@ -970,7 +987,7 @@ fn gate_changed_inventory_is_not_vacuous() {
         }
     }
     assert_eq!(owners.len(), VERDICTS.len(), "{owners:?}");
-    assert_eq!(VERDICTS.iter().filter(|(_, p, _)| *p).count(), 19);
+    assert_eq!(VERDICTS.iter().filter(|(_, p, _)| *p).count(), 20);
     assert!(VERDICTS.iter().all(|(_, _, why)| !why.trim().is_empty()));
 }
 

@@ -230,6 +230,7 @@ async fn chatmod_mode_log_groups_actor_and_conversation_filters() {
         ("message_purge", Some(dlg)),
         ("author_assign", Some(room)),
         ("room_archive", Some(room)),
+        ("room_open_to_all", Some(room)),
         ("mode_off", None),
     ]
     .into_iter()
@@ -260,15 +261,15 @@ async fn chatmod_mode_log_groups_actor_and_conversation_filters() {
     assert_eq!(m, ["mode_off", "mode_on"]);
     assert_eq!(acts(&log(&env, g("views")).await).len(), 4);
     assert_eq!(acts(&log(&env, g("deletions")).await).len(), 2);
-    assert_eq!(acts(&log(&env, g("rooms")).await).len(), 2);
-    assert_eq!(acts(&log(&env, g("all")).await).len(), 10);
+    assert_eq!(acts(&log(&env, g("rooms")).await).len(), 3);
+    assert_eq!(acts(&log(&env, g("all")).await).len(), 11);
     let (st, _) = post(ctx, "chatmod_log_list", &env.admin_cookie, g("nope")).await;
     assert!(st.is_client_error(), "неизвестная группа");
 
     // «Кто».
     assert_eq!(
         acts(&log(&env, json!({ "actorUserId": a })).await).len(),
-        10
+        11
     );
     assert_eq!(
         acts(&log(&env, json!({ "actorUserId": petrov })).await).len(),
@@ -277,7 +278,7 @@ async fn chatmod_mode_log_groups_actor_and_conversation_filters() {
 
     // «Беседа»: по названию комнаты, по ФИО участника диалога; не по текстам.
     let by_room = log(&env, json!({ "conversationQuery": "образцовая" })).await;
-    assert_eq!(acts(&by_room).len(), 5);
+    assert_eq!(acts(&by_room).len(), 6);
     let titles: Vec<&str> = by_room["rows"]
         .as_array()
         .unwrap()
@@ -286,7 +287,7 @@ async fn chatmod_mode_log_groups_actor_and_conversation_filters() {
         .collect();
     assert!(titles.iter().all(|t| *t == "Образцовая комната"));
     let by_person = log(&env, json!({ "conversationQuery": "СИДОРОВ" })).await;
-    assert_eq!(acts(&by_person).len(), 8, "комната и диалог с Сидоровым");
+    assert_eq!(acts(&by_person).len(), 9, "комната и диалог с Сидоровым");
     let dialog_row = by_person["rows"]
         .as_array()
         .unwrap()
@@ -701,7 +702,8 @@ async fn moderation_answers(
             t.conv,
         ),
         ("chatmod_room_archive", conv.clone(), t.conv),
-        ("chatmod_room_unarchive", conv, t.conv),
+        ("chatmod_room_unarchive", conv.clone(), t.conv),
+        ("chatmod_room_open_to_all", conv, t.conv),
         (
             "chatmod_people_search",
             json!({ "conversationId": t.conv, "query": "" }),

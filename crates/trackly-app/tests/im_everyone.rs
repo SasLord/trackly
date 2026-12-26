@@ -16,8 +16,8 @@ mod attachments_support;
 mod im_support;
 use im_support::http::{post, set_joined};
 use im_support::{
-    build_ctx, cookie, create_request_conversation, drain, ident, seed_everyone, seed_room,
-    seed_user, system_messages,
+    build_ctx, cookie, create_conversation, create_request_conversation, drain, ident,
+    seed_everyone, seed_room, seed_user, system_messages,
 };
 
 struct World {
@@ -1233,4 +1233,59 @@ async fn everyone_open_is_allowed_to_author_and_admin_member_only() {
     let (st, r) = open_to_all(&w, &ck_admin, room).await;
     assert_eq!(st, StatusCode::OK, "{r}");
     assert_eq!(r["kind"], json!("everyone"), "{r}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn everyone_open_from_moderation_needs_no_membership_and_is_journaled() {
+    let w = world().await;
+    let admin = seed_user(&w.ctx, "ev_adm", "Админов А.А.", "admin").await;
+    let ck_admin = cookie(&w.ctx, admin, Role::Admin).await;
+    let manager = seed_user(&w.ctx, "ev_mgr", "Менеджеров М.М.", "manager").await;
+    let ck_mgr = cookie(&w.ctx, manager, Role::Manager).await;
+    let room = seed_room(&w.ctx, w.a, "Обычная", &[w.b]).await;
+    let body = json!({ "conversationId": room });
+    for ck in [&ck_mgr, &w.ck_a] {
+        let (st, r) = post(&w.ctx, "chatmod_room_open_to_all", ck, body.clone()).await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "{r}");
+    }
+    let r = ok(&w, "chatmod_room_open_to_all", &ck_admin, body.clone()).await;
+    assert_eq!(r["changed"], json!(true), "{r}");
+    assert_eq!(
+        one(
+            &w,
+            "SELECT COUNT(*) FROM im_moderation_log \
+             WHERE action = 'room_open_to_all' AND conversation_id = ?1",
+            room
+        ),
+        1
+    );
+    assert_eq!(
+        summary_of(&w, &ck_mgr, room).await["kind"],
+        json!("everyone")
+    );
+    assert_eq!(role_of(&w, room, w.a).0, "creator");
+    let (st, r) = post(&w.ctx, "chatmod_room_open_to_all", &ck_admin, body).await;
+    assert_eq!(st, StatusCode::CONFLICT, "{r}");
+}
+
+/// D-03: системная учётная запись во «всех» не входит и роль Автора не держит.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn everyone_open_hands_the_role_from_the_system_author() {
+    let w = world().await;
+    let admin = seed_user(&w.ctx, "ev_adm", "Админов А.А.", "admin").await;
+    let ck_admin = cookie(&w.ctx, admin, Role::Admin).await;
+    let sys = system_id(&w).await;
+    // Десктоп создаёт комнаты под системной записью; серверный посев её не принимает.
+    let room = create_conversation(&w.ctx, sys, "room", Some("Служебная"), &[w.b])
+        .await
+        .expect("комната");
+    ok(
+        &w,
+        "chatmod_room_open_to_all",
+        &ck_admin,
+        json!({ "conversationId": room }),
+    )
+    .await;
+    assert_eq!(role_of(&w, room, sys).0, "member");
+    assert_eq!(role_of(&w, room, w.b).0, "creator");
 }

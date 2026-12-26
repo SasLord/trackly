@@ -27,6 +27,7 @@ const CALLER_FNS: &[&str] = &[
     "member_remove",
     "leave",
     "room_return",
+    "room_open_to_all",
     "transfer_author",
     "members_list",
     "pin",
@@ -53,8 +54,8 @@ const CALLER_FNS: &[&str] = &[
     "hide",
     "mute",
 ];
-const TOTAL: usize = 35;
-const CHECKED: usize = 34;
+const TOTAL: usize = 36;
+const CHECKED: usize = 35;
 /// (функция, причина): освобождение действительно, только пока тело вызывает `delegate(`.
 const EXEMPT: &[(&str, &str, &str)] = &[("send", "делегирует в send_request", "send_request(")];
 
@@ -79,9 +80,10 @@ const CALLER_FNS_MOD: &[&str] = &[
     "author_assign",
     "room_archive",
     "room_unarchive",
+    "room_open_to_all",
 ];
-const TOTAL_MOD: usize = 20;
-const CHECKED_MOD: usize = 19;
+const TOTAL_MOD: usize = 21;
+const CHECKED_MOD: usize = 20;
 /// (функция, причина, делегат): системные функции без caller сюда не входят — у них нет `caller`.
 /// Закрытие режима по таймауту/выходу/рестарту (close_key, sweep, close_link_modes, restore_unpaired) — системный
 /// вызов без caller; вердикт «публикация false» записывается в im_changed_gate (VERDICTS_MOD).

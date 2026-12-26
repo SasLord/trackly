@@ -682,6 +682,7 @@ const MULTI_WRITES: &[MultiWrite] = &[
     identity("tauri_cmds/chat_moderation.rs", "chatmod_mode_set"),
     identity("tauri_cmds/chat_moderation.rs", "chatmod_revisions"),
     identity("tauri_cmds/chat_moderation.rs", "chatmod_room_archive"),
+    identity("tauri_cmds/chat_moderation.rs", "chatmod_room_open_to_all"),
     identity("tauri_cmds/chat_moderation.rs", "chatmod_room_unarchive"),
     identity("tauri_cmds/devices.rs", "devices_bulk_create"),
     identity("tauri_cmds/devices.rs", "devices_create"),

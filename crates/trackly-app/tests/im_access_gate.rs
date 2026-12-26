@@ -25,6 +25,12 @@ const IM_ACCESS: &str = "infra/repos/im_access.rs";
 /// проверка членства ЦЕЛИ операции, а не доступа вызывающего.
 const INVENTORY: &[(&str, &str, usize, &str)] = &[
     (
+        IM_OPS,
+        "open_to_all_core_on",
+        1,
+        "«Открыть для всех»: есть ли строка личного состояния; доступ уже проверен вызывающей операцией",
+    ),
+    (
         IM_ACCESS,
         "access_on",
         1,
