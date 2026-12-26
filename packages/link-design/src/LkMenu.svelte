@@ -13,6 +13,8 @@
     danger?: boolean;
     separatorBefore?: boolean;
     disabled?: boolean;
+    /** Подсказка пункта, например причина, по которой он неактивен. */
+    title?: string;
     /** Размер шрифта пункта (токен), например список заголовков показывает их своим размером. */
     fontSize?: string;
     /** Жирность и высота строки пункта (заголовки показываются как в поле и ленте). */
@@ -147,6 +149,7 @@
       class:danger={it.danger}
       role="menuitem"
       disabled={it.disabled}
+      title={it.title}
       style:font-size={it.fontSize}
       style:font-weight={it.fontWeight}
       style:line-height={it.lineHeight}

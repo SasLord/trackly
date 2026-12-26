@@ -13,12 +13,14 @@
     OVERFLOW_WIDTH,
     type ToolbarButtonDef,
   } from '../policies/toolbarModel';
+  import TableGridPicker from './TableGridPicker.svelte';
   import { PRESSABLE, readToolbarState, runToolbarCommand } from './toolbarCommands';
 
   // Панель «Aa» (UI-SPEC §9.2, RTE-01..03): четыре группы кнопок над полем. Выпадающие списки
   // («Обычный текст», «Выравнивание», «Ещё») открывает LkMenu: это собственное меню ДС Link
   // (кастомный список, не нативный select); Dropdown из kit завязан на токены --tr-* и в острове
   // Link не стилизуется. Лента уже OVERFLOW_WIDTH (560px): группы 3 и 4 уходят в «Ещё».
+  // «Таблица» открывает не меню, а сетку выбора размера (TableGridPicker).
   // `rev` растёт с каждой транзакцией редактора: по нему пересчитывается нажатость кнопок.
   let {
     editor,
@@ -40,6 +42,8 @@
     anchor: HTMLElement;
   }
   let menu = $state<MenuState | null>(null);
+  /** Кнопка, у которой открыта сетка таблицы («Таблица» или «Ещё»). */
+  let gridAnchor = $state<HTMLElement | null>(null);
 
   const layout = $derived(overflowGroups(width));
   const st = $derived.by(() => {
@@ -75,6 +79,8 @@
         ? {
             id: o.id,
             label: o.label,
+            disabled: st.disabled[o.id] === true,
+            title: st.reason[o.id],
             fontSize: `var(--lk-h${o.level}-fs)`,
             fontWeight: '600',
             lineHeight: `var(--lk-h${o.level}-lh)`,
@@ -102,8 +108,9 @@
         }
         items.push({
           id: b.id,
-          label: b.label,
+          label: b.id === 'table' ? `${b.label}…` : b.label,
           disabled: st.disabled[b.id] === true,
+          title: st.reason[b.id],
           separatorBefore: first && items.length > 0,
         });
         first = false;
@@ -126,6 +133,13 @@
   );
 
   function click(b: ToolbarButtonDef, e: MouseEvent): void {
+    // Кнопка с причиной неактивна через aria-disabled: щелчок до неё доходит.
+    if (st.disabled[b.id] === true) return;
+    if (b.id === 'table') {
+      if (gridAnchor) closeGrid();
+      else gridAnchor = e.currentTarget as HTMLElement;
+      return;
+    }
     if (b.menu) {
       menu = { kind: b.id === 'style' ? 'style' : 'align', anchor: e.currentTarget as HTMLElement };
       return;
@@ -134,9 +148,26 @@
   }
 
   function pick(id: string): void {
+    const anchor = menu?.anchor;
     menu = null;
+    if (st.disabled[id] === true) return;
+    if (id === 'table') {
+      // Сначала закрывается меню и возвращает фокус, потом сетка забирает его себе.
+      void tick().then(() => (gridAnchor = anchor ?? null));
+      return;
+    }
     // Меню возвращает фокус на кнопку при закрытии: команда с фокусом в поле идёт после этого.
     void tick().then(() => runToolbarCommand(editor, id, onLink));
+  }
+
+  function closeGrid(): void {
+    gridAnchor = null;
+    editor?.commands.focus();
+  }
+
+  function insertTable(size: { cols: number; rows: number }): void {
+    gridAnchor = null;
+    void tick().then(() => editor?.chain().focus().insertChatTable(size).run());
   }
 
   function keep(e: MouseEvent): void {
@@ -189,13 +220,15 @@
         <button
           type="button"
           class="tb"
-          class:on={isOn(b)}
+          class:on={isOn(b) || (b.id === 'table' && gridAnchor !== null)}
           class:wide={b.id === 'style'}
           aria-pressed={PRESSABLE.has(b.id) ? isOn(b) : undefined}
-          aria-haspopup={b.menu ? 'menu' : undefined}
-          title={b.title}
+          aria-haspopup={b.id === 'table' ? 'dialog' : b.menu ? 'menu' : undefined}
+          aria-expanded={b.id === 'table' ? gridAnchor !== null : undefined}
+          aria-disabled={st.reason[b.id] ? true : undefined}
+          title={st.reason[b.id] ?? b.title}
           aria-label={b.label}
-          disabled={st.disabled[b.id] === true}
+          disabled={st.disabled[b.id] === true && !st.reason[b.id]}
           onmousedown={keep}
           onclick={(e) => click(b, e)}
         >
@@ -223,7 +256,11 @@
         aria-label="Ещё"
         aria-haspopup="menu"
         onmousedown={keep}
-        onclick={(e) => (menu = { kind: 'more', anchor: e.currentTarget as HTMLElement })}
+        onclick={(e) => {
+          // «Ещё» — якорь сетки из узкой ленты: щелчок по нему сетку закрывает.
+          gridAnchor = null;
+          menu = { kind: 'more', anchor: e.currentTarget as HTMLElement };
+        }}
       >
         <Icon name="more" size={18} />
       </button>
@@ -237,6 +274,14 @@
     label={menuLabel}
     onselect={pick}
     onclose={() => (menu = null)}
+  />
+{/if}
+{#if gridAnchor}
+  <TableGridPicker
+    anchor={gridAnchor}
+    usedCells={st.tableCells}
+    onpick={insertTable}
+    onclose={closeGrid}
   />
 {/if}
 
@@ -290,7 +335,7 @@
     padding: 0 var(--lk-space-2);
   }
 
-  .tb:hover:not(:disabled) {
+  .tb:hover:not(:disabled, [aria-disabled='true']) {
     background: var(--lk-sunken);
     color: var(--lk-text);
   }
@@ -305,7 +350,8 @@
     box-shadow: inset 0 0 0 2px var(--lk-focus);
   }
 
-  .tb:disabled {
+  .tb:disabled,
+  .tb[aria-disabled='true'] {
     opacity: 0.45;
     cursor: not-allowed;
   }
