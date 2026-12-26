@@ -145,6 +145,11 @@ path = "tests/stand_ui_move.rs"
 name = "stand_moderation"
 path = "tests/stand_moderation.rs"
 
+# Стенд «Нет доступа» чата заявки (фаза 55, план 10); только вручную: #[ignore].
+[[test]]
+name = "stand_chat_access"
+path = "tests/stand_chat_access.rs"
+
 # Нагрузочный тест D-24 (300 WS-клиентов, 50 000 сообщений); только вручную: #[ignore].
 [[test]]
 name = "chatmod_load"
