@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 
 use trackly_app::context::AppCtx;
 use trackly_app::services::attachment_service::{Intent, ParentRef};
+use trackly_app::services::im_hub::ImSignal;
 use trackly_core::auth::Role;
 use trackly_core::domain::attachments::ParentKind;
 use trackly_infra::error_conversions::map_rusqlite;
@@ -13,7 +14,10 @@ use trackly_infra::error_conversions::map_rusqlite;
 mod attachments_support;
 mod im_support;
 use im_support::http::post;
-use im_support::{build_ctx, cookie, ident, seed_everyone, seed_user};
+use im_support::{
+    build_ctx, cookie, create_request_conversation, drain, ident, seed_everyone, seed_room,
+    seed_user, system_messages,
+};
 
 struct World {
     ctx: AppCtx,
@@ -532,4 +536,234 @@ async fn everyone_overview_lists_only_own_exited_rooms_by_activity() {
     assert_eq!(left_ids(&none), Vec::<i64>::new(), "{none}");
     let other = overview(&w, &w.ck_a, None).await;
     assert_eq!(left_ids(&other), Vec::<i64>::new(), "{other}");
+}
+
+// ---------------------------------------------------------------------------
+// 55.1-06: выход и возврат (D-05, D-17).
+// ---------------------------------------------------------------------------
+
+/// Личное состояние строки: курсор, выход по `hidden`, `left_at`.
+async fn state(w: &World, conv: i64, id: i64) -> (i64, bool, bool) {
+    w.ctx
+        .readers
+        .acquire()
+        .query_row(
+            "SELECT last_read_seq, hidden_at_utc IS NOT NULL, left_at_utc IS NOT NULL \
+             FROM im_members WHERE conversation_id = ?1 AND user_id = ?2",
+            [conv, id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .expect("строка участника")
+}
+
+async fn count(w: &World, text: &str, conv: i64, id: i64) -> i64 {
+    w.ctx
+        .readers
+        .acquire()
+        .query_row(text, [conv, id], |r| r.get(0))
+        .expect("count")
+}
+
+const PINS: &str = "SELECT COUNT(*) FROM im_pins WHERE conversation_id = ?1 AND user_id = ?2";
+const DRAFTS: &str = "SELECT COUNT(*) FROM im_drafts WHERE conversation_id = ?1 AND user_id = ?2";
+const MENTION_ROWS: &str =
+    "SELECT COUNT(*) FROM im_mention_unread WHERE conversation_id = ?1 AND user_id = ?2";
+
+fn list_signal(conv: i64) -> ImSignal {
+    ImSignal::StateChanged {
+        conversation_id: Some(conv),
+        scope: "list".to_string(),
+    }
+}
+
+fn mention_of(id: i64) -> Value {
+    json!({"type": "mention", "attrs": {"kind": "user", "userId": id, "label": "кто-то"}})
+}
+
+async fn leave(w: &World, ck: &str) -> Value {
+    ok(w, "im_leave", ck, json!({ "conversationId": w.conv })).await
+}
+
+async fn come_back(w: &World, ck: &str) -> Value {
+    ok(w, "im_room_return", ck, json!({ "conversationId": w.conv })).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn everyone_exit_removes_room_and_silences_it() {
+    let w = world().await;
+    let m = send(&w, &w.ck_a, "ev-0601", "до выхода").await;
+    let cid = json!({ "conversationId": w.conv });
+    ok(
+        &w,
+        "im_pin",
+        &w.ck_b,
+        json!({ "conversationId": w.conv, "pinned": true }),
+    )
+    .await;
+    ok(
+        &w,
+        "im_draft_put",
+        &w.ck_b,
+        json!({ "conversationId": w.conv, "body": "черновик" }),
+    )
+    .await;
+    assert_eq!(count(&w, PINS, w.conv, w.b).await, 1);
+    assert_eq!(count(&w, DRAFTS, w.conv, w.b).await, 1);
+    let lines = system_messages(&w.ctx, w.conv).await;
+    // Второй сеанс вышедшего.
+    let mut second = w.ctx.im_hub.subscribe(w.b);
+
+    let conv = leave(&w, &w.ck_b).await;
+    assert_eq!(conv["readOnlyReason"], json!("left"), "{conv}");
+    assert!(
+        drain(&mut second).contains(&list_signal(w.conv)),
+        "вышедшему не ушёл сигнал списка"
+    );
+    assert!(summary(&w, &w.ck_b).await.is_none());
+    let sync = ok(&w, "im_sync", &w.ck_b, json!({ "cursors": [] })).await;
+    assert_eq!(sync["conversations"], json!([]), "{sync}");
+    assert!(!found(&w, &w.ck_b, "выхода").await);
+    assert_eq!(count(&w, PINS, w.conv, w.b).await, 0);
+    assert_eq!(count(&w, DRAFTS, w.conv, w.b).await, 0);
+    assert!(!state(&w, w.conv, w.b).await.2, "left_at_utc не ставится");
+    assert_eq!(system_messages(&w.ctx, w.conv).await, lines);
+
+    for (name, body) in [
+        (
+            "im_send",
+            json!({ "conversationId": w.conv, "clientMsgId": "ev-0602", "text": "нет" }),
+        ),
+        (
+            "im_react",
+            json!({ "conversationId": w.conv, "messageId": m["id"], "emoji": "👍", "present": true }),
+        ),
+    ] {
+        let (st, r) = post(&w.ctx, name, &w.ck_b, body).await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "{name}: {r}");
+    }
+    // Упоминание вышедшего принимается, но повода ему не заводит.
+    send_doc(&w, &w.ck_a, "ev-0603", mention_of(w.b), None).await;
+    assert_eq!(drain(&mut second), Vec::<ImSignal>::new());
+    assert_eq!(count(&w, MENTION_ROWS, w.conv, w.b).await, 0);
+
+    let (st, r) = post(&w.ctx, "im_leave", &w.ck_b, cid).await;
+    assert_eq!(st, StatusCode::NOT_FOUND, "{r}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn everyone_return_restores_history_with_zero_counters() {
+    let w = world().await;
+    let mine = send(&w, &w.ck_b, "ev-0701", "мой вопрос").await;
+    ok(
+        &w,
+        "im_react",
+        &w.ck_a,
+        json!({ "conversationId": w.conv, "messageId": mine["id"], "emoji": "👍", "present": true }),
+    )
+    .await;
+    send_doc(&w, &w.ck_a, "ev-0702", mention_of(w.b), None).await;
+    ok(
+        &w,
+        "im_mute",
+        &w.ck_b,
+        json!({ "conversationId": w.conv, "muted": true }),
+    )
+    .await;
+    let before = summary(&w, &w.ck_b).await.expect("комната");
+    assert_eq!(before["unreadReactionCount"], json!(1), "{before}");
+    assert_eq!(before["unreadMentionCount"], json!(1), "{before}");
+
+    leave(&w, &w.ck_b).await;
+    send(&w, &w.ck_a, "ev-0703", "пока вас не было").await;
+    send_doc(&w, &w.ck_a, "ev-0704", mention_of(w.b), mine["id"].as_i64()).await;
+    let mut second = w.ctx.im_hub.subscribe(w.b);
+
+    let back = come_back(&w, &w.ck_b).await;
+    assert!(drain(&mut second).contains(&list_signal(w.conv)));
+    let listed = summary(&w, &w.ck_b).await.expect("снова в списке");
+    for conv in [&back, &listed] {
+        for field in ["unreadCount", "unreadMentionCount", "unreadReactionCount"] {
+            assert_eq!(conv[field], json!(0), "{field}: {conv}");
+        }
+        assert_eq!(conv["muted"], json!(true), "{conv}");
+        assert_eq!(conv["readOnlyReason"], Value::Null, "{conv}");
+    }
+    let h = ok(
+        &w,
+        "im_history",
+        &w.ck_b,
+        json!({ "conversationId": w.conv }),
+    )
+    .await;
+    for t in ["мой вопрос", "пока вас не было"] {
+        assert!(h.to_string().contains(t), "история без {t}: {h}");
+    }
+    send(&w, &w.ck_b, "ev-0705", "вернулся").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn everyone_return_of_present_member_changes_nothing() {
+    let w = world().await;
+    send(&w, &w.ck_a, "ev-0801", "непрочитанное").await;
+    let before = state(&w, w.conv, w.b).await;
+    let mut rx = w.ctx.im_hub.subscribe(w.b);
+    let conv = come_back(&w, &w.ck_b).await;
+    assert_eq!(conv["unreadCount"], json!(1), "{conv}");
+    assert_eq!(state(&w, w.conv, w.b).await, before);
+    assert_eq!(drain(&mut rx), Vec::<ImSignal>::new());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn everyone_return_refuses_other_kinds_and_keeps_rows() {
+    let w = world().await;
+    let room = seed_room(&w.ctx, w.a, "Обычная", &[w.b, w.c]).await;
+    ok(
+        &w,
+        "im_member_remove",
+        &w.ck_a,
+        json!({ "conversationId": room, "userId": w.b }),
+    )
+    .await;
+    let dialog = ok(&w, "im_open_dialog", &w.ck_b, json!({ "peerUserId": w.a })).await["id"]
+        .as_i64()
+        .expect("dialog");
+    let request = create_request_conversation(&w.ctx, 999_999, w.a).await;
+    let removed = state(&w, room, w.b).await;
+    let dialog_state = state(&w, dialog, w.b).await;
+    for conv in [room, dialog, request, 999_999] {
+        let (st, r) = post(
+            &w.ctx,
+            "im_room_return",
+            &w.ck_b,
+            json!({ "conversationId": conv }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::NOT_FOUND, "{conv}: {r}");
+    }
+    assert_eq!(
+        state(&w, room, w.b).await,
+        removed,
+        "исключённый вернул себя"
+    );
+    assert_eq!(state(&w, dialog, w.b).await, dialog_state);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn everyone_blocked_exited_user_stays_exited() {
+    let w = world().await;
+    leave(&w, &w.ck_b).await;
+    send(&w, &w.ck_a, "ev-0901", "после выхода").await;
+    let before = state(&w, w.conv, w.b).await;
+    block(&w, w.b).await;
+    let (st, r) = post(
+        &w.ctx,
+        "im_room_return",
+        &w.ck_b,
+        json!({ "conversationId": w.conv }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED, "{r}");
+    assert_eq!(state(&w, w.conv, w.b).await, before);
+    sql(&w, "UPDATE users SET is_active = 1 WHERE id = ?1", w.b).await;
+    assert_eq!(state(&w, w.conv, w.b).await, before);
 }
