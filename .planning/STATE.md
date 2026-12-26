@@ -9,7 +9,7 @@ progress:
   total_phases: 10
   completed_phases: 1
   total_plans: 26
-  completed_plans: 19
+  completed_plans: 20
   percent: 10
 ---
 
@@ -25,10 +25,10 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 54 (editor-tables) — EXECUTING
-Plan: 7 of 14
+Plan: 8 of 14
 Status: Ready to execute
 Last activity: 2026-12-26
-Progress: [███████░░░] 73%
+Progress: [████████░░] 77%
 
 ### Phase 6 gap-closure decisions (2026-06-15)
 
@@ -1352,6 +1352,7 @@ Recent decisions affecting current work:
 - [Phase 54]: 54-04: пределы таблиц проверяет одна docLimitViolation по всему документу; непомерная сетка не раскладывается через TableMap; RTE-11 и RTE-12 не отмечены (кнопок ещё нет)
 - [Phase 54]: 54-06: апостроф ставится и перед формулой с ведущими пробелами или кавычками; RTE-15 не отмечен; буфер живьём не проверен
 - [Phase 54]: 54-10: таблица при вставке остаётся таблицей; mso-ignore:colspan раскрывается в пустые ячейки; RTE-14 не отмечен (пределы — план 11, живая проверка — план 13)
+- [Phase 54]: 54-14: при склейке сверх пределов таблиц разворачиваются в абзацы только таблицы возвращаемой части; отказ по длине и прочим пределам ведёт себя по-прежнему (одно из тел теряется)
 
 ### Pending Todos
 
@@ -1599,7 +1600,7 @@ Nyquist-покрытия; тройное дублирование предика
 ## Session Continuity
 
 Last session: 2026-12-26
-Stopped at: Completed 54-10-PLAN.md
+Stopped at: Completed 54-14-PLAN.md
 Resume file: .planning/phases/54-editor-tables/54-CONTEXT.md
 
 None
