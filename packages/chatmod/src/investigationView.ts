@@ -2,7 +2,7 @@
 // Без DOM; единственный рантайм-импорт - чистый policies/kinds: модуль грузится гейтом
 // check-chat-moderation в Node, остальные импорты только `import type`; форматирование даты
 // передаётся снаружи.
-import { isRoomLike } from '@trackly/chat/policies/kinds';
+import { isEveryone, isRoomLike } from '@trackly/chat/policies/kinds';
 import type { ModConversationRowDto } from './modApi';
 
 export const PAGE_SIZE = 50;
@@ -25,6 +25,15 @@ export function participantsLabel(list: readonly string[], rest: number): string
   const extra = Math.max(rest, 0) + Math.max(list.length - SHOWN_PARTICIPANTS, 0);
   if (extra > 0) return shown === '' ? `и ещё ${extra}` : `${shown} и ещё ${extra}`;
   return shown === '' ? '—' : shown;
+}
+
+/** Колонка «Участники»: у комнаты «для всех» вместо перечня ФИО - «Все сотрудники · N». */
+export function rowParticipantsLabel(
+  row: Pick<ModConversationRowDto, 'kind' | 'participants' | 'restCount' | 'memberCount'>,
+): string {
+  if (!isEveryone(row.kind)) return participantsLabel(row.participants, row.restCount);
+  const n = row.memberCount;
+  return n === null || n === undefined ? 'Все сотрудники' : `Все сотрудники · ${n}`;
 }
 
 /** Только дата и время последнего сообщения (O-11), «—», если сообщений нет. Текста нет. */

@@ -5,7 +5,7 @@ import type { ModLogRowDto } from './modApi';
 
 export type ActionGroup = 'all' | 'mode' | 'views' | 'deletions' | 'rooms';
 
-/** Единое отображение action -> строка «Действие» (UI-SPEC §6). Ровно 11 значений контракта. */
+/** Единое отображение action -> строка «Действие» (UI-SPEC §6). Ровно 12 значений контракта. */
 export const ACTION_LABELS: Readonly<Record<string, string>> = {
   mode_on: 'Режим расследования включён',
   mode_off: 'Режим расследования выключен',
@@ -18,6 +18,7 @@ export const ACTION_LABELS: Readonly<Record<string, string>> = {
   author_assign: 'Назначен Автор',
   room_archive: 'Комната перенесена в архив',
   room_unarchive: 'Комната возвращена из архива',
+  room_open_to_all: 'Комната открыта для всех',
 };
 
 export const MODE_OFF_AUTO = 'Режим расследования выключен автоматически';

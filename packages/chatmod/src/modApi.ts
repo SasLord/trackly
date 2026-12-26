@@ -92,11 +92,14 @@ export interface ModConversationsListRequest {
 export interface ModConversationRowDto {
   id: number;
   title: string;
+  /** `dialog` | `room` | `everyone` (различать через policies/kinds). */
   kind: string;
   foreign: boolean;
   archived: boolean;
   participants: string[];
   restCount: number;
+  /** Только у вида «для всех»: число сотрудников (participants у него пуст). */
+  memberCount?: number | null;
   lastMessageAtUtc?: number | null;
 }
 
@@ -192,6 +195,8 @@ export interface ModRoomsListRequest {
 export interface ModRoomRowDto {
   conversationId: number;
   title: string;
+  /** `room` | `everyone`. */
+  kind: string;
   authorName?: string | null;
   noAuthor: boolean;
   activeMembers: number;
@@ -245,6 +250,8 @@ export const modApi = {
     apiCall<null>('chatmod_author_assign', { conversationId, authorUserId }),
   roomArchive: (conversationId: number) =>
     apiCall<null>('chatmod_room_archive', { conversationId }),
+  roomOpenToAll: (conversationId: number) =>
+    apiCall<null>('chatmod_room_open_to_all', { conversationId }),
   roomUnarchive: (conversationId: number, authorUserId?: number) =>
     apiCall<null>('chatmod_room_unarchive', {
       conversationId,

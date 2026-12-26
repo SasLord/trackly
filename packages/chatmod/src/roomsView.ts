@@ -1,6 +1,7 @@
 // Чистые функции вкладки «Комнаты» (фаза 52, план 19; ADM-06, D-15, D-16).
 // Без DOM и без рантайм-импортов: модуль грузится гейтом check-chat-moderation в Node (там
-// типы снимает typescript), поэтому здесь только `import type`.
+// типы снимает typescript); единственный рантайм-импорт - чистый policies/kinds.
+import { isEveryone } from '@trackly/chat/policies/kinds';
 import type { ModPersonDto, ModRoomRowDto } from './modApi';
 
 export const PAGE_SIZE = 50;
@@ -13,7 +14,7 @@ export const STATE_FILTERS: { value: RoomStateFilter; label: string }[] = [
   { value: 'archived', label: 'В архиве' },
 ];
 
-export type RoomAction = 'assign' | 'archive' | 'unarchive';
+export type RoomAction = 'assign' | 'archive' | 'openToAll' | 'unarchive';
 
 export interface RoomMenuItem {
   key: RoomAction;
@@ -24,14 +25,18 @@ export interface RoomMenuItem {
 export const ASSIGN_LABEL = 'Назначить Автора';
 export const ARCHIVE_LABEL = 'Архивировать';
 export const UNARCHIVE_LABEL = 'Вернуть из архива';
+export const OPEN_TO_ALL_LABEL = 'Открыть для всех';
 
 /** Пункты меню строки: активная комната и комната в архиве (от режима расследования не зависят). */
-export function menuItemsFor(room: Pick<ModRoomRowDto, 'archived'>): RoomMenuItem[] {
+export function menuItemsFor(room: Pick<ModRoomRowDto, 'archived' | 'kind'>): RoomMenuItem[] {
   if (room.archived) return [{ key: 'unarchive', label: UNARCHIVE_LABEL }];
-  return [
+  const items: RoomMenuItem[] = [
     { key: 'assign', label: ASSIGN_LABEL },
     { key: 'archive', label: ARCHIVE_LABEL, danger: true },
   ];
+  // Комната «для всех» уже открыта; обратного перехода нет (D-04).
+  if (!isEveryone(room.kind)) items.push({ key: 'openToAll', label: OPEN_TO_ALL_LABEL });
+  return items;
 }
 
 /**

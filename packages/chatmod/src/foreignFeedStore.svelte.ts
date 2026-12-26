@@ -87,7 +87,7 @@ export function createForeignFeed() {
     gen += 1;
     state.conversationId = res.conversation.id;
     state.conversation = toConversation(res);
-    state.members = toForeignMembers(res.participants);
+    state.members = toForeignMembers(res.participants, res.conversation.kind);
     state.items = res.messages.map(toImMessage);
     state.hasOlder = res.hasMore;
     state.loadingOlder = false;

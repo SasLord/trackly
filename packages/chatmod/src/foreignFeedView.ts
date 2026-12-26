@@ -6,7 +6,7 @@
 // у удалённого сообщения bodyJson/bodyText несут последний живой снимок, а deleted = true.
 // Клиент поэтому кладёт bodyJson как есть и оставляет deletedBody пустым; MessageGroup в режиме
 // foreign берёт тело удалённого из deletedBody, а при его отсутствии из bodyJson (план 10).
-import { isRoomLike } from '@trackly/chat/policies/kinds';
+import { isEveryone, isRoomLike } from '@trackly/chat/policies/kinds';
 import type { ImConversation, ImMessage, ImMessageInfo } from '@trackly/chat/types';
 import type {
   ChatModMessageDto,
@@ -138,16 +138,23 @@ export function toConversation(res: ModConversationOpenResponse): ImConversation
     peerFullName: null,
     unreadCount: 0,
     memberNames: activeNames(res.participants),
+    // Шапка «Для всех · N сотрудников» берёт число отсюда.
+    memberCount: c.memberCount ?? null,
     pinnedMessage: null,
   };
 }
 
-/** Участники для панели «Участники» (только чтение); ушедшие в неё не попадают. */
+/**
+ * Участники для панели «Участники» (только чтение); ушедшие в неё не попадают. У комнаты «для
+ * всех» выход - личное состояние, а доступ остаётся (UI-SPEC §6): сервер присылает только
+ * имеющих доступ, и все они в составе, включая вышедших.
+ */
 export function toForeignMembers(
   list: readonly ModParticipantDto[],
+  kind = 'room',
 ): { userId: number; fullName: string; role?: string }[] {
   return list
-    .filter((p) => p.active)
+    .filter((p) => isEveryone(kind) || p.active)
     .map((p) => ({ userId: p.userId, fullName: p.name, role: p.role }));
 }
 
