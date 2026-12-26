@@ -11,9 +11,14 @@ use trackly_core::auth::Role;
 use trackly_infra::error_conversions::map_rusqlite;
 use trackly_infra::repos::im_moderation_sqlite::{NewModLogEntry, SqliteImModerationRepository};
 
+mod chat_support;
 mod im_support;
+use chat_support::seed_request;
 use im_support::http::post;
-use im_support::{build_ctx, cookie, create_conversation, seed_user};
+use im_support::{
+    build_ctx, cookie, create_announcement_conversation, create_conversation,
+    create_request_conversation, seed_user,
+};
 
 struct Env {
     ctx: AppCtx,
@@ -568,5 +573,230 @@ async fn chatmod_mode_log_paginates_120_rows_as_50_50_20() {
     // Потолок страницы.
     let big = log(&env, json!({ "limit": 100000 })).await;
     assert_eq!(big["rows"].as_array().unwrap().len(), 120);
+    env.ctx.shutdown.cancel();
+}
+
+// ---------------------------------------------------------------------------
+// Фаза 55-07: расследование только для диалогов и комнат (D-07).
+// ---------------------------------------------------------------------------
+
+const MISSING: i64 = 987_654;
+
+/// Объекты беседы, по id которых ходят маршруты расследования.
+#[derive(Clone, Copy)]
+struct Targets {
+    conv: i64,
+    live: i64,
+    deleted: i64,
+    attachment: i64,
+}
+
+async fn sql(ctx: &AppCtx, sql: &'static str, p: Vec<i64>) -> i64 {
+    ctx.writer
+        .execute(move |conn| {
+            conn.query_row(sql, rusqlite::params_from_iter(p), |r| r.get(0))
+                .map_err(map_rusqlite)
+        })
+        .await
+        .expect("sql")
+}
+
+async fn exec(ctx: &AppCtx, sql: &'static str, p: Vec<i64>) {
+    ctx.writer
+        .execute(move |conn| {
+            conn.execute(sql, rusqlite::params_from_iter(p))
+                .map_err(map_rusqlite)
+        })
+        .await
+        .expect("exec");
+}
+
+/// Живое и удалённое сообщения с вложением, перенесённые из комнаты в беседу `target`:
+/// сервисного пути наполнить объявление нет.
+async fn fill(env: &Env, author: i64, ck: &str, target: i64, title: &str) -> Targets {
+    let ctx = &env.ctx;
+    let room = create_conversation(ctx, author, "room", Some(title), &[])
+        .await
+        .unwrap();
+    let mut ids = Vec::new();
+    for n in 0..2 {
+        let (st, r) = post(
+            ctx,
+            "im_send",
+            ck,
+            json!({
+                "conversationId": room,
+                "clientMsgId": format!("mod-{target}-{n}"),
+                "text": "сообщение"
+            }),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        ids.push(r["message"]["id"].as_i64().expect("id"));
+    }
+    let (live, deleted) = (ids[0], ids[1]);
+    let (st, r) = post(
+        ctx,
+        "im_delete",
+        ck,
+        json!({ "conversationId": room, "messageId": deleted }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    for mid in [live, deleted] {
+        exec(
+            ctx,
+            "UPDATE im_messages SET conversation_id = ?1 WHERE id = ?2",
+            vec![target, mid],
+        )
+        .await;
+    }
+    exec(
+        ctx,
+        "INSERT INTO attachments (parent_kind, parent_id, original_name, mime, size_bytes, \
+         content_hash, uploaded_by_user_id, created_at_utc) \
+         VALUES ('im_message', ?1, 'файл.txt', 'text/plain', 1, 'aa', ?2, 1700000000)",
+        vec![live, author],
+    )
+    .await;
+    let attachment = sql(
+        ctx,
+        "SELECT id FROM attachments WHERE parent_id = ?1",
+        vec![live],
+    )
+    .await;
+    Targets {
+        conv: target,
+        live,
+        deleted,
+        attachment,
+    }
+}
+
+/// Все маршруты расследования по id: (имя, статус, тело с id, заменёнными на метки).
+async fn moderation_answers(
+    env: &Env,
+    t: Targets,
+    person: i64,
+) -> Vec<(String, StatusCode, String)> {
+    let conv = json!({ "conversationId": t.conv });
+    let live = json!({ "conversationId": t.conv, "messageId": t.live });
+    let deleted = json!({ "conversationId": t.conv, "messageId": t.deleted });
+    let requests = [
+        ("chatmod_history", conv.clone(), t.conv),
+        ("chatmod_conversation_open", conv.clone(), t.conv),
+        ("chatmod_message_info", live.clone(), t.live),
+        ("chatmod_revisions", live.clone(), t.live),
+        ("chatmod_message_delete", live, t.live),
+        ("chatmod_deleted_show", deleted.clone(), t.deleted),
+        ("chatmod_message_purge", deleted, t.deleted),
+        (
+            "chatmod_file_download_log",
+            json!({ "attachmentId": t.attachment }),
+            t.attachment,
+        ),
+        (
+            "chatmod_author_assign",
+            json!({ "conversationId": t.conv, "authorUserId": person }),
+            t.conv,
+        ),
+        ("chatmod_room_archive", conv.clone(), t.conv),
+        ("chatmod_room_unarchive", conv, t.conv),
+        (
+            "chatmod_people_search",
+            json!({ "conversationId": t.conv, "query": "" }),
+            t.conv,
+        ),
+    ];
+    let mut out = Vec::new();
+    for (name, body, id) in requests {
+        let (st, r) = post(&env.ctx, name, &env.admin_cookie, body).await;
+        out.push((
+            name.to_string(),
+            st,
+            r.to_string().replace(&id.to_string(), "ID"),
+        ));
+    }
+    out
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn chatmod_mode_does_not_reach_request_and_announcement() {
+    let env = env().await;
+    let ctx = &env.ctx;
+    let author = seed_user(ctx, "chatmod_kind_author", "Петров П.П.", "employee").await;
+    let ck = cookie(ctx, author, Role::Employee).await;
+    let request = seed_request(ctx, author, "repair", "open").await;
+    let req_conv = create_request_conversation(ctx, request, author).await;
+    let ann_conv = create_announcement_conversation(ctx, author).await;
+    let targets = [
+        fill(&env, author, &ck, req_conv, "Заявочная").await,
+        fill(&env, author, &ck, ann_conv, "Объявленческая").await,
+    ];
+    // Подброшенное членство не должно просвечивать через поиск людей.
+    for t in targets {
+        exec(
+            ctx,
+            "INSERT INTO im_members (conversation_id, user_id, role, joined_at_utc, \
+             visible_from_seq) VALUES (?1, ?2, 'member', 1700000000, 0)",
+            vec![t.conv, author],
+        )
+        .await;
+    }
+    mode(&env, &env.admin_cookie, true).await;
+    let journal = "SELECT COUNT(*) FROM im_moderation_log";
+    let before = sql(ctx, journal, vec![]).await;
+    let missing = moderation_answers(
+        &env,
+        Targets {
+            conv: MISSING,
+            live: MISSING + 1,
+            deleted: MISSING + 2,
+            attachment: MISSING + 3,
+        },
+        author,
+    )
+    .await;
+    for t in targets {
+        let real = moderation_answers(&env, t, author).await;
+        for ((name, st, body), (_, mst, mbody)) in real.into_iter().zip(missing.clone()) {
+            assert_eq!((st, body), (mst, mbody), "{name} беседы {}", t.conv);
+        }
+        assert_eq!(
+            sql(
+                ctx,
+                "SELECT COUNT(*) FROM im_messages WHERE conversation_id = ?1 \
+                 AND purged_at_utc IS NULL",
+                vec![t.conv]
+            )
+            .await,
+            2,
+            "ничего не стёрто"
+        );
+        assert_eq!(
+            sql(
+                ctx,
+                "SELECT deleted_at_utc IS NULL FROM im_messages WHERE id = ?1",
+                vec![t.live]
+            )
+            .await,
+            1,
+            "живое сообщение не удалено"
+        );
+    }
+    assert_eq!(sql(ctx, journal, vec![]).await, before, "журнал не растёт");
+
+    for name in ["chatmod_conversations_list", "chatmod_deleted_list"] {
+        let (st, r) = post(ctx, name, &env.admin_cookie, json!({})).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        for row in r["rows"].as_array().expect("rows") {
+            let id = row
+                .get("conversationId")
+                .unwrap_or(&row["id"])
+                .as_i64()
+                .expect("id");
+            assert!(id != req_conv && id != ann_conv, "{name}: {row}");
+        }
+    }
     env.ctx.shutdown.cancel();
 }
