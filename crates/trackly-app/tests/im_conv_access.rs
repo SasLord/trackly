@@ -488,3 +488,220 @@ async fn request_kind_policy_applies_to_insiders() {
     assert_eq!(r["readers"], json!([]), "{r}");
     assert_eq!(r["unread"], json!([]), "{r}");
 }
+
+// ---- Фаза 55-06: личное состояние и черновики ----
+
+/// Запросы путей личного состояния к беседе `conv` и сообщению `mid`.
+fn state_requests(conv: i64, mid: i64) -> Vec<(&'static str, Value)> {
+    vec![
+        ("im_pin", json!({ "conversationId": conv, "pinned": true })),
+        ("im_pin", json!({ "conversationId": conv, "pinned": false })),
+        ("im_mute", json!({ "conversationId": conv, "muted": true })),
+        ("im_hide", json!({ "conversationId": conv })),
+        (
+            "im_draft_put",
+            json!({ "conversationId": conv, "body": "чужое" }),
+        ),
+        (
+            "im_reactions_seen",
+            json!({ "conversationId": conv, "messageIds": [mid] }),
+        ),
+        ("im_mentions_seen", json!({ "conversationId": conv })),
+    ]
+}
+
+/// Как [`assert_same_as_missing`], но для произвольных запросов и с подброшенной
+/// строкой участника.
+async fn assert_requests_same_as_missing(
+    w: &World,
+    ck: &str,
+    user: i64,
+    conv: i64,
+    requests: &[(&'static str, Value)],
+    entity: &str,
+) {
+    stray_member(&w.ctx, conv, user).await;
+    let foreign = answers(w, ck, requests).await;
+    exec(
+        &w.ctx,
+        "DELETE FROM im_conversations WHERE id = ?1",
+        vec![conv.into()],
+    )
+    .await;
+    let missing = answers(w, ck, requests).await;
+    assert_eq!(foreign, missing);
+    for (name, st, r) in &foreign {
+        assert_eq!(*st, StatusCode::NOT_FOUND, "{name}: {r}");
+        assert_eq!(r["details"]["entity"], json!(entity), "{name}: {r}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn state_paths_equal_missing_for_outsider() {
+    let w = world().await;
+    let mid = raw_message(&w.ctx, w.conv, w.author).await;
+    let requests = state_requests(w.conv, mid);
+    assert_requests_same_as_missing(
+        &w,
+        &w.ck_outsider,
+        w.outsider,
+        w.conv,
+        &requests,
+        "im_conversation",
+    )
+    .await;
+    let ann = create_announcement_conversation(&w.ctx, w.manager).await;
+    let mid = raw_message(&w.ctx, ann, w.manager).await;
+    let requests = state_requests(ann, mid);
+    assert_requests_same_as_missing(
+        &w,
+        &w.ck_outsider,
+        w.outsider,
+        ann,
+        &requests,
+        "im_conversation",
+    )
+    .await;
+}
+
+async fn call(w: &World, name: &str, ck: &str, body: Value) -> (StatusCode, Value) {
+    post(&w.ctx, name, ck, body).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn request_insider_personal_state() {
+    let w = world().await;
+    let mid = sent_id(&w, &w.ck_participant, "s-000001").await;
+    sent_id(&w, &w.ck_author, "s-000002").await;
+    let conv = w.conv;
+
+    let (st, r) = call(
+        &w,
+        "im_mute",
+        &w.ck_participant,
+        json!({ "conversationId": conv, "muted": true }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let (st, r) = call(
+        &w,
+        "im_mark_read",
+        &w.ck_participant,
+        json!({ "conversationId": conv, "upToSeq": 2 }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(r["muted"], json!(true), "{r}");
+    assert_eq!(r["lastReadSeq"], json!(2), "{r}");
+    assert_eq!(r["readOnly"], json!(false), "{r}");
+
+    for (name, body) in [
+        ("im_pin", json!({ "conversationId": conv, "pinned": true })),
+        ("im_pin", json!({ "conversationId": conv, "pinned": false })),
+        ("im_hide", json!({ "conversationId": conv })),
+    ] {
+        let (st, r) = call(&w, name, &w.ck_participant, body).await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "{name}: {r}");
+    }
+    for (name, body) in [
+        (
+            "im_reactions_seen",
+            json!({ "conversationId": conv, "messageIds": [mid] }),
+        ),
+        ("im_mentions_seen", json!({ "conversationId": conv })),
+    ] {
+        let (st, r) = call(&w, name, &w.ck_participant, body).await;
+        assert_eq!(st, StatusCode::OK, "{name}: {r}");
+    }
+    // D-01: личное состояние не делает участником комнаты.
+    let members: i64 = w
+        .ctx
+        .readers
+        .acquire()
+        .query_row(
+            "SELECT COUNT(*) FROM im_members WHERE conversation_id = ?1",
+            [conv],
+            |r| r.get(0),
+        )
+        .expect("count");
+    assert_eq!(members, 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn request_drafts_follow_write_right() {
+    let w = world().await;
+    let put = json!({ "conversationId": w.conv, "body": "заготовка" });
+    let (st, r) = call(&w, "im_draft_put", &w.ck_author, put.clone()).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let (st, r) = call(&w, "im_draft_list", &w.ck_author, json!({})).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(r["drafts"][0]["conversationId"], json!(w.conv), "{r}");
+
+    exec(
+        &w.ctx,
+        "UPDATE requests SET status = 'completed' WHERE id = ?1",
+        vec![w.request.into()],
+    )
+    .await;
+    let (st, r) = call(&w, "im_draft_put", &w.ck_author, put).await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "{r}");
+    let (st, r) = call(&w, "im_draft_list", &w.ck_author, json!({})).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(r["drafts"], json!([]), "{r}");
+    let (st, r) = call(
+        &w,
+        "im_mark_read",
+        &w.ck_author,
+        json!({ "conversationId": w.conv, "upToSeq": 1 }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(r["readOnly"], json!(true), "{r}");
+}
+
+/// Списки не выдают беседу заявки ни постороннему с подброшенной строкой
+/// участника, ни имеющему доступ (допущение A1).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn request_conversation_is_not_listed() {
+    let w = world().await;
+    let (st, r) = send(&w, &w.ck_participant, w.conv, "l-000001", "квитанция").await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let mid = r["message"]["id"].as_i64().expect("id");
+    let (st, r) = react(&w, &w.ck_manager, w.conv, mid).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let (st, r) = call(
+        &w,
+        "im_draft_put",
+        &w.ck_participant,
+        json!({ "conversationId": w.conv, "body": "заготовка" }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let paths = [
+        ("im_list", "conversations", json!({})),
+        ("im_search", "items", json!({ "query": "квитанция" })),
+    ];
+    for ck in [&w.ck_participant, &w.ck_author, &w.ck_manager] {
+        for (name, key, body) in &paths {
+            let (st, r) = call(&w, name, ck, body.clone()).await;
+            assert_eq!(st, StatusCode::OK, "{name}: {r}");
+            assert_eq!(r[*key], json!([]), "{name}: {r}");
+        }
+    }
+
+    exec(
+        &w.ctx,
+        "DELETE FROM request_participants WHERE request_id = ?1 AND user_id = ?2",
+        vec![w.request.into(), w.participant.into()],
+    )
+    .await;
+    stray_member(&w.ctx, w.conv, w.participant).await;
+    for (name, key, body) in paths.iter().cloned().chain([
+        ("im_reactions_unread", "items", json!({})),
+        ("im_draft_list", "drafts", json!({})),
+    ]) {
+        let (st, r) = call(&w, name, &w.ck_participant, body).await;
+        assert_eq!(st, StatusCode::OK, "{name}: {r}");
+        assert_eq!(r[key], json!([]), "{name}: {r}");
+    }
+}
