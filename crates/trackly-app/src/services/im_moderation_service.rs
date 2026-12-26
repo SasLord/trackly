@@ -21,7 +21,7 @@ use trackly_core::primitives::clock::Clock;
 use trackly_infra::db::{pools::ReaderPool, writer_worker::WriterHandle};
 use trackly_infra::error_conversions::map_rusqlite;
 use trackly_infra::repos::attachments_sqlite::SqliteAttachmentRepository;
-use trackly_infra::repos::im_access::moderated_conversation_on;
+use trackly_infra::repos::im_access::{moderated_conversation_on, recipients_on};
 use trackly_infra::repos::im_moderation_sqlite::{
     actions_of_group, ModLogFilter, ModLogRow, NewModLogEntry, SqliteImModerationRepository,
 };
@@ -985,7 +985,8 @@ impl ImModerationService {
                         })),
                     },
                 )?;
-                let recipients = SqliteImRepository.active_member_ids_on(&tx, conv)?;
+                // Получатели по виду: у «для всех» строки `im_members` членства не означают.
+                let recipients = recipients_on(&tx, conv)?;
                 tx.commit().map_err(map_rusqlite)?;
                 Ok((outcome.row.rev, recipients))
             })
@@ -1259,7 +1260,7 @@ impl ImModerationService {
             let (author, members) = match moderated_conversation_on(&tx, conv)? {
                 Some(_) => (
                     repo.active_author_id_on(&tx, conv)?,
-                    repo.active_member_ids_on(&tx, conv)?,
+                    recipients_on(&tx, conv)?,
                 ),
                 None => (None, Vec::new()),
             };

@@ -10,6 +10,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use trackly_core::domain::im::{ConversationKind, VisibleWindow, EMPTY_DOC_JSON};
 use trackly_core::error::AppError;
 
+use super::im_access::{eligible_user_count_on, ELIGIBLE_SQL};
 use crate::error_conversions::map_rusqlite;
 
 /// SQLite-backed IM repository (zero-sized).
@@ -216,6 +217,21 @@ fn map_member(r: &Row<'_>, off: usize) -> rusqlite::Result<ImMemberRow> {
 
 /// Предикат окна: `seq >= lo`, `seq <= hi`, `rev <= max_rev` (NULL = без границы).
 /// Параметры ?2 (lo), ?3 (hi), ?4 (max_rev); ?1 — беседа.
+/// Выборки по строкам `im_members` одной беседы `?1`: у комнаты «для всех» строка
+/// членства не означает, поэтому негодные (D-03) отсеиваются по `users`. Для
+/// остальных видов условие всегда истинно.
+fn everyone_eligible_sql() -> String {
+    format!(
+        "((SELECT kind FROM im_conversations WHERE id = ?1) <> 'everyone' \
+          OR m.user_id IN (SELECT id FROM users WHERE {ELIGIBLE_SQL}))"
+    )
+}
+
+/// У комнаты «для всех» вышедший (D-05) не входит в прочитавших и непрочитавших (D-11).
+const EVERYONE_NOT_EXITED_SQL: &str =
+    "((SELECT kind FROM im_conversations WHERE id = ?1) <> 'everyone' \
+      OR m.hidden_at_utc IS NULL)";
+
 const WINDOW_SQL: &str = "conversation_id = ?1 AND seq >= ?2 \
     AND (?3 IS NULL OR seq <= ?3) AND (?4 IS NULL OR rev <= ?4)";
 
@@ -526,12 +542,13 @@ impl SqliteImRepository {
         conversation_id: i64,
     ) -> Result<Vec<ImMemberListRow>, AppError> {
         let mut st = conn
-            .prepare(
+            .prepare(&format!(
                 "SELECT m.user_id, u.full_name, m.role, m.joined_at_utc \
                  FROM im_members m JOIN users u ON u.id = m.user_id \
-                 WHERE m.conversation_id = ?1 AND m.left_at_utc IS NULL \
+                 WHERE m.conversation_id = ?1 AND m.left_at_utc IS NULL AND {} \
                  ORDER BY m.joined_at_utc, m.user_id",
-            )
+                everyone_eligible_sql()
+            ))
             .map_err(map_rusqlite)?;
         let rows = st
             .query_map([conversation_id], |r| {
@@ -571,6 +588,10 @@ impl SqliteImRepository {
     }
 
     /// Комнаты (не диалоги), где пользователь — действующий участник.
+    ///
+    /// `everyone` здесь намеренно нет: по этому списку отключение учётной записи
+    /// замораживает окно и пишет системную строку, а разблокированный обязан снова
+    /// видеть комнату «для всех» целиком (D-10).
     pub fn active_rooms_of_user_on(
         &self,
         conn: &Connection,
@@ -1181,7 +1202,7 @@ impl SqliteImRepository {
                  JOIN im_members mem ON mem.conversation_id = m.conversation_id \
                  AND mem.user_id = :me \
                  JOIN im_conversations c ON c.id = m.conversation_id \
-                 AND c.kind IN ('dialog', 'room') \
+                 AND c.kind IN ('dialog', 'room', 'everyone') \
                  WHERE m.kind = 'text' AND m.deleted_at_utc IS NULL AND m.purged_at_utc IS NULL \
                  AND mem.hidden_at_utc IS NULL AND mem.left_at_utc IS NOT NULL \
                  AND mem.left_seq IS NOT NULL AND m.seq >= mem.visible_from_seq \
@@ -1246,7 +1267,7 @@ impl SqliteImRepository {
         const VISIBLE: &str = "JOIN im_members mem ON mem.conversation_id = m.conversation_id \
              AND mem.user_id = :me \
              JOIN im_conversations c ON c.id = m.conversation_id \
-             AND c.kind IN ('dialog', 'room') \
+             AND c.kind IN ('dialog', 'room', 'everyone') \
              WHERE m.kind = 'text' AND m.deleted_at_utc IS NULL AND m.purged_at_utc IS NULL \
              AND mem.hidden_at_utc IS NULL AND m.seq >= mem.visible_from_seq \
              AND (mem.left_at_utc IS NULL OR (mem.left_seq IS NOT NULL \
@@ -1494,13 +1515,15 @@ impl SqliteImRepository {
         author_id: Option<i64>,
     ) -> Result<Vec<(i64, String)>, AppError> {
         let mut st = conn
-            .prepare(
+            .prepare(&format!(
                 "SELECT m.user_id, u.full_name FROM im_members m \
                  JOIN users u ON u.id = m.user_id \
                  WHERE m.conversation_id = ?1 AND m.last_read_seq >= ?2 \
                  AND m.visible_from_seq <= ?2 AND (?3 IS NULL OR m.user_id <> ?3) \
+                 AND {} AND {EVERYONE_NOT_EXITED_SQL} \
                  ORDER BY u.full_name, m.user_id",
-            )
+                everyone_eligible_sql()
+            ))
             .map_err(map_rusqlite)?;
         let rows = st
             .query_map(params![conversation_id, message_seq, author_id], |r| {
@@ -1515,6 +1538,8 @@ impl SqliteImRepository {
     /// выхода: прочтения после выхода и курсоры без времени (бэкфилл, системная
     /// установка при входе - момент относительно выхода неизвестен) не показываются,
     /// иначе вышедший узнавал бы о составе и активности после выхода. Автор исключён.
+    /// Фильтра годности `everyone` тут намеренно нет: у этого вида окно не
+    /// замораживается (`left_at_utc` пуст), и сюда он не приходит.
     /// Строки: `(user_id, ФИО, время прочтения)`.
     pub fn message_readers_until_on(
         &self,
@@ -1555,14 +1580,16 @@ impl SqliteImRepository {
         limit: i64,
     ) -> Result<Vec<(i64, String)>, AppError> {
         let mut st = conn
-            .prepare(
+            .prepare(&format!(
                 "SELECT m.user_id, u.full_name FROM im_members m \
                  JOIN users u ON u.id = m.user_id \
                  WHERE m.conversation_id = ?1 AND m.left_at_utc IS NULL \
                  AND m.last_read_seq < ?2 AND m.visible_from_seq <= ?2 \
                  AND (?3 IS NULL OR m.user_id <> ?3) \
+                 AND {} AND {EVERYONE_NOT_EXITED_SQL} \
                  ORDER BY u.full_name, m.user_id LIMIT ?4",
-            )
+                everyone_eligible_sql()
+            ))
             .map_err(map_rusqlite)?;
         let rows = st
             .query_map(
@@ -1622,7 +1649,7 @@ impl SqliteImRepository {
                  c.created_at_utc, c.last_seq, c.archived_at_utc, c.request_id, m.role, m.left_at_utc, m.left_seq, \
                  m.visible_from_seq, m.last_read_seq, m.muted, m.hidden_at_utc \
                  FROM im_members m JOIN im_conversations c ON c.id = m.conversation_id \
-                 WHERE m.user_id = ?1 AND c.kind IN ('dialog', 'room') ORDER BY c.id",
+                 WHERE m.user_id = ?1 AND c.kind IN ('dialog', 'room', 'everyone') ORDER BY c.id",
             )
             .map_err(map_rusqlite)?;
         let rows = st
@@ -2109,7 +2136,7 @@ impl SqliteImRepository {
         offset: i64,
         limit: i64,
     ) -> Result<(Vec<ModRoomRow>, i64), AppError> {
-        const FILTER: &str = "c.kind = 'room' \
+        const FILTER: &str = "c.kind IN ('room', 'everyone') \
             AND (?1 IS NULL OR tr_fold(c.title) LIKE ?1 ESCAPE '\\') \
             AND (?2 IS NULL OR (c.archived_at_utc IS NOT NULL) = ?2)";
         let like = query.map(like_of);
@@ -2120,6 +2147,8 @@ impl SqliteImRepository {
                 |r| r.get(0),
             )
             .map_err(map_rusqlite)?;
+        // Комната «для всех»: число участников - все годные, а не строки состояния.
+        let eligible = eligible_user_count_on(conn)?;
         let mut st = conn
             .prepare(&format!(
                 "SELECT c.id, COALESCE(c.title, ''), c.archived_at_utc IS NOT NULL, \
@@ -2128,7 +2157,8 @@ impl SqliteImRepository {
                             AND m.left_at_utc IS NULL), \
                         (SELECT COUNT(*) FROM im_members m JOIN users u ON u.id = m.user_id \
                           WHERE m.conversation_id = c.id AND m.left_at_utc IS NULL \
-                            AND u.is_system = 0) \
+                            AND u.is_system = 0), \
+                        c.kind \
                    FROM im_conversations c WHERE {FILTER} \
                   ORDER BY (c.archived_at_utc IS NOT NULL), tr_fold(COALESCE(c.title, '')), c.id \
                   LIMIT ?3 OFFSET ?4"
@@ -2141,7 +2171,13 @@ impl SqliteImRepository {
                     title: r.get(1)?,
                     archived: r.get(2)?,
                     author_name: r.get(3)?,
-                    active_members: r.get(4)?,
+                    active_members: match conv_kind_at(r, 5)? {
+                        ConversationKind::Everyone => eligible,
+                        ConversationKind::Dialog
+                        | ConversationKind::Room
+                        | ConversationKind::Request
+                        | ConversationKind::Announcement => r.get(4)?,
+                    },
                 })
             })
             .map_err(map_rusqlite)?
@@ -2193,7 +2229,8 @@ impl SqliteImRepository {
                 "SELECT c.id, c.kind, c.title, c.archived_at_utc IS NOT NULL, \
                         NOT EXISTS (SELECT 1 FROM im_members am \
                                      WHERE am.conversation_id = c.id AND am.user_id = ?3 \
-                                       AND am.left_at_utc IS NULL), \
+                                       AND am.left_at_utc IS NULL \
+                                       AND (c.kind <> 'everyone' OR am.hidden_at_utc IS NULL)), \
                         (SELECT MAX(m.created_at_utc) FROM im_messages m \
                           WHERE m.conversation_id = c.id AND m.kind = 'text' \
                             AND m.deleted_at_utc IS NULL AND m.purged_at_utc IS NULL) AS last_at \
@@ -2245,12 +2282,15 @@ impl SqliteImRepository {
         conversation_id: i64,
     ) -> Result<Vec<ModParticipantRow>, AppError> {
         let mut st = conn
-            .prepare(
-                "SELECT m.user_id, u.full_name, m.role, m.left_at_utc IS NULL \
+            .prepare(&format!(
+                "SELECT m.user_id, u.full_name, m.role, \
+                        m.left_at_utc IS NULL AND {EVERYONE_NOT_EXITED_SQL} AS active \
                    FROM im_members m JOIN users u ON u.id = m.user_id \
                   WHERE m.conversation_id = ?1 AND u.is_system = 0 AND u.deleted_at_utc IS NULL \
-                  ORDER BY m.left_at_utc IS NOT NULL, m.joined_at_utc, m.user_id",
-            )
+                    AND {} \
+                  ORDER BY active DESC, m.joined_at_utc, m.user_id",
+                everyone_eligible_sql()
+            ))
             .map_err(map_rusqlite)?;
         let rows = st
             .query_map([conversation_id], |r| {
@@ -2402,7 +2442,7 @@ impl SqliteImRepository {
 }
 
 /// Общий фильтр списка бесед расследования: ?1 - шаблон LIKE или NULL, ?2 - один id или NULL.
-const MOD_CONV_FILTER: &str = "c.kind IN ('dialog', 'room') \
+const MOD_CONV_FILTER: &str = "c.kind IN ('dialog', 'room', 'everyone') \
     AND (?2 IS NULL OR c.id = ?2) AND (?1 IS NULL \
     OR tr_fold(c.title) LIKE ?1 ESCAPE '\\' \
     OR EXISTS (SELECT 1 FROM im_members mm JOIN users uu ON uu.id = mm.user_id \

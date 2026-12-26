@@ -67,7 +67,7 @@ fn request_parent_on(
 
 /// D-03: кто входит во «всех» - активный, не удалённый, не системный; роль не важна.
 /// Единственный Rust-источник этого условия.
-const ELIGIBLE_SQL: &str = "is_active = 1 AND deleted_at_utc IS NULL AND is_system = 0";
+pub(super) const ELIGIBLE_SQL: &str = "is_active = 1 AND deleted_at_utc IS NULL AND is_system = 0";
 
 /// Входит ли учётная запись во «всех» (D-03).
 pub fn is_eligible_user_on(conn: &Connection, id: i64) -> Result<bool, AppError> {

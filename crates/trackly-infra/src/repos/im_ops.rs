@@ -1821,7 +1821,10 @@ pub fn react_on(
         emoji_use_on(conn, user_id, emoji, now)?;
         // D-07: чужая реакция на сообщение владельца - непрочитанная реакция владельцу.
         // Учёт не зависит от настройки «Уведомлять о реакциях» (D-10, D-31).
-        if let Some(owner) = row.author_user_id.filter(|o| *o != user_id && !row.deleted) {
+        let allowed = everyone_allowed_on(conn, conv)?;
+        if let Some(owner) = row.author_user_id.filter(|o| {
+            *o != user_id && !row.deleted && allowed.as_ref().is_none_or(|a| a.contains(o))
+        }) {
             conn.execute(
                 "INSERT OR IGNORE INTO im_reaction_unread \
                  (message_id, owner_user_id, conversation_id, seq, reactor_user_id, emoji, created_at_utc) \
@@ -2140,6 +2143,25 @@ pub fn mentions_clear_on(conn: &Connection, message_id: i64) -> Result<(), AppEr
     Ok(())
 }
 
+/// У комнаты «для всех» строка участника членства не означает: личные поводы
+/// (упоминание, реакция) пишутся только тем, кому доставляются события - вышедшему
+/// и негодному они не заводятся. `None` - ограничения нет.
+fn everyone_allowed_on(conn: &Connection, conv: i64) -> Result<Option<Vec<i64>>, AppError> {
+    let kind = SqliteImRepository
+        .conversation_row_on(conn, conv)?
+        .map(|c| c.kind);
+    match kind {
+        Some(ConversationKind::Everyone) => Ok(Some(recipients_on(conn, conv)?)),
+        Some(
+            ConversationKind::Dialog
+            | ConversationKind::Room
+            | ConversationKind::Request
+            | ConversationKind::Announcement,
+        )
+        | None => Ok(None),
+    }
+}
+
 /// Фаза 52 (R-WR-04): правка добавила упоминание пользователей `added` (id > 0, «@все»
 /// не учитывается). Тем из них, кто активный участник беседы, не автор и уже прочитал
 /// сообщение (`seq <= last_read_seq`, `seq >= visible_from_seq`), пишется строка
@@ -2154,21 +2176,7 @@ pub fn mention_unread_record_on(
     author_user_id: Option<i64>,
     added: &[i64],
 ) -> Result<usize, AppError> {
-    // У комнаты «для всех» строка участника членства не означает: пишем только
-    // тем, кому доставляются события.
-    let allowed = match SqliteImRepository
-        .conversation_row_on(conn, conversation_id)?
-        .map(|c| c.kind)
-    {
-        Some(ConversationKind::Everyone) => Some(recipients_on(conn, conversation_id)?),
-        Some(
-            ConversationKind::Dialog
-            | ConversationKind::Room
-            | ConversationKind::Request
-            | ConversationKind::Announcement,
-        )
-        | None => None,
-    };
+    let allowed = everyone_allowed_on(conn, conversation_id)?;
     let mut n = 0;
     for uid in added {
         if *uid <= 0 || Some(*uid) == author_user_id {
@@ -2299,10 +2307,11 @@ pub fn reactions_unread_list_on(
              JOIN im_members mb ON mb.conversation_id = u.conversation_id \
                   AND mb.user_id = u.owner_user_id AND mb.left_at_utc IS NULL \
              JOIN im_conversations c ON c.id = u.conversation_id \
-                  AND c.kind IN ('dialog', 'room') \
+                  AND c.kind IN ('dialog', 'room', 'everyone') \
              LEFT JOIN users r ON r.id = u.reactor_user_id \
              WHERE u.owner_user_id = ?1 AND (?2 IS NULL OR u.conversation_id = ?2) \
                AND u.seq >= mb.visible_from_seq \
+               AND (c.kind <> 'everyone' OR mb.hidden_at_utc IS NULL) \
              ORDER BY u.created_at_utc, u.message_id, u.reactor_user_id, u.emoji",
         )
         .map_err(map_rusqlite)?;
@@ -2444,7 +2453,7 @@ pub fn deleted_list_on(
                LEFT JOIN users u ON u.id = m.author_user_id \
               WHERE m.kind = 'text' AND m.deleted_at_utc IS NOT NULL \
                 AND m.purged_at_utc IS NULL \
-                AND c.kind IN ('dialog', 'room') \
+                AND c.kind IN ('dialog', 'room', 'everyone') \
                 AND (?1 IS NULL \
                      OR tr_fold(c.title) LIKE ?1 ESCAPE '\\' \
                      OR tr_fold(u.full_name) LIKE ?1 ESCAPE '\\' \
