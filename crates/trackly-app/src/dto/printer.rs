@@ -892,4 +892,55 @@ mod tests {
             })
         );
     }
+
+    // Фаза 55-11: сигналы об изменении доступа к заявкам.
+
+    #[test]
+    fn access_changed_visible_only_to_its_user() {
+        let e = WsEvent::AccessChanged { user_id: 42 };
+        assert!(e.is_visible_to(&identity(Some(42), Role::Employee)));
+        assert!(e.is_visible_to(&identity(Some(42), Role::Manager)));
+        assert!(!e.is_visible_to(&identity(Some(1), Role::Admin)));
+        assert!(!e.is_visible_to(&identity(Some(2), Role::Manager)));
+        assert!(!e.is_visible_to(&identity(Some(7), Role::Employee)));
+        assert!(!e.is_visible_to(&identity(None, Role::Admin)));
+        assert!(!e.is_visible_to(&identity(None, Role::Employee)));
+    }
+
+    #[test]
+    fn request_removed_visible_to_staff_author_and_participant() {
+        let e = WsEvent::RequestRemoved {
+            request_id: 5,
+            requested_by_user_id: 42,
+            participant_user_ids: vec![8],
+        };
+        assert!(e.is_visible_to(&identity(None, Role::Admin)));
+        assert!(e.is_visible_to(&identity(Some(9), Role::Manager)));
+        assert!(e.is_visible_to(&identity(Some(42), Role::Employee)));
+        assert!(e.is_visible_to(&identity(Some(8), Role::Employee)));
+        assert!(!e.is_visible_to(&identity(Some(7), Role::Employee)));
+        assert!(!e.is_visible_to(&identity(None, Role::Employee)));
+    }
+
+    #[test]
+    fn access_events_serialize_camel_case() {
+        assert_eq!(
+            serde_json::to_value(WsEvent::AccessChanged { user_id: 3 }).unwrap(),
+            serde_json::json!({"type": "access_changed", "userId": 3})
+        );
+        assert_eq!(
+            serde_json::to_value(WsEvent::RequestRemoved {
+                request_id: 5,
+                requested_by_user_id: 42,
+                participant_user_ids: vec![8],
+            })
+            .unwrap(),
+            serde_json::json!({
+                "type": "request_removed",
+                "requestId": 5,
+                "requestedByUserId": 42,
+                "participantUserIds": [8]
+            })
+        );
+    }
 }
