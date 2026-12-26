@@ -9,7 +9,7 @@
 use rusqlite::{params, Connection, OptionalExtension};
 use trackly_core::domain::im::{
     dialog_key, normalize_room_title, pick_successor, preview_text, system_body_json, system_text,
-    ImSystemEvent, ADD_MEMBERS_MAX_PER_OP, REACTIONS_PER_USER_MAX,
+    ConversationKind, ImSystemEvent, ADD_MEMBERS_MAX_PER_OP, REACTIONS_PER_USER_MAX,
 };
 use trackly_core::domain::im_doc::has_table;
 use trackly_core::error::AppError;
@@ -142,11 +142,20 @@ fn require_author_on(
     if member.left_at_utc.is_some() {
         return Err(AppError::Forbidden);
     }
-    if row.kind != "room" {
-        return Err(validation(
-            "conversationId",
-            "Операция доступна только для комнат",
-        ));
+    match row.kind {
+        ConversationKind::Room => {}
+        ConversationKind::Dialog | ConversationKind::Request => {
+            return Err(validation(
+                "conversationId",
+                "Операция доступна только для комнат",
+            ));
+        }
+        ConversationKind::Announcement => {
+            return Err(AppError::NotFound {
+                entity: "conversation",
+                id: conv,
+            });
+        }
     }
     if member.role != "creator" {
         return Err(AppError::Forbidden);
@@ -210,7 +219,14 @@ pub fn create_room_on(
             ));
         }
     }
-    let conv = repo.create_conversation_on(conn, "room", Some(&title), None, creator, now)?;
+    let conv = repo.create_conversation_on(
+        conn,
+        ConversationKind::Room,
+        Some(&title),
+        None,
+        creator,
+        now,
+    )?;
     repo.insert_member_joined_on(conn, conv, creator, "creator", now)?;
     push_system_on(
         conn,
@@ -270,7 +286,14 @@ pub fn open_dialog_on(
     if !is_eligible_user_on(conn, peer)? {
         return Err(user_not_found(peer));
     }
-    let conv = repo.create_conversation_on(conn, "dialog", None, Some(&key), caller, now)?;
+    let conv = repo.create_conversation_on(
+        conn,
+        ConversationKind::Dialog,
+        None,
+        Some(&key),
+        caller,
+        now,
+    )?;
     repo.insert_member_on(conn, conv, caller, "member", now, 0)?;
     repo.insert_member_on(conn, conv, peer, "member", now, 0)?;
     Ok((conv, true))
@@ -405,7 +428,13 @@ pub fn archive_if_empty_on(
     let Some(row) = repo.conversation_row_on(conn, conv)? else {
         return Ok(None);
     };
-    if row.kind != "room" || row.archived_at_utc.is_some() {
+    match row.kind {
+        ConversationKind::Room => {}
+        ConversationKind::Dialog | ConversationKind::Request | ConversationKind::Announcement => {
+            return Ok(None);
+        }
+    }
+    if row.archived_at_utc.is_some() {
         return Ok(None);
     }
     if !repo.active_member_ids_on(conn, conv)?.is_empty() {
@@ -464,8 +493,23 @@ pub fn leave_on(conn: &Connection, user: i64, conv: i64, now: i64) -> Result<ImE
             id: conv,
         });
     }
-    if row.kind != "room" {
-        return Err(validation("conversationId", "Из диалога выйти нельзя"));
+    match row.kind {
+        ConversationKind::Room => {}
+        ConversationKind::Dialog => {
+            return Err(validation("conversationId", "Из диалога выйти нельзя"));
+        }
+        ConversationKind::Request => {
+            return Err(validation(
+                "conversationId",
+                "Из беседы заявки выйти нельзя",
+            ));
+        }
+        ConversationKind::Announcement => {
+            return Err(AppError::NotFound {
+                entity: "conversation",
+                id: conv,
+            });
+        }
     }
     depart_on(conn, conv, user, ImSystemEvent::MemberLeft, Some(user), now)?;
     effect_on(conn, conv)
@@ -485,13 +529,17 @@ fn room_row_on(conn: &Connection, conv: i64) -> Result<ImConversationRow, AppErr
             entity: "conversation",
             id: conv,
         })?;
-    if row.kind != "room" {
-        return Err(validation(
+    match row.kind {
+        ConversationKind::Room => Ok(row),
+        ConversationKind::Dialog => Err(validation(
             "conversationId",
             "Операция доступна только для комнат",
-        ));
+        )),
+        ConversationKind::Request | ConversationKind::Announcement => Err(AppError::NotFound {
+            entity: "conversation",
+            id: conv,
+        }),
     }
-    Ok(row)
 }
 
 fn current_author_on(conn: &Connection, conv: i64) -> Result<Option<i64>, AppError> {
@@ -688,8 +736,11 @@ pub fn dialog_effects_of_user_on(
     let repo = SqliteImRepository;
     let mut out = Vec::new();
     for (conv, _member) in repo.conversations_of_user_on(conn, user_id)? {
-        if conv.kind != "dialog" {
-            continue;
+        match conv.kind {
+            ConversationKind::Dialog => {}
+            ConversationKind::Room | ConversationKind::Request | ConversationKind::Announcement => {
+                continue
+            }
         }
         let Some((peer_id, _name, _active)) = repo.dialog_peer_on(conn, conv.id, user_id)? else {
             continue;

@@ -9,8 +9,10 @@
 use std::collections::HashMap;
 
 use rusqlite::{params_from_iter, Connection};
+use trackly_core::domain::im::ConversationKind;
 use trackly_core::error::AppError;
 
+use super::im_sqlite::conv_kind_at;
 use crate::error_conversions::map_rusqlite;
 
 /// Действия журнала.
@@ -259,7 +261,7 @@ impl SqliteImModerationRepository {
             .query_map(params_from_iter(ids.iter()), |r| {
                 Ok((
                     r.get::<_, i64>(0)?,
-                    r.get::<_, String>(1)?,
+                    conv_kind_at(r, 1)?,
                     r.get::<_, Option<String>>(2)?,
                 ))
             })
@@ -267,10 +269,13 @@ impl SqliteImModerationRepository {
             .collect::<Result<Vec<_>, _>>()
             .map_err(map_rusqlite)?;
         for (id, kind, title) in rows {
-            if kind == "dialog" {
-                dialogs.push(id);
-            } else {
-                out.insert(id, title.unwrap_or_default());
+            match kind {
+                ConversationKind::Dialog => dialogs.push(id),
+                ConversationKind::Room
+                | ConversationKind::Request
+                | ConversationKind::Announcement => {
+                    out.insert(id, title.unwrap_or_default());
+                }
             }
         }
         if !dialogs.is_empty() {

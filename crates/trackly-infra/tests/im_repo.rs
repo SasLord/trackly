@@ -2,7 +2,7 @@
 //! Только вымышленные данные.
 
 use rusqlite::Connection;
-use trackly_core::domain::im::member_window;
+use trackly_core::domain::im::{member_window, ConversationKind};
 use trackly_infra::repos::im_sqlite::ImMessageNew;
 use trackly_infra::repos::SqliteImRepository;
 use trackly_infra::test_support::test_db;
@@ -19,7 +19,7 @@ fn setup() -> (Connection, tempfile::TempDir, i64) {
     .unwrap();
     let repo = SqliteImRepository;
     let conv = repo
-        .create_conversation_on(&conn, "room", Some("Комната"), None, 1, NOW)
+        .create_conversation_on(&conn, ConversationKind::Room, Some("Комната"), None, 1, NOW)
         .unwrap();
     repo.insert_member_on(&conn, conv, 1, "creator", NOW, 0)
         .unwrap();
@@ -351,7 +351,7 @@ fn roles_archive_members_and_dialog_peer() {
     );
     assert_eq!(repo.active_rooms_of_user_on(&conn, 2).unwrap(), vec![conv]);
     let d = repo
-        .create_conversation_on(&conn, "dialog", None, Some("1:2"), 1, NOW)
+        .create_conversation_on(&conn, ConversationKind::Dialog, None, Some("1:2"), 1, NOW)
         .unwrap();
     repo.insert_member_on(&conn, d, 1, "member", NOW, 0)
         .unwrap();
@@ -479,7 +479,7 @@ fn left_view_ignores_other_conversation() {
     let (conn, _d, conv) = setup();
     let repo = SqliteImRepository;
     let other = repo
-        .create_conversation_on(&conn, "room", Some("Другая"), None, 1, NOW)
+        .create_conversation_on(&conn, ConversationKind::Room, Some("Другая"), None, 1, NOW)
         .unwrap();
     repo.insert_member_on(&conn, other, 1, "creator", NOW, 0)
         .unwrap();
@@ -488,4 +488,17 @@ fn left_view_ignores_other_conversation() {
         .left_view_last_page_on(&conn, conv, &left_window(5), 50)
         .unwrap();
     assert!(v.is_empty());
+}
+
+#[test]
+fn unknown_conversation_kind_is_read_error() {
+    let (conn, _d, conv) = setup();
+    conn.execute_batch("PRAGMA ignore_check_constraints = ON;")
+        .unwrap();
+    conn.execute(
+        "UPDATE im_conversations SET kind = 'group' WHERE id = ?1",
+        [conv],
+    )
+    .unwrap();
+    assert!(SqliteImRepository.conversation_row_on(&conn, conv).is_err());
 }

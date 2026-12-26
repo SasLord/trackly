@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
-use trackly_core::domain::im::{VisibleWindow, EMPTY_DOC_JSON};
+use trackly_core::domain::im::{ConversationKind, VisibleWindow, EMPTY_DOC_JSON};
 use trackly_core::error::AppError;
 
 use crate::error_conversions::map_rusqlite;
@@ -28,16 +28,18 @@ pub struct SearchHitRow {
 }
 
 /// Беседа.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct ImConversationRow {
     pub id: i64,
-    pub kind: String,
+    pub kind: ConversationKind,
     pub title: Option<String>,
     pub dialog_key: Option<String>,
     pub created_by_user_id: i64,
     pub created_at_utc: i64,
     pub last_seq: i64,
     pub archived_at_utc: Option<i64>,
+    /// Заявка-родитель; задана только у беседы вида `Request` (V075).
+    pub request_id: Option<i64>,
 }
 
 /// Строка списка участников комнаты.
@@ -171,16 +173,30 @@ fn map_msg(r: &Row<'_>) -> rusqlite::Result<ImMessageRow> {
     })
 }
 
+/// Вид беседы из колонки `idx`. Неизвестное значение - ошибка чтения, а не вид
+/// по умолчанию.
+pub(crate) fn conv_kind_at(r: &Row<'_>, idx: usize) -> rusqlite::Result<ConversationKind> {
+    let raw: String = r.get(idx)?;
+    ConversationKind::parse(&raw).ok_or_else(|| {
+        rusqlite::Error::FromSqlConversionFailure(
+            idx,
+            rusqlite::types::Type::Text,
+            format!("invalid im_conversations.kind in DB: {raw}").into(),
+        )
+    })
+}
+
 fn map_conv(r: &Row<'_>) -> rusqlite::Result<ImConversationRow> {
     Ok(ImConversationRow {
         id: r.get(0)?,
-        kind: r.get(1)?,
+        kind: conv_kind_at(r, 1)?,
         title: r.get(2)?,
         dialog_key: r.get(3)?,
         created_by_user_id: r.get(4)?,
         created_at_utc: r.get(5)?,
         last_seq: r.get(6)?,
         archived_at_utc: r.get(7)?,
+        request_id: r.get(8)?,
     })
 }
 
@@ -249,7 +265,7 @@ impl SqliteImRepository {
     pub fn create_conversation_on(
         &self,
         conn: &Connection,
-        kind: &str,
+        kind: ConversationKind,
         title: Option<&str>,
         dialog_key: Option<&str>,
         created_by: i64,
@@ -258,7 +274,7 @@ impl SqliteImRepository {
         conn.execute(
             "INSERT INTO im_conversations (kind, title, dialog_key, created_by_user_id, \
              created_at_utc) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![kind, title, dialog_key, created_by, now],
+            params![kind.as_str(), title, dialog_key, created_by, now],
         )
         .map_err(map_rusqlite)?;
         Ok(conn.last_insert_rowid())
@@ -379,7 +395,7 @@ impl SqliteImRepository {
     ) -> Result<Option<ImConversationRow>, AppError> {
         conn.query_row(
             "SELECT id, kind, title, dialog_key, created_by_user_id, created_at_utc, \
-             last_seq, archived_at_utc FROM im_conversations WHERE id = ?1",
+             last_seq, archived_at_utc, request_id FROM im_conversations WHERE id = ?1",
             [id],
             map_conv,
         )
@@ -1572,14 +1588,14 @@ impl SqliteImRepository {
         let mut st = conn
             .prepare(
                 "SELECT c.id, c.kind, c.title, c.dialog_key, c.created_by_user_id, \
-                 c.created_at_utc, c.last_seq, c.archived_at_utc, m.role, m.left_at_utc, m.left_seq, \
+                 c.created_at_utc, c.last_seq, c.archived_at_utc, c.request_id, m.role, m.left_at_utc, m.left_seq, \
                  m.visible_from_seq, m.last_read_seq, m.muted \
                  FROM im_members m JOIN im_conversations c ON c.id = m.conversation_id \
                  WHERE m.user_id = ?1 ORDER BY c.id",
             )
             .map_err(map_rusqlite)?;
         let rows = st
-            .query_map([user_id], |r| Ok((map_conv(r)?, map_member(r, 8)?)))
+            .query_map([user_id], |r| Ok((map_conv(r)?, map_member(r, 9)?)))
             .map_err(map_rusqlite)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(map_rusqlite)
     }
@@ -1966,10 +1982,10 @@ impl SqliteImRepository {
 }
 
 /// Строка списка бесед расследования (Фаза 52, ADM-04): без текстов сообщений.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct ModConversationRow {
     pub id: i64,
-    pub kind: String,
+    pub kind: ConversationKind,
     /// Название комнаты; у диалога `None` (название собирает сервис).
     pub title: Option<String>,
     pub archived: bool,
@@ -2158,7 +2174,7 @@ impl SqliteImRepository {
             .query_map(params![like, only_id, admin_id, limit, offset], |r| {
                 Ok(ModConversationRow {
                     id: r.get(0)?,
-                    kind: r.get(1)?,
+                    kind: conv_kind_at(r, 1)?,
                     title: r.get(2)?,
                     archived: r.get(3)?,
                     foreign: r.get(4)?,
