@@ -84,7 +84,8 @@ fn v058_creates_im_tables_with_columns() {
             "archived_at_utc",
             "pinned_message_id",
             "pinned_by_user_id",
-            "pinned_at_utc"
+            "pinned_at_utc",
+            "request_id"
         ]
     );
     assert_eq!(

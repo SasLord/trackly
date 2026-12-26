@@ -77,6 +77,8 @@ mod im_deleted;
 mod im_foreign;
 #[path = "../im_history.rs"]
 mod im_history;
+#[path = "../im_kinds_migration.rs"]
+mod im_kinds_migration;
 #[path = "../im_mention_unread_migration.rs"]
 mod im_mention_unread_migration;
 #[path = "../im_message_ops.rs"]
