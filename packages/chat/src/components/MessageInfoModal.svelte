@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { previewText } from '../policies/preview';
   import Avatar from '@trackly/link-design/Avatar.svelte';
   import LkButton from '@trackly/link-design/LkButton.svelte';
   import LkModal from '@trackly/link-design/LkModal.svelte';
@@ -73,7 +72,7 @@
         <span class="who">{m.authorFullName ?? ''}</span>
         <span class="when">{fullDateTitle(m.createdAtUtc)}</span>
       </div>
-      <div class="text">{previewText(m.bodyJson, m.bodyText)}</div>
+      <div class="text">{m.bodyText}</div>
     </div>
   {/if}
 
@@ -170,11 +169,8 @@
   }
 
   .text {
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
+    max-height: 160px;
+    overflow-y: auto;
     overflow-wrap: anywhere;
     white-space: pre-wrap;
     color: var(--lk-text);
