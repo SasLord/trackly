@@ -24,7 +24,7 @@ use chat_support::{add_participant, seed_request};
 use im_support::http::post;
 use im_support::{
     build_ctx, cookie, create_announcement_conversation, create_conversation,
-    create_request_conversation, remove_member, seed_room, seed_user,
+    create_request_conversation, remove_member, seed_everyone, seed_room, seed_user,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -214,6 +214,85 @@ fn expected(op: Op, kind: ConversationKind) -> Out {
         ConversationKind::Room => room_cell(op),
         ConversationKind::Request => request_cell(op),
         ConversationKind::Announcement => announcement_cell(op),
+        ConversationKind::Everyone => everyone_cell(op),
+    }
+}
+
+/// ВРЕМЕННО, удалить в плане 55.1-04: ячейки, где ответ определяет SQL-запрос, ещё
+/// перечисляющий виды литералом. Значения - текущее поведение.
+const EVERYONE_PENDING_SQL: &[(Op, Out)] = &[
+    // reactions_unread_list_on: c.kind IN ('dialog', 'room')
+    (Op::ReactionsUnread, Out::Absent),
+    // conversations_of_user_on: c.kind IN ('dialog', 'room')
+    (Op::List, Out::Absent),
+    // conversations_of_user_on: c.kind IN ('dialog', 'room')
+    (Op::Sync, Out::Absent),
+    // search_messages_scan_on: c.kind IN ('dialog', 'room')
+    (Op::Search, Out::Absent),
+    // conversations_all_on: MOD_CONV_FILTER
+    (Op::ModConversationsList, Out::Absent),
+    // conversation_mod_row_on: MOD_CONV_FILTER
+    (Op::ModConversationOpen, Out::NotFound),
+    // deleted_list_on: c.kind IN ('dialog', 'room')
+    (Op::ModDeletedList, Out::Absent),
+    // rooms_all_on: c.kind = 'room'
+    (Op::ModRoomsList, Out::Absent),
+];
+
+/// Комната «для всех» (55.1) для её Автора.
+fn everyone_cell(op: Op) -> Out {
+    if let Some((_, out)) = EVERYONE_PENDING_SQL.iter().find(|(o, _)| *o == op) {
+        return *out;
+    }
+    match op {
+        // D-06, D-07: состав вычисляется. `Leave` - до плана 55.1-06.
+        Op::MembersAdd | Op::MemberRemove | Op::Hide | Op::Leave => Out::Validation,
+        Op::Send
+        | Op::SendMention
+        | Op::SendMentionAll
+        | Op::History
+        | Op::MessageInfo
+        | Op::Edit
+        | Op::Delete
+        | Op::React
+        | Op::MessagePin
+        | Op::ForwardFrom
+        | Op::ForwardInto
+        | Op::MarkRead
+        | Op::Mute
+        | Op::Pin
+        | Op::ReactionsSeen
+        | Op::MentionsSeen
+        | Op::DraftPut
+        | Op::MembersList
+        | Op::TransferAuthor => Out::Ok,
+        Op::DraftList | Op::ReactionsUnread | Op::List | Op::Sync | Op::Search => Out::Present,
+        Op::ModConversationOpen
+        | Op::ModHistory
+        | Op::ModMessageInfo
+        | Op::ModRevisions
+        | Op::ModFileDownloadLog
+        | Op::ModMessageDelete
+        | Op::ModMessagePurge
+        | Op::ModDeletedShow
+        | Op::ModAuthorAssign
+        | Op::ModRoomArchive
+        | Op::ModRoomUnarchive => Out::Ok,
+        Op::ModConversationsList | Op::ModDeletedList | Op::ModPeopleSearch | Op::ModRoomsList => {
+            Out::Present
+        }
+    }
+}
+
+/// Не приглашённый сотрудник в комнате «для всех»: доступ есть (D-03), прав Автора
+/// и Администратора нет.
+fn everyone_uninvited_cell(op: Op) -> Out {
+    if is_moderation(op) {
+        return Out::Forbidden;
+    }
+    match op {
+        Op::SendMentionAll | Op::MessagePin | Op::TransferAuthor => Out::Forbidden,
+        _ => everyone_cell(op),
     }
 }
 
@@ -773,6 +852,10 @@ async fn cell(
         ConversationKind::Announcement => {
             (create_announcement_conversation(ctx, author).await, false)
         }
+        ConversationKind::Everyone => (
+            seed_everyone(ctx, author, &format!("Общая {n}")).await,
+            false,
+        ),
     };
 
     let (who, ck) = match caller {
@@ -951,7 +1034,9 @@ async fn run(ops: &[Op]) {
         let mut n = 0;
         for kind in ConversationKind::ALL {
             let (insiders, strays): (&[Caller], &[bool]) = match kind {
-                ConversationKind::Dialog | ConversationKind::Room => (&[Caller::Author], &[false]),
+                ConversationKind::Dialog | ConversationKind::Room | ConversationKind::Everyone => {
+                    (&[Caller::Author], &[false])
+                }
                 ConversationKind::Request => (
                     &[Caller::Author, Caller::Participant, Caller::Manager],
                     &[false, true],
@@ -973,7 +1058,13 @@ async fn run(ops: &[Op]) {
                     n += 1;
                     let got = cell(&s, n, op, kind, caller, stray).await;
                     let want = match caller {
-                        Caller::Outsider => outsider_cell(op),
+                        Caller::Outsider => match kind {
+                            ConversationKind::Everyone => everyone_uninvited_cell(op),
+                            ConversationKind::Dialog
+                            | ConversationKind::Room
+                            | ConversationKind::Request
+                            | ConversationKind::Announcement => outsider_cell(op),
+                        },
                         Caller::Author | Caller::Participant | Caller::Manager | Caller::Admin => {
                             expected(op, kind)
                         }

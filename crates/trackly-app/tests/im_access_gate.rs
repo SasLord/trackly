@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 const CALL: &str = "member_row_on";
-const KINDS: &[&str] = &["dialog", "room", "request", "announcement"];
+const KINDS: &[&str] = &["dialog", "room", "request", "announcement", "everyone"];
 
 const IM_SERVICE: &str = "app/services/im_service.rs";
 const IM_OPS: &str = "infra/repos/im_ops.rs";
@@ -29,6 +29,12 @@ const INVENTORY: &[(&str, &str, usize, &str)] = &[
         "access_on",
         1,
         "сам вычислитель: членство даёт доступ только к диалогу и комнате",
+    ),
+    (
+        IM_ACCESS,
+        "everyone_access_on",
+        1,
+        "личное состояние комнаты «для всех»; доступ уже решён по users",
     ),
     (
         IM_SERVICE,

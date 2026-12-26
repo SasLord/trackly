@@ -300,6 +300,23 @@ pub async fn create_announcement_conversation(ctx: &AppCtx, creator: i64) -> i64
         .expect("seed announcement conversation")
 }
 
+/// Комната «для всех» через операцию репозитория; без сигнала. Личное состояние
+/// получают все годные на момент вызова (новых дозаводит триггер V076).
+pub async fn seed_everyone(ctx: &AppCtx, creator: i64, title: &str) -> i64 {
+    let title = title.to_string();
+    let now = ctx.clock.unix_seconds();
+    ctx.writer
+        .execute(move |conn| {
+            let tx = conn.transaction().map_err(map_rusqlite)?;
+            let (id, _) =
+                trackly_infra::repos::im_ops::create_everyone_room_on(&tx, creator, &title, now)?;
+            tx.commit().map_err(map_rusqlite)?;
+            Ok(id)
+        })
+        .await
+        .expect("seed everyone room")
+}
+
 /// Новый участник и вернувшийся видят всю историю беседы (D-11); без сигнала.
 pub async fn add_member(
     ctx: &AppCtx,
