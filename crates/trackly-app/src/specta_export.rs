@@ -338,6 +338,7 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::tauri_cmds::chat_moderation::chatmod_people_search,
         crate::tauri_cmds::chat_moderation::chatmod_author_assign,
         crate::tauri_cmds::chat_moderation::chatmod_room_archive,
+        crate::tauri_cmds::chat_moderation::chatmod_room_open_to_all,
         crate::tauri_cmds::chat_moderation::chatmod_room_unarchive,
         // Phase 52-18 — модерация чата (близнецы HTTP-маршрутов chatmod_*)
         crate::tauri_cmds::chat_moderation::chatmod_mode_get,
@@ -357,6 +358,7 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::tauri_cmds::chat_moderation::chatmod_people_search,
         crate::tauri_cmds::chat_moderation::chatmod_author_assign,
         crate::tauri_cmds::chat_moderation::chatmod_room_archive,
+        crate::tauri_cmds::chat_moderation::chatmod_room_open_to_all,
         crate::tauri_cmds::chat_moderation::chatmod_room_unarchive,
     ])
 }

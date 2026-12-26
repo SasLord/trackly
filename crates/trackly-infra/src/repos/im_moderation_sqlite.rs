@@ -34,7 +34,12 @@ pub const ACTION_GROUPS: &[(&str, &[&str])] = &[
     ("deletions", &["message_delete", "message_purge"]),
     (
         "rooms",
-        &["author_assign", "room_archive", "room_unarchive"],
+        &[
+            "author_assign",
+            "room_archive",
+            "room_unarchive",
+            "room_open_to_all",
+        ],
     ),
 ];
 

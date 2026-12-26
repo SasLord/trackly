@@ -42,6 +42,7 @@ pub const CHATMOD_ALLOWED: &[&str] = &[
     "chatmod_people_search",
     "chatmod_author_assign",
     "chatmod_room_archive",
+    "chatmod_room_open_to_all",
     "chatmod_room_unarchive",
 ];
 

@@ -41,8 +41,8 @@ use crate::dto::chat_moderation::{
     ModLogListRequestDto, ModLogListResponseDto, ModLogRowDto, ModMessageInfoResponseDto,
     ModParticipantDto, ModPeopleSearchRequestDto, ModPeopleSearchResponseDto, ModPersonDto,
     ModReadRowDto, ModRevisionDto, ModRevisionsResponseDto, ModRoomArchiveRequestDto,
-    ModRoomRowDto, ModRoomUnarchiveRequestDto, ModRoomsListRequestDto, ModRoomsListResponseDto,
-    ModeStateDto, VIA_DESKTOP, VIA_LINK,
+    ModRoomOpenToAllRequestDto, ModRoomRowDto, ModRoomUnarchiveRequestDto, ModRoomsListRequestDto,
+    ModRoomsListResponseDto, ModeStateDto, VIA_DESKTOP, VIA_LINK,
 };
 
 /// Срок бездействия режима, секунды (D-01). Единственный источник срока в продакшене.
@@ -1354,6 +1354,48 @@ impl ImModerationService {
                         actor_user_id: Some(user_id),
                         via: via.as_str().to_string(),
                         action: "room_archive".to_string(),
+                        conversation_id: Some(conv),
+                        mode_id: None,
+                        detail_json: None,
+                    },
+                )?;
+                tx.commit().map_err(map_rusqlite)?;
+                Ok(effect)
+            })
+            .await?;
+        self.publish_effect(&effect);
+        Ok(ModActionResponseDto { changed: true })
+    }
+
+    /// 55.1, D-04: «Открыть для всех» из модерации; участие администратора не нужно,
+    /// журнал `room_open_to_all` - в той же транзакции.
+    pub async fn room_open_to_all(
+        &self,
+        caller: &Identity,
+        key: ModKey,
+        req: &ModRoomOpenToAllRequestDto,
+    ) -> Result<ModActionResponseDto, AppError> {
+        authorize(caller, &Action::ModerateChat)?;
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let conv = req.conversation_id;
+        let repo = self.repo.clone();
+        let now = self.clock.unix_seconds();
+        let via = key.via();
+        let effect = self
+            .writer
+            .execute(move |conn| {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                im_ops::require_active_caller_on(&tx, user_id)?;
+                let effect = im_ops::open_room_to_all_as_admin_on(&tx, user_id, conv, now)?;
+                repo.insert_on(
+                    &tx,
+                    &NewModLogEntry {
+                        at_utc: now,
+                        actor_user_id: Some(user_id),
+                        via: via.as_str().to_string(),
+                        action: "room_open_to_all".to_string(),
                         conversation_id: Some(conv),
                         mode_id: None,
                         detail_json: None,

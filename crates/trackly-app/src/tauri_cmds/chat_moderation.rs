@@ -18,8 +18,8 @@ use crate::dto::chat_moderation::{
     ModConversationsListResponseDto, ModHistoryRequestDto, ModHistoryResponseDto,
     ModLogListRequestDto, ModLogListResponseDto, ModMessageInfoResponseDto,
     ModPeopleSearchRequestDto, ModPeopleSearchResponseDto, ModRevisionsResponseDto,
-    ModRoomArchiveRequestDto, ModRoomUnarchiveRequestDto, ModRoomsListRequestDto,
-    ModRoomsListResponseDto, ModeSetRequestDto, ModeStateDto,
+    ModRoomArchiveRequestDto, ModRoomOpenToAllRequestDto, ModRoomUnarchiveRequestDto,
+    ModRoomsListRequestDto, ModRoomsListResponseDto, ModeSetRequestDto, ModeStateDto,
 };
 use crate::services::im_moderation_service::ModKey;
 use crate::tauri_cmds::users::resolve_tauri_identity;
@@ -189,6 +189,16 @@ pub async fn build_chatmod_room_archive(
 ) -> Result<ModActionResponseDto, AppError> {
     authorize(caller, &Action::ModerateChat)?;
     ctx.chatmod.room_archive(caller, key, &req).await
+}
+
+pub async fn build_chatmod_room_open_to_all(
+    ctx: &AppCtx,
+    caller: &Identity,
+    key: ModKey,
+    req: ModRoomOpenToAllRequestDto,
+) -> Result<ModActionResponseDto, AppError> {
+    authorize(caller, &Action::ModerateChat)?;
+    ctx.chatmod.room_open_to_all(caller, key, &req).await
 }
 
 pub async fn build_chatmod_room_unarchive(
@@ -380,4 +390,14 @@ pub async fn chatmod_room_unarchive(
 ) -> Result<ModActionResponseDto, AppError> {
     let caller = resolve_tauri_identity(state.inner()).await?;
     build_chatmod_room_unarchive(state.inner(), &caller, ModKey::Desktop, req).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn chatmod_room_open_to_all(
+    state: tauri::State<'_, AppCtx>,
+    req: ModRoomOpenToAllRequestDto,
+) -> Result<ModActionResponseDto, AppError> {
+    let caller = resolve_tauri_identity(state.inner()).await?;
+    build_chatmod_room_open_to_all(state.inner(), &caller, ModKey::Desktop, req).await
 }

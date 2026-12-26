@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 /// 18 маршрутов модерации (после префикса `/api/`).
-pub const CHATMOD_ROUTES: [&str; 18] = [
+pub const CHATMOD_ROUTES: [&str; 19] = [
     "chatmod_mode_get",
     "chatmod_mode_set",
     "chatmod_log_list",
@@ -25,6 +25,7 @@ pub const CHATMOD_ROUTES: [&str; 18] = [
     "chatmod_people_search",
     "chatmod_author_assign",
     "chatmod_room_archive",
+    "chatmod_room_open_to_all",
     "chatmod_room_unarchive",
 ];
 
@@ -457,6 +458,13 @@ pub struct ModAuthorAssignRequestDto {
     pub conversation_id: i64,
     #[specta(type = i32)]
     pub author_user_id: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ModRoomOpenToAllRequestDto {
+    #[specta(type = i32)]
+    pub conversation_id: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
