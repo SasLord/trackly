@@ -21,7 +21,9 @@
 //     предела, тексты отказа UI-SPEC §6 и грубый потолок по сырому HTML (D-08, D-10, D-11, D-24);
 //   - вставка (`editor/extensions/tablePaste.ts` и `paste.ts`): настоящие transformPasted и
 //     handlePaste на редакторе с историей — двухшаговая отмена, заполнение ячеек, смешанные
-//     срезы, отказ целиком (D-08, D-12, D-13, D-22). Разбор HTML не исполняется: нужен DOM.
+//     срезы, отказ целиком (D-08, D-12, D-13, D-22). Разбор HTML не исполняется: нужен DOM;
+//   - плейсхолдер (`policies/placeholder.ts`) виден только в документе из одного пустого абзаца, и
+//     `Editor.svelte` берёт видимость из этого правила, а не из `ed.isEmpty`.
 //
 // Usage:
 //   node scripts/check-chat-table.mjs              # проверить репозиторий
@@ -34,6 +36,8 @@
 //   --menu-impl=<path>   # меню взять из копии tableMenu.ts
 //   --actions-impl=<path> # действия взять из копии tableActions.ts
 //   --grid-impl=<path>   # сетку вставки взять из копии tableGrid.ts
+//   --placeholder-impl=<path> # правило плейсхолдера взять из копии placeholder.ts
+//   --editor-src=<path>  # подключение правила проверить по копии Editor.svelte
 //
 // Node 20-совместимо: TS снимается через `typescript`, модули пишутся во временный каталог
 // внутри packages/chat (чтобы разрешались голые импорты `@tiptap/*`).
@@ -56,6 +60,8 @@ const TAG = '[check-chat-table]';
 const TABLE_MENU = path.join(CHAT_ROOT, 'src/policies/tableMenu.ts');
 const TABLE_ACTIONS = path.join(CHAT_ROOT, 'src/editor/tableActions.ts');
 const TABLE_GRID = path.join(CHAT_ROOT, 'src/policies/tableGrid.ts');
+const PLACEHOLDER = path.join(CHAT_ROOT, 'src/policies/placeholder.ts');
+const EDITOR = path.join(CHAT_ROOT, 'src/editor/Editor.svelte');
 const CORPUS = path.join(REPO_ROOT, 'scripts/fixtures/chat-doc/table-corpus.json');
 const SEED = 54;
 const SCENARIOS = 600;
@@ -71,11 +77,15 @@ function parseArgs(argv) {
     menuImpl: TABLE_MENU,
     actionsImpl: TABLE_ACTIONS,
     gridImpl: TABLE_GRID,
+    placeholderImpl: PLACEHOLDER,
+    editorSrc: EDITOR,
   };
   const paths = {
     '--menu-impl=': 'menuImpl',
     '--actions-impl=': 'actionsImpl',
     '--grid-impl=': 'gridImpl',
+    '--placeholder-impl=': 'placeholderImpl',
+    '--editor-src=': 'editorSrc',
     '--ext-dir=': 'extDir',
     '--doc-schema=': 'docSchema',
     '--im-doc=': 'imDoc',
@@ -126,7 +136,7 @@ function transpile(tsSource, label) {
 }
 
 /** Схема редактора, `Limits`, `toWireDoc` и `validateDoc` — по графу относительных импортов. */
-async function loadModules({ extDir, menuImpl, actionsImpl, gridImpl }) {
+async function loadModules({ extDir, menuImpl, actionsImpl, gridImpl, placeholderImpl }) {
   const dir = fs.mkdtempSync(path.join(CHAT_ROOT, `.gate-tmp-${process.pid}-`));
   try {
     const rewrite = (js) => js.replace(/(from\s+['"])(\.{1,2}\/[^'"]+)(['"])/g, '$1$2.mjs$3');
@@ -134,6 +144,7 @@ async function loadModules({ extDir, menuImpl, actionsImpl, gridImpl }) {
       'policies/tableMenu': menuImpl,
       'policies/tableGrid': gridImpl,
       'editor/tableActions': actionsImpl,
+      'policies/placeholder': placeholderImpl,
     };
     const toSrc = (logical) => {
       if (overrides[logical]) return overrides[logical].replace(/\.ts$/, '');
@@ -145,6 +156,7 @@ async function loadModules({ extDir, menuImpl, actionsImpl, gridImpl }) {
     queue.push('editor/extensions/paste', 'editor/extensions/tablePaste');
     queue.push('editor/extensions/linkify');
     queue.push('policies/tableMenu', 'editor/tableActions', 'policies/tableGrid');
+    queue.push('policies/placeholder');
     const done = new Set();
     while (queue.length > 0) {
       const logical = queue.pop();
@@ -169,22 +181,35 @@ async function loadModules({ extDir, menuImpl, actionsImpl, gridImpl }) {
       ].join('\n'),
     );
     const imp = (p) => import(pathToFileURL(path.join(dir, p)).href);
-    const [schema, limits, wire, docSchema, core, menu, actions, grid, paste, tablePaste, linkify] =
-      await Promise.all(
-        [
-          'editor/extensions/schema.mjs',
-          'editor/extensions/limits.mjs',
-          'doc/wireDoc.mjs',
-          'doc/docSchema.mjs',
-          'core.mjs',
-          'policies/tableMenu.mjs',
-          'editor/tableActions.mjs',
-          'policies/tableGrid.mjs',
-          'editor/extensions/paste.mjs',
-          'editor/extensions/tablePaste.mjs',
-          'editor/extensions/linkify.mjs',
-        ].map(imp),
-      );
+    const [
+      schema,
+      limits,
+      wire,
+      docSchema,
+      core,
+      menu,
+      actions,
+      grid,
+      paste,
+      tablePaste,
+      linkify,
+      ph,
+    ] = await Promise.all(
+      [
+        'editor/extensions/schema.mjs',
+        'editor/extensions/limits.mjs',
+        'doc/wireDoc.mjs',
+        'doc/docSchema.mjs',
+        'core.mjs',
+        'policies/tableMenu.mjs',
+        'editor/tableActions.mjs',
+        'policies/tableGrid.mjs',
+        'editor/extensions/paste.mjs',
+        'editor/extensions/tablePaste.mjs',
+        'editor/extensions/linkify.mjs',
+        'policies/placeholder.mjs',
+      ].map(imp),
+    );
     return {
       ...core,
       buildExtensions: schema.buildExtensions,
@@ -199,6 +224,7 @@ async function loadModules({ extDir, menuImpl, actionsImpl, gridImpl }) {
       Paste: paste.Paste,
       TablePaste: tablePaste.TablePaste,
       Linkify: linkify.Linkify,
+      showPlaceholder: ph.showPlaceholder,
     };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -1582,6 +1608,39 @@ function checkPaste(m) {
   return bad;
 }
 
+// ---------------------------------------------------------------- плейсхолдер
+
+function checkPlaceholder(m, args) {
+  const bad = [];
+  const expect = (id, ed, want) => {
+    const got = m.showPlaceholder(ed.state.doc);
+    if (got !== want) bad.push(`плейсхолдер, ${id}: ${got}, ожидалось ${want}`);
+    ed.destroy();
+  };
+  const make = (content) => makeEditor(m, content).ed;
+  expect('пустой абзац', make(doc(emptyP)), true);
+  // Пустые блоки — настоящими командами из пустого абзаца, как их получает пользователь.
+  const commands = {
+    'маркированный список': (ed) => ed.commands.toggleBulletList(),
+    'нумерованный список': (ed) => ed.commands.toggleOrderedList(),
+    цитата: (ed) => ed.commands.toggleBlockquote(),
+    'блок кода': (ed) => ed.commands.toggleCodeBlock(),
+    таблица: (ed) => ed.commands.insertChatTable({ cols: 2, rows: 2 }),
+  };
+  for (const [id, run] of Object.entries(commands)) {
+    const ed = make(doc(emptyP));
+    if (!run(ed)) bad.push(`плейсхолдер, ${id}: команда не выполнилась`);
+    expect(id, ed, false);
+  }
+  // Восстановленный черновик: TrailingNode ещё не дописал абзац, блок в документе один.
+  expect('только пустой блок кода', make(doc({ type: 'codeBlock' })), false);
+  expect('абзац с текстом', make(doc(para('x'))), false);
+  expect('два пустых абзаца', make(doc(emptyP, emptyP)), false);
+  if (!/^\s*empty = showPlaceholder\(ed\.state\.doc\);$/m.test(read(args.editorSrc)))
+    bad.push('Editor.svelte: `empty` присваивается не из showPlaceholder(ed.state.doc)');
+  return bad;
+}
+
 // ---------------------------------------------------------------- равенство констант
 
 function checkConstants(args) {
@@ -1788,6 +1847,30 @@ const MUTANTS = [
     to: "if (refusal === '') {",
   },
   {
+    name: 'плейсхолдер в любом пустом блоке',
+    file: 'placeholder',
+    from: "first?.type.name === 'paragraph' && ",
+    to: '',
+  },
+  {
+    name: 'плейсхолдер поверх текста',
+    file: 'placeholder',
+    from: ' && first.content.size === 0',
+    to: '',
+  },
+  {
+    name: 'плейсхолдер при нескольких абзацах',
+    file: 'placeholder',
+    from: 'doc.childCount === 1 && ',
+    to: '',
+  },
+  {
+    name: 'плейсхолдер снова по isEmpty',
+    file: 'editor',
+    from: 'empty = showPlaceholder(ed.state.doc);',
+    to: 'empty = ed.isEmpty;',
+  },
+  {
     name: 'корпус правили руками',
     file: 'corpus',
     from: '"_about"',
@@ -1813,6 +1896,8 @@ function selftest() {
       menu: [path.join(tmp, 'tableMenu.ts'), TABLE_MENU, '--menu-impl='],
       actions: [path.join(tmp, 'tableActions.ts'), TABLE_ACTIONS, '--actions-impl='],
       grid: [path.join(tmp, 'tableGrid.ts'), TABLE_GRID, '--grid-impl='],
+      placeholder: [path.join(tmp, 'placeholder.ts'), PLACEHOLDER, '--placeholder-impl='],
+      editor: [path.join(tmp, 'Editor.svelte'), EDITOR, '--editor-src='],
     };
     // Копия каталога extensions лежит на той же глубине, что и оригинал, не будучи им.
     fs.cpSync(EXT_DIR, extCopy, { recursive: true });
@@ -1857,10 +1942,11 @@ async function main() {
     ...checkCorpus(m, args),
     ...checkGrid(m),
     ...checkPaste(m),
+    ...checkPlaceholder(m, args),
   ];
   if (bad.length > 0) fail(`\n  ${bad.join('\n  ')}`);
   console.log(
-    `${TAG} PASS — пределы таблиц, меню и действия, корпус команд, открытие без изменений, сетка и поведение вставки`,
+    `${TAG} PASS — пределы таблиц, меню и действия, корпус команд, открытие без изменений, сетка и поведение вставки, плейсхолдер`,
   );
 }
 

@@ -45,6 +45,7 @@
   import { attachmentUrl } from '@trackly/attachments/api';
   import { byChar, normalizeEmojiChar, svgUrl, type EmojiItem } from '../emoji/emojiSet';
   import { composerKeyAction } from '../policies/composerKeys';
+  import { showPlaceholder } from '../policies/placeholder';
   import {
     canMentionAllFor,
     MENTION_ALL_LABEL,
@@ -260,7 +261,7 @@
       if (t === 'bulletList' || t === 'orderedList') inList = true;
       if (t === 'table') inTable = true;
     }
-    empty = ed.isEmpty;
+    empty = showPlaceholder(ed.state.doc);
     onState({
       empty: ed.isEmpty,
       inList,
