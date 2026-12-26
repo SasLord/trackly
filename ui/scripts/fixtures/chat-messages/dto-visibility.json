@@ -213,6 +213,7 @@
     "unreadCount": 1,
     "peerLastReadSeq": null,
     "memberNames": ["Иванов И.И.", "Петров П.П."],
+    "memberCount": null,
     "pinnedMessage": {
       "id": 4,
       "seq": 4,

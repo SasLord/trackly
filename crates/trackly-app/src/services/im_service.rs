@@ -17,7 +17,7 @@ use trackly_core::domain::im::{
     member_window, name_matches, preview_text, read_only_reason, validate_emoji, ConversationKind,
     VisibleWindow, ADD_MEMBERS_MAX_PER_OP, EMPTY_DOC_JSON, FORWARD_MAX_TARGETS, IM_MAX_TEXT_CHARS,
     MESSAGE_INFO_ROWS_MAX, PEOPLE_SEARCH_LIMIT_DEFAULT, PEOPLE_SEARCH_LIMIT_MAX, PINS_MAX,
-    PIN_LIMIT_MESSAGE, SYNC_RELOAD_THRESHOLD,
+    PIN_LIMIT_MESSAGE, ROOM_TITLE_MAX_CHARS, SYNC_RELOAD_THRESHOLD,
 };
 use trackly_core::domain::im::{fold_name, SEARCH_MIN_CHARS, SEARCH_PAGE};
 use trackly_core::domain::im_doc::{self, relabel_mentions, validate_doc, MentionKind};
@@ -36,20 +36,23 @@ use super::im_hub::{ImHub, ImSignal};
 use crate::dto::im::{
     ImConversationDto, ImDeleteRequestDto, ImDraftDto, ImDraftListResponseDto,
     ImDraftPutRequestDto, ImDraftPutResponseDto, ImEditRequestDto, ImEmojiRecentDto,
-    ImEmojiUseRequestDto, ImForwardRequestDto, ImForwardResponseDto, ImForwardResultDto,
-    ImForwardedFromDto, ImHistoryRequestDto, ImHistoryResponseDto, ImInfoPersonDto,
-    ImInfoReactionDto, ImInfoReaderDto, ImLastMessageDto, ImListResponseDto, ImMemberDto,
-    ImMentionsSeenRequestDto, ImMessageAttachmentDto, ImMessageDto, ImMessageInfoDto,
-    ImMessageInfoRequestDto, ImMessagePinRequestDto, ImPersonDto, ImPinResponseDto,
-    ImPinnedMessageDto, ImReactRequestDto, ImReactionUnreadDto, ImReactionsSeenRequestDto,
-    ImReactionsUnreadRequestDto, ImReactionsUnreadResponseDto, ImReplyToDto, ImSearchItemDto,
-    ImSearchRequestDto, ImSearchResponseDto, ImSendOutcomeDto, ImSendRequestDto,
-    ImSyncConversationDto, ImSyncRequestDto, ImSyncResponseDto, LinkPrefsDto,
+    ImEmojiUseRequestDto, ImEveryoneLeftDto, ImEveryoneOverviewDto, ImForwardRequestDto,
+    ImForwardResponseDto, ImForwardResultDto, ImForwardedFromDto, ImHistoryRequestDto,
+    ImHistoryResponseDto, ImInfoPersonDto, ImInfoReactionDto, ImInfoReaderDto, ImLastMessageDto,
+    ImListResponseDto, ImMemberDto, ImMentionsSeenRequestDto, ImMessageAttachmentDto, ImMessageDto,
+    ImMessageInfoDto, ImMessageInfoRequestDto, ImMessagePinRequestDto, ImPersonDto,
+    ImPinResponseDto, ImPinnedMessageDto, ImReactRequestDto, ImReactionUnreadDto,
+    ImReactionsSeenRequestDto, ImReactionsUnreadRequestDto, ImReactionsUnreadResponseDto,
+    ImReplyToDto, ImSearchItemDto, ImSearchRequestDto, ImSearchResponseDto, ImSendOutcomeDto,
+    ImSendRequestDto, ImSyncConversationDto, ImSyncRequestDto, ImSyncResponseDto, LinkPrefsDto,
     LinkPrefsSetRequestDto,
 };
 
 /// Не более стольких курсоров учитывается в одном sync (T-43-04-05).
 const MAX_CURSORS: usize = 500;
+
+/// Не более стольких вышедших комнат в обзоре «для всех» (T-55.1-14).
+const EVERYONE_LEFT_MAX: usize = 200;
 
 fn internal(e: tokio::task::JoinError) -> AppError {
     AppError::Internal {
@@ -369,6 +372,8 @@ struct ConvExtras {
     last_rev: i64,
     peer_last_read_seq: Option<i64>,
     member_names: Vec<String>,
+    /// Только у вида `everyone`; заполняется через `member_count_on`.
+    member_count: Option<i64>,
     last_author_name: Option<String>,
     pinned_message: Option<ImPinnedMessageDto>,
 }
@@ -438,9 +443,31 @@ fn conv_extras_on(
         last_rev,
         peer_last_read_seq,
         member_names,
+        member_count: None,
         last_author_name,
         pinned_message: pinned_message_on(repo, conn, conv.id, m)?,
     })
+}
+
+/// Число «всех» для сводки (55.1): только у вида `everyone`; `cache` держит значение,
+/// чтобы список бесед считал его один раз, а не на каждую комнату.
+fn member_count_on(
+    conn: &rusqlite::Connection,
+    kind: ConversationKind,
+    cache: &mut Option<i64>,
+) -> Result<Option<i64>, AppError> {
+    match kind {
+        ConversationKind::Everyone => {
+            if cache.is_none() {
+                *cache = Some(im_access::eligible_user_count_on(conn)?);
+            }
+            Ok(*cache)
+        }
+        ConversationKind::Dialog
+        | ConversationKind::Room
+        | ConversationKind::Request
+        | ConversationKind::Announcement => Ok(None),
+    }
 }
 
 /// Плашка закрепа глазами участника (D-32): только если закреплённое сообщение входит
@@ -584,6 +611,7 @@ fn build_conversation_dto(
         last_rev: extras.last_rev,
         peer_last_read_seq: extras.peer_last_read_seq,
         member_names: extras.member_names,
+        member_count: extras.member_count,
     }
 }
 
@@ -644,7 +672,7 @@ fn conversation_dto_on(
     } else {
         conv.last_seq
     };
-    let extras = conv_extras_on(
+    let mut extras = conv_extras_on(
         &repo,
         conn,
         user_id,
@@ -653,6 +681,7 @@ fn conversation_dto_on(
         peer.as_ref(),
         last.as_ref(),
     )?;
+    extras.member_count = member_count_on(conn, conv.kind, &mut None)?;
     let mut dto = build_conversation_dto(
         &conv,
         &m,
@@ -1780,6 +1809,65 @@ impl ImService {
         .map_err(internal)?
     }
 
+    /// Число «всех» и комнаты «для всех», из которых вызывающий вышел (D-05, D-15):
+    /// только его строки, без архивных, свежие первыми.
+    pub async fn everyone_overview(
+        &self,
+        caller: &Identity,
+        query: Option<&str>,
+    ) -> Result<ImEveryoneOverviewDto, AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let query: String = query
+            .unwrap_or_default()
+            .chars()
+            .take(ROOM_TITLE_MAX_CHARS)
+            .collect();
+        let repo = self.repo.clone();
+        let readers = self.readers.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = readers.acquire();
+            im_ops::require_active_caller_on(&conn, user_id)?;
+            let tx = conn.unchecked_transaction().map_err(map_rusqlite)?;
+            let mut left = Vec::new();
+            for (conv, m) in repo.conversations_of_user_on(&tx, user_id)? {
+                match conv.kind {
+                    ConversationKind::Everyone => {}
+                    ConversationKind::Dialog
+                    | ConversationKind::Room
+                    | ConversationKind::Request
+                    | ConversationKind::Announcement => continue,
+                }
+                if m.hidden_at_utc.is_none()
+                    || conv.archived_at_utc.is_some()
+                    || !name_matches(conv.title.as_deref().unwrap_or_default(), &query)
+                {
+                    continue;
+                }
+                let w = member_window(0, None);
+                let last = preview_last_on(&repo, &tx, conv.id, &w, false)?;
+                left.push(ImEveryoneLeftDto {
+                    conversation_id: conv.id,
+                    last_activity_at_utc: last.map_or(conv.created_at_utc, |r| r.created_at_utc),
+                    title: conv.title.unwrap_or_default(),
+                });
+            }
+            left.sort_by(|a, b| {
+                b.last_activity_at_utc
+                    .cmp(&a.last_activity_at_utc)
+                    .then(b.conversation_id.cmp(&a.conversation_id))
+            });
+            left.truncate(EVERYONE_LEFT_MAX);
+            Ok::<_, AppError>(ImEveryoneOverviewDto {
+                member_count: im_access::eligible_user_count_on(&tx)?,
+                left,
+            })
+        })
+        .await
+        .map_err(internal)?
+    }
+
     /// Диалог 1:1, идемпотентно по `dialog_key`; сигнала нет (seq не растёт).
     pub async fn open_dialog(
         &self,
@@ -1807,10 +1895,18 @@ impl ImService {
         caller: &Identity,
         title: &str,
         member_user_ids: &[i64],
+        everyone: bool,
     ) -> Result<ImConversationDto, AppError> {
         let Some(user_id) = caller.user_id else {
             return Err(AppError::Forbidden);
         };
+        // T-55.1-12: состав комнаты «для всех» вычисляется, присланный список отвергается.
+        if everyone && !member_user_ids.is_empty() {
+            return Err(validation(
+                "memberUserIds",
+                "Состав комнаты для всех не меняется вручную",
+            ));
+        }
         if member_user_ids.len() > ADD_MEMBERS_MAX_PER_OP {
             return Err(validation(
                 "memberUserIds",
@@ -1825,7 +1921,11 @@ impl ImService {
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
                 im_ops::require_active_caller_on(&tx, user_id)?;
-                let (conv, effect) = im_ops::create_room_on(&tx, user_id, &title, &ids, now)?;
+                let (conv, effect) = if everyone {
+                    im_ops::create_everyone_room_on(&tx, user_id, &title, now)?
+                } else {
+                    im_ops::create_room_on(&tx, user_id, &title, &ids, now)?
+                };
                 let dto = conversation_dto_on(&tx, user_id, conv)?;
                 tx.commit().map_err(map_rusqlite)?;
                 Ok((dto, effect))
@@ -1996,6 +2096,8 @@ impl ImService {
                     full_name: r.full_name,
                     role: r.role,
                     joined_at_utc: r.joined_at_utc,
+                    // Преемника вычисляет план 55.1-06.
+                    is_successor: false,
                 })
                 .collect())
         })
@@ -2687,6 +2789,7 @@ impl ImService {
             let tx = conn.unchecked_transaction().map_err(map_rusqlite)?;
             let pins = repo.pins_of_user_on(&tx, user_id)?;
             let mut items: Vec<(i64, ImConversationDto)> = Vec::new();
+            let mut everyone_count = None;
             let hidden = repo.hidden_conversation_ids_on(&tx, user_id)?;
             for (conv, m) in repo.conversations_of_user_on(&tx, user_id)? {
                 if hidden.contains(&conv.id) {
@@ -2704,8 +2807,9 @@ impl ImService {
                 let sort_ts = last
                     .as_ref()
                     .map_or(conv.created_at_utc, |r| r.created_at_utc);
-                let extras =
+                let mut extras =
                     conv_extras_on(&repo, &tx, user_id, &conv, &m, peer.as_ref(), last.as_ref())?;
+                extras.member_count = member_count_on(&tx, conv.kind, &mut everyone_count)?;
                 let dto = build_conversation_dto(
                     &conv,
                     &m,
@@ -2822,6 +2926,7 @@ impl ImService {
             im_ops::require_active_caller_on(&conn, user_id)?;
             let tx = conn.unchecked_transaction().map_err(map_rusqlite)?;
             let mut out = Vec::new();
+            let mut everyone_count = None;
             let hidden = repo.hidden_conversation_ids_on(&tx, user_id)?;
             let pins = repo.pins_of_user_on(&tx, user_id)?;
             // Чужие беседы сюда не попадают вовсе: список строится от членства,
@@ -2930,8 +3035,9 @@ impl ImService {
                 );
                 let left_now = m.left_at_utc.is_some() && m.left_seq.is_some();
                 let last = preview_last_on(&repo, &tx, conv.id, &w, left_now)?;
-                let extras =
+                let mut extras =
                     conv_extras_on(&repo, &tx, user_id, &conv, &m, peer.as_ref(), last.as_ref())?;
+                extras.member_count = member_count_on(&tx, conv.kind, &mut everyone_count)?;
                 let refs: Vec<&ImMessageRow> = messages.iter().collect();
                 let messages_dto = build_dtos_on(&repo, &tx, user_id, &w, &refs)?;
                 out.push(ImSyncConversationDto {

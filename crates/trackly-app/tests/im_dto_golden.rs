@@ -160,6 +160,7 @@ fn conversation_with_pinned_message_serializes_as_fixture() {
         last_rev: 0,
         peer_last_read_seq: None,
         member_names: vec!["Иванов И.И.".into(), "Петров П.П.".into()],
+        member_count: None,
         pinned_message: Some(ImPinnedMessageDto {
             id: 4,
             seq: 4,

@@ -45,7 +45,7 @@ async fn im_system_admin_cannot_open_dialog_create_room_or_be_added() {
         assert!(r.is_err(), "диалог с системным создан: {r:?}");
 
         // Системный создаёт комнату - отказ.
-        let r = ctx.im.room_create(&sys_id, "Общая", &[ivanov]).await;
+        let r = ctx.im.room_create(&sys_id, "Общая", &[ivanov], false).await;
         assert!(r.is_err(), "системный создал комнату: {r:?}");
 
         // Системного нельзя добавить участником существующей комнаты.

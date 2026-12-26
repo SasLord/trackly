@@ -183,9 +183,12 @@ pub struct ImConversationDto {
     /// Курсор прочтения собеседника диалога (галочки, D-05); в комнате null.
     #[serde(default)]
     pub peer_last_read_seq: Option<i64>,
-    /// ФИО текущих участников комнаты; в диалоге пусто.
+    /// ФИО текущих участников комнаты; в диалоге и у комнаты «для всех» пусто.
     #[serde(default)]
     pub member_names: Vec<String>,
+    /// Число сотрудников с доступом (включая самого читателя); только у вида `everyone` (55.1).
+    #[serde(default)]
+    pub member_count: Option<i64>,
     /// Закреплённое в беседе сообщение (D-09); удаление снимает закреп.
     #[serde(default)]
     pub pinned_message: Option<ImPinnedMessageDto>,
@@ -238,6 +241,9 @@ pub struct ImRoomCreateRequestDto {
     pub title: String,
     #[serde(default)]
     pub member_user_ids: Vec<i64>,
+    /// Комната «для всех» (55.1, D-01): список участников при этом обязан быть пуст.
+    #[serde(default)]
+    pub everyone: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -253,6 +259,31 @@ pub struct ImMembersAddRequestDto {
 pub struct ImMemberRemoveRequestDto {
     pub conversation_id: i64,
     pub user_id: i64,
+}
+
+/// Для `im_everyone_overview` (55.1).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImEveryoneOverviewRequestDto {
+    /// Фильтр по названию вышедших комнат; учитываются первые 80 знаков.
+    #[serde(default)]
+    pub query: Option<String>,
+}
+
+/// Число «всех» и комнаты «для всех», из которых вызывающий вышел (D-05, D-15).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImEveryoneOverviewDto {
+    pub member_count: i64,
+    pub left: Vec<ImEveryoneLeftDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImEveryoneLeftDto {
+    pub conversation_id: i64,
+    pub title: String,
+    pub last_activity_at_utc: i64,
 }
 
 /// Для `im_leave` и `im_members_list`.
@@ -298,6 +329,10 @@ pub struct ImMemberDto {
     /// Значение БД: `creator` / `member`.
     pub role: String,
     pub joined_at_utc: i64,
+    /// Кому перейдёт роль Автора при его выходе: true только в ответе Автору комнаты
+    /// «для всех».
+    #[serde(default)]
+    pub is_successor: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

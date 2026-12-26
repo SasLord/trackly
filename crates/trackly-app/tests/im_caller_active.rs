@@ -90,7 +90,10 @@ async fn run_all(ctx: &AppCtx, who: &Identity, conv: i64, other: i64) -> Vec<&'s
     );
     chk!("people_search", ctx.im.people_search(who, "", None));
     chk!("open_dialog", ctx.im.open_dialog(who, other));
-    chk!("room_create", ctx.im.room_create(who, "Комната", &[other]));
+    chk!(
+        "room_create",
+        ctx.im.room_create(who, "Комната", &[other], false)
+    );
     chk!("members_add", ctx.im.members_add(who, conv, &[other]));
     chk!("member_remove", ctx.im.member_remove(who, conv, other));
     chk!("leave", ctx.im.leave(who, conv));

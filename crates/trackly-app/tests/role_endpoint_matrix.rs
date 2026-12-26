@@ -7731,7 +7731,7 @@ async fn chatmod_message_role_matrix(name: &'static str, delete_first: bool) {
     let conv = env
         .ctx
         .im
-        .room_create(&author, "Отдел снабжения", &[peer])
+        .room_create(&author, "Отдел снабжения", &[peer], false)
         .await
         .expect("room")
         .id;
@@ -7839,7 +7839,7 @@ async fn chatmod_deleted_role_matrix(name: &'static str) {
     let conv = env
         .ctx
         .im
-        .room_create(&author, "Отдел снабжения", &[peer])
+        .room_create(&author, "Отдел снабжения", &[peer], false)
         .await
         .expect("room")
         .id;
@@ -7954,7 +7954,7 @@ async fn chatmod_foreign_read_role_matrix(name: &'static str) {
     let conv = env
         .ctx
         .im
-        .room_create(&author, "Отдел снабжения", &[peer])
+        .room_create(&author, "Отдел снабжения", &[peer], false)
         .await
         .expect("room")
         .id;
@@ -8117,7 +8117,7 @@ async fn chatmod_rooms_role_matrix(name: &'static str) {
     let conv = env
         .ctx
         .im
-        .room_create(&author, "Отдел снабжения", &[peer])
+        .room_create(&author, "Отдел снабжения", &[peer], false)
         .await
         .expect("room")
         .id;

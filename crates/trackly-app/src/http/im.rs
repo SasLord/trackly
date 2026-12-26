@@ -13,15 +13,16 @@ use crate::context::AppCtx;
 use crate::dto::im::{
     ImConversationDto, ImConversationRefDto, ImDeleteRequestDto, ImDraftListResponseDto,
     ImDraftPutRequestDto, ImDraftPutResponseDto, ImEditRequestDto, ImEmojiRecentDto,
-    ImEmojiUseRequestDto, ImForwardRequestDto, ImForwardResponseDto, ImHistoryRequestDto,
-    ImHistoryResponseDto, ImListResponseDto, ImMarkReadRequestDto, ImMemberDto,
-    ImMemberRemoveRequestDto, ImMembersAddRequestDto, ImMentionsSeenRequestDto, ImMessageDto,
-    ImMessageInfoDto, ImMessageInfoRequestDto, ImMessagePinRequestDto, ImMuteRequestDto,
-    ImOpenDialogRequestDto, ImPeopleSearchRequestDto, ImPersonDto, ImPinRequestDto,
-    ImPinResponseDto, ImPinnedMessageDto, ImReactRequestDto, ImReactionsSeenRequestDto,
-    ImReactionsUnreadRequestDto, ImReactionsUnreadResponseDto, ImRoomCreateRequestDto,
-    ImSearchRequestDto, ImSearchResponseDto, ImSendOutcomeDto, ImSendRequestDto, ImSyncRequestDto,
-    ImSyncResponseDto, ImTransferAuthorRequestDto, LinkPrefsDto, LinkPrefsSetRequestDto,
+    ImEmojiUseRequestDto, ImEveryoneOverviewDto, ImEveryoneOverviewRequestDto, ImForwardRequestDto,
+    ImForwardResponseDto, ImHistoryRequestDto, ImHistoryResponseDto, ImListResponseDto,
+    ImMarkReadRequestDto, ImMemberDto, ImMemberRemoveRequestDto, ImMembersAddRequestDto,
+    ImMentionsSeenRequestDto, ImMessageDto, ImMessageInfoDto, ImMessageInfoRequestDto,
+    ImMessagePinRequestDto, ImMuteRequestDto, ImOpenDialogRequestDto, ImPeopleSearchRequestDto,
+    ImPersonDto, ImPinRequestDto, ImPinResponseDto, ImPinnedMessageDto, ImReactRequestDto,
+    ImReactionsSeenRequestDto, ImReactionsUnreadRequestDto, ImReactionsUnreadResponseDto,
+    ImRoomCreateRequestDto, ImSearchRequestDto, ImSearchResponseDto, ImSendOutcomeDto,
+    ImSendRequestDto, ImSyncRequestDto, ImSyncResponseDto, ImTransferAuthorRequestDto,
+    LinkPrefsDto, LinkPrefsSetRequestDto,
 };
 use crate::error_axum::AppErrorResponse;
 use crate::http::auth::session_identity;
@@ -79,8 +80,19 @@ pub async fn handler_room_create(
     let who = session_identity(&session).await?;
     Ok(Json(
         ctx.im
-            .room_create(&who, &p.title, &p.member_user_ids)
+            .room_create(&who, &p.title, &p.member_user_ids, p.everyone)
             .await?,
+    ))
+}
+
+pub async fn handler_everyone_overview(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<ImEveryoneOverviewRequestDto>,
+) -> Result<Json<ImEveryoneOverviewDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    Ok(Json(
+        ctx.im.everyone_overview(&who, p.query.as_deref()).await?,
     ))
 }
 
@@ -342,6 +354,10 @@ pub fn router() -> Router<AppCtx> {
         .route("/api/v1/im_people_search", post(handler_people_search))
         .route("/api/v1/im_open_dialog", post(handler_open_dialog))
         .route("/api/v1/im_room_create", post(handler_room_create))
+        .route(
+            "/api/v1/im_everyone_overview",
+            post(handler_everyone_overview),
+        )
         .route("/api/v1/im_members_add", post(handler_members_add))
         .route("/api/v1/im_member_remove", post(handler_member_remove))
         .route("/api/v1/im_leave", post(handler_leave))

@@ -65,7 +65,7 @@ pub async fn seed_user_with(
 /// Комната через серверный путь `ImService::room_create`.
 pub async fn seed_room(ctx: &AppCtx, creator: i64, title: &str, members: &[i64]) -> i64 {
     ctx.im
-        .room_create(&ident(creator, Role::Employee), title, members)
+        .room_create(&ident(creator, Role::Employee), title, members, false)
         .await
         .expect("seed room")
         .id
