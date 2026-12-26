@@ -4,7 +4,7 @@
 //! `require_active_caller_on(` ПЕРВЫМ действием внутри замыкания писателя
 //! (`.execute(move`) либо читателя (`spawn_blocking(move`): после якоря
 //! замыкания и раньше любого `repo.`, `im_ops::`, `tx.` и `conversation_dto_on(`.
-//! Инвентарь точный: 13 функций, из них 12 проверяют сами, одна (`send`)
+//! Инвентарь точный (`TOTAL`/`CHECKED`): все проверяют сами, одна (`send`)
 //! освобождена, потому что целиком делегирует в `send_request`.
 //! Мутационные доказательства — на реальном исходнике, якоря уникальны.
 
@@ -22,6 +22,7 @@ const CALLER_FNS: &[&str] = &[
     "people_search",
     "open_dialog",
     "room_create",
+    "everyone_overview",
     "members_add",
     "member_remove",
     "leave",
@@ -51,8 +52,8 @@ const CALLER_FNS: &[&str] = &[
     "hide",
     "mute",
 ];
-const TOTAL: usize = 33;
-const CHECKED: usize = 32;
+const TOTAL: usize = 34;
+const CHECKED: usize = 33;
 /// (функция, причина): освобождение действительно, только пока тело вызывает `delegate(`.
 const EXEMPT: &[(&str, &str, &str)] = &[("send", "делегирует в send_request", "send_request(")];
 

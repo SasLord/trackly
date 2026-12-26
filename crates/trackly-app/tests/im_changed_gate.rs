@@ -228,6 +228,7 @@ const PUBLISH_HELPERS: &[&str] = &["publish_effect"];
 /// Мутирующие операции `im_ops`: вызываются только из перечисленных мест.
 const OPS_MUTATORS: &[&str] = &[
     "create_room_on",
+    "create_everyone_room_on",
     "open_dialog_on",
     "add_members_on",
     "remove_member_on",
@@ -261,6 +262,8 @@ const OPS_MUTATORS: &[&str] = &[
 /// (файл, функция) допустимых мест вызова мутаций `im_ops`.
 const OPS_CALL_SITES: &[(&str, &str)] = &[
     ("trackly-app/src/services/im_service.rs", "open_dialog"),
+    // room_create вызывает две мутации (create_room_on и create_everyone_room_on).
+    ("trackly-app/src/services/im_service.rs", "room_create"),
     ("trackly-app/src/services/im_service.rs", "room_create"),
     ("trackly-app/src/services/im_service.rs", "members_add"),
     ("trackly-app/src/services/im_service.rs", "member_remove"),
