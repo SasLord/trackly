@@ -22,6 +22,11 @@
 //        «Копировать текст» и «История правок»; MessageContextMenu передаёт политике foreign и
 //        признак правки (исходник компонента);
 //   [M5] «Копировать текст» через render/copyText, без прямого navigator.clipboard (C-IN-02);
+//   [M6] «Копировать таблицу» (план 54-06): пункт только при hasTable, сразу после «Копировать
+//        текст» в своей и чужой ленте; MessageGroup запоминает таблицу щелчка и даёт обработчик в
+//        обоих наборах, MessageContextMenu не отключает его без связи (исходники компонентов);
+//   [B1] copyRich (исполняется с подменными navigator и document): два формата через
+//        clipboard.write и запасным путём через событие copy;
 //   [U1] слово «Создател» не встречается в UI-текстах пакета чата;
 //   [K1] tableClipboard (план 54-06, D-18): TSV и чистый HTML таблицы, объединённые ячейки
 //        расставлены по «первой свободной позиции», переносы внутри ячейки — пробел;
@@ -46,6 +51,7 @@ const REL3 = '../../packages/chat/src/policies/messageMenu.ts';
 const POL4 = path.join(PKGS, 'chat/src/policies/tableCopy.ts');
 const REL4 = '../../packages/chat/src/policies/tableCopy.ts';
 const GRP = '../../packages/chat/src/components/MessageGroup.svelte';
+const CPY = '../../packages/chat/src/render/copyText.ts';
 const CTX = '../../packages/chat/src/components/MessageContextMenu.svelte';
 
 // Узлы проводного документа для проверок копирования таблицы.
@@ -135,6 +141,90 @@ function tableCases(tableClipboard, eq) {
   eq('K3', 'нечисловой span не попадает в HTML', attrs.html.includes('onclick'), false);
 }
 
+// Меню с таблицей и без: id пунктов по порядку.
+function tableMenuCases(messageMenuItems, eq) {
+  const own = {
+    isOwn: false,
+    kind: 'text',
+    deleted: false,
+    pending: false,
+    readOnly: true,
+    canPin: false,
+    pinned: false,
+    hasText: true,
+  };
+  const ids = (ctx) => messageMenuItems(ctx).map((i) => i.id);
+  eq('M6', 'своя лента без таблицы', ids(own), ['forward', 'copy', 'info']);
+  eq('M6', 'своя лента с таблицей', ids({ ...own, hasTable: true }), [
+    'forward',
+    'copy',
+    'copyTable',
+    'info',
+  ]);
+  const other = { ...own, foreign: true };
+  eq('M6', 'чужая лента без таблицы', ids(other), ['copy', 'info', 'delete']);
+  eq('M6', 'чужая лента с таблицей', ids({ ...other, hasTable: true }), [
+    'copy',
+    'copyTable',
+    'info',
+    'delete',
+  ]);
+  eq('M6', 'чужая лента, удалённое', ids({ ...other, deleted: true, hasTable: true }), [
+    'copy',
+    'copyTable',
+  ]);
+  eq(
+    'M6',
+    'подпись',
+    messageMenuItems({ ...own, hasTable: true }).find((i) => i.id === 'copyTable')?.label,
+    'Копировать таблицу',
+  );
+}
+
+async function copyRichCases(copyRich, eq) {
+  const set = (name, value) =>
+    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+  const data = { html: '<table></table>', text: 'a\tb' };
+
+  let items = null;
+  set('ClipboardItem', function ClipboardItem(x) {
+    this.parts = x;
+  });
+  set('navigator', { clipboard: { write: async (x) => (items = x) } });
+  eq('B1', 'clipboard.write: успех', await copyRich(data, null), true);
+  const parts = items?.[0]?.parts ?? {};
+  eq('B1', 'clipboard.write: форматы', Object.keys(parts).sort(), ['text/html', 'text/plain']);
+  eq('B1', 'clipboard.write: html', await parts['text/html']?.text(), data.html);
+  eq('B1', 'clipboard.write: текст', await parts['text/plain']?.text(), data.text);
+
+  // Запасной путь: clipboard нет, данные подменяет обработчик события copy.
+  set('navigator', {});
+  const got = {};
+  let onCopy = null;
+  let attached = 0;
+  set('document', {
+    createElement: () => ({
+      style: {},
+      setAttribute() {},
+      select() {},
+      addEventListener: (type, fn) => type === 'copy' && (onCopy = fn),
+    }),
+    execCommand: () => {
+      onCopy?.({
+        preventDefault() {},
+        clipboardData: { setData: (type, v) => (got[type] = v) },
+      });
+      return true;
+    },
+  });
+  const parent = { appendChild: () => (attached += 1), removeChild: () => (attached -= 1) };
+  const host = { closest: () => parent };
+  eq('B1', 'запасной путь: успех', await copyRich(data, host), true);
+  eq('B1', 'запасной путь: данные', got, { 'text/html': data.html, 'text/plain': data.text });
+  eq('B1', 'запасной путь: поле убрано', attached, 0);
+  eq('B1', 'без острова — отказ', await copyRich(data, null), false);
+}
+
 async function runCases(overrides) {
   installHarness({ stubs: {}, overrides });
   const m = await import(pathToFileURL(POL).href);
@@ -180,6 +270,9 @@ async function runCases(overrides) {
     });
     eq('M2', `меню сообщения: ${c.name}`, got, c.want);
   }
+  tableMenuCases(mm.messageMenuItems, eq);
+  const cp = await import(pathToFileURL(path.join(PKGS, 'chat/src/render/copyText.ts')).href);
+  await copyRichCases(cp.copyRich, eq);
   eq('A2', 'исключение', ma.removeConfirm(fx.removeConfirm.name), fx.removeConfirm.want);
   eq('A2', 'передача роли', ma.transferConfirm(fx.transferConfirm.name), fx.transferConfirm.want);
   for (const [f, file] of [
@@ -233,10 +326,54 @@ async function runCases(overrides) {
   }
   if (!/foreign,\s*edited: message\.editedAtUtc != null,/.test(ctxSrc))
     bad.push('[M4] MessageContextMenu не передаёт политике foreign и признак правки');
+  if (
+    !grp.includes("(e.target as HTMLElement).closest('table')") ||
+    !grp.includes("el.querySelectorAll('table')).indexOf(hit)") ||
+    !grp.includes('hasTable={menuTable !== null}') ||
+    grp.split('copyTable: (m: ImMessage) => void copyTable(m),').length !== 3
+  )
+    bad.push('[M6] MessageGroup не запоминает таблицу щелчка или не даёт обработчик copyTable');
+  if (!/i\.id !== 'copy' && i\.id !== 'copyTable'/.test(ctxSrc))
+    bad.push('[M6] MessageContextMenu отключает «Копировать таблицу» в чужой ленте без связи');
   return bad;
 }
 
 const MUTANTS = [
+  {
+    name: 'пункт таблицы без клика по таблице',
+    file: REL3,
+    from: 'if (ctx.hasTable) items.push',
+    to: 'if (true) items.push',
+    expect: 'M6',
+  },
+  {
+    name: 'в чужой ленте нет пункта таблицы',
+    file: REL3,
+    from: "  if (ctx.hasTable) out.push({ id: 'copyTable', label: 'Копировать таблицу' });\n",
+    to: '',
+    expect: 'M6',
+  },
+  {
+    name: 'чужая лента не даёт обработчик copyTable',
+    file: GRP,
+    from: 'copyTable: (m: ImMessage) => void copyTable(m),\n    ...(foreignHandlers.info',
+    to: '...(foreignHandlers.info',
+    expect: 'M6',
+  },
+  {
+    name: 'без связи «Копировать таблицу» неактивна',
+    file: CTX,
+    from: " && i.id !== 'copyTable'",
+    to: '',
+    expect: 'M6',
+  },
+  {
+    name: 'запасной путь без HTML',
+    file: CPY,
+    from: "e.clipboardData.setData('text/html', data.html);",
+    to: '',
+    expect: 'B1',
+  },
   {
     name: 'формулы не экранируются (D-23)',
     file: REL4,

@@ -7,6 +7,7 @@ export type MessageMenuId =
   | 'reply'
   | 'forward'
   | 'copy'
+  | 'copyTable'
   | 'pin'
   | 'unpin'
   | 'info'
@@ -33,6 +34,8 @@ export interface MessageMenuCtx {
   pinned: boolean;
   /** У сообщения есть текст (для «Копировать текст»). */
   hasText: boolean;
+  /** Меню открыто правым щелчком по таблице сообщения (для «Копировать таблицу»). */
+  hasTable?: boolean;
   /** Пересланная копия: удалить можно, править нельзя (D-33). */
   forwarded?: boolean;
   /** Проводное тело сообщения: с неизвестным узлом «Изменить» нет (RTE-16). */
@@ -55,6 +58,7 @@ function foreignMenuItems(ctx: MessageMenuCtx): MessageMenuItem[] {
   if (ctx.pending || ctx.kind === 'system' || ctx.kind === 'deleted') return [];
   const out: MessageMenuItem[] = [];
   if (ctx.hasText) out.push({ id: 'copy', label: 'Копировать текст' });
+  if (ctx.hasTable) out.push({ id: 'copyTable', label: 'Копировать таблицу' });
   if (ctx.deleted) {
     if (ctx.edited === true) out.push({ id: 'history', label: 'История правок' });
     return out;
@@ -87,6 +91,7 @@ export function messageMenuItems(ctx: MessageMenuCtx): MessageMenuItem[] {
   }
   items.push({ id: 'forward', label: 'Переслать' });
   if (ctx.hasText) items.push({ id: 'copy', label: 'Копировать текст' });
+  if (ctx.hasTable) items.push({ id: 'copyTable', label: 'Копировать таблицу' });
   if (!ctx.readOnly && ctx.canPin) {
     items.push(
       ctx.pinned ? { id: 'unpin', label: 'Открепить' } : { id: 'pin', label: 'Закрепить' },

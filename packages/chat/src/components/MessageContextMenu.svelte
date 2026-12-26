@@ -18,6 +18,7 @@
     readOnly,
     canPin,
     pinned,
+    hasTable = false,
     handlers,
     foreign = false,
     foreignDisabled = false,
@@ -30,10 +31,12 @@
     readOnly: boolean;
     canPin: boolean;
     pinned: boolean;
+    /** Меню открыто по таблице: есть пункт «Копировать таблицу». */
+    hasTable?: boolean;
     handlers: Partial<Record<MessageMenuId, (m: ImMessage) => void>>;
     /** Чужая лента (Фаза 52): состав меню §5.5, облачка реакций нет. */
     foreign?: boolean;
-    /** Чужая лента без связи: всё, кроме «Копировать текст», неактивно. */
+    /** Чужая лента без связи: всё, кроме копирования текста и таблицы, неактивно. */
     foreignDisabled?: boolean;
     /** Поставить реакцию из облачка (present=true). */
     onReact?: (m: ImMessage, emoji: string) => void;
@@ -54,9 +57,13 @@
       bodyJson: message.bodyJson,
       foreign,
       edited: message.editedAtUtc != null,
+      hasTable,
     })
       .filter((i) => handlers[i.id] !== undefined)
-      .map((i) => ({ ...i, disabled: foreign && foreignDisabled && i.id !== 'copy' })),
+      .map((i) => ({
+        ...i,
+        disabled: foreign && foreignDisabled && i.id !== 'copy' && i.id !== 'copyTable',
+      })),
   );
 
   const reactable = $derived(

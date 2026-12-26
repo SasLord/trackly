@@ -13,7 +13,8 @@
   import { react } from '../stores/reactions.svelte';
   import { setReply } from '../stores/reply.svelte';
   import { getChatHost, type ForeignHandlers } from '../host';
-  import { copyText as copyToClipboard } from '../render/copyText';
+  import { tableClipboard } from '../policies/tableCopy';
+  import { copyRich, copyText as copyToClipboard } from '../render/copyText';
   import { showChatToast } from '../toast.svelte';
   import DeleteMessageModal from './DeleteMessageModal.svelte';
   import MessageContextMenu from './MessageContextMenu.svelte';
@@ -68,13 +69,22 @@
 
   // Меню и облачко держат id, а сообщение берут из группы: правка, реакции и удаление видны сразу,
   // у удалённого меню закрывается (C-WR-05).
-  let menu = $state<{ x: number; y: number; id: number; el: HTMLElement } | null>(null);
+  // `table` — порядковый номер таблицы сообщения, по которой щёлкнули, иначе null.
+  let menu = $state<{
+    x: number;
+    y: number;
+    id: number;
+    el: HTMLElement;
+    table: number | null;
+  } | null>(null);
   const liveMenuMsg = $derived(menu ? liveMessage(group.messages, menu.id) : null);
   // Чужая лента: удалённое сообщение остаётся целью меню («Копировать текст», «История правок»).
   const foreignMenuMsg = $derived(
     menu ? (group.messages.find((x) => x.id === menu?.id) ?? null) : null,
   );
   const menuMsg = $derived(foreign ? foreignMenuMsg : liveMenuMsg);
+  // Узел таблицы берётся из актуального документа: правка при открытом меню видна и здесь.
+  const menuTable = $derived(menuMsg && menu ? tableAt(menuMsg, menu.table) : null);
 
   // Облачко реакций у кнопки «☺+» (D-13): то же облачко, что над контекстным меню.
   let reactPop = $state<{ id: number; btn: HTMLElement } | null>(null);
@@ -117,7 +127,11 @@
   function openAt(e: MouseEvent, m: ImMessage): void {
     if (!menuable(m)) return;
     e.preventDefault();
-    menu = { x: e.clientX, y: e.clientY, id: m.id, el: e.currentTarget as HTMLElement };
+    const el = e.currentTarget as HTMLElement;
+    // Таблицы в DOM сообщения идут в том же порядке, что узлы table в документе.
+    const hit = (e.target as HTMLElement).closest('table');
+    const at = hit ? Array.from(el.querySelectorAll('table')).indexOf(hit) : -1;
+    menu = { x: e.clientX, y: e.clientY, id: m.id, el, table: at < 0 ? null : at };
   }
 
   function onMsgKey(e: KeyboardEvent, m: ImMessage): void {
@@ -126,7 +140,7 @@
     e.preventDefault();
     const el = e.currentTarget as HTMLElement;
     const r = el.getBoundingClientRect();
-    menu = { x: r.left + 44, y: r.top + 8, id: m.id, el };
+    menu = { x: r.left + 44, y: r.top + 8, id: m.id, el, table: null };
   }
 
   function closeMenu(): void {
@@ -156,6 +170,17 @@
     if (!ok) showChatToast('error', 'Не удалось скопировать текст');
   }
 
+  // «Копировать таблицу» (D-18): HTML и текст с табуляциями той таблицы, по которой щёлкнули.
+  async function copyTable(m: ImMessage): Promise<void> {
+    const node = tableAt(m, menu?.table ?? null);
+    if (!node) return;
+    const ok = await copyRich(
+      tableClipboard(node),
+      menu?.el ?? document.querySelector<HTMLElement>('.lk-root'),
+    );
+    if (!ok) showChatToast('error', 'Не удалось скопировать таблицу');
+  }
+
   // Обычная лента: действия через общие сторы. В чужой ленте набор пуст (запасной заслон).
   const storeMenuHandlers = $derived(
     foreign
@@ -165,6 +190,7 @@
           forward: (m: ImMessage) => openForward(m),
           info: (m: ImMessage) => void openInfo(m),
           copy: (m: ImMessage) => void copyText(m),
+          copyTable: (m: ImMessage) => void copyTable(m),
           edit: (m: ImMessage) => void startEdit(m),
           delete: (m: ImMessage) => (deleting = m),
           pin: (m: ImMessage) => void pinMessage(m.conversationId, m.id),
@@ -172,9 +198,10 @@
         },
   );
 
-  // Чужая лента: только внедряемые обработчики; «Копировать текст» локален (буфер обмена).
+  // Чужая лента: только внедряемые обработчики; копирование локально (буфер обмена).
   const foreignMenuHandlers = $derived({
     copy: (m: ImMessage) => void copyText(m),
+    copyTable: (m: ImMessage) => void copyTable(m),
     ...(foreignHandlers.info ? { info: (m: ImMessage) => foreignHandlers.info?.(m) } : {}),
     ...(foreignHandlers.history ? { history: (m: ImMessage) => foreignHandlers.history?.(m) } : {}),
     ...(foreignHandlers.delete ? { delete: (m: ImMessage) => foreignHandlers.delete?.(m) } : {}),
@@ -204,6 +231,16 @@
     } catch {
       return null;
     }
+  }
+
+  /** `index`-я по счёту таблица документа сообщения; таблицы бывают только детьми `doc`. */
+  function tableAt(m: ImMessage, index: number | null): unknown {
+    const content = index === null ? null : parsedDoc(m)?.['content'];
+    if (index === null || !Array.isArray(content)) return null;
+    const tables = content.filter(
+      (n: unknown) => (n as Record<string, unknown> | null)?.['type'] === 'table',
+    );
+    return tables[index] ?? null;
   }
 
   // «05.12.2026 14:40» (локальное время): подпись удалённого в чужой ленте.
@@ -353,6 +390,7 @@
     readOnly={!writable}
     {canPin}
     pinned={isPinned(conv, menuMsg.id)}
+    hasTable={menuTable !== null}
     handlers={menuHandlers}
     {foreign}
     {foreignDisabled}
