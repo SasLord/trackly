@@ -22,6 +22,13 @@
     lineHeight?: string;
     /** Иконка 16 слева от подписи (необязательна). */
     icon?: IconName;
+    /**
+     * Причина неактивности под подписью. Неактивный пункт с причиной остаётся в обходе стрелками
+     * (`aria-disabled`): `title` на `disabled`-кнопке в WebKit и WebView2 ненадёжен.
+     */
+    hint?: string;
+    /** Пункт-переключатель (`menuitemcheckbox`): отмеченный получает галочку справа. */
+    checked?: boolean;
   }
 
   let {
@@ -42,6 +49,7 @@
     minWidth?: number;
   } = $props();
 
+  const uid = $props.id();
   let el = $state<HTMLElement | null>(null);
   let pos = $state({ left: 0, top: 0 });
   let closed = false;
@@ -53,9 +61,8 @@
   }
 
   function enabled(): HTMLElement[] {
-    return el
-      ? Array.from(el.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])'))
-      : [];
+    const sel = '[role="menuitem"]:not([disabled]), [role="menuitemcheckbox"]:not([disabled])';
+    return el ? Array.from(el.querySelectorAll<HTMLElement>(sel)) : [];
   }
 
   $effect(() => {
@@ -143,19 +150,35 @@
 >
   {#each items as it (it.id)}
     {#if it.separatorBefore}<div class="sep" role="separator"></div>{/if}
+    {@const why = it.disabled ? it.hint : undefined}
     <button
       type="button"
       class="item"
       class:danger={it.danger}
-      role="menuitem"
-      disabled={it.disabled}
+      class:hinted={why !== undefined}
+      role={it.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
+      aria-checked={it.checked}
+      disabled={it.disabled && why === undefined}
+      aria-disabled={why === undefined ? undefined : true}
+      aria-labelledby={why === undefined ? undefined : `${uid}-${it.id}-label`}
+      aria-describedby={why === undefined ? undefined : `${uid}-${it.id}-hint`}
       title={it.title}
       style:font-size={it.fontSize}
       style:font-weight={it.fontWeight}
       style:line-height={it.lineHeight}
-      onclick={() => onselect(it.id)}
+      onclick={() => {
+        if (!it.disabled) onselect(it.id);
+      }}
     >
-      {#if it.icon}<Icon name={it.icon} size={16} />{/if}{it.label}
+      {#if it.icon}<Icon
+          name={it.icon}
+          size={16}
+        />{/if}{#if why === undefined}{it.label}{:else}<span class="text">
+          <span class="label" id="{uid}-{it.id}-label">{it.label}</span>
+          <span class="hint" id="{uid}-{it.id}-hint">{why}</span>
+        </span>{/if}{#if it.checked !== undefined}<span class="mark" aria-hidden="true">
+          {#if it.checked}<Icon name="check" size={16} />{/if}
+        </span>{/if}
     </button>
   {/each}
 </div>
@@ -194,7 +217,7 @@
     cursor: pointer;
   }
 
-  .item:hover:not(:disabled) {
+  .item:hover:not(:disabled, [aria-disabled='true']) {
     background: var(--lk-sunken);
   }
 
@@ -207,6 +230,36 @@
   .item:disabled {
     opacity: 0.45;
     cursor: not-allowed;
+  }
+
+  /* Неактивный пункт с причиной: гасится только подпись и значок, причина читается полностью. */
+  .hinted {
+    padding-block: var(--lk-space-1);
+    cursor: not-allowed;
+  }
+
+  .hinted > :global(svg),
+  .label {
+    opacity: 0.45;
+  }
+
+  .text {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .hint {
+    color: var(--lk-text-3);
+    font-size: var(--lk-fs-caption);
+    line-height: 16px;
+  }
+
+  .mark {
+    display: inline-flex;
+    flex: none;
+    width: 16px;
+    margin-left: auto;
+    color: var(--lk-text);
   }
 
   .danger {
