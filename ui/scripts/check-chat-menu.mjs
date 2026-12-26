@@ -22,7 +22,11 @@
 //        «Копировать текст» и «История правок»; MessageContextMenu передаёт политике foreign и
 //        признак правки (исходник компонента);
 //   [M5] «Копировать текст» через render/copyText, без прямого navigator.clipboard (C-IN-02);
-//   [U1] слово «Создател» не встречается в UI-текстах пакета чата.
+//   [U1] слово «Создател» не встречается в UI-текстах пакета чата;
+//   [K1] tableClipboard (план 54-06, D-18): TSV и чистый HTML таблицы, объединённые ячейки
+//        расставлены по «первой свободной позиции», переносы внутри ячейки — пробел;
+//   [K2] апостроф перед формулой в тексте и в HTML (D-23);
+//   [K3] экранирование разметки в text/html (T-54-13).
 // Ограничение: чистая политика; вид меню и фокус подтверждения проверяются в приложении.
 //
 // Usage: node scripts/check-chat-menu.mjs [--selftest]
@@ -39,8 +43,97 @@ const POL2 = path.join(PKGS, 'chat/src/policies/memberActions.ts');
 const REL2 = '../../packages/chat/src/policies/memberActions.ts';
 const POL3 = path.join(PKGS, 'chat/src/policies/messageMenu.ts');
 const REL3 = '../../packages/chat/src/policies/messageMenu.ts';
+const POL4 = path.join(PKGS, 'chat/src/policies/tableCopy.ts');
+const REL4 = '../../packages/chat/src/policies/tableCopy.ts';
 const GRP = '../../packages/chat/src/components/MessageGroup.svelte';
 const CTX = '../../packages/chat/src/components/MessageContextMenu.svelte';
+
+// Узлы проводного документа для проверок копирования таблицы.
+const para = (t) => ({ type: 'paragraph', content: t === '' ? [] : [{ type: 'text', text: t }] });
+const td = (t, attrs) => ({ type: 'tableCell', ...(attrs ? { attrs } : {}), content: [para(t)] });
+const th = (t, attrs) => ({ ...td(t, attrs), type: 'tableHeader' });
+const table = (...rows) => ({
+  type: 'table',
+  content: rows.map((cells) => ({ type: 'tableRow', content: cells })),
+});
+
+function tableCases(tableClipboard, eq) {
+  const simple = tableClipboard(table([th('a'), th('b')], [td('c'), td('d')]));
+  eq('K1', '2x2: текст', simple.text, 'a\tb\nc\td');
+  eq(
+    'K1',
+    '2x2: HTML',
+    simple.html,
+    '<table><tbody><tr><th>a</th><th>b</th></tr><tr><td>c</td><td>d</td></tr></tbody></table>',
+  );
+  const multi = {
+    type: 'tableCell',
+    content: [
+      {
+        type: 'paragraph',
+        content: [
+          { type: 'text', text: 'один' },
+          { type: 'hardBreak' },
+          { type: 'text', text: 'два\tтри' },
+        ],
+      },
+      para('четыре'),
+    ],
+  };
+  eq(
+    'K1',
+    'переносы внутри ячейки — пробел',
+    tableClipboard(table([multi, td('x')])).text,
+    'один два три четыре\tx',
+  );
+  const merged = tableClipboard(
+    table(
+      [th('A', { colspan: 2, rowspan: 1 }), th('B', { rowspan: 3 })],
+      [td('c', { rowspan: 2 }), td('d')],
+      [td('e')],
+    ),
+  );
+  eq('K1', 'объединённые ячейки: текст', merged.text, 'A\t\tB\nc\td\t\n\te\t');
+  eq(
+    'K1',
+    'объединённые ячейки: HTML',
+    merged.html,
+    '<table><tbody><tr><th colspan="2">A</th><th rowspan="3">B</th></tr>' +
+      '<tr><td rowspan="2">c</td><td>d</td></tr><tr><td>e</td></tr></tbody></table>',
+  );
+  const covered = tableClipboard(table([td('a', { rowspan: 2 }), td('b', { rowspan: 2 })], []));
+  eq('K1', 'строка без ячеек после объединения', covered.text, 'a\tb\n\t');
+
+  // [значение ячейки, ожидаемое содержимое буфера]
+  const formulas = [
+    ['=HYPERLINK("http://x";"y")', '\'=HYPERLINK("http://x";"y")'],
+    ['+7', "'+7"],
+    ['-1', "'-1"],
+    ['@x', "'@x"],
+    ['\tx', "' x"],
+    ['\rx', "' x"],
+    ['  =1', "'  =1"],
+    ['"=1+1"', '\'"=1+1"'],
+    ['a=1', 'a=1'],
+    ['"Ромашка"', '"Ромашка"'],
+  ];
+  for (const [value, want] of formulas) {
+    const got = tableClipboard(table([td(value)]));
+    const name = JSON.stringify(value);
+    eq('K2', `текст ${name}`, got.text, want);
+    const cell = /<td>([\s\S]*)<\/td>/.exec(got.html)?.[1] ?? '';
+    eq('K2', `HTML ${name}`, cell.replaceAll('&quot;', '"'), want);
+  }
+  const evil = tableClipboard(table([td(`<img src=x onerror="a('1')">&`)]));
+  eq(
+    'K3',
+    'разметка из значения экранирована',
+    evil.html,
+    '<table><tbody><tr><td>&lt;img src=x onerror=&quot;a(&#39;1&#39;)&quot;&gt;&amp;</td></tr></tbody></table>',
+  );
+  const attrs = tableClipboard(table([td('a', { colspan: '2" onclick="x', rowspan: 1 })]));
+  eq('K3', 'нечисловой span не попадает в HTML', attrs.html.includes('onclick'), false);
+}
 
 async function runCases(overrides) {
   installHarness({ stubs: {}, overrides });
@@ -55,6 +148,8 @@ async function runCases(overrides) {
     if (JSON.stringify(got) !== JSON.stringify(want))
       bad.push(`[${code}] ${name}: ${JSON.stringify(got)} != ${JSON.stringify(want)}`);
   };
+  const tc = await import(pathToFileURL(POL4).href);
+  tableCases(tc.tableClipboard, eq);
   for (const c of fx.items) {
     const got = m.conversationMenuItems(c.conv).map((i) => {
       const row = [i.id, i.label];
@@ -142,6 +237,27 @@ async function runCases(overrides) {
 }
 
 const MUTANTS = [
+  {
+    name: 'формулы не экранируются (D-23)',
+    file: REL4,
+    from: "const safe = FORMULA.test(raw) ? `'${raw}` : raw;",
+    to: 'const safe = raw;',
+    expect: 'K2',
+  },
+  {
+    name: 'HTML буфера без экранирования (T-54-13)',
+    file: REL4,
+    from: 'const body = escapeHtml(value);',
+    to: 'const body = value;',
+    expect: 'K3',
+  },
+  {
+    name: 'объединённые ячейки не занимают позиции',
+    file: REL4,
+    from: 'while (taken[r]?.has(col)) col += 1;',
+    to: '',
+    expect: 'K1',
+  },
   {
     name: 'копирование напрямую через navigator.clipboard (C-IN-02)',
     file: GRP,
