@@ -89,6 +89,7 @@ export function toolbarGroups(isMac: boolean): ToolbarGroup[] {
         btn(isMac, 'link', 'Ссылка', { key: 'K', icon: 'link' }),
         btn(isMac, 'code', 'Код', { icon: 'code' }),
         btn(isMac, 'codeBlock', 'Блок кода', { icon: 'code-block' }),
+        btn(isMac, 'table', 'Таблица', { menu: true, icon: 'table' }),
       ],
     },
   ];

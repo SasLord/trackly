@@ -21,6 +21,7 @@
 //   --only=a|b|c      # только часть A (wireDoc), B (схема) или C (политика списка @)
 //   --mention-impl=<path>  # проверить копию policies/mentionList.ts (часть C)
 //   --toolbar-impl=<path>  # проверить копию policies/toolbarModel.ts (часть D: панель «Aa», ссылка)
+//   --commands-impl=<path> # проверить копию editor/toolbarCommands.ts (часть B: доступность кнопок)
 //
 // Часть D проверяет модель (ступени overflowGroups) и ТЕКСТ Toolbar.svelte (перенос строки
 // `flex-wrap: wrap`, вызов overflowGroups(width), пропуск группы style в «Ещё»). Реальная ширина
@@ -45,6 +46,7 @@ const EXT_DIR = path.join(CHAT_ROOT, 'src/editor/extensions');
 const MENTION_LIST = path.join(CHAT_ROOT, 'src/policies/mentionList.ts');
 const TOOLBAR_MODEL = path.join(CHAT_ROOT, 'src/policies/toolbarModel.ts');
 const TOOLBAR_SVELTE = path.join(CHAT_ROOT, 'src/editor/Toolbar.svelte');
+const TOOLBAR_COMMANDS = path.join(CHAT_ROOT, 'src/editor/toolbarCommands.ts');
 const IM_DOC = path.join(REPO_ROOT, 'crates/trackly-core/src/domain/im_doc.rs');
 const FIXTURE = path.join(REPO_ROOT, 'scripts/fixtures/chat-doc/cases.json');
 const TAG = '[check-chat-editor-schema]';
@@ -55,6 +57,7 @@ function parseArgs(argv) {
     extDir: EXT_DIR,
     mention: MENTION_LIST,
     toolbar: TOOLBAR_MODEL,
+    commands: TOOLBAR_COMMANDS,
     only: 'abcd',
     selftest: false,
   };
@@ -65,6 +68,8 @@ function parseArgs(argv) {
     else if (arg === '--only=b') args.only = 'b';
     else if (arg === '--only=c') args.only = 'c';
     else if (arg === '--only=d') args.only = 'd';
+    else if (arg.startsWith('--commands-impl='))
+      args.commands = path.resolve(process.cwd(), arg.slice(16));
     else if (arg.startsWith('--toolbar-impl='))
       args.toolbar = path.resolve(process.cwd(), arg.slice(15));
     else if (arg.startsWith('--mention-impl='))
@@ -595,7 +600,7 @@ function readServerSchema() {
 }
 
 /** Снять TS с extensions/*.ts (+ docSchema) в каталог ВНУТРИ packages/chat и импортировать schema. */
-async function loadExtensions(extDir) {
+async function loadExtensions(extDir, commandsImpl) {
   const dir = fs.mkdtempSync(path.join(CHAT_ROOT, `.gate-tmp-${process.pid}-`));
   try {
     const rewrite = (js) => js.replace(/(from\s+['"])(\.{1,2}\/[^'"]+)(['"])/g, '$1$2.mjs$3');
@@ -612,12 +617,13 @@ async function loadExtensions(extDir) {
     // Файлы берутся по графу импортов от schema.ts (каталог не перечисляется): логический
     // корень `editor/extensions/` -> extDir, `doc/` -> packages/chat/src/doc.
     const toSrc = (logical) => {
+      if (logical === 'editor/toolbarCommands') return commandsImpl.replace(/\.ts$/, '');
       if (logical.startsWith('editor/extensions/'))
         return path.join(extDir, logical.slice('editor/extensions/'.length));
       if (logical.startsWith('doc/')) return path.join(DOC_DIR, logical.slice('doc/'.length));
       return fail(`импорт вне editor/extensions и doc: ${logical}`);
     };
-    const queue = ['editor/extensions/schema'];
+    const queue = ['editor/extensions/schema', 'editor/toolbarCommands'];
     const done = new Set();
     while (queue.length > 0) {
       const logical = queue.pop();
@@ -634,13 +640,18 @@ async function loadExtensions(extDir) {
       "export * from '@tiptap/core';\nexport { NodeSelection, TextSelection } from '@tiptap/pm/state';\n",
     );
     const imp = (p) => import(pathToFileURL(path.join(dir, p)).href);
-    const [schemaMod, core] = await Promise.all([
+    const [schemaMod, core, commands] = await Promise.all([
       imp('editor/extensions/schema.mjs'),
       imp('core.mjs'),
+      imp('editor/toolbarCommands.mjs'),
     ]);
     if (typeof schemaMod.buildExtensions !== 'function')
       fail('schema.ts не экспортирует buildExtensions');
-    return { buildExtensions: schemaMod.buildExtensions, core };
+    return {
+      buildExtensions: schemaMod.buildExtensions,
+      core,
+      readToolbarState: commands.readToolbarState,
+    };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -896,6 +907,139 @@ function checkTableSchema(ext, toWireDoc) {
 // Клавиши и markdown-сокращения в таблице (D-04).
 
 /** Нажатие Tab / Shift+Tab по всей цепочке keymap редактора в порядке приоритетов. */
+/** D-01, D-07: доступность «Таблицы» и кнопок, запрещённых в ячейке (настоящий readToolbarState). */
+function checkTableToolbar(ext) {
+  const bad = [];
+  const { core, readToolbarState } = ext;
+  // У редактора без DOM `isDestroyed` истинно, поэтому панели отдаётся обёртка над ним.
+  const read = (content, block) => {
+    const ed = makeEditor(ext, doc(...content));
+    caretAt(ed, core, textblockPos(ed, block));
+    const st = readToolbarState({
+      isDestroyed: false,
+      state: ed.state,
+      isActive: (...a) => ed.isActive(...a),
+      can: () => ed.can(),
+    });
+    ed.destroy();
+    return st;
+  };
+  const grid = (cols, rows) =>
+    table(
+      ...Array.from({ length: rows }, () =>
+        row(...Array.from({ length: cols }, () => cell(emptyP))),
+      ),
+    );
+  const CELL_IDS = ['blockquote', 'codeBlock', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'];
+  const CELL_NAMES = ['Цитата', 'Блок кода', ...[1, 2, 3, 4, 5, 6].map((l) => `Заголовок ${l}`)];
+  const eq = (tag, got, want) => {
+    if (JSON.stringify(got) !== JSON.stringify(want))
+      bad.push(
+        `панель «${tag}»: ожидалось ${JSON.stringify(want)}, получено ${JSON.stringify(got)}`,
+      );
+  };
+  const free = read([emptyP], 0);
+  eq('вне таблицы: причин нет', free.reason, {});
+  eq('вне таблицы: таблица активна', free.disabled.table === true, false);
+
+  const inCell = read([emptyP, grid(2, 2)], 1);
+  eq('в ячейке: таблица', inCell.reason.table, 'Таблица внутри таблицы не вставляется');
+  CELL_IDS.forEach((id, i) => {
+    eq(`в ячейке: ${id}`, inCell.reason[id], `${CELL_NAMES[i]} — в ячейке таблицы недоступно`);
+    eq(`в ячейке: ${id} неактивна`, inCell.disabled[id], true);
+  });
+  eq('в ячейке: таблица неактивна', inCell.disabled.table, true);
+  eq('в ячейке: счётчик ячеек', inCell.tableCells, 4);
+
+  const tables = (n) => [emptyP, ...Array.from({ length: n }, () => grid(1, 2))];
+  eq('4 таблицы', read(tables(4), 0).reason, {});
+  const five = read(tables(5), 0);
+  eq('5 таблиц', five.reason, { table: 'Не больше 5 таблиц в сообщении' });
+  eq('5 таблиц: неактивна', five.disabled.table, true);
+
+  eq('498 ячеек', read([emptyP, grid(6, 83)], 0).reason, {});
+  const full = read([emptyP, grid(5, 100)], 0);
+  eq('500 ячеек', full.reason, { table: 'Не больше 500 ячеек в сообщении' });
+  eq('500 ячеек: неактивна', full.disabled.table, true);
+  eq('499 ячеек', read([emptyP, grid(5, 99), grid(2, 2)], 0).reason, {
+    table: 'Не больше 500 ячеек в сообщении',
+  });
+  return bad;
+}
+
+const COMMAND_MUTANTS = [
+  {
+    name: 'B: таблица в таблице разрешена',
+    anchor: "if (inTable) return 'Таблица внутри таблицы не вставляется';",
+    to: '',
+  },
+  {
+    name: 'B: шестая таблица разрешена',
+    anchor: 'if (tables >= MAX_TABLES)',
+    to: 'if (tables > MAX_TABLES)',
+  },
+  {
+    name: 'B: место под 1×2 не проверяется',
+    anchor: 'if (cells + 2 > MAX_TABLE_CELLS)',
+    to: 'if (cells > MAX_TABLE_CELLS)',
+  },
+  {
+    name: 'B: в ячейке кнопки активны',
+    anchor: 'for (const id of Object.keys(reason)) disabled[id] = true;',
+    to: '',
+  },
+  {
+    name: 'B: «Цитата» в ячейке доступна',
+    anchor: "  ['blockquote', 'Цитата'],\n",
+    to: '',
+  },
+];
+
+function selftestCommands() {
+  let failed = false;
+  const self = fileURLToPath(import.meta.url);
+  const src = fs.readFileSync(TOOLBAR_COMMANDS, 'utf8');
+  // Копия лежит в каталоге с тем же именем файла: логический корень берётся из loadExtensions.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-commands-mut-'));
+  try {
+    const file = path.join(dir, 'toolbarCommands.ts');
+    const run = () =>
+      spawnSync(process.execPath, [self, `--commands-impl=${file}`, '--only=b'], {
+        encoding: 'utf8',
+      });
+    fs.writeFileSync(file, src);
+    const r0 = run();
+    if (r0.status !== 0) {
+      console.error(`${TAG} selftest: немутированный toolbarCommands не зелёный\n${r0.stderr}`);
+      failed = true;
+    }
+    for (const m of COMMAND_MUTANTS) {
+      const count = src.split(m.anchor).length - 1;
+      if (count !== 1) {
+        console.error(
+          `${TAG} selftest: якорь мутанта «${m.name}» встречается ${count} раз, нужен ровно 1`,
+        );
+        failed = true;
+        continue;
+      }
+      fs.writeFileSync(
+        file,
+        src.replace(m.anchor, () => m.to),
+      );
+      const r = run();
+      if (r.status === 0 || !r.stderr.includes('панель «')) {
+        console.error(`${TAG} selftest: мутант «${m.name}» НЕ покраснил гейт — гейт не несущий`);
+        failed = true;
+      } else {
+        console.error(`${TAG} selftest: мутант «${m.name}» краснит гейт (ок)`);
+      }
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  return failed;
+}
+
 function pressTab(ed, shift = false) {
   const event = {
     key: 'Tab',
@@ -1396,7 +1540,7 @@ function runToolbarCases(mod) {
       ['style'],
       ['bold', 'italic', 'underline', 'strike', 'superscript', 'subscript'],
       ['bulletList', 'orderedList', 'blockquote', 'outdent', 'indent', 'align'],
-      ['link', 'code', 'codeBlock'],
+      ['link', 'code', 'codeBlock', 'table'],
     ],
   );
   eq(
@@ -1419,6 +1563,7 @@ function runToolbarCases(mod) {
       'Ссылка',
       'Код',
       'Блок кода',
+      'Таблица',
     ],
   );
   const ids = win.flatMap((g) => g.buttons.map((b) => b.id));
@@ -1428,11 +1573,12 @@ function runToolbarCases(mod) {
   eq('title macOS', title(mac, 'bold'), 'Жирный · ⌘B');
   eq('title ссылки', title(win, 'link'), 'Ссылка · Ctrl+K');
   eq('title без сочетания', title(win, 'strike'), 'Зачёркнутый');
+  eq('title таблицы', title(win, 'table'), 'Таблица');
   eq('title курсива macOS', title(mac, 'italic'), 'Курсив · ⌘I');
   eq(
     'меню-кнопки',
     win.flatMap((g) => g.buttons.filter((b) => b.menu).map((b) => b.id)),
-    ['style', 'align'],
+    ['style', 'align', 'table'],
   );
   eq(
     'стили текста',
@@ -1817,13 +1963,14 @@ function selftest(implPath) {
     fs.rmSync(dir, { recursive: true, force: true });
   }
   if (selftestExt()) failed = true;
+  if (selftestCommands()) failed = true;
   if (selftestMention()) failed = true;
   if (selftestToolbar()) failed = true;
   if (selftestToolbarSvelte()) failed = true;
   if (selftestEditorIds()) failed = true;
   if (failed) fail('самотест гейта не пройден');
   console.error(
-    `${TAG} SELFTEST PASS — ${MUTANTS.length + EXT_MUTANTS.length + MENTION_MUTANTS.length + TOOLBAR_MUTANTS.length + TOOLBAR_SVELTE_MUTANTS.length + EDITOR_IDS_MUTANTS.length} мутантов краснят гейт (A: ${MUTANTS.length}, B: ${EXT_MUTANTS.length}, C: ${MENTION_MUTANTS.length}, D: ${TOOLBAR_MUTANTS.length + TOOLBAR_SVELTE_MUTANTS.length}, G-12: ${EDITOR_IDS_MUTANTS.length})`,
+    `${TAG} SELFTEST PASS — ${MUTANTS.length + EXT_MUTANTS.length + COMMAND_MUTANTS.length + MENTION_MUTANTS.length + TOOLBAR_MUTANTS.length + TOOLBAR_SVELTE_MUTANTS.length + EDITOR_IDS_MUTANTS.length} мутантов краснят гейт (A: ${MUTANTS.length}, B: ${EXT_MUTANTS.length + COMMAND_MUTANTS.length}, C: ${MENTION_MUTANTS.length}, D: ${TOOLBAR_MUTANTS.length + TOOLBAR_SVELTE_MUTANTS.length}, G-12: ${EDITOR_IDS_MUTANTS.length})`,
   );
 }
 
@@ -1855,11 +2002,12 @@ async function main() {
   let schemaNote = '';
   if (args.only.includes('b')) {
     const server = readServerSchema();
-    const ext = await loadExtensions(args.extDir);
+    const ext = await loadExtensions(args.extDir, args.commands);
     bad.push(...checkSchema(ext, server));
     const { toWireDoc } = await loadAll(args.impl);
     bad.push(...checkTableSchema(ext, toWireDoc));
     bad.push(...checkTableKeys(ext));
+    bad.push(...checkTableToolbar(ext));
     schemaNote = `, схема редактора ⊆ серверной (${server.nodes.size} узлов, ${server.marks.size} меток из im_doc.rs)`;
   }
   const label = path.relative(

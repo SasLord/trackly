@@ -1,5 +1,6 @@
 import type { Editor } from '@tiptap/core';
 import { MAX_INDENT } from './extensions/indent';
+import { MAX_TABLE_CELLS, MAX_TABLES, tableStats } from './extensions/limits';
 
 /** Кнопки, у которых есть состояние «нажата» (активный формат под курсором). */
 export const PRESSABLE = new Set([
@@ -20,6 +21,10 @@ export const PRESSABLE = new Set([
 export interface ToolbarState {
   active: Record<string, boolean>;
   disabled: Record<string, boolean>;
+  /** Причина неактивности (title кнопки или пункта); есть только у «объяснимо» неактивных. */
+  reason: Record<string, string>;
+  /** Ячеек во всех таблицах сообщения: по нему сетка гасит лишние размеры. */
+  tableCells: number;
   /** 0 — обычный текст, 1..6 — заголовок. */
   heading: number;
   align: 'left' | 'center' | 'right';
@@ -28,9 +33,36 @@ export interface ToolbarState {
 export const EMPTY_STATE: ToolbarState = {
   active: {},
   disabled: {},
+  reason: {},
+  tableCells: 0,
   heading: 0,
   align: 'left',
 };
+
+/** Кнопки и пункты, чей результат в ячейке сервер отклонит (D-09). */
+const NOT_IN_CELL: [string, string][] = [
+  ['blockquote', 'Цитата'],
+  ['codeBlock', 'Блок кода'],
+  ...[1, 2, 3, 4, 5, 6].map((l): [string, string] => [`h${l}`, `Заголовок ${l}`]),
+];
+
+/** Курсор или любой конец выделения (в том числе выделения ячеек) внутри таблицы. */
+function touchesTable(ed: Editor): boolean {
+  const { $from, $to } = ed.state.selection;
+  return [$from, $to].some(($pos) => {
+    for (let d = $pos.depth; d > 0; d -= 1) if ($pos.node(d).type.name === 'table') return true;
+    return false;
+  });
+}
+
+/** Почему новую таблицу вставить нельзя (UI-SPEC §1.1); null — можно. */
+function tableBlockReason(inTable: boolean, tables: number, cells: number): string | null {
+  if (inTable) return 'Таблица внутри таблицы не вставляется';
+  if (tables >= MAX_TABLES) return `Не больше ${MAX_TABLES} таблиц в сообщении`;
+  // Минимальная таблица — 1×2: заголовок и одна строка.
+  if (cells + 2 > MAX_TABLE_CELLS) return `Не больше ${MAX_TABLE_CELLS} ячеек в сообщении`;
+  return null;
+}
 
 /** Снимок состояния панели по редактору: что нажато и что недоступно (границы отступа 0..4). */
 export function readToolbarState(ed: Editor | null): ToolbarState {
@@ -52,7 +84,16 @@ export function readToolbarState(ed: Editor | null): ToolbarState {
     disabled.indent = level >= MAX_INDENT;
     disabled.outdent = level <= 0;
   }
-  return { active, disabled, heading, align };
+  const reason: Record<string, string> = {};
+  const inTable = touchesTable(ed);
+  const stats = tableStats(ed.state.doc);
+  const why = tableBlockReason(inTable, stats.tables.length, stats.cells);
+  if (why !== null) reason.table = why;
+  if (inTable) {
+    for (const [id, label] of NOT_IN_CELL) reason[id] = `${label} — в ячейке таблицы недоступно`;
+  }
+  for (const id of Object.keys(reason)) disabled[id] = true;
+  return { active, disabled, reason, tableCells: stats.cells, heading, align };
 }
 
 /** Выполнить команду панели или плавающего меню; фокус возвращается в поле. */
