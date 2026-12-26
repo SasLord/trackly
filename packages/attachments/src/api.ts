@@ -118,7 +118,8 @@ export async function uploadAttachment(
       body: form,
       credentials: 'same-origin',
     });
-    if (res.status === 401 || res.status === 403) {
+    // 404 - отказ доступа: чат отвечает постороннему как на отсутствующий объект.
+    if (res.status === 401 || res.status === 403 || res.status === 404) {
       return rejected('forbidden');
     }
     if (!res.ok) {
@@ -127,7 +128,13 @@ export async function uploadAttachment(
     return (await res.json()) as AttachmentUploadDto;
   } catch (e) {
     const err = parseAppError(e);
-    if (err.code === 'FORBIDDEN' || err.code === 'Forbidden' || err.code === 'UNAUTHORIZED') {
+    if (
+      err.code === 'FORBIDDEN' ||
+      err.code === 'Forbidden' ||
+      err.code === 'NOT_FOUND' ||
+      err.code === 'NotFound' ||
+      err.code === 'UNAUTHORIZED'
+    ) {
       return rejected('forbidden');
     }
     return rejected('network');

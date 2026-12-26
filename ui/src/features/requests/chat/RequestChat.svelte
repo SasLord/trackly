@@ -213,7 +213,9 @@
       loading = false;
       if (initial || feed === null) {
         const code = parseAppError(e).code;
-        loadError = code === 'FORBIDDEN' || code === 'Forbidden' ? 'forbidden' : 'network';
+        // Постороннему сервер отвечает NOT_FOUND, как на отсутствующую заявку (D-04).
+        const denied = code === 'FORBIDDEN' || code === 'Forbidden' || code === 'NOT_FOUND';
+        loadError = denied ? 'forbidden' : 'network';
       }
     }
   }
@@ -313,7 +315,11 @@
       if (res.code === 'closed') onClosed();
     } else if (res.kind === 'error') {
       const code = parseAppError(res.error).code;
-      const forbidden = code === 'FORBIDDEN' || code === 'Forbidden' || code === 'UNAUTHORIZED';
+      const forbidden =
+        code === 'FORBIDDEN' ||
+        code === 'Forbidden' ||
+        code === 'NOT_FOUND' ||
+        code === 'UNAUTHORIZED';
       draft.errors = [...draft.errors, rejectText(forbidden ? 'forbidden' : null)];
     }
   }

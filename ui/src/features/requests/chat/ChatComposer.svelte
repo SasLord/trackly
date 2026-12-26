@@ -127,7 +127,12 @@
 
   function isForbidden(e: unknown): boolean {
     const code = parseAppError(e).code;
-    return code === 'FORBIDDEN' || code === 'Forbidden' || code === 'UNAUTHORIZED';
+    return (
+      code === 'FORBIDDEN' ||
+      code === 'Forbidden' ||
+      code === 'NOT_FOUND' ||
+      code === 'UNAUTHORIZED'
+    );
   }
 
   async function checkClosed() {
