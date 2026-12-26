@@ -383,3 +383,153 @@ async fn everyone_is_listed_in_investigation_and_rooms_with_eligible_count() {
     assert_eq!(room["activeMembers"], eligible, "{room}");
     assert_eq!(room["authorName"], json!("Иванов И.И."));
 }
+
+// ---------------------------------------------------------------------------
+// 55.1-05: создание по маршруту, число участников и обзор вышедших (ROOM-01).
+// ---------------------------------------------------------------------------
+
+async fn create(w: &World, ck: &str, title: &str) -> Value {
+    let body = json!({ "title": title, "everyone": true });
+    ok(w, "im_room_create", ck, body).await
+}
+
+async fn overview(w: &World, ck: &str, query: Option<&str>) -> Value {
+    let body = match query {
+        Some(q) => json!({ "query": q }),
+        None => json!({}),
+    };
+    ok(w, "im_everyone_overview", ck, body).await
+}
+
+fn left_ids(v: &Value) -> Vec<i64> {
+    v["left"]
+        .as_array()
+        .expect("left")
+        .iter()
+        .map(|x| x["conversationId"].as_i64().expect("conversationId"))
+        .collect()
+}
+
+/// Выход из произвольной комнаты «для всех»: маршрут выхода добавляет план 06.
+async fn exit_conv(w: &World, conv: i64, id: i64) {
+    w.ctx
+        .writer
+        .execute(move |conn| {
+            let n = conn
+                .execute(
+                    "UPDATE im_members SET hidden_at_utc = 1700000100 \
+                     WHERE conversation_id = ?1 AND user_id = ?2",
+                    [conv, id],
+                )
+                .map_err(map_rusqlite)?;
+            assert_eq!(n, 1, "у вышедшего есть строка состояния");
+            Ok(())
+        })
+        .await
+        .expect("exit");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn everyone_room_is_created_by_any_role_with_eligible_count() {
+    let w = world().await;
+    let admin = seed_user(&w.ctx, "ev_adm", "Зайцев З.З.", "admin").await;
+    let manager = seed_user(&w.ctx, "ev_mgr", "Орлов О.О.", "manager").await;
+    let blocked = seed_user(&w.ctx, "ev_blk", "Волков В.В.", "employee").await;
+    block(&w, blocked).await;
+    let ck_admin = cookie(&w.ctx, admin, Role::Admin).await;
+    let ck_manager = cookie(&w.ctx, manager, Role::Manager).await;
+    // A, B, C, Администратор и Менеджер; вызывающий входит в число.
+    for ck in [&ck_admin, &ck_manager, &w.ck_b] {
+        let conv = create(&w, ck, "Новости").await;
+        assert_eq!(conv["kind"], json!("everyone"), "{conv}");
+        assert_eq!(conv["memberCount"], json!(5), "{conv}");
+        assert_eq!(conv["memberNames"], json!([]), "{conv}");
+        assert_eq!(conv["myRole"], json!("creator"), "{conv}");
+    }
+    let listed = ok(&w, "im_list", &w.ck_a, json!({})).await;
+    let rows = listed["conversations"].as_array().expect("conversations");
+    assert_eq!(rows.len(), 4, "{listed}");
+    for r in rows {
+        assert_eq!(r["memberCount"], json!(5), "{r}");
+    }
+    let sync = ok(&w, "im_sync", &w.ck_a, json!({ "cursors": [] })).await;
+    for r in sync["conversations"].as_array().expect("conversations") {
+        assert_eq!(r["conversation"]["memberCount"], json!(5), "{r}");
+    }
+    assert_eq!(overview(&w, &ck_admin, None).await["memberCount"], json!(5));
+
+    let room = ok(
+        &w,
+        "im_room_create",
+        &w.ck_a,
+        json!({ "title": "Обычная", "memberUserIds": [w.b] }),
+    )
+    .await;
+    assert_eq!(room["kind"], json!("room"), "{room}");
+    assert_eq!(room["memberCount"], Value::Null, "{room}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn everyone_room_create_refuses_member_ids_and_bad_titles() {
+    let w = world().await;
+    let body = json!({ "title": "Новости", "everyone": true, "memberUserIds": [w.b] });
+    let (st, r) = post(&w.ctx, "im_room_create", &w.ck_a, body).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{r}");
+    assert_eq!(r["details"]["field"], json!("memberUserIds"), "{r}");
+
+    let long = "я".repeat(81);
+    for (title, message) in [
+        ("   ", "Укажите название комнаты"),
+        ("\u{3164}", "Название должно содержать видимые символы"),
+        (long.as_str(), "Название не длиннее 80 знаков"),
+    ] {
+        let body = json!({ "title": title, "everyone": true });
+        let (st, r) = post(&w.ctx, "im_room_create", &w.ck_a, body).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{r}");
+        assert_eq!(r["details"]["field"], json!("title"), "{r}");
+        assert_eq!(r["details"]["message"], json!(message), "{r}");
+    }
+    let listed = ok(&w, "im_list", &w.ck_a, json!({})).await;
+    assert_eq!(listed["conversations"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn everyone_overview_lists_only_own_exited_rooms_by_activity() {
+    let w = world().await;
+    let second = seed_everyone(&w.ctx, w.a, "Ёлочный базар").await;
+    let archived = seed_everyone(&w.ctx, w.a, "Архивная").await;
+    let stays = seed_everyone(&w.ctx, w.a, "Остаюсь").await;
+    send(&w, &w.ck_a, "ev-0501", "свежее в первой").await;
+    sql(
+        &w,
+        "UPDATE im_messages SET created_at_utc = 4000000000 WHERE conversation_id = ?1",
+        w.conv,
+    )
+    .await;
+    for conv in [w.conv, second, archived] {
+        exit_conv(&w, conv, w.b).await;
+    }
+    exit_conv(&w, stays, w.c).await;
+    sql(
+        &w,
+        "UPDATE im_conversations SET archived_at_utc = 1700000200 WHERE id = ?1",
+        archived,
+    )
+    .await;
+
+    let all = overview(&w, &w.ck_b, None).await;
+    assert_eq!(all["memberCount"], json!(3), "{all}");
+    assert_eq!(left_ids(&all), vec![w.conv, second], "{all}");
+    assert_eq!(all["left"][0]["title"], json!("Общая комната"), "{all}");
+    assert_eq!(
+        all["left"][0]["lastActivityAtUtc"],
+        json!(4_000_000_000_i64),
+        "{all}"
+    );
+    let found = overview(&w, &w.ck_b, Some("  ЕЛОЧН ")).await;
+    assert_eq!(left_ids(&found), vec![second], "{found}");
+    let none = overview(&w, &w.ck_b, Some("остаюсь")).await;
+    assert_eq!(left_ids(&none), Vec::<i64>::new(), "{none}");
+    let other = overview(&w, &w.ck_a, None).await;
+    assert_eq!(left_ids(&other), Vec::<i64>::new(), "{other}");
+}
