@@ -11,6 +11,8 @@
 //   - всё, что выдают команды строк, столбцов, объединения и разъединения, принимает зеркало
 //     сервера, а выборка этих документов лежит в scripts/fixtures/chat-doc/table-corpus.json (её же
 //     читает Rust-тест `golden_table_corpus`);
+//   - меню таблицы (`policies/tableMenu.ts`) даёт десять пунктов UI-SPEC §3 в заданном порядке,
+//     с разделителями, подсказками неактивных и состоянием «Строка заголовков» (D-02, D-07);
 //   - открытие документа из корпуса на правку не меняет сетку (D-19).
 //
 // Usage:
@@ -21,6 +23,7 @@
 //   --doc-schema=<path>  # константы взять из копии docSchema.ts
 //   --im-doc=<path>      # константы взять из копии im_doc.rs
 //   --corpus=<path>      # сверять копию корпуса
+//   --menu-impl=<path>   # меню взять из копии tableMenu.ts
 //
 // Node 20-совместимо: TS снимается через `typescript`, модули пишутся во временный каталог
 // внутри packages/chat (чтобы разрешались голые импорты `@tiptap/*`).
@@ -40,6 +43,7 @@ const EXT_DIR = path.join(CHAT_ROOT, 'src/editor/extensions');
 const DOC_SCHEMA = path.join(DOC_DIR, 'docSchema.ts');
 const IM_DOC = path.join(REPO_ROOT, 'crates/trackly-core/src/domain/im_doc.rs');
 const TAG = '[check-chat-table]';
+const TABLE_MENU = path.join(CHAT_ROOT, 'src/policies/tableMenu.ts');
 const CORPUS = path.join(REPO_ROOT, 'scripts/fixtures/chat-doc/table-corpus.json');
 const SEED = 54;
 const SCENARIOS = 600;
@@ -47,8 +51,15 @@ const CORPUS_SIZE = 50;
 const LIMIT_NAMES = ['MAX_TABLE_COLS', 'MAX_TABLE_ROWS', 'MAX_TABLE_CELLS', 'MAX_TABLES'];
 
 function parseArgs(argv) {
-  const args = { extDir: EXT_DIR, docSchema: DOC_SCHEMA, imDoc: IM_DOC, corpus: CORPUS };
+  const args = {
+    extDir: EXT_DIR,
+    docSchema: DOC_SCHEMA,
+    imDoc: IM_DOC,
+    corpus: CORPUS,
+    menuImpl: TABLE_MENU,
+  };
   const paths = {
+    '--menu-impl=': 'menuImpl',
     '--ext-dir=': 'extDir',
     '--doc-schema=': 'docSchema',
     '--im-doc=': 'imDoc',
@@ -99,17 +110,19 @@ function transpile(tsSource, label) {
 }
 
 /** Схема редактора, `Limits`, `toWireDoc` и `validateDoc` — по графу относительных импортов. */
-async function loadModules(extDir) {
+async function loadModules(extDir, menuImpl) {
   const dir = fs.mkdtempSync(path.join(CHAT_ROOT, `.gate-tmp-${process.pid}-`));
   try {
     const rewrite = (js) => js.replace(/(from\s+['"])(\.{1,2}\/[^'"]+)(['"])/g, '$1$2.mjs$3');
     const toSrc = (logical) => {
+      if (logical === 'policies/tableMenu') return menuImpl.replace(/\.ts$/, '');
       if (logical.startsWith('editor/extensions/'))
         return path.join(extDir, logical.slice('editor/extensions/'.length));
       if (logical.startsWith('doc/')) return path.join(DOC_DIR, logical.slice('doc/'.length));
       return fail(`импорт вне editor/extensions и doc: ${logical}`);
     };
     const queue = ['editor/extensions/schema', 'editor/extensions/limits', 'doc/wireDoc'];
+    queue.push('policies/tableMenu');
     const done = new Set();
     while (queue.length > 0) {
       const logical = queue.pop();
@@ -132,13 +145,14 @@ async function loadModules(extDir) {
       ].join('\n'),
     );
     const imp = (p) => import(pathToFileURL(path.join(dir, p)).href);
-    const [schema, limits, wire, docSchema, core] = await Promise.all(
+    const [schema, limits, wire, docSchema, core, menu] = await Promise.all(
       [
         'editor/extensions/schema.mjs',
         'editor/extensions/limits.mjs',
         'doc/wireDoc.mjs',
         'doc/docSchema.mjs',
         'core.mjs',
+        'policies/tableMenu.mjs',
       ].map(imp),
     );
     return {
@@ -149,6 +163,7 @@ async function loadModules(extDir) {
       tableStats: limits.tableStats,
       toWireDoc: wire.toWireDoc,
       validateDoc: docSchema.validateDoc,
+      tableMenuItems: menu.tableMenuItems,
     };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -471,6 +486,106 @@ function checkLimits(m) {
   return bad;
 }
 
+// ---------------------------------------------------------------- меню таблицы (UI-SPEC §3)
+
+/** Таблица 3×3, одна ячейка под курсором: всё, кроме объединения и разъединения, доступно. */
+const MENU_CTX = {
+  width: 3,
+  height: 3,
+  cells: 9,
+  selectedRows: 1,
+  selectedCols: 1,
+  canMerge: false,
+  canSplit: false,
+  headerRow: true,
+};
+
+/** `|` — разделитель перед пунктом; после `#` — подсказка неактивного пункта. */
+const view = (items) =>
+  items.map(
+    (i) =>
+      `${i.separatorBefore ? '|' : ''}${i.id}:${i.label}` +
+      `${i.disabled ? '#' + (i.hint ?? 'БЕЗ ПОДСКАЗКИ') : ''}`,
+  );
+
+const NO_MERGE = 'Выделите несколько соседних ячеек';
+const NO_SPLIT = 'Ячейка не объединена';
+const BASE_MENU = [
+  'addRowBefore:Вставить строку выше',
+  'addRowAfter:Вставить строку ниже',
+  'addColumnBefore:Вставить столбец слева',
+  'addColumnAfter:Вставить столбец справа',
+  '|deleteRow:Удалить строку',
+  'deleteColumn:Удалить столбец',
+  `|mergeCells:Объединить ячейки#${NO_MERGE}`,
+  `splitCell:Разъединить ячейку#${NO_SPLIT}`,
+  '|toggleHeaderRow:Строка заголовков',
+  '|deleteTable:Удалить таблицу',
+];
+
+/** Базовое меню с заменёнными строками: `{ номер: строка }`. */
+const menuWith = (changes) => BASE_MENU.map((line, i) => changes[i] ?? line);
+
+const rowsOff = (why) => ({
+  0: `addRowBefore:Вставить строку выше#${why}`,
+  1: `addRowAfter:Вставить строку ниже#${why}`,
+});
+const colsOff = (why) => ({
+  2: `addColumnBefore:Вставить столбец слева#${why}`,
+  3: `addColumnAfter:Вставить столбец справа#${why}`,
+});
+const CELLS = 'Не больше 500 ячеек в сообщении';
+
+const MENU_CASES = [
+  ['обычная ячейка', {}, menuWith({})],
+  ['100 строк', { height: 100, cells: 300 }, menuWith(rowsOff('Не больше 100 строк'))],
+  ['99 строк', { height: 99, cells: 297 }, menuWith({})],
+  ['20 столбцов', { width: 20, cells: 60 }, menuWith(colsOff('Не больше 20 столбцов'))],
+  ['500 ячеек', { cells: 500 }, menuWith({ ...rowsOff(CELLS), ...colsOff(CELLS) })],
+  ['ровно до 500', { cells: 497 }, menuWith({})],
+  ['строка не влезает, столбец влезает', { width: 5, cells: 496 }, menuWith(rowsOff(CELLS))],
+  ['столбец не влезает, строка влезает', { height: 5, cells: 496 }, menuWith(colsOff(CELLS))],
+  [
+    'единственная строка',
+    { height: 1, cells: 3 },
+    menuWith({ 4: '|deleteRow:Удалить строку#Единственная строка — удалите таблицу' }),
+  ],
+  [
+    'единственный столбец',
+    { width: 1, cells: 3 },
+    menuWith({ 5: 'deleteColumn:Удалить столбец#Единственный столбец — удалите таблицу' }),
+  ],
+  [
+    'выделение строк и столбцов',
+    { selectedRows: 2, selectedCols: 2, canMerge: true },
+    menuWith({
+      4: '|deleteRow:Удалить строки',
+      5: 'deleteColumn:Удалить столбцы',
+      6: '|mergeCells:Объединить ячейки',
+    }),
+  ],
+  ['объединённая ячейка', { canSplit: true }, menuWith({ 7: 'splitCell:Разъединить ячейку' })],
+];
+
+function checkMenu(m) {
+  const bad = [];
+  for (const [id, changes, expected] of MENU_CASES) {
+    const got = view(m.tableMenuItems({ ...MENU_CTX, ...changes }));
+    if (got.join('\n') !== expected.join('\n'))
+      bad.push(`меню, ${id}: ${JSON.stringify(got)}`);
+  }
+  for (const headerRow of [true, false]) {
+    const items = m.tableMenuItems({ ...MENU_CTX, headerRow });
+    const toggles = items.filter((i) => i.checked !== undefined);
+    if (toggles.map((i) => `${i.id}=${i.checked}`).join() !== `toggleHeaderRow=${headerRow}`)
+      bad.push(`меню: переключатель при headerRow=${headerRow}`);
+    const marked = items.filter((i) => i.danger || i.icon);
+    if (marked.map((i) => `${i.id}/${i.danger}/${i.icon}`).join() !== 'deleteTable/true/trash')
+      bad.push('меню: danger и значок только у «Удалить таблицу»');
+  }
+  return bad;
+}
+
 // ---------------------------------------------------------------- корпус команд
 
 /** mulberry32: один и тот же seed даёт один и тот же корпус на любой версии Node. */
@@ -721,6 +836,30 @@ const MUTANTS = [
     to: "const childInCell = name === 'tableCell'",
   },
   {
+    name: 'меню пускает 101-ю строку',
+    file: 'menu',
+    from: 'ctx.height >= MAX_TABLE_ROWS',
+    to: 'ctx.height > MAX_TABLE_ROWS',
+  },
+  {
+    name: 'меню не считает площадь строки',
+    file: 'menu',
+    from: 'ctx.cells + ctx.width > MAX_TABLE_CELLS',
+    to: 'ctx.cells >= MAX_TABLE_CELLS',
+  },
+  {
+    name: 'меню даёт удалить все строки',
+    file: 'menu',
+    from: 'ctx.selectedRows >= ctx.height',
+    to: 'ctx.height < 1',
+  },
+  {
+    name: 'переключатель заголовка всегда включён',
+    file: 'menu',
+    from: 'checked: ctx.headerRow',
+    to: 'checked: true',
+  },
+  {
     name: 'константа limits.ts разошлась',
     file: 'limits',
     from: 'export const MAX_TABLE_COLS = 20;',
@@ -757,6 +896,8 @@ function selftest() {
       docSchema: [path.join(tmp, 'docSchema.ts'), DOC_SCHEMA, '--doc-schema='],
       imDoc: [path.join(tmp, 'im_doc.rs'), IM_DOC, '--im-doc='],
       corpus: [path.join(tmp, 'table-corpus.json'), CORPUS, '--corpus='],
+      // Копия лежит в policies/ по логическому пути: относительные импорты не меняются.
+      menu: [path.join(tmp, 'tableMenu.ts'), TABLE_MENU, '--menu-impl='],
     };
     // Копия каталога extensions лежит на той же глубине, что и оригинал, не будучи им.
     fs.cpSync(EXT_DIR, extCopy, { recursive: true });
@@ -791,10 +932,10 @@ function selftest() {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.selftest) return selftest();
-  const m = await loadModules(args.extDir);
-  const bad = [...checkConstants(args), ...checkLimits(m), ...checkCorpus(m, args)];
+  const m = await loadModules(args.extDir, args.menuImpl);
+  const bad = [...checkConstants(args), ...checkLimits(m), ...checkMenu(m), ...checkCorpus(m, args)];
   if (bad.length > 0) fail(`\n  ${bad.join('\n  ')}`);
-  console.log(`${TAG} PASS — пределы таблиц, корпус команд, открытие без изменений`);
+  console.log(`${TAG} PASS — пределы таблиц, меню, корпус команд, открытие без изменений`);
 }
 
 await main();
