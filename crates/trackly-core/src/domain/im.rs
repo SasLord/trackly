@@ -77,42 +77,83 @@ impl ConversationKind {
 
     /// Значение колонки `kind`.
     pub fn as_str(self) -> &'static str {
-        ""
+        match self {
+            Self::Dialog => "dialog",
+            Self::Room => "room",
+            Self::Request => "request",
+            Self::Announcement => "announcement",
+        }
     }
 
     /// `None` для неизвестного значения (регистр значим).
-    pub fn parse(_s: &str) -> Option<Self> {
-        None
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "dialog" => Some(Self::Dialog),
+            "room" => Some(Self::Room),
+            "request" => Some(Self::Request),
+            "announcement" => Some(Self::Announcement),
+            _ => None,
+        }
     }
 
     /// Беседа видна в списке бесед, sync и глобальном поиске.
     pub fn is_listed(self) -> bool {
-        false
+        match self {
+            Self::Dialog => true,
+            Self::Room => true,
+            Self::Request => false,
+            Self::Announcement => false,
+        }
     }
 
     /// Беседа доступна модерации и расследованию.
     pub fn is_moderated(self) -> bool {
-        false
+        match self {
+            Self::Dialog => true,
+            Self::Room => true,
+            Self::Request => false,
+            Self::Announcement => false,
+        }
     }
 
     /// Доступ и состав определяются участниками беседы.
     pub fn has_members(self) -> bool {
-        false
+        match self {
+            Self::Dialog => true,
+            Self::Room => true,
+            Self::Request => false,
+            Self::Announcement => false,
+        }
     }
 
     /// Пересылка из беседы и в неё.
     pub fn allows_forward(self) -> bool {
-        false
+        match self {
+            Self::Dialog => true,
+            Self::Room => true,
+            Self::Request => false,
+            Self::Announcement => false,
+        }
     }
 
     /// Личное закрепление беседы.
     pub fn allows_personal_pin(self) -> bool {
-        false
+        match self {
+            Self::Dialog => true,
+            Self::Room => true,
+            Self::Request => false,
+            Self::Announcement => false,
+        }
     }
 
     /// Упоминания, включая `@все`.
     pub fn allows_mentions(self) -> bool {
-        false
+        match self {
+            Self::Dialog => true,
+            Self::Room => true,
+            Self::Request => false,
+            Self::Announcement => false,
+        }
     }
 }
 
