@@ -4,12 +4,12 @@ milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
 last_updated: "2026-12-26T22:42:00.000Z"
-last_activity: "2026-12-27 - 55.1-07: «Открыть для всех» (участник и модерация)"
+last_activity: "2026-12-27 - 55.1-08: окно «Новая беседа» - «Все сотрудники» и возврат"
 progress:
   total_phases: 14
   completed_phases: 3
   total_plans: 52
-  completed_plans: 48
+  completed_plans: 49
   percent: 21
 ---
 
@@ -25,10 +25,15 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 55.1 (room-for-everyone) — EXECUTING
-Plan: 9 of 12 (выполнены 01, 02, 03, 04, 05, 06, 07, 12)
+Plan: 10 of 12 (выполнены 01, 02, 03, 04, 05, 06, 07, 08, 12)
 Status: Ready to execute
-Last activity: 2026-12-27 - 55.1-07: «Открыть для всех» (участник и модерация)
+Last activity: 2026-12-27 - 55.1-08: окно «Новая беседа» - «Все сотрудники» и возврат
 Progress: [██░░░░░░░░] 21% (веха v1.6: 3 из 14 фаз)
+
+### 55.1-08 decisions (2026-12-27)
+
+- Окно «Новая беседа»: блок возврата фильтруется на клиенте, обзор грузится при открытии; `PeoplePicker` расширяется слотом `above`, без него прежний.
+- Открыто до плана 10: `check-chat-moderation` красный (нет обёртки `chatmod_room_open_to_all` в `modApi.ts`), поэтому `pnpm --dir ui lint` не зелёный.
 
 ### 55.1-07 decisions (2026-12-27)
 
