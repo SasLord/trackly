@@ -2,6 +2,7 @@
 //!
 //! Без I/O. Проверки длины и статуса выполняет сервер (D-08, D-07).
 
+use crate::auth::Role;
 use crate::domain::repairs::OPEN_REPAIR_STATUSES;
 
 /// Максимальная длина текста сообщения в символах (D-08).
@@ -37,6 +38,19 @@ pub fn can_post_status(status: &str) -> bool {
 /// Чат есть у всех типов заявок, кроме регистрации в AD (D-05).
 pub fn request_type_has_chat(request_type: &str) -> bool {
     matches!(request_type, "repair" | "cartridge_replace" | "free_form")
+}
+
+/// Единое правило доступа к переписке заявки (D-01): Администратор и Менеджер - всегда;
+/// сотрудник - только как автор заявки или её участник. Без `user_id` сотруднику отказ.
+///
+/// Активность и удалённость учётной записи здесь не проверяются - это делает вызывающий слой.
+pub fn request_chat_can_access(
+    _role: &Role,
+    _user_id: Option<i64>,
+    _requested_by: Option<i64>,
+    _participants: &[i64],
+) -> bool {
+    false
 }
 
 /// Текст без ведущих и замыкающих пробелов.
@@ -121,5 +135,37 @@ mod tests {
             Some("participant")
         );
         assert_eq!(author_role_label("employee", false, false), None);
+    }
+
+    #[test]
+    fn request_chat_access_truth_table() {
+        const ME: i64 = 7;
+        const OTHER: i64 = 8;
+        for role in [Role::Admin, Role::Manager, Role::Employee] {
+            for user_id in [Some(ME), None] {
+                for requested_by in [Some(ME), Some(OTHER), None] {
+                    for participants in [&[][..], &[OTHER][..], &[OTHER, ME][..]] {
+                        let own = user_id.is_some()
+                            && (requested_by == user_id || participants.contains(&ME));
+                        let expected = match role {
+                            Role::Admin | Role::Manager => true,
+                            Role::Employee => own,
+                        };
+                        assert_eq!(
+                            request_chat_can_access(&role, user_id, requested_by, participants),
+                            expected,
+                            "{role:?} {user_id:?} {requested_by:?} {participants:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// D-03: правила «нет чата» и «закрытая заявка» остаются отдельными от правила доступа.
+    #[test]
+    fn request_chat_other_rules_unchanged() {
+        assert!(!request_type_has_chat("ad_register"));
+        assert!(!can_post_status("completed"));
     }
 }
