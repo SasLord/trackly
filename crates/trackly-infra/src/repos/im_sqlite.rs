@@ -280,6 +280,30 @@ impl SqliteImRepository {
         Ok(conn.last_insert_rowid())
     }
 
+    /// Беседа заявки: участников нет, доступ вычисляется из заявки
+    /// (`im_access::access_on`). Не более одной на заявку. До Фазы 56 вызывается
+    /// только из тестов (D-08).
+    pub fn create_request_conversation_on(
+        &self,
+        conn: &Connection,
+        request_id: i64,
+        created_by: i64,
+        now: i64,
+    ) -> Result<i64, AppError> {
+        conn.execute(
+            "INSERT INTO im_conversations (kind, request_id, created_by_user_id, \
+             created_at_utc) VALUES (?1, ?2, ?3, ?4)",
+            params![
+                ConversationKind::Request.as_str(),
+                request_id,
+                created_by,
+                now
+            ],
+        )
+        .map_err(map_rusqlite)?;
+        Ok(conn.last_insert_rowid())
+    }
+
     pub fn insert_member_on(
         &self,
         conn: &Connection,

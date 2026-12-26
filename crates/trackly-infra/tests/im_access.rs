@@ -143,11 +143,19 @@ fn request_access_follows_current_role_and_account_state() {
     let (conn, _d) = seed();
     let (_, conv) = open_request_conv(&conn);
     assert!(has(&conn, conv, MANAGER));
-    exec(&conn, "UPDATE users SET role = 'employee' WHERE id = ?1", MANAGER);
+    exec(
+        &conn,
+        "UPDATE users SET role = 'employee' WHERE id = ?1",
+        MANAGER,
+    );
     assert!(!has(&conn, conv, MANAGER), "понижение");
 
     assert!(has(&conn, conv, AUTHOR));
-    exec(&conn, "UPDATE users SET is_active = 0 WHERE id = ?1", AUTHOR);
+    exec(
+        &conn,
+        "UPDATE users SET is_active = 0 WHERE id = ?1",
+        AUTHOR,
+    );
     assert!(!has(&conn, conv, AUTHOR), "блокировка");
 
     assert!(has(&conn, conv, ADMIN));
@@ -231,7 +239,9 @@ fn room_access_is_the_member_row() {
     SqliteImRepository
         .mark_left_on(&conn, conv, PARTICIPANT, NOW, 0)
         .unwrap();
-    let left = access_on(&conn, conv, PARTICIPANT).unwrap().expect("вышедший");
+    let left = access_on(&conn, conv, PARTICIPANT)
+        .unwrap()
+        .expect("вышедший");
     assert!(!left.can_write);
     assert_eq!(left.member.left_at_utc, Some(NOW));
     assert_eq!(recipients_on(&conn, conv).unwrap(), vec![AUTHOR]);
@@ -268,7 +278,10 @@ fn dialog_with_disabled_side_is_read_only() {
         PARTICIPANT,
     );
     for u in [AUTHOR, PARTICIPANT] {
-        assert!(!access_on(&conn, conv, u).unwrap().unwrap().can_write, "{u}");
+        assert!(
+            !access_on(&conn, conv, u).unwrap().unwrap().can_write,
+            "{u}"
+        );
     }
 }
 
@@ -286,7 +299,11 @@ fn request_recipients_are_active_staff_author_and_participants() {
     for u in &got {
         assert!(has(&conn, conv, *u), "получатель без доступа: {u}");
     }
-    exec(&conn, "UPDATE users SET is_active = 0 WHERE id = ?1", AUTHOR);
+    exec(
+        &conn,
+        "UPDATE users SET is_active = 0 WHERE id = ?1",
+        AUTHOR,
+    );
     assert!(!recipients_on(&conn, conv).unwrap().contains(&AUTHOR));
 }
 
@@ -301,6 +318,9 @@ fn moderated_conversation_is_dialog_and_room_only() {
         room
     );
     for c in [req, ann, 999] {
-        assert!(moderated_conversation_on(&conn, c).unwrap().is_none(), "{c}");
+        assert!(
+            moderated_conversation_on(&conn, c).unwrap().is_none(),
+            "{c}"
+        );
     }
 }

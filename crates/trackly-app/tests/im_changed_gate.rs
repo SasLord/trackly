@@ -321,6 +321,7 @@ const OPS_CALL_SITES: &[(&str, &str)] = &[
 /// Мутирующие методы репозитория IM.
 const REPO_MUTATORS: &[&str] = &[
     "create_conversation_on(",
+    "create_request_conversation_on(",
     "insert_member_on(",
     "insert_member_joined_on(",
     "rejoin_member_on(",
