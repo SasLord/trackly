@@ -480,6 +480,17 @@ function scanRooms(files, v, code) {
     if (!/oncontextmenu=/.test(rt) || !/openAt\(/.test(rt))
       v.push('[M21] RoomsTab: правый клик по строке не открывает меню');
     if (!/onWsResync\(/.test(rt)) v.push('[M21] RoomsTab: нет обновления по onWsResync');
+    // 55.1: без своей ветки «Открыть для всех» ушло бы в «Вернуть из архива».
+    if (
+      !/else if \(action === 'openToAll'\) openAllTarget = room;/.test(rt) ||
+      (rt.match(/modApi\.roomOpenToAll\(/g) ?? []).length !== 1 ||
+      !/<Modal\s+open=\{openAllTarget !== null\}[\s\S]*?initialFocus="\.open-all-cancel button"/.test(
+        rt,
+      )
+    )
+      v.push('[M28] RoomsTab: «Открыть для всех» не через подтверждение с фокусом на «Отмена»');
+    if (!/\{#if isEveryone\(room\.kind\)\}\s*<Badge[^>]*>\{BADGE_EVERYONE\}<\/Badge>/.test(rt))
+      v.push('[M28] RoomsTab: нет бейджа «Для всех»');
     if (/investigation|modeStore/i.test(rt))
       v.push('[M21] RoomsTab: операции с комнатами не должны зависеть от режима расследования');
   }
@@ -1898,6 +1909,22 @@ function selftest() {
         'm20-everyone',
       ),
       /\[M20\].*menuItemsFor «для всех»/,
+    ],
+    [
+      '«Открыть для всех» без своей ветки меню',
+      mutate(
+        real,
+        ROOMS_TAB,
+        "    else if (action === 'openToAll') openAllTarget = room;\n",
+        '',
+        'm28-branch',
+      ),
+      /\[M28\].*подтверждение/,
+    ],
+    [
+      'нет бейджа «Для всех»',
+      mutate(real, ROOMS_TAB, '>{BADGE_EVERYONE}</Badge>', '></Badge>', 'm28-badge'),
+      /\[M28\].*бейджа/,
     ],
     [
       'участники «для всех» перечисляются списком ФИО',

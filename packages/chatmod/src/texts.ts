@@ -123,6 +123,14 @@ export const TOAST_ARCHIVE_FAILED = 'Не удалось архивироват�
 export const TOAST_UNARCHIVED = 'Комната возвращена из архива';
 export const TOAST_UNARCHIVE_FAILED = 'Не удалось вернуть комнату из архива. Повторите.';
 export const TOAST_ROOM_CHANGED = 'Состояние комнаты изменилось. Список обновлён.';
+// 55.1, D-04: комната «для всех» (UI-SPEC §5.3, §9).
+export const BADGE_EVERYONE = 'Для всех';
+export const OPEN_TO_ALL_CONFIRM_TITLE = 'Открыть комнату для всех?';
+export function openToAllConfirmText(title: string): string {
+  return `Комнату «${title}» и всю её историю увидят все сотрудники, в том числе новые. Добавлять и исключать участников станет нельзя. Вернуть комнату в прежний вид нельзя.`;
+}
+export const TOAST_OPENED_TO_ALL = 'Комната открыта для всех';
+export const TOAST_OPEN_TO_ALL_FAILED = 'Не удалось открыть комнату для всех';
 
 export const ASSIGN_BUTTON = 'Назначить';
 export const AUTHOR_FIELD = 'Автор';

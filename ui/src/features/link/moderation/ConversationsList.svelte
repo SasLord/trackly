@@ -23,7 +23,7 @@
     lastMessageLabel,
     matchesKind,
     mergePage,
-    participantsLabel,
+    rowParticipantsLabel,
     rowKind,
     type KindFilter,
   } from '@trackly/chatmod/investigationView';
@@ -272,7 +272,7 @@
                 {/if}
               </span>
             </td>
-            <td class="wrap">{participantsLabel(row.participants, row.restCount)}</td>
+            <td class="wrap">{rowParticipantsLabel(row)}</td>
             <td class="nowrap">{lastMessageLabel(row.lastMessageAtUtc, formatDateTimeShort)}</td>
           </TableRow>
         {/each}

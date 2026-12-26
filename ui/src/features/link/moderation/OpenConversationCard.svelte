@@ -11,7 +11,7 @@
     type ModConversationOpenResponse,
     type ModConversationRowDto,
   } from '@trackly/chatmod/modApi';
-  import { participantsLabel } from '@trackly/chatmod/investigationView';
+  import { rowParticipantsLabel } from '@trackly/chatmod/investigationView';
   import { modeStore } from '@trackly/chatmod/modeStore.svelte';
   import {
     BACK_BUTTON,
@@ -69,7 +69,7 @@
   </h2>
   <p class="line">{openConversationLine(row.title)}</p>
   <p class="line secondary">
-    {openParticipantsLine(participantsLabel(row.participants, row.restCount))}
+    {openParticipantsLine(rowParticipantsLabel(row))}
   </p>
   <div class="actions">
     <Button variant="primary" loading={opening} onclick={() => void open()}>{OPEN_BUTTON}</Button>

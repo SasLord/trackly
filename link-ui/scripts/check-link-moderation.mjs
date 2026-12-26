@@ -291,6 +291,28 @@ export function check(root) {
     );
     need(/\{#if picker\}\s*<AssignAuthorModal/.test(rooms), '[LM12] RoomsTab: окна выбора нет');
     need(/menuItemsFor\(menu\.room\)/.test(rooms), '[LM12] RoomsTab: пункты меню не из roomsView');
+    // 55.1: вид «для всех». Без своей ветки пункт ушёл бы в «Вернуть из архива».
+    need(
+      /else if \(id === 'openToAll'\) openAllTarget = room;/.test(rooms) &&
+        (rooms.match(/modApi\.roomOpenToAll\(/g) ?? []).length === 1 &&
+        /<LkConfirm\s+open=\{openAllTarget !== null\}[\s\S]*?danger\s+onconfirm=\{confirmOpenToAll\}/.test(
+          rooms,
+        ),
+      '[LM21] RoomsTab: «Открыть для всех» не через подтверждение',
+    );
+    need(
+      /\{#if isEveryone\(room\.kind\)\}\s*<ModBadge>\{BADGE_EVERYONE\}<\/ModBadge>/.test(rooms),
+      '[LM21] RoomsTab: нет бейджа «Для всех»',
+    );
+  }
+
+  for (const rel of [CONV_LIST, OPEN_CARD]) {
+    const src = read(rel, 'LM21');
+    if (src !== null)
+      need(
+        /\{(?:openParticipantsLine\()?rowParticipantsLabel\(row\)/.test(src),
+        `[LM21] ${rel}: участники «для всех» не через rowParticipantsLabel`,
+      );
   }
 
   for (const rel of [FOREIGN, INVESTIGATION, CONV_LIST, OPEN_CARD]) {
@@ -525,6 +547,10 @@ function selftest() {
     ['LM12', ROOMS, 'if (needsAuthorOnUnarchive(room)) {', 'if (false) {'],
     ['LM12', ROOMS, 'menuItemsFor(menu.room)', '[...ITEMS]'],
     ['LM12', ROOMS, '<AssignAuthorModal\n', '<div\n'],
+    ['LM21', ROOMS, "    else if (id === 'openToAll') openAllTarget = room;\n", ''],
+    ['LM21', ROOMS, 'onconfirm={confirmOpenToAll}', 'onconfirm={confirmArchive}'],
+    ['LM21', ROOMS, '<ModBadge>{BADGE_EVERYONE}</ModBadge>', ''],
+    ['LM21', CONV_LIST, '{rowParticipantsLabel(row)}', '{row.participants}'],
     ['LM13', FOREIGN, '<div class="feed">', '<div class="feed"><LkRoot></LkRoot>'],
     [
       'LM13',

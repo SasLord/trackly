@@ -3,6 +3,7 @@
   // Тот же объём и тексты, что в Trackly: таблица, меню строки, «Назначить Автора»,
   // «Архивировать», «Вернуть из архива». Режима расследования операции не требуют. Арбитр —
   // сервер: AUTHOR_REQUIRED открывает окно выбора, ролевой 403 закрывает экран (chatHost).
+  // 55.1 (ROOM-04): бейдж «Для всех» и пункт «Открыть для всех» с подтверждением, как в Trackly.
   import { tick } from 'svelte';
   import Icon from '@trackly/link-design/Icon.svelte';
   import LkButton from '@trackly/link-design/LkButton.svelte';
@@ -11,6 +12,7 @@
   import LkMenu from '@trackly/link-design/LkMenu.svelte';
   import LkSelect from '@trackly/link-design/LkSelect.svelte';
   import { showChatToast } from '@trackly/chat/toast.svelte';
+  import { isEveryone } from '@trackly/chat/policies/kinds';
   import { modApi, type ModRoomRowDto, type ModRoomsListResponse } from '@trackly/chatmod/modApi';
   import {
     ARCHIVE_LABEL,
@@ -19,6 +21,7 @@
     isStateConflict,
     menuItemsFor,
     needsAuthorOnUnarchive,
+    OPEN_TO_ALL_LABEL,
     sortRooms,
     stateLabel,
     stateParam,
@@ -47,6 +50,11 @@
     TOAST_ROOM_CHANGED,
     TOAST_UNARCHIVE_FAILED,
     TOAST_UNARCHIVED,
+    BADGE_EVERYONE,
+    OPEN_TO_ALL_CONFIRM_TITLE,
+    openToAllConfirmText,
+    TOAST_OPENED_TO_ALL,
+    TOAST_OPEN_TO_ALL_FAILED,
   } from '@trackly/chatmod/texts';
   import { moderation } from '../../lib/moderation.svelte';
   import { createPagedList } from '../../lib/pagedList.svelte';
@@ -108,6 +116,7 @@
   let picker = $state<{ mode: 'assign' | 'unarchive'; room: ModRoomRowDto } | null>(null);
   let archiveTarget = $state<ModRoomRowDto | null>(null);
   let unarchivingId = $state<number | null>(null);
+  let openAllTarget = $state<ModRoomRowDto | null>(null);
 
   function triggerOf(id: number): HTMLElement | null {
     return root?.querySelector<HTMLElement>(`[data-menu="${id}"] button`) ?? null;
@@ -131,6 +140,7 @@
     triggerOf(room.conversationId)?.focus();
     if (id === 'assign') picker = { mode: 'assign', room };
     else if (id === 'archive') archiveTarget = room;
+    else if (id === 'openToAll') openAllTarget = room;
     else void unarchive(room);
   }
 
@@ -192,6 +202,22 @@
     }
   }
 
+  async function confirmOpenToAll(): Promise<void> {
+    const room = openAllTarget;
+    if (!room || offline) return;
+    try {
+      await modApi.roomOpenToAll(room.conversationId);
+      openAllTarget = null;
+      showChatToast('info', TOAST_OPENED_TO_ALL);
+      void reread(room.conversationId);
+    } catch (e) {
+      openAllTarget = null;
+      if (!moderation.canModerate) return;
+      if (isStateConflict(e)) refreshAfterConflict(room.conversationId);
+      else showChatToast('error', TOAST_OPEN_TO_ALL_FAILED);
+    }
+  }
+
   function pickerDone(): void {
     const id = picker?.room.conversationId;
     picker = null;
@@ -204,6 +230,7 @@
       menu = null;
       picker = null;
       archiveTarget = null;
+      openAllTarget = null;
     }
   });
 </script>
@@ -251,7 +278,14 @@
     {/snippet}
     {#each visible as room (room.conversationId)}
       <tr oncontextmenu={(e) => onRowContextMenu(e, room)}>
-        <td class="wrap">{room.title}</td>
+        <td class="wrap">
+          <span class="title-line">
+            <span>{room.title}</span>
+            {#if isEveryone(room.kind)}
+              <ModBadge>{BADGE_EVERYONE}</ModBadge>
+            {/if}
+          </span>
+        </td>
         <td class="wrap">
           {#if room.noAuthor}
             <ModBadge inv>{NO_AUTHOR_BADGE}</ModBadge>
@@ -304,6 +338,16 @@
   danger
   onconfirm={confirmArchive}
   oncancel={() => (archiveTarget = null)}
+/>
+
+<LkConfirm
+  open={openAllTarget !== null}
+  title={OPEN_TO_ALL_CONFIRM_TITLE}
+  text={openToAllConfirmText(openAllTarget?.title ?? '')}
+  confirmLabel={OPEN_TO_ALL_LABEL}
+  danger
+  onconfirm={confirmOpenToAll}
+  oncancel={() => (openAllTarget = null)}
 />
 
 {#if picker}
@@ -370,6 +414,13 @@
 
   .nowrap {
     white-space: nowrap;
+  }
+
+  .title-line {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
   }
 
   td.actions {

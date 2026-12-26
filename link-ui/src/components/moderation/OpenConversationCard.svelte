@@ -5,7 +5,7 @@
   import { onMount } from 'svelte';
   import LkButton from '@trackly/link-design/LkButton.svelte';
   import { showChatToast } from '@trackly/chat/toast.svelte';
-  import { participantsLabel } from '@trackly/chatmod/investigationView';
+  import { rowParticipantsLabel } from '@trackly/chatmod/investigationView';
   import {
     modApi,
     type ModConversationOpenResponse,
@@ -70,7 +70,7 @@
   </h2>
   <p class="line">{openConversationLine(row.title)}</p>
   <p class="line secondary">
-    {openParticipantsLine(participantsLabel(row.participants, row.restCount))}
+    {openParticipantsLine(rowParticipantsLabel(row))}
   </p>
   <div class="actions">
     <LkButton

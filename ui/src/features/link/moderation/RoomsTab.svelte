@@ -4,6 +4,8 @@
   // режима расследования не зависят. Сервер остаётся арбитром: AUTHOR_REQUIRED при возврате
   // открывает окно выбора Автора, а не показывает ошибку. Модалки живут на уровне вкладки,
   // не внутри <td> (Modal наследует white-space и text-align ячейки).
+  // 55.1 (ROOM-04): у комнаты «для всех» бейдж «Для всех»; у обычной активной - пункт
+  // «Открыть для всех» с подтверждением (действие необратимо).
   import { onDestroy, onMount } from 'svelte';
   import ActionMenu from '@trackly/kit/components/ActionMenu.svelte';
   import Badge from '@trackly/kit/components/Badge.svelte';
@@ -14,6 +16,7 @@
   import TableRow from '@trackly/kit/components/TableRow.svelte';
   import { pushToast } from '@trackly/kit/stores/toast.svelte';
   import { onWsResync } from '@trackly/transport/ws';
+  import { isEveryone } from '@trackly/chat/policies/kinds';
   import Table from '$lib/components/Table.svelte';
   import AssignAuthorModal from './AssignAuthorModal.svelte';
   import { modApi, type ModRoomRowDto } from '@trackly/chatmod/modApi';
@@ -24,6 +27,7 @@
     isStateConflict,
     menuItemsFor,
     needsAuthorOnUnarchive,
+    OPEN_TO_ALL_LABEL,
     PAGE_SIZE,
     sortRooms,
     stateLabel,
@@ -58,6 +62,11 @@
     TOAST_UNARCHIVED,
     TOAST_UNARCHIVE_FAILED,
     TOAST_ROOM_CHANGED,
+    BADGE_EVERYONE,
+    OPEN_TO_ALL_CONFIRM_TITLE,
+    openToAllConfirmText,
+    TOAST_OPENED_TO_ALL,
+    TOAST_OPEN_TO_ALL_FAILED,
   } from '@trackly/chatmod/texts';
   import { TEXT_RETRY } from '@trackly/chatmod/foreignFeedView';
 
@@ -156,6 +165,8 @@
   let archiveTarget = $state<ModRoomRowDto | null>(null);
   let archiving = $state(false);
   let unarchivingId = $state<number | null>(null);
+  let openAllTarget = $state<ModRoomRowDto | null>(null);
+  let openingAll = $state(false);
 
   function refreshAfterConflict() {
     pushToast('info', TOAST_ROOM_CHANGED);
@@ -204,9 +215,28 @@
     }
   }
 
+  async function confirmOpenToAll() {
+    const room = openAllTarget;
+    if (!room || openingAll) return;
+    openingAll = true;
+    try {
+      await modApi.roomOpenToAll(room.conversationId);
+      openAllTarget = null;
+      pushToast('success', TOAST_OPENED_TO_ALL);
+      void load({ skeleton: false, keepDepth: true });
+    } catch (e) {
+      openAllTarget = null;
+      if (isStateConflict(e)) refreshAfterConflict();
+      else pushToast('error', TOAST_OPEN_TO_ALL_FAILED);
+    } finally {
+      openingAll = false;
+    }
+  }
+
   function run(room: ModRoomRowDto, action: RoomAction) {
     if (action === 'assign') picker = { mode: 'assign', room };
     else if (action === 'archive') archiveTarget = room;
+    else if (action === 'openToAll') openAllTarget = room;
     else void unarchive(room);
   }
 
@@ -315,7 +345,14 @@
       >
         {#each visible as room (room.conversationId)}
           <TableRow oncontextmenu={(e: MouseEvent) => onRowContextMenu(e, room.conversationId)}>
-            <td class="wrap">{room.title}</td>
+            <td class="wrap">
+              <span class="title-line">
+                <span>{room.title}</span>
+                {#if isEveryone(room.kind)}
+                  <Badge variant="default" size="sm">{BADGE_EVERYONE}</Badge>
+                {/if}
+              </span>
+            </td>
             <td class="wrap">
               {#if room.noAuthor}
                 <Badge variant="warning">{NO_AUTHOR_BADGE}</Badge>
@@ -372,6 +409,30 @@
     </span>
     <Button variant="destructive" loading={archiving} onclick={() => void confirmArchive()}>
       {ARCHIVE_LABEL}
+    </Button>
+  {/snippet}
+</Modal>
+
+<Modal
+  open={openAllTarget !== null}
+  title={OPEN_TO_ALL_CONFIRM_TITLE}
+  size="md"
+  initialFocus=".open-all-cancel button"
+  onClose={() => {
+    if (!openingAll) openAllTarget = null;
+  }}
+>
+  <p class="confirm-body">
+    {openToAllConfirmText(openAllTarget?.title ?? '')}
+  </p>
+  {#snippet footer()}
+    <span class="open-all-cancel">
+      <Button variant="secondary" disabled={openingAll} onclick={() => (openAllTarget = null)}>
+        {CANCEL_BUTTON}
+      </Button>
+    </span>
+    <Button variant="destructive" loading={openingAll} onclick={() => void confirmOpenToAll()}>
+      {OPEN_TO_ALL_LABEL}
     </Button>
   {/snippet}
 </Modal>
@@ -446,6 +507,13 @@
 
   .actions {
     text-align: right;
+  }
+
+  .title-line {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
   }
 
   .menu-danger {
