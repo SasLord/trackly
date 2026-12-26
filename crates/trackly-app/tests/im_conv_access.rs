@@ -705,3 +705,91 @@ async fn request_conversation_is_not_listed() {
         assert_eq!(r[key], json!([]), "{name}: {r}");
     }
 }
+
+// ---- Фаза 55-06: состав, выход, Автор ----
+
+fn roster_requests(conv: i64, target: i64) -> Vec<(&'static str, Value)> {
+    vec![
+        (
+            "im_members_add",
+            json!({ "conversationId": conv, "userIds": [target] }),
+        ),
+        (
+            "im_member_remove",
+            json!({ "conversationId": conv, "userId": target }),
+        ),
+        ("im_leave", json!({ "conversationId": conv })),
+        (
+            "im_transfer_author",
+            json!({ "conversationId": conv, "userId": target }),
+        ),
+    ]
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn roster_paths_equal_missing_for_outsider() {
+    let w = world().await;
+    let ann = create_announcement_conversation(&w.ctx, w.manager).await;
+    for conv in [w.conv, ann] {
+        // Каждому набору - своя копия строки: сравнение удаляет беседу.
+        let requests = roster_requests(conv, w.author);
+        let list = [("im_members_list", json!({ "conversationId": conv }))];
+        stray_member(&w.ctx, conv, w.outsider).await;
+        let foreign_list = answers(&w, &w.ck_outsider, &list).await;
+        assert_eq!(foreign_list[0].1, StatusCode::NOT_FOUND, "{foreign_list:?}");
+        assert_eq!(
+            foreign_list[0].2["details"]["entity"],
+            json!("im_conversation")
+        );
+        exec(
+            &w.ctx,
+            "DELETE FROM im_members WHERE conversation_id = ?1",
+            vec![conv.into()],
+        )
+        .await;
+        assert_requests_same_as_missing(
+            &w,
+            &w.ck_outsider,
+            w.outsider,
+            conv,
+            &requests,
+            "conversation",
+        )
+        .await;
+        assert_eq!(answers(&w, &w.ck_outsider, &list).await, foreign_list);
+    }
+}
+
+fn roster_snapshot(w: &World) -> (i64, i64) {
+    w.ctx
+        .readers
+        .acquire()
+        .query_row(
+            "SELECT last_seq, (SELECT COUNT(*) FROM im_members WHERE conversation_id = c.id) \
+             FROM im_conversations c WHERE id = ?1",
+            [w.conv],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .expect("snapshot")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn request_insider_gets_room_operations_refused() {
+    let w = world().await;
+    sent_id(&w, &w.ck_author, "m-000001").await;
+    let before = roster_snapshot(&w);
+    let mut requests = roster_requests(w.conv, w.participant);
+    requests.push(("im_members_list", json!({ "conversationId": w.conv })));
+    for ck in [&w.ck_author, &w.ck_participant, &w.ck_manager] {
+        for (name, st, r) in answers(&w, ck, &requests).await {
+            assert!(st.is_client_error(), "{name} {st}: {r}");
+            assert_ne!(st, StatusCode::NOT_FOUND, "{name}: {r}");
+            assert_eq!(
+                r["details"]["field"],
+                json!("conversationId"),
+                "{name}: {r}"
+            );
+        }
+    }
+    assert_eq!(roster_snapshot(&w), before);
+}
