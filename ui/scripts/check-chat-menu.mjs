@@ -489,7 +489,7 @@ const MUTANTS = [
   {
     name: 'у диалога появился «Покинуть»',
     file: REL,
-    from: "if (conv.kind !== 'room') return items;",
+    from: 'if (!isRoomLike(conv.kind)) return items;',
     to: 'if (false) return items;',
     expect: 'M1',
   },

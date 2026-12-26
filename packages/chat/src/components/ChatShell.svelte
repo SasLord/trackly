@@ -3,6 +3,7 @@
   import Icon from '@trackly/link-design/Icon.svelte';
   import LkSpinner from '@trackly/link-design/LkSpinner.svelte';
   import { getChatHost } from '../host';
+  import { isRoomLike } from '../policies/kinds';
   import { pinnedBarVisible } from '../policies/pinPolicy';
   import {
     chatConversations,
@@ -189,7 +190,7 @@
 
   /** Панель есть только в комнате, из которой не вышли (в диалоге и у вышедшего её нет). */
   function canShowMembers(c: ImConversation | null): c is ImConversation {
-    return !!c && c.kind === 'room' && c.readOnlyReason !== 'left';
+    return !!c && isRoomLike(c.kind) && c.readOnlyReason !== 'left';
   }
 
   function openMembers(c: ImConversation): void {
@@ -333,7 +334,7 @@
         {#key conversation.id}
           <Composer
             conversationId={conversation.id}
-            roomTitle={conversation.kind === 'room' ? (conversation.title ?? '') : null}
+            roomTitle={isRoomLike(conversation.kind) ? (conversation.title ?? '') : null}
           />
         {/key}
       {/if}

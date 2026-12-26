@@ -1,11 +1,12 @@
 // Чистые функции чужой ленты (фаза 52, план 16; ADM-03, ADM-04, D-04, D-12).
-// Без DOM и без рантайм-импортов: модуль грузится гейтом check-chat-moderation в Node, поэтому
-// здесь только `import type`.
+// Без DOM; единственный рантайм-импорт - чистый policies/kinds: модуль грузится гейтом
+// check-chat-moderation в Node, остальные импорты только `import type`.
 //
 // Контракт тела удалённого сообщения. Сервер (план 11) не заполняет ChatModMessageDto.deleted_body:
 // у удалённого сообщения bodyJson/bodyText несут последний живой снимок, а deleted = true.
 // Клиент поэтому кладёт bodyJson как есть и оставляет deletedBody пустым; MessageGroup в режиме
 // foreign берёт тело удалённого из deletedBody, а при его отсутствии из bodyJson (план 10).
+import { isRoomLike } from '@trackly/chat/policies/kinds';
 import type { ImConversation, ImMessage, ImMessageInfo } from '@trackly/chat/types';
 import type {
   ChatModMessageDto,
@@ -117,7 +118,7 @@ export function activeNames(list: readonly ModParticipantDto[]): string[] {
  */
 export function toConversation(res: ModConversationOpenResponse): ImConversation {
   const c = res.conversation;
-  const isDialog = c.kind !== 'room';
+  const isDialog = !isRoomLike(c.kind);
   const readOnlyReason = c.archived
     ? 'archived'
     : isDialog && res.participants.some((p) => !p.active)

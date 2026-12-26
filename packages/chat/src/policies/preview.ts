@@ -2,6 +2,7 @@
 // рендер — только текстовыми узлами (T-48-13-01).
 
 import { plainProjection } from '../doc/plainProjection';
+import { isRoomLike } from './kinds';
 import { plural } from './plural';
 
 /** Предельная длина имени файла в строке превью (зеркало Rust MEDIA_PREVIEW_NAME_MAX). */
@@ -108,6 +109,6 @@ export function previewLine(conv: PreviewConv, meId: number | null, draftBody?: 
   const own = meId !== null && m.authorUserId === meId;
   let prefix = '';
   if (own) prefix = 'Вы: ';
-  else if (conv.kind === 'room' && m.authorFullName) prefix = `${m.authorFullName}: `;
+  else if (isRoomLike(conv.kind) && m.authorFullName) prefix = `${m.authorFullName}: `;
   return { draft: false, prefix, text, italic: false };
 }

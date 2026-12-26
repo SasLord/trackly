@@ -1,6 +1,8 @@
 // Чистые функции вкладки «Расследование» (фаза 52, план 14; ADM-04, D-05, O-11).
-// Без DOM и без рантайм-импортов: модуль грузится гейтом check-chat-moderation в Node, поэтому
-// здесь только `import type`; форматирование даты передаётся снаружи.
+// Без DOM; единственный рантайм-импорт - чистый policies/kinds: модуль грузится гейтом
+// check-chat-moderation в Node, остальные импорты только `import type`; форматирование даты
+// передаётся снаружи.
+import { isRoomLike } from '@trackly/chat/policies/kinds';
 import type { ModConversationRowDto } from './modApi';
 
 export const PAGE_SIZE = 50;
@@ -49,7 +51,7 @@ export function rowKind(row: Pick<ModConversationRowDto, 'foreign' | 'archived'>
 /** Фильтр «Тип» работает по уже загруженным строкам: сервер вида не принимает. */
 export function matchesKind(row: Pick<ModConversationRowDto, 'kind'>, kind: KindFilter): boolean {
   if (kind === 'all') return true;
-  return kind === 'room' ? row.kind === 'room' : row.kind !== 'room';
+  return kind === 'dialog' ? !isRoomLike(row.kind) : isRoomLike(row.kind);
 }
 
 export function footerText(shown: number, total: number): string {

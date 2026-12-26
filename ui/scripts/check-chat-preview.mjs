@@ -171,7 +171,7 @@ const MUTANTS = [
   {
     name: 'в диалоге префикс автора',
     file: REL_P,
-    from: "else if (conv.kind === 'room' && m.authorFullName)",
+    from: 'else if (isRoomLike(conv.kind) && m.authorFullName)',
     to: 'else if (m.authorFullName)',
     expect: 'P1',
   },

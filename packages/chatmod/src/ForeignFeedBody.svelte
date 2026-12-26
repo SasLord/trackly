@@ -24,6 +24,7 @@
   import ReadOnlyBar from '@trackly/chat/components/ReadOnlyBar.svelte';
   import SystemRow from '@trackly/chat/components/SystemRow.svelte';
   import { buildFeed } from '@trackly/chat/policies/feed';
+  import { isRoomLike } from '@trackly/chat/policies/kinds';
   import { isNearBottom } from '@trackly/chat/policies/scroll';
   import type { ImMessage } from '@trackly/chat/types';
   import { createForeignFeed, foreignFeedUi } from './foreignFeedStore.svelte';
@@ -86,7 +87,7 @@
   const conv = $derived(st.conversation);
   const nowSec = $derived(Math.floor(Date.now() / 1000));
   const items = $derived(buildFeed(st.items, { meId: 0, nowSec, kind: conv?.kind ?? 'dialog' }));
-  const canShowMembers = $derived(conv !== null && conv.kind === 'room');
+  const canShowMembers = $derived(conv !== null && isRoomLike(conv.kind));
   const showFirstSpinner = $derived(st.refreshing && st.items.length === 0);
   const showFirstError = $derived(st.loadError && st.items.length === 0 && !st.refreshing);
   const showEmpty = $derived(!st.refreshing && !st.loadError && st.items.length === 0);

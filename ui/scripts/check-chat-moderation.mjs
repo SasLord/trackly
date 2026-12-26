@@ -260,7 +260,12 @@ function listModFiles(rootAbs) {
 const inDir = (p, dir) => p.startsWith(`${dir}/`);
 const isModFile = (p) => MOD_DIRS.some(([dir]) => inDir(p, dir));
 
-/** Грузит чистый .ts-модуль без рантайм-импортов (Node 20 в CI .ts не импортирует). */
+/** Единственные рантайм-импорты, разрешённые чистым модулям вьюх: имя -> настоящий исходник. */
+const EVAL_IMPORTS = {
+  '@trackly/chat/policies/kinds': '../../packages/chat/src/policies/kinds.ts',
+};
+
+/** Грузит чистый .ts-модуль (Node 20 в CI .ts не импортирует). */
 function evalTs(src, name) {
   const ts = createRequire(import.meta.url)('typescript');
   const js = ts.transpileModule(src, {
@@ -269,7 +274,12 @@ function evalTs(src, name) {
     reportDiagnostics: false,
   }).outputText;
   const mod = { exports: {} };
-  new Function('exports', 'module', js)(mod.exports, mod);
+  const requireShim = (spec) => {
+    const rel = EVAL_IMPORTS[spec];
+    if (rel === undefined) throw new Error(`рантайм-импорт «${spec}» гейтом не разрешён`);
+    return evalTs(fs.readFileSync(new URL(rel, import.meta.url), 'utf8'), rel);
+  };
+  new Function('exports', 'module', 'require', js)(mod.exports, mod, requireShim);
   return mod.exports;
 }
 

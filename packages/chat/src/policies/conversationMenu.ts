@@ -2,6 +2,8 @@
 // Чистые функции: права отражаются составом пунктов, сервер всё равно проверяет сам.
 // «Отключить / Включить уведомления» стоит сразу после закрепления (Фаза 51, D-01/D-02); у вышедшего его нет.
 
+import { isRoomLike } from './kinds';
+
 export interface MenuItem {
   id: 'pin' | 'unpin' | 'mute' | 'unmute' | 'members' | 'leave' | 'hide';
   label: string;
@@ -41,7 +43,7 @@ export function conversationMenuItems(conv: MenuConv): MenuItem[] {
         : { id: 'mute', label: 'Отключить уведомления', icon: 'bell-off' },
     );
   }
-  if (conv.kind !== 'room') return items;
+  if (!isRoomLike(conv.kind)) return items;
   if (conv.readOnlyReason === 'left') {
     items.push({ id: 'hide', label: 'Убрать из списка' });
     return items;
