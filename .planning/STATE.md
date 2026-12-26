@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-26T13:43:34.448Z"
+last_updated: "2026-12-26T13:49:33.000Z"
 last_activity: 2026-12-26
 progress:
   total_phases: 10
   completed_phases: 2
   total_plans: 36
-  completed_plans: 27
+  completed_plans: 28
   percent: 20
 ---
 
@@ -25,7 +25,7 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 55 (conversation-kinds-access) — EXECUTING
-Plan: 2 of 10
+Plan: 3 of 10
 Status: Ready to execute
 Last activity: 2026-12-26
 Progress: [██░░░░░░░░] 20% (веха v1.6: 2 из 10 фаз)
@@ -570,6 +570,7 @@ Progress: [██░░░░░░░░] 20% (веха v1.6: 2 из 10 фаз)
 | Phase 54 P10 | 30min | 2 tasks | 4 files |
 | Phase 54 P09 | 30min | 2 tasks | 6 files |
 | Phase 55 P01 | 3min | 2 tasks | 2 files |
+| Phase 55 P02 | 8min | 2 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -1359,6 +1360,7 @@ Recent decisions affecting current work:
 - [Phase 54]: 54-09: «Строка заголовков» переключает первую строку своим действием (toggleHeaderRow движка пропускал первую ячейку); RTE-10..12 не отмечены до живой проверки (план 13)
 - [Phase 54]: 54-12: абзац о ручном обновлении Link — body в release.yml и --notes в release-link.yml; черновики релизов не наблюдались, проверить перед тегом; фазовый гейт зелёный (cargo test 4490/0/10)
 - [Phase 55]: 55-01: ConversationKind без PartialEq; для Request все политики вида false (A1), Announcement закрыт (D-07)
+- [Phase 55]: 55-02: V075 ввела request/announcement, request_id и im_reader_state; sqlite_sequence при перестройке таблиц писать только как main.sqlite_sequence (temp из V015 перекрывает); RCH-02 ещё Pending
 
 ### Pending Todos
 
@@ -1607,8 +1609,8 @@ Nyquist-покрытия; тройное дублирование предика
 
 ## Session Continuity
 
-Last session: 2026-12-26T13:43:34.437Z
-Stopped at: Completed 55-01-PLAN.md
+Last session: 2026-12-26T13:49:33.000Z
+Stopped at: Completed 55-02-PLAN.md
 Resume file: None
 
 None
