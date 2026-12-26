@@ -40,6 +40,14 @@
 //! На каждом `ping_tick` проверяется, что пользователь всё ещё активен и поколение его
 //! сессий не изменилось; иначе сокет закрывается. Сбой чтения БД соединение не рвёт.
 //!
+//! ## Обновление личности (Phase 55 D-02)
+//!
+//! Роль в личности сокета снята при апгрейде, а смена роли не меняет поколение
+//! сессий. Поэтому тем же чтением роль обновляется: после отправленного этому
+//! пользователю `access_changed`, при `Lagged` общего канала (сигнал мог пропасть)
+//! и на `ping_tick`. Отключённый или удалённый сначала получает кадр, затем сокет
+//! закрывается.
+//!
 //! ## Сигналы IM (Phase 43 D-04)
 //!
 //! Отдельная ветка `select!`: `{"type":"im_changed","conversationId":N,"rev":M}` из
@@ -75,7 +83,7 @@ use crate::http::auth::{session_epoch, session_identity};
 use crate::server::ServerShutdown;
 use crate::services::auth::AuthService;
 use crate::services::im_hub::{ImHub, ImSignal};
-use trackly_core::auth::Identity;
+use trackly_core::auth::{Identity, Role};
 use trackly_core::error::AppError;
 
 /// Сколько ждём отправку прощального Close-кадра при остановке сервера.
@@ -221,14 +229,43 @@ struct AccessCheck {
 }
 
 impl AccessCheck {
-    async fn is_revoked(&self) -> bool {
+    /// Записывает в `identity` актуальную роль. `false` — доступ отозван.
+    async fn refresh(&self, identity: &mut Identity) -> bool {
         match self.auth.session_state(self.user_id).await {
-            Ok(state) => state.epoch != self.epoch,
-            Err(AppError::NotFound { .. }) => true,
+            Ok(state) if state.epoch != self.epoch => false,
+            // Нераспознанная роль не даёт прав: соединение закрывается.
+            Ok(state) => match Role::from_str(&state.role) {
+                Ok(role) => {
+                    identity.role = role;
+                    true
+                }
+                Err(_) => false,
+            },
+            Err(AppError::NotFound { .. }) => false,
             // Сбой БД — не повод рвать соединение (как в refresh_session_role).
-            Err(_) => false,
+            Err(_) => true,
         }
     }
+}
+
+/// `true`, если сокет без проверки доступа или доступ по-прежнему действует.
+async fn still_allowed(access: Option<&AccessCheck>, identity: &mut Identity) -> bool {
+    match access {
+        Some(check) => check.refresh(identity).await,
+        None => true,
+    }
+}
+
+/// Прощальный Close отозванному: ошибку и зависание игнорируем.
+///
+/// Соединению Link уходит код 4401 (D-14): клиент отличает отзыв от обрыва только
+/// по нему, а проверка доступа может опередить отмену токена в `LinkHub`.
+async fn send_revoked_close(socket: &mut WebSocket, is_link: bool) {
+    let frame = is_link.then(|| axum::extract::ws::CloseFrame {
+        code: link_proto::dto::REVOKED_CLOSE_CODE,
+        reason: "revoked".into(),
+    });
+    let _ = tokio::time::timeout(CLOSE_SEND_TIMEOUT, socket.send(Message::Close(frame))).await;
 }
 
 /// WebSocket connection loop.
@@ -277,7 +314,7 @@ async fn handle_ws_socket(
 #[allow(clippy::too_many_arguments)]
 async fn ws_loop(
     mut socket: WebSocket,
-    identity: Identity,
+    mut identity: Identity,
     mut rx: broadcast::Receiver<WsEvent>,
     mut im_rx: Option<broadcast::Receiver<ImSignal>>,
     shutdown: Option<CancellationToken>,
@@ -289,6 +326,7 @@ async fn ws_loop(
         Some(r) => (Some(r.token), Some(r.signals)),
         None => (None, None),
     };
+    let is_link = link_cancel.is_some();
     // Токен отзыва Link: у браузерных соединений его нет — вечно-pending ветвь.
     let link_cancelled = async {
         match link_cancel.as_ref() {
@@ -324,15 +362,7 @@ async fn ws_loop(
         tokio::select! {
             () = &mut link_cancelled => {
                 // D-14: доступ отозван — закрываем кодом 4401 без ожидания запроса.
-                let frame = axum::extract::ws::CloseFrame {
-                    code: link_proto::dto::REVOKED_CLOSE_CODE,
-                    reason: "revoked".into(),
-                };
-                let _ = tokio::time::timeout(
-                    CLOSE_SEND_TIMEOUT,
-                    socket.send(Message::Close(Some(frame))),
-                )
-                .await;
+                send_revoked_close(&mut socket, true).await;
                 break;
             }
             sig = async {
@@ -381,15 +411,9 @@ async fn ws_loop(
                 break;
             }
             _ = ping_tick.tick() => {
-                if let Some(check) = &access {
-                    if check.is_revoked().await {
-                        let _ = tokio::time::timeout(
-                            CLOSE_SEND_TIMEOUT,
-                            socket.send(Message::Close(None)),
-                        )
-                        .await;
-                        break;
-                    }
+                if !still_allowed(access.as_ref(), &mut identity).await {
+                    send_revoked_close(&mut socket, is_link).await;
+                    break;
                 }
                 if !send_msg(&mut socket, Message::Ping(Vec::new().into())).await {
                     break;
@@ -440,6 +464,14 @@ async fn ws_loop(
                             // Client disconnected, send buffer full or send timed out.
                             break;
                         }
+                        // D-02: кадр виден только названному в нём пользователю —
+                        // следующие события фильтруются уже по новой роли.
+                        if matches!(evt, WsEvent::AccessChanged { .. })
+                            && !still_allowed(access.as_ref(), &mut identity).await
+                        {
+                            send_revoked_close(&mut socket, is_link).await;
+                            break;
+                        }
                     }
                     Ok(_) => {
                         // Event not visible to this identity — silently skip.
@@ -448,6 +480,11 @@ async fn ws_loop(
                         // Клиент отстал: n событий потеряны. Сессию не рвём, но
                         // сообщаем клиенту, чтобы он перечитал данные (D-07).
                         tracing::warn!("ws: client lagged {n} events — resync_required");
+                        // Среди потерянных мог быть access_changed.
+                        if !still_allowed(access.as_ref(), &mut identity).await {
+                            send_revoked_close(&mut socket, is_link).await;
+                            break;
+                        }
                         if !send_text(&mut socket, r#"{"type":"resync_required"}"#).await {
                             break;
                         }
