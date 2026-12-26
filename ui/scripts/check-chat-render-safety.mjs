@@ -10,6 +10,8 @@
 //        явному полю deleted (не по разбору body_json) и без разметки из данных (см. R1).
 //   [R4] ПОРЯДОК: ссылка с href стоит только в ветке `{#if}` по условию web/mail, а ветка
 //        role="link" — сразу за ней в `{:else}`. Условие не должно упоминать unc/file/`!==`.
+//   [R6] таблица (RTE-15): в DocView есть ветка kind === 'table' с TableView; TableView рисует
+//        tbody и th scope="col". Строки разметки в TableView ловит R1.
 // Ограничение: текстовый разбор, не рендер; поведение ссылок проверяет живая UAT.
 //
 // Usage: node scripts/check-chat-render-safety.mjs [--selftest]
@@ -22,6 +24,7 @@ const TAG = '[check-chat-render-safety]';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.resolve(HERE, '../../packages/chat/src');
 const DOCVIEW = 'render/DocView.svelte';
+const TABLEVIEW = 'render/TableView.svelte';
 
 function walk(dir, out = []) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -81,6 +84,11 @@ export function check(files) {
   const raw = files.get(DOCVIEW);
   if (raw === undefined) return [...bad, `[R2] нет ${DOCVIEW}`];
   const src = stripComments(raw);
+  if (!/\{:else if kind === 'table'\}\s*<TableView\b/.test(src))
+    bad.push('[R6] в DocView нет ветки таблицы с TableView');
+  const tv = stripComments(files.get(TABLEVIEW) ?? '');
+  if (!/<tbody\b/.test(tv)) bad.push('[R6] TableView без tbody');
+  if (!/<th\s+scope="col"/.test(tv)) bad.push('[R6] TableView без th scope="col"');
   const span = src.indexOf('role="link"');
   if (span < 0) return [...bad, '[R2] в DocView нет ветки role="link"'];
   const elseAt = src.lastIndexOf('{:else}', span);
@@ -146,6 +154,21 @@ const MUTANTS = [
       mutate(f, 'components/MessageGroup.svelte', (s) =>
         s.replace('{#if m.deleted}', '{#if doc === null}'),
       ),
+  ],
+  [
+    'нет ветки таблицы',
+    'R6',
+    (f) => mutate(f, DOCVIEW, (s) => s.replace("kind === 'table'}", "kind === 'grid'}")),
+  ],
+  [
+    'заголовок таблицы без scope',
+    'R6',
+    (f) => mutate(f, TABLEVIEW, (s) => s.replace('<th scope="col"', '<th')),
+  ],
+  [
+    '{@html в таблице',
+    'R1',
+    (f) => mutate(f, TABLEVIEW, (s) => s.replace('<tbody>', '<tbody>{@html node}')),
   ],
   [
     '{@html в рендер',

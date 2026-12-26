@@ -14,6 +14,7 @@
     type OpenConfirm,
   } from './linkOpen';
   import MessageMedia from './MessageMedia.svelte';
+  import TableView from './TableView.svelte';
 
   // Рендер документа сообщения (RTE-01..05, 07, 08). Только привязки атрибутов Svelte и текстовые
   // узлы: ни innerHTML, ни сборки разметки строкой (T-49-13-1; гейт check-chat-render-safety).
@@ -193,6 +194,8 @@
   <li class="li">{@render kids()}</li>
 {:else if kind === 'blockquote'}
   <blockquote class="bq">{@render kids()}</blockquote>
+{:else if kind === 'table'}
+  <TableView {node} ctx={childCtx} />
 {:else if kind === 'codeBlock'}
   <CodeBlockView text={plain(node)} />
 {:else if kind === 'hardBreak'}
