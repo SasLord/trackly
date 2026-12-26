@@ -370,6 +370,11 @@
     onmembers?.(c);
   }}
   onleft={onLeft}
+  onreturned={(c) => {
+    if (!alive) return;
+    if (chatHidden) onreveal?.();
+    onopen(c);
+  }}
 />
 <ForwardModal
   conversations={chatConversations.list}

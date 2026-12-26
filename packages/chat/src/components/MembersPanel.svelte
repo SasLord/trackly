@@ -3,7 +3,9 @@
   import Avatar from '@trackly/link-design/Avatar.svelte';
   import Icon from '@trackly/link-design/Icon.svelte';
   import LkButton from '@trackly/link-design/LkButton.svelte';
+  import LkCallout from '@trackly/link-design/LkCallout.svelte';
   import LkConfirm from '@trackly/link-design/LkConfirm.svelte';
+  import LkInput from '@trackly/link-design/LkInput.svelte';
   import LkMenu from '@trackly/link-design/LkMenu.svelte';
   import { parseAppError } from '@trackly/transport/errors';
   import { getChatHost, type ForeignMember } from '../host';
@@ -15,6 +17,8 @@
     type MemberAction,
     type MemberRow,
   } from '../policies/memberActions';
+  import { isEveryone } from '../policies/kinds';
+  import { normalizeQuery } from '../policies/search';
   import { isUnauthorized } from '../policies/sendPolicy';
   import { REFRESH_DEBOUNCE_MS, loadConversations } from '../stores/conversations.svelte';
   import { chatMembers, clearMembers, loadMembers } from '../stores/membership.svelte';
@@ -25,6 +29,8 @@
 
   // Панель «Участники» (UI-SPEC §6.4.2, D-14): состав комнаты; Автору — добавление, исключение,
   // передача роли. Все видят «Покинуть комнату». Права на сервере проверяются независимо.
+  // Комната «для всех» (Phase 55.1, UI-SPEC §6): состав только для просмотра и передачи роли,
+  // с поиском по ФИО; вышедшие в списке есть, и признака выхода клиент не получает.
   let {
     conversation,
     onclose,
@@ -73,6 +79,12 @@
       : memberActions(conversation, members, meId),
   );
   const count = $derived(members.length);
+  const everyone = $derived(isEveryone(conversation.kind));
+  let filter = $state('');
+  const shownRows = $derived.by(() => {
+    const q = everyone ? normalizeQuery(filter) : '';
+    return q === '' ? view.rows : view.rows.filter((r) => normalizeQuery(r.fullName).includes(q));
+  });
   const canLeave = $derived(!foreign && conversation.readOnlyReason !== 'archived');
   const confirmTexts = $derived(
     confirming
@@ -117,7 +129,11 @@
       await refresh();
     } catch (e) {
       confirming = null;
-      fail(e);
+      // Отказ передать роль вышедшему приходит как «не участник»: объясняем по-человечески.
+      const code = parseAppError(e).code;
+      if (everyone && c.kind === 'makeAuthor' && (code === 'NOT_FOUND' || code === 'HTTP_404')) {
+        showChatToast('error', 'Роль не передана: сотрудник вышел из комнаты или недоступен');
+      } else fail(e);
     }
   }
 
@@ -173,6 +189,18 @@
     </button>
   </header>
 
+  {#if everyone}
+    <div class="note">
+      <LkCallout tone="info" icon="everyone">
+        Здесь все сотрудники, в том числе новые. Состав обновляется сам: добавлять и исключать
+        участников нельзя.
+      </LkCallout>
+    </div>
+    <div class="note">
+      <LkInput bind:value={filter} label="Найти сотрудника" placeholder="Найти сотрудника" />
+    </div>
+  {/if}
+
   {#if view.canAdd}
     <div class="add">
       <LkButton variant="secondary" onclick={() => (adding = true)}>Добавить участников</LkButton>
@@ -180,7 +208,7 @@
   {/if}
 
   <div class="list">
-    {#each view.rows as row (row.userId)}
+    {#each shownRows as row (row.userId)}
       <div class="row" data-member={row.userId}>
         <Avatar name={row.fullName} id={row.userId} size={32} />
         <span class="nm">{row.fullName}</span>
@@ -205,12 +233,16 @@
       </div>
     {:else if count === 0}
       <div class="empty">В комнате нет участников</div>
+    {:else if shownRows.length === 0}
+      <div class="empty">Сотрудник не найден</div>
     {/if}
   </div>
 
   {#if canLeave}
-    <footer class="foot">
-      <LkButton variant="link" onclick={() => onleave?.(conversation)}>Покинуть комнату</LkButton>
+    <footer class="foot" class:calm={everyone}>
+      <LkButton variant="link" onclick={() => onleave?.(conversation)}>
+        {everyone ? 'Выйти из комнаты' : 'Покинуть комнату'}
+      </LkButton>
     </footer>
   {/if}
 </div>
@@ -318,6 +350,11 @@
     box-shadow: 0 0 0 2px var(--lk-focus);
   }
 
+  .note {
+    flex: none;
+    padding: var(--lk-space-3) var(--lk-space-4) 0;
+  }
+
   .add {
     flex: none;
     padding: var(--lk-space-3) var(--lk-space-4) 0;
@@ -378,5 +415,10 @@
 
   .foot :global(button) {
     color: var(--lk-danger);
+  }
+
+  /* Выход из комнаты «для всех» обратим. */
+  .foot.calm :global(button) {
+    color: var(--lk-text-2);
   }
 </style>

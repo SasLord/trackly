@@ -1,6 +1,5 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
-  import { pluralizeRu } from '@trackly/kit/utils/pluralize';
   import Avatar from '@trackly/link-design/Avatar.svelte';
   import Icon from '@trackly/link-design/Icon.svelte';
   import LkButton from '@trackly/link-design/LkButton.svelte';
@@ -11,7 +10,12 @@
   import { matchesEveryone, newChatState, toggleEveryone } from '../policies/newChat';
   import { normalizeQuery } from '../policies/search';
   import { upsertConversation } from '../stores/conversations.svelte';
-  import { chatEveryone, loadEveryoneOverview, returnToRoom } from '../stores/everyone.svelte';
+  import {
+    chatEveryone,
+    leftRowNote,
+    loadEveryoneOverview,
+    returnToRoom,
+  } from '../stores/everyone.svelte';
   import { showChatToast } from '../toast.svelte';
   import type { ImConversation, ImPerson } from '../types';
   import PeoplePicker from './PeoplePicker.svelte';
@@ -63,11 +67,7 @@
   const expanded = $derived(q !== '' || leftOpen);
   const visibleLeft = $derived(q !== '' || showAll ? leftRows : leftRows.slice(0, LEFT_PREVIEW));
   const moreLeft = $derived(leftRows.length - visibleLeft.length);
-  const leftNote = $derived(
-    count === null
-      ? 'Вы вышли'
-      : `Вы вышли · ${count} ${pluralizeRu(count, ['сотрудник', 'сотрудника', 'сотрудников'])}`,
-  );
+  const leftNote = $derived(leftRowNote(count));
 
   function reset(): void {
     session += 1;

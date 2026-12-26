@@ -3,6 +3,7 @@
 // Комнаты «для всех» в окне «Новая беседа» (UI-SPEC §2.2, §2.7): число «всех», комнаты, из
 // которых пользователь вышел, и возврат в них. Число и список даёт сервер.
 import { parseAppError } from '@trackly/transport/errors';
+import { pluralizeRu } from '@trackly/kit/utils/pluralize';
 import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
 import { getChatHost } from '../host';
 import { isUnauthorized } from '../policies/sendPolicy';
@@ -24,6 +25,13 @@ export const chatEveryone = $state({
   /** Комната, возврат в которую сейчас выполняется. */
   returning: null as number | null,
 });
+
+/** Вторая строка вышедшей комнаты (UI-SPEC §2.7, §8). */
+export function leftRowNote(count: number | null): string {
+  return count === null
+    ? 'Вы вышли'
+    : `Вы вышли · ${count} ${pluralizeRu(count, ['сотрудник', 'сотрудника', 'сотрудников'])}`;
+}
 
 /** Номер последнего запроса обзора: поздний ответ не перетирает новый. */
 let token = 0;

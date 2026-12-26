@@ -115,6 +115,16 @@ export function scheduleRefresh(): void {
   );
 }
 
+/**
+ * Убирает беседу сразу после выхода из неё. Ответ im_list, начатый раньше, ещё содержит строку:
+ * он отбрасывается, список перечитается.
+ */
+export function removeConversation(id: number): void {
+  chatConversations.list = chatConversations.list.filter((c) => c.id !== id);
+  token += 1;
+  scheduleRefresh();
+}
+
 /** Применяет свежую сводку из ответа действия (im_mark_read, im_pin...) без перечитывания. */
 export function upsertConversation(dto: unknown): void {
   if (!isConversation(dto)) return;

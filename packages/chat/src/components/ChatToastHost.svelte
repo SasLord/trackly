@@ -1,6 +1,6 @@
 <script lang="ts">
   import LkToast from '@trackly/link-design/LkToast.svelte';
-  import { chatToasts, dismissChatToast } from '../toast.svelte';
+  import { chatToasts, dismissChatToast, holdChatToast, releaseChatToast } from '../toast.svelte';
 
   // Стопка тостов острова чата (внутри .lk-root, не системные уведомления).
 </script>
@@ -8,8 +8,17 @@
 {#if chatToasts.items.length > 0}
   <div class="host">
     {#each chatToasts.items as t (t.id)}
-      <div class="item" class:error={t.kind === 'error'}>
+      <div
+        class="item"
+        class:error={t.kind === 'error'}
+        role="group"
+        onmouseenter={() => holdChatToast(t.id, 'hover')}
+        onmouseleave={() => releaseChatToast(t.id, 'hover')}
+        onfocusin={() => holdChatToast(t.id, 'focus')}
+        onfocusout={() => releaseChatToast(t.id, 'focus')}
+      >
         <LkToast
+          label={t.fullText}
           onClose={() => dismissChatToast(t.id)}
           actionLabel={t.action?.label}
           onAction={t.action

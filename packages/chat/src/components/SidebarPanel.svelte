@@ -12,6 +12,12 @@
   } from '../policies/search';
   import { upsertConversation } from '../stores/conversations.svelte';
   import {
+    chatEveryone,
+    leftRowNote,
+    loadEveryoneOverview,
+    returnToRoom,
+  } from '../stores/everyone.svelte';
+  import {
     chatMessageSearch,
     clearMessageSearch,
     searchMessages,
@@ -59,10 +65,21 @@
   const foundConvs = $derived(searchConversations(query, conversations));
   const foundPeople = $derived(peopleForSearch(query, chatPeople.results, conversations, meId));
   const inMessages = $derived(messageSearchEnabled(query));
+  // Вышедшие комнаты «для всех» (UI-SPEC §8): в списке бесед их нет.
+  const foundLeft = $derived.by(() => {
+    const q = normalizeQuery(query);
+    if (q === '') return [];
+    return chatEveryone.left.filter(
+      (r) =>
+        normalizeQuery(r.title).includes(q) &&
+        !conversations.some((c) => c.id === r.conversationId),
+    );
+  });
   const nothing = $derived(
     active &&
       foundConvs.length === 0 &&
       foundPeople.length === 0 &&
+      foundLeft.length === 0 &&
       !chatPeople.loading &&
       (!inMessages ||
         (chatMessageSearch.answered &&
@@ -77,6 +94,24 @@
       if (normalizeQuery(query) !== '') searchPeople(query);
     });
   });
+
+  // Обзор общий с окном «Написать», поэтому берётся целиком и фильтруется здесь. Перечитывается
+  // при начале поиска, смене состава списка (выход, возврат) и закрытии окна.
+  $effect(() => {
+    void requery;
+    void conversations.length;
+    if (active) untrack(() => void loadEveryoneOverview());
+  });
+
+  async function comeBack(conversationId: number): Promise<void> {
+    notice = '';
+    const dto = await returnToRoom(conversationId);
+    if (!dto) return;
+    query = '';
+    clearPeopleSearch();
+    clearMessageSearch();
+    onopen(dto);
+  }
 
   function onQuery(v: string): void {
     notice = '';
@@ -148,6 +183,32 @@
           {oncontextmenu}
         />
       {/if}
+      {#if foundLeft.length > 0}
+        <div role="group" aria-label="Комнаты для всех, из которых вы вышли">
+          <div class="sec">Комнаты для всех</div>
+          {#each foundLeft as r (r.conversationId)}
+            <button
+              type="button"
+              class="person back"
+              data-return={r.conversationId}
+              aria-label={`Вернуться в комнату «${r.title}»`}
+              aria-busy={chatEveryone.returning === r.conversationId ? 'true' : undefined}
+              onclick={() => void comeBack(r.conversationId)}
+            >
+              <Avatar kind="everyone" name={r.title} id={r.conversationId} size={32} />
+              <span class="two">
+                <span class="pn" title={r.title}>{r.title}</span>
+                <span class="sub">{leftRowNote(chatEveryone.memberCount)}</span>
+              </span>
+              {#if chatEveryone.returning === r.conversationId}
+                <LkSpinner size={16} label="Возвращаем" />
+              {:else}
+                <span class="pill">Вернуться</span>
+              {/if}
+            </button>
+          {/each}
+        </div>
+      {/if}
       {#if foundPeople.length > 0}
         <div class="sec">Люди</div>
         {#each foundPeople as p (p.userId)}
@@ -174,7 +235,9 @@
     {:else if loaded}
       <div class="hint">
         <b>Бесед пока нет</b>
-        <span>Нажмите «Написать», чтобы начать диалог с коллегой или создать комнату.</span>
+        <span
+          >Нажмите «Написать», чтобы начать диалог с коллегой, создать комнату или комнату для всех.</span
+        >
       </div>
     {/if}
   </div>
@@ -278,6 +341,45 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    font-weight: 600;
+  }
+
+  .person.back {
+    height: 52px;
+    box-sizing: border-box;
+    padding: var(--lk-space-2);
+  }
+
+  .two {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .two .pn {
+    line-height: 20px;
+  }
+
+  .sub {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--lk-side-text-2);
+    font-size: var(--lk-fs-caption);
+    font-variant-numeric: tabular-nums;
+    line-height: 16px;
+  }
+
+  .pill {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    box-sizing: border-box;
+    height: 32px;
+    padding: 0 var(--lk-space-3);
+    border: 1px solid var(--lk-border-strong);
+    border-radius: var(--lk-radius-md);
     font-weight: 600;
   }
 

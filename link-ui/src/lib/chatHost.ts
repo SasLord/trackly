@@ -7,7 +7,7 @@ import { setAttachmentsHost } from '@trackly/attachments/host';
 import { api, revealPath, saveFileNative } from './linkApi';
 import { linkStore } from './linkState';
 import { linkUserId, startLinkUser } from './linkUser.svelte';
-import { onModerationForbidden } from './moderation.svelte';
+import { moderation, onModerationForbidden } from './moderation.svelte';
 import { initSounds } from './sounds';
 
 /** id пользователя Link: реактивный и не теряется в offline (U-WR-11). */
@@ -44,6 +44,8 @@ export function installLinkChatHost(): void {
     call: (name, args) => api(name, args as Record<string, unknown>),
     userId: currentUserId,
     isLink: true,
+    // can_moderate - серверное право ModerateChat, оно есть только у роли admin.
+    isAdmin: () => moderation.canModerate,
     now: () => Math.floor(Date.now() / 1000),
     onUnauthorized: () => {
       void linkStore.refresh();

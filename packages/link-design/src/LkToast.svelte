@@ -7,16 +7,19 @@
     onClose,
     actionLabel,
     onAction,
+    label,
     children,
   }: {
     onClose: () => void;
     actionLabel?: string;
     onAction?: () => void;
+    /** Полный текст, когда видимый сокращён: подсказка и доступное имя тоста. */
+    label?: string;
     children?: Snippet;
   } = $props();
 </script>
 
-<div class="lk-toast" role="status">
+<div class="lk-toast" role="status" title={label} aria-label={label}>
   <div class="text">{@render children?.()}</div>
   {#if actionLabel && onAction}
     <button type="button" class="action" onclick={onAction}>{actionLabel}</button>
