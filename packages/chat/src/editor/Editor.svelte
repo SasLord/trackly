@@ -36,9 +36,12 @@
 </script>
 
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { Editor, getMarkRange, mergeAttributes } from '@tiptap/core';
+  import type { EditorView } from '@tiptap/pm/view';
+  import { isInTable, selectionCell } from '@tiptap/pm/tables';
   import type { SuggestionProps } from '@tiptap/suggestion';
+  import LkMenu from '@trackly/link-design/LkMenu.svelte';
   import { attachmentUrl } from '@trackly/attachments/api';
   import { byChar, normalizeEmojiChar, svgUrl, type EmojiItem } from '../emoji/emojiSet';
   import { composerKeyAction } from '../policies/composerKeys';
@@ -48,6 +51,7 @@
     type MentionItem,
     type MentionMember,
   } from '../policies/mentionList';
+  import { tableMenuItems, type TableMenuId, type TableMenuItem } from '../policies/tableMenu';
   import { getChatHost } from '../host';
   import { withoutHistory } from './historyReset';
   import { fetchMembers } from '../stores/membership.svelte';
@@ -67,6 +71,8 @@
   import FloatingMenu from './FloatingMenu.svelte';
   import LinkPopover from './LinkPopover.svelte';
   import MentionList from './MentionList.svelte';
+  import { menuSelection, readTableContext, runTableAction } from './tableActions';
+  import TableHandle from './TableHandle.svelte';
   import Toolbar from './Toolbar.svelte';
 
   // Поверхность TipTap-редактора (Фаза 49, план 14). Editor создаётся в onMount и лежит в
@@ -140,6 +146,56 @@
     const text = ed.state.doc.textBetween(range.from, range.to, ' ');
     const c = ed.view.coordsAtPos(range.from);
     linkUi = { range, href, text, existing, anchor: { left: c.left, bottom: c.bottom } };
+  }
+
+  interface TableMenuUi {
+    /** Кнопка «⋯» или точка на экране. */
+    anchor: HTMLElement | { x: number; y: number };
+    items: TableMenuItem[];
+  }
+  /** Меню таблицы (D-02): один экземпляр на три входа. */
+  let tableMenu: TableMenuUi | null = $state.raw(null);
+
+  function openTableMenu(anchor: TableMenuUi['anchor']): void {
+    const ed = editor;
+    if (!ed || ed.isDestroyed || !ed.isEditable) return;
+    const ctx = readTableContext(ed.state);
+    if (ctx) tableMenu = { anchor, items: tableMenuItems(ctx) };
+  }
+
+  function pickTableAction(id: string): void {
+    tableMenu = null;
+    // Меню при закрытии возвращает фокус: действие идёт после этого.
+    void tick().then(() => {
+      const ed = editor;
+      if (!ed || ed.isDestroyed) return;
+      runTableAction(ed, id as TableMenuId);
+      ed.commands.focus();
+    });
+  }
+
+  /** Правый клик в ячейке; вне таблицы остаётся системное меню. */
+  function onContextMenu(view: EditorView, event: MouseEvent): boolean {
+    const cell = event.target instanceof globalThis.Element ? event.target.closest('td, th') : null;
+    if (!view.editable || !cell || !view.dom.contains(cell)) return false;
+    event.preventDefault();
+    const cellPos = view.posAtDOM(cell, 0) - 1;
+    const at = view.posAtCoords({ left: event.clientX, top: event.clientY });
+    const sel = menuSelection(view.state, cellPos, at?.pos ?? null);
+    if (sel) view.dispatch(view.state.tr.setSelection(sel));
+    view.focus();
+    openTableMenu({ x: event.clientX, y: event.clientY });
+    return true;
+  }
+
+  /** Shift+F10 и клавиша «Меню»: меню под текущей ячейкой. */
+  function openTableMenuAtCell(view: EditorView): boolean {
+    if (!view.editable || !isInTable(view.state)) return false;
+    const cell = view.nodeDOM(selectionCell(view.state).pos);
+    if (!(cell instanceof HTMLElement)) return false;
+    const r = cell.getBoundingClientRect();
+    openTableMenu({ x: r.left, y: r.bottom + 4 });
+    return true;
   }
 
   interface MentionUi {
@@ -362,7 +418,15 @@
           'aria-multiline': 'true',
           'aria-label': placeholder,
         },
+        handleDOMEvents: { contextmenu: onContextMenu },
         handleKeyDown: (view, event) => {
+          if (
+            (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) &&
+            openTableMenuAtCell(view)
+          ) {
+            event.preventDefault();
+            return true;
+          }
           // Ctrl/Cmd+K на латинской раскладке (на остальных ловит PhysicalKeys по event.code, D-11).
           if (
             (event.ctrlKey || event.metaKey) &&
@@ -481,6 +545,23 @@
     {/if}
   </div>
   <FloatingMenu {editor} {rev} {isMac} onLink={openLink} />
+  <TableHandle
+    {editor}
+    {rev}
+    open={tableMenu !== null}
+    onopen={openTableMenu}
+    onclose={() => (tableMenu = null)}
+  />
+  {#if tableMenu && !disabled}
+    <LkMenu
+      items={tableMenu.items}
+      anchor={tableMenu.anchor}
+      label="Действия с таблицей"
+      minWidth={220}
+      onselect={pickTableAction}
+      onclose={() => (tableMenu = null)}
+    />
+  {/if}
   {#if linkUi && editor}
     <LinkPopover
       {editor}

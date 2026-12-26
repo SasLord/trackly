@@ -13,6 +13,9 @@
 //     читает Rust-тест `golden_table_corpus`);
 //   - меню таблицы (`policies/tableMenu.ts`) даёт десять пунктов UI-SPEC §3 в заданном порядке,
 //     с разделителями, подсказками неактивных и состоянием «Строка заголовков» (D-02, D-07);
+//   - действия меню (`editor/tableActions.ts`): «Строка заголовков» переключает ровно первую
+//     строку при любой форме таблицы, после удалений курсор в соседней ячейке или в абзаце на
+//     месте таблицы, правый клик не сбрасывает выделение ячеек;
 //   - открытие документа из корпуса на правку не меняет сетку (D-19).
 //
 // Usage:
@@ -24,6 +27,7 @@
 //   --im-doc=<path>      # константы взять из копии im_doc.rs
 //   --corpus=<path>      # сверять копию корпуса
 //   --menu-impl=<path>   # меню взять из копии tableMenu.ts
+//   --actions-impl=<path> # действия взять из копии tableActions.ts
 //
 // Node 20-совместимо: TS снимается через `typescript`, модули пишутся во временный каталог
 // внутри packages/chat (чтобы разрешались голые импорты `@tiptap/*`).
@@ -44,6 +48,7 @@ const DOC_SCHEMA = path.join(DOC_DIR, 'docSchema.ts');
 const IM_DOC = path.join(REPO_ROOT, 'crates/trackly-core/src/domain/im_doc.rs');
 const TAG = '[check-chat-table]';
 const TABLE_MENU = path.join(CHAT_ROOT, 'src/policies/tableMenu.ts');
+const TABLE_ACTIONS = path.join(CHAT_ROOT, 'src/editor/tableActions.ts');
 const CORPUS = path.join(REPO_ROOT, 'scripts/fixtures/chat-doc/table-corpus.json');
 const SEED = 54;
 const SCENARIOS = 600;
@@ -57,9 +62,11 @@ function parseArgs(argv) {
     imDoc: IM_DOC,
     corpus: CORPUS,
     menuImpl: TABLE_MENU,
+    actionsImpl: TABLE_ACTIONS,
   };
   const paths = {
     '--menu-impl=': 'menuImpl',
+    '--actions-impl=': 'actionsImpl',
     '--ext-dir=': 'extDir',
     '--doc-schema=': 'docSchema',
     '--im-doc=': 'imDoc',
@@ -110,19 +117,20 @@ function transpile(tsSource, label) {
 }
 
 /** Схема редактора, `Limits`, `toWireDoc` и `validateDoc` — по графу относительных импортов. */
-async function loadModules(extDir, menuImpl) {
+async function loadModules(extDir, menuImpl, actionsImpl) {
   const dir = fs.mkdtempSync(path.join(CHAT_ROOT, `.gate-tmp-${process.pid}-`));
   try {
     const rewrite = (js) => js.replace(/(from\s+['"])(\.{1,2}\/[^'"]+)(['"])/g, '$1$2.mjs$3');
     const toSrc = (logical) => {
       if (logical === 'policies/tableMenu') return menuImpl.replace(/\.ts$/, '');
+      if (logical === 'editor/tableActions') return actionsImpl.replace(/\.ts$/, '');
       if (logical.startsWith('editor/extensions/'))
         return path.join(extDir, logical.slice('editor/extensions/'.length));
       if (logical.startsWith('doc/')) return path.join(DOC_DIR, logical.slice('doc/'.length));
       return fail(`импорт вне editor/extensions и doc: ${logical}`);
     };
     const queue = ['editor/extensions/schema', 'editor/extensions/limits', 'doc/wireDoc'];
-    queue.push('policies/tableMenu');
+    queue.push('policies/tableMenu', 'editor/tableActions');
     const done = new Set();
     while (queue.length > 0) {
       const logical = queue.pop();
@@ -145,7 +153,7 @@ async function loadModules(extDir, menuImpl) {
       ].join('\n'),
     );
     const imp = (p) => import(pathToFileURL(path.join(dir, p)).href);
-    const [schema, limits, wire, docSchema, core, menu] = await Promise.all(
+    const [schema, limits, wire, docSchema, core, menu, actions] = await Promise.all(
       [
         'editor/extensions/schema.mjs',
         'editor/extensions/limits.mjs',
@@ -153,6 +161,7 @@ async function loadModules(extDir, menuImpl) {
         'doc/docSchema.mjs',
         'core.mjs',
         'policies/tableMenu.mjs',
+        'editor/tableActions.mjs',
       ].map(imp),
     );
     return {
@@ -164,6 +173,7 @@ async function loadModules(extDir, menuImpl) {
       toWireDoc: wire.toWireDoc,
       validateDoc: docSchema.validateDoc,
       tableMenuItems: menu.tableMenuItems,
+      actions,
     };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -571,8 +581,7 @@ function checkMenu(m) {
   const bad = [];
   for (const [id, changes, expected] of MENU_CASES) {
     const got = view(m.tableMenuItems({ ...MENU_CTX, ...changes }));
-    if (got.join('\n') !== expected.join('\n'))
-      bad.push(`меню, ${id}: ${JSON.stringify(got)}`);
+    if (got.join('\n') !== expected.join('\n')) bad.push(`меню, ${id}: ${JSON.stringify(got)}`);
   }
   for (const headerRow of [true, false]) {
     const items = m.tableMenuItems({ ...MENU_CTX, headerRow });
@@ -583,6 +592,177 @@ function checkMenu(m) {
     if (marked.map((i) => `${i.id}/${i.danger}/${i.icon}`).join() !== 'deleteTable/true/trash')
       bad.push('меню: danger и значок только у «Удалить таблицу»');
   }
+  return bad;
+}
+
+// ---------------------------------------------------------------- действия меню
+
+/** Таблица, в ячейках которой написаны их координаты «строка.столбец». */
+const labelled = (rows, cols) => ({
+  type: 'table',
+  content: Array.from({ length: rows }, (_, r) => ({
+    type: 'tableRow',
+    content: Array.from({ length: cols }, (_, c) => cell(null, para(`${r}.${c}`))),
+  })),
+});
+
+const tableOf = (ed) => ed.getJSON().content.find((n) => n.type === 'table');
+/** Типы ячеек по строкам: `h` — заголовок, `d` — обычная. */
+const kinds = (ed) =>
+  tableOf(ed)
+    .content.map((row) =>
+      (row.content ?? []).map((c) => (c.type === 'tableHeader' ? 'h' : 'd')).join(''),
+    )
+    .join('/');
+
+/** Выделение ячеек с `a`-й по `b`-ю в порядке документа. */
+function selectCells(ed, a, b) {
+  const all = cellPositions(ed);
+  ed.commands.setCellSelection({ anchorCell: all[a], headCell: all[b] });
+}
+
+function checkActions(m) {
+  const bad = [];
+  const { readTableContext, runTableAction, menuSelection } = m.actions;
+  const withEditor = (id, content, body) => {
+    const { ed, log } = makeEditor(m, content);
+    const eq = (what, got, want) => {
+      if (JSON.stringify(got) !== JSON.stringify(want))
+        bad.push(`${id}: ${what} ${JSON.stringify(got)}, ожидали ${JSON.stringify(want)}`);
+    };
+    try {
+      ed.view.dispatch(ed.state.tr.setSelection(ed.state.selection));
+      body(ed, eq);
+      if (log.reasons.length > 0) bad.push(`${id}: отклонено (${log.reasons.join(',')})`);
+    } catch (e) {
+      bad.push(`${id}: исключение ${e.message}`);
+    } finally {
+      ed.destroy();
+    }
+  };
+  const where = (ed) => ed.state.selection.$from.parent.textContent;
+
+  withEditor('контекст', doc(labelled(3, 3), para('x'), table(1, 2)), (ed, eq) => {
+    caretInCell(m, ed, 4);
+    eq('одна ячейка', readTableContext(ed.state), {
+      width: 3,
+      height: 3,
+      cells: 11,
+      selectedRows: 1,
+      selectedCols: 1,
+      canMerge: false,
+      canSplit: false,
+      headerRow: false,
+    });
+    selectCells(ed, 0, 4);
+    const two = readTableContext(ed.state);
+    eq('выделение 2×2', [two.selectedRows, two.selectedCols, two.canMerge], [2, 2, true]);
+    ed.commands.mergeCells();
+    const merged = readTableContext(ed.state);
+    eq('объединённая', [merged.canSplit, merged.canMerge, merged.selectedRows], [true, false, 2]);
+    ed.commands.focus('end');
+    ed.view.dispatch(ed.state.tr.setSelection(m.TextSelection.atEnd(ed.state.doc)));
+    eq('вне таблицы', readTableContext(ed.state), null);
+  });
+
+  // ------------------------------------------------ строка заголовков (D-03)
+  for (const [rows, cols] of [
+    [1, 1],
+    [1, 3],
+    [3, 1],
+    [3, 3],
+  ]) {
+    withEditor(`заголовки ${rows}×${cols}`, doc(para('x')), (ed, eq) => {
+      ed.commands.insertChatTable({ cols, rows });
+      // Курсор в последней строке: переключается всё равно первая.
+      caretInCell(m, ed, -1);
+      const rest = Array.from({ length: rows - 1 }, () => 'd'.repeat(cols));
+      const on = ['h'.repeat(cols), ...rest].join('/');
+      const off = ['d'.repeat(cols), ...rest].join('/');
+      eq('исходная', [kinds(ed), readTableContext(ed.state).headerRow], [on, true]);
+      runTableAction(ed, 'toggleHeaderRow');
+      eq('выключена', [kinds(ed), readTableContext(ed.state).headerRow], [off, false]);
+      runTableAction(ed, 'toggleHeaderRow');
+      eq('включена', [kinds(ed), readTableContext(ed.state).headerRow], [on, true]);
+    });
+  }
+
+  // ------------------------------------------------ курсор после удаления
+  const removals = [
+    ['строка из середины', 'deleteRow', 4, '2.1'],
+    ['последняя строка', 'deleteRow', 7, '1.1'],
+    ['столбец из середины', 'deleteColumn', 4, '1.2'],
+    ['последний столбец', 'deleteColumn', 5, '1.1'],
+  ];
+  for (const [id, action, at, want] of removals) {
+    withEditor(id, doc(labelled(3, 3), para('после')), (ed, eq) => {
+      caretInCell(m, ed, at);
+      runTableAction(ed, action);
+      eq('курсор', where(ed), want);
+    });
+  }
+  const shape = (ed) => ed.getJSON().content.map((n) => n.type);
+  const tableRemovals = [
+    [
+      'перед абзацем',
+      [para('до'), labelled(2, 2), para('после')],
+      ['paragraph', 'paragraph'],
+      'после',
+    ],
+    [
+      'перед таблицей',
+      [para('до'), labelled(1, 1), table(1, 1), para('после')],
+      ['paragraph', 'paragraph', 'table', 'paragraph'],
+      '',
+    ],
+  ];
+  for (const [id, content, want, text] of tableRemovals) {
+    withEditor(`удаление таблицы ${id}`, doc(...content), (ed, eq) => {
+      const before = ed.getJSON();
+      caretInCell(m, ed, 0);
+      runTableAction(ed, 'deleteTable');
+      eq('блоки', shape(ed), want);
+      eq('курсор', [where(ed), ed.state.selection.$from.depth], [text, 1]);
+      eq('курсор на месте таблицы', ed.state.selection.$from.index(0), 1);
+      ed.commands.undo();
+      eq('один шаг отмены', ed.getJSON(), before);
+    });
+  }
+
+  // ------------------------------------------------ прочие действия доходят до команд
+  withEditor('команды', doc(labelled(2, 2)), (ed, eq) => {
+    const size = () => {
+      const c = readTableContext(ed.state);
+      return `${c.width}x${c.height}`;
+    };
+    caretInCell(m, ed, 0);
+    for (const action of ['addRowBefore', 'addRowAfter', 'addColumnBefore', 'addColumnAfter'])
+      runTableAction(ed, action);
+    eq('размер', size(), '4x4');
+    selectCells(ed, 0, 1);
+    runTableAction(ed, 'mergeCells');
+    eq('объединение', readTableContext(ed.state).canSplit, true);
+    runTableAction(ed, 'splitCell');
+    eq('разъединение', cellPositions(ed).length, 16);
+  });
+
+  // ------------------------------------------------ правый клик
+  withEditor('правый клик', doc(labelled(2, 2)), (ed, eq) => {
+    const all = cellPositions(ed);
+    const inside = (n) => all[n] + 3;
+    selectCells(ed, 0, 1);
+    eq('внутри выделения ячеек', menuSelection(ed.state, all[1], inside(1)), null);
+    const outside = menuSelection(ed.state, all[2], inside(2));
+    eq('вне выделения', [outside?.empty, outside?.from], [true, inside(2)]);
+    const missed = menuSelection(ed.state, all[2], inside(3));
+    eq('точка мимо ячейки', missed?.$from.parent.textContent, '1.0');
+    const none = menuSelection(ed.state, all[3], null);
+    eq('без точки', none?.$from.parent.textContent, '1.1');
+    ed.view.dispatch(
+      ed.state.tr.setSelection(m.TextSelection.create(ed.state.doc, all[2] + 2, all[2] + 5)),
+    );
+    eq('внутри выделенного текста', menuSelection(ed.state, all[2], inside(2)), null);
+  });
   return bad;
 }
 
@@ -860,6 +1040,30 @@ const MUTANTS = [
     to: 'checked: true',
   },
   {
+    name: 'заголовок переключается командой движка',
+    file: 'actions',
+    from: "  if (action === 'toggleHeaderRow') return toggleFirstRow(ed);\n",
+    to: '',
+  },
+  {
+    name: 'курсор после удаления строки не переставлен',
+    file: 'actions',
+    from: '      tr.setSelection(neighbour(tr, tablePos, rect.top, rect.left));\n',
+    to: '',
+  },
+  {
+    name: 'на месте таблицы нет абзаца',
+    file: 'actions',
+    from: "!== 'paragraph'",
+    to: "=== 'никогда'",
+  },
+  {
+    name: 'правый клик сбрасывает выделение ячеек',
+    file: 'actions',
+    from: '  if (keep) return null;\n',
+    to: '',
+  },
+  {
     name: 'константа limits.ts разошлась',
     file: 'limits',
     from: 'export const MAX_TABLE_COLS = 20;',
@@ -898,6 +1102,7 @@ function selftest() {
       corpus: [path.join(tmp, 'table-corpus.json'), CORPUS, '--corpus='],
       // Копия лежит в policies/ по логическому пути: относительные импорты не меняются.
       menu: [path.join(tmp, 'tableMenu.ts'), TABLE_MENU, '--menu-impl='],
+      actions: [path.join(tmp, 'tableActions.ts'), TABLE_ACTIONS, '--actions-impl='],
     };
     // Копия каталога extensions лежит на той же глубине, что и оригинал, не будучи им.
     fs.cpSync(EXT_DIR, extCopy, { recursive: true });
@@ -932,10 +1137,18 @@ function selftest() {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.selftest) return selftest();
-  const m = await loadModules(args.extDir, args.menuImpl);
-  const bad = [...checkConstants(args), ...checkLimits(m), ...checkMenu(m), ...checkCorpus(m, args)];
+  const m = await loadModules(args.extDir, args.menuImpl, args.actionsImpl);
+  const bad = [
+    ...checkConstants(args),
+    ...checkLimits(m),
+    ...checkMenu(m),
+    ...checkActions(m),
+    ...checkCorpus(m, args),
+  ];
   if (bad.length > 0) fail(`\n  ${bad.join('\n  ')}`);
-  console.log(`${TAG} PASS — пределы таблиц, меню, корпус команд, открытие без изменений`);
+  console.log(
+    `${TAG} PASS — пределы таблиц, меню и действия, корпус команд, открытие без изменений`,
+  );
 }
 
 await main();
