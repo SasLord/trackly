@@ -39,8 +39,14 @@ export function isOwnImageCopy(html: string): boolean {
   return isInternalPaste(html) && /\bdata-attachment-id=/u.test(html);
 }
 
-/** Принимать ли файлы из буфера: не при копировании картинки из самого редактора. */
+const TABLE_HTML = /<table[\s>]/iu;
+
+/**
+ * Принимать ли файлы из буфера: не при копировании картинки из самого редактора и не вместе с
+ * таблицей — Excel и Word кладут рядом с HTML её картинку, а вставить нужно таблицу (Phase 54).
+ */
 export function shouldAcceptPastedFiles(args: { fileCount: number; html: string }): boolean {
   if (args.fileCount <= 0) return false;
+  if (TABLE_HTML.test(args.html)) return false;
   return !isOwnImageCopy(args.html);
 }
