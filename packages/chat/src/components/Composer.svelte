@@ -367,6 +367,7 @@
         {initialDoc}
         {onDoc}
         onLimit={(reason) => (limitNote = limitText(reason))}
+        onRefuse={(text) => (limitNote = text)}
         onState={(s) => (edState = s)}
         onReady={(a) => (api = a)}
         onSubmit={submit}

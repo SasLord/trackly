@@ -143,6 +143,7 @@ async function loadModules({ extDir, menuImpl, actionsImpl, gridImpl }) {
     };
     const queue = ['editor/extensions/schema', 'editor/extensions/limits', 'doc/wireDoc'];
     queue.push('editor/extensions/paste', 'editor/extensions/tablePaste');
+    queue.push('editor/extensions/linkify');
     queue.push('policies/tableMenu', 'editor/tableActions', 'policies/tableGrid');
     const done = new Set();
     while (queue.length > 0) {
@@ -162,12 +163,13 @@ async function loadModules({ extDir, menuImpl, actionsImpl, gridImpl }) {
         "export { Editor } from '@tiptap/core';",
         "export { TextSelection } from '@tiptap/pm/state';",
         "export { Fragment, Slice } from '@tiptap/pm/model';",
+        "export { undoDepth } from '@tiptap/pm/history';",
         "export { CellSelection, TableMap } from '@tiptap/pm/tables';",
         '',
       ].join('\n'),
     );
     const imp = (p) => import(pathToFileURL(path.join(dir, p)).href);
-    const [schema, limits, wire, docSchema, core, menu, actions, grid, paste, tablePaste] =
+    const [schema, limits, wire, docSchema, core, menu, actions, grid, paste, tablePaste, linkify] =
       await Promise.all(
         [
           'editor/extensions/schema.mjs',
@@ -180,6 +182,7 @@ async function loadModules({ extDir, menuImpl, actionsImpl, gridImpl }) {
           'policies/tableGrid.mjs',
           'editor/extensions/paste.mjs',
           'editor/extensions/tablePaste.mjs',
+          'editor/extensions/linkify.mjs',
         ].map(imp),
       );
     return {
@@ -195,6 +198,7 @@ async function loadModules({ extDir, menuImpl, actionsImpl, gridImpl }) {
       grid,
       Paste: paste.Paste,
       TablePaste: tablePaste.TablePaste,
+      Linkify: linkify.Linkify,
     };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -1158,6 +1162,7 @@ function pasteEditor(m, content) {
     element: null,
     extensions: [
       ...m.buildExtensions({ isRoom: true }),
+      m.Linkify,
       m.Paste.configure({ onRefuse: (t) => log.refused.push(t) }),
       m.TablePaste.configure({
         onRefuse: (t) => log.refused.push(t),
@@ -1169,15 +1174,16 @@ function pasteEditor(m, content) {
   });
   ed.view.updateState(ed.state.reconfigure({ plugins: ed.extensionManager.plugins }));
   ed.view.dispatch(ed.state.tr.setSelection(ed.state.selection));
-  const plugins = () => ed.state.plugins;
+  // Без DOM `ed.view` — новый объект при каждом обращении, а метка отказа держится за view.
+  const view = ed.view;
   const run = (slice) => {
-    for (const pl of plugins()) {
+    for (const pl of ed.state.plugins) {
       const f = pl.props.transformPasted;
-      if (f) slice = f.call(pl, slice, ed.view, false);
+      if (f) slice = f.call(pl, slice, view, false);
     }
-    for (const pl of plugins()) {
+    for (const pl of ed.state.plugins) {
       const f = pl.props.handlePaste;
-      if (f && f.call(pl, ed.view, {}, slice)) return;
+      if (f && f.call(pl, view, {}, slice)) return;
     }
     ed.view.dispatch(ed.state.tr.replaceSelection(slice).setMeta('paste', true));
   };
@@ -1185,7 +1191,7 @@ function pasteEditor(m, content) {
     const nodes = blocks.map((b) => ed.schema.nodeFromJSON(b));
     run(new m.Slice(m.Fragment.from(nodes), openStart, openEnd));
   };
-  return { ed, log, paste, run };
+  return { ed, view, log, paste, run };
 }
 
 /** Блоки документа в виде `p:текст`, `table:2x2[а,б;в,г]`, `bulletList:…`. */
@@ -1240,9 +1246,10 @@ function checkPaste(m) {
     withPaste(id, content, ({ ed, log, paste, eq }) => {
       place?.(ed);
       const before = ed.getJSON();
+      const depth = m.undoDepth(ed.state);
       paste(blocks);
       eq('документ не изменился', ed.getJSON(), before);
-      eq('в истории пусто', ed.can().undo(), false);
+      eq('в истории ничего не прибавилось', m.undoDepth(ed.state), depth);
       eq('причина', [log.refused, log.limits], [text ? [text] : [], reason ? [reason] : []]);
     });
   const atEnd = (ed) =>
@@ -1306,6 +1313,17 @@ function checkPaste(m) {
     });
   }
 
+  withPaste('адрес в ячейке — ссылка, отмены те же', doc(emptyP), ({ ed, paste, eq }) => {
+    const source = ed.getJSON();
+    const links = () => JSON.stringify(ed.getJSON()).split('"type":"link"').length - 1;
+    paste([tableRows([['https://example.com', 'я']])]);
+    eq('ссылка в таблице', [bare(ed)[0].startsWith('table['), links()], [true, 1]);
+    ed.commands.undo();
+    eq('первая отмена', bare(ed), ['paragraph:https://example.com\tя']);
+    ed.commands.undo();
+    eq('вторая отмена', ed.getJSON(), source);
+  });
+
   // ------------------------------------------------ смешанный срез (D-13)
   const MIXED = () => [para('начало'), PASTED(), para('конец')];
   withPaste('смешанный вне таблицы', doc(para('до')), ({ ed, paste, eq }) => {
@@ -1348,7 +1366,7 @@ function checkPaste(m) {
     const source = ed.getJSON();
     paste(MIXED(), 1, 1);
     eq('всё в текущей ячейке', bare(ed), [
-      'table[аначало|Иванов И.И.\t10|Петров П.П.\t20|конец,б]',
+      'table[начало|Иванов И.И.\t10|Петров П.П.\t20|конеца,б]',
     ]);
     ed.commands.undo();
     eq('одна отмена', ed.getJSON(), source);
@@ -1356,7 +1374,7 @@ function checkPaste(m) {
   withPaste('смешанный в выделении ячеек', doc(tableRows([['а', 'б']])), ({ ed, paste, eq }) => {
     selectCells(ed, 0, 1);
     paste([para('н'), sized(1, 1)]);
-    eq('в ячейку anchor', bare(ed), ['table[ан|я,б]']);
+    eq('в ячейку anchor', bare(ed), ['table[а|н|я,б]']);
   });
 
   // ------------------------------------------------ в таблицу (D-12, D-22)
@@ -1430,7 +1448,7 @@ function checkPaste(m) {
       },
       { type: 'attachment', attrs: { attachmentId: 7 } },
     ]);
-    eq('абзацы', bare(ed), ['table[аодин|два|пц,б;в,г]']);
+    eq('абзацы', bare(ed), ['table[один|два|пц|а,б;в,г]']);
   });
 
   // ------------------------------------------------ отказ целиком (D-08)
@@ -1489,7 +1507,7 @@ function checkPaste(m) {
   });
 
   // ------------------------------------------------ сырой HTML (T-54-21)
-  withPaste('непомерный HTML', doc(para('до')), ({ ed, log, run, eq }) => {
+  withPaste('непомерный HTML', doc(para('до')), ({ ed, view, log, run, eq }) => {
     atEnd(ed);
     ed.commands.setTextSelection({ from: 1, to: 3 });
     const before = ed.getJSON();
@@ -1499,7 +1517,7 @@ function checkPaste(m) {
       let out = html;
       for (const pl of ed.state.plugins) {
         const f = pl.props.transformPastedHTML;
-        if (f) out = f.call(pl, out, ed.view);
+        if (f) out = f.call(pl, out, view);
       }
       eq('HTML не разбирается', out, '');
       eq('причина', log.refused, [AREA(100000)]);

@@ -2,7 +2,19 @@ import { Extension } from '@tiptap/core';
 import { Fragment, Slice, type Node as PmNode } from '@tiptap/pm/model';
 import type { ResolvedPos } from '@tiptap/pm/model';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
+import type { EditorView } from '@tiptap/pm/view';
 import { cleanPastedHtml, isInternalPaste } from '../../policies/pasteClean';
+import { oversizedHtmlRefusal } from '../../policies/tableGrid';
+
+/**
+ * Редакторы, чья текущая вставка отклонена по пределу: handlePaste (tablePaste.ts) обязан её
+ * поглотить, иначе пустой срез заменит выделенное. Метка снимается следующей вставкой.
+ */
+export const refusedPaste = new WeakSet<EditorView>();
+
+export interface PasteOptions {
+  onRefuse: ((text: string) => void) | null;
+}
 
 /**
  * Вставка (D-07). HTML из Word/Outlook/сайта очищается чистой функцией cleanPastedHtml, потом
@@ -13,15 +25,32 @@ import { cleanPastedHtml, isInternalPaste } from '../../policies/pasteClean';
  * Ctrl+Shift+V: ProseMirror сам берёт text/plain (preferPlain) и вызывает clipboardTextParser —
  * форматирования нет. Картинки и файлы из буфера здесь не обрабатываются (план 12/14).
  */
-export const Paste = Extension.create({
+export const Paste = Extension.create<PasteOptions>({
   name: 'chatPaste',
 
+  addOptions() {
+    return { onRefuse: null };
+  },
+
   addProseMirrorPlugins() {
+    const { onRefuse } = this.options;
+    const forget = (view: EditorView): boolean => {
+      refusedPaste.delete(view);
+      return false;
+    };
     return [
       new Plugin({
         key: new PluginKey('chatPaste'),
         props: {
-          transformPastedHTML(html: string): string {
+          handleDOMEvents: { paste: forget, drop: forget },
+          transformPastedHTML(html: string, view: EditorView): string {
+            // Непомерную таблицу не разбираем вовсе, в том числе из data-pm-slice (T-54-21).
+            const refusal = oversizedHtmlRefusal(html);
+            if (refusal !== null) {
+              refusedPaste.add(view);
+              onRefuse?.(refusal);
+              return '';
+            }
             return isInternalPaste(html) ? html : cleanPastedHtml(html);
           },
           clipboardTextParser(text: string, $context: ResolvedPos): Slice {

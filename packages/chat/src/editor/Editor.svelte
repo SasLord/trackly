@@ -65,6 +65,7 @@
   import { Linkify, linkWordBefore } from './extensions/linkify';
   import { mentionSuggestExtension, openMentionList } from './extensions/mentionSuggest';
   import { Paste } from './extensions/paste';
+  import { TablePaste } from './extensions/tablePaste';
   import { PhysicalKeys } from './extensions/physicalKeys';
   import { buildExtensions } from './extensions/schema';
   import EmojiSuggestList from './EmojiSuggestList.svelte';
@@ -91,6 +92,7 @@
     toolbarOpen = false,
     isMac = false,
     onLimit = null,
+    onRefuse = null,
     editing = false,
     onEditAction = null,
   }: {
@@ -109,6 +111,8 @@
     toolbarOpen?: boolean;
     isMac?: boolean;
     onLimit?: ((reason: LimitReason) => void) | null;
+    /** Вставка таблицы отклонена по пределу (D-08): готовый текст. */
+    onRefuse?: ((text: string) => void) | null;
     /** Фаза 50 (D-03): идёт правка сообщения. */
     editing?: boolean;
     /** ↑ в пустом поле / Esc в правке; true — клавиша обработана. */
@@ -399,7 +403,8 @@
       extensions: [
         ...base,
         Linkify,
-        Paste,
+        Paste.configure({ onRefuse }),
+        TablePaste.configure({ onRefuse, onLimit }),
         PhysicalKeys.configure({ onLinkShortcut: openLink }),
         Limits.configure({ onLimit }),
         EmojiAutoReplace,
