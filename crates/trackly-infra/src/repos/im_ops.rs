@@ -781,6 +781,8 @@ fn open_to_all_core_on(conn: &Connection, actor: i64, conv: i64, now: i64) -> Re
         Some(actor),
         now,
     )?;
+    // Сначала среди действующих участников, пока новички не стали кандидатами.
+    hand_over_ineligible_author_on(conn, conv, actor, now)?;
     for id in eligible_user_ids_on(conn)? {
         if repo.member_row_on(conn, conv, id)?.is_none() {
             repo.insert_member_joined_on(conn, conv, id, "member", now)?;
@@ -816,13 +818,24 @@ fn open_to_all_core_on(conn: &Connection, actor: i64, conv: i64, now: i64) -> Re
                 .map_err(map_rusqlite)?;
         }
     }
-    // Автор вне «всех» (системная учётная запись) не должен держать роль.
-    if let Some(author) = current_author_on(conn, conv)? {
-        if !is_eligible_user_on(conn, author)? {
-            hand_over_everyone_author_on(conn, conv, author, Some(actor), now)?;
-        }
+    // Среди участников никого не нашлось: преемник из получивших доступ.
+    hand_over_ineligible_author_on(conn, conv, actor, now)
+}
+
+/// Автор вне «всех» (системная учётная запись) не должен держать роль.
+fn hand_over_ineligible_author_on(
+    conn: &Connection,
+    conv: i64,
+    actor: i64,
+    now: i64,
+) -> Result<(), AppError> {
+    let Some(author) = current_author_on(conn, conv)? else {
+        return Ok(());
+    };
+    if is_eligible_user_on(conn, author)? {
+        return Ok(());
     }
-    Ok(())
+    hand_over_everyone_author_on(conn, conv, author, Some(actor), now)
 }
 
 fn room_state_conflict(reason: &str) -> AppError {
