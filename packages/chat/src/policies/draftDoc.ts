@@ -143,9 +143,58 @@ export function plainLength(body: string): number {
   return [...bodyPlain(body)].length;
 }
 
+function childrenOf(node: unknown): unknown[] {
+  return isObj(node) && Array.isArray(node['content']) ? (node['content'] as unknown[]) : [];
+}
+
+function hasTable(node: unknown): boolean {
+  return (isObj(node) && node['type'] === 'table') || childrenOf(node).some(hasTable);
+}
+
+/**
+ * Строчное содержимое ячейки одной строкой: абзацы и пункты списков — через пробел, переносы и
+ * табы внутри ячейки тоже пробелом (как в проекции). Метки, упоминания и картинки остаются.
+ */
+function cellInline(cell: unknown): unknown[] {
+  const blocks: unknown[][] = [];
+  const collect = (node: unknown): void => {
+    if (!isObj(node)) return;
+    if (node['type'] !== 'paragraph') {
+      childrenOf(node).forEach(collect);
+      return;
+    }
+    const inline = childrenOf(node).map((c) => {
+      if (!isObj(c)) return c;
+      if (c['type'] === 'hardBreak') return { type: 'text', text: ' ' };
+      const text = c['text'];
+      return typeof text === 'string' ? { ...c, text: text.replace(/[\n\t]/g, ' ') } : c;
+    });
+    if (inline.length > 0) blocks.push(inline);
+  };
+  collect(cell);
+  return blocks.flatMap((b, i) => (i === 0 ? b : [{ type: 'text', text: ' ' }, ...b]));
+}
+
+/** Узел без таблиц: строка таблицы — абзац, ячейки через табуляцию. */
+function unfoldTables(node: unknown): unknown[] {
+  if (!isObj(node)) return [node];
+  if (node['type'] === 'table') {
+    return childrenOf(node).map((row) => ({
+      type: 'paragraph',
+      content: childrenOf(row).flatMap((cell, i) =>
+        i === 0 ? cellInline(cell) : [{ type: 'text', text: '\t' }, ...cellInline(cell)],
+      ),
+    }));
+  }
+  if (!Array.isArray(node['content'])) return [node];
+  return [{ ...node, content: childrenOf(node).flatMap(unfoldTables) }];
+}
+
 /**
  * Склейка возвращаемого неотправленного тела с набранным за это время. Два простых текста —
  * прежняя `restoreText`; если хоть одно тело документ — абзацы склеиваются в один документ.
+ * Склейка сверх пределов таблиц (их число или площадь) не выбрасывает возвращённое: его таблицы
+ * разворачиваются в абзацы. Прежнее тело остаётся, только если не помогло и это (длина и т. п.).
  */
 export function mergeRestore(sentRaw: string, currentRaw: string): string {
   // Возвращённое тело отправки несёт чипы блоками attachment: в редакторе они невидимы и
@@ -157,10 +206,11 @@ export function mergeRestore(sentRaw: string, currentRaw: string): string {
   if (current === '') return sent;
   const a = bodyToDoc(sent);
   const b = bodyToDoc(current);
-  const content = [
-    ...(Array.isArray(a['content']) ? a['content'] : []),
-    ...(Array.isArray(b['content']) ? b['content'] : []),
-  ];
-  const r = editorJsonToBody({ type: 'doc', content });
-  return r.ok ? r.body : current;
+  const join = (head: unknown[]) =>
+    editorJsonToBody({ type: 'doc', content: [...head, ...childrenOf(b)] });
+  const r = join(childrenOf(a));
+  if (r.ok) return r.body;
+  if (!childrenOf(a).some(hasTable)) return current;
+  const flat = join(childrenOf(a).flatMap(unfoldTables));
+  return flat.ok ? flat.body : current;
 }

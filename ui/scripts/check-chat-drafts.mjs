@@ -729,7 +729,7 @@ const MUTANTS = [
   {
     name: 'сверх пределов таблиц возвращённое отбрасывается',
     file: DOC,
-    from: '  if (!a.some(hasTable)) return current;',
+    from: '  if (!childrenOf(a).some(hasTable)) return current;',
     to: '  return current;',
     expect: 'T14',
   },
