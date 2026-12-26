@@ -134,7 +134,7 @@
 | 53. Долг v1.5 и спайк окна | v1.6 | 12/12 | Complete (human_needed) | 2026-12-26 |
 | 54. Таблицы в редакторе | v1.6 | 14/14 | Complete    | 2026-12-26 |
 | 55. Виды бесед и единый доступ | v1.6 | 14/14 | Complete    | 2026-12-27 |
-| 55.1. Комната для всех | v1.6 | 0/TBD | Not started | - |
+| 55.1. Комната для всех | v1.6 | 0/12 | Not started | - |
 | 55.2. Присутствие и набор | v1.6 | 0/TBD | Not started | - |
 | 55.3. Аватарки | v1.6 | 0/TBD | Not started | - |
 | 56. Чат заявок на модели чата | v1.6 | 0/TBD | Not started | - |
@@ -376,7 +376,43 @@ Plans:
 
 **Notes**: Новый вид в enum `ConversationKind` (без `_` в `match`) — расширить матрицу «вид × операция». Выполнить раньше остальных вставок (просьба пользователя). Механизм «все, включая новых» потом переиспользует аудитория объявлений (Фаза 59, ANN). Исходное описание пользователя (2026-12-27) — читать перед discuss-phase: `phases/55.1-room-for-everyone/USER-REQUEST.md`.
 
-**Plans**: TBD
+**Plans**: 12 plans
+Plans:
+**Wave 1**
+
+- [ ] 55.1-01-PLAN.md — миграция V076: вид `everyone` и триггеры личного состояния
+- [ ] 55.1-02-PLAN.md — значок и аватар вида, `kinds.ts`, облик вида
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
+- [ ] 55.1-03-PLAN.md — `ConversationKind::Everyone`, вычислитель доступа, создание
+- [ ] 55.1-12-PLAN.md — остальные сравнения вида и гейт `check-chat-kinds` (волна 2)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+
+- [ ] 55.1-04-PLAN.md — SQL-инвентарь вида, DTO модерации, матрица
+
+**Wave 4** *(blocked on Wave 3 completion)*
+
+- [ ] 55.1-05-PLAN.md — API создания, обзора и состава
+
+**Wave 5** *(blocked on Wave 4 completion)*
+
+- [ ] 55.1-06-PLAN.md — выход, возврат, преемник Автора
+
+**Wave 6** *(blocked on Wave 5 completion)*
+
+- [ ] 55.1-07-PLAN.md — «Открыть для всех» (участник и модерация)
+- [ ] 55.1-08-PLAN.md — окно «Новая беседа»
+
+**Wave 7** *(blocked on Wave 6 completion)*
+
+- [ ] 55.1-09-PLAN.md — меню, панель «Участники», поиск, тост возврата
+- [ ] 55.1-10-PLAN.md — модерация Trackly и Link
+
+**Wave 8** *(blocked on Wave 7 completion)*
+
+- [ ] 55.1-11-PLAN.md — полный прогон гейтов и живая проверка
 
 **UI hint**: yes
 

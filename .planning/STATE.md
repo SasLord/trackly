@@ -2,13 +2,13 @@
 gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
-status: planning
-last_updated: "2026-12-26T19:31:04.882Z"
-last_activity: 2026-12-27 -- Phase 55 complete
+status: executing
+last_updated: "2026-12-26T20:33:17.609Z"
+last_activity: 2026-12-27 -- Phase 55.1 planning complete
 progress:
   total_phases: 14
   completed_phases: 3
-  total_plans: 40
+  total_plans: 52
   completed_plans: 40
   percent: 21
 ---
@@ -26,8 +26,8 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 
 Phase: 55.1
 Plan: Not started
-Status: Ready to plan
-Last activity: 2026-12-27 -- Phase 55 complete
+Status: Ready to execute
+Last activity: 2026-12-27 -- Phase 55.1 planning complete
 Progress: [██░░░░░░░░] 21% (веха v1.6: 3 из 14 фаз)
 
 ### Phase 6 gap-closure decisions (2026-06-15)
