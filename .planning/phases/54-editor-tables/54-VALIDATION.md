@@ -1,10 +1,11 @@
 ---
 phase: 54
 slug: editor-tables
-status: draft
-nyquist_compliant: false
-wave_0_complete: false
+status: validated
+nyquist_compliant: true
+wave_0_complete: true
 created: 2026-12-26
+validated: 2026-12-26
 ---
 
 # Phase 54 — Validation Strategy
@@ -42,17 +43,17 @@ created: 2026-12-26
 
 | Req | Behavior | Test Type | Automated Command | File Exists | Status |
 |-----|----------|-----------|-------------------|-------------|--------|
-| RTE-10..12 | команды таблиц (вставка, строки/столбцы, merge/split, удаление) дают принимаемые сервером документы | gate + unit | `node ui/scripts/check-chat-table.mjs --selftest && node ui/scripts/check-chat-table.mjs` | ❌ W0 | ⬜ pending |
-| RTE-10 | схема редактора ⊆ серверной; strip хвостового абзаца; открытие не меняет документ | gate | `node ui/scripts/check-chat-editor-schema.mjs` | расширить | ⬜ pending |
-| RTE-13 | отказы сетки и лимиты (D-24 площадь) | unit | `cargo test -p trackly-core --lib domain::im_doc` | расширить | ⬜ pending |
-| RTE-13 | отказ мимо редактора на `im_send` и `im_edit` | integration | `TRACKLY_AD_MOCK=1 TRACKLY_SNMP_MOCK=1 cargo test -p trackly-app --test app_server im_doc_xss` | расширить | ⬜ pending |
-| RTE-13 | паритет JS-зеркала с Rust (общий корпус) | gate | `node ui/scripts/check-chat-doc-parity.mjs --selftest && node ui/scripts/check-chat-doc-parity.mjs` | расширить | ⬜ pending |
-| RTE-14 | очистка HTML Word/Excel | gate | `node ui/scripts/check-chat-linkify-editor.mjs` | переписать P5 | ⬜ pending |
-| RTE-14 | файлы из буфера против таблицы | gate | `node ui/scripts/check-chat-file-transfer.mjs` | расширить | ⬜ pending |
-| RTE-15 | Enter/Ctrl+Enter/Tab в таблице | gate | `node ui/scripts/check-chat-send.mjs` | расширить | ⬜ pending |
-| RTE-15 | рендер без HTML-строк; меню «Скопировать таблицу» (D-23 экранирование) | gate | `node ui/scripts/check-chat-render-safety.mjs && node ui/scripts/check-chat-menu.mjs` | расширить | ⬜ pending |
-| D-15 | превью Rust и JS | unit + gate | `cargo test -p trackly-core --lib domain::im` ; `node ui/scripts/check-chat-preview.mjs` | новая фикстура | ⬜ pending |
-| RTE-16 | заглушка неизвестного узла | gate | `node ui/scripts/check-chat-render-safety.mjs` | расширить | ⬜ pending |
+| RTE-10..12 | команды таблиц (вставка, строки/столбцы, merge/split, удаление) дают принимаемые сервером документы | gate + unit | `node ui/scripts/check-chat-table.mjs --selftest && node ui/scripts/check-chat-table.mjs` | ✅ | ✅ green |
+| RTE-10 | схема редактора ⊆ серверной; strip хвостового абзаца; открытие не меняет документ | gate | `node ui/scripts/check-chat-editor-schema.mjs` | ✅ | ✅ green |
+| RTE-13 | отказы сетки и лимиты (D-24 площадь) | unit | `cargo test -p trackly-core --lib domain::im_doc` | ✅ | ✅ green |
+| RTE-13 | отказ мимо редактора на `im_send` и `im_edit` | integration | `TRACKLY_AD_MOCK=1 TRACKLY_SNMP_MOCK=1 cargo test -p trackly-app --test app_server im_doc_xss` | ✅ | ✅ green |
+| RTE-13 | паритет JS-зеркала с Rust (общий корпус) | gate | `node ui/scripts/check-chat-doc-parity.mjs --selftest && node ui/scripts/check-chat-doc-parity.mjs` | ✅ | ✅ green |
+| RTE-14 | очистка HTML Word/Excel | gate | `node ui/scripts/check-chat-linkify-editor.mjs` | ✅ | ✅ green |
+| RTE-14 | файлы из буфера против таблицы | gate | `node ui/scripts/check-chat-file-transfer.mjs` | ✅ | ✅ green |
+| RTE-15 | Enter/Ctrl+Enter/Tab в таблице | gate | `node ui/scripts/check-chat-send.mjs` | ✅ | ✅ green |
+| RTE-15 | рендер без HTML-строк; меню «Скопировать таблицу» (D-23 экранирование) | gate | `node ui/scripts/check-chat-render-safety.mjs && node ui/scripts/check-chat-menu.mjs` | ✅ | ✅ green |
+| D-15 | превью Rust и JS | unit + gate | `cargo test -p trackly-core --lib domain::im` ; `node ui/scripts/check-chat-preview.mjs` | ✅ | ✅ green |
+| RTE-16 | заглушка неизвестного узла | gate | `node ui/scripts/check-chat-render-safety.mjs` | ✅ | ✅ green |
 
 *Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
 
@@ -60,10 +61,10 @@ created: 2026-12-26
 
 ## Wave 0 Requirements
 
-- [ ] `ui/scripts/check-chat-table.mjs` (с `--selftest`, подключён в `pnpm lint`)
-- [ ] `scripts/fixtures/chat-doc/table-corpus.json` + Rust-тест, читающий тот же файл
-- [ ] фикстура превью таблиц в `scripts/fixtures/chat-preview/`
-- [ ] вымышленные фрагменты HTML по структуре Word/Excel (план 54-10, вручную); реальный буфер Windows — в HUMAN-UAT (план 54-13), обезличивать до коммита
+- [x] `ui/scripts/check-chat-table.mjs` (с `--selftest`, подключён в `pnpm lint`)
+- [x] `scripts/fixtures/chat-doc/table-corpus.json` + Rust-тест, читающий тот же файл
+- [x] фикстура превью таблиц в `scripts/fixtures/chat-preview/`
+- [x] вымышленные фрагменты HTML по структуре Word/Excel (план 54-10, вручную); реальный буфер Windows — в HUMAN-UAT (план 54-13), обезличивать до коммита
 
 ---
 
@@ -78,11 +79,31 @@ created: 2026-12-26
 
 ## Validation Sign-Off
 
-- [ ] All tasks have `<automated>` verify or Wave 0 dependencies
-- [ ] Sampling continuity: no 3 consecutive tasks without automated verify
-- [ ] Wave 0 covers all MISSING references
-- [ ] No watch-mode flags
-- [ ] Feedback latency < 120s
-- [ ] `nyquist_compliant: true` set in frontmatter
+- [x] All tasks have `<automated>` verify or Wave 0 dependencies
+- [x] Sampling continuity: no 3 consecutive tasks without automated verify
+- [x] Wave 0 covers all MISSING references
+- [x] No watch-mode flags
+- [x] Feedback latency < 120s
+- [x] `nyquist_compliant: true` set in frontmatter
 
-**Approval:** pending
+**Approval:** approved 2026-12-26 (validate-phase)
+
+---
+
+## Validation Audit 2026-12-26
+
+| Metric | Count |
+|--------|-------|
+| Gaps found | 0 |
+| Resolved | 0 |
+| Escalated | 0 |
+
+Все строки карты прогнаны вживую в этом аудите:
+
+- `check-chat-table.mjs --selftest` — 35 мутантов краснят гейт; основной прогон PASS (подключён в `pnpm lint`).
+- `check-chat-doc-parity.mjs --selftest` — 21 мутант (включая наложение ячеек, прямоугольность, площадь); основной — 263 кейса документа, 0 расхождений.
+- `check-chat-editor-schema`, `check-chat-linkify-editor`, `check-chat-file-transfer`, `check-chat-send`, `check-chat-render-safety`, `check-chat-menu`, `check-chat-preview` — PASS.
+- `cargo test -p trackly-core --lib domain::im` — 38/38 (включая `golden_table_corpus`, `contains_and_strip_spoofing_table`, `preview_text_matches_golden_fixture` по `chat-preview/table-cases.json`).
+- `cargo test -p trackly-app --test app_server im_doc_xss` — 9/9 (включая `hostile_tables_rejected_on_send_and_edit`, `accepted_table_reaches_reader_unchanged`, `edit_without_table_support_cannot_drop_table`).
+
+Ручные пункты (реальный буфер Word/Excel, DOM WebView2/WKWebView) закрыты живой UAT (54-HUMAN-UAT.md). Заметка выпуска о ручном обновлении Link на macOS/Linux — проверить перед тегом.
