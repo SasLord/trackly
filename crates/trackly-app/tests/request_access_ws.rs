@@ -676,3 +676,58 @@ async fn ad_register_attachments_are_closed_to_manager() {
     );
     ctx.shutdown.cancel();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ad_register_events_reach_only_the_administrator() {
+    tokio::time::timeout(BUDGET, async {
+        let (ctx, _dir) = make_test_ctx().await;
+        let boss = mk_user(&ctx, "ws_admin", "Образцов О.О.", "admin").await;
+        let manager = mk_user(&ctx, "ws_manager", "Петров П.П.", "manager").await;
+        let author = mk_user(&ctx, "ws_author", "Иванов И.И.", "employee").await;
+        let request_id = seed_ad_register(&ctx, author.id).await;
+
+        let server = serve(&ctx).await;
+        let mut sockets = Vec::new();
+        for (who, id, role) in [
+            ("admin", boss.id, Role::Admin),
+            ("manager", manager.id, Role::Manager),
+            ("author", author.id, Role::Employee),
+        ] {
+            sockets.push((who, id, connect(&ctx, &server, id, role).await.0));
+        }
+
+        ctx.ws_broadcast
+            .send(WsEvent::NewRequest {
+                request_id,
+                requester_name: "Иванов И.И.".to_string(),
+                request_type: "ad_register".to_string(),
+            })
+            .expect("send new_request");
+        ctx.requests
+            .delete(request_id, 1, &admin())
+            .await
+            .expect("delete request");
+
+        let mut got = Vec::new();
+        for (marker, (who, id, ws)) in (9001..).zip(sockets.iter_mut()) {
+            let seen = flush(&ctx, ws, who, *id, marker).await;
+            got.push((
+                *who,
+                has(&seen, "new_request", request_id),
+                has(&seen, "request_removed", request_id),
+            ));
+        }
+        assert_eq!(
+            got,
+            [
+                ("admin", true, true),
+                ("manager", false, false),
+                ("author", false, false),
+            ],
+            "(кто, new_request, request_removed)"
+        );
+        ctx.shutdown.cancel();
+    })
+    .await
+    .expect("budget");
+}

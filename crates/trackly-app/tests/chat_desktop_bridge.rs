@@ -85,6 +85,7 @@ async fn desktop_bridge_passes_access_signals() {
                         request_id: 1,
                         requested_by_user_id: other,
                         participant_user_ids: vec![],
+                        admin_only: false,
                     },
                 )
                 .await,

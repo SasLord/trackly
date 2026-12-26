@@ -16,16 +16,19 @@ pub(crate) fn send_access_changed(ws_tx: &Sender<WsEvent>, user_id: i64) {
     let _ = ws_tx.send(WsEvent::AccessChanged { user_id });
 }
 
-/// The request was soft-deleted. Best-effort, as above.
+/// The request was soft-deleted. Best-effort, as above. `admin_only` is set
+/// for an `ad_register` request (REQ-06).
 pub(crate) fn send_request_removed(
     ws_tx: &Sender<WsEvent>,
     request_id: i64,
     requested_by_user_id: i64,
     participant_user_ids: Vec<i64>,
+    admin_only: bool,
 ) {
     let _ = ws_tx.send(WsEvent::RequestRemoved {
         request_id,
         requested_by_user_id,
         participant_user_ids,
+        admin_only,
     });
 }

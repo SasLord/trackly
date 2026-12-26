@@ -818,7 +818,7 @@ impl RequestService {
         let user_id = caller.user_id;
         let audit_repo = self.audit_repo.clone();
 
-        let (requested_by_user_id, participant_user_ids) = self
+        let (requested_by_user_id, participant_user_ids, admin_only) = self
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
@@ -917,10 +917,17 @@ impl RequestService {
                         .participant_user_ids(&tx, id)?;
 
                 tx.commit().map_err(map_rusqlite)?;
-                Ok((requested_by_user_id, participant_user_ids))
+                let admin_only = req_type.as_deref() == Some("ad_register");
+                Ok((requested_by_user_id, participant_user_ids, admin_only))
             })
             .await?;
-        send_request_removed(&self.ws_tx, id, requested_by_user_id, participant_user_ids);
+        send_request_removed(
+            &self.ws_tx,
+            id,
+            requested_by_user_id,
+            participant_user_ids,
+            admin_only,
+        );
         Ok(())
     }
 

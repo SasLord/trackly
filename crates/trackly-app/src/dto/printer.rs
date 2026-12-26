@@ -482,6 +482,10 @@ pub enum WsEvent {
         #[serde(default)]
         #[specta(type = Vec<i32>)]
         participant_user_ids: Vec<i64>,
+        /// The removed request was `ad_register` (REQ-06). Routing only,
+        /// never serialized.
+        #[serde(skip)]
+        admin_only: bool,
     },
 }
 
@@ -490,7 +494,8 @@ impl WsEvent {
     ///
     /// - `PrinterAlert` → Admin | Manager only (T-06-06-I).
     /// - `NewRequest` → Admin | Manager only (сотрудник не должен видеть чужие
-    ///   новые заявки — только админ/менеджер обрабатывают входящие).
+    ///   новые заявки — только админ/менеджер обрабатывают входящие); по
+    ///   `ad_register` только Admin (REQ-06).
     /// - `RequestStatusChanged` (D-WS-01) → Admin | Manager (видят все, как и
     ///   раньше) OR the employee who authored the request
     ///   (`identity.user_id == Some(requested_by_user_id)`) — split arm so the
@@ -510,14 +515,17 @@ impl WsEvent {
     /// - `ChatReadChanged` (Phase 41.5, D-19) → only the marker owner.
     /// - `AccessChanged` (Phase 55, D-02) → only the user it names.
     /// - `RequestRemoved` (Phase 55, D-03) → Admin | Manager, request author,
-    ///   or participant.
+    ///   or participant; with `admin_only` (an `ad_register` request) only
+    ///   Admin, author and participants included (REQ-06).
     pub fn is_visible_to(&self, identity: &Identity) -> bool {
         match self {
             WsEvent::PrinterAlert { .. } => {
                 matches!(identity.role, Role::Admin | Role::Manager)
             }
-            WsEvent::NewRequest { .. } => {
+            WsEvent::NewRequest { request_type, .. } => {
                 matches!(identity.role, Role::Admin | Role::Manager)
+                    && !(request_type == "ad_register"
+                        && trackly_core::auth::excludes_ad_register(&identity.role))
             }
             WsEvent::RequestStatusChanged {
                 requested_by_user_id,
@@ -562,6 +570,9 @@ impl WsEvent {
             }
             WsEvent::ChatReadChanged { user_id } => identity.user_id == Some(*user_id),
             WsEvent::AccessChanged { user_id } => identity.user_id == Some(*user_id),
+            WsEvent::RequestRemoved {
+                admin_only: true, ..
+            } if trackly_core::auth::excludes_ad_register(&identity.role) => false,
             WsEvent::RequestRemoved {
                 requested_by_user_id,
                 participant_user_ids,
@@ -951,6 +962,7 @@ mod tests {
             request_id: 5,
             requested_by_user_id: 42,
             participant_user_ids: vec![8],
+            admin_only: false,
         };
         assert!(e.is_visible_to(&identity(None, Role::Admin)));
         assert!(e.is_visible_to(&identity(Some(9), Role::Manager)));
@@ -958,6 +970,35 @@ mod tests {
         assert!(e.is_visible_to(&identity(Some(8), Role::Employee)));
         assert!(!e.is_visible_to(&identity(Some(7), Role::Employee)));
         assert!(!e.is_visible_to(&identity(None, Role::Employee)));
+    }
+
+    #[test]
+    fn request_removed_admin_only_visible_to_admin_alone() {
+        let e = WsEvent::RequestRemoved {
+            request_id: 5,
+            requested_by_user_id: 42,
+            participant_user_ids: vec![8],
+            admin_only: true,
+        };
+        assert!(e.is_visible_to(&identity(None, Role::Admin)));
+        assert!(!e.is_visible_to(&identity(Some(9), Role::Manager)));
+        assert!(!e.is_visible_to(&identity(Some(42), Role::Employee)));
+        assert!(!e.is_visible_to(&identity(Some(8), Role::Employee)));
+    }
+
+    #[test]
+    fn new_request_ad_register_visible_to_admin_alone() {
+        let new_request = |request_type: &str| WsEvent::NewRequest {
+            request_id: 1,
+            request_type: request_type.to_string(),
+            requester_name: "Иванов И.И.".to_string(),
+        };
+        let admin = identity(None, Role::Admin);
+        let manager = identity(Some(9), Role::Manager);
+        assert!(new_request("ad_register").is_visible_to(&admin));
+        assert!(!new_request("ad_register").is_visible_to(&manager));
+        assert!(new_request("free_form").is_visible_to(&admin));
+        assert!(new_request("free_form").is_visible_to(&manager));
     }
 
     #[test]
@@ -971,6 +1012,7 @@ mod tests {
                 request_id: 5,
                 requested_by_user_id: 42,
                 participant_user_ids: vec![8],
+                admin_only: true,
             })
             .unwrap(),
             serde_json::json!({
