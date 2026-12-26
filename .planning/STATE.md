@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-26T20:39:09.780Z"
+last_updated: "2026-12-26T21:09:54.607Z"
 last_activity: 2026-12-26
 progress:
   total_phases: 14
   completed_phases: 3
   total_plans: 52
-  completed_plans: 41
+  completed_plans: 42
   percent: 21
 ---
 
@@ -25,7 +25,7 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 55.1 (room-for-everyone) — EXECUTING
-Plan: 2 of 12
+Plan: 3 of 12
 Status: Ready to execute
 Last activity: 2026-12-26
 Progress: [██░░░░░░░░] 21% (веха v1.6: 3 из 14 фаз)
@@ -581,6 +581,7 @@ Progress: [██░░░░░░░░] 21% (веха v1.6: 3 из 14 фаз)
 | Phase 55 P11 | 25min | 2 tasks | 11 files |
 | Phase 55 P12 | 30min | 2 tasks | 5 files |
 | Phase 55.1 P01 | 3min | 2 tasks | 3 files |
+| Phase 55.1 P02 | 45min | 2 tasks | 12 files |
 
 ## Accumulated Context
 
@@ -1386,6 +1387,7 @@ Recent decisions affecting current work:
 - [Phase 55]: 55-12: identity живого WS-сокета перечитывается после access_changed, при Lagged и на ping; отозванный Link-сокет всегда закрывается кодом 4401
 - [Phase 55]: 55-13: карточка заявки закрывается по FORBIDDEN, request_removed и потере доступа; роль LAN-сессии перечитывается из auth_status; общий тост 403 не показывается для requests_get (живая проверка в 55-14)
 - [Phase 55.1]: Phase 55.1-01: строка im_members вида everyone - только личное состояние, заводится триггерами V076 на users; доступа не даёт
+- [Phase 55.1]: Вид everyone в клиентах различается через policies/kinds; признак для карточки уведомления - NotifyItem.convEveryone, convKind остаётся dm/room
 
 ### Pending Todos
 
