@@ -296,7 +296,47 @@ Plans:
 
 **Notes**: `kind` беседы строковый: ввести enum с `match` без `_` и тест «вид × операция», чтобы новый вид не получил молча поведение комнаты.
 
-**Plans**: TBD
+**Plans:** 10 plans
+Plans:
+**Wave 1**
+
+- [ ] 55-01-PLAN.md — ConversationKind и правило доступа к переписке заявки
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
+- [ ] 55-02-PLAN.md — Миграция V075 на непустой базе
+
+**Wave 3** *(blocked on Wave 2 completion)*
+
+- [ ] 55-03-PLAN.md — Типизированный вид беседы, match без `_`
+
+**Wave 4** *(blocked on Wave 3 completion)*
+
+- [ ] 55-04-PLAN.md — Вычислитель доступа, личное состояние, фильтры по виду
+
+**Wave 5** *(blocked on Wave 4 completion)*
+
+- [ ] 55-05-PLAN.md — Пути сообщений ImService
+
+**Wave 6** *(blocked on Wave 5 completion)*
+
+- [ ] 55-06-PLAN.md — Пути состояния и состава ImService
+
+**Wave 7** *(blocked on Wave 6 completion)*
+
+- [ ] 55-07-PLAN.md — Вложения и расследование
+
+**Wave 8** *(blocked on Wave 7 completion)*
+
+- [ ] 55-08-PLAN.md — chat_* 404 постороннему и UI
+
+**Wave 9** *(blocked on Wave 8 completion)*
+
+- [ ] 55-09-PLAN.md — Матрица «вид x операция» и гейт
+
+**Wave 10** *(blocked on Wave 9 completion)*
+
+- [ ] 55-10-PLAN.md — Полный прогон и живая проверка
 
 ### Phase 56: Чат заявок на модели чата
 
