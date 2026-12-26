@@ -513,6 +513,7 @@ async function runCases(overrides) {
     toolbarOpen: false,
     inList: false,
     inCodeBlock: false,
+    inTable: false,
     suggestOpen: false,
     ...o,
   });
@@ -564,6 +565,20 @@ async function runCases(overrides) {
         kc({ key: 'ArrowDown' }, ctx({ toolbarOpen: open })) === 'none',
       'клавиши подсказок',
     );
+
+  // S11: курсор в таблице (фаза 54, D-04, T-54-15): Enter и Shift+Enter — редактору при любой
+  // панели и в списке внутри ячейки; отправка только Ctrl/Cmd+Enter.
+  for (const open of [false, true])
+    for (const inList of [false, true]) {
+      const c = ctx({ toolbarOpen: open, inList, inTable: true });
+      const at = `таблица: панель ${open ? 'открыта' : 'закрыта'}, список ${inList}`;
+      for (const [kn, ko] of Object.entries(keys)) {
+        const need = kn === 'ctrl' || kn === 'meta' ? 'send' : 'continue';
+        expect('S11', kc(ko, c) === need, `${at}, ${kn}: ${kc(ko, c)}`);
+        expect('S11', kc({ ...ko, isComposing: true }, c) === 'none', `${at}, ${kn}: IME`);
+      }
+      expect('S11', kc({}, { ...c, suggestOpen: true }) === 'suggest', `${at}: список подсказок`);
+    }
 
   // S13: физические клавиши
   const ps = (o) => ck.physicalShortcut({ key: 'x', shiftKey: false, isComposing: false, ...o });
@@ -748,6 +763,17 @@ async function runCases(overrides) {
     ck.composerHint({ suggestOpen: true, toolbarOpen: true }, false).startsWith('↑↓'),
     'подсказка списка выбора',
   );
+  for (const open of [false, true]) {
+    const t = (suggestOpen, mac) =>
+      ck.composerHint({ suggestOpen, toolbarOpen: open, inTable: true }, mac);
+    expect(
+      'S15',
+      t(false, false) === 'Tab — следующая ячейка, Ctrl+Enter — отправить' &&
+        t(false, true) === 'Tab — следующая ячейка, ⌘+Enter — отправить' &&
+        t(true, false).startsWith('↑↓'),
+      `подсказка в таблице, панель ${open}`,
+    );
+  }
   expect(
     'S15',
     ck.hintAccent({ suggestOpen: false, toolbarOpen: true }) === true &&
@@ -776,6 +802,18 @@ async function runCases(overrides) {
       /hintAccent\(\{[^}]*toolbarOpen: aaOpen/.test(cmpSrc) &&
       /class:accent(=\{accent\})?[ >]/.test(cmpSrc),
     'Composer не связывает подсказку с панелью «Aa»',
+  );
+  expect(
+    'S16',
+    /composerKeyAction\(event, \{[^}]*\binTable,/.test(edSrc) &&
+      /onState\(\{[^}]*\binTable,/.test(edSrc),
+    'Editor не передаёт inTable в политику или в состояние',
+  );
+  expect(
+    'S16',
+    /composerHint\(\s*\{[^}]*inTable: edState\.inTable/.test(cmpSrc) &&
+      /editing && !edState\.suggestOpen && !edState\.inTable/.test(cmpSrc),
+    'Composer не показывает подсказку таблицы',
   );
   // IN-03: Composer живёт ровно одну беседу — ChatShell пересоздаёт его по ключу беседы, а
   // initialDoc/lastEmitted внутри читаются один раз (своего {#key} у Composer нет).
@@ -1224,6 +1262,39 @@ const MUTANTS = [
     from: "    if (e.ctrlKey || e.metaKey) return 'send';\n",
     to: '',
     expect: 'S11',
+  },
+  {
+    name: 'Enter в таблице отправляет (нет ветки inTable)',
+    file: KEY,
+    from: "    if (ctx.inTable) return 'continue';\n",
+    to: '',
+    expect: 'S11',
+  },
+  {
+    name: 'перестановка: ветка таблицы раньше Ctrl+Enter',
+    file: KEY,
+    edits: [
+      ["    if (ctx.inTable) return 'continue';\n", ''],
+      [
+        "    if (e.ctrlKey || e.metaKey) return 'send';\n",
+        "    if (ctx.inTable) return 'continue';\n    if (e.ctrlKey || e.metaKey) return 'send';\n",
+      ],
+    ],
+    expect: 'S11',
+  },
+  {
+    name: 'подсказки таблицы нет',
+    file: KEY,
+    from: '  if (ctx.inTable) return `Tab',
+    to: '  if (false) return `Tab',
+    expect: 'S15',
+  },
+  {
+    name: 'Editor не передаёт inTable в политику',
+    file: '../../packages/chat/src/editor/Editor.svelte',
+    from: '            inTable,\n            suggestOpen:',
+    to: '            suggestOpen:',
+    expect: 'S16',
   },
   {
     name: 'подсказки не перехватывают клавиши',
