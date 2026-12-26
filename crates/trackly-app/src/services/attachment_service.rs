@@ -15,6 +15,7 @@ use trackly_core::domain::attachments::{
     sanitize_file_name, ParentKind, RejectCode, DEFAULT_MAX_BYTES, IM_DRAFT_MAX_FILES,
     MAX_BYTES_CEILING, PHOTO_MIMES, SETTING_MAX_BYTES,
 };
+use trackly_core::domain::chat::request_chat_can_access;
 use trackly_core::domain::im::ConversationKind;
 use trackly_core::error::AppError;
 use trackly_core::primitives::clock::Clock;
@@ -299,14 +300,19 @@ fn authorize_im(
     }
 }
 
-/// Путь по id вложения: отказ «нет родителя» чата называется отсутствующим вложением,
+/// Путь по id вложения: отказ «нет родителя» чата (мессенджер и черновик чата
+/// заявки) называется отсутствующим вложением,
 /// иначе `entity` и id родителя выдавали бы, что вложение есть.
 fn as_missing_attachment(e: AppError, parent: ParentRef, id: i64) -> AppError {
     match e {
-        AppError::NotFound { .. } if is_im(parent.kind) => AppError::NotFound {
-            entity: "attachment",
-            id,
-        },
+        AppError::NotFound { .. }
+            if is_im(parent.kind) || parent.kind == ParentKind::MessageDraft =>
+        {
+            AppError::NotFound {
+                entity: "attachment",
+                id,
+            }
+        }
         other => other,
     }
 }
@@ -415,7 +421,8 @@ impl AttachmentService {
 
     /// Single access check (D-04). Returns the caller's permissions on the
     /// parent or an error: `NotFound` for a missing/soft-deleted parent
-    /// (D-19/D-26), `Forbidden` for a denied caller.
+    /// (D-19/D-26), `Forbidden` for a denied caller. Chat parents hide
+    /// themselves from a stranger with `NotFound` (Phase 55 D-04).
     pub async fn authorize(
         &self,
         parent: ParentRef,
@@ -433,9 +440,20 @@ impl AttachmentService {
             .map_err(internal)?;
         }
         let draft_attach = parent.kind == ParentKind::MessageDraft && intent == Intent::Attach;
+        let (role, user_id) = (caller.role.clone(), caller.user_id);
         let (owner, participants) = tokio::task::spawn_blocking(move || {
             let conn = readers.acquire();
             let loaded = load_parent(&conn, parent)?;
+            // Черновик чата: доступ проверяется раньше статуса и типа заявки, иначе
+            // закрытая чужая заявка отвечала бы постороннему иначе, чем отсутствующая.
+            if parent.kind == ParentKind::MessageDraft
+                && !request_chat_can_access(&role, user_id, loaded.0, &loaded.1)
+            {
+                return Err(AppError::NotFound {
+                    entity: "request",
+                    id: parent.id,
+                });
+            }
             if draft_attach {
                 // D-07/D-05: closed request or ad_register has no chat.
                 let (status, request_type): (String, String) = conn

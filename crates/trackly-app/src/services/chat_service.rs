@@ -12,8 +12,8 @@ use std::sync::Arc;
 use rusqlite::params;
 use trackly_core::auth::{Identity, Role};
 use trackly_core::domain::chat::{
-    author_role_label, can_post_status, exceeds_limit, normalize_text, request_type_has_chat,
-    ChatRejectCode,
+    author_role_label, can_post_status, exceeds_limit, normalize_text, request_chat_can_access,
+    request_type_has_chat, ChatRejectCode,
 };
 use trackly_core::domain::im::is_valid_client_id;
 use trackly_core::error::AppError;
@@ -167,8 +167,8 @@ impl ChatService {
     }
 
     /// Single access check (D-06). `NotFound` for a missing/soft-deleted
-    /// request, `Forbidden` for `ad_register` (D-05, everyone including Admin)
-    /// and for a caller who is neither staff, author nor participant.
+    /// request and, indistinguishably (Phase 55 D-04), for a caller without
+    /// access; `Forbidden` for `ad_register` (D-05, everyone with access).
     pub(crate) async fn authorize(
         &self,
         caller: &Identity,
@@ -214,14 +214,16 @@ impl ChatService {
         })
         .await
         .map_err(internal)??;
-        if !is_staff(caller) {
-            // Employee without a user id has no identity to match (Pitfall 7).
-            let Some(uid) = caller.user_id else {
-                return Err(AppError::Forbidden);
-            };
-            if access.requested_by != Some(uid) && !access.participants.contains(&uid) {
-                return Err(AppError::Forbidden);
-            }
+        if !request_chat_can_access(
+            &caller.role,
+            caller.user_id,
+            access.requested_by,
+            &access.participants,
+        ) {
+            return Err(AppError::NotFound {
+                entity: "request",
+                id: request_id,
+            });
         }
         Ok(access)
     }
@@ -462,7 +464,7 @@ impl ChatService {
 
     /// Sends a message with optional files promoted from drafts, atomically
     /// (D-07, D-08, D-14, D-16). Reject codes come back as `Ok`; `Forbidden`
-    /// and `NotFound` are errors. The status is re-read inside the writer
+    /// (forged draft ids) and `NotFound` (missing request or no access) are errors. The status is re-read inside the writer
     /// closure, so closing the request races safely with sending.
     pub async fn send(
         &self,
