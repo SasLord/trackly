@@ -61,7 +61,7 @@ jobs:
               name: `Trackly ${version}`,
               draft: true,
               // RTE-16 / D-17: GitHub ставит body перед сгенерированными заметками.
-              body: 'Сообщения с таблицами. Trackly Link для Windows обновится сам. На macOS и Linux установите новую версию Link вручную: пока Link не обновлён, таблицы в сообщениях не видны.',
+              body: 'Сообщения с таблицами. Trackly Link для Windows обновится сам. На macOS и Linux установите новую версию Link вручную: пока Link не обновлён, таблицы в сообщениях не видны. Пока Link не обновлён, не редактируйте в нём сообщения с таблицами.',
               generate_release_notes: true,
             });
             return data.id;

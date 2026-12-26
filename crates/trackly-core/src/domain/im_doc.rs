@@ -116,6 +116,22 @@ fn err<T>(code: &'static str, message: impl Into<String>) -> Result<T, DocError>
     })
 }
 
+/// Есть ли в каноническом документе таблица. Таблица допустима только прямым ребёнком `doc`
+/// (это держит [`validate_doc`]), поэтому глубже не ищем. Нечитаемый документ — `false`.
+pub fn has_table(body_json: &str) -> bool {
+    serde_json::from_str::<Value>(body_json)
+        .ok()
+        .and_then(|v| {
+            let nodes = v.get("doc")?.get("content")?.as_array()?;
+            Some(
+                nodes
+                    .iter()
+                    .any(|n| n.get("type").and_then(Value::as_str) == Some("table")),
+            )
+        })
+        .unwrap_or(false)
+}
+
 /// Целое по правилам JS `Number.isSafeInteger`: 1, 1.0 и 1e0 — целые.
 fn as_int(v: &Value) -> Option<i64> {
     let n = v.as_number()?;

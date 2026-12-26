@@ -325,6 +325,7 @@ async function runCases(overrides) {
     ec[0]?.a.conversationId === 1 && ec[0]?.a.messageId === 5 && typeof ec[0]?.a.doc === 'string',
     `аргументы: ${JSON.stringify(ec[0]?.a)}`,
   );
+  expect('E5', ec[0]?.a.tablesSupported === true, 'нет признака tablesSupported (ревью 54, WR-01)');
   expect('E5', (ec[0]?.a.doc ?? '').includes('Новый текст'), 'в документе нет нового текста');
   expect('E5', (ec[0]?.a.doc ?? '').includes('"attachmentId":7'), 'вложение 7 не дописано блоком');
   expect('E5', ed.chatEdit.messageId === null, 'режим не сброшен после сохранения');

@@ -302,6 +302,8 @@ export async function saveEdit(): Promise<boolean> {
       conversationId: conv,
       messageId: id,
       doc: wire.wire,
+      // Без признака сервер не даст убрать таблицу из сообщения (старые клиенты, WR-01).
+      tablesSupported: true,
     })) as ImMessage;
     // Файлы правки теперь у сообщения, даже если правку успели отменить: не удалять (C-CR-02).
     for (const fid of sent) {

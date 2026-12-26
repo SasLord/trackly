@@ -1076,6 +1076,7 @@ impl ImService {
         let pre_body = valid.plain_text;
         let mentions = valid.mentions;
         let attachment_ids = valid.attachment_ids;
+        let tables_supported = req.tables_supported;
         let caller_is_admin = caller.role == Role::Admin;
         let repo = self.repo.clone();
         let now = self.clock.unix_seconds();
@@ -1110,6 +1111,7 @@ impl ImService {
                     &body_json,
                     &body,
                     &attachment_ids,
+                    tables_supported,
                     now,
                 )?;
                 if outcome.changed {

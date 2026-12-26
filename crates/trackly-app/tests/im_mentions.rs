@@ -219,6 +219,7 @@ async fn t05_edit_adds_new_mention_with_new_rev_and_removes_old() {
     .unwrap();
     let old_rev = m.rev;
     let edit = |nodes: Vec<String>| ImEditRequestDto {
+        tables_supported: false,
         conversation_id: w.conv,
         message_id: m.id,
         text: None,
@@ -371,6 +372,7 @@ async fn t09_last_rev_tracks_max_rev_in_window() {
         .edit(
             &ident(w.a, Role::Employee),
             &ImEditRequestDto {
+                tables_supported: false,
                 conversation_id: w.conv,
                 message_id: m.id,
                 text: Some("правка".into()),

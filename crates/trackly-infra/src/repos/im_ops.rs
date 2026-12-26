@@ -11,6 +11,7 @@ use trackly_core::domain::im::{
     dialog_key, normalize_room_title, pick_successor, preview_text, system_body_json, system_text,
     ImSystemEvent, ADD_MEMBERS_MAX_PER_OP, REACTIONS_PER_USER_MAX,
 };
+use trackly_core::domain::im_doc::has_table;
 use trackly_core::error::AppError;
 
 use super::im_sqlite::{ImConversationRow, ImMessageNew};
@@ -1260,6 +1261,7 @@ pub fn edit_message_on(
     body_json: &str,
     body_text: &str,
     attachment_ids: &[i64],
+    tables_supported: bool,
     now: i64,
 ) -> Result<EditOutcome, AppError> {
     let repo = SqliteImRepository;
@@ -1281,6 +1283,15 @@ pub fn edit_message_on(
     // «Переслано · автор: X»; правка подделала бы авторство. Удалить копию можно.
     if row.fwd_author_name.is_some() || row.fwd_author_user_id.is_some() {
         return Err(AppError::Forbidden);
+    }
+    // Ревью 54, WR-01: редактор клиента без поддержки таблиц молча отбрасывает узел `table`,
+    // и сохранение стёрло бы таблицу автора. Такой правке отказ; клиент с признаком удалять
+    // таблицу вправе.
+    if !tables_supported && has_table(&row.body_json) && !has_table(body_json) {
+        return Err(validation(
+            "doc",
+            "Сообщение с таблицей нельзя изменить в этой версии Link — обновите приложение",
+        ));
     }
     let current: Vec<i64> = attachments_of_messages_on(conn, &[message_id])?
         .into_iter()

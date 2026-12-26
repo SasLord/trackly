@@ -74,6 +74,7 @@ async fn edit(w: &W, id: i64, text: &str, mention: Option<(i64, &str)>) {
         .edit(
             &ident(w.a, Role::Employee),
             &ImEditRequestDto {
+                tables_supported: false,
                 conversation_id: w.conv,
                 message_id: id,
                 text: None,

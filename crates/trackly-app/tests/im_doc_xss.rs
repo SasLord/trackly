@@ -508,3 +508,65 @@ async fn accepted_table_reaches_reader_unchanged() {
     let body: Value = serde_json::from_str(got["bodyJson"].as_str().unwrap()).unwrap();
     assert_eq!(body, serde_json::from_str::<Value>(&raw).unwrap());
 }
+
+/// Ревью 54, WR-01: редактор старого клиента отбрасывает узел `table`. Без признака
+/// `tablesSupported` правка не вправе убрать таблицу; прочие правки старых клиентов проходят.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn edit_without_table_support_cannot_drop_table() {
+    tokio::time::timeout(std::time::Duration::from_secs(120), async {
+        let e = env().await;
+        let table: Value = serde_json::from_str(&good_table()).unwrap();
+        let text = |s: &str| json!({"type": "paragraph", "content": [{"type": "text", "text": s}]});
+        let with_table = wrap(vec![text("итог"), table["doc"]["content"][0].clone()]);
+        let without = wrap(vec![text("итог")]);
+        let (st, sent) = post(
+            &e.ctx,
+            &e.author,
+            doc_body(e.conv, "tbl-old", &good_table()),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK, "{sent}");
+        let mid = sent["message"]["id"].as_i64().unwrap();
+        let before = stored(&e, mid).await;
+        let edit = |body: Value| im_support::http::post(&e.ctx, "im_edit", &e.author, body);
+
+        // Без признака, таблица убрана (документом или простым текстом) — отказ, тело цело.
+        for body in [
+            json!({"conversationId": e.conv, "messageId": mid, "doc": without}),
+            json!({"conversationId": e.conv, "messageId": mid, "text": "итог"}),
+        ] {
+            let (st, b) = edit(body).await;
+            assert_eq!(st, StatusCode::BAD_REQUEST, "{b}");
+            assert!(
+                b.to_string()
+                    .contains("Сообщение с таблицей нельзя изменить"),
+                "{b}"
+            );
+            assert_eq!(stored(&e, mid).await, before, "тело изменилось");
+        }
+
+        // Без признака, таблица сохранена — принято.
+        let (st, b) =
+            edit(json!({"conversationId": e.conv, "messageId": mid, "doc": with_table})).await;
+        assert_eq!(st, StatusCode::OK, "{b}");
+
+        // С признаком убрать таблицу можно.
+        let (st, b) = edit(json!({
+            "conversationId": e.conv, "messageId": mid, "doc": without,
+            "tablesSupported": true,
+        }))
+        .await;
+        assert_eq!(st, StatusCode::OK, "{b}");
+        assert!(
+            !b["bodyJson"].as_str().unwrap().contains("\"table\""),
+            "{b}"
+        );
+
+        // Сообщение без таблицы старый клиент правит как раньше.
+        let (st, b) =
+            edit(json!({"conversationId": e.conv, "messageId": mid, "text": "ещё правка"})).await;
+        assert_eq!(st, StatusCode::OK, "{b}");
+    })
+    .await
+    .expect("таймаут");
+}

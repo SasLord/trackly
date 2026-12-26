@@ -458,6 +458,10 @@ pub struct ImEditRequestDto {
     pub text: Option<String>,
     #[serde(default)]
     pub doc: Option<String>,
+    /// Клиент умеет таблицы (ревью 54, WR-01). Старые клиенты поле не шлют: их редактор при
+    /// разборе отбрасывает узел `table`, и правка без признака не вправе убрать таблицу.
+    #[serde(default)]
+    pub tables_supported: bool,
 }
 
 /// Удаление сообщения; ответ - `ImMessageDto` с `deleted = true`.
