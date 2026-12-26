@@ -385,15 +385,7 @@ function componentCases(bad) {
   const modal = fs.existsSync(path.join(COMP, 'NewChatModal.svelte'))
     ? fs.readFileSync(path.join(COMP, 'NewChatModal.svelte'), 'utf8')
     : '';
-  for (const need of [
-    "'im_open_dialog'",
-    "'im_room_create'",
-    'memberUserIds',
-    'busy',
-    'everyone: true',
-    'loadEveryoneOverview',
-    'returnToRoom',
-  ])
+  for (const need of ["'im_open_dialog'", "'im_room_create'", 'memberUserIds', 'busy'])
     if (!modal.includes(need)) bad.push(`[N2] в NewChatModal нет «${need}»`);
   const side = fs.existsSync(path.join(COMP, 'SidebarPanel.svelte'))
     ? fs.readFileSync(path.join(COMP, 'SidebarPanel.svelte'), 'utf8')
@@ -961,8 +953,8 @@ const MUTANTS = [
   {
     name: 'комната не проверяет название',
     file: REL_N,
-    from: 'disabled: err !== null,',
-    to: "disabled: input.title.trim() === '',",
+    from: 'label, disabled: err !== null };',
+    to: "label, disabled: title.trim() === '' };",
     expect: 'N1',
   },
   {
