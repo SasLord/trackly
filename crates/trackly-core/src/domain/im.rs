@@ -54,6 +54,68 @@ pub fn clamp_page_limit(limit: Option<i64>) -> i64 {
     }
 }
 
+/// Вид беседы (D-09): закрытый набор, все политики - `match` без `_`.
+///
+/// `PartialEq` не выводится намеренно: сравнение через `==` не компилируется, и новый
+/// вид не может молча получить поведение комнаты.
+///
+/// Значения `false` для `Request` - допущение A1: закреп, пересылка, упоминания,
+/// список/sync, поиск и модерация включаются Фазой 56 (подтверждается на UAT).
+/// `Announcement` закрыт во всех политиках до Фазы 59 (D-07).
+#[derive(Debug, Clone, Copy)]
+pub enum ConversationKind {
+    Dialog,
+    Room,
+    Request,
+    Announcement,
+}
+
+impl ConversationKind {
+    /// Все виды беседы.
+    pub const ALL: [ConversationKind; 4] =
+        [Self::Dialog, Self::Room, Self::Request, Self::Announcement];
+
+    /// Значение колонки `kind`.
+    pub fn as_str(self) -> &'static str {
+        ""
+    }
+
+    /// `None` для неизвестного значения (регистр значим).
+    pub fn parse(_s: &str) -> Option<Self> {
+        None
+    }
+
+    /// Беседа видна в списке бесед, sync и глобальном поиске.
+    pub fn is_listed(self) -> bool {
+        false
+    }
+
+    /// Беседа доступна модерации и расследованию.
+    pub fn is_moderated(self) -> bool {
+        false
+    }
+
+    /// Доступ и состав определяются участниками беседы.
+    pub fn has_members(self) -> bool {
+        false
+    }
+
+    /// Пересылка из беседы и в неё.
+    pub fn allows_forward(self) -> bool {
+        false
+    }
+
+    /// Личное закрепление беседы.
+    pub fn allows_personal_pin(self) -> bool {
+        false
+    }
+
+    /// Упоминания, включая `@все`.
+    pub fn allows_mentions(self) -> bool {
+        false
+    }
+}
+
 /// Окно видимости участника в беседе.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VisibleWindow {
@@ -751,5 +813,37 @@ mod tests {
         assert_eq!(read_only_reason(None, Some(2), true, false), Some(Archived));
         assert!(can_post_in(None, None, false, true));
         assert!(!can_post_in(None, Some(1), false, true));
+    }
+
+    #[test]
+    fn conversation_kind_roundtrip() {
+        for k in super::ConversationKind::ALL {
+            let parsed = super::ConversationKind::parse(k.as_str()).expect("known kind");
+            assert_eq!(parsed.as_str(), k.as_str());
+        }
+        let names = super::ConversationKind::ALL.map(super::ConversationKind::as_str);
+        assert_eq!(names, ["dialog", "room", "request", "announcement"]);
+        assert!(super::ConversationKind::parse("").is_none());
+        assert!(super::ConversationKind::parse("Room").is_none());
+    }
+
+    #[test]
+    fn conversation_kind_policies() {
+        use super::ConversationKind as Kind;
+        for k in Kind::ALL {
+            let expected = match k {
+                Kind::Dialog | Kind::Room => true,
+                Kind::Request | Kind::Announcement => false,
+            };
+            let actual = [
+                k.is_listed(),
+                k.is_moderated(),
+                k.has_members(),
+                k.allows_forward(),
+                k.allows_personal_pin(),
+                k.allows_mentions(),
+            ];
+            assert_eq!(actual, [expected; 6], "{}", k.as_str());
+        }
     }
 }
