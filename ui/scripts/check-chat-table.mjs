@@ -161,7 +161,7 @@ async function loadModules({ extDir, menuImpl, actionsImpl, gridImpl }) {
       path.join(dir, 'core.mjs'),
       [
         "export { Editor } from '@tiptap/core';",
-        "export { TextSelection } from '@tiptap/pm/state';",
+        "export { Plugin, TextSelection } from '@tiptap/pm/state';",
         "export { Fragment, Slice } from '@tiptap/pm/model';",
         "export { undoDepth } from '@tiptap/pm/history';",
         "export { CellSelection, TableMap } from '@tiptap/pm/tables';",
@@ -1324,6 +1324,57 @@ function checkPaste(m) {
     eq('вторая отмена', ed.getJSON(), source);
   });
 
+  // ------------------------------------------------ второй шаг на чужом состоянии (ревью 54, WR-04)
+  const addPlugin = (ed, spec) =>
+    ed.view.updateState(
+      ed.state.reconfigure({ plugins: [...ed.state.plugins, new m.Plugin(spec)] }),
+    );
+  // Документ нарочно содержит такие же абзацы, что и строки первого шага.
+  const likeRows = () => doc(para('Иванов И.И.\t10'), para('Петров П.П.\t20'), para('до'));
+  withPaste('первый шаг отклонён фильтром', likeRows(), ({ ed, paste, eq }) => {
+    atEnd(ed);
+    let offered = 0;
+    addPlugin(ed, {
+      filterTransaction: (tr) => tr.getMeta('paste') !== true || ++offered !== 1,
+    });
+    const before = ed.getJSON();
+    paste([PASTED()]);
+    eq('второй шаг не отправлялся', offered, 1);
+    eq('документ не изменился', ed.getJSON(), before);
+  });
+  withPaste('плагин сдвинул строки после первого шага', doc(para('до')), ({ ed, paste, eq }) => {
+    atEnd(ed);
+    let shifted = false;
+    addPlugin(ed, {
+      appendTransaction: (trs, _old, next) => {
+        if (shifted || !trs.some((t) => t.getMeta('paste') === true)) return null;
+        shifted = true;
+        const p = next.schema.nodes.paragraph.create(null, next.schema.text('от плагина'));
+        return next.tr.insert(0, p);
+      },
+    });
+    paste([PASTED()]);
+    eq('таблица на месте строк', bare(ed), [
+      'paragraph:от плагина',
+      'paragraph:до',
+      'table[Иванов И.И.,10;Петров П.П.,20]',
+    ]);
+  });
+  withPaste('ссылка в ячейке вставляемой таблицы', doc(para('до')), ({ ed, paste, eq }) => {
+    atEnd(ed);
+    paste([
+      tableRows([
+        ['см.', 'https://example.test/a'],
+        ['Петров П.П.', '20'],
+      ]),
+    ]);
+    eq('таблица, а не строки', bare(ed), [
+      'paragraph:до',
+      'table[см.,https://example.test/a;Петров П.П.,20]',
+    ]);
+    eq('ссылка повешена', JSON.stringify(ed.getJSON()).includes('"type":"link"'), true);
+  });
+
   // ------------------------------------------------ смешанный срез (D-13)
   const MIXED = () => [para('начало'), PASTED(), para('конец')];
   withPaste('смешанный вне таблицы', doc(para('до')), ({ ed, paste, eq }) => {
@@ -1687,6 +1738,24 @@ const MUTANTS = [
     file: 'tablePaste',
     from: '  return closeHistory(tr).setMeta(',
     to: '  return tr.setMeta(',
+  },
+  {
+    name: 'второй шаг после отклонённого первого',
+    file: 'tablePaste',
+    from: 'plan.second !== null && view.state.doc !== before',
+    to: 'plan.second !== null && before !== null',
+  },
+  {
+    name: 'второй шаг по позициям первого',
+    file: 'tablePaste',
+    from: 'const places = refindRows(current.doc, groups, planned);',
+    to: 'const places = planned as typeof planned | null;',
+  },
+  {
+    name: 'строки только по тождеству узлов',
+    file: 'tablePaste',
+    from: 'if (same !== null) return same;',
+    to: 'return same;',
   },
   {
     name: 'без предварительной проверки docLimitViolation',

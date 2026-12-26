@@ -324,6 +324,39 @@ function findRows(doc: PmNode, groups: Group[]): { from: number; to: number }[] 
   }));
 }
 
+/**
+ * Строки первого шага на актуальном документе; null — их там нет. Плагины после первого шага
+ * могли заменить узлы без смены текста (linkify вешает ссылку) и сдвинуть их: тогда строки ищутся
+ * по тексту, из совпадений берётся ближайшее к прежнему месту (`planned`).
+ */
+function refindRows(
+  doc: PmNode,
+  groups: Group[],
+  planned: { from: number; to: number }[],
+): { from: number; to: number }[] | null {
+  const same = findRows(doc, groups);
+  if (same !== null) return same;
+  const tops: { node: PmNode; from: number }[] = [];
+  doc.forEach((node, from) => tops.push({ node, from }));
+  const like = (a: PmNode, b: PmNode): boolean =>
+    a.type === b.type && a.content.size === b.content.size && a.textContent === b.textContent;
+  const out: { from: number; to: number }[] = [];
+  let start = 0;
+  for (const [i, { rows }] of groups.entries()) {
+    const near = (k: number): number => Math.abs(tops[k]!.from - planned[i]!.from);
+    let best = -1;
+    for (let k = start; k + rows.length <= tops.length; k++) {
+      if (!rows.every((row, j) => like(tops[k + j]!.node, row))) continue;
+      if (best < 0 || near(k) < near(best)) best = k;
+    }
+    if (best < 0) return null;
+    const last = tops[best + rows.length - 1]!;
+    out.push({ from: tops[best]!.from, to: last.from + last.node.nodeSize });
+    start = best + rows.length;
+  }
+  return out;
+}
+
 /** Вставка вне таблицы: сначала текст строками, потом замена этих строк таблицами (D-13). */
 function insertOutside(state: EditorState, slice: Slice): TablePastePlan {
   const groups: Group[] = [];
@@ -356,9 +389,12 @@ function insertOutside(state: EditorState, slice: Slice): TablePastePlan {
   }
   if (ranges === null) return { kind: 'pass' };
 
-  const places = ranges;
+  const planned = ranges;
   return checked(tr, (current) => {
     const next = current.tr;
+    // Ревью 54, WR-04: позиции берутся с актуального документа, а не с `first`.
+    const places = refindRows(current.doc, groups, planned);
+    if (places === null) return next;
     const cursor = current.selection.from;
     const inside = places.findIndex((r) => cursor > r.from && cursor < r.to);
     for (let i = places.length - 1; i >= 0; i--) {
@@ -420,8 +456,13 @@ export const TablePaste = Extension.create<TablePasteOptions>({
               else onLimit?.(plan.reason);
               return true;
             }
+            const before = view.state.doc;
             view.dispatch(plan.first);
-            if (plan.second !== null) view.dispatch(pasteStep(plan.second(view.state)));
+            // Отклонённый filterTransaction первый шаг: второго нет, чужие абзацы не трогаем.
+            // Сравнение с `first.doc` не годится: linkify меняет документ и после принятого шага.
+            if (plan.second !== null && view.state.doc !== before) {
+              view.dispatch(pasteStep(plan.second(view.state)));
+            }
             return true;
           },
         },
