@@ -1,6 +1,7 @@
 // Чистая политика простого поля ввода (UI-SPEC §9.1, CHT-09). Без рун и DOM: проверяется
 // гейтом check-chat-send. Фаза 49 заменит поле на редактор; клавиши и лимит останутся.
 
+import type { LimitReason } from '../editor/extensions/limits';
 import { isWireBody, plainLength } from './draftDoc';
 
 /** Лимит текста сообщения, как IM_MAX_TEXT_CHARS на сервере (сервер всё равно проверяет). */
@@ -148,11 +149,19 @@ export function canSendDoc(
  * Нейтральный текст под полем, когда редактор отклонил ввод или вставку по лимиту документа
  * (WR-06): без него большая вставка просто «не происходит».
  */
-export function limitText(reason: 'depth' | 'nodes'): string {
-  return reason === 'depth'
-    ? 'Слишком глубокая вложенность: вставка не выполнена'
-    : 'Слишком много элементов: вставка не выполнена';
+export function limitText(reason: LimitReason): string {
+  return LIMIT_TEXT[reason];
 }
+
+const LIMIT_TEXT: Record<LimitReason, string> = {
+  depth: 'Слишком глубокая вложенность: вставка не выполнена',
+  nodes: 'Слишком много элементов: вставка не выполнена',
+  tableRows: 'Не больше 100 строк в таблице',
+  tableCols: 'Не больше 20 столбцов в таблице',
+  tableCells: 'Не больше 500 ячеек в сообщении',
+  tables: 'Не больше 5 таблиц в сообщении',
+  cellContent: 'В ячейке таблицы это недоступно',
+};
 
 /** Что сейчас происходит: открыт ли список подсказок и панель «Aa» (G-2: режим = панель). */
 export interface ComposerHintContext {

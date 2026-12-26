@@ -56,7 +56,7 @@
   import { EmojiSuggest } from './extensions/emojiSuggest';
   import { EmojiSystem } from './extensions/emojiSystem';
   import { AttachmentImage } from './extensions/image';
-  import { Limits } from './extensions/limits';
+  import { Limits, type LimitReason } from './extensions/limits';
   import { Linkify, linkWordBefore } from './extensions/linkify';
   import { mentionSuggestExtension, openMentionList } from './extensions/mentionSuggest';
   import { Paste } from './extensions/paste';
@@ -101,7 +101,7 @@
     /** Панель «Aa» раскрыта (состояние хранит Composer). */
     toolbarOpen?: boolean;
     isMac?: boolean;
-    onLimit?: ((reason: 'depth' | 'nodes') => void) | null;
+    onLimit?: ((reason: LimitReason) => void) | null;
     /** Фаза 50 (D-03): идёт правка сообщения. */
     editing?: boolean;
     /** ↑ в пустом поле / Esc в правке; true — клавиша обработана. */
