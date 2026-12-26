@@ -52,6 +52,7 @@ const POL4 = path.join(PKGS, 'chat/src/policies/tableCopy.ts');
 const REL4 = '../../packages/chat/src/policies/tableCopy.ts';
 const GRP = '../../packages/chat/src/components/MessageGroup.svelte';
 const CPY = '../../packages/chat/src/render/copyText.ts';
+const TOAST = '../../packages/chat/src/toast.svelte.ts';
 const CTX = '../../packages/chat/src/components/MessageContextMenu.svelte';
 
 // Узлы проводного документа для проверок копирования таблицы.
@@ -225,6 +226,44 @@ async function copyRichCases(copyRich, eq) {
   eq('B1', 'без острова — отказ', await copyRich(data, null), false);
 }
 
+// Тост с действием живёт дольше и замирает, пока на нём курсор или фокус (UI-SPEC §5.4).
+async function toastCases(eq) {
+  const t = await import(pathToFileURL(path.join(PKGS, 'chat/src/toast.svelte.ts')).href);
+  const real = { set: globalThis.setTimeout, clear: globalThis.clearTimeout };
+  const armed = new Map();
+  let n = 0;
+  globalThis.setTimeout = (fn, ms) => {
+    armed.set(++n, { fn, ms });
+    return n;
+  };
+  globalThis.clearTimeout = (id) => armed.delete(id);
+  const delays = () => [...armed.values()].map((x) => x.ms);
+  try {
+    t.showChatToast('info', 'без действия');
+    eq('E4', 'без действия — 5 с', delays(), [5000]);
+    t.dismissChatToast(t.chatToasts.items[0].id);
+    t.showChatToast('info', 'с действием', { label: 'Вернуться', run() {} }, 'полный текст');
+    const item = t.chatToasts.items[0];
+    eq('E4', 'с действием — 8 с', delays(), [8000]);
+    eq('E4', 'полный текст сохранён', item.fullText, 'полный текст');
+    t.holdChatToast(item.id, 'hover');
+    t.holdChatToast(item.id, 'focus');
+    eq('E4', 'под курсором таймер стоит', delays(), []);
+    t.releaseChatToast(item.id, 'hover');
+    eq('E4', 'фокус ещё держит', delays(), []);
+    t.releaseChatToast(item.id, 'focus');
+    eq('E4', 'после ухода — полный срок', delays(), [8000]);
+    [...armed.values()][0].fn();
+    eq('E4', 'по таймеру закрыт', t.chatToasts.items.length, 0);
+    armed.clear();
+    t.releaseChatToast(item.id, 'hover');
+    eq('E4', 'закрытый тост таймер не заводит', delays(), []);
+  } finally {
+    globalThis.setTimeout = real.set;
+    globalThis.clearTimeout = real.clear;
+  }
+}
+
 async function runCases(overrides) {
   installHarness({ stubs: {}, overrides });
   const m = await import(pathToFileURL(POL).href);
@@ -241,7 +280,7 @@ async function runCases(overrides) {
   const tc = await import(pathToFileURL(POL4).href);
   tableCases(tc.tableClipboard, eq);
   for (const c of fx.items) {
-    const got = m.conversationMenuItems(c.conv).map((i) => {
+    const got = m.conversationMenuItems(c.conv, c.isAdmin === true).map((i) => {
       const row = [i.id, i.label];
       if (i.icon) row.push(`icon:${i.icon}`);
       if (i.danger) row.push('danger');
@@ -259,6 +298,13 @@ async function runCases(overrides) {
       c.want,
     );
   eq('T1', 'заголовок', m.LEAVE_TITLE, fx.title);
+  eq('E1', 'заголовок выхода', m.EVERYONE_LEAVE_TITLE, fx.everyoneExit.title);
+  for (const c of fx.everyoneExit.cases)
+    eq('E1', c.name, m.everyoneLeaveConfirmText(m.everyoneSuccessor(c.members)), c.want);
+  eq('E2', 'заголовок открытия', m.OPEN_TO_ALL_TITLE, fx.openToAll.title);
+  eq('E2', 'текст открытия', m.openToAllConfirmText(fx.openToAll.room), fx.openToAll.want);
+  for (const c of fx.leftToast) eq('E3', c.name, m.leftToast(c.room), c.want);
+  await toastCases(eq);
   for (const c of fx.memberActions)
     eq('A1', c.name, ma.memberActions(c.conv, c.members, c.me), c.want);
   for (const c of fx.message) {
@@ -655,5 +701,71 @@ const MUTANTS = [
     expect: 'M2',
   },
 ];
+
+MUTANTS.push(
+  {
+    name: 'у комнаты «для всех» появилось исключение (D-06)',
+    file: REL2,
+    from: "? (['makeAuthor'] as MemberAction[])",
+    to: "? (['remove', 'makeAuthor'] as MemberAction[])",
+    expect: 'A1',
+  },
+  {
+    name: 'в комнату «для всех» можно добавлять (D-06)',
+    file: REL2,
+    from: 'canAdd: iAmAuthor && !everyone',
+    to: 'canAdd: iAmAuthor',
+    expect: 'A1',
+  },
+  {
+    name: 'у вышедшего из комнаты «для всех» есть «Убрать из списка»',
+    file: REL,
+    from: 'if (!isEveryone(conv.kind)) items.push',
+    to: 'items.push',
+    expect: 'M1',
+  },
+  {
+    name: '«Открыть для всех» без права',
+    file: REL,
+    from: "if (conv.myRole === 'creator' || isAdmin) {",
+    to: 'if (true) {',
+    expect: 'M1',
+  },
+  {
+    name: 'Администратор не видит «Открыть для всех» (D-04)',
+    file: REL,
+    from: "if (conv.myRole === 'creator' || isAdmin) {",
+    to: "if (conv.myRole === 'creator') {",
+    expect: 'M1',
+  },
+  {
+    name: 'преемник берётся не из ответа сервера (D-18)',
+    file: REL,
+    from: 'members.find((m) => m.isSuccessor === true)',
+    to: 'members[1]',
+    expect: 'E1',
+  },
+  {
+    name: 'название режется по кодовым единицам',
+    file: REL,
+    from: 'const chars = Array.from(roomTitle);',
+    to: "const chars = roomTitle.split('');",
+    expect: 'E3',
+  },
+  {
+    name: 'тост с действием живёт 5 с',
+    file: TOAST,
+    from: 'item.action ? CHAT_ACTION_TOAST_MS : CHAT_TOAST_MS',
+    to: 'CHAT_TOAST_MS',
+    expect: 'E4',
+  },
+  {
+    name: 'наведение не останавливает таймер',
+    file: TOAST,
+    from: 'if (holds.get(id)?.size) return;',
+    to: '',
+    expect: 'E4',
+  },
+);
 
 await gateMain({ tag: TAG, scriptUrl: import.meta.url, mutants: MUTANTS, runCases });
