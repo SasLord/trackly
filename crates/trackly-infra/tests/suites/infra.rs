@@ -75,6 +75,8 @@ mod im_access;
 mod im_client_state;
 #[path = "../im_deleted.rs"]
 mod im_deleted;
+#[path = "../im_everyone_migration.rs"]
+mod im_everyone_migration;
 #[path = "../im_foreign.rs"]
 mod im_foreign;
 #[path = "../im_history.rs"]
