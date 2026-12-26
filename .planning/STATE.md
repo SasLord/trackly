@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-26T04:15:03.552Z"
+last_updated: "2026-12-26T05:15:00.000Z"
 last_activity: 2026-12-26
 progress:
   total_phases: 10
   completed_phases: 1
   total_plans: 26
-  completed_plans: 24
+  completed_plans: 25
   percent: 10
 ---
 
@@ -25,10 +25,10 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 54 (editor-tables) — EXECUTING
-Plan: 13 of 14 (выполнено 12 из 14: 01–11 и 14)
+Plan: 13 of 14 (выполнено 13 из 14: 01–12 и 14)
 Status: Ready to execute
 Last activity: 2026-12-26
-Progress: [█████████░] 92%
+Progress: [██████████] 96%
 
 ### Phase 6 gap-closure decisions (2026-06-15)
 
@@ -1355,6 +1355,7 @@ Recent decisions affecting current work:
 - [Phase 54]: 54-10: таблица при вставке остаётся таблицей; mso-ignore:colspan раскрывается в пустые ячейки; RTE-14 не отмечен (пределы — план 11, живая проверка — план 13)
 - [Phase 54]: 54-14: при склейке сверх пределов таблиц разворачиваются в абзацы только таблицы возвращаемой части; отказ по длине и прочим пределам ведёт себя по-прежнему (одно из тел теряется)
 - [Phase 54]: 54-09: «Строка заголовков» переключает первую строку своим действием (toggleHeaderRow движка пропускал первую ячейку); RTE-10..12 не отмечены до живой проверки (план 13)
+- [Phase 54]: 54-12: абзац о ручном обновлении Link — body в release.yml и --notes в release-link.yml; черновики релизов не наблюдались, проверить перед тегом; фазовый гейт зелёный (cargo test 4490/0/10)
 
 ### Pending Todos
 
@@ -1602,7 +1603,7 @@ Nyquist-покрытия; тройное дублирование предика
 ## Session Continuity
 
 Last session: 2026-12-26
-Stopped at: Completed 54-14-PLAN.md
+Stopped at: Completed 54-12-PLAN.md
 Resume file: .planning/phases/54-editor-tables/54-CONTEXT.md
 
 None
