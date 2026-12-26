@@ -45,12 +45,17 @@ pub fn request_type_has_chat(request_type: &str) -> bool {
 ///
 /// Активность и удалённость учётной записи здесь не проверяются - это делает вызывающий слой.
 pub fn request_chat_can_access(
-    _role: &Role,
-    _user_id: Option<i64>,
-    _requested_by: Option<i64>,
-    _participants: &[i64],
+    role: &Role,
+    user_id: Option<i64>,
+    requested_by: Option<i64>,
+    participants: &[i64],
 ) -> bool {
-    false
+    match role {
+        Role::Admin | Role::Manager => true,
+        Role::Employee => {
+            user_id.is_some_and(|uid| requested_by == Some(uid) || participants.contains(&uid))
+        }
+    }
 }
 
 /// Текст без ведущих и замыкающих пробелов.
