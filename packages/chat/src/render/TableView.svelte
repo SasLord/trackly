@@ -80,10 +80,11 @@
 </div>
 
 <style>
-  /* Пузырь не шире ленты: широкая таблица прокручивается внутри обёртки (D-14). */
+  /* Таблица занимает до всей ширины ленты; прокрутка вбок внутри обёртки — только когда таблица
+     шире ленты (D-14). */
   .wrap {
     min-width: 0;
-    max-width: min(760px, 100%);
+    max-width: 100%;
     margin: 4px 0;
     overflow-x: auto;
   }
@@ -107,7 +108,7 @@
     color: var(--lk-text);
     text-align: left;
     vertical-align: top;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
   }
 
   th {

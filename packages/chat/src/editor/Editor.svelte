@@ -795,7 +795,10 @@
     line-height: 20px;
     text-align: left;
     vertical-align: top;
-    overflow-wrap: anywhere;
+    /* Как в сообщении: слово рвётся, только если не помещается в ячейку. `word-break` снимает
+       унаследованный от .ProseMirror `break-word` — он сжимает столбец так же, как `anywhere`. */
+    overflow-wrap: break-word;
+    word-break: normal;
   }
 
   .host :global(.ProseMirror th) {
