@@ -1,13 +1,15 @@
 //! Одноразовый стенд «Нет доступа к переписке заявки» (фаза 55, план 10).
 //!
 //! Поднимает НАСТОЯЩИЙ `build_router` со встроенным `ui/dist` на 127.0.0.1 (HTTPS,
-//! самоподписанный сертификат) и временную БД с ВЫМЫШЛЕННЫМИ данными: менеджер,
-//! посторонний сотрудник, автор и открытая заявка с двумя сообщениями чата.
+//! самоподписанный сертификат) и временную БД с ВЫМЫШЛЕННЫМИ данными:
+//! администратор, менеджер, посторонний сотрудник, автор и открытая заявка с
+//! двумя сообщениями чата.
 //!
 //! Участников заявки приложение добавляет только само (при объединении ремонтных
 //! заявок) и никогда не удаляет — в интерфейсе такой операции нет. Поэтому стенд
 //! добавляет к роутеру ТОЛЬКО СВОИ адреса `/stand/participant/{add,remove,status}`;
-//! в приложении их нет.
+//! в приложении их нет. После изменения состава стенд шлёт `access_changed`
+//! тем же событием, каким обязан сообщать об этом сервер.
 //!
 //! Пароли - константы ниже: это засев временной БД, не секрет.
 //!
@@ -24,6 +26,7 @@ use axum::routing::get;
 use serde_json::{json, Value};
 
 use trackly_app::context::AppCtx;
+use trackly_app::dto::printer::WsEvent;
 use trackly_app::http::build_router;
 use trackly_app::server::rusqlite_session_store::RusqliteSessionStore;
 use trackly_app::server::{start_server_on_addr, tls};
@@ -34,6 +37,7 @@ mod im_support;
 use im_support::cookie;
 use im_support::http::post;
 
+const ADMIN: (&str, &str, &str) = ("uat_admin", "Образцов О.О.", "Stand-Admin-55");
 const MANAGER: (&str, &str, &str) = ("uat_manager", "Петров П.П.", "Stand-Manager-55");
 const EMPLOYEE: (&str, &str, &str) = ("uat_employee", "Сидорова А.А.", "Stand-Employee-55");
 const AUTHOR: (&str, &str, &str) = ("uat_author", "Иванов И.И.", "Stand-Author-55");
@@ -79,40 +83,48 @@ async fn set_participant(
     present: Option<bool>,
 ) -> String {
     let now = ctx.clock.unix_seconds();
-    let is_member = ctx
+    let (changed, members) = ctx
         .writer
         .execute(move |conn| {
+            let mut changed = 0;
             match present {
                 Some(true) => {
-                    conn.execute(
-                        "INSERT OR IGNORE INTO request_participants \
+                    changed = conn
+                        .execute(
+                            "INSERT OR IGNORE INTO request_participants \
                          (request_id, user_id, joined_at_utc) VALUES (?1, ?2, ?3)",
-                        [request_id, user_id, now],
-                    )
-                    .map_err(map_rusqlite)?;
+                            [request_id, user_id, now],
+                        )
+                        .map_err(map_rusqlite)?;
                 }
                 Some(false) => {
-                    conn.execute(
-                        "DELETE FROM request_participants \
+                    changed = conn
+                        .execute(
+                            "DELETE FROM request_participants \
                          WHERE request_id = ?1 AND user_id = ?2",
-                        [request_id, user_id],
-                    )
-                    .map_err(map_rusqlite)?;
+                            [request_id, user_id],
+                        )
+                        .map_err(map_rusqlite)?;
                 }
                 None => {}
             }
-            conn.query_row(
-                "SELECT COUNT(*) FROM request_participants \
-                 WHERE request_id = ?1 AND user_id = ?2",
-                [request_id, user_id],
-                |r| r.get::<_, i64>(0),
-            )
-            .map_err(map_rusqlite)
+            let members = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM request_participants \
+                     WHERE request_id = ?1 AND user_id = ?2",
+                    [request_id, user_id],
+                    |r| r.get::<_, i64>(0),
+                )
+                .map_err(map_rusqlite)?;
+            Ok((changed, members))
         })
         .await
-        .expect("participant")
-        > 0;
-    if is_member {
+        .expect("participant");
+    if changed > 0 {
+        // Без подписчиков отправка возвращает ошибку - это не сбой стенда.
+        let _ = ctx.ws_broadcast.send(WsEvent::AccessChanged { user_id });
+    }
+    if members > 0 {
         format!("Сотрудник uat_employee — участник заявки №{request_id}\n")
     } else {
         format!("Сотрудник uat_employee — НЕ участник заявки №{request_id}\n")
@@ -135,6 +147,7 @@ async fn stand_serves_chat_access() {
         .await
         .expect("AppCtx::build");
 
+    make_user(&ctx, ADMIN, "admin").await;
     let manager = make_user(&ctx, MANAGER, "manager").await;
     let employee = make_user(&ctx, EMPLOYEE, "employee").await;
     let author = make_user(&ctx, AUTHOR, "employee").await;
@@ -202,7 +215,7 @@ async fn stand_serves_chat_access() {
 
     let base = format!("https://127.0.0.1:{port}");
     println!("STAND READY: {base}/");
-    for (login, full, password) in [MANAGER, EMPLOYEE, AUTHOR] {
+    for (login, full, password) in [ADMIN, MANAGER, EMPLOYEE, AUTHOR] {
         println!("STAND LOGIN: {login} / {password}  ({full})");
     }
     println!("STAND REQUEST: №{request_id} (открытая, автор uat_author)");

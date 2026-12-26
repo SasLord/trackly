@@ -61,6 +61,55 @@ async fn desktop_bridge_hides_foreign_read_markers() {
     .expect("timeout");
 }
 
+/// Phase 55 (D-02/D-03): both access signals reach the desktop identity they
+/// concern, with the desktop lock off (system admin) and on (the single real
+/// admin).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn desktop_bridge_passes_access_signals() {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        let (ctx, _dir) = fixture::make_test_ctx().await;
+        let other = seed_user(&ctx, "ivanov", "Иванов И.И.", "employee").await;
+        let real_admin = seed_user(&ctx, "petrov", "Петров П.П.", "admin").await;
+        let system = ctx.auth.system_admin_identity().await.unwrap();
+        let system_id = system.user_id.expect("system admin has a user id");
+
+        for (lock, desktop_id) in [(false, system_id), (true, real_admin)] {
+            ctx.auth
+                .set_desktop_lock_enabled(lock, &system)
+                .await
+                .unwrap();
+            assert!(
+                desktop_event_visible(
+                    &ctx,
+                    &WsEvent::RequestRemoved {
+                        request_id: 1,
+                        requested_by_user_id: other,
+                        participant_user_ids: vec![],
+                    },
+                )
+                .await,
+                "request_removed, lock={lock}"
+            );
+            assert!(
+                desktop_event_visible(
+                    &ctx,
+                    &WsEvent::AccessChanged {
+                        user_id: desktop_id
+                    }
+                )
+                .await,
+                "own access_changed, lock={lock}"
+            );
+            assert!(
+                !desktop_event_visible(&ctx, &WsEvent::AccessChanged { user_id: other }).await,
+                "foreign access_changed, lock={lock}"
+            );
+        }
+    })
+    .await
+    .expect("timeout");
+}
+
 /// The gate must actually be wired: in `main.rs` the only `trackly-event`
 /// emit of the bridge sits behind `desktop_event_visible`.
 #[test]
