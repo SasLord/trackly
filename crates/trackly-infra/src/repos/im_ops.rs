@@ -14,7 +14,7 @@ use trackly_core::domain::im::{
 use trackly_core::domain::im_doc::has_table;
 use trackly_core::error::AppError;
 
-use super::im_access::access_on;
+use super::im_access::{access_on, ConvAccess};
 use super::im_sqlite::{ImConversationRow, ImMessageNew};
 use super::{SqliteAttachmentRepository, SqliteImRepository};
 use crate::error_conversions::map_rusqlite;
@@ -127,18 +127,13 @@ fn require_author_on(
     actor: i64,
     conv: i64,
 ) -> Result<ImConversationRow, AppError> {
-    let repo = SqliteImRepository;
-    let not_found = AppError::NotFound {
+    // Сначала доступ: чужая беседа отвечает как несуществующая, каким бы ни был вид.
+    let ConvAccess {
+        conv: row, member, ..
+    } = access_on(conn, conv, actor)?.ok_or(AppError::NotFound {
         entity: "conversation",
         id: conv,
-    };
-    let row = repo
-        .conversation_row_on(conn, conv)?
-        .ok_or(AppError::NotFound {
-            entity: "conversation",
-            id: conv,
-        })?;
-    let member = repo.member_row_on(conn, conv, actor)?.ok_or(not_found)?;
+    })?;
     // Вышедший знает о беседе, но прав Автора не имеет и вернуться сам не может (D-12).
     if member.left_at_utc.is_some() {
         return Err(AppError::Forbidden);
@@ -478,23 +473,16 @@ pub fn remove_member_on(
 
 /// Выход участника из комнаты.
 pub fn leave_on(conn: &Connection, user: i64, conv: i64, now: i64) -> Result<ImEffect, AppError> {
-    let repo = SqliteImRepository;
-    let row = repo
-        .conversation_row_on(conn, conv)?
-        .ok_or(AppError::NotFound {
-            entity: "conversation",
-            id: conv,
-        })?;
-    let active = repo
-        .member_row_on(conn, conv, user)?
-        .is_some_and(|m| m.left_at_utc.is_none());
-    if !active {
-        return Err(AppError::NotFound {
-            entity: "conversation",
-            id: conv,
-        });
+    let not_found = || AppError::NotFound {
+        entity: "conversation",
+        id: conv,
+    };
+    let access = access_on(conn, conv, user)?.ok_or_else(not_found)?;
+    // Вышедшему выходить неоткуда: прежний ответ NotFound.
+    if access.member.left_at_utc.is_some() {
+        return Err(not_found());
     }
-    match row.kind {
+    match access.conv.kind {
         ConversationKind::Room => {}
         ConversationKind::Dialog => {
             return Err(validation("conversationId", "Из диалога выйти нельзя"));

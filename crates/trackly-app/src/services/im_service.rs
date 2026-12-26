@@ -1939,14 +1939,30 @@ impl ImService {
             let conn = readers.acquire();
             im_ops::require_active_caller_on(&conn, user_id)?;
             let tx = conn.unchecked_transaction().map_err(map_rusqlite)?;
-            let m =
-                repo.member_row_on(&tx, conversation_id, user_id)?
-                    .ok_or(AppError::NotFound {
+            let access = require_access_on(
+                &tx,
+                conversation_id,
+                user_id,
+                "im_conversation",
+                conversation_id,
+            )?;
+            if access.member.left_at_utc.is_some() {
+                return Err(AppError::Forbidden);
+            }
+            match access.conv.kind {
+                ConversationKind::Dialog | ConversationKind::Room => {}
+                ConversationKind::Request => {
+                    return Err(validation(
+                        "conversationId",
+                        "Операция доступна только для комнат",
+                    ));
+                }
+                ConversationKind::Announcement => {
+                    return Err(AppError::NotFound {
                         entity: "im_conversation",
                         id: conversation_id,
-                    })?;
-            if m.left_at_utc.is_some() {
-                return Err(AppError::Forbidden);
+                    });
+                }
             }
             Ok(repo
                 .member_list_on(&tx, conversation_id)?
