@@ -5,15 +5,16 @@ use axum::http::StatusCode;
 use serde_json::{json, Value};
 
 use trackly_app::context::AppCtx;
+use trackly_app::dto::auth::UserPatch;
 use trackly_app::services::attachment_service::{Intent, ParentRef};
 use trackly_app::services::im_hub::ImSignal;
-use trackly_core::auth::Role;
+use trackly_core::auth::{Identity, Role};
 use trackly_core::domain::attachments::ParentKind;
 use trackly_infra::error_conversions::map_rusqlite;
 
 mod attachments_support;
 mod im_support;
-use im_support::http::post;
+use im_support::http::{post, set_joined};
 use im_support::{
     build_ctx, cookie, create_request_conversation, drain, ident, seed_everyone, seed_room,
     seed_user, system_messages,
@@ -766,4 +767,208 @@ async fn everyone_blocked_exited_user_stays_exited() {
     assert_eq!(state(&w, w.conv, w.b).await, before);
     sql(&w, "UPDATE users SET is_active = 1 WHERE id = ?1", w.b).await;
     assert_eq!(state(&w, w.conv, w.b).await, before);
+}
+
+// ---------------------------------------------------------------------------
+// 55.1-06: преемник Автора и ручная передача (D-07, D-18).
+// ---------------------------------------------------------------------------
+
+/// Действующий держатель роли Автора в строках комнаты.
+fn author_of(w: &World) -> i64 {
+    w.ctx
+        .readers
+        .acquire()
+        .query_row(
+            "SELECT user_id FROM im_members WHERE conversation_id = ?1 \
+             AND role = 'creator' AND left_at_utc IS NULL",
+            [w.conv],
+            |r| r.get(0),
+        )
+        .expect("автор")
+}
+
+async fn has_event(w: &World, code: &str) -> bool {
+    let n: i64 = w
+        .ctx
+        .readers
+        .acquire()
+        .query_row(
+            "SELECT COUNT(*) FROM im_messages WHERE conversation_id = ?1 AND kind = 'system' \
+             AND body_json LIKE '%\"' || ?2 || '\"%'",
+            rusqlite::params![w.conv, code],
+            |r| r.get(0),
+        )
+        .expect("count");
+    n > 0
+}
+
+async fn read_all(w: &World, ck: &str) {
+    let m = send(w, &w.ck_a, "ev-read", "открыть").await;
+    ok(
+        w,
+        "im_mark_read",
+        ck,
+        json!({ "conversationId": w.conv, "upToSeq": m["seq"] }),
+    )
+    .await;
+}
+
+/// id тех, кого `im_members_list` помечает преемником.
+async fn successors(w: &World, ck: &str) -> Vec<i64> {
+    ok(
+        w,
+        "im_members_list",
+        ck,
+        json!({ "conversationId": w.conv }),
+    )
+    .await
+    .as_array()
+    .expect("members")
+    .iter()
+    .filter(|m| m["isSuccessor"] == json!(true))
+    .map(|m| m["userId"].as_i64().expect("userId"))
+    .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn everyone_author_exit_prefers_the_one_who_opened_the_room() {
+    let w = world().await;
+    let ck_c = cookie(&w.ctx, w.c, Role::Employee).await;
+    set_joined(&w.ctx, w.conv, w.b, 1000).await;
+    set_joined(&w.ctx, w.conv, w.c, 2000).await;
+    // Пока комнату не открывал никто - минимум по дате входа.
+    assert_eq!(successors(&w, &w.ck_a).await, vec![w.b]);
+    read_all(&w, &ck_c).await;
+    assert_eq!(successors(&w, &w.ck_a).await, vec![w.c]);
+    assert_eq!(
+        successors(&w, &w.ck_b).await,
+        Vec::<i64>::new(),
+        "не Автору"
+    );
+
+    leave(&w, &w.ck_a).await;
+    assert_eq!(author_of(&w), w.c);
+    assert!(has_event(&w, "author_auto").await);
+    assert!(!has_event(&w, "member_left").await);
+
+    let back = come_back(&w, &w.ck_a).await;
+    assert_eq!(back["myRole"], json!("member"), "{back}");
+    assert_eq!(author_of(&w), w.c);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn everyone_successor_tie_break_skips_exited_and_ineligible() {
+    let w = world().await;
+    let d = seed_user(&w.ctx, "ev_d", "Орлов О.О.", "employee").await;
+    let e = seed_user(&w.ctx, "ev_e", "Волков В.В.", "employee").await;
+    for id in [w.b, w.c, d, e] {
+        set_joined(&w.ctx, w.conv, id, 1000).await;
+    }
+    set_joined(&w.ctx, w.conv, w.b, 10).await;
+    set_joined(&w.ctx, w.conv, w.c, 20).await;
+    exit_room(&w, w.b).await;
+    block(&w, w.c).await;
+    // Равные даты входа: минимум по user_id.
+    assert_eq!(successors(&w, &w.ck_a).await, vec![d.min(e)]);
+    leave(&w, &w.ck_a).await;
+    assert_eq!(author_of(&w), d.min(e));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn everyone_author_without_candidates_keeps_the_role() {
+    let w = world().await;
+    exit_room(&w, w.b).await;
+    exit_room(&w, w.c).await;
+    assert_eq!(successors(&w, &w.ck_a).await, Vec::<i64>::new());
+    leave(&w, &w.ck_a).await;
+    assert_eq!(author_of(&w), w.a);
+    assert!(!has_event(&w, "author_auto").await);
+    let back = come_back(&w, &w.ck_a).await;
+    assert_eq!(back["myRole"], json!("creator"), "{back}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn everyone_disabled_or_deleted_author_hands_the_role_without_freezing() {
+    for delete in [false, true] {
+        let w = world().await;
+        set_joined(&w.ctx, w.conv, w.b, 1000).await;
+        set_joined(&w.ctx, w.conv, w.c, 2000).await;
+        let version = w.ctx.auth.get_user_by_id(w.a).await.expect("user").version;
+        let admin = Identity {
+            user_id: None,
+            role: Role::Admin,
+        };
+        let mut rx = w.ctx.im_hub.subscribe(w.c);
+        if delete {
+            w.ctx
+                .auth
+                .delete_user(w.a, version, &admin)
+                .await
+                .expect("delete");
+        } else {
+            let patch = UserPatch {
+                full_name: None,
+                role: None,
+                email: None,
+                is_active: Some(false),
+                password: None,
+            };
+            w.ctx
+                .auth
+                .update_user(w.a, version, patch, &admin)
+                .await
+                .expect("disable");
+        }
+        assert_eq!(author_of(&w), w.b, "delete={delete}");
+        assert!(!state(&w, w.conv, w.a).await.2, "left_at_utc не ставится");
+        assert!(has_event(&w, "author_auto").await);
+        assert!(!has_event(&w, "member_disabled").await);
+        assert!(
+            drain(&mut rx).iter().any(|s| matches!(
+                s,
+                ImSignal::Changed { conversation_id, .. } if *conversation_id == w.conv
+            )),
+            "остальные не узнали о смене состава"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn everyone_transfer_refuses_exited_and_blocked() {
+    let w = world().await;
+    exit_room(&w, w.b).await;
+    block(&w, w.c).await;
+    for (id, want) in [(w.b, StatusCode::NOT_FOUND), (w.c, StatusCode::BAD_REQUEST)] {
+        let (st, r) = post(
+            &w.ctx,
+            "im_transfer_author",
+            &w.ck_a,
+            json!({ "conversationId": w.conv, "userId": id }),
+        )
+        .await;
+        assert_eq!(st, want, "{r}");
+    }
+    assert_eq!(author_of(&w), w.a);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn everyone_admin_assignment_returns_the_exited_without_member_line() {
+    let w = world().await;
+    let admin = seed_user(&w.ctx, "ev_adm", "Зайцев З.З.", "admin").await;
+    let ck = cookie(&w.ctx, admin, Role::Admin).await;
+    ok(&w, "chatmod_mode_set", &ck, json!({ "enabled": true })).await;
+    leave(&w, &w.ck_b).await;
+    send(&w, &w.ck_a, "ev-1001", "без него").await;
+    ok(
+        &w,
+        "chatmod_author_assign",
+        &ck,
+        json!({ "conversationId": w.conv, "authorUserId": w.b }),
+    )
+    .await;
+    assert_eq!(author_of(&w), w.b);
+    assert!(!state(&w, w.conv, w.b).await.1, "отметка выхода снята");
+    assert!(!has_event(&w, "member_added").await);
+    let conv = summary(&w, &w.ck_b).await.expect("снова в списке");
+    assert_eq!(conv["unreadCount"], json!(0), "{conv}");
 }
