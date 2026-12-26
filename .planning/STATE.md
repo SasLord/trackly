@@ -2,16 +2,15 @@
 gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
-status: ready_to_plan
-last_updated: 2026-12-26T18:59:06.027Z
-last_activity: 2026-12-27 -- Phase 55 complete (gap closure 55-11..55-14 + quick 261227-1st, UAT 4/4)
+status: planning
+last_updated: "2026-12-26T19:31:04.882Z"
+last_activity: 2026-12-27 -- Phase 55 complete
 progress:
-  total_phases: 10
+  total_phases: 14
   completed_phases: 3
   total_plans: 40
   completed_plans: 40
-  percent: 30
-stopped_at: Phase 55 complete (14/14) — ready to discuss Phase 56
+  percent: 21
 ---
 
 # Project State
@@ -21,15 +20,15 @@ stopped_at: Phase 55 complete (14/14) — ready to discuss Phase 56
 See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 
 **Core value:** Учёт устройств и картриджей с актами приёма-передачи и историей перемещений должен работать надёжно и быстро в режиме «одной кнопкой» — без обращения к Excel-таблицам, ручного присвоения номеров актов или потери истории при возврате на склад.
-**Current focus:** Phase 56 — чат заявок на модели чата
+**Current focus:** Phase 55.1 — комната для всех (вставлена 2026-12-27 перед 56 по просьбе пользователя)
 
 ## Current Position
 
-Phase: 56
+Phase: 55.1
 Plan: Not started
 Status: Ready to plan
 Last activity: 2026-12-27 -- Phase 55 complete
-Progress: [███░░░░░░░] 30% (веха v1.6: 3 из 10 фаз)
+Progress: [██░░░░░░░░] 21% (веха v1.6: 3 из 14 фаз)
 
 ### Phase 6 gap-closure decisions (2026-06-15)
 
@@ -638,6 +637,10 @@ Progress: [███░░░░░░░] 30% (веха v1.6: 3 из 10 фаз)
 - Phase 41.13 inserted after Phase 41.2: Принтеры: подключение к АРМ — членство в группе как источник «подключённости» + выбор USB-хоста; найдено пользователем на UAT 41.2 (URGENT)
 - Phase 45.1 inserted after Phase 45: Доставка обновлений Link и удобство «Компьютеров» (по UAT фазы 45) (URGENT)
 - v1.6 roadmap created (2026-12-25): фазы 53–62, 61 требование; после Фазы 56 ветки заявок (57–58) и объявлений (59–61) независимы; заявки в Link — в объёме всего Trackly (включая акты, печать и `ad_register`); аудитория «все» у объявлений динамическая; Фаза 60 требует UI-SPEC или прототип.
+- Phase 55.1 inserted after Phase 55: Комната для всех (URGENT)
+- Phase 55.2 inserted after Phase 55: Присутствие и набор сообщения (URGENT)
+- Phase 55.3 inserted after Phase 55: Аватарки пользователей (URGENT)
+- Phase 61.1 inserted after Phase 61: Подключение Link по адресу сервера (URGENT)
 
 ### Decisions
 
