@@ -182,7 +182,9 @@ fn is_im(kind: ParentKind) -> bool {
 /// у беседы заявки и объявления - `NotFound` пути, чтобы ответ не выдавал, что она есть.
 fn no_access(kind: ConversationKind, missing: AppError) -> AppError {
     match kind {
-        ConversationKind::Dialog | ConversationKind::Room => AppError::Forbidden,
+        ConversationKind::Dialog | ConversationKind::Room | ConversationKind::Everyone => {
+            AppError::Forbidden
+        }
         ConversationKind::Request | ConversationKind::Announcement => missing,
     }
 }
@@ -219,8 +221,15 @@ fn authorize_im(
             if access.member.left_at_utc.is_some() || access.conv.archived_at_utc.is_some() {
                 return Err(AppError::Forbidden);
             }
-            // Закрытая заявка: черновика нет ни на чтение, ни на запись.
-            if matches!(access.conv.kind, ConversationKind::Request) && !access.can_write {
+            // Закрытая заявка и выход из комнаты «для всех»: черновика нет ни на
+            // чтение, ни на запись.
+            let needs_write = match access.conv.kind {
+                ConversationKind::Request | ConversationKind::Everyone => true,
+                ConversationKind::Dialog
+                | ConversationKind::Room
+                | ConversationKind::Announcement => false,
+            };
+            if needs_write && !access.can_write {
                 return Err(AppError::Forbidden);
             }
             match intent {

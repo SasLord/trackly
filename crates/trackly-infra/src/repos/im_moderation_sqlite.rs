@@ -273,7 +273,8 @@ impl SqliteImModerationRepository {
                 ConversationKind::Dialog => dialogs.push(id),
                 ConversationKind::Room
                 | ConversationKind::Request
-                | ConversationKind::Announcement => {
+                | ConversationKind::Announcement
+                | ConversationKind::Everyone => {
                     out.insert(id, title.unwrap_or_default());
                 }
             }

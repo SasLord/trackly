@@ -14,7 +14,7 @@ use trackly_core::domain::im::{
 use trackly_core::domain::im_doc::has_table;
 use trackly_core::error::AppError;
 
-use super::im_access::{access_on, ConvAccess};
+use super::im_access::{access_on, is_eligible_user_on, recipients_on, ConvAccess};
 use super::im_sqlite::{ImConversationRow, ImMessageNew};
 use super::{SqliteAttachmentRepository, SqliteImRepository};
 use crate::error_conversions::map_rusqlite;
@@ -38,18 +38,6 @@ fn validation(field: &str, message: &str) -> AppError {
 
 fn user_not_found(id: i64) -> AppError {
     AppError::NotFound { entity: "user", id }
-}
-
-fn is_eligible_user_on(conn: &Connection, id: i64) -> Result<bool, AppError> {
-    let n: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM users WHERE id = ?1 AND is_active = 1 \
-             AND deleted_at_utc IS NULL AND is_system = 0",
-            [id],
-            |r| r.get(0),
-        )
-        .map_err(map_rusqlite)?;
-    Ok(n > 0)
 }
 
 /// Эшелон 2 защиты CR-01: вызывающий должен быть активным и не удалённым
@@ -116,8 +104,31 @@ fn effect_on(conn: &Connection, conv: i64) -> Result<ImEffect, AppError> {
     Ok(ImEffect {
         conversation_id: conv,
         rev: repo.last_seq_on(conn, conv)?,
-        recipients: repo.active_member_ids_on(conn, conv)?,
+        recipients: recipients_on(conn, conv)?,
     })
+}
+
+/// D-06, D-07: состав комнаты «для всех» вычисляется и вручную не меняется. Отказ
+/// одинаков для Автора и любого другого, поэтому стоит до проверки роли; кто не имеет
+/// доступа, отсеивается дальше, в [`require_author_on`].
+fn reject_fixed_roster_on(conn: &Connection, actor: i64, conv: i64) -> Result<(), AppError> {
+    let Some(access) = access_on(conn, conv, actor)? else {
+        return Ok(());
+    };
+    match access.conv.kind {
+        ConversationKind::Everyone => Err(fixed_roster()),
+        ConversationKind::Dialog
+        | ConversationKind::Room
+        | ConversationKind::Request
+        | ConversationKind::Announcement => Ok(()),
+    }
+}
+
+fn fixed_roster() -> AppError {
+    validation(
+        "conversationId",
+        "Состав комнаты для всех не меняется вручную",
+    )
 }
 
 /// Беседа-комната, где `actor` — действующий Автор; иначе NotFound (чужая
@@ -135,11 +146,11 @@ fn require_author_on(
         id: conv,
     })?;
     // Вышедший знает о беседе, но прав Автора не имеет и вернуться сам не может (D-12).
-    if member.left_at_utc.is_some() {
+    if member.left_at_utc.is_some() || member.hidden_at_utc.is_some() {
         return Err(AppError::Forbidden);
     }
     match row.kind {
-        ConversationKind::Room => {}
+        ConversationKind::Room | ConversationKind::Everyone => {}
         ConversationKind::Dialog | ConversationKind::Request => {
             return Err(validation(
                 "conversationId",
@@ -347,6 +358,7 @@ pub fn add_members_on(
     now: i64,
 ) -> Result<Option<ImEffect>, AppError> {
     let repo = SqliteImRepository;
+    reject_fixed_roster_on(conn, actor, conv)?;
     require_author_on(conn, actor, conv)?;
     let mut ids: Vec<i64> = Vec::new();
     for &id in user_ids {
@@ -426,7 +438,11 @@ pub fn archive_if_empty_on(
     };
     match row.kind {
         ConversationKind::Room => {}
-        ConversationKind::Dialog | ConversationKind::Request | ConversationKind::Announcement => {
+        ConversationKind::Dialog
+        | ConversationKind::Request
+        | ConversationKind::Announcement
+        // Состав вычисляется: комната «для всех» не пустеет и сама не архивируется.
+        | ConversationKind::Everyone => {
             return Ok(None);
         }
     }
@@ -450,6 +466,7 @@ pub fn remove_member_on(
     now: i64,
 ) -> Result<ImEffect, AppError> {
     let repo = SqliteImRepository;
+    reject_fixed_roster_on(conn, actor, conv)?;
     require_author_on(conn, actor, conv)?;
     if target == actor {
         return Err(validation("userId", "Нельзя исключить самого себя"));
@@ -499,6 +516,10 @@ pub fn leave_on(conn: &Connection, user: i64, conv: i64, now: i64) -> Result<ImE
                 id: conv,
             });
         }
+        // Временный отказ: выход из комнаты «для всех» добавляет план 55.1-06.
+        ConversationKind::Everyone => {
+            return Err(validation("conversationId", "Из этой комнаты выйти нельзя"));
+        }
     }
     depart_on(conn, conv, user, ImSystemEvent::MemberLeft, Some(user), now)?;
     effect_on(conn, conv)
@@ -519,7 +540,7 @@ fn room_row_on(conn: &Connection, conv: i64) -> Result<ImConversationRow, AppErr
             id: conv,
         })?;
     match row.kind {
-        ConversationKind::Room => Ok(row),
+        ConversationKind::Room | ConversationKind::Everyone => Ok(row),
         ConversationKind::Dialog => Err(validation(
             "conversationId",
             "Операция доступна только для комнат",
@@ -727,9 +748,10 @@ pub fn dialog_effects_of_user_on(
     for (conv, _member) in repo.conversations_of_user_on(conn, user_id)? {
         match conv.kind {
             ConversationKind::Dialog => {}
-            ConversationKind::Room | ConversationKind::Request | ConversationKind::Announcement => {
-                continue
-            }
+            ConversationKind::Room
+            | ConversationKind::Request
+            | ConversationKind::Announcement
+            | ConversationKind::Everyone => continue,
         }
         let Some((peer_id, _name, _active)) = repo.dialog_peer_on(conn, conv.id, user_id)? else {
             continue;
@@ -776,7 +798,7 @@ pub fn advance_read_on(
         return Ok(false);
     };
     let advanced = match row.kind {
-        ConversationKind::Dialog | ConversationKind::Room => {
+        ConversationKind::Dialog | ConversationKind::Room | ConversationKind::Everyone => {
             advance_member_read_on(conn, conv, user, up_to, now)?
         }
         ConversationKind::Request => advance_reader_state_on(conn, conv, user, up_to, now)?,
@@ -1261,12 +1283,13 @@ pub fn mute_set_on(
         .conversation_row_on(conn, conversation_id)?
         .map(|c| c.kind);
     let n = match kind {
-        Some(ConversationKind::Dialog | ConversationKind::Room) => conn
-            .execute(
+        Some(ConversationKind::Dialog | ConversationKind::Room | ConversationKind::Everyone) => {
+            conn.execute(
                 "UPDATE im_members SET muted = ?3 WHERE conversation_id = ?1 AND user_id = ?2",
                 params![conversation_id, user, i64::from(muted)],
             )
-            .map_err(map_rusqlite)?,
+            .map_err(map_rusqlite)?
+        }
         Some(ConversationKind::Request) => {
             if access_on(conn, conversation_id, user)?.is_some() {
                 conn.execute(
@@ -2083,9 +2106,27 @@ pub fn mention_unread_record_on(
     author_user_id: Option<i64>,
     added: &[i64],
 ) -> Result<usize, AppError> {
+    // У комнаты «для всех» строка участника членства не означает: пишем только
+    // тем, кому доставляются события.
+    let allowed = match SqliteImRepository
+        .conversation_row_on(conn, conversation_id)?
+        .map(|c| c.kind)
+    {
+        Some(ConversationKind::Everyone) => Some(recipients_on(conn, conversation_id)?),
+        Some(
+            ConversationKind::Dialog
+            | ConversationKind::Room
+            | ConversationKind::Request
+            | ConversationKind::Announcement,
+        )
+        | None => None,
+    };
     let mut n = 0;
     for uid in added {
         if *uid <= 0 || Some(*uid) == author_user_id {
+            continue;
+        }
+        if allowed.as_ref().is_some_and(|a| !a.contains(uid)) {
             continue;
         }
         n += conn

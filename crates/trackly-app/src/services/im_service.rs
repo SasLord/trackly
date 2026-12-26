@@ -408,7 +408,10 @@ fn conv_extras_on(
         (ConversationKind::Dialog, Some(p)) => repo.member_last_read_on(conn, conv.id, p.0)?,
         (ConversationKind::Dialog, None)
         | (
-            ConversationKind::Room | ConversationKind::Request | ConversationKind::Announcement,
+            ConversationKind::Room
+            | ConversationKind::Request
+            | ConversationKind::Announcement
+            | ConversationKind::Everyone,
             _,
         ) => None,
     };
@@ -417,7 +420,9 @@ fn conv_extras_on(
         ConversationKind::Room
         | ConversationKind::Dialog
         | ConversationKind::Request
-        | ConversationKind::Announcement => Vec::new(),
+        | ConversationKind::Announcement
+        // Состав вычисляется: имён для мозаики у вида нет.
+        | ConversationKind::Everyone => Vec::new(),
     };
     let last_author_name = match last {
         Some(r) if r.kind == "text" => match r.author_user_id {
@@ -522,12 +527,21 @@ fn build_conversation_dto(
 ) -> ImConversationDto {
     let is_dialog = match conv.kind {
         ConversationKind::Dialog => true,
-        ConversationKind::Room | ConversationKind::Request | ConversationKind::Announcement => {
-            false
-        }
+        ConversationKind::Room
+        | ConversationKind::Request
+        | ConversationKind::Announcement
+        | ConversationKind::Everyone => false,
+    };
+    // У комнаты «для всех» выход - `hidden_at_utc`: `left_at_utc` там не ставится.
+    let left_at = match conv.kind {
+        ConversationKind::Everyone => m.hidden_at_utc,
+        ConversationKind::Dialog
+        | ConversationKind::Room
+        | ConversationKind::Request
+        | ConversationKind::Announcement => m.left_at_utc,
     };
     let reason = read_only_reason(
-        m.left_at_utc,
+        left_at,
         conv.archived_at_utc,
         is_dialog,
         peer.is_none_or(|p| p.2),
@@ -727,9 +741,18 @@ fn resolve_mentions_on(
                 }
             }
             MentionKind::User(uid) => {
-                let ok = repo
-                    .member_row_on(conn, conv.id, uid)?
-                    .is_some_and(|mm| mm.left_at_utc.is_none());
+                let ok = match conv.kind {
+                    // Состав вычисляется: строка участника членства не означает.
+                    ConversationKind::Everyone => {
+                        im_access::recipients_on(conn, conv.id)?.contains(&uid)
+                    }
+                    ConversationKind::Dialog
+                    | ConversationKind::Room
+                    | ConversationKind::Request
+                    | ConversationKind::Announcement => repo
+                        .member_row_on(conn, conv.id, uid)?
+                        .is_some_and(|mm| mm.left_at_utc.is_none()),
+                };
                 if !ok {
                     return Err(validation("doc", "упомянут не участник беседы"));
                 }
@@ -781,9 +804,10 @@ fn dialog_peer_of_on(
 ) -> Result<Option<(i64, String, bool)>, AppError> {
     match conv.kind {
         ConversationKind::Dialog => repo.dialog_peer_on(conn, conv.id, user_id),
-        ConversationKind::Room | ConversationKind::Request | ConversationKind::Announcement => {
-            Ok(None)
-        }
+        ConversationKind::Room
+        | ConversationKind::Request
+        | ConversationKind::Announcement
+        | ConversationKind::Everyone => Ok(None),
     }
 }
 
@@ -1502,7 +1526,7 @@ impl ImService {
                 // Политика вида раньше права записи.
                 match access.conv.kind {
                     ConversationKind::Dialog => {}
-                    ConversationKind::Room => {
+                    ConversationKind::Room | ConversationKind::Everyone => {
                         if access.member.role != "creator" && !caller_is_admin {
                             return Err(AppError::Forbidden);
                         }
@@ -1946,11 +1970,11 @@ impl ImService {
                 "im_conversation",
                 conversation_id,
             )?;
-            if access.member.left_at_utc.is_some() {
+            if access.member.left_at_utc.is_some() || access.member.hidden_at_utc.is_some() {
                 return Err(AppError::Forbidden);
             }
             match access.conv.kind {
-                ConversationKind::Dialog | ConversationKind::Room => {}
+                ConversationKind::Dialog | ConversationKind::Room | ConversationKind::Everyone => {}
                 ConversationKind::Request => {
                     return Err(validation(
                         "conversationId",
@@ -2069,7 +2093,7 @@ impl ImService {
                         }
                     }
                 }
-                ConversationKind::Room => {
+                ConversationKind::Room | ConversationKind::Everyone => {
                     if let Some(until) = frozen_at {
                         let mut items: Vec<ImInfoReaderDto> = repo
                             .message_readers_until_on(
@@ -2205,7 +2229,8 @@ impl ImService {
                             .map(|(_, name, _)| name),
                         ConversationKind::Room
                         | ConversationKind::Request
-                        | ConversationKind::Announcement => c.title,
+                        | ConversationKind::Announcement
+                        | ConversationKind::Everyone => c.title,
                     },
                     None => None,
                 };
@@ -2442,6 +2467,13 @@ impl ImService {
                     ConversationKind::Dialog | ConversationKind::Room => {}
                     ConversationKind::Request | ConversationKind::Announcement => {
                         return Err(AppError::Forbidden);
+                    }
+                    // D-05: из списка эту комнату убирает выход, а не «Убрать из списка».
+                    ConversationKind::Everyone => {
+                        return Err(validation(
+                            "conversationId",
+                            "Состав комнаты для всех не меняется вручную",
+                        ));
                     }
                 }
                 if access.member.left_at_utc.is_none() {
@@ -2860,7 +2892,8 @@ impl ImService {
                                 }
                                 ConversationKind::Room
                                 | ConversationKind::Request
-                                | ConversationKind::Announcement => continue,
+                                | ConversationKind::Announcement
+                                | ConversationKind::Everyone => continue,
                             },
                             Some(c) => {
                                 let n = repo.count_after_rev_on(&tx, conv.id, c, &w)?;

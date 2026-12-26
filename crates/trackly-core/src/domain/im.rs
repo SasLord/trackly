@@ -62,18 +62,27 @@ pub fn clamp_page_limit(limit: Option<i64>) -> i64 {
 /// Значения `false` для `Request` - допущение A1: закреп, пересылка, упоминания,
 /// список/sync, поиск и модерация включаются Фазой 56 (подтверждается на UAT).
 /// `Announcement` закрыт во всех политиках до Фазы 59 (D-07).
+///
+/// `Everyone` (55.1) - комната «для всех»: состав не хранится списком, а вычисляется
+/// по `users`, поэтому `has_members = false`; остальное поведение как у комнаты.
 #[derive(Debug, Clone, Copy)]
 pub enum ConversationKind {
     Dialog,
     Room,
     Request,
     Announcement,
+    Everyone,
 }
 
 impl ConversationKind {
     /// Все виды беседы.
-    pub const ALL: [ConversationKind; 4] =
-        [Self::Dialog, Self::Room, Self::Request, Self::Announcement];
+    pub const ALL: [ConversationKind; 5] = [
+        Self::Dialog,
+        Self::Room,
+        Self::Request,
+        Self::Announcement,
+        Self::Everyone,
+    ];
 
     /// Значение колонки `kind`.
     pub fn as_str(self) -> &'static str {
@@ -82,6 +91,7 @@ impl ConversationKind {
             Self::Room => "room",
             Self::Request => "request",
             Self::Announcement => "announcement",
+            Self::Everyone => "everyone",
         }
     }
 
@@ -92,6 +102,7 @@ impl ConversationKind {
             "room" => Some(Self::Room),
             "request" => Some(Self::Request),
             "announcement" => Some(Self::Announcement),
+            "everyone" => Some(Self::Everyone),
             _ => None,
         }
     }
@@ -103,6 +114,7 @@ impl ConversationKind {
             Self::Room => true,
             Self::Request => false,
             Self::Announcement => false,
+            Self::Everyone => true,
         }
     }
 
@@ -113,6 +125,7 @@ impl ConversationKind {
             Self::Room => true,
             Self::Request => false,
             Self::Announcement => false,
+            Self::Everyone => true,
         }
     }
 
@@ -123,6 +136,7 @@ impl ConversationKind {
             Self::Room => true,
             Self::Request => false,
             Self::Announcement => false,
+            Self::Everyone => false,
         }
     }
 
@@ -133,6 +147,7 @@ impl ConversationKind {
             Self::Room => true,
             Self::Request => false,
             Self::Announcement => false,
+            Self::Everyone => true,
         }
     }
 
@@ -143,6 +158,7 @@ impl ConversationKind {
             Self::Room => true,
             Self::Request => false,
             Self::Announcement => false,
+            Self::Everyone => true,
         }
     }
 
@@ -153,6 +169,7 @@ impl ConversationKind {
             Self::Room => true,
             Self::Request => false,
             Self::Announcement => false,
+            Self::Everyone => true,
         }
     }
 }
@@ -290,6 +307,10 @@ pub enum ImSystemEvent {
     AuthorAssignedByAdmin,
     /// Комната возвращена из архива (Phase 52, D-16).
     RoomUnarchived,
+    /// Создана комната «для всех» (55.1).
+    RoomCreatedEveryone,
+    /// Обычная комната открыта для всех (55.1, D-04).
+    RoomOpenedToAll,
 }
 
 impl ImSystemEvent {
@@ -306,6 +327,8 @@ impl ImSystemEvent {
             Self::MessagePinned => "message_pinned",
             Self::AuthorAssignedByAdmin => "author_assigned_by_admin",
             Self::RoomUnarchived => "room_unarchived",
+            Self::RoomCreatedEveryone => "room_created_everyone",
+            Self::RoomOpenedToAll => "room_opened_to_all",
         }
     }
 }
@@ -324,6 +347,12 @@ pub fn system_text(event: ImSystemEvent, title: &str, name: &str) -> String {
         ImSystemEvent::MessagePinned => format!("Закреплено сообщение: {name}"),
         ImSystemEvent::AuthorAssignedByAdmin => format!("Администратор назначил Автора: {name}"),
         ImSystemEvent::RoomUnarchived => "Комната возвращена из архива".to_string(),
+        ImSystemEvent::RoomCreatedEveryone => {
+            format!("Комната «{title}» создана для всех сотрудников · Автор: {name}")
+        }
+        ImSystemEvent::RoomOpenedToAll => {
+            format!("Комната открыта для всех сотрудников · {name}")
+        }
     }
 }
 
@@ -778,6 +807,23 @@ mod tests {
     }
 
     #[test]
+    fn system_text_everyone_events() {
+        assert_eq!(
+            system_text(ImSystemEvent::RoomCreatedEveryone, "Общая", "Иванов И.И."),
+            "Комната «Общая» создана для всех сотрудников · Автор: Иванов И.И."
+        );
+        assert_eq!(
+            system_text(ImSystemEvent::RoomOpenedToAll, "Общая", "Иванов И.И."),
+            "Комната открыта для всех сотрудников · Иванов И.И."
+        );
+        assert_eq!(
+            ImSystemEvent::RoomCreatedEveryone.code(),
+            "room_created_everyone"
+        );
+        assert_eq!(ImSystemEvent::RoomOpenedToAll.code(), "room_opened_to_all");
+    }
+
+    #[test]
     fn system_text_d06() {
         use ImSystemEvent::*;
         assert_eq!(
@@ -863,7 +909,10 @@ mod tests {
             assert_eq!(parsed.as_str(), k.as_str());
         }
         let names = super::ConversationKind::ALL.map(super::ConversationKind::as_str);
-        assert_eq!(names, ["dialog", "room", "request", "announcement"]);
+        assert_eq!(
+            names,
+            ["dialog", "room", "request", "announcement", "everyone"]
+        );
         assert!(super::ConversationKind::parse("").is_none());
         assert!(super::ConversationKind::parse("Room").is_none());
     }
@@ -872,9 +921,12 @@ mod tests {
     fn conversation_kind_policies() {
         use super::ConversationKind as Kind;
         for k in Kind::ALL {
+            // is_listed, is_moderated, has_members, allows_forward,
+            // allows_personal_pin, allows_mentions.
             let expected = match k {
-                Kind::Dialog | Kind::Room => true,
-                Kind::Request | Kind::Announcement => false,
+                Kind::Dialog | Kind::Room => [true; 6],
+                Kind::Request | Kind::Announcement => [false; 6],
+                Kind::Everyone => [true, true, false, true, true, true],
             };
             let actual = [
                 k.is_listed(),
@@ -884,7 +936,7 @@ mod tests {
                 k.allows_personal_pin(),
                 k.allows_mentions(),
             ];
-            assert_eq!(actual, [expected; 6], "{}", k.as_str());
+            assert_eq!(actual, expected, "{}", k.as_str());
         }
     }
 }

@@ -65,6 +65,95 @@ fn request_parent_on(
     }))
 }
 
+/// D-03: кто входит во «всех» - активный, не удалённый, не системный; роль не важна.
+/// Единственный Rust-источник этого условия.
+const ELIGIBLE_SQL: &str = "is_active = 1 AND deleted_at_utc IS NULL AND is_system = 0";
+
+/// Входит ли учётная запись во «всех» (D-03).
+pub fn is_eligible_user_on(conn: &Connection, id: i64) -> Result<bool, AppError> {
+    let n: i64 = conn
+        .query_row(
+            &format!("SELECT COUNT(*) FROM users WHERE id = ?1 AND {ELIGIBLE_SQL}"),
+            [id],
+            |r| r.get(0),
+        )
+        .map_err(map_rusqlite)?;
+    Ok(n > 0)
+}
+
+/// Все годные учётные записи по возрастанию id (D-03).
+pub fn eligible_user_ids_on(conn: &Connection) -> Result<Vec<i64>, AppError> {
+    let mut st = conn
+        .prepare(&format!(
+            "SELECT id FROM users WHERE {ELIGIBLE_SQL} ORDER BY id"
+        ))
+        .map_err(map_rusqlite)?;
+    let rows = st.query_map([], |r| r.get(0)).map_err(map_rusqlite)?;
+    rows.collect::<Result<Vec<i64>, _>>().map_err(map_rusqlite)
+}
+
+/// Число годных учётных записей (подпись «Для всех · N», Фаза 59).
+pub fn eligible_user_count_on(conn: &Connection) -> Result<i64, AppError> {
+    conn.query_row(
+        &format!("SELECT COUNT(*) FROM users WHERE {ELIGIBLE_SQL}"),
+        [],
+        |r| r.get(0),
+    )
+    .map_err(map_rusqlite)
+}
+
+/// Комната «для всех»: доступ даёт только годность по `users`, строка `im_members` -
+/// личное состояние (курсор, заглушение, роль Автора, выход). Вышедший
+/// (`hidden_at_utc`) сохраняет доступ на чтение, но не пишет (D-05).
+fn everyone_access_on(
+    conn: &Connection,
+    conv: ImConversationRow,
+    user_id: i64,
+) -> Result<Option<ConvAccess>, AppError> {
+    if !is_eligible_user_on(conn, user_id)? {
+        return Ok(None);
+    }
+    let member = match SqliteImRepository.member_row_on(conn, conv.id, user_id)? {
+        // Окно не замораживается: история видна целиком всем годным.
+        Some(row) => ImMemberRow {
+            left_at_utc: None,
+            left_seq: None,
+            visible_from_seq: 0,
+            ..row
+        },
+        None => ImMemberRow {
+            role: "member".to_string(),
+            left_at_utc: None,
+            left_seq: None,
+            visible_from_seq: 0,
+            last_read_seq: conv.last_seq,
+            muted: false,
+            hidden_at_utc: None,
+        },
+    };
+    let can_write = member.hidden_at_utc.is_none() && conv.archived_at_utc.is_none();
+    Ok(Some(ConvAccess {
+        conv,
+        member,
+        can_write,
+    }))
+}
+
+/// Все годные, кроме вышедших.
+fn everyone_recipients_on(conn: &Connection, conversation_id: i64) -> Result<Vec<i64>, AppError> {
+    let mut st = conn
+        .prepare(&format!(
+            "SELECT id FROM users WHERE {ELIGIBLE_SQL} AND id NOT IN \
+             (SELECT user_id FROM im_members WHERE conversation_id = ?1 \
+              AND hidden_at_utc IS NOT NULL) ORDER BY id"
+        ))
+        .map_err(map_rusqlite)?;
+    let rows = st
+        .query_map([conversation_id], |r| r.get(0))
+        .map_err(map_rusqlite)?;
+    rows.collect::<Result<Vec<i64>, _>>().map_err(map_rusqlite)
+}
+
 /// Роль действующей учётной записи из БД, а не из сессии (D-02).
 fn active_role_on(conn: &Connection, user_id: i64) -> Result<Option<Role>, AppError> {
     let role: Option<String> = conn
@@ -134,6 +223,7 @@ pub fn access_on(
         ConversationKind::Room => false,
         ConversationKind::Request => return request_access_on(conn, conv, user_id),
         ConversationKind::Announcement => return Ok(None),
+        ConversationKind::Everyone => return everyone_access_on(conn, conv, user_id),
     };
     let Some(member) = repo.member_row_on(conn, conversation_id, user_id)? else {
         return Ok(None);
@@ -174,6 +264,7 @@ fn request_access_on(
             visible_from_seq: 0,
             last_read_seq,
             muted,
+            hidden_at_utc: None,
         },
         can_write: can_post_status(&parent.status),
         conv,
@@ -192,6 +283,7 @@ pub fn recipients_on(conn: &Connection, conversation_id: i64) -> Result<Vec<i64>
         }
         ConversationKind::Request => request_recipients_on(conn, conv.request_id),
         ConversationKind::Announcement => Ok(Vec::new()),
+        ConversationKind::Everyone => everyone_recipients_on(conn, conversation_id),
     }
 }
 
