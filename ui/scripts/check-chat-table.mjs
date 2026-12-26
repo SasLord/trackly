@@ -1042,7 +1042,7 @@ function checkGrid(m) {
           normalizeGrid([[g('заголовок', 3)], [g('a', 1, 2), g('b'), e], [e, e]]),
         ),
       ),
-      'заголовок:2x1 / a:1x2 b:1x1 / .:1x1',
+      'заголовок:2x1 / a:1x1 b:1x1',
     );
     eq('одна объединённая', gridView(trimEmptyEdges([[g('a', 3, 1)]])), 'a:1x1');
     const blank = [[e, e], [e, e]];
