@@ -128,7 +128,7 @@
 | 39–41.13 | v1.4 | 443/443 | Complete | 2026-11-25 (см. архив) |
 | 42–52 | v1.5 | 299/299 | Complete | 2026-12-25 (см. архив) |
 | 53. Долг v1.5 и спайк окна | v1.6 | 12/12 | Complete (human_needed) | 2026-12-26 |
-| 54. Таблицы в редакторе | v1.6 | 8/14 | In Progress|  |
+| 54. Таблицы в редакторе | v1.6 | 9/14 | In Progress|  |
 | 55. Виды бесед и единый доступ | v1.6 | 0/TBD | Not started | - |
 | 56. Чат заявок на модели чата | v1.6 | 0/TBD | Not started | - |
 | 57. Заявки в Link: подача и переписка | v1.6 | 0/TBD | Not started | - |
@@ -257,7 +257,7 @@ Plans:
 
 **Wave 4** *(blocked on Wave 3 completion)*
 
-- [ ] 54-07-PLAN.md — Enter/Ctrl+Enter и вид таблицы в поле (волна 4)
+- [x] 54-07-PLAN.md — Enter/Ctrl+Enter и вид таблицы в поле (волна 4)
 - [ ] 54-08-PLAN.md — Кнопка «Таблица» и сетка выбора размера (волна 4)
 
 **Wave 5** *(blocked on Wave 4 completion)*
