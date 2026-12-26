@@ -2042,6 +2042,38 @@ impl ImService {
         Ok(dto)
     }
 
+    /// «Открыть для всех» (55.1, D-04): Автор комнаты или участник-администратор.
+    pub async fn room_open_to_all(
+        &self,
+        caller: &Identity,
+        conversation_id: i64,
+    ) -> Result<ImConversationDto, AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let now = self.clock.unix_seconds();
+        let caller_is_admin = caller.role == Role::Admin;
+        let (dto, effect) = self
+            .writer
+            .execute(move |conn| {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                im_ops::require_active_caller_on(&tx, user_id)?;
+                let effect = im_ops::open_room_to_all_on(
+                    &tx,
+                    user_id,
+                    conversation_id,
+                    now,
+                    caller_is_admin,
+                )?;
+                let dto = conversation_dto_on(&tx, user_id, conversation_id)?;
+                tx.commit().map_err(map_rusqlite)?;
+                Ok((dto, effect))
+            })
+            .await?;
+        self.publish_effect(&effect);
+        Ok(dto)
+    }
+
     /// Выход из комнаты (любой участник); ответ — сводка уже вышедшего (read-only).
     pub async fn leave(
         &self,

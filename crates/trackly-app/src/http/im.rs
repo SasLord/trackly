@@ -140,6 +140,17 @@ pub async fn handler_room_return(
     Ok(Json(ctx.im.room_return(&who, p.conversation_id).await?))
 }
 
+pub async fn handler_room_open_to_all(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<ImConversationRefDto>,
+) -> Result<Json<ImConversationDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    Ok(Json(
+        ctx.im.room_open_to_all(&who, p.conversation_id).await?,
+    ))
+}
+
 pub async fn handler_transfer_author(
     State(ctx): State<AppCtx>,
     session: Session,
@@ -371,6 +382,10 @@ pub fn router() -> Router<AppCtx> {
         .route("/api/v1/im_member_remove", post(handler_member_remove))
         .route("/api/v1/im_leave", post(handler_leave))
         .route("/api/v1/im_room_return", post(handler_room_return))
+        .route(
+            "/api/v1/im_room_open_to_all",
+            post(handler_room_open_to_all),
+        )
         .route("/api/v1/im_transfer_author", post(handler_transfer_author))
         .route("/api/v1/im_members_list", post(handler_members_list))
         .route("/api/v1/im_pin", post(handler_pin))

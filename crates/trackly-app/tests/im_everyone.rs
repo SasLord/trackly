@@ -1112,7 +1112,11 @@ async fn everyone_open_gives_history_without_notice_or_unread() {
         )),
         "получившему доступ не ушёл сигнал"
     );
-    let last = one(&w, "SELECT last_seq FROM im_conversations WHERE id = ?1", room);
+    let last = one(
+        &w,
+        "SELECT last_seq FROM im_conversations WHERE id = ?1",
+        room,
+    );
     assert_eq!(
         system_messages(&w.ctx, room)
             .await

@@ -685,6 +685,146 @@ pub fn return_to_room_on(conn: &Connection, user: i64, conv: i64) -> Result<bool
     Ok(true)
 }
 
+/// «Открыть для всех» (55.1, D-04) Автором или участником-администратором. Доступ
+/// проверяется раньше прав (чужая беседа - NotFound), обратного перехода нет.
+pub fn open_room_to_all_on(
+    conn: &Connection,
+    actor: i64,
+    conv: i64,
+    now: i64,
+    actor_is_admin: bool,
+) -> Result<ImEffect, AppError> {
+    let access = access_on(conn, conv, actor)?.ok_or(AppError::NotFound {
+        entity: "conversation",
+        id: conv,
+    })?;
+    if access.member.left_at_utc.is_some() || access.member.hidden_at_utc.is_some() {
+        return Err(AppError::Forbidden);
+    }
+    match access.conv.kind {
+        ConversationKind::Room => {}
+        ConversationKind::Everyone => {
+            return Err(room_state_conflict("Комната уже открыта для всех"));
+        }
+        ConversationKind::Dialog | ConversationKind::Request => {
+            return Err(validation(
+                "conversationId",
+                "Операция доступна только для комнат",
+            ));
+        }
+        ConversationKind::Announcement => {
+            return Err(AppError::NotFound {
+                entity: "conversation",
+                id: conv,
+            });
+        }
+    }
+    if access.conv.archived_at_utc.is_some() {
+        return Err(room_state_conflict("Комната в архиве"));
+    }
+    if access.member.role != "creator" && !actor_is_admin {
+        return Err(AppError::Forbidden);
+    }
+    // D-03: системная учётная запись в «всех» не входит и потеряла бы доступ.
+    if !is_eligible_user_on(conn, actor)? {
+        return Err(validation(
+            "conversationId",
+            "Открыть комнату для всех из чата эта учётная запись не может",
+        ));
+    }
+    open_to_all_core_on(conn, actor, conv, now)?;
+    effect_on(conn, conv)
+}
+
+/// То же из модерации: участие не нужно, права проверил сервис (`ModerateChat`).
+pub fn open_room_to_all_as_admin_on(
+    conn: &Connection,
+    admin: i64,
+    conv: i64,
+    now: i64,
+) -> Result<ImEffect, AppError> {
+    let row = room_row_on(conn, conv)?;
+    match row.kind {
+        ConversationKind::Room => {}
+        ConversationKind::Everyone => {
+            return Err(room_state_conflict("Комната уже открыта для всех"));
+        }
+        ConversationKind::Dialog | ConversationKind::Request | ConversationKind::Announcement => {
+            return Err(validation(
+                "conversationId",
+                "Операция доступна только для комнат",
+            ));
+        }
+    }
+    if row.archived_at_utc.is_some() {
+        return Err(room_state_conflict("Комната в архиве"));
+    }
+    open_to_all_core_on(conn, admin, conv, now)?;
+    effect_on(conn, conv)
+}
+
+/// Смена вида и личного состояния. Действующих участников не трогает. Получившие
+/// доступ (без строки и бывшие участники, включая негодных) читают всю историю,
+/// курсор на конце, поводов «вас добавили», упоминаний и реакций нет (D-08, D-19).
+fn open_to_all_core_on(conn: &Connection, actor: i64, conv: i64, now: i64) -> Result<(), AppError> {
+    let repo = SqliteImRepository;
+    conn.execute(
+        "UPDATE im_conversations SET kind = 'everyone' WHERE id = ?1",
+        [conv],
+    )
+    .map_err(map_rusqlite)?;
+    push_system_on(
+        conn,
+        conv,
+        ImSystemEvent::RoomOpenedToAll,
+        Some(actor),
+        Some(actor),
+        now,
+    )?;
+    for id in eligible_user_ids_on(conn)? {
+        if repo.member_row_on(conn, conv, id)?.is_none() {
+            repo.insert_member_joined_on(conn, conv, id, "member", now)?;
+            record_system_cursor_on(conn, conv, Some(id))?;
+        }
+    }
+    let former: Vec<i64> = {
+        let mut st = conn
+            .prepare(
+                "SELECT user_id FROM im_members \
+                 WHERE conversation_id = ?1 AND left_at_utc IS NOT NULL",
+            )
+            .map_err(map_rusqlite)?;
+        let rows = st.query_map([conv], |r| r.get(0)).map_err(map_rusqlite)?;
+        rows.collect::<Result<_, _>>().map_err(map_rusqlite)?
+    };
+    for id in former {
+        conn.execute(
+            "UPDATE im_members SET left_at_utc = NULL, left_seq = NULL, hidden_at_utc = NULL, \
+             role = 'member', visible_from_seq = 0, \
+             last_read_seq = (SELECT last_seq FROM im_conversations WHERE id = ?1) \
+             WHERE conversation_id = ?1 AND user_id = ?2",
+            params![conv, id],
+        )
+        .map_err(map_rusqlite)?;
+        record_system_cursor_on(conn, conv, Some(id))?;
+        for text in [
+            "DELETE FROM im_added_notice WHERE conversation_id = ?1 AND user_id = ?2",
+            "DELETE FROM im_mention_unread WHERE conversation_id = ?1 AND user_id = ?2",
+            "DELETE FROM im_reaction_unread WHERE conversation_id = ?1 AND owner_user_id = ?2",
+        ] {
+            conn.execute(text, params![conv, id])
+                .map_err(map_rusqlite)?;
+        }
+    }
+    // Автор вне «всех» (системная учётная запись) не должен держать роль.
+    if let Some(author) = current_author_on(conn, conv)? {
+        if !is_eligible_user_on(conn, author)? {
+            hand_over_everyone_author_on(conn, conv, author, Some(actor), now)?;
+        }
+    }
+    Ok(())
+}
+
 fn room_state_conflict(reason: &str) -> AppError {
     AppError::Conflict {
         reason: reason.to_string(),
