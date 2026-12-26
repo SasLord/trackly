@@ -2131,16 +2131,26 @@ impl ImService {
                     });
                 }
             }
+            // Преемника знает только сервер; подсказка - одному Автору (D-18).
+            let successor = match access.conv.kind {
+                ConversationKind::Everyone if access.member.role == "creator" => {
+                    im_ops::everyone_successor_on(&tx, conversation_id, user_id)?
+                }
+                ConversationKind::Everyone
+                | ConversationKind::Dialog
+                | ConversationKind::Room
+                | ConversationKind::Request
+                | ConversationKind::Announcement => None,
+            };
             Ok(repo
                 .member_list_on(&tx, conversation_id)?
                 .into_iter()
                 .map(|r| ImMemberDto {
+                    is_successor: successor == Some(r.user_id),
                     user_id: r.user_id,
                     full_name: r.full_name,
                     role: r.role,
                     joined_at_utc: r.joined_at_utc,
-                    // Преемника вычисляет план 55.1-06.
-                    is_successor: false,
                 })
                 .collect())
         })

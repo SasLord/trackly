@@ -587,6 +587,42 @@ impl SqliteImRepository {
         rows.collect::<Result<Vec<_>, _>>().map_err(map_rusqlite)
     }
 
+    /// Кандидаты в преемники Автора комнаты «для всех» (D-18): те же условия, что у
+    /// [`Self::successor_candidates_on`], и пользователь не вышел. Третье поле -
+    /// открывал ли он комнату: (user_id, joined_at_utc, opened).
+    pub fn everyone_successor_candidates_on(
+        &self,
+        conn: &Connection,
+        conversation_id: i64,
+        exclude_user: i64,
+    ) -> Result<Vec<(i64, i64, bool)>, AppError> {
+        let mut st = conn
+            .prepare(
+                "SELECT m.user_id, m.joined_at_utc, m.last_read_at_utc IS NOT NULL \
+                 FROM im_members m JOIN users u ON u.id = m.user_id \
+                 WHERE m.conversation_id = ?1 AND m.left_at_utc IS NULL \
+                 AND m.hidden_at_utc IS NULL AND m.user_id <> ?2 \
+                 AND u.is_active = 1 AND u.deleted_at_utc IS NULL AND u.is_system = 0 \
+                 ORDER BY m.joined_at_utc, m.user_id",
+            )
+            .map_err(map_rusqlite)?;
+        let rows = st
+            .query_map(params![conversation_id, exclude_user], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .map_err(map_rusqlite)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(map_rusqlite)
+    }
+
+    /// Все комнаты «для всех» по возрастанию id.
+    pub fn everyone_conversation_ids_on(&self, conn: &Connection) -> Result<Vec<i64>, AppError> {
+        let mut st = conn
+            .prepare("SELECT id FROM im_conversations WHERE kind = 'everyone' ORDER BY id")
+            .map_err(map_rusqlite)?;
+        let rows = st.query_map([], |r| r.get(0)).map_err(map_rusqlite)?;
+        rows.collect::<Result<Vec<i64>, _>>().map_err(map_rusqlite)
+    }
+
     /// Комнаты (не диалоги), где пользователь — действующий участник.
     ///
     /// `everyone` здесь намеренно нет: по этому списку отключение учётной записи

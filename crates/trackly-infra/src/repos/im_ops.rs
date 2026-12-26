@@ -474,6 +474,54 @@ fn depart_on(
     Ok(())
 }
 
+/// Преемник Автора комнаты «для всех» (D-18): годный и не вышедший; сначала из
+/// открывавших комнату, затем минимум (joined_at_utc, user_id). Единственный
+/// источник и для передачи роли, и для подсказки клиенту.
+pub fn everyone_successor_on(
+    conn: &Connection,
+    conv: i64,
+    exclude: i64,
+) -> Result<Option<i64>, AppError> {
+    let all = SqliteImRepository.everyone_successor_candidates_on(conn, conv, exclude)?;
+    let any_opened = all.iter().any(|c| c.2);
+    let pool: Vec<(i64, i64)> = all
+        .into_iter()
+        .filter(|c| !any_opened || c.2)
+        .map(|(id, joined, _)| (id, joined))
+        .collect();
+    Ok(pick_successor(&pool))
+}
+
+/// Передаёт роль Автора комнаты «для всех» преемнику, если уходящий её держал.
+/// Без кандидатов роль остаётся за ним.
+fn hand_over_everyone_author_on(
+    conn: &Connection,
+    conv: i64,
+    user: i64,
+    actor: Option<i64>,
+    now: i64,
+) -> Result<(), AppError> {
+    if current_author_on(conn, conv)? != Some(user) {
+        return Ok(());
+    }
+    let Some(next) = everyone_successor_on(conn, conv, user)? else {
+        return Ok(());
+    };
+    let repo = SqliteImRepository;
+    // Сначала понизить: уникальный индекс одного Автора.
+    repo.set_member_role_on(conn, conv, user, "member")?;
+    repo.set_member_role_on(conn, conv, next, "creator")?;
+    push_system_on(
+        conn,
+        conv,
+        ImSystemEvent::AuthorAuto,
+        actor,
+        Some(next),
+        now,
+    )?;
+    Ok(())
+}
+
 /// Если действующих участников не осталось — комната уходит в архив (D-05).
 pub fn archive_if_empty_on(
     conn: &Connection,
@@ -593,7 +641,8 @@ fn leave_everyone_on(conn: &Connection, user: i64, conv: i64, now: i64) -> Resul
     .map_err(map_rusqlite)?;
     // Открепить скрытую негде: без этого она занимала бы место из PINS_MAX.
     repo.unpin_on(conn, user, conv)?;
-    discard_user_drafts_files_on(conn, conv, user, now)
+    discard_user_drafts_files_on(conn, conv, user, now)?;
+    hand_over_everyone_author_on(conn, conv, user, Some(user), now)
 }
 
 /// Возврат в комнату «для всех» (D-05, D-17): курсор на конце беседы, личные поводы
@@ -694,11 +743,32 @@ fn assign_author_core_on(
     if current == Some(target) {
         return Err(room_state_conflict("Этот пользователь уже Автор комнаты"));
     }
-    let active = repo
-        .member_row_on(conn, conv, target)?
-        .is_some_and(|m| m.left_at_utc.is_none());
-    if !active {
-        add_one_member_on(conn, conv, admin, target, now)?;
+    let kind = repo
+        .conversation_row_on(conn, conv)?
+        .map(|c| c.kind)
+        .ok_or(AppError::NotFound {
+            entity: "conversation",
+            id: conv,
+        })?;
+    let row = repo.member_row_on(conn, conv, target)?;
+    match kind {
+        // Состав вычисляется: строк «добавлен участник» у вида нет (D-20). Вышедшему
+        // назначение снимает отметку выхода.
+        ConversationKind::Everyone => match row {
+            None => repo.insert_member_joined_on(conn, conv, target, "member", now)?,
+            Some(m) if m.hidden_at_utc.is_some() => {
+                return_to_room_on(conn, target, conv)?;
+            }
+            Some(_) => {}
+        },
+        ConversationKind::Dialog
+        | ConversationKind::Room
+        | ConversationKind::Request
+        | ConversationKind::Announcement => {
+            if !row.is_some_and(|m| m.left_at_utc.is_none()) {
+                add_one_member_on(conn, conv, admin, target, now)?;
+            }
+        }
     }
     if let Some(prev) = current {
         repo.set_member_role_on(conn, conv, prev, "member")?;
@@ -800,9 +870,10 @@ pub fn transfer_author_on(
     if target == actor {
         return Err(validation("userId", "Роль уже у вас"));
     }
+    // Вышедший из комнаты «для всех» роль не получает (D-07).
     let active = repo
         .member_row_on(conn, conv, target)?
-        .is_some_and(|m| m.left_at_utc.is_none());
+        .is_some_and(|m| m.left_at_utc.is_none() && m.hidden_at_utc.is_none());
     if !active {
         return Err(user_not_found(target));
     }
@@ -841,6 +912,13 @@ pub fn detach_user_on(
             None,
             now,
         )?;
+        out.push(effect_on(conn, conv)?);
+    }
+    // Комната «для всех»: состав и личное состояние не замораживаются и строки об
+    // отключении нет (D-10, D-20); переходит только роль Автора (D-18). Эффект по
+    // каждой такой комнате обновляет у остальных число участников.
+    for conv in repo.everyone_conversation_ids_on(conn)? {
+        hand_over_everyone_author_on(conn, conv, user_id, None, now)?;
         out.push(effect_on(conn, conv)?);
     }
     Ok(out)
