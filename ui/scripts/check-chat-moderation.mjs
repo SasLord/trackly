@@ -18,7 +18,7 @@
 //        сторы чата и не зовут их операции; в адрес не кладётся id беседы;
 //   [M4] в обоих каталогах и Layout нет нативного <select, слова «Создатель», цветовых литералов;
 //        в InvestigationTab нет полей ввода (D-03: причина не спрашивается) и дословный заголовок
-//        подтверждения; все 18 имён CHATMOD_ROUTES есть в modApi.ts (паритет с Rust);
+//        подтверждения; все 19 имён CHATMOD_ROUTES есть в modApi.ts (паритет с Rust);
 //   [F1] (план 10) компоненты чужой ленты (MessageGroup, PinnedBar, ReplyQuote, MessageInfoModal,
 //        MembersPanel) принимают `foreign = false`; объявление скрипта, зовущее общий стор или
 //        getChatHost(), обязано упоминать `foreign`; объявление `foreign*` их не зовёт вовсе;
@@ -32,7 +32,7 @@
 //        в packages/chatmod/src/texts.ts и использование её константы в компоненте;
 //   [M27] в компонентах модерации Trackly и в теле чужой ленты нет набранных строк (кириллицы вне
 //        комментариев и стилей): тексты берутся из texts.ts и *View.ts, чтобы клиенты не разошлись;
-//   [M7] (план 12) journalView: ровно 11 action контракта (паритет с ACTION_GROUPS в Rust),
+//   [M7] (план 12) journalView: ровно 12 action контракта (паритет с ACTION_GROUPS в Rust),
 //        русская строка у каждого, без слов «текст сообщения»; mode_off со второй строкой —
 //        «выключен автоматически»;
 //   [M8] JournalTab только для чтения: в таблице нет кнопок над записями, а в файле слов
@@ -133,8 +133,8 @@ const ROOMS_VIEW = `${PKG_DIR}/roomsView.ts`;
 const ATT_VIEWER = '../packages/attachments/src/AttachmentViewer.svelte';
 const FOREIGN_FIXTURE = 'scripts/fixtures/chat-moderation/foreign-feed.json';
 const ACTIONS_RS = '../crates/trackly-infra/src/repos/im_moderation_sqlite.rs';
-/** Контракт журнала: 11 значений action (UI-SPEC §6). */
-const ACTIONS_11 = [
+/** Контракт журнала: 12 значений action (UI-SPEC §6; 55.1 добавила room_open_to_all). */
+const ACTIONS_12 = [
   'mode_on',
   'mode_off',
   'conv_open',
@@ -146,6 +146,7 @@ const ACTIONS_11 = [
   'author_assign',
   'room_archive',
   'room_unarchive',
+  'room_open_to_all',
 ];
 
 /** Компоненты чужой ленты: вызовы (имя + `(`) и состояния (имя), которых foreign не касается. */
@@ -376,13 +377,21 @@ function scanRooms(files, v, code) {
     try {
       const rv = evalTs(rvSrc, 'roomsView.ts');
       const labels = (r) => rv.menuItemsFor(r).map((i) => i.label);
-      const active = { archived: false, noAuthor: false, activeMembers: 3 };
-      const ownerless = { archived: false, noAuthor: true, activeMembers: 3 };
-      const archived = { archived: true, noAuthor: false, activeMembers: 3 };
+      const active = { kind: 'room', archived: false, noAuthor: false, activeMembers: 3 };
+      const ownerless = { kind: 'room', archived: false, noAuthor: true, activeMembers: 3 };
+      const archived = { kind: 'room', archived: true, noAuthor: false, activeMembers: 3 };
+      const everyone = { kind: 'everyone', archived: false, noAuthor: false, activeMembers: 42 };
+      const everyoneArch = { ...everyone, archived: true };
       const menuCases = [
-        ['активная', labels(active), ['Назначить Автора', 'Архивировать']],
-        ['активная без Автора', labels(ownerless), ['Назначить Автора', 'Архивировать']],
+        ['активная', labels(active), ['Назначить Автора', 'Архивировать', 'Открыть для всех']],
+        [
+          'активная без Автора',
+          labels(ownerless),
+          ['Назначить Автора', 'Архивировать', 'Открыть для всех'],
+        ],
         ['в архиве', labels(archived), ['Вернуть из архива']],
+        ['для всех', labels(everyone), ['Назначить Автора', 'Архивировать']],
+        ['для всех в архиве', labels(everyoneArch), ['Вернуть из архива']],
       ];
       for (const [label, got, want] of menuCases)
         if (!deepEq(got, want)) v.push(`[M20] menuItemsFor «${label}»: ${JSON.stringify(got)}`);
@@ -495,11 +504,11 @@ function scanTabs(files, v, code) {
     try {
       const jv = evalTs(jvSrc, 'journalView.ts');
       const keys = Object.keys(jv.ACTION_LABELS ?? {});
-      if (!deepEq([...keys].sort(), [...ACTIONS_11].sort()))
+      if (!deepEq([...keys].sort(), [...ACTIONS_12].sort()))
         v.push(
-          `[M7] journalView: ACTION_LABELS не равен 11 действиям контракта: ${keys.join(',')}`,
+          `[M7] journalView: ACTION_LABELS не равен 12 действиям контракта: ${keys.join(',')}`,
         );
-      for (const k of ACTIONS_11) {
+      for (const k of ACTIONS_12) {
         const t = jv.ACTION_LABELS?.[k];
         if (typeof t !== 'string' || !/[А-Яа-яЁё]/.test(t))
           v.push(`[M7] journalView: нет русской строки для ${k}`);
@@ -508,6 +517,8 @@ function scanTabs(files, v, code) {
       }
       if (jv.actionText?.('mode_off', 'час без просмотров чужих бесед') !== jv.MODE_OFF_AUTO)
         v.push('[M7] journalView: mode_off со второй строкой не «выключен автоматически»');
+      if (jv.actionText?.('room_open_to_all', null) !== 'Комната открыта для всех')
+        v.push('[M7] journalView: room_open_to_all не «Комната открыта для всех»');
       if (jv.actionText?.('mode_off', null) !== jv.ACTION_LABELS?.mode_off)
         v.push('[M7] journalView: mode_off без причины должен быть «выключен»');
     } catch (e) {
@@ -525,7 +536,7 @@ function scanTabs(files, v, code) {
         .map((m) => m[1])
         .filter((a) => a !== 'message_info'),
     );
-    for (const a of ACTIONS_11)
+    for (const a of ACTIONS_12)
       if (!found.has(a)) v.push(`[M7] ${ACTIONS_RS}: действие ${a} из контракта не найдено`);
   }
 
@@ -629,6 +640,32 @@ function scanInvestigation(files, v, code) {
       ];
       for (const [label, got, want] of cases)
         if (got !== want) v.push(`[M11] participantsLabel «${label}»: «${got}», нужно «${want}»`);
+      const row = iv.rowParticipantsLabel;
+      const rowCases = [
+        [
+          'для всех',
+          row({ kind: 'everyone', participants: [], restCount: 0, memberCount: 42 }),
+          'Все сотрудники · 42',
+        ],
+        [
+          'для всех без числа',
+          row({ kind: 'everyone', participants: [], restCount: 0, memberCount: null }),
+          'Все сотрудники',
+        ],
+        [
+          'обычная комната',
+          row({ kind: 'room', participants: ['А', 'Б'], restCount: 1, memberCount: null }),
+          'А, Б и ещё 1',
+        ],
+      ];
+      for (const [label, got, want] of rowCases)
+        if (got !== want)
+          v.push(`[M11] rowParticipantsLabel «${label}»: «${got}», нужно «${want}»`);
+      if (
+        !iv.matchesKind({ kind: 'everyone' }, 'room') ||
+        iv.matchesKind({ kind: 'everyone' }, 'dialog')
+      )
+        v.push('[M11] matchesKind: комната «для всех» - комната, не диалог');
       if (iv.lastMessageLabel(null) !== '—') v.push('[M11] lastMessageLabel(null) должен быть «—»');
       if (iv.lastMessageLabel(5, (n) => `дата${n}`) !== 'дата5')
         v.push('[M11] lastMessageLabel не форматирует дату');
@@ -876,6 +913,23 @@ function scanForeignFeed(files, v, code) {
         ).length !== 1
       )
         bad('toForeignMembers: ушедшие не в списке');
+      const exited = [part(1, 'А', 'creator', true), part(4, 'Г', 'member', false)];
+      if (fv.toForeignMembers(exited, 'everyone').length !== 2)
+        bad('toForeignMembers: у «для всех» вышедший остаётся в составе (§6)');
+      const everyoneConv = fv.toConversation({
+        conversation: {
+          id: 9,
+          kind: 'everyone',
+          title: 'Общая',
+          archived: false,
+          foreign: true,
+          memberCount: 42,
+        },
+        participants: exited,
+        messages: [],
+      });
+      if (everyoneConv.kind !== 'everyone' || everyoneConv.memberCount !== 42)
+        bad('toConversation: у «для всех» нет числа сотрудников для шапки');
       const info = fv.toMessageInfo({
         messageId: 1,
         authorName: 'А',
@@ -1214,7 +1268,7 @@ export function scan(files) {
   else if (rust !== undefined) {
     const block = /CHATMOD_ROUTES:[^=]*=\s*\[([\s\S]*?)\];/.exec(rust);
     const names = block ? [...block[1].matchAll(/"(chatmod_\w+)"/g)].map((m) => m[1]) : [];
-    if (names.length !== 18) v.push(`[M4] CHATMOD_ROUTES: найдено ${names.length} имён, нужно 18`);
+    if (names.length !== 19) v.push(`[M4] CHATMOD_ROUTES: найдено ${names.length} имён, нужно 19`);
     for (const n of names)
       if (!new RegExp(`apiCall<[^>]*(?:<[^>]*>)?[^>]*>\\(\\s*'${n}'`).test(api))
         v.push(`[M4] modApi: нет обёртки apiCall для ${n}`);
@@ -1516,7 +1570,7 @@ function selftest() {
     [
       'журнал: потеряна строка mode_on',
       mutate(real, JOURNAL_VIEW, "  mode_on: 'Режим расследования включён',\n", '', 'm7-label'),
-      /\[M7\].*11 действиям/,
+      /\[M7\].*12 действиям/,
     ],
     [
       'фокус после стирания уходит на предыдущую строку вместо следующей',
@@ -1833,6 +1887,28 @@ function selftest() {
         'm20-need',
       ),
       /\[M20\].*needsAuthorOnUnarchive/,
+    ],
+    [
+      '«Открыть для всех» вернулось у комнаты для всех',
+      mutate(
+        real,
+        ROOMS_VIEW,
+        '  if (!isEveryone(room.kind)) items.push(',
+        '  items.push(',
+        'm20-everyone',
+      ),
+      /\[M20\].*menuItemsFor «для всех»/,
+    ],
+    [
+      'участники «для всех» перечисляются списком ФИО',
+      mutate(
+        real,
+        INVESTIGATION_VIEW,
+        'if (!isEveryone(row.kind))',
+        'if (row.kind !== null)',
+        'm11-everyone',
+      ),
+      /\[M11\].*для всех/,
     ],
     [
       'primary окна выбора Автора доступна без выбора',
