@@ -798,7 +798,7 @@ async function runCases(overrides) {
   );
   expect(
     'S16',
-    /composerHint\(\{[^}]*toolbarOpen: aaOpen/.test(cmpSrc) &&
+    /composerHint\(\s*\{[^}]*toolbarOpen: aaOpen/.test(cmpSrc) &&
       /hintAccent\(\{[^}]*toolbarOpen: aaOpen/.test(cmpSrc) &&
       /class:accent(=\{accent\})?[ >]/.test(cmpSrc),
     'Composer не связывает подсказку с панелью «Aa»',

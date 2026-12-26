@@ -6,6 +6,7 @@
     empty: boolean;
     inList: boolean;
     inCodeBlock: boolean;
+    inTable: boolean;
     suggestOpen: boolean;
     /** id картинок вставленных в текст (D-05). */
     insertedIds: number[];
@@ -193,15 +194,18 @@
       return true;
     });
     let inList = false;
+    let inTable = false;
     for (let d = sel.depth; d > 0; d -= 1) {
       const t = sel.node(d).type.name;
       if (t === 'bulletList' || t === 'orderedList') inList = true;
+      if (t === 'table') inTable = true;
     }
     empty = ed.isEmpty;
     onState({
       empty: ed.isEmpty,
       inList,
       inCodeBlock: sel.parent.type.name === 'codeBlock',
+      inTable,
       suggestOpen: mention !== null || emojiList !== null,
       insertedIds: ids,
     });
@@ -373,15 +377,18 @@
           }
           const sel = view.state.selection.$from;
           let inList = false;
+          let inTable = false;
           for (let d = sel.depth; d > 0; d -= 1) {
             const t = sel.node(d).type.name;
             if (t === 'bulletList' || t === 'orderedList') inList = true;
+            if (t === 'table') inTable = true;
           }
-          // G-2: режим Enter определяет панель «Aa»; значение читается в момент нажатия.
+          // G-2: режим Enter определяет панель «Aa» (кроме таблицы, D-04); значение читается в момент нажатия.
           const action = composerKeyAction(event, {
             toolbarOpen,
             inList,
             inCodeBlock: sel.parent.type.name === 'codeBlock',
+            inTable,
             suggestOpen: mention !== null || emojiList !== null,
             editing,
             fieldEmpty: ed.isEmpty,

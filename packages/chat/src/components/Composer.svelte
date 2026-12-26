@@ -99,6 +99,7 @@
     empty: true,
     inList: false,
     inCodeBlock: false,
+    inTable: false,
     suggestOpen: false,
     insertedIds: [],
   });
@@ -146,10 +147,14 @@
   const over = $derived(length > COMPOSER_MAX_CHARS);
   const counter = $derived(counterText(length));
   // G-2: режим Enter определяет панель «Aa»; подсказка акцентная только в этом режиме.
+  // В таблице Enter не отправляет и не сохраняет, поэтому её подсказка важнее подсказки правки.
   const hint = $derived(
-    editing && !edState.suggestOpen
+    editing && !edState.suggestOpen && !edState.inTable
       ? 'Enter — сохранить, Esc — отмена'
-      : composerHint({ suggestOpen: edState.suggestOpen, toolbarOpen: aaOpen }, isMac),
+      : composerHint(
+          { suggestOpen: edState.suggestOpen, toolbarOpen: aaOpen, inTable: edState.inTable },
+          isMac,
+        ),
   );
   const accent = $derived(hintAccent({ suggestOpen: edState.suggestOpen, toolbarOpen: aaOpen }));
   const showAt = $derived(roomTitle !== null);

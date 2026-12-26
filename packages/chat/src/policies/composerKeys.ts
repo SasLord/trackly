@@ -27,6 +27,8 @@ export interface ComposerKeyContext {
   toolbarOpen: boolean;
   inList: boolean;
   inCodeBlock: boolean;
+  /** Фаза 54 (D-04): курсор в таблице. */
+  inTable: boolean;
   suggestOpen: boolean;
   /** Фаза 50 (D-03): идёт правка сообщения. */
   editing?: boolean;
@@ -56,6 +58,8 @@ export type ComposerKeyAction =
 const SUGGEST_KEYS = new Set(['Enter', 'Tab', 'Escape', 'ArrowUp', 'ArrowDown']);
 
 /**
+ * В таблице (фаза 54, D-04) — исключение из правила «Enter определяет панель Aa»: Enter и
+ * Shift+Enter всегда штатные (`continue`), отправка только Ctrl/Cmd+Enter.
  * Что делает клавиша: Enter отправляет, Shift+Enter — новая строка, при IME — ничего.
  * С контекстом (редактор фазы 49): при открытых подсказках Enter/Tab/Esc/стрелки — им; Ctrl/Cmd+Enter
  * отправляет везде; при открытой панели «Aa» Enter штатный (новая строка), при закрытой — отправка;
@@ -85,6 +89,7 @@ export function composerKeyAction(
   if (e.isComposing || e.keyCode === 229) return 'none';
   if (ctx !== undefined) {
     if (e.ctrlKey || e.metaKey) return 'send';
+    if (ctx.inTable) return 'continue';
     if (ctx.toolbarOpen && !e.shiftKey) return 'continue';
     if (e.shiftKey) {
       if (ctx.inCodeBlock) return 'newlineInCode';
@@ -167,12 +172,15 @@ const LIMIT_TEXT: Record<LimitReason, string> = {
 export interface ComposerHintContext {
   suggestOpen: boolean;
   toolbarOpen: boolean;
+  /** Курсор в таблице: подсказка про Tab и Ctrl+Enter (D-04). */
+  inTable?: boolean;
 }
 
 /** Подсказка под полем по режиму; на macOS Ctrl показывается как ⌘. */
 export function composerHint(ctx: ComposerHintContext, isMac: boolean): string {
   const mod = isMac ? '⌘' : 'Ctrl';
   if (ctx.suggestOpen) return '↑↓ — выбрать, Enter — вставить, Esc — закрыть';
+  if (ctx.inTable) return `Tab — следующая ячейка, ${mod}+Enter — отправить`;
   if (ctx.toolbarOpen) return `Enter — новая строка, ${mod}+Enter — отправить`;
   return 'Enter — отправить, Shift+Enter — новая строка';
 }
