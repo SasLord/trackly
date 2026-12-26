@@ -15,6 +15,7 @@ use trackly_core::domain::attachments::{
     sanitize_file_name, ParentKind, RejectCode, DEFAULT_MAX_BYTES, IM_DRAFT_MAX_FILES,
     MAX_BYTES_CEILING, PHOTO_MIMES, SETTING_MAX_BYTES,
 };
+use trackly_core::domain::im::ConversationKind;
 use trackly_core::error::AppError;
 use trackly_core::primitives::clock::Clock;
 use trackly_infra::db::{pools::ReaderPool, writer_worker::WriterHandle};
@@ -199,6 +200,17 @@ fn authorize_im(
                     entity: "conversation",
                     id: parent.id,
                 })?;
+            let is_dialog = match conv.kind {
+                ConversationKind::Dialog => true,
+                ConversationKind::Room | ConversationKind::Request => false,
+                // D-07: объявления закрыты, черновика-файлов комнатного типа у них нет.
+                ConversationKind::Announcement => {
+                    return Err(AppError::NotFound {
+                        entity: "conversation",
+                        id: parent.id,
+                    });
+                }
+            };
             let member = repo
                 .member_row_on(conn, parent.id, user)?
                 .ok_or(AppError::Forbidden)?;
@@ -210,7 +222,6 @@ fn authorize_im(
                 // Загрузка — только туда, куда можно отправить (IN-06): в диалог с отключённым
                 // собеседником сообщение не уйдёт, значит и файлы черновика туда не нужны.
                 Intent::Attach => {
-                    let is_dialog = conv.kind == "dialog";
                     let peer_active = !is_dialog
                         || repo
                             .dialog_peer_on(conn, parent.id, user)?

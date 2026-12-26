@@ -407,7 +407,7 @@ fn conv_row_dto(r: ModConversationRow, title: String) -> ModConversationRowDto {
     ModConversationRowDto {
         id: r.id,
         title,
-        kind: r.kind,
+        kind: r.kind.as_str().to_string(),
         foreign: r.foreign,
         archived: r.archived,
         participants: r.participants,

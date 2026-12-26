@@ -15,9 +15,9 @@ use trackly_core::domain::chat::normalize_text;
 use trackly_core::domain::im::{
     body_doc_json, can_post_in, canonical_emoji, clamp_page_limit, is_valid_client_id,
     media_preview, member_window, name_matches, preview_text, read_only_reason, validate_emoji,
-    VisibleWindow, ADD_MEMBERS_MAX_PER_OP, EMPTY_DOC_JSON, FORWARD_MAX_TARGETS, IM_MAX_TEXT_CHARS,
-    MESSAGE_INFO_ROWS_MAX, PEOPLE_SEARCH_LIMIT_DEFAULT, PEOPLE_SEARCH_LIMIT_MAX, PINS_MAX,
-    PIN_LIMIT_MESSAGE, SYNC_RELOAD_THRESHOLD,
+    ConversationKind, VisibleWindow, ADD_MEMBERS_MAX_PER_OP, EMPTY_DOC_JSON, FORWARD_MAX_TARGETS,
+    IM_MAX_TEXT_CHARS, MESSAGE_INFO_ROWS_MAX, PEOPLE_SEARCH_LIMIT_DEFAULT, PEOPLE_SEARCH_LIMIT_MAX,
+    PINS_MAX, PIN_LIMIT_MESSAGE, SYNC_RELOAD_THRESHOLD,
 };
 use trackly_core::domain::im::{fold_name, SEARCH_MIN_CHARS, SEARCH_PAGE};
 use trackly_core::domain::im_doc::{self, relabel_mentions, validate_doc, MentionKind};
@@ -403,14 +403,20 @@ fn conv_extras_on(
         (true, Some(ls)) => ls,
         _ => repo.last_rev_on(conn, conv.id, m.visible_from_seq)?,
     };
-    let peer_last_read_seq = match (conv.kind.as_str(), peer) {
-        ("dialog", Some(p)) => repo.member_last_read_on(conn, conv.id, p.0)?,
-        _ => None,
+    let peer_last_read_seq = match (conv.kind, peer) {
+        (ConversationKind::Dialog, Some(p)) => repo.member_last_read_on(conn, conv.id, p.0)?,
+        (ConversationKind::Dialog, None)
+        | (
+            ConversationKind::Room | ConversationKind::Request | ConversationKind::Announcement,
+            _,
+        ) => None,
     };
-    let member_names = if conv.kind == "room" && !left {
-        repo.member_names_on(conn, conv.id)?
-    } else {
-        Vec::new()
+    let member_names = match conv.kind {
+        ConversationKind::Room if !left => repo.member_names_on(conn, conv.id)?,
+        ConversationKind::Room
+        | ConversationKind::Dialog
+        | ConversationKind::Request
+        | ConversationKind::Announcement => Vec::new(),
     };
     let last_author_name = match last {
         Some(r) if r.kind == "text" => match r.author_user_id {
@@ -513,7 +519,12 @@ fn build_conversation_dto(
     last_message: Option<&ImMessageRow>,
     extras: ConvExtras,
 ) -> ImConversationDto {
-    let is_dialog = conv.kind == "dialog";
+    let is_dialog = match conv.kind {
+        ConversationKind::Dialog => true,
+        ConversationKind::Room | ConversationKind::Request | ConversationKind::Announcement => {
+            false
+        }
+    };
     let reason = read_only_reason(
         m.left_at_utc,
         conv.archived_at_utc,
@@ -522,7 +533,7 @@ fn build_conversation_dto(
     );
     ImConversationDto {
         id: conv.id,
-        kind: conv.kind.clone(),
+        kind: conv.kind.as_str().to_string(),
         title: conv.title.clone(),
         last_seq,
         last_read_seq: m.last_read_seq,
@@ -609,11 +620,7 @@ fn conversation_dto_on(
     let m = repo
         .member_row_on(conn, conv_id, user_id)?
         .ok_or_else(not_found)?;
-    let peer = if conv.kind == "dialog" {
-        repo.dialog_peer_on(conn, conv_id, user_id)?
-    } else {
-        None
-    };
+    let peer = dialog_peer_of_on(&repo, conn, &conv, user_id)?;
     let left = m.left_at_utc.is_some() && m.left_seq.is_some();
     let w = member_window(m.visible_from_seq, if left { m.left_seq } else { None });
     let last = preview_last_on(&repo, conn, conv_id, &w, left)?;
@@ -759,6 +766,21 @@ fn resolve_mentions_on(
     Ok((relabeled.canonical_json, relabeled.plain_text))
 }
 
+/// Собеседник `user_id` в диалоге; у остальных видов беседы собеседника нет.
+fn dialog_peer_of_on(
+    repo: &SqliteImRepository,
+    conn: &rusqlite::Connection,
+    conv: &ImConversationRow,
+    user_id: i64,
+) -> Result<Option<(i64, String, bool)>, AppError> {
+    match conv.kind {
+        ConversationKind::Dialog => repo.dialog_peer_on(conn, conv.id, user_id),
+        ConversationKind::Room | ConversationKind::Request | ConversationKind::Announcement => {
+            Ok(None)
+        }
+    }
+}
+
 /// Может ли участник писать в беседу прямо сейчас: единственная реализация проверки
 /// права записи (D-11) для send, edit, delete, react, pin и черновиков. Диалог с
 /// отключённым закрыт в обе стороны: и собеседник, и сам автор.
@@ -775,7 +797,12 @@ fn can_write_on(
             entity: "im_conversation",
             id: conversation_id,
         })?;
-    let is_dialog = conv.kind == "dialog";
+    let is_dialog = match conv.kind {
+        ConversationKind::Dialog => true,
+        ConversationKind::Room | ConversationKind::Request => false,
+        // D-07: объявления закрыты для записи, комнатных прав у них нет.
+        ConversationKind::Announcement => return Ok(false),
+    };
     let peer_active = if is_dialog {
         let self_active: bool = conn
             .query_row(
@@ -1484,8 +1511,16 @@ impl ImService {
                     .member_row_on(&tx, conversation_id, user_id)?
                     .ok_or_else(not_found)?;
                 require_can_write_on(&tx, &repo, conversation_id, &member, user_id)?;
-                if conv.kind != "dialog" && member.role != "creator" && !caller_is_admin {
-                    return Err(AppError::Forbidden);
+                match conv.kind {
+                    ConversationKind::Dialog => {}
+                    ConversationKind::Room => {
+                        if member.role != "creator" && !caller_is_admin {
+                            return Err(AppError::Forbidden);
+                        }
+                    }
+                    ConversationKind::Request | ConversationKind::Announcement => {
+                        return Err(AppError::Forbidden);
+                    }
                 }
                 let w = member_window(member.visible_from_seq, None);
                 let outcome =
@@ -1985,91 +2020,104 @@ impl ImService {
             let frozen_at = m.left_at_utc.filter(|_| left.is_some());
             let cap = MESSAGE_INFO_ROWS_MAX as usize;
 
-            if conv_row.kind == "dialog" {
-                if let Some((peer_id, _, _)) = repo.dialog_peer_on(&tx, conv, user_id)? {
-                    if row.author_user_id != Some(peer_id) {
-                        if let Some(until) = frozen_at {
-                            let frozen = repo.message_readers_until_on(
-                                &tx,
-                                conv,
-                                row.seq,
-                                row.author_user_id,
-                                until,
-                            )?;
-                            out.peer_read_at_utc = frozen
-                                .into_iter()
-                                .find(|(id, _, _)| *id == peer_id)
-                                .map(|(_, _, at)| at);
-                        } else {
-                            let peer_read = repo
-                                .member_last_read_on(&tx, conv, peer_id)?
-                                .is_some_and(|l| l >= row.seq);
-                            if peer_read {
-                                let t = repo.read_times_on(&tx, conv, row.seq, &[peer_id])?;
-                                match t.get(&peer_id).copied().flatten() {
-                                    Some(at) => out.peer_read_at_utc = Some(at),
-                                    None => out.peer_read_time_unknown = true,
+            match conv_row.kind {
+                ConversationKind::Dialog => {
+                    if let Some((peer_id, _, _)) = repo.dialog_peer_on(&tx, conv, user_id)? {
+                        if row.author_user_id != Some(peer_id) {
+                            if let Some(until) = frozen_at {
+                                let frozen = repo.message_readers_until_on(
+                                    &tx,
+                                    conv,
+                                    row.seq,
+                                    row.author_user_id,
+                                    until,
+                                )?;
+                                out.peer_read_at_utc = frozen
+                                    .into_iter()
+                                    .find(|(id, _, _)| *id == peer_id)
+                                    .map(|(_, _, at)| at);
+                            } else {
+                                let peer_read = repo
+                                    .member_last_read_on(&tx, conv, peer_id)?
+                                    .is_some_and(|l| l >= row.seq);
+                                if peer_read {
+                                    let t = repo.read_times_on(&tx, conv, row.seq, &[peer_id])?;
+                                    match t.get(&peer_id).copied().flatten() {
+                                        Some(at) => out.peer_read_at_utc = Some(at),
+                                        None => out.peer_read_time_unknown = true,
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            } else if let Some(until) = frozen_at {
-                let mut items: Vec<ImInfoReaderDto> = repo
-                    .message_readers_until_on(&tx, conv, row.seq, row.author_user_id, until)?
-                    .into_iter()
-                    .map(|(id, name, at)| ImInfoReaderDto {
-                        user_id: id,
-                        full_name: name,
-                        read_at_utc: Some(at),
-                        time_unknown: false,
-                    })
-                    .collect();
-                items.sort_by_key(|r| r.read_at_utc);
-                if items.len() > cap {
-                    items.truncate(cap);
-                    out.readers_more = true;
-                }
-                out.readers = items;
-            } else {
-                let all = repo.message_readers_on(&tx, conv, row.seq, row.author_user_id)?;
-                let ids: Vec<i64> = all.iter().map(|(i, _)| *i).collect();
-                let times = repo.read_times_on(&tx, conv, row.seq, &ids)?;
-                let mut items: Vec<ImInfoReaderDto> = all
-                    .into_iter()
-                    .map(|(id, name)| {
-                        let at = times.get(&id).copied().flatten();
-                        ImInfoReaderDto {
-                            user_id: id,
-                            full_name: name,
-                            read_at_utc: at,
-                            time_unknown: at.is_none(),
+                ConversationKind::Room => {
+                    if let Some(until) = frozen_at {
+                        let mut items: Vec<ImInfoReaderDto> = repo
+                            .message_readers_until_on(
+                                &tx,
+                                conv,
+                                row.seq,
+                                row.author_user_id,
+                                until,
+                            )?
+                            .into_iter()
+                            .map(|(id, name, at)| ImInfoReaderDto {
+                                user_id: id,
+                                full_name: name,
+                                read_at_utc: Some(at),
+                                time_unknown: false,
+                            })
+                            .collect();
+                        items.sort_by_key(|r| r.read_at_utc);
+                        if items.len() > cap {
+                            items.truncate(cap);
+                            out.readers_more = true;
                         }
-                    })
-                    .collect();
-                // Сначала с известным временем (по возрастанию), затем без времени; ФИО - порядок запроса.
-                items.sort_by_key(|r| (r.read_at_utc.is_none(), r.read_at_utc));
-                if items.len() > cap {
-                    items.truncate(cap);
-                    out.readers_more = true;
-                }
-                out.readers = items;
+                        out.readers = items;
+                    } else {
+                        let all =
+                            repo.message_readers_on(&tx, conv, row.seq, row.author_user_id)?;
+                        let ids: Vec<i64> = all.iter().map(|(i, _)| *i).collect();
+                        let times = repo.read_times_on(&tx, conv, row.seq, &ids)?;
+                        let mut items: Vec<ImInfoReaderDto> = all
+                            .into_iter()
+                            .map(|(id, name)| {
+                                let at = times.get(&id).copied().flatten();
+                                ImInfoReaderDto {
+                                    user_id: id,
+                                    full_name: name,
+                                    read_at_utc: at,
+                                    time_unknown: at.is_none(),
+                                }
+                            })
+                            .collect();
+                        // Сначала с известным временем (по возрастанию), затем без времени; ФИО - порядок запроса.
+                        items.sort_by_key(|r| (r.read_at_utc.is_none(), r.read_at_utc));
+                        if items.len() > cap {
+                            items.truncate(cap);
+                            out.readers_more = true;
+                        }
+                        out.readers = items;
 
-                let mut unread = repo.message_unread_on(
-                    &tx,
-                    conv,
-                    row.seq,
-                    row.author_user_id,
-                    MESSAGE_INFO_ROWS_MAX + 1,
-                )?;
-                if unread.len() > cap {
-                    unread.truncate(cap);
-                    out.unread_more = true;
+                        let mut unread = repo.message_unread_on(
+                            &tx,
+                            conv,
+                            row.seq,
+                            row.author_user_id,
+                            MESSAGE_INFO_ROWS_MAX + 1,
+                        )?;
+                        if unread.len() > cap {
+                            unread.truncate(cap);
+                            out.unread_more = true;
+                        }
+                        out.unread = unread
+                            .into_iter()
+                            .map(|(user_id, full_name)| ImInfoPersonDto { user_id, full_name })
+                            .collect();
+                    }
                 }
-                out.unread = unread
-                    .into_iter()
-                    .map(|(user_id, full_name)| ImInfoPersonDto { user_id, full_name })
-                    .collect();
+                ConversationKind::Request | ConversationKind::Announcement => {}
             }
 
             let mut groups: Vec<ImInfoReactionDto> = Vec::new();
@@ -2130,10 +2178,14 @@ impl ImService {
                     None => None,
                 };
                 let conversation_title = match repo.conversation_row_on(&conn, h.conversation_id)? {
-                    Some(c) if c.kind == "dialog" => repo
-                        .dialog_peer_on(&conn, h.conversation_id, user_id)?
-                        .map(|(_, name, _)| name),
-                    Some(c) => c.title,
+                    Some(c) => match c.kind {
+                        ConversationKind::Dialog => repo
+                            .dialog_peer_on(&conn, h.conversation_id, user_id)?
+                            .map(|(_, name, _)| name),
+                        ConversationKind::Room
+                        | ConversationKind::Request
+                        | ConversationKind::Announcement => c.title,
+                    },
                     None => None,
                 };
                 let (snippet, match_start, match_len) = build_snippet(&h.body_text, &query);
@@ -2534,10 +2586,8 @@ impl ImService {
                 let advanced =
                     im_ops::advance_read_on(&tx, conversation_id, user_id, up_to_seq, now)?;
                 let mut recipients = vec![user_id];
-                if conv.kind == "dialog" {
-                    if let Some(peer) = repo.dialog_peer_on(&tx, conversation_id, user_id)? {
-                        recipients.push(peer.0);
-                    }
+                if let Some(peer) = dialog_peer_of_on(&repo, &tx, &conv, user_id)? {
+                    recipients.push(peer.0);
                 }
                 let dto = conversation_dto_on(&tx, user_id, conversation_id)?;
                 tx.commit().map_err(map_rusqlite)?;
@@ -2576,11 +2626,7 @@ impl ImService {
                 if hidden.contains(&conv.id) {
                     continue;
                 }
-                let peer = if conv.kind == "dialog" {
-                    repo.dialog_peer_on(&tx, conv.id, user_id)?
-                } else {
-                    None
-                };
+                let peer = dialog_peer_of_on(&repo, &tx, &conv, user_id)?;
                 let left = m.left_at_utc.is_some() && m.left_seq.is_some();
                 let w = member_window(m.visible_from_seq, if left { m.left_seq } else { None });
                 let last = preview_last_on(&repo, &tx, conv.id, &w, left)?;
@@ -2772,10 +2818,14 @@ impl ImService {
                             ),
                             // WR-01: сводка диалога отдаётся всегда — состояние
                             // read-only (peer_disabled) меняется без новых сообщений.
-                            Some(c) if c >= conv.last_seq && conv.kind == "dialog" => {
-                                (Vec::new(), false, conv.last_seq, false)
-                            }
-                            Some(c) if c >= conv.last_seq => continue,
+                            Some(c) if c >= conv.last_seq => match conv.kind {
+                                ConversationKind::Dialog => {
+                                    (Vec::new(), false, conv.last_seq, false)
+                                }
+                                ConversationKind::Room
+                                | ConversationKind::Request
+                                | ConversationKind::Announcement => continue,
+                            },
                             Some(c) => {
                                 let n = repo.count_after_rev_on(&tx, conv.id, c, &w)?;
                                 if n > SYNC_RELOAD_THRESHOLD {
@@ -2804,11 +2854,7 @@ impl ImService {
                         }
                     }
                 };
-                let peer = if conv.kind == "dialog" {
-                    repo.dialog_peer_on(&tx, conv.id, user_id)?
-                } else {
-                    None
-                };
+                let peer = dialog_peer_of_on(&repo, &tx, &conv, user_id)?;
                 let w = member_window(
                     m.visible_from_seq,
                     if read_only { m.left_seq } else { None },

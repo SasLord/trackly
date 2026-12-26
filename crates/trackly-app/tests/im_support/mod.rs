@@ -204,6 +204,7 @@ pub async fn create_conversation(
     title: Option<&str>,
     member_user_ids: &[i64],
 ) -> Result<i64, trackly_core::error::AppError> {
+    use trackly_core::domain::im::ConversationKind;
     use trackly_infra::repos::im_sqlite::SqliteImRepository;
     let mut all: Vec<i64> = vec![creator_user_id];
     for m in member_user_ids {
@@ -221,7 +222,11 @@ pub async fn create_conversation(
     }
     let key = is_dialog.then(|| trackly_core::domain::im::dialog_key(all[0], all[1]));
     let title = title.map(str::to_string);
-    let kind = kind.to_string();
+    let kind = if is_dialog {
+        ConversationKind::Dialog
+    } else {
+        ConversationKind::Room
+    };
     let repo = SqliteImRepository;
     let now = ctx.clock.unix_seconds();
     ctx.writer
@@ -243,7 +248,7 @@ pub async fn create_conversation(
             }
             let id = repo.create_conversation_on(
                 &tx,
-                &kind,
+                kind,
                 title.as_deref(),
                 key.as_deref(),
                 creator_user_id,
