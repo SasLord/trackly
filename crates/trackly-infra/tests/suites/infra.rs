@@ -69,6 +69,8 @@ mod groups_migration;
 mod groups_repo;
 #[path = "../history_events_repo.rs"]
 mod history_events_repo;
+#[path = "../im_access.rs"]
+mod im_access;
 #[path = "../im_client_state.rs"]
 mod im_client_state;
 #[path = "../im_deleted.rs"]
