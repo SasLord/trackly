@@ -454,6 +454,21 @@ impl AttachmentService {
                     id: parent.id,
                 });
             }
+            // REQ-06: вложения заявки ad_register видит только администратор.
+            if matches!(parent.kind, ParentKind::Request | ParentKind::MessageDraft)
+                && trackly_core::auth::excludes_ad_register(&role)
+            {
+                let request_type: String = conn
+                    .query_row(
+                        "SELECT request_type FROM requests WHERE id = ?1",
+                        rusqlite::params![parent.id],
+                        |r| r.get(0),
+                    )
+                    .map_err(map_rusqlite)?;
+                if request_type == "ad_register" {
+                    return Err(AppError::Forbidden);
+                }
+            }
             if draft_attach {
                 // D-07/D-05: closed request or ad_register has no chat.
                 let (status, request_type): (String, String) = conn

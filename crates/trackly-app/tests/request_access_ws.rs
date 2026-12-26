@@ -33,10 +33,13 @@ use trackly_app::context::AppCtx;
 use trackly_app::dto::auth::{UserDto, UserNew, UserPatch};
 use trackly_app::dto::printer::WsEvent;
 use trackly_app::dto::repair::RepairCreateDto;
-use trackly_app::dto::request::{ApproveAdRegisterDto, RequestCreateDto};
+use trackly_app::dto::request::{ApproveAdRegisterDto, RequestCreateDto, RequestTransitionPayload};
 use trackly_app::http::build_router;
 use trackly_app::server::rusqlite_session_store::RusqliteSessionStore;
-use trackly_core::auth::Role;
+use trackly_app::services::attachment_service::ParentRef;
+use trackly_core::auth::{Identity, Role};
+use trackly_core::domain::attachments::ParentKind;
+use trackly_core::error::AppError;
 use trackly_infra::error_conversions::map_rusqlite;
 
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -534,4 +537,142 @@ async fn ad_approval_with_role_refreshes_the_socket() {
     })
     .await
     .expect("budget");
+}
+
+// --- quick 261227-1st: CR-01, ad_register по id закрыта всем, кроме админа ---
+
+fn manager_identity(user_id: i64) -> Identity {
+    Identity {
+        user_id: Some(user_id),
+        role: Role::Manager,
+    }
+}
+
+/// Статусы `requests_get` и `requests_get_history`.
+async fn http_by_id(ctx: &AppCtx, ck: &str, request_id: i64) -> (u16, u16) {
+    let (get, _) = post(ctx, "requests_get", ck, json!({"id": request_id})).await;
+    let (history, _) = post(ctx, "requests_get_history", ck, json!({"id": request_id})).await;
+    (get.as_u16(), history.as_u16())
+}
+
+/// Статус, версия строки и число записей audit_log по заявке.
+async fn request_state(ctx: &AppCtx, request_id: i64) -> (String, i64, i64) {
+    ctx.writer
+        .execute(move |conn| {
+            conn.query_row(
+                "SELECT status, version, \
+                        (SELECT COUNT(*) FROM audit_log \
+                          WHERE entity_type = 'request' AND entity_id = ?1) \
+                   FROM requests WHERE id = ?1",
+                params![request_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .map_err(map_rusqlite)
+        })
+        .await
+        .expect("request state")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ad_register_is_not_readable_by_id_for_manager() {
+    let (ctx, _dir) = make_test_ctx().await;
+    let boss = mk_user(&ctx, "ws_admin", "Образцов О.О.", "admin").await;
+    let manager = mk_user(&ctx, "ws_manager", "Петров П.П.", "manager").await;
+    let author = mk_user(&ctx, "ws_author", "Иванов И.И.", "employee").await;
+    let request_id = seed_ad_register(&ctx, author.id).await;
+    let ordinary = create_request(&ctx, author.id, "Не включается монитор").await;
+    let boss_ck = cookie(&ctx, boss.id, Role::Admin).await;
+    let ck = cookie(&ctx, manager.id, Role::Manager).await;
+
+    assert_eq!(http_by_id(&ctx, &boss_ck, request_id).await, (200, 200));
+    assert_eq!(http_by_id(&ctx, &ck, ordinary).await, (200, 200));
+    assert_eq!(http_by_id(&ctx, &ck, request_id).await, (403, 403));
+    ctx.shutdown.cancel();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ad_register_is_closed_to_a_demoted_admin() {
+    let (ctx, _dir) = make_test_ctx().await;
+    let demoted = mk_user(&ctx, "ws_admin", "Образцов О.О.", "admin").await;
+    // Последнего администратора понизить нельзя.
+    mk_user(&ctx, "ws_admin2", "Сидоров С.С.", "admin").await;
+    let author = mk_user(&ctx, "ws_author", "Иванов И.И.", "employee").await;
+    let request_id = seed_ad_register(&ctx, author.id).await;
+    let ck = cookie(&ctx, demoted.id, Role::Admin).await;
+    assert_eq!(http_by_id(&ctx, &ck, request_id).await, (200, 200));
+
+    set_role(&ctx, &demoted, "manager").await;
+
+    assert_eq!(http_by_id(&ctx, &ck, request_id).await, (403, 403));
+    ctx.shutdown.cancel();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ad_register_cannot_be_accepted_or_completed_by_manager() {
+    let (ctx, _dir) = make_test_ctx().await;
+    let manager = mk_user(&ctx, "ws_manager", "Петров П.П.", "manager").await;
+    let author = mk_user(&ctx, "ws_author", "Иванов И.И.", "employee").await;
+    let request_id = seed_ad_register(&ctx, author.id).await;
+    let before = request_state(&ctx, request_id).await;
+
+    for payload in [
+        RequestTransitionPayload::Accept {
+            request_id,
+            version: 1,
+            assigned_to_user_id: None,
+        },
+        RequestTransitionPayload::Complete {
+            request_id,
+            version: 1,
+            notes: None,
+            linked_cartridge_id: None,
+        },
+    ] {
+        let res = ctx
+            .requests
+            .transition(payload, &manager_identity(manager.id))
+            .await;
+        // Состояние проверяется первым: отказ после коммита тоже Forbidden.
+        assert_eq!(request_state(&ctx, request_id).await, before);
+        assert!(matches!(res, Err(AppError::Forbidden)), "{res:?}");
+    }
+    ctx.shutdown.cancel();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ad_register_cannot_be_cancelled_by_its_employee_author() {
+    let (ctx, _dir) = make_test_ctx().await;
+    let author = mk_user(&ctx, "ws_author", "Иванов И.И.", "employee").await;
+    let request_id = seed_ad_register(&ctx, author.id).await;
+    let before = request_state(&ctx, request_id).await;
+
+    let res = ctx.requests.cancel(request_id, 1, &emp(author.id)).await;
+
+    assert_eq!(request_state(&ctx, request_id).await, before);
+    assert!(matches!(res, Err(AppError::Forbidden)), "{res:?}");
+    ctx.shutdown.cancel();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ad_register_attachments_are_closed_to_manager() {
+    let (ctx, _dir) = make_test_ctx().await;
+    let manager = mk_user(&ctx, "ws_manager", "Петров П.П.", "manager").await;
+    let author = mk_user(&ctx, "ws_author", "Иванов И.И.", "employee").await;
+    let request_id = seed_ad_register(&ctx, author.id).await;
+    let parent = ParentRef {
+        kind: ParentKind::Request,
+        id: request_id,
+    };
+    let who = manager_identity(manager.id);
+
+    assert!(ctx.attachments.list(parent, &admin()).await.is_ok());
+    assert!(ctx.attachments.history(&admin(), parent).await.is_ok());
+    let list = ctx.attachments.list(parent, &who).await;
+    assert!(matches!(list, Err(AppError::Forbidden)), "list: {list:?}");
+    let history = ctx.attachments.history(&who, parent).await;
+    assert!(
+        matches!(history, Err(AppError::Forbidden)),
+        "history: {history:?}"
+    );
+    ctx.shutdown.cancel();
 }

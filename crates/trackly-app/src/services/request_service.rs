@@ -147,6 +147,10 @@ impl RequestService {
     /// they themselves own — `caller.user_id != dto.requested_by_user_id`
     /// returns `AppError::Forbidden` rather than the DTO. Admin/Manager
     /// callers pass through unchanged.
+    ///
+    /// REQ-06: an `ad_register` request is `Forbidden` for every non-admin,
+    /// its author included. `get_history`, `cancel` and Reject go through
+    /// here and inherit the refusal.
     pub async fn get(&self, id: i64, caller: &Identity) -> Result<RequestDto, AppError> {
         let readers = self.readers.clone();
         let repo = self.request_repo.clone();
@@ -166,6 +170,11 @@ impl RequestService {
         if matches!(caller.role, trackly_core::auth::Role::Employee)
             && dto.requested_by_user_id != caller.user_id.unwrap_or(-1)
             && !participants.contains(&caller.user_id.unwrap_or(-1))
+        {
+            return Err(AppError::Forbidden);
+        }
+        if dto.request_type == "ad_register"
+            && trackly_core::auth::excludes_ad_register(&caller.role)
         {
             return Err(AppError::Forbidden);
         }
@@ -721,6 +730,8 @@ impl RequestService {
         }
         .map(|n| serde_json::json!({ "notes": n }).to_string());
 
+        let exclude_ad_register = trackly_core::auth::excludes_ad_register(&caller.role);
+
         self.writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
@@ -738,6 +749,10 @@ impl RequestService {
                         field: "request_id".into(),
                         message: "Ремонтной заявкой управляет цикл ремонта.".into(),
                     });
+                }
+                // REQ-06: отказ до записи; `self.get` ниже отказал бы уже после коммита.
+                if exclude_ad_register && req_type.as_deref() == Some("ad_register") {
+                    return Err(AppError::Forbidden);
                 }
                 request_repo.transition_in_tx(
                     &tx,
