@@ -18,7 +18,10 @@
 //     месте таблицы, правый клик не сбрасывает выделение ячеек;
 //   - открытие документа из корпуса на правку не меняет сетку (D-19);
 //   - сетка вставки (`policies/tableGrid.ts`): выравнивание, обрезка пустых краёв до проверки
-//     предела, тексты отказа UI-SPEC §6 и грубый потолок по сырому HTML (D-08, D-10, D-11, D-24).
+//     предела, тексты отказа UI-SPEC §6 и грубый потолок по сырому HTML (D-08, D-10, D-11, D-24);
+//   - вставка (`editor/extensions/tablePaste.ts` и `paste.ts`): настоящие transformPasted и
+//     handlePaste на редакторе с историей — двухшаговая отмена, заполнение ячеек, смешанные
+//     срезы, отказ целиком (D-08, D-12, D-13, D-22). Разбор HTML не исполняется: нужен DOM.
 //
 // Usage:
 //   node scripts/check-chat-table.mjs              # проверить репозиторий
@@ -139,6 +142,7 @@ async function loadModules({ extDir, menuImpl, actionsImpl, gridImpl }) {
       return path.join(CHAT_ROOT, 'src', logical);
     };
     const queue = ['editor/extensions/schema', 'editor/extensions/limits', 'doc/wireDoc'];
+    queue.push('editor/extensions/paste', 'editor/extensions/tablePaste');
     queue.push('policies/tableMenu', 'editor/tableActions', 'policies/tableGrid');
     const done = new Set();
     while (queue.length > 0) {
@@ -157,23 +161,27 @@ async function loadModules({ extDir, menuImpl, actionsImpl, gridImpl }) {
       [
         "export { Editor } from '@tiptap/core';",
         "export { TextSelection } from '@tiptap/pm/state';",
+        "export { Fragment, Slice } from '@tiptap/pm/model';",
         "export { CellSelection, TableMap } from '@tiptap/pm/tables';",
         '',
       ].join('\n'),
     );
     const imp = (p) => import(pathToFileURL(path.join(dir, p)).href);
-    const [schema, limits, wire, docSchema, core, menu, actions, grid] = await Promise.all(
-      [
-        'editor/extensions/schema.mjs',
-        'editor/extensions/limits.mjs',
-        'doc/wireDoc.mjs',
-        'doc/docSchema.mjs',
-        'core.mjs',
-        'policies/tableMenu.mjs',
-        'editor/tableActions.mjs',
-        'policies/tableGrid.mjs',
-      ].map(imp),
-    );
+    const [schema, limits, wire, docSchema, core, menu, actions, grid, paste, tablePaste] =
+      await Promise.all(
+        [
+          'editor/extensions/schema.mjs',
+          'editor/extensions/limits.mjs',
+          'doc/wireDoc.mjs',
+          'doc/docSchema.mjs',
+          'core.mjs',
+          'policies/tableMenu.mjs',
+          'editor/tableActions.mjs',
+          'policies/tableGrid.mjs',
+          'editor/extensions/paste.mjs',
+          'editor/extensions/tablePaste.mjs',
+        ].map(imp),
+      );
     return {
       ...core,
       buildExtensions: schema.buildExtensions,
@@ -185,6 +193,8 @@ async function loadModules({ extDir, menuImpl, actionsImpl, gridImpl }) {
       tableMenuItems: menu.tableMenuItems,
       actions,
       grid,
+      Paste: paste.Paste,
+      TablePaste: tablePaste.TablePaste,
     };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -1038,14 +1048,15 @@ function checkGrid(m) {
     eq(
       'объединения уменьшаются',
       gridView(
-        trimEmptyEdges(
-          normalizeGrid([[g('заголовок', 3)], [g('a', 1, 2), g('b'), e], [e, e]]),
-        ),
+        trimEmptyEdges(normalizeGrid([[g('заголовок', 3)], [g('a', 1, 2), g('b'), e], [e, e]])),
       ),
       'заголовок:2x1 / a:1x1 b:1x1',
     );
     eq('одна объединённая', gridView(trimEmptyEdges([[g('a', 3, 1)]])), 'a:1x1');
-    const blank = [[e, e], [e, e]];
+    const blank = [
+      [e, e],
+      [e, e],
+    ];
     eq('целиком пустая не меняется', trimEmptyEdges(blank), blank);
   });
 
@@ -1058,8 +1069,7 @@ function checkGrid(m) {
     refusalText(measure(raws.map(prepareGrid), already));
 
   run('пределы и тексты', () => {
-    const cols = (n) =>
-      `Таблица слишком большая: ${n}, можно не больше 20. Приложите её файлом.`;
+    const cols = (n) => `Таблица слишком большая: ${n}, можно не больше 20. Приложите её файлом.`;
     eq('34 столбца', verdict([sheet(1, 34)]), cols('34 столбца'));
     eq('21 столбец', verdict([sheet(1, 21)]), cols('21 столбец'));
     eq('25 столбцов', verdict([sheet(1, 25)]), cols('25 столбцов'));
@@ -1074,15 +1084,14 @@ function checkGrid(m) {
     eq('ровно 500', verdict([sheet(25, 20)]), null);
     eq(
       '7 таблиц',
-      verdict(Array.from({ length: 3 }, () => sheet(1, 1)), { cells: 4, tables: 4 }),
+      verdict(
+        Array.from({ length: 3 }, () => sheet(1, 1)),
+        { cells: 4, tables: 4 },
+      ),
       'Слишком много таблиц: получится 7, в сообщении можно не больше 5. ' +
         'Отправьте остальные отдельным сообщением.',
     );
-    eq(
-      'сначала обрезка, потом предел',
-      verdict([[row(19, 6), row(19, 6)]]),
-      null,
-    );
+    eq('сначала обрезка, потом предел', verdict([[row(19, 6), row(19, 6)]]), null);
   });
 
   run('сырой HTML', () => {
@@ -1111,6 +1120,395 @@ function checkGrid(m) {
       ),
       AREA(1000000001 - 1),
     );
+  });
+  return bad;
+}
+
+// ---------------------------------------------------------------- вставка (D-08, D-12, D-13, D-22)
+
+const list = (...texts) => ({
+  type: 'bulletList',
+  content: texts.map((t) => ({ type: 'listItem', content: [para(t)] })),
+});
+/** Список из `n` уровней. */
+const nested = (n) => ({
+  type: 'bulletList',
+  content: [{ type: 'listItem', content: [para(`у${n}`), ...(n > 1 ? [nested(n - 1)] : [])] }],
+});
+const tableRows = (rows) => ({
+  type: 'table',
+  content: rows.map((r) => ({
+    type: 'tableRow',
+    content: r.map((c) => (typeof c === 'string' ? cell(null, c ? para(c) : emptyP) : c)),
+  })),
+});
+const PASTED = () =>
+  tableRows([
+    ['Иванов И.И.', '10'],
+    ['Петров П.П.', '20'],
+  ]);
+const sized = (rows, cols) =>
+  tableRows(Array.from({ length: rows }, () => Array.from({ length: cols }, () => 'я')));
+
+/** Редактор со вставкой; `paste` повторяет порядок ProseMirror: transform, handlePaste, default. */
+function pasteEditor(m, content) {
+  if (!globalThis.navigator) globalThis.navigator = { platform: '', userAgent: '' };
+  const log = { refused: [], limits: [] };
+  const ed = new m.Editor({
+    element: null,
+    extensions: [
+      ...m.buildExtensions({ isRoom: true }),
+      m.Paste.configure({ onRefuse: (t) => log.refused.push(t) }),
+      m.TablePaste.configure({
+        onRefuse: (t) => log.refused.push(t),
+        onLimit: (r) => log.limits.push(r),
+      }),
+      m.Limits.configure({ onLimit: (r) => log.limits.push(`фильтр:${r}`) }),
+    ],
+    content,
+  });
+  ed.view.updateState(ed.state.reconfigure({ plugins: ed.extensionManager.plugins }));
+  ed.view.dispatch(ed.state.tr.setSelection(ed.state.selection));
+  const plugins = () => ed.state.plugins;
+  const run = (slice) => {
+    for (const pl of plugins()) {
+      const f = pl.props.transformPasted;
+      if (f) slice = f.call(pl, slice, ed.view, false);
+    }
+    for (const pl of plugins()) {
+      const f = pl.props.handlePaste;
+      if (f && f.call(pl, ed.view, {}, slice)) return;
+    }
+    ed.view.dispatch(ed.state.tr.replaceSelection(slice).setMeta('paste', true));
+  };
+  const paste = (blocks, openStart = 0, openEnd = 0) => {
+    const nodes = blocks.map((b) => ed.schema.nodeFromJSON(b));
+    run(new m.Slice(m.Fragment.from(nodes), openStart, openEnd));
+  };
+  return { ed, log, paste, run };
+}
+
+/** Блоки документа в виде `p:текст`, `table:2x2[а,б;в,г]`, `bulletList:…`. */
+function outline(ed) {
+  const out = [];
+  ed.state.doc.forEach((node) => {
+    if (node.type.name !== 'table') {
+      out.push(`${node.type.name}:${node.textContent}`);
+      return;
+    }
+    const rows = [];
+    node.forEach((row) => {
+      const cells = [];
+      row.forEach((c) => {
+        const blocks = [];
+        c.forEach((b) => blocks.push(b.textContent));
+        cells.push(blocks.join('|'));
+      });
+      rows.push(cells.join(','));
+    });
+    out.push(`table[${rows.join(';')}]`);
+  });
+  return out;
+}
+
+/** Документ без пустого абзаца в конце (его дописывает TrailingNode). */
+function bare(ed) {
+  const blocks = outline(ed);
+  while (blocks.length > 0 && blocks.at(-1) === 'paragraph:') blocks.pop();
+  return blocks;
+}
+
+function checkPaste(m) {
+  const bad = [];
+  const withPaste = (id, content, body) => {
+    let made;
+    const eq = (what, got, want) => {
+      if (JSON.stringify(got) !== JSON.stringify(want))
+        bad.push(`вставка, ${id}: ${what} ${JSON.stringify(got)}, ожидали ${JSON.stringify(want)}`);
+    };
+    try {
+      made = pasteEditor(m, content);
+      body({ ...made, eq });
+    } catch (e) {
+      bad.push(`вставка, ${id}: исключение ${e.message}`);
+    } finally {
+      made?.ed.destroy();
+    }
+  };
+  /** Отказ: документ цел, события отмены нет, причина ровно одна. */
+  const refused = (id, content, place, blocks, text, reason) =>
+    withPaste(id, content, ({ ed, log, paste, eq }) => {
+      place?.(ed);
+      const before = ed.getJSON();
+      paste(blocks);
+      eq('документ не изменился', ed.getJSON(), before);
+      eq('в истории пусто', ed.can().undo(), false);
+      eq('причина', [log.refused, log.limits], [text ? [text] : [], reason ? [reason] : []]);
+    });
+  const atEnd = (ed) =>
+    ed.view.dispatch(ed.state.tr.setSelection(m.TextSelection.atEnd(ed.state.doc)));
+  const inCellN = (n) => (ed) => caretInCell(m, ed, n);
+
+  // ------------------------------------------------ вне таблицы: две отмены (D-13)
+  withPaste('чистая таблица', doc(para('до')), ({ ed, log, paste, eq }) => {
+    atEnd(ed);
+    const source = ed.getJSON();
+    // Office кладёт вокруг таблицы пустые абзацы.
+    paste([emptyP, PASTED(), emptyP]);
+    const inserted = ['paragraph:до', 'table[Иванов И.И.,10;Петров П.П.,20]'];
+    eq('вставлено', bare(ed), inserted);
+    eq('курсор в последней ячейке', ed.state.selection.$from.parent.textContent, '20');
+    ed.commands.undo();
+    eq('первая отмена', bare(ed), [
+      'paragraph:до',
+      'paragraph:Иванов И.И.\t10',
+      'paragraph:Петров П.П.\t20',
+    ]);
+    ed.commands.undo();
+    eq('вторая отмена', ed.getJSON(), source);
+    eq('отказов нет', [log.refused, log.limits], [[], []]);
+  });
+  withPaste('набранное до вставки не отменяется', doc(emptyP), ({ ed, paste, eq }) => {
+    ed.view.dispatch(ed.state.tr.insertText('набрано'));
+    paste([PASTED()]);
+    ed.commands.undo();
+    ed.commands.undo();
+    eq('две отмены убирают только вставку', bare(ed), ['paragraph:набрано']);
+  });
+  withPaste('пустой абзац заменяется', doc(emptyP), ({ ed, paste, eq }) => {
+    paste([PASTED()]);
+    eq('таблица первой', outline(ed)[0].startsWith('table['), true);
+  });
+  withPaste('обрезка и выравнивание', doc(emptyP), ({ ed, paste, eq }) => {
+    paste([
+      tableRows([
+        ['', '', ''],
+        ['', 'а', 'б'],
+        ['', 'в'],
+        ['', '', ''],
+      ]),
+    ]);
+    eq('сетка', bare(ed), ['table[а,б;в,]']);
+  });
+  withPaste('заголовки только из источника', doc(emptyP), ({ ed, paste, eq }) => {
+    const th = { type: 'tableHeader', content: [para('ш')] };
+    paste([tableRows([[th], ['я']])]);
+    eq('типы ячеек', kinds(ed), 'h/d');
+  });
+  for (const [name, wrap, shown] of [
+    ['список', list('пункт'), 'bulletList:пункт'],
+    ['цитата', { type: 'blockquote', content: [para('цитата')] }, 'blockquote:цитата'],
+  ]) {
+    withPaste(`курсор в блоке ${name}`, doc(wrap, para('после')), ({ ed, paste, eq }) => {
+      ed.view.dispatch(ed.state.tr.setSelection(m.TextSelection.atStart(ed.state.doc)));
+      paste([sized(1, 1)]);
+      eq('таблица после блока', bare(ed), [shown, 'table[я]', 'paragraph:после']);
+    });
+  }
+
+  // ------------------------------------------------ смешанный срез (D-13)
+  const MIXED = () => [para('начало'), PASTED(), para('конец')];
+  withPaste('смешанный вне таблицы', doc(para('до')), ({ ed, paste, eq }) => {
+    atEnd(ed);
+    const source = ed.getJSON();
+    paste(MIXED(), 1, 1);
+    eq('все три части', bare(ed), [
+      'paragraph:доначало',
+      'table[Иванов И.И.,10;Петров П.П.,20]',
+      'paragraph:конец',
+    ]);
+    ed.commands.undo();
+    eq('первая отмена', bare(ed), [
+      'paragraph:доначало',
+      'paragraph:Иванов И.И.\t10',
+      'paragraph:Петров П.П.\t20',
+      'paragraph:конец',
+    ]);
+    ed.commands.undo();
+    eq('вторая отмена', ed.getJSON(), source);
+  });
+  withPaste('смешанный в середине абзаца', doc(para('абвг')), ({ ed, paste, eq }) => {
+    ed.view.dispatch(ed.state.tr.setSelection(m.TextSelection.create(ed.state.doc, 3)));
+    paste([sized(1, 1), para('х')], 0, 1);
+    eq('абзац разрезан', bare(ed), ['paragraph:аб', 'table[я]', 'paragraph:хвг']);
+  });
+  withPaste('смешанный в списке', doc(list('пункт'), para('после')), ({ ed, paste, eq }) => {
+    ed.view.dispatch(ed.state.tr.setSelection(m.TextSelection.atStart(ed.state.doc)));
+    paste(MIXED(), 1, 1);
+    eq('после списка', bare(ed), [
+      'bulletList:пункт',
+      'paragraph:начало',
+      'table[Иванов И.И.,10;Петров П.П.,20]',
+      'paragraph:конец',
+      'paragraph:после',
+    ]);
+  });
+  withPaste('смешанный в ячейке', doc(tableRows([['а', 'б']])), ({ ed, paste, eq }) => {
+    caretInCell(m, ed, 0);
+    const source = ed.getJSON();
+    paste(MIXED(), 1, 1);
+    eq('всё в текущей ячейке', bare(ed), [
+      'table[аначало|Иванов И.И.\t10|Петров П.П.\t20|конец,б]',
+    ]);
+    ed.commands.undo();
+    eq('одна отмена', ed.getJSON(), source);
+  });
+  withPaste('смешанный в выделении ячеек', doc(tableRows([['а', 'б']])), ({ ed, paste, eq }) => {
+    selectCells(ed, 0, 1);
+    paste([para('н'), sized(1, 1)]);
+    eq('в ячейку anchor', bare(ed), ['table[ан|я,б]']);
+  });
+
+  // ------------------------------------------------ в таблицу (D-12, D-22)
+  const grid2 = () =>
+    doc(
+      tableRows([
+        ['а', 'б'],
+        ['в', 'г'],
+      ]),
+    );
+  withPaste('заполнение от текущей', grid2(), ({ ed, paste, eq }) => {
+    caretInCell(m, ed, 3);
+    const source = ed.getJSON();
+    paste([emptyP, PASTED(), emptyP]);
+    eq('таблица доросла', bare(ed), ['table[а,б,;в,Иванов И.И.,10;,Петров П.П.,20]']);
+    ed.commands.undo();
+    eq('одна отмена', ed.getJSON(), source);
+  });
+  withPaste('копия ячеек из редактора', grid2(), ({ ed, paste, eq }) => {
+    caretInCell(m, ed, 0);
+    paste(PASTED().content, 1, 1);
+    eq('ячейки заменены', bare(ed), ['table[Иванов И.И.,10;Петров П.П.,20]']);
+  });
+  withPaste('копия ячеек вне таблицы', doc(emptyP), ({ ed, paste, eq }) => {
+    paste(PASTED().content, 1, 1);
+    eq('новая таблица', bare(ed), ['table[Иванов И.И.,10;Петров П.П.,20]']);
+  });
+  withPaste('копия текста из ячейки', doc(para('до')), ({ ed, paste, eq }) => {
+    atEnd(ed);
+    paste([tableRows([['хвост']])], 4, 4);
+    eq('текст, а не таблица', bare(ed), ['paragraph:дохвост']);
+  });
+
+  const blocksInCell = [
+    [
+      'heading',
+      { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'з' }] },
+      1,
+    ],
+    ['blockquote', { type: 'blockquote', content: [para('з')] }, 2],
+    ['codeBlock', { type: 'codeBlock', content: [{ type: 'text', text: 'з' }] }, 1],
+  ];
+  for (const [name, block, depth] of blocksInCell) {
+    // Из обычного буфера срез закрыт, из data-pm-slice — открыт внутрь блока.
+    for (const [how, open] of [
+      ['из буфера', 0],
+      ['из редактора', depth],
+    ]) {
+      withPaste(`${name} в ячейку ${how}`, grid2(), ({ ed, log, paste, eq }) => {
+        caretInCell(m, ed, 0);
+        paste([block], open, open);
+        const got = bare(ed);
+        eq('таблица одна и цела', [got.length, got[0].includes(',б;в,г]')], [1, true]);
+        eq('текст на месте', got[0].includes('з'), true);
+        eq('отказов нет', log.limits, []);
+      });
+    }
+  }
+  withPaste('строки кода и вложенное в ячейку', grid2(), ({ ed, paste, eq }) => {
+    caretInCell(m, ed, 0);
+    paste([
+      { type: 'codeBlock', content: [{ type: 'text', text: 'один\nдва' }] },
+      {
+        type: 'bulletList',
+        content: [
+          {
+            type: 'listItem',
+            content: [para('п'), { type: 'blockquote', content: [para('ц')] }],
+          },
+        ],
+      },
+      { type: 'attachment', attrs: { attachmentId: 7 } },
+    ]);
+    eq('абзацы', bare(ed), ['table[аодин|два|пц,б;в,г]']);
+  });
+
+  // ------------------------------------------------ отказ целиком (D-08)
+  refused(
+    '30 столбцов в таблицу 1×1',
+    doc(tableRows([['а']])),
+    inCellN(0),
+    [sized(1, 30)],
+    'Таблица слишком большая: 30 столбцов, можно не больше 20. Приложите её файлом.',
+  );
+  refused(
+    'рост за 100 строк',
+    doc(sized(100, 1)),
+    inCellN(-1),
+    [sized(2, 1)],
+    'Таблица слишком большая: 101 строка, можно не больше 100. Приложите её файлом.',
+  );
+  refused(
+    '34 столбца вне таблицы',
+    doc(para('до')),
+    atEnd,
+    [sized(1, 34)],
+    'Таблица слишком большая: 34 столбца, можно не больше 20. Приложите её файлом.',
+  );
+  refused('площадь с набранным', doc(sized(25, 20), para('до')), atEnd, [sized(1, 1)], AREA(501));
+  refused('смешанный сверх предела', doc(para('до')), atEnd, [para('н'), sized(32, 20)], AREA(640));
+  const deep = () => tableRows([[cell(null, nested(4))]]);
+  refused('глубина в ячейке', doc(para('до')), atEnd, [deep()], null, 'depth');
+  refused('глубина при заполнении', grid2(), inCellN(0), [deep()], null, 'depth');
+  refused(
+    'узлы',
+    doc(para('до')),
+    atEnd,
+    [tableRows([[cell(null, list(...Array.from({ length: 1700 }, () => 'п')))]])],
+    null,
+    'nodes',
+  );
+  const headingCell = () => ({
+    type: 'table',
+    content: [{ type: 'tableRow', content: [cell()] }],
+  });
+  withPaste('запрещённое внутри ячейки источника', doc(para('до')), ({ ed, log, run, eq }) => {
+    atEnd(ed);
+    const { schema } = ed;
+    const heading = schema.nodeFromJSON(blocksInCell[0][1]);
+    const table = schema.nodeFromJSON(headingCell());
+    const broken = table.copy(
+      m.Fragment.from(
+        table.firstChild.copy(m.Fragment.from(schema.nodes.tableCell.create(null, heading))),
+      ),
+    );
+    const before = ed.getJSON();
+    run(new m.Slice(m.Fragment.from(broken), 0, 0));
+    eq('документ не изменился', ed.getJSON(), before);
+    eq('причина', log.limits, ['cellContent']);
+  });
+
+  // ------------------------------------------------ сырой HTML (T-54-21)
+  withPaste('непомерный HTML', doc(para('до')), ({ ed, log, run, eq }) => {
+    atEnd(ed);
+    ed.commands.setTextSelection({ from: 1, to: 3 });
+    const before = ed.getJSON();
+    const huge = '<table><tr><td colspan="100000">a</td></tr></table>';
+    for (const html of [huge, `<div data-pm-slice="0 0 []">${huge}</div>`]) {
+      log.refused.length = 0;
+      let out = html;
+      for (const pl of ed.state.plugins) {
+        const f = pl.props.transformPastedHTML;
+        if (f) out = f.call(pl, out, ed.view);
+      }
+      eq('HTML не разбирается', out, '');
+      eq('причина', log.refused, [AREA(100000)]);
+      // Пустой срез от пустой строки не должен стереть выделенное.
+      run(m.Slice.empty);
+      eq('выделенное цело', ed.getJSON(), before);
+    }
+    run(m.Slice.empty);
+    eq('отказ разовый', bare(ed), []);
   });
   return bad;
 }
@@ -1267,6 +1665,42 @@ const MUTANTS = [
     to: 'export const MAX_TABLE_ROWS = 101;',
   },
   {
+    name: 'без closeHistory',
+    file: 'tablePaste',
+    from: '  return closeHistory(tr).setMeta(',
+    to: '  return tr.setMeta(',
+  },
+  {
+    name: 'без предварительной проверки docLimitViolation',
+    file: 'tablePaste',
+    from: '    const reason = docLimitViolation(doc);\n',
+    to: '    const reason = null as LimitReason | null;\n',
+  },
+  {
+    name: 'копия текста из ячейки считается таблицей',
+    file: 'tablePaste',
+    from: 'slice.openStart < 4 || slice.openEnd < 4',
+    to: 'slice.openStart >= 0',
+  },
+  {
+    name: 'в ячейку без приведения блоков',
+    file: 'tablePaste',
+    from: 'return { slice: isInTable(state) ? cellSafe(out) : out };',
+    to: 'return { slice: out };',
+  },
+  {
+    name: 'отказ по HTML не гасит вставку',
+    file: 'tablePaste',
+    from: '            if (refusedPaste.delete(view)) return true;\n',
+    to: '',
+  },
+  {
+    name: 'сырой HTML не проверяется до разбора',
+    file: 'paste',
+    from: 'if (refusal !== null) {',
+    to: "if (refusal === '') {",
+  },
+  {
     name: 'корпус правили руками',
     file: 'corpus',
     from: '"_about"',
@@ -1280,8 +1714,11 @@ function selftest() {
   const extCopy = fs.mkdtempSync(path.join(CHAT_ROOT, `.gate-tmp-ext-${process.pid}-`));
   let green = 0;
   try {
+    const inExt = (name) => [path.join(extCopy, name), path.join(EXT_DIR, name), '--ext-dir='];
     const targets = {
-      limits: [path.join(extCopy, 'limits.ts'), path.join(EXT_DIR, 'limits.ts'), '--ext-dir='],
+      limits: inExt('limits.ts'),
+      paste: inExt('paste.ts'),
+      tablePaste: inExt('tablePaste.ts'),
       docSchema: [path.join(tmp, 'docSchema.ts'), DOC_SCHEMA, '--doc-schema='],
       imDoc: [path.join(tmp, 'im_doc.rs'), IM_DOC, '--im-doc='],
       corpus: [path.join(tmp, 'table-corpus.json'), CORPUS, '--corpus='],
@@ -1303,8 +1740,9 @@ function selftest() {
       if (count !== 1)
         fail(`selftest: якорь мутанта «${mutant.name}» встречается ${count} раз, нужен ровно 1`);
       fs.writeFileSync(copy, src.replace(mutant.from, mutant.to));
-      const res = spawn(flag, mutant.file === 'limits' ? extCopy : copy);
-      if (mutant.file === 'limits') fs.writeFileSync(copy, src);
+      const ext = flag === '--ext-dir=';
+      const res = spawn(flag, ext ? extCopy : copy);
+      if (ext) fs.writeFileSync(copy, src);
       if (res.status === 0) {
         console.error(`${TAG} selftest: мутант «${mutant.name}» НЕ покраснил гейт`);
         green += 1;
@@ -1331,10 +1769,11 @@ async function main() {
     ...checkActions(m),
     ...checkCorpus(m, args),
     ...checkGrid(m),
+    ...checkPaste(m),
   ];
   if (bad.length > 0) fail(`\n  ${bad.join('\n  ')}`);
   console.log(
-    `${TAG} PASS — пределы таблиц, меню и действия, корпус команд, открытие без изменений, вставка`,
+    `${TAG} PASS — пределы таблиц, меню и действия, корпус команд, открытие без изменений, сетка и поведение вставки`,
   );
 }
 
