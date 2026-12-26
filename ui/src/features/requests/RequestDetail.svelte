@@ -155,6 +155,26 @@
   });
   const isAdRestore = $derived(isAdRegister && request?.adSubtype === 'restore');
 
+  // Фаза 55 (D-02, D-03): заявка сменилась или карточка закрылась по потере доступа —
+  // открытые по прежней заявке модальные окна не должны остаться на экране.
+  const requestKey = $derived(request?.id ?? null);
+  $effect(() => {
+    void requestKey;
+    untrack(() => {
+      operationModalOpen = false;
+      rejectModalOpen = false;
+      deleteModalOpen = false;
+      cancelModalOpen = false;
+      approveModalOpen = false;
+      moveModalOpen = false;
+      sendModalOpen = false;
+      returnModalOpen = false;
+      completeModalOpen = false;
+      assignModalOpen = false;
+      cancelRepairModalOpen = false;
+    });
+  });
+
   // GAP-12-07/A4: UI-level ownership check (cosmetic only — server-side
   // BOLA-guard in RequestService::cancel is authoritative, T-12-15-01).
   const isOwnRequest = $derived(

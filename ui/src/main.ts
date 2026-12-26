@@ -27,6 +27,8 @@ setApiHooks({
   onForbidden: (_err, name) => {
     // Фоновые вызовы чата человек не запускал: отказ обрабатывает сам чат.
     if (isBackgroundChatCall(name)) return;
+    // Фаза 55: отказ чтения заявки обрабатывает карточка (закрывается сама).
+    if (name === 'requests_get') return;
     // Ролевой 403 на модерации (администратора понизили): режим и чужие данные сбрасываются.
     if (name.startsWith('chatmod_')) resetOnForbidden();
     pushToast('error', 'Недостаточно прав для этого действия');

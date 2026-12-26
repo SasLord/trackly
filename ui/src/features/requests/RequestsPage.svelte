@@ -20,6 +20,8 @@
   import StatWidget from '../dashboard/StatWidget.svelte';
   import { requests } from './api';
   import { setTab } from './chat/tabStore.svelte';
+  import { handleAccessEvent, selectedErrorAction, type SelectedLoadMode } from './requestsAccess';
+  import { refreshSessionAccess } from '$lib/stores/sessionAccess';
   import type { RequestCountsDto, RequestDto, RequestFilter, WsEvent } from '../../bindings-phase6';
   import type { DashboardWidgetDto } from '../../bindings';
 
@@ -39,6 +41,11 @@
   let dashboardError: string | null = $state(null);
 
   const identity = $derived(authStore.user);
+
+  // Поколения запросов: поздний ответ не должен вернуть закрытую карточку или строку.
+  let listGeneration = 0;
+  let detailGeneration = 0;
+  let disposed = false;
 
   // Role-based filter: employees see only their own requests (D-RBAC-02).
   // Backend enforces this — UI passes requestedByUserId for employee role.
@@ -89,31 +96,52 @@
   $effect(() => {
     const id = selectedId;
     if (id === null) {
-      selectedRequest = null;
+      untrack(clearDetail);
       return;
     }
-    detailLoading = true;
+    untrack(() => loadSelected(id, 'load'));
+  });
+
+  function clearDetail() {
+    detailGeneration++;
+    selectedRequest = null;
+    detailLoading = false;
+  }
+
+  function closeSelected() {
+    selectedId = null;
+    clearDetail();
+  }
+
+  // Единственное чтение выбранной заявки. silent — фоновое перечитывание по доступу
+  // и ресинку: без спиннера, чтобы не пересоздавать чат и не терять ввод.
+  function loadSelected(id: number, mode: SelectedLoadMode, silent = false) {
+    if (disposed) return;
+    const generation = ++detailGeneration;
+    const current = () => generation === detailGeneration && selectedId === id;
+    if (!silent) detailLoading = true;
     requests
       .get(id)
       .then((dto) => {
-        selectedRequest = dto;
+        if (current()) selectedRequest = dto;
       })
-      .catch((e: unknown) => handleSelectedLoadError(e, 'load'))
+      .catch((e: unknown) => handleSelectedLoadError(e, mode, current()))
       .finally(() => {
-        detailLoading = false;
+        if (generation === detailGeneration) detailLoading = false;
       });
-  });
+  }
 
-  // D-40: заявка выбранной карточки исчезла (удалена, нет такого номера). Вместо сырого
-  // «request N not found» снимаем выбор, обновляем список и счётчики и пишем по-русски.
+  // D-40, D-05: заявка выбранной карточки исчезла или стала недоступна. Вместо сырого
+  // отказа снимаем выбор, обновляем список и счётчики (решения — requestsAccess.ts).
   // 'load' — загрузка выбранной заявки (тост и для прочих ошибок), 'transition' — повторное
-  // чтение после действия (тост только для NOT_FOUND), 'ws' — по событию (без тостов).
-  function handleSelectedLoadError(e: unknown, mode: 'load' | 'transition' | 'ws') {
-    if (parseAppError(e).code === 'NOT_FOUND') {
-      selectedId = null;
-      selectedRequest = null;
-      void refresh();
-      if (mode !== 'ws') pushToast('info', 'Заявка не найдена: возможно, её удалили');
+  // чтение после действия, 'ws' — по событию (без тостов).
+  function handleSelectedLoadError(e: unknown, mode: SelectedLoadMode, current: boolean) {
+    if (!current) return;
+    const action = selectedErrorAction(parseAppError(e).code, mode);
+    if (action.close) {
+      closeSelected();
+      if (action.refresh) void refresh();
+      if (action.toast) pushToast('info', action.toast);
       return;
     }
     if (mode === 'ws') return;
@@ -128,19 +156,23 @@
   }
 
   async function refresh() {
+    if (disposed) return;
+    const generation = ++listGeneration;
     listLoading = true;
     try {
       const resp = await requests.list(filter, { offset: 0, limit: 100 });
+      if (generation !== listGeneration) return;
       items = resp.items;
       void loadCounts();
     } catch (e: unknown) {
+      if (generation !== listGeneration) return;
       const msg =
         e && typeof e === 'object' && 'message' in e
           ? String((e as { message: unknown }).message)
           : 'Не удалось загрузить заявки';
       pushToast('error', msg);
     } finally {
-      listLoading = false;
+      if (generation === listGeneration) listLoading = false;
     }
   }
 
@@ -166,19 +198,26 @@
       void refresh();
       void loadCounts();
       // Also refresh selected request detail if it's the one changed.
-      if (selectedId === event.requestId) {
-        detailLoading = true;
-        requests
-          .get(event.requestId)
-          .then((dto) => {
-            selectedRequest = dto;
-          })
-          .catch((e: unknown) => handleSelectedLoadError(e, 'ws'))
-          .finally(() => {
-            detailLoading = false;
-          });
-      }
+      if (selectedId === event.requestId) loadSelected(event.requestId, 'ws');
     }
+    void handleAccessEvent(event, {
+      selectedId: () => selectedId,
+      selectedType: () =>
+        selectedRequest?.id === selectedId ? (selectedRequest?.requestType ?? null) : null,
+      role: () => authStore.user?.role ?? null,
+      refreshSession: refreshSessionAccess,
+      refreshAll,
+      reloadSelected: (id) => loadSelected(id, 'ws', true),
+      close: closeSelected,
+    });
+  }
+
+  // Всё, что на странице зависит от доступа: список, счётчики, сводка сотрудника.
+  function refreshAll() {
+    if (disposed) return;
+    void refresh();
+    void loadCounts();
+    if (authStore.user?.role === 'employee') loadDashboard();
   }
 
   onMount(() => {
@@ -195,10 +234,14 @@
     const unsubscribe = onWsEvent(handleWsEvent);
     // D-08: после обрыва перечитываем список и счётчики (фильтры/страница сохраняются).
     const unsubscribeResync = onWsResync(() => {
-      void refresh();
-      void loadCounts();
+      refreshAll();
+      // Событие о доступе могло потеряться: перечитываем и выбранную заявку.
+      if (selectedId !== null) loadSelected(selectedId, 'ws', true);
     });
     return () => {
+      disposed = true;
+      listGeneration++;
+      detailGeneration++;
       unsubscribe();
       unsubscribeResync();
       unlisten?.();
@@ -213,19 +256,7 @@
   function handleTransition() {
     void refresh();
     // Re-fetch the detail if a request is selected.
-    if (selectedId !== null) {
-      const id = selectedId;
-      detailLoading = true;
-      requests
-        .get(id)
-        .then((dto) => {
-          selectedRequest = dto;
-        })
-        .catch((e: unknown) => handleSelectedLoadError(e, 'transition'))
-        .finally(() => {
-          detailLoading = false;
-        });
-    }
+    if (selectedId !== null) loadSelected(selectedId, 'transition');
   }
 
   const isEmployee = $derived(identity?.role === 'employee');
@@ -235,6 +266,10 @@
   $effect(() => {
     if (!isEmployee) return;
     dashboardLoading = true;
+    untrack(loadDashboard);
+  });
+
+  function loadDashboard() {
     apiCall<DashboardWidgetDto>('dashboard_get_all_widgets', { period: null })
       .then((dto) => {
         dashboardWidget = dto;
@@ -246,7 +281,7 @@
       .finally(() => {
         dashboardLoading = false;
       });
-  });
+  }
 
   const emptyConfig = $derived(
     filter.status === 'in_repair'

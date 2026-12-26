@@ -10,8 +10,8 @@
 // без скобки не считается.
 //
 // Защита от «зелёного по пустоте»: найденных подписчиков не меньше
-// MIN_SUBSCRIBERS (инвентарь от репозитория на 2026-11-28, +realtime чата 48-15 (2026-12-08); поднимать при росте,
-// не опускать). Устаревшее освобождение и мёртвая запись (у файла ресинк есть)
+// MIN_SUBSCRIBERS (инвентарь от репозитория на 2026-11-28, +realtime чата 48-15 (2026-12-08), +sessionAccess
+// 55-13 (2026-12-27); поднимать при росте, не опускать). Устаревшее освобождение и мёртвая запись (у файла ресинк есть)
 // тоже ошибки.
 //
 // Режимы: без аргументов — боевой скан; --selftest — мутанты M1-M7.
@@ -21,7 +21,7 @@ import path from 'node:path';
 import { stripComments } from './_strip.mjs';
 import { REPO, walk } from './_roots.mjs';
 
-export const MIN_SUBSCRIBERS = 15;
+export const MIN_SUBSCRIBERS = 16;
 const MIN_REASON = 20;
 const WS_FILE = 'packages/transport/src/ws.ts';
 

@@ -10,6 +10,7 @@
   import { apiCall } from '@trackly/transport/client';
   import { trySilentAdSso } from '$lib/api/adSso';
   import { authStore } from '$lib/stores/auth.svelte';
+  import { startSessionAccessWatch } from '$lib/stores/sessionAccess';
   import { resetUserScoped } from '@trackly/kit/stores/userScoped.svelte';
   import { clearToasts } from '@trackly/kit/stores/toast.svelte';
   import type { UserRole } from '$lib/stores/auth.svelte';
@@ -86,6 +87,13 @@
       }
       prevUserId = id;
     });
+  });
+
+  // Фаза 55: пока кто-то вошёл, следим за изменением своей роли и блокировкой.
+  const signedIn = $derived(authStore.user !== null);
+  $effect(() => {
+    if (!signedIn) return;
+    return untrack(() => startSessionAccessWatch());
   });
 
   onMount(async () => {

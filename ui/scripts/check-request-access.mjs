@@ -24,6 +24,7 @@ const UNREAD = 'features/requests/chat/unreadStore.svelte.ts';
 const DEVICES = 'features/employee/EmployeeDevicesPage.svelte';
 const PAGE = 'features/requests/RequestsPage.svelte';
 const APP = 'App.svelte';
+const MAIN = 'main.ts';
 
 /** событие -> файлы, где его обработчик обязателен. */
 const EVENT_REGISTRY = {
@@ -85,6 +86,13 @@ function registry(overrides) {
 
 async function runCases(overrides) {
   const bad = registry(overrides);
+  // Отказ requests_get показывает карточка: общий тост «Недостаточно прав» поверх не нужен.
+  const main = path.join(SRC, MAIN);
+  let mainSrc = fs.readFileSync(main, 'utf8');
+  for (const [from, to] of overrides[main] ?? []) mainSrc = mainSrc.replace(from, to);
+  if (!stripComments(mainSrc).includes("name === 'requests_get'")) {
+    bad.push(`[G] ${MAIN}: общий тост 403 не пропускает requests_get`);
+  }
   const expect = (code, cond, msg) => {
     if (!cond) bad.push(`[${code}] ${msg}`);
   };
@@ -298,6 +306,13 @@ await gateMain({
       expect: 'G',
     },
     {
+      name: 'общий тост 403 снова срабатывает на requests_get',
+      file: MAIN,
+      from: "if (name === 'requests_get') return;",
+      to: '',
+      expect: 'G',
+    },
+    {
       name: 'FORBIDDEN не закрывает карточку',
       file: ACCESS,
       from: "forbidden: 'FORBIDDEN'",
@@ -342,8 +357,9 @@ await gateMain({
     {
       name: 'десктоп перечитывает auth_status',
       file: SESSION,
+      // Импорт isTauri должен остаться, иначе транспиляция выбросит заглушку целиком.
       from: 'if (isTauri) return Promise.resolve();',
-      to: '',
+      to: 'if (isTauri && false) return Promise.resolve();',
       expect: 'S',
     },
   ],

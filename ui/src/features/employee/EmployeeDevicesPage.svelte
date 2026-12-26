@@ -88,7 +88,10 @@
     if (
       event.type === 'employee_scope_changed' ||
       event.type === 'request_status_changed' ||
-      event.type === 'chat_message'
+      event.type === 'chat_message' ||
+      // Фаза 55: пометки «Есть заявка» зависят от доступа к заявкам.
+      event.type === 'access_changed' ||
+      event.type === 'request_removed'
     ) {
       scheduleRefresh();
     }

@@ -16,8 +16,8 @@
 //      handleStatusFilterChange; RequestDetail получает onOpenRequest, ставящий selectedId.
 //  [D] RepairSendModal: receiverName предзаполняется из lastReceiverName.
 //  [E] RequestsPage (D-40): ошибка чтения выбранной заявки идёт через
-//      handleSelectedLoadError; он проверяет code === 'NOT_FOUND' ДО сырого
-//      pushToast('error', ...), снимает выбор и показывает русский info-тост; каждый
+//      handleSelectedLoadError; он берёт решение selectedErrorAction по коду отказа ДО
+//      сырого pushToast('error', ...), снимает выбор и показывает info-тост; каждый
 //      requests.get(...) страницы имеет такой обработчик.
 //  [F] RequestFormModal (D-41): пояснение «Нет доступных принтеров» стоит внутри
 //      {#if printersLoaded && availablePrinters.length === 0}, без printersLoading в
@@ -44,7 +44,7 @@ const DIR = path.resolve(__dirname, '../src/features/requests');
 const TAG = '[check-request-flow]';
 
 /** @returns {string[]} нарушения */
-export function check({ detail, labels, form, page, send, assign }) {
+export function check({ detail, labels, form, page, send, assign, access }) {
   const bad = [];
   const d = stripComments(detail);
   const lb = stripComments(labels);
@@ -52,6 +52,7 @@ export function check({ detail, labels, form, page, send, assign }) {
   const p = stripComments(page);
   const s = stripComments(send);
   const a = stripComments(assign);
+  const ac = stripComments(access);
 
   // [A]
   // 41.5-10: словарь подписей вынесен из RequestDetail в historyLabels.ts.
@@ -110,14 +111,19 @@ export function check({ detail, labels, form, page, send, assign }) {
   if (!fe) bad.push('[E] RequestsPage: нет handleSelectedLoadError');
   else {
     const body = fe[1];
-    const nf = body.search(/parseAppError\([^)]*\)\.code === 'NOT_FOUND'/);
+    const nf = body.search(/selectedErrorAction\(parseAppError\([^)]*\)\.code/);
     const raw = body.indexOf("pushToast('error'");
-    if (nf < 0) bad.push('[E] handleSelectedLoadError не проверяет code === NOT_FOUND');
+    if (nf < 0) bad.push('[E] handleSelectedLoadError не решает по коду отказа');
     else if (raw >= 0 && nf > raw)
-      bad.push("[E] проверка NOT_FOUND стоит после сырого pushToast('error')");
-    if (!/selectedId = null/.test(body.slice(0, raw < 0 ? undefined : raw)))
+      bad.push("[E] решение по коду стоит после сырого pushToast('error')");
+    if (
+      !/if \(action\.close\) \{\s*closeSelected\(\);/.test(body.slice(0, raw < 0 ? undefined : raw))
+    )
       bad.push('[E] при NOT_FOUND выбор не снимается');
-    if (!/pushToast\('info', 'Заявка не найдена: возможно, её удалили'\)/.test(body))
+    if (
+      !/pushToast\('info', action\.toast\)/.test(body) ||
+      !ac.includes('Заявка не найдена: возможно, её удалили')
+    )
       bad.push('[E] нет русского info-тоста «Заявка не найдена: возможно, её удалили»');
   }
   const gets = (p.match(/requests\s*\.get\(/g) ?? []).length;
@@ -185,6 +191,7 @@ function load() {
     form: rd('RequestFormModal.svelte'),
     page: rd('RequestsPage.svelte'),
     send: rd('RepairSendModal.svelte'),
+    access: rd('requestsAccess.ts'),
     assign: rd('RepairAssignDeviceModal.svelte'),
   };
 }
@@ -228,12 +235,12 @@ function selftest() {
     ),
     'no-notfound-check': mut(
       'page',
-      "parseAppError(e).code === 'NOT_FOUND'",
-      "parseAppError(e).code === 'X'",
+      'selectedErrorAction(parseAppError(e).code, mode)',
+      'ignore(mode)',
     ),
     'raw-catch-left': mut(
       'page',
-      ".catch((e: unknown) => handleSelectedLoadError(e, 'ws'))",
+      '.catch((e: unknown) => handleSelectedLoadError(e, mode, current()))',
       '.catch(() => {})',
     ),
     'no-empty-text': mut('form', 'Нет доступных принтеров', 'Пусто'),

@@ -141,6 +141,8 @@ export function startUnreadRealtime(): () => void {
       case 'attachments_changed':
       case 'new_request':
       case 'chat_read_changed':
+      case 'access_changed':
+      case 'request_removed':
         scheduleRefresh();
         break;
     }
