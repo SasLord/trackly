@@ -1,7 +1,7 @@
 //! Вычислитель доступа к беседе (Phase 55 Plan 04, RCH-02). Только вымышленные данные.
 
 use rusqlite::{params, Connection};
-use trackly_core::domain::im::ConversationKind;
+use trackly_core::domain::im::{member_window, ConversationKind};
 use trackly_core::error::AppError;
 use trackly_infra::repos::im_access::{
     access_on, eligible_user_count_on, eligible_user_ids_on, moderated_conversation_on,
@@ -9,7 +9,7 @@ use trackly_infra::repos::im_access::{
 };
 use trackly_infra::repos::im_ops::{
     advance_read_on, create_everyone_room_on, deleted_list_on, fts_update_on,
-    mention_unread_record_on, mute_set_on, reactions_unread_list_on,
+    mention_unread_record_on, mute_set_on, react_on, reactions_unread_list_on,
 };
 use trackly_infra::repos::im_sqlite::ImMessageNew;
 use trackly_infra::repos::SqliteImRepository;
@@ -409,29 +409,6 @@ fn found(conn: &Connection, query: &str) -> bool {
         .is_empty()
 }
 
-/// ВРЕМЕННО, удалить в плане 55.1-04: пути, SQL которых ещё перечисляет виды
-/// литералом (`c.kind IN ('dialog', 'room')`) и потому не видит `everyone`.
-const EVERYONE_PENDING_SQL: &[&str] = &[
-    "список",               // conversations_of_user_on
-    "поиск по индексу",     // search_messages_on, FTS
-    "короткий поиск",       // search_messages_on, скан
-    "реакции",              // reactions_unread_list_on
-    "удалённые",            // deleted_list_on
-    "расследование",        // conversations_all_on (MOD_CONV_FILTER)
-    "сводка расследования", // conversation_mod_row_on (MOD_CONV_FILTER)
-];
-
-fn sql_sees(kind: ConversationKind, path: &str, policy: bool) -> bool {
-    let pending = match kind {
-        ConversationKind::Everyone => EVERYONE_PENDING_SQL.contains(&path),
-        ConversationKind::Dialog
-        | ConversationKind::Room
-        | ConversationKind::Request
-        | ConversationKind::Announcement => false,
-    };
-    policy && !pending
-}
-
 #[test]
 fn stray_member_row_is_listed_only_by_kind_policy() {
     for kind in ConversationKind::ALL {
@@ -444,51 +421,27 @@ fn stray_member_row_is_listed_only_by_kind_policy() {
         let mine = repo.conversations_of_user_on(&conn, AUTHOR).unwrap();
         assert_eq!(
             mine.iter().any(|(c, _)| c.id == conv),
-            sql_sees(kind, "список", listed),
+            listed,
             "{k}: список"
         );
-        assert_eq!(
-            found(&conn, "квартал"),
-            sql_sees(kind, "поиск по индексу", listed),
-            "{k}: поиск по индексу"
-        );
-        assert_eq!(
-            found(&conn, "кв"),
-            sql_sees(kind, "короткий поиск", listed),
-            "{k}: короткий поиск"
-        );
+        assert_eq!(found(&conn, "квартал"), listed, "{k}: поиск по индексу");
+        assert_eq!(found(&conn, "кв"), listed, "{k}: короткий поиск");
         let reactions = reactions_unread_list_on(&conn, AUTHOR, None).unwrap();
-        assert_eq!(
-            !reactions.is_empty(),
-            sql_sees(kind, "реакции", listed),
-            "{k}: реакции"
-        );
+        assert_eq!(!reactions.is_empty(), listed, "{k}: реакции");
 
         let deleted = deleted_list_on(&conn, None, None, 10).unwrap();
-        assert_eq!(
-            !deleted.rows.is_empty(),
-            sql_sees(kind, "удалённые", moderated),
-            "{k}: удалённые"
-        );
+        assert_eq!(!deleted.rows.is_empty(), moderated, "{k}: удалённые");
         let (rows, total) = repo
             .conversations_all_on(&conn, ADMIN, None, 0, 10)
             .unwrap();
         assert_eq!(
             rows.iter().any(|r| r.id == conv),
-            sql_sees(kind, "расследование", moderated),
+            moderated,
             "{k}: расследование"
         );
-        assert_eq!(
-            total > 0,
-            sql_sees(kind, "расследование", moderated),
-            "{k}: счётчик расследования"
-        );
+        assert_eq!(total > 0, moderated, "{k}: счётчик расследования");
         let one = repo.conversation_mod_row_on(&conn, ADMIN, conv).unwrap();
-        assert_eq!(
-            one.is_some(),
-            sql_sees(kind, "сводка расследования", moderated),
-            "{k}: сводка расследования"
-        );
+        assert_eq!(one.is_some(), moderated, "{k}: сводка расследования");
     }
 }
 
@@ -506,7 +459,7 @@ fn left_snapshot_search_is_limited_by_kind_policy() {
         );
         assert_eq!(
             found(&conn, "квартал"),
-            sql_sees(kind, "поиск по индексу", kind.is_listed()),
+            kind.is_listed(),
             "{}",
             kind.as_str()
         );
@@ -778,4 +731,129 @@ fn create_everyone_room_gives_state_to_every_eligible_user() {
         create_everyone_room_on(&conn, MANAGER, "Общая", NOW),
         Err(AppError::Validation { .. })
     ));
+}
+
+// ------------------------------------------- 55.1-04: годность и выход в SQL-выборках
+
+fn hide(conn: &Connection, conv: i64, user: i64) {
+    conn.execute(
+        "UPDATE im_members SET hidden_at_utc = ?3 WHERE conversation_id = ?1 AND user_id = ?2",
+        params![conv, user, NOW],
+    )
+    .unwrap();
+}
+
+fn ids<T>(rows: &[T], id: impl Fn(&T) -> i64) -> Vec<i64> {
+    let mut v: Vec<i64> = rows.iter().map(id).collect();
+    v.sort_unstable();
+    v
+}
+
+/// Комната «для всех»: MANAGER вышел, OUTSIDER заблокирован.
+fn everyone_with_exited_and_blocked(conn: &Connection) -> i64 {
+    let conv = everyone(conn);
+    hide(conn, conv, MANAGER);
+    exec(
+        conn,
+        "UPDATE users SET is_active = 0 WHERE id = ?1",
+        OUTSIDER,
+    );
+    conv
+}
+
+#[test]
+fn everyone_readers_and_unread_skip_exited_and_blocked() {
+    let (conn, _d) = seed();
+    let conv = everyone_with_exited_and_blocked(&conn);
+    post(&conn, conv, "сводка");
+    let seq = SqliteImRepository.last_seq_on(&conn, conv).unwrap();
+    let repo = SqliteImRepository;
+
+    let unread = repo
+        .message_unread_on(&conn, conv, seq, Some(AUTHOR), 50)
+        .unwrap();
+    assert_eq!(ids(&unread, |r| r.0), vec![ADMIN, PARTICIPANT]);
+
+    conn.execute(
+        "UPDATE im_members SET last_read_seq = ?2 WHERE conversation_id = ?1",
+        params![conv, seq],
+    )
+    .unwrap();
+    let readers = repo
+        .message_readers_on(&conn, conv, seq, Some(AUTHOR))
+        .unwrap();
+    assert_eq!(ids(&readers, |r| r.0), vec![ADMIN, PARTICIPANT]);
+}
+
+#[test]
+fn everyone_member_lists_drop_blocked_but_keep_exited() {
+    let (conn, _d) = seed();
+    let conv = everyone_with_exited_and_blocked(&conn);
+    let repo = SqliteImRepository;
+    let want = vec![ADMIN, MANAGER, AUTHOR, PARTICIPANT];
+
+    let list = repo.member_list_on(&conn, conv).unwrap();
+    assert_eq!(ids(&list, |r| r.user_id), want);
+
+    let mods = repo.mod_participants_on(&conn, conv).unwrap();
+    assert_eq!(ids(&mods, |r| r.user_id), want);
+    for p in &mods {
+        assert_eq!(p.active, p.user_id != MANAGER, "{}", p.user_id);
+    }
+}
+
+#[test]
+fn room_member_lists_and_readers_keep_blocked_members() {
+    let (conn, _d) = seed();
+    let conv = room(&conn, &[AUTHOR, PARTICIPANT, OUTSIDER]);
+    post(&conn, conv, "сводка");
+    exec(
+        &conn,
+        "UPDATE users SET is_active = 0 WHERE id = ?1",
+        OUTSIDER,
+    );
+    let repo = SqliteImRepository;
+    let want = vec![AUTHOR, PARTICIPANT, OUTSIDER];
+    let list = repo.member_list_on(&conn, conv).unwrap();
+    assert_eq!(ids(&list, |r| r.user_id), want);
+    let unread = repo.message_unread_on(&conn, conv, 1, None, 50).unwrap();
+    assert_eq!(ids(&unread, |r| r.0), want);
+}
+
+#[test]
+fn everyone_reaction_to_exited_owner_is_not_stored_or_listed() {
+    let (conn, _d) = seed();
+    let conv = everyone(&conn);
+    let msg = post(&conn, conv, "сводка"); // автор - PARTICIPANT
+    let window = member_window(0, None);
+    react_on(&conn, conv, msg, AUTHOR, "👍", true, &window, NOW).unwrap();
+    assert_eq!(
+        reactions_unread_list_on(&conn, PARTICIPANT, None)
+            .unwrap()
+            .len(),
+        1
+    );
+    hide(&conn, conv, PARTICIPANT);
+    assert!(reactions_unread_list_on(&conn, PARTICIPANT, None)
+        .unwrap()
+        .is_empty());
+    react_on(&conn, conv, msg, ADMIN, "👍", true, &window, NOW).unwrap();
+    let rows: i64 = conn
+        .query_row("SELECT COUNT(*) FROM im_reaction_unread", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(rows, 1, "вышедшему новая реакция не пишется");
+}
+
+#[test]
+fn blocking_sweep_does_not_see_everyone_rooms() {
+    let (conn, _d) = seed();
+    let conv = everyone(&conn);
+    let plain = room(&conn, &[AUTHOR, PARTICIPANT]);
+    let rooms = SqliteImRepository
+        .active_rooms_of_user_on(&conn, AUTHOR)
+        .unwrap();
+    assert!(
+        rooms.contains(&plain) && !rooms.contains(&conv),
+        "{rooms:?}"
+    );
 }
