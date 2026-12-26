@@ -55,6 +55,7 @@ enum Op {
     MembersAdd,
     MemberRemove,
     Leave,
+    Return,
     TransferAuthor,
     MembersList,
     ModConversationsList,
@@ -105,6 +106,7 @@ const ROSTER_OPS: &[Op] = &[
     Op::MembersAdd,
     Op::MemberRemove,
     Op::Leave,
+    Op::Return,
     Op::TransferAuthor,
     Op::MembersList,
 ];
@@ -155,6 +157,7 @@ fn route(op: Op) -> &'static str {
         Op::MembersAdd => "im_members_add",
         Op::MemberRemove => "im_member_remove",
         Op::Leave => "im_leave",
+        Op::Return => "im_room_return",
         Op::TransferAuthor => "im_transfer_author",
         Op::MembersList => "im_members_list",
         Op::ModConversationsList => "chatmod_conversations_list",
@@ -225,8 +228,8 @@ fn expected(op: Op, kind: ConversationKind) -> Out {
 /// Комната «для всех» (55.1) для её Автора.
 fn everyone_cell(op: Op) -> Out {
     match op {
-        // D-06, D-07: состав вычисляется. `Leave` - до плана 55.1-06.
-        Op::MembersAdd | Op::MemberRemove | Op::Hide | Op::Leave => Out::Validation,
+        // D-06, D-07: состав вычисляется.
+        Op::MembersAdd | Op::MemberRemove | Op::Hide => Out::Validation,
         Op::Send
         | Op::SendMention
         | Op::SendMentionAll
@@ -245,6 +248,8 @@ fn everyone_cell(op: Op) -> Out {
         | Op::MentionsSeen
         | Op::DraftPut
         | Op::MembersList
+        | Op::Leave
+        | Op::Return
         | Op::TransferAuthor => Out::Ok,
         Op::DraftList | Op::ReactionsUnread | Op::List | Op::Sync | Op::Search => Out::Present,
         Op::ModConversationOpen
@@ -309,6 +314,8 @@ fn dialog_cell(op: Op) -> Out {
         | Op::ModMessagePurge
         | Op::ModDeletedShow => Out::Ok,
         Op::ModConversationsList | Op::ModDeletedList | Op::ModPeopleSearch => Out::Present,
+        // Возврат есть только у комнаты «для всех»: остальным 404.
+        Op::Return => Out::NotFound,
         Op::ModRoomsList => Out::Absent,
         Op::ModAuthorAssign | Op::ModRoomArchive | Op::ModRoomUnarchive => Out::Validation,
     }
@@ -339,6 +346,7 @@ fn room_cell(op: Op) -> Out {
         | Op::MemberRemove
         | Op::Leave
         | Op::TransferAuthor => Out::Ok,
+        Op::Return => Out::NotFound,
         Op::DraftList | Op::ReactionsUnread | Op::List | Op::Sync | Op::Search => Out::Present,
         Op::ModConversationOpen
         | Op::ModHistory
@@ -370,6 +378,7 @@ fn request_cell(op: Op) -> Out {
         | Op::ReactionsSeen
         | Op::MentionsSeen
         | Op::DraftPut => Out::Ok,
+        Op::Return => Out::NotFound,
         Op::DraftList => Out::Present,
         // A1/A2: допущение до Фазы 56 - упоминаний в беседе заявки нет.
         Op::SendMention | Op::SendMentionAll => Out::Validation,
@@ -424,6 +433,7 @@ fn announcement_cell(op: Op) -> Out {
         | Op::MembersAdd
         | Op::MemberRemove
         | Op::Leave
+        | Op::Return
         | Op::TransferAuthor
         | Op::ModConversationOpen
         | Op::ModHistory
@@ -474,6 +484,7 @@ fn outsider_cell(op: Op) -> Out {
         | Op::MembersAdd
         | Op::MemberRemove
         | Op::Leave
+        | Op::Return
         | Op::TransferAuthor => Out::NotFound,
         Op::DraftList | Op::ReactionsUnread | Op::List | Op::Sync | Op::Search => Out::Absent,
         Op::ModConversationsList
@@ -759,6 +770,7 @@ fn classify(op: Op, conv: i64, peer: i64, st: StatusCode, body: &Value) -> Out {
         | Op::MembersAdd
         | Op::MemberRemove
         | Op::Leave
+        | Op::Return
         | Op::TransferAuthor
         | Op::MembersList
         | Op::ModConversationOpen
@@ -925,6 +937,7 @@ async fn cell(
         }
         Op::History
         | Op::Leave
+        | Op::Return
         | Op::MembersList
         | Op::Hide
         | Op::MentionsSeen

@@ -139,6 +139,11 @@ const VERDICTS: &[(&str, bool, &str)] = &[
         "выход: строка в журнале, возможная автопередача роли или архив",
     ),
     (
+        "room_return",
+        true,
+        "возврат в комнату «для всех»: сигнал im_state_changed scope=list самому пользователю, только если он выходил",
+    ),
+    (
         "transfer_author",
         true,
         "ручная передача роли: системная строка",
@@ -223,7 +228,8 @@ const VERDICTS: &[(&str, bool, &str)] = &[
 /// Метки публикации сигнала.
 const PUBLISH_MARKERS: &[&str] = &["hub.publish(", "self.publish_effect("];
 /// Функции-помощники, которым публикация принадлежит по определению.
-const PUBLISH_HELPERS: &[&str] = &["publish_effect"];
+/// `publish_own_list` не метка: у `leave` обязательной остаётся `publish_effect`.
+const PUBLISH_HELPERS: &[&str] = &["publish_effect", "publish_own_list"];
 
 /// Мутирующие операции `im_ops`: вызываются только из перечисленных мест.
 const OPS_MUTATORS: &[&str] = &[
@@ -233,6 +239,7 @@ const OPS_MUTATORS: &[&str] = &[
     "add_members_on",
     "remove_member_on",
     "leave_on",
+    "return_to_room_on",
     "transfer_author_on",
     "add_one_member_on",
     "assign_author_on",
@@ -268,6 +275,7 @@ const OPS_CALL_SITES: &[(&str, &str)] = &[
     ("trackly-app/src/services/im_service.rs", "members_add"),
     ("trackly-app/src/services/im_service.rs", "member_remove"),
     ("trackly-app/src/services/im_service.rs", "leave"),
+    ("trackly-app/src/services/im_service.rs", "room_return"),
     ("trackly-app/src/services/im_service.rs", "transfer_author"),
     ("trackly-app/src/services/im_service.rs", "mark_read"),
     // draft_put вызывает две мутации (upsert_draft_on и delete_draft_on): по записи на вызов.
@@ -962,7 +970,7 @@ fn gate_changed_inventory_is_not_vacuous() {
         }
     }
     assert_eq!(owners.len(), VERDICTS.len(), "{owners:?}");
-    assert_eq!(VERDICTS.iter().filter(|(_, p, _)| *p).count(), 18);
+    assert_eq!(VERDICTS.iter().filter(|(_, p, _)| *p).count(), 19);
     assert!(VERDICTS.iter().all(|(_, _, why)| !why.trim().is_empty()));
 }
 

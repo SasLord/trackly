@@ -6649,6 +6649,7 @@ fn employee_ui_commands() -> Vec<(&'static str, serde_json::Value)> {
             "im_room_create",
             json!({ "title": "Отдел закупок", "memberUserIds": [] }),
         ),
+        ("im_room_return", json!({ "conversationId": 999999 })),
         ("im_search", json!({ "query": "тонер" })),
         (
             "im_send",

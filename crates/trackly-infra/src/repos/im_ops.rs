@@ -765,7 +765,7 @@ fn assign_author_core_on(
         | ConversationKind::Room
         | ConversationKind::Request
         | ConversationKind::Announcement => {
-            if !row.is_some_and(|m| m.left_at_utc.is_none()) {
+            if row.is_none_or(|m| m.left_at_utc.is_some()) {
                 add_one_member_on(conn, conv, admin, target, now)?;
             }
         }

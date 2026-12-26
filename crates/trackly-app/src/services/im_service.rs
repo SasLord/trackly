@@ -2029,7 +2029,15 @@ impl ImService {
             })
             .await?;
         if changed {
-            self.publish_own_list(user_id, conversation_id);
+            if let Some(hub) = &self.hub {
+                hub.publish(
+                    &[user_id],
+                    ImSignal::StateChanged {
+                        conversation_id: Some(conversation_id),
+                        scope: "list".to_string(),
+                    },
+                );
+            }
         }
         Ok(dto)
     }
