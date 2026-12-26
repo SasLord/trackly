@@ -458,7 +458,22 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           VERSION="${TAG#link-v}"
+          NOTES="Сборки Trackly Link ${VERSION}: установщик Windows, дескриптор с подписью, DMG и AppImage."
+          # RTE-16 / D-17: абзац про таблицы только для первого опубликованного выпуска Link с
+          # таблицами (не ниже TABLES_SINCE). Как только такой выпуск опубликован, абзац исчезает сам.
+          TABLES_SINCE=0.0.15
+          at_least() { [ "$(printf '%s\n' "$TABLES_SINCE" "$1" | sort -V | head -n1)" = "$TABLES_SINCE" ]; }
+          if at_least "$VERSION"; then
+            PUBLISHED="$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --limit 200 --json tagName --jq '.[].tagName')"
+            ANNOUNCED=0
+            for t in $PUBLISHED; do
+              if [[ "$t" == link-v* ]] && at_least "${t#link-v}"; then ANNOUNCED=1; fi
+            done
+            if [ "$ANNOUNCED" -eq 0 ]; then
+              NOTES="$NOTES Сообщения с таблицами. Trackly Link для Windows обновится сам. На macOS и Linux установите новую версию Link вручную: пока Link не обновлён, таблицы в сообщениях не видны. Пока Link не обновлён, не редактируйте в нём сообщения с таблицами."
+            fi
+          fi
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft \
             --title "Trackly Link ${VERSION}" \
-            --notes "Сборки Trackly Link ${VERSION}: установщик Windows, дескриптор с подписью, DMG и AppImage. Сообщения с таблицами. Trackly Link для Windows обновится сам. На macOS и Linux установите новую версию Link вручную: пока Link не обновлён, таблицы в сообщениях не видны. Пока Link не обновлён, не редактируйте в нём сообщения с таблицами." \
+            --notes "$NOTES" \
             dist/*
