@@ -122,7 +122,7 @@ function tableCases(tableClipboard, eq) {
     const name = JSON.stringify(value);
     eq('K2', `текст ${name}`, got.text, want);
     const cell = /<td>([\s\S]*)<\/td>/.exec(got.html)?.[1] ?? '';
-    eq('K2', `HTML ${name}`, cell.replaceAll('&quot;', '"'), want);
+    eq('K2', `HTML ${name}`, cell.replaceAll('&quot;', '"').replaceAll('&#39;', "'"), want);
   }
   const evil = tableClipboard(table([td(`<img src=x onerror="a('1')">&`)]));
   eq(
