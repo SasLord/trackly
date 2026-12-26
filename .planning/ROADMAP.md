@@ -129,7 +129,7 @@
 | 42–52 | v1.5 | 299/299 | Complete | 2026-12-25 (см. архив) |
 | 53. Долг v1.5 и спайк окна | v1.6 | 12/12 | Complete (human_needed) | 2026-12-26 |
 | 54. Таблицы в редакторе | v1.6 | 14/14 | Complete    | 2026-12-26 |
-| 55. Виды бесед и единый доступ | v1.6 | 7/10 | In Progress|  |
+| 55. Виды бесед и единый доступ | v1.6 | 8/10 | In Progress|  |
 | 56. Чат заявок на модели чата | v1.6 | 0/TBD | Not started | - |
 | 57. Заявки в Link: подача и переписка | v1.6 | 0/TBD | Not started | - |
 | 58. Заявки в Link: полный цикл | v1.6 | 0/TBD | Not started | - |
@@ -296,7 +296,7 @@ Plans:
 
 **Notes**: `kind` беседы строковый: ввести enum с `match` без `_` и тест «вид × операция», чтобы новый вид не получил молча поведение комнаты.
 
-**Plans:** 7/10 plans executed
+**Plans:** 8/10 plans executed
 Plans:
 **Wave 1**
 
@@ -328,7 +328,7 @@ Plans:
 
 **Wave 8** *(blocked on Wave 7 completion)*
 
-- [ ] 55-08-PLAN.md — chat_* 404 постороннему и UI
+- [x] 55-08-PLAN.md — chat_* 404 постороннему и UI
 
 **Wave 9** *(blocked on Wave 8 completion)*
 
