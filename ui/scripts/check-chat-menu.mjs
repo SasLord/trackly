@@ -241,6 +241,9 @@ async function toastCases(eq) {
   try {
     t.showChatToast('info', 'без действия');
     eq('E4', 'без действия — 5 с', delays(), [5000]);
+    t.holdChatToast(t.chatToasts.items[0].id, 'hover');
+    t.showChatToast('info', 'без действия');
+    eq('E4', 'повтор того же текста удержанный тост не заводит', delays(), []);
     t.dismissChatToast(t.chatToasts.items[0].id);
     t.showChatToast('info', 'с действием', { label: 'Вернуться', run() {} }, 'полный текст');
     const item = t.chatToasts.items[0];

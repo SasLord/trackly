@@ -1,9 +1,12 @@
 // Что доступно вызывающему в панели «Участники» (UI-SPEC §6.4.2, D-14) и тексты подтверждений
 // (§13). Чистые функции: клиент лишь не предлагает недоступное, права проверяет сервер.
+// В комнате «для всех» добавлять и исключать нельзя никому (Phase 55.1, D-06, D-07).
+import { isEveryone } from './kinds';
 
 export type MemberAction = 'remove' | 'makeAuthor';
 
 export interface ActionConv {
+  kind?: string;
   /** `left` | `archived` | `peer_disabled`. */
   readOnlyReason?: string | null;
   readOnly?: boolean;
@@ -40,6 +43,10 @@ export function memberActions(
   const frozen = !!conv.readOnly || !!conv.archived || !!conv.readOnlyReason;
   const me = members.find((m) => m.userId === meId);
   const iAmAuthor = !frozen && !!me && me.role === 'creator';
+  const everyone = isEveryone(conv.kind ?? '');
+  const authorActions = everyone
+    ? (['makeAuthor'] as MemberAction[])
+    : (['remove', 'makeAuthor'] as MemberAction[]);
   const rows = members.map((m): MemberRow => {
     const isMe = m.userId === meId;
     return {
@@ -47,10 +54,10 @@ export function memberActions(
       fullName: m.fullName,
       isAuthor: m.role === 'creator',
       isMe,
-      actions: iAmAuthor && !isMe ? ['remove', 'makeAuthor'] : [],
+      actions: iAmAuthor && !isMe ? authorActions : [],
     };
   });
-  return { canAdd: iAmAuthor, rows };
+  return { canAdd: iAmAuthor && !everyone, rows };
 }
 
 export interface ConfirmTexts {
