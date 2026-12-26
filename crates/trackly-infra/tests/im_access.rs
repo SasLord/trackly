@@ -3,9 +3,13 @@
 use rusqlite::{params, Connection};
 use trackly_core::domain::im::ConversationKind;
 use trackly_core::error::AppError;
-use trackly_infra::repos::im_access::{access_on, moderated_conversation_on, recipients_on};
+use trackly_infra::repos::im_access::{
+    access_on, eligible_user_count_on, eligible_user_ids_on, moderated_conversation_on,
+    recipients_on,
+};
 use trackly_infra::repos::im_ops::{
-    advance_read_on, deleted_list_on, fts_update_on, mute_set_on, reactions_unread_list_on,
+    advance_read_on, create_everyone_room_on, deleted_list_on, fts_update_on,
+    mention_unread_record_on, mute_set_on, reactions_unread_list_on,
 };
 use trackly_infra::repos::im_sqlite::ImMessageNew;
 use trackly_infra::repos::SqliteImRepository;
@@ -343,6 +347,7 @@ fn conv_of_kind(conn: &Connection, kind: ConversationKind) -> i64 {
         ConversationKind::Room => create(Some("Комната"), None),
         ConversationKind::Request => open_request_conv(conn).1,
         ConversationKind::Announcement => create(Some("Объявление"), None),
+        ConversationKind::Everyone => create(Some("Общая"), None),
     }
 }
 
@@ -404,6 +409,29 @@ fn found(conn: &Connection, query: &str) -> bool {
         .is_empty()
 }
 
+/// ВРЕМЕННО, удалить в плане 55.1-04: пути, SQL которых ещё перечисляет виды
+/// литералом (`c.kind IN ('dialog', 'room')`) и потому не видит `everyone`.
+const EVERYONE_PENDING_SQL: &[&str] = &[
+    "список",               // conversations_of_user_on
+    "поиск по индексу",     // search_messages_on, FTS
+    "короткий поиск",       // search_messages_on, скан
+    "реакции",              // reactions_unread_list_on
+    "удалённые",            // deleted_list_on
+    "расследование",        // conversations_all_on (MOD_CONV_FILTER)
+    "сводка расследования", // conversation_mod_row_on (MOD_CONV_FILTER)
+];
+
+fn sql_sees(kind: ConversationKind, path: &str, policy: bool) -> bool {
+    let pending = match kind {
+        ConversationKind::Everyone => EVERYONE_PENDING_SQL.contains(&path),
+        ConversationKind::Dialog
+        | ConversationKind::Room
+        | ConversationKind::Request
+        | ConversationKind::Announcement => false,
+    };
+    policy && !pending
+}
+
 #[test]
 fn stray_member_row_is_listed_only_by_kind_policy() {
     for kind in ConversationKind::ALL {
@@ -416,27 +444,51 @@ fn stray_member_row_is_listed_only_by_kind_policy() {
         let mine = repo.conversations_of_user_on(&conn, AUTHOR).unwrap();
         assert_eq!(
             mine.iter().any(|(c, _)| c.id == conv),
-            listed,
+            sql_sees(kind, "список", listed),
             "{k}: список"
         );
-        assert_eq!(found(&conn, "квартал"), listed, "{k}: поиск по индексу");
-        assert_eq!(found(&conn, "кв"), listed, "{k}: короткий поиск");
+        assert_eq!(
+            found(&conn, "квартал"),
+            sql_sees(kind, "поиск по индексу", listed),
+            "{k}: поиск по индексу"
+        );
+        assert_eq!(
+            found(&conn, "кв"),
+            sql_sees(kind, "короткий поиск", listed),
+            "{k}: короткий поиск"
+        );
         let reactions = reactions_unread_list_on(&conn, AUTHOR, None).unwrap();
-        assert_eq!(!reactions.is_empty(), listed, "{k}: реакции");
+        assert_eq!(
+            !reactions.is_empty(),
+            sql_sees(kind, "реакции", listed),
+            "{k}: реакции"
+        );
 
         let deleted = deleted_list_on(&conn, None, None, 10).unwrap();
-        assert_eq!(!deleted.rows.is_empty(), moderated, "{k}: удалённые");
+        assert_eq!(
+            !deleted.rows.is_empty(),
+            sql_sees(kind, "удалённые", moderated),
+            "{k}: удалённые"
+        );
         let (rows, total) = repo
             .conversations_all_on(&conn, ADMIN, None, 0, 10)
             .unwrap();
         assert_eq!(
             rows.iter().any(|r| r.id == conv),
-            moderated,
+            sql_sees(kind, "расследование", moderated),
             "{k}: расследование"
         );
-        assert_eq!(total > 0, moderated, "{k}: счётчик расследования");
+        assert_eq!(
+            total > 0,
+            sql_sees(kind, "расследование", moderated),
+            "{k}: счётчик расследования"
+        );
         let one = repo.conversation_mod_row_on(&conn, ADMIN, conv).unwrap();
-        assert_eq!(one.is_some(), moderated, "{k}: сводка расследования");
+        assert_eq!(
+            one.is_some(),
+            sql_sees(kind, "сводка расследования", moderated),
+            "{k}: сводка расследования"
+        );
     }
 }
 
@@ -454,7 +506,7 @@ fn left_snapshot_search_is_limited_by_kind_policy() {
         );
         assert_eq!(
             found(&conn, "квартал"),
-            kind.is_listed(),
+            sql_sees(kind, "поиск по индексу", kind.is_listed()),
             "{}",
             kind.as_str()
         );
@@ -550,4 +602,180 @@ fn personal_state_is_refused_without_access() {
     let (conn, _d) = seed();
     assert!(!advance_read_on(&conn, 999, ADMIN, 1, NOW).unwrap());
     assert_no_conversation(mute_set_on(&conn, ADMIN, 999, true), 999);
+}
+
+// ---------------------------------------------------------------- Комната «для всех»
+
+fn everyone(conn: &Connection) -> i64 {
+    create_everyone_room_on(conn, AUTHOR, "Общая", NOW)
+        .unwrap()
+        .0
+}
+
+/// Учётная запись без триггеров V076 не обходится: вставка сама заводит состояние,
+/// поэтому «без строки» получаем удалением.
+fn drop_state(conn: &Connection, conv: i64, user: i64) {
+    conn.execute(
+        "DELETE FROM im_members WHERE conversation_id = ?1 AND user_id = ?2",
+        params![conv, user],
+    )
+    .unwrap();
+}
+
+#[test]
+fn everyone_access_is_computed_from_users_and_room_is_not() {
+    let (conn, _d) = seed();
+    let conv = everyone(&conn);
+    let plain = room(&conn, &[AUTHOR]);
+    assert!(
+        !has(&conn, plain, OUTSIDER),
+        "room: не приглашённый не видит"
+    );
+    drop_state(&conn, conv, OUTSIDER);
+    let a = access_on(&conn, conv, OUTSIDER).unwrap().expect("everyone");
+    assert!(a.can_write);
+    assert_eq!(a.member.role, "member");
+    assert_eq!(a.member.visible_from_seq, 0);
+    assert_eq!(a.member.last_read_seq, a.conv.last_seq);
+    assert!(a.conv.last_seq > 0);
+    assert!(!a.member.muted);
+    assert!(recipients_on(&conn, conv).unwrap().contains(&OUTSIDER));
+}
+
+#[test]
+fn everyone_is_closed_for_blocked_deleted_and_system_even_with_a_state_row() {
+    let (conn, _d) = seed();
+    let conv = everyone(&conn);
+    for (sql, user) in [
+        ("UPDATE users SET is_active = 0 WHERE id = ?1", MANAGER),
+        (
+            "UPDATE users SET deleted_at_utc = 1700000001 WHERE id = ?1",
+            PARTICIPANT,
+        ),
+        ("UPDATE users SET is_system = 1 WHERE id = ?1", OUTSIDER),
+    ] {
+        assert!(has(&conn, conv, user), "{user}: до отключения");
+        exec(&conn, sql, user);
+        let rows: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM im_members WHERE conversation_id = ?1 AND user_id = ?2",
+                params![conv, user],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(rows, 1, "{user}: строка состояния есть");
+        assert!(!has(&conn, conv, user), "{user}: доступ");
+        assert!(
+            !recipients_on(&conn, conv).unwrap().contains(&user),
+            "{user}"
+        );
+        assert!(!eligible_user_ids_on(&conn).unwrap().contains(&user));
+    }
+    let ids = eligible_user_ids_on(&conn).unwrap();
+    assert_eq!(recipients_on(&conn, conv).unwrap(), ids);
+    assert_eq!(eligible_user_count_on(&conn).unwrap(), ids.len() as i64);
+}
+
+#[test]
+fn everyone_exited_user_reads_but_does_not_write_or_receive() {
+    let (conn, _d) = seed();
+    let conv = everyone(&conn);
+    exec(
+        &conn,
+        "UPDATE im_members SET hidden_at_utc = 1700000001 WHERE user_id = ?1",
+        OUTSIDER,
+    );
+    let a = access_on(&conn, conv, OUTSIDER).unwrap().expect("чтение");
+    assert!(!a.can_write);
+    assert_eq!(a.member.left_at_utc, None);
+    assert!(!recipients_on(&conn, conv).unwrap().contains(&OUTSIDER));
+    let n =
+        mention_unread_record_on(&conn, conv, 1, 1, 2, Some(AUTHOR), &[OUTSIDER, MANAGER]).unwrap();
+    assert_eq!(n, 1, "только не вышедшему");
+}
+
+#[test]
+fn everyone_archive_is_read_only() {
+    let (conn, _d) = seed();
+    let conv = everyone(&conn);
+    SqliteImRepository
+        .set_archived_on(&conn, conv, NOW)
+        .unwrap();
+    for u in [AUTHOR, OUTSIDER] {
+        assert!(
+            !access_on(&conn, conv, u).unwrap().unwrap().can_write,
+            "{u}"
+        );
+    }
+}
+
+#[test]
+fn everyone_personal_state_survives_block_and_unblock() {
+    let (conn, _d) = seed();
+    let conv = everyone(&conn);
+    conn.execute(
+        "UPDATE im_members SET muted = 1, last_read_seq = 0 \
+         WHERE conversation_id = ?1 AND user_id = ?2",
+        params![conv, OUTSIDER],
+    )
+    .unwrap();
+    exec(
+        &conn,
+        "UPDATE users SET is_active = 0 WHERE id = ?1",
+        OUTSIDER,
+    );
+    assert!(!has(&conn, conv, OUTSIDER));
+    exec(
+        &conn,
+        "UPDATE users SET is_active = 1 WHERE id = ?1",
+        OUTSIDER,
+    );
+    let m = access_on(&conn, conv, OUTSIDER).unwrap().unwrap().member;
+    assert!(m.muted);
+    assert_eq!(m.last_read_seq, 0);
+    assert_eq!(m.visible_from_seq, 0);
+}
+
+#[test]
+fn create_everyone_room_gives_state_to_every_eligible_user() {
+    let (conn, _d) = seed();
+    exec(
+        &conn,
+        "UPDATE users SET is_active = 0 WHERE id = ?1",
+        MANAGER,
+    );
+    let (conv, effect) = create_everyone_room_on(&conn, AUTHOR, "  Общая  ", NOW).unwrap();
+    let eligible = eligible_user_ids_on(&conn).unwrap();
+    assert_eq!(effect.recipients, eligible);
+    let repo = SqliteImRepository;
+    let row = repo.conversation_row_on(&conn, conv).unwrap().unwrap();
+    assert_eq!(row.title.as_deref(), Some("Общая"));
+    assert_eq!(row.kind.as_str(), "everyone");
+    for u in &eligible {
+        let m = repo
+            .member_row_on(&conn, conv, *u)
+            .unwrap()
+            .expect("строка");
+        assert_eq!(m.role, if *u == AUTHOR { "creator" } else { "member" });
+        assert_eq!(m.last_read_seq, row.last_seq);
+        assert_eq!(
+            repo.unread_count_on(&conn, conv, *u, m.last_read_seq, m.visible_from_seq)
+                .unwrap(),
+            0
+        );
+    }
+    assert!(repo.member_row_on(&conn, conv, MANAGER).unwrap().is_none());
+    let (kind, json): (String, String) = conn
+        .query_row(
+            "SELECT kind, body_json FROM im_messages WHERE conversation_id = ?1",
+            [conv],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(kind, "system");
+    assert!(json.contains("room_created_everyone"), "{json}");
+    assert!(matches!(
+        create_everyone_room_on(&conn, MANAGER, "Общая", NOW),
+        Err(AppError::Validation { .. })
+    ));
 }

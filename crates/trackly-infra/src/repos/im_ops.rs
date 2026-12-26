@@ -14,7 +14,9 @@ use trackly_core::domain::im::{
 use trackly_core::domain::im_doc::has_table;
 use trackly_core::error::AppError;
 
-use super::im_access::{access_on, is_eligible_user_on, recipients_on, ConvAccess};
+use super::im_access::{
+    access_on, eligible_user_ids_on, is_eligible_user_on, recipients_on, ConvAccess,
+};
 use super::im_sqlite::{ImConversationRow, ImMessageNew};
 use super::{SqliteAttachmentRepository, SqliteImRepository};
 use crate::error_conversions::map_rusqlite;
@@ -255,6 +257,52 @@ pub fn create_room_on(
         )?;
         // D-05: добавленный получает повод; добавивший (создатель) - нет.
         added_notice_insert_on(conn, conv, id, seq, creator, now)?;
+    }
+    conn.execute(
+        "UPDATE im_members SET last_read_seq = \
+         (SELECT last_seq FROM im_conversations WHERE id = ?1) WHERE conversation_id = ?1",
+        [conv],
+    )
+    .map_err(map_rusqlite)?;
+    record_system_cursor_on(conn, conv, None)?;
+    Ok((conv, effect_on(conn, conv)?))
+}
+
+/// Комната «для всех» (55.1, D-01..D-03). Автор - `creator`; каждому годному
+/// заводится личное состояние с курсором на конце (D-08). Строка доступа не даёт,
+/// системных строк о составе нет (D-20), поводов «вас добавили» тоже (D-19).
+pub fn create_everyone_room_on(
+    conn: &Connection,
+    creator: i64,
+    raw_title: &str,
+    now: i64,
+) -> Result<(i64, ImEffect), AppError> {
+    let repo = SqliteImRepository;
+    let title = normalize_room_title(raw_title).map_err(|m| validation("title", m))?;
+    if !is_eligible_user_on(conn, creator)? {
+        return Err(validation("memberUserIds", "Автор недоступен"));
+    }
+    let conv = repo.create_conversation_on(
+        conn,
+        ConversationKind::Everyone,
+        Some(&title),
+        None,
+        creator,
+        now,
+    )?;
+    repo.insert_member_joined_on(conn, conv, creator, "creator", now)?;
+    push_system_on(
+        conn,
+        conv,
+        ImSystemEvent::RoomCreatedEveryone,
+        Some(creator),
+        Some(creator),
+        now,
+    )?;
+    for id in eligible_user_ids_on(conn)? {
+        if id != creator {
+            repo.insert_member_joined_on(conn, conv, id, "member", now)?;
+        }
     }
     conn.execute(
         "UPDATE im_members SET last_read_seq = \
