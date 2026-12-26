@@ -1,0 +1,385 @@
+//! Комната «для всех» по маршрутам (55.1-04; ROOM-02, ROOM-04; D-08..D-11).
+//! Имена вымышленные.
+
+use axum::http::StatusCode;
+use serde_json::{json, Value};
+
+use trackly_app::context::AppCtx;
+use trackly_app::services::attachment_service::{Intent, ParentRef};
+use trackly_core::auth::Role;
+use trackly_core::domain::attachments::ParentKind;
+use trackly_infra::error_conversions::map_rusqlite;
+
+mod attachments_support;
+mod im_support;
+use im_support::http::post;
+use im_support::{build_ctx, cookie, ident, seed_everyone, seed_user};
+
+struct World {
+    ctx: AppCtx,
+    _dir: tempfile::TempDir,
+    a: i64,
+    b: i64,
+    c: i64,
+    ck_a: String,
+    ck_b: String,
+    conv: i64,
+}
+
+/// A - Автор комнаты «для всех», B и C - сотрудники.
+async fn world() -> World {
+    let (ctx, dir) = build_ctx().await;
+    let a = seed_user(&ctx, "ev_a", "Иванов И.И.", "employee").await;
+    let b = seed_user(&ctx, "ev_b", "Петров П.П.", "employee").await;
+    let c = seed_user(&ctx, "ev_c", "Сидорова А.В.", "employee").await;
+    let conv = seed_everyone(&ctx, a, "Общая комната").await;
+    World {
+        ck_a: cookie(&ctx, a, Role::Employee).await,
+        ck_b: cookie(&ctx, b, Role::Employee).await,
+        ctx,
+        _dir: dir,
+        a,
+        b,
+        c,
+        conv,
+    }
+}
+
+/// Системная учётная запись уже заведена миграциями, вторую создать нельзя.
+async fn system_id(w: &World) -> i64 {
+    w.ctx
+        .readers
+        .acquire()
+        .query_row("SELECT id FROM users WHERE is_system = 1", [], |r| r.get(0))
+        .expect("системная запись")
+}
+
+async fn ok(w: &World, name: &str, ck: &str, body: Value) -> Value {
+    let (st, r) = post(&w.ctx, name, ck, body).await;
+    assert_eq!(st, StatusCode::OK, "{name}: {r}");
+    r
+}
+
+async fn send(w: &World, ck: &str, cid: &str, text: &str) -> Value {
+    let body = json!({ "conversationId": w.conv, "clientMsgId": cid, "text": text });
+    ok(w, "im_send", ck, body).await["message"].clone()
+}
+
+async fn send_doc(w: &World, ck: &str, cid: &str, node: Value, reply_to: Option<i64>) -> Value {
+    let doc = json!({"v": 1, "doc": {"type": "doc", "content": [
+        {"type": "paragraph", "content": [node]}]}})
+    .to_string();
+    let body = json!({
+        "conversationId": w.conv, "clientMsgId": cid, "doc": doc, "replyToId": reply_to
+    });
+    ok(w, "im_send", ck, body).await["message"].clone()
+}
+
+/// Сводка комнаты в `im_list` вызывающего.
+async fn summary(w: &World, ck: &str) -> Option<Value> {
+    ok(w, "im_list", ck, json!({})).await["conversations"]
+        .as_array()
+        .expect("conversations")
+        .iter()
+        .find(|c| c["id"] == json!(w.conv))
+        .cloned()
+}
+
+async fn sql(w: &World, text: &'static str, id: i64) {
+    w.ctx
+        .writer
+        .execute(move |conn| conn.execute(text, [id]).map_err(map_rusqlite))
+        .await
+        .expect("sql");
+}
+
+async fn block(w: &World, id: i64) {
+    sql(w, "UPDATE users SET is_active = 0 WHERE id = ?1", id).await;
+}
+
+async fn exit_room(w: &World, id: i64) {
+    let conv = w.conv;
+    w.ctx
+        .writer
+        .execute(move |conn| {
+            let n = conn
+                .execute(
+                    "UPDATE im_members SET hidden_at_utc = 1700000100 \
+                     WHERE conversation_id = ?1 AND user_id = ?2",
+                    [conv, id],
+                )
+                .map_err(map_rusqlite)?;
+            assert_eq!(n, 1, "у вышедшего есть строка состояния");
+            Ok(())
+        })
+        .await
+        .expect("exit");
+}
+
+async fn found(w: &World, ck: &str, query: &str) -> bool {
+    ok(w, "im_search", ck, json!({ "query": query })).await["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .any(|i| i["conversationId"] == json!(w.conv))
+}
+
+fn names(v: &Value) -> Vec<String> {
+    let mut out: Vec<String> = v
+        .as_array()
+        .expect("массив")
+        .iter()
+        .map(|x| x["fullName"].as_str().expect("fullName").to_string())
+        .collect();
+    out.sort();
+    out
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn everyone_newcomer_sees_history_with_zero_unread_then_one() {
+    let w = world().await;
+    for (i, t) in ["первое", "второе", "третье"].iter().enumerate() {
+        send(&w, &w.ck_a, &format!("ev-000{i}"), t).await;
+    }
+    let new = seed_user(&w.ctx, "ev_new", "Кузнецов К.К.", "employee").await;
+    let ck = cookie(&w.ctx, new, Role::Employee).await;
+
+    let conv = summary(&w, &ck).await.expect("комната в списке новичка");
+    assert_eq!(conv["kind"], json!("everyone"));
+    assert_eq!(conv["unreadCount"], json!(0), "{conv}");
+    let h = ok(&w, "im_history", &ck, json!({ "conversationId": w.conv })).await;
+    for t in ["первое", "второе", "третье"] {
+        assert!(h.to_string().contains(t), "история без {t}: {h}");
+    }
+    let sync = ok(&w, "im_sync", &ck, json!({ "cursors": [] })).await;
+    assert!(sync.to_string().contains("третье"), "{sync}");
+    assert!(found(&w, &ck, "второе").await, "поиск новичка");
+
+    send(&w, &w.ck_a, "ev-0009", "четвёртое").await;
+    let conv = summary(&w, &ck).await.expect("комната");
+    assert_eq!(conv["unreadCount"], json!(1), "{conv}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn everyone_blocked_user_is_closed_everywhere_and_returns_with_state() {
+    let w = world().await;
+    let who = ident(w.a, Role::Employee);
+    let svc = &w.ctx.attachments;
+    let draft = ParentRef {
+        kind: ParentKind::ImDraft,
+        id: w.conv,
+    };
+    svc.authorize_attach(&who, draft).await.expect("authorize");
+    let limit = svc.effective_limit().await.expect("limit");
+    let mut staged = svc.begin_staging().expect("staging");
+    let bytes = attachments_support::png_sized(8, 9);
+    assert!(staged.write_chunk(&bytes, limit).is_ok(), "chunk");
+    let file = svc
+        .ingest(&who, draft, "фото.png", staged)
+        .await
+        .expect("ingest")
+        .attachment
+        .expect("принят")
+        .id;
+    let msg = send_doc(
+        &w,
+        &w.ck_a,
+        "ev-0101",
+        json!({"type": "text", "text": "квитанция"}),
+        None,
+    )
+    .await;
+    let image = json!({"v": 1, "doc": {"type": "doc", "content": [
+        {"type": "image", "attrs": {"attachmentId": file}}]}})
+    .to_string();
+    let with_file = ok(
+        &w,
+        "im_send",
+        &w.ck_a,
+        json!({ "conversationId": w.conv, "clientMsgId": "ev-0102", "doc": image }),
+    )
+    .await["message"]["id"]
+        .as_i64()
+        .unwrap();
+    let parent = ParentRef {
+        kind: ParentKind::ImMessage,
+        id: with_file,
+    };
+    let b = ident(w.b, Role::Employee);
+    ok(
+        &w,
+        "im_mute",
+        &w.ck_b,
+        json!({ "conversationId": w.conv, "muted": true }),
+    )
+    .await;
+    svc.authorize(parent, &b, Intent::Read)
+        .await
+        .expect("до блокировки");
+
+    block(&w, w.b).await;
+    let calls = [
+        ("im_history", json!({ "conversationId": w.conv })),
+        (
+            "im_send",
+            json!({ "conversationId": w.conv, "clientMsgId": "ev-0103", "text": "нет" }),
+        ),
+        ("im_search", json!({ "query": "квитанция" })),
+        (
+            "im_message_info",
+            json!({ "conversationId": w.conv, "messageId": msg["id"] }),
+        ),
+    ];
+    for (name, body) in calls {
+        // Сеанс отключённого отозван раньше вычислителя доступа: 401, а не 404.
+        let (st, r) = post(&w.ctx, name, &w.ck_b, body).await;
+        assert_eq!(st, StatusCode::UNAUTHORIZED, "{name}: {r}");
+    }
+    assert!(
+        svc.authorize(parent, &b, Intent::Read).await.is_err(),
+        "вложение открыто заблокированному"
+    );
+
+    sql(&w, "UPDATE users SET is_active = 1 WHERE id = ?1", w.b).await;
+    // Повторный вход: тестовая cookie не несёт поколения сеанса (V064).
+    sql(&w, "UPDATE users SET session_epoch = 0 WHERE id = ?1", w.b).await;
+    let ck = cookie(&w.ctx, w.b, Role::Employee).await;
+    let conv = summary(&w, &ck).await.expect("снова в списке");
+    assert_eq!(conv["muted"], json!(true), "{conv}");
+    let h = ok(&w, "im_history", &ck, json!({ "conversationId": w.conv })).await;
+    assert!(h.to_string().contains("квитанция"), "{h}");
+    assert!(found(&w, &ck, "квитанция").await);
+    svc.authorize(parent, &b, Intent::Read)
+        .await
+        .expect("после разблокировки");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn everyone_system_account_gets_not_found() {
+    let w = world().await;
+    let system = system_id(&w).await;
+    let ck = cookie(&w.ctx, system, Role::Admin).await;
+    let (st, r) = post(
+        &w.ctx,
+        "im_history",
+        &ck,
+        json!({ "conversationId": w.conv }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND, "{r}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn everyone_mute_is_broken_by_all_mention_and_reply() {
+    let w = world().await;
+    let mine = send(&w, &w.ck_b, "ev-0201", "мой вопрос").await;
+    ok(
+        &w,
+        "im_mute",
+        &w.ck_b,
+        json!({ "conversationId": w.conv, "muted": true }),
+    )
+    .await;
+    let text = |t: &str| json!({"type": "text", "text": t});
+    let all = json!({"type": "mention", "attrs": {"kind": "all", "label": "все"}});
+    let user = json!({"type": "mention",
+        "attrs": {"kind": "user", "userId": w.b, "label": "Петров П.П."}});
+    for (i, (node, reply, want)) in [
+        (all, None, 1),
+        (user, None, 2),
+        (text("ответ"), mine["id"].as_i64(), 3),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        send_doc(&w, &w.ck_a, &format!("ev-021{i}"), node, reply).await;
+        let conv = summary(&w, &w.ck_b).await.expect("комната");
+        assert_eq!(conv["muted"], json!(true), "{conv}");
+        assert_eq!(conv["unreadMentionCount"], json!(want), "{conv}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn everyone_message_info_lists_only_users_with_access() {
+    let w = world().await;
+    let blocked = seed_user(&w.ctx, "ev_blk", "Волков В.В.", "employee").await;
+    let exited = seed_user(&w.ctx, "ev_out", "Орлов О.О.", "employee").await;
+    let m = send(&w, &w.ck_a, "ev-0301", "сводка").await;
+    let ck_exited = cookie(&w.ctx, exited, Role::Employee).await;
+    ok(
+        &w,
+        "im_mark_read",
+        &ck_exited,
+        json!({ "conversationId": w.conv, "upToSeq": m["seq"] }),
+    )
+    .await;
+    ok(
+        &w,
+        "im_mark_read",
+        &w.ck_b,
+        json!({ "conversationId": w.conv, "upToSeq": m["seq"] }),
+    )
+    .await;
+    block(&w, blocked).await;
+    exit_room(&w, exited).await;
+
+    let info = ok(
+        &w,
+        "im_message_info",
+        &w.ck_a,
+        json!({ "conversationId": w.conv, "messageId": m["id"] }),
+    )
+    .await;
+    assert_eq!(names(&info["readers"]), vec!["Петров П.П."], "{info}");
+    assert_eq!(names(&info["unread"]), vec!["Сидорова А.В."], "{info}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn everyone_is_listed_in_investigation_and_rooms_with_eligible_count() {
+    let w = world().await;
+    let admin = seed_user(&w.ctx, "ev_adm", "Зайцев З.З.", "admin").await;
+    let blocked = seed_user(&w.ctx, "ev_blk", "Волков В.В.", "employee").await;
+    block(&w, blocked).await;
+    exit_room(&w, w.c).await;
+    send(&w, &w.ck_a, "ev-0401", "сводка").await;
+    let ck = cookie(&w.ctx, admin, Role::Admin).await;
+    ok(&w, "chatmod_mode_set", &ck, json!({ "enabled": true })).await;
+    // A, B, C (вышедший сохраняет доступ) и Администратор.
+    let eligible = json!(4);
+
+    let list = ok(&w, "chatmod_conversations_list", &ck, json!({})).await;
+    let row = list["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == json!(w.conv))
+        .unwrap_or_else(|| panic!("нет в расследовании: {list}"));
+    assert_eq!(row["kind"], json!("everyone"));
+    assert_eq!(row["memberCount"], eligible, "{row}");
+    assert_eq!(row["participants"], json!([]), "{row}");
+    assert_eq!(row["restCount"], json!(0), "{row}");
+
+    let open = ok(
+        &w,
+        "chatmod_conversation_open",
+        &ck,
+        json!({ "conversationId": w.conv }),
+    )
+    .await;
+    let people = open["participants"].as_array().unwrap();
+    assert_eq!(people.len(), 4, "заблокированный и системный: {open}");
+    for p in people {
+        assert_eq!(p["active"], json!(p["userId"] != json!(w.c)), "{p}");
+    }
+
+    let rooms = ok(&w, "chatmod_rooms_list", &ck, json!({})).await;
+    let room = rooms["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["conversationId"] == json!(w.conv))
+        .unwrap_or_else(|| panic!("нет в комнатах: {rooms}"));
+    assert_eq!(room["kind"], json!("everyone"));
+    assert_eq!(room["activeMembers"], eligible, "{room}");
+    assert_eq!(room["authorName"], json!("Иванов И.И."));
+}

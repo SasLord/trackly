@@ -218,32 +218,8 @@ fn expected(op: Op, kind: ConversationKind) -> Out {
     }
 }
 
-/// ВРЕМЕННО, удалить в плане 55.1-04: ячейки, где ответ определяет SQL-запрос, ещё
-/// перечисляющий виды литералом. Значения - текущее поведение.
-const EVERYONE_PENDING_SQL: &[(Op, Out)] = &[
-    // reactions_unread_list_on: c.kind IN ('dialog', 'room')
-    (Op::ReactionsUnread, Out::Absent),
-    // conversations_of_user_on: c.kind IN ('dialog', 'room')
-    (Op::List, Out::Absent),
-    // conversations_of_user_on: c.kind IN ('dialog', 'room')
-    (Op::Sync, Out::Absent),
-    // search_messages_scan_on: c.kind IN ('dialog', 'room')
-    (Op::Search, Out::Absent),
-    // conversations_all_on: MOD_CONV_FILTER
-    (Op::ModConversationsList, Out::Absent),
-    // conversation_mod_row_on: MOD_CONV_FILTER
-    (Op::ModConversationOpen, Out::NotFound),
-    // deleted_list_on: c.kind IN ('dialog', 'room')
-    (Op::ModDeletedList, Out::Absent),
-    // rooms_all_on: c.kind = 'room'
-    (Op::ModRoomsList, Out::Absent),
-];
-
 /// Комната «для всех» (55.1) для её Автора.
 fn everyone_cell(op: Op) -> Out {
-    if let Some((_, out)) = EVERYONE_PENDING_SQL.iter().find(|(o, _)| *o == op) {
-        return *out;
-    }
     match op {
         // D-06, D-07: состав вычисляется. `Leave` - до плана 55.1-06.
         Op::MembersAdd | Op::MemberRemove | Op::Hide | Op::Leave => Out::Validation,

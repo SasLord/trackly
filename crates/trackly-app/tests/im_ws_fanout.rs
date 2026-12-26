@@ -23,7 +23,7 @@ use trackly_app::services::im_hub::ImSignal;
 use trackly_core::auth::Role;
 
 mod im_support;
-use im_support::{build_ctx, cookie, ident, seed_user};
+use im_support::{build_ctx, cookie, ident, seed_everyone, seed_user};
 
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -488,4 +488,92 @@ async fn reaction_state_frame_reaches_message_owner_only() {
     })
     .await
     .expect("exceeded 60s");
+}
+
+/// 55.1-04: комната «для всех» - новичок получает сигнал, вышедший и заблокированный
+/// нет; это же верно для удаления сообщения администратором.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn everyone_signals_reach_newcomer_but_not_exited_or_blocked() {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        let w = world().await;
+        let conv = seed_everyone(&w.ctx, w.a, "Общая комната").await;
+        let new = seed_user(&w.ctx, "fw_new", "Зайцев З.З.", "employee").await;
+        let admin = seed_user(&w.ctx, "fw_adm", "Волков В.В.", "admin").await;
+        let b = w.b;
+        w.ctx
+            .writer
+            .execute(move |conn| {
+                conn.execute(
+                    "UPDATE im_members SET hidden_at_utc = 1700000100 \
+                     WHERE conversation_id = ?1 AND user_id = ?2",
+                    [conv, b],
+                )
+                .map_err(trackly_infra::error_conversions::map_rusqlite)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let ck_new = cookie(&w.ctx, new, Role::Employee).await;
+        let ck_admin = cookie(&w.ctx, admin, Role::Admin).await;
+        let mut n = connect(w.addr, &ck_new).await;
+        let mut exited = connect(w.addr, &w.ck_b).await;
+        let mut blocked = connect(w.addr, &w.ck_c).await;
+        // Отключение прямо в БД: соединение открыто, сеанс ещё не перепроверен.
+        let c = seed_id(&w.ctx, "fw_c").await;
+        w.ctx
+            .writer
+            .execute(move |conn| {
+                conn.execute("UPDATE users SET is_active = 0 WHERE id = ?1", [c])
+                    .map_err(trackly_infra::error_conversions::map_rusqlite)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+
+        let out = w
+            .ctx
+            .im
+            .send(&ident(w.a, Role::Employee), conv, "ev1", SECRET)
+            .await
+            .expect("send");
+        let (raw, v) = frame(&mut n, "новичок").await;
+        assert_eq!(v["conversationId"], conv, "{raw}");
+
+        for (name, body) in [
+            ("chatmod_mode_set", serde_json::json!({ "enabled": true })),
+            (
+                "chatmod_message_delete",
+                serde_json::json!({ "conversationId": conv, "messageId": out.message.id }),
+            ),
+        ] {
+            let (st, r) = im_support::http::post(&w.ctx, name, &ck_admin, body).await;
+            assert!(st.is_success(), "{name}: {r}");
+        }
+        let (raw, v) = frame(&mut n, "новичок, удаление").await;
+        assert_eq!(v["conversationId"], conv, "{raw}");
+
+        // Контроль: первый кадр вышедшего и заблокированного - из другой беседы.
+        w.ctx
+            .im
+            .send(&ident(w.d, Role::Employee), w.conv2, "ev2", "контроль")
+            .await
+            .expect("control");
+        for (who, ws) in [("вышедший", &mut exited), ("заблокированный", &mut blocked)]
+        {
+            let (raw, v) = frame(ws, who).await;
+            assert_eq!(v["conversationId"], w.conv2, "{who} получил сигнал: {raw}");
+        }
+        w.ctx.shutdown.cancel();
+    })
+    .await
+    .expect("exceeded 60s");
+}
+
+async fn seed_id(ctx: &AppCtx, login: &str) -> i64 {
+    ctx.readers
+        .acquire()
+        .query_row("SELECT id FROM users WHERE login = ?1", [login], |r| {
+            r.get(0)
+        })
+        .expect("user id")
 }
