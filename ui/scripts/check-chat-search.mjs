@@ -22,6 +22,12 @@
 //        «Написать» с title и aria-label; сканер сам проверен на плохих образцах;
 //   [N1] newChatState (настоящий policies/newChat.ts): режим, подпись «Начать/Открыть диалог»,
 //        «Создать комнату» неактивна без видимого названия и дольше 80 знаков, себя не выбрать;
+//   [EV1] режим «everyone» (Phase 55.1, D-12, D-13): подпись, те же правила названия, что у комнаты;
+//   [EV2] matchesEveryone: таблица UI-SPEC §2.2 (fixtures: everyoneMatch);
+//   [EV3] toggleEveryone: отметка запоминает выбор людей, снятие возвращает его (D-16);
+//   [EV4-EV7] стор everyone (настоящий everyone.svelte.ts): обзор и его форма, поздний ответ не
+//        затирает новый, возврат (im_room_return, комната в списке бесед), 404 убирает строку,
+//        иная ошибка оставляет, смена пользователя чистит стор и отменяет ответы в пути;
 //   [N2] компоненты диалога: im_open_dialog и im_room_create, подсказка про название;
 //   [T2] наборы кодов INVISIBLE_RANGES / SPOOFING_RANGES совпадают с Rust-исходником
 //        (is_invisible_title_char в im.rs, is_spoofing_char в im_doc.rs) — разбор текста.
@@ -119,12 +125,14 @@ async function runCases(overrides) {
   );
   const nc = await import(pathToFileURL(path.join(POL, 'newChat.ts')).href);
   newChatCases(bad, nc.newChatState, fx.convs);
+  everyoneCases(bad, nc, fx);
   for (const c of fx.messageEnabled)
     eq('MS1', `порог «${c.q}»`, search.messageSearchEnabled(c.q), c.want);
   for (const c of fx.splits)
     eq('MS2', `сниппет ${JSON.stringify(c.s)}`, search.splitSnippet(c.s, c.start, c.len), c.want);
   await peopleCases(bad);
   await messageCases(bad, overrides);
+  await everyoneStoreCases(bad);
   componentCases(bad);
   return bad;
 }
@@ -171,6 +179,183 @@ function newChatCases(bad, state, convs) {
   eq('81 знак', [long.disabled, long.hint], [true, 'Название не длиннее 80 знаков']);
 }
 
+/** Режим «для всех»: политика окна. */
+function everyoneCases(bad, nc, fx) {
+  const eq = (code, name, got, want) => {
+    const g = JSON.stringify(got);
+    const w = JSON.stringify(want);
+    if (g !== w) bad.push(`[${code}] ${name}: ${g} != ${w}`);
+  };
+  const st = (selected, title) =>
+    nc.newChatState({ selected, title, conversations: fx.convs, meId: 1, everyone: true });
+  for (const selected of [[], [2], [2, 5]]) {
+    const ok = st(selected, 'Новости');
+    eq(
+      'EV1',
+      `режим при выборе ${JSON.stringify(selected)}`,
+      [ok.mode, ok.label, ok.disabled, ok.hint, ok.existingId],
+      ['everyone', 'Создать комнату для всех', false, undefined, undefined],
+    );
+  }
+  const empty = st([], '');
+  eq(
+    'EV1',
+    'без названия',
+    [empty.disabled, empty.hint],
+    [true, 'Без названия комнату не создать'],
+  );
+  eq('EV1', 'невидимки', st([], '\u3164\u200d').disabled, true);
+  const long = st([], 'я'.repeat(81));
+  eq('EV1', '81 знак', [long.disabled, long.hint], [true, 'Название не длиннее 80 знаков']);
+  for (const c of fx.everyoneMatch)
+    eq('EV2', `совпадение «${c.q}»`, nc.matchesEveryone?.(c.q), c.want);
+  for (const selected of [[], [2], [2, 5]]) {
+    const on = nc.toggleEveryone?.({ on: false, selected, remembered: [] });
+    eq('EV3', 'отметка', on, { on: true, selected: [], remembered: selected });
+    const off = on && nc.toggleEveryone(on);
+    eq('EV3', 'снятие', off, { on: false, selected, remembered: [] });
+  }
+}
+
+async function everyoneStoreCases(bad) {
+  const H = { calls: [], resp: [], ws: new Set(), resync: new Set(), unauthorized: 0 };
+  globalThis.__h = H;
+  const hostMod = await import(pkgUrl('chat', 'host.ts'));
+  hostMod.setChatHost({
+    userId: () => 1,
+    now: () => 0,
+    onUnauthorized: () => (H.unauthorized += 1),
+    call: async (name, args) => {
+      // Отложенное перечитывание списка бесед в этих случаях не участвует.
+      if (name === 'im_list') return null;
+      H.calls.push({ name, args });
+      const next = H.resp.length ? H.resp.shift() : { value: null };
+      if (next.hold) await next.hold;
+      if (next.error) throw next.error;
+      return next.value;
+    },
+  });
+  const scoped = await import(pkgUrl('kit', 'stores/userScoped.svelte.ts'));
+  const convs = await import(pkgUrl('chat', 'stores/conversations.svelte.ts'));
+  const toast = await import(pkgUrl('chat', 'toast.svelte.ts'));
+  const ev = await import(pkgUrl('chat', 'stores/everyone.svelte.ts'));
+  const S = ev.chatEveryone;
+  const wait = (t) => new Promise((r) => setTimeout(r, t));
+  const expect = (code, cond, text) => {
+    if (!cond) bad.push(`[${code}] ${text}`);
+  };
+  const hold = () => {
+    let release;
+    const gate = new Promise((r) => (release = r));
+    return { gate, release };
+  };
+  const room = (id, at = id) => ({
+    conversationId: id,
+    title: `Комната ${id}`,
+    lastActivityAtUtc: at,
+  });
+  const overview = (memberCount, ...left) => ({ value: { memberCount, left } });
+  const dto = (id) => ({ id, unreadCount: 0, kind: 'everyone', memberNames: [] });
+  const ids = () => S.left.map((r) => r.conversationId).join();
+  const toasts = () => toast.chatToasts.items.map((t) => t.text).join('|');
+  const reset = () => {
+    H.calls = [];
+    H.resp = [];
+    scoped.resetUserScoped();
+  };
+
+  // EV4: обзор, порядок по активности, форма ответа.
+  reset();
+  H.resp.push(overview(42, room(7, 100), room(8, 200)));
+  await ev.loadEveryoneOverview();
+  expect(
+    'EV4',
+    H.calls[0]?.name === 'im_everyone_overview' && JSON.stringify(H.calls[0]?.args) === '{}',
+    `вызов: ${JSON.stringify(H.calls[0])}`,
+  );
+  expect('EV4', S.memberCount === 42 && ids() === '8,7', `обзор: ${S.memberCount} ${ids()}`);
+  H.resp.push(overview(42));
+  await ev.loadEveryoneOverview('склад');
+  expect('EV4', H.calls[1]?.args?.query === 'склад', 'запрос не передан');
+  reset();
+  H.resp.push({ value: { memberCount: '42', left: [] } });
+  await ev.loadEveryoneOverview();
+  H.resp.push({ value: { memberCount: 3, left: [{ conversationId: 'x' }] } });
+  await ev.loadEveryoneOverview();
+  expect('EV4', S.memberCount === null && S.left.length === 0, 'чужая форма принята');
+
+  // EV5: поздний ответ не затирает новый.
+  reset();
+  const h5 = hold();
+  H.resp.push({ hold: h5.gate, ...overview(1, room(1)) });
+  H.resp.push(overview(2, room(2)));
+  const first = ev.loadEveryoneOverview();
+  const second = ev.loadEveryoneOverview();
+  await second;
+  h5.release();
+  await first;
+  expect('EV5', S.memberCount === 2 && ids() === '2', `гонка: ${S.memberCount} ${ids()}`);
+
+  // EV6: возврат — успех, повтор во время запроса, 404, иная ошибка.
+  reset();
+  H.resp.push(overview(42, room(7), room(8), room(9)));
+  await ev.loadEveryoneOverview();
+  const h6 = hold();
+  H.resp.push({ hold: h6.gate, value: dto(7) });
+  const back = ev.returnToRoom(7);
+  expect('EV6', S.returning === 7, 'нет отметки «в процессе»');
+  expect('EV6', (await ev.returnToRoom(7)) === null, 'повторный щелчок не отброшен');
+  h6.release();
+  const got = await back;
+  const sent = H.calls.filter((c) => c.name === 'im_room_return');
+  expect(
+    'EV6',
+    sent.length === 1 && JSON.stringify(sent[0].args) === JSON.stringify({ conversationId: 7 }),
+    `вызовы: ${JSON.stringify(sent)}`,
+  );
+  expect('EV6', got?.id === 7 && ids() === '9,8' && S.returning === null, `после: ${ids()}`);
+  expect(
+    'EV6',
+    convs.chatConversations.list.some((c) => c.id === 7),
+    'комната не попала в список бесед',
+  );
+  H.resp.push({ error: { code: 'NOT_FOUND', message: 'нет' } });
+  expect('EV6', (await ev.returnToRoom(8)) === null, '404 вернул беседу');
+  expect('EV6', ids() === '9' && toasts() === 'Беседа не найдена', `404: ${ids()} ${toasts()}`);
+  H.resp.push({ error: { code: 'INTERNAL', message: 'сбой' } });
+  await ev.returnToRoom(9);
+  expect(
+    'EV6',
+    ids() === '9' && toasts().endsWith('Не удалось вернуться в комнату') && S.returning === null,
+    `ошибка: ${ids()} ${toasts()}`,
+  );
+
+  // EV7: смена пользователя чистит стор и отменяет ответы в пути.
+  reset();
+  H.resp.push(overview(42, room(7)));
+  await ev.loadEveryoneOverview();
+  scoped.resetUserScoped();
+  expect('EV7', S.memberCount === null && S.left.length === 0, 'обзор пережил смену пользователя');
+  const h7 = hold();
+  H.resp.push({ hold: h7.gate, ...overview(5, room(5)) });
+  H.resp.push({ hold: h7.gate, value: dto(5) });
+  const late = ev.loadEveryoneOverview();
+  const lateBack = ev.returnToRoom(5);
+  scoped.resetUserScoped();
+  h7.release();
+  await late;
+  expect('EV7', (await lateBack) === null, 'чужой возврат открыл бы беседу');
+  await wait(10);
+  expect(
+    'EV7',
+    S.memberCount === null &&
+      S.left.length === 0 &&
+      S.returning === null &&
+      convs.chatConversations.list.length === 0,
+    'ответ прежнего пользователя принят',
+  );
+}
+
 /** Нарушения правил разметки компонента чата; чистая функция над текстом. */
 export function scanComponent(src) {
   const out = [];
@@ -200,7 +385,15 @@ function componentCases(bad) {
   const modal = fs.existsSync(path.join(COMP, 'NewChatModal.svelte'))
     ? fs.readFileSync(path.join(COMP, 'NewChatModal.svelte'), 'utf8')
     : '';
-  for (const need of ["'im_open_dialog'", "'im_room_create'", 'memberUserIds', 'busy'])
+  for (const need of [
+    "'im_open_dialog'",
+    "'im_room_create'",
+    'memberUserIds',
+    'busy',
+    'everyone: true',
+    'loadEveryoneOverview',
+    'returnToRoom',
+  ])
     if (!modal.includes(need)) bad.push(`[N2] в NewChatModal нет «${need}»`);
   const side = fs.existsSync(path.join(COMP, 'SidebarPanel.svelte'))
     ? fs.readFileSync(path.join(COMP, 'SidebarPanel.svelte'), 'utf8')
@@ -558,6 +751,7 @@ async function peopleCases(bad) {
 }
 
 const PSF = '../../packages/chat/src/stores/peopleSearch.svelte.ts';
+const EVF = '../../packages/chat/src/stores/everyone.svelte.ts';
 
 const MUTANTS = [
   {
@@ -791,6 +985,48 @@ const MUTANTS = [
     from: 'export const ROOM_TITLE_MAX = 80;',
     to: 'export const ROOM_TITLE_MAX = 100;',
     expect: 'N1',
+  },
+  {
+    name: 'снятие отметки не возвращает выбор людей',
+    file: REL_N,
+    from: 'selected: s.remembered,',
+    to: 'selected: [],',
+    expect: 'EV3',
+  },
+  {
+    name: '«все сотрудники» совпадает с любым запросом',
+    file: REL_N,
+    from: '.every((w) => EVERYONE_KEYS.some((k) => k.startsWith(w)))',
+    to: '.every(() => true)',
+    expect: 'EV2',
+  },
+  {
+    name: 'режим everyone не проверяет название',
+    file: REL_N,
+    from: "return titled('everyone', 'Создать комнату для всех', input.title);",
+    to: "return { mode: 'everyone', label: 'Создать комнату для всех', disabled: false };",
+    expect: 'EV1',
+  },
+  {
+    name: 'поздний обзор затирает новый',
+    file: EVF,
+    from: '    if (mine !== token) return;\n    if (!isOverview',
+    to: '    if (!isOverview',
+    expect: 'EV5',
+  },
+  {
+    name: '404 оставляет строку возврата',
+    file: EVF,
+    from: '      drop(conversationId);\n      showChatToast',
+    to: '      showChatToast',
+    expect: 'EV6',
+  },
+  {
+    name: 'обзор переживает смену пользователя',
+    file: EVF,
+    from: 'registerUserScopedReset(clearAll);',
+    to: '',
+    expect: 'EV7',
   },
 ];
 

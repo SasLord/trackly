@@ -222,5 +222,18 @@
         "after": ""
       }
     }
+  ],
+  "everyoneMatch": [
+    { "q": "все", "want": true },
+    { "q": "всем", "want": true },
+    { "q": "Всех", "want": true },
+    { "q": "общ", "want": true },
+    { "q": "сотр", "want": true },
+    { "q": "для вс", "want": true },
+    { "q": "", "want": true },
+    { "q": "  ", "want": true },
+    { "q": "общий чат", "want": false },
+    { "q": "петр", "want": false },
+    { "q": "иванов", "want": false }
   ]
 }
