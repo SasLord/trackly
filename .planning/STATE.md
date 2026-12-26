@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-26T22:42:00.000Z"
-last_activity: "2026-12-27 - 55.1-08: окно «Новая беседа» - «Все сотрудники» и возврат"
+last_updated: "2026-12-26T23:28:00.000Z"
+last_activity: "2026-12-27 - 55.1-10: модерация Trackly и Link знает вид «для всех»"
 progress:
   total_phases: 14
   completed_phases: 3
   total_plans: 52
-  completed_plans: 49
+  completed_plans: 50
   percent: 21
 ---
 
@@ -25,10 +25,15 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 55.1 (room-for-everyone) — EXECUTING
-Plan: 10 of 12 (выполнены 01, 02, 03, 04, 05, 06, 07, 08, 12)
+Plan: 09 of 12 (выполнены 01, 02, 03, 04, 05, 06, 07, 08, 10, 12)
 Status: Ready to execute
-Last activity: 2026-12-27 - 55.1-08: окно «Новая беседа» - «Все сотрудники» и возврат
+Last activity: 2026-12-27 - 55.1-10: модерация Trackly и Link знает вид «для всех»
 Progress: [██░░░░░░░░] 21% (веха v1.6: 3 из 14 фаз)
+
+### 55.1-10 decisions (2026-12-27)
+
+- Чужая лента комнаты «для всех»: вышедшие остаются в составе панели, число в шапке берётся из `memberCount`.
+- `check-chat-moderation` снова зелёный, `pnpm --dir ui lint` и `pnpm --dir link-ui lint` проходят целиком.
 
 ### 55.1-08 decisions (2026-12-27)
 
