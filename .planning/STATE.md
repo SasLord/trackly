@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-26T22:27:38.000Z"
-last_activity: "2026-12-27 - 55.1-06: выход и возврат в комнате «для всех», преемник Автора"
+last_updated: "2026-12-26T22:42:00.000Z"
+last_activity: "2026-12-27 - 55.1-07: «Открыть для всех» (участник и модерация)"
 progress:
   total_phases: 14
   completed_phases: 3
   total_plans: 52
-  completed_plans: 47
+  completed_plans: 48
   percent: 21
 ---
 
@@ -25,10 +25,14 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 55.1 (room-for-everyone) — EXECUTING
-Plan: 8 of 12 (выполнены 01, 02, 03, 04, 05, 06, 12)
+Plan: 9 of 12 (выполнены 01, 02, 03, 04, 05, 06, 07, 12)
 Status: Ready to execute
-Last activity: 2026-12-27 - 55.1-06: выход и возврат в комнате «для всех», преемник Автора
+Last activity: 2026-12-27 - 55.1-07: «Открыть для всех» (участник и модерация)
 Progress: [██░░░░░░░░] 21% (веха v1.6: 3 из 14 фаз)
+
+### 55.1-07 decisions (2026-12-27)
+
+- «Открыть для всех»: роль Автора от учётной записи вне «всех» переходит преемнику (сначала из действующих участников); системная запись открывает только через модерацию.
 
 ### Phase 6 gap-closure decisions (2026-06-15)
 
