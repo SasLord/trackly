@@ -59,6 +59,8 @@ mod im_disable_paths_gate;
 mod number_space_broadcast_gate;
 #[path = "../printer_identity_gate.rs"]
 mod printer_identity_gate;
+#[path = "../request_access_signal_gate.rs"]
+mod request_access_signal_gate;
 #[path = "../specta_roundtrip.rs"]
 mod specta_roundtrip;
 #[path = "../suite_wiring.rs"]

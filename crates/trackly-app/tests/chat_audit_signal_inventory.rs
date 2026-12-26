@@ -21,6 +21,7 @@ const SIGNALS: &[&str] = &[
     "WsEvent::NewRequest",
     "WsEvent::ChatMessage",
     "finish_transition(",
+    "send_request_removed(",
 ];
 
 /// (file name, fn, carrier fn in the same file). The carrier must itself
@@ -28,11 +29,7 @@ const SIGNALS: &[&str] = &[
 const DELEGATED: &[(&str, &str, &str)] = &[("repair_service.rs", "try_create", "create")];
 
 /// (file name, fn, reason).
-const EXEMPT: &[(&str, &str, &str)] = &[(
-    "request_service.rs",
-    "delete",
-    "admin soft delete of a request: the row leaves the unread summary (deleted_at_utc filter); other clients refresh on their next load, no counter is frozen by a missing event; known gap, a WS signal is deferred",
-)];
+const EXEMPT: &[(&str, &str, &str)] = &[];
 
 const MIN_FUNCTIONS: usize = 10;
 
