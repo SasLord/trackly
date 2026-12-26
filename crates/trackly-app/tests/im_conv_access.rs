@@ -432,13 +432,10 @@ async fn request_kind_policy_applies_to_insiders() {
     let mid = sent_id(&w, &w.ck_author, "a-000005").await;
     let room = seed_room(&w.ctx, w.author, "Общая", &[w.manager]).await;
 
+    let before = count_messages(&w.ctx, room).await;
     let (st, r) = forward(&w, &w.ck_author, w.conv, mid, room).await;
     assert_eq!(st, StatusCode::FORBIDDEN, "{r}");
-    assert_eq!(
-        count_messages(&w.ctx, room).await,
-        1,
-        "только системная строка"
-    );
+    assert_eq!(count_messages(&w.ctx, room).await, before);
 
     let (st, r) = send(&w, &w.ck_author, room, "r-000002", "из комнаты").await;
     assert_eq!(st, StatusCode::OK, "{r}");

@@ -264,18 +264,23 @@ fn check_inv(src: &str, inv: &Inv) -> Result<(), String> {
             v.push(format!("`{name}`: нет вызова {CHECK}) внутри замыкания"));
             continue;
         };
-        let first_other = ["repo.", "im_ops::", "tx.", "conversation_dto_on("]
-            .iter()
-            .flat_map(|m| {
-                body[anchor..]
-                    .match_indices(m)
-                    .map(|(p, _)| p + anchor)
-                    .filter(|&p| {
-                        !(*m == "im_ops::" && body[p..].starts_with("im_ops::require_active"))
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .min();
+        // `access_on(` ловит и `im_access::access_on`, и `require_access_on`.
+        let first_other = [
+            "repo.",
+            "im_ops::",
+            "tx.",
+            "conversation_dto_on(",
+            "access_on(",
+        ]
+        .iter()
+        .flat_map(|m| {
+            body[anchor..]
+                .match_indices(m)
+                .map(|(p, _)| p + anchor)
+                .filter(|&p| !(*m == "im_ops::" && body[p..].starts_with("im_ops::require_active")))
+                .collect::<Vec<_>>()
+        })
+        .min();
         if inv.mode_order {
             if let Some(m) = body[anchor..].find("require_mode(").map(|p| p + anchor) {
                 if m < check_at {
@@ -433,6 +438,21 @@ fn mutant_move_check_after_repo_call_in_pin_is_red() {
     );
     let e = check(&m).expect_err("гейт обязан краснеть");
     assert!(e.contains("`pin`") && e.contains("позже"), "{e}");
+}
+
+/// Фаза 55: вычислитель доступа читает беседу и заявку - не раньше проверки вызывающего.
+#[test]
+fn mutant_access_before_active_check_in_send_request_is_red() {
+    let m = mutate_in_fn(
+        &read_service(),
+        "pub async fn send_request(",
+        CALL_WRITER,
+        &format!(
+            "                let _ = im_access::access_on(&conn, conversation_id, user_id)?;\n{CALL_WRITER}"
+        ),
+    );
+    let e = check(&m).expect_err("гейт обязан краснеть");
+    assert!(e.contains("`send_request`") && e.contains("позже"), "{e}");
 }
 
 #[test]

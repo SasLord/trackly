@@ -13,11 +13,11 @@ use trackly_core::auth::Role;
 use trackly_core::domain::attachments::has_thumbnail_mime;
 use trackly_core::domain::chat::normalize_text;
 use trackly_core::domain::im::{
-    body_doc_json, can_post_in, canonical_emoji, clamp_page_limit, is_valid_client_id,
-    media_preview, member_window, name_matches, preview_text, read_only_reason, validate_emoji,
-    ConversationKind, VisibleWindow, ADD_MEMBERS_MAX_PER_OP, EMPTY_DOC_JSON, FORWARD_MAX_TARGETS,
-    IM_MAX_TEXT_CHARS, MESSAGE_INFO_ROWS_MAX, PEOPLE_SEARCH_LIMIT_DEFAULT, PEOPLE_SEARCH_LIMIT_MAX,
-    PINS_MAX, PIN_LIMIT_MESSAGE, SYNC_RELOAD_THRESHOLD,
+    body_doc_json, canonical_emoji, clamp_page_limit, is_valid_client_id, media_preview,
+    member_window, name_matches, preview_text, read_only_reason, validate_emoji, ConversationKind,
+    VisibleWindow, ADD_MEMBERS_MAX_PER_OP, EMPTY_DOC_JSON, FORWARD_MAX_TARGETS, IM_MAX_TEXT_CHARS,
+    MESSAGE_INFO_ROWS_MAX, PEOPLE_SEARCH_LIMIT_DEFAULT, PEOPLE_SEARCH_LIMIT_MAX, PINS_MAX,
+    PIN_LIMIT_MESSAGE, SYNC_RELOAD_THRESHOLD,
 };
 use trackly_core::domain::im::{fold_name, SEARCH_MIN_CHARS, SEARCH_PAGE};
 use trackly_core::domain::im_doc::{self, relabel_mentions, validate_doc, MentionKind};
@@ -25,6 +25,7 @@ use trackly_core::error::AppError;
 use trackly_core::primitives::clock::Clock;
 use trackly_infra::db::{pools::ReaderPool, writer_worker::WriterHandle};
 use trackly_infra::error_conversions::map_rusqlite;
+use trackly_infra::repos::im_access::{self, ConvAccess};
 use trackly_infra::repos::im_ops::{self, ImEffect};
 use trackly_infra::repos::im_sqlite::{
     HistoryPointer, ImConversationRow, ImMemberRow, ImMessageNew, ImMessageRow, SqliteImRepository,
@@ -614,12 +615,9 @@ fn conversation_dto_on(
         entity: "im_conversation",
         id: conv_id,
     };
-    let conv = repo
-        .conversation_row_on(conn, conv_id)?
-        .ok_or_else(not_found)?;
-    let m = repo
-        .member_row_on(conn, conv_id, user_id)?
-        .ok_or_else(not_found)?;
+    let ConvAccess {
+        conv, member: m, ..
+    } = im_access::access_on(conn, conv_id, user_id)?.ok_or_else(not_found)?;
     let peer = dialog_peer_of_on(&repo, conn, &conv, user_id)?;
     let left = m.left_at_utc.is_some() && m.left_seq.is_some();
     let w = member_window(m.visible_from_seq, if left { m.left_seq } else { None });
@@ -706,13 +704,16 @@ fn mention_targets(mentions: &[im_doc::Mention]) -> Vec<i64> {
 fn resolve_mentions_on(
     conn: &rusqlite::Connection,
     repo: &SqliteImRepository,
-    conversation_id: i64,
+    conv: &ImConversationRow,
     member: &ImMemberRow,
     caller_is_admin: bool,
     mentions: &[im_doc::Mention],
     pre_body_json: String,
     pre_body: String,
 ) -> Result<(String, String), AppError> {
+    if !mentions.is_empty() && !conv.kind.allows_mentions() {
+        return Err(validation("doc", "в этой беседе упоминания недоступны"));
+    }
     for m in mentions {
         match m.kind {
             MentionKind::All => {
@@ -722,7 +723,7 @@ fn resolve_mentions_on(
             }
             MentionKind::User(uid) => {
                 let ok = repo
-                    .member_row_on(conn, conversation_id, uid)?
+                    .member_row_on(conn, conv.id, uid)?
                     .is_some_and(|mm| mm.left_at_utc.is_none());
                 if !ok {
                     return Err(validation("doc", "упомянут не участник беседы"));
@@ -781,64 +782,42 @@ fn dialog_peer_of_on(
     }
 }
 
-/// Может ли участник писать в беседу прямо сейчас: единственная реализация проверки
-/// права записи (D-11) для send, edit, delete, react, pin и черновиков. Диалог с
-/// отключённым закрыт в обе стороны: и собеседник, и сам автор.
-fn can_write_on(
+/// Доступ вызывающего к беседе; нет доступа - `NotFound` с `entity`/`id` пути, тот же
+/// ответ, что и для несуществующей беседы (D-04).
+fn require_access_on(
     conn: &rusqlite::Connection,
-    repo: &SqliteImRepository,
     conversation_id: i64,
-    member: &ImMemberRow,
     user_id: i64,
-) -> Result<bool, AppError> {
-    let conv = repo
-        .conversation_row_on(conn, conversation_id)?
-        .ok_or(AppError::NotFound {
-            entity: "im_conversation",
-            id: conversation_id,
-        })?;
-    let is_dialog = match conv.kind {
-        ConversationKind::Dialog => true,
-        ConversationKind::Room | ConversationKind::Request => false,
-        // D-07: объявления закрыты для записи, комнатных прав у них нет.
-        ConversationKind::Announcement => return Ok(false),
-    };
-    let peer_active = if is_dialog {
-        let self_active: bool = conn
-            .query_row(
-                "SELECT is_active = 1 AND deleted_at_utc IS NULL FROM users WHERE id = ?1",
-                [user_id],
-                |r| r.get(0),
-            )
-            .map_err(map_rusqlite)?;
-        self_active
-            && repo
-                .dialog_peer_on(conn, conversation_id, user_id)?
-                .is_none_or(|p| p.2)
-    } else {
-        true
-    };
-    Ok(can_post_in(
-        member.left_at_utc,
-        conv.archived_at_utc,
-        is_dialog,
-        peer_active,
-    ))
+    entity: &'static str,
+    id: i64,
+) -> Result<ConvAccess, AppError> {
+    im_access::access_on(conn, conversation_id, user_id)?.ok_or(AppError::NotFound { entity, id })
 }
 
-/// Как [`can_write_on`], но отказ - `Forbidden`. Используют send, edit, delete, react, pin.
-fn require_can_write_on(
-    conn: &rusqlite::Connection,
-    repo: &SqliteImRepository,
-    conversation_id: i64,
-    member: &ImMemberRow,
-    user_id: i64,
-) -> Result<(), AppError> {
-    if can_write_on(conn, repo, conversation_id, member, user_id)? {
+/// Право записи прямо сейчас (D-11), уже вычисленное доступом; отказ - `Forbidden`.
+fn require_can_write(access: &ConvAccess) -> Result<(), AppError> {
+    if access.can_write {
         Ok(())
     } else {
         Err(AppError::Forbidden)
     }
+}
+
+/// DTO сохранённого сообщения глазами вызывающего после коммита: доступ
+/// перепроверяется, без него ответ - `NotFound` пути (D-02).
+fn saved_dto_on(
+    repo: &SqliteImRepository,
+    conn: &rusqlite::Connection,
+    user_id: i64,
+    row: &ImMessageRow,
+    entity: &'static str,
+    id: i64,
+) -> Result<ImMessageDto, AppError> {
+    let m = require_access_on(conn, row.conversation_id, user_id, entity, id)?.member;
+    let left = m.left_seq.filter(|_| m.left_at_utc.is_some());
+    let w = member_window(m.visible_from_seq, left);
+    let mut v = build_dtos_on(repo, conn, user_id, &w, &[row])?;
+    Ok(v.remove(0))
 }
 
 /// Текст отказа цели пересылки: без содержимого и внутренних деталей.
@@ -936,11 +915,12 @@ impl ImService {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
                 im_ops::require_active_caller_on(&tx, user_id)?;
                 // Состояние, от которого зависит решение, читается здесь, в писателе (TOCTOU).
-                let member = repo.member_row_on(&tx, conversation_id, user_id)?.ok_or(
-                    AppError::NotFound {
-                        entity: "im_conversation",
-                        id: conversation_id,
-                    },
+                let access = require_access_on(
+                    &tx,
+                    conversation_id,
+                    user_id,
+                    "im_conversation",
+                    conversation_id,
                 )?;
                 // D-11: replay раньше can_post — повтор уже сохранённого сообщения
                 // отвечает оригиналом и после исключения автора; новая отправка
@@ -950,9 +930,9 @@ impl ImService {
                 {
                     return Ok(Written::Replay(existing));
                 }
-                require_can_write_on(&tx, &repo, conversation_id, &member, user_id)?;
+                require_can_write(&access)?;
                 if let Some(rid) = reply_to_id {
-                    let w = member_window(member.visible_from_seq, None);
+                    let w = member_window(access.member.visible_from_seq, None);
                     if !repo.message_live_in_window_on(&tx, conversation_id, rid, &w)? {
                         return Err(validation("replyToId", "сообщение не найдено в беседе"));
                     }
@@ -960,8 +940,8 @@ impl ImService {
                 let (body_json, body) = resolve_mentions_on(
                     &tx,
                     &repo,
-                    conversation_id,
-                    &member,
+                    &access.conv,
+                    &access.member,
                     caller_is_admin,
                     &mentions,
                     pre_body_json,
@@ -1019,7 +999,7 @@ impl ImService {
                         return Err(validation("doc", "вложение недоступно"));
                     }
                 }
-                let recipients = repo.active_member_ids_on(&tx, conversation_id)?;
+                let recipients = im_access::recipients_on(&tx, conversation_id)?;
                 let row = repo.get_message_on(&tx, id)?.ok_or(AppError::NotFound {
                     entity: "im_message",
                     id,
@@ -1040,20 +1020,21 @@ impl ImService {
             let readers = self.readers.clone();
             tokio::task::spawn_blocking(move || {
                 let conn = readers.acquire();
-                let m = repo
-                    .member_row_on(&conn, row_ref.conversation_id, user_id)?
-                    .ok_or(AppError::Forbidden)?;
-                let left = m.left_seq.filter(|_| m.left_at_utc.is_some());
-                let w = member_window(m.visible_from_seq, left);
-                let mut v = build_dtos_on(&repo, &conn, user_id, &w, &[&row_ref])?;
-                Ok::<_, AppError>(v.remove(0))
+                saved_dto_on(
+                    &repo,
+                    &conn,
+                    user_id,
+                    &row_ref,
+                    "im_conversation",
+                    conversation_id,
+                )
             })
             .await
-            .map_err(internal)??
+            .map_err(internal)?
         };
         match written {
             Written::Replay(_) => Ok(ImSendOutcomeDto {
-                message: dto,
+                message: dto?,
                 replay: true,
             }),
             Written::Sent(row, recipients, had_draft) => {
@@ -1077,7 +1058,7 @@ impl ImService {
                     );
                 }
                 Ok(ImSendOutcomeDto {
-                    message: dto,
+                    message: dto?,
                     replay: false,
                 })
             }
@@ -1113,18 +1094,19 @@ impl ImService {
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
                 im_ops::require_active_caller_on(&tx, user_id)?;
-                let member = repo.member_row_on(&tx, conversation_id, user_id)?.ok_or(
-                    AppError::NotFound {
-                        entity: "im_conversation",
-                        id: conversation_id,
-                    },
+                let access = require_access_on(
+                    &tx,
+                    conversation_id,
+                    user_id,
+                    "im_conversation",
+                    conversation_id,
                 )?;
-                require_can_write_on(&tx, &repo, conversation_id, &member, user_id)?;
+                require_can_write(&access)?;
                 let (body_json, body) = resolve_mentions_on(
                     &tx,
                     &repo,
-                    conversation_id,
-                    &member,
+                    &access.conv,
+                    &access.member,
                     caller_is_admin,
                     &mentions,
                     pre_body_json,
@@ -1163,7 +1145,7 @@ impl ImService {
                         &added,
                     )?;
                 }
-                let recipients = repo.active_member_ids_on(&tx, conversation_id)?;
+                let recipients = im_access::recipients_on(&tx, conversation_id)?;
                 tx.commit().map_err(map_rusqlite)?;
                 Ok((outcome, recipients))
             })
@@ -1176,16 +1158,17 @@ impl ImService {
             let row_ref = row.clone();
             tokio::task::spawn_blocking(move || {
                 let conn = readers.acquire();
-                let m = repo
-                    .member_row_on(&conn, row_ref.conversation_id, user_id)?
-                    .ok_or(AppError::Forbidden)?;
-                let left = m.left_seq.filter(|_| m.left_at_utc.is_some());
-                let w = member_window(m.visible_from_seq, left);
-                let mut v = build_dtos_on(&repo, &conn, user_id, &w, &[&row_ref])?;
-                Ok::<_, AppError>(v.remove(0))
+                saved_dto_on(
+                    &repo,
+                    &conn,
+                    user_id,
+                    &row_ref,
+                    "im_conversation",
+                    conversation_id,
+                )
             })
             .await
-            .map_err(internal)??
+            .map_err(internal)?
         };
         if outcome.changed {
             self.publish_effect(&ImEffect {
@@ -1194,7 +1177,7 @@ impl ImService {
                 recipients,
             });
         }
-        Ok(dto)
+        dto
     }
 
     /// MOP-02: удаление своего сообщения (D-05: без ограничения по времени; D-11: в
@@ -1211,7 +1194,6 @@ impl ImService {
         };
         let conversation_id = req.conversation_id;
         let message_id = req.message_id;
-        let repo = self.repo.clone();
         let now = self.clock.unix_seconds();
 
         let (outcome, recipients) = self
@@ -1219,16 +1201,17 @@ impl ImService {
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
                 im_ops::require_active_caller_on(&tx, user_id)?;
-                let member = repo.member_row_on(&tx, conversation_id, user_id)?.ok_or(
-                    AppError::NotFound {
-                        entity: "im_conversation",
-                        id: conversation_id,
-                    },
+                let access = require_access_on(
+                    &tx,
+                    conversation_id,
+                    user_id,
+                    "im_conversation",
+                    conversation_id,
                 )?;
-                require_can_write_on(&tx, &repo, conversation_id, &member, user_id)?;
+                require_can_write(&access)?;
                 let outcome =
                     im_ops::delete_message_on(&tx, conversation_id, message_id, user_id, now)?;
-                let recipients = repo.active_member_ids_on(&tx, conversation_id)?;
+                let recipients = im_access::recipients_on(&tx, conversation_id)?;
                 tx.commit().map_err(map_rusqlite)?;
                 Ok((outcome, recipients))
             })
@@ -1241,16 +1224,17 @@ impl ImService {
             let row_ref = row.clone();
             tokio::task::spawn_blocking(move || {
                 let conn = readers.acquire();
-                let m = repo
-                    .member_row_on(&conn, row_ref.conversation_id, user_id)?
-                    .ok_or(AppError::Forbidden)?;
-                let left = m.left_seq.filter(|_| m.left_at_utc.is_some());
-                let w = member_window(m.visible_from_seq, left);
-                let mut v = build_dtos_on(&repo, &conn, user_id, &w, &[&row_ref])?;
-                Ok::<_, AppError>(v.remove(0))
+                saved_dto_on(
+                    &repo,
+                    &conn,
+                    user_id,
+                    &row_ref,
+                    "im_conversation",
+                    conversation_id,
+                )
             })
             .await
-            .map_err(internal)??
+            .map_err(internal)?
         };
         if outcome.changed {
             self.publish_effect(&ImEffect {
@@ -1259,7 +1243,7 @@ impl ImService {
                 recipients,
             });
         }
-        Ok(dto)
+        dto
     }
 
     /// MOP-03: реакция - идемпотентный set (`present`). D-11: в read-only беседе нельзя;
@@ -1278,7 +1262,6 @@ impl ImService {
         let conversation_id = req.conversation_id;
         let message_id = req.message_id;
         let present = req.present;
-        let repo = self.repo.clone();
         let now = self.clock.unix_seconds();
 
         let (outcome, recipients) = self
@@ -1286,14 +1269,15 @@ impl ImService {
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
                 im_ops::require_active_caller_on(&tx, user_id)?;
-                let member = repo.member_row_on(&tx, conversation_id, user_id)?.ok_or(
-                    AppError::NotFound {
-                        entity: "im_conversation",
-                        id: conversation_id,
-                    },
+                let access = require_access_on(
+                    &tx,
+                    conversation_id,
+                    user_id,
+                    "im_conversation",
+                    conversation_id,
                 )?;
-                require_can_write_on(&tx, &repo, conversation_id, &member, user_id)?;
-                let w = member_window(member.visible_from_seq, None);
+                require_can_write(&access)?;
+                let w = member_window(access.member.visible_from_seq, None);
                 let outcome = im_ops::react_on(
                     &tx,
                     conversation_id,
@@ -1304,7 +1288,7 @@ impl ImService {
                     &w,
                     now,
                 )?;
-                let recipients = repo.active_member_ids_on(&tx, conversation_id)?;
+                let recipients = im_access::recipients_on(&tx, conversation_id)?;
                 tx.commit().map_err(map_rusqlite)?;
                 Ok((outcome, recipients))
             })
@@ -1314,23 +1298,24 @@ impl ImService {
         // D-07: владельцу сообщения - отдельный адресный сигнал scope=reaction (после коммита).
         let reaction_owner = row
             .author_user_id
-            .filter(|o| *o != user_id && outcome.changed);
+            .filter(|o| *o != user_id && outcome.changed && recipients.contains(o));
         let dto = {
             let repo = self.repo.clone();
             let readers = self.readers.clone();
             let row_ref = row.clone();
             tokio::task::spawn_blocking(move || {
                 let conn = readers.acquire();
-                let m = repo
-                    .member_row_on(&conn, row_ref.conversation_id, user_id)?
-                    .ok_or(AppError::Forbidden)?;
-                let left = m.left_seq.filter(|_| m.left_at_utc.is_some());
-                let w = member_window(m.visible_from_seq, left);
-                let mut v = build_dtos_on(&repo, &conn, user_id, &w, &[&row_ref])?;
-                Ok::<_, AppError>(v.remove(0))
+                saved_dto_on(
+                    &repo,
+                    &conn,
+                    user_id,
+                    &row_ref,
+                    "im_conversation",
+                    conversation_id,
+                )
             })
             .await
-            .map_err(internal)??
+            .map_err(internal)?
         };
         if outcome.changed {
             self.publish_effect(&ImEffect {
@@ -1348,7 +1333,7 @@ impl ImService {
                 );
             }
         }
-        Ok(dto)
+        dto
     }
 
     /// Phase 51 (D-08): непрочитанные реакции на сообщения вызывающего. Чтение; владелец -
@@ -1500,21 +1485,18 @@ impl ImService {
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
                 im_ops::require_active_caller_on(&tx, user_id)?;
-                let not_found = || AppError::NotFound {
-                    entity: "im_conversation",
-                    id: conversation_id,
-                };
-                let conv = repo
-                    .conversation_row_on(&tx, conversation_id)?
-                    .ok_or_else(not_found)?;
-                let member = repo
-                    .member_row_on(&tx, conversation_id, user_id)?
-                    .ok_or_else(not_found)?;
-                require_can_write_on(&tx, &repo, conversation_id, &member, user_id)?;
-                match conv.kind {
+                let access = require_access_on(
+                    &tx,
+                    conversation_id,
+                    user_id,
+                    "im_conversation",
+                    conversation_id,
+                )?;
+                // Политика вида раньше права записи.
+                match access.conv.kind {
                     ConversationKind::Dialog => {}
                     ConversationKind::Room => {
-                        if member.role != "creator" && !caller_is_admin {
+                        if access.member.role != "creator" && !caller_is_admin {
                             return Err(AppError::Forbidden);
                         }
                     }
@@ -1522,12 +1504,14 @@ impl ImService {
                         return Err(AppError::Forbidden);
                     }
                 }
+                require_can_write(&access)?;
+                let member = access.member;
                 let w = member_window(member.visible_from_seq, None);
                 let outcome =
                     im_ops::pin_message_on(&tx, conversation_id, message_id, user_id, &w, now)?;
                 let rev = repo.last_seq_on(&tx, conversation_id)?;
                 let pinned = pinned_message_on(&repo, &tx, conversation_id, &member)?;
-                let recipients = repo.active_member_ids_on(&tx, conversation_id)?;
+                let recipients = im_access::recipients_on(&tx, conversation_id)?;
                 tx.commit().map_err(map_rusqlite)?;
                 Ok((outcome.changed, rev, pinned, recipients))
             })
@@ -1581,9 +1565,12 @@ impl ImService {
                     entity: "im_message",
                     id: message_id,
                 };
-                let src_member = repo
-                    .member_row_on(&tx, source_conv, user_id)?
-                    .ok_or_else(not_found)?;
+                let source =
+                    require_access_on(&tx, source_conv, user_id, "im_message", message_id)?;
+                if !source.conv.kind.allows_forward() {
+                    return Err(AppError::Forbidden);
+                }
+                let src_member = source.member;
                 let left = src_member
                     .left_seq
                     .filter(|_| src_member.left_at_utc.is_some());
@@ -1608,18 +1595,17 @@ impl ImService {
                         if !is_valid_client_id(client_id) {
                             return Err(validation("client_msg_id", "недопустимый идентификатор"));
                         }
-                        let member = repo.member_row_on(&sp, *target, user_id)?.ok_or(
-                            AppError::NotFound {
-                                entity: "im_conversation",
-                                id: *target,
-                            },
-                        )?;
+                        let access =
+                            require_access_on(&sp, *target, user_id, "im_conversation", *target)?;
+                        if !access.conv.kind.allows_forward() {
+                            return Err(AppError::Forbidden);
+                        }
                         // Replay раньше права записи, как в send_request (D-11).
                         if repo
                             .find_by_client_id_on(&sp, *target, user_id, client_id)?
                             .is_none()
                         {
-                            require_can_write_on(&sp, &repo, *target, &member, user_id)?;
+                            require_can_write(&access)?;
                         }
                         let copy = im_ops::forward_copy_on(
                             &sp,
@@ -1630,7 +1616,7 @@ impl ImService {
                             client_id,
                             now,
                         )?;
-                        let recipients = repo.active_member_ids_on(&sp, *target)?;
+                        let recipients = im_access::recipients_on(&sp, *target)?;
                         Ok((copy.row, copy.replay, recipients))
                     })();
                     match step {
@@ -1660,13 +1646,22 @@ impl ImService {
                 let conn = readers.acquire();
                 let mut out: HashMap<i64, ImMessageDto> = HashMap::new();
                 for row in &ok_rows {
-                    let m = repo
-                        .member_row_on(&conn, row.conversation_id, user_id)?
-                        .ok_or(AppError::Forbidden)?;
-                    let left = m.left_seq.filter(|_| m.left_at_utc.is_some());
-                    let w = member_window(m.visible_from_seq, left);
-                    let mut v = build_dtos_on(&repo, &conn, user_id, &w, &[row])?;
-                    out.insert(row.conversation_id, v.remove(0));
+                    // Доступ снят после коммита: копия сохранена и сигнал уходит,
+                    // но сама строка вызывающему не отдаётся.
+                    match saved_dto_on(
+                        &repo,
+                        &conn,
+                        user_id,
+                        row,
+                        "im_conversation",
+                        row.conversation_id,
+                    ) {
+                        Ok(dto) => {
+                            out.insert(row.conversation_id, dto);
+                        }
+                        Err(AppError::NotFound { .. }) => {}
+                        Err(e) => return Err(e),
+                    }
                 }
                 Ok::<_, AppError>(out)
             })
@@ -1963,7 +1958,9 @@ impl ImService {
 
     /// «Информация о сообщении» (MOP-05): прочитавшие со временем, непрочитавшие,
     /// реакции с ФИО; в диалоге - время прочтения собеседником. Чтение по окну
-    /// видимости вызывающего; нечлен, вне окна и удалённое - NotFound.
+    /// видимости вызывающего; без доступа, вне окна и удалённое - NotFound.
+    /// У беседы заявки `readers`/`unread` пусты (допущение A1 фазы 55 до UAT);
+    /// реакции, правка и удаление в закрытой заявке запрещены (допущение A2).
     pub async fn message_info(
         &self,
         caller: &Identity,
@@ -1984,9 +1981,8 @@ impl ImService {
                 entity: "im_message",
                 id: message_id,
             };
-            let m = repo
-                .member_row_on(&tx, conv, user_id)?
-                .ok_or_else(not_found)?;
+            let access = require_access_on(&tx, conv, user_id, "im_message", message_id)?;
+            let m = access.member;
             let left = m.left_seq.filter(|_| m.left_at_utc.is_some());
             let w = member_window(m.visible_from_seq, left);
             let row = repo
@@ -2010,7 +2006,6 @@ impl ImService {
             if row.conversation_id != conv || row.kind != "text" || !visible {
                 return Err(not_found());
             }
-            let conv_row = repo.conversation_row_on(&tx, conv)?.ok_or_else(not_found)?;
             let mut out = ImMessageInfoDto {
                 frozen: left.is_some(),
                 ..Default::default()
@@ -2020,7 +2015,7 @@ impl ImService {
             let frozen_at = m.left_at_utc.filter(|_| left.is_some());
             let cap = MESSAGE_INFO_ROWS_MAX as usize;
 
-            match conv_row.kind {
+            match access.conv.kind {
                 ConversationKind::Dialog => {
                     if let Some((peer_id, _, _)) = repo.dialog_peer_on(&tx, conv, user_id)? {
                         if row.author_user_id != Some(peer_id) {
@@ -2117,6 +2112,9 @@ impl ImService {
                             .collect();
                     }
                 }
+                // Допущения фазы 55 до UAT: A1 - у беседы заявки нет списков
+                // прочитавших и непрочитавших; A2 - закрытая заявка запрещает и
+                // реакции, правку, удаление (`ConvAccess::can_write`).
                 ConversationKind::Request | ConversationKind::Announcement => {}
             }
 
@@ -2466,20 +2464,19 @@ impl ImService {
         let draft_format: &'static str = if is_doc { "doc" } else { "text" };
         let conversation_id = req.conversation_id;
         let body = store_body;
-        let repo = self.repo.clone();
         let now = self.clock.unix_seconds();
         let updated = self
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
                 im_ops::require_active_caller_on(&tx, user_id)?;
-                let member = repo.member_row_on(&tx, conversation_id, user_id)?.ok_or(
-                    AppError::NotFound {
-                        entity: "im_conversation",
-                        id: conversation_id,
-                    },
-                )?;
-                require_can_write_on(&tx, &repo, conversation_id, &member, user_id)?;
+                require_can_write(&require_access_on(
+                    &tx,
+                    conversation_id,
+                    user_id,
+                    "im_conversation",
+                    conversation_id,
+                )?)?;
                 let updated = if draft_empty {
                     im_ops::delete_draft_on(&tx, user_id, conversation_id)?;
                     now
@@ -2523,7 +2520,6 @@ impl ImService {
         let Some(user_id) = caller.user_id else {
             return Err(AppError::Forbidden);
         };
-        let repo = self.repo.clone();
         let readers = self.readers.clone();
         tokio::task::spawn_blocking(move || {
             let conn = readers.acquire();
@@ -2531,10 +2527,9 @@ impl ImService {
             let tx = conn.unchecked_transaction().map_err(map_rusqlite)?;
             let mut drafts = Vec::new();
             for d in im_ops::list_drafts_on(&tx, user_id)? {
-                let Some(member) = repo.member_row_on(&tx, d.conversation_id, user_id)? else {
-                    continue;
-                };
-                if !can_write_on(&tx, &repo, d.conversation_id, &member, user_id)? {
+                if !im_access::access_on(&tx, d.conversation_id, user_id)?
+                    .is_some_and(|a| a.can_write)
+                {
                     continue;
                 }
                 drafts.push(ImDraftDto {
@@ -2572,17 +2567,14 @@ impl ImService {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
                 im_ops::require_active_caller_on(&tx, user_id)?;
                 let repo = SqliteImRepository;
-                let conv =
-                    repo.conversation_row_on(&tx, conversation_id)?
-                        .ok_or(AppError::NotFound {
-                            entity: "im_conversation",
-                            id: conversation_id,
-                        })?;
-                repo.member_row_on(&tx, conversation_id, user_id)?
-                    .ok_or(AppError::NotFound {
-                        entity: "im_conversation",
-                        id: conversation_id,
-                    })?;
+                let conv = require_access_on(
+                    &tx,
+                    conversation_id,
+                    user_id,
+                    "im_conversation",
+                    conversation_id,
+                )?
+                .conv;
                 let advanced =
                     im_ops::advance_read_on(&tx, conversation_id, user_id, up_to_seq, now)?;
                 let mut recipients = vec![user_id];
@@ -2694,13 +2686,15 @@ impl ImService {
             let conn = readers.acquire();
             im_ops::require_active_caller_on(&conn, user_id)?;
             let tx = conn.unchecked_transaction().map_err(map_rusqlite)?;
-            // T-48-05-01: членство до чтения; нечлен получает NotFound.
-            let m =
-                repo.member_row_on(&tx, conversation_id, user_id)?
-                    .ok_or(AppError::NotFound {
-                        entity: "im_conversation",
-                        id: conversation_id,
-                    })?;
+            // T-48-05-01: доступ до чтения; без него - NotFound.
+            let m = require_access_on(
+                &tx,
+                conversation_id,
+                user_id,
+                "im_conversation",
+                conversation_id,
+            )?
+            .member;
             let left = match (m.left_at_utc, m.left_seq) {
                 (None, _) => None,
                 // Вышедший без границы окна действующим не становится (отказ закрытый).
