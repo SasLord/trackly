@@ -229,6 +229,11 @@ pub struct ModConversationRowDto {
     pub participants: Vec<String>,
     #[specta(type = i32)]
     pub rest_count: i64,
+    /// Число участников комнаты «для всех»; у остальных видов None. У этого вида
+    /// `participants` и `rest_count` не заполняются.
+    #[serde(default)]
+    #[specta(type = Option<i32>)]
+    pub member_count: Option<i64>,
     /// Время последнего сообщения; текст не отдаётся.
     #[serde(default)]
     #[specta(type = Option<i32>)]
@@ -404,6 +409,8 @@ pub struct ModRoomRowDto {
     #[specta(type = i32)]
     pub conversation_id: i64,
     pub title: String,
+    /// `room` | `everyone`.
+    pub kind: String,
     #[serde(default)]
     pub author_name: Option<String>,
     pub no_author: bool,

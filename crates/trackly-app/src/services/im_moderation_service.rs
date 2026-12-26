@@ -413,6 +413,7 @@ fn conv_row_dto(r: ModConversationRow, title: String) -> ModConversationRowDto {
         archived: r.archived,
         participants: r.participants,
         rest_count: r.rest_count,
+        member_count: r.member_count,
         last_message_at_utc: r.last_message_at_utc,
     }
 }
@@ -1225,6 +1226,7 @@ impl ImModerationService {
                 .map(|r| ModRoomRowDto {
                     conversation_id: r.id,
                     title: r.title,
+                    kind: r.kind.as_str().to_string(),
                     no_author: r.author_name.is_none(),
                     author_name: r.author_name,
                     active_members: r.active_members,

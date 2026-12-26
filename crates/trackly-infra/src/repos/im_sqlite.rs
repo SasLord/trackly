@@ -2054,10 +2054,12 @@ pub struct ModConversationRow {
     /// Первые три участника по ФИО (без системной записи и удалённых).
     pub participants: Vec<String>,
     pub rest_count: i64,
+    /// Только у вида `everyone`: число годных; `participants` тогда пуст.
+    pub member_count: Option<i64>,
 }
 
 /// Строка списка комнат администратора (Фаза 52, ADM-06): без текстов сообщений.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct ModRoomRow {
     pub id: i64,
     pub title: String,
@@ -2066,6 +2068,8 @@ pub struct ModRoomRow {
     /// Действующие участники без системной записи.
     pub active_members: i64,
     pub archived: bool,
+    /// `Room` или `Everyone`; у вида `everyone` `active_members` - все годные.
+    pub kind: ConversationKind,
 }
 
 /// Участник беседы для администратора.
@@ -2166,12 +2170,14 @@ impl SqliteImRepository {
             .map_err(map_rusqlite)?;
         let rows = st
             .query_map(params![like, archived, limit, offset.max(0)], |r| {
+                let kind = conv_kind_at(r, 5)?;
                 Ok(ModRoomRow {
+                    kind,
                     id: r.get(0)?,
                     title: r.get(1)?,
                     archived: r.get(2)?,
                     author_name: r.get(3)?,
-                    active_members: match conv_kind_at(r, 5)? {
+                    active_members: match kind {
                         ConversationKind::Everyone => eligible,
                         ConversationKind::Dialog
                         | ConversationKind::Room
@@ -2249,6 +2255,7 @@ impl SqliteImRepository {
                     last_message_at_utc: r.get(5)?,
                     participants: Vec::new(),
                     rest_count: 0,
+                    member_count: None,
                 })
             })
             .map_err(map_rusqlite)?
@@ -2262,7 +2269,19 @@ impl SqliteImRepository {
                   ORDER BY u.full_name, u.id",
             )
             .map_err(map_rusqlite)?;
+        let eligible = eligible_user_count_on(conn)?;
         for row in &mut rows {
+            // Состав «для всех» не перечисляется: вместо ФИО - число годных.
+            match row.kind {
+                ConversationKind::Everyone => {
+                    row.member_count = Some(eligible);
+                    continue;
+                }
+                ConversationKind::Dialog
+                | ConversationKind::Room
+                | ConversationKind::Request
+                | ConversationKind::Announcement => {}
+            }
             let all = names
                 .query_map([row.id], |r| r.get::<_, String>(0))
                 .map_err(map_rusqlite)?
