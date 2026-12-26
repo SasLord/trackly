@@ -24,6 +24,7 @@ use trackly_infra::repos::attachments_sqlite::{
     AttachmentNew, AttachmentRow, SqliteAttachmentRepository,
 };
 use trackly_infra::repos::audit_log_sqlite::{AuditEntry, SqliteAuditLogRepository};
+use trackly_infra::repos::im_access::{access_on, moderated_conversation_on};
 
 use super::attachment_media;
 use super::attachment_store::AttachmentStore;
@@ -176,10 +177,21 @@ fn is_im(kind: ParentKind) -> bool {
     matches!(kind, ParentKind::ImDraft | ParentKind::ImMessage)
 }
 
-/// Доступ к файлам чата (Фаза 49, D-03). Права решает членство в беседе, а не
-/// роль: администратор без членства не читает ни черновики, ни сообщения.
-/// `ImDraft`: parent_id = беседа; Read/Attach/DeleteOwn — активному участнику.
-/// `ImMessage`: parent_id = id сообщения; Read — участнику в окне видимости.
+/// Отказ тому, у кого нет доступа к беседе: у диалога и комнаты прежний `Forbidden`,
+/// у беседы заявки и объявления - `NotFound` пути, чтобы ответ не выдавал, что она есть.
+fn no_access(kind: ConversationKind, missing: AppError) -> AppError {
+    match kind {
+        ConversationKind::Dialog | ConversationKind::Room => AppError::Forbidden,
+        ConversationKind::Request | ConversationKind::Announcement => missing,
+    }
+}
+
+/// Доступ к файлам чата (Фаза 49, D-03; Фаза 55, D-04). Права решает доступ к беседе
+/// ([`access_on`]): у диалога и комнаты - членство (администратор без него не читает
+/// ни черновики, ни сообщения), у беседы заявки - доступ к заявке, объявления закрыты.
+/// `ImDraft`: parent_id = беседа; Read/Attach/DeleteOwn — тому, кто может писать
+/// (чтение - и участнику диалога с отключённым собеседником).
+/// `ImMessage`: parent_id = id сообщения; Read — в окне видимости.
 fn authorize_im(
     conn: &rusqlite::Connection,
     parent: ParentRef,
@@ -194,27 +206,20 @@ fn authorize_im(
     };
     match parent.kind {
         ParentKind::ImDraft => {
+            let missing = || AppError::NotFound {
+                entity: "conversation",
+                id: parent.id,
+            };
             let conv = repo
                 .conversation_row_on(conn, parent.id)?
-                .ok_or(AppError::NotFound {
-                    entity: "conversation",
-                    id: parent.id,
-                })?;
-            let is_dialog = match conv.kind {
-                ConversationKind::Dialog => true,
-                ConversationKind::Room | ConversationKind::Request => false,
-                // D-07: объявления закрыты, черновика-файлов комнатного типа у них нет.
-                ConversationKind::Announcement => {
-                    return Err(AppError::NotFound {
-                        entity: "conversation",
-                        id: parent.id,
-                    });
-                }
-            };
-            let member = repo
-                .member_row_on(conn, parent.id, user)?
-                .ok_or(AppError::Forbidden)?;
-            if member.left_at_utc.is_some() || conv.archived_at_utc.is_some() {
+                .ok_or_else(missing)?;
+            let access =
+                access_on(conn, parent.id, user)?.ok_or_else(|| no_access(conv.kind, missing()))?;
+            if access.member.left_at_utc.is_some() || access.conv.archived_at_utc.is_some() {
+                return Err(AppError::Forbidden);
+            }
+            // Закрытая заявка: черновика нет ни на чтение, ни на запись.
+            if matches!(access.conv.kind, ConversationKind::Request) && !access.can_write {
                 return Err(AppError::Forbidden);
             }
             match intent {
@@ -222,16 +227,7 @@ fn authorize_im(
                 // Загрузка — только туда, куда можно отправить (IN-06): в диалог с отключённым
                 // собеседником сообщение не уйдёт, значит и файлы черновика туда не нужны.
                 Intent::Attach => {
-                    let peer_active = !is_dialog
-                        || repo
-                            .dialog_peer_on(conn, parent.id, user)?
-                            .is_none_or(|p| p.2);
-                    if !trackly_core::domain::im::can_post_in(
-                        member.left_at_utc,
-                        conv.archived_at_utc,
-                        is_dialog,
-                        peer_active,
-                    ) {
+                    if !access.can_write {
                         return Err(AppError::Forbidden);
                     }
                 }
@@ -251,19 +247,23 @@ fn authorize_im(
             })
         }
         ParentKind::ImMessage => {
+            let missing = || AppError::NotFound {
+                entity: "message",
+                id: parent.id,
+            };
+            // Доступ проверяется раньше намерения: иначе отказ на не-Read выдавал бы,
+            // что сообщение чужой беседы заявки существует.
+            let msg = repo.get_message_on(conn, parent.id)?.ok_or_else(missing)?;
+            let conv = repo
+                .conversation_row_on(conn, msg.conversation_id)?
+                .ok_or_else(missing)?;
+            let access = access_on(conn, msg.conversation_id, user)?
+                .ok_or_else(|| no_access(conv.kind, missing()))?;
             // Прямая загрузка в сообщение запрещена всем; удаление тоже.
             if intent != Intent::Read {
                 return Err(AppError::Forbidden);
             }
-            let msg = repo
-                .get_message_on(conn, parent.id)?
-                .ok_or(AppError::NotFound {
-                    entity: "message",
-                    id: parent.id,
-                })?;
-            let member = repo
-                .member_row_on(conn, msg.conversation_id, user)?
-                .ok_or(AppError::Forbidden)?;
+            let member = access.member;
             let left_seq = match (member.left_at_utc, member.left_seq) {
                 (Some(_), Some(seq)) => Some(seq),
                 // Вышедший без границы окна ничего не видит.
@@ -299,6 +299,18 @@ fn authorize_im(
     }
 }
 
+/// Путь по id вложения: отказ «нет родителя» чата называется отсутствующим вложением,
+/// иначе `entity` и id родителя выдавали бы, что вложение есть.
+fn as_missing_attachment(e: AppError, parent: ParentRef, id: i64) -> AppError {
+    match e {
+        AppError::NotFound { .. } if is_im(parent.kind) => AppError::NotFound {
+            entity: "attachment",
+            id,
+        },
+        other => other,
+    }
+}
+
 /// S-CR-01 (D-10/D-30): файлы сообщения чата, видимые вышедшему участнику, - ровно те,
 /// на которые ссылается документ снимка на его `left_seq`. Добавленный правкой после
 /// выхода файл ему не выдаётся; убранный правкой после выхода - выдаётся (он есть в
@@ -320,9 +332,9 @@ fn im_left_files_on(
             id: message_id,
         });
     };
-    let member = repo
-        .member_row_on(conn, msg.conversation_id, user)?
-        .ok_or(AppError::Forbidden)?;
+    let member = access_on(conn, msg.conversation_id, user)?
+        .ok_or(AppError::Forbidden)?
+        .member;
     let hi = match (member.left_at_utc, member.left_seq) {
         (None, _) => return Ok(None),
         (Some(_), Some(hi)) => hi,
@@ -582,7 +594,10 @@ impl AttachmentService {
             kind: pkind,
             id: row.parent_id,
         };
-        let perms = self.authorize(parent, caller, Intent::Read).await?;
+        let perms = self
+            .authorize(parent, caller, Intent::Read)
+            .await
+            .map_err(|e| as_missing_attachment(e, parent, id))?;
         if parent.kind == ParentKind::ImDraft && row.uploaded_by_user_id != caller.user_id {
             return Err(AppError::NotFound {
                 entity: "attachment",
@@ -684,8 +699,15 @@ impl AttachmentService {
             if row.parent_kind != ParentKind::ImMessage.as_str() {
                 return Ok(None);
             }
-            let msg = SqliteImRepository.get_message_on(&conn, row.parent_id)?;
-            Ok::<_, AppError>(msg.filter(|m| !m.purged).map(|_| row))
+            let Some(msg) = SqliteImRepository
+                .get_message_on(&conn, row.parent_id)?
+                .filter(|m| !m.purged)
+            else {
+                return Ok(None);
+            };
+            // D-07: расследованию доступны только модерируемые виды бесед.
+            let moderated = moderated_conversation_on(&conn, msg.conversation_id)?;
+            Ok::<_, AppError>(moderated.map(|_| row))
         })
         .await
         .map_err(internal)??
@@ -933,7 +955,10 @@ impl AttachmentService {
     /// Admin/Manager (any). The file stays on disk (D-18). Idempotent.
     pub async fn delete(&self, caller: &Identity, id: i64) -> Result<(), AppError> {
         let (row, parent) = self.load_row(id).await?;
-        let perms = self.authorize(parent, caller, Intent::Read).await?;
+        let perms = self
+            .authorize(parent, caller, Intent::Read)
+            .await
+            .map_err(|e| as_missing_attachment(e, parent, id))?;
         let intent = if perms.can_delete_any {
             Intent::DeleteAny
         } else {
@@ -941,7 +966,9 @@ impl AttachmentService {
                 uploaded_by: row.uploaded_by_user_id,
             }
         };
-        self.authorize(parent, caller, intent).await?;
+        self.authorize(parent, caller, intent)
+            .await
+            .map_err(|e| as_missing_attachment(e, parent, id))?;
         let repo = self.repo.clone();
         let audit_repo = self.audit_repo.clone();
         let now = self.clock.unix_seconds();
@@ -980,7 +1007,8 @@ impl AttachmentService {
     pub async fn restore(&self, caller: &Identity, id: i64) -> Result<(), AppError> {
         let (row, parent) = self.load_row(id).await?;
         self.authorize(parent, caller, Intent::ManageDeleted)
-            .await?;
+            .await
+            .map_err(|e| as_missing_attachment(e, parent, id))?;
         let repo = self.repo.clone();
         let audit_repo = self.audit_repo.clone();
         let now = self.clock.unix_seconds();
@@ -1022,7 +1050,8 @@ impl AttachmentService {
     pub async fn purge(&self, caller: &Identity, id: i64) -> Result<(), AppError> {
         let (_row, parent) = self.load_row(id).await?;
         self.authorize(parent, caller, Intent::ManageDeleted)
-            .await?;
+            .await
+            .map_err(|e| as_missing_attachment(e, parent, id))?;
         let repo = self.repo.clone();
         let audit_repo = self.audit_repo.clone();
         let store = self.store.clone();

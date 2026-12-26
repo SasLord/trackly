@@ -716,7 +716,7 @@ async fn kind_world() -> KindWorld {
         &ctx,
         "im_send",
         &ck,
-        json!({ "conversationId": conv, "clientMsgId": "k-0001", "bodyJson": media_doc(&[msg_att]) }),
+        json!({ "conversationId": conv, "clientMsgId": "k-0001", "doc": media_doc(&[msg_att]) }),
     )
     .await;
     assert_eq!(st, StatusCode::OK, "{r}");
