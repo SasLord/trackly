@@ -771,10 +771,9 @@ fn resolve_mentions_on(
             }
             MentionKind::User(uid) => {
                 let ok = match conv.kind {
-                    // Состав вычисляется: строка участника членства не означает.
-                    ConversationKind::Everyone => {
-                        im_access::recipients_on(conn, conv.id)?.contains(&uid)
-                    }
+                    // Состав вычисляется: упомянуть можно любого годного, вышедшего тоже
+                    // (выход - личное состояние; повода и сигнала он не получит).
+                    ConversationKind::Everyone => im_access::is_eligible_user_on(conn, uid)?,
                     ConversationKind::Dialog
                     | ConversationKind::Room
                     | ConversationKind::Request
@@ -1996,6 +1995,45 @@ impl ImService {
         Ok(dto)
     }
 
+    /// Личный список пользователя изменился: сигнал всем его местам, без тела.
+    fn publish_own_list(&self, user_id: i64, conversation_id: i64) {
+        if let Some(hub) = &self.hub {
+            hub.publish(
+                &[user_id],
+                ImSignal::StateChanged {
+                    conversation_id: Some(conversation_id),
+                    scope: "list".to_string(),
+                },
+            );
+        }
+    }
+
+    /// Возврат в комнату «для всех» после выхода (55.1, D-05, D-17).
+    pub async fn room_return(
+        &self,
+        caller: &Identity,
+        conversation_id: i64,
+    ) -> Result<ImConversationDto, AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let (dto, changed) = self
+            .writer
+            .execute(move |conn| {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                im_ops::require_active_caller_on(&tx, user_id)?;
+                let changed = im_ops::return_to_room_on(&tx, user_id, conversation_id)?;
+                let dto = conversation_dto_on(&tx, user_id, conversation_id)?;
+                tx.commit().map_err(map_rusqlite)?;
+                Ok((dto, changed))
+            })
+            .await?;
+        if changed {
+            self.publish_own_list(user_id, conversation_id);
+        }
+        Ok(dto)
+    }
+
     /// Выход из комнаты (любой участник); ответ — сводка уже вышедшего (read-only).
     pub async fn leave(
         &self,
@@ -2018,6 +2056,11 @@ impl ImService {
             })
             .await?;
         self.publish_effect(&effect);
+        // Вышедшего из комнаты «для всех» среди получателей уже нет, а остальные его
+        // устройства обязаны убрать строку (D-05).
+        if dto.kind == ConversationKind::Everyone.as_str() {
+            self.publish_own_list(user_id, conversation_id);
+        }
         Ok(dto)
     }
 

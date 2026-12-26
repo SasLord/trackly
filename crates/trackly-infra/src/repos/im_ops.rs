@@ -564,13 +564,76 @@ pub fn leave_on(conn: &Connection, user: i64, conv: i64, now: i64) -> Result<ImE
                 id: conv,
             });
         }
-        // Временный отказ: выход из комнаты «для всех» добавляет план 55.1-06.
         ConversationKind::Everyone => {
-            return Err(validation("conversationId", "Из этой комнаты выйти нельзя"));
+            // Повторный выход - как у комнаты: выходить неоткуда.
+            if access.member.hidden_at_utc.is_some() {
+                return Err(not_found());
+            }
+            leave_everyone_on(conn, user, conv, now)?;
+            return effect_on(conn, conv);
         }
     }
     depart_on(conn, conv, user, ImSystemEvent::MemberLeft, Some(user), now)?;
     effect_on(conn, conv)
+}
+
+/// D-05: выход из комнаты «для всех» - личное состояние (`hidden_at_utc`). Доступ
+/// остаётся, окно не замораживается (`left_at_utc` не ставится), системной строки
+/// о выходе нет (D-20). Получатели эффекта вышедшего уже не содержат.
+fn leave_everyone_on(conn: &Connection, user: i64, conv: i64, now: i64) -> Result<(), AppError> {
+    let repo = SqliteImRepository;
+    if repo.member_row_on(conn, conv, user)?.is_none() {
+        repo.insert_member_joined_on(conn, conv, user, "member", now)?;
+    }
+    conn.execute(
+        "UPDATE im_members SET hidden_at_utc = ?3 \
+         WHERE conversation_id = ?1 AND user_id = ?2",
+        params![conv, user, now],
+    )
+    .map_err(map_rusqlite)?;
+    // Открепить скрытую негде: без этого она занимала бы место из PINS_MAX.
+    repo.unpin_on(conn, user, conv)?;
+    discard_user_drafts_files_on(conn, conv, user, now)
+}
+
+/// Возврат в комнату «для всех» (D-05, D-17): курсор на конце беседы, личные поводы
+/// стёрты, заглушение и роль сохраняются. Только вид `everyone`: иначе исключённый из
+/// обычной комнаты вернул бы себя сам. `false` - пользователь и не выходил.
+/// Разблокировка этот путь не вызывает (D-10).
+pub fn return_to_room_on(conn: &Connection, user: i64, conv: i64) -> Result<bool, AppError> {
+    let not_found = || AppError::NotFound {
+        entity: "conversation",
+        id: conv,
+    };
+    let access = access_on(conn, conv, user)?.ok_or_else(not_found)?;
+    match access.conv.kind {
+        ConversationKind::Everyone => {}
+        ConversationKind::Dialog
+        | ConversationKind::Room
+        | ConversationKind::Request
+        | ConversationKind::Announcement => return Err(not_found()),
+    }
+    if access.member.hidden_at_utc.is_none() {
+        return Ok(false);
+    }
+    conn.execute(
+        "UPDATE im_members SET hidden_at_utc = NULL, last_read_seq = ?3 \
+         WHERE conversation_id = ?1 AND user_id = ?2",
+        params![conv, user, access.conv.last_seq],
+    )
+    .map_err(map_rusqlite)?;
+    record_system_cursor_on(conn, conv, Some(user))?;
+    conn.execute(
+        "DELETE FROM im_mention_unread WHERE conversation_id = ?1 AND user_id = ?2",
+        params![conv, user],
+    )
+    .map_err(map_rusqlite)?;
+    conn.execute(
+        "DELETE FROM im_reaction_unread WHERE conversation_id = ?1 AND owner_user_id = ?2",
+        params![conv, user],
+    )
+    .map_err(map_rusqlite)?;
+    Ok(true)
 }
 
 fn room_state_conflict(reason: &str) -> AppError {
