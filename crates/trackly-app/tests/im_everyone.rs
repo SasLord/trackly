@@ -972,3 +972,261 @@ async fn everyone_admin_assignment_returns_the_exited_without_member_line() {
     let conv = summary(&w, &w.ck_b).await.expect("снова в списке");
     assert_eq!(conv["unreadCount"], json!(0), "{conv}");
 }
+
+// ---------------------------------------------------------------------------
+// 55.1-07: «Открыть для всех» (D-04, D-08, D-19).
+// ---------------------------------------------------------------------------
+
+const NOTICE_ROWS: &str =
+    "SELECT COUNT(*) FROM im_added_notice WHERE conversation_id = ?1 AND user_id = ?2";
+const REACTION_ROWS: &str =
+    "SELECT COUNT(*) FROM im_reaction_unread WHERE conversation_id = ?1 AND owner_user_id = ?2";
+
+async fn open_to_all(w: &World, ck: &str, conv: i64) -> (StatusCode, Value) {
+    post(
+        &w.ctx,
+        "im_room_open_to_all",
+        ck,
+        json!({ "conversationId": conv }),
+    )
+    .await
+}
+
+fn one(w: &World, text: &str, conv: i64) -> i64 {
+    w.ctx
+        .readers
+        .acquire()
+        .query_row(text, [conv], |r| r.get(0))
+        .expect("значение")
+}
+
+fn role_of(w: &World, conv: i64, id: i64) -> (String, bool, i64) {
+    w.ctx
+        .readers
+        .acquire()
+        .query_row(
+            "SELECT role, muted, visible_from_seq FROM im_members \
+             WHERE conversation_id = ?1 AND user_id = ?2",
+            [conv, id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .expect("строка участника")
+}
+
+async fn send_to(w: &World, conv: i64, ck: &str, cid: &str, text: &str) {
+    let body = json!({ "conversationId": conv, "clientMsgId": cid, "text": text });
+    ok(w, "im_send", ck, body).await;
+}
+
+async fn summary_of(w: &World, ck: &str, conv: i64) -> Value {
+    ok(w, "im_list", ck, json!({})).await["conversations"]
+        .as_array()
+        .expect("conversations")
+        .iter()
+        .find(|c| c["id"] == json!(conv))
+        .cloned()
+        .expect("комната в списке")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn everyone_open_gives_history_without_notice_or_unread() {
+    let w = world().await;
+    let d = seed_user(&w.ctx, "ev_d", "Кузнецов К.К.", "employee").await;
+    let e = seed_user(&w.ctx, "ev_e", "Орлова О.О.", "employee").await;
+    let g = seed_user(&w.ctx, "ev_g", "Фёдоров Ф.Ф.", "employee").await;
+    let room = seed_room(&w.ctx, w.a, "Проектная", &[w.c]).await;
+    ok(
+        &w,
+        "im_members_add",
+        &w.ck_a,
+        json!({ "conversationId": room, "userIds": [d, e, g] }),
+    )
+    .await;
+    assert_eq!(count(&w, NOTICE_ROWS, room, d).await, 1);
+    send_to(&w, room, &w.ck_a, "op-01", "первое").await;
+    let ck_c = cookie(&w.ctx, w.c, Role::Employee).await;
+    ok(
+        &w,
+        "im_mute",
+        &ck_c,
+        json!({ "conversationId": room, "muted": true }),
+    )
+    .await;
+    ok(
+        &w,
+        "im_member_remove",
+        &w.ck_a,
+        json!({ "conversationId": room, "userId": d }),
+    )
+    .await;
+    let ck_e = cookie(&w.ctx, e, Role::Employee).await;
+    ok(&w, "im_leave", &ck_e, json!({ "conversationId": room })).await;
+    ok(&w, "im_hide", &ck_e, json!({ "conversationId": room })).await;
+    let version = w.ctx.auth.get_user_by_id(g).await.expect("user").version;
+    let admin = Identity {
+        user_id: None,
+        role: Role::Admin,
+    };
+    let patch = UserPatch {
+        full_name: None,
+        role: None,
+        email: None,
+        is_active: Some(false),
+        password: None,
+    };
+    w.ctx
+        .auth
+        .update_user(g, version, patch, &admin)
+        .await
+        .expect("disable");
+    send_to(&w, room, &w.ck_a, "op-02", "после исключения").await;
+    // Поводы, оставшиеся у бывшего участника.
+    w.ctx
+        .writer
+        .execute(move |conn| {
+            conn.execute(
+                "INSERT INTO im_mention_unread (conversation_id, user_id, message_id, rev) \
+                 VALUES (?1, ?2, 900001, 1)",
+                [room, d],
+            )
+            .map_err(map_rusqlite)?;
+            conn.execute(
+                "INSERT INTO im_reaction_unread (message_id, owner_user_id, conversation_id, \
+                 seq, reactor_user_id, emoji, created_at_utc) VALUES (900001, ?2, ?1, 1, 1, '+', 1)",
+                [room, d],
+            )
+            .map_err(map_rusqlite)
+        })
+        .await
+        .expect("поводы");
+    let c_before = (state(&w, room, w.c).await, role_of(&w, room, w.c));
+    let mut rx = w.ctx.im_hub.subscribe(w.b);
+
+    let (st, dto) = open_to_all(&w, &w.ck_a, room).await;
+    assert_eq!(st, StatusCode::OK, "{dto}");
+    assert_eq!(dto["kind"], json!("everyone"), "{dto}");
+    assert!(
+        drain(&mut rx).iter().any(|s| matches!(
+            s,
+            ImSignal::Changed { conversation_id, .. } if *conversation_id == room
+        )),
+        "получившему доступ не ушёл сигнал"
+    );
+    let last = one(&w, "SELECT last_seq FROM im_conversations WHERE id = ?1", room);
+    assert_eq!(
+        system_messages(&w.ctx, room)
+            .await
+            .iter()
+            .filter(|(kind, text)| kind == "system" && text.contains("для всех"))
+            .count(),
+        1
+    );
+    assert_eq!(
+        one(
+            &w,
+            "SELECT COUNT(*) FROM im_messages WHERE conversation_id = ?1 \
+             AND body_json LIKE '%room_opened_to_all%'",
+            room
+        ),
+        1
+    );
+
+    // Действующие участники не тронуты.
+    assert_eq!(
+        (state(&w, room, w.c).await, role_of(&w, room, w.c)),
+        c_before
+    );
+    assert_eq!(role_of(&w, room, w.a).0, "creator");
+
+    // Бывшие и новые: окно снято, курсор на конце, поводов нет.
+    for id in [w.b, d, e, g] {
+        assert_eq!(state(&w, room, id).await, (last, false, false), "{id}");
+        let (role, _, from) = role_of(&w, room, id);
+        assert_eq!((role.as_str(), from), ("member", 0), "{id}");
+        for text in [NOTICE_ROWS, MENTION_ROWS, REACTION_ROWS] {
+            assert_eq!(count(&w, text, room, id).await, 0, "{id}: {text}");
+        }
+        let left_seq = w
+            .ctx
+            .readers
+            .acquire()
+            .query_row(
+                "SELECT left_seq IS NULL FROM im_members \
+                 WHERE conversation_id = ?1 AND user_id = ?2",
+                [room, id],
+                |r| r.get::<_, bool>(0),
+            )
+            .expect("left_seq");
+        assert!(left_seq, "{id}: left_seq не сброшен");
+    }
+    for id in [w.b, d, e] {
+        let ck = cookie(&w.ctx, id, Role::Employee).await;
+        let conv = summary_of(&w, &ck, room).await;
+        for key in ["unreadCount", "unreadMentionCount", "unreadReactionCount"] {
+            assert_eq!(conv[key], json!(0), "{id}: {conv}");
+        }
+        assert_eq!(conv["readOnlyReason"], Value::Null, "{id}: {conv}");
+        let h = ok(&w, "im_history", &ck, json!({ "conversationId": room })).await;
+        for text in ["первое", "после исключения"] {
+            assert!(h.to_string().contains(text), "{id}: {h}");
+        }
+        assert!(!h.to_string().contains("\"added\""), "{id}: {h}");
+    }
+
+    send_to(&w, room, &w.ck_a, "op-03", "уже для всех").await;
+    let ck_d = cookie(&w.ctx, d, Role::Employee).await;
+    assert_eq!(summary_of(&w, &ck_d, room).await["unreadCount"], json!(1));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn everyone_open_is_allowed_to_author_and_admin_member_only() {
+    let w = world().await;
+    let admin = seed_user(&w.ctx, "ev_adm", "Админов А.А.", "admin").await;
+    let ck_admin = cookie(&w.ctx, admin, Role::Admin).await;
+    let outsider = seed_user(&w.ctx, "ev_out", "Орлова О.О.", "admin").await;
+    let ck_out = cookie(&w.ctx, outsider, Role::Admin).await;
+    let ck_c = cookie(&w.ctx, w.c, Role::Employee).await;
+    let room = seed_room(&w.ctx, w.a, "Обычная", &[w.b, w.c, admin]).await;
+    ok(
+        &w,
+        "im_member_remove",
+        &w.ck_a,
+        json!({ "conversationId": room, "userId": w.c }),
+    )
+    .await;
+    let dialog = ok(&w, "im_open_dialog", &w.ck_b, json!({ "peerUserId": w.a })).await["id"]
+        .as_i64()
+        .expect("dialog");
+    let archived = seed_room(&w.ctx, w.a, "Архивная", &[w.b]).await;
+    sql(
+        &w,
+        "UPDATE im_conversations SET archived_at_utc = 1700000000 WHERE id = ?1",
+        archived,
+    )
+    .await;
+
+    for (ck, conv, want) in [
+        (&w.ck_b, room, StatusCode::FORBIDDEN),
+        (&ck_c, room, StatusCode::FORBIDDEN),
+        (&ck_out, room, StatusCode::NOT_FOUND),
+        (&w.ck_a, 999_999, StatusCode::NOT_FOUND),
+        (&w.ck_a, dialog, StatusCode::BAD_REQUEST),
+        (&w.ck_a, archived, StatusCode::CONFLICT),
+        (&w.ck_a, w.conv, StatusCode::CONFLICT),
+    ] {
+        let (st, r) = open_to_all(&w, ck, conv).await;
+        assert_eq!(st, want, "{conv}: {r}");
+    }
+    assert_eq!(
+        one(
+            &w,
+            "SELECT COUNT(*) FROM im_conversations WHERE id = ?1 AND kind = 'room'",
+            room
+        ),
+        1,
+        "отказ изменил вид"
+    );
+    let (st, r) = open_to_all(&w, &ck_admin, room).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(r["kind"], json!("everyone"), "{r}");
+}
