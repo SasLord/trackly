@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-26T15:09:00.000Z"
+last_updated: "2026-12-26T16:08:00.000Z"
 last_activity: 2026-12-26
 progress:
   total_phases: 10
   completed_phases: 2
   total_plans: 36
-  completed_plans: 35
+  completed_plans: 36
   percent: 20
 ---
 
@@ -26,7 +26,7 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 
 Phase: 55 (conversation-kinds-access) — EXECUTING
 Plan: 10 of 10
-Status: Ready to execute
+Status: All plans complete, verification pending
 Last activity: 2026-12-26
 Progress: [██░░░░░░░░] 20% (веха v1.6: 2 из 10 фаз)
 
@@ -1394,6 +1394,7 @@ Recent decisions affecting current work:
 
 Spike-зоны, требующие внимания во время планирования соответствующих фаз:
 
+- **GAP фазы 55 (открыт, 2026-12-26):** при потере доступа к заявке карточка сотрудника должна сразу закрываться и заявка исчезать из списка; при появлении доступа - появляться без перезагрузки. Сейчас карточка остаётся, действия дают «Недостаточно прав для этого действия». Допущения A1/A2 явно не подтверждены. Подробности: `phases/55-conversation-kinds-access/55-10-SUMMARY.md`.
 - **Phase 1:** WEBVIEW2_USER_DATA_FOLDER timing, Cyrillic Windows manifest setup, ProcMon-in-CI scaffolding (~½ дня каждый)
 - **Phase 3:** krilla vs Typst-as-lib spike на реальном Cyrillic-фикстуре (1–2 дня)
 - **Phase 6:** host-side механизм для Pantum hang detection — local agent vs remote WMI/RPC (требует реального BM5100ADN, ~неделя)
@@ -1622,8 +1623,8 @@ Nyquist-покрытия; тройное дублирование предика
 
 ## Session Continuity
 
-Last session: 2026-12-26T14:58:00.000Z
-Stopped at: Completed 55-09-PLAN.md
+Last session: 2026-12-26T16:08:00.000Z
+Stopped at: Completed 55-10-PLAN.md
 Resume file: None
 
 None
