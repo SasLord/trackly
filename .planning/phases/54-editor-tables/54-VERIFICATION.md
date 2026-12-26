@@ -1,7 +1,7 @@
 ---
 phase: 54-editor-tables
 verified: 2026-12-26T05:47:23Z
-status: human_needed
+status: passed
 score: 44/46 must-haves verified
 overrides_applied: 0
 human_verification:
@@ -143,3 +143,9 @@ human_verification:
 
 _Проверено: 2026-12-26_
 _Верификатор: Claude (gsd-verifier)_
+
+## Живая проверка (2026-12-26)
+
+Пункты human_verification пройдены пользователем на Windows (Trackly 1.6.0-phase54, Link 0.0.15,
+коммит b127685a); итог в 54-HUMAN-UAT.md. Найденные при проверке замечания исправлены быстрыми
+задачами 261226-pab и 725894a1 и перепроверены.
