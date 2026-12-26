@@ -30,7 +30,6 @@ export function selectedErrorAction(code: string, mode: SelectedLoadMode): Selec
 
 export interface AccessEventDeps {
   selectedId: () => number | null;
-  selectedType: () => string | null;
   role: () => UserRole | null;
   refreshSession: () => Promise<void>;
   refreshAll: () => void;
@@ -52,10 +51,7 @@ export async function handleAccessEvent(event: WsEvent, deps: AccessEventDeps): 
       deps.refreshAll();
       const id = deps.selectedId();
       if (id === null) return;
-      // requests_get не отказывает менеджеру в ad_register, а список их ему не
-      // показывает (REQ-06): карточку закрываем сами.
-      if (deps.selectedType() === 'ad_register' && role !== 'admin') deps.close();
-      else deps.reloadSelected(id);
+      deps.reloadSelected(id);
       break;
     }
   }

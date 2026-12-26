@@ -128,12 +128,11 @@ async function runCases(overrides) {
   }
 
   // ---------- [R] / [A] события ----------
-  const run = async (event, { id = 7, type = 'free_form', role = 'manager', next } = {}) => {
+  const run = async (event, { id = 7, role = 'manager', next } = {}) => {
     const log = [];
     let current = role;
     await access.handleAccessEvent(event, {
       selectedId: () => id,
-      selectedType: () => type,
       role: () => current,
       refreshSession: async () => {
         log.push('session:start');
@@ -163,10 +162,9 @@ async function runCases(overrides) {
   expect('A', out === 'session:start,session,all,get:7', `доступ изменился: ${out}`);
   out = await run(changed, { id: null });
   expect('A', out === 'session:start,session,all', `без выбора: ${out}`);
-  out = await run(changed, { type: 'ad_register', role: 'admin', next: 'manager' });
-  expect('A', out === 'session:start,session,all,close', `ad_register после понижения: ${out}`);
-  out = await run(changed, { type: 'ad_register', role: 'admin' });
-  expect('A', out === 'session:start,session,all,get:7', `ad_register у администратора: ${out}`);
+  // Закрывать ли карточку после понижения, решает ответ сервера (кейсы [E]).
+  out = await run(changed, { role: 'admin', next: 'manager' });
+  expect('A', out === 'session:start,session,all,get:7', `после понижения: ${out}`);
   out = await run(changed, { next: null });
   expect('A', out === 'session:start,session', `после выхода из системы: ${out}`);
   out = await run({ type: 'chat_read_changed', userId: 1 });
@@ -334,10 +332,10 @@ await gateMain({
       expect: 'A',
     },
     {
-      name: 'снято правило ad_register',
+      name: 'после access_changed выбранная не перечитывается',
       file: ACCESS,
-      from: "deps.selectedType() === 'ad_register'",
-      to: 'false',
+      from: 'deps.reloadSelected(id)',
+      to: 'undefined',
       expect: 'A',
     },
     {

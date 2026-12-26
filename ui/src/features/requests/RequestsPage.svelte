@@ -202,8 +202,6 @@
     }
     void handleAccessEvent(event, {
       selectedId: () => selectedId,
-      selectedType: () =>
-        selectedRequest?.id === selectedId ? (selectedRequest?.requestType ?? null) : null,
       role: () => authStore.user?.role ?? null,
       refreshSession: refreshSessionAccess,
       refreshAll,
