@@ -1177,6 +1177,8 @@ impl SqliteImRepository {
                  mem.left_seq FROM im_messages m \
                  JOIN im_members mem ON mem.conversation_id = m.conversation_id \
                  AND mem.user_id = :me \
+                 JOIN im_conversations c ON c.id = m.conversation_id \
+                 AND c.kind IN ('dialog', 'room') \
                  WHERE m.kind = 'text' AND m.deleted_at_utc IS NULL AND m.purged_at_utc IS NULL \
                  AND mem.hidden_at_utc IS NULL AND mem.left_at_utc IS NOT NULL \
                  AND mem.left_seq IS NOT NULL AND m.seq >= mem.visible_from_seq \
@@ -1240,6 +1242,8 @@ impl SqliteImRepository {
                             m.author_user_id, m.body_text";
         const VISIBLE: &str = "JOIN im_members mem ON mem.conversation_id = m.conversation_id \
              AND mem.user_id = :me \
+             JOIN im_conversations c ON c.id = m.conversation_id \
+             AND c.kind IN ('dialog', 'room') \
              WHERE m.kind = 'text' AND m.deleted_at_utc IS NULL AND m.purged_at_utc IS NULL \
              AND mem.hidden_at_utc IS NULL AND m.seq >= mem.visible_from_seq \
              AND (mem.left_at_utc IS NULL OR (mem.left_seq IS NOT NULL \
@@ -1615,7 +1619,7 @@ impl SqliteImRepository {
                  c.created_at_utc, c.last_seq, c.archived_at_utc, c.request_id, m.role, m.left_at_utc, m.left_seq, \
                  m.visible_from_seq, m.last_read_seq, m.muted \
                  FROM im_members m JOIN im_conversations c ON c.id = m.conversation_id \
-                 WHERE m.user_id = ?1 ORDER BY c.id",
+                 WHERE m.user_id = ?1 AND c.kind IN ('dialog', 'room') ORDER BY c.id",
             )
             .map_err(map_rusqlite)?;
         let rows = st
@@ -2395,7 +2399,8 @@ impl SqliteImRepository {
 }
 
 /// Общий фильтр списка бесед расследования: ?1 - шаблон LIKE или NULL, ?2 - один id или NULL.
-const MOD_CONV_FILTER: &str = "(?2 IS NULL OR c.id = ?2) AND (?1 IS NULL \
+const MOD_CONV_FILTER: &str = "c.kind IN ('dialog', 'room') \
+    AND (?2 IS NULL OR c.id = ?2) AND (?1 IS NULL \
     OR tr_fold(c.title) LIKE ?1 ESCAPE '\\' \
     OR EXISTS (SELECT 1 FROM im_members mm JOIN users uu ON uu.id = mm.user_id \
                 WHERE mm.conversation_id = c.id AND tr_fold(uu.full_name) LIKE ?1 ESCAPE '\\'))";

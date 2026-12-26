@@ -268,6 +268,38 @@ pub async fn create_conversation(
         .await
 }
 
+/// Беседа заявки без участников (Фаза 55). Заявку `request_id` засевает тест.
+pub async fn create_request_conversation(ctx: &AppCtx, request_id: i64, creator: i64) -> i64 {
+    use trackly_infra::repos::im_sqlite::SqliteImRepository;
+    let now = ctx.clock.unix_seconds();
+    ctx.writer
+        .execute(move |conn| {
+            SqliteImRepository.create_request_conversation_on(conn, request_id, creator, now)
+        })
+        .await
+        .expect("seed request conversation")
+}
+
+/// Беседа-объявление без участников: закрыта для всех до Фазы 59.
+pub async fn create_announcement_conversation(ctx: &AppCtx, creator: i64) -> i64 {
+    use trackly_core::domain::im::ConversationKind;
+    use trackly_infra::repos::im_sqlite::SqliteImRepository;
+    let now = ctx.clock.unix_seconds();
+    ctx.writer
+        .execute(move |conn| {
+            SqliteImRepository.create_conversation_on(
+                conn,
+                ConversationKind::Announcement,
+                Some("Объявление"),
+                None,
+                creator,
+                now,
+            )
+        })
+        .await
+        .expect("seed announcement conversation")
+}
+
 /// Новый участник и вернувшийся видят всю историю беседы (D-11); без сигнала.
 pub async fn add_member(
     ctx: &AppCtx,

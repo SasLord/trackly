@@ -14,6 +14,7 @@ use trackly_core::domain::im::{
 use trackly_core::domain::im_doc::has_table;
 use trackly_core::error::AppError;
 
+use super::im_access::access_on;
 use super::im_sqlite::{ImConversationRow, ImMessageNew};
 use super::{SqliteAttachmentRepository, SqliteImRepository};
 use crate::error_conversions::map_rusqlite;
@@ -774,7 +775,8 @@ pub struct ImDraftRow {
 }
 
 /// Монотонное продвижение курсора прочтения. `up_to` усекается до `last_seq`
-/// беседы; вышедший участник не меняется. `true` — курсор реально сдвинулся.
+/// беседы; вышедший участник не меняется, у беседы заявки курсор живёт в
+/// `im_reader_state` и требует доступа. `true` — курсор реально сдвинулся.
 pub fn advance_read_on(
     conn: &Connection,
     conv: i64,
@@ -782,6 +784,37 @@ pub fn advance_read_on(
     up_to: i64,
     now: i64,
 ) -> Result<bool, AppError> {
+    let Some(row) = SqliteImRepository.conversation_row_on(conn, conv)? else {
+        return Ok(false);
+    };
+    let advanced = match row.kind {
+        ConversationKind::Dialog | ConversationKind::Room => {
+            advance_member_read_on(conn, conv, user, up_to, now)?
+        }
+        ConversationKind::Request => advance_reader_state_on(conn, conv, user, up_to, now)?,
+        ConversationKind::Announcement => None,
+    };
+    let Some(after) = advanced else {
+        return Ok(false);
+    };
+    // D-24: время продвижения курсора для «прочитано в ...».
+    conn.execute(
+        "INSERT INTO im_read_advances (conversation_id, user_id, up_to_seq, at_utc, synthetic) \
+         VALUES (?1, ?2, ?3, ?4, 0)",
+        params![conv, user, after, now],
+    )
+    .map_err(map_rusqlite)?;
+    Ok(true)
+}
+
+/// Курсор участника диалога или комнаты; `Some(новое значение)` - сдвинулся.
+fn advance_member_read_on(
+    conn: &Connection,
+    conv: i64,
+    user: i64,
+    up_to: i64,
+    now: i64,
+) -> Result<Option<i64>, AppError> {
     let before: Option<i64> = conn
         .query_row(
             "SELECT last_read_seq FROM im_members \
@@ -796,7 +829,7 @@ pub fn advance_read_on(
         })
         .map_err(map_rusqlite)?;
     let Some(before) = before else {
-        return Ok(false);
+        return Ok(None);
     };
     conn.execute(
         "UPDATE im_members SET \
@@ -816,16 +849,35 @@ pub fn advance_read_on(
             |r| r.get(0),
         )
         .map_err(map_rusqlite)?;
-    if after > before {
-        // D-24: время продвижения курсора для «прочитано в ...».
-        conn.execute(
-            "INSERT INTO im_read_advances (conversation_id, user_id, up_to_seq, at_utc, synthetic) \
-             VALUES (?1, ?2, ?3, ?4, 0)",
-            params![conv, user, after, now],
-        )
-        .map_err(map_rusqlite)?;
+    Ok((after > before).then_some(after))
+}
+
+/// Курсор беседы заявки (`im_reader_state`); доступ проверяется здесь же (T-55-11).
+fn advance_reader_state_on(
+    conn: &Connection,
+    conv: i64,
+    user: i64,
+    up_to: i64,
+    now: i64,
+) -> Result<Option<i64>, AppError> {
+    let Some(access) = access_on(conn, conv, user)? else {
+        return Ok(None);
+    };
+    let before = access.member.last_read_seq;
+    let after = up_to.min(access.conv.last_seq);
+    if after <= before {
+        return Ok(None);
     }
-    Ok(after > before)
+    conn.execute(
+        "INSERT INTO im_reader_state (conversation_id, user_id, last_read_seq, last_read_at_utc) \
+         VALUES (?1, ?2, ?3, ?4) \
+         ON CONFLICT (conversation_id, user_id) DO UPDATE SET \
+           last_read_seq = excluded.last_read_seq, \
+           last_read_at_utc = excluded.last_read_at_utc",
+        params![conv, user, after, now],
+    )
+    .map_err(map_rusqlite)?;
+    Ok(Some(after))
 }
 
 /// D-07: обновить поисковую строку сообщения в той же транзакции, что и правка тела.
@@ -1208,20 +1260,40 @@ pub fn prefs_set_on(
     Ok(())
 }
 
-/// Заглушение беседы участником (D-01): пишет `im_members.muted` строки пользователя.
-/// Нет строки — NotFound; повтор того же значения безвреден.
+/// Заглушение беседы (D-01): у диалога и комнаты пишет `im_members.muted`, у беседы
+/// заявки - `im_reader_state.muted`. Нет доступа — NotFound; повтор того же значения
+/// безвреден.
 pub fn mute_set_on(
     conn: &Connection,
     user: i64,
     conversation_id: i64,
     muted: bool,
 ) -> Result<(), AppError> {
-    let n = conn
-        .execute(
-            "UPDATE im_members SET muted = ?3 WHERE conversation_id = ?1 AND user_id = ?2",
-            params![conversation_id, user, i64::from(muted)],
-        )
-        .map_err(map_rusqlite)?;
+    let kind = SqliteImRepository
+        .conversation_row_on(conn, conversation_id)?
+        .map(|c| c.kind);
+    let n = match kind {
+        Some(ConversationKind::Dialog | ConversationKind::Room) => conn
+            .execute(
+                "UPDATE im_members SET muted = ?3 WHERE conversation_id = ?1 AND user_id = ?2",
+                params![conversation_id, user, i64::from(muted)],
+            )
+            .map_err(map_rusqlite)?,
+        Some(ConversationKind::Request) => {
+            if access_on(conn, conversation_id, user)?.is_some() {
+                conn.execute(
+                    "INSERT INTO im_reader_state (conversation_id, user_id, muted) \
+                     VALUES (?1, ?2, ?3) \
+                     ON CONFLICT (conversation_id, user_id) DO UPDATE SET muted = excluded.muted",
+                    params![conversation_id, user, i64::from(muted)],
+                )
+                .map_err(map_rusqlite)?
+            } else {
+                0
+            }
+        }
+        Some(ConversationKind::Announcement) | None => 0,
+    };
     if n == 0 {
         return Err(AppError::NotFound {
             entity: "im_conversation",
@@ -2149,6 +2221,8 @@ pub fn reactions_unread_list_on(
              JOIN im_messages m ON m.id = u.message_id AND m.deleted_at_utc IS NULL \
              JOIN im_members mb ON mb.conversation_id = u.conversation_id \
                   AND mb.user_id = u.owner_user_id AND mb.left_at_utc IS NULL \
+             JOIN im_conversations c ON c.id = u.conversation_id \
+                  AND c.kind IN ('dialog', 'room') \
              LEFT JOIN users r ON r.id = u.reactor_user_id \
              WHERE u.owner_user_id = ?1 AND (?2 IS NULL OR u.conversation_id = ?2) \
                AND u.seq >= mb.visible_from_seq \
@@ -2293,6 +2367,7 @@ pub fn deleted_list_on(
                LEFT JOIN users u ON u.id = m.author_user_id \
               WHERE m.kind = 'text' AND m.deleted_at_utc IS NOT NULL \
                 AND m.purged_at_utc IS NULL \
+                AND c.kind IN ('dialog', 'room') \
                 AND (?1 IS NULL \
                      OR tr_fold(c.title) LIKE ?1 ESCAPE '\\' \
                      OR tr_fold(u.full_name) LIKE ?1 ESCAPE '\\' \
