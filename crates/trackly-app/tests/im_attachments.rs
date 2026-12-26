@@ -4,19 +4,29 @@
 
 use std::time::Duration;
 
-use axum::http::StatusCode;
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
 use serde_json::{json, Value};
+use tower::ServiceExt;
 
+use trackly_app::attachments_protocol::open_for_read_or_moderation;
 use trackly_app::context::AppCtx;
-use trackly_app::services::attachment_service::ParentRef;
+use trackly_app::services::attachment_service::{ParentRef, ReadKind};
+use trackly_app::services::im_moderation_service::{ModKey, Touch};
 use trackly_core::auth::{Identity, Role};
 use trackly_core::domain::attachments::ParentKind;
+use trackly_core::error::AppError;
 use trackly_infra::error_conversions::map_rusqlite;
 
 mod attachments_support;
+mod chat_support;
 mod im_support;
+use chat_support::seed_request;
 use im_support::http::post;
-use im_support::{build_ctx, cookie, ident, seed_room, seed_user};
+use im_support::{
+    build_ctx, cookie, create_announcement_conversation, create_request_conversation, ident,
+    seed_room, seed_user,
+};
 
 struct World {
     ctx: AppCtx,
@@ -666,5 +676,337 @@ async fn left_member_sees_files_as_of_leaving_after_edit() {
             .open_for_read(new, &who, ReadKind::File)
             .await
             .expect("новый файл участнику");
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Фаза 55-07: вложения бесед заявки и объявления (D-04, D-07).
+// ---------------------------------------------------------------------------
+
+const MISSING: i64 = 987_654;
+
+struct KindWorld {
+    ctx: AppCtx,
+    _dir: tempfile::TempDir,
+    admin: i64,
+    manager: i64,
+    author: i64,
+    outsider: i64,
+    request: i64,
+    conv: i64,
+    message: i64,
+    /// Файл черновика автора и файл сообщения беседы заявки.
+    draft_att: i64,
+    msg_att: i64,
+    room: i64,
+}
+
+async fn kind_world() -> KindWorld {
+    let (ctx, dir) = build_ctx().await;
+    let admin = seed_user(&ctx, "ka_admin", "Иванов И.И.", "admin").await;
+    let manager = seed_user(&ctx, "ka_manager", "Петров П.П.", "manager").await;
+    let author = seed_user(&ctx, "ka_author", "Сидоров С.С.", "employee").await;
+    let outsider = seed_user(&ctx, "ka_out", "Белов Б.Б.", "employee").await;
+    let request = seed_request(&ctx, author, "repair", "open").await;
+    let conv = create_request_conversation(&ctx, request, author).await;
+    let who = ident(author, Role::Employee);
+    let msg_att = put_file(&ctx, &who, conv, 60).await;
+    let ck = cookie(&ctx, author, Role::Employee).await;
+    let (st, r) = post(
+        &ctx,
+        "im_send",
+        &ck,
+        json!({ "conversationId": conv, "clientMsgId": "k-0001", "bodyJson": media_doc(&[msg_att]) }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let message = r["message"]["id"].as_i64().expect("id сообщения");
+    let draft_att = put_file(&ctx, &who, conv, 61).await;
+    let room = seed_room(&ctx, author, "Общая", &[manager]).await;
+    KindWorld {
+        ctx,
+        _dir: dir,
+        admin,
+        manager,
+        author,
+        outsider,
+        request,
+        conv,
+        message,
+        draft_att,
+        msg_att,
+        room,
+    }
+}
+
+/// Строка участника, которой у беседы без членства быть не должно: доступ она не даёт.
+async fn stray_member(ctx: &AppCtx, conv: i64, user: i64) {
+    ctx.writer
+        .execute(move |conn| {
+            conn.execute(
+                "INSERT INTO im_members (conversation_id, user_id, role, joined_at_utc, \
+                 visible_from_seq) VALUES (?1, ?2, 'member', 1700000000, 0)",
+                [conv, user],
+            )
+            .map_err(map_rusqlite)
+        })
+        .await
+        .expect("stray member");
+}
+
+async fn http(ctx: &AppCtx, req: Request<Body>) -> (StatusCode, Value) {
+    let res = im_support::http::app(ctx).oneshot(req).await.expect("http");
+    let status = res.status();
+    let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+        .await
+        .expect("body");
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+async fn get_file(ctx: &AppCtx, ck: &str, att: i64, tail: &str) -> (StatusCode, Value) {
+    let req = Request::builder()
+        .uri(format!("/api/v1/attachments/{att}/{tail}"))
+        .header("cookie", ck)
+        .body(Body::empty())
+        .expect("request");
+    http(ctx, req).await
+}
+
+async fn upload_http(ctx: &AppCtx, ck: &str, conv: i64) -> (StatusCode, Value) {
+    let mut body = b"--B\r\nContent-Disposition: form-data; name=\"file\"; \
+                     filename=\"a.png\"\r\nContent-Type: image/png\r\n\r\n"
+        .to_vec();
+    body.extend(attachments_support::png_sized(20, 9));
+    body.extend_from_slice(b"\r\n--B--\r\n");
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/attachments_upload?parent_kind=im_draft&parent_id={conv}"
+        ))
+        .header("content-type", "multipart/form-data; boundary=B")
+        .header("cookie", ck)
+        .body(Body::from(body))
+        .expect("request");
+    http(ctx, req).await
+}
+
+/// Все пути вложений по id вложения, беседы и сообщения: (имя, статус, тело).
+async fn attachment_answers(
+    ctx: &AppCtx,
+    ck: &str,
+    atts: [i64; 2],
+    conv: i64,
+    message: i64,
+) -> Vec<(String, StatusCode, String)> {
+    let mut out = Vec::new();
+    let mut push = |name: String, id: i64, (st, body): (StatusCode, Value)| {
+        out.push((name, st, body.to_string().replace(&id.to_string(), "ID")));
+    };
+    for (i, att) in atts.into_iter().enumerate() {
+        for tail in ["file", "thumb"] {
+            let r = get_file(ctx, ck, att, tail).await;
+            push(format!("{tail}[{i}]"), att, r);
+        }
+        for cmd in [
+            "attachments_delete",
+            "attachments_restore",
+            "attachments_purge",
+        ] {
+            let r = post(ctx, cmd, ck, json!({ "id": att })).await;
+            push(format!("{cmd}[{i}]"), att, r);
+        }
+    }
+    for (cmd, kind, id) in [
+        ("attachments_list", "im_draft", conv),
+        ("attachments_history", "im_draft", conv),
+        ("attachments_list", "im_message", message),
+        ("attachments_history", "im_message", message),
+    ] {
+        let r = post(ctx, cmd, ck, json!({ "parentKind": kind, "parentId": id })).await;
+        push(format!("{cmd}:{kind}"), id, r);
+    }
+    push("upload".to_string(), conv, upload_http(ctx, ck, conv).await);
+    out
+}
+
+async fn assert_all_missing(
+    ctx: &AppCtx,
+    ck: &str,
+    atts: [i64; 2],
+    conv: i64,
+    message: i64,
+    who: &str,
+) {
+    let real = attachment_answers(ctx, ck, atts, conv, message).await;
+    let missing = attachment_answers(ctx, ck, [MISSING, MISSING + 1], MISSING, MISSING).await;
+    for ((name, st, body), (_, mst, mbody)) in real.into_iter().zip(missing) {
+        assert_eq!(st, StatusCode::NOT_FOUND, "{who} {name}: {body}");
+        assert_eq!((st, body), (mst, mbody), "{who} {name}");
+    }
+}
+
+async fn protocol(ctx: &AppCtx, who: &Identity, att: i64) -> Result<(), AppError> {
+    open_for_read_or_moderation(ctx, who, ModKey::Desktop, att, ReadKind::File)
+        .await
+        .map(|_| ())
+}
+
+fn assert_no_attachment(res: Result<(), AppError>, att: i64) {
+    match res {
+        Err(AppError::NotFound { entity, id }) => assert_eq!((entity, id), ("attachment", att)),
+        other => panic!("ожидался NotFound attachment, получено {other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn request_attachments_equal_missing_for_outsider() {
+    timed!(async {
+        let w = kind_world().await;
+        stray_member(&w.ctx, w.conv, w.outsider).await;
+        let ck = cookie(&w.ctx, w.outsider, Role::Employee).await;
+        let atts = [w.draft_att, w.msg_att];
+        assert_all_missing(&w.ctx, &ck, atts, w.conv, w.message, "посторонний").await;
+        for att in atts {
+            let who = ident(w.outsider, Role::Employee);
+            assert_no_attachment(protocol(&w.ctx, &who, att).await, att);
+        }
+        assert!(
+            !state(&w.ctx, w.msg_att).await.2,
+            "посторонний ничего не удалил"
+        );
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn request_attachments_follow_request_access_and_status() {
+    timed!(async {
+        let w = kind_world().await;
+        let ck = cookie(&w.ctx, w.author, Role::Employee).await;
+        let ck_m = cookie(&w.ctx, w.manager, Role::Manager).await;
+        let draft = json!({ "parentKind": "im_draft", "parentId": w.conv });
+        let message = json!({ "parentKind": "im_message", "parentId": w.message });
+
+        let (st, r) = upload_http(&w.ctx, &ck, w.conv).await;
+        assert_eq!(st, StatusCode::OK, "открытая заявка: {r}");
+        let (st, r) = post(&w.ctx, "attachments_list", &ck, draft.clone()).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        for c in [&ck, &ck_m] {
+            let (st, r) = post(&w.ctx, "attachments_list", c, message.clone()).await;
+            assert_eq!(st, StatusCode::OK, "{r}");
+            assert_eq!(
+                get_file(&w.ctx, c, w.msg_att, "file").await.0,
+                StatusCode::OK
+            );
+        }
+        for cmd in ["attachments_restore", "attachments_purge"] {
+            for att in [w.draft_att, w.msg_att] {
+                let (st, r) = post(&w.ctx, cmd, &ck, json!({ "id": att })).await;
+                assert_eq!(st, StatusCode::FORBIDDEN, "{cmd}: {r}");
+            }
+        }
+
+        let request = w.request;
+        w.ctx
+            .writer
+            .execute(move |conn| {
+                conn.execute(
+                    "UPDATE requests SET status = 'completed' WHERE id = ?1",
+                    [request],
+                )
+                .map_err(map_rusqlite)
+            })
+            .await
+            .expect("close");
+        let (st, r) = upload_http(&w.ctx, &ck, w.conv).await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "закрытая заявка: {r}");
+        let (st, r) = post(&w.ctx, "attachments_list", &ck, draft).await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "{r}");
+        assert_eq!(
+            get_file(&w.ctx, &ck, w.msg_att, "file").await.0,
+            StatusCode::OK,
+            "файл сообщения читается и после закрытия"
+        );
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn announcement_attachments_are_closed_to_everyone() {
+    timed!(async {
+        let w = kind_world().await;
+        let ann = create_announcement_conversation(&w.ctx, w.author).await;
+        let (conv, message, draft_att, msg_att) = (w.conv, w.message, w.draft_att, w.msg_att);
+        // Беседа с файлами становится объявлением: сервисного пути записи в него нет.
+        w.ctx
+            .writer
+            .execute(move |c| {
+                c.execute(
+                    "UPDATE im_messages SET conversation_id = ?1, seq = 1000 WHERE id = ?2",
+                    [ann, message],
+                )
+                .map_err(map_rusqlite)?;
+                c.execute(
+                    "UPDATE attachments SET parent_id = ?1 WHERE id = ?2 AND parent_id = ?3",
+                    [ann, draft_att, conv],
+                )
+                .map_err(map_rusqlite)
+            })
+            .await
+            .expect("move");
+        let atts = [draft_att, msg_att];
+        for (user, role, who) in [
+            (w.admin, Role::Admin, "Администратор"),
+            (w.manager, Role::Manager, "Менеджер"),
+            (w.author, Role::Employee, "автор"),
+        ] {
+            stray_member(&w.ctx, ann, user).await;
+            let ck = cookie(&w.ctx, user, role).await;
+            assert_all_missing(&w.ctx, &ck, atts, ann, message, who).await;
+        }
+        let admin = ident(w.admin, Role::Admin);
+        w.ctx
+            .chatmod
+            .mode_enable(&admin, ModKey::Desktop)
+            .await
+            .expect("mode");
+        for att in atts {
+            assert_no_attachment(protocol(&w.ctx, &admin, att).await, att);
+            let mode = w
+                .ctx
+                .chatmod
+                .require_mode(&admin, &ModKey::Desktop, Touch::No)
+                .expect("mode state");
+            let direct = w
+                .ctx
+                .attachments
+                .open_for_moderation(&admin, &mode, att, ReadKind::File)
+                .await
+                .map(|_| ());
+            assert_no_attachment(direct, att);
+        }
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn room_attachments_still_refuse_outsider_with_forbidden() {
+    timed!(async {
+        let w = kind_world().await;
+        let who = ident(w.author, Role::Employee);
+        let draft = put_file(&w.ctx, &who, w.room, 62).await;
+        let ck = cookie(&w.ctx, w.outsider, Role::Employee).await;
+        let (st, r) = get_file(&w.ctx, &ck, draft, "file").await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "{r}");
+        for cmd in [
+            "attachments_delete",
+            "attachments_restore",
+            "attachments_purge",
+        ] {
+            let (st, r) = post(&w.ctx, cmd, &ck, json!({ "id": draft })).await;
+            assert_eq!(st, StatusCode::FORBIDDEN, "{cmd}: {r}");
+        }
+        let (st, r) = upload_http(&w.ctx, &ck, w.room).await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "{r}");
     })
 }
