@@ -23,7 +23,7 @@ export interface ImPinnedMessage {
 
 export interface ImConversation {
   id: number;
-  /** `dialog` | `room`. */
+  /** `dialog` | `room` | `everyone` (различать через policies/kinds). */
   kind: string;
   title: string | null;
   lastSeq: number;
@@ -47,7 +47,10 @@ export interface ImConversation {
   /** Максимальная rev окна беседы — стартовый курсор im_sync. */
   lastRev?: number;
   peerLastReadSeq?: number | null;
+  /** У вида `everyone` пуст: состав не списком, число - в `memberCount`. */
   memberNames: string[];
+  /** Число участников комнаты «для всех»; у остальных видов поля нет. */
+  memberCount?: number | null;
   /** Закреплённое сообщение беседы (план закрепа); null/нет — не закреплено. */
   pinnedMessage?: ImPinnedMessage | null;
   /** Беседа заглушена самим пользователем (бессрочно, Phase 51 D-01). */

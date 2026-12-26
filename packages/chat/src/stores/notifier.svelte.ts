@@ -10,6 +10,7 @@
 import { untrack } from 'svelte';
 import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
 import { getChatHost } from '../host';
+import { isEveryone } from '../policies/kinds';
 import {
   clip,
   foldBurst,
@@ -272,6 +273,7 @@ function messageItem(event: NotifyEvent, c: ImConversation | undefined, m: ImMes
     kind,
     convId: m.conversationId,
     convKind: c?.kind === 'dialog' ? 'dm' : 'room',
+    convEveryone: !!c && isEveryone(c.kind),
     convTitle: convTitle(c),
     authorName: m.authorFullName ?? 'Участник',
     text: clip(previewText(m.bodyJson, m.bodyText ?? '')),
@@ -581,6 +583,7 @@ async function loadReactions(convId: number | null, silent: boolean): Promise<vo
           kind: 'reaction',
           convId: r.conversationId,
           convKind: c?.kind === 'dialog' ? 'dm' : 'room',
+          convEveryone: !!c && isEveryone(c.kind),
           convTitle: convTitle(c),
           authorName: r.reactorFullName,
           text: clip(r.messagePreview ?? ''),

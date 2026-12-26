@@ -18,6 +18,8 @@ export interface NotifyItem {
   kind: NotifyKind;
   convId: number;
   convKind: 'dm' | 'room';
+  /** Комната «для всех»: только для плитки аватара, convKind у неё 'room'. */
+  convEveryone?: boolean;
   convTitle: string;
   authorName: string;
   text: string;

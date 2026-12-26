@@ -5,6 +5,7 @@
   import LkSpinner from '@trackly/link-design/LkSpinner.svelte';
   import { getChatHost } from '../host';
   import { buildFeed, placeNewDivider } from '../policies/feed';
+  import { isEveryone, isRoomLike } from '../policies/kinds';
   import {
     anchorScrollTop,
     isNearBottom,
@@ -514,8 +515,9 @@
       {/if}
       {#if empty && pending.length === 0}
         <p class="empty">
-          {#if kind === 'room'}Это начало комнаты «{conversation.title ?? ''}».{:else}Это начало
-            вашего диалога. Напишите первое сообщение.{/if}
+          {#if isEveryone(kind)}Это начало комнаты «{conversation.title ?? ''}». Её видят все
+            сотрудники, в том числе новые.{:else if isRoomLike(kind)}Это начало комнаты «{conversation.title ??
+              ''}».{:else}Это начало вашего диалога. Напишите первое сообщение.{/if}
         </p>
       {/if}
       {#each feed as item (item.key)}

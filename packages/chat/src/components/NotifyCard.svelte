@@ -78,7 +78,11 @@
   <div class="r1">
     {#if !isSummary}
       <Avatar
-        kind={item.kind === 'added' || item.convKind === 'room' ? 'room' : 'person'}
+        kind={item.convEveryone
+          ? 'everyone'
+          : item.kind === 'added' || item.convKind === 'room'
+            ? 'room'
+            : 'person'}
         name={item.kind === 'added' ? item.convTitle : item.authorName}
         id={item.kind === 'added' || item.convKind === 'room' ? item.convId : item.authorName}
         size={32}

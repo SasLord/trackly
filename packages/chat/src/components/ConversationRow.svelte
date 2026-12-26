@@ -3,6 +3,7 @@
   import Icon from '@trackly/link-design/Icon.svelte';
   import { getChatHost } from '../host';
   import { listTime } from '../policies/dates';
+  import { isEveryone, isRoomLike } from '../policies/kinds';
   import { rowBadges } from '../policies/notifyBadge';
   import { previewLine } from '../policies/preview';
   import type { ImConversation } from '../types';
@@ -25,7 +26,8 @@
     oncontextmenu?: (c: ImConversation, e: MouseEvent) => void;
   } = $props();
 
-  const isRoom = $derived(conversation.kind === 'room');
+  const isRoom = $derived(isRoomLike(conversation.kind));
+  const everyone = $derived(isEveryone(conversation.kind));
   const title = $derived(
     (isRoom ? conversation.title : (conversation.peerFullName ?? conversation.title)) ?? '',
   );
@@ -57,8 +59,9 @@
       (badges.mention ? ', вас упомянули' : '') +
       (badges.reaction ? ', новая реакция на ваше сообщение' : ''),
   );
+  // Вид «для всех» несёт только значок, поэтому подпись строки называет его всегда.
   const ariaLabel = $derived(
-    `${title}${unread > 0 ? `, непрочитанных: ${unread}` : ''}${ariaTail}`,
+    `${title}${everyone ? ', комната для всех' : ''}${unread > 0 ? `, непрочитанных: ${unread}` : ''}${ariaTail}`,
   );
 </script>
 
@@ -68,7 +71,7 @@
   class:selected
   role="option"
   aria-selected={selected}
-  aria-label={ariaTail ? ariaLabel : undefined}
+  aria-label={ariaTail || everyone ? ariaLabel : undefined}
   data-conv={conversation.id}
   onclick={() => onopen(conversation)}
   oncontextmenu={(e) => {
@@ -79,7 +82,12 @@
   }}
 >
   <span class="av">
-    <Avatar kind={isRoom ? 'room' : 'person'} name={title} id={avatarId} size={32} />
+    <Avatar
+      kind={everyone ? 'everyone' : isRoom ? 'room' : 'person'}
+      name={title}
+      id={avatarId}
+      size={32}
+    />
   </span>
   <span class="name">
     {#if muted}<span class="mute-ic"><Icon name="bell-off" size={12} /></span>{/if}

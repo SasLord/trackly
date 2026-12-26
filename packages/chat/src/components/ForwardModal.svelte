@@ -10,6 +10,7 @@
     forwardTargets,
     targetDisabled,
   } from '../policies/forwardPolicy';
+  import { isEveryone, isRoomLike } from '../policies/kinds';
   import {
     closeForward,
     forwardState,
@@ -36,7 +37,7 @@
   const results = $derived(forwardState.results);
 
   function titleOf(c: ImConversation): string {
-    return (c.kind === 'room' ? c.title : (c.peerFullName ?? c.title)) ?? '';
+    return (isRoomLike(c.kind) ? c.title : (c.peerFullName ?? c.title)) ?? '';
   }
 
   function titleById(id: number): string {
@@ -67,9 +68,9 @@
             onchange={() => toggleForwardTarget(c.id)}
           />
           <Avatar
-            kind={c.kind === 'room' ? 'room' : 'person'}
+            kind={isEveryone(c.kind) ? 'everyone' : isRoomLike(c.kind) ? 'room' : 'person'}
             name={titleOf(c)}
-            id={c.kind === 'room' ? c.id : (c.peerUserId ?? c.id)}
+            id={isRoomLike(c.kind) ? c.id : (c.peerUserId ?? c.id)}
             size={32}
           />
           <span class="nm">{titleOf(c)}</span>

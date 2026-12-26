@@ -3,10 +3,11 @@
   import Avatar from '@trackly/link-design/Avatar.svelte';
   import Icon from '@trackly/link-design/Icon.svelte';
   import { pluralizeRu } from '@trackly/kit/utils/pluralize';
+  import { isEveryone, isRoomLike } from '../policies/kinds';
   import type { ImConversation } from '../types';
 
   // Шапка беседы (UI-SPEC §6.4): аватар, название, строка «Диалог» / «Пользователь отключён» /
-  // «N участников». Правый слот `actions` — место под кнопки «Участники» и «Ещё» (Планы 31, 32).
+  // «N участников» / «Для всех · N сотрудников». Правый слот `actions` — место под кнопки «Участники» и «Ещё» (Планы 31, 32).
   let {
     conversation,
     actions,
@@ -18,24 +19,38 @@
     onsubtitle?: () => void;
   } = $props();
 
-  const isRoom = $derived(conversation.kind === 'room');
+  const isRoom = $derived(isRoomLike(conversation.kind));
+  const everyone = $derived(isEveryone(conversation.kind));
   const title = $derived(
     (isRoom ? conversation.title : (conversation.peerFullName ?? conversation.title)) ?? '',
   );
   const avatarId = $derived(
     isRoom ? conversation.id : (conversation.peerUserId ?? conversation.id),
   );
+  // У «для всех» список имён пуст: число приходит полем memberCount, без него - только вид.
+  const everyoneSubtitle = $derived.by(() => {
+    const n = conversation.memberCount;
+    if (n == null) return 'Для всех';
+    return `Для всех · ${n} ${pluralizeRu(n, ['сотрудник', 'сотрудника', 'сотрудников'])}`;
+  });
   const subtitle = $derived(
-    isRoom
-      ? `${conversation.memberNames.length} ${pluralizeRu(conversation.memberNames.length, ['участник', 'участника', 'участников'])}`
-      : conversation.readOnlyReason === 'peer_disabled'
-        ? 'Пользователь отключён'
-        : 'Диалог',
+    everyone
+      ? everyoneSubtitle
+      : isRoom
+        ? `${conversation.memberNames.length} ${pluralizeRu(conversation.memberNames.length, ['участник', 'участника', 'участников'])}`
+        : conversation.readOnlyReason === 'peer_disabled'
+          ? 'Пользователь отключён'
+          : 'Диалог',
   );
 </script>
 
 <header class="head">
-  <Avatar kind={isRoom ? 'room' : 'person'} name={title} id={avatarId} size={32} />
+  <Avatar
+    kind={everyone ? 'everyone' : isRoom ? 'room' : 'person'}
+    name={title}
+    id={avatarId}
+    size={32}
+  />
   <div class="txt">
     <h2 class="title">
       {#if conversation.muted}<span class="mute" title="Уведомления беседы отключены"
@@ -91,6 +106,7 @@
   .sub {
     font-size: var(--lk-fs-caption);
     color: var(--lk-text-2);
+    font-variant-numeric: tabular-nums;
   }
 
   .link {
@@ -100,6 +116,7 @@
     cursor: pointer;
     font: inherit;
     font-size: var(--lk-fs-caption);
+    font-variant-numeric: tabular-nums;
   }
 
   .link:hover {
