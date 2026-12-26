@@ -1,0 +1,493 @@
+//! Доступ на путях сообщений (Фаза 55-05, RCH-02): посторонний не отличает чужую беседу
+//! от несуществующей, а WS-сигналы получают только имеющие доступ. Имена вымышленные.
+
+use axum::http::StatusCode;
+use rusqlite::types::Value as Sql;
+use serde_json::{json, Value};
+use tokio::sync::broadcast::Receiver;
+
+use trackly_app::context::AppCtx;
+use trackly_app::services::im_hub::ImSignal;
+use trackly_core::auth::Role;
+use trackly_infra::error_conversions::map_rusqlite;
+
+mod chat_support;
+mod im_support;
+use chat_support::{add_participant, seed_request};
+use im_support::http::post;
+use im_support::{
+    build_ctx, cookie, count_messages, create_announcement_conversation,
+    create_request_conversation, drain, seed_room, seed_user,
+};
+
+struct World {
+    ctx: AppCtx,
+    _dir: tempfile::TempDir,
+    manager: i64,
+    author: i64,
+    participant: i64,
+    outsider: i64,
+    ck_manager: String,
+    ck_author: String,
+    ck_participant: String,
+    ck_outsider: String,
+    request: i64,
+    conv: i64,
+}
+
+async fn world_with(status: &str) -> World {
+    let (ctx, dir) = build_ctx().await;
+    let manager = seed_user(&ctx, "ca_manager", "Петров П.П.", "manager").await;
+    let author = seed_user(&ctx, "ca_author", "Сидоров С.С.", "employee").await;
+    let participant = seed_user(&ctx, "ca_part", "Орлов О.О.", "employee").await;
+    let outsider = seed_user(&ctx, "ca_out", "Белов Б.Б.", "employee").await;
+    let request = seed_request(&ctx, author, "repair", status).await;
+    add_participant(&ctx, request, participant).await;
+    let conv = create_request_conversation(&ctx, request, author).await;
+    World {
+        ck_manager: cookie(&ctx, manager, Role::Manager).await,
+        ck_author: cookie(&ctx, author, Role::Employee).await,
+        ck_participant: cookie(&ctx, participant, Role::Employee).await,
+        ck_outsider: cookie(&ctx, outsider, Role::Employee).await,
+        ctx,
+        _dir: dir,
+        manager,
+        author,
+        participant,
+        outsider,
+        request,
+        conv,
+    }
+}
+
+async fn world() -> World {
+    world_with("open").await
+}
+
+async fn exec(ctx: &AppCtx, sql: &'static str, params: Vec<Sql>) {
+    ctx.writer
+        .execute(move |conn| {
+            conn.execute(sql, rusqlite::params_from_iter(params))
+                .map_err(map_rusqlite)
+        })
+        .await
+        .expect("exec");
+}
+
+/// Сообщение прямо в БД (в обход сервиса): id строки.
+async fn raw_message(ctx: &AppCtx, conv: i64, author: i64) -> i64 {
+    ctx.writer
+        .execute(move |conn| {
+            conn.execute(
+                "UPDATE im_conversations SET last_seq = last_seq + 1 WHERE id = ?1",
+                [conv],
+            )
+            .map_err(map_rusqlite)?;
+            conn.execute(
+                "INSERT INTO im_messages (conversation_id, seq, rev, kind, author_user_id, \
+                 body_json, body_text, created_at_utc) \
+                 SELECT id, last_seq, last_seq, 'text', ?2, ?3, 'сообщение', 1700000000 \
+                 FROM im_conversations WHERE id = ?1",
+                rusqlite::params![
+                    conv,
+                    author,
+                    r#"{"v":1,"doc":{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"сообщение"}]}]}}"#
+                ],
+            )
+            .map_err(map_rusqlite)?;
+            Ok(conn.last_insert_rowid())
+        })
+        .await
+        .expect("raw message")
+}
+
+async fn stray_member(ctx: &AppCtx, conv: i64, user: i64) {
+    exec(
+        ctx,
+        "INSERT INTO im_members (conversation_id, user_id, role, joined_at_utc, visible_from_seq) \
+         VALUES (?1, ?2, 'member', 1700000000, 0)",
+        vec![conv.into(), user.into()],
+    )
+    .await;
+}
+
+async fn send(w: &World, ck: &str, conv: i64, cid: &str, text: &str) -> (StatusCode, Value) {
+    post(
+        &w.ctx,
+        "im_send",
+        ck,
+        json!({ "conversationId": conv, "clientMsgId": cid, "text": text }),
+    )
+    .await
+}
+
+async fn sent_id(w: &World, ck: &str, cid: &str) -> i64 {
+    let (st, r) = send(w, ck, w.conv, cid, "текст").await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    r["message"]["id"].as_i64().expect("id")
+}
+
+async fn react(w: &World, ck: &str, conv: i64, mid: i64) -> (StatusCode, Value) {
+    post(
+        &w.ctx,
+        "im_react",
+        ck,
+        json!({ "conversationId": conv, "messageId": mid, "emoji": "👍", "present": true }),
+    )
+    .await
+}
+
+async fn edit(w: &World, ck: &str, conv: i64, mid: i64) -> (StatusCode, Value) {
+    post(
+        &w.ctx,
+        "im_edit",
+        ck,
+        json!({ "conversationId": conv, "messageId": mid, "text": "правка" }),
+    )
+    .await
+}
+
+async fn delete(w: &World, ck: &str, conv: i64, mid: i64) -> (StatusCode, Value) {
+    post(
+        &w.ctx,
+        "im_delete",
+        ck,
+        json!({ "conversationId": conv, "messageId": mid }),
+    )
+    .await
+}
+
+async fn history(w: &World, ck: &str, conv: i64) -> (StatusCode, Value) {
+    post(&w.ctx, "im_history", ck, json!({ "conversationId": conv })).await
+}
+
+async fn forward(w: &World, ck: &str, src: i64, mid: i64, target: i64) -> (StatusCode, Value) {
+    post(
+        &w.ctx,
+        "im_forward",
+        ck,
+        json!({
+            "sourceConversationId": src,
+            "messageId": mid,
+            "targets": [{ "conversationId": target, "clientMsgId": "fw-000001" }],
+        }),
+    )
+    .await
+}
+
+/// Запросы всех путей сообщений к беседе `conv` и сообщению `mid`.
+fn message_requests(conv: i64, mid: i64, room: i64) -> Vec<(&'static str, Value)> {
+    vec![
+        ("im_history", json!({ "conversationId": conv })),
+        (
+            "im_message_info",
+            json!({ "conversationId": conv, "messageId": mid }),
+        ),
+        (
+            "im_send",
+            json!({ "conversationId": conv, "clientMsgId": "o-000001", "text": "чужое" }),
+        ),
+        (
+            "im_edit",
+            json!({ "conversationId": conv, "messageId": mid, "text": "чужое" }),
+        ),
+        (
+            "im_delete",
+            json!({ "conversationId": conv, "messageId": mid }),
+        ),
+        (
+            "im_react",
+            json!({ "conversationId": conv, "messageId": mid, "emoji": "👍", "present": true }),
+        ),
+        (
+            "im_message_pin",
+            json!({ "conversationId": conv, "messageId": mid }),
+        ),
+        (
+            "im_forward",
+            json!({
+                "sourceConversationId": conv,
+                "messageId": mid,
+                "targets": [{ "conversationId": room, "clientMsgId": "o-000002" }],
+            }),
+        ),
+        (
+            "im_mark_read",
+            json!({ "conversationId": conv, "upToSeq": 1 }),
+        ),
+    ]
+}
+
+async fn answers(
+    w: &World,
+    ck: &str,
+    requests: &[(&'static str, Value)],
+) -> Vec<(&'static str, StatusCode, Value)> {
+    let mut out = Vec::new();
+    for (name, body) in requests {
+        let (st, r) = post(&w.ctx, name, ck, body.clone()).await;
+        out.push((*name, st, r));
+    }
+    out
+}
+
+/// Ответ по чужой беседе обязан совпасть с ответом после удаления её строки.
+async fn assert_same_as_missing(w: &World, ck: &str, user: i64, conv: i64) {
+    let mid = raw_message(&w.ctx, conv, user).await;
+    let room = seed_room(&w.ctx, user, "Своя", &[w.manager]).await;
+    // Подброшенная строка участника не открывает доступа.
+    stray_member(&w.ctx, conv, user).await;
+    let requests = message_requests(conv, mid, room);
+    let foreign = answers(w, ck, &requests).await;
+    let before = count_messages(&w.ctx, conv).await;
+    assert_eq!(before, 1, "чужая беседа не изменилась");
+    exec(
+        &w.ctx,
+        "DELETE FROM im_conversations WHERE id = ?1",
+        vec![conv.into()],
+    )
+    .await;
+    let missing = answers(w, ck, &requests).await;
+    assert_eq!(foreign, missing);
+    for (name, st, r) in &foreign {
+        assert_eq!(*st, StatusCode::NOT_FOUND, "{name}: {r}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn outsider_request_conversation_equals_missing() {
+    let w = world().await;
+    assert_same_as_missing(&w, &w.ck_outsider, w.outsider, w.conv).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn announcement_equals_missing_for_anyone() {
+    let w = world().await;
+    let ann = create_announcement_conversation(&w.ctx, w.manager).await;
+    assert_same_as_missing(&w, &w.ck_outsider, w.outsider, ann).await;
+    let admin = seed_user(&w.ctx, "ca_admin", "Иванов И.И.", "admin").await;
+    let ck = cookie(&w.ctx, admin, Role::Admin).await;
+    let ann = create_announcement_conversation(&w.ctx, admin).await;
+    assert_same_as_missing(&w, &ck, admin, ann).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn outsider_sync_and_forward_target_reveal_nothing() {
+    let w = world().await;
+    raw_message(&w.ctx, w.conv, w.author).await;
+    let room = seed_room(&w.ctx, w.outsider, "Своя", &[w.manager]).await;
+    let (st, r) = send(&w, &w.ck_outsider, room, "r-000001", "своё").await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let mid = r["message"]["id"].as_i64().unwrap();
+    let (st, r) = post(
+        &w.ctx,
+        "im_sync",
+        &w.ck_outsider,
+        json!({ "cursors": [{ "conversationId": w.conv, "rev": 0 }], "conversationIds": [w.conv] }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(r["conversations"], json!([]), "{r}");
+
+    let foreign = forward(&w, &w.ck_outsider, room, mid, w.conv).await;
+    assert_eq!(foreign.0, StatusCode::OK, "{}", foreign.1);
+    assert_eq!(foreign.1["results"][0]["error"], json!("Беседа не найдена"));
+    assert_eq!(count_messages(&w.ctx, w.conv).await, 1);
+    exec(
+        &w.ctx,
+        "DELETE FROM im_conversations WHERE id = ?1",
+        vec![w.conv.into()],
+    )
+    .await;
+    let missing = forward(&w, &w.ck_outsider, room, mid, w.conv).await;
+    assert_eq!(foreign, missing);
+}
+
+struct Ears {
+    manager: Receiver<ImSignal>,
+    author: Receiver<ImSignal>,
+    participant: Receiver<ImSignal>,
+    outsider: Receiver<ImSignal>,
+}
+
+fn listen(w: &World) -> Ears {
+    Ears {
+        manager: w.ctx.im_hub.subscribe(w.manager),
+        author: w.ctx.im_hub.subscribe(w.author),
+        participant: w.ctx.im_hub.subscribe(w.participant),
+        outsider: w.ctx.im_hub.subscribe(w.outsider),
+    }
+}
+
+fn changed(signals: &[ImSignal], conv: i64) -> bool {
+    signals
+        .iter()
+        .any(|s| matches!(s, ImSignal::Changed { conversation_id, .. } if *conversation_id == conv))
+}
+
+fn reaction_scope(signals: &[ImSignal]) -> bool {
+    signals
+        .iter()
+        .any(|s| matches!(s, ImSignal::StateChanged { scope, .. } if scope == "reaction"))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn author_without_membership_reads_and_writes() {
+    let w = world().await;
+    stray_member(&w.ctx, w.conv, w.outsider).await;
+    let mut ears = listen(&w);
+    let mid = sent_id(&w, &w.ck_author, "a-000001").await;
+    assert!(changed(&drain(&mut ears.author), w.conv));
+    assert!(changed(&drain(&mut ears.manager), w.conv));
+    assert!(changed(&drain(&mut ears.participant), w.conv));
+    assert!(
+        drain(&mut ears.outsider).is_empty(),
+        "постороннему ни одного"
+    );
+
+    let (st, r) = history(&w, &w.ck_author, w.conv).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(r["messages"][0]["id"], json!(mid));
+    let (st, r) = edit(&w, &w.ck_author, w.conv, mid).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let (st, r) = react(&w, &w.ck_author, w.conv, mid).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let (st, r) = post(
+        &w.ctx,
+        "im_mark_read",
+        &w.ck_author,
+        json!({ "conversationId": w.conv, "upToSeq": 1 }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let (st, r) = delete(&w, &w.ck_author, w.conv, mid).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert!(
+        drain(&mut ears.outsider).is_empty(),
+        "постороннему ни одного"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn removed_participant_loses_access_and_signals() {
+    let w = world().await;
+    let mine = sent_id(&w, &w.ck_participant, "p-000001").await;
+    let authors = sent_id(&w, &w.ck_author, "a-000002").await;
+    let mut ears = listen(&w);
+    exec(
+        &w.ctx,
+        "DELETE FROM request_participants WHERE request_id = ?1 AND user_id = ?2",
+        vec![w.request.into(), w.participant.into()],
+    )
+    .await;
+    let (st, r) = send(&w, &w.ck_participant, w.conv, "p-000002", "ещё").await;
+    assert_eq!(st, StatusCode::NOT_FOUND, "{r}");
+
+    let (st, r) = react(&w, &w.ck_manager, w.conv, mine).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let got = drain(&mut ears.participant);
+    assert!(got.is_empty(), "снятому ни одного сигнала: {got:?}");
+    assert!(changed(&drain(&mut ears.author), w.conv));
+
+    let (st, r) = react(&w, &w.ck_manager, w.conv, authors).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert!(
+        reaction_scope(&drain(&mut ears.author)),
+        "владельцу - reaction"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn closed_request_is_read_only() {
+    let w = world().await;
+    let mid = sent_id(&w, &w.ck_author, "a-000003").await;
+    exec(
+        &w.ctx,
+        "UPDATE requests SET status = 'completed' WHERE id = ?1",
+        vec![w.request.into()],
+    )
+    .await;
+    let (st, r) = history(&w, &w.ck_author, w.conv).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    for (name, (st, r)) in [
+        (
+            "send",
+            send(&w, &w.ck_author, w.conv, "a-000004", "ещё").await,
+        ),
+        ("edit", edit(&w, &w.ck_author, w.conv, mid).await),
+        ("delete", delete(&w, &w.ck_author, w.conv, mid).await),
+        ("react", react(&w, &w.ck_author, w.conv, mid).await),
+    ] {
+        assert_eq!(st, StatusCode::FORBIDDEN, "{name}: {r}");
+    }
+    // Повтор уже сохранённой отправки отвечает оригиналом (D-11).
+    let (st, r) = send(&w, &w.ck_author, w.conv, "a-000003", "текст").await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(r["replay"], json!(true));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn request_kind_policy_applies_to_insiders() {
+    let w = world().await;
+    let mid = sent_id(&w, &w.ck_author, "a-000005").await;
+    let room = seed_room(&w.ctx, w.author, "Общая", &[w.manager]).await;
+
+    let (st, r) = forward(&w, &w.ck_author, w.conv, mid, room).await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "{r}");
+    assert_eq!(
+        count_messages(&w.ctx, room).await,
+        1,
+        "только системная строка"
+    );
+
+    let (st, r) = send(&w, &w.ck_author, room, "r-000002", "из комнаты").await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let from_room = r["message"]["id"].as_i64().unwrap();
+    let (st, r) = forward(&w, &w.ck_author, room, from_room, w.conv).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(
+        r["results"][0]["error"],
+        json!("В эту беседу нельзя писать")
+    );
+    assert_eq!(count_messages(&w.ctx, w.conv).await, 1);
+
+    let (st, r) = post(
+        &w.ctx,
+        "im_message_pin",
+        &w.ck_manager,
+        json!({ "conversationId": w.conv, "messageId": mid }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "{r}");
+
+    let doc = format!(
+        r#"{{"v":1,"doc":{{"type":"doc","content":[{{"type":"paragraph","content":[{{"type":"mention","attrs":{{"kind":"user","userId":{},"label":"Петров П.П."}}}}]}}]}}}}"#,
+        w.manager
+    );
+    // Подброшенная строка участника не делает упоминание допустимым.
+    stray_member(&w.ctx, w.conv, w.manager).await;
+    for (name, body) in [
+        (
+            "im_send",
+            json!({ "conversationId": w.conv, "clientMsgId": "a-000006", "doc": doc }),
+        ),
+        (
+            "im_edit",
+            json!({ "conversationId": w.conv, "messageId": mid, "doc": doc }),
+        ),
+    ] {
+        let (st, r) = post(&w.ctx, name, &w.ck_author, body).await;
+        assert_eq!(r["details"]["field"], json!("doc"), "{name} {st}: {r}");
+    }
+
+    let (st, r) = post(
+        &w.ctx,
+        "im_message_info",
+        &w.ck_author,
+        json!({ "conversationId": w.conv, "messageId": mid }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(r["readers"], json!([]), "{r}");
+    assert_eq!(r["unread"], json!([]), "{r}");
+}

@@ -43,6 +43,8 @@ mod graceful_shutdown_drain;
 mod im_author_role;
 #[path = "../im_caller_active.rs"]
 mod im_caller_active;
+#[path = "../im_conv_access.rs"]
+mod im_conv_access;
 #[path = "../im_delete.rs"]
 mod im_delete;
 #[path = "../im_doc_xss.rs"]
