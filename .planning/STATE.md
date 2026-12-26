@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-26T20:33:17.609Z"
-last_activity: 2026-12-27 -- Phase 55.1 planning complete
+last_updated: "2026-12-26T20:39:09.780Z"
+last_activity: 2026-12-26
 progress:
   total_phases: 14
   completed_phases: 3
   total_plans: 52
-  completed_plans: 40
+  completed_plans: 41
   percent: 21
 ---
 
@@ -20,14 +20,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 
 **Core value:** Учёт устройств и картриджей с актами приёма-передачи и историей перемещений должен работать надёжно и быстро в режиме «одной кнопкой» — без обращения к Excel-таблицам, ручного присвоения номеров актов или потери истории при возврате на склад.
-**Current focus:** Phase 55.1 — комната для всех (вставлена 2026-12-27 перед 56 по просьбе пользователя)
+**Current focus:** Phase 55.1 — room-for-everyone
 
 ## Current Position
 
-Phase: 55.1
-Plan: Not started
+Phase: 55.1 (room-for-everyone) — EXECUTING
+Plan: 2 of 12
 Status: Ready to execute
-Last activity: 2026-12-27 -- Phase 55.1 planning complete
+Last activity: 2026-12-26
 Progress: [██░░░░░░░░] 21% (веха v1.6: 3 из 14 фаз)
 
 ### Phase 6 gap-closure decisions (2026-06-15)
@@ -580,6 +580,7 @@ Progress: [██░░░░░░░░] 21% (веха v1.6: 3 из 14 фаз)
 | Phase 55 P09 | 20min | 2 tasks | 4 files |
 | Phase 55 P11 | 25min | 2 tasks | 11 files |
 | Phase 55 P12 | 30min | 2 tasks | 5 files |
+| Phase 55.1 P01 | 3min | 2 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -1384,6 +1385,7 @@ Recent decisions affecting current work:
 - [Phase 55]: 55-11: смена доступа сообщается событиями access_changed (только адресату) и request_removed; отправитель один (access_broadcast), после коммита; реестр держит request_access_signal_gate
 - [Phase 55]: 55-12: identity живого WS-сокета перечитывается после access_changed, при Lagged и на ping; отозванный Link-сокет всегда закрывается кодом 4401
 - [Phase 55]: 55-13: карточка заявки закрывается по FORBIDDEN, request_removed и потере доступа; роль LAN-сессии перечитывается из auth_status; общий тост 403 не показывается для requests_get (живая проверка в 55-14)
+- [Phase 55.1]: Phase 55.1-01: строка im_members вида everyone - только личное состояние, заводится триггерами V076 на users; доступа не даёт
 
 ### Pending Todos
 
