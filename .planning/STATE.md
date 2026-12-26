@@ -4,12 +4,12 @@ milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
 last_updated: "2026-12-25T23:14:36.109Z"
-last_activity: 2026-12-25
+last_activity: 2026-12-26
 progress:
   total_phases: 10
   completed_phases: 1
   total_plans: 26
-  completed_plans: 14
+  completed_plans: 15
   percent: 10
 ---
 
@@ -25,10 +25,10 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 54 (editor-tables) — EXECUTING
-Plan: 3 of 14
+Plan: 4 of 14
 Status: Ready to execute
-Last activity: 2026-12-25
-Progress: [█████░░░░░] 50%
+Last activity: 2026-12-26
+Progress: [██████░░░░] 58%
 
 ### Phase 6 gap-closure decisions (2026-06-15)
 
@@ -563,6 +563,7 @@ Progress: [█████░░░░░] 50%
 | Phase 53 P08 | 19min | 2 tasks | 10 files |
 | Phase 54 P01 | 19min | 2 tasks | 8 files |
 | Phase 54 P02 | 30min | 2 tasks | 17 files |
+| Phase 54 P03 | 60min | 2 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -1344,6 +1345,7 @@ Recent decisions affecting current work:
 - [Phase 53]: 53-11: лог спайка spike-overlay.log остаётся в пользовательском каталоге Link (принято пользователем); сборки для стенда — Link 0.0.14 (без macOS: раннер не выдан) и черновик Trackly 1.6.0-phase53
 - [Phase 54]: 54-01: лимит 500 ячеек — сумма площадей сеток по всем таблицам сообщения; пустая таблица не считается пустым сообщением; RTE-12 не отмечен (сделана только серверная поддержка span)
 - [Phase 54]: 54-02: превью таблицы без текста до неё — ячейки только первой таблицы; body_text и FTS не меняются; RTE-15 не отмечен (сделаны превью и поиск)
+- [Phase 54]: 54-03: table разрешена только прямым ребёнком doc; вставка своей командой insertChatTable; Shift+Tab в первой ячейке поглощается; RTE-10 и RTE-15 не отмечены
 
 ### Pending Todos
 
