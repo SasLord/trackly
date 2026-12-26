@@ -51,6 +51,7 @@
       pinned,
       hasText: message.bodyText.trim() !== '',
       forwarded: message.forwardedFrom != null,
+      bodyJson: message.bodyJson,
       foreign,
       edited: message.editedAtUtc != null,
     })

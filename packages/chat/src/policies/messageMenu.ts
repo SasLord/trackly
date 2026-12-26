@@ -35,6 +35,8 @@ export interface MessageMenuCtx {
   hasText: boolean;
   /** Пересланная копия: удалить можно, править нельзя (D-33). */
   forwarded?: boolean;
+  /** Проводное тело сообщения: с неизвестным узлом «Изменить» нет (RTE-16). */
+  bodyJson?: string;
   /**
    * Чужая лента режима расследования (Фаза 52, D-12): отдельный состав меню. Без признака
    * состав прежний, «Истории правок» в обычной ленте нет даже при включённом режиме.
@@ -100,6 +102,7 @@ export function messageMenuItems(ctx: MessageMenuCtx): MessageMenuItem[] {
         deleted: ctx.deleted,
         pending: ctx.pending,
         forwardedFrom: ctx.forwarded === true ? true : null,
+        bodyJson: ctx.bodyJson,
       })
     ) {
       items.push({ id: 'edit', label: 'Изменить', separatorBefore: true });

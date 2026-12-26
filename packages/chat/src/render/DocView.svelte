@@ -1,7 +1,9 @@
 <script lang="ts">
+  import Icon from '@trackly/link-design/Icon.svelte';
   import { getChatHost } from '../host';
   import { byChar, normalizeEmojiChar, svgUrl } from '../emoji/emojiSet';
   import { classifyHref } from '../policies/linkPolicy';
+  import { firstUnknownBlock, hasUnknownNode, unknownText } from '../policies/unknownNodes';
   import type { ImMessageAttachment } from '../types';
   import CodeBlockView from './CodeBlockView.svelte';
   import DocView from './DocView.svelte';
@@ -32,6 +34,8 @@
     bigEmoji: boolean;
     /** Открыть окно подтверждения корня (CR-01): у потомков своё окно не рисуется. */
     openConfirm: OpenConfirm;
+    /** Неизвестный блочный узел, после которого встаёт плашка; null — такого нет. */
+    noticeAt: Obj | null;
   }
 
   let {
@@ -39,12 +43,19 @@
     ctx,
     root = true,
     linkText,
+    inline = false,
   }: {
     node: Obj;
-    ctx: Omit<Ctx, 'bigEmoji' | 'openConfirm'> & { bigEmoji?: boolean; openConfirm?: OpenConfirm };
+    ctx: Omit<Ctx, 'bigEmoji' | 'openConfirm' | 'noticeAt'> & {
+      bigEmoji?: boolean;
+      openConfirm?: OpenConfirm;
+      noticeAt?: Obj | null;
+    };
     root?: boolean;
     /** Полный видимый текст ссылки, в которую входит этот text-узел (WR-02). */
     linkText?: string;
+    /** Родитель — абзац или заголовок: незнакомый узел рисуется в строке. */
+    inline?: boolean;
   } = $props();
 
   const kind = $derived(typeof node['type'] === 'string' ? (node['type'] as string) : '');
@@ -96,7 +107,18 @@
   const opener = $derived(confirmOpener(root, openOwn, ctx.openConfirm));
 
   const big = $derived(root ? onlyFewEmoji(node) : (ctx.bigEmoji ?? false));
-  const childCtx = $derived({ ...ctx, bigEmoji: big, openConfirm: opener });
+  // Плашка неизвестного узла одна на сообщение (RTE-16): место выбирает корень. Блочных
+  // незнакомых узлов нет, а строчные есть — плашка в конце текста, перед вложениями.
+  const noticeAt = $derived(root ? firstUnknownBlock(node) : (ctx.noticeAt ?? null));
+  const noticeAtEnd = $derived(root && noticeAt === null && hasUnknownNode(node));
+  const childCtx = $derived({ ...ctx, bigEmoji: big, openConfirm: opener, noticeAt });
+  const inlineKids = $derived(kind === 'paragraph' || kind === 'heading');
+  /** Совет зависит от хоста: в браузере обновлять Link незачем. */
+  const notice = $derived(
+    getChatHost().isLink
+      ? 'Часть сообщения не показана — обновите Trackly Link'
+      : 'Часть сообщения не показана — обновите страницу',
+  );
 
   /** id медиа-узлов корня: image внутри текста, attachment блоками в конце. */
   function mediaIds(doc: Obj, type: string): number[] {
@@ -156,15 +178,23 @@
   {/if}
 {/snippet}
 
+{#snippet noticeBox()}
+  <div class="notice" role="note">
+    <span class="notice-icon"><Icon name="info" size={16} /></span>
+    <span>{notice}</span>
+  </div>
+{/snippet}
+
 {#snippet kids()}
   {#each children as c, i (i)}
-    <DocView node={c} ctx={childCtx} root={false} linkText={runs[i]} />
+    <DocView node={c} ctx={childCtx} root={false} linkText={runs[i]} inline={inlineKids} />
   {/each}
 {/snippet}
 
 {#if kind === 'doc'}
   <div class="doc">
     {@render kids()}
+    {#if noticeAtEnd}{@render noticeBox()}{/if}
     {#if blockIds.length > 0}
       <MessageMedia
         attachments={ctx.attachments}
@@ -230,6 +260,13 @@
     ids={[id]}
     mode="inline"
   />
+{:else}
+  <!-- Незнакомый узел (RTE-16): его текст на своём месте, ничего не пропадает молча. -->
+  {@const body = unknownText(node, !inline)}
+  {#if inline}{body}{:else}
+    {#if body}<div class="unknown">{body}</div>{/if}
+    {#if node === ctx.noticeAt}{@render noticeBox()}{/if}
+  {/if}
 {/if}
 
 {#if root}
@@ -363,6 +400,33 @@
   .chip.mine {
     background: var(--lk-mention-soft, color-mix(in srgb, var(--lk-accent) 30%, transparent));
     color: var(--lk-text);
+  }
+
+  .unknown {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .notice {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: fit-content;
+    max-width: 100%;
+    margin: 4px 0;
+    padding: 4px 8px;
+    background: var(--lk-sunken);
+    border-radius: var(--lk-radius-md);
+    color: var(--lk-text-2);
+    font-size: 12px;
+    line-height: 16px;
+    white-space: normal;
+  }
+
+  .notice-icon {
+    display: inline-flex;
+    flex: none;
+    color: var(--lk-text-3);
   }
 
   .emoji {

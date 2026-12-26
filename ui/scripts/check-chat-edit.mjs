@@ -16,6 +16,11 @@
 //        (цитаты ответов обновляет requoteReplies), режим сброшен; ошибка: режим остаётся;
 //   [E6] cancelEdit удаляет на сервере только файлы, загруженные для правки (T-50-28); вложение
 //        самого сообщения не трогается; загруженные для правки не попадают в чипы черновика;
+//   [E14] hasUnknownNode (RTE-16): неизвестный блочный и строчный узел, в том числе вложенный, —
+//        true; все типы схемы документа (KINDS из docSchema.ts) — false; unknownText сохраняет
+//        внутренний текст;
+//   [E15] сообщение с неизвестным узлом не правится: isEditable, lastEditable и меню сообщения;
+//        без такого узла правится;
 //   [E7] приход deleted=true для редактируемого сообщения сбрасывает правку без вызова im_edit.
 //   [E10] отмена правки во время сохранения не удаляет файлы, ушедшие с im_edit; успех оставляет
 //        их у сообщения, отказ после отмены удаляет брошенные (ревью 50, C-CR-02);
@@ -45,6 +50,7 @@ const MODAL = '../../packages/link-design/src/LkModal.svelte';
 const CTXMENU = '../../packages/chat/src/components/MessageContextMenu.svelte';
 const EDITOR = '../../packages/chat/src/editor/Editor.svelte';
 const HRESET = '../../packages/chat/src/editor/historyReset.ts';
+const UNK = '../../packages/chat/src/policies/unknownNodes.ts';
 
 const STUBS = {
   '@trackly/transport/ws': `export function onWsEvent(h) { const s = globalThis.__h.ws; s.add(h); return () => s.delete(h); }
@@ -152,6 +158,68 @@ async function runCases(overrides) {
       c.reason,
     );
   }
+
+  // E14, E15: неизвестные узлы (RTE-16).
+  const unk = await import(pkgUrl('chat', 'policies/unknownNodes.ts'));
+  const menu = await import(pkgUrl('chat', 'policies/messageMenu.ts'));
+  const t = (text) => ({ type: 'text', text });
+  const p = (...content) => ({ type: 'paragraph', content });
+  const docOf = (...content) => ({ type: 'doc', content });
+  const panel = { type: 'panel', content: [p(t('Картридж')), p(t('Кабинет '), t('101'))] };
+  const spoiler = { type: 'spoiler', content: [t('2 '), t('шт.')] };
+  const cell = (...content) => ({ type: 'tableCell', content });
+  const table = (...cells) =>
+    docOf({ type: 'table', content: [{ type: 'tableRow', content: cells }] });
+  const listed = docOf({
+    type: 'bulletList',
+    content: [{ type: 'listItem', content: [p(spoiler)] }],
+  });
+  const unknownDocs = [
+    ['блочный', docOf(panel)],
+    ['строчный', docOf(p(spoiler))],
+    ['в ячейке', table(cell(panel))],
+    ['строчный в списке', listed],
+    ['вместо ячейки', table({ type: 'caption' })],
+  ];
+  for (const [name, d] of unknownDocs) eq('E14', name, unk.hasUnknownNode(d), true);
+  const schemaSrc = fs.readFileSync(path.join(PKGS, 'chat/src/doc/docSchema.ts'), 'utf8');
+  const kindsSrc = /const KINDS[^=]*=\s*\[([^\]]*)\]/.exec(schemaSrc)?.[1] ?? '';
+  const kinds = [...kindsSrc.matchAll(/'(\w+)'/g)].map((m) => m[1]);
+  expect('E14', kinds.length >= 18, `KINDS схемы не прочитаны: ${kinds.length}`);
+  for (const k of kinds) eq('E14', `известный ${k}`, unk.hasUnknownNode({ type: k }), false);
+  eq('E14', 'таблица целиком', unk.hasUnknownNode(table(cell(p(t('CE285A'))))), false);
+  eq('E14', 'текст блочного', unk.unknownText(panel, true), 'Картридж\nКабинет 101');
+  eq('E14', 'текст строчного', unk.unknownText(spoiler, false), '2 шт.');
+  eq('E14', 'узел без текста', unk.unknownText({ type: 'caption' }, true), '');
+  eq('E14', 'только строчные', unk.firstUnknownBlock(docOf(p(spoiler))), null);
+  expect(
+    'E14',
+    unk.firstUnknownBlock(docOf(p(spoiler), panel, { type: 'other' })) === panel,
+    'место плашки не после первого неизвестного блочного узла',
+  );
+
+  const bodyOf = (d) => JSON.stringify({ v: 1, doc: d });
+  const mine = (bodyJson) => msg({ id: 8, seq: 8, isOwn: true, bodyJson });
+  for (const [name, d] of unknownDocs) eq('E15', name, pol.isEditable(mine(bodyOf(d))), false);
+  eq('E15', 'таблица правится', pol.isEditable(mine(bodyOf(table(cell(p(t('a'))))))), true);
+  eq('E15', 'обычный текст правится', pol.isEditable(mine(wire('Привет'))), true);
+  eq('E15', 'тело не JSON', pol.isEditable(mine('Привет')), true);
+  const withUnknown = { ...mine(bodyOf(docOf(panel))), id: 9 };
+  eq('E15', '↑ пропускает', pol.lastEditable([mine(wire('a')), withUnknown])?.id, 8);
+  const menuCtx = {
+    isOwn: true,
+    kind: 'text',
+    deleted: false,
+    pending: false,
+    readOnly: false,
+    canPin: false,
+    pinned: false,
+    hasText: true,
+  };
+  const hasEdit = (bodyJson) =>
+    menu.messageMenuItems({ ...menuCtx, bodyJson }).some((i) => i.id === 'edit');
+  eq('E15', 'меню: неизвестный узел', hasEdit(bodyOf(docOf(panel))), false);
+  eq('E15', 'меню: обычный текст', hasEdit(wire('Привет')), true);
 
   // ---- store ----
   const scoped = await import(pkgUrl('kit', 'stores/userScoped.svelte.ts'));
@@ -402,6 +470,11 @@ async function runCases(overrides) {
   // иначе «Изменить» остаётся у копии. Рантайм компонента харнесс не исполняет — исходник.
   const ctxMenu = read(CTXMENU);
   expect(
+    'E15',
+    ctxMenu.includes('bodyJson: message.bodyJson,'),
+    'MessageContextMenu не передаёт messageMenuItems тело сообщения',
+  );
+  expect(
     'E11',
     ctxMenu.includes('forwarded: message.forwardedFrom != null,'),
     'MessageContextMenu не передаёт messageMenuItems признак пересланной копии',
@@ -478,6 +551,34 @@ async function runCases(overrides) {
 }
 
 const MUTANTS = [
+  {
+    name: 'сообщение с неизвестным узлом можно править (RTE-16)',
+    file: POL,
+    from: '  if (hasUnknownContent(m.bodyJson)) return false;\n',
+    to: '',
+    expect: 'E15',
+  },
+  {
+    name: 'поиск неизвестного узла не смотрит вглубь (RTE-16)',
+    file: UNK,
+    from: ' || kids(doc).some(hasUnknownNode);',
+    to: ';',
+    expect: 'E14',
+  },
+  {
+    name: 'текст неизвестного узла теряется (RTE-16)',
+    file: UNK,
+    from: '  return plainProjection(JSON.stringify({ doc: node }));',
+    to: "  return '';",
+    expect: 'E14',
+  },
+  {
+    name: 'меню не передаёт тело сообщения (RTE-16)',
+    file: CTXMENU,
+    from: 'bodyJson: message.bodyJson,',
+    to: '',
+    expect: 'E15',
+  },
   {
     name: 'пересланную копию можно править (C-CR-03)',
     file: POL,

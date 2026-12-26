@@ -43,6 +43,7 @@ export function installLinkChatHost(): void {
   const host: ChatHost = {
     call: (name, args) => api(name, args as Record<string, unknown>),
     userId: currentUserId,
+    isLink: true,
     now: () => Math.floor(Date.now() / 1000),
     onUnauthorized: () => {
       void linkStore.refresh();

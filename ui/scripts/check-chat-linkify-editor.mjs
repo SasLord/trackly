@@ -411,8 +411,8 @@ const MUTANTS = [
   {
     name: 'CR-01: потомки без openConfirm в ctx',
     file: DV,
-    from: ', openConfirm: opener });',
-    to: ' });',
+    from: ', openConfirm: opener, noticeAt });',
+    to: ', noticeAt });',
     expect: 'L6',
   },
   {
@@ -460,8 +460,8 @@ const MUTANTS = [
   {
     name: 'WR-02: склейка не передаётся потомку',
     file: DV,
-    from: ' linkText={runs[i]} />',
-    to: ' />',
+    from: ' linkText={runs[i]}',
+    to: '',
     expect: 'L7',
   },
   {

@@ -3,6 +3,7 @@
 
 import { canSendDoc } from './composerKeys';
 import { isWireBody } from './draftDoc';
+import { hasUnknownNode } from './unknownNodes';
 
 /** Подсказка пустой правки (UI-SPEC §9.8). */
 export const EDIT_EMPTY_HINT =
@@ -17,15 +18,32 @@ export interface EditableSource {
   pending?: boolean;
   /** Метка пересланной копии: не null — копию править нельзя (D-33). */
   forwardedFrom?: unknown;
+  /** Проводное тело: по нему узнаётся содержимое, незнакомое этому клиенту. */
+  bodyJson?: string;
+}
+
+/** В документе есть узел, которого клиент не знает: правка его бы потеряла (RTE-16). */
+function hasUnknownContent(bodyJson: string | undefined): boolean {
+  if (bodyJson === undefined) return false;
+  try {
+    const v: unknown = JSON.parse(bodyJson);
+    if (typeof v !== 'object' || v === null) return false;
+    const doc = (v as Record<string, unknown>)['doc'];
+    return doc !== undefined && hasUnknownNode(doc);
+  } catch {
+    return false; // не документ: обычный текст
+  }
 }
 
 /**
  * Своё, текстовое, не удалённое и не неотправленное сообщение (D-01: без ограничения по времени).
  * Пересланная копия не правится (D-33): иначе над чужим текстом осталась бы подпись
  * «Переслано · автор: …». Сервер отвечает на такую правку отказом.
+ * Сообщение с неизвестным узлом не правится: редактор сохранил бы его без этой части.
  */
 export function isEditable(m: EditableSource): boolean {
   if (m.forwardedFrom != null) return false;
+  if (hasUnknownContent(m.bodyJson)) return false;
   return m.isOwn && m.kind === 'text' && m.deleted !== true && m.pending !== true;
 }
 

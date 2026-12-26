@@ -21,6 +21,8 @@ export interface ChatHost {
   openPath?(path: string): void;
   /** Подпись кнопки показа пути («Показать в Finder» на macOS). Необязательна. */
   openPathLabel?: string;
+  /** Хост — Trackly Link: советы об обновлении называют его, а не страницу. Необязателен. */
+  isLink?: boolean;
   /** Текущий пользователь — администратор (вправе писать «@все», WR-09). Необязателен. */
   isAdmin?(): boolean;
 }

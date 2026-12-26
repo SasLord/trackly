@@ -12,6 +12,8 @@
 //        role="link" — сразу за ней в `{:else}`. Условие не должно упоминать unc/file/`!==`.
 //   [R6] таблица (RTE-15): в DocView есть ветка kind === 'table' с TableView; TableView рисует
 //        tbody и th scope="col". Строки разметки в TableView ловит R1.
+//   [R7] неизвестный узел (RTE-16): последняя ветка цепочки типов DocView — `{:else}` с
+//        unknownText и плашкой; в DocView есть оба текста плашки (Link и браузер).
 // Ограничение: текстовый разбор, не рендер; поведение ссылок проверяет живая UAT.
 //
 // Usage: node scripts/check-chat-render-safety.mjs [--selftest]
@@ -89,6 +91,14 @@ export function check(files) {
   const tv = stripComments(files.get(TABLEVIEW) ?? '');
   if (!/<tbody\b/.test(tv)) bad.push('[R6] TableView без tbody');
   if (!/<th\s+scope="col"/.test(tv)) bad.push('[R6] TableView без th scope="col"');
+  const chain = src.slice(src.indexOf("{:else if kind === 'image'}"), src.indexOf('{#if root}\n'));
+  if (
+    !/\/>\s*\{:else\}\s*\{@const body = unknownText\([\s\S]*\{@render noticeBox\(\)\}/.test(chain)
+  )
+    bad.push('[R7] в DocView нет последней ветки неизвестного узла с текстом и плашкой');
+  for (const host of ['обновите Trackly Link', 'обновите страницу'])
+    if (!src.includes(`'Часть сообщения не показана — ${host}'`))
+      bad.push(`[R7] в DocView нет текста плашки «${host}»`);
   const span = src.indexOf('role="link"');
   if (span < 0) return [...bad, '[R2] в DocView нет ветки role="link"'];
   const elseAt = src.lastIndexOf('{:else}', span);
@@ -154,6 +164,24 @@ const MUTANTS = [
       mutate(f, 'components/MessageGroup.svelte', (s) =>
         s.replace('{#if m.deleted}', '{#if doc === null}'),
       ),
+  ],
+  [
+    'нет ветки неизвестного узла',
+    'R7',
+    (f) => mutate(f, DOCVIEW, (s) => s.replace('unknownText(node, !inline)', "''")),
+  ],
+  [
+    'неизвестный узел без плашки',
+    'R7',
+    (f) =>
+      mutate(f, DOCVIEW, (s) =>
+        s.replace('{#if node === ctx.noticeAt}{@render noticeBox()}{/if}', ''),
+      ),
+  ],
+  [
+    'нет текста плашки для Link',
+    'R7',
+    (f) => mutate(f, DOCVIEW, (s) => s.replace('обновите Trackly Link', 'обновите')),
   ],
   [
     'нет ветки таблицы',
