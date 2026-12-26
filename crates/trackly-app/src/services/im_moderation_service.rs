@@ -21,6 +21,7 @@ use trackly_core::primitives::clock::Clock;
 use trackly_infra::db::{pools::ReaderPool, writer_worker::WriterHandle};
 use trackly_infra::error_conversions::map_rusqlite;
 use trackly_infra::repos::attachments_sqlite::SqliteAttachmentRepository;
+use trackly_infra::repos::im_access::moderated_conversation_on;
 use trackly_infra::repos::im_moderation_sqlite::{
     actions_of_group, ModLogFilter, ModLogRow, NewModLogEntry, SqliteImModerationRepository,
 };
@@ -492,6 +493,26 @@ fn not_found_conv(id: i64) -> AppError {
     }
 }
 
+/// D-07: расследование видит только модерируемые виды бесед (диалоги и комнаты).
+/// Остальные отвечают `missing` - тем же, что и отсутствующий объект пути.
+fn require_moderated_on(
+    conn: &rusqlite::Connection,
+    conversation_id: i64,
+    missing: AppError,
+) -> Result<(), AppError> {
+    match moderated_conversation_on(conn, conversation_id)? {
+        Some(_) => Ok(()),
+        None => Err(missing),
+    }
+}
+
+fn not_found_message(id: i64) -> AppError {
+    AppError::NotFound {
+        entity: "im_message",
+        id,
+    }
+}
+
 fn join_err(what: &str, e: tokio::task::JoinError) -> AppError {
     AppError::Internal {
         source_chain: format!("{what} join: {e}"),
@@ -886,6 +907,7 @@ impl ImModerationService {
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
                 im_ops::require_active_caller_on(&tx, user_id)?;
+                require_moderated_on(&tx, conv, not_found_message(mid))?;
                 // Метаданные ДО стирания: автор обнуляется надгробием.
                 let meta = SqliteImRepository
                     .get_message_on(&tx, mid)?
@@ -946,6 +968,7 @@ impl ImModerationService {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
                 im_ops::require_active_caller_on(&tx, user_id)?;
                 let st = registry.require_mode(&who, &key, Touch::No, now)?;
+                require_moderated_on(&tx, conv, not_found_message(mid))?;
                 let outcome = im_ops::delete_message_as_admin_on(&tx, conv, mid, user_id, now)?;
                 repo.insert_on(
                     &tx,
@@ -1058,6 +1081,7 @@ impl ImModerationService {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
                 im_ops::require_active_caller_on(&tx, user_id)?;
                 let st = registry.require_mode(&who, &key, Touch::Yes, now)?;
+                require_moderated_on(&tx, conv, not_found_message(mid))?;
                 let body = im_ops::deleted_body_on(&tx, conv, mid)?;
                 repo.insert_on(
                     &tx,
@@ -1231,8 +1255,14 @@ impl ImModerationService {
             im_ops::require_active_caller_on(&conn, user_id)?;
             let repo = SqliteImRepository;
             let tx = conn.unchecked_transaction().map_err(map_rusqlite)?;
-            let author = repo.active_author_id_on(&tx, conv)?;
-            let members = repo.active_member_ids_on(&tx, conv)?;
+            // Немодерируемый вид отвечает как отсутствующая беседа: без Автора и участников.
+            let (author, members) = match moderated_conversation_on(&tx, conv)? {
+                Some(_) => (
+                    repo.active_author_id_on(&tx, conv)?,
+                    repo.active_member_ids_on(&tx, conv)?,
+                ),
+                None => (None, Vec::new()),
+            };
             // Администратор не участник поиска «себя»: исключения по id нет, id 0 не существует.
             let all = repo.active_users_on(&tx, 0)?;
             let people = all
@@ -1401,6 +1431,7 @@ impl ImModerationService {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
                 im_ops::require_active_caller_on(&tx, user_id)?;
                 let st = registry.require_mode(&who, &key, Touch::Yes, now)?;
+                require_moderated_on(&tx, conv, not_found_conv(conv))?;
                 let summary = SqliteImRepository
                     .conversation_mod_row_on(&tx, user_id, conv)?
                     .ok_or_else(|| not_found_conv(conv))?;
@@ -1478,9 +1509,7 @@ impl ImModerationService {
             im_ops::require_active_caller_on(&conn, user_id)?;
             registry.require_mode(&who, &key, Touch::Yes, now)?;
             let tx = conn.unchecked_transaction().map_err(map_rusqlite)?;
-            SqliteImRepository
-                .conversation_row_on(&tx, conv)?
-                .ok_or_else(|| not_found_conv(conv))?;
+            require_moderated_on(&tx, conv, not_found_conv(conv))?;
             let (rows, has_more, _) =
                 SqliteImRepository.foreign_history_page_on(&tx, conv, pointer, limit)?;
             Ok(ModHistoryResponseDto {
@@ -1516,10 +1545,8 @@ impl ImModerationService {
             im_ops::require_active_caller_on(&conn, user_id)?;
             registry.require_mode(&who, &key, Touch::Yes, now)?;
             let tx = conn.unchecked_transaction().map_err(map_rusqlite)?;
-            let not_found = || AppError::NotFound {
-                entity: "im_message",
-                id: mid,
-            };
+            require_moderated_on(&tx, conv, not_found_message(mid))?;
+            let not_found = || not_found_message(mid);
             let row = SqliteImRepository
                 .get_message_on(&tx, mid)?
                 .ok_or_else(not_found)?;
@@ -1583,6 +1610,7 @@ impl ImModerationService {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
                 im_ops::require_active_caller_on(&tx, user_id)?;
                 let st = registry.require_mode(&who, &key, Touch::Yes, now)?;
+                require_moderated_on(&tx, conv, not_found_message(mid))?;
                 let data = SqliteImRepository.revisions_for_on(&tx, conv, mid)?;
                 let ids: Vec<i64> = data
                     .versions
@@ -1696,6 +1724,7 @@ impl ImModerationService {
                     .get_message_on(&tx, att.parent_id)?
                     .filter(|m| !m.purged)
                     .ok_or_else(not_found)?;
+                require_moderated_on(&tx, msg.conversation_id, not_found())?;
                 repo.insert_on(
                     &tx,
                     &NewModLogEntry {

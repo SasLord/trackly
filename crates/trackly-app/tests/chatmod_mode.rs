@@ -711,11 +711,13 @@ async fn moderation_answers(
     let mut out = Vec::new();
     for (name, body, id) in requests {
         let (st, r) = post(&env.ctx, name, &env.admin_cookie, body).await;
-        out.push((
-            name.to_string(),
-            st,
-            r.to_string().replace(&id.to_string(), "ID"),
-        ));
+        // Поиск людей отвечает без id беседы: замена задела бы id людей.
+        let text = if name == "chatmod_people_search" {
+            r.to_string()
+        } else {
+            r.to_string().replace(&id.to_string(), "ID")
+        };
+        out.push((name.to_string(), st, text));
     }
     out
 }
