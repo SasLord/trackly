@@ -685,6 +685,71 @@
     border-radius: var(--lk-radius-md);
   }
 
+  /* Таблица в поле — те же размеры, что в сообщении (TableView, UI-SPEC §2.1). Обёртку
+     `.tableWrapper` создаёт TableView из extension-table. Правый жёлоб 36px есть всегда (под
+     кнопку «⋯»): широкая таблица прокручивается вбок внутри поля (D-14). */
+  .host :global(.ProseMirror .tableWrapper) {
+    margin: 4px 36px 4px 0;
+    overflow-x: auto;
+  }
+
+  .host :global(.ProseMirror table) {
+    border-collapse: collapse;
+    table-layout: auto;
+  }
+
+  .host :global(.ProseMirror th),
+  .host :global(.ProseMirror td) {
+    min-width: 80px;
+    max-width: 320px;
+    padding: 4px 8px;
+    border: 1px solid var(--lk-border);
+    color: var(--lk-text);
+    line-height: 20px;
+    text-align: left;
+    vertical-align: top;
+    overflow-wrap: anywhere;
+  }
+
+  .host :global(.ProseMirror th) {
+    background: var(--lk-sunken);
+    font-weight: 600;
+  }
+
+  /* Ширину ячейки держит содержимое: min/max-width на самой ячейке браузер в автоматической
+     раскладке не соблюдает. 80 и 320 минус горизонтальные отступы. */
+  .host :global(.ProseMirror th > *),
+  .host :global(.ProseMirror td > *) {
+    box-sizing: border-box;
+    min-width: 64px;
+    max-width: 304px;
+  }
+
+  .host :global(.ProseMirror th > :first-child),
+  .host :global(.ProseMirror td > :first-child) {
+    margin-top: 0;
+  }
+
+  .host :global(.ProseMirror th > :last-child),
+  .host :global(.ProseMirror td > :last-child) {
+    margin-bottom: 0;
+  }
+
+  .host :global(.ProseMirror th p + p),
+  .host :global(.ProseMirror td p + p) {
+    margin-top: 4px;
+  }
+
+  .host :global(.ProseMirror td img.inline-image),
+  .host :global(.ProseMirror th img.inline-image) {
+    max-width: min(240px, 100%);
+  }
+
+  /* Выделение ячеек. Токен непрозрачный, поэтому это фон самой ячейки, а не слой над текстом. */
+  .host :global(.ProseMirror .selectedCell) {
+    background: var(--lk-accent-soft);
+  }
+
   .ph {
     position: absolute;
     inset: 4px 0 auto 0;
