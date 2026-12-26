@@ -460,5 +460,5 @@ jobs:
           VERSION="${TAG#link-v}"
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft \
             --title "Trackly Link ${VERSION}" \
-            --notes "Сборки Trackly Link ${VERSION}: установщик Windows, дескриптор с подписью, DMG и AppImage." \
+            --notes "Сборки Trackly Link ${VERSION}: установщик Windows, дескриптор с подписью, DMG и AppImage. Сообщения с таблицами. Trackly Link для Windows обновится сам. На macOS и Linux установите новую версию Link вручную: пока Link не обновлён, таблицы в сообщениях не видны." \
             dist/*
