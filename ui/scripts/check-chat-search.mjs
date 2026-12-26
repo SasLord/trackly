@@ -385,7 +385,15 @@ function componentCases(bad) {
   const modal = fs.existsSync(path.join(COMP, 'NewChatModal.svelte'))
     ? fs.readFileSync(path.join(COMP, 'NewChatModal.svelte'), 'utf8')
     : '';
-  for (const need of ["'im_open_dialog'", "'im_room_create'", 'memberUserIds', 'busy'])
+  for (const need of [
+    "'im_open_dialog'",
+    "'im_room_create'",
+    'memberUserIds',
+    'busy',
+    'everyone: true',
+    'loadEveryoneOverview',
+    'returnToRoom',
+  ])
     if (!modal.includes(need)) bad.push(`[N2] в NewChatModal нет «${need}»`);
   const side = fs.existsSync(path.join(COMP, 'SidebarPanel.svelte'))
     ? fs.readFileSync(path.join(COMP, 'SidebarPanel.svelte'), 'utf8')
