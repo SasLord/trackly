@@ -460,6 +460,29 @@ pub enum WsEvent {
         #[specta(type = i32)]
         user_id: i64,
     },
+    /// Role, activity or deletion state of a user changed (Phase 55 D-02):
+    /// the client re-reads its session and request access. Visible only to
+    /// that user; carries nothing but the own id.
+    ///
+    /// Wire format: `{ "type": "access_changed", "userId": 3 }`
+    #[serde(rename_all = "camelCase")]
+    AccessChanged {
+        #[specta(type = i32)]
+        user_id: i64,
+    },
+    /// A request was soft-deleted (Phase 55 D-03). Ids only, no request text;
+    /// visibility mirrors `RequestStatusChanged`, which is not reused because
+    /// it would show the employee a status-change toast.
+    #[serde(rename_all = "camelCase")]
+    RequestRemoved {
+        #[specta(type = i32)]
+        request_id: i64,
+        #[specta(type = i32)]
+        requested_by_user_id: i64,
+        #[serde(default)]
+        #[specta(type = Vec<i32>)]
+        participant_user_ids: Vec<i64>,
+    },
 }
 
 impl WsEvent {
@@ -485,6 +508,9 @@ impl WsEvent {
     /// - `AttachmentsChanged` (Phase 41.3) / `ChatMessage` (Phase 41.5, D-23) →
     ///   Admin | Manager, request author, or participant.
     /// - `ChatReadChanged` (Phase 41.5, D-19) → only the marker owner.
+    /// - `AccessChanged` (Phase 55, D-02) → only the user it names.
+    /// - `RequestRemoved` (Phase 55, D-03) → Admin | Manager, request author,
+    ///   or participant.
     pub fn is_visible_to(&self, identity: &Identity) -> bool {
         match self {
             WsEvent::PrinterAlert { .. } => {
@@ -535,6 +561,18 @@ impl WsEvent {
                         .is_some_and(|u| participant_user_ids.contains(&u))
             }
             WsEvent::ChatReadChanged { user_id } => identity.user_id == Some(*user_id),
+            WsEvent::AccessChanged { user_id } => identity.user_id == Some(*user_id),
+            WsEvent::RequestRemoved {
+                requested_by_user_id,
+                participant_user_ids,
+                ..
+            } => {
+                matches!(identity.role, Role::Admin | Role::Manager)
+                    || identity.user_id == Some(*requested_by_user_id)
+                    || identity
+                        .user_id
+                        .is_some_and(|u| participant_user_ids.contains(&u))
+            }
         }
     }
 }

@@ -222,10 +222,9 @@ pub async fn handler_request_printer_options(
     ))
 }
 
-/// Удаление заявки — Admin | Manager, любой статус (GAP-12-07/A4). No WS
-/// push here — `RequestService::delete` does not emit `WsEvent` (matches
-/// `cartridges_delete`'s established pattern: deletion is not a status
-/// transition subscribers need to react to).
+/// Удаление заявки — Admin | Manager, любой статус (GAP-12-07/A4). WS push
+/// (`request_removed`) is owned by `RequestService::delete` — do NOT
+/// re-broadcast here.
 pub async fn handler_delete(
     State(ctx): State<AppCtx>,
     session: Session,

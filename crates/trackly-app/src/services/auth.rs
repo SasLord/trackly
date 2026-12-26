@@ -34,6 +34,7 @@ use crate::dto::auth::{
 };
 use crate::dto::device::Pagination;
 use crate::dto::printer::WsEvent;
+use crate::services::access_broadcast::send_access_changed;
 use crate::services::link_service::revoke_user_logins_on;
 
 // ---------------------------------------------------------------------------
@@ -803,6 +804,7 @@ impl AuthService {
             })
             .await?;
         self.publish_im_effects(&effects);
+        send_access_changed(&self.ws_tx, user_id);
 
         self.get_user_by_id(user_id).await
     }
@@ -856,6 +858,7 @@ impl AuthService {
             })
             .await?;
         self.publish_im_effects(&effects);
+        send_access_changed(&self.ws_tx, user_id);
 
         self.get_user_by_id(user_id).await
     }
@@ -905,6 +908,7 @@ impl AuthService {
                 Ok(())
             })
             .await?;
+        send_access_changed(&self.ws_tx, user_id);
 
         self.get_user_by_id(user_id).await
     }
@@ -1962,6 +1966,7 @@ impl AuthService {
             Role::from_str(role_str)?;
         }
         let deactivates_user = patch.is_active == Some(false);
+        let changes_access = patch.role.is_some() || patch.is_active.is_some();
 
         // WR-01: optional password change on edit. Empty string / None → no
         // change; a non-empty new password is validated (len >= 8, same rule
@@ -2151,6 +2156,9 @@ impl AuthService {
             })
             .await?;
         self.publish_im_effects(&effects);
+        if changes_access {
+            send_access_changed(&self.ws_tx, id);
+        }
 
         // Разрыв соединений Link — только после успешного коммита.
         if let (Some(link), Some((_, devices))) = (&self.link, &revoked) {
@@ -2266,6 +2274,7 @@ impl AuthService {
             })
             .await?;
         self.publish_im_effects(&effects);
+        send_access_changed(&self.ws_tx, id);
 
         // Разрыв соединений Link — только после успешного коммита.
         if let (Some(link), Some((_, devices))) = (&self.link, &revoked) {

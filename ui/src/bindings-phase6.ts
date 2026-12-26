@@ -237,6 +237,11 @@ export type RequestCountsDto = {
  * requestedByUserId }` (`attachments_changed`) — attachments of a parent
  * changed (D-15/D-25). Admin|Manager see all; Employee only for their own
  * request (`requestedByUserId`).
+ *
+ * Phase 55 added `WsEvent::AccessChanged { userId }` (`access_changed`, visible
+ * only to that user: re-read own session and request access) and
+ * `WsEvent::RequestRemoved { requestId, requestedByUserId, participantUserIds }`
+ * (`request_removed`, same audience as `request_status_changed`).
  */
 export type WsEvent =
   | { type: 'new_request'; requestId: number; requestType: string; requesterName: string }
@@ -268,4 +273,11 @@ export type WsEvent =
       requestedByUserId: number | null;
       participantUserIds: number[];
     }
-  | { type: 'chat_read_changed'; userId: number };
+  | { type: 'chat_read_changed'; userId: number }
+  | { type: 'access_changed'; userId: number }
+  | {
+      type: 'request_removed';
+      requestId: number;
+      requestedByUserId: number;
+      participantUserIds: number[];
+    };

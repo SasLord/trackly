@@ -33,6 +33,7 @@ use crate::dto::request::{
     ApproveAdRegisterDto, RequestCountsDto, RequestCreateDto, RequestDto, RequestHistoryEntryDto,
     RequestListResponse, RequestPrinterOptionDto, RequestTransitionPayload,
 };
+use crate::services::access_broadcast::{send_access_changed, send_request_removed};
 use crate::services::link_service::revoke_user_logins_on;
 use crate::services::repair_service::is_staff;
 
@@ -802,7 +803,8 @@ impl RequestService {
         let user_id = caller.user_id;
         let audit_repo = self.audit_repo.clone();
 
-        self.writer
+        let (requested_by_user_id, participant_user_ids) = self
+            .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
 
@@ -886,10 +888,25 @@ impl RequestService {
                     },
                 )?;
 
+                // Адресаты request_removed читаются той же транзакцией: после
+                // удаления строку штатным чтением уже не получить.
+                let requested_by_user_id: i64 = tx
+                    .query_row(
+                        "SELECT requested_by_user_id FROM requests WHERE id = ?1",
+                        rusqlite::params![id],
+                        |r| r.get(0),
+                    )
+                    .map_err(map_rusqlite)?;
+                let participant_user_ids =
+                    trackly_infra::repos::repairs_sqlite::SqliteRepairRepository
+                        .participant_user_ids(&tx, id)?;
+
                 tx.commit().map_err(map_rusqlite)?;
-                Ok(())
+                Ok((requested_by_user_id, participant_user_ids))
             })
-            .await
+            .await?;
+        send_request_removed(&self.ws_tx, id, requested_by_user_id, participant_user_ids);
+        Ok(())
     }
 
     /// Cancel the CALLER'S OWN request, only while it is still "open"
@@ -1087,6 +1104,7 @@ impl RequestService {
             })
             .await?;
         self.publish_im_effects(&effects);
+        send_access_changed(&self.ws_tx, target_user_id);
 
         let dto = self.get(request_id, caller).await?;
 
@@ -1238,6 +1256,7 @@ impl RequestService {
         if let (Some(link), Some((_, devices))) = (&self.link, &revoked) {
             link.apply_user_revoke_effects(target_user_id, devices);
         }
+        send_access_changed(&self.ws_tx, target_user_id);
 
         let dto = self.get(request_id, caller).await?;
 

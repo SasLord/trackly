@@ -7,7 +7,7 @@
 // WsEvent union is synchronised with Rust dto/printer.rs WsEvent enum:
 //   { type: 'new_request' | 'request_status_changed' | 'printer_alert'
 //          | 'number_space_changed' | 'entities_changed' | 'attachments_changed'
-//          | 'chat_message' | 'chat_read_changed' }
+//          | 'chat_message' | 'chat_read_changed' | 'access_changed' | 'request_removed' }
 // Видимость событий фильтруется на сервере (is_visible_to, D-23); клиент решает
 // только, что перечитать.
 // Фаза 41.7 (D-18): сокет теперь открывает и оболочка Admin/Manager (Layout.svelte),
@@ -76,7 +76,14 @@ export type WsEvent =
       requestedByUserId: number | null;
       participantUserIds: number[];
     }
-  | { type: 'chat_read_changed'; userId: number };
+  | { type: 'chat_read_changed'; userId: number }
+  | { type: 'access_changed'; userId: number }
+  | {
+      type: 'request_removed';
+      requestId: number;
+      requestedByUserId: number;
+      participantUserIds: number[];
+    };
 
 /** Служебные кадры сервера (D-03) — не входят в WsEvent. */
 type WsControlFrame =
