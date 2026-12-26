@@ -2,7 +2,12 @@
 
 use rusqlite::{params, Connection};
 use trackly_core::domain::im::ConversationKind;
+use trackly_core::error::AppError;
 use trackly_infra::repos::im_access::{access_on, moderated_conversation_on, recipients_on};
+use trackly_infra::repos::im_ops::{
+    advance_read_on, deleted_list_on, fts_update_on, mute_set_on, reactions_unread_list_on,
+};
+use trackly_infra::repos::im_sqlite::ImMessageNew;
 use trackly_infra::repos::SqliteImRepository;
 use trackly_infra::test_support::test_db;
 
@@ -323,4 +328,226 @@ fn moderated_conversation_is_dialog_and_room_only() {
             "{c}"
         );
     }
+}
+
+// ---------------------------------------------------------------- SQL-пути по виду
+
+fn conv_of_kind(conn: &Connection, kind: ConversationKind) -> i64 {
+    let create = |title, key| {
+        SqliteImRepository
+            .create_conversation_on(conn, kind, title, key, AUTHOR, NOW)
+            .unwrap()
+    };
+    match kind {
+        ConversationKind::Dialog => create(None, Some("103:104")),
+        ConversationKind::Room => create(Some("Комната"), None),
+        ConversationKind::Request => open_request_conv(conn).1,
+        ConversationKind::Announcement => create(Some("Объявление"), None),
+    }
+}
+
+fn post(conn: &Connection, conv: i64, body: &str) -> i64 {
+    let repo = SqliteImRepository;
+    let seq = repo.bump_last_seq_on(conn, conv).unwrap();
+    let id = repo
+        .insert_message_on(
+            conn,
+            &ImMessageNew {
+                conversation_id: conv,
+                seq,
+                rev: seq,
+                kind: "text",
+                author_user_id: Some(PARTICIPANT),
+                client_msg_id: None,
+                body_json: "{}",
+                body_text: body,
+                created_at_utc: NOW,
+                fwd_author_user_id: None,
+                fwd_author_name: None,
+            },
+        )
+        .unwrap();
+    fts_update_on(conn, id, body).unwrap();
+    id
+}
+
+/// Беседа вида `kind` с подброшенной (для заявки и объявления) строкой членства,
+/// живым сообщением с непрочитанной реакцией и удалённым сообщением.
+fn filled(kind: ConversationKind) -> (Connection, tempfile::TempDir, i64, i64) {
+    let (conn, dir) = seed();
+    let conv = conv_of_kind(&conn, kind);
+    for u in [AUTHOR, PARTICIPANT] {
+        SqliteImRepository
+            .insert_member_on(&conn, conv, u, "member", NOW, 0)
+            .unwrap();
+    }
+    let live = post(&conn, conv, "квартальный отчёт");
+    let gone = post(&conn, conv, "удаляемое");
+    exec(
+        &conn,
+        "UPDATE im_messages SET deleted_at_utc = 1700000001 WHERE id = ?1",
+        gone,
+    );
+    conn.execute(
+        "INSERT INTO im_reaction_unread (message_id, owner_user_id, conversation_id, seq, \
+         reactor_user_id, emoji, created_at_utc) VALUES (?1, ?2, ?3, 1, ?4, 'x', ?5)",
+        params![live, AUTHOR, conv, PARTICIPANT, NOW],
+    )
+    .unwrap();
+    (conn, dir, conv, live)
+}
+
+fn found(conn: &Connection, query: &str) -> bool {
+    !SqliteImRepository
+        .search_messages_on(conn, AUTHOR, query, None, 10)
+        .unwrap()
+        .is_empty()
+}
+
+#[test]
+fn stray_member_row_is_listed_only_by_kind_policy() {
+    for kind in ConversationKind::ALL {
+        let (conn, _d, conv, _) = filled(kind);
+        let repo = SqliteImRepository;
+        let listed = kind.is_listed();
+        let moderated = kind.is_moderated();
+        let k = kind.as_str();
+
+        let mine = repo.conversations_of_user_on(&conn, AUTHOR).unwrap();
+        assert_eq!(
+            mine.iter().any(|(c, _)| c.id == conv),
+            listed,
+            "{k}: список"
+        );
+        assert_eq!(found(&conn, "квартал"), listed, "{k}: поиск по индексу");
+        assert_eq!(found(&conn, "кв"), listed, "{k}: короткий поиск");
+        let reactions = reactions_unread_list_on(&conn, AUTHOR, None).unwrap();
+        assert_eq!(!reactions.is_empty(), listed, "{k}: реакции");
+
+        let deleted = deleted_list_on(&conn, None, None, 10).unwrap();
+        assert_eq!(!deleted.rows.is_empty(), moderated, "{k}: удалённые");
+        let (rows, total) = repo
+            .conversations_all_on(&conn, ADMIN, None, 0, 10)
+            .unwrap();
+        assert_eq!(
+            rows.iter().any(|r| r.id == conv),
+            moderated,
+            "{k}: расследование"
+        );
+        assert_eq!(total > 0, moderated, "{k}: счётчик расследования");
+        let one = repo.conversation_mod_row_on(&conn, ADMIN, conv).unwrap();
+        assert_eq!(one.is_some(), moderated, "{k}: сводка расследования");
+    }
+}
+
+#[test]
+fn left_snapshot_search_is_limited_by_kind_policy() {
+    for kind in ConversationKind::ALL {
+        let (conn, _d, conv, live) = filled(kind);
+        let repo = SqliteImRepository;
+        repo.mark_left_on(&conn, conv, AUTHOR, NOW, 2).unwrap();
+        repo.snapshot_message_revision_on(&conn, live, NOW).unwrap();
+        exec(
+            &conn,
+            "UPDATE im_messages SET rev = 3, body_text = 'исправлено' WHERE id = ?1",
+            live,
+        );
+        assert_eq!(
+            found(&conn, "квартал"),
+            kind.is_listed(),
+            "{}",
+            kind.as_str()
+        );
+    }
+}
+
+fn reader_row(conn: &Connection, conv: i64, user: i64) -> Option<(i64, Option<i64>, i64)> {
+    use rusqlite::OptionalExtension;
+    conn.query_row(
+        "SELECT last_read_seq, last_read_at_utc, muted FROM im_reader_state \
+         WHERE conversation_id = ?1 AND user_id = ?2",
+        params![conv, user],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+    .optional()
+    .unwrap()
+}
+
+fn advances(conn: &Connection, conv: i64) -> i64 {
+    conn.query_row(
+        "SELECT COUNT(*) FROM im_read_advances WHERE conversation_id = ?1",
+        [conv],
+        |r| r.get(0),
+    )
+    .unwrap()
+}
+
+fn assert_no_conversation(res: Result<(), AppError>, conv: i64) {
+    match res {
+        Err(AppError::NotFound { entity, id }) => {
+            assert_eq!((entity, id), ("im_conversation", conv));
+        }
+        other => panic!("ожидался NotFound, получено {other:?}"),
+    }
+}
+
+#[test]
+fn request_personal_state_lives_outside_membership() {
+    let (conn, _d, conv, _) = filled(ConversationKind::Request);
+    let members = || {
+        SqliteImRepository
+            .member_row_on(&conn, conv, AUTHOR)
+            .unwrap()
+    };
+    let before = members();
+
+    assert!(advance_read_on(&conn, conv, AUTHOR, 1, NOW + 1).unwrap());
+    assert_eq!(reader_row(&conn, conv, AUTHOR), Some((1, Some(NOW + 1), 0)));
+    assert!(
+        !advance_read_on(&conn, conv, AUTHOR, 0, NOW + 2).unwrap(),
+        "назад курсор не идёт"
+    );
+    assert!(!advance_read_on(&conn, conv, AUTHOR, 1, NOW + 3).unwrap());
+    assert_eq!(reader_row(&conn, conv, AUTHOR), Some((1, Some(NOW + 1), 0)));
+    assert!(advance_read_on(&conn, conv, AUTHOR, 99, NOW + 4).unwrap());
+    assert_eq!(reader_row(&conn, conv, AUTHOR), Some((2, Some(NOW + 4), 0)));
+    assert_eq!(advances(&conn, conv), 2);
+
+    mute_set_on(&conn, AUTHOR, conv, true).unwrap();
+    assert_eq!(reader_row(&conn, conv, AUTHOR), Some((2, Some(NOW + 4), 1)));
+    assert!(
+        access_on(&conn, conv, AUTHOR)
+            .unwrap()
+            .unwrap()
+            .member
+            .muted
+    );
+    // Заглушение без прежней строки состояния.
+    mute_set_on(&conn, MANAGER, conv, true).unwrap();
+    assert_eq!(reader_row(&conn, conv, MANAGER), Some((0, None, 1)));
+
+    assert_eq!(members(), before, "im_members не меняется");
+}
+
+#[test]
+fn personal_state_is_refused_without_access() {
+    for kind in [ConversationKind::Request, ConversationKind::Announcement] {
+        let (conn, _d, conv, _) = filled(kind);
+        // Строка членства есть у постороннего: она не даёт права писать состояние.
+        SqliteImRepository
+            .insert_member_on(&conn, conv, OUTSIDER, "member", NOW, 0)
+            .unwrap();
+        assert!(!advance_read_on(&conn, conv, OUTSIDER, 2, NOW).unwrap());
+        assert_no_conversation(mute_set_on(&conn, OUTSIDER, conv, true), conv);
+        assert_eq!(reader_row(&conn, conv, OUTSIDER), None);
+        assert_eq!(advances(&conn, conv), 0);
+        let row = SqliteImRepository
+            .member_row_on(&conn, conv, OUTSIDER)
+            .unwrap()
+            .unwrap();
+        assert_eq!((row.last_read_seq, row.muted), (0, false));
+    }
+    let (conn, _d) = seed();
+    assert!(!advance_read_on(&conn, 999, ADMIN, 1, NOW).unwrap());
+    assert_no_conversation(mute_set_on(&conn, ADMIN, 999, true), 999);
 }
