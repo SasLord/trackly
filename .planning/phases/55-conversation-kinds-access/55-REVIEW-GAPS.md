@@ -40,6 +40,7 @@ findings:
   info: 5
   total: 13
 status: issues_found
+fixed: [CR-01, WR-01]  # quick 261227-1st, 2026-12-27
 ---
 
 # Фаза 55 (закрытие пробелов 55-11..55-13): отчёт ревью кода
