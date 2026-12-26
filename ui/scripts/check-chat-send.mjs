@@ -774,6 +774,24 @@ async function runCases(overrides) {
       `подсказка в таблице, панель ${open}`,
     );
   }
+  // UAT фазы 54 (Q3): при правке те же клавиши, глагол «сохранить» и «Esc — отмена».
+  const he = (o, mac) => ck.composerHint({ suggestOpen: false, editing: true, ...o }, mac);
+  expect(
+    'S15',
+    he({ toolbarOpen: false }, true) === 'Enter — сохранить, Esc — отмена' &&
+      he({ toolbarOpen: true }, true) ===
+        'Enter — новая строка, ⌘+Enter — сохранить, Esc — отмена' &&
+      he({ toolbarOpen: true }, false) ===
+        'Enter — новая строка, Ctrl+Enter — сохранить, Esc — отмена' &&
+      he({ toolbarOpen: false, inTable: true }, false) ===
+        'Tab — следующая ячейка, Ctrl+Enter — сохранить, Esc — отмена' &&
+      he({ toolbarOpen: true, inTable: true }, true) ===
+        'Tab — следующая ячейка, ⌘+Enter — сохранить, Esc — отмена' &&
+      ck
+        .composerHint({ suggestOpen: true, toolbarOpen: true, editing: true }, false)
+        .startsWith('↑↓'),
+    'подсказка правки',
+  );
   expect(
     'S15',
     ck.hintAccent({ suggestOpen: false, toolbarOpen: true }) === true &&
@@ -812,8 +830,9 @@ async function runCases(overrides) {
   expect(
     'S16',
     /composerHint\(\s*\{[^}]*inTable: edState\.inTable/.test(cmpSrc) &&
-      /editing && !edState\.suggestOpen && !edState\.inTable/.test(cmpSrc),
-    'Composer не показывает подсказку таблицы',
+      /composerHint\(\s*\{[^}]*\bediting\b[^}]*\}/.test(cmpSrc) &&
+      !/Enter — сохранить/.test(cmpSrc),
+    'Composer не показывает подсказку таблицы или правки через composerHint',
   );
   // IN-03: Composer живёт ровно одну беседу — ChatShell пересоздаёт его по ключу беседы, а
   // initialDoc/lastEmitted внутри читаются один раз (своего {#key} у Composer нет).

@@ -174,14 +174,23 @@ export interface ComposerHintContext {
   toolbarOpen: boolean;
   /** Курсор в таблице: подсказка про Tab и Ctrl+Enter (D-04). */
   inTable?: boolean;
+  /** Идёт правка: Ctrl+Enter сохраняет, Esc отменяет (UAT фазы 54, Q3). */
+  editing?: boolean;
 }
 
-/** Подсказка под полем по режиму; на macOS Ctrl показывается как ⌘. */
+/**
+ * Подсказка под полем по режиму; на macOS Ctrl показывается как ⌘. При правке смысл клавиш тот же,
+ * что при отправке (Enter решает панель «Aa», в таблице — Tab), меняется только глагол: «сохранить»
+ * и «Esc — отмена».
+ */
 export function composerHint(ctx: ComposerHintContext, isMac: boolean): string {
   const mod = isMac ? '⌘' : 'Ctrl';
   if (ctx.suggestOpen) return '↑↓ — выбрать, Enter — вставить, Esc — закрыть';
-  if (ctx.inTable) return `Tab — следующая ячейка, ${mod}+Enter — отправить`;
-  if (ctx.toolbarOpen) return `Enter — новая строка, ${mod}+Enter — отправить`;
+  const verb = ctx.editing === true ? 'сохранить' : 'отправить';
+  const esc = ctx.editing === true ? ', Esc — отмена' : '';
+  if (ctx.inTable) return `Tab — следующая ячейка, ${mod}+Enter — ${verb}${esc}`;
+  if (ctx.toolbarOpen) return `Enter — новая строка, ${mod}+Enter — ${verb}${esc}`;
+  if (ctx.editing === true) return 'Enter — сохранить, Esc — отмена';
   return 'Enter — отправить, Shift+Enter — новая строка';
 }
 
