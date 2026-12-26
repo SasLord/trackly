@@ -4,12 +4,12 @@ milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
 last_updated: "2026-12-26T22:06:06.564Z"
-last_activity: "2026-12-27 - 55.1-04: SQL-фильтры вида и DTO модерации учитывают everyone, матрица зелёная"
+last_activity: "2026-12-27 - 55.1-05: API создания комнаты «для всех» и обзора вышедших, memberCount в сводках"
 progress:
   total_phases: 14
   completed_phases: 3
   total_plans: 52
-  completed_plans: 45
+  completed_plans: 46
   percent: 21
 ---
 
@@ -25,9 +25,9 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 55.1 (room-for-everyone) — EXECUTING
-Plan: 6 of 12 (выполнены 01, 02, 03, 04, 12)
+Plan: 7 of 12 (выполнены 01, 02, 03, 04, 05, 12)
 Status: Ready to execute
-Last activity: 2026-12-27 - 55.1-04: SQL-фильтры вида и DTO модерации учитывают everyone, матрица зелёная
+Last activity: 2026-12-27 - 55.1-05: API создания комнаты «для всех» и обзора вышедших, memberCount в сводках
 Progress: [██░░░░░░░░] 21% (веха v1.6: 3 из 14 фаз)
 
 ### Phase 6 gap-closure decisions (2026-06-15)
@@ -1393,6 +1393,7 @@ Recent decisions affecting current work:
 - [Phase 55.1]: Phase 55.1-12: вид беседы различается только через policies/kinds; прямое сравнение с 'room' в chat/chatmod роняет pnpm lint (check-chat-kinds)
 - [Phase 55.1]: 55.1-04: выборки по im_members у вида everyone фильтруются по годности (users); число участников вида в модерации - eligible_user_count_on
 - [Phase 55.1]: 55.1-04: получатели сигналов модерации берутся из recipients_on, а не из строк im_members
+- [Phase 55.1]: 55.1-05: обзор вышедших комнат «для всех» строится из строк вызывающего; isSuccessor пока всегда false (план 06)
 
 ### Pending Todos
 
@@ -1645,7 +1646,7 @@ Nyquist-покрытия; тройное дублирование предика
 ## Session Continuity
 
 Last session: 2026-12-27T12:00:00.000Z
-Stopped at: Completed 55.1-04-PLAN.md
+Stopped at: Completed 55.1-05-PLAN.md
 Resume file: None
 
 None
