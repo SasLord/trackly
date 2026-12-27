@@ -243,6 +243,10 @@ export type RequestCountsDto = {
  * `WsEvent::RequestRemoved { requestId, requestedByUserId, participantUserIds }`
  * (`request_removed`, same audience as `request_status_changed`).
  *
+ * Phase 55.3 added `WsEvent::AvatarChanged { userId, rev, version }` (`avatar_changed`,
+ * `version: null` = photo removed) and `WsEvent::AvatarPolicyChanged`
+ * (`avatar_policy_changed`: re-read the avatar snapshot). Both visible to every role.
+ *
  * `ws_lost` is client-only (packages/transport/src/ws.ts): no Rust variant, raised once
  * per disconnection episode.
  */
@@ -284,4 +288,6 @@ export type WsEvent =
       requestedByUserId: number;
       participantUserIds: number[];
     }
+  | { type: 'avatar_changed'; userId: number; rev: number; version: string | null }
+  | { type: 'avatar_policy_changed' }
   | { type: 'ws_lost' };

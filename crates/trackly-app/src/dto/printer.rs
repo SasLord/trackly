@@ -487,6 +487,25 @@ pub enum WsEvent {
         #[serde(skip)]
         admin_only: bool,
     },
+    /// Фото пользователя поставлено, изменено или удалено (Phase 55.3, D-16).
+    /// Отправляется после коммита. Видно всем вошедшим: версия кадра не секрет,
+    /// кадр доступен любому вошедшему, а исходник закрыт отдельной проверкой.
+    ///
+    /// `{ "type": "avatar_changed", "userId": 3, "rev": 2, "version": null }`
+    #[serde(rename_all = "camelCase")]
+    AvatarChanged {
+        #[specta(type = i32)]
+        user_id: i64,
+        #[specta(type = i32)]
+        rev: i64,
+        /// `None` — фото удалено.
+        version: Option<String>,
+    },
+    /// Переключён запрет менять своё фото (Phase 55.3, D-05): клиент
+    /// перечитывает снимок аватарок. Видно всем вошедшим.
+    ///
+    /// `{ "type": "avatar_policy_changed" }`
+    AvatarPolicyChanged {},
 }
 
 impl WsEvent {
@@ -517,6 +536,7 @@ impl WsEvent {
     /// - `RequestRemoved` (Phase 55, D-03) → Admin | Manager, request author,
     ///   or participant; with `admin_only` (an `ad_register` request) only
     ///   Admin, author and participants included (REQ-06).
+    /// - `AvatarChanged` / `AvatarPolicyChanged` (Phase 55.3) → все вошедшие.
     pub fn is_visible_to(&self, identity: &Identity) -> bool {
         match self {
             WsEvent::PrinterAlert { .. } => {
@@ -570,6 +590,7 @@ impl WsEvent {
             }
             WsEvent::ChatReadChanged { user_id } => identity.user_id == Some(*user_id),
             WsEvent::AccessChanged { user_id } => identity.user_id == Some(*user_id),
+            WsEvent::AvatarChanged { .. } | WsEvent::AvatarPolicyChanged {} => true,
             WsEvent::RequestRemoved {
                 admin_only: true, ..
             } if trackly_core::auth::excludes_ad_register(&identity.role) => false,
@@ -999,6 +1020,43 @@ mod tests {
         assert!(!new_request("ad_register").is_visible_to(&manager));
         assert!(new_request("free_form").is_visible_to(&admin));
         assert!(new_request("free_form").is_visible_to(&manager));
+    }
+
+    // Фаза 55.3: аватарки.
+
+    #[test]
+    fn avatar_events_visible_to_every_role() {
+        let changed = WsEvent::AvatarChanged {
+            user_id: 42,
+            rev: 1,
+            version: None,
+        };
+        for role in [Role::Admin, Role::Manager, Role::Employee] {
+            let who = identity(Some(7), role);
+            assert!(changed.is_visible_to(&who));
+            assert!(WsEvent::AvatarPolicyChanged {}.is_visible_to(&who));
+        }
+    }
+
+    #[test]
+    fn avatar_events_serialize_camel_case_and_null_version() {
+        let changed = |version: Option<&str>| {
+            serde_json::to_value(WsEvent::AvatarChanged {
+                user_id: 3,
+                rev: 2,
+                version: version.map(str::to_string),
+            })
+            .unwrap()
+        };
+        assert_eq!(
+            changed(None),
+            serde_json::json!({"type": "avatar_changed", "userId": 3, "rev": 2, "version": null})
+        );
+        assert_eq!(changed(Some("abc"))["version"], "abc");
+        assert_eq!(
+            serde_json::to_value(WsEvent::AvatarPolicyChanged {}).unwrap(),
+            serde_json::json!({"type": "avatar_policy_changed"})
+        );
     }
 
     #[test]
