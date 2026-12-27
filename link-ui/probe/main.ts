@@ -1,7 +1,11 @@
-// Проба показа фото в настоящем webview Link (фаза 55.3, план 01).
+// Проба показа фото (W1-W6) и окна кадрирования (W7-W13) в настоящем webview Link (фаза 55.3).
 // Страницу открывает crates/link-app/examples/avatar_webview_probe.rs под CSP из tauri.conf.json.
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
+import '@trackly/link-design/global.scss';
+import type { Frame } from '@trackly/link-design/cropGeometry';
 import { decodeUpright, sniffImage } from '@trackly/link-design/imageDecode';
+import { flushSync, mount, tick } from 'svelte';
+import CropperProbe from './CropperProbe.svelte';
 
 interface Sample {
   id: number;
@@ -139,6 +143,332 @@ async function check(id: string, okText: string, run: () => Promise<string>): Pr
   checks.push({ id, ok: why === '', detail: why || okText });
 }
 
+// --- Окно кадрирования ---
+
+type Rgb = readonly [number, number, number];
+
+const errors: string[] = [];
+window.addEventListener('error', (e) => errors.push(e.message));
+window.addEventListener('unhandledrejection', (e) => errors.push(message(e.reason)));
+
+/** Доля исходного цвета под затемнением rgba(0, 0, 0, 0.55). */
+const DIMMED = 0.45;
+const PAD = 8;
+
+const settle = async () => {
+  await tick();
+  // Размер поля приходит из ResizeObserver, он срабатывает между кадрами. Таймер, а не
+  // requestAnimationFrame: в перекрытом окне кадры могут не идти.
+  await new Promise((done) => setTimeout(done, 60));
+};
+
+function find<T extends HTMLElement>(selector: string): T {
+  const el = document.querySelector<T>(selector);
+  if (!el) throw new Error(`нет ${selector}`);
+  return el;
+}
+
+const buttonByText = (text: string): HTMLButtonElement => {
+  const all = Array.from(document.querySelectorAll('button'));
+  const el = all.find((b) => b.textContent?.trim() === text);
+  if (!el) throw new Error(`нет кнопки «${text}»`);
+  return el;
+};
+
+/** Цвет canvas в точке, заданной в CSS px от его угла. */
+function pixel(el: HTMLCanvasElement, x: number, y: number): Rgb {
+  const k = el.width / el.clientWidth;
+  const ctx = el.getContext('2d');
+  if (!ctx) throw new Error('нет контекста 2d');
+  const [r, g, b] = ctx.getImageData(Math.round(x * k), Math.round(y * k), 1, 1).data;
+  return [r ?? 0, g ?? 0, b ?? 0];
+}
+
+const isColor = (got: Rgb, want: Rgb) => got.every((v, i) => Math.abs(v - want[i]!) <= TOLERANCE);
+
+/** Цвета четырёх четвертей круга 40 px. */
+function previewCorners(): string {
+  const el = find<HTMLCanvasElement>('.preview canvas');
+  const at = [
+    [12, 12],
+    [28, 12],
+    [12, 28],
+    [28, 28],
+  ] as const;
+  return at.map(([x, y]) => nameOf(pixel(el, x, y))).join(' ');
+}
+
+const nameOf = (px: Rgb): string =>
+  Object.entries(RGB).find(([, want]) => isColor(px, want))?.[0] ?? `rgb(${px.join(',')})`;
+
+/** Где на экране показано фото: считается здесь, а не функциями компонента. */
+function shownPhoto(w: number, h: number) {
+  const canvas = find<HTMLCanvasElement>('canvas.photo');
+  const box = canvas.getBoundingClientRect();
+  const scale = Math.min((box.width - 2 * PAD) / w, (box.height - 2 * PAD) / h);
+  const x = (box.width - w * scale) / 2;
+  const y = (box.height - h * scale) / 2;
+  return { canvas, scale, x, y, screenX: box.left + x, screenY: box.top + y };
+}
+
+const same = (a: number, b: number, eps = 0.002) => Math.abs(a - b) <= eps;
+const text = (f: Frame | null) => JSON.stringify(f);
+
+async function cropper(first: Sample): Promise<void> {
+  // Синтетический указатель захватить нельзя (браузер его не знает), запоминаем сам вызов.
+  const captured: number[] = [];
+  globalThis.Element.prototype.setPointerCapture = (id: number) => void captured.push(id);
+
+  const host = document.createElement('div');
+  document.body.replaceChildren(host);
+  const probe = mount(CropperProbe, { target: host });
+  await settle();
+  const photo = await decodeUpright(await asFile(first));
+  const centered = (size: number): Frame => ({ cx: 0.5, cy: 0.5, size, rotation: 0 });
+  const ready = async (f: Frame) => {
+    probe.show('ready', photo, f);
+    await settle();
+  };
+
+  await check('W8', 'вне кружка фото затемнено, внутри цвет исходный', async () => {
+    await ready(centered(0.8));
+    const s = shownPhoto(STORED_W, STORED_H);
+    const colors = UPRIGHT[1] as Corners;
+    const bad: string[] = [];
+    for (const [i, [kx, ky]] of (
+      [
+        [-1, -1],
+        [1, -1],
+        [-1, 1],
+        [1, 1],
+      ] as const
+    ).entries()) {
+      const src = RGB[colors[i] as Color];
+      const at = (dx: number, dy: number) =>
+        pixel(
+          s.canvas,
+          s.x + (STORED_W / 2 + kx * dx) * s.scale,
+          s.y + (STORED_H / 2 + ky * dy) * s.scale,
+        );
+      const inside = at(25, 25);
+      const outside = at(108, 68);
+      const dim = src.map((v) => v * DIMMED) as unknown as Rgb;
+      if (!isColor(inside, src)) bad.push(`внутри ${colors[i]}: ${inside}`);
+      if (!isColor(outside, dim)) bad.push(`снаружи ${colors[i]}: ${outside}, нужно ${dim}`);
+    }
+    return bad.join('; ');
+  });
+
+  await check('W9', 'указатель сдвигает и растягивает кружок, предпросмотр следует', async () => {
+    const bad: string[] = [];
+    const field = find('.field');
+    const pointer = (type: string, x: number, y: number, pointerId = 7) => {
+      const s = shownPhoto(STORED_W, STORED_H);
+      field.dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          pointerId,
+          pointerType: 'mouse',
+          button: type === 'pointermove' ? -1 : 0,
+          clientX: s.screenX + x * s.scale,
+          clientY: s.screenY + y * s.scale,
+        }),
+      );
+      flushSync();
+    };
+    const expect = (what: string, ok: boolean) => {
+      if (!ok) bad.push(`${what}: ${text(probe.current())}, предпросмотр ${previewCorners()}`);
+    };
+
+    await ready(centered(0.6));
+    pointer('pointerdown', 120, 80);
+    if (captured.join() !== '7') bad.push(`setPointerCapture: [${captured}]`);
+    pointer('pointermove', -900, -900);
+    expect('левый верхний угол', previewCorners() === 'red red red red');
+    pointer('pointermove', 900, 900, 8);
+    expect('чужой указатель', previewCorners() === 'red red red red');
+    pointer('pointermove', 900, 900);
+    expect('правый нижний угол', previewCorners() === 'yellow yellow yellow yellow');
+    pointer('pointermove', 120, 80);
+    const back = probe.current();
+    expect('возврат после упора', same(back?.cx ?? 0, 0.5) && same(back?.cy ?? 0, 0.5));
+    pointer('pointerup', 120, 80);
+    if (probe.frames.at(-1)?.live !== false) bad.push('нет последнего кадра с live = false');
+    pointer('pointermove', -900, -900);
+    expect('движение после отпускания', probe.current() === back);
+
+    // Правый край (центр 120, радиус 48) наружу: левый край стоит на месте.
+    await ready(centered(0.6));
+    pointer('pointerdown', 168, 80);
+    pointer('pointermove', 188, 80);
+    pointer('pointercancel', 188, 80);
+    const wide = probe.current();
+    const d = (wide?.size ?? 0) * STORED_H;
+    expect('растягивание', same(d, 116, 0.5) && same((wide?.cx ?? 0) * STORED_W - d / 2, 72, 0.5));
+
+    await ready(centered(0.6));
+    pointer('pointerdown', 60, 60);
+    pointer('pointerup', 60, 60);
+    const put = probe.current();
+    expect('щелчок по затемнению', same(put?.cx ?? 0, 0.25) && same(put?.cy ?? 0, 0.375));
+    return bad.join('; ');
+  });
+
+  await check('W10', '«Повернуть» поворачивает фото по часовой вместе с кружком', async () => {
+    const bad: string[] = [];
+    await ready(centered(0.8));
+    const before = previewCorners();
+    if (before !== UPRIGHT[1]!.join(' ')) bad.push(`до поворота: ${before}`);
+    buttonByText('Повернуть').click();
+    await settle();
+    // По часовой: левый нижний угол становится левым верхним, как у EXIF 6.
+    const after = previewCorners();
+    if (after !== UPRIGHT[6]!.join(' ')) bad.push(`после поворота: ${after}`);
+    if (probe.current()?.rotation !== 90) bad.push(`кадр ${text(probe.current())}`);
+
+    await ready({ cx: 0.2, cy: 0.3, size: 0.6, rotation: 0 });
+    buttonByText('Повернуть').click();
+    await settle();
+    const kept = previewCorners();
+    if (kept !== 'red red red red') bad.push(`в кружке другое место: ${kept}`);
+    return bad.join('; ');
+  });
+
+  await check(
+    'W11',
+    'вставка и перетаскивание файла вызывают onfile и дальше не идут',
+    async () => {
+      const bad: string[] = [];
+      const leaked: string[] = [];
+      const leak = (e: Event) => leaked.push(e.type);
+      window.addEventListener('paste', leak);
+      window.addEventListener('drop', leak);
+      const file = await asFile(first);
+      const data = new globalThis.DataTransfer();
+      data.items.add(file);
+      const words = new globalThis.DataTransfer();
+      words.setData('text/plain', 'текст');
+      const init = { bubbles: true, cancelable: true };
+      const target = find('.field');
+
+      target.dispatchEvent(
+        new globalThis.ClipboardEvent('paste', { ...init, clipboardData: words }),
+      );
+      if (leaked.join() !== 'paste' || probe.files.length) bad.push('текст в буфере перехвачен');
+      leaked.length = 0;
+      target.dispatchEvent(
+        new globalThis.ClipboardEvent('paste', { ...init, clipboardData: data }),
+      );
+      if (probe.files.length !== 1) bad.push(`после вставки файлов ${probe.files.length}`);
+      target.dispatchEvent(new globalThis.DragEvent('dragenter', { ...init, dataTransfer: data }));
+      flushSync();
+      if (!document.querySelector('.drop')) bad.push('нет «Отпустите, чтобы выбрать фото»');
+      target.dispatchEvent(new globalThis.DragEvent('drop', { ...init, dataTransfer: data }));
+      flushSync();
+      if (document.querySelector('.drop')) bad.push('подсказка осталась после drop');
+      if (probe.files.length !== 2) bad.push(`после drop файлов ${probe.files.length}`);
+      for (const got of probe.files)
+        if (got.file.size !== file.size || got.extra !== 0)
+          bad.push(`файл ${got.file.size} байт, лишних ${got.extra}`);
+      if (leaked.length) bad.push(`дошло до страницы: ${leaked}`);
+      window.removeEventListener('paste', leak);
+      window.removeEventListener('drop', leak);
+      return bad.join('; ');
+    },
+  );
+
+  await check('W12', 'стрелки, + и −, колесо меняют кадр', async () => {
+    const bad: string[] = [];
+    await ready(centered(0.6));
+    const { scale } = shownPhoto(STORED_W, STORED_H);
+    const circle = find('[data-avatar-circle]');
+    const points = () => {
+      const f = probe.current() as Frame;
+      return [f.cx * STORED_W, f.cy * STORED_H, f.size * STORED_H].map((v) => v * scale);
+    };
+    const step = (what: string, e: Event, want: readonly number[]) => {
+      const was = points();
+      circle.dispatchEvent(e);
+      flushSync();
+      const moved = points().map((v, i) => v - (was[i] ?? 0));
+      if (!moved.every((v, i) => same(v, want[i] ?? 0, 0.05)))
+        bad.push(`${what}: сдвиг ${moved.map((v) => v.toFixed(2))}, нужно ${want}`);
+      if (!e.defaultPrevented) bad.push(`${what}: страница прокрутится`);
+    };
+    const key = (k: string, shiftKey = false) =>
+      new KeyboardEvent('keydown', { key: k, shiftKey, bubbles: true, cancelable: true });
+    step('вправо', key('ArrowRight'), [4, 0, 0]);
+    step('Shift вверх', key('ArrowUp', true), [0, -16, 0]);
+    step('+', key('+'), [0, 0, 8]);
+    step('-', key('-'), [0, 0, -8]);
+    const wheel = new globalThis.WheelEvent('wheel', {
+      deltaY: -100,
+      bubbles: true,
+      cancelable: true,
+    });
+    step('колесо', wheel, [0, 0, (points()[2] ?? 0) * 0.04]);
+    if (probe.frames.length !== 5) bad.push(`onframe вызван ${probe.frames.length} раз`);
+    return bad.join('; ');
+  });
+
+  const view = `${window.innerWidth}x${window.innerHeight}`;
+  await check('W13', `окно ${view}: поле, панель и подсказка видны без прокрутки`, async () => {
+    const bad: string[] = [];
+    // Окно просит 720x500. На macOS страница бывает ниже на заголовок окна (468): это строже.
+    if (window.innerWidth !== 720 || window.innerHeight > 500 || window.innerHeight < 464)
+      bad.push(`окно ${view}`);
+    const dialog = find('[role="dialog"]');
+    for (const phase of ['empty', 'ready'] as const) {
+      probe.show(phase, phase === 'ready' ? photo : null, phase === 'ready' ? centered(0.8) : null);
+      await settle();
+      if (dialog.scrollHeight > dialog.clientHeight)
+        bad.push(`${phase}: прокрутка ${dialog.scrollHeight} > ${dialog.clientHeight}`);
+      for (const selector of ['.field', '.panel', '.note', 'footer']) {
+        const box = find(selector).getBoundingClientRect();
+        if (
+          box.height < 32 ||
+          box.top < 0 ||
+          box.bottom > window.innerHeight ||
+          box.right > window.innerWidth
+        )
+          bad.push(`${phase}, ${selector}: ${JSON.stringify(box)}`);
+      }
+    }
+    const tops = Array.from(document.querySelectorAll('.panel > *'), (el) => {
+      const box = el.getBoundingClientRect();
+      return box.top + box.height / 2;
+    });
+    if (tops.length !== 3 || Math.max(...tops) - Math.min(...tops) > 1)
+      bad.push(`панель не в одну строку: ${tops}`);
+    return bad.join('; ');
+  });
+
+  await check('W7', 'окно прошло все состояния без ошибок рантайма', async () => {
+    const bad: string[] = [];
+    const states = [
+      ['empty', 'Перетащите фото сюда'],
+      ['reading', 'Читаем фото…'],
+      ['heic', 'Преобразуем HEIC…'],
+      ['loading', 'Загружаем фото…'],
+      ['ready', ''],
+      ['saving', ''],
+    ] as const;
+    for (const [phase, shown] of states) {
+      const staged = phase === 'ready' || phase === 'saving';
+      probe.show(phase, staged ? photo : null, staged ? centered(0.8) : null);
+      await settle();
+      if (phase === 'reading') await new Promise((done) => setTimeout(done, 300));
+      if (!find('.field').textContent?.includes(shown)) bad.push(`${phase}: нет «${shown}»`);
+      if (staged !== Boolean(document.querySelector('canvas.photo'))) bad.push(`${phase}: поле`);
+      if (!find('[role="dialog"]').contains(document.activeElement))
+        bad.push(`${phase}: фокус ушёл из окна`);
+    }
+    if (!buttonByText('Повернуть').disabled) bad.push('при сохранении поворот доступен');
+    return [...bad, ...errors].join('; ');
+  });
+}
+
 async function main(): Promise<void> {
   const setup = await invoke<Setup>('probe_setup');
   const first = setup.jpeg[0] as Sample;
@@ -197,6 +527,7 @@ async function main(): Promise<void> {
   await check('W6d', 'PNG с EXIF 6: углы и размеры верны', async () =>
     mismatch(await asFile(setup.png), UPRIGHT[6] as Corners, uprightSize(6)),
   );
+  await cropper(first);
 }
 
 main()

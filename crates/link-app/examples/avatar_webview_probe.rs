@@ -1,5 +1,5 @@
 //! Проба фазы 55.3: рисует ли webview Link выбранный файл и ответ схемы `trackly-att` на
-//! canvas под настоящей CSP из `tauri.conf.json`.
+//! canvas под настоящей CSP из `tauri.conf.json`, и работает ли там окно кадрирования.
 //!
 //! Запуск — `pnpm --dir link-ui probe:avatar` (нужен экран). Это пример, а не бинарник:
 //! в установщик не попадает. Аргументы: `<каталог страницы> <каталог данных webview>
@@ -25,7 +25,10 @@ use tauri::{State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 const TIMEOUT: Duration = Duration::from_secs(60);
 const DEV_ORIGIN: &str = "http://localhost:1421";
 /// Проверки, без которых отчёт неполон, то есть красный.
-const REQUIRED: [&str; 9] = ["W1", "W2", "W3", "W4", "W5", "W6a", "W6b", "W6c", "W6d"];
+const REQUIRED: [&str; 16] = [
+    "W1", "W2", "W3", "W4", "W5", "W6a", "W6b", "W6c", "W6d", "W7", "W8", "W9", "W10", "W11",
+    "W12", "W13",
+];
 
 /// Собранная страница пробы вместо встроенного интерфейса Link.
 struct DirAssets(PathBuf);
@@ -298,7 +301,7 @@ fn main() {
             let mut window =
                 WebviewWindowBuilder::new(app, "probe", WebviewUrl::App("index.html".into()))
                     .title("avatar webview probe")
-                    .inner_size(480.0, 320.0);
+                    .inner_size(720.0, 500.0);
             // WKWebView каталог данных не принимает, там временность даёт приватный режим.
             window = if cfg!(target_os = "macos") {
                 window.incognito(true)

@@ -1,8 +1,8 @@
 name: webview-probe
 
 # Проба показа фото (фаза 55.3): настоящий WebView2 под CSP из crates/link-app/tauri.conf.json
-# рисует на canvas выбранный файл и ответ схемы trackly-att. Локально на macOS (WKWebView) та
-# же проба: pnpm --dir link-ui probe:avatar.
+# рисует на canvas выбранный файл и ответ схемы trackly-att, там же работает окно кадрирования
+# (AvatarCropper). Локально на macOS (WKWebView) та же проба: pnpm --dir link-ui probe:avatar.
 #
 # Результат читает scripts/require-ci-run.mjs --since-paths: список paths ниже определяет,
 # после каких правок прежний зелёный запуск перестаёт считаться.
@@ -13,6 +13,9 @@ on:
     branches: [main]
     paths:
       - 'packages/link-design/src/imageDecode.ts'
+      - 'packages/link-design/src/AvatarCropper.svelte'
+      - 'packages/link-design/src/cropGeometry.ts'
+      - 'packages/link-design/src/photoIntake.ts'
       - 'link-ui/probe/**'
       - 'link-ui/scripts/probe-avatar-webview.mjs'
       - 'crates/link-app/examples/**'
