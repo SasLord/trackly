@@ -73,6 +73,7 @@
             id={isRoomLike(c.kind) ? c.id : (c.peerUserId ?? c.id)}
             size={32}
             presence={false}
+            photo={isRoomLike(c.kind) || c.peerUserId != null}
           />
           <span class="nm">{titleOf(c)}</span>
         </label>

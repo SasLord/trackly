@@ -373,6 +373,7 @@
             id={avatarId}
             size={32}
             presence={group.authorUserId != null}
+            photo={group.authorUserId != null}
           />
         {/if}
       </span>

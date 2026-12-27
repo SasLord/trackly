@@ -12,6 +12,9 @@
 //   [P3] D-10: ForwardModal, все три списка MessageInfoModal и NotifyCard - presence={false};
 //   [P4] фиктивный id (номер беседы или сообщения): ConversationRow, ConversationHeader и
 //        MessageGroup выключают кружок, когда id пользователя неизвестен;
+//   [P17] фото (Фаза 55.3, T-55.3-08): там, где id бывает номером беседы, сообщения или именем,
+//        photo= стоит дословно по таблице PHOTO;
+//   [P18] в прочих местах id - всегда id человека, photo= там не пишут;
 //   [P5] прочие места вызова кружок не выключают (D-09).
 // Поведение стора stores/presence.svelte.ts (план 06; подменные часы, заглушка ws и host.call):
 //   [P6] снимок заменяет состояние целиком, state null удаляет запись, ресинк перечитывает;
@@ -58,6 +61,15 @@ const STUBS = {
 
 /** Файлы, где выключение или условие presence разрешено; во всех прочих - запрещено. */
 const GUARDED = new Set([FWD, INFO, CARD, ROW, HEAD, GRP]);
+/** Единственные места с photo=: условие «id человека известен». */
+const PHOTO = [
+  [HEAD, 'photo={conversation.peerUserId != null}'],
+  [ROW, 'photo={conversation.peerUserId != null}'],
+  [GRP, 'photo={group.authorUserId != null}'],
+  [FWD, 'photo={isRoomLike(c.kind) || c.peerUserId != null}'],
+  [CARD, 'photo={false}'],
+];
+
 function read(rel, overrides) {
   const abs = path.join(SRC, rel);
   let src = fs.readFileSync(abs, 'utf8');
@@ -132,6 +144,21 @@ async function runCases(overrides) {
     const c = calls(read(rel, overrides));
     expect('P4', c.length === 1, `${path.basename(rel)}: вызовов ${c.length}, нужен 1`);
     expect('P4', c[0]?.includes(attr), `${path.basename(rel)}: нет ${attr}`);
+  }
+
+  for (const [rel, attr] of PHOTO) {
+    const c = calls(read(rel, overrides));
+    expect(
+      'P17',
+      c.length === 1 && c[0].includes(attr),
+      `${path.basename(rel)}: нет ${attr} - по номеру беседы найдётся чужое фото`,
+    );
+  }
+  const photoFiles = new Set(PHOTO.map(([rel]) => path.join(SRC, rel)));
+  for (const file of walk({ exts: ['.svelte'] })) {
+    if (photoFiles.has(file)) continue;
+    for (const c of calls(read(path.relative(SRC, file), overrides)))
+      expect('P18', !/\bphoto\b/.test(c), `${path.relative(UI, file)}: лишний photo=`);
   }
 
   const rowCall = calls(read(ROW, overrides))[0] ?? '';
@@ -464,6 +491,20 @@ const MUTANTS = [
     from: 'presence={group.authorUserId != null}',
     to: '',
     expect: 'P4',
+  },
+  ...PHOTO.map(([file, attr]) => ({
+    name: `${path.basename(file)}: фото по id, который не человек`,
+    file,
+    from: attr,
+    to: '',
+    expect: 'P17',
+  })),
+  {
+    name: 'панель участников выключила фото',
+    file: `${CH}/MembersPanel.svelte`,
+    from: 'id={row.userId} size={32}',
+    to: 'id={row.userId} size={32} photo={false}',
+    expect: 'P18',
   },
   {
     name: 'панель участников выключила кружок',

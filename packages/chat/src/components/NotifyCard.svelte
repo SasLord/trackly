@@ -87,6 +87,7 @@
         id={item.kind === 'added' || item.convKind === 'room' ? item.convId : item.authorName}
         size={32}
         presence={false}
+        photo={false}
       />
     {/if}
     <span class="who">{m.title}</span>
