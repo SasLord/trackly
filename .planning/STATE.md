@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-27T13:35:57.255Z"
-last_activity: 2026-12-27 -- Phase 55.2 execution started
+last_updated: "2026-12-27T14:15:57.000Z"
+last_activity: 2026-12-27 -- Completed 55.2-03-PLAN.md
 progress:
   total_phases: 14
   completed_phases: 4
   total_plans: 66
-  completed_plans: 60
+  completed_plans: 63
   percent: 29
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 55.2 (presence-typing) — EXECUTING
-Plan: 3 of 8
+Plan: 4 of 8
 Status: Executing Phase 55.2
-Last activity: 2026-12-27 -- Completed 55.2-02-PLAN.md
+Last activity: 2026-12-27 -- Completed 55.2-03-PLAN.md
 Progress: [███░░░░░░░] 29% (веха v1.6: 4 из 14 фаз)
+
+### 55.2-03 decisions (2026-12-27)
+
+- Клиенты шлют `activity` (Link: простой ОС 5 мин или блокировка; вкладка: мышь и клавиши) и отдают `ws_lost` один раз на обрыв.
+- Долг к плану 08: полная сборка link-app под Windows не проверена (ring не собирается на macOS, push исполнителю запрещён); под MSVC скомпилирован только код idle_os и screen_locked.
+- ONL-01 и ONL-04 остаются Pending (интерфейс в следующих планах).
 
 ### 55.2-02 decisions (2026-12-27)
 
