@@ -1,0 +1,64 @@
+name: webview-probe
+
+# Проба показа фото (фаза 55.3): настоящий WebView2 под CSP из crates/link-app/tauri.conf.json
+# рисует на canvas выбранный файл и ответ схемы trackly-att. Локально на macOS (WKWebView) та
+# же проба: pnpm --dir link-ui probe:avatar.
+#
+# Результат читает scripts/require-ci-run.mjs --since-paths: список paths ниже определяет,
+# после каких правок прежний зелёный запуск перестаёт считаться.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/link-design/src/imageDecode.ts'
+      - 'link-ui/probe/**'
+      - 'link-ui/scripts/probe-avatar-webview.mjs'
+      - 'crates/link-app/examples/**'
+      - 'crates/link-app/tauri.conf.json'
+      - '.github/workflows/webview-probe.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  webview2:
+    name: avatar probe (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (1.88)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.88'
+
+      - name: Cache Cargo registry + build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'pnpm'
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: pnpm install (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      # tauri::generate_context! в link-app требует существования link-ui/dist при компиляции.
+      - name: Seed link-ui/dist placeholder
+        shell: bash
+        run: |
+          mkdir -p link-ui/dist
+          [ -f link-ui/dist/index.html ] || printf '<!doctype html><title>placeholder</title>\n' > link-ui/dist/index.html
+
+      - name: Avatar probe in WebView2
+        run: pnpm --dir link-ui probe:avatar
