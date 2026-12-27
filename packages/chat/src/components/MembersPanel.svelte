@@ -75,6 +75,7 @@
             isAuthor: m.role === 'creator',
             isMe: false,
             actions: [] as MemberAction[],
+            ...(m.left ? { left: true } : {}),
           })),
         }
       : memberActions(conversation, members, meId),

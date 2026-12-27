@@ -71,4 +71,6 @@ export interface ForeignMember {
   fullName: string;
   /** `creator` — бейдж «Автор». */
   role?: string;
+  /** Вышел из комнаты «для всех»: строка погашена и в число не входит (WR-06). */
+  left?: boolean;
 }

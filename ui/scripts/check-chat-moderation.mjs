@@ -928,6 +928,17 @@ function scanForeignFeed(files, v, code) {
       const exited = [part(1, 'А', 'creator', true), part(4, 'Г', 'member', false)];
       if (fv.toForeignMembers(exited, 'everyone').length !== 2)
         bad('toForeignMembers: у «для всех» вышедший остаётся в составе (§6)');
+      // WR-06: вышедший из «для всех» помечен `left`, присутствующий - нет.
+      const marked = fv.toForeignMembers(exited, 'everyone');
+      if (marked[1]?.left !== true || 'left' in (marked[0] ?? {}))
+        bad('toForeignMembers: у «для всех» вышедший без пометки left (WR-06)');
+      const membersSrc = files.get(`${CHAT_COMP}/MembersPanel.svelte`) ?? '';
+      if (
+        !/rows: foreignMembers\.map\(\(m\) => \(\{[\s\S]*?\.\.\.\(m\.left \? \{ left: true \} : \{\}\),[\s\S]*?\}\)\)/.test(
+          membersSrc,
+        )
+      )
+        bad('MembersPanel: строки чужой ленты не получают left (WR-06)');
       const everyoneConv = fv.toConversation({
         conversation: {
           id: 9,
@@ -1738,6 +1749,28 @@ function selftest() {
         'm17-deletedat',
       ),
       /\[M17\].*deletedAtUtc/,
+    ],
+    [
+      'чужая лента: вышедший из «для всех» без пометки left',
+      mutate(
+        real,
+        FOREIGN_VIEW,
+        '...(isEveryone(kind) && !p.active ? { left: true } : {}),',
+        '',
+        'm17-foreign-left',
+      ),
+      /\[M17\].*left \(WR-06\)/,
+    ],
+    [
+      'панель участников чужой ленты теряет left',
+      mutate(
+        real,
+        `${CHAT_COMP}/MembersPanel.svelte`,
+        '            actions: [] as MemberAction[],\n            ...(m.left ? { left: true } : {}),',
+        '            actions: [] as MemberAction[],',
+        'm17-panel-left',
+      ),
+      /\[M17\].*MembersPanel.*WR-06/,
     ],
     [
       'mergeLatest дублирует первое сообщение страницы',

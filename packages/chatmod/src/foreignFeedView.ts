@@ -147,15 +147,21 @@ export function toConversation(res: ModConversationOpenResponse): ImConversation
 /**
  * Участники для панели «Участники» (только чтение); ушедшие в неё не попадают. У комнаты «для
  * всех» выход - личное состояние, а доступ остаётся (UI-SPEC §6): сервер присылает только
- * имеющих доступ, и все они в составе, включая вышедших.
+ * имеющих доступ, и все они в составе, включая вышедших. Вышедший (`active = false`) идёт с
+ * `left`, как в собственной панели (G1, WR-06).
  */
 export function toForeignMembers(
   list: readonly ModParticipantDto[],
   kind = 'room',
-): { userId: number; fullName: string; role?: string }[] {
+): { userId: number; fullName: string; role?: string; left?: boolean }[] {
   return list
     .filter((p) => isEveryone(kind) || p.active)
-    .map((p) => ({ userId: p.userId, fullName: p.name, role: p.role }));
+    .map((p) => ({
+      userId: p.userId,
+      fullName: p.name,
+      role: p.role,
+      ...(isEveryone(kind) && !p.active ? { left: true } : {}),
+    }));
 }
 
 /** «Информация о сообщении»: прочитавшие и ещё не прочитавшие из chatmod_message_info. */
