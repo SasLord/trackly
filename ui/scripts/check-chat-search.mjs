@@ -25,7 +25,7 @@
 //   [EV1] режим «everyone» (Phase 55.1, D-12, D-13): подпись, те же правила названия, что у комнаты;
 //   [EV2] matchesEveryone: таблица UI-SPEC §2.2 (fixtures: everyoneMatch);
 //   [EV3] toggleEveryone: отметка запоминает выбор людей, снятие возвращает его (D-16);
-//   [EV4-EV7] стор everyone (настоящий everyone.svelte.ts): обзор и его форма, поздний ответ не
+//   [EV4-EV8] стор everyone (настоящий everyone.svelte.ts): обзор и его форма, поздний ответ не
 //        затирает новый, возврат (im_room_return, комната в списке бесед), 404 убирает строку,
 //        иная ошибка оставляет, смена пользователя чистит стор и отменяет ответы в пути;
 //   [N2] компоненты диалога: im_open_dialog и im_room_create, подсказка про название;
@@ -283,6 +283,23 @@ async function everyoneStoreCases(bad) {
   H.resp.push({ value: { memberCount: 3, left: [{ conversationId: 'x' }] } });
   await ev.loadEveryoneOverview();
   expect('EV4', S.memberCount === null && S.left.length === 0, 'чужая форма принята');
+
+  // EV8 (WR-02): признак «входит во всех» из обзора; без признака — неизвестно (null),
+  // смена пользователя его сбрасывает.
+  reset();
+  H.resp.push({ value: { memberCount: 3, left: [], eligible: false } });
+  await ev.loadEveryoneOverview();
+  expect('EV8', S.eligible === false, `системная запись: ${S.eligible}`);
+  H.resp.push({ value: { memberCount: 3, left: [], eligible: true } });
+  await ev.loadEveryoneOverview();
+  expect('EV8', S.eligible === true, `годный: ${S.eligible}`);
+  H.resp.push(overview(3));
+  await ev.loadEveryoneOverview();
+  expect('EV8', S.eligible === null, `без признака: ${S.eligible}`);
+  H.resp.push({ value: { memberCount: 3, left: [], eligible: false } });
+  await ev.loadEveryoneOverview();
+  scoped.resetUserScoped();
+  expect('EV8', S.eligible === null, 'признак пережил смену пользователя');
 
   // EV5: поздний ответ не затирает новый.
   reset();
@@ -1020,6 +1037,20 @@ const MUTANTS = [
     from: '      drop(conversationId);\n      showChatToast',
     to: '      showChatToast',
     expect: 'EV6',
+  },
+  {
+    name: 'признак «входит во всех» не читается из обзора (WR-02)',
+    file: EVF,
+    from: "    chatEveryone.eligible = typeof eligible === 'boolean' ? eligible : null;",
+    to: '',
+    expect: 'EV8',
+  },
+  {
+    name: 'признак «входит во всех» переживает смену пользователя (WR-02)',
+    file: EVF,
+    from: '  chatEveryone.eligible = null;\n}',
+    to: '}',
+    expect: 'EV8',
   },
   {
     name: 'обзор переживает смену пользователя',

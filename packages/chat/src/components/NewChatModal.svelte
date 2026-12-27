@@ -59,7 +59,10 @@
 
   const q = $derived(normalizeQuery(query));
   const count = $derived(chatEveryone.memberCount);
-  const showAllRow = $derived(everyoneOn || matchesEveryone(query));
+  // Системной записи «все» недоступны (D-03, WR-02): строки нет, сервер всё равно откажет.
+  const showAllRow = $derived(
+    chatEveryone.eligible !== false && (everyoneOn || matchesEveryone(query)),
+  );
   const leftRows = $derived(
     everyoneOn ? [] : chatEveryone.left.filter((r) => normalizeQuery(r.title).includes(q)),
   );

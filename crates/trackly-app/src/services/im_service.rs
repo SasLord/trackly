@@ -1975,6 +1975,7 @@ impl ImService {
             Ok::<_, AppError>(ImEveryoneOverviewDto {
                 member_count: im_access::eligible_user_count_on(&tx)?,
                 left,
+                eligible: im_access::is_eligible_user_on(&tx, user_id)?,
             })
         })
         .await

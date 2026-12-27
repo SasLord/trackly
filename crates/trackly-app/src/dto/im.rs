@@ -276,6 +276,10 @@ pub struct ImEveryoneOverviewRequestDto {
 pub struct ImEveryoneOverviewDto {
     pub member_count: i64,
     pub left: Vec<ImEveryoneLeftDto>,
+    /// Вызывающий сам входит во «всех» (D-03). Системная запись десктопа - нет: ей клиент
+    /// не предлагает «Все сотрудники» и «Открыть для всех», сервер их всё равно отвергнет
+    /// (WR-02).
+    pub eligible: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

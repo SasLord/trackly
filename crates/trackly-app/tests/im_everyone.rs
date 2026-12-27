@@ -752,6 +752,35 @@ async fn everyone_room_is_created_by_any_role_with_eligible_count() {
     assert_eq!(room["memberCount"], Value::Null, "{room}");
 }
 
+/// WR-02: обзор говорит клиенту, входит ли вызывающий во «всех». Системная запись
+/// десктопа - нет, и сервер отвергает ей создание и «Открыть для всех».
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn everyone_overview_tells_whether_the_caller_is_eligible() {
+    let w = world().await;
+    let sys = system_id(&w).await;
+    let ck_sys = cookie(&w.ctx, sys, Role::Admin).await;
+    let admin = seed_user(&w.ctx, "ev_adm2", "Зайцев З.З.", "admin").await;
+    let ck_admin = cookie(&w.ctx, admin, Role::Admin).await;
+    assert_eq!(overview(&w, &w.ck_b, None).await["eligible"], json!(true));
+    assert_eq!(overview(&w, &ck_admin, None).await["eligible"], json!(true));
+    let sys_view = overview(&w, &ck_sys, None).await;
+    assert_eq!(sys_view["eligible"], json!(false), "{sys_view}");
+
+    let (st, r) = post(
+        &w.ctx,
+        "im_room_create",
+        &ck_sys,
+        json!({ "title": "Новости", "everyone": true }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{r}");
+    let room = create_conversation(&w.ctx, sys, "room", Some("Служебная"), &[w.b])
+        .await
+        .expect("комната");
+    let (st, r) = open_to_all(&w, &ck_sys, room).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{r}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn everyone_room_create_refuses_member_ids_and_bad_titles() {
     let w = world().await;

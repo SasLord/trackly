@@ -23,7 +23,7 @@
     setConversationMuted,
     upsertConversation,
   } from '../stores/conversations.svelte';
-  import { returnToRoom } from '../stores/everyone.svelte';
+  import { chatEveryone, returnToRoom } from '../stores/everyone.svelte';
   import { fetchMembers } from '../stores/membership.svelte';
   import { showChatToast } from '../toast.svelte';
   import type { ImConversation } from '../types';
@@ -68,7 +68,13 @@
   const exiting = new Set<number>();
 
   const items = $derived(
-    target ? conversationMenuItems(target.conversation, getChatHost().isAdmin?.() === true) : [],
+    target
+      ? conversationMenuItems(
+          target.conversation,
+          getChatHost().isAdmin?.() === true,
+          chatEveryone.eligible !== false,
+        )
+      : [],
   );
 
   function fail(e: unknown): void {

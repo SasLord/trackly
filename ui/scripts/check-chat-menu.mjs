@@ -54,6 +54,8 @@ const GRP = '../../packages/chat/src/components/MessageGroup.svelte';
 const CPY = '../../packages/chat/src/render/copyText.ts';
 const TOAST = '../../packages/chat/src/toast.svelte.ts';
 const CTX = '../../packages/chat/src/components/MessageContextMenu.svelte';
+const CMENU = '../../packages/chat/src/components/ConversationMenu.svelte';
+const NEWCHAT = '../../packages/chat/src/components/NewChatModal.svelte';
 
 // Узлы проводного документа для проверок копирования таблицы.
 const para = (t) => ({ type: 'paragraph', content: t === '' ? [] : [{ type: 'text', text: t }] });
@@ -283,13 +285,15 @@ async function runCases(overrides) {
   const tc = await import(pathToFileURL(POL4).href);
   tableCases(tc.tableClipboard, eq);
   for (const c of fx.items) {
-    const got = m.conversationMenuItems(c.conv, c.isAdmin === true).map((i) => {
-      const row = [i.id, i.label];
-      if (i.icon) row.push(`icon:${i.icon}`);
-      if (i.danger) row.push('danger');
-      if (i.separatorBefore) row.push('sep');
-      return row;
-    });
+    const got = m
+      .conversationMenuItems(c.conv, c.isAdmin === true, c.eligible !== false)
+      .map((i) => {
+        const row = [i.id, i.label];
+        if (i.icon) row.push(`icon:${i.icon}`);
+        if (i.danger) row.push('danger');
+        if (i.separatorBefore) row.push('sep');
+        return row;
+      });
     eq('M1', c.name, got, c.want);
   }
   for (const c of fx.successor) eq('S1', c.name, m.successorOnLeave(c.members, c.me), c.want);
@@ -384,10 +388,48 @@ async function runCases(overrides) {
     bad.push('[M6] MessageGroup не запоминает таблицу щелчка или не даёт обработчик copyTable');
   if (!/i\.id !== 'copy' && i\.id !== 'copyTable'/.test(ctxSrc))
     bad.push('[M6] MessageContextMenu отключает «Копировать таблицу» в чужой ленте без связи');
+  // M7 (WR-02): системной записи «все» недоступны — меню получает признак из обзора, окно
+  // «Новая беседа» прячет строку «Все сотрудники».
+  const patched = (rel, abs) => {
+    let src = fs.readFileSync(path.join(PKGS, abs), 'utf8');
+    for (const [from, to] of overrides[path.join(SRC, rel)] ?? []) {
+      const n = src.split(from).length - 1;
+      if (n !== 1) throw new Error(`якорь мутации встречается ${n} раз в ${abs}: ${from}`);
+      src = src.replace(from, () => to);
+    }
+    return src;
+  };
+  const cmenu = patched(CMENU, 'chat/src/components/ConversationMenu.svelte');
+  if (!/getChatHost\(\)\.isAdmin\?\.\(\) === true,\s*chatEveryone\.eligible !== false,/.test(cmenu))
+    bad.push('[M7] ConversationMenu не передаёт политике признак «входит во всех»');
+  const newchat = patched(NEWCHAT, 'chat/src/components/NewChatModal.svelte');
+  if (!/const showAllRow = \$derived\(\s*chatEveryone\.eligible !== false &&/.test(newchat))
+    bad.push('[M7] NewChatModal показывает «Все сотрудники» системной записи');
   return bad;
 }
 
 const MUTANTS = [
+  {
+    name: '«Открыть для всех» системной записи (WR-02)',
+    file: REL,
+    from: 'if (everyoneEligible && (conv.myRole',
+    to: 'if ((conv.myRole',
+    expect: 'M1',
+  },
+  {
+    name: 'ConversationMenu не передаёт признак «входит во всех» (WR-02)',
+    file: CMENU,
+    from: '          chatEveryone.eligible !== false,\n',
+    to: '',
+    expect: 'M7',
+  },
+  {
+    name: 'строка «Все сотрудники» у системной записи (WR-02)',
+    file: NEWCHAT,
+    from: '    chatEveryone.eligible !== false && (everyoneOn',
+    to: '    (everyoneOn',
+    expect: 'M7',
+  },
   {
     name: 'пункт таблицы без клика по таблице',
     file: REL3,
@@ -737,15 +779,15 @@ MUTANTS.push(
   {
     name: '«Открыть для всех» без права',
     file: REL,
-    from: "if (conv.myRole === 'creator' || isAdmin) {",
-    to: 'if (true) {',
+    from: "(conv.myRole === 'creator' || isAdmin)) {",
+    to: '(true)) {',
     expect: 'M1',
   },
   {
     name: 'Администратор не видит «Открыть для всех» (D-04)',
     file: REL,
-    from: "if (conv.myRole === 'creator' || isAdmin) {",
-    to: "if (conv.myRole === 'creator') {",
+    from: "(conv.myRole === 'creator' || isAdmin)) {",
+    to: "(conv.myRole === 'creator')) {",
     expect: 'M1',
   },
   {

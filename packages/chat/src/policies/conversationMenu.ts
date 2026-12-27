@@ -36,7 +36,15 @@ export interface MenuMember {
   left?: boolean;
 }
 
-export function conversationMenuItems(conv: MenuConv, isAdmin = false): MenuItem[] {
+/**
+ * `everyoneEligible` — сам пользователь входит во «всех» (D-03). Системной записи десктопа
+ * «Открыть для всех» не предлагается ни Автором, ни Администратором: сервер откажет (WR-02).
+ */
+export function conversationMenuItems(
+  conv: MenuConv,
+  isAdmin = false,
+  everyoneEligible = true,
+): MenuItem[] {
   const pin: MenuItem =
     conv.pinnedAtUtc != null
       ? { id: 'unpin', label: 'Открепить беседу' }
@@ -60,7 +68,7 @@ export function conversationMenuItems(conv: MenuConv, isAdmin = false): MenuItem
       items.push({ id: 'leave', label: 'Выйти из комнаты', separatorBefore: true });
       return items;
     }
-    if (conv.myRole === 'creator' || isAdmin) {
+    if (everyoneEligible && (conv.myRole === 'creator' || isAdmin)) {
       items.push({ id: 'openToAll', label: 'Открыть для всех' });
     }
     items.push({ id: 'leave', label: 'Покинуть комнату', danger: true, separatorBefore: true });

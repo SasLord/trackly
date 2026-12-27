@@ -24,6 +24,12 @@ export const chatEveryone = $state({
   left: [] as EveryoneLeft[],
   /** Комната, возврат в которую сейчас выполняется. */
   returning: null as number | null,
+  /**
+   * Входит ли сам пользователь во «всех» (D-03, WR-02). false — системная запись десктопа:
+   * строки «Все сотрудники» и пункта «Открыть для всех» у неё нет. null — неизвестно (обзор не
+   * пришёл или сервер признака не прислал): поведение прежнее, решает сервер.
+   */
+  eligible: null as boolean | null,
 });
 
 /** Вторая строка вышедшей комнаты (UI-SPEC §2.7, §8). */
@@ -44,6 +50,7 @@ function clearAll(): void {
   chatEveryone.memberCount = null;
   chatEveryone.left = [];
   chatEveryone.returning = null;
+  chatEveryone.eligible = null;
 }
 
 registerUserScopedReset(clearAll);
@@ -76,6 +83,8 @@ export async function loadEveryoneOverview(query?: string): Promise<void> {
     if (!isOverview(res)) return;
     chatEveryone.memberCount = res.memberCount;
     chatEveryone.left = [...res.left].sort((a, b) => b.lastActivityAtUtc - a.lastActivityAtUtc);
+    const eligible = (res as { eligible?: unknown }).eligible;
+    chatEveryone.eligible = typeof eligible === 'boolean' ? eligible : null;
   } catch (e) {
     if (mine === token && isUnauthorized(e)) getChatHost().onUnauthorized?.();
   }

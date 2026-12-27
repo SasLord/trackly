@@ -176,6 +176,36 @@
       "isAdmin": true
     },
     {
+      "name": "комната, Автор и Администратор вне «всех» (системная запись, WR-02)",
+      "conv": {
+        "kind": "room",
+        "myRole": "creator"
+      },
+      "isAdmin": true,
+      "eligible": false,
+      "want": [
+        ["pin", "Закрепить беседу"],
+        ["mute", "Отключить уведомления", "icon:bell-off"],
+        ["members", "Участники"],
+        ["leave", "Покинуть комнату", "danger", "sep"]
+      ]
+    },
+    {
+      "name": "комната, Администратор вне «всех» не Автор (WR-02)",
+      "conv": {
+        "kind": "room",
+        "myRole": "member"
+      },
+      "isAdmin": true,
+      "eligible": false,
+      "want": [
+        ["pin", "Закрепить беседу"],
+        ["mute", "Отключить уведомления", "icon:bell-off"],
+        ["members", "Участники"],
+        ["leave", "Покинуть комнату", "danger", "sep"]
+      ]
+    },
+    {
       "name": "архивная комната, Автор и Администратор",
       "conv": {
         "kind": "room",
