@@ -13,6 +13,7 @@
     open,
     title,
     width = 480,
+    initialFocus,
     onClose,
     children,
     footer,
@@ -20,6 +21,8 @@
     open: boolean;
     title: string;
     width?: 480 | 560;
+    /** CSS-селектор внутри окна: куда поставить фокус при открытии. Не найден - первый по порядку. */
+    initialFocus?: string;
     onClose: () => void;
     children?: Snippet;
     footer?: Snippet;
@@ -37,7 +40,8 @@
     if (!open) return;
     prevFocus = document.activeElement as HTMLElement | null;
     void tick().then(() => {
-      const first = dialogEl?.querySelector<HTMLElement>(FOCUSABLE);
+      const preferred = initialFocus ? dialogEl?.querySelector<HTMLElement>(initialFocus) : null;
+      const first = preferred ?? dialogEl?.querySelector<HTMLElement>(FOCUSABLE);
       (first ?? dialogEl)?.focus();
     });
     return () => {

@@ -95,6 +95,8 @@ export const ICONS = {
       'M10 16.5S3.5 12.6 3.5 7.9A3.2 3.2 0 0 1 10 6.5a3.2 3.2 0 0 1 6.5 1.4c0 4.7-6.5 8.6-6.5 8.6z',
     ),
   ],
+  rotate: [p('M16 10a6 6 0 1 1-1.8-4.3L16 7.5M16 3.5v4h-4')],
+  photo: [p('M3.5 4.5h13v11h-13zM3.5 13l3.5-3.5 3 3 2.5-2.5 4 4'), c(13, 7.5, 1)],
 } as const satisfies Record<string, readonly IconNode[]>;
 
 export type IconName = keyof typeof ICONS;

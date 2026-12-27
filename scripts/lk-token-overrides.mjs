@@ -40,7 +40,7 @@ export const LK_TOKEN_ADDITIONS = {
 
 // Единая шкала заголовков (G-6, Фаза 49): общая для всех направлений, в блоке «.lk-root».
 // Раньше была вписана в tokens.scss руками, и перегенерация её стирала.
-export const LK_ROOT_ADDITIONS = Object.fromEntries(
+const headings = Object.fromEntries(
   [
     [26, 32],
     [22, 28],
@@ -53,6 +53,15 @@ export const LK_ROOT_ADDITIONS = Object.fromEntries(
     [`--lk-h${i + 1}-lh`, `${lh}px`],
   ]),
 );
+
+// Кадрирование и кольцо фото (Фаза 55.3): лежат на фотографии, поэтому от темы не зависят.
+export const LK_ROOT_ADDITIONS = {
+  ...headings,
+  '--lk-crop-dim': 'rgba(0, 0, 0, 0.55)',
+  '--lk-crop-ring': '#ffffff',
+  '--lk-crop-ring-outer': 'rgba(0, 0, 0, 0.6)',
+  '--lk-avatar-ring': 'rgba(127, 127, 127, 0.35)',
+};
 
 /** Дописывает объявления в конец блока; уже существующий токен — ошибка. */
 function appendDecls(block, key, decls) {

@@ -287,4 +287,19 @@
   --tr-font-size-mono: 13px;
   --tr-font-weight-mono: 500;
   --tr-line-height-mono: 1.4;
+
+  // Avatars and photo cropping (Phase 55.3): same values as --lk-* in packages/link-design, so a
+  // person keeps one color in chat and in Trackly (D-19). Gate: ui/scripts/check-lk-avatar.mjs [A5].
+  --tr-avatar-1: #3d6aa8;
+  --tr-avatar-2: #7b4ba3;
+  --tr-avatar-3: #2b7566;
+  --tr-avatar-4: #a24e26;
+  --tr-avatar-5: #5e6b1e;
+  --tr-avatar-6: #a13a6e;
+  --tr-avatar-7: #4b58a6;
+  --tr-avatar-8: #7a5a38;
+  --tr-avatar-ring: rgba(127, 127, 127, 0.35);
+  --tr-crop-dim: rgba(0, 0, 0, 0.55);
+  --tr-crop-ring: #ffffff;
+  --tr-crop-ring-outer: rgba(0, 0, 0, 0.6);
 }

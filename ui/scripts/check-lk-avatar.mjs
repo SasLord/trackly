@@ -6,19 +6,45 @@
 //   [A2] roomLetter('  бухгалтерия') = Б, пустое -> ?;
 //   [A3] avatarColorIndex детерминирован, в 1..AVATAR_COUNT, покрывает весь диапазон;
 //   [A4] AVATAR_COUNT равен числу токенов --lk-avatar-N в tokens.scss и номера идут 1..N.
-// Структура: [S1] три варианта значка в LinkMark.svelte, умолчание 3; [S2] нет {@html}.
+//   [A5] D-19: каждый --tr-avatar-N (packages/design) равен --lk-avatar-N во всех темах Link;
+// Структура: [S1] три варианта значка в LinkMark.svelte, умолчание 3; [S2] нет {@html};
+//   [S3] LkModal: initialFocus читается до запасного первого элемента FOCUSABLE.
 // Ограничение: чистые функции и скан исходников, не рендер (проверка глазами в приложении).
 //
 // Usage: node scripts/check-lk-avatar.mjs [--selftest]
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { gateMain, installHarness, PKGS } from './_rune-harness.mjs';
+import { gateMain, installHarness, PKGS, SRC } from './_rune-harness.mjs';
+import { stripComments } from './_strip.mjs';
 import { pathToFileURL } from 'node:url';
 
 const TAG = '[check-lk-avatar]';
 const LD = path.join(PKGS, 'link-design/src');
 const REL = '../../packages/link-design/src/avatar.ts';
+const TR_TOKENS = '../../packages/design/src/styles/_tokens.scss';
+const LK_TOKENS = '../../packages/link-design/src/styles/tokens.scss';
+const MODAL = '../../packages/link-design/src/LkModal.svelte';
+
+/** Исходник без комментариев с наложенной мутацией; якорь обязан встречаться ровно раз. */
+function read(rel, overrides) {
+  const abs = path.join(SRC, rel);
+  let src = fs.readFileSync(abs, 'utf8');
+  for (const [from, to] of overrides[abs] ?? []) {
+    const n = src.split(from).length - 1;
+    if (n !== 1) throw new Error(`якорь мутации встречается ${n} раз в ${rel}: ${from}`);
+    src = src.replace(from, () => to);
+  }
+  return stripComments(src);
+}
+
+/** Значения токенов «prefix-N» по номерам: Map(N -> [значения во всех блоках]). */
+function avatarTokens(src, prefix) {
+  const out = new Map();
+  for (const m of src.matchAll(new RegExp(`${prefix}-(\\d+):\\s*([^;]+);`, 'g')))
+    out.set(Number(m[1]), [...(out.get(Number(m[1])) ?? []), m[2].trim().toLowerCase()]);
+  return out;
+}
 
 async function runCases(overrides) {
   installHarness({ stubs: {}, overrides });
@@ -72,6 +98,21 @@ async function runCases(overrides) {
   eq('A4', 'число токенов', nums.size, mod.AVATAR_COUNT);
   for (let i = 1; i <= mod.AVATAR_COUNT; i++)
     if (!nums.has(i)) bad.push(`[A4] нет токена --lk-avatar-${i}`);
+  const lk = avatarTokens(read(LK_TOKENS, overrides), '--lk-avatar');
+  const tr = avatarTokens(read(TR_TOKENS, overrides), '--tr-avatar');
+  eq('A5', 'число --tr-avatar-N', tr.size, 8);
+  for (let i = 1; i <= 8; i++) {
+    const all = [...(lk.get(i) ?? ['нет в Link']), ...(tr.get(i) ?? ['нет в Trackly'])];
+    if (new Set(all).size !== 1) bad.push(`[A5] цвет ${i} расходится: ${all.join(', ')}`);
+  }
+  const modal = read(MODAL, overrides).replace(/\s+/g, ' ');
+  if (
+    !modal.includes(
+      'const preferred = initialFocus ? dialogEl?.querySelector<HTMLElement>(initialFocus) : null; ' +
+        'const first = preferred ?? dialogEl?.querySelector<HTMLElement>(FOCUSABLE);',
+    )
+  )
+    bad.push('[S3] LkModal: initialFocus не читается до запасного FOCUSABLE');
   const mark = fs.readFileSync(path.join(LD, 'LinkMark.svelte'), 'utf8');
   if (!/variant\s*=\s*3/.test(mark)) bad.push('[S1] значок по умолчанию не 3');
   for (const n of [1, 2])
@@ -118,6 +159,20 @@ const MUTANTS = [
     from: 'export const AVATAR_COUNT = 8;',
     to: 'export const AVATAR_COUNT = 6;',
     expect: 'A4',
+  },
+  {
+    name: 'D-19: один цвет Trackly чужой',
+    file: TR_TOKENS,
+    from: '--tr-avatar-5: #5e6b1e;',
+    to: '--tr-avatar-5: #5e6b1f;',
+    expect: 'A5',
+  },
+  {
+    name: 'LkModal не читает initialFocus',
+    file: MODAL,
+    from: 'preferred ?? dialogEl',
+    to: 'dialogEl',
+    expect: 'S3',
   },
 ];
 
