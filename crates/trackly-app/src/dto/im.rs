@@ -3,6 +3,24 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Состояние присутствия пользователя (Phase 55.2, D-02).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PresenceState {
+    Online,
+    Away,
+    Offline,
+}
+
+/// Что делает собеседник в поле ввода (Phase 55.2, D-14..D-16).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TypingState {
+    Typing,
+    Sticker,
+    Stop,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImMessageDto {

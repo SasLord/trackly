@@ -43,6 +43,7 @@ pub mod place_movement_service;
 pub mod place_path_display;
 pub mod place_service;
 pub mod plural;
+pub mod presence_hub;
 pub mod printer_service;
 pub mod repair_act;
 pub mod repair_service;

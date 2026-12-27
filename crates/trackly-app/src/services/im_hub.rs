@@ -10,6 +10,8 @@ use std::sync::Mutex;
 
 use tokio::sync::broadcast;
 
+use crate::dto::im::{PresenceState, TypingState};
+
 /// Ёмкость канала одного пользователя; при переполнении подписчик получает Lagged
 /// и обязан сделать resync.
 pub const IM_CHANNEL_CAPACITY: usize = 256;
@@ -25,6 +27,20 @@ pub enum ImSignal {
     StateChanged {
         conversation_id: Option<i64>,
         scope: String,
+    },
+    /// Присутствие пользователя изменилось; `null` — кружка нет (Phase 55.2, D-12).
+    #[serde(rename = "im_presence", rename_all = "camelCase")]
+    Presence {
+        user_id: i64,
+        state: Option<PresenceState>,
+    },
+    /// Набор сообщения в беседе (Phase 55.2, D-14..D-17).
+    #[serde(rename = "im_typing", rename_all = "camelCase")]
+    Typing {
+        conversation_id: i64,
+        user_id: i64,
+        user_name: String,
+        state: TypingState,
     },
 }
 
@@ -61,6 +77,9 @@ impl ImHub {
             }
         }
     }
+
+    /// Публикация во все существующие каналы (присутствие видно всем вошедшим).
+    pub fn publish_all(&self, _signal: ImSignal) {}
 
     /// Удаляет каналы без подписчиков.
     pub fn prune(&self) {
@@ -127,6 +146,44 @@ mod tests {
             rx.try_recv(),
             Err(broadcast::error::TryRecvError::Lagged(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn publish_all_reaches_every_channel_without_creating_new() {
+        let hub = ImHub::new();
+        let mut a = hub.subscribe(1);
+        let mut b = hub.subscribe(2);
+        hub.publish_all(sig(3));
+        assert_eq!(a.try_recv().unwrap(), sig(3));
+        assert_eq!(b.try_recv().unwrap(), sig(3));
+        assert_eq!(hub.channel_count(), 2);
+    }
+
+    #[test]
+    fn presence_and_typing_serialize_exact_json() {
+        let s = serde_json::to_string(&ImSignal::Presence {
+            user_id: 5,
+            state: None,
+        })
+        .unwrap();
+        assert_eq!(s, r#"{"type":"im_presence","userId":5,"state":null}"#);
+        let s = serde_json::to_string(&ImSignal::Presence {
+            user_id: 5,
+            state: Some(PresenceState::Away),
+        })
+        .unwrap();
+        assert_eq!(s, r#"{"type":"im_presence","userId":5,"state":"away"}"#);
+        let s = serde_json::to_string(&ImSignal::Typing {
+            conversation_id: 7,
+            user_id: 5,
+            user_name: "Иванов И.И.".into(),
+            state: TypingState::Sticker,
+        })
+        .unwrap();
+        assert_eq!(
+            s,
+            r#"{"type":"im_typing","conversationId":7,"userId":5,"userName":"Иванов И.И.","state":"sticker"}"#
+        );
     }
 
     #[test]
