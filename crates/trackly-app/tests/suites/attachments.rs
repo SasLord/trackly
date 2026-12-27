@@ -27,6 +27,8 @@ mod attachments_service;
 mod attachments_unavailable_root;
 #[path = "../avatar_media.rs"]
 mod avatar_media;
+#[path = "../avatar_store.rs"]
+mod avatar_store;
 #[path = "../backup_service.rs"]
 mod backup_service;
 #[path = "../chatmod_attachments.rs"]
