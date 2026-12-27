@@ -51,6 +51,7 @@ pub mod report_service;
 pub mod request_service;
 pub mod supervisor;
 pub mod template_service;
+pub(crate) mod typing_limiter;
 
 pub use act_service::ActService;
 pub use attachment_service::AttachmentService;

@@ -6667,6 +6667,10 @@ fn employee_ui_commands() -> Vec<(&'static str, serde_json::Value)> {
             "im_transfer_author",
             json!({ "conversationId": 999999, "userId": 999998 }),
         ),
+        (
+            "im_typing",
+            json!({ "conversationId": 999999, "state": "typing" }),
+        ),
         ("link_prefs_get", json!({})),
         (
             "repairs_cancel_by_author",

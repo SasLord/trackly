@@ -23,7 +23,7 @@ use crate::dto::im::{
     ImReactRequestDto, ImReactionsSeenRequestDto, ImReactionsUnreadRequestDto,
     ImReactionsUnreadResponseDto, ImRoomCreateRequestDto, ImSearchRequestDto, ImSearchResponseDto,
     ImSendOutcomeDto, ImSendRequestDto, ImSyncRequestDto, ImSyncResponseDto,
-    ImTransferAuthorRequestDto, LinkPrefsDto, LinkPrefsSetRequestDto,
+    ImTransferAuthorRequestDto, ImTypingRequestDto, LinkPrefsDto, LinkPrefsSetRequestDto,
 };
 use crate::error_axum::AppErrorResponse;
 use crate::http::auth::session_identity;
@@ -357,6 +357,16 @@ pub async fn handler_presence_snapshot(
     Ok(Json(ctx.im.presence_snapshot(&who).await?))
 }
 
+pub async fn handler_typing(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<ImTypingRequestDto>,
+) -> Result<Json<serde_json::Value>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    ctx.im.typing(&who, p).await?;
+    Ok(Json(serde_json::json!({})))
+}
+
 pub async fn handler_im_emoji_recent_list(
     State(ctx): State<AppCtx>,
     session: Session,
@@ -452,4 +462,5 @@ pub fn router() -> Router<AppCtx> {
             "/api/v1/im_presence_snapshot",
             post(handler_presence_snapshot),
         )
+        .route("/api/v1/im_typing", post(handler_typing))
 }

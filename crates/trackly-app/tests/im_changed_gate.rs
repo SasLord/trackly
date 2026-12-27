@@ -246,6 +246,13 @@ const PUBLISH_MARKERS: &[&str] = &["hub.publish(", "self.publish_effect("];
 /// `publish_own_list` не метка: у `leave` обязательной остаётся `publish_effect`.
 const PUBLISH_HELPERS: &[&str] = &["publish_effect", "publish_own_list"];
 
+/// Эфемерные сигналы (набор, Фаза 55.2): публикуют без записи. Условия вердикта:
+/// в теле нет писателя, а получатели берутся из `recipients_on`.
+const EPHEMERAL_PUBLISHERS: &[(&str, &str)] = &[(
+    "typing",
+    "сигнал набора не пишется в БД (D-16), получатели по доступу",
+)];
+
 /// Мутирующие операции `im_ops`: вызываются только из перечисленных мест.
 const OPS_MUTATORS: &[&str] = &[
     "create_room_on",
@@ -561,7 +568,38 @@ fn replace_once(src: &str, anchor: &str, with: &str) -> String {
 
 /// Позиционная проверка `im_service.rs`; Err — список нарушений.
 fn check_changed(src: &str) -> Result<(), String> {
-    check_changed_with(src, VERDICTS)
+    check_changed_with(src, VERDICTS)?;
+    check_ephemeral(src)
+}
+
+/// Гейт E: условия [`EPHEMERAL_PUBLISHERS`] (только `im_service.rs`).
+fn check_ephemeral(src: &str) -> Result<(), String> {
+    let s = normalize(src);
+    let f = fns(&s);
+    let mut v: Vec<String> = Vec::new();
+    for (name, _) in EPHEMERAL_PUBLISHERS {
+        let Some((_, start, end)) = f.iter().find(|(n, _, _)| n == name) else {
+            v.push(format!("E: функция `{name}` не найдена"));
+            continue;
+        };
+        let body = &s[*start..*end];
+        if !PUBLISH_MARKERS.iter().any(|m| body.contains(m)) {
+            v.push(format!(
+                "E: `{name}` по вердикту публикует, но не публикует"
+            ));
+        }
+        if body.contains("writer") {
+            v.push(format!("E: `{name}` обращается к писателю"));
+        }
+        if !body.contains("im_access::recipients_on(") {
+            v.push(format!("E: `{name}` берёт получателей не из recipients_on"));
+        }
+    }
+    if v.is_empty() {
+        Ok(())
+    } else {
+        Err(v.join("\n"))
+    }
 }
 
 fn check_changed_with(src: &str, verdicts: &[(&str, bool, &str)]) -> Result<(), String> {
@@ -635,6 +673,7 @@ fn check_changed_with(src: &str, verdicts: &[(&str, bool, &str)]) -> Result<(), 
         for p in all_positions(&s, m) {
             let owner = enclosing(&f, p).unwrap_or("?");
             let allowed = PUBLISH_HELPERS.contains(&owner)
+                || EPHEMERAL_PUBLISHERS.iter().any(|(n, _)| *n == owner)
                 || verdicts.iter().any(|(n, pb, _)| *n == owner && *pb);
             if !allowed {
                 v.push(format!(
@@ -961,6 +1000,26 @@ fn insert_fn_before_reply(body: &str) -> Vec<(String, String)> {
 #[test]
 fn gate_changed_is_published_after_the_writer_await_on_real_source() {
     check_changed(&read(SERVICE)).unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn mutation_typing_with_other_recipients_or_writer_is_red() {
+    let real = read(SERVICE);
+    let anchor = "let mut recipients = im_access::recipients_on(&conn, conversation_id)?;";
+    let err = check_changed(&replace_once(
+        &real,
+        anchor,
+        "let mut recipients = im_access::eligible_user_ids_on(&conn)?;",
+    ))
+    .expect_err("гейт обязан краснеть");
+    assert!(err.contains("E: `typing` берёт получателей"), "{err}");
+    let err = check_changed(&replace_once(
+        &real,
+        anchor,
+        &format!("let _ = self.writer.clone(); {anchor}"),
+    ))
+    .expect_err("гейт обязан краснеть");
+    assert!(err.contains("E: `typing` обращается к писателю"), "{err}");
 }
 
 #[test]

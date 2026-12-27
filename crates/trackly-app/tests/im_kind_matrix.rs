@@ -54,6 +54,7 @@ enum Op {
     List,
     Sync,
     Search,
+    Typing,
     MembersAdd,
     MemberRemove,
     Leave,
@@ -107,6 +108,7 @@ const STATE_OPS: &[Op] = &[
     Op::List,
     Op::Sync,
     Op::Search,
+    Op::Typing,
 ];
 const ROSTER_OPS: &[Op] = &[
     Op::MembersAdd,
@@ -164,6 +166,7 @@ fn route(op: Op) -> &'static str {
         Op::List => "im_list",
         Op::Sync => "im_sync",
         Op::Search => "im_search",
+        Op::Typing => "im_typing",
         Op::MembersAdd => "im_members_add",
         Op::MemberRemove => "im_member_remove",
         Op::Leave => "im_leave",
@@ -268,6 +271,7 @@ fn everyone_cell(op: Op) -> Out {
         | Op::MentionNotices
         | Op::MentionNoticeHide
         | Op::DraftPut
+        | Op::Typing
         | Op::MembersList
         | Op::Leave
         | Op::Return
@@ -323,6 +327,7 @@ fn dialog_cell(op: Op) -> Out {
         | Op::MentionNotices
         | Op::MentionNoticeHide
         | Op::DraftPut
+        | Op::Typing
         | Op::MembersList => Out::Ok,
         // «@все» - только Автор комнаты и администратор.
         Op::SendMentionAll => Out::Forbidden,
@@ -367,6 +372,7 @@ fn room_cell(op: Op) -> Out {
         | Op::MentionNotices
         | Op::MentionNoticeHide
         | Op::DraftPut
+        | Op::Typing
         | Op::MembersList
         | Op::MembersAdd
         | Op::MemberRemove
@@ -407,7 +413,8 @@ fn request_cell(op: Op) -> Out {
         | Op::MentionsSeen
         | Op::MentionNotices
         | Op::MentionNoticeHide
-        | Op::DraftPut => Out::Ok,
+        | Op::DraftPut
+        | Op::Typing => Out::Ok,
         Op::Return => Out::NotFound,
         Op::DraftList => Out::Present,
         // A1/A2: допущение до Фазы 56 - упоминаний в беседе заявки нет.
@@ -465,6 +472,7 @@ fn announcement_cell(op: Op) -> Out {
         | Op::MentionNotices
         | Op::MentionNoticeHide
         | Op::DraftPut
+        | Op::Typing
         | Op::MembersList
         | Op::MembersAdd
         | Op::MemberRemove
@@ -520,6 +528,7 @@ fn outsider_cell(op: Op) -> Out {
         | Op::MentionNotices
         | Op::MentionNoticeHide
         | Op::DraftPut
+        | Op::Typing
         | Op::MembersList
         | Op::MembersAdd
         | Op::MemberRemove
@@ -812,6 +821,7 @@ fn classify(op: Op, conv: i64, peer: i64, st: StatusCode, body: &Value) -> Out {
         | Op::MentionNotices
         | Op::MentionNoticeHide
         | Op::DraftPut
+        | Op::Typing
         | Op::MembersAdd
         | Op::MemberRemove
         | Op::Leave
@@ -1030,6 +1040,7 @@ async fn cell(
         Op::Pin => json!({ "conversationId": conv, "pinned": true }),
         Op::ReactionsSeen => json!({ "conversationId": conv, "messageIds": [mid] }),
         Op::DraftPut => json!({ "conversationId": conv, "body": "заготовка" }),
+        Op::Typing => json!({ "conversationId": conv, "state": "typing" }),
         Op::DraftList | Op::List => json!({}),
         Op::ReactionsUnread => json!({ "conversationId": conv }),
         Op::Sync => json!({ "cursors": [], "conversationIds": [conv] }),

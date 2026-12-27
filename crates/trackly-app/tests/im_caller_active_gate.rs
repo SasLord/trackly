@@ -56,9 +56,10 @@ const CALLER_FNS: &[&str] = &[
     "hide",
     "mute",
     "presence_snapshot",
+    "typing",
 ];
-const TOTAL: usize = 39;
-const CHECKED: usize = 38;
+const TOTAL: usize = 40;
+const CHECKED: usize = 39;
 /// (функция, причина): освобождение действительно, только пока тело вызывает `delegate(`.
 const EXEMPT: &[(&str, &str, &str)] = &[("send", "делегирует в send_request", "send_request(")];
 

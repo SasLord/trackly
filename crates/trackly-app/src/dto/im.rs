@@ -36,6 +36,15 @@ pub enum TypingState {
     Stop,
 }
 
+/// Сигнал набора от клиента (ONL-02). Отправителя и его имени здесь нет: их
+/// берёт сервер из сессии и БД.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImTypingRequestDto {
+    pub conversation_id: i64,
+    pub state: TypingState,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImMessageDto {

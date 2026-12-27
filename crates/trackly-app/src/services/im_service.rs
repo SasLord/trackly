@@ -35,6 +35,7 @@ use trackly_infra::repos::im_sqlite::{
 
 use super::im_hub::{ImHub, ImSignal};
 use super::presence_hub::PresenceHub;
+use super::typing_limiter::TypingLimiter;
 use crate::dto::im::{
     ImConversationDto, ImDeleteRequestDto, ImDraftDto, ImDraftListResponseDto,
     ImDraftPutRequestDto, ImDraftPutResponseDto, ImEditRequestDto, ImEmojiRecentDto,
@@ -48,8 +49,8 @@ use crate::dto::im::{
     ImPresenceSnapshotDto, ImPresenceUserDto, ImReactRequestDto, ImReactionUnreadDto,
     ImReactionsSeenRequestDto, ImReactionsUnreadRequestDto, ImReactionsUnreadResponseDto,
     ImReplyToDto, ImSearchItemDto, ImSearchRequestDto, ImSearchResponseDto, ImSendOutcomeDto,
-    ImSendRequestDto, ImSyncConversationDto, ImSyncRequestDto, ImSyncResponseDto, LinkPrefsDto,
-    LinkPrefsSetRequestDto,
+    ImSendRequestDto, ImSyncConversationDto, ImSyncRequestDto, ImSyncResponseDto,
+    ImTypingRequestDto, LinkPrefsDto, LinkPrefsSetRequestDto,
 };
 
 /// Не более стольких курсоров учитывается в одном sync (T-43-04-05).
@@ -919,6 +920,8 @@ pub struct ImService {
     hub: Option<Arc<ImHub>>,
     /// `None` в фикстурах без хаба присутствия: снимок пуст.
     presence_hub: Option<Arc<PresenceHub>>,
+    /// Частота сигналов набора; общая для всех клонов сервиса.
+    typing_limiter: Arc<TypingLimiter>,
 }
 
 impl ImService {
@@ -934,6 +937,7 @@ impl ImService {
             repo: Arc::new(SqliteImRepository),
             hub: None,
             presence_hub: None,
+            typing_limiter: Arc::default(),
         }
     }
 
@@ -971,6 +975,60 @@ impl ImService {
                 .map(|(user_id, state)| ImPresenceUserDto { user_id, state })
                 .collect();
             Ok(ImPresenceSnapshotDto { users })
+        })
+        .await
+        .map_err(internal)?
+    }
+
+    /// Сигнал набора (ONL-02, ONL-04, D-16, D-17): ничего не сохраняется. Получают
+    /// все с доступом к беседе сейчас, кроме самого отправителя. Без права писать -
+    /// успех без рассылки: `Forbidden` вызвал бы у клиента тост.
+    pub async fn typing(&self, caller: &Identity, dto: ImTypingRequestDto) -> Result<(), AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let ImTypingRequestDto {
+            conversation_id,
+            state,
+        } = dto;
+        let limiter = self.typing_limiter.clone();
+        if limiter.would_drop(user_id, conversation_id, state, Instant::now()) {
+            return Ok(());
+        }
+        let readers = self.readers.clone();
+        let hub = self.hub.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = readers.acquire();
+            im_ops::require_active_caller_on(&conn, user_id)?;
+            let access = require_access_on(
+                &conn,
+                conversation_id,
+                user_id,
+                "im_conversation",
+                conversation_id,
+            )?;
+            if !limiter.admit(user_id, conversation_id, state, Instant::now()) || !access.can_write
+            {
+                return Ok(());
+            }
+            let Some(hub) = hub else {
+                return Ok(());
+            };
+            let user_name = SqliteImRepository
+                .user_name_on(&conn, user_id)?
+                .ok_or(AppError::Unauthorized)?;
+            let mut recipients = im_access::recipients_on(&conn, conversation_id)?;
+            recipients.retain(|id| *id != user_id);
+            hub.publish(
+                &recipients,
+                ImSignal::Typing {
+                    conversation_id,
+                    user_id,
+                    user_name,
+                    state,
+                },
+            );
+            Ok(())
         })
         .await
         .map_err(internal)?
