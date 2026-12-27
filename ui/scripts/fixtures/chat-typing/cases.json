@@ -1,0 +1,141 @@
+{
+  "shortName": [
+    { "name": "Иванов Иван Иванович", "want": "Иванов И." },
+    { "name": "Петров П.П.", "want": "Петров П." },
+    { "name": "Сидорова Анна", "want": "Сидорова А." },
+    { "name": "Склад", "want": "Склад" },
+    { "name": "", "want": "Участник" },
+    { "name": "   ", "want": "Участник" },
+    { "name": "  Иванов   Иван  ", "want": "Иванов И." }
+  ],
+  "typingLine": [
+    {
+      "name": "личная: собеседник набирает",
+      "isRoom": false,
+      "entries": [{ "userName": "Иванов Иван Иванович", "state": "typing" }],
+      "want": { "who": "", "verb": "печатает" }
+    },
+    {
+      "name": "личная: выбор стикера",
+      "isRoom": false,
+      "entries": [{ "userName": "Иванов Иван Иванович", "state": "sticker" }],
+      "want": { "who": "", "verb": "выбирает стикер" }
+    },
+    { "name": "личная: никто", "isRoom": false, "entries": [], "want": null },
+    {
+      "name": "комната: один",
+      "isRoom": true,
+      "entries": [{ "userName": "Иванов Иван Иванович", "state": "typing" }],
+      "want": { "who": "Иванов И.", "verb": "печатает" }
+    },
+    {
+      "name": "комната: стикер равен «печатает»",
+      "isRoom": true,
+      "entries": [{ "userName": "Иванов Иван Иванович", "state": "sticker" }],
+      "want": { "who": "Иванов И.", "verb": "печатает" }
+    },
+    {
+      "name": "комната: двое в порядке начала",
+      "isRoom": true,
+      "entries": [
+        { "userName": "Иванов Иван Иванович", "state": "typing" },
+        { "userName": "Петров П.П.", "state": "sticker" }
+      ],
+      "want": { "who": "Иванов И. и Петров П.", "verb": "печатают" }
+    },
+    {
+      "name": "комната: трое",
+      "isRoom": true,
+      "entries": [
+        { "userName": "Иванов Иван Иванович", "state": "typing" },
+        { "userName": "Петров П.П.", "state": "typing" },
+        { "userName": "Сидорова Анна", "state": "typing" }
+      ],
+      "want": { "who": "Иванов И. и ещё 2", "verb": "печатают" }
+    },
+    {
+      "name": "комната: пятеро",
+      "isRoom": true,
+      "entries": [
+        { "userName": "Иванов Иван Иванович", "state": "typing" },
+        { "userName": "Петров П.П.", "state": "typing" },
+        { "userName": "Сидорова Анна", "state": "typing" },
+        { "userName": "Склад", "state": "typing" },
+        { "userName": "", "state": "typing" }
+      ],
+      "want": { "who": "Иванов И. и ещё 4", "verb": "печатают" }
+    },
+    { "name": "комната: никто", "isRoom": true, "entries": [], "want": null }
+  ],
+  "frames": [
+    {
+      "name": "присутствие online",
+      "frame": { "type": "im_presence", "userId": 5, "state": "online" },
+      "want": { "type": "im_presence", "userId": 5, "state": "online" }
+    },
+    {
+      "name": "присутствие null",
+      "frame": { "type": "im_presence", "userId": 5, "state": null },
+      "want": { "type": "im_presence", "userId": 5, "state": null }
+    },
+    {
+      "name": "присутствие с неизвестным состоянием",
+      "frame": { "type": "im_presence", "userId": 5, "state": "busy" },
+      "want": { "type": "im_presence", "userId": 5, "state": null }
+    },
+    {
+      "name": "присутствие со строковым id",
+      "frame": { "type": "im_presence", "userId": "5", "state": "online" },
+      "want": null
+    },
+    {
+      "name": "набор",
+      "frame": {
+        "type": "im_typing",
+        "conversationId": 7,
+        "userId": 5,
+        "userName": "Иванов И.И.",
+        "state": "sticker"
+      },
+      "want": {
+        "type": "im_typing",
+        "conversationId": 7,
+        "userId": 5,
+        "userName": "Иванов И.И.",
+        "state": "sticker"
+      }
+    },
+    {
+      "name": "набор с неизвестным состоянием",
+      "frame": {
+        "type": "im_typing",
+        "conversationId": 7,
+        "userId": 5,
+        "userName": "Иванов И.И.",
+        "state": "dance"
+      },
+      "want": null
+    },
+    {
+      "name": "набор без беседы",
+      "frame": { "type": "im_typing", "userId": 5, "userName": "Иванов И.И.", "state": "typing" },
+      "want": null
+    },
+    {
+      "name": "набор без пользователя",
+      "frame": {
+        "type": "im_typing",
+        "conversationId": 7,
+        "userName": "Иванов И.И.",
+        "state": "typing"
+      },
+      "want": null
+    },
+    {
+      "name": "набор без имени",
+      "frame": { "type": "im_typing", "conversationId": 7, "userId": 5, "state": "typing" },
+      "want": null
+    },
+    { "name": "обрыв связи", "frame": { "type": "ws_lost" }, "want": { "type": "ws_lost" } }
+  ]
+}
