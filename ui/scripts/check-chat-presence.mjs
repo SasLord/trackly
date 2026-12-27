@@ -17,6 +17,8 @@
 //   [P8] DSN-05: после ws_lost 29 с кружки есть, на 30-й нет; ресинк отменяет таймер;
 //   [P9] отказ снимка глотается; после обрыва прежнее состояние не остаётся;
 //   [P10] смена пользователя и остановка очищают, ответ прежнего пользователя отбрасывается;
+//   [P15] WR-02: после отказа снимок повторяется по паузам 2/5/15 с; 404 старого сервера,
+//         обрыв и удачный снимок повтор снимают;
 //   [P14] im_presence_batch (WR-01) применяется по порядку и накатывается поверх снимка.
 // Подключение источника (план 07):
 //   [P11] Link и Trackly вызывают setPresenceSource(presenceOf) при инициализации;
@@ -265,6 +267,45 @@ async function storeCases(overrides, expect) {
   await refuse();
   see('P9', 'отказ после обрыва', [null, null]);
 
+  const fail = async () => {
+    H.waiting.shift()?.reject({ code: 'HTTP_503' });
+    await clock.flush();
+  };
+  const calledSince = (n) => H.calls.length - n;
+  resync();
+  await answer(users([5, 'online'], [6, 'online']));
+  emit({ type: 'ws_lost' });
+  resync();
+  await fail();
+  see('P15', 'отказ после обрыва', [null, null]);
+  let n = H.calls.length;
+  await clock.advance(1999);
+  expect('P15', calledSince(n) === 0, 'повтор раньше 2 с');
+  await clock.advance(1);
+  expect('P15', calledSince(n) === 1, `через 2 с повторов ${calledSince(n)}, нужен 1`);
+  await fail();
+  n = H.calls.length;
+  await clock.advance(4999);
+  expect('P15', calledSince(n) === 0, 'вторая пауза короче 5 с');
+  await clock.advance(1);
+  expect('P15', calledSince(n) === 1, 'нет второго повтора через 5 с');
+  await answer(users([5, 'away']));
+  see('P15', 'повтор вернул кружки', ['away', null]);
+  n = H.calls.length;
+  await clock.advance(60_000);
+  expect('P15', calledSince(n) === 0, 'повтор после удачного снимка');
+  resync();
+  await refuse();
+  n = H.calls.length;
+  await clock.advance(60_000);
+  expect('P15', calledSince(n) === 0, '404 старого сервера повторяется');
+  resync();
+  await fail();
+  n = H.calls.length;
+  emit({ type: 'ws_lost' });
+  await clock.advance(60_000);
+  expect('P15', calledSince(n) === 0, 'повтор после обрыва связи');
+
   resync();
   await answer(users([5, 'online']));
   resync();
@@ -436,6 +477,34 @@ const MUTANTS = [
     from: 'function onResync(): void {\n  cancelLost();',
     to: 'function onResync(): void {',
     expect: 'P8',
+  },
+  {
+    name: 'снимок после отказа не повторяется',
+    file: STORE,
+    from: 'if (users === null && retry) {',
+    to: 'if (users === null && retry && false) {',
+    expect: 'P15',
+  },
+  {
+    name: 'пауза повтора не растёт',
+    file: STORE,
+    from: 'const delay = SNAPSHOT_RETRY_MS[Math.min(retryAttempt, SNAPSHOT_RETRY_MS.length - 1)];',
+    to: 'const delay = SNAPSHOT_RETRY_MS[0];',
+    expect: 'P15',
+  },
+  {
+    name: '404 старого сервера повторяется',
+    file: STORE,
+    from: 'retry = !isMissingRoute(e);',
+    to: 'retry = true;',
+    expect: 'P15',
+  },
+  {
+    name: 'обрыв не снимает повтор',
+    file: STORE,
+    from: 'buffer = null;\n  cancelRetry();\n  retryAttempt = 0;',
+    to: 'buffer = null;',
+    expect: 'P15',
   },
   {
     name: 'ответ прежнего пользователя применяется',

@@ -16,6 +16,11 @@ import {
 
 /** Столько кружки живут после обрыва своего соединения. */
 export const PRESENCE_LOST_GRACE_MS = 30_000;
+/**
+ * Паузы повтора снимка после отказа (WR-02): ресинк бывает только после обрыва или Lagged,
+ * без повтора кружки не вернулись бы при живой связи. Дальше последней паузы не растёт.
+ */
+export const SNAPSHOT_RETRY_MS = [2000, 5000, 15_000];
 
 export const chatPresence = $state({
   byUser: {} as Record<number, PresenceState>,
@@ -30,6 +35,9 @@ let buffer: ImPresenceFrame[] | null = null;
 let lostTimer: ReturnType<typeof setTimeout> | null = null;
 /** Связь обрывалась, а нового снимка ещё не было. */
 let stale = false;
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+/** Отказов подряд: индекс паузы в SNAPSHOT_RETRY_MS. */
+let retryAttempt = 0;
 
 export function presenceOf(userId: number): PresenceState | null {
   return chatPresence.byUser[userId] ?? null;
@@ -45,31 +53,58 @@ function cancelLost(): void {
   lostTimer = null;
 }
 
+function cancelRetry(): void {
+  if (retryTimer !== null) clearTimeout(retryTimer);
+  retryTimer = null;
+}
+
 function clearState(): void {
   token += 1;
   buffer = null;
   stale = false;
   cancelLost();
+  cancelRetry();
+  retryAttempt = 0;
   chatPresence.byUser = {};
 }
 
 registerUserScopedReset(clearState);
 
-/** Заменяет состояние снимком; отказ (в том числе 404 старого сервера) глотается. */
+/** Отсутствие маршрута у старого сервера: повтор бесполезен, ждём ресинка. */
+function isMissingRoute(e: unknown): boolean {
+  const code = (e as { code?: unknown } | null)?.code;
+  return code === 'HTTP_404' || code === 'NOT_FOUND';
+}
+
+/**
+ * Заменяет состояние снимком; отказ глотается. Повтор - по паузам SNAPSHOT_RETRY_MS (WR-02),
+ * кроме 404 старого сервера; новый снимок, обрыв и остановка отменяют повтор.
+ */
 async function loadSnapshot(): Promise<void> {
+  cancelRetry();
   const mine = ++token;
   const pending: ImPresenceFrame[] = [];
   buffer = pending;
   let users: Array<{ userId?: unknown; state?: unknown } | null> | null = null;
+  let retry = true;
   try {
     const res = await getChatHost().call('im_presence_snapshot', {});
     const raw = (res as { users?: unknown } | null)?.users;
     if (Array.isArray(raw)) users = raw;
-  } catch {
-    // Молча: повтор по следующему ресинку.
+  } catch (e) {
+    retry = !isMissingRoute(e);
   }
   if (mine !== token) return;
   buffer = null;
+  if (users === null && retry) {
+    const delay = SNAPSHOT_RETRY_MS[Math.min(retryAttempt, SNAPSHOT_RETRY_MS.length - 1)];
+    retryAttempt += 1;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      void loadSnapshot();
+    }, delay);
+  }
+  if (users !== null) retryAttempt = 0;
   // Без снимка прежнее состояние годится, только если связь не обрывалась.
   if (users === null && !stale) return;
   const next: Record<number, PresenceState> = {};
@@ -100,9 +135,11 @@ function onFrame(frame: ImFrame): void {
   }
   if (frame.type !== 'ws_lost') return;
   stale = true;
-  // Снимок, начатый до обрыва, уже не годится.
+  // Снимок, начатый до обрыва, уже не годится; повтор ждёт ресинка после переподключения.
   token += 1;
   buffer = null;
+  cancelRetry();
+  retryAttempt = 0;
   if (lostTimer !== null) return;
   lostTimer = setTimeout(() => {
     lostTimer = null;
