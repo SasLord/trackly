@@ -117,6 +117,8 @@ mod im_system_admin_dialog;
 mod im_system_messages;
 #[path = "../im_text_hygiene.rs"]
 mod im_text_hygiene;
+#[path = "../im_typing.rs"]
+mod im_typing;
 #[path = "../im_unread.rs"]
 mod im_unread;
 #[path = "../im_user_disable.rs"]
