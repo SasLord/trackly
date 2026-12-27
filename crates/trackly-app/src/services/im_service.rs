@@ -2596,6 +2596,15 @@ impl ImService {
                 if !access.conv.kind.allows_personal_pin() {
                     return Err(AppError::Forbidden);
                 }
+                // WR-04: выход из комнаты «для всех» её открепляет (`leave_everyone_on`),
+                // иначе невидимая беседа занимала бы место из PINS_MAX. Закрепить её снова
+                // можно только после возврата; открепить - всегда.
+                if pinned
+                    && matches!(access.conv.kind, ConversationKind::Everyone)
+                    && access.member.hidden_at_utc.is_some()
+                {
+                    return Err(validation("conversationId", "Вы вышли из этой комнаты"));
+                }
                 if pinned {
                     if !repo.is_pinned_on(&tx, user_id, conversation_id)?
                         && repo.pin_count_on(&tx, user_id)? >= PINS_MAX

@@ -929,6 +929,34 @@ async fn everyone_exit_removes_room_and_silences_it() {
     assert_eq!(st, StatusCode::NOT_FOUND, "{r}");
 }
 
+/// WR-04: вышедший не закрепляет комнату «для всех» (невидимая беседа заняла бы место
+/// из PINS_MAX); открепить можно, после возврата закрепление снова работает.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn everyone_exited_member_cannot_pin_until_return() {
+    let w = world().await;
+    leave(&w, &w.ck_b).await;
+    let pin_body = json!({ "conversationId": w.conv, "pinned": true });
+    let (st, r) = post(&w.ctx, "im_pin", &w.ck_b, pin_body.clone()).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{r}");
+    assert!(
+        r.to_string().contains("Вы вышли из этой комнаты"),
+        "ожидался JSON с отказом: {r}"
+    );
+    assert_eq!(count(&w, PINS, w.conv, w.b).await, 0);
+    let unpin = json!({ "conversationId": w.conv, "pinned": false });
+    assert_eq!(
+        ok(&w, "im_pin", &w.ck_b, unpin).await["pinnedCount"],
+        json!(0)
+    );
+
+    come_back(&w, &w.ck_b).await;
+    assert_eq!(
+        ok(&w, "im_pin", &w.ck_b, pin_body).await["pinnedCount"],
+        json!(1)
+    );
+    assert_eq!(count(&w, PINS, w.conv, w.b).await, 1);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn everyone_return_restores_history_with_zero_counters() {
     let w = world().await;
