@@ -2017,27 +2017,33 @@ impl ImService {
         let Some(user_id) = caller.user_id else {
             return Err(AppError::Forbidden);
         };
-        let (dto, changed) = self
+        let repo = self.repo.clone();
+        let (dto, others) = self
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
                 im_ops::require_active_caller_on(&tx, user_id)?;
                 let changed = im_ops::return_to_room_on(&tx, user_id, conversation_id)?;
                 let dto = conversation_dto_on(&tx, user_id, conversation_id)?;
+                // Остальным: вернувшийся снова виден в составе (D-05).
+                let others = if changed {
+                    let mut recipients = im_access::recipients_on(&tx, conversation_id)?;
+                    recipients.retain(|&id| id != user_id);
+                    Some(ImEffect {
+                        conversation_id,
+                        rev: repo.last_seq_on(&tx, conversation_id)?,
+                        recipients,
+                    })
+                } else {
+                    None
+                };
                 tx.commit().map_err(map_rusqlite)?;
-                Ok((dto, changed))
+                Ok((dto, others))
             })
             .await?;
-        if changed {
-            if let Some(hub) = &self.hub {
-                hub.publish(
-                    &[user_id],
-                    ImSignal::StateChanged {
-                        conversation_id: Some(conversation_id),
-                        scope: "list".to_string(),
-                    },
-                );
-            }
+        if let Some(effect) = others {
+            self.publish_effect(&effect);
+            self.publish_own_list(user_id, conversation_id);
         }
         Ok(dto)
     }
@@ -2191,6 +2197,7 @@ impl ImService {
                     full_name: r.full_name,
                     role: r.role,
                     joined_at_utc: r.joined_at_utc,
+                    left: r.left,
                 })
                 .collect())
         })

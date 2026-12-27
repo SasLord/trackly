@@ -333,6 +333,9 @@ pub struct ImMemberDto {
     /// «для всех».
     #[serde(default)]
     pub is_successor: bool,
+    /// Вышел из комнаты «для всех»: в составе виден, но не присутствует.
+    #[serde(default)]
+    pub left: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

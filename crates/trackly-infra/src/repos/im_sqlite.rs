@@ -50,6 +50,9 @@ pub struct ImMemberListRow {
     pub full_name: String,
     pub role: String,
     pub joined_at_utc: i64,
+    /// Вышел из комнаты «для всех» (там выход - это `hidden_at_utc`); у остальных
+    /// видов всегда false: скрытие комнаты - «Убрать из списка», а не выход.
+    pub left: bool,
 }
 
 /// Ревизия-снимок сообщения (D-13).
@@ -535,7 +538,7 @@ impl SqliteImRepository {
         Ok(())
     }
 
-    /// Действующие участники комнаты с именами.
+    /// Действующие участники комнаты с именами; вышедшие из «для всех» - с `left`.
     pub fn member_list_on(
         &self,
         conn: &Connection,
@@ -543,7 +546,9 @@ impl SqliteImRepository {
     ) -> Result<Vec<ImMemberListRow>, AppError> {
         let mut st = conn
             .prepare(&format!(
-                "SELECT m.user_id, u.full_name, m.role, m.joined_at_utc \
+                "SELECT m.user_id, u.full_name, m.role, m.joined_at_utc, \
+                 m.hidden_at_utc IS NOT NULL AND EXISTS (SELECT 1 FROM im_conversations c \
+                 WHERE c.id = m.conversation_id AND c.kind = 'everyone') \
                  FROM im_members m JOIN users u ON u.id = m.user_id \
                  WHERE m.conversation_id = ?1 AND m.left_at_utc IS NULL AND {} \
                  ORDER BY m.joined_at_utc, m.user_id",
@@ -557,6 +562,7 @@ impl SqliteImRepository {
                     full_name: r.get(1)?,
                     role: r.get(2)?,
                     joined_at_utc: r.get(3)?,
+                    left: r.get(4)?,
                 })
             })
             .map_err(map_rusqlite)?;
