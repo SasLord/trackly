@@ -19,8 +19,8 @@ mod attachments_support;
 mod im_support;
 use im_support::http::{app, post, set_joined};
 use im_support::{
-    build_ctx, cookie, create_conversation, create_request_conversation, drain, ident,
-    seed_everyone, seed_room, seed_user, system_messages,
+    build_ctx, cookie, count_messages, create_conversation, create_request_conversation, drain,
+    ident, seed_everyone, seed_room, seed_user, system_messages,
 };
 
 struct World {
@@ -1129,20 +1129,14 @@ async fn everyone_blocked_exited_user_stays_exited() {
     assert_eq!(state(&w, w.conv, w.b).await, before);
 }
 
-/// 55.1-15 (G2): вышедший и негодная учётная запись - отсутствующие; годный без
-/// строки личного состояния - присутствующий.
+/// 55.1-15 (G2): вышедший - отсутствующий; годный без строки личного состояния -
+/// присутствующий. Негодные учётные записи отсутствующими не бывают (WR-01, тест ниже).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn everyone_absent_mentions_are_remembered_and_not_delivered() {
     let w = world().await;
     leave(&w, &w.ck_b).await;
-    let system = system_id(&w).await;
-    let blocked = seed_user(&w.ctx, "ev_x", "Козлов К.К.", "employee").await;
-    block(&w, blocked).await;
     sql(&w, "DELETE FROM im_members WHERE user_id = ?1", w.c).await;
-    let content: Vec<Value> = [w.b, system, blocked, w.c]
-        .iter()
-        .map(|id| mention_of(*id))
-        .collect();
+    let content: Vec<Value> = [w.b, w.c].iter().map(|id| mention_of(*id)).collect();
     let doc = json!({"v": 1, "doc": {"type": "doc", "content": [
         {"type": "paragraph", "content": content}]}})
     .to_string();
@@ -1151,9 +1145,7 @@ async fn everyone_absent_mentions_are_remembered_and_not_delivered() {
         .as_i64()
         .expect("id");
 
-    let mut absent = vec![w.b, system, blocked];
-    absent.sort_unstable();
-    assert_eq!(targets(&w, "im_mention_absent", mid), absent);
+    assert_eq!(targets(&w, "im_mention_absent", mid), vec![w.b]);
     assert_eq!(targets(&w, "im_mentions", mid), vec![w.c]);
 
     come_back(&w, &w.ck_b).await;
@@ -1173,6 +1165,77 @@ fn targets(w: &World, table: &str, message_id: i64) -> Vec<i64> {
         .expect("query")
         .collect::<Result<Vec<i64>, _>>()
         .expect("rows")
+}
+
+/// WR-01: упоминание удалённой, отключённой и системной учётной записи отвечает так
+/// же, как несуществующий id: тот же статус, тот же JSON, без сообщения и пометки, без
+/// ФИО в ответе. И в комнате «для всех», и в обычной комнате.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mention_of_ineligible_account_is_answered_like_a_missing_id() {
+    let w = world().await;
+    let room = seed_room(&w.ctx, w.a, "Обычная", &[w.b]).await;
+    let deleted = seed_user(&w.ctx, "ev_del", "Козлов К.К.", "employee").await;
+    sql(
+        &w,
+        "UPDATE users SET deleted_at_utc = 1700000000 WHERE id = ?1",
+        deleted,
+    )
+    .await;
+    let disabled = seed_user(&w.ctx, "ev_off", "Орлов О.О.", "employee").await;
+    block(&w, disabled).await;
+    let system = system_id(&w).await;
+    let system_name: String = w
+        .ctx
+        .readers
+        .acquire()
+        .query_row("SELECT full_name FROM users WHERE id = ?1", [system], |r| {
+            r.get(0)
+        })
+        .expect("ФИО системной");
+
+    for conv in [w.conv, room] {
+        let before = count_messages(&w.ctx, conv).await;
+        let mut answers = Vec::new();
+        for (i, id) in [999_999, deleted, disabled, system].iter().enumerate() {
+            let doc = json!({"v": 1, "doc": {"type": "doc", "content": [
+                {"type": "paragraph", "content": [mention_of(w.b), mention_of(*id)]}]}})
+            .to_string();
+            let body = json!({
+                "conversationId": conv, "clientMsgId": format!("wr01-{conv}-{i}"), "doc": doc
+            });
+            let (st, r) = post(&w.ctx, "im_send", &w.ck_a, body).await;
+            assert_eq!(st, StatusCode::BAD_REQUEST, "{r}");
+            let text = r.to_string();
+            for name in ["Козлов К.К.", "Орлов О.О.", system_name.as_str()] {
+                assert!(!text.contains(name), "ФИО в ответе: {text}");
+            }
+            answers.push(r);
+        }
+        assert!(
+            answers.iter().all(|a| *a == answers[0]),
+            "ответы различаются: {answers:?}"
+        );
+        assert!(
+            answers[0]
+                .to_string()
+                .contains("упомянут неизвестный пользователь"),
+            "{}",
+            answers[0]
+        );
+        assert_eq!(
+            count_messages(&w.ctx, conv).await,
+            before,
+            "сообщение не создано"
+        );
+        let notices = ok(
+            &w,
+            "im_mention_notices",
+            &w.ck_a,
+            json!({ "conversationId": conv }),
+        )
+        .await;
+        assert_eq!(notices["notices"], json!([]), "{notices}");
+    }
 }
 
 // ---------------------------------------------------------------------------
