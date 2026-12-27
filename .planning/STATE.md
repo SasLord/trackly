@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-27T01:00:00.000Z"
-last_activity: "2026-12-27 - 55.1-09: выход, возврат и «Открыть для всех» в чате"
+last_updated: "2026-12-27T03:00:00.000Z"
+last_activity: "2026-12-27 - 55.1-11: UAT раунд 1 12/12, открыты G1 и G2"
 progress:
   total_phases: 14
   completed_phases: 3
   total_plans: 52
-  completed_plans: 51
+  completed_plans: 52
   percent: 21
 ---
 
@@ -25,10 +25,15 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 55.1 (room-for-everyone) — EXECUTING
-Plan: 11 of 12 (выполнены 01, 02, 03, 04, 05, 06, 07, 08, 09, 10, 12)
-Status: Ready to execute
-Last activity: 2026-12-27 - 55.1-09: выход, возврат и «Открыть для всех» в чате
+Plan: 12 of 12 (выполнены все; открыты пробелы G1, G2)
+Status: Gap closure - нужны gap-планы по G1 и G2
+Last activity: 2026-12-27 - 55.1-11: UAT раунд 1 12/12, открыты G1 и G2
 Progress: [██░░░░░░░░] 21% (веха v1.6: 3 из 14 фаз)
+
+### 55.1-11 decisions (2026-12-27)
+
+- Гейты 4627/0; UAT раунд 1 (Trackly 1.6.0-phase55.1 + Link 0.0.16) 12/12 pass; открыты G1 и G2 (major), решения по ним в 55.1-HUMAN-UAT.
+- ROOM-02 и ROOM-04 остаются Pending до закрытия пробелов.
 
 ### 55.1-09 decisions (2026-12-27)
 
