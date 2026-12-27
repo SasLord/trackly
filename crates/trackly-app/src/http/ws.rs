@@ -92,7 +92,7 @@ use crate::http::auth::{session_epoch, session_identity};
 use crate::server::ServerShutdown;
 use crate::services::auth::AuthService;
 use crate::services::im_hub::{ImHub, ImSignal};
-use crate::services::presence_hub::PresenceGuard;
+use crate::services::presence_hub::PresenceHub;
 use trackly_core::auth::{Identity, Role};
 use trackly_core::error::AppError;
 
@@ -239,10 +239,17 @@ pub async fn ws_handler(
         link.notify_device_change();
     }
     ws.on_upgrade(move |socket| async move {
-        // D-01: пользователь «в сети», пока жив этот сокет. user_id — только из сессии.
-        let guard = identity.user_id.map(|uid| presence_hub.connect(uid));
         handle_ws_socket(
-            socket, identity, rx, im_rx, im_hub, guard, shutdown, link_reg, access, timings,
+            socket,
+            identity,
+            rx,
+            im_rx,
+            im_hub,
+            presence_hub,
+            shutdown,
+            link_reg,
+            access,
+            timings,
         )
         .await;
         if let Some(link) = presence {
@@ -328,26 +335,26 @@ async fn handle_ws_socket(
     rx: broadcast::Receiver<WsEvent>,
     im_rx: Option<broadcast::Receiver<ImSignal>>,
     im_hub: Arc<ImHub>,
-    presence: Option<PresenceGuard>,
+    presence_hub: Arc<PresenceHub>,
     shutdown: Option<CancellationToken>,
     link_reg: Option<LinkRegistration>,
     access: Option<AccessCheck>,
     timings: WsTimings,
 ) {
+    // Соединение присутствия живёт внутри ws_loop и снимается при выходе из него, до
+    // чистки каналов; отсчёт паузы до offline начинается там.
     ws_loop(
         socket,
         identity,
         rx,
         im_rx,
-        presence.as_ref(),
+        &presence_hub,
         shutdown,
         link_reg,
         access,
         timings,
     )
     .await;
-    // Соединение снимается до чистки каналов; отсчёт паузы до offline начинается здесь.
-    drop(presence);
     // Подписка IM снимается при любом выходе; пустые каналы чистятся.
     im_hub.prune();
 }
@@ -358,7 +365,7 @@ async fn ws_loop(
     mut identity: Identity,
     mut rx: broadcast::Receiver<WsEvent>,
     mut im_rx: Option<broadcast::Receiver<ImSignal>>,
-    presence: Option<&PresenceGuard>,
+    presence_hub: &Arc<PresenceHub>,
     shutdown: Option<CancellationToken>,
     link_reg: Option<LinkRegistration>,
     access: Option<AccessCheck>,
@@ -381,6 +388,17 @@ async fn ws_loop(
     // без `start_server`), подставляем вечно-pending ветвь, чтобы поведение
     // осталось прежним, а не «мгновенно закрыть сокет».
     let shutdown = shutdown.unwrap_or_default();
+
+    // IN-02 ревью 55.2: допуск проверяется ДО регистрации присутствия, иначе сокет
+    // отозванной сессии успевает сделать человека «в сети» на паузу до offline.
+    // Регистрация идёт до hello: к приходу hello соединение уже учтено.
+    if !still_allowed(access.as_ref(), &mut identity).await {
+        send_revoked_close(&mut socket, is_link).await;
+        return;
+    }
+    // D-01: пользователь «в сети», пока жив этот сокет. user_id — только из сессии.
+    let presence_guard = identity.user_id.map(|uid| presence_hub.connect(uid));
+    let presence = presence_guard.as_ref();
 
     let hello = serde_json::json!({
         "type": "hello",

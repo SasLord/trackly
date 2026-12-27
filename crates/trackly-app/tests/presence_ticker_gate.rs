@@ -114,3 +114,52 @@ fn every_server_launch_starts_presence_ticker() {
         );
     }
 }
+
+/// Тело функции `name` (от `fn name(` до следующего `fn ` верхнего уровня или конца).
+fn fn_body<'a>(code: &'a str, name: &str) -> &'a str {
+    let start = code
+        .find(&format!("fn {name}("))
+        .unwrap_or_else(|| panic!("нет fn {name}"));
+    let rest = &code[start + 3..];
+    let end = rest
+        .find("\nasync fn ")
+        .or_else(|| rest.find("\nfn "))
+        .unwrap_or(rest.len());
+    &rest[..end]
+}
+
+/// IN-02 ревью 55.2: соединение регистрируется в `PresenceHub` только в `ws_loop`,
+/// ПОСЛЕ первой проверки допуска с выходом при отказе и ДО hello и цикла. Гейт по
+/// порядку позиций, а не по числу вызовов: перенос регистрации выше проверки краснит его.
+#[test]
+fn ws_presence_registers_after_first_access_check() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/http/ws.rs");
+    let code = code_of(&std::fs::read_to_string(path).expect("read ws.rs"));
+    const CONNECT: &str = "presence_hub.connect(";
+    let all = calls(&code, CONNECT);
+    assert_eq!(all.len(), 1, "{CONNECT}: вызовов {}, нужен один", all.len());
+    assert_eq!(
+        enclosing_fn(&code, all[0]),
+        "ws_loop",
+        "{CONNECT} вне ws_loop"
+    );
+
+    let body = fn_body(&code, "ws_loop");
+    let pos = |needle: &str| {
+        body.find(needle)
+            .unwrap_or_else(|| panic!("в ws_loop нет «{needle}»"))
+    };
+    let check = pos("if !still_allowed(access.as_ref(), &mut identity).await {");
+    let reject = pos("send_revoked_close(&mut socket, is_link).await;\n        return;\n    }");
+    let connect = pos(CONNECT);
+    let hello = pos("send_text(&mut socket, &hello.to_string())");
+    let lp = pos("\n    loop {");
+    assert!(
+        check < reject && reject < connect,
+        "регистрация присутствия раньше проверки допуска или без выхода при отказе"
+    );
+    assert!(
+        connect < hello && hello < lp,
+        "регистрация после hello или в цикле"
+    );
+}
