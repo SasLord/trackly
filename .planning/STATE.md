@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-27T21:34:04Z"
-last_activity: 2026-12-28 -- 55.3-01 выполнен: фото рисуется в WKWebView и WebView2 без правки CSP
+last_updated: "2026-12-27T22:15:30Z"
+last_activity: 2026-12-28 -- 55.3-02 выполнен: серверный конвейер аватарки и общая фикстура кадра
 progress:
   total_phases: 14
   completed_phases: 5
   total_plans: 83
-  completed_plans: 67
+  completed_plans: 68
   percent: 36
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 55.3 (user-avatars) — EXECUTING
-Plan: 2 of 17
+Plan: 3 of 17
 Status: Executing Phase 55.3
-Last activity: 2026-12-28 -- 55.3-01 выполнен: фото рисуется в WKWebView и WebView2 без правки CSP
+Last activity: 2026-12-28 -- 55.3-02 выполнен: серверный конвейер аватарки и общая фикстура кадра
 Progress: [████░░░░░░] 36% (веха v1.6: 5 из 14 фаз)
+
+### 55.3-02 decisions (2026-12-28)
+
+- `crop_rect` принимает размеры уже повёрнутого фото; клиентский `cropRectPx` обязан делать так же, сверка по `avatar-crop-golden.json`.
+- Ориентация WebP на сервере применяется; блок EXIF с префиксом `Exif\0\0` не поворачивает фото, как и в клиенте.
+- Ветка HEIC локально не собиралась (нет libheif); AVA-01 и AVA-03 остаются Pending.
 
 ### 55.3-01 decisions (2026-12-28)
 
