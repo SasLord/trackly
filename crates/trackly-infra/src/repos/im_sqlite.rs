@@ -2205,12 +2205,16 @@ impl SqliteImRepository {
             .map_err(map_rusqlite)?;
         // Комната «для всех»: число участников - все годные, а не строки состояния.
         let eligible = eligible_user_count_on(conn)?;
+        // WR-05: у «для всех» роль без преемника остаётся за вышедшим или негодным Автором
+        // (план 06, A2), но управлять он не может - для модерации это «нет Автора».
         let mut st = conn
             .prepare(&format!(
                 "SELECT c.id, COALESCE(c.title, ''), c.archived_at_utc IS NOT NULL, \
                         (SELECT u.full_name FROM im_members m JOIN users u ON u.id = m.user_id \
                           WHERE m.conversation_id = c.id AND m.role = 'creator' \
-                            AND m.left_at_utc IS NULL), \
+                            AND m.left_at_utc IS NULL \
+                            AND (c.kind <> 'everyone' OR (m.hidden_at_utc IS NULL \
+                                 AND m.user_id IN (SELECT id FROM users WHERE {ELIGIBLE_SQL})))), \
                         (SELECT COUNT(*) FROM im_members m JOIN users u ON u.id = m.user_id \
                           WHERE m.conversation_id = c.id AND m.left_at_utc IS NULL \
                             AND u.is_system = 0), \

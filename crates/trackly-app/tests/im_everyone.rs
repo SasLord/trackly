@@ -1384,6 +1384,48 @@ async fn everyone_author_without_candidates_keeps_the_role() {
     assert_eq!(back["myRole"], json!("creator"), "{back}");
 }
 
+/// Строка комнаты в `chatmod_rooms_list` администратора.
+async fn mod_room(w: &World, ck: &str) -> Value {
+    let rooms = ok(w, "chatmod_rooms_list", ck, json!({})).await;
+    rooms["rows"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .find(|r| r["conversationId"] == json!(w.conv))
+        .cloned()
+        .unwrap_or_else(|| panic!("нет в комнатах: {rooms}"))
+}
+
+/// WR-05: роль без преемника остаётся за вышедшим или заблокированным Автором (план 06),
+/// но модерация видит комнату без действующего Автора; после возврата - снова с Автором.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn everyone_exited_or_blocked_author_is_no_author_for_moderation() {
+    let w = world().await;
+    let admin = seed_user(&w.ctx, "ev_adm5", "Зайцев З.З.", "admin").await;
+    let ck = cookie(&w.ctx, admin, Role::Admin).await;
+    exit_room(&w, w.b).await;
+    exit_room(&w, w.c).await;
+    exit_room(&w, admin).await;
+    assert_eq!(mod_room(&w, &ck).await["noAuthor"], json!(false));
+
+    leave(&w, &w.ck_a).await;
+    assert_eq!(author_of(&w), w.a, "роль остаётся за вышедшим");
+    let room = mod_room(&w, &ck).await;
+    assert_eq!(room["noAuthor"], json!(true), "{room}");
+    assert_eq!(room["authorName"], Value::Null, "{room}");
+
+    come_back(&w, &w.ck_a).await;
+    let room = mod_room(&w, &ck).await;
+    assert_eq!(room["noAuthor"], json!(false), "{room}");
+    assert_eq!(room["authorName"], json!("Иванов И.И."), "{room}");
+
+    block(&w, w.a).await;
+    assert_eq!(author_of(&w), w.a);
+    let room = mod_room(&w, &ck).await;
+    assert_eq!(room["noAuthor"], json!(true), "{room}");
+    assert_eq!(room["authorName"], Value::Null, "{room}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn everyone_disabled_or_deleted_author_hands_the_role_without_freezing() {
     for delete in [false, true] {
