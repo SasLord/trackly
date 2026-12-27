@@ -736,6 +736,22 @@ pub fn open_room_to_all_on(
     effect_on(conn, conv)
 }
 
+/// Действующие участники беседы, не входящие во «всех» (D-03): системная, отключённые и
+/// удалённые учётные записи. Звать ДО «Открыть для всех»: после смены вида
+/// `recipients_on` их уже не вернёт, а комната у них в кэше осталась (WR-03).
+pub fn ineligible_member_ids_on(conn: &Connection, conv: i64) -> Result<Vec<i64>, AppError> {
+    let mut st = conn
+        .prepare(&format!(
+            "SELECT user_id FROM im_members WHERE conversation_id = ?1 \
+             AND left_at_utc IS NULL \
+             AND user_id NOT IN (SELECT id FROM users WHERE {ELIGIBLE_SQL}) \
+             ORDER BY user_id"
+        ))
+        .map_err(map_rusqlite)?;
+    let rows = st.query_map([conv], |r| r.get(0)).map_err(map_rusqlite)?;
+    rows.collect::<Result<Vec<i64>, _>>().map_err(map_rusqlite)
+}
+
 /// То же из модерации: участие не нужно, права проверил сервис (`ModerateChat`).
 pub fn open_room_to_all_as_admin_on(
     conn: &Connection,

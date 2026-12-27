@@ -2173,11 +2173,13 @@ impl ImService {
         };
         let now = self.clock.unix_seconds();
         let caller_is_admin = caller.role == Role::Admin;
-        let (dto, effect) = self
+        let (dto, effect, dropped) = self
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
                 im_ops::require_active_caller_on(&tx, user_id)?;
+                // WR-03: негодные участники после смены вида в получателях не значатся.
+                let dropped = im_ops::ineligible_member_ids_on(&tx, conversation_id)?;
                 let effect = im_ops::open_room_to_all_on(
                     &tx,
                     user_id,
@@ -2187,10 +2189,14 @@ impl ImService {
                 )?;
                 let dto = conversation_dto_on(&tx, user_id, conversation_id)?;
                 tx.commit().map_err(map_rusqlite)?;
-                Ok((dto, effect))
+                Ok((dto, effect, dropped))
             })
             .await?;
         self.publish_effect(&effect);
+        // Комната у них в кэше: сигнал списка, как у вышедшего (`publish_own_list`).
+        for id in dropped {
+            self.publish_own_list(id, conversation_id);
+        }
         Ok(dto)
     }
 

@@ -1807,6 +1807,38 @@ async fn everyone_open_from_moderation_needs_no_membership_and_is_journaled() {
     assert_eq!(st, StatusCode::CONFLICT, "{r}");
 }
 
+/// WR-03: системная запись-участник после «Открыть для всех» (из чата и из модерации)
+/// получает сигнал списка: комната у неё в кэше, а в получателях эффекта её уже нет.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn everyone_open_signals_the_list_to_dropped_system_member() {
+    let w = world().await;
+    let sys = system_id(&w).await;
+    let admin = seed_user(&w.ctx, "ev_adm3", "Админов А.А.", "admin").await;
+    let ck_admin = cookie(&w.ctx, admin, Role::Admin).await;
+    for via_moderation in [false, true] {
+        let room = create_conversation(&w.ctx, sys, "room", Some("Служебная"), &[w.b, admin])
+            .await
+            .expect("комната");
+        let mut sys_rx = w.ctx.im_hub.subscribe(sys);
+        let mut b_rx = w.ctx.im_hub.subscribe(w.b);
+        let body = json!({ "conversationId": room });
+        let route = if via_moderation {
+            "chatmod_room_open_to_all"
+        } else {
+            "im_room_open_to_all"
+        };
+        ok(&w, route, &ck_admin, body).await;
+        assert!(
+            drain(&mut sys_rx).contains(&list_signal(room)),
+            "{route}: системная запись не узнала, что комнаты больше нет"
+        );
+        assert!(
+            !drain(&mut b_rx).contains(&list_signal(room)),
+            "{route}: годному участнику сигнал списка не нужен"
+        );
+    }
+}
+
 /// D-03: системная учётная запись во «всех» не входит и роль Автора не держит.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn everyone_open_hands_the_role_from_the_system_author() {

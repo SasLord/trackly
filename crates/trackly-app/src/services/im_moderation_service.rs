@@ -1383,11 +1383,13 @@ impl ImModerationService {
         let repo = self.repo.clone();
         let now = self.clock.unix_seconds();
         let via = key.via();
-        let effect = self
+        let (effect, dropped) = self
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
                 im_ops::require_active_caller_on(&tx, user_id)?;
+                // WR-03: негодные участники после смены вида в получателях не значатся.
+                let dropped = im_ops::ineligible_member_ids_on(&tx, conv)?;
                 let effect = im_ops::open_room_to_all_as_admin_on(&tx, user_id, conv, now)?;
                 repo.insert_on(
                     &tx,
@@ -1402,10 +1404,20 @@ impl ImModerationService {
                     },
                 )?;
                 tx.commit().map_err(map_rusqlite)?;
-                Ok(effect)
+                Ok((effect, dropped))
             })
             .await?;
         self.publish_effect(&effect);
+        // Комната у них в кэше: сигнал списка, как у вышедшего из комнаты.
+        if let Some(hub) = &self.hub {
+            hub.publish(
+                &dropped,
+                ImSignal::StateChanged {
+                    conversation_id: Some(conv),
+                    scope: "list".to_string(),
+                },
+            );
+        }
         Ok(ModActionResponseDto { changed: true })
     }
 
