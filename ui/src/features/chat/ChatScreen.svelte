@@ -11,8 +11,13 @@
   import ChatShell from '@trackly/chat/components/ChatShell.svelte';
   import NotifyToastHost from '@trackly/chat/components/NotifyToastHost.svelte';
   import { dismissNotify } from '@trackly/chat/stores/notifier.svelte';
+  import { presenceOf } from '@trackly/chat/stores/presence.svelte';
+  import { setPresenceSource } from '@trackly/link-design/presence';
   import { browserToast, registerOpenHandler, targetConv } from './chatNotify.svelte';
   import { onPrefsSignal } from '@trackly/chat/stores/conversations.svelte';
+
+  // Кружки присутствия на аватарах чата (D-09).
+  setPresenceSource(presenceOf);
 
   let prefs = $state<LinkPrefs>(DEFAULT_PREFS);
   let alive = true;

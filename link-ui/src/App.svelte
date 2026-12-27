@@ -13,6 +13,9 @@
   import ChatToastHost from '@trackly/chat/components/ChatToastHost.svelte';
   import NotifyToastHost from '@trackly/chat/components/NotifyToastHost.svelte';
   import { dismissNotify } from '@trackly/chat/stores/notifier.svelte';
+  import { presenceOf } from '@trackly/chat/stores/presence.svelte';
+  import { stopAllTyping } from '@trackly/chat/stores/typingSender';
+  import { setPresenceSource } from '@trackly/link-design/presence';
   import { toastView } from './lib/notifyBridge.svelte';
   import ModBanner from './components/moderation/ModBanner.svelte';
   import ModerationScreen from './components/moderation/ModerationScreen.svelte';
@@ -43,6 +46,9 @@
     { key: 'dark', label: 'Тёмная', aria: 'Тёмная тема' },
   ] as const;
 
+  // Кружки присутствия на аватарах чата и модерации (D-09).
+  setPresenceSource(presenceOf);
+
   let aboutOpen = $state(false);
   let settingsOpen = $state(false);
   const unlisteners: (() => void)[] = [];
@@ -71,7 +77,11 @@
         })
         .catch(() => {});
       // «Модерация»: окно ушло в трей — чужие тексты стираются; снова видно — перечитать.
-      subscribeNative('link-window-hidden', () => onWindowHidden());
+      subscribeNative('link-window-hidden', () => {
+        onWindowHidden();
+        // «Закрыл окно» гасит набор сразу (D-16).
+        stopAllTyping();
+      });
       subscribeNative('link-window-focus', (visible) => {
         if (visible === true) onWindowShown();
       });

@@ -484,7 +484,7 @@ function selftest() {
     ],
     ['LM2', APP, 'display: none;', 'display: flex;'],
     ['LM2', APP, 'return startModeration();', 'return startModeSync();'],
-    ['LM2', APP, '() => onWindowHidden()', '() => {}'],
+    ['LM2', APP, 'onWindowHidden();\n', ''],
     ['LM3', APP, 'followLinkState(st);', "followLinkState(st);\n    void api('chatmod_mode_get');"],
     ['LM4', BANNER, 'tone="warning"', 'tone="info"'],
     ['LM4', BANNER, '>{MODE_BANNER_OFF_BUTTON}</LkButton', '>×</LkButton'],

@@ -17,6 +17,10 @@
 //   [P8] DSN-05: после ws_lost 29 с кружки есть, на 30-й нет; ресинк отменяет таймер;
 //   [P9] отказ снимка глотается; после обрыва прежнее состояние не остаётся;
 //   [P10] смена пользователя и остановка очищают, ответ прежнего пользователя отбрасывается.
+// Подключение источника (план 07):
+//   [P11] Link и Trackly вызывают setPresenceSource(presenceOf) при инициализации;
+//   [P12] ChatShell запускает и останавливает сторы присутствия и набора;
+//   [P13] Link на link-window-hidden гасит сигналы набора (D-16).
 // Ограничение: не рендер. Вид кружка, вырез и подсказка проверяются только в приложении.
 //
 // Usage: node scripts/check-chat-presence.mjs [--selftest]
@@ -38,6 +42,9 @@ const ROW = `${CH}/ConversationRow.svelte`;
 const HEAD = `${CH}/ConversationHeader.svelte`;
 const GRP = `${CH}/MessageGroup.svelte`;
 const STORE = '../../packages/chat/src/stores/presence.svelte.ts';
+const SHELL = `${CH}/ChatShell.svelte`;
+const LINK_APP = '../../link-ui/src/App.svelte';
+const SCREEN = '../src/features/chat/ChatScreen.svelte';
 
 const STUBS = {
   '@trackly/transport/ws': `export function onWsEvent(h) { const s = globalThis.__h.ws; s.add(h); return () => s.delete(h); }
@@ -127,6 +134,34 @@ async function runCases(overrides) {
     }
   }
   expect('P5', others >= 8, `прочих вызовов ${others} (< 8) - вакуум`);
+
+  for (const rel of [LINK_APP, SCREEN]) {
+    const src = squash(read(rel, overrides));
+    // Вызов на верхнем уровне <script>: setContext действует только при инициализации.
+    expect(
+      'P11',
+      /\n {2}setPresenceSource\(presenceOf\);/.test(read(rel, overrides)) &&
+        src.includes("from '@trackly/link-design/presence'"),
+      `${path.basename(rel)}: нет setPresenceSource(presenceOf) при инициализации`,
+    );
+  }
+  const shell = squash(read(SHELL, overrides));
+  for (const [name, stop] of [
+    ['startChatPresence', 'stopPresence'],
+    ['startChatTyping', 'stopTyping'],
+  ])
+    expect(
+      'P12',
+      shell.includes(`const ${stop} = ${name}();`) && shell.includes(`${stop}();`),
+      `ChatShell: ${name} без запуска или остановки`,
+    );
+  expect(
+    'P13',
+    /subscribeNative\('link-window-hidden', \(\) => \{[^}]*stopAllTyping\(\);[^}]*\}\);/.test(
+      squash(read(LINK_APP, overrides)),
+    ),
+    'App Link: скрытие окна не гасит набор',
+  );
 
   await storeCases(overrides, expect);
 
@@ -238,6 +273,34 @@ async function storeCases(overrides, expect) {
 }
 
 const MUTANTS = [
+  ...[LINK_APP, SCREEN].map((file) => ({
+    name: `${path.basename(file)}: источник присутствия не подключён`,
+    file,
+    from: '  setPresenceSource(presenceOf);\n',
+    to: '',
+    expect: 'P11',
+  })),
+  {
+    name: 'ChatShell не запускает присутствие',
+    file: SHELL,
+    from: 'const stopPresence = startChatPresence();',
+    to: 'const stopPresence = () => {};',
+    expect: 'P12',
+  },
+  {
+    name: 'ChatShell не запускает приём набора',
+    file: SHELL,
+    from: 'const stopTyping = startChatTyping();',
+    to: 'const stopTyping = () => {};',
+    expect: 'P12',
+  },
+  {
+    name: 'скрытое окно Link не гасит набор',
+    file: LINK_APP,
+    from: '        stopAllTyping();\n',
+    to: '',
+    expect: 'P13',
+  },
   {
     name: 'снято условие kind',
     file: AV,
