@@ -11,7 +11,7 @@ progress:
   total_plans: 58
   completed_plans: 58
   percent: 29
-stopped_at: Phase 55.2 context gathered — ready to plan (resume: .planning/phases/55.2-presence-typing/55.2-CONTEXT.md)
+stopped_at: Phase 55.2 UI-SPEC approved — ready to plan (resume: .planning/phases/55.2-presence-typing/55.2-UI-SPEC.md)
 ---
 
 # Project State
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 Phase: 55.2
 Plan: Not started
 Status: Ready to plan
-Last activity: 2026-12-27 -- Phase 55.2 discuss: CONTEXT.md (D-01..D-21), ONL-01/02 расширены («отошёл», набор в списке бесед)
+Last activity: 2026-12-27 -- Phase 55.2 UI-SPEC approved (6/6, 1 FLAG цвета, 5 рекомендаций в Sign-Off)
 Progress: [███░░░░░░░] 29% (веха v1.6: 4 из 14 фаз)
 
 ### 55.1-18 decisions (2026-12-27)
@@ -1707,8 +1707,8 @@ Nyquist-покрытия; тройное дублирование предика
 ## Session Continuity
 
 Last session: 2026-12-27T12:00:00.000Z
-Stopped at: Completed 55.1-18-PLAN.md
-Resume file: None
+Stopped at: Phase 55.2 UI-SPEC approved
+Resume file: .planning/phases/55.2-presence-typing/55.2-UI-SPEC.md
 
 None
 
