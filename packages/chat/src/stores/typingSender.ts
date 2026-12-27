@@ -166,16 +166,50 @@ export function typingStop(conversationId: number): void {
   evaluate(conversationId, c);
 }
 
+/** Держателей источника 'reaction' по беседам: облачко «☺+» и окно эмодзи меню (IN-05). */
+const reactionHolds = new Map<number, number>();
+
+function holdReaction(conversationId: number): void {
+  const n = reactionHolds.get(conversationId) ?? 0;
+  reactionHolds.set(conversationId, n + 1);
+  if (n === 0) stickerOpen(conversationId, 'reaction', true);
+}
+
+function releaseReaction(conversationId: number): void {
+  const n = reactionHolds.get(conversationId) ?? 0;
+  if (n <= 1) {
+    reactionHolds.delete(conversationId);
+    if (n === 1) stickerOpen(conversationId, 'reaction', false);
+  } else reactionHolds.set(conversationId, n - 1);
+}
+
 /**
  * Держит сигнал «выбирает стикер», пока узел в DOM (облачко реакций, полное окно эмодзи):
- * гаснет при любом исчезновении - закрытие, удаление сообщения, уход из беседы.
+ * гаснет при любом исчезновении - закрытие, удаление сообщения, уход из беседы. Держателей
+ * считается несколько: снятие одного не гасит сигнал другого; смена беседы без
+ * размонтирования переносит сигнал (IN-05).
  */
 export function holdReactionSignal(
   _node: unknown,
   conversationId: number,
-): { destroy: () => void } {
-  stickerOpen(conversationId, 'reaction', true);
-  return { destroy: () => stickerOpen(conversationId, 'reaction', false) };
+): { update: (next: number) => void; destroy: () => void } {
+  let current = conversationId;
+  let held = true;
+  holdReaction(current);
+  return {
+    update: (next) => {
+      if (!held || next === current) return;
+      releaseReaction(current);
+      current = next;
+      holdReaction(current);
+    },
+    // Повторное снятие того же держателя чужой счёт не уменьшает.
+    destroy: () => {
+      if (!held) return;
+      held = false;
+      releaseReaction(current);
+    },
+  };
 }
 
 /** Окно скрыто: stop по всем беседам (Link зовёт на link-window-hidden). */
@@ -214,6 +248,7 @@ function reset(): void {
   session += 1;
   for (const c of convs.values()) disarm(c);
   convs.clear();
+  reactionHolds.clear();
 }
 
 registerUserScopedReset(reset);

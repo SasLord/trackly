@@ -17,6 +17,7 @@
 //   [S4] скрытие вкладки и stopAllTyping - stop; pagehide - stop сразу, минуя очередь;
 //   [S5] в скрытой вкладке повторов нет; смена пользователя отменяет таймеры;
 //   [S6] im_typing уходит в fetch с keepalive, прочие вызовы - без него;
+//   [S8] IN-05: держатели 'reaction' считаются; update переносит сигнал в новую беседу;
 //   [S7] IN-01: каждый im_typing несёт ключ устройства, один на окно, не длиннее 64.
 // Структура интерфейса по исходникам без комментариев (план 07):
 //   [U1] Composer: .typing всегда в DOM; .hint - последний элемент правой группы (DSN-03);
@@ -475,6 +476,39 @@ async function senderCases(H, clock, scoped, eq) {
   await clock.flush();
   eq('S2', 'сигнал живёт вместе с узлом', states(), ['sticker', 'stop']);
 
+  // IN-05: облачко «☺+» и окно эмодзи меню открыты вместе - снятие одного сигнал не гасит.
+  start();
+  const bubble = tx.holdReactionSignal(null, 26);
+  const menu = tx.holdReactionSignal(null, 26);
+  await clock.flush();
+  bubble.destroy();
+  bubble.destroy();
+  await clock.advance(3000);
+  eq('S8', 'второй держатель держит сигнал', states(), ['sticker', 'sticker']);
+  menu.destroy();
+  await clock.flush();
+  eq('S8', 'последний держатель гасит', states(), ['sticker', 'sticker', 'stop']);
+  // Смена беседы без размонтирования переносит сигнал.
+  start();
+  const moved = tx.holdReactionSignal(null, 27);
+  await clock.flush();
+  moved.update(27);
+  moved.update(28);
+  await clock.flush();
+  moved.destroy();
+  await clock.flush();
+  eq(
+    'S8',
+    'update переносит сигнал',
+    H.sent.map((x) => [x[1], x[2]]),
+    [
+      [27, 'sticker'],
+      [27, 'stop'],
+      [28, 'sticker'],
+      [28, 'stop'],
+    ],
+  );
+
   start();
   tx.typingInput(19, true);
   await clock.flush();
@@ -559,6 +593,27 @@ async function keepaliveCase(eq) {
 }
 
 const MUTANTS = [
+  {
+    name: 'IN-05: снятие одного держателя гасит сигнал другого',
+    file: SENDER,
+    from: "    if (n === 1) stickerOpen(conversationId, 'reaction', false);\n  } else reactionHolds.set(conversationId, n - 1);",
+    to: "    if (n === 1) stickerOpen(conversationId, 'reaction', false);\n  } else stickerOpen(conversationId, 'reaction', false);",
+    expect: 'S8',
+  },
+  {
+    name: 'IN-05: повторное снятие держателя уменьшает чужой счёт',
+    file: SENDER,
+    from: '      if (!held) return;\n      held = false;',
+    to: '      held = false;',
+    expect: 'S8',
+  },
+  {
+    name: 'IN-05: update не переносит сигнал',
+    file: SENDER,
+    from: '      releaseReaction(current);\n      current = next;',
+    to: '      current = next;',
+    expect: 'S8',
+  },
   {
     name: 'IN-01: im_typing без ключа устройства',
     file: SENDER,
