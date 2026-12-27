@@ -274,6 +274,135 @@ async fn everyone_system_account_gets_not_found() {
     assert_eq!(st, StatusCode::NOT_FOUND, "{r}");
 }
 
+async fn message_in(w: &World, conv: i64, ck: &str, cid: &str, text: &str) -> i64 {
+    let body = json!({ "conversationId": conv, "clientMsgId": cid, "text": text });
+    ok(w, "im_send", ck, body).await["message"]["id"]
+        .as_i64()
+        .expect("id")
+}
+
+async fn react_in(w: &World, conv: i64, ck: &str, mid: i64) {
+    let body = json!({ "conversationId": conv, "messageId": mid, "emoji": "👍", "present": true });
+    ok(w, "im_react", ck, body).await;
+}
+
+/// Какие из бесед названы в `items`/`conversations` ответа.
+fn conversation_ids(v: &Value, key: &str, id_key: &str) -> Vec<i64> {
+    let mut out: Vec<i64> = v[key]
+        .as_array()
+        .expect(key)
+        .iter()
+        .map(|x| x[id_key].as_i64().expect(id_key))
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// G3 (D-03): строка `im_members` системной записи, оставшаяся с обычной комнаты,
+/// не даёт ей ничего после «Открыть для всех».
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn everyone_system_member_sees_nothing_after_open() {
+    let w = world().await;
+    let sys = system_id(&w).await;
+    let ck_sys = cookie(&w.ctx, sys, Role::Admin).await;
+    let admin = seed_user(&w.ctx, "ev_adm", "Админов А.А.", "admin").await;
+    let ck_admin = cookie(&w.ctx, admin, Role::Admin).await;
+    let room = create_conversation(&w.ctx, sys, "room", Some("Служебная"), &[w.b])
+        .await
+        .expect("комната");
+    let plain = create_conversation(&w.ctx, sys, "room", Some("Рабочая"), &[w.b])
+        .await
+        .expect("обычная комната");
+    let dialog = create_conversation(&w.ctx, sys, "dialog", None, &[w.b])
+        .await
+        .expect("диалог");
+
+    let own = message_in(&w, room, &ck_sys, "ev-g301", "заявление служебное").await;
+    let own_plain = message_in(&w, plain, &ck_sys, "ev-g302", "заявление рабочее").await;
+    message_in(&w, dialog, &w.ck_b, "ev-g303", "заявление личное").await;
+    ok(
+        &w,
+        "chatmod_room_open_to_all",
+        &ck_admin,
+        json!({ "conversationId": room }),
+    )
+    .await;
+    message_in(&w, room, &w.ck_b, "ev-g304", "квитанция после открытия").await;
+    react_in(&w, room, &w.ck_b, own).await;
+    react_in(&w, plain, &w.ck_b, own_plain).await;
+    assert_eq!(
+        one(
+            &w,
+            "SELECT COUNT(*) FROM im_members WHERE conversation_id = ?1 \
+             AND left_at_utc IS NULL AND user_id IN (SELECT id FROM users WHERE is_system = 1)",
+            room
+        ),
+        1,
+        "предусловие: строка системной записи на месте"
+    );
+
+    let (st, r) = post(
+        &w.ctx,
+        "im_history",
+        &ck_sys,
+        json!({ "conversationId": room }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND, "{r}");
+
+    let list = ok(&w, "im_list", &ck_sys, json!({})).await;
+    assert_eq!(
+        conversation_ids(&list, "conversations", "id"),
+        vec![plain, dialog],
+        "{list}"
+    );
+    assert!(!list.to_string().contains("квитанция"), "{list}");
+    for cursors in [json!([]), json!([{ "conversationId": room, "rev": 0 }])] {
+        let sync = ok(&w, "im_sync", &ck_sys, json!({ "cursors": cursors })).await;
+        assert!(!sync.to_string().contains("квитанция"), "{sync}");
+        assert!(!sync.to_string().contains("служебное"), "{sync}");
+        assert!(sync.to_string().contains("рабочее"), "контроль: {sync}");
+    }
+    for query in ["квитанция", "служебное"] {
+        let hits = ok(&w, "im_search", &ck_sys, json!({ "query": query })).await;
+        assert_eq!(hits["items"], json!([]), "{query}");
+    }
+    // Короткий запрос идёт отдельным SQL (скан окна), а не индексом.
+    let short = ok(&w, "im_search", &ck_sys, json!({ "query": "за" })).await;
+    assert_eq!(
+        conversation_ids(&short, "items", "conversationId"),
+        vec![plain, dialog],
+        "{short}"
+    );
+    let long = ok(&w, "im_search", &ck_sys, json!({ "query": "заявление" })).await;
+    assert_eq!(
+        conversation_ids(&long, "items", "conversationId"),
+        vec![plain, dialog],
+        "{long}"
+    );
+    let reactions = ok(&w, "im_reactions_unread", &ck_sys, json!({})).await;
+    assert_eq!(
+        conversation_ids(&reactions, "items", "conversationId"),
+        vec![plain],
+        "{reactions}"
+    );
+
+    // Контроль: годный участник открытой комнаты видит её везде.
+    assert_eq!(
+        summary_of(&w, &w.ck_b, room).await["kind"],
+        json!("everyone")
+    );
+    let sync = ok(&w, "im_sync", &w.ck_b, json!({ "cursors": [] })).await;
+    assert!(sync.to_string().contains("квитанция"), "{sync}");
+    let hits = ok(&w, "im_search", &w.ck_b, json!({ "query": "квитанция" })).await;
+    assert_eq!(
+        conversation_ids(&hits, "items", "conversationId"),
+        vec![room],
+        "{hits}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn everyone_mute_is_broken_by_all_mention_and_reply() {
     let w = world().await;
