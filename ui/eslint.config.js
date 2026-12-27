@@ -56,6 +56,9 @@ const browserGlobals = {
   MediaQueryListEvent: 'readonly',
   parent: 'readonly',
   HTMLIFrameElement: 'readonly',
+  HTMLCanvasElement: 'readonly',
+  ImageBitmap: 'readonly',
+  createImageBitmap: 'readonly',
   MessageEvent: 'readonly',
 };
 
