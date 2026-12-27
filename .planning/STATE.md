@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-27T22:15:30Z"
-last_activity: 2026-12-28 -- 55.3-02 выполнен: серверный конвейер аватарки и общая фикстура кадра
+last_updated: "2026-12-27T22:34:24Z"
+last_activity: 2026-12-28 -- 55.3-03 выполнен: фото в общей аватарке, люди круглые
 progress:
   total_phases: 14
   completed_phases: 5
   total_plans: 83
-  completed_plans: 68
+  completed_plans: 69
   percent: 36
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 55.3 (user-avatars) — EXECUTING
-Plan: 3 of 17
+Plan: 4 of 17
 Status: Executing Phase 55.3
-Last activity: 2026-12-28 -- 55.3-02 выполнен: серверный конвейер аватарки и общая фикстура кадра
+Last activity: 2026-12-28 -- 55.3-03 выполнен: фото в общей аватарке, люди круглые
 Progress: [████░░░░░░] 36% (веха v1.6: 5 из 14 фаз)
+
+### 55.3-03 decisions (2026-12-28)
+
+- `Avatar` берёт фото из контекста (`setAvatarSource`); источник в приложениях ещё не подключён, внешний вид не проверен.
+- Неудачная загрузка повторяется при новом адресе или новом объекте `AvatarUrls`: после ресинка источник обязан отдать новый объект.
+- `photo` у `Avatar` разрешён только в пяти файлах из таблицы `PHOTO` гейта `check-chat-presence`; AVA-02 и AVA-03 остаются Pending.
 
 ### 55.3-02 decisions (2026-12-28)
 
