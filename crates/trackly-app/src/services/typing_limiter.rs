@@ -16,6 +16,9 @@ const REPEAT_WINDOW: Duration = Duration::from_secs(1);
 /// Окно и потолок принятых не-stop сигналов одного пользователя.
 const USER_WINDOW: Duration = Duration::from_secs(1);
 const USER_MAX: usize = 10;
+/// Свой потолок `stop` в том же окне: ключ устройства задаёт клиент, и без потолка его смена
+/// давала бы неограниченную рассылку (T-55.2-13). Отброшенный `stop` заменяет TTL получателя.
+const USER_STOP_MAX: usize = 10;
 /// Столько помнится последнее принятое состояние беседы.
 const ENTRY_TTL: Duration = Duration::from_secs(60);
 /// Набор другого устройства ещё жив столько (TTL строки у получателя, D-16): его `stop`
@@ -44,6 +47,19 @@ struct Inner {
     last: HashMap<(i64, i64), Devices>,
     /// Времена принятых не-stop сигналов пользователя в пределах окна.
     recent: HashMap<i64, Vec<Instant>>,
+    /// То же для `stop`; отдельно, чтобы набор не вытеснял завершающий `stop`.
+    recent_stops: HashMap<i64, Vec<Instant>>,
+}
+
+/// Достигнут ли потолок пользователя в окне.
+fn at_cap(recent: &HashMap<i64, Vec<Instant>>, user: i64, max: usize, now: Instant) -> bool {
+    recent.get(&user).is_some_and(|times| {
+        times
+            .iter()
+            .filter(|at| now.duration_since(**at) < USER_WINDOW)
+            .count()
+            >= max
+    })
 }
 
 impl Inner {
@@ -57,18 +73,13 @@ impl Inner {
     ) -> bool {
         let last = self.last.get(&(user, conv)).and_then(|d| d.get(device));
         if state == TypingState::Stop {
-            return last.is_some_and(|(s, _)| *s == TypingState::Stop);
+            return last.is_some_and(|(s, _)| *s == TypingState::Stop)
+                || at_cap(&self.recent_stops, user, USER_STOP_MAX, now);
         }
         if last.is_some_and(|(s, at)| *s == state && now.duration_since(*at) < REPEAT_WINDOW) {
             return true;
         }
-        self.recent.get(&user).is_some_and(|times| {
-            times
-                .iter()
-                .filter(|at| now.duration_since(**at) < USER_WINDOW)
-                .count()
-                >= USER_MAX
-        })
+        at_cap(&self.recent, user, USER_MAX, now)
     }
 
     fn cleanup(&mut self, now: Instant) {
@@ -76,10 +87,12 @@ impl Inner {
             devices.retain(|_, (_, at)| now.duration_since(*at) < ENTRY_TTL);
             !devices.is_empty()
         });
-        self.recent.retain(|_, times| {
-            times.retain(|at| now.duration_since(*at) < USER_WINDOW);
-            !times.is_empty()
-        });
+        for recent in [&mut self.recent, &mut self.recent_stops] {
+            recent.retain(|_, times| {
+                times.retain(|at| now.duration_since(*at) < USER_WINDOW);
+                !times.is_empty()
+            });
+        }
     }
 }
 
@@ -138,6 +151,7 @@ impl TypingLimiter {
             inner.recent.entry(user).or_default().push(now);
             return Admit::Publish;
         }
+        inner.recent_stops.entry(user).or_default().push(now);
         if other_live {
             Admit::Silent
         } else {
@@ -234,6 +248,26 @@ mod tests {
         assert!(l.ok(1, 0, "", Stop, t + ms(500)));
         assert!(l.ok(2, 10, "", Typing, t + ms(500)));
         assert!(l.ok(1, 10, "", Typing, t + ms(1000)));
+    }
+
+    /// T-55.2-13: смена ключа устройства не обходит потолок ни для `stop`, ни для набора.
+    #[test]
+    fn rotating_device_does_not_bypass_user_cap() {
+        let l = TypingLimiter::default();
+        let t = Instant::now();
+        let burst = |state, conv, at| {
+            (0..200)
+                .filter(|i| l.ok(1, conv, &format!("d{i}"), state, at))
+                .count()
+        };
+        assert_eq!(burst(Stop, 7, t), USER_STOP_MAX);
+        assert!(
+            l.would_drop(1, 8, "new", Stop, t),
+            "отсекается до чтения БД, в любой беседе"
+        );
+        assert_eq!(burst(Typing, 9, t), USER_MAX, "потолки раздельные");
+        assert!(l.ok(2, 7, "d0", Stop, t), "другой пользователь");
+        assert!(l.ok(1, 8, "new", Stop, t + ms(1000)), "окно прошло");
     }
 
     #[test]
