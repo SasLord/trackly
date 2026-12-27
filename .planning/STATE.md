@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-27T14:15:57.000Z"
-last_activity: 2026-12-27 -- Completed 55.2-03-PLAN.md
+last_updated: "2026-12-27T14:36:00.000Z"
+last_activity: 2026-12-27 -- Completed 55.2-04-PLAN.md
 progress:
   total_phases: 14
   completed_phases: 4
   total_plans: 66
-  completed_plans: 63
+  completed_plans: 64
   percent: 29
 ---
 
@@ -25,10 +25,17 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 55.2 (presence-typing) — EXECUTING
-Plan: 4 of 8
+Plan: 5 of 8
 Status: Executing Phase 55.2
-Last activity: 2026-12-27 -- Completed 55.2-03-PLAN.md
+Last activity: 2026-12-27 -- Completed 55.2-04-PLAN.md
 Progress: [███░░░░░░░] 29% (веха v1.6: 4 из 14 фаз)
+
+### 55.2-04 decisions (2026-12-27)
+
+- Кружок присутствия — внутри Avatar, состояние из контекста (`setPresenceSource`); источник подключает план 07.
+- Токены присутствия по UI-SPEC §1.4; исключение из 3:1 только для серого кольца на выбранной строке в направлении А.
+- Шкала заголовков перенесена в `lk-token-overrides.mjs`: раньше перегенерация `tokens.scss` её стирала.
+- ONL-01 остаётся Pending (кружку ещё не из чего брать состояние).
 
 ### 55.2-03 decisions (2026-12-27)
 
