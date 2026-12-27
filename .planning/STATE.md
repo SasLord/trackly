@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-27T23:30:41Z"
-last_activity: 2026-12-28 -- 55.3-06 выполнен: сервис аватарок, права и событие
+last_updated: "2026-12-27T23:58:29Z"
+last_activity: 2026-12-28 -- 55.3-07 выполнен: окно кадрирования, проба зелёная в WebView2
 progress:
   total_phases: 14
   completed_phases: 5
   total_plans: 83
-  completed_plans: 72
+  completed_plans: 73
   percent: 36
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 55.3 (user-avatars) — EXECUTING
-Plan: 7 of 17
+Plan: 8 of 17
 Status: Executing Phase 55.3
-Last activity: 2026-12-28 -- 55.3-06 выполнен: сервис аватарок, права и событие
+Last activity: 2026-12-28 -- 55.3-07 выполнен: окно кадрирования, проба зелёная в WebView2
 Progress: [████░░░░░░] 36% (веха v1.6: 5 из 14 фаз)
+
+### 55.3-07 decisions (2026-12-28)
+
+- `AvatarCropper` управляемый и без сети; проверен синтетическими событиями в WKWebView и WebView2 (W7-W13), живое перетаскивание остаётся плану 17.
+- `photoIntake` гасит вставку и перетаскивание файла до слушателей вложений; под открытым подтверждением `pick` должен отказать сам (план 11).
+- Потока и оболочек ещё нет, пользователь окна не видит; AVA-01 остаётся Pending.
 
 ### 55.3-06 decisions (2026-12-28)
 
