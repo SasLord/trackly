@@ -2,15 +2,16 @@
 gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
-status: executing
-last_updated: "2026-12-27T11:30:00.000Z"
+status: ready_to_plan
+last_updated: "2026-12-27T11:03:11.220Z"
 last_activity: 2026-12-27 -- 55.1-18 выполнен (UAT раунд 2: 11/11)
 progress:
   total_phases: 14
-  completed_phases: 3
+  completed_phases: 4
   total_plans: 58
   completed_plans: 58
-  percent: 21
+  percent: 29
+stopped_at: Phase 55.1 complete (18/18) — ready to discuss Phase 55.2
 ---
 
 # Project State
@@ -20,15 +21,15 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 
 **Core value:** Учёт устройств и картриджей с актами приёма-передачи и историей перемещений должен работать надёжно и быстро в режиме «одной кнопкой» — без обращения к Excel-таблицам, ручного присвоения номеров актов или потери истории при возврате на склад.
-**Current focus:** Phase 55.1 — room-for-everyone
+**Current focus:** Phase 55.2 — presence typing
 
 ## Current Position
 
-Phase: 55.1 (room-for-everyone) — EXECUTING
-Plan: 18 of 18 (все выполнены; далее верификация фазы)
-Status: Ready for verification
-Last activity: 2026-12-27 -- 55.1-18 выполнен (UAT раунд 2: 11/11)
-Progress: [██░░░░░░░░] 21% (веха v1.6: 3 из 14 фаз)
+Phase: 55.2
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-12-27 -- Phase 55.1 complete (verify passed 20/20, UAT р.2 11/11)
+Progress: [███░░░░░░░] 29% (веха v1.6: 4 из 14 фаз)
 
 ### 55.1-18 decisions (2026-12-27)
 
@@ -95,7 +96,7 @@ Progress: [██░░░░░░░░] 21% (веха v1.6: 3 из 14 фаз)
 
 **Velocity:**
 
-- Total plans completed: 721
+- Total plans completed: 739
 - Average duration: —
 - Total execution time: —
 
@@ -158,6 +159,7 @@ Progress: [██░░░░░░░░] 21% (веха v1.6: 3 из 14 фаз)
 | 53 | 12 | - | - |
 | 54 | 14 | - | - |
 | 55 | 14 | - | - |
+| 55.1 | 18 | - | - |
 
 **Recent Trend:**
 
