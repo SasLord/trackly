@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-27T22:42:10Z"
-last_activity: 2026-12-28 -- 55.3-04 выполнен: таблица user_avatars и каталог файлов аватарок
+last_updated: "2026-12-27T23:00:24Z"
+last_activity: 2026-12-28 -- 55.3-05 выполнен: геометрия кружка и её гейт
 progress:
   total_phases: 14
   completed_phases: 5
   total_plans: 83
-  completed_plans: 70
+  completed_plans: 71
   percent: 36
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 55.3 (user-avatars) — EXECUTING
-Plan: 5 of 17
+Plan: 6 of 17
 Status: Executing Phase 55.3
-Last activity: 2026-12-28 -- 55.3-04 выполнен: таблица user_avatars и каталог файлов аватарок
+Last activity: 2026-12-28 -- 55.3-05 выполнен: геометрия кружка и её гейт
 Progress: [████░░░░░░] 36% (веха v1.6: 5 из 14 фаз)
+
+### 55.3-05 decisions (2026-12-28)
+
+- `cropRectPx` совпадает с серверным `crop_rect` на всех 25 случаях общей фикстуры; гейт `check-crop-geometry` стоит в `pnpm lint`.
+- Зоны захвата 24/44 и 16/32 px считаются полной шириной: по половине от линии кружка в каждую сторону.
+- Окна кадрирования ещё нет (план 07), указатель и вид не проверены; AVA-01 остаётся Pending.
 
 ### 55.3-04 decisions (2026-12-28)
 
