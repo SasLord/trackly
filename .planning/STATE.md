@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-27T21:02:39.037Z"
-last_activity: 2026-12-28 -- Phase 55.3 planning complete
+last_updated: "2026-12-27T21:34:04Z"
+last_activity: 2026-12-28 -- 55.3-01 выполнен: фото рисуется в WKWebView и WebView2 без правки CSP
 progress:
   total_phases: 14
   completed_phases: 5
   total_plans: 83
-  completed_plans: 66
+  completed_plans: 67
   percent: 36
 ---
 
@@ -20,15 +20,21 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 
 **Core value:** Учёт устройств и картриджей с актами приёма-передачи и историей перемещений должен работать надёжно и быстро в режиме «одной кнопкой» — без обращения к Excel-таблицам, ручного присвоения номеров актов или потери истории при возврате на склад.
-**Current focus:** Phase 55.3 — user avatars
+**Current focus:** Phase 55.3 — user-avatars
 
 ## Current Position
 
-Phase: 55.3
-Plan: Not started
-Status: Ready to execute
-Last activity: 2026-12-28 -- Phase 55.3 planning complete
+Phase: 55.3 (user-avatars) — EXECUTING
+Plan: 2 of 17
+Status: Executing Phase 55.3
+Last activity: 2026-12-28 -- 55.3-01 выполнен: фото рисуется в WKWebView и WebView2 без правки CSP
 Progress: [████░░░░░░] 36% (веха v1.6: 5 из 14 фаз)
+
+### 55.3-01 decisions (2026-12-28)
+
+- CSP Link не меняется: файл и `trackly-att` рисуются на canvas в WKWebView и WebView2, EXIF 1-8 у JPEG верен.
+- WebView2 не применяет EXIF в WebP, WKWebView применяет; `viewW/viewH` не ловит ориентации 2-4 — решить в плане 02 или 11.
+- AVA-01 остаётся Pending до последнего плана фазы.
 
 ### 55.2-07 decisions (2026-12-27)
 
