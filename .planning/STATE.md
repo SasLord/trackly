@@ -33,7 +33,7 @@ Progress: [████░░░░░░] 36% (веха v1.6: 5 из 14 фаз)
 ### 55.3-01 decisions (2026-12-28)
 
 - CSP Link не меняется: файл и `trackly-att` рисуются на canvas в WKWebView и WebView2, EXIF 1-8 у JPEG верен.
-- WebView2 не применяет EXIF в WebP, WKWebView применяет; `viewW/viewH` не ловит ориентации 2-4 — решить в плане 02 или 11.
+- WebView2 не применяет EXIF в WebP, поэтому ориентацию WebP применяет `decodeUpright` по правилам крейта `image`; проверено в обоих webview.
 - AVA-01 остаётся Pending до последнего плана фазы.
 
 ### 55.2-07 decisions (2026-12-27)
