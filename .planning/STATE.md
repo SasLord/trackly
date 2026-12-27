@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-27T14:36:00.000Z"
-last_activity: 2026-12-27 -- Completed 55.2-04-PLAN.md
+last_updated: "2026-12-27T15:01:29.000Z"
+last_activity: 2026-12-27 -- Completed 55.2-05-PLAN.md
 progress:
   total_phases: 14
   completed_phases: 4
   total_plans: 66
-  completed_plans: 64
+  completed_plans: 65
   percent: 29
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 55.2 (presence-typing) — EXECUTING
-Plan: 5 of 8
+Plan: 6 of 8
 Status: Executing Phase 55.2
-Last activity: 2026-12-27 -- Completed 55.2-04-PLAN.md
+Last activity: 2026-12-27 -- Completed 55.2-05-PLAN.md
 Progress: [███░░░░░░░] 29% (веха v1.6: 4 из 14 фаз)
+
+### 55.2-05 decisions (2026-12-27)
+
+- `im_typing`: без права писать — 200 без рассылки, посторонний и модератор-не-участник — 404; ограничитель в `typing_limiter.rs`.
+- Эфемерные публикаторы вносятся в `EPHEMERAL_PUBLISHERS` гейта `im_changed_gate`.
+- ONL-02 и ONL-04 остаются Pending (клиентская часть в следующих планах).
 
 ### 55.2-04 decisions (2026-12-27)
 
