@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-27T07:23:16.470Z"
-last_activity: 2026-12-27 -- Phase 55.1 planning complete
+last_updated: "2026-12-27T07:36:00.000Z"
+last_activity: 2026-12-27 -- 55.1-13 выполнен (G3, G4 закрыты)
 progress:
   total_phases: 14
   completed_phases: 3
   total_plans: 58
-  completed_plans: 52
+  completed_plans: 53
   percent: 21
 ---
 
@@ -25,10 +25,15 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 55.1 (room-for-everyone) — EXECUTING
-Plan: 12 of 18 (01–12 выполнены; gap-планы 13–18 по G1–G4 готовы к исполнению)
+Plan: 13 of 18 (01–13 выполнены; далее gap-планы 14–18 по G1, G2)
 Status: Ready to execute
-Last activity: 2026-12-27 -- Phase 55.1 planning complete
+Last activity: 2026-12-27 -- 55.1-13 выполнен (G3, G4 закрыты)
 Progress: [██░░░░░░░░] 21% (веха v1.6: 3 из 14 фаз)
+
+### 55.1-13 decisions (2026-12-27)
+
+- G3, G4 закрыты: годность для вида everyone проверяется в SQL каждой выборки по `im_members`, отдающей данные; `open_to_all_core_on` не менялся.
+- ROOM-02 и ROOM-04 остаются Pending до закрытия G1 и G2.
 
 ### 55.1-11 decisions (2026-12-27)
 
