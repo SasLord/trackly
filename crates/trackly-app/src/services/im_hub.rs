@@ -79,7 +79,11 @@ impl ImHub {
     }
 
     /// Публикация во все существующие каналы (присутствие видно всем вошедшим).
-    pub fn publish_all(&self, _signal: ImSignal) {}
+    pub fn publish_all(&self, signal: ImSignal) {
+        for tx in self.lock().values() {
+            let _ = tx.send(signal.clone());
+        }
+    }
 
     /// Удаляет каналы без подписчиков.
     pub fn prune(&self) {
