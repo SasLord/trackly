@@ -9,11 +9,12 @@
 #![allow(dead_code)]
 
 use std::fs::File;
-use std::io::{self, Read};
+use std::io::{self, BufRead, BufReader, Read, Seek};
 use std::path::Path;
 
 use image::codecs::jpeg::JpegEncoder;
-use image::{ExtendedColorType, ImageDecoder, ImageReader, Limits};
+use image::metadata::Orientation;
+use image::{DynamicImage, ImageDecoder, ImageError, ImageReader, Limits, RgbImage};
 use sha2::{Digest, Sha256};
 
 /// Coarse class of an accepted file.
@@ -256,20 +257,22 @@ fn hex(bytes: &[u8]) -> String {
 pub const THUMB_MAX_W: u32 = 272;
 pub const THUMB_MAX_H: u32 = 192;
 const THUMB_QUALITY: u8 = 80;
-const MAX_DIMENSION: u32 = 16_384;
-const MAX_ALLOC: u64 = 512 * 1024 * 1024;
+pub(crate) const MAX_DIMENSION: u32 = 16_384;
+pub(crate) const MAX_ALLOC: u64 = 512 * 1024 * 1024;
 
 #[derive(Debug)]
 pub enum ThumbError {
     Io(io::Error),
     Decode(String),
+    /// Declared size is over the decoding limits.
+    Limits(String),
 }
 
 impl std::fmt::Display for ThumbError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ThumbError::Io(e) => write!(f, "io: {e}"),
-            ThumbError::Decode(e) => write!(f, "decode: {e}"),
+            ThumbError::Decode(e) | ThumbError::Limits(e) => write!(f, "decode: {e}"),
         }
     }
 }
@@ -282,8 +285,11 @@ impl From<io::Error> for ThumbError {
     }
 }
 
-fn decode_err(e: impl std::fmt::Display) -> ThumbError {
-    ThumbError::Decode(e.to_string())
+fn decode_err(e: ImageError) -> ThumbError {
+    match e {
+        ImageError::Limits(_) => ThumbError::Limits(e.to_string()),
+        _ => ThumbError::Decode(e.to_string()),
+    }
 }
 
 fn limits() -> Limits {
@@ -294,36 +300,81 @@ fn limits() -> Limits {
     l
 }
 
+/// What is known about an image before any pixel is decoded.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ImageHeader {
+    /// Size after the EXIF orientation is applied.
+    pub width: u32,
+    pub height: u32,
+    /// The EXIF orientation swaps width and height.
+    pub exif_swaps_sides: bool,
+    /// Size of the decoded pixel buffer.
+    pub decoded_bytes: u64,
+}
+
+/// Decodes an image with the limits installed first. `use_exif` sees the
+/// header and either refuses the image or says whether to apply the EXIF
+/// orientation; pixels are decoded only after it returns.
+pub(crate) fn decode_upright<R, F>(src: R, use_exif: F) -> Result<DynamicImage, ThumbError>
+where
+    R: BufRead + Seek,
+    F: FnOnce(ImageHeader) -> Result<bool, ThumbError>,
+{
+    let mut decoder = ImageReader::new(src)
+        .with_guessed_format()?
+        .into_decoder()
+        .map_err(decode_err)?;
+    decoder.set_limits(limits()).map_err(decode_err)?;
+    let orientation = decoder.orientation().map_err(decode_err)?;
+    let exif_swaps_sides = matches!(
+        orientation,
+        Orientation::Rotate90
+            | Orientation::Rotate270
+            | Orientation::Rotate90FlipH
+            | Orientation::Rotate270FlipH
+    );
+    let (w, h) = decoder.dimensions();
+    let (width, height) = if exif_swaps_sides { (h, w) } else { (w, h) };
+    let apply = use_exif(ImageHeader {
+        width,
+        height,
+        exif_swaps_sides,
+        decoded_bytes: decoder.total_bytes(),
+    })?;
+    let mut img = DynamicImage::from_decoder(decoder).map_err(decode_err)?;
+    if apply {
+        img.apply_orientation(orientation);
+    }
+    Ok(img)
+}
+
+/// Flattens alpha onto white.
+pub(crate) fn flatten_white(img: &DynamicImage) -> RgbImage {
+    let rgba = img.to_rgba8();
+    let mut rgb = RgbImage::new(rgba.width(), rgba.height());
+    for (out, px) in rgb.pixels_mut().zip(rgba.pixels()) {
+        let a = u32::from(px[3]);
+        for c in 0..3 {
+            let v = (u32::from(px[c]) * a + 255 * (255 - a) + 127) / 255;
+            out[c] = v as u8;
+        }
+    }
+    rgb
+}
+
 /// Builds a JPEG thumbnail (<= 272x192, EXIF orientation applied, alpha
 /// flattened on white, q80). Limits are installed before any pixel decoding;
 /// failure leaves no output file. GIF contributes its first frame only.
 pub fn make_thumbnail(src: &Path, dest: &Path) -> Result<(), ThumbError> {
-    let reader = ImageReader::open(src)?
-        .with_guessed_format()
-        .map_err(ThumbError::Io)?;
-    let mut decoder = reader.into_decoder().map_err(decode_err)?;
-    decoder.set_limits(limits()).map_err(decode_err)?;
-    let orientation = decoder.orientation().map_err(decode_err)?;
-    let mut img = image::DynamicImage::from_decoder(decoder).map_err(decode_err)?;
-    img.apply_orientation(orientation);
+    let mut img = decode_upright(BufReader::new(File::open(src)?), |_| Ok(true))?;
     if img.width() > THUMB_MAX_W || img.height() > THUMB_MAX_H {
         img = img.thumbnail(THUMB_MAX_W, THUMB_MAX_H);
     }
 
-    // Flatten alpha onto white.
-    let rgba = img.to_rgba8();
-    let (w, h) = rgba.dimensions();
-    let mut rgb = Vec::with_capacity(w as usize * h as usize * 3);
-    for px in rgba.pixels() {
-        let a = u32::from(px[3]);
-        for c in 0..3 {
-            let v = (u32::from(px[c]) * a + 255 * (255 - a) + 127) / 255;
-            rgb.push(v as u8);
-        }
-    }
+    let rgb = flatten_white(&img);
     let mut out = Vec::new();
     JpegEncoder::new_with_quality(&mut out, THUMB_QUALITY)
-        .encode(&rgb, w, h, ExtendedColorType::Rgb8)
+        .encode_image(&rgb)
         .map_err(decode_err)?;
 
     let mut tmp = dest.as_os_str().to_owned();
@@ -357,6 +408,7 @@ pub fn heic_to_jpeg(_bytes: &[u8]) -> Result<Vec<u8>, HeicError> {
 /// is carried over. Final verification on Windows happens in plan 41.3-06.
 #[cfg(feature = "heic")]
 pub fn heic_to_jpeg(bytes: &[u8]) -> Result<Vec<u8>, HeicError> {
+    use image::ExtendedColorType;
     use libheif_rs::{ColorSpace, HeifContext, LibHeif, RgbChroma};
 
     const MAX_PIXELS: u64 = 100_000_000;

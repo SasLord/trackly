@@ -16,6 +16,7 @@ pub mod attachment_media;
 pub mod attachment_service;
 pub mod attachment_store;
 pub mod auth;
+pub mod avatar_media;
 pub mod backup_service;
 pub mod cartridge_service;
 pub mod chat_service;
