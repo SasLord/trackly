@@ -11,7 +11,7 @@ progress:
   total_plans: 58
   completed_plans: 58
   percent: 29
-stopped_at: Phase 55.1 complete (18/18) — ready to discuss Phase 55.2
+stopped_at: Phase 55.2 context gathered — ready to plan (resume: .planning/phases/55.2-presence-typing/55.2-CONTEXT.md)
 ---
 
 # Project State
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 Phase: 55.2
 Plan: Not started
 Status: Ready to plan
-Last activity: 2026-12-27 -- Phase 55.1 complete (verify passed 20/20, UAT р.2 11/11)
+Last activity: 2026-12-27 -- Phase 55.2 discuss: CONTEXT.md (D-01..D-21), ONL-01/02 расширены («отошёл», набор в списке бесед)
 Progress: [███░░░░░░░] 29% (веха v1.6: 4 из 14 фаз)
 
 ### 55.1-18 decisions (2026-12-27)
