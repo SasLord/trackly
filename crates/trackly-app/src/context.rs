@@ -154,6 +154,8 @@ pub struct AppCtx {
     pub chat: Arc<ChatService>,
     /// Каналы сигналов мессенджера по пользователям (Phase 43, D-04).
     pub im_hub: Arc<crate::services::im_hub::ImHub>,
+    /// Присутствие пользователей по живым WS-соединениям (Phase 55.2, D-01), в памяти.
+    pub presence_hub: Arc<crate::services::presence_hub::PresenceHub>,
     /// Phase 44: разрыв WS Link по устройству/пользователю (D-14).
     pub link_hub: Arc<crate::server::link_hub::LinkHub>,
     /// Phase 44: коды-приглашения, устройства, входы, отзыв Link.
@@ -683,6 +685,7 @@ impl AppCtx {
             attachments,
             chat,
             im_hub,
+            presence_hub: Arc::new(crate::services::presence_hub::PresenceHub::new()),
             link_hub,
             link,
             link_builds,

@@ -23,7 +23,14 @@
 //!   которого за `IDLE_TIMEOUT` не пришло ни одного кадра (Pong тоже считается),
 //!   закрывается;
 //! - клиент -> сервер: текст `{"type":"ping"}` -> ответ `{"type":"pong"}`;
-//!   прочий клиентский ввод игнорируется;
+//!   прочий клиентский ввод, кроме `activity`, игнорируется;
+//! - клиент -> сервер: `{"type":"activity","state":"active"|"away"}` (не длиннее
+//!   256 байт) — отмечает это соединение простаивающим или снова активным
+//!   (Phase 55.2, D-07);
+//! - сервер -> клиент: `{"type":"im_presence","userId":N,
+//!   "state":"online"|"away"|"offline"|null}` и `{"type":"im_typing",
+//!   "conversationId":N,"userId":N,"userName":"…","state":"typing"|"sticker"|"stop"}`
+//!   — идут по каналу IM; кадры аддитивны, номер протокола не меняется;
 //! - сервер -> клиент: `{"type":"resync_required"}` при потере событий.
 //!
 //! Служебные кадры НЕ являются вариантами `WsEvent` и не проходят `is_visible_to`.
@@ -83,6 +90,7 @@ use crate::http::auth::{session_epoch, session_identity};
 use crate::server::ServerShutdown;
 use crate::services::auth::AuthService;
 use crate::services::im_hub::{ImHub, ImSignal};
+use crate::services::presence_hub::PresenceGuard;
 use trackly_core::auth::{Identity, Role};
 use trackly_core::error::AppError;
 
@@ -141,6 +149,23 @@ pub(crate) fn is_client_ping(text: &str) -> bool {
         && serde_json::from_str::<serde_json::Value>(text)
             .map(|v| v["type"] == "ping")
             .unwrap_or(false)
+}
+
+/// Клиентский кадр активности: `Some(true)` — простой, `Some(false)` — снова активен,
+/// `None` — это не он (D-07). Предел длины тот же, что у ping.
+fn parse_client_activity(text: &str) -> Option<bool> {
+    if text.len() > CLIENT_TEXT_MAX {
+        return None;
+    }
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    if v["type"] != "activity" {
+        return None;
+    }
+    match v["state"].as_str()? {
+        "away" => Some(true),
+        "active" => Some(false),
+        _ => None,
+    }
 }
 
 /// Middleware: проверяет сессию перед WS upgrade.
@@ -203,6 +228,7 @@ pub async fn ws_handler(
     // десктопа user_id нет — ветка IM для него неактивна).
     let im_rx = identity.user_id.map(|uid| ctx.im_hub.subscribe(uid));
     let im_hub = ctx.im_hub.clone();
+    let presence_hub = ctx.presence_hub.clone();
     let shutdown = server_shutdown.map(|Extension(ServerShutdown(token))| token);
     let timings = timings.map(|Extension(t)| t).unwrap_or_default();
     // D-13: присутствие устройства по cookie-WS тоже обновляет вкладку «Компьютеры».
@@ -211,8 +237,10 @@ pub async fn ws_handler(
         link.notify_device_change();
     }
     ws.on_upgrade(move |socket| async move {
+        // D-01: пользователь «в сети», пока жив этот сокет. user_id — только из сессии.
+        let guard = identity.user_id.map(|uid| presence_hub.connect(uid));
         handle_ws_socket(
-            socket, identity, rx, im_rx, im_hub, shutdown, link_reg, access, timings,
+            socket, identity, rx, im_rx, im_hub, guard, shutdown, link_reg, access, timings,
         )
         .await;
         if let Some(link) = presence {
@@ -290,7 +318,7 @@ async fn send_revoked_close(socket: &mut WebSocket, is_link: bool) {
 /// открытым, браузерный `ws.onclose` не наступал, и тост D-18 «Соединение с
 /// сервером потеряно» не показывался НИКОГДА (отладочная сессия
 /// `ws-disconnect-toast-no-show`, GAP-1 фазы 41.7).
-// Девять аргументов: каждый — независимый источник завершения/сигналов соединения.
+// Десять аргументов: каждый — независимый источник завершения/сигналов соединения.
 #[allow(clippy::too_many_arguments)]
 async fn handle_ws_socket(
     socket: WebSocket,
@@ -298,15 +326,26 @@ async fn handle_ws_socket(
     rx: broadcast::Receiver<WsEvent>,
     im_rx: Option<broadcast::Receiver<ImSignal>>,
     im_hub: Arc<ImHub>,
+    presence: Option<PresenceGuard>,
     shutdown: Option<CancellationToken>,
     link_reg: Option<LinkRegistration>,
     access: Option<AccessCheck>,
     timings: WsTimings,
 ) {
     ws_loop(
-        socket, identity, rx, im_rx, shutdown, link_reg, access, timings,
+        socket,
+        identity,
+        rx,
+        im_rx,
+        presence.as_ref(),
+        shutdown,
+        link_reg,
+        access,
+        timings,
     )
     .await;
+    // Соединение снимается до чистки каналов; отсчёт паузы до offline начинается здесь.
+    drop(presence);
     // Подписка IM снимается при любом выходе; пустые каналы чистятся.
     im_hub.prune();
 }
@@ -317,6 +356,7 @@ async fn ws_loop(
     mut identity: Identity,
     mut rx: broadcast::Receiver<WsEvent>,
     mut im_rx: Option<broadcast::Receiver<ImSignal>>,
+    presence: Option<&PresenceGuard>,
     shutdown: Option<CancellationToken>,
     link_reg: Option<LinkRegistration>,
     access: Option<AccessCheck>,
@@ -505,10 +545,14 @@ async fn ws_loop(
                         // Любой входящий кадр — признак жизни.
                         idle.as_mut().reset(tokio::time::Instant::now() + timings.idle_timeout);
                         if let Message::Text(t) = other {
-                            if is_client_ping(t.as_str())
-                                && !send_text(&mut socket, r#"{"type":"pong"}"#).await
+                            if is_client_ping(t.as_str()) {
+                                if !send_text(&mut socket, r#"{"type":"pong"}"#).await {
+                                    break;
+                                }
+                            } else if let (Some(guard), Some(away)) =
+                                (presence, parse_client_activity(t.as_str()))
                             {
-                                break;
+                                guard.set_away(away);
                             }
                         }
                         // Остальное (Binary, Ping, Pong, прочий текст) игнорируется.
@@ -528,4 +572,29 @@ pub fn router() -> Router<AppCtx> {
     Router::new()
         .route("/api/v1/ws", any(ws_handler))
         .route_layer(axum::middleware::from_fn(ws_auth_middleware))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_client_activity_accepts_only_two_values() {
+        let away = r#"{"type":"activity","state":"away"}"#;
+        let active = r#"{"type":"activity","state":"active"}"#;
+        assert_eq!(parse_client_activity(away), Some(true));
+        assert_eq!(parse_client_activity(active), Some(false));
+        assert_eq!(
+            parse_client_activity(r#"{"type":"ping","state":"away"}"#),
+            None
+        );
+        assert_eq!(
+            parse_client_activity(r#"{"type":"activity","state":"busy"}"#),
+            None
+        );
+        assert_eq!(parse_client_activity(r#"{"type":"activity"}"#), None);
+        assert_eq!(parse_client_activity("not json"), None);
+        let long = format!("{away}{}", " ".repeat(CLIENT_TEXT_MAX));
+        assert_eq!(parse_client_activity(&long), None);
+    }
 }

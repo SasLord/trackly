@@ -235,6 +235,7 @@ mod tests {
             attachments,
             chat,
             im_hub: Arc::new(crate::services::im_hub::ImHub::new()),
+            presence_hub: Arc::new(crate::services::presence_hub::PresenceHub::new()),
             link_hub,
             link,
             link_builds,
