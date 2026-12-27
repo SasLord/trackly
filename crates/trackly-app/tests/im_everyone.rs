@@ -992,6 +992,88 @@ async fn everyone_return_of_present_member_changes_nothing() {
     assert_eq!(drain(&mut rx), Vec::<ImSignal>::new());
 }
 
+/// Пары (userId, left) из `im_members_list`, по возрастанию userId.
+async fn left_flags(w: &World, ck: &str, conv: i64) -> Vec<(i64, bool)> {
+    let body = json!({ "conversationId": conv });
+    let mut out: Vec<(i64, bool)> = ok(w, "im_members_list", ck, body)
+        .await
+        .as_array()
+        .expect("members")
+        .iter()
+        .map(|m| {
+            (
+                m["userId"].as_i64().expect("userId"),
+                m["left"].as_bool().expect("left"),
+            )
+        })
+        .collect();
+    out.sort_unstable();
+    out
+}
+
+fn changed_of(signals: Vec<ImSignal>, conv: i64) -> usize {
+    signals
+        .iter()
+        .filter(
+            |s| matches!(s, ImSignal::Changed { conversation_id, .. } if *conversation_id == conv),
+        )
+        .count()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn everyone_exit_and_return_are_visible_to_others() {
+    let w = world().await;
+    // У B должна быть строка состояния, чтобы выйти.
+    send(&w, &w.ck_b, "ev-0901", "привет").await;
+    leave(&w, &w.ck_b).await;
+    let flags = left_flags(&w, &w.ck_a, w.conv).await;
+    assert!(flags.contains(&(w.b, true)), "{flags:?}");
+    assert!(
+        flags.iter().all(|(id, left)| *left == (*id == w.b)),
+        "{flags:?}"
+    );
+
+    let mut others = w.ctx.im_hub.subscribe(w.a);
+    let mut own = w.ctx.im_hub.subscribe(w.b);
+    come_back(&w, &w.ck_b).await;
+    assert_eq!(changed_of(drain(&mut others), w.conv), 1);
+    let own = drain(&mut own);
+    assert!(own.contains(&list_signal(w.conv)), "{own:?}");
+    assert_eq!(changed_of(own, w.conv), 0);
+    assert!(left_flags(&w, &w.ck_a, w.conv)
+        .await
+        .iter()
+        .all(|(_, left)| !left));
+
+    // Повторный возврат не выходившего молчит и для остальных.
+    let mut others = w.ctx.im_hub.subscribe(w.a);
+    come_back(&w, &w.ck_b).await;
+    assert_eq!(drain(&mut others), Vec::<ImSignal>::new());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn room_member_who_hid_the_room_is_not_left() {
+    let w = world().await;
+    let room = seed_room(&w.ctx, w.a, "Обычная", &[w.b]).await;
+    // Через API действующий участник комнату не прячет: строка выставляется напрямую.
+    let b = w.b;
+    w.ctx
+        .writer
+        .execute(move |conn| {
+            conn.execute(
+                "UPDATE im_members SET hidden_at_utc = 1700000100 \
+                 WHERE conversation_id = ?1 AND user_id = ?2",
+                [room, b],
+            )
+            .map_err(map_rusqlite)
+        })
+        .await
+        .expect("hidden");
+    let flags = left_flags(&w, &w.ck_a, room).await;
+    assert!(flags.contains(&(w.b, false)), "{flags:?}");
+    assert!(flags.iter().all(|(_, left)| !left), "{flags:?}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn everyone_return_refuses_other_kinds_and_keeps_rows() {
     let w = world().await;
