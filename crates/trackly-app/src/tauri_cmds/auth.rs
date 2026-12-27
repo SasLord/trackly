@@ -155,6 +155,9 @@ async fn build_server_toggle_tauri_inner(
             Ok(l) => l,
             Err(e) => {
                 tracing::error!("server bind failed on {addr}: {e}");
+                // IN-03 ревью 55.2: тикер присутствия уже запущен на этом токене -
+                // без сервера он гаснет вместе с задачей.
+                child_token.cancel();
                 return;
             }
         };
