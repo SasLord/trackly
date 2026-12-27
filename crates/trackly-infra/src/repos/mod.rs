@@ -3,6 +3,7 @@
 pub mod acts_sqlite;
 pub mod attachments_sqlite;
 pub mod audit_log_sqlite;
+pub mod avatars_sqlite;
 pub mod cartridges_sqlite;
 pub mod chat_sqlite;
 pub mod devices_sqlite;
@@ -24,6 +25,7 @@ pub mod requests_sqlite;
 pub use acts_sqlite::SqliteActRepository;
 pub use attachments_sqlite::SqliteAttachmentRepository;
 pub use audit_log_sqlite::SqliteAuditLogRepository;
+pub use avatars_sqlite::SqliteAvatarRepository;
 pub use cartridges_sqlite::SqliteCartridgeRepository;
 pub use chat_sqlite::SqliteChatRepository;
 pub use devices_sqlite::SqliteDeviceRepository;

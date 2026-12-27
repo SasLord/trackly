@@ -149,3 +149,5 @@ mod repairs_migration;
 mod repairs_repo;
 #[path = "../seed_data.rs"]
 mod seed_data;
+#[path = "../user_avatars_migration.rs"]
+mod user_avatars_migration;
