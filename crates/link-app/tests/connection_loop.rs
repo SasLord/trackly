@@ -822,6 +822,8 @@ mod integration {
         requests: AtomicUsize,
         resumes: AtomicUsize,
         upgrades: AtomicUsize,
+        /// Кадры `activity`, полученные от клиента.
+        activity: Mutex<Vec<String>>,
     }
 
     fn server_cfg(cert: &[u8], key: &KeyPair) -> Arc<rustls::ServerConfig> {
@@ -906,7 +908,15 @@ mod integration {
                                 }
                             }
                             if hold {
-                                while futures_util::StreamExt::next(&mut ws).await.is_some() {}
+                                while let Some(m) = futures_util::StreamExt::next(&mut ws).await {
+                                    let Ok(Message::Text(t)) = m else { continue };
+                                    let v: serde_json::Value =
+                                        serde_json::from_str(t.as_str()).unwrap_or_default();
+                                    if v["type"] == "activity" {
+                                        let state = v["state"].as_str().unwrap_or("?").to_string();
+                                        mock.activity.lock().unwrap().push(state);
+                                    }
+                                }
                             } else {
                                 let _ = ws.flush().await;
                             }
@@ -1031,6 +1041,38 @@ mod integration {
         assert_eq!(sink.events.lock().unwrap()[0]["id"], 7);
         assert_eq!(mock.resumes.load(Ordering::SeqCst), 1);
         assert_eq!(resyncs(&sink), 0);
+        h.stop().await;
+    }
+
+    /// D-05: «отошёл» из ОС доходит до сервера через настоящий транспорт: при подключении,
+    /// при смене и заново в новом соединении.
+    #[tokio::test]
+    async fn integration_activity_reaches_server_on_connect_change_and_reconnect() {
+        let c = cert();
+        let mock = Arc::new(Mock::default());
+        let port = spawn_server(&c, mock.clone()).await;
+        let mut r = rig(port, &c);
+        let (away, rx) = tokio::sync::watch::channel(false);
+        Arc::get_mut(&mut r.transport)
+            .expect("транспорт ещё не отдан")
+            .activity = rx;
+        let got = || mock.activity.lock().unwrap().clone();
+
+        let sink = Arc::new(FakeSink::default());
+        let h = spawn_sup(&r, &sink);
+        wait_for("active при подключении", || {
+            got() == ["active"]
+        })
+        .await;
+        away.send(true).unwrap();
+        wait_for("away при смене", || got() == ["active", "away"]).await;
+        h.stop().await;
+
+        let h = spawn_sup(&r, &sink);
+        wait_for("away в новом соединении", || {
+            got() == ["active", "away", "away"]
+        })
+        .await;
         h.stop().await;
     }
 

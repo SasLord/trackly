@@ -19,7 +19,9 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use trackly_app::context::AppCtx;
 use trackly_app::dto::auth::UserPatch;
 use trackly_app::http::build_router;
-use trackly_app::server::presence_ticker::spawn_presence_ticker_with;
+use trackly_app::server::presence_ticker::{
+    spawn_presence_ticker_with, PRESENCE_SINGLE_FRAMES_MAX,
+};
 use trackly_app::server::rusqlite_session_store::RusqliteSessionStore;
 use trackly_core::auth::{Identity, Role};
 
@@ -294,6 +296,49 @@ async fn disabled_user_gives_null_and_leaves_snapshot() {
         let users = snapshot(&w.ctx, &w.ck_b).await;
         assert!(!users.contains_key(&w.a), "{users:?}");
         assert!(users.contains_key(&w.b), "{users:?}");
+        w.ctx.shutdown.cancel();
+    })
+    .await
+    .expect("exceeded 60s");
+}
+
+/// WR-01: много изменений за один тик доходят до сокета одним кадром `im_presence_batch`,
+/// а не россыпью `im_presence` (проверяется подключение пачки в самом тикере).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mass_tick_reaches_socket_as_single_batch() {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        let w = world().await;
+        let mut crowd = vec![w.a];
+        for i in 0..=PRESENCE_SINGLE_FRAMES_MAX {
+            let login = format!("pr_m{i}");
+            crowd.push(seed_user(&w.ctx, &login, "Сидорова А.А.", "employee").await);
+        }
+        let mut observer = connect(w.addr, &w.ck_b).await;
+        // Не входившие становятся «не в сети» все разом: в первый тик после паузы.
+        start_ticker(&w);
+
+        let batch = loop {
+            let v = tokio::time::timeout(WAIT, json_frame(&mut observer))
+                .await
+                .expect("нет кадра im_presence_batch");
+            if v["type"] == "im_presence_batch" {
+                break v;
+            }
+            let single = v["userId"].as_i64();
+            assert!(
+                v["type"] != "im_presence" || !single.is_some_and(|id| crowd.contains(&id)),
+                "массовый тик ушёл отдельным кадром: {v}"
+            );
+        };
+        let users: HashMap<i64, &str> = batch["users"]
+            .as_array()
+            .expect("users")
+            .iter()
+            .map(|u| (u["userId"].as_i64().unwrap(), u["state"].as_str().unwrap()))
+            .collect();
+        for id in &crowd {
+            assert_eq!(users.get(id), Some(&"offline"), "{batch}");
+        }
         w.ctx.shutdown.cancel();
     })
     .await
