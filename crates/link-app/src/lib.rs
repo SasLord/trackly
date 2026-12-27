@@ -13,6 +13,7 @@ pub mod connection;
 pub mod device_channel;
 pub mod enroll;
 pub mod http_client;
+pub mod idle_os;
 pub mod notify;
 pub mod os_state;
 pub mod overlay;

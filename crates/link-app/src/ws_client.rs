@@ -8,6 +8,7 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
+use tokio::sync::watch;
 use tokio::time::Instant;
 use tokio_rustls::client::TlsStream;
 use tokio_rustls::TlsConnector;
@@ -193,6 +194,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> WsConn<S> {
             next_clock_check: Instant::now() + CLOCK_CHECK_PERIOD,
             clock,
         }
+    }
+
+    /// Сообщать серверу «отошёл»/«в сети» по `away`: сразу после подключения и при смене.
+    pub fn with_activity(self, _away: watch::Receiver<bool>) -> Self {
+        self
     }
 
     /// Отправить текстовый кадр.
@@ -504,6 +510,48 @@ mod tests {
         assert!(clock_gap(s(3600), s(5), t), "сон на час");
         assert!(!clock_gap(s(1), s(5), t), "стенные отстали: не паникует");
         assert!(!clock_gap(Duration::ZERO, s(100), t));
+    }
+
+    /// Кадр `activity` уходит сразу после подключения и при смене значения; без смены — нет.
+    /// Новое соединение повторяет текущее состояние.
+    #[tokio::test(start_paused = true)]
+    async fn activity_is_sent_on_connect_and_on_change_only() {
+        use tokio_tungstenite::tungstenite::protocol::Role;
+
+        async fn pair(
+            rx: watch::Receiver<bool>,
+        ) -> WebSocketStream<tokio::io::DuplexStream> {
+            let (a, b) = tokio::io::duplex(1 << 16);
+            let client = WebSocketStream::from_raw_socket(a, Role::Client, None).await;
+            let server = WebSocketStream::from_raw_socket(b, Role::Server, None).await;
+            let mut c = WsConn::new(client).with_activity(rx);
+            tokio::spawn(async move {
+                while !matches!(c.next_frame().await, WsFrame::Closed { .. } | WsFrame::Dead) {}
+            });
+            server
+        }
+
+        async fn frame(server: &mut WebSocketStream<tokio::io::DuplexStream>) -> Option<String> {
+            let msg = tokio::time::timeout(Duration::from_secs(2), server.next())
+                .await
+                .ok()??
+                .ok()?;
+            msg.into_text().ok().map(|t| t.as_str().to_string())
+        }
+
+        const ACTIVE: &str = r#"{"type":"activity","state":"active"}"#;
+        const AWAY: &str = r#"{"type":"activity","state":"away"}"#;
+
+        let (tx, rx) = watch::channel(false);
+        let mut server = pair(rx.clone()).await;
+        assert_eq!(frame(&mut server).await.as_deref(), Some(ACTIVE));
+        tx.send(false).unwrap();
+        assert_eq!(frame(&mut server).await, None, "без смены кадра нет");
+        tx.send(true).unwrap();
+        assert_eq!(frame(&mut server).await.as_deref(), Some(AWAY));
+
+        let mut again = pair(rx).await;
+        assert_eq!(frame(&mut again).await.as_deref(), Some(AWAY));
     }
 
     #[test]
