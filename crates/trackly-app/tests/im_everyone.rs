@@ -321,6 +321,8 @@ async fn everyone_system_member_sees_nothing_after_open() {
     let own = message_in(&w, room, &ck_sys, "ev-g301", "заявление служебное").await;
     let own_plain = message_in(&w, plain, &ck_sys, "ev-g302", "заявление рабочее").await;
     message_in(&w, dialog, &w.ck_b, "ev-g303", "заявление личное").await;
+    // Реакция до открытия: только так у системной записи остаётся непрочитанная строка.
+    react_in(&w, room, &w.ck_b, own).await;
     ok(
         &w,
         "chatmod_room_open_to_all",
@@ -329,7 +331,6 @@ async fn everyone_system_member_sees_nothing_after_open() {
     )
     .await;
     message_in(&w, room, &w.ck_b, "ev-g304", "квитанция после открытия").await;
-    react_in(&w, room, &w.ck_b, own).await;
     react_in(&w, plain, &w.ck_b, own_plain).await;
     assert_eq!(
         one(
@@ -340,6 +341,16 @@ async fn everyone_system_member_sees_nothing_after_open() {
         ),
         1,
         "предусловие: строка системной записи на месте"
+    );
+    assert_eq!(
+        one(
+            &w,
+            "SELECT COUNT(*) FROM im_reaction_unread WHERE conversation_id = ?1 \
+             AND owner_user_id IN (SELECT id FROM users WHERE is_system = 1)",
+            room
+        ),
+        1,
+        "предусловие: непрочитанная реакция системной записи на месте"
     );
 
     let (st, r) = post(

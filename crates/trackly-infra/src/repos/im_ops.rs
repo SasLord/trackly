@@ -15,7 +15,7 @@ use trackly_core::domain::im_doc::has_table;
 use trackly_core::error::AppError;
 
 use super::im_access::{
-    access_on, eligible_user_ids_on, is_eligible_user_on, recipients_on, ConvAccess,
+    access_on, eligible_user_ids_on, is_eligible_user_on, recipients_on, ConvAccess, ELIGIBLE_SQL,
 };
 use super::im_sqlite::{ImConversationRow, ImMessageNew};
 use super::{SqliteAttachmentRepository, SqliteImRepository};
@@ -2592,7 +2592,7 @@ pub fn reactions_unread_list_on(
     conversation_id: Option<i64>,
 ) -> Result<Vec<ReactionUnreadRow>, AppError> {
     let mut st = conn
-        .prepare(
+        .prepare(&format!(
             "SELECT u.message_id, u.conversation_id, u.seq, u.reactor_user_id, \
                     COALESCE(r.full_name, ''), u.emoji, u.created_at_utc, m.body_text, \
                     m.body_json \
@@ -2606,8 +2606,10 @@ pub fn reactions_unread_list_on(
              WHERE u.owner_user_id = ?1 AND (?2 IS NULL OR u.conversation_id = ?2) \
                AND u.seq >= mb.visible_from_seq \
                AND (c.kind <> 'everyone' OR mb.hidden_at_utc IS NULL) \
-             ORDER BY u.created_at_utc, u.message_id, u.reactor_user_id, u.emoji",
-        )
+               AND (c.kind <> 'everyone' \
+                    OR mb.user_id IN (SELECT id FROM users WHERE {ELIGIBLE_SQL})) \
+             ORDER BY u.created_at_utc, u.message_id, u.reactor_user_id, u.emoji"
+        ))
         .map_err(map_rusqlite)?;
     let rows = st
         .query_map(params![owner, conversation_id], |r| {

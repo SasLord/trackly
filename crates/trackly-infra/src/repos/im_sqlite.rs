@@ -1232,7 +1232,7 @@ impl SqliteImRepository {
             return Ok((Vec::new(), false));
         }
         let mut st = conn
-            .prepare(
+            .prepare(&format!(
                 "SELECT m.id, m.conversation_id, m.seq, m.created_at_utc, m.author_user_id, \
                  mem.left_seq FROM im_messages m \
                  JOIN im_members mem ON mem.conversation_id = m.conversation_id \
@@ -1243,9 +1243,11 @@ impl SqliteImRepository {
                  AND mem.hidden_at_utc IS NULL AND mem.left_at_utc IS NOT NULL \
                  AND mem.left_seq IS NOT NULL AND m.seq >= mem.visible_from_seq \
                  AND m.seq <= mem.left_seq AND m.rev > mem.left_seq \
+                 AND (c.kind <> 'everyone' \
+                      OR mem.user_id IN (SELECT id FROM users WHERE {ELIGIBLE_SQL})) \
                  AND (:before IS NULL OR m.id < :before) \
-                 ORDER BY m.id DESC LIMIT :scan",
-            )
+                 ORDER BY m.id DESC LIMIT :scan"
+            ))
             .map_err(map_rusqlite)?;
         let cands: Vec<(SearchHitRow, i64)> = st
             .query_map(
@@ -1300,7 +1302,8 @@ impl SqliteImRepository {
         use trackly_core::domain::im::{fold_name, norm_fts, SEARCH_SHORT_SCAN_MAX};
         const COLS: &str = "m.id, m.conversation_id, m.seq, m.created_at_utc, \
                             m.author_user_id, m.body_text";
-        const VISIBLE: &str = "JOIN im_members mem ON mem.conversation_id = m.conversation_id \
+        let visible = format!(
+            "JOIN im_members mem ON mem.conversation_id = m.conversation_id \
              AND mem.user_id = :me \
              JOIN im_conversations c ON c.id = m.conversation_id \
              AND c.kind IN ('dialog', 'room', 'everyone') \
@@ -1308,7 +1311,10 @@ impl SqliteImRepository {
              AND mem.hidden_at_utc IS NULL AND m.seq >= mem.visible_from_seq \
              AND (mem.left_at_utc IS NULL OR (mem.left_seq IS NOT NULL \
                   AND m.seq <= mem.left_seq AND m.rev <= mem.left_seq)) \
-             AND (:before IS NULL OR m.id < :before)";
+             AND (c.kind <> 'everyone' \
+                  OR mem.user_id IN (SELECT id FROM users WHERE {ELIGIBLE_SQL})) \
+             AND (:before IS NULL OR m.id < :before)"
+        );
         let q = query.trim();
         let chars = q.chars().count();
         if chars < 2 || limit <= 0 {
@@ -1328,7 +1334,7 @@ impl SqliteImRepository {
             let phrase = fts_phrase(q);
             let sql = format!(
                 "SELECT {COLS} FROM im_messages_fts f JOIN im_messages m ON m.id = f.rowid \
-                 {VISIBLE} AND im_messages_fts MATCH :phrase ORDER BY m.id DESC LIMIT :limit"
+                 {visible} AND im_messages_fts MATCH :phrase ORDER BY m.id DESC LIMIT :limit"
             );
             let mut st = conn.prepare(&sql).map_err(map_rusqlite)?;
             let rows = st
@@ -1349,7 +1355,7 @@ impl SqliteImRepository {
         let scanned: i64 = conn
             .query_row(
                 &format!(
-                    "SELECT COUNT(*) FROM (SELECT 1 FROM im_messages m {VISIBLE} \
+                    "SELECT COUNT(*) FROM (SELECT 1 FROM im_messages m {visible} \
                      ORDER BY m.id DESC LIMIT :scan)"
                 ),
                 rusqlite::named_params! {
@@ -1362,7 +1368,7 @@ impl SqliteImRepository {
         let like = format!("%{}%", escape_like(&fold_name(&norm_fts(q))));
         let sql = format!(
             "SELECT s.id, s.conversation_id, s.seq, s.created_at_utc, s.author_user_id, s.body_text \
-             FROM (SELECT {COLS} FROM im_messages m {VISIBLE} \
+             FROM (SELECT {COLS} FROM im_messages m {visible} \
                    ORDER BY m.id DESC LIMIT :scan) s \
              WHERE tr_fold(s.body_text) LIKE :like ESCAPE '\\' \
              ORDER BY s.id DESC LIMIT :limit"
@@ -1679,14 +1685,18 @@ impl SqliteImRepository {
         conn: &Connection,
         user_id: i64,
     ) -> Result<Vec<(ImConversationRow, ImMemberRow)>, AppError> {
+        // D-03: у вида everyone строка участника не даёт доступа негодной записи.
         let mut st = conn
-            .prepare(
+            .prepare(&format!(
                 "SELECT c.id, c.kind, c.title, c.dialog_key, c.created_by_user_id, \
                  c.created_at_utc, c.last_seq, c.archived_at_utc, c.request_id, m.role, m.left_at_utc, m.left_seq, \
                  m.visible_from_seq, m.last_read_seq, m.muted, m.hidden_at_utc \
                  FROM im_members m JOIN im_conversations c ON c.id = m.conversation_id \
-                 WHERE m.user_id = ?1 AND c.kind IN ('dialog', 'room', 'everyone') ORDER BY c.id",
-            )
+                 WHERE m.user_id = ?1 AND c.kind IN ('dialog', 'room', 'everyone') \
+                 AND (c.kind <> 'everyone' \
+                      OR m.user_id IN (SELECT id FROM users WHERE {ELIGIBLE_SQL})) \
+                 ORDER BY c.id"
+            ))
             .map_err(map_rusqlite)?;
         let rows = st
             .query_map([user_id], |r| Ok((map_conv(r)?, map_member(r, 9)?)))
