@@ -2368,6 +2368,51 @@ pub fn forward_copy_on(
     })
 }
 
+/// Кому доставлены упоминания сообщения (`0` = «@все»).
+pub fn mention_user_ids_on(conn: &Connection, message_id: i64) -> Result<Vec<i64>, AppError> {
+    let mut st = conn
+        .prepare("SELECT user_id FROM im_mentions WHERE message_id = ?1")
+        .map_err(map_rusqlite)?;
+    let rows = st
+        .query_map([message_id], |r| r.get(0))
+        .map_err(map_rusqlite)?;
+    rows.collect::<Result<_, _>>().map_err(map_rusqlite)
+}
+
+/// G2: приводит список отсутствующих упомянутых сообщения к `absent`. Оставшиеся
+/// строки не трогаются (отметка «скрыто» сохраняется), лишние удаляются.
+pub fn mention_absent_replace_on(
+    conn: &Connection,
+    message_id: i64,
+    conversation_id: i64,
+    absent: &[i64],
+) -> Result<(), AppError> {
+    let mut st = conn
+        .prepare("SELECT user_id FROM im_mention_absent WHERE message_id = ?1")
+        .map_err(map_rusqlite)?;
+    let have: Vec<i64> = st
+        .query_map([message_id], |r| r.get(0))
+        .map_err(map_rusqlite)?
+        .collect::<Result<_, _>>()
+        .map_err(map_rusqlite)?;
+    for uid in have.iter().filter(|u| !absent.contains(u)) {
+        conn.execute(
+            "DELETE FROM im_mention_absent WHERE message_id = ?1 AND user_id = ?2",
+            params![message_id, uid],
+        )
+        .map_err(map_rusqlite)?;
+    }
+    for uid in absent {
+        conn.execute(
+            "INSERT INTO im_mention_absent (message_id, conversation_id, user_id) \
+             VALUES (?1, ?2, ?3) ON CONFLICT (message_id, user_id) DO NOTHING",
+            params![message_id, conversation_id, uid],
+        )
+        .map_err(map_rusqlite)?;
+    }
+    Ok(())
+}
+
 /// Phase 51 (ALR-05, D-06): приводит упоминания сообщения к `desired`
 /// (`0` = «@все»). Новые строки получают `rev`, исчезнувшие удаляются,
 /// неизменные не трогаются. Возвращает ровно добавленных.
@@ -2383,14 +2428,7 @@ pub fn mentions_replace_on(
     let mut want: Vec<i64> = desired.to_vec();
     want.sort_unstable();
     want.dedup();
-    let mut st = conn
-        .prepare("SELECT user_id FROM im_mentions WHERE message_id = ?1")
-        .map_err(map_rusqlite)?;
-    let have: Vec<i64> = st
-        .query_map([message_id], |r| r.get(0))
-        .map_err(map_rusqlite)?
-        .collect::<Result<_, _>>()
-        .map_err(map_rusqlite)?;
+    let have = mention_user_ids_on(conn, message_id)?;
     for uid in &have {
         if !want.contains(uid) {
             conn.execute(
@@ -2431,6 +2469,11 @@ pub fn mentions_clear_on(conn: &Connection, message_id: i64) -> Result<(), AppEr
     .map_err(map_rusqlite)?;
     conn.execute(
         "DELETE FROM im_mention_unread WHERE message_id = ?1",
+        params![message_id],
+    )
+    .map_err(map_rusqlite)?;
+    conn.execute(
+        "DELETE FROM im_mention_absent WHERE message_id = ?1",
         params![message_id],
     )
     .map_err(map_rusqlite)?;
