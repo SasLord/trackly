@@ -146,6 +146,7 @@ async fn build_server_toggle_tauri_inner(
     let router = crate::http::build_router(ctx, session_store);
 
     let child_token = ctx.shutdown.child_token();
+    crate::server::presence_ticker::spawn_presence_ticker(ctx, child_token.clone());
     let cancel = child_token.clone();
     let tracker = ctx.request_tracker.clone();
 

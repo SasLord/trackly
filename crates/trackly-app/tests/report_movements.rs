@@ -211,6 +211,7 @@ fn minimal_ctx() -> (AppCtx, TempDir) {
         attachments,
         chat,
         im_hub: std::sync::Arc::new(trackly_app::services::im_hub::ImHub::new()),
+        presence_hub: std::sync::Arc::new(trackly_app::services::presence_hub::PresenceHub::new()),
         link_hub,
         link,
         link_builds,

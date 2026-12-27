@@ -344,6 +344,7 @@ async fn build_server_toggle_inner(
 
     // Дочерний CancellationToken — не трогает мастер AppCtx.shutdown.
     let child_token = ctx.shutdown.child_token();
+    crate::server::presence_ticker::spawn_presence_ticker(ctx, child_token.clone());
     let cancel = child_token.clone();
     let tracker = ctx.request_tracker.clone();
 

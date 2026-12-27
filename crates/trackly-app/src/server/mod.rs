@@ -25,6 +25,7 @@
 //! - [`rusqlite_session_store`] — tower-sessions SessionStore impl
 
 pub mod link_hub;
+pub mod presence_ticker;
 pub mod rusqlite_session_store;
 pub mod tls;
 
@@ -445,6 +446,7 @@ async fn try_start_configured_server(ctx: &crate::context::AppCtx) -> anyhow::Re
     }
     let router = crate::http::build_router(ctx, session_store);
     let child_token = ctx.shutdown.child_token();
+    presence_ticker::spawn_presence_ticker(ctx, child_token.clone());
     let cancel = child_token.clone();
     let tls_info = TlsInfo::from_bundle(&tls_bundle, &host, port);
     let tracker = ctx.request_tracker.clone();

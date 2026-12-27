@@ -57,6 +57,8 @@ mod im_changed_gate;
 mod im_disable_paths_gate;
 #[path = "../number_space_broadcast_gate.rs"]
 mod number_space_broadcast_gate;
+#[path = "../presence_ticker_gate.rs"]
+mod presence_ticker_gate;
 #[path = "../printer_identity_gate.rs"]
 mod printer_identity_gate;
 #[path = "../request_access_signal_gate.rs"]
