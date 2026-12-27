@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-27T15:01:29.000Z"
-last_activity: 2026-12-27 -- Completed 55.2-05-PLAN.md
+last_updated: "2026-12-27T15:30:00.000Z"
+last_activity: 2026-12-27 -- Completed 55.2-06-PLAN.md
 progress:
   total_phases: 14
   completed_phases: 4
   total_plans: 66
-  completed_plans: 65
+  completed_plans: 66
   percent: 29
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 55.2 (presence-typing) — EXECUTING
-Plan: 6 of 8
+Plan: 7 of 8
 Status: Executing Phase 55.2
-Last activity: 2026-12-27 -- Completed 55.2-05-PLAN.md
+Last activity: 2026-12-27 -- Completed 55.2-06-PLAN.md
 Progress: [███░░░░░░░] 29% (веха v1.6: 4 из 14 фаз)
+
+### 55.2-06 decisions (2026-12-27)
+
+- Клиентские сторы: `presence.svelte.ts`, `typing.svelte.ts`, отправитель `typingSender.ts` (очередь на беседу, `pagehide` мимо очереди).
+- Отказ снимка присутствия после обрыва связи очищает кружки.
+- ONL-01, ONL-02, ONL-04 остаются Pending (интерфейс в плане 07).
 
 ### 55.2-05 decisions (2026-12-27)
 
