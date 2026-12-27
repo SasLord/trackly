@@ -83,6 +83,8 @@ export async function apiCall<R>(name: string, args: Record<string, unknown> = {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(args),
+      // Сигнал набора должен дойти и при закрытии вкладки (тело крошечное).
+      ...(name === 'im_typing' ? { keepalive: true } : {}),
     });
   } catch {
     // Отказ fetch (нет связи, обрыв): единственный повторяемый «сетевой» код (D-12).

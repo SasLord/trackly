@@ -36,7 +36,8 @@ const CONVS = `${CHAT}/stores/conversations.svelte.ts`;
 const NOTICE = `${CHAT}/stores/mentionNotice.svelte.ts`;
 
 const STUBS = {
-  '@trackly/transport/transport.svelte': 'export const isTauri = false;',
+  // client.ts импортирует транспорт относительным путём.
+  './transport.svelte': 'export const isTauri = false;',
   '@trackly/transport/ws': `export function onWsEvent(h) { const s = globalThis.__h.ws; s.add(h); return () => s.delete(h); }
   export function onWsResync(h) { const s = globalThis.__h.resync; s.add(h); return () => s.delete(h); }`,
 };
@@ -290,8 +291,10 @@ async function senderCases(H, clock, scoped, eq) {
   await clock.flush();
   document.visibilityState = 'hidden';
   fire('visibilitychange');
+  await clock.flush();
+  eq('S4', 'скрытие вкладки - stop сразу', states(), ['typing', 'stop']);
   await clock.advance(10_000);
-  eq('S4', 'скрытие вкладки', states(), ['typing', 'stop']);
+  eq('S4', 'после скрытия ничего', states(), ['typing', 'stop']);
   document.visibilityState = 'visible';
 
   start();
@@ -442,8 +445,8 @@ const MUTANTS = [
   {
     name: 'без повтора typing по таймеру',
     file: SENDER,
-    from: 'evaluate(id, c);\n  }, Math.max(0, at - now));',
-    to: "if (desired(c, Date.now()) === 'stop') evaluate(id, c);\n  }, Math.max(0, at - now));",
+    from: 'c.timer = undefined;\n      evaluate(id, c);',
+    to: "c.timer = undefined;\n      if (desired(c, Date.now()) === 'stop') evaluate(id, c);",
     expect: 'S1',
   },
   {
@@ -477,8 +480,8 @@ const MUTANTS = [
   {
     name: 'повторы из скрытой вкладки',
     file: SENDER,
-    from: "if (repeat && state !== 'stop' && hidden()) arm(id, c, now);",
-    to: 'if (false) arm(id, c, now);',
+    from: "if (repeat && state !== 'stop' && hidden()) return;",
+    to: '',
     expect: 'S5',
   },
   {

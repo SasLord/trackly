@@ -14,6 +14,8 @@ const BACKGROUND: ReadonlySet<string> = new Set([
   'im_list',
   'im_history',
   'im_mention_notices',
+  'im_presence_snapshot',
+  'im_typing',
 ]);
 
 export function isBackgroundChatCall(name: string): boolean {
