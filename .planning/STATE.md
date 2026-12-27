@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-27T13:28:02.759Z"
-last_activity: 2026-12-27 -- Phase 55.2 planning complete
+last_updated: "2026-12-27T13:35:57.255Z"
+last_activity: 2026-12-27 -- Phase 55.2 execution started
 progress:
   total_phases: 14
   completed_phases: 4
   total_plans: 66
-  completed_plans: 58
+  completed_plans: 59
   percent: 29
 ---
 
@@ -20,15 +20,21 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 
 **Core value:** Учёт устройств и картриджей с актами приёма-передачи и историей перемещений должен работать надёжно и быстро в режиме «одной кнопкой» — без обращения к Excel-таблицам, ручного присвоения номеров актов или потери истории при возврате на склад.
-**Current focus:** Phase 55.2 — presence typing
+**Current focus:** Phase 55.2 — presence-typing
 
 ## Current Position
 
-Phase: 55.2
-Plan: Not started
-Status: Ready to execute
-Last activity: 2026-12-27 -- Phase 55.2 planning complete
+Phase: 55.2 (presence-typing) — EXECUTING
+Plan: 2 of 8
+Status: Executing Phase 55.2
+Last activity: 2026-12-27 -- Completed 55.2-01-PLAN.md
 Progress: [███░░░░░░░] 29% (веха v1.6: 4 из 14 фаз)
+
+### 55.2-01 decisions (2026-12-27)
+
+- Присутствие — PresenceHub в памяти, без миграции; `mark_started` забывает отключённых, чтобы после перезапуска сервера кружки не серели до истечения паузы.
+- Новое соединение всегда активно: клиент после переподключения сам повторяет `activity: away`.
+- ONL-01 и ONL-04 остаются Pending (только серверное ядро).
 
 ### 55.1-18 decisions (2026-12-27)
 
