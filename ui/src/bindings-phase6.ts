@@ -242,6 +242,9 @@ export type RequestCountsDto = {
  * only to that user: re-read own session and request access) and
  * `WsEvent::RequestRemoved { requestId, requestedByUserId, participantUserIds }`
  * (`request_removed`, same audience as `request_status_changed`).
+ *
+ * `ws_lost` is client-only (packages/transport/src/ws.ts): no Rust variant, raised once
+ * per disconnection episode.
  */
 export type WsEvent =
   | { type: 'new_request'; requestId: number; requestType: string; requesterName: string }
@@ -280,4 +283,5 @@ export type WsEvent =
       requestId: number;
       requestedByUserId: number;
       participantUserIds: number[];
-    };
+    }
+  | { type: 'ws_lost' };

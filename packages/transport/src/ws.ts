@@ -38,6 +38,10 @@
 //     сокет не диспатчит события и не обнуляет `ws` живого), `handleLost` снимает пробу и
 //     висящий reconnectTimer, таймер пробы помнит свой сокет, `connectBrowser` не открывает
 //     второй сокет поверх живого (иначе двойной сокет и дубли событий, класс GAP-12-10).
+// Фаза 55.2 (только браузер; в Link простой ОС считает Rust):
+//   * клиент -> сервер `{"type":"activity","state":"away"|"active"}`: 5 минут без мыши и клавиш во
+//     вкладке — away (D-06, D-07); кадр только при смене и на открытии сокета, если away.
+//   * `ws_lost` — служебное событие самого клиента (не сервера), один раз на эпизод обрыва.
 // NOTE: 'request_status_changed' — NOT 'request_updated' (06-CONTEXT sync).
 
 import { isTauri } from './transport.svelte';
@@ -83,7 +87,8 @@ export type WsEvent =
       requestId: number;
       requestedByUserId: number;
       participantUserIds: number[];
-    };
+    }
+  | { type: 'ws_lost' };
 
 /** Служебные кадры сервера (D-03) — не входят в WsEvent. */
 type WsControlFrame =
@@ -100,6 +105,9 @@ export const RECONNECT_TOAST_DELAY_MS = 5000;
 export const RESYNC_DEBOUNCE_MS = 500;
 /** Сколько ждать любой кадр после ping, прежде чем считать сокет мёртвым (D-15). */
 export const PROBE_TIMEOUT_MS = 5000;
+/** Сколько без действий во вкладке, чтобы стать «отошёл» (D-06). */
+const ACTIVITY_AWAY_MS = 5 * 60 * 1000;
+const ACTIVITY_EVENTS = ['mousemove', 'mousedown', 'keydown', 'wheel', 'touchstart'] as const;
 
 type WsEventHandler = (event: WsEvent) => void;
 
@@ -134,6 +142,11 @@ let probeTimer: ReturnType<typeof setTimeout> | null = null;
 let resyncTimer: ReturnType<typeof setTimeout> | null = null;
 let resyncPending = false;
 let resyncHandlers: Array<() => void> = [];
+// 55.2: активность во вкладке. Таймер — цепочка setTimeout, решение по отметке времени:
+// в фоновой вкладке таймер может сработать с опозданием.
+let lastActivityAt = 0;
+let away = false;
+let idleTimer: ReturnType<typeof setTimeout> | null = null;
 
 export function onWsEvent(handler: WsEventHandler): () => void {
   handlers.push(handler);
@@ -186,6 +199,54 @@ function clearProbe(): void {
     clearTimeout(probeTimer);
     probeTimer = null;
   }
+}
+
+function sendActivity(): void {
+  if (ws === null || ws.readyState !== 1) return; // на открытии сокета away повторится
+  ws.send(JSON.stringify({ type: 'activity', state: away ? 'away' : 'active' }));
+}
+
+function scheduleIdleCheck(ms: number): void {
+  idleTimer = setTimeout(() => {
+    idleTimer = null;
+    const rest = lastActivityAt + ACTIVITY_AWAY_MS - Date.now();
+    if (rest > 0) {
+      scheduleIdleCheck(rest);
+      return;
+    }
+    away = true;
+    sendActivity();
+  }, ms);
+}
+
+function onActivity(): void {
+  lastActivityAt = Date.now();
+  if (away) {
+    away = false;
+    sendActivity();
+    scheduleIdleCheck(ACTIVITY_AWAY_MS);
+  }
+}
+
+// Capture: компоненты, гасящие всплытие клавиш, не должны делать пользователя «отошедшим».
+function startActivityWatch(): void {
+  away = false;
+  lastActivityAt = Date.now();
+  for (const type of ACTIVITY_EVENTS) {
+    window.addEventListener(type, onActivity, { capture: true, passive: true });
+  }
+  scheduleIdleCheck(ACTIVITY_AWAY_MS);
+}
+
+function stopActivityWatch(): void {
+  for (const type of ACTIVITY_EVENTS) {
+    window.removeEventListener(type, onActivity, { capture: true });
+  }
+  if (idleTimer !== null) {
+    clearTimeout(idleTimer);
+    idleTimer = null;
+  }
+  away = false;
 }
 
 // id залипающего тоста обрыва — нужен, чтобы снять его на успешном `onopen`.
@@ -277,6 +338,8 @@ function connectBrowser(): void {
       resyncAll();
     }
     reconnectDelay = 1000; // Reset backoff on success.
+    // Новое соединение сервер считает активным — «отошёл» повторяем сами.
+    if (away) sendActivity();
   };
 
   sock.onclose = () => {
@@ -313,6 +376,7 @@ function handleLost(): void {
   // self-signed wss:// cert that closes every ~1s) no longer spams a toast on
   // every retry. See debug session ui-ws-toast-reports-flicker (Bug A).
   // D-14: показ отложен — быстрое переподключение тоста не даёт.
+  const newEpisode = !reconnecting;
   if (!reconnecting) {
     reconnecting = true;
     reconnectToastTimer = setTimeout(() => {
@@ -329,6 +393,9 @@ function handleLost(): void {
     }
     connectBrowser();
   }, delay);
+  // DSN-05: потребители гасят присутствие и «печатает». После планирования переподключения:
+  // исключение в обработчике его не отменит.
+  if (newEpisode) dispatch({ type: 'ws_lost' });
 }
 
 // D-15: открыть соединение немедленно, сбросив backoff.
@@ -444,7 +511,9 @@ export async function connectWs(): Promise<() => void> {
       connectBrowser();
       window.addEventListener('online', onOnline);
       document.addEventListener('visibilitychange', onVisibility);
+      startActivityWatch();
       activeCleanup = () => {
+        stopActivityWatch();
         // Иначе утечка слушателей на каждый цикл connect/release (класс GAP-12-10).
         window.removeEventListener('online', onOnline);
         document.removeEventListener('visibilitychange', onVisibility);

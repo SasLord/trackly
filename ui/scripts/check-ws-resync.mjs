@@ -28,7 +28,12 @@
 //   [R13] onclose во время пробы, новый сокет уже открывается — проба его НЕ убивает;
 //   [R12b] запоздалый onclose замещённого сокета не обнуляет ws живого: следующая проба шлёт
 //         ping в живой сокет, а не открывает второй;
-//   [R2]  (IN-06) hello с protocol 2 — один console.warn, ни dispatch, ни ресинка.
+//   [R2]  (IN-06) hello с protocol 2 — один console.warn, ни dispatch, ни ресинка;
+//   [A1]  (55.2) 5 минут без ввода — ровно один activity away; ввод раньше порога сдвигает срок;
+//   [A2]  первое действие после away — сразу один active, затем порог отсчитывается заново;
+//   [A3]  переподключение при away повторяет away; при активности на открытии кадра нет;
+//   [A4]  после release слушатели ввода сняты и таймеров не осталось;
+//   [L1]  (DSN-05) один ws_lost на эпизод обрыва, следующий эпизод — новый.
 //
 // Usage: node scripts/check-ws-resync.mjs [--selftest]
 
@@ -62,7 +67,8 @@ async function runCases(overrides) {
   // Настоящие таймеры — до подмены: flush ждёт ими загрузчик модулей.
   const realSetTimeout = globalThis.setTimeout;
 
-  // Управляемые часы.
+  // Управляемые часы (Date.now идёт вместе с ними).
+  const realDateNow = Date.now;
   let now = 0;
   let seq = 0;
   const timers = new Map();
@@ -150,6 +156,8 @@ async function runCases(overrides) {
   doc.visibilityState = 'visible';
   globalThis.window = win;
   globalThis.document = doc;
+
+  Date.now = () => 1_000_000_000 + now;
 
   const mod = await import(pkgUrl('transport', 'ws.ts'));
 
@@ -404,6 +412,90 @@ async function runCases(overrides) {
   );
   c.done();
 
+  // A1..A4: активность во вкладке (55.2).
+  const MIN5 = 300000;
+  const INPUT = ['mousemove', 'mousedown', 'keydown', 'wheel', 'touchstart'];
+  const activity = (s) =>
+    s.sent
+      .map((m) => JSON.parse(m))
+      .filter((m) => m.type === 'activity')
+      .map((m) => m.state)
+      .join(',');
+
+  c = await fresh();
+  advance(MIN5 - 1);
+  expect('A1', activity(c.s) === '', `кадр раньше 5 минут: ${activity(c.s)}`);
+  advance(1);
+  expect('A1', activity(c.s) === 'away', `на 5 минутах: "${activity(c.s)}", нужен один away`);
+  advance(2 * MIN5);
+  expect('A1', activity(c.s) === 'away', `away повторяется: ${activity(c.s)}`);
+  c.done();
+
+  for (const type of INPUT) {
+    c = await fresh();
+    advance(200000);
+    win.fire(type);
+    advance(MIN5 - 1);
+    expect('A1', activity(c.s) === '', `${type} не сдвинул порог: ${activity(c.s)}`);
+    advance(1);
+    expect('A1', activity(c.s) === 'away', `после ${type} нет away через 5 минут`);
+    c.done();
+  }
+
+  c = await fresh();
+  advance(MIN5);
+  win.fire('keydown');
+  expect('A2', activity(c.s) === 'away,active', `после действия: ${activity(c.s)}`);
+  win.fire('mousemove');
+  expect('A2', activity(c.s) === 'away,active', `лишний кадр: ${activity(c.s)}`);
+  advance(MIN5);
+  expect('A2', activity(c.s) === 'away,active,away', `повторный простой: ${activity(c.s)}`);
+  c.done();
+
+  c = await fresh();
+  advance(MIN5);
+  c.s.drop();
+  advance(1000);
+  sockets[1].open();
+  expect('A3', activity(sockets[1]) === 'away', `на reconnect: "${activity(sockets[1])}"`);
+  win.fire('mousedown');
+  sockets[1].drop();
+  advance(1000);
+  sockets[2].open();
+  expect('A3', activity(sockets[2]) === '', `активный повторил кадр: ${activity(sockets[2])}`);
+  c.done();
+
+  c = await fresh();
+  expect(
+    'A4',
+    INPUT.every((t) => win.count(t) === 1),
+    'слушатели ввода не зарегистрированы',
+  );
+  c.done();
+  expect(
+    'A4',
+    INPUT.every((t) => win.count(t) === 0),
+    'слушатели ввода не сняты после release',
+  );
+  expect('A4', timers.size === 0, `после release остались таймеры (${timers.size})`);
+
+  // L1
+  const lost = () => h.events.filter((e) => e.type === 'ws_lost').length;
+  c = await fresh();
+  c.s.drop();
+  expect('L1', lost() === 1, `обрыв: ws_lost ${lost()}, нужен 1`);
+  advance(1000);
+  sockets[1].drop();
+  advance(2000);
+  sockets[2].drop();
+  expect('L1', lost() === 1, `повторы эпизода: ws_lost ${lost()}, нужен 1`);
+  advance(4000);
+  sockets[3].open();
+  sockets[3].drop();
+  expect('L1', lost() === 2, `новый эпизод: ws_lost ${lost()}, нужно 2`);
+  c.done();
+
+  Date.now = realDateNow;
   return bad;
 }
 
@@ -564,6 +656,41 @@ const MUTANTS = [
     file: WS,
     edits: [['        if (msg.protocol !== WS_PROTOCOL_VERSION) {', '        if (false) {']],
     expect: 'R2',
+  },
+  {
+    name: 'порог простоя не 5 минут',
+    file: WS,
+    from: 'const ACTIVITY_AWAY_MS = 5 * 60 * 1000;',
+    to: 'const ACTIVITY_AWAY_MS = 60 * 1000;',
+    expect: 'A1',
+  },
+  {
+    name: 'слушатели ввода не снимаются',
+    file: WS,
+    from: '    window.removeEventListener(type, onActivity, { capture: true });\n',
+    to: '',
+    expect: 'A4',
+  },
+  {
+    name: 'таймер простоя не снимается',
+    file: WS,
+    from: '    clearTimeout(idleTimer);\n',
+    to: '',
+    expect: 'A4',
+  },
+  {
+    name: 'away не повторяется на onopen',
+    file: WS,
+    from: '    if (away) sendActivity();\n',
+    to: '',
+    expect: 'A3',
+  },
+  {
+    name: 'ws_lost на каждый повтор эпизода',
+    file: WS,
+    from: "if (newEpisode) dispatch({ type: 'ws_lost' });",
+    to: "dispatch({ type: 'ws_lost' });",
+    expect: 'L1',
   },
   {
     name: 'одиночное снятие (i)',
