@@ -1,11 +1,12 @@
 // .svelte.ts extension REQUIRED — файл живёт рядом со сторами рун.
 //
-// Единая подписка на кадры IM (im_changed, im_state_changed, im_presence, im_typing, служебный
+// Единая подписка на кадры IM (im_changed, im_state_changed, im_presence, im_presence_batch,
+// im_typing, служебный
 // ws_lost) и на ресинк WebSocket для всего
 // пакета чата (D-08/D-09, ADR 0003 §7). Модули чата регистрируют обработчики здесь и сами
 // сокет не открывают: соединение держат layout'ы (refcount-singleton в ws.ts).
 import { onWsEvent, onWsResync } from '@trackly/transport/ws';
-import type { ImFrame } from '../types';
+import type { ImFrame, ImPresenceBatchFrame, ImPresenceFrame } from '../types';
 
 type FrameHandler = (frame: ImFrame) => void;
 type ResyncHandler = () => void;
@@ -16,6 +17,11 @@ const resyncHandlers = new Set<ResyncHandler>();
 let refs = 0;
 let offEvent: (() => void) | null = null;
 let offResync: (() => void) | null = null;
+
+/** Неизвестное состояние присутствия - null (кружка нет). */
+function presenceStateOf(s: unknown): ImPresenceFrame['state'] {
+  return s === 'online' || s === 'away' || s === 'offline' ? s : null;
+}
 
 /**
  * Приведение WS-кадра к ImFrame. Union WsEvent не расширяем (D-03): кадры IM приходят как
@@ -42,12 +48,17 @@ export function parseImFrame(e: unknown): ImFrame | null {
   }
   if (r.type === 'im_presence') {
     if (typeof r.userId !== 'number') return null;
-    const s = r.state;
-    return {
-      type: 'im_presence',
-      userId: r.userId,
-      state: s === 'online' || s === 'away' || s === 'offline' ? s : null,
-    };
+    return { type: 'im_presence', userId: r.userId, state: presenceStateOf(r.state) };
+  }
+  if (r.type === 'im_presence_batch') {
+    if (!Array.isArray(r.users)) return null;
+    const users: ImPresenceBatchFrame['users'] = [];
+    for (const u of r.users as unknown[]) {
+      const x = u as { userId?: unknown; state?: unknown } | null;
+      if (typeof x?.userId !== 'number') continue;
+      users.push({ userId: x.userId, state: presenceStateOf(x.state) });
+    }
+    return { type: 'im_presence_batch', users };
   }
   if (r.type === 'im_typing') {
     const s = r.state;

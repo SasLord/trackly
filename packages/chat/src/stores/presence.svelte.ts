@@ -1,7 +1,7 @@
 // .svelte.ts extension REQUIRED — Svelte 5 runes.
 //
 // Присутствие пользователей (ONL-01): начальное состояние - POST im_presence_snapshot, дальше
-// кадры im_presence. Пользователя нет в записи - состояние неизвестно, кружка нет (не offline).
+// кадры im_presence и im_presence_batch. Пользователя нет в записи - состояние неизвестно, кружка нет (не offline).
 // Только память. Обрыв связи (DSN-05): кружки держатся 30 с, потом скрываются до нового снимка.
 import type { PresenceState } from '@trackly/link-design/presence';
 import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
@@ -87,6 +87,15 @@ function onFrame(frame: ImFrame): void {
   if (frame.type === 'im_presence') {
     apply(chatPresence.byUser, frame);
     buffer?.push(frame);
+    return;
+  }
+  if (frame.type === 'im_presence_batch') {
+    // Пачка массового тика (WR-01) - та же серия im_presence по порядку.
+    for (const u of frame.users) {
+      const one: ImPresenceFrame = { type: 'im_presence', userId: u.userId, state: u.state };
+      apply(chatPresence.byUser, one);
+      buffer?.push(one);
+    }
     return;
   }
   if (frame.type !== 'ws_lost') return;

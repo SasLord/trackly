@@ -84,6 +84,32 @@
       "want": { "type": "im_presence", "userId": 5, "state": null }
     },
     {
+      "name": "пачка присутствия: порядок, битые записи отброшены",
+      "frame": {
+        "type": "im_presence_batch",
+        "users": [
+          { "userId": 5, "state": "away" },
+          { "userId": "6", "state": "online" },
+          null,
+          { "userId": 7, "state": "busy" },
+          { "userId": 5, "state": "online" }
+        ]
+      },
+      "want": {
+        "type": "im_presence_batch",
+        "users": [
+          { "userId": 5, "state": "away" },
+          { "userId": 7, "state": null },
+          { "userId": 5, "state": "online" }
+        ]
+      }
+    },
+    {
+      "name": "пачка присутствия без массива",
+      "frame": { "type": "im_presence_batch", "users": { "userId": 5 } },
+      "want": null
+    },
+    {
       "name": "присутствие со строковым id",
       "frame": { "type": "im_presence", "userId": "5", "state": "online" },
       "want": null

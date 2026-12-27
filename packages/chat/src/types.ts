@@ -282,6 +282,12 @@ export interface ImPresenceFrame {
   state: 'online' | 'away' | 'offline' | null;
 }
 
+/** Массовый тик присутствия одним кадром (WR-01 ревью 55.2): применяется как серия im_presence. */
+export interface ImPresenceBatchFrame {
+  type: 'im_presence_batch';
+  users: Array<{ userId: number; state: ImPresenceFrame['state'] }>;
+}
+
 /** Сигнал набора (Фаза 55.2, D-14..D-17); себе сервер его не шлёт. */
 export interface ImTypingFrame {
   type: 'im_typing';
@@ -300,6 +306,7 @@ export type ImFrame =
   | ImChangedFrame
   | ImStateChangedFrame
   | ImPresenceFrame
+  | ImPresenceBatchFrame
   | ImTypingFrame
   | ImWsLostFrame;
 

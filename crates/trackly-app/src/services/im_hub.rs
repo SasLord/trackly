@@ -16,6 +16,14 @@ use crate::dto::im::{PresenceState, TypingState};
 /// и обязан сделать resync.
 pub const IM_CHANNEL_CAPACITY: usize = 256;
 
+/// Одно изменение в пачке присутствия ([`ImSignal::PresenceBatch`]).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresenceChange {
+    pub user_id: i64,
+    pub state: Option<PresenceState>,
+}
+
 /// Сигнал об изменении беседы.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(tag = "type")]
@@ -34,6 +42,10 @@ pub enum ImSignal {
         user_id: i64,
         state: Option<PresenceState>,
     },
+    /// Много изменений присутствия за один тик одним кадром (WR-01 ревью 55.2): иначе
+    /// всплеск после запуска сервера переполняет канал (`Lagged` -> ресинк у всех).
+    #[serde(rename = "im_presence_batch", rename_all = "camelCase")]
+    PresenceBatch { users: Vec<PresenceChange> },
     /// Набор сообщения в беседе (Phase 55.2, D-14..D-17).
     #[serde(rename = "im_typing", rename_all = "camelCase")]
     Typing {
@@ -177,6 +189,23 @@ mod tests {
         })
         .unwrap();
         assert_eq!(s, r#"{"type":"im_presence","userId":5,"state":"away"}"#);
+        let s = serde_json::to_string(&ImSignal::PresenceBatch {
+            users: vec![
+                PresenceChange {
+                    user_id: 5,
+                    state: Some(PresenceState::Offline),
+                },
+                PresenceChange {
+                    user_id: 6,
+                    state: None,
+                },
+            ],
+        })
+        .unwrap();
+        assert_eq!(
+            s,
+            r#"{"type":"im_presence_batch","users":[{"userId":5,"state":"offline"},{"userId":6,"state":null}]}"#
+        );
         let s = serde_json::to_string(&ImSignal::Typing {
             conversation_id: 7,
             user_id: 5,

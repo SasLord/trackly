@@ -31,6 +31,8 @@
 //!   "state":"online"|"away"|"offline"|null}` и `{"type":"im_typing",
 //!   "conversationId":N,"userId":N,"userName":"…","state":"typing"|"sticker"|"stop"}`
 //!   — идут по каналу IM; кадры аддитивны, номер протокола не меняется;
+//! - сервер -> клиент: `{"type":"im_presence_batch","users":[{"userId":N,"state":…}]}`
+//!   — массовый тик присутствия одним кадром (WR-01 ревью 55.2);
 //! - сервер -> клиент: `{"type":"resync_required"}` при потере событий.
 //!
 //! Служебные кадры НЕ являются вариантами `WsEvent` и не проходят `is_visible_to`.

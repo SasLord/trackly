@@ -6,7 +6,7 @@
 //
 //   [T1] shortName по таблице UI-SPEC §3.5;
 //   [T2] typingLine: личная и комната, склонение, «и ещё N», пусто - null (D-19, D-20);
-//   [T3] parseImFrame: im_presence, im_typing, ws_lost; битые поля;
+//   [T3] parseImFrame: im_presence, im_presence_batch, im_typing, ws_lost; битые поля;
 //   [T4] кадры набора, присутствия и обрыва не перечитывают список бесед и пометки упоминаний.
 //   [T5] стор набора: TTL 6 с от последнего кадра (не раньше), stop сразу, порядок по началу;
 //   [T6] стор набора: ws_lost и ресинк гасят всё; смена пользователя и остановка очищают.
@@ -547,6 +547,20 @@ const MUTANTS = [
     file: RT,
     from: "if (s !== 'typing' && s !== 'sticker' && s !== 'stop') return null;",
     to: '',
+    expect: 'T3',
+  },
+  {
+    name: 'пачка присутствия не разбирается',
+    file: RT,
+    from: "if (r.type === 'im_presence_batch') {",
+    to: "if (r.type === 'im_presence_batch' && false) {",
+    expect: 'T3',
+  },
+  {
+    name: 'пачка присутствия пропускает запись без числового id',
+    file: RT,
+    from: "if (typeof x?.userId !== 'number') continue;",
+    to: 'if (x == null) continue;',
     expect: 'T3',
   },
   {

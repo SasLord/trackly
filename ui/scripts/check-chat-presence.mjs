@@ -16,7 +16,8 @@
 //   [P7] кадр, пришедший пока снимок в пути, накатывается поверх снимка;
 //   [P8] DSN-05: после ws_lost 29 с кружки есть, на 30-й нет; ресинк отменяет таймер;
 //   [P9] отказ снимка глотается; после обрыва прежнее состояние не остаётся;
-//   [P10] смена пользователя и остановка очищают, ответ прежнего пользователя отбрасывается.
+//   [P10] смена пользователя и остановка очищают, ответ прежнего пользователя отбрасывается;
+//   [P14] im_presence_batch (WR-01) применяется по порядку и накатывается поверх снимка.
 // Подключение источника (план 07):
 //   [P11] Link и Trackly вызывают setPresenceSource(presenceOf) при инициализации;
 //   [P12] ChatShell запускает и останавливает сторы присутствия и набора;
@@ -221,6 +222,17 @@ async function storeCases(overrides, expect) {
   await answer(users([5, 'online'], [6, 'online']));
   see('P7', 'кадр во время снимка', ['offline', 'online', 'away'], [5, 6, 7]);
 
+  const batch = (...list) =>
+    emit({ type: 'im_presence_batch', users: list.map(([userId, state]) => ({ userId, state })) });
+  batch([5, 'away'], [6, null], [5, 'online']);
+  see('P14', 'пачка по порядку', ['online', null, 'away'], [5, 6, 7]);
+  resync();
+  batch([6, 'away']);
+  await answer(users([5, 'online'], [6, 'online']));
+  see('P14', 'пачка во время снимка', ['online', 'away']);
+  frame(5, 'offline');
+  frame(6, 'online');
+
   emit({ type: 'ws_lost' });
   await clock.advance(29_000);
   see('P8', '29 с после обрыва', ['offline', 'online']);
@@ -389,6 +401,27 @@ const MUTANTS = [
       ],
     ],
     expect: 'P7',
+  },
+  {
+    name: 'пачка присутствия не применяется',
+    file: STORE,
+    from: 'for (const u of frame.users) {',
+    to: 'for (const u of [] as typeof frame.users) {',
+    expect: 'P14',
+  },
+  {
+    name: 'пачка присутствия применяется задом наперёд',
+    file: STORE,
+    from: 'for (const u of frame.users) {',
+    to: 'for (const u of [...frame.users].reverse()) {',
+    expect: 'P14',
+  },
+  {
+    name: 'пачка во время снимка не буферизуется',
+    file: STORE,
+    from: 'buffer?.push(one);',
+    to: '',
+    expect: 'P14',
   },
   {
     name: 'кружки скрываются сразу при обрыве',
