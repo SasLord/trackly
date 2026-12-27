@@ -179,19 +179,22 @@ fn is_im(kind: ParentKind) -> bool {
 }
 
 /// Отказ тому, у кого нет доступа к беседе: у диалога и комнаты прежний `Forbidden`,
-/// у беседы заявки и объявления - `NotFound` пути, чтобы ответ не выдавал, что она есть.
+/// у беседы заявки, объявления и комнаты «для всех» - `NotFound` пути, чтобы ответ не
+/// выдавал, что она есть. У комнаты «для всех» без доступа только негодная учётная
+/// запись (D-03); вышедший доступ сохраняет и сюда не попадает.
 fn no_access(kind: ConversationKind, missing: AppError) -> AppError {
     match kind {
-        ConversationKind::Dialog | ConversationKind::Room | ConversationKind::Everyone => {
-            AppError::Forbidden
+        ConversationKind::Dialog | ConversationKind::Room => AppError::Forbidden,
+        ConversationKind::Request | ConversationKind::Announcement | ConversationKind::Everyone => {
+            missing
         }
-        ConversationKind::Request | ConversationKind::Announcement => missing,
     }
 }
 
 /// Доступ к файлам чата (Фаза 49, D-03; Фаза 55, D-04). Права решает доступ к беседе
 /// ([`access_on`]): у диалога и комнаты - членство (администратор без него не читает
-/// ни черновики, ни сообщения), у беседы заявки - доступ к заявке, объявления закрыты.
+/// ни черновики, ни сообщения), у беседы заявки - доступ к заявке, объявления закрыты,
+/// у комнаты «для всех» - годность учётной записи (без неё `NotFound`, см. [`no_access`]).
 /// `ImDraft`: parent_id = беседа; Read/Attach/DeleteOwn — тому, кто может писать
 /// (чтение - и участнику диалога с отключённым собеседником).
 /// `ImMessage`: parent_id = id сообщения; Read — в окне видимости.
