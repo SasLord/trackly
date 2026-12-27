@@ -4,6 +4,13 @@
 //!
 //! Инвентарь идёт от исходников `src/**`, поэтому новое место запуска краснит гейт
 //! само.
+//!
+//! IN-04 ревью 55.2: не только счёт. В каждой функции запуска тикер получает токен
+//! ИНСТАНСА сервера (`let child_token = ctx.shutdown.child_token();`,
+//! `spawn_presence_ticker(ctx, child_token.clone())`), тот же токен уходит в
+//! `start_server_with_drain`, и порядок «токен -> тикер -> запуск» соблюдён. Мутации
+//! реального исходника (подмена токена, тикер после запуска) обязаны краснить проверку.
+//! Чего гейт не видит: вызов в мёртвой ветке (`if false { … }`).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -59,6 +66,149 @@ fn enclosing_fn(code: &str, at: usize) -> String {
         .chars()
         .take_while(|c| c.is_alphanumeric() || *c == '_')
         .collect()
+}
+
+const CHILD: &str = "let child_token = ctx.shutdown.child_token();";
+const TICKER_CALL: &str = "spawn_presence_ticker(ctx, child_token.clone());";
+
+/// Тело функции верхнего уровня, внутри которой стоит позиция `at` (до `\n}`).
+fn body_at(code: &str, at: usize) -> &str {
+    let start = code[..at].rfind("fn ").expect("вызов вне функции");
+    let end = code[at..].find("\n}").map_or(code.len(), |e| at + e);
+    &code[start..end]
+}
+
+/// Аргументы вызова, начинающегося в `at` (до парной закрывающей скобки).
+fn call_args(code: &str, at: usize) -> &str {
+    let open = at + code[at..].find('(').expect("(");
+    let mut depth = 0usize;
+    for (i, c) in code[open..].char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return &code[open + 1..open + i];
+                }
+            }
+            _ => {}
+        }
+    }
+    panic!("нет парной скобки");
+}
+
+/// Нарушения токена и порядка в функциях запуска файла (кроме освобождённых).
+fn launch_violations(rel: &str, code: &str) -> Vec<String> {
+    let mut bad = Vec::new();
+    for at in calls(code, LAUNCH) {
+        let func = enclosing_fn(code, at);
+        if EXEMPT.iter().any(|(f, n, _)| *f == rel && *n == func) {
+            continue;
+        }
+        let body = body_at(code, at);
+        let launch = body.find(LAUNCH).expect("launch");
+        let tag = format!("{rel}::{func}");
+        let Some(child) = body.find(CHILD) else {
+            bad.push(format!("{tag}: нет «{CHILD}»"));
+            continue;
+        };
+        let tickers: Vec<_> = body.match_indices(TICKER_CALL).map(|(i, _)| i).collect();
+        if tickers.len() != 1 {
+            bad.push(format!(
+                "{tag}: «{TICKER_CALL}» встречается {} раз",
+                tickers.len()
+            ));
+            continue;
+        }
+        if !(child < tickers[0] && tickers[0] < launch) {
+            bad.push(format!("{tag}: порядок «токен -> тикер -> запуск» нарушен"));
+        }
+        let args: Vec<_> = call_args(body, launch)
+            .split(',')
+            .map(|a| a.trim().to_string())
+            .collect();
+        if !args.iter().any(|a| a == "child_token") {
+            bad.push(format!("{tag}: в {LAUNCH} уходит не child_token: {args:?}"));
+        }
+    }
+    bad
+}
+
+fn src_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
+}
+
+fn real_code(rel: &str) -> String {
+    code_of(&std::fs::read_to_string(src_root().join(rel)).expect("read"))
+}
+
+const LAUNCH_FILES: [&str; 3] = ["server/mod.rs", "http/settings.rs", "tauri_cmds/auth.rs"];
+
+#[test]
+fn presence_ticker_gets_instance_token_before_launch() {
+    for rel in LAUNCH_FILES {
+        let bad = launch_violations(rel, &real_code(rel));
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+}
+
+/// Мутации реального исходника: каждая обязана дать нарушение в своём файле.
+#[test]
+fn presence_ticker_token_gate_catches_mutations() {
+    let swap = |code: &str, from: &str, to: &str| {
+        assert_eq!(
+            code.matches(from).count(),
+            1,
+            "якорь мутации не уникален: {from}"
+        );
+        code.replacen(from, to, 1)
+    };
+    for rel in LAUNCH_FILES {
+        let code = real_code(rel);
+        let ticker_line = code
+            .lines()
+            .find(|l| l.contains(TICKER_CALL))
+            .expect("строка тикера")
+            .to_string();
+        let mutants = [
+            (
+                "тикеру отдан токен приложения",
+                swap(
+                    &code,
+                    TICKER_CALL,
+                    "spawn_presence_ticker(ctx, ctx.shutdown.clone());",
+                ),
+            ),
+            (
+                "токен инстанса не дочерний",
+                swap(&code, CHILD, "let child_token = ctx.shutdown.clone();"),
+            ),
+            ("тикер после запуска", {
+                let without = swap(&code, &format!("{ticker_line}\n"), "");
+                let at = without.find(LAUNCH).expect("launch");
+                let close = at + without[at..].find(".await").expect(".await");
+                format!(
+                    "{}.await; {TICKER_CALL}{}",
+                    &without[..close],
+                    &without[close + 6..]
+                )
+            }),
+            (
+                "серверу отдан другой токен",
+                swap(
+                    &code,
+                    "            child_token,\n",
+                    "            other_token,\n",
+                ),
+            ),
+        ];
+        for (name, mutated) in mutants {
+            assert!(
+                !launch_violations(rel, &mutated).is_empty(),
+                "{rel}: мутант «{name}» не пойман"
+            );
+        }
+    }
 }
 
 #[test]
