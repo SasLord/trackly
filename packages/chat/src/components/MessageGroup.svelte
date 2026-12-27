@@ -366,7 +366,13 @@
       {/if}
       <span class="av">
         {#if i === 0 && !group.continued}
-          <Avatar kind="person" {name} id={avatarId} size={32} />
+          <Avatar
+            kind="person"
+            {name}
+            id={avatarId}
+            size={32}
+            presence={group.authorUserId != null}
+          />
         {/if}
       </span>
       <div class="main">

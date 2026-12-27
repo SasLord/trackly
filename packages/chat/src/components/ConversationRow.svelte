@@ -87,6 +87,7 @@
       name={title}
       id={avatarId}
       size={32}
+      presence={conversation.peerUserId != null}
     />
   </span>
   <span class="name">

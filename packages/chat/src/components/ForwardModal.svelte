@@ -72,6 +72,7 @@
             name={titleOf(c)}
             id={isRoomLike(c.kind) ? c.id : (c.peerUserId ?? c.id)}
             size={32}
+            presence={false}
           />
           <span class="nm">{titleOf(c)}</span>
         </label>

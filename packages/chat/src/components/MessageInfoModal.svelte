@@ -92,7 +92,7 @@
         <h3>{sectionTitle('Прочитали', readers.length)}</h3>
         {#each readers as r (r.userId)}
           <div class="row">
-            <Avatar name={r.fullName} id={r.userId} size={32} />
+            <Avatar name={r.fullName} id={r.userId} size={32} presence={false} />
             <span class="nm">{r.fullName}</span>
             <span class="t">{readerLabel(r, now)}</span>
           </div>
@@ -104,7 +104,7 @@
         <h3>{sectionTitle('Ещё не прочитали', unread.length)}</h3>
         {#each unread as u (u.userId)}
           <div class="row">
-            <Avatar name={u.fullName} id={u.userId} size={32} />
+            <Avatar name={u.fullName} id={u.userId} size={32} presence={false} />
             <span class="nm">{u.fullName}</span>
           </div>
         {/each}
@@ -131,7 +131,7 @@
         </div>
         {#each people as p (p.userId + p.emoji)}
           <div class="row">
-            <Avatar name={p.fullName} id={p.userId} size={32} />
+            <Avatar name={p.fullName} id={p.userId} size={32} presence={false} />
             <span class="nm">{p.fullName}</span>
             <span class="t">{p.emoji}</span>
           </div>

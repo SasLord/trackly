@@ -50,6 +50,7 @@
     name={title}
     id={avatarId}
     size={32}
+    presence={conversation.peerUserId != null}
   />
   <div class="txt">
     <h2 class="title">

@@ -122,8 +122,7 @@ function checkPresence(rules) {
       for (const sel of r.sel.split(',')) {
         const d = /\[data-dir="(\w)"\]/.exec(sel)?.[1];
         const t = /\[data-theme="(\w+)"\]/.exec(sel)?.[1];
-        if (sel.includes(own) || (!d && t))
-          if (!t || t === theme) Object.assign(decls, r.decls);
+        if (sel.includes(own) || (!d && t)) if (!t || t === theme) Object.assign(decls, r.decls);
       }
     for (const token of PRESENCE) {
       const fg = decls[token];
@@ -258,7 +257,8 @@ function selftest(dir, tokensFile) {
       const r = spawnSync(process.execPath, [__filename, `--dir=${dir}`, `--tokens=${f}`], {
         encoding: 'utf8',
       });
-      if (r.status === 1 && (!marker || r.stderr.includes(marker))) console.log(`${TAG} selftest: мутант «${name}» покраснел — OK`);
+      if (r.status === 1 && (!marker || r.stderr.includes(marker)))
+        console.log(`${TAG} selftest: мутант «${name}» покраснел — OK`);
       else {
         console.error(`${TAG} selftest: мутант «${name}» НЕ покраснел (код ${r.status})`);
         bad++;
