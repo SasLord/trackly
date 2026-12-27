@@ -24,7 +24,6 @@ const REPO = path.resolve(path.dirname(__filename), '../..');
 const DEFAULT_DIR = path.join(REPO, '.planning/phases/46-link-design-gate/prototype');
 const DEFAULT_TOKENS = path.join(REPO, 'packages/link-design/src/styles/tokens.scss');
 const TAG = '[check-lk-tokens]';
-const EXTRA_TOKENS = /^--lk-h[1-6]-(fs|lh)$/;
 
 function parseArgs(argv) {
   const a = { dir: DEFAULT_DIR, tokens: DEFAULT_TOKENS, selftest: false };
@@ -80,6 +79,74 @@ function protoRules(dir) {
   };
 }
 
+// Присутствие (Фаза 55.2, D-08, UI-SPEC §1.4): три токена в каждом из шести блоков и контраст
+// нетекстового элемента (WCAG 1.4.11) к фону, видному сквозь вырез аватара. Контраст ДС Link
+// живёт здесь: check-contrast.mjs читает только токены --tr-.
+const PRESENCE = ['--lk-presence-online', '--lk-presence-away', '--lk-presence-offline'];
+const PRESENCE_BGS = [
+  '--lk-bg',
+  '--lk-surface',
+  '--lk-side',
+  '--lk-side-hover',
+  '--lk-side-selected',
+  '--lk-sunken', // фон чипа PeoplePicker
+];
+const BLOCKS = ['A', 'B', 'V'].flatMap((d) => ['light', 'dark'].map((t) => [d, t]));
+
+// Единственное исключение из 3:1: серое кольцо на выбранной строке сайдбара направления А
+// (2.90-2.91). Допущено UI-SPEC §1.4: состояние дублируют форма кольца, подсказка и aria-label.
+const contrastFloor = (dir, token, bg) =>
+  dir === 'A' && token === '--lk-presence-offline' && bg === '--lk-side-selected' ? 2.85 : 3.0;
+
+function luminance(hex) {
+  const [r, g, b] = [1, 3, 5]
+    .map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+const contrast = (a, b) => {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+};
+
+function checkPresence(rules) {
+  const errs = [];
+  const hex = /^#[0-9a-f]{6}$/;
+  for (const [dir, theme] of BLOCKS) {
+    const where = `${dir}/${theme}`;
+    // Токены блока: собственные объявления плюс общие правила направления.
+    const own = `[data-dir="${dir}"]`;
+    const decls = {};
+    for (const r of rules)
+      for (const sel of r.sel.split(',')) {
+        const d = /\[data-dir="(\w)"\]/.exec(sel)?.[1];
+        const t = /\[data-theme="(\w+)"\]/.exec(sel)?.[1];
+        if (sel.includes(own) || (!d && t))
+          if (!t || t === theme) Object.assign(decls, r.decls);
+      }
+    for (const token of PRESENCE) {
+      const fg = decls[token];
+      if (!fg) {
+        errs.push(`[presence] ${where}: нет токена ${token}`);
+        continue;
+      }
+      for (const bg of PRESENCE_BGS) {
+        const back = decls[bg];
+        if (!hex.test(fg) || !hex.test(back ?? '')) {
+          errs.push(`[contrast] ${where}: не hex-цвет: ${token}=${fg}, ${bg}=${back}`);
+          continue;
+        }
+        const ratio = contrast(fg, back);
+        const floor = contrastFloor(dir, token, bg);
+        if (ratio < floor)
+          errs.push(`[contrast] ${where}: ${token} на ${bg}: ${ratio.toFixed(2)} < ${floor}`);
+      }
+    }
+  }
+  return errs;
+}
+
 function check(dir, tokensFile) {
   const errs = [];
   const p = protoRules(dir);
@@ -114,13 +181,11 @@ function check(dir, tokensFile) {
       if (!(n in td)) errs.push(`«${sel}»: нет токена ${n}`);
       else if (td[n] !== v) errs.push(`«${sel}»: ${n}: прототип «${v}», tokens.scss «${td[n]}»`);
     }
-    // Токены шкалы заголовков (G-6) введены после прототипа: допустимое расширение, значения
-    // и потребителей держит [L5] в check-chat-markup.mjs.
-    for (const n of Object.keys(td))
-      if (!(n in decls) && !EXTRA_TOKENS.test(n)) errs.push(`«${sel}»: лишний токен ${n}`);
+    for (const n of Object.keys(td)) if (!(n in decls)) errs.push(`«${sel}»: лишний токен ${n}`);
   }
   for (const sel of tm.keys())
     if (!pm.has(sel)) errs.push(`в tokens.scss лишний селектор «${sel}»`);
+  errs.push(...checkPresence(t));
   return errs;
 }
 
@@ -166,17 +231,34 @@ function selftest(dir, tokensFile) {
         return s.slice(0, i) + s.slice(s.indexOf('}\n', i) + 2);
       },
     ],
+    // Третий элемент - метка проверки, которая обязана сработать (паритет краснит и без неё).
+    [
+      'токен присутствия удалён из одного блока',
+      (s) => (
+        once(s, '  --lk-presence-offline: #817e94;\n'),
+        s.replace('  --lk-presence-offline: #817e94;\n', '')
+      ),
+      '[presence] V/light',
+    ],
+    [
+      'значение присутствия ниже 3:1',
+      (s) => (
+        once(s, '--lk-presence-offline: #8c7b6a;'),
+        s.replace('--lk-presence-offline: #8c7b6a;', '--lk-presence-offline: #c8c0b8;')
+      ),
+      '[contrast] B/light',
+    ],
   ];
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lk-tokens-'));
   let bad = 0;
   try {
-    for (const [name, fn] of mutants) {
+    for (const [name, fn, marker] of mutants) {
       const f = path.join(tmp, 'tokens.scss');
       fs.writeFileSync(f, fn(base));
       const r = spawnSync(process.execPath, [__filename, `--dir=${dir}`, `--tokens=${f}`], {
         encoding: 'utf8',
       });
-      if (r.status === 1) console.log(`${TAG} selftest: мутант «${name}» покраснел — OK`);
+      if (r.status === 1 && (!marker || r.stderr.includes(marker))) console.log(`${TAG} selftest: мутант «${name}» покраснел — OK`);
       else {
         console.error(`${TAG} selftest: мутант «${name}» НЕ покраснел (код ${r.status})`);
         bad++;

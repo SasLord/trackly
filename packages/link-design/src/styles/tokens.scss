@@ -37,6 +37,9 @@
   --lk-radius-lg: 8px;
   --lk-shadow-1: 0 2px 8px rgba(0, 0, 0, 0.12);
   --lk-shadow-2: 0 8px 24px rgba(0, 0, 0, 0.18);
+  --lk-presence-online: #1e7f4f;
+  --lk-presence-away: #ad7400;
+  --lk-presence-offline: #7d8792;
 }
 .lk-root[data-dir='A'][data-theme='dark'] {
   --lk-bg: #14181c;
@@ -75,6 +78,9 @@
   --lk-radius-lg: 8px;
   --lk-shadow-1: 0 2px 8px rgba(0, 0, 0, 0.12);
   --lk-shadow-2: 0 8px 24px rgba(0, 0, 0, 0.18);
+  --lk-presence-online: #3fbf7f;
+  --lk-presence-away: #e0a82e;
+  --lk-presence-offline: #6f7984;
 }
 .lk-root[data-dir='B'][data-theme='light'] {
   --lk-bg: #fffdf9;
@@ -113,6 +119,9 @@
   --lk-radius-lg: 14px;
   --lk-shadow-1: 0 4px 12px rgba(60, 40, 20, 0.12);
   --lk-shadow-2: 0 12px 32px rgba(60, 40, 20, 0.18);
+  --lk-presence-online: #1e7f4f;
+  --lk-presence-away: #ad7400;
+  --lk-presence-offline: #8c7b6a;
 }
 .lk-root[data-dir='B'][data-theme='dark'] {
   --lk-bg: #1b1714;
@@ -151,6 +160,9 @@
   --lk-radius-lg: 14px;
   --lk-shadow-1: 0 4px 12px rgba(60, 40, 20, 0.12);
   --lk-shadow-2: 0 12px 32px rgba(60, 40, 20, 0.18);
+  --lk-presence-online: #3fbf7f;
+  --lk-presence-away: #e0a82e;
+  --lk-presence-offline: #85776a;
 }
 .lk-root[data-dir='V'][data-theme='light'] {
   --lk-bg: #ffffff;
@@ -189,6 +201,9 @@
   --lk-radius-lg: 12px;
   --lk-shadow-1: 0 2px 10px rgba(20, 10, 30, 0.16);
   --lk-shadow-2: 0 10px 28px rgba(20, 10, 30, 0.24);
+  --lk-presence-online: #1e7f4f;
+  --lk-presence-away: #ad7400;
+  --lk-presence-offline: #817e94;
 }
 .lk-root[data-dir='V'][data-theme='dark'] {
   --lk-bg: #17161d;
@@ -227,6 +242,9 @@
   --lk-radius-lg: 12px;
   --lk-shadow-1: 0 2px 10px rgba(20, 10, 30, 0.16);
   --lk-shadow-2: 0 10px 28px rgba(20, 10, 30, 0.24);
+  --lk-presence-online: #3fbf7f;
+  --lk-presence-away: #e0a82e;
+  --lk-presence-offline: #76728a;
 }
 .lk-root[data-theme='light'] {
   --lk-mention-soft: #fff3d6;
@@ -275,21 +293,20 @@
   --lk-fs-body: 14px;
   --lk-fs-heading: 16px;
   --lk-fs-display: 20px;
-  /* Шкала заголовков: единственный источник для Editor, Toolbar-меню и DocView (G-6). */
-  --lk-h1-fs: 26px;
-  --lk-h2-fs: 22px;
-  --lk-h3-fs: 18px;
-  --lk-h4-fs: 16px;
-  --lk-h5-fs: 15px;
-  --lk-h6-fs: 14px;
-  --lk-h1-lh: 32px;
-  --lk-h2-lh: 28px;
-  --lk-h3-lh: 24px;
-  --lk-h4-lh: 22px;
-  --lk-h5-lh: 20px;
-  --lk-h6-lh: 20px;
   --lk-font:
     'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial,
     sans-serif;
   --lk-mono: 'Cascadia Mono', Consolas, 'SF Mono', Menlo, 'DejaVu Sans Mono', monospace;
+  --lk-h1-fs: 26px;
+  --lk-h1-lh: 32px;
+  --lk-h2-fs: 22px;
+  --lk-h2-lh: 28px;
+  --lk-h3-fs: 18px;
+  --lk-h3-lh: 24px;
+  --lk-h4-fs: 16px;
+  --lk-h4-lh: 22px;
+  --lk-h5-fs: 15px;
+  --lk-h5-lh: 20px;
+  --lk-h6-fs: 14px;
+  --lk-h6-lh: 20px;
 }

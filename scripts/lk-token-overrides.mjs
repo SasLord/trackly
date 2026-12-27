@@ -22,22 +22,79 @@ export const LK_TOKEN_OVERRIDES = {
   'V/dark': own('#E2689F'),
 };
 
-/** Накладывает поправки на CSS блока токенов; неизвестный селектор или токен — ошибка. */
+// Добавления: токены, которых в прототипе нет. 2026-12-27 (Фаза 55.2, D-08): цвета присутствия.
+const presence = (online, away, offline) => ({
+  '--lk-presence-online': online,
+  '--lk-presence-away': away,
+  '--lk-presence-offline': offline,
+});
+
+export const LK_TOKEN_ADDITIONS = {
+  'A/light': presence('#1e7f4f', '#ad7400', '#7d8792'),
+  'A/dark': presence('#3fbf7f', '#e0a82e', '#6f7984'),
+  'B/light': presence('#1e7f4f', '#ad7400', '#8c7b6a'),
+  'B/dark': presence('#3fbf7f', '#e0a82e', '#85776a'),
+  'V/light': presence('#1e7f4f', '#ad7400', '#817e94'),
+  'V/dark': presence('#3fbf7f', '#e0a82e', '#76728a'),
+};
+
+// Единая шкала заголовков (G-6, Фаза 49): общая для всех направлений, в блоке «.lk-root».
+// Раньше была вписана в tokens.scss руками, и перегенерация её стирала.
+export const LK_ROOT_ADDITIONS = Object.fromEntries(
+  [
+    [26, 32],
+    [22, 28],
+    [18, 24],
+    [16, 22],
+    [15, 20],
+    [14, 20],
+  ].flatMap(([fs, lh], i) => [
+    [`--lk-h${i + 1}-fs`, `${fs}px`],
+    [`--lk-h${i + 1}-lh`, `${lh}px`],
+  ]),
+);
+
+/** Дописывает объявления в конец блока; уже существующий токен — ошибка. */
+function appendDecls(block, key, decls) {
+  let body = block.replace(/;?\s*$/, ';');
+  for (const [name, value] of Object.entries(decls)) {
+    if (new RegExp(`[{;\\s]${name}\\s*:`).test(block))
+      throw new Error(`добавление ${key}: в прототипе уже есть ${name}`);
+    body += `${name}:${value};`;
+  }
+  return body;
+}
+
+/** Правит блок «направление/тема» (или общий «.lk-root») функцией edit; селектор обязан встречаться ровно раз. */
+function editBlock(css, key, edit) {
+  const [dir, theme] = key.split('/');
+  const sel =
+    key === 'root' ? '.lk-root{' : `.lk-root[data-dir="${dir}"][data-theme="${theme}"]{`;
+  const a = css.indexOf(sel);
+  if (a < 0 || css.indexOf(sel, a + 1) >= 0) throw new Error(`поправка ${key}: нужен один «${sel}»`);
+  const b = css.indexOf('}', a);
+  return css.slice(0, a) + edit(css.slice(a, b)) + css.slice(b);
+}
+
+/**
+ * Накладывает поправки и добавления на CSS блока токенов. Ошибка: неизвестный селектор,
+ * замена токена, которого нет, добавление токена, который уже есть.
+ */
 export function applyOverrides(css) {
   let out = css;
   for (const [key, decls] of Object.entries(LK_TOKEN_OVERRIDES)) {
-    const [dir, theme] = key.split('/');
-    const sel = `.lk-root[data-dir="${dir}"][data-theme="${theme}"]{`;
-    const a = out.indexOf(sel);
-    if (a < 0 || out.indexOf(sel, a + 1) >= 0) throw new Error(`поправка ${key}: нужен один «${sel}»`);
-    const b = out.indexOf('}', a);
-    let body = out.slice(a, b);
-    for (const [name, value] of Object.entries(decls)) {
-      const re = new RegExp(`([{;]${name}:)[^;]+`);
-      if (!re.test(body)) throw new Error(`поправка ${key}: в прототипе нет ${name}`);
-      body = body.replace(re, `$1${value}`);
-    }
-    out = out.slice(0, a) + body + out.slice(b);
+    out = editBlock(out, key, (block) => {
+      let body = block;
+      for (const [name, value] of Object.entries(decls)) {
+        const re = new RegExp(`([{;]${name}:)[^;]+`);
+        if (!re.test(body)) throw new Error(`поправка ${key}: в прототипе нет ${name}`);
+        body = body.replace(re, `$1${value}`);
+      }
+      return body;
+    });
   }
+  for (const [key, decls] of Object.entries(LK_TOKEN_ADDITIONS))
+    out = editBlock(out, key, (block) => appendDecls(block, key, decls));
+  out = editBlock(out, 'root', (block) => appendDecls(block, 'root', LK_ROOT_ADDITIONS));
   return out;
 }
