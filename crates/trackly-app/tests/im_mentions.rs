@@ -3,12 +3,20 @@
 //! Имена вымышленные.
 
 mod im_support;
-use im_support::{build_ctx, count_messages, drain, ident, seed_room, seed_user};
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use im_support::{
+    build_ctx, cookie, count_messages, drain, ident, seed_everyone, seed_room, seed_user,
+};
+use serde_json::{json, Value};
+use tower::ServiceExt;
 use trackly_app::context::AppCtx;
 use trackly_app::dto::im::{
     ImConversationDto, ImEditRequestDto, ImHistoryRequestDto, ImMessageDto, ImReactRequestDto,
     ImSendRequestDto,
 };
+use trackly_app::http::build_router;
+use trackly_app::server::rusqlite_session_store::RusqliteSessionStore;
 use trackly_app::services::im_hub::ImSignal;
 use trackly_core::auth::Role;
 use trackly_core::error::AppError;
@@ -662,4 +670,230 @@ async fn t15_dialog_mention_of_outsider_is_accepted_and_not_delivered() {
         .unwrap()
         .conversations;
     assert!(outsider.iter().all(|c| c.id != dialog));
+}
+
+// ---------------------------------------------------------------------------
+// G2: пометка об отсутствующих у отправителя и «Скрыть» (маршруты HTTP).
+// ---------------------------------------------------------------------------
+
+/// Ответ маршрута. Всё, кроме 401, обязано быть JSON: иначе это spa_fallback.
+async fn post(ctx: &AppCtx, name: &str, ck: &str, body: Value) -> (StatusCode, Value) {
+    let app = build_router(
+        ctx,
+        RusqliteSessionStore::new(ctx.writer.clone(), ctx.readers.clone()),
+    );
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!("/api/v1/{name}"))
+        .header("content-type", "application/json")
+        .header("cookie", ck)
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let res = app.oneshot(req).await.unwrap();
+    let st = res.status();
+    let bytes = axum::body::to_bytes(res.into_body(), 4 * 1024 * 1024)
+        .await
+        .unwrap();
+    let v = serde_json::from_slice(&bytes)
+        .unwrap_or_else(|_| panic!("{name}: ожидался JSON, статус {st}"));
+    (st, v)
+}
+
+async fn notices(ctx: &AppCtx, ck: &str, conv: i64) -> Value {
+    let (st, v) = post(
+        ctx,
+        "im_mention_notices",
+        ck,
+        json!({ "conversationId": conv }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    v["notices"].clone()
+}
+
+async fn hide(ctx: &AppCtx, ck: &str, conv: i64, message_id: i64) -> StatusCode {
+    post(
+        ctx,
+        "im_mention_notice_hide",
+        ck,
+        json!({ "conversationId": conv, "messageId": message_id }),
+    )
+    .await
+    .0
+}
+
+fn notice_signal(conv: i64) -> ImSignal {
+    ImSignal::StateChanged {
+        conversation_id: Some(conv),
+        scope: "mention_notice".to_string(),
+    }
+}
+
+/// B вышел, C исключён; автор A упомянул обоих.
+async fn absent_pair(w: &W) -> i64 {
+    w.ctx
+        .im
+        .leave(&ident(w.b, Role::Employee), w.conv)
+        .await
+        .unwrap();
+    w.ctx
+        .im
+        .member_remove(&ident(w.a, Role::Employee), w.conv, w.c)
+        .await
+        .unwrap();
+    send_doc(
+        w,
+        w.a,
+        Role::Employee,
+        "abs",
+        &[user_node(w.c, "x"), user_node(w.b, "x")],
+        None,
+    )
+    .await
+    .unwrap()
+    .id
+}
+
+#[tokio::test]
+async fn mention_notice_is_visible_to_the_author_only() {
+    let w = world().await;
+    let admin = seed_user(&w.ctx, "mn_adm", "Орлов О.О.", "admin").await;
+    let other = seed_user(&w.ctx, "mn_o", "Зайцев З.З.", "employee").await;
+    w.ctx
+        .im
+        .members_add(&ident(w.a, Role::Employee), w.conv, &[admin, other])
+        .await
+        .unwrap();
+    let id = absent_pair(&w).await;
+    let a = cookie(&w.ctx, w.a, Role::Employee).await;
+    assert_eq!(
+        notices(&w.ctx, &a, w.conv).await,
+        json!([{ "messageId": id, "fullNames": ["Петров П.П.", "Сидорова А.В."] }])
+    );
+    for ck in [
+        cookie(&w.ctx, other, Role::Employee).await,
+        cookie(&w.ctx, admin, Role::Admin).await,
+    ] {
+        assert_eq!(notices(&w.ctx, &ck, w.conv).await, json!([]));
+    }
+    // Вышедший отправитель - пустой список.
+    w.ctx
+        .im
+        .leave(&ident(w.a, Role::Employee), w.conv)
+        .await
+        .unwrap();
+    assert_eq!(notices(&w.ctx, &a, w.conv).await, json!([]));
+}
+
+#[tokio::test]
+async fn mention_notice_refuses_outsider_and_system_account() {
+    let w = world().await;
+    let stranger = seed_user(&w.ctx, "mn_s", "Козлов К.К.", "employee").await;
+    let id = absent_pair(&w).await;
+    let ck = cookie(&w.ctx, stranger, Role::Employee).await;
+    let body = json!({ "conversationId": w.conv });
+    let (st, v) = post(&w.ctx, "im_mention_notices", &ck, body).await;
+    assert_eq!(st, StatusCode::NOT_FOUND, "{v}");
+    assert_eq!(hide(&w.ctx, &ck, w.conv, id).await, StatusCode::NOT_FOUND);
+
+    let room = seed_everyone(&w.ctx, w.a, "Общая").await;
+    let system: i64 = w
+        .ctx
+        .readers
+        .acquire()
+        .query_row("SELECT id FROM users WHERE is_system = 1", [], |r| r.get(0))
+        .expect("системная запись");
+    let ck = cookie(&w.ctx, system, Role::Admin).await;
+    let (st, v) = post(
+        &w.ctx,
+        "im_mention_notices",
+        &ck,
+        json!({ "conversationId": room }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND, "{v}");
+}
+
+#[tokio::test]
+async fn mention_notice_hide_reaches_every_session_of_the_author_only() {
+    let w = world().await;
+    let id = absent_pair(&w).await;
+    let first = cookie(&w.ctx, w.a, Role::Employee).await;
+    let second = cookie(&w.ctx, w.a, Role::Employee).await;
+    w.ctx
+        .im
+        .members_add(&ident(w.a, Role::Employee), w.conv, &[w.b])
+        .await
+        .unwrap();
+    let mut mine = w.ctx.im_hub.subscribe(w.a);
+    let mut theirs = w.ctx.im_hub.subscribe(w.b);
+    assert_eq!(hide(&w.ctx, &first, w.conv, id).await, StatusCode::OK);
+    assert_eq!(notices(&w.ctx, &second, w.conv).await, json!([]));
+    assert_eq!(drain(&mut mine), vec![notice_signal(w.conv)]);
+    assert_eq!(drain(&mut theirs), Vec::<ImSignal>::new());
+    // Повтор - успех без сигнала.
+    assert_eq!(hide(&w.ctx, &first, w.conv, id).await, StatusCode::OK);
+    assert_eq!(drain(&mut mine), Vec::<ImSignal>::new());
+}
+
+#[tokio::test]
+async fn mention_notice_hide_rejects_foreign_message_and_conversation() {
+    let w = world().await;
+    let id = absent_pair(&w).await;
+    w.ctx
+        .im
+        .members_add(&ident(w.a, Role::Employee), w.conv, &[w.b])
+        .await
+        .unwrap();
+    let b = cookie(&w.ctx, w.b, Role::Employee).await;
+    assert_eq!(hide(&w.ctx, &b, w.conv, id).await, StatusCode::NOT_FOUND);
+    let other = seed_room(&w.ctx, w.a, "Другая", &[w.b]).await;
+    let a = cookie(&w.ctx, w.a, Role::Employee).await;
+    assert_eq!(hide(&w.ctx, &a, other, id).await, StatusCode::NOT_FOUND);
+    assert_eq!(notices(&w.ctx, &a, other).await, json!([]));
+    assert_eq!(notices(&w.ctx, &a, w.conv).await[0]["messageId"], json!(id));
+}
+
+#[tokio::test]
+async fn mention_notice_returns_after_a_new_absent_user_and_skips_deleted() {
+    let w = world().await;
+    let id = absent_pair(&w).await;
+    let a = cookie(&w.ctx, w.a, Role::Employee).await;
+    assert_eq!(hide(&w.ctx, &a, w.conv, id).await, StatusCode::OK);
+    let never = seed_user(&w.ctx, "mn_n", "Козлов К.К.", "employee").await;
+    let nodes = [
+        user_node(w.b, "x"),
+        user_node(w.c, "x"),
+        user_node(never, "x"),
+    ];
+    w.ctx
+        .im
+        .edit(
+            &ident(w.a, Role::Employee),
+            &ImEditRequestDto {
+                conversation_id: w.conv,
+                message_id: id,
+                text: None,
+                doc: Some(doc_with(&nodes)),
+                tables_supported: true,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        notices(&w.ctx, &a, w.conv).await[0]["fullNames"],
+        json!(["Козлов К.К.", "Петров П.П.", "Сидорова А.В."])
+    );
+    w.ctx
+        .im
+        .delete(
+            &ident(w.a, Role::Employee),
+            &trackly_app::dto::im::ImDeleteRequestDto {
+                conversation_id: w.conv,
+                message_id: id,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(notices(&w.ctx, &a, w.conv).await, json!([]));
 }
