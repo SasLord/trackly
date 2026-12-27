@@ -11,6 +11,17 @@ import { getChatHost } from '../host';
 export const TYPING_REPEAT_MS = 3000;
 export const TYPING_IDLE_MS = 5000;
 
+/** Ключ устройства для сервера; длина не больше 64 (потолок сервера). */
+function makeDeviceKey(): string {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/**
+ * Ключ этого окна (вкладки браузера, окна Link) - один на загрузку страницы. Сервер по нему
+ * не рассылает stop одного окна, пока другое окно того же пользователя печатает (IN-01).
+ */
+export const TYPING_DEVICE = makeDeviceKey();
+
 export type StickerSource = 'composer' | 'reaction';
 type SignalState = 'typing' | 'sticker' | 'stop';
 
@@ -61,7 +72,7 @@ function hidden(): boolean {
 
 async function post(conversationId: number, state: SignalState): Promise<void> {
   try {
-    await getChatHost().call('im_typing', { conversationId, state });
+    await getChatHost().call('im_typing', { conversationId, state, device: TYPING_DEVICE });
   } catch {
     // Молча: строка у получателя гаснет по TTL.
   }

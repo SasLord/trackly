@@ -43,6 +43,10 @@ pub enum TypingState {
 pub struct ImTypingRequestDto {
     pub conversation_id: i64,
     pub state: TypingState,
+    /// Ключ устройства (вкладки, окна Link) в пределах пользователя: `stop` одного не гасит
+    /// набор другого (IN-01 ревью 55.2). Нет у старых клиентов - одно устройство.
+    #[serde(default)]
+    pub device: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

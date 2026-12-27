@@ -16,7 +16,8 @@
 //   [S3] не больше одного запроса на беседу в полёте, stop не обгоняет typing; ошибка не мешает;
 //   [S4] скрытие вкладки и stopAllTyping - stop; pagehide - stop сразу, минуя очередь;
 //   [S5] в скрытой вкладке повторов нет; смена пользователя отменяет таймеры;
-//   [S6] im_typing уходит в fetch с keepalive, прочие вызовы - без него.
+//   [S6] im_typing уходит в fetch с keepalive, прочие вызовы - без него;
+//   [S7] IN-01: каждый im_typing несёт ключ устройства, один на окно, не длиннее 64.
 // Структура интерфейса по исходникам без комментариев (план 07):
 //   [U1] Composer: .typing всегда в DOM; .hint - последний элемент правой группы (DSN-03);
 //   [U2] TypingLine: reduced motion, три скрытые точки, без aria-live и {@html};
@@ -524,6 +525,18 @@ async function senderCases(H, clock, scoped, eq) {
   scoped.resetUserScoped();
   await clock.advance(10_000);
   eq('S5', 'смена пользователя', states(), ['typing']);
+
+  const keys = H.calls.filter((c) => c.n === 'im_typing').map((c) => c.a.device);
+  eq(
+    'S7',
+    'ключ устройства: есть у всех, один на окно, строка до 64',
+    [
+      keys.length > 10,
+      keys.every((k) => typeof k === 'string' && k.length > 0 && k.length <= 64),
+      new Set(keys).size,
+    ],
+    [true, true, 1],
+  );
 }
 
 async function keepaliveCase(eq) {
@@ -546,6 +559,20 @@ async function keepaliveCase(eq) {
 }
 
 const MUTANTS = [
+  {
+    name: 'IN-01: im_typing без ключа устройства',
+    file: SENDER,
+    from: "call('im_typing', { conversationId, state, device: TYPING_DEVICE })",
+    to: "call('im_typing', { conversationId, state })",
+    expect: 'S7',
+  },
+  {
+    name: 'IN-01: новый ключ устройства на каждый сигнал',
+    file: SENDER,
+    from: "call('im_typing', { conversationId, state, device: TYPING_DEVICE })",
+    to: "call('im_typing', { conversationId, state, device: makeDeviceKey() + Math.random() })",
+    expect: 'S7',
+  },
   {
     name: 'короткое имя без инициала',
     file: LINE,

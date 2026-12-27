@@ -379,6 +379,40 @@ async fn repeat_within_a_second_is_dropped_but_stop_is_delivered() {
     .await;
 }
 
+/// IN-01 ревью 55.2: `stop` второго устройства (вкладка ушла в фон) не гасит строку,
+/// пока первое устройство того же пользователя печатает; `stop` последнего рассылается.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stop_from_one_device_is_silent_while_another_types() {
+    bounded(async {
+        let w = world().await;
+        let room = control_room(&w, &[w.b.id]).await;
+        let mut b = connect(w.addr, &w.b.ck).await;
+        let on = |state: &'static str, device: &'static str| {
+            json!({ "conversationId": w.dialog, "state": state, "device": device })
+        };
+
+        let (st, r) = post(&w.ctx, "im_typing", &w.a.ck, on("typing", "link-1")).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        let (st, r) = post(&w.ctx, "im_typing", &w.a.ck, on("stop", "tab-1")).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        control(&w, room, "ty-dev-1").await;
+        expect_typing(&mut b, w.dialog, w.a.id, "typing", "b").await;
+        assert_only_control(&mut b, room, "b").await;
+
+        let (st, r) = post(&w.ctx, "im_typing", &w.a.ck, on("stop", "link-1")).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        expect_typing(&mut b, w.dialog, w.a.id, "stop", "b").await;
+
+        // Ключ устройства ограничен по длине.
+        let long = "x".repeat(65);
+        let body = json!({ "conversationId": w.dialog, "state": "typing", "device": long });
+        let (st, r) = post(&w.ctx, "im_typing", &w.a.ck, body).await;
+        assert!(st.is_client_error(), "{st} {r}");
+        w.ctx.shutdown.cancel();
+    })
+    .await;
+}
+
 /// Число строк каждой пользовательской таблицы, кроме сессий.
 fn table_counts(conn: &rusqlite::Connection) -> Vec<(String, i64)> {
     let tables: Vec<String> = conn

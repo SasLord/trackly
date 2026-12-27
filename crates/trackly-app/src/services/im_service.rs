@@ -35,7 +35,10 @@ use trackly_infra::repos::im_sqlite::{
 
 use super::im_hub::{ImHub, ImSignal};
 use super::presence_hub::PresenceHub;
-use super::typing_limiter::TypingLimiter;
+use super::typing_limiter::{Admit, TypingLimiter};
+
+/// Потолок длины ключа устройства в `im_typing`.
+const TYPING_DEVICE_MAX: usize = 64;
 use crate::dto::im::{
     ImConversationDto, ImDeleteRequestDto, ImDraftDto, ImDraftListResponseDto,
     ImDraftPutRequestDto, ImDraftPutResponseDto, ImEditRequestDto, ImEmojiRecentDto,
@@ -990,9 +993,14 @@ impl ImService {
         let ImTypingRequestDto {
             conversation_id,
             state,
+            device,
         } = dto;
+        // Ключ устройства не длиннее TYPING_DEVICE_MAX символов; длиннее - чужой ввод.
+        if device.chars().count() > TYPING_DEVICE_MAX {
+            return Err(validation("device", "Слишком длинный ключ устройства"));
+        }
         let limiter = self.typing_limiter.clone();
-        if limiter.would_drop(user_id, conversation_id, state, Instant::now()) {
+        if limiter.would_drop(user_id, conversation_id, &device, state, Instant::now()) {
             return Ok(());
         }
         let readers = self.readers.clone();
@@ -1007,8 +1015,8 @@ impl ImService {
                 "im_conversation",
                 conversation_id,
             )?;
-            if !limiter.admit(user_id, conversation_id, state, Instant::now()) || !access.can_write
-            {
+            let admitted = limiter.admit(user_id, conversation_id, &device, state, Instant::now());
+            if admitted != Admit::Publish || !access.can_write {
                 return Ok(());
             }
             let Some(hub) = hub else {
