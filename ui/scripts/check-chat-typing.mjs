@@ -195,8 +195,8 @@ const MUTANTS = [
   {
     name: 'без TTL',
     file: TYPING,
-    from: 'timers.set(key, setTimeout(() => remove(conversationId, userId), TYPING_TTL_MS));',
-    to: '',
+    from: 'setTimeout(() => remove(conversationId, userId), TYPING_TTL_MS),',
+    to: '0 as never,',
     expect: 'T5',
   },
   {
@@ -209,7 +209,7 @@ const MUTANTS = [
   {
     name: 'повтор переставляет в конец',
     file: TYPING,
-    from: 'i < 0 ? [...list, entry] : list.with(i, entry)',
+    from: 'i < 0 ? [...list, entry] : list.map((e, n) => (n === i ? entry : e))',
     to: '[...list.filter((e) => e.userId !== userId), entry]',
     expect: 'T5',
   },
