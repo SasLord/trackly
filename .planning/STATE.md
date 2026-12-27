@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-27T16:10:00.000Z"
-last_activity: 2026-12-27 -- Completed 55.2-07-PLAN.md
+last_updated: "2026-12-28T10:00:00.000Z"
+last_activity: 2026-12-28 -- Completed 55.2-08-PLAN.md (UAT 16/16 approved)
 progress:
   total_phases: 14
   completed_phases: 4
   total_plans: 66
-  completed_plans: 65
+  completed_plans: 66
   percent: 29
 ---
 
@@ -27,7 +27,7 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 Phase: 55.2 (presence-typing) — EXECUTING
 Plan: 8 of 8
 Status: Executing Phase 55.2
-Last activity: 2026-12-27 -- Completed 55.2-07-PLAN.md
+Last activity: 2026-12-28 -- Completed 55.2-08-PLAN.md (UAT 16/16 approved), verification next
 Progress: [███░░░░░░░] 29% (веха v1.6: 4 из 14 фаз)
 
 ### 55.2-07 decisions (2026-12-27)
