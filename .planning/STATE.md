@@ -9,7 +9,7 @@ progress:
   total_phases: 14
   completed_phases: 4
   total_plans: 66
-  completed_plans: 59
+  completed_plans: 60
   percent: 29
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 55.2 (presence-typing) — EXECUTING
-Plan: 2 of 8
+Plan: 3 of 8
 Status: Executing Phase 55.2
-Last activity: 2026-12-27 -- Completed 55.2-01-PLAN.md
+Last activity: 2026-12-27 -- Completed 55.2-02-PLAN.md
 Progress: [███░░░░░░░] 29% (веха v1.6: 4 из 14 фаз)
+
+### 55.2-02 decisions (2026-12-27)
+
+- Снимок присутствия — только HTTP `im_presence_snapshot`, без команды Tauri (в десктопе чат скрыт).
+- Пользователя нет в снимке — состояние неизвестно (первые 30 с после запуска), а не offline.
+- ONL-01 и ONL-04 остаются Pending (клиенты в следующих планах).
 
 ### 55.2-01 decisions (2026-12-27)
 
