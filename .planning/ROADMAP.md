@@ -488,7 +488,57 @@ Plans:
 
 **Notes**: Хранение рядом с вложениями (Фаза 41.3), проверка типа и размера на сервере. Исходное описание пользователя (2026-12-27) — читать перед discuss-phase: `phases/55.3-user-avatars/USER-REQUEST.md`.
 
-**Plans**: TBD
+**Plans**: 17 plans
+Plans:
+**Wave 1**
+
+- [ ] 55.3-01-PLAN.md — проба показа фото в настоящем webview Link (WKWebView, WebView2), модуль декодирования
+- [ ] 55.3-02-PLAN.md — сервер: конвейер изображения, EXIF, HEIC, общая фикстура кадра
+- [ ] 55.3-03-PLAN.md — ДС Link: фото в Avatar, круглые люди, токены, безопасные места вызова
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
+- [ ] 55.3-04-PLAN.md — сервер: миграция V078, репозиторий, каталог avatars
+- [ ] 55.3-05-PLAN.md — геометрия кружка и её гейт
+
+**Wave 3** *(blocked on Wave 2 completion)*
+
+- [ ] 55.3-06-PLAN.md — сервер: сервис, права, событие avatar_changed
+- [ ] 55.3-07-PLAN.md — окно кадрирования: кружок, предпросмотр, файл, вставка, перетаскивание
+
+**Wave 4** *(blocked on Wave 3 completion)*
+
+- [ ] 55.3-08-PLAN.md — сервер: отложенное уведомление, переключатель запрета, копия и перенос базы
+
+**Wave 5** *(blocked on Wave 4 completion)*
+
+- [ ] 55.3-10-PLAN.md — сервер: HTTP, команды Tauri, раздача картинок
+
+**Wave 6** *(blocked on Wave 5 completion)*
+
+- [ ] 55.3-09-PLAN.md — пакет чата: стор версий и права, хост, тексты
+- [ ] 55.3-12-PLAN.md — Link Rust: разрешённые операции, загрузка, картинки
+
+**Wave 7** *(blocked on Wave 6 completion)*
+
+- [ ] 55.3-11-PLAN.md — общий порядок окна кадрирования, просмотр крупно в чате
+
+**Wave 8** *(blocked on Wave 7 completion)*
+
+- [ ] 55.3-13-PLAN.md — Trackly: «Профиль», источник фото в корне, вход по своему имени
+
+**Wave 9** *(blocked on Wave 8 completion)*
+
+- [ ] 55.3-14-PLAN.md — Link: раздел «Профиль», окно кадрирования, блок учётной записи
+- [ ] 55.3-15-PLAN.md — Trackly: «Пользователи», переключатель, переписка заявок
+
+**Wave 10** *(blocked on Wave 9 completion)*
+
+- [ ] 55.3-16-PLAN.md — уведомления: фото автора, действие Администратора
+
+**Wave 11** *(blocked on Wave 10 completion)*
+
+- [ ] 55.3-17-PLAN.md — полный прогон, сборки Windows, чеклист живой проверки
 
 **UI hint**: yes
 
