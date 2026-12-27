@@ -1,8 +1,10 @@
 //! Комната «для всех» по маршрутам (55.1-04; ROOM-02, ROOM-04; D-08..D-11).
 //! Имена вымышленные.
 
-use axum::http::StatusCode;
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
 use serde_json::{json, Value};
+use tower::ServiceExt;
 
 use trackly_app::context::AppCtx;
 use trackly_app::dto::auth::UserPatch;
@@ -10,11 +12,12 @@ use trackly_app::services::attachment_service::{Intent, ParentRef};
 use trackly_app::services::im_hub::ImSignal;
 use trackly_core::auth::{Identity, Role};
 use trackly_core::domain::attachments::ParentKind;
+use trackly_core::error::AppError;
 use trackly_infra::error_conversions::map_rusqlite;
 
 mod attachments_support;
 mod im_support;
-use im_support::http::{post, set_joined};
+use im_support::http::{app, post, set_joined};
 use im_support::{
     build_ctx, cookie, create_conversation, create_request_conversation, drain, ident,
     seed_everyone, seed_room, seed_user, system_messages,
@@ -412,6 +415,141 @@ async fn everyone_system_member_sees_nothing_after_open() {
         vec![room],
         "{hits}"
     );
+}
+
+/// Загрузка файла в черновик и отправка его сообщением: (id вложения, id сообщения).
+async fn send_file(w: &World, conv: i64, author: i64, ck: &str, cid: &str) -> (i64, i64) {
+    let who = ident(author, Role::Employee);
+    let svc = &w.ctx.attachments;
+    let draft = ParentRef {
+        kind: ParentKind::ImDraft,
+        id: conv,
+    };
+    svc.authorize_attach(&who, draft).await.expect("authorize");
+    let limit = svc.effective_limit().await.expect("limit");
+    let mut staged = svc.begin_staging().expect("staging");
+    let bytes = attachments_support::png_sized(8, 9);
+    assert!(staged.write_chunk(&bytes, limit).is_ok(), "chunk");
+    let file = svc
+        .ingest(&who, draft, "фото.png", staged)
+        .await
+        .expect("ingest")
+        .attachment
+        .expect("принят")
+        .id;
+    let image = json!({"v": 1, "doc": {"type": "doc", "content": [
+        {"type": "image", "attrs": {"attachmentId": file}}]}})
+    .to_string();
+    let body = json!({ "conversationId": conv, "clientMsgId": cid, "doc": image });
+    let msg = ok(w, "im_send", ck, body).await["message"]["id"]
+        .as_i64()
+        .expect("id");
+    (file, msg)
+}
+
+async fn file_status(w: &World, ck: &str, file: i64) -> StatusCode {
+    let req = Request::builder()
+        .uri(format!("/api/v1/attachments/{file}/file"))
+        .header("cookie", ck)
+        .body(Body::empty())
+        .expect("request");
+    app(&w.ctx).oneshot(req).await.expect("http").status()
+}
+
+/// G4: вложения комнаты «для всех» для системной записи - «нет беседы», а не 403.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn everyone_system_account_attachments_are_not_found() {
+    let w = world().await;
+    let svc = &w.ctx.attachments;
+    let sys = system_id(&w).await;
+    let ck_sys = cookie(&w.ctx, sys, Role::Admin).await;
+    let admin = seed_user(&w.ctx, "ev_adm", "Админов А.А.", "admin").await;
+    let ck_admin = cookie(&w.ctx, admin, Role::Admin).await;
+    // Комната, где у системной записи осталась своя строка участника.
+    let with_row = create_conversation(&w.ctx, sys, "room", Some("Служебная"), &[w.a])
+        .await
+        .expect("комната");
+    ok(
+        &w,
+        "chatmod_room_open_to_all",
+        &ck_admin,
+        json!({ "conversationId": with_row }),
+    )
+    .await;
+
+    let who = ident(sys, Role::Admin);
+    for (i, conv) in [w.conv, with_row].into_iter().enumerate() {
+        let (file, msg) = send_file(&w, conv, w.a, &w.ck_a, &format!("ev-g40{i}")).await;
+        let draft = ParentRef {
+            kind: ParentKind::ImDraft,
+            id: conv,
+        };
+        for intent in [Intent::Read, Intent::Attach] {
+            let err = svc
+                .authorize(draft, &who, intent)
+                .await
+                .expect_err("черновик закрыт");
+            assert!(
+                matches!(
+                    &err,
+                    AppError::NotFound {
+                        entity: "conversation",
+                        ..
+                    }
+                ),
+                "{intent:?}: {err:?}"
+            );
+        }
+        let message = ParentRef {
+            kind: ParentKind::ImMessage,
+            id: msg,
+        };
+        let err = svc
+            .authorize(message, &who, Intent::Read)
+            .await
+            .expect_err("сообщение закрыто");
+        assert!(
+            matches!(
+                &err,
+                AppError::NotFound {
+                    entity: "message",
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+        assert_eq!(file_status(&w, &ck_sys, file).await, StatusCode::NOT_FOUND);
+        assert_eq!(file_status(&w, &w.ck_b, file).await, StatusCode::OK);
+    }
+
+    // Контроль: посторонний обычной комнаты и диалога по-прежнему получает 403.
+    let room = seed_room(&w.ctx, w.a, "Обычная", &[w.b]).await;
+    let dialog = create_conversation(&w.ctx, w.a, "dialog", None, &[w.b])
+        .await
+        .expect("диалог");
+    let outsider = ident(w.c, Role::Employee);
+    for conv in [room, dialog] {
+        let draft = ParentRef {
+            kind: ParentKind::ImDraft,
+            id: conv,
+        };
+        let err = svc
+            .authorize(draft, &outsider, Intent::Read)
+            .await
+            .expect_err("посторонний");
+        assert!(matches!(err, AppError::Forbidden), "{err:?}");
+    }
+    // Контроль: вышедший из комнаты «для всех» на черновике по-прежнему получает 403.
+    exit_room(&w, w.b).await;
+    let draft = ParentRef {
+        kind: ParentKind::ImDraft,
+        id: w.conv,
+    };
+    let err = svc
+        .authorize(draft, &ident(w.b, Role::Employee), Intent::Read)
+        .await
+        .expect_err("вышедший");
+    assert!(matches!(err, AppError::Forbidden), "{err:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
