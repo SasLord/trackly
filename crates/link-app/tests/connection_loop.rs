@@ -460,7 +460,7 @@ async fn loop_resync_once_after_reconnect_and_events_bridged() {
     let sink = Arc::new(FakeSink::default());
     let h = start(&t, &sink);
     sleep_ms(500).await;
-    assert_eq!(sink.events.lock().unwrap().as_slice(), &[ev]);
+    assert_eq!(sink.events.lock().unwrap().as_slice(), &[ev, ws_lost()]);
     assert_eq!(resyncs(&sink), 0, "на первом подключении ресинка нет");
     sleep_ms(3_000).await;
     assert_eq!(t.times().len(), 2);
@@ -469,6 +469,34 @@ async fn loop_resync_once_after_reconnect_and_events_bridged() {
     assert_eq!(resyncs(&sink), 1, "ровно один");
     // Короткий обрыв (меньше порога) состояния не меняет: только Connected.
     assert_eq!(sink.states.lock().unwrap().len(), 1);
+    h.stop().await;
+}
+
+fn ws_lost() -> serde_json::Value {
+    serde_json::json!({"type": "ws_lost"})
+}
+
+/// DSN-05: один `ws_lost` на эпизод обрыва; неудачные переподключения новых не дают,
+/// следующий обрыв после восстановления — новый эпизод.
+#[tokio::test(start_paused = true)]
+async fn loop_ws_lost_once_per_outage() {
+    let t = MockTransport::new();
+    t.script_connects(vec![
+        Ok(vec![hello(), WsFrame::Closed { revoked: false }]),
+        Err(WsError::Network),
+        Err(WsError::Network),
+        Ok(vec![hello(), WsFrame::Dead]),
+    ]);
+    let sink = Arc::new(FakeSink::default());
+    let h = start(&t, &sink);
+    sleep_ms(500).await;
+    assert_eq!(sink.events.lock().unwrap().as_slice(), &[ws_lost()]);
+    sleep_ms(60_000).await;
+    assert_eq!(t.times().len(), 5);
+    assert_eq!(
+        sink.events.lock().unwrap().as_slice(),
+        &[ws_lost(), ws_lost()]
+    );
     h.stop().await;
 }
 

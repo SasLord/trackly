@@ -829,6 +829,12 @@ impl<T: Transport, S: EventSink> ConnectionSupervisor<T, S> {
     }
 
     fn lost_connection(&mut self) {
+        // DSN-05: webview гасит присутствие и «печатает». Служебный кадр Link, не сервера;
+        // один на эпизод обрыва (`had_loss` снимается только новым соединением).
+        if !self.had_loss {
+            self.sink
+                .bridge_event(serde_json::json!({"type": "ws_lost"}));
+        }
         self.had_loss = true;
         self.machine.apply(Input::ConnectionLost { at: now_std() });
     }
