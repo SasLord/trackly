@@ -79,7 +79,7 @@ async function runCases(overrides) {
   };
 
   const av = squash(read(AV, overrides));
-  const state = /const state = \$derived\( ?(.*?) ?\);/.exec(av)?.[1] ?? '';
+  const state = /const presenceState = \$derived\( ?(.*?) ?\);/.exec(av)?.[1] ?? '';
   const parts = /^([^?|]+?) \? lookup\(id\) : null,?$/.exec(state.trim())?.[1];
   const conds = (parts ?? '').split('&&').map((c) => c.trim());
   for (const c of ['presence', "kind === 'person'", "typeof id === 'number'", 'lookup'])
@@ -87,8 +87,12 @@ async function runCases(overrides) {
   expect('P1', av.split('lookup(').length === 2, 'lookup вызывается не ровно один раз');
   expect('P1', /\bpresence = true,/.test(av), 'presence не включён по умолчанию');
 
-  expect('P2', /\{#if state\} <span class="dot \{state\}">/.test(av), 'кружок без условия state');
-  expect('P2', av.includes('class:cut={state}'), 'вырез без условия state');
+  expect(
+    'P2',
+    /\{#if presenceState\} <span class="dot \{presenceState\}">/.test(av),
+    'кружок без условия state',
+  );
+  expect('P2', av.includes('class:cut={presenceState}'), 'вырез без условия state');
   for (const [k, t] of [
     ['online', 'В сети'],
     ['away', 'Отошёл'],

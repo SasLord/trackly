@@ -8,7 +8,13 @@
 //   [A4] AVATAR_COUNT равен числу токенов --lk-avatar-N в tokens.scss и номера идут 1..N.
 //   [A5] D-19: каждый --tr-avatar-N (packages/design) равен --lk-avatar-N во всех темах Link;
 // Структура: [S1] три варианта значка в LinkMark.svelte, умолчание 3; [S2] нет {@html};
-//   [S3] LkModal: initialFocus читается до запасного первого элемента FOCUSABLE.
+//   [S3] LkModal: initialFocus читается до запасного первого элемента FOCUSABLE;
+//   [S4] Avatar: внутри .face инициалы, затем img.photo (alt="", object-fit: cover), кольцо
+//        ::after только при .has-photo, кружок присутствия вне .face; .face обрезает и позиционирует;
+//   [S5] D-12: человек круглый, комнаты и «для всех» по --lk-avatar-radius, Б и В без изменений;
+//   [S6] фото читается только при photo, kind === 'person' и числовом id; photo по умолчанию true;
+//        опоздавшая загрузка отбрасывается, прежнее фото привязано к id, сбой возвращает инициалы;
+//   [S7] при 64 и 96 кружка присутствия нет; мелкая копия до 40, крупная выше.
 // Ограничение: чистые функции и скан исходников, не рендер (проверка глазами в приложении).
 //
 // Usage: node scripts/check-lk-avatar.mjs [--selftest]
@@ -24,6 +30,7 @@ const LD = path.join(PKGS, 'link-design/src');
 const REL = '../../packages/link-design/src/avatar.ts';
 const TR_TOKENS = '../../packages/design/src/styles/_tokens.scss';
 const LK_TOKENS = '../../packages/link-design/src/styles/tokens.scss';
+const AVATAR = '../../packages/link-design/src/Avatar.svelte';
 const MODAL = '../../packages/link-design/src/LkModal.svelte';
 
 /** Исходник без комментариев с наложенной мутацией; якорь обязан встречаться ровно раз. */
@@ -44,6 +51,83 @@ function avatarTokens(src, prefix) {
   for (const m of src.matchAll(new RegExp(`${prefix}-(\\d+):\\s*([^;]+);`, 'g')))
     out.set(Number(m[1]), [...(out.get(Number(m[1])) ?? []), m[2].trim().toLowerCase()]);
   return out;
+}
+
+/** Структура Avatar.svelte: разметка, форма и условия фото. */
+function avatarCases(src, bad) {
+  const av = src.replace(/\s+/g, ' ');
+  const need = (code, text) => {
+    if (!av.includes(text)) bad.push(`[${code}] в Avatar нет «${text}»`);
+  };
+  /** Тело правила с точным селектором; правило обязано быть одно. */
+  const rule = (code, sel) => {
+    const css = av.slice(av.indexOf('<style>') + '<style>'.length);
+    const found = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[1].trim() === sel);
+    if (found.length !== 1) bad.push(`[${code}] правил «${sel}»: ${found.length}, нужно 1`);
+    return found[0]?.[2] ?? '';
+  };
+  const has = (code, sel, decl) => {
+    if (!rule(code, sel).includes(decl)) bad.push(`[${code}] у «${sel}» нет «${decl}»`);
+  };
+
+  const face = /<span class="face"([\s\S]*?)<\/span> \{#if kind === 'room'\}/.exec(av)?.[1] ?? '';
+  const glyph = face.indexOf('<span class="glyph">');
+  const img = face.indexOf('<img class="photo"');
+  if (!(glyph > 0 && img > glyph)) bad.push('[S4] в .face нет .glyph, а за ним img.photo');
+  if (face.includes('class="dot')) bad.push('[S4] кружок присутствия попал под маску .face');
+  const tag = /<img [\s\S]*?\/>/.exec(face)?.[0] ?? '';
+  for (const a of [
+    '{src}',
+    'alt=""',
+    'draggable="false"',
+    'decoding="async"',
+    'onload=',
+    'onerror=',
+  ])
+    if (!tag.includes(a)) bad.push(`[S4] у img.photo нет ${a}`);
+  need('S4', 'class:has-photo={shown}');
+  need('S4', "style:background={shown ? 'transparent' : `var(--lk-avatar-${idx})`}");
+  need('S4', 'class:pending={src === pending}');
+  has('S4', '.face', 'position: relative;');
+  has('S4', '.face', 'overflow: hidden;');
+  has('S4', '.photo', 'object-fit: cover;');
+  has('S4', '.photo.pending', 'opacity: 0;');
+  has('S4', '.has-photo .glyph', 'visibility: hidden;');
+  has('S4', '.face.has-photo::after', 'box-shadow: inset 0 0 0 1px var(--lk-avatar-ring);');
+  if (/\b(transition|animation)\b/.test(av)) bad.push('[S4] у аватара появилась анимация');
+
+  has('S5', '.face', 'border-radius: 50%;');
+  has(
+    'S5',
+    '.lk-avatar.room .face, .lk-avatar.everyone .face',
+    'border-radius: var(--lk-avatar-radius);',
+  );
+  has(
+    'S5',
+    ['room', 'everyone']
+      .flatMap((k) =>
+        ['B', 'V'].map((d) => `:global(.lk-root[data-dir='${d}']) .lk-avatar.${k} .face`),
+      )
+      .join(', '),
+    'border-radius: var(--lk-radius-md);',
+  );
+
+  const cond =
+    /const urls = \$derived\( ?([^?]*?) \? photoOf\(id\) : null,? ?\);/.exec(av)?.[1] ?? '';
+  const conds = cond.split('&&').map((c) => c.trim());
+  for (const c of ['photo', "kind === 'person'", "typeof id === 'number'", 'photoOf'])
+    if (!conds.includes(c)) bad.push(`[S6] до photoOf(id) нет условия ${c}: «${cond}»`);
+  if (av.split('photoOf(').length !== 2) bad.push('[S6] photoOf вызывается не ровно один раз');
+  need('S6', ' photo = true,');
+  need('S6', 'urls && loaded && loaded.id === id ? loaded.src : null');
+  need('S6', 'if (src === pending) loaded = { id, src };');
+  need('S6', 'failed = { urls, src }; loaded = null;');
+  need('S6', 'failed.urls === urls && failed.src === want');
+  need('S6', 'if (loaded && !shown) loaded = null;');
+
+  need('S7', '64: 0, 96: 0 } as const; const dot = $derived(DOT[size]);');
+  need('S7', '$derived( dot && presence &&');
+  need('S7', 'size <= 40 ? urls.small : urls.large');
 }
 
 async function runCases(overrides) {
@@ -113,6 +197,7 @@ async function runCases(overrides) {
     )
   )
     bad.push('[S3] LkModal: initialFocus не читается до запасного FOCUSABLE');
+  avatarCases(read(AVATAR, overrides), bad);
   const mark = fs.readFileSync(path.join(LD, 'LinkMark.svelte'), 'utf8');
   if (!/variant\s*=\s*3/.test(mark)) bad.push('[S1] значок по умолчанию не 3');
   for (const n of [1, 2])
@@ -173,6 +258,69 @@ const MUTANTS = [
     from: 'preferred ?? dialogEl',
     to: 'dialogEl',
     expect: 'S3',
+  },
+  {
+    name: 'D-12: круг у людей снят',
+    file: AVATAR,
+    from: 'height: 100%;\n    border-radius: 50%;',
+    to: 'height: 100%;\n    border-radius: var(--lk-avatar-radius);',
+    expect: 'S5',
+  },
+  {
+    name: 'комнаты стали круглыми',
+    file: AVATAR,
+    from: 'border-radius: var(--lk-avatar-radius);',
+    to: 'border-radius: 50%;',
+    expect: 'S5',
+  },
+  {
+    name: 'photo не проверяется',
+    file: AVATAR,
+    from: "photo && kind === 'person'",
+    to: "kind === 'person'",
+    expect: 'S6',
+  },
+  {
+    name: 'фото по нечисловому id',
+    file: AVATAR,
+    from: "typeof id === 'number' && photoOf ?",
+    to: 'photoOf ?',
+    expect: 'S6',
+  },
+  {
+    name: 'прежнее лицо остаётся при смене id',
+    file: AVATAR,
+    from: 'loaded && loaded.id === id ?',
+    to: 'loaded ?',
+    expect: 'S6',
+  },
+  {
+    name: 'опоздавшая загрузка применяется',
+    file: AVATAR,
+    from: 'if (src === pending) loaded',
+    to: 'loaded',
+    expect: 'S6',
+  },
+  {
+    name: 'кружок присутствия при 96',
+    file: AVATAR,
+    from: '96: 0 }',
+    to: '96: 20 }',
+    expect: 'S7',
+  },
+  {
+    name: 'DSN-05: нет кольца у фото',
+    file: AVATAR,
+    from: 'inset 0 0 0 1px var(--lk-avatar-ring)',
+    to: 'none',
+    expect: 'S4',
+  },
+  {
+    name: 'фото обходит обрезку',
+    file: AVATAR,
+    from: 'overflow: hidden;',
+    to: '',
+    expect: 'S4',
   },
 ];
 
