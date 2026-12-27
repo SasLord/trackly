@@ -25,6 +25,9 @@
   import { RECONCILE_WAIT_MS, awaitReconcile, reconcileAll } from '../stores/pending.svelte';
   import { setReadHidden, startTracking, stopTracking } from '../stores/readTracker.svelte';
   import { startChatRealtime, stopChatRealtime, subscribeResync } from '../stores/realtime.svelte';
+  import { startChatPresence } from '../stores/presence.svelte';
+  import { startChatTyping, typingEntries } from '../stores/typing.svelte';
+  import { typingLine } from '../policies/typingLine';
   import type { ImConversation } from '../types';
   import ChatToastHost from './ChatToastHost.svelte';
   import Composer from './Composer.svelte';
@@ -38,6 +41,7 @@
   import PinnedBar from './PinnedBar.svelte';
   import ReadOnlyBar from './ReadOnlyBar.svelte';
   import SidebarPanel from './SidebarPanel.svelte';
+  import TypingLine from './TypingLine.svelte';
 
   // Корневой компонент чата (UI-SPEC §6, §14.1): сайдбар + шапка + лента + поле ввода.
   // Единая точка монтирования для Trackly (План 24) и Link (Фаза 51). Хост до монтирования
@@ -92,6 +96,16 @@
   const conversation = $derived(
     selectedId === null ? null : (chatConversations.list.find((c) => c.id === selectedId) ?? null),
   );
+
+  // Строка набора под полосой «только чтение» (UI-SPEC §3.6): null - строки нет совсем,
+  // { line: null } - место занято, но никто не печатает.
+  const readOnlyTyping = $derived.by(() => {
+    const c = conversation;
+    if (!c?.readOnly) return null;
+    const reason = c.readOnlyReason;
+    if (reason === 'archived' || reason === 'left' || reason === 'peer_disabled') return null;
+    return { line: typingLine(typingEntries(c.id), isRoomLike(c.kind)) };
+  });
 
   /** Окно видимо и в фокусе: только тогда открытая беседа не входит в счётчик бейджа. */
   function foreground(): boolean {
@@ -234,6 +248,8 @@
     // Порядок: realtime и список не ждут сверку; затем черновики; затем сверка неотправленного.
     startChatRealtime();
     const stopConvs = startChatConversations();
+    const stopPresence = startChatPresence();
+    const stopTyping = startChatTyping();
     const stopDrafts = startChatDrafts();
     const offResync = subscribeResync(() => {
       if (openFailed && selectedId !== null) void select(selectedId);
@@ -263,6 +279,8 @@
       offResync();
       stopDrafts();
       stopConvs();
+      stopPresence();
+      stopTyping();
       stopChatRealtime();
     };
   });
@@ -330,6 +348,11 @@
       </div>
       {#if conversation.readOnly}
         <ReadOnlyBar reason={conversation.readOnlyReason} />
+        {#if readOnlyTyping}
+          <div class="foot">
+            {#if readOnlyTyping.line}<TypingLine line={readOnlyTyping.line} />{/if}
+          </div>
+        {/if}
       {:else if draftReady}
         {#key conversation.id}
           <Composer
@@ -419,6 +442,16 @@
     flex: 1;
     min-height: 0;
     min-width: 0;
+  }
+
+  .foot {
+    flex: none;
+    min-height: 16px;
+    margin-top: var(--lk-space-1);
+    padding: 0 var(--lk-space-4);
+    font-size: var(--lk-fs-caption);
+    line-height: 16px;
+    color: var(--lk-text-3);
   }
 
   .more {

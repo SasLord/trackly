@@ -16,14 +16,20 @@
 //   [S4] скрытие вкладки и stopAllTyping - stop; pagehide - stop сразу, минуя очередь;
 //   [S5] в скрытой вкладке повторов нет; смена пользователя отменяет таймеры;
 //   [S6] im_typing уходит в fetch с keepalive, прочие вызовы - без него.
+// Структура интерфейса по исходникам без комментариев (план 07):
+//   [U1] Composer: .typing всегда в DOM; .hint - последний элемент правой группы (DSN-03);
+//   [U2] TypingLine: reduced motion, три скрытые точки, без aria-live и {@html};
+//   [U3] ConversationRow: набор вытесняет черновик и превью; хвост присутствия в aria-label;
+//   [U4] ChatShell: под полосой «только чтение» строки нет для archived, left, peer_disabled.
 // Ограничение: рантайм WebView не проверяется (UNVERIFIED до живой проверки).
 //
 // Usage: node scripts/check-chat-typing.mjs [--selftest]
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { gateMain, installHarness, pkgUrl, UI } from './_rune-harness.mjs';
+import { gateMain, installHarness, pkgUrl, SRC, UI } from './_rune-harness.mjs';
 import { installFakeClock } from './_fake-clock.mjs';
+import { stripComments } from './_strip.mjs';
 
 const TAG = '[check-chat-typing]';
 const CHAT = '../../packages/chat/src';
@@ -34,6 +40,22 @@ const SENDER = `${CHAT}/stores/typingSender.ts`;
 const CLIENT = '../../packages/transport/src/client.ts';
 const CONVS = `${CHAT}/stores/conversations.svelte.ts`;
 const NOTICE = `${CHAT}/stores/mentionNotice.svelte.ts`;
+const COMPOSER = `${CHAT}/components/Composer.svelte`;
+const TLINE = `${CHAT}/components/TypingLine.svelte`;
+const ROW = `${CHAT}/components/ConversationRow.svelte`;
+const SHELL = `${CHAT}/components/ChatShell.svelte`;
+
+/** Исходник с применёнными правками мутанта, без комментариев, пробелы схлопнуты. */
+function source(rel, overrides) {
+  const abs = path.join(SRC, rel);
+  let src = fs.readFileSync(abs, 'utf8');
+  for (const [from, to] of overrides[abs] ?? []) {
+    const n = src.split(from).length - 1;
+    if (n !== 1) throw new Error(`якорь мутации встречается ${n} раз в ${rel}: ${from}`);
+    src = src.replace(from, () => to);
+  }
+  return stripComments(src).replace(/\s+/g, ' ');
+}
 
 const STUBS = {
   // client.ts импортирует транспорт относительным путём.
@@ -165,8 +187,64 @@ async function runCases(overrides) {
 
   await senderCases(H, clock, scoped, eq);
   await keepaliveCase(eq);
+  markupCases(overrides, (code, cond, text) => {
+    if (!cond) bad.push(`[${code}] ${text}`);
+  });
 
   return bad;
+}
+
+function markupCases(overrides, expect) {
+  const composer = source(COMPOSER, overrides);
+  expect(
+    'U1',
+    /<div class="foot"> <div class="typing"> \{#if typing\}<TypingLine line=\{typing\} \/>\{\/if\} <\/div> <div class="right">/.test(
+      composer,
+    ),
+    'Composer: .typing обёрнут в условие или стоит не первым',
+  );
+  expect(
+    'U1',
+    /<span class="hint" class:accent>\{hint\}<\/span> <\/div> <\/div>/.test(composer),
+    'Composer: подсказка не последняя в правой группе',
+  );
+
+  const tl = source(TLINE, overrides);
+  expect(
+    'U2',
+    /@media \(prefers-reduced-motion: reduce\) \{ \.dot \{ animation: none; opacity: 1; \} \}/.test(
+      tl,
+    ),
+    'TypingLine: нет правила reduced motion',
+  );
+  expect('U2', tl.split('class="dot" aria-hidden="true"').length === 4, 'TypingLine: не три точки');
+  expect('U2', !/aria-live|\{@html/.test(tl), 'TypingLine: aria-live или {@html}');
+
+  const row = source(ROW, overrides);
+  expect(
+    'U3',
+    /<span class="prev"> \{#if typing\} <TypingLine line=\{typing\} \/> \{:else\} \{#if preview\.draft\}/.test(
+      row,
+    ),
+    'ConversationRow: набор не вытесняет черновик и превью',
+  );
+  expect(
+    'U3',
+    row.includes('aria-label={ariaTail || everyone || presenceTail ? ariaLabel : undefined}') &&
+      row.includes('${ariaTail}${presenceTail}'),
+    'ConversationRow: нет хвоста присутствия в aria-label',
+  );
+  for (const t of [', в сети', ', отошёл', ', не в сети'])
+    expect('U3', row.includes(`'${t}'`), `ConversationRow: нет «${t}»`);
+
+  const shell = source(SHELL, overrides);
+  expect(
+    'U4',
+    shell.includes(
+      "if (reason === 'archived' || reason === 'left' || reason === 'peer_disabled') return null;",
+    ),
+    'ChatShell: строка под «только чтение» не исключает причины',
+  );
 }
 
 async function senderCases(H, clock, scoped, eq) {
@@ -497,6 +575,60 @@ const MUTANTS = [
     from: "...(name === 'im_typing' ? { keepalive: true } : {}),",
     to: '',
     expect: 'S6',
+  },
+  {
+    name: 'строка набора появляется только с текстом',
+    file: COMPOSER,
+    from: '<div class="typing">',
+    to: '{#if typing}<div class="typing">',
+    expect: 'U1',
+  },
+  {
+    name: 'подсказка стоит перед счётчиком',
+    file: COMPOSER,
+    edits: [
+      ['      <span class="hint" class:accent>{hint}</span>\n', ''],
+      [
+        '      {#if counter}',
+        '      <span class="hint" class:accent>{hint}</span>\n      {#if counter}',
+      ],
+    ],
+    expect: 'U1',
+  },
+  {
+    name: 'точки не слушают reduced motion',
+    file: TLINE,
+    from: 'animation: none;',
+    to: '',
+    expect: 'U2',
+  },
+  {
+    name: 'строка набора объявляется читалкой',
+    file: TLINE,
+    from: '<span class="typing-line">',
+    to: '<span class="typing-line" aria-live="polite">',
+    expect: 'U2',
+  },
+  {
+    name: 'черновик важнее набора',
+    file: ROW,
+    from: '{#if typing}',
+    to: '{#if typing && !preview.draft}',
+    expect: 'U3',
+  },
+  {
+    name: 'подпись без присутствия',
+    file: ROW,
+    from: 'everyone || presenceTail ?',
+    to: 'everyone ?',
+    expect: 'U3',
+  },
+  {
+    name: 'строка есть и в архивной комнате',
+    file: SHELL,
+    from: "reason === 'archived' || ",
+    to: '',
+    expect: 'U4',
   },
 ];
 

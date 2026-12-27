@@ -6,7 +6,11 @@
   import { isEveryone, isRoomLike } from '../policies/kinds';
   import { rowBadges } from '../policies/notifyBadge';
   import { previewLine } from '../policies/preview';
+  import { typingLine } from '../policies/typingLine';
+  import { presenceOf } from '../stores/presence.svelte';
+  import { typingEntries } from '../stores/typing.svelte';
   import type { ImConversation } from '../types';
+  import TypingLine from './TypingLine.svelte';
 
   // Строка беседы сайдбара (UI-SPEC §6.2). Все тексты — текстовые узлы.
   let {
@@ -35,6 +39,16 @@
     isRoom ? conversation.id : (conversation.peerUserId ?? conversation.id),
   );
   const preview = $derived(previewLine(conversation, meId, draft));
+  // D-21, DSN-04: набор вытесняет и черновик, и превью.
+  const typing = $derived(typingLine(typingEntries(conversation.id), isRoom));
+  // Хвост подписи личной беседы (UI-SPEC §6): те же условия, что у кружка на аватаре.
+  const presenceTail = $derived.by(() => {
+    if (isRoom || conversation.peerUserId == null) return '';
+    const state = presenceOf(conversation.peerUserId);
+    if (state === 'online') return ', в сети';
+    if (state === 'away') return ', отошёл';
+    return state === 'offline' ? ', не в сети' : '';
+  });
   const peerDisabled = $derived(conversation.readOnlyReason === 'peer_disabled');
   const pinned = $derived(conversation.pinnedAtUtc != null);
   const time = $derived(
@@ -61,7 +75,7 @@
   );
   // Вид «для всех» несёт только значок, поэтому подпись строки называет его всегда.
   const ariaLabel = $derived(
-    `${title}${everyone ? ', комната для всех' : ''}${unread > 0 ? `, непрочитанных: ${unread}` : ''}${ariaTail}`,
+    `${title}${everyone ? ', комната для всех' : ''}${unread > 0 ? `, непрочитанных: ${unread}` : ''}${ariaTail}${presenceTail}`,
   );
 </script>
 
@@ -71,7 +85,7 @@
   class:selected
   role="option"
   aria-selected={selected}
-  aria-label={ariaTail || everyone ? ariaLabel : undefined}
+  aria-label={ariaTail || everyone || presenceTail ? ariaLabel : undefined}
   data-conv={conversation.id}
   onclick={() => onopen(conversation)}
   oncontextmenu={(e) => {
@@ -101,8 +115,12 @@
     <span>{time}</span>
   </span>
   <span class="prev">
-    {#if preview.draft}<span class="dr">Черновик:</span>{/if}
-    <span class="pt" class:it={preview.italic}>{preview.prefix}{preview.text}</span>
+    {#if typing}
+      <TypingLine line={typing} />
+    {:else}
+      {#if preview.draft}<span class="dr">Черновик:</span>{/if}
+      <span class="pt" class:it={preview.italic}>{preview.prefix}{preview.text}</span>
+    {/if}
   </span>
   <span class="cnt-w">
     {#if badges.reaction}

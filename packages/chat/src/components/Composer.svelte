@@ -30,6 +30,8 @@
   } from '../stores/draftFiles.svelte';
   import { chatPending, clearSendError, send, SEND_PREPARE_ERROR } from '../stores/pending.svelte';
   import { chatReply } from '../stores/reply.svelte';
+  import { typingEntries } from '../stores/typing.svelte';
+  import { typingLine } from '../policies/typingLine';
   import { EDIT_EMPTY_HINT, lastEditable, saveBlockReason, canSave } from '../policies/editPolicy';
   import {
     addEditFiles,
@@ -46,6 +48,7 @@
   import { chatMessages } from '../stores/messages.svelte';
   import EditBar from './EditBar.svelte';
   import ReplyBar from './ReplyBar.svelte';
+  import TypingLine from './TypingLine.svelte';
 
   // Поле ввода беседы: редактор TipTap (UI-SPEC §9.1, §15; CHT-09, CHT-10, RTE-01, RTE-04, RTE-05,
   // RTE-07, RTE-08). Тело черновика — документ (drafts.setDoc), отправка — send(id): очистка поля
@@ -155,6 +158,7 @@
   );
   const accent = $derived(hintAccent({ suggestOpen: edState.suggestOpen, toolbarOpen: aaOpen }));
   const showAt = $derived(roomTitle !== null);
+  const typing = $derived(typingLine(typingEntries(conversationId), showAt));
 
   async function doSave(): Promise<void> {
     if (!saveClickable) return;
@@ -462,21 +466,27 @@
     </div>
   {/if}
   <div class="foot">
-    <span class="hint" class:accent>{hint}</span>
-    {#if emptyHint}
-      <span class="count over" role="status">{EDIT_EMPTY_HINT}</span>
-    {:else if over}
-      <span class="count over" role="status">Слишком длинное сообщение</span>
-    {:else if limitNote}
-      <span class="count over" role="status">{limitNote}</span>
-    {:else if liveInvalid}
-      <span class="count over" role="alert">{SEND_PREPARE_ERROR}</span>
-    {:else if chatPending.sendError}
-      <span class="count over" role="alert">{chatPending.sendError}</span>
-    {/if}
-    {#if counter}
-      <span class="count" class:over role="status">{counter}</span>
-    {/if}
+    <!-- Всегда в DOM, когда никто не печатает - пустой: правая группа не прыгает (D-20). -->
+    <div class="typing">
+      {#if typing}<TypingLine line={typing} />{/if}
+    </div>
+    <div class="right">
+      {#if emptyHint}
+        <span class="count over" role="status">{EDIT_EMPTY_HINT}</span>
+      {:else if over}
+        <span class="count over" role="status">Слишком длинное сообщение</span>
+      {:else if limitNote}
+        <span class="count over" role="status">{limitNote}</span>
+      {:else if liveInvalid}
+        <span class="count over" role="alert">{SEND_PREPARE_ERROR}</span>
+      {:else if chatPending.sendError}
+        <span class="count over" role="alert">{chatPending.sendError}</span>
+      {/if}
+      {#if counter}
+        <span class="count" class:over role="status">{counter}</span>
+      {/if}
+      <span class="hint" class:accent>{hint}</span>
+    </div>
   </div>
 </div>
 
@@ -597,11 +607,25 @@
 
   .foot {
     display: flex;
-    justify-content: space-between;
+    align-items: center;
     gap: var(--lk-space-2);
-    margin-top: 4px;
+    min-height: 16px;
+    margin-top: var(--lk-space-1);
     font-size: var(--lk-fs-caption);
+    line-height: 16px;
     color: var(--lk-text-3);
+  }
+
+  .typing {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .right {
+    flex: none;
+    display: flex;
+    gap: var(--lk-space-2);
+    white-space: nowrap;
   }
 
   .hint.accent {
