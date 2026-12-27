@@ -4,12 +4,12 @@ milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
 last_updated: "2026-12-27T08:15:00.000Z"
-last_activity: 2026-12-27 -- 55.1-15 выполнен (G2, приём упоминаний отсутствующих)
+last_activity: 2026-12-27 -- 55.1-16 выполнен (G2, чтение и скрытие пометки)
 progress:
   total_phases: 14
   completed_phases: 3
   total_plans: 58
-  completed_plans: 55
+  completed_plans: 56
   percent: 21
 ---
 
@@ -25,10 +25,15 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 55.1 (room-for-everyone) — EXECUTING
-Plan: 15 of 18 (01–15 выполнены; далее gap-планы 16–18 по G2 и живой проверке)
+Plan: 16 of 18 (01–16 выполнены; далее gap-планы 17–18 по G2 и живой проверке)
 Status: Ready to execute
-Last activity: 2026-12-27 -- 55.1-15 выполнен (G2, приём упоминаний отсутствующих)
+Last activity: 2026-12-27 -- 55.1-16 выполнен (G2, чтение и скрытие пометки)
 Progress: [██░░░░░░░░] 21% (веха v1.6: 3 из 14 фаз)
+
+### 55.1-16 decisions (2026-12-27)
+
+- G2: пометку читает и скрывает только автор (`im_mention_notices`, `im_mention_notice_hide`); вышедшему отдаётся пустой список; кадр `im_state_changed` scope `mention_notice` только автору.
+- ROOM-04 остаётся Pending до планов 17–18.
 
 ### 55.1-15 decisions (2026-12-27)
 
@@ -624,6 +629,7 @@ Progress: [██░░░░░░░░] 21% (веха v1.6: 3 из 14 фаз)
 | Phase 55.1 P03 | 20min | 3 tasks | 11 files |
 | Phase 55.1 P06 | 25min | 3 tasks | 11 files |
 | Phase 55.1 P15 | 15min | 2 tasks | 10 files |
+| Phase 55.1 P16 | 30min | 2 tasks | 12 files |
 
 ## Accumulated Context
 
@@ -1688,7 +1694,7 @@ Nyquist-покрытия; тройное дублирование предика
 ## Session Continuity
 
 Last session: 2026-12-27T12:00:00.000Z
-Stopped at: Completed 55.1-15-PLAN.md
+Stopped at: Completed 55.1-16-PLAN.md
 Resume file: None
 
 None
