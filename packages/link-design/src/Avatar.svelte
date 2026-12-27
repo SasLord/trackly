@@ -16,6 +16,7 @@
     id,
     size = 32,
     presence = true,
+    announce = true,
   }: {
     kind?: 'person' | 'room' | 'everyone';
     name: string;
@@ -23,6 +24,8 @@
     size?: 20 | 24 | 32 | 40;
     /** false выключает кружок там, где он не нужен или id не является пользователем. */
     presence?: boolean;
+    /** false: состояние уже озвучивает родитель (строка беседы) - аватар скрыт от читалки. */
+    announce?: boolean;
   } = $props();
 
   const lookup = getPresenceSource();
@@ -31,6 +34,8 @@
   );
   const PRESENCE_LABEL = { online: 'В сети', away: 'Отошёл', offline: 'Не в сети' } as const;
   const label = $derived(state ? PRESENCE_LABEL[state] : undefined);
+  // IN-06 ревью 55.2: читалка называет человека, а не одно «В сети».
+  const spoken = $derived(label && announce ? (name ? `${name}: ${label}` : label) : undefined);
   const DOT = { 20: 6, 24: 8, 32: 10, 40: 12 } as const;
 
   const text = $derived(kind === 'room' ? roomLetter(name) : initials(name));
@@ -45,10 +50,10 @@
   class:everyone={kind === 'everyone'}
   style:--lk-av-size="{size}px"
   style:--lk-av-dot="{DOT[size]}px"
-  role={state ? 'img' : undefined}
+  role={spoken ? 'img' : undefined}
   title={label}
-  aria-label={label}
-  aria-hidden={state ? undefined : 'true'}
+  aria-label={spoken}
+  aria-hidden={spoken ? undefined : 'true'}
 >
   <span class="face" class:cut={state} style:background="var(--lk-avatar-{idx})">
     <span class="glyph">

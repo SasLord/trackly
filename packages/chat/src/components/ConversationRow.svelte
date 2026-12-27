@@ -104,6 +104,7 @@
       id={avatarId}
       size={32}
       presence={conversation.peerUserId != null}
+      announce={false}
     />
   </span>
   <span class="name">

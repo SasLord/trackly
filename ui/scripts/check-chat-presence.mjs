@@ -5,8 +5,10 @@
 //   [P1] Avatar: состояние читается из источника только при presence, kind === 'person' и
 //        числовом id - все условия стоят ДО вызова lookup, соединены &&; presence по
 //        умолчанию true;
-//   [P2] Avatar: без записи кружка нет; при кружке title, aria-label «В сети»/«Отошёл»/
-//        «Не в сети», role="img", без кружка aria-hidden; маска с -webkit- вариантом;
+//   [P2] Avatar: без записи кружка нет; при кружке title «В сети»/«Отошёл»/«Не в сети»,
+//        aria-label «Имя: состояние» (IN-06), role="img", без кружка или при announce={false}
+//        aria-hidden; маска с -webkit- вариантом;
+//   [P16] IN-06: строка беседы (сама озвучивает состояние) - announce={false}, прочие нет;
 //   [P3] D-10: ForwardModal, все три списка MessageInfoModal и NotifyCard - presence={false};
 //   [P4] фиктивный id (номер беседы или сообщения): ConversationRow, ConversationHeader и
 //        MessageGroup выключают кружок, когда id пользователя неизвестен;
@@ -94,10 +96,12 @@ async function runCases(overrides) {
   ])
     expect('P2', av.includes(`${k}: '${t}'`), `нет подписи «${t}»`);
   for (const a of [
-    "role={state ? 'img' : undefined}",
+    "role={spoken ? 'img' : undefined}",
     'title={label}',
-    'aria-label={label}',
-    "aria-hidden={state ? undefined : 'true'}",
+    'aria-label={spoken}',
+    "aria-hidden={spoken ? undefined : 'true'}",
+    'const spoken = $derived(label && announce ? (name ? `${name}: ${label}` : label) : undefined);',
+    'announce = true,',
     '-webkit-mask: radial-gradient(',
   ])
     expect('P2', av.includes(a), `в Avatar нет «${a}»`);
@@ -125,6 +129,18 @@ async function runCases(overrides) {
     expect('P4', c.length === 1, `${path.basename(rel)}: вызовов ${c.length}, нужен 1`);
     expect('P4', c[0]?.includes(attr), `${path.basename(rel)}: нет ${attr}`);
   }
+
+  const rowCall = calls(read(ROW, overrides))[0] ?? '';
+  expect('P16', rowCall.includes('announce={false}'), 'ConversationRow: состояние читается дважды');
+  let announcers = 0;
+  for (const file of walk({ exts: ['.svelte'] }))
+    for (const c of calls(read(path.relative(SRC, file), overrides)))
+      if (/\bannounce\b/.test(c)) announcers++;
+  expect(
+    'P16',
+    announcers === 1,
+    `announce у ${announcers} вызовов Avatar, нужен 1 (строка беседы)`,
+  );
 
   const guarded = new Set([...GUARDED].map((r) => path.join(SRC, r)));
   let others = 0;
@@ -360,6 +376,34 @@ const MUTANTS = [
     from: "presence && kind === 'person' && typeof",
     to: 'presence && typeof',
     expect: 'P1',
+  },
+  {
+    name: 'IN-06: читалка слышит состояние без имени',
+    file: AV,
+    from: 'label && announce ? (name ? `${name}: ${label}` : label) : undefined',
+    to: 'label && announce ? label : undefined',
+    expect: 'P2',
+  },
+  {
+    name: 'IN-06: aria-label из одного состояния',
+    file: AV,
+    from: 'aria-label={spoken}',
+    to: 'aria-label={label}',
+    expect: 'P2',
+  },
+  {
+    name: 'IN-06: строка беседы озвучивает состояние дважды',
+    file: ROW,
+    from: '      announce={false}\n',
+    to: '',
+    expect: 'P16',
+  },
+  {
+    name: 'IN-06: лента выключила озвучку аватара',
+    file: GRP,
+    from: 'presence={group.authorUserId != null}',
+    to: 'presence={group.authorUserId != null} announce={false}',
+    expect: 'P16',
   },
   {
     name: 'условие kind переставлено после вызова lookup',
