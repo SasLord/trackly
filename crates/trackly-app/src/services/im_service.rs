@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Instant;
 
 use trackly_core::auth::Identity;
 use trackly_core::auth::Role;
@@ -33,6 +34,7 @@ use trackly_infra::repos::im_sqlite::{
 };
 
 use super::im_hub::{ImHub, ImSignal};
+use super::presence_hub::PresenceHub;
 use crate::dto::im::{
     ImConversationDto, ImDeleteRequestDto, ImDraftDto, ImDraftListResponseDto,
     ImDraftPutRequestDto, ImDraftPutResponseDto, ImEditRequestDto, ImEmojiRecentDto,
@@ -42,11 +44,12 @@ use crate::dto::im::{
     ImListResponseDto, ImMemberDto, ImMentionNoticeDto, ImMentionNoticeHideRequestDto,
     ImMentionNoticesRequestDto, ImMentionNoticesResponseDto, ImMentionsSeenRequestDto,
     ImMessageAttachmentDto, ImMessageDto, ImMessageInfoDto, ImMessageInfoRequestDto,
-    ImMessagePinRequestDto, ImPersonDto, ImPinResponseDto, ImPinnedMessageDto, ImReactRequestDto,
-    ImReactionUnreadDto, ImReactionsSeenRequestDto, ImReactionsUnreadRequestDto,
-    ImReactionsUnreadResponseDto, ImReplyToDto, ImSearchItemDto, ImSearchRequestDto,
-    ImSearchResponseDto, ImSendOutcomeDto, ImSendRequestDto, ImSyncConversationDto,
-    ImSyncRequestDto, ImSyncResponseDto, LinkPrefsDto, LinkPrefsSetRequestDto,
+    ImMessagePinRequestDto, ImPersonDto, ImPinResponseDto, ImPinnedMessageDto,
+    ImPresenceSnapshotDto, ImPresenceUserDto, ImReactRequestDto, ImReactionUnreadDto,
+    ImReactionsSeenRequestDto, ImReactionsUnreadRequestDto, ImReactionsUnreadResponseDto,
+    ImReplyToDto, ImSearchItemDto, ImSearchRequestDto, ImSearchResponseDto, ImSendOutcomeDto,
+    ImSendRequestDto, ImSyncConversationDto, ImSyncRequestDto, ImSyncResponseDto, LinkPrefsDto,
+    LinkPrefsSetRequestDto,
 };
 
 /// Не более стольких курсоров учитывается в одном sync (T-43-04-05).
@@ -914,6 +917,8 @@ pub struct ImService {
     repo: Arc<SqliteImRepository>,
     /// `None` в фикстурах без хаба: публикация тихо пропускается.
     hub: Option<Arc<ImHub>>,
+    /// `None` в фикстурах без хаба присутствия: снимок пуст.
+    presence_hub: Option<Arc<PresenceHub>>,
 }
 
 impl ImService {
@@ -928,6 +933,7 @@ impl ImService {
             clock,
             repo: Arc::new(SqliteImRepository),
             hub: None,
+            presence_hub: None,
         }
     }
 
@@ -935,6 +941,39 @@ impl ImService {
     pub fn with_im_hub(mut self, hub: Arc<ImHub>) -> Self {
         self.hub = Some(hub);
         self
+    }
+
+    #[must_use]
+    pub fn with_presence_hub(mut self, hub: Arc<PresenceHub>) -> Self {
+        self.presence_hub = Some(hub);
+        self
+    }
+
+    /// Снимок присутствия годных пользователей, включая offline (ONL-01, D-02).
+    /// Системный, отключённые и удалённые в него не входят (D-03, D-12).
+    pub async fn presence_snapshot(
+        &self,
+        caller: &Identity,
+    ) -> Result<ImPresenceSnapshotDto, AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let readers = self.readers.clone();
+        let hub = self.presence_hub.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = readers.acquire();
+            im_ops::require_active_caller_on(&conn, user_id)?;
+            let eligible = im_access::eligible_user_ids_on(&conn)?;
+            let users = hub
+                .map(|hub| hub.snapshot(Instant::now(), &eligible))
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(user_id, state)| ImPresenceUserDto { user_id, state })
+                .collect();
+            Ok(ImPresenceSnapshotDto { users })
+        })
+        .await
+        .map_err(internal)?
     }
 
     /// Тонкая обёртка над [`Self::send_request`] для простого текста.

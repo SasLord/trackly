@@ -204,6 +204,10 @@ const NOT_CONVERSATION_SCOPED: &[(&str, &str)] = &[
     ),
     ("im_emoji_recent_list", "личный список эмодзи"),
     ("im_emoji_use", "личный список эмодзи"),
+    (
+        "im_presence_snapshot",
+        "снимок присутствия пользователей, id беседы не принимает",
+    ),
     ("link_prefs_get", "личные настройки клиента Link"),
     ("link_prefs_set", "личные настройки клиента Link"),
     ("chatmod_mode_get", "режим расследования сеанса"),

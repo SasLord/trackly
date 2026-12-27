@@ -19,11 +19,11 @@ use crate::dto::im::{
     ImMentionNoticeHideRequestDto, ImMentionNoticesRequestDto, ImMentionNoticesResponseDto,
     ImMentionsSeenRequestDto, ImMessageDto, ImMessageInfoDto, ImMessageInfoRequestDto,
     ImMessagePinRequestDto, ImMuteRequestDto, ImOpenDialogRequestDto, ImPeopleSearchRequestDto,
-    ImPersonDto, ImPinRequestDto, ImPinResponseDto, ImPinnedMessageDto, ImReactRequestDto,
-    ImReactionsSeenRequestDto, ImReactionsUnreadRequestDto, ImReactionsUnreadResponseDto,
-    ImRoomCreateRequestDto, ImSearchRequestDto, ImSearchResponseDto, ImSendOutcomeDto,
-    ImSendRequestDto, ImSyncRequestDto, ImSyncResponseDto, ImTransferAuthorRequestDto,
-    LinkPrefsDto, LinkPrefsSetRequestDto,
+    ImPersonDto, ImPinRequestDto, ImPinResponseDto, ImPinnedMessageDto, ImPresenceSnapshotDto,
+    ImReactRequestDto, ImReactionsSeenRequestDto, ImReactionsUnreadRequestDto,
+    ImReactionsUnreadResponseDto, ImRoomCreateRequestDto, ImSearchRequestDto, ImSearchResponseDto,
+    ImSendOutcomeDto, ImSendRequestDto, ImSyncRequestDto, ImSyncResponseDto,
+    ImTransferAuthorRequestDto, LinkPrefsDto, LinkPrefsSetRequestDto,
 };
 use crate::error_axum::AppErrorResponse;
 use crate::http::auth::session_identity;
@@ -349,6 +349,14 @@ pub async fn handler_link_prefs_set(
     Ok(Json(ctx.im.link_prefs_set(&who, &p).await?))
 }
 
+pub async fn handler_presence_snapshot(
+    State(ctx): State<AppCtx>,
+    session: Session,
+) -> Result<Json<ImPresenceSnapshotDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    Ok(Json(ctx.im.presence_snapshot(&who).await?))
+}
+
 pub async fn handler_im_emoji_recent_list(
     State(ctx): State<AppCtx>,
     session: Session,
@@ -440,4 +448,8 @@ pub fn router() -> Router<AppCtx> {
             post(handler_im_emoji_recent_list),
         )
         .route("/api/v1/im_emoji_use", post(handler_im_emoji_use))
+        .route(
+            "/api/v1/im_presence_snapshot",
+            post(handler_presence_snapshot),
+        )
 }

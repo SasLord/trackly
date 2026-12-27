@@ -6641,6 +6641,7 @@ fn employee_ui_commands() -> Vec<(&'static str, serde_json::Value)> {
             "im_pin",
             json!({ "conversationId": 999999, "pinned": true }),
         ),
+        ("im_presence_snapshot", json!({})),
         (
             "im_react",
             json!({ "conversationId": 999999, "messageId": 999998, "emoji": "🙂", "present": true }),

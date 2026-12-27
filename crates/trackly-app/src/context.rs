@@ -405,13 +405,15 @@ impl AppCtx {
             )
             .with_ws_tx(ws_broadcast.clone()),
         );
+        let presence_hub = Arc::new(crate::services::presence_hub::PresenceHub::new());
         let im = Arc::new(
             crate::services::im_service::ImService::new(
                 writer.clone(),
                 readers.clone(),
                 clock.clone(),
             )
-            .with_im_hub(im_hub.clone()),
+            .with_im_hub(im_hub.clone())
+            .with_presence_hub(presence_hub.clone()),
         );
         // Phase 41.5 D-14: stale message drafts are cleaned in the background.
         {
@@ -685,7 +687,7 @@ impl AppCtx {
             attachments,
             chat,
             im_hub,
-            presence_hub: Arc::new(crate::services::presence_hub::PresenceHub::new()),
+            presence_hub,
             link_hub,
             link,
             link_builds,

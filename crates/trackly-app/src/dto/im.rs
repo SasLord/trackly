@@ -12,6 +12,21 @@ pub enum PresenceState {
     Offline,
 }
 
+/// Присутствие одного пользователя в снимке.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImPresenceUserDto {
+    pub user_id: i64,
+    pub state: PresenceState,
+}
+
+/// Снимок присутствия (ONL-01): начальное состояние, дальше идут кадры `im_presence`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImPresenceSnapshotDto {
+    pub users: Vec<ImPresenceUserDto>,
+}
+
 /// Что делает собеседник в поле ввода (Phase 55.2, D-14..D-16).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
