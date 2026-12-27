@@ -59,11 +59,14 @@
     conversationId,
     disabled = false,
     roomTitle = null,
+    typingNames = false,
   }: {
     conversationId: number;
     disabled?: boolean;
     /** Название комнаты для плейсхолдера; null — диалог. */
     roomTitle?: string | null;
+    /** Строка набора с именами: typingWithNames(kind) (D-22); false - личная беседа. */
+    typingNames?: boolean;
   } = $props();
 
   const MAX_HEIGHT_RATIO = 0.4;
@@ -161,7 +164,7 @@
   );
   const accent = $derived(hintAccent({ suggestOpen: edState.suggestOpen, toolbarOpen: aaOpen }));
   const showAt = $derived(roomTitle !== null);
-  const typing = $derived(typingLine(typingEntries(conversationId), showAt));
+  const typing = $derived(typingLine(typingEntries(conversationId), typingNames));
 
   async function doSave(): Promise<void> {
     if (!saveClickable) return;

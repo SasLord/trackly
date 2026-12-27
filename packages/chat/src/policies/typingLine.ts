@@ -12,6 +12,15 @@ export interface TypingLine {
   verb: string;
 }
 
+/**
+ * Строка набора с именами (D-22): везде, кроме личной беседы. Комнаты и беседа заявки
+ * (автор, участники, администраторы) - несколько собеседников, там нужно знать, кто печатает,
+ * а выбор стикера там тоже «печатает». Решение по виду беседы - только здесь.
+ */
+export function typingWithNames(kind: string): boolean {
+  return kind !== 'dialog';
+}
+
 /** «Иванов Иван Иванович» -> «Иванов И.»; одно слово - как есть; имени нет - «Участник». */
 export function shortName(fullName: string): string {
   const [first, second] = fullName.trim().split(/\s+/);
@@ -19,14 +28,17 @@ export function shortName(fullName: string): string {
   return second ? `${first} ${[...second][0]}.` : first;
 }
 
-/** entries - в порядке начала сигнала; никто не печатает - null (D-20). */
+/**
+ * entries - в порядке начала сигнала; никто не печатает - null (D-20). withNames - из
+ * typingWithNames(kind).
+ */
 export function typingLine(
   entries: readonly TypingLineEntry[],
-  isRoom: boolean,
+  withNames: boolean,
 ): TypingLine | null {
   const last = entries.at(-1);
   if (!last) return null;
-  if (!isRoom) {
+  if (!withNames) {
     return { who: '', verb: last.state === 'sticker' ? 'выбирает стикер' : 'печатает' };
   }
   const names = entries.map((e) => shortName(e.userName));

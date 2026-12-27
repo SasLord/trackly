@@ -65,7 +65,34 @@
       ],
       "want": { "who": "Иванов И. и ещё 4", "verb": "печатают" }
     },
-    { "name": "комната: никто", "isRoom": true, "entries": [], "want": null }
+    { "name": "комната: никто", "isRoom": true, "entries": [], "want": null },
+    {
+      "name": "D-22 заявка: двое с именами",
+      "kind": "request",
+      "entries": [
+        { "userName": "Иванов Иван Иванович", "state": "typing" },
+        { "userName": "Петров П.П.", "state": "typing" }
+      ],
+      "want": { "who": "Иванов И. и Петров П.", "verb": "печатают" }
+    },
+    {
+      "name": "D-22 заявка: стикер равен «печатает»",
+      "kind": "request",
+      "entries": [{ "userName": "Иванов Иван Иванович", "state": "sticker" }],
+      "want": { "who": "Иванов И.", "verb": "печатает" }
+    },
+    {
+      "name": "D-22 комната «для всех» по виду",
+      "kind": "everyone",
+      "entries": [{ "userName": "Сидорова Анна", "state": "typing" }],
+      "want": { "who": "Сидорова А.", "verb": "печатает" }
+    },
+    {
+      "name": "D-22 личная по виду: без имени",
+      "kind": "dialog",
+      "entries": [{ "userName": "Иванов Иван Иванович", "state": "sticker" }],
+      "want": { "who": "", "verb": "выбирает стикер" }
+    }
   ],
   "frames": [
     {

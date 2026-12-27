@@ -27,7 +27,7 @@
   import { startChatRealtime, stopChatRealtime, subscribeResync } from '../stores/realtime.svelte';
   import { startChatPresence } from '../stores/presence.svelte';
   import { startChatTyping, typingEntries } from '../stores/typing.svelte';
-  import { typingLine } from '../policies/typingLine';
+  import { typingLine, typingWithNames } from '../policies/typingLine';
   import type { ImConversation } from '../types';
   import ChatToastHost from './ChatToastHost.svelte';
   import Composer from './Composer.svelte';
@@ -104,7 +104,7 @@
     if (!c?.readOnly) return null;
     const reason = c.readOnlyReason;
     if (reason === 'archived' || reason === 'left' || reason === 'peer_disabled') return null;
-    return { line: typingLine(typingEntries(c.id), isRoomLike(c.kind)) };
+    return { line: typingLine(typingEntries(c.id), typingWithNames(c.kind)) };
   });
 
   /** Окно видимо и в фокусе: только тогда открытая беседа не входит в счётчик бейджа. */
@@ -358,6 +358,7 @@
           <Composer
             conversationId={conversation.id}
             roomTitle={isRoomLike(conversation.kind) ? (conversation.title ?? '') : null}
+            typingNames={typingWithNames(conversation.kind)}
           />
         {/key}
       {/if}

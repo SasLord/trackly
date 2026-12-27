@@ -6,6 +6,7 @@
 //
 //   [T1] shortName по таблице UI-SPEC §3.5;
 //   [T2] typingLine: личная и комната, склонение, «и ещё N», пусто - null (D-19, D-20);
+//        случаи с kind идут через typingWithNames: заявка и «для всех» с именами (D-22);
 //   [T3] parseImFrame: im_presence, im_presence_batch, im_typing, ws_lost; битые поля;
 //   [T4] кадры набора, присутствия и обрыва не перечитывают список бесед и пометки упоминаний.
 //   [T5] стор набора: TTL 6 с от последнего кадра (не раньше), stop сразу, порядок по началу;
@@ -24,6 +25,8 @@
 // Источники сигнала (D-14..D-17):
 //   [U5] Composer: typingInput после гарда смены режима и до ветки правки; stop при отправке,
 //        сохранении, отмене (Esc и EditBar) и в cleanup; emojiOpen меняет только setEmojiOpen;
+//   [U7] D-22: строка набора в ConversationRow, Composer и под «только чтение» берёт имена из
+//        typingWithNames(kind), а Composer - из своего пропа typingNames, не из roomTitle;
 //   [U6] облачко «☺+» и полное окно эмодзи меню держат сигнал; меню по правому клику,
 //        ReactionPopover и чужая лента не сигналят.
 // Ограничение: рантайм WebView не проверяется (UNVERIFIED до живой проверки).
@@ -118,7 +121,11 @@ async function runCases(overrides) {
 
   const line = await import(pkgUrl('chat', 'policies/typingLine.ts'));
   for (const c of fx.shortName) eq('T1', `«${c.name}»`, line.shortName(c.name), c.want);
-  for (const c of fx.typingLine) eq('T2', c.name, line.typingLine(c.entries, c.isRoom), c.want);
+  for (const c of fx.typingLine) {
+    const withNames = 'kind' in c ? line.typingWithNames(c.kind) : c.isRoom;
+    eq('T2', c.name, line.typingLine(c.entries, withNames), c.want);
+  }
+  eq('T2', 'случаи D-22 по виду есть', fx.typingLine.filter((c) => c.kind === 'request').length, 2);
 
   const rt = await import(pkgUrl('chat', 'stores/realtime.svelte.ts'));
   for (const c of fx.frames) eq('T3', c.name, rt.parseImFrame(c.frame), c.want);
@@ -246,6 +253,24 @@ function markupCases(overrides, expect) {
     expect('U3', row.includes(`'${t}'`), `ConversationRow: нет «${t}»`);
 
   const shell = source(SHELL, overrides);
+  expect(
+    'U7',
+    row.includes('typingLine(typingEntries(conversation.id), typingWithNames(conversation.kind))'),
+    'ConversationRow: имена в строке набора не по typingWithNames(kind)',
+  );
+  expect(
+    'U7',
+    composer.includes(
+      'const typing = $derived(typingLine(typingEntries(conversationId), typingNames));',
+    ) && composer.includes('typingNames = false,'),
+    'Composer: строка набора не по пропу typingNames (или он включён по умолчанию)',
+  );
+  expect(
+    'U7',
+    shell.includes('return { line: typingLine(typingEntries(c.id), typingWithNames(c.kind)) };') &&
+      /<Composer [^>]*typingNames=\{typingWithNames\(conversation\.kind\)\}[^>]*\/>/.test(shell),
+    'ChatShell: строка под «только чтение» или проп Composer не по typingWithNames(kind)',
+  );
   expect(
     'U4',
     shell.includes(
@@ -562,6 +587,48 @@ const MUTANTS = [
     from: "if (typeof x?.userId !== 'number') continue;",
     to: 'if (x == null) continue;',
     expect: 'T3',
+  },
+  {
+    name: 'D-22: имена только в комнатах',
+    file: LINE,
+    from: "return kind !== 'dialog';",
+    to: "return kind === 'room' || kind === 'everyone';",
+    expect: 'T2',
+  },
+  {
+    name: 'D-22: строка беседы по isRoom',
+    file: ROW,
+    from: 'typingLine(typingEntries(conversation.id), typingWithNames(conversation.kind))',
+    to: 'typingLine(typingEntries(conversation.id), isRoom)',
+    expect: 'U7',
+  },
+  {
+    name: 'D-22: Composer по roomTitle',
+    file: COMPOSER,
+    from: 'typingLine(typingEntries(conversationId), typingNames)',
+    to: 'typingLine(typingEntries(conversationId), showAt)',
+    expect: 'U7',
+  },
+  {
+    name: 'D-22: Composer с именами по умолчанию',
+    file: COMPOSER,
+    from: 'typingNames = false,',
+    to: 'typingNames = true,',
+    expect: 'U7',
+  },
+  {
+    name: 'D-22: строка под «только чтение» по isRoomLike',
+    file: SHELL,
+    from: 'typingLine(typingEntries(c.id), typingWithNames(c.kind))',
+    to: 'typingLine(typingEntries(c.id), isRoomLike(c.kind))',
+    expect: 'U7',
+  },
+  {
+    name: 'D-22: ChatShell не передаёт typingNames',
+    file: SHELL,
+    from: '            typingNames={typingWithNames(conversation.kind)}\n',
+    to: '',
+    expect: 'U7',
   },
   {
     name: 'ws_lost не разбирается',

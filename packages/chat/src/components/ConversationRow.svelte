@@ -6,7 +6,7 @@
   import { isEveryone, isRoomLike } from '../policies/kinds';
   import { rowBadges } from '../policies/notifyBadge';
   import { previewLine } from '../policies/preview';
-  import { typingLine } from '../policies/typingLine';
+  import { typingLine, typingWithNames } from '../policies/typingLine';
   import { presenceOf } from '../stores/presence.svelte';
   import { typingEntries } from '../stores/typing.svelte';
   import type { ImConversation } from '../types';
@@ -40,7 +40,9 @@
   );
   const preview = $derived(previewLine(conversation, meId, draft));
   // D-21, DSN-04: набор вытесняет и черновик, и превью.
-  const typing = $derived(typingLine(typingEntries(conversation.id), isRoom));
+  const typing = $derived(
+    typingLine(typingEntries(conversation.id), typingWithNames(conversation.kind)),
+  );
   // Хвост подписи личной беседы (UI-SPEC §6): те же условия, что у кружка на аватаре.
   const presenceTail = $derived.by(() => {
     if (isRoom || conversation.peerUserId == null) return '';
