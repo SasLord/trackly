@@ -1129,6 +1129,52 @@ async fn everyone_blocked_exited_user_stays_exited() {
     assert_eq!(state(&w, w.conv, w.b).await, before);
 }
 
+/// 55.1-15 (G2): вышедший и негодная учётная запись - отсутствующие; годный без
+/// строки личного состояния - присутствующий.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn everyone_absent_mentions_are_remembered_and_not_delivered() {
+    let w = world().await;
+    leave(&w, &w.ck_b).await;
+    let system = system_id(&w).await;
+    let blocked = seed_user(&w.ctx, "ev_x", "Козлов К.К.", "employee").await;
+    block(&w, blocked).await;
+    sql(&w, "DELETE FROM im_members WHERE user_id = ?1", w.c).await;
+    let content: Vec<Value> = [w.b, system, blocked, w.c]
+        .iter()
+        .map(|id| mention_of(*id))
+        .collect();
+    let doc = json!({"v": 1, "doc": {"type": "doc", "content": [
+        {"type": "paragraph", "content": content}]}})
+    .to_string();
+    let body = json!({ "conversationId": w.conv, "clientMsgId": "ev-1101", "doc": doc });
+    let mid = ok(&w, "im_send", &w.ck_a, body).await["message"]["id"]
+        .as_i64()
+        .expect("id");
+
+    let mut absent = vec![w.b, system, blocked];
+    absent.sort_unstable();
+    assert_eq!(targets(&w, "im_mention_absent", mid), absent);
+    assert_eq!(targets(&w, "im_mentions", mid), vec![w.c]);
+
+    come_back(&w, &w.ck_b).await;
+    let back = summary(&w, &w.ck_b).await.expect("комната");
+    assert_eq!(back["unreadMentionCount"], json!(0), "{back}");
+    assert_eq!(count(&w, MENTION_ROWS, w.conv, w.b).await, 0);
+}
+
+fn targets(w: &World, table: &str, message_id: i64) -> Vec<i64> {
+    let conn = w.ctx.readers.acquire();
+    let mut st = conn
+        .prepare(&format!(
+            "SELECT user_id FROM {table} WHERE message_id = ?1 ORDER BY user_id"
+        ))
+        .expect("prepare");
+    st.query_map([message_id], |r| r.get(0))
+        .expect("query")
+        .collect::<Result<Vec<i64>, _>>()
+        .expect("rows")
+}
+
 // ---------------------------------------------------------------------------
 // 55.1-06: преемник Автора и ручная передача (D-07, D-18).
 // ---------------------------------------------------------------------------

@@ -3,12 +3,13 @@
 //! Имена вымышленные.
 
 mod im_support;
-use im_support::{build_ctx, ident, seed_room, seed_user};
+use im_support::{build_ctx, count_messages, drain, ident, seed_room, seed_user};
 use trackly_app::context::AppCtx;
 use trackly_app::dto::im::{
     ImConversationDto, ImEditRequestDto, ImHistoryRequestDto, ImMessageDto, ImReactRequestDto,
     ImSendRequestDto,
 };
+use trackly_app::services::im_hub::ImSignal;
 use trackly_core::auth::Role;
 use trackly_core::error::AppError;
 
@@ -447,4 +448,218 @@ async fn t11_legacy_message_without_mention_rows_has_no_mention_attention() {
         .unwrap();
     assert_eq!(seen(&w, w.b, m.id).await.attention, None);
     assert_eq!(summary(&w, w.b).await.unread_mention_count, 0);
+}
+
+// ---------------------------------------------------------------------------
+// 55.1-15 (G2): упоминание отсутствующего принимается, не доставляется и
+// запоминается.
+// ---------------------------------------------------------------------------
+
+/// Адресаты из `table` (`im_mentions` или `im_mention_absent`) по возрастанию id.
+async fn targets(w: &W, table: &'static str, message_id: i64) -> Vec<i64> {
+    w.ctx
+        .writer
+        .execute(move |conn| {
+            let mut st = conn
+                .prepare(&format!(
+                    "SELECT user_id FROM {table} WHERE message_id = ?1 ORDER BY user_id"
+                ))
+                .unwrap();
+            let v = st
+                .query_map([message_id], |r| r.get(0))
+                .unwrap()
+                .collect::<Result<Vec<i64>, _>>()
+                .unwrap();
+            Ok(v)
+        })
+        .await
+        .unwrap()
+}
+
+async fn listed(w: &W, who: i64) -> bool {
+    w.ctx
+        .im
+        .list(&ident(who, Role::Employee))
+        .await
+        .unwrap()
+        .conversations
+        .iter()
+        .any(|c| c.id == w.conv)
+}
+
+#[tokio::test]
+async fn t12_absent_mention_is_accepted_remembered_and_not_delivered() {
+    let w = world().await;
+    let never = seed_user(&w.ctx, "mn_n", "Козлов К.К.", "employee").await;
+    let author = ident(w.a, Role::Employee);
+    // B вышел сам, C исключён, never не состоял.
+    w.ctx
+        .im
+        .leave(&ident(w.b, Role::Employee), w.conv)
+        .await
+        .unwrap();
+    w.ctx.im.member_remove(&author, w.conv, w.c).await.unwrap();
+    let mut rx = w.ctx.im_hub.subscribe(never);
+    let m = send_doc(
+        &w,
+        w.a,
+        Role::Employee,
+        "1",
+        &[
+            user_node(w.b, "x"),
+            user_node(w.c, "x"),
+            user_node(never, "x"),
+        ],
+        None,
+    )
+    .await
+    .expect("сообщение уходит");
+    // Подпись по-прежнему из users.
+    assert!(m.body_text.contains("Козлов К.К."), "{}", m.body_text);
+    assert!(targets(&w, "im_mentions", m.id).await.is_empty());
+    assert_eq!(
+        targets(&w, "im_mention_absent", m.id).await,
+        vec![w.b, w.c, never]
+    );
+    // T-55.1-33: ни сигнала, ни доступа.
+    assert_eq!(drain(&mut rx), Vec::<ImSignal>::new());
+    assert!(!listed(&w, never).await);
+    let denied = w
+        .ctx
+        .im
+        .history(
+            &ident(never, Role::Employee),
+            &ImHistoryRequestDto {
+                conversation_id: w.conv,
+                ..Default::default()
+            },
+        )
+        .await;
+    assert!(
+        matches!(denied, Err(AppError::NotFound { .. })),
+        "{denied:?}"
+    );
+    // После возвращения повода нет.
+    w.ctx
+        .im
+        .members_add(&author, w.conv, &[w.b, w.c, never])
+        .await
+        .unwrap();
+    for who in [w.b, w.c, never] {
+        assert_eq!(seen(&w, who, m.id).await.attention, None);
+    }
+    for who in [w.b, w.c] {
+        // Единственный возможный повод - системная строка о добавлении, не упоминание.
+        assert!(history(&w, who)
+            .await
+            .iter()
+            .all(|x| x.attention.as_deref() != Some("mention")));
+    }
+    assert_eq!(targets(&w, "im_mentions", m.id).await, Vec::<i64>::new());
+}
+
+#[tokio::test]
+async fn t13_mixed_mention_splits_and_replay_keeps_the_mark() {
+    let w = world().await;
+    w.ctx
+        .im
+        .member_remove(&ident(w.a, Role::Employee), w.conv, w.c)
+        .await
+        .unwrap();
+    let nodes = [user_node(w.b, "x"), user_node(w.c, "x")];
+    let m = send_doc(&w, w.a, Role::Employee, "1", &nodes, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        seen(&w, w.b, m.id).await.attention.as_deref(),
+        Some("mention")
+    );
+    assert_eq!(targets(&w, "im_mentions", m.id).await, vec![w.b]);
+    assert_eq!(targets(&w, "im_mention_absent", m.id).await, vec![w.c]);
+    // Повтор после возвращения адресата пометку не пересчитывает.
+    w.ctx
+        .im
+        .members_add(&ident(w.a, Role::Employee), w.conv, &[w.c])
+        .await
+        .unwrap();
+    let again = send_doc(&w, w.a, Role::Employee, "1", &nodes, None)
+        .await
+        .unwrap();
+    assert_eq!(again.id, m.id);
+    assert_eq!(targets(&w, "im_mentions", m.id).await, vec![w.b]);
+    assert_eq!(targets(&w, "im_mention_absent", m.id).await, vec![w.c]);
+    // Удаление сообщения чистит пометку.
+    w.ctx
+        .im
+        .delete(
+            &ident(w.a, Role::Employee),
+            &trackly_app::dto::im::ImDeleteRequestDto {
+                conversation_id: w.conv,
+                message_id: m.id,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(targets(&w, "im_mention_absent", m.id).await.is_empty());
+}
+
+#[tokio::test]
+async fn t14_unknown_user_is_rejected_without_a_message() {
+    let w = world().await;
+    let before = count_messages(&w.ctx, w.conv).await;
+    let r = send_doc(
+        &w,
+        w.a,
+        Role::Employee,
+        "1",
+        &[user_node(w.b, "x"), user_node(999_999, "x")],
+        None,
+    )
+    .await;
+    match r {
+        Err(AppError::Validation { field, message }) => {
+            assert_eq!(field, "doc");
+            assert_eq!(message, "упомянут неизвестный пользователь");
+        }
+        other => panic!("ожидалась ошибка проверки: {other:?}"),
+    }
+    assert_eq!(count_messages(&w.ctx, w.conv).await, before);
+}
+
+#[tokio::test]
+async fn t15_dialog_mention_of_outsider_is_accepted_and_not_delivered() {
+    let w = world().await;
+    let dialog = w
+        .ctx
+        .im
+        .open_dialog(&ident(w.a, Role::Employee), w.b)
+        .await
+        .unwrap()
+        .id;
+    let m = w
+        .ctx
+        .im
+        .send_request(
+            &ident(w.a, Role::Employee),
+            &ImSendRequestDto {
+                conversation_id: dialog,
+                client_msg_id: "dlg-1".into(),
+                text: None,
+                doc: Some(doc_with(&[user_node(w.c, "x"), user_node(w.b, "x")])),
+                reply_to_id: None,
+            },
+        )
+        .await
+        .unwrap()
+        .message;
+    assert_eq!(targets(&w, "im_mentions", m.id).await, vec![w.b]);
+    assert_eq!(targets(&w, "im_mention_absent", m.id).await, vec![w.c]);
+    let outsider = w
+        .ctx
+        .im
+        .list(&ident(w.c, Role::Employee))
+        .await
+        .unwrap()
+        .conversations;
+    assert!(outsider.iter().all(|c| c.id != dialog));
 }

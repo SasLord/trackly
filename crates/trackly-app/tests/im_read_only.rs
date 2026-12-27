@@ -250,7 +250,7 @@ async fn mention_all_only_author_or_admin() {
 }
 
 #[tokio::test]
-async fn mention_user_must_be_active_member() {
+async fn mention_of_outsider_is_accepted_but_unknown_user_is_not() {
     let (ctx, _d) = build_ctx().await;
     let a = seed_user(&ctx, "ro_a7", "Иванов И.И.", "employee").await;
     let b = seed_user(&ctx, "ro_b7", "Петров П.П.", "employee").await;
@@ -271,8 +271,17 @@ async fn mention_user_must_be_active_member() {
             &doc_req(conv, "mu2", mention_user(out)),
         )
         .await;
+    assert!(r.is_ok(), "{r:?}");
+    assert_eq!(count_messages(&ctx, conv).await, n + 1);
+    let r = ctx
+        .im
+        .send_request(
+            &ident(a, Role::Employee),
+            &doc_req(conv, "mu3", mention_user(999_999)),
+        )
+        .await;
     assert!(matches!(r, Err(AppError::Validation { .. })), "{r:?}");
-    assert_eq!(count_messages(&ctx, conv).await, n);
+    assert_eq!(count_messages(&ctx, conv).await, n + 1);
 }
 
 #[tokio::test]

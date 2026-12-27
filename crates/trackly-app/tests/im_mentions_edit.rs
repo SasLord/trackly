@@ -250,3 +250,80 @@ async fn deleting_the_message_drops_the_pending_mention() {
         .unwrap();
     assert_eq!(left, 0);
 }
+
+// ---------------------------------------------------------------------------
+// 55.1-15 (G2): правка и упоминание отсутствующего.
+// ---------------------------------------------------------------------------
+
+/// Адресаты сообщения из `table` по возрастанию id.
+async fn targets(w: &W, table: &'static str, message_id: i64) -> Vec<i64> {
+    w.ctx
+        .writer
+        .execute(move |conn| {
+            let mut st = conn
+                .prepare(&format!(
+                    "SELECT user_id FROM {table} WHERE message_id = ?1 ORDER BY user_id"
+                ))
+                .unwrap();
+            let v = st
+                .query_map([message_id], |r| r.get(0))
+                .unwrap()
+                .collect::<Result<Vec<i64>, _>>()
+                .unwrap();
+            Ok(v)
+        })
+        .await
+        .unwrap()
+}
+
+async fn remove(w: &W, who: i64) {
+    w.ctx
+        .im
+        .member_remove(&ident(w.a, Role::Employee), w.conv, who)
+        .await
+        .unwrap();
+}
+
+async fn add_back(w: &W, who: i64) {
+    w.ctx
+        .im
+        .members_add(&ident(w.a, Role::Employee), w.conv, &[who])
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn edit_adds_and_removes_absent_mention() {
+    let w = world().await;
+    let m = send(&w, "1").await;
+    read_all(&w, w.b).await;
+    remove(&w, w.b).await;
+
+    edit(&w, m.id, "правка", Some((w.b, "x"))).await;
+    assert!(targets(&w, "im_mentions", m.id).await.is_empty());
+    assert!(targets(&w, "im_mention_unread", m.id).await.is_empty());
+    assert_eq!(targets(&w, "im_mention_absent", m.id).await, vec![w.b]);
+
+    edit(&w, m.id, "без упоминания", None).await;
+    assert!(targets(&w, "im_mention_absent", m.id).await.is_empty());
+
+    edit(&w, m.id, "снова", Some((w.b, "x"))).await;
+    add_back(&w, w.b).await;
+    assert_eq!(unseen(&w, w.b, m.id).await, Some(false));
+    assert!(targets(&w, "im_mentions", m.id).await.is_empty());
+}
+
+#[tokio::test]
+async fn edit_keeps_mention_delivered_before_exit() {
+    let w = world().await;
+    let m = send(&w, "1").await;
+    edit(&w, m.id, "правка", Some((w.b, "x"))).await;
+    assert_eq!(targets(&w, "im_mentions", m.id).await, vec![w.b]);
+    remove(&w, w.b).await;
+
+    edit(&w, m.id, "правка после выхода", Some((w.b, "x"))).await;
+    assert_eq!(targets(&w, "im_mentions", m.id).await, vec![w.b]);
+    assert!(targets(&w, "im_mention_absent", m.id).await.is_empty());
+    add_back(&w, w.b).await;
+    assert_eq!(summary(&w, w.b).await.unread_mention_count, 1);
+}
