@@ -3,8 +3,8 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-27T15:30:00.000Z"
-last_activity: 2026-12-27 -- Completed 55.2-06-PLAN.md
+last_updated: "2026-12-27T16:10:00.000Z"
+last_activity: 2026-12-27 -- Completed 55.2-07-PLAN.md
 progress:
   total_phases: 14
   completed_phases: 4
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 55.2 (presence-typing) — EXECUTING
-Plan: 7 of 8
+Plan: 8 of 8
 Status: Executing Phase 55.2
-Last activity: 2026-12-27 -- Completed 55.2-06-PLAN.md
+Last activity: 2026-12-27 -- Completed 55.2-07-PLAN.md
 Progress: [███░░░░░░░] 29% (веха v1.6: 4 из 14 фаз)
+
+### 55.2-07 decisions (2026-12-27)
+
+- Интерфейс присутствия и набора подключён в Link и Trackly; в приложении не проверен (план 08).
+- Скрытое окно гасит сигнал набора, открытая панель эмодзи подаёт его снова при возврате окна.
+- ONL-01..03 остаются Pending до живой проверки.
 
 ### 55.2-06 decisions (2026-12-27)
 
