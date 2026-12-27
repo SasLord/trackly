@@ -21,6 +21,11 @@
 //   [U2] TypingLine: reduced motion, три скрытые точки, без aria-live и {@html};
 //   [U3] ConversationRow: набор вытесняет черновик и превью; хвост присутствия в aria-label;
 //   [U4] ChatShell: под полосой «только чтение» строки нет для archived, left, peer_disabled.
+// Источники сигнала (D-14..D-17):
+//   [U5] Composer: typingInput после гарда смены режима и до ветки правки; stop при отправке,
+//        сохранении, отмене (Esc и EditBar) и в cleanup; emojiOpen меняет только setEmojiOpen;
+//   [U6] облачко «☺+» и полное окно эмодзи меню держат сигнал; меню по правому клику,
+//        ReactionPopover и чужая лента не сигналят.
 // Ограничение: рантайм WebView не проверяется (UNVERIFIED до живой проверки).
 //
 // Usage: node scripts/check-chat-typing.mjs [--selftest]
@@ -44,6 +49,9 @@ const COMPOSER = `${CHAT}/components/Composer.svelte`;
 const TLINE = `${CHAT}/components/TypingLine.svelte`;
 const ROW = `${CHAT}/components/ConversationRow.svelte`;
 const SHELL = `${CHAT}/components/ChatShell.svelte`;
+const GROUP = `${CHAT}/components/MessageGroup.svelte`;
+const CTX = `${CHAT}/components/MessageContextMenu.svelte`;
+const POP = `${CHAT}/components/ReactionPopover.svelte`;
 
 /** Исходник с применёнными правками мутанта, без комментариев, пробелы схлопнуты. */
 function source(rel, overrides) {
@@ -245,6 +253,54 @@ function markupCases(overrides, expect) {
     ),
     'ChatShell: строка под «только чтение» не исключает причины',
   );
+
+  expect(
+    'U5',
+    composer.includes(
+      'if (editing !== wasEditing) return; typingInput(conversationId, liveLen > 0); if (editing) {',
+    ) && composer.split('typingInput(').length === 2,
+    'Composer: typingInput не между гардом смены режима и веткой правки',
+  );
+  for (const [text, at] of [
+    ['if (id === null) return; typingStop(conversationId);', 'отправке'],
+    ['if (!(await saveEdit())) return; typingStop(ownConversation);', 'сохранении правки'],
+    ['cancelEdit(); typingStop(conversationId); return true;', 'отмене по Esc'],
+    ['onclear={() => { typingStop(conversationId);', 'отмене из EditBar'],
+    ['typingStop(ownConversation); stop(); };', 'уходе из беседы (cleanup)'],
+  ])
+    expect('U5', composer.includes(text), `Composer: нет typingStop при ${at}`);
+  expect(
+    'U5',
+    composer.includes("emojiOpen = v; stickerOpen(ownConversation, 'composer', v);") &&
+      (composer.match(/emojiOpen = (?!\$state)/g) ?? []).length === 1,
+    'Composer: emojiOpen меняется мимо setEmojiOpen',
+  );
+
+  const group = source(GROUP, overrides);
+  expect(
+    'U6',
+    group.includes(
+      '{#if reactPop && popMsg} <span hidden use:holdReactionSignal={popMsg.conversationId}></span>',
+    ) && group.split('use:holdReactionSignal').length === 2,
+    'MessageGroup: сигнал не привязан к облачку «☺+»',
+  );
+  expect('U6', group.includes('if (foreign) return false;'), 'MessageGroup: реакции в чужой ленте');
+  const ctx = source(CTX, overrides);
+  expect(
+    'U6',
+    ctx.includes(
+      '{#if reactable && fullEmoji} <span hidden use:holdReactionSignal={message.conversationId}></span> {/if}',
+    ) &&
+      ctx.split('use:holdReactionSignal').length === 2 &&
+      !/stickerOpen|typingInput/.test(ctx),
+    'MessageContextMenu: сигнал не только от полного окна эмодзи',
+  );
+  expect('U6', /const reactable = \$derived\( !foreign &&/.test(ctx), 'меню: сигнал в чужой ленте');
+  expect(
+    'U6',
+    !/stickerOpen|holdReactionSignal|typingSender/.test(source(POP, overrides)),
+    'ReactionPopover подаёт сигнал сам (он открывается и по правому клику)',
+  );
 }
 
 async function senderCases(H, clock, scoped, eq) {
@@ -363,6 +419,35 @@ async function senderCases(H, clock, scoped, eq) {
       [18, 'stop'],
     ],
   );
+  tx.stickerOpen(18, 'composer', false);
+
+  start();
+  tx.stickerOpen(24, 'composer', true);
+  await clock.flush();
+  document.visibilityState = 'hidden';
+  fire('visibilitychange');
+  await clock.advance(5000);
+  document.visibilityState = 'visible';
+  fire('visibilitychange');
+  await clock.flush();
+  eq('S4', 'открытая панель после возврата вкладки', states(), ['sticker', 'stop', 'sticker']);
+  tx.stopAllTyping();
+  await clock.flush();
+  fire('focus');
+  await clock.flush();
+  eq('S4', 'открытая панель после возврата окна', states().slice(3), ['stop', 'sticker']);
+  tx.stickerOpen(24, 'composer', false);
+  await clock.flush();
+  fire('focus');
+  await clock.advance(10_000);
+  eq('S4', 'закрытая панель не возвращается', states().slice(5), ['stop']);
+
+  start();
+  const held = tx.holdReactionSignal(null, 25);
+  await clock.flush();
+  held.destroy();
+  await clock.flush();
+  eq('S2', 'сигнал живёт вместе с узлом', states(), ['sticker', 'stop']);
 
   start();
   tx.typingInput(19, true);
@@ -622,6 +707,60 @@ const MUTANTS = [
     from: 'everyone || presenceTail ?',
     to: 'everyone ?',
     expect: 'U3',
+  },
+  {
+    name: 'открытая панель молчит после возврата окна',
+    file: SENDER,
+    from: "window.addEventListener('focus', resumeTyping);",
+    to: '',
+    expect: 'S4',
+  },
+  {
+    name: 'сигнал набора до гарда смены режима',
+    file: COMPOSER,
+    edits: [
+      ['    typingInput(conversationId, liveLen > 0);\n', ''],
+      [
+        '    if (editing !== wasEditing) return;\n',
+        '    typingInput(conversationId, liveLen > 0);\n    if (editing !== wasEditing) return;\n',
+      ],
+    ],
+    expect: 'U5',
+  },
+  {
+    name: 'уход из беседы не гасит сигнал',
+    file: COMPOSER,
+    from: '      typingStop(ownConversation);\n      stop();',
+    to: '      stop();',
+    expect: 'U5',
+  },
+  {
+    name: 'клик вне панели закрывает её молча',
+    file: COMPOSER,
+    from: "if (t?.closest('[data-emoji-pop], [data-emoji-btn]')) return;\n    setEmojiOpen(false);",
+    to: "if (t?.closest('[data-emoji-pop], [data-emoji-btn]')) return;\n    emojiOpen = false;",
+    expect: 'U5',
+  },
+  {
+    name: 'правый клик сигналит о стикере',
+    file: CTX,
+    from: '{#if reactable && fullEmoji}',
+    to: '{#if reactable}',
+    expect: 'U6',
+  },
+  {
+    name: 'облачко реакций сигналит само при монтировании',
+    file: POP,
+    from: 'const GAP = 6;',
+    to: "const GAP = 6;\n  onMount(() => stickerOpen(1, 'reaction', true));",
+    expect: 'U6',
+  },
+  {
+    name: 'облачко «☺+» без сигнала',
+    file: GROUP,
+    from: '<span hidden use:holdReactionSignal={popMsg.conversationId}></span>',
+    to: '',
+    expect: 'U6',
   },
   {
     name: 'строка есть и в архивной комнате',

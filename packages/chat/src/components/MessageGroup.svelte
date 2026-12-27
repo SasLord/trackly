@@ -12,6 +12,7 @@
   import { hideMentionNotice, mentionNotices } from '../stores/mentionNotice.svelte';
   import { pinMessage, unpinMessage } from '../stores/pins.svelte';
   import { react } from '../stores/reactions.svelte';
+  import { holdReactionSignal } from '../stores/typingSender';
   import { setReply } from '../stores/reply.svelte';
   import { getChatHost, type ForeignHandlers } from '../host';
   import { tableClipboard } from '../policies/tableCopy';
@@ -437,6 +438,8 @@
 {/if}
 
 {#if reactPop && popMsg}
+  <!-- Облачко от кнопки «☺+» - сигнал «выбирает стикер», пока оно на экране (D-15). -->
+  <span hidden use:holdReactionSignal={popMsg.conversationId}></span>
   <ReactionPopover
     anchor={() => reactPop?.btn.getBoundingClientRect() ?? null}
     reactions={popMsg.reactions}

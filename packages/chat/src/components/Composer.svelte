@@ -31,6 +31,7 @@
   import { chatPending, clearSendError, send, SEND_PREPARE_ERROR } from '../stores/pending.svelte';
   import { chatReply } from '../stores/reply.svelte';
   import { typingEntries } from '../stores/typing.svelte';
+  import { stickerOpen, typingInput, typingStop } from '../stores/typingSender';
   import { typingLine } from '../policies/typingLine';
   import { EDIT_EMPTY_HINT, lastEditable, saveBlockReason, canSave } from '../policies/editPolicy';
   import {
@@ -116,6 +117,8 @@
   /** Редактор отклонил ввод/вставку по лимиту документа (WR-06); снимается следующей правкой. */
   let limitNote: string | null = $state(null);
   let emojiOpen = $state(false);
+  // Для cleanup: при закрытии беседы проп уже может указывать не на неё.
+  const ownConversation = untrack(() => conversationId);
   let maxH = $state(240);
   let composerEl: HTMLDivElement | undefined = $state();
   let fileInput: HTMLInputElement | undefined = $state();
@@ -168,7 +171,9 @@
       return;
     }
     if (reason !== null) return;
-    if (await saveEdit()) api?.focus();
+    if (!(await saveEdit())) return;
+    typingStop(ownConversation);
+    api?.focus();
   }
 
   function submit(): void {
@@ -186,6 +191,7 @@
       onUnknown: () => void refreshDraftFiles(conversationId),
     });
     if (id === null) return;
+    typingStop(conversationId);
     lastEmitted = '';
     liveLen = null;
     liveInvalid = false;
@@ -206,6 +212,7 @@
     // (вход) и записывало текст правки в черновик беседы (выход). Пока эффект ниже не загрузил
     // документ нового режима, обновления игнорируются.
     if (editing !== wasEditing) return;
+    typingInput(conversationId, liveLen > 0);
     if (editing) {
       // Правка не трогает черновик нового сообщения (T-50-29).
       setEditBody(r.body);
@@ -267,6 +274,7 @@
   function onEditAction(a: 'editLast' | 'cancelEdit'): boolean {
     if (a === 'cancelEdit') {
       cancelEdit();
+      typingStop(conversationId);
       return true;
     }
     if (disabled || chatMessages.conversationId !== conversationId) return false;
@@ -304,8 +312,14 @@
     takeFiles(files);
   }
 
+  // Открытая панель эмодзи поля ввода - сигнал «выбирает стикер» (D-15).
+  function setEmojiOpen(v: boolean): void {
+    emojiOpen = v;
+    stickerOpen(ownConversation, 'composer', v);
+  }
+
   function pickEmoji(char: string): void {
-    emojiOpen = false;
+    setEmojiOpen(false);
     api?.insertEmoji(char);
   }
 
@@ -313,7 +327,7 @@
     if (!emojiOpen) return;
     const t = e.target as globalThis.Element | null;
     if (t?.closest('[data-emoji-pop], [data-emoji-btn]')) return;
-    emojiOpen = false;
+    setEmojiOpen(false);
   }
 
   onMount(() => {
@@ -332,6 +346,8 @@
       window.removeEventListener('resize', measure);
       // Беседа закрывается: незавершённая правка отменяется, загруженные для неё файлы удаляются.
       if (isEditing(conversationId)) cancelEdit();
+      // Уход из беседы гасит набор и открытую панель (D-16).
+      typingStop(ownConversation);
       stop();
     };
   });
@@ -347,7 +363,13 @@
   />
   <div class="box" class:off={disabled}>
     {#if editing}
-      <EditBar {conversationId} onclear={() => api?.focus()} />
+      <EditBar
+        {conversationId}
+        onclear={() => {
+          typingStop(conversationId);
+          api?.focus();
+        }}
+      />
     {:else}
       <ReplyBar {conversationId} onclear={() => api?.focus()} />
     {/if}
@@ -414,7 +436,7 @@
         aria-label="Эмодзи"
         aria-expanded={emojiOpen}
         {disabled}
-        onclick={() => (emojiOpen = !emojiOpen)}><Icon name="smile" size={18} /></button
+        onclick={() => setEmojiOpen(!emojiOpen)}><Icon name="smile" size={18} /></button
       >
       {#if showAt}
         <button
@@ -459,7 +481,7 @@
       <EmojiPicker
         onPick={pickEmoji}
         onClose={() => {
-          emojiOpen = false;
+          setEmojiOpen(false);
           api?.focus();
         }}
       />

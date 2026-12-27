@@ -2,6 +2,7 @@
   import LkMenu from '@trackly/link-design/LkMenu.svelte';
   import { messageMenuItems, type MessageMenuId } from '../policies/messageMenu';
   import { canReact } from '../policies/reactionPolicy';
+  import { holdReactionSignal } from '../stores/typingSender';
   import type { ImMessage } from '../types';
   import ReactionPopover from './ReactionPopover.svelte';
 
@@ -105,6 +106,11 @@
     label="Действия с сообщением"
     minWidth={220}
   />
+{/if}
+
+{#if reactable && fullEmoji}
+  <!-- Само меню по правому клику сигнала не даёт, только полное окно эмодзи (D-15). -->
+  <span hidden use:holdReactionSignal={message.conversationId}></span>
 {/if}
 
 {#if reactable}

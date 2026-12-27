@@ -3,7 +3,8 @@
 // источник; иначе typing, если ввод был меньше 5 с назад; иначе stop. typing и sticker
 // повторяются каждые 3 с (TTL получателя 6 с). Очередь на беседу: в полёте не больше одного
 // запроса, после него уходит только последнее состояние - stop не обгоняет typing. Ошибки
-// глотаются (старый сервер отвечает 404), тостов нет.
+// глотаются (старый сервер отвечает 404), тостов нет. Скрытое окно гасит сигнал; панель, оставшаяся
+// открытой, снова подаёт его, когда окно вернулось на экран.
 import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
 import { getChatHost } from '../host';
 
@@ -16,6 +17,8 @@ type SignalState = 'typing' | 'sticker' | 'stop';
 interface Conv {
   lastInput: number | null;
   sticker: Set<StickerSource>;
+  /** Окно скрыто: открытая панель не сигналит, пока его не покажут снова. */
+  paused: boolean;
   /** Последнее желаемое состояние и когда оно выставлено. */
   want: SignalState;
   wantAt: number;
@@ -35,6 +38,7 @@ function entry(id: number): Conv {
     c = {
       lastInput: null,
       sticker: new Set(),
+      paused: false,
       want: 'stop',
       wantAt: 0,
       timer: undefined,
@@ -47,7 +51,7 @@ function entry(id: number): Conv {
 }
 
 function desired(c: Conv, now: number): SignalState {
-  if (c.sticker.size > 0) return 'sticker';
+  if (c.sticker.size > 0 && !c.paused) return 'sticker';
   return c.lastInput !== null && now - c.lastInput < TYPING_IDLE_MS ? 'typing' : 'stop';
 }
 
@@ -135,8 +139,10 @@ export function typingInput(conversationId: number, hasText: boolean): void {
 /** Открытие и закрытие панели эмодзи или выбора реакции (D-15). */
 export function stickerOpen(conversationId: number, source: StickerSource, open: boolean): void {
   const c = entry(conversationId);
-  if (open) c.sticker.add(source);
-  else c.sticker.delete(source);
+  if (open) {
+    c.sticker.add(source);
+    c.paused = false;
+  } else c.sticker.delete(source);
   evaluate(conversationId, c);
 }
 
@@ -149,9 +155,34 @@ export function typingStop(conversationId: number): void {
   evaluate(conversationId, c);
 }
 
+/**
+ * Держит сигнал «выбирает стикер», пока узел в DOM (облачко реакций, полное окно эмодзи):
+ * гаснет при любом исчезновении - закрытие, удаление сообщения, уход из беседы.
+ */
+export function holdReactionSignal(
+  _node: unknown,
+  conversationId: number,
+): { destroy: () => void } {
+  stickerOpen(conversationId, 'reaction', true);
+  return { destroy: () => stickerOpen(conversationId, 'reaction', false) };
+}
+
 /** Окно скрыто: stop по всем беседам (Link зовёт на link-window-hidden). */
 export function stopAllTyping(): void {
-  for (const id of [...convs.keys()]) typingStop(id);
+  for (const [id, c] of [...convs]) {
+    c.lastInput = null;
+    c.paused = true;
+    evaluate(id, c);
+  }
+}
+
+/** Окно снова на экране: открытые панели подают сигнал заново (D-15). */
+function resumeTyping(): void {
+  for (const [id, c] of [...convs]) {
+    if (!c.paused) continue;
+    c.paused = false;
+    evaluate(id, c);
+  }
 }
 
 /** pagehide (D-16): stop уходит сразу, минуя очередь - ждать ответа уже некогда. */
@@ -179,8 +210,11 @@ registerUserScopedReset(reset);
 if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', () => {
     if (hidden()) stopAllTyping();
+    if (!hidden()) resumeTyping();
   });
 }
 if (typeof window !== 'undefined') {
   window.addEventListener('pagehide', stopNow);
+  // Link: окно из трея возвращается без visibilitychange.
+  window.addEventListener('focus', resumeTyping);
 }
