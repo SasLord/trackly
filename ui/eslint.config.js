@@ -59,6 +59,8 @@ const browserGlobals = {
   HTMLCanvasElement: 'readonly',
   ImageBitmap: 'readonly',
   createImageBitmap: 'readonly',
+  File: 'readonly',
+  SecurityPolicyViolationEvent: 'readonly',
   MessageEvent: 'readonly',
 };
 

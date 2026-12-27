@@ -71,6 +71,8 @@ zbus = "5"
 tauri-build = { workspace = true }
 
 [dev-dependencies]
+# Синтетические картинки для examples/avatar_webview_probe; версия и features — как в trackly-app.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 rcgen = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }

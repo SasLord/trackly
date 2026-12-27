@@ -3672,6 +3672,7 @@ dependencies = [
  "base64 0.22.1",
  "cross-krb5",
  "futures-util",
+ "image",
  "keyring-core",
  "link-proto",
  "objc2",
