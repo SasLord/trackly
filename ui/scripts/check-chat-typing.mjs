@@ -10,6 +10,12 @@
 //   [T4] кадры набора, присутствия и обрыва не перечитывают список бесед и пометки упоминаний.
 //   [T5] стор набора: TTL 6 с от последнего кадра (не раньше), stop сразу, порядок по началу;
 //   [T6] стор набора: ws_lost и ресинк гасят всё; смена пользователя и остановка очищают.
+//   [S1] отправитель: вводы не чаще раза в 3 с; повтор typing по таймеру; stop через 5 с паузы;
+//   [S2] стикер повторяется каждые 3 с и гаснет при закрытии; typingStop без сигнала молчит;
+//   [S3] не больше одного запроса на беседу в полёте, stop не обгоняет typing; ошибка не мешает;
+//   [S4] скрытие вкладки и stopAllTyping - stop; pagehide - stop сразу, минуя очередь;
+//   [S5] в скрытой вкладке повторов нет; смена пользователя отменяет таймеры;
+//   [S6] im_typing уходит в fetch с keepalive, прочие вызовы - без него.
 // Ограничение: рантайм WebView не проверяется (UNVERIFIED до живой проверки).
 //
 // Usage: node scripts/check-chat-typing.mjs [--selftest]
@@ -24,10 +30,13 @@ const CHAT = '../../packages/chat/src';
 const LINE = `${CHAT}/policies/typingLine.ts`;
 const RT = `${CHAT}/stores/realtime.svelte.ts`;
 const TYPING = `${CHAT}/stores/typing.svelte.ts`;
+const SENDER = `${CHAT}/stores/typingSender.ts`;
+const CLIENT = '../../packages/transport/src/client.ts';
 const CONVS = `${CHAT}/stores/conversations.svelte.ts`;
 const NOTICE = `${CHAT}/stores/mentionNotice.svelte.ts`;
 
 const STUBS = {
+  '@trackly/transport/transport.svelte': 'export const isTauri = false;',
   '@trackly/transport/ws': `export function onWsEvent(h) { const s = globalThis.__h.ws; s.add(h); return () => s.delete(h); }
   export function onWsResync(h) { const s = globalThis.__h.resync; s.add(h); return () => s.delete(h); }`,
 };
@@ -38,13 +47,27 @@ async function runCases(overrides) {
   const fx = JSON.parse(
     fs.readFileSync(path.join(UI, 'scripts/fixtures/chat-typing/cases.json'), 'utf8'),
   );
-  const H = { ws: new Set(), resync: new Set(), calls: [] };
+  const H = {
+    ws: new Set(),
+    resync: new Set(),
+    calls: [],
+    sent: [],
+    held: [],
+    hold: false,
+    fail: false,
+    t0: 0,
+  };
   globalThis.__h = H;
   installHarness({ stubs: STUBS, overrides });
   const hostMod = await import(pkgUrl('chat', 'host.ts'));
   hostMod.setChatHost({
     call: async (n, a) => {
       H.calls.push({ n, a });
+      if (n === 'im_typing') {
+        H.sent.push([Date.now() - H.t0, a.conversationId, a.state]);
+        if (H.fail) throw { code: 'HTTP_404' };
+        if (H.hold) return new Promise((resolve) => H.held.push(resolve));
+      }
       if (n === 'im_list') return { conversations: [] };
       if (n === 'im_mention_notices') return { notices: [] };
       return {};
@@ -139,7 +162,196 @@ async function runCases(overrides) {
   sig(2);
   eq('T6', 'после остановки кадры не принимаются', ids(), []);
 
+  await senderCases(H, clock, scoped, eq);
+  await keepaliveCase(eq);
+
   return bad;
+}
+
+async function senderCases(H, clock, scoped, eq) {
+  const listeners = {};
+  const on = (name, fn) => (listeners[name] ??= []).push(fn);
+  const fire = (name) => (listeners[name] ?? []).forEach((f) => f());
+  globalThis.document = { visibilityState: 'visible', addEventListener: on };
+  globalThis.window = { addEventListener: on };
+  const tx = await import(pkgUrl('chat', 'stores/typingSender.ts'));
+  const start = () => {
+    H.sent = [];
+    H.t0 = Date.now();
+  };
+  const states = () => H.sent.map((x) => x[2]);
+  const release = async () => {
+    H.held.shift()?.({});
+    await clock.flush();
+  };
+
+  start();
+  tx.typingStop(10);
+  tx.stickerOpen(10, 'composer', false);
+  tx.typingInput(10, false);
+  tx.stopAllTyping();
+  await clock.advance(10_000);
+  eq('S2', 'stop без предшествующего сигнала', H.sent, []);
+
+  start();
+  for (let i = 0; i < 10; i++) {
+    tx.typingInput(11, true);
+    await clock.advance(100);
+  }
+  eq('S1', '10 вводов за 1 с - один запрос', states(), ['typing']);
+  await clock.advance(10_000);
+
+  start();
+  tx.typingInput(12, true);
+  await clock.advance(20_000);
+  eq('S1', 'один ввод', H.sent, [
+    [0, 12, 'typing'],
+    [3000, 12, 'typing'],
+    [5000, 12, 'stop'],
+  ]);
+
+  start();
+  for (let i = 0; i < 4; i++) {
+    tx.typingInput(13, true);
+    await clock.advance(4000);
+  }
+  eq(
+    'S1',
+    'ввод раз в 4 с',
+    H.sent.map((x) => [x[0], x[2]]),
+    [0, 3000, 6000, 9000, 12000, 15000].map((t) => [t, 'typing']),
+  );
+  tx.typingInput(13, false);
+  await clock.flush();
+  eq('S1', 'пустое поле - stop', H.sent.at(-1), [16000, 13, 'stop']);
+
+  start();
+  tx.stickerOpen(14, 'reaction', true);
+  await clock.advance(7000);
+  tx.stickerOpen(14, 'composer', true);
+  tx.stickerOpen(14, 'reaction', false);
+  await clock.advance(2500);
+  tx.stickerOpen(14, 'composer', false);
+  await clock.advance(10_000);
+  eq(
+    'S2',
+    'стикер',
+    H.sent.map((x) => [x[0], x[2]]),
+    [
+      [0, 'sticker'],
+      [3000, 'sticker'],
+      [6000, 'sticker'],
+      [9000, 'sticker'],
+      [9500, 'stop'],
+    ],
+  );
+
+  start();
+  H.hold = true;
+  tx.typingInput(15, true);
+  tx.typingStop(15);
+  await clock.flush();
+  eq('S3', 'пока typing в полёте, stop ждёт', states(), ['typing']);
+  await release();
+  eq('S3', 'порядок typing -> stop', states(), ['typing', 'stop']);
+  await release();
+  eq('S3', 'лишнего после stop нет', states(), ['typing', 'stop']);
+  H.hold = false;
+
+  start();
+  H.fail = true;
+  tx.typingInput(16, true);
+  await clock.advance(3000);
+  H.fail = false;
+  tx.typingStop(16);
+  await clock.flush();
+  eq('S3', 'после 404 отправка идёт', states(), ['typing', 'typing', 'stop']);
+
+  start();
+  tx.typingInput(17, true);
+  tx.stickerOpen(18, 'composer', true);
+  await clock.flush();
+  tx.stopAllTyping();
+  await clock.advance(10_000);
+  eq(
+    'S4',
+    'stopAllTyping',
+    H.sent.map((x) => [x[1], x[2]]),
+    [
+      [17, 'typing'],
+      [18, 'sticker'],
+      [17, 'stop'],
+      [18, 'stop'],
+    ],
+  );
+
+  start();
+  tx.typingInput(19, true);
+  await clock.flush();
+  document.visibilityState = 'hidden';
+  fire('visibilitychange');
+  await clock.advance(10_000);
+  eq('S4', 'скрытие вкладки', states(), ['typing', 'stop']);
+  document.visibilityState = 'visible';
+
+  start();
+  H.hold = true;
+  tx.typingInput(20, true);
+  await clock.flush();
+  fire('pagehide');
+  eq('S4', 'pagehide при запросе в полёте', states(), ['typing', 'stop']);
+  while (H.held.length) await release();
+  await clock.advance(10_000);
+  eq('S4', 'после pagehide ничего', states(), ['typing', 'stop']);
+
+  start();
+  tx.typingInput(21, true);
+  await clock.flush();
+  document.visibilityState = 'hidden';
+  fire('visibilitychange');
+  eq('S4', 'stop в очереди', states(), ['typing']);
+  fire('pagehide');
+  eq('S4', 'pagehide не ждёт очереди', states(), ['typing', 'stop']);
+  while (H.held.length) await release();
+  eq('S4', 'очередь stop не повторяет', states(), ['typing', 'stop']);
+  H.hold = false;
+  document.visibilityState = 'visible';
+
+  start();
+  tx.stickerOpen(22, 'composer', true);
+  await clock.flush();
+  document.visibilityState = 'hidden';
+  await clock.advance(9000);
+  eq('S5', 'в скрытой вкладке повторов нет', states(), ['sticker']);
+  document.visibilityState = 'visible';
+  tx.stickerOpen(22, 'composer', false);
+  await clock.flush();
+
+  start();
+  tx.typingInput(23, true);
+  await clock.flush();
+  scoped.resetUserScoped();
+  await clock.advance(10_000);
+  eq('S5', 'смена пользователя', states(), ['typing']);
+}
+
+async function keepaliveCase(eq) {
+  const seen = [];
+  globalThis.fetch = async (url, init) => {
+    seen.push([url, init.keepalive === true]);
+    return {
+      ok: true,
+      headers: { get: () => 'application/json' },
+      json: async () => ({}),
+    };
+  };
+  const client = await import(pkgUrl('transport', 'client.ts'));
+  await client.apiCall('im_typing', { conversationId: 1, state: 'stop' });
+  await client.apiCall('im_list', {});
+  eq('S6', 'keepalive', seen, [
+    ['/api/v1/im_typing', true],
+    ['/api/v1/im_list', false],
+  ]);
 }
 
 const MUTANTS = [
@@ -226,6 +438,62 @@ const MUTANTS = [
     from: 'registerUserScopedReset(clearAll);',
     to: '',
     expect: 'T6',
+  },
+  {
+    name: 'без повтора typing по таймеру',
+    file: SENDER,
+    from: 'evaluate(id, c);\n  }, Math.max(0, at - now));',
+    to: "if (desired(c, Date.now()) === 'stop') evaluate(id, c);\n  }, Math.max(0, at - now));",
+    expect: 'S1',
+  },
+  {
+    name: 'каждый ввод шлёт запрос',
+    file: SENDER,
+    from: 'if (repeat && now - c.wantAt < TYPING_REPEAT_MS) {',
+    to: 'if (false) {',
+    expect: 'S1',
+  },
+  {
+    name: 'без очереди',
+    file: SENDER,
+    from: 'if (c.busy) c.queued = true;\n  else void send(id, c);',
+    to: 'void post(id, c.want);',
+    expect: 'S3',
+  },
+  {
+    name: 'pagehide идёт через очередь',
+    file: SENDER,
+    from: "window.addEventListener('pagehide', stopNow);",
+    to: "window.addEventListener('pagehide', stopAllTyping);",
+    expect: 'S4',
+  },
+  {
+    name: 'скрытие вкладки не останавливает',
+    file: SENDER,
+    from: 'if (hidden()) stopAllTyping();',
+    to: '',
+    expect: 'S4',
+  },
+  {
+    name: 'повторы из скрытой вкладки',
+    file: SENDER,
+    from: "if (repeat && state !== 'stop' && hidden()) arm(id, c, now);",
+    to: 'if (false) arm(id, c, now);',
+    expect: 'S5',
+  },
+  {
+    name: 'таймеры переживают смену пользователя',
+    file: SENDER,
+    from: 'registerUserScopedReset(reset);',
+    to: '',
+    expect: 'S5',
+  },
+  {
+    name: 'без keepalive',
+    file: CLIENT,
+    from: "...(name === 'im_typing' ? { keepalive: true } : {}),",
+    to: '',
+    expect: 'S6',
   },
 ];
 
