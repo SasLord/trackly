@@ -2413,6 +2413,81 @@ pub fn mention_absent_replace_on(
     Ok(())
 }
 
+/// G2: сколько новейших сообщений с пометкой отдаётся отправителю (T-55.1-38).
+pub const MENTION_NOTICES_MAX: i64 = 500;
+
+/// G2: пометки отправителя в беседе - `(message_id, ФИО отсутствующих)`, сообщения по
+/// возрастанию seq. Сообщение видно, пока хоть одна его строка не скрыта; тогда
+/// отдаётся весь список, ФИО по алфавиту. Только живые сообщения самого `author`.
+pub fn mention_absent_notices_on(
+    conn: &Connection,
+    author: i64,
+    conversation_id: i64,
+) -> Result<Vec<(i64, Vec<String>)>, AppError> {
+    let mut st = conn
+        .prepare(
+            "SELECT a.message_id, u.full_name FROM \
+             (SELECT m.id AS id, m.seq AS seq FROM im_messages m \
+               WHERE m.conversation_id = ?1 AND m.author_user_id = ?2 \
+                 AND m.deleted_at_utc IS NULL \
+                 AND EXISTS (SELECT 1 FROM im_mention_absent v \
+                              WHERE v.message_id = m.id AND v.hidden_at_utc IS NULL) \
+               ORDER BY m.seq DESC LIMIT ?3) s \
+             JOIN im_mention_absent a ON a.message_id = s.id \
+             JOIN users u ON u.id = a.user_id \
+             ORDER BY s.seq, u.full_name, u.id",
+        )
+        .map_err(map_rusqlite)?;
+    let rows = st
+        .query_map(params![conversation_id, author, MENTION_NOTICES_MAX], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })
+        .map_err(map_rusqlite)?;
+    let mut out: Vec<(i64, Vec<String>)> = Vec::new();
+    for row in rows {
+        let (message_id, name) = row.map_err(map_rusqlite)?;
+        match out.last_mut() {
+            Some((id, names)) if *id == message_id => names.push(name),
+            _ => out.push((message_id, vec![name])),
+        }
+    }
+    Ok(out)
+}
+
+/// G2 «Скрыть»: отмечает все строки пометки сообщения. Сообщение обязано быть живым
+/// сообщением `author` в этой беседе, иначе `NotFound`. `true`, если строки изменились.
+pub fn mention_absent_dismiss_on(
+    conn: &Connection,
+    author: i64,
+    conversation_id: i64,
+    message_id: i64,
+    now: i64,
+) -> Result<bool, AppError> {
+    let own: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM im_messages WHERE id = ?1 AND conversation_id = ?2 \
+             AND author_user_id = ?3 AND deleted_at_utc IS NULL",
+            params![message_id, conversation_id, author],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(map_rusqlite)?;
+    if own.is_none() {
+        return Err(AppError::NotFound {
+            entity: "im_message",
+            id: message_id,
+        });
+    }
+    let n = conn
+        .execute(
+            "UPDATE im_mention_absent SET hidden_at_utc = ?2 \
+             WHERE message_id = ?1 AND hidden_at_utc IS NULL",
+            params![message_id, now],
+        )
+        .map_err(map_rusqlite)?;
+    Ok(n > 0)
+}
+
 /// Phase 51 (ALR-05, D-06): приводит упоминания сообщения к `desired`
 /// (`0` = «@все»). Новые строки получают `rev`, исчезнувшие удаляются,
 /// неизменные не трогаются. Возвращает ровно добавленных.

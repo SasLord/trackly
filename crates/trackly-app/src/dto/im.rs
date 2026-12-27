@@ -693,6 +693,34 @@ pub struct ImMentionsSeenRequestDto {
     pub conversation_id: i64,
 }
 
+/// G2: пометки отправителя об отсутствующих упомянутых в беседе.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImMentionNoticesRequestDto {
+    pub conversation_id: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImMentionNoticeDto {
+    pub message_id: i64,
+    pub full_names: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImMentionNoticesResponseDto {
+    pub notices: Vec<ImMentionNoticeDto>,
+}
+
+/// G2 «Скрыть»: пометка одного своего сообщения.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImMentionNoticeHideRequestDto {
+    pub conversation_id: i64,
+    pub message_id: i64,
+}
+
 /// Phase 51 (D-08): реакции на перечисленные сообщения просмотрены.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

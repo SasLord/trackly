@@ -39,13 +39,14 @@ use crate::dto::im::{
     ImEmojiUseRequestDto, ImEveryoneLeftDto, ImEveryoneOverviewDto, ImForwardRequestDto,
     ImForwardResponseDto, ImForwardResultDto, ImForwardedFromDto, ImHistoryRequestDto,
     ImHistoryResponseDto, ImInfoPersonDto, ImInfoReactionDto, ImInfoReaderDto, ImLastMessageDto,
-    ImListResponseDto, ImMemberDto, ImMentionsSeenRequestDto, ImMessageAttachmentDto, ImMessageDto,
-    ImMessageInfoDto, ImMessageInfoRequestDto, ImMessagePinRequestDto, ImPersonDto,
-    ImPinResponseDto, ImPinnedMessageDto, ImReactRequestDto, ImReactionUnreadDto,
-    ImReactionsSeenRequestDto, ImReactionsUnreadRequestDto, ImReactionsUnreadResponseDto,
-    ImReplyToDto, ImSearchItemDto, ImSearchRequestDto, ImSearchResponseDto, ImSendOutcomeDto,
-    ImSendRequestDto, ImSyncConversationDto, ImSyncRequestDto, ImSyncResponseDto, LinkPrefsDto,
-    LinkPrefsSetRequestDto,
+    ImListResponseDto, ImMemberDto, ImMentionNoticeDto, ImMentionNoticeHideRequestDto,
+    ImMentionNoticesRequestDto, ImMentionNoticesResponseDto, ImMentionsSeenRequestDto,
+    ImMessageAttachmentDto, ImMessageDto, ImMessageInfoDto, ImMessageInfoRequestDto,
+    ImMessagePinRequestDto, ImPersonDto, ImPinResponseDto, ImPinnedMessageDto, ImReactRequestDto,
+    ImReactionUnreadDto, ImReactionsSeenRequestDto, ImReactionsUnreadRequestDto,
+    ImReactionsUnreadResponseDto, ImReplyToDto, ImSearchItemDto, ImSearchRequestDto,
+    ImSearchResponseDto, ImSendOutcomeDto, ImSendRequestDto, ImSyncConversationDto,
+    ImSyncRequestDto, ImSyncResponseDto, LinkPrefsDto, LinkPrefsSetRequestDto,
 };
 
 /// Не более стольких курсоров учитывается в одном sync (T-43-04-05).
@@ -1527,6 +1528,99 @@ impl ImService {
                     ImSignal::StateChanged {
                         conversation_id: Some(conversation_id),
                         scope: "read".to_string(),
+                    },
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// G2: пометки об отсутствующих в сообщениях самого вызывающего; чужих пометок
+    /// не видит никто, вышедшему из беседы - пустой список.
+    pub async fn mention_notices(
+        &self,
+        caller: &Identity,
+        req: &ImMentionNoticesRequestDto,
+    ) -> Result<ImMentionNoticesResponseDto, AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let conversation_id = req.conversation_id;
+        let readers = self.readers.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = readers.acquire();
+            im_ops::require_active_caller_on(&conn, user_id)?;
+            let tx = conn.unchecked_transaction().map_err(map_rusqlite)?;
+            let access = require_access_on(
+                &tx,
+                conversation_id,
+                user_id,
+                "im_conversation",
+                conversation_id,
+            )?;
+            let notices =
+                if access.member.left_at_utc.is_some() || access.member.hidden_at_utc.is_some() {
+                    Vec::new()
+                } else {
+                    im_ops::mention_absent_notices_on(&tx, user_id, conversation_id)?
+                };
+            Ok(ImMentionNoticesResponseDto {
+                notices: notices
+                    .into_iter()
+                    .map(|(message_id, full_names)| ImMentionNoticeDto {
+                        message_id,
+                        full_names,
+                    })
+                    .collect(),
+            })
+        })
+        .await
+        .map_err(internal)?
+    }
+
+    /// G2 «Скрыть»: только своё сообщение этой беседы (иначе `NotFound`). Сигнал
+    /// scope=mention_notice - только автору, после коммита и при изменённых строках.
+    pub async fn mention_notice_hide(
+        &self,
+        caller: &Identity,
+        req: &ImMentionNoticeHideRequestDto,
+    ) -> Result<(), AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let conversation_id = req.conversation_id;
+        let message_id = req.message_id;
+        let now = self.clock.unix_seconds();
+        let changed = self
+            .writer
+            .execute(move |conn| {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                im_ops::require_active_caller_on(&tx, user_id)?;
+                require_access_on(
+                    &tx,
+                    conversation_id,
+                    user_id,
+                    "im_conversation",
+                    conversation_id,
+                )?;
+                let changed = im_ops::mention_absent_dismiss_on(
+                    &tx,
+                    user_id,
+                    conversation_id,
+                    message_id,
+                    now,
+                )?;
+                tx.commit().map_err(map_rusqlite)?;
+                Ok(changed)
+            })
+            .await?;
+        if changed {
+            if let Some(hub) = &self.hub {
+                hub.publish(
+                    &[user_id],
+                    ImSignal::StateChanged {
+                        conversation_id: Some(conversation_id),
+                        scope: "mention_notice".to_string(),
                     },
                 );
             }

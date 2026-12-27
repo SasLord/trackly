@@ -16,6 +16,7 @@ use crate::dto::im::{
     ImEmojiUseRequestDto, ImEveryoneOverviewDto, ImEveryoneOverviewRequestDto, ImForwardRequestDto,
     ImForwardResponseDto, ImHistoryRequestDto, ImHistoryResponseDto, ImListResponseDto,
     ImMarkReadRequestDto, ImMemberDto, ImMemberRemoveRequestDto, ImMembersAddRequestDto,
+    ImMentionNoticeHideRequestDto, ImMentionNoticesRequestDto, ImMentionNoticesResponseDto,
     ImMentionsSeenRequestDto, ImMessageDto, ImMessageInfoDto, ImMessageInfoRequestDto,
     ImMessagePinRequestDto, ImMuteRequestDto, ImOpenDialogRequestDto, ImPeopleSearchRequestDto,
     ImPersonDto, ImPinRequestDto, ImPinResponseDto, ImPinnedMessageDto, ImReactRequestDto,
@@ -238,6 +239,25 @@ pub async fn handler_mentions_seen(
     Ok(Json(serde_json::json!({})))
 }
 
+pub async fn handler_mention_notices(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<ImMentionNoticesRequestDto>,
+) -> Result<Json<ImMentionNoticesResponseDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    Ok(Json(ctx.im.mention_notices(&who, &p).await?))
+}
+
+pub async fn handler_mention_notice_hide(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<ImMentionNoticeHideRequestDto>,
+) -> Result<Json<serde_json::Value>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    ctx.im.mention_notice_hide(&who, &p).await?;
+    Ok(Json(serde_json::json!({})))
+}
+
 pub async fn handler_message_pin(
     State(ctx): State<AppCtx>,
     session: Session,
@@ -398,6 +418,11 @@ pub fn router() -> Router<AppCtx> {
         )
         .route("/api/v1/im_reactions_seen", post(handler_reactions_seen))
         .route("/api/v1/im_mentions_seen", post(handler_mentions_seen))
+        .route("/api/v1/im_mention_notices", post(handler_mention_notices))
+        .route(
+            "/api/v1/im_mention_notice_hide",
+            post(handler_mention_notice_hide),
+        )
         .route("/api/v1/im_message_pin", post(handler_message_pin))
         .route("/api/v1/im_forward", post(handler_forward))
         .route("/api/v1/im_message_info", post(handler_message_info))
