@@ -35,6 +35,8 @@ use crate::dto::printer::WsEvent;
 use crate::pdf::PdfRenderer;
 use crate::server::{ServerHandle, TlsInfo};
 use crate::services::attachment_store::AttachmentStore;
+use crate::services::avatar_service::AvatarService;
+use crate::services::avatar_store::AvatarStore;
 use crate::services::{
     run_poll_task, seed_supervisor_tasks, ActService, AttachmentService, AuthService,
     BackupService, CartridgeService, ChatService, DashboardService, DeviceService, GroupService,
@@ -150,6 +152,8 @@ pub struct AppCtx {
     pub number_templates: Arc<NumberTemplateService>,
     /// Attachment service - read side (list/open/authorize). Phase 41.3 Plan 05.
     pub attachments: Arc<AttachmentService>,
+    /// Аватарки пользователей (Phase 55.3).
+    pub avatars: Arc<AvatarService>,
     /// Request chat service (Phase 41.5): feed, read marks, unread summary.
     pub chat: Arc<ChatService>,
     /// Каналы сигналов мессенджера по пользователям (Phase 43, D-04).
@@ -396,6 +400,27 @@ impl AppCtx {
             )
             .with_ws_tx(ws_broadcast.clone()),
         );
+        // Phase 55.3: фото лежат в `<каталог БД>/avatars` и от attachments_path не
+        // зависят. Недоступный каталог запуску не мешает: видны инициалы, а новая
+        // запись попробует создать его сама.
+        let avatars_dir = db_path
+            .parent()
+            .map(|p| p.join("avatars"))
+            .unwrap_or_else(|| PathBuf::from("avatars"));
+        let avatar_store = Arc::new(AvatarStore::new(avatars_dir));
+        if let Err(e) = avatar_store.ensure_dirs() {
+            tracing::warn!(
+                path = %avatar_store.root().display(),
+                "avatars directory unavailable at startup: {e}"
+            );
+        }
+        let avatars = Arc::new(AvatarService::new(
+            writer.clone(),
+            readers.clone(),
+            clock.clone(),
+            avatar_store,
+            ws_broadcast.clone(),
+        ));
         let chat = Arc::new(
             ChatService::new(
                 writer.clone(),
@@ -685,6 +710,7 @@ impl AppCtx {
             history,
             number_templates,
             attachments,
+            avatars,
             chat,
             im_hub,
             presence_hub,

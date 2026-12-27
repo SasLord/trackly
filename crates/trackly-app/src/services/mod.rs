@@ -17,6 +17,7 @@ pub mod attachment_service;
 pub mod attachment_store;
 pub mod auth;
 pub mod avatar_media;
+pub mod avatar_service;
 pub mod avatar_store;
 pub mod backup_service;
 pub mod cartridge_service;

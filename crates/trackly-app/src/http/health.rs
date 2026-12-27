@@ -155,6 +155,15 @@ mod tests {
             )
             .with_ws_tx(ws_broadcast.clone()),
         );
+        let avatars = Arc::new(crate::services::avatar_service::AvatarService::new(
+            writer.clone(),
+            readers.clone(),
+            clock.clone(),
+            Arc::new(crate::services::avatar_store::AvatarStore::new(
+                dir.path().join("avatars"),
+            )),
+            ws_broadcast.clone(),
+        ));
         let chat = Arc::new(
             crate::services::ChatService::new(
                 writer.clone(),
@@ -218,6 +227,7 @@ mod tests {
             history,
             number_templates,
             attachments,
+            avatars,
             chat,
             im_hub: Arc::new(crate::services::im_hub::ImHub::new()),
             presence_hub: Arc::new(crate::services::presence_hub::PresenceHub::new()),

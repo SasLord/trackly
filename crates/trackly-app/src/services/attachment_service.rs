@@ -96,14 +96,15 @@ fn employee_can_read_device(_caller: &Identity, _kind: ParentKind, _parent_id: i
     false
 }
 
-fn internal(e: tokio::task::JoinError) -> AppError {
+pub(crate) fn internal(e: tokio::task::JoinError) -> AppError {
     AppError::Internal {
         source_chain: format!("spawn_blocking: {e}"),
     }
 }
 
-/// Process-wide cap for CPU-heavy media work (sniff, HEIC, thumbnail).
-static MEDIA_PERMITS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+/// Process-wide cap for CPU-heavy media work (sniff, HEIC, thumbnail);
+/// shared with avatars.
+pub(crate) static MEDIA_PERMITS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 /// Bytes of the head read for signature sniffing.
 const HEAD_BYTES: usize = 32 * 1024;
