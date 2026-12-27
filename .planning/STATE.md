@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-27T07:36:00.000Z"
-last_activity: 2026-12-27 -- 55.1-13 выполнен (G3, G4 закрыты)
+last_updated: "2026-12-27T08:02:00.000Z"
+last_activity: 2026-12-27 -- 55.1-14 выполнен (G1 закрыт кодом)
 progress:
   total_phases: 14
   completed_phases: 3
   total_plans: 58
-  completed_plans: 53
+  completed_plans: 54
   percent: 21
 ---
 
@@ -25,10 +25,15 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 55.1 (room-for-everyone) — EXECUTING
-Plan: 13 of 18 (01–13 выполнены; далее gap-планы 14–18 по G1, G2)
+Plan: 14 of 18 (01–14 выполнены; далее gap-планы 15–18 по G2 и живой проверке)
 Status: Ready to execute
-Last activity: 2026-12-27 -- 55.1-13 выполнен (G3, G4 закрыты)
+Last activity: 2026-12-27 -- 55.1-14 выполнен (G1 закрыт кодом)
 Progress: [██░░░░░░░░] 21% (веха v1.6: 3 из 14 фаз)
+
+### 55.1-14 decisions (2026-12-27)
+
+- G1: `ImMemberDto.left` только для вида everyone; возврат шлёт `Changed` остальным; панель и «@» перечитываются по im_changed и ресинку.
+- Рантайм WebView не проверен (план 18); ROOM-02 остаётся Pending.
 
 ### 55.1-13 decisions (2026-12-27)
 
