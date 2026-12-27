@@ -163,8 +163,9 @@ const FOREIGN_COMPONENTS = {
       'react',
       'deleteMessage',
       'jumpToMessage',
+      'hideMentionNotice',
     ],
-    state: [],
+    state: ['mentionNotices'],
   },
   [`${CHAT_COMP}/PinnedBar.svelte`]: {
     calls: ['getChatHost', 'jumpToMessage', 'unpinMessage'],
@@ -1508,6 +1509,11 @@ function selftest() {
       'чужая лента: снят заслон в reply()',
       mutate(real, GRP, 'if (foreign) return;\n    setReply(', 'setReply(', 'f1-reply'),
       /\[F1\].*setReply/,
+    ],
+    [
+      'чужая лента: пометка об упоминаниях читается без foreign',
+      mutate(real, GRP, 'if (foreign || !m.isOwn', 'if (!m.isOwn', 'f1-mention-notice'),
+      /\[F1\].*mentionNotices/,
     ],
     [
       'чужая лента: DeleteMessageModal без !foreign',

@@ -9,6 +9,7 @@
   import { startEdit } from '../stores/edit.svelte';
   import { openForward } from '../stores/forward.svelte';
   import { openInfo } from '../stores/messageInfo.svelte';
+  import { hideMentionNotice, mentionNotices } from '../stores/mentionNotice.svelte';
   import { pinMessage, unpinMessage } from '../stores/pins.svelte';
   import { react } from '../stores/reactions.svelte';
   import { setReply } from '../stores/reply.svelte';
@@ -124,8 +125,27 @@
     return canReply({ kind: m.kind, deleted: m.deleted });
   }
 
+  // Пометка «упоминание не получат» (G2): только под своим живым сообщением, не в чужой ленте.
+  function absentNames(m: ImMessage): string[] | null {
+    if (foreign || !m.isOwn || m.deleted) return null;
+    if (mentionNotices.conversationId !== m.conversationId) return null;
+    return mentionNotices.byMessage[m.id] ?? null;
+  }
+
+  // Кнопка исчезает вместе с пометкой: фокус остаётся на её сообщении.
+  function hideNotice(btn: HTMLElement, id: number): void {
+    if (foreign) return;
+    btn.closest<HTMLElement>('.msg')?.focus({ preventScroll: true });
+    void hideMentionNotice(id);
+  }
+
+  // Пометка в меню сообщения не участвует: у неё остаётся обычное меню браузера.
+  function inNotice(e: Event): boolean {
+    return (e.target as HTMLElement).closest('.absent') !== null;
+  }
+
   function openAt(e: MouseEvent, m: ImMessage): void {
-    if (!menuable(m)) return;
+    if (inNotice(e) || !menuable(m)) return;
     e.preventDefault();
     const el = e.currentTarget as HTMLElement;
     // Таблицы в DOM сообщения идут в том же порядке, что узлы table в документе.
@@ -136,7 +156,7 @@
 
   function onMsgKey(e: KeyboardEvent, m: ImMessage): void {
     if (!((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu')) return;
-    if (!menuable(m)) return;
+    if (inNotice(e) || !menuable(m)) return;
     e.preventDefault();
     const el = e.currentTarget as HTMLElement;
     const r = el.getBoundingClientRect();
@@ -377,6 +397,17 @@
         {:else}
           {@render live(m, doc, reacted, tick)}
         {/if}
+        {#if absentNames(m)}
+          <div class="absent">
+            <span>Не в беседе, упоминание не получат: {absentNames(m)?.join(', ')}</span>
+            <button
+              type="button"
+              class="absent-hide"
+              aria-label="Скрыть пометку об упоминаниях"
+              onclick={(e) => hideNotice(e.currentTarget, m.id)}>Скрыть</button
+            >
+          </div>
+        {/if}
       </div>
     </div>
   {/each}
@@ -598,6 +629,46 @@
   .body.doc {
     display: block;
     white-space: normal;
+  }
+
+  /* Пометка об отсутствующих упомянутых (G2): не шире сообщения, длинный список переносится. */
+  .absent {
+    clear: both;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 8px;
+    width: fit-content;
+    max-width: 100%;
+    margin-top: 4px;
+    padding: 4px 8px;
+    border-radius: var(--lk-radius-md);
+    background: var(--lk-warning-soft);
+    color: var(--lk-warning-text);
+    font-size: 12px;
+    line-height: 16px;
+    overflow-wrap: anywhere;
+  }
+
+  .absent > span {
+    min-width: 0;
+  }
+
+  .absent-hide {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-weight: 600;
+    text-decoration: underline;
+    cursor: pointer;
+  }
+
+  .absent-hide:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--lk-focus);
+    border-radius: var(--lk-radius-sm);
   }
 
   /* Мета справа внизу: плавает у конца текста, последняя строка не наезжает на неё. */
