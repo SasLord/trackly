@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-27T23:00:24Z"
-last_activity: 2026-12-28 -- 55.3-05 выполнен: геометрия кружка и её гейт
+last_updated: "2026-12-27T23:30:41Z"
+last_activity: 2026-12-28 -- 55.3-06 выполнен: сервис аватарок, права и событие
 progress:
   total_phases: 14
   completed_phases: 5
   total_plans: 83
-  completed_plans: 71
+  completed_plans: 72
   percent: 36
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 55.3 (user-avatars) — EXECUTING
-Plan: 6 of 17
+Plan: 7 of 17
 Status: Executing Phase 55.3
-Last activity: 2026-12-28 -- 55.3-05 выполнен: геометрия кружка и её гейт
+Last activity: 2026-12-28 -- 55.3-06 выполнен: сервис аватарок, права и событие
 Progress: [████░░░░░░] 36% (веха v1.6: 5 из 14 фаз)
+
+### 55.3-06 decisions (2026-12-28)
+
+- `AvatarService` (`ctx.avatars`): `save` проверяет право только в транзакции, поэтому транспорт зовёт `begin_change` до приёма тела.
+- Замена и удаление фото идут отдельной задачей: разрыв соединения не оставляет стёртое фото на диске и не теряет `avatar_changed`.
+- Маршрутов и команд ещё нет, `avatar_policy_changed` никто не отправляет; AVA-01..03 остаются Pending.
 
 ### 55.3-05 decisions (2026-12-28)
 
