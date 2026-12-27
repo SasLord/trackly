@@ -2,16 +2,15 @@
 gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
-status: ready_to_plan
-last_updated: "2026-12-27T11:03:11.220Z"
-last_activity: 2026-12-27 -- 55.1-18 выполнен (UAT раунд 2: 11/11)
+status: executing
+last_updated: "2026-12-27T13:28:02.759Z"
+last_activity: 2026-12-27 -- Phase 55.2 planning complete
 progress:
   total_phases: 14
   completed_phases: 4
-  total_plans: 58
+  total_plans: 66
   completed_plans: 58
   percent: 29
-stopped_at: Phase 55.2 UI-SPEC approved — ready to plan (resume: .planning/phases/55.2-presence-typing/55.2-UI-SPEC.md)
 ---
 
 # Project State
@@ -27,8 +26,8 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 
 Phase: 55.2
 Plan: Not started
-Status: Ready to plan
-Last activity: 2026-12-27 -- Phase 55.2 UI-SPEC approved (6/6, 1 FLAG цвета, 5 рекомендаций в Sign-Off)
+Status: Ready to execute
+Last activity: 2026-12-27 -- Phase 55.2 planning complete
 Progress: [███░░░░░░░] 29% (веха v1.6: 4 из 14 фаз)
 
 ### 55.1-18 decisions (2026-12-27)

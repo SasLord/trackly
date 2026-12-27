@@ -135,7 +135,7 @@
 | 54. Таблицы в редакторе | v1.6 | 14/14 | Complete    | 2026-12-26 |
 | 55. Виды бесед и единый доступ | v1.6 | 14/14 | Complete    | 2026-12-27 |
 | 55.1. Комната для всех | v1.6 | 18/18 | Complete    | 2026-12-27 |
-| 55.2. Присутствие и набор | v1.6 | 0/TBD | Not started | - |
+| 55.2. Присутствие и набор | v1.6 | 0/8 | Not started | - |
 | 55.3. Аватарки | v1.6 | 0/TBD | Not started | - |
 | 56. Чат заявок на модели чата | v1.6 | 0/TBD | Not started | - |
 | 57. Заявки в Link: подача и переписка | v1.6 | 0/TBD | Not started | - |
@@ -442,7 +442,33 @@ Plans:
 
 **Notes**: Исходное описание пользователя (2026-12-27) — читать перед discuss-phase: `phases/55.2-presence-typing/USER-REQUEST.md`.
 
-**Plans**: TBD
+**Plans**: 8 plans
+Plans:
+**Wave 1**
+
+- [ ] 55.2-01-PLAN.md — сервер: ядро присутствия, кадры WS, тикер
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
+- [ ] 55.2-02-PLAN.md — сервер: снимок присутствия, гейты, тесты
+- [ ] 55.2-03-PLAN.md — клиенты: простой ОС и вкладки, событие обрыва
+- [ ] 55.2-04-PLAN.md — ДС Link: токены и кружок в аватаре
+
+**Wave 3** *(blocked on Wave 2 completion)*
+
+- [ ] 55.2-05-PLAN.md — сервер: сигнал набора и доступ
+
+**Wave 4** *(blocked on Wave 3 completion)*
+
+- [ ] 55.2-06-PLAN.md — пакет чата: кадры, сторы, отправитель
+
+**Wave 5** *(blocked on Wave 4 completion)*
+
+- [ ] 55.2-07-PLAN.md — интерфейс: строки набора, подсказка справа, кружки
+
+**Wave 6** *(blocked on Wave 5 completion)*
+
+- [ ] 55.2-08-PLAN.md — гейты, сборки, живая проверка
 
 **UI hint**: yes
 
