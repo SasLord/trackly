@@ -138,6 +138,9 @@ async fn sample_line(app: &AppHandle) -> String {
     })
 }
 
+#[cfg(any(windows, target_os = "macos"))]
+pub(crate) use platform::screen_locked;
+
 #[cfg(windows)]
 mod platform {
     use tauri::AppHandle;
@@ -146,22 +149,31 @@ mod platform {
     };
     use windows::Win32::UI::Shell::SHQueryUserNotificationState;
 
-    /// `input_desktop=denied` — рабочий стол ввода чужой (экран блокировки, запрос UAC).
+    /// Рабочий стол ввода чужой: экран блокировки или запрос UAC.
+    pub(crate) fn screen_locked() -> Option<bool> {
+        // SAFETY: полученный дескриптор сразу закрывается и никуда не передаётся.
+        unsafe {
+            match OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS) {
+                Ok(handle) => {
+                    let _ = CloseDesktop(handle);
+                    Some(false)
+                }
+                Err(_) => Some(true),
+            }
+        }
+    }
+
+    /// `input_desktop=denied` — см. [`screen_locked`].
     pub(super) async fn describe(_app: &AppHandle) -> String {
         // SAFETY: функция без входных указателей, результат возвращается по значению.
         let quns = match unsafe { SHQueryUserNotificationState() } {
             Ok(state) => format!("{}({})", super::quns_name(state.0), state.0),
             Err(e) => format!("error({:#010x})", e.code().0),
         };
-        // SAFETY: полученный дескриптор сразу закрывается и никуда не передаётся.
-        let desktop = unsafe {
-            match OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS) {
-                Ok(handle) => {
-                    let _ = CloseDesktop(handle);
-                    "ok"
-                }
-                Err(_) => "denied",
-            }
+        let desktop = if screen_locked() == Some(true) {
+            "denied"
+        } else {
+            "ok"
         };
         format!("quns={quns} input_desktop={desktop}")
     }
@@ -201,7 +213,7 @@ mod platform {
 
     /// `None` — графического сеанса нет или значение незнакомого типа. Из словаря сеанса
     /// читается только признак блокировки (там же лежит имя пользователя, оно не берётся).
-    pub(super) fn screen_locked() -> Option<bool> {
+    pub(crate) fn screen_locked() -> Option<bool> {
         // SAFETY: словарь и строка проверяются на null и освобождаются ровно один раз;
         // значение принадлежит словарю и читается до его освобождения, тип проверяется.
         unsafe {

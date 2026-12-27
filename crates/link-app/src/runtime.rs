@@ -5,11 +5,11 @@
 //! cookie-сессия, полученная командой `link_login`, нужна WS-подключению автомата.
 //! Сетевых вызовов отсюда в webview нет (ADR 0002).
 
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::sync::{Mutex, Notify};
+use tokio::sync::{watch, Mutex, Notify};
 
 use crate::authflow::Platform;
 use crate::config::{
@@ -24,6 +24,7 @@ use crate::enroll::{
     machine_config_present, reset_local_enrollment, setup_with_retry, ClientInfo, ConfigPaths,
 };
 use crate::http_client::{DeviceCreds, LinkHttp};
+use crate::idle_os::{self, spawn_activity_watch, ACTIVITY_PERIOD};
 use crate::secrets::{
     device_secret_key, file_store_dir, primary_from_env, DeviceSecretStore, FileSecretStore,
     TokenStore,
@@ -249,6 +250,8 @@ pub struct Runtime {
     update_task: StdMutex<Option<tokio::task::JoinHandle<()>>>,
     /// Связь устройства (D-01): без cfg(windows), живёт и до входа сотрудника.
     device_task: StdMutex<Option<tokio::task::JoinHandle<()>>>,
+    /// Наблюдение за простоем ОС: одно на приложение, переживает смену сессии.
+    activity: OnceLock<watch::Receiver<bool>>,
 }
 
 fn device_creds(
@@ -303,6 +306,7 @@ impl Runtime {
             session: Mutex::new(None),
             update_task: StdMutex::new(None),
             device_task: StdMutex::new(None),
+            activity: OnceLock::new(),
         };
         match outcome {
             ConfigOutcome::Ready(cfg) => {
@@ -336,6 +340,12 @@ impl Runtime {
             local: self.local.clone(),
             cfg: cfg.clone(),
             platform: Platform::current(),
+            activity: self
+                .activity
+                .get_or_init(|| {
+                    spawn_activity_watch(Arc::new(idle_os::system_away), ACTIVITY_PERIOD)
+                })
+                .clone(),
         });
         let sup_cfg = SupervisorConfig::new(cfg.server_display(), self.meta.clone());
         let handle = Arc::new(ConnectionSupervisor::spawn(

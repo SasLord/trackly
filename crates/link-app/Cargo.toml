@@ -54,7 +54,7 @@ windows-native-keyring-store = "1.1"
 cross-krb5 = "0.5"
 winreg = { workspace = true }
 tauri-winrt-notification = { workspace = true }
-windows = { workspace = true, features = ["Win32_Media_Audio", "Win32_System_WindowsProgramming", "Win32_System_StationsAndDesktops", "Win32_UI_Shell"] }
+windows = { workspace = true, features = ["Win32_Media_Audio", "Win32_System_WindowsProgramming", "Win32_System_StationsAndDesktops", "Win32_System_SystemInformation", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1.0.3", features = ["keychain"] }

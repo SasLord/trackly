@@ -955,6 +955,7 @@ mod integration {
                 source: SourceKind::User,
             },
             platform: Platform::Other,
+            activity: tokio::sync::watch::channel(false).1,
         });
         Rig {
             transport,

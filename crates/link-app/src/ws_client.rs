@@ -176,6 +176,19 @@ pub struct WsConn<S> {
     watch: SleepWatch,
     next_clock_check: Instant,
     clock: fn() -> ClockStamp,
+    /// «Отошёл»: источник и последнее значение, уже отправленное в это соединение.
+    activity: Option<watch::Receiver<bool>>,
+    sent_away: Option<bool>,
+}
+
+/// Ждать смены значения; без источника — никогда.
+async fn activity_changed(
+    rx: &mut Option<watch::Receiver<bool>>,
+) -> Result<(), watch::error::RecvError> {
+    match rx {
+        Some(rx) => rx.changed().await,
+        None => std::future::pending().await,
+    }
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> WsConn<S> {
@@ -193,11 +206,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin> WsConn<S> {
             watch: SleepWatch::new(clock()),
             next_clock_check: Instant::now() + CLOCK_CHECK_PERIOD,
             clock,
+            activity: None,
+            sent_away: None,
         }
     }
 
     /// Сообщать серверу «отошёл»/«в сети» по `away`: сразу после подключения и при смене.
-    pub fn with_activity(self, _away: watch::Receiver<bool>) -> Self {
+    pub fn with_activity(mut self, away: watch::Receiver<bool>) -> Self {
+        self.activity = Some(away);
         self
     }
 
@@ -226,7 +242,25 @@ impl<S: AsyncRead + AsyncWrite + Unpin> WsConn<S> {
                     return WsFrame::Dead;
                 }
             }
+            let away = self.activity.as_mut().map(|rx| *rx.borrow_and_update());
+            if let Some(away) = away.filter(|a| self.sent_away != Some(*a)) {
+                let state = if away { "away" } else { "active" };
+                let text = format!(r#"{{"type":"activity","state":"{state}"}}"#);
+                let sent = tokio::time::timeout(PROBE_TIMEOUT, self.send_text(text)).await;
+                if !matches!(sent, Ok(Ok(()))) {
+                    return WsFrame::Dead;
+                }
+                // Отметка только после успешной записи: при отмене на `.await` кадр
+                // уйдёт повторно (безвредно), но не потеряется.
+                self.sent_away = Some(away);
+            }
             tokio::select! {
+                changed = activity_changed(&mut self.activity) => {
+                    // Значение отправится в начале следующего круга.
+                    if changed.is_err() {
+                        self.activity = None;
+                    }
+                }
                 () = tokio::time::sleep_until(self.next_clock_check) => {
                     // Проверка — в начале следующего круга.
                 }
@@ -518,9 +552,7 @@ mod tests {
     async fn activity_is_sent_on_connect_and_on_change_only() {
         use tokio_tungstenite::tungstenite::protocol::Role;
 
-        async fn pair(
-            rx: watch::Receiver<bool>,
-        ) -> WebSocketStream<tokio::io::DuplexStream> {
+        async fn pair(rx: watch::Receiver<bool>) -> WebSocketStream<tokio::io::DuplexStream> {
             let (a, b) = tokio::io::duplex(1 << 16);
             let client = WebSocketStream::from_raw_socket(a, Role::Client, None).await;
             let server = WebSocketStream::from_raw_socket(b, Role::Server, None).await;

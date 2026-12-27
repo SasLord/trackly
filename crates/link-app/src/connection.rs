@@ -253,7 +253,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::{mpsc, watch, Mutex};
 
 use link_proto::dto::{DeviceStatusResponse, LINK_REVOKED};
 
@@ -322,6 +322,8 @@ pub struct RealTransport {
     pub local: Arc<Mutex<LocalState>>,
     pub cfg: LinkConfig,
     pub platform: Platform,
+    /// «Отошёл» по состоянию ОС (`idle_os`): уходит кадром `activity` в каждое соединение.
+    pub activity: watch::Receiver<bool>,
 }
 
 impl Transport for RealTransport {
@@ -341,7 +343,9 @@ impl Transport for RealTransport {
     }
 
     async fn connect(&self) -> Result<Self::Conn, WsError> {
-        crate::ws_client::connect(&self.http, WS_PATH).await
+        crate::ws_client::connect(&self.http, WS_PATH)
+            .await
+            .map(|conn| conn.with_activity(self.activity.clone()))
     }
 
     async fn revoke(&self) {
