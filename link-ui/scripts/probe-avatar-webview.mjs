@@ -40,7 +40,7 @@ function probe(tmp) {
   process.stdout.write(r.stdout);
   if (!mutate) return r.status ?? 1;
 
-  const failed = [...r.stdout.matchAll(/^\[(W\d)\] FAIL/gm)].map((m) => m[1]);
+  const failed = [...r.stdout.matchAll(/^\[(W\w+)\] FAIL/gm)].map((m) => m[1]);
   const caught = r.status === 1 && failed.join() === 'W1';
   console.log(
     caught

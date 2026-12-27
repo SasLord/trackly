@@ -63,6 +63,94 @@ export function sniffImage(bytes: Uint8Array): ImageKind {
   return isHeic(head) ? 'heic' : 'other';
 }
 
+/** Прочитать Orientation из блока TIFF в [from, to) и заменить тег на 1. Нет тега: 0. */
+function takeTiffOrientation(view: DataView, from: number, to: number): number {
+  if (to - from < 8) return 0;
+  const magic = view.getUint32(from);
+  const le = magic === 0x49492a00;
+  if (!le && magic !== 0x4d4d002a) return 0;
+  const ifd = from + view.getUint32(from + 4, le);
+  if (ifd + 2 > to) return 0;
+  const entries = view.getUint16(ifd, le);
+  for (let i = 0, at = ifd + 2; i < entries && at + 12 <= to; i += 1, at += 12) {
+    const isOrientation =
+      view.getUint16(at, le) === 0x0112 &&
+      view.getUint16(at + 2, le) === 3 &&
+      view.getUint32(at + 4, le) === 1;
+    if (!isOrientation) continue;
+    const value = view.getUint16(at + 8, le);
+    view.setUint16(at + 8, 1, le);
+    return value;
+  }
+  return 0;
+}
+
+/**
+ * Ориентация WebP по правилам серверного крейта `image` (первый чанк EXIF расширенного
+ * файла); в переданных байтах тег заменяется на 1. Кривые данные дают 1, исключений нет.
+ *
+ * Префикс «Exif\0\0» внутри чанка крейт не понимает и фото не поворачивает. Здесь так же:
+ * тег обезврежен, чтобы движок не повернул сам, но ориентация считается равной 1.
+ */
+function takeWebpOrientation(bytes: Uint8Array): number {
+  if (ascii(bytes, 12, 4) !== 'VP8X') return 1;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let result: number | null = null;
+  let at = 12;
+  while (at + 8 <= bytes.length) {
+    const from = at + 8;
+    const size = view.getUint32(at + 4, true);
+    const to = from + size;
+    if (to > bytes.length) break;
+    if (ascii(bytes, at, 4) === 'EXIF') {
+      const prefixed = ascii(bytes, from, 6) === 'Exif\0\0' && size >= 6;
+      const value = takeTiffOrientation(view, prefixed ? from + 6 : from, to);
+      result ??= !prefixed && value >= 1 && value <= 8 ? value : 1;
+    }
+    at = to + (size & 1);
+  }
+  return result ?? 1;
+}
+
+/**
+ * WebView2 не учитывает EXIF в WebP, WKWebView учитывает, поэтому WebP движку отдаётся без
+ * ориентации, а поворот делает decodeUpright. Остальные форматы движки поворачивают сами.
+ */
+async function withoutWebpOrientation(blob: Blob): Promise<{ blob: Blob; orientation: number }> {
+  try {
+    const head = new Uint8Array(await blob.slice(0, HEAD_BYTES).arrayBuffer());
+    if (sniffImage(head) !== 'webp') return { blob, orientation: 1 };
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const orientation = takeWebpOrientation(bytes);
+    return { blob: new Blob([bytes], { type: 'image/webp' }), orientation };
+  } catch {
+    // Файл не читается (например, удалён после выбора).
+    throw new ImageDecodeError('broken');
+  }
+}
+
+/** Матрица «точка файла -> точка вертикального фото» для EXIF 2-8 на canvas w x h. */
+function orientationMatrix(o: number, w: number, h: number): DOMMatrix2DInit | null {
+  switch (o) {
+    case 2:
+      return { a: -1, b: 0, c: 0, d: 1, e: w, f: 0 };
+    case 3:
+      return { a: -1, b: 0, c: 0, d: -1, e: w, f: h };
+    case 4:
+      return { a: 1, b: 0, c: 0, d: -1, e: 0, f: h };
+    case 5:
+      return { a: 0, b: 1, c: 1, d: 0, e: 0, f: 0 };
+    case 6:
+      return { a: 0, b: 1, c: -1, d: 0, e: w, f: 0 };
+    case 7:
+      return { a: 0, b: -1, c: -1, d: 0, e: w, f: h };
+    case 8:
+      return { a: 0, b: -1, c: 1, d: 0, e: 0, f: h };
+    default:
+      return null;
+  }
+}
+
 async function toBitmap(blob: Blob): Promise<ImageBitmap> {
   try {
     try {
@@ -79,10 +167,12 @@ async function toBitmap(blob: Blob): Promise<ImageBitmap> {
 
 /** Декодировать файл с учётом EXIF и уменьшить до рабочего размера. */
 export async function decodeUpright(blob: Blob): Promise<DecodedImage> {
-  const bitmap = await toBitmap(blob);
+  const source = await withoutWebpOrientation(blob);
+  const bitmap = await toBitmap(source.blob);
   try {
-    const viewW = bitmap.width;
-    const viewH = bitmap.height;
+    const swapped = source.orientation >= 5;
+    const viewW = swapped ? bitmap.height : bitmap.width;
+    const viewH = swapped ? bitmap.width : bitmap.height;
     if (viewW * viewH > MAX_PIXELS) throw new ImageDecodeError('too_many_pixels');
 
     const scale = Math.min(1, WORK_SIDE / Math.max(viewW, viewH));
@@ -99,7 +189,10 @@ export async function decodeUpright(blob: Blob): Promise<DecodedImage> {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, width, height);
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(bitmap, 0, 0, width, height);
+    const matrix = orientationMatrix(source.orientation, width, height);
+    if (matrix) ctx.setTransform(matrix);
+    ctx.drawImage(bitmap, 0, 0, swapped ? height : width, swapped ? width : height);
+    ctx.resetTransform();
     return { canvas, width, height, viewW, viewH };
   } finally {
     bitmap.close();

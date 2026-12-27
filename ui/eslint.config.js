@@ -60,6 +60,7 @@ const browserGlobals = {
   ImageBitmap: 'readonly',
   createImageBitmap: 'readonly',
   File: 'readonly',
+  DOMMatrix2DInit: 'readonly',
   SecurityPolicyViolationEvent: 'readonly',
   MessageEvent: 'readonly',
 };

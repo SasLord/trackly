@@ -15,13 +15,16 @@ interface Setup {
   jpeg: Sample[];
   /** PNG, левый верхний угол прозрачный, ориентации нет. */
   transparent: Sample;
-  /** PNG и WebP с ориентацией 6. */
-  exifOther: Sample[];
+  /** WebP 240x160 с EXIF 1-8 (нечётные MM, чётные II). */
+  webp: Sample[];
+  /** WebP с необычным EXIF; orientation — то, что прочитал серверный крейт image. */
+  webpOdd: Sample[];
+  /** PNG с ориентацией 6. */
+  png: Sample;
 }
 interface Check {
   id: string;
-  /** null: только сведения, на итог не влияет. */
-  ok: boolean | null;
+  ok: boolean;
   detail: string;
 }
 
@@ -173,14 +176,27 @@ async function main(): Promise<void> {
       [STORED_W, STORED_H],
     ),
   );
-  for (const s of setup.exifOther) {
-    const file = await asFile(s);
-    const applied = await mismatch(file, UPRIGHT[6] as Corners, uprightSize(6)).catch(message);
-    const ignored = await mismatch(file, UPRIGHT[1] as Corners, uprightSize(1)).catch(message);
-    const verdict =
-      applied === '' ? 'EXIF применён' : ignored === '' ? 'EXIF не применён' : `иное: ${applied}`;
-    checks.push({ id: 'W6', ok: null, detail: `${s.label}: ${verdict}` });
-  }
+  await check('W6a', 'WebP, File -> canvas: углы и размеры верны для EXIF 1-8', () =>
+    orientations(setup.webp, asFile, false),
+  );
+  await check('W6b', 'WebP, fetch trackly-att -> canvas: EXIF 1-8 верны', () =>
+    orientations(setup.webp, asFetched, false),
+  );
+  await check('W6c', 'WebP с необычным EXIF: как у серверного крейта image', async () => {
+    const bad: string[] = [];
+    for (const s of setup.webpOdd) {
+      const corners = UPRIGHT[s.orientation] as Corners;
+      const why = await mismatch(await asFile(s), corners, uprightSize(s.orientation)).catch(
+        message,
+      );
+      if (why) bad.push(`${s.label}: ${why}`);
+    }
+    if (!setup.webpOdd.length) bad.push('нет образцов');
+    return bad.join('; ');
+  });
+  await check('W6d', 'PNG с EXIF 6: углы и размеры верны', async () =>
+    mismatch(await asFile(setup.png), UPRIGHT[6] as Corners, uprightSize(6)),
+  );
 }
 
 main()

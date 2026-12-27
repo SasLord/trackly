@@ -10,8 +10,12 @@ use std::io::Cursor;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use image::codecs::{jpeg::JpegEncoder, png::PngEncoder, webp::WebPEncoder};
-use image::{DynamicImage, ImageEncoder, Rgba, RgbaImage};
+use image::codecs::{
+    jpeg::JpegEncoder,
+    png::PngEncoder,
+    webp::{WebPDecoder, WebPEncoder},
+};
+use image::{DynamicImage, ImageDecoder, ImageEncoder, Rgba, RgbaImage};
 use link_app::att_protocol::{build_response, parse_uri, status_response, Fetched, APP_ORIGINS};
 use serde::{Deserialize, Serialize};
 use tauri::http::{header, StatusCode};
@@ -21,7 +25,7 @@ use tauri::{State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 const TIMEOUT: Duration = Duration::from_secs(60);
 const DEV_ORIGIN: &str = "http://localhost:1421";
 /// Проверки, без которых отчёт неполон, то есть красный.
-const REQUIRED: [&str; 5] = ["W1", "W2", "W3", "W4", "W5"];
+const REQUIRED: [&str; 9] = ["W1", "W2", "W3", "W4", "W5", "W6a", "W6b", "W6c", "W6d"];
 
 /// Собранная страница пробы вместо встроенного интерфейса Link.
 struct DirAssets(PathBuf);
@@ -61,13 +65,15 @@ struct Setup {
     mutate: bool,
     jpeg: Vec<Sample>,
     transparent: Sample,
-    exif_other: Vec<Sample>,
+    webp: Vec<Sample>,
+    webp_odd: Vec<Sample>,
+    png: Sample,
 }
 
 #[derive(Deserialize)]
 struct Check {
     id: String,
-    ok: Option<bool>,
+    ok: bool,
     detail: String,
 }
 
@@ -85,7 +91,7 @@ fn quarters(transparent_corner: bool) -> DynamicImage {
     }))
 }
 
-/// Блок TIFF с единственным тегом Orientation.
+/// Блок TIFF с единственным тегом Orientation, старший байт первым.
 fn exif(orientation: u16) -> Vec<u8> {
     let mut t = b"MM\0\x2A\0\0\0\x08".to_vec();
     t.extend(1u16.to_be_bytes());
@@ -95,6 +101,53 @@ fn exif(orientation: u16) -> Vec<u8> {
     t.extend(orientation.to_be_bytes());
     t.extend([0; 6]);
     t
+}
+
+/// То же, младший байт первым.
+fn exif_le(orientation: u16) -> Vec<u8> {
+    let mut t = b"II\x2A\0\x08\0\0\0".to_vec();
+    t.extend(1u16.to_le_bytes());
+    t.extend(0x0112u16.to_le_bytes());
+    t.extend(3u16.to_le_bytes());
+    t.extend(1u32.to_le_bytes());
+    t.extend(orientation.to_le_bytes());
+    t.extend([0; 6]);
+    t
+}
+
+/// Необычные блоки EXIF: разбор на странице обязан дать то же, что крейт `image`.
+fn odd_exif() -> Vec<(&'static str, Vec<u8>)> {
+    let patched = |at: usize, value: u8| {
+        let mut t = exif(6);
+        t[at] = value;
+        t
+    };
+    vec![
+        ("prefix", [b"Exif\0\0".as_slice(), &exif(6)].concat()),
+        ("orientation-0", exif(0)),
+        ("orientation-9", exif(9)),
+        ("orientation-262", exif(262)),
+        ("count-2", patched(17, 2)),
+        ("format-long", patched(13, 4)),
+        ("ifd-outside", patched(4, 0xFF)),
+        ("many-entries", patched(8, 0xFF)),
+        ("cut-value", exif(6)[..19].to_vec()),
+        ("cut-header", exif(6)[..6].to_vec()),
+        ("bad-magic", patched(0, b'X')),
+    ]
+}
+
+/// WebP с данным блоком EXIF и ориентация, которую в нём видит сервер.
+fn webp(img: &DynamicImage, exif: Vec<u8>) -> (Vec<u8>, u16) {
+    let mut buf = Cursor::new(Vec::new());
+    let mut encoder = WebPEncoder::new_lossless(&mut buf);
+    encoder.set_exif_metadata(exif).expect("WebP EXIF");
+    img.write_with_encoder(encoder).expect("encode sample");
+    let bytes = buf.into_inner();
+    let seen = WebPDecoder::new(Cursor::new(&bytes))
+        .and_then(|mut d| d.orientation())
+        .expect("read WebP orientation");
+    (bytes, seen.to_exif().into())
 }
 
 fn encode<E: ImageEncoder>(mut encoder: E, img: &DynamicImage, orientation: Option<u16>) {
@@ -109,29 +162,35 @@ fn encode<E: ImageEncoder>(mut encoder: E, img: &DynamicImage, orientation: Opti
 fn samples() -> Vec<Sample> {
     let img = quarters(false);
     let mut out = Vec::new();
-    let mut push = |label: String, mime, orientation, bytes: Cursor<Vec<u8>>| {
+    let mut push = |label: String, mime, orientation, bytes: Vec<u8>| {
         out.push(Sample {
             id: out.len() as i64 + 1,
             label,
             mime,
             orientation,
-            bytes: bytes.into_inner(),
+            bytes,
         });
     };
     for o in 1..=8 {
         let mut buf = Cursor::new(Vec::new());
         encode(JpegEncoder::new_with_quality(&mut buf, 95), &img, Some(o));
-        push(format!("exif-{o}.jpg"), "image/jpeg", o, buf);
+        push(format!("exif-{o}.jpg"), "image/jpeg", o, buf.into_inner());
     }
     let mut buf = Cursor::new(Vec::new());
     encode(PngEncoder::new(&mut buf), &quarters(true), None);
-    push("transparent.png".into(), "image/png", 1, buf);
+    push("transparent.png".into(), "image/png", 1, buf.into_inner());
     let mut buf = Cursor::new(Vec::new());
     encode(PngEncoder::new(&mut buf), &img, Some(6));
-    push("exif-6.png".into(), "image/png", 6, buf);
-    let mut buf = Cursor::new(Vec::new());
-    encode(WebPEncoder::new_lossless(&mut buf), &img, Some(6));
-    push("exif-6.webp".into(), "image/webp", 6, buf);
+    push("exif-6.png".into(), "image/png", 6, buf.into_inner());
+    for o in 1..=8 {
+        let (bytes, seen) = webp(&img, if o % 2 == 0 { exif_le(o) } else { exif(o) });
+        assert_eq!(seen, o, "image crate reads the WebP orientation");
+        push(format!("exif-{o}.webp"), "image/webp", o, bytes);
+    }
+    for (name, block) in odd_exif() {
+        let (bytes, seen) = webp(&img, block);
+        push(format!("{name}.webp"), "image/webp", seen, bytes);
+    }
     out
 }
 
@@ -142,7 +201,9 @@ fn probe_setup(probe: State<'_, Probe>) -> Setup {
         mutate: probe.mutate,
         jpeg: s[..8].to_vec(),
         transparent: s[8].clone(),
-        exif_other: s[9..].to_vec(),
+        png: s[9].clone(),
+        webp: s[10..18].to_vec(),
+        webp_odd: s[18..].to_vec(),
     }
 }
 
@@ -159,22 +220,22 @@ fn probe_report(window: WebviewWindow, checks: Vec<Check>, user_agent: String) {
     let url = window.url().expect("window url");
     let origin = format!("{}://{}", url.scheme(), url.host_str().unwrap_or_default());
     let origin_ok = APP_ORIGINS.contains(&origin.as_str()) && url.port().is_none();
-    println!("[W0] {} origin {origin}", mark(Some(origin_ok)));
+    println!("[W0] {} origin {origin}", mark(origin_ok));
     for c in &checks {
         println!("[{}] {} {}", c.id, mark(c.ok), c.detail);
     }
     let complete = REQUIRED
         .iter()
-        .all(|id| checks.iter().any(|c| c.id == *id && c.ok == Some(true)));
-    let failed = checks.iter().any(|c| c.ok == Some(false));
+        .all(|id| checks.iter().any(|c| c.id == *id && c.ok));
+    let failed = checks.iter().any(|c| !c.ok);
     std::process::exit(i32::from(!(origin_ok && complete && !failed)));
 }
 
-fn mark(ok: Option<bool>) -> &'static str {
-    match ok {
-        Some(true) => "ok",
-        Some(false) => "FAIL",
-        None => "info",
+fn mark(ok: bool) -> &'static str {
+    if ok {
+        "ok"
+    } else {
+        "FAIL"
     }
 }
 
