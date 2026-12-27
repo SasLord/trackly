@@ -27,6 +27,7 @@
   import { chatRead, readTrackerApi, setConfirmedListener } from '../stores/readTracker.svelte';
   import { chatReactions, nextTarget, noteConfirmed } from '../stores/reactionSeen.svelte';
   import { noteMentionConfirmed } from '../stores/mentionSeen.svelte';
+  import { mentionNotices, watchMentionNotices } from '../stores/mentionNotice.svelte';
   import type { ImConversation } from '../types';
   import DayDivider from './DayDivider.svelte';
   import JumpButtons from './JumpButtons.svelte';
@@ -399,6 +400,25 @@
       } else if (act === 'count') {
         newCount += grew;
       }
+    });
+  });
+
+  // Пометки «упоминание не получат» открытой беседы (G2). Чужая лента этот компонент не использует.
+  $effect(() => {
+    const id = convId;
+    if (id === null) return;
+    return untrack(() => watchMentionNotices(id));
+  });
+
+  // Пометка увеличивает высоту ленты без смены её области: у низа остаёмся у низа.
+  $effect(() => {
+    void mentionNotices.byMessage;
+    untrack(() => {
+      if (!positioned || !nearBottom || chatMessages.hasNewer) return;
+      void tick().then(() => {
+        scrollToBottom();
+        measure();
+      });
     });
   });
 
