@@ -312,6 +312,62 @@
   "title": "Покинуть комнату?",
   "memberActions": [
     {
+      "name": "у вышедшего нет действий",
+      "conv": {
+        "kind": "everyone"
+      },
+      "members": [
+        {
+          "userId": 1,
+          "fullName": "Иванов И.И.",
+          "role": "creator",
+          "joinedAtUtc": 10
+        },
+        {
+          "userId": 2,
+          "fullName": "Сидорова А.В.",
+          "role": "member",
+          "joinedAtUtc": 20,
+          "left": true
+        },
+        {
+          "userId": 3,
+          "fullName": "Петров П.П.",
+          "role": "member",
+          "joinedAtUtc": 30,
+          "left": false
+        }
+      ],
+      "me": 1,
+      "want": {
+        "canAdd": false,
+        "rows": [
+          {
+            "userId": 1,
+            "fullName": "Иванов И.И.",
+            "isAuthor": true,
+            "isMe": true,
+            "actions": []
+          },
+          {
+            "userId": 2,
+            "fullName": "Сидорова А.В.",
+            "isAuthor": false,
+            "isMe": false,
+            "actions": [],
+            "left": true
+          },
+          {
+            "userId": 3,
+            "fullName": "Петров П.П.",
+            "isAuthor": false,
+            "isMe": false,
+            "actions": ["makeAuthor"]
+          }
+        ]
+      }
+    },
+    {
       "name": "Автор живой комнаты",
       "conv": {
         "readOnlyReason": null

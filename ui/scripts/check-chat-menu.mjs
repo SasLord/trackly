@@ -629,8 +629,8 @@ const MUTANTS = [
   {
     name: 'Автор может исключить себя',
     file: REL2,
-    from: 'actions: iAmAuthor && !isMe ?',
-    to: 'actions: iAmAuthor ?',
+    from: 'actions: iAmAuthor && !isMe && !m.left ?',
+    to: 'actions: iAmAuthor && !m.left ?',
     expect: 'A1',
   },
   {
@@ -706,6 +706,13 @@ const MUTANTS = [
 ];
 
 MUTANTS.push(
+  {
+    name: 'вышедшему предлагают роль Автора (G1)',
+    file: REL2,
+    from: '!isMe && !m.left ?',
+    to: '!isMe ?',
+    expect: 'A1',
+  },
   {
     name: 'у комнаты «для всех» появилось исключение (D-06)',
     file: REL2,

@@ -55,7 +55,9 @@
   import { tableMenuItems, type TableMenuId, type TableMenuItem } from '../policies/tableMenu';
   import { getChatHost } from '../host';
   import { withoutHistory } from './historyReset';
+  import { REFRESH_DEBOUNCE_MS } from '../stores/conversations.svelte';
   import { fetchMembers } from '../stores/membership.svelte';
+  import { subscribeFrames, subscribeResync } from '../stores/realtime.svelte';
   import { useEmoji } from '../stores/emojiRecent.svelte';
   import { Emoji } from './extensions/emoji';
   import { EmojiAutoReplace } from './extensions/emojiAutoReplace';
@@ -379,12 +381,31 @@
     if (!el) return;
     let alive = true;
     const me = getChatHost().userId();
+    // Участники для «@»: состав меняют другие, поэтому он перечитывается по сигналам.
+    let membersRequest = 0;
+    let membersTimer: ReturnType<typeof setTimeout> | undefined;
+    let offMembers: (() => void)[] = [];
     if (isRoom) {
-      void fetchMembers(conversationId).then((list) => {
-        if (!alive || list === null) return;
-        members = list.map((m) => ({ userId: m.userId, fullName: m.fullName }));
+      const cid = conversationId;
+      const loadRoomMembers = async (): Promise<void> => {
+        const mine = ++membersRequest;
+        const list = await fetchMembers(cid);
+        // Не удалось или ответ устарел: остаётся прежний список.
+        if (!alive || mine !== membersRequest || list === null) return;
+        members = list.map((m) => ({ userId: m.userId, fullName: m.fullName, left: m.left }));
         canAll = canMentionAllFor(list, me, getChatHost().isAdmin?.() === true);
-      });
+      };
+      const reload = (): void => {
+        clearTimeout(membersTimer);
+        membersTimer = setTimeout(() => void loadRoomMembers(), REFRESH_DEBOUNCE_MS);
+      };
+      void loadRoomMembers();
+      offMembers = [
+        subscribeFrames((f) => {
+          if (f.type === 'im_changed' && f.conversationId === cid) reload();
+        }),
+        subscribeResync(reload),
+      ];
     }
 
     const base = buildExtensions({ isRoom }).map((e) => {
@@ -523,6 +544,8 @@
     if (!disabled) ed.commands.focus('end');
     return () => {
       alive = false;
+      for (const off of offMembers) off();
+      clearTimeout(membersTimer);
       ed.destroy();
       editor = null;
     };

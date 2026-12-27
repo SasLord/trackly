@@ -16,13 +16,14 @@
     transferConfirm,
     type MemberAction,
     type MemberRow,
+    type MemberView,
   } from '../policies/memberActions';
   import { isEveryone } from '../policies/kinds';
   import { normalizeQuery } from '../policies/search';
   import { isUnauthorized } from '../policies/sendPolicy';
   import { REFRESH_DEBOUNCE_MS, loadConversations } from '../stores/conversations.svelte';
   import { chatMembers, clearMembers, loadMembers } from '../stores/membership.svelte';
-  import { subscribeFrames } from '../stores/realtime.svelte';
+  import { subscribeFrames, subscribeResync } from '../stores/realtime.svelte';
   import { showChatToast } from '../toast.svelte';
   import type { ImConversation } from '../types';
   import AddMembersModal from './AddMembersModal.svelte';
@@ -30,7 +31,7 @@
   // Панель «Участники» (UI-SPEC §6.4.2, D-14): состав комнаты; Автору — добавление, исключение,
   // передача роли. Все видят «Покинуть комнату». Права на сервере проверяются независимо.
   // Комната «для всех» (Phase 55.1, UI-SPEC §6): состав только для просмотра и передачи роли,
-  // с поиском по ФИО; вышедшие в списке есть, и признака выхода клиент не получает.
+  // с поиском по ФИО; вышедшие идут после присутствующих, погашены и в число не входят.
   let {
     conversation,
     onclose,
@@ -64,7 +65,7 @@
   const own = $derived(!foreign && chatMembers.conversationId === conversation.id);
   const members = $derived(foreign ? foreignMembers : own ? chatMembers.list : []);
   const loaded = $derived(foreign || (own && chatMembers.loaded));
-  const view = $derived(
+  const view: MemberView = $derived(
     foreign
       ? {
           canAdd: false,
@@ -78,12 +79,14 @@
         }
       : memberActions(conversation, members, meId),
   );
-  const count = $derived(members.length);
+  const count = $derived(view.rows.filter((r) => !r.left).length);
   const everyone = $derived(isEveryone(conversation.kind));
   let filter = $state('');
   const shownRows = $derived.by(() => {
     const q = everyone ? normalizeQuery(filter) : '';
-    return q === '' ? view.rows : view.rows.filter((r) => normalizeQuery(r.fullName).includes(q));
+    const found =
+      q === '' ? view.rows : view.rows.filter((r) => normalizeQuery(r.fullName).includes(q));
+    return [...found].sort((a, b) => Number(!!a.left) - Number(!!b.left));
   });
   const canLeave = $derived(!foreign && conversation.readOnlyReason !== 'archived');
   const confirmTexts = $derived(
@@ -160,13 +163,18 @@
     panelEl?.focus();
     // Состав мог поменять кто-то другой: сигналы этой беседы перечитывают список.
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const off = subscribeFrames((f) => {
-      if (f.type !== 'im_changed' || f.conversationId !== id) return;
+    const reload = (): void => {
       clearTimeout(timer);
       timer = setTimeout(() => void loadMembers(id), REFRESH_DEBOUNCE_MS);
+    };
+    const off = subscribeFrames((f) => {
+      if (f.type === 'im_changed' && f.conversationId === id) reload();
     });
+    // Пока WS был разорван, сигналы терялись.
+    const offResync = subscribeResync(reload);
     return () => {
       off();
+      offResync();
       clearTimeout(timer);
       clearMembers(id);
     };
@@ -209,11 +217,12 @@
 
   <div class="list">
     {#each shownRows as row (row.userId)}
-      <div class="row" data-member={row.userId}>
-        <Avatar name={row.fullName} id={row.userId} size={32} />
+      <div class="row" class:left={row.left} data-member={row.userId}>
+        <span class="av"><Avatar name={row.fullName} id={row.userId} size={32} /></span>
         <span class="nm">{row.fullName}</span>
         {#if row.isAuthor}<span class="badge">Автор</span>{/if}
         {#if row.isMe}<span class="me">Вы</span>{/if}
+        {#if row.left}<span class="gone">вышел</span>{/if}
         {#if row.actions.length > 0}
           <button
             type="button"
@@ -382,6 +391,26 @@
     white-space: nowrap;
     font-size: 14px;
     color: var(--lk-text);
+  }
+
+  .av {
+    display: inline-flex;
+    flex: none;
+  }
+
+  /* Вышедший из комнаты «для всех»: виден, но не присутствует. */
+  .row.left .av {
+    opacity: 0.5;
+  }
+
+  .row.left .nm {
+    color: var(--lk-text-2);
+  }
+
+  .gone {
+    flex: none;
+    font-size: 12px;
+    color: var(--lk-text-2);
   }
 
   .badge {

@@ -32,6 +32,8 @@ export interface MenuMember {
   joinedAtUtc: number;
   /** Получит роль Автора при выходе (комната «для всех», называет сервер, только Автору). */
   isSuccessor?: boolean;
+  /** Вышел из комнаты «для всех»: в составе виден, но не присутствует. */
+  left?: boolean;
 }
 
 export function conversationMenuItems(conv: MenuConv, isAdmin = false): MenuItem[] {

@@ -18,6 +18,8 @@ export interface ActionMember {
   fullName: string;
   /** `creator` | `member`. */
   role?: string;
+  /** Вышел из комнаты «для всех». */
+  left?: boolean;
 }
 
 export interface MemberRow {
@@ -28,6 +30,8 @@ export interface MemberRow {
   /** Метка «Вы». */
   isMe: boolean;
   actions: MemberAction[];
+  /** Только у вышедшего: строка погашена, действий нет. */
+  left?: boolean;
 }
 
 export interface MemberView {
@@ -54,7 +58,9 @@ export function memberActions(
       fullName: m.fullName,
       isAuthor: m.role === 'creator',
       isMe,
-      actions: iAmAuthor && !isMe ? authorActions : [],
+      // Вышедшему роль не передать: сервер откажет.
+      actions: iAmAuthor && !isMe && !m.left ? authorActions : [],
+      ...(m.left ? { left: true } : {}),
     };
   });
   return { canAdd: iAmAuthor && !everyone, rows };
