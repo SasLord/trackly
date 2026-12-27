@@ -77,7 +77,9 @@ export function watchMentionNotices(conversationId: number): () => void {
   const mine = session;
   mentionNotices.conversationId = conversationId;
   offFrames = subscribeFrames((f) => {
-    if (f.type === 'im_state_changed' && f.scope !== 'mention_notice') return;
+    const relevant =
+      f.type === 'im_changed' || (f.type === 'im_state_changed' && f.scope === 'mention_notice');
+    if (!relevant) return;
     if (f.conversationId !== conversationId) return;
     schedule(conversationId);
   });

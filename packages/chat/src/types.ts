@@ -275,7 +275,33 @@ export interface ImStateChangedFrame {
   scope: string;
 }
 
-export type ImFrame = ImChangedFrame | ImStateChangedFrame;
+/** Присутствие пользователя (Фаза 55.2); state null - состояние неизвестно, кружка нет. */
+export interface ImPresenceFrame {
+  type: 'im_presence';
+  userId: number;
+  state: 'online' | 'away' | 'offline' | null;
+}
+
+/** Сигнал набора (Фаза 55.2, D-14..D-17); себе сервер его не шлёт. */
+export interface ImTypingFrame {
+  type: 'im_typing';
+  conversationId: number;
+  userId: number;
+  userName: string;
+  state: 'typing' | 'sticker' | 'stop';
+}
+
+/** Служебный кадр самого клиента: связь оборвана (DSN-05). */
+export interface ImWsLostFrame {
+  type: 'ws_lost';
+}
+
+export type ImFrame =
+  | ImChangedFrame
+  | ImStateChangedFrame
+  | ImPresenceFrame
+  | ImTypingFrame
+  | ImWsLostFrame;
 
 /** Чип файла черновика сообщения (фаза 49-12). */
 export interface DraftFileChip {

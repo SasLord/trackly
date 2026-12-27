@@ -1,6 +1,7 @@
 // .svelte.ts extension REQUIRED — файл живёт рядом со сторами рун.
 //
-// Единая подписка на кадры IM (im_changed, im_state_changed) и на ресинк WebSocket для всего
+// Единая подписка на кадры IM (im_changed, im_state_changed, im_presence, im_typing, служебный
+// ws_lost) и на ресинк WebSocket для всего
 // пакета чата (D-08/D-09, ADR 0003 §7). Модули чата регистрируют обработчики здесь и сами
 // сокет не открывают: соединение держат layout'ы (refcount-singleton в ws.ts).
 import { onWsEvent, onWsResync } from '@trackly/transport/ws';
@@ -39,6 +40,29 @@ export function parseImFrame(e: unknown): ImFrame | null {
       scope: r.scope,
     };
   }
+  if (r.type === 'im_presence') {
+    if (typeof r.userId !== 'number') return null;
+    const s = r.state;
+    return {
+      type: 'im_presence',
+      userId: r.userId,
+      state: s === 'online' || s === 'away' || s === 'offline' ? s : null,
+    };
+  }
+  if (r.type === 'im_typing') {
+    const s = r.state;
+    if (typeof r.conversationId !== 'number' || typeof r.userId !== 'number') return null;
+    if (typeof r.userName !== 'string') return null;
+    if (s !== 'typing' && s !== 'sticker' && s !== 'stop') return null;
+    return {
+      type: 'im_typing',
+      conversationId: r.conversationId,
+      userId: r.userId,
+      userName: r.userName,
+      state: s,
+    };
+  }
+  if (r.type === 'ws_lost') return { type: 'ws_lost' };
   return null;
 }
 

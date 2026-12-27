@@ -531,6 +531,7 @@ function onFrame(frame: ImFrame): void {
     void syncOne(id);
     return;
   }
+  if (frame.type !== 'im_state_changed') return;
   if (frame.scope === 'reaction' && frame.conversationId !== null) {
     void loadReactions(frame.conversationId, false);
   }

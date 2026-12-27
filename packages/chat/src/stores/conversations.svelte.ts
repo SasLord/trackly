@@ -203,6 +203,8 @@ function handleFrame(frame: ImFrame): void {
     scheduleRefresh();
     return;
   }
+  // Набор, присутствие и обрыв связи список не перечитывают.
+  if (frame.type !== 'im_state_changed') return;
   switch (frame.scope) {
     case 'read':
     case 'list':
