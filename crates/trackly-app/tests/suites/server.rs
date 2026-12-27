@@ -89,6 +89,8 @@ mod im_mute;
 mod im_people;
 #[path = "../im_pins.rs"]
 mod im_pins;
+#[path = "../im_presence.rs"]
+mod im_presence;
 #[path = "../im_react.rs"]
 mod im_react;
 #[path = "../im_reaction_unread.rs"]
