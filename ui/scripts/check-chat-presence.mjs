@@ -11,13 +11,20 @@
 //   [P4] фиктивный id (номер беседы или сообщения): ConversationRow, ConversationHeader и
 //        MessageGroup выключают кружок, когда id пользователя неизвестен;
 //   [P5] прочие места вызова кружок не выключают (D-09).
+// Поведение стора stores/presence.svelte.ts (план 06; подменные часы, заглушка ws и host.call):
+//   [P6] снимок заменяет состояние целиком, state null удаляет запись, ресинк перечитывает;
+//   [P7] кадр, пришедший пока снимок в пути, накатывается поверх снимка;
+//   [P8] DSN-05: после ws_lost 29 с кружки есть, на 30-й нет; ресинк отменяет таймер;
+//   [P9] отказ снимка глотается; после обрыва прежнее состояние не остаётся;
+//   [P10] смена пользователя и остановка очищают, ответ прежнего пользователя отбрасывается.
 // Ограничение: не рендер. Вид кружка, вырез и подсказка проверяются только в приложении.
 //
 // Usage: node scripts/check-chat-presence.mjs [--selftest]
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { gateMain, SRC, UI } from './_rune-harness.mjs';
+import { gateMain, installHarness, pkgUrl, SRC, UI } from './_rune-harness.mjs';
+import { installFakeClock } from './_fake-clock.mjs';
 import { walk } from './_roots.mjs';
 import { stripComments } from './_strip.mjs';
 
@@ -30,6 +37,12 @@ const CARD = `${CH}/NotifyCard.svelte`;
 const ROW = `${CH}/ConversationRow.svelte`;
 const HEAD = `${CH}/ConversationHeader.svelte`;
 const GRP = `${CH}/MessageGroup.svelte`;
+const STORE = '../../packages/chat/src/stores/presence.svelte.ts';
+
+const STUBS = {
+  '@trackly/transport/ws': `export function onWsEvent(h) { const s = globalThis.__h.ws; s.add(h); return () => s.delete(h); }
+  export function onWsResync(h) { const s = globalThis.__h.resync; s.add(h); return () => s.delete(h); }`,
+};
 
 /** Файлы, где выключение или условие presence разрешено; во всех прочих - запрещено. */
 const GUARDED = new Set([FWD, INFO, CARD, ROW, HEAD, GRP]);
@@ -115,7 +128,113 @@ async function runCases(overrides) {
   }
   expect('P5', others >= 8, `прочих вызовов ${others} (< 8) - вакуум`);
 
+  await storeCases(overrides, expect);
+
   return bad;
+}
+
+async function storeCases(overrides, expect) {
+  const H = { ws: new Set(), resync: new Set(), calls: [], waiting: [] };
+  globalThis.__h = H;
+  installHarness({ stubs: STUBS, overrides });
+  const hostMod = await import(pkgUrl('chat', 'host.ts'));
+  hostMod.setChatHost({
+    call: (n) => {
+      H.calls.push(n);
+      return new Promise((resolve, reject) => H.waiting.push({ resolve, reject }));
+    },
+    userId: () => 1,
+    now: () => 0,
+  });
+  const scoped = await import(pkgUrl('kit', 'stores/userScoped.svelte.ts'));
+  const p = await import(pkgUrl('chat', 'stores/presence.svelte.ts'));
+  const clock = installFakeClock();
+  const emit = (ev) => {
+    for (const h of [...H.ws]) h(ev);
+  };
+  const frame = (userId, state) => emit({ type: 'im_presence', userId, state });
+  const resync = () => {
+    for (const h of [...H.resync]) h();
+  };
+  const users = (...list) => ({ users: list.map(([userId, state]) => ({ userId, state })) });
+  const answer = async (value) => {
+    H.waiting.shift()?.resolve(value);
+    await clock.flush();
+  };
+  const refuse = async () => {
+    H.waiting.shift()?.reject({ code: 'HTTP_404' });
+    await clock.flush();
+  };
+  const see = (code, text, want, ids = [5, 6]) => {
+    const got = JSON.stringify(ids.map((i) => p.presenceOf(i)));
+    expect(code, got === JSON.stringify(want), `${text}: ${got} != ${JSON.stringify(want)}`);
+  };
+
+  const stop = p.startChatPresence();
+  expect('P6', H.calls[0] === 'im_presence_snapshot', `вызов: ${H.calls}`);
+  await answer(users([5, 'online'], [6, 'away']));
+  see('P6', 'снимок', ['online', 'away']);
+  frame(5, null);
+  see('P6', 'state null', [null, 'away']);
+  resync();
+  await answer(users([5, 'offline']));
+  see('P6', 'ресинк заменяет целиком', ['offline', null]);
+
+  resync();
+  frame(5, 'offline');
+  frame(7, 'away');
+  await answer(users([5, 'online'], [6, 'online']));
+  see('P7', 'кадр во время снимка', ['offline', 'online', 'away'], [5, 6, 7]);
+
+  emit({ type: 'ws_lost' });
+  await clock.advance(29_000);
+  see('P8', '29 с после обрыва', ['offline', 'online']);
+  await clock.advance(1000);
+  see('P8', '30 с после обрыва', [null, null]);
+  resync();
+  await answer(users([5, 'online']));
+  see('P8', 'новый снимок', ['online', null]);
+  emit({ type: 'ws_lost' });
+  await clock.advance(10_000);
+  resync();
+  await answer(users([5, 'away']));
+  await clock.advance(30_000);
+  see('P8', 'ресинк отменил таймер', ['away', null]);
+  resync();
+  emit({ type: 'ws_lost' });
+  await clock.advance(30_000);
+  await answer(users([5, 'online']));
+  see('P8', 'снимок, начатый до обрыва', [null, null]);
+
+  resync();
+  await refuse();
+  frame(6, 'online');
+  see('P9', 'кадр после отказа', [null, 'online']);
+  resync();
+  await refuse();
+  see('P9', 'отказ без обрыва состояние не трогает', [null, 'online']);
+  emit({ type: 'ws_lost' });
+  resync();
+  await refuse();
+  see('P9', 'отказ после обрыва', [null, null]);
+
+  resync();
+  await answer(users([5, 'online']));
+  resync();
+  scoped.resetUserScoped();
+  see('P10', 'смена пользователя', [null, null]);
+  await answer(users([5, 'online']));
+  see('P10', 'ответ прежнему пользователю', [null, null]);
+  const second = p.startChatPresence();
+  await answer(users([5, 'online']));
+  second();
+  second();
+  frame(6, 'away');
+  see('P10', 'повторная остановка не снимает чужую подписку', ['online', 'away']);
+  stop();
+  see('P10', 'остановка очищает', [null, null]);
+  frame(5, 'online');
+  see('P10', 'после остановки', [null, null]);
 }
 
 const MUTANTS = [
@@ -188,6 +307,46 @@ const MUTANTS = [
     from: 'id={row.userId} size={32}',
     to: 'id={row.userId} size={32} presence={false}',
     expect: 'P5',
+  },
+  {
+    name: 'снимок затирает кадры, пришедшие пока он был в пути',
+    file: STORE,
+    from: 'for (const f of pending) apply(next, f);',
+    to: '',
+    expect: 'P7',
+  },
+  {
+    name: 'буфер накатывается под снимок',
+    file: STORE,
+    edits: [
+      ['for (const f of pending) apply(next, f);', ''],
+      [
+        'for (const u of users ?? []) {',
+        'for (const f of pending) apply(next, f);\n  for (const u of users ?? []) {',
+      ],
+    ],
+    expect: 'P7',
+  },
+  {
+    name: 'кружки скрываются сразу при обрыве',
+    file: STORE,
+    from: 'export const PRESENCE_LOST_GRACE_MS = 30_000;',
+    to: 'export const PRESENCE_LOST_GRACE_MS = 0;',
+    expect: 'P8',
+  },
+  {
+    name: 'ресинк не отменяет таймер обрыва',
+    file: STORE,
+    from: 'function onResync(): void {\n  cancelLost();',
+    to: 'function onResync(): void {',
+    expect: 'P8',
+  },
+  {
+    name: 'ответ прежнего пользователя применяется',
+    file: STORE,
+    from: 'if (mine !== token) return;',
+    to: '',
+    expect: 'P10',
   },
 ];
 

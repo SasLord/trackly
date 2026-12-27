@@ -8,6 +8,8 @@
 //   [T2] typingLine: личная и комната, склонение, «и ещё N», пусто - null (D-19, D-20);
 //   [T3] parseImFrame: im_presence, im_typing, ws_lost; битые поля;
 //   [T4] кадры набора, присутствия и обрыва не перечитывают список бесед и пометки упоминаний.
+//   [T5] стор набора: TTL 6 с от последнего кадра (не раньше), stop сразу, порядок по началу;
+//   [T6] стор набора: ws_lost и ресинк гасят всё; смена пользователя и остановка очищают.
 // Ограничение: рантайм WebView не проверяется (UNVERIFIED до живой проверки).
 //
 // Usage: node scripts/check-chat-typing.mjs [--selftest]
@@ -15,11 +17,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { gateMain, installHarness, pkgUrl, UI } from './_rune-harness.mjs';
+import { installFakeClock } from './_fake-clock.mjs';
 
 const TAG = '[check-chat-typing]';
 const CHAT = '../../packages/chat/src';
 const LINE = `${CHAT}/policies/typingLine.ts`;
 const RT = `${CHAT}/stores/realtime.svelte.ts`;
+const TYPING = `${CHAT}/stores/typing.svelte.ts`;
 const CONVS = `${CHAT}/stores/conversations.svelte.ts`;
 const NOTICE = `${CHAT}/stores/mentionNotice.svelte.ts`;
 
@@ -83,6 +87,58 @@ async function runCases(overrides) {
   unwatch();
   stop();
 
+  // ---- приём набора ----
+  const clock = installFakeClock();
+  const scoped = await import(pkgUrl('kit', 'stores/userScoped.svelte.ts'));
+  const ty = await import(pkgUrl('chat', 'stores/typing.svelte.ts'));
+  const ids = (c = 7) => ty.typingEntries(c).map((e) => e.userId);
+  const sig = (userId, state = 'typing', conversationId = 7) =>
+    emit({ type: 'im_typing', conversationId, userId, userName: 'Иванов И.И.', state });
+
+  const stopTyping = ty.startChatTyping();
+  sig(2);
+  await clock.advance(5999);
+  eq('T5', 'за 1 мс до TTL', ids(), [2]);
+  await clock.advance(1);
+  eq('T5', 'на 6 с', ids(), []);
+  sig(2);
+  await clock.advance(4000);
+  sig(2);
+  await clock.advance(5999);
+  eq('T5', 'TTL считается от последнего кадра', ids(), [2]);
+  sig(2, 'stop');
+  eq('T5', 'stop гасит сразу', ids(), []);
+  sig(2);
+  sig(3);
+  sig(4);
+  sig(2, 'sticker');
+  eq('T5', 'повтор не меняет позицию', ids(), [2, 3, 4]);
+  eq('T5', 'повтор меняет состояние', ty.typingEntries(7)[0]?.state, 'sticker');
+  sig(3, 'stop');
+  eq('T5', 'порядок после ухода среднего', ids(), [2, 4]);
+  sig(3);
+  eq('T5', 'вернувшийся встаёт в конец', ids(), [2, 4, 3]);
+  sig(5, 'typing', 8);
+  eq('T5', 'беседы не смешиваются', [ids(7), ids(8)], [[2, 4, 3], [5]]);
+
+  emit({ type: 'ws_lost' });
+  eq('T6', 'ws_lost', [ids(7), ids(8)], [[], []]);
+  sig(2);
+  for (const h of [...H.resync]) h();
+  eq('T6', 'ресинк', ids(), []);
+  sig(2);
+  scoped.resetUserScoped();
+  eq('T6', 'смена пользователя', ids(), []);
+  const stopSecond = ty.startChatTyping();
+  stopSecond();
+  stopSecond();
+  sig(2);
+  eq('T6', 'повторная остановка не снимает чужую подписку', ids(), [2]);
+  stopTyping();
+  eq('T6', 'остановка очищает', ids(), []);
+  sig(2);
+  eq('T6', 'после остановки кадры не принимаются', ids(), []);
+
   return bad;
 }
 
@@ -135,6 +191,41 @@ const MUTANTS = [
     from: "if (frame.type !== 'im_state_changed') return;",
     to: "if (frame.type !== 'im_state_changed') {\n    scheduleRefresh();\n    return;\n  }",
     expect: 'T4',
+  },
+  {
+    name: 'без TTL',
+    file: TYPING,
+    from: 'timers.set(key, setTimeout(() => remove(conversationId, userId), TYPING_TTL_MS));',
+    to: '',
+    expect: 'T5',
+  },
+  {
+    name: 'TTL 5 с вместо 6',
+    file: TYPING,
+    from: 'export const TYPING_TTL_MS = 6000;',
+    to: 'export const TYPING_TTL_MS = 5000;',
+    expect: 'T5',
+  },
+  {
+    name: 'повтор переставляет в конец',
+    file: TYPING,
+    from: 'i < 0 ? [...list, entry] : list.with(i, entry)',
+    to: '[...list.filter((e) => e.userId !== userId), entry]',
+    expect: 'T5',
+  },
+  {
+    name: 'набор переживает обрыв',
+    file: TYPING,
+    from: "if (frame.type === 'ws_lost') clearAll();",
+    to: '',
+    expect: 'T6',
+  },
+  {
+    name: 'набор переживает смену пользователя',
+    file: TYPING,
+    from: 'registerUserScopedReset(clearAll);',
+    to: '',
+    expect: 'T6',
   },
 ];
 
