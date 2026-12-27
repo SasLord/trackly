@@ -25,6 +25,8 @@ mod attachments_move_db;
 mod attachments_service;
 #[path = "../attachments_unavailable_root.rs"]
 mod attachments_unavailable_root;
+#[path = "../avatar_media.rs"]
+mod avatar_media;
 #[path = "../backup_service.rs"]
 mod backup_service;
 #[path = "../chatmod_attachments.rs"]

@@ -60,6 +60,80 @@ pub fn jpeg_with_orientation(w: u32, h: u32, orientation: u16) -> Vec<u8> {
     out.extend_from_slice(&base[2..]); // skip original SOI
     out
 }
+
+/// Upright corner colours of [`corners`]: top-left, top-right, bottom-right,
+/// bottom-left.
+pub const CORNERS: [[u8; 3]; 4] = [[220, 30, 30], [30, 180, 30], [30, 30, 220], [230, 210, 30]];
+
+/// Four quadrants of different colours; use it with `w != h`.
+pub fn corners(w: u32, h: u32) -> image::DynamicImage {
+    image::DynamicImage::ImageRgb8(RgbImage::from_fn(w, h, |x, y| {
+        Rgb(match (x < w / 2, y < h / 2) {
+            (true, true) => CORNERS[0],
+            (false, true) => CORNERS[1],
+            (false, false) => CORNERS[2],
+            (true, false) => CORNERS[3],
+        })
+    }))
+}
+
+/// Camera model written into [`exif_with_gps`].
+pub const EXIF_CAMERA: &[u8] = b"TestCam\0";
+
+/// Big-endian TIFF block: camera model, orientation and a GPS position (0, 0).
+pub fn exif_with_gps(orientation: u16) -> Vec<u8> {
+    fn entry(out: &mut Vec<u8>, tag: u16, format: u16, count: u32, value: [u8; 4]) {
+        out.extend_from_slice(&tag.to_be_bytes());
+        out.extend_from_slice(&format.to_be_bytes());
+        out.extend_from_slice(&count.to_be_bytes());
+        out.extend_from_slice(&value);
+    }
+    // IFD0 at 8 (3 entries, 42 bytes), camera at 50, GPS IFD at 58
+    // (4 entries, 54 bytes), rationals at 112.
+    let mut t = b"MM\0\x2A\0\0\0\x08".to_vec();
+    t.extend_from_slice(&3u16.to_be_bytes());
+    entry(&mut t, 0x0110, 2, EXIF_CAMERA.len() as u32, [0, 0, 0, 50]);
+    let o = orientation.to_be_bytes();
+    entry(&mut t, 0x0112, 3, 1, [o[0], o[1], 0, 0]);
+    entry(&mut t, 0x8825, 4, 1, [0, 0, 0, 58]);
+    t.extend_from_slice(&[0; 4]);
+    t.extend_from_slice(EXIF_CAMERA);
+    t.extend_from_slice(&4u16.to_be_bytes());
+    entry(&mut t, 1, 2, 2, [b'N', 0, 0, 0]);
+    entry(&mut t, 2, 5, 3, [0, 0, 0, 112]);
+    entry(&mut t, 3, 2, 2, [b'E', 0, 0, 0]);
+    entry(&mut t, 4, 5, 3, [0, 0, 0, 112]);
+    t.extend_from_slice(&[0; 4]);
+    for _ in 0..3 {
+        t.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 1]);
+    }
+    t
+}
+
+/// [`corners`] as a JPEG with orientation and GPS in APP1.
+pub fn corners_jpeg(w: u32, h: u32, orientation: u16) -> Vec<u8> {
+    let base = encode(corners(w, h), ImageFormat::Jpeg);
+    let mut seg = b"Exif\0\0".to_vec();
+    seg.extend_from_slice(&exif_with_gps(orientation));
+    let mut out = vec![0xFF, 0xD8, 0xFF, 0xE1];
+    out.extend_from_slice(&((seg.len() + 2) as u16).to_be_bytes());
+    out.extend_from_slice(&seg);
+    out.extend_from_slice(&base[2..]);
+    out
+}
+
+/// [`corners`] as a WebP with the given raw EXIF chunk.
+pub fn corners_webp(w: u32, h: u32, exif: Vec<u8>) -> Vec<u8> {
+    use image::ImageEncoder;
+    let mut out = Cursor::new(Vec::new());
+    let mut encoder = image::codecs::webp::WebPEncoder::new_lossless(&mut out);
+    encoder.set_exif_metadata(exif).expect("webp exif");
+    corners(w, h)
+        .write_with_encoder(encoder)
+        .expect("encode fixture");
+    out.into_inner()
+}
+
 pub fn tiny_gif() -> Vec<u8> {
     encode(rgb(8, 8), ImageFormat::Gif)
 }
@@ -80,6 +154,18 @@ fn crc32(data: &[u8]) -> u32 {
         }
     }
     !crc
+}
+
+/// Like [`png_claiming`], but with an empty IDAT: the decoder gets as far as
+/// reporting the size, so the limits (not the missing data) reject the file.
+pub fn png_claiming_with_data(w: u32, h: u32) -> Vec<u8> {
+    let mut out = png_claiming(w, h);
+    let iend = out.len() - 12;
+    let mut idat = 0u32.to_be_bytes().to_vec();
+    idat.extend_from_slice(b"IDAT");
+    idat.extend_from_slice(&crc32(b"IDAT").to_be_bytes());
+    out.splice(iend..iend, idat);
+    out
 }
 
 /// Header-only PNG that claims `w` x `h` pixels (IHDR + IEND, no pixel data).
