@@ -83,6 +83,8 @@ mod im_foreign;
 mod im_history;
 #[path = "../im_kinds_migration.rs"]
 mod im_kinds_migration;
+#[path = "../im_mention_absent_migration.rs"]
+mod im_mention_absent_migration;
 #[path = "../im_mention_unread_migration.rs"]
 mod im_mention_unread_migration;
 #[path = "../im_message_ops.rs"]
