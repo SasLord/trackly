@@ -746,8 +746,10 @@ fn mention_targets(mentions: &[im_doc::Mention]) -> Vec<i64> {
 }
 
 /// Проверка упоминаний и подпись из `users` в транзакции писателя: «@все» только
-/// создателю беседы и администратору, упомянутый - действующий участник; подпись
-/// не доверяется клиенту (WR-04, D-17), документ перевалидируется. Используют send и edit.
+/// создателю беседы и администратору; подпись не доверяется клиенту (WR-04, D-17),
+/// документ перевалидируется. Упомянутый, которого сейчас нет в беседе, не причина
+/// отказа (G2): он возвращается третьим значением, доставлять ему упоминание нельзя.
+/// Неизвестный id - отказ. Используют send и edit.
 #[allow(clippy::too_many_arguments)]
 fn resolve_mentions_on(
     conn: &rusqlite::Connection,
@@ -758,10 +760,11 @@ fn resolve_mentions_on(
     mentions: &[im_doc::Mention],
     pre_body_json: String,
     pre_body: String,
-) -> Result<(String, String), AppError> {
+) -> Result<(String, String, Vec<i64>), AppError> {
     if !mentions.is_empty() && !conv.kind.allows_mentions() {
         return Err(validation("doc", "в этой беседе упоминания недоступны"));
     }
+    let mut absent = Vec::new();
     for m in mentions {
         match m.kind {
             MentionKind::All => {
@@ -770,25 +773,29 @@ fn resolve_mentions_on(
                 }
             }
             MentionKind::User(uid) => {
-                let ok = match conv.kind {
-                    // Состав вычисляется: упомянуть можно любого годного, вышедшего тоже
-                    // (выход - личное состояние; повода и сигнала он не получит).
-                    ConversationKind::Everyone => im_access::is_eligible_user_on(conn, uid)?,
-                    ConversationKind::Dialog
-                    | ConversationKind::Room
-                    | ConversationKind::Request
-                    | ConversationKind::Announcement => repo
-                        .member_row_on(conn, conv.id, uid)?
-                        .is_some_and(|mm| mm.left_at_utc.is_none()),
+                let row = repo.member_row_on(conn, conv.id, uid)?;
+                let present = match conv.kind {
+                    // Состав вычисляется: годный без строки состояния тоже в комнате,
+                    // выход - это `hidden_at_utc`.
+                    ConversationKind::Everyone => {
+                        im_access::is_eligible_user_on(conn, uid)?
+                            && row.is_none_or(|mm| mm.hidden_at_utc.is_none())
+                    }
+                    ConversationKind::Dialog | ConversationKind::Room => {
+                        row.is_some_and(|mm| mm.left_at_utc.is_none())
+                    }
+                    ConversationKind::Request | ConversationKind::Announcement => {
+                        im_access::access_on(conn, conv.id, uid)?.is_some()
+                    }
                 };
-                if !ok {
-                    return Err(validation("doc", "упомянут не участник беседы"));
+                if !present {
+                    absent.push(uid);
                 }
             }
         }
     }
     if mentions.is_empty() {
-        return Ok((pre_body_json, pre_body));
+        return Ok((pre_body_json, pre_body, absent));
     }
     let ids: Vec<i64> = mentions
         .iter()
@@ -815,12 +822,15 @@ fn resolve_mentions_on(
             names.insert(id, name);
         }
     }
+    if ids.iter().any(|id| !names.contains_key(id)) {
+        return Err(validation("doc", "упомянут неизвестный пользователь"));
+    }
     let relabeled =
         relabel_mentions(&pre_body_json, &|id| names.get(&id).cloned()).map_err(|e| {
             tracing::debug!(code = e.code, "im: подпись упоминания");
             validation("doc", &e.message)
         })?;
-    Ok((relabeled.canonical_json, relabeled.plain_text))
+    Ok((relabeled.canonical_json, relabeled.plain_text, absent))
 }
 
 /// Собеседник `user_id` в диалоге; у остальных видов беседы собеседника нет.
@@ -994,7 +1004,7 @@ impl ImService {
                         return Err(validation("replyToId", "сообщение не найдено в беседе"));
                     }
                 }
-                let (body_json, body) = resolve_mentions_on(
+                let (body_json, body, absent) = resolve_mentions_on(
                     &tx,
                     &repo,
                     &access.conv,
@@ -1038,15 +1048,11 @@ impl ImService {
                     repo.set_reply_to_on(&tx, id, rid)?;
                 }
                 // Упоминания пишутся в той же транзакции, что и сообщение (ALR-05).
-                im_ops::mentions_replace_on(
-                    &tx,
-                    id,
-                    conversation_id,
-                    seq,
-                    seq,
-                    &mention_targets(&mentions),
-                    now,
-                )?;
+                // G2: отсутствующим не доставляются, но запоминаются.
+                let mut targets = mention_targets(&mentions);
+                targets.retain(|uid| !absent.contains(uid));
+                im_ops::mentions_replace_on(&tx, id, conversation_id, seq, seq, &targets, now)?;
+                im_ops::mention_absent_replace_on(&tx, id, conversation_id, &absent)?;
                 // WR-03/D-03: каждый attachmentId привязывается к живому файлу черновика
                 // этого автора в этой беседе; иначе откат всей отправки.
                 for aid in &attachment_ids {
@@ -1159,7 +1165,7 @@ impl ImService {
                     conversation_id,
                 )?;
                 require_can_write(&access)?;
-                let (body_json, body) = resolve_mentions_on(
+                let (body_json, body, mut absent) = resolve_mentions_on(
                     &tx,
                     &repo,
                     &access.conv,
@@ -1181,6 +1187,12 @@ impl ImService {
                     now,
                 )?;
                 if outcome.changed {
+                    // G2: доставленное до выхода адресата остаётся доставленным.
+                    let delivered = im_ops::mention_user_ids_on(&tx, message_id)?;
+                    absent.retain(|uid| !delivered.contains(uid));
+                    let mut targets = mention_targets(&mentions);
+                    targets.retain(|uid| !absent.contains(uid));
+                    im_ops::mention_absent_replace_on(&tx, message_id, conversation_id, &absent)?;
                     // D-05/A8: новое упоминание получает rev правки, снятое исчезает.
                     let added = im_ops::mentions_replace_on(
                         &tx,
@@ -1188,7 +1200,7 @@ impl ImService {
                         conversation_id,
                         outcome.row.seq,
                         outcome.row.rev,
-                        &mention_targets(&mentions),
+                        &targets,
                         now,
                     )?;
                     // R-WR-04: упоминание прочитанного сообщения, добавленное правкой.

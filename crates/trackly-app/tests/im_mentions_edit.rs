@@ -276,6 +276,24 @@ async fn targets(w: &W, table: &'static str, message_id: i64) -> Vec<i64> {
         .unwrap()
 }
 
+async fn attention(w: &W, who: i64, id: i64) -> Option<String> {
+    w.ctx
+        .im
+        .history(
+            &ident(who, Role::Employee),
+            &ImHistoryRequestDto {
+                conversation_id: w.conv,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .messages
+        .into_iter()
+        .find(|m| m.id == id)
+        .and_then(|m| m.attention)
+}
+
 async fn remove(w: &W, who: i64) {
     w.ctx
         .im
@@ -324,6 +342,7 @@ async fn edit_keeps_mention_delivered_before_exit() {
     edit(&w, m.id, "правка после выхода", Some((w.b, "x"))).await;
     assert_eq!(targets(&w, "im_mentions", m.id).await, vec![w.b]);
     assert!(targets(&w, "im_mention_absent", m.id).await.is_empty());
+    // Счётчик после повторного добавления обнуляет курсор; повод на сообщении остаётся.
     add_back(&w, w.b).await;
-    assert_eq!(summary(&w, w.b).await.unread_mention_count, 1);
+    assert_eq!(attention(&w, w.b, m.id).await.as_deref(), Some("mention"));
 }
