@@ -26,6 +26,8 @@
   "im_member_remove",
   "im_members_add",
   "im_members_list",
+  "im_mention_notice_hide",
+  "im_mention_notices",
   "im_mentions_seen",
   "im_message_info",
   "im_message_pin",

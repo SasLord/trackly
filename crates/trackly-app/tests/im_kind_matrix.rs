@@ -46,6 +46,8 @@ enum Op {
     Hide,
     ReactionsSeen,
     MentionsSeen,
+    MentionNotices,
+    MentionNoticeHide,
     DraftPut,
     DraftList,
     ReactionsUnread,
@@ -97,6 +99,8 @@ const STATE_OPS: &[Op] = &[
     Op::Hide,
     Op::ReactionsSeen,
     Op::MentionsSeen,
+    Op::MentionNotices,
+    Op::MentionNoticeHide,
     Op::DraftPut,
     Op::DraftList,
     Op::ReactionsUnread,
@@ -152,6 +156,8 @@ fn route(op: Op) -> &'static str {
         Op::Hide => "im_hide",
         Op::ReactionsSeen => "im_reactions_seen",
         Op::MentionsSeen => "im_mentions_seen",
+        Op::MentionNotices => "im_mention_notices",
+        Op::MentionNoticeHide => "im_mention_notice_hide",
         Op::DraftPut => "im_draft_put",
         Op::DraftList => "im_draft_list",
         Op::ReactionsUnread => "im_reactions_unread",
@@ -255,6 +261,8 @@ fn everyone_cell(op: Op) -> Out {
         | Op::Pin
         | Op::ReactionsSeen
         | Op::MentionsSeen
+        | Op::MentionNotices
+        | Op::MentionNoticeHide
         | Op::DraftPut
         | Op::MembersList
         | Op::Leave
@@ -308,6 +316,8 @@ fn dialog_cell(op: Op) -> Out {
         | Op::Hide
         | Op::ReactionsSeen
         | Op::MentionsSeen
+        | Op::MentionNotices
+        | Op::MentionNoticeHide
         | Op::DraftPut
         | Op::MembersList => Out::Ok,
         // «@все» - только Автор комнаты и администратор.
@@ -350,6 +360,8 @@ fn room_cell(op: Op) -> Out {
         | Op::Hide
         | Op::ReactionsSeen
         | Op::MentionsSeen
+        | Op::MentionNotices
+        | Op::MentionNoticeHide
         | Op::DraftPut
         | Op::MembersList
         | Op::MembersAdd
@@ -389,6 +401,8 @@ fn request_cell(op: Op) -> Out {
         | Op::Mute
         | Op::ReactionsSeen
         | Op::MentionsSeen
+        | Op::MentionNotices
+        | Op::MentionNoticeHide
         | Op::DraftPut => Out::Ok,
         Op::Return => Out::NotFound,
         Op::DraftList => Out::Present,
@@ -444,6 +458,8 @@ fn announcement_cell(op: Op) -> Out {
         | Op::Hide
         | Op::ReactionsSeen
         | Op::MentionsSeen
+        | Op::MentionNotices
+        | Op::MentionNoticeHide
         | Op::DraftPut
         | Op::MembersList
         | Op::MembersAdd
@@ -497,6 +513,8 @@ fn outsider_cell(op: Op) -> Out {
         | Op::Hide
         | Op::ReactionsSeen
         | Op::MentionsSeen
+        | Op::MentionNotices
+        | Op::MentionNoticeHide
         | Op::DraftPut
         | Op::MembersList
         | Op::MembersAdd
@@ -787,6 +805,8 @@ fn classify(op: Op, conv: i64, peer: i64, st: StatusCode, body: &Value) -> Out {
         | Op::Hide
         | Op::ReactionsSeen
         | Op::MentionsSeen
+        | Op::MentionNotices
+        | Op::MentionNoticeHide
         | Op::DraftPut
         | Op::MembersAdd
         | Op::MemberRemove
@@ -964,6 +984,7 @@ async fn cell(
         | Op::MembersList
         | Op::Hide
         | Op::MentionsSeen
+        | Op::MentionNotices
         | Op::ModConversationOpen
         | Op::ModHistory
         | Op::ModRoomArchive
@@ -973,6 +994,7 @@ async fn cell(
         Op::MessageInfo
         | Op::Delete
         | Op::MessagePin
+        | Op::MentionNoticeHide
         | Op::ModMessageInfo
         | Op::ModRevisions
         | Op::ModMessageDelete
