@@ -35,7 +35,7 @@ use super::avatar_media::{
 };
 use super::avatar_store::{AvatarKind, AvatarStore};
 use crate::dto::avatar::{
-    AvatarCropDto, AvatarHeicDto, AvatarItemDto, AvatarSaveDto, AvatarSnapshotDto,
+    AvatarCropDto, AvatarHeicDto, AvatarItemDto, AvatarNoticeDto, AvatarSaveDto, AvatarSnapshotDto,
 };
 use crate::dto::printer::WsEvent;
 
@@ -75,7 +75,8 @@ fn authorize_source(caller: &Identity, target: Option<i64>) -> Result<i64, AppEr
     Ok(target)
 }
 
-fn change_allowed_on(conn: &Connection) -> Result<bool, AppError> {
+/// D-05: можно ли пользователям менять своё фото.
+pub(crate) fn change_allowed_on(conn: &Connection) -> Result<bool, AppError> {
     let value: Option<String> = conn
         .query_row(
             "SELECT value FROM app_settings WHERE key = ?1",
@@ -497,6 +498,25 @@ impl AvatarService {
             })
         })
         .await
+    }
+
+    /// Забирает уведомление о действии Администратора (D-20, D-21): второй вызов
+    /// с любого устройства получит `None`. Запрет D-05 его не закрывает.
+    pub async fn notice_take(&self, caller: &Identity) -> Result<AvatarNoticeDto, AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Ok(AvatarNoticeDto { kind: None });
+        };
+        let repo = self.repo.clone();
+        let kind = self
+            .writer
+            .execute(move |conn| {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                let kind = repo.take_notice_on(&tx, user_id)?;
+                tx.commit().map_err(map_rusqlite)?;
+                Ok(kind)
+            })
+            .await?;
+        Ok(AvatarNoticeDto { kind })
     }
 
     /// Переводит HEIC в JPEG для окна кадрирования; на сервере ничего не остаётся.

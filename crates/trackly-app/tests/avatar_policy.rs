@@ -5,7 +5,11 @@ mod avatar_support;
 use avatar_support as fx;
 use trackly_app::context::AppCtx;
 use trackly_app::dto::avatar::AvatarSaveDto;
+use trackly_app::dto::printer::WsEvent;
 use trackly_app::services::avatar_store::AvatarKind;
+use trackly_app::tauri_cmds::settings_org::{
+    build_settings_get_avatars, build_settings_set_avatars,
+};
 use trackly_core::auth::{Identity, Role};
 use trackly_core::error::AppError;
 
@@ -291,4 +295,55 @@ async fn conversion_follows_the_ban_and_stores_nothing() {
     let admin = svc.heic_convert(&desktop, fx::photo()).await.unwrap();
     assert_eq!(admin.reject_code, None);
     assert!(fx::files(&env.ctx).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn switch_is_admin_only_and_announced_once() {
+    let env = env().await;
+    let ctx = &env.ctx;
+    let mut rx = ctx.ws_broadcast.subscribe();
+    let mut announced = || {
+        let mut n = 0;
+        while let Ok(e) = rx.try_recv() {
+            n += usize::from(matches!(e, WsEvent::AvatarPolicyChanged {}));
+        }
+        n
+    };
+    let allowed = || async {
+        let dto = build_settings_get_avatars(ctx, &env.admin).await.unwrap();
+        dto.user_change_allowed
+    };
+    let can_change = || async {
+        ctx.avatars
+            .snapshot(&env.employee)
+            .await
+            .unwrap()
+            .can_change
+    };
+
+    // Строки в app_settings нет.
+    assert!(allowed().await && can_change().await);
+    build_settings_set_avatars(ctx, &env.admin, true)
+        .await
+        .unwrap();
+    assert_eq!(announced(), 0, "значение не изменилось");
+
+    for who in [&env.manager, &env.employee] {
+        let set = build_settings_set_avatars(ctx, who, false).await;
+        assert!(matches!(set, Err(AppError::Forbidden)), "{set:?}");
+        let get = build_settings_get_avatars(ctx, who).await;
+        assert!(matches!(get, Err(AppError::Forbidden)), "{get:?}");
+    }
+    assert!(allowed().await);
+    assert_eq!(announced(), 0);
+
+    for value in [false, true] {
+        for expected in [1, 0] {
+            build_settings_set_avatars(ctx, &env.admin, value)
+                .await
+                .unwrap();
+            assert_eq!(announced(), expected, "{value}");
+            assert_eq!((allowed().await, can_change().await), (value, value));
+        }
+    }
 }

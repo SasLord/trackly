@@ -1,7 +1,7 @@
 //! Гейт порядка `AvatarService` (55.3-06, D-16, D-18). Проверка позиционная:
 //! счёт вызовов порядка не видит.
 //!
-//! * инвентарь: `writer.execute(` есть ровно в функциях [`OWNERS`];
+//! * инвентарь: `writer.execute(` есть ровно в функциях [`OWNERS`] и [`SILENT`];
 //! * новые файлы пишутся ДО транзакции, и запись дождались;
 //! * стирание и событие стоят ПОСЛЕ `writer.execute(..).await`;
 //! * запись, стирание и отправка есть только в своих функциях, а
@@ -17,6 +17,12 @@ const SERVICE: &str = "src/services/avatar_service.rs";
 
 /// Владелец `writer.execute(` и пишет ли он новые файлы.
 const OWNERS: &[(&str, bool)] = &[("store_photo", true), ("delete", false)];
+
+/// Писатели, которые фото не меняют: ни файлов, ни события.
+const SILENT: &[(&str, &str)] = &[(
+    "notice_take",
+    "снимает непоказанное уведомление владельца: фото и rev прежние, рассылать нечего",
+)];
 
 const WRITE: &str = "store.write(";
 const ERASE: &str = "erase_files(";
@@ -46,6 +52,17 @@ fn check(src: &str) -> Vec<String> {
         let owner = OWNERS.iter().find(|(n, _)| *n == f.name);
         let writes = positions(&p, f, WRITE);
         let ranges = writer_call_ranges(&p, f);
+        if SILENT.iter().any(|(n, _)| *n == f.name) {
+            if ranges.len() != 1 {
+                v.push(format!("`{}`: ожидался один writer.execute", f.name));
+            }
+            for needle in [WRITE, ERASE, NOTIFY] {
+                if !positions(&p, f, needle).is_empty() {
+                    v.push(format!("`{}`: лишний {needle}", f.name));
+                }
+            }
+            continue;
+        }
         let Some((name, stores)) = owner else {
             if !ranges.is_empty() {
                 v.push(format!("инвентарь: writer.execute в `{}`", f.name));
@@ -87,7 +104,8 @@ fn check(src: &str) -> Vec<String> {
             }
         }
     }
-    for (name, _) in OWNERS {
+    let owners = OWNERS.iter().map(|(n, _)| n);
+    for name in owners.chain(SILENT.iter().map(|(n, _)| n)) {
         if !fns.iter().any(|f| f.name == *name) {
             v.push(format!("инвентарь: нет функции `{name}`"));
         }
@@ -195,6 +213,17 @@ fn mutation_files_written_after_the_transaction_is_red() {
 fn mutation_dropped_event_is_red() {
     let m = mutate(&service(), EVENT, "");
     assert_red(&m, "`store_photo`: нет notify_changed(");
+}
+
+#[test]
+fn mutation_event_from_notice_take_is_red() {
+    let anchor = "Ok(AvatarNoticeDto { kind })";
+    let m = mutate(
+        &service(),
+        anchor,
+        &format!("self.notify_changed(user_id, 0, None);\n{anchor}"),
+    );
+    assert_red(&m, "`notice_take`: лишний notify_changed(");
 }
 
 #[test]

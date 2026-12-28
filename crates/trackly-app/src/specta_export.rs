@@ -233,6 +233,8 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::tauri_cmds::settings_org::settings_set_low_stock_threshold,
         crate::tauri_cmds::settings_org::settings_get_low_stock_basis,
         crate::tauri_cmds::settings_org::settings_set_low_stock_basis,
+        crate::tauri_cmds::settings_org::settings_get_avatars,
+        crate::tauri_cmds::settings_org::settings_set_avatars,
         crate::tauri_cmds::settings_org::settings_get_place_path_defaults,
         crate::tauri_cmds::settings_org::settings_set_place_path_defaults,
         crate::tauri_cmds::settings_org::settings_get_backup_config,

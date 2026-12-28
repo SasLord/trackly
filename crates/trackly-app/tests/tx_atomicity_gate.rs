@@ -760,6 +760,7 @@ const MULTI_WRITES: &[MultiWrite] = &[
     identity("tauri_cmds/settings_org.rs", "settings_save_backup_config"),
     identity("tauri_cmds/settings_org.rs", "settings_save_org_fields"),
     identity("tauri_cmds/settings_org.rs", "settings_save_org_logo"),
+    identity("tauri_cmds/settings_org.rs", "settings_set_avatars"),
     identity("tauri_cmds/settings_org.rs", "settings_set_low_stock_basis"),
     identity("tauri_cmds/settings_org.rs", "settings_set_low_stock_threshold"),
     identity("tauri_cmds/settings_org.rs", "settings_set_place_path_defaults"),

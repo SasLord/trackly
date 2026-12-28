@@ -60,3 +60,18 @@ pub struct AvatarHeicDto {
     pub reject_code: Option<String>,
     pub jpeg_base64: Option<String>,
 }
+
+/// Непоказанное действие Администратора над фото вызывающего (D-20, D-21).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AvatarNoticeDto {
+    /// `changed`, `deleted` или `None`.
+    pub kind: Option<String>,
+}
+
+/// Настройка «Пользователи меняют своё фото» (D-05).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AvatarSettingsDto {
+    pub user_change_allowed: bool,
+}

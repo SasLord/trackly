@@ -7235,6 +7235,41 @@ async fn int29_ungated_reads_role_matrix_http() {
     env.ctx.shutdown.cancel();
 }
 
+/// Phase 55.3 (D-05): запрет менять своё фото читает и меняет только Администратор.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn avatar_settings_admin_only_http() {
+    use Int29Roles::AdminOnly;
+    let env = gt_env().await;
+    int29_check_cases(
+        &env,
+        vec![
+            ("settings_get_avatars", AdminOnly, json!({})),
+            (
+                "settings_set_avatars",
+                AdminOnly,
+                json!({ "allowed": false }),
+            ),
+        ],
+    )
+    .await;
+    // Проверка ролей оставила запрет включённым: это сделал только Администратор.
+    for allowed in [false, true] {
+        let (status, _) = gt_post(
+            &env,
+            &env.admin_cookie,
+            "settings_set_avatars",
+            json!({ "allowed": allowed }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, body) =
+            gt_post(&env, &env.admin_cookie, "settings_get_avatars", json!({})).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({ "userChangeAllowed": allowed }));
+    }
+    env.ctx.shutdown.cancel();
+}
+
 // ===========================================================================
 // Quick 261121-57x (INT-29): инвентарь маршрутов роутера (ratchet).
 // Каждый маршрут `/api/v1/<имя>` из src/http/*.rs обязан либо встречаться в тексте

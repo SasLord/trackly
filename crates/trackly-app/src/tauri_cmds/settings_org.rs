@@ -10,6 +10,8 @@ use std::path::Path;
 use tauri_plugin_shell::ShellExt;
 
 use crate::context::AppCtx;
+use crate::dto::avatar::AvatarSettingsDto;
+use crate::dto::printer::WsEvent;
 use crate::dto::reports::{
     BackupConfigPatch, OrgLogoDto, OrgPatch, OrgPathDisplayDto, OrgSettingsDto, TemplateEditorItem,
     TemplateFileStatus, TemplateStatusDto,
@@ -17,6 +19,7 @@ use crate::dto::reports::{
 use crate::pdf::html_templates::{
     read_template_if_present, resolve_templates_dir, DEFAULT_HTML_TEMPLATES, KNOWN_LEGACY_DEFAULTS,
 };
+use crate::services::avatar_service::{change_allowed_on, SETTING_USER_CHANGE_ALLOWED};
 use crate::services::backup_service::{BackupConfigDto, BackupResult};
 use crate::tauri_cmds::users::resolve_tauri_identity;
 use trackly_core::auth::{authorize, Action};
@@ -343,6 +346,71 @@ pub async fn build_settings_set_low_stock_basis(
             .map_err(map_rusqlite)
         })
         .await
+}
+
+// ---------------------------------------------------------------------------
+// build_* helpers — Avatars (Phase 55.3, D-05)
+// ---------------------------------------------------------------------------
+
+pub async fn build_settings_get_avatars(
+    ctx: &AppCtx,
+    caller: &trackly_core::auth::Identity,
+) -> Result<AvatarSettingsDto, AppError> {
+    authorize(caller, &Action::ManageSettings)?;
+    let readers = ctx.readers.clone();
+    let user_change_allowed =
+        tokio::task::spawn_blocking(move || change_allowed_on(&readers.acquire()))
+            .await
+            .map_err(|e| AppError::Internal {
+                source_chain: format!("spawn_blocking get_avatars: {e}"),
+            })??;
+    Ok(AvatarSettingsDto {
+        user_change_allowed,
+    })
+}
+
+/// Рассылает `AvatarPolicyChanged` после коммита и только если значение стало
+/// другим. Отдельная задача: разрыв соединения не должен съесть событие.
+pub async fn build_settings_set_avatars(
+    ctx: &AppCtx,
+    caller: &trackly_core::auth::Identity,
+    allowed: bool,
+) -> Result<(), AppError> {
+    authorize(caller, &Action::ManageSettings)?;
+    let now = ctx.clock.unix_seconds();
+    let writer = ctx.writer.clone();
+    let ws = ctx.ws_broadcast.clone();
+    tokio::spawn(async move {
+        let changed = writer
+            .execute(move |conn| {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                if change_allowed_on(&tx)? == allowed {
+                    return Ok(false);
+                }
+                tx.execute(
+                    "INSERT INTO app_settings (key, value, created_at_utc, updated_at_utc) \
+                     VALUES (?1, ?2, ?3, ?3) \
+                     ON CONFLICT(key) DO UPDATE SET value = ?2, updated_at_utc = ?3",
+                    rusqlite::params![
+                        SETTING_USER_CHANGE_ALLOWED,
+                        if allowed { "1" } else { "0" },
+                        now
+                    ],
+                )
+                .map_err(map_rusqlite)?;
+                tx.commit().map_err(map_rusqlite)?;
+                Ok(true)
+            })
+            .await?;
+        if changed {
+            let _ = ws.send(WsEvent::AvatarPolicyChanged {});
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| AppError::Internal {
+        source_chain: format!("set_avatars task: {e}"),
+    })?
 }
 
 // ---------------------------------------------------------------------------
@@ -762,6 +830,25 @@ pub async fn settings_set_low_stock_basis(
 ) -> Result<(), AppError> {
     let caller = resolve_tauri_identity(state.inner()).await?;
     build_settings_set_low_stock_basis(state.inner(), &caller, basis).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn settings_get_avatars(
+    state: tauri::State<'_, AppCtx>,
+) -> Result<AvatarSettingsDto, AppError> {
+    let caller = resolve_tauri_identity(state.inner()).await?;
+    build_settings_get_avatars(state.inner(), &caller).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn settings_set_avatars(
+    state: tauri::State<'_, AppCtx>,
+    allowed: bool,
+) -> Result<(), AppError> {
+    let caller = resolve_tauri_identity(state.inner()).await?;
+    build_settings_set_avatars(state.inner(), &caller, allowed).await
 }
 
 #[tauri::command]

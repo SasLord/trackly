@@ -27,6 +27,8 @@ mod attachments_service;
 mod attachments_unavailable_root;
 #[path = "../avatar_media.rs"]
 mod avatar_media;
+#[path = "../avatar_notice.rs"]
+mod avatar_notice;
 #[path = "../avatar_policy.rs"]
 mod avatar_policy;
 #[path = "../avatar_service.rs"]
