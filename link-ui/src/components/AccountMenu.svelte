@@ -1,12 +1,15 @@
 <script lang="ts">
   // UI-SPEC §6.7: блок учётной записи в шапке. Триггер - двухстрочная кнопка, меню -
   // собственная разметка на токенах --lk-* (внутри .lk-root, без kit).
+  import Avatar from '@trackly/link-design/Avatar.svelte';
   import { logout, quit } from '../lib/linkApi';
   import type { LoginMethod } from '../lib/linkState';
 
   type Connection = 'connected' | 'connecting' | 'offline';
 
   interface Props {
+    /** Не теряется в offline; null - до первого входа. */
+    userId?: number | null;
     displayName?: string | null;
     method?: LoginMethod | null;
     server: string;
@@ -17,12 +20,15 @@
     onabout?: () => void;
     /** Пункт «Настройки» (ALR-07). */
     onsettings?: () => void;
+    /** Щелчок по аватарке или имени в меню: «Настройки → Профиль» (D-02). */
+    onprofile?: () => void;
     /** Право модерации от сервера (D-25): без него пункта «Модерация» нет. */
     canModerate?: boolean;
     onmoderation?: () => void;
   }
 
   const {
+    userId = null,
     displayName = null,
     method = null,
     server,
@@ -30,11 +36,13 @@
     showQuit = false,
     onabout,
     onsettings,
+    onprofile,
     canModerate = false,
     onmoderation,
   }: Props = $props();
 
   let root = $state<HTMLDivElement | null>(null);
+  let trigger = $state<HTMLButtonElement | null>(null);
   let expanded = $state(false);
 
   const STATE_WORD: Record<Connection, string> = {
@@ -43,6 +51,9 @@
     offline: 'Нет связи',
   };
 
+  const person = $derived(
+    userId !== null && displayName !== null ? { id: userId, name: displayName } : null,
+  );
   const stateWord = $derived(STATE_WORD[connection]);
   const methodWord = $derived(
     method === 'sso' ? 'Доменный вход' : method === 'password' ? 'Вход по паролю' : null,
@@ -93,6 +104,13 @@
     onsettings?.();
   }
 
+  function doProfile() {
+    // Пункт исчезнет вместе с меню: «Настройки» вернут фокус на кнопку в шапке.
+    trigger?.focus();
+    close();
+    onprofile?.();
+  }
+
   function doAbout() {
     close();
     onabout?.();
@@ -101,35 +119,57 @@
 
 <svelte:window onmousedown={onWindowPointer} onkeydown={onKey} />
 
+{#snippet accountLines()}
+  <span class="lines">
+    <span class="menu-account-name">{line1}</span>
+    <span class="menu-account-meta">{line2} · {stateWord}</span>
+  </span>
+{/snippet}
+
 <div class="account" bind:this={root}>
   <button
     type="button"
     class="trigger"
+    bind:this={trigger}
     aria-haspopup="menu"
     aria-expanded={expanded}
     aria-label={ariaLabel}
     title={fullTitle}
     onclick={toggle}
   >
-    <span class="line1">
-      <span
-        class="dot"
-        class:dot-ok={connection === 'connected'}
-        class:dot-wait={connection === 'connecting'}
-        class:dot-off={connection === 'offline'}
-        aria-hidden="true"
-      ></span>
-      <span class="name">{line1}</span>
+    {#if person}
+      <Avatar id={person.id} name={person.name} size={32} presence={false} />
+    {:else}
+      <span class="blank small"></span>
+    {/if}
+    <span class="lines">
+      <span class="line1">
+        <span
+          class="dot"
+          class:dot-ok={connection === 'connected'}
+          class:dot-wait={connection === 'connecting'}
+          class:dot-off={connection === 'offline'}
+          aria-hidden="true"
+        ></span>
+        <span class="name">{line1}</span>
+      </span>
+      <span class="line2">{line2}</span>
     </span>
-    <span class="line2">{line2}</span>
   </button>
 
   {#if expanded}
     <div class="menu" role="menu">
-      <div class="menu-account">
-        <span class="menu-account-name">{line1}</span>
-        <span class="menu-account-meta">{line2} · {stateWord}</span>
-      </div>
+      {#if person}
+        <button type="button" role="menuitem" class="menu-account" onclick={doProfile}>
+          <Avatar id={person.id} name={person.name} size={40} presence={false} />
+          {@render accountLines()}
+        </button>
+      {:else}
+        <div class="menu-account">
+          <span class="blank"></span>
+          {@render accountLines()}
+        </div>
+      {/if}
       <hr />
       {#if canModerate}
         <button type="button" role="menuitem" onclick={doModeration}>Модерация</button>
@@ -156,15 +196,15 @@
 <style lang="scss">
   .account {
     position: relative;
-    flex: 0 1 240px;
+    flex: 0 1 280px;
     min-width: 160px;
-    max-width: 240px;
+    max-width: 280px;
   }
 
   .trigger {
     display: flex;
-    flex-direction: column;
-    align-items: flex-start;
+    align-items: center;
+    gap: var(--lk-space-2);
     width: 100%;
     min-width: 0;
     padding: var(--lk-space-1) var(--lk-space-2);
@@ -178,6 +218,27 @@
 
     &:hover {
       background: var(--lk-sunken);
+    }
+  }
+
+  .lines {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    min-width: 0;
+  }
+
+  // Имя ещё неизвестно: место аватарки занято, строка не прыгает.
+  .blank {
+    flex: none;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background: var(--lk-sunken);
+
+    &.small {
+      width: 32px;
+      height: 32px;
     }
   }
 
@@ -262,10 +323,17 @@
     }
   }
 
-  .menu-account {
+  .menu-account,
+  .menu button.menu-account {
     display: flex;
-    flex-direction: column;
+    align-items: center;
+    gap: var(--lk-space-2);
     padding: var(--lk-space-2) var(--lk-space-4);
+  }
+
+  .menu button.menu-account:focus-visible {
+    outline: none;
+    box-shadow: inset 0 0 0 2px var(--lk-focus);
   }
 
   .menu-account-name {

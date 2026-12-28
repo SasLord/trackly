@@ -56,6 +56,8 @@
 
   let aboutOpen = $state(false);
   let settingsOpen = $state(false);
+  /** Раздел, с которого открываются «Настройки»; undefined - последний открытый. */
+  let settingsSection = $state<'profile' | undefined>(undefined);
   const unlisteners: (() => void)[] = [];
   let destroyed = false;
 
@@ -199,13 +201,21 @@
           </button>
         </div>
         <AccountMenu
-          displayName={st.kind === 'connected' ? st.user.display_name : null}
+          userId={accountId}
+          displayName={accountName}
           method={st.kind === 'connected' ? st.method : null}
           server={st.server}
           connection={st.kind === 'connected' ? 'connected' : 'offline'}
           {showQuit}
           onabout={() => (aboutOpen = true)}
-          onsettings={() => (settingsOpen = true)}
+          onsettings={() => {
+            settingsSection = undefined;
+            settingsOpen = true;
+          }}
+          onprofile={() => {
+            settingsSection = 'profile';
+            settingsOpen = true;
+          }}
           {canModerate}
           onmoderation={openModeration}
         />
@@ -278,6 +288,7 @@
     open={settingsOpen && (st.kind === 'connected' || st.kind === 'offline')}
     offline={st.kind === 'offline'}
     platform={$linkStore.platform}
+    initialSection={settingsSection}
     {account}
     onClose={() => (settingsOpen = false)}
   />

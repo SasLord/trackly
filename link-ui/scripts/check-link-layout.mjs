@@ -186,6 +186,12 @@ export function check(root) {
       ),
       '[L9] App.svelte: стор фото не останавливается при выходе или смене пользователя',
     );
+    need(
+      /<AccountMenu[\s\S]*?onprofile=\{\(\) => \{\s*settingsSection = 'profile';\s*settingsOpen = true;/.test(
+        a,
+      ) && /<SettingsModal[\s\S]*?initialSection=\{settingsSection\}/.test(a),
+      '[L9] App.svelte: щелчок по аватарке не открывает «Профиль»',
+    );
   }
   const settings = read(root, 'link-ui/src/components/SettingsModal.svelte', violations, 'L9');
   if (settings !== null) {
@@ -441,6 +447,13 @@ function selftest() {
       '  onMount(() => setAvatarSource(avatarOf));\n',
     ],
     ['L9', 'link-ui/src/App.svelte', '!inShell || accountId === null', '!inShell'],
+    [
+      'L9',
+      'link-ui/src/App.svelte',
+      "          onprofile={() => {\n            settingsSection = 'profile';\n            settingsOpen = true;\n          }}\n",
+      '',
+    ],
+    ['L9', 'link-ui/src/App.svelte', '    initialSection={settingsSection}\n', ''],
     ['L9', 'link-ui/src/components/SettingsModal.svelte', '>Профиль</button', '>Фото</button'],
     [
       'L9',

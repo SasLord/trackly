@@ -61,6 +61,7 @@ const SHELL = `${CH}/ChatShell.svelte`;
 const LINK_APP = '../../link-ui/src/App.svelte';
 const SCREEN = '../src/features/chat/ChatScreen.svelte';
 const USER_AV = '../src/features/profile/UserAvatar.svelte';
+const LINK_MENU = '../../link-ui/src/components/AccountMenu.svelte';
 const LINK_PROFILE = '../../link-ui/src/components/ProfilePanel.svelte';
 
 const STUBS = {
@@ -69,7 +70,7 @@ const STUBS = {
 };
 
 /** Файлы, где выключение или условие presence разрешено; во всех прочих - запрещено. */
-const GUARDED = new Set([FWD, INFO, CARD, USER_AV, LINK_PROFILE, ROW, HEAD, GRP]);
+const GUARDED = new Set([FWD, INFO, CARD, USER_AV, LINK_MENU, LINK_PROFILE, ROW, HEAD, GRP]);
 /** Единственные места с photo=: условие «id человека известен». */
 const PHOTO = [
   [HEAD, 'photo={conversation.peerUserId != null}'],
@@ -137,6 +138,7 @@ async function runCases(overrides) {
     [INFO, 3],
     [CARD, 1],
     [USER_AV, 1],
+    [LINK_MENU, 2],
     [LINK_PROFILE, 1],
   ]) {
     const c = calls(read(rel, overrides));
@@ -526,6 +528,8 @@ const MUTANTS = [
   },
   ...[
     [LINK_PROFILE, 'size={96}'],
+    [LINK_MENU, 'size={32}'],
+    [LINK_MENU, 'size={40}'],
   ].map(([file, size]) => ({
     name: `${path.basename(file)}, ${size}: кружок у своего фото`,
     file,
