@@ -91,6 +91,16 @@ impl From<ThumbError> for AvatarReject {
     }
 }
 
+impl From<HeicError> for AvatarReject {
+    fn from(e: HeicError) -> Self {
+        match e {
+            HeicError::Unavailable => Self::HeicUnsupported,
+            HeicError::Failed => Self::HeicFailed,
+            HeicError::TooManyPixels => Self::TooManyPixels,
+        }
+    }
+}
+
 /// Вертикальный исходник без поворота пользователя.
 #[derive(Debug)]
 pub struct SourceImage {
@@ -132,10 +142,7 @@ pub fn prepare_source(bytes: &[u8], view: Option<(u32, u32)>) -> Result<SourceIm
     })?;
     let bytes = match kind.mime {
         "image/jpeg" | "image/png" | "image/webp" => Cow::Borrowed(bytes),
-        "image/heic" => Cow::Owned(heic_to_jpeg(bytes).map_err(|e| match e {
-            HeicError::Unavailable => AvatarReject::HeicUnsupported,
-            HeicError::Failed => AvatarReject::HeicFailed,
-        })?),
+        "image/heic" => Cow::Owned(heic_to_jpeg(bytes)?),
         "image/gif" => return Err(AvatarReject::Gif),
         _ => return Err(AvatarReject::TypeNotAllowed),
     };

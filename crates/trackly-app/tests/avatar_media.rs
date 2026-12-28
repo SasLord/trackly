@@ -361,3 +361,15 @@ fn view_with_swapped_sides_turns_exif_off() {
     let src = prepare_source(&fx::corners_jpeg(W, H, 3), Some((H, W))).unwrap();
     assert_upright(&src, EXIF[2], "поворот 180");
 }
+
+#[test]
+fn heic_failures_keep_their_reasons() {
+    use trackly_app::services::attachment_media::HeicError;
+    for (error, code) in [
+        (HeicError::Unavailable, "heic_unsupported"),
+        (HeicError::Failed, "heic_failed"),
+        (HeicError::TooManyPixels, "too_many_pixels"),
+    ] {
+        assert_eq!(AvatarReject::from(error).code(), code);
+    }
+}

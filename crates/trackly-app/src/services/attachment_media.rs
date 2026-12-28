@@ -389,7 +389,7 @@ pub fn make_thumbnail(src: &Path, dest: &Path) -> Result<(), ThumbError> {
 
 // -------------------------------------------------------------------- HEIC
 
-/// Both variants map to the upstream code `heic_failed` (D-24); the
+/// For attachments every variant maps to the upstream code `heic_failed` (D-24); the
 /// «сохраните как JPEG» text is UI-side copy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HeicError {
@@ -397,6 +397,21 @@ pub enum HeicError {
     Unavailable,
     /// libheif could not decode the image.
     Failed,
+    /// More pixels than the server decodes.
+    TooManyPixels,
+}
+
+/// Checked on the header, before any pixel is decoded.
+#[cfg(any(feature = "heic", test))]
+fn check_heic_size(w: u32, h: u32) -> Result<(), HeicError> {
+    const MAX_PIXELS: u64 = 100_000_000;
+    if w == 0 || h == 0 {
+        return Err(HeicError::Failed);
+    }
+    if u64::from(w) * u64::from(h) > MAX_PIXELS {
+        return Err(HeicError::TooManyPixels);
+    }
+    Ok(())
 }
 
 #[cfg(not(feature = "heic"))]
@@ -411,13 +426,10 @@ pub fn heic_to_jpeg(bytes: &[u8]) -> Result<Vec<u8>, HeicError> {
     use image::ExtendedColorType;
     use libheif_rs::{ColorSpace, HeifContext, LibHeif, RgbChroma};
 
-    const MAX_PIXELS: u64 = 100_000_000;
     let ctx = HeifContext::read_from_bytes(bytes).map_err(|_| HeicError::Failed)?;
     let handle = ctx.primary_image_handle().map_err(|_| HeicError::Failed)?;
     let (w, h) = (handle.width(), handle.height());
-    if u64::from(w) * u64::from(h) > MAX_PIXELS || w == 0 || h == 0 {
-        return Err(HeicError::Failed);
-    }
+    check_heic_size(w, h)?;
     let lib = LibHeif::new();
     let img = lib
         .decode(&handle, ColorSpace::Rgb(RgbChroma::Rgb), None)
@@ -453,6 +465,16 @@ mod tests {
 
     fn kind(b: &[u8], name: &str) -> Result<Sniffed, MediaReject> {
         sniff(b, Some(b), name)
+    }
+
+    #[test]
+    fn heic_size_has_its_own_reason() {
+        assert_eq!(check_heic_size(10_000, 10_000), Ok(()));
+        assert_eq!(
+            check_heic_size(10_001, 10_000),
+            Err(HeicError::TooManyPixels)
+        );
+        assert_eq!(check_heic_size(0, 10), Err(HeicError::Failed));
     }
 
     #[test]
