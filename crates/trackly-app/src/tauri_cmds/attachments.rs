@@ -326,6 +326,7 @@ pub async fn attachments_upload(
 #[tauri::command]
 pub async fn attachments_save(
     app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppCtx>,
     id: i64,
 ) -> Result<String, AppError> {
@@ -334,10 +335,14 @@ pub async fn attachments_save(
     let opened =
         open_for_read_or_moderation(state.inner(), &caller, ModKey::Desktop, id, ReadKind::File)
             .await?;
-    let dialog = app
-        .dialog()
-        .file()
-        .set_file_name(sanitize_file_name(&opened.original_name));
+    let name = sanitize_file_name(&opened.original_name);
+    let mut dialog = app.dialog().file().set_parent(&window).set_file_name(&name);
+    if let Some(ext) = std::path::Path::new(&name)
+        .extension()
+        .and_then(|e| e.to_str())
+    {
+        dialog = dialog.add_filter(ext.to_uppercase(), &[ext]);
+    }
     let failed = |e: String| AppError::Internal {
         source_chain: format!("attachment save: {e}"),
     };

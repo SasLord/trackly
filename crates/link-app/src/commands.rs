@@ -437,7 +437,11 @@ pub async fn link_save_file(
     let Some(s) = rt.session().await else {
         return Err(bad());
     };
-    let dialog = app.dialog().file().set_file_name(safe_file_name(&name));
+    let dialog = app
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_file_name(safe_file_name(&name));
     // Блокирующий диалог — вне главного потока и вне async-исполнителя.
     let picked = tokio::task::spawn_blocking(move || dialog.blocking_save_file())
         .await
