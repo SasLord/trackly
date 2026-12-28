@@ -206,3 +206,47 @@ async fn move_db_avatar_failure_keeps_db_path() -> anyhow::Result<()> {
     assert_eq!(config_text(&ctx), before, "конфиг не изменён");
     Ok(())
 }
+
+/// Фото заменили между копией БД и концом переноса: новая БД знает прежний ключ,
+/// и его файлы обязаны остаться.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn move_db_keeps_a_photo_replaced_midway() -> anyhow::Result<()> {
+    let dir = tempfile::TempDir::new()?;
+    let ctx = make_ctx(dir.path(), "").await?;
+    let store = ctx.avatars.store().clone();
+    let dest = dir.path().join("moved").join("avatars");
+    let new = "f".repeat(32);
+    store.write(KEY, b"src", b"large", b"small")?;
+    ctx.backup.copy_avatars_to(&dest, true).await?;
+    store.write(&new, b"src", b"large", b"small")?;
+    store.remove(KEY)?;
+    assert_eq!(ctx.backup.copy_avatars_to(&dest, false).await?, 3);
+    let names: Vec<_> = avatar_files(&dest).into_iter().map(|(n, _)| n).collect();
+    for key in [KEY, new.as_str()] {
+        assert_eq!(names.iter().filter(|n| n.starts_with(key)).count(), 3);
+    }
+    Ok(())
+}
+
+/// Порядок переноса: фото копируются до БД. Копию БД здесь останавливает каталог
+/// на месте её файла.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn move_db_copies_avatars_before_the_database() -> anyhow::Result<()> {
+    let dir = tempfile::TempDir::new()?;
+    let ctx = make_ctx(dir.path(), "").await?;
+    ctx.avatars.store().write(KEY, b"src", b"large", b"small")?;
+    let target = dir.path().join("moved");
+    std::fs::create_dir_all(target.join("trackly.db"))?;
+    let admin = Identity::trusted_admin();
+    let move_to = |p: std::path::PathBuf| {
+        build_settings_move_db(&ctx, &admin, p.to_string_lossy().to_string())
+    };
+    assert!(move_to(target.join("trackly.db")).await.is_err());
+    assert_eq!(avatar_files(&target.join("avatars")).len(), 3);
+
+    // Несуществующую папку перенос по-прежнему не создаёт.
+    let missing = dir.path().join("missing");
+    assert!(move_to(missing.join("trackly.db")).await.is_err());
+    assert!(!missing.exists());
+    Ok(())
+}

@@ -322,6 +322,20 @@ pub fn mirror_avatars(
     dest: &Path,
     live: &HashSet<String>,
 ) -> io::Result<(usize, usize)> {
+    copy_avatars(src, dest, Some(live))
+}
+
+/// Как `mirror_avatars`, но из `dest` ничего не удаляет.
+pub fn add_avatars(src: &Path, dest: &Path) -> io::Result<(usize, usize)> {
+    copy_avatars(src, dest, None)
+}
+
+/// `live == None` — только докопировать.
+fn copy_avatars(
+    src: &Path,
+    dest: &Path,
+    live: Option<&HashSet<String>>,
+) -> io::Result<(usize, usize)> {
     if let (Ok(a), Ok(b)) = (fs::canonicalize(src), fs::canonicalize(dest)) {
         if a == b {
             return Ok((0, 0));
@@ -340,7 +354,8 @@ pub fn mirror_avatars(
     let keep: HashSet<&str> = photos.iter().map(|(name, _)| *name).collect();
 
     let lost = live
-        .iter()
+        .into_iter()
+        .flatten()
         .filter(|key| {
             AvatarKind::ALL
                 .iter()
@@ -359,12 +374,18 @@ pub fn mirror_avatars(
 
     // Сначала стереть лишнее: сбой копирования не должен оставлять стёртые фото.
     let mut removed = 0;
-    for (name, _) in list_own(dest)? {
+    let in_dest = match live {
+        Some(_) => list_own(dest)?,
+        None => Vec::new(),
+    };
+    for (name, _) in in_dest {
         // Временный файл — остаток прерванной копии того же фото.
         if keep.contains(name.strip_suffix(TMP_SUFFIX).unwrap_or(&name)) {
             continue;
         }
-        if parse_name(&name).is_some_and(|p| !p.temporary && live.contains(p.key)) {
+        if parse_name(&name)
+            .is_some_and(|p| !p.temporary && live.is_some_and(|l| l.contains(p.key)))
+        {
             continue;
         }
         match remove_if_present(&dest.join(&name)) {

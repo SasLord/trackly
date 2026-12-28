@@ -161,6 +161,18 @@ pub async fn build_settings_move_db(
         });
     }
 
+    let parent = Path::new(&new_path)
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+
+    // Step 0: фото до копии БД, чтобы у каждого её ключа были файлы, даже если
+    // фото заменят до шага 1c. Папки нет — отказ даст шаг 1, сами её не создаём.
+    let avatars_dest = parent.join("avatars");
+    if parent.is_dir() {
+        ctx.backup.copy_avatars_to(&avatars_dest, true).await?;
+    }
+
     // Step 1: Copy DB to new path via BackupService::backup_to_path.
     ctx.backup.backup_to_path(Path::new(&new_path)).await?;
 
@@ -181,18 +193,14 @@ pub async fn build_settings_move_db(
             source_chain: format!("spawn_blocking move_db read cfg: {e}"),
         })?
     };
-    let parent = Path::new(&new_path)
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
     if !attachments_explicit {
         ctx.backup
             .copy_attachments_to(&parent.join("attachments"))
             .await?;
     }
 
-    // Step 1c: аватарки; от attachments_path не зависят.
-    ctx.backup.copy_avatars_to(&parent.join("avatars")).await?;
+    // Step 1c: фото, появившиеся после шага 0; от attachments_path не зависят.
+    ctx.backup.copy_avatars_to(&avatars_dest, false).await?;
 
     // Step 2: Update [paths].db_path in config file.
     // We rewrite the config by parsing via toml and re-serializing with the new db_path.

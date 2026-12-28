@@ -19,7 +19,7 @@ use trackly_infra::db::{pools::ReaderPool, writer_worker::WriterHandle};
 use trackly_infra::error_conversions::map_rusqlite;
 use trackly_infra::repos::avatars_sqlite::SqliteAvatarRepository;
 
-use super::avatar_store::mirror_avatars;
+use super::avatar_store::{add_avatars, mirror_avatars};
 use crate::dto::reports::BackupConfigPatch;
 
 /// Результат успешного ручного бэкапа.
@@ -210,14 +210,23 @@ impl BackupService {
 
     /// Копирует каталог аватарок в `dest` (перенос БД) и возвращает число файлов.
     /// Ошибка прерывает перенос, как в `copy_attachments_to`. Нет источника — `Ok(0)`.
-    pub async fn copy_avatars_to(&self, dest: &Path) -> Result<usize, AppError> {
+    ///
+    /// Перенос зовёт это до и после копии БД: фото, заменённое посередине, стоит в
+    /// новой БД ещё прежним ключом. Поэтому второй раз — `erase == false`: из
+    /// `dest` ничего не удаляется, лишнее уберёт уборка сирот.
+    pub async fn copy_avatars_to(&self, dest: &Path, erase: bool) -> Result<usize, AppError> {
         let Some(src) = self.avatars_dir.clone() else {
             return Ok(0);
         };
         let dest = dest.to_path_buf();
         let readers = self.readers.clone();
         tokio::task::spawn_blocking(move || {
-            mirror_live_avatars(&readers, &src, &dest)
+            let copied = if erase {
+                mirror_live_avatars(&readers, &src, &dest)
+            } else {
+                add_avatars(&src, &dest)
+            };
+            copied
                 .map(|(copied, _)| copied)
                 .map_err(|e| AppError::Validation {
                     field: "new_path".to_string(),
