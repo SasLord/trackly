@@ -127,14 +127,10 @@ fn sniff_media(head: &[u8]) -> Option<Sniffed> {
             .any(|w| w == needle)
     };
     if head.get(4..8) == Some(b"ftyp") {
-        return match head.get(8..12)? {
-            b"M4A " | b"M4B " => audio("audio/mp4", "m4a"),
-            b"qt  " => video("video/quicktime", "mov"),
-            b"isom" | b"iso2" | b"iso3" | b"iso4" | b"iso5" | b"iso6" | b"avc1" | b"dash"
-            | b"mp41" | b"mp42" | b"mp4v" | b"mmp4" | b"MSNV" | b"M4V " | b"M4VH" | b"M4VP" => {
-                video("video/mp4", "mp4")
-            }
-            _ => None,
+        return match ftyp_mime(head)? {
+            "audio/mp4" => audio("audio/mp4", "m4a"),
+            "video/quicktime" => video("video/quicktime", "mov"),
+            _ => video("video/mp4", "mp4"),
         };
     }
     if infer::video::is_webm(head) {
@@ -162,20 +158,264 @@ fn sniff_media(head: &[u8]) -> Option<Sniffed> {
     if infer::audio::is_wav(head) {
         return audio("audio/wav", "wav");
     }
-    if head.starts_with(b"ID3") {
+    if is_id3(head) {
         return audio("audio/mpeg", "mp3");
     }
-    // MPEG frame sync; layer bits: 00 = AAC ADTS, 01 = Layer III (MP3).
-    if let [0xFF, b1, b2, ..] = head {
-        if b1 & 0xF6 == 0xF0 {
-            return audio("audio/aac", "aac");
-        }
-        let valid_rates = b2 >> 4 != 0x0F && (b2 >> 2) & 3 != 3;
-        if b1 & 0xE6 == 0xE2 && (b1 >> 3) & 3 != 1 && valid_rates {
-            return audio("audio/mpeg", "mp3");
-        }
+    // Raw stream: one sync word is only two or three bytes and matches CP1251
+    // text ("ясно", "ярлык", "явка"), so the next frame must be where the first
+    // one says it is.
+    if starts_with_two_frames(head, adts_frame_len, 0xFC) {
+        return audio("audio/aac", "aac");
+    }
+    if starts_with_two_frames(head, mp3_frame_len, 0x0C) {
+        return audio("audio/mpeg", "mp3");
     }
     None
+}
+
+fn mime_of_brand(brand: &[u8]) -> Option<&'static str> {
+    match brand {
+        b"M4A " | b"M4B " => Some("audio/mp4"),
+        b"qt  " => Some("video/quicktime"),
+        b"isom" | b"iso2" | b"iso3" | b"iso4" | b"iso5" | b"iso6" | b"avc1" | b"dash" | b"mp41"
+        | b"mp42" | b"mp4v" | b"mmp4" | b"MSNV" | b"M4V " | b"M4VH" | b"M4VP" => Some("video/mp4"),
+        _ => None,
+    }
+}
+
+/// Type by the `ftyp` box: the main brand, then the compatible ones. Still
+/// images (HEIF, AVIF, CR3) and protected files share the box and also list
+/// general brands, so any of their marks refuses the file.
+fn ftyp_mime(head: &[u8]) -> Option<&'static str> {
+    let main = head.get(8..12)?;
+    if let Some(mime) = mime_of_brand(main) {
+        return Some(mime);
+    }
+    let len = u32::from_be_bytes(head.get(..4)?.try_into().ok()?) as usize;
+    let compatible = head.get(16..len.min(head.len())).unwrap_or(&[]);
+    let foreign = |b: &[u8]| {
+        matches!(
+            b,
+            b"mif1"
+                | b"msf1"
+                | b"miaf"
+                | b"heic"
+                | b"heix"
+                | b"hevc"
+                | b"hevx"
+                | b"avif"
+                | b"avis"
+                | b"crx "
+                | b"aax "
+                | b"aaxc"
+                | b"M4P "
+        )
+    };
+    if foreign(main) || compatible.chunks_exact(4).any(foreign) {
+        return None;
+    }
+    compatible.chunks_exact(4).find_map(mime_of_brand)
+}
+
+/// ID3v2 header: version 2..4 and a synchsafe size (high bits clear).
+fn is_id3(head: &[u8]) -> bool {
+    matches!(head, [b'I', b'D', b'3', 2..=4, rev, _, a, b, c, d, ..]
+        if *rev != 0xFF && (a | b | c | d) & 0x80 == 0)
+}
+
+/// `len_of` reads a frame header; `mask` picks the bits of the third byte that
+/// stay the same from frame to frame.
+fn starts_with_two_frames(head: &[u8], len_of: fn(&[u8]) -> Option<usize>, mask: u8) -> bool {
+    let Some(next) = len_of(head).and_then(|n| head.get(n..)) else {
+        return false;
+    };
+    len_of(next).is_some() && next[1] == head[1] && next[2] & mask == head[2] & mask
+}
+
+/// Length of an AAC ADTS frame.
+fn adts_frame_len(h: &[u8]) -> Option<usize> {
+    let [0xFF, b1, b2, b3, b4, b5, ..] = *h else {
+        return None;
+    };
+    if b1 & 0xF6 != 0xF0 || (b2 >> 2) & 0x0F > 12 {
+        return None;
+    }
+    let len = (usize::from(b3 & 3) << 11) | (usize::from(b4) << 3) | usize::from(b5 >> 5);
+    (len > 7).then_some(len)
+}
+
+/// Length of an MPEG Layer III frame (MPEG 1, 2 and 2.5).
+fn mp3_frame_len(h: &[u8]) -> Option<usize> {
+    const V1: [usize; 14] = [
+        32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
+    ];
+    const V2: [usize; 14] = [8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
+    let [0xFF, b1, b2, _, ..] = *h else {
+        return None;
+    };
+    let version = (b1 >> 3) & 3;
+    if b1 & 0xE6 != 0xE2 || version == 1 {
+        return None;
+    }
+    // Index 0 is the free format, 15 is not allowed.
+    let rate = usize::from(b2 >> 4).checked_sub(1)?;
+    let base = *[44_100usize, 48_000, 32_000].get(usize::from((b2 >> 2) & 3))?;
+    let (kbps, hz, samples) = match version {
+        3 => (*V1.get(rate)?, base, 144),
+        2 => (*V2.get(rate)?, base / 2, 72),
+        _ => (*V2.get(rate)?, base / 4, 72),
+    };
+    Some(samples * kbps * 1000 / hz + usize::from((b2 >> 1) & 1))
+}
+
+/// Tracks of an ISO media file: `(has video, has sound)`. `None` when the
+/// structure cannot be read (the caller then keeps the type of the brand).
+/// Only box headers are read, so a large file costs a few seeks; `moov` may sit
+/// at the very end.
+fn mp4_tracks<R: Read + Seek>(src: &mut R) -> Option<(bool, bool)> {
+    let end = src.seek(io::SeekFrom::End(0)).ok()?;
+    let mut budget = 10_000u32;
+    let (moov, moov_end) = find_boxes(src, 0, end, b"moov", &mut budget)?
+        .first()
+        .copied()?;
+    let (mut video, mut sound) = (false, false);
+    for (trak, trak_end) in find_boxes(src, moov, moov_end, b"trak", &mut budget)? {
+        for (mdia, mdia_end) in find_boxes(src, trak, trak_end, b"mdia", &mut budget)? {
+            for (hdlr, hdlr_end) in find_boxes(src, mdia, mdia_end, b"hdlr", &mut budget)? {
+                if hdlr_end - hdlr < 12 {
+                    return None;
+                }
+                let mut b = [0u8; 12];
+                src.seek(io::SeekFrom::Start(hdlr)).ok()?;
+                src.read_exact(&mut b).ok()?;
+                video |= &b[8..] == b"vide";
+                sound |= &b[8..] == b"soun";
+            }
+        }
+    }
+    Some((video, sound))
+}
+
+/// Bodies `(start, end)` of the boxes `name` directly inside `from..to`.
+fn find_boxes<R: Read + Seek>(
+    src: &mut R,
+    from: u64,
+    to: u64,
+    name: &[u8; 4],
+    budget: &mut u32,
+) -> Option<Vec<(u64, u64)>> {
+    let mut out = Vec::new();
+    let mut at = from;
+    while to - at >= 8 {
+        *budget = budget.checked_sub(1)?;
+        let mut h = [0u8; 8];
+        src.seek(io::SeekFrom::Start(at)).ok()?;
+        src.read_exact(&mut h).ok()?;
+        let mut header = 8;
+        let size = match u32::from_be_bytes([h[0], h[1], h[2], h[3]]) {
+            0 => to - at,
+            1 => {
+                let mut big = [0u8; 8];
+                src.read_exact(&mut big).ok()?;
+                header = 16;
+                u64::from_be_bytes(big)
+            }
+            n => u64::from(n),
+        };
+        if size < header || size > to - at {
+            return None;
+        }
+        if &h[4..] == name {
+            out.push((at + header, at + size));
+        }
+        at += size;
+    }
+    Some(out)
+}
+
+/// MP4 with a general brand may hold only sound (voice recorders and phones
+/// write such M4A). It is audio then, with the general size limit.
+pub fn refine_mp4<R: Read + Seek>(sniffed: Sniffed, src: &mut R) -> Sniffed {
+    if sniffed.mime == "video/mp4" && mp4_tracks(src) == Some((false, true)) {
+        return s("audio/mp4", MediaKind::Audio, true, "m4a");
+    }
+    sniffed
+}
+
+/// Extensions Windows opens by running the content (scripts, HTML, shortcuts).
+const ACTIVE_EXTS: [&str; 38] = [
+    "exe",
+    "com",
+    "scr",
+    "pif",
+    "cpl",
+    "msi",
+    "msp",
+    "mst",
+    "dll",
+    "bat",
+    "cmd",
+    "ps1",
+    "psm1",
+    "vbs",
+    "vbe",
+    "vb",
+    "js",
+    "jse",
+    "mjs",
+    "wsf",
+    "wsh",
+    "wsc",
+    "sct",
+    "hta",
+    "htm",
+    "html",
+    "xhtml",
+    "mht",
+    "mhtml",
+    "svg",
+    "xml",
+    "lnk",
+    "url",
+    "scf",
+    "reg",
+    "chm",
+    "jar",
+    "application",
+];
+const MEDIA_EXTS: [&str; 20] = [
+    "mp4", "m4v", "mov", "qt", "3gp", "3g2", "f4v", "webm", "weba", "mp3", "mpga", "m4a", "m4b",
+    "aac", "wav", "wave", "ogg", "oga", "opus", "flac",
+];
+const PHOTO_EXTS: [&str; 9] = [
+    "jpg", "jpeg", "jpe", "jfif", "png", "gif", "webp", "heic", "heif",
+];
+
+/// The type is decided by content, so the name must not promise another one: a
+/// saved `запись.hta` with MP3 inside would be run by Windows. The canonical
+/// extension is appended, the original name stays readable. Office files and
+/// archives keep their own extensions (PPTX is a ZIP) unless it is active.
+pub fn fit_extension(name: &str, sniffed: &Sniffed) -> String {
+    let ext = ext_of(name.trim_end_matches(['.', ' ']));
+    let ends_clean = !name.ends_with(['.', ' ']);
+    let known: &[&str] = match sniffed.kind {
+        MediaKind::Video | MediaKind::Audio => &MEDIA_EXTS,
+        MediaKind::Photo => &PHOTO_EXTS,
+        MediaKind::Pdf => &["pdf"],
+        MediaKind::Text => &["txt", "csv", "log"],
+        MediaKind::Office | MediaKind::Archive => {
+            if !ACTIVE_EXTS.contains(&ext.as_str()) {
+                return name.to_string();
+            }
+            &[]
+        }
+    };
+    if ends_clean && known.contains(&ext.as_str()) {
+        return name.to_string();
+    }
+    let keep = 255 - 1 - sniffed.ext_hint.len();
+    let stem: String = name.chars().take(keep).collect();
+    format!("{stem}.{}", sniffed.ext_hint)
 }
 
 /// Classifies a file by content.
@@ -295,6 +535,11 @@ pub fn sniff(head: &[u8], full: Option<&[u8]>, file_name: &str) -> Result<Sniffe
 }
 
 // ---------------------------------------------------------------- hashing
+
+/// Lowercase hex of a hash computed while the body was received.
+pub fn finish_sha256(hasher: Sha256) -> String {
+    hex(&hasher.finalize())
+}
 
 /// Lowercase hex SHA-256 of a file, streamed in 8 KiB chunks.
 pub fn sha256_file(path: &Path) -> io::Result<String> {
@@ -772,9 +1017,9 @@ mod tests {
             (ogg(b"\x01vorbis"), "audio/ogg"),
             (b"fLaC\x00\x00".to_vec(), "audio/flac"),
             (wav, "audio/wav"),
-            (b"ID3\x04\x00".to_vec(), "audio/mpeg"),
-            (vec![0xFF, 0xFB, 0x90, 0x00], "audio/mpeg"),
-            (vec![0xFF, 0xF1, 0x50, 0x80], "audio/aac"),
+            (b"ID3\x04\x00\x00\x00\x00\x02\x01".to_vec(), "audio/mpeg"),
+            (mp3_frames(3), "audio/mpeg"),
+            (adts_frames(3), "audio/aac"),
         ] {
             let got = sniff(&bytes, None, "x.txt").expect(mime);
             assert_eq!(got.mime, mime);
@@ -794,5 +1039,132 @@ mod tests {
         }
         // UTF-16 text is not an MPEG frame.
         assert!(sniff(&[0xFF, 0xFE, 0x41, 0x00], None, "a.mp3").is_err());
+    }
+
+    /// MPEG 1 Layer III, 128 kbit/s, 44.1 kHz: 417 bytes per frame.
+    fn mp3_frames(n: usize) -> Vec<u8> {
+        let mut f = [0u8; 417];
+        f[..4].copy_from_slice(&[0xFF, 0xFB, 0x90, 0x00]);
+        f.repeat(n)
+    }
+
+    /// ADTS, 100 bytes per frame.
+    fn adts_frames(n: usize) -> Vec<u8> {
+        let mut f = [0u8; 100];
+        f[..7].copy_from_slice(&[0xFF, 0xF1, 0x50, 0x80, 0x0C, 0x80, 0x00]);
+        f.repeat(n)
+    }
+
+    #[test]
+    fn mpeg_frame_lengths() {
+        assert_eq!(mp3_frame_len(&[0xFF, 0xFB, 0x90, 0x00]), Some(417));
+        // Padding bit adds one byte; MPEG 2 at 22.05 kHz, 64 kbit/s.
+        assert_eq!(mp3_frame_len(&[0xFF, 0xFB, 0x92, 0x00]), Some(418));
+        assert_eq!(mp3_frame_len(&[0xFF, 0xF3, 0x80, 0x00]), Some(208));
+        assert_eq!(mp3_frame_len(&[0xFF, 0xFB, 0x00, 0x00]), None);
+        assert_eq!(adts_frame_len(&adts_frames(1)), Some(100));
+    }
+
+    #[test]
+    fn cp1251_text_is_not_audio() {
+        // "ясно", "ярлык", "явка" and a line that starts with "ID3".
+        for start in [
+            [0xFF, 0xF1, 0xED, 0xEE],
+            [0xFF, 0xF0, 0xEB, 0xFB],
+            [0xFF, 0xE2, 0xEA, 0xE0],
+            *b"ID3 ",
+        ] {
+            let mut text = start.to_vec();
+            text.extend(b" 12.05 \xef\xf0\xe8\xed\xff\xf2\xee;\r\n".repeat(900));
+            for name in ["a.txt", "a.csv", "a.log"] {
+                assert_eq!(sniff(&text, None, name).unwrap().mime, "text/plain");
+            }
+            assert!(sniff(&text, None, "a.mp3").is_err());
+        }
+    }
+
+    #[test]
+    fn compatible_brands_decide_when_the_main_one_is_unknown() {
+        let ftyp = |main: &[u8; 4], compat: &[u8]| {
+            let len = (16 + compat.len()) as u32;
+            let mut v = len.to_be_bytes().to_vec();
+            v.extend_from_slice(b"ftyp");
+            v.extend_from_slice(main);
+            v.extend_from_slice(&[0; 4]);
+            v.extend_from_slice(compat);
+            // Outside the box: must not be read as a brand.
+            v.extend_from_slice(b"isom");
+            v
+        };
+        let mime = |v: &[u8]| sniff(v, None, "x").map(|s| s.mime);
+        assert_eq!(mime(&ftyp(b"3gp5", b"3gp5isom")), Ok("video/mp4"));
+        assert_eq!(mime(&ftyp(b"XAVC", b"XAVCmp42")), Ok("video/mp4"));
+        assert!(mime(&ftyp(b"zzzz", b"zzzz")).is_err());
+        assert!(mime(&ftyp(b"crx ", b"crx isom")).is_err());
+        assert!(mime(&ftyp(b"zzzz", b"mif1isom")).is_err());
+    }
+
+    fn bx(name: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut v = ((body.len() + 8) as u32).to_be_bytes().to_vec();
+        v.extend_from_slice(name);
+        v.extend_from_slice(body);
+        v
+    }
+
+    fn mp4_with(tracks: &[&[u8; 4]]) -> Vec<u8> {
+        let traks: Vec<u8> = tracks
+            .iter()
+            .flat_map(|h| {
+                let hdlr = bx(b"hdlr", &[&[0u8; 8][..], *h, &[0; 13]].concat());
+                bx(b"trak", &bx(b"mdia", &hdlr))
+            })
+            .collect();
+        [
+            bx(b"ftyp", b"mp42\0\0\0\0mp42isom"),
+            bx(b"mdat", &[7; 50_000]),
+            bx(b"moov", &traks),
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn mp4_without_a_picture_is_audio() {
+        let refine = |v: &[u8]| {
+            let s = sniff(&v[..v.len().min(32 * 1024)], None, "x").unwrap();
+            refine_mp4(s, &mut io::Cursor::new(v)).mime
+        };
+        assert_eq!(refine(&mp4_with(&[b"soun"])), "audio/mp4");
+        assert_eq!(refine(&mp4_with(&[b"soun", b"vide"])), "video/mp4");
+        assert_eq!(refine(&mp4_with(&[])), "video/mp4");
+        // Cut or damaged: stays video.
+        let whole = mp4_with(&[b"soun"]);
+        assert_eq!(refine(&whole[..whole.len() - 5]), "video/mp4");
+        let mut wild = bx(b"ftyp", b"mp42\0\0\0\0");
+        wild.extend_from_slice(&[0, 0, 0, 1, b'm', b'o', b'o', b'v']);
+        wild.extend_from_slice(&[0xFF; 8]);
+        assert_eq!(refine(&wild), "video/mp4");
+        assert_eq!(refine(&bx(b"ftyp", b"isom\0\0\0\0")), "video/mp4");
+    }
+
+    #[test]
+    fn active_extension_never_survives() {
+        let mp3 = sniff(&mp3_frames(3), None, "x").unwrap();
+        for ext in ["hta", "bat", "js", "HTA", "hta.", "hta ", "png"] {
+            let name = format!("запись.{ext}");
+            assert_eq!(fit_extension(&name, &mp3), format!("{name}.mp3"));
+        }
+        for name in ["песня.mp3", "песня.M4A", "видео.mov"] {
+            assert_eq!(fit_extension(name, &mp3), name);
+        }
+        assert_eq!(fit_extension("запись", &mp3), "запись.mp3");
+        assert_eq!(fit_extension(&"я".repeat(255), &mp3).chars().count(), 255);
+
+        let zip = s("application/zip", MediaKind::Archive, false, "zip");
+        assert_eq!(fit_extension("доклад.pptx", &zip), "доклад.pptx");
+        assert_eq!(fit_extension("доклад.hta", &zip), "доклад.hta.zip");
+        let pdf = s("application/pdf", MediaKind::Pdf, true, "pdf");
+        assert_eq!(fit_extension("акт.js", &pdf), "акт.js.pdf");
+        let jpg = s("image/jpeg", MediaKind::Photo, true, "jpg");
+        assert_eq!(fit_extension("фото.jpeg", &jpg), "фото.jpeg");
     }
 }
