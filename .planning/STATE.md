@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-28T02:28:57Z"
-last_activity: 2026-12-28 -- 55.3-15 выполнен: «Пользователи», запрет, переписка заявок
+last_updated: "2026-12-28T02:45:16Z"
+last_activity: 2026-12-28 -- 55.3-16 выполнен: фото в уведомлениях, действие Администратора
 progress:
   total_phases: 14
   completed_phases: 5
   total_plans: 83
-  completed_plans: 81
+  completed_plans: 82
   percent: 36
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 55.3 (user-avatars) — EXECUTING
-Plan: 16 of 17
+Plan: 17 of 17
 Status: Executing Phase 55.3
-Last activity: 2026-12-28 -- 55.3-15 выполнен: «Пользователи», запрет, переписка заявок
+Last activity: 2026-12-28 -- 55.3-16 выполнен: фото в уведомлениях, действие Администратора
 Progress: [████░░░░░░] 36% (веха v1.6: 5 из 14 фаз)
+
+### 55.3-16 decisions (2026-12-28)
+
+- Готовы планы 01-16, волна 10 закрыта; остаётся 17.
+- Окно уведомлений Link получает версии фото только авторов показанных карточек, без сети и стора.
+- Уведомление о своём фото забирает первый спросивший клиент; браузер учитывает «Показывать уведомления», десктоп Trackly его не забирает.
 
 ### 55.3-15 decisions (2026-12-28)
 
