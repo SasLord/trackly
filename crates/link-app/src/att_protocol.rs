@@ -5,39 +5,48 @@
 //! используется только путь. Аватарки (фаза 55.3): `/avatar/<user_id>/<key>/<вид>`. Путь на диске из URI не берётся: из него извлекается лишь целый
 //! id и разрешённый вид. Журнала с путями и именами файлов нет намеренно.
 
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use tauri::http::{header, Response, StatusCode};
 use tauri::Manager;
+use tokio::io::AsyncWriteExt;
 
 use crate::http_client::{HttpError, LinkHttp};
 use crate::runtime::Runtime;
 
-/// Потолок размера ответа, отдаваемого через схему.
-/// Равен потолку видео на сервере (`VIDEO_MAX_BYTES_CEILING`).
-const MAX_SERVE_BYTES: u64 = 500 * 1024 * 1024;
+/// Потолок файла, который сохраняется на диск: равен потолку видео на сервере
+/// (`VIDEO_MAX_BYTES_CEILING`).
+const MAX_FILE_BYTES: u64 = 500 * 1024 * 1024;
+/// Потолок ответа без `Range`: он целиком лежит в памяти. Равен потолку обычных файлов на
+/// сервере (`MAX_BYTES_CEILING`); видео проигрыватель берёт частями, а «Скачать» пишет сразу
+/// на диск ([`save_to`]).
+const MAX_WHOLE_BYTES: u64 = 100 * 1024 * 1024;
 const TOTAL_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// Кусок по `Range` не больше этого (55.4 D-06): ответ схемы целиком лежит в памяти, а
 /// проигрыватель просит `bytes=N-`, то есть всё до конца файла.
 const MAX_RANGE_BYTES: u64 = 4 * 1024 * 1024;
 
-/// Ограничить запрошенный диапазон. Прочие формы (хвост `-N`, несколько частей) идут как есть.
+/// Ограничить запрошенный диапазон, в том числе хвост `-N`. Несколько частей и кривые формы
+/// идут как есть: сервер ответит отказом, а тело всё равно обрежет предел в [`fetch`].
 pub fn clamp_range(range: &str) -> String {
     let parsed = range.trim().strip_prefix("bytes=").and_then(|spec| {
         let (from, to) = spec.split_once('-')?;
+        if from.is_empty() {
+            let tail = to.parse::<u64>().ok()?.min(MAX_RANGE_BYTES);
+            return Some(format!("bytes=-{tail}"));
+        }
         let from: u64 = from.parse().ok()?;
         let last = from.saturating_add(MAX_RANGE_BYTES - 1);
-        match to {
-            "" => Some((from, last)),
-            to => Some((from, to.parse::<u64>().ok()?.min(last))),
-        }
+        let to = match to {
+            "" => last,
+            to => to.parse::<u64>().ok()?.min(last),
+        };
+        (to >= from).then(|| format!("bytes={from}-{to}"))
     });
-    match parsed {
-        Some((from, to)) if to >= from => format!("bytes={from}-{to}"),
-        _ => range.to_string(),
-    }
+    parsed.unwrap_or_else(|| range.to_string())
 }
 
 const FILENAME_STAR: &AsciiSet = &NON_ALPHANUMERIC.remove(b'.').remove(b'-').remove(b'_');
@@ -71,7 +80,7 @@ pub fn parse_uri(path: &str) -> Result<(i64, Kind), ()> {
 }
 
 /// Потолок картинки аватарки.
-const MAX_AVATAR_BYTES: usize = 8 * 1024 * 1024;
+const MAX_AVATAR_BYTES: u64 = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AvatarKind {
@@ -227,7 +236,7 @@ fn parse_server_disposition(v: &str) -> (Option<String>, bool) {
     (name, inline)
 }
 
-pub fn build_response(f: &Fetched, thumb: bool, origin: Option<&str>) -> Response<Vec<u8>> {
+pub fn build_response(f: Fetched, thumb: bool, origin: Option<&str>) -> Response<Vec<u8>> {
     let mime = served_mime(safe_mime(&f.mime));
     let opaque = mime == "application/octet-stream";
     let disposition = if thumb && !opaque {
@@ -263,7 +272,7 @@ pub fn build_response(f: &Fetched, thumb: bool, origin: Option<&str>) -> Respons
             b = b.header(header::CONTENT_RANGE, cr.as_str());
         }
     }
-    b.body(f.bytes.clone())
+    b.body(f.bytes)
         .unwrap_or_else(|_| status_response(StatusCode::INTERNAL_SERVER_ERROR, origin))
 }
 
@@ -307,12 +316,9 @@ pub async fn fetch(
     };
     let path = format!("/api/v1/attachments/{id}/{k}");
     let range = range.map(clamp_range);
-    let resp = http
+    let mut resp = http
         .get_stream_range(&path, TOTAL_TIMEOUT, range.as_deref())
         .await?;
-    if resp.content_length().is_some_and(|n| n > MAX_SERVE_BYTES) {
-        return Err(HttpError::Decode);
-    }
     let h = resp.headers();
     let text = |n: header::HeaderName| h.get(n).and_then(|v| v.to_str().ok()).map(str::to_owned);
     let mime = text(header::CONTENT_TYPE).unwrap_or_default();
@@ -321,18 +327,66 @@ pub async fn fetch(
         .map(|v| parse_server_disposition(&v))
         .unwrap_or((None, false));
     let status = resp.status().as_u16();
-    let bytes = resp.bytes().await.map_err(|_| HttpError::Network)?;
-    if bytes.len() as u64 > MAX_SERVE_BYTES {
-        return Err(HttpError::Decode);
-    }
+    let bytes = match status {
+        // Тело отказа не нужно; размер файла проигрыватель берёт из `Content-Range`.
+        416 => Vec::new(),
+        206 => read_capped(&mut resp, MAX_RANGE_BYTES).await?,
+        _ => read_capped(&mut resp, MAX_WHOLE_BYTES).await?,
+    };
     Ok(Fetched {
         status,
         mime,
         content_range,
         name,
         inline,
-        bytes: bytes.to_vec(),
+        bytes,
     })
+}
+
+/// Тело по частям с обрывом на пределе: заявленной длине сервера не верим.
+async fn read_capped(resp: &mut reqwest::Response, max: u64) -> Result<Vec<u8>, HttpError> {
+    let declared = resp.content_length().unwrap_or(0);
+    if declared > max {
+        return Err(HttpError::Decode);
+    }
+    let mut bytes = Vec::with_capacity(declared as usize);
+    while let Some(chunk) = resp.chunk().await.map_err(|_| HttpError::Network)? {
+        if (bytes.len() + chunk.len()) as u64 > max {
+            return Err(HttpError::Decode);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+/// Файл вложения сразу на диск, мимо памяти: сначала во временный файл рядом, затем
+/// переименование. При сбое временный файл убирается, а прежний файл с этим именем цел.
+pub async fn save_to(http: &LinkHttp, id: i64, dest: &Path) -> Result<(), HttpError> {
+    let path = format!("/api/v1/attachments/{id}/file");
+    let mut resp = http.get_stream_range(&path, TOTAL_TIMEOUT, None).await?;
+    let mut part = dest.as_os_str().to_owned();
+    part.push(format!(".{}.part", uuid::Uuid::new_v4().simple()));
+    let part = PathBuf::from(part);
+    let disk = |_: std::io::Error| HttpError::Decode;
+    let written = async {
+        let mut file = tokio::fs::File::create_new(&part).await.map_err(disk)?;
+        let mut total = 0u64;
+        while let Some(chunk) = resp.chunk().await.map_err(|_| HttpError::Network)? {
+            total += chunk.len() as u64;
+            if total > MAX_FILE_BYTES {
+                return Err(HttpError::Decode);
+            }
+            file.write_all(&chunk).await.map_err(disk)?;
+        }
+        file.sync_all().await.map_err(disk)?;
+        drop(file);
+        tokio::fs::rename(&part, dest).await.map_err(disk)
+    }
+    .await;
+    if written.is_err() {
+        let _ = tokio::fs::remove_file(&part).await;
+    }
+    written
 }
 
 /// Картинка аватарки у сервера. Тело читается по частям и обрывается на пределе;
@@ -357,14 +411,7 @@ async fn fetch_avatar(
     if resp.status().as_u16() != 200 || !jpeg {
         return Err(HttpError::Decode);
     }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = resp.chunk().await.map_err(|_| HttpError::Network)? {
-        if bytes.len() + chunk.len() > MAX_AVATAR_BYTES {
-            return Err(HttpError::Decode);
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    Ok(bytes)
+    read_capped(&mut resp, MAX_AVATAR_BYTES).await
 }
 
 /// Ответ webview. Ключ в адресе меняется с каждым фото, поэтому копии кэшируются навсегда;
@@ -435,7 +482,7 @@ async fn serve(
         return status_response(StatusCode::FORBIDDEN, origin);
     };
     match fetch(&session.http, id, kind, range.as_deref()).await {
-        Ok(f) => build_response(&f, kind == Kind::Thumb, origin),
+        Ok(f) => build_response(f, kind == Kind::Thumb, origin),
         Err(e) => error_response(&e, origin),
     }
 }
@@ -501,7 +548,7 @@ mod tests {
             "audio/mpeg",
             "audio/ogg",
         ] {
-            let r = build_response(&fetched(m, "запись", true), false, None);
+            let r = build_response(fetched(m, "запись", true), false, None);
             assert_eq!(r.headers()[header::CONTENT_TYPE], m);
             assert_eq!(r.headers()[header::ACCEPT_RANGES], "bytes");
         }
@@ -616,7 +663,7 @@ mod tests {
 
     #[test]
     fn response_headers_are_safe() {
-        let r = build_response(&fetched("image/png", "Фото.png", true), false, None);
+        let r = build_response(fetched("image/png", "Фото.png", true), false, None);
         assert_eq!(r.status(), StatusCode::OK);
         assert_eq!(r.headers()[header::CONTENT_TYPE], "image/png");
         assert_eq!(r.headers()["X-Content-Type-Options"], "nosniff");
@@ -629,10 +676,10 @@ mod tests {
 
     #[test]
     fn non_inline_is_attachment_and_thumb_is_cacheable() {
-        let r = build_response(&fetched("application/zip", "a.zip", false), false, None);
+        let r = build_response(fetched("application/zip", "a.zip", false), false, None);
         let cd = r.headers()[header::CONTENT_DISPOSITION].to_str().unwrap();
         assert!(cd.starts_with("attachment;"), "{cd}");
-        let t = build_response(&fetched("image/jpeg", "a.jpg", false), true, None);
+        let t = build_response(fetched("image/jpeg", "a.jpg", false), true, None);
         assert!(t.headers()[header::CACHE_CONTROL]
             .to_str()
             .unwrap()
@@ -642,7 +689,7 @@ mod tests {
     #[test]
     fn hostile_mime_falls_back() {
         let r = build_response(
-            &fetched("text/html\r\nSet-Cookie: x=1", "a", false),
+            fetched("text/html\r\nSet-Cookie: x=1", "a", false),
             false,
             None,
         );
@@ -673,7 +720,7 @@ mod tests {
         let mut f = fetched("application/pdf", "v.pdf", true);
         f.status = 206;
         f.content_range = Some("bytes 0-2/10".into());
-        let r = build_response(&f, false, None);
+        let r = build_response(f, false, None);
         assert_eq!(r.status(), StatusCode::PARTIAL_CONTENT);
         assert_eq!(r.headers()[header::CONTENT_RANGE], "bytes 0-2/10");
     }
@@ -720,7 +767,7 @@ mod tests {
             "application/zip",
             "",
         ] {
-            let r = build_response(&fetched(mime, "a.html", true), false, None);
+            let r = build_response(fetched(mime, "a.html", true), false, None);
             assert_eq!(
                 r.headers()[header::CONTENT_TYPE],
                 "application/octet-stream",
@@ -730,7 +777,7 @@ mod tests {
             assert!(cd.starts_with("attachment;"), "{mime}: {cd}");
             assert_eq!(r.headers()[header::CONTENT_SECURITY_POLICY], SANDBOX_CSP);
             // миниатюра неизвестного типа тоже не inline
-            let t = build_response(&fetched(mime, "a", true), true, None);
+            let t = build_response(fetched(mime, "a", true), true, None);
             let cd = t.headers()[header::CONTENT_DISPOSITION].to_str().unwrap();
             assert!(cd.starts_with("attachment;"), "thumb {mime}: {cd}");
         }
@@ -739,12 +786,12 @@ mod tests {
 
     #[test]
     fn sandbox_csp_everywhere_except_pdf() {
-        let img = build_response(&fetched("image/png", "a.png", true), false, None);
+        let img = build_response(fetched("image/png", "a.png", true), false, None);
         assert!(img.headers()[header::CONTENT_SECURITY_POLICY]
             .to_str()
             .unwrap()
             .starts_with("sandbox"));
-        let pdf = build_response(&fetched("application/pdf", "a.pdf", true), false, None);
+        let pdf = build_response(fetched("application/pdf", "a.pdf", true), false, None);
         assert_eq!(pdf.headers()[header::CONTENT_TYPE], "application/pdf");
         assert!(pdf.headers().get(header::CONTENT_SECURITY_POLICY).is_none());
         let st = status_response(StatusCode::NOT_FOUND, None);
@@ -753,15 +800,15 @@ mod tests {
 
     #[test]
     fn cors_only_for_app_origin() {
-        let f = fetched("image/png", "a.png", true);
+        let f = || fetched("image/png", "a.png", true);
         for o in APP_ORIGINS {
-            let r = build_response(&f, false, Some(o));
+            let r = build_response(f(), false, Some(o));
             assert_eq!(r.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], *o);
             let e = status_response(StatusCode::NOT_FOUND, Some(o));
             assert_eq!(e.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], *o);
         }
         for o in [None, Some("null"), Some("http://evil.example"), Some("*")] {
-            let r = build_response(&f, false, o);
+            let r = build_response(f(), false, o);
             assert!(
                 r.headers()
                     .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)

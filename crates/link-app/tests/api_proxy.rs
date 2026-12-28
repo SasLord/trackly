@@ -7,7 +7,9 @@ use common::{bytes_response, ident, json, pin_of, spawn, Handler};
 use link_app::api_proxy::{
     api_name_allowed, proxy_avatar_upload, proxy_call, proxy_upload, UPLOAD_TIMEOUT,
 };
-use link_app::att_protocol::{parse_avatar_uri, serve_avatar};
+use link_app::att_protocol::{
+    build_response, clamp_range, fetch, parse_avatar_uri, save_to, serve_avatar, Kind,
+};
 use link_app::commands::{window_may_invoke, COMMAND_NAMES, NOTIFY_WINDOW_COMMANDS};
 use link_app::http_client::LinkHttp;
 use std::sync::Arc;
@@ -280,4 +282,69 @@ fn only_main_window_may_upload_avatar() {
 #[test]
 fn proxy_source_has_no_tracing() {
     assert!(!include_str!("../src/api_proxy.rs").contains("tracing::"));
+}
+
+/// 55.4, T-55.4-16 и IN-04: проигрыватель получает части не больше 4 МиБ, отказ 416 несёт
+/// размер файла, а тело сверх предела не читается.
+#[tokio::test]
+async fn media_parts_are_bounded_and_416_keeps_the_size() {
+    const PART: usize = 4 * 1024 * 1024;
+    let h: Handler = Arc::new(|r| match r.path.split('/').nth(4) {
+        Some("1") => {
+            assert!(r.head.contains("range: bytes=-4194304\r\n"), "{}", r.head);
+            bytes_response(
+                206,
+                "video/mp4\r\nContent-Range: bytes 5-4194308/4194309",
+                vec![1; PART],
+            )
+        }
+        Some("2") => bytes_response(
+            416,
+            "text/plain\r\nContent-Range: bytes */10",
+            b"no".to_vec(),
+        ),
+        _ => bytes_response(206, "video/mp4", vec![1; PART + 1]),
+    });
+    let (_srv, http) = setup(h).await;
+    let f = fetch(&http, 1, Kind::File, Some("bytes=-99999999"))
+        .await
+        .expect("хвост файла");
+    let r = build_response(f, false, None);
+    assert_eq!((r.status().as_u16(), r.body().len()), (206, PART));
+    assert_eq!(r.headers()["content-range"], "bytes 5-4194308/4194309");
+
+    let f = fetch(&http, 2, Kind::File, Some("bytes=50-"))
+        .await
+        .expect("416 не ошибка канала");
+    let r = build_response(f, false, None);
+    assert_eq!((r.status().as_u16(), r.body().len()), (416, 0));
+    assert_eq!(r.headers()["content-range"], "bytes */10");
+
+    assert!(fetch(&http, 3, Kind::File, Some("bytes=0-")).await.is_err());
+
+    assert_eq!(clamp_range("bytes=-5"), "bytes=-5");
+    assert_eq!(clamp_range("bytes=-x"), "bytes=-x");
+    assert_eq!(clamp_range("bytes=-"), "bytes=-");
+}
+
+/// «Скачать»: файл пишется сразу на диск; сбой не портит прежний файл и не оставляет обрывков.
+#[tokio::test]
+async fn download_goes_to_disk_and_failure_leaves_nothing() {
+    let h: Handler = Arc::new(|r| match r.path.split('/').nth(4) {
+        Some("1") => bytes_response(200, "video/mp4", vec![7; 300_000]),
+        _ => json(404, "{}"),
+    });
+    let (srv, http) = setup(h).await;
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("запись.mp4");
+    std::fs::write(&dest, b"old").unwrap();
+    assert!(save_to(&http, 2, &dest).await.is_err());
+    assert_eq!(std::fs::read(&dest).unwrap(), b"old");
+    save_to(&http, 1, &dest).await.expect("сохранение");
+    assert_eq!(std::fs::read(&dest).unwrap(), vec![7; 300_000]);
+    assert!(save_to(&http, 1, &dir.path().join("нет/файл"))
+        .await
+        .is_err());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    assert_eq!(srv.count_path("/api/v1/attachments/1/file"), 2);
 }

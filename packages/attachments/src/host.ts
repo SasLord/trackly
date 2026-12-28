@@ -17,6 +17,8 @@ export interface AttachmentsHost {
   fileUrl?(id: number, kind: 'file' | 'thumb'): string;
   /** Сохранение байтов на диск (по умолчанию saveFile из kit: диалог Tauri или <a download>). */
   saveFile?(bytes: Uint8Array, name: string, mime: string): Promise<'saved' | 'cancelled'>;
+  /** Приложение сохраняет файл само по номеру, без байтов в webview (Link: видео до 500 МБ). */
+  saveById?(id: number, name: string): Promise<'saved' | 'cancelled'>;
 }
 
 /**
@@ -57,7 +59,14 @@ export function fileUrlOverride(id: number, kind: 'file' | 'thumb'): string | nu
   return host.fileUrl ? host.fileUrl(id, kind) : null;
 }
 
-/** Сохранение вложения: хук приложения или общий saveFile (Link не имеет плагинов dialog/fs). */
+/** Сохранить файл средствами приложения. `false` — таких нет, байты берёт вызывающий. */
+export async function saveAttachmentById(id: number, name: string): Promise<boolean> {
+  if (!host.saveById) return false;
+  await host.saveById(id, name);
+  return true;
+}
+
+/** Сохранение вложения: хук приложения или общий saveFile. */
 export async function saveAttachmentFile(
   bytes: Uint8Array,
   name: string,

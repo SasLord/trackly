@@ -278,7 +278,7 @@ fn main() {
                 .and_then(|(id, _)| served.iter().find(|s| s.id == id));
             match sample {
                 Some(s) => build_response(
-                    &Fetched {
+                    Fetched {
                         status: 200,
                         mime: s.mime.into(),
                         content_range: None,

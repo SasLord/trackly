@@ -108,6 +108,8 @@ fn status_line(status: u16) -> &'static str {
     match status {
         200 => "200 OK",
         204 => "204 No Content",
+        206 => "206 Partial Content",
+        416 => "416 Range Not Satisfiable",
         404 => "404 Not Found",
         400 => "400 Bad Request",
         401 => "401 Unauthorized",

@@ -3,7 +3,7 @@
   // Рендерится блоком вложений как СОСЕДНИЙ Modal верхнего уровня (не внутри
   // чужого Modal-контента). Тосты не выводит: все состояния — внутри тела.
   import { untrack } from 'svelte';
-  import { allowDownload, saveAttachmentFile } from './host';
+  import { allowDownload, saveAttachmentById, saveAttachmentFile } from './host';
   import Modal from '@trackly/kit/components/Modal.svelte';
   import Button from '@trackly/kit/components/Button.svelte';
   import Spinner from '@trackly/kit/components/Spinner.svelte';
@@ -187,6 +187,7 @@
     try {
       // Страж (чужая беседа): запись в журнал ДО сохранения; отказ стража — файл не сохраняется.
       if (!(await allowDownload(current.id))) return;
+      if (await saveAttachmentById(current.id, current.originalName)) return;
       const buf = await fetchAttachmentBytes(current.id);
       await saveAttachmentFile(new Uint8Array(buf), current.originalName, current.mime);
     } catch {

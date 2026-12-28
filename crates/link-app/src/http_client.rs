@@ -217,6 +217,7 @@ impl LinkHttp {
     }
 
     /// Как `get_stream`, плюс заголовок `Range` (вложения: просмотр видео/PDF по частям).
+    /// Ответ 416 не ошибка канала: в его `Content-Range` размер файла, он нужен проигрывателю.
     pub async fn get_stream_range(
         &self,
         path_and_query: &str,
@@ -232,6 +233,9 @@ impl LinkHttp {
         }
         self.probe.clear();
         let resp = req.send().await.map_err(|e| self.map_transport(e))?;
+        if resp.status() == StatusCode::RANGE_NOT_SATISFIABLE {
+            return Ok(resp);
+        }
         Self::classify(resp).await
     }
 

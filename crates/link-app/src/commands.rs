@@ -417,32 +417,27 @@ pub async fn link_avatar_upload(
 }
 
 /// Сохранение вложения на диск (живой UAT 51: «Скачать» в Link молчал — плагинов dialog/fs
-/// у webview Link нет). Байты в теле, имя в заголовке `x-att-name` (URL-кодировано).
-/// Путь выбирает пользователь в нативном диалоге Rust; путь из webview не принимается.
+/// у webview Link нет). Webview передаёт только номер вложения и имя для диалога; путь
+/// выбирает пользователь в нативном диалоге Rust, путь из webview не принимается. Файл идёт с
+/// сервера сразу на диск (55.4, T-55.4-16): видео в памяти не собирается.
 /// Ответ: `"saved"` или `"cancelled"`. Только главное окно.
 #[tauri::command]
 pub async fn link_save_file(
     app: tauri::AppHandle,
     window: tauri::WebviewWindow,
-    request: tauri::ipc::Request<'_>,
+    rt: State<'_, Runtime>,
+    id: i64,
+    name: String,
 ) -> Result<String, LinkCmdError> {
     use tauri_plugin_dialog::DialogExt;
-    if !is_main_window(window.label()) {
-        return Err(LinkCmdError::new(CmdErrorCode::Internal));
-    }
     let bad = || LinkCmdError::new(CmdErrorCode::Internal);
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+    if !is_main_window(window.label()) || id < 0 {
+        return Err(bad());
+    }
+    let Some(s) = rt.session().await else {
         return Err(bad());
     };
-    let name = request
-        .headers()
-        .get("x-att-name")
-        .and_then(|v| v.to_str().ok())
-        .and_then(percent_decode)
-        .ok_or_else(bad)?;
-    let suggested = safe_file_name(&name);
-    let bytes = bytes.clone();
-    let dialog = app.dialog().file().set_file_name(&suggested);
+    let dialog = app.dialog().file().set_file_name(safe_file_name(&name));
     // Блокирующий диалог — вне главного потока и вне async-исполнителя.
     let picked = tokio::task::spawn_blocking(move || dialog.blocking_save_file())
         .await
@@ -450,9 +445,8 @@ pub async fn link_save_file(
     let Some(path) = picked.and_then(|p| p.into_path().ok()) else {
         return Ok("cancelled".into());
     };
-    tokio::task::spawn_blocking(move || std::fs::write(path, bytes))
+    crate::att_protocol::save_to(&s.http, id, &path)
         .await
-        .map_err(|_| bad())?
         .map_err(|_| bad())?;
     Ok("saved".into())
 }

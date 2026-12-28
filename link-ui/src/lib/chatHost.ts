@@ -6,7 +6,7 @@ import { showChatToast } from '@trackly/chat/toast.svelte';
 import { noteServerOff, setModToast } from '@trackly/chatmod/modeStore.svelte';
 import { setAttachmentsHost } from '@trackly/attachments/host';
 import { linkAvatarHost } from './avatarHost';
-import { api, revealPath, saveFileNative } from './linkApi';
+import { api, revealPath, saveAttachmentNative } from './linkApi';
 import { linkStore } from './linkState';
 import { linkUserId, startLinkUser } from './linkUser.svelte';
 import { moderation, onModerationForbidden } from './moderation.svelte';
@@ -65,8 +65,8 @@ export function installLinkChatHost(): void {
       return id === null ? null : { id, role: 'employee' };
     },
     uploadCommand: 'link_upload',
-    // «Скачать»: у webview Link нет плагинов dialog/fs — диалог и запись в Rust.
-    saveFile: (bytes, name) => saveFileNative(bytes, name),
+    // «Скачать»: у webview Link нет плагинов dialog/fs — диалог и запись в Rust, сразу на диск.
+    saveById: (id, name) => saveAttachmentNative(id, name),
   });
   initSounds();
 }
