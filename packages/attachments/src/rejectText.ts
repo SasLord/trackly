@@ -9,7 +9,9 @@ export function limitMb(maxBytes: number): number {
 
 /**
  * Отказ файлу в чате (55.4 D-04): там принимаются аудио и видео, а у видео свой предел, поэтому
- * текст называет именно тот предел, который сработал.
+ * текст называет именно тот предел, который сработал. Предел выбран по имени и типу от системы, а
+ * сервер решает по содержимому: если файл в этот предел укладывается или предел неизвестен, сработал
+ * другой, и число не называется.
  */
 export function chatRejectLine(
   file: { name: string; size: number; type?: string },
@@ -20,6 +22,9 @@ export function chatRejectLine(
     return `«${file.name}» — такой файл приложить нельзя. Подходят фото (JPEG, PNG, WebP, GIF, HEIC), видео (MP4, MOV, WebM), аудио (MP3, M4A, AAC, WAV, OGG, FLAC), PDF, документы Word, Excel и OpenDocument, TXT, CSV, LOG, архивы ZIP и 7z.`;
   }
   const max = limitFor(file, limits);
+  if (code === 'too_large' && (max <= 0 || file.size <= max)) {
+    return `«${file.name}» — файл больше допустимого размера (размер файла ${formatFileSize(file.size)}).`;
+  }
   if (code === 'too_large' && looksLikeVideo(file.name, file.type)) {
     return `«${file.name}» — видео больше ${limitMb(max)} МБ (размер файла ${formatFileSize(file.size)}).`;
   }

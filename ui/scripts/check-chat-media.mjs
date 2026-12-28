@@ -5,7 +5,8 @@
 // (_component-harness.mjs) и сверяет текстом проводку плиток, просмотрщика и поля ввода.
 //
 //   [K1] видео меряется своим пределом, аудио и прочее - общим; предел 0 - решает сервер;
-//   [K2] отказ называет сработавший предел, отказ по типу перечисляет аудио и видео;
+//   [K2] отказ называет сработавший предел, отказ по типу перечисляет аудио и видео; если файл
+//        в выбранный предел укладывается или предел неизвестен, число не называется (IN-02);
 //   [K3] поле ввода чата предлагает аудио и видео, блок «Вложения» карточек - нет (D-02);
 //   [K4] лента ничего не качает до нажатия: у аудио preload="none", тега video в ленте нет;
 //   [K5] просмотрщик играет аудио и видео, сбой кодека даёт текст, а не пустое окно (D-07);
@@ -86,6 +87,13 @@ async function runCases(overrides) {
   const line = (name, code) => chatRejectLine({ name, size: 200 * MB }, code, limits);
   expect('K2', /видео больше 100 МБ/.test(line('a.mp4', 'too_large')), 'отказ видео без предела');
   expect('K2', /больше 20 МБ/.test(line('a.zip', 'too_large')), 'отказ файла без предела');
+  const neutral = (size, l) => {
+    const t = chatRejectLine({ name: 'голос.webm', size, type: 'video/webm' }, 'too_large', l);
+    return /файл больше допустимого размера/.test(t) && !/больше \d/.test(t);
+  };
+  expect('K2', neutral(30 * MB, limits), 'назван предел видео, хотя сработал общий');
+  expect('K2', neutral(100 * MB, limits), 'назван предел, в который файл укладывается ровно');
+  expect('K2', neutral(30 * MB, { maxBytes: 0, maxVideoBytes: 0 }), 'назван неизвестный предел');
   const types = line('a.avi', 'type_not_allowed');
   expect('K2', /MP4/.test(types) && /MP3/.test(types), 'отказ по типу молчит про аудио и видео');
 
@@ -303,6 +311,20 @@ const MUTANTS = [
     file: REJECT,
     from: '— видео больше',
     to: '— больше',
+    expect: 'K2',
+  },
+  {
+    name: 'назван предел, который не сработал (IN-02)',
+    file: REJECT,
+    from: 'max <= 0 || file.size <= max',
+    to: 'max <= 0',
+    expect: 'K2',
+  },
+  {
+    name: 'назван неизвестный предел (IN-02)',
+    file: REJECT,
+    from: 'max <= 0 || file.size <= max',
+    to: 'max > 0 && file.size <= max',
     expect: 'K2',
   },
   {
