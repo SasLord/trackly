@@ -11,11 +11,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rusqlite::params;
-use trackly_app::services::supervisor::seed_supervisor_tasks;
+use trackly_app::services::supervisor::{run_supervisor, seed_supervisor_tasks};
 use trackly_core::primitives::clock::Clock;
 use trackly_infra::clock_impl::SystemClock;
 use trackly_infra::error_conversions::map_rusqlite;
 use trackly_infra::test_support::test_writer_and_readers;
+
+#[path = "entities_support/fixture.rs"]
+#[allow(dead_code)]
+mod fixture;
 
 fn make_infra() -> (
     Arc<trackly_infra::db::writer_worker::WriterHandle>,
@@ -225,4 +229,65 @@ async fn supervisor_future_task_does_not_fire_early() {
     })
     .await
     .expect("supervisor_future_task_does_not_fire_early budget")
+}
+
+/// Сбой очистки логов назначает повтор через час, а не отключает её.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn failed_log_retention_is_retried() {
+    let (ctx, _dir) = fixture::make_test_ctx().await;
+    // На месте каталога лежит файл: прочитать его как каталог нельзя.
+    let logs = ctx.paths.exe_dir().join("logs");
+    if logs.is_dir() {
+        std::fs::remove_dir_all(&logs).expect("remove logs");
+    }
+    std::fs::write(&logs, b"x").expect("logs blocker");
+
+    let now = ctx.clock.unix_seconds();
+    let supervisor = tokio::spawn(run_supervisor(ctx.clone()));
+    let next = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            match get_task_status(&ctx.readers, "log_retention").await {
+                Some((status, next)) if status == "failed" => break next,
+                _ => tokio::time::sleep(Duration::from_millis(20)).await,
+            }
+        }
+    })
+    .await
+    .expect("очистка не завершилась сбоем");
+    ctx.shutdown.cancel();
+    let _ = supervisor.await;
+
+    let delay = next.expect("повтор не назначен") - now;
+    assert!((3_600..3_660).contains(&delay), "{delay} вместо 3600");
+}
+
+/// Базы прежних версий: очистка отключилась после сбоя. Старт её включает, а
+/// назначенное время не меняет.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn startup_revives_log_retention_stopped_by_a_failure() {
+    let (writer, readers, _dir) = make_infra();
+    seed_supervisor_tasks(&writer, 1_000).await.expect("seed 1");
+    writer
+        .execute(|conn| {
+            conn.execute(
+                "UPDATE scheduled_tasks SET status = 'failed', next_run_at_utc = NULL \
+                 WHERE name = 'log_retention'",
+                [],
+            )
+            .map_err(map_rusqlite)
+        })
+        .await
+        .expect("stop");
+
+    seed_supervisor_tasks(&writer, 2_000).await.expect("seed 2");
+    let next = |t: Option<(String, Option<i64>)>| t.expect("row").1;
+    assert_eq!(
+        next(get_task_status(&readers, "log_retention").await),
+        Some(2_000)
+    );
+    seed_supervisor_tasks(&writer, 3_000).await.expect("seed 3");
+    assert_eq!(
+        next(get_task_status(&readers, "log_retention").await),
+        Some(2_000)
+    );
 }

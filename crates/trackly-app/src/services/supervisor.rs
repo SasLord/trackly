@@ -23,7 +23,7 @@ use trackly_infra::error_conversions::map_rusqlite;
 
 use crate::context::AppCtx;
 use crate::services::backup_service::{
-    active_schedule, finish_scheduled_backup, sync_next_backup, BackupResult,
+    active_schedule, finish_scheduled_backup, sync_next_backup, BackupResult, RETRY_SECS,
 };
 
 /// Длительность тика планировщика.
@@ -278,11 +278,11 @@ async fn run_log_retention(ctx: &AppCtx, now: i64) {
         }
         Ok(Err(e)) => {
             tracing::error!("log_retention: error: {e}");
-            mark_task_status(ctx, "log_retention", "failed", None).await;
+            mark_task_status(ctx, "log_retention", "failed", Some(now + RETRY_SECS)).await;
         }
         Err(e) => {
             tracing::error!("log_retention: spawn_blocking error: {e}");
-            mark_task_status(ctx, "log_retention", "failed", None).await;
+            mark_task_status(ctx, "log_retention", "failed", Some(now + RETRY_SECS)).await;
         }
     }
 }
@@ -311,7 +311,7 @@ async fn mark_task_status(ctx: &AppCtx, task_name: &str, status: &str, next_run:
 
 /// Seed строк задач при старте AppCtx (INSERT OR IGNORE). Заодно снимает `running`,
 /// оставшийся от прерванного запуска (он есть и в каждой плановой копии БД), и
-/// назначает копию, если расписание выбрано, а время пусто.
+/// назначает копию, если расписание выбрано, и очистку логов, если их время пусто.
 /// Вызывается из `context.rs` после прогона миграций.
 pub async fn seed_supervisor_tasks(
     writer: &Arc<trackly_infra::db::writer_worker::WriterHandle>,
@@ -332,6 +332,14 @@ pub async fn seed_supervisor_tasks(
             tx.execute(
                 "INSERT OR IGNORE INTO scheduled_tasks (name, status, next_run_at_utc) \
                  VALUES ('log_retention', 'idle', ?1)",
+                params![now],
+            )
+            .map_err(map_rusqlite)?;
+
+            // Прежние версии после сбоя оставляли время пустым: очистка не запускалась.
+            tx.execute(
+                "UPDATE scheduled_tasks SET next_run_at_utc = ?1 \
+                 WHERE name = 'log_retention' AND next_run_at_utc IS NULL",
                 params![now],
             )
             .map_err(map_rusqlite)?;

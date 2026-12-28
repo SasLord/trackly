@@ -32,8 +32,8 @@ const PARTIAL_SUFFIX: &str = ".db.tmp";
 
 const DAILY_SECS: i64 = 86_400;
 const WEEKLY_SECS: i64 = 604_800;
-/// Повтор после неудачной копии.
-const RETRY_SECS: i64 = 3_600;
+/// Повтор плановой задачи после сбоя.
+pub(crate) const RETRY_SECS: i64 = 3_600;
 
 /// Результат успешного ручного бэкапа.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
