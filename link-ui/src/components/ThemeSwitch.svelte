@@ -9,9 +9,9 @@
   const { value, onpick }: { value: Theme; onpick: (theme: Theme) => void } = $props();
 
   const OPTIONS: { key: Theme; icon: IconName; label: string }[] = [
-    { key: 'system', icon: 'theme-system', label: 'Тема как в системе' },
-    { key: 'light', icon: 'sun', label: 'Светлая тема' },
-    { key: 'dark', icon: 'moon', label: 'Тёмная тема' },
+    { key: 'system', icon: 'theme-system', label: 'Как в системе' },
+    { key: 'light', icon: 'sun', label: 'Светлая' },
+    { key: 'dark', icon: 'moon', label: 'Тёмная' },
   ];
 </script>
 

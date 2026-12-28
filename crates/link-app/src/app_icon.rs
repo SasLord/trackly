@@ -89,7 +89,7 @@ mod win {
         SHCNF_IDLIST, SHCNF_PATHW,
     };
 
-    /// Пока сервер не отдал настройки, оформление бывает исходным: ждём последнего значения.
+    /// Выбор могут менять несколько раз подряд: ярлыки переписываются под последнее значение.
     const SETTLE: Duration = Duration::from_secs(2);
     static GENERATION: AtomicU64 = AtomicU64::new(0);
 
@@ -155,11 +155,24 @@ mod win {
         }
     }
 
+    /// Папки может не быть (ничего не закреплено); прочие сбои видны в журнале без пути.
+    fn list(dir: &Path) -> Option<std::fs::ReadDir> {
+        match std::fs::read_dir(dir) {
+            Ok(rd) => Some(rd),
+            Err(e) => {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    tracing::warn!("папка ярлыков Link не прочитана: {}", e.kind());
+                }
+                None
+            }
+        }
+    }
+
     /// Ярлыки рабочего стола, меню «Пуск» (и папок первого уровня) и закреплённые.
     fn shortcuts() -> Vec<PathBuf> {
         let mut dirs: Vec<PathBuf> = known(&FOLDERID_Desktop).into_iter().collect();
         if let Some(programs) = known(&FOLDERID_Programs) {
-            if let Ok(rd) = std::fs::read_dir(&programs) {
+            if let Some(rd) = list(&programs) {
                 dirs.extend(rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()));
             }
             dirs.push(programs);
@@ -170,7 +183,7 @@ mod win {
             dirs.push(pinned.join("StartMenu"));
         }
         dirs.iter()
-            .filter_map(|d| std::fs::read_dir(d).ok())
+            .filter_map(|d| list(d))
             .flat_map(|rd| rd.flatten().map(|e| e.path()))
             .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")))
             .collect()

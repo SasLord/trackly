@@ -183,6 +183,7 @@
         ><Icon name="leave" size={16} />Выйти из учётной записи</button
       >
       {#if showQuit}
+        <hr />
         <button
           type="button"
           role="menuitem"

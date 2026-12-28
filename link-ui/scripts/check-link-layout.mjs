@@ -295,7 +295,7 @@ export function check(root) {
     );
     need(
       /\{#if canModerate\}\s*<button[^>]*doModeration/.test(list) &&
-        /\{#if showQuit\}(?:(?!\{\/if\})[\s\S])*Закрыть Link/.test(list) &&
+        /\{#if showQuit\}\s*<hr \/>(?:(?!\{\/if\})[\s\S])*Закрыть Link/.test(list) &&
         /class="menu-account" onclick=\{doProfile\}/.test(list),
       '[L10] AccountMenu: условия «Модерации» и «Закрыть Link» или переход в «Профиль»',
     );
@@ -311,9 +311,10 @@ export function check(root) {
   const seg = read(root, 'link-ui/src/components/ThemeSwitch.svelte', violations, 'L10');
   if (seg !== null) {
     const m = stripComments(seg);
-    const keys = [...m.matchAll(/key: '(\w+)', icon: '([\w-]+)', label: '[^']+'/g)];
+    const keys = [...m.matchAll(/key: '(\w+)', icon: '([\w-]+)', label: '([^']+)'/g)];
     need(
-      keys.map((k) => `${k[1]}:${k[2]}`).join() === 'system:theme-system,light:sun,dark:moon',
+      keys.map((k) => `${k[1]}:${k[2]}:${k[3]}`).join() ===
+        'system:theme-system:Как в системе,light:sun:Светлая,dark:moon:Тёмная',
       '[L10] ThemeSwitch: не три значка в порядке «система, светлая, тёмная»',
     );
     need(
@@ -532,6 +533,13 @@ function selftest() {
     ['L10', 'link-ui/src/App.svelte', '    height: 48px;\n    min-width: 0;', '    height: 56px;'],
     ['L10', 'link-ui/src/App.svelte', '<span class="word">Link</span>', ''],
     ['L10', 'link-ui/src/components/ThemeSwitch.svelte', "icon: 'moon'", "icon: 'sun'"],
+    ['L10', 'link-ui/src/components/ThemeSwitch.svelte', "'Светлая'", "'Светлая тема'"],
+    [
+      'L10',
+      'link-ui/src/components/AccountMenu.svelte',
+      '{#if showQuit}\n        <hr />',
+      '{#if showQuit}',
+    ],
     ['L10', 'link-ui/src/components/ThemeSwitch.svelte', 'aria-label={o.label}', ''],
     // Учётная запись раньше темы (D-17).
     [

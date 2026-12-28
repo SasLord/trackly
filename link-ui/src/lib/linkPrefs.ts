@@ -10,13 +10,15 @@ export interface PrefsState {
   prefs: LinkPrefs;
   /** Последняя запись не удалась и значение откатилось; сбрасывается успешным set. */
   failed: boolean;
+  /** Значения пришли с сервера, а не умолчания до первого ответа. */
+  loaded: boolean;
 }
 
 type Subscriber = (p: LinkPrefs) => void;
 type StateSubscriber = (s: PrefsState) => void;
 
 function createLinkPrefs() {
-  let state: PrefsState = { prefs: DEFAULT_PREFS, failed: false };
+  let state: PrefsState = { prefs: DEFAULT_PREFS, failed: false, loaded: false };
   const subs = new Set<Subscriber>();
   const stateSubs = new Set<StateSubscriber>();
 
@@ -50,6 +52,7 @@ function createLinkPrefs() {
         stateSubs.delete(fn);
       };
     },
+    loaded: (): boolean => state.loaded,
     refresh: (): Promise<void> => sync.refresh(),
     /** Мгновенно применяет patch, пишет на сервер; при ошибке снимает patch и ставит failed. */
     set: (patch: Partial<LinkPrefs>): Promise<void> => sync.set(patch),

@@ -145,6 +145,19 @@ async function behaviour(overrides) {
     if (srv.sets.length !== 0) bad.push('[M4] запись прежнего пользователя ушла после сброса');
     if (sync.current().prefs.notifSound !== true) bad.push('[M4] сброс не вернул умолчания');
   }
+  // `loaded`: умолчания до первого ответа сервера не выдаются за выбор пользователя.
+  {
+    const sync = createPrefsSync(
+      { get: async () => ({}), set: async () => Promise.reject(new Error('нет связи')) },
+      () => {},
+    );
+    await sync.set({ notifSound: false });
+    if (sync.current().loaded) bad.push('[M4] неудачная запись выдана за ответ сервера');
+    await sync.refresh();
+    if (!sync.current().loaded) bad.push('[M4] ответ сервера не отмечен');
+    sync.reset();
+    if (sync.current().loaded) bad.push('[M4] после выхода умолчания выданы за выбор');
+  }
   void overrides;
   return bad;
 }
@@ -392,6 +405,13 @@ const MUTANTS = [
     file: REL_SYNC,
     from: '          failed = true;\n',
     to: '          failed = true;\n          confirmed = normalizePrefs({ ...confirmed, ...patch });\n',
+    expect: 'M4',
+  },
+  {
+    name: 'после выхода умолчания считаются выбором',
+    file: REL_SYNC,
+    from: '      loaded = false;\n',
+    to: '',
     expect: 'M4',
   },
   {

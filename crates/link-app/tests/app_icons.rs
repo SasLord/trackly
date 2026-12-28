@@ -221,5 +221,6 @@ fn look_command_updates_the_app_icon() {
     let body = body.split_once("\n}\n").unwrap().0;
     let tray = body.find("crate::tray::set_look(").expect("трей");
     let line = "\n    crate::app_icon::sync(&app, direction, icon);\n";
-    assert!(body.find(line).is_some_and(|at| at > tray), "{body}");
+    // Раньше трея: его сбой выходит из команды и не должен отменять ярлыки и Dock (D-14).
+    assert!(body.find(line).is_some_and(|at| at < tray), "{body}");
 }

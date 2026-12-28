@@ -23,6 +23,8 @@ export interface PrefsSyncState {
   prefs: LinkPrefs;
   /** Последняя запись не удалась и её значение снято; сбрасывается успешной записью. */
   failed: boolean;
+  /** Значения пришли с сервера; до первого ответа и после сброса показаны умолчания. */
+  loaded: boolean;
 }
 
 export interface PrefsSync {
@@ -43,6 +45,7 @@ export function createPrefsSync(
 ): PrefsSync {
   let confirmed: LinkPrefs = DEFAULT_PREFS;
   let failed = false;
+  let loaded = false;
   let resetEpoch = 0;
   let readSeq = 0;
   /** Число завершённых записей: чтение, во время которого запись ответила, устарело. */
@@ -56,7 +59,7 @@ export function createPrefsSync(
     pending.length === 0
       ? confirmed
       : normalizePrefs(pending.reduce<LinkPrefs>((acc, p) => ({ ...acc, ...p.patch }), confirmed));
-  const emit = () => onChange({ prefs: view(), failed });
+  const emit = () => onChange({ prefs: view(), failed, loaded });
 
   async function refresh(): Promise<void> {
     const my = ++readSeq;
@@ -72,6 +75,7 @@ export function createPrefsSync(
         return;
       }
       confirmed = normalizePrefs(raw);
+      loaded = true;
       emit();
     } catch {
       // сеть недоступна: остаётся прежнее значение
@@ -88,7 +92,7 @@ export function createPrefsSync(
   }
 
   return {
-    current: () => ({ prefs: view(), failed }),
+    current: () => ({ prefs: view(), failed, loaded }),
     refresh,
     set(patch: Partial<LinkPrefs>): Promise<void> {
       const re = resetEpoch;
@@ -101,6 +105,7 @@ export function createPrefsSync(
           const reply = await api.set(patch);
           if (re !== resetEpoch) return;
           confirmed = normalizePrefs(reply);
+          loaded = true;
           failed = false;
         } catch {
           if (re !== resetEpoch) return;
@@ -120,6 +125,7 @@ export function createPrefsSync(
       queue = Promise.resolve();
       confirmed = DEFAULT_PREFS;
       failed = false;
+      loaded = false;
       emit();
     },
   };

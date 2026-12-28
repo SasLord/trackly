@@ -636,6 +636,8 @@ pub fn link_set_look(
         return Err(LinkCmdError::new(CmdErrorCode::Internal));
     }
     let (direction, icon) = normalize_look(&direction, icon);
+    // Сбой трея не мешает ярлыкам и Dock.
+    crate::app_icon::sync(&app, direction, icon);
     crate::tray::set_look(
         &app,
         crate::tray::LookPatch {
@@ -644,9 +646,7 @@ pub fn link_set_look(
             ..Default::default()
         },
     )
-    .map_err(|_| LinkCmdError::new(CmdErrorCode::Internal))?;
-    crate::app_icon::sync(&app, direction, icon);
-    Ok(())
+    .map_err(|_| LinkCmdError::new(CmdErrorCode::Internal))
 }
 
 /// Системное уведомление ОС (ALR-01). Только окно `main`. Исход: shown|suppressed|unsupported|failed.

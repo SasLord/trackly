@@ -19,6 +19,8 @@
 //   [N12] окно уведомлений получает версии фото показанных авторов и новую версию при смене;
 //   [N13] скрытая вкладка без разрешения или при выключенных уведомлениях запись не берёт, берёт один
 //        раз, став видимой; с разрешением берёт сразу и показывает системное уведомление;
+//   [N15] значок приложения и ярлыков меняется только по настройкам с сервера: умолчания до ответа
+//         (сервер остановлен) и после выхода прежний выбор не переписывают (55.4 D-13);
 //   [N14] Link без фокуса запись берёт и сразу показывает: окном уведомлений или системным.
 // Ограничение: логика без DOM. Вид карточки и настоящие окна проверяются в приложении.
 //
@@ -54,11 +56,11 @@ const STUBS = {
   './linkApi': `const h = globalThis.__h;
   export const notifyState = async (p, n) => { h.popup.push({ ...p, n }); };
   export const playSoundNative = async () => {};
-  export const setLook = async () => {};
+  export const setLook = async (d, i) => { h.looks.push(d + i); };
   export const setUnread = async (n) => { h.unread.push(n); };
   export const systemNotify = async (title, body, key) => { h.sys.push({ title, body, key }); };`,
   './linkPrefs': `const h = globalThis.__h;
-  export const linkPrefs = { subscribe(f) { h.prefSubs.add(f); f(h.prefs); return () => h.prefSubs.delete(f); } };`,
+  export const linkPrefs = { loaded: () => h.loaded, subscribe(f) { h.prefSubs.add(f); f(h.prefs); return () => h.prefSubs.delete(f); } };`,
   './linkUser.svelte': `export const linkUserName = () => 'Иванов И.И.';`,
   '$lib/platform/systemNotify': `const h = globalThis.__h;
   export const isDesktopApp = () => h.desktop;
@@ -100,6 +102,8 @@ async function runCases(overrides) {
     sys: [],
     unread: [],
     prefSubs: new Set(),
+    looks: [],
+    loaded: false,
     prefs: basePrefs,
     desktop: false,
     focused: true,
@@ -272,6 +276,15 @@ async function runCases(overrides) {
   const text = (it) => (it ? cards.cardModel(it).text : 'нет карточки');
 
   await focus(true);
+  await setPrefs({ icon: 1 });
+  expect('N15', H.looks.length === 0, `до ответа сервера значок сменён: ${H.looks}`);
+  H.loaded = true;
+  await setPrefs({ direction: 'V', icon: 2 });
+  H.loaded = false;
+  await setPrefs({});
+  expect('N15', H.looks.join() === 'V2', `значок после ответа и выхода: ${H.looks}`);
+  H.loaded = true;
+  await setPrefs({});
   await say('changed');
   expect('N8', text(stack()[0]) === CHANGED, `текст: ${text(stack()[0])}`);
   await say('deleted');
@@ -543,6 +556,13 @@ const MUTANTS = [
     from: "  if (system) route(item, 'system');\n",
     to: '',
     expect: 'N4',
+  },
+  {
+    name: 'умолчания переписывают значок ярлыков',
+    file: BRIDGE,
+    from: '    if (!linkPrefs.loaded()) return;\n',
+    to: '',
+    expect: 'N15',
   },
   {
     name: 'без фокуса карточка из окна Link пропала',

@@ -160,6 +160,8 @@ export function startNotifyBridge(
   }
 
   function applyLook(): void {
+    // Без ответа сервера выбор неизвестен: умолчания переписали бы значок ярлыков (55.4 D-13).
+    if (!linkPrefs.loaded()) return;
     const key = `${prefs.direction}:${prefs.icon}`;
     if (key === lookKey) return;
     lookKey = key;
