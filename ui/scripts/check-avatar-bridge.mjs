@@ -11,7 +11,9 @@
 //   [B4] features/profile не берёт LkRoot (красит фон, тянется на всю высоту), LkModal и LkConfirm
 //        (другой стек Esc);
 //   [B5] карточка пользователя: блок фото только при правке, действия получают id её пользователя;
-//   [B6] переписка заявок: аватарка внутри шапки с именем и не у «Пользователь удалён» (D-17).
+//   [B6] переписка заявок: аватарка внутри шапки с именем и не у «Пользователь удалён» (D-17);
+//   [B7] список «Пользователей» показывает фото своей строки; переключатель D-05 стоит на
+//        странице настроек.
 // Ограничение: сверяются исходники, цвета на экране гейт не видит.
 //
 // Usage: node scripts/check-avatar-bridge.mjs [--selftest]
@@ -31,6 +33,8 @@ const USER_AVATAR = 'features/profile/UserAvatar.svelte';
 const CROPPER = `${DS}/AvatarCropper.svelte`;
 const USER_FORM = 'features/users/UserFormModal.svelte';
 const MESSAGE = 'features/requests/chat/ChatMessage.svelte';
+const USER_ROW = 'features/users/UserListRow.svelte';
+const SETTINGS = 'pages/SettingsPage.svelte';
 const PROFILE = [
   USER_AVATAR,
   'features/profile/AvatarActions.svelte',
@@ -179,6 +183,10 @@ async function runCases(overrides) {
     message.includes('const deletedAuthor = $derived(item.actorName === null);'),
     'удалённый автор определяется не по имени',
   );
+
+  const rowAvatar = /<UserAvatar\b[^>]*>/.exec(read(USER_ROW, overrides))?.[0] ?? '';
+  expect('B7', rowAvatar.includes('userId={user.id}'), 'список: фото не своей строки');
+  expect('B7', /<AvatarSettings \/>/.test(read(SETTINGS, overrides)), 'нет переключателя D-05');
   return bad;
 }
 
@@ -280,6 +288,20 @@ const MUTANTS = [
     from: '$derived(item.actorName === null)',
     to: '$derived(item.actorUserId === null)',
     expect: 'B6',
+  },
+  {
+    name: 'список без id строки',
+    file: USER_ROW,
+    from: '<UserAvatar userId={user.id}',
+    to: '<UserAvatar userId={null}',
+    expect: 'B7',
+  },
+  {
+    name: 'переключатель убран со страницы',
+    file: SETTINGS,
+    from: '<AvatarSettings />',
+    to: '',
+    expect: 'B7',
   },
 ];
 
