@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-28T00:51:13Z"
-last_activity: 2026-12-28 -- 55.3-10 выполнен: маршруты, команды и раздача аватарок (план 09 следующий)
+last_updated: "2026-12-28T01:22:42Z"
+last_activity: 2026-12-28 -- 55.3-09 выполнен: клиентский стор, запросы и тексты аватарок (план 12 следующий)
 progress:
   total_phases: 14
   completed_phases: 5
   total_plans: 83
-  completed_plans: 75
+  completed_plans: 76
   percent: 36
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 55.3 (user-avatars) — EXECUTING
-Plan: 10 of 17
+Plan: 11 of 17
 Status: Executing Phase 55.3
-Last activity: 2026-12-28 -- 55.3-10 выполнен: маршруты, команды и раздача аватарок (план 09 следующий)
+Last activity: 2026-12-28 -- 55.3-09 выполнен: клиентский стор, запросы и тексты аватарок (план 12 следующий)
 Progress: [████░░░░░░] 36% (веха v1.6: 5 из 14 фаз)
+
+### 55.3-09 decisions (2026-12-28)
+
+- Готовы планы 01-10, из волны 6 остаётся 12.
+- Стор аватарок сливает снимок и события по `rev`, буфера нет; ресинк выдаёт новые объекты адресов при тех же версиях.
+- Сменился пользователь, а стор не остановлен: снимок запрашивается сам. Link `resetUserScoped` не зовёт, план 14 обязан перезапустить стор.
 
 ### 55.3-10 decisions (2026-12-28)
 
