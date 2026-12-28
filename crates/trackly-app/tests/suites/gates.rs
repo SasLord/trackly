@@ -71,6 +71,8 @@ mod request_access_signal_gate;
 mod specta_roundtrip;
 #[path = "../suite_wiring.rs"]
 mod suite_wiring;
+#[path = "../tauri_flat_args_gate.rs"]
+mod tauri_flat_args_gate;
 #[path = "../tauri_shell_scope.rs"]
 mod tauri_shell_scope;
 #[path = "../tx_atomicity_gate.rs"]
