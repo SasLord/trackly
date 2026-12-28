@@ -16,6 +16,8 @@
   import { presenceOf } from '@trackly/chat/stores/presence.svelte';
   import { stopAllTyping } from '@trackly/chat/stores/typingSender';
   import { setPresenceSource } from '@trackly/link-design/presence';
+  import { setAvatarSource } from '@trackly/link-design/avatarSource';
+  import { avatarOf, startAvatars } from '@trackly/chat/stores/avatars.svelte';
   import { toastView } from './lib/notifyBridge.svelte';
   import ModBanner from './components/moderation/ModBanner.svelte';
   import ModerationScreen from './components/moderation/ModerationScreen.svelte';
@@ -38,6 +40,7 @@
   import { linkStore, screenFor } from './lib/linkState';
   import { linkPrefs } from './lib/linkPrefs';
   import { installLinkChatHost } from './lib/chatHost';
+  import { linkUserId } from './lib/linkUser.svelte';
   import { chatUnreadConvs, startChatBoot, stopChatBoot } from './lib/chatBoot.svelte';
 
   const THEMES = [
@@ -48,6 +51,8 @@
 
   // Кружки присутствия на аватарах чата и модерации (D-09).
   setPresenceSource(presenceOf);
+  // Фото людей там же (Фаза 55.3, D-16).
+  setAvatarSource(avatarOf);
 
   let aboutOpen = $state(false);
   let settingsOpen = $state(false);
@@ -132,6 +137,15 @@
       startChatBoot();
     });
     return () => stopChatBoot();
+  });
+  // Имя и id не теряются в offline: своё фото остаётся на месте.
+  const accountId = $derived(linkUserId());
+  // Версии фото и право менять своё - пока пользователь вошёл, в том числе на «Модерации» (D-16).
+  // Стоит после установки хостов. resetUserScoped Link не зовёт, поэтому при смене учётной записи
+  // стор останавливается (это его очищает) и запускается заново.
+  $effect(() => {
+    if (!inShell || accountId === null) return;
+    return untrack(() => startAvatars());
   });
   // «Модерация» (D-25): признак права и сверка режима. Эффект зависит только от canModerate,
   // который переживает offline (R-1, гейт check-mode-sync-effect).

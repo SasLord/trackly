@@ -17,6 +17,10 @@
 //   [L5] App.svelte не использует screenFor / <AccountMenu / <OfflineBanner (план 44-13);
 //   [L8] во ВСЕХ .svelte link-ui/src нет var(--tr-*, компонентов kit, hex/rgba в <style>;
 //        ключевые строки служебных экранов из fixtures/screen-texts.json на месте (план 48-29);
+//   [L9] фото (фаза 55.3): setAvatarSource(avatarOf) на верхнем уровне App.svelte, startAvatars()
+//        один раз, после installLinkChatHost() и с перезапуском по id пользователя; onprofile
+//        открывает «Настройки» на разделе «Профиль»; разделы идут «Профиль», «Уведомления»,
+//        «Оформление», ветки панели явные; закрытие окна кадрирования - через requestClose;
 //   [L6] в link-ui/src есть «Доверять» (кнопки принятия сертификата нет нигде, D-07);
 //   [L4] в link-ui/src есть {@html, fetch(, XMLHttpRequest, WebSocket (сети в webview нет, ADR 0002).
 // Отсутствие файла — нарушение, не SKIP.
@@ -163,6 +167,25 @@ export function check(root) {
     need(/\bscreenFor\s*\(/.test(a), '[L5] App.svelte: экран выбирается не через screenFor');
     need(/<AccountMenu[\s/>]/.test(a), '[L5] App.svelte: нет AccountMenu');
     need(/<OfflineBanner[\s/>]/.test(a), '[L5] App.svelte: нет OfflineBanner');
+  }
+
+  // [L9] фото: до installLinkChatHost() хостов нет, и стор бросил бы исключение.
+  if (app !== null) {
+    const a = stripComments(app);
+    // Два пробела - верхний уровень <script>: setContext действует только при инициализации.
+    need(/\n {2}setAvatarSource\(avatarOf\);/.test(a), '[L9] App.svelte: нет setAvatarSource');
+    const host = a.indexOf('installLinkChatHost();');
+    const start = a.indexOf('startAvatars()');
+    need(
+      host !== -1 && start > host && a.split('startAvatars()').length === 2,
+      '[L9] App.svelte: startAvatars() не один раз или раньше installLinkChatHost()',
+    );
+    need(
+      /\$effect\(\(\) => \{\s*if \(!inShell \|\| accountId === null\) return;\s*return untrack\(\(\) => startAvatars\(\)\);\s*\}\);/.test(
+        a,
+      ),
+      '[L9] App.svelte: стор фото не останавливается при выходе или смене пользователя',
+    );
   }
 
   // Файлы каркаса целиком на --lk-*: ни --tr-*, ни компонентов kit (D-09).
@@ -384,6 +407,19 @@ function selftest() {
     ['L5', 'link-ui/src/App.svelte', 'screenFor(st)', 'String(st)'],
     ['L5', 'link-ui/src/App.svelte', '<AccountMenu', '<div'],
     ['L5', 'link-ui/src/App.svelte', '<OfflineBanner />', ''],
+    [
+      'L9',
+      'link-ui/src/App.svelte',
+      '      installLinkChatHost();\n',
+      '      startAvatars();\n      installLinkChatHost();\n',
+    ],
+    [
+      'L9',
+      'link-ui/src/App.svelte',
+      '  setAvatarSource(avatarOf);\n',
+      '  onMount(() => setAvatarSource(avatarOf));\n',
+    ],
+    ['L9', 'link-ui/src/App.svelte', '!inShell || accountId === null', '!inShell'],
     ['L6', 'link-ui/src/App.svelte', '<ChatView />', 'Доверять'],
     ['L2', 'crates/link-app/tauri.conf.json', '"minWidth": 720', '"minWidth": 400'],
     ['L2', 'crates/link-app/tauri.conf.json', '"visible": false', '"visible": true'],

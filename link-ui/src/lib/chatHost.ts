@@ -1,9 +1,11 @@
 // Хост чата Link: все вызовы идут через link_api (Rust-прокси), webview сети не касается (S4).
 import { setApiHooks, setApiTransport } from '@trackly/transport/client';
 import { setChatHost, type ChatHost } from '@trackly/chat/host';
+import { setAvatarHost } from '@trackly/chat/avatar/host';
 import { showChatToast } from '@trackly/chat/toast.svelte';
 import { noteServerOff, setModToast } from '@trackly/chatmod/modeStore.svelte';
 import { setAttachmentsHost } from '@trackly/attachments/host';
+import { linkAvatarHost } from './avatarHost';
 import { api, revealPath, saveFileNative } from './linkApi';
 import { linkStore } from './linkState';
 import { linkUserId, startLinkUser } from './linkUser.svelte';
@@ -17,7 +19,7 @@ function currentUserId(): number | null {
 
 let installed = false;
 
-/** Один раз при первом входе: транспорт, хост чата, хост вложений, звуки. */
+/** Один раз при первом входе: транспорт, хост чата, хосты аватарок и вложений, звуки. */
 export function installLinkChatHost(): void {
   if (installed) return;
   installed = true;
@@ -56,6 +58,7 @@ export function installLinkChatHost(): void {
     openPathLabel: isWindows ? 'Открыть в Проводнике' : 'Показать в папке',
   };
   setChatHost(host);
+  setAvatarHost(linkAvatarHost);
   setAttachmentsHost({
     currentUser: () => {
       const id = currentUserId();
