@@ -1,5 +1,4 @@
 <script lang="ts">
-  import Avatar from '@trackly/link-design/Avatar.svelte';
   import Icon from '@trackly/link-design/Icon.svelte';
   import { fullDateTitle, timeHHmm } from '../policies/dates';
   import { liveMessage } from '../policies/messageMenu';
@@ -18,6 +17,7 @@
   import { tableClipboard } from '../policies/tableCopy';
   import { copyRich, copyText as copyToClipboard } from '../render/copyText';
   import { showChatToast } from '../toast.svelte';
+  import AvatarButton from './AvatarButton.svelte';
   import DeleteMessageModal from './DeleteMessageModal.svelte';
   import MessageContextMenu from './MessageContextMenu.svelte';
   import ReactionChips from './ReactionChips.svelte';
@@ -367,7 +367,7 @@
       {/if}
       <span class="av">
         {#if i === 0 && !group.continued}
-          <Avatar
+          <AvatarButton
             kind="person"
             {name}
             id={avatarId}

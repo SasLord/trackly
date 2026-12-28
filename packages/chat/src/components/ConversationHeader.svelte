@@ -1,10 +1,10 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import Avatar from '@trackly/link-design/Avatar.svelte';
   import Icon from '@trackly/link-design/Icon.svelte';
   import { pluralizeRu } from '@trackly/kit/utils/pluralize';
   import { isEveryone, isRoomLike } from '../policies/kinds';
   import type { ImConversation } from '../types';
+  import AvatarButton from './AvatarButton.svelte';
 
   // Шапка беседы (UI-SPEC §6.4): аватар, название, строка «Диалог» / «Пользователь отключён» /
   // «N участников» / «Для всех · N сотрудников». Правый слот `actions` — место под кнопки «Участники» и «Ещё» (Планы 31, 32).
@@ -45,7 +45,7 @@
 </script>
 
 <header class="head">
-  <Avatar
+  <AvatarButton
     kind={everyone ? 'everyone' : isRoom ? 'room' : 'person'}
     name={title}
     id={avatarId}

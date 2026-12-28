@@ -8,13 +8,16 @@
 //   [P2] Avatar: без записи кружка нет; при кружке title «В сети»/«Отошёл»/«Не в сети»,
 //        aria-label «Имя: состояние» (IN-06), role="img", без кружка или при announce={false}
 //        aria-hidden; маска с -webkit- вариантом;
-//   [P16] IN-06: строка беседы (сама озвучивает состояние) - announce={false}, прочие нет;
+//   [P16] IN-06: строка беседы (сама озвучивает состояние) - announce={false}, прочие нет
+//        (AvatarButton проверяет P19);
 //   [P3] D-10: ForwardModal, все три списка MessageInfoModal и NotifyCard - presence={false};
 //   [P4] фиктивный id (номер беседы или сообщения): ConversationRow, ConversationHeader и
 //        MessageGroup выключают кружок, когда id пользователя неизвестен;
 //   [P17] фото (Фаза 55.3, T-55.3-08): там, где id бывает номером беседы, сообщения или именем,
 //        photo= стоит дословно по таблице PHOTO;
 //   [P18] в прочих местах id - всегда id человека, photo= там не пишут;
+//   [P19] просмотр крупно (Фаза 55.3, D-15): AvatarButton только в шапке, ленте и «Участниках»,
+//        Avatar внутри кнопки молчит, щелчок не всплывает, AvatarViewer берёт только `large`;
 //   [P5] прочие места вызова кружок не выключают (D-09).
 // Поведение стора stores/presence.svelte.ts (план 06; подменные часы, заглушка ws и host.call):
 //   [P6] снимок заменяет состояние целиком, state null удаляет запись, ресинк перечитывает;
@@ -49,6 +52,9 @@ const CARD = `${CH}/NotifyCard.svelte`;
 const ROW = `${CH}/ConversationRow.svelte`;
 const HEAD = `${CH}/ConversationHeader.svelte`;
 const GRP = `${CH}/MessageGroup.svelte`;
+const MEMBERS = `${CH}/MembersPanel.svelte`;
+const BUTTON = `${CH}/AvatarButton.svelte`;
+const VIEWER = `${CH}/AvatarViewer.svelte`;
 const STORE = '../../packages/chat/src/stores/presence.svelte.ts';
 const SHELL = `${CH}/ChatShell.svelte`;
 const LINK_APP = '../../link-ui/src/App.svelte';
@@ -81,7 +87,8 @@ function read(rel, overrides) {
   return stripComments(src);
 }
 
-const calls = (src) => src.match(/<Avatar\b[\s\S]*?\/>/g) ?? [];
+/** Вызовы Avatar и AvatarButton: у кнопки те же пропы. */
+const calls = (src) => src.match(/<Avatar(?:Button)?\b[\s\S]*?\/>/g) ?? [];
 const squash = (s) => s.replace(/\s+/g, ' ');
 
 async function runCases(overrides) {
@@ -165,12 +172,39 @@ async function runCases(overrides) {
   expect('P16', rowCall.includes('announce={false}'), 'ConversationRow: состояние читается дважды');
   let announcers = 0;
   for (const file of walk({ exts: ['.svelte'] }))
-    for (const c of calls(read(path.relative(SRC, file), overrides)))
+    for (const c of file === path.join(SRC, BUTTON)
+      ? []
+      : calls(read(path.relative(SRC, file), overrides)))
       if (/\bannounce\b/.test(c)) announcers++;
   expect(
     'P16',
     announcers === 1,
     `announce у ${announcers} вызовов Avatar, нужен 1 (строка беседы)`,
+  );
+
+  const inPlace = walk({ exts: ['.svelte'] })
+    .filter((file) => /<AvatarButton\b/.test(read(path.relative(SRC, file), overrides)))
+    .map((file) => path.basename(file))
+    .sort();
+  expect(
+    'P19',
+    inPlace.join() === [HEAD, MEMBERS, GRP].map((rel) => path.basename(rel)).join(),
+    `AvatarButton стоит в: ${inPlace.join(', ')}`,
+  );
+  const button = squash(read(BUTTON, overrides));
+  expect(
+    'P19',
+    /<button\b[^>]*aria-label=\{label\}[\s\S]*?<Avatar \{\.\.\.props\} announce=\{false\} \/> <\/button>/.test(
+      button,
+    ) && button.includes('`Открыть фото: ${props.name}'),
+    'AvatarButton: кнопка без подписи или Avatar внутри неё озвучивает состояние второй раз',
+  );
+  expect('P19', button.includes('e.stopPropagation();'), 'AvatarButton: щелчок всплывает');
+  const viewer = squash(read(VIEWER, overrides));
+  expect(
+    'P19',
+    viewer.includes('{#each [urls.large] as src (src)}') && !/\bsource\b|\bsmall\b/.test(viewer),
+    'AvatarViewer: показан не вырезанный кадр',
   );
 
   const guarded = new Set([...GUARDED].map((r) => path.join(SRC, r)));
@@ -501,17 +535,52 @@ const MUTANTS = [
   })),
   {
     name: 'панель участников выключила фото',
-    file: `${CH}/MembersPanel.svelte`,
+    file: MEMBERS,
     from: 'id={row.userId} size={32}',
     to: 'id={row.userId} size={32} photo={false}',
     expect: 'P18',
   },
   {
     name: 'панель участников выключила кружок',
-    file: `${CH}/MembersPanel.svelte`,
+    file: MEMBERS,
     from: 'id={row.userId} size={32}',
     to: 'id={row.userId} size={32} presence={false}',
     expect: 'P5',
+  },
+  {
+    name: 'просмотр крупно в списке бесед',
+    file: ROW,
+    from: '<Avatar\n',
+    to: '<AvatarButton\n',
+    expect: 'P19',
+  },
+  {
+    name: 'в шапке беседы фото не открывается',
+    file: HEAD,
+    from: '<AvatarButton\n',
+    to: '<Avatar\n',
+    expect: 'P19',
+  },
+  {
+    name: 'аватарка внутри кнопки озвучена второй раз',
+    file: BUTTON,
+    from: ' announce={false}',
+    to: '',
+    expect: 'P19',
+  },
+  {
+    name: 'щелчок по аватарке всплывает к сообщению',
+    file: BUTTON,
+    from: '    e.stopPropagation();\n',
+    to: '',
+    expect: 'P19',
+  },
+  {
+    name: 'просмотр показывает исходник',
+    file: VIEWER,
+    from: '[urls.large] as src',
+    to: "[urls.large.replace('large', 'source')] as src",
+    expect: 'P19',
   },
   {
     name: 'снимок затирает кадры, пришедшие пока он был в пути',

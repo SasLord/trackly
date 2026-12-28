@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import Avatar from '@trackly/link-design/Avatar.svelte';
   import Icon from '@trackly/link-design/Icon.svelte';
   import LkButton from '@trackly/link-design/LkButton.svelte';
   import LkCallout from '@trackly/link-design/LkCallout.svelte';
@@ -27,6 +26,7 @@
   import { showChatToast } from '../toast.svelte';
   import type { ImConversation } from '../types';
   import AddMembersModal from './AddMembersModal.svelte';
+  import AvatarButton from './AvatarButton.svelte';
 
   // Панель «Участники» (UI-SPEC §6.4.2, D-14): состав комнаты; Автору — добавление, исключение,
   // передача роли. Все видят «Покинуть комнату». Права на сервере проверяются независимо.
@@ -219,7 +219,7 @@
   <div class="list">
     {#each shownRows as row (row.userId)}
       <div class="row" class:left={row.left} data-member={row.userId}>
-        <span class="av"><Avatar name={row.fullName} id={row.userId} size={32} /></span>
+        <span class="av"><AvatarButton name={row.fullName} id={row.userId} size={32} /></span>
         <span class="nm">{row.fullName}</span>
         {#if row.isAuthor}<span class="badge">Автор</span>{/if}
         {#if row.isMe}<span class="me">Вы</span>{/if}
