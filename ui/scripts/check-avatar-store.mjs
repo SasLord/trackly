@@ -5,7 +5,8 @@
 //
 //   [V1] событие, пришедшее пока снимок в пути, не теряется;
 //   [V2] событие с меньшим или равным rev запись не меняет, в том числе после version: null;
-//   [V3] снимок со старым rev ничего не откатывает;
+//   [V3] снимок главнее известного: меньший rev и пропавшая строка (база из копии) применяются,
+//        событие во время запроса главнее снимка, неизменная запись сохраняет объект;
 //   [V4] ресинк перечитывает; до ответа прежний адрес, но объект новый (Avatar повторит загрузку);
 //        без ресинка объект один и тот же; ws_lost фото не убирает;
 //   [V5] отказ повторяется через 2/5/15 с; 404 старого сервера - нет, ресинк запросы возобновляет;
@@ -163,8 +164,47 @@ async function runCases(overrides) {
       [6, 3, 'f3'],
     ]),
   );
-  versions('V3', 'старый rev в снимке', ['e7', 'f3']);
+  versions('V3', 'меньший rev в снимке', ['e6', 'f3']);
   same('V8', 'сигнал после ресинка', signals, 2);
+
+  // --- база восстановлена из копии: rev на сервере пошёл назад ---
+  resync();
+  const kept = s.avatarOf(6);
+  changed(5, 4, 'r4');
+  versions('V3', 'до ответа меньший rev не применяется', ['e6', 'f3']);
+  await answer(
+    snap([
+      [5, 3, 'r3'],
+      [6, 3, 'f3'],
+    ]),
+  );
+  versions('V3', 'событие во время запроса, rev меньше прежнего', ['r4', 'f3']);
+  expect('V3', s.avatarOf(6) === kept, 'снимок сменил объект неизменной записи');
+  changed(5, 5, 'r5');
+  versions('V3', 'следующее изменение после копии', ['r5', 'f3']);
+  // Удаление и опоздавшее прежнее событие: снимок уже знает об удалении.
+  resync();
+  changed(5, 7, 'r7');
+  changed(5, 6, 'r6');
+  await answer(
+    snap([
+      [5, 8, null],
+      [6, 3, 'f3'],
+    ]),
+  );
+  versions('V3', 'событие старее снимка', [null, 'f3']);
+  // Событие до повторного запроса в нём уже учтено и снимок не перевешивает.
+  resync();
+  changed(5, 9, 'r9');
+  emit({ type: 'avatar_policy_changed' });
+  await answer(snap([[5, 1, 'x1']]));
+  versions('V3', 'ответ на заменённый запрос', ['r9', 'f3']);
+  await answer(snap([[5, 2, 'q2']]));
+  versions('V3', 'событие до последнего запроса, строки 6 нет', ['q2', null]);
+  changed(5, 7, 'e7');
+  changed(6, 3, 'f3');
+  same('V8', 'сигнал после каждого ресинка', signals, 5);
+  signals = 2;
 
   // --- право ---
   for (const [type, allowed] of [
@@ -174,10 +214,17 @@ async function runCases(overrides) {
     same('V6', `${type}: запросов`, await during(() => emit({ type })), 1);
     same('V6', `${type}: право до ответа`, s.avatarPolicy.canChange, !allowed);
     same('V6', `${type}: статус до ответа`, s.avatarPolicy.status, 'ready');
-    await answer(snap([], allowed));
+    await answer(
+      snap(
+        [
+          [5, 7, 'e7'],
+          [6, 3, 'f3'],
+        ],
+        allowed,
+      ),
+    );
     same('V6', `${type}: право`, s.avatarPolicy.canChange, allowed);
   }
-  versions('V3', 'снимок без строк фото не убирает', ['e7', 'f3']);
   same('V8', 'перечитывание права - не сигнал', signals, 2);
 
   // --- сигнал ---
@@ -408,16 +455,41 @@ const MUTANTS = [
   store(
     'снимок заменяет записи, события во время чтения потеряны',
     'V1',
-    'merge(snapshot.items.map(parseChange));',
-    'photos = new Map();\n  merge(snapshot.items.map(parseChange));',
+    '[...items.map(parseChange), ...sinceRequest.values()]',
+    'items.map(parseChange)',
   ),
-  store('равный rev применяется', 'V2', 'known.rev >= c.rev', 'known.rev > c.rev'),
-  store('rev не сравнивается', 'V3', 'if (known && known.rev >= c.rev) continue;', ''),
+  store('равный rev применяется', 'V2', 'c.rev > known.rev', 'c.rev >= known.rev'),
+  store('rev события не сравнивается', 'V2', 'if (!isNewer(c, photos.get(c.userId))) return;', ''),
+  store(
+    'снимок с меньшим rev отброшен',
+    'V3',
+    'const latest = new Map<number, AvatarChange>();',
+    'const latest = new Map<number, AvatarChange>(\n    [...photos].map(([userId, p]) => [userId, { userId, rev: p.rev, version: p.version }]),\n  );',
+  ),
+  store(
+    'событие во время запроса сверяется с прежним rev',
+    'V3',
+    'if (isNewer(c, sinceRequest.get(c.userId))) sinceRequest.set(c.userId, c);\n  if (!isNewer(c, photos.get(c.userId))) return;',
+    'if (!isNewer(c, photos.get(c.userId))) return;\n  sinceRequest.set(c.userId, c);',
+  ),
+  store(
+    'событие во время запроса главнее при любом rev',
+    'V3',
+    'if (c !== null && isNewer(c, latest.get(c.userId))) latest',
+    'if (c !== null) latest',
+  ),
+  store(
+    'события до запроса главнее снимка',
+    'V3',
+    'const mine = ++token;\n  sinceRequest.clear();',
+    'const mine = ++token;',
+  ),
+  store('снимок меняет все объекты', 'V3', 'same ? old : {', '{'),
   store(
     'стёртое фото забывается вместе с rev',
     'V2',
-    'next.set(c.userId, { rev: c.rev, version: c.version, urls: null });',
-    'if (c.version === null) next.delete(c.userId);\n    else next.set(c.userId, { rev: c.rev, version: c.version, urls: null });',
+    'photos = new Map(photos).set(c.userId, { rev: c.rev, version: c.version, urls: null });',
+    'const next = new Map(photos).set(c.userId, { rev: c.rev, version: c.version, urls: null });\n  if (c.version === null) next.delete(c.userId);\n  photos = next;',
   ),
   store('ресинк не меняет объекты', 'V4', '[id, { ...p, urls: null }]', '[id, p]'),
   store('новый объект на каждое чтение', 'V4', 'if (photo.urls === null) {', '{'),

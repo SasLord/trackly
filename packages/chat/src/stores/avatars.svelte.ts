@@ -4,9 +4,9 @@
 // avatar_snapshot, дальше события avatar_changed и avatar_policy_changed. Подписка идёт прямо на
 // @trackly/transport/ws: realtime чата пропускает только im_*. Соединение открывает приложение.
 //
-// Слияние по `rev`: запись меняет только больший номер. События применяются сразу, снимок
-// накатывается на то, что уже есть, поэтому событие, пришедшее пока снимок в пути, не теряется.
-// Стёртое фото хранится записью с `version: null`: без её `rev` опоздавшее событие его воскресило бы.
+// Событие меняет запись, только если его `rev` больше. Снимок заменяет всё, даже если его `rev`
+// меньше: после восстановления базы из копии счётчик на сервере идёт назад. Перевешивают снимок
+// только изменения, пришедшие, пока он был в пути. Стёртое фото хранится записью с `version: null`: без её `rev` опоздавшее событие его воскресило бы.
 //
 // Обрыв связи фото не убирает (UI-SPEC §10): прежние видны до ответа снимка после ресинка.
 import type { AvatarUrls } from '@trackly/link-design/avatarSource';
@@ -51,6 +51,8 @@ let offs: Array<() => void> = [];
 /** Токен гонок: применяется ответ только последнего запроса. */
 let token = 0;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
+/** Изменения, пришедшие после отправки последнего запроса снимка. */
+const sinceRequest = new Map<number, AvatarChange>();
 /** Отказов подряд: индекс паузы в SNAPSHOT_RETRY_MS. */
 let retryAttempt = 0;
 /** Ближайший удачный снимок - первый или после ресинка: сообщить о своём фото. */
@@ -83,22 +85,31 @@ function parseChange(raw: unknown): AvatarChange | null {
   return { userId: r.userId, rev: r.rev, version };
 }
 
-function merge(changes: Array<AvatarChange | null>): void {
-  const next = new Map(photos);
-  let changed = false;
-  for (const c of changes) {
-    if (c === null) continue;
-    const known = next.get(c.userId);
-    if (known && known.rev >= c.rev) continue;
-    next.set(c.userId, { rev: c.rev, version: c.version, urls: null });
-    changed = true;
-  }
-  if (changed) photos = next;
-}
+/** Новее ли изменение того, что известно. */
+const isNewer = (c: AvatarChange, known: { rev: number } | undefined): boolean =>
+  known === undefined || c.rev > known.rev;
 
 /** Событие сервера или ответ на своё сохранение: событие тогда можно не ждать. */
 export function applyAvatarChange(e: AvatarChange): void {
-  merge([parseChange(e)]);
+  const c = parseChange(e);
+  if (c === null) return;
+  // Запоминается и то, что сейчас не новее известного: снимок может вернуть `rev` назад.
+  if (isNewer(c, sinceRequest.get(c.userId))) sinceRequest.set(c.userId, c);
+  if (!isNewer(c, photos.get(c.userId))) return;
+  photos = new Map(photos).set(c.userId, { rev: c.rev, version: c.version, urls: null });
+}
+
+function replaceAll(items: unknown[]): void {
+  const latest = new Map<number, AvatarChange>();
+  for (const c of [...items.map(parseChange), ...sinceRequest.values()])
+    if (c !== null && isNewer(c, latest.get(c.userId))) latest.set(c.userId, c);
+  const next = new Map<number, Photo>();
+  for (const [id, { rev, version }] of latest) {
+    const old = photos.get(id);
+    const same = old?.rev === rev && old.version === version;
+    next.set(id, same ? old : { rev, version, urls: null });
+  }
+  photos = next;
 }
 
 /**
@@ -126,6 +137,7 @@ function clearState(): void {
   cancelRetry();
   retryAttempt = 0;
   signalDue = true;
+  sinceRequest.clear();
   photos = new Map();
   avatarPolicy.status = 'loading';
   avatarPolicy.canChange = false;
@@ -167,6 +179,7 @@ function parseSnapshot(raw: unknown): Snapshot | null {
 async function loadSnapshot(): Promise<void> {
   cancelRetry();
   const mine = ++token;
+  sinceRequest.clear();
   let snapshot: Snapshot | null = null;
   let missing = false;
   try {
@@ -195,7 +208,7 @@ async function loadSnapshot(): Promise<void> {
   }
 
   retryAttempt = 0;
-  merge(snapshot.items.map(parseChange));
+  replaceAll(snapshot.items);
   avatarPolicy.canChange = snapshot.canChange;
   avatarPolicy.heicSupported = snapshot.heicSupported;
   avatarPolicy.maxBytes = snapshot.maxBytes;
