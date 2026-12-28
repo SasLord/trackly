@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-28T01:22:42Z"
-last_activity: 2026-12-28 -- 55.3-09 выполнен: клиентский стор, запросы и тексты аватарок (план 12 следующий)
+last_updated: "2026-12-28T01:35:54Z"
+last_activity: 2026-12-28 -- 55.3-12 выполнен: Rust-мост Link для аватарок (план 11 следующий)
 progress:
   total_phases: 14
   completed_phases: 5
   total_plans: 83
-  completed_plans: 76
+  completed_plans: 77
   percent: 36
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 55.3 (user-avatars) — EXECUTING
-Plan: 11 of 17
+Plan: 12 of 17
 Status: Executing Phase 55.3
-Last activity: 2026-12-28 -- 55.3-09 выполнен: клиентский стор, запросы и тексты аватарок (план 12 следующий)
+Last activity: 2026-12-28 -- 55.3-12 выполнен: Rust-мост Link для аватарок (план 11 следующий)
 Progress: [████░░░░░░] 36% (веха v1.6: 5 из 14 фаз)
+
+### 55.3-12 decisions (2026-12-28)
+
+- Готовы планы 01-10 и 12, волна 6 закрыта; следующий по волнам план 11.
+- Link: пять операций с фото по точному списку, байты только через `link_avatar_upload`; `too_large` приходит в `rejectCode`, а не ошибкой.
+- Обёртка `sendAvatar` в `linkApi.ts` уже есть, план 14 зовёт её; webview получает только `200 image/jpeg` до 8 МиБ.
 
 ### 55.3-09 decisions (2026-12-28)
 
