@@ -5,6 +5,7 @@
   // Текст — только интерполяцией (linkify → <a>/текст), без raw-HTML.
   import { formatDateTimeShort } from '@trackly/kit/utils/date';
   import type { AttachmentDto, ChatMessageDto } from '../../../bindings';
+  import UserAvatar from '../../profile/UserAvatar.svelte';
   import ChatBubbleFiles from './ChatBubbleFiles.svelte';
   import { timeHHmm } from './chatDates';
   import { linkify } from './linkify';
@@ -33,7 +34,13 @@
   <div class="bubble" class:bubble-own={item.isOwn} class:tail={groupStart}>
     {#if nameShown}
       <div class="head">
-        <span class="author-name">{authorName}</span>
+        <span class="author">
+          <!-- D-17: проверка по имени, а не по id. Цвет инициалов тоже указывал бы на человека. -->
+          {#if !deletedAuthor && item.actorUserId !== null}
+            <UserAvatar userId={item.actorUserId} name={item.actorName ?? ''} size={20} />
+          {/if}
+          <span class="author-name">{authorName}</span>
+        </span>
         <span class="time" title={fullTime}>{time}</span>
       </div>
     {/if}
@@ -110,11 +117,21 @@
     justify-content: flex-end;
     margin-top: var(--tr-space-3xs);
   }
-  .author-name {
+  .author {
     flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--tr-space-2xs);
+  }
+  // Базовую линию строке с временем даёт имя, а не аватарка; высота строки равна аватарке,
+  // поэтому имя остаётся и по её центру.
+  .author-name {
+    align-self: baseline;
     min-width: 0;
     overflow: hidden;
     font: var(--tr-text-label);
+    line-height: 20px;
     color: var(--tr-text-primary);
     text-overflow: ellipsis;
     white-space: nowrap;

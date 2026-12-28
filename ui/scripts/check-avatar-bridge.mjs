@@ -9,7 +9,9 @@
 //   [B3] App.svelte: setAvatarSource на верхнем уровне скрипта, startAvatars - только пока кто-то
 //        вошёл, ProfileModal стоит в корне;
 //   [B4] features/profile не берёт LkRoot (красит фон, тянется на всю высоту), LkModal и LkConfirm
-//        (другой стек Esc).
+//        (другой стек Esc);
+//   [B5] карточка пользователя: блок фото только при правке, действия получают id её пользователя;
+//   [B6] переписка заявок: аватарка внутри шапки с именем и не у «Пользователь удалён» (D-17).
 // Ограничение: сверяются исходники, цвета на экране гейт не видит.
 //
 // Usage: node scripts/check-avatar-bridge.mjs [--selftest]
@@ -27,6 +29,8 @@ const MAIN = 'main.ts';
 const TOKENS = '../../packages/design/src/styles/_tokens.scss';
 const USER_AVATAR = 'features/profile/UserAvatar.svelte';
 const CROPPER = `${DS}/AvatarCropper.svelte`;
+const USER_FORM = 'features/users/UserFormModal.svelte';
+const MESSAGE = 'features/requests/chat/ChatMessage.svelte';
 const PROFILE = [
   USER_AVATAR,
   'features/profile/AvatarActions.svelte',
@@ -144,6 +148,37 @@ async function runCases(overrides) {
 
   for (const [rel, src] of sources.slice(1))
     expect('B4', !/\bLk(Root|Modal|Confirm)\b/.test(src), `${path.basename(rel)}: оболочка Link`);
+
+  const form = read(USER_FORM, overrides);
+  const photo =
+    /\{#if mode === 'edit' && user\}\s*<div class="photo">([\s\S]*?)\{\/if\}/.exec(form)?.[1] ?? '';
+  const actions = /<AvatarActions\b[^>]*>/.exec(photo)?.[0] ?? '';
+  expect(
+    'B5',
+    actions !== '' && form.split('<AvatarActions').length === 2,
+    'фото не под условием правки',
+  );
+  expect('B5', actions.includes('userId={user.id}'), 'действия не с id открытой карточки');
+  expect('B5', actions.includes('own={isSelf}'), 'не различаются своя и чужая карточка');
+
+  const message = read(MESSAGE, overrides);
+  const head = /\{#if nameShown\}([\s\S]*?)<span class="author-name">/.exec(message)?.[1] ?? '';
+  const shown = /\{#if ([^}]+)\}\s*<UserAvatar\b/.exec(head)?.[1] ?? '';
+  expect(
+    'B6',
+    shown !== '' && message.split('<UserAvatar').length === 2,
+    'аватарка вне шапки с именем',
+  );
+  expect(
+    'B6',
+    shown === '!deletedAuthor && item.actorUserId !== null',
+    `аватарка при условии «${shown}»`,
+  );
+  expect(
+    'B6',
+    message.includes('const deletedAuthor = $derived(item.actorName === null);'),
+    'удалённый автор определяется не по имени',
+  );
   return bad;
 }
 
@@ -217,6 +252,34 @@ const MUTANTS = [
     from: "  import UserAvatar from './UserAvatar.svelte';\n",
     to: "  import UserAvatar from './UserAvatar.svelte';\n  import LkRoot from '@trackly/link-design/LkRoot.svelte';\n",
     expect: 'B4',
+  },
+  {
+    name: 'карточка меняет своё фото',
+    file: USER_FORM,
+    from: '<AvatarActions userId={user.id}',
+    to: '<AvatarActions userId={null}',
+    expect: 'B5',
+  },
+  {
+    name: 'фото при создании пользователя',
+    file: USER_FORM,
+    from: '{#if mode === \'edit\' && user}\n      <div class="photo">',
+    to: '{#if user}\n      <div class="photo">',
+    expect: 'B5',
+  },
+  {
+    name: 'аватарка только по id автора',
+    file: MESSAGE,
+    from: '{#if !deletedAuthor && item.actorUserId !== null}',
+    to: '{#if item.actorUserId !== null}',
+    expect: 'B6',
+  },
+  {
+    name: 'удалённый автор по id',
+    file: MESSAGE,
+    from: '$derived(item.actorName === null)',
+    to: '$derived(item.actorUserId === null)',
+    expect: 'B6',
   },
 ];
 
