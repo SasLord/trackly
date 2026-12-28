@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-28T01:35:54Z"
-last_activity: 2026-12-28 -- 55.3-12 выполнен: Rust-мост Link для аватарок (план 11 следующий)
+last_updated: "2026-12-28T01:53:51Z"
+last_activity: 2026-12-28 -- 55.3-11 выполнен: поток окна кадрирования и просмотр фото крупно
 progress:
   total_phases: 14
   completed_phases: 5
   total_plans: 83
-  completed_plans: 77
+  completed_plans: 78
   percent: 36
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 55.3 (user-avatars) — EXECUTING
-Plan: 12 of 17
+Plan: 13 of 17
 Status: Executing Phase 55.3
-Last activity: 2026-12-28 -- 55.3-12 выполнен: Rust-мост Link для аватарок (план 11 следующий)
+Last activity: 2026-12-28 -- 55.3-11 выполнен: поток окна кадрирования и просмотр фото крупно
 Progress: [████░░░░░░] 36% (веха v1.6: 5 из 14 фаз)
+
+### 55.3-11 decisions (2026-12-28)
+
+- Готовы планы 01-12, волна 7 закрыта.
+- Поток `createAvatarFlow` фиксирует цель в `start`; под вопросом о закрытии новый файл не принимается; повтор загрузки при правке - ещё один `start`.
+- `AvatarButton` стоит только в шапке, ленте и «Участниках» (P19); просмотр берёт только `large`. В приложениях ещё не виден: источник подключают планы 13 и 14.
 
 ### 55.3-12 decisions (2026-12-28)
 
