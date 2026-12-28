@@ -21,6 +21,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use rusqlite::{params, Connection, OptionalExtension};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use trackly_core::auth::{authorize, Action, Identity, Role};
 use trackly_core::error::AppError;
 use trackly_core::primitives::clock::Clock;
@@ -164,6 +165,37 @@ async fn detached<T: Send + 'static>(
     tokio::spawn(f).await.map_err(internal)?
 }
 
+/// Сколько тел загрузки сервер держит в памяти сразу (до `AVATAR_MAX_BYTES` каждое).
+pub const UPLOAD_SLOTS: usize = 6;
+
+/// Принятый файл и его место в пределе [`UPLOAD_SLOTS`]. Место уходит вместе с
+/// байтами в саму обработку и освобождается с ними, даже если запрос отменён.
+pub struct UploadBody {
+    bytes: Vec<u8>,
+    _slot: Option<OwnedSemaphorePermit>,
+}
+
+impl UploadBody {
+    pub fn new(bytes: Vec<u8>, slot: OwnedSemaphorePermit) -> Self {
+        Self {
+            bytes,
+            _slot: Some(slot),
+        }
+    }
+
+    // Метод, а не поле: замыкание `move` захватывает значение целиком, с местом.
+    fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+/// Байты, пришедшие не по сети (десктоп): предел на них не действует.
+impl From<Vec<u8>> for UploadBody {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self { bytes, _slot: None }
+    }
+}
+
 /// Готовые к записи файлы и кадр.
 struct Photo {
     source: Vec<u8>,
@@ -182,6 +214,7 @@ pub struct AvatarService {
     repo: SqliteAvatarRepository,
     audit_repo: SqliteAuditLogRepository,
     ws_tx: Arc<tokio::sync::broadcast::Sender<WsEvent>>,
+    upload_slots: Arc<Semaphore>,
 }
 
 impl AvatarService {
@@ -200,11 +233,23 @@ impl AvatarService {
             repo: SqliteAvatarRepository,
             audit_repo: SqliteAuditLogRepository,
             ws_tx,
+            upload_slots: Arc::new(Semaphore::new(UPLOAD_SLOTS)),
         }
     }
 
     pub fn store(&self) -> &Arc<AvatarStore> {
         &self.store
+    }
+
+    /// Место под тело загрузки. Берётся после проверки права и до чтения тела.
+    pub async fn upload_slot(&self) -> Result<OwnedSemaphorePermit, AppError> {
+        self.upload_slots
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|e| AppError::Internal {
+                source_chain: format!("avatar upload slots: {e}"),
+            })
     }
 
     async fn read<T: Send + 'static>(
@@ -266,12 +311,13 @@ impl AvatarService {
         &self,
         caller: &Identity,
         target: Option<i64>,
-        bytes: Vec<u8>,
+        body: impl Into<UploadBody>,
         view: Option<(u32, u32)>,
         crop: CropParams,
     ) -> Result<AvatarSaveDto, AppError> {
+        let body = body.into();
         let photo = heavy(move || {
-            let source = match prepare_source(&bytes, view) {
+            let source = match prepare_source(body.bytes(), view) {
                 Ok(s) => s,
                 Err(reject) => return Ok(Err(reject)),
             };
@@ -539,8 +585,9 @@ impl AvatarService {
     pub async fn heic_convert(
         &self,
         caller: &Identity,
-        bytes: Vec<u8>,
+        body: impl Into<UploadBody>,
     ) -> Result<AvatarHeicDto, AppError> {
+        let body = body.into();
         let reject = |code: &str| AvatarHeicDto {
             reject_code: Some(code.to_string()),
             jpeg_base64: None,
@@ -549,7 +596,7 @@ impl AvatarService {
             return Ok(reject(code));
         }
         let converted = heavy(move || {
-            let source = prepare_source(&bytes, None)?;
+            let source = prepare_source(body.bytes(), None)?;
             Ok::<_, AvatarReject>(base64::engine::general_purpose::STANDARD.encode(source.jpeg))
         })
         .await?;
@@ -624,5 +671,52 @@ impl AvatarService {
             rev,
             version,
         });
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::context::AppCtx;
+
+    /// Место занято, пока файл ждёт декодирования, и возвращается после него.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn upload_slot_is_held_until_processing_ends() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let paths = trackly_infra::Paths::resolve_for_exe_dir(dir.path().to_path_buf()).unwrap();
+        let (_, guard) = tracing_appender::non_blocking(std::io::sink());
+        let ctx = AppCtx::build(paths, trackly_infra::AppConfig::default(), guard)
+            .await
+            .unwrap();
+        let svc = ctx.avatars.clone();
+        let admin = Identity::trusted_admin();
+        let crop = CropParams {
+            cx: 0.5,
+            cy: 0.5,
+            size: 1.0,
+            rotation: 0,
+        };
+
+        let decoding = MEDIA_PERMITS.acquire_many(2).await.unwrap();
+        let slot = svc.upload_slot().await.unwrap();
+        let save = svc.save(&admin, Some(1), UploadBody::new(vec![1], slot), None, crop);
+        let slot = svc.upload_slot().await.unwrap();
+        let heic = svc.heic_convert(&admin, UploadBody::new(vec![1], slot));
+        let both = async { tokio::join!(save, heic) };
+        tokio::pin!(both);
+        let waiting = tokio::time::timeout(Duration::from_millis(300), &mut both).await;
+        assert!(
+            waiting.is_err(),
+            "обработка ждёт разрешения на декодирование"
+        );
+        assert_eq!(svc.upload_slots.available_permits(), UPLOAD_SLOTS - 2);
+
+        drop(decoding);
+        let (save, heic) = both.await;
+        assert!(save.unwrap().reject_code.is_some());
+        assert!(heic.unwrap().reject_code.is_some());
+        assert_eq!(svc.upload_slots.available_permits(), UPLOAD_SLOTS);
+        ctx.shutdown.cancel();
     }
 }

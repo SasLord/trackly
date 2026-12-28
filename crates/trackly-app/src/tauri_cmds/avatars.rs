@@ -9,6 +9,7 @@ use crate::dto::avatar::{
     AvatarUploadParams,
 };
 use crate::services::avatar_media::{AvatarReject, CropParams, AVATAR_MAX_BYTES};
+use crate::services::avatar_service::UploadBody;
 use crate::tauri_cmds::users::resolve_tauri_identity;
 use trackly_core::auth::Identity;
 use trackly_core::error::AppError;
@@ -87,10 +88,10 @@ pub async fn build_avatar_upload_finish(
     ctx: &AppCtx,
     caller: &Identity,
     params: AvatarUploadParams,
-    bytes: Vec<u8>,
+    body: UploadBody,
 ) -> Result<AvatarSaveDto, AppError> {
     ctx.avatars
-        .save(caller, params.user_id, bytes, params.view, params.crop)
+        .save(caller, params.user_id, body, params.view, params.crop)
         .await
 }
 
@@ -104,9 +105,9 @@ pub async fn build_avatar_heic_begin(
 pub async fn build_avatar_heic_finish(
     ctx: &AppCtx,
     caller: &Identity,
-    bytes: Vec<u8>,
+    body: UploadBody,
 ) -> Result<AvatarHeicDto, AppError> {
-    ctx.avatars.heic_convert(caller, bytes).await
+    ctx.avatars.heic_convert(caller, body).await
 }
 
 /// Загрузка десктопа: тело уже в памяти, но размер проверяется после права.
@@ -122,7 +123,7 @@ pub async fn build_avatar_upload_tauri(
     if body.len() as u64 > AVATAR_MAX_BYTES {
         return Ok(save_rejected(AvatarReject::TooLarge.code()));
     }
-    build_avatar_upload_finish(ctx, caller, params, body.to_vec()).await
+    build_avatar_upload_finish(ctx, caller, params, body.to_vec().into()).await
 }
 
 pub async fn build_avatar_heic_tauri(
@@ -136,7 +137,7 @@ pub async fn build_avatar_heic_tauri(
     if body.len() as u64 > AVATAR_MAX_BYTES {
         return Ok(heic_rejected(AvatarReject::TooLarge.code()));
     }
-    build_avatar_heic_finish(ctx, caller, body.to_vec()).await
+    build_avatar_heic_finish(ctx, caller, body.to_vec().into()).await
 }
 
 fn raw_body<'a>(request: &'a tauri::ipc::Request<'_>) -> Result<&'a [u8], AppError> {

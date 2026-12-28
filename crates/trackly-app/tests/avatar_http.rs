@@ -21,6 +21,7 @@ use trackly_app::http::auth::SessionIdentity;
 use trackly_app::http::build_router;
 use trackly_app::server::rusqlite_session_store::RusqliteSessionStore;
 use trackly_app::services::avatar_media::{CropParams, AVATAR_MAX_BYTES};
+use trackly_app::services::avatar_service::UPLOAD_SLOTS;
 use trackly_app::tauri_cmds::avatars::{build_avatar_heic_tauri, build_avatar_upload_tauri};
 use trackly_core::auth::Role;
 use trackly_core::error::AppError;
@@ -505,6 +506,48 @@ async fn foreign_upload_is_refused_before_the_body() {
     let key = version(upload(&env, &env.admin, Some(&env.owner), top_left(), file).await);
     jpeg(&env, &env.owner, env.owner.id, &key, "small").await;
     assert_eq!(row(&env.ctx, env.admin.id).await, None);
+    env.ctx.shutdown.cancel();
+}
+
+/// B-WR-04: места под тела кончились. Тело лишней загрузки не читается, отказ по
+/// праву места не ждёт, с освободившимся местом загрузка проходит.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn bodies_wait_for_a_free_slot() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    let env = env().await;
+    let uri = upload_uri(None, top_left());
+    for uri in [uri.as_str(), "/api/v1/avatar_heic_convert"] {
+        let mut slots = Vec::new();
+        for _ in 0..UPLOAD_SLOTS {
+            slots.push(env.ctx.avatars.upload_slot().await.unwrap());
+        }
+        let read = Arc::new(AtomicBool::new(false));
+        let seen = read.clone();
+        let whole = multipart(&[("photo.jpg", &photo())]);
+        let body = Body::from_stream(stream::once(async move {
+            seen.store(true, Ordering::SeqCst);
+            Ok::<_, std::convert::Infallible>(Bytes::from(whole))
+        }));
+        let upload = post_multipart(&env, uri, Some(&env.owner), body);
+        tokio::pin!(upload);
+        let wait = std::time::Duration::from_millis(300);
+        assert!(tokio::time::timeout(wait, &mut upload).await.is_err());
+        assert!(!read.load(Ordering::SeqCst), "{uri}: тело прочитано");
+
+        let foreign = upload_uri(Some(&env.other), top_left());
+        let refused = post_multipart(&env, &foreign, Some(&env.owner), Vec::new());
+        let limit = std::time::Duration::from_secs(10);
+        let (status, _) = tokio::time::timeout(limit, refused).await.expect("отказ");
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        slots.pop();
+        let (status, body) = upload.await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["rejectCode"], Value::Null, "{uri}: {body}");
+        // Место вернулось.
+        slots.push(env.ctx.avatars.upload_slot().await.unwrap());
+    }
     env.ctx.shutdown.cancel();
 }
 
