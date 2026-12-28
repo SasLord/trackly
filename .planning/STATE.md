@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-28T23:33:00.000Z"
-last_activity: 2026-12-29 -- готов план 56-01
+last_updated: "2026-12-28T23:44:00.000Z"
+last_activity: 2026-12-29 -- готов план 56-02
 progress:
   total_phases: 15
   completed_phases: 7
   total_plans: 129
-  completed_plans: 90
+  completed_plans: 91
   percent: 47
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 56 (чат заявок на модели чата) — EXECUTING
-Plan: 1 of 40
+Plan: 2 of 40
 Status: Executing Phase 56
-Last activity: 2026-12-29 -- готов план 56-01
+Last activity: 2026-12-29 -- готов план 56-02
 Progress: [█████░░░░░] 47% (веха v1.6: 7 из 15 фаз)
+
+### 56-02 decisions (2026-12-29)
+
+- Готовы 2 плана из 40. Схема V080 и `repos/request_chat.rs`: `split_read`, события, курсор событий, счётчики, признак переноса.
+- `request_unread_count_on` считает только сообщения, `unread_summary_on` - сообщения и события; условие для сообщений одно.
+- `advance_events_read_on` сам проверяет доступ; признак переноса счётчики не читают, это делает сервис.
 
 ### 56-01 decisions (2026-12-29)
 
