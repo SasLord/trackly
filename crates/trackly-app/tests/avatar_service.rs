@@ -257,8 +257,18 @@ async fn failed_transaction_leaves_the_previous_photo() {
 async fn unusable_directory_gives_storage_code() {
     let (ctx, _dir, id, who) = env().await;
     let root = ctx.avatars.store().root().to_path_buf();
-    std::fs::remove_dir(&root).unwrap();
-    std::fs::write(&root, b"file instead of a directory").unwrap();
+    // Уборка при старте идёт в фоне: читает каталог (на Windows его имя тогда занято)
+    // или создаёт его заново. Поэтому замена файлом повторяется.
+    let mut tries = 0;
+    loop {
+        let _ = std::fs::remove_dir(&root);
+        match std::fs::write(&root, b"file instead of a directory") {
+            Ok(()) => break,
+            Err(e) => assert!(tries < 100, "{e}"),
+        }
+        tries += 1;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     let mut rx = ctx.ws_broadcast.subscribe();
     let dto = ctx
         .avatars
