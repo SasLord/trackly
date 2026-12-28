@@ -9,6 +9,7 @@ key-files:
     - crates/trackly-app/src/services/backup_service.rs
     - crates/trackly-app/src/services/supervisor.rs
     - crates/trackly-app/tests/backup_service.rs
+    - crates/trackly-app/tests/supervisor.rs
     - crates/trackly-app/tests/tx_atomicity_gate.rs
 key-decisions:
   - "Первая копия — через полный интервал (сутки или неделя) после первого запуска новой версии, не сразу"
@@ -34,13 +35,15 @@ completed: 2026-12-28
   попадало любое имя вида `trackly-backup-*.db`. Вложения и фото он не трогает.
 - Чтение папки из `scheduled_tasks.payload_json` удалено: это поле никто не заполнял.
 
+- Дополнение по решению пользователя: очистка логов (`log_retention`) после сбоя тоже повторяется
+  через час, а отключившаяся в прежних версиях включается при старте.
+
 ## Проверка
 
-Шесть новых тестов и исправленный `scheduled_backup_copies_avatars_and_attachments` (активация через
+Восемь новых тестов (два — очистка логов) и исправленный `scheduled_backup_copies_avatars_and_attachments` (активация через
 `set_config`, сдвинуты только часы планировщика). Каждый падает, если убрать своё исправление.
-Workspace: 4828 тестов, 0 падений; clippy `-D warnings` и fmt зелёные. На Windows вживую не проверено.
+Workspace: 4830 тестов, 0 падений; clippy `-D warnings` и fmt зелёные. На Windows вживую не проверено.
 
 ## Остаток
 
-- `log_retention` после сбоя тоже получает `next_run = NULL` и больше не запускается.
 - Срок хранения сортирует копии по времени изменения файла, а не по времени в имени.
