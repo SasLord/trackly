@@ -2,16 +2,16 @@
 gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
-status: executing
-last_updated: 2026-12-28T05:53:23.786Z
-last_activity: 2026-12-28 -- фаза 55.4 исполнена, ждёт живой проверки на Windows
+status: ready_to_plan
+last_updated: 2026-12-28T14:15:19.246Z
+last_activity: 2026-12-28 -- фаза 55.4 закрыта
 progress:
   total_phases: 15
-  completed_phases: 6
+  completed_phases: 7
   total_plans: 89
   completed_plans: 89
-  percent: 40
-stopped_at: Phase 55.4 executed (6/6) — awaiting human UAT
+  percent: 47
+stopped_at: Phase 55.4 complete (6/6) — ready to discuss Phase 56
 ---
 
 # Project State
@@ -21,20 +21,21 @@ stopped_at: Phase 55.4 executed (6/6) — awaiting human UAT
 See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 
 **Core value:** Учёт устройств и картриджей с актами приёма-передачи и историей перемещений должен работать надёжно и быстро в режиме «одной кнопкой» — без обращения к Excel-таблицам, ручного присвоения номеров актов или потери истории при возврате на склад.
-**Current focus:** Phase 55.4 — медиа в чате, удаление сборок, значки и шапка Link
+**Current focus:** Phase 56 — чат заявок на модели чата
 
 ## Current Position
 
-Phase: 55.4
-Plan: 6 of 6
-Status: Human UAT
-Last activity: 2026-12-28 -- фаза 55.4 исполнена, ждёт живой проверки на Windows
-Progress: [████░░░░░░] 40% (веха v1.6: 6 из 15 фаз)
+Phase: 56
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-12-28 -- фаза 55.4 закрыта
+Progress: [█████░░░░░] 47% (веха v1.6: 7 из 15 фаз)
 
 ### 55.4 decisions (2026-12-28)
 
-- Готовы 6 из 6 планов; MED-01..03 и LPL-01..03 закрываются после `55.4-HUMAN-UAT.md`.
-- Ревью, безопасность (36 из 36) и validate-phase пройдены; остаток: старые MOV без `ftyp` не принимаются. Сборки раунда 2: Trackly 1.6.0-phase55.4.1 и Link 0.0.22, сборки раунда 1 не публиковать.
+- Готовы 6 из 6 планов; MED-01..03 и LPL-01..03 Complete. Живая проверка: Windows и Dock подтверждены пользователем 2026-12-28.
+- Ревью, безопасность (36 из 36) и validate-phase пройдены; остаток: старые MOV без `ftyp` не принимаются. Опубликованы Trackly 1.6.0-phase55.4.1 (пререлиз) и Link 0.0.22; черновики раунда 1 не публиковать.
+- После 0.0.22 исправлен сброс значка ярлыков при запуске Link без связи (W-01). Со следующей сборкой Link проверить пункт 15 `55.4-HUMAN-UAT.md`.
 - Медиа принимает только чат; в переписке по заявкам (фаза 56) медиа не включено.
 - Значок Link по умолчанию: «l в облачке», «Сланец»; файлы делает `gen_app_icons`, руками не править.
 
@@ -248,7 +249,7 @@ Progress: [████░░░░░░] 40% (веха v1.6: 6 из 15 фаз)
 
 **Velocity:**
 
-- Total plans completed: 764
+- Total plans completed: 770
 - Average duration: —
 - Total execution time: —
 
@@ -314,6 +315,7 @@ Progress: [████░░░░░░] 40% (веха v1.6: 6 из 15 фаз)
 | 55.1 | 18 | - | - |
 | 55.2 | 8 | - | - |
 | 55.3 | 17 | - | - |
+| 55.4 | 6 | - | - |
 
 **Recent Trend:**
 
