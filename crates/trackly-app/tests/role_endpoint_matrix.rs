@@ -7332,6 +7332,65 @@ async fn avatar_role_matrix_http() {
     env.ctx.shutdown.cancel();
 }
 
+/// Загрузка фото и перевод HEIC: те же роли. Вместо файла — GIF, поэтому
+/// допущенная роль получает код `gif`, а база не меняется.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn avatar_upload_role_matrix_http() {
+    const BOUNDARY: &str = "----trackly-avatar-boundary";
+    let env = gt_env().await;
+    let (_, stranger) = gt_make_user(&env.ctx, "gt_other", "Орлов О.О.", Role::Employee).await;
+    let mut body = format!(
+        "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; \
+         filename=\"photo.jpg\"\r\n\r\n"
+    )
+    .into_bytes();
+    body.extend_from_slice(b"GIF89a\x01\x00\x01\x00\x00\x00\x00;");
+    body.extend_from_slice(format!("\r\n--{BOUNDARY}--\r\n").as_bytes());
+    let send = |uri: String, cookie: Option<String>| {
+        let (app, body) = (gt_app(&env.ctx), body.clone());
+        async move {
+            let mut b = Request::builder().method("POST").uri(uri).header(
+                "content-type",
+                format!("multipart/form-data; boundary={BOUNDARY}"),
+            );
+            if let Some(c) = cookie {
+                b = b.header("cookie", c);
+            }
+            let res = app.oneshot(b.body(Body::from(body)).unwrap()).await;
+            let res = res.unwrap();
+            let status = res.status();
+            let bytes = axum::body::to_bytes(res.into_body(), 1024 * 1024)
+                .await
+                .unwrap();
+            let v: serde_json::Value = serde_json::from_slice(&bytes).expect("JSON");
+            (status, v)
+        }
+    };
+    let own = "/api/v1/avatar_upload?cx=0.5&cy=0.5&size=0.8&rotation=0".to_string();
+    let foreign = format!("{own}&user_id={stranger}");
+    let heic = "/api/v1/avatar_heic_convert".to_string();
+    for uri in [&own, &foreign, &heic] {
+        let (status, body) = send(uri.clone(), None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{uri} без сессии: {body}");
+    }
+    for (who, cookie, foreign_allowed) in [
+        ("Admin", &env.admin_cookie, true),
+        ("Manager", &env.manager_cookie, false),
+        ("Employee", &env.employee_cookie, false),
+    ] {
+        for uri in [&own, &foreign, &heic] {
+            let (status, body) = send(uri.clone(), Some(cookie.clone())).await;
+            if uri == &foreign && !foreign_allowed {
+                assert_eq!(status, StatusCode::FORBIDDEN, "{who} -> {uri}: {body}");
+            } else {
+                assert_eq!(status, StatusCode::OK, "{who} -> {uri}: {body}");
+                assert_eq!(body["rejectCode"], "gif", "{who} -> {uri}: {body}");
+            }
+        }
+    }
+    env.ctx.shutdown.cancel();
+}
+
 // ===========================================================================
 // Quick 261121-57x (INT-29): инвентарь маршрутов роутера (ratchet).
 // Каждый маршрут `/api/v1/<имя>` из src/http/*.rs обязан либо встречаться в тексте

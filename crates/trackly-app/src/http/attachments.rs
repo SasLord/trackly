@@ -168,7 +168,7 @@ fn reject(code: RejectCode) -> AttachmentUploadDto {
     }
 }
 
-fn multipart_validation(message: &str) -> AppError {
+pub(super) fn multipart_validation(message: &str) -> AppError {
     AppError::Validation {
         field: "file".to_string(),
         message: message.to_string(),

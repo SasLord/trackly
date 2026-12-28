@@ -665,6 +665,7 @@ const MULTI_WRITES: &[MultiWrite] = &[
     identity("tauri_cmds/avatars.rs", "avatar_crop_set"),
     identity("tauri_cmds/avatars.rs", "avatar_delete"),
     identity("tauri_cmds/avatars.rs", "avatar_notice_take"),
+    identity("tauri_cmds/avatars.rs", "avatar_upload"),
     identity("tauri_cmds/cartridges.rs", "cartridge_models_create"),
     identity("tauri_cmds/cartridges.rs", "cartridge_models_delete"),
     identity("tauri_cmds/cartridges.rs", "cartridge_models_update"),

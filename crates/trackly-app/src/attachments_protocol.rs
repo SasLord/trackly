@@ -2,6 +2,7 @@
 //!
 //! URL shape: `trackly-att://localhost/<id>/file` or `/<id>/thumb`
 //! (Windows webview: `http://trackly-att.localhost/...`; only the path is used).
+//! Avatars (Phase 55.3): `/avatar/<user_id>/<key>/<small|large|source>`.
 //!
 //! The handler calls `AttachmentService::open_for_read` with the identity from
 //! `resolve_tauri_identity` — the same single access check the HTTP route uses
@@ -13,6 +14,7 @@ use tauri::http::{header, Response, StatusCode};
 
 use crate::context::AppCtx;
 use crate::services::attachment_service::{OpenedAttachment, ReadKind};
+use crate::services::avatar_store::{valid_key, AvatarKind};
 use crate::services::im_moderation_service::{ModKey, Touch};
 use crate::tauri_cmds::users::resolve_tauri_identity;
 use trackly_core::auth::{Identity, Role};
@@ -43,6 +45,63 @@ pub fn parse_uri(path: &str) -> Result<(i64, ReadKind), ()> {
         _ => return Err(()),
     };
     Ok((id, kind))
+}
+
+/// Три сегмента адреса аватарки, общие для HTTP и `trackly-att`: id только из
+/// цифр (до 18), ключ из 32 строчных hex, вид из трёх. Всё прочее — «не найдено».
+pub fn parse_avatar_segments(id: &str, key: &str, kind: &str) -> Option<(i64, AvatarKind)> {
+    if id.is_empty() || id.len() > 18 || !id.bytes().all(|b| b.is_ascii_digit()) || !valid_key(key)
+    {
+        return None;
+    }
+    Some((id.parse().ok()?, AvatarKind::from_url(kind)?))
+}
+
+/// `/avatar/<user_id>/<key>/<kind>` и ничего другого.
+pub fn parse_avatar_uri(path: &str) -> Option<(i64, &str, AvatarKind)> {
+    let mut parts = path.strip_prefix("/avatar/")?.split('/');
+    let (id, key, kind) = (parts.next()?, parts.next()?, parts.next()?);
+    if parts.next().is_some() {
+        return None;
+    }
+    let (id, kind) = parse_avatar_segments(id, key, kind)?;
+    Some((id, key, kind))
+}
+
+/// Заголовки картинки в обоих транспортах. Ключ в адресе меняется с каждым фото,
+/// поэтому копии кэшируются навсегда; исходник виден не всем и не кэшируется.
+pub fn avatar_headers(kind: AvatarKind) -> [(header::HeaderName, &'static str); 4] {
+    let cache = match kind {
+        AvatarKind::Small | AvatarKind::Large => "private, max-age=31536000, immutable",
+        AvatarKind::Source => "private, no-store",
+    };
+    [
+        (header::CONTENT_TYPE, "image/jpeg"),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        (header::CONTENT_DISPOSITION, "inline"),
+        (header::CACHE_CONTROL, cache),
+    ]
+}
+
+/// Байты картинки для обоих транспортов; право и ключ проверяет сервис. Фото
+/// могли заменить между проверкой и чтением — это тоже `NotFound`.
+pub async fn read_avatar(
+    ctx: &AppCtx,
+    who: &Identity,
+    user_id: i64,
+    key: &str,
+    kind: AvatarKind,
+) -> Result<Vec<u8>, AppError> {
+    let path = ctx.avatars.open_for_read(who, user_id, key, kind).await?;
+    tokio::fs::read(path).await.map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => AppError::NotFound {
+            entity: "avatar",
+            id: user_id,
+        },
+        kind => AppError::Internal {
+            source_chain: format!("avatar read: {kind}"),
+        },
+    })
 }
 
 /// `Content-Disposition` with a header-injection-safe ASCII fallback and an
@@ -157,13 +216,45 @@ pub async fn open_for_read_or_moderation(
     }
 }
 
-async fn serve(ctx: &AppCtx, path: &str) -> Response<Vec<u8>> {
-    let Ok((id, kind)) = parse_uri(path) else {
+fn avatar_response(kind: AvatarKind, read: Result<Vec<u8>, AppError>) -> Response<Vec<u8>> {
+    match read {
+        Ok(bytes) => {
+            let mut res = status_response(StatusCode::OK);
+            for (name, value) in avatar_headers(kind) {
+                res.headers_mut()
+                    .insert(name, header::HeaderValue::from_static(value));
+            }
+            *res.body_mut() = bytes;
+            res
+        }
+        Err(e) => {
+            let mut res = error_response(&e);
+            res.headers_mut().insert(
+                header::CACHE_CONTROL,
+                header::HeaderValue::from_static("no-store"),
+            );
+            res
+        }
+    }
+}
+
+/// Ответ на путь схемы; отдельно от [`handle`], чтобы проверять без webview.
+pub async fn serve(ctx: &AppCtx, path: &str) -> Response<Vec<u8>> {
+    let avatar = parse_avatar_uri(path);
+    let attachment = parse_uri(path);
+    if avatar.is_none() && attachment.is_err() {
         return status_response(StatusCode::NOT_FOUND);
-    };
+    }
     let identity = match resolve_tauri_identity(ctx).await {
         Ok(i) => i,
         Err(e) => return error_response(&e),
+    };
+    if let Some((user_id, key, kind)) = avatar {
+        let read = read_avatar(ctx, &identity, user_id, key, kind).await;
+        return avatar_response(kind, read);
+    }
+    let Ok((id, kind)) = attachment else {
+        return status_response(StatusCode::NOT_FOUND);
     };
     let opened = match open_for_read_or_moderation(ctx, &identity, ModKey::Desktop, id, kind).await
     {
@@ -234,6 +325,67 @@ mod tests {
         ] {
             assert!(parse_uri(bad).is_err(), "must reject {bad:?}");
         }
+    }
+
+    const KEY: &str = "0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn parse_avatar_uri_is_strict() {
+        for (kind_s, kind) in [
+            ("small", AvatarKind::Small),
+            ("large", AvatarKind::Large),
+            ("source", AvatarKind::Source),
+        ] {
+            let path = format!("/avatar/12/{KEY}/{kind_s}");
+            assert_eq!(parse_avatar_uri(&path), Some((12, KEY, kind)));
+            // Разбор вложений аватарку не принимает.
+            assert!(parse_uri(&path).is_err());
+        }
+        assert_eq!(parse_avatar_uri("/12/thumb"), None);
+        for bad in [
+            "/avatar/1/../x/small".to_string(),
+            format!("/avatar/-1/{KEY}/small"),
+            format!("/avatar/+1/{KEY}/small"),
+            format!("/avatar//{KEY}/small"),
+            format!("/avatar/1234567890123456789/{KEY}/small"),
+            format!("/avatar/1/{}/small", &KEY[1..]),
+            format!("/avatar/1/{KEY}0/small"),
+            format!("/avatar/1/{}/small", KEY.to_uppercase()),
+            format!("/avatar/1/{KEY}/small/"),
+            format!("/avatar/1/{KEY}/small/x"),
+            format!("/avatar/1/{KEY}"),
+            format!("/avatar/1/{KEY}/file"),
+            format!("/avatar/1/{KEY}/Small"),
+            format!("/avatar/1/{KEY}%2Fsmall"),
+            format!("avatar/1/{KEY}/small"),
+            format!("/x/avatar/1/{KEY}/small"),
+            "/avatar".to_string(),
+        ] {
+            assert_eq!(parse_avatar_uri(&bad), None, "must reject {bad:?}");
+            assert!(parse_uri(&bad).is_err(), "must reject {bad:?}");
+        }
+    }
+
+    #[test]
+    fn avatar_responses_cache_only_the_public_copies() {
+        for (kind, cache) in [
+            (AvatarKind::Small, "private, max-age=31536000, immutable"),
+            (AvatarKind::Large, "private, max-age=31536000, immutable"),
+            (AvatarKind::Source, "private, no-store"),
+        ] {
+            let r = avatar_response(kind, Ok(vec![1, 2]));
+            assert_eq!(r.status(), StatusCode::OK);
+            assert_eq!(r.headers()[header::CONTENT_TYPE], "image/jpeg");
+            assert_eq!(r.headers()["X-Content-Type-Options"], "nosniff");
+            assert_eq!(r.headers()[header::CONTENT_DISPOSITION], "inline");
+            assert_eq!(r.headers()[header::CACHE_CONTROL], cache);
+            assert_eq!(r.headers()["Access-Control-Allow-Origin"], "*");
+            assert_eq!(r.body(), &vec![1, 2]);
+        }
+        let r = avatar_response(AvatarKind::Small, Err(AppError::Forbidden));
+        assert_eq!(r.status(), StatusCode::FORBIDDEN);
+        assert_eq!(r.headers()[header::CACHE_CONTROL], "no-store");
+        assert!(r.body().is_empty());
     }
 
     #[test]

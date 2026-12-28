@@ -523,6 +523,18 @@ impl AvatarService {
         Ok(AvatarNoticeDto { kind })
     }
 
+    /// Право на перевод HEIC: код отказа до приёма тела. Администратор готовит и
+    /// чужое фото, в том числе без своего id.
+    pub async fn begin_heic(
+        &self,
+        caller: &Identity,
+    ) -> Result<Result<(), &'static str>, AppError> {
+        if caller.role == Role::Admin {
+            return Ok(Ok(()));
+        }
+        Ok(self.begin_change(caller, None).await?.map(|_| ()))
+    }
+
     /// Переводит HEIC в JPEG для окна кадрирования; на сервере ничего не остаётся.
     pub async fn heic_convert(
         &self,
@@ -533,11 +545,8 @@ impl AvatarService {
             reject_code: Some(code.to_string()),
             jpeg_base64: None,
         };
-        // Администратор готовит и чужое фото, в том числе без своего id.
-        if caller.role != Role::Admin {
-            if let Err(code) = self.begin_change(caller, None).await? {
-                return Ok(reject(code));
-            }
+        if let Err(code) = self.begin_heic(caller).await? {
+            return Ok(reject(code));
         }
         let converted = heavy(move || {
             let source = prepare_source(&bytes, None)?;

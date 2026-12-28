@@ -449,6 +449,22 @@ const ROUTE_WITHOUT_CMD: &[Verdict] = &[
                  specta-обработчиком, поэтому в collect_commands! её нет; HTTP — multipart",
     },
     Verdict {
+        name: "avatar_upload",
+        reason: "команда avatar_upload есть в Tauri (Фаза 55.3), но это обычная #[tauri::command] без \
+                 specta (tauri::ipc::Request), её диспетчеризует main.rs; HTTP — multipart. Оба \
+                 транспорта идут через build_avatar_upload_begin и build_avatar_upload_finish",
+    },
+    Verdict {
+        name: "avatar_heic_convert",
+        reason: "команда avatar_heic_convert есть в Tauri (Фаза 55.3), но это обычная #[tauri::command] \
+                 без specta (tauri::ipc::Request), её диспетчеризует main.rs; HTTP — multipart",
+    },
+    Verdict {
+        name: "avatars/{user_id}/{key}/{kind}",
+        reason: "Tauri отдаёт аватарку через URI-схему trackly-att (attachments_protocol.rs); \
+                 команды invoke нет. Оба транспорта идут через read_avatar",
+    },
+    Verdict {
         name: "link_builds_upload",
         reason: "команда link_builds_upload есть в Tauri (Фаза 45-12), но это обычная \
                  #[tauri::command] без specta (tauri::ipc::Request), её диспетчеризует main.rs; \

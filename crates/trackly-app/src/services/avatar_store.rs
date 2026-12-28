@@ -27,6 +27,16 @@ pub enum AvatarKind {
 impl AvatarKind {
     const ALL: [Self; 3] = [Self::Source, Self::Large, Self::Small];
 
+    /// Вид из адреса картинки.
+    pub fn from_url(s: &str) -> Option<Self> {
+        match s {
+            "source" => Some(Self::Source),
+            "large" => Some(Self::Large),
+            "small" => Some(Self::Small),
+            _ => None,
+        }
+    }
+
     fn suffix(self) -> &'static str {
         match self {
             Self::Source => "src",

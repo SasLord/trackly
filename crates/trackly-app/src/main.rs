@@ -255,12 +255,19 @@ fn main() -> anyhow::Result<()> {
                         trackly_app::tauri_cmds::attachments::attachments_upload,
                         // Phase 45-12: raw-команды сборок Link (тоже вне specta).
                         trackly_app::tauri_cmds::link::link_builds_upload,
-                        trackly_app::tauri_cmds::link::link_builds_download
+                        trackly_app::tauri_cmds::link::link_builds_download,
+                        // Phase 55.3: фото и HEIC сырым телом.
+                        trackly_app::tauri_cmds::avatars::avatar_upload,
+                        trackly_app::tauri_cmds::avatars::avatar_heic_convert
                     ]);
                 move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
                     if matches!(
                         invoke.message.command(),
-                        "attachments_upload" | "link_builds_upload" | "link_builds_download"
+                        "attachments_upload"
+                            | "link_builds_upload"
+                            | "link_builds_download"
+                            | "avatar_upload"
+                            | "avatar_heic_convert"
                     ) {
                         upload_handler(invoke)
                     } else {
