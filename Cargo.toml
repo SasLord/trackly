@@ -83,7 +83,9 @@ tauri-plugin-notification = "2"
 tauri-winrt-notification = "0.8.1"
 # Phase 41.5 gap R3-1: read-only ToastNotifier::Setting probe; 0.62.2 already locked via
 # tauri-winrt-notification - dependency edge only, no new package.
-windows = { version = "0.62", default-features = false, features = ["UI_Notifications"] }
+windows = { version = "0.62", default-features = false, features = ["UI_Notifications", "Win32_Storage_FileSystem"] }
+# Phase 55.4: free space of the attachments volume (already in Cargo.lock via tempfile).
+rustix = { version = "1.1", features = ["fs"] }
 tauri-plugin-fs = "2"
 tauri-plugin-window-state = "2.5.0"
 snmp2 = { version = "0.5", features = ["crypto-rust", "tokio"] }

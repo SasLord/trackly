@@ -8155,6 +8155,7 @@ dependencies = [
  "rmp-serde",
  "rusqlite",
  "rust-embed",
+ "rustix",
  "rustls",
  "serde",
  "serde_json",

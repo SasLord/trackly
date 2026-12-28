@@ -430,7 +430,10 @@ pub async fn build_link_builds_delete(
     build_id: i64,
 ) -> Result<(), AppError> {
     let admin_id = require_admin(caller)?;
-    let version = ctx.link_builds.delete_build(build_id).await?;
+    let version = ctx
+        .link_builds
+        .delete_build(build_id, Some(admin_id))
+        .await?;
     tracing::info!(admin_id, build_id, %version, "сборка Link удалена");
     Ok(())
 }

@@ -284,3 +284,31 @@ async fn stale_orphan_candidate_with_new_row_is_kept() {
     assert!(!orphan.exists(), "настоящая сирота не удалена");
     assert_eq!((removed, alive), (1, 1));
 }
+
+/// 55.4, T-55.4-11: строки брошенных черновиков чата, оставшиеся от прежних версий, снимает
+/// проверка; их файл уходит тем же проходом. Живой черновик и удалённые вложения карточек на месте.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn discarded_chat_drafts_leave_the_disk() {
+    let (ctx, _d) = fixture::make_test_ctx().await;
+    settle(&ctx).await;
+    let gone = put_blob(&ctx, &hash('a'), 100);
+    let live = put_blob(&ctx, &hash('b'), 100);
+    let card = put_blob(&ctx, &hash('c'), 100);
+    seed_row(&ctx, &hash('a'), true).await;
+    seed_row(&ctx, &hash('b'), false).await;
+    seed_row(&ctx, &hash('c'), true).await;
+    let (a, b) = (hash('a'), hash('b'));
+    ctx.writer
+        .execute(move |conn| {
+            conn.execute(
+                "UPDATE attachments SET parent_kind = 'im_draft' WHERE content_hash IN (?1, ?2)",
+                [a, b],
+            )
+            .map_err(trackly_infra::error_conversions::map_rusqlite)
+        })
+        .await
+        .unwrap();
+    let r = timed!(ctx.attachments.run_integrity_scan()).unwrap();
+    assert!(!gone.exists() && live.exists() && card.exists());
+    assert_eq!((r.orphans_removed, r.lost), (1, 0));
+}

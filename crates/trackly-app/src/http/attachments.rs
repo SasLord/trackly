@@ -27,7 +27,7 @@ use crate::dto::attachment::{
 };
 use crate::error_axum::AppErrorResponse;
 use crate::http::auth::{mod_key, session_identity};
-use crate::services::attachment_service::{ReadKind, StageError};
+use crate::services::attachment_service::{Admission, ReadKind, StageError};
 use crate::tauri_cmds::attachments::{
     build_attachments_delete, build_attachments_get_limit, build_attachments_history,
     build_attachments_list, build_attachments_purge, build_attachments_report,
@@ -197,7 +197,12 @@ pub async fn build_attachments_upload_http(
     content_length: Option<u64>,
     mut multipart: Multipart,
 ) -> Result<AttachmentUploadDto, AppError> {
-    let (parent, limit) = build_attachments_upload_begin(ctx, caller, kind, id).await?;
+    let ticket = match build_attachments_upload_begin(ctx, caller, kind, id, content_length).await?
+    {
+        Admission::Accepted(t) => t,
+        Admission::Rejected(code) => return Ok(reject(code)),
+    };
+    let limit = ticket.limit;
     if content_length.is_some_and(|n| n > limit as u64 + MULTIPART_OVERHEAD) {
         return Ok(reject(RejectCode::TooLarge));
     }
@@ -239,7 +244,7 @@ pub async fn build_attachments_upload_http(
     {
         return Err(multipart_validation("За один запрос принимается один файл"));
     }
-    build_attachments_upload_finish(ctx, caller, parent, &name, staged).await
+    build_attachments_upload_finish(ctx, caller, ticket, &name, staged).await
 }
 
 /// `Multipart` must stay the LAST extractor: it consumes the body, and the

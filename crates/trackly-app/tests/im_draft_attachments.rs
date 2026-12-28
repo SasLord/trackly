@@ -10,7 +10,7 @@ use serde_json::json;
 
 use trackly_app::context::AppCtx;
 use trackly_app::dto::attachment::AttachmentUploadDto;
-use trackly_app::services::attachment_service::{ParentRef, ReadKind, StageError};
+use trackly_app::services::attachment_service::{Admission, ParentRef, ReadKind, StageError};
 use trackly_core::auth::{Identity, Role};
 use trackly_core::domain::attachments::ParentKind;
 use trackly_core::error::AppError;
@@ -627,5 +627,202 @@ async fn video_and_general_limits_are_separate() {
         let (_, v) = post(&w.ctx, "attachments_get_limit", &ck_ad, json!({})).await;
         assert_eq!(v["maxVideoBytes"], MIB, "{v}");
         assert_eq!(v["ceilingVideoBytes"], 500 * MIB, "{v}");
+    })
+}
+
+// ------------------------------------------------------ 55.4: место на диске и имена
+
+fn blob_files(ctx: &AppCtx) -> usize {
+    let conn = ctx.readers.acquire();
+    let root = ctx.attachments.store().root().to_path_buf();
+    let mut st = conn
+        .prepare("SELECT DISTINCT content_hash FROM attachments")
+        .unwrap();
+    let known: Vec<String> = st
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    let on_disk: Vec<String> = walk(&root);
+    assert!(
+        known.iter().all(|h| on_disk.contains(h)),
+        "строка без файла"
+    );
+    on_disk.len()
+}
+
+/// Имена блобов: файлы в каталогах из двух символов.
+fn walk(root: &std::path::Path) -> Vec<String> {
+    std::fs::read_dir(root)
+        .unwrap()
+        .flatten()
+        .filter(|d| d.file_name().len() == 2)
+        .flat_map(|d| std::fs::read_dir(d.path()).unwrap().flatten())
+        .map(|f| f.file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn removed_draft_file_leaves_the_disk_at_once() {
+    timed!(async {
+        let w = world().await;
+        let who = ident(w.ivanov, Role::Employee);
+        let svc = &w.ctx.attachments;
+        // Одно содержимое у двух авторов: файл живёт, пока на него ссылается хоть один.
+        let mine = put_png(&w.ctx, &who, w.conv, 1).await.attachment.unwrap();
+        let other = ident(w.petrov, Role::Employee);
+        let his = put_png(&w.ctx, &other, w.conv, 1).await.attachment.unwrap();
+        assert_eq!(blob_files(&w.ctx), 1);
+        svc.delete(&who, mine.id).await.unwrap();
+        assert_eq!(blob_files(&w.ctx), 1);
+        svc.delete(&other, his.id).await.unwrap();
+        assert_eq!(blob_files(&w.ctx), 0);
+        // Добавление и удаление по кругу места не занимает.
+        for n in 0..12 {
+            let a = put_png(&w.ctx, &who, w.conv, n).await.attachment.unwrap();
+            svc.delete(&who, a.id).await.unwrap();
+        }
+        assert_eq!(blob_files(&w.ctx), 0);
+        let rows: i64 = w
+            .ctx
+            .readers
+            .acquire()
+            .query_row("SELECT COUNT(*) FROM attachments", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 0);
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn admission_refuses_before_the_body_and_caps_parallel_uploads() {
+    timed!(async {
+        let w = world().await;
+        let who = ident(w.ivanov, Role::Employee);
+        let other = ident(w.petrov, Role::Employee);
+        let svc = &w.ctx.attachments;
+        let d = draft(w.conv);
+        let ticket = |a: Admission| match a {
+            Admission::Accepted(t) => t,
+            Admission::Rejected(c) => panic!("{}", c.as_code()),
+        };
+        let mut held = Vec::new();
+        for _ in 0..3 {
+            held.push(ticket(svc.admit_upload(&who, d, Some(1)).await.unwrap()));
+        }
+        let short = Duration::from_millis(200);
+        let fourth = tokio::time::timeout(short, svc.admit_upload(&who, d, Some(1))).await;
+        assert!(fourth.is_err(), "четвёртая ждёт места");
+        // Чужие места не заняты.
+        drop(ticket(svc.admit_upload(&other, d, Some(1)).await.unwrap()));
+        held.pop();
+        held.push(ticket(svc.admit_upload(&who, d, Some(1)).await.unwrap()));
+        held.clear();
+
+        let code = |a: Admission| match a {
+            Admission::Accepted(_) => "accepted",
+            Admission::Rejected(c) => c.as_code(),
+        };
+        let huge = svc.admit_upload(&who, d, Some(u64::MAX)).await.unwrap();
+        assert_eq!(code(huge), "no_space");
+        for n in 0..10 {
+            assert!(put_png(&w.ctx, &who, w.conv, n).await.attachment.is_some());
+        }
+        let full = svc.admit_upload(&who, d, Some(1)).await.unwrap();
+        assert_eq!(code(full), "too_many");
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn name_and_type_agree_and_office_keeps_the_general_limit() {
+    timed!(async {
+        let w = world().await;
+        let who = ident(w.ivanov, Role::Employee);
+        let d = draft(w.conv);
+        for (name, stored) in [
+            ("запись.hta", "запись.hta.mp3"),
+            ("запись.bat", "запись.bat.mp3"),
+            ("запись.js", "запись.js.mp3"),
+            ("запись.MP3", "запись.MP3"),
+        ] {
+            let a = upload_media(&w, &who, d, name, &mp3(64)).await.attachment;
+            assert_eq!(a.unwrap().original_name, stored);
+        }
+        // Звук без картинки в MP4 с общей маркой: аудио и общий предел.
+        let ck = cookie(&w.ctx, w.admin, Role::Admin).await;
+        for (route, mib) in [
+            ("attachments_set_limit", 1),
+            ("attachments_set_video_limit", 5),
+        ] {
+            let (st, _) = post(&w.ctx, route, &ck, json!({ "bytes": mib * MIB })).await;
+            assert_eq!(st, StatusCode::OK);
+        }
+        let voice = |len: usize| {
+            let bx = |name: &[u8; 4], body: &[u8]| {
+                let mut v = ((body.len() + 8) as u32).to_be_bytes().to_vec();
+                v.extend_from_slice(name);
+                v.extend_from_slice(body);
+                v
+            };
+            let hdlr = bx(b"hdlr", b"\0\0\0\0\0\0\0\0soun\0\0\0\0");
+            let moov = bx(b"moov", &bx(b"trak", &bx(b"mdia", &hdlr)));
+            [
+                bx(b"ftyp", b"mp42\0\0\0\0mp42isom"),
+                bx(b"mdat", &vec![0; len]),
+                moov,
+            ]
+            .concat()
+        };
+        let a = upload_media(&w, &who, d, "голос.m4a", &voice(1000)).await;
+        let a = a.attachment.unwrap();
+        assert_eq!(
+            (a.mime.as_str(), a.original_name.as_str()),
+            ("audio/mp4", "голос.m4a")
+        );
+        let big = upload_media(&w, &who, d, "голос.m4a", &voice(2 * MIB)).await;
+        assert_eq!(big.reject_code.as_deref(), Some("too_large"));
+
+        // Файл Office целиком читается в память: предел общий, а не для видео.
+        let ole = |len: usize| {
+            let mut v = vec![0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+            v.resize(len, 0);
+            v
+        };
+        let over = upload_media(&w, &who, d, "отчёт.doc", &ole(2 * MIB)).await;
+        assert_eq!(over.reject_code.as_deref(), Some("too_large"));
+        let under = upload_media(&w, &who, d, "отчёт.doc", &ole(1000)).await;
+        assert_eq!(under.reject_code.as_deref(), Some("type_not_allowed"));
+
+        // T-55.4-23: прежнее и новое значение предела и кто его сменил.
+        let log = |key: &str| -> Vec<(Option<i64>, Option<String>, String)> {
+            let conn = w.ctx.readers.acquire();
+            let mut st = conn
+                .prepare(
+                    "SELECT user_id, json_extract(before_json, '$.' || ?1), \
+                            json_extract(after_json, '$.' || ?1) FROM audit_log \
+                     WHERE entity_type = 'app_setting' \
+                       AND json_extract(after_json, '$.' || ?1) IS NOT NULL ORDER BY id",
+                )
+                .unwrap();
+            let rows = st
+                .query_map([key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .unwrap();
+            rows.map(Result::unwrap).collect()
+        };
+        let set = json!({ "bytes": 2 * MIB });
+        for _ in 0..2 {
+            post(&w.ctx, "attachments_set_video_limit", &ck, set.clone()).await;
+        }
+        let (one, two, five) = (MIB, 2 * MIB, 5 * MIB);
+        assert_eq!(
+            log("attachment_video_max_bytes"),
+            [
+                (Some(w.admin), None, five.to_string()),
+                (Some(w.admin), Some(five.to_string()), two.to_string()),
+            ]
+        );
+        assert_eq!(
+            log("attachment_max_bytes"),
+            [(Some(w.admin), None, one.to_string())]
+        );
     })
 }

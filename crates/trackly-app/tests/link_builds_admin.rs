@@ -682,8 +682,37 @@ async fn delete_only_unassigned_build_with_its_file() {
     assert_eq!(del(b1).await.status, StatusCode::NOT_FOUND);
 
     let again = upload_ok(&f, D1, SIG1, EXE1).await;
-    assert_ne!(again, b1, "номер удалённой сборки не переиспользуется");
     assert_eq!(file_count(&root), 2);
+    // Удаляется сборка с НАИБОЛЬШИМ номером: только так видно, что SQLite не выдаст его снова
+    // (устройства помнят сборку по номеру).
+    assert!(again > b2);
+    assert_eq!(del(again).await.status, StatusCode::OK);
+    let third = upload_ok(&f, D1, SIG1, EXE1).await;
+    assert!(third > again, "номер удалённой сборки не переиспользуется");
+    assert_eq!(file_count(&root), 2);
+
+    // T-55.4-23: кто и что удалил, осталось в журнале; отказы записей не оставили.
+    let rows: Vec<(i64, Option<i64>, String)> = {
+        let conn = f.ctx.readers.acquire();
+        let mut st = conn
+            .prepare(
+                "SELECT entity_id, user_id, before_json FROM audit_log \
+                 WHERE entity_type = 'link_build' AND action = 'delete' ORDER BY id",
+            )
+            .unwrap();
+        let rows = st
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap();
+        rows.map(Result::unwrap).collect()
+    };
+    assert_eq!(rows.iter().map(|r| r.0).collect::<Vec<_>>(), [b1, again]);
+    for (_, user, before) in rows {
+        let v: serde_json::Value = serde_json::from_str(&before).unwrap();
+        assert!(user.is_some());
+        assert_eq!(v["version"], "0.0.1");
+        assert_eq!(v["sha256"].as_str().unwrap().len(), 64);
+        assert_eq!(v["uploaded_by_user_id"].as_i64(), user);
+    }
 }
 
 /// Два ряда с одним содержимым: файл живёт, пока на него ссылается хоть один.

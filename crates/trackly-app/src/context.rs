@@ -667,10 +667,16 @@ impl AppCtx {
 
         // Phase 41.3 D-20: integrity scan in the background, never blocks startup.
         {
-            let scan_svc = attachments.clone();
+            // Раз в сутки (55.4): сервер работает месяцами, а файлы брошенных черновиков
+            // чата снимает именно эта проверка. `Weak` не держит сервис при остановке.
+            let scan_svc = Arc::downgrade(&attachments);
             tokio::spawn(async move {
-                if let Err(e) = scan_svc.run_integrity_scan().await {
-                    tracing::warn!("attachments integrity scan failed: {e}");
+                while let Some(svc) = scan_svc.upgrade() {
+                    if let Err(e) = svc.run_integrity_scan().await {
+                        tracing::warn!("attachments integrity scan failed: {e}");
+                    }
+                    drop(svc);
+                    tokio::time::sleep(std::time::Duration::from_secs(24 * 60 * 60)).await;
                 }
             });
         }

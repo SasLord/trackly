@@ -325,7 +325,17 @@ async fn leaving_room_discards_only_own_draft_files() {
         )
         .await;
         assert_eq!(st, StatusCode::OK, "{r}");
-        assert!(state(&w.ctx, own).await.2, "файлы вышедшего убраны");
+        let left: i64 = w
+            .ctx
+            .readers
+            .acquire()
+            .query_row(
+                "SELECT COUNT(*) FROM attachments WHERE id = ?1",
+                [own],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(left, 0, "файлы вышедшего убраны совсем (55.4)");
         assert!(!state(&w.ctx, other).await.2, "чужие файлы нетронуты");
     })
 }

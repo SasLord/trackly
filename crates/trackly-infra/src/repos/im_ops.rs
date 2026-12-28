@@ -453,7 +453,7 @@ fn depart_on(
         .unwrap_or(false);
     let seq = push_system_on(conn, conv, event, actor, Some(user), now)?;
     repo.mark_left_on(conn, conv, user, now, seq)?;
-    discard_user_drafts_files_on(conn, conv, user, now)?;
+    discard_user_drafts_files_on(conn, conv, user)?;
     if was_author {
         // Сначала понижаем прежнего Автора, затем повышаем преемника.
         repo.set_member_role_on(conn, conv, user, "member")?;
@@ -641,7 +641,7 @@ fn leave_everyone_on(conn: &Connection, user: i64, conv: i64, now: i64) -> Resul
     .map_err(map_rusqlite)?;
     // Открепить скрытую негде: без этого она занимала бы место из PINS_MAX.
     repo.unpin_on(conn, user, conv)?;
-    discard_user_drafts_files_on(conn, conv, user, now)?;
+    discard_user_drafts_files_on(conn, conv, user)?;
     hand_over_everyone_author_on(conn, conv, user, Some(user), now)
 }
 
@@ -1310,18 +1310,18 @@ pub fn claim_draft_attachment_on(
     Ok(n == 1)
 }
 
-/// D-04: файлы черновика пользователя в беседе помечаются удалёнными (выход/исключение).
+/// D-04: файлы черновика пользователя в беседе убираются (выход/исключение). Строки
+/// удаляются совсем (55.4, T-55.4-11): открыть или вернуть их некому. Сами файлы, если на
+/// них больше никто не ссылается, снимает проверка целостности хранилища.
 pub fn discard_user_drafts_files_on(
     conn: &Connection,
     conv: i64,
     user: i64,
-    now: i64,
 ) -> Result<(), AppError> {
     conn.execute(
-        "UPDATE attachments SET deleted_at_utc = ?1 \
-         WHERE parent_kind = 'im_draft' AND parent_id = ?2 AND uploaded_by_user_id = ?3 \
-           AND deleted_at_utc IS NULL",
-        params![now, conv, user],
+        "DELETE FROM attachments \
+         WHERE parent_kind = 'im_draft' AND parent_id = ?1 AND uploaded_by_user_id = ?2",
+        params![conv, user],
     )
     .map_err(map_rusqlite)?;
     delete_draft_on(conn, user, conv)?;

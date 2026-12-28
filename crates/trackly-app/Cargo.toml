@@ -105,6 +105,9 @@ rust-embed = { version = "8", features = ["mime-guess"] }
 base64 = "0.22"
 
 # Phase 41.5 gap R2-1: notify_desktop with on_activated (Windows only).
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true }
+
 [target.'cfg(windows)'.dependencies]
 tauri-winrt-notification = { workspace = true }
 # Phase 41.5 gap R3-1: Setting() probe before showing a toast (read-only).

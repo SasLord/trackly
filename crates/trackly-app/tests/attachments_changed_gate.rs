@@ -26,6 +26,11 @@ const VERDICTS: &[(&str, bool, &str)] = &[
     ("delete", true, "soft delete hides a row"),
     ("restore", true, "restore shows a row"),
     ("purge", true, "purge removes a row"),
+    (
+        "drop_draft_file",
+        false,
+        "a chat draft is visible to its author only; the request event has no listeners there",
+    ),
 ];
 
 fn read(rel: &str) -> String {

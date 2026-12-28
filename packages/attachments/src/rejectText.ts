@@ -45,6 +45,8 @@ export function rejectLine(name: string, code: string, size: number, maxBytes: n
       return `«${name}» — нет доступа к карточке или она удалена.`;
     case 'too_many':
       return 'Не больше 10 файлов в сообщении';
+    case 'no_space':
+      return `«${name}» — на сервере заканчивается место, файл не принят. Сообщите администратору.`;
     default:
       return `«${name}» — не удалось загрузить. Проверьте подключение и попробуйте ещё раз.`;
   }

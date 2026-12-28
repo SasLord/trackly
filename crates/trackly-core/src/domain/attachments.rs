@@ -35,6 +35,8 @@ pub enum ParentKind {
 
 /// Максимум живых файлов черновика пары (пользователь, беседа) (D-02).
 pub const IM_DRAFT_MAX_FILES: usize = 10;
+/// Сколько файлов одного пользователя сервер принимает одновременно (55.4).
+pub const MAX_PARALLEL_UPLOADS: usize = 3;
 
 /// MIME-типы фото, для которых загрузка строит миниатюру. Единый список для загрузки и для
 /// признака `has_thumb` у вложений сообщения чата (IN-02 ревью фазы 49).
@@ -110,6 +112,8 @@ pub enum RejectCode {
     Forbidden,
     /// Больше `IM_DRAFT_MAX_FILES` файлов в черновике (D-02).
     TooMany,
+    /// На диске сервера не осталось места с запасом (55.4, T-55.4-11).
+    NoSpace,
 }
 
 impl RejectCode {
@@ -121,6 +125,7 @@ impl RejectCode {
             RejectCode::HeicFailed => "heic_failed",
             RejectCode::Forbidden => "forbidden",
             RejectCode::TooMany => "too_many",
+            RejectCode::NoSpace => "no_space",
         }
     }
 }

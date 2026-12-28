@@ -13,7 +13,7 @@ use crate::dto::attachment::{
     AttachmentHistoryEventDto, AttachmentLimitDto, AttachmentListDto, AttachmentUploadDto,
     IntegrityReportDto,
 };
-use crate::services::attachment_service::{ParentRef, StageError};
+use crate::services::attachment_service::{Admission, ParentRef, StageError, UploadTicket};
 use crate::tauri_cmds::users::resolve_tauri_identity;
 use trackly_core::auth::Identity;
 use trackly_core::domain::attachments::{ParentKind, RejectCode};
@@ -115,22 +115,24 @@ pub async fn build_attachments_upload_begin(
     caller: &Identity,
     parent_kind: String,
     parent_id: i64,
-) -> Result<(ParentRef, i64), AppError> {
+    expected: Option<u64>,
+) -> Result<Admission, AppError> {
     let parent = parent_ref(&parent_kind, parent_id)?;
-    ctx.attachments.authorize_attach(caller, parent).await?;
-    let limit = ctx.attachments.receive_limit(parent.kind).await?;
-    Ok((parent, limit))
+    ctx.attachments.admit_upload(caller, parent, expected).await
 }
 
 /// Upload step 2 (shared): ingest a fully received staged file.
 pub async fn build_attachments_upload_finish(
     ctx: &AppCtx,
     caller: &Identity,
-    parent: ParentRef,
+    ticket: UploadTicket,
     name: &str,
     staged: crate::services::attachment_service::StagedUpload,
 ) -> Result<AttachmentUploadDto, AppError> {
-    ctx.attachments.ingest(caller, parent, name, staged).await
+    // The ticket (and its slot) lives until the file is stored.
+    ctx.attachments
+        .ingest(caller, ticket.parent, name, staged)
+        .await
 }
 
 /// Tauri upload of one already-received buffer. Order matters: authorization
@@ -145,8 +147,19 @@ pub async fn build_attachments_upload_tauri(
     name: String,
     body: &[u8],
 ) -> Result<AttachmentUploadDto, AppError> {
-    let (parent, limit) =
-        build_attachments_upload_begin(ctx, caller, parent_kind, parent_id).await?;
+    let expected = Some(body.len() as u64);
+    let ticket = match build_attachments_upload_begin(ctx, caller, parent_kind, parent_id, expected)
+        .await?
+    {
+        Admission::Accepted(t) => t,
+        Admission::Rejected(code) => {
+            return Ok(AttachmentUploadDto {
+                attachment: None,
+                reject_code: Some(code.as_code().to_string()),
+            })
+        }
+    };
+    let limit = ticket.limit;
     if body.len() as i64 > limit {
         return Ok(AttachmentUploadDto {
             attachment: None,
@@ -164,7 +177,7 @@ pub async fn build_attachments_upload_tauri(
         }
         Err(StageError::Internal(e)) => return Err(e),
     }
-    build_attachments_upload_finish(ctx, caller, parent, &name, staged).await
+    build_attachments_upload_finish(ctx, caller, ticket, &name, staged).await
 }
 
 fn header_decoded(req: &tauri::ipc::Request<'_>, name: &str) -> Result<String, AppError> {

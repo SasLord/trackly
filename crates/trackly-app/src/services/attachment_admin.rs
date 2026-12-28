@@ -16,6 +16,7 @@ use trackly_core::domain::attachments::{
 };
 use trackly_core::error::AppError;
 use trackly_infra::error_conversions::map_rusqlite;
+use trackly_infra::repos::audit_log_sqlite::{AuditEntry, SqliteAuditLogRepository};
 
 use super::attachment_service::AttachmentService;
 use crate::dto::attachment::{AttachmentLimitDto, IntegrityReportDto};
@@ -45,6 +46,45 @@ fn upsert_setting(conn: &Connection, key: &str, value: &str, now: i64) -> Result
     )
     .map(|_| ())
     .map_err(map_rusqlite)
+}
+
+/// Stores a limit and, in the same transaction, who changed it and from what
+/// value (T-55.4-23). `before_json` is empty when the default was in force.
+fn change_limit(
+    conn: &mut Connection,
+    key: &'static str,
+    bytes: i64,
+    user_id: Option<i64>,
+    now: i64,
+) -> Result<(), AppError> {
+    let tx = conn.transaction().map_err(map_rusqlite)?;
+    let old: Option<String> = tx
+        .query_row(
+            "SELECT value FROM app_settings WHERE key = ?1",
+            rusqlite::params![key],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(map_rusqlite)?;
+    let new = bytes.to_string();
+    if old.as_deref() == Some(new.as_str()) {
+        return Ok(());
+    }
+    upsert_setting(&tx, key, &new, now)?;
+    SqliteAuditLogRepository.insert(
+        &tx,
+        AuditEntry {
+            entity_type: "app_setting",
+            entity_id: 0,
+            action: "update",
+            user_id,
+            before_json: old.map(|v| serde_json::json!({ key: v }).to_string()),
+            after_json: Some(serde_json::json!({ key: new }).to_string()),
+            payload_json: None,
+            created_at_utc: now,
+        },
+    )?;
+    tx.commit().map_err(map_rusqlite)
 }
 
 /// True when `mtime` is known and older than the grace period at `now`.
@@ -83,8 +123,9 @@ impl AttachmentService {
             });
         }
         let now = self.clock.unix_seconds();
+        let user_id = caller.user_id;
         self.writer
-            .execute(move |conn| upsert_setting(conn, SETTING_MAX_BYTES, &bytes.to_string(), now))
+            .execute(move |conn| change_limit(conn, SETTING_MAX_BYTES, bytes, user_id, now))
             .await
     }
 
@@ -98,15 +139,38 @@ impl AttachmentService {
             });
         }
         let now = self.clock.unix_seconds();
+        let user_id = caller.user_id;
         self.writer
-            .execute(move |conn| {
-                upsert_setting(conn, SETTING_VIDEO_MAX_BYTES, &bytes.to_string(), now)
-            })
+            .execute(move |conn| change_limit(conn, SETTING_VIDEO_MAX_BYTES, bytes, user_id, now))
             .await
     }
 
-    /// Integrity scan (D-20). Never panics, never modifies rows.
+    /// Rows of discarded chat drafts left by versions before 55.4: nobody can
+    /// open or restore them, yet they keep their files on disk.
+    async fn drop_discarded_drafts(&self) -> Result<(), AppError> {
+        let gone = self
+            .writer
+            .execute(|conn| {
+                conn.execute(
+                    "DELETE FROM attachments \
+                     WHERE parent_kind = 'im_draft' AND deleted_at_utc IS NOT NULL",
+                    [],
+                )
+                .map_err(map_rusqlite)
+            })
+            .await?;
+        if gone > 0 {
+            tracing::info!(gone, "attachments: rows of discarded chat drafts removed");
+        }
+        Ok(())
+    }
+
+    /// Integrity scan (D-20). Never panics; of the rows it removes only those of
+    /// discarded chat drafts.
     pub async fn run_integrity_scan(&self) -> Result<IntegrityReportDto, AppError> {
+        if self.store.root_available() {
+            self.drop_discarded_drafts().await?;
+        }
         let now_secs = self.clock.unix_seconds();
         let store = self.store.clone();
         let readers = self.readers.clone();

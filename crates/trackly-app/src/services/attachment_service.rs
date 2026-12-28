@@ -5,16 +5,18 @@
 //! id or a content hash grants nothing; the file path is built only from the
 //! hash stored in the DB row.
 
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use rusqlite::OptionalExtension;
+use sha2::{Digest, Sha256};
 use trackly_core::auth::{Identity, Role};
 use trackly_core::domain::attachments::{
     is_inline_mime, sanitize_file_name, ParentKind, RejectCode, DEFAULT_MAX_BYTES,
-    DEFAULT_VIDEO_MAX_BYTES, IM_DRAFT_MAX_FILES, MAX_BYTES_CEILING, PHOTO_MIMES, SETTING_MAX_BYTES,
-    SETTING_VIDEO_MAX_BYTES, VIDEO_MAX_BYTES_CEILING,
+    DEFAULT_VIDEO_MAX_BYTES, IM_DRAFT_MAX_FILES, MAX_BYTES_CEILING, MAX_PARALLEL_UPLOADS,
+    PHOTO_MIMES, SETTING_MAX_BYTES, SETTING_VIDEO_MAX_BYTES, VIDEO_MAX_BYTES_CEILING,
 };
 use trackly_core::domain::chat::request_chat_can_access;
 use trackly_core::domain::im::ConversationKind;
@@ -30,6 +32,7 @@ use trackly_infra::repos::im_access::{access_on, moderated_conversation_on};
 
 use super::attachment_media;
 use super::attachment_store::AttachmentStore;
+use super::disk_space;
 use crate::dto::attachment::{
     AttachmentDto, AttachmentHistoryEventDto, AttachmentListDto, AttachmentUploadDto,
 };
@@ -114,6 +117,22 @@ pub enum StageError {
 pub struct StagedUpload {
     file: tempfile::NamedTempFile,
     count: u64,
+    /// Counted while receiving, so a large file is not read again.
+    hasher: Sha256,
+}
+
+/// Permission to receive one body: everything that can be refused without
+/// reading it has been checked. Holds the caller's upload slot until dropped.
+pub struct UploadTicket {
+    pub parent: ParentRef,
+    pub limit: i64,
+    _slot: tokio::sync::OwnedSemaphorePermit,
+}
+
+/// Outcome of the check made before the first body byte is read.
+pub enum Admission {
+    Accepted(UploadTicket),
+    Rejected(RejectCode),
 }
 
 impl StagedUpload {
@@ -125,6 +144,7 @@ impl StagedUpload {
         if self.count > limit {
             return Err(StageError::Reject(RejectCode::TooLarge));
         }
+        self.hasher.update(chunk);
         self.file.write_all(chunk).map_err(|e| {
             StageError::Internal(AppError::Validation {
                 field: "attachments_path".to_string(),
@@ -390,6 +410,8 @@ pub struct AttachmentService {
     pub(crate) audit_repo: Arc<SqliteAuditLogRepository>,
     /// Shared WS sender; `None` in test fixtures, wired by `AppCtx::build`.
     pub(crate) ws_tx: Option<Arc<tokio::sync::broadcast::Sender<WsEvent>>>,
+    /// Upload slots per user (55.4, T-55.4-11).
+    upload_slots: Arc<Mutex<HashMap<Option<i64>, Arc<tokio::sync::Semaphore>>>>,
 }
 
 impl AttachmentService {
@@ -407,6 +429,7 @@ impl AttachmentService {
             repo: Arc::new(SqliteAttachmentRepository),
             audit_repo: Arc::new(SqliteAuditLogRepository),
             ws_tx: None,
+            upload_slots: Arc::default(),
         }
     }
 
@@ -833,6 +856,66 @@ impl AttachmentService {
         self.authorize(parent, caller, Intent::Attach).await
     }
 
+    /// Everything that can refuse an upload before its body is read (55.4,
+    /// T-55.4-11): access, the number of draft files and free disk space.
+    /// `expected` is the declared body size, when the transport knows it.
+    ///
+    /// A user receives at most `MAX_PARALLEL_UPLOADS` files at once; the next
+    /// one waits for a slot and is not refused, so sending ten files works.
+    pub async fn admit_upload(
+        &self,
+        caller: &Identity,
+        parent: ParentRef,
+        expected: Option<u64>,
+    ) -> Result<Admission, AppError> {
+        self.authorize_attach(caller, parent).await?;
+        let slots = {
+            let mut map = self.upload_slots.lock().unwrap_or_else(|e| e.into_inner());
+            // Users without uploads in progress are forgotten.
+            map.retain(|_, s| Arc::strong_count(s) > 1);
+            map.entry(caller.user_id)
+                .or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(MAX_PARALLEL_UPLOADS)))
+                .clone()
+        };
+        let slot = slots
+            .acquire_owned()
+            .await
+            .map_err(|e| AppError::Internal {
+                source_chain: format!("upload slots: {e}"),
+            })?;
+        if parent.kind == ParentKind::ImDraft {
+            let readers = self.readers.clone();
+            let user_id = caller.user_id;
+            let live = tokio::task::spawn_blocking(move || {
+                im_draft_files_on(&readers.acquire(), parent.id, user_id)
+            })
+            .await
+            .map_err(internal)??;
+            if live >= IM_DRAFT_MAX_FILES as i64 {
+                return Ok(Admission::Rejected(RejectCode::TooMany));
+            }
+        }
+        if !self.has_space_for(expected.unwrap_or(0)).await? {
+            return Ok(Admission::Rejected(RejectCode::NoSpace));
+        }
+        let limit = self.receive_limit(parent.kind).await?;
+        Ok(Admission::Accepted(UploadTicket {
+            parent,
+            limit,
+            _slot: slot,
+        }))
+    }
+
+    /// True when `incoming` more bytes leave the disk reserve intact.
+    async fn has_space_for(&self, incoming: u64) -> Result<bool, AppError> {
+        let root = self.store.root().to_path_buf();
+        tokio::task::spawn_blocking(move || {
+            disk_space::fits(disk_space::available(&root), incoming)
+        })
+        .await
+        .map_err(internal)
+    }
+
     /// Effective upload limit: the setting, never above the hard ceiling.
     pub async fn effective_limit(&self) -> Result<i64, AppError> {
         Ok(self.max_bytes().await?.min(MAX_BYTES_CEILING as i64))
@@ -847,7 +930,11 @@ impl AttachmentService {
                 field: "attachments_path".to_string(),
                 message: format!("Не удалось начать загрузку вложения: {e}"),
             })?;
-        Ok(StagedUpload { file, count: 0 })
+        Ok(StagedUpload {
+            file,
+            count: 0,
+            hasher: Sha256::new(),
+        })
     }
 
     /// Validates, stores and registers one staged file. Rejects come back as
@@ -867,6 +954,11 @@ impl AttachmentService {
         };
         if staged.count == 0 {
             return Ok(reject(RejectCode::Empty));
+        }
+        // The declared size may have been missing or false, and other uploads
+        // ran meanwhile.
+        if !self.has_space_for(0).await? {
+            return Ok(reject(RejectCode::NoSpace));
         }
         let decoded = percent_encoding::percent_decode_str(raw_name)
             .decode_utf8_lossy()
@@ -901,6 +993,13 @@ impl AttachmentService {
             } => (temp, hash, mime, size, name),
         };
 
+        // The flush of a large file must not hold the only writer or a media
+        // permit (55.4, T-55.4-12).
+        let store = self.store.clone();
+        let temp = tokio::task::spawn_blocking(move || store.sync_staged(&temp).map(|()| temp))
+            .await
+            .map_err(internal)??;
+
         let repo = self.repo.clone();
         let audit_repo = self.audit_repo.clone();
         let store = self.store.clone();
@@ -916,19 +1015,10 @@ impl AttachmentService {
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
                 // D-02: лимит файлов черновика считается внутри писателя.
-                if is_im_draft {
-                    let live: i64 = tx
-                        .query_row(
-                            "SELECT COUNT(*) FROM attachments WHERE parent_kind = 'im_draft' \
-                             AND parent_id = ?1 AND uploaded_by_user_id = ?2 \
-                             AND deleted_at_utc IS NULL",
-                            rusqlite::params![parent_id, user_id],
-                            |r| r.get(0),
-                        )
-                        .map_err(map_rusqlite)?;
-                    if live >= IM_DRAFT_MAX_FILES as i64 {
-                        return Ok(None);
-                    }
+                if is_im_draft
+                    && im_draft_files_on(&tx, parent_id, user_id)? >= IM_DRAFT_MAX_FILES as i64
+                {
+                    return Ok(None);
                 }
                 let id = repo.insert_on(
                     &tx,
@@ -1031,6 +1121,8 @@ impl AttachmentService {
 
     /// Soft delete (D-16): the uploader (own file, parent still readable) or
     /// Admin/Manager (any). The file stays on disk (D-18). Idempotent.
+    /// A file of a chat draft was never sent, so it is removed for good at once
+    /// (55.4, T-55.4-11): otherwise adding and removing files fills the disk.
     pub async fn delete(&self, caller: &Identity, id: i64) -> Result<(), AppError> {
         let (row, parent) = self.load_row(id).await?;
         let perms = self
@@ -1047,6 +1139,9 @@ impl AttachmentService {
         self.authorize(parent, caller, intent)
             .await
             .map_err(|e| as_missing_attachment(e, parent, id))?;
+        if parent.kind == ParentKind::ImDraft {
+            return self.drop_draft_file(id).await;
+        }
         let repo = self.repo.clone();
         let audit_repo = self.audit_repo.clone();
         let now = self.clock.unix_seconds();
@@ -1079,6 +1174,37 @@ impl AttachmentService {
             self.notify_changed(parent).await;
         }
         Ok(())
+    }
+
+    /// Removes a draft file with its row. The message may have been sent since
+    /// the access check: a row that is no longer a draft is left alone.
+    async fn drop_draft_file(&self, id: i64) -> Result<(), AppError> {
+        let repo = self.repo.clone();
+        let store = self.store.clone();
+        self.writer
+            .execute(move |conn| {
+                let tx = conn.transaction().map_err(map_rusqlite)?;
+                let Some(row) = repo
+                    .get_by_id_on(&tx, id)?
+                    .filter(|r| r.parent_kind == ParentKind::ImDraft.as_str())
+                else {
+                    return Err(AppError::NotFound {
+                        entity: "attachment",
+                        id,
+                    });
+                };
+                repo.delete_row_on(&tx, id)?;
+                let last = repo.count_by_hash_on(&tx, &row.content_hash, None)? == 0;
+                tx.commit().map_err(map_rusqlite)?;
+                if last {
+                    // On failure the integrity scan removes the orphan later.
+                    if let Err(e) = store.remove_blob(&row.content_hash) {
+                        tracing::warn!("draft attachment: blob removal failed: {e}");
+                    }
+                }
+                Ok(())
+            })
+            .await
     }
 
     /// Restore a soft-deleted attachment (D-17): Admin only, parent must be live.
@@ -1273,6 +1399,21 @@ impl AttachmentService {
     }
 }
 
+/// Live files of the user's draft in a conversation (D-02).
+fn im_draft_files_on(
+    conn: &rusqlite::Connection,
+    conv: i64,
+    user_id: Option<i64>,
+) -> Result<i64, AppError> {
+    conn.query_row(
+        "SELECT COUNT(*) FROM attachments WHERE parent_kind = 'im_draft' \
+         AND parent_id = ?1 AND uploaded_by_user_id = ?2 AND deleted_at_utc IS NULL",
+        rusqlite::params![conv, user_id],
+        |r| r.get(0),
+    )
+    .map_err(map_rusqlite)
+}
+
 /// Audit row of an attachment mutation; payload keeps the name snapshot.
 #[allow(clippy::too_many_arguments)]
 fn insert_audit(
@@ -1322,6 +1463,11 @@ fn prepare(
         .read_to_end(&mut head)
         .map_err(io)?;
     let full = if head.starts_with(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]) {
+        // The whole file goes to memory: the chat receives bodies up to the
+        // video limit, an Office file may not be larger than the general one.
+        if received > limits.general {
+            return Ok(Prepared::Rejected(RejectCode::TooLarge));
+        }
         Some(std::fs::read(temp.path()).map_err(io)?)
     } else {
         None
@@ -1335,6 +1481,12 @@ fn prepare(
             return Ok(Prepared::Rejected(RejectCode::TypeNotAllowed))
         }
     };
+    let sniffed = if sniffed.mime == "video/mp4" {
+        let mut src = std::io::BufReader::new(std::fs::File::open(temp.path()).map_err(io)?);
+        attachment_media::refine_mp4(sniffed, &mut src)
+    } else {
+        sniffed
+    };
     use attachment_media::MediaKind;
     if matches!(sniffed.kind, MediaKind::Video | MediaKind::Audio) && !limits.media {
         return Ok(Prepared::Rejected(RejectCode::TypeNotAllowed));
@@ -1347,7 +1499,7 @@ fn prepare(
     if received > limit {
         return Ok(Prepared::Rejected(RejectCode::TooLarge));
     }
-    let (temp, mime, name) = if sniffed.is_heic {
+    let (temp, mime, name, hash) = if sniffed.is_heic {
         let bytes = std::fs::read(temp.path()).map_err(io)?;
         let Ok(jpeg) = attachment_media::heic_to_jpeg(&bytes) else {
             return Ok(Prepared::Rejected(RejectCode::HeicFailed));
@@ -1355,11 +1507,13 @@ fn prepare(
         drop(bytes);
         let mut out = store.begin_staging().map_err(io)?;
         out.write_all(&jpeg).map_err(io)?;
-        (out, "image/jpeg", with_jpg_ext(&name))
+        let hash = attachment_media::sha256_file(out.path()).map_err(io)?;
+        (out, "image/jpeg", with_jpg_ext(&name), hash)
     } else {
-        (temp, sniffed.mime, name)
+        let name = attachment_media::fit_extension(&name, &sniffed);
+        let hash = attachment_media::finish_sha256(staged.hasher);
+        (temp, sniffed.mime, name, hash)
     };
-    let hash = attachment_media::sha256_file(temp.path()).map_err(io)?;
     let size = std::fs::metadata(temp.path()).map_err(io)?.len() as i64;
     if PHOTO_MIMES.contains(&mime) {
         // A failed thumbnail never fails the upload (D-11). A concurrent purge

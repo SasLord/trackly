@@ -25,6 +25,7 @@ use trackly_core::error::AppError;
 use trackly_core::primitives::clock::Clock;
 use trackly_infra::db::{pools::ReaderPool, writer_worker::WriterHandle};
 use trackly_infra::error_conversions::map_rusqlite;
+use trackly_infra::repos::audit_log_sqlite::{AuditEntry, SqliteAuditLogRepository};
 
 use crate::dto::link::{LinkBuildDto, LinkTestMemberDto};
 use crate::dto::printer::WsEvent;
@@ -160,7 +161,6 @@ enum Stored {
     Replaced {
         id: i64,
         /// Прежний sha256, если на его блоб больше не ссылается ни одна сборка.
-        orphan_sha: Option<String>,
         affected: Vec<String>,
     },
 }
@@ -575,6 +575,7 @@ impl LinkBuildService {
             return Err(BuildError::HashMismatch);
         }
         // (4) фактический размер файла и заголовок PE
+        let flush = self.store.clone();
         let staged = tokio::task::spawn_blocking(move || -> Result<NamedTempFile, BuildError> {
             let meta = staged
                 .as_file()
@@ -593,6 +594,8 @@ impl LinkBuildService {
             if !is_pe_header(&head[..n]) {
                 return Err(BuildError::NotPe);
             }
+            // Сброс на диск до писателя (55.4, T-55.4-12): внутри - только переименование.
+            flush.sync_staged(&staged).map_err(BuildError::Internal)?;
             Ok(staged)
         })
         .await
@@ -660,11 +663,15 @@ impl LinkBuildService {
                         .collect();
                     affected.sort();
                     db(tx.commit())?;
-                    return Ok(Stored::Replaced {
-                        id,
-                        orphan_sha: (still_used == 0).then_some(old_sha),
-                        affected,
-                    });
+                    if still_used == 0 {
+                        // Прежний установщик не хранится. Удаляем в том же задании писателя
+                        // после коммита (как `delete_build`): одновременная загрузка прежнего
+                        // файла не останется без блоба, а неудача оставит лишь лишний файл.
+                        if let Err(e) = store.remove_blob(&old_sha) {
+                            tracing::warn!("прежний установщик Link не удалён: {e:?}");
+                        }
+                    }
+                    return Ok(Stored::Replaced { id, affected });
                 }
                 store.commit_staged(staged, &sha)?;
                 db(tx.execute(
@@ -690,20 +697,7 @@ impl LinkBuildService {
         let (id, created, replaced, affected_device_ids) = match stored {
             Stored::Created(id) => (id, true, false, Vec::new()),
             Stored::Same(id) => (id, false, false, Vec::new()),
-            Stored::Replaced {
-                id,
-                orphan_sha,
-                affected,
-            } => {
-                // Прежний установщик не хранится. Удаляем после коммита строки:
-                // неудача оставляет лишь осиротевший файл, а не битую запись.
-                if let Some(old) = orphan_sha {
-                    if let Err(e) = self.store.remove_blob(&old) {
-                        tracing::warn!("прежний установщик Link не удалён: {e:?}");
-                    }
-                }
-                (id, false, true, affected)
-            }
+            Stored::Replaced { id, affected } => (id, false, true, affected),
         };
         if created {
             self.broadcast_link_changed("build_upload");
@@ -730,8 +724,10 @@ impl LinkBuildService {
     ///
     /// Файл убирается в том же задании писателя сразу после коммита: одновременная загрузка
     /// такого же установщика встаёт в очередь и не останется без файла.
-    pub async fn delete_build(&self, id: i64) -> Result<String, AppError> {
+    /// Кто и какую сборку удалил, остаётся в журнале (T-55.4-23).
+    pub async fn delete_build(&self, id: i64, actor: Option<i64>) -> Result<String, AppError> {
         let store = self.store.clone();
+        let now = self.clock.unix_seconds();
         let version = self
             .writer
             .execute(move |conn| {
@@ -757,6 +753,32 @@ impl LinkBuildService {
                         ),
                     });
                 }
+                let (uploaded_by, uploaded_at): (Option<i64>, i64) = db(tx.query_row(
+                    "SELECT uploaded_by_user_id, uploaded_at_utc FROM link_builds WHERE id = ?1",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                ))?;
+                SqliteAuditLogRepository.insert(
+                    &tx,
+                    AuditEntry {
+                        entity_type: "link_build",
+                        entity_id: id,
+                        action: "delete",
+                        user_id: actor,
+                        before_json: Some(
+                            serde_json::json!({
+                                "version": build.version,
+                                "sha256": build.sha256,
+                                "uploaded_by_user_id": uploaded_by,
+                                "uploaded_at_utc": uploaded_at,
+                            })
+                            .to_string(),
+                        ),
+                        after_json: None,
+                        payload_json: None,
+                        created_at_utc: now,
+                    },
+                )?;
                 db(tx.execute("DELETE FROM link_builds WHERE id = ?1", [id]))?;
                 let still_used: i64 = db(tx.query_row(
                     "SELECT COUNT(*) FROM link_builds WHERE sha256 = ?1",

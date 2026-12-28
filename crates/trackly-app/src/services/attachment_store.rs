@@ -145,8 +145,18 @@ impl AttachmentStore {
         NamedTempFile::new_in(dir)
     }
 
+    /// Flushes a staged file to disk. Slow for large files, so callers do it
+    /// BEFORE the single writer; `commit_staged` then only renames.
+    pub fn sync_staged(&self, temp: &NamedTempFile) -> Result<(), AppError> {
+        temp.as_file().sync_all().map_err(|e| AppError::Validation {
+            field: self.labels.field.to_string(),
+            message: format!("{}: {e}", self.labels.save),
+        })
+    }
+
     /// Atomically moves a staged file into its shard. If the blob already
-    /// exists the temp file is dropped (same content = one file).
+    /// exists the temp file is dropped (same content = one file). The file must
+    /// have been flushed with `sync_staged`.
     pub fn commit_staged(
         &self,
         temp: NamedTempFile,
@@ -161,7 +171,6 @@ impl AttachmentStore {
             drop(temp);
             return Ok(CommitOutcome::AlreadyPresent);
         }
-        temp.as_file().sync_all().map_err(io_err)?;
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent).map_err(io_err)?;
         }

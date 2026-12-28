@@ -24,6 +24,7 @@ pub mod cartridge_service;
 pub mod chat_service;
 pub mod dashboard_service;
 pub mod device_service;
+pub(crate) mod disk_space;
 pub mod employee_device_service;
 pub(crate) mod entities_broadcast;
 pub(crate) mod group_act_plan;
