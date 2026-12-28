@@ -23,6 +23,8 @@
   import { startChatRealtime } from '../requests/chat/chatNotifications.svelte';
   import { pushToast } from '@trackly/kit/stores/toast.svelte';
   import { appHasFocus, showSystemNotification } from '$lib/platform/systemNotify';
+  import { openProfile } from '../profile/profileState.svelte';
+  import UserAvatar from '../profile/UserAvatar.svelte';
   import { openRequestTarget, requestTargetHref } from '../requests/requestTarget';
   import type { WsEvent } from '../../bindings-phase6';
 
@@ -200,10 +202,19 @@
     <div class="employee-header-menu">
       <ActionMenu label="Меню пользователя" panelMinWidth="220px">
         {#if authStore.user}
-          <div class="menu-user">
-            <span class="menu-user-name">{authStore.user.fullName}</span>
-            <span class="menu-user-role">Сотрудник</span>
-          </div>
+          <button
+            type="button"
+            role="menuitem"
+            class="menu-user"
+            aria-label="Профиль: {authStore.user.fullName}"
+            onclick={() => openProfile()}
+          >
+            <UserAvatar userId={authStore.user.id} name={authStore.user.fullName} size={32} />
+            <span class="menu-user-text">
+              <span class="menu-user-name">{authStore.user.fullName}</span>
+              <span class="menu-user-role">Сотрудник</span>
+            </span>
+          </button>
           <hr />
         {/if}
         {#each themeOptions as opt (opt.key)}
@@ -228,8 +239,20 @@
     </div>
     <div class="employee-header-actions">
       {#if authStore.user}
-        <span class="user-name">{authStore.user.fullName}</span>
-        <span class="user-role">Сотрудник</span>
+        <button
+          type="button"
+          class="profile-btn"
+          aria-label="Профиль: {authStore.user.fullName}"
+          onclick={(e) => {
+            // WebKit не ставит фокус на кнопку по щелчку, и окну некуда было бы его вернуть.
+            e.currentTarget.focus();
+            openProfile();
+          }}
+        >
+          <UserAvatar userId={authStore.user.id} name={authStore.user.fullName} size={32} />
+          <span class="user-name">{authStore.user.fullName}</span>
+          <span class="user-role">Сотрудник</span>
+        </button>
       {/if}
       <div class="theme-switcher-slot">
         <ThemeSwitcher />
@@ -325,6 +348,31 @@
     margin-left: var(--tr-space-lg);
   }
 
+  .profile-btn {
+    appearance: none;
+    display: flex;
+    align-items: center;
+    gap: var(--tr-space-xs);
+    flex: 0 1 auto;
+    min-width: 0;
+    height: 36px;
+    padding: 0 var(--tr-space-xs);
+    border: none;
+    border-radius: var(--tr-radius-sm);
+    background: none;
+    font: inherit;
+    cursor: pointer;
+
+    &:hover {
+      background: color-mix(in srgb, var(--tr-text-primary) 5%, transparent);
+    }
+
+    &:focus-visible {
+      outline: none;
+      box-shadow: inset 0 0 0 2px var(--tr-focus-ring);
+    }
+  }
+
   .user-name {
     font-size: var(--tr-font-size-body);
     font-weight: var(--tr-font-weight-medium);
@@ -353,12 +401,16 @@
     flex-shrink: 0;
   }
 
+  // Отступы, наведение и фокус даёт ActionMenu, как остальным пунктам.
   .menu-user {
+    max-width: 280px;
+  }
+
+  .menu-user-text {
     display: flex;
     flex-direction: column;
     gap: 2px;
-    padding: var(--tr-space-xs) var(--tr-space-sm);
-    max-width: 280px;
+    min-width: 0;
   }
 
   .menu-user-name {

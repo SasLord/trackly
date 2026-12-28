@@ -2,7 +2,7 @@
   import { link } from 'svelte-spa-router';
   import active from 'svelte-spa-router/active';
   import { getVisibleItems, sidebarActivePattern } from './sidebar-config';
-  import { authStore } from '$lib/stores/auth.svelte';
+  import { authStore, ROLE_LABELS } from '$lib/stores/auth.svelte';
   import type { UserRole } from '$lib/stores/auth.svelte';
   import ThemeSwitcher from '@trackly/kit/components/ThemeSwitcher.svelte';
   import { forgetLocalUser } from '@trackly/chat/storage';
@@ -11,21 +11,28 @@
   import { isTauri } from '@trackly/transport/transport.svelte';
   import { chatUnreadTotal } from '../chat/chatBadge.svelte';
   import { unreadStore } from '../requests/chat/unreadStore.svelte';
+  import { openProfile } from '../profile/profileState.svelte';
+  import UserAvatar from '../profile/UserAvatar.svelte';
+  import { closeNav, sidebarNav } from './layout-state.svelte';
 
   const visibleItems = $derived(
     getVisibleItems((authStore.user?.role as UserRole | null) ?? null, isTauri),
   );
 
-  const ROLE_LABELS: Record<UserRole, string> = {
-    admin: 'Администратор',
-    manager: 'Специалист',
-    employee: 'Сотрудник',
-  };
-
   // D-Desktop-01: unlocked desktop uses a trusted-admin sentinel (id === 0).
   // Logout is meaningless there (the sentinel auto-restores on next auth_status),
   // so only show it for a real authenticated session (browser or locked desktop).
   const canLogout = $derived(authStore.user != null && authStore.user.id !== 0);
+
+  // Выезжающая панель закрывается вместе со своей кнопкой, поэтому фокус вернётся на «≡».
+  function showProfile(e: MouseEvent) {
+    // WebKit не ставит фокус на кнопку по щелчку, и окну некуда было бы его вернуть.
+    (e.currentTarget as HTMLElement).focus();
+    if (sidebarNav.open) {
+      closeNav();
+      openProfile('[aria-controls="app-sidebar"]');
+    } else openProfile();
+  }
 
   let loggingOut = $state(false);
 
@@ -79,10 +86,18 @@
   <div class="sidebar-footer">
     {#if canLogout && authStore.user}
       <div class="user-block">
-        <div class="user-info">
-          <span class="user-name">{authStore.user.fullName}</span>
-          <span class="user-role">{ROLE_LABELS[authStore.user.role]}</span>
-        </div>
+        <button
+          type="button"
+          class="user-info"
+          aria-label="Профиль: {authStore.user.fullName}"
+          onclick={showProfile}
+        >
+          <UserAvatar userId={authStore.user.id} name={authStore.user.fullName} size={32} />
+          <span class="user-text">
+            <span class="user-name">{authStore.user.fullName}</span>
+            <span class="user-role">{ROLE_LABELS[authStore.user.role]}</span>
+          </span>
+        </button>
         <button type="button" class="logout-btn" onclick={logout} disabled={loggingOut}>
           {loggingOut ? 'Выход…' : 'Выйти'}
         </button>
@@ -220,6 +235,32 @@
   }
 
   .user-info {
+    appearance: none;
+    display: flex;
+    align-items: center;
+    gap: var(--tr-space-xs);
+    min-height: 40px;
+    // Подсветка выходит за текст, а аватарка стоит на одной линии с «Выйти».
+    margin: 0 calc(-1 * var(--tr-space-xs));
+    padding: var(--tr-space-2xs) var(--tr-space-xs);
+    border: none;
+    border-radius: var(--tr-radius-sm);
+    background: none;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+
+    &:hover {
+      background: color-mix(in srgb, var(--tr-text-primary) 5%, transparent);
+    }
+
+    &:focus-visible {
+      outline: none;
+      box-shadow: inset 0 0 0 2px var(--tr-focus-ring);
+    }
+  }
+
+  .user-text {
     display: flex;
     flex-direction: column;
     min-width: 0;
