@@ -41,6 +41,7 @@ export const attachments = {
     apiCall<AttachmentHistoryEventDto[]>('attachments_history', { parentKind, parentId }),
   getLimit: () => apiCall<AttachmentLimitDto>('attachments_get_limit', {}),
   setLimit: (bytes: number) => apiCall<null>('attachments_set_limit', { bytes }),
+  setVideoLimit: (bytes: number) => apiCall<null>('attachments_set_video_limit', { bytes }),
   report: () => apiCall<IntegrityReportDto | null>('attachments_report', {}),
 };
 

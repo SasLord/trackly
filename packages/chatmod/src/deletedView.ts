@@ -89,10 +89,10 @@ export function footerText(shown: number, hasMore: boolean): string {
   return hasMore ? `Показано ${shown}` : `Показано ${shown} из ${shown}`;
 }
 
-/** Просмотр открывают только картинки и PDF; остальные вложения показываются строкой. */
+/** Просмотр открывают картинки, PDF, аудио и видео (55.4 D-08); остальные вложения показываются строкой. */
 export function isViewable(a: ModAttachmentDto): boolean {
   const m = a.mime.toLowerCase();
-  return !a.unavailable && (m.startsWith('image/') || m === 'application/pdf');
+  return !a.unavailable && (/^(image|audio|video)\//.test(m) || m === 'application/pdf');
 }
 
 /** Вложение удалённого сообщения -> элемент для AttachmentViewer. */

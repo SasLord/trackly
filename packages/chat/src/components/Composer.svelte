@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { MEDIA_ACCEPT } from '@trackly/attachments/media';
   import { onMount, tick, untrack } from 'svelte';
   import Icon from '@trackly/link-design/Icon.svelte';
   import { plainProjection } from '../doc/plainProjection';
@@ -70,8 +71,7 @@
   } = $props();
 
   const MAX_HEIGHT_RATIO = 0.4;
-  const ACCEPT =
-    '.jpg,.jpeg,.png,.webp,.gif,.heic,.heif,.pdf,.doc,.docx,.xls,.xlsx,.odt,.ods,.txt,.csv,.log,.zip,.7z';
+  const ACCEPT = `.jpg,.jpeg,.png,.webp,.gif,.heic,.heif,${MEDIA_ACCEPT},.pdf,.doc,.docx,.xls,.xlsx,.odt,.ods,.txt,.csv,.log,.zip,.7z`;
   const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform);
 
   const value = $derived(

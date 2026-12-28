@@ -471,16 +471,17 @@ async function runCases(overrides) {
   {
     const lim = await import(pkgUrl('chat', 'policies/attachmentLimits.ts'));
     const MAXB = 5 * 1024 * 1024;
+    const LIM = { maxBytes: MAXB, maxVideoBytes: MAXB };
     const mk = (n, size = 100) =>
       Array.from({ length: n }, (_, i) => ({ name: `f${i}.txt`, size }));
     const codes = (r) => r.rejected.map((x) => x.code).join(',');
-    let r = lim.checkAddFiles({ existing: 0, incoming: mk(10), maxBytes: MAXB });
+    let r = lim.checkAddFiles({ existing: 0, incoming: mk(10), limits: LIM });
     expect(
       'T11',
       r.accepted.length === 10 && r.rejected.length === 0,
       `10 из 10: ${r.accepted.length}/${r.rejected.length}`,
     );
-    r = lim.checkAddFiles({ existing: 0, incoming: mk(11), maxBytes: MAXB });
+    r = lim.checkAddFiles({ existing: 0, incoming: mk(11), limits: LIM });
     expect(
       'T11',
       r.accepted.length === 10 && codes(r) === 'too_many' && r.rejected[0].name === 'f10.txt',
@@ -491,26 +492,26 @@ async function runCases(overrides) {
       r.rejected[0]?.text === 'Не больше 10 файлов в сообщении',
       `текст too_many: ${r.rejected[0]?.text}`,
     );
-    r = lim.checkAddFiles({ existing: 3, incoming: mk(9), maxBytes: MAXB });
+    r = lim.checkAddFiles({ existing: 3, incoming: mk(9), limits: LIM });
     expect(
       'T11',
       r.accepted.length === 7 && r.rejected.length === 2 && r.accepted[0].name === 'f0.txt',
       `3 + 9: принято ${r.accepted.length}, отклонено ${r.rejected.length}`,
     );
-    r = lim.checkAddFiles({ existing: 0, incoming: mk(1, MAXB), maxBytes: MAXB });
+    r = lim.checkAddFiles({ existing: 0, incoming: mk(1, MAXB), limits: LIM });
     expect('T11', r.accepted.length === 1, 'файл ровно maxBytes должен приниматься');
-    r = lim.checkAddFiles({ existing: 0, incoming: mk(1, MAXB + 1), maxBytes: MAXB });
+    r = lim.checkAddFiles({ existing: 0, incoming: mk(1, MAXB + 1), limits: LIM });
     expect('T11', r.accepted.length === 0 && codes(r) === 'too_large', `maxBytes+1: ${codes(r)}`);
     expect(
       'T11',
       /больше 5 МБ/.test(r.rejected[0]?.text ?? ''),
       `текст too_large: ${r.rejected[0]?.text}`,
     );
-    r = lim.checkAddFiles({ existing: 0, incoming: mk(1, 0), maxBytes: MAXB });
+    r = lim.checkAddFiles({ existing: 0, incoming: mk(1, 0), limits: LIM });
     expect('T11', r.accepted.length === 0 && codes(r) === 'empty', `пустой файл: ${codes(r)}`);
-    r = lim.checkAddFiles({ existing: 10, incoming: mk(1, MAXB + 1), maxBytes: MAXB });
+    r = lim.checkAddFiles({ existing: 10, incoming: mk(1, MAXB + 1), limits: LIM });
     expect('T11', codes(r) === 'too_large', `размер раньше количества: ${codes(r)}`);
-    r = lim.checkAddFiles({ existing: 10, incoming: mk(1), maxBytes: MAXB });
+    r = lim.checkAddFiles({ existing: 10, incoming: mk(1), limits: LIM });
     expect('T11', codes(r) === 'too_many', `10 существующих + 1: ${codes(r)}`);
   }
 
@@ -926,8 +927,8 @@ const MUTANTS = [
   {
     name: 'граница размера включает maxBytes',
     file: LIM,
-    from: 'f.size > args.maxBytes',
-    to: 'f.size >= args.maxBytes',
+    from: 'f.size > max',
+    to: 'f.size >= max',
     expect: 'T11',
   },
   {
@@ -940,8 +941,8 @@ const MUTANTS = [
   {
     name: 'количество проверяется раньше размера',
     file: LIM,
-    from: 'args.maxBytes > 0 && f.size > args.maxBytes',
-    to: 'args.existing + accepted.length < DRAFT_MAX_FILES && args.maxBytes > 0 && f.size > args.maxBytes',
+    from: 'max > 0 && f.size > max',
+    to: 'args.existing + accepted.length < DRAFT_MAX_FILES && max > 0 && f.size > max',
     expect: 'T11',
   },
   {

@@ -4,6 +4,7 @@
     iconKindForMime,
   } from '@trackly/attachments/AttachmentTypeIcon.svelte';
   import { attachmentUrl } from '@trackly/attachments/api';
+  import { CODEC_TEXT, mediaKind, pauseOthers } from '@trackly/attachments/media';
   import type { AttachmentDto } from '@trackly/attachments/types';
   import { formatFileSize } from '@trackly/kit/utils/formatFileSize';
   import type { ImMessageAttachment } from '../types';
@@ -11,7 +12,8 @@
   // Вложения сообщения (D-05). Метаданные берутся ТОЛЬКО из attachments[] сообщения: id из
   // документа без записи — плашка «Файл недоступен», запрос по такому id не выполняется (T-49-13-3).
   // `inline` — картинка внутри текста (<= 360x240); `blocks` — блоки в конце: картинки сеткой
-  // превью, прочие файлы плитками 280x56.
+  // превью, аудио проигрывателем на месте (55.4 D-05), прочие файлы плитками 280x56. До нажатия
+  // ничего не скачивается: видео открывается просмотрщиком, у аудио preload="none".
   let {
     attachments,
     messageId,
@@ -54,7 +56,21 @@
   let viewerId = $state<number | null>(null);
   let failed = $state<Record<number, boolean>>({});
   const imgs = $derived(entries.filter((e) => e.item !== null && isImg(e.item)));
-  const files = $derived(entries.filter((e) => e.item !== null && !isImg(e.item)));
+  const audios = $derived(
+    entries.filter((e) => e.item !== null && mediaKind(e.item.mime) === 'audio'),
+  );
+  const files = $derived(
+    entries.filter((e) => e.item !== null && !isImg(e.item) && mediaKind(e.item.mime) !== 'audio'),
+  );
+  let mute = $state<Record<number, string>>({});
+
+  function onAudioError(e: Event, id: number) {
+    const code = (e.currentTarget as globalThis.HTMLMediaElement).error?.code;
+    mute[id] =
+      code === globalThis.MediaError.MEDIA_ERR_NETWORK
+        ? 'Не удалось загрузить запись.'
+        : CODEC_TEXT;
+  }
   const lost = $derived(entries.filter((e) => e.item === null));
 
   function ext(name: string): string {
@@ -100,11 +116,38 @@
       {#each imgs as e (e.id)}{@render thumb(e.item as ImMessageAttachment)}{/each}
     </div>
   {/if}
+  {#each audios as e (e.id)}
+    {@const a = e.item as ImMessageAttachment}
+    <div class="audio">
+      <button type="button" class="aud-name" title={a.name} onclick={() => (viewerId = a.id)}>
+        <span class="nm">{a.name}</span>
+        <span class="sub">{formatFileSize(a.size)}</span>
+      </button>
+      {#if mute[a.id]}
+        <p class="sub note" role="alert">{mute[a.id]}</p>
+      {:else}
+        <audio
+          src={attachmentUrl(a.id, 'file')}
+          controls
+          preload="none"
+          aria-label={a.name}
+          onplay={(ev) => pauseOthers(ev.currentTarget)}
+          onerror={(ev) => onAudioError(ev, a.id)}
+        ></audio>
+      {/if}
+    </div>
+  {/each}
   {#if files.length > 0 || lost.length > 0}
     <div class="grid">
       {#each files as e (e.id)}
         {@const a = e.item as ImMessageAttachment}
-        <button type="button" class="tile" title={a.name} onclick={() => (viewerId = a.id)}>
+        <button
+          type="button"
+          class="tile"
+          title={a.name}
+          aria-label={mediaKind(a.mime) === 'video' ? `Смотреть «${a.name}»` : undefined}
+          onclick={() => (viewerId = a.id)}
+        >
           <span class="ico"><AttachmentTypeIcon kind={iconKindForMime(a.mime, a.name)} /></span>
           <span class="txt">
             <span class="nm">{a.name}</span>
@@ -169,6 +212,49 @@
     color: var(--lk-text);
     text-align: left;
     cursor: pointer;
+  }
+
+  .audio {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 360px;
+    max-width: 100%;
+    margin-top: 6px;
+    padding: 8px 12px;
+    border: 1px solid var(--lk-border);
+    border-radius: var(--lk-radius-md);
+    background: var(--lk-surface);
+  }
+
+  .audio audio {
+    width: 100%;
+    height: 40px;
+  }
+
+  .aud-name {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--lk-text);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .aud-name:hover .nm {
+    text-decoration: underline;
+  }
+
+  .aud-name .sub {
+    flex: none;
+  }
+
+  .note {
+    margin: 0;
   }
 
   .ico {

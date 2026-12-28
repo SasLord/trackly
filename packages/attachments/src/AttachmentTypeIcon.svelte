@@ -1,11 +1,13 @@
 <script module lang="ts">
-  export type AttachmentIconKind = 'image' | 'document' | 'table' | 'archive';
+  export type AttachmentIconKind = 'image' | 'document' | 'table' | 'archive' | 'audio' | 'video';
 
   /** Иконка по типу (UI-SPEC §6.4): изображение, документ, таблица, архив. */
   export function iconKindForMime(mime: string, name: string): AttachmentIconKind {
     const m = mime.toLowerCase();
     const ext = (name.includes('.') ? name.split('.').pop()! : '').toLowerCase();
     if (m.startsWith('image/')) return 'image';
+    if (m.startsWith('video/')) return 'video';
+    if (m.startsWith('audio/')) return 'audio';
     if (
       ext === 'xls' ||
       ext === 'xlsx' ||
@@ -50,6 +52,13 @@
     <rect x="6" y="4" width="20" height="24" rx="2" />
     <path d="M16 4v6M14 10h4M14 14h4M14 18h4" />
     <rect x="13" y="21" width="6" height="4" rx="1" />
+  {:else if kind === 'video'}
+    <rect x="4" y="6" width="24" height="20" rx="2" />
+    <path d="M13 11.5v9l7.5-4.5z" />
+  {:else if kind === 'audio'}
+    <path d="M12 23V8l14-3v15" />
+    <circle cx="8.5" cy="23" r="3.5" />
+    <circle cx="22.5" cy="20" r="3.5" />
   {:else}
     <path d="M8 4h11l6 6v18H8z" />
     <path d="M19 4v6h6M12 16h9M12 20h9M12 24h6" />

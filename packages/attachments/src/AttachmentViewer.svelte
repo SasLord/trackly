@@ -12,6 +12,7 @@
   import { formatDateTimeShort } from '@trackly/kit/utils/date';
   import { attachmentUrl, fetchAttachmentBytes } from './api';
   import { actorLabel } from './labels';
+  import { CODEC_TEXT, mediaKind, pauseOthers } from './media';
   import type { AttachmentDto } from './types';
   import { fitSize, loadZoomMode, saveZoomMode, ZOOM_MODES, type ZoomMode } from './zoomMode';
 
@@ -25,7 +26,7 @@
 
   const { items, startId, open, onClose }: Props = $props();
 
-  type Status = 'loading' | 'ready' | 'missing' | 'error';
+  type Status = 'loading' | 'ready' | 'missing' | 'error' | 'codec';
 
   let currentId = $state<number | null>(null);
   // Снимок последнего известного вложения: нужен, чтобы после исчезновения
@@ -49,6 +50,7 @@
   const current = $derived(live ?? snapshot);
   const isImage = $derived(current?.mime.toLowerCase().startsWith('image/') ?? false);
   const isPdf = $derived(current?.mime.toLowerCase() === 'application/pdf');
+  const media = $derived(current ? mediaKind(current.mime) : null);
   const showNav = $derived(items.length > 1 || removed);
   const counter = $derived(items.length > 1 && index >= 0 ? `${index + 1} из ${items.length}` : '');
   // Соседи: при удалённом текущем «следующий» занимает его место в наборе.
@@ -157,6 +159,8 @@
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
     const active = document.activeElement;
     if (active instanceof HTMLIFrameElement) return;
+    // У проигрывателя стрелки перематывают запись.
+    if (active instanceof globalThis.HTMLMediaElement) return;
     e.preventDefault();
     go(e.key === 'ArrowLeft' ? prevItem : nextItem);
   }
@@ -166,6 +170,17 @@
     naturalW = img.naturalWidth;
     naturalH = img.naturalHeight;
     imgLoaded = true;
+  }
+
+  /** Сбой сети даёт «Повторить», незнакомый кодек - объяснение и «Скачать» (55.4 D-07). */
+  function onMediaError(e: Event) {
+    const code = (e.currentTarget as globalThis.HTMLMediaElement).error?.code;
+    status = code === globalThis.MediaError.MEDIA_ERR_NETWORK ? 'error' : 'codec';
+  }
+
+  /** Звук читается, а картинка нет (например, HEVC без кодека): размер кадра нулевой. */
+  function onVideoMeta(e: Event) {
+    if ((e.currentTarget as globalThis.HTMLVideoElement).videoWidth === 0) status = 'codec';
   }
 
   function chooseZoom(mode: ZoomMode) {
@@ -251,6 +266,10 @@
           <p class="state-text">Не удалось открыть файл.</p>
           <Button variant="secondary" size="sm" onclick={() => retryTick++}>Повторить</Button>
         </div>
+      {:else if status === 'codec'}
+        <div class="state-block">
+          <p class="state-text">{CODEC_TEXT}</p>
+        </div>
       {/if}
 
       {#if spinnerVisible}
@@ -278,6 +297,34 @@
                PDF в iframe ни с одним вариантом sandbox. Защита — тип строго
                application/pdf + nosniff на сервере. Гейт check-attachments-block G15. -->
           <iframe class="pdf" src={fileUrl} title={current.originalName}></iframe>
+        {:else if media !== null}
+          {#key current.id}
+            {#if media === 'video'}
+              <!-- svelte-ignore a11y_media_has_caption -->
+              <video
+                class="video"
+                src={fileUrl}
+                controls
+                autoplay
+                playsinline
+                preload="metadata"
+                aria-label={current.originalName}
+                onplay={(e) => pauseOthers(e.currentTarget)}
+                onloadedmetadata={onVideoMeta}
+                onerror={onMediaError}
+              ></video>
+            {:else}
+              <audio
+                class="audio"
+                src={fileUrl}
+                controls
+                preload="metadata"
+                aria-label={current.originalName}
+                onplay={(e) => pauseOthers(e.currentTarget)}
+                onerror={onMediaError}
+              ></audio>
+            {/if}
+          {/key}
         {/if}
       {/if}
     </div>
@@ -410,6 +457,20 @@
     min-height: 0;
     border: none;
     background: var(--tr-surface);
+  }
+
+  .video {
+    display: block;
+    margin: auto;
+    max-width: 100%;
+    max-height: 100%;
+    min-width: 0;
+    background: var(--tr-surface-sunken);
+  }
+
+  .audio {
+    width: min(560px, 100%);
+    margin: auto;
   }
 
   .zoom-group {

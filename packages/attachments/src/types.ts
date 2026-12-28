@@ -31,6 +31,7 @@ export interface AttachmentListDto {
   items: AttachmentDto[];
   deleted: AttachmentDto[];
   maxSizeBytes: number;
+  maxVideoBytes: number;
   canAttach: boolean;
   canDeleteAny: boolean;
   canManageDeleted: boolean;
@@ -41,6 +42,9 @@ export interface AttachmentLimitDto {
   maxBytes: number;
   defaultBytes: number;
   ceilingBytes: number;
+  maxVideoBytes: number;
+  defaultVideoBytes: number;
+  ceilingVideoBytes: number;
   path: string;
 }
 

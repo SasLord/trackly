@@ -7,7 +7,7 @@
 // Файлы: вложения самого сообщения показываются готовыми чипами; добавленные при правке грузятся
 // в im_draft беседы и записываются в `uploaded`: при отмене они удаляются на сервере (T-50-28),
 // при сохранении сервер забирает их к сообщению (im_edit берёт итоговый набор из документа).
-import { rejectLine } from '@trackly/attachments/rejectText';
+import { chatRejectLine } from '@trackly/attachments/rejectText';
 import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
 import { getChatHost } from '../host';
 import { checkAddFiles } from '../policies/attachmentLimits';
@@ -23,8 +23,8 @@ const PARENT_KIND = 'im_draft';
 
 /** Сетевой слой вложений грузится лениво: лента сообщений импортирует стор правки статически. */
 const loadApi = () => import('@trackly/attachments/api');
-/** Лимит размера файла, байт; 0 — неизвестен (решает сервер). */
-let maxBytes = 0;
+/** Пределы размера, байт; 0 — неизвестен (решает сервер). */
+let limits = { maxBytes: 0, maxVideoBytes: 0 };
 const MAX_PARALLEL = 3;
 
 export const EDIT_ERROR_TEXT = 'Не удалось сохранить изменения. Попробуйте ещё раз.';
@@ -67,7 +67,7 @@ registerUserScopedReset(() => {
   uploaded.clear();
   inFlight.clear();
   clearEditReserve();
-  maxBytes = 0;
+  limits = { maxBytes: 0, maxVideoBytes: 0 };
   reset();
 });
 
@@ -182,7 +182,7 @@ function startUpload(conv: number, key: string, file: globalThis.File): void {
     patchChip(key, {
       state: 'error',
       progress: 0,
-      errorText: rejectLine(file.name, res.rejectCode ?? 'network', file.size, maxBytes),
+      errorText: chatRejectLine(file, res.rejectCode ?? 'network', limits),
     });
   });
   pump();
@@ -193,11 +193,11 @@ export async function addEditFiles(files: globalThis.File[]): Promise<void> {
   const conv = chatEdit.conversationId;
   const mine = token;
   if (conv === null || chatEdit.messageId === null || files.length === 0) return;
-  if (maxBytes === 0) {
+  if (limits.maxBytes === 0) {
     try {
-      const { attachments } = await loadApi();
-      const dto = await attachments.getLimit();
-      if (dto.maxBytes > 0) maxBytes = dto.maxBytes;
+      const { fetchDraftFiles } = await import('./draftFilesApi');
+      const dto = await fetchDraftFiles(conv);
+      limits = { maxBytes: dto.maxSizeBytes, maxVideoBytes: dto.maxVideoBytes };
     } catch {
       // лимит неизвестен: решает сервер
     }
@@ -206,7 +206,7 @@ export async function addEditFiles(files: globalThis.File[]): Promise<void> {
   const { accepted, rejected } = checkAddFiles({
     existing: chatEdit.files.filter((c) => c.state === 'uploading' || c.state === 'ready').length,
     incoming: files,
-    maxBytes,
+    limits,
   });
   const next = [...chatEdit.files];
   for (const f of accepted) {

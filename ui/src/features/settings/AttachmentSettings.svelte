@@ -16,6 +16,7 @@
   const MB = 1024 * 1024;
   const MIN_MB = 1;
   const MAX_MB = 100;
+  const MAX_VIDEO_MB = 500;
 
   let limit = $state<AttachmentLimitDto | null>(null);
   let savedMb = $state<number | null>(null);
@@ -23,18 +24,30 @@
   let saving = $state(false);
   let touched = $state(false);
 
+  // Видео в чате (55.4 D-03): свой предел, остальные файлы идут по общему.
+  let savedVideoMb = $state<number | null>(null);
+  let videoValue = $state('');
+  let savingVideo = $state(false);
+  let videoTouched = $state(false);
+
   let reportLoading = $state(true);
   let reportError = $state(false);
   let report = $state<IntegrityReportDto | null>(null);
 
-  const parsed = $derived.by(() => {
-    const raw = inputValue.trim();
+  function wholeMb(value: string): number | null {
+    const raw = value.trim();
     const n = Number(raw);
     return raw !== '' && Number.isInteger(n) && String(n) === raw ? n : null;
-  });
+  }
+
+  const parsed = $derived(wholeMb(inputValue));
   const valid = $derived(parsed !== null && parsed >= MIN_MB && parsed <= MAX_MB);
   const changed = $derived(valid && parsed !== savedMb);
   const showError = $derived(touched && !valid);
+
+  const videoMb = $derived(wholeMb(videoValue));
+  const videoValid = $derived(videoMb !== null && videoMb >= MIN_MB && videoMb <= MAX_VIDEO_MB);
+  const videoError = $derived(videoTouched && !videoValid);
 
   async function loadLimit() {
     try {
@@ -42,6 +55,8 @@
       limit = dto;
       savedMb = Math.round(dto.maxBytes / MB);
       inputValue = String(savedMb);
+      savedVideoMb = Math.round(dto.maxVideoBytes / MB);
+      videoValue = String(savedVideoMb);
     } catch {
       pushToast('error', 'Не удалось получить настройки вложений.');
     }
@@ -77,6 +92,21 @@
       pushToast('error', 'Не удалось сохранить лимит. Попробуйте ещё раз.');
     } finally {
       saving = false;
+    }
+  }
+
+  async function saveVideoLimit() {
+    videoTouched = true;
+    if (!videoValid || videoMb === null) return;
+    savingVideo = true;
+    try {
+      await attachments.setVideoLimit(videoMb * MB);
+      savedVideoMb = videoMb;
+      pushToast('success', `Лимит размера видео: ${videoMb} МБ`);
+    } catch {
+      pushToast('error', 'Не удалось сохранить лимит. Попробуйте ещё раз.');
+    } finally {
+      savingVideo = false;
     }
   }
 
@@ -122,6 +152,43 @@
       <span class="error-text" role="alert">Укажите целое число от 1 до 100.</span>
     {/if}
     <span id="attachment-limit-hint" class="caption">От 1 до 100 МБ. По умолчанию 20 МБ.</span>
+  </div>
+
+  <div class="form-field">
+    <label class="form-label" for="attachment-video-limit-input">
+      Максимальный размер видео в чате
+    </label>
+    <div class="limit-row">
+      <div class="limit-input">
+        <Input
+          id="attachment-video-limit-input"
+          type="text"
+          value={videoValue}
+          invalid={videoError}
+          aria-describedby="attachment-video-limit-hint"
+          oninput={(v) => {
+            videoValue = v;
+            videoTouched = true;
+          }}
+        />
+      </div>
+      <span class="unit">МБ</span>
+      <Button
+        variant="primary"
+        size="sm"
+        disabled={!videoValid || videoMb === savedVideoMb}
+        loading={savingVideo}
+        onclick={saveVideoLimit}
+      >
+        Сохранить лимит видео
+      </Button>
+    </div>
+    {#if videoError}
+      <span class="error-text" role="alert">Укажите целое число от 1 до 500.</span>
+    {/if}
+    <span id="attachment-video-limit-hint" class="caption">
+      От 1 до 500 МБ. По умолчанию 100 МБ. Аудио и остальные файлы считаются по общему лимиту выше.
+    </span>
   </div>
 
   <div class="report">

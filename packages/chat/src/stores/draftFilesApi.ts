@@ -7,12 +7,17 @@ import type { AttachmentDto } from '@trackly/attachments/types';
 export interface DraftFilesSnapshot {
   items: AttachmentDto[];
   maxSizeBytes: number;
+  maxVideoBytes: number;
 }
 
 /** Файлы im_draft вызывающего в беседе. Бросает, если ответ не похож на список вложений. */
 export async function fetchDraftFiles(conversationId: number): Promise<DraftFilesSnapshot> {
   const dto: unknown = await attachments.list('im_draft', conversationId);
-  const r = dto as { items?: unknown; maxSizeBytes?: unknown } | null;
+  const r = dto as {
+    items?: unknown;
+    maxSizeBytes?: unknown;
+    maxVideoBytes?: unknown;
+  } | null;
   if (!r || typeof r !== 'object' || !Array.isArray(r.items)) {
     throw new Error('Ответ списка вложений не похож на список');
   }
@@ -23,5 +28,6 @@ export async function fetchDraftFiles(conversationId: number): Promise<DraftFile
       typeof (a as AttachmentDto).originalName === 'string' &&
       typeof (a as AttachmentDto).sizeBytes === 'number',
   );
-  return { items, maxSizeBytes: typeof r.maxSizeBytes === 'number' ? r.maxSizeBytes : 0 };
+  const num = (v: unknown) => (typeof v === 'number' ? v : 0);
+  return { items, maxSizeBytes: num(r.maxSizeBytes), maxVideoBytes: num(r.maxVideoBytes) };
 }

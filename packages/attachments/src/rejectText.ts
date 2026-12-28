@@ -1,9 +1,29 @@
 // Фаза 41.5, план 13: тексты отказов файла вынесены из AttachmentsBlock, чтобы
 // блок «Вложения» и поле ввода чата говорили одними словами. Чистые функции.
 import { formatFileSize } from '@trackly/kit/utils/formatFileSize';
+import { limitFor, looksLikeVideo, type SizeLimits } from './media';
 
 export function limitMb(maxBytes: number): number {
   return Math.floor(maxBytes / (1024 * 1024));
+}
+
+/**
+ * Отказ файлу в чате (55.4 D-04): там принимаются аудио и видео, а у видео свой предел, поэтому
+ * текст называет именно тот предел, который сработал.
+ */
+export function chatRejectLine(
+  file: { name: string; size: number; type?: string },
+  code: string,
+  limits: SizeLimits,
+): string {
+  if (code === 'type_not_allowed') {
+    return `«${file.name}» — такой файл приложить нельзя. Подходят фото (JPEG, PNG, WebP, GIF, HEIC), видео (MP4, MOV, WebM), аудио (MP3, M4A, AAC, WAV, OGG, FLAC), PDF, документы Word, Excel и OpenDocument, TXT, CSV, LOG, архивы ZIP и 7z.`;
+  }
+  const max = limitFor(file, limits);
+  if (code === 'too_large' && looksLikeVideo(file.name, file.type)) {
+    return `«${file.name}» — видео больше ${limitMb(max)} МБ (размер файла ${formatFileSize(file.size)}).`;
+  }
+  return rejectLine(file.name, code, file.size, max);
 }
 
 export function rejectLine(name: string, code: string, size: number, maxBytes: number): string {

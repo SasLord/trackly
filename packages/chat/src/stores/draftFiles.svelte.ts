@@ -5,7 +5,7 @@
 // (владелец + беседа), браузерное хранилище не используется (D-03). Чип живёт, пока жив черновик:
 // крестик удаляет вложение на сервере, отправка сообщения переносит файлы к нему (D-04).
 import { attachments, uploadAttachment } from '@trackly/attachments/api';
-import { rejectLine } from '@trackly/attachments/rejectText';
+import { chatRejectLine } from '@trackly/attachments/rejectText';
 import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
 import { checkAddFiles } from '../policies/attachmentLimits';
 import { fetchDraftFiles } from './draftFilesApi';
@@ -20,6 +20,8 @@ export const chatDraftFiles = $state({
   byConversation: {} as Record<number, DraftFileChip[]>,
   /** Лимит размера файла, байт; 0 — ещё неизвестен (решает сервер). */
   maxBytes: 0,
+  /** Предел для видео (55.4 D-03); 0 — ещё неизвестен. */
+  maxVideoBytes: 0,
 });
 
 let epoch = 0;
@@ -34,6 +36,7 @@ registerUserScopedReset(() => {
   epoch += 1;
   chatDraftFiles.byConversation = {};
   chatDraftFiles.maxBytes = 0;
+  chatDraftFiles.maxVideoBytes = 0;
   activeConversation = null;
   queue.length = 0;
   retryFiles.clear();
@@ -78,12 +81,18 @@ export function screenshotName(ext: string): string {
   return `Скриншот ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}.${ext}`;
 }
 
-async function ensureMaxBytes(): Promise<void> {
-  if (chatDraftFiles.maxBytes > 0) return;
+function applyLimits(dto: { maxSizeBytes: number; maxVideoBytes: number }): void {
+  if (dto.maxSizeBytes > 0) chatDraftFiles.maxBytes = dto.maxSizeBytes;
+  if (dto.maxVideoBytes > 0) chatDraftFiles.maxVideoBytes = dto.maxVideoBytes;
+}
+
+/** Пределы приходят со списком файлов: отдельная команда предела доступна только администратору. */
+async function ensureLimits(conversationId: number): Promise<void> {
+  if (chatDraftFiles.maxBytes > 0 && chatDraftFiles.maxVideoBytes > 0) return;
   const mine = epoch;
   try {
-    const dto = await attachments.getLimit();
-    if (mine === epoch && dto.maxBytes > 0) chatDraftFiles.maxBytes = dto.maxBytes;
+    const dto = await fetchDraftFiles(conversationId);
+    if (mine === epoch) applyLimits(dto);
   } catch {
     // лимит неизвестен — решает сервер
   }
@@ -104,7 +113,7 @@ export async function refreshDraftFiles(conversationId: number): Promise<void> {
   try {
     const dto = await fetchDraftFiles(conversationId);
     if (mine !== epoch) return;
-    if (dto.maxSizeBytes > 0) chatDraftFiles.maxBytes = dto.maxSizeBytes;
+    applyLimits(dto);
     const local = chipsOf(conversationId).filter((c) => c.state !== 'ready');
     const pendingIds = new Set(local.map((c) => c.attachmentId).filter((x) => x !== null));
     const ready: DraftFileChip[] = dto.items
@@ -153,12 +162,7 @@ function startUpload(conv: number, key: string, file: globalThis.File): void {
     patchChip(conv, key, {
       state: 'error',
       progress: 0,
-      errorText: rejectLine(
-        file.name,
-        res.rejectCode ?? 'network',
-        file.size,
-        chatDraftFiles.maxBytes,
-      ),
+      errorText: chatRejectLine(file, res.rejectCode ?? 'network', chatDraftFiles),
     });
   });
 }
@@ -166,13 +170,13 @@ function startUpload(conv: number, key: string, file: globalThis.File): void {
 /** Добавить файлы: клиентская подсказка лимитов (D-01, D-02), затем загрузка не более чем по 3 сразу. */
 export async function addFiles(conversationId: number, files: globalThis.File[]): Promise<void> {
   if (files.length === 0) return;
-  await ensureMaxBytes();
+  await ensureLimits(conversationId);
   const { accepted, rejected } = checkAddFiles({
     // Слоты лимита занимают только живые файлы: чипы с ошибкой не загружены (WR-04).
     existing: chipsOf(conversationId).filter((c) => c.state === 'uploading' || c.state === 'ready')
       .length,
     incoming: files,
-    maxBytes: chatDraftFiles.maxBytes,
+    limits: chatDraftFiles,
   });
   const next = [...chipsOf(conversationId)];
   for (const f of accepted) {
