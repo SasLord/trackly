@@ -176,6 +176,86 @@ async fn ban_switched_on_during_upload_wins() {
     assert!(fx::changes(&mut rx).is_empty());
 }
 
+/// Личность взята в начале запроса, а к записи автора понизили, отключили или
+/// удалили: решает его состояние в транзакции.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn caller_state_at_write_time_wins() {
+    let env = env().await;
+    let svc = &env.ctx.avatars;
+    let admin = env.admin.user_id.unwrap();
+    let foreign = Some(env.other);
+    let own = Some(admin);
+    env.ensure_photo(env.other).await;
+    env.ensure_photo(admin).await;
+
+    for (change, targets) in [
+        (
+            "UPDATE users SET role = 'manager' WHERE login = 'pol_admin'",
+            vec![foreign],
+        ),
+        (
+            "UPDATE users SET role = 'admin', is_active = 0 WHERE login = 'pol_admin'",
+            vec![foreign, own],
+        ),
+        (
+            "UPDATE users SET is_active = 1, deleted_at_utc = 1700000000 WHERE login = 'pol_admin'",
+            vec![foreign, own],
+        ),
+    ] {
+        fx::sql(&env.ctx, change).await;
+        for target in targets {
+            let user = target.unwrap();
+            let before = (fx::row(&env.ctx, user).await, fx::files(&env.ctx));
+            let key = env.ensure_photo(user).await;
+            let results = [
+                svc.save(&env.admin, target, fx::photo(), None, fx::top_left())
+                    .await,
+                svc.delete(&env.admin, target).await,
+            ];
+            for r in results {
+                assert!(matches!(r, Err(AppError::Forbidden)), "{change}: {r:?}");
+            }
+            // Удалённого владельца `crop_set` отсеивает раньше, кодом `user_gone`.
+            let crop = svc
+                .crop_set(&env.admin, target, key, fx::bottom_right())
+                .await;
+            assert!(!crop.is_ok_and(|d| d.reject_code.is_none()), "{change}");
+            let after = (fx::row(&env.ctx, user).await, fx::files(&env.ctx));
+            assert_eq!(after, before, "{change}");
+        }
+    }
+
+    // Понижен при запрете: своё фото он больше не меняет.
+    fx::sql(
+        &env.ctx,
+        "UPDATE users SET role = 'manager', deleted_at_utc = NULL WHERE login = 'pol_admin'",
+    )
+    .await;
+    fx::set_policy(&env.ctx, Some("0")).await;
+    let late = svc.delete(&env.admin, None).await.unwrap();
+    assert_eq!(late.reject_code.as_deref(), Some("changes_disabled"));
+}
+
+/// Десктоп без входа действует от системного «Администратора» (`is_system`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn desktop_system_admin_keeps_working() {
+    let env = env().await;
+    let svc = &env.ctx.avatars;
+    let system = env.ctx.auth.system_admin_identity().await.unwrap();
+    assert!(system.user_id.is_some());
+    for target in [None, Some(env.other)] {
+        let save = svc
+            .save(&system, target, fx::photo(), None, fx::top_left())
+            .await;
+        let (key, _) = fx::saved(save.unwrap());
+        let crop = svc.crop_set(&system, target, key, fx::bottom_right()).await;
+        fx::saved(crop.unwrap());
+        let gone = svc.delete(&system, target).await.unwrap();
+        assert_eq!(gone.reject_code, None);
+    }
+    assert!(fx::files(&env.ctx).is_empty());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn only_owner_and_admin_read_the_source() {
     let env = env().await;

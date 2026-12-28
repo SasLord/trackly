@@ -4,8 +4,8 @@
 //! `Identity` и данные. Порядок изменения фото:
 //!
 //! 1. новые файлы пишутся под новым ключом;
-//! 2. одна транзакция писателя перепроверяет право (запрет могли включить, пока
-//!    файл загружался), меняет строку и пишет аудит;
+//! 2. одна транзакция писателя перепроверяет право (пока файл загружался, могли
+//!    включить запрет, понизить или отключить автора), меняет строку и пишет аудит;
 //! 3. при отказе или ошибке стираются новые файлы, после коммита — прежние (D-18);
 //! 4. после коммита уходит `AvatarChanged` (D-16).
 //!
@@ -101,6 +101,27 @@ fn user_exists_on(conn: &Connection, id: i64) -> Result<bool, AppError> {
         |r| r.get(0),
     )
     .map_err(map_rusqlite)
+}
+
+/// Тот же вызывающий с ролью на этот момент: пока шло тело запроса, его могли
+/// понизить, отключить или удалить. Системный «Администратор» десктопа — обычная
+/// активная строка; без id остаётся только доверенный десктоп, проверять нечего.
+fn current_caller_on(conn: &Connection, caller: &Identity) -> Result<Identity, AppError> {
+    let Some(id) = caller.user_id else {
+        return Ok(caller.clone());
+    };
+    let role: Option<String> = conn
+        .query_row(
+            "SELECT role FROM users WHERE id = ?1 AND is_active = 1 AND deleted_at_utc IS NULL",
+            params![id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(map_rusqlite)?;
+    Ok(Identity {
+        user_id: Some(id),
+        role: Role::from_str(&role.ok_or(AppError::Forbidden)?)?,
+    })
 }
 
 /// D-20: владельцу сообщают только о чужом действии; своё снимает прежнее.
@@ -453,6 +474,7 @@ impl AvatarService {
                 .writer
                 .execute(move |conn| {
                     let tx = conn.transaction().map_err(map_rusqlite)?;
+                    let caller = current_caller_on(&tx, &caller)?;
                     let target = match authorize_change(&caller, target, change_allowed_on(&tx)?)? {
                         Ok(id) if user_exists_on(&tx, id)? => id,
                         Ok(_) => return Ok(Err(USER_GONE)),
@@ -513,6 +535,7 @@ impl AvatarService {
                 .writer
                 .execute(move |conn| {
                     let tx = conn.transaction().map_err(map_rusqlite)?;
+                    let caller = current_caller_on(&tx, &caller)?;
                     let target = match authorize_change(&caller, target, change_allowed_on(&tx)?)? {
                         Ok(id) if user_exists_on(&tx, id)? => id,
                         Ok(_) => return Ok(Err(USER_GONE)),
