@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-28T23:44:00.000Z"
-last_activity: 2026-12-29 -- готов план 56-02
+last_updated: "2026-12-28T23:52:14.000Z"
+last_activity: 2026-12-29 -- готов план 56-19
 progress:
   total_phases: 15
   completed_phases: 7
   total_plans: 129
-  completed_plans: 91
+  completed_plans: 92
   percent: 47
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 56 (чат заявок на модели чата) — EXECUTING
-Plan: 2 of 40
+Plan: 3 of 40
 Status: Executing Phase 56
-Last activity: 2026-12-29 -- готов план 56-02
+Last activity: 2026-12-29 -- готов план 56-19
 Progress: [█████░░░░░] 47% (веха v1.6: 7 из 15 фаз)
+
+### 56-19 decisions (2026-12-29)
+
+- Готовы 3 плана из 40 (01, 02, 19); следующий 03. `EventRow`, `StateBar` и модели `threadModels.ts` готовы, к ленте не подключены.
+- В `StateBarModel` есть обязательное поле `date`: часть `details`, которая не обрезается; его заполняет план 20.
+- eslint из `ui/` файлы `packages/` игнорирует: проверять `node ui/scripts/_eslint-workspaces.mjs`.
 
 ### 56-02 decisions (2026-12-29)
 
