@@ -30,6 +30,7 @@ fn allowlist_table() {
     for bad in [
         "attachments_purge",
         "attachments_set_limit",
+        "attachments_set_video_limit",
         "attachments_report",
         "link_invites_create",
         "link_prefs_x",

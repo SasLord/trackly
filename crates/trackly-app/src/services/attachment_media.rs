@@ -25,6 +25,8 @@ pub enum MediaKind {
     Office,
     Archive,
     Text,
+    Video,
+    Audio,
 }
 
 /// Result of a successful signature check.
@@ -112,6 +114,68 @@ fn is_denied(head: &[u8]) -> bool {
         return true;
     }
     false
+}
+
+/// Audio and video a webview can play (55.4 D-01); the signature decides.
+/// AVI, MKV, Theora and other containers are not recognised here.
+fn sniff_media(head: &[u8]) -> Option<Sniffed> {
+    let video = |mime, ext| Some(s(mime, MediaKind::Video, true, ext));
+    let audio = |mime, ext| Some(s(mime, MediaKind::Audio, true, ext));
+    let has = |needle: &[u8]| {
+        head[..head.len().min(16 * 1024)]
+            .windows(needle.len())
+            .any(|w| w == needle)
+    };
+    if head.get(4..8) == Some(b"ftyp") {
+        return match head.get(8..12)? {
+            b"M4A " | b"M4B " => audio("audio/mp4", "m4a"),
+            b"qt  " => video("video/quicktime", "mov"),
+            b"isom" | b"iso2" | b"iso3" | b"iso4" | b"iso5" | b"iso6" | b"avc1" | b"dash"
+            | b"mp41" | b"mp42" | b"mp4v" | b"mmp4" | b"MSNV" | b"M4V " | b"M4VH" | b"M4VP" => {
+                video("video/mp4", "mp4")
+            }
+            _ => None,
+        };
+    }
+    if infer::video::is_webm(head) {
+        let sound_only = (has(b"A_OPUS") || has(b"A_VORBIS")) && !has(b"V_VP") && !has(b"V_AV1");
+        return if sound_only {
+            audio("audio/webm", "weba")
+        } else {
+            video("video/webm", "webm")
+        };
+    }
+    if head.starts_with(b"OggS") {
+        return if has(b"OpusHead") || has(b"\x01vorbis") || has(b"\x7fFLAC") || has(b"Speex   ") {
+            if has(b"\x80theora") {
+                None
+            } else {
+                audio("audio/ogg", "ogg")
+            }
+        } else {
+            None
+        };
+    }
+    if head.starts_with(b"fLaC") {
+        return audio("audio/flac", "flac");
+    }
+    if infer::audio::is_wav(head) {
+        return audio("audio/wav", "wav");
+    }
+    if head.starts_with(b"ID3") {
+        return audio("audio/mpeg", "mp3");
+    }
+    // MPEG frame sync; layer bits: 00 = AAC ADTS, 01 = Layer III (MP3).
+    if let [0xFF, b1, b2, ..] = head {
+        if b1 & 0xF6 == 0xF0 {
+            return audio("audio/aac", "aac");
+        }
+        let valid_rates = b2 >> 4 != 0x0F && (b2 >> 2) & 3 != 3;
+        if b1 & 0xE6 == 0xE2 && (b1 >> 3) & 3 != 1 && valid_rates {
+            return audio("audio/mpeg", "mp3");
+        }
+    }
+    None
 }
 
 /// Classifies a file by content.
@@ -213,6 +277,10 @@ pub fn sniff(head: &[u8], full: Option<&[u8]>, file_name: &str) -> Result<Sniffe
     }
     if infer::archive::is_zip(head) {
         return Ok(s("application/zip", MediaKind::Archive, false, "zip"));
+    }
+
+    if let Some(m) = sniff_media(head) {
+        return Ok(m);
     }
 
     // Text last: only by whitelisted extension and only if it looks like text.
@@ -680,5 +748,51 @@ mod tests {
     #[test]
     fn heic_unavailable_without_feature() {
         assert_eq!(heic_to_jpeg(b"...").unwrap_err(), HeicError::Unavailable);
+    }
+
+    #[test]
+    fn media_signatures() {
+        let ftyp = |brand: &[u8; 4]| [b"\x00\x00\x00\x18ftyp".as_slice(), brand, &[0; 16]].concat();
+        let ebml = |doc: &[u8], codec: &[u8]| {
+            let mut v = [b"\x1a\x45\xdf\xa3".as_slice(), doc, codec].concat();
+            v.resize(400, 0);
+            v
+        };
+        let webm = b"\x42\x82\x84webm".as_slice();
+        let ogg = |codec: &[u8]| [b"OggS".as_slice(), &[0; 24], codec, &[0; 16]].concat();
+        let wav = b"RIFF\x00\x00\x00\x00WAVEfmt ".to_vec();
+        for (bytes, mime) in [
+            (ftyp(b"isom"), "video/mp4"),
+            (ftyp(b"M4V "), "video/mp4"),
+            (ftyp(b"qt  "), "video/quicktime"),
+            (ftyp(b"M4A "), "audio/mp4"),
+            (ebml(webm, b"V_VP9 A_OPUS"), "video/webm"),
+            (ebml(webm, b"A_OPUS"), "audio/webm"),
+            (ogg(b"OpusHead"), "audio/ogg"),
+            (ogg(b"\x01vorbis"), "audio/ogg"),
+            (b"fLaC\x00\x00".to_vec(), "audio/flac"),
+            (wav, "audio/wav"),
+            (b"ID3\x04\x00".to_vec(), "audio/mpeg"),
+            (vec![0xFF, 0xFB, 0x90, 0x00], "audio/mpeg"),
+            (vec![0xFF, 0xF1, 0x50, 0x80], "audio/aac"),
+        ] {
+            let got = sniff(&bytes, None, "x.txt").expect(mime);
+            assert_eq!(got.mime, mime);
+            assert!(got.viewable);
+        }
+        for (what, bytes) in [
+            ("avi", b"RIFF\x00\x00\x00\x00AVI LIST\x00".to_vec()),
+            ("mkv", ebml(b"\x42\x82\x88matroska", b"V_MPEG4")),
+            ("theora", ogg(b"\x80theora \x01vorbis")),
+            (
+                "wmv",
+                vec![0x30, 0x26, 0xB2, 0x75, 0x8E, 0x66, 0xCF, 0x11, 0xA6, 0xD9],
+            ),
+            ("unknown brand", ftyp(b"zzzz")),
+        ] {
+            assert!(sniff(&bytes, None, "x.mp4").is_err(), "{what}");
+        }
+        // UTF-16 text is not an MPEG frame.
+        assert!(sniff(&[0xFF, 0xFE, 0x41, 0x00], None, "a.mp3").is_err());
     }
 }

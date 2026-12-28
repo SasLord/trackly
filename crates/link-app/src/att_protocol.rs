@@ -15,8 +15,30 @@ use crate::http_client::{HttpError, LinkHttp};
 use crate::runtime::Runtime;
 
 /// Потолок размера ответа, отдаваемого через схему.
-const MAX_SERVE_BYTES: u64 = 100 * 1024 * 1024;
-const TOTAL_TIMEOUT: Duration = Duration::from_secs(120);
+/// Равен потолку видео на сервере (`VIDEO_MAX_BYTES_CEILING`).
+const MAX_SERVE_BYTES: u64 = 500 * 1024 * 1024;
+const TOTAL_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// Кусок по `Range` не больше этого (55.4 D-06): ответ схемы целиком лежит в памяти, а
+/// проигрыватель просит `bytes=N-`, то есть всё до конца файла.
+const MAX_RANGE_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Ограничить запрошенный диапазон. Прочие формы (хвост `-N`, несколько частей) идут как есть.
+pub fn clamp_range(range: &str) -> String {
+    let parsed = range.trim().strip_prefix("bytes=").and_then(|spec| {
+        let (from, to) = spec.split_once('-')?;
+        let from: u64 = from.parse().ok()?;
+        let last = from.saturating_add(MAX_RANGE_BYTES - 1);
+        match to {
+            "" => Some((from, last)),
+            to => Some((from, to.parse::<u64>().ok()?.min(last))),
+        }
+    });
+    match parsed {
+        Some((from, to)) if to >= from => format!("bytes={from}-{to}"),
+        _ => range.to_string(),
+    }
+}
 
 const FILENAME_STAR: &AsciiSet = &NON_ALPHANUMERIC.remove(b'.').remove(b'-').remove(b'_');
 
@@ -138,6 +160,16 @@ pub const INLINE_MIMES: &[&str] = &[
     "image/webp",
     "image/gif",
     "application/pdf",
+    "video/mp4",
+    "video/quicktime",
+    "video/webm",
+    "audio/mpeg",
+    "audio/mp4",
+    "audio/aac",
+    "audio/wav",
+    "audio/ogg",
+    "audio/flac",
+    "audio/webm",
 ];
 
 /// Тип ответа: из белого списка или `application/octet-stream`. Параметры (`; charset=…`)
@@ -256,6 +288,7 @@ pub fn error_response(e: &HttpError, origin: Option<&str>) -> Response<Vec<u8>> 
         HttpError::Api {
             status: 401 | 403, ..
         } => StatusCode::FORBIDDEN,
+        HttpError::Api { status: 416, .. } => StatusCode::RANGE_NOT_SATISFIABLE,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     };
     status_response(status, origin)
@@ -273,7 +306,10 @@ pub async fn fetch(
         Kind::Thumb => "thumb",
     };
     let path = format!("/api/v1/attachments/{id}/{k}");
-    let resp = http.get_stream_range(&path, TOTAL_TIMEOUT, range).await?;
+    let range = range.map(clamp_range);
+    let resp = http
+        .get_stream_range(&path, TOTAL_TIMEOUT, range.as_deref())
+        .await?;
     if resp.content_length().is_some_and(|n| n > MAX_SERVE_BYTES) {
         return Err(HttpError::Decode);
     }
@@ -438,6 +474,36 @@ mod tests {
             name: Some(name.to_string()),
             inline,
             bytes: vec![1, 2, 3],
+        }
+    }
+
+    #[test]
+    fn range_is_capped() {
+        let cap = MAX_RANGE_BYTES;
+        assert_eq!(clamp_range("bytes=0-"), format!("bytes=0-{}", cap - 1));
+        assert_eq!(clamp_range("bytes=7-"), format!("bytes=7-{}", cap + 6));
+        assert_eq!(clamp_range("bytes=0-0"), "bytes=0-0");
+        assert_eq!(
+            clamp_range("bytes=0-999999999"),
+            format!("bytes=0-{}", cap - 1)
+        );
+        for same in ["bytes=-500", "bytes=0-1,5-6", "bytes=9-3", "мусор"] {
+            assert_eq!(clamp_range(same), same);
+        }
+    }
+
+    #[test]
+    fn media_is_served_with_its_own_type() {
+        for m in [
+            "video/mp4",
+            "video/quicktime",
+            "video/webm",
+            "audio/mpeg",
+            "audio/ogg",
+        ] {
+            let r = build_response(&fetched(m, "запись", true), false, None);
+            assert_eq!(r.headers()[header::CONTENT_TYPE], m);
+            assert_eq!(r.headers()[header::ACCEPT_RANGES], "bytes");
         }
     }
 

@@ -12,8 +12,9 @@ use std::sync::Arc;
 use rusqlite::OptionalExtension;
 use trackly_core::auth::{Identity, Role};
 use trackly_core::domain::attachments::{
-    sanitize_file_name, ParentKind, RejectCode, DEFAULT_MAX_BYTES, IM_DRAFT_MAX_FILES,
-    MAX_BYTES_CEILING, PHOTO_MIMES, SETTING_MAX_BYTES,
+    is_inline_mime, sanitize_file_name, ParentKind, RejectCode, DEFAULT_MAX_BYTES,
+    DEFAULT_VIDEO_MAX_BYTES, IM_DRAFT_MAX_FILES, MAX_BYTES_CEILING, PHOTO_MIMES, SETTING_MAX_BYTES,
+    SETTING_VIDEO_MAX_BYTES, VIDEO_MAX_BYTES_CEILING,
 };
 use trackly_core::domain::chat::request_chat_can_access;
 use trackly_core::domain::im::ConversationKind;
@@ -33,15 +34,6 @@ use crate::dto::attachment::{
     AttachmentDto, AttachmentHistoryEventDto, AttachmentListDto, AttachmentUploadDto,
 };
 use crate::dto::printer::WsEvent;
-
-/// MIME types the browser can show inline.
-const INLINE_MIMES: [&str; 5] = [
-    "image/jpeg",
-    "image/png",
-    "image/webp",
-    "image/gif",
-    "application/pdf",
-];
 
 /// Parent object reference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,9 +118,9 @@ pub struct StagedUpload {
 
 impl StagedUpload {
     /// Appends a chunk; fails with `TooLarge` as soon as the running size
-    /// exceeds `min(limit, MAX_BYTES_CEILING)` (D-07, T-41.3-24).
+    /// exceeds `min(limit, VIDEO_MAX_BYTES_CEILING)` (D-07, T-41.3-24).
     pub fn write_chunk(&mut self, chunk: &[u8], limit: i64) -> Result<(), StageError> {
-        let limit = (limit.max(0) as u64).min(MAX_BYTES_CEILING);
+        let limit = (limit.max(0) as u64).min(VIDEO_MAX_BYTES_CEILING);
         self.count += chunk.len() as u64;
         if self.count > limit {
             return Err(StageError::Reject(RejectCode::TooLarge));
@@ -161,6 +153,14 @@ enum Prepared {
         size: i64,
         name: String,
     },
+}
+
+/// Limits applied once the content type is known (55.4 D-02, D-04).
+struct TypeLimits {
+    /// The parent accepts audio and video.
+    media: bool,
+    general: i64,
+    video: i64,
 }
 
 fn audit_entity(kind: ParentKind) -> &'static str {
@@ -530,6 +530,7 @@ impl AttachmentService {
         .await
         .map_err(internal)??;
         let max = self.max_bytes().await?;
+        let max_video = self.video_limit().await?;
         let mut items = Vec::new();
         let mut deleted = Vec::new();
         for r in &rows {
@@ -559,6 +560,7 @@ impl AttachmentService {
             items,
             deleted,
             max_size_bytes: max,
+            max_video_bytes: max_video,
             can_attach: perms.can_attach,
             can_delete_any: perms.can_delete_any,
             can_manage_deleted: perms.can_manage_deleted,
@@ -580,7 +582,7 @@ impl AttachmentService {
             mime: r.mime.clone(),
             size_bytes: r.size_bytes,
             has_thumbnail,
-            viewable: INLINE_MIMES.contains(&r.mime.as_str()),
+            viewable: is_inline_mime(&r.mime),
             missing: !self.store.blob_exists(&r.content_hash),
             uploaded_by_name: r.uploaded_by_name.clone(),
             uploaded_by_id: r.uploaded_by_user_id,
@@ -594,23 +596,48 @@ impl AttachmentService {
 
     /// Size limit from `app_settings`, falling back to the default.
     pub async fn max_bytes(&self) -> Result<i64, AppError> {
+        self.limit_setting(SETTING_MAX_BYTES, DEFAULT_MAX_BYTES)
+            .await
+    }
+
+    async fn limit_setting(&self, key: &'static str, default: u64) -> Result<i64, AppError> {
         let readers = self.readers.clone();
         tokio::task::spawn_blocking(move || {
             let conn = readers.acquire();
             let v: Option<String> = conn
                 .query_row(
                     "SELECT value FROM app_settings WHERE key = ?1",
-                    rusqlite::params![SETTING_MAX_BYTES],
+                    rusqlite::params![key],
                     |r| r.get(0),
                 )
                 .optional()
                 .map_err(map_rusqlite)?;
             Ok(v.and_then(|s| s.trim().parse::<i64>().ok())
                 .filter(|n| *n > 0)
-                .unwrap_or(DEFAULT_MAX_BYTES as i64))
+                .unwrap_or(default as i64))
         })
         .await
         .map_err(internal)?
+    }
+
+    /// Video limit (55.4 D-03): its own setting, never above its ceiling.
+    pub async fn video_limit(&self) -> Result<i64, AppError> {
+        Ok(self
+            .limit_setting(SETTING_VIDEO_MAX_BYTES, DEFAULT_VIDEO_MAX_BYTES)
+            .await?
+            .min(VIDEO_MAX_BYTES_CEILING as i64))
+    }
+
+    /// What the transport may receive before the type is known. Where video is
+    /// accepted this is the larger of the two limits; `ingest` then applies
+    /// the limit of the actual type.
+    pub async fn receive_limit(&self, kind: ParentKind) -> Result<i64, AppError> {
+        let general = self.effective_limit().await?;
+        if kind.accepts_media() {
+            Ok(general.max(self.video_limit().await?))
+        } else {
+            Ok(general)
+        }
     }
 
     /// Resolves the file of attachment `id` for streaming after `authorize`.
@@ -689,7 +716,7 @@ impl AttachmentService {
                     mime: row.mime.clone(),
                     original_name: row.original_name.clone(),
                     size: row.size_bytes,
-                    inline: INLINE_MIMES.contains(&row.mime.as_str()),
+                    inline: is_inline_mime(&row.mime),
                 })
             }
             ReadKind::Thumb => {
@@ -773,7 +800,7 @@ impl AttachmentService {
                     mime: row.mime.clone(),
                     original_name: row.original_name.clone(),
                     size: row.size_bytes,
-                    inline: INLINE_MIMES.contains(&row.mime.as_str()),
+                    inline: is_inline_mime(&row.mime),
                 })
             }
             ReadKind::Thumb => {
@@ -853,7 +880,12 @@ impl AttachmentService {
                 source_chain: format!("media semaphore: {e}"),
             })?;
         let store = self.store.clone();
-        let prepared = tokio::task::spawn_blocking(move || prepare(&store, staged, name))
+        let limits = TypeLimits {
+            media: parent.kind.accepts_media(),
+            general: self.effective_limit().await?,
+            video: self.video_limit().await?,
+        };
+        let prepared = tokio::task::spawn_blocking(move || prepare(&store, staged, name, limits))
             .await
             .map_err(internal)??;
         drop(_permit);
@@ -1276,10 +1308,12 @@ fn prepare(
     store: &AttachmentStore,
     staged: StagedUpload,
     name: String,
+    limits: TypeLimits,
 ) -> Result<Prepared, AppError> {
     let io = |e: std::io::Error| AppError::Internal {
         source_chain: format!("attachment staging io: {e}"),
     };
+    let received = staged.count as i64;
     let temp = staged.file;
     let mut head = Vec::with_capacity(HEAD_BYTES);
     std::fs::File::open(temp.path())
@@ -1301,6 +1335,18 @@ fn prepare(
             return Ok(Prepared::Rejected(RejectCode::TypeNotAllowed))
         }
     };
+    use attachment_media::MediaKind;
+    if matches!(sniffed.kind, MediaKind::Video | MediaKind::Audio) && !limits.media {
+        return Ok(Prepared::Rejected(RejectCode::TypeNotAllowed));
+    }
+    let limit = if sniffed.kind == MediaKind::Video {
+        limits.video
+    } else {
+        limits.general
+    };
+    if received > limit {
+        return Ok(Prepared::Rejected(RejectCode::TooLarge));
+    }
     let (temp, mime, name) = if sniffed.is_heic {
         let bytes = std::fs::read(temp.path()).map_err(io)?;
         let Ok(jpeg) = attachment_media::heic_to_jpeg(&bytes) else {

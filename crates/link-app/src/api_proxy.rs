@@ -14,12 +14,13 @@ use serde_json::Value;
 
 use crate::http_client::{HttpError, LinkHttp, RawApiError};
 
-/// Лимит времени загрузки файла (обычный запрос — 10 с).
-pub const UPLOAD_TIMEOUT: Duration = Duration::from_secs(120);
+/// Лимит времени загрузки файла (обычный запрос — 10 с): видео до 500 МБ по Wi-Fi.
+pub const UPLOAD_TIMEOUT: Duration = Duration::from_secs(900);
 
 /// Админские маршруты вложений, закрытые для Link.
 pub const ADMIN_ATTACHMENTS: &[&str] = &[
     "attachments_set_limit",
+    "attachments_set_video_limit",
     "attachments_report",
     "attachments_purge",
 ];

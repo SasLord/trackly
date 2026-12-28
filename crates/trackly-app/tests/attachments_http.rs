@@ -584,16 +584,34 @@ async fn multipart_too_large_is_reject_code_not_transport_error() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn multipart_forbidden_before_body_is_read() {
     let env = env().await;
-    // Over the transport limit (100 MiB + 1 MiB): without authorize-before-read
-    // this would be 413. A foreign employee must get 403 first.
-    let data = vec![0u8; 101 * 1024 * 1024 + 4096];
-    let (st, _, v) = upload(
-        &env,
-        Some(&env.other_cookie),
-        multipart(&[("x.bin", &data)]),
-    )
-    .await;
-    assert_eq!(st, StatusCode::FORBIDDEN, "{v}");
+    // The body records being polled: a foreign employee must get 403 without a
+    // single byte being read.
+    let read = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let seen = read.clone();
+    let body = Body::from_stream(futures_util::stream::once(async move {
+        seen.store(true, std::sync::atomic::Ordering::SeqCst);
+        Ok::<_, std::io::Error>(multipart(&[("x.bin", b"1")]))
+    }));
+    let res = app(&env.ctx)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/api/v1/attachments_upload?parent_kind=request&parent_id={}",
+                    env.request_id
+                ))
+                .header(
+                    "content-type",
+                    format!("multipart/form-data; boundary={BOUNDARY}"),
+                )
+                .header("cookie", &env.other_cookie)
+                .body(body)
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    assert!(!read.load(std::sync::atomic::Ordering::SeqCst));
     let (st, _, _) = upload(&env, None, multipart(&[("x.bin", b"1")])).await;
     assert_eq!(st, StatusCode::UNAUTHORIZED);
 }
@@ -645,4 +663,25 @@ async fn json_routes_are_reachable_and_return_real_json() {
     let (st, v) = post_json(&env, "attachments_purge", a, json!({"id": id})).await;
     assert_eq!(st, StatusCode::NOT_FOUND, "{v}");
     assert_eq!(v["code"], "NOT_FOUND");
+}
+
+/// 55.4 D-06: the desktop scheme answers ranges like the LAN route does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn desktop_scheme_serves_ranges() {
+    use trackly_app::attachments_protocol::{serve, serve_range};
+    let env = env().await;
+    let data: Vec<u8> = (0..200u8).collect();
+    let id = seed_attachment(&env, "doc.pdf", "application/pdf", 9, &data, env.author_id).await;
+    let path = format!("/{id}/file");
+    let r = serve_range(&env.ctx, &path, Some("bytes=5-9")).await;
+    assert_eq!(r.status().as_u16(), 206);
+    assert_eq!(r.headers()["content-range"], "bytes 5-9/200");
+    assert_eq!(r.body(), &data[5..=9]);
+    let r = serve_range(&env.ctx, &path, Some("bytes=200-")).await;
+    assert_eq!(r.status().as_u16(), 416);
+    assert_eq!(r.headers()["content-range"], "bytes */200");
+    let r = serve(&env.ctx, &path).await;
+    assert_eq!(r.status().as_u16(), 200);
+    assert_eq!(r.headers()["accept-ranges"], "bytes");
+    assert_eq!(r.body(), &data);
 }

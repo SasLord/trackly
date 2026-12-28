@@ -11,7 +11,8 @@ use std::time::{Duration, SystemTime};
 use rusqlite::{Connection, OptionalExtension};
 use trackly_core::auth::{authorize, Action, Identity};
 use trackly_core::domain::attachments::{
-    DEFAULT_MAX_BYTES, MAX_BYTES_CEILING, SETTING_INTEGRITY_REPORT, SETTING_MAX_BYTES,
+    DEFAULT_MAX_BYTES, DEFAULT_VIDEO_MAX_BYTES, MAX_BYTES_CEILING, SETTING_INTEGRITY_REPORT,
+    SETTING_MAX_BYTES, SETTING_VIDEO_MAX_BYTES, VIDEO_MAX_BYTES_CEILING,
 };
 use trackly_core::error::AppError;
 use trackly_infra::error_conversions::map_rusqlite;
@@ -65,6 +66,9 @@ impl AttachmentService {
             max_bytes: self.max_bytes().await?,
             default_bytes: DEFAULT_MAX_BYTES as i64,
             ceiling_bytes: MAX_BYTES_CEILING as i64,
+            max_video_bytes: self.video_limit().await?,
+            default_video_bytes: DEFAULT_VIDEO_MAX_BYTES as i64,
+            ceiling_video_bytes: VIDEO_MAX_BYTES_CEILING as i64,
             path: self.store.root().to_string_lossy().into_owned(),
         })
     }
@@ -81,6 +85,23 @@ impl AttachmentService {
         let now = self.clock.unix_seconds();
         self.writer
             .execute(move |conn| upsert_setting(conn, SETTING_MAX_BYTES, &bytes.to_string(), now))
+            .await
+    }
+
+    /// Sets the video limit, 1 MiB..=500 MiB (55.4 D-03). Existing files stay.
+    pub async fn set_video_max_bytes(&self, caller: &Identity, bytes: i64) -> Result<(), AppError> {
+        authorize(caller, &Action::ManageSettings)?;
+        if !(MIN_LIMIT_BYTES..=VIDEO_MAX_BYTES_CEILING as i64).contains(&bytes) {
+            return Err(AppError::Validation {
+                field: "attachment_video_max_bytes".to_string(),
+                message: "Размер видео должен быть от 1 до 500 МБ".to_string(),
+            });
+        }
+        let now = self.clock.unix_seconds();
+        self.writer
+            .execute(move |conn| {
+                upsert_setting(conn, SETTING_VIDEO_MAX_BYTES, &bytes.to_string(), now)
+            })
             .await
     }
 

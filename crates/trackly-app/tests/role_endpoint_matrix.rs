@@ -6830,6 +6830,11 @@ fn int29_cases(attachment_id: i64) -> Vec<(&'static str, Int29Roles, serde_json:
             Int29Roles::AdminOnly,
             json!({ "bytes": 5 * 1024 * 1024 }),
         ),
+        (
+            "attachments_set_video_limit",
+            Int29Roles::AdminOnly,
+            json!({ "bytes": 50 * 1024 * 1024 }),
+        ),
         ("attachments_get_limit", Int29Roles::AdminOnly, json!({})),
         (
             "acts_return_group_split_preview",

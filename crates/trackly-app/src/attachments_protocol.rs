@@ -20,8 +20,60 @@ use crate::tauri_cmds::users::resolve_tauri_identity;
 use trackly_core::auth::{Identity, Role};
 use trackly_core::error::AppError;
 
-/// Upper bound of a file served through the scheme.
-const MAX_SERVE_BYTES: u64 = 100 * 1024 * 1024;
+/// Upper bound of a file served whole through the scheme.
+const MAX_SERVE_BYTES: u64 = trackly_core::domain::attachments::VIDEO_MAX_BYTES_CEILING;
+
+/// One `Range` answer never holds more than this in memory (55.4 D-06): the
+/// player asks for the next part itself.
+const MAX_RANGE_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Part of a file requested by a `Range` header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RangeAsk {
+    /// No usable header: the whole file.
+    Whole,
+    /// Inclusive bounds, at most `MAX_RANGE_BYTES` long.
+    Part(u64, u64),
+    Unsatisfiable,
+}
+
+/// Single-range `bytes=` parser. Several ranges or a malformed header mean the
+/// whole file, as RFC 9110 allows.
+pub fn parse_range(header: Option<&str>, size: u64) -> RangeAsk {
+    let Some(spec) = header.and_then(|h| h.trim().strip_prefix("bytes=")) else {
+        return RangeAsk::Whole;
+    };
+    let Some((from, to)) = spec.split_once('-') else {
+        return RangeAsk::Whole;
+    };
+    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    if !digits(from) || !digits(to) || (from.is_empty() && to.is_empty()) {
+        return RangeAsk::Whole;
+    }
+    // Overflowing numbers are simply past the end.
+    let num = |s: &str| s.parse::<u64>().unwrap_or(u64::MAX);
+    let (start, end) = if from.is_empty() {
+        let tail = num(to);
+        if tail == 0 {
+            return RangeAsk::Unsatisfiable;
+        }
+        (size.saturating_sub(tail), size.saturating_sub(1))
+    } else {
+        let end = if to.is_empty() { u64::MAX } else { num(to) };
+        if end < num(from) {
+            return RangeAsk::Whole;
+        }
+        (num(from), end)
+    };
+    if start >= size {
+        return RangeAsk::Unsatisfiable;
+    }
+    RangeAsk::Part(
+        start,
+        end.min(size - 1)
+            .min(start.saturating_add(MAX_RANGE_BYTES - 1)),
+    )
+}
 
 const FILENAME_STAR: &AsciiSet = &NON_ALPHANUMERIC.remove(b'.').remove(b'-').remove(b'_');
 
@@ -164,6 +216,7 @@ pub fn build_response(opened: &OpenedAttachment, bytes: Vec<u8>, thumb: bool) ->
         .header("Access-Control-Allow-Origin", "*")
         .header(header::CONTENT_DISPOSITION, disposition)
         .header(header::CACHE_CONTROL, cache)
+        .header(header::ACCEPT_RANGES, "bytes")
         .body(bytes)
         .unwrap_or_else(|_| status_response(StatusCode::INTERNAL_SERVER_ERROR))
 }
@@ -240,6 +293,11 @@ fn avatar_response(kind: AvatarKind, read: Result<Vec<u8>, AppError>) -> Respons
 
 /// Ответ на путь схемы; отдельно от [`handle`], чтобы проверять без webview.
 pub async fn serve(ctx: &AppCtx, path: &str) -> Response<Vec<u8>> {
+    serve_range(ctx, path, None).await
+}
+
+/// То же с заголовком `Range` (55.4 D-06): права проверяются на каждый кусок.
+pub async fn serve_range(ctx: &AppCtx, path: &str, range: Option<&str>) -> Response<Vec<u8>> {
     let avatar = parse_avatar_uri(path);
     let attachment = parse_uri(path);
     if avatar.is_none() && attachment.is_err() {
@@ -262,20 +320,65 @@ pub async fn serve(ctx: &AppCtx, path: &str) -> Response<Vec<u8>> {
         Err(e) => return error_response(&e),
     };
     let path = opened.path.clone();
-    let read = tokio::task::spawn_blocking(move || -> std::io::Result<Vec<u8>> {
-        let meta = std::fs::metadata(&path)?;
-        if meta.len() > MAX_SERVE_BYTES {
-            return Err(std::io::Error::other("too large"));
-        }
-        std::fs::read(&path)
-    })
-    .await;
+    let range = range.map(str::to_owned);
+    let read = tokio::task::spawn_blocking(move || read_part(&path, range.as_deref())).await;
     match read {
-        Ok(Ok(bytes)) => build_response(&opened, bytes, matches!(kind, ReadKind::Thumb)),
+        Ok(Ok(FilePart::Whole(bytes))) => {
+            build_response(&opened, bytes, matches!(kind, ReadKind::Thumb))
+        }
+        Ok(Ok(FilePart::Part { bytes, start, size })) => {
+            let last = start + (bytes.len() as u64).saturating_sub(1);
+            let mut res = build_response(&opened, bytes, matches!(kind, ReadKind::Thumb));
+            *res.status_mut() = StatusCode::PARTIAL_CONTENT;
+            set_content_range(&mut res, format!("bytes {start}-{last}/{size}"));
+            res
+        }
+        Ok(Ok(FilePart::Unsatisfiable(size))) => {
+            let mut res = status_response(StatusCode::RANGE_NOT_SATISFIABLE);
+            set_content_range(&mut res, format!("bytes */{size}"));
+            res
+        }
         Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
             status_response(StatusCode::NOT_FOUND)
         }
         _ => status_response(StatusCode::INTERNAL_SERVER_ERROR),
+    }
+}
+
+enum FilePart {
+    Whole(Vec<u8>),
+    Part {
+        bytes: Vec<u8>,
+        start: u64,
+        size: u64,
+    },
+    Unsatisfiable(u64),
+}
+
+fn read_part(path: &std::path::Path, range: Option<&str>) -> std::io::Result<FilePart> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path)?;
+    let size = file.metadata()?.len();
+    match parse_range(range, size) {
+        RangeAsk::Unsatisfiable => Ok(FilePart::Unsatisfiable(size)),
+        RangeAsk::Part(start, end) => {
+            file.seek(SeekFrom::Start(start))?;
+            let mut bytes = vec![0u8; (end - start + 1) as usize];
+            file.read_exact(&mut bytes)?;
+            Ok(FilePart::Part { bytes, start, size })
+        }
+        RangeAsk::Whole if size > MAX_SERVE_BYTES => Err(std::io::Error::other("too large")),
+        RangeAsk::Whole => {
+            let mut bytes = Vec::with_capacity(size as usize);
+            file.read_to_end(&mut bytes)?;
+            Ok(FilePart::Whole(bytes))
+        }
+    }
+}
+
+fn set_content_range(res: &mut Response<Vec<u8>>, value: String) {
+    if let Ok(v) = header::HeaderValue::from_str(&value) {
+        res.headers_mut().insert(header::CONTENT_RANGE, v);
     }
 }
 
@@ -286,14 +389,48 @@ pub fn handle(
     responder: tauri::UriSchemeResponder,
 ) {
     let path = request.uri().path().to_string();
+    let range = request
+        .headers()
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
     tauri::async_runtime::spawn(async move {
-        responder.respond(serve(&ctx, &path).await);
+        responder.respond(serve_range(&ctx, &path, range.as_deref()).await);
     });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn range_is_parsed_and_capped() {
+        use RangeAsk::{Part, Unsatisfiable, Whole};
+        let cap = MAX_RANGE_BYTES;
+        let big = 10 * cap;
+        assert_eq!(parse_range(None, 10), Whole);
+        assert_eq!(parse_range(Some("bytes=0-0"), 10), Part(0, 0));
+        assert_eq!(parse_range(Some("bytes=2-5"), 10), Part(2, 5));
+        assert_eq!(parse_range(Some("bytes=2-500"), 10), Part(2, 9));
+        assert_eq!(parse_range(Some("bytes=-3"), 10), Part(7, 9));
+        assert_eq!(parse_range(Some("bytes=-30"), 10), Part(0, 9));
+        assert_eq!(parse_range(Some("bytes=0-"), big), Part(0, cap - 1));
+        assert_eq!(parse_range(Some("bytes=5-"), big), Part(5, cap + 4));
+        for past in ["bytes=10-", "bytes=99999999999999999999999-", "bytes=-0"] {
+            assert_eq!(parse_range(Some(past), 10), Unsatisfiable, "{past}");
+        }
+        assert_eq!(parse_range(Some("bytes=0-"), 0), Unsatisfiable);
+        for odd in [
+            "bytes=5-2",
+            "bytes=-",
+            "bytes=a-b",
+            "items=0-1",
+            "bytes=0-1,3-4",
+            "bytes=1",
+        ] {
+            assert_eq!(parse_range(Some(odd), 10), Whole, "{odd}");
+        }
+    }
     use std::path::PathBuf;
 
     fn opened(mime: &str, name: &str, inline: bool) -> OpenedAttachment {

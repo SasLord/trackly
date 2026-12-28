@@ -45,6 +45,9 @@ pub struct AttachmentListDto {
     pub deleted: Vec<AttachmentDto>,
     #[specta(type = i32)]
     pub max_size_bytes: i64,
+    /// Limit for video files; only the chat accepts them.
+    #[specta(type = i32)]
+    pub max_video_bytes: i64,
     pub can_attach: bool,
     pub can_delete_any: bool,
     pub can_manage_deleted: bool,
@@ -117,6 +120,12 @@ pub struct AttachmentLimitDto {
     pub default_bytes: i64,
     #[specta(type = i32)]
     pub ceiling_bytes: i64,
+    #[specta(type = i32)]
+    pub max_video_bytes: i64,
+    #[specta(type = i32)]
+    pub default_video_bytes: i64,
+    #[specta(type = i32)]
+    pub ceiling_video_bytes: i64,
     /// Resolved attachments directory, shown read-only.
     pub path: String,
 }

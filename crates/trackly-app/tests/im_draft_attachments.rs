@@ -477,3 +477,155 @@ async fn im_message_read_follows_visibility_window() {
         assert!(matches!(err, AppError::Forbidden), "{err:?}");
     })
 }
+
+// ---------------------------------------------------------------- 55.4: аудио и видео
+
+const MIB: usize = 1024 * 1024;
+
+fn mp4(len: usize) -> Vec<u8> {
+    let mut v = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom".to_vec();
+    v.resize(len.max(v.len()), 0);
+    v
+}
+
+fn mp3(len: usize) -> Vec<u8> {
+    let mut v = b"ID3\x04\x00\x00\x00\x00\x00\x00".to_vec();
+    v.resize(len.max(v.len()), 0);
+    v
+}
+
+async fn upload_media(
+    w: &World,
+    who: &Identity,
+    parent: ParentRef,
+    name: &str,
+    bytes: &[u8],
+) -> AttachmentUploadDto {
+    let svc = &w.ctx.attachments;
+    svc.authorize_attach(who, parent).await.expect("authorize");
+    let limit = svc.receive_limit(parent.kind).await.expect("limit");
+    let mut staged = svc.begin_staging().expect("staging");
+    if let Err(StageError::Reject(c)) = staged.write_chunk(bytes, limit) {
+        return AttachmentUploadDto {
+            attachment: None,
+            reject_code: Some(c.as_code().to_string()),
+        };
+    }
+    svc.ingest(who, parent, name, staged).await.expect("ingest")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn im_draft_accepts_media_and_marks_it_viewable() {
+    timed!(async {
+        let w = world().await;
+        let who = ident(w.ivanov, Role::Employee);
+        for (name, bytes, mime) in [
+            ("запись.mp4", mp4(64), "video/mp4"),
+            ("голос.mp3", mp3(64), "audio/mpeg"),
+            // Имя тип не решает (D-01).
+            ("фото.png", mp4(65), "video/mp4"),
+        ] {
+            let out = upload_media(&w, &who, draft(w.conv), name, &bytes).await;
+            let a = out.attachment.unwrap_or_else(|| panic!("{name}"));
+            assert_eq!(a.mime, mime, "{name}");
+            assert!(a.viewable && !a.has_thumbnail, "{name}");
+            let o = w
+                .ctx
+                .attachments
+                .open_for_read(a.id, &who, ReadKind::File)
+                .await
+                .unwrap();
+            assert!(o.inline, "{name}");
+        }
+        let mut avi = b"RIFF\x00\x00\x00\x00AVI LIST".to_vec();
+        avi.resize(300, 0);
+        let out = upload_media(&w, &who, draft(w.conv), "старое.mp4", &avi).await;
+        assert_eq!(out.reject_code.as_deref(), Some("type_not_allowed"));
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn media_is_refused_outside_chat() {
+    timed!(async {
+        let w = world().await;
+        let author = w.ivanov;
+        let request = w
+            .ctx
+            .writer
+            .execute(move |conn| {
+                conn.execute(
+                    "INSERT INTO requests (request_type, status, requested_by_user_id, \
+                        created_at_utc, updated_at_utc) VALUES ('free_form', 'open', ?1, 1, 1)",
+                    params![author],
+                )
+                .map_err(map_rusqlite)?;
+                Ok(conn.last_insert_rowid())
+            })
+            .await
+            .expect("request");
+        let parent = ParentRef {
+            kind: ParentKind::Request,
+            id: request,
+        };
+        let who = ident(w.admin, Role::Admin);
+        for bytes in [mp4(64), mp3(64)] {
+            let out = upload_media(&w, &who, parent, "запись.mp4", &bytes).await;
+            assert_eq!(out.reject_code.as_deref(), Some("type_not_allowed"));
+        }
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn video_and_general_limits_are_separate() {
+    timed!(async {
+        let w = world().await;
+        let who = ident(w.ivanov, Role::Employee);
+        let ck_ad = cookie(&w.ctx, w.admin, Role::Admin).await;
+        let ck_iv = cookie(&w.ctx, w.ivanov, Role::Employee).await;
+        let set = |route: &'static str, mib: usize, ck: String| {
+            let ctx = w.ctx.clone();
+            async move {
+                post(&ctx, route, &ck, json!({ "bytes": mib * MIB }))
+                    .await
+                    .0
+            }
+        };
+        const VIDEO: &str = "attachments_set_video_limit";
+        const GENERAL: &str = "attachments_set_limit";
+        assert_eq!(set(VIDEO, 3, ck_iv.clone()).await, StatusCode::FORBIDDEN);
+        assert_eq!(set(VIDEO, 0, ck_ad.clone()).await, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            set(VIDEO, 501, ck_ad.clone()).await,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(set(VIDEO, 500, ck_ad.clone()).await, StatusCode::OK);
+
+        // Видео можно больше, чем прочее.
+        assert_eq!(set(GENERAL, 1, ck_ad.clone()).await, StatusCode::OK);
+        assert_eq!(set(VIDEO, 3, ck_ad.clone()).await, StatusCode::OK);
+        let d = draft(w.conv);
+        let ok = upload_media(&w, &who, d, "в.mp4", &mp4(2 * MIB)).await;
+        assert!(ok.attachment.is_some(), "{:?}", ok.reject_code);
+        let big = upload_media(&w, &who, d, "в.mp4", &mp4(3 * MIB + 1)).await;
+        assert_eq!(big.reject_code.as_deref(), Some("too_large"));
+        // Аудио идёт по общему пределу, хотя приём разрешил больше.
+        let audio = upload_media(&w, &who, d, "з.mp3", &mp3(2 * MIB)).await;
+        assert_eq!(audio.reject_code.as_deref(), Some("too_large"));
+
+        // Видео можно меньше, чем прочее.
+        assert_eq!(set(GENERAL, 3, ck_ad.clone()).await, StatusCode::OK);
+        assert_eq!(set(VIDEO, 1, ck_ad.clone()).await, StatusCode::OK);
+        let small = upload_media(&w, &who, d, "в.mp4", &mp4(2 * MIB)).await;
+        assert_eq!(small.reject_code.as_deref(), Some("too_large"));
+        let audio = upload_media(&w, &who, d, "з.mp3", &mp3(2 * MIB)).await;
+        assert!(audio.attachment.is_some(), "{:?}", audio.reject_code);
+
+        let body = json!({ "parentKind": "im_draft", "parentId": w.conv });
+        let (_, v) = post(&w.ctx, "attachments_list", &ck_iv, body).await;
+        assert_eq!(v["maxSizeBytes"], 3 * MIB, "{v}");
+        assert_eq!(v["maxVideoBytes"], MIB, "{v}");
+        let (_, v) = post(&w.ctx, "attachments_get_limit", &ck_ad, json!({})).await;
+        assert_eq!(v["maxVideoBytes"], MIB, "{v}");
+        assert_eq!(v["ceilingVideoBytes"], 500 * MIB, "{v}");
+    })
+}

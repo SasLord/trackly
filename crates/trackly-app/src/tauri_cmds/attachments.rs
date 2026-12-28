@@ -92,6 +92,14 @@ pub async fn build_attachments_set_limit(
     ctx.attachments.set_max_bytes(caller, bytes).await
 }
 
+pub async fn build_attachments_set_video_limit(
+    ctx: &AppCtx,
+    caller: &Identity,
+    bytes: i64,
+) -> Result<(), AppError> {
+    ctx.attachments.set_video_max_bytes(caller, bytes).await
+}
+
 pub async fn build_attachments_report(
     ctx: &AppCtx,
     caller: &Identity,
@@ -110,7 +118,7 @@ pub async fn build_attachments_upload_begin(
 ) -> Result<(ParentRef, i64), AppError> {
     let parent = parent_ref(&parent_kind, parent_id)?;
     ctx.attachments.authorize_attach(caller, parent).await?;
-    let limit = ctx.attachments.effective_limit().await?;
+    let limit = ctx.attachments.receive_limit(parent.kind).await?;
     Ok((parent, limit))
 }
 
@@ -241,6 +249,16 @@ pub async fn attachments_set_limit(
 ) -> Result<(), AppError> {
     let caller = resolve_tauri_identity(state.inner()).await?;
     build_attachments_set_limit(state.inner(), &caller, bytes as i64).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn attachments_set_video_limit(
+    state: tauri::State<'_, AppCtx>,
+    bytes: i32,
+) -> Result<(), AppError> {
+    let caller = resolve_tauri_identity(state.inner()).await?;
+    build_attachments_set_video_limit(state.inner(), &caller, bytes as i64).await
 }
 
 #[tauri::command]

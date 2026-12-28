@@ -346,14 +346,14 @@ fn mutation_unlisted_writer_call_turns_gate_b_red() {
     let src = read(SERVICE);
     let m = mutate_in_fn(
         &src,
-        "pub async fn max_bytes(",
+        "async fn limit_setting(",
         "let readers = self.readers.clone();",
         "let _ = self.writer.execute(|_c| Ok(())).await;\n        let readers = self.readers.clone();",
     );
     let v = check_order_and_inventory(&m);
     assert!(
         v.iter()
-            .any(|x| x.starts_with("B:") && x.contains("max_bytes")),
+            .any(|x| x.starts_with("B:") && x.contains("limit_setting")),
         "{v:#?}"
     );
 }

@@ -8,6 +8,12 @@ pub const DEFAULT_MAX_BYTES: u64 = 20 * 1024 * 1024;
 pub const MAX_BYTES_CEILING: u64 = 100 * 1024 * 1024;
 /// Ключ настройки лимита размера.
 pub const SETTING_MAX_BYTES: &str = "attachment_max_bytes";
+/// Предел размера видеофайла чата по умолчанию (Фаза 55.4, D-03).
+pub const DEFAULT_VIDEO_MAX_BYTES: u64 = 100 * 1024 * 1024;
+/// Верхняя граница настраиваемого предела видео; она же потолок любого файла.
+pub const VIDEO_MAX_BYTES_CEILING: u64 = 500 * 1024 * 1024;
+/// Ключ настройки предела видео.
+pub const SETTING_VIDEO_MAX_BYTES: &str = "attachment_video_max_bytes";
 /// Ключ настройки отчёта целостности.
 pub const SETTING_INTEGRITY_REPORT: &str = "attachments_integrity_report";
 
@@ -34,6 +40,27 @@ pub const IM_DRAFT_MAX_FILES: usize = 10;
 /// признака `has_thumb` у вложений сообщения чата (IN-02 ревью фазы 49).
 pub const PHOTO_MIMES: [&str; 4] = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 
+/// Видео и аудио, которые проигрывает webview (Фаза 55.4, D-01).
+pub const VIDEO_MIMES: [&str; 3] = ["video/mp4", "video/quicktime", "video/webm"];
+pub const AUDIO_MIMES: [&str; 7] = [
+    "audio/mpeg",
+    "audio/mp4",
+    "audio/aac",
+    "audio/wav",
+    "audio/ogg",
+    "audio/flac",
+    "audio/webm",
+];
+
+/// Показывается ли файл с этим MIME прямо в приложении: фото, PDF, видео и аудио.
+#[must_use]
+pub fn is_inline_mime(mime: &str) -> bool {
+    mime == "application/pdf"
+        || PHOTO_MIMES.contains(&mime)
+        || VIDEO_MIMES.contains(&mime)
+        || AUDIO_MIMES.contains(&mime)
+}
+
 /// Есть ли у вложения с этим MIME миниатюра.
 #[must_use]
 pub fn has_thumbnail_mime(mime: &str) -> bool {
@@ -41,6 +68,12 @@ pub fn has_thumbnail_mime(mime: &str) -> bool {
 }
 
 impl ParentKind {
+    /// Принимает ли родитель аудио и видео: только чат (Фаза 55.4, D-02).
+    #[must_use]
+    pub fn accepts_media(self) -> bool {
+        matches!(self, ParentKind::ImDraft)
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             ParentKind::Request => "request",
@@ -173,5 +206,27 @@ mod tests {
         assert_eq!(RejectCode::TooLarge.as_code(), "too_large");
         assert_eq!(RejectCode::Forbidden.as_code(), "forbidden");
         const { assert!(DEFAULT_MAX_BYTES < MAX_BYTES_CEILING) };
+        const { assert!(DEFAULT_VIDEO_MAX_BYTES < VIDEO_MAX_BYTES_CEILING) };
+        const { assert!(MAX_BYTES_CEILING <= VIDEO_MAX_BYTES_CEILING) };
+    }
+
+    #[test]
+    fn media_only_in_chat_and_inline() {
+        for k in [
+            ParentKind::Request,
+            ParentKind::Device,
+            ParentKind::Cartridge,
+            ParentKind::MessageDraft,
+            ParentKind::ImMessage,
+        ] {
+            assert!(!k.accepts_media(), "{k:?}");
+        }
+        assert!(ParentKind::ImDraft.accepts_media());
+        for m in VIDEO_MIMES.iter().chain(&AUDIO_MIMES) {
+            assert!(is_inline_mime(m), "{m}");
+            assert!(!has_thumbnail_mime(m), "{m}");
+        }
+        assert!(!is_inline_mime("image/heic"));
+        assert!(!is_inline_mime("text/html"));
     }
 }

@@ -31,11 +31,11 @@ use crate::services::attachment_service::{ReadKind, StageError};
 use crate::tauri_cmds::attachments::{
     build_attachments_delete, build_attachments_get_limit, build_attachments_history,
     build_attachments_list, build_attachments_purge, build_attachments_report,
-    build_attachments_restore, build_attachments_set_limit, build_attachments_upload_begin,
-    build_attachments_upload_finish,
+    build_attachments_restore, build_attachments_set_limit, build_attachments_set_video_limit,
+    build_attachments_upload_begin, build_attachments_upload_finish,
 };
 use trackly_core::auth::Identity;
-use trackly_core::domain::attachments::{RejectCode, MAX_BYTES_CEILING};
+use trackly_core::domain::attachments::{RejectCode, VIDEO_MAX_BYTES_CEILING};
 use trackly_core::error::AppError;
 
 /// Multipart framing overhead allowed on top of the file ceiling.
@@ -146,6 +146,17 @@ pub async fn handler_set_limit(
     let who = identity(&session).await?;
     Ok(Json(
         build_attachments_set_limit(&ctx, &who, p.bytes).await?,
+    ))
+}
+
+pub async fn handler_set_video_limit(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<LimitPayload>,
+) -> Result<Json<()>, AppErrorResponse> {
+    let who = identity(&session).await?;
+    Ok(Json(
+        build_attachments_set_video_limit(&ctx, &who, p.bytes).await?,
     ))
 }
 
@@ -342,7 +353,7 @@ pub fn router() -> Router<AppCtx> {
     let upload = Router::new()
         .route("/api/v1/attachments_upload", post(handler_upload))
         .route_layer(DefaultBodyLimit::max(
-            (MAX_BYTES_CEILING + MULTIPART_OVERHEAD) as usize,
+            (VIDEO_MAX_BYTES_CEILING + MULTIPART_OVERHEAD) as usize,
         ));
     Router::new()
         .route("/api/v1/attachments_list", post(handler_list))
@@ -352,6 +363,10 @@ pub fn router() -> Router<AppCtx> {
         .route("/api/v1/attachments_history", post(handler_history))
         .route("/api/v1/attachments_get_limit", post(handler_get_limit))
         .route("/api/v1/attachments_set_limit", post(handler_set_limit))
+        .route(
+            "/api/v1/attachments_set_video_limit",
+            post(handler_set_video_limit),
+        )
         .route("/api/v1/attachments_report", post(handler_report))
         .route("/api/v1/attachments/{id}/file", get(handler_file))
         .route("/api/v1/attachments/{id}/thumb", get(handler_thumb))
