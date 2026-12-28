@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-28T00:15:47Z"
-last_activity: 2026-12-28 -- 55.3-08 выполнен: уведомление, запрет, копия и перенос аватарок
+last_updated: "2026-12-28T00:51:13Z"
+last_activity: 2026-12-28 -- 55.3-10 выполнен: маршруты, команды и раздача аватарок (план 09 следующий)
 progress:
   total_phases: 14
   completed_phases: 5
   total_plans: 83
-  completed_plans: 74
+  completed_plans: 75
   percent: 36
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 55.3 (user-avatars) — EXECUTING
-Plan: 9 of 17
+Plan: 10 of 17
 Status: Executing Phase 55.3
-Last activity: 2026-12-28 -- 55.3-08 выполнен: уведомление, запрет, копия и перенос аватарок
+Last activity: 2026-12-28 -- 55.3-10 выполнен: маршруты, команды и раздача аватарок (план 09 следующий)
 Progress: [████░░░░░░] 36% (веха v1.6: 5 из 14 фаз)
+
+### 55.3-10 decisions (2026-12-28)
+
+- Выполнен раньше плана 09 намеренно: готовы планы 01-08 и 10, из волны 6 остаются 09 и 12.
+- Загрузка проверяет сессию и право до разбора тела; правило для HEIC вынесено в `AvatarService::begin_heic`.
+- Копии фото кэшируются навсегда, исходник и отказы идут с `no-store`; адрес разбирает одна функция для HTTP и `trackly-att`.
 
 ### 55.3-08 decisions (2026-12-28)
 
