@@ -581,7 +581,7 @@ Plans:
 
 **Depends on**: Phase 55 (доступ по заявке), Phase 54 (финальный редактор)
 
-**Requirements**: RCH-01, RCH-03, RCH-04, RCH-05, RCH-06
+**Requirements**: RCH-01, RCH-03, RCH-04, RCH-05, RCH-06, RCH-08, RCH-09, RCH-10, RCH-11, RCH-12, RCH-13
 
 **Research/spike**: ДА — разовый Rust-backfill после refinery, соответствие id вложений, инварианты «до и после», объединение заявок, что `require_active_caller_on` пропускает системную учётную запись десктопа.
 
