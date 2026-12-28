@@ -206,7 +206,8 @@ pub async fn spawn(id: &Ident, handler: Handler) -> MockSrv {
                     )
                     .into_bytes();
                     resp.extend_from_slice(&payload);
-                    if tls.write_all(&resp).await.is_err() {
+                    // Без flush хвост большого ответа остаётся в буфере TLS, и клиент ждёт до таймаута.
+                    if tls.write_all(&resp).await.is_err() || tls.flush().await.is_err() {
                         return;
                     }
                 }
