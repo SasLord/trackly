@@ -8,6 +8,7 @@
   import Badge from '@trackly/kit/components/Badge.svelte';
   import TableRow from '@trackly/kit/components/TableRow.svelte';
   import type { UserDto } from '../../bindings';
+  import UserAvatar from '../profile/UserAvatar.svelte';
 
   const ROLE_LABELS: Record<string, string> = {
     admin: 'Администратор',
@@ -41,7 +42,12 @@
 
 <TableRow class="user-row">
   <td class="cell">{user.login}</td>
-  <td class="cell">{user.full_name}</td>
+  <td class="cell">
+    <div class="person">
+      <UserAvatar userId={user.id} name={user.full_name} size={24} />
+      <span>{user.full_name}</span>
+    </div>
+  </td>
   <td class="cell">{ROLE_LABELS[user.role] ?? user.role}</td>
   <td class="cell">{user.email ?? '—'}</td>
   <td class="cell">
@@ -75,6 +81,12 @@
   .cell {
     font-size: var(--tr-font-size-body);
     color: var(--tr-text-primary);
+  }
+
+  .person {
+    display: flex;
+    align-items: center;
+    gap: var(--tr-space-xs);
   }
 
   // Keep the <td> a real table-cell — putting `display: flex` on the <td> itself

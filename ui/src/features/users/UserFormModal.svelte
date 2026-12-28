@@ -17,7 +17,10 @@
   import Dropdown from '@trackly/kit/components/Dropdown.svelte';
   import Checkbox from '@trackly/kit/components/Checkbox.svelte';
   import { pushToast } from '@trackly/kit/stores/toast.svelte';
+  import { authStore } from '$lib/stores/auth.svelte';
   import { linkApi } from '../link/linkApi';
+  import AvatarActions from '../profile/AvatarActions.svelte';
+  import UserAvatar from '../profile/UserAvatar.svelte';
   import type { UserDto } from '../../bindings';
 
   interface UserFormData {
@@ -182,11 +185,28 @@
   const modalTitle = $derived(
     mode === 'edit' ? 'Редактирование пользователя' : 'Новый пользователь',
   );
+  // Фото (D-04) сохраняется сразу и независимо от «Сохранить»: версия живёт в сторе по user.id,
+  // проп `user` не меняется, поэтому введённое в поля остаётся.
+  const isSelf = $derived(user !== null && authStore.user?.id === user.id);
   const submitLabel = $derived(mode === 'edit' ? 'Сохранить' : 'Создать');
 </script>
 
 <Modal {open} title={modalTitle} size="md" onClose={onCancel}>
   <div class="user-form">
+    {#if mode === 'edit' && user}
+      <div class="photo">
+        <UserAvatar userId={user.id} name={user.full_name} size={64} />
+        <div class="photo-actions">
+          <AvatarActions userId={user.id} name={user.full_name} own={isSelf} size="sm" />
+          <span class="link-caption">
+            {isSelf
+              ? 'Фото сохраняется сразу.'
+              : 'Фото сохраняется сразу. Пользователь получит уведомление.'}
+          </span>
+        </div>
+      </div>
+    {/if}
+
     <div class="form-field" class:has-error={loginErr !== null}>
       <label class="form-label" for="uf-login">Логин</label>
       <Input
@@ -351,6 +371,20 @@
     flex-direction: column;
     gap: var(--tr-space-md);
     padding: var(--tr-space-md) 0;
+  }
+
+  .photo {
+    display: flex;
+    align-items: center;
+    gap: var(--tr-space-md);
+  }
+
+  .photo-actions {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--tr-space-xs);
   }
 
   .form-field {
