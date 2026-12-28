@@ -235,3 +235,14 @@ fn unreadable_or_missing_source_leaves_the_copy_alone() {
     assert_eq!(mirror_avatars(&missing, &untouched).unwrap(), (0, 0));
     assert!(!untouched.exists());
 }
+
+/// Копия или перенос в папку самой БД: идущая загрузка не должна пострадать.
+#[test]
+fn mirror_onto_itself_changes_nothing() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let tmp = dir.path().join(format!("{}-src.jpg.tmp", "a".repeat(32)));
+    std::fs::write(&tmp, b"part").unwrap();
+    let same = dir.path().join(".");
+    assert_eq!(mirror_avatars(dir.path(), &same).unwrap(), (0, 0));
+    assert!(tmp.is_file());
+}

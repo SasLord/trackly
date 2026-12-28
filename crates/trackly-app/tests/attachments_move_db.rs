@@ -2,6 +2,8 @@
 //!
 //! Пустой `attachments_path` означает «рядом с БД», поэтому каталог вложений копируется
 //! в `<новая папка>/attachments` ДО переписывания `db_path`. Данные вымышленные.
+//!
+//! Phase 55.3: каталог `avatars` переезжает с БД при любом `attachments_path`.
 
 use std::path::{Path, PathBuf};
 
@@ -129,5 +131,78 @@ async fn move_db_without_source_attachments_succeeds() -> anyhow::Result<()> {
     )
     .await?;
     assert!(config_text(&ctx).contains("moved"));
+    Ok(())
+}
+
+const KEY: &str = "0123456789abcdef0123456789abcdef";
+
+fn avatar_files(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut v: Vec<_> = std::fs::read_dir(dir)
+        .expect("avatars dir")
+        .map(|e| {
+            let e = e.unwrap();
+            let name = e.file_name().into_string().unwrap();
+            (name, std::fs::read(e.path()).unwrap())
+        })
+        .collect();
+    v.sort();
+    v
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn move_db_copies_avatars_for_any_attachments_path() -> anyhow::Result<()> {
+    for explicit in [false, true] {
+        let dir = tempfile::TempDir::new()?;
+        let shared = dir.path().join("shared-att");
+        std::fs::create_dir_all(&shared)?;
+        let path = if explicit {
+            shared.to_string_lossy().to_string()
+        } else {
+            String::new()
+        };
+        let ctx = make_ctx(dir.path(), &path).await?;
+        ctx.avatars.store().write(KEY, b"src", b"large", b"small")?;
+
+        let target = dir.path().join("moved");
+        std::fs::create_dir_all(&target)?;
+        build_settings_move_db(
+            &ctx,
+            &Identity::trusted_admin(),
+            target.join("trackly.db").to_string_lossy().to_string(),
+        )
+        .await?;
+
+        let copied = target.join("avatars");
+        assert!(
+            copied.is_dir(),
+            "explicit = {explicit}: avatars не переехал"
+        );
+        let expected = [("l", "large"), ("s", "small"), ("src", "src")]
+            .map(|(kind, body)| (format!("{KEY}-{kind}.jpg"), body.as_bytes().to_vec()));
+        assert_eq!(avatar_files(&copied), expected, "explicit = {explicit}");
+        assert!(config_text(&ctx).contains("moved"));
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn move_db_avatar_failure_keeps_db_path() -> anyhow::Result<()> {
+    let dir = tempfile::TempDir::new()?;
+    let ctx = make_ctx(dir.path(), "").await?;
+    ctx.avatars.store().write(KEY, b"src", b"large", b"small")?;
+    let target = dir.path().join("moved");
+    std::fs::create_dir_all(&target)?;
+    std::fs::write(target.join("avatars"), b"blocker")?;
+    let before = config_text(&ctx);
+
+    let res = build_settings_move_db(
+        &ctx,
+        &Identity::trusted_admin(),
+        target.join("trackly.db").to_string_lossy().to_string(),
+    )
+    .await;
+
+    assert!(res.is_err(), "сбой копии фото должен вернуть ошибку");
+    assert_eq!(config_text(&ctx), before, "конфиг не изменён");
     Ok(())
 }

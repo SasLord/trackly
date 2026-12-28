@@ -2,7 +2,7 @@
 
 mod avatar_support;
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use avatar_support as fx;
 use rusqlite::params;
@@ -462,4 +462,62 @@ async fn audit_names_the_actor_and_notice_is_for_foreign_actions_only() {
             ("custom:avatar_deleted".to_string(), Some(admin_id), false),
         ]
     );
+}
+
+/// Состаривает все файлы каталога аватарок.
+fn age_files(ctx: &AppCtx, by: Duration) {
+    let root = ctx.avatars.store().root();
+    for name in fx::files(ctx) {
+        std::fs::File::options()
+            .write(true)
+            .open(root.join(name))
+            .unwrap()
+            .set_modified(SystemTime::now() - by)
+            .unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn startup_sweeps_old_orphans_and_keeps_live_photos() {
+    let (ctx, dir, _, who) = env().await;
+    let (live, _) = put(&ctx, &who, None).await;
+    let store = ctx.avatars.store().clone();
+    let (old, young) = ("a".repeat(32), "b".repeat(32));
+    store.write(&old, b"1", b"2", b"3").unwrap();
+    age_files(&ctx, Duration::from_secs(2 * 3600));
+    store.write(&young, b"1", b"2", b"3").unwrap();
+    drop(ctx);
+
+    let paths = trackly_infra::Paths::resolve_for_exe_dir(dir.path().to_path_buf()).unwrap();
+    let (_, guard) = tracing_appender::non_blocking(std::io::sink());
+    let ctx = AppCtx::build(paths, trackly_infra::AppConfig::default(), guard)
+        .await
+        .unwrap();
+    let mut expected = [fx::files_of(&live), fx::files_of(&young)].concat();
+    expected.sort();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while fx::files(&ctx) != expected {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("после старта: {:?}", fx::files(&ctx)));
+    // Повторная уборка живое фото тоже не трогает.
+    assert_eq!(ctx.avatars.sweep_orphans().await.unwrap(), 0);
+    assert_eq!(fx::files(&ctx), expected);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sweep_deletes_nothing_when_live_keys_are_unreadable() {
+    let (ctx, _dir, _, who) = env().await;
+    put(&ctx, &who, None).await;
+    ctx.avatars
+        .store()
+        .write(&"a".repeat(32), b"1", b"2", b"3")
+        .unwrap();
+    age_files(&ctx, Duration::from_secs(2 * 3600));
+    let before = fx::files(&ctx);
+    fx::sql(&ctx, "ALTER TABLE user_avatars RENAME TO hidden_avatars").await;
+    assert!(ctx.avatars.sweep_orphans().await.is_err());
+    assert_eq!(fx::files(&ctx), before);
 }

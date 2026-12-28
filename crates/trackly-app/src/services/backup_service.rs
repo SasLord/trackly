@@ -18,6 +18,7 @@ use trackly_core::primitives::clock::Clock;
 use trackly_infra::db::{pools::ReaderPool, writer_worker::WriterHandle};
 use trackly_infra::error_conversions::map_rusqlite;
 
+use super::avatar_store::mirror_avatars;
 use crate::dto::reports::BackupConfigPatch;
 
 /// Результат успешного ручного бэкапа.
@@ -45,6 +46,8 @@ pub struct BackupService {
     pub db_path: PathBuf,
     /// Источник вложений (`attachments/`); `None` — вложения не копируются.
     pub attachments_dir: Option<PathBuf>,
+    /// Каталог фото пользователей (`avatars/`); `None` — фото не копируются.
+    pub avatars_dir: Option<PathBuf>,
 }
 
 impl BackupService {
@@ -60,6 +63,7 @@ impl BackupService {
             clock,
             db_path,
             attachments_dir: None,
+            avatars_dir: None,
         }
     }
 
@@ -67,6 +71,14 @@ impl BackupService {
     #[must_use]
     pub fn with_attachments_dir(mut self, dir: PathBuf) -> Self {
         self.attachments_dir = Some(dir);
+        self
+    }
+
+    /// Задаёт каталог аватарок (Phase 55.3): копия повторяет его целиком, стёртые
+    /// фото из неё удаляются (D-18).
+    #[must_use]
+    pub fn with_avatars_dir(mut self, dir: PathBuf) -> Self {
+        self.avatars_dir = Some(dir);
         self
     }
 
@@ -94,6 +106,7 @@ impl BackupService {
         let dest_folder_owned = dest_folder.to_string();
         let readers = self.readers.clone();
         let attachments_src = self.attachments_dir.clone();
+        let avatars_src = self.avatars_dir.clone();
 
         // Читаем retention из конфига
         let config = self.get_config().await?;
@@ -141,6 +154,16 @@ impl BackupService {
                 }
             }
 
+            // Аватарки: зеркало рядом с копиями БД, best-effort, как вложения.
+            if let Some(src) = avatars_src.as_deref() {
+                match mirror_avatars(src, &canonical_folder.join("avatars")) {
+                    Ok((copied, removed)) => {
+                        tracing::info!(copied, removed, "backup: аватарки скопированы");
+                    }
+                    Err(e) => tracing::warn!(error = %e, "backup: копирование аватарок не удалось"),
+                }
+            }
+
             // Retention cleanup
             apply_retention(&canonical_folder, retention)?;
 
@@ -181,6 +204,27 @@ impl BackupService {
         .await
         .map_err(|e| AppError::Internal {
             source_chain: format!("spawn_blocking BackupService::copy_attachments_to: {e}"),
+        })?
+    }
+
+    /// Копирует каталог аватарок в `dest` (перенос БД) и возвращает число файлов.
+    /// Ошибка прерывает перенос, как в `copy_attachments_to`. Нет источника — `Ok(0)`.
+    pub async fn copy_avatars_to(&self, dest: &Path) -> Result<usize, AppError> {
+        let Some(src) = self.avatars_dir.clone() else {
+            return Ok(0);
+        };
+        let dest = dest.to_path_buf();
+        tokio::task::spawn_blocking(move || {
+            mirror_avatars(&src, &dest)
+                .map(|(copied, _)| copied)
+                .map_err(|e| AppError::Validation {
+                    field: "new_path".to_string(),
+                    message: format!("Не удалось скопировать фото пользователей: {e}"),
+                })
+        })
+        .await
+        .map_err(|e| AppError::Internal {
+            source_chain: format!("spawn_blocking BackupService::copy_avatars_to: {e}"),
         })?
     }
 

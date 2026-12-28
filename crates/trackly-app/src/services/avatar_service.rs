@@ -17,6 +17,7 @@ use std::future::Future;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use base64::Engine as _;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -42,6 +43,9 @@ use crate::dto::printer::WsEvent;
 /// Ключ `app_settings` (D-05). Нет строки — менять своё фото можно, запрещает
 /// только значение `0`.
 pub const SETTING_USER_CHANGE_ALLOWED: &str = "avatars_user_change_allowed";
+
+/// Файлы моложе этого уборка не трогает: их загрузка может ещё идти.
+const SWEEP_AGE: Duration = Duration::from_secs(3600);
 
 /// Коды отказа сверх `AvatarReject::code`.
 const CHANGES_DISABLED: &str = "changes_disabled";
@@ -574,6 +578,24 @@ impl AvatarService {
             Ok(m) if m.is_file() => Ok(path),
             _ => Err(not_found()),
         }
+    }
+
+    /// Уборка при старте: файлы без строки в БД старше [`SWEEP_AGE`]. Если ключи
+    /// живых фото не прочитались, не удаляется ничего. Строки без файлов остаются.
+    pub async fn sweep_orphans(&self) -> Result<usize, AppError> {
+        let repo = self.repo.clone();
+        let live = self.read(move |conn| repo.live_keys_on(conn)).await?;
+        let store = self.store.clone();
+        tokio::task::spawn_blocking(move || {
+            store.ensure_dirs()?;
+            store
+                .sweep(&live, SWEEP_AGE)
+                .map_err(|e| AppError::Internal {
+                    source_chain: format!("avatars sweep: {e}"),
+                })
+        })
+        .await
+        .map_err(internal)?
     }
 
     /// Стирает файлы фото. Неудачу добирает уборка сирот при старте.

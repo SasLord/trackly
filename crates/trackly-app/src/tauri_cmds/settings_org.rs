@@ -141,7 +141,8 @@ pub async fn build_settings_open_db_folder(
 /// Move DB to new_path via rusqlite::backup::Backup then update config.
 /// Если `[paths].attachments_path` пуст («рядом с БД»), каталог вложений копируется в
 /// `<папка new_path>/attachments` ДО переписывания конфига: сбой копии оставляет
-/// `db_path` прежним. Явный `attachments_path` не трогается.
+/// `db_path` прежним. Явный `attachments_path` не трогается. Каталог `avatars` всегда
+/// лежит рядом с БД, поэтому копируется при любом `attachments_path`.
 /// Returns Ok(()) — caller invokes app_restart unconditionally after this.
 ///
 /// Security (T-07-07-03): this function is Tauri-only, NOT exposed in HTTP router.
@@ -180,15 +181,18 @@ pub async fn build_settings_move_db(
             source_chain: format!("spawn_blocking move_db read cfg: {e}"),
         })?
     };
+    let parent = Path::new(&new_path)
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
     if !attachments_explicit {
-        let parent = Path::new(&new_path)
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
         ctx.backup
             .copy_attachments_to(&parent.join("attachments"))
             .await?;
     }
+
+    // Step 1c: аватарки; от attachments_path не зависят.
+    ctx.backup.copy_avatars_to(&parent.join("avatars")).await?;
 
     // Step 2: Update [paths].db_path in config file.
     // We rewrite the config by parsing via toml and re-serializing with the new db_path.

@@ -8,10 +8,14 @@
 //!   - UNC paths (\\server\share) are rejected with a validation error
 //!   - Retention policy prunes oldest copies when count exceeds retention limit
 
+mod avatar_support;
+
 use std::sync::Arc;
 use std::time::Duration;
 
 use trackly_app::dto::reports::BackupConfigPatch;
+use trackly_app::services::avatar_store::AvatarStore;
+use trackly_app::services::supervisor::run_supervisor;
 use trackly_app::services::BackupService;
 use trackly_core::auth::Identity;
 use trackly_core::primitives::clock::Clock;
@@ -371,4 +375,90 @@ async fn backup_missing_attachments_source_still_succeeds() {
     })
     .await
     .expect("budget")
+}
+
+fn names(dir: &std::path::Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(dir)
+        .expect("dir")
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    v.sort();
+    v
+}
+
+/// D-18: стёртое фото уходит и из копии, посторонний файл в ней остаётся.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn backup_mirrors_avatars_and_drops_erased_ones() {
+    let (svc, dir) = make_backup_service();
+    let store = AvatarStore::new(dir.path().join("ava_src"));
+    let svc = svc.with_avatars_dir(store.root().to_path_buf());
+    let key = "a".repeat(32);
+    store.write(&key, b"source", b"large", b"small").unwrap();
+    let bdir = dir.path().join("bk");
+    let copy = bdir.join("avatars");
+
+    svc.run_backup(bdir.to_str().unwrap()).await.unwrap();
+    assert_eq!(names(&copy), avatar_support::files_of(&key));
+    let source = copy.join(format!("{key}-src.jpg"));
+    assert_eq!(std::fs::read(source).unwrap(), b"source");
+
+    std::fs::write(copy.join("notes.txt"), b"x").unwrap();
+    store.remove(&key).unwrap();
+    svc.run_backup(bdir.to_str().unwrap()).await.unwrap();
+    assert_eq!(names(&copy), ["notes.txt"]);
+}
+
+/// Сбой копирования фото не отменяет копию БД.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn backup_survives_an_avatar_failure() {
+    let (svc, dir) = make_backup_service();
+    let store = AvatarStore::new(dir.path().join("ava_src"));
+    let svc = svc.with_avatars_dir(store.root().to_path_buf());
+    store.write(&"a".repeat(32), b"1", b"2", b"3").unwrap();
+    let bdir = dir.path().join("bk");
+    std::fs::create_dir_all(&bdir).unwrap();
+    std::fs::write(bdir.join("avatars"), b"blocker").unwrap();
+
+    let done = svc.run_backup(bdir.to_str().unwrap()).await.unwrap();
+    assert!(std::path::Path::new(&done.file_path).is_file());
+}
+
+/// Копия по расписанию забирает фото и вложения так же, как ручная.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn scheduled_backup_copies_avatars_and_attachments() {
+    let (ctx, dir) = avatar_support::make_test_ctx().await;
+    let key = "b".repeat(32);
+    ctx.avatars.store().write(&key, b"1", b"2", b"3").unwrap();
+    put_blob(&dir.path().join("attachments"), &h('a'), b"one");
+    let bdir = dir.path().join("bk");
+    ctx.backup
+        .set_config(
+            &admin_caller(),
+            BackupConfigPatch {
+                backup_folder: Some(bdir.to_str().unwrap().to_string()),
+                schedule: Some("daily".to_string()),
+                retention: None,
+            },
+        )
+        .await
+        .unwrap();
+    avatar_support::sql(
+        &ctx,
+        "UPDATE scheduled_tasks SET next_run_at_utc = 1 WHERE name = 'db_backup'",
+    )
+    .await;
+
+    let supervisor = tokio::spawn(run_supervisor(ctx.clone()));
+    // Фото копируются последними: их набор означает, что вложения уже на месте.
+    let copy = bdir.join("avatars");
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !copy.is_dir() || names(&copy) != avatar_support::files_of(&key) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("фото не попали в копию по расписанию");
+    assert!(bdir.join("attachments/aa").join(h('a')).is_file());
+    ctx.shutdown.cancel();
+    let _ = supervisor.await;
 }

@@ -22,7 +22,6 @@ use trackly_core::error::AppError;
 use trackly_infra::error_conversions::map_rusqlite;
 
 use crate::context::AppCtx;
-use crate::services::backup_service::BackupService;
 
 /// Длительность тика планировщика.
 const TICK_INTERVAL: Duration = Duration::from_secs(60);
@@ -143,7 +142,7 @@ async fn dispatch_task(ctx: &AppCtx, task_name: &str, now: i64) {
 }
 
 /// Задача db_backup: читает backup_folder из payload_json или app_settings,
-/// запускает BackupService::run_backup.
+/// запускает `BackupService::run_backup`.
 async fn run_db_backup(ctx: &AppCtx, now: i64) {
     // Читаем payload_json (там может быть backup_folder и retention)
     let readers = ctx.readers.clone();
@@ -172,13 +171,8 @@ async fn run_db_backup(ctx: &AppCtx, now: i64) {
     };
 
     // Получаем backup_folder из конфига
-    let db_path = ctx.paths.db_path().to_path_buf();
-    let backup_svc = BackupService::new(
-        ctx.writer.clone(),
-        ctx.readers.clone(),
-        ctx.clock.clone(),
-        db_path,
-    );
+    // Общий сервис, а не свой: у него заданы каталоги вложений и аватарок.
+    let backup_svc = ctx.backup.clone();
 
     let config = match backup_svc.get_config().await {
         Ok(c) => c,

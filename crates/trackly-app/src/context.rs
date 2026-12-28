@@ -418,9 +418,20 @@ impl AppCtx {
             writer.clone(),
             readers.clone(),
             clock.clone(),
-            avatar_store,
+            avatar_store.clone(),
             ws_broadcast.clone(),
         ));
+        // Phase 55.3: незавершённые загрузки и фото, которые не удалось стереть сразу.
+        {
+            let avatars = avatars.clone();
+            tokio::spawn(async move {
+                match avatars.sweep_orphans().await {
+                    Ok(0) => {}
+                    Ok(n) => tracing::info!(removed = n, "avatars: убраны лишние файлы"),
+                    Err(e) => tracing::warn!("avatars sweep failed: {e}"),
+                }
+            });
+        }
         let chat = Arc::new(
             ChatService::new(
                 writer.clone(),
@@ -456,7 +467,8 @@ impl AppCtx {
                 clock.clone(),
                 db_path.clone(),
             )
-            .with_attachments_dir(attachments_dir),
+            .with_attachments_dir(attachments_dir)
+            .with_avatars_dir(avatar_store.root().to_path_buf()),
         );
 
         // Phase 7 Plan 02: migrate legacy org.json → org_settings table (one-time hook).
