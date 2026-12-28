@@ -12,6 +12,7 @@
     "./emoji/*": "./src/emoji/*",
     "./sounds/*": "./src/sounds/*",
     "./policies/*": "./src/policies/*.ts",
+    "./avatar/*": "./src/avatar/*.ts",
     "./*": "./src/*.ts"
   },
   "dependencies": {
