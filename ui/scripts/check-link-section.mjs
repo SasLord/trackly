@@ -18,7 +18,8 @@
 //   [S7] ComputersTab: принимает и вызывает onBan, без Modal и <select; LinkPage держит
 //        Modal «Запретить компьютер» и вызывает devicesBan;
 //   [S7b] InvitesTab: used_by_device_id (usedByDeviceId) и кнопка «Запретить компьютер»;
-//   [S8] BuildsTab: принимает/вызывает onAssign и onDownload; TestMembers: два Dropdown
+//   [S8] удаление сборки: кнопка только открывает окно, buildsDelete зовёт один confirmDeleteBuild
+//        из его подтверждения; BuildsTab: принимает/вызывает onAssign и onDownload; TestMembers: два Dropdown
 //        variant="combobox"; ComputersTab: onPin и оба действия закрепления (D-24);
 //   [S5] нет литеральных цветов (#hex, rgb(, hsl() в разметке и <style>.
 // --selftest: мутанты РЕАЛЬНЫХ файлов обязаны краснеть, чистые — зеленеть.
@@ -194,13 +195,31 @@ export function scan(files) {
   }
   if (bt !== undefined && !/disabled=\{b\.isStable \|\| b\.isTest\}/.test(stripComments(bt)))
     v.push('[S8] BuildsTab: удаление назначенной каналу сборки не заблокировано');
-  const lpDel = get(`${LINK_DIR}/LinkPage.svelte`);
-  if (
-    lpDel !== undefined &&
-    !/title="Удалить сборку\?"/.test(stripComments(lpDel)) &&
-    /buildsDelete/.test(stripComments(lpDel))
-  )
-    v.push('[S8] LinkPage: сборка удаляется без подтверждения');
+  // Удаление сборки: кнопка только открывает окно, а запрос уходит из его подтверждения.
+  if (lp !== undefined) {
+    const code = stripComments(lp);
+    const at = code.indexOf('async function confirmDeleteBuild()');
+    const body = at < 0 ? null : balanced(code, code.indexOf('{', at), '{', '}');
+    const win =
+      [...code.matchAll(/<Modal\b[\s\S]*?<\/Modal>/g)]
+        .map((m) => m[0])
+        .find((m) => m.includes('title="Удалить сборку?"')) ?? '';
+    const asks =
+      /<BuildsTab\b[\s\S]*?onDelete=\{\(build\) => \(deleteBuildTarget = build\)\}/.test(code) &&
+      (code.match(/\bbuildsDelete\b/g) ?? []).length === 1 &&
+      /\bbuildsDelete\(/.test(body ?? '') &&
+      (code.match(/\bconfirmDeleteBuild\b/g) ?? []).length === 2 &&
+      /open=\{deleteBuildTarget !== null\}/.test(win) &&
+      /onclick=\{confirmDeleteBuild\}/.test(win);
+    if (!asks) v.push('[S8] LinkPage: сборка удаляется без подтверждения');
+  }
+  for (const p of LINK_FILES)
+    if (
+      p !== `${LINK_DIR}/LinkPage.svelte` &&
+      p !== `${LINK_DIR}/linkApi.ts` &&
+      /\bbuildsDelete\b/.test(stripComments(get(p) ?? ''))
+    )
+      v.push(`[S8] ${p}: сборка удаляется без подтверждения (buildsDelete вне LinkPage)`);
   const tm = get(`${LINK_DIR}/TestMembers.svelte`);
   if (tm !== undefined) {
     const n = (stripComments(tm).match(/<Dropdown\b[^>]*variant="combobox"/g) ?? []).length;
@@ -488,6 +507,39 @@ function selftest() {
         'lp-del',
       ),
       /\[S8\].*без подтверждения/,
+    ],
+    [
+      'кнопка удаляет сборку сразу, окно осталось в разметке',
+      mutate(
+        real,
+        `${LINK_DIR}/LinkPage.svelte`,
+        'onDelete={(build) => (deleteBuildTarget = build)}',
+        'onDelete={(build) => linkApi.buildsDelete(build.id)}',
+        'lp-del-direct',
+      ),
+      /\[S8\].*без подтверждения/,
+    ],
+    [
+      'кнопка открывает окно и сразу зовёт подтверждение',
+      mutate(
+        real,
+        `${LINK_DIR}/LinkPage.svelte`,
+        'onDelete={(build) => (deleteBuildTarget = build)}',
+        'onDelete={(build) => ((deleteBuildTarget = build), confirmDeleteBuild())}',
+        'lp-del-confirm',
+      ),
+      /\[S8\].*без подтверждения/,
+    ],
+    [
+      'вкладка сборок удаляет сборку сама',
+      mutate(
+        real,
+        `${LINK_DIR}/BuildsTab.svelte`,
+        'onclick={() => onDelete(b)}',
+        'onclick={() => (onDelete(b), linkApi.buildsDelete(b.id))}',
+        'bt-del-direct',
+      ),
+      /\[S8\].*buildsDelete вне LinkPage/,
     ],
     [
       'BuildsTab без onDownload',
