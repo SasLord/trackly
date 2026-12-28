@@ -30,35 +30,56 @@ created: 2026-12-28
 
 ## Per-Requirement Verification Map
 
-Номера задач и планов проставляются по PLAN.md; колонка «Есть?» — состояние на момент планирования.
+«30/2» - план 56-30, задача 2. Колонка «Есть?» — состояние на момент планирования.
 
-| Req | Поведение | Тип | Команда (сокращённо) | Есть? | Status |
-|-----|-----------|-----|----------------------|-------|--------|
-| RCH-03 | перенос, все инварианты §4, повторный запуск, откат при порче, `chat_*` без изменений, 20k сообщений | integration | `-p trackly-infra --test infra_tests request_chat_backfill::` | Wave 0 | ⬜ pending |
-| RCH-03 | сбой переноса: `AppCtx` собран, `request_chat_open` = `not_migrated`, `im_*` = 404, следующий запуск переносит | integration | `-p trackly-app --test app_chat request_chat_migration_state::` | Wave 0 | ⬜ pending |
-| RCH-01 | отправка, ответ, реакция, правка, удаление, @ по HTTP и через Tauri `build_*` от системного | integration | `--test app_chat request_chat_ops::` | Wave 0 | ⬜ pending |
-| RCH-01 | каждая команда имеет маршрут | gate | `--test app_gates http_route_parity::` | есть, изменить | ⬜ pending |
-| RCH-04 | перенесённое правит только автор; NULL-автора никто | integration | `--test app_chat request_chat_ops::migrated_` | Wave 0 | ⬜ pending |
-| RCH-05 | таблица «другой стороны», участвующие, «время неизвестно», системный | integration | `--test app_chat request_chat_reads::` | Wave 0 | ⬜ pending |
-| RCH-06 | список, открытие, удалённая заявка, журнал, стирание (текст отсутствует во всех таблицах), Link не видит списка | integration | `--test app_server chatmod_requests::` | Wave 0 | ⬜ pending |
-| RCH-08 | выбор события, `custom:complete`, цвета и уровни | node gate | `node ui/scripts/check-request-statebar.mjs --selftest` | Wave 0 | ⬜ pending |
-| RCH-09 | видео в черновик заявки, Range 206 по обоим транспортам | integration | `--test app_chat request_chat_media::` | Wave 0 | ⬜ pending |
-| RCH-10 | закреп: Manager да, сотрудник 403, закрытая заявка 403 | integration | `--test app_chat request_chat_ops::pin_` | Wave 0 | ⬜ pending |
-| RCH-11 | из заявки можно, в заявку нельзя | integration | `--test app_server im_forward::` | есть, расширить | ⬜ pending |
-| RCH-12 | только доступные заявки, без удалённых и `ad_register`; `im_search` прежний | integration | `--test app_server request_chat_search::` | Wave 0 | ⬜ pending |
-| RCH-13 | черновик по заявке, нет в `im_draft_list`, стёрт всеми путями закрытия | integration | `--test app_chat request_chat_drafts::` | Wave 0 | ⬜ pending |
-| все | сигналы: `is_visible_to` × роль × событие; `ImHub` по заявке молчит | integration | `--test app_chat request_chat_ws::` | Wave 0 | ⬜ pending |
-| объединение | §11 пункты 1-9 | integration | `--test app_repairs repair_chat_merge::` | есть, переписать | ⬜ pending |
-| `Thread` | слияние событий с окном, список «Чат» не загрязняется | node gate | `node ui/scripts/check-thread-events.mjs --selftest` | Wave 0 | ⬜ pending |
+| План/задача | Req | Поведение | Тип | Команда (сокращённо) | Есть? | Status |
+|---|-----|-----------|-----|----------------------|-------|--------|
+| 01/1-2 | RCH-06 | команды `chatmod_*` принимают плоские аргументы | gate | `--test app_gates -- tauri_flat_args_gate::` | новый | ⬜ pending |
+| 02/1 | RCH-03 | V080, `user_version`, повторный запуск | integration | `--test infra_tests -- request_chat_migration:: migration_idempotency::` | новый | ⬜ pending |
+| 02/2, 09/1 | RCH-05 | курсор событий, таблица «другой стороны» | integration | `--test infra_tests -- request_chat_repo::` | новый | ⬜ pending |
+| 03/1-3, 04/1-2 | RCH-03 | перенос, инварианты, откат при порче, `chat_*` без изменений, 20k (D-32) | integration | `--test infra_tests -- request_chat_backfill:: request_chat_backfill_verify::` | новый | ⬜ pending |
+| 30/2 | RCH-03 | сбой переноса: приложение работает, `not_migrated`, следующий запуск переносит | integration | `--test app_chat -- request_chat_migration_state::` | новый | ⬜ pending |
+| 31/2 | RCH-03 | в `chat_*` пишут только два места (D-31, D-33) | gate | `--test app_gates -- legacy_chat_write_gate::` | новый | ⬜ pending |
+| 05/2, 10/2 | RCH-01 | отправка, ответ, реакция, правка, удаление, @ | integration | `--test app_chat -- request_chat_ops::` | новый | ⬜ pending |
+| 08/3 | RCH-01 | открытие, события, непрочитанное, люди, `not_migrated` | integration | `--test app_chat -- request_chat_open::` | новый | ⬜ pending |
+| 12/2 | RCH-01 | операции от системного «Администратора» | integration | `--test app_chat -- request_chat_desktop::` | новый | ⬜ pending |
+| 08/3, 12/1, 30/1 | RCH-01 | каждая команда имеет маршрут | gate | `--test app_gates -- http_route_parity::` | есть, изменить | ⬜ pending |
+| 10/2 | RCH-04 | перенесённое правит только автор; NULL-автора никто | integration | `--test app_chat -- request_chat_ops::migrated_` | новый | ⬜ pending |
+| 09/2 | RCH-05 | участвующие, «время неизвестно», системный | integration | `--test app_chat -- request_chat_reads::` | новый | ⬜ pending |
+| 17/3 | RCH-06 | список, открытие, удалённая заявка, журнал, Link без списка | integration | `--test app_server -- chatmod_requests::` | новый | ⬜ pending |
+| 18/2 | RCH-06 | после стирания текста нет ни в одной таблице (D-31) | integration | `--test app_server -- chatmod_requests_purge::` | новый | ⬜ pending |
+| 33/1-2, 34/2 | RCH-06 | экраны расследования, удалённых и журнала | node gate | `node ui/scripts/check-chat-moderation.mjs --selftest`; `node link-ui/scripts/check-link-moderation.mjs --selftest` | есть, расширить | ⬜ pending |
+| 20/3 | RCH-08 | выбор события, `custom:complete`, цвета и уровни, полнота кодов | node gate | `node ui/scripts/check-request-statebar.mjs --selftest` | новый | ⬜ pending |
+| 13/3 | RCH-09 | видео в черновик, Range 206 на двух транспортах | integration | `--test app_chat -- request_chat_media::` | новый | ⬜ pending |
+| 13/2 | RCH-01 | файл сообщения и «Вложения» (D-18, D-19) | integration | `--test app_chat -- request_chat_files::` | новый | ⬜ pending |
+| 05/2 | RCH-10 | закреп: Manager да, сотрудник 403, закрытая 403 | integration | `--test app_chat -- request_chat_ops::pin_` | новый | ⬜ pending |
+| 05/2 | RCH-11 | из заявки можно, в заявку нельзя | integration | `--test app_server -- im_forward::` | есть, расширить | ⬜ pending |
+| 16/2 | RCH-12 | только доступные, без удалённых и `ad_register`; `im_search` прежний | integration | `--test app_server -- request_chat_search:: im_search::` | новый | ⬜ pending |
+| 32/2 | RCH-12 | секция «Заявки», независимость, нет в Link | node gate | `node ui/scripts/check-request-search.mjs --selftest` | новый | ⬜ pending |
+| 10/1 | RCH-13 | черновик по заявке, нет в `im_draft_list` | integration | `--test app_chat -- request_chat_drafts::` | новый | ⬜ pending |
+| 14/2 | RCH-13 | черновики стёрты всеми путями закрытия; гейт записи статуса | integration, gate | `--test app_chat -- request_chat_lifecycle::`; `--test app_gates -- request_status_write_gate::` | новый | ⬜ pending |
+| 25/2 | RCH-13 | переход А, Б, А; черновик с другого ПК | node gate | `node ui/scripts/check-chat-drafts.mjs --selftest` | есть, расширить | ⬜ pending |
+| 07/3 | все | видимость по ролям; `ImHub` по заявке молчит | integration, gate | `--test app_chat -- request_chat_ws::`; `--test app_gates -- im_changed_gate::` | новый | ⬜ pending |
+| 15/1-2 | RCH-01, RCH-03 | объединение, в том числе до переноса (D-33) | integration | `--test infra_tests -- request_chat_merge::`; `--test app_repairs -- repair_chat_merge::` | есть, переписать | ⬜ pending |
+| 21/2 | RCH-01 | список «Чат» не загрязняется | node gate | `node ui/scripts/check-chat-open-context.mjs --selftest` | новый | ⬜ pending |
+| 22/1 | RCH-08 | слияние событий с окном ленты | node gate | `node ui/scripts/check-thread-events.mjs --selftest` | новый | ⬜ pending |
+| 22/2, 28/2 | RCH-05 | прочтение по видимости, счётчик убывает | node gate | `node ui/scripts/check-chat-read-policy.mjs --selftest`; `node ui/scripts/check-unread-store-behavior.mjs --selftest` | есть, расширить | ⬜ pending |
+| 23/1 | RCH-01 | список @: группы, предел, нет «@все» | node gate | `node ui/scripts/check-chat-mention-people.mjs --selftest` | новый | ⬜ pending |
+| 24/1-2 | RCH-04, RCH-05, RCH-11 | меню, «Информация», цели пересылки | node gate | `node ui/scripts/check-chat-menu.mjs --selftest`; `node ui/scripts/check-chat-info.mjs --selftest`; `node ui/scripts/check-chat-forward.mjs --selftest` | есть, расширить | ⬜ pending |
+| 25/1 | RCH-01 | порядок открытия и закрытия ветки | node gate | `node ui/scripts/check-thread-session.mjs --selftest` | новый | ⬜ pending |
+| 26/1 | RCH-01 | `WsEvent` -> кадр чата | node gate | `node ui/scripts/check-request-chat-frames.mjs --selftest` | новый | ⬜ pending |
+| 27/2 | RCH-01 | поводы, тексты и снятие уведомлений | node gate | `node ui/scripts/check-request-notify.mjs --selftest` | новый | ⬜ pending |
 
 ## Wave 0 Requirements
 
-- [ ] `trackly-infra/tests/request_chat_backfill.rs` + построитель старой базы через `migrations::run_up_to(conn, 79)` (Pitfall 4); строка в `suites/infra.rs`
-- [ ] `trackly-app/tests/request_chat_support/` на основе `im_support`, `chat_support`
-- [ ] новые файлы в `suites/chat.rs`, `suites/server.rs` (иначе красный `suite_wiring`)
-- [ ] расширение `stand_chat_access.rs` (или новый `#[ignore]`-стенд) для проверки в браузере
+- [ ] (план 03) `trackly-infra/tests/request_chat_backfill.rs` + построитель старой базы через `migrations::run_up_to(conn, 79)` (Pitfall 4); строка в `suites/infra.rs`
+- [ ] (план 05) `trackly-app/tests/request_chat_support/` на основе `im_support`, `chat_support`
+- [ ] (каждый план с новым тестом) новые файлы в `suites/chat.rs`, `suites/server.rs` (иначе красный `suite_wiring`)
+- [ ] (план 35) расширение `stand_chat_access.rs` (или новый `#[ignore]`-стенд) для проверки в браузере
 
 ## Manual-Only Verifications
+
+Сначала исполнитель проходит путь браузера на стенде (план 35), затем пользователь - Windows и десктоп (план 37).
 
 | Behavior | Requirement | Why Manual | Test Instructions |
 |----------|-------------|------------|-------------------|
