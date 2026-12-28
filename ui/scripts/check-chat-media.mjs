@@ -11,7 +11,9 @@
 //   [K5] просмотрщик играет аудио и видео, сбой кодека даёт текст, а не пустое окно (D-07);
 //   [K6] «Удалённые сообщения» открывают аудио и видео тем же просмотрщиком (D-08);
 //   [K7] новые объекты вложений с теми же id (реакция, правка) не перезапускают просмотр, а смена
-//        файла и пометка «потерян» действуют (WR-03).
+//        файла и пометка «потерян» действуют (WR-03);
+//   [K8] аудио ленты: по пробе одного байта отличаются обрыв связи, 404 и кодек, «Повторить»
+//        возвращает проигрыватель; в Link проба идёт по тому же адресу trackly-att (WR-04).
 // Ограничение: воспроизведение и кодеки проверяются только вживую, в WebView2 и WKWebView.
 //
 // Usage: node scripts/check-chat-media.mjs [--selftest]
@@ -25,6 +27,7 @@ const TAG = '[check-chat-media]';
 const P = '../../packages/';
 const MEDIA = `${P}attachments/src/media.ts`;
 const REJECT = `${P}attachments/src/rejectText.ts`;
+const API = `${P}attachments/src/api.ts`;
 const VIEWER = `${P}attachments/src/AttachmentViewer.svelte`;
 const BLOCK = `${P}attachments/src/AttachmentsBlock.svelte`;
 const LIMITS = `${P}chat/src/policies/attachmentLimits.ts`;
@@ -157,6 +160,61 @@ async function runCases(overrides) {
     expect('K7', /Файл не найден/.test(view.text()), 'пометка «потерян» не показана');
     await view.close();
   }
+
+  const CODEC = 4;
+  const feedOf = async () => {
+    probes.length = 0;
+    const view = await ui.open(path.join(SRC, FEED), {
+      attachments: [{ id: 7, name: 'запись.mp3', mime: 'audio/mpeg', size: MB, hasThumb: false }],
+      messageId: 1,
+      conversationId: 1,
+      ids: [7],
+      mode: 'blocks',
+    });
+    const fail = async (code) => {
+      const el = tags('audio')[0];
+      el.error = { code };
+      el.fire({ type: 'error', target: el, currentTarget: el, composedPath: () => [el] }, false);
+      await ui.settle();
+    };
+    return { ...view, fail };
+  };
+  const LOAD = /Не удалось загрузить запись/;
+  for (const [name, reply, code, want, retry] of [
+    ['нет связи', () => Promise.reject(new TypeError('нет сети')), CODEC, LOAD, true],
+    ['ответ 500', async () => ({ ok: false, status: 500 }), CODEC, LOAD, true],
+    ['ответ 404', async () => ({ ok: false, status: 404 }), CODEC, /Файл не найден/, true],
+    ['обрыв в пути', async () => ({ ok: true, status: 206 }), 2, LOAD, true],
+    ['незнакомый кодек', async () => ({ ok: true, status: 206 }), CODEC, /нужного кодека/, false],
+  ]) {
+    answer = reply;
+    const view = await feedOf();
+    const src = tags('audio')[0].getAttribute('src');
+    expect('K8', probes.length === 0, `${name}: проба до нажатия`);
+    await view.fail(code);
+    const sent = probes.length === 1 && probes[0].url === src && probes[0].range === 'bytes=0-0';
+    expect('K8', sent, `${name}: пробы ${JSON.stringify(probes)}, адрес записи ${src}`);
+    expect('K8', want.test(view.text()), `${name}: текст «${view.text()}»`);
+    const has = view.labels().includes('Повторить');
+    expect('K8', has === retry, `${name}: «Повторить» ${has ? 'есть' : 'нет'}`);
+    if (has) {
+      await view.click('Повторить');
+      expect('K8', tags('audio').length === 1, `${name}: «Повторить» не вернул проигрыватель`);
+      expect('K8', !want.test(view.text()), `${name}: после «Повторить» остался текст ошибки`);
+    }
+    await view.close();
+  }
+
+  // Link: адрес даёт схема trackly-att, проба обязана идти туда же, а не на HTTP-маршрут.
+  globalThis.window.__TAURI_INTERNALS__ = {
+    convertFileSrc: (file, scheme) => `${scheme}://localhost/${file}`,
+  };
+  answer = async () => ({ ok: false, status: 404 });
+  const link = await feedOf();
+  await link.fail(CODEC);
+  expect('K8', probes[0]?.url === 'trackly-att://localhost/7/file', `Link: ${probes[0]?.url}`);
+  await link.close();
+  delete globalThis.window.__TAURI_INTERNALS__;
   return bad;
 }
 
@@ -223,6 +281,48 @@ const MUTANTS = [
     from: 'const flaggedMissing = liveMissing;',
     to: 'const flaggedMissing = untrack(() => liveMissing);',
     expect: 'K7',
+  },
+  {
+    name: 'сбой аудио без пробы считается кодеком (WR-04)',
+    file: FEED,
+    from: 'const found = await probeAttachment(id);',
+    to: "const found: string = 'ok';",
+    expect: 'K8',
+  },
+  {
+    name: 'проба не отличает 404 (WR-04)',
+    file: API,
+    from: "    if (res.status === 404) return 'missing';\n",
+    to: '',
+    expect: 'K8',
+  },
+  {
+    name: 'проба качает файл целиком (WR-04)',
+    file: API,
+    from: "      headers: { Range: 'bytes=0-0' },\n",
+    to: '',
+    expect: 'K8',
+  },
+  {
+    name: 'проба мимо схемы Link (WR-04)',
+    file: API,
+    from: "fetch(attachmentUrl(id, 'file'), {",
+    to: 'fetch(`/api/v1/attachments/${id}/file`, {',
+    expect: 'K8',
+  },
+  {
+    name: 'обрыв в пути считается кодеком (WR-04)',
+    file: FEED,
+    from: "found === 'error' || code === globalThis.MediaError.MEDIA_ERR_NETWORK",
+    to: "found === 'error'",
+    expect: 'K8',
+  },
+  {
+    name: '«Повторить» не возвращает проигрыватель (WR-04)',
+    file: FEED,
+    from: '() => delete mute[a.id]',
+    to: '() => undefined',
+    expect: 'K8',
   },
 ];
 

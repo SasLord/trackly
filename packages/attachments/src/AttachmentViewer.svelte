@@ -10,7 +10,7 @@
   import IconZoomMode from '@trackly/kit/components/icons/IconZoomMode.svelte';
   import { formatFileSize } from '@trackly/kit/utils/formatFileSize';
   import { formatDateTimeShort } from '@trackly/kit/utils/date';
-  import { attachmentUrl, fetchAttachmentBytes } from './api';
+  import { attachmentUrl, fetchAttachmentBytes, probeAttachment } from './api';
   import { actorLabel } from './labels';
   import { CODEC_TEXT, mediaKind, pauseOthers } from './media';
   import type { AttachmentDto } from './types';
@@ -138,23 +138,8 @@
   });
 
   async function probe(id: number, token: number) {
-    try {
-      const res = await fetch(attachmentUrl(id, 'file'), {
-        credentials: 'same-origin',
-        headers: { Range: 'bytes=0-0' },
-      });
-      void res.body?.cancel().catch(() => undefined);
-      if (token !== probeToken) return;
-      if (res.status === 404) {
-        status = 'missing';
-      } else if (res.ok) {
-        status = 'ready';
-      } else {
-        status = 'error';
-      }
-    } catch {
-      if (token === probeToken) status = 'error';
-    }
+    const found = await probeAttachment(id);
+    if (token === probeToken) status = found === 'ok' ? 'ready' : found;
   }
 
   function go(target: AttachmentDto | null) {

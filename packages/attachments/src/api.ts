@@ -68,6 +68,27 @@ export class AttachmentFetchError extends Error {
   }
 }
 
+/** Файл на месте, потерян (404) или не отдаётся (нет связи, доступа, сбой сервера). */
+export type AttachmentProbe = 'ok' | 'missing' | 'error';
+
+/**
+ * Проба файла одним байтом. Проигрыватель называет нет связи, 404 и незнакомый кодек одной и той
+ * же ошибкой, различает их только статус ответа. Не бросает.
+ */
+export async function probeAttachment(id: number): Promise<AttachmentProbe> {
+  try {
+    const res = await fetch(attachmentUrl(id, 'file'), {
+      credentials: 'same-origin',
+      headers: { Range: 'bytes=0-0' },
+    });
+    void res.body?.cancel().catch(() => undefined);
+    if (res.status === 404) return 'missing';
+    return res.ok ? 'ok' : 'error';
+  } catch {
+    return 'error';
+  }
+}
+
 export async function fetchAttachmentBytes(id: number): Promise<ArrayBuffer> {
   const url = attachmentUrl(id, 'file');
   let res: globalThis.Response;

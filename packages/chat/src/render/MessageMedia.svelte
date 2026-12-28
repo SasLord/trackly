@@ -3,7 +3,7 @@
   import AttachmentTypeIcon, {
     iconKindForMime,
   } from '@trackly/attachments/AttachmentTypeIcon.svelte';
-  import { attachmentUrl } from '@trackly/attachments/api';
+  import { attachmentUrl, probeAttachment } from '@trackly/attachments/api';
   import { CODEC_TEXT, mediaKind, pauseOthers } from '@trackly/attachments/media';
   import type { AttachmentDto } from '@trackly/attachments/types';
   import { formatFileSize } from '@trackly/kit/utils/formatFileSize';
@@ -62,14 +62,20 @@
   const files = $derived(
     entries.filter((e) => e.item !== null && !isImg(e.item) && mediaKind(e.item.mime) !== 'audio'),
   );
-  let mute = $state<Record<number, string>>({});
+  // Почему запись не играет; «Повторить» есть везде, кроме незнакомого кодека.
+  let mute = $state<Record<number, { text: string; retry: boolean }>>({});
 
-  function onAudioError(e: Event, id: number) {
+  /**
+   * До нажатия запись не качается, поэтому обрыв связи, 404 и незнакомый кодек приходят одним
+   * кодом «источник не поддерживается». Различает их проба, как в просмотрщике.
+   */
+  async function onAudioError(e: Event, id: number) {
     const code = (e.currentTarget as globalThis.HTMLMediaElement).error?.code;
-    mute[id] =
-      code === globalThis.MediaError.MEDIA_ERR_NETWORK
-        ? 'Не удалось загрузить запись.'
-        : CODEC_TEXT;
+    const found = await probeAttachment(id);
+    if (found === 'missing') mute[id] = { text: 'Файл не найден.', retry: true };
+    else if (found === 'error' || code === globalThis.MediaError.MEDIA_ERR_NETWORK)
+      mute[id] = { text: 'Не удалось загрузить запись.', retry: true };
+    else mute[id] = { text: CODEC_TEXT, retry: false };
   }
   const lost = $derived(entries.filter((e) => e.item === null));
 
@@ -118,13 +124,17 @@
   {/if}
   {#each audios as e (e.id)}
     {@const a = e.item as ImMessageAttachment}
+    {@const why = mute[a.id]}
     <div class="audio">
       <button type="button" class="aud-name" title={a.name} onclick={() => (viewerId = a.id)}>
         <span class="nm">{a.name}</span>
         <span class="sub">{formatFileSize(a.size)}</span>
       </button>
-      {#if mute[a.id]}
-        <p class="sub note" role="alert">{mute[a.id]}</p>
+      {#if why}
+        <p class="sub note" role="alert">{why.text}</p>
+        {#if why.retry}
+          <button type="button" class="retry" onclick={() => delete mute[a.id]}>Повторить</button>
+        {/if}
       {:else}
         <audio
           src={attachmentUrl(a.id, 'file')}
@@ -255,6 +265,19 @@
 
   .note {
     margin: 0;
+  }
+
+  .retry {
+    align-self: flex-start;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--lk-accent-text);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    text-decoration: underline;
+    cursor: pointer;
   }
 
   .ico {
