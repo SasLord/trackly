@@ -484,7 +484,8 @@
   $effect(() =>
     attachPhotoIntake({
       target: window,
-      dialog: () => rootEl?.closest<HTMLElement>('[role="dialog"]') ?? rootEl,
+      // У Modal из kit role="dialog" стоит на подложке, само окно помечено отдельно.
+      dialog: () => rootEl?.closest<HTMLElement>('[data-modal-window], [role="dialog"]') ?? rootEl,
       enabled: () => phase !== 'saving',
       onfile: (file, extra) => onfile(file, extra),
       ondrag: (now) => (over = now),

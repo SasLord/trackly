@@ -188,6 +188,9 @@
       // panel, Dropdown, autocomplete — they all `preventDefault()`) closes
       // only that control, never the whole dialog with its unsaved form.
       if (e.defaultPrevented) return;
+      // Окно, открытое в ответ на onClose (вопрос «Закрыть без сохранения?»), успевает стать
+      // верхним до конца этого же события: без отметки оно закрылось бы тем же нажатием.
+      e.preventDefault();
       onClose();
       return;
     }
@@ -236,7 +239,7 @@
     aria-labelledby={titleId}
     tabindex="-1"
   >
-    <div class="modal-container modal-{size}" bind:this={dialogEl} tabindex="-1">
+    <div class="modal-container modal-{size}" bind:this={dialogEl} tabindex="-1" data-modal-window>
       <header class="modal-header">
         <div class="modal-title-group">
           <h2 id={titleId} class="modal-title">{title}</h2>

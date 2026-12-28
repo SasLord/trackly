@@ -18,7 +18,9 @@
 //        (сброс, перенесённый в другое правило, тоже [M2]);
 //   [M3] в разметке `class="modal-backdrop"` не содержит `class="modal-container`
 //        (корень перестал быть обёрткой над контейнером);
-//   [M4] корень Modal не гасит всплытие click/dblclick/contextmenu (41.1 WR-03/04).
+//   [M4] корень Modal не гасит всплытие click/dblclick/contextmenu (41.1 WR-03/04);
+//   [M5] Escape, закрывающий окно, не помечен preventDefault: окно, открытое в ответ
+//        (вопрос о несохранённом), закрылось бы тем же нажатием (55.3).
 //
 // Self-test (`--selftest`): мутанты РЕАЛЬНОГО Modal.svelte (якорь каждого встречается
 // ровно один раз, иначе replace молча отключил бы соседний фрагмент); у каждого
@@ -145,6 +147,9 @@ export function checkModalSource(source) {
   if (!/function stopEvent\([^)]*\)\s*\{\s*e\.stopPropagation\(\);/.test(text)) {
     v.push({ code: 'M4', msg: 'stopEvent не вызывает e.stopPropagation()' });
   }
+  if (!/if \(e\.defaultPrevented\) return;\s*e\.preventDefault\(\);\s*onClose\(\);/.test(text)) {
+    v.push({ code: 'M5', msg: 'Escape закрывает окно без e.preventDefault()' });
+  }
   return v;
 }
 
@@ -247,6 +252,12 @@ const MUTANTS = [
     apply: (s) =>
       mutate(s, 'class="modal-container modal-{size}"', 'class="modal-box modal-{size}"', 'M3'),
     expect: 'M3',
+  },
+  {
+    name: 'Escape без отметки',
+    apply: (s) =>
+      mutate(s, '      e.preventDefault();\n      onClose();', '      onClose();', 'M5'),
+    expect: 'M5',
   },
 ];
 

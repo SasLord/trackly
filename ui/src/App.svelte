@@ -14,6 +14,8 @@
   import { resetUserScoped } from '@trackly/kit/stores/userScoped.svelte';
   import { setAvatarSource } from '@trackly/link-design/avatarSource';
   import { avatarOf, startAvatars } from '@trackly/chat/stores/avatars.svelte';
+  import ProfileModal from './features/profile/ProfileModal.svelte';
+  import { watchServerLink } from './features/profile/profileState.svelte';
   import { clearToasts } from '@trackly/kit/stores/toast.svelte';
   import type { UserRole } from '$lib/stores/auth.svelte';
   import type { AuthStatusDto } from './bindings';
@@ -106,6 +108,10 @@
     if (!signedIn) return;
     return untrack(() => startAvatars());
   });
+  $effect(() => {
+    if (!signedIn) return;
+    return untrack(() => watchServerLink());
+  });
 
   onMount(async () => {
     try {
@@ -144,6 +150,7 @@
     <Router {routes} />
   </Layout>
 {/if}
+<ProfileModal />
 <ToastHost />
 
 <style lang="scss">

@@ -2,6 +2,12 @@
 
 export type UserRole = 'admin' | 'manager' | 'employee';
 
+export const ROLE_LABELS: Record<UserRole, string> = {
+  admin: 'Администратор',
+  manager: 'Специалист',
+  employee: 'Сотрудник',
+};
+
 export interface CurrentUser {
   id: number;
   login: string;
