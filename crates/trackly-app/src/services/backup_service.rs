@@ -22,6 +22,19 @@ use trackly_infra::repos::avatars_sqlite::SqliteAvatarRepository;
 use super::avatar_store::{add_avatars, mirror_avatars};
 use crate::dto::reports::BackupConfigPatch;
 
+/// Имя задачи копии в `scheduled_tasks`.
+pub(crate) const BACKUP_TASK: &str = "db_backup";
+
+/// Имя файла копии: `trackly-backup-<unix-время>.db`.
+const COPY_PREFIX: &str = "trackly-backup-";
+/// Копия, которая ещё пишется; готовая переименовывается в `.db`.
+const PARTIAL_SUFFIX: &str = ".db.tmp";
+
+const DAILY_SECS: i64 = 86_400;
+const WEEKLY_SECS: i64 = 604_800;
+/// Повтор после неудачной копии.
+const RETRY_SECS: i64 = 3_600;
+
 /// Результат успешного ручного бэкапа.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct BackupResult {
@@ -49,6 +62,8 @@ pub struct BackupService {
     pub attachments_dir: Option<PathBuf>,
     /// Каталог фото пользователей (`avatars/`); `None` — фото не копируются.
     pub avatars_dir: Option<PathBuf>,
+    /// Копии идут по одной: ручная и плановая пишут в одни каталоги.
+    run_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl BackupService {
@@ -65,6 +80,7 @@ impl BackupService {
             db_path,
             attachments_dir: None,
             avatars_dir: None,
+            run_lock: Arc::default(),
         }
     }
 
@@ -97,11 +113,13 @@ impl BackupService {
 
     /// Запускает ручной бэкап в `dest_folder`.
     ///
-    /// Имя файла: `trackly-backup-{unix_timestamp}.db`.
+    /// Имя файла: `trackly-backup-{unix_timestamp}.db`. До готовности копия лежит под
+    /// временным именем, поэтому оборванная не вытесняет годные по сроку хранения.
     /// После создания запускает `PRAGMA integrity_check` на копии.
     /// Применяет retention-политику (удаляет самые старые копии, оставляет ≤ retention).
     pub async fn run_backup(&self, dest_folder: &str) -> Result<BackupResult, AppError> {
         Self::reject_unc(dest_folder)?;
+        let run_guard = self.run_lock.clone().lock_owned().await;
 
         let timestamp = self.clock.unix_seconds();
         let dest_folder_owned = dest_folder.to_string();
@@ -114,6 +132,7 @@ impl BackupService {
         let retention = config.retention;
 
         tokio::task::spawn_blocking(move || -> Result<BackupResult, AppError> {
+            let _run_guard = run_guard;
             // Создаём папку если не существует
             std::fs::create_dir_all(&dest_folder_owned).map_err(|e| AppError::Validation {
                 field: "backup_folder".to_string(),
@@ -139,12 +158,22 @@ impl BackupService {
                 });
             }
 
-            let filename = format!("trackly-backup-{timestamp}.db");
-            let dest_path = canonical_folder.join(&filename);
+            let dest_path = canonical_folder.join(format!("{COPY_PREFIX}{timestamp}.db"));
+            let partial_path =
+                canonical_folder.join(format!("{COPY_PREFIX}{timestamp}{PARTIAL_SUFFIX}"));
             let dest_path_str = dest_path.to_string_lossy().to_string();
 
             // Backup через rusqlite::backup::Backup (NOT fs::copy — clippy ban)
-            run_rusqlite_backup(&readers, &dest_path)?;
+            remove_partial_copies(&canonical_folder);
+            let written = run_rusqlite_backup(&readers, &partial_path).and_then(|()| {
+                std::fs::rename(&partial_path, &dest_path).map_err(|e| AppError::Internal {
+                    source_chain: format!("backup rename {}: {e}", dest_path.display()),
+                })
+            });
+            if let Err(e) = written {
+                remove_partial_copies(&canonical_folder);
+                return Err(e);
+            }
 
             // Вложения: общий каталог рядом с копиями БД, best-effort (D-22)
             if let Some(src) = attachments_src.as_deref() {
@@ -281,7 +310,8 @@ impl BackupService {
         })?
     }
 
-    /// Сохраняет конфигурацию бэкапа в `app_settings`.
+    /// Сохраняет конфигурацию бэкапа в `app_settings` и той же транзакцией назначает
+    /// или снимает следующую копию по расписанию.
     pub async fn set_config(
         &self,
         caller: &Identity,
@@ -297,6 +327,7 @@ impl BackupService {
         self.writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
+                let old_schedule = read_setting(&tx, "backup_schedule")?;
                 if let Some(folder) = patch.backup_folder {
                     upsert_setting(&tx, "backup_folder", &folder, now)?;
                 }
@@ -306,10 +337,76 @@ impl BackupService {
                 if let Some(retention) = patch.retention {
                     upsert_setting(&tx, "backup_retention", &retention.to_string(), now)?;
                 }
+                // Форма шлёт расписание вместе со сроком хранения: без смены расписания
+                // назначенный запуск не отодвигается.
+                let reschedule = read_setting(&tx, "backup_schedule")? != old_schedule;
+                sync_next_backup(&tx, now, reschedule)?;
                 tx.commit().map_err(map_rusqlite)
             })
             .await
     }
+}
+
+fn schedule_interval(schedule: &str) -> Option<i64> {
+    match schedule {
+        "daily" => Some(DAILY_SECS),
+        "weekly" => Some(WEEKLY_SECS),
+        _ => None,
+    }
+}
+
+/// Папка и интервал копии по расписанию; `None` — расписание выключено или папка не
+/// выбрана.
+pub(crate) fn active_schedule(conn: &Connection) -> Result<Option<(String, i64)>, AppError> {
+    let folder = read_setting(conn, "backup_folder")?.filter(|f| !f.trim().is_empty());
+    let interval =
+        read_setting(conn, "backup_schedule")?.and_then(|schedule| schedule_interval(&schedule));
+    Ok(folder.zip(interval))
+}
+
+/// Приводит время следующей копии к настройкам: выключена — `NULL`, включена — через
+/// интервал от `now`. Уже назначенное время меняется только при `reschedule`.
+pub(crate) fn sync_next_backup(
+    conn: &Connection,
+    now: i64,
+    reschedule: bool,
+) -> Result<(), AppError> {
+    let next = active_schedule(conn)?.map(|(_, interval)| now + interval);
+    conn.execute(
+        "UPDATE scheduled_tasks SET next_run_at_utc = ?1 \
+         WHERE name = ?2 AND (?1 IS NULL OR ?3 OR next_run_at_utc IS NULL)",
+        rusqlite::params![next, BACKUP_TASK, reschedule],
+    )
+    .map(|_| ())
+    .map_err(map_rusqlite)
+}
+
+/// Записывает итог плановой копии. Настройки читаются заново: расписание могли сменить
+/// или выключить, пока копия шла. После сбоя — повтор через [`RETRY_SECS`] от `finished`,
+/// после удачи — через интервал от `started`.
+pub(crate) fn finish_scheduled_backup(
+    conn: &Connection,
+    succeeded: bool,
+    started: i64,
+    finished: i64,
+) -> Result<(), AppError> {
+    let next = active_schedule(conn)?.map(|(_, interval)| {
+        if succeeded {
+            started + interval
+        } else {
+            finished + RETRY_SECS
+        }
+    });
+    conn.execute(
+        "UPDATE scheduled_tasks SET status = ?1, next_run_at_utc = ?2 WHERE name = ?3",
+        rusqlite::params![
+            if succeeded { "succeeded" } else { "failed" },
+            next,
+            BACKUP_TASK
+        ],
+    )
+    .map(|_| ())
+    .map_err(map_rusqlite)
 }
 
 /// Внутренняя функция: выполняет rusqlite::backup::Backup + integrity_check.
@@ -426,6 +523,33 @@ fn copy_attachments_incremental(src: &Path, dest: &Path) -> std::io::Result<usiz
     Ok(copied)
 }
 
+/// Имя, которое даёт копиям `run_backup`: `trackly-backup-<цифры><suffix>`. Прочие
+/// файлы папки, даже с похожим именем, приложению не принадлежат.
+fn is_own_copy(name: &str, suffix: &str) -> bool {
+    name.strip_prefix(COPY_PREFIX)
+        .and_then(|rest| rest.strip_suffix(suffix))
+        .is_some_and(|ts| !ts.is_empty() && ts.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Убирает недописанные копии (сбой или выход посреди копии) вместе с журналами SQLite.
+/// Вызывается под `run_lock`, поэтому чужую идущую копию не заденет.
+fn remove_partial_copies(folder: &Path) {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let own = ["", "-journal", "-wal", "-shm"]
+            .iter()
+            .any(|tail| is_own_copy(&name, &format!("{PARTIAL_SUFFIX}{tail}")));
+        if own {
+            if let Err(e) = std::fs::remove_file(entry.path()) {
+                tracing::warn!("backup: недописанная копия {name} не удалена: {e}");
+            }
+        }
+    }
+}
+
 /// Удаляет старые файлы бэкапа, оставляя не более `retention` штук.
 fn apply_retention(folder: &Path, retention: i64) -> Result<(), AppError> {
     let retention = retention.max(1) as usize;
@@ -438,10 +562,13 @@ fn apply_retention(folder: &Path, retention: i64) -> Result<(), AppError> {
             let entry = entry.ok()?;
             let name = entry.file_name();
             let name_str = name.to_string_lossy();
-            if !name_str.starts_with("trackly-backup-") || !name_str.ends_with(".db") {
+            if !is_own_copy(&name_str, ".db") {
                 return None;
             }
             let metadata = entry.metadata().ok()?;
+            if !metadata.is_file() {
+                return None;
+            }
             let modified = metadata.modified().ok()?;
             Some((modified, entry.path()))
         })

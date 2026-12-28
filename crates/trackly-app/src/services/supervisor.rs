@@ -22,14 +22,15 @@ use trackly_core::error::AppError;
 use trackly_infra::error_conversions::map_rusqlite;
 
 use crate::context::AppCtx;
+use crate::services::backup_service::{
+    active_schedule, finish_scheduled_backup, sync_next_backup, BackupResult,
+};
 
 /// Длительность тика планировщика.
 const TICK_INTERVAL: Duration = Duration::from_secs(60);
 
 /// 24 часа в секундах — интервал для daily задач.
 const DAILY_SECS: i64 = 86_400;
-/// Неделя в секундах — интервал для weekly задач.
-const WEEKLY_SECS: i64 = 604_800;
 /// 30 дней в секундах — возраст лог-файлов для удаления.
 const LOG_RETENTION_SECS: u64 = 30 * 24 * 3600;
 
@@ -162,91 +163,54 @@ async fn dispatch_task(ctx: &AppCtx, task_name: &str, now: i64) {
     }
 }
 
-/// Задача db_backup: читает backup_folder из payload_json или app_settings,
-/// запускает `BackupService::run_backup`.
-async fn run_db_backup(ctx: &AppCtx, now: i64) {
-    // Читаем payload_json (там может быть backup_folder и retention)
-    let readers = ctx.readers.clone();
-    let payload_opt: Option<String> = match tokio::task::spawn_blocking(move || {
-        let conn = readers.acquire();
-        let result: rusqlite::Result<Option<String>> = conn.query_row(
-            "SELECT payload_json FROM scheduled_tasks WHERE name = 'db_backup'",
-            [],
-            |r| r.get(0),
-        );
-        result.map_err(map_rusqlite)
-    })
-    .await
-    {
-        Ok(Ok(p)) => p,
-        Ok(Err(e)) => {
-            tracing::error!("db_backup: read payload_json error: {e}");
-            mark_task_status(ctx, "db_backup", "failed", None).await;
-            return;
-        }
-        Err(e) => {
-            tracing::error!("db_backup: spawn_blocking error: {e}");
-            mark_task_status(ctx, "db_backup", "failed", None).await;
-            return;
-        }
-    };
-
-    // Получаем backup_folder из конфига
-    // Общий сервис, а не свой: у него заданы каталоги вложений и аватарок.
-    let backup_svc = ctx.backup.clone();
-
-    let config = match backup_svc.get_config().await {
-        Ok(c) => c,
-        Err(e) => {
-            tracing::error!("db_backup: get_config error: {e}");
-            mark_task_status(ctx, "db_backup", "failed", None).await;
-            return;
-        }
-    };
-
-    // Проверяем payload_json — может переопределять backup_folder
-    let backup_folder = if let Some(payload) = payload_opt {
-        let parsed: serde_json::Value = serde_json::from_str(&payload).unwrap_or_default();
-        parsed
-            .get("backup_folder")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string())
-            .or(config.backup_folder)
-    } else {
-        config.backup_folder
-    };
-
-    let Some(folder) = backup_folder else {
-        tracing::warn!("db_backup: no backup_folder configured — task skipped");
-        // Не считаем это ошибкой, просто нет конфига
-        mark_task_status(ctx, "db_backup", "idle", None).await;
-        return;
-    };
-
-    match backup_svc.run_backup(&folder).await {
-        Ok(result) => {
+/// Задача db_backup: копия в папку из настроек, затем одна запись итога со следующим
+/// запуском.
+async fn run_db_backup(ctx: &AppCtx, started: i64) {
+    let succeeded = match scheduled_backup(ctx).await {
+        Ok(Some(result)) => {
             tracing::info!(
                 "db_backup: backup created at {} (ts={})",
                 result.file_path,
                 result.timestamp_utc
             );
-            // Следующий запуск: +24 часа (daily по умолчанию)
-            let schedule = backup_svc
-                .get_config()
-                .await
-                .map(|c| c.schedule)
-                .unwrap_or_else(|_| "daily".to_string());
-            let next_interval = match schedule.as_str() {
-                "weekly" => WEEKLY_SECS,
-                _ => DAILY_SECS, // daily / disabled / cron — default daily
-            };
-            let next_run = now + next_interval;
-            mark_task_status(ctx, "db_backup", "succeeded", Some(next_run)).await;
+            true
+        }
+        Ok(None) => {
+            tracing::info!("db_backup: расписание выключено или папка не выбрана");
+            true
         }
         Err(e) => {
             tracing::error!("db_backup: backup failed: {e}");
-            mark_task_status(ctx, "db_backup", "failed", None).await;
+            false
         }
+    };
+
+    let finished = ctx.clock.unix_seconds();
+    if let Err(e) = ctx
+        .writer
+        .execute(move |conn| {
+            let tx = conn.transaction().map_err(map_rusqlite)?;
+            finish_scheduled_backup(&tx, succeeded, started, finished)?;
+            tx.commit().map_err(map_rusqlite)
+        })
+        .await
+    {
+        tracing::error!("db_backup: итог не записан: {e}");
+    }
+}
+
+/// `None` — копия больше не нужна: расписание выключили после захвата задачи.
+async fn scheduled_backup(ctx: &AppCtx) -> Result<Option<BackupResult>, AppError> {
+    let readers = ctx.readers.clone();
+    let active = tokio::task::spawn_blocking(move || active_schedule(&readers.acquire()))
+        .await
+        .map_err(|e| AppError::Internal {
+            source_chain: format!("spawn_blocking scheduled_backup: {e}"),
+        })??;
+    match active {
+        // Общий сервис, а не свой: у него заданы каталоги вложений и аватарок.
+        Some((folder, _)) => ctx.backup.run_backup(&folder).await.map(Some),
+        None => Ok(None),
     }
 }
 
@@ -345,7 +309,9 @@ async fn mark_task_status(ctx: &AppCtx, task_name: &str, status: &str, next_run:
     }
 }
 
-/// Seed строк задач при старте AppCtx (INSERT OR IGNORE).
+/// Seed строк задач при старте AppCtx (INSERT OR IGNORE). Заодно снимает `running`,
+/// оставшийся от прерванного запуска (он есть и в каждой плановой копии БД), и
+/// назначает копию, если расписание выбрано, а время пусто.
 /// Вызывается из `context.rs` после прогона миграций.
 pub async fn seed_supervisor_tasks(
     writer: &Arc<trackly_infra::db::writer_worker::WriterHandle>,
@@ -369,6 +335,14 @@ pub async fn seed_supervisor_tasks(
                 params![now],
             )
             .map_err(map_rusqlite)?;
+
+            // Планировщик ещё не запущен: выполняющихся задач нет.
+            tx.execute(
+                "UPDATE scheduled_tasks SET status = 'idle' WHERE status = 'running'",
+                [],
+            )
+            .map_err(map_rusqlite)?;
+            sync_next_backup(&tx, now, false)?;
 
             tx.commit().map_err(map_rusqlite)?;
             Ok(())

@@ -640,7 +640,6 @@ const MULTI_WRITES: &[MultiWrite] = &[
     multi("services/printer_service.rs", "run_poll_task", Independent, 3, true, "бесконечный цикл фоновой задачи: опрос, чистка истории и опрос по запросу"),
     multi("services/request_service.rs", "transition", Exclusive, 2, false, "reject_ad_register выходит ранним return, обычный переход идёт одной транзакцией"),
     multi("services/supervisor.rs", "dispatch_task", Exclusive, 3, false, "ветки match по имени задачи: выполняется ровно одна ветка"),
-    multi("services/supervisor.rs", "run_db_backup", Exclusive, 6, false, "mark_task_status стоит в разных ранних выходах: за прогон выполняется один"),
     multi("services/supervisor.rs", "run_log_retention", Exclusive, 3, false, "ветки match по результату очистки: выполняется ровно одна отметка статуса"),
     multi("services/supervisor.rs", "run_supervisor", Independent, 2, true, "цикл планировщика: тик задач и закрытие просроченных режимов не связаны"),
     multi("services/supervisor.rs", "tick", Independent, 2, true, "автомат задачи: захват, долгая работа и отметка статуса — отдельные шаги (D-13)"),

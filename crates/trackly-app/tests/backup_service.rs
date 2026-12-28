@@ -13,9 +13,10 @@ mod avatar_support;
 use std::sync::Arc;
 use std::time::Duration;
 
+use trackly_app::context::AppCtx;
 use trackly_app::dto::reports::BackupConfigPatch;
 use trackly_app::services::avatar_store::AvatarStore;
-use trackly_app::services::supervisor::run_supervisor;
+use trackly_app::services::supervisor::{run_supervisor, seed_supervisor_tasks};
 use trackly_app::services::BackupService;
 use trackly_core::auth::{Identity, Role};
 use trackly_core::primitives::clock::Clock;
@@ -457,27 +458,13 @@ async fn backup_survives_an_avatar_failure() {
 /// Копия по расписанию забирает фото и вложения так же, как ручная.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn scheduled_backup_copies_avatars_and_attachments() {
-    let (ctx, dir) = avatar_support::make_test_ctx().await;
+    let (mut ctx, dir) = avatar_support::make_test_ctx().await;
     let key = "b".repeat(32);
     ctx.avatars.store().write(&key, b"1", b"2", b"3").unwrap();
     put_blob(&dir.path().join("attachments"), &h('a'), b"one");
     let bdir = dir.path().join("bk");
-    ctx.backup
-        .set_config(
-            &admin_caller(),
-            BackupConfigPatch {
-                backup_folder: Some(bdir.to_str().unwrap().to_string()),
-                schedule: Some("daily".to_string()),
-                retention: None,
-            },
-        )
-        .await
-        .unwrap();
-    avatar_support::sql(
-        &ctx,
-        "UPDATE scheduled_tasks SET next_run_at_utc = 1 WHERE name = 'db_backup'",
-    )
-    .await;
+    configure(&ctx, Some(bdir.to_str().unwrap()), Some("daily"), None).await;
+    advance_clock(&mut ctx, DAY + 60);
 
     let supervisor = tokio::spawn(run_supervisor(ctx.clone()));
     // Фото копируются последними: их набор означает, что вложения уже на месте.
@@ -492,4 +479,209 @@ async fn scheduled_backup_copies_avatars_and_attachments() {
     assert!(bdir.join("attachments/aa").join(h('a')).is_file());
     ctx.shutdown.cancel();
     let _ = supervisor.await;
+}
+
+const DAY: i64 = 86_400;
+const WEEK: i64 = 7 * DAY;
+const HOUR: i64 = 3_600;
+
+/// Системные часы со сдвигом вперёд.
+struct ShiftedClock(i64);
+
+impl Clock for ShiftedClock {
+    fn now(&self) -> time::OffsetDateTime {
+        SystemClock.now() + time::Duration::seconds(self.0)
+    }
+}
+
+/// Сдвигает часы планировщика; настройки сохраняются по обычным.
+fn advance_clock(ctx: &mut AppCtx, secs: i64) {
+    ctx.clock = Arc::new(ShiftedClock(secs));
+}
+
+async fn configure(
+    ctx: &AppCtx,
+    folder: Option<&str>,
+    schedule: Option<&str>,
+    retention: Option<i64>,
+) {
+    ctx.backup
+        .set_config(
+            &admin_caller(),
+            BackupConfigPatch {
+                backup_folder: folder.map(str::to_string),
+                schedule: schedule.map(str::to_string),
+                retention,
+            },
+        )
+        .await
+        .expect("set_config");
+}
+
+fn backup_task(ctx: &AppCtx) -> (String, Option<i64>) {
+    ctx.readers
+        .acquire()
+        .query_row(
+            "SELECT status, next_run_at_utc FROM scheduled_tasks WHERE name = 'db_backup'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .expect("db_backup")
+}
+
+/// Следующий запуск назначен через `secs` от `from` (допуск — минута).
+fn assert_next(ctx: &AppCtx, from: i64, secs: i64) {
+    let next = backup_task(ctx).1.expect("следующий запуск не назначен");
+    let delay = next - from;
+    assert!((secs..secs + 60).contains(&delay), "{delay} вместо {secs}");
+}
+
+/// Запускает планировщик и ждёт, пока `db_backup` получит статус `status`.
+async fn supervise_until(ctx: &AppCtx, status: &str) {
+    let supervisor = tokio::spawn(run_supervisor(ctx.clone()));
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while backup_task(ctx).0 != status {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("нет статуса {status}: {:?}", backup_task(ctx)));
+    ctx.shutdown.cancel();
+    let _ = supervisor.await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn set_config_schedules_the_next_backup() {
+    let (ctx, dir) = avatar_support::make_test_ctx().await;
+    let bdir = dir.path().join("bk");
+    let folder = bdir.to_str().unwrap();
+    let now = SystemClock.unix_seconds();
+
+    // Форма сохраняет папку и расписание отдельными запросами, в любом порядке.
+    configure(&ctx, None, Some("daily"), Some(7)).await;
+    assert_eq!(backup_task(&ctx).1, None, "папки ещё нет");
+    configure(&ctx, Some(folder), None, None).await;
+    assert_next(&ctx, now, DAY);
+    configure(&ctx, None, Some("weekly"), None).await;
+    assert_next(&ctx, now, WEEK);
+
+    configure(&ctx, Some("  "), None, None).await;
+    assert_eq!(backup_task(&ctx).1, None, "папка пуста");
+    configure(&ctx, Some(folder), None, None).await;
+    assert_next(&ctx, now, WEEK);
+    configure(&ctx, None, Some("disabled"), None).await;
+    assert_eq!(backup_task(&ctx).1, None, "расписание выключено");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn saving_the_same_schedule_keeps_the_planned_backup() {
+    let (ctx, dir) = avatar_support::make_test_ctx().await;
+    let bdir = dir.path().join("bk");
+    configure(&ctx, Some(bdir.to_str().unwrap()), Some("daily"), Some(7)).await;
+    avatar_support::sql(
+        &ctx,
+        "UPDATE scheduled_tasks SET next_run_at_utc = 5 WHERE name = 'db_backup'",
+    )
+    .await;
+
+    configure(&ctx, None, Some("daily"), Some(3)).await;
+    assert_eq!(backup_task(&ctx).1, Some(5));
+    configure(&ctx, None, Some("weekly"), Some(3)).await;
+    assert_next(&ctx, SystemClock.unix_seconds() - 1, WEEK);
+}
+
+/// Базы прежних версий: расписание выбрано, время пусто.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn startup_schedules_a_backup_chosen_before_the_fix() {
+    let (ctx, dir) = avatar_support::make_test_ctx().await;
+    let bdir = dir.path().join("bk");
+    configure(&ctx, Some(bdir.to_str().unwrap()), Some("weekly"), None).await;
+    avatar_support::sql(&ctx, "UPDATE scheduled_tasks SET next_run_at_utc = NULL").await;
+
+    seed_supervisor_tasks(&ctx.writer, 1_000).await.unwrap();
+    assert_eq!(backup_task(&ctx).1, Some(1_000 + WEEK));
+    // Следующие запуски приложения назначенное время не отодвигают.
+    seed_supervisor_tasks(&ctx.writer, 2_000).await.unwrap();
+    assert_eq!(backup_task(&ctx).1, Some(1_000 + WEEK));
+}
+
+/// Выход посреди копии: после запуска она выполняется, а не ждёт вечно.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn startup_resumes_a_backup_interrupted_by_exit() {
+    let (ctx, dir) = avatar_support::make_test_ctx().await;
+    let bdir = dir.path().join("bk");
+    configure(&ctx, Some(bdir.to_str().unwrap()), Some("daily"), None).await;
+    avatar_support::sql(
+        &ctx,
+        "UPDATE scheduled_tasks SET status = 'running', next_run_at_utc = 5 \
+         WHERE name = 'db_backup'",
+    )
+    .await;
+
+    let now = SystemClock.unix_seconds();
+    seed_supervisor_tasks(&ctx.writer, now).await.unwrap();
+    assert_eq!(backup_task(&ctx), ("idle".to_string(), Some(5)));
+    supervise_until(&ctx, "succeeded").await;
+    assert_next(&ctx, now, DAY);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn failed_backup_is_retried() {
+    let (mut ctx, dir) = avatar_support::make_test_ctx().await;
+    // На месте папки лежит файл: копия невозможна.
+    let bdir = dir.path().join("bk");
+    std::fs::write(&bdir, b"x").unwrap();
+    configure(&ctx, Some(bdir.to_str().unwrap()), Some("weekly"), None).await;
+    advance_clock(&mut ctx, WEEK + 60);
+    let now = ctx.clock.unix_seconds();
+    supervise_until(&ctx, "failed").await;
+    assert_next(&ctx, now, HOUR);
+
+    // Папка снова доступна: повтор проходит, расписание прежнее.
+    std::fs::remove_file(&bdir).unwrap();
+    ctx.shutdown = Default::default();
+    advance_clock(&mut ctx, WEEK + 2 * HOUR);
+    let now = ctx.clock.unix_seconds();
+    supervise_until(&ctx, "succeeded").await;
+    assert_next(&ctx, now, WEEK);
+}
+
+/// Срок хранения считает и удаляет только готовые копии самого приложения.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn retention_touches_only_own_copies() {
+    let (svc, dir) = make_backup_service();
+    let bdir = dir.path().join("bk");
+    std::fs::create_dir_all(bdir.join("trackly-backup-7.db")).unwrap();
+    let foreign = [
+        "trackly-backup-.db",
+        "trackly-backup-before-update.db",
+        "trackly-backup-5.db.bak",
+        "trackly.db",
+    ];
+    for name in foreign {
+        std::fs::write(bdir.join(name), b"x").unwrap();
+    }
+    std::fs::write(bdir.join("trackly-backup-1.db"), b"x").unwrap();
+    // Остаток копии, оборванной выходом.
+    std::fs::write(bdir.join("trackly-backup-2.db.tmp"), b"x").unwrap();
+    std::fs::write(bdir.join("trackly-backup-2.db.tmp-journal"), b"x").unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    svc.set_config(
+        &admin_caller(),
+        BackupConfigPatch {
+            backup_folder: None,
+            schedule: None,
+            retention: Some(1),
+        },
+    )
+    .await
+    .unwrap();
+
+    let done = svc.run_backup(bdir.to_str().unwrap()).await.unwrap();
+    let made = std::path::Path::new(&done.file_path).file_name().unwrap();
+    let mut expected: Vec<String> = foreign.iter().map(|n| n.to_string()).collect();
+    expected.push("trackly-backup-7.db".to_string());
+    expected.push(made.to_str().unwrap().to_string());
+    expected.sort();
+    assert_eq!(names(&bdir), expected);
 }
