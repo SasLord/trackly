@@ -2,8 +2,8 @@
 gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
-status: ready_to_plan
-last_updated: "2026-12-28T14:40:18.891Z"
+status: planning
+last_updated: "2026-12-28T14:57:17.923Z"
 last_activity: 2026-12-28 -- фаза 55.4 закрыта
 progress:
   total_phases: 15
@@ -11,7 +11,6 @@ progress:
   total_plans: 89
   completed_plans: 89
   percent: 47
-stopped_at: Phase 56 context gathered — ready to plan
 ---
 
 # Project State
@@ -1865,9 +1864,9 @@ Nyquist-покрытия; тройное дублирование предика
 
 ## Session Continuity
 
-Last session: 2026-12-28T14:40:18.880Z
-Stopped at: Phase 56 context gathered
-Resume file: .planning/phases/56-request-chat-im/56-CONTEXT.md
+Last session: 2026-12-28T14:57:17.911Z
+Stopped at: Phase 56 UI-SPEC approved
+Resume file: .planning/phases/56-request-chat-im/56-UI-SPEC.md
 
 None
 
