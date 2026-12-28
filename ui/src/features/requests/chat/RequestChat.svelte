@@ -8,9 +8,8 @@
   import { onWsEvent, onWsResync } from '@trackly/transport/ws';
   import { parseAppError } from '@trackly/transport/errors';
   import { pushToast } from '@trackly/kit/stores/toast.svelte';
-  import { saveFile } from '@trackly/kit/utils/saveFile';
   import AttachmentViewer from '@trackly/attachments/AttachmentViewer.svelte';
-  import { attachments, fetchAttachmentBytes } from '@trackly/attachments/api';
+  import { attachments, downloadAttachment } from '@trackly/attachments/api';
   import type { AttachmentDto, ChatFeedDto, ChatItemDto, ChatMessageDto } from '../../../bindings';
   import ChatAttachmentEvent from './ChatAttachmentEvent.svelte';
   import ChatComposer from './ChatComposer.svelte';
@@ -415,8 +414,7 @@
 
   async function download(a: AttachmentDto) {
     try {
-      const buf = await fetchAttachmentBytes(a.id);
-      await saveFile(new Uint8Array(buf), a.originalName, a.mime);
+      await downloadAttachment(a);
     } catch {
       pushToast('error', 'Не удалось скачать файл. Попробуйте ещё раз.');
     }

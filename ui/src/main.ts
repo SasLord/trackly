@@ -54,6 +54,14 @@ setAttachmentsHost({
     const u = authStore.user;
     return u ? { id: u.id, role: u.role } : null;
   },
+  // Окно Trackly копирует файл на диск само; в браузере такой команды нет.
+  saveById:
+    '__TAURI_INTERNALS__' in window
+      ? async (id) => {
+          const { invoke } = await import('@tauri-apps/api/core');
+          return invoke<'saved' | 'cancelled'>('attachments_save', { id });
+        }
+      : undefined,
 });
 
 // Apply theme before mount to avoid a flash — must run before Svelte renders.

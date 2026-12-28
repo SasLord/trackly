@@ -95,11 +95,15 @@
   );
 
   // Открытие: встать на стартовое вложение.
+  /** Файл, который не удалось сохранить: сообщение видно, пока открыт он сам. */
+  let failedId = $state<number | null>(null);
+
   $effect(() => {
     if (!open) return;
     const sid = startId;
     untrack(() => {
       currentId = sid;
+      failedId = null;
       // Режим мог смениться в другом окне просмотра: читаем при каждом открытии.
       zoomMode = loadZoomMode();
     });
@@ -180,9 +184,6 @@
     zoomMode = mode;
     saveZoomMode(mode);
   }
-
-  /** Файл, который не удалось сохранить: сообщение видно, пока открыт он сам. */
-  let failedId = $state<number | null>(null);
 
   async function download() {
     if (!current || !canDownload || downloading) return;

@@ -14,7 +14,7 @@
 //        handleDrop зовут intakeAllowed() РАНЬШЕ enqueue( — по порядку исходника;
 //   [G5] в handlePaste охрана редактируемой цели (`input, textarea` и
 //        `isContentEditable`) стоит РАНЬШЕ intakeAllowed() и enqueue( (T-41.3-58);
-//   [G6] api.ts: uploadAttachment и fetchAttachmentBytes не идут через apiCall
+//   [G6] api.ts: uploadAttachment и downloadAttachment не идут через apiCall
 //        (на HTTP-пути он портит бинарное тело);
 //   [G8] слушатель paste на window подключается только при canAttach;
 //   [G9] (план 14) в каждой из четырёх карточек `<AttachmentsBlock` стоит РАНЬШЕ
@@ -207,7 +207,7 @@ export function check(files) {
   }
 
   const api = src['api.ts'];
-  for (const fn of ['uploadAttachment', 'fetchAttachmentBytes']) {
+  for (const fn of ['uploadAttachment', 'downloadAttachment']) {
     const body = functionBody(api, fn);
     if (body === null) v.push({ code: 'G6', msg: `api.ts: нет функции ${fn}` });
     else if (/\bapiCall\b/.test(body))

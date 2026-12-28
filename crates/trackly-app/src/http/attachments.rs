@@ -41,15 +41,41 @@ use trackly_core::auth::Identity;
 use trackly_core::domain::attachments::{RejectCode, VIDEO_MAX_BYTES_CEILING};
 use trackly_core::error::AppError;
 
-/// Longest silence while a body is being received. A client that lost the
-/// network would otherwise hold its upload slot until the server restarts.
-const RECEIVE_IDLE: Duration = Duration::from_secs(60);
+/// Time in which the next `PACE_BYTES` of a body must arrive. A client that lost
+/// the network, or sends a byte now and then, would otherwise hold its upload
+/// slot and the disk space promised to it.
+const PACE_TIME: Duration = Duration::from_secs(60);
+const PACE_BYTES: usize = 1024 * 1024;
 
-/// The next part of the body, or the error of a broken upload after `idle`.
-async fn within<T>(idle: Duration, part: impl Future<Output = T>) -> Result<T, AppError> {
-    tokio::time::timeout(idle, part)
-        .await
-        .map_err(|_| multipart_validation("Обрыв загрузки файла"))
+/// Watches the speed of one body.
+struct Pace {
+    time: Duration,
+    until: tokio::time::Instant,
+    got: usize,
+}
+
+impl Pace {
+    fn new(time: Duration) -> Self {
+        Self {
+            time,
+            until: tokio::time::Instant::now() + time,
+            got: 0,
+        }
+    }
+
+    /// The next part of the body, or the error of a broken upload.
+    async fn within<T>(&self, part: impl Future<Output = T>) -> Result<T, AppError> {
+        tokio::time::timeout_at(self.until, part)
+            .await
+            .map_err(|_| multipart_validation("Обрыв загрузки файла"))
+    }
+
+    fn received(&mut self, bytes: usize) {
+        self.got += bytes;
+        if self.got >= PACE_BYTES {
+            *self = Self::new(self.time);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -208,19 +234,10 @@ pub async fn build_attachments_upload_http(
     content_length: Option<u64>,
     multipart: Multipart,
 ) -> Result<AttachmentUploadDto, AppError> {
-    receive_upload(
-        ctx,
-        caller,
-        kind,
-        id,
-        content_length,
-        multipart,
-        RECEIVE_IDLE,
-    )
-    .await
+    receive_upload(ctx, caller, kind, id, content_length, multipart, PACE_TIME).await
 }
 
-/// `build_attachments_upload_http` with an explicit limit on silence.
+/// `build_attachments_upload_http` with an explicit `PACE_TIME`.
 pub async fn receive_upload(
     ctx: &AppCtx,
     caller: &Identity,
@@ -228,7 +245,7 @@ pub async fn receive_upload(
     id: i64,
     content_length: Option<u64>,
     mut multipart: Multipart,
-    idle: Duration,
+    pace_time: Duration,
 ) -> Result<AttachmentUploadDto, AppError> {
     let ticket = match build_attachments_upload_begin(ctx, caller, kind, id, content_length).await?
     {
@@ -237,9 +254,11 @@ pub async fn receive_upload(
     };
     let limit = ticket.limit;
     let mut staged = ctx.attachments.begin_staging()?;
+    let mut pace = Pace::new(pace_time);
     let name;
     {
-        let Some(mut field) = within(idle, multipart.next_field())
+        let Some(mut field) = pace
+            .within(multipart.next_field())
             .await?
             .map_err(|_| multipart_validation("Некорректное тело multipart"))?
         else {
@@ -250,9 +269,9 @@ pub async fn receive_upload(
             .map(str::to_string)
             .ok_or_else(|| multipart_validation("У поля нет имени файла"))?;
         loop {
-            match within(idle, field.chunk()).await? {
+            match pace.within(field.chunk()).await? {
                 Ok(Some(chunk)) => match staged.write_chunk(&chunk, limit) {
-                    Ok(()) => {}
+                    Ok(()) => pace.received(chunk.len()),
                     Err(StageError::Reject(code)) => return Ok(reject(code)),
                     Err(StageError::Internal(e)) => return Err(e),
                 },
@@ -265,7 +284,8 @@ pub async fn receive_upload(
         }
     }
     // Exactly one file per request.
-    if within(idle, multipart.next_field())
+    if pace
+        .within(multipart.next_field())
         .await?
         .map_err(|_| multipart_validation("Некорректное тело multipart"))?
         .is_some()

@@ -253,6 +253,7 @@ fn main() -> anyhow::Result<()> {
                 let upload_handler: Box<dyn Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync> =
                     Box::new(tauri::generate_handler![
                         trackly_app::tauri_cmds::attachments::attachments_upload,
+                        trackly_app::tauri_cmds::attachments::attachments_save,
                         // Phase 45-12: raw-команды сборок Link (тоже вне specta).
                         trackly_app::tauri_cmds::link::link_builds_upload,
                         trackly_app::tauri_cmds::link::link_builds_download,
@@ -264,6 +265,7 @@ fn main() -> anyhow::Result<()> {
                     if matches!(
                         invoke.message.command(),
                         "attachments_upload"
+                            | "attachments_save"
                             | "link_builds_upload"
                             | "link_builds_download"
                             | "avatar_upload"

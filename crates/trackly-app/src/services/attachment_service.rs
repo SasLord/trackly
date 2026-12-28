@@ -176,6 +176,8 @@ enum Prepared {
         mime: &'static str,
         size: i64,
         name: String,
+        /// The thumbnail was there after this stage.
+        thumb: bool,
     },
 }
 
@@ -1003,7 +1005,7 @@ impl AttachmentService {
             .map_err(internal)??;
         drop(_permit);
 
-        let (temp, hash, mime, size, name) = match prepared {
+        let (temp, hash, mime, size, name, thumb) = match prepared {
             Prepared::Rejected(code) => return Ok(reject(code)),
             Prepared::Ready {
                 temp,
@@ -1011,7 +1013,8 @@ impl AttachmentService {
                 mime,
                 size,
                 name,
-            } => (temp, hash, mime, size, name),
+                thumb,
+            } => (temp, hash, mime, size, name, thumb),
         };
 
         // The flush of a large file must not hold the only writer or a media
@@ -1092,10 +1095,18 @@ impl AttachmentService {
 
         // Another draft with the same content may have been removed, thumbnail
         // included, after `prepare` had found it. The row keeps it from now on.
-        if PHOTO_MIMES.contains(&mime) {
+        // A photo that gave no thumbnail is not decoded again.
+        if thumb {
+            let permit = MEDIA_PERMITS
+                .acquire()
+                .await
+                .map_err(|e| AppError::Internal {
+                    source_chain: format!("media semaphore: {e}"),
+                })?;
             let store = self.store.clone();
             let hash = row.content_hash.clone();
             tokio::task::spawn_blocking(move || {
+                let _permit = permit;
                 if let Ok(blob) = store.blob_path(&hash) {
                     ensure_thumbnail(&store, &hash, &blob);
                 }
@@ -1480,19 +1491,23 @@ fn insert_audit(
 }
 
 /// Makes the thumbnail unless it is there. A failure never fails the upload
-/// (D-11): the UI then shows the type icon.
-fn ensure_thumbnail(store: &AttachmentStore, hash: &str, src: &std::path::Path) {
+/// (D-11): the UI then shows the type icon. True when the thumbnail exists.
+fn ensure_thumbnail(store: &AttachmentStore, hash: &str, src: &std::path::Path) -> bool {
     let Ok(dest) = store.thumb_path(hash) else {
-        return;
+        return false;
     };
     if dest.is_file() {
-        return;
+        return true;
     }
     if let Some(dir) = dest.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    if let Err(e) = attachment_media::make_thumbnail(src, &dest) {
-        tracing::debug!("attachment thumbnail skipped: {e}");
+    match attachment_media::make_thumbnail(src, &dest) {
+        Ok(_) => true,
+        Err(e) => {
+            tracing::debug!("attachment thumbnail skipped: {e}");
+            false
+        }
     }
 }
 
@@ -1567,15 +1582,14 @@ fn prepare(
         (temp, sniffed.mime, name, hash)
     };
     let size = std::fs::metadata(temp.path()).map_err(io)?.len() as i64;
-    if PHOTO_MIMES.contains(&mime) {
-        ensure_thumbnail(store, &hash, temp.path());
-    }
+    let thumb = PHOTO_MIMES.contains(&mime) && ensure_thumbnail(store, &hash, temp.path());
     Ok(Prepared::Ready {
         temp,
         hash,
         mime,
         size,
         name,
+        thumb,
     })
 }
 

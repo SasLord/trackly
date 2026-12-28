@@ -8,15 +8,20 @@
 //! Upload uses a raw invoke body with percent-encoded headers
 //! `x-att-parent-kind`, `x-att-parent-id`, `x-att-name`.
 
+use crate::attachments_protocol::open_for_read_or_moderation;
 use crate::context::AppCtx;
 use crate::dto::attachment::{
     AttachmentHistoryEventDto, AttachmentLimitDto, AttachmentListDto, AttachmentUploadDto,
     IntegrityReportDto,
 };
-use crate::services::attachment_service::{Admission, ParentRef, StageError, UploadTicket};
+use crate::services::attachment_service::{
+    Admission, ParentRef, ReadKind, StageError, UploadTicket,
+};
+use crate::services::attachment_store::copy_out;
+use crate::services::im_moderation_service::ModKey;
 use crate::tauri_cmds::users::resolve_tauri_identity;
 use trackly_core::auth::Identity;
-use trackly_core::domain::attachments::{ParentKind, RejectCode};
+use trackly_core::domain::attachments::{sanitize_file_name, ParentKind, RejectCode};
 use trackly_core::error::AppError;
 
 fn parent_ref(kind: &str, id: i64) -> Result<ParentRef, AppError> {
@@ -310,4 +315,42 @@ pub async fn attachments_upload(
         });
     };
     build_attachments_upload_tauri(state.inner(), &caller, kind, id, name, bytes).await
+}
+
+/// «Скачать» of the desktop window: the user picks the path in the native
+/// dialog, the server side copies the file. Neither the path nor the bytes pass
+/// through the webview. Answers `"saved"` or `"cancelled"`.
+///
+/// Not registered with specta: the browser has no such command, it downloads by
+/// the link of the file route.
+#[tauri::command]
+pub async fn attachments_save(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppCtx>,
+    id: i64,
+) -> Result<String, AppError> {
+    use tauri_plugin_dialog::DialogExt;
+    let caller = resolve_tauri_identity(state.inner()).await?;
+    let opened =
+        open_for_read_or_moderation(state.inner(), &caller, ModKey::Desktop, id, ReadKind::File)
+            .await?;
+    let dialog = app
+        .dialog()
+        .file()
+        .set_file_name(sanitize_file_name(&opened.original_name));
+    let failed = |e: String| AppError::Internal {
+        source_chain: format!("attachment save: {e}"),
+    };
+    // The dialog blocks: neither the main thread nor an async worker may wait.
+    tokio::task::spawn_blocking(move || {
+        let Some(path) = dialog.blocking_save_file().and_then(|p| p.into_path().ok()) else {
+            return Ok("cancelled".to_string());
+        };
+        copy_out(&opened.path, &path).map_err(|e| failed(e.to_string()))?;
+        Ok("saved".to_string())
+    })
+    .await
+    .map_err(|e| AppError::Internal {
+        source_chain: format!("attachment save: {e}"),
+    })?
 }

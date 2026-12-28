@@ -18,8 +18,8 @@
 //   [K9] у всех трёх проигрывателей закрыты своё «Скачать» и контекстное меню, а кнопка «Скачать»
 //        спрашивает стража до сохранения (WR-05);
 //   [K10] запуск одной записи ставит на паузу остальные, но не себя;
-//   [K11] «Скачать» окна Trackly собирает файл из частей по длине ответа, без пропусков и
-//         повторов, а обрыв на середине - это ошибка, а не короткий файл.
+//   [K11] «Скачать» не проводит файл через память окна: пишет приложение, а в браузере качает
+//         браузер по ссылке, если проба прошла.
 // Ограничение: воспроизведение и кодеки проверяются только вживую, в WebView2 и WKWebView.
 //
 // Usage: node scripts/check-chat-media.mjs [--selftest]
@@ -309,39 +309,32 @@ async function runCases(overrides) {
   }
 
   {
-    const { fileParts } = await import(pkgUrl('attachments', 'api.ts'));
-    const body = Uint8Array.from({ length: 23 }, (_, i) => i);
-    const collect = async (reply) => {
+    const { downloadAttachment } = await import(pkgUrl('attachments', 'api.ts'));
+    const run = async (saveById, status) => {
+      const seen = [];
       probes.length = 0;
-      answer = async () => reply(Number(/^bytes=(\d+)-$/.exec(probes.at(-1).range)[1]));
-      const got = [];
-      try {
-        for await (const p of fileParts(7, body.length)) {
-          got.push(...p);
-          if (probes.length > 9) return 'зациклено';
-        }
-      } catch {
-        return 'ошибка';
-      }
-      return got.join();
+      attHost.setAttachmentsHost({
+        currentUser: () => null,
+        saveById: saveById && (async (id) => saveById(seen, id)),
+      });
+      answer = async () => ({ ok: status < 300, status });
+      const real = globalThis.document.createElement;
+      globalThis.document.createElement = (tag) => {
+        const el = real.call(globalThis.document, tag);
+        if (tag === 'a') el.click = () => seen.push(`ссылка ${el.href} ${el.download}`);
+        return el;
+      };
+      await downloadAttachment(dto(7)).catch(() => seen.push('ошибка'));
+      globalThis.document.createElement = real;
+      return `${seen.join()}|${probes.map((p) => p.range).join()}`;
     };
-    const res = (status, part) => ({
-      ok: status < 300,
-      status,
-      arrayBuffer: async () => part.slice().buffer,
-    });
-    const whole = body.join();
-    const parts = await collect((at) => res(206, body.subarray(at, at + 10)));
-    expect('K11', parts === whole && probes.length === 3, 'файл собран из частей неверно');
-    expect('K11', (await collect(() => res(200, body))) === whole, 'ответ целиком не принят');
-    for (const [why, late] of [
-      ['отказ', res(404, body)],
-      ['пустая часть', res(206, body.subarray(0, 0))],
-      ['весь файл вместо части', res(200, body)],
-    ]) {
-      const got = await collect((at) => (at === 0 ? res(206, body.subarray(0, 10)) : late));
-      expect('K11', got === 'ошибка', `${why} на середине: файл сохранён`);
-    }
+    const link = 'ссылка /api/v1/attachments/7/file ролик-7.mp4';
+    const app = await run((seen, id) => seen.push(`приложение ${id}`), 206);
+    expect('K11', app === 'приложение 7|', `приложение: ${app}`);
+    const web = await run(undefined, 206);
+    expect('K11', web === `${link}|bytes=0-0`, `браузер: ${web}`);
+    const gone = await run(undefined, 404);
+    expect('K11', gone === 'ошибка|bytes=0-0', `файла нет: ${gone}`);
   }
 
   // Link: адрес даёт схема trackly-att, проба обязана идти туда же, а не на HTTP-маршрут.
@@ -527,17 +520,17 @@ const MUTANTS = [
     expect: 'K10',
   },
   {
-    name: 'скачивание по частям не сдвигается',
+    name: 'приложение сохранило, но браузер качает ещё раз',
     file: API,
-    from: 'at += part.length;',
-    to: 'at += 0;',
+    from: '    await byApp;\n    return;',
+    to: '    await byApp;',
     expect: 'K11',
   },
   {
-    name: 'обрыв скачивания на середине не замечен',
+    name: 'скачивание потерянного файла не даёт ошибки',
     file: API,
-    from: 'part.length === 0 || (res.status !== 206 && at > 0)',
-    to: 'part.length < 0',
+    from: "if (state !== 'ok') throw",
+    to: "if (state === 'x') throw",
     expect: 'K11',
   },
   {

@@ -10,7 +10,7 @@
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { apiCall } from '@trackly/transport/client';
 import { parseAppError } from '@trackly/transport/errors';
-import { saveFromUrl, saveParts } from '@trackly/kit/utils/saveFile';
+import { saveFromUrl } from '@trackly/kit/utils/saveFile';
 import { fileUrlOverride, saveByApp, uploadCommand } from './host';
 import type {
   AttachmentHistoryEventDto,
@@ -90,59 +90,22 @@ export async function probeAttachment(id: number): Promise<AttachmentProbe> {
   }
 }
 
-export async function fetchAttachmentBytes(id: number): Promise<ArrayBuffer> {
-  const url = attachmentUrl(id, 'file');
-  let res: globalThis.Response;
-  try {
-    res = await fetch(url, { credentials: 'same-origin' });
-  } catch {
-    throw new AttachmentFetchError(null, 'network');
-  }
-  if (!res.ok) {
-    throw new AttachmentFetchError(res.status, `http ${res.status}`);
-  }
-  return res.arrayBuffer();
-}
-
 /**
- * Файл по частям: сервер и схема `trackly-att` отдают на `Range` не больше своего куска, поэтому
- * шаг задаёт длина ответа. Ответ 200 значит, что пришёл весь файл.
- */
-export async function* fileParts(id: number, size: number): AsyncIterable<Uint8Array> {
-  for (let at = 0; at < size; ) {
-    const res = await fetch(attachmentUrl(id, 'file'), {
-      credentials: 'same-origin',
-      headers: { Range: `bytes=${at}-` },
-    });
-    if (!res.ok) throw new AttachmentFetchError(res.status, `http ${res.status}`);
-    const part = new Uint8Array(await res.arrayBuffer());
-    if (part.length === 0 || (res.status !== 206 && at > 0)) {
-      throw new AttachmentFetchError(res.status, 'short');
-    }
-    yield part;
-    if (res.status !== 206) return;
-    at += part.length;
-  }
-}
-
-/**
- * «Скачать»: файл до 500 МБ не собирается в памяти окна ни в одном из трёх приложений. Link пишет
- * его сам, окно Trackly получает по частям, в браузере качает браузер (сбой он показывает сам,
- * поэтому доступность файла проверяется заранее). Бросает, если файл не сохранён.
+ * «Скачать»: файл до 500 МБ не собирается в памяти окна. Link и окно Trackly пишут его сами (хост
+ * `saveById`), в браузере качает браузер: сбой он показывает сам, поэтому доступность файла
+ * проверяется заранее. Бросает, если файл не сохранён.
  */
 export async function downloadAttachment(
-  a: Pick<AttachmentDto, 'id' | 'originalName' | 'sizeBytes'>,
+  a: Pick<AttachmentDto, 'id' | 'originalName'>,
 ): Promise<void> {
   const byApp = saveByApp(a.id, a.originalName);
   if (byApp) {
     await byApp;
-  } else if (inTauri()) {
-    await saveParts(() => fileParts(a.id, a.sizeBytes), a.originalName);
-  } else {
-    const state = await probeAttachment(a.id);
-    if (state !== 'ok') throw new AttachmentFetchError(state === 'missing' ? 404 : null, state);
-    saveFromUrl(attachmentUrl(a.id, 'file'), a.originalName);
+    return;
   }
+  const state = await probeAttachment(a.id);
+  if (state !== 'ok') throw new AttachmentFetchError(state === 'missing' ? 404 : null, state);
+  saveFromUrl(attachmentUrl(a.id, 'file'), a.originalName);
 }
 
 function rejected(code: string): AttachmentUploadDto {

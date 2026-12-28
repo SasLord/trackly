@@ -37,25 +37,6 @@ export function saveFromUrl(url: string, suggestedName: string): void {
   a.remove();
 }
 
-/**
- * Окно Tauri: файл пишется частями, в памяти только одна. `parts` начинает читать после выбора
- * пути; первая часть создаёт файл заново, остальные дописываются.
- */
-export async function saveParts(
-  parts: () => AsyncIterable<Uint8Array>,
-  suggestedName: string,
-): Promise<SaveFileResult> {
-  const path = await pickPath(suggestedName);
-  if (!path) return 'cancelled';
-  const { writeFile } = await import('@tauri-apps/plugin-fs');
-  let append = false;
-  for await (const part of parts()) {
-    await writeFile(path, part, { append });
-    append = true;
-  }
-  return 'saved';
-}
-
 export async function saveFile(
   bytes: Uint8Array,
   suggestedName: string,

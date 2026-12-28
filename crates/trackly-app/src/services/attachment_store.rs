@@ -263,6 +263,24 @@ impl AttachmentStore {
     }
 }
 
+/// Copies a stored file to a place the user chose: first to a temp file beside
+/// it, then a rename. A failure leaves the previous file of that name intact.
+pub fn copy_out(src: &Path, dest: &Path) -> io::Result<()> {
+    let part = dest.with_file_name(format!("trackly-{}.part", uuid::Uuid::new_v4().simple()));
+    let done = (|| {
+        let mut from = fs::File::open(src)?;
+        let mut to = fs::File::create_new(&part)?;
+        io::copy(&mut from, &mut to)?;
+        to.sync_all()?;
+        drop(to);
+        fs::rename(&part, dest)
+    })();
+    if done.is_err() {
+        let _ = fs::remove_file(&part);
+    }
+    done
+}
+
 /// `None` for an entry that no longer exists.
 fn present<T>(r: io::Result<T>) -> io::Result<Option<T>> {
     match r {
@@ -406,6 +424,34 @@ mod tests {
         assert!(!AttachmentStore::new(d.path().join("nope")).root_available());
         let (_d2, s) = store();
         assert!(s.root_available());
+    }
+
+    #[test]
+    fn copy_out_replaces_only_on_success() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("видео.mp4");
+        fs::write(&dest, b"old").unwrap();
+        assert!(copy_out(&dir.path().join("нет"), &dest).is_err());
+        // Каталог открывается, но не читается: сбой посреди копирования.
+        let unreadable = dir.path().join("d");
+        fs::create_dir(&unreadable).unwrap();
+        assert!(copy_out(&unreadable, &dest).is_err());
+        assert_eq!(fs::read(&dest).unwrap(), b"old");
+        let src = dir.path().join("src");
+        fs::write(&src, b"new").unwrap();
+        copy_out(&src, &dest).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"new");
+        let parts = fs::read_dir(dir.path())
+            .unwrap()
+            .filter(|e| {
+                e.as_ref()
+                    .unwrap()
+                    .path()
+                    .extension()
+                    .is_some_and(|x| x == "part")
+            })
+            .count();
+        assert_eq!(parts, 0);
     }
 
     #[test]

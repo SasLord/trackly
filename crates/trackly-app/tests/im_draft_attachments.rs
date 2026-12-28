@@ -828,7 +828,7 @@ async fn name_and_type_agree_and_office_keeps_the_general_limit() {
     })
 }
 
-/// Клиент замолчал посреди файла: приём кончается сам и освобождает место в очереди.
+/// Клиент замолчал посреди файла или шлёт по байту: приём кончается сам и освобождает место в очереди.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn silent_upload_is_dropped_and_frees_the_slot() {
     use axum::extract::{FromRequest, Multipart};
@@ -838,11 +838,17 @@ async fn silent_upload_is_dropped_and_frees_the_slot() {
         let who = ident(w.ivanov, Role::Employee);
         let head =
             "--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.mp4\"\r\n\r\nabc";
-        let hung = |_: usize| {
+        let hung = |n: usize| {
             let (ctx, who, conv) = (w.ctx.clone(), who.clone(), w.conv);
             async move {
-                let body = futures_util::stream::iter([Ok::<_, std::io::Error>(head)])
-                    .chain(futures_util::stream::pending());
+                let rest = futures_util::stream::unfold((), move |()| async move {
+                    if n.is_multiple_of(2) {
+                        std::future::pending::<()>().await;
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                    Some((Ok("z"), ()))
+                });
+                let body = futures_util::stream::iter([Ok::<_, std::io::Error>(head)]).chain(rest);
                 let req = axum::http::Request::post("/")
                     .header("content-type", "multipart/form-data; boundary=x")
                     .body(axum::body::Body::from_stream(body))
