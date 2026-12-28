@@ -2,15 +2,15 @@
 gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
-status: ready_to_plan
+status: executing
 last_updated: 2026-12-28T05:53:23.786Z
 last_activity: 2026-12-28 -- фаза 55.3 закрыта: живая проверка на Windows пройдена, угроз открытых нет
 progress:
-  total_phases: 14
+  total_phases: 15
   completed_phases: 6
-  total_plans: 83
+  total_plans: 89
   completed_plans: 83
-  percent: 43
+  percent: 40
 stopped_at: Phase 55.3 complete (17/17) — ready to discuss Phase 56
 ---
 
@@ -21,15 +21,15 @@ stopped_at: Phase 55.3 complete (17/17) — ready to discuss Phase 56
 See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 
 **Core value:** Учёт устройств и картриджей с актами приёма-передачи и историей перемещений должен работать надёжно и быстро в режиме «одной кнопкой» — без обращения к Excel-таблицам, ручного присвоения номеров актов или потери истории при возврате на склад.
-**Current focus:** Phase 56 — чат заявок на модели чата
+**Current focus:** Phase 55.4 — медиа в чате, удаление сборок, значки и шапка Link
 
 ## Current Position
 
-Phase: 56
-Plan: Not started
-Status: Ready to plan
-Last activity: 2026-12-28 -- фаза 55.3 закрыта
-Progress: [████░░░░░░] 43% (веха v1.6: 6 из 14 фаз)
+Phase: 55.4
+Plan: 1 of 6
+Status: Executing
+Last activity: 2026-12-28 -- вставлена фаза 55.4
+Progress: [████░░░░░░] 40% (веха v1.6: 6 из 15 фаз)
 
 ### 55.3-17 decisions (2026-12-28)
 
