@@ -99,6 +99,8 @@ export function startEdit(m: ImMessage): boolean {
   chatEdit.messageId = m.id;
   chatEdit.body = isWireBody(m.bodyJson) ? m.bodyJson : m.bodyText;
   chatEdit.files = (m.attachments ?? []).map(chipFromAttachment);
+  // Администратор мог сменить пределы: каждая правка читает их заново при первом файле (IN-05).
+  limits = { maxBytes: 0, maxVideoBytes: 0 };
   chatEdit.saving = false;
   return true;
 }

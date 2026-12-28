@@ -29,6 +29,7 @@
 //   [E12] длина и признак «Слишком длинное» в правке — по телу правки (C-WR-02; исходник Composer);
 //   [E13] смена режима правка/черновик сбрасывает историю отмены (C-WR-03): withoutHistory на
 //        настоящем prosemirror-history + исходник Editor/Composer;
+//   [E16] пределы размера читаются заново в каждой правке, но один раз за правку (ревью 55.4, IN-05).
 // Ограничение: настоящая сеть, редактор и фокус — только в приложении (UNVERIFIED до UAT).
 //
 // Usage: node scripts/check-chat-edit.mjs [--selftest]
@@ -59,7 +60,10 @@ const STUBS = {
   export const attachments = {
     getLimit: async () => ({ maxBytes: 1000000 }),
     remove: async (id) => { H().removed.push(id); },
-    list: async () => ({ items: H().serverList, maxSizeBytes: 1000000 }),
+    list: async () => {
+      H().lists += 1;
+      return { items: H().serverList, maxSizeBytes: H().maxBytes, maxVideoBytes: H().maxBytes };
+    },
   };
   export function uploadAttachment(kind, conv, file) {
     return new Promise((resolve) => H().uploads.push({ kind, conv, file, resolve }));
@@ -100,6 +104,8 @@ async function runCases(overrides) {
     removed: [],
     uploads: [],
     serverList: [],
+    lists: 0,
+    maxBytes: 1000000,
   };
   globalThis.__h = H;
   installHarness({ stubs: STUBS, overrides });
@@ -236,6 +242,8 @@ async function runCases(overrides) {
     H.removed = [];
     H.uploads = [];
     H.serverList = [];
+    H.lists = 0;
+    H.maxBytes = 1000000;
   };
   const att = (id) => ({ id, name: `f${id}.txt`, mime: 'text/plain', size: 10, hasThumb: false });
   const own = msg({
@@ -437,6 +445,24 @@ async function runCases(overrides) {
   await until(() => H.removed.length > 0, 500);
   expect('E10', H.removed.join() === '93', `отказ после отмены: удалено ${H.removed}`);
 
+  // E16 (ревью 55.4, IN-05): предел подняли между правками - новая правка берёт новый.
+  await open();
+  const pick = async () => {
+    await ed.addEditFiles([{ name: 'ролик.mp4', size: 2000, type: 'video/mp4' }]);
+    return ed.chatEdit.files.at(-1)?.state;
+  };
+  H.lists = 0;
+  H.maxBytes = 1000;
+  ed.startEdit(own);
+  expect('E16', (await pick()) === 'error', 'файл сверх предела принят');
+  await pick();
+  expect('E16', H.lists === 1, `за одну правку пределы прочитаны ${H.lists} раз`);
+  ed.cancelEdit();
+  H.maxBytes = 5000;
+  ed.startEdit(own);
+  expect('E16', (await pick()) === 'uploading', 'новая правка держит прежний предел');
+  ed.cancelEdit();
+
   // E8 (UAT 50, G-1): на переходе в правку и из неё TipTap присылает onUpdate с документом
   // прежнего режима. Без охраны пустое поле затирало тело правки, а текст правки уходил в
   // черновик беседы. Рантайм рун Composer харнесс не исполняет — проверяется исходник.
@@ -552,6 +578,13 @@ async function runCases(overrides) {
 }
 
 const MUTANTS = [
+  {
+    name: 'пределы читаются один раз за сеанс (IN-05)',
+    file: EDS,
+    from: '  limits = { maxBytes: 0, maxVideoBytes: 0 };\n  chatEdit.saving = false;\n  return true;',
+    to: '  chatEdit.saving = false;\n  return true;',
+    expect: 'E16',
+  },
   {
     name: 'сообщение с неизвестным узлом можно править (RTE-16)',
     file: POL,
