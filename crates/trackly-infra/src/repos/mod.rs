@@ -20,6 +20,7 @@ pub mod place_path_settings;
 pub mod places_sqlite;
 pub mod printers_sqlite;
 pub mod repairs_sqlite;
+pub mod request_chat;
 pub mod requests_sqlite;
 
 pub use acts_sqlite::SqliteActRepository;
