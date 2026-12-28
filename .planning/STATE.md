@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-28T02:09:15Z"
-last_activity: 2026-12-28 -- 55.3-13 выполнен: «Профиль» Trackly, своё фото в браузере
+last_updated: "2026-12-28T02:19:47Z"
+last_activity: 2026-12-28 -- 55.3-14 выполнен: «Профиль» и аватарка в Link
 progress:
   total_phases: 14
   completed_phases: 5
   total_plans: 83
-  completed_plans: 79
+  completed_plans: 80
   percent: 36
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 55.3 (user-avatars) — EXECUTING
-Plan: 14 of 17
+Plan: 15 of 17
 Status: Executing Phase 55.3
-Last activity: 2026-12-28 -- 55.3-13 выполнен: «Профиль» Trackly, своё фото в браузере
+Last activity: 2026-12-28 -- 55.3-14 выполнен: «Профиль» и аватарка в Link
 Progress: [████░░░░░░] 36% (веха v1.6: 5 из 14 фаз)
+
+### 55.3-14 decisions (2026-12-28)
+
+- Готовы планы 01-14; из волны 9 остаётся 15.
+- Стор фото в Link запускается по id пользователя после установки хостов; смена учётной записи его перезапускает.
+- Имя в шапке Link при обрыве связи остаётся; `LkModal` ошибок kit `Modal` с Esc и подложкой не имеет.
 
 ### 55.3-13 decisions (2026-12-28)
 
