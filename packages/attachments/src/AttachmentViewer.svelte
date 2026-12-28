@@ -291,6 +291,8 @@
                application/pdf + nosniff на сервере. Гейт check-attachments-block G15. -->
           <iframe class="pdf" src={fileUrl} title={current.originalName}></iframe>
         {:else if media !== null}
+          <!-- Своё «Скачать» и «Сохранить как» у проигрывателя закрыты: они сохраняют файл мимо
+               стража allowDownload, то есть мимо журнала расследования (ревью 55.4, WR-05). -->
           {#key current.id}
             {#if media === 'video'}
               <!-- svelte-ignore a11y_media_has_caption -->
@@ -298,11 +300,13 @@
                 class="video"
                 src={fileUrl}
                 controls
+                controlslist="nodownload"
                 autoplay
                 playsinline
                 preload="metadata"
                 aria-label={current.originalName}
                 onplay={(e) => pauseOthers(e.currentTarget)}
+                oncontextmenu={(e) => e.preventDefault()}
                 onloadedmetadata={onVideoMeta}
                 onerror={onMediaError}
               ></video>
@@ -311,9 +315,11 @@
                 class="audio"
                 src={fileUrl}
                 controls
+                controlslist="nodownload"
                 preload="metadata"
                 aria-label={current.originalName}
                 onplay={(e) => pauseOthers(e.currentTarget)}
+                oncontextmenu={(e) => e.preventDefault()}
                 onerror={onMediaError}
               ></audio>
             {/if}

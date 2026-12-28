@@ -13,7 +13,9 @@
 //   [K7] новые объекты вложений с теми же id (реакция, правка) не перезапускают просмотр, а смена
 //        файла и пометка «потерян» действуют (WR-03);
 //   [K8] аудио ленты: по пробе одного байта отличаются обрыв связи, 404 и кодек, «Повторить»
-//        возвращает проигрыватель; в Link проба идёт по тому же адресу trackly-att (WR-04).
+//        возвращает проигрыватель; в Link проба идёт по тому же адресу trackly-att (WR-04);
+//   [K9] у всех трёх проигрывателей закрыты своё «Скачать» и контекстное меню, а кнопка «Скачать»
+//        спрашивает стража до сохранения (WR-05).
 // Ограничение: воспроизведение и кодеки проверяются только вживую, в WebView2 и WKWebView.
 //
 // Usage: node scripts/check-chat-media.mjs [--selftest]
@@ -57,6 +59,7 @@ async function runCases(overrides) {
   });
   const { checkAddFiles } = await import(pkgUrl('chat', 'policies/attachmentLimits.ts'));
   const { chatRejectLine } = await import(pkgUrl('attachments', 'rejectText.ts'));
+  const attHost = await import(pkgUrl('attachments', 'host.ts'));
   const { isViewable } = await import(pkgUrl('chatmod', 'deletedView.ts'));
   const bad = [];
   const expect = (code, cond, text) => {
@@ -161,6 +164,67 @@ async function runCases(overrides) {
     await view.close();
   }
 
+  // Щелчок правой кнопкой: событие идёт вверх, как в браузере; false - меню браузера закрыто.
+  const browserMenuOpens = (el) => {
+    const chain = [];
+    for (let x = el; x; x = x.parentNode) chain.push(x);
+    chain.push(globalThis.document, globalThis.window);
+    const event = {
+      type: 'contextmenu',
+      target: el,
+      defaultPrevented: false,
+      cancelBubble: false,
+      composedPath: () => chain,
+      preventDefault() {
+        this.defaultPrevented = true;
+      },
+    };
+    for (const node of chain) {
+      Object.defineProperty(event, 'currentTarget', { configurable: true, value: node });
+      node.fire(event, false);
+    }
+    return !event.defaultPrevented;
+  };
+  const guarded = (name, el) => {
+    if (!el) return expect('K9', false, `${name}: проигрывателя нет`);
+    const list = el.getAttribute('controlslist') ?? '';
+    expect('K9', list.split(' ').includes('nodownload'), `${name}: своё «Скачать» не убрано`);
+    expect('K9', !browserMenuOpens(el), `${name}: открывается меню браузера`);
+  };
+  for (const [tag, mime] of [
+    ['video', 'video/mp4'],
+    ['audio', 'audio/mpeg'],
+  ]) {
+    const view = await ui.open(path.join(SRC, VIEWER), {
+      items: [dto(3, { mime })],
+      startId: 3,
+      open: true,
+      onClose() {},
+    });
+    guarded(`просмотрщик, ${tag}`, tags(tag)[0]);
+    const order = [];
+    let allow = false;
+    const release = attHost.setDownloadGuard(async (id) => {
+      order.push(`страж ${id}`);
+      return allow;
+    });
+    attHost.setAttachmentsHost({
+      currentUser: () => null,
+      saveFile: async () => order.push('сохранение'),
+    });
+    answer = async () => ({ ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(1) });
+    await view.click('Скачать');
+    allow = true;
+    await view.click('Скачать');
+    expect(
+      'K9',
+      order.join() === 'страж 3,страж 3,сохранение',
+      `${tag}: «Скачать» идёт мимо стража: ${order}`,
+    );
+    release();
+    await view.close();
+  }
+
   const CODEC = 4;
   const feedOf = async () => {
     probes.length = 0;
@@ -191,6 +255,7 @@ async function runCases(overrides) {
     const view = await feedOf();
     const src = tags('audio')[0].getAttribute('src');
     expect('K8', probes.length === 0, `${name}: проба до нажатия`);
+    guarded(`лента, ${name}`, tags('audio')[0]);
     await view.fail(code);
     const sent = probes.length === 1 && probes[0].url === src && probes[0].range === 'bytes=0-0';
     expect('K8', sent, `${name}: пробы ${JSON.stringify(probes)}, адрес записи ${src}`);
@@ -323,6 +388,55 @@ const MUTANTS = [
     from: '() => delete mute[a.id]',
     to: '() => undefined',
     expect: 'K8',
+  },
+  {
+    name: 'видео: в меню проигрывателя есть «Скачать» (WR-05)',
+    file: VIEWER,
+    from: 'class="video"\n                src={fileUrl}\n                controls\n                controlslist="nodownload"\n',
+    to: 'class="video"\n                src={fileUrl}\n                controls\n                ',
+    expect: 'K9',
+  },
+  {
+    name: 'аудио: в меню проигрывателя есть «Скачать» (WR-05)',
+    file: VIEWER,
+    from: 'class="audio"\n                src={fileUrl}\n                controls\n                controlslist="nodownload"\n',
+    to: 'class="audio"\n                src={fileUrl}\n                controls\n                ',
+    expect: 'K9',
+  },
+  {
+    name: 'аудио ленты: в меню проигрывателя есть «Скачать» (WR-05)',
+    file: FEED,
+    from: 'controls\n          controlslist="nodownload"\n',
+    to: 'controls\n          ',
+    expect: 'K9',
+  },
+  {
+    name: 'видео: открывается меню браузера (WR-05)',
+    file: VIEWER,
+    from: 'oncontextmenu={(e) => e.preventDefault()}\n                onloadedmetadata',
+    to: 'onloadedmetadata',
+    expect: 'K9',
+  },
+  {
+    name: 'аудио: открывается меню браузера (WR-05)',
+    file: VIEWER,
+    from: 'oncontextmenu={(e) => e.preventDefault()}\n                onerror',
+    to: 'onerror',
+    expect: 'K9',
+  },
+  {
+    name: 'аудио ленты: открывается меню браузера (WR-05)',
+    file: FEED,
+    from: 'oncontextmenu={(ev) => ev.preventDefault()}',
+    to: '',
+    expect: 'K9',
+  },
+  {
+    name: '«Скачать» без стража (WR-05)',
+    file: VIEWER,
+    from: 'if (!(await allowDownload(current.id))) return;',
+    to: 'void allowDownload(current.id);',
+    expect: 'K9',
   },
 ];
 

@@ -136,12 +136,15 @@
           <button type="button" class="retry" onclick={() => delete mute[a.id]}>Повторить</button>
         {/if}
       {:else}
+        <!-- Скачивание только кнопкой просмотрщика: своё «Скачать» проигрывателя идёт мимо журнала. -->
         <audio
           src={attachmentUrl(a.id, 'file')}
           controls
+          controlslist="nodownload"
           preload="none"
           aria-label={a.name}
           onplay={(ev) => pauseOthers(ev.currentTarget)}
+          oncontextmenu={(ev) => ev.preventDefault()}
           onerror={(ev) => onAudioError(ev, a.id)}
         ></audio>
       {/if}
