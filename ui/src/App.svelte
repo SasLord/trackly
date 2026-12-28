@@ -14,6 +14,7 @@
   import { resetUserScoped } from '@trackly/kit/stores/userScoped.svelte';
   import { setAvatarSource } from '@trackly/link-design/avatarSource';
   import { avatarOf, startAvatars } from '@trackly/chat/stores/avatars.svelte';
+  import { startBrowserAvatarNotice } from './features/profile/avatarNotice';
   import ProfileModal from './features/profile/ProfileModal.svelte';
   import { watchServerLink } from './features/profile/profileState.svelte';
   import { clearToasts } from '@trackly/kit/stores/toast.svelte';
@@ -101,6 +102,14 @@
   $effect(() => {
     if (!signedIn) return;
     return untrack(() => startSessionAccessWatch());
+  });
+
+  // Фаза 55.3: Администратор изменил или удалил фото вошедшего. До startAvatars: сигнал не
+  // повторяется; своя подписка у каждого пользователя, иначе ответ прежнего увидел бы новый.
+  const noticeUserId = $derived(authStore.user?.id ?? null);
+  $effect(() => {
+    const id = noticeUserId;
+    return untrack(() => startBrowserAvatarNotice(id));
   });
 
   // Фаза 55.3: версии фото и право менять своё - только для вошедшего.
