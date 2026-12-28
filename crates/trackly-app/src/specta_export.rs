@@ -145,6 +145,7 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::tauri_cmds::link::link_devices_delete,
         crate::tauri_cmds::link::link_builds_list,
         crate::tauri_cmds::link::link_builds_assign,
+        crate::tauri_cmds::link::link_builds_delete,
         crate::tauri_cmds::link::link_builds_test_members,
         crate::tauri_cmds::link::link_builds_member_add,
         crate::tauri_cmds::link::link_builds_member_remove,

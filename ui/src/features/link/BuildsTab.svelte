@@ -29,6 +29,7 @@
     onAssign: (channel: 'stable' | 'test', preselectBuildId: number | null) => void;
     onUnassignTest: () => void;
     onDownload: (buildId: number | null) => void;
+    onDelete: (build: LinkBuildDto) => void;
     onAddMember: (kind: 'device' | 'user', subjectId: string, name: string) => void | Promise<void>;
     onRemoveMember: (member: LinkTestMemberDto) => void | Promise<void>;
   }
@@ -43,6 +44,7 @@
     onAssign,
     onUnassignTest,
     onDownload,
+    onDelete,
     onAddMember,
     onRemoveMember,
   }: Props = $props();
@@ -207,6 +209,17 @@
                   {/if}
                   <button type="button" role="menuitem" onclick={() => onDownload(b.id)}>
                     Скачать установщик
+                  </button>
+                  <!-- Назначенную каналу сборку удалить нельзя (55.4 D-09): причина видна сразу. -->
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={b.isStable || b.isTest}
+                    onclick={() => onDelete(b)}
+                  >
+                    {b.isStable || b.isTest
+                      ? 'Удалить нельзя: назначена каналу'
+                      : 'Удалить сборку…'}
                   </button>
                 </ActionMenu>
               </td>

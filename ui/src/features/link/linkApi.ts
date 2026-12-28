@@ -34,6 +34,7 @@ export const linkApi = {
   buildsList: () => apiCall<LinkBuildDto[]>('link_builds_list', {}),
   buildsAssign: (channel: 'stable' | 'test', buildId: number | null) =>
     apiCall<null>('link_builds_assign', { channel, buildId }),
+  buildsDelete: (buildId: number) => apiCall<null>('link_builds_delete', { buildId }),
   testMembers: () => apiCall<LinkTestMemberDto[]>('link_builds_test_members', {}),
   memberAdd: (kind: 'device' | 'user', subjectId: string) =>
     apiCall<null>('link_builds_member_add', { kind, subjectId }),

@@ -1053,6 +1053,22 @@ async fn admin_builds_assign(
     Ok(Json(()))
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DeleteBuildPayload {
+    build_id: i64,
+}
+
+async fn admin_builds_delete(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<DeleteBuildPayload>,
+) -> Result<Json<()>, AppErrorResponse> {
+    let caller = session_identity(&session).await?;
+    link_cmds::build_link_builds_delete(&ctx, &caller, p.build_id).await?;
+    Ok(Json(()))
+}
+
 async fn admin_builds_test_members(
     State(ctx): State<AppCtx>,
     session: Session,
@@ -1120,6 +1136,7 @@ fn admin_router() -> Router<AppCtx> {
         .route("/api/v1/users_revoke_link", post(admin_users_revoke_link))
         .route("/api/v1/link_builds_list", post(admin_builds_list))
         .route("/api/v1/link_builds_assign", post(admin_builds_assign))
+        .route("/api/v1/link_builds_delete", post(admin_builds_delete))
         .route(
             "/api/v1/link_builds_test_members",
             post(admin_builds_test_members),

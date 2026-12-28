@@ -209,12 +209,13 @@ fn file_count(dir: &std::path::Path) -> usize {
 #[tokio::test]
 async fn every_route_requires_session_and_admin_role() {
     let f = fx().await;
-    let json_routes: [(&str, Value); 6] = [
+    let json_routes: [(&str, Value); 7] = [
         ("link_builds_list", json!({})),
         (
             "link_builds_assign",
             json!({"channel": "stable", "buildId": null}),
         ),
+        ("link_builds_delete", json!({"buildId": 1})),
         ("link_builds_test_members", json!({})),
         (
             "link_builds_member_add",
@@ -249,7 +250,7 @@ async fn every_route_requires_session_and_admin_role() {
         "application/json".into(),
         b"{}".to_vec(),
     ));
-    assert_eq!(all.len(), 8);
+    assert_eq!(all.len(), 9);
     for (name, ct, body) in &all {
         let uri = format!("/api/v1/{name}");
         let r = send(&f.app, &uri, None, ct, body.clone()).await;
@@ -643,4 +644,73 @@ async fn device_pin_overrides_user_assignment_and_hints_device() {
         r.status
     );
     let _ = r.json();
+}
+
+/// 55.4 D-09..D-11: назначенная каналу сборка не удаляется, снятая удаляется вместе с файлом,
+/// ту же версию можно загрузить снова.
+#[tokio::test]
+async fn delete_only_unassigned_build_with_its_file() {
+    let f = fx().await;
+    let b1 = upload_ok(&f, D1, SIG1, EXE1).await;
+    let b2 = upload_ok(&f, D2, SIG2, EXE2).await;
+    let root = f.dir.path().join("lb-adm");
+    assert_eq!(file_count(&root), 2);
+    let del = |id: i64| call(&f, "link_builds_delete", json!({ "buildId": id }));
+    let assign = |ch: &'static str, id: Option<i64>| {
+        call(
+            &f,
+            "link_builds_assign",
+            json!({ "channel": ch, "buildId": id }),
+        )
+    };
+    for (ch, word) in [("stable", "стабильному"), ("test", "тестовому")] {
+        assign(ch, Some(b1)).await;
+        let r = del(b1).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{ch}");
+        assert!(r.json().to_string().contains(word), "{}", r.json());
+        assign(ch, None).await;
+    }
+    assert_eq!(file_count(&root), 2, "отказ ничего не удаляет");
+
+    assign("stable", Some(b2)).await;
+    assert_eq!(del(b1).await.status, StatusCode::OK);
+    assert_eq!(file_count(&root), 1, "файл удалён вместе со строкой");
+    let list = call(&f, "link_builds_list", json!({})).await.json();
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!(list[0]["version"], "0.0.2");
+    assert_eq!(list[0]["isStable"], true);
+    assert_eq!(del(b1).await.status, StatusCode::NOT_FOUND);
+
+    let again = upload_ok(&f, D1, SIG1, EXE1).await;
+    assert_ne!(again, b1, "номер удалённой сборки не переиспользуется");
+    assert_eq!(file_count(&root), 2);
+}
+
+/// Два ряда с одним содержимым: файл живёт, пока на него ссылается хоть один.
+#[tokio::test]
+async fn delete_keeps_file_shared_with_another_build() {
+    let f = fx().await;
+    let b1 = upload_ok(&f, D1, SIG1, EXE1).await;
+    let copy = f
+        .ctx
+        .writer
+        .execute(move |conn| {
+            conn.execute(
+                "INSERT INTO link_builds (version, sha256, size, file_name, descriptor, \
+                    signature, uploaded_at_utc) \
+                 SELECT '9.9.9', sha256, size, file_name, descriptor, signature, 1 \
+                   FROM link_builds WHERE id = ?1",
+                [b1],
+            )
+            .expect("copy row");
+            Ok(conn.last_insert_rowid())
+        })
+        .await
+        .unwrap();
+    let root = f.dir.path().join("lb-adm");
+    for (id, left) in [(b1, 1), (copy, 0)] {
+        let r = call(&f, "link_builds_delete", json!({ "buildId": id })).await;
+        assert_eq!(r.status, StatusCode::OK);
+        assert_eq!(file_count(&root), left);
+    }
 }

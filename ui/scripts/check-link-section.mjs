@@ -187,11 +187,20 @@ export function scan(files) {
   const bt = get(`${LINK_DIR}/BuildsTab.svelte`);
   if (bt !== undefined) {
     const code = stripComments(bt);
-    for (const cb of ['onAssign', 'onDownload']) {
+    for (const cb of ['onAssign', 'onDownload', 'onDelete']) {
       if (!new RegExp(`\\b${cb}\\s*:\\s*\\(`).test(code) || !new RegExp(`\\b${cb}\\(`).test(code))
         v.push(`[S8] BuildsTab: не принимает/не вызывает колбэк ${cb}`);
     }
   }
+  if (bt !== undefined && !/disabled=\{b\.isStable \|\| b\.isTest\}/.test(stripComments(bt)))
+    v.push('[S8] BuildsTab: удаление назначенной каналу сборки не заблокировано');
+  const lpDel = get(`${LINK_DIR}/LinkPage.svelte`);
+  if (
+    lpDel !== undefined &&
+    !/title="Удалить сборку\?"/.test(stripComments(lpDel)) &&
+    /buildsDelete/.test(stripComments(lpDel))
+  )
+    v.push('[S8] LinkPage: сборка удаляется без подтверждения');
   const tm = get(`${LINK_DIR}/TestMembers.svelte`);
   if (tm !== undefined) {
     const n = (stripComments(tm).match(/<Dropdown\b[^>]*variant="combobox"/g) ?? []).length;
@@ -457,6 +466,28 @@ function selftest() {
         'bt-modal',
       ),
       /\[S4\].*во вкладке/,
+    ],
+    [
+      'удаление назначенной каналу сборки доступно',
+      mutate(
+        real,
+        `${LINK_DIR}/BuildsTab.svelte`,
+        'disabled={b.isStable || b.isTest}',
+        '',
+        'bt-del',
+      ),
+      /\[S8\].*не заблокировано/,
+    ],
+    [
+      'сборка удаляется без подтверждения',
+      mutate(
+        real,
+        `${LINK_DIR}/LinkPage.svelte`,
+        'title="Удалить сборку?"',
+        'title="Сборка"',
+        'lp-del',
+      ),
+      /\[S8\].*без подтверждения/,
     ],
     [
       'BuildsTab без onDownload',

@@ -81,6 +81,9 @@
   let updatingLagging = $state(false);
   let updatingNowId = $state<string | null>(null);
   let actingId = $state<string | null>(null);
+  // Фаза 55.4 (D-10): удаление ненужной сборки.
+  let deleteBuildTarget = $state<LinkBuildDto | null>(null);
+  let deletingBuild = $state(false);
   const STALE_SHOWN = 10;
   const staleList = $derived(staleTargets ?? []);
   const laggingOffline = $derived((laggingTargets ?? []).filter((r) => r.online === false).length);
@@ -234,6 +237,23 @@
       `${channel === 'stable' ? 'Стабильный' : 'Тестовый'} канал: сборка ${version}`,
     );
     assignTarget = null;
+    await loadAll(false);
+  }
+
+  async function confirmDeleteBuild() {
+    const target = deleteBuildTarget;
+    if (!target) return;
+    deletingBuild = true;
+    try {
+      await linkApi.buildsDelete(target.id);
+      pushToast('success', `Сборка ${target.version} удалена`);
+    } catch {
+      // Сборку могли назначить каналу или удалить в другом окне: список ниже перечитывается.
+      pushToast('error', 'Не удалось удалить сборку. Проверьте, что она не назначена каналу.');
+    } finally {
+      deletingBuild = false;
+      deleteBuildTarget = null;
+    }
     await loadAll(false);
   }
 
@@ -525,6 +545,7 @@
         onAssign={(channel, preselect) => (assignTarget = { channel, preselect })}
         onUnassignTest={unassignTest}
         onDownload={download}
+        onDelete={(build) => (deleteBuildTarget = build)}
         onAddMember={addMember}
         onRemoveMember={removeMember}
       />
@@ -608,6 +629,37 @@
       </Button>
     </span>
     <Button variant="destructive" loading={revoking} onclick={confirmRevoke}>Отозвать вход</Button>
+  {/snippet}
+</Modal>
+
+<Modal
+  open={deleteBuildTarget !== null}
+  title="Удалить сборку?"
+  size="md"
+  initialFocus=".delete-build-cancel button"
+  onClose={() => {
+    if (!deletingBuild) deleteBuildTarget = null;
+  }}
+>
+  {#if deleteBuildTarget}
+    <p class="revoke-body">
+      Сборка <strong>{deleteBuildTarget.version}</strong> и её установщик будут удалены с сервера. Компьютеры,
+      где она уже стоит, продолжат работать. Если сборка понадобится снова, её придётся загрузить заново.
+    </p>
+  {/if}
+  {#snippet footer()}
+    <span class="delete-build-cancel">
+      <Button
+        variant="secondary"
+        disabled={deletingBuild}
+        onclick={() => (deleteBuildTarget = null)}
+      >
+        Отмена
+      </Button>
+    </span>
+    <Button variant="destructive" loading={deletingBuild} onclick={confirmDeleteBuild}>
+      Удалить сборку
+    </Button>
   {/snippet}
 </Modal>
 

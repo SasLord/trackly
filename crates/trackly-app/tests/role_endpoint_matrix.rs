@@ -7487,6 +7487,7 @@ const ROUTE_MATRIX_EXEMPT: &[(&str, &str)] = &[
     ("link_devices_delete", "мутирующий, роль-тест в профильном файле tests/: link_admin.rs (без сессии → 401, Manager/Employee → 403, гейт ManageUsers в build_link_*)"),
     ("link_builds_list", "read-only: гейт ManageUsers (Admin) в build_link_builds_*; роль-тест в профильном файле tests/: link_builds_admin.rs (без сессии → 401, Manager/Employee → 403)"),
     ("link_builds_assign", "мутирующий, роль-тест в профильном файле tests/: link_builds_admin.rs (без сессии → 401, Manager/Employee → 403, гейт ManageUsers в build_link_builds_*)"),
+    ("link_builds_delete", "мутирующий, роль-тест в профильном файле tests/: link_builds_admin.rs (без сессии → 401, Manager/Employee → 403, гейт ManageUsers в build_link_builds_*)"),
     ("link_builds_test_members", "read-only: гейт ManageUsers (Admin) в build_link_builds_*; роль-тест в профильном файле tests/: link_builds_admin.rs (без сессии → 401, Manager/Employee → 403)"),
     ("link_builds_member_add", "мутирующий, роль-тест в профильном файле tests/: link_builds_admin.rs (без сессии → 401, Manager/Employee → 403, гейт ManageUsers в build_link_builds_*)"),
     ("link_builds_member_remove", "мутирующий, роль-тест в профильном файле tests/: link_builds_admin.rs (без сессии → 401, Manager/Employee → 403, гейт ManageUsers в build_link_builds_*)"),

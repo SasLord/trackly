@@ -725,6 +725,58 @@ impl LinkBuildService {
         })
     }
 
+    /// Удаление ненужной сборки (55.4 D-09, D-10): только пока она не назначена ни одному
+    /// каналу, проверка и удаление в одной транзакции. Возвращает версию удалённой.
+    ///
+    /// Файл убирается в том же задании писателя сразу после коммита: одновременная загрузка
+    /// такого же установщика встаёт в очередь и не останется без файла.
+    pub async fn delete_build(&self, id: i64) -> Result<String, AppError> {
+        let store = self.store.clone();
+        let version = self
+            .writer
+            .execute(move |conn| {
+                let tx = db(conn.transaction())?;
+                let build = build_row(&tx, id)?.ok_or(AppError::NotFound {
+                    entity: "link_build",
+                    id,
+                })?;
+                let state = load_state(&tx)?;
+                let channel = if state.stable == Some(id) {
+                    Some("стабильному")
+                } else if state.test == Some(id) {
+                    Some("тестовому")
+                } else {
+                    None
+                };
+                if let Some(channel) = channel {
+                    return Err(AppError::Validation {
+                        field: "buildId".to_string(),
+                        message: format!(
+                            "Сборка {} назначена {channel} каналу. Сначала назначьте ему другую.",
+                            build.version
+                        ),
+                    });
+                }
+                db(tx.execute("DELETE FROM link_builds WHERE id = ?1", [id]))?;
+                let still_used: i64 = db(tx.query_row(
+                    "SELECT COUNT(*) FROM link_builds WHERE sha256 = ?1",
+                    [&build.sha256],
+                    |r| r.get(0),
+                ))?;
+                db(tx.commit())?;
+                if still_used == 0 {
+                    // Неудача оставляет лишь осиротевший файл, а не битую запись.
+                    if let Err(e) = store.remove_blob(&build.sha256) {
+                        tracing::warn!("установщик удалённой сборки Link не удалён: {e:?}");
+                    }
+                }
+                Ok(build.version)
+            })
+            .await?;
+        self.broadcast_link_changed("build_delete");
+        Ok(version)
+    }
+
     /// Сборка для скачивания администратором (D-18): по id, а при `None` текущая
     /// стабильная. `None` в ответе — сборки нет.
     pub async fn build_for_download(

@@ -423,6 +423,18 @@ pub async fn build_link_builds_assign(
     Ok(())
 }
 
+/// Удаление сборки (55.4 D-10): только администратор; назначенную каналу сервис не отдаст.
+pub async fn build_link_builds_delete(
+    ctx: &AppCtx,
+    caller: &Identity,
+    build_id: i64,
+) -> Result<(), AppError> {
+    let admin_id = require_admin(caller)?;
+    let version = ctx.link_builds.delete_build(build_id).await?;
+    tracing::info!(admin_id, build_id, %version, "сборка Link удалена");
+    Ok(())
+}
+
 pub async fn build_link_builds_test_members(
     ctx: &AppCtx,
     caller: &Identity,
@@ -675,6 +687,16 @@ pub async fn link_builds_assign(
 ) -> Result<(), AppError> {
     let caller = resolve_tauri_identity(state.inner()).await?;
     build_link_builds_assign(state.inner(), &caller, channel, build_id.map(i64::from)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn link_builds_delete(
+    state: tauri::State<'_, AppCtx>,
+    build_id: i32,
+) -> Result<(), AppError> {
+    let caller = resolve_tauri_identity(state.inner()).await?;
+    build_link_builds_delete(state.inner(), &caller, i64::from(build_id)).await
 }
 
 #[tauri::command]

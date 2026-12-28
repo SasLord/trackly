@@ -715,6 +715,7 @@ const MULTI_WRITES: &[MultiWrite] = &[
     identity("tauri_cmds/groups.rs", "groups_write_off_device"),
     identity("tauri_cmds/groups.rs", "groups_write_off_group"),
     identity("tauri_cmds/link.rs", "link_builds_assign"),
+    identity("tauri_cmds/link.rs", "link_builds_delete"),
     identity("tauri_cmds/link.rs", "link_builds_device_pin"),
     identity("tauri_cmds/link.rs", "link_builds_member_add"),
     identity("tauri_cmds/link.rs", "link_builds_member_remove"),
