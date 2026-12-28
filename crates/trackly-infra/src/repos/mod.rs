@@ -21,6 +21,7 @@ pub mod places_sqlite;
 pub mod printers_sqlite;
 pub mod repairs_sqlite;
 pub mod request_chat;
+pub mod request_chat_backfill;
 pub mod requests_sqlite;
 
 pub use acts_sqlite::SqliteActRepository;

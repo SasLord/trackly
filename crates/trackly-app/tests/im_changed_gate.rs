@@ -386,6 +386,7 @@ const REPO_MUTATORS: &[&str] = &[
 const REPO_CALLERS: &[&str] = &[
     "trackly-infra/src/repos/im_ops.rs",
     "trackly-infra/src/repos/im_sqlite.rs",
+    "trackly-infra/src/repos/request_chat_backfill.rs",
     "trackly-app/src/services/im_service.rs",
 ];
 
@@ -399,11 +400,18 @@ const CONTENT_COLUMNS: &[&str] = &[
 ];
 
 /// (файл, функция, причина): не контентные `UPDATE im_messages`, по одному месту.
-const REVISION_EXEMPT: &[(&str, &str, &str)] = &[(
-    "trackly-infra/src/repos/im_sqlite.rs",
-    "set_reply_to_on",
-    "reply_to_id: ссылка «ответ на» не меняет тело и не удаляет сообщение",
-)];
+const REVISION_EXEMPT: &[(&str, &str, &str)] = &[
+    (
+        "trackly-infra/src/repos/im_sqlite.rs",
+        "set_reply_to_on",
+        "reply_to_id: ссылка «ответ на» не меняет тело и не удаляет сообщение",
+    ),
+    (
+        "trackly-infra/src/repos/request_chat_backfill.rs",
+        "tag_legacy_message_on",
+        "пометка происхождения только что вставленного переносом сообщения: тело и rev не меняются",
+    ),
+];
 
 /// (файл, функция, причина): поимённые владельцы стирания навсегда (Фаза 52, D-10).
 /// Их запись `UPDATE im_messages ... purged_at_utc` освобождена от снимка ревизии (снимок
@@ -1311,6 +1319,25 @@ fn mutation_unlisted_non_content_update_is_red() {
     let err = check_revisions(&insert_fn_before_reply(body)).expect_err("красный");
     assert!(
         err.contains("touch_on") && err.contains("REVISION_EXEMPT"),
+        "{err}"
+    );
+}
+
+/// Освобождение переноса привязано к одной функции: такая же пометка в соседней красная.
+#[test]
+fn mutation_second_legacy_tag_in_backfill_is_red() {
+    const BACKFILL: &str = "trackly-infra/src/repos/request_chat_backfill.rs";
+    let mut srcs = workspace_sources();
+    let (_, src) = srcs
+        .iter_mut()
+        .find(|(f, _)| f == BACKFILL)
+        .expect("файл переноса");
+    src.push_str(
+        "\nfn retag_on(tx: &Transaction<'_>) -> Result<(), AppError> {\n    tx.execute(\"UPDATE im_messages SET legacy_chat_id = NULL WHERE id = 1\", []).map_err(map_rusqlite)?;\n    Ok(())\n}\n",
+    );
+    let err = check_revisions(&srcs).expect_err("красный");
+    assert!(
+        err.contains(&format!("{BACKFILL}::retag_on")) && err.contains("REVISION_EXEMPT"),
         "{err}"
     );
 }
