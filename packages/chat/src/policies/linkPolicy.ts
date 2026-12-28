@@ -33,6 +33,36 @@ export function linkCandidate(token: string): string | null {
   return isAllowedHref(cand) ? cand : null;
 }
 
+export interface TextPart {
+  text: string;
+  /** Адрес ссылки или null у обычного текста. */
+  href: string | null;
+}
+
+/**
+ * Простой текст (комментарий специалиста, Фаза 56) -> куски «текст / ссылка» по тем же правилам,
+ * что у слова в сообщении (linkCandidate). Скобки и кавычки вокруг адреса остаются текстом;
+ * склейка кусков всегда даёт исходный текст.
+ */
+export function linkParts(text: string): TextPart[] {
+  const out: TextPart[] = [];
+  let plain = '';
+  for (const token of text.split(/(\s+)/u)) {
+    const from = /^[(«"'„]*/u.exec(token)?.[0].length ?? 0;
+    const href = linkCandidate(token.slice(from).replace(/[»"'“”.,;:!?)]+$/u, ''));
+    if (href === null) {
+      plain += token;
+      continue;
+    }
+    plain += token.slice(0, from);
+    if (plain !== '') out.push({ text: plain, href: null });
+    out.push({ text: href, href });
+    plain = token.slice(from + href.length);
+  }
+  if (plain !== '') out.push({ text: plain, href: null });
+  return out;
+}
+
 /** Текст без схемы, регистра и хвостового слэша — для сравнения с адресом. */
 function normalizeAddress(s: string): string {
   let t = s.trim().toLowerCase();

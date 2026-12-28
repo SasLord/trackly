@@ -10,6 +10,7 @@
 //   [L2] хвостовая пунктуация срезается ДО проверки: «\\srv\.» -> null, «https://…/a).» -> без хвоста;
 //   [L3] needsLinkConfirm: UNC/file:// всегда, http/https/mailto — при несовпадении видимого адреса;
 //   [L4] classifyHref по видам;
+//   [L8] linkParts: адреса в простом тексте, текст вокруг не теряется, опасные схемы не ссылки;
 //   [L5] открытие ссылки в рекурсивном DocView (CR-01): render/linkOpen.ts исполняется по цепочке
 //        экземпляров doc -> paragraph -> text; клик/Enter по UNC, file://, подменённой и недопустимой
 //        ссылке из экземпляра `text` открывает окно КОРНЯ, а не локальное состояние потомка;
@@ -242,6 +243,28 @@ async function runCases(overrides) {
       `classifyHref(${JSON.stringify(href)}) != ${want}`,
     );
 
+  // L8: простой текст комментария -> куски (Фаза 56)
+  const parts = [
+    ['Готово.', []],
+    ['См. https://srv-demo.example/a, проверено', ['https://srv-demo.example/a']],
+    [
+      '(«https://srv-demo.example/a»).\nещё mailto:ivanov@srv-demo.example',
+      ['https://srv-demo.example/a', 'mailto:ivanov@srv-demo.example'],
+    ],
+    ['папка \\\\srv-demo\\share', ['\\\\srv-demo\\share']],
+    ['javascript:alert(1) data:text/html,x <b>https</b>', []],
+    ['', []],
+  ];
+  for (const [text, want] of parts) {
+    const got = lp.linkParts(text);
+    const hrefs = got.filter((p) => p.href !== null).map((p) => p.href);
+    expect(
+      'L8',
+      JSON.stringify(hrefs) === JSON.stringify(want) && got.map((p) => p.text).join('') === text,
+      `linkParts(${JSON.stringify(text)}) = ${JSON.stringify(got)}`,
+    );
+  }
+
   // P: очистка вставки
   for (const [code, name, input, want] of PASTE) {
     const got = pc.cleanPastedHtml(input);
@@ -409,6 +432,13 @@ async function runCases(overrides) {
 }
 
 const MUTANTS = [
+  {
+    name: 'linkParts теряет скобку перед адресом',
+    file: LP,
+    from: '    plain += token.slice(0, from);\n',
+    to: '',
+    expect: 'L8',
+  },
   {
     name: 'linkCandidate без isAllowedHref',
     file: LP,
