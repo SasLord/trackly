@@ -626,7 +626,7 @@ pub fn link_play_sound(window: tauri::WebviewWindow, kind: String, set: String) 
     }
 }
 
-/// Направление и значок трея сразу после смены в «Настройках». Только окно `main`.
+/// Направление и значок трея, окна, ярлыков и Dock сразу после смены в «Настройках». Только окно `main`.
 #[tauri::command]
 pub fn link_set_look(
     app: tauri::AppHandle,
@@ -646,7 +646,9 @@ pub fn link_set_look(
             ..Default::default()
         },
     )
-    .map_err(|_| LinkCmdError::new(CmdErrorCode::Internal))
+    .map_err(|_| LinkCmdError::new(CmdErrorCode::Internal))?;
+    crate::app_icon::sync(&app, direction, icon);
+    Ok(())
 }
 
 /// Системное уведомление ОС (ALR-01). Только окно `main`. Исход: shown|suppressed|unsupported|failed.

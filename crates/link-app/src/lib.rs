@@ -2,6 +2,7 @@
 //! планы-владельцы заполняют свои файлы и lib.rs не правят.
 
 pub mod api_proxy;
+pub mod app_icon;
 pub mod att_protocol;
 pub mod authflow;
 pub mod autostart;

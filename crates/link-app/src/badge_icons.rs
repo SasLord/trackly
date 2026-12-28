@@ -81,15 +81,43 @@ fn link_path() -> Vec<P> {
     v
 }
 
+/// Квадратичная кривая Безье как ломаная: на крупном значке изломов не видно.
+fn quad(v: &mut Vec<P>, c: P, b: P) {
+    let a = v[v.len() - 1];
+    let n = 16;
+    v.extend((1..=n).map(|i| {
+        let t = i as f32 / n as f32;
+        let (x, y, z) = ((1.0 - t).powi(2), 2.0 * t * (1.0 - t), t * t);
+        (x * a.0 + y * c.0 + z * b.0, x * a.1 + y * c.1 + z * b.1)
+    }));
+}
+
+/// Буква «l» формы 3: M10.5 6.5 V14 Q10.5 16.3 12.7 16.3 Q14.7 16.3 15.3 14.6.
+fn letter_path() -> Vec<P> {
+    let mut v = vec![(10.5, 6.5), (10.5, 14.0)];
+    quad(&mut v, (10.5, 16.3), (12.7, 16.3));
+    quad(&mut v, (14.7, 16.3), (15.3, 14.6));
+    v
+}
+
+/// Осевая линия штриха формы (у формы 2 штриха нет).
+fn stroke_path(shape: u8) -> Vec<P> {
+    if shape == 1 {
+        link_path()
+    } else {
+        letter_path()
+    }
+}
+
 /// Покрывает ли знак `shape` точку сетки 24x24.
-fn glyph_covers(shape: u8, p: P, link: &[P]) -> bool {
+fn glyph_covers(shape: u8, p: P, stroke: &[P]) -> bool {
     match shape {
         1 => {
             // Поворот на -45 градусов вокруг (12,12): в исходную систему точка идёт на +45.
             let (s, c) = 45f32.to_radians().sin_cos();
             let (dx, dy) = (p.0 - 12.0, p.1 - 12.0);
             let q = (12.0 + dx * c - dy * s, 12.0 + dx * s + dy * c);
-            near_polyline(q, link, 1.5)
+            near_polyline(q, stroke, 1.5)
         }
         2 => {
             let a = in_rrect(p, 2.0, 2.5, 16.0, 13.5, 5.0)
@@ -104,15 +132,7 @@ fn glyph_covers(shape: u8, p: P, link: &[P]) -> bool {
             if !body {
                 return false;
             }
-            let l = [
-                (10.5, 6.5),
-                (10.5, 14.0),
-                (11.2, 15.6),
-                (12.7, 16.3),
-                (14.2, 15.9),
-                (15.3, 14.6),
-            ];
-            !near_polyline(p, &l, 1.5)
+            !near_polyline(p, stroke, 1.5)
         }
     }
 }
@@ -139,7 +159,7 @@ struct Cover {
 }
 
 fn sample(shape: u8, size: u32, with_dot: bool) -> Vec<Cover> {
-    let link = link_path();
+    let stroke = stroke_path(shape);
     let (dcx, dcy, rcut) = dot_geometry(size);
     let r = rcut - (size as f32 / 16.0).max(1.0);
     let scale = 24.0 / size as f32;
@@ -154,7 +174,7 @@ fn sample(shape: u8, size: u32, with_dot: bool) -> Vec<Cover> {
                     let dd = ((px - dcx).powi(2) + (py - dcy).powi(2)).sqrt();
                     if with_dot && dd <= r {
                         d += 1;
-                    } else if glyph_covers(shape, (px * scale, py * scale), &link)
+                    } else if glyph_covers(shape, (px * scale, py * scale), &stroke)
                         && !(with_dot && dd <= rcut)
                     {
                         g += 1;
@@ -212,6 +232,52 @@ pub fn render_template(shape: u8, state: BadgeState, size: u32) -> Vec<u8> {
     for c in cov {
         let a = if c.dot > 0.0 { c.dot } else { c.glyph * k };
         buf.extend_from_slice(&[0, 0, 0, alpha(a)]);
+    }
+    buf
+}
+
+/// Цвет плашки значка приложения macOS: акцент направления, белый знак на нём читается.
+pub fn tile_color(direction: char) -> [u8; 3] {
+    direction_colors(direction).1
+}
+
+/// Значок приложения macOS: скруглённая плашка по сетке Apple (824 из 1024) и белый знак.
+/// Размер не ограничен 256: Dock и Finder берут до 1024.
+pub fn render_tile(shape: u8, plate: [u8; 3], size: u32) -> Vec<u8> {
+    let shape = clamp_shape(shape);
+    let size = size.clamp(16, 1024);
+    let stroke = stroke_path(shape);
+    let k = 1024.0 / size as f32;
+    let n = (SS * SS) as f32;
+    let mut buf = Vec::with_capacity((size * size * 4) as usize);
+    for y in 0..size {
+        for x in 0..size {
+            let (mut p, mut g) = (0u32, 0u32);
+            for sy in 0..SS {
+                for sx in 0..SS {
+                    let u = (x as f32 + (sx as f32 + 0.5) / SS as f32) * k;
+                    let v = (y as f32 + (sy as f32 + 0.5) / SS as f32) * k;
+                    if !in_rrect((u, v), 100.0, 100.0, 924.0, 924.0, 185.0) {
+                        continue;
+                    }
+                    p += 1;
+                    // Знак 24x24 занимает середину плашки: 560 из 1024.
+                    let q = ((u - 232.0) * 24.0 / 560.0, (v - 232.0) * 24.0 / 560.0);
+                    if glyph_covers(shape, q, &stroke) {
+                        g += 1;
+                    }
+                }
+            }
+            if p == 0 {
+                buf.extend_from_slice(&[0, 0, 0, 0]);
+                continue;
+            }
+            let w = g as f32 / p as f32;
+            for c in plate {
+                buf.push((f32::from(c) * (1.0 - w) + 255.0 * w).round() as u8);
+            }
+            buf.push(alpha(p as f32 / n));
+        }
     }
     buf
 }
