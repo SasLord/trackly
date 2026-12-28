@@ -46,6 +46,9 @@
 
   const index = $derived(items.findIndex((i) => i.id === currentId));
   const live = $derived(index >= 0 ? items[index] : null);
+  // Реакция или правка сообщения пересоздаёт объекты набора: загрузка следит только за значениями.
+  const liveId = $derived(live?.id ?? null);
+  const liveMissing = $derived(live?.missing ?? false);
   const removed = $derived(open && currentId !== null && live === null);
   const current = $derived(live ?? snapshot);
   const isImage = $derived(current?.mime.toLowerCase().startsWith('image/') ?? false);
@@ -116,9 +119,9 @@
 
   // Загрузка: проба статуса (404 = потерян), затем прямой URL в img/iframe.
   $effect(() => {
-    if (!open || live === null) return;
-    const id = live.id;
-    const flaggedMissing = live.missing;
+    if (!open || liveId === null) return;
+    const id = liveId;
+    const flaggedMissing = liveMissing;
     void retryTick;
     untrack(() => {
       imgLoaded = false;

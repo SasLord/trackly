@@ -1,21 +1,25 @@
 #!/usr/bin/env node
 // [check-chat-media] Аудио и видео в чате (Phase 55.4, план 02). Исполняет настоящие
-// packages/attachments/src/media.ts, rejectText.ts и packages/chat/src/policies/attachmentLimits.ts
-// и сверяет текстом проводку плиток, просмотрщика и поля ввода.
+// packages/attachments/src/media.ts, rejectText.ts и packages/chat/src/policies/attachmentLimits.ts,
+// монтирует настоящие AttachmentViewer.svelte и MessageMedia.svelte в подставной DOM
+// (_component-harness.mjs) и сверяет текстом проводку плиток, просмотрщика и поля ввода.
 //
 //   [K1] видео меряется своим пределом, аудио и прочее - общим; предел 0 - решает сервер;
 //   [K2] отказ называет сработавший предел, отказ по типу перечисляет аудио и видео;
 //   [K3] поле ввода чата предлагает аудио и видео, блок «Вложения» карточек - нет (D-02);
 //   [K4] лента ничего не качает до нажатия: у аудио preload="none", тега video в ленте нет;
 //   [K5] просмотрщик играет аудио и видео, сбой кодека даёт текст, а не пустое окно (D-07);
-//   [K6] «Удалённые сообщения» открывают аудио и видео тем же просмотрщиком (D-08).
+//   [K6] «Удалённые сообщения» открывают аудио и видео тем же просмотрщиком (D-08);
+//   [K7] новые объекты вложений с теми же id (реакция, правка) не перезапускают просмотр, а смена
+//        файла и пометка «потерян» действуют (WR-03).
 // Ограничение: воспроизведение и кодеки проверяются только вживую, в WebView2 и WKWebView.
 //
 // Usage: node scripts/check-chat-media.mjs [--selftest]
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { gateMain, installHarness, pkgUrl, SRC } from './_rune-harness.mjs';
+import { installComponents } from './_component-harness.mjs';
+import { gateMain, pkgUrl, SRC } from './_rune-harness.mjs';
 
 const TAG = '[check-chat-media]';
 const P = '../../packages/';
@@ -27,10 +31,27 @@ const LIMITS = `${P}chat/src/policies/attachmentLimits.ts`;
 const FEED = `${P}chat/src/render/MessageMedia.svelte`;
 const COMPOSER = `${P}chat/src/components/Composer.svelte`;
 const DELETED = `${P}chatmod/src/deletedView.ts`;
+const ICON = `${P}attachments/src/AttachmentTypeIcon.svelte`;
 const MB = 1024 * 1024;
 
+/** Чего нет в подставном DOM: коды ошибок проигрывателя и наблюдатель размеров. */
+function installMediaDom() {
+  globalThis.HTMLMediaElement = class {};
+  globalThis.HTMLIFrameElement = class {};
+  globalThis.MediaError = { MEDIA_ERR_NETWORK: 2, MEDIA_ERR_DECODE: 3 };
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
+
 async function runCases(overrides) {
-  installHarness({ stubs: {}, overrides });
+  installMediaDom();
+  const ui = await installComponents({
+    real: [VIEWER, FEED, ICON].map((rel) => path.join(SRC, rel)),
+    overrides,
+  });
   const { checkAddFiles } = await import(pkgUrl('chat', 'policies/attachmentLimits.ts'));
   const { chatRejectLine } = await import(pkgUrl('attachments', 'rejectText.ts'));
   const { isViewable } = await import(pkgUrl('chatmod', 'deletedView.ts'));
@@ -89,6 +110,53 @@ async function runCases(overrides) {
   }
   expect('K6', !isViewable({ mime: 'video/mp4', unavailable: true }), 'открыт стёртый файл');
   expect('K6', !isViewable({ mime: 'application/zip' }), 'открыт архив');
+
+  // Настоящие компоненты: `probes` - запросы пробы, `answer` - что отвечает на них сервер.
+  const probes = [];
+  let answer = async () => ({ ok: true, status: 206 });
+  globalThis.fetch = (url, init) => {
+    probes.push({ url, range: init?.headers?.Range });
+    return answer();
+  };
+  const all = (n = globalThis.document.body) => [n, ...n.childNodes.flatMap(all)];
+  const tags = (name) => all().filter((n) => n.localName === name);
+  const signals = await import('svelte/internal/client');
+
+  const dto = (id, over = {}) => ({
+    id,
+    originalName: `ролик-${id}.mp4`,
+    mime: 'video/mp4',
+    sizeBytes: 10 * MB,
+    missing: false,
+    createdAtUtc: 0,
+    deletedAtUtc: null,
+    ...over,
+  });
+  {
+    const items = signals.state([dto(1), dto(2)]);
+    const setItems = async (next) => {
+      signals.set(items, next);
+      await ui.settle();
+    };
+    const view = await ui.open(path.join(SRC, VIEWER), {
+      get items() {
+        return signals.get(items);
+      },
+      startId: 1,
+      open: true,
+      onClose() {},
+    });
+    const video = tags('video')[0];
+    expect('K7', video !== undefined && probes.length === 1, 'видео не открылось после пробы');
+    await setItems([dto(1), dto(2)]);
+    expect('K7', probes.length === 1, 'новые объекты с теми же id вызвали повторную пробу');
+    expect('K7', tags('video')[0] === video, 'проигрыватель пересоздан, просмотр начат сначала');
+    await view.click('›');
+    expect('K7', probes.length === 2 && /\/2\/file$/.test(probes[1].url), 'сосед не загружен');
+    await setItems([dto(1), dto(2, { missing: true })]);
+    expect('K7', /Файл не найден/.test(view.text()), 'пометка «потерян» не показана');
+    await view.close();
+  }
   return bad;
 }
 
@@ -141,6 +209,20 @@ const MUTANTS = [
     from: '(image|audio|video)',
     to: '(image)',
     expect: 'K6',
+  },
+  {
+    name: 'загрузка следит за объектом вложения (WR-03)',
+    file: VIEWER,
+    from: 'const id = liveId;',
+    to: 'const id = live?.id ?? liveId;',
+    expect: 'K7',
+  },
+  {
+    name: 'загрузка не следит за пометкой «потерян» (WR-03)',
+    file: VIEWER,
+    from: 'const flaggedMissing = liveMissing;',
+    to: 'const flaggedMissing = untrack(() => liveMissing);',
+    expect: 'K7',
   },
 ];
 
