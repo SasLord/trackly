@@ -6,21 +6,7 @@
 //! загружается и сохраняется целиком, поэтому его AppUserModelID и параметры остаются.
 //! Сбой не мешает работе: он только пишется в журнал.
 
-/// Номер первого ресурса. У основного значка exe номер 32512, а Проводник показывает значок
-/// с наименьшим номером, поэтому варианты стоят после него.
-pub const FIRST_RESOURCE_ID: u16 = 32601;
-
-/// Направления в порядке номеров ресурсов.
-pub const DIRECTIONS: [char; 3] = ['A', 'B', 'V'];
-
-/// Номер ресурса значка: неизвестное направление -> A, форма приводится к 1..=3.
-pub fn resource_id(direction: char, shape: u8) -> u16 {
-    let d = DIRECTIONS
-        .iter()
-        .position(|x| *x == direction)
-        .unwrap_or_default() as u16;
-    FIRST_RESOURCE_ID + d * 3 + u16::from(shape.clamp(1, 3)) - 1
-}
+include!("icon_ids.rs");
 
 /// Нужно ли менять ярлык: он ведёт на наш exe и показывает другой значок.
 #[cfg_attr(not(windows), allow(dead_code))]

@@ -1,17 +1,21 @@
-/// Значки приложения по выбору пользователя: номера те же, что в `src/app_icon.rs`.
+// Номера и порядок значков одни для ресурсов exe и для кода, который их выбирает (IN-07).
+include!("src/icon_ids.rs");
+
+/// Значки приложения по выбору пользователя.
 fn variant_icons_rc() -> String {
     let dir = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default())
         .join("icons")
         .join("app");
     println!("cargo:rerun-if-changed={}", dir.display());
+    println!("cargo:rerun-if-changed=src/icon_ids.rs");
+    println!("cargo:rerun-if-changed=build.rs");
     let mut rc = String::new();
-    let mut id = 32601;
-    for d in ['A', 'B', 'V'] {
-        for shape in 1..=3 {
+    for d in DIRECTIONS {
+        for shape in 1..=SHAPES {
+            let id = resource_id(d, shape);
             let path = dir.join(format!("{d}{shape}.ico"));
             let path = path.display().to_string().replace('\\', "\\\\");
             rc.push_str(&format!("{id} ICON \"{path}\"\n"));
-            id += 1;
         }
     }
     rc
