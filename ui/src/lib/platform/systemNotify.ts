@@ -40,6 +40,11 @@ function browserSupported(): boolean {
   return typeof window !== 'undefined' && 'Notification' in window && window.isSecureContext;
 }
 
+/** Браузер: системное уведомление можно показать сейчас, без запроса разрешения. */
+export function canNotifyInBrowser(): boolean {
+  return browserSupported() && Notification.permission === 'granted';
+}
+
 /** Проверяет разрешение и при необходимости запрашивает его. Вызывать из жеста пользователя. */
 export async function ensureNotifyPermission(): Promise<boolean> {
   try {
@@ -214,7 +219,7 @@ export async function showSystemNotification(
       if (target && !isWindowsDesktop()) void armFocusFallback(target, body);
       return true;
     }
-    if (!browserSupported() || Notification.permission !== 'granted') return false;
+    if (!canNotifyInBrowser()) return false;
     const n = new Notification(title, { body });
     if (target) {
       n.onclick = () => {

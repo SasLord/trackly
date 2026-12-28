@@ -6,7 +6,12 @@ import { onPrefsSignal } from '@trackly/chat/stores/conversations.svelte';
 import { pushToast, removeToast } from '@trackly/kit/stores/toast.svelte';
 import { normalizePrefs } from '@trackly/link-design/prefs';
 import { apiCall } from '@trackly/transport/client';
-import { appHasFocus, isDesktopApp, showSystemNotification } from '$lib/platform/systemNotify';
+import {
+  appHasFocus,
+  canNotifyInBrowser,
+  isDesktopApp,
+  showSystemNotification,
+} from '$lib/platform/systemNotify';
 
 /**
  * Запускать для каждого вошедшего заново и до startAvatars. В десктопе не работает: без блокировки
@@ -41,7 +46,17 @@ export function startBrowserAvatarNotice(userId: number | null): () => void {
     if (!appHasFocus()) void showSystemNotification('Trackly', text);
   }
 
-  const offs = [onPrefsSignal(() => void loadPrefs()), startAvatarNotice(showAvatarNotice)];
+  // Запись достаётся первому спросившему. Скрытая вкладка берёт её, только если покажет системное
+  // уведомление, иначе оставляет видимой вкладке или Link и спрашивает, когда станет видимой.
+  const gate = {
+    ready: () => document.visibilityState === 'visible' || (enabled && canNotifyInBrowser()),
+    onChange(cb: () => void) {
+      document.addEventListener('visibilitychange', cb);
+      return () => document.removeEventListener('visibilitychange', cb);
+    },
+  };
+
+  const offs = [onPrefsSignal(() => void loadPrefs()), startAvatarNotice(showAvatarNotice, gate)];
   void loadPrefs();
   return () => {
     for (const off of offs) off();

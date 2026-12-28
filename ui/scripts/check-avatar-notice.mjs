@@ -16,7 +16,10 @@
 //   [N9] браузер: два текста подряд - один залипающий тост, без фокуса ещё и системное уведомление;
 //   [N10] десктоп Trackly и id 0 запроса не делают;
 //   [N11] запуск из корня App.svelte, а в ui/src/features/chat карточки avatar нет;
-//   [N12] окно уведомлений получает версии фото показанных авторов и новую версию при смене.
+//   [N12] окно уведомлений получает версии фото показанных авторов и новую версию при смене;
+//   [N13] скрытая вкладка без разрешения или при выключенных уведомлениях запись не берёт, берёт один
+//        раз, став видимой; с разрешением берёт сразу и показывает системное уведомление;
+//   [N14] Link без фокуса запись берёт и сразу показывает: окном уведомлений или системным.
 // Ограничение: логика без DOM. Вид карточки и настоящие окна проверяются в приложении.
 //
 // Usage: node scripts/check-avatar-notice.mjs [--selftest]
@@ -60,6 +63,7 @@ const STUBS = {
   '$lib/platform/systemNotify': `const h = globalThis.__h;
   export const isDesktopApp = () => h.desktop;
   export const appHasFocus = () => h.focused;
+  export const canNotifyInBrowser = () => h.granted;
   export const showSystemNotification = async (title, body) => { h.sys.push({ title, body }); return true; };`,
 };
 
@@ -99,6 +103,7 @@ async function runCases(overrides) {
     prefs: basePrefs,
     desktop: false,
     focused: true,
+    granted: false,
   };
   globalThis.__h = H;
   const win = new globalThis.EventTarget();
@@ -305,6 +310,18 @@ async function runCases(overrides) {
   expect('N7', opened.join() === 'profile', `щелчок в карточке: ${opened}`);
   expect('N7', stack().length === 0, 'карточка после щелчка осталась');
 
+  // N14: вид «свои», окно без фокуса (в том числе свёрнуто в трей).
+  await focus(false);
+  H.popup.length = 0;
+  await say('changed');
+  const popped = H.popup
+    .at(-1)
+    ?.items?.map((i) => i.kind)
+    .join();
+  expect('N14', popped === 'avatar', `окно уведомлений без фокуса: ${popped}`);
+  nf.dismissNotify(nf.AVATAR_NOTICE_KEY);
+  await focus(true);
+
   // N4, N7: вид «системные», окно без фокуса.
   await setPrefs({ notifKind: 'system' });
   await focus(false);
@@ -392,6 +409,48 @@ async function runCases(overrides) {
   expect('N9', H.sys[0]?.body === CHANGED, 'без фокуса нет системного уведомления');
   stopBoth();
   expect('N9', toastStore.items.length === 0, 'тост прежнего пользователя остался');
+
+  // N13: скрытая вкладка.
+  const visible = async (on) => {
+    globalThis.document.visibilityState = on ? 'visible' : 'hidden';
+    globalThis.document.dispatchEvent(new globalThis.Event('visibilitychange'));
+    await settle();
+  };
+  for (const [text, granted, notifEnabled] of [
+    ['без разрешения', false, true],
+    ['уведомления выключены', true, false],
+  ]) {
+    H.prefs = { ...basePrefs, notifEnabled };
+    H.granted = granted;
+    await browser(1);
+    await visible(false);
+    const n0 = takes;
+    await say('changed');
+    expect('N13', takes === n0 && texts() === '', `${text}: скрытая вкладка забрала запись`);
+    await visible(true);
+    expect('N13', takes === n0 + 1, `${text}: стала видимой, запросов ${takes - n0}`);
+    expect('N13', texts() === (notifEnabled ? CHANGED : ''), `${text}: тосты «${texts()}»`);
+    await visible(false);
+    await visible(true);
+    expect('N13', takes === n0 + 1, `${text}: повторный запрос без сигнала`);
+    stopBoth();
+    answers = [];
+  }
+  H.prefs = basePrefs;
+  await browser(1);
+  await visible(false);
+  H.sys.length = 0;
+  await say('deleted');
+  expect('N13', H.sys[0]?.body === DELETED, 'с разрешением скрытая вкладка не показала системное');
+  expect('N13', texts() === DELETED, `с разрешением: тосты «${texts()}»`);
+  H.granted = false;
+  await say('changed');
+  stopBoth();
+  const n1 = takes;
+  await visible(true);
+  expect('N13', takes === n1, 'запрос после остановки');
+  answers = [];
+
   H.prefs = { ...basePrefs, notifEnabled: false };
   await browser(1);
   let was = takes;
@@ -561,6 +620,48 @@ const MUTANTS = [
     from: '    if (!enabled) return;\n',
     to: '',
     expect: 'N5',
+  },
+  {
+    name: 'скрытая вкладка забирает всегда',
+    file: BROWSER,
+    from: 'startAvatarNotice(showAvatarNotice, gate)',
+    to: 'startAvatarNotice(showAvatarNotice)',
+    expect: 'N13',
+  },
+  {
+    name: 'скрытая вкладка не смотрит на настройку',
+    file: BROWSER,
+    from: '(enabled && canNotifyInBrowser())',
+    to: 'canNotifyInBrowser()',
+    expect: 'N13',
+  },
+  {
+    name: 'скрытая вкладка не берёт и с разрешением',
+    file: BROWSER,
+    from: ' || (enabled && canNotifyInBrowser())',
+    to: '',
+    expect: 'N13',
+  },
+  {
+    name: 'пропущенный сигнал забыт',
+    file: NOTICE,
+    from: 'void (missed && take())',
+    to: 'undefined',
+    expect: 'N13',
+  },
+  {
+    name: 'запрос при каждом показе вкладки',
+    file: NOTICE,
+    from: 'void (missed && take())',
+    to: 'void take()',
+    expect: 'N13',
+  },
+  {
+    name: 'Link без фокуса не показывает окно уведомлений',
+    file: BRIDGE,
+    from: '      clearToast();\n      showPopup(v);',
+    to: '      clearToast();',
+    expect: 'N14',
   },
   {
     name: 'десктоп забирает уведомление',
