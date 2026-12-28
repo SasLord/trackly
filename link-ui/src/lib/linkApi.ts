@@ -152,3 +152,22 @@ export async function upload<T>(
     throw toProxyError(e);
   }
 }
+
+/** Отправка фото через link_avatar_upload: `params` - строка запроса с кадром, для HEIC пустая. */
+export async function sendAvatar(
+  op: 'save' | 'heic',
+  file: globalThis.Blob,
+  params: string,
+): Promise<unknown> {
+  if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) {
+    throw toProxyError(null);
+  }
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    return await invoke<unknown>('link_avatar_upload', bytes, {
+      headers: { 'x-avatar-op': op, 'x-avatar-params': params },
+    });
+  } catch (e) {
+    throw toProxyError(e);
+  }
+}

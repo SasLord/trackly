@@ -7,7 +7,7 @@ use link_proto::InviteCode;
 use serde::Serialize;
 use tauri::State;
 
-use crate::api_proxy::{proxy_call, proxy_upload, ProxyError};
+use crate::api_proxy::{proxy_avatar_upload, proxy_call, proxy_upload, ProxyError};
 use crate::authflow::{AuthFlow, AuthResult, Platform};
 use crate::connection::Command;
 use crate::runtime::Runtime;
@@ -33,6 +33,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "link_reveal_path",
     "link_api",
     "link_upload",
+    "link_avatar_upload",
     "link_save_file",
     "link_notify_state",
     "link_notify_resize",
@@ -383,6 +384,38 @@ pub async fn link_upload(
     proxy_upload(&s.http, &kind, &id, &name, bytes.clone()).await
 }
 
+/// Отправка фото: тело запроса — байты файла, `x-avatar-op` = `save` | `heic`,
+/// `x-avatar-params` — строка запроса с кадром (для `heic` пустая).
+#[tauri::command]
+pub async fn link_avatar_upload(
+    window: tauri::WebviewWindow,
+    rt: State<'_, Runtime>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<serde_json::Value, ProxyError> {
+    if !is_main_window(window.label()) {
+        return Err(forbidden());
+    }
+    let Some(s) = rt.session().await else {
+        return Err(ProxyError::unauthorized());
+    };
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(ProxyError::new(
+            "VALIDATION",
+            "Некорректный запрос загрузки фото",
+        ));
+    };
+    // Нечитаемый или пропущенный заголовок равен пустому: `save` без параметров отклоняется.
+    let header = |k: &str| {
+        request
+            .headers()
+            .get(k)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+    };
+    let (op, params) = (header("x-avatar-op"), header("x-avatar-params"));
+    proxy_avatar_upload(&s.http, op, params, bytes).await
+}
+
 /// Сохранение вложения на диск (живой UAT 51: «Скачать» в Link молчал — плагинов dialog/fs
 /// у webview Link нет). Байты в теле, имя в заголовке `x-att-name` (URL-кодировано).
 /// Путь выбирает пользователь в нативном диалоге Rust; путь из webview не принимается.
@@ -688,6 +721,7 @@ mod notify_guard_tests {
             "link_reveal_path",
             "link_notify_state",
             "link_api",
+            "link_avatar_upload",
             "link_quit",
         ] {
             assert!(!window_may_invoke("notify", c), "{c}");

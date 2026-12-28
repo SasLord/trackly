@@ -1,9 +1,13 @@
-//! Прокси link_api / link_upload на мок-сервере: allowlist, details, 401/403, multipart.
+//! Прокси link_api / link_upload / link_avatar_upload на мок-сервере: allowlist, details,
+//! 401/403, multipart.
 
 mod common;
 
 use common::{ident, json, pin_of, spawn, Handler};
-use link_app::api_proxy::{api_name_allowed, proxy_call, proxy_upload, UPLOAD_TIMEOUT};
+use link_app::api_proxy::{
+    api_name_allowed, proxy_avatar_upload, proxy_call, proxy_upload, UPLOAD_TIMEOUT,
+};
+use link_app::commands::{window_may_invoke, COMMAND_NAMES, NOTIFY_WINDOW_COMMANDS};
 use link_app::http_client::LinkHttp;
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,6 +21,8 @@ fn allowlist_table() {
         "attachments_list",
         "attachments_upload",
         "attachments_get_limit",
+        "avatar_snapshot",
+        "avatar_notice_take",
     ] {
         assert!(api_name_allowed(ok), "{ok}");
     }
@@ -32,6 +38,13 @@ fn allowlist_table() {
         "",
         "im-list",
         "im_list ",
+        "avatar_upload",
+        "avatar_heic_convert",
+        "avatar_unknown",
+        "avatar_",
+        "avatars",
+        "settings_get_avatars",
+        "settings_set_avatars",
     ] {
         assert!(!api_name_allowed(bad), "{bad}");
     }
@@ -138,6 +151,93 @@ async fn multipart_upload_reaches_server() {
     assert!(r.path.contains("parent_id=7"));
     assert!(r.head.contains("multipart/form-data"));
     assert!(r.body.contains("hello"));
+}
+
+const AVATAR_PARAMS: &str = "user_id=7&cx=0.5&cy=0.25&size=0.8&rotation=90&view_w=480&view_h=320";
+
+#[tokio::test]
+async fn avatar_save_sends_multipart_and_exact_query() {
+    let h: Handler = Arc::new(|_| json(200, r#"{"rejectCode":null,"rev":3,"version":"v"}"#));
+    let (srv, http) = setup(h).await;
+    let v = proxy_avatar_upload(&http, "save", AVATAR_PARAMS, b"photo-bytes")
+        .await
+        .unwrap();
+    assert_eq!(v["rev"], 3);
+    let r = srv
+        .last(&format!("/api/v1/avatar_upload?{AVATAR_PARAMS}"))
+        .expect("точная строка запроса");
+    assert_eq!(r.method, "POST");
+    assert!(r.head.contains("multipart/form-data"));
+    assert!(r.body.contains("filename=\"avatar\""));
+    assert!(r.body.contains("photo-bytes"));
+}
+
+#[tokio::test]
+async fn avatar_heic_uses_its_own_route() {
+    let h: Handler = Arc::new(|_| json(200, r#"{"rejectCode":null,"jpegBase64":"AA=="}"#));
+    let (srv, http) = setup(h).await;
+    let v = proxy_avatar_upload(&http, "heic", "", b"heic-bytes")
+        .await
+        .unwrap();
+    assert_eq!(v["jpegBase64"], "AA==");
+    let r = srv
+        .log
+        .lock()
+        .unwrap()
+        .first()
+        .cloned()
+        .expect("запрос перевода");
+    assert_eq!(r.path.trim_end_matches('?'), "/api/v1/avatar_heic_convert");
+    assert!(r.body.contains("heic-bytes"));
+}
+
+#[tokio::test]
+async fn bad_avatar_requests_never_reach_network() {
+    let h: Handler = Arc::new(|_| json(200, "{}"));
+    let (srv, http) = setup(h).await;
+    for (op, params) in [
+        ("save", ""),
+        ("save", "cx=NaN"),
+        ("save", "cx=1e5"),
+        ("save", "cx=0.5&cx=0.6"),
+        ("save", "cx=0.5&extra=1"),
+        ("heic", AVATAR_PARAMS),
+        ("", AVATAR_PARAMS),
+        ("delete", AVATAR_PARAMS),
+        ("../avatar_delete", AVATAR_PARAMS),
+    ] {
+        let e = proxy_avatar_upload(&http, op, params, b"x")
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, "VALIDATION", "{op:?} {params:?}");
+    }
+    let big = vec![0u8; 20 * 1024 * 1024 + 64 * 1024 + 1];
+    for (op, params) in [("save", AVATAR_PARAMS), ("heic", "")] {
+        let v = proxy_avatar_upload(&http, op, params, &big).await.unwrap();
+        assert_eq!(v["rejectCode"], "too_large", "{op}");
+    }
+    assert_eq!(srv.requests(), 0);
+}
+
+#[tokio::test]
+async fn avatar_upload_status_becomes_code() {
+    let h: Handler = Arc::new(|_| json(403, "{}"));
+    let (_srv, http) = setup(h).await;
+    let e = proxy_avatar_upload(&http, "save", AVATAR_PARAMS, b"x")
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, "FORBIDDEN");
+}
+
+#[test]
+fn only_main_window_may_upload_avatar() {
+    const CMD: &str = "link_avatar_upload";
+    assert!(COMMAND_NAMES.contains(&CMD));
+    assert!(!NOTIFY_WINDOW_COMMANDS.contains(&CMD));
+    assert!(window_may_invoke("main", CMD));
+    for label in ["notify", "announce-0", "other", ""] {
+        assert!(!window_may_invoke(label, CMD), "{label:?}");
+    }
 }
 
 #[test]
