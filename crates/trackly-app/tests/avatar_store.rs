@@ -177,11 +177,17 @@ fn sweep_and_mirror_skip_symlinks() {
     assert_eq!(names(s.root()), [link.as_str()]);
 
     let dest = d.path().join("backup");
-    assert_eq!(mirror_avatars(s.root(), &dest).unwrap(), (0, 0));
+    assert_eq!(
+        mirror_avatars(s.root(), &dest, &HashSet::new()).unwrap(),
+        (0, 0)
+    );
     assert!(names(&dest).is_empty(), "ссылка из источника не копируется");
 
     std::os::unix::fs::symlink(&outside, dest.join(&link)).unwrap();
-    assert_eq!(mirror_avatars(s.root(), &dest).unwrap(), (0, 0));
+    assert_eq!(
+        mirror_avatars(s.root(), &dest, &HashSet::new()).unwrap(),
+        (0, 0)
+    );
     assert_eq!(names(&dest), [link], "ссылка в приёмнике не удаляется");
     assert!(outside.is_file());
 }
@@ -194,8 +200,14 @@ fn mirror_copies_missing_and_erases_removed_photos() {
     put(&s, K2);
     fs::write(s.root().join(format!("{K1}-l.jpg.tmp")), b"part").unwrap();
     fs::write(s.root().join("notes.txt"), b"x").unwrap();
-    assert_eq!(mirror_avatars(s.root(), &dest).unwrap(), (6, 0));
-    assert_eq!(mirror_avatars(s.root(), &dest).unwrap(), (0, 0));
+    assert_eq!(
+        mirror_avatars(s.root(), &dest, &HashSet::new()).unwrap(),
+        (6, 0)
+    );
+    assert_eq!(
+        mirror_avatars(s.root(), &dest, &HashSet::new()).unwrap(),
+        (0, 0)
+    );
 
     fs::write(dest.join("keep.txt"), b"x").unwrap();
     // Остатки прерванных копий: стёртого фото и живого.
@@ -203,7 +215,10 @@ fn mirror_copies_missing_and_erases_removed_photos() {
     fs::write(dest.join(format!("{K2}-src.jpg.tmp")), b"part").unwrap();
     fs::remove_file(dest.join(format!("{K2}-src.jpg"))).unwrap();
     s.remove(K1).unwrap();
-    assert_eq!(mirror_avatars(s.root(), &dest).unwrap(), (1, 4));
+    assert_eq!(
+        mirror_avatars(s.root(), &dest, &HashSet::new()).unwrap(),
+        (1, 4)
+    );
 
     let mut expected = files_of(K2);
     expected.push("keep.txt".to_string());
@@ -215,24 +230,48 @@ fn mirror_copies_missing_and_erases_removed_photos() {
     );
 }
 
+/// Вернули одну БД: каталог фото пуст, а строки на них ссылаются.
+#[test]
+fn mirror_keeps_the_last_copy_of_live_photos() {
+    let (d, s) = store();
+    let dest = d.path().join("backup");
+    put(&s, K1);
+    put(&s, K2);
+    let live = HashSet::from([K1.to_string()]);
+    mirror_avatars(s.root(), &dest, &live).unwrap();
+    s.remove(K1).unwrap();
+    s.remove(K2).unwrap();
+    // Недописанный файл последней копией не считается.
+    fs::write(dest.join(format!("{K1}-l.jpg.tmp")), b"part").unwrap();
+
+    assert_eq!(mirror_avatars(s.root(), &dest, &live).unwrap(), (0, 4));
+    assert_eq!(names(&dest), files_of(K1), "K2 стёрт и в БД не стоит");
+}
+
 #[test]
 fn unreadable_or_missing_source_leaves_the_copy_alone() {
     let (d, s) = store();
     let dest = d.path().join("backup");
     put(&s, K1);
-    mirror_avatars(s.root(), &dest).unwrap();
+    mirror_avatars(s.root(), &dest, &HashSet::new()).unwrap();
 
     // Файл на месте каталога не читается как каталог на любой ОС.
     let broken = d.path().join("broken");
     fs::write(&broken, b"x").unwrap();
-    assert!(mirror_avatars(&broken, &dest).is_err());
+    assert!(mirror_avatars(&broken, &dest, &HashSet::new()).is_err());
     assert_eq!(names(&dest), files_of(K1));
 
     let missing = d.path().join("missing");
-    assert_eq!(mirror_avatars(&missing, &dest).unwrap(), (0, 0));
+    assert_eq!(
+        mirror_avatars(&missing, &dest, &HashSet::new()).unwrap(),
+        (0, 0)
+    );
     assert_eq!(names(&dest), files_of(K1));
     let untouched = d.path().join("untouched");
-    assert_eq!(mirror_avatars(&missing, &untouched).unwrap(), (0, 0));
+    assert_eq!(
+        mirror_avatars(&missing, &untouched, &HashSet::new()).unwrap(),
+        (0, 0)
+    );
     assert!(!untouched.exists());
 }
 
@@ -243,6 +282,9 @@ fn mirror_onto_itself_changes_nothing() {
     let tmp = dir.path().join(format!("{}-src.jpg.tmp", "a".repeat(32)));
     std::fs::write(&tmp, b"part").unwrap();
     let same = dir.path().join(".");
-    assert_eq!(mirror_avatars(dir.path(), &same).unwrap(), (0, 0));
+    assert_eq!(
+        mirror_avatars(dir.path(), &same, &HashSet::new()).unwrap(),
+        (0, 0)
+    );
     assert!(tmp.is_file());
 }

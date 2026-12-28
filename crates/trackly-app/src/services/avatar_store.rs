@@ -279,14 +279,22 @@ fn mirror_file(src: &Path, dest: &Path, name: &str) -> io::Result<bool> {
 }
 
 /// Делает `dest` копией каталога аватарок `src`: докопирует недостающее и
-/// удаляет фото, которых в `src` уже нет (D-18). Чужие файлы не трогает.
+/// удаляет стёртые фото (D-18). Чужие файлы не трогает.
+///
+/// Стёртым считается фото, которого нет ни в `src`, ни среди `live` — ключей,
+/// стоящих в БД. Живой ключ без файла в `src` значит, что файлы потеряны (вернули
+/// одну БД без `avatars`): в `dest` может лежать последняя копия, она остаётся.
 ///
 /// `src` читается целиком до первого изменения в `dest`: если он не читается,
 /// `dest` остаётся прежним. Нет `src` — `Ok((0, 0))`. Ошибка на отдельном файле
 /// не останавливает остальные, возвращается первая. `src` и `dest` — один каталог
 /// (копия или перенос в папку самой БД): ничего не делает, иначе стёрлись бы
 /// временные файлы идущей загрузки.
-pub fn mirror_avatars(src: &Path, dest: &Path) -> io::Result<(usize, usize)> {
+pub fn mirror_avatars(
+    src: &Path,
+    dest: &Path,
+    live: &HashSet<String>,
+) -> io::Result<(usize, usize)> {
     if let (Ok(a), Ok(b)) = (fs::canonicalize(src), fs::canonicalize(dest)) {
         if a == b {
             return Ok((0, 0));
@@ -304,6 +312,21 @@ pub fn mirror_avatars(src: &Path, dest: &Path) -> io::Result<(usize, usize)> {
         .collect();
     let keep: HashSet<&str> = photos.iter().map(|(name, _)| *name).collect();
 
+    let lost = live
+        .iter()
+        .filter(|key| {
+            AvatarKind::ALL
+                .iter()
+                .any(|kind| !keep.contains(kind.file_name(key).as_str()))
+        })
+        .count();
+    if lost > 0 {
+        tracing::warn!(
+            count = lost,
+            "у части фото нет файлов рядом с БД; их прежние копии сохранены"
+        );
+    }
+
     fs::create_dir_all(dest)?;
     let mut first_err = None;
 
@@ -312,6 +335,9 @@ pub fn mirror_avatars(src: &Path, dest: &Path) -> io::Result<(usize, usize)> {
     for (name, _) in list_own(dest)? {
         // Временный файл — остаток прерванной копии того же фото.
         if keep.contains(name.strip_suffix(TMP_SUFFIX).unwrap_or(&name)) {
+            continue;
+        }
+        if parse_name(&name).is_some_and(|p| !p.temporary && live.contains(p.key)) {
             continue;
         }
         match remove_if_present(&dest.join(&name)) {

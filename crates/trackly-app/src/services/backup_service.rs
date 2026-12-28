@@ -17,6 +17,7 @@ use trackly_core::error::AppError;
 use trackly_core::primitives::clock::Clock;
 use trackly_infra::db::{pools::ReaderPool, writer_worker::WriterHandle};
 use trackly_infra::error_conversions::map_rusqlite;
+use trackly_infra::repos::avatars_sqlite::SqliteAvatarRepository;
 
 use super::avatar_store::mirror_avatars;
 use crate::dto::reports::BackupConfigPatch;
@@ -74,8 +75,8 @@ impl BackupService {
         self
     }
 
-    /// Задаёт каталог аватарок (Phase 55.3): копия повторяет его целиком, стёртые
-    /// фото из неё удаляются (D-18).
+    /// Задаёт каталог аватарок (Phase 55.3): копия повторяет его, стёртые фото из
+    /// неё удаляются (D-18), а живые по БД остаются, даже если их файлы потеряны.
     #[must_use]
     pub fn with_avatars_dir(mut self, dir: PathBuf) -> Self {
         self.avatars_dir = Some(dir);
@@ -156,7 +157,7 @@ impl BackupService {
 
             // Аватарки: зеркало рядом с копиями БД, best-effort, как вложения.
             if let Some(src) = avatars_src.as_deref() {
-                match mirror_avatars(src, &canonical_folder.join("avatars")) {
+                match mirror_live_avatars(&readers, src, &canonical_folder.join("avatars")) {
                     Ok((copied, removed)) => {
                         tracing::info!(copied, removed, "backup: аватарки скопированы");
                     }
@@ -214,8 +215,9 @@ impl BackupService {
             return Ok(0);
         };
         let dest = dest.to_path_buf();
+        let readers = self.readers.clone();
         tokio::task::spawn_blocking(move || {
-            mirror_avatars(&src, &dest)
+            mirror_live_avatars(&readers, &src, &dest)
                 .map(|(copied, _)| copied)
                 .map_err(|e| AppError::Validation {
                     field: "new_path".to_string(),
@@ -302,6 +304,19 @@ impl BackupService {
 }
 
 /// Внутренняя функция: выполняет rusqlite::backup::Backup + integrity_check.
+/// Зеркало фото с ключами, живыми на этот момент. Ключи не прочитались — ошибка:
+/// без них нельзя отличить стёртое фото от потерянного.
+fn mirror_live_avatars(
+    readers: &ReaderPool,
+    src: &Path,
+    dest: &Path,
+) -> std::io::Result<(usize, usize)> {
+    let live = SqliteAvatarRepository
+        .live_keys_on(&readers.acquire())
+        .map_err(std::io::Error::other)?;
+    mirror_avatars(src, dest, &live)
+}
+
 fn run_rusqlite_backup(readers: &ReaderPool, dest_path: &Path) -> Result<(), AppError> {
     // Открываем destination connection
     let mut dest_conn = Connection::open(dest_path).map_err(|e| AppError::Internal {

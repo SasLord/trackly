@@ -17,7 +17,7 @@ use trackly_app::dto::reports::BackupConfigPatch;
 use trackly_app::services::avatar_store::AvatarStore;
 use trackly_app::services::supervisor::run_supervisor;
 use trackly_app::services::BackupService;
-use trackly_core::auth::Identity;
+use trackly_core::auth::{Identity, Role};
 use trackly_core::primitives::clock::Clock;
 use trackly_infra::clock_impl::SystemClock;
 use trackly_infra::test_support::test_writer_and_readers;
@@ -406,6 +406,37 @@ async fn backup_mirrors_avatars_and_drops_erased_ones() {
     store.remove(&key).unwrap();
     svc.run_backup(bdir.to_str().unwrap()).await.unwrap();
     assert_eq!(names(&copy), ["notes.txt"]);
+}
+
+/// Вернули копию БД без папки `avatars`: следующая копия не стирает фото, на
+/// которые БД ссылается.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn backup_after_restoring_only_the_database_keeps_photos() {
+    let (ctx, dir) = avatar_support::make_test_ctx().await;
+    let user = avatar_support::seed_user(&ctx, "bk_owner", "Петров П.П.", Role::Employee).await;
+    let who = avatar_support::ident(user, Role::Employee);
+    let save = || async {
+        let crop = avatar_support::top_left();
+        let dto = ctx
+            .avatars
+            .save(&who, None, avatar_support::photo(), None, crop)
+            .await;
+        avatar_support::saved(dto.unwrap()).0
+    };
+    let key = save().await;
+    let bdir = dir.path().join("bk");
+    let copy = bdir.join("avatars");
+    ctx.backup.run_backup(bdir.to_str().unwrap()).await.unwrap();
+    assert_eq!(names(&copy), avatar_support::files_of(&key));
+
+    ctx.avatars.store().remove(&key).unwrap();
+    ctx.backup.run_backup(bdir.to_str().unwrap()).await.unwrap();
+    assert_eq!(names(&copy), avatar_support::files_of(&key));
+
+    // Заменённое фото из копии уходит (D-18).
+    let new = save().await;
+    ctx.backup.run_backup(bdir.to_str().unwrap()).await.unwrap();
+    assert_eq!(names(&copy), avatar_support::files_of(&new));
 }
 
 /// Сбой копирования фото не отменяет копию БД.
