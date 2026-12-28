@@ -16,7 +16,8 @@
 //   [K8] аудио ленты: по пробе одного байта отличаются обрыв связи, 404 и кодек, «Повторить»
 //        возвращает проигрыватель; в Link проба идёт по тому же адресу trackly-att (WR-04);
 //   [K9] у всех трёх проигрывателей закрыты своё «Скачать» и контекстное меню, а кнопка «Скачать»
-//        спрашивает стража до сохранения (WR-05).
+//        спрашивает стража до сохранения (WR-05);
+//   [K10] запуск одной записи ставит на паузу остальные, но не себя.
 // Ограничение: воспроизведение и кодеки проверяются только вживую, в WebView2 и WKWebView.
 //
 // Usage: node scripts/check-chat-media.mjs [--selftest]
@@ -278,6 +279,29 @@ async function runCases(overrides) {
     await view.close();
   }
 
+  {
+    const clip = (id) => ({ id, name: `${id}.mp3`, mime: 'audio/mpeg', size: MB, hasThumb: false });
+    const view = await ui.open(path.join(SRC, FEED), {
+      attachments: [clip(7), clip(8), clip(9)],
+      messageId: 1,
+      conversationId: 1,
+      ids: [7, 8, 9],
+      mode: 'blocks',
+    });
+    const players = tags('audio');
+    const paused = [];
+    players.forEach((el, i) => {
+      el.paused = i === 2;
+      el.pause = () => paused.push(i);
+    });
+    globalThis.document.querySelectorAll = () => players;
+    const el = players[1];
+    el?.fire({ type: 'play', target: el, currentTarget: el, composedPath: () => [el] }, false);
+    delete globalThis.document.querySelectorAll;
+    expect('K10', players.length === 3 && paused.join() === '0', `на паузе: ${paused}`);
+    await view.close();
+  }
+
   // Link: адрес даёт схема trackly-att, проба обязана идти туда же, а не на HTTP-маршрут.
   globalThis.window.__TAURI_INTERNALS__ = {
     convertFileSrc: (file, scheme) => `${scheme}://localhost/${file}`,
@@ -452,6 +476,20 @@ const MUTANTS = [
     from: 'oncontextmenu={(ev) => ev.preventDefault()}',
     to: '',
     expect: 'K9',
+  },
+  {
+    name: 'запись не останавливает остальные',
+    file: FEED,
+    from: 'onplay={(ev) => pauseOthers(ev.currentTarget)}',
+    to: '',
+    expect: 'K10',
+  },
+  {
+    name: 'запись останавливает сама себя',
+    file: MEDIA,
+    from: 'el !== current && ',
+    to: '',
+    expect: 'K10',
   },
   {
     name: '«Скачать» без стража (WR-05)',

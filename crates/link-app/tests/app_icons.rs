@@ -90,3 +90,136 @@ fn no_icon_files_outside_the_set() {
         }
     }
 }
+
+/// Настоящий `build.rs` с подставным `tauri_build`, который запоминает текст ресурсов.
+mod build_script {
+    pub mod tauri_build {
+        use std::cell::RefCell;
+        thread_local!(pub static RC: RefCell<String> = const { RefCell::new(String::new()) });
+
+        pub struct WindowsAttributes;
+        impl WindowsAttributes {
+            pub fn new() -> Self {
+                Self
+            }
+            pub fn append_rc_content(self, rc: String) -> Self {
+                RC.with(|c| c.borrow_mut().push_str(&rc));
+                self
+            }
+        }
+        pub struct Attributes;
+        impl Attributes {
+            pub fn new() -> Self {
+                Self
+            }
+            pub fn windows_attributes(self, _: WindowsAttributes) -> Self {
+                self
+            }
+        }
+        pub fn try_build(_: Attributes) -> Result<(), String> {
+            Ok(())
+        }
+    }
+    include!("../build.rs");
+
+    pub fn resources() -> String {
+        main();
+        tauri_build::RC.with(|c| c.borrow().clone())
+    }
+}
+
+/// D-13, D-14: под номером, который программа ставит ярлыку, в exe лежит значок именно этого
+/// направления и этой формы.
+#[test]
+fn exe_resources_match_the_ids_the_app_asks_for() {
+    use link_app::app_icon::{resource_id, DIRECTIONS};
+    let rc = build_script::resources();
+    let mut got: Vec<(u16, String)> = rc
+        .lines()
+        .map(|line| {
+            let (id, path) = line.split_once(" ICON ").expect(line);
+            let path = PathBuf::from(path.trim_matches('"').replace("\\\\", "\\"));
+            assert_eq!(path.parent().unwrap(), root().join("app"), "{line}");
+            assert!(path.is_file(), "{line}: файла нет");
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            (id.parse().expect(line), name)
+        })
+        .collect();
+    got.sort();
+    let mut want = Vec::new();
+    for d in DIRECTIONS {
+        for shape in 1..=3 {
+            want.push((resource_id(d, shape), format!("{d}{shape}.ico")));
+        }
+    }
+    want.sort();
+    assert_eq!(got, want);
+    assert_eq!(want.len(), 9);
+}
+
+/// Dock macOS берёт картинку по тому же порядку номеров (D-13).
+#[test]
+fn dock_tiles_follow_the_same_order() {
+    use link_app::app_icon::DIRECTIONS;
+    let src = include_str!("../src/app_icon.rs");
+    let list = src.split_once("const TILES").expect("TILES").1;
+    let list = list.split_once("];\n").expect("конец TILES").0;
+    let got: Vec<&str> = list
+        .split("tile!(\"")
+        .skip(1)
+        .map(|t| t.split('"').next().unwrap())
+        .collect();
+    let want: Vec<String> = DIRECTIONS
+        .iter()
+        .flat_map(|d| (1..=3).map(move |s| format!("{d}{s}")))
+        .collect();
+    assert_eq!(got, want);
+}
+
+/// D-12: exe, установщик и DMG собираются из нового набора, стандартный знак - форма 3 «Сланец».
+#[test]
+fn bundle_uses_the_default_icon_of_the_set() {
+    assert_eq!(set::DEFAULT, ('A', 3));
+    let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+    let mut known: Vec<String> = set::pngs().into_iter().map(|p| p.0).collect();
+    known.extend(["icon.ico", "icon.icns"].map(String::from));
+    let icons: Vec<&str> = conf["bundle"]["icon"]
+        .as_array()
+        .expect("bundle.icon")
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    for icon in &icons {
+        let name = icon.strip_prefix("icons/").expect(icon);
+        assert!(known.iter().any(|k| k == name), "{icon}: не из набора");
+        assert!(
+            !name.starts_with("app/") && !name.starts_with("tray/"),
+            "{icon}: не стандартный знак"
+        );
+    }
+    // tauri-build берёт для exe первый .ico списка.
+    let ico = icons.iter().find(|i| i.ends_with(".ico"));
+    assert_eq!(ico, Some(&"icons/icon.ico"));
+    assert!(icons.contains(&"icons/icon.icns"));
+    let windows = &conf["bundle"]["windows"];
+    assert_eq!(windows["nsis"]["installerIcon"], "icons/icon.ico");
+    // Другие картинки установщика вернули бы чужой знак мимо набора.
+    for key in ["headerImage", "sidebarImage", "uninstallerIcon", "template"] {
+        assert!(windows["nsis"][key].is_null(), "nsis.{key}");
+    }
+    assert!(windows["iconPath"].is_null() || windows["iconPath"] == "icons/icon.ico");
+}
+
+/// Выбор в «Оформлении» доходит до ярлыков и Dock теми же значениями, что до трея (D-13).
+#[test]
+fn look_command_updates_the_app_icon() {
+    let src = include_str!("../src/commands.rs");
+    let body = src
+        .split_once("pub fn link_set_look(")
+        .expect("link_set_look")
+        .1;
+    let body = body.split_once("\n}\n").unwrap().0;
+    let tray = body.find("crate::tray::set_look(").expect("трей");
+    let line = "\n    crate::app_icon::sync(&app, direction, icon);\n";
+    assert!(body.find(line).is_some_and(|at| at > tray), "{body}");
+}

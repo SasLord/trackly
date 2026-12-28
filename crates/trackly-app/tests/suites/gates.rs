@@ -11,6 +11,8 @@
 
 #[path = "../attachments_changed_gate.rs"]
 mod attachments_changed_gate;
+#[path = "../attachments_fsync_gate.rs"]
+mod attachments_fsync_gate;
 #[path = "../avatar_changed_gate.rs"]
 mod avatar_changed_gate;
 #[path = "../chat_audit_signal_inventory.rs"]

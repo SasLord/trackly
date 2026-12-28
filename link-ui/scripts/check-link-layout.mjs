@@ -14,7 +14,8 @@
 //   [L2] tauri.conf.json: размеры 1000x700, минимум 720x500, visible:false, имя и бинарник;
 //   [L3] capabilities/main.json: ровно core:default, window-state:default и
 //        core:window:allow-set-background-color (фон окна под тему, quick 261126-rbg);
-//   [L10] шапка по прототипу «Рубеж 2»: тема, учётная запись, 48px на --lk-side (55.4);
+//   [L10] шапка по прототипу «Рубеж 2»: тема, учётная запись, 48px на --lk-side (55.4); кнопка
+//        учётной записи без способа входа и сервера, они в меню; пункты меню со значками;
 //   [L5] App.svelte не использует screenFor / <AccountMenu / <OfflineBanner (план 44-13);
 //   [L8] во ВСЕХ .svelte link-ui/src нет var(--tr-*, компонентов kit, hex/rgba в <style>;
 //        ключевые строки служебных экранов из fixtures/screen-texts.json на месте (план 48-29);
@@ -259,6 +260,52 @@ export function check(root) {
       /\/>О программе<\/button\s*>/.test(m) && /\bonabout\b/.test(m),
       '[L1] AccountMenu: нет пункта «О программе» с onabout',
     );
+    // D-17: на кнопке аватар, точка связи, имя и стрелка; способ входа и сервер - только в меню.
+    const trigger =
+      /<button(?:(?!<\/button)[\s\S])*?class="trigger"[\s\S]*?<\/button>/.exec(m)?.[0] ?? '';
+    const parts = ['size={28}', 'class="dot"', '<span class="name">{line1}</span>', 'chevron-down'];
+    const places = parts.map((p) => trigger.indexOf(p));
+    need(
+      places.every((at, i) => at > (places[i - 1] ?? -1)),
+      '[L10] AccountMenu: на кнопке не «аватар 28, точка связи, имя, стрелка»',
+    );
+    const label = /const ariaLabel = \$derived\([\s\S]*?\);\n/.exec(m)?.[0] ?? '';
+    const face = `${trigger}${label}${/const line1 = [^;]*;/.exec(m)?.[0] ?? ''}`;
+    need(
+      label !== '' && !/line2|method|server|accountLines/i.test(face),
+      '[L10] AccountMenu: способ входа или сервер на кнопке, а не только в меню',
+    );
+    const list = /<div class="menu" role="menu">[\s\S]*?\n {2}\{\/if\}/.exec(m)?.[0] ?? '';
+    need(
+      /const line2 = \$derived\(methodWord \? `\$\{methodWord\} · \$\{server\}` : server\);/.test(
+        m,
+      ) &&
+        /\{#snippet accountLines\(\)\}[\s\S]*?\{line1\}[\s\S]*?\{line2\}[\s\S]*?\{\/snippet\}/.test(
+          m,
+        ) &&
+        list.split('{@render accountLines()}').length === 3,
+      '[L10] AccountMenu: в меню нет имени, способа входа и сервера',
+    );
+    // D-18: порядок пунктов и их значки; «Модерация» по праву, «Закрыть Link» только без трея.
+    const items = [...list.matchAll(/<Icon name="([\w-]+)" size=\{16\} \/>([^<]+)<\/button/g)];
+    need(
+      items.map((x) => `${x[1]}:${x[2].trim()}`).join() ===
+        'eye:Модерация,gear:Настройки,info:О программе,leave:Выйти из учётной записи,close:Закрыть Link',
+      '[L10] AccountMenu: пункты меню, их порядок или значки',
+    );
+    need(
+      /\{#if canModerate\}\s*<button[^>]*doModeration/.test(list) &&
+        /\{#if showQuit\}(?:(?!\{\/if\})[\s\S])*Закрыть Link/.test(list) &&
+        /class="menu-account" onclick=\{doProfile\}/.test(list),
+      '[L10] AccountMenu: условия «Модерации» и «Закрыть Link» или переход в «Профиль»',
+    );
+    const css = (sel) => new RegExp(`\\n {2}\\.${sel} \\{[^}]*\\}`).exec(m)?.[0] ?? '';
+    need(
+      /height: 36px;/.test(css('trigger')) &&
+        /max-width: 200px;/.test(css('name')) &&
+        /text-overflow: ellipsis;/.test(css('name')),
+      '[L10] AccountMenu: кнопка не 36px или имя не обрезается на 200px',
+    );
   }
 
   const seg = read(root, 'link-ui/src/components/ThemeSwitch.svelte', violations, 'L10');
@@ -270,8 +317,15 @@ export function check(root) {
       '[L10] ThemeSwitch: не три значка в порядке «система, светлая, тёмная»',
     );
     need(
-      /aria-label=\{o\.label\}/.test(m) && /aria-pressed=\{value === o\.key\}/.test(m),
-      '[L10] ThemeSwitch: у значка нет названия или признака выбора',
+      /aria-label=\{o\.label\}/.test(m) &&
+        /title=\{o\.label\}/.test(m) &&
+        /aria-pressed=\{value === o\.key\}/.test(m),
+      '[L10] ThemeSwitch: у значка нет названия, подсказки или признака выбора',
+    );
+    need(
+      /onclick=\{\(\) => onpick\(o\.key\)\}/.test(m) &&
+        /\n {2}button \{[^}]*width: 32px;\s*height: 30px;/.test(m),
+      '[L10] ThemeSwitch: нажатие не меняет тему или кнопка не 32x30',
     );
   }
 
@@ -479,6 +533,64 @@ function selftest() {
     ['L10', 'link-ui/src/App.svelte', '<span class="word">Link</span>', ''],
     ['L10', 'link-ui/src/components/ThemeSwitch.svelte', "icon: 'moon'", "icon: 'sun'"],
     ['L10', 'link-ui/src/components/ThemeSwitch.svelte', 'aria-label={o.label}', ''],
+    // Учётная запись раньше темы (D-17).
+    [
+      'L10',
+      'link-ui/src/App.svelte',
+      '      <header class="topbar">\n',
+      '      <header class="topbar">\n<AccountMenu />',
+    ],
+    ['L10', 'link-ui/src/components/ThemeSwitch.svelte', 'title={o.label}', ''],
+    ['L10', 'link-ui/src/components/ThemeSwitch.svelte', 'onpick(o.key)', 'onpick(value)'],
+    ['L10', 'link-ui/src/components/ThemeSwitch.svelte', 'width: 32px;', 'width: 44px;'],
+    [
+      'L10',
+      'link-ui/src/components/AccountMenu.svelte',
+      '<span class="name">{line1}</span>',
+      '<span class="name">{line1}</span><span>{line2}</span>',
+    ],
+    [
+      'L10',
+      'link-ui/src/components/AccountMenu.svelte',
+      '<span class="name">{line1}</span>',
+      '<span class="name">{line1}</span><span>{methodWord}</span>',
+    ],
+    [
+      'L10',
+      'link-ui/src/components/AccountMenu.svelte',
+      '? `Учётная запись: ${displayName}, ',
+      '? `Учётная запись: ${displayName}, ${server}, ',
+    ],
+    [
+      'L10',
+      'link-ui/src/components/AccountMenu.svelte',
+      "displayName ?? 'Ожидание сервера'",
+      'displayName ?? server',
+    ],
+    [
+      'L10',
+      'link-ui/src/components/AccountMenu.svelte',
+      'methodWord ? `${methodWord} · ${server}` : server',
+      'server',
+    ],
+    ['L10', 'link-ui/src/components/AccountMenu.svelte', 'size={28}', 'size={24}'],
+    [
+      'L10',
+      'link-ui/src/components/AccountMenu.svelte',
+      '<Icon name="chevron-down" size={16} />',
+      '',
+    ],
+    ['L10', 'link-ui/src/components/AccountMenu.svelte', '<Icon name="gear" size={16} />', ''],
+    ['L10', 'link-ui/src/components/AccountMenu.svelte', '{#if canModerate}', '{#if true}'],
+    ['L10', 'link-ui/src/components/AccountMenu.svelte', '{#if showQuit}', '{#if true}'],
+    [
+      'L10',
+      'link-ui/src/components/AccountMenu.svelte',
+      'class="menu-account" onclick={doProfile}',
+      'class="menu-account"',
+    ],
+    ['L10', 'link-ui/src/components/AccountMenu.svelte', 'height: 36px;', 'height: 44px;'],
+    ['L10', 'link-ui/src/components/AccountMenu.svelte', 'max-width: 200px;', ''],
     ['L5', 'link-ui/src/App.svelte', '<AccountMenu', '<div'],
     ['L5', 'link-ui/src/App.svelte', '<OfflineBanner />', ''],
     [

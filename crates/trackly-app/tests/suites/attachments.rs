@@ -39,6 +39,8 @@ mod avatar_service;
 mod avatar_store;
 #[path = "../backup_service.rs"]
 mod backup_service;
+#[path = "../chat_media_range.rs"]
+mod chat_media_range;
 #[path = "../chatmod_attachments.rs"]
 mod chatmod_attachments;
 #[path = "../im_attachments.rs"]
