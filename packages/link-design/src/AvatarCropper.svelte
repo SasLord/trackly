@@ -31,8 +31,9 @@
 
   // Тело окна кадрирования аватарки (UI-SPEC §3), одно на Link и Trackly (DSN-06). Сети и кнопок
   // сохранения здесь нет. Компонент управляемый: кадр меняет владелец, отсюда идёт только onframe.
-  // Начальный фокус для оболочки: [data-avatar-pick] в «Пусто»; при загрузке для правки
-  // [data-avatar-cropper], тогда в «Готово» фокус сам перейдёт на кружок [data-avatar-circle].
+  // Начальный фокус для оболочки - [data-avatar-focus]: в «Пусто» кнопка выбора, при загрузке для
+  // правки сам компонент, тогда в «Готово» фокус перейдёт на кружок [data-avatar-circle]. Без :has():
+  // в querySelector старых браузеров локальной сети он бросает исключение.
   let {
     phase,
     photo,
@@ -505,7 +506,7 @@
   class="cropper"
   style:--crop-chrome="{chrome}px"
   tabindex="-1"
-  data-avatar-cropper
+  data-avatar-focus={phase === 'empty' ? undefined : ''}
   bind:this={rootEl}
 >
   <input
@@ -560,7 +561,12 @@
         <Icon name="photo" size={32} />
         <span class="heading">Перетащите фото сюда</span>
         <span class="line">или вставьте из буфера: {isMac ? '⌘V' : 'Ctrl+V'}</span>
-        <LkButton variant="primary" data-avatar-pick onclick={() => fileInput?.click()}>
+        <LkButton
+          variant="primary"
+          data-avatar-pick
+          data-avatar-focus
+          onclick={() => fileInput?.click()}
+        >
           Выбрать файл
         </LkButton>
         <span class="line small">{formats}</span>

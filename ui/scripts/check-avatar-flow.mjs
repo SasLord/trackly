@@ -19,6 +19,8 @@
 //   [F11] отказы до отправки: размер, пустой файл, GIF, не фото, HEIC без поддержки.
 //   [F12] обе оболочки: кнопка сохранения во время запроса не отключается и держит фокус, поэтому
 //         Enter после отказа повторяет сохранение; нажатия до ответа не действуют (скан разметки).
+//   [F13] начальный фокус - [data-avatar-focus]: в «Пусто» кнопка выбора, иначе сам AvatarCropper;
+//         :has() в селекторе нет - старые браузеры бросают на нём исключение (скан разметки).
 // Ограничение: это логика без DOM. Окно, фокус и настоящий декодер проверяет probe:avatar.
 //
 // Usage: node scripts/check-avatar-flow.mjs [--selftest]
@@ -34,6 +36,7 @@ const SHELLS = [
   'features/profile/AvatarCropModal.svelte',
   '../../link-ui/src/components/AvatarCropDialog.svelte',
 ];
+const CROPPER = '../../packages/link-design/src/AvatarCropper.svelte';
 const BUTTONS = [
   '../../packages/kit/src/components/Button.svelte',
   '../../packages/link-design/src/LkButton.svelte',
@@ -67,7 +70,20 @@ function markupCases(expect, overrides) {
     const tag = /<(?:Lk)?Button (?:(?!<(?:Lk)?Button ).)*flow\.save\(\)\}/.exec(src)?.[0] ?? '';
     for (const part of ['loading={saving}', ' keepFocus ', 'disabled={!saving && !flow.canSave}'])
       expect('F12', tag.includes(part), `${rel}: у кнопки сохранения нет «${part.trim()}»`);
+    expect('F13', src.includes('initialFocus="[data-avatar-focus]"'), `${rel}: начальный фокус`);
+    expect('F13', !src.includes(':has('), `${rel}: :has() в селекторе`);
   }
+  const crop = readFlat(CROPPER, overrides);
+  expect(
+    'F13',
+    crop.includes("data-avatar-focus={phase === 'empty' ? undefined : ''} bind:this={rootEl}"),
+    'AvatarCropper: вне «Пусто» фокус не на самом компоненте',
+  );
+  expect(
+    'F13',
+    /<LkButton (?:(?!<LkButton ).)* data-avatar-focus (?:(?!<LkButton ).)*Выбрать файл/.test(crop),
+    'AvatarCropper: в «Пусто» фокус не на кнопке выбора',
+  );
   for (const rel of BUTTONS) {
     const src = readFlat(rel, overrides);
     for (const part of [
@@ -480,6 +496,27 @@ const MUTANTS = [
       expect: 'F12',
     },
   ]),
+  ...SHELLS.map((file) => ({
+    name: `:has() в селекторе фокуса: ${path.basename(file)}`,
+    file,
+    from: 'initialFocus="[data-avatar-focus]"',
+    to: 'initialFocus="[data-avatar-focus], :not(:has([data-avatar-pick]))"',
+    expect: 'F13',
+  })),
+  {
+    name: 'в «Пусто» фокус на самом компоненте',
+    file: CROPPER,
+    from: "data-avatar-focus={phase === 'empty' ? undefined : ''}",
+    to: 'data-avatar-focus',
+    expect: 'F13',
+  },
+  {
+    name: 'кнопка выбора без начального фокуса',
+    file: CROPPER,
+    from: '          data-avatar-focus\n',
+    to: '',
+    expect: 'F13',
+  },
   ...BUTTONS.map((file) => ({
     name: `keepFocus не действует: ${path.basename(file)}`,
     file,

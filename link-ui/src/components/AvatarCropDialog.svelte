@@ -14,15 +14,13 @@
 
   const T = AVATAR_TEXTS;
   const saving = $derived(flow.phase === 'saving');
-  // «Пусто» - кнопка выбора, загрузка для правки - сам компонент, он переведёт фокус на кружок.
-  const INITIAL_FOCUS = '[data-avatar-pick], [data-avatar-cropper]:not(:has([data-avatar-pick]))';
 </script>
 
 <LkModal
   open={flow.open}
   title={flow.mode === 'edit' ? T.titles.editFrame : T.titles.newPhoto}
   width={560}
-  initialFocus={INITIAL_FOCUS}
+  initialFocus="[data-avatar-focus]"
   onClose={() => flow.requestClose()}
 >
   <AvatarCropper

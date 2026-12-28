@@ -12,16 +12,13 @@
 
   const T = AVATAR_TEXTS;
   const saving = $derived(flow.phase === 'saving');
-  // «Пусто» - кнопка выбора, загрузка для правки - сам компонент, он переведёт фокус на кружок.
-  // Строка постоянная: при её смене Modal заново расставил бы фокус в открытом окне.
-  const INITIAL_FOCUS = '[data-avatar-pick], [data-avatar-cropper]:not(:has([data-avatar-pick]))';
 </script>
 
 <Modal
   open={flow.open}
   title={flow.mode === 'edit' ? T.titles.editFrame : T.titles.newPhoto}
   size="md"
-  initialFocus={INITIAL_FOCUS}
+  initialFocus="[data-avatar-focus]"
   onClose={() => flow.requestClose()}
 >
   <div class="lk-bridge">
