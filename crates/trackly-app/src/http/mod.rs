@@ -10,6 +10,7 @@
 pub mod acts;
 pub mod attachments;
 pub mod auth;
+pub mod avatars;
 pub mod cartridges;
 pub mod chat;
 pub mod chat_moderation;
@@ -265,6 +266,7 @@ pub fn build_router(ctx: &AppCtx, session_store: RusqliteSessionStore) -> Router
         .merge(repairs::router())
         .merge(employee_devices::router())
         .merge(attachments::router())
+        .merge(avatars::router())
         .merge(chat::router())
         .merge(im::router())
         .merge(chat_moderation::router())

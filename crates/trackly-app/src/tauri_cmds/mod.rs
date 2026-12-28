@@ -9,6 +9,7 @@
 pub mod acts;
 pub mod attachments;
 pub mod auth;
+pub mod avatars;
 pub mod cartridges;
 pub mod chat;
 pub mod chat_moderation;

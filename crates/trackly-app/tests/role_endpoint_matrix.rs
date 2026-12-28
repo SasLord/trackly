@@ -6562,6 +6562,11 @@ fn employee_ui_commands() -> Vec<(&'static str, serde_json::Value)> {
             json!({ "parentKind": "request", "parentId": 1 }),
         ),
         ("auth_logout", json!({})),
+        ("avatar_crop_get", json!({})),
+        ("avatar_crop_set", avatar_crop_set_payload()),
+        ("avatar_delete", json!({})),
+        ("avatar_notice_take", json!({})),
+        ("avatar_snapshot", json!({})),
         ("chat_discard_drafts", json!({ "requestId": 1 })),
         ("chat_feed", json!({ "requestId": 1 })),
         ("chat_mark_read", json!({ "requestId": 1 })),
@@ -7270,6 +7275,63 @@ async fn avatar_settings_admin_only_http() {
     env.ctx.shutdown.cancel();
 }
 
+/// Кадр фото, которого нет: ответ — код `source_missing`, а не отказ по правам.
+fn avatar_crop_set_payload() -> serde_json::Value {
+    json!({ "version": "0".repeat(32), "cx": 0.5, "cy": 0.5, "size": 0.8, "rotation": 0 })
+}
+
+/// Phase 55.3 (D-04, D-07): своё фото доступно любой роли, чужое — только
+/// Администратору. Без сессии — 401.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn avatar_role_matrix_http() {
+    let env = gt_env().await;
+    let owner = gt_db_i64(
+        &env.ctx,
+        "SELECT id FROM users WHERE login = 'gt_admin'",
+        vec![],
+    )
+    .await;
+    let (_, stranger) = gt_make_user(&env.ctx, "gt_other", "Орлов О.О.", Role::Employee).await;
+    // (маршрут, payload, принимает ли `userId`).
+    let cases = [
+        ("avatar_snapshot", json!({}), false),
+        ("avatar_crop_get", json!({}), true),
+        ("avatar_crop_set", avatar_crop_set_payload(), true),
+        ("avatar_delete", json!({}), true),
+        ("avatar_notice_take", json!({}), false),
+    ];
+    for (name, payload, targeted) in cases {
+        let uri = format!("/api/v1/{name}");
+        let (status, body) =
+            post_with_cookie_json(gt_app(&env.ctx), &uri, payload.clone(), None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{name} без сессии");
+        assert_eq!(body["code"], "UNAUTHORIZED", "{name}: {body}");
+
+        for (who, cookie, foreign_allowed) in [
+            ("Admin", &env.admin_cookie, true),
+            ("Manager", &env.manager_cookie, false),
+            ("Employee", &env.employee_cookie, false),
+        ] {
+            let (status, body) = gt_post(&env, cookie, name, payload.clone()).await;
+            assert_eq!(status, StatusCode::OK, "{who} -> {name}, своё: {body}");
+            if !targeted {
+                continue;
+            }
+            for target in [owner, stranger] {
+                let mut foreign = payload.clone();
+                foreign["userId"] = json!(target);
+                let (status, body) = gt_post(&env, cookie, name, foreign).await;
+                if foreign_allowed {
+                    assert_eq!(status, StatusCode::OK, "{who} -> {name}, чужое: {body}");
+                } else {
+                    assert_eq!(status, StatusCode::FORBIDDEN, "{who} -> {name}, чужое");
+                }
+            }
+        }
+    }
+    env.ctx.shutdown.cancel();
+}
+
 // ===========================================================================
 // Quick 261121-57x (INT-29): инвентарь маршрутов роутера (ratchet).
 // Каждый маршрут `/api/v1/<имя>` из src/http/*.rs обязан либо встречаться в тексте
@@ -7423,6 +7485,7 @@ fn http_routes_covered_by_role_matrix() {
         include_str!("../src/http/acts.rs"),
         include_str!("../src/http/attachments.rs"),
         include_str!("../src/http/auth.rs"),
+        include_str!("../src/http/avatars.rs"),
         include_str!("../src/http/cartridges.rs"),
         include_str!("../src/http/chat.rs"),
         include_str!("../src/http/chat_moderation.rs"),

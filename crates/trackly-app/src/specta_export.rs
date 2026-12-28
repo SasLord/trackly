@@ -316,6 +316,12 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::tauri_cmds::attachments::attachments_get_limit,
         crate::tauri_cmds::attachments::attachments_set_limit,
         crate::tauri_cmds::attachments::attachments_report,
+        // Phase 55.3 — аватарки
+        crate::tauri_cmds::avatars::avatar_snapshot,
+        crate::tauri_cmds::avatars::avatar_crop_get,
+        crate::tauri_cmds::avatars::avatar_crop_set,
+        crate::tauri_cmds::avatars::avatar_delete,
+        crate::tauri_cmds::avatars::avatar_notice_take,
         crate::tauri_cmds::chat::chat_feed,
         crate::tauri_cmds::chat::chat_send,
         crate::tauri_cmds::chat::chat_mark_read,
