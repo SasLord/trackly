@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount, untrack } from 'svelte';
+  import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { listen } from '@tauri-apps/api/event';
   import LkRoot from '@trackly/link-design/LkRoot.svelte';
   import LinkMark from '@trackly/link-design/LinkMark.svelte';
@@ -12,7 +12,12 @@
   import ChatView from './components/ChatView.svelte';
   import ChatToastHost from '@trackly/chat/components/ChatToastHost.svelte';
   import NotifyToastHost from '@trackly/chat/components/NotifyToastHost.svelte';
-  import { dismissNotify } from '@trackly/chat/stores/notifier.svelte';
+  import {
+    AVATAR_NOTICE_KEY,
+    dismissNotify,
+    raiseAvatarNotice,
+  } from '@trackly/chat/stores/notifier.svelte';
+  import { startAvatarNotice } from '@trackly/chat/avatar/notice';
   import { presenceOf } from '@trackly/chat/stores/presence.svelte';
   import { stopAllTyping } from '@trackly/chat/stores/typingSender';
   import { setPresenceSource } from '@trackly/link-design/presence';
@@ -58,6 +63,15 @@
   let settingsOpen = $state(false);
   /** Раздел, с которого открываются «Настройки»; undefined - последний открытый. */
   let settingsSection = $state<'profile' | undefined>(undefined);
+  /** «Настройки → Профиль», в том числе поверх уже открытых на другом разделе. */
+  async function openProfile() {
+    if (settingsOpen) {
+      settingsSection = undefined;
+      await tick();
+    }
+    settingsSection = 'profile';
+    settingsOpen = true;
+  }
   const unlisteners: (() => void)[] = [];
   let destroyed = false;
 
@@ -155,7 +169,17 @@
   // стор останавливается (это его очищает) и запускается заново.
   $effect(() => {
     if (!inShell || accountId === null) return;
-    return untrack(() => startAvatars());
+    return untrack(() => {
+      // Показ идёт через уведомитель: ChatView запускает его в onMount, раньше этого эффекта.
+      const stopNotice = startAvatarNotice(raiseAvatarNotice);
+      const stopStore = startAvatars();
+      return () => {
+        stopStore();
+        stopNotice();
+        // Чужая карточка о фото вошедшему следом не достаётся.
+        dismissNotify(AVATAR_NOTICE_KEY);
+      };
+    });
   });
   // «Модерация» (D-25): признак права и сверка режима. Эффект зависит только от canModerate,
   // который переживает offline (R-1, гейт check-mode-sync-effect).
@@ -212,10 +236,7 @@
             settingsSection = undefined;
             settingsOpen = true;
           }}
-          onprofile={() => {
-            settingsSection = 'profile';
-            settingsOpen = true;
-          }}
+          onprofile={openProfile}
           {canModerate}
           onmoderation={openModeration}
         />
@@ -242,7 +263,7 @@
       <main class="content">
         <!-- Чат не выгружается: WebSocket, уведомления, трей и счётчик работают как обычно. -->
         <div class="chat-pane" hidden={screenOpen}>
-          <ChatView />
+          <ChatView onprofile={openProfile} />
         </div>
         {#if screenOpen}<ModerationScreen />{/if}
       </main>
@@ -252,7 +273,8 @@
       view={toastView}
       onOpen={(it) => {
         const id = it.kind === 'summary' ? (it.summary?.targetConvId ?? null) : it.convId;
-        if (id !== null) openOwnConversation(id);
+        if (it.kind === 'avatar') void openProfile();
+        else if (id !== null) openOwnConversation(id);
         else leaveModeration();
         dismissNotify(it.key);
       }}

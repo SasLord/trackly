@@ -6,7 +6,7 @@ import type { NotifyKind } from './notifyCards';
 export const LIFE_MS = 6000;
 
 /** Повод, который висит до закрытия даже в режиме «скрывать через 6 секунд». */
-const HOLD_KINDS: readonly NotifyKind[] = ['mention', 'reply', 'edit_mention', 'added'];
+const HOLD_KINDS: readonly NotifyKind[] = ['mention', 'reply', 'edit_mention', 'added', 'avatar'];
 
 /** Время жизни в мс; null — до закрытия. */
 export function lifeMs(item: { kind: NotifyKind }, mode: 'timed' | 'sticky'): number | null {

@@ -16,6 +16,7 @@ import {
   foldBurst,
   stackView,
   summarize,
+  type AvatarAction,
   type NotifyItem,
   type NotifyKind,
   type SummaryEvent,
@@ -42,6 +43,9 @@ import {
 /** Потолок числа курсоров в одном im_sync при догонке (T-51-15-02). */
 export const SYNC_CURSOR_CAP = 50;
 
+/** Карточка о своём фото одна: новая заменяет прежнюю (D-21). */
+export const AVATAR_NOTICE_KEY = 'avatar';
+
 export interface NotifierView {
   visible: NotifyItem[];
   moreCount: number;
@@ -63,6 +67,8 @@ export interface NotifierDeps {
   windowFocused(): boolean;
   sinks: NotifierSinks;
   now(): number;
+  /** Своё имя: инициалы на карточке о своём фото. */
+  userName?(): string | null;
 }
 
 interface Cursor {
@@ -356,6 +362,35 @@ function raise(a: RaiseArgs): void {
   }
   route(a.item, d.channel);
   wantSound(d.sound);
+}
+
+/**
+ * Администратор изменил или удалил фото вошедшего (D-20). В `meta` карточки нет, поэтому
+ * прочтение бесед её не снимает. При выключенных уведомлениях не показывается вовсе.
+ */
+export function raiseAvatarNotice(action: AvatarAction): void {
+  if (!deps) return;
+  const prefs = deps.getPrefs();
+  if (!prefs.enabled) return;
+  const system = !deps.windowFocused() && prefs.kind === 'system';
+  const item: NotifyItem = {
+    key: AVATAR_NOTICE_KEY,
+    kind: 'avatar',
+    convId: 0,
+    convKind: 'dm',
+    convTitle: '',
+    authorName: deps.userName?.() ?? '',
+    authorUserId: myId(),
+    avatarAction: action,
+    text: '',
+    count: 1,
+    createdAt: deps.now(),
+  };
+  notifyState.items = notifyState.items.filter((i) => i.key !== AVATAR_NOTICE_KEY);
+  // Системное уведомление ОС гасит сама, а показ один: карточка остаётся и в стопке (UI-SPEC §8.3).
+  if (system) route(item, 'system');
+  route(item, 'toast');
+  wantSound(prefs.sound ? 'normal' : 'none');
 }
 
 function findCardByMessage(id: number): string | null {

@@ -121,7 +121,9 @@ export function check(root) {
       '[LM1] App: признак меню не из moderation.canModerate',
     );
     need(
-      /<div class="chat-pane" hidden=\{screenOpen\}>\s*<ChatView \/>\s*<\/div>/.test(app),
+      /<div class="chat-pane" hidden=\{screenOpen\}>\s*<ChatView onprofile=\{openProfile\} \/>\s*<\/div>/.test(
+        app,
+      ),
       '[LM2] App: ChatView не скрытый атрибутом hidden контейнер',
     );
     need(
@@ -375,7 +377,7 @@ export function check(root) {
       '[LM17] ChatView: признак скрытого чата не передан',
     );
     need(
-      /startNotifyBridge\(\(id\) =>\s*id === null \? leaveModeration\(\) : openOwnConversation\(id\),?\s*\)/.test(
+      /startNotifyBridge\(\s*\(id\) => \(id === null \? leaveModeration\(\) : openOwnConversation\(id\)\),/.test(
         view,
       ),
       '[LM17] ChatView: нажатие на уведомление не уводит с «Модерации» в чат',
@@ -592,8 +594,8 @@ function selftest() {
     [
       'LM16',
       APP,
-      '          <ChatView />\n        </div>',
-      '          <ChatView />\n          <ChatToastHost />\n        </div>',
+      '          <ChatView onprofile={openProfile} />\n        </div>',
+      '          <ChatView onprofile={openProfile} />\n          <ChatToastHost />\n        </div>',
     ],
     ['LM17', VIEW, 'chatHidden={moderationScreenOpen()}', ''],
     ['LM17', SHELL, '!chatHidden && ', ''],

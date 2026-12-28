@@ -13,6 +13,9 @@
     setConversationOpener,
   } from '../lib/moderation.svelte';
 
+  /** Щелчок по уведомлению о своём фото: «Настройки → Профиль». */
+  let { onprofile }: { onprofile: () => void } = $props();
+
   // Хост чата ставится при инициализации, ДО монтирования ChatShell: дочерние onMount
   // в Svelte 5 идут раньше $effect родителя (App.svelte), и getChatHost() падал при входе.
   installLinkChatHost();
@@ -26,8 +29,9 @@
   onMount(() => {
     // Уведомления: тосты, окно, системные уведомления, звук и трей (ALR-01).
     // Нажатие на уведомление уводит с «Модерации» в чат (D-25).
-    stopBridge = startNotifyBridge((id) =>
-      id === null ? leaveModeration() : openOwnConversation(id),
+    stopBridge = startNotifyBridge(
+      (id) => (id === null ? leaveModeration() : openOwnConversation(id)),
+      () => onprofile(),
     );
     // «Модерация»: своя беседа открывается здесь (D-25).
     stopOpener = setConversationOpener((id) => shell?.openById(id));

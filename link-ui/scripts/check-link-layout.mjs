@@ -181,16 +181,23 @@ export function check(root) {
       '[L9] App.svelte: startAvatars() не один раз или раньше installLinkChatHost()',
     );
     need(
-      /\$effect\(\(\) => \{\s*if \(!inShell \|\| accountId === null\) return;\s*return untrack\(\(\) => startAvatars\(\)\);\s*\}\);/.test(
+      /\$effect\(\(\) => \{\s*if \(!inShell \|\| accountId === null\) return;\s*return untrack\(\(\) => \{\s*const stopNotice = startAvatarNotice\(raiseAvatarNotice\);\s*const stopStore = startAvatars\(\);\s*return \(\) => \{\s*stopStore\(\);\s*stopNotice\(\);\s*dismissNotify\(AVATAR_NOTICE_KEY\);\s*\};\s*\}\);\s*\}\);/.test(
         a,
       ),
-      '[L9] App.svelte: стор фото не останавливается при выходе или смене пользователя',
+      '[L9] App.svelte: стор фото или уведомление о своём фото не останавливаются при выходе и смене пользователя, или подписка позже стора',
     );
     need(
-      /<AccountMenu[\s\S]*?onprofile=\{\(\) => \{\s*settingsSection = 'profile';\s*settingsOpen = true;/.test(
-        a,
-      ) && /<SettingsModal[\s\S]*?initialSection=\{settingsSection\}/.test(a),
+      /<AccountMenu(?:(?!\/>)[\s\S])*?onprofile=\{openProfile\}/.test(a) &&
+        /async function openProfile\(\) \{[\s\S]*?settingsSection = 'profile';\s*settingsOpen = true;\s*\}/.test(
+          a,
+        ) &&
+        /<SettingsModal[\s\S]*?initialSection=\{settingsSection\}/.test(a),
       '[L9] App.svelte: щелчок по аватарке не открывает «Профиль»',
+    );
+    need(
+      a.includes('<ChatView onprofile={openProfile} />') &&
+        a.includes("if (it.kind === 'avatar') void openProfile();"),
+      '[L9] App.svelte: щелчок по уведомлению о своём фото не открывает «Профиль»',
     );
   }
   const settings = read(root, 'link-ui/src/components/SettingsModal.svelte', violations, 'L9');
@@ -381,7 +388,7 @@ function copyTree(root) {
 function selftest() {
   const mutants = [
     ['L1', 'link-ui/src/App.svelte', 'Чат, бесед с непрочитанным', 'Беседы, непрочитано'],
-    ['L1', 'link-ui/src/App.svelte', '<ChatView />', '<div></div>'],
+    ['L1', 'link-ui/src/App.svelte', '<ChatView onprofile={openProfile} />', '<div></div>'],
     [
       'L1',
       'link-ui/src/App.svelte',
@@ -447,12 +454,20 @@ function selftest() {
       '  onMount(() => setAvatarSource(avatarOf));\n',
     ],
     ['L9', 'link-ui/src/App.svelte', '!inShell || accountId === null', '!inShell'],
+    ['L9', 'link-ui/src/App.svelte', '          onprofile={openProfile}\n', ''],
     [
       'L9',
       'link-ui/src/App.svelte',
-      "          onprofile={() => {\n            settingsSection = 'profile';\n            settingsOpen = true;\n          }}\n",
-      '',
+      "if (it.kind === 'avatar') void openProfile();",
+      'if (false);',
     ],
+    [
+      'L9',
+      'link-ui/src/App.svelte',
+      '      const stopNotice = startAvatarNotice(raiseAvatarNotice);\n      const stopStore = startAvatars();\n',
+      '      const stopStore = startAvatars();\n      const stopNotice = startAvatarNotice(raiseAvatarNotice);\n',
+    ],
+    ['L9', 'link-ui/src/App.svelte', '        dismissNotify(AVATAR_NOTICE_KEY);\n', ''],
     ['L9', 'link-ui/src/App.svelte', '    initialSection={settingsSection}\n', ''],
     ['L9', 'link-ui/src/components/SettingsModal.svelte', '>Профиль</button', '>Фото</button'],
     [
@@ -467,7 +482,7 @@ function selftest() {
       'onClose={() => flow.requestClose()}',
       'onClose={() => flow.dispose()}',
     ],
-    ['L6', 'link-ui/src/App.svelte', '<ChatView />', 'Доверять'],
+    ['L6', 'link-ui/src/App.svelte', '<ChatView onprofile={openProfile} />', 'Доверять'],
     ['L2', 'crates/link-app/tauri.conf.json', '"minWidth": 720', '"minWidth": 400'],
     ['L2', 'crates/link-app/tauri.conf.json', '"visible": false', '"visible": true'],
     [
@@ -529,7 +544,12 @@ function selftest() {
       'background: var(--lk-surface);',
       'background: rgba(0, 0, 0, 0.5);',
     ],
-    ['L4', 'link-ui/src/App.svelte', '<ChatView />', '{@html x}<ChatView />'],
+    [
+      'L4',
+      'link-ui/src/App.svelte',
+      '<ChatView onprofile={openProfile} />',
+      '{@html x}<ChatView onprofile={openProfile} />',
+    ],
   ];
   const base = check(REPO);
   if (base.violations.length) {

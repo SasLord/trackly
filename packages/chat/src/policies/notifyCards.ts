@@ -11,7 +11,10 @@ export type NotifyKind =
   | 'edit_mention'
   | 'reaction'
   | 'added'
-  | 'summary';
+  | 'summary'
+  | 'avatar';
+
+export type AvatarAction = 'changed' | 'deleted';
 
 export interface NotifyItem {
   key: string;
@@ -24,6 +27,8 @@ export interface NotifyItem {
   authorName: string;
   /** Фото и цвет инициалов (Фаза 55.3, D-14); неизвестен - только инициалы по имени. */
   authorUserId?: number | null;
+  /** Только у вида avatar: что Администратор сделал с фото (D-20). */
+  avatarAction?: AvatarAction;
   text: string;
   attachmentName?: string;
   isImage?: boolean;
@@ -48,6 +53,12 @@ export interface CardModel {
   canRead: boolean;
   actionLabel: string;
 }
+
+/** Имени администратора в тексте нет (D-20, T-55.3-54); тот же текст показывает браузер. */
+export const AVATAR_NOTICE_TEXT: Record<AvatarAction, string> = {
+  changed: 'Администратор изменил ваше фото',
+  deleted: 'Администратор удалил ваше фото',
+};
 
 /** Предельная длина текста карточки. */
 export const CARD_TEXT_MAX = 160;
@@ -104,6 +115,14 @@ export function cardModel(it: NotifyItem): CardModel {
         roomLine: '',
         text: it.addedBy ? `Кто добавил: ${it.addedBy}` : '',
         bar: true,
+        canRead: false,
+      };
+    case 'avatar':
+      return {
+        ...base,
+        title: 'Ваше фото',
+        roomLine: '',
+        text: AVATAR_NOTICE_TEXT[it.avatarAction ?? 'changed'],
         canRead: false,
       };
     case 'summary': {
@@ -186,6 +205,7 @@ export function systemText(it: NotifyItem): { title: string; body: string } {
   const c = cardModel(it);
   let title: string;
   if (it.kind === 'summary') title = 'Пока не было связи';
+  else if (it.kind === 'avatar') title = c.title;
   else if (it.kind === 'added') title = it.convTitle;
   else title = it.convKind === 'room' ? `${it.authorName} в «${it.convTitle}»` : it.authorName;
   const body = c.label && c.text ? `${c.label}: ${c.text}` : c.text || c.label;

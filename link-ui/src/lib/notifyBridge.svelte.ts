@@ -13,6 +13,7 @@ import { playNotifySound, setNativeFallback } from '@trackly/chat/soundPlayer';
 import { avatarVersionOf } from '@trackly/chat/stores/avatars.svelte';
 import { chatConversations, upsertConversation } from '@trackly/chat/stores/conversations.svelte';
 import {
+  AVATAR_NOTICE_KEY,
   dismissNotify,
   getNotifyStack,
   removeNotifyForConversation,
@@ -22,6 +23,7 @@ import {
 import { systemText, type NotifyItem } from '@trackly/chat/policies/notifyCards';
 import { DEFAULT_PREFS, type LinkPrefs } from '@trackly/link-design/prefs';
 import { linkPrefs } from './linkPrefs';
+import { linkUserName } from './linkUser.svelte';
 import { notifyState, playSoundNative, setLook, setUnread, systemNotify } from './linkApi';
 
 /** Внутренние тосты в углу окна Link (читает App через NotifyToastHost). */
@@ -55,6 +57,13 @@ function targetConv(item: NotifyItem): number | null {
   return item.convId;
 }
 
+/** Куда ведёт щелчок: беседа, чат без беседы (null) или «Настройки → Профиль». */
+type ClickTarget = number | null | 'profile';
+
+function clickTarget(item: NotifyItem): ClickTarget {
+  return item.kind === 'avatar' ? 'profile' : targetConv(item);
+}
+
 /** Версии фото авторов показанных карточек: у окна уведомления своего доступа к ним нет. */
 function photoVersions(items: readonly NotifyItem[]): Record<string, string> {
   const out: Record<string, string> = {};
@@ -67,7 +76,10 @@ function photoVersions(items: readonly NotifyItem[]): Record<string, string> {
 }
 
 /** openConversation(null) — нажатие на карточку без одной беседы: показать чат. */
-export function startNotifyBridge(openConversation: (convId: number | null) => void): () => void {
+export function startNotifyBridge(
+  openConversation: (convId: number | null) => void,
+  openProfile: () => void,
+): () => void {
   let stopped = false;
   let prefs: LinkPrefs = DEFAULT_PREFS;
   let focused = typeof document !== 'undefined' && document.hasFocus();
@@ -81,7 +93,7 @@ export function startNotifyBridge(openConversation: (convId: number | null) => v
   let sentPhotos = '';
   let lookKey = '';
   const offs: Array<() => void> = [];
-  const systemKeys = new Map<string, number>();
+  const systemKeys = new Map<string, ClickTarget>();
 
   const readFocus = (): boolean => document.visibilityState === 'visible' && document.hasFocus();
 
@@ -139,7 +151,10 @@ export function startNotifyBridge(openConversation: (convId: number | null) => v
       clearToast();
       showPopup(v);
     } else {
-      clearToast();
+      // Карточки сообщений без фокуса скрыты: они ушли системными. Карточка о своём фото остаётся
+      // в окне Link до закрытия (DSN-08).
+      const kept = v.visible.filter((i) => i.kind === 'avatar');
+      setToast({ visible: kept, moreCount: 0, moreLabel: '', mode: v.mode });
       hidePopup();
     }
   }
@@ -162,6 +177,8 @@ export function startNotifyBridge(openConversation: (convId: number | null) => v
 
   const offPrefs = linkPrefs.subscribe((p) => {
     prefs = p;
+    // Выключили уведомления: после включения старая карточка о фото не всплывёт (UI-SPEC §8.3).
+    if (!p.notifEnabled) dismissNotify(AVATAR_NOTICE_KEY);
     applyLook();
     routeView();
   });
@@ -179,6 +196,7 @@ export function startNotifyBridge(openConversation: (convId: number | null) => v
     }),
     windowFocused: () => focused,
     now: () => Date.now(),
+    userName: linkUserName,
     sinks: {
       onStack(view) {
         lastView = view;
@@ -186,7 +204,7 @@ export function startNotifyBridge(openConversation: (convId: number | null) => v
       },
       onSystem(item) {
         if (!prefs.notifEnabled) return;
-        systemKeys.set(item.key, targetConv(item) ?? -1);
+        systemKeys.set(item.key, clickTarget(item));
         if (systemKeys.size > SYSTEM_KEYS_MAX) {
           const first = systemKeys.keys().next().value;
           if (first !== undefined) systemKeys.delete(first);
@@ -219,6 +237,11 @@ export function startNotifyBridge(openConversation: (convId: number | null) => v
     }
   }
 
+  function openTarget(target: ClickTarget): void {
+    if (target === 'profile') openProfile();
+    else openConversation(target);
+  }
+
   function onAction(p: unknown): void {
     if (!p || typeof p !== 'object') return;
     const { kind, key } = p as { kind?: string; key?: string };
@@ -228,8 +251,7 @@ export function startNotifyBridge(openConversation: (convId: number | null) => v
     if (kind === 'more') return;
     if (!item) return;
     if (kind === 'open') {
-      const id = targetConv(item);
-      openConversation(id);
+      openTarget(clickTarget(item));
       dismissNotify(key);
     } else if (kind === 'read') {
       const id = targetConv(item);
@@ -242,10 +264,11 @@ export function startNotifyBridge(openConversation: (convId: number | null) => v
 
   function onSystemClick(p: unknown): void {
     if (typeof p !== 'string') return;
-    const id = systemKeys.get(p);
-    if (id === undefined) return;
+    const target = systemKeys.get(p);
+    if (target === undefined) return;
     systemKeys.delete(p);
-    openConversation(id >= 0 ? id : null);
+    openTarget(target);
+    if (target === 'profile') dismissNotify(p);
   }
 
   function subscribe<T>(event: string, fn: (payload: unknown) => void): void {
