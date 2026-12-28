@@ -7,6 +7,7 @@
   import TemplateEditor from '../features/settings/TemplateEditor.svelte';
   import ActiveDirectorySettings from '../features/settings/ActiveDirectorySettings.svelte';
   import AboutSettings from '../features/settings/AboutSettings.svelte';
+  import AvatarSettings from '../features/profile/AvatarSettings.svelte';
   import SettingsSubNav from '../features/settings/SettingsSubNav.svelte';
   import PageHeader from '$lib/components/PageHeader.svelte';
   import { untrack } from 'svelte';
@@ -50,6 +51,8 @@
     {:else if activeSection === 'org'}
       <!-- Организация (SET-01, SET-02) -->
       <OrgSettings />
+      <!-- Запрет менять своё фото (фаза 55.3, D-05) -->
+      <AvatarSettings />
     {:else if activeSection === 'storage'}
       <!-- Хранилище данных (SET-03) + Бэкапы (SET-05, SET-06, SET-07) — объединены в один раздел «Хранилище» -->
       <StorageSettings />
