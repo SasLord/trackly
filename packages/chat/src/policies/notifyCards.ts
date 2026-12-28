@@ -22,6 +22,8 @@ export interface NotifyItem {
   convEveryone?: boolean;
   convTitle: string;
   authorName: string;
+  /** Фото и цвет инициалов (Фаза 55.3, D-14); неизвестен - только инициалы по имени. */
+  authorUserId?: number | null;
   text: string;
   attachmentName?: string;
   isImage?: boolean;

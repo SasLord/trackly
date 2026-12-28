@@ -4,13 +4,17 @@
   // серверу и не знает про чат-сторы: только текст из события.
   import { onDestroy, onMount, tick } from 'svelte';
   import { listen } from '@tauri-apps/api/event';
+  import { setAvatarSource, type AvatarUrls } from '@trackly/link-design/avatarSource';
   import LkRoot from '@trackly/link-design/LkRoot.svelte';
   import NotifyStack from '@trackly/chat/components/NotifyStack.svelte';
   import type { NotifyItem } from '@trackly/chat/policies/notifyCards';
+  import { linkAvatarHost } from '../lib/avatarHost';
   import { notifyAction, notifyReady, notifyResize } from '../lib/linkApi';
 
   interface NotifyPayload {
     items: NotifyItem[];
+    /** id автора -> версия его фото (Фаза 55.3, D-14). */
+    avatars: Record<string, string>;
     moreCount: number;
     moreLabel: string;
     mode: 'timed' | 'sticky';
@@ -23,6 +27,7 @@
 
   let view = $state<NotifyPayload>({
     items: [],
+    avatars: {},
     moreCount: 0,
     moreLabel: '',
     mode: 'timed',
@@ -30,10 +35,42 @@
     theme: 'light',
     icon: 3,
   });
+  // Версии приходят событием, картинки - по схеме trackly-att; сети у окна нет.
+  const photos = $derived(
+    new Map<number, AvatarUrls>(
+      Object.entries(view.avatars).map(([key, version]) => {
+        const id = Number(key);
+        return [
+          id,
+          {
+            small: linkAvatarHost.url(id, version, 'small'),
+            large: linkAvatarHost.url(id, version, 'large'),
+          },
+        ];
+      }),
+    ),
+  );
+  setAvatarSource((id) => photos.get(id) ?? null);
+
   let content = $state<HTMLElement | null>(null);
   let destroyed = false;
   let unlisten: (() => void) | null = null;
   let observer: ResizeObserver | null = null;
+
+  /** Версия становится частью адреса: всё, кроме числа и 32 hex, отбрасывается (T-55.3-53). */
+  function photoVersions(raw: unknown): Record<string, string> {
+    const out: Record<string, string> = {};
+    if (!raw || typeof raw !== 'object') return out;
+    for (const [id, version] of Object.entries(raw)) {
+      if (
+        Number.isSafeInteger(Number(id)) &&
+        typeof version === 'string' &&
+        /^[a-f0-9]{32}$/.test(version)
+      )
+        out[id] = version;
+    }
+    return out;
+  }
 
   function normalize(p: unknown): NotifyPayload | null {
     if (!p || typeof p !== 'object') return null;
@@ -41,6 +78,7 @@
     if (!Array.isArray(o.items)) return null;
     return {
       items: o.items,
+      avatars: photoVersions(o.avatars),
       moreCount: typeof o.moreCount === 'number' ? o.moreCount : 0,
       moreLabel: typeof o.moreLabel === 'string' ? o.moreLabel : '',
       mode: o.mode === 'sticky' ? 'sticky' : 'timed',

@@ -22,6 +22,9 @@
 //   [N10] фокус Link от Rust (U-WR-06): main.rs на WindowEvent::Focused зовёт emit_main_focus,
 //        имя события FOCUS_EVENT в runtime.rs совпадает с подпиской notifyBridge, DOM-события
 //        берут nativeFocus ?? readFocus() (Rust главнее, DOM — запасной путь).
+//   [N12] фото в окне уведомления (фаза 55.3): мост шлёт версии только авторов показанных карточек и
+//        повторяет при смене; NotifyApp строит адреса тем же url, проверяет ключ и 32 hex, стор
+//        фото не подключает.
 // Отсутствие файла — нарушение, не SKIP.
 //
 // Usage:
@@ -103,6 +106,10 @@ export function check(root) {
       for (const re of [/link_api/, /\bfetch\s*\(/, /\{@html/, /innerHTML/]) {
         need(!re.test(t), `[N2] ${path.relative(root, f)}: запрещённая конструкция ${re.source}`);
       }
+      need(
+        !/stores\/avatars/.test(t),
+        `[N12] ${path.relative(root, f)}: окно уведомления берёт стор фото`,
+      );
     }
   }
   const app = read(FILES.app, 'N2');
@@ -120,6 +127,24 @@ export function check(root) {
     );
   }
 
+  // N12
+  if (app !== null) {
+    const a = stripComments(app);
+    // Два пробела - верхний уровень <script>: setContext действует только при инициализации.
+    need(
+      /\n {2}setAvatarSource\(\(id\) => photos\.get\(id\) \?\? null\);/.test(a) &&
+        /linkAvatarHost\.url\(id, version, 'small'\)/.test(a) &&
+        /linkAvatarHost\.url\(id, version, 'large'\)/.test(a),
+      '[N12] NotifyApp: нет источника фото с адресами из avatarHost',
+    );
+    need(
+      a.includes('avatars: photoVersions(o.avatars),') &&
+        a.includes('Number.isSafeInteger(Number(id))') &&
+        a.includes('/^[a-f0-9]{32}$/.test(version)'),
+      '[N12] NotifyApp: версии фото из события не проверяются',
+    );
+  }
+
   // N3, N7
   const bridgeRaw = read(FILES.bridge, 'N3');
   if (bridgeRaw !== null) {
@@ -129,6 +154,18 @@ export function check(root) {
     need(
       /setNativeFallback\(\s*playSoundNative\s*\)/.test(b),
       '[N7] notifyBridge не подключает setNativeFallback(playSoundNative)',
+    );
+    need(
+      b.split('photoVersions(v.visible)').length === 3 &&
+        !/photoVersions\((?!v\.visible\)|items: readonly)/.test(b) &&
+        /\n {8}avatars,\n/.test(b),
+      '[N12] notifyBridge: версии фото не только показанных карточек или не посылаются',
+    );
+    need(
+      /\$effect\(\(\) => \{\s*const v = popupView;[\s\S]{0,200}if \(now !== sentPhotos\) showPopup\(v\);/.test(
+        b,
+      ),
+      '[N12] notifyBridge: новая версия фото не доходит до показанной карточки',
     );
   }
 
@@ -261,7 +298,7 @@ function selftest() {
     ],
     ['N4', FILES.capability, '"core:default"', '"core:default", "core:window:default"'],
     ['N5', FILES.conf, '--autoplay-policy=no-user-gesture-required', '--no-autoplay'],
-    ['N6', FILES.chatView, 'startNotifyBridge((id)', 'noop((id)'],
+    ['N6', FILES.chatView, 'stopBridge = startNotifyBridge(', 'stopBridge = noop('],
     ['N7', FILES.bridge, 'setNativeFallback(playSoundNative);', 'void 0;'],
     ['N8', FILES.app, 'const initial = await notifyReady();', 'const initial = null;'],
     [
@@ -270,6 +307,23 @@ function selftest() {
       ':global(body .lk-root) {\n    background: transparent;',
       ':global(body .lk-root) {\n    background: var(--lk-bg);',
     ],
+    ['N12', FILES.app, '  setAvatarSource((id)', '  void ((id)'],
+    ['N12', FILES.app, 'avatars: photoVersions(o.avatars),', 'avatars: o.avatars ?? {},'],
+    ['N12', FILES.app, '/^[a-f0-9]{32}$/', '/./'],
+    [
+      'N12',
+      FILES.app,
+      "import { linkAvatarHost } from '../lib/avatarHost';",
+      "import { linkAvatarHost } from '../lib/avatarHost';\n  import '@trackly/chat/stores/avatars.svelte';",
+    ],
+    ['N12', FILES.bridge, '        avatars,\n', ''],
+    [
+      'N12',
+      FILES.bridge,
+      'const avatars = photoVersions(v.visible);',
+      'const avatars = photoVersions(getNotifyStack());',
+    ],
+    ['N12', FILES.bridge, 'if (now !== sentPhotos) showPopup(v);', 'void now;'],
     ['N9', FILES.stack, '    {#if onMore}\n', '    {#if true}\n'],
     [
       'N10',

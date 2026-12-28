@@ -5,10 +5,12 @@
 // уведомления, системное уведомление, звук, число для трея и оформление значка.
 // Таймеров нет: скрытая страница троттлит их, решения идут по событиям. Тексты не логируются,
 // ошибки команд тихие (следующий кадр или ресинк повторит).
+import { untrack } from 'svelte';
 import { listen } from '@tauri-apps/api/event';
 import { themeStore } from '@trackly/kit/stores/theme.svelte';
 import { getChatHost } from '@trackly/chat/host';
 import { playNotifySound, setNativeFallback } from '@trackly/chat/soundPlayer';
+import { avatarVersionOf } from '@trackly/chat/stores/avatars.svelte';
 import { chatConversations, upsertConversation } from '@trackly/chat/stores/conversations.svelte';
 import {
   dismissNotify,
@@ -53,6 +55,17 @@ function targetConv(item: NotifyItem): number | null {
   return item.convId;
 }
 
+/** Версии фото авторов показанных карточек: у окна уведомления своего доступа к ним нет. */
+function photoVersions(items: readonly NotifyItem[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const { authorUserId: id } of items) {
+    if (id == null) continue;
+    const version = avatarVersionOf(id);
+    if (version !== null) out[id] = version;
+  }
+  return out;
+}
+
 /** openConversation(null) — нажатие на карточку без одной беседы: показать чат. */
 export function startNotifyBridge(openConversation: (convId: number | null) => void): () => void {
   let stopped = false;
@@ -63,7 +76,9 @@ export function startNotifyBridge(openConversation: (convId: number | null) => v
   // запасной путь, пока Rust ничего не прислал (U-WR-06).
   let nativeFocus: boolean | null = null;
   let lastView: NotifierView | null = null;
-  let popupShown = false;
+  /** Что показывает окно уведомления; null - спрятано. */
+  let popupView = $state.raw<NotifierView | null>(null);
+  let sentPhotos = '';
   let lookKey = '';
   const offs: Array<() => void> = [];
   const systemKeys = new Map<string, number>();
@@ -71,16 +86,19 @@ export function startNotifyBridge(openConversation: (convId: number | null) => v
   const readFocus = (): boolean => document.visibilityState === 'visible' && document.hasFocus();
 
   function hidePopup(): void {
-    if (!popupShown) return;
-    popupShown = false;
+    if (popupView === null) return;
+    popupView = null;
     void notifyState({ items: [] }, 0).catch(() => {});
   }
 
   function showPopup(v: NotifierView): void {
-    popupShown = true;
+    popupView = v;
+    const avatars = photoVersions(v.visible);
+    sentPhotos = JSON.stringify(avatars);
     void notifyState(
       {
         items: v.visible,
+        avatars,
         moreCount: v.moreCount,
         moreLabel: v.moreLabel,
         mode: v.mode,
@@ -91,6 +109,20 @@ export function startNotifyBridge(openConversation: (convId: number | null) => v
       v.visible.length,
     ).catch(() => {});
   }
+
+  // Фото автора сменилось, пока карточка на экране: окно уведомления получает новую версию.
+  offs.push(
+    $effect.root(() => {
+      $effect(() => {
+        const v = popupView;
+        if (v === null) return;
+        const now = JSON.stringify(photoVersions(v.visible));
+        untrack(() => {
+          if (now !== sentPhotos) showPopup(v);
+        });
+      });
+    }),
+  );
 
   // Куда идёт стопка: окно Link в фокусе — тост, иначе окно уведомления (вид «свои»).
   function routeView(): void {

@@ -84,10 +84,12 @@
             ? 'room'
             : 'person'}
         name={item.kind === 'added' ? item.convTitle : item.authorName}
-        id={item.kind === 'added' || item.convKind === 'room' ? item.convId : item.authorName}
+        id={item.kind === 'added' || item.convKind === 'room'
+          ? item.convId
+          : (item.authorUserId ?? item.authorName)}
         size={32}
         presence={false}
-        photo={false}
+        photo={item.authorUserId != null}
       />
     {/if}
     <span class="who">{m.title}</span>

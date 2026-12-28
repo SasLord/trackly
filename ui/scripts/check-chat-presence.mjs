@@ -77,7 +77,7 @@ const PHOTO = [
   [ROW, 'photo={conversation.peerUserId != null}'],
   [GRP, 'photo={group.authorUserId != null}'],
   [FWD, 'photo={isRoomLike(c.kind) || c.peerUserId != null}'],
-  [CARD, 'photo={false}'],
+  [CARD, 'photo={item.authorUserId != null}'],
 ];
 
 function read(rel, overrides) {
@@ -168,6 +168,13 @@ async function runCases(overrides) {
       `${path.basename(rel)}: нет ${attr} - по номеру беседы найдётся чужое фото`,
     );
   }
+  expect(
+    'P17',
+    /item\.convKind === 'room'\s*\? item\.convId\s*: \(item\.authorUserId \?\? item\.authorName\)\}/.test(
+      calls(read(CARD, overrides))[0] ?? '',
+    ),
+    'NotifyCard: id не автора, цвет инициалов разойдётся с чатом',
+  );
   const photoFiles = new Set(PHOTO.map(([rel]) => path.join(SRC, rel)));
   for (const file of walk({ exts: ['.svelte'] })) {
     if (photoFiles.has(file)) continue;
@@ -558,6 +565,13 @@ const MUTANTS = [
     to: '',
     expect: 'P17',
   })),
+  {
+    name: 'карточка уведомления красит инициалы по имени',
+    file: CARD,
+    from: '(item.authorUserId ?? item.authorName)',
+    to: 'item.authorName',
+    expect: 'P17',
+  },
   {
     name: 'панель участников выключила фото',
     file: MEMBERS,

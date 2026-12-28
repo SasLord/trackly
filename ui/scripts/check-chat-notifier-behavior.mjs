@@ -24,6 +24,7 @@
 //   [K14] ошибка im_sync не бросает и не оставляет catchingUp;
 //   [K15] после сна прочитанное в другом месте не даёт ни карточки, ни строки сводки; сводка
 //         пересчитывается по прочтению и удалению, при нуле снимается (U-CR-04);
+//   [K18] authorUserId - id автора (у реакции - поставившего), а не беседы (Фаза 55.3, D-14);
 //   [K16] два ресинка подряд не перекрываются — всё в сводки, без шквала карточек (U-WR-01);
 //   [K17] устаревший полный снимок реакций не снимает свежую карточку (U-WR-02).
 //
@@ -603,11 +604,46 @@ async function runCases(overrides) {
   H.fullReactionsDelay = 0;
   H.reactions = [];
 
+  // K18: id автора (7, 8) и беседы (30) разные - по номеру беседы нашлось бы чужое фото.
+  await fresh([conv(30)]);
+  const from = (id, author, o = {}) =>
+    msg(id, { conversationId: 30, authorUserId: author, attentionRev: id, ...o });
+  H.syncImpl = async () =>
+    syncReply(conv(30), [
+      from(6, 7),
+      from(7, 8, { attention: 'mention' }),
+      from(8, 7, { attention: 'reply' }),
+    ]);
+  changed(30);
+  await settle();
+  H.reactions = [react({ conversationId: 30, reactorUserId: 8 })];
+  emit({ type: 'im_state_changed', conversationId: 30, scope: 'reaction' });
+  await settle();
+  const authors = stack()
+    .map((i) => `${i.kind}:${i.authorUserId}`)
+    .join();
+  expect('K18', authors === 'message:7,mention:8,reply:7,reaction:8', `авторы: ${authors}`);
+  H.reactions = [];
+
   stop();
   return bad;
 }
 
 const MUTANTS = [
+  {
+    name: 'у сообщения вместо автора номер беседы',
+    file: NF,
+    from: 'authorUserId: m.authorUserId,',
+    to: 'authorUserId: m.conversationId,',
+    expect: 'K18',
+  },
+  {
+    name: 'у реакции нет id поставившего',
+    file: NF,
+    from: '          authorUserId: r.reactorUserId,\n',
+    to: '',
+    expect: 'K18',
+  },
   {
     name: 'снятие по lastReadSeq убрано',
     file: NF,
