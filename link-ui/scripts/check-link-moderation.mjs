@@ -106,8 +106,8 @@ export function check(root) {
   const menu = read(MENU, 'LM1');
   const app = read(APP, 'LM2');
   if (menu !== null) {
-    const items = menu.match(/>Модерация<\/button>/g) ?? [];
-    const guarded = /\{#if canModerate\}(?:(?!\{\/if\})[\s\S])*?>Модерация<\/button>/.test(menu);
+    const items = menu.match(/>Модерация<\/button\s*>/g) ?? [];
+    const guarded = /\{#if canModerate\}(?:(?!\{\/if\})[\s\S])*?>Модерация<\/button\s*>/.test(menu);
     need(items.length === 1 && guarded, '[LM1] AccountMenu: «Модерация» не под {#if canModerate}');
     need(
       /canModerate = false,/.test(menu),
@@ -475,8 +475,8 @@ function selftest() {
     [
       'LM1',
       MENU,
-      '{#if canModerate}\n        <button type="button" role="menuitem" onclick={doModeration}>Модерация</button>',
-      '<button type="button" role="menuitem" onclick={doModeration}>Модерация</button>\n      {#if canModerate}',
+      '{#if canModerate}\n        <button type="button" role="menuitem" onclick={doModeration}\n          ><Icon name="eye" size={16} />Модерация</button\n        >',
+      '<button type="button" role="menuitem" onclick={doModeration}\n          ><Icon name="eye" size={16} />Модерация</button\n        >\n      {#if canModerate}',
     ],
     [
       'LM2',

@@ -65,8 +65,13 @@
     current
       ? [
           formatFileSize(current.sizeBytes),
-          actorLabel(current.uploadedByName, current.uploadedById),
-          formatDateTimeShort(current.createdAtUtc),
+          // У вложений сообщений автора и времени нет: они видны в самом сообщении.
+          ...(current.createdAtUtc > 0
+            ? [
+                actorLabel(current.uploadedByName, current.uploadedById),
+                formatDateTimeShort(current.createdAtUtc),
+              ]
+            : []),
         ].join(' · ')
       : '',
   );

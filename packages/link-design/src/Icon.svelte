@@ -29,7 +29,11 @@
 >
   {#each nodes as n, i (i)}
     {#if n.t === 'path'}
-      <path d={n.d} />
+      <path
+        d={n.d}
+        fill={'fill' in n ? 'currentColor' : undefined}
+        stroke={'fill' in n ? 'none' : undefined}
+      />
     {:else if n.t === 'circle'}
       <circle cx={n.cx} cy={n.cy} r={n.r} />
     {:else}

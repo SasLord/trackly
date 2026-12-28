@@ -14,6 +14,7 @@
 //   [L2] tauri.conf.json: размеры 1000x700, минимум 720x500, visible:false, имя и бинарник;
 //   [L3] capabilities/main.json: ровно core:default, window-state:default и
 //        core:window:allow-set-background-color (фон окна под тему, quick 261126-rbg);
+//   [L10] шапка по прототипу «Рубеж 2»: тема, учётная запись, 48px на --lk-side (55.4);
 //   [L5] App.svelte не использует screenFor / <AccountMenu / <OfflineBanner (план 44-13);
 //   [L8] во ВСЕХ .svelte link-ui/src нет var(--tr-*, компонентов kit, hex/rgba в <style>;
 //        ключевые строки служебных экранов из fixtures/screen-texts.json на месте (план 48-29);
@@ -167,6 +168,21 @@ export function check(root) {
     need(/\bscreenFor\s*\(/.test(a), '[L5] App.svelte: экран выбирается не через screenFor');
     need(/<AccountMenu[\s/>]/.test(a), '[L5] App.svelte: нет AccountMenu');
     need(/<OfflineBanner[\s/>]/.test(a), '[L5] App.svelte: нет OfflineBanner');
+
+    // [L10] шапка по прототипу «Рубеж 2» (55.4 D-16..D-19): тема раньше учётной записи, 48px,
+    // цвета боковой панели, слово «Link» у знака.
+    const head = /<header class="topbar">[\s\S]*?<\/header>/.exec(a)?.[0] ?? '';
+    const theme = head.indexOf('<ThemeSwitch');
+    need(
+      theme !== -1 && theme < head.indexOf('<AccountMenu'),
+      '[L10] App.svelte: переключатель темы не перед учётной записью',
+    );
+    need(/<span class="word">Link<\/span>/.test(head), '[L10] App.svelte: у знака нет «Link»');
+    const bar = /\.topbar \{[^}]*\}/.exec(a)?.[0] ?? '';
+    need(
+      /height: 48px;/.test(bar) && /background: var\(--lk-side\);/.test(bar),
+      '[L10] App.svelte: шапка не 48px на --lk-side',
+    );
   }
 
   // [L9] фото: до installLinkChatHost() хостов нет, и стор бросил бы исключение.
@@ -240,8 +256,22 @@ export function check(root) {
   if (menu !== null) {
     const m = stripComments(menu);
     need(
-      />О программе<\/button>/.test(m) && /\bonabout\b/.test(m),
+      /\/>О программе<\/button\s*>/.test(m) && /\bonabout\b/.test(m),
       '[L1] AccountMenu: нет пункта «О программе» с onabout',
+    );
+  }
+
+  const seg = read(root, 'link-ui/src/components/ThemeSwitch.svelte', violations, 'L10');
+  if (seg !== null) {
+    const m = stripComments(seg);
+    const keys = [...m.matchAll(/key: '(\w+)', icon: '([\w-]+)', label: '[^']+'/g)];
+    need(
+      keys.map((k) => `${k[1]}:${k[2]}`).join() === 'system:theme-system,light:sun,dark:moon',
+      '[L10] ThemeSwitch: не три значка в порядке «система, светлая, тёмная»',
+    );
+    need(
+      /aria-label=\{o\.label\}/.test(m) && /aria-pressed=\{value === o\.key\}/.test(m),
+      '[L10] ThemeSwitch: у значка нет названия или признака выбора',
     );
   }
 
@@ -413,14 +443,14 @@ function selftest() {
     [
       'L1',
       'link-ui/src/App.svelte',
-      'border-bottom: 2px solid var(--lk-accent);',
+      'border-bottom: 2px solid var(--lk-accent-on-side);',
       'border-bottom: 2px solid var(--tr-accent);',
     ],
     [
       'L1',
       'link-ui/src/components/AccountMenu.svelte',
-      '>О программе</button>',
-      '>Сведения</button>',
+      '/>О программе</button',
+      '/>Сведения</button',
     ],
     ['L1', 'link-ui/src/components/AboutModal.svelte', 'Эмодзи: Twemoji', 'Эмодзи: Emoji'],
     ['L1', 'link-ui/src/components/AboutModal.svelte', "'Скопировано'", "'Готово'"],
@@ -439,6 +469,16 @@ function selftest() {
     ['L7', 'link-ui/src/lib/linkInfo.ts', 'if (info?.webview)', 'if (true)'],
     ['L7', 'link-ui/src/lib/linkInfo.ts', "return v && v.trim() ? v : '—'", "return v ?? ''"],
     ['L5', 'link-ui/src/App.svelte', 'screenFor(st)', 'String(st)'],
+    [
+      'L10',
+      'link-ui/src/App.svelte',
+      '        <ThemeSwitch value={themeStore.preference} onpick={pickTheme} />\n',
+      '',
+    ],
+    ['L10', 'link-ui/src/App.svelte', '    height: 48px;\n    min-width: 0;', '    height: 56px;'],
+    ['L10', 'link-ui/src/App.svelte', '<span class="word">Link</span>', ''],
+    ['L10', 'link-ui/src/components/ThemeSwitch.svelte', "icon: 'moon'", "icon: 'sun'"],
+    ['L10', 'link-ui/src/components/ThemeSwitch.svelte', 'aria-label={o.label}', ''],
     ['L5', 'link-ui/src/App.svelte', '<AccountMenu', '<div'],
     ['L5', 'link-ui/src/App.svelte', '<OfflineBanner />', ''],
     [

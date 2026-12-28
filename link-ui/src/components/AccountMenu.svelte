@@ -1,7 +1,8 @@
 <script lang="ts">
-  // UI-SPEC §6.7: блок учётной записи в шапке. Триггер - двухстрочная кнопка, меню -
-  // собственная разметка на токенах --lk-* (внутри .lk-root, без kit).
+  // Блок учётной записи в шапке по прототипу «Рубеж 2» (55.4 D-17, D-18): аватарка с точкой связи,
+  // имя и стрелка; способ входа и сервер - в меню. Разметка на токенах --lk-* (без kit).
   import Avatar from '@trackly/link-design/Avatar.svelte';
+  import Icon from '@trackly/link-design/Icon.svelte';
   import { logout, quit } from '../lib/linkApi';
   import type { LoginMethod } from '../lib/linkState';
 
@@ -60,9 +61,6 @@
   );
   const line1 = $derived(displayName ?? 'Ожидание сервера');
   const line2 = $derived(methodWord ? `${methodWord} · ${server}` : server);
-  const fullTitle = $derived(
-    [displayName ?? 'Ожидание сервера', methodWord, server, stateWord].filter(Boolean).join(' · '),
-  );
   const ariaLabel = $derived(
     displayName
       ? `Учётная запись: ${displayName}, ${stateWord.toLowerCase()}`
@@ -134,27 +132,24 @@
     aria-haspopup="menu"
     aria-expanded={expanded}
     aria-label={ariaLabel}
-    title={fullTitle}
+    title={ariaLabel}
     onclick={toggle}
   >
-    {#if person}
-      <Avatar id={person.id} name={person.name} size={32} presence={false} />
-    {:else}
-      <span class="blank small"></span>
-    {/if}
-    <span class="lines">
-      <span class="line1">
-        <span
-          class="dot"
-          class:dot-ok={connection === 'connected'}
-          class:dot-wait={connection === 'connecting'}
-          class:dot-off={connection === 'offline'}
-          aria-hidden="true"
-        ></span>
-        <span class="name">{line1}</span>
-      </span>
-      <span class="line2">{line2}</span>
+    <span class="face">
+      {#if person}
+        <Avatar id={person.id} name={person.name} size={28} presence={false} />
+      {:else}
+        <span class="blank small"></span>
+      {/if}
+      <span
+        class="dot"
+        class:dot-wait={connection === 'connecting'}
+        class:dot-off={connection === 'offline'}
+        aria-hidden="true"
+      ></span>
     </span>
+    <span class="name">{line1}</span>
+    <Icon name="chevron-down" size={16} />
   </button>
 
   {#if expanded}
@@ -172,21 +167,29 @@
       {/if}
       <hr />
       {#if canModerate}
-        <button type="button" role="menuitem" onclick={doModeration}>Модерация</button>
+        <button type="button" role="menuitem" onclick={doModeration}
+          ><Icon name="eye" size={16} />Модерация</button
+        >
         <hr />
       {/if}
-      <button type="button" role="menuitem" onclick={doSettings}>Настройки</button>
-      <button type="button" role="menuitem" onclick={doAbout}>О программе</button>
-      <button type="button" role="menuitem" onclick={doLogout}>Выйти из учётной записи</button>
+      <button type="button" role="menuitem" onclick={doSettings}
+        ><Icon name="gear" size={16} />Настройки</button
+      >
+      <button type="button" role="menuitem" onclick={doAbout}
+        ><Icon name="info" size={16} />О программе</button
+      >
+      <hr />
+      <button type="button" role="menuitem" onclick={doLogout}
+        ><Icon name="leave" size={16} />Выйти из учётной записи</button
+      >
       {#if showQuit}
-        <hr />
         <button
           type="button"
           role="menuitem"
           onclick={() => {
             close();
             quit().catch(() => {});
-          }}>Закрыть Link</button
+          }}><Icon name="close" size={16} />Закрыть Link</button
         >
       {/if}
     </div>
@@ -196,29 +199,64 @@
 <style lang="scss">
   .account {
     position: relative;
-    flex: 0 1 280px;
-    min-width: 160px;
-    max-width: 280px;
+    flex: none;
   }
 
   .trigger {
     display: flex;
     align-items: center;
-    gap: var(--lk-space-2);
-    width: 100%;
-    min-width: 0;
-    padding: var(--lk-space-1) var(--lk-space-2);
+    gap: 8px;
+    height: 36px;
+    padding: 0 8px 0 4px;
     border: 0;
     border-radius: var(--lk-radius-md);
     background: transparent;
-    color: var(--lk-text);
-    font-family: inherit;
-    text-align: left;
+    color: var(--lk-side-text);
+    font: inherit;
+    font-weight: 600;
     cursor: pointer;
 
     &:hover {
-      background: var(--lk-sunken);
+      background: var(--lk-side-hover);
     }
+
+    &:focus-visible {
+      outline: 2px solid var(--lk-focus-side);
+      outline-offset: 1px;
+    }
+  }
+
+  .face {
+    position: relative;
+    flex: none;
+    display: inline-flex;
+  }
+
+  .name {
+    max-width: 200px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  // Точка связи: кольцо цветом шапки отделяет её от фото.
+  .dot {
+    position: absolute;
+    right: -2px;
+    bottom: -2px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--lk-success);
+    box-shadow: 0 0 0 2px var(--lk-side);
+  }
+
+  .dot-wait {
+    background: var(--lk-text-3);
+  }
+
+  .dot-off {
+    background: var(--lk-warning);
   }
 
   .lines {
@@ -237,80 +275,42 @@
     background: var(--lk-sunken);
 
     &.small {
-      width: 32px;
-      height: 32px;
+      width: 28px;
+      height: 28px;
     }
-  }
-
-  .line1 {
-    display: flex;
-    align-items: center;
-    gap: var(--lk-space-1);
-    max-width: 100%;
-    font-size: var(--lk-fs-body);
-    font-weight: 600;
-    line-height: 1.5;
-  }
-
-  .name,
-  .line2 {
-    min-width: 0;
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .line2 {
-    font-size: var(--lk-fs-caption);
-    line-height: 1.35;
-    color: var(--lk-text-2);
-  }
-
-  .dot {
-    flex: none;
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-  }
-
-  .dot-ok {
-    background: var(--lk-accent);
-  }
-
-  .dot-wait {
-    background: var(--lk-text-3);
-  }
-
-  .dot-off {
-    background: var(--lk-warning-text);
   }
 
   .menu {
     position: absolute;
-    top: 100%;
+    top: calc(100% + 4px);
     right: 0;
     z-index: 40;
-    min-width: 240px;
-    max-width: 280px;
-    margin-top: var(--lk-space-1);
-    padding: var(--lk-space-1) 0;
+    box-sizing: border-box;
+    width: max-content;
+    min-width: 208px;
+    max-width: 320px;
+    padding: 4px;
     background: var(--lk-surface);
+    color: var(--lk-text);
     border: 1px solid var(--lk-border);
     border-radius: var(--lk-radius-md);
     box-shadow: var(--lk-shadow-2);
 
     hr {
-      margin: var(--lk-space-1) 0;
+      margin: 4px 0;
       border: 0;
       border-top: 1px solid var(--lk-border);
     }
 
     button[role='menuitem'] {
-      display: block;
+      display: flex;
+      align-items: center;
+      gap: 8px;
       width: 100%;
-      padding: var(--lk-space-2) var(--lk-space-4);
+      min-height: 32px;
+      padding: 0 12px;
       border: 0;
+      border-radius: var(--lk-radius-sm);
       background: transparent;
       color: var(--lk-text);
       font: inherit;
@@ -320,6 +320,15 @@
       &:hover {
         background: var(--lk-sunken);
       }
+
+      &:focus-visible {
+        outline: none;
+        box-shadow: inset 0 0 0 2px var(--lk-focus);
+      }
+
+      > :global(.lk-icon) {
+        color: var(--lk-text-2);
+      }
     }
   }
 
@@ -327,13 +336,8 @@
   .menu button.menu-account {
     display: flex;
     align-items: center;
-    gap: var(--lk-space-2);
-    padding: var(--lk-space-2) var(--lk-space-4);
-  }
-
-  .menu button.menu-account:focus-visible {
-    outline: none;
-    box-shadow: inset 0 0 0 2px var(--lk-focus);
+    gap: 8px;
+    padding: 6px 12px;
   }
 
   .menu-account-name {

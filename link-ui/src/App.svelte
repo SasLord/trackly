@@ -5,6 +5,7 @@
   import LinkMark from '@trackly/link-design/LinkMark.svelte';
   import { setTheme, themeStore } from '@trackly/kit/stores/theme.svelte';
   import AccountMenu from './components/AccountMenu.svelte';
+  import ThemeSwitch from './components/ThemeSwitch.svelte';
   import AboutModal from './components/AboutModal.svelte';
   import SettingsModal from './components/SettingsModal.svelte';
   import OfflineBanner from './components/OfflineBanner.svelte';
@@ -47,12 +48,6 @@
   import { installLinkChatHost } from './lib/chatHost';
   import { linkUserId, linkUserName } from './lib/linkUser.svelte';
   import { chatUnreadConvs, startChatBoot, stopChatBoot } from './lib/chatBoot.svelte';
-
-  const THEMES = [
-    { key: 'light', label: 'Светлая', aria: 'Светлая тема' },
-    { key: 'system', label: 'Системная', aria: 'Использовать системную тему' },
-    { key: 'dark', label: 'Тёмная', aria: 'Тёмная тема' },
-  ] as const;
 
   // Кружки присутствия на аватарах чата и модерации (D-09).
   setPresenceSource(presenceOf);
@@ -139,7 +134,7 @@
   $effect(() => {
     setTheme($linkPrefs.theme);
   });
-  function pickTheme(key: (typeof THEMES)[number]['key']) {
+  function pickTheme(key: 'system' | 'light' | 'dark') {
     setTheme(key);
     void linkPrefs.set({ theme: key });
   }
@@ -208,7 +203,8 @@
     >
       <header class="topbar">
         <div class="logo-cell">
-          <span class="mark"><LinkMark variant={$linkPrefs.icon} size={24} title="Link" /></span>
+          <span class="mark"><LinkMark variant={$linkPrefs.icon} size={24} /></span>
+          <span class="word">Link</span>
         </div>
         <div class="tabs-cell" role="tablist" aria-label="Разделы Link">
           <button
@@ -224,6 +220,7 @@
             {#if unread > 0}<span class="pill" aria-hidden="true">{unreadLabel}</span>{/if}
           </button>
         </div>
+        <ThemeSwitch value={themeStore.preference} onpick={pickTheme} />
         <AccountMenu
           userId={accountId}
           displayName={accountName}
@@ -240,18 +237,6 @@
           {canModerate}
           onmoderation={openModeration}
         />
-        <div class="theme-cell" role="group" aria-label="Переключение темы">
-          {#each THEMES as t (t.key)}
-            <button
-              type="button"
-              class="segment"
-              class:active={themeStore.preference === t.key}
-              aria-label={t.aria}
-              aria-pressed={themeStore.preference === t.key}
-              onclick={() => pickTheme(t.key)}>{t.label}</button
-            >
-          {/each}
-        </div>
       </header>
       {#if st.kind === 'offline' || updateRequired || investigationOn}
         <div class="banners">
@@ -352,42 +337,55 @@
     background: var(--lk-bg);
   }
 
+  // Шапка по прототипу «Рубеж 2» (55.4 D-19): 48px на цветах боковой панели.
   .topbar {
     grid-column: 1 / -1;
     display: flex;
     align-items: center;
-    gap: var(--lk-space-4);
-    padding: 0 var(--lk-space-4);
-    height: 56px;
+    gap: 12px;
+    height: 48px;
+    min-width: 0;
+    padding: 0 12px;
     border-bottom: 1px solid var(--lk-border);
-    background: var(--lk-surface);
+    background: var(--lk-side);
+    color: var(--lk-side-text);
   }
 
   .logo-cell {
     flex: none;
     display: flex;
     align-items: center;
+    gap: 8px;
+    width: 96px;
   }
 
   .mark {
-    color: var(--lk-accent);
+    color: var(--lk-accent-on-side);
     display: inline-flex;
+  }
+
+  .word {
+    font-size: var(--lk-fs-heading);
+    font-weight: 600;
+    line-height: 1;
   }
 
   .tabs-cell {
     flex: 1 1 auto;
     min-width: 0;
     display: flex;
-    height: 100%;
   }
 
   .tab {
-    height: 100%;
-    padding: 0 var(--lk-space-4);
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 48px;
+    padding: 2px 4px 0;
     border: 0;
-    border-bottom: 2px solid var(--lk-accent);
+    border-bottom: 2px solid var(--lk-accent-on-side);
     background: transparent;
-    color: var(--lk-text);
+    color: var(--lk-side-text);
     font: inherit;
     font-weight: 600;
     cursor: default;
@@ -396,53 +394,24 @@
       border-bottom-color: transparent;
       cursor: pointer;
     }
+
+    &:focus-visible {
+      outline: 2px solid var(--lk-focus-side);
+      outline-offset: -2px;
+    }
   }
 
   .pill {
-    display: inline-block;
-    margin-left: var(--lk-space-2);
+    min-width: 20px;
     padding: 0 6px;
-    min-width: 18px;
-    border-radius: 9px;
+    border-radius: 10px;
     background: var(--lk-accent);
     color: var(--lk-on-accent);
     font-size: 12px;
     font-weight: 600;
-    line-height: 18px;
+    font-variant-numeric: tabular-nums;
+    line-height: 20px;
     text-align: center;
-  }
-
-  .theme-cell {
-    flex: none;
-    display: flex;
-    gap: 2px;
-    padding: 2px;
-    background: var(--lk-sunken);
-    border: 1px solid var(--lk-border);
-    border-radius: var(--lk-radius-md);
-  }
-
-  .segment {
-    height: 26px;
-    padding: 0 var(--lk-space-2);
-    border: 0;
-    border-radius: var(--lk-radius-sm);
-    background: transparent;
-    color: var(--lk-text-2);
-    font: inherit;
-    font-size: var(--lk-fs-caption);
-    font-weight: 600;
-    cursor: pointer;
-
-    &:hover:not(.active) {
-      color: var(--lk-text);
-    }
-
-    &.active {
-      background: var(--lk-surface);
-      color: var(--lk-text);
-      box-shadow: var(--lk-shadow-1);
-    }
   }
 
   .content {

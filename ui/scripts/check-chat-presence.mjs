@@ -535,7 +535,7 @@ const MUTANTS = [
   },
   ...[
     [LINK_PROFILE, 'size={96}'],
-    [LINK_MENU, 'size={32}'],
+    [LINK_MENU, 'size={28}'],
     [LINK_MENU, 'size={40}'],
   ].map(([file, size]) => ({
     name: `${path.basename(file)}, ${size}: кружок у своего фото`,

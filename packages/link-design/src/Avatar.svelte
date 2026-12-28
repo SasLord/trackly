@@ -26,7 +26,7 @@
     name: string;
     id: number | string;
     /** 64 и 96 - только люди («Профиль», карточка пользователя), кружка присутствия там нет. */
-    size?: 20 | 24 | 32 | 40 | 64 | 96;
+    size?: 20 | 24 | 28 | 32 | 40 | 64 | 96;
     /** false выключает кружок там, где он не нужен или id не является пользователем. */
     presence?: boolean;
     /** false обязателен там, где id может быть номером беседы или сообщения: иначе чужое фото. */
@@ -36,7 +36,7 @@
   } = $props();
 
   const lookup = getPresenceSource();
-  const DOT = { 20: 6, 24: 8, 32: 10, 40: 12, 64: 0, 96: 0 } as const;
+  const DOT = { 20: 6, 24: 8, 28: 8, 32: 10, 40: 12, 64: 0, 96: 0 } as const;
   const dot = $derived(DOT[size]);
   const presenceState = $derived(
     dot && presence && kind === 'person' && typeof id === 'number' && lookup ? lookup(id) : null,
@@ -78,7 +78,7 @@
 
   const text = $derived(kind === 'room' ? roomLetter(name) : initials(name));
   const idx = $derived(avatarColorIndex(id));
-  const EVERYONE_GLYPH = { 20: 12, 24: 14, 32: 18, 40: 22, 64: 36, 96: 54 } as const;
+  const EVERYONE_GLYPH = { 20: 12, 24: 14, 28: 16, 32: 18, 40: 22, 64: 36, 96: 54 } as const;
   const small = $derived(size <= 24);
 </script>
 

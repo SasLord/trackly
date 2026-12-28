@@ -2,11 +2,13 @@
 // Данные узлов из утверждённого прототипа Фазы 46; рендер узлами Svelte, без сырой HTML-разметки.
 
 export type IconNode =
-  | { t: 'path'; d: string }
+  | { t: 'path'; d: string; fill?: true }
   | { t: 'circle'; cx: number; cy: number; r: number }
   | { t: 'rect'; x: number; y: number; w: number; h: number; rx?: number };
 
 const p = (d: string): IconNode => ({ t: 'path', d });
+/** Залитый контур без штриха. */
+const f = (d: string): IconNode => ({ t: 'path', d, fill: true });
 const c = (cx: number, cy: number, r: number): IconNode => ({ t: 'circle', cx, cy, r });
 
 export const ICONS = {
@@ -96,6 +98,21 @@ export const ICONS = {
     ),
   ],
   rotate: [p('M16 10a6 6 0 1 1-1.8-4.3L16 7.5M16 3.5v4h-4')],
+  // Переключатель темы и меню учётной записи (Фаза 55.4), узлы из прототипа Фазы 46.
+  sun: [
+    c(10, 10, 3.2),
+    p(
+      'M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M4.7 15.3l1.4-1.4M13.9 6.1l1.4-1.4',
+    ),
+  ],
+  moon: [p('M16.5 11.5A6.5 6.5 0 0 1 8.5 3.5a6.5 6.5 0 1 0 8 8z')],
+  'theme-system': [c(10, 10, 6.5), f('M10 3.5v13a6.5 6.5 0 0 0 0-13z')],
+  gear: [
+    c(10, 10, 2.5),
+    p(
+      'M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M4.7 15.3l1.4-1.4M13.9 6.1l1.4-1.4',
+    ),
+  ],
   photo: [p('M3.5 4.5h13v11h-13zM3.5 13l3.5-3.5 3 3 2.5-2.5 4 4'), c(13, 7.5, 1)],
 } as const satisfies Record<string, readonly IconNode[]>;
 
