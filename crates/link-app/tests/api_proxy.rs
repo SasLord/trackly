@@ -3,10 +3,11 @@
 
 mod common;
 
-use common::{ident, json, pin_of, spawn, Handler};
+use common::{bytes_response, ident, json, pin_of, spawn, Handler};
 use link_app::api_proxy::{
     api_name_allowed, proxy_avatar_upload, proxy_call, proxy_upload, UPLOAD_TIMEOUT,
 };
+use link_app::att_protocol::{parse_avatar_uri, serve_avatar};
 use link_app::commands::{window_may_invoke, COMMAND_NAMES, NOTIFY_WINDOW_COMMANDS};
 use link_app::http_client::LinkHttp;
 use std::sync::Arc;
@@ -227,6 +228,41 @@ async fn avatar_upload_status_becomes_code() {
         .await
         .unwrap_err();
     assert_eq!(e.code, "FORBIDDEN");
+}
+
+/// Картинка для webview: путь к серверу собран из разобранных частей, а тело отдаётся,
+/// только если это `200 image/jpeg` в пределах 8 МиБ.
+#[tokio::test]
+async fn avatar_picture_reaches_webview_only_as_jpeg() {
+    const LIMIT: usize = 8 * 1024 * 1024;
+    let h: Handler = Arc::new(|r| match r.path.split('/').nth(4) {
+        Some("1") => bytes_response(200, "image/jpeg", vec![7; 3]),
+        Some("2") => bytes_response(200, "text/html", b"<script></script>".to_vec()),
+        Some("3") => bytes_response(200, "image/jpeg", vec![0; LIMIT]),
+        Some("4") => bytes_response(200, "image/jpeg", vec![0; LIMIT + 1]),
+        Some("5") => json(403, "{}"),
+        _ => json(404, "{}"),
+    });
+    let (srv, http) = setup(h).await;
+    for (id, status, len) in [
+        (1, 200, 3),
+        (2, 500, 0),
+        (3, 200, LIMIT),
+        (4, 500, 0),
+        (5, 403, 0),
+        (6, 404, 0),
+    ] {
+        let path = format!("/avatar/{id}/0123456789abcdef0123456789abcdef/small");
+        let avatar = parse_avatar_uri(&path).expect("разбор адреса");
+        let r = serve_avatar(&http, avatar, None).await;
+        assert_eq!(r.status().as_u16(), status, "{id}");
+        assert_eq!(r.body().len(), len, "{id}");
+    }
+    let r = srv
+        .last("/api/v1/avatars/1/0123456789abcdef0123456789abcdef/small")
+        .expect("адрес сервера");
+    assert_eq!(r.method, "GET");
+    assert!(!r.head.contains("\r\nrange:"));
 }
 
 #[test]

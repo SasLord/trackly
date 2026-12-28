@@ -2,7 +2,7 @@
 //! по закреплённому каналу `LinkHttp` (GET /api/v1/attachments/{id}/file|thumb).
 //!
 //! URL: `trackly-att://localhost/<id>/file|thumb` (Windows: `http://trackly-att.localhost/...`);
-//! используется только путь. Путь на диске из URI не берётся: из него извлекается лишь целый
+//! используется только путь. Аватарки (фаза 55.3): `/avatar/<user_id>/<key>/<вид>`. Путь на диске из URI не берётся: из него извлекается лишь целый
 //! id и разрешённый вид. Журнала с путями и именами файлов нет намеренно.
 
 use std::time::Duration;
@@ -46,6 +46,46 @@ pub fn parse_uri(path: &str) -> Result<(i64, Kind), ()> {
         _ => return Err(()),
     };
     Ok((id, kind))
+}
+
+/// Потолок картинки аватарки.
+const MAX_AVATAR_BYTES: usize = 8 * 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AvatarKind {
+    Small,
+    Large,
+    Source,
+}
+
+impl AvatarKind {
+    fn segment(self) -> &'static str {
+        match self {
+            Self::Small => "small",
+            Self::Large => "large",
+            Self::Source => "source",
+        }
+    }
+}
+
+/// `/avatar/<user_id>/<key>/<small|large|source>` и ничего другого; правила те же, что на
+/// сервере: id из цифр (до 18), ключ из 32 строчных hex.
+pub fn parse_avatar_uri(path: &str) -> Option<(i64, &str, AvatarKind)> {
+    let mut parts = path.strip_prefix("/avatar/")?.split('/');
+    let (id, key, kind) = (parts.next()?, parts.next()?, parts.next()?);
+    if parts.next().is_some() {
+        return None;
+    }
+    if id.is_empty() || id.len() > 18 || !id.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    if key.len() != 32 || !key.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return None;
+    }
+    let kind = [AvatarKind::Small, AvatarKind::Large, AvatarKind::Source]
+        .into_iter()
+        .find(|k| k.segment() == kind)?;
+    Some((id.parse().ok()?, key, kind))
 }
 
 /// `Content-Disposition`, безопасный к инъекции заголовка, с `filename*` по RFC 5987.
@@ -259,6 +299,85 @@ pub async fn fetch(
     })
 }
 
+/// Картинка аватарки у сервера. Тело читается по частям и обрывается на пределе;
+/// всё, кроме `200 image/jpeg`, — сбой: чужое содержимое в webview не попадает.
+async fn fetch_avatar(
+    http: &LinkHttp,
+    user_id: i64,
+    key: &str,
+    kind: AvatarKind,
+) -> Result<Vec<u8>, HttpError> {
+    let path = format!("/api/v1/avatars/{user_id}/{key}/{}", kind.segment());
+    let mut resp = http.get_stream_range(&path, TOTAL_TIMEOUT, None).await?;
+    let mime = resp
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let jpeg = mime
+        .split(';')
+        .next()
+        .is_some_and(|m| m.trim().eq_ignore_ascii_case("image/jpeg"));
+    if resp.status().as_u16() != 200 || !jpeg {
+        return Err(HttpError::Decode);
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|_| HttpError::Network)? {
+        if bytes.len() + chunk.len() > MAX_AVATAR_BYTES {
+            return Err(HttpError::Decode);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+/// Ответ webview. Ключ в адресе меняется с каждым фото, поэтому копии кэшируются навсегда;
+/// исходник и отказы не кэшируются.
+fn build_avatar_response(
+    kind: AvatarKind,
+    fetched: Result<Vec<u8>, HttpError>,
+    origin: Option<&str>,
+) -> Response<Vec<u8>> {
+    let bytes = match fetched {
+        Ok(bytes) => bytes,
+        Err(e) => return no_store(error_response(&e, origin)),
+    };
+    let cache = match kind {
+        AvatarKind::Small | AvatarKind::Large => "private, max-age=31536000, immutable",
+        AvatarKind::Source => "private, no-store",
+    };
+    // nosniff, CSP, Vary и ACAO общие с пустым ответом.
+    let mut res = status_response(StatusCode::OK, origin);
+    for (name, value) in [
+        (header::CONTENT_TYPE, "image/jpeg"),
+        (header::CONTENT_DISPOSITION, "inline"),
+        (header::CACHE_CONTROL, cache),
+    ] {
+        res.headers_mut()
+            .insert(name, header::HeaderValue::from_static(value));
+    }
+    *res.body_mut() = bytes;
+    res
+}
+
+/// Запрос аватарки целиком: сервер, проверка, ответ. Отдельно от [`serve`], чтобы проверять
+/// без webview.
+pub async fn serve_avatar(
+    http: &LinkHttp,
+    (user_id, key, kind): (i64, &str, AvatarKind),
+    origin: Option<&str>,
+) -> Response<Vec<u8>> {
+    build_avatar_response(kind, fetch_avatar(http, user_id, key, kind).await, origin)
+}
+
+fn no_store(mut res: Response<Vec<u8>>) -> Response<Vec<u8>> {
+    res.headers_mut().insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("no-store"),
+    );
+    res
+}
+
 async fn serve(
     app: &tauri::AppHandle,
     path: &str,
@@ -266,8 +385,14 @@ async fn serve(
     origin: Option<String>,
 ) -> Response<Vec<u8>> {
     let origin = origin.as_deref();
+    if let Some(avatar) = parse_avatar_uri(path) {
+        let Some(session) = app.state::<Runtime>().session().await else {
+            return no_store(status_response(StatusCode::FORBIDDEN, origin));
+        };
+        return serve_avatar(&session.http, avatar, origin).await;
+    }
     let Ok((id, kind)) = parse_uri(path) else {
-        return status_response(StatusCode::NOT_FOUND, origin);
+        return no_store(status_response(StatusCode::NOT_FOUND, origin));
     };
     let rt = app.state::<Runtime>();
     let Some(session) = rt.session().await else {
@@ -334,6 +459,92 @@ mod tests {
             "/99999999999999999999/file",
         ] {
             assert!(parse_uri(bad).is_err(), "must reject {bad:?}");
+        }
+    }
+
+    const KEY: &str = "0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn parse_avatar_uri_is_strict() {
+        for kind in [AvatarKind::Small, AvatarKind::Large, AvatarKind::Source] {
+            let path = format!("/avatar/12/{KEY}/{}", kind.segment());
+            assert_eq!(parse_avatar_uri(&path), Some((12, KEY, kind)));
+            assert!(parse_uri(&path).is_err(), "вложения аватарку не разбирают");
+        }
+        // Вложения идут прежним путём.
+        assert_eq!(parse_avatar_uri("/12/thumb"), None);
+        assert_eq!(parse_uri("/12/thumb"), Ok((12, Kind::Thumb)));
+        for bad in [
+            "/avatar/1/../x/small".to_string(),
+            format!("/avatar/../{KEY}/small"),
+            format!("/avatar/-1/{KEY}/small"),
+            format!("/avatar//{KEY}/small"),
+            format!("/avatar/1234567890123456789/{KEY}/small"),
+            format!("/avatar/1/{}/small", &KEY[1..]),
+            format!("/avatar/1/{KEY}0/small"),
+            format!("/avatar/1/{}/small", KEY.to_uppercase()),
+            format!("/avatar/1/{}g/small", &KEY[1..]),
+            format!("/avatar/1/{KEY}/small/"),
+            format!("/avatar/1/{KEY}/small/x"),
+            format!("/avatar/1/{KEY}"),
+            format!("/avatar/1/{KEY}/file"),
+            format!("/avatar/1/{KEY}/Small"),
+            format!("/avatar/1/{KEY}%2Fsmall"),
+            format!("/avatar/1%2F{KEY}/small"),
+            format!("/x/avatar/1/{KEY}/small"),
+            "/avatar".to_string(),
+        ] {
+            assert_eq!(parse_avatar_uri(&bad), None, "must reject {bad:?}");
+            assert!(parse_uri(&bad).is_err(), "must reject {bad:?}");
+        }
+    }
+
+    #[test]
+    fn avatar_headers_by_kind() {
+        let app = APP_ORIGINS[0];
+        for (kind, cache) in [
+            (AvatarKind::Small, "private, max-age=31536000, immutable"),
+            (AvatarKind::Large, "private, max-age=31536000, immutable"),
+            (AvatarKind::Source, "private, no-store"),
+        ] {
+            let r = build_avatar_response(kind, Ok(vec![1, 2]), Some(app));
+            assert_eq!(r.status(), StatusCode::OK);
+            let h = r.headers();
+            assert_eq!(h[header::CONTENT_TYPE], "image/jpeg");
+            assert_eq!(h["X-Content-Type-Options"], "nosniff");
+            assert_eq!(h[header::CONTENT_SECURITY_POLICY], SANDBOX_CSP);
+            assert_eq!(h[header::VARY], "Origin");
+            assert_eq!(h[header::CACHE_CONTROL], cache);
+            assert_eq!(h[header::ACCESS_CONTROL_ALLOW_ORIGIN], app);
+            assert!(h.get(header::ACCEPT_RANGES).is_none());
+            assert_eq!(r.body(), &vec![1, 2]);
+            for o in [None, Some("null"), Some("http://evil.example")] {
+                let r = build_avatar_response(kind, Ok(vec![1]), o);
+                assert!(r
+                    .headers()
+                    .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                    .is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn avatar_errors_are_empty_and_not_cached() {
+        let api = |status| HttpError::Api {
+            status,
+            code: None,
+            message: None,
+        };
+        for (e, status) in [
+            (api(403), StatusCode::FORBIDDEN),
+            (api(404), StatusCode::NOT_FOUND),
+            (HttpError::Decode, StatusCode::INTERNAL_SERVER_ERROR),
+            (HttpError::Network, StatusCode::INTERNAL_SERVER_ERROR),
+        ] {
+            let r = build_avatar_response(AvatarKind::Small, Err(e), None);
+            assert_eq!(r.status(), status);
+            assert_eq!(r.headers()[header::CACHE_CONTROL], "no-store");
+            assert!(r.body().is_empty());
         }
     }
 
