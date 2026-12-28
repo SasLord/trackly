@@ -147,6 +147,8 @@ mod repair_act_number_unique_migration;
 mod repairs_migration;
 #[path = "../repairs_repo.rs"]
 mod repairs_repo;
+#[path = "../request_chat_backfill.rs"]
+mod request_chat_backfill;
 #[path = "../request_chat_migration.rs"]
 mod request_chat_migration;
 #[path = "../request_chat_repo.rs"]
