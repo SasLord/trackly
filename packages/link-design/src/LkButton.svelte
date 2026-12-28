@@ -8,6 +8,7 @@
     type = 'button',
     disabled = false,
     loading = false,
+    keepFocus = false,
     onclick,
     children,
     ...rest
@@ -16,19 +17,24 @@
     type?: 'button' | 'submit' | 'reset';
     disabled?: boolean;
     loading?: boolean;
+    /** Во время loading кнопка не отключается и держит фокус, нажатия не действуют. */
+    keepFocus?: boolean;
     onclick?: (e: MouseEvent) => void;
     children?: Snippet;
     [key: string]: unknown;
   } = $props();
+
+  const held = $derived(keepFocus && loading && !disabled);
 </script>
 
 <button
   {...rest}
   class="lk-btn {variant}"
   {type}
-  disabled={disabled || loading}
+  disabled={(disabled || loading) && !held}
+  aria-disabled={held ? 'true' : undefined}
   aria-busy={loading ? 'true' : undefined}
-  {onclick}
+  onclick={held ? undefined : onclick}
 >
   {#if loading}<LkSpinner size={14} />{/if}
   {@render children?.()}
@@ -50,7 +56,8 @@
     white-space: nowrap;
   }
 
-  .lk-btn:disabled {
+  .lk-btn:disabled,
+  .lk-btn[aria-disabled='true'] {
     opacity: 0.45;
     cursor: not-allowed;
   }
@@ -59,10 +66,10 @@
     background: var(--lk-accent);
     color: var(--lk-on-accent);
   }
-  .primary:hover:not(:disabled) {
+  .primary:hover:not(:disabled, [aria-disabled='true']) {
     background: var(--lk-accent-hover);
   }
-  .primary:active:not(:disabled) {
+  .primary:active:not(:disabled, [aria-disabled='true']) {
     background: var(--lk-accent-text);
   }
 

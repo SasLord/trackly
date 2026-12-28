@@ -17,14 +17,27 @@
 //   [F10] своё фото: в запросе null, исходник и стор получают id вошедшего; вошедший неизвестен -
 //         нет обращения к исходнику и нет исключения;
 //   [F11] отказы до отправки: размер, пустой файл, GIF, не фото, HEIC без поддержки.
+//   [F12] обе оболочки: кнопка сохранения во время запроса не отключается и держит фокус, поэтому
+//         Enter после отказа повторяет сохранение; нажатия до ответа не действуют (скан разметки).
 // Ограничение: это логика без DOM. Окно, фокус и настоящий декодер проверяет probe:avatar.
 //
 // Usage: node scripts/check-avatar-flow.mjs [--selftest]
 
-import { gateMain, installHarness, pkgUrl, until } from './_rune-harness.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import { gateMain, installHarness, pkgUrl, SRC, until } from './_rune-harness.mjs';
+import { stripComments } from './_strip.mjs';
 
 const TAG = '[check-avatar-flow]';
 const FLOW = '../../packages/chat/src/avatar/flow.svelte.ts';
+const SHELLS = [
+  'features/profile/AvatarCropModal.svelte',
+  '../../link-ui/src/components/AvatarCropDialog.svelte',
+];
+const BUTTONS = [
+  '../../packages/kit/src/components/Button.svelte',
+  '../../packages/link-design/src/LkButton.svelte',
+];
 
 const STUBS = {
   '@trackly/transport/ws': `export const onWsEvent = () => () => {};
@@ -36,6 +49,36 @@ const JPEG = [0xff, 0xd8, 0xff, 0xe0];
 const GIF = [...'GIF89a'].map((c) => c.charCodeAt(0));
 const HEIC = [0, 0, 0, 16, ...[...'ftypheic'].map((c) => c.charCodeAt(0)), 0, 0, 0, 0];
 const photoFile = (bytes, name = 'a.jpg') => new File([new Uint8Array(bytes)], name);
+
+/** Исходник с наложенной мутацией, без комментариев, пробелы схлопнуты. */
+function readFlat(rel, overrides) {
+  const abs = path.join(SRC, rel);
+  let src = fs.readFileSync(abs, 'utf8');
+  for (const [from, to] of overrides[abs] ?? []) {
+    if (src.split(from).length !== 2) throw new Error(`якорь мутации не один в ${rel}: ${from}`);
+    src = src.replace(from, () => to);
+  }
+  return stripComments(src).replace(/\s+/g, ' ');
+}
+
+function markupCases(expect, overrides) {
+  for (const rel of SHELLS) {
+    const src = readFlat(rel, overrides);
+    const tag = /<(?:Lk)?Button (?:(?!<(?:Lk)?Button ).)*flow\.save\(\)\}/.exec(src)?.[0] ?? '';
+    for (const part of ['loading={saving}', ' keepFocus ', 'disabled={!saving && !flow.canSave}'])
+      expect('F12', tag.includes(part), `${rel}: у кнопки сохранения нет «${part.trim()}»`);
+  }
+  for (const rel of BUTTONS) {
+    const src = readFlat(rel, overrides);
+    for (const part of [
+      'const held = $derived(keepFocus && loading && !disabled);',
+      '(disabled || loading) && !held',
+      "aria-disabled={held ? 'true' : undefined}",
+      'onclick={held ? undefined : onclick}',
+    ])
+      expect('F12', src.includes(part), `${rel}: нет «${part}»`);
+  }
+}
 
 async function runCases(overrides) {
   const bad = [];
@@ -49,6 +92,7 @@ async function runCases(overrides) {
       `${text}: ${JSON.stringify(got)} != ${JSON.stringify(want)}`,
     );
 
+  markupCases(expect, overrides);
   installHarness({ stubs: STUBS, overrides });
   const { setChatHost } = await import(pkgUrl('chat', 'host.ts'));
   const { setAvatarHost } = await import(pkgUrl('chat', 'avatar/host.ts'));
@@ -420,6 +464,29 @@ async function runCases(overrides) {
 const flow = (name, expect, from, to) => ({ name, file: FLOW, from, to, expect });
 
 const MUTANTS = [
+  ...SHELLS.flatMap((file) => [
+    {
+      name: `кнопка сохранения теряет фокус: ${path.basename(file)}`,
+      file,
+      from: '      keepFocus\n',
+      to: '',
+      expect: 'F12',
+    },
+    {
+      name: `кнопка отключена на время сохранения: ${path.basename(file)}`,
+      file,
+      from: 'disabled={!saving && !flow.canSave}',
+      to: 'disabled={!flow.canSave}',
+      expect: 'F12',
+    },
+  ]),
+  ...BUTTONS.map((file) => ({
+    name: `keepFocus не действует: ${path.basename(file)}`,
+    file,
+    from: '(disabled || loading) && !held',
+    to: 'disabled || loading',
+    expect: 'F12',
+  })),
   flow('для HEIC остаётся исходный файл', 'F8', 'file = image;', 'file = picked;'),
   flow('фаза HEIC не показана', 'F1', "phase = 'heic';", ''),
   flow('кадр не сбрасывается', 'F1', 'frame = startFrame(', 'frame ??= startFrame('),

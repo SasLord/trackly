@@ -6,6 +6,8 @@
     variant?: 'primary' | 'secondary' | 'destructive' | 'ghost' | 'link';
     size?: 'sm' | 'md';
     loading?: boolean;
+    /** Во время loading кнопка не отключается и держит фокус, нажатия не действуют. */
+    keepFocus?: boolean;
     disabled?: boolean;
     type?: 'button' | 'submit';
     /** Квадратная кнопка-иконка (width = высота варианта, padding: 0) —
@@ -27,6 +29,7 @@
     variant = 'primary',
     size = 'md',
     loading = false,
+    keepFocus = false,
     disabled = false,
     type = 'button',
     iconOnly = false,
@@ -38,7 +41,8 @@
     children,
   }: Props = $props();
 
-  const isDisabled = $derived(disabled || loading);
+  const held = $derived(keepFocus && loading && !disabled);
+  const isDisabled = $derived((disabled || loading) && !held);
   // FE-WR-14 (UI-SPEC §10 вариант б): ghost-кнопка-иконка берёт геометрию,
   // цвет и состояния ТОЛЬКО из общего `.tr-btn-ghost-icon` (global.scss), как
   // `ActionMenu variant="ghost-md"`. Scoped `.btn-ghost.svelte-x` специфичнее
@@ -59,11 +63,13 @@
   class:btn-icon-only={iconOnly}
   class:tr-btn-ghost-icon={ghostIcon}
   disabled={isDisabled}
+  aria-disabled={held ? 'true' : undefined}
+  aria-busy={held ? 'true' : undefined}
   aria-label={ariaLabel}
   aria-pressed={ariaPressed}
   aria-describedby={ariaDescribedby}
   {title}
-  {onclick}
+  onclick={held ? undefined : onclick}
 >
   {#if loading}
     <Spinner size="sm" />

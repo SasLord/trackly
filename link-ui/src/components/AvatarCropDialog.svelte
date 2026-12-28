@@ -39,10 +39,12 @@
   />
   {#snippet footer()}
     <LkButton disabled={saving} onclick={() => flow.requestClose()}>{T.buttons.cancel}</LkButton>
+    <!-- Отключённая кнопка потеряла бы фокус, и Enter после отказа не повторил бы сохранение. -->
     <LkButton
       variant="primary"
       loading={saving}
-      disabled={!flow.canSave}
+      keepFocus
+      disabled={!saving && !flow.canSave}
       onclick={() => void flow.save()}
     >
       {saving ? T.buttons.saving : T.buttons.save}

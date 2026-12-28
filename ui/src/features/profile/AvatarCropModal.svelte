@@ -42,7 +42,13 @@
     <Button variant="secondary" disabled={saving} onclick={() => flow.requestClose()}>
       {T.buttons.cancel}
     </Button>
-    <Button loading={saving} disabled={!flow.canSave} onclick={() => void flow.save()}>
+    <!-- Отключённая кнопка потеряла бы фокус, и Enter после отказа не повторил бы сохранение. -->
+    <Button
+      loading={saving}
+      keepFocus
+      disabled={!saving && !flow.canSave}
+      onclick={() => void flow.save()}
+    >
       {saving ? T.buttons.saving : T.buttons.save}
     </Button>
   {/snippet}
