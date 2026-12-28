@@ -40,7 +40,7 @@
   import { linkStore, screenFor } from './lib/linkState';
   import { linkPrefs } from './lib/linkPrefs';
   import { installLinkChatHost } from './lib/chatHost';
-  import { linkUserId } from './lib/linkUser.svelte';
+  import { linkUserId, linkUserName } from './lib/linkUser.svelte';
   import { chatUnreadConvs, startChatBoot, stopChatBoot } from './lib/chatBoot.svelte';
 
   const THEMES = [
@@ -138,8 +138,16 @@
     });
     return () => stopChatBoot();
   });
+  // Иначе «Настройки», открытые при выходе, сами появились бы у вошедшего следом.
+  $effect(() => {
+    if (!inShell) settingsOpen = false;
+  });
   // Имя и id не теряются в offline: своё фото остаётся на месте.
   const accountId = $derived(linkUserId());
+  const accountName = $derived(linkUserName());
+  const account = $derived(
+    accountId !== null && accountName !== null ? { id: accountId, name: accountName } : null,
+  );
   // Версии фото и право менять своё - пока пользователь вошёл, в том числе на «Модерации» (D-16).
   // Стоит после установки хостов. resetUserScoped Link не зовёт, поэтому при смене учётной записи
   // стор останавливается (это его очищает) и запускается заново.
@@ -270,6 +278,7 @@
     open={settingsOpen && (st.kind === 'connected' || st.kind === 'offline')}
     offline={st.kind === 'offline'}
     platform={$linkStore.platform}
+    {account}
     onClose={() => (settingsOpen = false)}
   />
   <AboutModal open={aboutOpen} server={aboutServer} onClose={() => (aboutOpen = false)} />

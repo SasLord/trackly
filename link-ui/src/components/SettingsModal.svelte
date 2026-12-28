@@ -18,6 +18,9 @@
   } from '@trackly/link-design/prefs';
   import { previewSound } from '@trackly/chat/soundPlayer';
   import { linkPrefs, type PrefsState } from '../lib/linkPrefs';
+  import ProfilePanel from './ProfilePanel.svelte';
+
+  type Section = 'profile' | 'notify' | 'look';
 
   interface Props {
     open: boolean;
@@ -25,13 +28,27 @@
     offline?: boolean;
     /** Платформа из состояния Link (для подсказки «системные уведомления»). */
     platform?: string;
+    /** С какого раздела открыть; без него - последний открытый. */
+    initialSection?: Section;
+    /** Вошедший пользователь; null - имя ещё неизвестно. */
+    account?: { id: number; name: string } | null;
     onClose: () => void;
   }
 
-  const { open, offline = false, platform = '', onClose }: Props = $props();
+  const {
+    open,
+    offline = false,
+    platform = '',
+    initialSection,
+    account = null,
+    onClose,
+  }: Props = $props();
 
-  type Section = 'notify' | 'look';
   let section = $state<Section>('notify');
+  // До отрисовки: иначе на миг смонтировался бы прежний раздел.
+  $effect.pre(() => {
+    if (open && initialSection) section = initialSection;
+  });
   let prefs = $state<LinkPrefs>(DEFAULT_PREFS);
   let failed = $state(false);
 
@@ -104,6 +121,12 @@
     <nav class="sections" aria-label="Разделы настроек">
       <button
         type="button"
+        class:current={section === 'profile'}
+        aria-current={section === 'profile' ? 'page' : undefined}
+        onclick={() => (section = 'profile')}>Профиль</button
+      >
+      <button
+        type="button"
         class:current={section === 'notify'}
         aria-current={section === 'notify' ? 'page' : undefined}
         onclick={() => (section = 'notify')}>Уведомления</button
@@ -116,7 +139,9 @@
       >
     </nav>
     <div class="panel">
-      {#if section === 'notify'}
+      {#if section === 'profile'}
+        <ProfilePanel {account} {offline} />
+      {:else if section === 'notify'}
         <h3>Уведомления</h3>
         {@render alertRow()}
         <LkSwitch
@@ -225,7 +250,7 @@
         <p class="note">
           Отключить уведомления отдельной беседы можно в её меню (⋯ → «Отключить уведомления»).
         </p>
-      {:else}
+      {:else if section === 'look'}
         <h3>Оформление</h3>
         {@render alertRow()}
         <fieldset disabled={locked} class:dim={locked}>

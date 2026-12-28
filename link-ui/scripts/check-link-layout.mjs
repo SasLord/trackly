@@ -187,6 +187,27 @@ export function check(root) {
       '[L9] App.svelte: стор фото не останавливается при выходе или смене пользователя',
     );
   }
+  const settings = read(root, 'link-ui/src/components/SettingsModal.svelte', violations, 'L9');
+  if (settings !== null) {
+    const m = stripComments(settings);
+    const nav = /<nav class="sections"[\s\S]*?<\/nav>/.exec(m)?.[0] ?? '';
+    const names = [...nav.matchAll(/>([^<>{}]+)<\/button/g)].map((x) => x[1].trim());
+    need(
+      names.join() === 'Профиль,Уведомления,Оформление',
+      `[L9] SettingsModal: разделы «${names.join(', ')}»`,
+    );
+    const branches = [...m.matchAll(/\{(?:#|:else )if section === '(\w+)'\}/g)].map((x) => x[1]);
+    need(
+      branches.join() === 'profile,notify,look' && !m.includes('{:else}'),
+      `[L9] SettingsModal: ветки панели «${branches.join(', ')}» или есть {:else}`,
+    );
+  }
+  const crop = read(root, 'link-ui/src/components/AvatarCropDialog.svelte', violations, 'L9');
+  if (crop !== null)
+    need(
+      stripComments(crop).includes('onClose={() => flow.requestClose()}'),
+      '[L9] AvatarCropDialog: окно закрывается мимо requestClose',
+    );
 
   // Файлы каркаса целиком на --lk-*: ни --tr-*, ни компонентов kit (D-09).
   for (const rel of [
@@ -420,6 +441,19 @@ function selftest() {
       '  onMount(() => setAvatarSource(avatarOf));\n',
     ],
     ['L9', 'link-ui/src/App.svelte', '!inShell || accountId === null', '!inShell'],
+    ['L9', 'link-ui/src/components/SettingsModal.svelte', '>Профиль</button', '>Фото</button'],
+    [
+      'L9',
+      'link-ui/src/components/SettingsModal.svelte',
+      "{:else if section === 'look'}",
+      '{:else}',
+    ],
+    [
+      'L9',
+      'link-ui/src/components/AvatarCropDialog.svelte',
+      'onClose={() => flow.requestClose()}',
+      'onClose={() => flow.dispose()}',
+    ],
     ['L6', 'link-ui/src/App.svelte', '<ChatView />', 'Доверять'],
     ['L2', 'crates/link-app/tauri.conf.json', '"minWidth": 720', '"minWidth": 400'],
     ['L2', 'crates/link-app/tauri.conf.json', '"visible": false', '"visible": true'],
