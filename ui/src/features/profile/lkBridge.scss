@@ -1,0 +1,51 @@
+// Мост токенов (Фаза 55.3, DSN-06, UI-SPEC §1.3): Avatar и AvatarCropper читают --lk-*, а вне
+// острова .lk-root этих токенов нет. Больше нигде в ui/ --lk-* не объявлять.
+// Полноту проверяет scripts/check-avatar-bridge.mjs.
+.lk-bridge {
+  --lk-surface: var(--tr-surface);
+  --lk-sunken: var(--tr-surface-sunken);
+  --lk-text: var(--tr-text-primary);
+  --lk-text-2: var(--tr-text-secondary);
+  --lk-bg: var(--tr-surface);
+
+  --lk-border: var(--tr-border);
+  // Не --tr-border-strong: на утопленном фоне рамка поля была бы не видна (контраст 1.3).
+  --lk-border-strong: var(--tr-text-tertiary);
+
+  --lk-accent: var(--tr-accent);
+  --lk-accent-soft: var(--tr-accent-soft);
+  --lk-accent-hover: var(--tr-accent-hover);
+  --lk-accent-text: var(--tr-accent-text);
+  --lk-on-accent: var(--tr-on-accent);
+  --lk-focus: var(--tr-accent);
+
+  --lk-danger-soft: var(--tr-danger-soft);
+  --lk-danger-text: var(--tr-danger-text);
+
+  --lk-radius-sm: var(--tr-radius-xs);
+  --lk-radius-md: var(--tr-radius-sm);
+
+  --lk-space-1: var(--tr-space-2xs);
+  --lk-space-2: var(--tr-space-xs);
+  --lk-space-3: var(--tr-space-sm);
+  --lk-space-4: var(--tr-space-md);
+  --lk-space-5: var(--tr-space-xl);
+
+  --lk-fs-caption: var(--tr-font-size-caption);
+  --lk-fs-body: var(--tr-font-size-body);
+  --lk-fs-heading: var(--tr-font-size-subtitle);
+
+  --lk-avatar-1: var(--tr-avatar-1);
+  --lk-avatar-2: var(--tr-avatar-2);
+  --lk-avatar-3: var(--tr-avatar-3);
+  --lk-avatar-4: var(--tr-avatar-4);
+  --lk-avatar-5: var(--tr-avatar-5);
+  --lk-avatar-6: var(--tr-avatar-6);
+  --lk-avatar-7: var(--tr-avatar-7);
+  --lk-avatar-8: var(--tr-avatar-8);
+  --lk-avatar-ring: var(--tr-avatar-ring);
+
+  --lk-crop-dim: var(--tr-crop-dim);
+  --lk-crop-ring: var(--tr-crop-ring);
+  --lk-crop-ring-outer: var(--tr-crop-ring-outer);
+}

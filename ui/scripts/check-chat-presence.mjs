@@ -10,7 +10,7 @@
 //        aria-hidden; маска с -webkit- вариантом;
 //   [P16] IN-06: строка беседы (сама озвучивает состояние) - announce={false}, прочие нет
 //        (AvatarButton проверяет P19);
-//   [P3] D-10: ForwardModal, все три списка MessageInfoModal и NotifyCard - presence={false};
+//   [P3] D-10: ForwardModal, все три списка MessageInfoModal, NotifyCard и UserAvatar Trackly - presence={false};
 //   [P4] фиктивный id (номер беседы или сообщения): ConversationRow, ConversationHeader и
 //        MessageGroup выключают кружок, когда id пользователя неизвестен;
 //   [P17] фото (Фаза 55.3, T-55.3-08): там, где id бывает номером беседы, сообщения или именем,
@@ -59,6 +59,7 @@ const STORE = '../../packages/chat/src/stores/presence.svelte.ts';
 const SHELL = `${CH}/ChatShell.svelte`;
 const LINK_APP = '../../link-ui/src/App.svelte';
 const SCREEN = '../src/features/chat/ChatScreen.svelte';
+const USER_AV = '../src/features/profile/UserAvatar.svelte';
 
 const STUBS = {
   '@trackly/transport/ws': `export function onWsEvent(h) { const s = globalThis.__h.ws; s.add(h); return () => s.delete(h); }
@@ -66,7 +67,7 @@ const STUBS = {
 };
 
 /** Файлы, где выключение или условие presence разрешено; во всех прочих - запрещено. */
-const GUARDED = new Set([FWD, INFO, CARD, ROW, HEAD, GRP]);
+const GUARDED = new Set([FWD, INFO, CARD, USER_AV, ROW, HEAD, GRP]);
 /** Единственные места с photo=: условие «id человека известен». */
 const PHOTO = [
   [HEAD, 'photo={conversation.peerUserId != null}'],
@@ -133,6 +134,7 @@ async function runCases(overrides) {
     [FWD, 1],
     [INFO, 3],
     [CARD, 1],
+    [USER_AV, 1],
   ]) {
     const c = calls(read(rel, overrides));
     expect('P3', c.length === count, `${path.basename(rel)}: вызовов ${c.length}, нужно ${count}`);
@@ -509,6 +511,13 @@ const MUTANTS = [
     name: 'карточка уведомления показывает кружок',
     file: CARD,
     from: 'presence={false}',
+    to: '',
+    expect: 'P3',
+  },
+  {
+    name: 'кружок вне чата',
+    file: USER_AV,
+    from: ' presence={false}',
     to: '',
     expect: 'P3',
   },

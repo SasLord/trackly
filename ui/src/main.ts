@@ -1,5 +1,6 @@
 import '@trackly/design/global.scss';
 import '@trackly/link-design/global.scss';
+import './features/profile/lkBridge.scss';
 import { mount } from 'svelte';
 import App from './App.svelte';
 import { initTheme } from '@trackly/kit/stores/theme.svelte';
@@ -10,6 +11,7 @@ import { authStore } from '$lib/stores/auth.svelte';
 import { setSoundUrls } from '@trackly/chat/soundPlayer';
 import { SOUND_URLS } from '@trackly/chat/soundAssets';
 import { installChatHost, isBackgroundChatCall } from './features/chat/chatHost';
+import { installAvatarHost } from './features/profile/avatarHost';
 import { noteServerOff, resetOnForbidden, setModToast } from '@trackly/chatmod/modeStore.svelte';
 
 // Реакции на 401/403 транспорта живут здесь (пакет transport не знает auth и тосты).
@@ -37,6 +39,7 @@ setApiHooks({
 
 // Хост чата: единственный путь пакета чата к API; после setApiHooks, до mount.
 installChatHost();
+installAvatarHost();
 
 // Тосты модерации: пакет chatmod не знает kit-тостов Trackly, показ внедряется здесь (до mount).
 setModToast(pushToast);

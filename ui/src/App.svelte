@@ -12,12 +12,17 @@
   import { authStore } from '$lib/stores/auth.svelte';
   import { startSessionAccessWatch } from '$lib/stores/sessionAccess';
   import { resetUserScoped } from '@trackly/kit/stores/userScoped.svelte';
+  import { setAvatarSource } from '@trackly/link-design/avatarSource';
+  import { avatarOf, startAvatars } from '@trackly/chat/stores/avatars.svelte';
   import { clearToasts } from '@trackly/kit/stores/toast.svelte';
   import type { UserRole } from '$lib/stores/auth.svelte';
   import type { AuthStatusDto } from './bindings';
 
   // D-Desktop-01: detect Tauri context.
   const isTauri = typeof (window as any).__TAURI_INTERNALS__ !== 'undefined';
+
+  // Фото людей на всех экранах, а не только в чате (D-16).
+  setAvatarSource(avatarOf);
 
   let appLoading = $state(true);
   let bootstrapNeeded = $state(false);
@@ -94,6 +99,12 @@
   $effect(() => {
     if (!signedIn) return;
     return untrack(() => startSessionAccessWatch());
+  });
+
+  // Фаза 55.3: версии фото и право менять своё - только для вошедшего.
+  $effect(() => {
+    if (!signedIn) return;
+    return untrack(() => startAvatars());
   });
 
   onMount(async () => {
