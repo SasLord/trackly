@@ -1,5 +1,6 @@
 // Тексты аватарок (Фаза 55.3, UI-SPEC «Copywriting Contract», D-11): одни на Trackly и Link.
-// Чистый модуль без рун.
+// Чистый модуль без рун. Подписи внутри окна кадрирования держит AvatarCropper (link-design не
+// импортирует chat), тексты уведомления о действии Администратора - policies/notifyCards.ts.
 
 const CONFIRM_DELETE = 'Удалить фото';
 const DELETE_BODY =
@@ -13,9 +14,6 @@ export const AVATAR_TEXTS = {
     uploadOther: 'Загрузить другое',
     editFrame: 'Изменить кадр',
     delete: CONFIRM_DELETE,
-    pick: 'Выбрать файл',
-    pickOther: 'Другой файл',
-    rotate: 'Повернуть',
     cancel: 'Отмена',
     retry: 'Повторить',
     close: 'Закрыть',
@@ -31,9 +29,6 @@ export const AVATAR_TEXTS = {
     policyError: 'Не удалось проверить, можно ли менять фото. Повторите.',
   },
   crop: {
-    emptyHeading: 'Перетащите фото сюда',
-    hint: 'Двигайте кружок по фото, размер меняйте за край. С клавиатуры: стрелки, + и −.',
-    preview: 'Как увидят другие',
     firstOfMany: 'Выбрано несколько файлов, взят первый.',
   },
   settings: {
@@ -43,11 +38,6 @@ export const AVATAR_TEXTS = {
     saveError: 'Не удалось сохранить настройку. Попробуйте ещё раз.',
   },
   toasts: { saved: 'Фото сохранено', deleted: 'Фото удалено' },
-  notice: {
-    title: 'Ваше фото',
-    changed: 'Администратор изменил ваше фото',
-    deleted: 'Администратор удалил ваше фото',
-  },
   viewerError: 'Не удалось загрузить фото.',
   confirmDeleteOwn: { title: 'Удалить фото?', body: DELETE_BODY, confirm: CONFIRM_DELETE },
   confirmDeleteOther: {
@@ -61,12 +51,6 @@ export const AVATAR_TEXTS = {
     confirm: 'Закрыть без сохранения',
   },
 } as const;
-
-export const pasteHint = (isMac: boolean): string =>
-  `или вставьте из буфера: ${isMac ? '⌘V' : 'Ctrl+V'}`;
-
-export const formatsText = (heic: boolean, maxMb: number): string =>
-  `${heic ? 'JPEG, PNG, WebP или HEIC' : 'JPEG, PNG или WebP'}, до ${maxMb} МБ`;
 
 export interface RejectContext {
   /** Сервер умеет HEIC: от этого зависит перечень форматов. */

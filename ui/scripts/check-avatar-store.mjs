@@ -17,11 +17,15 @@
 //   [V9] адрес содержит версию; негодная версия в адрес не попадает;
 //   [V10] rejectText: 14 кодов, вариант без HEIC, незнакомый код в текст не попадает;
 //   [V11] api: параметры загрузки, коды отказов, 401 ведёт на вход, исходник только image/jpeg.
+//   [V12] в texts.ts нет текстов без пользователей: правка такого ничего не изменила бы на экране.
 // Ограничение: это логика без DOM. Показ фото проверяется только в приложении.
 //
 // Usage: node scripts/check-avatar-store.mjs [--selftest]
 
-import { gateMain, installHarness, pkgUrl } from './_rune-harness.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import { gateMain, installHarness, PKGS, pkgUrl, SRC, UI } from './_rune-harness.mjs';
+import { stripComments } from './_strip.mjs';
 import { installFakeClock } from './_fake-clock.mjs';
 
 const TAG = '[check-avatar-store]';
@@ -54,7 +58,8 @@ async function runCases(overrides) {
   const scoped = await import(pkgUrl('kit', 'stores/userScoped.svelte.ts'));
   const s = await import(pkgUrl('chat', 'stores/avatars.svelte.ts'));
   const api = await import(pkgUrl('chat', 'avatar/api.ts'));
-  const { rejectText } = await import(pkgUrl('chat', 'avatar/texts.ts'));
+  const texts = await import(pkgUrl('chat', 'avatar/texts.ts'));
+  const { rejectText } = texts;
   const queued = (name, args) => {
     H.calls.push(name);
     H.args = args;
@@ -72,6 +77,7 @@ async function runCases(overrides) {
   });
 
   textCases(expect, rejectText);
+  unusedTextCases(expect, texts);
   await apiCases(H, same, api);
 
   const clock = installFakeClock();
@@ -353,6 +359,32 @@ function textCases(expect, rejectText) {
       );
 }
 
+/** Исходники, которые импортируют avatar/texts. */
+function textUsers() {
+  const out = [];
+  for (const root of [path.join(PKGS, 'chat/src'), SRC, path.resolve(UI, '../link-ui/src')])
+    for (const rel of fs.readdirSync(root, { recursive: true })) {
+      if (!/\.(svelte|ts)$/.test(rel)) continue;
+      const src = fs.readFileSync(path.join(root, rel), 'utf8');
+      if (/from '[^']*\/texts'/.test(src)) out.push(stripComments(src));
+    }
+  return out.join('\n');
+}
+
+function unusedTextCases(expect, texts) {
+  const users = textUsers();
+  const used = (re) => new RegExp(re).test(users);
+  for (const name of Object.keys(texts)) expect('V12', used(`\\b${name}\\b`), `не нужен ${name}`);
+  for (const [group, value] of Object.entries(texts.AVATAR_TEXTS)) {
+    // Группа целиком: `const T = AVATAR_TEXTS.settings`.
+    const whole = used(`\\.${group}\\b(?!\\.)`);
+    const keys = typeof value === 'string' ? [] : Object.keys(value);
+    expect('V12', whole || keys.length > 0, `не нужен ${group}`);
+    for (const key of keys)
+      expect('V12', whole || used(`\\.${group}\\.${key}\\b`), `не нужен ${group}.${key}`);
+  }
+}
+
 async function apiCases(H, same, api) {
   const file = new globalThis.Blob(['x']);
   const frame = { cx: 0.5, cy: 1 / 3, size: 0.8, rotation: 90 };
@@ -564,6 +596,13 @@ const MUTANTS = [
     from: "const needed = heic ? 'Нужен JPEG, PNG, WebP или HEIC.' : 'Нужен JPEG, PNG или WebP.';",
     to: "const needed = 'Нужен JPEG, PNG, WebP или HEIC.';",
     expect: 'V10',
+  },
+  {
+    name: 'копия текста окна кадрирования',
+    file: TEXTS,
+    from: "    cancel: 'Отмена',\n",
+    to: "    cancel: 'Отмена',\n    rotate: 'Повернуть',\n",
+    expect: 'V12',
   },
   {
     name: '401 не ведёт на вход',
