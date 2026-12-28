@@ -4,14 +4,14 @@ milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
 last_updated: 2026-12-28T05:53:23.786Z
-last_activity: 2026-12-28 -- фаза 55.3 закрыта: живая проверка на Windows пройдена, угроз открытых нет
+last_activity: 2026-12-28 -- фаза 55.4 исполнена, ждёт живой проверки на Windows
 progress:
   total_phases: 15
   completed_phases: 6
   total_plans: 89
-  completed_plans: 83
+  completed_plans: 89
   percent: 40
-stopped_at: Phase 55.3 complete (17/17) — ready to discuss Phase 56
+stopped_at: Phase 55.4 executed (6/6) — awaiting human UAT
 ---
 
 # Project State
@@ -26,10 +26,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 55.4
-Plan: 1 of 6
-Status: Executing
-Last activity: 2026-12-28 -- вставлена фаза 55.4
+Plan: 6 of 6
+Status: Human UAT
+Last activity: 2026-12-28 -- фаза 55.4 исполнена, ждёт живой проверки на Windows
 Progress: [████░░░░░░] 40% (веха v1.6: 6 из 15 фаз)
+
+### 55.4 decisions (2026-12-28)
+
+- Готовы 6 из 6 планов; MED-01..03 и LPL-01..03 закрываются после `55.4-HUMAN-UAT.md`.
+- Медиа принимает только чат; в переписке по заявкам (фаза 56) медиа не включено.
+- Значок Link по умолчанию: «l в облачке», «Сланец»; файлы делает `gen_app_icons`, руками не править.
 
 ### 55.3-17 decisions (2026-12-28)
 
