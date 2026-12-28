@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-27T23:58:29Z"
-last_activity: 2026-12-28 -- 55.3-07 выполнен: окно кадрирования, проба зелёная в WebView2
+last_updated: "2026-12-28T00:15:47Z"
+last_activity: 2026-12-28 -- 55.3-08 выполнен: уведомление, запрет, копия и перенос аватарок
 progress:
   total_phases: 14
   completed_phases: 5
   total_plans: 83
-  completed_plans: 73
+  completed_plans: 74
   percent: 36
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 55.3 (user-avatars) — EXECUTING
-Plan: 8 of 17
+Plan: 9 of 17
 Status: Executing Phase 55.3
-Last activity: 2026-12-28 -- 55.3-07 выполнен: окно кадрирования, проба зелёная в WebView2
+Last activity: 2026-12-28 -- 55.3-08 выполнен: уведомление, запрет, копия и перенос аватарок
 Progress: [████░░░░░░] 36% (веха v1.6: 5 из 14 фаз)
+
+### 55.3-08 decisions (2026-12-28)
+
+- `notice_take` отдаёт последнее действие Администратора один раз; маршрута и команды у него ещё нет.
+- `settings_get_avatars` и `settings_set_avatars` только для Администратора; `avatar_policy_changed` уходит при настоящем изменении.
+- `avatars` входит в копию и перенос базы при любом `attachments_path`; копия по расписанию теперь берёт `ctx.backup` и забирает вложения, чего раньше не делала.
 
 ### 55.3-07 decisions (2026-12-28)
 
