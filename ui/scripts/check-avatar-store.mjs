@@ -433,6 +433,9 @@ async function apiCases(H, same, api) {
     { rejectCode: null, version: null, rev: null },
   );
   same('V11', 'удаление: null в запросе', H.args, { userId: null });
+  const gone = { rejectCode: null, version: null, rev: 9 };
+  same('V11', 'удаление чужого фото', await ask(() => api.deleteAvatar(7), { ok: gone }), gone);
+  same('V11', 'удаление: чужой id в запросе', H.args, { userId: 7 });
   same(
     'V11',
     'кадр',
@@ -609,6 +612,13 @@ const MUTANTS = [
     file: API,
     from: 'getChatHost().onUnauthorized?.();',
     to: '',
+    expect: 'V11',
+  },
+  {
+    name: 'вместо чужого фото удаляется своё',
+    file: API,
+    from: "call('avatar_delete', { userId })",
+    to: "call('avatar_delete', { userId: null })",
     expect: 'V11',
   },
   {
