@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-28T01:53:51Z"
-last_activity: 2026-12-28 -- 55.3-11 выполнен: поток окна кадрирования и просмотр фото крупно
+last_updated: "2026-12-28T02:09:15Z"
+last_activity: 2026-12-28 -- 55.3-13 выполнен: «Профиль» Trackly, своё фото в браузере
 progress:
   total_phases: 14
   completed_phases: 5
   total_plans: 83
-  completed_plans: 78
+  completed_plans: 79
   percent: 36
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 55.3 (user-avatars) — EXECUTING
-Plan: 13 of 17
+Plan: 14 of 17
 Status: Executing Phase 55.3
-Last activity: 2026-12-28 -- 55.3-11 выполнен: поток окна кадрирования и просмотр фото крупно
+Last activity: 2026-12-28 -- 55.3-13 выполнен: «Профиль» Trackly, своё фото в браузере
 Progress: [████░░░░░░] 36% (веха v1.6: 5 из 14 фаз)
+
+### 55.3-13 decisions (2026-12-28)
+
+- Готовы планы 01-13; в волне 9 следующие 14 и 15.
+- Источник фото и стор живут в `App.svelte`; вне чата аватарка - `UserAvatar`, компоненты ДС Link - в обёртке `.lk-bridge`.
+- `Modal` из kit помечает обработанный Esc через `preventDefault`: иначе вопрос о несохранённом закрывался тем же нажатием.
 
 ### 55.3-11 decisions (2026-12-28)
 
