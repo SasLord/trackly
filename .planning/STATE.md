@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-28T02:45:16Z"
-last_activity: 2026-12-28 -- 55.3-16 выполнен: фото в уведомлениях, действие Администратора
+last_updated: "2026-12-28T04:40:21Z"
+last_activity: 2026-12-28 -- 55.3-17 выполнен: полный прогон, сборки Windows, чеклист живой проверки
 progress:
   total_phases: 14
   completed_phases: 5
   total_plans: 83
-  completed_plans: 82
+  completed_plans: 83
   percent: 36
 ---
 
@@ -24,11 +24,17 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 
 ## Current Position
 
-Phase: 55.3 (user-avatars) — EXECUTING
+Phase: 55.3 (user-avatars) — планы 17 из 17 выполнены, ждёт верификации и живой проверки
 Plan: 17 of 17
-Status: Executing Phase 55.3
-Last activity: 2026-12-28 -- 55.3-16 выполнен: фото в уведомлениях, действие Администратора
+Status: Phase 55.3 ready for verification
+Last activity: 2026-12-28 -- 55.3-17 выполнен: полный прогон, сборки Windows, чеклист живой проверки
 Progress: [████░░░░░░] 36% (веха v1.6: 5 из 14 фаз)
+
+### 55.3-17 decisions (2026-12-28)
+
+- Готовы все 17 планов; AVA-01..03 остаются Pending до верификации. Живая проверка: `55.3-HUMAN-UAT.md`, 24 пункта pending.
+- Сборки из `ac999d08`: Trackly 1.6.0-phase55.3 (черновик), Link 0.0.20 (артефакт); номер 0.0.19 занят прежним коммитом.
+- Ждут решения пользователя: B-CR-01 (копия по расписанию не запускается) и B-WR-02 (удалённое фото в старом каталоге и копиях).
 
 ### 55.3-16 decisions (2026-12-28)
 
