@@ -6,8 +6,8 @@
 //! camelCase, поэтому команда `fn x(state, req: Dto)` ждёт ключ `req`, которого клиент
 //! не шлёт, и на десктопе всегда отвечает ошибкой. Тесты `build_*` этого не видят.
 //!
-//! Правило: имена параметров команды (кроме `state`, `app`, `window`) совпадают с
-//! полями DTO, которое принимает через `Json(..)` обработчик маршрута
+//! Правило: имена параметров команды (кроме подставляемых Tauri `State`, `AppHandle`,
+//! `Window`) совпадают с полями DTO, которое принимает через `Json(..)` обработчик маршрута
 //! `/api/v1/<имя команды>`. Поле, которое клиент вправе не прислать (`Option` или
 //! `#[serde(default)]`), в команде обязано быть `Option`: иначе Tauri откажет при
 //! отсутствии ключа. Каждая команда регистрируется в `specta_export.rs` ровно раз.
@@ -29,8 +29,6 @@ use entities_support::scan::{prepare, Prepared};
 /// Файлы команд под гейтом, путь относительно `src/`.
 const FILES: &[&str] = &["tauri_cmds/chat_moderation.rs"];
 
-/// Параметры, которые подставляет Tauri, а не клиент.
-const INJECTED: &[&str] = &["state", "app", "window"];
 /// Имена параметра-обёртки: клиент такого ключа не шлёт.
 const WRAPPERS: &[&str] = &["req", "payload", "input", "dto"];
 
@@ -153,6 +151,12 @@ fn to_camel(name: &str) -> String {
     out
 }
 
+/// Параметр подставляет Tauri, а не клиент (`state`, `app`, `window`). Решает тип, а не
+/// имя: у `chatmod_rooms_list` есть ключ клиента `state`.
+fn is_injected(ty: &str) -> bool {
+    re(r"^(?:tauri::)?(?:State\s*<|AppHandle\b|(?:Webview)?Window\b)").is_match(ty)
+}
+
 fn is_option(ty: &str) -> bool {
     re(r"^(?:(?:std|core)::option::)?Option\s*<").is_match(ty)
 }
@@ -230,10 +234,7 @@ fn check(cmds: &str, http: &[Prepared], dto: &[Prepared]) -> (usize, Vec<String>
         if attr.contains("rename_all") {
             fail("rename_all у команды: клиент шлёт camelCase".into());
         }
-        let args: Vec<&Param> = params
-            .iter()
-            .filter(|p| !INJECTED.contains(&p.name.as_str()))
-            .collect();
+        let args: Vec<&Param> = params.iter().filter(|p| !is_injected(&p.ty)).collect();
         if let Some(w) = args.iter().find(|p| WRAPPERS.contains(&p.name.as_str())) {
             fail(format!(
                 "принимает `{}: {}` вместо плоских ключей",
@@ -385,6 +386,7 @@ mod mutants {
             pub shelf_id: Option<i64>,
             #[serde(default)]
             pub tags: Vec<String>,
+            pub state: Option<String>,
         }
     "#;
     const GOOD: &str = r#"
@@ -394,10 +396,11 @@ mod mutants {
         #[tauri::command]
         #[specta::specta]
         pub async fn box_save(
-            state: tauri::State<'_, AppCtx>,
+            ctx: tauri::State<'_, AppCtx>,
             box_id: i32,
             shelf_id: Option<i32>,
             tags: Option<Vec<String>>,
+            state: Option<String>,
         ) -> Result<Out, E> { todo!() }
     "#;
 
@@ -426,7 +429,7 @@ mod mutants {
     fn wrapper_argument_is_caught() {
         for name in WRAPPERS {
             mutant(
-                "box_id: i32,\n            shelf_id: Option<i32>,\n            tags: Option<Vec<String>>,",
+                "box_id: i32,\n            shelf_id: Option<i32>,\n            tags: Option<Vec<String>>,\n            state: Option<String>,",
                 &format!("{name}: SaveDto,"),
                 &[&format!("принимает `{name}: SaveDto`")],
             );
@@ -445,6 +448,16 @@ mod mutants {
     #[test]
     fn missing_field_is_caught() {
         mutant("box_id: i32,", "", &["нет аргумента `boxId`"]);
+    }
+
+    /// Ключ клиента `state` не путается с `tauri::State`.
+    #[test]
+    fn missing_state_key_is_caught() {
+        mutant(
+            "            state: Option<String>,\n",
+            "",
+            &["нет аргумента `state`"],
+        );
     }
 
     #[test]

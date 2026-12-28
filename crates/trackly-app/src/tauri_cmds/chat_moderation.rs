@@ -212,7 +212,8 @@ pub async fn build_chatmod_room_unarchive(
 }
 
 // ---------------------------------------------------------------------------
-// Команды Tauri: identity десктопа + ключ ModKey::Desktop.
+// Команды Tauri: identity десктопа + ключ ModKey::Desktop. Аргументы плоские: клиент
+// шлёт поля DTO отдельными ключами (гейт `tauri_flat_args_gate`).
 // ---------------------------------------------------------------------------
 
 #[tauri::command]
@@ -226,9 +227,10 @@ pub async fn chatmod_mode_get(state: tauri::State<'_, AppCtx>) -> Result<ModeSta
 #[specta::specta]
 pub async fn chatmod_mode_set(
     state: tauri::State<'_, AppCtx>,
-    req: ModeSetRequestDto,
+    enabled: bool,
 ) -> Result<ModeStateDto, AppError> {
     let caller = resolve_tauri_identity(state.inner()).await?;
+    let req = ModeSetRequestDto { enabled };
     build_chatmod_mode_set(state.inner(), &caller, ModKey::Desktop, req).await
 }
 
@@ -236,9 +238,20 @@ pub async fn chatmod_mode_set(
 #[specta::specta]
 pub async fn chatmod_log_list(
     state: tauri::State<'_, AppCtx>,
-    req: ModLogListRequestDto,
+    action_group: Option<String>,
+    actor_user_id: Option<i32>,
+    conversation_query: Option<String>,
+    before_id: Option<i32>,
+    limit: Option<i32>,
 ) -> Result<ModLogListResponseDto, AppError> {
     let caller = resolve_tauri_identity(state.inner()).await?;
+    let req = ModLogListRequestDto {
+        action_group,
+        actor_user_id: actor_user_id.map(i64::from),
+        conversation_query,
+        before_id: before_id.map(i64::from),
+        limit: limit.map(i64::from),
+    };
     build_chatmod_log_list(state.inner(), &caller, req).await
 }
 
@@ -246,9 +259,14 @@ pub async fn chatmod_log_list(
 #[specta::specta]
 pub async fn chatmod_message_purge(
     state: tauri::State<'_, AppCtx>,
-    req: MessageRefDto,
+    conversation_id: i32,
+    message_id: i32,
 ) -> Result<ModActionResponseDto, AppError> {
     let caller = resolve_tauri_identity(state.inner()).await?;
+    let req = MessageRefDto {
+        conversation_id: i64::from(conversation_id),
+        message_id: i64::from(message_id),
+    };
     build_chatmod_message_purge(state.inner(), &caller, ModKey::Desktop, req).await
 }
 
@@ -256,9 +274,14 @@ pub async fn chatmod_message_purge(
 #[specta::specta]
 pub async fn chatmod_message_delete(
     state: tauri::State<'_, AppCtx>,
-    req: MessageRefDto,
+    conversation_id: i32,
+    message_id: i32,
 ) -> Result<ModActionResponseDto, AppError> {
     let caller = resolve_tauri_identity(state.inner()).await?;
+    let req = MessageRefDto {
+        conversation_id: i64::from(conversation_id),
+        message_id: i64::from(message_id),
+    };
     build_chatmod_message_delete(state.inner(), &caller, ModKey::Desktop, req).await
 }
 
@@ -266,9 +289,16 @@ pub async fn chatmod_message_delete(
 #[specta::specta]
 pub async fn chatmod_deleted_list(
     state: tauri::State<'_, AppCtx>,
-    req: DeletedListRequestDto,
+    query: Option<String>,
+    before_id: Option<i32>,
+    limit: Option<i32>,
 ) -> Result<DeletedListResponseDto, AppError> {
     let caller = resolve_tauri_identity(state.inner()).await?;
+    let req = DeletedListRequestDto {
+        query,
+        before_id: before_id.map(i64::from),
+        limit: limit.map(i64::from),
+    };
     build_chatmod_deleted_list(state.inner(), &caller, req).await
 }
 
@@ -276,9 +306,14 @@ pub async fn chatmod_deleted_list(
 #[specta::specta]
 pub async fn chatmod_deleted_show(
     state: tauri::State<'_, AppCtx>,
-    req: MessageRefDto,
+    conversation_id: i32,
+    message_id: i32,
 ) -> Result<DeletedShowResponseDto, AppError> {
     let caller = resolve_tauri_identity(state.inner()).await?;
+    let req = MessageRefDto {
+        conversation_id: i64::from(conversation_id),
+        message_id: i64::from(message_id),
+    };
     build_chatmod_deleted_show(state.inner(), &caller, ModKey::Desktop, req).await
 }
 
@@ -286,9 +321,16 @@ pub async fn chatmod_deleted_show(
 #[specta::specta]
 pub async fn chatmod_conversations_list(
     state: tauri::State<'_, AppCtx>,
-    req: ModConversationsListRequestDto,
+    query: Option<String>,
+    offset: Option<i32>,
+    limit: Option<i32>,
 ) -> Result<ModConversationsListResponseDto, AppError> {
     let caller = resolve_tauri_identity(state.inner()).await?;
+    let req = ModConversationsListRequestDto {
+        query,
+        offset: offset.map(i64::from),
+        limit: limit.map(i64::from),
+    };
     build_chatmod_conversations_list(state.inner(), &caller, ModKey::Desktop, req).await
 }
 
@@ -296,9 +338,12 @@ pub async fn chatmod_conversations_list(
 #[specta::specta]
 pub async fn chatmod_conversation_open(
     state: tauri::State<'_, AppCtx>,
-    req: ModConversationOpenRequestDto,
+    conversation_id: i32,
 ) -> Result<ModConversationOpenResponseDto, AppError> {
     let caller = resolve_tauri_identity(state.inner()).await?;
+    let req = ModConversationOpenRequestDto {
+        conversation_id: i64::from(conversation_id),
+    };
     build_chatmod_conversation_open(state.inner(), &caller, ModKey::Desktop, req).await
 }
 
@@ -306,9 +351,16 @@ pub async fn chatmod_conversation_open(
 #[specta::specta]
 pub async fn chatmod_history(
     state: tauri::State<'_, AppCtx>,
-    req: ModHistoryRequestDto,
+    conversation_id: i32,
+    before_seq: Option<i32>,
+    limit: Option<i32>,
 ) -> Result<ModHistoryResponseDto, AppError> {
     let caller = resolve_tauri_identity(state.inner()).await?;
+    let req = ModHistoryRequestDto {
+        conversation_id: i64::from(conversation_id),
+        before_seq: before_seq.map(i64::from),
+        limit: limit.map(i64::from),
+    };
     build_chatmod_history(state.inner(), &caller, ModKey::Desktop, req).await
 }
 
@@ -316,9 +368,14 @@ pub async fn chatmod_history(
 #[specta::specta]
 pub async fn chatmod_message_info(
     state: tauri::State<'_, AppCtx>,
-    req: MessageRefDto,
+    conversation_id: i32,
+    message_id: i32,
 ) -> Result<ModMessageInfoResponseDto, AppError> {
     let caller = resolve_tauri_identity(state.inner()).await?;
+    let req = MessageRefDto {
+        conversation_id: i64::from(conversation_id),
+        message_id: i64::from(message_id),
+    };
     build_chatmod_message_info(state.inner(), &caller, ModKey::Desktop, req).await
 }
 
@@ -326,9 +383,14 @@ pub async fn chatmod_message_info(
 #[specta::specta]
 pub async fn chatmod_revisions(
     state: tauri::State<'_, AppCtx>,
-    req: MessageRefDto,
+    conversation_id: i32,
+    message_id: i32,
 ) -> Result<ModRevisionsResponseDto, AppError> {
     let caller = resolve_tauri_identity(state.inner()).await?;
+    let req = MessageRefDto {
+        conversation_id: i64::from(conversation_id),
+        message_id: i64::from(message_id),
+    };
     build_chatmod_revisions(state.inner(), &caller, ModKey::Desktop, req).await
 }
 
@@ -336,29 +398,47 @@ pub async fn chatmod_revisions(
 #[specta::specta]
 pub async fn chatmod_file_download_log(
     state: tauri::State<'_, AppCtx>,
-    req: FileDownloadLogRequestDto,
+    attachment_id: i32,
 ) -> Result<ModActionResponseDto, AppError> {
     let caller = resolve_tauri_identity(state.inner()).await?;
+    let req = FileDownloadLogRequestDto {
+        attachment_id: i64::from(attachment_id),
+    };
     build_chatmod_file_download_log(state.inner(), &caller, ModKey::Desktop, req).await
 }
 
+// `state` здесь - ключ клиента (фильтр «Состояние»), поэтому контекст назван `ctx`.
 #[tauri::command]
 #[specta::specta]
 pub async fn chatmod_rooms_list(
-    state: tauri::State<'_, AppCtx>,
-    req: ModRoomsListRequestDto,
+    ctx: tauri::State<'_, AppCtx>,
+    query: Option<String>,
+    state: Option<String>,
+    offset: Option<i32>,
+    limit: Option<i32>,
 ) -> Result<ModRoomsListResponseDto, AppError> {
-    let caller = resolve_tauri_identity(state.inner()).await?;
-    build_chatmod_rooms_list(state.inner(), &caller, req).await
+    let caller = resolve_tauri_identity(ctx.inner()).await?;
+    let req = ModRoomsListRequestDto {
+        query,
+        state,
+        offset: offset.map(i64::from),
+        limit: limit.map(i64::from),
+    };
+    build_chatmod_rooms_list(ctx.inner(), &caller, req).await
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn chatmod_people_search(
     state: tauri::State<'_, AppCtx>,
-    req: ModPeopleSearchRequestDto,
+    conversation_id: i32,
+    query: String,
 ) -> Result<ModPeopleSearchResponseDto, AppError> {
     let caller = resolve_tauri_identity(state.inner()).await?;
+    let req = ModPeopleSearchRequestDto {
+        conversation_id: i64::from(conversation_id),
+        query,
+    };
     build_chatmod_people_search(state.inner(), &caller, req).await
 }
 
@@ -366,9 +446,14 @@ pub async fn chatmod_people_search(
 #[specta::specta]
 pub async fn chatmod_author_assign(
     state: tauri::State<'_, AppCtx>,
-    req: ModAuthorAssignRequestDto,
+    conversation_id: i32,
+    author_user_id: i32,
 ) -> Result<ModActionResponseDto, AppError> {
     let caller = resolve_tauri_identity(state.inner()).await?;
+    let req = ModAuthorAssignRequestDto {
+        conversation_id: i64::from(conversation_id),
+        author_user_id: i64::from(author_user_id),
+    };
     build_chatmod_author_assign(state.inner(), &caller, ModKey::Desktop, req).await
 }
 
@@ -376,9 +461,12 @@ pub async fn chatmod_author_assign(
 #[specta::specta]
 pub async fn chatmod_room_archive(
     state: tauri::State<'_, AppCtx>,
-    req: ModRoomArchiveRequestDto,
+    conversation_id: i32,
 ) -> Result<ModActionResponseDto, AppError> {
     let caller = resolve_tauri_identity(state.inner()).await?;
+    let req = ModRoomArchiveRequestDto {
+        conversation_id: i64::from(conversation_id),
+    };
     build_chatmod_room_archive(state.inner(), &caller, ModKey::Desktop, req).await
 }
 
@@ -386,9 +474,14 @@ pub async fn chatmod_room_archive(
 #[specta::specta]
 pub async fn chatmod_room_unarchive(
     state: tauri::State<'_, AppCtx>,
-    req: ModRoomUnarchiveRequestDto,
+    conversation_id: i32,
+    author_user_id: Option<i32>,
 ) -> Result<ModActionResponseDto, AppError> {
     let caller = resolve_tauri_identity(state.inner()).await?;
+    let req = ModRoomUnarchiveRequestDto {
+        conversation_id: i64::from(conversation_id),
+        author_user_id: author_user_id.map(i64::from),
+    };
     build_chatmod_room_unarchive(state.inner(), &caller, ModKey::Desktop, req).await
 }
 
@@ -396,8 +489,11 @@ pub async fn chatmod_room_unarchive(
 #[specta::specta]
 pub async fn chatmod_room_open_to_all(
     state: tauri::State<'_, AppCtx>,
-    req: ModRoomOpenToAllRequestDto,
+    conversation_id: i32,
 ) -> Result<ModActionResponseDto, AppError> {
     let caller = resolve_tauri_identity(state.inner()).await?;
+    let req = ModRoomOpenToAllRequestDto {
+        conversation_id: i64::from(conversation_id),
+    };
     build_chatmod_room_open_to_all(state.inner(), &caller, ModKey::Desktop, req).await
 }
