@@ -10,6 +10,7 @@ use trackly_app::context::AppCtx;
 use trackly_app::dto::auth::{UserNew, UserPatch};
 use trackly_app::services::avatar_media::CropParams;
 use trackly_app::services::avatar_store::AvatarKind;
+use trackly_app::services::supervisor::run_supervisor;
 use trackly_core::auth::{Identity, Role};
 use trackly_core::error::AppError;
 
@@ -505,6 +506,33 @@ async fn startup_sweeps_old_orphans_and_keeps_live_photos() {
     // Повторная уборка живое фото тоже не трогает.
     assert_eq!(ctx.avatars.sweep_orphans().await.unwrap(), 0);
     assert_eq!(fx::files(&ctx), expected);
+}
+
+/// Фото, которое не удалось стереть, убирает работающий планировщик, без перезапуска.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn supervisor_sweeps_leftovers_and_spares_live_and_fresh_files() {
+    let (ctx, _dir, _, who) = env().await;
+    let (live, _) = put(&ctx, &who, None).await;
+    let store = ctx.avatars.store().clone();
+    let (old, young) = ("a".repeat(32), "b".repeat(32));
+    store.write(&old, b"1", b"2", b"3").unwrap();
+    // Уборка при старте за это время прошла: свежие файлы она пропустила.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    age_files(&ctx, Duration::from_secs(2 * 3600));
+    store.write(&young, b"1", b"2", b"3").unwrap();
+
+    let supervisor = tokio::spawn(run_supervisor(ctx.clone()));
+    let mut expected = [fx::files_of(&live), fx::files_of(&young)].concat();
+    expected.sort();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while fx::files(&ctx) != expected {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("после уборки: {:?}", fx::files(&ctx)));
+    ctx.shutdown.cancel();
+    let _ = supervisor.await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

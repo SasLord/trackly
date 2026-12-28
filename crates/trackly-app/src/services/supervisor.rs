@@ -33,7 +33,24 @@ const WEEKLY_SECS: i64 = 604_800;
 /// 30 дней в секундах — возраст лог-файлов для удаления.
 const LOG_RETENTION_SECS: u64 = 30 * 24 * 3600;
 
+/// Уборка фото, которые не удалось стереть сразу: на первом тике и раз в час.
+const AVATAR_SWEEP_TICKS: u64 = 60;
+
+fn avatar_sweep_due(tick: u64) -> bool {
+    tick.is_multiple_of(AVATAR_SWEEP_TICKS)
+}
+
+/// Идущим загрузкам не мешает: файлы моложе часа уборка не трогает.
+async fn sweep_avatars(ctx: &AppCtx) {
+    match ctx.avatars.sweep_orphans().await {
+        Ok(0) => {}
+        Ok(n) => tracing::info!(removed = n, "avatars: убраны лишние файлы"),
+        Err(e) => tracing::warn!("avatars sweep failed: {e}"),
+    }
+}
+
 pub async fn run_supervisor(ctx: AppCtx) {
+    let mut ticks: u64 = 0;
     let mut interval = tokio::time::interval(TICK_INTERVAL);
     // Первый тик срабатывает немедленно (catch-up семантика D-17)
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -47,6 +64,10 @@ pub async fn run_supervisor(ctx: AppCtx) {
                 if let Err(e) = ctx.chatmod.sweep(now).await {
                     tracing::warn!("chatmod: sweep не выполнен: {e}");
                 }
+                if avatar_sweep_due(ticks) {
+                    sweep_avatars(&ctx).await;
+                }
+                ticks += 1;
             }
             _ = ctx.shutdown.cancelled() => {
                 tracing::info!("Supervisor: shutdown signal received — exiting");
@@ -353,4 +374,16 @@ pub async fn seed_supervisor_tasks(
             Ok(())
         })
         .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn avatar_sweep_runs_at_start_and_every_hour() {
+        let due: Vec<u64> = (0..=120).filter(|t| avatar_sweep_due(*t)).collect();
+        assert_eq!(due, [0, 60, 120]);
+        assert_eq!(TICK_INTERVAL.as_secs() * AVATAR_SWEEP_TICKS, 3600);
+    }
 }

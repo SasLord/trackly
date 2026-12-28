@@ -192,6 +192,27 @@ fn sweep_and_mirror_skip_symlinks() {
     assert!(outside.is_file());
 }
 
+/// Удаление ждёт, пока файл отпустят (на Windows его держит антивирус). Здесь
+/// отказ в доступе даёт каталог без права записи.
+#[cfg(unix)]
+#[test]
+fn remove_waits_out_a_short_denial() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_d, s) = store();
+    put(&s, K1);
+    let mode = |m| fs::set_permissions(s.root(), fs::Permissions::from_mode(m)).unwrap();
+    mode(0o555);
+    let result = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(Duration::from_millis(80));
+            mode(0o755);
+        });
+        s.remove(K1)
+    });
+    result.unwrap();
+    assert!(names(s.root()).is_empty());
+}
+
 #[test]
 fn mirror_copies_missing_and_erases_removed_photos() {
     let (d, s) = store();

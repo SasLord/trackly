@@ -97,6 +97,33 @@ fn list_own(dir: &Path) -> io::Result<Vec<(String, fs::Metadata)>> {
     Ok(out)
 }
 
+/// Сколько раз повторить операцию над занятым файлом; паузы 50, 100 и 150 мс.
+const HELD_RETRIES: u64 = 3;
+
+/// На Windows файл может держать антивирус: переименование тогда даёт отказ в
+/// доступе, удаление — ещё и `ERROR_SHARING_VIOLATION` (32).
+fn held(e: &io::Error) -> bool {
+    e.kind() == io::ErrorKind::PermissionDenied || (cfg!(windows) && e.raw_os_error() == Some(32))
+}
+
+fn held_pause(attempt: u64) {
+    thread::sleep(Duration::from_millis(50 * attempt));
+}
+
+/// `remove_if_present` с повтором для занятого файла.
+fn remove_patiently(path: &Path) -> io::Result<bool> {
+    let mut attempt = 0;
+    loop {
+        match remove_if_present(path) {
+            Err(e) if held(&e) && attempt < HELD_RETRIES => {
+                attempt += 1;
+                held_pause(attempt);
+            }
+            result => return result,
+        }
+    }
+}
+
 /// `Ok(false)` — файла уже не было.
 fn remove_if_present(path: &Path) -> io::Result<bool> {
     match fs::remove_file(path) {
@@ -115,10 +142,10 @@ fn create_temp(dir: &Path, name: &str) -> io::Result<NamedTempFile> {
         .tempfile_in(dir)
 }
 
-/// Переименование с повтором: на Windows файл может держать антивирус.
+/// Переименование с повтором для занятого файла.
 /// `overwrite == false` — готовый файл с этим именем считается ошибкой.
 fn persist(mut temp: NamedTempFile, dest: &Path, overwrite: bool) -> io::Result<()> {
-    let mut attempt = 0u64;
+    let mut attempt = 0;
     loop {
         let result = if overwrite {
             temp.persist(dest)
@@ -127,10 +154,10 @@ fn persist(mut temp: NamedTempFile, dest: &Path, overwrite: bool) -> io::Result<
         };
         match result {
             Ok(_) => return Ok(()),
-            Err(e) if e.error.kind() == io::ErrorKind::PermissionDenied && attempt < 3 => {
+            Err(e) if held(&e.error) && attempt < HELD_RETRIES => {
                 attempt += 1;
                 temp = e.file;
-                thread::sleep(Duration::from_millis(50 * attempt));
+                held_pause(attempt);
             }
             Err(e) => return Err(e.error),
         }
@@ -205,7 +232,7 @@ impl AvatarStore {
         })();
         result.map_err(|e| {
             for p in &created {
-                if let Err(re) = remove_if_present(p) {
+                if let Err(re) = remove_patiently(p) {
                     tracing::warn!(error = %re, "не удалось убрать файл незавершённой аватарки");
                 }
             }
@@ -224,7 +251,7 @@ impl AvatarStore {
         }
         let mut first_err = None;
         for kind in AvatarKind::ALL {
-            if let Err(e) = remove_if_present(&self.root.join(kind.file_name(key))) {
+            if let Err(e) = remove_patiently(&self.root.join(kind.file_name(key))) {
                 first_err.get_or_insert(e);
             }
         }

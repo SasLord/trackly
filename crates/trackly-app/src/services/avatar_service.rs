@@ -589,7 +589,7 @@ impl AvatarService {
         }
     }
 
-    /// Уборка при старте: файлы без строки в БД старше [`SWEEP_AGE`]. Если ключи
+    /// Уборка при старте и раз в час: файлы без строки в БД старше [`SWEEP_AGE`]. Если ключи
     /// живых фото не прочитались, не удаляется ничего. Строки без файлов остаются.
     pub async fn sweep_orphans(&self) -> Result<usize, AppError> {
         let repo = self.repo.clone();
@@ -607,7 +607,7 @@ impl AvatarService {
         .map_err(internal)?
     }
 
-    /// Стирает файлы фото. Неудачу добирает уборка сирот при старте.
+    /// Стирает файлы фото. Неудачу добирает уборка сирот.
     async fn erase_files(&self, key: String) {
         let store = self.store.clone();
         match tokio::task::spawn_blocking(move || store.remove(&key)).await {
