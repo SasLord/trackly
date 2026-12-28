@@ -37,21 +37,25 @@ created: 2026-12-28
 | 01/1-2 | RCH-06 | команды `chatmod_*` принимают плоские аргументы | gate | `--test app_gates -- tauri_flat_args_gate::` | новый | ⬜ pending |
 | 02/1 | RCH-03 | V080, `user_version`, повторный запуск | integration | `--test infra_tests -- request_chat_migration:: migration_idempotency::` | новый | ⬜ pending |
 | 02/2, 09/1 | RCH-05 | курсор событий, таблица «другой стороны» | integration | `--test infra_tests -- request_chat_repo::` | новый | ⬜ pending |
-| 03/1-3, 04/1-2 | RCH-03 | перенос, инварианты, откат при порче, `chat_*` без изменений, 20k (D-32) | integration | `--test infra_tests -- request_chat_backfill:: request_chat_backfill_verify::` | новый | ⬜ pending |
+| 03/1-3, 04/1-2 | RCH-03 | перенос, инварианты, откат при порче, `chat_*` без изменений, 20k; разделённое сообщение - одно непрочитанное (D-32) | integration | `--test infra_tests -- request_chat_backfill:: request_chat_backfill_verify::` | новый | ⬜ pending |
 | 30/2 | RCH-03 | сбой переноса: приложение работает, `not_migrated`, следующий запуск переносит | integration | `--test app_chat -- request_chat_migration_state::` | новый | ⬜ pending |
 | 31/2 | RCH-03 | в `chat_*` пишут только два места (D-31, D-33) | gate | `--test app_gates -- legacy_chat_write_gate::` | новый | ⬜ pending |
 | 05/2, 10/2 | RCH-01 | отправка, ответ, реакция, правка, удаление, @ | integration | `--test app_chat -- request_chat_ops::` | новый | ⬜ pending |
-| 08/3 | RCH-01 | открытие, события, непрочитанное, люди, `not_migrated` | integration | `--test app_chat -- request_chat_open::` | новый | ⬜ pending |
+| 08/2, 38/1 | RCH-01 | открытие, события, непрочитанное, люди, `not_migrated` | integration | `--test app_chat -- request_chat_open::` | новый | ⬜ pending |
 | 12/2 | RCH-01 | операции от системного «Администратора» | integration | `--test app_chat -- request_chat_desktop::` | новый | ⬜ pending |
-| 08/3, 12/1, 30/1 | RCH-01 | каждая команда имеет маршрут | gate | `--test app_gates -- http_route_parity::` | есть, изменить | ⬜ pending |
+| 38/1, 12/1, 16/1, 39/1, 30/1 | RCH-01 | каждая команда имеет маршрут | gate | `--test app_gates -- http_route_parity::` | есть, изменить | ⬜ pending |
 | 10/2 | RCH-04 | перенесённое правит только автор; NULL-автора никто | integration | `--test app_chat -- request_chat_ops::migrated_` | новый | ⬜ pending |
+| 21/1 | RCH-05 | ✓✓ и право закрепа для вида request | node gate | `node ui/scripts/check-chat-kinds.mjs --selftest`; `node ui/scripts/check-chat-pin.mjs --selftest`; `node ui/scripts/check-chat-feed.mjs --selftest` | есть, расширить | ⬜ pending |
+| 38/2, 16/1, 39/2 | RCH-01, RCH-06, RCH-12 | матрица ролей; Link операций заявок не видит | integration | `--test app_auth -- role_endpoint_matrix::request_chat role_endpoint_matrix::chatmod`; `-p link-app api_proxy` | есть, расширить | ⬜ pending |
+| 05/1, 17/1 | RCH-06 | вид request: не в списке бесед, открывается по id, есть в «Удалённых» | integration | `--test infra_tests -- im_access::` | есть, изменить | ⬜ pending |
+| 02-18, 38, 39 (последняя задача) | все | реестры писателей, публикаций, проверок доступа и маршрутов | gate | `--test app_gates -- im_changed_gate:: entities_changed_gate:: im_caller_active_gate:: im_disable_paths_gate:: im_access_gate:: suite_wiring:: tx_atomicity_gate:: attachments_changed_gate:: chat_audit_signal_inventory:: request_access_signal_gate::` | есть, расширить | ⬜ pending |
 | 09/2 | RCH-05 | участвующие, «время неизвестно», системный | integration | `--test app_chat -- request_chat_reads::` | новый | ⬜ pending |
-| 17/3 | RCH-06 | список, открытие, удалённая заявка, журнал, Link без списка | integration | `--test app_server -- chatmod_requests::` | новый | ⬜ pending |
+| 17/2, 39/2 | RCH-06 | список, открытие, удалённая заявка, журнал, Link без списка | integration | `--test app_server -- chatmod_requests::` | новый | ⬜ pending |
 | 18/2 | RCH-06 | после стирания текста нет ни в одной таблице (D-31) | integration | `--test app_server -- chatmod_requests_purge::` | новый | ⬜ pending |
 | 33/1-2, 34/2 | RCH-06 | экраны расследования, удалённых и журнала | node gate | `node ui/scripts/check-chat-moderation.mjs --selftest`; `node link-ui/scripts/check-link-moderation.mjs --selftest` | есть, расширить | ⬜ pending |
 | 20/3 | RCH-08 | выбор события, `custom:complete`, цвета и уровни, полнота кодов | node gate | `node ui/scripts/check-request-statebar.mjs --selftest` | новый | ⬜ pending |
 | 13/3 | RCH-09 | видео в черновик, Range 206 на двух транспортах | integration | `--test app_chat -- request_chat_media::` | новый | ⬜ pending |
-| 13/2 | RCH-01 | файл сообщения и «Вложения» (D-18, D-19) | integration | `--test app_chat -- request_chat_files::` | новый | ⬜ pending |
+| 13/2 | RCH-01 | файл сообщения и «Вложения» (D-18, D-19); после удаления сообщения второй файл остаётся | integration | `--test app_chat -- request_chat_files::` | новый | ⬜ pending |
 | 05/2 | RCH-10 | закреп: Manager да, сотрудник 403, закрытая 403 | integration | `--test app_chat -- request_chat_ops::pin_` | новый | ⬜ pending |
 | 05/2 | RCH-11 | из заявки можно, в заявку нельзя | integration | `--test app_server -- im_forward::` | есть, расширить | ⬜ pending |
 | 16/2 | RCH-12 | только доступные, без удалённых и `ad_register`; `im_search` прежний | integration | `--test app_server -- request_chat_search:: im_search::` | новый | ⬜ pending |
@@ -60,8 +64,8 @@ created: 2026-12-28
 | 14/2 | RCH-13 | черновики стёрты всеми путями закрытия; гейт записи статуса | integration, gate | `--test app_chat -- request_chat_lifecycle::`; `--test app_gates -- request_status_write_gate::` | новый | ⬜ pending |
 | 25/2 | RCH-13 | переход А, Б, А; черновик с другого ПК | node gate | `node ui/scripts/check-chat-drafts.mjs --selftest` | есть, расширить | ⬜ pending |
 | 07/3 | все | видимость по ролям; `ImHub` по заявке молчит | integration, gate | `--test app_chat -- request_chat_ws::`; `--test app_gates -- im_changed_gate::` | новый | ⬜ pending |
-| 15/1-2 | RCH-01, RCH-03 | объединение, в том числе до переноса (D-33) | integration | `--test infra_tests -- request_chat_merge::`; `--test app_repairs -- repair_chat_merge::` | есть, переписать | ⬜ pending |
-| 21/2 | RCH-01 | список «Чат» не загрязняется | node gate | `node ui/scripts/check-chat-open-context.mjs --selftest` | новый | ⬜ pending |
+| 15/1-2 | RCH-01, RCH-03 | объединение, в том числе до переноса (D-33); ревизии длинного источника целы | integration | `--test infra_tests -- request_chat_merge::`; `--test app_repairs -- repair_chat_merge::` | есть, переписать | ⬜ pending |
+| 21/2, 40/2 | RCH-01 | список «Чат» не загрязняется | node gate | `node ui/scripts/check-chat-open-context.mjs --selftest` | новый | ⬜ pending |
 | 22/1 | RCH-08 | слияние событий с окном ленты | node gate | `node ui/scripts/check-thread-events.mjs --selftest` | новый | ⬜ pending |
 | 22/2, 28/2 | RCH-05 | прочтение по видимости, счётчик убывает | node gate | `node ui/scripts/check-chat-read-policy.mjs --selftest`; `node ui/scripts/check-unread-store-behavior.mjs --selftest` | есть, расширить | ⬜ pending |
 | 23/1 | RCH-01 | список @: группы, предел, нет «@все» | node gate | `node ui/scripts/check-chat-mention-people.mjs --selftest` | новый | ⬜ pending |
@@ -69,6 +73,8 @@ created: 2026-12-28
 | 25/1 | RCH-01 | порядок открытия и закрытия ветки | node gate | `node ui/scripts/check-thread-session.mjs --selftest` | новый | ⬜ pending |
 | 26/1 | RCH-01 | `WsEvent` -> кадр чата | node gate | `node ui/scripts/check-request-chat-frames.mjs --selftest` | новый | ⬜ pending |
 | 27/2 | RCH-01 | поводы, тексты и снятие уведомлений | node gate | `node ui/scripts/check-request-notify.mjs --selftest` | новый | ⬜ pending |
+
+Фильтр `cargo test`, под который не попал ни один тест, завершается с кодом 0: строка считается зелёной, только если в выводе есть `test <фильтр>… ok`.
 
 ## Wave 0 Requirements
 

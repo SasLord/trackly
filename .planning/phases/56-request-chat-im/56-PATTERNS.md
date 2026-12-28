@@ -117,8 +117,9 @@ pub struct ImMessageNew<'a> {
 `create_request_conversation_on` - простой `INSERT` без `ON CONFLICT`: для повторного запуска
 сначала `SELECT id … WHERE request_id = ?`. Новые колонки (`legacy_chat_id`,
 `moved_from_request_id`) проще дописать отдельным `UPDATE` в модуле переноса, чем расширять
-`ImMessageNew` и всех её создателей. Этот `UPDATE` не трогает `body_*`, поэтому гейт D
-(`im_changed_gate`) его не касается.
+`ImMessageNew` и всех её создателей. Гейт `im_changed_gate`
+это касается: файл переноса нужен в `REPO_CALLERS`, а не контентный `UPDATE im_messages` - в
+`REVISION_EXEMPT` (одна функция, одно место).
 
 **Нормализация текста** - тот же путь, что `prepare_doc` (`APP/services/im_service.rs:712-743`):
 

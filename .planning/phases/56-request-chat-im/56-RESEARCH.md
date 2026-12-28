@@ -458,7 +458,7 @@ PRAGMA user_version = 80;
 `merge_into_open` (repair_service.rs:1696-1939), шаг `move_messages_on` заменить на `merge_request_conversations_on(tx, source, target)`:
 
 1. Собрать сообщения обеих бесед, порядок `(created_at_utc, была ли из цели, seq)`.
-2. Назначить **всем** новые `seq = rev` начиная с `target.last_seq + 1`: так не нарушается `UNIQUE(conversation_id, seq)` на промежуточных шагах, а клиенты с курсором цели получат изменения дельтой или `reload`. Сообщения с непрерывной нумерацией не требуются.
+2. Назначить **всем** новые `seq = rev` начиная с `max(source.last_seq, target.last_seq) + 1` (уточнено проверкой планов: иначе старые ревизии длинного источника окажутся выше новых `rev`): так не нарушается `UNIQUE(conversation_id, seq)` на промежуточных шагах, а клиенты с курсором цели получат изменения дельтой или `reload`. Сообщения с непрерывной нумерацией не требуются.
 3. Перенесённым: `conversation_id = target`, `moved_from_request_id = source` (последний источник побеждает, как сейчас); `client_msg_id = NULL` при конфликте.
 4. Обновить `conversation_id` и `seq` во всех таблицах, где они повторены: `im_mentions`, `im_mention_unread`, `im_mention_absent`, `im_reaction_unread`. По `message_id` держатся сами: `im_reactions`, `im_message_revisions`, `reply_to_id`, FTS, файлы.
 5. Прочтения: множество прочитанного каждого пользователя посчитать **до** перенумерации; после - курсор-префикс + `im_message_reads` (§3, та же функция, что в переносе). `im_read_advances` обеих бесед пересобрать: время известного продвижения сохранить по сообщениям, которые оно покрывало; если нельзя - `NULL`.
