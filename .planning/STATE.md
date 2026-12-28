@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-28T23:24:12.002Z"
-last_activity: 2026-12-28 -- Phase 56 execution started
+last_updated: "2026-12-28T23:33:00.000Z"
+last_activity: 2026-12-29 -- готов план 56-01
 progress:
   total_phases: 15
   completed_phases: 7
   total_plans: 129
-  completed_plans: 89
+  completed_plans: 90
   percent: 47
 ---
 
@@ -27,8 +27,14 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 Phase: 56 (чат заявок на модели чата) — EXECUTING
 Plan: 1 of 40
 Status: Executing Phase 56
-Last activity: 2026-12-28 -- Phase 56 execution started
+Last activity: 2026-12-29 -- готов план 56-01
 Progress: [█████░░░░░] 47% (веха v1.6: 7 из 15 фаз)
+
+### 56-01 decisions (2026-12-29)
+
+- Готов 1 план из 40. Модерация в десктопе была сломана (18 из 19 команд `chatmod_*` ждали `req`), исправлено; живой `invoke` не проверен.
+- Команды Tauri принимают поля DTO отдельными аргументами; новый файл команд добавлять в `FILES` гейта `tauri_flat_args_gate`.
+- Поле DTO с `Option` или `serde(default)` в команде - `Option<…>`; если есть поле `state`, контекст назвать `ctx`.
 
 ### 55.4 decisions (2026-12-28)
 
