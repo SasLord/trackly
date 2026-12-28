@@ -36,6 +36,7 @@ use super::avatar_media::{
     AVATAR_MAX_BYTES,
 };
 use super::avatar_store::{AvatarKind, AvatarStore};
+use super::backup_service::may_hold_foreign_photos;
 use crate::dto::avatar::{
     AvatarCropDto, AvatarHeicDto, AvatarItemDto, AvatarNoticeDto, AvatarSaveDto, AvatarSnapshotDto,
 };
@@ -661,14 +662,25 @@ impl AvatarService {
 
     /// Уборка при старте и раз в час: файлы без строки в БД старше [`SWEEP_AGE`]. Если ключи
     /// живых фото не прочитались, не удаляется ничего. Строки без файлов остаются.
+    /// Если рядом с БД лежат копии или другая база, стираются только фото, стёртые в
+    /// этой базе (S-02).
     pub async fn sweep_orphans(&self) -> Result<usize, AppError> {
         let repo = self.repo.clone();
-        let live = self.read(move |conn| repo.live_keys_on(conn)).await?;
+        let (live, erased, db) = self
+            .read(move |conn| {
+                let db = conn.path().map(PathBuf::from).unwrap_or_default();
+                Ok((repo.live_keys_on(conn)?, repo.erased_keys_on(conn)?, db))
+            })
+            .await?;
         let store = self.store.clone();
         tokio::task::spawn_blocking(move || {
             store.ensure_dirs()?;
+            let shared = store
+                .root()
+                .parent()
+                .is_none_or(|dir| may_hold_foreign_photos(dir, &db));
             store
-                .sweep(&live, SWEEP_AGE)
+                .sweep(&live, shared.then_some(&erased), SWEEP_AGE)
                 .map_err(|e| AppError::Internal {
                     source_chain: format!("avatars sweep: {e}"),
                 })

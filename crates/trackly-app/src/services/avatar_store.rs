@@ -260,13 +260,21 @@ impl AvatarStore {
 
     /// Убирает файлы, чей ключ не в `live` и которым больше `older_than`:
     /// незавершённые загрузки и фото, которые не удалось стереть сразу.
-    /// Возвращает число удалённых файлов.
-    pub fn sweep(&self, live: &HashSet<String>, older_than: Duration) -> io::Result<usize> {
+    /// `only` — папка общая с другой базой: стирать только эти ключи, остальные файлы
+    /// могут быть её фото. Возвращает число удалённых файлов.
+    pub fn sweep(
+        &self,
+        live: &HashSet<String>,
+        only: Option<&HashSet<String>>,
+        older_than: Duration,
+    ) -> io::Result<usize> {
         let now = SystemTime::now();
         let mut removed = 0;
         let mut first_err = None;
         for (name, meta) in list_own(&self.root)? {
-            let orphan = parse_name(&name).is_some_and(|p| !live.contains(p.key));
+            let orphan = parse_name(&name).is_some_and(|p| {
+                !live.contains(p.key) && only.is_none_or(|keys| keys.contains(p.key))
+            });
             // Время неизвестно или в будущем — считаем файл свежим.
             let old = meta
                 .modified()

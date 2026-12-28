@@ -149,7 +149,11 @@ fn sweep_removes_only_old_orphans() {
     }
 
     let live = HashSet::from([K1.to_string()]);
-    assert_eq!(s.sweep(&live, HOUR).unwrap(), 4, "три файла K2 и временный");
+    assert_eq!(
+        s.sweep(&live, None, HOUR).unwrap(),
+        4,
+        "три файла K2 и временный"
+    );
 
     let mut expected = files_of(K1);
     expected.extend(files_of(FRESH));
@@ -174,7 +178,7 @@ fn sweep_and_mirror_skip_symlinks() {
 
     // Нулевой порог: от удаления ссылку спасает только её тип, а не возраст.
     std::thread::sleep(Duration::from_millis(20));
-    assert_eq!(s.sweep(&HashSet::new(), Duration::ZERO).unwrap(), 0);
+    assert_eq!(s.sweep(&HashSet::new(), None, Duration::ZERO).unwrap(), 0);
     assert_eq!(names(s.root()), [link.as_str()]);
 
     let dest = d.path().join("backup");

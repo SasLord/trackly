@@ -559,3 +559,63 @@ async fn sweep_deletes_nothing_when_live_keys_are_unreadable() {
     assert!(ctx.avatars.sweep_orphans().await.is_err());
     assert_eq!(fx::files(&ctx), before);
 }
+
+fn sorted(keys: &[&str]) -> Vec<String> {
+    let mut v: Vec<_> = keys.iter().flat_map(|k| fx::files_of(k)).collect();
+    v.sort();
+    v
+}
+
+/// S-02: другая база делает копии в папку этой. Уборка не стирает её фото, а своё
+/// стёртое убирает (D-18). Копий не стало — чужие файлы снова сироты.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn sweep_spares_photos_backed_up_by_another_database() {
+    let old = Duration::from_secs(2 * 3600);
+    let (ctx, dir, _, who) = env().await;
+    let (erased, _) = put(&ctx, &who, None).await;
+    let (live, _) = put(&ctx, &who, None).await;
+    ctx.avatars
+        .store()
+        .write(&erased, b"1", b"2", b"3")
+        .unwrap();
+
+    let (other, _other_dir, _, other_who) = env().await;
+    let (foreign, _) = put(&other, &other_who, None).await;
+    let copy = other
+        .backup
+        .run_backup(dir.path().to_str().unwrap())
+        .await
+        .unwrap()
+        .file_path;
+    age_files(&ctx, old);
+    assert_eq!(fx::files(&ctx), sorted(&[&erased, &live, &foreign]));
+
+    assert_eq!(ctx.avatars.sweep_orphans().await.unwrap(), 3);
+    assert_eq!(fx::files(&ctx), sorted(&[&live, &foreign]));
+
+    std::fs::remove_file(copy).unwrap();
+    assert_eq!(ctx.avatars.sweep_orphans().await.unwrap(), 3);
+    assert_eq!(fx::files(&ctx), sorted(&[&live]));
+}
+
+/// S-02: рядом лежит сама другая база, под любым именем.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn sweep_spares_photos_next_to_another_database() {
+    let (ctx, dir, _, who) = env().await;
+    let (live, _) = put(&ctx, &who, None).await;
+    let foreign = "a".repeat(32);
+    ctx.avatars
+        .store()
+        .write(&foreign, b"1", b"2", b"3")
+        .unwrap();
+    age_files(&ctx, Duration::from_secs(2 * 3600));
+
+    let (other, _other_dir, _, _) = env().await;
+    let neighbour = dir.path().join("second.db");
+    other.backup.backup_to_path(&neighbour).await.unwrap();
+    assert_eq!(ctx.avatars.sweep_orphans().await.unwrap(), 0);
+    assert_eq!(fx::files(&ctx), sorted(&[&live, &foreign]));
+
+    std::fs::remove_file(neighbour).unwrap();
+    assert_eq!(ctx.avatars.sweep_orphans().await.unwrap(), 3);
+}

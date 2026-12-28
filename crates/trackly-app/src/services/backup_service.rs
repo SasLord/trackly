@@ -442,6 +442,19 @@ pub(crate) fn find_other_database(dir: &Path, skip: &[&Path]) -> std::io::Result
     Ok(None)
 }
 
+/// Может ли `avatars` в папке базы `own_db` содержать фото другой базы: рядом лежат
+/// копии `run_backup` (чьи они, по имени не узнать) или другая база. Папка не
+/// прочиталась — считаем, что может.
+pub(crate) fn may_hold_foreign_photos(dir: &Path, own_db: &Path) -> bool {
+    let has_copies = std::fs::read_dir(dir).and_then(|mut entries| {
+        entries.try_fold(false, |found, entry| {
+            Ok(found || is_own_copy(&entry?.file_name().to_string_lossy(), ".db"))
+        })
+    });
+    has_copies.unwrap_or(true)
+        || find_other_database(dir, &[own_db]).map_or(true, |other| other.is_some())
+}
+
 /// Файл SQLite с таблицами Trackly. Нечитаемая база SQLite тоже считается ею: занятый
 /// или повреждённый файл безопаснее не соседить.
 fn is_trackly_database(path: &Path) -> bool {
