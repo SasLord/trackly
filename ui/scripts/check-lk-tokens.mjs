@@ -80,8 +80,8 @@ function protoRules(dir) {
 }
 
 // Присутствие (Фаза 55.2, D-08, UI-SPEC §1.4): три токена в каждом из шести блоков и контраст
-// нетекстового элемента (WCAG 1.4.11) к фону, видному сквозь вырез аватара. Контраст ДС Link
-// живёт здесь: check-contrast.mjs читает только токены --tr-.
+// нетекстового элемента (WCAG 1.4.11) к фону, видному сквозь вырез аватара. Контраст текста
+// тонов событий (Фаза 56) считает check-contrast.mjs, раздел R5.
 const PRESENCE = ['--lk-presence-online', '--lk-presence-away', '--lk-presence-offline'];
 const PRESENCE_BGS = [
   '--lk-bg',
@@ -91,6 +91,11 @@ const PRESENCE_BGS = [
   '--lk-side-selected',
   '--lk-sunken', // фон чипа PeoplePicker
 ];
+// Тона событий и статусов (Фаза 56, DSN-04): новые токены есть в каждом из шести блоков, и ни один
+// тон не совпадает с акцентом направления.
+const STATUS_NEW = ['--lk-info-text', '--lk-success-text'];
+const STATUS_ALL = [...STATUS_NEW, '--lk-warning-text', '--lk-danger-text', '--lk-text-2'];
+const ACCENTS = ['--lk-accent', '--lk-accent-text'];
 const BLOCKS = ['A', 'B', 'V'].flatMap((d) => ['light', 'dark'].map((t) => [d, t]));
 
 // Единственное исключение из 3:1: серое кольцо на выбранной строке сайдбара направления А
@@ -110,7 +115,7 @@ const contrast = (a, b) => {
   return (hi + 0.05) / (lo + 0.05);
 };
 
-function checkPresence(rules) {
+function checkPresenceAndStatus(rules) {
   const errs = [];
   const hex = /^#[0-9a-f]{6}$/;
   for (const [dir, theme] of BLOCKS) {
@@ -124,6 +129,15 @@ function checkPresence(rules) {
         const t = /\[data-theme="(\w+)"\]/.exec(sel)?.[1];
         if (sel.includes(own) || (!d && t)) if (!t || t === theme) Object.assign(decls, r.decls);
       }
+    const block = rules.find(
+      (r) => r.sel === `.lk-root[data-dir="${dir}"][data-theme="${theme}"]`,
+    )?.decls;
+    for (const token of STATUS_NEW)
+      if (!block?.[token]) errs.push(`[status] ${where}: нет токена ${token}`);
+    for (const token of STATUS_ALL)
+      for (const acc of ACCENTS)
+        if (decls[token] && decls[token] === decls[acc])
+          errs.push(`[status] ${where}: ${token} совпадает с ${acc} (${decls[acc]})`);
     for (const token of PRESENCE) {
       const fg = decls[token];
       if (!fg) {
@@ -184,7 +198,7 @@ function check(dir, tokensFile) {
   }
   for (const sel of tm.keys())
     if (!pm.has(sel)) errs.push(`в tokens.scss лишний селектор «${sel}»`);
-  errs.push(...checkPresence(t));
+  errs.push(...checkPresenceAndStatus(t));
   return errs;
 }
 
@@ -246,6 +260,29 @@ function selftest(dir, tokensFile) {
         s.replace('--lk-presence-offline: #8c7b6a;', '--lk-presence-offline: #c8c0b8;')
       ),
       '[contrast] B/light',
+    ],
+    [
+      'токен статуса удалён из одного блока',
+      (s) => {
+        const at = s.indexOf(".lk-root[data-dir='B'][data-theme='dark'] {");
+        const i = s.indexOf('  --lk-info-text: #7db0f5;\n', at);
+        if (at < 0 || i < 0 || i > s.indexOf('}', at))
+          throw new Error('нет токена статуса в B/dark');
+        return s.slice(0, i) + s.slice(s.indexOf('\n', i) + 1);
+      },
+      '[status] B/dark: нет токена --lk-info-text',
+    ],
+    [
+      'тон статуса равен акценту',
+      (s) => {
+        const at = s.indexOf(".lk-root[data-dir='V'][data-theme='light'] {");
+        const a = '--lk-info-text: #2a63b8;';
+        const i = s.indexOf(a, at);
+        if (at < 0 || i < 0 || i > s.indexOf('}', at))
+          throw new Error('нет токена статуса в V/light');
+        return `${s.slice(0, i)}--lk-info-text: #a82d66;${s.slice(i + a.length)}`;
+      },
+      '[status] V/light: --lk-info-text совпадает с --lk-accent',
     ],
   ];
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lk-tokens-'));

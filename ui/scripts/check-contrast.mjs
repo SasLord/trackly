@@ -40,6 +40,10 @@
 // (--tr-focus-ring, --tr-danger-ring, --tr-overlay) в таблицу и в композит тоже не входят.
 // --tr-text-disabled не входит — WCAG 1.4.3 исключает неактивные UI-элементы.
 //
+// (5) R5 (Фаза 56, DSN-04): ДС Link, packages/link-design/src/styles/tokens.scss. Текст пяти тонов
+//     событий и статусов и мелкий серый текст события на четырёх фонах (лента, полоса, наведение,
+//     подсветка перехода) во всех направлениях и темах: 6 x 4 x 6 = 144 проверки, порог 4.5.
+//
 // Zero-dependency: только node:fs/node:path/node:url.
 //
 // Usage: node scripts/check-contrast.mjs [--tokens=<путь к копии _tokens.scss>] | --selftest [--dump-mutants=<каталог>]
@@ -385,6 +389,65 @@ function checkTokens(content, stats = {}) {
   return violations;
 }
 
+// ── R5: тона событий и статусов ДС Link ────────────────────────────────────────────────
+const LK_TOKENS_PATH = path.join(
+  UI_ROOT,
+  '..',
+  'packages',
+  'link-design',
+  'src',
+  'styles',
+  'tokens.scss',
+);
+const LK_TONES = [
+  '--lk-info-text',
+  '--lk-warning-text',
+  '--lk-success-text',
+  '--lk-danger-text',
+  '--lk-text-2',
+  '--lk-text-3',
+];
+const LK_BGS = ['--lk-bg', '--lk-surface', '--lk-sunken', '--lk-accent-soft'];
+const LK_MIN = 4.5;
+
+function checkLkTones(content, stats = {}) {
+  const violations = [];
+  stats.lkCells = 0;
+  stats.minLk = Infinity;
+  stats.minLkWhere = '';
+  const rules = [...content.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({
+    dir: /\[data-dir='(\w)'\]/.exec(m[1])?.[1],
+    theme: /\[data-theme='(\w+)'\]/.exec(m[1])?.[1],
+    decls: [...m[2].matchAll(/(--lk-[a-z0-9-]+)\s*:\s*([^;]+);/g)],
+  }));
+  for (const dir of ['A', 'B', 'V']) {
+    for (const theme of ['light', 'dark']) {
+      const map = new Map();
+      for (const r of rules)
+        if ((!r.dir || r.dir === dir) && (!r.theme || r.theme === theme))
+          for (const d of r.decls) map.set(d[1], d[2].trim());
+      for (const fg of LK_TONES)
+        for (const bg of LK_BGS) {
+          const where = `${dir}/${theme} R5 ${fg} on ${bg}`;
+          const [f, b] = [map.get(fg) ?? '', map.get(bg) ?? ''];
+          if (!HEX6_RE.test(f) || !HEX6_RE.test(b)) {
+            violations.push(`${where}: token not found or not hex`);
+            continue;
+          }
+          const ratio = contrastRatio(f, b);
+          stats.lkCells++;
+          if (ratio < stats.minLk) {
+            stats.minLk = ratio;
+            stats.minLkWhere = where;
+          }
+          if (ratio < LK_MIN)
+            violations.push(`${where}: ratio ${ratio.toFixed(2)} < threshold ${LK_MIN}`);
+        }
+    }
+  }
+  return violations;
+}
+
 function report(violations, stats) {
   for (const v of violations) console.error(`[check-contrast] ${v}`);
   const minC = Number.isFinite(stats.minComposite) ? stats.minComposite.toFixed(2) : 'n/a';
@@ -395,7 +458,7 @@ function report(violations, stats) {
     return 1;
   }
   console.error(
-    `[check-contrast] PASS — 0 нарушений: 102 проверки таблицы + ${stats.compositeCells} композитных, минимум композита ${minC} (${stats.minWhere}); R3 рамка: ${stats.borderCells} ячеек, минимум ${stats.minBorder.toFixed(2)} (${stats.minBorderWhere}) >= ${BORDER_MIN}; R4 неактивная строка: ${stats.inactiveCells} ячеек, минимум ${stats.minInactive.toFixed(2)} (${stats.minInactiveWhere}) >= ${COMPOSITE_MIN}`,
+    `[check-contrast] PASS — 0 нарушений: 102 проверки таблицы + ${stats.compositeCells} композитных, минимум композита ${minC} (${stats.minWhere}); R3 рамка: ${stats.borderCells} ячеек, минимум ${stats.minBorder.toFixed(2)} (${stats.minBorderWhere}) >= ${BORDER_MIN}; R4 неактивная строка: ${stats.inactiveCells} ячеек, минимум ${stats.minInactive.toFixed(2)} (${stats.minInactiveWhere}) >= ${COMPOSITE_MIN}; R5 тона ДС Link: ${stats.lkCells} проверок, минимум ${stats.minLk.toFixed(2)} (${stats.minLkWhere}) >= ${LK_MIN}`,
   );
   return 0;
 }
@@ -413,8 +476,8 @@ function mutate(content, anchor, replacement) {
   return content.replace(anchor, () => replacement);
 }
 
-function selftest(content, dumpDir) {
-  const real = checkTokens(content);
+function selftest(content, lkContent, dumpDir) {
+  const real = [...checkTokens(content), ...checkLkTones(lkContent)];
   if (real.length > 0) {
     console.error('[check-contrast] selftest: реальные токены не проходят гейт:');
     for (const v of real) console.error(`  ${v}`);
@@ -551,8 +614,32 @@ function selftest(content, dumpDir) {
       console.error(`[check-contrast] selftest ok ${m.name} → «${m.expect}»`);
     }
   }
+  // R5: `--lk-success` (#1e7f4f) вместо success-text - ровно та ошибка, ради которой токен заведён.
+  const lkMutants = [
+    {
+      name: '(R5) success-text = --lk-success',
+      make: (c) => c.replaceAll('--lk-success-text: #186a41;', '--lk-success-text: #1e7f4f;'),
+      expect: 'B/light R5 --lk-success-text on --lk-sunken: ratio',
+    },
+    {
+      name: '(R5) токена info-text нет',
+      make: (c) => c.replaceAll('  --lk-info-text: #7db0f5;\n', ''),
+      expect: 'V/dark R5 --lk-info-text on --lk-bg: token not found',
+    },
+  ];
+  for (const m of lkMutants) {
+    const mutated = m.make(lkContent);
+    if (mutated !== lkContent && checkLkTones(mutated).some((l) => l.includes(m.expect)))
+      console.error(`[check-contrast] selftest ok ${m.name} → «${m.expect}»`);
+    else {
+      console.error(`[check-contrast] selftest FAIL ${m.name}: гейт не покраснел на «${m.expect}»`);
+      failed++;
+    }
+  }
   if (failed > 0) process.exit(1);
-  console.error(`[check-contrast] selftest PASS — ${mutants.length} мутантов поймано`);
+  console.error(
+    `[check-contrast] selftest PASS — ${mutants.length + lkMutants.length} мутантов поймано`,
+  );
   process.exit(0);
 }
 
@@ -567,12 +654,17 @@ function main() {
     console.error(`[check-contrast] cannot read ${relPath(tokensScssPath)}`);
     process.exit(1);
   }
+  const lkContent = readFileSafe(LK_TOKENS_PATH);
+  if (lkContent == null) {
+    console.error(`[check-contrast] cannot read ${relPath(LK_TOKENS_PATH)}`);
+    process.exit(1);
+  }
   if (args.includes('--selftest')) {
     const dump = args.find((a) => a.startsWith('--dump-mutants='));
-    selftest(content, dump ? path.resolve(dump.slice('--dump-mutants='.length)) : null);
+    selftest(content, lkContent, dump ? path.resolve(dump.slice('--dump-mutants='.length)) : null);
   }
   const stats = {};
-  const violations = checkTokens(content, stats);
+  const violations = [...checkTokens(content, stats), ...checkLkTones(lkContent, stats)];
   process.exit(report(violations, stats));
 }
 

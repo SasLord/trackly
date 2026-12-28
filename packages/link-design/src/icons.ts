@@ -114,9 +114,29 @@ export const ICONS = {
     ),
   ],
   photo: [p('M3.5 4.5h13v11h-13zM3.5 13l3.5-3.5 3 3 2.5-2.5 4 4'), c(13, 7.5, 1)],
+  // События и статусы заявки (Фаза 56, UI-SPEC §2.5).
+  'plus-circle': [c(10, 10, 7), p('M10 6.5v7M6.5 10h7')],
+  play: [p('M7 4.5l8.5 5.5L7 15.5z')],
+  'arrow-right': [p('M4 10h12M11 5l5 5-5 5')],
+  wrench: [
+    p(
+      'M13.1 3.1a4.4 4.4 0 0 0-4.1 5.9L3.1 14.9a1.75 1.75 0 0 0 2.5 2.5l5.9-5.9a4.4 4.4 0 0 0 5.9-4.1l-2.8 2.8-2.5-.6-.6-2.5z',
+    ),
+  ],
+  return: [p('M16.5 15.5V12A4 4 0 0 0 12.5 8H4M7.5 4L3.5 8l4 4')],
+  device: [p('M3 4h14v9.5H3zM7.5 17h5M10 13.5V17')],
+  merge: [p('M4 3.5l6 6 6-6M10 9.5v7M7.5 14l2.5 2.5 2.5-2.5')],
+  'close-circle': [c(10, 10, 7), p('M7.5 7.5l5 5M12.5 7.5l-5 5')],
+  ban: [c(10, 10, 7), p('M5 15L15 5')],
+  request: [p('M7.5 4.5H5V17h10V4.5h-2.5M7.5 3h5v3.5h-5zM7.5 10h5M7.5 13h5')],
 } as const satisfies Record<string, readonly IconNode[]>;
 
 export type IconName = keyof typeof ICONS;
+
+/** Имя иконки из готовой модели (строка); незнакомое рисуется как `info`. */
+export function iconName(name: string): IconName {
+  return Object.prototype.hasOwnProperty.call(ICONS, name) ? (name as IconName) : 'info';
+}
 
 /** Значок «группа» в аватаре комнаты рисуется как `group`. */
 export const LINK_MARK_COUNT = 3;

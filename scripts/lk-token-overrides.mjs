@@ -29,13 +29,20 @@ const presence = (online, away, offline) => ({
   '--lk-presence-offline': offline,
 });
 
+// 2026-12-29 (Фаза 56, DSN-04): тона событий и статусов заявки, одинаковые во всех направлениях.
+// Акцент для статусов не годится: в «Б» он терракота, в «В» малина и путается с «отклонена».
+const STATUS = {
+  light: { '--lk-info-text': '#2a63b8', '--lk-success-text': '#186a41' },
+  dark: { '--lk-info-text': '#7db0f5', '--lk-success-text': '#3fbf7f' },
+};
+
 export const LK_TOKEN_ADDITIONS = {
-  'A/light': presence('#1e7f4f', '#ad7400', '#7d8792'),
-  'A/dark': presence('#3fbf7f', '#e0a82e', '#6f7984'),
-  'B/light': presence('#1e7f4f', '#ad7400', '#8c7b6a'),
-  'B/dark': presence('#3fbf7f', '#e0a82e', '#85776a'),
-  'V/light': presence('#1e7f4f', '#ad7400', '#817e94'),
-  'V/dark': presence('#3fbf7f', '#e0a82e', '#76728a'),
+  'A/light': { ...presence('#1e7f4f', '#ad7400', '#7d8792'), ...STATUS.light },
+  'A/dark': { ...presence('#3fbf7f', '#e0a82e', '#6f7984'), ...STATUS.dark },
+  'B/light': { ...presence('#1e7f4f', '#ad7400', '#8c7b6a'), ...STATUS.light },
+  'B/dark': { ...presence('#3fbf7f', '#e0a82e', '#85776a'), ...STATUS.dark },
+  'V/light': { ...presence('#1e7f4f', '#ad7400', '#817e94'), ...STATUS.light },
+  'V/dark': { ...presence('#3fbf7f', '#e0a82e', '#76728a'), ...STATUS.dark },
 };
 
 // Единая шкала заголовков (G-6, Фаза 49): общая для всех направлений, в блоке «.lk-root».
