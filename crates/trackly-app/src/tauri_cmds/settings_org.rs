@@ -20,7 +20,7 @@ use crate::pdf::html_templates::{
     read_template_if_present, resolve_templates_dir, DEFAULT_HTML_TEMPLATES, KNOWN_LEGACY_DEFAULTS,
 };
 use crate::services::avatar_service::{change_allowed_on, SETTING_USER_CHANGE_ALLOWED};
-use crate::services::backup_service::{BackupConfigDto, BackupResult};
+use crate::services::backup_service::{find_other_database, BackupConfigDto, BackupResult};
 use crate::tauri_cmds::users::resolve_tauri_identity;
 use trackly_core::auth::{authorize, Action};
 use trackly_core::domain::cartridges::LowStockBasis;
@@ -166,11 +166,36 @@ pub async fn build_settings_move_db(
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
 
+    // Две базы в одной папке делили бы `avatars`, и уборка каждой стирала бы фото другой.
+    if parent.is_dir() {
+        let dir = parent.to_path_buf();
+        let current = ctx.paths.db_path().to_path_buf();
+        let target = std::path::PathBuf::from(&new_path);
+        let other =
+            tokio::task::spawn_blocking(move || find_other_database(&dir, &[&current, &target]))
+                .await
+                .map_err(|e| AppError::Internal {
+                    source_chain: format!("spawn_blocking move_db find_other_database: {e}"),
+                })?
+                .map_err(|e| AppError::Validation {
+                    field: "new_path".to_string(),
+                    message: format!("Не удалось прочитать папку: {e}"),
+                })?;
+        if let Some(name) = other {
+            return Err(AppError::Validation {
+                field: "new_path".to_string(),
+                message: format!(
+                    "В этой папке уже есть другая база Trackly: «{name}». Выберите другую папку."
+                ),
+            });
+        }
+    }
+
     // Step 0: фото до копии БД, чтобы у каждого её ключа были файлы, даже если
     // фото заменят до шага 1c. Папки нет — отказ даст шаг 1, сами её не создаём.
     let avatars_dest = parent.join("avatars");
     if parent.is_dir() {
-        ctx.backup.copy_avatars_to(&avatars_dest, true).await?;
+        ctx.backup.copy_avatars_to(&avatars_dest).await?;
     }
 
     // Step 1: Copy DB to new path via BackupService::backup_to_path.
@@ -200,7 +225,7 @@ pub async fn build_settings_move_db(
     }
 
     // Step 1c: фото, появившиеся после шага 0; от attachments_path не зависят.
-    ctx.backup.copy_avatars_to(&avatars_dest, false).await?;
+    ctx.backup.copy_avatars_to(&avatars_dest).await?;
 
     // Step 2: Update [paths].db_path in config file.
     // We rewrite the config by parsing via toml and re-serializing with the new db_path.

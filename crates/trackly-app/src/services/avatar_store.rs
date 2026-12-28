@@ -305,61 +305,35 @@ fn mirror_file(src: &Path, dest: &Path, name: &str) -> io::Result<bool> {
     Ok(true)
 }
 
-/// Делает `dest` копией каталога аватарок `src`: докопирует недостающее и
-/// удаляет стёртые фото (D-18). Чужие файлы не трогает.
+/// Обновляет копию фото в `dest`: докопирует живые и удаляет стёртые (D-18).
+/// `live` и `erased` — ключи стоящих и стёртых фото из БД. Остальное в `dest` не
+/// трогает: там могут лежать фото другой базы, которая делает копии в ту же папку.
 ///
-/// Стёртым считается фото, которого нет ни в `src`, ни среди `live` — ключей,
-/// стоящих в БД. Живой ключ без файла в `src` значит, что файлы потеряны (вернули
-/// одну БД без `avatars`): в `dest` может лежать последняя копия, она остаётся.
+/// Живой ключ без файла в `src` значит, что файлы потеряны (вернули одну БД без
+/// `avatars`): в `dest` может лежать последняя копия, она остаётся.
 ///
 /// `src` читается целиком до первого изменения в `dest`: если он не читается,
 /// `dest` остаётся прежним. Нет `src` — `Ok((0, 0))`. Ошибка на отдельном файле
 /// не останавливает остальные, возвращается первая. `src` и `dest` — один каталог
-/// (копия или перенос в папку самой БД): ничего не делает, иначе стёрлись бы
-/// временные файлы идущей загрузки.
+/// (копия в папку самой БД): ничего не делает.
 pub fn mirror_avatars(
     src: &Path,
     dest: &Path,
     live: &HashSet<String>,
+    erased: &HashSet<String>,
 ) -> io::Result<(usize, usize)> {
-    copy_avatars(src, dest, Some(live))
-}
-
-/// Как `mirror_avatars`, но из `dest` ничего не удаляет.
-pub fn add_avatars(src: &Path, dest: &Path) -> io::Result<(usize, usize)> {
-    copy_avatars(src, dest, None)
-}
-
-/// `live == None` — только докопировать.
-fn copy_avatars(
-    src: &Path,
-    dest: &Path,
-    live: Option<&HashSet<String>>,
-) -> io::Result<(usize, usize)> {
-    if let (Ok(a), Ok(b)) = (fs::canonicalize(src), fs::canonicalize(dest)) {
-        if a == b {
-            return Ok((0, 0));
-        }
-    }
-    let source = match list_own(src) {
-        Ok(files) => files,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((0, 0)),
-        Err(e) => return Err(e),
+    let Some(mut photos) = photos_to_copy(src, dest)? else {
+        return Ok((0, 0));
     };
-    let photos: Vec<(&str, u64)> = source
-        .iter()
-        .filter(|(name, _)| parse_name(name).is_some_and(|p| !p.temporary))
-        .map(|(name, meta)| (name.as_str(), meta.len()))
-        .collect();
-    let keep: HashSet<&str> = photos.iter().map(|(name, _)| *name).collect();
+    photos.retain(|(name, _)| parse_name(name).is_some_and(|p| live.contains(p.key)));
 
+    let found: HashSet<&str> = photos.iter().map(|(name, _)| name.as_str()).collect();
     let lost = live
-        .into_iter()
-        .flatten()
+        .iter()
         .filter(|key| {
             AvatarKind::ALL
                 .iter()
-                .any(|kind| !keep.contains(kind.file_name(key).as_str()))
+                .any(|kind| !found.contains(kind.file_name(key).as_str()))
         })
         .count();
     if lost > 0 {
@@ -372,20 +346,13 @@ fn copy_avatars(
     fs::create_dir_all(dest)?;
     let mut first_err = None;
 
-    // Сначала стереть лишнее: сбой копирования не должен оставлять стёртые фото.
+    // Сначала стереть: сбой копирования не должен оставлять стёртые фото.
     let mut removed = 0;
-    let in_dest = match live {
-        Some(_) => list_own(dest)?,
-        None => Vec::new(),
-    };
-    for (name, _) in in_dest {
-        // Временный файл — остаток прерванной копии того же фото.
-        if keep.contains(name.strip_suffix(TMP_SUFFIX).unwrap_or(&name)) {
-            continue;
-        }
-        if parse_name(&name)
-            .is_some_and(|p| !p.temporary && live.is_some_and(|l| l.contains(p.key)))
-        {
+    for (name, _) in list_own(dest)? {
+        // Вместе с фото уходит и остаток его прерванной копии.
+        let ours =
+            parse_name(&name).is_some_and(|p| erased.contains(p.key) && !live.contains(p.key));
+        if !ours {
             continue;
         }
         match remove_if_present(&dest.join(&name)) {
@@ -397,10 +364,54 @@ fn copy_avatars(
         }
     }
 
+    let copied = copy_missing(src, dest, &photos, &mut first_err);
+    first_err.map_or(Ok((copied, removed)), Err)
+}
+
+/// Докопирует в `dest` все фото из `src`, ничего не удаляя, и возвращает число
+/// файлов. Нет `src` или это тот же каталог — `Ok(0)`.
+pub fn add_avatars(src: &Path, dest: &Path) -> io::Result<usize> {
+    let Some(photos) = photos_to_copy(src, dest)? else {
+        return Ok(0);
+    };
+    fs::create_dir_all(dest)?;
+    let mut first_err = None;
+    let copied = copy_missing(src, dest, &photos, &mut first_err);
+    first_err.map_or(Ok(copied), Err)
+}
+
+/// Готовые файлы фото и их размеры. `None` — нет `src` или `dest` тот же каталог.
+fn photos_to_copy(src: &Path, dest: &Path) -> io::Result<Option<Vec<(String, u64)>>> {
+    if let (Ok(a), Ok(b)) = (fs::canonicalize(src), fs::canonicalize(dest)) {
+        if a == b {
+            return Ok(None);
+        }
+    }
+    let files = match list_own(src) {
+        Ok(files) => files,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    Ok(Some(
+        files
+            .into_iter()
+            .filter(|(name, _)| parse_name(name).is_some_and(|p| !p.temporary))
+            .map(|(name, meta)| (name, meta.len()))
+            .collect(),
+    ))
+}
+
+/// Копирует файлы, которых в `dest` нет или чей размер другой.
+fn copy_missing(
+    src: &Path,
+    dest: &Path,
+    photos: &[(String, u64)],
+    first_err: &mut Option<io::Error>,
+) -> usize {
     let mut copied = 0;
     for (name, len) in photos {
         let present = fs::symlink_metadata(dest.join(name))
-            .is_ok_and(|m| m.file_type().is_file() && m.len() == len);
+            .is_ok_and(|m| m.file_type().is_file() && m.len() == *len);
         if present {
             continue;
         }
@@ -412,5 +423,5 @@ fn copy_avatars(
             }
         }
     }
-    first_err.map_or(Ok((copied, removed)), Err)
+    copied
 }

@@ -1,4 +1,4 @@
-//! SQLite-адаптер таблицы `user_avatars` (V078, Phase 55.3).
+//! SQLite-адаптер таблиц `user_avatars` (V078, Phase 55.3) и `erased_avatar_keys` (V079).
 //!
 //! Функции над `&Connection`: `Transaction` разыменовывается в `Connection`,
 //! границы транзакции задаёт сервис. Строка пользователя никогда не удаляется,
@@ -77,8 +77,26 @@ impl SqliteAvatarRepository {
         Ok(rows)
     }
 
-    /// Ставит фото и возвращает новый `rev`. `notice` заменяет прежнее
-    /// непоказанное уведомление; `None` его снимает.
+    /// Запоминает ключ стоящего фото перед тем, как его снимут.
+    fn remember_erased_on(
+        &self,
+        conn: &Connection,
+        user_id: i64,
+        now: i64,
+    ) -> Result<(), AppError> {
+        conn.execute(
+            "INSERT OR IGNORE INTO erased_avatar_keys (file_key, erased_at_utc) \
+             SELECT file_key, ?2 FROM user_avatars \
+             WHERE user_id = ?1 AND file_key IS NOT NULL",
+            params![user_id, now],
+        )
+        .map(|_| ())
+        .map_err(map_rusqlite)
+    }
+
+    /// Ставит фото и возвращает новый `rev`; прежний ключ попадает в стёртые, поэтому
+    /// вызывать внутри транзакции. `notice` заменяет прежнее непоказанное
+    /// уведомление; `None` его снимает.
     pub fn set_photo_on(
         &self,
         conn: &Connection,
@@ -88,6 +106,7 @@ impl SqliteAvatarRepository {
         notice: Option<&str>,
         now: i64,
     ) -> Result<i64, AppError> {
+        self.remember_erased_on(conn, user_id, now)?;
         conn.query_row(
             "INSERT INTO user_avatars (user_id, rev, file_key, crop_cx, crop_cy, crop_size, \
              rotation, pending_notice, updated_at_utc) \
@@ -113,7 +132,7 @@ impl SqliteAvatarRepository {
     }
 
     /// Снимает фото и возвращает новый `rev`; строка остаётся.
-    /// `notice` действует так же, как в `set_photo_on`.
+    /// Транзакция и `notice` — как в `set_photo_on`.
     pub fn clear_photo_on(
         &self,
         conn: &Connection,
@@ -121,6 +140,7 @@ impl SqliteAvatarRepository {
         notice: Option<&str>,
         now: i64,
     ) -> Result<i64, AppError> {
+        self.remember_erased_on(conn, user_id, now)?;
         conn.query_row(
             "INSERT INTO user_avatars (user_id, rev, pending_notice, updated_at_utc) \
              VALUES (?1, 1, ?2, ?3) \
@@ -162,14 +182,24 @@ impl SqliteAvatarRepository {
 
     /// Ключи всех стоящих фото; остальные файлы каталога — сироты.
     pub fn live_keys_on(&self, conn: &Connection) -> Result<HashSet<String>, AppError> {
-        let mut st = conn
-            .prepare("SELECT file_key FROM user_avatars WHERE file_key IS NOT NULL")
-            .map_err(map_rusqlite)?;
-        let keys = st
-            .query_map([], |r| r.get(0))
-            .map_err(map_rusqlite)?
-            .collect::<Result<HashSet<_>, _>>()
-            .map_err(map_rusqlite)?;
-        Ok(keys)
+        keys(
+            conn,
+            "SELECT file_key FROM user_avatars WHERE file_key IS NOT NULL",
+        )
     }
+
+    /// Ключи фото, которые стёрли в этой базе.
+    pub fn erased_keys_on(&self, conn: &Connection) -> Result<HashSet<String>, AppError> {
+        keys(conn, "SELECT file_key FROM erased_avatar_keys")
+    }
+}
+
+fn keys(conn: &Connection, sql: &str) -> Result<HashSet<String>, AppError> {
+    let mut st = conn.prepare(sql).map_err(map_rusqlite)?;
+    let keys = st
+        .query_map([], |r| r.get(0))
+        .map_err(map_rusqlite)?
+        .collect::<Result<HashSet<_>, _>>()
+        .map_err(map_rusqlite)?;
+    Ok(keys)
 }

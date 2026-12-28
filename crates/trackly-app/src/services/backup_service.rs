@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use rusqlite::{backup::Backup, Connection};
+use rusqlite::{backup::Backup, Connection, OpenFlags};
 use trackly_core::auth::{authorize, Action, Identity};
 use trackly_core::error::AppError;
 use trackly_core::primitives::clock::Clock;
@@ -241,26 +241,18 @@ impl BackupService {
     /// Ошибка прерывает перенос, как в `copy_attachments_to`. Нет источника — `Ok(0)`.
     ///
     /// Перенос зовёт это до и после копии БД: фото, заменённое посередине, стоит в
-    /// новой БД ещё прежним ключом. Поэтому второй раз — `erase == false`: из
-    /// `dest` ничего не удаляется, лишнее уберёт уборка сирот.
-    pub async fn copy_avatars_to(&self, dest: &Path, erase: bool) -> Result<usize, AppError> {
+    /// новой БД ещё прежним ключом. Из `dest` ничего не удаляется, лишнее уберёт
+    /// уборка сирот.
+    pub async fn copy_avatars_to(&self, dest: &Path) -> Result<usize, AppError> {
         let Some(src) = self.avatars_dir.clone() else {
             return Ok(0);
         };
         let dest = dest.to_path_buf();
-        let readers = self.readers.clone();
         tokio::task::spawn_blocking(move || {
-            let copied = if erase {
-                mirror_live_avatars(&readers, &src, &dest)
-            } else {
-                add_avatars(&src, &dest)
-            };
-            copied
-                .map(|(copied, _)| copied)
-                .map_err(|e| AppError::Validation {
-                    field: "new_path".to_string(),
-                    message: format!("Не удалось скопировать фото пользователей: {e}"),
-                })
+            add_avatars(&src, &dest).map_err(|e| AppError::Validation {
+                field: "new_path".to_string(),
+                message: format!("Не удалось скопировать фото пользователей: {e}"),
+            })
         })
         .await
         .map_err(|e| AppError::Internal {
@@ -409,20 +401,70 @@ pub(crate) fn finish_scheduled_backup(
     .map_err(map_rusqlite)
 }
 
-/// Внутренняя функция: выполняет rusqlite::backup::Backup + integrity_check.
-/// Зеркало фото с ключами, живыми на этот момент. Ключи не прочитались — ошибка:
-/// без них нельзя отличить стёртое фото от потерянного.
+/// Зеркало фото по ключам, прочитанным сейчас. Ключи не прочитались — ошибка:
+/// без них неизвестно, что стирать.
 fn mirror_live_avatars(
     readers: &ReaderPool,
     src: &Path,
     dest: &Path,
 ) -> std::io::Result<(usize, usize)> {
-    let live = SqliteAvatarRepository
-        .live_keys_on(&readers.acquire())
-        .map_err(std::io::Error::other)?;
-    mirror_avatars(src, dest, &live)
+    let (live, erased) = {
+        let conn = readers.acquire();
+        let repo = SqliteAvatarRepository;
+        repo.live_keys_on(&conn)
+            .and_then(|live| Ok((live, repo.erased_keys_on(&conn)?)))
+            .map_err(std::io::Error::other)?
+    };
+    mirror_avatars(src, dest, &live, &erased)
 }
 
+/// Ищет в `dir` базу Trackly кроме `skip` и копий, сделанных `run_backup`.
+/// Возвращает имя её файла.
+pub(crate) fn find_other_database(dir: &Path, skip: &[&Path]) -> std::io::Result<Option<String>> {
+    let skip: Vec<PathBuf> = skip
+        .iter()
+        .filter_map(|p| std::fs::canonicalize(p).ok())
+        .collect();
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        if is_own_copy(&name, ".db") || is_own_copy(&name, PARTIAL_SUFFIX) || !path.is_file() {
+            continue;
+        }
+        let known = std::fs::canonicalize(&path).is_ok_and(|p| skip.contains(&p));
+        if !known && is_trackly_database(&path) {
+            return Ok(Some(name));
+        }
+    }
+    Ok(None)
+}
+
+/// Файл SQLite с таблицами Trackly. Нечитаемая база SQLite тоже считается ею: занятый
+/// или повреждённый файл безопаснее не соседить.
+fn is_trackly_database(path: &Path) -> bool {
+    use std::io::Read;
+    const MAGIC: &[u8; 16] = b"SQLite format 3\0";
+    let mut head = [0u8; 16];
+    let read = std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut head));
+    if read.is_err() || &head != MAGIC {
+        return false;
+    }
+    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .and_then(|conn| {
+            conn.query_row(
+                "SELECT COUNT(*) FROM sqlite_master \
+                 WHERE type = 'table' AND name IN ('app_settings', 'scheduled_tasks')",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+        })
+        .map_or(true, |tables| tables == 2)
+}
+
+/// Внутренняя функция: выполняет rusqlite::backup::Backup + integrity_check.
 fn run_rusqlite_backup(readers: &ReaderPool, dest_path: &Path) -> Result<(), AppError> {
     // Открываем destination connection
     let mut dest_conn = Connection::open(dest_path).map_err(|e| AppError::Internal {

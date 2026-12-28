@@ -1,4 +1,4 @@
-//! Integration test: V078 user_avatars и репозиторий аватарок (Phase 55.3 Plan 04).
+//! Integration test: V078 user_avatars, V079 erased_avatar_keys и репозиторий аватарок (Phase 55.3 Plan 04).
 //! Только вымышленные данные.
 
 use std::collections::HashSet;
@@ -98,7 +98,7 @@ fn v078_file_is_additive_and_ends_with_user_version() {
 #[test]
 fn repo_rev_grows_through_set_clear_and_set() {
     let dir = TempDir::new().unwrap();
-    let conn = open_at(&dir, 78);
+    let conn = open_at(&dir, 79);
     assert_eq!(REPO.get_on(&conn, 2).unwrap(), None);
 
     assert_eq!(
@@ -137,7 +137,7 @@ fn repo_rev_grows_through_set_clear_and_set() {
 #[test]
 fn repo_notice_is_given_once_and_keeps_only_the_last() {
     let dir = TempDir::new().unwrap();
-    let conn = open_at(&dir, 78);
+    let conn = open_at(&dir, 79);
     assert_eq!(REPO.take_notice_on(&conn, 2).unwrap(), None);
 
     REPO.set_photo_on(&conn, 2, K1, &CROP, Some("changed"), 100)
@@ -160,7 +160,7 @@ fn repo_notice_is_given_once_and_keeps_only_the_last() {
 #[test]
 fn repo_list_keeps_cleared_users_and_live_keys_skip_them() {
     let dir = TempDir::new().unwrap();
-    let conn = open_at(&dir, 78);
+    let conn = open_at(&dir, 79);
     REPO.set_photo_on(&conn, 3, K2, &CROP, None, 100).unwrap();
     REPO.set_photo_on(&conn, 2, K1, &CROP, None, 100).unwrap();
     REPO.clear_photo_on(&conn, 2, None, 200).unwrap();
@@ -172,5 +172,44 @@ fn repo_list_keeps_cleared_users_and_live_keys_skip_them() {
     assert_eq!(
         REPO.live_keys_on(&conn).unwrap(),
         HashSet::from([K2.to_string()])
+    );
+}
+
+#[test]
+fn v079_adds_table_and_keeps_photos() {
+    let dir = TempDir::new().unwrap();
+    let mut conn = open_at(&dir, 78);
+    conn.execute(
+        "INSERT INTO user_avatars (user_id, rev, file_key, updated_at_utc)
+           VALUES (2, 1, ?1, 1700000000)",
+        [K1],
+    )
+    .unwrap();
+    migrations::run_up_to(&mut conn, 79).unwrap();
+    assert_eq!(count(&conn, "PRAGMA user_version"), 79);
+    assert_eq!(REPO.erased_keys_on(&conn).unwrap(), HashSet::new());
+    assert_eq!(
+        REPO.live_keys_on(&conn).unwrap(),
+        HashSet::from([K1.to_string()])
+    );
+}
+
+#[test]
+fn repo_remembers_replaced_and_cleared_keys() {
+    let dir = TempDir::new().unwrap();
+    let conn = open_at(&dir, 79);
+    REPO.set_photo_on(&conn, 2, K1, &CROP, None, 100).unwrap();
+    assert_eq!(REPO.erased_keys_on(&conn).unwrap(), HashSet::new());
+    REPO.set_photo_on(&conn, 2, K2, &CROP, None, 200).unwrap();
+    assert_eq!(
+        REPO.erased_keys_on(&conn).unwrap(),
+        HashSet::from([K1.to_string()])
+    );
+    for now in [300, 400] {
+        REPO.clear_photo_on(&conn, 2, None, now).unwrap();
+    }
+    assert_eq!(
+        REPO.erased_keys_on(&conn).unwrap(),
+        HashSet::from([K1.to_string(), K2.to_string()])
     );
 }

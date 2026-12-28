@@ -387,26 +387,65 @@ fn names(dir: &std::path::Path) -> Vec<String> {
     v
 }
 
+async fn save_photo(ctx: &AppCtx, who: &Identity) -> String {
+    let (photo, crop) = (avatar_support::photo(), avatar_support::top_left());
+    let dto = ctx.avatars.save(who, None, photo, None, crop).await;
+    avatar_support::saved(dto.unwrap()).0
+}
+
 /// D-18: стёртое фото уходит и из копии, посторонний файл в ней остаётся.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn backup_mirrors_avatars_and_drops_erased_ones() {
-    let (svc, dir) = make_backup_service();
-    let store = AvatarStore::new(dir.path().join("ava_src"));
-    let svc = svc.with_avatars_dir(store.root().to_path_buf());
-    let key = "a".repeat(32);
-    store.write(&key, b"source", b"large", b"small").unwrap();
+    let (ctx, dir) = avatar_support::make_test_ctx().await;
+    let user = avatar_support::seed_user(&ctx, "bk_owner", "Петров П.П.", Role::Employee).await;
+    let who = avatar_support::ident(user, Role::Employee);
+    let key = save_photo(&ctx, &who).await;
     let bdir = dir.path().join("bk");
     let copy = bdir.join("avatars");
 
-    svc.run_backup(bdir.to_str().unwrap()).await.unwrap();
+    ctx.backup.run_backup(bdir.to_str().unwrap()).await.unwrap();
     assert_eq!(names(&copy), avatar_support::files_of(&key));
-    let source = copy.join(format!("{key}-src.jpg"));
-    assert_eq!(std::fs::read(source).unwrap(), b"source");
 
     std::fs::write(copy.join("notes.txt"), b"x").unwrap();
-    store.remove(&key).unwrap();
-    svc.run_backup(bdir.to_str().unwrap()).await.unwrap();
+    ctx.avatars.delete(&who, None).await.unwrap();
+    ctx.backup.run_backup(bdir.to_str().unwrap()).await.unwrap();
     assert_eq!(names(&copy), ["notes.txt"]);
+}
+
+/// S-01: две базы делают копии в одну папку. Каждая стирает только свои фото.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_databases_share_a_backup_folder() {
+    let shared = tempfile::tempdir().unwrap();
+    let copy = shared.path().join("avatars");
+    let mut bases = Vec::new();
+    for _ in 0..2 {
+        let (ctx, dir) = avatar_support::make_test_ctx().await;
+        let user = avatar_support::seed_user(&ctx, "owner", "Иванов И.И.", Role::Employee).await;
+        let who = avatar_support::ident(user, Role::Employee);
+        let key = save_photo(&ctx, &who).await;
+        bases.push((ctx, dir, who, key));
+    }
+    let backup_all = || async {
+        for (ctx, ..) in &bases {
+            let folder = shared.path().to_str().unwrap();
+            ctx.backup.run_backup(folder).await.unwrap();
+        }
+    };
+    let expect = |keys: &[&String]| {
+        let mut files: Vec<_> = keys
+            .iter()
+            .flat_map(|k| avatar_support::files_of(k))
+            .collect();
+        files.sort();
+        assert_eq!(names(&copy), files);
+    };
+    backup_all().await;
+    backup_all().await;
+    expect(&[&bases[0].3, &bases[1].3]);
+
+    bases[0].0.avatars.delete(&bases[0].2, None).await.unwrap();
+    backup_all().await;
+    expect(&[&bases[1].3]);
 }
 
 /// Вернули копию БД без папки `avatars`: следующая копия не стирает фото, на
@@ -416,15 +455,7 @@ async fn backup_after_restoring_only_the_database_keeps_photos() {
     let (ctx, dir) = avatar_support::make_test_ctx().await;
     let user = avatar_support::seed_user(&ctx, "bk_owner", "Петров П.П.", Role::Employee).await;
     let who = avatar_support::ident(user, Role::Employee);
-    let save = || async {
-        let crop = avatar_support::top_left();
-        let dto = ctx
-            .avatars
-            .save(&who, None, avatar_support::photo(), None, crop)
-            .await;
-        avatar_support::saved(dto.unwrap()).0
-    };
-    let key = save().await;
+    let key = save_photo(&ctx, &who).await;
     let bdir = dir.path().join("bk");
     let copy = bdir.join("avatars");
     ctx.backup.run_backup(bdir.to_str().unwrap()).await.unwrap();
@@ -435,7 +466,7 @@ async fn backup_after_restoring_only_the_database_keeps_photos() {
     assert_eq!(names(&copy), avatar_support::files_of(&key));
 
     // Заменённое фото из копии уходит (D-18).
-    let new = save().await;
+    let new = save_photo(&ctx, &who).await;
     ctx.backup.run_backup(bdir.to_str().unwrap()).await.unwrap();
     assert_eq!(names(&copy), avatar_support::files_of(&new));
 }
@@ -459,8 +490,8 @@ async fn backup_survives_an_avatar_failure() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn scheduled_backup_copies_avatars_and_attachments() {
     let (mut ctx, dir) = avatar_support::make_test_ctx().await;
-    let key = "b".repeat(32);
-    ctx.avatars.store().write(&key, b"1", b"2", b"3").unwrap();
+    let user = avatar_support::seed_user(&ctx, "bk_owner", "Петров П.П.", Role::Employee).await;
+    let key = save_photo(&ctx, &avatar_support::ident(user, Role::Employee)).await;
     put_blob(&dir.path().join("attachments"), &h('a'), b"one");
     let bdir = dir.path().join("bk");
     configure(&ctx, Some(bdir.to_str().unwrap()), Some("daily"), None).await;

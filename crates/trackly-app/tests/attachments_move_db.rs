@@ -217,10 +217,10 @@ async fn move_db_keeps_a_photo_replaced_midway() -> anyhow::Result<()> {
     let dest = dir.path().join("moved").join("avatars");
     let new = "f".repeat(32);
     store.write(KEY, b"src", b"large", b"small")?;
-    ctx.backup.copy_avatars_to(&dest, true).await?;
+    ctx.backup.copy_avatars_to(&dest).await?;
     store.write(&new, b"src", b"large", b"small")?;
     store.remove(KEY)?;
-    assert_eq!(ctx.backup.copy_avatars_to(&dest, false).await?, 3);
+    assert_eq!(ctx.backup.copy_avatars_to(&dest).await?, 3);
     let names: Vec<_> = avatar_files(&dest).into_iter().map(|(n, _)| n).collect();
     for key in [KEY, new.as_str()] {
         assert_eq!(names.iter().filter(|n| n.starts_with(key)).count(), 3);
@@ -248,5 +248,48 @@ async fn move_db_copies_avatars_before_the_database() -> anyhow::Result<()> {
     let missing = dir.path().join("missing");
     assert!(move_to(missing.join("trackly.db")).await.is_err());
     assert!(!missing.exists());
+    Ok(())
+}
+
+/// S-01: рядом с другой базой `avatars` стала бы общей, поэтому перенос отклоняется
+/// до первых изменений. Прежний файл самой базы и её копии переносу не мешают.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn move_db_refuses_a_folder_with_another_database() -> anyhow::Result<()> {
+    let dir = tempfile::TempDir::new()?;
+    let ctx = make_ctx(dir.path(), "").await?;
+    ctx.avatars.store().write(KEY, b"src", b"large", b"small")?;
+    let admin = Identity::trusted_admin();
+    let move_to =
+        |p: PathBuf| build_settings_move_db(&ctx, &admin, p.to_string_lossy().to_string());
+
+    let target = dir.path().join("busy");
+    let foreign = "e".repeat(32);
+    std::fs::create_dir_all(target.join("avatars"))?;
+    std::fs::write(target.join(format!("avatars/{foreign}-src.jpg")), b"x")?;
+    ctx.backup.backup_to_path(&target.join("other.db")).await?;
+    let before = config_text(&ctx);
+    let err = format!(
+        "{:?}",
+        move_to(target.join("trackly.db")).await.unwrap_err()
+    );
+    assert!(err.contains("other.db"), "{err}");
+    assert_eq!(config_text(&ctx), before, "конфиг не изменён");
+    assert!(!target.join("trackly.db").exists());
+    assert_eq!(avatar_files(&target.join("avatars")).len(), 1);
+
+    // Копии и посторонние файлы базой не считаются, чужие фото остаются.
+    let free = dir.path().join("free");
+    std::fs::create_dir_all(free.join("avatars"))?;
+    std::fs::write(free.join(format!("avatars/{foreign}-src.jpg")), b"x")?;
+    std::fs::write(free.join("notes.db"), b"not a database at all")?;
+    rusqlite::Connection::open(free.join("alien.db"))?.execute_batch("CREATE TABLE t (x)")?;
+    ctx.backup
+        .backup_to_path(&free.join("trackly-backup-1700000000.db"))
+        .await?;
+    move_to(free.join("trackly.db")).await?;
+    assert_eq!(avatar_files(&free.join("avatars")).len(), 4);
+    // Тот же файл ещё раз и новое имя рядом с самой базой.
+    move_to(free.join("trackly.db")).await?;
+    move_to(dir.path().join("renamed.db")).await?;
     Ok(())
 }

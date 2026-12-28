@@ -10,6 +10,7 @@ use trackly_app::services::avatar_store::{mirror_avatars, valid_key, AvatarKind,
 
 const K1: &str = "0123456789abcdef0123456789abcdef";
 const K2: &str = "fedcba9876543210fedcba9876543210";
+const K3: &str = "33333333333333333333333333333333";
 const HOUR: Duration = Duration::from_secs(3600);
 const KINDS: [AvatarKind; 3] = [AvatarKind::Source, AvatarKind::Large, AvatarKind::Small];
 
@@ -178,14 +179,14 @@ fn sweep_and_mirror_skip_symlinks() {
 
     let dest = d.path().join("backup");
     assert_eq!(
-        mirror_avatars(s.root(), &dest, &HashSet::new()).unwrap(),
+        mirror_avatars(s.root(), &dest, &keys(&[K1]), &keys(&[])).unwrap(),
         (0, 0)
     );
     assert!(names(&dest).is_empty(), "ссылка из источника не копируется");
 
     std::os::unix::fs::symlink(&outside, dest.join(&link)).unwrap();
     assert_eq!(
-        mirror_avatars(s.root(), &dest, &HashSet::new()).unwrap(),
+        mirror_avatars(s.root(), &dest, &keys(&[]), &keys(&[K1])).unwrap(),
         (0, 0)
     );
     assert_eq!(names(&dest), [link], "ссылка в приёмнике не удаляется");
@@ -213,33 +214,33 @@ fn remove_waits_out_a_short_denial() {
     assert!(names(s.root()).is_empty());
 }
 
+fn keys(list: &[&str]) -> HashSet<String> {
+    list.iter().map(|k| k.to_string()).collect()
+}
+
 #[test]
 fn mirror_copies_missing_and_erases_removed_photos() {
     let (d, s) = store();
     let dest = d.path().join("backup").join("avatars");
     put(&s, K1);
     put(&s, K2);
+    put(&s, K3);
     fs::write(s.root().join(format!("{K1}-l.jpg.tmp")), b"part").unwrap();
     fs::write(s.root().join("notes.txt"), b"x").unwrap();
-    assert_eq!(
-        mirror_avatars(s.root(), &dest, &HashSet::new()).unwrap(),
-        (6, 0)
-    );
-    assert_eq!(
-        mirror_avatars(s.root(), &dest, &HashSet::new()).unwrap(),
-        (0, 0)
-    );
+    let live = keys(&[K1, K2]);
+    let mirror = |live: &HashSet<String>, erased: &[&str]| {
+        mirror_avatars(s.root(), &dest, live, &keys(erased))
+    };
+    assert_eq!(mirror(&live, &[]).unwrap(), (6, 0), "K3 в БД не стоит");
+    assert_eq!(mirror(&live, &[]).unwrap(), (0, 0));
 
     fs::write(dest.join("keep.txt"), b"x").unwrap();
-    // Остатки прерванных копий: стёртого фото и живого.
+    // Остаток прерванной копии стёртого фото.
     fs::write(dest.join(format!("{K1}-src.jpg.tmp")), b"part").unwrap();
     fs::write(dest.join(format!("{K2}-src.jpg.tmp")), b"part").unwrap();
     fs::remove_file(dest.join(format!("{K2}-src.jpg"))).unwrap();
     s.remove(K1).unwrap();
-    assert_eq!(
-        mirror_avatars(s.root(), &dest, &HashSet::new()).unwrap(),
-        (1, 4)
-    );
+    assert_eq!(mirror(&keys(&[K2]), &[K1]).unwrap(), (1, 4));
 
     let mut expected = files_of(K2);
     expected.push("keep.txt".to_string());
@@ -251,6 +252,23 @@ fn mirror_copies_missing_and_erases_removed_photos() {
     );
 }
 
+/// S-01: в папке копий лежат фото другой базы, эта база о них не знает.
+#[test]
+fn mirror_leaves_photos_of_another_database() {
+    let (d, s) = store();
+    let dest = d.path().join("backup");
+    let other = AvatarStore::new(dest.clone());
+    other.ensure_dirs().unwrap();
+    put(&other, K2);
+    put(&s, K1);
+    let done = mirror_avatars(s.root(), &dest, &keys(&[K1]), &keys(&[K3])).unwrap();
+    assert_eq!(done, (3, 0));
+    let mut expected = files_of(K1);
+    expected.extend(files_of(K2));
+    expected.sort();
+    assert_eq!(names(&dest), expected);
+}
+
 /// Вернули одну БД: каталог фото пуст, а строки на них ссылаются.
 #[test]
 fn mirror_keeps_the_last_copy_of_live_photos() {
@@ -258,14 +276,17 @@ fn mirror_keeps_the_last_copy_of_live_photos() {
     let dest = d.path().join("backup");
     put(&s, K1);
     put(&s, K2);
-    let live = HashSet::from([K1.to_string()]);
-    mirror_avatars(s.root(), &dest, &live).unwrap();
+    mirror_avatars(s.root(), &dest, &keys(&[K1, K2]), &keys(&[])).unwrap();
     s.remove(K1).unwrap();
     s.remove(K2).unwrap();
-    // Недописанный файл последней копией не считается.
-    fs::write(dest.join(format!("{K1}-l.jpg.tmp")), b"part").unwrap();
 
-    assert_eq!(mirror_avatars(s.root(), &dest, &live).unwrap(), (0, 4));
+    let live = keys(&[K1]);
+    // Ключ сразу в обоих наборах считается живым.
+    let erased = keys(&[K1, K2]);
+    assert_eq!(
+        mirror_avatars(s.root(), &dest, &live, &erased).unwrap(),
+        (0, 3)
+    );
     assert_eq!(names(&dest), files_of(K1), "K2 стёрт и в БД не стоит");
 }
 
@@ -274,23 +295,21 @@ fn unreadable_or_missing_source_leaves_the_copy_alone() {
     let (d, s) = store();
     let dest = d.path().join("backup");
     put(&s, K1);
-    mirror_avatars(s.root(), &dest, &HashSet::new()).unwrap();
+    let (none, k1) = (keys(&[]), keys(&[K1]));
+    mirror_avatars(s.root(), &dest, &k1, &none).unwrap();
 
     // Файл на месте каталога не читается как каталог на любой ОС.
     let broken = d.path().join("broken");
     fs::write(&broken, b"x").unwrap();
-    assert!(mirror_avatars(&broken, &dest, &HashSet::new()).is_err());
+    assert!(mirror_avatars(&broken, &dest, &none, &k1).is_err());
     assert_eq!(names(&dest), files_of(K1));
 
     let missing = d.path().join("missing");
-    assert_eq!(
-        mirror_avatars(&missing, &dest, &HashSet::new()).unwrap(),
-        (0, 0)
-    );
+    assert_eq!(mirror_avatars(&missing, &dest, &none, &k1).unwrap(), (0, 0));
     assert_eq!(names(&dest), files_of(K1));
     let untouched = d.path().join("untouched");
     assert_eq!(
-        mirror_avatars(&missing, &untouched, &HashSet::new()).unwrap(),
+        mirror_avatars(&missing, &untouched, &none, &k1).unwrap(),
         (0, 0)
     );
     assert!(!untouched.exists());
@@ -304,7 +323,7 @@ fn mirror_onto_itself_changes_nothing() {
     std::fs::write(&tmp, b"part").unwrap();
     let same = dir.path().join(".");
     assert_eq!(
-        mirror_avatars(dir.path(), &same, &HashSet::new()).unwrap(),
+        mirror_avatars(dir.path(), &same, &keys(&[]), &keys(&[&"a".repeat(32)])).unwrap(),
         (0, 0)
     );
     assert!(tmp.is_file());
