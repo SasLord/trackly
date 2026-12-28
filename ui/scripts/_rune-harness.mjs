@@ -146,7 +146,9 @@ export async function gateMain({ tag, scriptUrl, mutants, runCases }) {
     } catch (e) {
       bad = [`[CRASH] ${e && e.stack ? e.stack : e}`];
     }
-    process.stdout.write(JSON.stringify(bad) + '\n');
+    // Выход только после записи: в pipe на macOS и Windows она асинхронна, и process.exit
+    // сразу за write терял результат («дочерний процесс без результата (status 0)»).
+    await new Promise((done) => process.stdout.write(JSON.stringify(bad) + '\n', done));
     process.exit(0);
   }
   const run = (idx) =>
