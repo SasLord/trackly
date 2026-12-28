@@ -17,6 +17,45 @@
 
 export type SaveFileResult = 'saved' | 'cancelled';
 
+/** Диалог «Сохранить как» окна Tauri; `null` — отменён. */
+async function pickPath(suggestedName: string): Promise<string | null> {
+  const extension = suggestedName.includes('.') ? suggestedName.split('.').pop()! : '';
+  const { save } = await import('@tauri-apps/plugin-dialog');
+  return save({
+    defaultPath: suggestedName,
+    filters: extension ? [{ name: extension.toUpperCase(), extensions: [extension] }] : [],
+  });
+}
+
+/** Скачивание силами браузера: файл пишется сразу на диск, не проходя через память страницы. */
+export function saveFromUrl(url: string, suggestedName: string): void {
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = suggestedName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+/**
+ * Окно Tauri: файл пишется частями, в памяти только одна. `parts` начинает читать после выбора
+ * пути; первая часть создаёт файл заново, остальные дописываются.
+ */
+export async function saveParts(
+  parts: () => AsyncIterable<Uint8Array>,
+  suggestedName: string,
+): Promise<SaveFileResult> {
+  const path = await pickPath(suggestedName);
+  if (!path) return 'cancelled';
+  const { writeFile } = await import('@tauri-apps/plugin-fs');
+  let append = false;
+  for await (const part of parts()) {
+    await writeFile(path, part, { append });
+    append = true;
+  }
+  return 'saved';
+}
+
 export async function saveFile(
   bytes: Uint8Array,
   suggestedName: string,
@@ -25,18 +64,8 @@ export async function saveFile(
   const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
   if (isTauri) {
-    const extension = suggestedName.includes('.') ? suggestedName.split('.').pop()! : '';
-
-    const { save } = await import('@tauri-apps/plugin-dialog');
-    const path = await save({
-      defaultPath: suggestedName,
-      filters: extension ? [{ name: extension.toUpperCase(), extensions: [extension] }] : [],
-    });
-
-    if (!path) {
-      return 'cancelled';
-    }
-
+    const path = await pickPath(suggestedName);
+    if (!path) return 'cancelled';
     const { writeFile } = await import('@tauri-apps/plugin-fs');
     await writeFile(path, bytes);
     return 'saved';
@@ -48,12 +77,7 @@ export async function saveFile(
   ) as ArrayBuffer;
   const blob = new Blob([arrayBuffer], { type: mimeType });
   const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = suggestedName;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
+  saveFromUrl(url, suggestedName);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   return 'saved';
 }

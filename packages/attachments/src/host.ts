@@ -1,5 +1,3 @@
-import { saveFile } from '@trackly/kit/utils/saveFile';
-
 // Хуки доступа вложений. Пакет не знает auth: приложение регистрирует адаптер
 // (setAttachmentsHost) до mount. Без регистрации пользователя «нет» — минимум прав.
 
@@ -15,8 +13,6 @@ export interface AttachmentsHost {
   uploadCommand?: string;
   /** Переопределение URL файла/миниатюры (по умолчанию логика Trackly). */
   fileUrl?(id: number, kind: 'file' | 'thumb'): string;
-  /** Сохранение байтов на диск (по умолчанию saveFile из kit: диалог Tauri или <a download>). */
-  saveFile?(bytes: Uint8Array, name: string, mime: string): Promise<'saved' | 'cancelled'>;
   /** Приложение сохраняет файл само по номеру, без байтов в webview (Link: видео до 500 МБ). */
   saveById?(id: number, name: string): Promise<'saved' | 'cancelled'>;
 }
@@ -59,19 +55,7 @@ export function fileUrlOverride(id: number, kind: 'file' | 'thumb'): string | nu
   return host.fileUrl ? host.fileUrl(id, kind) : null;
 }
 
-/** Сохранить файл средствами приложения. `false` — таких нет, байты берёт вызывающий. */
-export async function saveAttachmentById(id: number, name: string): Promise<boolean> {
-  if (!host.saveById) return false;
-  await host.saveById(id, name);
-  return true;
-}
-
-/** Сохранение вложения: хук приложения или общий saveFile. */
-export async function saveAttachmentFile(
-  bytes: Uint8Array,
-  name: string,
-  mime: string,
-): Promise<'saved' | 'cancelled'> {
-  if (host.saveFile) return host.saveFile(bytes, name, mime);
-  return saveFile(bytes, name, mime);
+/** Сохранение средствами приложения; `null` — их нет, файл сохраняет пакет. */
+export function saveByApp(id: number, name: string): Promise<'saved' | 'cancelled'> | null {
+  return host.saveById ? host.saveById(id, name) : null;
 }

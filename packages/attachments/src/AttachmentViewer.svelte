@@ -3,14 +3,14 @@
   // Рендерится блоком вложений как СОСЕДНИЙ Modal верхнего уровня (не внутри
   // чужого Modal-контента). Тосты не выводит: все состояния — внутри тела.
   import { untrack } from 'svelte';
-  import { allowDownload, saveAttachmentById, saveAttachmentFile } from './host';
+  import { allowDownload } from './host';
   import Modal from '@trackly/kit/components/Modal.svelte';
   import Button from '@trackly/kit/components/Button.svelte';
   import Spinner from '@trackly/kit/components/Spinner.svelte';
   import IconZoomMode from '@trackly/kit/components/icons/IconZoomMode.svelte';
   import { formatFileSize } from '@trackly/kit/utils/formatFileSize';
   import { formatDateTimeShort } from '@trackly/kit/utils/date';
-  import { attachmentUrl, fetchAttachmentBytes, probeAttachment } from './api';
+  import { attachmentUrl, downloadAttachment, probeAttachment } from './api';
   import { actorLabel } from './labels';
   import { CODEC_TEXT, mediaKind, pauseOthers } from './media';
   import type { AttachmentDto } from './types';
@@ -181,17 +181,21 @@
     saveZoomMode(mode);
   }
 
+  /** Файл, который не удалось сохранить: сообщение видно, пока открыт он сам. */
+  let failedId = $state<number | null>(null);
+
   async function download() {
     if (!current || !canDownload || downloading) return;
+    const item = current;
     downloading = true;
+    failedId = null;
     try {
       // Страж (чужая беседа): запись в журнал ДО сохранения; отказ стража — файл не сохраняется.
-      if (!(await allowDownload(current.id))) return;
-      if (await saveAttachmentById(current.id, current.originalName)) return;
-      const buf = await fetchAttachmentBytes(current.id);
-      await saveAttachmentFile(new Uint8Array(buf), current.originalName, current.mime);
+      if (!(await allowDownload(item.id))) return;
+      await downloadAttachment(item);
     } catch {
-      // Без тоста (D-13): состояние ошибки показывает тело при повторном открытии.
+      // Без тоста (D-13): строка в теле просмотрщика.
+      failedId = item.id;
     } finally {
       downloading = false;
     }
@@ -241,6 +245,10 @@
 
     {#if deletedLine}
       <p class="deleted-strip">{deletedLine}</p>
+    {/if}
+
+    {#if current && failedId === current.id}
+      <p class="deleted-strip" role="alert">Не удалось скачать файл. Попробуйте ещё раз.</p>
     {/if}
 
     <div class="stage" bind:clientWidth={stageW} bind:clientHeight={stageH}>

@@ -275,13 +275,16 @@ fn mp3_frame_len(h: &[u8]) -> Option<usize> {
 fn mp4_tracks<R: Read + Seek>(src: &mut R) -> Option<(bool, bool)> {
     let end = src.seek(io::SeekFrom::End(0)).ok()?;
     let mut budget = 10_000u32;
-    let (moov, moov_end) = find_boxes(src, 0, end, b"moov", &mut budget)?
+    // Nothing after `moov` is needed: some recorders leave stray bytes there.
+    let (moov, moov_end) = find_boxes(src, 0, end, b"moov", 1, &mut budget)?
         .first()
         .copied()?;
     let (mut video, mut sound) = (false, false);
-    for (trak, trak_end) in find_boxes(src, moov, moov_end, b"trak", &mut budget)? {
-        for (mdia, mdia_end) in find_boxes(src, trak, trak_end, b"mdia", &mut budget)? {
-            for (hdlr, hdlr_end) in find_boxes(src, mdia, mdia_end, b"hdlr", &mut budget)? {
+    for (trak, trak_end) in find_boxes(src, moov, moov_end, b"trak", usize::MAX, &mut budget)? {
+        for (mdia, mdia_end) in find_boxes(src, trak, trak_end, b"mdia", usize::MAX, &mut budget)? {
+            for (hdlr, hdlr_end) in
+                find_boxes(src, mdia, mdia_end, b"hdlr", usize::MAX, &mut budget)?
+            {
                 if hdlr_end - hdlr < 12 {
                     return None;
                 }
@@ -296,12 +299,14 @@ fn mp4_tracks<R: Read + Seek>(src: &mut R) -> Option<(bool, bool)> {
     Some((video, sound))
 }
 
-/// Bodies `(start, end)` of the boxes `name` directly inside `from..to`.
+/// Bodies `(start, end)` of the first `most` boxes `name` directly inside
+/// `from..to`.
 fn find_boxes<R: Read + Seek>(
     src: &mut R,
     from: u64,
     to: u64,
     name: &[u8; 4],
+    most: usize,
     budget: &mut u32,
 ) -> Option<Vec<(u64, u64)>> {
     let mut out = Vec::new();
@@ -327,6 +332,9 @@ fn find_boxes<R: Read + Seek>(
         }
         if &h[4..] == name {
             out.push((at + header, at + size));
+            if out.len() >= most {
+                break;
+            }
         }
         at += size;
     }
@@ -1136,6 +1144,9 @@ mod tests {
         assert_eq!(refine(&mp4_with(&[b"soun"])), "audio/mp4");
         assert_eq!(refine(&mp4_with(&[b"soun", b"vide"])), "video/mp4");
         assert_eq!(refine(&mp4_with(&[])), "video/mp4");
+        // Stray bytes after `moov` do not matter.
+        let tail = [mp4_with(&[b"soun"]), vec![0xFF; 11]].concat();
+        assert_eq!(refine(&tail), "audio/mp4");
         // Cut or damaged: stays video.
         let whole = mp4_with(&[b"soun"]);
         assert_eq!(refine(&whole[..whole.len() - 5]), "video/mp4");

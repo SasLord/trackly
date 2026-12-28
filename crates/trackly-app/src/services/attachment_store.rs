@@ -213,47 +213,62 @@ impl AttachmentStore {
 
     /// Lists blobs and stale temp files. Symlinks are skipped, `thumbs/` and
     /// `.tmp/` are never treated as shards, non-hash names are ignored.
+    /// The server keeps working meanwhile: a file that vanished between the
+    /// listing and the look at it is skipped.
     pub fn scan(&self) -> io::Result<StoreScan> {
         let mut out = StoreScan::default();
         for shard in fs::read_dir(&self.root)? {
             let shard = shard?;
             let name = shard.file_name().to_string_lossy().into_owned();
-            let md = fs::symlink_metadata(shard.path())?;
+            let Some(md) = present(fs::symlink_metadata(shard.path()))? else {
+                continue;
+            };
             if md.file_type().is_symlink() || !md.is_dir() {
                 continue;
             }
-            if name == ".tmp" {
-                for f in fs::read_dir(shard.path())? {
-                    let f = f?;
-                    let fm = fs::symlink_metadata(f.path())?;
-                    if fm.file_type().is_symlink() || !fm.is_file() {
-                        continue;
-                    }
-                    out.tmp_files.push((f.path(), fm.modified().ok()));
-                }
+            let is_tmp = name == ".tmp";
+            if !is_tmp
+                && (name.len() != 2
+                    || !name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+            {
                 continue;
             }
-            if name.len() != 2 || !name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+            let Some(files) = present(fs::read_dir(shard.path()))? else {
                 continue;
-            }
-            for f in fs::read_dir(shard.path())? {
+            };
+            for f in files {
                 let f = f?;
                 let fname = f.file_name().to_string_lossy().into_owned();
-                if !valid_hash(&fname) || !fname.starts_with(&name) {
+                if !is_tmp && (!valid_hash(&fname) || !fname.starts_with(&name)) {
                     continue;
                 }
-                let fm = fs::symlink_metadata(f.path())?;
+                let Some(fm) = present(fs::symlink_metadata(f.path()))? else {
+                    continue;
+                };
                 if fm.file_type().is_symlink() || !fm.is_file() {
                     continue;
                 }
-                out.blobs.push(BlobEntry {
-                    hash: fname,
-                    size: fm.len(),
-                    mtime: fm.modified().ok(),
-                });
+                if is_tmp {
+                    out.tmp_files.push((f.path(), fm.modified().ok()));
+                } else {
+                    out.blobs.push(BlobEntry {
+                        hash: fname,
+                        size: fm.len(),
+                        mtime: fm.modified().ok(),
+                    });
+                }
             }
         }
         Ok(out)
+    }
+}
+
+/// `None` for an entry that no longer exists.
+fn present<T>(r: io::Result<T>) -> io::Result<Option<T>> {
+    match r {
+        Ok(v) => Ok(Some(v)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
     }
 }
 
@@ -391,5 +406,14 @@ mod tests {
         assert!(!AttachmentStore::new(d.path().join("nope")).root_available());
         let (_d2, s) = store();
         assert!(s.root_available());
+    }
+
+    #[test]
+    fn vanished_entry_is_not_an_error() {
+        let gone = std::env::temp_dir().join(format!("нет-{}", uuid::Uuid::new_v4()));
+        assert!(present(fs::symlink_metadata(&gone)).unwrap().is_none());
+        assert!(present(fs::read_dir(&gone)).unwrap().is_none());
+        let denied: io::Result<()> = Err(io::ErrorKind::PermissionDenied.into());
+        assert!(present(denied).is_err());
     }
 }

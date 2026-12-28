@@ -218,7 +218,9 @@ impl AttachmentService {
                 }
                 report.lost = db_hashes
                     .iter()
-                    .filter(|h| !on_disk.contains(h.as_str()))
+                    // Файл мог появиться после обхода каталога (загрузка на
+                    // работающем сервере), поэтому он ищется ещё раз.
+                    .filter(|h| !on_disk.contains(h.as_str()) && !store.blob_exists(h))
                     .count() as i64;
                 for (path, mtime) in &scan.tmp_files {
                     if older_than_grace(*mtime, now) {

@@ -223,8 +223,7 @@
           <DetailField label="Файлы-сироты" value={String(report.orphansYoung)} />
           {#if report.orphansYoung > 0}
             <span class="caption">
-              Файлы без записей в базе. Удаляются автоматически при следующем запуске, если старше
-              суток.
+              Файлы без записей в базе. Проверка раз в сутки удаляет те, что старше суток.
             </span>
           {/if}
         </div>

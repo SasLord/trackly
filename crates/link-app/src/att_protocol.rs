@@ -5,7 +5,7 @@
 //! используется только путь. Аватарки (фаза 55.3): `/avatar/<user_id>/<key>/<вид>`. Путь на диске из URI не берётся: из него извлекается лишь целый
 //! id и разрешённый вид. Журнала с путями и именами файлов нет намеренно.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
@@ -364,9 +364,8 @@ async fn read_capped(resp: &mut reqwest::Response, max: u64) -> Result<Vec<u8>, 
 pub async fn save_to(http: &LinkHttp, id: i64, dest: &Path) -> Result<(), HttpError> {
     let path = format!("/api/v1/attachments/{id}/file");
     let mut resp = http.get_stream_range(&path, TOTAL_TIMEOUT, None).await?;
-    let mut part = dest.as_os_str().to_owned();
-    part.push(format!(".{}.part", uuid::Uuid::new_v4().simple()));
-    let part = PathBuf::from(part);
+    // Имя своё и короткое: к длинному имени файла суффикс уже не поместился бы.
+    let part = dest.with_file_name(format!("trackly-{}.part", uuid::Uuid::new_v4().simple()));
     let disk = |_: std::io::Error| HttpError::Decode;
     let written = async {
         let mut file = tokio::fs::File::create_new(&part).await.map_err(disk)?;
@@ -378,6 +377,9 @@ pub async fn save_to(http: &LinkHttp, id: i64, dest: &Path) -> Result<(), HttpEr
             }
             file.write_all(&chunk).await.map_err(disk)?;
         }
+        // Запись tokio идёт в фоне, и ошибку последней («нет места») отдаёт только flush: без него
+        // обрезанный файл заменил бы прежний, а человек увидел бы успех.
+        file.flush().await.map_err(disk)?;
         file.sync_all().await.map_err(disk)?;
         drop(file);
         tokio::fs::rename(&part, dest).await.map_err(disk)

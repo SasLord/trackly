@@ -17,7 +17,9 @@
 //        возвращает проигрыватель; в Link проба идёт по тому же адресу trackly-att (WR-04);
 //   [K9] у всех трёх проигрывателей закрыты своё «Скачать» и контекстное меню, а кнопка «Скачать»
 //        спрашивает стража до сохранения (WR-05);
-//   [K10] запуск одной записи ставит на паузу остальные, но не себя.
+//   [K10] запуск одной записи ставит на паузу остальные, но не себя;
+//   [K11] «Скачать» окна Trackly собирает файл из частей по длине ответа, без пропусков и
+//         повторов, а обрыв на середине - это ошибка, а не короткий файл.
 // Ограничение: воспроизведение и кодеки проверяются только вживую, в WebView2 и WKWebView.
 //
 // Usage: node scripts/check-chat-media.mjs [--selftest]
@@ -219,7 +221,10 @@ async function runCases(overrides) {
     });
     attHost.setAttachmentsHost({
       currentUser: () => null,
-      saveFile: async () => order.push('сохранение'),
+      saveById: async () => {
+        order.push('сохранение');
+        throw new Error('нет места');
+      },
     });
     answer = async () => ({ ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(1) });
     await view.click('Скачать');
@@ -230,6 +235,7 @@ async function runCases(overrides) {
       order.join() === 'страж 3,страж 3,сохранение',
       `${tag}: «Скачать» идёт мимо стража: ${order}`,
     );
+    expect('K9', /Не удалось скачать файл/.test(view.text()), `${tag}: сбой скачивания не виден`);
     release();
     await view.close();
   }
@@ -300,6 +306,42 @@ async function runCases(overrides) {
     delete globalThis.document.querySelectorAll;
     expect('K10', players.length === 3 && paused.join() === '0', `на паузе: ${paused}`);
     await view.close();
+  }
+
+  {
+    const { fileParts } = await import(pkgUrl('attachments', 'api.ts'));
+    const body = Uint8Array.from({ length: 23 }, (_, i) => i);
+    const collect = async (reply) => {
+      probes.length = 0;
+      answer = async () => reply(Number(/^bytes=(\d+)-$/.exec(probes.at(-1).range)[1]));
+      const got = [];
+      try {
+        for await (const p of fileParts(7, body.length)) {
+          got.push(...p);
+          if (probes.length > 9) return 'зациклено';
+        }
+      } catch {
+        return 'ошибка';
+      }
+      return got.join();
+    };
+    const res = (status, part) => ({
+      ok: status < 300,
+      status,
+      arrayBuffer: async () => part.slice().buffer,
+    });
+    const whole = body.join();
+    const parts = await collect((at) => res(206, body.subarray(at, at + 10)));
+    expect('K11', parts === whole && probes.length === 3, 'файл собран из частей неверно');
+    expect('K11', (await collect(() => res(200, body))) === whole, 'ответ целиком не принят');
+    for (const [why, late] of [
+      ['отказ', res(404, body)],
+      ['пустая часть', res(206, body.subarray(0, 0))],
+      ['весь файл вместо части', res(200, body)],
+    ]) {
+      const got = await collect((at) => (at === 0 ? res(206, body.subarray(0, 10)) : late));
+      expect('K11', got === 'ошибка', `${why} на середине: файл сохранён`);
+    }
   }
 
   // Link: адрес даёт схема trackly-att, проба обязана идти туда же, а не на HTTP-маршрут.
@@ -417,8 +459,8 @@ const MUTANTS = [
   {
     name: 'проба мимо схемы Link (WR-04)',
     file: API,
-    from: "fetch(attachmentUrl(id, 'file'), {",
-    to: 'fetch(`/api/v1/attachments/${id}/file`, {',
+    from: "await fetch(attachmentUrl(id, 'file'), {\n      credentials: 'same-origin',\n      headers: { Range: 'bytes=0-0' },",
+    to: "await fetch(`/api/v1/attachments/${id}/file`, {\n      credentials: 'same-origin',\n      headers: { Range: 'bytes=0-0' },",
     expect: 'K8',
   },
   {
@@ -485,6 +527,20 @@ const MUTANTS = [
     expect: 'K10',
   },
   {
+    name: 'скачивание по частям не сдвигается',
+    file: API,
+    from: 'at += part.length;',
+    to: 'at += 0;',
+    expect: 'K11',
+  },
+  {
+    name: 'обрыв скачивания на середине не замечен',
+    file: API,
+    from: 'part.length === 0 || (res.status !== 206 && at > 0)',
+    to: 'part.length < 0',
+    expect: 'K11',
+  },
+  {
     name: 'запись останавливает сама себя',
     file: MEDIA,
     from: 'el !== current && ',
@@ -494,8 +550,8 @@ const MUTANTS = [
   {
     name: '«Скачать» без стража (WR-05)',
     file: VIEWER,
-    from: 'if (!(await allowDownload(current.id))) return;',
-    to: 'void allowDownload(current.id);',
+    from: 'if (!(await allowDownload(item.id))) return;',
+    to: 'void allowDownload(item.id);',
     expect: 'K9',
   },
 ];

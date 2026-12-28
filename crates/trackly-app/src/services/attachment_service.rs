@@ -104,6 +104,9 @@ pub(crate) static MEDIA_PERMITS: tokio::sync::Semaphore = tokio::sync::Semaphore
 /// Bytes of the head read for signature sniffing.
 const HEAD_BYTES: usize = 32 * 1024;
 
+/// Multipart framing allowed on top of the file size.
+pub(crate) const BODY_OVERHEAD: u64 = 1024 * 1024;
+
 /// Failure while receiving the body into staging.
 #[derive(Debug)]
 pub enum StageError {
@@ -127,6 +130,7 @@ pub struct UploadTicket {
     pub parent: ParentRef,
     pub limit: i64,
     _slot: tokio::sync::OwnedSemaphorePermit,
+    _space: disk_space::Reservation,
 }
 
 /// Outcome of the check made before the first body byte is read.
@@ -412,6 +416,8 @@ pub struct AttachmentService {
     pub(crate) ws_tx: Option<Arc<tokio::sync::broadcast::Sender<WsEvent>>>,
     /// Upload slots per user (55.4, T-55.4-11).
     upload_slots: Arc<Mutex<HashMap<Option<i64>, Arc<tokio::sync::Semaphore>>>>,
+    /// Disk space promised to the uploads in progress.
+    promised: disk_space::Promised,
 }
 
 impl AttachmentService {
@@ -430,6 +436,7 @@ impl AttachmentService {
             audit_repo: Arc::new(SqliteAuditLogRepository),
             ws_tx: None,
             upload_slots: Arc::default(),
+            promised: disk_space::Promised::default(),
         }
     }
 
@@ -895,25 +902,39 @@ impl AttachmentService {
                 return Ok(Admission::Rejected(RejectCode::TooMany));
             }
         }
-        if !self.has_space_for(expected.unwrap_or(0)).await? {
-            return Ok(Admission::Rejected(RejectCode::NoSpace));
-        }
+        // The size first: a file over the limit is refused for its size even
+        // when the disk is full.
         let limit = self.receive_limit(parent.kind).await?;
+        let most = (limit.max(0) as u64).saturating_add(BODY_OVERHEAD);
+        if expected.is_some_and(|n| n > most) {
+            return Ok(Admission::Rejected(RejectCode::TooLarge));
+        }
+        let promised = self.promised.clone();
+        let root = self.store.root().to_path_buf();
+        // An undeclared size may turn out to be the largest allowed one.
+        let bytes = expected.unwrap_or(most);
+        let space = tokio::task::spawn_blocking(move || {
+            promised.reserve(|| disk_space::available(&root), bytes)
+        })
+        .await
+        .map_err(internal)?;
+        let Some(space) = space else {
+            return Ok(Admission::Rejected(RejectCode::NoSpace));
+        };
         Ok(Admission::Accepted(UploadTicket {
             parent,
             limit,
             _slot: slot,
+            _space: space,
         }))
     }
 
-    /// True when `incoming` more bytes leave the disk reserve intact.
-    async fn has_space_for(&self, incoming: u64) -> Result<bool, AppError> {
+    /// True while the disk reserve is intact.
+    async fn has_reserve(&self) -> Result<bool, AppError> {
         let root = self.store.root().to_path_buf();
-        tokio::task::spawn_blocking(move || {
-            disk_space::fits(disk_space::available(&root), incoming)
-        })
-        .await
-        .map_err(internal)
+        tokio::task::spawn_blocking(move || disk_space::fits(disk_space::available(&root), 0))
+            .await
+            .map_err(internal)
     }
 
     /// Effective upload limit: the setting, never above the hard ceiling.
@@ -957,7 +978,7 @@ impl AttachmentService {
         }
         // The declared size may have been missing or false, and other uploads
         // ran meanwhile.
-        if !self.has_space_for(0).await? {
+        if !self.has_reserve().await? {
             return Ok(reject(RejectCode::NoSpace));
         }
         let decoded = percent_encoding::percent_decode_str(raw_name)
@@ -1068,6 +1089,20 @@ impl AttachmentService {
         let Some(row) = row else {
             return Ok(reject(RejectCode::TooMany));
         };
+
+        // Another draft with the same content may have been removed, thumbnail
+        // included, after `prepare` had found it. The row keeps it from now on.
+        if PHOTO_MIMES.contains(&mime) {
+            let store = self.store.clone();
+            let hash = row.content_hash.clone();
+            tokio::task::spawn_blocking(move || {
+                if let Ok(blob) = store.blob_path(&hash) {
+                    ensure_thumbnail(&store, &hash, &blob);
+                }
+            })
+            .await
+            .map_err(internal)?;
+        }
 
         // D-15/D-25: only after the writer returned Ok.
         if !is_draft {
@@ -1444,6 +1479,23 @@ fn insert_audit(
     )
 }
 
+/// Makes the thumbnail unless it is there. A failure never fails the upload
+/// (D-11): the UI then shows the type icon.
+fn ensure_thumbnail(store: &AttachmentStore, hash: &str, src: &std::path::Path) {
+    let Ok(dest) = store.thumb_path(hash) else {
+        return;
+    };
+    if dest.is_file() {
+        return;
+    }
+    if let Some(dir) = dest.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Err(e) = attachment_media::make_thumbnail(src, &dest) {
+        tracing::debug!("attachment thumbnail skipped: {e}");
+    }
+}
+
 /// Blocking stage: sniff, optional HEIC conversion, hash, thumbnail.
 fn prepare(
     store: &AttachmentStore,
@@ -1516,18 +1568,7 @@ fn prepare(
     };
     let size = std::fs::metadata(temp.path()).map_err(io)?.len() as i64;
     if PHOTO_MIMES.contains(&mime) {
-        // A failed thumbnail never fails the upload (D-11). A concurrent purge
-        // may remove it before the row exists: the UI then shows the type icon.
-        if let Ok(dest) = store.thumb_path(&hash) {
-            if !dest.is_file() {
-                if let Some(dir) = dest.parent() {
-                    let _ = std::fs::create_dir_all(dir);
-                }
-                if let Err(e) = attachment_media::make_thumbnail(temp.path(), &dest) {
-                    tracing::debug!("attachment thumbnail skipped: {e}");
-                }
-            }
-        }
+        ensure_thumbnail(store, &hash, temp.path());
     }
     Ok(Prepared::Ready {
         temp,

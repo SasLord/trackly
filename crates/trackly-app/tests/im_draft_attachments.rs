@@ -722,8 +722,9 @@ async fn admission_refuses_before_the_body_and_caps_parallel_uploads() {
             Admission::Accepted(_) => "accepted",
             Admission::Rejected(c) => c.as_code(),
         };
+        // Слишком большой файл назван большим и при полном диске.
         let huge = svc.admit_upload(&who, d, Some(u64::MAX)).await.unwrap();
-        assert_eq!(code(huge), "no_space");
+        assert_eq!(code(huge), "too_large");
         for n in 0..10 {
             assert!(put_png(&w.ctx, &who, w.conv, n).await.attachment.is_some());
         }
@@ -824,5 +825,71 @@ async fn name_and_type_agree_and_office_keeps_the_general_limit() {
             log("attachment_max_bytes"),
             [(Some(w.admin), None, one.to_string())]
         );
+    })
+}
+
+/// Клиент замолчал посреди файла: приём кончается сам и освобождает место в очереди.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn silent_upload_is_dropped_and_frees_the_slot() {
+    use axum::extract::{FromRequest, Multipart};
+    use futures_util::StreamExt;
+    timed!(async {
+        let w = world().await;
+        let who = ident(w.ivanov, Role::Employee);
+        let head =
+            "--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.mp4\"\r\n\r\nabc";
+        let hung = |_: usize| {
+            let (ctx, who, conv) = (w.ctx.clone(), who.clone(), w.conv);
+            async move {
+                let body = futures_util::stream::iter([Ok::<_, std::io::Error>(head)])
+                    .chain(futures_util::stream::pending());
+                let req = axum::http::Request::post("/")
+                    .header("content-type", "multipart/form-data; boundary=x")
+                    .body(axum::body::Body::from_stream(body))
+                    .unwrap();
+                let form = Multipart::from_request(req, &()).await.unwrap();
+                trackly_app::http::attachments::receive_upload(
+                    &ctx,
+                    &who,
+                    "im_draft".into(),
+                    conv,
+                    None,
+                    form,
+                    Duration::from_millis(200),
+                )
+                .await
+            }
+        };
+        // Больше, чем мест: последние дождались, пока зависшие уйдут.
+        let all = futures_util::future::join_all((0..5).map(hung)).await;
+        assert!(all.iter().all(|r| r.is_err()));
+        assert!(put_png(&w.ctx, &who, w.conv, 1).await.attachment.is_some());
+    })
+}
+
+/// Миниатюру убрали между подготовкой файла и его строкой: после приёма она есть снова.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn photo_gets_its_thumbnail_back() {
+    timed!(async {
+        let w = world().await;
+        let who = ident(w.ivanov, Role::Employee);
+        // Содержимое одно, поэтому второй приём идёт поверх удаления первого.
+        for _ in 0..15 {
+            let a = put_png(&w.ctx, &who, w.conv, 1).await.attachment.unwrap();
+            let (gone, b) = tokio::join!(
+                w.ctx.attachments.delete(&who, a.id),
+                put_png(&w.ctx, &who, w.conv, 1)
+            );
+            gone.unwrap();
+            let b = b.attachment.unwrap();
+            let thumb = w
+                .ctx
+                .attachments
+                .open_for_read(b.id, &who, ReadKind::Thumb)
+                .await
+                .expect("миниатюра");
+            assert!(thumb.path.is_file());
+            w.ctx.attachments.delete(&who, b.id).await.unwrap();
+        }
     })
 }

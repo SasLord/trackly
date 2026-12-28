@@ -342,9 +342,25 @@ async fn download_goes_to_disk_and_failure_leaves_nothing() {
     assert_eq!(std::fs::read(&dest).unwrap(), b"old");
     save_to(&http, 1, &dest).await.expect("сохранение");
     assert_eq!(std::fs::read(&dest).unwrap(), vec![7; 300_000]);
+    // Самое длинное имя, которое ещё принимает файловая система (255 байт).
+    let long = dir.path().join("a".repeat(255));
+    save_to(&http, 1, &long).await.expect("длинное имя");
+    std::fs::remove_file(&long).unwrap();
     assert!(save_to(&http, 1, &dir.path().join("нет/файл"))
         .await
         .is_err());
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
-    assert_eq!(srv.count_path("/api/v1/attachments/1/file"), 2);
+    assert_eq!(srv.count_path("/api/v1/attachments/1/file"), 3);
+}
+
+/// Последняя запись может не удаться (кончилось место): `save_to` узнаёт об этом до замены
+/// прежнего файла. Диск здесь не заполнить, поэтому порядок держит проверка исходника.
+#[test]
+fn save_flushes_before_replacing_the_file() {
+    let src = include_str!("../src/att_protocol.rs");
+    let body = &src[src.find("pub async fn save_to").expect("save_to")..];
+    let at = |s: &str| body.find(s).unwrap_or_else(|| panic!("нет {s}"));
+    let flush = at("file.flush().await.map_err(disk)?");
+    let sync = at("file.sync_all().await.map_err(disk)?");
+    assert!(at("write_all") < flush && flush < sync && sync < at("fs::rename"));
 }

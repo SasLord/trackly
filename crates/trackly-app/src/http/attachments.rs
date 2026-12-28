@@ -9,6 +9,9 @@
 //!
 //! WS push is NOT done here: the service owns the `attachments-changed` event.
 
+use std::future::Future;
+use std::time::Duration;
+
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue};
@@ -27,7 +30,7 @@ use crate::dto::attachment::{
 };
 use crate::error_axum::AppErrorResponse;
 use crate::http::auth::{mod_key, session_identity};
-use crate::services::attachment_service::{Admission, ReadKind, StageError};
+use crate::services::attachment_service::{Admission, ReadKind, StageError, BODY_OVERHEAD};
 use crate::tauri_cmds::attachments::{
     build_attachments_delete, build_attachments_get_limit, build_attachments_history,
     build_attachments_list, build_attachments_purge, build_attachments_report,
@@ -38,8 +41,16 @@ use trackly_core::auth::Identity;
 use trackly_core::domain::attachments::{RejectCode, VIDEO_MAX_BYTES_CEILING};
 use trackly_core::error::AppError;
 
-/// Multipart framing overhead allowed on top of the file ceiling.
-const MULTIPART_OVERHEAD: u64 = 1024 * 1024;
+/// Longest silence while a body is being received. A client that lost the
+/// network would otherwise hold its upload slot until the server restarts.
+const RECEIVE_IDLE: Duration = Duration::from_secs(60);
+
+/// The next part of the body, or the error of a broken upload after `idle`.
+async fn within<T>(idle: Duration, part: impl Future<Output = T>) -> Result<T, AppError> {
+    tokio::time::timeout(idle, part)
+        .await
+        .map_err(|_| multipart_validation("Обрыв загрузки файла"))
+}
 
 // ---------------------------------------------------------------------------
 // Payload wrappers
@@ -195,7 +206,29 @@ pub async fn build_attachments_upload_http(
     kind: String,
     id: i64,
     content_length: Option<u64>,
+    multipart: Multipart,
+) -> Result<AttachmentUploadDto, AppError> {
+    receive_upload(
+        ctx,
+        caller,
+        kind,
+        id,
+        content_length,
+        multipart,
+        RECEIVE_IDLE,
+    )
+    .await
+}
+
+/// `build_attachments_upload_http` with an explicit limit on silence.
+pub async fn receive_upload(
+    ctx: &AppCtx,
+    caller: &Identity,
+    kind: String,
+    id: i64,
+    content_length: Option<u64>,
     mut multipart: Multipart,
+    idle: Duration,
 ) -> Result<AttachmentUploadDto, AppError> {
     let ticket = match build_attachments_upload_begin(ctx, caller, kind, id, content_length).await?
     {
@@ -203,15 +236,11 @@ pub async fn build_attachments_upload_http(
         Admission::Rejected(code) => return Ok(reject(code)),
     };
     let limit = ticket.limit;
-    if content_length.is_some_and(|n| n > limit as u64 + MULTIPART_OVERHEAD) {
-        return Ok(reject(RejectCode::TooLarge));
-    }
     let mut staged = ctx.attachments.begin_staging()?;
     let name;
     {
-        let Some(mut field) = multipart
-            .next_field()
-            .await
+        let Some(mut field) = within(idle, multipart.next_field())
+            .await?
             .map_err(|_| multipart_validation("Некорректное тело multipart"))?
         else {
             return Err(multipart_validation("В запросе нет файла"));
@@ -221,7 +250,7 @@ pub async fn build_attachments_upload_http(
             .map(str::to_string)
             .ok_or_else(|| multipart_validation("У поля нет имени файла"))?;
         loop {
-            match field.chunk().await {
+            match within(idle, field.chunk()).await? {
                 Ok(Some(chunk)) => match staged.write_chunk(&chunk, limit) {
                     Ok(()) => {}
                     Err(StageError::Reject(code)) => return Ok(reject(code)),
@@ -236,9 +265,8 @@ pub async fn build_attachments_upload_http(
         }
     }
     // Exactly one file per request.
-    if multipart
-        .next_field()
-        .await
+    if within(idle, multipart.next_field())
+        .await?
         .map_err(|_| multipart_validation("Некорректное тело multipart"))?
         .is_some()
     {
@@ -358,7 +386,7 @@ pub fn router() -> Router<AppCtx> {
     let upload = Router::new()
         .route("/api/v1/attachments_upload", post(handler_upload))
         .route_layer(DefaultBodyLimit::max(
-            (VIDEO_MAX_BYTES_CEILING + MULTIPART_OVERHEAD) as usize,
+            (VIDEO_MAX_BYTES_CEILING + BODY_OVERHEAD) as usize,
         ));
     Router::new()
         .route("/api/v1/attachments_list", post(handler_list))

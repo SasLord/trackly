@@ -1122,11 +1122,8 @@ function scanRevisions(files, v, code) {
     const fn = /async function download\(\)\s*\{([\s\S]*?)\n {2}\}\n/.exec(viewer);
     const body = fn ? fn[1] : '';
     const iGuard = body.search(/await allowDownload\(/);
-    const iFetch = body.search(/fetchAttachmentBytes\(/);
-    const iSave = body.search(/await saveAttachmentFile\(/);
-    // Link сохраняет по номеру вложения, минуя байты в webview: страж раньше и этого пути.
-    const iById = body.search(/await saveAttachmentById\(/);
-    if ([iFetch, iSave, iById].some((i) => i < 0 || iGuard < 0 || iGuard > i))
+    const iSave = body.search(/await downloadAttachment\(/);
+    if (iGuard < 0 || iSave < 0 || iGuard > iSave)
       v.push('[M25] AttachmentViewer.download(): страж скачивания должен стоять раньше сохранения');
     if (!/if \(!\(await allowDownload\([^)]*\)\)\) return;/.test(body))
       v.push('[M25] AttachmentViewer.download(): отказ стража не отменяет сохранение');
@@ -1861,27 +1858,11 @@ function selftest() {
       mutate(
         real,
         ATT_VIEWER,
-        `      if (!(await allowDownload(current.id))) return;
-      if (await saveAttachmentById(current.id, current.originalName)) return;
-      const buf = await fetchAttachmentBytes(current.id);
-      await saveAttachmentFile(new Uint8Array(buf), current.originalName, current.mime);`,
-        `      const buf = await fetchAttachmentBytes(current.id);
-      await saveAttachmentFile(new Uint8Array(buf), current.originalName, current.mime);
-      if (!(await allowDownload(current.id))) return;`,
+        `      if (!(await allowDownload(item.id))) return;
+      await downloadAttachment(item);`,
+        `      await downloadAttachment(item);
+      if (!(await allowDownload(item.id))) return;`,
         'm25-order',
-      ),
-      /\[M25\].*раньше сохранения/,
-    ],
-    [
-      'сохранение по номеру вложения раньше стража',
-      mutate(
-        real,
-        ATT_VIEWER,
-        `      if (!(await allowDownload(current.id))) return;
-      if (await saveAttachmentById(current.id, current.originalName)) return;`,
-        `      if (await saveAttachmentById(current.id, current.originalName)) return;
-      if (!(await allowDownload(current.id))) return;`,
-        'm25-by-id',
       ),
       /\[M25\].*раньше сохранения/,
     ],
@@ -1890,8 +1871,8 @@ function selftest() {
       mutate(
         real,
         ATT_VIEWER,
-        'if (!(await allowDownload(current.id))) return;',
-        'await allowDownload(current.id);',
+        'if (!(await allowDownload(item.id))) return;',
+        'await allowDownload(item.id);',
         'm25-deny',
       ),
       /\[M25\].*отказ стража/,
