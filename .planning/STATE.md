@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-29T08:29:04.000Z"
-last_activity: 2026-12-29 -- готов план 56-24
+last_updated: "2026-12-29T08:43:53.000Z"
+last_activity: 2026-12-29 -- готов план 56-15
 progress:
   total_phases: 15
   completed_phases: 7
   total_plans: 129
-  completed_plans: 111
+  completed_plans: 112
   percent: 47
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 56 (чат заявок на модели чата) — EXECUTING
-Plan: 22 of 40
+Plan: 23 of 40
 Status: Executing Phase 56
-Last activity: 2026-12-29 -- готов план 56-24
+Last activity: 2026-12-29 -- готов план 56-15
 Progress: [█████░░░░░] 47% (веха v1.6: 7 из 15 фаз)
+
+### 56-15 decisions (2026-12-29)
+
+- Готовы 23 плана из 40 (01-15, 19-24, 38, 40). `merge_into_open` после переноса вливает беседу источника в цель (`request_chat_merge::merge_request_conversations_on`), до переноса работает по-старому.
+- После объединения у всех сообщений цели новые `seq` и `rev`; `im_sync` источника отдаёт пустую дельту без `reload`: ленты обеих заявок клиент открывает заново (план 26). Ответы с новым `attentionRev` не должны уведомлять повторно (план 27).
+- Новая таблица с `conversation_id` требует решения в тесте `every_table_with_a_conversation_has_a_verdict`.
 
 ### 56-24 decisions (2026-12-29)
 
