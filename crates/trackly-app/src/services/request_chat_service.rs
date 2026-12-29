@@ -163,7 +163,8 @@ pub(crate) fn events_dto_on(
     Ok(events)
 }
 
-fn merged_into(events: &[RequestChatEventDto]) -> Option<i64> {
+/// Заявка, с которой объединили эту.
+pub(crate) fn merged_into(events: &[RequestChatEventDto]) -> Option<i64> {
     events
         .iter()
         .rev()

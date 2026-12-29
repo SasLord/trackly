@@ -9,10 +9,14 @@ use serde_json::{json, Value};
 use tower::ServiceExt;
 
 use trackly_app::dto::attachment::AttachmentListDto;
+use trackly_app::dto::chat_moderation::ModRequestsListRequestDto;
 use trackly_app::services::attachment_service::ParentRef;
+use trackly_app::services::im_moderation_service::ModKey;
 use trackly_core::auth::Role;
 use trackly_core::domain::attachments::ParentKind;
+use trackly_core::error::AppError;
 use trackly_infra::error_conversions::map_rusqlite;
+use trackly_infra::repos::request_chat;
 
 mod attachments_support;
 mod chat_support;
@@ -407,6 +411,151 @@ async fn removed_request_hides_files_outside_the_mode() {
     ok(&w, "chatmod_mode_set", &w.admin.ck, on).await;
     assert_eq!(link(&w, &w.admin, a).await, StatusCode::OK, "в режиме");
     assert_eq!(link(&w, &w.manager, a).await, StatusCode::NOT_FOUND);
+    w.ctx.shutdown.cancel();
+}
+
+// ---- Расследование ----
+
+/// `(убран правкой, удалён из «Вложений»)` у файла `id`.
+fn marks(files: &Value, id: i64) -> (bool, bool) {
+    let files = files.as_array().expect("attachments");
+    let f = files.iter().find(|a| a["id"] == id).expect("файл");
+    let flag = |k: &str| f[k].as_bool().expect("признак");
+    (flag("removedByEdit"), flag("fileDeleted"))
+}
+
+/// Файл, удалённый из «Вложений», не выдаётся за убранный правкой ни в ленте, ни в
+/// истории правок, ни в «Показать»; рядом в той же беседе - убранный правкой.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn investigation_tells_deleted_file_from_removed_by_edit() {
+    const EDITED: (bool, bool) = (true, false);
+    const DELETED: (bool, bool) = (false, true);
+    const LIVE: (bool, bool) = (false, false);
+    let w = world().await;
+    let mut ids = Vec::new();
+    for n in 1..=3 {
+        ids.push(draft_file(&w, n).await);
+    }
+    let (edited, deleted, live) = (ids[0], ids[1], ids[2]);
+    let mid = send_files(&w, &ids, "три файла").await;
+    edit_files(&w, mid, &[deleted, live], "два файла").await;
+    let st = change(&w, "attachments_delete", &w.admin, deleted).await;
+    assert_eq!(st, StatusCode::OK);
+
+    let ck = &w.admin.ck;
+    ok(&w, "chatmod_mode_set", ck, json!({ "enabled": true })).await;
+    let at = json!({ "conversationId": w.conv, "messageId": mid });
+    let conv = json!({ "conversationId": w.conv });
+    let feed_files = |r: &Value| {
+        let messages = r["messages"].as_array().expect("messages");
+        messages.iter().find(|m| m["id"] == mid).expect("сообщение")["attachments"].clone()
+    };
+    for cmd in ["chatmod_conversation_open", "chatmod_history"] {
+        let files = feed_files(&ok(&w, cmd, ck, conv.clone()).await);
+        assert_eq!(marks(&files, deleted), DELETED, "{cmd}");
+        assert_eq!(marks(&files, live), LIVE, "{cmd}");
+    }
+    let r = ok(&w, "chatmod_revisions", ck, at.clone()).await;
+    let versions = r["revisions"].as_array().expect("revisions");
+    assert_eq!(versions.len(), 2, "{r}");
+    for v in versions {
+        assert_eq!(marks(&v["attachments"], deleted), DELETED, "{r}");
+        assert_eq!(marks(&v["attachments"], live), LIVE, "{r}");
+    }
+    assert_eq!(marks(&versions[1]["attachments"], edited), EDITED, "{r}");
+
+    let (st, r) = delete(&w.ctx, &w.author.ck, w.conv, mid).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let files = ok(&w, "chatmod_deleted_show", ck, at).await["attachments"].clone();
+    assert_eq!(marks(&files, deleted), DELETED);
+    assert_eq!(marks(&files, live), LIVE);
+    w.ctx.shutdown.cancel();
+}
+
+/// Список и открытие удалённой заявки: только в режиме, одна запись журнала, события и
+/// состояние заявки в ответе. Маршрута списка ещё нет, зовётся сервис.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn investigation_lists_and_opens_removed_request() {
+    let w = world().await;
+    let id = draft_file(&w, 1).await;
+    let mid = send_files(&w, &[id], "с файлом").await;
+    let seen = json!({ "conversationId": w.conv, "upToSeq": 1 });
+    ok(&w, "im_mark_read", &w.system.ck, seen).await;
+    soft_delete_request(&w.ctx, w.request).await;
+
+    let who = ident(w.admin.id, Role::Admin);
+    let list = |query: &str| {
+        let req = ModRequestsListRequestDto {
+            query: Some(query.to_string()),
+            ..Default::default()
+        };
+        w.ctx.chatmod.requests_list(&who, ModKey::Desktop, req)
+    };
+    let number = w.request.to_string();
+    let off = list(&number).await.expect_err("без режима");
+    assert!(matches!(off, AppError::InvestigationOff), "{off:?}");
+    w.ctx
+        .chatmod
+        .mode_enable(&who, ModKey::Desktop)
+        .await
+        .expect("режим");
+    let log = || {
+        let conn = w.ctx.readers.acquire();
+        let sql = "SELECT COUNT(*) FROM im_moderation_log WHERE action <> 'mode_on'";
+        conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap()
+    };
+    let found = list(&number).await.expect("список");
+    assert!(found.migrated);
+    let row = found.rows.iter().find(|r| r.request_id == w.request);
+    let row = row.expect("заявка в списке");
+    assert_eq!((row.conversation_id, row.request_deleted), (w.conv, true));
+    assert_eq!(row.participant_names[0], w.author.name);
+    assert_eq!(log(), 0, "список в журнал не пишет");
+
+    let ck = &w.admin.ck;
+    ok(&w, "chatmod_mode_set", ck, json!({ "enabled": true })).await;
+    let conv = json!({ "conversationId": w.conv });
+    let r = ok(&w, "chatmod_conversation_open", ck, conv).await;
+    assert_eq!(log(), 1, "одна запись на открытие");
+    assert_eq!(r["request"]["id"], w.request, "{r}");
+    assert_eq!(r["request"]["deleted"], true, "{r}");
+    assert_eq!(r["request"]["authorName"], w.author.name, "{r}");
+    let title = format!("Заявка №{}", w.request);
+    assert_eq!(r["conversation"]["title"], title, "{r}");
+    let people = r["participants"].as_array().expect("participants");
+    assert_eq!(people[0]["userId"], w.author.id, "{r}");
+    let conn = w.ctx.readers.acquire();
+    let events = request_chat::list_events_on(&conn, w.request).unwrap();
+    drop(conn);
+    assert_eq!(
+        r["events"].as_array().expect("events").len(),
+        events.len(),
+        "{r}"
+    );
+
+    let rows = ok(&w, "chatmod_log_list", ck, json!({})).await["rows"].clone();
+    let opened = rows.as_array().expect("rows").iter();
+    let opened: Vec<_> = opened.filter(|r| r["action"] == "conv_open").collect();
+    assert_eq!(opened[0]["conversationTitle"], title, "{rows}");
+    assert_eq!(opened[0]["requestId"], w.request, "{rows}");
+    assert_eq!(opened[0]["requestDeleted"], true, "{rows}");
+
+    let at = json!({ "conversationId": w.conv, "messageId": mid });
+    let info = ok(&w, "chatmod_message_info", ck, at).await;
+    let reads = info["reads"].as_array().expect("reads");
+    assert_eq!(reads.len(), 1, "{info}");
+    assert_eq!(reads[0]["name"], "Администратор (десктоп)", "{info}");
+    assert!(reads[0]["readAtUtc"].is_i64(), "{info}");
+
+    // До переноса списка нет.
+    let unset = "DELETE FROM app_settings WHERE key = 'request_chat_im_migrated'";
+    w.ctx
+        .writer
+        .execute(move |conn| conn.execute(unset, []).map_err(map_rusqlite))
+        .await
+        .expect("признак снят");
+    let empty = list(&number).await.expect("список");
+    assert!(!empty.migrated && empty.rows.is_empty() && empty.total == 0);
     w.ctx.shutdown.cancel();
 }
 

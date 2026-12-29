@@ -806,8 +806,8 @@ async fn chatmod_mode_does_not_reach_announcement() {
     env.ctx.shutdown.cancel();
 }
 
-/// Фаза 56 (D-21, D-22): беседа заявки открывается расследованием по id и попадает в
-/// журнал, но в списках «Беседы» и «Удалённые» её нет, а управление комнатами её не видит.
+/// Фаза 56 (D-21, D-22, D-25): беседа заявки открывается расследованием по id и попадает
+/// в журнал и в «Удалённые», но в списке «Беседы» её нет, а управление комнатами её не видит.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn chatmod_mode_reaches_request_by_id_only() {
     let env = env().await;
@@ -815,6 +815,7 @@ async fn chatmod_mode_reaches_request_by_id_only() {
     let k = kind_targets(&env).await;
     mode(&env, &env.admin_cookie, true).await;
 
+    let mut requests = 0;
     for name in ["chatmod_conversations_list", "chatmod_deleted_list"] {
         let (st, r) = post(ctx, name, &env.admin_cookie, json!({})).await;
         assert_eq!(st, StatusCode::OK, "{r}");
@@ -824,12 +825,16 @@ async fn chatmod_mode_reaches_request_by_id_only() {
                 .unwrap_or(&row["id"])
                 .as_i64()
                 .expect("id");
-            assert!(
-                id != k.request.conv && id != k.announcement.conv,
-                "{name}: {row}"
-            );
+            assert_ne!(id, k.announcement.conv, "{name}: {row}");
+            if id == k.request.conv {
+                assert_eq!(name, "chatmod_deleted_list", "{row}");
+                let number = row["requestId"].as_i64().expect("номер заявки");
+                assert_eq!(row["conversationTitle"], format!("Заявка №{number}"));
+                requests += 1;
+            }
         }
     }
+    assert_eq!(requests, 1, "заявка только в «Удалённых» (D-25)");
 
     let before = sql(ctx, JOURNAL, vec![]).await;
     for (name, st, body) in moderation_answers(&env, k.request, k.author).await {

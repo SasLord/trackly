@@ -112,7 +112,8 @@
           "mime": "image/png",
           "size": 2048,
           "unavailable": false,
-          "removedByEdit": false
+          "removedByEdit": false,
+          "fileDeleted": false
         }
       ],
       "deleted": false,

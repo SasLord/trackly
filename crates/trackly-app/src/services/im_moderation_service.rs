@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde_json::json;
 use trackly_core::auth::{authorize, Action, Identity, Role};
-use trackly_core::domain::im::{name_matches, PEOPLE_SEARCH_LIMIT_MAX};
+use trackly_core::domain::im::{name_matches, ConversationKind, PEOPLE_SEARCH_LIMIT_MAX};
 use trackly_core::error::AppError;
 use trackly_core::primitives::clock::Clock;
 use trackly_infra::db::{pools::ReaderPool, writer_worker::WriterHandle};
@@ -27,11 +27,13 @@ use trackly_infra::repos::im_moderation_sqlite::{
 };
 use trackly_infra::repos::im_ops;
 use trackly_infra::repos::im_sqlite::{
-    ForeignMessageRow, HistoryPointer, ModConversationRow, SqliteImRepository,
+    ForeignMessageRow, HistoryPointer, ModConversationRow, ModRequestListRow, SqliteImRepository,
 };
+use trackly_infra::repos::request_chat;
 
 use super::attachment_store::AttachmentStore;
 use super::im_publish::{ImPublisher, StateScope};
+use super::request_chat_service::{events_dto_on, merged_into};
 use crate::dto::chat_moderation::{
     ChatModMessageDto, DeletedListRequestDto, DeletedListResponseDto, DeletedRowDto,
     DeletedShowResponseDto, FileDownloadLogRequestDto, MessageRefDto, ModActionResponseDto,
@@ -40,7 +42,8 @@ use crate::dto::chat_moderation::{
     ModConversationsListResponseDto, ModHistoryRequestDto, ModHistoryResponseDto,
     ModLogListRequestDto, ModLogListResponseDto, ModLogRowDto, ModMessageInfoResponseDto,
     ModParticipantDto, ModPeopleSearchRequestDto, ModPeopleSearchResponseDto, ModPersonDto,
-    ModReadRowDto, ModRevisionDto, ModRevisionsResponseDto, ModRoomArchiveRequestDto,
+    ModReadRowDto, ModRequestDto, ModRequestRowDto, ModRequestsListRequestDto,
+    ModRequestsListResponseDto, ModRevisionDto, ModRevisionsResponseDto, ModRoomArchiveRequestDto,
     ModRoomOpenToAllRequestDto, ModRoomRowDto, ModRoomUnarchiveRequestDto, ModRoomsListRequestDto,
     ModRoomsListResponseDto, ModeStateDto, VIA_DESKTOP, VIA_LINK,
 };
@@ -418,11 +421,32 @@ fn conv_row_dto(r: ModConversationRow, title: String) -> ModConversationRowDto {
     }
 }
 
+fn request_row_dto(r: ModRequestListRow) -> ModRequestRowDto {
+    ModRequestRowDto {
+        conversation_id: r.conversation_id,
+        request_id: r.request_id,
+        request_type: r.request_type,
+        request_deleted: r.request_deleted,
+        participant_names: r.participant_names,
+        participant_total: r.participant_total,
+        last_message_at_utc: r.last_message_at_utc,
+    }
+}
+
+/// Почему файл, на который ссылается ПОСЛЕДНИЙ документ сообщения, помечен удалённым:
+/// `(removed_by_edit, file_deleted)`. Правка файла из документа убирает и ссылку, поэтому
+/// в заявке остаётся одна причина - удаление из «Вложений» (D-19). В чате отдельного
+/// удаления файла нет.
+fn removal_marks(of_request: bool, row_deleted: bool) -> (bool, bool) {
+    (row_deleted && !of_request, row_deleted && of_request)
+}
+
 /// Сообщения чужой ленты: собственный DTO, не `to_dto` мессенджера (тот зачищает удалённое).
 /// Полей `is_own`/`mine` нет: администратор не автор. Только чтение.
 fn mod_messages_on(
     conn: &rusqlite::Connection,
     store: &AttachmentStore,
+    kind: ConversationKind,
     rows: Vec<ForeignMessageRow>,
 ) -> Result<Vec<ChatModMessageDto>, AppError> {
     let mut author_ids: Vec<i64> = rows
@@ -445,6 +469,7 @@ fn mod_messages_on(
     for a in att_rows {
         let (hash, removed) = state.get(&a.id).cloned().unwrap_or_default();
         let on_disk = store.blob_path(&hash).is_ok_and(|p| p.is_file());
+        let (removed_by_edit, file_deleted) = removal_marks(is_request(kind), removed);
         by_msg
             .entry(a.message_id)
             .or_default()
@@ -454,7 +479,8 @@ fn mod_messages_on(
                 mime: a.mime,
                 size: a.size_bytes,
                 unavailable: !on_disk,
-                removed_by_edit: removed,
+                removed_by_edit,
+                file_deleted,
             });
     }
     Ok(rows
@@ -500,10 +526,21 @@ fn require_moderated_on(
     conn: &rusqlite::Connection,
     conversation_id: i64,
     missing: AppError,
-) -> Result<(), AppError> {
+) -> Result<ConversationKind, AppError> {
     match moderated_conversation_on(conn, conversation_id)? {
-        Some(_) => Ok(()),
+        Some(conv) => Ok(conv.kind),
         None => Err(missing),
+    }
+}
+
+/// Беседа заявки: членства нет, а файл сообщения можно удалить отдельно от него.
+fn is_request(kind: ConversationKind) -> bool {
+    match kind {
+        ConversationKind::Request => true,
+        ConversationKind::Dialog
+        | ConversationKind::Room
+        | ConversationKind::Everyone
+        | ConversationKind::Announcement => false,
     }
 }
 
@@ -835,6 +872,7 @@ impl ImModerationService {
             conv_ids.sort_unstable();
             conv_ids.dedup();
             let titles = repo.conversation_titles_on(&tx, &conv_ids)?;
+            let requests = repo.request_refs_on(&tx, &conv_ids)?;
             let next_before_id = if rows.len() as i64 == limit {
                 rows.last().map(|r| r.id)
             } else {
@@ -848,6 +886,7 @@ impl ImModerationService {
                         .and_then(|id| names.get(&id).cloned())
                         .unwrap_or_default();
                     let actor_label = actor_label(&r.via, &actor_name);
+                    let request = r.conversation_id.and_then(|c| requests.get(&c).copied());
                     ModLogRowDto {
                         id: r.id,
                         at_utc: r.at_utc,
@@ -859,6 +898,8 @@ impl ImModerationService {
                         second_line: second_line(r, &names),
                         conversation_id: r.conversation_id,
                         conversation_title: r.conversation_id.and_then(|c| titles.get(&c).cloned()),
+                        request_id: request.map(|(id, _)| id),
+                        request_deleted: request.is_some_and(|(_, deleted)| deleted),
                     }
                 })
                 .collect();
@@ -1032,6 +1073,8 @@ impl ImModerationService {
                     deleted_at_utc: r.deleted_at_utc,
                     deleted_by_admin: r.deleted_by_admin,
                     attachment_count: r.attachment_count,
+                    request_id: r.request_id,
+                    request_deleted: r.request_deleted,
                 })
                 .collect();
             Ok(DeletedListResponseDto {
@@ -1064,13 +1107,13 @@ impl ImModerationService {
         let repo = self.repo.clone();
         let registry = self.registry.clone();
         let now = self.clock.unix_seconds();
-        let body = self
+        let (kind, body) = self
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
                 im_ops::require_active_caller_on(&tx, user_id)?;
                 let st = registry.require_mode(&who, &key, Touch::Yes, now)?;
-                require_moderated_on(&tx, conv, not_found_message(mid))?;
+                let kind = require_moderated_on(&tx, conv, not_found_message(mid))?;
                 let body = im_ops::deleted_body_on(&tx, conv, mid)?;
                 repo.insert_on(
                     &tx,
@@ -1088,7 +1131,7 @@ impl ImModerationService {
                     },
                 )?;
                 tx.commit().map_err(map_rusqlite)?;
-                Ok(body)
+                Ok((kind, body))
             })
             .await?;
         let attachments = body
@@ -1100,13 +1143,16 @@ impl ImModerationService {
                     .as_deref()
                     .and_then(|h| self.store.blob_path(h).ok())
                     .is_some_and(|p| p.is_file());
+                let (removed_by_edit, file_deleted) =
+                    removal_marks(is_request(kind), a.removed_by_edit);
                 ModAttachmentDto {
                     id: a.id,
                     name: a.name,
                     mime: a.mime,
                     size: a.size_bytes,
                     unavailable: !on_disk,
-                    removed_by_edit: a.removed_by_edit,
+                    removed_by_edit,
+                    file_deleted,
                 }
             })
             .collect();
@@ -1171,6 +1217,54 @@ impl ImModerationService {
         })
         .await
         .map_err(|e| join_err("conversations_list", e))?
+    }
+
+    /// D-22 ф.56: список переписок по заявкам, включая удалённые заявки. Правила те же, что
+    /// у списка бесед: только в режиме, срок не продлевается, журнала и текстов нет.
+    pub async fn requests_list(
+        &self,
+        caller: &Identity,
+        key: ModKey,
+        req: ModRequestsListRequestDto,
+    ) -> Result<ModRequestsListResponseDto, AppError> {
+        authorize(caller, &Action::ModerateChat)?;
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let who = caller.clone();
+        let limit = req
+            .limit
+            .unwrap_or(LOG_PAGE_DEFAULT)
+            .clamp(1, FOREIGN_PAGE_MAX);
+        let offset = req.offset.unwrap_or(0).max(0);
+        let query = req
+            .query
+            .as_deref()
+            .map(str::trim)
+            .filter(|q| !q.is_empty())
+            .map(str::to_string);
+        let registry = self.registry.clone();
+        let readers = self.readers.clone();
+        let now = self.clock.unix_seconds();
+        tokio::task::spawn_blocking(move || {
+            let conn = readers.acquire();
+            im_ops::require_active_caller_on(&conn, user_id)?;
+            registry.require_mode(&who, &key, Touch::No, now)?;
+            let tx = conn.unchecked_transaction().map_err(map_rusqlite)?;
+            let migrated = request_chat::migrated_flag_on(&tx)?;
+            let (rows, total) = if migrated {
+                SqliteImRepository.mod_requests_list_on(&tx, query.as_deref(), offset, limit)?
+            } else {
+                (Vec::new(), 0)
+            };
+            Ok(ModRequestsListResponseDto {
+                migrated,
+                rows: rows.into_iter().map(request_row_dto).collect(),
+                total,
+            })
+        })
+        .await
+        .map_err(|e| join_err("requests_list", e))?
     }
 
     /// ADM-06, D-06: список комнат для управления. Режим расследования не нужен: в строке
@@ -1446,7 +1540,8 @@ impl ImModerationService {
 
     /// ADM-04, D-05: «Открыть беседу» - одно нажатие, одна запись `conv_open` в той же
     /// транзакции, где проверен режим. Отдаёт сводку, полный состав и первую страницу
-    /// чужой истории. Прочтения не двигаются.
+    /// чужой истории, у заявки - ещё её состояние и события (D-24 ф.56), в том числе удалённой
+    /// (D-23). Прочтения не двигаются.
     pub async fn conversation_open(
         &self,
         caller: &Identity,
@@ -1468,7 +1563,7 @@ impl ImModerationService {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
                 im_ops::require_active_caller_on(&tx, user_id)?;
                 let st = registry.require_mode(&who, &key, Touch::Yes, now)?;
-                require_moderated_on(&tx, conv, not_found_conv(conv))?;
+                let kind = require_moderated_on(&tx, conv, not_found_conv(conv))?;
                 let summary = SqliteImRepository
                     .conversation_mod_row_on(&tx, user_id, conv)?
                     .ok_or_else(|| not_found_conv(conv))?;
@@ -1504,13 +1599,33 @@ impl ImModerationService {
                     HistoryPointer::Last,
                     LOG_PAGE_DEFAULT,
                 )?;
-                let messages = mod_messages_on(&tx, &store, rows)?;
+                let messages = mod_messages_on(&tx, &store, kind, rows)?;
+                let (request, events) = match request_chat::mod_request_on(&tx, conv)? {
+                    Some(r) => {
+                        let events = events_dto_on(&tx, r.id)?;
+                        let request = ModRequestDto {
+                            id: r.id,
+                            request_type: r.request_type,
+                            status: r.status,
+                            resolution_notes: r.resolution_notes,
+                            deleted: r.deleted,
+                            author_name: r.author_name,
+                            place_path: r.place_path,
+                            service_place_path: r.service_place_path,
+                            merged_into_request_id: merged_into(&events),
+                        };
+                        (Some(request), events)
+                    }
+                    None => (None, Vec::new()),
+                };
                 tx.commit().map_err(map_rusqlite)?;
                 Ok(ModConversationOpenResponseDto {
                     conversation: conv_row_dto(summary, title),
                     participants,
                     messages,
                     has_more,
+                    request,
+                    events,
                 })
             })
             .await
@@ -1546,11 +1661,11 @@ impl ImModerationService {
             im_ops::require_active_caller_on(&conn, user_id)?;
             registry.require_mode(&who, &key, Touch::Yes, now)?;
             let tx = conn.unchecked_transaction().map_err(map_rusqlite)?;
-            require_moderated_on(&tx, conv, not_found_conv(conv))?;
+            let kind = require_moderated_on(&tx, conv, not_found_conv(conv))?;
             let (rows, has_more, _) =
                 SqliteImRepository.foreign_history_page_on(&tx, conv, pointer, limit)?;
             Ok(ModHistoryResponseDto {
-                messages: mod_messages_on(&tx, &store, rows)?,
+                messages: mod_messages_on(&tx, &store, kind, rows)?,
                 has_more,
             })
         })
@@ -1582,7 +1697,7 @@ impl ImModerationService {
             im_ops::require_active_caller_on(&conn, user_id)?;
             registry.require_mode(&who, &key, Touch::Yes, now)?;
             let tx = conn.unchecked_transaction().map_err(map_rusqlite)?;
-            require_moderated_on(&tx, conv, not_found_message(mid))?;
+            let kind = require_moderated_on(&tx, conv, not_found_message(mid))?;
             let not_found = || not_found_message(mid);
             let row = SqliteImRepository
                 .get_message_on(&tx, mid)?
@@ -1597,18 +1712,38 @@ impl ImModerationService {
                     .unwrap_or_default(),
                 None => String::new(),
             };
-            let readers_all =
-                SqliteImRepository.message_readers_on(&tx, conv, row.seq, row.author_user_id)?;
-            let ids: Vec<i64> = readers_all.iter().map(|(i, _)| *i).collect();
-            let times = SqliteImRepository.read_times_on(&tx, conv, row.seq, &ids)?;
-            let mut reads: Vec<ModReadRowDto> = readers_all
-                .into_iter()
-                .map(|(user_id, name)| ModReadRowDto {
-                    read_at_utc: times.get(&user_id).copied().flatten(),
-                    user_id,
-                    name,
-                })
-                .collect();
+            let mut reads: Vec<ModReadRowDto> = if is_request(kind) {
+                // У заявки время бывает поимённым и неизвестным (D-27): выборка своя.
+                request_chat::message_readers_on(&tx, conv, mid, row.seq, row.author_user_id)?
+                    .into_iter()
+                    .map(|r| ModReadRowDto {
+                        user_id: r.user_id,
+                        name: if r.is_system {
+                            DESKTOP_ACTOR_LABEL.to_string()
+                        } else {
+                            r.full_name
+                        },
+                        read_at_utc: r.read_at_utc,
+                    })
+                    .collect()
+            } else {
+                let readers_all = SqliteImRepository.message_readers_on(
+                    &tx,
+                    conv,
+                    row.seq,
+                    row.author_user_id,
+                )?;
+                let ids: Vec<i64> = readers_all.iter().map(|(i, _)| *i).collect();
+                let times = SqliteImRepository.read_times_on(&tx, conv, row.seq, &ids)?;
+                readers_all
+                    .into_iter()
+                    .map(|(user_id, name)| ModReadRowDto {
+                        read_at_utc: times.get(&user_id).copied().flatten(),
+                        user_id,
+                        name,
+                    })
+                    .collect()
+            };
             reads.sort_by_key(|r| (r.read_at_utc.is_none(), r.read_at_utc));
             Ok(ModMessageInfoResponseDto {
                 message_id: mid,
@@ -1647,7 +1782,7 @@ impl ImModerationService {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
                 im_ops::require_active_caller_on(&tx, user_id)?;
                 let st = registry.require_mode(&who, &key, Touch::Yes, now)?;
-                require_moderated_on(&tx, conv, not_found_message(mid))?;
+                let kind = require_moderated_on(&tx, conv, not_found_message(mid))?;
                 let data = SqliteImRepository.revisions_for_on(&tx, conv, mid)?;
                 let ids: Vec<i64> = data
                     .versions
@@ -1655,6 +1790,18 @@ impl ImModerationService {
                     .flat_map(|v| v.attachments.iter().map(|a| a.row.id))
                     .collect();
                 let state = im_ops::attachment_state_on(&tx, &ids)?;
+                // Файлы последней версии, помеченные удалёнными: правка их не убирала, так что
+                // отметка о файле одна во всех версиях.
+                let file_deleted: Vec<i64> = data
+                    .versions
+                    .first()
+                    .into_iter()
+                    .flat_map(|v| v.attachments.iter().map(|a| a.row.id))
+                    .filter(|id| {
+                        let deleted = state.get(id).is_some_and(|s| s.1);
+                        removal_marks(is_request(kind), deleted).1
+                    })
+                    .collect();
                 repo.insert_on(
                     &tx,
                     &NewModLogEntry {
@@ -1684,13 +1831,15 @@ impl ImModerationService {
                                     .as_deref()
                                     .and_then(|h| store.blob_path(h).ok())
                                     .is_some_and(|p| p.is_file());
+                                let file_deleted = file_deleted.contains(&a.row.id);
                                 ModAttachmentDto {
                                     id: a.row.id,
                                     name: a.row.name,
                                     mime: a.row.mime,
                                     size: a.row.size_bytes,
                                     unavailable: !on_disk,
-                                    removed_by_edit: a.removed_by_edit,
+                                    removed_by_edit: a.removed_by_edit && !file_deleted,
+                                    file_deleted,
                                 }
                             })
                             .collect();
@@ -1702,6 +1851,7 @@ impl ImModerationService {
                                 size: 0,
                                 unavailable: true,
                                 removed_by_edit: false,
+                                file_deleted: false,
                             }
                         }));
                         ModRevisionDto {

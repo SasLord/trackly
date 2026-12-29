@@ -468,11 +468,11 @@ fn request_cell(op: Op, caller: Caller) -> Out {
         Op::ModAuthorAssign | Op::ModRoomArchive | Op::ModRoomUnarchive | Op::ModRoomOpenToAll => {
             Out::NotFound
         }
-        // D-22: в списке «Беседы» заявок нет; «Удалённые» получат их в плане 56-17 (D-25).
-        // Поиск людей: собеседник ячейки доступа к заявке не имеет.
-        Op::ModConversationsList | Op::ModDeletedList | Op::ModPeopleSearch | Op::ModRoomsList => {
-            Out::Absent
-        }
+        // D-25: удалённые сообщения заявок - в общем списке.
+        Op::ModDeletedList => Out::Present,
+        // D-22: в списке «Беседы» заявок нет, у них свой. Поиск людей: собеседник ячейки
+        // доступа к заявке не имеет.
+        Op::ModConversationsList | Op::ModPeopleSearch | Op::ModRoomsList => Out::Absent,
     }
 }
 

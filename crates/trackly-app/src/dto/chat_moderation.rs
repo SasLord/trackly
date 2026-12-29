@@ -6,6 +6,8 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+use super::request_chat::RequestChatEventDto;
+
 /// 18 маршрутов модерации (после префикса `/api/`).
 pub const CHATMOD_ROUTES: [&str; 19] = [
     "chatmod_mode_get",
@@ -100,6 +102,12 @@ pub struct ModLogRowDto {
     pub conversation_id: Option<i64>,
     #[serde(default)]
     pub conversation_title: Option<String>,
+    /// Заявка беседы; None - беседа другого вида.
+    #[serde(default)]
+    #[specta(type = Option<i32>)]
+    pub request_id: Option<i64>,
+    #[serde(default)]
+    pub request_deleted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
@@ -140,6 +148,12 @@ pub struct DeletedRowDto {
     pub deleted_by_admin: bool,
     #[specta(type = i32)]
     pub attachment_count: i64,
+    /// Заявка беседы; None - беседа другого вида.
+    #[serde(default)]
+    #[specta(type = Option<i32>)]
+    pub request_id: Option<i64>,
+    #[serde(default)]
+    pub request_deleted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
@@ -183,6 +197,10 @@ pub struct ModAttachmentDto {
     /// В версиях правки: вложение убрано этой правкой.
     #[serde(default)]
     pub removed_by_edit: bool,
+    /// Файл удалён из «Вложений» заявки, сообщение при этом не правили (D-19 ф.56).
+    /// Вместе с `removed_by_edit` не бывает.
+    #[serde(default)]
+    pub file_deleted: bool,
 }
 
 /// Тело «Показать» — только в режиме (D-09).
@@ -249,6 +267,68 @@ pub struct ModConversationsListResponseDto {
     pub total: i64,
 }
 
+/// Список заявок расследования (D-22 ф.56): правила те же, что у списка бесед.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ModRequestsListRequestDto {
+    /// Начало номера заявки или ФИО участвующего.
+    #[serde(default)]
+    pub query: Option<String>,
+    #[serde(default)]
+    #[specta(type = Option<i32>)]
+    pub offset: Option<i64>,
+    #[serde(default)]
+    #[specta(type = Option<i32>)]
+    pub limit: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ModRequestRowDto {
+    #[specta(type = i32)]
+    pub conversation_id: i64,
+    #[specta(type = i32)]
+    pub request_id: i64,
+    pub request_type: String,
+    pub request_deleted: bool,
+    /// Первые три участвующих, автор заявки первым.
+    pub participant_names: Vec<String>,
+    #[specta(type = i32)]
+    pub participant_total: i64,
+    /// Время последнего сообщения; текст не отдаётся.
+    #[specta(type = Option<i32>)]
+    pub last_message_at_utc: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ModRequestsListResponseDto {
+    /// `false` - старая переписка ещё не перенесена, `rows` пуст.
+    pub migrated: bool,
+    pub rows: Vec<ModRequestRowDto>,
+    #[specta(type = i32)]
+    pub total: i64,
+}
+
+/// Заявка открытой беседы: шапка и полоса состояния (D-24 ф.56).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ModRequestDto {
+    #[specta(type = i32)]
+    pub id: i64,
+    pub request_type: String,
+    pub status: String,
+    pub resolution_notes: Option<String>,
+    pub deleted: bool,
+    pub author_name: String,
+    /// Где устройство сейчас; только у ремонта.
+    pub place_path: Option<String>,
+    /// Место открытого захода в сервис.
+    pub service_place_path: Option<String>,
+    #[specta(type = Option<i32>)]
+    pub merged_into_request_id: Option<i64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModParticipantDto {
@@ -311,6 +391,12 @@ pub struct ModConversationOpenResponseDto {
     pub participants: Vec<ModParticipantDto>,
     pub messages: Vec<ChatModMessageDto>,
     pub has_more: bool,
+    /// Только у беседы заявки.
+    #[serde(default)]
+    pub request: Option<ModRequestDto>,
+    /// События заявки, как в ней самой; у других бесед пусто.
+    #[serde(default)]
+    pub events: Vec<RequestChatEventDto>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
