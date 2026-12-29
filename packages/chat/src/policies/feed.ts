@@ -3,6 +3,8 @@
 import type { ImMessage } from '../types';
 import { dayKey, sameDay, sameGroup } from './dates';
 import { isRequest } from './kinds';
+import { isUnreadEvent } from './threadEvents';
+import type { ThreadEvent } from './threadModels';
 
 export interface FeedDay {
   type: 'day';
@@ -33,7 +35,13 @@ export interface FeedSystem {
   key: string;
   message: ImMessage;
 }
-export type FeedItem = FeedDay | FeedNew | FeedGroup | FeedSystem;
+/** Событие ленты; вставляет mergeEvents (policies/threadEvents). */
+export interface FeedEvent {
+  type: 'event';
+  key: string;
+  event: ThreadEvent;
+}
+export type FeedItem = FeedDay | FeedNew | FeedGroup | FeedSystem | FeedEvent;
 
 export interface FeedOpts {
   meId: number;
@@ -112,11 +120,22 @@ export function firstUnreadSeq(items: FeedItem[], lastReadSeq: number): number |
   return null;
 }
 
-/** Вставляет разделитель перед первым непрочитанным; группу при необходимости режет надвое. */
-export function placeNewDivider(items: FeedItem[], lastReadSeq: number): FeedItem[] {
+/**
+ * Вставляет разделитель перед первым непрочитанным; группу при необходимости режет надвое.
+ * `readAuditId` - до какого события прочитано; null - события разделителя не дают.
+ */
+export function placeNewDivider(
+  items: FeedItem[],
+  lastReadSeq: number,
+  readAuditId: number | null = null,
+): FeedItem[] {
   const out: FeedItem[] = [];
   let done = false;
   for (const it of items) {
+    if (!done && it.type === 'event' && readAuditId !== null) {
+      done = isUnreadEvent(it.event, readAuditId);
+      if (done) out.push({ type: 'new', key: 'new' });
+    }
     if (done || it.type !== 'group') {
       out.push(it);
       continue;

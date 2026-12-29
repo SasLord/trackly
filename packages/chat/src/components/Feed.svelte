@@ -547,7 +547,7 @@
           <NewDivider />
         {:else if item.type === 'system'}
           <SystemRow message={item.message} />
-        {:else}
+        {:else if item.type === 'group'}
           <MessageGroup group={item} conv={conversation} writable={!conversation.readOnly} />
         {/if}
       {/each}
