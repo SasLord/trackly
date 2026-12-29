@@ -1,10 +1,12 @@
-//! DTO ядра мессенджера (Phase 43). `specta::Type` есть только у тех, что входят в
-//! ответы команд десктопа (чат заявки, Phase 56); остальные ходят лишь по HTTP.
+//! DTO ядра мессенджера (Phase 43). `specta::Type` есть у тех, что входят в запросы и ответы
+//! команд десктопа: чат заявки и операции `im_*` из `tauri_cmds/im.rs` (Phase 56). Остальные
+//! ходят только по HTTP: раздел «Чат» в десктопе скрыт.
 
 use serde::{Deserialize, Serialize};
+use specta::Type;
 
 /// Состояние присутствия пользователя (Phase 55.2, D-02).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "lowercase")]
 pub enum PresenceState {
     Online,
@@ -13,15 +15,16 @@ pub enum PresenceState {
 }
 
 /// Присутствие одного пользователя в снимке.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImPresenceUserDto {
+    #[specta(type = i32)]
     pub user_id: i64,
     pub state: PresenceState,
 }
 
 /// Снимок присутствия (ONL-01): начальное состояние, дальше идут кадры `im_presence`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImPresenceSnapshotDto {
     pub users: Vec<ImPresenceUserDto>,
@@ -29,7 +32,7 @@ pub struct ImPresenceSnapshotDto {
 
 /// Что делает собеседник в поле ввода (Phase 55.2, D-14..D-16).
 /// `Type` нужен из-за `WsEvent::RequestChatTyping` (Phase 56).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "lowercase")]
 pub enum TypingState {
     Typing,
@@ -39,9 +42,10 @@ pub enum TypingState {
 
 /// Сигнал набора от клиента (ONL-02). Отправителя и его имени здесь нет: их
 /// берёт сервер из сессии и БД.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImTypingRequestDto {
+    #[specta(type = i32)]
     pub conversation_id: i64,
     pub state: TypingState,
     /// Ключ устройства (вкладки, окна Link) в пределах пользователя: `stop` одного не гасит
@@ -50,22 +54,29 @@ pub struct ImTypingRequestDto {
     pub device: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImMessageDto {
+    #[specta(type = i32)]
     pub id: i64,
+    #[specta(type = i32)]
     pub conversation_id: i64,
+    #[specta(type = i32)]
     pub seq: i64,
+    #[specta(type = i32)]
     pub rev: i64,
     pub kind: String,
+    #[specta(type = Option<i32>)]
     pub author_user_id: Option<i64>,
     /// Отдаётся только автору сообщения.
     pub client_msg_id: Option<String>,
     pub is_own: bool,
     pub body_json: String,
     pub body_text: String,
+    #[specta(type = i32)]
     pub created_at_utc: i64,
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub reply_to_id: Option<i64>,
     /// ФИО автора; у системной строки пусто.
     #[serde(default)]
@@ -78,6 +89,7 @@ pub struct ImMessageDto {
     pub attachments: Vec<ImMessageAttachmentDto>,
     /// Время последней правки (Фаза 50); None — не правилось.
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub edited_at_utc: Option<i64>,
     /// Сообщение удалено: тело пустая обёртка, текст, вложения и реакции не отдаются (D-06).
     #[serde(default)]
@@ -98,6 +110,7 @@ pub struct ImMessageDto {
     pub attention: Option<String>,
     /// Ревизия, на которой повод появился: новое упоминание при правке отличается от старого.
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub attention_rev: Option<i64>,
     /// Упоминание читателя добавлено правкой уже прочитанного сообщения и ещё не снято
     /// (есть строка `im_mention_unread`). `attention`/`attentionRev` этим признаком не меняются.
@@ -105,6 +118,7 @@ pub struct ImMessageDto {
     pub mention_unseen: bool,
     /// «из заявки №N»: сообщение пришло при объединении заявок (Phase 56, D-29).
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub moved_from_request_id: Option<i64>,
     /// Своё сообщение заявки прочитано другой стороной, хотя `peerLastReadSeq` до него
     /// не дошёл (Phase 56, D-08).
@@ -113,28 +127,32 @@ pub struct ImMessageDto {
 }
 
 /// Реакция одним эмодзи: сколько человек поставили и ставил ли читатель.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImReactionDto {
     pub emoji: String,
+    #[specta(type = i32)]
     pub count: i64,
     pub mine: bool,
 }
 
 /// Автор первоисточника пересланного сообщения.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImForwardedFromDto {
+    #[specta(type = Option<i32>)]
     pub author_user_id: Option<i64>,
     pub author_name: String,
 }
 
 /// Цитата ответа. При `available = false` автор и текст не отдаются (оригинал
 /// до окна видимости читателя).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImReplyToDto {
+    #[specta(type = i32)]
     pub id: i64,
+    #[specta(type = i32)]
     pub seq: i64,
     pub available: bool,
     pub author_full_name: Option<String>,
@@ -144,19 +162,22 @@ pub struct ImReplyToDto {
     pub deleted: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImMessageAttachmentDto {
+    #[specta(type = i32)]
     pub id: i64,
     pub name: String,
     pub mime: String,
+    #[specta(type = i32)]
     pub size: i64,
     pub has_thumb: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImSendRequestDto {
+    #[specta(type = i32)]
     pub conversation_id: i64,
     pub client_msg_id: String,
     /// Простой текст; ровно одно из `text` / `doc`.
@@ -166,35 +187,40 @@ pub struct ImSendRequestDto {
     #[serde(default)]
     pub doc: Option<String>,
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub reply_to_id: Option<i64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImSendOutcomeDto {
     pub message: ImMessageDto,
     pub replay: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImCursorDto {
+    #[specta(type = i32)]
     pub conversation_id: i64,
+    #[specta(type = i32)]
     pub rev: i64,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImSyncRequestDto {
     #[serde(default)]
     pub cursors: Vec<ImCursorDto>,
+    #[specta(type = Option<i32>)]
     pub limit: Option<i64>,
     /// Если задано, беседы без курсора вне списка пропускаются (Фаза 48).
     #[serde(default)]
+    #[specta(type = Option<Vec<i32>>)]
     pub conversation_ids: Option<Vec<i64>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImConversationDto {
     #[specta(type = i32)]
@@ -272,7 +298,7 @@ pub struct ImConversationDto {
 }
 
 /// Закреплённое сообщение беседы.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImPinnedMessageDto {
     #[specta(type = i32)]
@@ -283,7 +309,7 @@ pub struct ImPinnedMessageDto {
     pub preview: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImLastMessageDto {
     pub kind: String,
@@ -389,10 +415,12 @@ pub struct ImPinRequestDto {
     pub pinned: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImMarkReadRequestDto {
+    #[specta(type = i32)]
     pub conversation_id: i64,
+    #[specta(type = i32)]
     pub up_to_seq: i64,
 }
 
@@ -432,7 +460,7 @@ pub struct ImListResponseDto {
     pub conversations: Vec<ImConversationDto>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImSyncConversationDto {
     pub conversation: ImConversationDto,
@@ -441,22 +469,27 @@ pub struct ImSyncConversationDto {
 }
 
 /// Запрос страницы истории беседы (Фаза 48): не более одного указателя.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImHistoryRequestDto {
+    #[specta(type = i32)]
     pub conversation_id: i64,
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub before_seq: Option<i64>,
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub after_seq: Option<i64>,
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub around_seq: Option<i64>,
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub limit: Option<i64>,
 }
 
 /// Страница истории по возрастанию seq.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImHistoryResponseDto {
     pub messages: Vec<ImMessageDto>,
@@ -464,29 +497,31 @@ pub struct ImHistoryResponseDto {
     pub has_newer: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImSyncResponseDto {
     pub conversations: Vec<ImSyncConversationDto>,
 }
 
 /// Тело `im_draft_put`: пустое `body` удаляет черновик (D-01).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImDraftPutRequestDto {
+    #[specta(type = i32)]
     pub conversation_id: i64,
     pub body: String,
     #[serde(default)]
     pub format: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImDraftPutResponseDto {
+    #[specta(type = i32)]
     pub updated_at_utc: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImDraftDto {
     #[specta(type = i32)]
@@ -504,26 +539,27 @@ pub struct ImDraftListResponseDto {
 }
 
 /// «Часто используемые» эмодзи пользователя (Phase 49, D-18): по убыванию частоты.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImEmojiRecentDto {
     pub items: Vec<String>,
 }
 
 /// Запрос «эмодзи использовано».
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImEmojiUseRequestDto {
     pub emoji: String,
 }
 
 /// Оформление Link/чата пользователя (D-08/D-10).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct LinkPrefsDto {
     /// `A` | `B` | `V`.
     pub direction: String,
     /// 1..=3.
+    #[specta(type = i32)]
     pub icon: i64,
     /// `system` | `light` | `dark` (D-20).
     pub theme: String,
@@ -563,18 +599,21 @@ pub struct LinkPrefsSetRequestDto {
 }
 
 /// Заглушение беседы; поля userId нет намеренно: пишется строка пользователя из сессии.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImMuteRequestDto {
+    #[specta(type = i32)]
     pub conversation_id: i64,
     pub muted: bool,
 }
 
 /// Правка сообщения: ровно одно из `text` / `doc`, как в отправке.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImEditRequestDto {
+    #[specta(type = i32)]
     pub conversation_id: i64,
+    #[specta(type = i32)]
     pub message_id: i64,
     #[serde(default)]
     pub text: Option<String>,
@@ -587,29 +626,35 @@ pub struct ImEditRequestDto {
 }
 
 /// Удаление сообщения; ответ - `ImMessageDto` с `deleted = true`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImDeleteRequestDto {
+    #[specta(type = i32)]
     pub conversation_id: i64,
+    #[specta(type = i32)]
     pub message_id: i64,
 }
 
 /// Реакция: идемпотентная установка (`present`), не переключатель.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImReactRequestDto {
+    #[specta(type = i32)]
     pub conversation_id: i64,
+    #[specta(type = i32)]
     pub message_id: i64,
     pub emoji: String,
     pub present: bool,
 }
 
 /// Закрепление сообщения беседы; `message_id = None` - открепить.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImMessagePinRequestDto {
+    #[specta(type = i32)]
     pub conversation_id: i64,
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub message_id: Option<i64>,
 }
 
@@ -650,20 +695,24 @@ pub struct ImForwardResponseDto {
     pub results: Vec<ImForwardResultDto>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImMessageInfoRequestDto {
+    #[specta(type = i32)]
     pub conversation_id: i64,
+    #[specta(type = i32)]
     pub message_id: i64,
 }
 
 /// Прочитавший; `time_unknown` - время восстановить нельзя (бэкфилл, D-31).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImInfoReaderDto {
+    #[specta(type = i32)]
     pub user_id: i64,
     pub full_name: String,
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub read_at_utc: Option<i64>,
     #[serde(default)]
     pub time_unknown: bool,
@@ -672,14 +721,15 @@ pub struct ImInfoReaderDto {
     pub is_desktop_admin: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImInfoPersonDto {
+    #[specta(type = i32)]
     pub user_id: i64,
     pub full_name: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImInfoReactionDto {
     pub emoji: String,
@@ -687,7 +737,7 @@ pub struct ImInfoReactionDto {
 }
 
 /// «Информация о сообщении» (D-25, D-31).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImMessageInfoDto {
     #[serde(default)]
@@ -698,6 +748,7 @@ pub struct ImMessageInfoDto {
     pub reactions: Vec<ImInfoReactionDto>,
     /// Диалог: время прочтения собеседником.
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub peer_read_at_utc: Option<i64>,
     #[serde(default)]
     pub peer_read_time_unknown: bool,
@@ -750,72 +801,85 @@ pub struct ImSearchResponseDto {
 }
 
 /// Phase 51 (D-08): запрос списка непрочитанных реакций; без беседы - по всем.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImReactionsUnreadRequestDto {
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub conversation_id: Option<i64>,
 }
 
 /// Непрочитанная реакция на сообщение читателя.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImReactionUnreadDto {
+    #[specta(type = i32)]
     pub message_id: i64,
+    #[specta(type = i32)]
     pub conversation_id: i64,
+    #[specta(type = i32)]
     pub seq: i64,
+    #[specta(type = i32)]
     pub reactor_user_id: i64,
     pub reactor_full_name: String,
     pub emoji: String,
+    #[specta(type = i32)]
     pub created_at_utc: i64,
     pub message_preview: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImReactionsUnreadResponseDto {
     pub items: Vec<ImReactionUnreadDto>,
 }
 
 /// Фаза 52 (R-WR-04): упоминания от правок в беседе просмотрены.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImMentionsSeenRequestDto {
+    #[specta(type = i32)]
     pub conversation_id: i64,
 }
 
 /// G2: пометки отправителя об отсутствующих упомянутых в беседе.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImMentionNoticesRequestDto {
+    #[specta(type = i32)]
     pub conversation_id: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImMentionNoticeDto {
+    #[specta(type = i32)]
     pub message_id: i64,
     pub full_names: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImMentionNoticesResponseDto {
     pub notices: Vec<ImMentionNoticeDto>,
 }
 
 /// G2 «Скрыть»: пометка одного своего сообщения.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImMentionNoticeHideRequestDto {
+    #[specta(type = i32)]
     pub conversation_id: i64,
+    #[specta(type = i32)]
     pub message_id: i64,
 }
 
 /// Phase 51 (D-08): реакции на перечисленные сообщения просмотрены.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImReactionsSeenRequestDto {
+    #[specta(type = i32)]
     pub conversation_id: i64,
+    #[specta(type = Vec<i32>)]
     pub message_ids: Vec<i64>,
 }
