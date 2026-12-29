@@ -3,10 +3,12 @@
 // Непрочитанные реакции открытой беседы (ALR-08, D-08). Реакция гаснет, когда сообщение с ней
 // прошло то же решение «просмотрено», что и прочтение: readTracker сообщает подтверждённые seq
 // через setConfirmedListener(noteConfirmed), второго наблюдателя нет. Просмотренные id уходят
-// пакетом im_reactions_seen (500 мс), после ответа сводка беседы перечитывается.
+// пакетом im_reactions_seen (500 мс), после ответа сводка беседы перечитывается (кроме открытой
+// вне списка: в im_list её нет).
 import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
 import { getChatHost } from '../host';
 import { scheduleRefresh } from './conversations.svelte';
+import { isOutsideList } from './openContext.svelte';
 import { reofferSeen } from './readTracker.svelte';
 import { subscribeFrames, subscribeResync } from './realtime.svelte';
 
@@ -28,6 +30,8 @@ const MAX_BATCH = 200;
 
 /** Поколение беседы/пользователя: ответ прежнего не применяется. */
 let session = 0;
+/** Беседа открыта вне списка; запоминается при открытии: к ответу контекст могут уже очистить. */
+let outsideList = false;
 let timer: ReturnType<typeof setTimeout> | null = null;
 const queued = new Set<number>();
 /** Уже отправленные id: повторно не шлём. */
@@ -41,12 +45,15 @@ let offResync: (() => void) | null = null;
  */
 function reset(flushQueued = false): void {
   const leaving = chatReactions.conversationId;
+  const refresh = !outsideList;
   if (flushQueued && leaving !== null && queued.size > 0) {
     const ids = [...queued].slice(0, MAX_BATCH);
     getChatHost()
       .call('im_reactions_seen', { conversationId: leaving, messageIds: ids })
       .then(
-        () => scheduleRefresh(),
+        () => {
+          if (refresh) scheduleRefresh();
+        },
         () => {
           // Тихо: реакция останется непрочитанной до следующего просмотра.
         },
@@ -106,6 +113,7 @@ async function fetchItems(conversationId: number): Promise<void> {
 export async function loadForConversation(conversationId: number): Promise<void> {
   reset(true);
   chatReactions.conversationId = conversationId;
+  outsideList = isOutsideList(conversationId);
   offFrames = subscribeFrames((f) => {
     if (f.type !== 'im_state_changed' || f.scope !== 'reaction') return;
     if (f.conversationId !== null && f.conversationId !== conversationId) return;
@@ -133,7 +141,7 @@ async function flush(): Promise<void> {
   if (mine !== session) return;
   const gone = new Set(ids);
   chatReactions.items = chatReactions.items.filter((r) => !gone.has(r.messageId));
-  scheduleRefresh();
+  if (!outsideList) scheduleRefresh();
   if (queued.size > 0 && timer === null)
     timer = setTimeout(() => void flush(), REACTION_SEEN_DEBOUNCE_MS);
 }

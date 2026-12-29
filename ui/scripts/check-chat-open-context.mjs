@@ -22,6 +22,8 @@
 //        нажатий остаётся последнее сохранённое значение;
 //   [O14] реакция в заявке не доходит до уведомителя раздела «Чат»;
 //   [O15] origin из сетевого кадра не принимается: im_list перечитывается.
+//   [O16] просмотр реакций и упоминаний заявки (план 22) отправляется, но im_list не перечитывает,
+//        и при уходе из ленты тоже; в беседе из списка im_list перечитывается, как раньше.
 //   После каждого из O8-O14 список и unreadTotal() прежние, im_list не вызывался.
 // Ограничение: чат заявки в приложении этими сторами ещё не открывается (планы 25, 26, 28).
 //
@@ -36,6 +38,8 @@ const MSG = '../../packages/chat/src/stores/messages.svelte.ts';
 const READ = '../../packages/chat/src/stores/readTracker.svelte.ts';
 const PINS = '../../packages/chat/src/stores/pins.svelte.ts';
 const RT = '../../packages/chat/src/stores/realtime.svelte.ts';
+const REACT = '../../packages/chat/src/stores/reactionSeen.svelte.ts';
+const MENTION = '../../packages/chat/src/stores/mentionSeen.svelte.ts';
 const NOTIFIER = '../../packages/chat/src/stores/notifier.svelte.ts';
 
 const STUBS = {
@@ -378,6 +382,58 @@ async function runCases(overrides) {
   for (const h of [...ws]) h({ type: 'im_changed', conversationId: 1, rev: 9, origin: 'request' });
   await new Promise((r) => setTimeout(r, SETTLE_MS));
   eq('O15', 'im_list после сетевого кадра', count('im_list'), 1);
+
+  // O16
+  const rs = await import(pkgUrl('chat', 'stores/reactionSeen.svelte.ts'));
+  const mn = await import(pkgUrl('chat', 'stores/mentionSeen.svelte.ts'));
+  rd.setConfirmedListener((seqs) => {
+    rs.noteConfirmed(seqs);
+    mn.noteMentionConfirmed(seqs);
+  });
+  handlers.im_mark_read = (a) =>
+    conv(a.conversationId, a.conversationId === 50 ? 'request' : 'dialog');
+  handlers.im_reactions_seen = () => ({});
+  handlers.im_mentions_seen = () => ({});
+  handlers.im_history = (a) => {
+    const p = page(a.conversationId);
+    p.messages[3].mentionUnseen = true;
+    return p;
+  };
+  handlers.im_reactions_unread = (a) => ({
+    items: [3, 5].map((seq) => ({ messageId: a.conversationId * 100 + seq, seq, emoji: '👍' })),
+  });
+  const view = async (id) => {
+    await ms.openConversation(id);
+    rd.startTracking(id, 2);
+    await rs.loadForConversation(id);
+    quiet();
+    see(3); // реакция
+    see(4); // упоминание, добавленное правкой
+    await new Promise((r) => setTimeout(r, SETTLE_MS));
+  };
+  /** Уходит из ленты сразу после просмотра: пакет реакций отправляет сам уход. */
+  const leave = () => {
+    see(5);
+    rd.stopTracking();
+    rs.resetReactions();
+  };
+  oc.setOpenContext(reqConv(50));
+  await view(50);
+  eq('O16', 'просмотр отправлен', [count('im_reactions_seen'), count('im_mentions_seen')], [1, 1]);
+  await same('O16');
+  leave();
+  oc.clearOpenContext(); // раньше ответа сервера
+  eq('O16', 'просмотр отправлен при уходе', count('im_reactions_seen'), 2);
+  await same('O16');
+  const listed = async (seen) => {
+    await new Promise((r) => setTimeout(r, SETTLE_MS));
+    eq('O16', `беседа из списка: ${seen}`, count('im_list') > 0, true);
+  };
+  await view(1);
+  await listed('просмотр');
+  quiet();
+  leave();
+  await listed('уход');
   return bad;
 }
 
@@ -540,6 +596,34 @@ const MUTANTS = [
     from: 'if (req > entry.baseReq) {',
     to: 'if (req > 0) {',
     expect: 'O13',
+  },
+  {
+    name: 'просмотр реакции в заявке перечитывает im_list',
+    file: REACT,
+    from: '  if (!outsideList) scheduleRefresh();',
+    to: '  scheduleRefresh();',
+    expect: 'O16',
+  },
+  {
+    name: 'уход из заявки перечитывает im_list',
+    file: REACT,
+    from: '  const refresh = !outsideList;',
+    to: '  const refresh = leaving !== null && !isOutsideList(-1);',
+    expect: 'O16',
+  },
+  {
+    name: 'просмотр упоминания в заявке перечитывает im_list',
+    file: MENTION,
+    from: 'if (refresh && mine === session)',
+    to: 'if (mine === session)',
+    expect: 'O16',
+  },
+  {
+    name: 'беседа из списка после просмотра реакции не перечитывается',
+    file: REACT,
+    from: '  outsideList = isOutsideList(conversationId);',
+    to: '  outsideList = true;',
+    expect: 'O16',
   },
   {
     name: 'уведомитель чата берёт кадр заявки',

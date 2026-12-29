@@ -23,6 +23,11 @@ export function clearOpenContext(): void {
   openContext.conversation = null;
 }
 
+/** Открыта вне списка: сводку такой беседы im_list не отдаёт, а в десктопе этой команды нет. */
+export function isOutsideList(id: number): boolean {
+  return openContext.conversation?.id === id;
+}
+
 /** Беседа по id: сначала открытая вне списка, затем список. */
 export function findConversation(id: number): ImConversation | undefined {
   if (openContext.conversation?.id === id) return openContext.conversation;

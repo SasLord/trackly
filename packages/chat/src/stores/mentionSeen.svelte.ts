@@ -8,6 +8,7 @@ import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
 import { getChatHost } from '../host';
 import { scheduleRefresh } from './conversations.svelte';
 import { chatMessages } from './messages.svelte';
+import { isOutsideList } from './openContext.svelte';
 import { chatRead } from './readTracker.svelte';
 
 /** Поколение беседы/пользователя: ответ прежнего не влияет на очередь. */
@@ -44,12 +45,14 @@ export function noteMentionConfirmed(seqs: readonly number[]): void {
   if (keys.length === 0) return;
   for (const k of keys) sent.add(k);
   const mine = session;
+  // Открытой вне списка беседы в im_list нет; решается до запроса: к ответу её могут уже закрыть.
+  const refresh = !isOutsideList(conversationId);
   getChatHost()
     .call('im_mentions_seen', { conversationId })
     .then(
       () => {
         // Счётчик обращений изменился: сводка бесед перечитывается (как у реакций).
-        if (mine === session) scheduleRefresh();
+        if (refresh && mine === session) scheduleRefresh();
       },
       () => {
         if (mine !== session) return;
