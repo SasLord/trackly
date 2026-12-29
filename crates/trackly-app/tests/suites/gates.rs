@@ -57,6 +57,8 @@ mod im_caller_active_gate;
 mod im_changed_gate;
 #[path = "../im_disable_paths_gate.rs"]
 mod im_disable_paths_gate;
+#[path = "../legacy_chat_write_gate.rs"]
+mod legacy_chat_write_gate;
 #[path = "../number_space_broadcast_gate.rs"]
 mod number_space_broadcast_gate;
 #[path = "../presence_ticker_gate.rs"]

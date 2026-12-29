@@ -5,8 +5,9 @@
 //! `WsEvent::is_visible_to(&identity)`. The desktop bridge in `main.rs` used to
 //! forward everything, on the premise that the desktop always runs as an
 //! Admin/Manager-tier identity and every variant passes for those roles.
-//! `WsEvent::ChatReadChanged` broke that premise: it is visible only to the
-//! marker owner, even Admin must not receive other users' read/mute markers.
+//! `WsEvent::RequestChatState` with a `user_id` breaks that premise: it is
+//! visible only to that user, even Admin must not receive other users'
+//! drafts, mutes and read marks.
 //!
 //! The desktop identity is resolved PER EVENT (`resolve_tauri_identity`), not
 //! snapshotted once: it depends on the runtime `desktop_lock_enabled` setting

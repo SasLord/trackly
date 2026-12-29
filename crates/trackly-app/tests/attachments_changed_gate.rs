@@ -7,6 +7,9 @@
 //!   to order.
 //!   The same holds for `publisher.changed(`: a file of a request message also
 //!   signals its feed (Phase 56), so the functions of `FEED_SENDERS` must call it.
+//!   Files that enter a request with a chat message are signalled by
+//!   `im_service.rs`: presence is held by `chat_audit_signal_inventory`, order
+//!   by `im_changed_gate`.
 //! * Gate B: every function owning a `writer.execute(` has a verdict below;
 //!   an unlisted writer call turns the gate red (inventory from the code
 //!   outward, not from a list of names inward).

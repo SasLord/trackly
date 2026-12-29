@@ -277,16 +277,6 @@ export type WsEvent =
       participantUserIds: number[];
     }
   | {
-      type: 'chat_message';
-      requestId: number;
-      messageId: number;
-      actorUserId: number | null;
-      actorName: string | null;
-      requestedByUserId: number | null;
-      participantUserIds: number[];
-    }
-  | { type: 'chat_read_changed'; userId: number }
-  | {
       type: 'request_chat_changed';
       requestId: number;
       conversationId: number;

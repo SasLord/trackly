@@ -7,7 +7,7 @@
 // WsEvent union is synchronised with Rust dto/printer.rs WsEvent enum:
 //   { type: 'new_request' | 'request_status_changed' | 'printer_alert'
 //          | 'number_space_changed' | 'entities_changed' | 'attachments_changed'
-//          | 'chat_message' | 'chat_read_changed' | 'access_changed' | 'request_removed'
+//          | 'access_changed' | 'request_removed'
 //          | 'avatar_changed' | 'avatar_policy_changed'
 //          | 'request_chat_changed' | 'request_chat_state' | 'request_chat_typing' }
 // Видимость событий фильтруется на сервере (is_visible_to, D-23); клиент решает
@@ -73,16 +73,6 @@ export type WsEvent =
       requestedByUserId: number | null;
       participantUserIds: number[];
     }
-  | {
-      type: 'chat_message';
-      requestId: number;
-      messageId: number;
-      actorUserId: number | null;
-      actorName: string | null;
-      requestedByUserId: number | null;
-      participantUserIds: number[];
-    }
-  | { type: 'chat_read_changed'; userId: number }
   // Чат заявки (фаза 56), текста сообщения в событиях нет. Видят персонал, автор и участники;
   // `request_chat_state` с `userId` - только он; `request_chat_typing` - все, кроме пишущего.
   | {

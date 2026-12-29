@@ -60,6 +60,10 @@
       "frame": { "type": "im_state_changed", "conversationId": 5, "scope": "zzz" },
       "expect": "none"
     },
-    { "name": "чужой тип", "frame": { "type": "chat_message", "requestId": 1 }, "expect": "none" }
+    {
+      "name": "чужой тип",
+      "frame": { "type": "request_chat_changed", "requestId": 1 },
+      "expect": "none"
+    }
   ]
 }

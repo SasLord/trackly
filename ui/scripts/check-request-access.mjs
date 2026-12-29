@@ -167,7 +167,7 @@ async function runCases(overrides) {
   expect('A', out === 'session:start,session,all,get:7', `после понижения: ${out}`);
   out = await run(changed, { next: null });
   expect('A', out === 'session:start,session', `после выхода из системы: ${out}`);
-  out = await run({ type: 'chat_read_changed', userId: 1 });
+  out = await run({ type: 'request_chat_state', scope: 'read', userId: 1 });
   expect('A', out === '', `прочее событие обработано: ${out}`);
 
   // ---------- [S] роль сессии ----------
@@ -255,7 +255,7 @@ async function runCases(overrides) {
   setup('manager', '#/', 'manager');
   const stop = session.startSessionAccessWatch();
   expect('S', h.ev.length === 1 && h.rs.length === 1, `подписок ${h.ev.length}/${h.rs.length}`);
-  h.ev.forEach((cb) => cb({ type: 'chat_read_changed', userId: 1 }));
+  h.ev.forEach((cb) => cb({ type: 'request_chat_state', scope: 'read', userId: 1 }));
   await new Promise((r) => setTimeout(r, 5));
   expect('S', h.calls.length === 0, 'чужое событие перечитало сессию');
   h.ev.forEach((cb) => cb(changed));

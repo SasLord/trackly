@@ -297,9 +297,9 @@ fn main() -> anyhow::Result<()> {
                 // `desktop_event_visible` (it depends on the runtime
                 // `desktop_lock_enabled` setting and can change while the app
                 // runs), never snapshotted once for this long-lived task.
-                // Needed since `WsEvent::ChatReadChanged` is visible only to
-                // the marker owner — even the desktop Admin must not receive
-                // other users' read/mute markers.
+                // Needed since `WsEvent::RequestChatState` with a `user_id` is
+                // visible only to that user — even the desktop Admin must not
+                // receive other users' drafts, mutes and read marks.
                 let app_handle = app.handle().clone();
                 let bridge_ctx = app.state::<AppCtx>().inner().clone();
                 let mut rx = ws_broadcast.subscribe();

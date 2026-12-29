@@ -142,8 +142,6 @@ async function runCases(overrides) {
   await waitCall('U4', { type: 'new_request', requestId: 9 }, true);
   await waitCall('U4', { type: 'access_changed', userId: 1 }, true);
   await waitCall('U4', { type: 'request_removed', requestId: 8 }, true);
-  await waitCall('U4', { type: 'chat_message', requestId: 8 }, false);
-  await waitCall('U4', { type: 'chat_read_changed', userId: 1 }, false);
   await waitCall('U4', { type: 'printer_status', printerId: 1 }, false);
   // U8: ресинк тихий
   toast.clearToasts();
