@@ -93,7 +93,7 @@ Accepted
 | клиентский ресинк | `ui/scripts/check-ws-resync.mjs`, `check-ws-resync-registry.mjs` |
 | тост обрыва, проба | `ui/scripts/check-ws-disconnect-toast.mjs` |
 | повтор отправки | `ui/scripts/check-send-retry.mjs` |
-| неотправленные сообщения чата | `ui/scripts/check-chat-pending-behavior.mjs` |
+| неотправленные сообщения чата | `ui/scripts/check-chat-send.mjs`, `ui/scripts/check-chat-pending.mjs` |
 
 ### 11. Чек-лист Фазы 44 и точки расширения Фазы 47
 Для Rust-клиента Link: читать сокет непрерывно; разобрать `hello` и проверить `protocol == 1`; отличать служебные кадры от `WsEvent` и `im_changed`; backoff 1 с -> 30 с со сбросом после успеха; ресинк (`im_sync` по всем беседам) после каждого повторного открытия и по `resync_required`; на любой `im_changed` догружать беседу независимо от `rev`, пустой ответ не считать завершением; хранить `rev` курсора по беседе; генерировать `clientMsgId` при создании сообщения и повторять отправку с тем же id; считать ответ `replay:true` успехом; не ожидать сигнала об исключении; при `read_only:true` с пустым `messages` не заменять локальную копию беседы и помечать беседу только для чтения.

@@ -159,21 +159,9 @@
     "ui/src/features/requests/RequestsPage.svelte",
     "ui/src/features/requests/RequestsSearchAndTabs.svelte",
     "ui/src/features/requests/api.ts",
-    "ui/src/features/requests/chat/ChatAttachmentEvent.svelte",
-    "ui/src/features/requests/chat/ChatBubbleFiles.svelte",
-    "ui/src/features/requests/chat/ChatComposer.svelte",
-    "ui/src/features/requests/chat/ChatDayDivider.svelte",
-    "ui/src/features/requests/chat/ChatEvent.svelte",
-    "ui/src/features/requests/chat/ChatEventIcon.svelte",
-    "ui/src/features/requests/chat/ChatMessage.svelte",
     "ui/src/features/requests/chat/ChatMuteToggle.svelte",
-    "ui/src/features/requests/chat/RequestChat.svelte",
-    "ui/src/features/requests/chat/api.ts",
-    "ui/src/features/requests/chat/chatDates.ts",
     "ui/src/features/requests/chat/chatNotifications.svelte.ts",
-    "ui/src/features/requests/chat/draftStore.svelte.ts",
     "ui/src/features/requests/chat/eventPresentation.ts",
-    "ui/src/features/requests/chat/linkify.ts",
     "ui/src/features/requests/chat/openExternal.ts",
     "ui/src/features/requests/chat/tabStore.svelte.ts",
     "ui/src/features/requests/chat/unreadStore.svelte.ts",
@@ -311,9 +299,9 @@
     "ui/src/styles/global.scss"
   ],
   "totals": {
-    "all": 309,
-    "svelte": 223,
-    "ts": 80,
+    "all": 297,
+    "svelte": 215,
+    "ts": 76,
     "js": 3,
     "scss": 3,
     "css": 0
@@ -360,41 +348,14 @@
         }
       ]
     },
-    "chat-effects": {
-      "files": [
-        "ui/src/features/requests/chat/RequestChat.svelte",
-        "ui/src/features/requests/chat/ChatComposer.svelte",
-        "ui/src/features/requests/RequestDetail.svelte",
-        "ui/src/features/requests/chat/draftStore.svelte.ts"
-      ],
-      "dirs": [
-        {
-          "dir": "ui/src/features/requests",
-          "pattern": "\\.svelte$",
-          "recursive": false,
-          "count": 15
-        },
-        {
-          "dir": "ui/src/features/requests/chat",
-          "pattern": "\\.svelte$",
-          "recursive": false,
-          "count": 9
-        }
-      ]
-    },
     "chat-ui": {
       "files": [
-        "ui/src/features/requests/chat/RequestChat.svelte",
-        "ui/src/features/requests/chat/ChatComposer.svelte",
-        "ui/src/features/requests/chat/ChatMessage.svelte",
+        "ui/src/features/requests/chat/RequestThread.svelte",
+        "ui/src/features/requests/chat/RequestChatNotice.svelte",
         "ui/src/features/requests/chat/ChatMuteToggle.svelte",
-        "ui/src/features/requests/chat/ChatEvent.svelte",
-        "ui/src/features/requests/chat/ChatAttachmentEvent.svelte",
         "ui/src/features/requests/chat/chatNotifications.svelte.ts",
         "ui/src/features/requests/chat/unreadStore.svelte.ts",
-        "ui/src/features/requests/chat/draftStore.svelte.ts",
         "ui/src/features/requests/chat/tabStore.svelte.ts",
-        "ui/src/features/requests/chat/linkify.ts",
         "ui/src/features/requests/RequestDetail.svelte",
         "ui/src/features/layout/sidebar-config.ts",
         "packages/kit/src/components/DetailPanel.svelte",
@@ -409,7 +370,7 @@
           "dir": "ui/src/features/requests/chat",
           "pattern": "\\.svelte$",
           "recursive": false,
-          "count": 9
+          "count": 3
         }
       ]
     },

@@ -46,32 +46,15 @@ const PINNED_SPEC = {
     ],
     dirs: [{ dir: F + 'attachments', pattern: '\\.svelte$|^api\\.ts$', recursive: false }],
   },
-  'chat-effects': {
-    files: [
-      CHAT + 'RequestChat.svelte',
-      CHAT + 'ChatComposer.svelte',
-      F + 'requests/RequestDetail.svelte',
-      CHAT + 'draftStore.svelte.ts',
-    ],
-    dirs: [
-      { dir: F + 'requests', pattern: '\\.svelte$', recursive: false },
-      { dir: CHAT.slice(0, -1), pattern: '\\.svelte$', recursive: false },
-    ],
-  },
   'chat-ui': {
     files: [
       ...[
-        'RequestChat.svelte',
-        'ChatComposer.svelte',
-        'ChatMessage.svelte',
+        'RequestThread.svelte',
+        'RequestChatNotice.svelte',
         'ChatMuteToggle.svelte',
-        'ChatEvent.svelte',
-        'ChatAttachmentEvent.svelte',
         'chatNotifications.svelte.ts',
         'unreadStore.svelte.ts',
-        'draftStore.svelte.ts',
         'tabStore.svelte.ts',
-        'linkify.ts',
       ].map((n) => CHAT + n),
       F + 'requests/RequestDetail.svelte',
       F + 'layout/sidebar-config.ts',
