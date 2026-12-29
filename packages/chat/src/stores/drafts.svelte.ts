@@ -7,6 +7,10 @@
 // сайдбаре), в редактор открытой беседы чужая версия не вталкивается. Индикации сохранения в
 // редакторе нет (D-04): состояния «сохраняется» наружу не отдаётся.
 //
+// Ветка вне списка бесед (Фаза 56): в im_draft_list её черновика нет, он приходит вместе с беседой
+// через openDraft(conv, { server }) и applyServerDraft. Здесь чужая версия встаёт и в открытое поле,
+// но только в нетронутое.
+//
 // Порядок по беседе: put, flush и отправка идут по одной цепочке (queue). Метки stamp растут
 // монотонно; отправка ставит clearedAt, и всё, что старше метки, отбрасывается — put,
 // ушедший до отправки, не воскрешает черновик, который стёр im_send.
@@ -23,6 +27,8 @@ import { subscribeResync } from './realtime.svelte';
 
 /** Задержка отправки черновика после последнего изменения. */
 export const DRAFT_DEBOUNCE_MS = 500;
+/** Столько после своей записи ответ с другим текстом и не новее её считается прочитанным раньше. */
+export const OWN_WRITE_MS = 5000;
 
 export const chatDrafts = $state({
   /** Текст в редакторе открытой беседы; сервер сюда не пишет (D-02). */
@@ -69,6 +75,12 @@ const seenTs = new Map<number, number>();
 const holds = new Map<number, Map<number, SendHold>>();
 /** Беседы, где сервер отказал в черновике (403/404): больше не пишем до нового открытия. */
 const blocked = new Set<number>();
+/** Беседы вне im_draft_list: их черновик приносит applyServerDraft. */
+const outside = new Set<number>();
+/** Последняя своя запись беседы (put, отправка, стирание): когда (Date.now) и что осталось. */
+const ownWrite = new Map<number, { at: number; body: string }>();
+/** Серверный текст, поставленный в поле открытой беседы: пока он там же, поле не тронуто. */
+let shown = '';
 let started = 0;
 let offs: Array<() => void> = [];
 
@@ -86,6 +98,9 @@ function resetState(): void {
   seenTs.clear();
   holds.clear();
   blocked.clear();
+  outside.clear();
+  ownWrite.clear();
+  shown = '';
   local = new Map();
   hydratedFor = null;
   chatDrafts.editorValue = '';
@@ -156,7 +171,8 @@ function hydrateLocal(): void {
 function writeLocal(conv: number, body: string, stamp: number): void {
   hydrateLocal();
   // Серверных версий ещё не видели: сравнивать не с чем, набранное важнее.
-  const base = chatDrafts.loaded ? (seenTs.get(conv) ?? 0) : Number.MAX_SAFE_INTEGER;
+  const base =
+    chatDrafts.loaded || outside.has(conv) ? (seenTs.get(conv) ?? 0) : Number.MAX_SAFE_INTEGER;
   const e: LocalEntry = { body, ts: getChatHost().now(), base, stamp };
   local.set(conv, e);
   editStored((obj) => {
@@ -244,8 +260,14 @@ export async function loadDrafts(): Promise<void> {
     const list = (res as { drafts?: unknown } | null)?.drafts;
     if (!Array.isArray(list) || !list.every(isDraft)) return;
     const next: Record<number, DraftEntry> = {};
+    // Их в ответе не бывает: отсутствие не значит, что черновика нет.
+    for (const conv of outside) {
+      const known = chatDrafts.serverDrafts[conv];
+      if (known) next[conv] = known;
+    }
     for (const d of list) {
       const conv = d.conversationId;
+      if (outside.has(conv)) continue;
       noteServerTs(conv, d.updatedAtUtc);
       const e = local.get(conv);
       // Документ приходит в канонической форме сервера: порядок ключей приводится к нашему.
@@ -263,14 +285,63 @@ export async function loadDrafts(): Promise<void> {
   }
 }
 
-/** Открывает черновик беседы: локальная копия новее серверной — она, иначе серверная. */
-export async function openDraft(conv: number): Promise<void> {
+function noteOwnWrite(conv: number, body: string): void {
+  ownWrite.set(conv, { at: Date.now(), body });
+}
+
+/** Ответ сервера прочитан раньше версии, которую мы уже знаем или только что записали сами. */
+function isOldAnswer(conv: number, draft: { body: string; ts: number } | null): boolean {
+  const seen = seenTs.get(conv) ?? 0;
+  if (draft !== null && draft.ts < seen) return true;
+  const own = ownWrite.get(conv);
+  if (!own || Date.now() - own.at > OWN_WRITE_MS) return false;
+  return (draft?.body ?? '') !== own.body && (draft === null || draft.ts <= seen);
+}
+
+/**
+ * Серверный черновик беседы вне im_draft_list (null - его нет). В поле открытой беседы встаёт, только
+ * если его не трогали: оно пусто или показывает прежний серверный текст. Набранное не теряется.
+ */
+export function applyServerDraft(conv: number, draft: ImDraft | null): void {
+  outside.add(conv);
+  hydrateLocal();
+  const got = draft && { body: canonBody(draft.body, draft.format), ts: draft.updatedAtUtc };
+  if (isOldAnswer(conv, got)) return;
+  if (got) {
+    noteServerTs(conv, got.ts);
+    const e = local.get(conv);
+    // Наша же запись, ответ на которую не дошёл: набранное поверх неё не устарело.
+    if (e && attempted.get(conv) === got.body) e.base = Math.max(e.base, got.ts);
+  }
+  setServerDraft(conv, got && got.body !== '' && !isHeld(conv, got.body) ? got : null);
+  if (conv !== chatDrafts.conversationId || latest.has(conv)) return;
+  if (chatDrafts.editorValue !== '' && chatDrafts.editorValue !== shown) return;
+  showStored(conv);
+}
+
+/** Ставит в поле сохранённое: локальная копия, если сервер её не обогнал, иначе серверная версия. */
+function showStored(conv: number): void {
+  const text = pickInitial(local.get(conv) ?? null, chatDrafts.serverDrafts[conv] ?? null);
+  shown = text;
+  if (chatDrafts.editorValue !== text) chatDrafts.editorValue = text;
+}
+
+/**
+ * Открывает черновик беседы: локальная копия новее серверной — она, иначе серверная. `server` -
+ * черновик, пришедший вместе с беседой (null - его нет): im_draft_list для неё не читается.
+ */
+export async function openDraft(
+  conv: number,
+  opts: { server?: ImDraft | null } = {},
+): Promise<void> {
   const mine = ++openToken;
   chatDrafts.conversationId = conv;
   chatDrafts.editorValue = '';
+  shown = '';
   blocked.delete(conv);
   hydrateLocal();
-  if (!chatDrafts.loaded) await loadDrafts();
+  if (opts.server !== undefined) applyServerDraft(conv, opts.server);
+  else if (!chatDrafts.loaded) await loadDrafts();
   if (mine !== openToken || chatDrafts.conversationId !== conv) return;
   // Пользователь уже начал печатать, пока грузился список: его ввод важнее.
   if (chatDrafts.editorValue !== '') return;
@@ -279,9 +350,26 @@ export async function openDraft(conv: number): Promise<void> {
     chatDrafts.editorValue = typed.text;
     return;
   }
-  const e = local.get(conv);
-  const text = pickInitial(e ?? null, chatDrafts.serverDrafts[conv] ?? null);
-  if (chatDrafts.editorValue !== text) chatDrafts.editorValue = text;
+  showStored(conv);
+}
+
+/**
+ * Черновик больше не нужен (в беседу нельзя писать): убирается здесь, на сервер ничего не уходит -
+ * там его стирает само закрытие.
+ */
+export function dropDraft(conv: number): void {
+  clearedAt.set(conv, ++clock);
+  cancelTimer(conv);
+  latest.delete(conv);
+  putBody.delete(conv);
+  attempted.delete(conv);
+  // Неотправленное, удалённое потом, не должно стирать на сервере уже стёртое.
+  holds.delete(conv);
+  hydrateLocal();
+  dropLocal(conv);
+  setServerDraft(conv, null);
+  noteOwnWrite(conv, '');
+  if (conv === chatDrafts.conversationId) chatDrafts.editorValue = '';
 }
 
 /** Закрывает беседу в редакторе; отложенные отправки по ней не отменяются. */
@@ -308,6 +396,7 @@ async function doPut(conv: number, body: string, stamp: number): Promise<void> {
     noteServerTs(conv, ts);
     if (isStale(conv, stamp)) return;
     putBody.set(conv, { text: body, stamp });
+    noteOwnWrite(conv, body);
     setServerDraft(conv, body === '' ? null : { body, ts });
     dropLocal(conv, stamp);
   } catch (e) {
@@ -317,7 +406,7 @@ async function doPut(conv: number, body: string, stamp: number): Promise<void> {
     cancelTimer(conv);
     latest.delete(conv);
     dropLocal(conv);
-    void loadConversations();
+    if (!outside.has(conv)) void loadConversations();
   }
 }
 
@@ -449,6 +538,7 @@ export function clearAfterSend(conv: number, sentStamp: number): void {
   latest.delete(conv);
   dropLocal(conv);
   putBody.delete(conv);
+  noteOwnWrite(conv, '');
   setServerDraft(conv, null);
   const open = conv === chatDrafts.conversationId;
   const typed = open && chatDrafts.editorValue !== '' ? chatDrafts.editorValue : newer;

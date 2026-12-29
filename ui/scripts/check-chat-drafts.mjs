@@ -23,6 +23,13 @@
 //        пустой файл, порядок проверок (размер раньше количества);
 //   [T14] склейка возвращаемого с таблицами (фаза 54-14): сверх пределов таблиц таблицы отправленного
 //        разворачиваются в абзацы с табами, текст не теряется; в пределах лимита таблицы сохраняются.
+//   Черновик ветки вне im_draft_list (фаза 56, план 25, D-20):
+//   [W1] переход А -> Б -> А возвращает текст А, даже если ответ с беседой прочитан до записи;
+//   [W2] im_draft_list ради ветки не читается, его поздний ответ её черновик не стирает;
+//   [W3] сигнал при набранном тексте поле не меняет;
+//   [W4] сигнал при пустом или нетронутом поле подставляет чужую версию, а удаление убирает её;
+//   [W5] dropDraft: поле, копия и превью пусты, im_draft_put не уходит, поздний ответ не воскрешает;
+//   [W6] отказ 403 в ветке не перечитывает im_list; сверка неотправленного склеивает текст с черновиком.
 // Ограничение: реальный localStorage, фокус и рендер редактора — только в приложении (UNVERIFIED до Плана 33).
 //
 // Usage: node scripts/check-chat-drafts.mjs [--selftest]
@@ -721,6 +728,110 @@ async function runCases(overrides) {
     scoped.resetUserScoped();
   }
 
+  // W1-W6: черновик ветки (фаза 56). Беседы 901 и 902 в im_draft_list не бывают.
+  {
+    const X = 901;
+    const Y = 902;
+    const srv = (conversationId, body, updatedAtUtc) => ({
+      conversationId,
+      body,
+      format: 'text',
+      updatedAtUtc,
+    });
+    const typeAndSave = async (conversationId, text) => {
+      d.setText(conversationId, text);
+      await wait(650);
+    };
+
+    // W1: ответ с беседой прочитан до записи черновика (null) или до последней правки (старый текст)
+    for (const [name, stale] of [
+      ['черновика ещё не было', null],
+      ['прежний текст', srv(X, 'Прежний', 1500)],
+    ]) {
+      reset();
+      await d.openDraft(X, { server: stale });
+      expect('W1', D.editorValue === (stale?.body ?? ''), `${name}: открытие: ${D.editorValue}`);
+      await typeAndSave(X, 'Текст А');
+      await d.openDraft(Y, { server: null });
+      expect('W1', D.editorValue === '', `${name}: в Б текст А: ${D.editorValue}`);
+      d.setText(Y, 'Текст Б');
+      await d.openDraft(X, { server: stale });
+      expect('W1', D.editorValue === 'Текст А', `${name}: возврат в А: ${D.editorValue}`);
+      await d.openDraft(Y, { server: null });
+      expect('W1', D.editorValue === 'Текст Б', `${name}: возврат в Б: ${D.editorValue}`);
+    }
+
+    // W2
+    reset();
+    await d.openDraft(X, { server: srv(X, 'С сервера', 1900) });
+    expect('W2', D.editorValue === 'С сервера', `открытие: ${D.editorValue}`);
+    expect('W2', !H.calls.some((c) => c.name === 'im_draft_list'), 'ветка читает im_draft_list');
+    H.drafts = [fx.serverDraftOther];
+    await d.loadDrafts();
+    expect('W2', d.draftPreviewFor(B) === fx.serverDraftOther.body, 'черновик чата не загружен');
+    expect('W2', D.serverDrafts[X]?.body === 'С сервера', 'im_draft_list стёр черновик ветки');
+    expect('W2', D.editorValue === 'С сервера', `поле после im_draft_list: ${D.editorValue}`);
+
+    // W3: набранное, ещё не ушедшее и уже сохранённое
+    reset();
+    await d.openDraft(X, { server: null });
+    d.setText(X, 'Набрано');
+    d.applyServerDraft(X, srv(X, 'С другого ПК', 2100));
+    expect('W3', D.editorValue === 'Набрано', `не ушло: ${D.editorValue}`);
+    await wait(650);
+    d.applyServerDraft(X, srv(X, 'С другого ПК', 2200));
+    expect('W3', D.editorValue === 'Набрано', `сохранено: ${D.editorValue}`);
+
+    // W4
+    reset();
+    await d.openDraft(X, { server: null });
+    d.applyServerDraft(X, srv(X, 'С другого ПК', 2100));
+    expect('W4', D.editorValue === 'С другого ПК', `пустое поле: ${D.editorValue}`);
+    d.applyServerDraft(X, srv(X, 'Дописано там же', 2101));
+    expect('W4', D.editorValue === 'Дописано там же', `нетронутое поле: ${D.editorValue}`);
+    d.applyServerDraft(Y, srv(Y, 'Чужая беседа', 2102));
+    expect('W4', D.editorValue === 'Дописано там же', 'черновик другой беседы попал в поле');
+    d.applyServerDraft(X, null);
+    expect('W4', D.editorValue === '', `отправлено с другого ПК: ${D.editorValue}`);
+    expect('W4', puts().length === 0, 'подстановка ушла обратно на сервер');
+
+    // W5
+    reset();
+    await d.openDraft(X, { server: null });
+    await typeAndSave(X, 'Сохранено');
+    H.fail = true;
+    await typeAndSave(X, 'Сохранено и дописано');
+    d.setText(X, 'Сохранено и ещё');
+    H.fail = false;
+    H.calls = [];
+    d.dropDraft(X);
+    expect('W5', D.editorValue === '', `поле не пусто: ${D.editorValue}`);
+    expect('W5', d.draftPreviewFor(X) === null, 'превью осталось');
+    expect('W5', !mem.has(keyA), 'локальная копия осталась');
+    await wait(650);
+    await d.flushLocal();
+    expect('W5', puts().length === 0, `dropDraft пишет на сервер: ${puts().length}`);
+    d.applyServerDraft(X, srv(X, 'Сохранено', 2000));
+    expect('W5', D.editorValue === '', `поздний ответ воскресил черновик: ${D.editorValue}`);
+
+    // W6
+    reset();
+    await d.openDraft(X, { server: null });
+    H.forbid = true;
+    await typeAndSave(X, 'Доступ закрыт');
+    expect('W6', !H.calls.some((c) => c.name === 'im_list'), '403 в ветке перечитал im_list');
+    reset();
+    d.applyServerDraft(X, srv(X, 'Черновик', 1900));
+    d.restore(X, 'Неотправленное');
+    await d.openDraft(X, { server: srv(X, 'Черновик', 1900) });
+    expect(
+      'W6',
+      D.editorValue === 'Неотправленное\nЧерновик',
+      `сверка потеряла черновик: ${D.editorValue}`,
+    );
+    scoped.resetUserScoped();
+  }
+
   stopDrafts();
   stopConv();
   return bad;
@@ -951,6 +1062,83 @@ const MUTANTS = [
     from: 'accepted.length >= DRAFT_MAX_FILES',
     to: 'accepted.length > DRAFT_MAX_FILES',
     expect: 'T11',
+  },
+  {
+    name: 'ответ, прочитанный до своей записи, принят за свежий',
+    file: DRF,
+    from: '  if (isOldAnswer(conv, got)) return;\n',
+    to: '',
+    expect: 'W1',
+  },
+  {
+    name: 'отсутствие черновика в позднем ответе принято сразу после своей записи',
+    file: DRF,
+    from: "  return (draft?.body ?? '') !== own.body && (draft === null || draft.ts <= seen);",
+    to: '  return false;',
+    expect: 'W1',
+  },
+  {
+    name: 'im_draft_list стирает черновик ветки',
+    file: DRF,
+    from: '      if (known) next[conv] = known;\n',
+    to: '',
+    expect: 'W2',
+  },
+  {
+    name: 'ради ветки читается im_draft_list',
+    file: DRF,
+    from: '  else if (!chatDrafts.loaded) await loadDrafts();',
+    to: '  if (!chatDrafts.loaded) await loadDrafts();',
+    expect: 'W2',
+  },
+  {
+    name: 'сигнал затирает неушедшее',
+    file: DRF,
+    from: '  if (conv !== chatDrafts.conversationId || latest.has(conv)) return;\n  if (chatDrafts.editorValue',
+    to: '  if (conv !== chatDrafts.conversationId) return;\n  if (false && chatDrafts.editorValue',
+    expect: 'W3',
+  },
+  {
+    name: 'сигнал затирает набранное и сохранённое',
+    file: DRF,
+    from: "  if (chatDrafts.editorValue !== '' && chatDrafts.editorValue !== shown) return;\n",
+    to: '',
+    expect: 'W3',
+  },
+  {
+    name: 'сигнал не доходит до нетронутого поля',
+    file: DRF,
+    from: "chatDrafts.editorValue !== '' && chatDrafts.editorValue !== shown",
+    to: 'chatDrafts.editorValue === shown',
+    expect: 'W4',
+  },
+  {
+    name: 'черновик другой беседы встаёт в открытое поле',
+    file: DRF,
+    from: 'if (conv !== chatDrafts.conversationId || latest.has(conv)) return;',
+    to: 'if (latest.has(conv)) return;',
+    expect: 'W4',
+  },
+  {
+    name: 'dropDraft пишет на сервер',
+    file: DRF,
+    from: "  if (conv === chatDrafts.conversationId) chatDrafts.editorValue = '';\n}",
+    to: "  if (conv === chatDrafts.conversationId) chatDrafts.editorValue = '';\n  void queue(conv, () => doPut(conv, '', ++clock));\n}",
+    expect: 'W5',
+  },
+  {
+    name: 'dropDraft оставляет отложенную запись',
+    file: DRF,
+    from: '  clearedAt.set(conv, ++clock);\n  cancelTimer(conv);\n  latest.delete(conv);\n  putBody.delete(conv);\n  attempted',
+    to: '  putBody.delete(conv);\n  attempted',
+    expect: 'W5',
+  },
+  {
+    name: 'отказ в ветке перечитывает im_list',
+    file: DRF,
+    from: 'if (!outside.has(conv)) void loadConversations();',
+    to: 'void loadConversations();',
+    expect: 'W6',
   },
 ];
 
