@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-29T08:12:45.000Z"
-last_activity: 2026-12-29 -- готов план 56-14
+last_updated: "2026-12-29T08:29:04.000Z"
+last_activity: 2026-12-29 -- готов план 56-24
 progress:
   total_phases: 15
   completed_phases: 7
   total_plans: 129
-  completed_plans: 110
+  completed_plans: 111
   percent: 47
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 56 (чат заявок на модели чата) — EXECUTING
-Plan: 21 of 40
+Plan: 22 of 40
 Status: Executing Phase 56
-Last activity: 2026-12-29 -- готов план 56-14
+Last activity: 2026-12-29 -- готов план 56-24
 Progress: [█████░░░░░] 47% (веха v1.6: 7 из 15 фаз)
+
+### 56-24 decisions (2026-12-29)
+
+- Готовы 22 плана из 40 (01-14, 19-24, 38, 40). `Feed` принимает `canForward` и `deleteFilesNote`, `ForwardModal` - `note`; в `MessageInfoModal` сводку заявки передавать явно, иначе тексты будут как у комнаты.
+- Сообщение без автора в ленте не правит и не удаляет никто; «Удалить» в режиме расследования осталось.
+- `pnpm lint` красный с плана 56-13: `check-request-statebar` [C1] не понимает сокращённую запись `action,` в `attachment_service.rs`. Исправить до плана 36.
 
 ### 56-14 decisions (2026-12-29)
 
