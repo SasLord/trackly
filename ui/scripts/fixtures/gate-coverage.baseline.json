@@ -329,7 +329,8 @@
     "store-response-shape": 80,
     "tokens": 226,
     "user-scoped-reset": 303,
-    "ws-resync-registry": 303
+    "ws-resync-registry": 303,
+    "request-search": 48
   },
   "pinned": {
     "attachments-block": {

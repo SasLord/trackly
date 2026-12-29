@@ -118,11 +118,12 @@ class Node extends Target {
     this.insertAt(at, [node]);
     return node;
   }
+  // Без родителя вставка ничего не делает, как в браузере: так svelte готовит новые строки {#each}.
   before(...nodes) {
-    this.parentNode.insertAt(this, nodes);
+    this.parentNode?.insertAt(this, nodes);
   }
   after(...nodes) {
-    this.parentNode.insertAt(this.nextSibling, nodes);
+    this.parentNode?.insertAt(this.nextSibling, nodes);
   }
   remove() {
     if (this.parentNode === null) return;
