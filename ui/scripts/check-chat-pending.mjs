@@ -19,6 +19,9 @@
 //        ровно раз (сверка чипов файлов с сервером, WR-04 ревью фазы 49).
 //   [P10] запись неотправленного хранит выбор ответа; сверка «не найдено» возвращает его вместе
 //        с текстом (IN-04).
+//   [P11] беседа вне списка сверяется при открытии: закрытая показывает «Не отправлено» и хранит
+//        запись до «Удалить», в том числе после ещё одного перезапуска; открытая получает текст
+//        обратно в поле (FE-WR-02 ревью фазы 56).
 // Ограничение: настоящая сеть и localStorage — только в приложении (UNVERIFIED до Плана 33).
 //
 // Usage: node scripts/check-chat-pending.mjs [--selftest]
@@ -340,6 +343,75 @@ async function runCases(overrides) {
     `забранная запись: onUnknown ${unknown9}, onSent ${sent9} — чипы не сверяются с сервером (WR-04)`,
   );
 
+  // P11: беседа вне списка (чат заявки). Можно ли в неё писать, видно только при открытии.
+  {
+    const oc = await import(pkgUrl('chat', 'stores/openContext.svelte.ts'));
+    const rp = await import(pkgUrl('chat', 'stores/reply.svelte.ts'));
+    const target = { id: 77, seq: 3, author: 'Иванов И.И.', snippet: 'исходное' };
+    const show = async (store, readOnly) => {
+      oc.setOpenContext({ id: A, kind: 'request', readOnly });
+      await store.awaitReconcile(1000, A);
+    };
+    const view = (store) =>
+      store.chatPending.items.map((i) => [i.clientMsgId, i.status, i.previewText]);
+    const failed = [['c1', 'failed', fx.textA]];
+    const lost = { ...rec('c1', A, fx.textA, 100), out: true, reply: target };
+
+    reset();
+    putRecords([lost, { ...rec('c2', A, fx.textOther, 101), out: true }]);
+    H.history = () => ({ messages: [ownMsg('c2', A)], hasOlder: false, hasNewer: false });
+    await p.reconcileAll();
+    expect('P11', d.draftPreviewFor(A) === null, 'текст стал черновиком до открытия беседы');
+    expect('P11', stored().length === 1, `до открытия записей: ${stored().length}, нужна одна`);
+    await show(p, true);
+    expect(
+      'P11',
+      JSON.stringify(view(p)) === JSON.stringify(failed),
+      `закрытая беседа: ${JSON.stringify(view(p))}`,
+    );
+    expect('P11', d.draftPreviewFor(A) === null, 'закрытая беседа получила черновик');
+    expect('P11', stored().length === 1, 'запись стёрта до «Удалить»');
+    expect(
+      'P11',
+      !H.calls.some((c) => c.name === 'im_send' || c.name === 'im_draft_put'),
+      'сверка закрытой беседы пишет на сервер',
+    );
+    // Ещё один перезапуск; беседа уже открыта, когда идёт сверка.
+    const again = await import(pkgUrl('chat', 'stores/pending.svelte.ts', '?closed=1'));
+    p.chatPending.items = [];
+    await again.reconcileAll();
+    expect(
+      'P11',
+      JSON.stringify(view(again)) === JSON.stringify(failed),
+      `после второго перезапуска: ${JSON.stringify(view(again))}`,
+    );
+    again.discard('c1');
+    expect('P11', again.chatPending.items.length === 0 && stored().length === 0, '«Удалить»');
+    expect('P11', rp.currentReplyId(A) === null, 'ответ выбран в закрытой беседе');
+
+    // Открытая для записи: текст и ответ возвращаются в поле.
+    reset();
+    putRecords([lost]);
+    H.history = () => empty();
+    await p.reconcileAll();
+    await show(p, false);
+    expect('P11', d.draftPreviewFor(A) === fx.textA, `открытая: ${d.draftPreviewFor(A)}`);
+    expect('P11', rp.currentReplyId(A) === 77, 'открытая: ответ не вернулся');
+    expect('P11', stored().length === 0 && view(p).length === 0, 'открытая: запись осталась');
+
+    // Старт без связи: запись не ждёт следующего запуска, её сверяет открытие беседы.
+    reset();
+    putRecords([lost]);
+    H.history = () => {
+      throw { code: 'NETWORK_ERROR', message: 'нет связи' };
+    };
+    await p.reconcileAll();
+    H.history = () => empty();
+    await show(p, true);
+    expect('P11', JSON.stringify(view(p)) === JSON.stringify(failed), 'старт без связи: пусто');
+    oc.clearOpenContext();
+  }
+
   scoped.resetUserScoped();
   return bad;
 }
@@ -424,7 +496,7 @@ const MUTANTS = [
   {
     name: 'запись стирается при ошибке сети',
     file: PND,
-    from: '    return; // сеть недоступна: записи ждут следующего старта',
+    from: '    if (sess === session) postponed.set(conversationId, recs);\n    return;',
     to: '    storeRemove(\n      userId,\n      recs.map((r) => r.clientMsgId),\n    );\n    return;',
     expect: 'P5',
   },
@@ -497,6 +569,41 @@ const MUTANTS = [
     from: 'if (item.stored && !isStored(userId, item.clientMsgId)) {',
     to: 'if (item.stored && userId === -1) {',
     expect: 'P9',
+  },
+  {
+    name: 'закрытая беседа получает невидимый черновик',
+    file: PND,
+    from: 'if (later || known?.readOnly) {',
+    to: 'if (later) {',
+    expect: 'P11',
+  },
+  {
+    name: 'неоткрытая беседа вне списка не ждёт открытия',
+    file: PND,
+    from: 'const later = !opening && known === undefined && missing.some((r) => r.out);',
+    to: 'const later = false;',
+    expect: 'P11',
+  },
+  {
+    name: 'запись закрытой беседы стёрта до «Удалить»',
+    file: PND,
+    from: '      const kept = new Set(missing.map((r) => r.clientMsgId));',
+    to: '      const kept = new Set<string>();',
+    expect: 'P11',
+  },
+  {
+    name: 'старт без связи: открытие беседы не сверяет',
+    file: PND,
+    from: '    if (sess === session) postponed.set(conversationId, recs);\n',
+    to: '',
+    expect: 'P11',
+  },
+  {
+    name: '«Удалить» выбирает ответ в закрытой беседе',
+    file: PND,
+    from: 'it.replyTarget !== null && !findConversation(it.conversationId)?.readOnly',
+    to: 'it.replyTarget !== null',
+    expect: 'P11',
   },
 ];
 

@@ -175,11 +175,7 @@ function hydrateLocal(): void {
   }
 }
 
-/** Беседы нет в im_draft_list: её черновик придёт только с самой беседой. */
-export function noteOutside(conv: number): void {
-  outside.add(conv);
-}
-
+/** Беседы нет в im_draft_list: её черновик приходит только с самой беседой. */
 export function isOutside(conv: number): boolean {
   return outside.has(conv);
 }

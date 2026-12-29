@@ -7,7 +7,8 @@
 // drafts.clearAfterSend. То же, если ответ пропал, а сообщение уже в ленте. Не ушло: 'failed' («Повторить» / «Удалить»), текст в редактор не
 // возвращается. После перезагрузки reconcileAll сверяет оставшиеся записи с последней
 // страницей im_history по clientMsgId: нашлось — запись снимается, не нашлось — текст
-// возвращается в черновик (сам не уходит). Из $effect вызывать через untrack.
+// возвращается в черновик (сам не уходит). Если писать в беседу уже нельзя, поля ввода нет: сообщение
+// остаётся «Не отправлено», а запись - до «Удалить». Из $effect вызывать через untrack.
 import { parseAppError } from '@trackly/transport/errors';
 import { newClientId, sendWithRetry } from '@trackly/transport/sendWithRetry';
 import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
@@ -29,11 +30,11 @@ import {
   endSend,
   isOutside,
   loadDrafts,
-  noteOutside,
   peekText,
   restore,
 } from './drafts.svelte';
 import { chatMessages, ingestLocal, setOwnArrived } from './messages.svelte';
+import { findConversation } from './openContext.svelte';
 import { subscribeResync } from './realtime.svelte';
 import type { ReplyTarget } from '../policies/replyPolicy';
 import { clearReply, currentReply, restoreReply } from './reply.svelte';
@@ -106,6 +107,8 @@ export function clearSendError(): void {
 
 let session = 0;
 let reconcilePromise: Promise<void> | null = null;
+/** Записи, которые сверит открытие беседы: до него неизвестно, можно ли в неё писать, или не было связи. */
+const postponed = new Map<number, StoredRecord[]>();
 const chains = new Map<number, Promise<void>>();
 let sleepOverride: ((ms: number) => Promise<void>) | null = null;
 
@@ -136,6 +139,7 @@ function sleep(ms: number): Promise<void> {
 registerUserScopedReset(() => {
   session += 1;
   reconcilePromise = null;
+  postponed.clear();
   chains.clear();
   sentHooks.clear();
   unknownHooks.clear();
@@ -419,7 +423,9 @@ export function discard(clientMsgId: string): void {
   dropItem(clientMsgId);
   storeRemove(uid(), [clientMsgId]);
   endSend(it.conversationId, it.sentStamp, true);
-  if (it.replyTarget !== null) restoreReply(it.conversationId, it.replyTarget);
+  if (it.replyTarget !== null && !findConversation(it.conversationId)?.readOnly) {
+    restoreReply(it.conversationId, it.replyTarget);
+  }
 }
 
 interface LastPage {
@@ -456,6 +462,7 @@ async function reconcileConversation(
   conversationId: number,
   recs: StoredRecord[],
   sess: number,
+  opening = false,
 ): Promise<void> {
   let page: LastPage;
   try {
@@ -466,8 +473,11 @@ async function reconcileConversation(
         userId,
         recs.map((r) => r.clientMsgId),
       );
+      return;
     }
-    return; // сеть недоступна: записи ждут следующего старта
+    // Сеть недоступна: записи ждут открытия беседы или следующего старта.
+    if (sess === session) postponed.set(conversationId, recs);
+    return;
   }
   if (sess !== session) return;
   const missing = (page.complete ? recs.filter((r) => !page.own.has(r.clientMsgId)) : recs)
@@ -477,7 +487,18 @@ async function reconcileConversation(
   if (missing.length > 0) {
     if (!chatDrafts.loaded) await loadDrafts();
     if (sess !== session) return;
-    if (missing.some((r) => r.out)) noteOutside(conversationId);
+    const known = findConversation(conversationId);
+    const later = !opening && known === undefined && missing.some((r) => r.out);
+    if (later || known?.readOnly) {
+      const kept = new Set(missing.map((r) => r.clientMsgId));
+      storeRemove(
+        userId,
+        recs.map((r) => r.clientMsgId).filter((x) => !kept.has(x)),
+      );
+      if (later) postponed.set(conversationId, missing);
+      else showUnsent(missing);
+      return;
+    }
     // Тела — документы или прежний текст: склеиваются по порядку отправки.
     restore(
       conversationId,
@@ -494,6 +515,37 @@ async function reconcileConversation(
     userId,
     recs.map((r) => r.clientMsgId),
   );
+}
+
+/** Писать в беседу нельзя: неотправленное прошлого запуска видно в ленте, пока его не удалят. */
+function showUnsent(recs: StoredRecord[]): void {
+  const shown = new Set(chatPending.items.map((i) => i.clientMsgId));
+  for (const r of recs) {
+    if (shown.has(r.clientMsgId)) continue;
+    chatPending.items.push({
+      clientMsgId: r.clientMsgId,
+      conversationId: r.conversationId,
+      text: r.text,
+      previewText: bodyPlain(r.text),
+      status: 'failed',
+      createdAtSec: r.createdAtSec,
+      sentStamp: 0,
+      stored: true,
+      replyToId: r.reply?.id ?? null,
+      replyTarget: r.reply ?? null,
+    });
+  }
+}
+
+/** Сверяет отложенное, когда беседа открыта. */
+async function reconcilePostponed(conversationId: number): Promise<void> {
+  const userId = uid();
+  const recs = postponed.get(conversationId);
+  if (!recs || userId === null) return;
+  postponed.delete(conversationId);
+  // Часть могла забрать другая вкладка.
+  const left = recs.filter((r) => isStored(userId, r.clientMsgId));
+  if (left.length > 0) await reconcileConversation(userId, conversationId, left, session, true);
 }
 
 async function doReconcile(): Promise<void> {
@@ -527,10 +579,18 @@ export function reconcileAll(): Promise<void> {
   return reconcilePromise;
 }
 
-/** Ждёт сверку не дольше timeoutMs (нет сети — открытие беседы не зависает). */
-export function awaitReconcile(timeoutMs: number = RECONCILE_WAIT_MS): Promise<void> {
-  const p = reconcilePromise;
-  if (p === null) return Promise.resolve();
+/**
+ * Ждёт сверку не дольше timeoutMs (нет сети — открытие беседы не зависает). С `conversationId` -
+ * ещё и сверку того, что было отложено до открытия этой беседы.
+ */
+export function awaitReconcile(
+  timeoutMs: number = RECONCILE_WAIT_MS,
+  conversationId?: number,
+): Promise<void> {
+  if (reconcilePromise === null) return Promise.resolve();
+  const p = reconcilePromise.then(() =>
+    conversationId === undefined ? undefined : reconcilePostponed(conversationId),
+  );
   return new Promise<void>((resolve) => {
     const t = setTimeout(resolve, timeoutMs);
     void p.then(() => {

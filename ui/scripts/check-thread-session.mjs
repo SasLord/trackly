@@ -13,12 +13,13 @@
 //   [T5] ветка не зовёт im_list и не запускает список; раздел «Чат» - зовёт;
 //   [T6] неудачное открытие: failed, повтор только по retry и retryFailed;
 //   [T7] черновик, пришедший за время открытия (setDraft), побеждает тот, с которым открывали;
-//   [T8] неотправленное ветки сверено до её открытия: её серверный черновик не затёрт, в поле оба;
+//   [T8] неотправленное ветки сверяется при её открытии, до показа поля ввода: её серверный черновик не затёрт, в поле оба;
 //
 // И НАСТОЯЩИЙ Thread.svelte в подставной DOM (_component-harness), дочерние компоненты - заглушки:
 //   [V1] до готовности - загрузка, затем лента и поле ввода с событиями и текстами владельца;
 //   [V2] беседа стала только для чтения: пустое поле - без тоста; текст, файл, правка - свой тост,
-//        черновик и файлы сняты, правка закрыта, на сервер ничего не ушло; открытая такой - без тоста;
+//        черновик и файлы сняты, правка закрыта, на сервер ничего не ушло; открытая такой - без тоста,
+//        неотправленное прошлого запуска видно;
 //   [V3] смена беседы в том же компоненте: сторы от прежней очищены, лента и черновик - новой;
 //   [V4] событие и сообщение недоступны - тост; доступное сообщение - переход;
 //   [V5] размонтирование очищает контекст, события, ленту и подписки;
@@ -484,11 +485,12 @@ async function runCases(overrides) {
     await pending.reconcileAll();
     await new Promise((r) => setTimeout(r, drafts.DRAFT_DEBOUNCE_MS + 100));
     eq('T8', 'до открытия на сервер ничего не ушло', names().includes('im_draft_put'), false);
-    eq('T8', 'запись прошлого сеанса снята', mem.has(st.pendingKey(H.user)), false);
+    eq('T8', 'запись ждёт открытия', mem.has(st.pendingKey(H.user)), true);
     const next = make().session;
     await next.select(A, { summary: conv(A), draft: draftOf(A, 'С другого ПК') });
     const { bodyPlain } = await import(pkgUrl('chat', 'policies/draftDoc.ts'));
     eq('T8', 'в поле', bodyPlain(D.editorValue), 'Неотправленное\nС другого ПК');
+    eq('T8', 'запись прошлого сеанса снята', mem.has(st.pendingKey(H.user)), false);
     next.close();
   });
 
@@ -622,6 +624,29 @@ async function runCases(overrides) {
     await openThread({ conversation: closed, summary: closed });
     await until(() => ui.seen('ReadOnlyBar').length === 1);
     eq('V2', 'открыта закрытой: тосты', toasts(), []);
+  });
+
+  // Сообщение не ушло, программу перезапустили, заявку тем временем закрыли (FE-WR-02).
+  await guard('V2', async () => {
+    const closed = conv(A, { readOnly: true, readOnlyReason: 'request_closed' });
+    const rec = {
+      clientMsgId: 'c1',
+      conversationId: A,
+      text: 'Не ушло',
+      createdAtSec: 1,
+      out: true,
+    };
+    mem.set(st.pendingKey(H.user), JSON.stringify([rec]));
+    await pending.reconcileAll();
+    await openThread({ conversation: closed, summary: closed });
+    await until(() => pending.chatPending.items.length === 1);
+    eq(
+      'V2',
+      'открыта закрытой: неотправленное',
+      pending.chatPending.items.map((i) => [i.conversationId, i.status, i.previewText]),
+      [[A, 'failed', 'Не ушло']],
+    );
+    eq('V2', 'запись цела', mem.has(st.pendingKey(H.user)), true);
   });
 
   await guard('V3', async () => {
@@ -825,18 +850,25 @@ const MUTANTS = [
   {
     name: 'сверка забыла, что беседа вне списка',
     file: CHAT + 'stores/pending.svelte.ts',
-    from: '    if (missing.some((r) => r.out)) noteOutside(conversationId);\n',
-    to: '',
+    from: 'const later = !opening && known === undefined && missing.some((r) => r.out);',
+    to: 'const later = false;',
     expect: 'T8',
+  },
+  {
+    name: 'открытие беседы не сверяет отложенное',
+    file: SES,
+    from: 'awaitReconcile(RECONCILE_WAIT_MS, id)',
+    to: 'awaitReconcile(RECONCILE_WAIT_MS)',
+    expect: 'V2',
   },
   {
     name: 'черновик открыт раньше сверки',
     file: SES,
     edits: [
-      ['    await awaitReconcile(RECONCILE_WAIT_MS);\n', ''],
+      ['    await awaitReconcile(RECONCILE_WAIT_MS, id);\n', ''],
       [
         '    emit({ draftReady: true });',
-        '    await awaitReconcile(RECONCILE_WAIT_MS);\n    emit({ draftReady: true });',
+        '    await awaitReconcile(RECONCILE_WAIT_MS, id);\n    emit({ draftReady: true });',
       ],
     ],
     expect: 'T1',

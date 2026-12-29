@@ -102,7 +102,7 @@ export function createThreadSession(cfg: {
       if (seq !== null) void jumpToMessage(id, seq);
     }
     // Сверка прошлого сеанса может вернуть текст в черновик: открытие ждёт её, но не дольше таймаута.
-    await awaitReconcile(RECONCILE_WAIT_MS);
+    await awaitReconcile(RECONCILE_WAIT_MS, id);
     if (gone()) return;
     // opts, а не next: за время ожидания setDraft мог принести свежий черновик.
     await openDraft(id, { server: opts.draft });
