@@ -34,6 +34,8 @@
 //   [S17] CR-02 проводка текстом: Composer отмечает отказ зеркала по ЖИВОМУ документу (liveInvalid)
 //        в onDoc до выхода, передаёт его в canSendDoc и показывает нейтральный текст; WR-06:
 //        Composer передаёт Editor onLimit и показывает limitText;
+//   [S21] поле ввода и чужие изменения (текст исходников): setEditable не шлёт onUpdate - иначе
+//        прежний текст уходит на сервер поверх черновика с другого ПК;
 //   [S18] WR-01: linkWordBefore (настоящий плагин, EditorState из схемы редактора) делает последнее
 //        слово ссылкой, а Editor зовёт его в ветке send ДО onSubmit (порядок, а не наличие);
 //   [S19] WR-03: buildSendWire снимает блоки attachment тела и картинки вне готовых чипов (уходят
@@ -917,6 +919,12 @@ async function runCases(overrides) {
       !/Enter — сохранить/.test(cmpSrc),
     'Composer не показывает подсказку таблицы или правки через composerHint',
   );
+  expect(
+    'S21',
+    /setEditable\(!disabled, false\);/.test(edSrc) &&
+      (edSrc.match(/setEditable\(/g) ?? []).length === 1,
+    'setEditable шлёт onUpdate: старый текст поля затирает черновик с другого ПК',
+  );
   // IN-03: Composer живёт ровно одну беседу — ChatShell пересоздаёт его по ключу беседы, а
   // initialDoc/lastEmitted внутри читаются один раз (своего {#key} у Composer нет).
   const shellSrc = code('../../packages/chat/src/components/ChatShell.svelte');
@@ -1502,6 +1510,13 @@ const MUTANTS = [
     from: '    liveInvalid = !r.ok;\n',
     to: '',
     expect: 'S17',
+  },
+  {
+    name: 'setEditable шлёт onUpdate',
+    file: '../../packages/chat/src/editor/Editor.svelte',
+    from: 'setEditable(!disabled, false)',
+    to: 'setEditable(!disabled)',
+    expect: 'S21',
   },
   {
     name: 'WR-01: send без автоссылки последнего слова',

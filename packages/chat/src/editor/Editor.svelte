@@ -579,8 +579,10 @@
     };
   });
 
+  // false: иначе setEditable шлёт onUpdate с тем же документом, и прежний текст поля уходил на сервер
+  // поверх черновика, только что пришедшего с другого ПК.
   $effect(() => {
-    editor?.setEditable(!disabled);
+    editor?.setEditable(!disabled, false);
   });
 
   function pickMention(item: MentionItem): void {
