@@ -8,8 +8,10 @@
 // номера запросов - ответ, который обогнал более поздний.
 import { tick } from 'svelte';
 import { onWsEvent, onWsResync, type WsEvent } from '@trackly/transport/ws';
+import { pushToast } from '@trackly/kit/stores/toast.svelte';
 import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
 import { isGoneOrForbidden } from '@trackly/chat/policies/sendPolicy';
+import { isEditing } from '@trackly/chat/stores/edit.svelte';
 import { openContext } from '@trackly/chat/stores/openContext.svelte';
 import { injectFrame } from '@trackly/chat/stores/realtime.svelte';
 import type { ImConversation, ImDraft } from '@trackly/chat/types';
@@ -20,6 +22,7 @@ import { toImFrame } from './requestChatFrames';
 
 /** Серия сигналов (прочтение, реакции, черновик) - одно перечитывание. */
 export const RELOAD_DELAY_MS = 300;
+const EDIT_LOST = 'Правка не сохранена.';
 
 export type RequestThreadPhase = 'loading' | 'ready' | 'not_migrated' | 'denied' | 'error';
 
@@ -50,6 +53,8 @@ let summaryDone = 0;
 let eventsDone = 0;
 /** Доступ мог пропасть: до удачного ответа переписку на экране не оставлять при сбое. */
 let mustConfirm = false;
+/** Сводка, с которой лента откроется заново, когда закончится правка сообщения. */
+let waiting: ImConversation | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
 let offs: Array<() => void> = [];
 
@@ -58,6 +63,7 @@ function clear(): void {
   summaryDone = asked;
   eventsDone = asked;
   mustConfirm = false;
+  waiting = null;
   if (timer !== null) clearTimeout(timer);
   timer = null;
   Object.assign(requestThread, closed());
@@ -67,7 +73,10 @@ registerUserScopedReset(clear);
 
 /** Убирает переписку с экрана (T-56-26-01); заявка остаётся открытой. */
 function blank(phase: 'loading' | 'denied' | 'error'): void {
-  const { requestId } = requestThread;
+  const { requestId, conversation } = requestThread;
+  waiting = null;
+  // Вместе с перепиской уходит и поле ввода с правкой. Тосты чата живут в ней же, поэтому тост приложения.
+  if (conversation !== null && isEditing(conversation.id)) pushToast('info', EDIT_LOST);
   Object.assign(requestThread, closed(), { requestId, phase });
 }
 
@@ -139,16 +148,31 @@ function applyOpened(res: RequestChatOpened, n: number): void {
   requestThread.conversation = wasReady && !merged ? withKnownRead(conversation) : conversation;
   if (!wasReady) requestThread.summary = conversation;
   requestThread.phase = 'ready';
+  if (waiting !== null) waiting = conversation;
   if (merged) void reopen(conversation);
 }
 
-/** После объединения лента открывается заново, но сначала прежняя ветка узнаёт о закрытии заявки. */
+/**
+ * После объединения лента открывается заново, но сначала прежняя ветка узнаёт о закрытии заявки.
+ * Правка сообщения новую ленту не пережила бы, поэтому открытие ждёт её конца (resumeReopen). Новое
+ * тем временем приходит дельтой, а сохранению перенос не мешает: id сообщения прежний.
+ */
 async function reopen(summary: ImConversation): Promise<void> {
   const mine = session;
   await tick();
   if (mine !== session || requestThread.phase !== 'ready') return;
+  if (isEditing(summary.id)) {
+    waiting = summary;
+    return;
+  }
+  waiting = null;
   requestThread.summary = summary;
   requestThread.epoch += 1;
+}
+
+/** Правку сохранили или отменили: отложенное открытие ленты. */
+export function resumeReopen(): void {
+  if (waiting !== null) void reopen(waiting);
 }
 
 /** Перечитывает всё: сводку, события, черновик. */

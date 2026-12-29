@@ -14,7 +14,7 @@
 //        обычный сбой показанного не снимает;
 //   [S5] что перечитывает каждое событие и ресинк; серия сигналов - одно чтение;
 //   [S6] объединение: лента открывается заново с новой сводкой, набранное не пропадает молча,
-//        переход по ссылке к прежнему номеру не повторяется;
+//        переход по ссылке к прежнему номеру не повторяется, идущая правка не теряется;
 //   [S7] прочтение событий помнит свою заявку; известный курсор сообщений назад не идёт;
 //   [C1] состояния экрана UI-SPEC §8 и §8.1, полоса до ответа, тексты ветки;
 //   [C2] закрытие заявки при набранном тексте: тост, даже когда черновик на сервере уже стёрт;
@@ -156,6 +156,19 @@ const deferred = () => {
   d.promise.catch(() => {});
   return d;
 };
+const feedMessage = (conversationId, seq) => ({
+  id: conversationId * 100 + seq,
+  conversationId,
+  seq,
+  rev: seq,
+  kind: 'text',
+  authorUserId: 2,
+  clientMsgId: null,
+  isOwn: false,
+  bodyJson: '{}',
+  bodyText: 'Текст',
+  createdAtUtc: 1000 + seq,
+});
 const NET = { code: 'NETWORK_ERROR', message: 'нет связи' };
 const GONE = { code: 'NOT_FOUND', message: 'нет' };
 
@@ -176,19 +189,7 @@ async function runCases(overrides) {
       if (n === 'request_chat_events') return { events: [event(10), event(11)], readAuditId: 5 };
       if (n === 'im_history')
         return {
-          messages: [1, 2, 3].map((seq) => ({
-            id: a.conversationId * 100 + seq,
-            conversationId: a.conversationId,
-            seq,
-            rev: seq,
-            kind: 'text',
-            authorUserId: 2,
-            clientMsgId: null,
-            isOwn: false,
-            bodyJson: '{}',
-            bodyText: 'Текст',
-            createdAtUtc: 1000 + seq,
-          })),
+          messages: [1, 2, 3].map((seq) => feedMessage(a.conversationId, seq)),
           hasOlder: false,
           hasNewer: false,
         };
@@ -225,6 +226,7 @@ async function runCases(overrides) {
   const chatStore = (name) => import(pkgUrl('chat', `stores/${name}.svelte.ts`));
   const realtime = await chatStore('realtime');
   const drafts = await chatStore('drafts');
+  const edit = await chatStore('edit');
   const { openContext, setOpenContext } = await chatStore('openContext');
   const { chatMessages } = await chatStore('messages');
   const { toImFrame } = await import(srcUrl(FRAMES));
@@ -541,6 +543,78 @@ async function runCases(overrides) {
     await composer();
     await ui.settle();
     eq('S6', 'переход по ссылке один', jumps(), 1);
+  });
+
+  // Объединение, когда в целевой заявке правят сообщение: Composer, уходя, отменил бы правку.
+  await guard('S6', async () => {
+    const own = { ...feedMessage(convId(A), 1), authorUserId: 1, isOwn: true };
+    const begin = () => edit.startEdit(own);
+    const merged = (n, lastReadSeq) =>
+      opened(A, {
+        conversation: conv(A, { lastSeq: 9 + n, lastReadSeq }),
+        events: [event(10), ...Array.from({ length: n }, (_, i) => event(11 + i, 'repair_merge'))],
+      });
+    await show();
+    await composer();
+    const was = T.epoch;
+    eq('S6', 'правка началась', begin(), true);
+    edit.setEditBody('Исправлено');
+    H.on.request_chat_open = async () => merged(1, 7);
+    // Перенос дал сообщениям новые номера: они приходят дельтой в ленту, открытую до него.
+    H.on.im_sync = async () => ({
+      conversations: [
+        {
+          conversation: merged(1, 7).conversation,
+          messages: [
+            { ...feedMessage(convId(A), 9), id: 900, rev: 20 },
+            { ...own, seq: 8, rev: 19 },
+          ],
+        },
+      ],
+    });
+    await emit(status(A));
+    await emit(changed(A, 20));
+    await until(() => chatMessages.items.some((m) => m.id === 900));
+    await ui.settle();
+    eq('S6', 'идёт правка', [T.epoch - was, edit.chatEdit.body], [0, 'Исправлено']);
+    eq(
+      'S6',
+      'лента догружена и при правке',
+      chatMessages.items.map((m) => [m.id, m.seq]),
+      [
+        [own.id + 1, 2],
+        [own.id + 2, 3],
+        [own.id, 8],
+        [900, 9],
+      ],
+    );
+    // Пока правят, сводка обновилась: лента откроется с последней.
+    H.on.request_chat_open = async () => merged(1, 8);
+    await emit(status(A));
+    eq('S6', 'правка ещё идёт', T.epoch - was, 0);
+    H.on.im_edit = async () => ({ ...own, seq: 8, rev: 21, bodyText: 'Исправлено' });
+    eq('S6', 'правка сохранена', await edit.saveEdit(), true);
+    await ui.settle();
+    eq('S6', 'после сохранения', [T.epoch - was, T.summary.lastReadSeq], [1, 8]);
+    await composer();
+    begin();
+    H.on.request_chat_open = async () => merged(2, 9);
+    await emit(status(A));
+    eq('S6', 'вторая правка', T.epoch - was, 1);
+    edit.cancelEdit();
+    await ui.settle();
+    eq('S6', 'после отмены', T.epoch - was, 2);
+    await emit(status(A));
+    eq('S6', 'лишний раз не открывается', [T.epoch - was, toasts()], [2, []]);
+
+    // Доступ не подтверждён: переписка снимается с экрана, о правке сказано в приложении.
+    await composer();
+    begin();
+    H.on.request_chat_open = async () => {
+      throw NET;
+    };
+    await emit({ type: 'access_changed', userId: 1 });
+    eq('S6', 'правка при сбое доступа', [T.phase, kit()], ['error', ['Правка не сохранена.']]);
   });
 
   await guard('S7', async () => {
@@ -886,6 +960,34 @@ const MUTANTS = [
     file: STORE,
     from: '  if (merged) void reopen(conversation);\n',
     to: '',
+    expect: 'S6',
+  },
+  {
+    name: 'объединение обрывает правку',
+    file: STORE,
+    from: '  if (isEditing(summary.id)) {',
+    to: '  if (summary === null) {',
+    expect: 'S6',
+  },
+  {
+    name: 'после правки лента не открывается заново',
+    file: VIEW,
+    from: 'if (!editing) untrack(resumeReopen);',
+    to: 'void editing;',
+    expect: 'S6',
+  },
+  {
+    name: 'отложенная лента с прежней сводкой',
+    file: STORE,
+    from: '  if (waiting !== null) waiting = conversation;\n',
+    to: '',
+    expect: 'S6',
+  },
+  {
+    name: 'правка пропала молча вместе с перепиской',
+    file: STORE,
+    from: "pushToast('info', EDIT_LOST)",
+    to: 'void EDIT_LOST',
     expect: 'S6',
   },
   {

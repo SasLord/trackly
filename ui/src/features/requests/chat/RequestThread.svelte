@@ -20,6 +20,7 @@
   import type { PeopleSource } from '@trackly/chat/policies/mentionList';
   import type { ThreadTexts } from '@trackly/chat/policies/threadModels';
   import { onPrefsSignal } from '@trackly/chat/stores/conversations.svelte';
+  import { isEditing } from '@trackly/chat/stores/edit.svelte';
   import { presenceOf } from '@trackly/chat/stores/presence.svelte';
   import { authStore } from '$lib/stores/auth.svelte';
   import { requestOpenConversation } from '../../chat/chatNotify.svelte';
@@ -31,6 +32,7 @@
     eventsReader,
     openRequestThread,
     requestThread,
+    resumeReopen,
     retryRequestThread,
   } from './requestThreadStore.svelte';
   import { buildStateBar, type StateBarInput } from './stateBar';
@@ -120,6 +122,11 @@
     const own = id;
     untrack(() => openRequestThread(own));
     return () => untrack(closeRequestThread);
+  });
+
+  const editing = $derived(conversation !== null && isEditing(conversation.id));
+  $effect(() => {
+    if (!editing) untrack(resumeReopen);
   });
 
   async function loadPrefs(): Promise<void> {
