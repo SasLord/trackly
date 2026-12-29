@@ -4,7 +4,7 @@ milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
 last_updated: "2026-12-29T18:10:00.000Z"
-last_activity: 2026-12-30 -- готов план 56-36
+last_activity: 2026-12-30 -- план 56-37 ждёт живой проверки пользователя
 progress:
   total_phases: 15
   completed_phases: 7
@@ -27,8 +27,13 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 Phase: 56 (чат заявок на модели чата) — EXECUTING
 Plan: 39 of 40
 Status: Executing Phase 56
-Last activity: 2026-12-30 -- готов план 56-36
+Last activity: 2026-12-30 -- план 56-37: сборки готовы, ждёт живой проверки пользователя
 Progress: [█████░░░░░] 47% (веха v1.6: 7 из 15 фаз)
+
+### 56-37: ждёт живой проверки (2026-12-30)
+
+- Сборки из `d3152236`: Trackly 1.6.0-phase56 (черновик), Link 0.0.23 (артефакт запуска, хранится до 2027-01-05).
+- Чеклист `56-HUMAN-UAT.md`, 24 пункта `pending`, там же 5 вопросов пользователю. План не готов, SUMMARY нет, RCH-* Pending: одобряет только пользователь.
 
 ### 56-36 decisions (2026-12-30)
 
