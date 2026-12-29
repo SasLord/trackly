@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-29T04:47:43.000Z"
-last_activity: 2026-12-29 -- готов план 56-07
+last_updated: "2026-12-29T05:04:16.000Z"
+last_activity: 2026-12-29 -- готов план 56-08
 progress:
   total_phases: 15
   completed_phases: 7
   total_plans: 129
-  completed_plans: 97
+  completed_plans: 98
   percent: 47
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 56 (чат заявок на модели чата) — EXECUTING
-Plan: 8 of 40
+Plan: 9 of 40
 Status: Executing Phase 56
-Last activity: 2026-12-29 -- готов план 56-07
+Last activity: 2026-12-29 -- готов план 56-08
 Progress: [█████░░░░░] 47% (веха v1.6: 7 из 15 фаз)
+
+### 56-08 decisions (2026-12-29)
+
+- Готовы 9 планов из 40 (01-08, 19). `ctx.request_chat` даёт open, events, events_read, unread, people, mute; маршруты и команды - план 38. Доступ проверяется раньше признака переноса, посторонний всегда получает 404.
+- Событие файла сообщения без `message_id` в аудите не показывается и не считается, фильтр стоит с обеих сторон сверки переноса. План 13 обязан писать `message_id`.
+- `canPin` пока всегда `false`, `title` и `readOnlyReason` заявки пусты: их ставит план 09.
 
 ### 56-07 decisions (2026-12-29)
 
