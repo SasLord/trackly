@@ -29,14 +29,14 @@ pub struct ConvAccess {
 }
 
 /// Заявка-родитель, у которой есть переписка.
-struct RequestParent {
-    requested_by: Option<i64>,
+pub(super) struct RequestParent {
+    pub(super) requested_by: Option<i64>,
     status: String,
-    participants: Vec<i64>,
+    pub(super) participants: Vec<i64>,
 }
 
 /// `None` - заявки нет, она удалена или у её типа нет переписки (D-03).
-fn request_parent_on(
+pub(super) fn request_parent_on(
     conn: &Connection,
     request_id: Option<i64>,
 ) -> Result<Option<RequestParent>, AppError> {

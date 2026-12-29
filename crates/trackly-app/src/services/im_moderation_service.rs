@@ -963,7 +963,7 @@ impl ImModerationService {
         let repo = self.repo.clone();
         let registry = self.registry.clone();
         let now = self.clock.unix_seconds();
-        let (row_rev, recipients) = self
+        let effect = self
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
@@ -987,16 +987,12 @@ impl ImModerationService {
                     },
                 )?;
                 // Получатели по виду: у «для всех» строки `im_members` членства не означают.
-                let recipients = recipients_on(&tx, conv)?;
+                let effect = im_ops::effect_at_on(&tx, conv, outcome.row.rev)?;
                 tx.commit().map_err(map_rusqlite)?;
-                Ok((outcome.row.rev, recipients))
+                Ok(effect)
             })
             .await?;
-        self.publish_effect(&ImEffect {
-            conversation_id: conv,
-            rev: row_rev,
-            recipients,
-        });
+        self.publish_effect(&effect);
         Ok(ModActionResponseDto { changed: true })
     }
 

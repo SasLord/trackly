@@ -76,7 +76,7 @@ fn validation(field: &str, message: &str) -> AppError {
 }
 
 enum Written {
-    Sent(ImMessageRow, Vec<i64>, bool),
+    Sent(ImMessageRow, ImEffect, bool),
     Replay(ImMessageRow),
 }
 
@@ -1196,15 +1196,15 @@ impl ImService {
                         return Err(validation("doc", "вложение недоступно"));
                     }
                 }
-                let recipients = im_access::recipients_on(&tx, conversation_id)?;
                 let row = repo.get_message_on(&tx, id)?.ok_or(AppError::NotFound {
                     entity: "im_message",
                     id,
                 })?;
+                let effect = im_ops::effect_at_on(&tx, conversation_id, row.rev)?;
                 // D-02: отправка стирает черновик беседы в той же транзакции.
                 let had_draft = im_ops::delete_draft_on(&tx, user_id, conversation_id)? > 0;
                 tx.commit().map_err(map_rusqlite)?;
-                Ok(Written::Sent(row, recipients, had_draft))
+                Ok(Written::Sent(row, effect, had_draft))
             })
             .await?;
 
@@ -1234,7 +1234,7 @@ impl ImService {
                 message: dto?,
                 replay: true,
             }),
-            Written::Sent(row, recipients, had_draft) => {
+            Written::Sent(_, effect, had_draft) => {
                 // D-04: только после коммита, вне замыкания писателя; при replay — нет.
                 if let Some(hub) = &self.hub {
                     if had_draft {
@@ -1246,14 +1246,8 @@ impl ImService {
                             },
                         );
                     }
-                    hub.publish(
-                        &recipients,
-                        ImSignal::Changed {
-                            conversation_id,
-                            rev: row.rev,
-                        },
-                    );
                 }
+                self.publish_effect(&effect);
                 Ok(ImSendOutcomeDto {
                     message: dto?,
                     replay: false,
@@ -1286,7 +1280,7 @@ impl ImService {
         let repo = self.repo.clone();
         let now = self.clock.unix_seconds();
 
-        let (outcome, recipients) = self
+        let (outcome, effect) = self
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
@@ -1348,9 +1342,9 @@ impl ImService {
                         &added,
                     )?;
                 }
-                let recipients = im_access::recipients_on(&tx, conversation_id)?;
+                let effect = im_ops::effect_at_on(&tx, conversation_id, outcome.row.rev)?;
                 tx.commit().map_err(map_rusqlite)?;
-                Ok((outcome, recipients))
+                Ok((outcome, effect))
             })
             .await?;
 
@@ -1374,11 +1368,7 @@ impl ImService {
             .map_err(internal)?
         };
         if outcome.changed {
-            self.publish_effect(&ImEffect {
-                conversation_id,
-                rev: row.rev,
-                recipients,
-            });
+            self.publish_effect(&effect);
         }
         dto
     }
@@ -1399,7 +1389,7 @@ impl ImService {
         let message_id = req.message_id;
         let now = self.clock.unix_seconds();
 
-        let (outcome, recipients) = self
+        let (outcome, effect) = self
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
@@ -1414,9 +1404,9 @@ impl ImService {
                 require_can_write(&access)?;
                 let outcome =
                     im_ops::delete_message_on(&tx, conversation_id, message_id, user_id, now)?;
-                let recipients = im_access::recipients_on(&tx, conversation_id)?;
+                let effect = im_ops::effect_at_on(&tx, conversation_id, outcome.row.rev)?;
                 tx.commit().map_err(map_rusqlite)?;
-                Ok((outcome, recipients))
+                Ok((outcome, effect))
             })
             .await?;
 
@@ -1440,11 +1430,7 @@ impl ImService {
             .map_err(internal)?
         };
         if outcome.changed {
-            self.publish_effect(&ImEffect {
-                conversation_id,
-                rev: row.rev,
-                recipients,
-            });
+            self.publish_effect(&effect);
         }
         dto
     }
@@ -1467,7 +1453,7 @@ impl ImService {
         let present = req.present;
         let now = self.clock.unix_seconds();
 
-        let (outcome, recipients) = self
+        let (outcome, effect) = self
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
@@ -1491,9 +1477,9 @@ impl ImService {
                     &w,
                     now,
                 )?;
-                let recipients = im_access::recipients_on(&tx, conversation_id)?;
+                let effect = im_ops::effect_at_on(&tx, conversation_id, outcome.row.rev)?;
                 tx.commit().map_err(map_rusqlite)?;
-                Ok((outcome, recipients))
+                Ok((outcome, effect))
             })
             .await?;
 
@@ -1501,7 +1487,7 @@ impl ImService {
         // D-07: владельцу сообщения - отдельный адресный сигнал scope=reaction (после коммита).
         let reaction_owner = row
             .author_user_id
-            .filter(|o| *o != user_id && outcome.changed && recipients.contains(o));
+            .filter(|o| *o != user_id && outcome.changed && effect.recipients.contains(o));
         let dto = {
             let repo = self.repo.clone();
             let readers = self.readers.clone();
@@ -1521,11 +1507,7 @@ impl ImService {
             .map_err(internal)?
         };
         if outcome.changed {
-            self.publish_effect(&ImEffect {
-                conversation_id,
-                rev: row.rev,
-                recipients,
-            });
+            self.publish_effect(&effect);
             if let (Some(owner), Some(hub)) = (reaction_owner, &self.hub) {
                 hub.publish(
                     &[owner],
@@ -1779,7 +1761,7 @@ impl ImService {
         let repo = self.repo.clone();
         let now = self.clock.unix_seconds();
 
-        let (changed, rev, pinned, recipients) = self
+        let (changed, pinned, effect) = self
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
@@ -1812,17 +1794,13 @@ impl ImService {
                     im_ops::pin_message_on(&tx, conversation_id, message_id, user_id, &w, now)?;
                 let rev = repo.last_seq_on(&tx, conversation_id)?;
                 let pinned = pinned_message_on(&repo, &tx, conversation_id, &member)?;
-                let recipients = im_access::recipients_on(&tx, conversation_id)?;
+                let effect = im_ops::effect_at_on(&tx, conversation_id, rev)?;
                 tx.commit().map_err(map_rusqlite)?;
-                Ok((outcome.changed, rev, pinned, recipients))
+                Ok((outcome.changed, pinned, effect))
             })
             .await?;
         if changed {
-            self.publish_effect(&ImEffect {
-                conversation_id,
-                rev,
-                recipients,
-            });
+            self.publish_effect(&effect);
         }
         Ok(pinned)
     }
@@ -1856,7 +1834,7 @@ impl ImService {
         let repo = self.repo.clone();
         let now = self.clock.unix_seconds();
 
-        type Done = (i64, Result<(ImMessageRow, bool, Vec<i64>), AppError>);
+        type Done = (i64, Result<(ImMessageRow, bool, ImEffect), AppError>);
         let done: Vec<Done> = self
             .writer
             .execute(move |conn| {
@@ -1892,7 +1870,7 @@ impl ImService {
                 let mut out: Vec<Done> = Vec::new();
                 for (target, client_id) in &targets {
                     let sp = tx.savepoint().map_err(map_rusqlite)?;
-                    let step = (|| -> Result<(ImMessageRow, bool, Vec<i64>), AppError> {
+                    let step = (|| -> Result<(ImMessageRow, bool, ImEffect), AppError> {
                         if !is_valid_client_id(client_id) {
                             return Err(validation("client_msg_id", "недопустимый идентификатор"));
                         }
@@ -1917,8 +1895,8 @@ impl ImService {
                             client_id,
                             now,
                         )?;
-                        let recipients = im_access::recipients_on(&sp, *target)?;
-                        Ok((copy.row, copy.replay, recipients))
+                        let effect = im_ops::effect_at_on(&sp, *target, copy.row.rev)?;
+                        Ok((copy.row, copy.replay, effect))
                     })();
                     match step {
                         Ok(v) => {
@@ -1972,13 +1950,9 @@ impl ImService {
         let mut results = Vec::with_capacity(done.len());
         for (target, r) in done {
             match r {
-                Ok((row, replay, recipients)) => {
+                Ok((_, replay, effect)) => {
                     if !replay {
-                        self.publish_effect(&ImEffect {
-                            conversation_id: target,
-                            rev: row.rev,
-                            recipients,
-                        });
+                        self.publish_effect(&effect);
                     }
                     results.push(ImForwardResultDto {
                         conversation_id: target,
@@ -2276,6 +2250,8 @@ impl ImService {
                         conversation_id,
                         rev: repo.last_seq_on(&tx, conversation_id)?,
                         recipients,
+                        // Вернуться можно только в комнату «для всех».
+                        request: None,
                     })
                 } else {
                     None

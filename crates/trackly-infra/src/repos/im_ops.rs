@@ -15,7 +15,8 @@ use trackly_core::domain::im_doc::has_table;
 use trackly_core::error::AppError;
 
 use super::im_access::{
-    access_on, eligible_user_ids_on, is_eligible_user_on, recipients_on, ConvAccess, ELIGIBLE_SQL,
+    access_on, eligible_user_ids_on, is_eligible_user_on, recipients_on, request_parent_on,
+    ConvAccess, ELIGIBLE_SQL,
 };
 use super::im_sqlite::{ImConversationRow, ImMessageNew};
 use super::{SqliteAttachmentRepository, SqliteImRepository};
@@ -29,6 +30,40 @@ pub struct ImEffect {
     pub rev: i64,
     /// Действующие участники ПОСЛЕ изменения.
     pub recipients: Vec<i64>,
+    /// Беседа заявки: сигнал идёт через `WsEvent` этим адресатам, а не через `ImHub`
+    /// (Phase 56). `None` - остальные виды.
+    pub request: Option<RequestAudience>,
+}
+
+/// Кому виден сигнал беседы заявки, кроме персонала (Phase 56).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RequestAudience {
+    pub request_id: i64,
+    pub requested_by_user_id: Option<i64>,
+    pub participant_user_ids: Vec<i64>,
+}
+
+/// Адресаты беседы заявки; читать в той же транзакции, что и изменение.
+///
+/// `None` - беседа другого вида либо у заявки нет доступного чата (удалена, `ad_register`).
+/// Во втором случае пуст и [`recipients_on`], поэтому сигнал не получает никто.
+pub fn request_audience_on(
+    conn: &Connection,
+    conversation_id: i64,
+) -> Result<Option<RequestAudience>, AppError> {
+    let Some(request_id) = SqliteImRepository
+        .conversation_row_on(conn, conversation_id)?
+        .and_then(|c| c.request_id)
+    else {
+        return Ok(None);
+    };
+    Ok(
+        request_parent_on(conn, Some(request_id))?.map(|p| RequestAudience {
+            request_id,
+            requested_by_user_id: p.requested_by,
+            participant_user_ids: p.participants,
+        }),
+    )
 }
 
 fn validation(field: &str, message: &str) -> AppError {
@@ -102,11 +137,17 @@ fn push_system_on(
 }
 
 fn effect_on(conn: &Connection, conv: i64) -> Result<ImEffect, AppError> {
-    let repo = SqliteImRepository;
+    effect_at_on(conn, conv, SqliteImRepository.last_seq_on(conn, conv)?)
+}
+
+/// Эффект с известной ревизией (например, `rev` изменённого сообщения): получатели и
+/// адресаты заявки читаются в транзакции вызывающего.
+pub fn effect_at_on(conn: &Connection, conv: i64, rev: i64) -> Result<ImEffect, AppError> {
     Ok(ImEffect {
         conversation_id: conv,
-        rev: repo.last_seq_on(conn, conv)?,
+        rev,
         recipients: recipients_on(conn, conv)?,
+        request: request_audience_on(conn, conv)?,
     })
 }
 
@@ -1121,6 +1162,8 @@ pub fn dialog_effects_of_user_on(
             conversation_id: conv.id,
             rev: conv.last_seq,
             recipients: vec![peer_id],
+            // Выше отобраны только диалоги.
+            request: None,
         });
     }
     Ok(out)
