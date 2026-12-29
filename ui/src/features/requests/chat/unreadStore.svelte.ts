@@ -22,10 +22,13 @@ export const unreadStore = $state({
 const muteInFlight = new Set<number>();
 
 let token = 0;
+/** Поколение пользователя: ответ прежнего ничего не меняет. */
+let userEpoch = 0;
 let timer: ReturnType<typeof setTimeout> | null = null;
 
 registerUserScopedReset(() => {
   token += 1;
+  userEpoch += 1;
   if (timer !== null) {
     clearTimeout(timer);
     timer = null;
@@ -61,17 +64,19 @@ function withMuted(requestId: number, muted: boolean): Record<number, true> {
 export async function toggleMute(requestId: number, muted: boolean): Promise<boolean> {
   if (muteInFlight.has(requestId)) return false;
   muteInFlight.add(requestId);
+  const mine = userEpoch;
   const prev = isMuted(requestId);
   unreadStore.mutedIds = withMuted(requestId, muted);
   try {
     await requestChat.mute(requestId, muted);
-    return true;
+    return mine === userEpoch;
   } catch {
+    if (mine !== userEpoch) return false;
     unreadStore.mutedIds = withMuted(requestId, prev);
     pushToast('error', 'Не удалось изменить оповещения');
     return false;
   } finally {
-    muteInFlight.delete(requestId);
+    if (mine === userEpoch) muteInFlight.delete(requestId);
   }
 }
 

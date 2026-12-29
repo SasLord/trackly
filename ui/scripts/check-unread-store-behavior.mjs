@@ -16,7 +16,8 @@
 //        scope draft и reaction, старые chat_* и постороннее событие — нет; после stop подписка снята;
 //   [U5] toggleMute оптимистичен; при ошибке откат + тост «Не удалось изменить оповещения»;
 //        повторный вызов во время полёта → false и без второго запроса;
-//   [U6] resetUserScoped обнуляет стор, а запоздавший ответ прежнего пользователя его не перезаписывает;
+//   [U6] resetUserScoped обнуляет стор, а запоздавший ответ прежнего пользователя (сводка, «колокольчик»)
+//        его не перезаписывает;
 //   [U8] ресинк WS перечитывает сводку ровно один раз, mutedIds целы, тостов нет, после stop обработчик снят;
 //   [U7] битый ответ (HTML-строка spa_fallback, нечисловые поля) прежние числа не трогает;
 //   [U9] migrated: false — счётчиков, заглушённых и колокольчика нет, даже если сервер их прислал;
@@ -220,6 +221,33 @@ async function runCases(overrides) {
     u.unreadFor(42) === 0 && !u.isMuted(42),
     'запоздавший ответ прежнего пользователя перезаписал стор',
   );
+  // Отказ в «колокольчике», пришедший уже новому пользователю (FE-IN-03 ревью фазы 56).
+  toast.clearToasts();
+  for (const [name, answer] of [
+    ['отказ', () => Promise.reject(new Error('сеть'))],
+    ['успех', () => Promise.resolve()],
+  ]) {
+    let go;
+    const gate = new Promise((res) => (go = res));
+    s.mutedIds = { 7: true };
+    H.api.mute = () => gate.then(answer);
+    const prev = u.toggleMute(7, false);
+    scoped.resetUserScoped();
+    // Новый пользователь нажал «колокольчик» той же заявки: его запрос ещё идёт.
+    H.api.mute = () => new Promise(() => {});
+    void u.toggleMute(7, false);
+    go();
+    expect('U6', (await prev) === false, `${name}: ответ прежнего пользователя засчитан`);
+    expect('U6', !u.isMuted(7), `${name}: откат прежнего пользователя попал новому`);
+    expect('U6', toast.toastStore.items.length === 0, `${name}: чужой тост об ошибке`);
+    expect(
+      'U6',
+      (await Promise.race([u.toggleMute(7, true), 'ушёл'])) === false,
+      `${name}: снят чужой запрет повтора`,
+    );
+    scoped.resetUserScoped();
+  }
+  H.api.mute = async () => {};
 
   // U7
   H.api.unread = async () => ({
@@ -265,6 +293,20 @@ async function runCases(overrides) {
 }
 
 const MUTANTS = [
+  {
+    name: 'откат прежнего пользователя',
+    file: US,
+    from: '    if (mine !== userEpoch) return false;\n',
+    to: '',
+    expect: 'U6',
+  },
+  {
+    name: 'запрет повтора снят ответом прежнего пользователя',
+    file: US,
+    from: 'if (mine === userEpoch) muteInFlight',
+    to: 'muteInFlight',
+    expect: 'U6',
+  },
   {
     name: 'прочтение сразу обнуляет счётчик заявки',
     file: US,
