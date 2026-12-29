@@ -638,3 +638,72 @@ async fn two_merges_in_a_row_keep_both_origins() {
     );
     w.ctx.shutdown.cancel();
 }
+
+/// BE-IN-01: ответ на отправку потерян, до повтора заявку объединили (и ещё раз). Повтор находит
+/// сообщение там, куда оно перешло; новой отправке и чужому номеру - прежний отказ.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn resend_after_merge_finds_the_moved_message() {
+    let p = pair().await;
+    let (w, src) = (&p.w, &p.source);
+    chat_support::add_participant(&w.ctx, src.request, w.outsider.id).await;
+    let mid = sent(&w.ctx, &w.participant.ck, src.conv, "rs-0001", "Дошло").await;
+    sent(
+        &w.ctx,
+        &w.outsider.ck,
+        src.conv,
+        "rs-0002",
+        "Без доступа к цели",
+    )
+    .await;
+    let again = |p: &Person, cid: &'static str| {
+        let ck = p.ck.clone();
+        async move { request_chat_support::send(&w.ctx, &ck, src.conv, cid, "Дошло").await }
+    };
+
+    merge_http(&p, src).await;
+    let total = || number(&w.ctx, "SELECT COUNT(*) FROM im_messages");
+    let before = total();
+
+    let (st, r) = again(&w.participant, "rs-0001").await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(
+        (&r["replay"], &r["message"]["id"]),
+        (&json!(true), &json!(mid))
+    );
+    assert_eq!(r["message"]["conversationId"], p.target_conv);
+
+    let refusal = again(&w.participant, "rs-new1").await;
+    assert_eq!(refusal.0, StatusCode::FORBIDDEN);
+    // Чужой номер и своё сообщение, к которому доступа больше нет, ответом не выдаются.
+    assert_eq!(again(&w.manager, "rs-0001").await, refusal);
+    assert_eq!(again(&w.outsider, "rs-0002").await, refusal);
+
+    // Цель тоже поглощена: сообщение ищется по всей цепочке.
+    let room = seed_place(&w.ctx, "Кабинет 14").await;
+    let device = seed_device(&w.ctx, 1, "ПК-2", "INV-2", Some(room), None).await;
+    let last = repair_in_work(w, &w.author, Some(device)).await;
+    chat_support::add_participant(&w.ctx, last.request, w.participant.id).await;
+    let target = p.target;
+    w.ctx
+        .writer
+        .execute(move |conn| {
+            let sql = "UPDATE requests SET printer_device_id = NULL WHERE id = ?1";
+            conn.execute(sql, [target]).map_err(map_rusqlite)
+        })
+        .await
+        .expect("устройство снято");
+    let sql = format!("SELECT version FROM requests WHERE id = {target}");
+    let dto = RepairMergeDto {
+        request_id: target,
+        version: number(&w.ctx, &sql),
+        device_id: device,
+    };
+    let merged = w.ctx.repairs.merge_into_open(dto, &admin()).await;
+    merged.expect("второе объединение");
+    let (st, r) = again(&w.participant, "rs-0001").await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(r["message"]["id"], mid);
+    assert_eq!(r["message"]["conversationId"], last.conv);
+    assert_eq!(total(), before, "повтор ничего не добавил");
+    w.ctx.shutdown.cancel();
+}

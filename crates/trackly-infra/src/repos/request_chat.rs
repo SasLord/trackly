@@ -14,7 +14,7 @@ use trackly_core::error::AppError;
 
 use super::im_access::{access_on, request_parent_for_on, request_recipients_on};
 use super::im_ops::{discard_user_drafts_files_on, request_audience_on, RequestAudience};
-use super::im_sqlite::{escape_like, fts_phrase};
+use super::im_sqlite::{escape_like, fts_phrase, ImMessageRow};
 use super::repairs_sqlite::request_visibility_clause;
 use super::{SqliteImRepository, SqliteRepairRepository};
 use crate::error_conversions::map_rusqlite;
@@ -495,6 +495,49 @@ pub fn conversation_id_on(conn: &Connection, request_id: i64) -> Result<Option<i
     )
     .optional()
     .map_err(map_rusqlite)
+}
+
+/// Сообщение автора с этим `client_msg_id`, ушедшее при объединении вместе с перепиской: ищется в
+/// беседах заявок, в которые заявку поглотили, по очереди. Доступ к найденному проверяет
+/// вызывающий.
+pub fn find_moved_by_client_id_on(
+    conn: &Connection,
+    request_id: i64,
+    author: i64,
+    client_msg_id: &str,
+) -> Result<Option<ImMessageRow>, AppError> {
+    let mut seen = vec![request_id];
+    while let Some(next) = merged_into_on(conn, seen[seen.len() - 1])? {
+        if seen.contains(&next) {
+            break;
+        }
+        if let Some(conv) = conversation_id_on(conn, next)? {
+            let found =
+                SqliteImRepository.find_by_client_id_on(conn, conv, author, client_msg_id)?;
+            if found.is_some() {
+                return Ok(found);
+            }
+        }
+        seen.push(next);
+    }
+    Ok(None)
+}
+
+/// Заявка, в которую объединили эту; `None` - не объединяли.
+fn merged_into_on(conn: &Connection, request_id: i64) -> Result<Option<i64>, AppError> {
+    let target: Option<Option<i64>> = conn
+        .query_row(
+            "SELECT CASE WHEN json_valid(payload_json) \
+                         THEN json_extract(payload_json, '$.into_request_id') END \
+               FROM audit_log \
+              WHERE entity_type = 'request' AND entity_id = ?1 \
+                AND action = 'custom:repair_merged_into' ORDER BY id DESC LIMIT 1",
+            [request_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(map_rusqlite)?;
+    Ok(target.flatten())
 }
 
 /// Кого можно упомянуть (D-12): `(id, ФИО)` всех, кому [`access_on`] даёт доступ, кроме

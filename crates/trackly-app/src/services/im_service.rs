@@ -1334,6 +1334,17 @@ impl ImService {
                 {
                     return Ok(Written::Replay(existing));
                 }
+                // BE-IN-01: до повтора заявку объединили, и сообщение ушло в целевую.
+                if let Some(request_id) = access.conv.request_id.filter(|_| !access.can_write) {
+                    let moved = request_chat::find_moved_by_client_id_on(
+                        &tx, request_id, user_id, &client_id,
+                    )?;
+                    if let Some(m) = moved {
+                        if im_access::access_on(&tx, m.conversation_id, user_id)?.is_some() {
+                            return Ok(Written::Replay(m));
+                        }
+                    }
+                }
                 require_can_write(&access)?;
                 if let Some(rid) = reply_to_id {
                     let w = member_window(access.member.visible_from_seq, None);
