@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-29T12:22:30.000Z"
-last_activity: 2026-12-29 -- готов план 56-39
+last_updated: "2026-12-29T12:36:12.000Z"
+last_activity: 2026-12-29 -- готов план 56-18
 progress:
   total_phases: 15
   completed_phases: 7
   total_plans: 129
-  completed_plans: 118
+  completed_plans: 119
   percent: 47
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 56 (чат заявок на модели чата) — EXECUTING
-Plan: 29 of 40
+Plan: 30 of 40
 Status: Executing Phase 56
-Last activity: 2026-12-29 -- готов план 56-39
+Last activity: 2026-12-29 -- готов план 56-18
 Progress: [█████░░░░░] 47% (веха v1.6: 7 из 15 фаз)
+
+### 56-18 decisions (2026-12-29)
+
+- Готовы 30 планов из 40 (01-27, 38-40). «Удалить навсегда» стирает и строку `chat_messages` (D-31): это единственная запись в `chat_*` вне `chat_sqlite.rs`, проверки планов 30 и 36 должны её пропускать.
+- Стирание уплотняет индекс `im_messages_fts` (`optimize`): на пробной базе 0,9 с на 200 тысяч сообщений, на Windows не мерили.
+- Старым записям аудита о файле сообщения при стирании дописывается `message_id` (`mark_message_file_on`), в ленте они не всплывают. После стираний повторная сверка переноса невозможна (план 30).
 
 ### 56-39 decisions (2026-12-29)
 
