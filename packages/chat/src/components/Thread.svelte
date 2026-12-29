@@ -135,8 +135,14 @@
     closeInfo();
   }
 
-  // Писать стало нельзя при открытой ветке (§7.2). До перерисовки: Composer, уходя, сам отменяет
-  // правку, и о ней уже не узнать.
+  // Шла ли правка до закрытия. Composer, уходя, отменяет её раньше, чем сработает эффект ниже, поэтому
+  // ответ запоминается заранее; этот эффект выполняется последним.
+  let wasEditing = false;
+  $effect(() => {
+    wasEditing = isEditing(id);
+  });
+
+  // Писать стало нельзя при открытой ветке (§7.2).
   let wasId: number | null = null;
   let wasReadOnly = false;
   $effect.pre(() => {
@@ -152,8 +158,8 @@
   function onclosed(own: number): void {
     const hadDraft =
       draftPreviewFor(own) !== null || (chatDraftFiles.byConversation[own]?.length ?? 0) > 0;
-    const hadEdit = isEditing(own);
-    if (hadEdit) cancelEdit();
+    const hadEdit = wasEditing;
+    if (isEditing(own)) cancelEdit();
     dropDraft(own);
     dropDraftFiles(own);
     clearReply(own);

@@ -202,7 +202,7 @@ async function runCases(overrides) {
   const drafts = await store('drafts');
   const { chatDraftFiles } = await store('draftFiles');
   const edit = await store('edit');
-  const { openContext, patchConversation } = await store('openContext');
+  const { openContext } = await store('openContext');
   const { threadEvents } = await store('threadEvents');
   const pending = await store('pending');
   const toast = await import(pkgUrl('chat', 'toast.svelte.ts'));
@@ -527,10 +527,6 @@ async function runCases(overrides) {
     return { props, set };
   };
   const toasts = () => toast.chatToasts.items.map((t) => t.text);
-  const closeIt = async () => {
-    patchConversation(A, { readOnly: true, readOnlyReason: 'request_closed' });
-    await ui.settle();
-  };
 
   await guard('V1', async () => {
     const hold = deferred();
@@ -562,6 +558,17 @@ async function runCases(overrides) {
     eq('V1', 'черновик', D.editorValue, 'Черновик');
   });
 
+  // Настоящий Composer, уходя с экрана, сам отменяет правку - раньше, чем Thread заметит закрытие.
+  const seen = globalThis.__ui.seen;
+  globalThis.__ui.seen = (name, props) => {
+    const gone = seen(name, props);
+    if (name !== 'Composer') return gone;
+    const own = props.conversationId;
+    return () => {
+      if (edit.isEditing(own)) edit.cancelEdit();
+      gone();
+    };
+  };
   for (const [name, prepare, want] of [
     ['пустое поле', () => {}, []],
     ['текст', () => drafts.setText(A, 'Набрано'), [TEXTS.closedDraft]],
@@ -577,11 +584,14 @@ async function runCases(overrides) {
     ],
   ])
     await guard('V2', async () => {
-      await openThread();
+      const own = changing({ conversation: conv(A) });
+      await openThread(own.props);
       prepare();
       await ui.settle();
       H.calls = [];
-      await closeIt();
+      // Как в приложении: новую сводку даёт владелец, и в контекст её кладёт эффект Thread.
+      own.set({ conversation: conv(A, { readOnly: true, readOnlyReason: 'request_closed' }) });
+      await ui.settle();
       eq('V2', `${name}: тосты`, toasts(), want);
       eq(
         'V2',
@@ -786,7 +796,7 @@ async function runCases(overrides) {
   const thread = read(THREAD);
   if (/заявк|объявлен|request_chat/i.test(thread) || /\bkind\s*[!=]==?/.test(thread))
     bad.push('[V10] Thread.svelte знает, к чему относится ветка');
-  // Composer, уходя, сам отменяет правку: увидеть её можно только до перерисовки.
+  // После перерисовки запомненная правка уже сброшена.
   if (!/\$effect\.pre\(\(\) => \{\s*const own = id;/.test(thread))
     bad.push('[V2] закрытие замечено после перерисовки: правка уже отменена');
   await ui.closeAll();
@@ -899,6 +909,13 @@ const MUTANTS = [
     file: THREAD,
     from: "if (hadDraft) showChatToast('info', texts.closedDraft);",
     to: '',
+    expect: 'V2',
+  },
+  {
+    name: 'правка спрошена при закрытии, когда поле её уже отменило',
+    file: THREAD,
+    from: 'const hadEdit = wasEditing;',
+    to: 'const hadEdit = isEditing(own);',
     expect: 'V2',
   },
   {
