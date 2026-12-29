@@ -29,6 +29,7 @@ use entities_support::scan::{prepare, Prepared};
 /// Файлы команд под гейтом, путь относительно `src/`.
 const FILES: &[&str] = &[
     "tauri_cmds/chat_moderation.rs",
+    "tauri_cmds/im.rs",
     "tauri_cmds/request_chat.rs",
 ];
 
@@ -297,6 +298,21 @@ fn read(rel: &str) -> String {
     std::fs::read_to_string(src().join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))
 }
 
+/// Подставляет путь вместо `link_proto::PATH_*`: часть маршрутов задана константами.
+fn inline_link_paths(src: &str) -> String {
+    let consts = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../link-proto/src/update.rs"),
+    )
+    .expect("link-proto/src/update.rs");
+    re(r#"pub const (PATH_\w+): &str = ("[^"]+");"#)
+        .captures_iter(&consts)
+        .fold(src.to_string(), |s, c| {
+            re(&format!(r"\blink_proto::{}\b", &c[1]))
+                .replace_all(&s, regex::NoExpand(&c[2]))
+                .into_owned()
+        })
+}
+
 /// Все `*.rs` каталога `src/<rel>` с вложенными.
 fn load_dir(rel: &str) -> Vec<Prepared> {
     fn walk(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
@@ -314,7 +330,10 @@ fn load_dir(rel: &str) -> Vec<Prepared> {
     paths.sort();
     paths
         .iter()
-        .map(|p| prepare(&std::fs::read_to_string(p).expect("read source")))
+        .map(|p| {
+            let src = std::fs::read_to_string(p).expect("read source");
+            prepare(&inline_link_paths(&src))
+        })
         .collect()
 }
 
@@ -480,6 +499,23 @@ mod mutants {
     #[test]
     fn command_without_route_is_caught() {
         mutant("fn box_get(", "fn box_look(", &["нет маршрута"]);
+    }
+
+    /// Путь маршрута, заданный константой, виден гейту; чужая константа маршрутом не станет.
+    #[test]
+    fn route_from_link_proto_constant_is_found() {
+        let cmds = GOOD.replace("fn box_get(", "fn link_prefs_get(");
+        let http = |path: &str| {
+            let src = HTTP.replace("\"/api/v1/box_get\"", path);
+            assert_ne!(src, HTTP);
+            [prepare(&inline_link_paths(&src))]
+        };
+        let dto = [prepare(DTO)];
+        let (_, bad) = check(&cmds, &http("link_proto::PATH_PREFS_GET"), &dto);
+        assert_eq!(bad, Vec::<String>::new());
+        let (_, bad) = check(&cmds, &http("link_proto::PATH_RESUME"), &dto);
+        assert_eq!(bad.len(), 1, "{bad:?}");
+        assert!(bad[0].contains("нет маршрута"), "{bad:?}");
     }
 
     #[test]
