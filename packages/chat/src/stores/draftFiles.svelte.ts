@@ -262,6 +262,15 @@ export function clearAfterSend(conversationId: number, sentIds: readonly number[
   );
 }
 
+/**
+ * В беседу больше нельзя писать: чипы снимаются здесь, на сервере файлы стирает само закрытие.
+ * Загрузка, которая ещё идёт, без чипа сама удалит свой файл.
+ */
+export function dropDraftFiles(conversationId: number): void {
+  for (const c of chipsOf(conversationId)) retryFiles.delete(c.key);
+  setChips(conversationId, []);
+}
+
 /** Подписка на ресинк: перечитать файлы открытой беседы. Вызывает монтирующий компонент/стор. */
 export function startChatDraftFiles(): () => void {
   const off = subscribeResync(() => {

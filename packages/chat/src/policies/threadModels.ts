@@ -46,3 +46,24 @@ export interface StateBarModel {
   /** Кнопка справа; `label` - весь её текст: «Открыть заявку №23». */
   related: { id: number; label: string } | null;
 }
+
+/** Слова ветки: сам компонент не знает, к чему она относится. */
+export interface ThreadTexts {
+  /** Доступное имя ленты. */
+  feedLabel: string;
+  /** Подпись разделителя непрочитанного. */
+  divider: string;
+  placeholder: string;
+  emptyTitle: string;
+  /** Вторая строка пустой ленты; показывается, пока писать можно. */
+  emptyBody: string | null;
+  forwardNote: string | null;
+  deleteFilesNote: string | null;
+  removedFileHint: string | null;
+  loading: string;
+  loadError: string;
+  /** Писать стало нельзя: тосты о черновике и о правке, подпись неотправленного. */
+  closedDraft: string;
+  closedEdit: string;
+  closedPending: string;
+}

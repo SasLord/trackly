@@ -56,6 +56,9 @@
     onrequest,
     canForward = true,
     deleteFilesNote = null,
+    errorText = 'Не удалось загрузить сообщения.',
+    loadingLabel,
+    closedPending = null,
   }: {
     conversation: ImConversation | null;
     /** Повторить открытие беседы после ошибки первой загрузки. */
@@ -80,6 +83,11 @@
     canForward?: boolean;
     /** Что станет с файлами при удалении сообщения: строка подтверждения. */
     deleteFilesNote?: string | null;
+    /** Первая загрузка не удалась. */
+    errorText?: string;
+    loadingLabel?: string;
+    /** Подпись неотправленного в беседе только для чтения: повторить нельзя, только удалить. */
+    closedPending?: string | null;
   } = $props();
 
   const NEAR_TOP_PX = 120;
@@ -618,13 +626,13 @@
       </div>
     {:else if loadFailed}
       <div class="state">
-        <p class="state-title">Не удалось загрузить сообщения.</p>
+        <p class="state-title">{errorText}</p>
         {#if onretry}
           <LkButton variant="secondary" onclick={onretry}>Повторить</LkButton>
         {/if}
       </div>
     {:else if !sameConv || (chatMessages.loading && messages.length === 0)}
-      <div class="state"><LkSpinner size={24} /></div>
+      <div class="state"><LkSpinner size={24} label={loadingLabel} /></div>
     {:else}
       {#if olderFailed}
         <div class="older-fail" role="status">
@@ -671,7 +679,7 @@
         {/if}
       {/if}
       {#each pending as p (p.clientMsgId)}
-        <PendingMessage item={p} />
+        <PendingMessage item={p} closedText={conversation.readOnly ? closedPending : null} />
       {/each}
     {/if}
   </div>

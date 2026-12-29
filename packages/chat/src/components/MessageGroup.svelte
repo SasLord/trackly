@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import Icon from '@trackly/link-design/Icon.svelte';
   import { authorLabel } from '../policies/author';
   import { fullDateTitle, timeHHmm } from '../policies/dates';
@@ -104,6 +105,21 @@
   // Облачко реакций у кнопки «☺+» (D-13): то же облачко, что над контекстным меню.
   let reactPop = $state<{ id: number; btn: HTMLElement } | null>(null);
   const popMsg = $derived(reactPop ? liveMessage(group.messages, reactPop.id) : null);
+
+  // Беседа стала только для чтения при открытом меню, облачке или подтверждении: они закрываются
+  // (Фаза 56, UI-SPEC §7.2). В беседе, которая такой и была, меню работает.
+  let wasWritable = untrack(() => writable);
+  $effect(() => {
+    const now = writable;
+    untrack(() => {
+      if (wasWritable && !now) {
+        menu = null;
+        reactPop = null;
+        deleting = null;
+      }
+      wasWritable = now;
+    });
+  });
 
   // Реакции есть у живого отправленного текстового сообщения; в беседе только для чтения их нет (D-11).
   function reactable(m: ImMessage): boolean {

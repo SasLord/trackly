@@ -7,7 +7,8 @@
   // Неотправленное сообщение в ленте (UI-SPEC §7.1, D-11, CHT-09): «Отправляется…» (часы) или
   // «Не отправлено» + «Повторить» · «Удалить». «Удалить» убирает локальную копию без подтверждения.
   // data-seq нет: на сервере сообщения ещё нет, читать нечего.
-  let { item }: { item: PendingMessage } = $props();
+  // closedText - писать в беседу больше нельзя: своя подпись и без «Повторить».
+  let { item, closedText = null }: { item: PendingMessage; closedText?: string | null } = $props();
 
   const failed = $derived(item.status === 'failed');
 </script>
@@ -42,10 +43,12 @@
       {#if failed}
         <div class="fail" role="status">
           <span class="warn"><Icon name="warning" size={12} /></span>
-          <span class="fail-text">Не отправлено</span>
-          <button type="button" class="link" onclick={() => retry(item.clientMsgId)}
-            >Повторить</button
-          >
+          <span class="fail-text">{closedText ?? 'Не отправлено'}</span>
+          {#if closedText === null}
+            <button type="button" class="link" onclick={() => retry(item.clientMsgId)}
+              >Повторить</button
+            >
+          {/if}
           <button type="button" class="link" onclick={() => discard(item.clientMsgId)}
             >Удалить</button
           >
