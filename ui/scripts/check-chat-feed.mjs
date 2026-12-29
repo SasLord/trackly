@@ -246,6 +246,13 @@ async function runCases(overrides) {
       1,
     );
   }
+  // Обработчик самой картинки срабатывает после перехвата: плитка появляется лишь следующей задачей.
+  eq(
+    'S5',
+    'повтор после ошибки картинки',
+    count(/if \(e\.type === 'error'\) setTimeout\(stick\);/g),
+    1,
+  );
   eq('R1', 'вызов removalAnchorSeq(', count(/removalAnchorSeq\(/g), 1);
   eq('R1', 'вызов nextFocusSeq(', count(/nextFocusSeq\(/g), 1);
   eq('R1', 'эффект до перерисовки', count(/\$effect\.pre\(/g), 1);
@@ -315,6 +322,13 @@ const MUTANTS = [
     file: REL_FEED,
     from: 'shouldStickOnMediaLoad({',
     to: 'Boolean({',
+    expect: 'S5',
+  },
+  {
+    name: 'Feed: после ошибки картинки лента не доезжает до низа',
+    file: REL_FEED,
+    from: "if (e.type === 'error') setTimeout(stick);",
+    to: '',
     expect: 'S5',
   },
   {

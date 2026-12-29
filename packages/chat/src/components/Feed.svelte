@@ -598,8 +598,14 @@
         !shouldStickOnMediaLoad({ positioned, nearBottom, hasNewer: chatMessages.hasNewer, paging })
       )
         return;
-      scrollToBottom();
-      measure();
+      const stick = (): void => {
+        scrollToBottom();
+        measure();
+      };
+      stick();
+      // Плитка вместо картинки другой высоты, и её ещё нет: обработчик самой картинки сработает
+      // после этого, поэтому tick() рано - браузер выполняет микрозадачи между обработчиками.
+      if (e.type === 'error') setTimeout(stick);
     };
     listEl.addEventListener('load', onMediaSettled, true);
     listEl.addEventListener('error', onMediaSettled, true);
