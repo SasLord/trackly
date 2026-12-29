@@ -9,8 +9,6 @@
 // тестов остаются самодостаточными и не правились при сборке в suite.
 #![allow(clippy::duplicate_mod)]
 
-#[path = "../chat_ws_fanout.rs"]
-mod chat_ws_fanout;
 #[path = "../chatmod_admin_delete.rs"]
 mod chatmod_admin_delete;
 #[path = "../chatmod_author_assign.rs"]

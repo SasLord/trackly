@@ -24,7 +24,7 @@
 //!      Это единственная точка регистрации: тот же `Builder` отдаёт и
 //!      `invoke_handler` для рантайма, и `ui/src/bindings.ts`. Значит именно
 //!      этот список — API-поверхность, которую видит фронтенд.
-//!      Сейчас: 186 записей. Почему НЕ `pub async fn build_*` по
+//!      На Фазу 56-30: 307 записей. Почему НЕ `pub async fn build_*` по
 //!      `src/tauri_cmds/*.rs` (их 181): это хелперы, а не команды, и
 //!      соответствие не один-к-одному — 16 команд идут через
 //!      `build_<name>_tauri` (обёртка, разрешающая desktop-identity), ещё
@@ -33,7 +33,7 @@
 //!      стороны (маршрут добавлен quick 261121-hei). Число 184 из записи UAT (+1 notify_desktop, 41.5-28; +1 reveal_share_path, 49-31) — это и есть `collect_commands!`.
 //!
 //!   R. HTTP-маршруты — вызовы `.route("/api/v1/<name>", ...)` по
-//!      `src/http/*.rs`. Сейчас: 185 вызовов, 183 уникальных пути
+//!      `src/http/*.rs`. На Фазу 56-30: 325 вызовов, 323 уникальных пути
 //!      (`auth_login` и `auth_status` регистрируются дважды: в
 //!      `http/auth.rs::public_router` и отдельными роутерами в
 //!      `http/mod.rs`, где к login прикручен rate-limit). Регистрация, а не
@@ -886,6 +886,13 @@ async fn unknown_api_path_answers_json_404_not_spa() {
         ("POST", "/api/v1/zzz_unknown"),
         ("GET", "/api/zzz"),
         ("GET", "/api"),
+        // Снятые маршруты прежнего чата заявки (Фаза 56-30).
+        ("POST", "/api/v1/chat_feed"),
+        ("POST", "/api/v1/chat_send"),
+        ("POST", "/api/v1/chat_mark_read"),
+        ("POST", "/api/v1/chat_set_muted"),
+        ("POST", "/api/v1/chat_unread_summary"),
+        ("POST", "/api/v1/chat_discard_drafts"),
     ] {
         let (status, ct, body) = probe(&app, method, uri).await;
         assert_eq!(

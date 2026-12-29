@@ -71,7 +71,7 @@ Accepted
 - D-05: о самом исключении сигнал не посылается — исключённый узнаёт при следующем `im_sync` или реконнекте. Сигнал, уже лежавший в буфере канала до коммита исключения, допустим и безопасен: он без тела, а `im_sync` ничего лишнего не отдаст.
 
 ### 9. Идемпотентность прочих мест (D-11)
-- `chat_send`: необязательное `clientMsgId`, ключ (заявка, автор, id), те же правила replay и формат id.
+- `chat_send`: маршрут снят в Фазе 56, чат заявки отправляет через `im_send` по правилам п. 6.
 - `requests_create`: необязательное `clientRequestId`, ключ (автор, id).
 - Без клиентского id сервер работает по-старому. Ключи защищены частичными UNIQUE-индексами (V059).
 
@@ -86,7 +86,7 @@ Accepted
 | `im_sync` курсоры, reload | `crates/trackly-app/tests/im_sync.rs` |
 | маршруты, коды ошибок | `crates/trackly-app/tests/im_http.rs` |
 | replay `im_send` | `crates/trackly-app/tests/im_idempotent_send.rs` |
-| replay `chat_send` | `crates/trackly-app/tests/chat_idempotent_send.rs` |
+| replay в чате заявки | `crates/trackly-app/tests/request_chat_ops.rs` |
 | replay `requests_create` | `crates/trackly-app/tests/request_idempotent_create.rs` |
 | схема V058/V059 | `crates/trackly-infra/tests/im_migration.rs` |
 | SQL ядра, окно видимости | `crates/trackly-infra/tests/im_repo.rs` |

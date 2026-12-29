@@ -1,30 +1,12 @@
-//! Suite `app_chat`: чат заявок (доступ, лента, непрочитанное, отправка, черновики, HTTP).
+//! Suite `app_chat`: чат заявок на модели `im_*` и миниатюры сообщений.
 //!
 //! Корень бинарника; сами тесты лежат в `tests/*.rs` и подключены через `#[path]`.
 //! Порядок строк — алфавитный; новый файл добавлять сюда же.
 
 #![allow(clippy::duplicate_mod)]
 
-#[path = "../chat_access.rs"]
-mod chat_access;
-#[path = "../chat_desktop_bridge.rs"]
-mod chat_desktop_bridge;
-#[path = "../chat_drafts.rs"]
-mod chat_drafts;
-#[path = "../chat_feed.rs"]
-mod chat_feed;
-#[path = "../chat_http.rs"]
-mod chat_http;
-#[path = "../chat_idempotent_send.rs"]
-mod chat_idempotent_send;
-#[path = "../chat_mute.rs"]
-mod chat_mute;
-#[path = "../chat_send.rs"]
-mod chat_send;
 #[path = "../chat_thumbs.rs"]
 mod chat_thumbs;
-#[path = "../chat_unread.rs"]
-mod chat_unread;
 #[path = "../desktop_resync_bridge.rs"]
 mod desktop_resync_bridge;
 #[path = "../request_chat_desktop.rs"]

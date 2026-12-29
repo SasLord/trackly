@@ -324,12 +324,6 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::tauri_cmds::avatars::avatar_crop_set,
         crate::tauri_cmds::avatars::avatar_delete,
         crate::tauri_cmds::avatars::avatar_notice_take,
-        crate::tauri_cmds::chat::chat_feed,
-        crate::tauri_cmds::chat::chat_send,
-        crate::tauri_cmds::chat::chat_mark_read,
-        crate::tauri_cmds::chat::chat_set_muted,
-        crate::tauri_cmds::chat::chat_unread_summary,
-        crate::tauri_cmds::chat::chat_discard_drafts,
         // Phase 56-38 - чат заявки на модели im_*
         crate::tauri_cmds::request_chat::request_chat_open,
         crate::tauri_cmds::request_chat::request_chat_events,

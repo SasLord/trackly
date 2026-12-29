@@ -5494,90 +5494,6 @@ async fn attachments_role_matrix_http() {
     .expect("attachments_role_matrix_http exceeded 60s");
 }
 
-/// Чат заявки (Phase 41.5 plan 17, MSG-03, T-41.5-30/34): сотрудник-автор и
-/// Manager/Admin допущены, посторонний сотрудник получает 404 на пяти
-/// маршрутах с requestId. Отдельная функция: фильтр cargo не видит кейсы в монолите.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn chat_role_matrix_http() {
-    tokio::time::timeout(std::time::Duration::from_secs(60), async {
-        let env = gt_env().await;
-        let employee_id = env.employee.user_id.unwrap();
-        let admin_id = env.admin.user_id.unwrap();
-        let (_other, other_id) =
-            gt_make_user(&env.ctx, "chat_matrix_other", "Кузнецов К.К.", Role::Employee).await;
-        let other_cookie = {
-            let store = RusqliteSessionStore::new(env.ctx.writer.clone(), env.ctx.readers.clone());
-            create_session_cookie(&store, other_id, Role::Employee)
-                .await
-                .expect("other session")
-        };
-        // Заявка сотрудника и заявка администратора (чужая для сотрудника).
-        for author in [employee_id, admin_id] {
-            gt_db_exec(
-                &env.ctx,
-                "INSERT INTO requests (request_type, status, requested_by_user_id, \
-                 created_at_utc, updated_at_utc) VALUES ('free_form', 'open', ?1, 1700000000, 1700000000)",
-                vec![gt_int(author)],
-            )
-            .await;
-        }
-        let own = gt_db_i64(
-            &env.ctx,
-            "SELECT id FROM requests WHERE requested_by_user_id = ?1",
-            vec![gt_int(employee_id)],
-        )
-        .await;
-        let foreign = gt_db_i64(
-            &env.ctx,
-            "SELECT id FROM requests WHERE requested_by_user_id = ?1",
-            vec![gt_int(admin_id)],
-        )
-        .await;
-        let bodies = |rid: i64| {
-            vec![
-                ("chat_feed", json!({ "requestId": rid })),
-                (
-                    "chat_send",
-                    json!({ "requestId": rid, "text": "Привет", "draftAttachmentIds": [] }),
-                ),
-                ("chat_mark_read", json!({ "requestId": rid })),
-                (
-                    "chat_set_muted",
-                    json!({ "requestId": rid, "muted": true }),
-                ),
-                ("chat_discard_drafts", json!({ "requestId": rid })),
-            ]
-        };
-        // Автор-сотрудник и Manager/Admin: допущены.
-        for (who, cookie, rid) in [
-            ("employee(own)", &env.employee_cookie, own),
-            ("manager", &env.manager_cookie, own),
-            ("admin", &env.admin_cookie, own),
-            ("admin(foreign)", &env.admin_cookie, foreign),
-        ] {
-            for (name, body) in bodies(rid) {
-                let (st, resp) = gt_post(&env, cookie, name, body).await;
-                assert_eq!(st, StatusCode::OK, "{who} -> {name}: {st} {resp}");
-            }
-        }
-        let (st, resp) = gt_post(&env, &env.employee_cookie, "chat_unread_summary", json!({})).await;
-        assert_eq!(st, StatusCode::OK, "employee -> chat_unread_summary: {resp}");
-        // Посторонний сотрудник (и автор чужой заявки): 404.
-        for (who, cookie, rid) in [
-            ("other employee", &other_cookie, own),
-            ("employee(foreign)", &env.employee_cookie, foreign),
-        ] {
-            for (name, body) in bodies(rid) {
-                let (st, resp) = gt_post(&env, cookie, name, body).await;
-                assert_eq!(st, StatusCode::NOT_FOUND, "{who} -> {name}: {st} {resp}");
-            }
-        }
-        env.ctx.shutdown.cancel();
-    })
-    .await
-    .expect("chat_role_matrix_http exceeded 60s");
-}
-
 /// Операции `request_chat_*` с номером заявки: имя и тело.
 fn request_chat_cases(request_id: i64, up_to: i64) -> [(&'static str, serde_json::Value); 5] {
     [
@@ -6764,15 +6680,6 @@ fn employee_ui_commands() -> Vec<(&'static str, serde_json::Value)> {
         ("avatar_delete", json!({})),
         ("avatar_notice_take", json!({})),
         ("avatar_snapshot", json!({})),
-        ("chat_discard_drafts", json!({ "requestId": 1 })),
-        ("chat_feed", json!({ "requestId": 1 })),
-        ("chat_mark_read", json!({ "requestId": 1 })),
-        (
-            "chat_send",
-            json!({ "requestId": 1, "text": "Здравствуйте", "draftAttachmentIds": [] }),
-        ),
-        ("chat_set_muted", json!({ "requestId": 1, "muted": true })),
-        ("chat_unread_summary", json!({})),
         ("dashboard_get_all_widgets", json!({ "period": null })),
         ("employee_devices_list", json!({})),
         (
@@ -7761,7 +7668,6 @@ fn http_routes_covered_by_role_matrix() {
         include_str!("../src/http/auth.rs"),
         include_str!("../src/http/avatars.rs"),
         include_str!("../src/http/cartridges.rs"),
-        include_str!("../src/http/chat.rs"),
         include_str!("../src/http/chat_moderation.rs"),
         include_str!("../src/http/dashboard.rs"),
         include_str!("../src/http/devices.rs"),

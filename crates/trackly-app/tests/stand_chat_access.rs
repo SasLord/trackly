@@ -33,9 +33,12 @@ use trackly_app::server::{start_server_on_addr, tls};
 use trackly_core::auth::{Identity, Role};
 use trackly_infra::error_conversions::map_rusqlite;
 
+mod chat_support;
 mod im_support;
+mod request_chat_support;
 use im_support::cookie;
 use im_support::http::post;
+use request_chat_support::{ready, request_conv, sent};
 
 const ADMIN: (&str, &str, &str) = ("uat_admin", "Образцов О.О.", "Stand-Admin-55");
 const MANAGER: (&str, &str, &str) = ("uat_manager", "Петров П.П.", "Stand-Manager-55");
@@ -167,17 +170,17 @@ async fn stand_serves_chat_access() {
     .await["id"]
         .as_i64()
         .expect("request id");
-    for (ck, text) in [
-        (&ck_author, "Добрый день, лампа не включается."),
-        (&ck_manager, "Принято, посмотрим сегодня."),
+    ready(&ctx).await;
+    let conv = request_conv(&ctx, request_id).await;
+    for (ck, cid, text) in [
+        (
+            &ck_author,
+            "stand-0001",
+            "Добрый день, лампа не включается.",
+        ),
+        (&ck_manager, "stand-0002", "Принято, посмотрим сегодня."),
     ] {
-        ok(
-            &ctx,
-            "chat_send",
-            ck,
-            json!({"requestId": request_id, "text": text, "draftAttachmentIds": []}),
-        )
-        .await;
+        sent(&ctx, ck, conv, cid, text).await;
     }
 
     let session_store = RusqliteSessionStore::new(ctx.writer.clone(), ctx.readers.clone());
