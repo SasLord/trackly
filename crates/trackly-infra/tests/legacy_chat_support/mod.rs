@@ -346,3 +346,50 @@ fn seed_state(c: &Connection) {
     )
     .expect("заглушения");
 }
+
+// ------------------------------------------------------------- чтение и дамп
+
+pub fn strings(c: &Connection, sql: &str) -> Vec<String> {
+    c.prepare(sql)
+        .expect("prepare")
+        .query_map([], |r| r.get(0))
+        .expect("query")
+        .collect::<Result<_, _>>()
+        .expect("rows")
+}
+
+pub fn dump(c: &Connection, table: &str) -> Vec<String> {
+    let cols = strings(
+        c,
+        &format!("SELECT 'quote(\"' || name || '\")' FROM pragma_table_info('{table}')"),
+    )
+    .join(" || '|' || ");
+    strings(c, &format!("SELECT {cols} FROM \"{table}\" ORDER BY 1"))
+}
+
+pub fn count(c: &Connection, sql: &str) -> i64 {
+    c.query_row(sql, [], |r| r.get(0)).expect("count")
+}
+
+pub fn ints(c: &Connection, sql: &str) -> Vec<i64> {
+    c.prepare(sql)
+        .expect("prepare")
+        .query_map([], |r| r.get(0))
+        .expect("query")
+        .collect::<Result<_, _>>()
+        .expect("rows")
+}
+
+/// Все таблицы базы целиком, включая служебные таблицы поиска и `sqlite_sequence`.
+pub fn dump_all(c: &Connection) -> Vec<(String, Vec<String>)> {
+    strings(
+        c,
+        "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
+    )
+    .into_iter()
+    .map(|t| {
+        let rows = dump(c, &t);
+        (t, rows)
+    })
+    .collect()
+}

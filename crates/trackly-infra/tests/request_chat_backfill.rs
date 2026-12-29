@@ -50,37 +50,6 @@ fn parts(c: &Connection, legacy: i64) -> Vec<(i64, String, String)> {
     .expect("rows")
 }
 
-fn strings(c: &Connection, sql: &str) -> Vec<String> {
-    c.prepare(sql)
-        .expect("prepare")
-        .query_map([], |r| r.get(0))
-        .expect("query")
-        .collect::<Result<_, _>>()
-        .expect("rows")
-}
-
-fn dump(c: &Connection, table: &str) -> Vec<String> {
-    let cols = strings(
-        c,
-        &format!("SELECT 'quote(\"' || name || '\")' FROM pragma_table_info('{table}')"),
-    )
-    .join(" || '|' || ");
-    strings(c, &format!("SELECT {cols} FROM \"{table}\" ORDER BY 1"))
-}
-
-fn count(c: &Connection, sql: &str) -> i64 {
-    c.query_row(sql, [], |r| r.get(0)).expect("count")
-}
-
-fn ints(c: &Connection, sql: &str) -> Vec<i64> {
-    c.prepare(sql)
-        .expect("prepare")
-        .query_map([], |r| r.get(0))
-        .expect("query")
-        .collect::<Result<_, _>>()
-        .expect("rows")
-}
-
 // -------------------------------------------------------------------- фикстура
 
 #[test]
@@ -723,14 +692,9 @@ fn mutes_move_to_the_same_people() {
 fn second_run_changes_nothing() {
     let (mut c, _s, _d) = migrated();
     assert!(migrated_flag_on(&c).unwrap());
-    let tables = strings(
-        &c,
-        "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
-    );
-    let all = |c: &Connection| tables.iter().map(|t| dump(c, t)).collect::<Vec<_>>();
-    let before = all(&c);
+    let before = dump_all(&c);
     assert_eq!(run(&mut c), BackfillReport::AlreadyDone);
-    assert_eq!(all(&c), before);
+    assert_eq!(dump_all(&c), before);
 }
 
 #[test]
