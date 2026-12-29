@@ -4,7 +4,7 @@
 // (ключ по пользователю) -> СИНХРОННО drafts.beginSend (снимок текста, пустой редактор) и
 // элемент 'sending' -> только потом очередь беседы и im_send с ОДНИМ clientMsgId на все
 // попытки (окно автоповтора около минуты). Успех: запись и элемент удалены, сообщение влито,
-// drafts.clearAfterSend. Не ушло: 'failed' («Повторить» / «Удалить»), текст в редактор не
+// drafts.clearAfterSend. То же, если ответ пропал, а сообщение уже в ленте. Не ушло: 'failed' («Повторить» / «Удалить»), текст в редактор не
 // возвращается. После перезагрузки reconcileAll сверяет оставшиеся записи с последней
 // страницей im_history по clientMsgId: нашлось — запись снимается, не нашлось — текст
 // возвращается в черновик (сам не уходит). Из $effect вызывать через untrack.
@@ -33,7 +33,7 @@ import {
   peekText,
   restore,
 } from './drafts.svelte';
-import { ingestLocal } from './messages.svelte';
+import { chatMessages, ingestLocal, setOwnArrived } from './messages.svelte';
 import { subscribeResync } from './realtime.svelte';
 import type { ReplyTarget } from '../policies/replyPolicy';
 import { clearReply, currentReply, restoreReply } from './reply.svelte';
@@ -298,19 +298,36 @@ async function deliver(
       return;
     }
     if (isUnauthorized(e)) host.onUnauthorized?.();
+    // Ответ пропал, а сообщение дошло и уже в ленте: «Не отправлено» рядом с ним было бы неправдой.
+    if (chatMessages.items.some((m) => m.isOwn && m.clientMsgId === item.clientMsgId)) {
+      settle(item, userId);
+      return;
+    }
     setStatus(item.clientMsgId, 'failed');
     return;
   }
   if (sess !== session) return;
+  settle(item, userId, (res as { message?: ImMessage } | null)?.message);
+}
+
+/** Сервер принял сообщение: запись, элемент и черновик больше не нужны. */
+function settle(item: PendingMessage, userId: number | null, message?: ImMessage): void {
   dropItem(item.clientMsgId);
   storeRemove(userId, [item.clientMsgId]);
-  const message = (res as { message?: ImMessage } | null)?.message;
   if (message && typeof message === 'object') ingestLocal(message);
   sentHooks.get(item.clientMsgId)?.();
   sentHooks.delete(item.clientMsgId);
   unknownHooks.delete(item.clientMsgId);
   clearAfterSend(item.conversationId, item.sentStamp);
 }
+
+// Сообщение пришло в ленту уже после «Не отправлено». Уходящее ('sending') дождётся своего ответа.
+setOwnArrived((ids) => {
+  const done = chatPending.items.filter(
+    (i) => i.status === 'failed' && ids.includes(i.clientMsgId),
+  );
+  for (const item of done) settle(item, uid());
+});
 
 function enqueue(item: PendingMessage, ready?: Promise<void>): void {
   // Сессия и пользователь — на момент постановки, а не на момент, когда дойдёт очередь.

@@ -129,7 +129,19 @@ function applyTrim(items: ImMessage[]): void {
  * оригинала), а выбранный в ReplyBar удалённый оригинал сбрасывается (T-50-16).
  * Удаление правимого сообщения сбрасывает режим правки без вызова сервера (план 09).
  */
+/** Свои сообщения пришли в ленту: их clientMsgId. Неотправленное (pending.svelte) сверяется по ним. */
+let ownArrived: ((ids: string[]) => void) | null = null;
+export function setOwnArrived(fn: (ids: string[]) => void): void {
+  ownArrived = fn;
+}
+
+function noteOwn(incoming: ImMessage[]): void {
+  const ids = incoming.flatMap((m) => (m.isOwn && m.clientMsgId ? [m.clientMsgId] : []));
+  if (ids.length > 0) ownArrived?.(ids);
+}
+
 function mergeAccepted(incoming: ImMessage[]): ImMessage[] {
+  noteOwn(incoming);
   let merged = mergeMessages(chatMessages.items, incoming);
   for (const m of incoming) {
     const changed = m.deleted === true || m.purged === true || (m.editedAtUtc ?? null) !== null;
@@ -164,6 +176,7 @@ function replaceWindow(messages: ImMessage[], hasOlder: boolean, hasNewer: boole
   gen += 1;
   busy = false;
   chatMessages.items = mergeMessages([], messages);
+  noteOwn(messages);
   chatMessages.hasOlder = hasOlder;
   chatMessages.hasNewer = hasNewer;
   syncedRev = maxRev(messages);
@@ -249,6 +262,7 @@ async function page(dir: 'older' | 'newer'): Promise<void> {
       return;
     }
     const merged = mergeMessages(chatMessages.items, res.messages);
+    noteOwn(res.messages);
     if (dir === 'older') {
       chatMessages.items = merged;
       chatMessages.hasOlder = res.hasOlder;

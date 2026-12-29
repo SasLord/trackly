@@ -7,7 +7,8 @@
 //
 //   [S1] окно: 10 сетевых сбоев и успех — один clientMsgId на 11 попыток, паузы 1,2,4,8x7 (63 с),
 //        запись и элемент сняты, сообщение влито в ленту, серверный черновик беседы стёрт;
-//   [S2] replay сервера и эхо раньше ответа — одна копия в ленте;
+//   [S2] replay сервера и эхо раньше ответа — одна копия в ленте; ответ пропал, а сообщение есть в
+//        ленте (пришло до сбоя, после него или с открытием беседы) — «Не отправлено» нет;
 //   [S3] не ушло за окно — 'failed', запись цела, текст НЕ в редакторе; retry — тот же clientMsgId,
 //        повторный сбой оставляет 'failed', двойной щелчок «Повторить» второго запроса не даёт;
 //   [S4] 400/403/404 — один вызов и 'failed'; discard стирает запись; 401 — хук onUnauthorized;
@@ -118,7 +119,9 @@ async function runCases(overrides) {
         H.serverDraft = args.body === '' ? undefined : args.body;
         return { updatedAtUtc: 2000 };
       }
-      if (name === 'im_history') return { messages: [], hasOlder: false, hasNewer: false };
+      if (name === 'im_history') {
+        return { messages: H.history ?? [], hasOlder: false, hasNewer: H.hasNewer === true };
+      }
       if (name === 'im_send') {
         const n = H.calls.filter((c) => c.name === 'im_send').length;
         const res = await H.sendFn(args, n);
@@ -167,6 +170,8 @@ async function runCases(overrides) {
     H.serverDraft = undefined;
     H.drafts = [];
     H.unauth = 0;
+    H.history = [];
+    H.hasNewer = false;
     mem.clear();
     storageSets.length = 0;
     delays = [];
@@ -244,6 +249,54 @@ async function runCases(overrides) {
     ms.chatMessages.items.length === 1,
     `дубль в ленте: ${ms.chatMessages.items.length}`,
   );
+
+  // S2: ответ пропал, а сообщение дошло
+  for (const when of ['до сбоя', 'после сбоя', 'с открытием беседы', 'страницей вниз']) {
+    reset();
+    await ms.openConversation(A);
+    await d.openDraft(A);
+    let args = null;
+    let fail;
+    const lost = new Promise((r) => (fail = r));
+    H.sendFn = async (a) => {
+      args = a;
+      await lost;
+      throw httpErr(400);
+    };
+    d.setText(A, fx.text);
+    let hooks = 0;
+    p.send(A, { onSent: () => (hooks += 1) });
+    await until(() => args !== null);
+    if (when === 'до сбоя') {
+      ms.ingestLocal(okMsg(args).message);
+      expect('S2', P.items[0]?.status === 'sending', 'уходящее снято, не дождавшись ответа');
+    }
+    fail();
+    if (when !== 'до сбоя') {
+      await until(() => P.items[0]?.status === 'failed');
+      ms.ingestLocal({ ...okMsg(args).message, id: 901, seq: 4, clientMsgId: 'другое' });
+      expect('S2', P.items.length === 1, 'чужой clientMsgId снял неотправленное');
+      if (when === 'после сбоя') ms.ingestLocal(okMsg(args).message);
+      else {
+        const down = when === 'страницей вниз';
+        ms.closeConversation();
+        H.history = [{ ...okMsg(args).message, ...(down ? { seq: 3, clientMsgId: null } : {}) }];
+        H.hasNewer = down;
+        await ms.openConversation(A);
+        if (down) {
+          H.history = [okMsg(args).message];
+          H.hasNewer = false;
+          await ms.loadNewer();
+        }
+      }
+    }
+    await until(() => P.items.length === 0);
+    expect(
+      'S2',
+      P.items.length === 0 && !mem.has(pendKey()) && hooks === 1 && sends().length === 1,
+      `сообщение в ленте (${when}), а «Не отправлено» осталось`,
+    );
+  }
 
   // S3: не ушло за окно, retry тем же id
   reset();
@@ -1074,16 +1127,51 @@ const MUTANTS = [
   {
     name: 'пропуск стирания черновика',
     file: PND,
-    from: '  clearAfterSend(item.conversationId, item.sentStamp);\n}\n\nfunction enqueue',
-    to: '}\n\nfunction enqueue',
+    from: '  clearAfterSend(item.conversationId, item.sentStamp);\n',
+    to: '',
     expect: 'S6',
   },
   {
     name: 'запись не снимается после успеха',
     file: PND,
-    from: '  storeRemove(userId, [item.clientMsgId]);\n  const message',
-    to: '  const message',
+    from: '  storeRemove(userId, [item.clientMsgId]);\n  if (message',
+    to: '  if (message',
     expect: 'S1',
+  },
+  {
+    name: 'после сбоя лента не проверяется',
+    file: PND,
+    from: 'm.isOwn && m.clientMsgId === item.clientMsgId',
+    to: 'false',
+    expect: 'S2',
+  },
+  {
+    name: 'сообщение из ленты снимает уходящее раньше ответа',
+    file: PND,
+    from: "i.status === 'failed' && ids",
+    to: 'ids',
+    expect: 'S2',
+  },
+  {
+    name: 'пришедшее в ленту не сверяется с неотправленным',
+    file: '../../packages/chat/src/stores/messages.svelte.ts',
+    from: '  noteOwn(incoming);\n',
+    to: '',
+    expect: 'S2',
+  },
+  {
+    name: 'открытие беседы не сверяет неотправленное',
+    file: '../../packages/chat/src/stores/messages.svelte.ts',
+    from: '  noteOwn(messages);\n',
+    to: '',
+    expect: 'S2',
+  },
+  {
+    name: 'страница истории не сверяет неотправленное',
+    file: '../../packages/chat/src/stores/messages.svelte.ts',
+    from: '    noteOwn(res.messages);\n',
+    to: '',
+    expect: 'S2',
   },
   {
     name: 'повтор уходящего сообщения отправляет его снова',
