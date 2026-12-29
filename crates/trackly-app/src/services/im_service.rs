@@ -942,7 +942,8 @@ fn unknown_mention() -> AppError {
 /// Беседа заявки строже: упомянуть можно только имеющего доступ и не системного
 /// «Администратора» (D-12, D-30 ф.56), иначе упоминание раскрыло бы заявку постороннему.
 /// Неизвестный id и отсутствующий негодный (удалённый, отключённый, системный) - один и
-/// тот же отказ (WR-01). Используют send и edit.
+/// тот же отказ (WR-01). Используют send и edit; `saved` - упомянутые в сохранённой версии
+/// ([`saved_mentions_on`]), при отправке пусто.
 #[allow(clippy::too_many_arguments)]
 fn resolve_mentions_on(
     conn: &rusqlite::Connection,
@@ -951,6 +952,7 @@ fn resolve_mentions_on(
     member: &ImMemberRow,
     caller_is_admin: bool,
     mentions: &[im_doc::Mention],
+    saved: &[i64],
     pre_body_json: String,
     pre_body: String,
 ) -> Result<(String, String, Vec<i64>), AppError> {
@@ -982,9 +984,14 @@ fn resolve_mentions_on(
                         row.is_some_and(|mm| mm.left_at_utc.is_none())
                     }
                     ConversationKind::Request => {
-                        if !im_access::is_eligible_user_on(conn, uid)?
-                            || im_access::access_on(conn, conv.id, uid)?.is_none()
-                        {
+                        let present = im_access::is_eligible_user_on(conn, uid)?
+                            && im_access::access_on(conn, conv.id, uid)?.is_some();
+                        if !present && saved.contains(&uid) {
+                            // BE-WR-03: правке не мешает; доставленное прежде остаётся, нового нет.
+                            absent.push(uid);
+                            continue;
+                        }
+                        if !present {
                             return Err(unknown_mention());
                         }
                         true
@@ -1043,6 +1050,25 @@ fn resolve_mentions_on(
             validation("doc", &e.message)
         })?;
     Ok((relabeled.canonical_json, relabeled.plain_text, absent))
+}
+
+/// Кого своё сообщение упоминает сейчас, до правки; чужое и сообщение другой беседы ничего не
+/// дают. Учитывается только в заявке: в комнатах и диалогах проверка упоминаний прежняя.
+fn saved_mentions_on(
+    conn: &rusqlite::Connection,
+    repo: &SqliteImRepository,
+    conv: i64,
+    message_id: i64,
+    author: i64,
+) -> Result<Vec<i64>, AppError> {
+    let Some(row) = repo
+        .get_message_on(conn, message_id)?
+        .filter(|m| m.conversation_id == conv && m.author_user_id == Some(author) && !m.deleted)
+    else {
+        return Ok(Vec::new());
+    };
+    let doc = validate_doc(&row.body_json);
+    Ok(doc.map_or_else(|_| Vec::new(), |d| mention_targets(&d.mentions)))
 }
 
 /// Собеседник `user_id` в диалоге; у остальных видов беседы собеседника нет.
@@ -1322,6 +1348,7 @@ impl ImService {
                     &access.member,
                     caller_is_admin,
                     &mentions,
+                    &[],
                     pre_body_json,
                     pre_body,
                 )?;
@@ -1477,6 +1504,7 @@ impl ImService {
                     conversation_id,
                 )?;
                 require_can_write(&access)?;
+                let saved = saved_mentions_on(&tx, &repo, conversation_id, message_id, user_id)?;
                 let (body_json, body, mut absent) = resolve_mentions_on(
                     &tx,
                     &repo,
@@ -1484,6 +1512,7 @@ impl ImService {
                     &access.member,
                     caller_is_admin,
                     &mentions,
+                    &saved,
                     pre_body_json,
                     pre_body,
                 )?;

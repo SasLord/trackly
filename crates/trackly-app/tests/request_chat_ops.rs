@@ -274,6 +274,154 @@ async fn mention_outsider_rejected() {
     w.ctx.shutdown.cancel();
 }
 
+/// Текст и упоминания по порядку.
+fn text_with_mentions(text: &str, ids: &[i64]) -> String {
+    let mut content = vec![json!({ "type": "text", "text": text })];
+    content.extend(ids.iter().map(|id| {
+        json!({ "type": "mention", "attrs": { "kind": "user", "userId": id, "label": "имя" } })
+    }));
+    json!({"v": 1, "doc": {"type": "doc", "content": [
+        {"type": "paragraph", "content": content}]}})
+    .to_string()
+}
+
+/// Строки упоминаний сообщения: (таблица, кому, rev).
+fn mention_rows(w: &World, mid: i64) -> Vec<(String, i64, i64)> {
+    let conn = w.ctx.readers.acquire();
+    let mut st = conn
+        .prepare(
+            "SELECT 'есть', user_id, rev FROM im_mentions WHERE message_id = ?1 \
+             UNION ALL SELECT 'правкой', user_id, rev FROM im_mention_unread WHERE message_id = ?1 \
+             UNION ALL SELECT 'нет в беседе', user_id, 0 FROM im_mention_absent \
+                        WHERE message_id = ?1 ORDER BY 1, 2",
+        )
+        .unwrap();
+    let rows = st
+        .query_map([mid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap();
+    rows.collect::<Result<_, _>>().unwrap()
+}
+
+/// BE-WR-03: упомянутый потерял доступ к заявке или отключён - автор всё равно правит своё
+/// сообщение, повторного уведомления нет. Новые упоминания проверяются как прежде.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn edit_keeps_mention_of_someone_who_lost_access() {
+    for lost in [
+        "DELETE FROM request_participants WHERE user_id = ?1",
+        "UPDATE users SET is_active = 0 WHERE id = ?1",
+        "UPDATE users SET is_active = 0, deleted_at_utc = 5 WHERE id = ?1",
+    ] {
+        let w = world().await;
+        let (kept, fresh) = (w.participant.id, w.manager.id);
+        let doc = text_with_mentions("опечатак ", &[kept]);
+        let (st, r) = send_doc(&w, &w.author.ck, "ek-0001", &doc).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        let mid = r["message"]["id"].as_i64().unwrap();
+        let before = mention_rows(&w, mid);
+        assert_eq!(before.len(), 1, "{before:?}");
+        w.ctx
+            .writer
+            .execute(move |conn| {
+                conn.execute(lost, [kept])
+                    .map_err(trackly_infra::error_conversions::map_rusqlite)
+            })
+            .await
+            .expect("доступ снят");
+
+        let fixed = text_with_mentions("опечатка ", &[kept]);
+        let (st, r) = edit_doc(&w, &w.author.ck, mid, &fixed).await;
+        assert_eq!(st, StatusCode::OK, "{lost}: {r}");
+        let body = r["bodyText"].as_str().expect("текст");
+        assert!(body.contains("опечатка") && body.contains(w.participant.name));
+        assert_eq!(
+            mention_rows(&w, mid),
+            before,
+            "{lost}: повторное уведомление"
+        );
+
+        // Подменённый номер, которого в сохранённой версии нет: отказ тот же, что при отправке.
+        let [_, refused] = assert_doc_rejected(
+            &w,
+            &w.author.ck,
+            "ek-0002",
+            &text_with_mentions("новое ", &[w.outsider.id]),
+        )
+        .await;
+        for ids in [
+            vec![w.outsider.id],
+            vec![kept, w.outsider.id],
+            vec![kept, w.system.id],
+            vec![kept, 987_654],
+        ] {
+            let (st, r) = edit_doc(&w, &w.author.ck, mid, &text_with_mentions("ещё ", &ids)).await;
+            assert_eq!(
+                (st, r.to_string()),
+                (StatusCode::BAD_REQUEST, refused.clone()),
+                "{ids:?}"
+            );
+        }
+        // Чужое сообщение и чужая беседа сохранённых упоминаний не дают.
+        let doc = text_with_mentions("от Менеджера ", &[w.admin.id]);
+        let (_, r) = send_doc(&w, &w.manager.ck, "ek-0003", &doc).await;
+        let foreign = r["message"]["id"].as_i64().unwrap();
+        let (st, _) = edit_doc(&w, &w.author.ck, foreign, &doc).await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+
+        // Новое упоминание рядом с сохранённым доходит только новому.
+        let both = text_with_mentions("опечатка ", &[kept, fresh]);
+        let (st, r) = edit_doc(&w, &w.author.ck, mid, &both).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        let rows = mention_rows(&w, mid);
+        assert!(
+            rows.contains(&before[0]) && rows.iter().any(|r| r.1 == fresh),
+            "{rows:?}"
+        );
+
+        // Снятое правкой упоминание вернуть уже нельзя: в сохранённой версии его нет.
+        let (st, r) = edit_doc(&w, &w.author.ck, mid, &text_with_mentions("без имени", &[])).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        let (st, r) = edit_doc(&w, &w.author.ck, mid, &fixed).await;
+        assert_eq!(
+            (st, r.to_string()),
+            (StatusCode::BAD_REQUEST, refused.clone()),
+            "{lost}"
+        );
+        w.ctx.shutdown.cancel();
+    }
+}
+
+/// В комнате правило прежнее: упоминание вышедшего и отключённого отклоняется и при правке.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn room_edit_still_rejects_mention_of_disabled_leaver() {
+    let w = world().await;
+    let kept = w.participant.id;
+    let room = seed_room(&w.ctx, w.author.id, "Склад", &[kept]).await;
+    let doc = text_with_mentions("текст ", &[kept]);
+    let body = json!({ "conversationId": room, "clientMsgId": "rk-0001", "doc": doc });
+    let (st, r) = post(&w.ctx, "im_send", &w.author.ck, body).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let mid = r["message"]["id"].as_i64().unwrap();
+    w.ctx
+        .writer
+        .execute(move |conn| {
+            let map = trackly_infra::error_conversions::map_rusqlite;
+            conn.execute(
+                "UPDATE im_members SET left_at_utc = 5, left_seq = 1 WHERE user_id = ?1",
+                [kept],
+            )
+            .map_err(map)?;
+            conn.execute("UPDATE users SET is_active = 0 WHERE id = ?1", [kept])
+                .map_err(map)
+        })
+        .await
+        .expect("отключён");
+    let doc = text_with_mentions("правка ", &[kept]);
+    let body = json!({ "conversationId": room, "messageId": mid, "doc": doc });
+    let (st, r) = post(&w.ctx, "im_edit", &w.author.ck, body).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{r}");
+    w.ctx.shutdown.cancel();
+}
+
 // ---- Основа тестов ----
 
 /// Запуск уже перенёс переписку, а обычные операции идут через общие маршруты.
