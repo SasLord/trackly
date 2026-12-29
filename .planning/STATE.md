@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-29T08:43:53.000Z"
-last_activity: 2026-12-29 -- готов план 56-15
+last_updated: "2026-12-29T09:16:00.000Z"
+last_activity: 2026-12-29 -- готов план 56-25
 progress:
   total_phases: 15
   completed_phases: 7
   total_plans: 129
-  completed_plans: 112
+  completed_plans: 113
   percent: 47
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 56 (чат заявок на модели чата) — EXECUTING
-Plan: 23 of 40
+Plan: 24 of 40
 Status: Executing Phase 56
-Last activity: 2026-12-29 -- готов план 56-15
+Last activity: 2026-12-29 -- готов план 56-25
 Progress: [█████░░░░░] 47% (веха v1.6: 7 из 15 фаз)
+
+### 56-25 decisions (2026-12-29)
+
+- Готовы 24 плана из 40 (01-15, 19-25, 38, 40). `Thread.svelte` сам вызывает `setOpenContext`, `setThreadEvents` и открытие; владелец (план 26) передаёт `conversation`, `summary`, `draft`, `events`, `texts` и меняет их по кадрам.
+- Открывать и закрывать беседу только через `threadSession.ts`. `Thread` и `ChatShell` одновременно не монтировать.
+- `onreadevents` обязан помнить номер своей заявки. В десктопе `canForward={false}`. Все шаги `pnpm --dir ui lint` зелёные.
 
 ### 56-15 decisions (2026-12-29)
 
