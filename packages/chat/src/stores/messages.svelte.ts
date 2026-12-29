@@ -16,10 +16,11 @@ import {
 import { shouldDropEdit } from '../policies/editPolicy';
 import { requoteReplies } from '../policies/replyPolicy';
 import type { ImConversation, ImFrame, ImMessage } from '../types';
-import { chatConversations, upsertConversation } from './conversations.svelte';
+import { upsertConversation } from './conversations.svelte';
 import { chatEdit, cancelEdit } from './edit.svelte';
 import { closeInfoIfDeleted } from './messageInfo.svelte';
 import { forgetDeletedHits } from './messageSearch.svelte';
+import { findConversation } from './openContext.svelte';
 import { clearReply, currentReplyId } from './reply.svelte';
 import {
   startChatRealtime,
@@ -176,12 +177,16 @@ export function closeConversation(): void {
 
 /**
  * Открывает беседу: с непрочитанным — окно вокруг lastReadSeq + 1, иначе последняя страница.
+ * Курсор берётся из переданной сводки (чат заявки), иначе из известной беседы.
  * Завершается после первой загрузки (items и readSeqAtOpen заданы); при ошибке — false.
  */
-export async function openConversation(id: number): Promise<boolean> {
+export async function openConversation(
+  id: number,
+  opts: { summary?: ImConversation } = {},
+): Promise<boolean> {
   closeConversation();
   const mine = token;
-  const summary = chatConversations.list.find((c: ImConversation) => c.id === id);
+  const summary = opts.summary ?? findConversation(id);
   const args: Record<string, number> = { conversationId: id };
   if (summary && summary.unreadCount > 0) args.aroundSeq = summary.lastReadSeq + 1;
   chatMessages.conversationId = id;

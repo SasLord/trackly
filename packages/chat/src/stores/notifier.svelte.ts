@@ -33,6 +33,7 @@ import {
 import { previewText } from '../policies/preview';
 import type { ImConversation, ImFrame, ImMessage } from '../types';
 import { chatConversations, loadConversations, unreadTotal } from './conversations.svelte';
+import { findConversation } from './openContext.svelte';
 import {
   startChatRealtime,
   stopChatRealtime,
@@ -235,7 +236,7 @@ function readSeqOf(id: number, fromSync?: ImConversation): number {
 }
 
 function convOf(id: number): ImConversation | undefined {
-  return chatConversations.list.find((c) => c.id === id);
+  return findConversation(id);
 }
 
 function convTitle(c: ImConversation | undefined): string {

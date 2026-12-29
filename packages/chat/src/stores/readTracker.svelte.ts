@@ -12,8 +12,9 @@ import { buildFeed, firstUnreadSeq } from '../policies/feed';
 import { highestSeq } from '../policies/merge';
 import { READ_RATIO, createReadBatcher, readDecision } from '../policies/readDecision';
 import type { ReadBatcher } from '../policies/readDecision';
-import { chatConversations, upsertConversation } from './conversations.svelte';
+import { upsertConversation } from './conversations.svelte';
 import { chatMessages } from './messages.svelte';
+import { findConversation } from './openContext.svelte';
 import { subscribeResync } from './realtime.svelte';
 
 export const chatRead = $state({
@@ -94,7 +95,7 @@ registerUserScopedReset(() => {
 });
 
 function feedFor(conversationId: number) {
-  const kind = chatConversations.list.find((c) => c.id === conversationId)?.kind ?? 'dialog';
+  const kind = findConversation(conversationId)?.kind ?? 'dialog';
   const host = getChatHost();
   return buildFeed(chatMessages.items, { meId: host.userId() ?? 0, nowSec: host.now(), kind });
 }
@@ -118,7 +119,7 @@ export function startTracking(conversationId: number, readSeqAtOpen: number): vo
       if (user !== userEpoch) return;
       if (mine !== session) {
         // Беседу уже покинули: счётчик гасим, но убранную из списка не возвращаем.
-        if (chatConversations.list.some((c) => c.id === conversationId)) upsertConversation(res);
+        if (findConversation(conversationId)) upsertConversation(res);
         return;
       }
       chatRead.sentSeq = Math.max(chatRead.sentSeq, seq);

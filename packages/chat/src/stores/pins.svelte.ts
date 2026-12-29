@@ -7,17 +7,13 @@ import { getChatHost } from '../host';
 import { isUnauthorized } from '../policies/sendPolicy';
 import { showChatToast } from '../toast.svelte';
 import type { ImPinnedMessage } from '../types';
-import { chatConversations } from './conversations.svelte';
+import { patchConversation } from './openContext.svelte';
 
 export const PIN_ERROR_TEXT = 'Не удалось закрепить сообщение.';
 export const UNPIN_ERROR_TEXT = 'Не удалось открепить сообщение.';
 
 function setPinned(conversationId: number, pinned: ImPinnedMessage | null): void {
-  const i = chatConversations.list.findIndex((c) => c.id === conversationId);
-  if (i < 0) return;
-  const next = chatConversations.list.slice();
-  next[i] = { ...next[i], pinnedMessage: pinned };
-  chatConversations.list = next;
+  patchConversation(conversationId, { pinnedMessage: pinned });
 }
 
 function parsePinned(v: unknown): ImPinnedMessage | null {
