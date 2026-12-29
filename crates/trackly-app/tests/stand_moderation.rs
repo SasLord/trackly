@@ -26,6 +26,7 @@ use trackly_app::server::rusqlite_session_store::RusqliteSessionStore;
 use trackly_app::server::{start_server_on_addr, tls};
 use trackly_app::services::attachment_service::ParentRef;
 use trackly_app::services::im_moderation_service::ImModerationService;
+use trackly_app::services::im_publish::ImPublisher;
 use trackly_core::auth::{Identity, Role};
 use trackly_core::domain::attachments::ParentKind;
 use trackly_infra::error_conversions::map_rusqlite;
@@ -191,7 +192,10 @@ async fn stand_serves_moderation() {
             ctx.clock.clone(),
             STAND_IDLE_SECS,
         )
-        .with_im_hub(ctx.im_hub.clone()),
+        .with_publisher(ImPublisher::new(
+            ctx.im_hub.clone(),
+            ctx.ws_broadcast.clone(),
+        )),
     );
     let ctx = ctx.with_chatmod(svc);
 

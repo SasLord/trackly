@@ -282,6 +282,9 @@ impl AppCtx {
         let (ws_tx, _) = tokio::sync::broadcast::channel::<WsEvent>(WS_BROADCAST_CAPACITY);
         let ws_broadcast = Arc::new(ws_tx);
         let im_hub = Arc::new(crate::services::im_hub::ImHub::new());
+        // Phase 56: канал сигналов чата (`ImHub` или `WsEvent`) выбирает издатель.
+        let im_publisher =
+            crate::services::im_publish::ImPublisher::new(im_hub.clone(), ws_broadcast.clone());
         let link_hub = Arc::new(crate::server::link_hub::LinkHub::new());
         let link = Arc::new(
             crate::services::link_service::LinkService::new(
@@ -394,7 +397,7 @@ impl AppCtx {
                 attachment_store.clone(),
                 clock.clone(),
             )
-            .with_im_hub(im_hub.clone()),
+            .with_publisher(im_publisher.clone()),
         );
         let attachments = Arc::new(
             AttachmentService::new(
@@ -453,7 +456,7 @@ impl AppCtx {
                 readers.clone(),
                 clock.clone(),
             )
-            .with_im_hub(im_hub.clone())
+            .with_publisher(im_publisher.clone())
             .with_presence_hub(presence_hub.clone()),
         );
         // Phase 41.5 D-14: stale message drafts are cleaned in the background.
@@ -616,7 +619,7 @@ impl AppCtx {
             .with_admin_logins(config.ad.admin_logins.clone())
             // Phase 44 D-12: блокировка/удаление пользователя отзывает его входы Link.
             .with_link(link.clone())
-            .with_im_hub(im_hub.clone()),
+            .with_publisher(im_publisher.clone()),
         );
         // Системный пользователь «Администратор» (quick 261117-w2q): от его
         // имени действует десктоп без входа. Идемпотентно; ошибку не глотаем.
@@ -660,7 +663,7 @@ impl AppCtx {
             )
             // Phase 44 D-12: отклонение принятой регистрации отзывает входы Link.
             .with_link(link.clone())
-            .with_im_hub(im_hub.clone()),
+            .with_publisher(im_publisher.clone()),
         );
 
         // Spawn poll task with child CancellationToken (D-Arch-01, D-Poll-01).

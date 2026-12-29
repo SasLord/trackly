@@ -1779,6 +1779,8 @@ pub struct EditOutcome {
     pub row: super::im_sqlite::ImMessageRow,
     /// `false` - тело и вложения не изменились, `rev` не бампался.
     pub changed: bool,
+    /// Набор файлов сообщения стал другим.
+    pub files_changed: bool,
 }
 
 /// MOP-01, D-01/D-02/D-07: правка своего текстового сообщения.
@@ -1841,6 +1843,7 @@ pub fn edit_message_on(
         return Ok(EditOutcome {
             row,
             changed: false,
+            files_changed: false,
         });
     }
     repo.snapshot_message_revision_on(conn, message_id, now)?;
@@ -1873,7 +1876,11 @@ pub fn edit_message_on(
     let row = repo
         .get_message_on(conn, message_id)?
         .ok_or_else(not_found)?;
-    Ok(EditOutcome { row, changed: true })
+    Ok(EditOutcome {
+        row,
+        changed: true,
+        files_changed: wanted != have,
+    })
 }
 
 /// Итог удаления сообщения.
@@ -2011,6 +2018,8 @@ pub struct PurgeOutcome {
     /// Хеши файлов, на которые не осталось ни одной ссылки: вызывающий удаляет blob
     /// ПОСЛЕ коммита (при ошибке файла строки уже стёрты, остаток уберёт чистка сирот).
     pub hashes_to_remove: Vec<String>,
+    /// У сообщения были файлы (в том числе убранные правкой).
+    pub had_files: bool,
     /// Сигнал членам беседы: исчезновение доходит дельтой по `rev`.
     pub effect: ImEffect,
 }
@@ -2079,6 +2088,7 @@ pub fn purge_message_on(
         params![mid],
     )
     .map_err(map_rusqlite)?;
+    let had_files = !hashes.is_empty();
     let mut hashes_to_remove = Vec::new();
     for h in hashes {
         if SqliteAttachmentRepository.count_by_hash_on(conn, &h, None)? == 0 {
@@ -2087,6 +2097,7 @@ pub fn purge_message_on(
     }
     Ok(PurgeOutcome {
         hashes_to_remove,
+        had_files,
         effect: effect_on(conn, conv)?,
     })
 }

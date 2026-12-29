@@ -33,7 +33,7 @@ use trackly_infra::repos::im_sqlite::{
     HISTORY_PAGE_DEFAULT,
 };
 
-use super::im_hub::{ImHub, ImSignal};
+use super::im_publish::{ImPublisher, StateScope};
 use super::presence_hub::PresenceHub;
 use super::typing_limiter::{Admit, TypingLimiter};
 
@@ -939,8 +939,8 @@ pub struct ImService {
     pub readers: Arc<ReaderPool>,
     clock: Arc<dyn Clock + Send + Sync>,
     repo: Arc<SqliteImRepository>,
-    /// `None` в фикстурах без хаба: публикация тихо пропускается.
-    hub: Option<Arc<ImHub>>,
+    /// В фикстурах без каналов молчит.
+    publisher: ImPublisher,
     /// `None` в фикстурах без хаба присутствия: снимок пуст.
     presence_hub: Option<Arc<PresenceHub>>,
     /// Частота сигналов набора; общая для всех клонов сервиса.
@@ -958,15 +958,16 @@ impl ImService {
             readers,
             clock,
             repo: Arc::new(SqliteImRepository),
-            hub: None,
+            publisher: ImPublisher::default(),
             presence_hub: None,
             typing_limiter: Arc::default(),
         }
     }
 
+    /// Издатель сигналов; без него сервис молчит.
     #[must_use]
-    pub fn with_im_hub(mut self, hub: Arc<ImHub>) -> Self {
-        self.hub = Some(hub);
+    pub fn with_publisher(mut self, publisher: ImPublisher) -> Self {
+        self.publisher = publisher;
         self
     }
 
@@ -1024,7 +1025,7 @@ impl ImService {
             return Ok(());
         }
         let readers = self.readers.clone();
-        let hub = self.hub.clone();
+        let publisher = self.publisher.clone();
         tokio::task::spawn_blocking(move || {
             let conn = readers.acquire();
             im_ops::require_active_caller_on(&conn, user_id)?;
@@ -1039,22 +1040,21 @@ impl ImService {
             if admitted != Admit::Publish || !access.can_write {
                 return Ok(());
             }
-            let Some(hub) = hub else {
-                return Ok(());
-            };
             let user_name = SqliteImRepository
                 .user_name_on(&conn, user_id)?
                 .ok_or(AppError::Unauthorized)?;
+            // Адресаты заявки раньше получателей: если заявку удалят между чтениями,
+            // получателей уже не будет и сигнал не уйдёт в `ImHub`.
+            let request = im_ops::request_audience_on(&conn, conversation_id)?;
             let mut recipients = im_access::recipients_on(&conn, conversation_id)?;
             recipients.retain(|id| *id != user_id);
-            hub.publish(
+            publisher.typing(
+                conversation_id,
+                user_id,
+                user_name,
+                state,
                 &recipients,
-                ImSignal::Typing {
-                    conversation_id,
-                    user_id,
-                    user_name,
-                    state,
-                },
+                request.as_ref(),
             );
             Ok(())
         })
@@ -1104,6 +1104,7 @@ impl ImService {
         let pre_body = valid.plain_text;
         let mentions = valid.mentions;
         let attachment_ids = valid.attachment_ids;
+        let has_files = !attachment_ids.is_empty();
         let reply_to_id = req.reply_to_id;
         let caller_is_admin = caller.role == Role::Admin;
         let client_id = client_msg_id.to_string();
@@ -1236,18 +1237,19 @@ impl ImService {
             }),
             Written::Sent(_, effect, had_draft) => {
                 // D-04: только после коммита, вне замыкания писателя; при replay — нет.
-                if let Some(hub) = &self.hub {
-                    if had_draft {
-                        hub.publish(
-                            &[user_id],
-                            ImSignal::StateChanged {
-                                conversation_id: Some(conversation_id),
-                                scope: "draft".to_string(),
-                            },
-                        );
-                    }
+                if had_draft {
+                    self.publisher.state(
+                        StateScope::Draft,
+                        Some(conversation_id),
+                        Some(user_id),
+                        &[user_id],
+                        effect.request.as_ref(),
+                    );
                 }
-                self.publish_effect(&effect);
+                self.publisher.changed(&effect, Some(user_id));
+                if has_files {
+                    self.publisher.attachments_changed(effect.request.as_ref());
+                }
                 Ok(ImSendOutcomeDto {
                     message: dto?,
                     replay: false,
@@ -1368,7 +1370,10 @@ impl ImService {
             .map_err(internal)?
         };
         if outcome.changed {
-            self.publish_effect(&effect);
+            self.publisher.changed(&effect, Some(user_id));
+            if outcome.files_changed {
+                self.publisher.attachments_changed(effect.request.as_ref());
+            }
         }
         dto
     }
@@ -1430,7 +1435,7 @@ impl ImService {
             .map_err(internal)?
         };
         if outcome.changed {
-            self.publish_effect(&effect);
+            self.publisher.changed(&effect, Some(user_id));
         }
         dto
     }
@@ -1507,14 +1512,14 @@ impl ImService {
             .map_err(internal)?
         };
         if outcome.changed {
-            self.publish_effect(&effect);
-            if let (Some(owner), Some(hub)) = (reaction_owner, &self.hub) {
-                hub.publish(
+            self.publisher.changed(&effect, Some(user_id));
+            if let Some(owner) = reaction_owner {
+                self.publisher.state(
+                    StateScope::Reaction,
+                    Some(conversation_id),
+                    Some(owner),
                     &[owner],
-                    ImSignal::StateChanged {
-                        conversation_id: Some(conversation_id),
-                        scope: "reaction".to_string(),
-                    },
+                    effect.request.as_ref(),
                 );
             }
         }
@@ -1576,7 +1581,7 @@ impl ImService {
         }
         let conversation_id = req.conversation_id;
         let ids = req.message_ids.clone();
-        let erased = self
+        let (erased, request) = self
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
@@ -1589,20 +1594,19 @@ impl ImService {
                     conversation_id,
                 )?;
                 let n = im_ops::reactions_seen_on(&tx, user_id, conversation_id, &ids)?;
+                let request = im_ops::request_audience_on(&tx, conversation_id)?;
                 tx.commit().map_err(map_rusqlite)?;
-                Ok(n)
+                Ok((n, request))
             })
             .await?;
         if erased > 0 {
-            if let Some(hub) = &self.hub {
-                hub.publish(
-                    &[user_id],
-                    ImSignal::StateChanged {
-                        conversation_id: Some(conversation_id),
-                        scope: "reaction".to_string(),
-                    },
-                );
-            }
+            self.publisher.state(
+                StateScope::Reaction,
+                Some(conversation_id),
+                Some(user_id),
+                &[user_id],
+                request.as_ref(),
+            );
         }
         Ok(())
     }
@@ -1619,7 +1623,7 @@ impl ImService {
             return Err(AppError::Forbidden);
         };
         let conversation_id = req.conversation_id;
-        let erased = self
+        let (erased, request) = self
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
@@ -1632,20 +1636,19 @@ impl ImService {
                     conversation_id,
                 )?;
                 let n = im_ops::mentions_seen_on(&tx, user_id, conversation_id)?;
+                let request = im_ops::request_audience_on(&tx, conversation_id)?;
                 tx.commit().map_err(map_rusqlite)?;
-                Ok(n)
+                Ok((n, request))
             })
             .await?;
         if erased > 0 {
-            if let Some(hub) = &self.hub {
-                hub.publish(
-                    &[user_id],
-                    ImSignal::StateChanged {
-                        conversation_id: Some(conversation_id),
-                        scope: "read".to_string(),
-                    },
-                );
-            }
+            self.publisher.state(
+                StateScope::Read,
+                Some(conversation_id),
+                Some(user_id),
+                &[user_id],
+                request.as_ref(),
+            );
         }
         Ok(())
     }
@@ -1706,7 +1709,7 @@ impl ImService {
         let conversation_id = req.conversation_id;
         let message_id = req.message_id;
         let now = self.clock.unix_seconds();
-        let changed = self
+        let (changed, request) = self
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
@@ -1725,20 +1728,19 @@ impl ImService {
                     message_id,
                     now,
                 )?;
+                let request = im_ops::request_audience_on(&tx, conversation_id)?;
                 tx.commit().map_err(map_rusqlite)?;
-                Ok(changed)
+                Ok((changed, request))
             })
             .await?;
         if changed {
-            if let Some(hub) = &self.hub {
-                hub.publish(
-                    &[user_id],
-                    ImSignal::StateChanged {
-                        conversation_id: Some(conversation_id),
-                        scope: "mention_notice".to_string(),
-                    },
-                );
-            }
+            self.publisher.state(
+                StateScope::MentionNotice,
+                Some(conversation_id),
+                Some(user_id),
+                &[user_id],
+                request.as_ref(),
+            );
         }
         Ok(())
     }
@@ -1800,7 +1802,7 @@ impl ImService {
             })
             .await?;
         if changed {
-            self.publish_effect(&effect);
+            self.publisher.changed(&effect, Some(user_id));
         }
         Ok(pinned)
     }
@@ -1952,7 +1954,7 @@ impl ImService {
             match r {
                 Ok((_, replay, effect)) => {
                     if !replay {
-                        self.publish_effect(&effect);
+                        self.publisher.changed(&effect, Some(user_id));
                     }
                     results.push(ImForwardResultDto {
                         conversation_id: target,
@@ -1972,20 +1974,6 @@ impl ImService {
             }
         }
         Ok(ImForwardResponseDto { results })
-    }
-
-    /// Единственное место публикации сигналов мутаторов состава: вызывать только
-    /// ПОСЛЕ коммита писателя и вне его замыкания.
-    fn publish_effect(&self, e: &ImEffect) {
-        if let Some(hub) = &self.hub {
-            hub.publish(
-                &e.recipients,
-                ImSignal::Changed {
-                    conversation_id: e.conversation_id,
-                    rev: e.rev,
-                },
-            );
-        }
     }
 
     /// Поиск людей: все активные пользователи любой роли, кроме системного,
@@ -2147,7 +2135,7 @@ impl ImService {
                 Ok((dto, effect))
             })
             .await?;
-        self.publish_effect(&effect);
+        self.publisher.changed(&effect, Some(user_id));
         Ok(dto)
     }
 
@@ -2181,7 +2169,7 @@ impl ImService {
             })
             .await?;
         if let Some(e) = &effect {
-            self.publish_effect(e);
+            self.publisher.changed(e, Some(user_id));
         }
         Ok(dto)
     }
@@ -2208,21 +2196,19 @@ impl ImService {
                 Ok((dto, effect))
             })
             .await?;
-        self.publish_effect(&effect);
+        self.publisher.changed(&effect, Some(user_id));
         Ok(dto)
     }
 
     /// Личный список пользователя изменился: сигнал всем его местам, без тела.
     fn publish_own_list(&self, user_id: i64, conversation_id: i64) {
-        if let Some(hub) = &self.hub {
-            hub.publish(
-                &[user_id],
-                ImSignal::StateChanged {
-                    conversation_id: Some(conversation_id),
-                    scope: "list".to_string(),
-                },
-            );
-        }
+        self.publisher.state(
+            StateScope::List,
+            Some(conversation_id),
+            None,
+            &[user_id],
+            None,
+        );
     }
 
     /// Возврат в комнату «для всех» после выхода (55.1, D-05, D-17).
@@ -2261,7 +2247,7 @@ impl ImService {
             })
             .await?;
         if let Some(effect) = others {
-            self.publish_effect(&effect);
+            self.publisher.changed(&effect, Some(user_id));
             self.publish_own_list(user_id, conversation_id);
         }
         Ok(dto)
@@ -2297,7 +2283,7 @@ impl ImService {
                 Ok((dto, effect, dropped))
             })
             .await?;
-        self.publish_effect(&effect);
+        self.publisher.changed(&effect, Some(user_id));
         // Комната у них в кэше: сигнал списка, как у вышедшего (`publish_own_list`).
         for id in dropped {
             self.publish_own_list(id, conversation_id);
@@ -2326,7 +2312,7 @@ impl ImService {
                 Ok((dto, effect))
             })
             .await?;
-        self.publish_effect(&effect);
+        self.publisher.changed(&effect, Some(user_id));
         // Вышедшего из комнаты «для всех» среди получателей уже нет, а остальные его
         // устройства обязаны убрать строку (D-05).
         if dto.kind == ConversationKind::Everyone.as_str() {
@@ -2358,7 +2344,7 @@ impl ImService {
                 Ok((dto, effect))
             })
             .await?;
-        self.publish_effect(&effect);
+        self.publisher.changed(&effect, Some(user_id));
         Ok(dto)
     }
 
@@ -2828,15 +2814,8 @@ impl ImService {
                 Ok(prefs_dto(row))
             })
             .await?;
-        if let Some(hub) = &self.hub {
-            hub.publish(
-                &[user_id],
-                ImSignal::StateChanged {
-                    conversation_id: None,
-                    scope: "prefs".to_string(),
-                },
-            );
-        }
+        self.publisher
+            .state(StateScope::Prefs, None, None, &[user_id], None);
         Ok(out)
     }
 
@@ -2851,7 +2830,8 @@ impl ImService {
         let Some(user_id) = caller.user_id else {
             return Err(AppError::Forbidden);
         };
-        self.writer
+        let request = self
+            .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
                 im_ops::require_active_caller_on(&tx, user_id)?;
@@ -2863,19 +2843,18 @@ impl ImService {
                     conversation_id,
                 )?;
                 im_ops::mute_set_on(&tx, user_id, conversation_id, muted)?;
+                let request = im_ops::request_audience_on(&tx, conversation_id)?;
                 tx.commit().map_err(map_rusqlite)?;
-                Ok(())
+                Ok(request)
             })
             .await?;
-        if let Some(hub) = &self.hub {
-            hub.publish(
-                &[user_id],
-                ImSignal::StateChanged {
-                    conversation_id: Some(conversation_id),
-                    scope: "mute".to_string(),
-                },
-            );
-        }
+        self.publisher.state(
+            StateScope::Mute,
+            Some(conversation_id),
+            Some(user_id),
+            &[user_id],
+            request.as_ref(),
+        );
         Ok(())
     }
 
@@ -2926,15 +2905,13 @@ impl ImService {
             })
             .await?;
         if marked {
-            if let Some(hub) = &self.hub {
-                hub.publish(
-                    &[user_id],
-                    ImSignal::StateChanged {
-                        conversation_id: Some(conversation_id),
-                        scope: "list".to_string(),
-                    },
-                );
-            }
+            self.publisher.state(
+                StateScope::List,
+                Some(conversation_id),
+                None,
+                &[user_id],
+                None,
+            );
         }
         Ok(())
     }
@@ -2975,7 +2952,7 @@ impl ImService {
         let conversation_id = req.conversation_id;
         let body = store_body;
         let now = self.clock.unix_seconds();
-        let updated = self
+        let (updated, request) = self
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
@@ -3007,19 +2984,18 @@ impl ImService {
                     )
                     .map_err(map_rusqlite)?
                 };
+                let request = im_ops::request_audience_on(&tx, conversation_id)?;
                 tx.commit().map_err(map_rusqlite)?;
-                Ok(updated)
+                Ok((updated, request))
             })
             .await?;
-        if let Some(hub) = &self.hub {
-            hub.publish(
-                &[user_id],
-                ImSignal::StateChanged {
-                    conversation_id: Some(conversation_id),
-                    scope: "draft".to_string(),
-                },
-            );
-        }
+        self.publisher.state(
+            StateScope::Draft,
+            Some(conversation_id),
+            Some(user_id),
+            &[user_id],
+            request.as_ref(),
+        );
         Ok(ImDraftPutResponseDto {
             updated_at_utc: updated,
         })
@@ -3057,7 +3033,8 @@ impl ImService {
 
     /// Отметка прочтения (Phase 48 D-07): курсор монотонен и не выходит за `last_seq`.
     /// Сигнал `im_state_changed` — только при реальном продвижении, после коммита:
-    /// себе (все места) и, в диалоге, собеседнику (для ✓✓).
+    /// себе (все места) и, в диалоге, собеседнику (для ✓✓). В заявке - один сигнал без
+    /// владельца всем с доступом: ✓✓ меняется у авторов сообщений (D-08 ф.56).
     pub async fn mark_read(
         &self,
         caller: &Identity,
@@ -3071,7 +3048,7 @@ impl ImService {
             return Err(validation("upToSeq", "должен быть положительным"));
         }
         let now = self.clock.unix_seconds();
-        let (dto, advanced, recipients) = self
+        let (dto, advanced, recipients, request) = self
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
@@ -3092,20 +3069,19 @@ impl ImService {
                     recipients.push(peer.0);
                 }
                 let dto = conversation_dto_on(&tx, user_id, conversation_id)?;
+                let request = im_ops::request_audience_on(&tx, conversation_id)?;
                 tx.commit().map_err(map_rusqlite)?;
-                Ok((dto, advanced, recipients))
+                Ok((dto, advanced, recipients, request))
             })
             .await?;
         if advanced {
-            if let Some(hub) = &self.hub {
-                hub.publish(
-                    &recipients,
-                    ImSignal::StateChanged {
-                        conversation_id: Some(conversation_id),
-                        scope: "read".to_string(),
-                    },
-                );
-            }
+            self.publisher.state(
+                StateScope::Read,
+                Some(conversation_id),
+                None,
+                &recipients,
+                request.as_ref(),
+            );
         }
         Ok(dto)
     }

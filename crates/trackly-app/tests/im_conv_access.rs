@@ -7,8 +7,9 @@ use serde_json::{json, Value};
 use tokio::sync::broadcast::Receiver;
 
 use trackly_app::context::AppCtx;
+use trackly_app::dto::printer::{RequestChatScope, WsEvent};
 use trackly_app::services::im_hub::ImSignal;
-use trackly_core::auth::Role;
+use trackly_core::auth::{Identity, Role};
 use trackly_infra::error_conversions::map_rusqlite;
 
 mod chat_support;
@@ -17,7 +18,7 @@ use chat_support::{add_participant, seed_request};
 use im_support::http::post;
 use im_support::{
     build_ctx, cookie, count_messages, create_announcement_conversation,
-    create_request_conversation, drain, seed_room, seed_user,
+    create_request_conversation, drain, ident, seed_room, seed_user,
 };
 
 struct World {
@@ -303,32 +304,63 @@ async fn outsider_sync_and_forward_target_reveal_nothing() {
     assert_eq!(foreign, missing);
 }
 
+/// Слушатель сигналов заявки (Фаза 56): `WsEvent`, видимые этому пользователю. Канал
+/// `ImHub` для заявки обязан молчать, это проверяет каждый [`Ear::heard`].
+struct Ear {
+    who: Identity,
+    hub: Receiver<ImSignal>,
+    ws: Receiver<WsEvent>,
+}
+
+impl Ear {
+    fn new(ctx: &AppCtx, id: i64, role: Role) -> Self {
+        Self {
+            who: ident(id, role),
+            hub: ctx.im_hub.subscribe(id),
+            ws: ctx.ws_broadcast.subscribe(),
+        }
+    }
+
+    fn heard(&mut self) -> Vec<WsEvent> {
+        assert_eq!(drain(&mut self.hub), vec![], "заявка сигналит в ImHub");
+        std::iter::from_fn(|| self.ws.try_recv().ok())
+            .filter(|e| e.is_visible_to(&self.who))
+            .collect()
+    }
+}
+
 struct Ears {
-    manager: Receiver<ImSignal>,
-    author: Receiver<ImSignal>,
-    participant: Receiver<ImSignal>,
-    outsider: Receiver<ImSignal>,
+    manager: Ear,
+    author: Ear,
+    participant: Ear,
+    outsider: Ear,
 }
 
 fn listen(w: &World) -> Ears {
     Ears {
-        manager: w.ctx.im_hub.subscribe(w.manager),
-        author: w.ctx.im_hub.subscribe(w.author),
-        participant: w.ctx.im_hub.subscribe(w.participant),
-        outsider: w.ctx.im_hub.subscribe(w.outsider),
+        manager: Ear::new(&w.ctx, w.manager, Role::Manager),
+        author: Ear::new(&w.ctx, w.author, Role::Employee),
+        participant: Ear::new(&w.ctx, w.participant, Role::Employee),
+        outsider: Ear::new(&w.ctx, w.outsider, Role::Employee),
     }
 }
 
-fn changed(signals: &[ImSignal], conv: i64) -> bool {
-    signals
-        .iter()
-        .any(|s| matches!(s, ImSignal::Changed { conversation_id, .. } if *conversation_id == conv))
+fn changed(events: &[WsEvent], conv: i64) -> bool {
+    events.iter().any(
+        |e| matches!(e, WsEvent::RequestChatChanged { conversation_id, .. } if *conversation_id == conv),
+    )
 }
 
-fn reaction_scope(signals: &[ImSignal]) -> bool {
-    signals
-        .iter()
-        .any(|s| matches!(s, ImSignal::StateChanged { scope, .. } if scope == "reaction"))
+fn reaction_scope(events: &[WsEvent]) -> bool {
+    events.iter().any(|e| {
+        matches!(
+            e,
+            WsEvent::RequestChatState {
+                scope: RequestChatScope::Reaction,
+                ..
+            }
+        )
+    })
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -337,13 +369,10 @@ async fn author_without_membership_reads_and_writes() {
     stray_member(&w.ctx, w.conv, w.outsider).await;
     let mut ears = listen(&w);
     let mid = sent_id(&w, &w.ck_author, "a-000001").await;
-    assert!(changed(&drain(&mut ears.author), w.conv));
-    assert!(changed(&drain(&mut ears.manager), w.conv));
-    assert!(changed(&drain(&mut ears.participant), w.conv));
-    assert!(
-        drain(&mut ears.outsider).is_empty(),
-        "постороннему ни одного"
-    );
+    assert!(changed(&ears.author.heard(), w.conv));
+    assert!(changed(&ears.manager.heard(), w.conv));
+    assert!(changed(&ears.participant.heard(), w.conv));
+    assert!(ears.outsider.heard().is_empty(), "постороннему ни одного");
 
     let (st, r) = history(&w, &w.ck_author, w.conv).await;
     assert_eq!(st, StatusCode::OK, "{r}");
@@ -362,10 +391,7 @@ async fn author_without_membership_reads_and_writes() {
     assert_eq!(st, StatusCode::OK, "{r}");
     let (st, r) = delete(&w, &w.ck_author, w.conv, mid).await;
     assert_eq!(st, StatusCode::OK, "{r}");
-    assert!(
-        drain(&mut ears.outsider).is_empty(),
-        "постороннему ни одного"
-    );
+    assert!(ears.outsider.heard().is_empty(), "постороннему ни одного");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -385,16 +411,13 @@ async fn removed_participant_loses_access_and_signals() {
 
     let (st, r) = react(&w, &w.ck_manager, w.conv, mine).await;
     assert_eq!(st, StatusCode::OK, "{r}");
-    let got = drain(&mut ears.participant);
+    let got = ears.participant.heard();
     assert!(got.is_empty(), "снятому ни одного сигнала: {got:?}");
-    assert!(changed(&drain(&mut ears.author), w.conv));
+    assert!(changed(&ears.author.heard(), w.conv));
 
     let (st, r) = react(&w, &w.ck_manager, w.conv, authors).await;
     assert_eq!(st, StatusCode::OK, "{r}");
-    assert!(
-        reaction_scope(&drain(&mut ears.author)),
-        "владельцу - reaction"
-    );
+    assert!(reaction_scope(&ears.author.heard()), "владельцу - reaction");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

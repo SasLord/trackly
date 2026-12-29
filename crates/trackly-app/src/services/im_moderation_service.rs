@@ -25,13 +25,13 @@ use trackly_infra::repos::im_access::{moderated_conversation_on, recipients_on};
 use trackly_infra::repos::im_moderation_sqlite::{
     actions_of_group, ModLogFilter, ModLogRow, NewModLogEntry, SqliteImModerationRepository,
 };
-use trackly_infra::repos::im_ops::{self, ImEffect};
+use trackly_infra::repos::im_ops;
 use trackly_infra::repos::im_sqlite::{
     ForeignMessageRow, HistoryPointer, ModConversationRow, SqliteImRepository,
 };
 
 use super::attachment_store::AttachmentStore;
-use super::im_hub::{ImHub, ImSignal};
+use super::im_publish::{ImPublisher, StateScope};
 use crate::dto::chat_moderation::{
     ChatModMessageDto, DeletedListRequestDto, DeletedListResponseDto, DeletedRowDto,
     DeletedShowResponseDto, FileDownloadLogRequestDto, MessageRefDto, ModActionResponseDto,
@@ -528,8 +528,9 @@ pub struct ImModerationService {
     pub clock: Arc<dyn Clock + Send + Sync>,
     pub registry: Arc<ModerationRegistry>,
     repo: SqliteImModerationRepository,
-    /// Хаб сигналов мессенджера; `None` в фикстурах без хаба: публикация пропускается.
-    hub: Option<Arc<ImHub>>,
+    /// Издатель сигналов; в фикстурах без каналов молчит. Действующее лицо модерации в
+    /// сигнал не кладётся: участникам незачем знать, кто именно вмешался.
+    publisher: ImPublisher,
 }
 
 impl ImModerationService {
@@ -586,29 +587,15 @@ impl ImModerationService {
             clock,
             registry: Arc::new(registry),
             repo: SqliteImModerationRepository,
-            hub: None,
+            publisher: ImPublisher::default(),
         }
     }
 
-    /// Подключает хаб сигналов: исчезновение сообщения доходит до онлайн-участников.
+    /// Издатель сигналов; без него сервис молчит.
     #[must_use]
-    pub fn with_im_hub(mut self, hub: Arc<ImHub>) -> Self {
-        self.hub = Some(hub);
+    pub fn with_publisher(mut self, publisher: ImPublisher) -> Self {
+        self.publisher = publisher;
         self
-    }
-
-    /// Единственное место публикации сигналов модерации: только ПОСЛЕ коммита писателя
-    /// и вне его замыкания.
-    fn publish_effect(&self, e: &ImEffect) {
-        if let Some(hub) = &self.hub {
-            hub.publish(
-                &e.recipients,
-                ImSignal::Changed {
-                    conversation_id: e.conversation_id,
-                    rev: e.rev,
-                },
-            );
-        }
     }
 
     /// Проверка режима по часам сервиса (для обработчиков без собственной транзакции).
@@ -935,7 +922,11 @@ impl ImModerationService {
                 Ok(outcome)
             })
             .await?;
-        self.publish_effect(&outcome.effect);
+        self.publisher.changed(&outcome.effect, None);
+        if outcome.had_files {
+            self.publisher
+                .attachments_changed(outcome.effect.request.as_ref());
+        }
         // Файлы - после коммита; ошибка файла оставляет сироту для чистки, не строку.
         for h in &outcome.hashes_to_remove {
             if let Err(e) = self.store.remove_blob(h) {
@@ -992,7 +983,7 @@ impl ImModerationService {
                 Ok(effect)
             })
             .await?;
-        self.publish_effect(&effect);
+        self.publisher.changed(&effect, None);
         Ok(ModActionResponseDto { changed: true })
     }
 
@@ -1318,7 +1309,7 @@ impl ImModerationService {
                 Ok(effect)
             })
             .await?;
-        self.publish_effect(&effect);
+        self.publisher.changed(&effect, None);
         Ok(ModActionResponseDto { changed: true })
     }
 
@@ -1359,7 +1350,7 @@ impl ImModerationService {
                 Ok(effect)
             })
             .await?;
-        self.publish_effect(&effect);
+        self.publisher.changed(&effect, None);
         Ok(ModActionResponseDto { changed: true })
     }
 
@@ -1403,17 +1394,10 @@ impl ImModerationService {
                 Ok((effect, dropped))
             })
             .await?;
-        self.publish_effect(&effect);
+        self.publisher.changed(&effect, None);
         // Комната у них в кэше: сигнал списка, как у вышедшего из комнаты.
-        if let Some(hub) = &self.hub {
-            hub.publish(
-                &dropped,
-                ImSignal::StateChanged {
-                    conversation_id: Some(conv),
-                    scope: "list".to_string(),
-                },
-            );
-        }
+        self.publisher
+            .state(StateScope::List, Some(conv), None, &dropped, None);
         Ok(ModActionResponseDto { changed: true })
     }
 
@@ -1456,7 +1440,7 @@ impl ImModerationService {
                 Ok(effect)
             })
             .await?;
-        self.publish_effect(&effect);
+        self.publisher.changed(&effect, None);
         Ok(ModActionResponseDto { changed: true })
     }
 

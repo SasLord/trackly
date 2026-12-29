@@ -276,6 +276,8 @@ async fn left_members_of_everyone_and_ordinary_room_get_nothing() {
 }
 
 /// Читающий: менеджер видит переписку заявки, сам в ней не участвует и не писал.
+/// Кадр заявки - `request_chat_typing` (Фаза 56): он идёт не через `ImHub`, поэтому и
+/// контроль для постороннего - набор в его собственной заявке, в том же канале.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn reader_of_request_chat_gets_frames() {
     bounded(async {
@@ -283,14 +285,25 @@ async fn reader_of_request_chat_gets_frames() {
         let manager = person(&w.ctx, "ty_m", "Орлов О.О.", Role::Manager).await;
         let request = seed_request(&w.ctx, w.a.id, "repair", "open").await;
         let conv = create_request_conversation(&w.ctx, request, w.a.id).await;
-        let room = control_room(&w, &[manager.id, w.c.id]).await;
+        let own = seed_request(&w.ctx, w.c.id, "repair", "open").await;
+        let own_conv = create_request_conversation(&w.ctx, own, w.c.id).await;
         let mut m = connect(w.addr, &manager.ck).await;
         let mut c = connect(w.addr, &w.c.ck).await;
 
         assert_eq!(typing(&w, &w.a, conv, "typing").await, StatusCode::OK);
-        control(&w, room, "ty-0001").await;
-        expect_typing(&mut m, conv, w.a.id, "typing", "менеджер").await;
-        assert_only_control(&mut c, room, "посторонний").await;
+        assert_eq!(
+            typing(&w, &manager, own_conv, "sticker").await,
+            StatusCode::OK
+        );
+        let v = frame(&mut m, "менеджер").await;
+        assert_eq!(v["type"], "request_chat_typing", "{v}");
+        assert_eq!(v["requestId"], request, "{v}");
+        assert_eq!(v["conversationId"], conv, "{v}");
+        assert_eq!(v["userId"], w.a.id, "{v}");
+        assert_eq!(v["state"], "typing", "{v}");
+        let v = frame(&mut c, "посторонний").await;
+        assert_eq!(v["type"], "request_chat_typing", "{v}");
+        assert_eq!(v["requestId"], own, "чужой набор дошёл: {v}");
         w.ctx.shutdown.cancel();
     })
     .await;
