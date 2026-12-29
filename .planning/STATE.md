@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-29T03:55:44.000Z"
-last_activity: 2026-12-29 -- готов план 56-06
+last_updated: "2026-12-29T04:15:37.000Z"
+last_activity: 2026-12-29 -- готов план 56-04
 progress:
   total_phases: 15
   completed_phases: 7
   total_plans: 129
-  completed_plans: 94
+  completed_plans: 95
   percent: 47
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 56 (чат заявок на модели чата) — EXECUTING
-Plan: 5 of 40
+Plan: 6 of 40
 Status: Executing Phase 56
-Last activity: 2026-12-29 -- готов план 56-06
+Last activity: 2026-12-29 -- готов план 56-04
 Progress: [█████░░░░░] 47% (веха v1.6: 7 из 15 фаз)
+
+### 56-04 decisions (2026-12-29)
+
+- Готовы 6 планов из 40 (01, 02, 03, 04, 06, 19); следующий 05. `run_on` сам сверяет базу до и после (`request_chat_verify`, INV-1..INV-8) перед признаком переноса.
+- Ошибка сверки содержит только код, число и id: план 30 может писать её в журнал как есть.
+- 20 000 сообщений и 2 000 заявок переносятся за 1,98 с (`--release`, машина разработки).
 
 ### 56-06 decisions (2026-12-29)
 
