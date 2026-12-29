@@ -33,6 +33,8 @@ mod request_chat_desktop;
 mod request_chat_drafts;
 #[path = "../request_chat_files.rs"]
 mod request_chat_files;
+#[path = "../request_chat_media.rs"]
+mod request_chat_media;
 #[path = "../request_chat_open.rs"]
 mod request_chat_open;
 #[path = "../request_chat_ops.rs"]
