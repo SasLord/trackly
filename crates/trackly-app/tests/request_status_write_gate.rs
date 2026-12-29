@@ -349,7 +349,7 @@ fn mutant_new_write_in_a_service_is_red() {
         r#""DELETE FROM requests WHERE id = 1""#,
     ] {
         assert_new_fn_red(REPAIR_SERVICE, sql);
-        assert_new_fn_red("trackly-app/src/services/chat_service.rs", sql);
+        assert_new_fn_red("trackly-app/src/services/request_chat_service.rs", sql);
     }
 }
 

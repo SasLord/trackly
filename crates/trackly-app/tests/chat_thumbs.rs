@@ -1,5 +1,6 @@
-//! Thumbnail of a chat-message attachment on all server read paths (Phase 41.5
-//! Plan 21, UAT gap 4): service, HTTP via `build_router`, `trackly-att` URI.
+//! Thumbnail of a request chat attachment on all server read paths (Phase 41.5
+//! Plan 21, UAT gap 4; on the `im_*` model since Phase 56): service, HTTP via
+//! `build_router`, `trackly-att` URI.
 //! Names are fictional.
 
 use axum::body::Body;
@@ -11,7 +12,7 @@ use tower_sessions::SessionStore;
 
 use trackly_app::attachments_protocol::{build_response, parse_uri};
 use trackly_app::context::AppCtx;
-use trackly_app::dto::chat::ChatItemDto;
+use trackly_app::dto::im::{ImHistoryRequestDto, ImSendRequestDto};
 use trackly_app::http::auth::SessionIdentity;
 use trackly_app::http::build_router;
 use trackly_app::server::rusqlite_session_store::RusqliteSessionStore;
@@ -21,7 +22,10 @@ use trackly_core::domain::attachments::ParentKind;
 
 mod attachments_support;
 mod chat_support;
+mod im_support;
+mod request_chat_support;
 use chat_support::{ident, seed_request, seed_user, upload};
+use request_chat_support::request_conv;
 
 async fn cookie(ctx: &AppCtx, user_id: i64, role: Role) -> String {
     let store = RusqliteSessionStore::new(ctx.writer.clone(), ctx.readers.clone());
@@ -88,9 +92,10 @@ async fn message_attachment_thumb_on_every_read_path() {
     let mgr = ident(manager, Role::Manager);
 
     // Photo as a draft, then sent with the message.
+    let conv = request_conv(&ctx, r).await;
     let draft = ParentRef {
-        kind: ParentKind::MessageDraft,
-        id: r,
+        kind: ParentKind::ImDraft,
+        id: conv,
     };
     let att_id = upload(
         &ctx,
@@ -104,26 +109,44 @@ async fn message_attachment_thumb_on_every_read_path() {
     .attachment
     .expect("attachment")
     .id;
-    let out = ctx
-        .chat
-        .send(&who, r, "", &[att_id], None)
-        .await
-        .expect("send");
-    assert!(out.reject_code.is_none(), "{:?}", out.reject_code);
+    let doc = serde_json::json!({ "v": 1, "doc": { "type": "doc", "content": [
+        { "type": "image", "attrs": { "attachmentId": att_id } }
+    ] } });
+    let send = ImSendRequestDto {
+        conversation_id: conv,
+        client_msg_id: "th-0001".into(),
+        text: None,
+        doc: Some(doc.to_string()),
+        reply_to_id: None,
+    };
+    let out = ctx.im.send_request(&who, &send).await.expect("send");
+    assert!(!out.replay);
 
     // Path 1: service.
-    let feed = ctx.chat.feed(&who, r).await.unwrap();
+    let page = ImHistoryRequestDto {
+        conversation_id: conv,
+        before_seq: None,
+        after_seq: None,
+        around_seq: None,
+        limit: None,
+    };
+    let feed = ctx.im.history(&who, &page).await.unwrap();
     let att = feed
-        .items
+        .messages
         .iter()
-        .find_map(|i| match i {
-            ChatItemDto::Message(m) => m.attachments.iter().find(|a| a.id == att_id),
-            _ => None,
-        })
+        .flat_map(|m| &m.attachments)
+        .find(|a| a.id == att_id)
         .expect("attachment in feed");
+    assert!(att.has_thumb, "has_thumb");
+    assert_eq!(att.mime, "image/png");
+    let request = ParentRef {
+        kind: ParentKind::Request,
+        id: r,
+    };
+    let list = ctx.attachments.list(request, &who).await.unwrap();
+    let att = list.items.iter().find(|a| a.id == att_id).expect("in list");
     assert!(att.has_thumbnail, "has_thumbnail");
     assert!(!att.missing, "missing");
-    assert_eq!(att.mime, "image/png");
     for caller in [&who, &mgr] {
         let o = ctx
             .attachments
@@ -147,7 +170,7 @@ async fn message_attachment_thumb_on_every_read_path() {
     }
     let sc = cookie(&ctx, stranger, Role::Employee).await;
     let (st, _, _) = get(&ctx, &uri, Some(&sc)).await;
-    assert_eq!(st, StatusCode::FORBIDDEN, "stranger");
+    assert_eq!(st, StatusCode::NOT_FOUND, "stranger");
     let (st, _, _) = get(&ctx, &uri, None).await;
     assert_eq!(st, StatusCode::UNAUTHORIZED, "no cookie");
 

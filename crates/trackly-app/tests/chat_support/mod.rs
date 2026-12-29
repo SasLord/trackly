@@ -8,7 +8,6 @@ use trackly_app::services::attachment_service::{ParentRef, StageError};
 use trackly_core::auth::{Identity, Role};
 use trackly_core::error::AppError;
 use trackly_infra::error_conversions::map_rusqlite;
-use trackly_infra::repos::chat_sqlite::{ChatMessageNew, SqliteChatRepository};
 
 pub fn ident(id: i64, role: Role) -> Identity {
     Identity {
@@ -117,7 +116,7 @@ pub async fn audit(
         .expect("audit")
 }
 
-/// Inserts a chat message through the repository; returns its id.
+/// Строка старой переписки в `chat_messages` (данные до переноса, Фаза 56); возвращает id.
 pub async fn message(
     ctx: &AppCtx,
     request_id: i64,
@@ -129,16 +128,13 @@ pub async fn message(
     let body = body.to_string();
     ctx.writer
         .execute(move |conn| {
-            SqliteChatRepository.insert_message_on(
-                conn,
-                &ChatMessageNew {
-                    request_id,
-                    author_user_id: author,
-                    body: &body,
-                    created_at_utc: at,
-                    moved_from_request_id: moved_from,
-                },
+            conn.execute(
+                "INSERT INTO chat_messages (request_id, author_user_id, body, created_at_utc, \
+                 moved_from_request_id) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![request_id, author, body, at, moved_from],
             )
+            .map_err(map_rusqlite)?;
+            Ok(conn.last_insert_rowid())
         })
         .await
         .expect("message")

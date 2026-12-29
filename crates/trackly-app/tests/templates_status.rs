@@ -175,12 +175,6 @@ fn minimal_ctx() -> (AppCtx, TempDir) {
         )),
         ws_broadcast.clone(),
     ));
-    let chat = Arc::new(trackly_app::services::ChatService::new(
-        writer.clone(),
-        readers.clone(),
-        clock.clone(),
-        attachments.clone(),
-    ));
     let repairs = Arc::new(trackly_app::services::RepairService::new(
         writer.clone(),
         readers.clone(),
@@ -242,7 +236,6 @@ fn minimal_ctx() -> (AppCtx, TempDir) {
         number_templates,
         attachments,
         avatars,
-        chat,
         im_hub: std::sync::Arc::new(trackly_app::services::im_hub::ImHub::new()),
         presence_hub: std::sync::Arc::new(trackly_app::services::presence_hub::PresenceHub::new()),
         link_hub,

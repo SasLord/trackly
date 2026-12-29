@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use rusqlite::{params, Transaction};
+use rusqlite::{params, Connection, Transaction};
 use trackly_core::error::AppError;
 
 use super::im_ops::{effect_at_on, ImEffect};
@@ -148,6 +148,22 @@ pub fn merge_request_conversations_on(
         target: effect_at_on(tx, target, last)?,
         moved_files: moved_files as usize,
     })
+}
+
+/// Объединение до переноса (D-33): сообщения заявки `from_request` в `chat_messages` уходят
+/// заявке `to_request` со своими id и временем, `moved_from_request_id` хранит источник.
+/// Кроме неё, в `chat_*` пишет только стирание навсегда: `legacy_chat_write_gate`.
+pub fn legacy_move_messages_on(
+    conn: &Connection,
+    from_request: i64,
+    to_request: i64,
+) -> Result<usize, AppError> {
+    conn.execute(
+        "UPDATE chat_messages SET request_id = ?2, moved_from_request_id = ?1 \
+         WHERE request_id = ?1",
+        params![from_request, to_request],
+    )
+    .map_err(map_rusqlite)
 }
 
 fn failed(request_id: i64, code: &str) -> AppError {

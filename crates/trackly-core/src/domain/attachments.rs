@@ -23,8 +23,6 @@ pub enum ParentKind {
     Request,
     Device,
     Cartridge,
-    /// Черновик сообщения чата (41.5): файл до отправки сообщения.
-    MessageDraft,
     /// Файл в черновике сообщения чата (Фаза 49, D-03): родитель — беседа,
     /// файл виден только автору.
     ImDraft,
@@ -81,20 +79,18 @@ impl ParentKind {
             ParentKind::Request => "request",
             ParentKind::Device => "device",
             ParentKind::Cartridge => "cartridge",
-            ParentKind::MessageDraft => "message_draft",
             ParentKind::ImDraft => "im_draft",
             ParentKind::ImMessage => "im_message",
         }
     }
 
-    /// `None` для неизвестного значения (в том числе `message`: родитель файла
-    /// сообщения остаётся заявкой, добавлен только `message_draft`).
+    /// `None` для неизвестного значения, в том числе `message_draft`: такие строки прежнего
+    /// чата заявок живут в базе до её переноса (Фаза 56), и открыть их нельзя.
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "request" => Some(ParentKind::Request),
             "device" => Some(ParentKind::Device),
             "cartridge" => Some(ParentKind::Cartridge),
-            "message_draft" => Some(ParentKind::MessageDraft),
             "im_draft" => Some(ParentKind::ImDraft),
             "im_message" => Some(ParentKind::ImMessage),
             _ => None,
@@ -172,13 +168,12 @@ mod tests {
             ParentKind::Request,
             ParentKind::Device,
             ParentKind::Cartridge,
-            ParentKind::MessageDraft,
             ParentKind::ImDraft,
             ParentKind::ImMessage,
         ] {
             assert_eq!(ParentKind::parse(k.as_str()), Some(k));
         }
-        assert_eq!(ParentKind::MessageDraft.as_str(), "message_draft");
+        assert_eq!(ParentKind::parse("message_draft"), None);
         assert_eq!(ParentKind::parse("message"), None);
         assert_eq!(ParentKind::parse(""), None);
     }
@@ -221,7 +216,6 @@ mod tests {
             ParentKind::Request,
             ParentKind::Device,
             ParentKind::Cartridge,
-            ParentKind::MessageDraft,
             ParentKind::ImMessage,
         ] {
             assert!(!k.accepts_media(), "{k:?}");

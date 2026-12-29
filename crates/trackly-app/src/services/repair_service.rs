@@ -27,10 +27,11 @@ use trackly_infra::db::{pools::ReaderPool, writer_worker::WriterHandle};
 use trackly_infra::error_conversions::map_rusqlite;
 use trackly_infra::repos::attachments_sqlite::{AttachmentNew, SqliteAttachmentRepository};
 use trackly_infra::repos::audit_log_sqlite::{AuditEntry, SqliteAuditLogRepository};
-use trackly_infra::repos::chat_sqlite::SqliteChatRepository;
 use trackly_infra::repos::repairs_sqlite::SqliteRepairRepository;
 use trackly_infra::repos::request_chat;
-use trackly_infra::repos::request_chat_merge::merge_request_conversations_on;
+use trackly_infra::repos::request_chat_merge::{
+    legacy_move_messages_on, merge_request_conversations_on,
+};
 use trackly_infra::repos::requests_sqlite::SqliteRequestRepository;
 
 use crate::dto::printer::WsEvent;
@@ -1874,7 +1875,7 @@ impl RepairService {
                 let merged = if request_chat::migrated_flag_on(&tx)? {
                     Some(merge_request_conversations_on(&tx, request_id, target)?)
                 } else {
-                    SqliteChatRepository.move_messages_on(&tx, request_id, target)?;
+                    legacy_move_messages_on(&tx, request_id, target)?;
                     None
                 };
                 let mut copied: usize = 0;

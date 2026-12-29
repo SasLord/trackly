@@ -259,6 +259,24 @@ async fn upload_outsider_404() {
     w.ctx.shutdown.cancel();
 }
 
+/// Родителя `message_draft` прежнего чата больше нет: загрузка отклоняется и строк не оставляет.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn old_draft_parent_is_refused() {
+    let w = world().await;
+    let png = [&b"\x89PNG\r\n\x1a\n"[..], &[0; 64]].concat();
+    for p in [&w.author, &w.admin] {
+        let (st, r) = upload_to(&w, p, "message_draft", w.request, "фото.png", &png).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{}: {r}", p.name);
+    }
+    let rows: i64 = {
+        let conn = w.ctx.readers.acquire();
+        let sql = "SELECT COUNT(*) FROM attachments";
+        conn.query_row(sql, [], |r| r.get(0)).unwrap()
+    };
+    assert_eq!(rows, 0);
+    w.ctx.shutdown.cancel();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn upload_closed_403() {
     let w = world().await;

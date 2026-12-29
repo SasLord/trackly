@@ -1513,12 +1513,12 @@ fn mutation_new_ops_call_site_is_red() {
     let mut srcs = workspace_sources();
     let slot = srcs
         .iter_mut()
-        .find(|(f, _)| f == "trackly-app/src/services/chat_service.rs")
-        .expect("chat_service.rs");
+        .find(|(f, _)| f == "trackly-app/src/services/device_service.rs")
+        .expect("device_service.rs");
     slot.1
         .push_str("\nfn sneaky(c: &rusqlite::Connection) { im_ops::leave_on(c, 1, 1, 0); }\n");
     let err = check_call_sites(&srcs).expect_err("гейт обязан покраснеть");
-    assert!(err.contains("chat_service.rs::sneaky"), "{err}");
+    assert!(err.contains("device_service.rs::sneaky"), "{err}");
 }
 
 #[test]

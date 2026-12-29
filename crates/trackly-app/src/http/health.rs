@@ -164,15 +164,6 @@ mod tests {
             )),
             ws_broadcast.clone(),
         ));
-        let chat = Arc::new(
-            crate::services::ChatService::new(
-                writer.clone(),
-                readers.clone(),
-                clock.clone(),
-                attachments.clone(),
-            )
-            .with_ws_tx(ws_broadcast.clone()),
-        );
         let repairs = Arc::new(crate::services::RepairService::new(
             writer.clone(),
             readers.clone(),
@@ -232,7 +223,6 @@ mod tests {
             number_templates,
             attachments,
             avatars,
-            chat,
             im_hub: Arc::new(crate::services::im_hub::ImHub::new()),
             presence_hub: Arc::new(crate::services::presence_hub::PresenceHub::new()),
             link_hub,

@@ -18,7 +18,6 @@ use trackly_core::domain::attachments::{
     DEFAULT_VIDEO_MAX_BYTES, IM_DRAFT_MAX_FILES, MAX_BYTES_CEILING, MAX_PARALLEL_UPLOADS,
     PHOTO_MIMES, SETTING_MAX_BYTES, SETTING_VIDEO_MAX_BYTES, VIDEO_MAX_BYTES_CEILING,
 };
-use trackly_core::domain::chat::request_chat_can_access;
 use trackly_core::domain::im::ConversationKind;
 use trackly_core::error::AppError;
 use trackly_core::primitives::clock::Clock;
@@ -194,7 +193,7 @@ struct TypeLimits {
 
 fn audit_entity(kind: ParentKind) -> &'static str {
     match kind {
-        ParentKind::Request | ParentKind::MessageDraft => "request",
+        ParentKind::Request => "request",
         ParentKind::Device => "device",
         ParentKind::Cartridge => "cartridge",
         // Диалоги и комнаты аудита вложений не ведут, файл сообщения заявки пишется на
@@ -439,19 +438,14 @@ impl Changed {
     }
 }
 
-/// Путь по id вложения: отказ «нет родителя» чата (мессенджер и черновик чата
-/// заявки) называется отсутствующим вложением,
+/// Путь по id вложения: отказ «нет родителя» чата называется отсутствующим вложением,
 /// иначе `entity` и id родителя выдавали бы, что вложение есть.
 fn as_missing_attachment(e: AppError, parent: ParentRef, id: i64) -> AppError {
     match e {
-        AppError::NotFound { .. }
-            if is_im(parent.kind) || parent.kind == ParentKind::MessageDraft =>
-        {
-            AppError::NotFound {
-                entity: "attachment",
-                id,
-            }
-        }
+        AppError::NotFound { .. } if is_im(parent.kind) => AppError::NotFound {
+            entity: "attachment",
+            id,
+        },
         other => other,
     }
 }
@@ -594,24 +588,12 @@ impl AttachmentService {
             .await
             .map_err(internal)?;
         }
-        let draft_attach = parent.kind == ParentKind::MessageDraft && intent == Intent::Attach;
-        let (role, user_id) = (caller.role.clone(), caller.user_id);
+        let role = caller.role.clone();
         let (owner, participants) = tokio::task::spawn_blocking(move || {
             let conn = readers.acquire();
             let loaded = load_parent(&conn, parent)?;
-            // Черновик чата: доступ проверяется раньше статуса и типа заявки, иначе
-            // закрытая чужая заявка отвечала бы постороннему иначе, чем отсутствующая.
-            if parent.kind == ParentKind::MessageDraft
-                && !request_chat_can_access(&role, user_id, loaded.0, &loaded.1)
-            {
-                return Err(AppError::NotFound {
-                    entity: "request",
-                    id: parent.id,
-                });
-            }
             // REQ-06: вложения заявки ad_register видит только администратор.
-            if matches!(parent.kind, ParentKind::Request | ParentKind::MessageDraft)
-                && trackly_core::auth::excludes_ad_register(&role)
+            if parent.kind == ParentKind::Request && trackly_core::auth::excludes_ad_register(&role)
             {
                 let request_type: String = conn
                     .query_row(
@@ -621,21 +603,6 @@ impl AttachmentService {
                     )
                     .map_err(map_rusqlite)?;
                 if request_type == "ad_register" {
-                    return Err(AppError::Forbidden);
-                }
-            }
-            if draft_attach {
-                // D-07/D-05: closed request or ad_register has no chat.
-                let (status, request_type): (String, String) = conn
-                    .query_row(
-                        "SELECT status, request_type FROM requests WHERE id = ?1",
-                        rusqlite::params![parent.id],
-                        |r| Ok((r.get(0)?, r.get(1)?)),
-                    )
-                    .map_err(map_rusqlite)?;
-                if !trackly_core::domain::chat::can_post_status(&status)
-                    || !trackly_core::domain::chat::request_type_has_chat(&request_type)
-                {
                     return Err(AppError::Forbidden);
                 }
             }
@@ -1152,7 +1119,7 @@ impl AttachmentService {
         let kind_str = parent.kind.as_str();
         let entity = audit_entity(parent.kind);
         let parent_id = parent.id;
-        let is_draft = parent.kind == ParentKind::MessageDraft || is_im(parent.kind);
+        let is_draft = is_im(parent.kind);
         let is_im_draft = parent.kind == ParentKind::ImDraft;
         let row = self
             .writer
@@ -1797,7 +1764,7 @@ fn load_parent(
     parent: ParentRef,
 ) -> Result<(Option<i64>, Vec<i64>), AppError> {
     let (entity, sql): (&'static str, &str) = match parent.kind {
-        ParentKind::Request | ParentKind::MessageDraft => (
+        ParentKind::Request => (
             "request",
             "SELECT requested_by_user_id FROM requests WHERE id = ?1 AND deleted_at_utc IS NULL",
         ),
@@ -1820,7 +1787,7 @@ fn load_parent(
         entity,
         id: parent.id,
     })?;
-    let participants = if matches!(parent.kind, ParentKind::Request | ParentKind::MessageDraft) {
+    let participants = if parent.kind == ParentKind::Request {
         trackly_infra::repos::repairs_sqlite::SqliteRepairRepository
             .participant_user_ids(conn, parent.id)?
     } else {
@@ -1837,11 +1804,6 @@ fn decide(
     caller: &Identity,
     intent: Intent,
 ) -> Result<Perms, AppError> {
-    // MessageDraft: only upload (Attach) is allowed; every other intent is
-    // Forbidden for everyone, Admin included (drafts are invisible to public paths).
-    if parent.kind == ParentKind::MessageDraft && intent != Intent::Attach {
-        return Err(AppError::Forbidden);
-    }
     // Чат разбирает `authorize_im`; сюда он не попадает.
     if is_im(parent.kind) {
         return Err(AppError::Forbidden);
@@ -1853,7 +1815,7 @@ fn decide(
     } else {
         match parent.kind {
             // Author or participant (D-20), in any request status (D-02).
-            ParentKind::Request | ParentKind::MessageDraft => {
+            ParentKind::Request => {
                 (request_author.is_some() && caller.user_id == request_author)
                     || caller.user_id.is_some_and(|u| participants.contains(&u))
             }
@@ -1867,7 +1829,7 @@ fn decide(
         return Err(AppError::Forbidden);
     }
     // Employee-author may attach to own request only (D-02/D-03).
-    let can_attach = staff || matches!(parent.kind, ParentKind::Request | ParentKind::MessageDraft);
+    let can_attach = staff || parent.kind == ParentKind::Request;
     let perms = Perms {
         can_attach,
         can_delete_any: staff,

@@ -41,7 +41,7 @@ use crate::services::avatar_service::AvatarService;
 use crate::services::avatar_store::AvatarStore;
 use crate::services::{
     run_poll_task, seed_supervisor_tasks, ActService, AttachmentService, AuthService,
-    BackupService, CartridgeService, ChatService, DashboardService, DeviceService, GroupService,
+    BackupService, CartridgeService, DashboardService, DeviceService, GroupService,
     GroupTypeService, HistoryService, NumberTemplateService, OrgDbService, OrganizationService,
     PlaceMovementService, PlaceService, PrinterService, RepairActRenderer, RepairService,
     ReportService, RequestService, TemplateService,
@@ -206,8 +206,6 @@ pub struct AppCtx {
     pub attachments: Arc<AttachmentService>,
     /// Аватарки пользователей (Phase 55.3).
     pub avatars: Arc<AvatarService>,
-    /// Request chat service (Phase 41.5): feed, read marks, unread summary.
-    pub chat: Arc<ChatService>,
     /// Каналы сигналов мессенджера по пользователям (Phase 43, D-04).
     pub im_hub: Arc<crate::services::im_hub::ImHub>,
     /// Присутствие пользователей по живым WS-соединениям (Phase 55.2, D-01), в памяти.
@@ -494,15 +492,6 @@ impl AppCtx {
                 }
             });
         }
-        let chat = Arc::new(
-            ChatService::new(
-                writer.clone(),
-                readers.clone(),
-                clock.clone(),
-                attachments.clone(),
-            )
-            .with_ws_tx(ws_broadcast.clone()),
-        );
         let presence_hub = Arc::new(crate::services::presence_hub::PresenceHub::new());
         let im = Arc::new(
             crate::services::im_service::ImService::new(
@@ -513,15 +502,6 @@ impl AppCtx {
             .with_publisher(im_publisher.clone())
             .with_presence_hub(presence_hub.clone()),
         );
-        // Phase 41.5 D-14: stale message drafts are cleaned in the background.
-        {
-            let chat_svc = chat.clone();
-            tokio::spawn(async move {
-                if let Err(e) = chat_svc.purge_stale_drafts(24 * 3600).await {
-                    tracing::warn!("chat stale drafts purge failed: {e}");
-                }
-            });
-        }
         let backup = Arc::new(
             BackupService::new(
                 writer.clone(),
@@ -796,7 +776,6 @@ impl AppCtx {
             number_templates,
             attachments,
             avatars,
-            chat,
             im_hub,
             presence_hub,
             link_hub,

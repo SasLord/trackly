@@ -143,3 +143,25 @@ fn message_id_roundtrips_through_insert_get_and_list() {
         [Some(7), None]
     );
 }
+
+/// Файлы сообщений прежнего чата: только с `message_id`, вместе с удалёнными.
+#[test]
+fn message_attachments_listed_with_deleted_and_unbound_one_by_one() {
+    let (c, _g) = fresh_db();
+    let r = SqliteAttachmentRepository;
+    let add = |message_id| {
+        let mut n = new("request", 1, H1, NOW, Some(1));
+        n.message_id = message_id;
+        r.insert_on(&c, &n).unwrap()
+    };
+    let listed = || -> Vec<i64> {
+        let rows = r.list_message_attachments_on(&c, 1).unwrap();
+        rows.iter().map(|x| x.id).collect()
+    };
+    add(None);
+    let (m1, m2) = (add(Some(1)), add(Some(2)));
+    r.soft_delete_on(&c, m2, Some(1), NOW).unwrap();
+    assert_eq!(listed(), [m1, m2]);
+    r.clear_message_id_on(&c, m1).unwrap();
+    assert_eq!(listed(), [m2]);
+}

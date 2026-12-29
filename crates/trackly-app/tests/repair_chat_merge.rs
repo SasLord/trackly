@@ -10,7 +10,7 @@ mod repair_support;
 mod request_chat_support;
 
 use axum::http::StatusCode;
-use chat_support::{ident, upload};
+use chat_support::{ident, message, upload};
 use entities_support::fixture::{
     admin, collect_events, drain, make_test_ctx, seed_device, seed_place,
 };
@@ -20,7 +20,6 @@ use request_chat_support::{edit, migrate_seeded, react, sent, unmigrate, world, 
 use rusqlite::params;
 use serde_json::{json, Value};
 use trackly_app::context::AppCtx;
-use trackly_app::dto::chat::ChatItemDto;
 use trackly_app::dto::printer::WsEvent;
 use trackly_app::dto::repair::{RepairCreateDto, RepairMergeDto, RepairMoveChoiceDto};
 use trackly_app::services::attachment_service::ParentRef;
@@ -28,7 +27,6 @@ use trackly_core::auth::Role;
 use trackly_core::domain::attachments::ParentKind;
 use trackly_infra::error_conversions::map_rusqlite;
 use trackly_infra::repos::attachments_sqlite::{AttachmentNew, SqliteAttachmentRepository};
-use trackly_infra::repos::chat_sqlite::{ChatMessageNew, SqliteChatRepository};
 
 struct Fx {
     ctx: AppCtx,
@@ -102,22 +100,7 @@ async fn fixture() -> Fx {
 }
 
 async fn add_message(fx: &Fx, request: i64, author: i64, body: &'static str, at: i64) -> i64 {
-    fx.ctx
-        .writer
-        .execute(move |conn| {
-            SqliteChatRepository.insert_message_on(
-                conn,
-                &ChatMessageNew {
-                    request_id: request,
-                    author_user_id: Some(author),
-                    body,
-                    created_at_utc: at,
-                    moved_from_request_id: None,
-                },
-            )
-        })
-        .await
-        .expect("message")
+    message(&fx.ctx, request, Some(author), body, at, None).await
 }
 
 async fn merge(fx: &Fx) {
@@ -187,19 +170,17 @@ async fn chat_merge_moves_messages() {
         ]
     );
 
-    let feed = fx
-        .ctx
-        .chat
-        .feed(&manager(fx.petrov), fx.target)
-        .await
-        .expect("feed");
-    let times: Vec<i64> = feed
-        .items
+    // Менеджер видит слитую переписку по времени, когда она перенесена.
+    migrate_seeded(&fx.ctx).await;
+    let body = json!({ "conversationId": conv_in(&fx.ctx, fx.target) });
+    let ck = im_support::cookie(&fx.ctx, fx.petrov, Role::Manager).await;
+    let (st, r) = post(&fx.ctx, "im_history", &ck, body).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let times: Vec<i64> = r["messages"]
+        .as_array()
+        .expect("messages")
         .iter()
-        .filter_map(|i| match i {
-            ChatItemDto::Message(m) => Some(m.created_at_utc),
-            _ => None,
-        })
+        .map(|m| m["createdAtUtc"].as_i64().expect("время"))
         .collect();
     assert_eq!(times, vec![1_700_000_100, 1_700_000_200, 1_700_000_300]);
 }
@@ -367,11 +348,13 @@ struct Side {
     conv: i64,
 }
 
+fn conv_in(ctx: &AppCtx, request: i64) -> i64 {
+    let sql = format!("SELECT id FROM im_conversations WHERE request_id = {request}");
+    number(ctx, &sql)
+}
+
 fn conv_of(w: &World, request: i64) -> i64 {
-    number(
-        &w.ctx,
-        &format!("SELECT id FROM im_conversations WHERE request_id = {request}"),
-    )
+    conv_in(&w.ctx, request)
 }
 
 async fn repair_in_work(w: &World, author: &Person, device_id: Option<i64>) -> Side {
