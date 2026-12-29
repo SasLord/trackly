@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-29T09:43:49.000Z"
-last_activity: 2026-12-29 -- готов план 56-17
+last_updated: "2026-12-29T11:35:38.000Z"
+last_activity: 2026-12-29 -- готов план 56-26
 progress:
   total_phases: 15
   completed_phases: 7
   total_plans: 129
-  completed_plans: 115
+  completed_plans: 116
   percent: 47
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 56 (чат заявок на модели чата) — EXECUTING
-Plan: 26 of 40
+Plan: 27 of 40
 Status: Executing Phase 56
-Last activity: 2026-12-29 -- готов план 56-17
+Last activity: 2026-12-29 -- готов план 56-26
 Progress: [█████░░░░░] 47% (веха v1.6: 7 из 15 фаз)
+
+### 56-26 decisions (2026-12-29)
+
+- Готовы 27 планов из 40 (01-17, 19-26, 38, 40). `RequestThread.svelte` - чат заявки целиком, ставит его в карточку план 28. Стор `requestThread` один на приложение: одна вкладка и не вместе с `ChatShell`.
+- Открыт ли чат заявки: `requestThread.requestId` и `phase === 'ready'`. Непрочитанное и заглушение - `requestChat.unread()` и `requestChat.mute()` (планы 27, 28).
+- Черновик заявки не уходит на сервер, пока неизвестна его серверная версия; разошедшиеся тексты склеиваются.
 
 ### 56-17 decisions (2026-12-29)
 
