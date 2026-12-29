@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-28T23:52:14.000Z"
-last_activity: 2026-12-29 -- готов план 56-19
+last_updated: "2026-12-29T03:55:44.000Z"
+last_activity: 2026-12-29 -- готов план 56-03
 progress:
   total_phases: 15
   completed_phases: 7
   total_plans: 129
-  completed_plans: 92
+  completed_plans: 93
   percent: 47
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 56 (чат заявок на модели чата) — EXECUTING
-Plan: 3 of 40
+Plan: 4 of 40
 Status: Executing Phase 56
-Last activity: 2026-12-29 -- готов план 56-19
+Last activity: 2026-12-29 -- готов план 56-03
 Progress: [█████░░░░░] 47% (веха v1.6: 7 из 15 фаз)
+
+### 56-03 decisions (2026-12-29)
+
+- Готовы 4 плана из 40 (01, 02, 03, 19); следующий 06, затем волна 3 (04, 05). `request_chat_backfill::run_on` переносит всю переписку заявок, к запуску не подключён (план 30).
+- Последняя строка `run_on` - признак переноса; план 04 вставляет проверки перед ней. Транзакцию фиксирует или бросает вызывающий.
+- Старая база для тестов - `tests/legacy_chat_support`; гейты `app_gates` читают исходники, не портить их во время прогона.
 
 ### 56-19 decisions (2026-12-29)
 
