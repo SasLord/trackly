@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-29T05:14:02.000Z"
-last_activity: 2026-12-29 -- готов план 56-38
+last_updated: "2026-12-29T05:36:16.000Z"
+last_activity: 2026-12-29 -- готов план 56-09
 progress:
   total_phases: 15
   completed_phases: 7
   total_plans: 129
-  completed_plans: 99
+  completed_plans: 100
   percent: 47
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 56 (чат заявок на модели чата) — EXECUTING
-Plan: 10 of 40
+Plan: 11 of 40
 Status: Executing Phase 56
-Last activity: 2026-12-29 -- готов план 56-38
+Last activity: 2026-12-29 -- готов план 56-09
 Progress: [█████░░░░░] 47% (веха v1.6: 7 из 15 фаз)
+
+### 56-09 decisions (2026-12-29)
+
+- Готовы 11 планов из 40 (01-09, 19, 38). Беседа заявки читается через `im_*`: `im_sync` отдаёт её только по id из `conversationIds`, `readOnlyReason = request_closed`, `canPin` у Менеджера и Администратора открытой заявки.
+- ✓✓ в заявке - `peerLastReadSeq` («другая сторона», `request_chat::side_on`) или `readByOther` выше него.
+- Строки `im_message_reads` ниже курсора не удаляются и важнее его для времени прочтения; план 15 обязан переносить их `at_utc`.
 
 ### 56-38 decisions (2026-12-29)
 
