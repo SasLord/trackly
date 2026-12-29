@@ -35,6 +35,8 @@ mod chatmod_purge;
 mod chatmod_purge_delivery;
 #[path = "../chatmod_requests.rs"]
 mod chatmod_requests;
+#[path = "../chatmod_requests_purge.rs"]
+mod chatmod_requests_purge;
 #[path = "../chatmod_revisions.rs"]
 mod chatmod_revisions;
 #[path = "../chatmod_room_archive.rs"]
