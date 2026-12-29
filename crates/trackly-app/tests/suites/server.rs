@@ -165,6 +165,8 @@ mod link_update_isolation;
 mod request_accept_assignee;
 #[path = "../request_access_ws.rs"]
 mod request_access_ws;
+#[path = "../request_chat_search.rs"]
+mod request_chat_search;
 #[path = "../request_idempotent_create.rs"]
 mod request_idempotent_create;
 #[path = "../request_lifecycle.rs"]
