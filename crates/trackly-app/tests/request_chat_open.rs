@@ -8,6 +8,7 @@ use trackly_app::context::AppCtx;
 use trackly_app::dto::printer::WsEvent;
 use trackly_app::dto::request_chat::{
     RequestChatEventDto, RequestChatEventsReadRequestDto, RequestChatOpenState,
+    RequestChatSearchRequestDto,
 };
 use trackly_core::auth::{Identity, Role};
 use trackly_core::error::AppError;
@@ -17,7 +18,7 @@ mod chat_support;
 mod im_support;
 mod request_chat_support;
 use chat_support::{
-    add_participant, audit, ident, seed_request, set_resolution, soft_delete_request,
+    add_participant, audit, count, ident, seed_request, set_resolution, soft_delete_request,
 };
 use im_support::http::post;
 use im_support::{drain, seed_user_with};
@@ -517,6 +518,83 @@ async fn mute_is_personal_and_listed_without_unread() {
     let u = s.unread(&who).await.unwrap();
     assert_eq!(u.muted_request_ids, Vec::<i64>::new());
     assert_eq!(drain(&mut hub), vec![]);
+
+    // Повтор не ошибка, закрытая заявка не мешает: заглушение - настройка человека.
+    for status in ["completed", "rejected", "cancelled"] {
+        set_status(&w.ctx, w.request, status).await;
+        for muted in [true, true, false, false] {
+            s.mute(&who, w.request, muted).await.expect(status);
+            let u = s.unread(&who).await.unwrap();
+            let want: &[i64] = if muted { &[w.request] } else { &[] };
+            assert_eq!(u.muted_request_ids, want, "{status}");
+        }
+    }
+    w.ctx.shutdown.cancel();
+}
+
+// ---- Вызов без пользователя, журнал ----
+
+/// Без пользователя отказывают все операции, какая бы роль ни стояла в вызове.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn caller_without_a_user_is_forbidden_everywhere() {
+    let w = world().await;
+    let s = &w.ctx.request_chat;
+    let nobody = Identity {
+        user_id: None,
+        role: Role::Employee,
+    };
+    for who in [Identity::trusted_admin(), nobody] {
+        let mut errors = all_errors(&w.ctx, &who, w.request).await;
+        errors.push(("unread", s.unread(&who).await.map(|_| ()).unwrap_err()));
+        let query: RequestChatSearchRequestDto =
+            serde_json::from_value(json!({ "query": "принтер" })).unwrap();
+        errors.push((
+            "search",
+            s.search(&who, &query).await.map(|_| ()).unwrap_err(),
+        ));
+        assert_eq!(errors.len(), 7);
+        for (op, e) in errors {
+            assert!(
+                matches!(e, AppError::Forbidden),
+                "{:?} {op}: {e:?}",
+                who.role
+            );
+        }
+    }
+    w.ctx.shutdown.cancel();
+}
+
+/// Переписка не попадает в журнал изменений, а комментарий специалиста - в сообщения.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn messages_and_audit_do_not_mix() {
+    let w = world().await;
+    let audit_rows = || count(&w.ctx, "SELECT COUNT(*) FROM audit_log");
+    let messages = || count(&w.ctx, "SELECT COUNT(*) FROM im_messages");
+    let before = audit_rows().await;
+    sent(&w.ctx, &w.author.ck, w.conv, "au-0001", "первое").await;
+    w.ctx
+        .request_chat
+        .events(&manager(&w), w.request)
+        .await
+        .unwrap();
+    assert_eq!(audit_rows().await, before);
+
+    set_resolution(&w.ctx, w.request, NOTES).await;
+    audit(
+        &w.ctx,
+        w.request,
+        "custom:complete",
+        Some(w.manager.id),
+        None,
+        200,
+    )
+    .await;
+    w.ctx
+        .request_chat
+        .open(&manager(&w), w.request)
+        .await
+        .unwrap();
+    assert_eq!(messages().await, 1);
     w.ctx.shutdown.cancel();
 }
 

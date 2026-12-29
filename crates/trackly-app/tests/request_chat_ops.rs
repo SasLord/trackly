@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 use trackly_app::context::AppCtx;
 use trackly_app::dto::im::ImMessagePinRequestDto;
 use trackly_core::auth::Role;
+use trackly_core::domain::im::IM_MAX_TEXT_CHARS;
 use trackly_core::error::AppError;
 
 mod chat_support;
@@ -397,6 +398,13 @@ async fn repeated_client_id_is_the_same_message() {
     assert_replay(&r);
     assert_eq!(count_messages(&w.ctx, w.conv).await, 1);
 
+    // Id отправки видит только её автор.
+    let mid = first["message"]["id"].as_i64().unwrap();
+    for p in [&w.author, &w.participant, &w.manager, &w.admin] {
+        let own = seen_message(&w, &p.ck, mid).await["clientMsgId"] == "same-0001";
+        assert_eq!(own, p.id == w.author.id, "{}", p.name);
+    }
+
     // Ключ - автор и беседа вместе с id.
     let other = seed_request(&w.ctx, w.author.id, "repair", "open").await;
     let other_conv = request_conv(&w.ctx, other).await;
@@ -415,6 +423,32 @@ async fn repeated_client_id_is_the_same_message() {
     assert_replay(&r);
     let (st, r) = send(&w.ctx, ck, w.conv, "same-0002", "новое").await;
     assert_eq!(st, StatusCode::FORBIDDEN, "{r}");
+    assert_eq!(count_messages(&w.ctx, w.conv).await, 2);
+    w.ctx.shutdown.cancel();
+}
+
+/// Обрезка пробелов, предел длины и пустое сообщение; одни файлы без текста отправить можно
+/// (`request_chat_files`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn text_is_trimmed_limited_and_not_empty() {
+    let w = world().await;
+    let ck = &w.author.ck;
+    let (st, r) = send(&w.ctx, ck, w.conv, "tx-0001", "  привет \r\n мир  ").await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(text_of(&r), "привет \n мир");
+
+    let longest = "я".repeat(IM_MAX_TEXT_CHARS);
+    let (st, r) = send(&w.ctx, ck, w.conv, "tx-0002", &format!(" {longest} ")).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(text_of(&r), longest);
+
+    for (i, bad) in [format!("{longest}я"), String::new(), " \n\t ".into()]
+        .iter()
+        .enumerate()
+    {
+        let (st, r) = send(&w.ctx, ck, w.conv, &format!("tx-01{i:02}"), bad).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{i}: {r}");
+    }
     assert_eq!(count_messages(&w.ctx, w.conv).await, 2);
     w.ctx.shutdown.cancel();
 }

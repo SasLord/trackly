@@ -635,3 +635,134 @@ async fn attachments_draft_rejects_forbidden_type_in_batch() {
         );
     })
 }
+
+// ---- Очистка устаревших черновиков прежнего чата (из `chat_drafts`; удалить вместе с ней) ----
+
+async fn draft_file(ctx: &AppCtx, who: &Identity, r: i64, name: &str, bytes: &[u8]) -> i64 {
+    upload(ctx, who, draft(r), name, bytes)
+        .await
+        .expect("upload")
+        .attachment
+        .expect("attachment")
+        .id
+}
+
+async fn rows_with_id(ctx: &AppCtx, id: i64) -> i64 {
+    ctx.writer
+        .execute(move |conn| {
+            conn.query_row(
+                "SELECT COUNT(*) FROM attachments WHERE id = ?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .map_err(map_rusqlite)
+        })
+        .await
+        .expect("count")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn attachments_draft_purge_stale_only_old_drafts() {
+    timed!(async {
+        let (ctx, _dir) = fixture::make_test_ctx().await;
+        let author = seed_user(&ctx, "ivanov", "Иванов И.И.", "employee").await;
+        let who = ident(author, Role::Employee);
+        let r = seed_request(&ctx, author, "repair", "open").await;
+        let png = attachments_support::tiny_png();
+        let old = draft_file(&ctx, &who, r, "старый.png", &png).await;
+        let fresh = draft_file(
+            &ctx,
+            &who,
+            r,
+            "свежий.png",
+            &attachments_support::tiny_jpeg(),
+        )
+        .await;
+        let sent = draft_file(&ctx, &who, r, "ушёл.png", &attachments_support::tiny_gif()).await;
+        ctx.chat
+            .send(&who, r, "текст", &[sent], None)
+            .await
+            .unwrap();
+        // Age the first draft and the promoted file far into the past.
+        ctx.writer
+            .execute(move |conn| {
+                conn.execute(
+                    "UPDATE attachments SET created_at_utc = 1 WHERE id IN (?1, ?2)",
+                    params![old, sent],
+                )
+                .map_err(map_rusqlite)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+
+        let n = ctx.chat.purge_stale_drafts(24 * 3600).await.unwrap();
+        assert_eq!(n, 1);
+        for (id, want) in [(old, 0), (fresh, 1), (sent, 1)] {
+            assert_eq!(rows_with_id(&ctx, id).await, want, "id {id}");
+        }
+    })
+}
+
+/// Nyquist 41.5 G2 (D-14): очистка устаревших черновиков действительно
+/// запускается при старте (`AppCtx::build`), а не только существует как метод.
+/// Ожидание — опрос с крайним сроком, без фиксированных пауз.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn attachments_draft_purged_on_startup() {
+    timed!(async {
+        let (ctx, dir) = fixture::make_test_ctx().await;
+        let author = seed_user(&ctx, "ivanov", "Иванов И.И.", "employee").await;
+        let who = ident(author, Role::Employee);
+        let r = seed_request(&ctx, author, "repair", "open").await;
+        let old = draft_file(
+            &ctx,
+            &who,
+            r,
+            "старый.png",
+            &attachments_support::tiny_png(),
+        )
+        .await;
+        let fresh = draft_file(
+            &ctx,
+            &who,
+            r,
+            "свежий.jpg",
+            &attachments_support::tiny_jpeg(),
+        )
+        .await;
+        ctx.writer
+            .execute(move |conn| {
+                conn.execute(
+                    "UPDATE attachments SET created_at_utc = 1 WHERE id = ?1",
+                    params![old],
+                )
+                .map_err(map_rusqlite)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        drop(ctx);
+
+        // Second start on the same portable directory.
+        let paths = trackly_infra::Paths::resolve_for_exe_dir(dir.path().to_path_buf())
+            .expect("resolve paths");
+        let config = trackly_infra::AppConfig::default();
+        let (_nb, guard) = tracing_appender::non_blocking(std::io::sink());
+        let ctx = AppCtx::build(paths, config, guard)
+            .await
+            .expect("second build");
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            if rows_with_id(&ctx, old).await == 0 {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "stale draft {old} was not purged after start"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(rows_with_id(&ctx, fresh).await, 1, "fresh draft must stay");
+    })
+}
