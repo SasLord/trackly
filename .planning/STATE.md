@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-29T14:55:20.000Z"
-last_activity: 2026-12-29 -- готов план 56-32
+last_updated: "2026-12-29T15:46:38.000Z"
+last_activity: 2026-12-29 -- готов план 56-31
 progress:
   total_phases: 15
   completed_phases: 7
   total_plans: 129
-  completed_plans: 123
+  completed_plans: 124
   percent: 47
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 56 (чат заявок на модели чата) — EXECUTING
-Plan: 34 of 40
+Plan: 35 of 40
 Status: Executing Phase 56
-Last activity: 2026-12-29 -- готов план 56-32
+Last activity: 2026-12-29 -- готов план 56-31
 Progress: [█████░░░░░] 47% (веха v1.6: 7 из 15 фаз)
+
+### 56-31 decisions (2026-12-29)
+
+- Готовы 35 планов из 40 (01-32, 38-40). Старого чата заявок в Rust нет; таблицы `chat_*` остаются, пишут в них ровно `purge_message_on` (D-31) и `legacy_move_messages_on` (D-33), это держит `legacy_chat_write_gate`.
+- Запись «Приложен файл» из репозитория теперь видна инвентарю `chat_audit_signal_inventory`: сигналить обязаны `send_request` и `edit`.
+- Открытый вопрос: в `trackly-core/src/domain/chat.rs` остался код без потребителей, план о нём молчит. RCH-01 и RCH-03 остаются Pending до планов 35-37.
 
 ### 56-32 decisions (2026-12-29)
 
