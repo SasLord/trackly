@@ -5,6 +5,7 @@
 // (вымышленные).
 //
 //   [F1] forwardTargets: без архива и «только чтение», порядок сайдбара, поиск по названию (D-18);
+//        чат заявки (request) целью не бывает (Фаза 56, D-15);
 //   [F2] toggleTarget / targetDisabled: до 10 целей, одиннадцатая игнорируется, повтор снимает;
 //   [F3] canSubmit: выбрано от 1 до 10;
 //   [F4] buildRequest: цели с уникальными clientMsgId, поля комментария нет (D-19);
@@ -14,6 +15,8 @@
 //   [F7] выбор и поиск модалки в сторе: сброс при открытии, автозакрытии и смене пользователя;
 //        ForwardModal не держит их в своём $state (ревью 50, C-WR-01; исходник компонента);
 //   [F8] причина отказа по цели: русская, неизвестный код — общий текст (C-IN-03);
+//   [F9] настоящая ForwardModal в подставной DOM: предупреждение `note` между поиском и списком, без
+//        него строки нет; заявки среди целей нет (DSN-10);
 //   [F6] ошибка сети: один тост ошибки, результат false, модалка открыта; повтор шлёт те же clientMsgId.
 // Ограничение: вид модалки, подпись «Переслано · автор» и пункт меню проверяются только в приложении
 // (UNVERIFIED).
@@ -22,7 +25,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { gateMain, installHarness, pkgUrl, PKGS, SRC, UI } from './_rune-harness.mjs';
+import { installComponents } from './_component-harness.mjs';
+import { gateMain, pkgUrl, PKGS, SRC, UI } from './_rune-harness.mjs';
 import { stripComments } from './_strip.mjs';
 
 const TAG = '[check-chat-forward]';
@@ -41,7 +45,11 @@ async function runCases(overrides) {
   );
   const H = { ws: new Set(), resync: new Set(), calls: [], handlers: {} };
   globalThis.__h = H;
-  installHarness({ stubs: STUBS, overrides });
+  const ui = await installComponents({
+    real: [path.join(SRC, MODAL)],
+    stubs: STUBS,
+    overrides,
+  });
   const hostMod = await import(pkgUrl('chat', 'host.ts'));
   hostMod.setChatHost({
     call: async (n, a) => {
@@ -241,10 +249,40 @@ async function runCases(overrides) {
     'ForwardModal показывает сырой r.error вместо причины из политики',
   );
 
+  // F9
+  const NOTE = 'Получатели увидят сообщение, даже если у них нет доступа к заявке.';
+  const shown = async (props) => {
+    open();
+    const view = await ui.open(path.join(SRC, MODAL), { conversations: fx.convs, ...props });
+    const text = view.text();
+    await view.close();
+    return text;
+  };
+  const withNote = await shown({ note: NOTE });
+  expect('F9', withNote.startsWith(NOTE), `предупреждение не перед списком: «${withNote}»`);
+  expect('F9', withNote.includes('Бухгалтерия'), 'список бесед пуст');
+  expect('F9', !withNote.includes('Заявка №'), 'заявка предложена как цель');
+  const plain = await shown({});
+  expect('F9', plain === withNote.replace(NOTE, '').trim(), `окно «Чата» изменилось: «${plain}»`);
+
   return bad;
 }
 
 const MUTANTS = [
+  {
+    name: 'чат заявки среди целей (D-15)',
+    file: POL,
+    from: ' && !isRequest(c.kind)',
+    to: '',
+    expect: 'F1',
+  },
+  {
+    name: 'предупреждение о доступе не показано (DSN-10)',
+    file: MODAL,
+    from: '{#if note}',
+    to: '{#if false}',
+    expect: 'F9',
+  },
   {
     name: 'неизвестный код пересылки показывается сырым (C-IN-03)',
     file: POL,
@@ -269,8 +307,8 @@ const MUTANTS = [
   {
     name: 'ForwardModal со своим $state выбора (C-WR-01)',
     file: MODAL,
-    from: '<script lang="ts">',
-    to: '<script lang="ts">\n  let selected = $state<number[]>([]);',
+    from: 'const selected = $derived(forwardState.selected);',
+    to: 'let selected = $state<number[]>([]);',
     expect: 'F7',
   },
   {
@@ -283,15 +321,15 @@ const MUTANTS = [
   {
     name: 'read-only не фильтруется',
     file: POL,
-    from: 'convs.filter((c) => !c.readOnly && c.archived !== true)',
-    to: 'convs.filter((c) => c.archived !== true)',
+    from: '!c.readOnly && c.archived !== true',
+    to: 'c.archived !== true',
     expect: 'F1',
   },
   {
     name: 'архив не фильтруется',
     file: POL,
-    from: 'convs.filter((c) => !c.readOnly && c.archived !== true)',
-    to: 'convs.filter((c) => !c.readOnly)',
+    from: '!c.readOnly && c.archived !== true',
+    to: '!c.readOnly',
     expect: 'F1',
   },
   {

@@ -25,10 +25,13 @@
   let {
     conversations,
     onopenconv,
+    note = null,
   }: {
     conversations: ImConversation[];
     /** Открыть беседу (кнопка-ссылка тоста после пересылки в одну беседу). */
     onopenconv?: (conversationId: number) => void;
+    /** Предупреждение под поиском (DSN-10); null - строки нет. */
+    note?: string | null;
   } = $props();
 
   // Выбор и поиск — в сторе: сбрасываются при каждом открытии и смене пользователя (C-WR-01).
@@ -58,6 +61,7 @@
       placeholder="Найти беседу"
       icon="search"
     />
+    {#if note}<p class="note">{note}</p>{/if}
     <div class="list" role="group" aria-label="Беседы">
       {#each list as c (c.id)}
         <label class="row" class:off={targetDisabled(selected, c.id)}>
@@ -111,6 +115,14 @@
 </LkModal>
 
 <style>
+  .note {
+    margin: var(--lk-space-2) 0 0;
+    color: var(--lk-text-2);
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 16px;
+  }
+
   .list {
     display: flex;
     flex-direction: column;

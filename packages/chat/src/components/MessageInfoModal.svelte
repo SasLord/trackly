@@ -3,23 +3,30 @@
   import LkButton from '@trackly/link-design/LkButton.svelte';
   import LkModal from '@trackly/link-design/LkModal.svelte';
   import { getChatHost, type ForeignInfoSource } from '../host';
+  import { authorLabel } from '../policies/author';
   import { fullDateTitle } from '../policies/dates';
   import {
     DIALOG_LEGEND,
     dialogReadLine,
     moreNote,
+    nobodyInvolved,
     reactionTabs,
     readerLabel,
+    REQUEST_NOBODY_TEXT,
+    requestLegend,
     sectionTitle,
     tabPeople,
     unreadEmptyText,
   } from '../policies/infoPolicy';
+  import { isRequest } from '../policies/kinds';
   import { INFO_ERROR_TEXT, closeInfo, infoState, retryInfo } from '../stores/messageInfo.svelte';
   import type { ImConversation } from '../types';
 
   // «Информация о сообщении» (UI-SPEC §7.10, MOP-05). Комната: «Прочитали · N», «Ещё не прочитали · M»,
   // «Реакции» с вкладками-чипами; диалог 1:1: одна строка о прочтении и пояснение значков. Время
   // прочтения форматируется из readAtUtc сервера (D-24); нет времени — «время неизвестно» (D-31).
+  // Заявка (Фаза 56, §5.3): раскладка комнаты, свои пустые состояния и пояснение галочек. В списке
+  // бесед её нет, поэтому владелец ветки передаёт её в `conversations` сам.
   // Имена и эмодзи выводятся текстовыми узлами.
   // Чужая лента (Фаза 52): `foreign` + `foreignSource` — данные снаружи, общий infoState и
   // getChatHost() не читаются; вид прежний.
@@ -50,6 +57,8 @@
   }
   const conv = $derived(m ? conversations.find((c) => c.id === m.conversationId) : undefined);
   const isDialog = $derived(conv?.kind === 'dialog');
+  const request = $derived(conv !== undefined && isRequest(conv.kind));
+  const legend = $derived(requestLegend(m?.isOwn === true, info?.legend));
   const now = $derived(foreign ? Math.floor(Date.now() / 1000) : getChatHost().now());
   const readers = $derived(info?.readers ?? []);
   const unread = $derived(info?.unread ?? []);
@@ -69,7 +78,7 @@
   {#if m}
     <div class="msg">
       <div class="meta">
-        <span class="who">{m.authorFullName ?? ''}</span>
+        <span class="who">{authorLabel(m)}</span>
         <span class="when">{fullDateTitle(m.createdAtUtc)}</span>
       </div>
       <div class="text">{m.bodyText}</div>
@@ -100,19 +109,25 @@
         {#if readers.length === 0}<div class="none">Пока никто</div>{/if}
         {#if info.readersMore}<div class="more">{moreNote(readers.length)}</div>{/if}
       </section>
-      <section class="sec" aria-label="Ещё не прочитали">
-        <h3>{sectionTitle('Ещё не прочитали', unread.length)}</h3>
-        {#each unread as u (u.userId)}
-          <div class="row">
-            <Avatar name={u.fullName} id={u.userId} size={32} presence={false} />
-            <span class="nm">{u.fullName}</span>
-          </div>
-        {/each}
-        {#if unread.length === 0}
-          <div class={info.frozen === true ? 'frozen' : 'none'}>{unreadEmptyText(info)}</div>
-        {/if}
-        {#if info.unreadMore}<div class="more">{moreNote(unread.length)}</div>{/if}
-      </section>
+      {#if nobodyInvolved(info, request)}
+        <p class="nobody">{REQUEST_NOBODY_TEXT}</p>
+      {:else}
+        <section class="sec" aria-label="Ещё не прочитали">
+          <h3>{sectionTitle('Ещё не прочитали', unread.length)}</h3>
+          {#each unread as u (u.userId)}
+            <div class="row">
+              <Avatar name={u.fullName} id={u.userId} size={32} presence={false} />
+              <span class="nm">{u.fullName}</span>
+            </div>
+          {/each}
+          {#if unread.length === 0}
+            <div class={info.frozen === true ? 'frozen' : 'none'}>
+              {unreadEmptyText(info, request)}
+            </div>
+          {/if}
+          {#if info.unreadMore}<div class="more">{moreNote(unread.length)}</div>{/if}
+        </section>
+      {/if}
     {/if}
     {#if tabs.length > 0}
       <section class="sec" aria-label="Реакции">
@@ -138,6 +153,7 @@
         {/each}
       </section>
     {/if}
+    {#if legend}<div class="legend foot">{legend}</div>{/if}
   {/if}
   {#snippet footer()}
     <LkButton variant="primary" onclick={close}>Закрыть</LkButton>
@@ -192,6 +208,16 @@
   .legend {
     margin-top: 4px;
     font-size: var(--lk-fs-caption);
+    color: var(--lk-text-2);
+  }
+
+  .legend.foot,
+  .nobody {
+    margin: var(--lk-space-3) 0 0;
+  }
+
+  .nobody {
+    font-size: 14px;
     color: var(--lk-text-2);
   }
 

@@ -2,6 +2,7 @@
 // проверяются гейтом check-chat-forward. Клиент лишь не предлагает недоступное, права проверяет
 // сервер (поэлементно, план 12).
 import type { ImForwardRequest } from '../types';
+import { isRequest } from './kinds';
 import { searchConversations, type SearchConv } from './search';
 
 /** Предел целей за один вызов (зеркало серверной константы). */
@@ -13,13 +14,14 @@ export interface ForwardConv extends SearchConv {
 }
 
 /**
- * Беседы, куда можно переслать: не архив, не только чтение (D-18). Убранные из списка беседы
+ * Беседы, куда можно переслать: не архив, не только чтение (D-18), не чат заявки (Фаза 56,
+ * D-15: из заявки можно, в неё нельзя). Убранные из списка беседы
  * сервер в im_list не отдаёт. Порядок сайдбара сохраняется, поиск — по названию и именам.
  */
 export function forwardTargets<T extends ForwardConv>(convs: T[], query: string): T[] {
   return searchConversations(
     query,
-    convs.filter((c) => !c.readOnly && c.archived !== true),
+    convs.filter((c) => !c.readOnly && c.archived !== true && !isRequest(c.kind)),
   );
 }
 

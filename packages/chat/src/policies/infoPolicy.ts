@@ -1,7 +1,7 @@
 // Политика «Информации о сообщении» (Фаза 50, MOP-05, D-24..D-26, D-31). Чистые функции без рун и
 // DOM: проверяются гейтом check-chat-info. Клиент время прочтения не вычисляет: берёт readAtUtc
 // сервера и только форматирует (D-24); нет времени — «время неизвестно», приблизительное не рисуем.
-import type { ImInfoReader, ImInfoReaction, ImMessage } from '../types';
+import type { ImInfoReader, ImInfoReaction, ImMessage, ImMessageInfo } from '../types';
 import { dayKey, fullDateTitle, timeHHmm } from './dates';
 import { ownTick, type TickConv } from './feed';
 
@@ -10,6 +10,20 @@ export const DIALOG_UNREAD_TEXT = 'Ещё не прочитано';
 export const FROZEN_INFO_TEXT = 'Нет данных: вы больше не участник комнаты.';
 export const ALL_READ_TEXT = 'Все прочитали';
 export const DIALOG_LEGEND = '✓ — отправлено, ✓✓ — прочитано';
+export const REQUEST_ALL_READ_TEXT = 'Все участвующие прочитали';
+export const REQUEST_NOBODY_TEXT = 'Заявкой пока никто не занимается.';
+
+/** Чьё прочтение даёт ✓✓ в заявке (Фаза 56, D-08): код присылает сервер. */
+const REQUEST_LEGENDS: Record<NonNullable<ImMessageInfo['legend']>, string> = {
+  employee: '✓ — отправлено, ✓✓ — прочитал специалист',
+  specialist: '✓ — отправлено, ✓✓ — прочитал автор заявки или участник',
+  specialistParty: '✓ — отправлено, ✓✓ — прочитал участник заявки или другой специалист',
+};
+
+/** Пояснение галочек внизу «Информации»: только у своего сообщения заявки. */
+export function requestLegend(isOwn: boolean, legend: ImMessageInfo['legend']): string | null {
+  return isOwn && legend ? (REQUEST_LEGENDS[legend] ?? null) : null;
+}
 
 /** «сегодня, 14:35» / «вчера, 14:35» / «3 декабря 2026, 14:35» (локальное время, секунды unix). */
 export function readTimeText(nowSec: number, tsSec: number): string {
@@ -91,6 +105,18 @@ export function tabPeople(
 }
 
 /** Пустой список «Ещё не прочитали»: у вышедшего данные заморожены, «Все прочитали» было бы ложью. */
-export function unreadEmptyText(info: { frozen?: boolean } | null | undefined): string {
-  return info?.frozen === true ? FROZEN_INFO_TEXT : ALL_READ_TEXT;
+export function unreadEmptyText(
+  info: { frozen?: boolean } | null | undefined,
+  request = false,
+): string {
+  if (info?.frozen === true) return FROZEN_INFO_TEXT;
+  return request ? REQUEST_ALL_READ_TEXT : ALL_READ_TEXT;
+}
+
+/** Заявкой никто не занимается: ни прочитавших, ни участвующих; вместо второй секции одна строка. */
+export function nobodyInvolved(
+  info: Pick<ImMessageInfo, 'readers' | 'unread'>,
+  request: boolean,
+): boolean {
+  return request && (info.readers ?? []).length === 0 && (info.unread ?? []).length === 0;
 }

@@ -11,6 +11,9 @@
 //   [I3] tickFor: ✓/✓✓ только на своих неудалённых сообщениях диалога по peerLastReadSeq;
 //   [I4] sectionTitle и reactionTabs: «Прочитали · 3», «Все · 5», «👍 · 3»;
 //   [I6] unreadEmptyText: у вышедшего «Нет данных: вы больше не участник комнаты.», иначе «Все прочитали»;
+//   [I7] заявка (Фаза 56, §5.3): три пояснения галочек, у чужого сообщения их нет; «Все участвующие
+//        прочитали», «Заявкой пока никто не занимается.», «Пока никто»; настоящая модалка смонтирована
+//        в подставной DOM с тем же «время неизвестно», комната и диалог прежние;
 //   [I5] store: im_message_info с conversationId/messageId; ошибка — флаг error, «Повторить»
 //        вызывает снова; удалённое сообщение «Информацию» не открывает.
 // Ограничение: вид модалки проверяется только в приложении (UNVERIFIED).
@@ -19,7 +22,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { gateMain, installHarness, pkgUrl, PKGS, SRC, UI } from './_rune-harness.mjs';
+import { installComponents } from './_component-harness.mjs';
+import { gateMain, pkgUrl, PKGS, SRC, UI } from './_rune-harness.mjs';
 
 const TAG = '[check-chat-info]';
 const POL = '../../packages/chat/src/policies/infoPolicy.ts';
@@ -44,7 +48,11 @@ async function runCases(overrides) {
   );
   const H = { ws: new Set(), resync: new Set(), calls: [], handlers: {} };
   globalThis.__h = H;
-  installHarness({ stubs: STUBS, overrides });
+  const ui = await installComponents({
+    real: [path.join(SRC, MODAL)],
+    stubs: STUBS,
+    overrides,
+  });
   const hostMod = await import(pkgUrl('chat', 'host.ts'));
   hostMod.setChatHost({
     call: async (n, a) => {
@@ -101,7 +109,11 @@ async function runCases(overrides) {
     if (n !== 1) throw new Error(`якорь мутации встречается ${n} раз в MessageInfoModal: ${from}`);
     modalSrc = modalSrc.replace(from, () => to);
   }
-  expect('I6', modalSrc.includes('unreadEmptyText(info)'), 'модалка не берёт текст у политики');
+  expect(
+    'I6',
+    modalSrc.includes('unreadEmptyText(info, request)'),
+    'модалка не берёт текст у политики',
+  );
   expect('I6', !modalSrc.includes('>Все прочитали<'), 'в модалке зашит текст «Все прочитали»');
 
   // ---- store ----
@@ -140,21 +152,124 @@ async function runCases(overrides) {
   expect('I5', st.infoState.open === false, 'у удалённого сообщения окно открылось');
   eq('I5', 'удалённое не ходит на сервер', callsOf('im_message_info').length, 0);
 
+  // I7: настоящая модалка. Обычные окна раздела «Чат» рядом - они меняться не должны.
+  const person = (userId, fullName) => ({ userId, fullName });
+  const readers = [
+    { ...person(2, 'Петров П.П.'), readAtUtc: null, timeUnknown: true },
+    { ...person(3, 'Администратор (десктоп)'), readAtUtc: sec(fx.now), isDesktopAdmin: true },
+  ];
+  const show = async ({ kind = 'request', over = {}, info }) => {
+    fresh();
+    H.handlers.im_message_info = () => info;
+    await st.openInfo({
+      ...msg,
+      seq: 3,
+      isOwn: true,
+      authorUserId: 1,
+      authorFullName: 'Иванов И.И.',
+      bodyText: 'текст',
+      createdAtUtc: 0,
+      ...over,
+    });
+    const view = await ui.open(path.join(SRC, MODAL), { conversations: [{ id: 7, kind }] });
+    const text = view.text();
+    await view.close();
+    return text;
+  };
+  const has = (name, text, ...parts) => {
+    for (const p of parts) expect('I7', text.includes(p), `${name}: нет «${p}» в «${text}»`);
+  };
+  const hasNot = (name, text, ...parts) => {
+    for (const p of parts) expect('I7', !text.includes(p), `${name}: лишнее «${p}» в «${text}»`);
+  };
+  const LEGENDS = {
+    employee: '✓ — отправлено, ✓✓ — прочитал специалист',
+    specialist: '✓ — отправлено, ✓✓ — прочитал автор заявки или участник',
+    specialistParty: '✓ — отправлено, ✓✓ — прочитал участник заявки или другой специалист',
+  };
+  const unread = [person(4, 'Сидоров С.С.')];
+  for (const [legend, want] of Object.entries(LEGENDS)) {
+    const own = await show({ info: { readers, unread, legend } });
+    has(legend, own, 'Прочитали · 2', 'время неизвестно', 'Администратор (десктоп)');
+    has(legend, own, 'Ещё не прочитали · 1', 'Сидоров С.С.');
+    expect('I7', own.replace(/ ?Закрыть$/, '').endsWith(want), `${legend}: внизу «${own}»`);
+    const other = await show({ over: { isOwn: false }, info: { readers, unread, legend } });
+    hasNot(`${legend}, чужое`, other, '✓');
+  }
+  const allRead = await show({ info: { readers, unread: [] } });
+  has('все прочитали', allRead, 'Ещё не прочитали · 0', 'Все участвующие прочитали');
+  hasNot('все прочитали', allRead, 'никто не занимается', '✓');
+  const nobodyRead = await show({ info: { readers: [], unread } });
+  has('никто не прочитал', nobodyRead, 'Прочитали · 0', 'Пока никто', 'Сидоров С.С.');
+  hasNot('никто не прочитал', nobodyRead, 'никто не занимается');
+  const idle = await show({ info: { readers: [], unread: [] } });
+  has('оба пусты', idle, 'Прочитали · 0', 'Пока никто', 'Заявкой пока никто не занимается.');
+  hasNot('оба пусты', idle, 'Ещё не прочитали', 'Все участвующие');
+  const authorless = { authorUserId: null, authorFullName: null, isOwn: false };
+  has('без автора', await show({ over: authorless, info: {} }), 'Пользователь удалён');
+  const room = await show({ kind: 'room', info: { readers: [], unread: [] } });
+  has('комната', room, 'Ещё не прочитали · 0', 'Все прочитали');
+  hasNot('комната', room, 'никто не занимается', 'участвующие', '✓');
+  const dialog = await show({ kind: 'dialog', info: {} });
+  has('диалог', dialog, 'Ещё не прочитано', '✓ — отправлено, ✓✓ — прочитано');
+
   return bad;
 }
 
 const MUTANTS = [
   {
+    name: 'заявка: пояснение у чужого сообщения',
+    file: POL,
+    from: 'return isOwn && legend ?',
+    to: 'return legend ?',
+    expect: 'I7',
+  },
+  {
+    name: 'заявка: пояснения специалиста перепутаны',
+    file: POL,
+    from: 'прочитал автор заявки или участник',
+    to: 'прочитал участник заявки или другой специалист',
+    expect: 'I7',
+  },
+  {
+    name: 'заявка: «Все прочитали» как в комнате',
+    file: POL,
+    from: 'return request ? REQUEST_ALL_READ_TEXT : ALL_READ_TEXT;',
+    to: 'return ALL_READ_TEXT;',
+    expect: 'I7',
+  },
+  {
+    name: 'никем не занятая заявка: «Все участвующие прочитали»',
+    file: POL,
+    from: 'return request && (info.readers',
+    to: 'return false && (info.readers',
+    expect: 'I7',
+  },
+  {
+    name: 'пустые состояния заявки попали в комнату',
+    file: MODAL,
+    from: 'conv !== undefined && isRequest(conv.kind)',
+    to: 'conv !== undefined',
+    expect: 'I7',
+  },
+  {
+    name: 'модалка не показывает пояснение',
+    file: MODAL,
+    from: '{#if legend}',
+    to: '{#if false}',
+    expect: 'I7',
+  },
+  {
     name: 'у вышедшего «Все прочитали» (ветка frozen снята)',
     file: POL,
-    from: 'return info?.frozen === true ? FROZEN_INFO_TEXT : ALL_READ_TEXT;',
-    to: 'return ALL_READ_TEXT;',
+    from: '  if (info?.frozen === true) return FROZEN_INFO_TEXT;\n',
+    to: '',
     expect: 'I6',
   },
   {
     name: 'модалка не использует текст политики',
     file: MODAL,
-    from: '{unreadEmptyText(info)}',
+    from: '{unreadEmptyText(info, request)}',
     to: 'Все прочитали',
     expect: 'I6',
   },
