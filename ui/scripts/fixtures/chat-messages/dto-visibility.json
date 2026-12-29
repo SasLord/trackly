@@ -139,7 +139,8 @@
           "name": "схема.png",
           "mime": "image/png",
           "size": 2048,
-          "hasThumb": true
+          "hasThumb": true,
+          "deleted": false
         }
       ],
       "editedAtUtc": null,

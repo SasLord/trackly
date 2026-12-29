@@ -90,6 +90,7 @@ fn messages_serialize_as_fixture() {
         mime: "image/png".into(),
         size: 2048,
         has_thumb: true,
+        deleted: false,
     }];
     rich.reactions = vec![
         ImReactionDto {

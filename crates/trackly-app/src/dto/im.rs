@@ -172,6 +172,10 @@ pub struct ImMessageAttachmentDto {
     #[specta(type = i32)]
     pub size: i64,
     pub has_thumb: bool,
+    /// Файл удалён из «Вложений» заявки (D-19): на его месте плитка «Файл удалён».
+    /// У стёртого навсегда `name` и `mime` пустые. В диалогах и комнатах всегда `false`.
+    #[serde(default)]
+    pub deleted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]

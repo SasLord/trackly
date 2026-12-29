@@ -175,8 +175,12 @@ fn message_preview(body_json: &str, body_text: &str, atts: &[ImMessageAttachment
     if !t.is_empty() {
         return t;
     }
+    if !atts.is_empty() && atts.iter().all(|a| a.deleted) {
+        return "Файл удалён".to_string();
+    }
     let items: Vec<(String, String)> = atts
         .iter()
+        .filter(|a| !a.deleted)
         .map(|a| (a.mime.clone(), a.name.clone()))
         .collect();
     media_preview(&items)
@@ -196,9 +200,39 @@ fn attachments_by_message(
                 name: a.name,
                 mime: a.mime,
                 size: a.size_bytes,
+                deleted: false,
             });
     }
     out
+}
+
+/// D-19: в сообщении заявки на месте удалённых файлов остаются отметки, порядок прежний.
+fn mark_gone_files_on(
+    conn: &rusqlite::Connection,
+    rows: &[&ImMessageRow],
+    out: &mut HashMap<i64, Vec<ImMessageAttachmentDto>>,
+) -> Result<(), AppError> {
+    for r in rows {
+        let live: Vec<i64> = out
+            .get(&r.id)
+            .map(|list| list.iter().map(|a| a.id).collect())
+            .unwrap_or_default();
+        let gone = im_ops::request_gone_files_on(conn, r, &live)?;
+        if gone.is_empty() {
+            continue;
+        }
+        let mut marks = attachments_by_message(gone)
+            .remove(&r.id)
+            .unwrap_or_default();
+        for m in &mut marks {
+            m.deleted = true;
+            m.has_thumb = false;
+        }
+        let list = out.entry(r.id).or_default();
+        list.append(&mut marks);
+        list.sort_unstable_by_key(|a| a.id);
+    }
+    Ok(())
 }
 
 /// Вложения набора сообщений (один запрос) с разбивкой по id сообщения.
@@ -230,7 +264,9 @@ fn window_attachments_map_on(
         )?))
     } else {
         let ids: Vec<i64> = live.iter().map(|r| r.id).collect();
-        attachments_map_on(conn, &ids)
+        let mut out = attachments_map_on(conn, &ids)?;
+        mark_gone_files_on(conn, &live, &mut out)?;
+        Ok(out)
     }
 }
 

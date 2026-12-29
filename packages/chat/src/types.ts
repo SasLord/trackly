@@ -136,6 +136,8 @@ export interface ImMessageAttachment {
   mime: string;
   size: number;
   hasThumb: boolean;
+  /** Файл удалён из «Вложений» заявки (D-19). У стёртого навсегда имя и тип пустые. */
+  deleted?: boolean;
 }
 
 export interface ImDraft {
