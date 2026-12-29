@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-29T05:57:01.000Z"
-last_activity: 2026-12-29 -- готов план 56-10
+last_updated: "2026-12-29T06:11:23.000Z"
+last_activity: 2026-12-29 -- готов план 56-21
 progress:
   total_phases: 15
   completed_phases: 7
   total_plans: 129
-  completed_plans: 102
+  completed_plans: 103
   percent: 47
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 56 (чат заявок на модели чата) — EXECUTING
-Plan: 13 of 40
+Plan: 14 of 40
 Status: Executing Phase 56
-Last activity: 2026-12-29 -- готов план 56-10
+Last activity: 2026-12-29 -- готов план 56-21
 Progress: [█████░░░░░] 47% (веха v1.6: 7 из 15 фаз)
+
+### 56-21 decisions (2026-12-29)
+
+- Готовы 14 планов из 40 (01-10, 19-21, 38). Заявку открывают через `setOpenContext`; `findConversation` и `patchConversation` (`packages/chat/src/stores/openContext.svelte.ts`) видят и её, и список. `upsertConversation` заявку в список не добавляет.
+- Вид `request` сравнивать только через `isRequest`: гейт `check-chat-kinds` запрещает прямое сравнение. Закреп в заявке решает `canPin` сводки.
+- План 40 переводит сторы на `findConversation`; `setConversationMuted` тоже ищет беседу только в списке.
 
 ### 56-10 decisions (2026-12-29)
 
