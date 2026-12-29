@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-29T07:44:55.000Z"
-last_activity: 2026-12-29 -- готов план 56-13
+last_updated: "2026-12-29T07:59:45.000Z"
+last_activity: 2026-12-29 -- готов план 56-23
 progress:
   total_phases: 15
   completed_phases: 7
   total_plans: 129
-  completed_plans: 108
+  completed_plans: 109
   percent: 47
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 56 (чат заявок на модели чата) — EXECUTING
-Plan: 19 of 40
+Plan: 20 of 40
 Status: Executing Phase 56
-Last activity: 2026-12-29 -- готов план 56-13
+Last activity: 2026-12-29 -- готов план 56-23
 Progress: [█████░░░░░] 47% (веха v1.6: 7 из 15 фаз)
+
+### 56-23 decisions (2026-12-29)
+
+- Готовы 20 планов из 40 (01-13, 19-23, 38, 40). `Composer` ветки: `mentions`, `peopleSource`, `placeholder`, `removedFileHint`; `roomTitle` остаётся `null`. Тексты про заявку в пакет чата приходят снаружи: гейт `check-chat-edit` запрещает слово «заявк» в `Composer.svelte`.
+- `PeopleSource` (`policies/mentionList.ts`) читается один раз при монтировании: нужен `{#key}` по беседе. План 26 строит его из `request_chat_people` (`involved` - группа 0), порядок сервера сохраняет.
+- Отказ сервера «упомянут неизвестный пользователь» клиент узнаёт по тексту (`editErrorText`): менять его вместе с `UNKNOWN_MENTION`.
 
 ### 56-13 decisions (2026-12-29)
 
