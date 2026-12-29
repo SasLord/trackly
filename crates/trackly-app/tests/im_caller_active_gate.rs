@@ -125,9 +125,17 @@ const INV_MOD: Inv = Inv {
 };
 
 const INV_REQ: Inv = Inv {
-    callers: &["open", "events", "events_read", "unread", "people", "mute"],
-    total: 6,
-    checked: 6,
+    callers: &[
+        "open",
+        "events",
+        "events_read",
+        "unread",
+        "search",
+        "people",
+        "mute",
+    ],
+    total: 7,
+    checked: 7,
     exempt: &[],
     mode_order: false,
 };

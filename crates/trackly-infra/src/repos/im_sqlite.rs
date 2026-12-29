@@ -262,7 +262,7 @@ pub enum HistoryPointer {
 
 /// Фраза FTS5: нормализованный запрос в кавычках с удвоением кавычек. Операторы
 /// (`AND`, `OR`, `NEAR`, `*`, `-`) внутри фразы - обычный текст.
-fn fts_phrase(q: &str) -> String {
+pub(super) fn fts_phrase(q: &str) -> String {
     format!(
         "\"{}\"",
         trackly_core::domain::im::norm_fts(q).replace('"', "\"\"")
@@ -270,7 +270,7 @@ fn fts_phrase(q: &str) -> String {
 }
 
 /// Экранирование метасимволов LIKE (`\`, `%`, `_`) под `ESCAPE '\'`.
-fn escape_like(s: &str) -> String {
+pub(super) fn escape_like(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         if matches!(c, '\\' | '%' | '_') {

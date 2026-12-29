@@ -232,6 +232,10 @@ const NOT_CONVERSATION_SCOPED: &[(&str, &str)] = &[
         "request_chat_unread",
         "счётчики заявок самого вызывающего, id беседы не принимает",
     ),
+    (
+        "request_chat_search",
+        "поиск по заявкам, доступным вызывающему, id беседы не принимает",
+    ),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq)]

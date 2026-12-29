@@ -10,7 +10,8 @@ use tower_sessions::Session;
 use crate::context::AppCtx;
 use crate::dto::request_chat::{
     RequestChatEventsDto, RequestChatEventsReadRequestDto, RequestChatMuteRequestDto,
-    RequestChatOpenDto, RequestChatPeopleDto, RequestChatRefDto, RequestChatUnreadDto,
+    RequestChatOpenDto, RequestChatPeopleDto, RequestChatRefDto, RequestChatSearchRequestDto,
+    RequestChatSearchResponseDto, RequestChatUnreadDto,
 };
 use crate::error_axum::AppErrorResponse;
 use crate::http::auth::session_identity;
@@ -52,6 +53,15 @@ pub async fn handler_unread(
     Ok(Json(cmds::build_request_chat_unread(&ctx, &who).await?))
 }
 
+pub async fn handler_search(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<RequestChatSearchRequestDto>,
+) -> Result<Json<RequestChatSearchResponseDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    Ok(Json(cmds::build_request_chat_search(&ctx, &who, p).await?))
+}
+
 pub async fn handler_people(
     State(ctx): State<AppCtx>,
     session: Session,
@@ -80,6 +90,7 @@ pub fn router() -> Router<AppCtx> {
             post(handler_events_read),
         )
         .route("/api/v1/request_chat_unread", post(handler_unread))
+        .route("/api/v1/request_chat_search", post(handler_search))
         .route("/api/v1/request_chat_people", post(handler_people))
         .route("/api/v1/request_chat_mute", post(handler_mute))
 }

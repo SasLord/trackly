@@ -9,7 +9,8 @@
 use crate::context::AppCtx;
 use crate::dto::request_chat::{
     RequestChatEventsDto, RequestChatEventsReadRequestDto, RequestChatMuteRequestDto,
-    RequestChatOpenDto, RequestChatPeopleDto, RequestChatRefDto, RequestChatUnreadDto,
+    RequestChatOpenDto, RequestChatPeopleDto, RequestChatRefDto, RequestChatSearchRequestDto,
+    RequestChatSearchResponseDto, RequestChatUnreadDto,
 };
 use crate::tauri_cmds::users::resolve_tauri_identity;
 use trackly_core::auth::Identity;
@@ -46,6 +47,15 @@ pub async fn build_request_chat_unread(
     caller: &Identity,
 ) -> Result<RequestChatUnreadDto, AppError> {
     ctx.request_chat.unread(caller).await
+}
+
+/// Команды Tauri нет: раздел «Чат» в десктопе скрыт.
+pub async fn build_request_chat_search(
+    ctx: &AppCtx,
+    caller: &Identity,
+    req: RequestChatSearchRequestDto,
+) -> Result<RequestChatSearchResponseDto, AppError> {
+    ctx.request_chat.search(caller, &req).await
 }
 
 pub async fn build_request_chat_people(

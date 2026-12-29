@@ -5620,6 +5620,9 @@ async fn request_chat_build(
             .await
             .map(val),
         "request_chat_unread" => rc::build_request_chat_unread(ctx, who).await.map(val),
+        "request_chat_search" => rc::build_request_chat_search(ctx, who, arg(body))
+            .await
+            .map(val),
         "request_chat_people" => rc::build_request_chat_people(ctx, who, arg(body))
             .await
             .map(val),
@@ -5630,7 +5633,7 @@ async fn request_chat_build(
     }
 }
 
-/// Чат заявки (Фаза 56, план 38, T-56-38-01/02): шесть операций x Администратор, Менеджер,
+/// Чат заявки (Фаза 56, план 38, T-56-38-01/02): семь операций x Администратор, Менеджер,
 /// автор, участник, посторонний, без сессии. Ответ сверяется по телу: 404 даёт и
 /// отсутствующий маршрут, а 200 - `spa_fallback`; `im_support::http::post` требует
 /// `application/json`. Десктопный путь обязан ответить тем же.
@@ -5642,6 +5645,7 @@ async fn request_chat_role_matrix_http() {
     let (ctx, rid) = (&w.ctx, w.request);
     request_chat_support::sent(ctx, &w.author.ck, w.conv, "rcm-0001", "Не печатает").await;
     let last = chat_support::audit(ctx, rid, "create", Some(w.author.id), None, 100).await;
+    let search_body = json!({ "query": "печатает" });
 
     for (who, role) in [
         (&w.admin, Role::Admin),
@@ -5709,6 +5713,15 @@ async fn request_chat_role_matrix_http() {
             .await
             .expect("build unread");
         assert_eq!(desktop, un, "{}: транспорты разошлись", who.name);
+
+        let (st, found) = post(ctx, "request_chat_search", &who.ck, search_body.clone()).await;
+        assert_eq!(st, StatusCode::OK, "{} -> search: {found}", who.name);
+        assert_eq!(found["items"].as_array().map(Vec::len), Some(1), "{found}");
+        assert_eq!(found["items"][0]["requestId"], rid, "{found}");
+        let built = request_chat_build(ctx, &me, "request_chat_search", &search_body)
+            .await
+            .expect("build search");
+        assert_eq!(built, found, "{}: пути разошлись", who.name);
     }
 
     // Посторонний: 404 нашей ошибкой, а не отсутствием маршрута; чужая и
@@ -5736,11 +5749,21 @@ async fn request_chat_role_matrix_http() {
         un,
         json!({ "migrated": true, "items": [], "mutedRequestIds": [] })
     );
+    let (st, found) = post(
+        ctx,
+        "request_chat_search",
+        &w.outsider.ck,
+        search_body.clone(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "посторонний -> search: {found}");
+    assert_eq!(found, json!({ "items": [], "hasMore": false }));
 
-    // Без сессии: 401 на всех шести.
+    // Без сессии: 401 на всех семи.
     let mut all = request_chat_cases(rid, last).to_vec();
     all.push(("request_chat_unread", json!({})));
-    assert_eq!(all.len(), 6);
+    all.push(("request_chat_search", search_body.clone()));
+    assert_eq!(all.len(), 7);
     for (name, body) in all {
         let (st, http) = post(ctx, name, "", body).await;
         assert_eq!(st, StatusCode::UNAUTHORIZED, "без сессии -> {name}: {http}");

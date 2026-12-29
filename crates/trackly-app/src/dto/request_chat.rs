@@ -140,3 +140,39 @@ pub struct RequestChatMuteRequestDto {
     pub request_id: i64,
     pub muted: bool,
 }
+
+/// Поиск по сообщениям заявок (D-16). Только HTTP: в десктопе раздел «Чат» скрыт, поэтому
+/// в `bindings.ts` этих типов нет.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RequestChatSearchRequestDto {
+    pub query: String,
+    /// `messageId` последнего показанного совпадения: вернуть более старые.
+    #[serde(default)]
+    pub before_id: Option<i64>,
+    /// Не больше страницы `im_search`; без значения - вся страница.
+    #[serde(default)]
+    pub limit: Option<i64>,
+}
+
+/// Совпадение: `match_start`/`match_len` считаются в знаках `snippet`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RequestChatSearchItemDto {
+    pub message_id: i64,
+    pub request_id: i64,
+    pub request_type: String,
+    pub seq: i64,
+    pub author_name: Option<String>,
+    pub created_at_utc: i64,
+    pub snippet: String,
+    pub match_start: i64,
+    pub match_len: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RequestChatSearchResponseDto {
+    pub items: Vec<RequestChatSearchItemDto>,
+    pub has_more: bool,
+}

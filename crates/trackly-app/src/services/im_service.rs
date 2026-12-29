@@ -3572,7 +3572,7 @@ impl ImService {
 }
 
 /// Максимальная длина запроса поиска в знаках.
-const SEARCH_QUERY_MAX_CHARS: usize = 200;
+pub(super) const SEARCH_QUERY_MAX_CHARS: usize = 200;
 /// Длина сниппета в знаках (без многоточий).
 const SNIPPET_CHARS: usize = 120;
 
@@ -3588,7 +3588,7 @@ fn fold_char(c: char) -> char {
 /// (S-WR-05: целиковая свёртка запроса расходилась с текстом на знаках вроде `İ`),
 /// а сниппет режется по ОРИГИНАЛЬНОМУ тексту. Подсветка не выходит за сниппет:
 /// при запросе длиннее сниппета `match_len` обрезается до его конца.
-fn build_snippet(body: &str, query: &str) -> (String, i64, i64) {
+pub(super) fn build_snippet(body: &str, query: &str) -> (String, i64, i64) {
     let chars: Vec<char> = body.chars().collect();
     let folded: Vec<char> = chars.iter().map(|c| fold_char(*c)).collect();
     let needle: Vec<char> = query.chars().map(fold_char).collect();

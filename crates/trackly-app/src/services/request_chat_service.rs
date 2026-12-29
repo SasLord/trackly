@@ -1,5 +1,5 @@
 //! Операции, которые есть только у чата заявки (Phase 56): открыть, события и их
-//! прочтение, непрочитанное, люди для «@», заглушение. Сообщения идут через `ImService`.
+//! прочтение, непрочитанное, поиск, люди для «@», заглушение. Сообщения идут через `ImService`.
 //!
 //! Доступ проверяется раньше признака переноса, а несуществующая, чужая, удалённая и
 //! `ad_register` заявки отвечают одним и тем же `NotFound`: ни одно состояние чата не
@@ -11,22 +11,24 @@ use std::sync::Arc;
 
 use rusqlite::Connection;
 use trackly_core::auth::{Identity, Role};
-use trackly_core::domain::im::fold_name;
+use trackly_core::domain::im::{fold_name, SEARCH_MIN_CHARS, SEARCH_PAGE};
 use trackly_core::error::AppError;
 use trackly_infra::db::{pools::ReaderPool, writer_worker::WriterHandle};
 use trackly_infra::error_conversions::map_rusqlite;
+use trackly_infra::repos::im_access::active_role_on;
 use trackly_infra::repos::im_ops;
 use trackly_infra::repos::request_chat::{
     self, AttachmentAuditRow, RequestEventRow, RequestViewer,
 };
 
 use super::im_publish::{ImPublisher, StateScope};
-use super::im_service::conversation_dto_on;
+use super::im_service::{build_snippet, conversation_dto_on, SEARCH_QUERY_MAX_CHARS};
 use super::request_service::{notes_of, related_request_id_of};
 use crate::dto::im::{ImConversationDto, ImDraftDto};
 use crate::dto::request_chat::{
     RequestChatEventDto, RequestChatEventFileDto, RequestChatEventsDto, RequestChatOpenDto,
-    RequestChatOpenState, RequestChatPeopleDto, RequestChatPersonDto, RequestChatUnreadDto,
+    RequestChatOpenState, RequestChatPeopleDto, RequestChatPersonDto, RequestChatSearchItemDto,
+    RequestChatSearchRequestDto, RequestChatSearchResponseDto, RequestChatUnreadDto,
     RequestChatUnreadItemDto,
 };
 
@@ -41,6 +43,14 @@ fn not_found(request_id: i64) -> AppError {
         entity: "request",
         id: request_id,
     }
+}
+
+/// Персонал видит все заявки. Роль из БД, а не из сеанса: понижение действует сразу.
+fn is_staff_on(conn: &Connection, user_id: i64) -> Result<bool, AppError> {
+    Ok(match active_role_on(conn, user_id)? {
+        Some(Role::Admin | Role::Manager) => true,
+        Some(Role::Employee) | None => false,
+    })
 }
 
 fn require_viewer_on(
@@ -334,10 +344,7 @@ impl RequestChatService {
             if !request_chat::migrated_flag_on(&tx)? {
                 return Ok(RequestChatUnreadDto::default());
             }
-            let staff = match trackly_infra::repos::im_access::active_role_on(&tx, user_id)? {
-                Some(Role::Admin | Role::Manager) => true,
-                Some(Role::Employee) | None => false,
-            };
+            let staff = is_staff_on(&tx, user_id)?;
             Ok(RequestChatUnreadDto {
                 migrated: true,
                 items: request_chat::unread_summary_on(&tx, user_id, staff)?
@@ -346,6 +353,65 @@ impl RequestChatService {
                     .collect(),
                 muted_request_ids: request_chat::muted_request_ids_on(&tx, user_id, staff)?,
             })
+        })
+        .await
+        .map_err(internal)?
+    }
+
+    /// Поиск по сообщениям доступных заявок (D-16): персоналу по всем, сотруднику по своим.
+    /// Правила запроса и страницы - как в `im_search`; до переноса ответ пустой.
+    pub async fn search(
+        &self,
+        caller: &Identity,
+        req: &RequestChatSearchRequestDto,
+    ) -> Result<RequestChatSearchResponseDto, AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let query = req.query.trim().to_string();
+        let qlen = query.chars().count();
+        if qlen > SEARCH_QUERY_MAX_CHARS {
+            return Err(AppError::Validation {
+                field: "query".into(),
+                message: "Запрос слишком длинный".into(),
+            });
+        }
+        if qlen < SEARCH_MIN_CHARS {
+            return Ok(RequestChatSearchResponseDto::default());
+        }
+        let before_id = req.before_id;
+        let limit = req.limit.unwrap_or(SEARCH_PAGE).clamp(1, SEARCH_PAGE);
+        let readers = self.readers.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = readers.acquire();
+            im_ops::require_active_caller_on(&conn, user_id)?;
+            let tx = conn.unchecked_transaction().map_err(map_rusqlite)?;
+            if !request_chat::migrated_flag_on(&tx)? {
+                return Ok(RequestChatSearchResponseDto::default());
+            }
+            let staff = is_staff_on(&tx, user_id)?;
+            let (mut hits, scan_exhausted) =
+                request_chat::search_on(&tx, user_id, staff, &query, before_id, limit + 1)?;
+            let has_more = hits.len() as i64 > limit || scan_exhausted;
+            hits.truncate(limit as usize);
+            let items = hits
+                .into_iter()
+                .map(|h| {
+                    let (snippet, match_start, match_len) = build_snippet(&h.body_text, &query);
+                    RequestChatSearchItemDto {
+                        message_id: h.message_id,
+                        request_id: h.request_id,
+                        request_type: h.request_type,
+                        seq: h.seq,
+                        author_name: h.author_name,
+                        created_at_utc: h.created_at_utc,
+                        snippet,
+                        match_start,
+                        match_len,
+                    }
+                })
+                .collect();
+            Ok(RequestChatSearchResponseDto { items, has_more })
         })
         .await
         .map_err(internal)?

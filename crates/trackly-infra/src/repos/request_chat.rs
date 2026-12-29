@@ -9,10 +9,12 @@ use std::collections::HashSet;
 use rusqlite::{params, Connection, OptionalExtension};
 use trackly_core::auth::Role;
 use trackly_core::domain::chat::request_type_has_chat;
+use trackly_core::domain::im::{fold_name, norm_fts, SEARCH_MIN_CHARS, SEARCH_SHORT_SCAN_MAX};
 use trackly_core::error::AppError;
 
 use super::im_access::{access_on, request_parent_for_on, request_recipients_on};
 use super::im_ops::{discard_user_drafts_files_on, request_audience_on, RequestAudience};
+use super::im_sqlite::{escape_like, fts_phrase};
 use super::repairs_sqlite::request_visibility_clause;
 use super::{SqliteImRepository, SqliteRepairRepository};
 use crate::error_conversions::map_rusqlite;
@@ -797,6 +799,108 @@ pub fn legacy_unread_summary_on(
         visibility = visibility_sql(staff),
     );
     query_counts(conn, &sql, user_id)
+}
+
+// ------------------------------------------------------------------------- поиск
+
+/// Совпадение поиска по сообщениям заявок (D-16).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RequestSearchHit {
+    pub message_id: i64,
+    pub request_id: i64,
+    pub request_type: String,
+    pub seq: i64,
+    pub author_name: Option<String>,
+    pub created_at_utc: i64,
+    pub body_text: String,
+}
+
+/// Поиск по сообщениям доступных заявок, сначала новые: от 3 знаков - по индексу, 2 знака -
+/// просмотром последних [`SEARCH_SHORT_SCAN_MAX`] сообщений, как в поиске по беседам. `true` -
+/// просмотр упёрся в этот предел. `staff` определяет вызывающий по роли из БД.
+pub fn search_on(
+    conn: &Connection,
+    user_id: i64,
+    staff: bool,
+    query: &str,
+    before_id: Option<i64>,
+    limit: i64,
+) -> Result<(Vec<RequestSearchHit>, bool), AppError> {
+    const COLS: &str = "m.id AS id, r.id AS request_id, r.request_type AS request_type, \
+                        m.seq AS seq, u.full_name AS author_name, \
+                        m.created_at_utc AS created_at_utc, m.body_text AS body_text";
+    let q = query.trim();
+    let chars = q.chars().count();
+    if chars < SEARCH_MIN_CHARS || limit <= 0 {
+        return Ok((Vec::new(), false));
+    }
+    let visible = format!(
+        "JOIN im_conversations c ON c.id = m.conversation_id AND c.kind = 'request' \
+         JOIN requests r ON r.id = c.request_id \
+         LEFT JOIN users u ON u.id = m.author_user_id \
+         WHERE m.kind = 'text' AND m.deleted_at_utc IS NULL AND m.purged_at_utc IS NULL \
+         AND r.deleted_at_utc IS NULL AND r.request_type <> 'ad_register'{} \
+         AND (?2 IS NULL OR m.id < ?2)",
+        visibility_sql(staff)
+    );
+    if chars >= 3 {
+        let sql = format!(
+            "SELECT {COLS} FROM im_messages_fts f JOIN im_messages m ON m.id = f.rowid \
+             {visible} AND im_messages_fts MATCH ?3 ORDER BY m.id DESC LIMIT ?4"
+        );
+        let hits = query_hits(
+            conn,
+            &sql,
+            params![user_id, before_id, fts_phrase(q), limit],
+        )?;
+        return Ok((hits, false));
+    }
+    let scanned: i64 = conn
+        .query_row(
+            &format!(
+                "SELECT COUNT(*) FROM (SELECT 1 FROM im_messages m {visible} \
+                 ORDER BY m.id DESC LIMIT ?3)"
+            ),
+            params![user_id, before_id, SEARCH_SHORT_SCAN_MAX],
+            |r| r.get(0),
+        )
+        .map_err(map_rusqlite)?;
+    let like = format!("%{}%", escape_like(&fold_name(&norm_fts(q))));
+    let sql = format!(
+        "SELECT * FROM (SELECT {COLS} FROM im_messages m {visible} \
+                        ORDER BY m.id DESC LIMIT ?3) s \
+         WHERE tr_fold(s.body_text) LIKE ?4 ESCAPE '\\' ORDER BY s.id DESC LIMIT ?5"
+    );
+    let hits = query_hits(
+        conn,
+        &sql,
+        params![user_id, before_id, SEARCH_SHORT_SCAN_MAX, like, limit],
+    )?;
+    Ok((hits, scanned >= SEARCH_SHORT_SCAN_MAX))
+}
+
+fn query_hits(
+    conn: &Connection,
+    sql: &str,
+    params: &[&dyn rusqlite::ToSql],
+) -> Result<Vec<RequestSearchHit>, AppError> {
+    let mut stmt = conn.prepare(sql).map_err(map_rusqlite)?;
+    let rows = stmt
+        .query_map(params, |r| {
+            Ok(RequestSearchHit {
+                message_id: r.get("id")?,
+                request_id: r.get("request_id")?,
+                request_type: r.get("request_type")?,
+                seq: r.get("seq")?,
+                author_name: r.get("author_name")?,
+                created_at_utc: r.get("created_at_utc")?,
+                body_text: r.get("body_text")?,
+            })
+        })
+        .map_err(map_rusqlite)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(map_rusqlite)?;
+    Ok(rows)
 }
 
 fn visibility_sql(staff: bool) -> String {
