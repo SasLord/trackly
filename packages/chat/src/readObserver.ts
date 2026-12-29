@@ -12,31 +12,60 @@ export interface ReadObserverOpts {
 
 const THRESHOLDS = [0, 0.3, 0.6, 1];
 
-/** Подключает наблюдение за элементами `[data-seq]` внутри `root`; возвращает отключение. */
+const TARGETS = '[data-seq], [data-audit-id]';
+
+/** Что наблюдается: сообщение или событие. Номера у них независимые, поэтому и учёт раздельный. */
+interface Track {
+  /** Строки на экране. */
+  onScreen: Map<number, HTMLElement>;
+  visible(id: number, ratio: number, nowMs: number): void;
+  hidden(id: number): void;
+}
+
+/**
+ * Подключает наблюдение за сообщениями `[data-seq]` и событиями `[data-audit-id]` внутри `root`;
+ * возвращает отключение.
+ */
 export function attachReadObserver(
   root: HTMLElement,
   tracker: ReadTrackerApi,
   opts: ReadObserverOpts = {},
 ): () => void {
   const now = opts.now ?? (() => Date.now());
-  /** Сообщения на экране. */
-  const onScreen = new Map<number, HTMLElement>();
+  const messages: Track = {
+    onScreen: new Map(),
+    visible: (seq, ratio, at) => tracker.noteVisible(seq, ratio, at),
+    hidden: (seq) => tracker.noteHidden(seq),
+  };
+  const events: Track = {
+    onScreen: new Map(),
+    visible: (auditId, ratio, at) => tracker.noteEventVisible(auditId, ratio, at),
+    hidden: (auditId) => tracker.noteEventHidden(auditId),
+  };
+  /** Чья это строка и её номер; null - не наблюдаемая. */
+  const trackOf = (el: HTMLElement): { track: Track; id: number } | null => {
+    const { seq, auditId } = el.dataset;
+    const raw = seq ?? auditId;
+    const id = raw === undefined ? NaN : Number(raw);
+    return Number.isFinite(id) ? { track: seq !== undefined ? messages : events, id } : null;
+  };
 
   const io = new IntersectionObserver(
     (entries) => {
       for (const e of entries) {
-        const raw = (e.target as HTMLElement).dataset.seq;
-        const seq = raw === undefined ? NaN : Number(raw);
-        if (!Number.isFinite(seq)) continue;
+        const el = e.target as HTMLElement;
+        const found = trackOf(el);
+        if (!found) continue;
+        const { track, id } = found;
         const h = e.intersectionRect.height;
         if (e.isIntersecting && h > 0) {
-          onScreen.set(seq, e.target as HTMLElement);
+          track.onScreen.set(id, el);
           const ratio = shownRatio(h, e.boundingClientRect.height, root.clientHeight);
-          tracker.noteVisible(seq, ratio, now());
-        } else if ((onScreen.get(seq) ?? e.target) === e.target) {
+          track.visible(id, ratio, now());
+        } else if ((track.onScreen.get(id) ?? el) === el) {
           // Не тот узел — группу перерисовали: сообщение на экране в новом узле.
-          onScreen.delete(seq);
-          tracker.noteHidden(seq);
+          track.onScreen.delete(id);
+          track.hidden(id);
         }
       }
     },
@@ -47,18 +76,20 @@ export function attachReadObserver(
   // доля мала всегда): такие меряем сами на каждом пересчёте.
   const measureTall = (): void => {
     const view = root.getBoundingClientRect();
-    for (const [seq, el] of onScreen) {
-      const r = el.getBoundingClientRect();
-      if (r.height * READ_RATIO <= view.height) continue;
-      const h = Math.min(r.bottom, view.bottom) - Math.max(r.top, view.top);
-      tracker.noteVisible(seq, shownRatio(Math.max(0, h), r.height, view.height), now());
+    for (const track of [messages, events]) {
+      for (const [id, el] of track.onScreen) {
+        const r = el.getBoundingClientRect();
+        if (r.height * READ_RATIO <= view.height) continue;
+        const h = Math.min(r.bottom, view.bottom) - Math.max(r.top, view.top);
+        track.visible(id, shownRatio(Math.max(0, h), r.height, view.height), now());
+      }
     }
   };
 
   const observe = (el: Node): void => {
-    if (el instanceof HTMLElement && el.dataset.seq !== undefined) io.observe(el);
+    if (el instanceof HTMLElement && trackOf(el)) io.observe(el);
   };
-  const scan = (): void => root.querySelectorAll('[data-seq]').forEach(observe);
+  const scan = (): void => root.querySelectorAll(TARGETS).forEach(observe);
   scan();
   // Лента подгружается и дополняется: новые узлы подключаем сами.
   const mo = new MutationObserver((records) => {
@@ -66,14 +97,16 @@ export function attachReadObserver(
       r.addedNodes.forEach((n) => {
         if (!(n instanceof HTMLElement)) return;
         observe(n);
-        n.querySelectorAll('[data-seq]').forEach(observe);
+        n.querySelectorAll(TARGETS).forEach(observe);
       });
       r.removedNodes.forEach((n) => {
         if (!(n instanceof HTMLElement)) return;
-        const raw = n.dataset.seq;
-        if (raw === undefined) return;
-        onScreen.delete(Number(raw));
-        tracker.noteHidden(Number(raw));
+        // Строку переставили, а не убрали: повторно о ней IntersectionObserver не сообщит.
+        if (root.contains(n)) return;
+        const found = trackOf(n);
+        if (!found) return;
+        found.track.onScreen.delete(found.id);
+        found.track.hidden(found.id);
       });
     }
   });

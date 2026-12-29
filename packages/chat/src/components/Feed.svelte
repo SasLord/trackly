@@ -1,11 +1,12 @@
 <script lang="ts">
   import { onDestroy, onMount, tick, untrack } from 'svelte';
+  import type { Snippet } from 'svelte';
   import Icon from '@trackly/link-design/Icon.svelte';
   import LkButton from '@trackly/link-design/LkButton.svelte';
   import LkSpinner from '@trackly/link-design/LkSpinner.svelte';
   import { getChatHost } from '../host';
   import { buildFeed, placeNewDivider } from '../policies/feed';
-  import { isEveryone, isRoomLike } from '../policies/kinds';
+  import { isEveryone, isRequest, isRoomLike } from '../policies/kinds';
   import {
     anchorScrollTop,
     isNearBottom,
@@ -14,6 +15,8 @@
     shouldStickOnMediaLoad,
     tailAction,
   } from '../policies/scroll';
+  import { isUnreadEvent, mergeEvents } from '../policies/threadEvents';
+  import type { ThreadEvent } from '../policies/threadModels';
   import { attachReadObserver } from '../readObserver';
   import {
     chatMessages,
@@ -28,8 +31,10 @@
   import { chatReactions, nextTarget, noteConfirmed } from '../stores/reactionSeen.svelte';
   import { noteMentionConfirmed } from '../stores/mentionSeen.svelte';
   import { mentionNotices, watchMentionNotices } from '../stores/mentionNotice.svelte';
+  import { threadEvents } from '../stores/threadEvents.svelte';
   import type { ImConversation } from '../types';
   import DayDivider from './DayDivider.svelte';
+  import EventRow from './EventRow.svelte';
   import JumpButtons from './JumpButtons.svelte';
   import MessageGroup from './MessageGroup.svelte';
   import NewDivider from './NewDivider.svelte';
@@ -43,12 +48,32 @@
     conversation,
     onretry,
     oncompose,
+    events,
+    dividerLabel,
+    emptyState,
+    ariaLabel = 'Сообщения беседы',
+    onfile,
+    onrequest,
   }: {
     conversation: ImConversation | null;
     /** Повторить открытие беседы после ошибки первой загрузки. */
     onretry?: () => void;
     /** «Написать» в пустом состоянии «Нет выбранной беседы». */
     oncompose?: () => void;
+    /**
+     * События ветки в порядке сервера (Фаза 56, D-06). Те же события кладут в setThreadEvents: по ним
+     * считаются прочтение и разделитель. Не переданы - обычная лента чата.
+     */
+    events?: ThreadEvent[];
+    /** Подпись разделителя непрочитанного; по умолчанию «Новые сообщения». */
+    dividerLabel?: string;
+    /** Что показать под событиями, когда сообщений нет. */
+    emptyState?: Snippet;
+    ariaLabel?: string;
+    /** Открыть файл события. */
+    onfile?: (id: number) => void;
+    /** Открыть заявку, названную в событии. */
+    onrequest?: (id: number) => void;
   } = $props();
 
   const NEAR_TOP_PX = 120;
@@ -85,9 +110,21 @@
   const messages = $derived(sameConv ? chatMessages.items : []);
   const feed = $derived.by(() => {
     const host = getChatHost();
-    const base = buildFeed(messages, { meId: host.userId() ?? 0, nowSec: host.now(), kind });
+    const plain = buildFeed(messages, { meId: host.userId() ?? 0, nowSec: host.now(), kind });
+    const base = events
+      ? mergeEvents(plain, events, {
+          hasOlder: chatMessages.hasOlder,
+          hasNewer: chatMessages.hasNewer,
+        })
+      : plain;
     // Граница разделителя берётся из readTracker (фиксируется при открытии), не из живого курсора.
-    return chatRead.dividerSeq === null ? base : placeNewDivider(base, chatRead.dividerSeq - 1);
+    const { dividerSeq, dividerAuditId } = chatRead;
+    if (dividerSeq === null && dividerAuditId === null) return base;
+    return placeNewDivider(
+      base,
+      dividerSeq === null ? Infinity : dividerSeq - 1,
+      dividerAuditId === null ? null : dividerAuditId - 1,
+    );
   });
   const nowSec = $derived(getChatHost().now());
   const pending = $derived(
@@ -339,6 +376,7 @@
       initialDone = false;
       positioned = false;
       prevTailSeq = null;
+      knownEvents = null;
       prevPendingCount = 0;
       newCount = 0;
       nearBottom = true;
@@ -356,6 +394,7 @@
       initialDone = true;
       prevTailSeq = messages.length > 0 ? messages[messages.length - 1].seq : 0;
       prevPendingCount = pending.length;
+      if (events) knownEvents = new Set(events.map((e) => e.key));
       void tick().then(() => {
         if (!scrollToDivider()) scrollToBottom();
         positioned = true;
@@ -375,8 +414,10 @@
       let grew = 0;
       let ownTail = false;
       if (prevTailSeq !== null && tail !== null && tail > prevTailSeq) {
+        // Догруженное переходом к событию - не новые сообщения.
+        const seenTail = Math.max(prevTailSeq, chatMessages.extendedSeq);
         for (const m of messages) {
-          if (m.seq > prevTailSeq) {
+          if (m.seq > seenTail) {
             grew += 1;
             if (m.isOwn) ownTail = true;
           }
@@ -399,6 +440,35 @@
         });
       } else if (act === 'count') {
         newCount += grew;
+      }
+    });
+  });
+
+  // Пришли события: у низа едем вниз, иначе чужие непрочитанные считаются на «↓» (UI-SPEC §3.4, §4).
+  let knownEvents: Set<string> | null = null;
+  $effect(() => {
+    const list = events;
+    untrack(() => {
+      const known = knownEvents;
+      if (!list || !initialDone) return;
+      knownEvents = new Set(list.map((e) => e.key));
+      if (known === null) return;
+      const added = list.filter((e) => !known.has(e.key));
+      const act = tailAction({
+        grew: added.length,
+        ownTail: false,
+        sentNow: false,
+        fromPage: false,
+        nearBottom,
+        hasNewer: chatMessages.hasNewer,
+      });
+      if (act === 'bottom') {
+        void tick().then(() => {
+          scrollToBottom();
+          measure();
+        });
+      } else if (act === 'count') {
+        newCount += added.filter((e) => isUnreadEvent(e, threadEvents.readAuditId)).length;
       }
     });
   });
@@ -427,12 +497,26 @@
   let hlTimer: ReturnType<typeof setTimeout> | null = null;
   let hlEl: HTMLElement | null = null;
   let lastFocusN = 0;
+  let lastEventFocusN = threadEvents.focusReq?.n ?? 0;
+  /** Подсвеченное событие (переход из полосы состояния). */
+  let hlEvent = $state<string | null>(null);
 
   function clearHighlight(): void {
     if (hlTimer !== null) clearTimeout(hlTimer);
     hlTimer = null;
     hlEl?.removeAttribute('data-hl');
     hlEl = null;
+    hlEvent = null;
+  }
+
+  /** Ставит строку в середину области. */
+  function scrollToMiddle(el: HTMLElement): void {
+    if (!listEl) return;
+    const top = el.getBoundingClientRect().top - listEl.getBoundingClientRect().top;
+    listEl.scrollTop = Math.max(
+      0,
+      listEl.scrollTop + top - (listEl.clientHeight - el.offsetHeight) / 2,
+    );
   }
 
   $effect(() => {
@@ -443,16 +527,32 @@
       void tick().then(() => {
         const el = listEl?.querySelector<HTMLElement>(`[data-seq="${req.seq}"]`);
         if (!el || !listEl) return;
-        // Сообщение — в середину области.
-        const top = el.getBoundingClientRect().top - listEl.getBoundingClientRect().top;
-        listEl.scrollTop = Math.max(
-          0,
-          listEl.scrollTop + top - (listEl.clientHeight - el.offsetHeight) / 2,
-        );
+        scrollToMiddle(el);
         clearHighlight();
         el.setAttribute('data-hl', '');
         hlEl = el;
         hlTimer = setTimeout(clearHighlight, HIGHLIGHT_MS);
+        measure();
+      });
+    });
+  });
+
+  // Переход к событию (jumpToEvent, UI-SPEC §3.3): середина, подсветка 2 с, фокус на строке.
+  $effect(() => {
+    const req = threadEvents.focusReq;
+    untrack(() => {
+      if (!req || req.n === lastEventFocusN || !sameConv) return;
+      lastEventFocusN = req.n;
+      const auditId = events?.find((e) => e.key === req.key)?.auditId ?? null;
+      if (auditId === null) return;
+      void tick().then(() => {
+        const el = listEl?.querySelector<HTMLElement>(`[data-audit-id="${auditId}"]`);
+        if (!el) return;
+        scrollToMiddle(el);
+        clearHighlight();
+        hlEvent = req.key;
+        hlTimer = setTimeout(clearHighlight, HIGHLIGHT_MS);
+        el.focus({ preventScroll: true });
         measure();
       });
     });
@@ -501,14 +601,7 @@
 
 <div class="wrap">
   <!-- tabindex: на ленту уходит фокус, когда стёрта последняя строка в фокусе (Фаза 52). -->
-  <div
-    class="list"
-    bind:this={listEl}
-    {onscroll}
-    role="log"
-    tabindex="-1"
-    aria-label="Сообщения беседы"
-  >
+  <div class="list" bind:this={listEl} {onscroll} role="log" tabindex="-1" aria-label={ariaLabel}>
     {#if !conversation}
       <div class="state">
         <span class="state-icon"><Icon name="compose" size={48} /></span>
@@ -533,7 +626,7 @@
           <button type="button" class="link" onclick={() => void pageOlder()}>Повторить</button>
         </div>
       {/if}
-      {#if empty && pending.length === 0}
+      {#if empty && pending.length === 0 && !emptyState && !isRequest(kind)}
         <p class="empty">
           {#if isEveryone(kind)}Это начало комнаты «{conversation.title ?? ''}». Её видят все
             сотрудники, в том числе новые.{:else if isRoomLike(kind)}Это начало комнаты «{conversation.title ??
@@ -544,13 +637,27 @@
         {#if item.type === 'day'}
           <DayDivider tsSec={item.tsSec} {nowSec} />
         {:else if item.type === 'new'}
-          <NewDivider />
+          <NewDivider label={dividerLabel} />
         {:else if item.type === 'system'}
           <SystemRow message={item.message} />
+        {:else if item.type === 'event'}
+          <EventRow
+            event={item.event}
+            highlighted={item.event.key === hlEvent}
+            {onfile}
+            {onrequest}
+          />
         {:else if item.type === 'group'}
           <MessageGroup group={item} conv={conversation} writable={!conversation.readOnly} />
         {/if}
       {/each}
+      {#if empty && pending.length === 0}
+        {#if emptyState}
+          {@render emptyState()}
+        {:else if isRequest(kind)}
+          <p class="empty empty--title">Сообщений пока нет</p>
+        {/if}
+      {/if}
       {#each pending as p (p.clientMsgId)}
         <PendingMessage item={p} />
       {/each}
@@ -560,6 +667,7 @@
     {showUnread}
     {showDown}
     {newCount}
+    countLabel={events ? 'Новых' : undefined}
     {showReaction}
     {reactionCount}
     onreaction={jumpReaction}
@@ -625,6 +733,11 @@
     color: var(--lk-text-2);
     font-size: 14px;
     text-align: center;
+  }
+
+  .empty--title {
+    color: var(--lk-text);
+    font-weight: 600;
   }
 
   .older-fail {

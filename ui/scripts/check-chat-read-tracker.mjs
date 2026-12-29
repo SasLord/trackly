@@ -587,8 +587,8 @@ const MUTANTS = [
   {
     name: 'решение без учёта переднего плана',
     file: TRK,
-    from: 'if (readDecision(c.ratio, dwell, visibleFlag, focusedFlag)) {',
-    to: 'if (readDecision(c.ratio, dwell, true, true)) {',
+    from: 'return readDecision(c.ratio, dwell, visibleFlag, focusedFlag);',
+    to: 'return readDecision(c.ratio, dwell, true, true);',
     equivalent: true,
     reason: 'второй слой: since не отсчитывается вне переднего плана, dwell = 0',
   },
@@ -665,7 +665,7 @@ const MUTANTS = [
   {
     name: 'ресинк не повторяет отметку (WR-04)',
     file: TRK,
-    from: '  offResync = subscribeResync(() => batcher?.retryNow());\n',
+    from: '    batcher?.retryNow();\n',
     to: '',
     expect: 'T8',
   },
@@ -693,8 +693,8 @@ const MUTANTS = [
   {
     name: 'реакция гасится до проверки решения о просмотре (перестановка)',
     file: TRK,
-    from: '    if (readDecision(c.ratio, dwell, visibleFlag, focusedFlag)) {\n      if (seq > max) max = seq;\n      confirmed.push(seq);',
-    to: '    confirmed.push(seq);\n    if (readDecision(c.ratio, dwell, visibleFlag, focusedFlag)) {\n      if (seq > max) max = seq;',
+    from: '    if (ripe(c, nowMs)) {\n      if (seq > max) max = seq;\n      confirmed.push(seq);',
+    to: '    confirmed.push(seq);\n    if (ripe(c, nowMs)) {\n      if (seq > max) max = seq;',
     expect: 'T11',
   },
   {

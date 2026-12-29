@@ -1,12 +1,19 @@
 <script lang="ts">
   // Разделитель «Новые сообщения» (UI-SPEC §7.3): линия акцента и подпись справа.
   // id нужен ленте, чтобы прокрутить к разделителю при открытии беседы.
-  let { id = 'lk-chat-new-divider' }: { id?: string } = $props();
+  let {
+    id = 'lk-chat-new-divider',
+    label = 'Новые сообщения',
+  }: {
+    id?: string;
+    /** В ветке с событиями - «Новое» (Фаза 56, DSN-09). */
+    label?: string;
+  } = $props();
 </script>
 
 <div class="new" {id} role="separator">
   <span class="line"></span>
-  <span class="label">Новые сообщения</span>
+  <span class="label">{label}</span>
 </div>
 
 <style>

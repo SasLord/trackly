@@ -15,6 +15,7 @@ import {
 } from '../policies/merge';
 import { shouldDropEdit } from '../policies/editPolicy';
 import { requoteReplies } from '../policies/replyPolicy';
+import { inWindow } from '../policies/threadEvents';
 import type { ImConversation, ImFrame, ImMessage } from '../types';
 import { upsertConversation } from './conversations.svelte';
 import { chatEdit, cancelEdit } from './edit.svelte';
@@ -46,6 +47,8 @@ export const chatMessages = $state({
   atBottom: true,
   /** Запрос «прокрутить к сообщению и подсветить» (переход по цитате ответа); n растёт на каждый. */
   focusReq: null as { seq: number; n: number } | null,
+  /** До какого seq хвост догрузил extendToTime: это не новые сообщения, лента к ним не едет. */
+  extendedSeq: 0,
 });
 
 let token = 0;
@@ -88,6 +91,7 @@ function clear(): void {
   chatMessages.syncError = false;
   chatMessages.atBottom = true;
   chatMessages.focusReq = null;
+  chatMessages.extendedSeq = 0;
 }
 
 registerUserScopedReset(() => {
@@ -326,6 +330,62 @@ export async function jumpToMessage(conversationId: number, seq: number): Promis
   } catch {
     return false;
   }
+}
+
+/**
+ * Догружает окно до момента `atUtc` (переход к событию, Фаза 56). Страницы копятся в стороне и
+ * вливаются разом: при сбое окно не меняется и ответ false. true - момент внутри окна.
+ */
+export async function extendToTime(atUtc: number): Promise<boolean> {
+  const id = chatMessages.conversationId;
+  if (id === null || chatMessages.loading || chatMessages.error) return false;
+  const win = { hasOlder: chatMessages.hasOlder, hasNewer: chatMessages.hasNewer };
+  const reached = (items: ImMessage[], w: { hasOlder: boolean; hasNewer: boolean }): boolean =>
+    inWindow(atUtc, items[0]?.createdAtUtc ?? null, items.at(-1)?.createdAtUtc ?? null, w);
+  if (reached(chatMessages.items, win)) return true;
+  const older = !reached(chatMessages.items, { ...win, hasNewer: false });
+  const edgeOf = older ? lowestSeq : highestSeq;
+  const start = edgeOf(chatMessages.items);
+  if (start === null) return false;
+  const mine = token;
+  const g = gen;
+  let edge = start;
+  let more = true;
+  let got: ImMessage[] = [];
+  try {
+    while (
+      more &&
+      (got.length === 0 || !reached(got, { hasOlder: older && more, hasNewer: !older && more }))
+    ) {
+      const args = older
+        ? { conversationId: id, beforeSeq: edge }
+        : { conversationId: id, afterSeq: edge };
+      const res = parseHistory(await getChatHost().call('im_history', args));
+      if (mine !== token || g !== gen || !res) return false;
+      got = mergeMessages(got, res.messages);
+      const next = edgeOf(res.messages);
+      // Пустая страница: дальше идти некуда, что бы ни говорил признак.
+      more = (older ? res.hasOlder : res.hasNewer) && next !== null;
+      if (next !== null) edge = next;
+    }
+  } catch {
+    return false;
+  }
+  const now = edgeOf(chatMessages.items);
+  // Край окна за это время обрезали или стёрли: вливание оставило бы дыру.
+  if (now === null || (older ? now > start : now < start)) return false;
+  const merged = mergeMessages(chatMessages.items, got);
+  if (older) {
+    chatMessages.items = merged;
+    if (edge <= now) chatMessages.hasOlder = more;
+    return true;
+  }
+  chatMessages.extendedSeq = Math.max(chatMessages.extendedSeq, edge);
+  if (edge >= now) chatMessages.hasNewer = more;
+  syncedRev = Math.max(syncedRev, maxRev(got));
+  applyTrim(merged);
+  if (!chatMessages.hasNewer) void syncOpen();
+  return true;
 }
 
 /** Один запрос дельты; false — ответ негоден. Вызывающий проверяет токен. */

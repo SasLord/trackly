@@ -6,6 +6,7 @@
     showUnread,
     showDown,
     newCount = 0,
+    countLabel = 'Новых сообщений',
     showReaction = false,
     reactionCount = 0,
     onunread,
@@ -15,6 +16,8 @@
     showUnread: boolean;
     showDown: boolean;
     newCount?: number;
+    /** Подпись счётчика для чтения с экрана; в ветке с событиями - «Новых» (Фаза 56). */
+    countLabel?: string;
     /** Есть непрочитанная реакция вне видимой области (UI-SPEC §3.4). */
     showReaction?: boolean;
     reactionCount?: number;
@@ -34,7 +37,7 @@
   <button type="button" class="down" aria-label="К последним сообщениям" onclick={ondown}>
     <Icon name="arrow-down" size={18} />
     {#if newCount > 0}
-      <span class="cnt" aria-label="Новых сообщений: {newCount}"
+      <span class="cnt" aria-label="{countLabel}: {newCount}"
         >{newCount > 99 ? '99+' : newCount}</span
       >
     {/if}
