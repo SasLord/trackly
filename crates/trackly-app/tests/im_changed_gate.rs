@@ -22,6 +22,8 @@
 //!   `body_text` (и после `DELETE FROM im_messages`) в той же функции стоит
 //!   `fts_update_on(` / `fts_delete_on(`; любой `SET rev` в `im_messages` лежит в функции,
 //!   где снимок стоит РАНЬШЕ записи (реакции и закрепление бампят `rev` тем же путём).
+//!   Фаза 56-15: перенумерация при объединении заявок освобождена поимённо
+//!   (`RENUMBER_EXEMPT`), пока не трогает содержимое.
 //! * Мутационные доказательства: удаление, перестановка, вынос в замыкание,
 //!   незарегистрированная функция; каждый якорь встречается ровно один раз.
 //!
@@ -497,6 +499,14 @@ const PURGE_EXEMPT: &[(&str, &str, &str)] = &[(
     "стирание: единственный писатель, удаляющий историю версий; снимок хранил бы текст",
 )];
 
+/// (файл, функция, причина): запись нового `rev` без снимка ревизии. Освобождает только
+/// `UPDATE im_messages` с `rev` и без [`CONTENT_COLUMNS`], ровно одно место.
+const RENUMBER_EXEMPT: &[(&str, &str, &str)] = &[(
+    "trackly-infra/src/repos/request_chat_merge.rs",
+    "merge_request_conversations_on",
+    "перенумерация при объединении: текст и удаление не меняются, снимок дал бы ложную правку",
+)];
+
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
 }
@@ -935,6 +945,7 @@ fn check_revisions(sources: &[(String, String)]) -> Result<usize, String> {
     let mut sites = 0usize;
     let mut exempt_seen: Vec<usize> = vec![0; REVISION_EXEMPT.len()];
     let mut purge_seen: Vec<usize> = vec![0; PURGE_EXEMPT.len()];
+    let mut renumber_seen: Vec<usize> = vec![0; RENUMBER_EXEMPT.len()];
     for (file, src) in sources {
         let s = normalize(src);
         let f = fns(&s);
@@ -967,8 +978,16 @@ fn check_revisions(sources: &[(String, String)]) -> Result<usize, String> {
                 && clause
                     .split(',')
                     .any(|part| part.trim_start().starts_with("rev ="));
-            let content =
-                always_content || bumps_rev || CONTENT_COLUMNS.iter().any(|c| clause.contains(c));
+            let writes_content =
+                always_content || CONTENT_COLUMNS.iter().any(|c| clause.contains(c));
+            let renumber_owner = RENUMBER_EXEMPT
+                .iter()
+                .position(|(ef, eo, _)| *ef == file.as_str() && *eo == owner);
+            if let (true, false, Some(i)) = (bumps_rev, writes_content, renumber_owner) {
+                renumber_seen[i] += 1;
+                continue;
+            }
+            let content = writes_content || bumps_rev;
             let purge_owner = PURGE_EXEMPT
                 .iter()
                 .position(|(ef, eo, _)| *ef == file.as_str() && *eo == owner);
@@ -1037,6 +1056,14 @@ fn check_revisions(sources: &[(String, String)]) -> Result<usize, String> {
             v.push(format!(
                 "D: освобождение {f}::{o} ожидает ровно одно место, найдено {}",
                 exempt_seen[i]
+            ));
+        }
+    }
+    for (i, (f, o, _)) in RENUMBER_EXEMPT.iter().enumerate() {
+        if renumber_seen[i] != 1 {
+            v.push(format!(
+                "D: перенумерация {f}::{o} ожидает ровно одно место, найдено {}",
+                renumber_seen[i]
             ));
         }
     }
@@ -1589,6 +1616,69 @@ fn mutation_second_legacy_tag_in_backfill_is_red() {
         err.contains(&format!("{BACKFILL}::retag_on")) && err.contains("REVISION_EXEMPT"),
         "{err}"
     );
+}
+
+const MERGE: &str = "trackly-infra/src/repos/request_chat_merge.rs";
+const RENUMBER_HEAD: &str =
+    "\"UPDATE im_messages SET conversation_id = ?2, seq = ?3, rev = ?3, \\\n";
+
+fn with_real_merge(mutate: impl Fn(&str) -> String) -> Vec<(String, String)> {
+    let mut srcs = workspace_sources();
+    let (_, src) = srcs.iter_mut().find(|(f, _)| f == MERGE).expect(MERGE);
+    *src = mutate(src);
+    srcs
+}
+
+/// Освобождение перенумерации привязано к одной функции.
+#[test]
+fn mutation_renumbering_in_another_function_is_red() {
+    let srcs = with_real_merge(|s| {
+        format!(
+            "{s}\nfn renumber_again_on(tx: &Transaction<'_>) -> Result<(), AppError> {{\n    tx.execute(\"UPDATE im_messages SET conversation_id = 1, seq = 2, rev = 2 WHERE id = 1\", []).map_err(map_rusqlite)?;\n    Ok(())\n}}\n"
+        )
+    });
+    let err = check_revisions(&srcs).expect_err("красный");
+    assert!(
+        err.contains(&format!("{MERGE}::renumber_again_on")) && err.contains("без снимка"),
+        "{err}"
+    );
+}
+
+/// Текст или удаление в освобождённой записи снова требуют снимка.
+#[test]
+fn mutation_content_in_the_renumbering_is_red() {
+    for column in CONTENT_COLUMNS {
+        let srcs = with_real_merge(|s| {
+            replace_once(
+                s,
+                RENUMBER_HEAD,
+                &format!("{RENUMBER_HEAD}             {column} = NULL, \\\n"),
+            )
+        });
+        let err = check_revisions(&srcs).expect_err("красный");
+        assert!(
+            err.contains("::merge_request_conversations_on меняет содержимое")
+                && err.contains("ожидает ровно одно место, найдено 0"),
+            "{column}: {err}"
+        );
+    }
+}
+
+/// Вторая такая запись в той же функции не прячется за освобождением.
+#[test]
+fn mutation_second_renumbering_in_the_same_function_is_red() {
+    let anchor = "    move_copies_on(tx, source, target)?;\n";
+    let srcs = with_real_merge(|s| {
+        replace_once(
+            s,
+            anchor,
+            &format!(
+                "{anchor}    tx.execute(\"UPDATE im_messages SET rev = 1 WHERE id = 1\", []).map_err(map_rusqlite)?;\n"
+            ),
+        )
+    });
+    let err = check_revisions(&srcs).expect_err("красный");
+    assert!(err.contains("ожидает ровно одно место, найдено 2"), "{err}");
 }
 
 #[test]

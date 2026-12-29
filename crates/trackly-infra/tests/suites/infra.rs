@@ -151,6 +151,8 @@ mod repairs_repo;
 mod request_chat_backfill;
 #[path = "../request_chat_backfill_verify.rs"]
 mod request_chat_backfill_verify;
+#[path = "../request_chat_merge.rs"]
+mod request_chat_merge;
 #[path = "../request_chat_migration.rs"]
 mod request_chat_migration;
 #[path = "../request_chat_repo.rs"]

@@ -22,6 +22,7 @@ pub mod printers_sqlite;
 pub mod repairs_sqlite;
 pub mod request_chat;
 pub mod request_chat_backfill;
+pub mod request_chat_merge;
 pub mod request_chat_verify;
 pub mod requests_sqlite;
 
