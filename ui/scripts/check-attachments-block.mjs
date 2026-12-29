@@ -23,6 +23,8 @@
 //   [G10] (план 14) RequestDetail отбрасывает custom:attachment_* на клиенте и
 //        берёт события вложений через attachments.history('request', ...);
 //        CartridgeDetail тоже отбрасывает сырые custom:attachment_*.
+//        Время записей «Истории» заявки - formatDateTimeShort, как в строках вложений: иначе в
+//        одном списке UTC и местное время;
 //   [G11] (UAT G1) attachmentUrl кодирует в convertFileSrc только id: строка
 //        с `/` превращается в `%2F`, и схема trackly-att отвечает 404;
 //   [G12] (UAT G5) коды событий истории совпадают с сервером: Rust отрезает
@@ -238,6 +240,9 @@ export function check(files) {
   }
   if (!req.includes("attachments.history('request'")) {
     v.push({ code: 'G10', msg: "RequestDetail не зовёт attachments.history('request', ...)" });
+  }
+  if (!req.includes('{formatDateTimeShort(row.entry.createdAtUtc)}') || /getUTCHours/.test(req)) {
+    v.push({ code: 'G10', msg: 'RequestDetail показывает время истории не так, как вложения' });
   }
   if (!/startsWith\(\s*['"]custom:attachment_['"]\s*\)/.test(src['card:CartridgeDetail.svelte'])) {
     v.push({ code: 'G10', msg: 'CartridgeDetail не отбрасывает custom:attachment_* на клиенте' });
@@ -487,6 +492,18 @@ function selftest(files) {
           "attachments.history('request', id)",
           "attachments.history('device', id)",
           'request history call',
+        ),
+    },
+    {
+      name: 'RequestDetail показывает время истории своим форматом',
+      expect: 'G10',
+      make: () =>
+        mutate(
+          files,
+          'card:RequestDetail.svelte',
+          '{formatDateTimeShort(row.entry.createdAtUtc)}',
+          '{formatFullDate(row.entry.createdAtUtc)}',
+          'request history time',
         ),
     },
     {

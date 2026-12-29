@@ -29,6 +29,7 @@
   import OperationModal from '../cartridges/OperationModal.svelte';
   import { notifyPlaceContentChanged } from '$lib/stores/placeContentEvents.svelte';
   import { pushToast } from '@trackly/kit/stores/toast.svelte';
+  import { formatDateTimeShort } from '@trackly/kit/utils/date';
   import { apiCall } from '@trackly/transport/client';
   import { requests, repairs } from './api';
   import RepairDeviceStatus from './RepairDeviceStatus.svelte';
@@ -455,11 +456,6 @@
     if (diff < 86400) return `${Math.floor(diff / 3600)} ч. назад`;
     const d = new Date(utcSeconds * 1000);
     return `${String(d.getUTCDate()).padStart(2, '0')}.${String(d.getUTCMonth() + 1).padStart(2, '0')}.${d.getUTCFullYear()}`;
-  }
-
-  function formatFullDate(utcSeconds: number): string {
-    const d = new Date(utcSeconds * 1000);
-    return `${String(d.getUTCDate()).padStart(2, '0')}.${String(d.getUTCMonth() + 1).padStart(2, '0')}.${d.getUTCFullYear()} ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
   }
 
   // --- Lifecycle actions ---
@@ -1064,7 +1060,7 @@
               {#if row.kind === 'entry'}
                 <li class="history-row">
                   <span class="history-text">
-                    {formatFullDate(row.entry.createdAtUtc)} — {entryText(row.entry)}
+                    {formatDateTimeShort(row.entry.createdAtUtc)} — {entryText(row.entry)}
                     {#if mergedIntoId(row.entry) !== null}
                       {@const relatedId = mergedIntoId(row.entry) as number}
                       {'; '}<Button variant="link" onclick={() => openRequest(relatedId)}>
