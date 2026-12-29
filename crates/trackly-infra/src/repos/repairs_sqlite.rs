@@ -5,9 +5,11 @@
 //! Все значения идут плейсхолдерами; `format!` допустим только для списков `?` в `IN`.
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use trackly_core::domain::chat::can_post_status;
 use trackly_core::domain::repairs::{RepairVisitNew, RepairVisitRow};
 use trackly_core::error::AppError;
 
+use super::request_chat::clear_drafts_on;
 use crate::error_conversions::map_rusqlite;
 
 /// Заявка в истории ремонтов устройства (строка запроса по заходам).
@@ -191,7 +193,8 @@ impl SqliteRepairRepository {
         })
     }
 
-    /// Смена статуса заявки с CAS по `version`.
+    /// Смена статуса заявки с CAS по `version`. При закрытии стирает черновики её чата (D-20)
+    /// и возвращает тех, чьи они были: им нужен сигнал после коммита.
     pub fn set_request_status_in_tx(
         &self,
         tx: &Transaction<'_>,
@@ -200,7 +203,7 @@ impl SqliteRepairRepository {
         new_status: &str,
         assigned_to: Option<i64>,
         now_utc: i64,
-    ) -> Result<(), AppError> {
+    ) -> Result<Vec<i64>, AppError> {
         let n = tx
             .execute(
                 "UPDATE requests SET status = ?1, \
@@ -211,9 +214,12 @@ impl SqliteRepairRepository {
             )
             .map_err(map_rusqlite)?;
         if n == 0 {
-            return Self::lock_mismatch(tx, request_id, version);
+            Self::lock_mismatch(tx, request_id, version)?;
         }
-        Ok(())
+        if can_post_status(new_status) {
+            return Ok(Vec::new());
+        }
+        clear_drafts_on(tx, request_id)
     }
 
     /// «Указать устройство» в заявке. Нарушение `uq_requests_open_repair_device` -> `Conflict`

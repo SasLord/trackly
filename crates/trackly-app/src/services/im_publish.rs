@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use tokio::sync::broadcast::Sender;
 use trackly_infra::repos::im_ops::{ImEffect, RequestAudience};
+use trackly_infra::repos::request_chat::ClearedDrafts;
 
 use super::im_hub::{ImHub, ImSignal};
 use crate::dto::im::TypingState;
@@ -147,6 +148,23 @@ impl ImPublisher {
             requested_by_user_id: a.requested_by_user_id,
             participant_user_ids: a.participant_user_ids.clone(),
         });
+    }
+
+    /// Заявка закрыта или удалена: каждому, чей черновик стёрт, чтобы текст исчез и на
+    /// других его местах.
+    pub fn drafts_cleared(&self, cleared: Option<&ClearedDrafts>) {
+        let Some(c) = cleared else {
+            return;
+        };
+        for user in &c.user_ids {
+            self.state(
+                StateScope::Draft,
+                Some(c.conversation_id),
+                Some(*user),
+                &[],
+                Some(&c.audience),
+            );
+        }
     }
 
     /// Набор текста. `recipients` уже без самого пишущего.

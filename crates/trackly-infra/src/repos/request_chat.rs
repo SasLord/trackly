@@ -8,9 +8,11 @@ use std::collections::HashSet;
 
 use rusqlite::{params, Connection, OptionalExtension};
 use trackly_core::auth::Role;
+use trackly_core::domain::chat::request_type_has_chat;
 use trackly_core::error::AppError;
 
 use super::im_access::{access_on, request_parent_for_on, request_recipients_on};
+use super::im_ops::{discard_user_drafts_files_on, request_audience_on, RequestAudience};
 use super::repairs_sqlite::request_visibility_clause;
 use super::{SqliteImRepository, SqliteRepairRepository};
 use crate::error_conversions::map_rusqlite;
@@ -66,6 +68,87 @@ pub fn migrated_flag_on(conn: &Connection) -> Result<bool, AppError> {
 
 pub fn set_migrated_flag_on(conn: &Connection, now: i64) -> Result<(), AppError> {
     SqliteRepairRepository.upsert_setting(conn, MIGRATED_KEY, "1", now)
+}
+
+// ------------------------------------------------------------- жизнь вместе с заявкой
+
+/// Заводит беседу новой заявке; звать в транзакции её вставки. До переноса и для типа
+/// без чата не делает ничего, повторный вызов безопасен.
+pub fn ensure_conversation_on(
+    conn: &Connection,
+    request_id: i64,
+    requested_by: i64,
+    now: i64,
+) -> Result<(), AppError> {
+    let request_type: String = conn
+        .query_row(
+            "SELECT request_type FROM requests WHERE id = ?1",
+            [request_id],
+            |r| r.get(0),
+        )
+        .map_err(map_rusqlite)?;
+    if request_type_has_chat(&request_type)
+        && migrated_flag_on(conn)?
+        && conversation_id_on(conn, request_id)?.is_none()
+    {
+        SqliteImRepository.create_request_conversation_on(conn, request_id, requested_by, now)?;
+    }
+    Ok(())
+}
+
+/// Стирает черновики заявки вместе с их файлами (D-20) и возвращает, чьи они были. Звать
+/// в транзакции закрытия или удаления: после неё писать в чат нельзя, дописать нечего.
+pub fn clear_drafts_on(conn: &Connection, request_id: i64) -> Result<Vec<i64>, AppError> {
+    let Some(conv) = conversation_id_on(conn, request_id)? else {
+        return Ok(Vec::new());
+    };
+    let mut stmt = conn
+        .prepare(
+            "SELECT user_id FROM im_drafts WHERE conversation_id = ?1 \
+             UNION SELECT uploaded_by_user_id FROM attachments \
+                    WHERE parent_kind = 'im_draft' AND parent_id = ?1 \
+                      AND uploaded_by_user_id IS NOT NULL",
+        )
+        .map_err(map_rusqlite)?;
+    let users = stmt
+        .query_map([conv], |r| r.get(0))
+        .map_err(map_rusqlite)?
+        .collect::<Result<Vec<i64>, _>>()
+        .map_err(map_rusqlite)?;
+    for user in &users {
+        discard_user_drafts_files_on(conn, conv, *user)?;
+    }
+    Ok(users)
+}
+
+/// Кому после коммита сказать, что черновика больше нет.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClearedDrafts {
+    pub conversation_id: i64,
+    pub audience: RequestAudience,
+    pub user_ids: Vec<i64>,
+}
+
+/// Адресаты сигнала для списка от [`clear_drafts_on`]; `None` - сигналить не о чем. Читать
+/// в той же транзакции, при удалении заявки - до него: у удалённой чата уже нет.
+pub fn cleared_drafts_on(
+    conn: &Connection,
+    request_id: i64,
+    user_ids: Vec<i64>,
+) -> Result<Option<ClearedDrafts>, AppError> {
+    if user_ids.is_empty() {
+        return Ok(None);
+    }
+    let Some(conversation_id) = conversation_id_on(conn, request_id)? else {
+        return Ok(None);
+    };
+    Ok(
+        request_audience_on(conn, conversation_id)?.map(|audience| ClearedDrafts {
+            conversation_id,
+            audience,
+            user_ids,
+        }),
+    )
 }
 
 // ------------------------------------------------------------------- прочтение

@@ -5,6 +5,7 @@
 //! ever concatenated into query strings — SQL injection is structurally impossible.
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use trackly_core::domain::chat::can_post_status;
 use trackly_core::domain::printers::RequestTransitionOp;
 use trackly_core::domain::requests::{
     Pagination, RequestCounts, RequestFilter, RequestNew, RequestRow,
@@ -13,6 +14,7 @@ use trackly_core::error::AppError;
 use trackly_core::ports::requests::RequestRepository;
 
 use crate::repos::repairs_sqlite::request_visibility_clause;
+use crate::repos::request_chat::clear_drafts_on;
 
 use crate::error_conversions::map_rusqlite;
 
@@ -170,6 +172,9 @@ impl SqliteRequestRepository {
     ///   1. Fetch current row for optimistic lock + status validation.
     ///   2. Validate the op is allowed from the current status (domain rule).
     ///   3. UPDATE requests (status, resolution_notes, assigned_to, version).
+    ///   4. Заявка закрылась - стереть черновики её чата (D-20).
+    ///
+    /// Возвращает тех, чьи черновики стёрты: им нужен сигнал после коммита.
     #[allow(clippy::too_many_arguments)]
     pub fn transition_in_tx(
         &self,
@@ -180,7 +185,7 @@ impl SqliteRequestRepository {
         assigned_to: Option<i64>,
         linked_cartridge_id: Option<i64>,
         now_utc: i64,
-    ) -> Result<(), AppError> {
+    ) -> Result<Vec<i64>, AppError> {
         // Fetch current row to check optimistic lock + current status.
         let current = self.fetch_in_tx(tx, request_id)?;
 
@@ -259,7 +264,10 @@ impl SqliteRequestRepository {
             };
         }
 
-        Ok(())
+        if can_post_status(new_status) {
+            return Ok(Vec::new());
+        }
+        clear_drafts_on(tx, request_id)
     }
 
     /// Fetch a request row inside an open transaction.

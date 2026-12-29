@@ -316,6 +316,7 @@ const OPS_MUTATORS: &[&str] = &[
     "advance_events_read_on",
     "upsert_draft_on",
     "delete_draft_on",
+    "discard_user_drafts_files_on",
     "prefs_set_on",
     "emoji_use_on",
     "hide_on",
@@ -332,6 +333,9 @@ const OPS_MUTATORS: &[&str] = &[
     "pin_message_on",
     "forward_copy_on",
     "touch_message_on",
+    // Не из im_ops: беседа и черновики заявки живут вместе с ней (Фаза 56, D-20).
+    "ensure_conversation_on",
+    "clear_drafts_on",
 ];
 
 /// (файл, функция) допустимых мест вызова мутаций `im_ops`.
@@ -415,6 +419,20 @@ const OPS_CALL_SITES: &[(&str, &str)] = &[
         "trackly-app/src/services/request_service.rs",
         "reject_ad_register",
     ),
+    // Новая заявка получает беседу в своей транзакции.
+    ("trackly-app/src/services/request_service.rs", "create"),
+    ("trackly-app/src/services/repair_service.rs", "try_create"),
+    // Закрытие и удаление заявки стирают черновики её чата.
+    (
+        "trackly-infra/src/repos/requests_sqlite.rs",
+        "transition_in_tx",
+    ),
+    (
+        "trackly-infra/src/repos/repairs_sqlite.rs",
+        "set_request_status_in_tx",
+    ),
+    ("trackly-app/src/services/request_service.rs", "delete"),
+    ("trackly-infra/src/repos/request_chat.rs", "clear_drafts_on"),
 ];
 
 /// Мутирующие методы репозитория IM.
@@ -440,6 +458,7 @@ const REPO_MUTATORS: &[&str] = &[
 const REPO_CALLERS: &[&str] = &[
     "trackly-infra/src/repos/im_ops.rs",
     "trackly-infra/src/repos/im_sqlite.rs",
+    "trackly-infra/src/repos/request_chat.rs",
     "trackly-infra/src/repos/request_chat_backfill.rs",
     "trackly-app/src/services/im_service.rs",
 ];

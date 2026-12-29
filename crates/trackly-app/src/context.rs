@@ -522,7 +522,8 @@ impl AppCtx {
         // Phase 41.4: ремонтные заявки; тот же общий WS-отправитель.
         let repairs = Arc::new(
             RepairService::new(writer.clone(), readers.clone(), clock.clone())
-                .with_ws_tx(ws_broadcast.clone()),
+                .with_ws_tx(ws_broadcast.clone())
+                .with_publisher(im_publisher.clone()),
         );
 
         let employee_devices = Arc::new(crate::services::EmployeeDeviceService::new(

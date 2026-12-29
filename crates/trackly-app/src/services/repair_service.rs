@@ -29,6 +29,7 @@ use trackly_infra::repos::attachments_sqlite::{AttachmentNew, SqliteAttachmentRe
 use trackly_infra::repos::audit_log_sqlite::{AuditEntry, SqliteAuditLogRepository};
 use trackly_infra::repos::chat_sqlite::SqliteChatRepository;
 use trackly_infra::repos::repairs_sqlite::SqliteRepairRepository;
+use trackly_infra::repos::request_chat;
 use trackly_infra::repos::requests_sqlite::SqliteRequestRepository;
 
 use crate::dto::printer::WsEvent;
@@ -43,6 +44,7 @@ use crate::dto::request::RequestDto;
 use crate::services::group_place::{
     move_group_in_tx, move_nested_block_in_tx, place_is_storage_in_tx, GroupMoveDeps,
 };
+use crate::services::im_publish::ImPublisher;
 use crate::services::number_template_service::issue_repair_act_number_in_tx;
 
 /// Ключи `app_settings` для последних выбранных мест (D-25).
@@ -146,6 +148,8 @@ pub struct RepairService {
     pub(crate) audit_repo: Arc<SqliteAuditLogRepository>,
     /// Общий WS-отправитель; `None` в фикстурах без подписчиков.
     pub(crate) ws_tx: Option<Arc<tokio::sync::broadcast::Sender<WsEvent>>>,
+    /// Издатель сигналов чата: стёртые закрытием черновики (Phase 56, D-20).
+    pub(crate) publisher: ImPublisher,
 }
 
 impl RepairService {
@@ -162,12 +166,20 @@ impl RepairService {
             request_repo: Arc::new(SqliteRequestRepository),
             audit_repo: Arc::new(SqliteAuditLogRepository),
             ws_tx: None,
+            publisher: ImPublisher::default(),
         }
     }
 
     /// Builder: подключить общий WS-отправитель.
     pub fn with_ws_tx(mut self, ws_tx: Arc<tokio::sync::broadcast::Sender<WsEvent>>) -> Self {
         self.ws_tx = Some(ws_tx);
+        self
+    }
+
+    /// Builder: подключить издателя сигналов чата.
+    #[must_use]
+    pub fn with_publisher(mut self, publisher: ImPublisher) -> Self {
+        self.publisher = publisher;
         self
     }
 
@@ -805,7 +817,7 @@ impl RepairService {
         let request_repo = self.request_repo.clone();
         let audit_repo = self.audit_repo.clone();
 
-        let (place_ids, device_ids, group_ids) = self
+        let ((place_ids, device_ids, group_ids), drafts) = self
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
@@ -817,7 +829,7 @@ impl RepairService {
                         message: "Заявка уже принята в работу.".into(),
                     });
                 }
-                repo.set_request_status_in_tx(
+                let cleared = repo.set_request_status_in_tx(
                     &tx,
                     request_id,
                     version,
@@ -825,6 +837,7 @@ impl RepairService {
                     user_id,
                     now,
                 )?;
+                let drafts = request_chat::cleared_drafts_on(&tx, request_id, cleared)?;
                 let mut ids = (Vec::new(), Vec::new(), Vec::new());
                 let mut payload = serde_json::json!({ "device_id": row.printer_device_id });
                 if let Some(dev) = row.printer_device_id {
@@ -868,10 +881,11 @@ impl RepairService {
                     },
                 )?;
                 tx.commit().map_err(map_rusqlite)?;
-                Ok(ids)
+                Ok((ids, drafts))
             })
             .await?;
 
+        self.publisher.drafts_cleared(drafts.as_ref());
         self.broadcast_entities("accept", place_ids, device_ids, group_ids);
         self.finish_transition(request_id, caller).await
     }
@@ -999,7 +1013,7 @@ impl RepairService {
         let request_repo = self.request_repo.clone();
         let audit_repo = self.audit_repo.clone();
 
-        let (place_ids, device_ids, group_ids) = self
+        let ((place_ids, device_ids, group_ids), drafts) = self
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
@@ -1068,7 +1082,15 @@ impl RepairService {
                     now,
                 )?;
                 remember_first_move(&tx, &repo, request_id, &out, now)?;
-                repo.set_request_status_in_tx(&tx, request_id, version, "in_repair", user_id, now)?;
+                let cleared = repo.set_request_status_in_tx(
+                    &tx,
+                    request_id,
+                    version,
+                    "in_repair",
+                    user_id,
+                    now,
+                )?;
+                let drafts = request_chat::cleared_drafts_on(&tx, request_id, cleared)?;
                 repo.upsert_setting(
                     &tx,
                     SETTING_LAST_SERVICE_PLACE,
@@ -1097,10 +1119,11 @@ impl RepairService {
                     },
                 )?;
                 tx.commit().map_err(map_rusqlite)?;
-                Ok((out.places, out.devices, out.groups))
+                Ok(((out.places, out.devices, out.groups), drafts))
             })
             .await?;
 
+        self.publisher.drafts_cleared(drafts.as_ref());
         self.broadcast_entities("send", place_ids, device_ids, group_ids);
         self.broadcast_number_space_changed();
         self.finish_transition(request_id, caller).await
@@ -1151,7 +1174,7 @@ impl RepairService {
         let request_repo = self.request_repo.clone();
         let audit_repo = self.audit_repo.clone();
 
-        let (place_ids, device_ids, group_ids) = self
+        let ((place_ids, device_ids, group_ids), drafts) = self
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
@@ -1208,7 +1231,9 @@ impl RepairService {
                 } else {
                     "in_progress"
                 };
-                repo.set_request_status_in_tx(&tx, request_id, version, new_status, user_id, now)?;
+                let cleared = repo
+                    .set_request_status_in_tx(&tx, request_id, version, new_status, user_id, now)?;
+                let drafts = request_chat::cleared_drafts_on(&tx, request_id, cleared)?;
                 repo.upsert_setting(&tx, SETTING_LAST_RECEIVED_BY, &received_by, now)?;
                 if !to_workplace {
                     repo.upsert_setting(&tx, SETTING_LAST_MOVE_PLACE, &place_id.to_string(), now)?;
@@ -1236,10 +1261,11 @@ impl RepairService {
                     audit_repo.insert(&tx, entry)?;
                 }
                 tx.commit().map_err(map_rusqlite)?;
-                Ok((out.places, out.devices, out.groups))
+                Ok(((out.places, out.devices, out.groups), drafts))
             })
             .await?;
 
+        self.publisher.drafts_cleared(drafts.as_ref());
         self.broadcast_entities("receive", place_ids, device_ids, group_ids);
         self.finish_transition(request_id, caller).await
     }
@@ -1264,7 +1290,7 @@ impl RepairService {
         let request_repo = self.request_repo.clone();
         let audit_repo = self.audit_repo.clone();
 
-        let (place_ids, device_ids, group_ids) = self
+        let ((place_ids, device_ids, group_ids), drafts) = self
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
@@ -1331,7 +1357,7 @@ impl RepairService {
                     };
                     ids = (out.places, out.devices, out.groups);
                 }
-                request_repo.transition_in_tx(
+                let cleared = request_repo.transition_in_tx(
                     &tx,
                     request_id,
                     version,
@@ -1343,6 +1369,7 @@ impl RepairService {
                     None,
                     now,
                 )?;
+                let drafts = request_chat::cleared_drafts_on(&tx, request_id, cleared)?;
                 audit_repo.insert(
                     &tx,
                     AuditEntry {
@@ -1357,10 +1384,11 @@ impl RepairService {
                     },
                 )?;
                 tx.commit().map_err(map_rusqlite)?;
-                Ok(ids)
+                Ok((ids, drafts))
             })
             .await?;
 
+        self.publisher.drafts_cleared(drafts.as_ref());
         self.broadcast_entities("complete", place_ids, device_ids, group_ids);
         self.finish_transition(request_id, caller).await
     }
@@ -1379,7 +1407,7 @@ impl RepairService {
         let request_repo = self.request_repo.clone();
         let audit_repo = self.audit_repo.clone();
 
-        let (place_ids, device_ids, group_ids) = self
+        let ((place_ids, device_ids, group_ids), drafts) = self
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
@@ -1432,7 +1460,15 @@ impl RepairService {
                     )?;
                     ids = (out.places, out.devices, out.groups);
                 }
-                repo.set_request_status_in_tx(&tx, request_id, version, "cancelled", None, now)?;
+                let cleared = repo.set_request_status_in_tx(
+                    &tx,
+                    request_id,
+                    version,
+                    "cancelled",
+                    None,
+                    now,
+                )?;
+                let drafts = request_chat::cleared_drafts_on(&tx, request_id, cleared)?;
                 audit_repo.insert(
                     &tx,
                     AuditEntry {
@@ -1453,10 +1489,11 @@ impl RepairService {
                     },
                 )?;
                 tx.commit().map_err(map_rusqlite)?;
-                Ok(ids)
+                Ok((ids, drafts))
             })
             .await?;
 
+        self.publisher.drafts_cleared(drafts.as_ref());
         self.broadcast_entities("cancel_repair", place_ids, device_ids, group_ids);
         self.finish_transition(request_id, caller).await
     }
@@ -1476,7 +1513,7 @@ impl RepairService {
         let request_repo = self.request_repo.clone();
         let audit_repo = self.audit_repo.clone();
 
-        let (place_ids, device_ids, group_ids) = self
+        let ((place_ids, device_ids, group_ids), drafts) = self
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
@@ -1489,7 +1526,7 @@ impl RepairService {
                     });
                 }
                 let ids = release_device_in_tx(&tx, &repo, &row, user_id, now)?;
-                request_repo.transition_in_tx(
+                let cleared = request_repo.transition_in_tx(
                     &tx,
                     request_id,
                     version,
@@ -1498,6 +1535,7 @@ impl RepairService {
                     None,
                     now,
                 )?;
+                let drafts = request_chat::cleared_drafts_on(&tx, request_id, cleared)?;
                 audit_repo.insert(
                     &tx,
                     AuditEntry {
@@ -1512,10 +1550,11 @@ impl RepairService {
                     },
                 )?;
                 tx.commit().map_err(map_rusqlite)?;
-                Ok(ids)
+                Ok((ids, drafts))
             })
             .await?;
 
+        self.publisher.drafts_cleared(drafts.as_ref());
         self.broadcast_entities("reject", place_ids, device_ids, group_ids);
         self.finish_transition(request_id, caller).await
     }
@@ -1535,7 +1574,7 @@ impl RepairService {
         let request_repo = self.request_repo.clone();
         let audit_repo = self.audit_repo.clone();
 
-        let (place_ids, device_ids, group_ids) = self
+        let ((place_ids, device_ids, group_ids), drafts) = self
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
@@ -1551,7 +1590,15 @@ impl RepairService {
                     });
                 }
                 let ids = release_device_in_tx(&tx, &repo, &row, user_id, now)?;
-                repo.set_request_status_in_tx(&tx, request_id, version, "cancelled", None, now)?;
+                let cleared = repo.set_request_status_in_tx(
+                    &tx,
+                    request_id,
+                    version,
+                    "cancelled",
+                    None,
+                    now,
+                )?;
+                let drafts = request_chat::cleared_drafts_on(&tx, request_id, cleared)?;
                 audit_repo.insert(
                     &tx,
                     AuditEntry {
@@ -1566,10 +1613,11 @@ impl RepairService {
                     },
                 )?;
                 tx.commit().map_err(map_rusqlite)?;
-                Ok(ids)
+                Ok((ids, drafts))
             })
             .await?;
 
+        self.publisher.drafts_cleared(drafts.as_ref());
         self.broadcast_entities("cancel_by_author", place_ids, device_ids, group_ids);
         self.finish_transition(request_id, caller).await
     }
@@ -1706,7 +1754,7 @@ impl RepairService {
         let request_repo = self.request_repo.clone();
         let audit_repo = self.audit_repo.clone();
 
-        let (target_id, copied_attachments) = self
+        let (target_id, copied_attachments, drafts) = self
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
@@ -1880,7 +1928,15 @@ impl RepairService {
                         created_at_utc: now,
                     },
                 )?;
-                repo.set_request_status_in_tx(&tx, request_id, version, "cancelled", None, now)?;
+                let cleared = repo.set_request_status_in_tx(
+                    &tx,
+                    request_id,
+                    version,
+                    "cancelled",
+                    None,
+                    now,
+                )?;
+                let drafts = request_chat::cleared_drafts_on(&tx, request_id, cleared)?;
                 audit_repo.insert(
                     &tx,
                     AuditEntry {
@@ -1901,10 +1957,11 @@ impl RepairService {
                     },
                 )?;
                 tx.commit().map_err(map_rusqlite)?;
-                Ok((target, copied))
+                Ok((target, copied, drafts))
             })
             .await?;
 
+        self.publisher.drafts_cleared(drafts.as_ref());
         // Сигнал по обеим заявкам (участники читаются после коммита).
         let done = self.finish_transition(request_id, caller).await?;
         if let Some(ws) = &self.ws_tx {
@@ -2032,6 +2089,7 @@ fn try_create(
         }
     }
     let id = request_repo.insert_in_tx(&tx, new, now)?;
+    request_chat::ensure_conversation_on(&tx, id, new.requested_by_user_id, now)?;
     audit_repo.insert(
         &tx,
         AuditEntry {

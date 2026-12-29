@@ -26,6 +26,7 @@ use trackly_infra::error_conversions::map_rusqlite;
 use trackly_infra::repos::audit_log_sqlite::{AuditEntry, SqliteAuditLogRepository};
 use trackly_infra::repos::cartridges_sqlite::SqliteCartridgeRepository;
 use trackly_infra::repos::repairs_sqlite::SqliteRepairRepository;
+use trackly_infra::repos::request_chat;
 use trackly_infra::repos::requests_sqlite::SqliteRequestRepository;
 
 use crate::dto::printer::WsEvent;
@@ -547,6 +548,7 @@ impl RequestService {
                         Err(e) => return Err(e),
                     }
                 }
+                request_chat::ensure_conversation_on(&tx, id, requested_by, now)?;
                 audit_repo.insert(
                     &tx,
                     AuditEntry {
@@ -724,7 +726,8 @@ impl RequestService {
 
         let exclude_ad_register = trackly_core::auth::excludes_ad_register(&caller.role);
 
-        self.writer
+        let drafts = self
+            .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
                 // T-41.4-43: цикл ремонтной заявки ведёт RepairService.
@@ -746,7 +749,7 @@ impl RequestService {
                 if exclude_ad_register && req_type.as_deref() == Some("ad_register") {
                     return Err(AppError::Forbidden);
                 }
-                request_repo.transition_in_tx(
+                let cleared = request_repo.transition_in_tx(
                     &tx,
                     request_id,
                     version,
@@ -755,6 +758,7 @@ impl RequestService {
                     linked_cartridge_id,
                     now,
                 )?;
+                let drafts = request_chat::cleared_drafts_on(&tx, request_id, cleared)?;
                 audit_repo.insert(
                     &tx,
                     AuditEntry {
@@ -769,9 +773,10 @@ impl RequestService {
                     },
                 )?;
                 tx.commit().map_err(map_rusqlite)?;
-                Ok(())
+                Ok(drafts)
             })
             .await?;
+        self.publisher.drafts_cleared(drafts.as_ref());
 
         let dto = self.get(request_id, caller).await?;
 
@@ -810,7 +815,7 @@ impl RequestService {
         let user_id = caller.user_id;
         let audit_repo = self.audit_repo.clone();
 
-        let (requested_by_user_id, participant_user_ids, admin_only) = self
+        let (requested_by_user_id, participant_user_ids, admin_only, drafts) = self
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
@@ -848,6 +853,11 @@ impl RequestService {
                         });
                     }
                 }
+
+                // До UPDATE: у удалённой заявки адресатов чата уже не прочитать. Отказ ниже
+                // откатывает и стирание.
+                let cleared = request_chat::clear_drafts_on(&tx, id)?;
+                let drafts = request_chat::cleared_drafts_on(&tx, id, cleared)?;
 
                 let affected = tx
                     .execute(
@@ -910,9 +920,15 @@ impl RequestService {
 
                 tx.commit().map_err(map_rusqlite)?;
                 let admin_only = req_type.as_deref() == Some("ad_register");
-                Ok((requested_by_user_id, participant_user_ids, admin_only))
+                Ok((
+                    requested_by_user_id,
+                    participant_user_ids,
+                    admin_only,
+                    drafts,
+                ))
             })
             .await?;
+        self.publisher.drafts_cleared(drafts.as_ref());
         send_request_removed(
             &self.ws_tx,
             id,
@@ -955,11 +971,14 @@ impl RequestService {
         let request_repo = self.request_repo.clone();
         let audit_repo = self.audit_repo.clone();
 
-        self.writer
+        let drafts = self
+            .writer
             .execute(move |conn| {
                 let op = RequestTransitionOp::Cancel;
                 let tx = conn.transaction().map_err(map_rusqlite)?;
-                request_repo.transition_in_tx(&tx, id, version, &op, None, None, now)?;
+                let cleared =
+                    request_repo.transition_in_tx(&tx, id, version, &op, None, None, now)?;
+                let drafts = request_chat::cleared_drafts_on(&tx, id, cleared)?;
                 audit_repo.insert(
                     &tx,
                     AuditEntry {
@@ -974,9 +993,10 @@ impl RequestService {
                     },
                 )?;
                 tx.commit().map_err(map_rusqlite)?;
-                Ok(())
+                Ok(drafts)
             })
             .await?;
+        self.publisher.drafts_cleared(drafts.as_ref());
 
         let dto = self.get(id, caller).await?;
 
@@ -1187,7 +1207,7 @@ impl RequestService {
 
         let revoke_link = ad_subtype_was_register && user_is_active && self.link.is_some();
 
-        let (effects, revoked) = self
+        let (effects, revoked, drafts) = self
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
@@ -1221,7 +1241,7 @@ impl RequestService {
                 // user stays inactive with no access.
                 // "restore": no user mutation — user stays blocked as before.
 
-                request_repo.transition_in_tx(
+                let cleared = request_repo.transition_in_tx(
                     &tx,
                     request_id,
                     version,
@@ -1232,6 +1252,7 @@ impl RequestService {
                     None,
                     now,
                 )?;
+                let drafts = request_chat::cleared_drafts_on(&tx, request_id, cleared)?;
                 audit_repo.insert(
                     &tx,
                     AuditEntry {
@@ -1261,10 +1282,11 @@ impl RequestService {
                 };
 
                 tx.commit().map_err(map_rusqlite)?;
-                Ok((effects, revoked))
+                Ok((effects, revoked, drafts))
             })
             .await?;
         self.publish_im_effects(&effects);
+        self.publisher.drafts_cleared(drafts.as_ref());
 
         // Разрыв соединений Link — только после успешного коммита.
         if let (Some(link), Some((_, devices))) = (&self.link, &revoked) {
