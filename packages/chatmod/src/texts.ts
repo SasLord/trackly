@@ -70,6 +70,39 @@ export function openParticipantsLine(participants: string): string {
   return `Участники: ${participants}. Просмотр запишется в журнал аудита.`;
 }
 
+// ---- заявки в «Расследовании» (фаза 56, UI-SPEC §8.1, §10) ----
+
+export const LIST_SWITCH_LABEL = 'Что показать';
+export const LIST_CONVERSATIONS = 'Беседы';
+export const LIST_REQUESTS = 'Заявки';
+export const REQ_SEARCH = 'Номер заявки или участник';
+export const COL_REQUEST = 'Заявка';
+export const REQUEST_DELETED_BADGE = 'Заявка удалена';
+export const REQ_LOAD_FAILED = 'Не удалось загрузить заявки.';
+export const REQ_EMPTY = 'Переписки по заявкам пока нет';
+export const REQ_NOTHING_FOUND_BODY = 'Измените запрос.';
+/** Переписка не перенесена: слова те же, что во вкладке «Чат» заявки (RequestChatNotice). */
+export const NOT_MIGRATED_TITLE = 'Переписка ещё не перенесена';
+export const NOT_MIGRATED_TEXT =
+  'После обновления не удалось перенести сообщения в новый чат. Прежняя переписка сохранена, с заявкой можно работать как обычно. Trackly попробует перенести её снова при следующем запуске.';
+export const NOT_MIGRATED_ADMIN = 'Причина записана в журнал работы программы.';
+
+export const OPEN_TITLE_REQUEST = 'Это переписка по заявке.';
+export const OPEN_TITLE_REQUEST_DELETED = 'Это переписка удалённой заявки.';
+export const OPEN_REQUEST_BUTTON = 'Открыть переписку';
+export const TOAST_OPEN_REQUEST_FAILED = 'Не удалось открыть переписку. Повторите.';
+
+export const BACK_TO_REQUESTS = 'К списку заявок';
+export const REQUEST_FEED_LABEL = 'Переписка по заявке';
+export const REQUEST_FEED_EMPTY = 'Сообщений пока нет';
+export const REQUEST_DELETE_NOTE = 'Во «Вложениях» заявки они тоже останутся.';
+export function requestAuthorLine(name: string): string {
+  return `Автор: ${name}`;
+}
+export function requestMergedLine(id: number): string {
+  return `Сообщения перенесены в заявку №${id}`;
+}
+
 // ---- чужая лента (§5.4) ----
 
 export const BACK_TO_LIST = 'К списку бесед';

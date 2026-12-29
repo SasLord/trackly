@@ -44,6 +44,11 @@
 //        collapseAll убирают текст из состояния.
 //   [M11] (план 14) investigationView: participantsLabel (0, 1, 3, 5 участников) и
 //        lastMessageLabel(null) = «—»;
+//        KIND_OPTIONS не знает вида `request`, matchesKind не считает заявку диалогом (Фаза 56);
+//   [M29] (фаза 56, план 33) RequestsModList: ровно три колонки, текста сообщения нет, список
+//        запрашивается только отсюда и только в ветке «режим включён», отказ режима - не ошибка;
+//        модерация берёт из «Заявок» лишь чистые stateBar и threadEvent. Поведение переключателя,
+//        списка, карточки и ленты заявки исполняет check-request-investigation;
 //   [M12] ConversationsList: в таблице нет текста последнего сообщения (O-11), нет нативного
 //        select, есть метка «Чужая беседа»;
 //   [M13] chatmodConversationOpen вызывается ровно в одном месте — в обработчике «Открыть беседу»
@@ -98,7 +103,7 @@ const MOD_DIR = `${SRC_SEG}/features/link/moderation`;
 const PKG_DIR = `../packages/chatmod/${SRC_SEG}`;
 /** Каталоги модерации и минимум файлов в каждом (пропажа каталога = красный, не пропуск). */
 const MOD_DIRS = [
-  [MOD_DIR, 9],
+  [MOD_DIR, 10],
   [PKG_DIR, 11],
 ];
 const LAYOUT = `${SRC_SEG}/features/layout/Layout.svelte`;
@@ -117,6 +122,7 @@ const JOURNAL_TAB = `${MOD_DIR}/JournalTab.svelte`;
 const DELETED_VIEW = `${PKG_DIR}/deletedView.ts`;
 const INVESTIGATION_VIEW = `${PKG_DIR}/investigationView.ts`;
 const CONV_LIST = `${MOD_DIR}/ConversationsList.svelte`;
+const REQ_LIST = `${MOD_DIR}/RequestsModList.svelte`;
 const OPEN_CARD = `${MOD_DIR}/OpenConversationCard.svelte`;
 const JOURNAL_VIEW = `${PKG_DIR}/journalView.ts`;
 const FOREIGN_FEED = `${MOD_DIR}/ForeignFeed.svelte`;
@@ -307,6 +313,14 @@ const TEXT_PINS = [
     'Это ваша беседа. В ленте расследования видны удалённые сообщения.',
   ],
   ['M14', OPEN_CARD, 'OPEN_BUTTON', 'Открыть беседу'],
+  ['M14', OPEN_CARD, 'OPEN_TITLE_REQUEST', 'Это переписка по заявке.'],
+  ['M14', OPEN_CARD, 'OPEN_TITLE_REQUEST_DELETED', 'Это переписка удалённой заявки.'],
+  ['M14', OPEN_CARD, 'OPEN_REQUEST_BUTTON', 'Открыть переписку'],
+  ['M29', REQ_LIST, 'REQ_SEARCH', 'Номер заявки или участник'],
+  ['M29', REQ_LIST, 'REQUEST_DELETED_BADGE', 'Заявка удалена'],
+  ['M29', REQ_LIST, 'REQ_EMPTY', 'Переписки по заявкам пока нет'],
+  ['M29', REQ_LIST, 'REQ_LOAD_FAILED', 'Не удалось загрузить заявки.'],
+  ['M29', INVESTIGATION, 'LIST_SWITCH_LABEL', 'Что показать'],
   ['M18', FOREIGN_BODY, 'DELETE_CONFIRM_TITLE', 'Удалить сообщение?'],
   ['M18', FOREIGN_BODY, 'FOREIGN_BADGE', 'Чужая беседа'],
   ['M18', FOREIGN_BODY, 'OWN_INVESTIGATION_BADGE', 'Своя беседа · расследование'],
@@ -678,6 +692,13 @@ function scanInvestigation(files, v, code) {
         iv.matchesKind({ kind: 'everyone' }, 'dialog')
       )
         v.push('[M11] matchesKind: комната «для всех» - комната, не диалог');
+      if (
+        iv.matchesKind({ kind: 'request' }, 'dialog') ||
+        iv.matchesKind({ kind: 'request' }, 'room')
+      )
+        v.push('[M11] matchesKind: заявка - не диалог и не комната');
+      if (iv.KIND_OPTIONS.some((o) => o.id === 'request'))
+        v.push('[M11] KIND_OPTIONS: у заявок свой список, вида «request» в фильтре нет');
       if (iv.lastMessageLabel(null) !== '—') v.push('[M11] lastMessageLabel(null) должен быть «—»');
       if (iv.lastMessageLabel(5, (n) => `дата${n}`) !== 'дата5')
         v.push('[M11] lastMessageLabel не форматирует дату');
@@ -721,14 +742,21 @@ function scanInvestigation(files, v, code) {
     // M14
     if (!fn || !/if \(opening\) return;\s*opening = true;/.test(fn[1]))
       v.push('[M14] OpenConversationCard: повторное нажатие не блокируется в open()');
-    if (!/variant="primary"\s+loading=\{opening\}[^\n]*>\{OPEN_BUTTON\}</.test(card))
+    if (
+      !/variant="primary"\s+loading=\{opening\}[^\n]*\s*>\{#if request\}\{OPEN_REQUEST_BUTTON\}\{:else\}\{OPEN_BUTTON\}\{\/if\}</.test(
+        card,
+      )
+    )
       v.push('[M14] OpenConversationCard: «Открыть беседу» не primary с loading={opening}');
     if (!/tabindex="-1"/.test(card) || !/headingEl\?\.focus\(\)/.test(card))
       v.push('[M14] OpenConversationCard: фокус при появлении не на заголовке (tabindex=-1)');
     // Своя беседа тоже открывается через карточку (2026-12-24): заголовок выбирается по row.foreign.
     if (
-      (card.match(/\{#if row\.foreign\}\{OPEN_TITLE\}\{:else\}\{OPEN_TITLE_OWN\}\{\/if\}/g) ?? [])
-        .length !== 1
+      (
+        card.match(
+          /\{:else if conversation\?\.foreign\}\{OPEN_TITLE\}\{:else\}\{OPEN_TITLE_OWN\}\{\/if\}/g,
+        ) ?? []
+      ).length !== 1
     )
       v.push(
         '[M14] OpenConversationCard: заголовок OPEN_TITLE / OPEN_TITLE_OWN должен быть ровно один',
@@ -761,6 +789,46 @@ function scanInvestigation(files, v, code) {
     if ((cl.match(/if \(modeGone\(e\)\) return;/g) ?? []).length !== 2)
       v.push('[M23] ConversationsList: отказ режима показывается как ошибка списка');
   }
+}
+
+/** Список заявок «Расследования» (фаза 56, план 33): M29. */
+function scanRequests(files, v, code) {
+  const list = code(REQ_LIST);
+  if (list === null) {
+    v.push(`[M29] нет ${REQ_LIST}`);
+    return;
+  }
+  if (/lastMessage(?:Text|Body|Preview)|bodyText|bodyJson/i.test(list))
+    v.push('[M29] RequestsModList: текст сообщения в списке');
+  if ((list.match(/<th>/g) ?? []).length !== 3)
+    v.push('[M29] RequestsModList: колонок должно быть ровно три');
+  const mg = /function modeGone\(e: unknown\): boolean \{([\s\S]*?)\n {2}\}/.exec(list);
+  if (!mg || !/isInvestigationOff\(/.test(mg[1]) || !/modeStore\.state !== 'on'/.test(mg[1]))
+    v.push('[M29] RequestsModList: modeGone не различает INVESTIGATION_OFF и режим не «on»');
+  if ((list.match(/if \(modeGone\(e\)\) return;/g) ?? []).length !== 2)
+    v.push('[M29] RequestsModList: отказ режима показывается как ошибка списка');
+
+  for (const p of [...files.keys()].filter(isModFile)) {
+    const c = code(p);
+    const calls = (c.match(/\bmodApi\.requestsList\(/g) ?? []).length;
+    if (calls !== (p === REQ_LIST ? 1 : 0))
+      v.push(`[M29] ${p}: chatmod_requests_list зовётся ${calls} раз(а), нужен один - в списке`);
+    for (const m of c.matchAll(/from\s+['"][^'"]*requests\/chat\/([^'"]+)['"]/g))
+      if (!['stateBar', 'threadEvent'].includes(m[1]))
+        v.push(`[M29] ${p}: из «Заявок» взят ${m[1]}, можно только stateBar и threadEvent`);
+  }
+
+  const inv = code(INVESTIGATION);
+  if (inv === null) return;
+  const iOn = inv.indexOf("{:else if modeStore.state === 'on'}");
+  const iList = inv.indexOf('<RequestsModList');
+  if (
+    iOn < 0 ||
+    iList < iOn ||
+    inv.split('<RequestsModList').length !== 2 ||
+    /\{\/if\}|\{:else\}/.test(inv.slice(iOn, iList))
+  )
+    v.push('[M29] InvestigationTab: <RequestsModList не один или вне ветки «режим включён»');
 }
 
 /** Чужая лента (план 16): M15-M18. */
@@ -1320,6 +1388,7 @@ export function scan(files) {
   }
   scanTabs(files, v, code);
   scanInvestigation(files, v, code);
+  scanRequests(files, v, code);
   scanForeignFeed(files, v, code);
   scanRevisions(files, v, code);
   scanRooms(files, v, code);
@@ -2070,8 +2139,8 @@ function selftest() {
     [
       'константа есть, но компонент набирает строку заново',
       OPEN_CARD,
-      '>{OPEN_BUTTON}<',
-      '>Открыть беседу<',
+      '{:else}{OPEN_BUTTON}{/if}<',
+      '{:else}Открыть беседу{/if}<',
       /\[M14\].*OPEN_BUTTON/,
     ],
     [
@@ -2097,6 +2166,52 @@ function selftest() {
     ],
   ];
   for (const [label, p, from, to, re] of textMutants)
+    mutants.push([label, mutate(real, p, from, to, label), re]);
+  const requestMutants = [
+    [
+      'фильтр «Тип»: заявка принята за диалог',
+      INVESTIGATION_VIEW,
+      ' && !isRequest(row.kind)',
+      '',
+      /\[M11\].*matchesKind: заявка/,
+    ],
+    [
+      'в фильтре «Тип» появился вид заявки',
+      INVESTIGATION_VIEW,
+      "  { id: 'room', label: 'Комнаты' },\n",
+      "  { id: 'room', label: 'Комнаты' },\n  { id: 'request' as KindFilter, label: 'Заявки' },\n",
+      /\[M11\].*KIND_OPTIONS/,
+    ],
+    [
+      'список заявок: колонка с текстом сообщения',
+      REQ_LIST,
+      '<th>{COL_LAST_MESSAGE}</th>',
+      '<th>{COL_LAST_MESSAGE}</th><th>{lastMessageText}</th>',
+      /\[M29\].*(?:текст|колонок)/,
+    ],
+    [
+      'список заявок: отказ режима показан ошибкой',
+      REQ_LIST,
+      "isInvestigationOff(e as never) || modeStore.state !== 'on'",
+      'false',
+      /\[M29\].*modeGone/,
+    ],
+    [
+      'список заявок запрашивается из ленты',
+      FOREIGN_STORE,
+      'const offClear = registerClear(clear);',
+      'const offClear = registerClear(clear);\n  void modApi.requestsList();',
+      /\[M29\].*chatmod_requests_list/,
+    ],
+    [
+      'список заявок вынесен за ветку «режим включён»',
+      INVESTIGATION,
+      "{:else if modeStore.state === 'on'}",
+      '{:else}',
+      /\[M29\].*вне ветки/,
+    ],
+  ];
+  for (const [label, p, from, to, re] of requestMutants)
     mutants.push([label, mutate(real, p, from, to, label), re]);
   let bad = 0;
   for (const [label, files, re] of mutants) {

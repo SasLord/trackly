@@ -2,8 +2,8 @@
 // Без DOM; единственный рантайм-импорт - чистый policies/kinds: модуль грузится гейтом
 // check-chat-moderation в Node, остальные импорты только `import type`; форматирование даты
 // передаётся снаружи.
-import { isEveryone, isRoomLike } from '@trackly/chat/policies/kinds';
-import type { ModConversationRowDto } from './modApi';
+import { isEveryone, isRequest, isRoomLike } from '@trackly/chat/policies/kinds';
+import type { ModConversationRowDto, ModRequestRowDto } from './modApi';
 
 export const PAGE_SIZE = 50;
 export const NO_MESSAGES = '—';
@@ -60,7 +60,7 @@ export function rowKind(row: Pick<ModConversationRowDto, 'foreign' | 'archived'>
 /** Фильтр «Тип» работает по уже загруженным строкам: сервер вида не принимает. */
 export function matchesKind(row: Pick<ModConversationRowDto, 'kind'>, kind: KindFilter): boolean {
   if (kind === 'all') return true;
-  return kind === 'dialog' ? !isRoomLike(row.kind) : isRoomLike(row.kind);
+  return kind === 'dialog' ? !isRoomLike(row.kind) && !isRequest(row.kind) : isRoomLike(row.kind);
 }
 
 export function footerText(shown: number, total: number): string {
@@ -74,4 +74,37 @@ export function mergePage(
 ): ModConversationRowDto[] {
   const ids = new Set(have.map((r) => r.id));
   return [...have, ...page.filter((r) => !ids.has(r.id))];
+}
+
+// ---- заявки (фаза 56, D-22) ----
+
+/** Слова - как в списке заявок (RequestListRow). */
+const REQUEST_TYPES: Record<string, string> = {
+  cartridge_replace: 'Замена картриджа',
+  repair: 'Ремонт',
+  free_form: 'Свободная форма',
+};
+
+/** «Заявка №23 · Ремонт»; у незнакомого типа - только номер. */
+export function requestTitle(id: number, type: string): string {
+  const word = Object.hasOwn(REQUEST_TYPES, type) ? REQUEST_TYPES[type] : null;
+  return word === null ? `Заявка №${id}` : `Заявка №${id} · ${word}`;
+}
+
+export function requestParticipantsLabel(
+  row: Pick<ModRequestRowDto, 'participantNames' | 'participantTotal'>,
+): string {
+  return participantsLabel(
+    row.participantNames,
+    row.participantTotal - row.participantNames.length,
+  );
+}
+
+/** Слияние страницы списка заявок без дублей. */
+export function mergeRequestPage(
+  have: readonly ModRequestRowDto[],
+  page: readonly ModRequestRowDto[],
+): ModRequestRowDto[] {
+  const ids = new Set(have.map((r) => r.conversationId));
+  return [...have, ...page.filter((r) => !ids.has(r.conversationId))];
 }

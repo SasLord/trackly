@@ -32,3 +32,24 @@ export type AttachmentHistoryEventDtoCompat = Assert<
 >;
 export type AttachmentLimitDtoCompat = Assert<Mutual<BAttachmentLimitDto, PAttachmentLimitDto>>;
 export type IntegrityReportDtoCompat = Assert<Mutual<BIntegrityReportDto, PIntegrityReportDto>>;
+
+// Расследование заявок (Фаза 56, план 33): DTO bindings <-> типы packages/chatmod.
+import type {
+  ModRequestDto as BModRequestDto,
+  ModRequestRowDto as BModRequestRowDto,
+  ModRequestsListResponseDto as BModRequestsListResponseDto,
+  RequestChatEventDto as BRequestChatEventDto,
+} from './bindings';
+import type {
+  ModRequestDto as PModRequestDto,
+  ModRequestEventDto as PModRequestEventDto,
+  ModRequestRowDto as PModRequestRowDto,
+  ModRequestsListResponse as PModRequestsListResponse,
+} from '@trackly/chatmod/modApi';
+
+export type ModRequestDtoCompat = Assert<Mutual<BModRequestDto, PModRequestDto>>;
+export type ModRequestRowDtoCompat = Assert<Mutual<BModRequestRowDto, PModRequestRowDto>>;
+export type ModRequestsListCompat = Assert<
+  Mutual<BModRequestsListResponseDto, PModRequestsListResponse>
+>;
+export type ModRequestEventDtoCompat = Assert<Mutual<BRequestChatEventDto, PModRequestEventDto>>;

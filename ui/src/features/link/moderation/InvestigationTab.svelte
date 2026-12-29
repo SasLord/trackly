@@ -7,17 +7,26 @@
   import Button from '@trackly/kit/components/Button.svelte';
   import Modal from '@trackly/kit/components/Modal.svelte';
   import Spinner from '@trackly/kit/components/Spinner.svelte';
+  import Tabs from '@trackly/kit/components/Tabs.svelte';
   import { pushToast } from '@trackly/kit/stores/toast.svelte';
   import ConversationsList from './ConversationsList.svelte';
   import ForeignFeed from './ForeignFeed.svelte';
   import OpenConversationCard from './OpenConversationCard.svelte';
-  import type { ModConversationOpenResponse, ModConversationRowDto } from '@trackly/chatmod/modApi';
+  import RequestsModList from './RequestsModList.svelte';
+  import type {
+    ModConversationOpenResponse,
+    ModConversationRowDto,
+    ModRequestRowDto,
+  } from '@trackly/chatmod/modApi';
   import { modeStore, refresh, registerClear, setEnabled } from '@trackly/chatmod/modeStore.svelte';
   import {
     CANCEL_BUTTON,
     ENABLE_BUTTON,
     ENABLE_CONFIRM_TITLE,
     ENABLE_CONFIRM_TEXT,
+    LIST_CONVERSATIONS,
+    LIST_REQUESTS,
+    LIST_SWITCH_LABEL,
     TOAST_ENABLE_FAILED,
     MODE_CHECK_FAILED,
     MODE_AUTO_OFF_NOTE,
@@ -35,21 +44,32 @@
   // Экран внутри вкладки (в адрес не попадает): список -> промежуточный экран -> открытая беседа.
   // Список остаётся смонтированным под экраном, поэтому поиск и прокрутка сохраняются.
   let view = $state<'list' | 'card' | 'opened'>('list');
-  let selected = $state<ModConversationRowDto | null>(null);
+  let selected = $state<ModConversationRowDto | ModRequestRowDto | null>(null);
   let opened = $state<ModConversationOpenResponse | null>(null);
   let listRef = $state<{ focusRow: (id: number) => void } | null>(null);
+  let requestsRef = $state<{ focusRow: (id: number) => void } | null>(null);
 
-  function selectForeign(row: ModConversationRowDto) {
+  // «Беседы / Заявки» (Фаза 56, UI-SPEC §10.1). Оба списка смонтированы: поиск и прокрутка
+  // скрытого сохраняются. В адрес выбор не пишется.
+  const LISTS = [
+    { key: 'conversations', label: LIST_CONVERSATIONS },
+    { key: 'requests', label: LIST_REQUESTS },
+  ];
+  let list = $state('conversations');
+
+  function selectForeign(row: ModConversationRowDto | ModRequestRowDto) {
     selected = row;
     view = 'card';
   }
 
   async function backToList() {
-    const id = selected?.id;
+    const row = selected;
     view = 'list';
     opened = null;
     await tick();
-    if (id !== undefined) listRef?.focusRow(id);
+    if (row === null) return;
+    if ('requestId' in row) requestsRef?.focusRow(row.conversationId);
+    else listRef?.focusRow(row.id);
   }
 
   function onOpened(res: ModConversationOpenResponse) {
@@ -62,6 +82,7 @@
   $effect(() => {
     if (modeStore.state !== 'on') {
       view = 'list';
+      list = 'conversations';
       selected = null;
       opened = null;
     }
@@ -131,7 +152,21 @@
   {:else if modeStore.state === 'on'}
     <div class="conversations-region" data-mod-sub="investigation-list">
       <div class="list-layer" class:covered={view !== 'list'} inert={view !== 'list'}>
-        <ConversationsList bind:this={listRef} onSelectForeign={selectForeign} />
+        <div class="list-switch">
+          <Tabs variant="segmented" tabs={LISTS} bind:active={list} ariaLabel={LIST_SWITCH_LABEL} />
+        </div>
+        <div class="lists">
+          <div
+            class="list-pane"
+            class:covered={list !== 'conversations'}
+            inert={list !== 'conversations'}
+          >
+            <ConversationsList bind:this={listRef} onSelectForeign={selectForeign} />
+          </div>
+          <div class="list-pane" class:covered={list !== 'requests'} inert={list !== 'requests'}>
+            <RequestsModList bind:this={requestsRef} onSelect={selectForeign} />
+          </div>
+        </div>
       </div>
       {#if view === 'card' && selected}
         <div class="overlay">
@@ -250,11 +285,30 @@
     flex-direction: column;
     flex: 1 1 auto;
     min-height: 0;
+  }
 
-    // Под промежуточным экраном список остаётся в разметке (прокрутка и поиск сохраняются).
-    &.covered {
-      visibility: hidden;
-    }
+  // Под промежуточным экраном и при выборе другого списка он остаётся в разметке: прокрутка и
+  // поиск сохраняются.
+  .covered {
+    visibility: hidden;
+  }
+
+  .list-switch {
+    flex: none;
+    margin-bottom: 16px;
+  }
+
+  .lists {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
+  .list-pane {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
   }
 
   .overlay {

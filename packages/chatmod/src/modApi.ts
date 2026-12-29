@@ -71,6 +71,8 @@ export interface ModAttachmentDto {
   size: number;
   unavailable?: boolean;
   removedByEdit?: boolean;
+  /** Удалён из «Вложений» заявки, а не правкой; вместе с removedByEdit не бывает. */
+  fileDeleted?: boolean;
 }
 
 export interface DeletedShowResponse {
@@ -159,11 +161,45 @@ export interface ChatModMessageDto {
   deletedBody?: string | null;
 }
 
+/** Заявка открытой беседы: шапка и полоса состояния. */
+export interface ModRequestDto {
+  id: number;
+  requestType: string;
+  status: string;
+  resolutionNotes: string | null;
+  deleted: boolean;
+  authorName: string;
+  /** Где устройство сейчас; только у ремонта. */
+  placePath: string | null;
+  /** Место открытого захода в сервис. */
+  servicePlacePath: string | null;
+  mergedIntoRequestId: number | null;
+}
+
+/** Событие заявки; повторяет RequestChatEventDto. */
+export interface ModRequestEventDto {
+  auditId: number | null;
+  action: string;
+  atUtc: number;
+  actorUserId: number | null;
+  actorName: string | null;
+  notes: string | null;
+  relatedRequestId: number | null;
+  placePath: string | null;
+  showNotes: boolean;
+  resolutionNotes: string | null;
+  attachment: { id: number; name: string; mime: string; available: boolean } | null;
+}
+
 export interface ModConversationOpenResponse {
   conversation: ModConversationRowDto;
   participants: ModParticipantDto[];
   messages: ChatModMessageDto[];
   hasMore: boolean;
+  /** Только у беседы заявки. */
+  request?: ModRequestDto | null;
+  /** События заявки в порядке сервера; у других бесед пусто. */
+  events?: ModRequestEventDto[];
 }
 
 export interface ModHistoryRequest {

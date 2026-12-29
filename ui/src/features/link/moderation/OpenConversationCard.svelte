@@ -3,6 +3,7 @@
   // Чужая беседа не открывается лентой сразу: один просмотр = одно нажатие «Открыть беседу» =
   // ровно одна запись журнала. Фокус при появлении — на заголовке (tabindex=-1), поэтому
   // случайный Enter беседу не открывает. Esc = «Назад». id беседы в адрес не кладётся.
+  // Заявка (Фаза 56, UI-SPEC §10.2) открывается этим же экраном, со своими словами.
   import { onMount } from 'svelte';
   import Button from '@trackly/kit/components/Button.svelte';
   import { pushToast } from '@trackly/kit/stores/toast.svelte';
@@ -10,14 +11,23 @@
     modApi,
     type ModConversationOpenResponse,
     type ModConversationRowDto,
+    type ModRequestRowDto,
   } from '@trackly/chatmod/modApi';
-  import { rowParticipantsLabel } from '@trackly/chatmod/investigationView';
+  import {
+    requestParticipantsLabel,
+    requestTitle,
+    rowParticipantsLabel,
+  } from '@trackly/chatmod/investigationView';
   import { modeStore } from '@trackly/chatmod/modeStore.svelte';
   import {
     BACK_BUTTON,
     OPEN_TITLE,
     OPEN_TITLE_OWN,
     OPEN_BUTTON,
+    OPEN_REQUEST_BUTTON,
+    OPEN_TITLE_REQUEST,
+    OPEN_TITLE_REQUEST_DELETED,
+    TOAST_OPEN_REQUEST_FAILED,
     TOAST_OPEN_LOGGED,
     TOAST_OPEN_FAILED,
     openConversationLine,
@@ -25,13 +35,21 @@
   } from '@trackly/chatmod/texts';
 
   interface Props {
-    row: ModConversationRowDto;
+    row: ModConversationRowDto | ModRequestRowDto;
     /** «Назад» и Esc: вернуться к списку (фокус на ссылку беседы возвращает родитель). */
     onBack: () => void;
     /** Беседа открыта (запись в журнале сделана): результат уходит в чужую ленту. */
     onOpened: (res: ModConversationOpenResponse) => void;
   }
   const { row, onBack, onOpened }: Props = $props();
+
+  const request = $derived('requestId' in row ? row : null);
+  const conversation = $derived('requestId' in row ? null : row);
+
+  // Точку после инициалов ставит сама фраза.
+  const requestParticipants = $derived(
+    request ? requestParticipantsLabel(request).replace(/\.$/, '') : '',
+  );
 
   let opening = $state(false);
   let headingEl = $state<HTMLElement | null>(null);
@@ -44,12 +62,13 @@
     if (opening) return;
     opening = true;
     try {
-      const res = await modApi.conversationOpen(row.id);
+      const res = await modApi.conversationOpen('requestId' in row ? row.conversationId : row.id);
       pushToast('success', TOAST_OPEN_LOGGED);
       onOpened(res);
     } catch {
       // Режим выключился (409): хук транспорта уже сообщил и вернул карточку режима.
-      if (modeStore.state === 'on') pushToast('error', TOAST_OPEN_FAILED);
+      if (modeStore.state === 'on')
+        pushToast('error', request ? TOAST_OPEN_REQUEST_FAILED : TOAST_OPEN_FAILED);
       opening = false;
     }
   }
@@ -65,14 +84,19 @@
 
 <section class="card" aria-labelledby="mod-open-title">
   <h2 id="mod-open-title" class="title" tabindex="-1" bind:this={headingEl}>
-    {#if row.foreign}{OPEN_TITLE}{:else}{OPEN_TITLE_OWN}{/if}
+    {#if request?.requestDeleted}{OPEN_TITLE_REQUEST_DELETED}{:else if request}{OPEN_TITLE_REQUEST}{:else if conversation?.foreign}{OPEN_TITLE}{:else}{OPEN_TITLE_OWN}{/if}
   </h2>
-  <p class="line">{openConversationLine(row.title)}</p>
-  <p class="line secondary">
-    {openParticipantsLine(rowParticipantsLabel(row))}
-  </p>
+  {#if request}
+    <p class="line">{requestTitle(request.requestId, request.requestType)}</p>
+    <p class="line secondary">{openParticipantsLine(requestParticipants)}</p>
+  {:else if conversation}
+    <p class="line">{openConversationLine(conversation.title)}</p>
+    <p class="line secondary">{openParticipantsLine(rowParticipantsLabel(conversation))}</p>
+  {/if}
   <div class="actions">
-    <Button variant="primary" loading={opening} onclick={() => void open()}>{OPEN_BUTTON}</Button>
+    <Button variant="primary" loading={opening} onclick={() => void open()}
+      >{#if request}{OPEN_REQUEST_BUTTON}{:else}{OPEN_BUTTON}{/if}</Button
+    >
     <Button variant="secondary" disabled={opening} onclick={onBack}>{BACK_BUTTON}</Button>
   </div>
 </section>
