@@ -6,9 +6,11 @@
 // отключения собеседника.
 import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
 import { getChatHost } from '../host';
+import { isRequest } from '../policies/kinds';
 import { unreadConvCount, type NotifyConvLike } from '../policies/notifyBadge';
 import { showChatToast } from '../toast.svelte';
 import type { ImConversation, ImFrame } from '../types';
+import { openContext, setOpenContext } from './openContext.svelte';
 import {
   startChatRealtime,
   stopChatRealtime,
@@ -125,9 +127,16 @@ export function removeConversation(id: number): void {
   scheduleRefresh();
 }
 
-/** Применяет свежую сводку из ответа действия (im_mark_read, im_pin...) без перечитывания. */
+/**
+ * Применяет свежую сводку из ответа действия (im_mark_read, im_pin...) без перечитывания.
+ * Заявка в список не попадает: её сводка обновляет только открытую вне списка беседу.
+ */
 export function upsertConversation(dto: unknown): void {
   if (!isConversation(dto)) return;
+  if (isRequest(dto.kind)) {
+    if (openContext.conversation?.id === dto.id) setOpenContext(dto);
+    return;
+  }
   const i = chatConversations.list.findIndex((c) => c.id === dto.id);
   if (i < 0) {
     chatConversations.list = [dto, ...chatConversations.list];
