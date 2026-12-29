@@ -11,7 +11,7 @@ import { chatRejectLine } from '@trackly/attachments/rejectText';
 import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
 import { getChatHost } from '../host';
 import { checkAddFiles } from '../policies/attachmentLimits';
-import { buildSendWire, isWireBody } from '../policies/draftDoc';
+import { buildSendWire, dropAttachmentBlocks, isWireBody } from '../policies/draftDoc';
 import { EDIT_ERROR_TEXT, editErrorText, isEditable } from '../policies/editPolicy';
 import { isUnauthorized } from '../policies/sendPolicy';
 import { showChatToast } from '../toast.svelte';
@@ -99,7 +99,8 @@ export function startEdit(m: ImMessage): boolean {
   token += 1;
   chatEdit.conversationId = m.conversationId;
   chatEdit.messageId = m.id;
-  chatEdit.body = isWireBody(m.bodyJson) ? m.bodyJson : m.bodyText;
+  // Без невидимых блоков файлов: курсор встал бы после них, в отдельный пустой абзац.
+  chatEdit.body = isWireBody(m.bodyJson) ? dropAttachmentBlocks(m.bodyJson) : m.bodyText;
   chatEdit.files = (m.attachments ?? []).map(chipFromAttachment);
   chatEdit.sourceFileIds = (m.attachments ?? []).filter((a) => a.deleted !== true).map((a) => a.id);
   // Администратор мог сменить пределы: каждая правка читает их заново при первом файле (IN-05).

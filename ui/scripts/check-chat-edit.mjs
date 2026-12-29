@@ -34,6 +34,7 @@
 //   [E18] отказ на упоминание потерявшего доступ получает свой текст, прочие отказы - прежний;
 //        текст, по которому отказ узнаётся, сверен с im_service.rs;
 //   [E19] уходя, Composer не читает проп: беседы у владельца может уже не быть (доступ сняли);
+//   [E20] тело правки - без невидимых блоков файлов, иначе дописанное уходит отдельным абзацем;
 //   [E16] пределы размера читаются заново в каждой правке, но один раз за правку (ревью 55.4, IN-05).
 // Ограничение: настоящая сеть, редактор и фокус — только в приложении (UNVERIFIED до UAT).
 //
@@ -469,6 +470,20 @@ async function runCases(overrides) {
   expect('E16', (await pick()) === 'uploading', 'новая правка держит прежний предел');
   ed.cancelEdit();
 
+  // E20: сообщение с файлом
+  await open();
+  const text = { type: 'paragraph', content: [{ type: 'text', text: 'С файлом' }] };
+  const docBody = (content) => JSON.stringify({ v: 1, doc: { type: 'doc', content } });
+  ed.startEdit({
+    ...own,
+    attachments: [att(7)],
+    bodyJson: docBody([text, { type: 'attachment', attrs: { attachmentId: 7 } }]),
+  });
+  const blocks = JSON.parse(ed.chatEdit.body).doc.content.map((n) => n.type);
+  expect('E20', blocks.join() === 'paragraph', `в поле попал блок файла: ${blocks}`);
+  expect('E20', ed.editReadyIds().join() === '7', 'файл сообщения потерян');
+  ed.cancelEdit();
+
   // E17 (Фаза 56, DSN-11)
   await open();
   const twoFiles = { ...own, attachments: [att(7), att(8), { ...att(9), deleted: true }] };
@@ -665,6 +680,13 @@ const MUTANTS = [
     from: 'return chatEdit.sourceFileIds.some((id) => !chatEdit',
     to: 'return chatEdit.sourceFileIds.some((id) => chatEdit.messageId === id && !chatEdit',
     expect: 'E17',
+  },
+  {
+    name: 'в поле правки попадает невидимый блок файла',
+    file: EDS,
+    from: 'dropAttachmentBlocks(m.bodyJson)',
+    to: 'm.bodyJson',
+    expect: 'E20',
   },
   {
     name: 'Composer при уходе читает проп',

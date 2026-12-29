@@ -106,7 +106,7 @@ function pruneMedia(node: Obj, keep: ReadonlySet<number> | null): Obj {
 }
 
 /** Тело без невидимых блоков `attachment` (WR-03); простой текст — как есть. */
-function dropAttachmentBlocks(body: string): string {
+export function dropAttachmentBlocks(body: string): string {
   const w = parseWire(body);
   if (!w) return body;
   const r = editorJsonToBody(pruneMedia(w.doc, null));
