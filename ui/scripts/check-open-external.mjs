@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// [check-open-external] Поведенческий гейт открытия ссылок из чата
+// [check-open-external] Поведенческий гейт открытия внешних ссылок (сейчас - «О программе»; ссылки ленты
+// чата держат check-chat-linkify-editor [L5] и check-chat-render-safety [R3])
 // (фаза 41.5, план 20 т.2; Nyquist 41.5 G7; MSG-01, UI-SPEC §7.2, T-41.5-51, T-41.5-74).
 //
 // Исполняет НАСТОЯЩИЙ openExternal.ts + toast.svelte.ts через стенд _rune-harness.mjs;

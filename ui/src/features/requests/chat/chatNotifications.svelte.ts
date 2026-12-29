@@ -5,8 +5,6 @@
 // Фаза 56 (D-10, D-11): правила те же, что в разделе «Чат», - решает decideNotify. В событии
 // текста нет: сообщение берётся im_sync с проверкой доступа (T-56-27-01). Каждое событие отвечает
 // только за своё изменение (`rev`), поэтому объединение не даёт лавины (T-56-27-03).
-//
-// Старое событие `chat_message` (Фаза 41.5) живёт до плана 29.
 import { untrack } from 'svelte';
 import { apiCall } from '@trackly/transport/client';
 import { onWsEvent, onWsResync } from '@trackly/transport/ws';
@@ -38,7 +36,7 @@ import {
   requestNotifyText,
   type UnreadReaction,
 } from './requestNotifyText';
-import { isMuted, startUnreadRealtime, unreadStore } from './unreadStore.svelte';
+import { startUnreadRealtime } from './unreadStore.svelte';
 
 /** Сообщение, о котором говорит тост. */
 interface Entry {
@@ -52,8 +50,7 @@ interface Entry {
 
 interface Shown {
   toastId: string;
-  /** null - тост старого чата. */
-  conversationId: number | null;
+  conversationId: number;
   /** Курсор прочтения при показе: тост снимает только его рост. */
   readBase: number;
   sticky: boolean;
@@ -100,39 +97,12 @@ registerUserScopedReset(() => {
 
 const isLive = (s: Shown): boolean => toastStore.items.some((t) => t.id === s.toastId);
 
-/** Открытие чата заявки любым путём снимает её тост (R3-5). Тост показывается как прежде (D-G1). */
+/** Снимает тост заявки: чат открыли, сообщение прочитали или удалили, доступ пропал (R3-5). */
 export function dismissChatToast(requestId: number): void {
   const shown = toastByRequest.get(requestId);
   if (shown === undefined) return;
   removeToast(shown.toastId);
   toastByRequest.delete(requestId);
-}
-
-export function handleChatMessageEvent(ev: WsEvent): void {
-  if (ev.type !== 'chat_message') return;
-  const me = authStore.user;
-  if (!me) return;
-  if (ev.actorUserId !== null && ev.actorUserId === me.id) return;
-  if (unreadStore.activeChatRequestId === ev.requestId) return;
-  if (isMuted(ev.requestId)) return;
-
-  const href = requestTargetHref(ev.requestId, 'chat');
-  const text = `Новое сообщение в заявке №${ev.requestId} · ${ev.actorName ?? 'Участник'}`;
-
-  const prev = toastByRequest.get(ev.requestId);
-  if (!prev || !isLive(prev)) {
-    const toastId = pushToast('info', text, { link: { label: 'Открыть чат', href } });
-    const legacy = { conversationId: null, readBase: 0, sticky: false, entries: [] };
-    toastByRequest.set(ev.requestId, { toastId, ...legacy });
-  }
-  // D-G1: оба канала. Уведомление ОС — когда окно не в фокусе (не document.hidden).
-  if (!appHasFocus()) {
-    void showSystemNotification('Trackly', text, {
-      activate: () => openRequestTarget(ev.requestId, 'chat'),
-      href: requestTargetHref(ev.requestId, 'chat'),
-      label: `Открыть заявку №${ev.requestId}`,
-    });
-  }
 }
 
 /** Лента этой беседы на экране, и окно активно. */
@@ -400,7 +370,7 @@ function recheck(requestId: number, conversationId: number): void {
 
 function recheckAll(): void {
   for (const [requestId, { conversationId }] of [...toastByRequest]) {
-    if (conversationId !== null) recheck(requestId, conversationId);
+    recheck(requestId, conversationId);
   }
 }
 
@@ -435,10 +405,7 @@ export function startChatRealtime(): () => void {
     prefsLoad = loadPrefs();
   };
   refreshPrefs();
-  const off = onWsEvent((ev) => {
-    handleChatMessageEvent(ev);
-    handleRequestChatEvent(ev);
-  });
+  const off = onWsEvent(handleRequestChatEvent);
   // Ресинк тихий: новых тостов не даёт, только сверяет показанные.
   const offResync = onWsResync(() => {
     refreshPrefs();

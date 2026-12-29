@@ -15,8 +15,6 @@ export const unreadStore = $state({
   loaded: false,
   /** Переписка перенесена в новый чат; пока ответа не было - false: заглушать ещё нечего. */
   migrated: false,
-  /** Чат прежнего RequestChat; уходит вместе с ним (план 29). */
-  activeChatRequestId: null as number | null,
   /** Заявки с отключёнными оповещениями (серверное состояние, на пользователя; D-G2/D-G3). */
   mutedIds: {} as Record<number, true>,
 });
@@ -36,7 +34,6 @@ registerUserScopedReset(() => {
   unreadStore.requestsWithUnread = 0;
   unreadStore.loaded = false;
   unreadStore.migrated = false;
-  unreadStore.activeChatRequestId = null;
   unreadStore.mutedIds = {};
   muteInFlight.clear();
 });
@@ -51,10 +48,6 @@ export function isMuted(requestId: number): boolean {
 
 function recount(): void {
   unreadStore.requestsWithUnread = Object.values(unreadStore.byRequest).filter((n) => n > 0).length;
-}
-
-export function setActiveChat(requestId: number | null): void {
-  unreadStore.activeChatRequestId = requestId;
 }
 
 function withMuted(requestId: number, muted: boolean): Record<number, true> {

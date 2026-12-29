@@ -1,7 +1,7 @@
-// Общий словарь подписей событий заявки: «История» (RequestDetail) и «Чат» используют
-// одни и те же тексты (UI-SPEC §9.1). Сырые коды не показываются (REP-07).
+// Общий словарь подписей событий заявки: «История» (RequestDetail) берёт entryText, «Чат» -
+// eventText, слова в них одни (UI-SPEC §9.1). Сырые коды не показываются (REP-07).
 
-/** Структурный минимум: подходит и записи истории, и элементу ленты чата. */
+/** Структурный минимум записи истории. */
 export interface HistoryLabelInput {
   action: string;
   notes?: string | null;
@@ -35,8 +35,7 @@ export function mergedIntoId(e: HistoryLabelInput): number | null {
 }
 
 /**
- * Строка события = text + (ФИО с разделителем) + suffix. ФИО вынесено отдельно, потому что
- * «История» отделяет его « ; », а чат — « · ». suffix — хвост после ФИО (у части событий
+ * Строка «Истории» = text + (ФИО с разделителем) + suffix. suffix — хвост после ФИО (у части событий
  * примечание идёт после ФИО, у части — до него, поэтому порядок сохраняется дословно).
  */
 export function entryParts(e: HistoryLabelInput): {
@@ -87,12 +86,6 @@ export function entryParts(e: HistoryLabelInput): {
 export function entryText(e: HistoryLabelInput): string {
   const p = entryParts(e);
   return `${p.text}${p.who ? `; ${p.who}` : ''}${p.suffix}`;
-}
-
-// Строка события в чате: ФИО через « · ».
-export function chatEventText(e: HistoryLabelInput): string {
-  const p = entryParts(e);
-  return `${p.text}${p.who ? ` · ${p.who}` : ''}${p.suffix}`;
 }
 
 /** Событие для ленты на модели чата (Фаза 56). */
