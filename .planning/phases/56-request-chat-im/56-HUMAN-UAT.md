@@ -41,7 +41,8 @@ Trackly и Link собраны из одного коммита `d3152236`. Ст
 
 Запуски: [release](https://github.com/SasLord/trackly/actions/runs/52600136573), [release-link](https://github.com/SasLord/trackly/actions/runs/52600142903),
 [ci-full](https://github.com/SasLord/trackly/actions/runs/52600133406). Link для macOS в этот раз не собран: GitHub не выделил
-машину. Проверке на Windows это не мешает.
+машину. В ci-full Windows зелёный, а Linux и macOS остановлены по пределу 75 минут на проверках интерфейса;
+те же проверки на Linux прошли в ci-fast. Проверке на Windows это не мешает.
 
 Черновики и артефакты видны только после входа в GitHub.
 
