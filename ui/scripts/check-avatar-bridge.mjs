@@ -11,7 +11,9 @@
 //   [B4] features/profile не берёт LkRoot (красит фон, тянется на всю высоту), LkModal и LkConfirm
 //        (другой стек Esc);
 //   [B5] карточка пользователя: блок фото только при правке, действия получают id её пользователя;
-//   [B6] переписка заявок: аватарка внутри шапки с именем и не у «Пользователь удалён» (D-17);
+//   [B6] лента чата (она же переписка заявки): аватарка одна, у начала группы и только у автора с
+//        учётной записью; «Пользователь удалён» - по отсутствию id, а не имени (Фаза 56, D-28). Как это
+//        нарисовано, исполняет check-chat-menu [Q2];
 //   [B7] список «Пользователей» показывает фото своей строки; переключатель D-05 стоит на
 //        странице настроек.
 // Ограничение: сверяются исходники, цвета на экране гейт не видит.
@@ -32,7 +34,8 @@ const TOKENS = '../../packages/design/src/styles/_tokens.scss';
 const USER_AVATAR = 'features/profile/UserAvatar.svelte';
 const CROPPER = `${DS}/AvatarCropper.svelte`;
 const USER_FORM = 'features/users/UserFormModal.svelte';
-const MESSAGE = 'features/requests/chat/ChatMessage.svelte';
+const MESSAGE = '../../packages/chat/src/components/MessageGroup.svelte';
+const AUTHOR = '../../packages/chat/src/policies/author.ts';
 const USER_ROW = 'features/users/UserListRow.svelte';
 const SETTINGS = 'pages/SettingsPage.svelte';
 const PROFILE = [
@@ -166,22 +169,21 @@ async function runCases(overrides) {
   expect('B5', actions.includes('own={isSelf}'), 'не различаются своя и чужая карточка');
 
   const message = read(MESSAGE, overrides);
-  const head = /\{#if nameShown\}([\s\S]*?)<span class="author-name">/.exec(message)?.[1] ?? '';
-  const shown = /\{#if ([^}]+)\}\s*<UserAvatar\b/.exec(head)?.[1] ?? '';
+  const shown = /\{#if ([^}]+)\}\s*<AvatarButton\b/.exec(message)?.[1] ?? '';
   expect(
     'B6',
-    shown !== '' && message.split('<UserAvatar').length === 2,
-    'аватарка вне шапки с именем',
+    message.split('<AvatarButton').length === 2,
+    'аватарка автора не одна в MessageGroup.svelte',
   );
   expect(
     'B6',
-    shown === '!deletedAuthor && item.actorUserId !== null',
+    shown === 'i === 0 && !group.continued && group.authorUserId !== null',
     `аватарка при условии «${shown}»`,
   );
   expect(
     'B6',
-    message.includes('const deletedAuthor = $derived(item.actorName === null);'),
-    'удалённый автор определяется не по имени',
+    read(AUTHOR, overrides).includes('return m.authorUserId === null ? DELETED_AUTHOR_TEXT :'),
+    'удалённый автор определяется не по id',
   );
 
   const rowAvatar = /<UserAvatar\b[^>]*>/.exec(read(USER_ROW, overrides))?.[0] ?? '';
@@ -276,17 +278,17 @@ const MUTANTS = [
     expect: 'B5',
   },
   {
-    name: 'аватарка только по id автора',
+    name: 'аватарка у удалённого автора',
     file: MESSAGE,
-    from: '{#if !deletedAuthor && item.actorUserId !== null}',
-    to: '{#if item.actorUserId !== null}',
+    from: '!group.continued && group.authorUserId !== null}',
+    to: '!group.continued}',
     expect: 'B6',
   },
   {
-    name: 'удалённый автор по id',
-    file: MESSAGE,
-    from: '$derived(item.actorName === null)',
-    to: '$derived(item.actorUserId === null)',
+    name: 'удалённый автор по имени',
+    file: AUTHOR,
+    from: 'return m.authorUserId === null ?',
+    to: 'return m.authorFullName === null ?',
     expect: 'B6',
   },
   {

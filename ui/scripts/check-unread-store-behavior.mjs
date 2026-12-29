@@ -8,8 +8,9 @@
 // Кейсы:
 //   [U1] сводка с сервера: byRequest только с count > 0, requestsWithUnread = число таких заявок,
 //        mutedIds из mutedRequestIds, loaded = true;
-//   [U2] открытие чата счётчик не меняет, просмотр двух сообщений из пяти оставляет 3;
-//   [U3] request_chat_changed → перечитывание, в том числе по открытой заявке;
+//   [U2] просмотр двух сообщений из пяти оставляет 3 (что открытие вкладки счётчик не меняет,
+//        держит check-request-chat-tab [B1]);
+//   [U3] request_chat_changed → перечитывание, в том числе по заявке со счётчиком;
 //   [U4] request_chat_state (read с userId null, mute, events), request_status_changed,
 //        attachments_changed, new_request, access_changed, request_removed → перечитывание;
 //        scope draft и reaction, старые chat_* и постороннее событие — нет; после stop подписка снята;
@@ -100,11 +101,7 @@ async function runCases(overrides) {
     mutedRequestIds: [3],
   };
   await u.refreshUnread();
-  u.setActiveChat(1);
-  expect('U2', u.unreadFor(1) === 5, `открытие чата изменило счётчик: ${u.unreadFor(1)}`);
-  expect('U2', s.requestsWithUnread === 2, `сайдбар после открытия: ${s.requestsWithUnread}`);
-  await u.refreshUnread();
-  expect('U2', u.unreadFor(1) === 5, `сводка скрыла открытую заявку: ${snap()}`);
+  expect('U2', u.unreadFor(1) === 5 && s.requestsWithUnread === 2, `до просмотра: ${snap()}`);
 
   // U3, U4: подписка
   const stop = u.startUnreadRealtime();
@@ -131,10 +128,11 @@ async function runCases(overrides) {
   await waitCall('U3', { type: 'request_chat_changed', requestId: 1, rev: 6 }, true);
   // Увидели два сообщения из пяти: сервер принял прочтение и прислал событие без userId.
   H.summary = { ...H.summary, items: [{ requestId: 1, count: 3 }] };
+  emit(read('read'));
+  expect('U2', u.unreadFor(1) === 5, `число изменилось до ответа сервера: ${u.unreadFor(1)}`);
   await waitCall('U4', read('read'), true);
   await until(() => u.unreadFor(1) === 3, 500);
   expect('U2', u.unreadFor(1) === 3, `после просмотра двух из пяти: ${u.unreadFor(1)}`);
-  u.setActiveChat(null);
   await waitCall('U4', read('mute', 1), true);
   await waitCall('U4', read('events', 1), true);
   await waitCall('U4', read('draft', 1), false);
@@ -207,7 +205,6 @@ async function runCases(overrides) {
         res({ migrated: true, items: [{ requestId: 42, count: 9 }], mutedRequestIds: [42] });
     });
   const pending = u.refreshUnread();
-  u.setActiveChat(5);
   scoped.resetUserScoped();
   expect(
     'U6',
@@ -215,7 +212,6 @@ async function runCases(overrides) {
       s.requestsWithUnread === 0 &&
       s.loaded === false &&
       s.migrated === false &&
-      s.activeChatRequestId === null &&
       Object.keys(s.mutedIds).length === 0,
     `стор после смены пользователя: ${JSON.stringify(s)}`,
   );
@@ -272,24 +268,24 @@ async function runCases(overrides) {
 
 const MUTANTS = [
   {
-    name: 'открытие чата обнуляет счётчик активной заявки',
+    name: 'прочтение сразу обнуляет счётчик заявки',
     file: US,
-    from: '  unreadStore.activeChatRequestId = requestId;\n',
-    to: '  unreadStore.activeChatRequestId = requestId;\n  if (requestId !== null) unreadStore.byRequest = { ...unreadStore.byRequest, [requestId]: 0 };\n',
+    from: "        if (ev.scope === 'read' ||",
+    to: "        if (ev.scope === 'read') unreadStore.byRequest = { ...unreadStore.byRequest, [ev.requestId]: 0 };\n        if (ev.scope === 'read' ||",
     expect: 'U2',
   },
   {
-    name: 'сводка пропускает активную заявку',
+    name: 'число заявки не уменьшается',
     file: US,
-    from: 'if (i.count > 0) map',
-    to: 'if (i.count > 0 && i.requestId !== unreadStore.activeChatRequestId) map',
+    from: 'if (i.count > 0) map[i.requestId] = i.count;',
+    to: 'if (i.count > 0) map[i.requestId] = Math.max(i.count, unreadStore.byRequest[i.requestId] ?? 0);',
     expect: 'U2',
   },
   {
-    name: 'сообщение в открытой заявке не перечитывает сводку',
+    name: 'сообщение в заявке со счётчиком не перечитывает сводку',
     file: US,
     from: "      case 'request_chat_changed':\n",
-    to: "      case 'request_chat_changed':\n        if ('requestId' in ev && ev.requestId === unreadStore.activeChatRequestId) return;\n",
+    to: "      case 'request_chat_changed':\n        if ('requestId' in ev && unreadFor(ev.requestId) > 0) return;\n",
     expect: 'U3',
   },
   {

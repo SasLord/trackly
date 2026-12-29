@@ -20,7 +20,8 @@
 //   [C2] закрытие заявки при набранном тексте: тост, даже когда черновик на сервере уже стёрт;
 //   [C3] после размонтирования вкладки счётчик раздела «Чат» продолжает обновляться;
 //   [C4] файл события: просмотр, скачивание, «Файл не найден на диске.»;
-//   [C5] «Переслать» скрывает признак хоста; фоновые вызовы не дают тоста о правах (по тексту).
+//   [C5] «Переслать» скрывает признак хоста; фоновые вызовы не дают тоста о правах (по тексту);
+//   [C6] в RequestThread и Thread эффекты зовут функции только внутри untrack (по тексту).
 // Ограничение: вид, высота и фокус проверяются в приложении.
 //
 // Usage: node scripts/check-request-chat-frames.mjs [--selftest]
@@ -29,6 +30,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { installComponents } from './_component-harness.mjs';
 import { gateMain, pkgUrl, SRC, srcUrl, until } from './_rune-harness.mjs';
+import { stripComments } from './_strip.mjs';
 
 const TAG = '[check-request-chat-frames]';
 const DIR = 'features/requests/chat/';
@@ -711,11 +713,62 @@ async function runCases(overrides) {
   for (const n of ['open', 'events', 'events_read', 'people', 'unread'])
     if (!background.includes(`'request_chat_${n}'`))
       bad.push(`[C5] request_chat_${n} не числится фоновым`);
+  // Без untrack вокруг `open` в Thread рантайм рун падает сам: такой мутант роняет весь прогон.
+  // Дефект UAT 41.5: стор, записанный эффектом без untrack, запускал его же без конца.
+  for (const [rel, min] of [
+    [VIEW, 2],
+    [THREAD, 5],
+  ]) {
+    const bodies = trackedCode(stripComments(read(rel)));
+    if (bodies.length < min)
+      bad.push(`[C6] ${rel}: эффектов ${bodies.length}, ожидалось от ${min}`);
+    for (const code of bodies)
+      for (const [, name] of code.matchAll(/(?<![\w.$])(\w+)\s*\(/g))
+        if (!['if', 'return'].includes(name))
+          bad.push(`[C6] ${rel}: ${name}( внутри $effect вне untrack(`);
+  }
   await ui.closeAll();
   return bad;
 }
 
+/** Тела `$effect(…)` без того, что лежит в `untrack(…)`. */
+function trackedCode(src) {
+  const paren = (open) => {
+    let depth = 0;
+    for (let i = open; i < src.length; i++) {
+      if (src[i] === '(') depth++;
+      else if (src[i] === ')' && --depth === 0) return i;
+    }
+    return src.length;
+  };
+  return [...src.matchAll(/\$effect(?:\.pre)?\s*\(/g)].map((m) => {
+    const end = paren(m.index + m[0].length - 1);
+    let out = '';
+    let at = m.index + m[0].length;
+    for (const u of src.slice(0, end).matchAll(/\buntrack\s*\(/g)) {
+      if (u.index < at) continue;
+      out += src.slice(at, u.index);
+      at = paren(u.index + u[0].length - 1);
+    }
+    return out + src.slice(at, end);
+  });
+}
+
 const MUTANTS = [
+  {
+    name: 'открытие заявки подписывает эффект на свой же стор',
+    file: VIEW,
+    from: 'untrack(() => openRequestThread(own));',
+    to: 'openRequestThread(own);',
+    expect: 'C6',
+  },
+  {
+    name: 'переход к сообщению вне untrack',
+    file: THREAD,
+    from: 'untrack(() => void jumpToSeq(seq));',
+    to: 'void jumpToSeq(seq);',
+    expect: 'C6',
+  },
   {
     name: 'кадр без origin',
     file: FRAMES,

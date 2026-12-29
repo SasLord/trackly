@@ -1,50 +1,37 @@
 #!/usr/bin/env node
-// [check-chat-ui] Структурный гейт UI чата заявки (фаза 41.5, план 15).
+// [check-chat-ui] Структурный гейт чата заявки вне самой ленты: оповещения, счётчики, вкладка,
+// полоса вкладок (Фаза 41.5, план 15; переведён на модель чата в Фазе 56, план 29).
 //
 // Компиляционные гейты не видят рантайм-дефектов, а счётный гейт слеп к порядку
 // (охрана после preventDefault проходит по счёту). Поэтому порядок проверяется
 // ПОЗИЦИОННО, а самотест включает мутации-перестановки, не только удаление.
 //
+// Правила C2, C3, C4, C9, C13, C15, C16, C17 держали прежние RequestChat, ChatComposer и ChatMessage
+// и ушли вместе с ними. Лента и поле ввода теперь из packages/chat, их держат check-chat-send,
+// check-chat-pending, check-chat-draft-files, check-chat-feed, check-chat-read-tracker,
+// check-request-chat-frames. Соответствие по пунктам - .planning/phases/56-request-chat-im/56-29-SUMMARY.md.
+//
 // Правила (сообщение начинается с кода):
 //   [C0] обязательные файлы присутствуют (отсутствие = красный, не «пропуск»);
-//   [C1] в chat/*.svelte нет `{@html}` и `<select`; ссылки с rel/target; текст через linkify;
-//   [C2] ChatComposer: isComposing раньше вызова отправки в обработчике клавиш;
-//   [C3] ChatComposer.send: uploadDraft раньше chat.send, есть discardUnheldDrafts;
-//   [C4] RequestChat: присваивание firstUnreadId раньше markRead; setActiveChat ставится/снимается;
-//        ровно один <AttachmentViewer, не внутри <ol;
-//   [C5] chatNotifications: порядок actorUserId → isMuted → pushToast → showSystemNotification, фокус через appHasFocus,
-//        без document.hidden / ветки роли / прямого new Notification;
-//        текст сообщения в уведомление не передаётся;
+//   [C1] в chat/*.svelte нет `{@html}` и `<select`;
+//   [C5] chatNotifications: своё сообщение отсеивается первым (reasonOf); в show решение decideNotify
+//        и выход по нему раньше pushToast и showSystemNotification, заглушение и фокус отданы решению;
+//        без document.hidden, ветки роли и прямого new Notification;
 //   [C6] unreadStore: registerUserScopedReset, источник requestChat.unread(, шесть WS-событий; счётчик requestsUnread в сайдбаре;
 //   [C7] RequestDetail: <RequestThread ровно один раз внутри ветки вкладки «Чат»; showTabs исключает ad_register;
-//   [C9] ChatMessage: pre-wrap только на .text (не на .bubble); шапка .head — внутри .bubble и до
-//        sr-only-префикса (якорь верхней границы пузыря); нет <p class="author">, author-role, ROLES;
-//        class="time" ровно два: в .head (под {#if nameShown}) и в .foot (под {#if !nameShown}, после .text);
-//        nameShown = groupStart && !item.isOwn; .msg:not(.group-start) с margin-top calc(2xs - …);
 //   [C10] переключатель оповещений: <ChatMuteToggle ровно один раз, внутри сниппета tabsSubheader, который
 //        подключается только под showTabs; в ChatMuteToggle: aria-pressed, обе подписи, toggleMute(, без $effect;
-//   [C12] DetailPanel/RequestChat/ChatComposer (UAT 41.5 R2-4, R3-3): в режиме subheader две линии: под .header-row
+//   [C12] DetailPanel (UAT 41.5 R2-4, R3-3): в режиме subheader две линии: под .header-row
 //        и под вкладками (border-bottom на .detail-header.with-subheader; не в .subheader), базовая линия цела;
 //        на вкладке «Чат» лента вплотную (.fill .fill-body с отрицательным полем, margin-bottom: 0 у шапки);
-//        боковой отступ xl у .chat-feed и .composer;
 //   [C11] путь клика по уведомлению (UAT 41.5 R2-1): обёртка systemNotify (onclick → focus/close/runOrOffer,
 //        модалка раньше activate, notify_desktop раньше sendNotification, запасной механизм только не-Windows;
 //        R3-1: AUMID по виду запуска (uninstall.exe, PORTABLE_AUMID), проба Setting до Toast::new, Disabled → suppressed
 //        без плагина, тост как у плагина, логи без текста/путей
 //        и только предлагает), цель в chatNotifications/EmployeeLayout (тост ВСЕГДА + уведомление, без else),
 //        tab=info|chat в RequestsPage, уникальный n в ссылке, Rust-команда без AUMID/реестра/.lnk, паритет имени события;
-//   [C15] ChatComposer (R3-4): нет подсказки клавиш; строка .foot только внутри {#if showCounter};
-//        вертикальный padding .composer симметричен (1–2 значения);
-//   [C13] RequestChat (R3-2): onloadcapture/onerrorcapture на ленте → tick() → проверка followBottom → scrollToBottom;
-//        followBottom не $state и не в $effect; onFeedScroll сравнивает с lastScrollTop РАНЬШЕ присваивания;
-//   [C14] (R3-5) dismissChatToast: get раньше delete, removeToast; вызов внутри untrack эффекта смены заявки;
-//   [C16] RequestChat (MSG-03, Nyquist 41.5 G3): ровно одна подписка onWsEvent( внутри $effect, эффект
-//        возвращает отписку; перечитывание ленты load( стоит ВНУТРИ if, условие которого требует
-//        все три события СВОЕЙ заявки (chat_message и request_status_changed по ev.requestId === requestId,
-//        attachments_changed по parentKind 'request' и ev.parentId === requestId);
-//   [C17] (фаза 43-10, D-12) неотправленные: ChatComposer импортирует submitMessage, не зовёт chat.send(
-//        напрямую, ветка result.kind === 'failed' не зовёт discardDrafts; RequestChat выводит
-//        pendingFor + ChatPendingMessage; ChatPendingMessage содержит «Не отправлено» и «Повторить»;
+//   [C14] (R3-5) dismissChatToast: get раньше delete, removeToast; что открытие чата её зовёт,
+//        исполняет check-request-notify [N3];
 //   [C8] счётный минимум: сработало не меньше MIN_RULES различных правил.
 //
 // Usage: node scripts/check-chat-ui.mjs [--selftest]
@@ -59,19 +46,12 @@ const TAG = '[check-chat-ui]';
 const SRC = path.resolve(__dirname, '../src');
 const CHAT = 'features/requests/chat/';
 const REQUIRED = [
-  `${CHAT}RequestChat.svelte`,
-  `${CHAT}ChatComposer.svelte`,
-  `${CHAT}ChatPendingMessage.svelte`,
-  `${CHAT}pendingStore.svelte.ts`,
-  `${CHAT}ChatMessage.svelte`,
+  `${CHAT}RequestThread.svelte`,
+  `${CHAT}RequestChatNotice.svelte`,
   `${CHAT}ChatMuteToggle.svelte`,
-  `${CHAT}ChatEvent.svelte`,
-  `${CHAT}ChatAttachmentEvent.svelte`,
   `${CHAT}chatNotifications.svelte.ts`,
   `${CHAT}unreadStore.svelte.ts`,
-  `${CHAT}draftStore.svelte.ts`,
   `${CHAT}tabStore.svelte.ts`,
-  `${CHAT}linkify.ts`,
   'features/requests/RequestDetail.svelte',
   'features/layout/sidebar-config.ts',
   '../../packages/kit/src/components/DetailPanel.svelte',
@@ -85,7 +65,7 @@ const RUST_ABS = path.resolve(
   __dirname,
   '../../crates/trackly-app/src/tauri_cmds/system_notify.rs',
 );
-const MIN_RULES = 17;
+const MIN_RULES = 9;
 const WS_EVENTS = [
   'request_chat_changed',
   'request_chat_state',
@@ -157,112 +137,30 @@ export function check(files) {
     if (s.includes('{@html')) fail('C1', `${rel}: {@html} в каталоге чата`);
     if (/<select[\s>]/.test(s)) fail('C1', `${rel}: нативный <select>`);
   }
-  for (const rel of [`${CHAT}ChatMessage.svelte`, `${CHAT}ChatEvent.svelte`]) {
-    const s = get(rel);
-    if (s === null) continue;
-    if (!s.includes('rel="noopener noreferrer"'))
-      fail('C1', `${rel}: нет rel="noopener noreferrer"`);
-    if (!s.includes('target="_blank"')) fail('C1', `${rel}: нет target="_blank"`);
-    if (!/linkify\(/.test(s)) fail('C1', `${rel}: текст не проходит через linkify`);
-  }
   fired.add('C1');
-
-  // C2, C3
-  const comp = get(`${CHAT}ChatComposer.svelte`);
-  if (comp !== null) {
-    const kd = funcBody(comp, /function handleKeydown\([^)]*\)[^{]*\{/);
-    if (kd === null) fail('C2', 'ChatComposer: handleKeydown не найден');
-    else {
-      const ic = kd.indexOf('isComposing');
-      const sd = kd.search(/\bsend\(/);
-      if (ic < 0) fail('C2', 'ChatComposer: нет охраны isComposing');
-      else if (sd < 0) fail('C2', 'ChatComposer: handleKeydown не вызывает send()');
-      else if (ic > sd) fail('C2', 'ChatComposer: isComposing стоит ПОСЛЕ вызова отправки');
-    }
-    fired.add('C2');
-    const sb = funcBody(comp, /async function send\(\)\s*\{/);
-    if (sb === null) fail('C3', 'ChatComposer: send() не найден');
-    else {
-      const up = sb.indexOf('uploadDraft(');
-      const cs = sb.indexOf('submitMessage(');
-      if (up < 0 || cs < 0) fail('C3', 'ChatComposer.send: нет uploadDraft( или submitMessage(');
-      else if (up > cs) fail('C3', 'ChatComposer.send: uploadDraft стоит ПОСЛЕ submitMessage');
-      if (!sb.includes('discardUnheldDrafts(')) fail('C3', 'ChatComposer.send: нет discardDrafts(');
-    }
-    fired.add('C3');
-  }
-
-  // C17 (43-10): неотправленные сообщения чата
-  if (comp !== null) {
-    if (!/import \{[^}]*\bsubmitMessage\b[^}]*\} from '\.\/pendingStore\.svelte'/.test(comp))
-      fail('C17', 'ChatComposer: нет импорта submitMessage из pendingStore');
-    if (comp.includes('chat.send('))
-      fail('C17', 'ChatComposer: прямой вызов chat.send( мимо очереди неотправленных');
-    const fb = funcBody(comp, /if \(result\.kind === 'failed'\) \{/);
-    if (fb === null) fail('C17', "ChatComposer: нет ветки result.kind === 'failed'");
-    else if (fb.includes('discardDrafts(') || fb.includes('discardUnheldDrafts('))
-      fail('C17', "ChatComposer: ветка 'failed' отбрасывает черновики вложений (нужны повтору)");
-  }
-  const rcp = get(`${CHAT}RequestChat.svelte`);
-  if (rcp !== null) {
-    if (!rcp.includes('pendingFor(')) fail('C17', 'RequestChat: нет pendingFor(');
-    if (!rcp.includes('<ChatPendingMessage'))
-      fail('C17', 'RequestChat: не выводится <ChatPendingMessage');
-  }
-  const pm = get(`${CHAT}ChatPendingMessage.svelte`);
-  if (pm !== null) {
-    if (!pm.includes('Не отправлено'))
-      fail('C17', 'ChatPendingMessage: нет подписи «Не отправлено»');
-    if (!pm.includes('Повторить')) fail('C17', 'ChatPendingMessage: нет кнопки «Повторить»');
-  }
-  fired.add('C17');
-
-  // C4
-  const rc = get(`${CHAT}RequestChat.svelte`);
-  if (rc !== null) {
-    const asg = rc.search(/\bfirstUnreadId\s*=\s*res\./);
-    const mr = rc.search(/\bvoid markRead\(|\bawait markRead\(|[^.\w]markRead\(\);/);
-    if (asg < 0) fail('C4', 'RequestChat: нет присваивания firstUnreadId из ответа');
-    else if (mr < 0) fail('C4', 'RequestChat: нет вызова markRead()');
-    else if (asg > mr) fail('C4', 'RequestChat: firstUnreadId присваивается ПОСЛЕ markRead');
-    if (!/setActiveChat\((?!null)[^)]+\)/.test(rc))
-      fail('C4', 'RequestChat: setActiveChat(id) не ставится');
-    if (!rc.includes('setActiveChat(null)'))
-      fail('C4', 'RequestChat: setActiveChat(null) не снимается');
-    const nv = count(rc, '<AttachmentViewer');
-    if (nv !== 1) fail('C4', `RequestChat: <AttachmentViewer встречается ${nv} раз, нужен 1`);
-    else {
-      const at = rc.indexOf('<AttachmentViewer');
-      const opens = count(rc.slice(0, at), '<ol');
-      const closes = count(rc.slice(0, at), '</ol>');
-      if (opens !== closes) fail('C4', 'RequestChat: <AttachmentViewer внутри <ol');
-    }
-    fired.add('C4');
-  }
 
   // C5
   const cn = get(`${CHAT}chatNotifications.svelte.ts`);
   if (cn !== null) {
-    const body = funcBody(cn, /export function handleChatMessageEvent\([^)]*\)[^{]*\{/);
-    if (body === null) fail('C5', 'chatNotifications: handleChatMessageEvent не найден');
+    const why = funcBody(cn, /function reasonOf\([^)]*\)[^{]*\{/);
+    const own = why === null ? -1 : why.indexOf('if (m.isOwn ||');
+    if (own < 0 || own > why.indexOf('return '))
+      fail('C5', 'chatNotifications: reasonOf не отсеивает своё сообщение первым');
+    const body = funcBody(cn, /function show\([^)]*\)[^{]*\{/);
+    if (body === null) fail('C5', 'chatNotifications: show не найден');
     else {
-      const a = body.indexOf('actorUserId');
-      const mu = body.indexOf('isMuted(');
+      const de = body.indexOf('decideNotify(');
+      const out = body.indexOf('if (!d.show) return;');
       const pt = body.indexOf('pushToast(');
       const sn = body.indexOf('showSystemNotification(');
-      if (a < 0) fail('C5', 'chatNotifications: нет сравнения actorUserId');
-      if (mu < 0) fail('C5', 'chatNotifications: нет проверки isMuted(');
-      if (pt < 0) fail('C5', 'chatNotifications: нет pushToast(');
-      if (sn < 0) fail('C5', 'chatNotifications: нет showSystemNotification(');
-      if (a >= 0 && mu >= 0 && a > mu) fail('C5', 'chatNotifications: actorUserId ПОСЛЕ isMuted(');
-      if (a >= 0 && pt >= 0 && a > pt)
-        fail('C5', 'chatNotifications: actorUserId ПОСЛЕ pushToast(');
-      if (a >= 0 && sn >= 0 && a > sn)
-        fail('C5', 'chatNotifications: actorUserId ПОСЛЕ showSystemNotification(');
-      if (mu >= 0 && pt >= 0 && mu > pt) fail('C5', 'chatNotifications: isMuted( ПОСЛЕ pushToast(');
-      if (mu >= 0 && sn >= 0 && mu > sn)
-        fail('C5', 'chatNotifications: isMuted( ПОСЛЕ showSystemNotification(');
-      if (!body.includes('appHasFocus('))
+      if (de < 0 || out < de)
+        fail('C5', 'chatNotifications: show не выходит по решению decideNotify');
+      if (pt < 0 || pt < out) fail('C5', 'chatNotifications: pushToast( нет или он раньше решения');
+      if (sn < 0 || sn < out)
+        fail('C5', 'chatNotifications: showSystemNotification( нет или оно раньше решения');
+      if (!body.includes('convMuted: conversation.muted === true'))
+        fail('C5', 'chatNotifications: заглушение не отдано решению');
+      if (!body.includes('windowFocused: appHasFocus()'))
         fail('C5', 'chatNotifications: фокус не проверяется через appHasFocus(');
       if (/\.role\b/.test(body))
         fail('C5', 'chatNotifications: ветка по роли (все роли уведомляются)');
@@ -271,8 +169,6 @@ export function check(files) {
       fail('C5', 'chatNotifications: document.hidden вместо фокуса окна');
     if (cn.includes('new Notification('))
       fail('C5', 'chatNotifications: прямой new Notification( (только через systemNotify)');
-    if (/\bev\.(text|body|message|content)\b/.test(cn))
-      fail('C5', 'chatNotifications: текст сообщения попадает в уведомление');
     fired.add('C5');
   }
 
@@ -346,56 +242,6 @@ export function check(files) {
   }
   fired.add('C10');
 
-  // C9
-  const cm = get(`${CHAT}ChatMessage.svelte`);
-  if (cm !== null) {
-    const bubbleCss = funcBody(cm, /\.bubble\s*\{/);
-    const textCss = funcBody(cm, /\.text\s*\{/);
-    if (bubbleCss === null) fail('C9', 'ChatMessage: CSS-блок .bubble не найден');
-    else if (/white-space:\s*pre-wrap/.test(bubbleCss))
-      fail('C9', 'ChatMessage: white-space: pre-wrap на .bubble (красная строка)');
-    if (textCss === null) fail('C9', 'ChatMessage: CSS-блок .text не найден');
-    else if (!/white-space:\s*pre-wrap/.test(textCss))
-      fail('C9', 'ChatMessage: у .text нет white-space: pre-wrap (переносы строк теряются)');
-    const bAt = cm.indexOf('<div class="bubble"');
-    const hAt = cm.indexOf('class="head"');
-    // верхняя граница пузыря для шапки — sr-only-префикс, всегда идущий сразу после шапки
-    const sAt = cm.indexOf('<span class="sr-only">');
-    const tAt = cm.indexOf('class="text"');
-    const fAt = cm.indexOf('class="foot"');
-    const endAt = cm.indexOf('</li>');
-    if (bAt < 0 || hAt < 0 || sAt < 0) fail('C9', 'ChatMessage: нет .bubble / .head / sr-only');
-    else {
-      if (!(bAt < hAt && hAt < sAt)) fail('C9', 'ChatMessage: шапка .head не внутри .bubble');
-      const timeInHead = count(cm.slice(hAt, sAt), 'class="time"');
-      if (timeInHead !== 1 || count(cm, 'class="time"') !== 2)
-        fail('C9', 'ChatMessage: class="time" должен быть ровно два: в .head и в .foot');
-      if (!cm.slice(cm.lastIndexOf('{#if', hAt)).startsWith('{#if nameShown}'))
-        fail('C9', 'ChatMessage: шапка .head не под {#if nameShown}');
-    }
-    if (fAt < 0 || tAt < 0 || endAt < 0) fail('C9', 'ChatMessage: нет .foot / .text');
-    else {
-      if (!(tAt < fAt && fAt < endAt))
-        fail('C9', 'ChatMessage: подвал .foot должен стоять ПОСЛЕ .text, внутри пузыря');
-      if (count(cm.slice(fAt, endAt), 'class="time"') !== 1)
-        fail('C9', 'ChatMessage: время должно быть внутри .foot');
-      if (!cm.slice(cm.lastIndexOf('{#if', fAt)).startsWith('{#if !nameShown}'))
-        fail('C9', 'ChatMessage: подвал .foot не под {#if !nameShown}');
-    }
-    const ns = /\bnameShown\s*=\s*\$derived\(([^)]*)\)/.exec(cm);
-    if (ns === null || !ns[1].includes('groupStart') || !ns[1].includes('!item.isOwn'))
-      fail('C9', 'ChatMessage: nameShown не равен groupStart && !item.isOwn');
-    const contCss = funcBody(cm, /\.msg:not\(\.group-start\)\s*\{/);
-    if (contCss === null || !/margin-top:\s*calc\(var\(--tr-space-2xs\)\s*-\s/.test(contCss))
-      fail(
-        'C9',
-        'ChatMessage: нет .msg:not(.group-start) с margin-top: calc(2xs - …) (плотная группа)',
-      );
-    if (/<p class="author"/.test(cm) || cm.includes('author-role') || /\bROLES\b/.test(cm))
-      fail('C9', 'ChatMessage: автор вне облака или показана роль');
-  }
-  fired.add('C9');
-
   // C12
   const dp = get('../../packages/kit/src/components/DetailPanel.svelte');
   if (dp !== null) {
@@ -437,92 +283,10 @@ export function check(files) {
     if (fh === null || !/margin-bottom:\s*0\s*;/.test(fh))
       fail('C12', 'DetailPanel: у шапки вкладки «Чат» margin-bottom не 0 (зазор до ленты)');
   }
-  if (rc !== null) {
-    const feed = funcBody(rc, /(?:^|\n)[ \t]*\.chat-feed\s*\{/);
-    if (feed === null || !/padding:[^;]*var\(--tr-space-xl\)/.test(feed))
-      fail('C12', 'RequestChat: у .chat-feed нет бокового отступа --tr-space-xl');
-  }
-  if (comp !== null) {
-    const cb = funcBody(comp, /(?:^|\n)[ \t]*\.composer\s*\{/);
-    if (cb === null || !/padding:[^;]*var\(--tr-space-xl\)/.test(cb))
-      fail('C12', 'ChatComposer: у .composer нет бокового отступа --tr-space-xl');
-  }
   fired.add('C12');
 
-  // C15 (R3-4): композер без подсказки клавиш; строка под полем — только вместе со счётчиком
-  if (comp !== null) {
-    if (comp.includes('Enter — отправить') || /class="hint"/.test(comp) || /\.hint\b/.test(comp))
-      fail('C15', 'ChatComposer: вернулась подсказка клавиш (R3-4)');
-    const ifOpen = comp.indexOf('{#if showCounter}');
-    const foot = comp.indexOf('<div class="foot">');
-    const ifClose = ifOpen < 0 ? -1 : comp.indexOf('{/if}', ifOpen);
-    if (ifOpen < 0 || foot < 0 || !(foot > ifOpen && foot < ifClose))
-      fail(
-        'C15',
-        'ChatComposer: строка .foot не внутри {#if showCounter} (пустая строка под полем)',
-      );
-    const cb15 = funcBody(comp, /(?:^|\n)[ \t]*\.composer\s*\{/);
-    if (
-      cb15 === null ||
-      !/padding:\s*var\(--tr-space-[a-z0-9]+\)(\s+var\(--tr-space-[a-z0-9]+\))?\s*;/.test(cb15)
-    )
-      fail('C15', 'ChatComposer: у .composer вертикальный padding сверху и снизу разный');
-  }
-  fired.add('C15');
-
-  // C13 (R3-2): лента докручивается вниз после догрузки картинок, пока пользователь «следует за низом»
-  if (rc !== null) {
-    const olAt = rc.indexOf('class="chat-feed"');
-    const olStart = olAt < 0 ? -1 : rc.lastIndexOf('<ol', olAt);
-    const olTag = olStart < 0 ? '' : rc.slice(olStart, rc.indexOf('>', olAt));
-    const onLoad = /onloadcapture=\{(\w+)\}/.exec(olTag);
-    const onErr = /onerrorcapture=\{(\w+)\}/.exec(olTag);
-    if (!onLoad || !onErr)
-      fail('C13', 'RequestChat: у <ol class="chat-feed"> нет onloadcapture/onerrorcapture (R3-2)');
-    else if (onLoad[1] !== onErr[1])
-      fail('C13', 'RequestChat: onloadcapture и onerrorcapture ведут в разные обработчики');
-    if (!/let followBottom = true;/.test(rc) || /followBottom\s*=\s*\$state/.test(rc))
-      fail(
-        'C13',
-        'RequestChat: followBottom должен быть обычной переменной (let followBottom = true;)',
-      );
-    if (onLoad) {
-      const h = funcBody(rc, new RegExp(`function ${onLoad[1]}\\(`));
-      const t = h === null ? -1 : h.indexOf('tick()');
-      const f = h === null ? -1 : h.indexOf('followBottom');
-      const sc = h === null ? -1 : h.indexOf('scrollToBottom(');
-      if (h === null || t < 0 || f < 0 || sc < 0 || !(t < f && f < sc))
-        fail(
-          'C13',
-          'RequestChat: обработчик догрузки — порядок tick() → проверка followBottom → scrollToBottom( нарушен',
-        );
-    }
-    const stb = funcBody(rc, /function scrollToBottom\(/);
-    if (stb === null || !stb.includes('followBottom = true'))
-      fail('C13', 'RequestChat: scrollToBottom не ставит followBottom = true');
-    const ofs = funcBody(rc, /function onFeedScroll\(/);
-    const cmp = ofs === null ? -1 : ofs.indexOf('< lastScrollTop');
-    const asg = ofs === null ? -1 : ofs.indexOf('lastScrollTop = ');
-    if (ofs === null || cmp < 0 || asg < 0 || asg < cmp || !ofs.includes('followBottom = false'))
-      fail(
-        'C13',
-        'RequestChat: onFeedScroll — сравнение с lastScrollTop должно идти РАНЬШЕ его присваивания, и снимать followBottom',
-      );
-    const rnd = funcBody(rc, /function revealNewDivider\(/);
-    if (rnd === null || !rnd.includes('followBottom = false'))
-      fail('C13', 'RequestChat: revealNewDivider не снимает followBottom');
-    const effRe = /\$effect(?:\.pre)?\(\(\) => \{/g;
-    let em;
-    while ((em = effRe.exec(rc)) !== null) {
-      const eb = funcBody(rc.slice(em.index), /^[^{]*\{/);
-      if (eb !== null && eb.includes('followBottom'))
-        fail('C13', 'RequestChat: followBottom в $effect (флаг не реактивен, петля рун)');
-    }
-  }
-  fired.add('C13');
-
   // C14 (R3-5): открытие чата заявки снимает её тост
-  if (cn !== null && rc !== null) {
+  if (cn !== null) {
     const dj = funcBody(cn, /export function dismissChatToast\(/);
     if (dj === null) fail('C14', 'chatNotifications: нет export function dismissChatToast(');
     else {
@@ -532,74 +296,8 @@ export function check(files) {
       if (g < 0 || d < 0 || g > d)
         fail('C14', 'dismissChatToast: toastByRequest.get( должен быть раньше .delete(');
     }
-    if (!/import\s*\{[^}]*dismissChatToast[^}]*\}\s*from '\.\/chatNotifications\.svelte'/.test(rc))
-      fail('C14', 'RequestChat: нет импорта dismissChatToast');
-    const sAt = rc.indexOf('setActiveChat(id)');
-    const eAt = sAt < 0 ? -1 : rc.lastIndexOf('$effect(', sAt);
-    const eff = eAt < 0 ? null : funcBody(rc.slice(eAt), /^[^{]*\{/);
-    const ut = eff === null ? null : funcBody(eff, /untrack\(\(\) => \{/);
-    if (ut === null || !ut.includes('dismissChatToast(id)'))
-      fail(
-        'C14',
-        'RequestChat: dismissChatToast(id) не вызывается внутри untrack эффекта смены заявки',
-      );
   }
   fired.add('C14');
-
-  // C16 (MSG-03): открытая карточка перечитывает ленту по WS-событиям своей заявки
-  if (rc !== null) {
-    const wsAt = rc.indexOf('onWsEvent(');
-    if (wsAt < 0 || count(rc, 'onWsEvent(') !== 1)
-      fail(
-        'C16',
-        `RequestChat: ожидается ровно одна подписка onWsEvent( (найдено ${count(rc, 'onWsEvent(')})`,
-      );
-    else {
-      const effAt = rc.lastIndexOf('$effect(', wsAt);
-      const eff = effAt < 0 ? null : funcBody(rc.slice(effAt), /^[^{]*\{/);
-      if (eff === null || effAt + eff.length < wsAt)
-        fail('C16', 'RequestChat: onWsEvent( не внутри $effect');
-      else if (
-        !/const off = onWsEvent\(/.test(eff) ||
-        !/return \(\) => \{[^}]*\boff\(\);/.test(eff)
-      )
-        fail(
-          'C16',
-          'RequestChat: эффект подписки не возвращает отписку (const off = onWsEvent( … return () => { off(); … })',
-        );
-      const h = funcBody(rc.slice(wsAt), /^[^{]*\{/);
-      const ifAt = h === null ? -1 : h.indexOf('if (');
-      const cond = ifAt < 0 ? null : parenBody(h, h.indexOf('(', ifAt));
-      if (h === null || cond === null) fail('C16', 'RequestChat: в обработчике WS нет if ( … )');
-      else {
-        const c = cond.replace(/\s+/g, ' ');
-        const need = [
-          ["ev.type === 'chat_message' && ev.requestId === requestId", 'chat_message своей заявки'],
-          [
-            "ev.type === 'request_status_changed' && ev.requestId === requestId",
-            'request_status_changed своей заявки',
-          ],
-          [
-            "ev.type === 'attachments_changed' && ev.parentKind === 'request' && ev.parentId === requestId",
-            'attachments_changed своей заявки',
-          ],
-        ];
-        for (const [frag, what] of need)
-          if (!c.includes(frag))
-            fail('C16', `RequestChat: условие перечитывания не содержит «${what}»`);
-        if (/!==|!\(/.test(c))
-          fail('C16', 'RequestChat: в условии перечитывания отрицание (инверсия)');
-        const loadAt = h.indexOf('load(');
-        const condEnd = ifAt + (h.indexOf('(', ifAt) - ifAt) + cond.length;
-        if (loadAt < 0) fail('C16', 'RequestChat: обработчик WS не зовёт load(');
-        else if (loadAt < condEnd)
-          fail('C16', 'RequestChat: load( стоит раньше/вне условия своей заявки (перестановка)');
-        else if (count(h, 'load(') !== 1)
-          fail('C16', 'RequestChat: load( в обработчике WS не один');
-      }
-    }
-  }
-  fired.add('C16');
 
   // C11
   const sn = get('lib/platform/systemNotify.ts');
@@ -691,12 +389,16 @@ export function check(files) {
   }
   if (cn !== null) {
     if (
-      !/showSystemNotification\('Trackly', text, \{\s*activate: \(\) => openRequestTarget\(ev\.requestId, 'chat'\)/.test(
+      !/showSystemNotification\(text\.title, text\.body, \{\s*activate: \(\) => openRequestTarget\(requestId, 'chat'\),\s*href: link\.href,/.test(
         cn,
       )
     )
-      fail('C11', 'chatNotifications: уведомление без цели openRequestTarget(ev.requestId, chat)');
-    if (!cn.includes("const href = requestTargetHref(ev.requestId, 'chat');"))
+      fail('C11', 'chatNotifications: уведомление без цели openRequestTarget(requestId, chat)');
+    if (
+      !cn.includes(
+        "const link = { label: 'Открыть чат', href: requestTargetHref(requestId, 'chat') };",
+      )
+    )
       fail('C11', 'chatNotifications: ссылка тоста не через requestTargetHref');
     if (cn.includes('#/requests?id='))
       fail('C11', 'chatNotifications: ссылка собрана вручную, без уникального n');
@@ -848,66 +550,62 @@ function selftest(files) {
   };
   const mutants = [
     {
-      name: 'перестановка: isComposing после send()',
-      expect: 'C2',
-      make: reorder(
-        `${CHAT}ChatComposer.svelte`,
-        "if (e.key !== 'Enter' || e.isComposing) return;",
-        'void send();',
+      name: 'C7: лента вне ветки вкладки «Чат»',
+      expect: 'C7',
+      make: swapText(
+        'features/requests/RequestDetail.svelte',
+        "{#if request && showTabs && activeTab === 'chat'}",
+        '{#if request && showTabs}',
       ),
     },
     {
-      name: 'перестановка: uploadDraft после chat.send',
-      expect: 'C3',
-      make: reorder(
-        `${CHAT}ChatComposer.svelte`,
-        'const res = await uploadDraft(sentFor, chip.file);',
-        'const settled = submitMessage(sentFor, sentText, draftIds);',
+      name: 'C7: вкладки у «Регистрации в AD»',
+      expect: 'C7',
+      make: swapText(
+        'features/requests/RequestDetail.svelte',
+        '$derived(request !== null && !isAdRegister)',
+        '$derived(request !== null)',
       ),
     },
     {
-      name: 'перестановка: firstUnreadId после markRead',
-      expect: 'C4',
-      make: reorder(
-        `${CHAT}RequestChat.svelte`,
-        'if (initial) firstUnreadId = res.firstUnreadId ?? null;',
-        'void markRead();',
-      ),
-    },
-    {
-      name: 'перестановка: actorUserId после pushToast',
+      name: 'перестановка: выход по решению после pushToast',
       expect: 'C5',
       make: reorder(
         `${CHAT}chatNotifications.svelte.ts`,
-        'if (ev.actorUserId !== null && ev.actorUserId === me.id) return;',
-        'toastByRequest.set(ev.requestId, { toastId, ...legacy });',
+        '  if (!d.show) return;\n',
+        '  trimSticky();',
       ),
     },
     {
-      name: 'перестановка: isMuted после pushToast',
+      name: 'перестановка: выход по решению после уведомления ОС',
       expect: 'C5',
       make: reorder(
         `${CHAT}chatNotifications.svelte.ts`,
-        'if (isMuted(ev.requestId)) return;',
-        'toastByRequest.set(ev.requestId, { toastId, ...legacy });',
+        '  if (!d.show) return;\n',
+        "  if (d.sound !== 'none') {",
       ),
     },
     {
-      name: 'перестановка: actorUserId после isMuted',
+      name: 'своё сообщение не отсеяно',
       expect: 'C5',
-      make: reorder(
+      make: swapText(`${CHAT}chatNotifications.svelte.ts`, 'if (m.isOwn || ', 'if ('),
+    },
+    {
+      name: 'перестановка: своё сообщение после повода',
+      expect: 'C5',
+      make: swapText(
         `${CHAT}chatNotifications.svelte.ts`,
-        'if (ev.actorUserId !== null && ev.actorUserId === me.id) return;',
-        'if (isMuted(ev.requestId)) return;',
+        '  if (m.isOwn || m.deleted === true || m.purged === true) return null;\n  if (m.seq === rev) {',
+        "  if (m.seq === rev) return 'message';\n  if (m.isOwn || m.deleted === true || m.purged === true) return null;\n  if (m.seq === rev) {",
       ),
     },
     {
-      name: 'перестановка: isMuted после showSystemNotification',
+      name: 'заглушение не отдано решению',
       expect: 'C5',
-      make: reorder(
+      make: swapText(
         `${CHAT}chatNotifications.svelte.ts`,
-        'if (isMuted(ev.requestId)) return;',
-        "void showSystemNotification('Trackly', text, {",
+        'convMuted: conversation.muted === true,',
+        'convMuted: false,',
       ),
     },
     {
@@ -915,8 +613,8 @@ function selftest(files) {
       expect: 'C5',
       make: swapText(
         `${CHAT}chatNotifications.svelte.ts`,
-        'if (!appHasFocus())',
-        'if (document.hidden)',
+        'windowFocused: appHasFocus(),',
+        'windowFocused: !document.hidden,',
       ),
     },
     {
@@ -924,8 +622,8 @@ function selftest(files) {
       expect: 'C5',
       make: swapText(
         `${CHAT}chatNotifications.svelte.ts`,
-        'const href =',
-        "if (me.role === 'employee') return;\n  const href =",
+        '  if (!d.show) return;\n',
+        "  if (!d.show) return;\n  if (authStore.user?.role === 'employee') return;\n",
       ),
     },
     {
@@ -933,8 +631,43 @@ function selftest(files) {
       expect: 'C5',
       make: swapText(
         `${CHAT}chatNotifications.svelte.ts`,
-        "void showSystemNotification('Trackly', text, {",
-        "new Notification('Trackly', { body: text });\n    void showSystemNotification('Trackly', text, {",
+        '    void showSystemNotification(text.title, text.body, {',
+        '    new Notification(text.title);\n    void showSystemNotification(text.title, text.body, {',
+      ),
+    },
+    {
+      name: 'внесён {@html}',
+      expect: 'C1',
+      make: () => ({
+        ...files,
+        [`${CHAT}RequestThread.svelte`]: files[`${CHAT}RequestThread.svelte`] + '\n{@html text}\n',
+      }),
+    },
+    {
+      name: 'внесён нативный <select>',
+      expect: 'C1',
+      make: () => ({
+        ...files,
+        [`${CHAT}RequestChatNotice.svelte`]:
+          files[`${CHAT}RequestChatNotice.svelte`] + '\n<select></select>\n',
+      }),
+    },
+    {
+      name: 'C11: вызов без цели в chatNotifications',
+      expect: 'C11',
+      make: swapText(
+        `${CHAT}chatNotifications.svelte.ts`,
+        "activate: () => openRequestTarget(requestId, 'chat'),",
+        'activate: () => {},',
+      ),
+    },
+    {
+      name: 'C11: ссылка тоста собрана вручную (без n)',
+      expect: 'C11',
+      make: swapText(
+        `${CHAT}chatNotifications.svelte.ts`,
+        "href: requestTargetHref(requestId, 'chat') };",
+        'href: `#/requests?id=${requestId}&tab=chat` };',
       ),
     },
     {
@@ -943,115 +676,12 @@ function selftest(files) {
       make: swapText(`${CHAT}unreadStore.svelte.ts`, 'of res.mutedRequestIds)', 'of [])'),
     },
     {
-      name: 'внесён {@html}',
-      expect: 'C1',
-      make: () => ({
-        ...files,
-        [`${CHAT}ChatMessage.svelte`]: files[`${CHAT}ChatMessage.svelte`] + '\n{@html item.text}\n',
-      }),
-    },
-    {
-      name: 'снят rel="noopener noreferrer" в ChatMessage',
-      expect: 'C1',
-      make: swapText(`${CHAT}ChatMessage.svelte`, 'rel="noopener noreferrer"', ''),
-    },
-    {
       name: 'нет сброса при смене пользователя',
       expect: 'C6',
       make: swapText(
         `${CHAT}unreadStore.svelte.ts`,
         'registerUserScopedReset(() => {',
         'noop(() => {',
-      ),
-    },
-    {
-      name: 'текст сообщения в уведомление',
-      expect: 'C5',
-      make: swapText(`${CHAT}chatNotifications.svelte.ts`, "ev.actorName ?? 'Участник'", 'ev.text'),
-    },
-    {
-      name: 'C9: pre-wrap возвращён на .bubble',
-      expect: 'C9',
-      make: swapText(
-        `${CHAT}ChatMessage.svelte`,
-        'white-space: normal;\n    overflow-wrap: anywhere;',
-        'white-space: pre-wrap;\n    overflow-wrap: anywhere;',
-      ),
-    },
-    {
-      name: 'C9: перестановка — шапка автора снова над облаком',
-      expect: 'C9',
-      make: () => {
-        const rel = `${CHAT}ChatMessage.svelte`;
-        const src = files[rel];
-        const start = src.indexOf('    <div class="head">');
-        const end = src.indexOf('</div>', start) + '</div>\n'.length;
-        uniq(src, '    <div class="head">');
-        uniq(src, '<div class="bubble"');
-        const head = src.slice(start, end);
-        const cut = src.slice(0, start) + src.slice(end);
-        const at = cut.indexOf('  <div class="bubble"');
-        return { ...files, [rel]: cut.slice(0, at) + head + cut.slice(at) };
-      },
-    },
-    {
-      name: 'C9: роль возвращена',
-      expect: 'C9',
-      make: swapText(
-        `${CHAT}ChatMessage.svelte`,
-        '<div class="head">',
-        '<div class="head"><span class="author-role">x</span>',
-      ),
-    },
-    {
-      name: 'C9: второе время в конце пузыря',
-      expect: 'C9',
-      make: swapText(
-        `${CHAT}ChatMessage.svelte`,
-        '<span class="sr-only">',
-        '<span class="time">x</span><span class="sr-only">',
-      ),
-    },
-    {
-      name: 'C9: перестановка — подвал со временем выше .text',
-      expect: 'C9',
-      make: reorder(
-        `${CHAT}ChatMessage.svelte`,
-        '    {#if !nameShown}\n      <div class="foot"><span class="time" title={fullTime}>{time}</span></div>\n    {/if}\n',
-        '<span class="sr-only">{srPrefix}</span>',
-      ),
-    },
-    {
-      name: 'C9: подвал без условия',
-      expect: 'C9',
-      make: swapText(`${CHAT}ChatMessage.svelte`, '{#if !nameShown}', '{#if true}'),
-    },
-    {
-      name: 'C9: шапка без условия',
-      expect: 'C9',
-      make: swapText(`${CHAT}ChatMessage.svelte`, '{#if nameShown}', '{#if true}'),
-    },
-    {
-      name: 'C9: nameShown без !item.isOwn',
-      expect: 'C9',
-      make: swapText(
-        `${CHAT}ChatMessage.svelte`,
-        'const nameShown = $derived(groupStart && !item.isOwn);',
-        'const nameShown = $derived(groupStart);',
-      ),
-    },
-    {
-      name: 'C9: удалено правило плотной группы',
-      expect: 'C9',
-      make: swapText(`${CHAT}ChatMessage.svelte`, '.msg:not(.group-start) {', '.msg-x {'),
-    },
-    {
-      name: 'C9: знак в calc зазора заменён на +',
-      expect: 'C9',
-      make: swapText(
-        `${CHAT}ChatMessage.svelte`,
-        'calc(var(--tr-space-2xs) - var(--chat-row-gap',
-        'calc(var(--tr-space-2xs) + var(--chat-row-gap',
       ),
     },
     {
@@ -1102,42 +732,6 @@ function selftest(files) {
       },
     },
     {
-      name: 'C15: вернулась подсказка клавиш',
-      expect: 'C15',
-      make: swapText(
-        `${CHAT}ChatComposer.svelte`,
-        '<div class="foot">',
-        '<div class="foot"><span class="hint">Enter — отправить, Shift+Enter — новая строка</span>',
-      ),
-    },
-    {
-      name: 'C15: перестановка — {#if showCounter} внутри .foot',
-      expect: 'C15',
-      make: () => {
-        const rel = `${CHAT}ChatComposer.svelte`;
-        const src = files[rel];
-        uniq(src, '{#if showCounter}\n      <div class="foot">');
-        const m = src.replace(
-          /\{#if showCounter\}(\s*)<div class="foot">(\s*)(<span class="counter"[^\n]*<\/span>)(\s*)<\/div>(\s*)\{\/if\}/,
-          '<div class="foot">{#if showCounter}$3{/if}</div>',
-        );
-        if (m === src) {
-          console.error(`${TAG} SELFTEST FAIL — перестановка C15 не применилась`);
-          process.exit(1);
-        }
-        return { ...files, [rel]: m };
-      },
-    },
-    {
-      name: 'C15: разный padding композера',
-      expect: 'C15',
-      make: swapText(
-        `${CHAT}ChatComposer.svelte`,
-        'padding: var(--tr-space-md) var(--tr-space-xl);\n    background: var(--tr-surface-raised);',
-        'padding: var(--tr-space-md) var(--tr-space-xl) var(--tr-space-lg);\n    background: var(--tr-surface-raised);',
-      ),
-    },
-    {
       name: 'C12: у .header-row снята линия',
       expect: 'C12',
       make: swapText(
@@ -1162,24 +756,6 @@ function selftest(files) {
         '../../packages/kit/src/components/DetailPanel.svelte',
         '.detail-panel.fill .detail-header.with-subheader {\n    margin-bottom: 0;',
         '.detail-panel.fill .detail-header.with-subheader {\n    margin-bottom: var(--tr-space-xl);',
-      ),
-    },
-    {
-      name: 'C12: padding ленты без бокового xl',
-      expect: 'C12',
-      make: swapText(
-        `${CHAT}RequestChat.svelte`,
-        'padding: var(--tr-space-sm) var(--tr-space-xl);\n    list-style',
-        'padding: var(--tr-space-sm);\n    list-style',
-      ),
-    },
-    {
-      name: 'C12: padding композера без бокового xl',
-      expect: 'C12',
-      make: swapText(
-        `${CHAT}ChatComposer.svelte`,
-        'padding: var(--tr-space-md) var(--tr-space-xl);\n    background: var(--tr-surface-raised);',
-        'padding: var(--tr-space-md);\n    background: var(--tr-surface-raised);',
       ),
     },
     {
@@ -1298,24 +874,6 @@ function selftest(files) {
         'lib/platform/systemNotify.ts',
         'if (document.querySelector(MODAL_SELECTOR)) {',
         'if (false) {',
-      ),
-    },
-    {
-      name: 'C11: вызов без цели в chatNotifications',
-      expect: 'C11',
-      make: swapText(
-        `${CHAT}chatNotifications.svelte.ts`,
-        "activate: () => openRequestTarget(ev.requestId, 'chat'),",
-        'activate: () => {},',
-      ),
-    },
-    {
-      name: 'C11: ссылка тоста собрана вручную (без n)',
-      expect: 'C11',
-      make: swapText(
-        `${CHAT}chatNotifications.svelte.ts`,
-        "const href = requestTargetHref(ev.requestId, 'chat');",
-        'const href = `#/requests?id=${ev.requestId}&tab=chat`;',
       ),
     },
     {
@@ -1497,105 +1055,6 @@ function selftest(files) {
       },
     },
     {
-      name: 'C13: удалён onloadcapture у ленты',
-      expect: 'C13',
-      make: swapText(
-        `${CHAT}RequestChat.svelte`,
-        '        onloadcapture={onFeedMediaSettled}\n',
-        '',
-      ),
-    },
-    {
-      name: 'C13: перестановка — scrollToBottom раньше проверки followBottom',
-      expect: 'C13',
-      make: swapText(
-        `${CHAT}RequestChat.svelte`,
-        '      if (followBottom) scrollToBottom(false);\n',
-        '      scrollToBottom(false);\n      if (followBottom) showJump = false;\n',
-      ),
-    },
-    {
-      name: 'C13: прокрутка синхронно, без tick()',
-      expect: 'C13',
-      make: swapText(
-        `${CHAT}RequestChat.svelte`,
-        '    void tick().then(() => {\n      if (followBottom) scrollToBottom(false);\n    });\n',
-        '    if (followBottom) scrollToBottom(false);\n    void tick();\n',
-      ),
-    },
-    {
-      name: 'C13: followBottom стал $state',
-      expect: 'C13',
-      make: swapText(
-        `${CHAT}RequestChat.svelte`,
-        'let followBottom = true;',
-        'let followBottom = $state(true);',
-      ),
-    },
-    {
-      name: 'C13: scrollToBottom не ставит followBottom = true (позиционно внутри тела)',
-      expect: 'C13',
-      make: () => {
-        const rel = `${CHAT}RequestChat.svelte`;
-        const src = files[rel];
-        const body = funcBody(src, /function scrollToBottom\(/);
-        uniq(src, body);
-        const inner = body.replace('followBottom = true;', '');
-        if (inner === body) {
-          console.error(`${TAG} SELFTEST FAIL — в scrollToBottom нет followBottom = true`);
-          process.exit(1);
-        }
-        return { ...files, [rel]: src.replace(body, inner) };
-      },
-    },
-    {
-      name: 'C13: перестановка — lastScrollTop присваивается раньше сравнения в onFeedScroll',
-      expect: 'C13',
-      make: () => {
-        const rel = `${CHAT}RequestChat.svelte`;
-        const src = files[rel];
-        const body = funcBody(src, /function onFeedScroll\(/);
-        uniq(src, body);
-        const line = '      lastScrollTop = el.scrollTop;\n';
-        uniq(body, line);
-        const head = '    if (el) {\n';
-        uniq(body, head);
-        const moved = body.replace(line, '').replace(head, head + line);
-        return { ...files, [rel]: src.replace(body, moved) };
-      },
-    },
-    {
-      name: 'C13: followBottom читается в $effect',
-      expect: 'C13',
-      make: swapText(
-        `${CHAT}RequestChat.svelte`,
-        '      generation += 1;\n      feed = null;',
-        '      generation += 1;\n      if (followBottom) showJump = false;\n      feed = null;',
-      ),
-    },
-    {
-      name: 'C14: удалён вызов dismissChatToast(id)',
-      expect: 'C14',
-      make: swapText(`${CHAT}RequestChat.svelte`, '      dismissChatToast(id);\n', ''),
-    },
-    {
-      name: 'C14: перестановка — вызов dismissChatToast перенесён в cleanup эффекта',
-      expect: 'C14',
-      make: () => {
-        const rel = `${CHAT}RequestChat.svelte`;
-        const src = files[rel];
-        const call = '      dismissChatToast(id);\n';
-        const cleanup = '    return () => {\n      setActiveChat(null);\n';
-        uniq(src, call);
-        uniq(src, cleanup);
-        const cut = src.replace(call, '');
-        return {
-          ...files,
-          [rel]: cut.replace(cleanup, cleanup + '      dismissChatToast(requestId);\n'),
-        };
-      },
-    },
-    {
       name: 'C14: в dismissChatToast удалён removeToast(',
       expect: 'C14',
       make: swapText(`${CHAT}chatNotifications.svelte.ts`, '  removeToast(shown.toastId);\n', ''),
@@ -1610,100 +1069,11 @@ function selftest(files) {
       ),
     },
     {
-      name: 'C16: удалена ветка chat_message из условия перечитывания',
-      expect: 'C16',
-      make: swapText(
-        `${CHAT}RequestChat.svelte`,
-        "(ev.type === 'chat_message' && ev.requestId === requestId) ||",
-        '',
-      ),
-    },
-    {
-      name: 'C16: инверсия условия — chat_message ЧУЖОЙ заявки',
-      expect: 'C16',
-      make: swapText(
-        `${CHAT}RequestChat.svelte`,
-        "(ev.type === 'chat_message' && ev.requestId === requestId)",
-        "(ev.type === 'chat_message' && ev.requestId !== requestId)",
-      ),
-    },
-    {
-      name: 'C16: инверсия условия — attachments_changed без проверки parentId',
-      expect: 'C16',
-      make: swapText(`${CHAT}RequestChat.svelte`, 'ev.parentId === requestId)', 'ev.parentId > 0)'),
-    },
-    {
-      name: 'C16: перестановка — load( перед if (перечитывание по любому событию)',
-      expect: 'C16',
-      make: () => {
-        const rel = `${CHAT}RequestChat.svelte`;
-        const src = files[rel];
-        const call = '        void load(false);\n';
-        const head = '    const off = onWsEvent((ev) => {\n';
-        uniq(src, call);
-        uniq(src, head);
-        return { ...files, [rel]: src.replace(call, '').replace(head, head + call) };
-      },
-    },
-    {
-      name: 'C16: эффект подписки не возвращает отписку',
-      expect: 'C16',
-      make: swapText(
-        `${CHAT}RequestChat.svelte`,
-        '    return () => {\n      off();\n      offResync();\n',
-        '    return () => {\n      offResync();\n',
-      ),
-    },
-    {
-      name: 'C16: подписка вынесена из $effect',
-      expect: 'C16',
-      make: swapText(
-        `${CHAT}RequestChat.svelte`,
-        '  $effect(() => {\n    const off = onWsEvent(',
-        '  {\n    const off = onWsEvent(',
-      ),
-    },
-    {
-      name: 'C17: композер снова зовёт chat.send напрямую',
-      expect: 'C17',
-      make: swapText(
-        `${CHAT}ChatComposer.svelte`,
-        'const settled = submitMessage(sentFor, sentText, draftIds);',
-        'const settled = submitMessage(sentFor, sentText, draftIds);\n      void chat.send(sentFor, draft.text, draftIds);',
-      ),
-    },
-    {
-      name: "C17: ветка 'failed' отбрасывает черновики",
-      expect: 'C17',
-      make: swapText(
-        `${CHAT}ChatComposer.svelte`,
-        "if (result.kind === 'failed') {",
-        "if (result.kind === 'failed') {\n        void chat.discardDrafts(sentFor);",
-      ),
-    },
-    {
-      name: 'C17: лента не выводит пузыри неотправленных',
-      expect: 'C17',
-      make: swapText(
-        `${CHAT}RequestChat.svelte`,
-        '<ChatPendingMessage item={p} {canPost} {onRetry} {onToDraft} />',
-        '',
-      ),
-    },
-    {
-      name: 'C17: пропала подпись «Повторить»',
-      expect: 'C17',
-      make: () => {
-        const rel = `${CHAT}ChatPendingMessage.svelte`;
-        return { ...files, [rel]: files[rel].split('Повторить').join('Ещё раз') };
-      },
-    },
-    {
       name: 'пропал файл (не «пропуск», а красный)',
       expect: 'C0',
       make: () => {
         const copy = { ...files };
-        delete copy[`${CHAT}draftStore.svelte.ts`];
+        delete copy[`${CHAT}RequestThread.svelte`];
         return copy;
       },
     },

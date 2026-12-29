@@ -9,6 +9,7 @@
 //   [B3] настоящие коды сервера custom:complete и custom:reject находят событие, комментарий есть;
 //   [B4] из двух заходов в ремонт берётся последний: исполнитель, дата и место;
 //   [B5] «Отменена» серая, «Отклонена» красная - и в ленте, и в полосе (DSN-03);
+//   [V1] eventView: уровень, тон, иконка, статус и признак результата каждого кода (§2.2);
 //   [B6] неизвестное пропускается с разделителем; чужое состояние ремонта не берётся; событие не
 //        найдено - targetKey null; подсказка с полным путём; кнопка объединённой заявки;
 //   [E1] repair_receive рядом с repair_complete той же секунды - рядовое, секундой раньше -
@@ -137,6 +138,31 @@ const visit = (servicePlacePath, returnedAtUtc = null) => ({ servicePlacePath, r
 
 /** Первая строка так, как её собирает StateBar.svelte. */
 const line = (m) => [m.status, m.place?.short, ...m.details].filter((s) => !!s).join(' · ');
+
+/** [код, уровень, тон, иконка, статус, результат] */
+const VIEWS = [
+  ['create', 'plain', 'info', 'plus-circle', 'open', false],
+  ['accept', 'notable', 'work', 'play', 'in_progress', false],
+  ['repair_accept', 'notable', 'work', 'play', 'in_progress', false],
+  ['repair_send', 'notable', 'work', 'wrench', 'in_repair', false],
+  ['repair_receive', 'notable', 'work', 'return', 'in_progress', false],
+  ['complete', 'notable', 'success', 'check', 'completed', true],
+  ['repair_complete', 'notable', 'success', 'check', 'completed', true],
+  ['reject', 'notable', 'danger', 'close-circle', 'rejected', true],
+  ['cancel', 'notable', 'neutral', 'ban', 'cancelled', false],
+  ['repair_cancel', 'notable', 'neutral', 'ban', 'cancelled', false],
+  ['repair_merged_into', 'notable', 'neutral', 'merge', 'cancelled', false],
+  ['delete', 'notable', 'danger', 'trash', null, false],
+  ['repair_move', 'plain', 'work', 'arrow-right', null, false],
+  ['repair_assign_device', 'plain', 'work', 'device', null, false],
+  ['repair_join', 'plain', 'info', 'user-add', null, false],
+  ['repair_merge', 'plain', 'info', 'merge', null, false],
+  ['attachment_added', 'plain', 'info', 'paperclip', null, false],
+  ['attachment_deleted', 'plain', 'danger', 'trash', null, false],
+  ['attachment_purged', 'plain', 'danger', 'trash', null, false],
+  ['attachment_restored', 'plain', 'success', 'rotate', null, false],
+  ['something_unknown', 'plain', 'neutral', 'info', null, false],
+];
 
 async function runCases(overrides) {
   installHarness({ stubs: {}, overrides });
@@ -335,6 +361,16 @@ async function runCases(overrides) {
     eq('B5', action, [e.level, e.tone], ['notable', tone]);
   }
 
+  // V1: таблица §2.2 целиком
+  for (const [action, level, tone, icon, status, result] of VIEWS) {
+    const want = { level, tone, icon, status, result };
+    for (const code of [action, `custom:${action}`]) {
+      const got = eventView(code);
+      eq('V1', code, Object.fromEntries(Object.keys(want).map((k) => [k, got[k]])), want);
+    }
+    eq('V1', `${action}: иконка есть в ДС`, iconName(icon), icon);
+  }
+
   // B6: неизвестное, чужое, отсутствующее
   const anon = bar(req('completed', 'free_form'), [ev('custom:complete', D14, null)]);
   eq('B6', 'без автора', line(anon), 'Выполнена · 14 декабря');
@@ -439,6 +475,27 @@ async function runCases(overrides) {
 }
 
 const MUTANTS = [
+  {
+    name: 'перемещение - заметное событие',
+    file: VIEW,
+    from: "return plain('work', 'arrow-right');",
+    to: "return notable('work', 'arrow-right', null);",
+    expect: 'V1',
+  },
+  {
+    name: 'удаление файла не красное',
+    file: VIEW,
+    from: "return plain('danger', 'trash');",
+    to: "return plain('info', 'trash');",
+    expect: 'V1',
+  },
+  {
+    name: 'отмена с комментарием результата',
+    file: VIEW,
+    from: "return notable('neutral', 'ban', 'cancelled');",
+    to: "return notable('neutral', 'ban', 'cancelled', true);",
+    expect: 'V1',
+  },
   {
     name: 'не то слово статуса',
     file: BAR,

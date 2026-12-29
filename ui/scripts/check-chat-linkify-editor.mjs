@@ -252,6 +252,13 @@ async function runCases(overrides) {
       ['https://srv-demo.example/a', 'mailto:ivanov@srv-demo.example'],
     ],
     ['папка \\\\srv-demo\\share', ['\\\\srv-demo\\share']],
+    // Перенесено из check-chat-linkify вместе с прежней лентой заявки.
+    ['см. https://srv-demo.example/a?b=1, и всё', ['https://srv-demo.example/a?b=1']],
+    ['(http://srv-demo.example)', ['http://srv-demo.example']],
+    ['HTTPS://Srv-Demo.example', ['HTTPS://Srv-Demo.example']],
+    ['www.srv-demo.example https:// http://. file:///etc/passwd', []],
+    ['строка\nвторая https://srv-demo.example/c\nтретья', ['https://srv-demo.example/c']],
+    ['   ', []],
     ['javascript:alert(1) data:text/html,x <b>https</b>', []],
     ['', []],
   ];

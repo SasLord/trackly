@@ -8,7 +8,8 @@
 //   [S1] окно: 10 сетевых сбоев и успех — один clientMsgId на 11 попыток, паузы 1,2,4,8x7 (63 с),
 //        запись и элемент сняты, сообщение влито в ленту, серверный черновик беседы стёрт;
 //   [S2] replay сервера и эхо раньше ответа — одна копия в ленте;
-//   [S3] не ушло за окно — 'failed', запись цела, текст НЕ в редакторе; retry — тот же clientMsgId;
+//   [S3] не ушло за окно — 'failed', запись цела, текст НЕ в редакторе; retry — тот же clientMsgId,
+//        повторный сбой оставляет 'failed', двойной щелчок «Повторить» второго запроса не даёт;
 //   [S4] 400/403/404 — один вызов и 'failed'; discard стирает запись; 401 — хук onUnauthorized;
 //   [S5] двойной Enter — один im_send; запись в localStorage пишется ДО очистки редактора;
 //   [S6] набранное во время отправки при успехе не стирается;
@@ -268,6 +269,35 @@ async function runCases(overrides) {
     'retry с другим clientMsgId',
   );
   expect('S3', sends()[0]?.args.doc === wireOf(fx.text), 'retry с другим документом');
+  // Повтор тоже не удался, потом двойной щелчок «Повторить».
+  reset();
+  await d.openDraft(A);
+  H.sendFn = async () => {
+    throw httpErr(400);
+  };
+  d.setText(A, fx.text);
+  const again = p.send(A);
+  await until(() => P.items[0]?.status === 'failed');
+  p.retry(again);
+  await until(() => sends().length === 2 && P.items[0]?.status === 'failed');
+  expect(
+    'S3',
+    P.items.length === 1 && P.items[0]?.clientMsgId === again && mem.has(pendKey()),
+    'после второго сбоя записи нет или она другая',
+  );
+  H.calls = [];
+  let releaseTwice;
+  const held = new Promise((r) => (releaseTwice = r));
+  H.sendFn = async () => {
+    await held;
+    throw httpErr(400);
+  };
+  p.retry(again);
+  p.retry(again);
+  releaseTwice();
+  await until(() => P.items[0]?.status === 'failed');
+  await new Promise((r) => setTimeout(r, 20));
+  expect('S3', sends().length === 1, `двойной «Повторить»: запросов ${sends().length}`);
 
   // S4: неповторяемые, discard, 401
   for (const status of [400, 403, 404]) {
@@ -1054,6 +1084,13 @@ const MUTANTS = [
     from: '  storeRemove(userId, [item.clientMsgId]);\n  const message',
     to: '  const message',
     expect: 'S1',
+  },
+  {
+    name: 'повтор уходящего сообщения отправляет его снова',
+    file: PND,
+    from: "it.status !== 'failed') return;\n  it.status = 'sending';",
+    to: "false) return;\n  it.status = 'sending';",
+    expect: 'S3',
   },
   {
     name: 'текст возвращается в редактор при ошибке',

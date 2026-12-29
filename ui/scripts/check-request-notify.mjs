@@ -10,10 +10,13 @@
 //   [T2] «N новых сообщения»: второе сообщение заменяет тост, склонение, новая серия после закрытия;
 //   [N1] своё сообщение молчит; чужое - один info-тост со ссылкой на чат, запрос с курсором rev - 1;
 //   [N2] заглушено: обычное и реакция молчат, упоминание, ответ и правка с упоминанием показаны;
+//        соседняя заявка не заглушена;
 //   [N3] чат открыт: окно активно - тихо, не активно - показ; открытие и возврат фокуса снимают тост;
 //   [N4] вне фокуса - ещё и уведомление ОС, переход ведёт в чат заявки;
 //   [N5] настройки: выключено, без звука, без реакций, скрывать через 6 секунд; решение их ждёт;
 //   [N6] незакрытых тостов не больше трёх;
+//   [N7] снятие тоста одной заявки не трогает другую, неизвестная заявка - не ошибка;
+//   [N9] смена статуса, вложения и набор текста уведомлений не дают;
 //   [R1] прочитано на другом ПК - снят; прочитана часть - счётчик меньше; чужое прочтение не снимает;
 //   [R2] удалено - снят, а из серии уходит одно сообщение; удалена заявка или пропал доступ - снят;
 //   [R3] правка меняет текст без нового тоста и звука; с новым упоминанием - новый тост;
@@ -88,7 +91,8 @@ async function runCases(overrides) {
       if (n === 'im_reactions_unread')
         return { items: H.reactions.filter((r) => r.conversationId === a.conversationId) };
       if (n === 'link_prefs_get') return H.prefs;
-      if (n === 'chat_unread_summary') return { items: [], mutedRequestIds: [] };
+      if (n === 'request_chat_unread')
+        return { migrated: true, items: [{ requestId: A, count: 4 }], mutedRequestIds: [] };
       return {};
     },
   };
@@ -354,6 +358,9 @@ async function runCases(overrides) {
     conv(A).muted = true;
     const m = await post(A, 'Обычное');
     eq('N2', 'обычное', [texts(), H.played], [[], []]);
+    await post(B, 'Соседняя');
+    eq('N2', 'соседняя заявка', texts(), ['Заявка №24 · Петров П.П.: Соседняя']);
+    cn.dismissChatToast(B);
     await react(A, add(A, 'Своё', { authorUserId: ME }).m, '👍');
     eq('N2', 'реакция', texts(), []);
     await change(A, m, { attention: 'mention' });
@@ -447,6 +454,27 @@ async function runCases(overrides) {
       texts(),
       [33, 34, 35].map((id) => `Заявка №${id} · Петров П.П.: Привет`),
     );
+  });
+
+  await guard('N7', async () => {
+    await post(A, 'Раз');
+    await post(B, 'Другая');
+    cn.dismissChatToast(999);
+    eq('N7', 'неизвестная заявка', texts().length, 2);
+    cn.dismissChatToast(A);
+    eq('N7', 'только своя', texts(), ['Заявка №24 · Петров П.П.: Другая']);
+    await post(A, 'Два');
+    eq('N7', 'новое после снятия', texts().at(-1), 'Заявка №23 · Петров П.П.: Два');
+  });
+
+  await guard('N9', async () => {
+    H.focus = false;
+    const other = { requestId: A, conversationId: convId(A), ...who };
+    await emit({ type: 'request_status_changed', newStatus: 'completed', ...other });
+    await emit({ type: 'attachments_changed', parentKind: 'request', parentId: A, ...who });
+    await emit({ type: 'request_chat_typing', userId: PETROV, state: 'typing', ...other });
+    for (const scope of ['draft', 'mute', 'events', 'read']) await emit(state(A, scope));
+    eq('N9', 'не сообщения', [texts(), H.sys, H.played], [[], [], []]);
   });
 
   await guard('R1', async () => {
@@ -673,6 +701,13 @@ async function runCases(overrides) {
     await settle();
     eq('E2', 'другой пользователь', [texts(), H.sys], [[], []]);
     H.on = {};
+    // Тост прежнего пользователя ещё на экране: серия нового с ним не складывается.
+    await post(A, 'Раз');
+    scoped.resetUserScoped();
+    H.auth.user = { id: ME, role: 'manager' };
+    await post(A, 'Два');
+    eq('E2', 'серия прежнего', texts().at(-1), 'Заявка №23 · Петров П.П.: Два');
+    toast.clearToasts();
     add(A, 'Пока не было связи');
     await resync();
     eq('E2', 'ресинк', [texts(), H.sys], [[], []]);
@@ -687,6 +722,26 @@ async function runCases(overrides) {
 
 const mutant = (name, expect, from, to, file = CN) => ({ name, expect, from, to, file });
 const MUTANTS = [
+  mutant(
+    'снимается тост любой заявки',
+    'N7',
+    '  removeToast(shown.toastId);\n',
+    '  for (const s of toastByRequest.values()) removeToast(s.toastId);\n',
+  ),
+  mutant(
+    'смена статуса уведомляет',
+    'N9',
+    "    case 'request_removed':\n",
+    "    case 'request_status_changed':\n      pushToast('info', 'x');\n      break;\n    case 'request_removed':\n",
+  ),
+  mutant('смена пользователя не чистит тосты', 'E2', '  toastByRequest.clear();\n', ''),
+  mutant(
+    'ресинк показывает тост',
+    'E2',
+    'const offResync = onWsResync(() => {\n    void refreshUnread();',
+    "const offResync = onWsResync(() => {\n    pushToast('info', 'x');\n    void refreshUnread();",
+    DIR + 'unreadStore.svelte.ts',
+  ),
   mutant(
     'подпись повода потеряна',
     'T1',

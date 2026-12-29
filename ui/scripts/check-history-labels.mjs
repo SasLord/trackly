@@ -2,11 +2,12 @@
 // [check-history-labels] Поведенческий гейт общего словаря подписей событий заявки
 // (фаза 41.5, план 10 т.3; Nyquist 41.5 G6; MSG-02, UI-SPEC §9.1, REP-07).
 //
-// Выполняет НАСТОЯЩИЙ historyLabels.ts (типы снимаются typescript, как в check-chat-linkify:
+// Выполняет НАСТОЯЩИЙ historyLabels.ts (типы снимаются typescript, как в стенде _rune-harness:
 // Node 20 в CI не импортирует .ts напрямую) и проверяет:
-//   [H1] «История» и «Чат» — один словарь: chatEventText = entryText с заменой «; ФИО» на « · ФИО»;
+//   [H1] «История» и «Чат» — один словарь: ФИО в «Истории» стоит после « ; » сразу за текстом события,
+//        а слова события те же, что в ленте (eventText); расхождения перечислены в DIFFERS;
 //   [H2] сырые коды (create, custom:*, repair_*) пользователю не показываются (REP-07);
-//   [H3] пример UI-SPEC §9.1: «Устройство передано в сервис «Сервис-центр» · Петров П.П.»;
+//   [H3] пример UI-SPEC §9.1 для «Истории»: «Устройство передано в сервис «Сервис-центр»; Петров П.П.»;
 //   [H4] mergedIntoId отдаёт relatedRequestId только для repair_merged_into (и custom:-варианта);
 //   [H5] пустое/пробельное примечание хвоста не даёт, непустое — обрезается;
 //   [H6] завершение ремонта (custom:repair_complete) в «Истории» = «Выполнена» с итогом работ;
@@ -53,6 +54,12 @@ const CODES = [
   'repair_something_new',
 ];
 
+/** Где лента говорит иначе, чем «История» (56-UI-SPEC §2.3): место и заявка вынесены из фразы. */
+const DIFFERS = {
+  repair_merge: 'К заявке присоединена',
+  repair_merged_into: 'Объединена с',
+};
+
 async function load(src) {
   const ts = createRequire(import.meta.url)('typescript');
   const js = ts.transpileModule(src, {
@@ -73,18 +80,18 @@ function runChecks(m) {
     for (const notes of [null, 'Сервис-центр']) {
       const e = { action, notes, actorName: ACTOR };
       const hist = m.entryText(e);
-      const chat = m.chatEventText(e);
-      // H1: одинаковый текст, отличается только разделитель перед ФИО.
-      if (!hist.includes(`; ${ACTOR}`))
-        bad.push(`[H1] ${action}: в «Истории» нет «; ${ACTOR}»: ${hist}`);
-      eq('H1', `${action}/${notes}`, chat, hist.replace(`; ${ACTOR}`, ` · ${ACTOR}`));
-      // Без ФИО разделителя нет вовсе.
-      const anon = m.chatEventText({ action, notes });
-      if (anon.includes(' · ') || anon.includes('undefined') || anon.includes('null'))
-        bad.push(`[H1] ${action}: без ФИО лишний разделитель или пустое значение: ${anon}`);
-      // H2: сырые коды не видны.
       const raw = action.replace(/^custom:/, '');
-      for (const s of [hist, chat]) {
+      // H1: текст события; ФИО через «; »; затем хвост. Слова - те же, что в ленте.
+      const { text, suffix } = m.entryParts(e);
+      eq('H1', `${action}/${notes}`, hist, `${text}; ${ACTOR}${suffix}`);
+      const feed = m.eventText({ action, notes, placePath: notes, relatedRequestId: 7 });
+      eq('H1', `${action}/${notes}: лента`, feed.text, DIFFERS[raw] ?? text);
+      // Без ФИО разделителя нет вовсе.
+      const anon = m.entryText({ action, notes });
+      eq('H1', `${action}/${notes}: без ФИО`, anon, `${text}${suffix}`);
+      if (/undefined|null/.test(anon)) bad.push(`[H1] ${action}: пустое значение: ${anon}`);
+      // H2: сырые коды не видны.
+      for (const s of [hist, `${feed.text} ${feed.second ?? ''}`]) {
         if (s.includes('custom:') || s.includes(raw) || /\brepair_/.test(s))
           bad.push(`[H2] ${action}: сырой код в подписи: ${s}`);
       }
@@ -94,8 +101,8 @@ function runChecks(m) {
   eq(
     'H3',
     'repair_send',
-    m.chatEventText({ action: 'repair_send', notes: 'Сервис-центр', actorName: ACTOR }),
-    `Устройство передано в сервис «Сервис-центр» · ${ACTOR}`,
+    m.entryText({ action: 'repair_send', notes: 'Сервис-центр', actorName: ACTOR }),
+    `Устройство передано в сервис «Сервис-центр»; ${ACTOR}`,
   );
   // H4: mergedIntoId.
   eq('H4', 'merged_into', m.mergedIntoId({ action: 'repair_merged_into', relatedRequestId: 7 }), 7);
@@ -191,11 +198,18 @@ async function main() {
     }
     const mutants = [
       [
-        'разделитель чата « · » заменён на «; »',
-        "`${p.text}${p.who ? ` · ${p.who}` : ''}${p.suffix}`",
+        'разделитель «Истории» заменён на « · »',
         "`${p.text}${p.who ? `; ${p.who}` : ''}${p.suffix}`",
+        "`${p.text}${p.who ? ` · ${p.who}` : ''}${p.suffix}`",
+        'H3',
+      ],
+      [
+        'слова «Истории» и ленты разошлись',
+        "return t('Указано устройство');",
+        "return t('Устройство указано');",
         'H1',
       ],
+      ['лента показывает сырой код', "return t('Изменение заявки');", 'return t(e.action);', 'H2'],
       [
         'перестановка: suffix раньше ФИО в entryText',
         "`${p.text}${p.who ? `; ${p.who}` : ''}${p.suffix}`",

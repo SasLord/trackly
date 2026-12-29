@@ -7,6 +7,7 @@
 //        раньше «дд.мм», прошлый год «дд.мм.гг»;
 //   [D2] dayLabel: «Сегодня», «Вчера», «Четверг, 3 декабря», прошлый год «3 декабря 2025»;
 //   [D3] sameGroup: граница 5 минут;
+//   [D5] timeHHmm и подписи дней - в местном времени, а не в UTC (пояс прогона задан явно);
 //   [D4] fullDateTitle: «3 декабря 2026, 14:32» для title времени сообщения (план 22);
 //   [P1] previewLine: автор в комнате, «Вы: », системная строка, удалённое, пустой черновик;
 //   [P1] явное поле deleted у lastMessage (D-06): курсив, текст не читается;
@@ -15,7 +16,8 @@
 //        той же, что у Rust media_preview (склонение, имя, усечение до 40 знаков).
 //   [M2] previewText (D-15): все кейсы scripts/fixtures/chat-preview/table-cases.json, той же, что
 //        у Rust preview_text (текст до таблицы, ячейки через « · », «Таблица»).
-// Даты строятся локальным конструктором Date: результат не зависит от пояса.
+// Даты строятся локальным конструктором Date: результат не зависит от пояса. Пояс всё же задан:
+// в UTC (как на CI) подмена местного времени на UTC осталась бы незамеченной.
 // Ограничение: чистые функции, не рендер (вид строки беседы проверяется в приложении).
 //
 // Usage: node scripts/check-chat-preview.mjs [--selftest]
@@ -33,6 +35,7 @@ const sec = (a) =>
   Math.floor(new Date(a[0], a[1] - 1, a[2], a[3] ?? 0, a[4] ?? 0).getTime() / 1000);
 
 async function runCases(overrides) {
+  process.env.TZ = 'Asia/Vladivostok';
   installHarness({ stubs: {}, overrides });
   const dates = await import(pathToFileURL(path.join(POL, 'dates.ts')).href);
   const prev = await import(pathToFileURL(path.join(POL, 'preview.ts')).href);
@@ -50,6 +53,13 @@ async function runCases(overrides) {
   for (const c of wed.cases)
     eq('D1', `listTime(ср) ${c.ts}`, dates.listTime(sec(wed.now), sec(c.ts)), c.want);
   for (const c of fx.dayLabel) eq('D2', `dayLabel ${c.ts}`, dates.dayLabel(sec(c.ts), now), c.want);
+  if (new Date(0).getTimezoneOffset() === 0) bad.push('[D5] пояс прогона не задан');
+  eq('D5', 'timeHHmm', dates.timeHHmm(sec([2026, 11, 18, 9, 5])), '09:05');
+  eq('D5', 'timeHHmm поздно', dates.timeHHmm(sec([2026, 11, 18, 23, 59])), '23:59');
+  const noon = sec([2026, 11, 18, 15, 0]);
+  eq('D5', 'dayKey', dates.dayKey(sec([2026, 1, 3, 0, 30])), '2026-01-03');
+  eq('D5', 'сегодня после полуночи', dates.dayLabel(sec([2026, 11, 18, 0, 1]), noon), 'Сегодня');
+  eq('D5', 'вчера до полуночи', dates.dayLabel(sec([2026, 11, 17, 23, 59]), noon), 'Вчера');
   eq('D3', 'sameGroup 5m', dates.sameGroup(1000, 1300), true);
   eq('D3', 'sameGroup >5m', dates.sameGroup(1000, 1301), false);
   eq('D3', 'sameDay', dates.sameDay(sec([2026, 12, 8, 0, 1]), sec([2026, 12, 8, 23, 59])), true);
@@ -105,6 +115,13 @@ async function runCases(overrides) {
 }
 
 const MUTANTS = [
+  {
+    name: 'время по UTC',
+    file: REL_D,
+    from: 'return `${pad(d.getHours())}:${pad(d.getMinutes())}`;',
+    to: 'return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;',
+    expect: 'D5',
+  },
   {
     name: 'удалённое по полю deleted не учитывается',
     file: REL_P,
