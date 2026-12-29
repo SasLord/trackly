@@ -18,6 +18,7 @@ use trackly_core::error::AppError;
 
 use super::im_sqlite::ImMessageNew;
 use super::request_chat::{migrated_flag_on, set_migrated_flag_on, split_read};
+use super::request_chat_verify::{snapshot_before, verify_after};
 use super::SqliteImRepository;
 use crate::error_conversions::map_rusqlite;
 
@@ -77,17 +78,27 @@ struct Part<'a> {
     files: &'a [LegacyFile],
 }
 
-/// Переносит всю переписку заявок. Фиксирует или откатывает вызывающий.
+/// Переносит всю переписку заявок и сверяет итог со снимком «до». Фиксирует или откатывает вызывающий.
 pub fn run_on(tx: &Transaction<'_>, now: i64) -> Result<BackfillReport, AppError> {
     if migrated_flag_on(tx)? {
         return Ok(BackfillReport::AlreadyDone);
     }
+    let before = snapshot_before(tx)?;
+    let stats = transfer_unverified_on(tx)?;
+    verify_after(tx, &before)?;
+    set_migrated_flag_on(tx, now)?;
+    Ok(BackfillReport::Done(stats))
+}
+
+/// Перенос без сверки и без признака. Открыта только тестам: они портят результат
+/// и проверяют, что сверка это видит. Боевой путь один - [`run_on`].
+#[doc(hidden)]
+pub fn transfer_unverified_on(tx: &Transaction<'_>) -> Result<BackfillStats, AppError> {
     let mut stats = BackfillStats::default();
     transfer_messages_on(tx, &mut stats)?;
     stats.reads = transfer_reads_on(tx)?;
     stats.mutes = transfer_mutes_on(tx)?;
-    set_migrated_flag_on(tx, now)?;
-    Ok(BackfillReport::Done(stats))
+    Ok(stats)
 }
 
 /// Текст старого сообщения в том виде, в каком его принимает новая модель: переводы
