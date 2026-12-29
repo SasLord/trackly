@@ -412,7 +412,8 @@ impl AppCtx {
                 clock.clone(),
                 attachment_store,
             )
-            .with_ws_tx(ws_broadcast.clone()),
+            .with_ws_tx(ws_broadcast.clone())
+            .with_publisher(im_publisher.clone()),
         );
         // Phase 55.3: фото лежат в `<каталог БД>/avatars` и от attachments_path не
         // зависят. Недоступный каталог запуску не мешает: видны инициалы, а новая

@@ -7,7 +7,8 @@
 //! `entity_type: "request"` and demands one of:
 //! * the function itself sends `RequestStatusChanged` / `AttachmentsChanged` /
 //!   `NewRequest` / `ChatMessage` or calls `finish_transition(`;
-//! * a row in `DELEGATED` (the signal lives in a named caller that calls it);
+//! * rows in `DELEGATED` (the signal lives in the named callers that call it; every
+//!   row must hold);
 //! * a row in `EXEMPT` with a reason of at least 40 characters.
 //!
 //! A new function with such an audit entry and no row turns the gate red; a
@@ -22,11 +23,20 @@ const SIGNALS: &[&str] = &[
     "WsEvent::ChatMessage",
     "finish_transition(",
     "send_request_removed(",
+    // единственный отправитель `AttachmentsChanged` в attachment_service.rs;
+    // порядок относительно писателя держит `attachments_changed_gate`
+    "self.notify_changed(",
 ];
 
 /// (file name, fn, carrier fn in the same file). The carrier must itself
 /// signal and must call the fn.
-const DELEGATED: &[(&str, &str, &str)] = &[("repair_service.rs", "try_create", "create")];
+const DELEGATED: &[(&str, &str, &str)] = &[
+    ("repair_service.rs", "try_create", "create"),
+    // Файл сообщения заявки (Phase 56, D-19).
+    ("attachment_service.rs", "insert_message_audit", "delete"),
+    ("attachment_service.rs", "insert_message_audit", "restore"),
+    ("attachment_service.rs", "insert_message_audit", "purge"),
+];
 
 /// (file name, fn, reason).
 const EXEMPT: &[(&str, &str, &str)] = &[];
@@ -184,12 +194,29 @@ fn check(files: &[(String, String)]) -> (Vec<String>, usize) {
         if signals(&body) {
             continue;
         }
-        if let Some((_, _, carrier)) = DELEGATED.iter().find(|(fl, n, _)| fl == file && n == name) {
-            match body_of(carrier) {
-                Some(cb) if signals(&cb) && cb.contains(&format!("{name}(")) => {}
-                _ => v.push(format!(
-                    "{file}::{name}: carrier `{carrier}` does not signal or does not call it"
-                )),
+        let carriers: Vec<&str> = DELEGATED
+            .iter()
+            .filter(|(fl, n, _)| fl == file && n == name)
+            .map(|(_, _, carrier)| *carrier)
+            .collect();
+        if !carriers.is_empty() {
+            for carrier in carriers {
+                match body_of(carrier) {
+                    Some(cb) if signals(&cb) && cb.contains(&format!("{name}(")) => {}
+                    _ => v.push(format!(
+                        "{file}::{name}: carrier `{carrier}` does not signal or does not call it"
+                    )),
+                }
+            }
+            // Вызов из функции без строки тоже виден: иначе новый писатель молчал бы.
+            for p in all_positions(&s, &format!("{name}(")) {
+                let owner = enclosing(&f, p).unwrap_or("<top level>");
+                let listed = DELEGATED
+                    .iter()
+                    .any(|(fl, n, c)| fl == file && n == name && *c == owner);
+                if owner != name && !listed {
+                    v.push(format!("{file}::{name}: called from unlisted `{owner}`"));
+                }
             }
             continue;
         }
@@ -264,6 +291,33 @@ fn mutation_new_audit_writer_without_a_row_turns_the_inventory_red() {
     });
     let (v, _) = check(&m);
     assert!(v.iter().any(|x| x.contains("::rogue_writer")), "{v:#?}");
+}
+
+/// Каждый из трёх писателей файла сообщения обязан сигналить сам, а новый - иметь строку.
+#[test]
+fn mutation_message_file_writer_without_a_signal_is_red() {
+    let files = sources();
+    for name in ["delete", "restore", "purge"] {
+        let m = replace_in_file(&files, "attachment_service.rs", |t| {
+            let anchor = if name == "purge" {
+                "self.notify_changed(changed.parent)"
+            } else {
+                "self.notify_changed(c.parent)"
+            };
+            mutate_in_fn(t, &format!("pub async fn {name}("), anchor, "self.gone()")
+        });
+        let (v, _) = check(&m);
+        let want = format!("insert_message_audit: carrier `{name}`");
+        assert!(v.iter().any(|x| x.contains(&want)), "{name}: {v:#?}");
+    }
+    let m = replace_in_file(&files, "attachment_service.rs", |t| {
+        format!("{t}\nfn rogue_writer() {{ insert_message_audit(); }}\n")
+    });
+    let (v, _) = check(&m);
+    assert!(
+        v.iter().any(|x| x.contains("unlisted `rogue_writer`")),
+        "{v:#?}"
+    );
 }
 
 #[test]

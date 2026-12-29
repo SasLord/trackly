@@ -29,10 +29,13 @@ use trackly_infra::repos::attachments_sqlite::{
 };
 use trackly_infra::repos::audit_log_sqlite::{AuditEntry, SqliteAuditLogRepository};
 use trackly_infra::repos::im_access::{access_on, moderated_conversation_on};
+use trackly_infra::repos::im_ops::{self, ImEffect};
+use trackly_infra::repos::im_sqlite::ImMessageRow;
 
 use super::attachment_media;
 use super::attachment_store::AttachmentStore;
 use super::disk_space;
+use super::im_publish::ImPublisher;
 use crate::dto::attachment::{
     AttachmentDto, AttachmentHistoryEventDto, AttachmentListDto, AttachmentUploadDto,
 };
@@ -194,13 +197,13 @@ fn audit_entity(kind: ParentKind) -> &'static str {
         ParentKind::Request | ParentKind::MessageDraft => "request",
         ParentKind::Device => "device",
         ParentKind::Cartridge => "cartridge",
-        // Файлы чата в историю заявок не пишутся (см. `is_im`); значение
-        // нужно только для полноты match.
+        // Диалоги и комнаты аудита вложений не ведут, файл сообщения заявки пишется на
+        // заявку (`insert_message_audit`); значение нужно только для полноты match.
         ParentKind::ImDraft | ParentKind::ImMessage => "im_conversation",
     }
 }
 
-/// Виды родителя мессенджера: без аудита заявок и без `AttachmentsChanged`.
+/// Виды родителя мессенджера: доступ к ним решает [`authorize_im`].
 fn is_im(kind: ParentKind) -> bool {
     matches!(kind, ParentKind::ImDraft | ParentKind::ImMessage)
 }
@@ -224,7 +227,8 @@ fn no_access(kind: ConversationKind, missing: AppError) -> AppError {
 /// у комнаты «для всех» - годность учётной записи (без неё `NotFound`, см. [`no_access`]).
 /// `ImDraft`: parent_id = беседа; Read/Attach/DeleteOwn — тому, кто может писать
 /// (чтение - и участнику диалога с отключённым собеседником).
-/// `ImMessage`: parent_id = id сообщения; Read — в окне видимости.
+/// `ImMessage`: parent_id = id сообщения; Read — в окне видимости. У сообщения заявки
+/// права на файл дают правила самой заявки (D-18), см. [`authorize_request_message`].
 fn authorize_im(
     conn: &rusqlite::Connection,
     parent: ParentRef,
@@ -299,6 +303,16 @@ fn authorize_im(
                 .ok_or_else(missing)?;
             let access = access_on(conn, msg.conversation_id, user)?
                 .ok_or_else(|| no_access(conv.kind, missing()))?;
+            match access.conv.kind {
+                ConversationKind::Request => {
+                    let request_id = access.conv.request_id.ok_or_else(missing)?;
+                    return authorize_request_message(conn, &msg, request_id, caller, intent);
+                }
+                ConversationKind::Dialog
+                | ConversationKind::Room
+                | ConversationKind::Everyone
+                | ConversationKind::Announcement => {}
+            }
             // Прямая загрузка в сообщение запрещена всем; удаление тоже.
             if intent != Intent::Read {
                 return Err(AppError::Forbidden);
@@ -336,6 +350,92 @@ fn authorize_im(
             })
         }
         _ => Err(AppError::Forbidden),
+    }
+}
+
+/// Файл сообщения заявки: доступ к беседе уже проверен. Удалённое сообщение файлов не
+/// прячет (D-18), стёртое навсегда - как отсутствующее. Удалять, восстанавливать и
+/// стирать файл можно тем же, кому и обычное вложение заявки; загружать - никому.
+fn authorize_request_message(
+    conn: &rusqlite::Connection,
+    msg: &ImMessageRow,
+    request_id: i64,
+    caller: &Identity,
+    intent: Intent,
+) -> Result<Perms, AppError> {
+    if msg.purged {
+        return Err(AppError::NotFound {
+            entity: "message",
+            id: msg.id,
+        });
+    }
+    if intent == Intent::Attach {
+        return Err(AppError::Forbidden);
+    }
+    let request = ParentRef {
+        kind: ParentKind::Request,
+        id: request_id,
+    };
+    let (author, participants) = load_parent(conn, request)?;
+    let perms = decide(request, author, &participants, caller, intent)?;
+    Ok(Perms {
+        can_attach: false,
+        readonly: true,
+        ..perms
+    })
+}
+
+/// Файл сообщения заявки внутри записи: сообщение и заявка на момент транзакции.
+struct MessageFile {
+    message_id: i64,
+    request_id: i64,
+}
+
+/// `None` - вложение не из сообщения. Файл, убранный правкой, не существует ни для кого:
+/// его нельзя ни восстановить, ни стереть (T-56-13-02).
+fn message_file_on(
+    conn: &rusqlite::Connection,
+    parent: ParentRef,
+    id: i64,
+) -> Result<Option<MessageFile>, AppError> {
+    if parent.kind != ParentKind::ImMessage {
+        return Ok(None);
+    }
+    im_ops::request_message_files_on(conn, parent.id)?
+        .filter(|f| f.file_ids.contains(&id))
+        .map(|f| {
+            Some(MessageFile {
+                message_id: parent.id,
+                request_id: f.request_id,
+            })
+        })
+        .ok_or(AppError::NotFound {
+            entity: "attachment",
+            id,
+        })
+}
+
+/// Что известить после коммита.
+struct Changed {
+    /// Чей блок «Вложения» изменился.
+    parent: ParentRef,
+    /// Лента беседы, если файл из сообщения.
+    feed: Option<ImEffect>,
+}
+
+impl Changed {
+    fn of(parent: ParentRef) -> Self {
+        Self { parent, feed: None }
+    }
+
+    fn message(file: &MessageFile, feed: ImEffect) -> Self {
+        Self {
+            parent: ParentRef {
+                kind: ParentKind::Request,
+                id: file.request_id,
+            },
+            feed: Some(feed),
+        }
     }
 }
 
@@ -416,6 +516,8 @@ pub struct AttachmentService {
     pub(crate) audit_repo: Arc<SqliteAuditLogRepository>,
     /// Shared WS sender; `None` in test fixtures, wired by `AppCtx::build`.
     pub(crate) ws_tx: Option<Arc<tokio::sync::broadcast::Sender<WsEvent>>>,
+    /// Сигналы ленты чата заявки; без подключения молчит.
+    publisher: ImPublisher,
     /// Upload slots per user (55.4, T-55.4-11).
     upload_slots: Arc<Mutex<HashMap<Option<i64>, Arc<tokio::sync::Semaphore>>>>,
     /// Disk space promised to the uploads in progress.
@@ -437,6 +539,7 @@ impl AttachmentService {
             repo: Arc::new(SqliteAttachmentRepository),
             audit_repo: Arc::new(SqliteAuditLogRepository),
             ws_tx: None,
+            publisher: ImPublisher::default(),
             upload_slots: Arc::default(),
             promised: disk_space::Promised::default(),
         }
@@ -457,6 +560,13 @@ impl AttachmentService {
     #[must_use]
     pub fn with_ws_tx(mut self, ws_tx: Arc<tokio::sync::broadcast::Sender<WsEvent>>) -> Self {
         self.ws_tx = Some(ws_tx);
+        self
+    }
+
+    /// Builder: подключить сигналы чата заявки.
+    #[must_use]
+    pub fn with_publisher(mut self, publisher: ImPublisher) -> Self {
+        self.publisher = publisher;
         self
     }
 
@@ -555,8 +665,15 @@ impl AttachmentService {
                 None
             };
             let include_deleted = perms.can_manage_deleted || left_files.is_some();
-            let rows =
-                repo.list_by_parent_on(&conn, parent.kind.as_str(), parent.id, include_deleted)?;
+            let rows = match parent.kind {
+                ParentKind::Request => {
+                    repo.list_request_files_on(&conn, parent.id, include_deleted)?
+                }
+                _ => {
+                    repo.list_by_parent_on(&conn, parent.kind.as_str(), parent.id, include_deleted)?
+                }
+            };
+            let rows = im_ops::keep_referenced_files_on(&conn, rows)?;
             Ok::<_, AppError>((rows, left_files))
         })
         .await
@@ -622,7 +739,7 @@ impl AttachmentService {
             deleted_by_name: r.deleted_by_name.clone(),
             deleted_by_id: r.deleted_by_user_id,
             deleted_at_utc: r.deleted_at_utc,
-            from_message: r.message_id.is_some(),
+            from_message: r.message_id.is_some() || r.parent_kind == ParentKind::ImMessage.as_str(),
         }
     }
 
@@ -710,22 +827,25 @@ impl AttachmentService {
             });
         }
         // S-CR-01: вышедшему - только файлы снимка на `left_seq` (и убранные правкой позже).
-        let left_files = if parent.kind == ParentKind::ImMessage {
+        // D-18: убранный правкой файл сообщения заявки не виден и Администратору.
+        let (left_files, edited_out) = if parent.kind == ParentKind::ImMessage {
             let readers = self.readers.clone();
             let who = caller.clone();
             let mid = parent.id;
             tokio::task::spawn_blocking(move || {
                 let conn = readers.acquire();
-                im_left_files_on(&conn, mid, &who)
+                let edited_out = im_ops::request_message_files_on(&conn, mid)?
+                    .is_some_and(|f| !f.file_ids.contains(&id));
+                Ok::<_, AppError>((im_left_files_on(&conn, mid, &who)?, edited_out))
             })
             .await
             .map_err(internal)??
         } else {
-            None
+            (None, false)
         };
         let hidden = match &left_files {
             Some(files) => !files.contains(&id),
-            None => row.deleted_at_utc.is_some() && !perms.can_manage_deleted,
+            None => edited_out || (row.deleted_at_utc.is_some() && !perms.can_manage_deleted),
         };
         if hidden {
             return Err(AppError::NotFound {
@@ -1198,26 +1318,38 @@ impl AttachmentService {
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
-                let changed = repo.soft_delete_on(&tx, id, user_id, now)?;
-                if changed && !is_im(parent.kind) {
+                let file = message_file_on(&tx, parent, id)?;
+                if !repo.soft_delete_on(&tx, id, user_id, now)? {
+                    return Ok(None);
+                }
+                let action = "custom:attachment_deleted";
+                let changed = if let Some(file) = file {
+                    insert_message_audit(&audit_repo, &tx, &file, action, user_id, id, &name, now)?;
+                    let feed = im_ops::touch_message_on(&tx, file.message_id, now)?;
+                    Changed::message(&file, feed)
+                } else {
                     insert_audit(
                         &audit_repo,
                         &tx,
                         entity,
                         parent.id,
-                        "custom:attachment_deleted",
+                        action,
                         user_id,
                         id,
                         &name,
                         now,
                     )?;
-                }
+                    Changed::of(parent)
+                };
                 tx.commit().map_err(map_rusqlite)?;
-                Ok(changed)
+                Ok(Some(changed))
             })
             .await?;
-        if changed && !is_im(parent.kind) {
-            self.notify_changed(parent).await;
+        if let Some(c) = changed {
+            if let Some(feed) = &c.feed {
+                self.publisher.changed(feed, user_id);
+            }
+            self.notify_changed(c.parent).await;
         }
         Ok(())
     }
@@ -1269,26 +1401,38 @@ impl AttachmentService {
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
-                let changed = repo.restore_on(&tx, id)?;
-                if changed {
+                let file = message_file_on(&tx, parent, id)?;
+                if !repo.restore_on(&tx, id)? {
+                    return Ok(None);
+                }
+                let action = "custom:attachment_restored";
+                let changed = if let Some(file) = file {
+                    insert_message_audit(&audit_repo, &tx, &file, action, user_id, id, &name, now)?;
+                    let feed = im_ops::touch_message_on(&tx, file.message_id, now)?;
+                    Changed::message(&file, feed)
+                } else {
                     insert_audit(
                         &audit_repo,
                         &tx,
                         entity,
                         parent.id,
-                        "custom:attachment_restored",
+                        action,
                         user_id,
                         id,
                         &name,
                         now,
                     )?;
-                }
+                    Changed::of(parent)
+                };
                 tx.commit().map_err(map_rusqlite)?;
-                Ok(changed)
+                Ok(Some(changed))
             })
             .await?;
-        if changed {
-            self.notify_changed(parent).await;
+        if let Some(c) = changed {
+            if let Some(feed) = &c.feed {
+                self.publisher.changed(feed, user_id);
+            }
+            self.notify_changed(c.parent).await;
         }
         Ok(())
     }
@@ -1308,7 +1452,8 @@ impl AttachmentService {
         let now = self.clock.unix_seconds();
         let user_id = caller.user_id;
         let entity = audit_entity(parent.kind);
-        self.writer
+        let changed = self
+            .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
                 let row = repo.get_by_id_on(&tx, id)?.ok_or(AppError::NotFound {
@@ -1321,19 +1466,28 @@ impl AttachmentService {
                         message: "Сначала удалите вложение, затем очистите его".to_string(),
                     });
                 }
+                let file = message_file_on(&tx, parent, id)?;
                 repo.delete_row_on(&tx, id)?;
                 let last = repo.count_by_hash_on(&tx, &row.content_hash, None)? == 0;
-                insert_audit(
-                    &audit_repo,
-                    &tx,
-                    entity,
-                    parent.id,
-                    "custom:attachment_purged",
-                    user_id,
-                    id,
-                    &row.original_name,
-                    now,
-                )?;
+                let (action, name) = ("custom:attachment_purged", &row.original_name);
+                let changed = if let Some(file) = file {
+                    insert_message_audit(&audit_repo, &tx, &file, action, user_id, id, name, now)?;
+                    let feed = im_ops::touch_message_on(&tx, file.message_id, now)?;
+                    Changed::message(&file, feed)
+                } else {
+                    insert_audit(
+                        &audit_repo,
+                        &tx,
+                        entity,
+                        parent.id,
+                        action,
+                        user_id,
+                        id,
+                        name,
+                        now,
+                    )?;
+                    Changed::of(parent)
+                };
                 tx.commit().map_err(map_rusqlite)?;
                 if last {
                     // Row gone and committed; an I/O failure here leaves an
@@ -1342,10 +1496,13 @@ impl AttachmentService {
                         tracing::warn!("attachment purge: blob removal failed: {e}");
                     }
                 }
-                Ok(())
+                Ok(changed)
             })
             .await?;
-        self.notify_changed(parent).await;
+        if let Some(feed) = &changed.feed {
+            self.publisher.changed(feed, user_id);
+        }
+        self.notify_changed(changed.parent).await;
         Ok(())
     }
 
@@ -1484,6 +1641,41 @@ fn insert_audit(
             after_json: None,
             payload_json: Some(
                 serde_json::json!({ "attachment_id": attachment_id, "name": name }).to_string(),
+            ),
+            created_at_utc: now,
+        },
+    )
+}
+
+/// Аудит файла сообщения пишется на заявку. С `message_id` событие не попадает в ленту и
+/// счётчик чата: состояние файла видно в самом сообщении.
+#[allow(clippy::too_many_arguments)]
+fn insert_message_audit(
+    audit_repo: &SqliteAuditLogRepository,
+    tx: &rusqlite::Transaction<'_>,
+    file: &MessageFile,
+    action: &'static str,
+    user_id: Option<i64>,
+    attachment_id: i64,
+    name: &str,
+    now: i64,
+) -> Result<(), AppError> {
+    audit_repo.insert(
+        tx,
+        AuditEntry {
+            entity_type: "request",
+            entity_id: file.request_id,
+            action,
+            user_id,
+            before_json: None,
+            after_json: None,
+            payload_json: Some(
+                serde_json::json!({
+                    "attachment_id": attachment_id,
+                    "name": name,
+                    "message_id": file.message_id,
+                })
+                .to_string(),
             ),
             created_at_utc: now,
         },

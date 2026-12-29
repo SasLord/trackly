@@ -7,6 +7,7 @@
 //! для `ImService`, каскада отключения в `AuthService` и `RequestService`.
 
 use rusqlite::{params, Connection, OptionalExtension};
+use trackly_core::domain::attachments::ParentKind;
 use trackly_core::domain::im::{
     dialog_key, normalize_room_title, pick_successor, preview_text, system_body_json, system_text,
     ConversationKind, ImSystemEvent, ADD_MEMBERS_MAX_PER_OP, REACTIONS_PER_USER_MAX,
@@ -14,6 +15,7 @@ use trackly_core::domain::im::{
 use trackly_core::domain::im_doc::has_table;
 use trackly_core::error::AppError;
 
+use super::attachments_sqlite::AttachmentRow;
 use super::im_access::{
     access_on, eligible_user_ids_on, is_eligible_user_on, recipients_on, request_parent_on,
     ConvAccess, ELIGIBLE_SQL,
@@ -1458,6 +1460,148 @@ pub fn attachments_of_docs_on(
     Ok(out)
 }
 
+/// Заявка беседы; `None` - беседа другого вида или её нет.
+fn request_of_conversation_on(conn: &Connection, conv: i64) -> Result<Option<i64>, AppError> {
+    Ok(SqliteImRepository
+        .conversation_row_on(conn, conv)?
+        .and_then(|c| c.request_id))
+}
+
+/// Файлы сообщения заявки, которые сейчас ему принадлежат (D-18).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RequestMessageFiles {
+    pub request_id: i64,
+    pub file_ids: Vec<i64>,
+}
+
+/// Тело последнего живого снимка удалённого сообщения. Именно `deleted = 0`: подъём
+/// `rev` уже удалённого пишет снимок с пустым документом ([`touch_message_on`]).
+fn last_live_body_on(
+    conn: &Connection,
+    message_id: i64,
+) -> Result<Option<(String, String)>, AppError> {
+    conn.query_row(
+        "SELECT body_json, body_text FROM im_message_revisions \
+         WHERE message_id = ?1 AND deleted = 0 ORDER BY rev DESC LIMIT 1",
+        [message_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .optional()
+    .map_err(map_rusqlite)
+}
+
+/// Состав файлов сообщения заявки: у живого - по документу, у удалённого - по последнему
+/// живому снимку, у стёртого навсегда пусто. Файл вне состава убран правкой и не
+/// показывается нигде. `None` - сообщения нет или беседа другого вида.
+pub fn request_message_files_on(
+    conn: &Connection,
+    message_id: i64,
+) -> Result<Option<RequestMessageFiles>, AppError> {
+    let Some(row) = SqliteImRepository.get_message_on(conn, message_id)? else {
+        return Ok(None);
+    };
+    let Some(request_id) = request_of_conversation_on(conn, row.conversation_id)? else {
+        return Ok(None);
+    };
+    let file_ids = if row.purged {
+        Vec::new()
+    } else if row.deleted {
+        last_live_body_on(conn, message_id)?
+            .map(|(body, _)| doc_attachment_ids(&body))
+            .unwrap_or_default()
+    } else {
+        doc_attachment_ids(&row.body_json)
+    };
+    Ok(Some(RequestMessageFiles {
+        request_id,
+        file_ids,
+    }))
+}
+
+/// Убирает файлы сообщений заявки, на которые сообщение больше не ссылается. Остальные
+/// строки не трогает.
+pub fn keep_referenced_files_on(
+    conn: &Connection,
+    rows: Vec<AttachmentRow>,
+) -> Result<Vec<AttachmentRow>, AppError> {
+    let mut by_message = std::collections::HashMap::new();
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        if row.parent_kind == ParentKind::ImMessage.as_str() {
+            let files = match by_message.entry(row.parent_id) {
+                std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    e.insert(request_message_files_on(conn, row.parent_id)?)
+                }
+            };
+            if files
+                .as_ref()
+                .is_some_and(|f| !f.file_ids.contains(&row.id))
+            {
+                continue;
+            }
+        }
+        out.push(row);
+    }
+    Ok(out)
+}
+
+/// D-19: файлы живого сообщения заявки, которых больше нет: удалены из «Вложений» или
+/// стёрты (тогда имя пустое). У остальных видов бесед пусто: там файл из документа
+/// убирает только правка.
+pub fn request_gone_files_on(
+    conn: &Connection,
+    row: &super::im_sqlite::ImMessageRow,
+    live_ids: &[i64],
+) -> Result<Vec<MessageAttachmentRow>, AppError> {
+    let mut gone = doc_attachment_ids(&row.body_json);
+    gone.retain(|id| !live_ids.contains(id));
+    if gone.is_empty() || request_of_conversation_on(conn, row.conversation_id)?.is_none() {
+        return Ok(Vec::new());
+    }
+    let known = attachments_of_docs_on(conn, &[(row.id, row.body_json.as_str())])?;
+    Ok(gone
+        .into_iter()
+        .map(|id| {
+            known
+                .iter()
+                .find(|a| a.id == id)
+                .cloned()
+                .unwrap_or(MessageAttachmentRow {
+                    message_id: row.id,
+                    id,
+                    name: String::new(),
+                    mime: String::new(),
+                    size_bytes: 0,
+                })
+        })
+        .collect())
+}
+
+/// Состояние файла сообщения изменилось: новый `rev`, чтобы `im_sync` принёс сообщение.
+/// Текст, `edited_at_utc` и прочтение прежние.
+pub fn touch_message_on(
+    conn: &Connection,
+    message_id: i64,
+    now: i64,
+) -> Result<ImEffect, AppError> {
+    let repo = SqliteImRepository;
+    let row = repo
+        .get_message_on(conn, message_id)?
+        .ok_or(AppError::NotFound {
+            entity: "im_message",
+            id: message_id,
+        })?;
+    repo.snapshot_message_revision_on(conn, message_id, now)?;
+    let rev = repo.bump_last_seq_on(conn, row.conversation_id)?;
+    conn.execute(
+        "UPDATE im_messages SET rev = ?1 WHERE id = ?2",
+        params![rev, message_id],
+    )
+    .map_err(map_rusqlite)?;
+    effect_at_on(conn, row.conversation_id, rev)
+}
+
 /// Число удалённых строк.
 pub fn delete_draft_on(conn: &Connection, user: i64, conv: i64) -> Result<usize, AppError> {
     conn.execute(
@@ -1827,7 +1971,14 @@ pub fn edit_message_on(
     let mut wanted: Vec<i64> = attachment_ids.to_vec();
     wanted.sort_unstable();
     wanted.dedup();
+    // D-19: файл, удалённый из «Вложений» заявки, остаётся в документе плиткой «Файл
+    // удалён». Заново его не берут из черновика, и правке текста он не мешает.
     let mut have = current.clone();
+    have.extend(
+        doc_attachment_ids(&row.body_json)
+            .into_iter()
+            .filter(|id| !current.contains(id)),
+    );
     have.sort_unstable();
     if row.body_json == body_json && row.body_text == body_text && wanted == have {
         return Ok(EditOutcome {
@@ -1846,7 +1997,7 @@ pub fn edit_message_on(
     .map_err(map_rusqlite)?;
     fts_update_on(conn, message_id, body_text)?;
     for aid in &wanted {
-        if current.contains(aid) {
+        if have.contains(aid) {
             continue;
         }
         if !claim_draft_attachment_on(conn, *aid, conv, user_id, message_id)? {
@@ -2311,10 +2462,17 @@ fn copy_attachments_on(
         return Ok(map);
     }
     let marks = vec!["?"; wanted.len()].join(",");
+    // У заявки `deleted_at_utc` при живой ссылке в документе значит «удалён из «Вложений»»
+    // (D-19): пересылка не должна его воскресить.
+    let live_only = if request_of_conversation_on(conn, src.conversation_id)?.is_some() {
+        " AND deleted_at_utc IS NULL"
+    } else {
+        ""
+    };
     let mut st = conn
         .prepare(&format!(
             "SELECT id, original_name, mime, size_bytes, content_hash FROM attachments \
-             WHERE parent_kind = 'im_message' AND parent_id = ? AND id IN ({marks}) \
+             WHERE parent_kind = 'im_message' AND parent_id = ? AND id IN ({marks}){live_only} \
              ORDER BY id"
         ))
         .map_err(map_rusqlite)?;
@@ -3059,16 +3217,7 @@ pub fn deleted_body_on(conn: &Connection, conv: i64, mid: i64) -> Result<Deleted
     if row.conversation_id != conv || row.kind != "text" || !row.deleted || row.purged {
         return Err(not_found());
     }
-    let snap: Option<(String, String)> = conn
-        .query_row(
-            "SELECT body_json, body_text FROM im_message_revisions \
-             WHERE message_id = ?1 AND deleted = 0 ORDER BY rev DESC LIMIT 1",
-            [mid],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()
-        .map_err(map_rusqlite)?;
-    let (body_json, body_text) = snap.unwrap_or_else(|| {
+    let (body_json, body_text) = last_live_body_on(conn, mid)?.unwrap_or_else(|| {
         (
             trackly_core::domain::im::EMPTY_DOC_JSON.to_string(),
             String::new(),

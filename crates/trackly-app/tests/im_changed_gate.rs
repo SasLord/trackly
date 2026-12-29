@@ -331,6 +331,7 @@ const OPS_MUTATORS: &[&str] = &[
     "mention_unread_record_on",
     "pin_message_on",
     "forward_copy_on",
+    "touch_message_on",
 ];
 
 /// (файл, функция) допустимых мест вызова мутаций `im_ops`.
@@ -404,6 +405,10 @@ const OPS_CALL_SITES: &[(&str, &str)] = &[
         "events_read",
     ),
     ("trackly-app/src/services/request_chat_service.rs", "mute"),
+    // Файл сообщения заявки: новый rev сообщения (Фаза 56, D-19).
+    ("trackly-app/src/services/attachment_service.rs", "delete"),
+    ("trackly-app/src/services/attachment_service.rs", "restore"),
+    ("trackly-app/src/services/attachment_service.rs", "purge"),
     ("trackly-app/src/services/auth.rs", "update_user"),
     ("trackly-app/src/services/auth.rs", "delete_user"),
     (

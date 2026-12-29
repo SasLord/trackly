@@ -133,6 +133,37 @@ impl SqliteAttachmentRepository {
         Ok(rows)
     }
 
+    /// Блок «Вложения» заявки: её файлы и файлы сообщений её беседы (D-18) в порядке
+    /// `created_at_utc, id`. Файлы сообщений вызывающий обязан ещё пропустить через
+    /// `im_ops::keep_referenced_files_on`: здесь есть и убранные правкой.
+    pub fn list_request_files_on(
+        &self,
+        conn: &Connection,
+        request_id: i64,
+        include_deleted: bool,
+    ) -> Result<Vec<AttachmentRow>, AppError> {
+        let filter = if include_deleted {
+            ""
+        } else {
+            " AND a.deleted_at_utc IS NULL"
+        };
+        let sql = format!(
+            "{SELECT} WHERE ((a.parent_kind = 'request' AND a.parent_id = ?1) \
+             OR (a.parent_kind = 'im_message' AND a.parent_id IN ( \
+               SELECT m.id FROM im_messages m \
+                 JOIN im_conversations c ON c.id = m.conversation_id \
+                WHERE c.request_id = ?1))){filter} \
+             ORDER BY a.created_at_utc, a.id"
+        );
+        let mut stmt = conn.prepare(&sql).map_err(map_rusqlite)?;
+        let rows = stmt
+            .query_map(params![request_id], map_row)
+            .map_err(map_rusqlite)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(map_rusqlite)?;
+        Ok(rows)
+    }
+
     /// Вложения сообщений заявки (message_id NOT NULL), включая удалённые; по id.
     pub fn list_message_attachments_on(
         &self,

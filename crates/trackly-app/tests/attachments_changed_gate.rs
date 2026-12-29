@@ -5,6 +5,8 @@
 //!   `writer.execute(...)` call (and its `.await`) of the same function, never
 //!   inside the writer closure. The check is positional: a count alone is blind
 //!   to order.
+//!   The same holds for `publisher.changed(`: a file of a request message also
+//!   signals its feed (Phase 56), so the functions of `FEED_SENDERS` must call it.
 //! * Gate B: every function owning a `writer.execute(` has a verdict below;
 //!   an unlisted writer call turns the gate red (inventory from the code
 //!   outward, not from a list of names inward).
@@ -32,6 +34,11 @@ const VERDICTS: &[(&str, bool, &str)] = &[
         "a chat draft is visible to its author only; the request event has no listeners there",
     ),
 ];
+
+/// Functions that change a file of a request message: they raise its `rev`
+/// (`touch_message_on`) and signal the feed.
+const FEED_SENDERS: &[&str] = &["delete", "restore", "purge"];
+const FEED_SIGNAL: &str = "publisher.changed(";
 
 fn read(rel: &str) -> String {
     let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(rel);
@@ -194,6 +201,15 @@ fn check_order_and_inventory(src: &str) -> Vec<String> {
                 ));
             }
         }
+        let feeds = all_positions(body, FEED_SIGNAL);
+        if FEED_SENDERS.contains(name) != (feeds.len() == 1) {
+            v.push(format!("A: `{name}` has {} feed signals", feeds.len()));
+        }
+        if feeds.iter().any(|p| *p < last_end) {
+            v.push(format!(
+                "A: `{name}` signals the feed before/inside the writer call"
+            ));
+        }
     }
 
     // Single send site: `.send(` only inside notify_changed; notify_changed
@@ -204,6 +220,17 @@ fn check_order_and_inventory(src: &str) -> Vec<String> {
                 "A: `.send(` outside notify_changed (in `{}`)",
                 enclosing(&f, p).unwrap_or("?")
             ));
+        }
+    }
+    for (marker, what) in [
+        (FEED_SIGNAL, "feed signal"),
+        ("touch_message_on(", "rev bump"),
+    ] {
+        for p in all_positions(&s, marker) {
+            let owner = enclosing(&f, p).unwrap_or("?");
+            if !FEED_SENDERS.contains(&owner) {
+                v.push(format!("A: {what} in unlisted fn `{owner}`"));
+            }
         }
     }
     for p in all_positions(&s, "notify_changed(") {
@@ -325,12 +352,48 @@ fn mutation_reordering_send_before_the_writer_turns_gate_a_red() {
     let moved = mutate_in_fn(
         &m,
         "pub async fn delete(",
-        "if changed && !is_im(parent.kind) {\n            self.notify_changed(parent).await;\n        }",
+        "self.notify_changed(c.parent).await;",
         "",
     );
     assert_eq!(normalize(&moved).matches("notify_changed(").count(), before);
     let v = check_order_and_inventory(&moved);
     assert!(v.iter().any(|x| x.contains("`delete`")), "{v:#?}");
+}
+
+/// Сигнал ленты: пропавший, посланный до записи и вынесенный в чужую функцию.
+#[test]
+fn mutation_feed_signal_lost_or_early_turns_gate_a_red() {
+    let src = read(SERVICE);
+    let call = "self.publisher.changed(feed, user_id);";
+    for name in FEED_SENDERS {
+        let header = format!("pub async fn {name}(");
+        let lost = mutate_in_fn(&src, &header, call, "");
+        let v = check_order_and_inventory(&lost);
+        let want = format!("`{name}` has 0 feed signals");
+        assert!(v.iter().any(|x| x.contains(&want)), "{v:#?}");
+
+        let early = mutate_in_fn(
+            &lost,
+            &header,
+            "let repo = self.repo.clone();",
+            &format!("let repo = self.repo.clone();\n        {call}"),
+        );
+        let v = check_order_and_inventory(&early);
+        let want = format!("`{name}` signals the feed before/inside");
+        assert!(v.iter().any(|x| x.contains(&want)), "{v:#?}");
+    }
+    let rogue = mutate_in_fn(
+        &src,
+        "async fn limit_setting(",
+        "let readers = self.readers.clone();",
+        &format!("{call}\n        let readers = self.readers.clone();"),
+    );
+    let v = check_order_and_inventory(&rogue);
+    assert!(
+        v.iter()
+            .any(|x| x.contains("feed signal in unlisted fn `limit_setting`")),
+        "{v:#?}"
+    );
 }
 
 #[test]
@@ -339,8 +402,8 @@ fn mutation_a_raw_send_outside_the_helper_turns_gate_a_red() {
     let m = mutate_in_fn(
         &src,
         "pub async fn restore(",
-        "self.notify_changed(parent).await;",
-        "let _ = self.ws_tx.as_ref().map(|t| t.send(WsEvent::SettingsChanged));\n            self.notify_changed(parent).await;",
+        "self.notify_changed(c.parent).await;",
+        "let _ = self.ws_tx.as_ref().map(|t| t.send(WsEvent::SettingsChanged));\n            self.notify_changed(c.parent).await;",
     );
     let v = check_order_and_inventory(&m);
     assert!(v.iter().any(|x| x.contains(".send(")), "{v:#?}");
@@ -369,8 +432,8 @@ fn mutation_broadcast_entities_turns_gate_c_red() {
     let m = mutate_in_fn(
         &src,
         "pub async fn restore(",
-        "self.notify_changed(parent).await;",
-        "broadcast_entities(&self);\n            self.notify_changed(parent).await;",
+        "self.notify_changed(c.parent).await;",
+        "broadcast_entities(&self);\n            self.notify_changed(c.parent).await;",
     );
     let v = check_no_tree_reload(&m);
     assert!(
@@ -380,8 +443,8 @@ fn mutation_broadcast_entities_turns_gate_c_red() {
     let m = mutate_in_fn(
         &src,
         "pub async fn delete(",
-        "if changed && !is_im(parent.kind) {\n            self.notify_changed",
-        "let _e = WsEvent::EntitiesChanged;\n        if changed && !is_im(parent.kind) {\n            self.notify_changed",
+        "self.notify_changed(c.parent).await;",
+        "let _e = WsEvent::EntitiesChanged;\n            self.notify_changed(c.parent).await;",
     );
     assert!(!check_no_tree_reload(&m).is_empty());
 }
