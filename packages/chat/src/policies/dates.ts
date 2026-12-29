@@ -93,3 +93,30 @@ export function fullDateTitle(tsSec: number): string {
   const d = new Date(tsSec * 1000);
   return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}, ${timeHHmm(tsSec)}`;
 }
+
+/** «14 декабря» или «14 декабря 2025», если год другой. */
+function dayMonth(tsSec: number, nowSec: number): string {
+  const d = new Date(tsSec * 1000);
+  const base = `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+  return d.getFullYear() === new Date(nowSec * 1000).getFullYear()
+    ? base
+    : `${base} ${d.getFullYear()}`;
+}
+
+/** Когда случилось: «сегодня, 14:35» / «вчера, 14:35» / «14 декабря» / «14 декабря 2025». */
+export function happenedAt(tsSec: number, nowSec: number): string {
+  const diff = diffDays(tsSec, nowSec);
+  if (diff <= 0) return `сегодня, ${timeHHmm(tsSec)}`;
+  if (diff === 1) return `вчера, ${timeHHmm(tsSec)}`;
+  return dayMonth(tsSec, nowSec);
+}
+
+/** С какого времени длится: «с 14:35» / «со вчера» / «с 12 декабря» / «с 12 декабря 2025». */
+export function sinceWhen(tsSec: number, nowSec: number): string {
+  const diff = diffDays(tsSec, nowSec);
+  if (diff <= 0) return `с ${timeHHmm(tsSec)}`;
+  if (diff === 1) return 'со вчера';
+  // «со второго», но «с двенадцатого».
+  const prep = new Date(tsSec * 1000).getDate() === 2 ? 'со' : 'с';
+  return `${prep} ${dayMonth(tsSec, nowSec)}`;
+}
