@@ -43,13 +43,15 @@
       <li
         class="chip"
         data-state={chip.state}
-        title={chip.state === 'error' ? chip.errorText : chip.name}
+        title={chip.state === 'error' ? chip.errorText : chip.deleted ? 'Файл удалён' : chip.name}
       >
         <span class="icon"><AttachmentTypeIcon kind={iconKindForMime(chip.mime, chip.name)} /></span
         >
         <span class="text">
-          <span class="name">{chip.name}</span>
-          {#if chip.state === 'error'}
+          <span class="name">{chip.deleted ? 'Файл удалён' : chip.name}</span>
+          {#if chip.deleted}
+            <!-- Ни размера, ни вставки: файла больше нет, чип можно только убрать. -->
+          {:else if chip.state === 'error'}
             <span class="sub err" role="alert">{chip.errorText}</span>
           {:else}
             <span class="sub">

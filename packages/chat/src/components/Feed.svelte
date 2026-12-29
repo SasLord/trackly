@@ -54,6 +54,8 @@
     ariaLabel = 'Сообщения беседы',
     onfile,
     onrequest,
+    canForward = true,
+    deleteFilesNote = null,
   }: {
     conversation: ImConversation | null;
     /** Повторить открытие беседы после ошибки первой загрузки. */
@@ -74,6 +76,10 @@
     onfile?: (id: number) => void;
     /** Открыть заявку, названную в событии. */
     onrequest?: (id: number) => void;
+    /** Есть ли пересылка у хоста: false убирает «Переслать». */
+    canForward?: boolean;
+    /** Что станет с файлами при удалении сообщения: строка подтверждения. */
+    deleteFilesNote?: string | null;
   } = $props();
 
   const NEAR_TOP_PX = 120;
@@ -648,7 +654,13 @@
             {onrequest}
           />
         {:else if item.type === 'group'}
-          <MessageGroup group={item} conv={conversation} writable={!conversation.readOnly} />
+          <MessageGroup
+            group={item}
+            conv={conversation}
+            writable={!conversation.readOnly}
+            {canForward}
+            {deleteFilesNote}
+          />
         {/if}
       {/each}
       {#if empty && pending.length === 0}

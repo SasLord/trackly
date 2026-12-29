@@ -63,6 +63,16 @@ async function runCases(overrides) {
     '',
   );
   eq(
+    'R2',
+    'автора больше нет',
+    m.replyLabel({ ...base, authorUserId: null, authorFullName: null, bodyText: 'x' }).author,
+    'Пользователь удалён',
+  );
+  const pic = { mime: 'image/png', name: 'a.png' };
+  const files = (...attachments) => m.replyLabel({ ...base, bodyText: '', attachments }).snippet;
+  eq('R3', 'единственный файл удалён', files({ mime: '', name: '', deleted: true }), 'Файл удалён');
+  eq('R3', 'удалённый не считается', files(pic, { ...pic, deleted: true }), 'Изображение');
+  eq(
     'R3',
     'одна картинка',
     m.replyLabel({ ...base, bodyText: '', attachments: [{ mime: 'image/png', name: 'a.png' }] })
@@ -172,6 +182,13 @@ const MUTANTS = [
     expect: 'R7',
   },
   {
+    name: 'в превью попадает удалённый файл (D-19)',
+    file: REL,
+    from: 'items.filter((a) => a.deleted !== true)',
+    to: 'items',
+    expect: 'R3',
+  },
+  {
     name: 'переписываются и чужие ответы',
     file: REL,
     from: 'if (m.replyToId !== changed.id) return m;',
@@ -223,14 +240,14 @@ const MUTANTS = [
   {
     name: 'вложение применяется раньше проверки текста (перестановка)',
     file: REL,
-    from: "if (flat === '') {\n    return { author, snippet: mediaPreview(m.attachments ?? []) };\n  }",
+    from: "if (flat === '') {\n    return { author, snippet: filesPreview(m.attachments ?? []) };\n  }",
     to: "const mp = mediaPreview(m.attachments ?? []);\n  if (mp !== '') return { author, snippet: mp };",
     expect: 'R4',
   },
   {
     name: 'картинка без текста даёт пустую строку',
     file: REL,
-    from: 'snippet: mediaPreview(m.attachments ?? [])',
+    from: 'snippet: filesPreview(m.attachments ?? [])',
     to: "snippet: ''",
     expect: 'R3',
   },

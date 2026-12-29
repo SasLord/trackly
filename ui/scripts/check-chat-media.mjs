@@ -20,6 +20,8 @@
 //   [K10] запуск одной записи ставит на паузу остальные, но не себя;
 //   [K11] «Скачать» не проводит файл через память окна: пишет приложение, а в браузере качает
 //         браузер по ссылке, если проба прошла.
+//   [K12] файл, удалённый из «Вложений» (deleted): плитка «Файл удалён» без кнопки и имени, в тексте и
+//         блоком, в том числе у стёртого с пустым типом; в просмотрщик он не попадает; чип правки (D-19).
 // Ограничение: воспроизведение и кодеки проверяются только вживую, в WebView2 и WKWebView.
 //
 // Usage: node scripts/check-chat-media.mjs [--selftest]
@@ -39,6 +41,7 @@ const BLOCK = `${P}attachments/src/AttachmentsBlock.svelte`;
 const LIMITS = `${P}chat/src/policies/attachmentLimits.ts`;
 const FEED = `${P}chat/src/render/MessageMedia.svelte`;
 const COMPOSER = `${P}chat/src/components/Composer.svelte`;
+const CHIPS = `${P}chat/src/editor/AttachmentChips.svelte`;
 const DELETED = `${P}chatmod/src/deletedView.ts`;
 const ICON = `${P}attachments/src/AttachmentTypeIcon.svelte`;
 const MB = 1024 * 1024;
@@ -58,7 +61,7 @@ function installMediaDom() {
 async function runCases(overrides) {
   installMediaDom();
   const ui = await installComponents({
-    real: [VIEWER, FEED, ICON].map((rel) => path.join(SRC, rel)),
+    real: [VIEWER, FEED, ICON, CHIPS].map((rel) => path.join(SRC, rel)),
     overrides,
   });
   const { checkAddFiles } = await import(pkgUrl('chat', 'policies/attachmentLimits.ts'));
@@ -309,6 +312,57 @@ async function runCases(overrides) {
   }
 
   {
+    const files = [
+      { id: 7, name: 'счёт.pdf', mime: 'application/pdf', size: MB, hasThumb: false },
+      { id: 8, name: 'фото.png', mime: 'image/png', size: MB, hasThumb: true, deleted: true },
+      { id: 9, name: 'голос.mp3', mime: 'audio/mpeg', size: MB, hasThumb: false, deleted: true },
+      { id: 10, name: '', mime: '', size: 0, hasThumb: false, deleted: true },
+    ];
+    const show = (ids, mode) =>
+      ui.open(path.join(SRC, FEED), {
+        attachments: files,
+        messageId: 1,
+        conversationId: 1,
+        ids,
+        mode,
+      });
+    const count = (view) => view.text().split('Файл удалён').length - 1;
+    const clean = (view) =>
+      !/фото|голос|недоступен/.test(view.text()) && tags('audio').length + tags('img').length === 0;
+    const blocks = await show([7, 8, 9, 10], 'blocks');
+    expect('K12', count(blocks) === 3 && clean(blocks), `блоками: «${blocks.text()}»`);
+    expect('K12', blocks.labels().length === 1, `кнопки: ${blocks.labels()}`);
+    if (blocks.labels().length === 1) {
+      await blocks.click(blocks.labels()[0]);
+      // В подписи просмотрщика «1 из N» удалённых быть не должно: сосед не открывается.
+      expect('K12', !blocks.labels().includes('›'), 'просмотрщик листает удалённые файлы');
+    }
+    await blocks.close();
+    const inline = await show([8], 'inline');
+    expect('K12', count(inline) === 1 && clean(inline), `в тексте: «${inline.text()}»`);
+    expect('K12', inline.labels().length === 0, 'удалённая картинка нажимается');
+    await inline.close();
+    const lost = await show([77], 'blocks');
+    expect('K12', lost.text() === 'Файл недоступен', `потерянный: «${lost.text()}»`);
+    await lost.close();
+
+    const chip = { key: 'msg-8', attachmentId: 8, state: 'ready', progress: 1, errorText: '' };
+    const chips = await ui.open(path.join(SRC, CHIPS), {
+      conversationId: 1,
+      onInsertImage() {},
+      source: {
+        chips: [{ ...chip, ...files[1] }],
+        onRemove() {},
+        onRetry() {},
+        canRetry: () => false,
+      },
+    });
+    expect('K12', chips.text() === 'Файл удалён', `чип правки: «${chips.text()}»`);
+    expect('K12', chips.labels().join() === 'Убрать файл', `кнопки чипа: ${chips.labels()}`);
+    await chips.close();
+  }
+
+  {
     const { downloadAttachment } = await import(pkgUrl('attachments', 'api.ts'));
     const run = async (saveById, status) => {
       const seen = [];
@@ -351,6 +405,27 @@ async function runCases(overrides) {
 }
 
 const MUTANTS = [
+  {
+    name: 'удалённый файл показан обычной плиткой (D-19)',
+    file: FEED,
+    from: 'const isRemoved = (a: ImMessageAttachment) => a.deleted === true;',
+    to: 'const isRemoved = (_a: ImMessageAttachment) => false;',
+    expect: 'K12',
+  },
+  {
+    name: 'просмотрщик листает удалённые файлы',
+    file: FEED,
+    from: '.filter((a) => a.deleted !== true)',
+    to: '',
+    expect: 'K12',
+  },
+  {
+    name: 'чип правки показывает имя удалённого файла',
+    file: CHIPS,
+    from: "{chip.deleted ? 'Файл удалён' : chip.name}</span",
+    to: '{chip.name}</span',
+    expect: 'K12',
+  },
   {
     name: 'видео меряется общим пределом',
     file: MEDIA,

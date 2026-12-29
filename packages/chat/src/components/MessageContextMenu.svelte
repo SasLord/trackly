@@ -20,6 +20,7 @@
     canPin,
     pinned,
     hasTable = false,
+    canForward = true,
     handlers,
     foreign = false,
     foreignDisabled = false,
@@ -34,6 +35,8 @@
     pinned: boolean;
     /** Меню открыто по таблице: есть пункт «Копировать таблицу». */
     hasTable?: boolean;
+    /** Есть ли пересылка у хоста: false убирает «Переслать». */
+    canForward?: boolean;
     handlers: Partial<Record<MessageMenuId, (m: ImMessage) => void>>;
     /** Чужая лента (Фаза 52): состав меню §5.5, облачка реакций нет. */
     foreign?: boolean;
@@ -59,6 +62,8 @@
       foreign,
       edited: message.editedAtUtc != null,
       hasTable,
+      canForward,
+      authorless: message.authorUserId === null,
     })
       .filter((i) => handlers[i.id] !== undefined)
       .map((i) => ({

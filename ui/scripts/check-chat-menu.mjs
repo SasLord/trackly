@@ -25,6 +25,13 @@
 //   [M6] «Копировать таблицу» (план 54-06): пункт только при hasTable, сразу после «Копировать
 //        текст» в своей и чужой ленте; MessageGroup запоминает таблицу щелчка и даёт обработчик в
 //        обоих наборах, MessageContextMenu не отключает его без связи (исходники компонентов);
+//   [Q1] таблица §6.1 чата заявки (фаза 56, план 24): открытая, закрытая, десктоп, расследование -
+//        9 действий; настоящие MessageGroup и MessageContextMenu смонтированы в подставной DOM;
+//   [Q2] сообщение без автора: «Пользователь удалён», пустая колонка аватарки, нет «Изменить» и
+//        «Удалить» ни при какой роли; в цитате то же (D-28);
+//   [Q3] «из заявки №N» один раз на группу (D-29);
+//   [Q4] подтверждение удаления: строка о файлах только при живых файлах (§6.4);
+//   [Q5] ReadOnlyBar: причина request_closed (§7.1);
 //   [B1] copyRich (исполняется с подменными navigator и document): два формата через
 //        clipboard.write и запасным путём через событие copy;
 //   [U1] слово «Создател» не встречается в UI-текстах пакета чата;
@@ -39,7 +46,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { gateMain, installHarness, PKGS, SRC, UI } from './_rune-harness.mjs';
+import { installComponents } from './_component-harness.mjs';
+import { gateMain, PKGS, pkgUrl, SRC, UI } from './_rune-harness.mjs';
 
 const TAG = '[check-chat-menu]';
 const POL = path.join(PKGS, 'chat/src/policies/conversationMenu.ts');
@@ -54,6 +62,11 @@ const GRP = '../../packages/chat/src/components/MessageGroup.svelte';
 const CPY = '../../packages/chat/src/render/copyText.ts';
 const TOAST = '../../packages/chat/src/toast.svelte.ts';
 const CTX = '../../packages/chat/src/components/MessageContextMenu.svelte';
+const FEED_POL = '../../packages/chat/src/policies/feed.ts';
+const FEED_CMP = '../../packages/chat/src/components/Feed.svelte';
+const QUOTE = '../../packages/chat/src/components/ReplyQuote.svelte';
+const DEL = '../../packages/chat/src/components/DeleteMessageModal.svelte';
+const ROBAR = '../../packages/chat/src/components/ReadOnlyBar.svelte';
 const CMENU = '../../packages/chat/src/components/ConversationMenu.svelte';
 const NEWCHAT = '../../packages/chat/src/components/NewChatModal.svelte';
 
@@ -269,8 +282,171 @@ async function toastCases(eq) {
   }
 }
 
+// §6.1: действие -> [открытая, закрытая, десктоп, расследование]. Своё изменённое сообщение,
+// читатель вправе закреплять. «Копировать таблицу» проверяет [M6].
+const REQUEST_MENU = {
+  react: [true, false, true, false],
+  reply: [true, false, true, false],
+  forward: [true, true, false, false],
+  copy: [true, true, true, true],
+  pin: [true, false, true, false],
+  info: [true, true, true, true],
+  history: [false, false, false, true],
+  edit: [true, false, true, false],
+  delete: [true, false, true, true],
+};
+const REQUEST_COLUMNS = {
+  открытая: {},
+  закрытая: { writable: false },
+  десктоп: { canForward: false },
+  расследование: {
+    writable: false,
+    foreign: true,
+    foreignHandlers: { info() {}, history() {}, delete() {} },
+  },
+};
+
+async function requestCases(ui, eq) {
+  const { setChatHost } = await import(pkgUrl('chat', 'host.ts'));
+  const { buildFeed } = await import(pkgUrl('chat', 'policies/feed.ts'));
+  // Фокус после закрытия меню возвращается на сообщение: подставной DOM этого метода не знает.
+  globalThis.document.contains = (n) => n.isConnected;
+  let admin = false;
+  setChatHost({ call: async () => null, userId: () => 1, now: () => 0, isAdmin: () => admin });
+  const doc = (text) => ({
+    v: 1,
+    doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] },
+  });
+  const message = (id, over = {}) => ({
+    id,
+    conversationId: 5,
+    seq: id,
+    rev: 0,
+    kind: 'text',
+    authorUserId: 1,
+    authorFullName: 'Иванов И.И.',
+    clientMsgId: null,
+    isOwn: true,
+    bodyJson: JSON.stringify(doc('текст')),
+    bodyText: 'текст',
+    createdAtUtc: 1_780_000_000 + id,
+    editedAtUtc: 1_780_000_100,
+    attachments: [],
+    reactions: [],
+    ...over,
+  });
+  const conv = { id: 5, kind: 'request', canPin: true, pinnedMessage: null, peerLastReadSeq: 0 };
+  const all = (n = globalThis.document.body) => [n, ...n.childNodes.flatMap(all)];
+  const byClass = (c) => all().filter((n) => n.classList?.contains(c));
+  const open = (messages, props = {}) => {
+    const groups = buildFeed(messages, { meId: 1, nowSec: 0, kind: 'request' }).filter(
+      (i) => i.type === 'group',
+    );
+    return Promise.all(
+      groups.map((group) => ui.open(path.join(SRC, GRP), { group, conv, ...props })),
+    );
+  };
+  // Правый щелчок по сообщению: пункты меню и облачко реакций настоящих компонентов.
+  const menu = async () => {
+    const el = all().find((n) => n.getAttribute?.('role') === 'article');
+    // Svelte ловит contextmenu на корне: событие поднимается по цепочке, как в браузере.
+    const chain = [];
+    for (let x = el; x; x = x.parentNode) chain.push(x);
+    chain.push(globalThis.document);
+    const event = {
+      type: 'contextmenu',
+      target: el,
+      clientX: 0,
+      clientY: 0,
+      cancelBubble: false,
+      composedPath: () => chain,
+      preventDefault() {},
+    };
+    for (const node of chain) {
+      Object.defineProperty(event, 'currentTarget', { configurable: true, value: node });
+      node.fire(event, false);
+    }
+    await ui.settle();
+    const items = ui.seen('LkMenu').flatMap((p) => p.items);
+    return {
+      ids: [...(ui.seen('ReactionPopover').length > 0 ? ['react'] : []), ...items.map((i) => i.id)],
+      select: async (id) => {
+        // Меню нет (мутант) - падает проверка подтверждения, а не весь прогон.
+        ui.seen('LkMenu')[0]?.onselect(id);
+        await ui.settle();
+      },
+    };
+  };
+
+  eq('Q1', 'действий в таблице', Object.keys(REQUEST_MENU).length, 9);
+  for (const [i, [name, props]] of Object.entries(REQUEST_COLUMNS).entries()) {
+    await open([message(1)], props);
+    const want = Object.keys(REQUEST_MENU).filter((id) => REQUEST_MENU[id][i]);
+    eq('Q1', name, (await menu()).ids, want);
+    await ui.closeAll();
+  }
+
+  // Q2. Признак «своё» намеренно выставлен: запрет держит отсутствие автора, а не isOwn.
+  const nobody = { authorUserId: null, authorFullName: null };
+  for (const role of ['сотрудник', 'администратор']) {
+    admin = role === 'администратор';
+    await open([message(1, nobody)]);
+    const { ids } = await menu();
+    eq('Q2', role, ids, ['react', 'reply', 'forward', 'copy', 'pin', 'info']);
+    eq('Q2', 'имя', byClass('author')[0]?.textContent, 'Пользователь удалён');
+    eq('Q2', 'имя вторичным цветом', byClass('nobody').length, 1);
+    eq('Q2', 'аватарки нет', [byClass('av').length, ui.seen('AvatarButton').length], [1, 0]);
+    await ui.closeAll();
+  }
+  admin = false;
+  await open([message(1)]);
+  eq('Q2', 'у автора аватарка есть', ui.seen('AvatarButton').length, 1);
+  await ui.closeAll();
+  const quoted = { id: 9, seq: 9, available: true, authorFullName: null, preview: 'начало' };
+  await open([message(1, { replyTo: quoted })]);
+  eq('Q2', 'цитата', byClass('who')[0]?.textContent, 'Пользователь удалён');
+  await ui.closeAll();
+
+  // Q3
+  await open([
+    message(1, { movedFromRequestId: 24 }),
+    message(2, { movedFromRequestId: 24 }),
+    message(3, { movedFromRequestId: 25 }),
+    message(4),
+  ]);
+  const labels = byClass('moved').map((n) => n.textContent.trim());
+  eq('Q3', 'подписи', labels, ['из заявки №24', 'из заявки №25']);
+  await ui.closeAll();
+
+  // Q4
+  const note = 'Файлы останутся во «Вложениях» заявки.';
+  const file = { id: 7, name: 'а.pdf', mime: 'application/pdf', size: 1, hasThumb: false };
+  for (const [name, attachments, deleteFilesNote, want] of [
+    ['с файлом', [file], note, true],
+    ['без файлов', [], note, false],
+    ['файл уже удалён', [{ ...file, deleted: true }], note, false],
+    ['раздел «Чат»', [file], undefined, false],
+  ]) {
+    const [view] = await open([message(1, { attachments })], { deleteFilesNote });
+    await (await menu()).select('delete');
+    eq('Q4', `${name}: подтверждение`, view.labels().includes('Удалить'), true);
+    eq('Q4', name, view.text().includes(note), want);
+    await ui.closeAll();
+  }
+
+  // Q5
+  const bar = await ui.open(path.join(SRC, ROBAR), { reason: 'request_closed' });
+  eq('Q5', 'текст', bar.text(), 'Заявка закрыта — переписка доступна только для чтения');
+  eq('Q5', 'иконка', ui.one('Icon').name, 'lock');
+  await ui.closeAll();
+  setChatHost(null);
+}
+
 async function runCases(overrides) {
-  installHarness({ stubs: {}, overrides });
+  const ui = await installComponents({
+    real: [GRP, CTX, QUOTE, DEL, ROBAR].map((rel) => path.join(SRC, rel)),
+    overrides,
+  });
   const m = await import(pathToFileURL(POL).href);
   const ma = await import(pathToFileURL(POL2).href);
   const mm = await import(pathToFileURL(POL3).href);
@@ -282,6 +458,8 @@ async function runCases(overrides) {
     if (JSON.stringify(got) !== JSON.stringify(want))
       bad.push(`[${code}] ${name}: ${JSON.stringify(got)} != ${JSON.stringify(want)}`);
   };
+  // Раньше copyRichCases: он подменяет document.
+  await requestCases(ui, eq);
   const tc = await import(pathToFileURL(POL4).href);
   tableCases(tc.tableClipboard, eq);
   for (const c of fx.items) {
@@ -402,6 +580,10 @@ async function runCases(overrides) {
   const cmenu = patched(CMENU, 'chat/src/components/ConversationMenu.svelte');
   if (!/getChatHost\(\)\.isAdmin\?\.\(\) === true,\s*chatEveryone\.eligible !== false,/.test(cmenu))
     bad.push('[M7] ConversationMenu не передаёт политике признак «входит во всех»');
+  // Q1: лента передаёт группе признак пересылки и строку о файлах.
+  const feedSrc = patched(FEED_CMP, 'chat/src/components/Feed.svelte');
+  if (!/<MessageGroup\b(?:(?!\/>)[\s\S])*?\{canForward\}\s*\{deleteFilesNote\}\s*\/>/.test(feedSrc))
+    bad.push('[Q1] Feed не передаёт группе canForward и deleteFilesNote');
   const newchat = patched(NEWCHAT, 'chat/src/components/NewChatModal.svelte');
   if (!/const showAllRow = \$derived\(\s*chatEveryone\.eligible !== false &&/.test(newchat))
     bad.push('[M7] NewChatModal показывает «Все сотрудники» системной записи');
@@ -706,8 +888,8 @@ const MUTANTS = [
   {
     name: 'в read-only доступны правка и ответ',
     file: REL3,
-    from: 'if (!ctx.readOnly && ctx.isOwn) {',
-    to: 'if (ctx.isOwn) {',
+    from: 'if (!ctx.readOnly && ctx.isOwn && ctx.authorless',
+    to: 'if (ctx.isOwn && ctx.authorless',
     expect: 'M2',
   },
   {
@@ -720,8 +902,8 @@ const MUTANTS = [
   {
     name: 'порядок: «Информация» перед «Копировать текст»',
     file: REL3,
-    from: "items.push({ id: 'forward', label: 'Переслать' });",
-    to: "items.push({ id: 'info', label: 'Информация', separatorBefore: true });\n  items.push({ id: 'forward', label: 'Переслать' });",
+    from: '  if (ctx.canForward !== false) items.push',
+    to: "  items.push({ id: 'info', label: 'Информация', separatorBefore: true });\n  if (ctx.canForward !== false) items.push",
     expect: 'M2',
   },
   {
@@ -748,6 +930,104 @@ const MUTANTS = [
 ];
 
 MUTANTS.push(
+  {
+    name: '«Переслать» при canForward=false (D-15)',
+    file: REL3,
+    from: 'if (ctx.canForward !== false) items.push',
+    to: 'items.push',
+    expect: 'Q1',
+  },
+  {
+    name: 'MessageGroup не передаёт canForward в меню',
+    file: GRP,
+    from: '    {canForward}\n',
+    to: '',
+    expect: 'Q1',
+  },
+  {
+    name: 'Feed не передаёт canForward группе',
+    file: FEED_CMP,
+    from: '            {canForward}\n',
+    to: '',
+    expect: 'Q1',
+  },
+  {
+    name: 'MessageContextMenu не передаёт canForward политике',
+    file: CTX,
+    from: '      canForward,\n      authorless',
+    to: '      authorless',
+    expect: 'Q1',
+  },
+  {
+    name: 'в закрытой заявке можно ответить (D-17)',
+    file: REL3,
+    from: 'if (!ctx.readOnly && canReply(',
+    to: 'if (canReply(',
+    expect: 'Q1',
+  },
+  {
+    name: 'правка и удаление сообщения без автора (D-28)',
+    file: REL3,
+    from: ' && ctx.authorless !== true) {',
+    to: ') {',
+    expect: 'Q2',
+  },
+  {
+    name: 'MessageContextMenu не сообщает, что автора нет',
+    file: CTX,
+    from: 'authorless: message.authorUserId === null,',
+    to: '',
+    expect: 'Q2',
+  },
+  {
+    name: 'аватарка у сообщения без автора',
+    file: GRP,
+    from: '!group.continued && group.authorUserId !== null}',
+    to: '!group.continued}',
+    expect: 'Q2',
+  },
+  {
+    name: 'цитата без автора с пустым именем',
+    file: QUOTE,
+    from: 'reply.authorFullName ?? DELETED_AUTHOR_TEXT',
+    to: "reply.authorFullName ?? ''",
+    expect: 'Q2',
+  },
+  {
+    name: 'метка «из заявки» у каждого сообщения группы',
+    file: GRP,
+    from: '{#if i === 0 && !group.continued && group.movedFromRequestId !== null}',
+    to: '{#if group.movedFromRequestId !== null}',
+    expect: 'Q3',
+  },
+  {
+    name: 'смена номера заявки группу не разрывает',
+    file: FEED_POL,
+    from: '      cur.movedFromRequestId === (m.movedFromRequestId ?? null) &&\n',
+    to: '',
+    expect: 'Q3',
+  },
+  {
+    name: 'строка о файлах без файлов',
+    file: GRP,
+    from: '.some((a) => a.deleted !== true)',
+    to: '.some((a) => a.deleted !== true) || true',
+    expect: 'Q4',
+  },
+  {
+    name: 'подтверждение удаления молчит о файлах',
+    file: DEL,
+    from: '{#if filesNote}',
+    to: '{#if false}',
+    expect: 'Q4',
+  },
+  {
+    name: 'полоса не знает причину request_closed',
+    file: ROBAR,
+    from: "reason === 'request_closed'",
+    to: "reason === 'request-closed'",
+    expect: 'Q5',
+  },
   {
     name: 'вышедшему предлагают роль Автора (G1)',
     file: REL2,

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { DELETED_AUTHOR_TEXT } from '../policies/author';
   import { jumpToMessage } from '../stores/messages.svelte';
   import type { ImReplyTo } from '../types';
 
@@ -20,6 +21,9 @@
     onJump?: (seq: number) => void;
   } = $props();
 
+  // Доступная цитата без имени: автора оригинала больше нет.
+  const author = $derived(reply.authorFullName ?? DELETED_AUTHOR_TEXT);
+
   function go(): void {
     if (foreign) onJump?.(reply.seq);
     else void jumpToMessage(conversationId, reply.seq);
@@ -30,12 +34,12 @@
   <div class="quote gone"><span class="snip">Сообщение удалено</span></div>
 {:else if reply.available && foreign && !onJump}
   <div class="quote gone">
-    <span class="who">{reply.authorFullName ?? ''}</span>
+    <span class="who" class:nobody={reply.authorFullName === null}>{author}</span>
     {#if reply.preview}<span class="snip">{reply.preview}</span>{/if}
   </div>
 {:else if reply.available}
   <button type="button" class="quote" title="Перейти к сообщению" onclick={go}>
-    <span class="who">{reply.authorFullName ?? ''}</span>
+    <span class="who" class:nobody={reply.authorFullName === null}>{author}</span>
     {#if reply.preview}<span class="snip">{reply.preview}</span>{/if}
   </button>
 {:else}
@@ -73,6 +77,10 @@
   .who {
     color: var(--lk-text);
     font-weight: 600;
+  }
+
+  .who.nobody {
+    color: var(--lk-text-2);
   }
 
   .snip {

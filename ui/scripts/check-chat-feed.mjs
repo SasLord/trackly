@@ -4,7 +4,7 @@
 // Поведение (стенд _rune-harness, настоящие packages/chat/src/policies/{feed,dates}.ts,
 // данные — fixtures/chat-feed/cases.json, имена вымышленные, время локальное):
 //   [F1] buildFeed: группы автора (пауза ≤ 5 минут, тот же день), разделители дня,
-//        системная строка по центру разрывает группу, подпись автора только в комнате у чужих;
+//        системная строка по центру и смена movedFromRequestId разрывают группу, подпись автора только в комнате у чужих;
 //   [N1] placeNewDivider: «Новые сообщения» перед первым непрочитанным ЧУЖИМ текстовым,
 //        группа режется надвое; firstUnreadSeq согласован;
 //   [N2] repositionNewDivider: возврат во вкладку переставляет разделитель, склеивая группы;
@@ -41,7 +41,7 @@ const sec = (a) =>
   Math.floor(new Date(a[0], a[1] - 1, a[2], a[3] ?? 0, a[4] ?? 0, a[5] ?? 0).getTime() / 1000);
 
 function toMsgs(fx, rows) {
-  return rows.map(([id, author, kind, t]) => ({
+  return rows.map(([id, author, kind, t, moved]) => ({
     id,
     conversationId: 1,
     seq: id,
@@ -54,6 +54,7 @@ function toMsgs(fx, rows) {
     bodyText: 'x',
     createdAtUtc: sec(t),
     authorFullName: author === 2 ? 'Петров П.П.' : null,
+    ...(moved === undefined ? {} : { movedFromRequestId: moved }),
   }));
 }
 
@@ -86,6 +87,13 @@ async function runCases(overrides) {
     const items = build(c);
     eq('F1', c.name, shape(items), c.want);
     eq('F2', `${c.name} (ключи)`, new Set(items.map((i) => i.key)).size, items.length);
+    if (c.moved)
+      eq(
+        'F1',
+        `${c.name} (из заявки)`,
+        items.filter((i) => i.type === 'group').map((g) => g.movedFromRequestId),
+        c.moved,
+      );
     if (c.showAuthor)
       eq(
         'F1',
@@ -363,6 +371,13 @@ const MUTANTS = [
     file: REL_D,
     from: 'return nextSec - prevSec <= 300;',
     to: 'return nextSec - prevSec <= 301;',
+    expect: 'F1',
+  },
+  {
+    name: 'перенесённое из другой заявки сливается с соседями (D-29)',
+    file: REL_F,
+    from: '      cur.movedFromRequestId === (m.movedFromRequestId ?? null) &&\n',
+    to: '',
     expect: 'F1',
   },
   {

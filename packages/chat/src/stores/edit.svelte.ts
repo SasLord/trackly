@@ -88,6 +88,7 @@ function chipFromAttachment(a: NonNullable<ImMessage['attachments']>[number]): D
     progress: 1,
     errorText: '',
     hasThumb: a.hasThumb,
+    deleted: a.deleted === true,
   };
 }
 

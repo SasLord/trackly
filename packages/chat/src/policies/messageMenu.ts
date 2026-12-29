@@ -47,6 +47,10 @@ export interface MessageMenuCtx {
   foreign?: boolean;
   /** Сообщение правилось (для «История правок» в чужой ленте). */
   edited?: boolean;
+  /** Есть ли у хоста пересылка; false убирает «Переслать» (Фаза 56, D-15). По умолчанию есть. */
+  canForward?: boolean;
+  /** Автора больше нет: такое сообщение не правит и не удаляет никто (Фаза 56, D-28). */
+  authorless?: boolean;
 }
 
 /**
@@ -89,7 +93,7 @@ export function messageMenuItems(ctx: MessageMenuCtx): MessageMenuItem[] {
   if (!ctx.readOnly && canReply({ kind: ctx.kind, pending: ctx.pending, deleted: ctx.deleted })) {
     items.push({ id: 'reply', label: 'Ответить' });
   }
-  items.push({ id: 'forward', label: 'Переслать' });
+  if (ctx.canForward !== false) items.push({ id: 'forward', label: 'Переслать' });
   if (ctx.hasText) items.push({ id: 'copy', label: 'Копировать текст' });
   if (ctx.hasTable) items.push({ id: 'copyTable', label: 'Копировать таблицу' });
   if (!ctx.readOnly && ctx.canPin) {
@@ -98,7 +102,7 @@ export function messageMenuItems(ctx: MessageMenuCtx): MessageMenuItem[] {
     );
   }
   items.push({ id: 'info', label: 'Информация', separatorBefore: true });
-  if (!ctx.readOnly && ctx.isOwn) {
+  if (!ctx.readOnly && ctx.isOwn && ctx.authorless !== true) {
     if (
       isEditable({
         id: 0,

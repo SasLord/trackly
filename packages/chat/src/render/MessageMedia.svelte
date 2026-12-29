@@ -14,6 +14,8 @@
   // `inline` — картинка внутри текста (<= 360x240); `blocks` — блоки в конце: картинки сеткой
   // превью, аудио проигрывателем на месте (55.4 D-05), прочие файлы плитками 280x56. До нажатия
   // ничего не скачивается: видео открывается просмотрщиком, у аудио preload="none".
+  // Файл, удалённый из «Вложений» заявки (`deleted`), - плитка «Файл удалён»: у стёртого имя и тип
+  // пустые, поэтому признак проверяется раньше вида файла.
   let {
     attachments,
     messageId,
@@ -31,36 +33,47 @@
   const entries = $derived(
     ids.map((id) => ({ id, item: attachments.find((a) => a.id === id) ?? null })),
   );
+  const isRemoved = (a: ImMessageAttachment) => a.deleted === true;
   const isImg = (a: ImMessageAttachment) => a.mime.toLowerCase().startsWith('image/');
 
   // Просмотрщик листает все вложения сообщения.
   const items = $derived<AttachmentDto[]>(
-    attachments.map((a) => ({
-      id: a.id,
-      originalName: a.name,
-      mime: a.mime,
-      sizeBytes: a.size,
-      hasThumbnail: a.hasThumb,
-      viewable: true,
-      missing: false,
-      uploadedByName: null,
-      uploadedById: null,
-      createdAtUtc: 0,
-      deletedByName: null,
-      deletedById: null,
-      deletedAtUtc: null,
-      fromMessage: true,
-    })),
+    attachments
+      .filter((a) => a.deleted !== true)
+      .map((a) => ({
+        id: a.id,
+        originalName: a.name,
+        mime: a.mime,
+        sizeBytes: a.size,
+        hasThumbnail: a.hasThumb,
+        viewable: true,
+        missing: false,
+        uploadedByName: null,
+        uploadedById: null,
+        createdAtUtc: 0,
+        deletedByName: null,
+        deletedById: null,
+        deletedAtUtc: null,
+        fromMessage: true,
+      })),
   );
 
   let viewerId = $state<number | null>(null);
   let failed = $state<Record<number, boolean>>({});
-  const imgs = $derived(entries.filter((e) => e.item !== null && isImg(e.item)));
+  const imgs = $derived(
+    entries.filter((e) => e.item !== null && !isRemoved(e.item) && isImg(e.item)),
+  );
   const audios = $derived(
-    entries.filter((e) => e.item !== null && mediaKind(e.item.mime) === 'audio'),
+    entries.filter(
+      (e) => e.item !== null && !isRemoved(e.item) && mediaKind(e.item.mime) === 'audio',
+    ),
   );
   const files = $derived(
-    entries.filter((e) => e.item !== null && !isImg(e.item) && mediaKind(e.item.mime) !== 'audio'),
+    entries.filter(
+      (e) =>
+        e.item !== null &&
+        (isRemoved(e.item) || (!isImg(e.item) && mediaKind(e.item.mime) !== 'audio')),
+    ),
   );
   // Почему запись не играет; «Повторить» есть везде, кроме незнакомого кодека.
   let mute = $state<Record<number, { text: string; retry: boolean }>>({});
@@ -110,9 +123,14 @@
   <span class="gone">Файл недоступен</span>
 {/snippet}
 
+{#snippet removed()}
+  <span class="removed">Файл удалён</span>
+{/snippet}
+
 {#if mode === 'inline'}
   {#each entries as e (e.id)}
     {#if e.item === null}{@render gone()}
+    {:else if isRemoved(e.item)}{@render removed()}
     {:else if isImg(e.item)}{@render thumb(e.item)}
     {:else}<span class="gone">{e.item.name}</span>{/if}
   {/each}
@@ -154,19 +172,24 @@
     <div class="grid">
       {#each files as e (e.id)}
         {@const a = e.item as ImMessageAttachment}
-        <button
-          type="button"
-          class="tile"
-          title={a.name}
-          aria-label={mediaKind(a.mime) === 'video' ? `Смотреть «${a.name}»` : undefined}
-          onclick={() => (viewerId = a.id)}
-        >
-          <span class="ico"><AttachmentTypeIcon kind={iconKindForMime(a.mime, a.name)} /></span>
-          <span class="txt">
-            <span class="nm">{a.name}</span>
-            <span class="sub">{ext(a.name)}{ext(a.name) ? ' · ' : ''}{formatFileSize(a.size)}</span>
-          </span>
-        </button>
+        {#if isRemoved(a)}{@render removed()}
+        {:else}
+          <button
+            type="button"
+            class="tile"
+            title={a.name}
+            aria-label={mediaKind(a.mime) === 'video' ? `Смотреть «${a.name}»` : undefined}
+            onclick={() => (viewerId = a.id)}
+          >
+            <span class="ico"><AttachmentTypeIcon kind={iconKindForMime(a.mime, a.name)} /></span>
+            <span class="txt">
+              <span class="nm">{a.name}</span>
+              <span class="sub"
+                >{ext(a.name)}{ext(a.name) ? ' · ' : ''}{formatFileSize(a.size)}</span
+              >
+            </span>
+          </button>
+        {/if}
       {/each}
       {#each lost as e (e.id)}{@render gone()}{/each}
     </div>
@@ -307,6 +330,18 @@
   .sub {
     color: var(--lk-text-3);
     font-size: 12px;
+  }
+
+  .removed {
+    display: inline-flex;
+    align-items: center;
+    padding: 8px 12px;
+    border-radius: var(--lk-radius-md);
+    background: var(--lk-sunken);
+    color: var(--lk-text-2);
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 16px;
   }
 
   .gone {

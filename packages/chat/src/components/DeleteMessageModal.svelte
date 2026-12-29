@@ -10,11 +10,14 @@
     open,
     conversationId,
     messageId,
+    filesNote = null,
     onClose,
   }: {
     open: boolean;
     conversationId: number;
     messageId: number;
+    /** Что станет с файлами сообщения; null - строки нет. */
+    filesNote?: string | null;
     onClose: () => void;
   } = $props();
 
@@ -35,6 +38,7 @@
   <p class="text">
     Сообщение исчезнет у всех участников. Вместо него останется пометка «Сообщение удалено».
   </p>
+  {#if filesNote}<p class="text note">{filesNote}</p>{/if}
   {#snippet footer()}
     <LkButton variant="secondary" onclick={onClose}>Отмена</LkButton>
     <LkButton variant="danger" loading={busy} onclick={submit}>Удалить</LkButton>
@@ -45,5 +49,9 @@
   .text {
     margin: 0;
     color: var(--lk-text);
+  }
+
+  .note {
+    margin-top: var(--lk-space-2);
   }
 </style>

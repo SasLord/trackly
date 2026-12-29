@@ -1,5 +1,6 @@
 // Ответ на сообщение (RTE-06, D-19): кому можно отвечать и как подписывать цитату в строке ответа.
 // Чистые функции: сервер всё равно проверяет принадлежность оригинала беседе и окно читателя.
+import { authorLabel } from './author';
 import { mediaPreview, previewText } from './preview';
 import type { ImMessage, ImReplyTo } from '../types';
 
@@ -20,8 +21,9 @@ export interface ReplySource extends ReplyCandidate {
   seq: number;
   bodyJson: string;
   bodyText: string;
+  authorUserId?: number | null;
   authorFullName?: string | null;
-  attachments?: { mime: string; name: string }[];
+  attachments?: { mime: string; name: string; deleted?: boolean }[];
 }
 
 /** Можно ли ответить на сообщение: только на отправленное пользовательское. */
@@ -39,12 +41,18 @@ export interface ReplyTarget {
   snippet: string;
 }
 
+/** Превью по вложениям; удалённые из «Вложений» не называются (зеркало Rust `message_preview`). */
+function filesPreview(items: { mime: string; name: string; deleted?: boolean }[]): string {
+  const live = items.filter((a) => a.deleted !== true);
+  return items.length > 0 && live.length === 0 ? 'Файл удалён' : mediaPreview(live);
+}
+
 /** Автор и начало текста; без текста — «Изображение» или «Файл: имя» (D-06). */
 export function replyLabel(m: ReplySource): { author: string; snippet: string } {
-  const author = m.authorFullName ?? '';
+  const author = authorLabel(m);
   const flat = previewText(m.bodyJson, m.bodyText).replace(/\s+/g, ' ').trim();
   if (flat === '') {
-    return { author, snippet: mediaPreview(m.attachments ?? []) };
+    return { author, snippet: filesPreview(m.attachments ?? []) };
   }
   return { author, snippet: [...flat].slice(0, REPLY_SNIPPET_MAX).join('') };
 }
@@ -63,7 +71,7 @@ function quotePreview(m: ImMessage): string {
     const chars = [...line];
     return chars.length > QUOTE_LINE_MAX ? `${chars.slice(0, QUOTE_LINE_MAX).join('')}…` : line;
   }
-  return mediaPreview(m.attachments ?? []);
+  return filesPreview(m.attachments ?? []);
 }
 
 /**

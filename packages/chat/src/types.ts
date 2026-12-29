@@ -343,4 +343,6 @@ export interface DraftFileChip {
   progress: number;
   errorText: string;
   hasThumb: boolean;
+  /** Файл сообщения уже удалён из «Вложений» заявки: чип правки «Файл удалён». */
+  deleted?: boolean;
 }

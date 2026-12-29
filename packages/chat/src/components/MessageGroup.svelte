@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from '@trackly/link-design/Icon.svelte';
+  import { authorLabel } from '../policies/author';
   import { fullDateTitle, timeHHmm } from '../policies/dates';
   import { liveMessage } from '../policies/messageMenu';
   import { canPinIn, isPinned } from '../policies/pinPolicy';
@@ -41,6 +42,8 @@
     foreign = false,
     foreignHandlers = {},
     foreignDisabled = false,
+    canForward = true,
+    deleteFilesNote = null,
   }: {
     group: FeedGroup;
     conv: TickConv & {
@@ -58,6 +61,10 @@
     foreignHandlers?: ForeignHandlers;
     /** Чужая лента без связи: пункты меню, кроме «Копировать текст», неактивны. */
     foreignDisabled?: boolean;
+    /** Есть ли пересылка у хоста: false убирает «Переслать» (Фаза 56, D-15). */
+    canForward?: boolean;
+    /** Что станет с файлами: строка подтверждения удаления, если у сообщения они есть. */
+    deleteFilesNote?: string | null;
   } = $props();
 
   // Закреплять вправе участник диалога, Автор комнаты и администратор (D-16), в заявке — по сводке;
@@ -242,7 +249,7 @@
     void react(m.conversationId, m.id, emoji, present);
   }
 
-  const name = $derived(group.authorFullName ?? '');
+  const name = $derived(authorLabel(group));
   // Документ сообщения; при ошибке разбора или чужом формате — прежний обычный текст.
   function parsedDoc(m: ImMessage): Record<string, unknown> | null {
     try {
@@ -372,7 +379,7 @@
         >
       {/if}
       <span class="av">
-        {#if i === 0 && !group.continued}
+        {#if i === 0 && !group.continued && group.authorUserId !== null}
           <AvatarButton
             kind="person"
             {name}
@@ -385,7 +392,12 @@
       </span>
       <div class="main">
         {#if i === 0 && !group.continued && group.showAuthor}
-          <div class="author">{name}</div>
+          <div class="author" class:nobody={group.authorUserId === null}>{name}</div>
+        {/if}
+        {#if i === 0 && !group.continued && group.movedFromRequestId !== null}
+          <div class="moved">
+            <Icon name="merge" size={12} />из заявки №{group.movedFromRequestId}
+          </div>
         {/if}
         {#if m.deleted}
           {#if foreign}
@@ -436,6 +448,7 @@
     {canPin}
     pinned={isPinned(conv, menuMsg.id)}
     hasTable={menuTable !== null}
+    {canForward}
     handlers={menuHandlers}
     {foreign}
     {foreignDisabled}
@@ -463,6 +476,9 @@
     open={true}
     conversationId={deleting.conversationId}
     messageId={deleting.id}
+    filesNote={(deleting.attachments ?? []).some((a) => a.deleted !== true)
+      ? deleteFilesNote
+      : null}
     onClose={() => (deleting = null)}
   />
 {/if}
@@ -621,6 +637,21 @@
     color: var(--lk-text);
     font-size: 14px;
     font-weight: 600;
+  }
+
+  .author.nobody {
+    color: var(--lk-text-2);
+  }
+
+  /* «из заявки №N» (D-29): не ссылка. */
+  .moved {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--lk-text-2);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 16px;
   }
 
   .fwd {

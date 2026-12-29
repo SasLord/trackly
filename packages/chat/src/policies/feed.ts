@@ -29,6 +29,8 @@ export interface FeedGroup {
   messages: ImMessage[];
   /** Вторая половина группы, разрезанной разделителем «Новые сообщения». */
   continued: boolean;
+  /** Заявка, из которой сообщения группы пришли при объединении: «из заявки №N» (D-29). */
+  movedFromRequestId: number | null;
 }
 export interface FeedSystem {
   type: 'system';
@@ -71,6 +73,7 @@ function newGroup(m: ImMessage, continued: boolean): FeedGroup {
     showAuthor: true,
     messages: [m],
     continued,
+    movedFromRequestId: m.movedFromRequestId ?? null,
   };
 }
 
@@ -98,6 +101,7 @@ export function buildFeed(messages: ImMessage[], _opts: FeedOpts): FeedItem[] {
       prev !== null &&
       cur.authorUserId === m.authorUserId &&
       cur.isOwn === m.isOwn &&
+      cur.movedFromRequestId === (m.movedFromRequestId ?? null) &&
       sameGroup(prev.createdAtUtc, m.createdAtUtc)
     ) {
       cur.messages.push(m);
