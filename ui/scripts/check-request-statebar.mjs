@@ -41,10 +41,15 @@ function codesIn(src, transitionCodes) {
   const bad = [];
   const add = (c) => codes.add(c.replace(/^custom:/, ''));
   for (const m of src.matchAll(/entity_type:\s*"request"\s*,/g)) {
-    const expr = /^[^}]*?\baction:\s*([^,]+),/.exec(src.slice(m.index))?.[1].trim();
+    const field = /^[^}]*?\baction\s*(?::\s*([^,]+))?,/.exec(src.slice(m.index));
+    const expr = field && (field[1]?.trim() ?? 'action');
     const lit = expr && /^"([^"]+)"$/.exec(expr);
     if (lit) add(lit[1]);
     else if (expr === 'op.audit_action()') transitionCodes.forEach(add);
+    // Код пришёл переменной `action`: годятся все коды этого файла, без них запись не прочитана.
+    // Строка на `_` - префикс для разбора, а не код.
+    else if (expr === 'action' && /"custom:[a-z_]*[a-z]"/.test(src))
+      for (const c of src.matchAll(/"custom:([a-z_]*[a-z])"/g)) add(c[1]);
     else bad.push(`не прочитан код аудита: ${expr ?? src.slice(m.index, m.index + 80)}`);
   }
   // Вторая запись той же операции: `entry.action = "…"`.
@@ -403,6 +408,10 @@ async function runCases(overrides) {
   );
   eq('C1', 'поиск кодов', [...probe.codes], ['new_code', 'next_code', 'sql_code']);
   eq('C1', 'непрочитанный код', probe.bad.length, 1);
+  const short = 'AuditEntry { entity_type: "request", entity_id: 1, action, user_id, }\n';
+  const named = codesIn(`let action = "custom:short_code";\n${short}`, []);
+  eq('C1', 'код переменной', [[...named.codes], named.bad.length], [['short_code'], 0]);
+  eq('C1', 'код переменной неизвестно откуда', codesIn(short, []).bad.length, 1);
   const server = serverCodes();
   bad.push(...server.bad.map((x) => `[C1] ${x}`));
   if (server.codes.size < 20) bad.push(`[C1] найдено кодов: ${server.codes.size}, ожидалось от 20`);
