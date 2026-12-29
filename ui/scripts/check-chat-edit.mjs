@@ -33,6 +33,7 @@
 //        добавленный при правке, и уже удалённый файл его не дают; подсказку Composer берёт из пропа;
 //   [E18] отказ на упоминание потерявшего доступ получает свой текст, прочие отказы - прежний;
 //        текст, по которому отказ узнаётся, сверен с im_service.rs;
+//   [E19] уходя, Composer не читает проп: беседы у владельца может уже не быть (доступ сняли);
 //   [E16] пределы размера читаются заново в каждой правке, но один раз за правку (ревью 55.4, IN-05).
 // Ограничение: настоящая сеть, редактор и фокус — только в приложении (UNVERIFIED до UAT).
 //
@@ -580,6 +581,13 @@ async function runCases(overrides) {
     'MessageContextMenu не передаёт messageMenuItems признак пересланной копии',
   );
 
+  expect(
+    'E19',
+    comp.includes('if (isEditing(ownConversation)) cancelEdit();') &&
+      comp.includes('typingStop(ownConversation);\n      stop();'),
+    'Composer при уходе читает проп conversationId',
+  );
+
   // E12 (ревью 50, C-WR-02): длина, «Слишком длинное» и счётчик в режиме правки считаются по
   // телу правки, а не по черновику беседы (до первого нажатия liveLen = null). Исходник.
   expect(
@@ -657,6 +665,13 @@ const MUTANTS = [
     from: 'return chatEdit.sourceFileIds.some((id) => !chatEdit',
     to: 'return chatEdit.sourceFileIds.some((id) => chatEdit.messageId === id && !chatEdit',
     expect: 'E17',
+  },
+  {
+    name: 'Composer при уходе читает проп',
+    file: COMP,
+    from: 'if (isEditing(ownConversation)) cancelEdit();',
+    to: 'if (isEditing(conversationId)) cancelEdit();',
+    expect: 'E19',
   },
   {
     name: 'признак убранного файла переживает отмену (DSN-11)',

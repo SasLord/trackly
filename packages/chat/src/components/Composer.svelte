@@ -366,7 +366,7 @@
     return () => {
       window.removeEventListener('resize', measure);
       // Беседа закрывается: незавершённая правка отменяется, загруженные для неё файлы удаляются.
-      if (isEditing(conversationId)) cancelEdit();
+      if (isEditing(ownConversation)) cancelEdit();
       // Уход из беседы гасит набор и открытую панель (D-16).
       typingStop(ownConversation);
       stop();
