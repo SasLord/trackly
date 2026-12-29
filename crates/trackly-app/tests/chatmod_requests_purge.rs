@@ -8,6 +8,8 @@ use rusqlite::params;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
+use trackly_app::dto::printer::WsEvent;
+use trackly_app::dto::repair::{RepairCreateDto, RepairMergeDto, RepairMoveChoiceDto};
 use trackly_app::services::attachment_service::ParentRef;
 use trackly_core::auth::Role;
 use trackly_core::domain::attachments::ParentKind;
@@ -15,12 +17,16 @@ use trackly_infra::error_conversions::map_rusqlite;
 
 mod attachments_support;
 mod chat_support;
+mod entities_support;
 mod im_support;
+mod repair_support;
 mod request_chat_support;
 use chat_support::{audit, ident, message, upload};
+use entities_support::fixture::{admin, collect_events, drain, seed_device, seed_place};
 use im_support::http::{app, post};
 use im_support::seed_room;
-use request_chat_support::{delete, migrate_seeded, set_status, world, Person, World};
+use repair_support::manager;
+use request_chat_support::{delete, migrate_seeded, set_status, unmigrate, world, Person, World};
 
 /// Слово, которого больше нигде в базе нет.
 const MARK: &str = "ъщэюжъ";
@@ -95,14 +101,23 @@ fn places(w: &World, needle: &str) -> Vec<String> {
 
 /// Файл старого сообщения: до Фазы 56 он лежал у заявки со ссылкой на сообщение.
 async fn legacy_file(w: &World, legacy: i64, n: u32) -> i64 {
+    legacy_file_of(w, w.request, legacy, n).await
+}
+
+/// Файл, приложенный к самой заявке; у одного `n` всегда одно содержимое.
+async fn plain_file(w: &World, request: i64, n: u32) -> i64 {
     let parent = ParentRef {
         kind: ParentKind::Request,
-        id: w.request,
+        id: request,
     };
     let who = ident(w.author.id, Role::Employee);
     let png = attachments_support::png_sized(8 + n, 9);
     let up = upload(&w.ctx, &who, parent, &format!("фото{n}.png"), &png).await;
-    let id = up.expect("загрузка").attachment.expect("принят").id;
+    up.expect("загрузка").attachment.expect("принят").id
+}
+
+async fn legacy_file_of(w: &World, request: i64, legacy: i64, n: u32) -> i64 {
+    let id = plain_file(w, request, n).await;
     let sql = "UPDATE attachments SET message_id = ?2 WHERE id = ?1";
     exec(w, sql, vec![id, legacy]).await;
     id
@@ -443,4 +458,154 @@ async fn old_file_events_stay_hidden_after_purge() {
         assert_eq!(get::<String>(&w, sql, id), kept);
     }
     w.ctx.shutdown.cancel();
+}
+
+// ---- Объединение до переноса ----
+
+/// Заявка на ремонт в работе, как её заводит сервис.
+async fn repair_in_work(w: &World, device_id: Option<i64>) -> i64 {
+    let dto = RepairCreateDto {
+        device_id,
+        description: "Не включается".into(),
+    };
+    let r = w.ctx.repairs.create(dto, &manager(w.author.id)).await;
+    let r = r.expect("создание").request;
+    let stay = RepairMoveChoiceDto::Stay;
+    let accepted = w.ctx.repairs.accept(r.id, r.version, stay, &admin()).await;
+    accepted.expect("принятие");
+    r.id
+}
+
+/// Объединяет заявку с той, что открыта на устройстве.
+async fn merge_into(w: &World, request_id: i64, device_id: i64) {
+    let dto = RepairMergeDto {
+        request_id,
+        version: get(w, "SELECT version FROM requests WHERE id = ?1", request_id),
+        device_id,
+    };
+    let merged = w.ctx.repairs.merge_into_open(dto, &admin()).await;
+    merged.expect("объединение");
+}
+
+/// Строки вложений с этим содержимым: (id, вид родителя, родитель).
+fn rows_with(w: &World, hash: &str) -> Vec<(i64, String, i64)> {
+    let conn = w.ctx.readers.acquire();
+    let mut st = conn
+        .prepare("SELECT id, parent_kind, parent_id FROM attachments WHERE content_hash = ?1 ORDER BY id")
+        .unwrap();
+    let rows = st
+        .query_map([hash], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap();
+    rows.collect::<Result<_, _>>().unwrap()
+}
+
+/// BE-WR-01: заявку A до переноса объединили с B, а B - с C. Каждое объединение копировало файл
+/// сообщения новой строкой, прежняя оставалась у поглощённой заявки.
+struct MergedTwice {
+    w: World,
+    requests: [i64; 3],
+    conv: i64,
+    mid: i64,
+    /// Исходный файл сообщения.
+    file: i64,
+    /// Тот же файл, приложенный к A отдельно.
+    own: Option<i64>,
+    hash: String,
+}
+
+async fn merged_twice(with_own: bool) -> MergedTwice {
+    let w = world().await;
+    unmigrate(&w.ctx).await;
+    let room = seed_place(&w.ctx, "Кабинет 12").await;
+    let d1 = seed_device(&w.ctx, 1, "ПК-1", "INV-1", Some(room), None).await;
+    let d2 = seed_device(&w.ctx, 1, "ПК-2", "INV-2", Some(room), None).await;
+    let a = repair_in_work(&w, None).await;
+    let b = repair_in_work(&w, Some(d1)).await;
+    let c = repair_in_work(&w, Some(d2)).await;
+    let old = message(&w.ctx, a, Some(w.author.id), "снимок", 100, None).await;
+    let file = legacy_file_of(&w, a, old, 1).await;
+    let own = if with_own {
+        Some(plain_file(&w, a, 1).await)
+    } else {
+        None
+    };
+    let hash = hash_of(&w, file);
+    merge_into(&w, a, d1).await;
+    // Объединить можно только заявку без устройства.
+    let sql = "UPDATE requests SET printer_device_id = NULL WHERE id = ?1";
+    exec(&w, sql, vec![b]).await;
+    merge_into(&w, b, d2).await;
+    migrate(&w).await;
+
+    let mid = moved(&w, old)[0];
+    let sql = "SELECT conversation_id FROM im_messages WHERE id = ?1";
+    let conv: i64 = get(&w, sql, mid);
+    let sql = "SELECT request_id FROM im_conversations WHERE id = ?1";
+    assert_eq!(get::<i64>(&w, sql, conv), c, "сообщение у последней заявки");
+    let copies = if with_own { 6 } else { 3 };
+    assert_eq!(rows_with(&w, &hash).len(), copies, "по строке у A, B и C");
+    MergedTwice {
+        w,
+        requests: [a, b, c],
+        conv,
+        mid,
+        file,
+        own,
+        hash,
+    }
+}
+
+async fn purge_as_author_and_admin(m: &MergedTwice) {
+    let (st, r) = delete(&m.w.ctx, &m.w.author.ck, m.conv, m.mid).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let target = json!({ "conversationId": m.conv, "messageId": m.mid });
+    ok(&m.w, "chatmod_message_purge", &m.w.admin, target).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn purge_takes_the_file_left_at_requests_merged_before_migration() {
+    let m = merged_twice(false).await;
+    assert_eq!(link(&m.w, m.file).await, StatusCode::OK, "файл открыт у A");
+    let mut rx = m.w.ctx.ws_broadcast.subscribe();
+    drain(&mut rx);
+
+    purge_as_author_and_admin(&m).await;
+
+    assert_eq!(rows_with(&m.w, &m.hash), vec![]);
+    assert_eq!(link(&m.w, m.file).await, StatusCode::NOT_FOUND);
+    assert!(!blob(&m.w, &m.hash), "файл остался на диске");
+    // Открытые «Вложения» всех трёх заявок перечитают список.
+    let mut told: Vec<i64> = collect_events(&mut rx)
+        .into_iter()
+        .filter_map(|e| match e {
+            WsEvent::AttachmentsChanged { parent_id, .. } => Some(parent_id),
+            _ => None,
+        })
+        .collect();
+    told.sort_unstable();
+    assert_eq!(told, m.requests);
+    m.w.ctx.shutdown.cancel();
+}
+
+/// Тот же файл человек приложил к заявке A отдельно: совпадение содержимого - не связь.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn purge_keeps_the_same_file_attached_separately() {
+    let m = merged_twice(true).await;
+    let own = m.own.expect("отдельный файл");
+
+    purge_as_author_and_admin(&m).await;
+
+    let left = rows_with(&m.w, &m.hash);
+    let parents: Vec<(&str, i64)> = left.iter().map(|r| (r.1.as_str(), r.2)).collect();
+    assert_eq!(parents, m.requests.map(|id| ("request", id)));
+    assert_eq!(
+        left[0].0, own,
+        "у A остался отдельный файл, а не файл сообщения"
+    );
+    assert_eq!(link(&m.w, m.file).await, StatusCode::NOT_FOUND);
+    for (id, _, _) in &left {
+        assert_eq!(link(&m.w, *id).await, StatusCode::OK);
+    }
+    assert!(blob(&m.w, &m.hash), "содержимое отдельного файла стёрто");
+    m.w.ctx.shutdown.cancel();
 }

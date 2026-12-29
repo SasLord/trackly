@@ -2187,8 +2187,44 @@ pub struct PurgeOutcome {
     pub hashes_to_remove: Vec<String>,
     /// У сообщения были файлы (в том числе убранные правкой).
     pub had_files: bool,
+    /// Заявки, у которых стёрта исходная строка файла: их «Вложения» тоже изменились.
+    pub sources: Vec<RequestAudience>,
     /// Сигнал членам беседы: исчезновение доходит дельтой по `rev`.
     pub effect: ImEffect,
+}
+
+/// Исходные строки файла сообщения у заявок, объединённых до Фазы 56: `(id, заявка)`.
+///
+/// Тогда объединение копировало файл новой строкой, а прежняя оставалась у поглощённой заявки.
+/// Связь доказывает только журнал: запись о копии хранит `source_attachment_id`. Совпадения
+/// содержимого мало: тот же файл человек мог приложить отдельно. Объединений могло быть
+/// несколько, поэтому связь проходится до конца, даже если промежуточной строки уже нет.
+fn merge_sources_on(
+    conn: &Connection,
+    attachment_id: i64,
+    hash: &str,
+) -> Result<Vec<(i64, i64)>, AppError> {
+    let mut st = conn
+        .prepare_cached(
+            "WITH RECURSIVE copied(id, source) AS MATERIALIZED ( \
+               SELECT json_extract(payload_json, '$.attachment_id'), \
+                      json_extract(payload_json, '$.source_attachment_id') \
+                 FROM audit_log \
+                WHERE entity_type = 'request' AND action = 'custom:attachment_added' \
+                  AND CASE WHEN json_valid(payload_json) \
+                           THEN json_extract(payload_json, '$.source_attachment_id') END \
+                      IS NOT NULL), \
+             chain(id) AS ( \
+               SELECT source FROM copied WHERE id = ?1 \
+               UNION SELECT c.source FROM copied c JOIN chain ON c.id = chain.id) \
+             SELECT a.id, a.parent_id FROM attachments a JOIN chain ON chain.id = a.id \
+              WHERE a.parent_kind = 'request' AND a.content_hash = ?2 ORDER BY a.id",
+        )
+        .map_err(map_rusqlite)?;
+    let rows = st
+        .query_map(params![attachment_id, hash], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(map_rusqlite)?;
+    rows.collect::<Result<_, _>>().map_err(map_rusqlite)
 }
 
 /// ADM-03, D-10, D-11, D-13: стирание уже удалённого сообщения навсегда.
@@ -2197,7 +2233,8 @@ pub struct PurgeOutcome {
 /// id, пересылка и ответ), чтобы исчезновение дошло до клиентов дельтой. Снимок ревизии
 /// здесь НЕ делается: он сохранил бы текст. Версии сообщения, поисковая запись и все
 /// строки вложений (живые и убранные правкой) удаляются безвозвратно; копии пересылки
-/// живут своими строками, поэтому файл подлежит удалению только при нуле ссылок.
+/// живут своими строками, поэтому файл подлежит удалению только при нуле ссылок. Вместе с
+/// файлом уходят его исходные строки у заявок, объединённых до переноса ([`merge_sources_on`]).
 ///
 /// У перенесённого сообщения заявки текст стирается и в исходной строке `chat_messages`
 /// (Фаза 56, D-31): это единственная запись в старые таблицы после переноса. Если старое
@@ -2267,8 +2304,13 @@ pub fn purge_message_on(
         params![mid],
     )
     .map_err(map_rusqlite)?;
-    for (id, _) in &files {
+    let mut source_requests = std::collections::BTreeSet::new();
+    for (id, hash) in &files {
         SqliteAuditLogRepository.mark_message_file_on(conn, *id, mid)?;
+        for (source, request_id) in merge_sources_on(conn, *id, hash)? {
+            SqliteAttachmentRepository.delete_row_on(conn, source)?;
+            source_requests.insert(request_id);
+        }
     }
     conn.execute(
         "DELETE FROM attachments WHERE parent_kind = 'im_message' AND parent_id = ?1",
@@ -2284,9 +2326,20 @@ pub fn purge_message_on(
             hashes_to_remove.push(h);
         }
     }
+    let mut sources = Vec::new();
+    for request_id in source_requests {
+        if let Some(p) = request_parent_on(conn, Some(request_id))? {
+            sources.push(RequestAudience {
+                request_id,
+                requested_by_user_id: p.requested_by,
+                participant_user_ids: p.participants,
+            });
+        }
+    }
     Ok(PurgeOutcome {
         hashes_to_remove,
         had_files,
+        sources,
         effect: effect_on(conn, conv)?,
     })
 }

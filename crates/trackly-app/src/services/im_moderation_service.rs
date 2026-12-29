@@ -968,6 +968,9 @@ impl ImModerationService {
             self.publisher
                 .attachments_changed(outcome.effect.request.as_ref());
         }
+        for source in &outcome.sources {
+            self.publisher.attachments_changed(Some(source));
+        }
         // Файлы - после коммита; ошибка файла оставляет сироту для чистки, не строку.
         for h in &outcome.hashes_to_remove {
             if let Err(e) = self.store.remove_blob(h) {
