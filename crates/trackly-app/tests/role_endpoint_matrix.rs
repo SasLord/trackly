@@ -241,6 +241,10 @@ use trackly_app::tauri_cmds::reports::{
 use trackly_core::auth::{Identity, Role};
 use trackly_core::error::AppError;
 
+mod chat_support;
+mod im_support;
+mod request_chat_support;
+
 /// Построить тестовый AppCtx.
 async fn make_test_ctx() -> anyhow::Result<(AppCtx, tempfile::TempDir)> {
     let dir = tempfile::TempDir::new()?;
@@ -5572,6 +5576,176 @@ async fn chat_role_matrix_http() {
     })
     .await
     .expect("chat_role_matrix_http exceeded 60s");
+}
+
+/// Операции `request_chat_*` с номером заявки: имя и тело.
+fn request_chat_cases(request_id: i64, up_to: i64) -> [(&'static str, serde_json::Value); 5] {
+    [
+        ("request_chat_open", json!({ "requestId": request_id })),
+        ("request_chat_events", json!({ "requestId": request_id })),
+        (
+            "request_chat_events_read",
+            json!({ "requestId": request_id, "upToAuditId": up_to }),
+        ),
+        ("request_chat_people", json!({ "requestId": request_id })),
+        (
+            "request_chat_mute",
+            json!({ "requestId": request_id, "muted": true }),
+        ),
+    ]
+}
+
+/// Та же операция путём десктопа: общий `build_request_chat_*` от имени `who`.
+async fn request_chat_build(
+    ctx: &AppCtx,
+    who: &Identity,
+    name: &str,
+    body: &serde_json::Value,
+) -> Result<serde_json::Value, AppError> {
+    use trackly_app::tauri_cmds::request_chat as rc;
+    fn arg<T: serde::de::DeserializeOwned>(v: &serde_json::Value) -> T {
+        serde_json::from_value(v.clone()).expect("тело операции")
+    }
+    fn val<T: serde::Serialize>(v: T) -> serde_json::Value {
+        serde_json::to_value(v).expect("ответ операции")
+    }
+    match name {
+        "request_chat_open" => rc::build_request_chat_open(ctx, who, arg(body))
+            .await
+            .map(val),
+        "request_chat_events" => rc::build_request_chat_events(ctx, who, arg(body))
+            .await
+            .map(val),
+        "request_chat_events_read" => rc::build_request_chat_events_read(ctx, who, arg(body))
+            .await
+            .map(val),
+        "request_chat_unread" => rc::build_request_chat_unread(ctx, who).await.map(val),
+        "request_chat_people" => rc::build_request_chat_people(ctx, who, arg(body))
+            .await
+            .map(val),
+        "request_chat_mute" => rc::build_request_chat_mute(ctx, who, arg(body))
+            .await
+            .map(val),
+        other => panic!("нет ветки для {other}"),
+    }
+}
+
+/// Чат заявки (Фаза 56, план 38, T-56-38-01/02): шесть операций x Администратор, Менеджер,
+/// автор, участник, посторонний, без сессии. Ответ сверяется по телу: 404 даёт и
+/// отсутствующий маршрут, а 200 - `spa_fallback`; `im_support::http::post` требует
+/// `application/json`. Десктопный путь обязан ответить тем же.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn request_chat_role_matrix_http() {
+    use im_support::http::post;
+
+    let w = request_chat_support::world().await;
+    let (ctx, rid) = (&w.ctx, w.request);
+    request_chat_support::sent(ctx, &w.author.ck, w.conv, "rcm-0001", "Не печатает").await;
+    let last = chat_support::audit(ctx, rid, "create", Some(w.author.id), None, 100).await;
+
+    for (who, role) in [
+        (&w.admin, Role::Admin),
+        (&w.manager, Role::Manager),
+        (&w.author, Role::Employee),
+        (&w.participant, Role::Employee),
+    ] {
+        let me = chat_support::ident(who.id, role);
+        for (name, body) in request_chat_cases(rid, last) {
+            let (st, http) = post(ctx, name, &who.ck, body.clone()).await;
+            assert_eq!(st, StatusCode::OK, "{} -> {name}: {http}", who.name);
+            match name {
+                "request_chat_open" => {
+                    assert_eq!(http["state"], "ok", "{http}");
+                    assert_eq!(http["conversation"]["id"], w.conv, "{http}");
+                    assert_eq!(http["events"][0]["auditId"], last, "{http}");
+                }
+                "request_chat_events" => {
+                    assert_eq!(http["events"][0]["auditId"], last, "{http}");
+                }
+                "request_chat_people" => {
+                    let has = |id: i64| {
+                        http["items"]
+                            .as_array()
+                            .expect("items")
+                            .iter()
+                            .any(|p| p["userId"] == id)
+                    };
+                    assert!(has(w.author.id) && !has(w.outsider.id), "{http}");
+                }
+                // Записи сверяются до вызова десктопного пути: он сделал бы то же самое.
+                "request_chat_events_read" => {
+                    assert!(http.is_null(), "{http}");
+                    let ev = ctx.request_chat.events(&me, rid).await.expect("events");
+                    assert_eq!(ev.read_audit_id, last, "{}: не записано", who.name);
+                }
+                "request_chat_mute" => {
+                    assert!(http.is_null(), "{http}");
+                    let un = ctx.request_chat.unread(&me).await.expect("unread");
+                    assert_eq!(un.muted_request_ids, [rid], "{}: не записано", who.name);
+                }
+                other => panic!("нет ожидания для {other}"),
+            }
+            let desktop = request_chat_build(ctx, &me, name, &body)
+                .await
+                .unwrap_or_else(|e| panic!("{} -> build {name}: {e:?}", who.name));
+            assert_eq!(
+                desktop, http,
+                "{} -> {name}: транспорты разошлись",
+                who.name
+            );
+        }
+        let (st, un) = post(ctx, "request_chat_unread", &who.ck, json!({})).await;
+        assert_eq!(st, StatusCode::OK, "{} -> unread: {un}", who.name);
+        assert_eq!(un["migrated"], true, "{un}");
+        assert_eq!(un["mutedRequestIds"], json!([rid]), "{}: {un}", who.name);
+        // Осталось только чужое сообщение: событие прочитано, своё не считается.
+        let want = if who.id == w.author.id {
+            json!([])
+        } else {
+            json!([{ "requestId": rid, "count": 1 }])
+        };
+        assert_eq!(un["items"], want, "{}: {un}", who.name);
+        let desktop = request_chat_build(ctx, &me, "request_chat_unread", &json!({}))
+            .await
+            .expect("build unread");
+        assert_eq!(desktop, un, "{}: транспорты разошлись", who.name);
+    }
+
+    // Посторонний: 404 нашей ошибкой, а не отсутствием маршрута; чужая и
+    // несуществующая заявка неотличимы.
+    let out = chat_support::ident(w.outsider.id, Role::Employee);
+    for id in [rid, 999_999] {
+        for (name, body) in request_chat_cases(id, last) {
+            let (st, http) = post(ctx, name, &w.outsider.ck, body.clone()).await;
+            assert_eq!(st, StatusCode::NOT_FOUND, "посторонний -> {name}: {http}");
+            assert_eq!(http["code"], "NOT_FOUND", "{name}: {http}");
+            assert_eq!(
+                http["details"],
+                json!({ "entity": "request", "id": id }),
+                "{name}: {http}"
+            );
+            let e = request_chat_build(ctx, &out, name, &body)
+                .await
+                .expect_err("посторонний на десктопном пути");
+            assert_eq!(serde_json::to_value(&e).unwrap(), http, "{name}");
+        }
+    }
+    let (st, un) = post(ctx, "request_chat_unread", &w.outsider.ck, json!({})).await;
+    assert_eq!(st, StatusCode::OK, "посторонний -> unread: {un}");
+    assert_eq!(
+        un,
+        json!({ "migrated": true, "items": [], "mutedRequestIds": [] })
+    );
+
+    // Без сессии: 401 на всех шести.
+    let mut all = request_chat_cases(rid, last).to_vec();
+    all.push(("request_chat_unread", json!({})));
+    assert_eq!(all.len(), 6);
+    for (name, body) in all {
+        let (st, http) = post(ctx, name, "", body).await;
+        assert_eq!(st, StatusCode::UNAUTHORIZED, "без сессии -> {name}: {http}");
+    }
+    ctx.shutdown.cancel();
 }
 
 /// Три чтения списка «Устройства» с контейнерами (Phase 41.9 plan 05, T-41.9-13/14/15):

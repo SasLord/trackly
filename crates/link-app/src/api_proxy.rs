@@ -304,6 +304,26 @@ mod tests {
         assert!(api_name_allowed("im_sync"), "контроль: im_ проходит");
     }
 
+    const SERVER_REQUEST_CHAT: &str = include_str!("../../trackly-app/src/http/request_chat.rs");
+
+    /// Чат заявок до Фазы 57 из Link недоступен: ни один серверный маршрут не проходит.
+    #[test]
+    fn api_name_rejects_every_request_chat_route() {
+        let server: Vec<&str> = SERVER_REQUEST_CHAT
+            .split("\"/api/v1/")
+            .skip(1)
+            .filter_map(|s| s.split('"').next())
+            .collect();
+        assert_eq!(server.len(), 6, "{server:?}");
+        assert!(server.contains(&"request_chat_open"));
+        for n in server
+            .into_iter()
+            .chain(["request_chat_", "request_chat_x"])
+        {
+            assert!(!api_name_allowed(n), "{n} не должен проходить прокси");
+        }
+    }
+
     const SERVER_AVATARS: &str = include_str!("../../trackly-app/src/http/avatars.rs");
     const SERVER_AVATAR_DTO: &str = include_str!("../../trackly-app/src/dto/avatar.rs");
     const SERVER_AVATAR_MEDIA: &str =
