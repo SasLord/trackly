@@ -9,6 +9,8 @@ use specta::Type;
 use trackly_core::auth::{Identity, Role};
 use trackly_core::domain::printers::{PrinterReadingRow, PrinterRow};
 
+use crate::dto::im::TypingState;
+
 /// Public printer DTO — what the UI receives.
 ///
 /// `community` is deliberately absent — only `community_configured: bool`
@@ -506,6 +508,100 @@ pub enum WsEvent {
     ///
     /// `{ "type": "avatar_policy_changed" }`
     AvatarPolicyChanged {},
+    /// Лента чата заявки изменилась (Phase 56): новое сообщение, правка,
+    /// удаление, закреп. Только id и `rev`, текста сообщения здесь нет:
+    /// клиент дочитывает ленту сам. Видно персоналу, автору и участникам.
+    #[serde(rename_all = "camelCase")]
+    RequestChatChanged {
+        #[specta(type = i32)]
+        request_id: i64,
+        #[specta(type = i32)]
+        conversation_id: i64,
+        #[specta(type = i32)]
+        rev: i64,
+        #[specta(type = Option<i32>)]
+        actor_user_id: Option<i64>,
+        #[specta(type = Option<i32>)]
+        requested_by_user_id: Option<i64>,
+        #[serde(default)]
+        #[specta(type = Vec<i32>)]
+        participant_user_ids: Vec<i64>,
+    },
+    /// Состояние чата заявки изменилось, лента та же (Phase 56). С `user_id`
+    /// событие личное: его видит только этот пользователь, даже не
+    /// Администратор. Без `user_id` - те же, кто видит `RequestChatChanged`,
+    /// но только для `read` и `reaction` (см. `RequestChatScope::is_personal`).
+    #[serde(rename_all = "camelCase")]
+    RequestChatState {
+        #[specta(type = i32)]
+        request_id: i64,
+        #[specta(type = i32)]
+        conversation_id: i64,
+        scope: RequestChatScope,
+        #[specta(type = Option<i32>)]
+        user_id: Option<i64>,
+        #[specta(type = Option<i32>)]
+        requested_by_user_id: Option<i64>,
+        #[serde(default)]
+        #[specta(type = Vec<i32>)]
+        participant_user_ids: Vec<i64>,
+    },
+    /// Кто-то набирает текст в чате заявки (Phase 56). Видно тем же, кроме
+    /// самого пишущего.
+    #[serde(rename_all = "camelCase")]
+    RequestChatTyping {
+        #[specta(type = i32)]
+        request_id: i64,
+        #[specta(type = i32)]
+        conversation_id: i64,
+        #[specta(type = i32)]
+        user_id: i64,
+        user_name: String,
+        state: TypingState,
+        #[specta(type = Option<i32>)]
+        requested_by_user_id: Option<i64>,
+        #[serde(default)]
+        #[specta(type = Vec<i32>)]
+        participant_user_ids: Vec<i64>,
+    },
+}
+
+/// Что изменилось в `WsEvent::RequestChatState` (Phase 56).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestChatScope {
+    /// Отметки прочтения сообщений.
+    Read,
+    Reaction,
+    /// Черновик на сервере.
+    Draft,
+    /// Заглушение заявки.
+    Mute,
+    /// Курсор прочитанных событий заявки.
+    Events,
+}
+
+impl RequestChatScope {
+    /// Бывает только личным: событие без `user_id` - ошибка публикации, его
+    /// не видит никто.
+    fn is_personal(self) -> bool {
+        match self {
+            Self::Draft | Self::Mute | Self::Events => true,
+            Self::Read | Self::Reaction => false,
+        }
+    }
+}
+
+/// Кому виден чат заявки: персонал, автор, участники.
+fn sees_request_chat(
+    identity: &Identity,
+    requested_by_user_id: Option<i64>,
+    participant_user_ids: &[i64],
+) -> bool {
+    matches!(identity.role, Role::Admin | Role::Manager)
+        || identity
+            .user_id
+            .is_some_and(|u| requested_by_user_id == Some(u) || participant_user_ids.contains(&u))
 }
 
 impl WsEvent {
@@ -537,6 +633,11 @@ impl WsEvent {
     ///   or participant; with `admin_only` (an `ad_register` request) only
     ///   Admin, author and participants included (REQ-06).
     /// - `AvatarChanged` / `AvatarPolicyChanged` (Phase 55.3) → все вошедшие.
+    /// - `RequestChatChanged` (Phase 56) → персонал, автор, участники.
+    /// - `RequestChatState` (Phase 56) → с `user_id` только он; без него как
+    ///   `RequestChatChanged`, а `draft | mute | events` не видит никто.
+    /// - `RequestChatTyping` (Phase 56) → как `RequestChatChanged`, кроме
+    ///   самого пишущего.
     pub fn is_visible_to(&self, identity: &Identity) -> bool {
         match self {
             WsEvent::PrinterAlert { .. } => {
@@ -591,6 +692,35 @@ impl WsEvent {
             WsEvent::ChatReadChanged { user_id } => identity.user_id == Some(*user_id),
             WsEvent::AccessChanged { user_id } => identity.user_id == Some(*user_id),
             WsEvent::AvatarChanged { .. } | WsEvent::AvatarPolicyChanged {} => true,
+            WsEvent::RequestChatChanged {
+                requested_by_user_id,
+                participant_user_ids,
+                ..
+            } => sees_request_chat(identity, *requested_by_user_id, participant_user_ids),
+            // Личное проверяется первым: роль здесь ничего не даёт.
+            WsEvent::RequestChatState {
+                user_id: Some(owner),
+                ..
+            } => identity.user_id == Some(*owner),
+            WsEvent::RequestChatState {
+                user_id: None,
+                scope,
+                requested_by_user_id,
+                participant_user_ids,
+                ..
+            } => {
+                !scope.is_personal()
+                    && sees_request_chat(identity, *requested_by_user_id, participant_user_ids)
+            }
+            WsEvent::RequestChatTyping {
+                user_id,
+                requested_by_user_id,
+                participant_user_ids,
+                ..
+            } => {
+                identity.user_id != Some(*user_id)
+                    && sees_request_chat(identity, *requested_by_user_id, participant_user_ids)
+            }
             WsEvent::RequestRemoved {
                 admin_only: true, ..
             } if trackly_core::auth::excludes_ad_register(&identity.role) => false,
@@ -961,6 +1091,157 @@ mod tests {
                 "alertType": "offline"
             })
         );
+    }
+
+    // Фаза 56: чат заявки.
+
+    const AUTHOR: i64 = 42;
+    const PARTICIPANT: i64 = 8;
+
+    fn chat_state(scope: RequestChatScope, user_id: Option<i64>) -> WsEvent {
+        WsEvent::RequestChatState {
+            request_id: 5,
+            conversation_id: 11,
+            scope,
+            user_id,
+            requested_by_user_id: Some(AUTHOR),
+            participant_user_ids: vec![PARTICIPANT],
+        }
+    }
+
+    fn chat_typing(user_id: i64) -> WsEvent {
+        WsEvent::RequestChatTyping {
+            request_id: 5,
+            conversation_id: 11,
+            user_id,
+            user_name: "Петров П.П.".to_string(),
+            state: TypingState::Typing,
+            requested_by_user_id: Some(AUTHOR),
+            participant_user_ids: vec![PARTICIPANT],
+        }
+    }
+
+    fn chat_changed(requested_by_user_id: Option<i64>) -> WsEvent {
+        WsEvent::RequestChatChanged {
+            request_id: 5,
+            conversation_id: 11,
+            rev: 17,
+            actor_user_id: Some(PARTICIPANT),
+            requested_by_user_id,
+            participant_user_ids: vec![PARTICIPANT],
+        }
+    }
+
+    /// Порядок столбцов: Администратор, Менеджер, автор, участник,
+    /// посторонний сотрудник, Администратор без id, сотрудник без id.
+    fn seen_by(event: &WsEvent) -> [bool; 7] {
+        [
+            (Some(1), Role::Admin),
+            (Some(9), Role::Manager),
+            (Some(AUTHOR), Role::Employee),
+            (Some(PARTICIPANT), Role::Employee),
+            (Some(7), Role::Employee),
+            (None, Role::Admin),
+            (None, Role::Employee),
+        ]
+        .map(|(id, role)| event.is_visible_to(&identity(id, role)))
+    }
+
+    #[test]
+    fn request_chat_visibility_table() {
+        use RequestChatScope::*;
+        const T: bool = true;
+        const F: bool = false;
+        let nobody = [F; 7];
+        let everyone_with_access = [T, T, T, T, F, T, F];
+        let rows = [
+            (chat_changed(Some(AUTHOR)), everyone_with_access),
+            // Автор заявки неизвестен: сотрудник без id автором не считается.
+            (chat_changed(None), [T, T, F, T, F, T, F]),
+            (chat_state(Read, None), everyone_with_access),
+            (chat_state(Reaction, None), everyone_with_access),
+            // Личное без владельца - ошибка публикации.
+            (chat_state(Draft, None), nobody),
+            (chat_state(Mute, None), nobody),
+            (chat_state(Events, None), nobody),
+            // Пишет посторонний для таблицы id: видят все с доступом.
+            (chat_typing(100), everyone_with_access),
+            // Самому пишущему событие не идёт, какая бы роль у него ни была.
+            (chat_typing(1), [F, T, T, T, F, T, F]),
+            (chat_typing(9), [T, F, T, T, F, T, F]),
+            (chat_typing(AUTHOR), [T, T, F, T, F, T, F]),
+            (chat_typing(PARTICIPANT), [T, T, T, F, F, T, F]),
+        ];
+        for (event, expected) in rows {
+            assert_eq!(seen_by(&event), expected, "{event:?}");
+        }
+    }
+
+    #[test]
+    fn request_chat_personal_state_visible_only_to_owner() {
+        use RequestChatScope::*;
+        for scope in [Read, Reaction, Draft, Mute, Events] {
+            // Владелец по очереди - каждый из первых пяти столбцов таблицы.
+            for (i, owner) in [1, 9, AUTHOR, PARTICIPANT, 7].into_iter().enumerate() {
+                let mut expected = [false; 7];
+                expected[i] = true;
+                let event = chat_state(scope, Some(owner));
+                assert_eq!(seen_by(&event), expected, "{event:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn request_chat_events_serialize_without_message_text() {
+        let changed = serde_json::to_value(chat_changed(Some(AUTHOR))).unwrap();
+        assert_eq!(
+            changed,
+            serde_json::json!({
+                "type": "request_chat_changed",
+                "requestId": 5,
+                "conversationId": 11,
+                "rev": 17,
+                "actorUserId": 8,
+                "requestedByUserId": 42,
+                "participantUserIds": [8]
+            })
+        );
+        for key in ["text", "body"] {
+            assert!(changed.get(key).is_none(), "{key}");
+        }
+        assert_eq!(
+            serde_json::to_value(chat_typing(3)).unwrap(),
+            serde_json::json!({
+                "type": "request_chat_typing",
+                "requestId": 5,
+                "conversationId": 11,
+                "userId": 3,
+                "userName": "Петров П.П.",
+                "state": "typing",
+                "requestedByUserId": 42,
+                "participantUserIds": [8]
+            })
+        );
+        for (scope, name) in [
+            (RequestChatScope::Read, "read"),
+            (RequestChatScope::Reaction, "reaction"),
+            (RequestChatScope::Draft, "draft"),
+            (RequestChatScope::Mute, "mute"),
+            (RequestChatScope::Events, "events"),
+        ] {
+            assert_eq!(
+                serde_json::to_value(chat_state(scope, None)).unwrap(),
+                serde_json::json!({
+                    "type": "request_chat_state",
+                    "requestId": 5,
+                    "conversationId": 11,
+                    "scope": name,
+                    "userId": null,
+                    "requestedByUserId": 42,
+                    "participantUserIds": [8]
+                })
+            );
+        }
     }
 
     // Фаза 55-11: сигналы об изменении доступа к заявкам.

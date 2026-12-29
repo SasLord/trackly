@@ -1,7 +1,7 @@
 //! Lagged общего канала -> кадр `resync_required` на НАСТОЯЩЕМ сокете
 //! (Phase 43, D-07). Рантайм current_thread: пока тест синхронно (без `.await`)
 //! шлёт пачку событий, серверная задача не может вычитывать канал, поэтому
-//! переполнение буфера (128) детерминировано. Имена вымышленные.
+//! переполнение буфера (`WS_BROADCAST_CAPACITY`) детерминировано. Имена вымышленные.
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -16,7 +16,7 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use tower_sessions::session::{Id, Record};
 use tower_sessions::SessionStore;
 
-use trackly_app::context::AppCtx;
+use trackly_app::context::{AppCtx, WS_BROADCAST_CAPACITY};
 use trackly_app::dto::printer::WsEvent;
 use trackly_app::http::auth::SessionIdentity;
 use trackly_app::http::build_router;
@@ -126,8 +126,8 @@ async fn lagged_client_gets_resync_required_and_stays_connected() {
         let hello = frame(&mut ws, "hello").await;
         assert_eq!(hello["type"], "hello");
 
-        // Синхронная пачка > ёмкости канала (128): серверный цикл не успевает.
-        for i in 0..300 {
+        // Синхронная пачка вдвое больше ёмкости канала: серверный цикл не успевает.
+        for i in 0..WS_BROADCAST_CAPACITY * 2 {
             ctx.ws_broadcast
                 .send(space(&format!("n{i}")))
                 .expect("send");

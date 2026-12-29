@@ -50,6 +50,11 @@ use trackly_infra::ad::{
 };
 use trackly_infra::snmp::{mock::MockSnmpClient, real::RealSnmpClient};
 
+/// Ёмкость общего канала `WsEvent`. Отставший больше чем на столько событий
+/// получает ресинк. 512, а не 128: по каналу идёт и набор текста в чатах
+/// заявок (Phase 56), он не должен вытеснять остальные события.
+pub const WS_BROADCAST_CAPACITY: usize = 512;
+
 /// Composition-root. Cloneable; делится между Tauri commands и axum handlers.
 #[derive(Clone)]
 pub struct AppCtx {
@@ -268,13 +273,13 @@ impl AppCtx {
         // Step 11: build clock and Phase 2 services (D-AppCtx-Extension-01).
         let clock: Arc<dyn Clock + Send + Sync> = Arc::new(SystemClock);
 
-        // Phase 6 Plan 03: WS broadcast channel (capacity 128 — D-Notify-01).
+        // Phase 6 Plan 03: WS broadcast channel (`WS_BROADCAST_CAPACITY` — D-Notify-01).
         // Hoisted here (was originally created right before AuthService,
         // then further hoisted by Phase 40.2 Plan 06 for ActService) so
         // `DeviceService` (Phase 40.2 Plan 08, D-14) can ALSO be wired with
         // it via `.with_ws_tx(...)` — nothing between here and its original
         // spot depends on it, this is purely a hoist.
-        let (ws_tx, _) = tokio::sync::broadcast::channel::<WsEvent>(128);
+        let (ws_tx, _) = tokio::sync::broadcast::channel::<WsEvent>(WS_BROADCAST_CAPACITY);
         let ws_broadcast = Arc::new(ws_tx);
         let im_hub = Arc::new(crate::services::im_hub::ImHub::new());
         let link_hub = Arc::new(crate::server::link_hub::LinkHub::new());

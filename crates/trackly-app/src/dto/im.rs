@@ -28,7 +28,8 @@ pub struct ImPresenceSnapshotDto {
 }
 
 /// Что делает собеседник в поле ввода (Phase 55.2, D-14..D-16).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// `Type` нужен из-за `WsEvent::RequestChatTyping` (Phase 56).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "lowercase")]
 pub enum TypingState {
     Typing,
