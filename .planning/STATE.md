@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-29T07:22:09.000Z"
-last_activity: 2026-12-29 -- готов план 56-22
+last_updated: "2026-12-29T07:44:55.000Z"
+last_activity: 2026-12-29 -- готов план 56-13
 progress:
   total_phases: 15
   completed_phases: 7
   total_plans: 129
-  completed_plans: 107
+  completed_plans: 108
   percent: 47
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 56 (чат заявок на модели чата) — EXECUTING
-Plan: 18 of 40
+Plan: 19 of 40
 Status: Executing Phase 56
-Last activity: 2026-12-29 -- готов план 56-22
+Last activity: 2026-12-29 -- готов план 56-13
 Progress: [█████░░░░░] 47% (веха v1.6: 7 из 15 фаз)
+
+### 56-13 decisions (2026-12-29)
+
+- Готовы 19 планов из 40 (01-13, 19-22, 38, 40). «Вложения» заявки включают файлы её чата; состав решает документ сообщения (`im_ops::request_message_files_on`), убранный правкой файл - 404 и для Администратора вне режима расследования.
+- Новое место, меняющее файл сообщения заявки, зовёт `im_ops::touch_message_on` (новый `rev` без «изменено») и пишет аудит с `message_id`.
+- `ImMessageAttachmentDto.deleted` - плитка «Файл удалён» (план 24); у стёртого имя и тип пустые. Расследование подписывает такой файл «убран правкой» (`removedByEdit`): поправить в планах модерации.
 
 ### 56-22 decisions (2026-12-29)
 
