@@ -136,6 +136,8 @@ pub struct ImMessageRow {
     /// Надгробие стирания навсегда (Фаза 52, D-10): строка живёт только ради доставки
     /// дельтой по `rev`, страничные чтения её не отдают.
     pub purged: bool,
+    /// «из заявки №N»: откуда сообщение пришло при объединении заявок (Phase 56, D-29).
+    pub moved_from_request_id: Option<i64>,
 }
 
 /// Новое сообщение.
@@ -156,7 +158,8 @@ pub struct ImMessageNew<'a> {
 
 const MSG_COLS: &str = "id, conversation_id, seq, rev, kind, author_user_id, client_msg_id, \
     body_json, body_text, created_at_utc, reply_to_id, deleted_at_utc IS NOT NULL, \
-    edited_at_utc, fwd_author_user_id, fwd_author_name, purged_at_utc IS NOT NULL";
+    edited_at_utc, fwd_author_user_id, fwd_author_name, purged_at_utc IS NOT NULL, \
+    moved_from_request_id";
 
 fn map_msg(r: &Row<'_>) -> rusqlite::Result<ImMessageRow> {
     Ok(ImMessageRow {
@@ -176,6 +179,7 @@ fn map_msg(r: &Row<'_>) -> rusqlite::Result<ImMessageRow> {
         fwd_author_user_id: r.get(13)?,
         fwd_author_name: r.get(14)?,
         purged: r.get(15)?,
+        moved_from_request_id: r.get(16)?,
     })
 }
 

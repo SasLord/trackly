@@ -103,6 +103,13 @@ pub struct ImMessageDto {
     /// (есть строка `im_mention_unread`). `attention`/`attentionRev` этим признаком не меняются.
     #[serde(default)]
     pub mention_unseen: bool,
+    /// «из заявки №N»: сообщение пришло при объединении заявок (Phase 56, D-29).
+    #[serde(default)]
+    pub moved_from_request_id: Option<i64>,
+    /// Своё сообщение заявки прочитано другой стороной, хотя `peerLastReadSeq` до него
+    /// не дошёл (Phase 56, D-08).
+    #[serde(default)]
+    pub read_by_other: bool,
 }
 
 /// Реакция одним эмодзи: сколько человек поставили и ставил ли читатель.
@@ -206,7 +213,7 @@ pub struct ImConversationDto {
     pub my_role: Option<String>,
     #[serde(default)]
     pub archived: bool,
-    /// `left` / `archived` / `peer_disabled`.
+    /// `left` / `archived` / `peer_disabled` / `request_closed`.
     #[serde(default)]
     pub read_only_reason: Option<String>,
     #[serde(default)]
@@ -237,7 +244,8 @@ pub struct ImConversationDto {
     #[serde(default)]
     #[specta(type = i32)]
     pub last_rev: i64,
-    /// Курсор прочтения собеседника диалога (галочки, D-05); в комнате null.
+    /// Курсор прочтения собеседника диалога (галочки, D-05); в заявке - наибольший курсор
+    /// «другой стороны» (Phase 56, D-08); в комнате null.
     #[serde(default)]
     #[specta(type = Option<i32>)]
     pub peer_last_read_seq: Option<i64>,
@@ -659,6 +667,9 @@ pub struct ImInfoReaderDto {
     pub read_at_utc: Option<i64>,
     #[serde(default)]
     pub time_unknown: bool,
+    /// Общая учётная запись десктопов (Phase 56, D-30).
+    #[serde(default)]
+    pub is_desktop_admin: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -698,6 +709,10 @@ pub struct ImMessageInfoDto {
     /// о нём сказать нельзя (клиент пишет «Нет данных»).
     #[serde(default)]
     pub frozen: bool,
+    /// Чьё прочтение даёт ✓✓: `employee` | `specialist` | `specialistParty`. Только у
+    /// своего сообщения в заявке (Phase 56, DSN-08).
+    #[serde(default)]
+    pub legend: Option<String>,
 }
 
 /// Поиск по сообщениям доступных читателю бесед (D-29).

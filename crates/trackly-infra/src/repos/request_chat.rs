@@ -357,6 +357,159 @@ pub fn involved_user_ids_on(conn: &Connection, request_id: i64) -> Result<Vec<i6
         .collect())
 }
 
+// ------------------------------------------------------------ «другая сторона»
+
+/// Кем человек приходится заявке, когда пишет в её чат (D-08, DSN-08). Роль - текущая.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RequestSide {
+    /// Сотрудник: ✓✓ даёт чтение любым специалистом.
+    Employee,
+    /// Специалист (Менеджер или Администратор), не автор и не участник: ✓✓ дают они.
+    Specialist,
+    /// Специалист, который сам автор или участник: ✓✓ даёт ещё и другой специалист.
+    SpecialistParty,
+}
+
+impl RequestSide {
+    /// Код пояснения в «Информации о сообщении».
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Employee => "employee",
+            Self::Specialist => "specialist",
+            Self::SpecialistParty => "specialistParty",
+        }
+    }
+
+    /// Менеджер или Администратор.
+    pub fn is_staff(self) -> bool {
+        match self {
+            Self::Employee => false,
+            Self::Specialist | Self::SpecialistParty => true,
+        }
+    }
+
+    /// Условие на строку `users u`: человек с другой стороны от `?2` в заявке `?1`.
+    /// Отключённые и удалённые не отсеиваются: их чтение уже состоялось.
+    fn other_side_sql(self) -> &'static str {
+        match self {
+            Self::Employee => "(u.id <> ?2 AND u.role IN ('admin', 'manager'))",
+            Self::Specialist => {
+                "(u.id <> ?2 AND ( \
+                   u.id = (SELECT requested_by_user_id FROM requests WHERE id = ?1) \
+                   OR u.id IN (SELECT user_id FROM request_participants WHERE request_id = ?1)))"
+            }
+            Self::SpecialistParty => {
+                "(u.id <> ?2 AND (u.role IN ('admin', 'manager') \
+                   OR u.id = (SELECT requested_by_user_id FROM requests WHERE id = ?1) \
+                   OR u.id IN (SELECT user_id FROM request_participants WHERE request_id = ?1)))"
+            }
+        }
+    }
+}
+
+/// Сторона пользователя в заявке. Доступ не проверяется.
+pub fn side_on(conn: &Connection, request_id: i64, user_id: i64) -> Result<RequestSide, AppError> {
+    let (staff, party): (bool, bool) = conn
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?2 AND role IN ('admin', 'manager')), \
+                    EXISTS (SELECT 1 FROM requests WHERE id = ?1 AND requested_by_user_id = ?2) \
+                 OR EXISTS (SELECT 1 FROM request_participants \
+                             WHERE request_id = ?1 AND user_id = ?2)",
+            params![request_id, user_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(map_rusqlite)?;
+    Ok(match (staff, party) {
+        (false, _) => RequestSide::Employee,
+        (true, false) => RequestSide::Specialist,
+        (true, true) => RequestSide::SpecialistParty,
+    })
+}
+
+/// Чьё прочтение ставит ✓✓ на сообщениях `me`, по возрастанию id; самого `me` нет.
+pub fn other_side_user_ids_on(
+    conn: &Connection,
+    request_id: i64,
+    me: i64,
+) -> Result<Vec<i64>, AppError> {
+    let sql = format!(
+        "SELECT u.id FROM users u WHERE {} ORDER BY u.id",
+        side_on(conn, request_id, me)?.other_side_sql()
+    );
+    let mut stmt = conn.prepare(&sql).map_err(map_rusqlite)?;
+    let rows = stmt
+        .query_map(params![request_id, me], |r| r.get(0))
+        .map_err(map_rusqlite)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(map_rusqlite)?;
+    Ok(rows)
+}
+
+/// До какого `seq` дочитала другая сторона; `None` - никто не читал.
+pub fn other_side_read_seq_on(
+    conn: &Connection,
+    conversation_id: i64,
+    request_id: i64,
+    me: i64,
+) -> Result<Option<i64>, AppError> {
+    conn.query_row(
+        &format!(
+            "SELECT MAX(rs.last_read_seq) FROM im_reader_state rs \
+               JOIN users u ON u.id = rs.user_id \
+              WHERE rs.conversation_id = ?3 AND rs.last_read_seq > 0 AND {}",
+            side_on(conn, request_id, me)?.other_side_sql()
+        ),
+        params![request_id, me, conversation_id],
+        |r| r.get(0),
+    )
+    .map_err(map_rusqlite)
+}
+
+/// Какие из сообщений `ids` пользователя `me` другая сторона прочитала поимённо, хотя
+/// её курсор до них не дошёл. В беседе другого вида - никакие.
+pub fn read_by_other_on(
+    conn: &Connection,
+    conversation_id: i64,
+    me: i64,
+    ids: &[i64],
+) -> Result<HashSet<i64>, AppError> {
+    let mut out = HashSet::new();
+    if ids.is_empty() {
+        return Ok(out);
+    }
+    let request_id: Option<i64> = conn
+        .query_row(
+            "SELECT request_id FROM im_conversations WHERE id = ?1",
+            [conversation_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(map_rusqlite)?
+        .flatten();
+    let Some(request_id) = request_id else {
+        return Ok(out);
+    };
+    let cursor = other_side_read_seq_on(conn, conversation_id, request_id, me)?.unwrap_or(0);
+    let mut stmt = conn
+        .prepare(&format!(
+            "SELECT EXISTS (SELECT 1 FROM im_messages m \
+               JOIN im_message_reads mr ON mr.message_id = m.id \
+               JOIN users u ON u.id = mr.user_id \
+              WHERE m.id = ?3 AND m.author_user_id = ?2 AND m.seq > ?4 AND {})",
+            side_on(conn, request_id, me)?.other_side_sql()
+        ))
+        .map_err(map_rusqlite)?;
+    for id in ids {
+        if stmt
+            .query_row(params![request_id, me, id, cursor], |r| r.get(0))
+            .map_err(map_rusqlite)?
+        {
+            out.insert(*id);
+        }
+    }
+    Ok(out)
+}
+
 // --------------------------------------------------------------- непрочитанное
 
 /// Заявки, которые пользователь заглушил, по возрастанию id; недоступные не отдаются.

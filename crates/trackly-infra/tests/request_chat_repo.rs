@@ -9,8 +9,9 @@ use trackly_infra::db::pragmas::apply_writer_pragmas;
 use trackly_infra::repos::request_chat::{
     advance_events_read_on, events_cursor_on, involved_user_ids_on, last_resolution_index,
     legacy_unread_summary_on, list_attachment_audit_on, list_events_on, max_audit_id_on,
-    migrated_flag_on, muted_request_ids_on, people_with_access_on, request_unread_count_on,
-    request_viewer_on, set_migrated_flag_on, split_read, unread_summary_on, EventFile,
+    migrated_flag_on, muted_request_ids_on, other_side_read_seq_on, other_side_user_ids_on,
+    people_with_access_on, read_by_other_on, request_unread_count_on, request_viewer_on,
+    set_migrated_flag_on, side_on, split_read, unread_summary_on, EventFile, RequestSide,
 };
 
 const NOW: i64 = 1_700_000_000;
@@ -715,4 +716,139 @@ fn muted_ids_respect_visibility_and_live_requests() {
         muted_request_ids_on(&c, SIDOROV, true).unwrap(),
         Vec::<i64>::new()
     );
+}
+
+// ------------------------------------------------------------ «другая сторона»
+
+/// Заявка 1: автор PETROV, участники PARTICIPANT, SIDOROV (сотрудники), MANAGER_ACTED.
+fn seed_sides(c: &Connection) {
+    seed_people(c);
+    c.execute(
+        "INSERT INTO request_participants (request_id, user_id, joined_at_utc)
+           VALUES (1, ?1, ?3), (1, ?2, ?3)",
+        [SIDOROV, MANAGER_ACTED, NOW],
+    )
+    .unwrap();
+}
+
+/// Таблица D-08 и DSN-08: кто пишет x кто прочитал. И курсор, и поимённое прочтение.
+#[test]
+fn other_side_table() {
+    let (c, _g) = fresh_db();
+    seed_sides(&c);
+    // Столбцы: системный, другой Менеджер, автор заявки, участник, посторонний сотрудник.
+    let readers = [SYSTEM, MANAGER, PETROV, PARTICIPANT, STRANGER_ACTED];
+    let table = [
+        (
+            SIDOROV,
+            RequestSide::Employee,
+            [true, true, false, false, false],
+        ),
+        (
+            MANAGER_WROTE,
+            RequestSide::Specialist,
+            [false, false, true, true, false],
+        ),
+        (
+            MANAGER_ACTED,
+            RequestSide::SpecialistParty,
+            [true, true, true, true, false],
+        ),
+    ];
+    for (me, side, expected) in table {
+        assert_eq!(side_on(&c, 1, me).unwrap(), side, "{me}");
+        let (id, seq) = msg(&c, 1, Some(me), None);
+        let others = other_side_user_ids_on(&c, 1, me).unwrap();
+        // Своё чтение галочку не ставит никогда.
+        for (reader, want) in readers.into_iter().zip(expected).chain([(me, false)]) {
+            let case = format!("{side:?}, читатель {reader}");
+            assert_eq!(others.contains(&reader), want, "{case}");
+
+            c.execute("DELETE FROM im_reader_state", []).unwrap();
+            set_cursor(&c, 1, reader, seq);
+            assert_eq!(
+                other_side_read_seq_on(&c, CONV + 1, 1, me).unwrap(),
+                want.then_some(seq),
+                "курсор: {case}"
+            );
+            c.execute("DELETE FROM im_reader_state", []).unwrap();
+            mark_message(&c, id, reader);
+            assert_eq!(
+                read_by_other_on(&c, CONV + 1, me, &[id])
+                    .unwrap()
+                    .contains(&id),
+                want,
+                "поимённо: {case}"
+            );
+            c.execute("DELETE FROM im_message_reads", []).unwrap();
+        }
+    }
+}
+
+#[test]
+fn other_side_follows_the_current_role_and_keeps_past_readers() {
+    let (c, _g) = fresh_db();
+    seed_sides(&c);
+    let (_, seq) = msg(&c, 1, Some(SIDOROV), None);
+    // Прочитал и был отключён: ✓✓ не гаснет.
+    set_cursor(&c, 1, DISABLED, seq);
+    let read = |me| other_side_read_seq_on(&c, CONV + 1, 1, me).unwrap();
+    assert_eq!(read(SIDOROV), Some(seq));
+    c.execute(
+        "UPDATE users SET role = 'employee' WHERE id = ?1",
+        [DISABLED],
+    )
+    .unwrap();
+    assert_eq!(read(SIDOROV), None, "роль читателя - текущая");
+    set_cursor(&c, 1, PARTICIPANT, seq);
+    assert_eq!(read(SIDOROV), None);
+    c.execute("UPDATE users SET role = 'manager' WHERE id = ?1", [SIDOROV])
+        .unwrap();
+    assert_eq!(read(SIDOROV), Some(seq), "роль пишущего - текущая");
+}
+
+#[test]
+fn other_side_cursor_is_the_furthest_one_of_this_conversation() {
+    let (c, _g) = fresh_db();
+    seed_sides(&c);
+    set_cursor(&c, 1, MANAGER, 2);
+    set_cursor(&c, 1, ADMIN, 1);
+    set_cursor(&c, 2, MANAGER_READ, 9);
+    assert_eq!(
+        other_side_read_seq_on(&c, CONV + 1, 1, SIDOROV).unwrap(),
+        Some(2)
+    );
+    // Заглушил, не читая: строка есть, прочтения нет.
+    c.execute("UPDATE im_reader_state SET last_read_seq = 0", [])
+        .unwrap();
+    assert_eq!(
+        other_side_read_seq_on(&c, CONV + 1, 1, SIDOROV).unwrap(),
+        None
+    );
+}
+
+#[test]
+fn read_by_other_covers_only_own_messages_above_the_cursor() {
+    let (c, _g) = fresh_db();
+    seed_sides(&c);
+    let (low, low_seq) = msg(&c, 1, Some(SIDOROV), None);
+    let (unread, _) = msg(&c, 1, Some(SIDOROV), None);
+    let (high, _) = msg(&c, 1, Some(SIDOROV), None);
+    let (foreign, _) = msg(&c, 1, Some(PETROV), None);
+    set_cursor(&c, 1, MANAGER, low_seq);
+    for id in [low, high, foreign] {
+        mark_message(&c, id, MANAGER);
+    }
+    let got = read_by_other_on(&c, CONV + 1, SIDOROV, &[low, unread, high, foreign]).unwrap();
+    assert_eq!(got.into_iter().collect::<Vec<_>>(), [high]);
+    // Не беседа заявки: признака нет.
+    c.execute_batch(&format!(
+        "INSERT INTO im_conversations (id, kind, title, created_by_user_id, created_at_utc)
+           VALUES (900, 'room', 'Общая', {SIDOROV}, {NOW});
+         UPDATE im_messages SET conversation_id = 900 WHERE id = {high};"
+    ))
+    .unwrap();
+    assert!(read_by_other_on(&c, 900, SIDOROV, &[high])
+        .unwrap()
+        .is_empty());
 }

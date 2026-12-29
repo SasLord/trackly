@@ -23,7 +23,9 @@
       "forwardedFrom": null,
       "attention": null,
       "attentionRev": null,
-      "mentionUnseen": false
+      "mentionUnseen": false,
+      "movedFromRequestId": null,
+      "readByOther": false
     },
     {
       "id": 2,
@@ -48,7 +50,9 @@
       "forwardedFrom": null,
       "attention": null,
       "attentionRev": null,
-      "mentionUnseen": false
+      "mentionUnseen": false,
+      "movedFromRequestId": null,
+      "readByOther": false
     },
     {
       "id": 3,
@@ -73,7 +77,9 @@
       "forwardedFrom": null,
       "attention": null,
       "attentionRev": null,
-      "mentionUnseen": false
+      "mentionUnseen": false,
+      "movedFromRequestId": null,
+      "readByOther": false
     },
     {
       "id": 4,
@@ -101,7 +107,9 @@
       },
       "attention": null,
       "attentionRev": null,
-      "mentionUnseen": false
+      "mentionUnseen": false,
+      "movedFromRequestId": null,
+      "readByOther": false
     },
     {
       "id": 5,
@@ -152,7 +160,9 @@
       "forwardedFrom": null,
       "attention": null,
       "attentionRev": null,
-      "mentionUnseen": false
+      "mentionUnseen": false,
+      "movedFromRequestId": null,
+      "readByOther": false
     },
     {
       "id": 6,
@@ -177,7 +187,9 @@
       "forwardedFrom": null,
       "attention": null,
       "attentionRev": null,
-      "mentionUnseen": false
+      "mentionUnseen": false,
+      "movedFromRequestId": null,
+      "readByOther": false
     }
   ],
   "replyTo": {
@@ -229,7 +241,13 @@
   },
   "messageInfoFrozen": {
     "readers": [
-      { "userId": 2, "fullName": "Петров П.П.", "readAtUtc": 1700000100, "timeUnknown": false }
+      {
+        "userId": 2,
+        "fullName": "Петров П.П.",
+        "readAtUtc": 1700000100,
+        "timeUnknown": false,
+        "isDesktopAdmin": false
+      }
     ],
     "unread": [],
     "reactions": [],
@@ -237,6 +255,7 @@
     "peerReadTimeUnknown": false,
     "readersMore": false,
     "unreadMore": false,
-    "frozen": true
+    "frozen": true,
+    "legend": null
   }
 }

@@ -131,6 +131,8 @@ fn to_dto(
         attention: attention.map(|(k, _)| k.to_string()),
         attention_rev: attention.map(|(_, r)| r),
         mention_unseen: !deleted && extras.mention_unseen.contains(&row.id),
+        moved_from_request_id: row.moved_from_request_id.filter(|_| !row.purged),
+        read_by_other: false,
     }
 }
 
@@ -2525,6 +2527,7 @@ impl ImService {
                                 full_name: name,
                                 read_at_utc: Some(at),
                                 time_unknown: false,
+                                is_desktop_admin: false,
                             })
                             .collect();
                         items.sort_by_key(|r| r.read_at_utc);
@@ -2547,6 +2550,7 @@ impl ImService {
                                     full_name: name,
                                     read_at_utc: at,
                                     time_unknown: at.is_none(),
+                                    is_desktop_admin: false,
                                 }
                             })
                             .collect();

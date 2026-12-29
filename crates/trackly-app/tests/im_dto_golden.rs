@@ -47,6 +47,8 @@ fn base(id: i64, seq: i64, rev: i64, text: &str) -> ImMessageDto {
         attention: None,
         attention_rev: None,
         mention_unseen: false,
+        moved_from_request_id: None,
+        read_by_other: false,
     }
 }
 
@@ -120,6 +122,9 @@ fn messages_serialize_as_fixture() {
     ])
     .unwrap();
     assert_eq!(got, fixture()["messages"]);
+    // Старый номер сообщения - внутреннее дело переноса (T-56-09-03).
+    let text = got.to_string().to_lowercase();
+    assert!(!text.contains("legacy"), "{text}");
 }
 
 #[test]
@@ -185,6 +190,7 @@ fn message_info_frozen_serializes_as_fixture() {
             full_name: "Петров П.П.".into(),
             read_at_utc: Some(1_700_000_100),
             time_unknown: false,
+            is_desktop_admin: false,
         }],
         frozen: true,
         ..Default::default()

@@ -33,7 +33,7 @@ export interface ImConversation {
   /** `creator` | `member`; подпись «Автор» рисует клиент. */
   myRole?: string | null;
   archived?: boolean;
-  /** `left` | `archived` | `peer_disabled`. */
+  /** `left` | `archived` | `peer_disabled` | `request_closed`. */
   readOnlyReason?: string | null;
   pinnedAtUtc?: number | null;
   peerUserId?: number | null;
@@ -112,6 +112,10 @@ export interface ImMessage {
   attentionRev?: number | null;
   /** Упоминание добавлено правкой прочитанного сообщения и ещё не снято (считает сервер). */
   mentionUnseen?: boolean;
+  /** «из заявки №N»: сообщение пришло при объединении заявок. */
+  movedFromRequestId?: number | null;
+  /** Своё сообщение заявки прочитано другой стороной, хотя `peerLastReadSeq` до него не дошёл. */
+  readByOther?: boolean;
 }
 
 export interface ImReplyTo {
@@ -226,6 +230,8 @@ export interface ImInfoReader extends ImInfoPerson {
   readAtUtc?: number | null;
   /** Время прочтения восстановить нельзя (бэкфилл, D-31). */
   timeUnknown?: boolean;
+  /** Общая учётная запись десктопов: «Администратор (десктоп)». */
+  isDesktopAdmin?: boolean;
 }
 
 export interface ImInfoReaction {
@@ -243,6 +249,8 @@ export interface ImMessageInfo {
   unreadMore?: boolean;
   /** Вышедший участник: данные заморожены на момент выхода. */
   frozen?: boolean;
+  /** Чьё прочтение даёт ✓✓; только у своего сообщения в заявке. */
+  legend?: 'employee' | 'specialist' | 'specialistParty' | null;
 }
 
 export interface ImSearchRequest {
