@@ -9,7 +9,8 @@
 //
 // Ветка вне списка бесед (Фаза 56): в im_draft_list её черновика нет, он приходит вместе с беседой
 // через openDraft(conv, { server }) и applyServerDraft. Здесь чужая версия встаёт и в открытое поле,
-// но только в нетронутое.
+// но только в нетронутое. Пока версия сервера неизвестна (после перезапуска или обрыва), копия такой
+// ветки на сервер не уходит: при открытии расходящиеся тексты склеиваются, ни один не пропадает.
 //
 // Порядок по беседе: put, flush и отправка идут по одной цепочке (queue). Метки stamp растут
 // монотонно; отправка ставит clearedAt, и всё, что старше метки, отбрасывается — put,
@@ -77,6 +78,8 @@ const holds = new Map<number, Map<number, SendHold>>();
 const blocked = new Set<number>();
 /** Беседы вне im_draft_list: их черновик приносит applyServerDraft. */
 const outside = new Set<number>();
+/** Из них те, чья серверная версия известна: копию есть с чем сравнить. */
+const fresh = new Set<number>();
 /** Последняя своя запись беседы (put, отправка, стирание): когда (Date.now) и что осталось. */
 const ownWrite = new Map<number, { at: number; body: string }>();
 /** Серверный текст, поставленный в поле открытой беседы: пока он там же, поле не тронуто. */
@@ -99,6 +102,7 @@ function resetState(): void {
   holds.clear();
   blocked.clear();
   outside.clear();
+  fresh.clear();
   ownWrite.clear();
   shown = '';
   local = new Map();
@@ -120,7 +124,8 @@ function uid(): number | null {
   return id;
 }
 
-type StoredDrafts = Record<string, { body: string; ts: number; base?: number }>;
+/** `out` - беседа вне im_draft_list. */
+type StoredDrafts = Record<string, { body: string; ts: number; base?: number; out?: true }>;
 
 function readStored(id: number): StoredDrafts {
   const out: StoredDrafts = {};
@@ -129,11 +134,12 @@ function readStored(id: number): StoredDrafts {
   try {
     const obj = JSON.parse(raw) as Record<string, unknown>;
     for (const [k, v] of Object.entries(obj)) {
-      const e = v as { body?: unknown; ts?: unknown; base?: unknown } | null;
+      const e = v as { body?: unknown; ts?: unknown; base?: unknown; out?: unknown } | null;
       if (!Number.isInteger(Number(k)) || !e) continue;
       if (typeof e.body !== 'string' || typeof e.ts !== 'number') continue;
       out[k] = { body: e.body, ts: e.ts };
       if (typeof e.base === 'number') out[k].base = e.base;
+      if (e.out === true) out[k].out = true;
     }
   } catch {
     // битая запись: копий нет
@@ -158,6 +164,7 @@ function hydrateLocal(): void {
   hydratedFor = id;
   local = new Map();
   for (const [k, e] of Object.entries(readStored(id))) {
+    if (e.out) outside.add(Number(k));
     local.set(Number(k), {
       body: e.body,
       ts: e.ts,
@@ -168,15 +175,35 @@ function hydrateLocal(): void {
   }
 }
 
+/** Беседы нет в im_draft_list: её черновик придёт только с самой беседой. */
+export function noteOutside(conv: number): void {
+  outside.add(conv);
+}
+
+export function isOutside(conv: number): boolean {
+  return outside.has(conv);
+}
+
+/** Серверная версия беседы вне списка неизвестна: запись могла бы молча стереть чужую. */
+function isWaiting(conv: number): boolean {
+  return outside.has(conv) && !fresh.has(conv);
+}
+
+/** Серверная метка, поверх которой набран текст. */
+function baseFor(conv: number): number {
+  if (isWaiting(conv)) return local.get(conv)?.base ?? 0;
+  if (chatDrafts.loaded || outside.has(conv)) return seenTs.get(conv) ?? 0;
+  // Серверных версий ещё не видели: сравнивать не с чем, набранное важнее.
+  return Number.MAX_SAFE_INTEGER;
+}
+
 function writeLocal(conv: number, body: string, stamp: number): void {
   hydrateLocal();
-  // Серверных версий ещё не видели: сравнивать не с чем, набранное важнее.
-  const base =
-    chatDrafts.loaded || outside.has(conv) ? (seenTs.get(conv) ?? 0) : Number.MAX_SAFE_INTEGER;
+  const base = baseFor(conv);
   const e: LocalEntry = { body, ts: getChatHost().now(), base, stamp };
   local.set(conv, e);
   editStored((obj) => {
-    obj[String(conv)] = { body, ts: e.ts, base };
+    obj[String(conv)] = { body, ts: e.ts, base, ...(outside.has(conv) ? { out: true } : {}) };
   });
 }
 
@@ -305,8 +332,18 @@ function isOldAnswer(conv: number, draft: { body: string; ts: number } | null): 
 export function applyServerDraft(conv: number, draft: ImDraft | null): void {
   outside.add(conv);
   hydrateLocal();
+  const waited = isWaiting(conv);
+  fresh.add(conv);
   const got = draft && { body: canonBody(draft.body, draft.format), ts: draft.updatedAtUtc };
-  if (isOldAnswer(conv, got)) return;
+  if (!isOldAnswer(conv, got)) noteServerDraft(conv, got);
+  else if (!waited) return;
+  if (waited) settleCopy(conv);
+  if (conv !== chatDrafts.conversationId || latest.has(conv)) return;
+  if (chatDrafts.editorValue !== '' && chatDrafts.editorValue !== shown) return;
+  showStored(conv);
+}
+
+function noteServerDraft(conv: number, got: { body: string; ts: number } | null): void {
   if (got) {
     noteServerTs(conv, got.ts);
     const e = local.get(conv);
@@ -314,9 +351,20 @@ export function applyServerDraft(conv: number, draft: ImDraft | null): void {
     if (e && attempted.get(conv) === got.body) e.base = Math.max(e.base, got.ts);
   }
   setServerDraft(conv, got && got.body !== '' && !isHeld(conv, got.body) ? got : null);
-  if (conv !== chatDrafts.conversationId || latest.has(conv)) return;
-  if (chatDrafts.editorValue !== '' && chatDrafts.editorValue !== shown) return;
-  showStored(conv);
+}
+
+/** Версия сервера стала известна: ждавшая копия склеивается с более новой чужой или уходит сама. */
+function settleCopy(conv: number): void {
+  const e = local.get(conv);
+  if (!e || takenElsewhere(conv, e)) return;
+  const server = chatDrafts.serverDrafts[conv] ?? null;
+  if (server === null || isStale(conv, e.stamp) || !isOutdated(e, server)) {
+    void flushOne(conv);
+    return;
+  }
+  const merged = mergeRestore(e.body, server.body);
+  if (merged === server.body) dropLocal(conv);
+  else setText(conv, merged);
 }
 
 /** Ставит в поле сохранённое: локальная копия, если сервер её не обогнал, иначе серверная версия. */
@@ -381,6 +429,7 @@ export function closeDraft(): void {
 
 async function doPut(conv: number, body: string, stamp: number): Promise<void> {
   if (isStale(conv, stamp) || blocked.has(conv)) return;
+  if (isWaiting(conv)) return; // копия ждёт открытия беседы (settleCopy)
   const sess = session;
   attempted.set(conv, body);
   try {
@@ -445,30 +494,38 @@ export function setText(conv: number, text: string): void {
   schedule(conv, text);
 }
 
+/** Копию из хранилища уже убрала или заменила другая вкладка: здесь она снимается. */
+function takenElsewhere(conv: number, e: LocalEntry): boolean {
+  const id = uid();
+  if (!e.hydrated || id === null || sameStored(readStored(id)[String(conv)], e)) return false;
+  local.delete(conv);
+  return true;
+}
+
+function flushOne(conv: number): Promise<void> {
+  return queue(conv, async () => {
+    const e = local.get(conv);
+    if (!e || isWaiting(conv) || takenElsewhere(conv, e)) return;
+    // Копия старше отправки или обогнана версией с другого места — не нужна.
+    if (isStale(conv, e.stamp) || isOutdated(e, chatDrafts.serverDrafts[conv] ?? null)) {
+      dropLocal(conv, e.stamp);
+      return;
+    }
+    if (timers.has(conv)) return; // свежий ввод уже в пути
+    await doPut(conv, e.body, e.stamp);
+  });
+}
+
 /** Отправляет локальные копии на сервер (ресинк, возврат сети); устаревшие стирает. */
 export async function flushLocal(): Promise<void> {
   hydrateLocal();
-  const convs = [...local.keys()];
-  await Promise.all(
-    convs.map((conv) =>
-      queue(conv, async () => {
-        const e = local.get(conv);
-        if (!e) return;
-        const id = uid();
-        if (e.hydrated && id !== null && !sameStored(readStored(id)[String(conv)], e)) {
-          local.delete(conv); // копию уже убрала или заменила другая вкладка
-          return;
-        }
-        // Копия старше отправки или обогнана версией с другого места — не нужна.
-        if (isStale(conv, e.stamp) || isOutdated(e, chatDrafts.serverDrafts[conv] ?? null)) {
-          dropLocal(conv, e.stamp);
-          return;
-        }
-        if (timers.has(conv)) return; // свежий ввод уже в пути
-        await doPut(conv, e.body, e.stamp);
-      }),
-    ),
-  );
+  await Promise.all([...local.keys()].map(flushOne));
+}
+
+/** Связь вернулась: за время обрыва черновик ветки могли сменить с другого ПК. */
+function onResync(): void {
+  for (const conv of local.keys()) fresh.delete(conv);
+  void loadDrafts().then(flushLocal);
 }
 
 /**
@@ -610,10 +667,7 @@ export function draftPreviewFor(conv: number): string | null {
 export function startChatDrafts(): () => void {
   started += 1;
   if (started === 1) {
-    offs = [
-      onDraftSignal(() => void loadDrafts()),
-      subscribeResync(() => void loadDrafts().then(flushLocal)),
-    ];
+    offs = [onDraftSignal(() => void loadDrafts()), subscribeResync(onResync)];
   }
   hydrateLocal();
   void loadDrafts().then(flushLocal);

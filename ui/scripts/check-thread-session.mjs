@@ -12,7 +12,8 @@
 //   [T4] startThreadRuntime: части снимаются в обратном порядке, подписок и слушателей не остаётся;
 //   [T5] ветка не зовёт im_list и не запускает список; раздел «Чат» - зовёт;
 //   [T6] неудачное открытие: failed, повтор только по retry и retryFailed;
-//   [T7] черновик, пришедший за время открытия (setDraft), побеждает тот, с которым открывали.
+//   [T7] черновик, пришедший за время открытия (setDraft), побеждает тот, с которым открывали;
+//   [T8] неотправленное ветки сверено до её открытия: её серверный черновик не затёрт, в поле оба;
 //
 // И НАСТОЯЩИЙ Thread.svelte в подставной DOM (_component-harness), дочерние компоненты - заглушки:
 //   [V1] до готовности - загрузка, затем лента и поле ввода с событиями и текстами владельца;
@@ -25,7 +26,8 @@
 //   [V7] пересылка и люди для «@» по props;
 //   [V8] меню, облачко и подтверждение удаления закрываются (MessageGroup, по тексту);
 //   [V9] неотправленное в закрытой ветке: свой текст, только «Удалить» (настоящий PendingMessage);
-//   [V10] в Thread.svelte нет ни слова о том, к чему она относится, и сравнения вида беседы.
+//   [V10] в Thread.svelte нет ни слова о том, к чему она относится, и сравнения вида беседы;
+//   [V11] копия, оставшаяся без связи, уходит по следующей сводке, даже если черновика нет, как и раньше.
 // Ограничение: высота, фокус, прокрутка и вид проверяются в приложении.
 //
 // Usage: node scripts/check-thread-session.mjs [--selftest]
@@ -294,6 +296,26 @@ async function runCases(overrides) {
       ],
     );
     session.close();
+
+    // Ветку в этом сеансе уже открывали: её версия известна, а черновик сменили с другого ПК.
+    await reset();
+    const again = make().session;
+    await again.select(A, { summary: conv(A), draft: null });
+    again.close();
+    const slow = deferred();
+    orphan(A, 'Неотправленное');
+    H.on.im_history = async (a) => {
+      if (a.limit !== undefined) await slow.promise;
+      return page(a.conversationId);
+    };
+    void pending.reconcileAll();
+    await until(() => H.calls.some((c) => c.n === 'im_history' && c.a.limit !== undefined));
+    const reopened = again.select(A, { summary: conv(A), draft: draftOf(A, 'С другого ПК') });
+    await ui.settle();
+    slow.res();
+    await reopened;
+    eq('T1', 'в поле при повторном открытии', D.editorValue, 'Неотправленное\nС другого ПК');
+    again.close();
   });
 
   await guard('T2', async () => {
@@ -437,6 +459,34 @@ async function runCases(overrides) {
     session.setDraft(draftOf(A, 'С другого ПК', 2100));
     eq('T7', 'после открытия', D.editorValue, 'С другого ПК');
     session.close();
+  });
+
+  await guard('T8', async () => {
+    // Прежний сеанс: ветку открыли, отправка не прошла.
+    const { session } = make();
+    H.on.im_send = async () => {
+      throw { code: 'VALIDATION', message: 'x' };
+    };
+    await session.select(A, { summary: conv(A), draft: null });
+    drafts.setText(A, 'Неотправленное');
+    pending.send(A);
+    await until(() => pending.chatPending.items[0]?.status === 'failed');
+    session.close();
+    // Перезапуск: память пуста, хранилище цело.
+    const kept = new Map(mem);
+    scoped.resetUserScoped();
+    for (const [k, v] of kept) mem.set(k, v);
+    H.on = {};
+    H.calls = [];
+    await pending.reconcileAll();
+    await new Promise((r) => setTimeout(r, drafts.DRAFT_DEBOUNCE_MS + 100));
+    eq('T8', 'до открытия на сервер ничего не ушло', names().includes('im_draft_put'), false);
+    eq('T8', 'запись прошлого сеанса снята', mem.has(st.pendingKey(H.user)), false);
+    const next = make().session;
+    await next.select(A, { summary: conv(A), draft: draftOf(A, 'С другого ПК') });
+    const { bodyPlain } = await import(pkgUrl('chat', 'policies/draftDoc.ts'));
+    eq('T8', 'в поле', bodyPlain(D.editorValue), 'Неотправленное\nС другого ПК');
+    next.close();
   });
 
   // --- Thread.svelte ---
@@ -689,6 +739,31 @@ async function runCases(overrides) {
   )
     bad.push('[V8] MessageGroup не закрывает меню, облачко и подтверждение удаления');
 
+  await guard('V11', async () => {
+    const cur = changing({ conversation: conv(A), summary: conv(A), draft: null });
+    await openThread(cur.props);
+    await until(() => ui.seen('Composer').length === 1);
+    H.on.im_draft_put = async () => {
+      throw new Error('сеть');
+    };
+    drafts.setText(A, 'Без связи');
+    await new Promise((r) => setTimeout(r, drafts.DRAFT_DEBOUNCE_MS + 100));
+    H.on = {};
+    H.calls = [];
+    for (const h of [...H.resync]) h();
+    await ui.settle();
+    eq('V11', 'до сводки', names().includes('im_draft_put'), false);
+    cur.set({ conversation: conv(A) });
+    await ui.settle();
+    eq(
+      'V11',
+      'после сводки',
+      H.calls.filter((c) => c.n === 'im_draft_put').map((c) => c.a.body),
+      ['Без связи'],
+    );
+    eq('V11', 'в поле', D.editorValue, 'Без связи');
+  });
+
   await guard('V9', async () => {
     const item = {
       clientMsgId: 'c1',
@@ -719,6 +794,20 @@ async function runCases(overrides) {
 }
 
 const MUTANTS = [
+  {
+    name: 'прежний черновик в новой сводке не замечен',
+    file: THREAD,
+    from: '(next === lastDraft && from === lastDraftFrom)',
+    to: 'next === lastDraft',
+    expect: 'V11',
+  },
+  {
+    name: 'сверка забыла, что беседа вне списка',
+    file: CHAT + 'stores/pending.svelte.ts',
+    from: '    if (missing.some((r) => r.out)) noteOutside(conversationId);\n',
+    to: '',
+    expect: 'T8',
+  },
   {
     name: 'черновик открыт раньше сверки',
     file: SES,

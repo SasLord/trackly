@@ -92,6 +92,7 @@
   let opened: number | null = null;
   let lastConversation: ImConversation | null = null;
   let lastDraft: ImDraft | null = null;
+  let lastDraftFrom: ImConversation | null = null;
   let jumpToken = 0;
 
   const id = $derived(conversation.id);
@@ -116,6 +117,7 @@
     opened = conversation.id;
     lastConversation = conversation;
     lastDraft = draft;
+    lastDraftFrom = conversation;
     setOpenContext(conversation);
     setThreadEvents(opened, events, readAuditId);
     void session.select(opened, { summary, draft, onreadevents });
@@ -189,11 +191,16 @@
     });
   });
 
+  // Каждая новая сводка несёт и черновик, даже прежний (null после null): копия, ждавшая ответа
+  // сервера, уходит по нему.
   $effect(() => {
     const next = draft;
+    const from = conversation;
     untrack(() => {
-      if (opened === null || next === lastDraft) return;
+      if (opened !== from.id || (next === lastDraft && from === lastDraftFrom)) return;
+      if (next === lastDraft && from.readOnly) return;
       lastDraft = next;
+      lastDraftFrom = from;
       session.setDraft(next);
     });
   });

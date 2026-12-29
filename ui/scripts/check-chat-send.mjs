@@ -1074,12 +1074,12 @@ const MUTANTS = [
     file: PND,
     edits: [
       [
-        '  storeAdd({ clientMsgId, conversationId, text, createdAtSec, reply: replyTarget });\n',
+        '  storeAdd({\n    clientMsgId,\n    conversationId,\n    text,\n    createdAtSec,\n    reply: replyTarget,\n    ...(isOutside(conversationId) ? { out: true } : {}),\n  });\n',
         '',
       ],
       [
         '  const snap = beginSend(conversationId, text);\n',
-        '  const snap = beginSend(conversationId, text);\n  storeAdd({ clientMsgId, conversationId, text, createdAtSec, reply: replyTarget });\n',
+        '  const snap = beginSend(conversationId, text);\n  storeAdd({\n    clientMsgId,\n    conversationId,\n    text,\n    createdAtSec,\n    reply: replyTarget,\n    ...(isOutside(conversationId) ? { out: true } : {}),\n  });\n',
       ],
     ],
     expect: 'S5',

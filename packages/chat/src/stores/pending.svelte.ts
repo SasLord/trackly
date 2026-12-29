@@ -27,7 +27,9 @@ import {
   beginSend,
   clearAfterSend,
   endSend,
+  isOutside,
   loadDrafts,
+  noteOutside,
   peekText,
   restore,
 } from './drafts.svelte';
@@ -65,6 +67,8 @@ interface StoredRecord {
   conversationId: number;
   text: string;
   createdAtSec: number;
+  /** Беседа вне im_draft_list: до её открытия черновик сервера неизвестен. */
+  out?: true;
   /** Выбор ответа на момент отправки: после перезагрузки возвращается вместе с текстом (IN-04). */
   reply?: ReplyTarget | null;
 }
@@ -167,6 +171,7 @@ function readStored(userId: number): StoredRecord[] {
           text: r.text,
           createdAtSec: r.createdAtSec,
           reply: isReplyTarget(r.reply) ? r.reply : null,
+          ...(r.out === true ? { out: true as const } : {}),
         });
       }
     }
@@ -345,7 +350,14 @@ export function send(
   // Оригинал запоминается в момент отправки: дальше беседа может выбрать другой ответ.
   const replyTarget = currentReply(conversationId);
   const replyToId = replyTarget?.id ?? null;
-  storeAdd({ clientMsgId, conversationId, text, createdAtSec, reply: replyTarget });
+  storeAdd({
+    clientMsgId,
+    conversationId,
+    text,
+    createdAtSec,
+    reply: replyTarget,
+    ...(isOutside(conversationId) ? { out: true } : {}),
+  });
   const snap = beginSend(conversationId, text);
   if (snap.text === '') {
     storeRemove(userId, [clientMsgId]);
@@ -448,6 +460,7 @@ async function reconcileConversation(
   if (missing.length > 0) {
     if (!chatDrafts.loaded) await loadDrafts();
     if (sess !== session) return;
+    if (missing.some((r) => r.out)) noteOutside(conversationId);
     // Тела — документы или прежний текст: склеиваются по порядку отправки.
     restore(
       conversationId,

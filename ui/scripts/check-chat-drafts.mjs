@@ -29,7 +29,10 @@
 //   [W3] сигнал при набранном тексте поле не меняет;
 //   [W4] сигнал при пустом или нетронутом поле подставляет чужую версию, а удаление убирает её;
 //   [W5] dropDraft: поле, копия и превью пусты, im_draft_put не уходит, поздний ответ не воскрешает;
-//   [W6] отказ 403 в ветке не перечитывает im_list; сверка неотправленного склеивает текст с черновиком.
+//   [W6] отказ 403 в ветке не перечитывает im_list; сверка неотправленного склеивает текст с черновиком;
+//   [W7] перезапуск: копия без связи и более новая версия с другого ПК - до открытия ни одного put, после -
+//        оба текста; копия поверх той же версии побеждает без удвоения;
+//   [W8] то же в живом сеансе через ресинк; у бесед из списка побеждает сервер, как раньше.
 // Ограничение: реальный localStorage, фокус и рендер редактора — только в приложении (UNVERIFIED до Плана 33).
 //
 // Usage: node scripts/check-chat-drafts.mjs [--selftest]
@@ -829,6 +832,83 @@ async function runCases(overrides) {
       D.editorValue === 'Неотправленное\nЧерновик',
       `сверка потеряла черновик: ${D.editorValue}`,
     );
+
+    // W7: сброс пользователя стирает ключи, поэтому хранилище возвращается руками, как после F5
+    const offline = async (server) => {
+      reset();
+      await d.openDraft(X, { server });
+      H.fail = true;
+      await typeAndSave(X, 'Без связи');
+      H.fail = false;
+      expect('W7', puts().length === 1, `попыток записи: ${puts().length}`);
+    };
+    const restart = async () => {
+      d.closeDraft();
+      const kept = new Map(mem);
+      scoped.resetUserScoped();
+      for (const [k, v] of kept) mem.set(k, v);
+      H.calls = [];
+      await d.loadDrafts();
+      await d.flushLocal();
+    };
+    const base = srv(X, 'Основа', 1500);
+    const other = srv(X, 'С другого ПК', 1990);
+    const both = 'Без связи\nС другого ПК';
+    for (const [name, server, want] of [
+      ['версии не было', null, both],
+      ['версию обогнали', base, both],
+    ]) {
+      await offline(server);
+      await restart();
+      expect('W7', puts().length === 0, `${name}: копия ушла до открытия`);
+      expect('W7', d.draftPreviewFor(X) === 'Без связи', `${name}: копия пропала`);
+      await d.openDraft(X, { server: other });
+      expect('W7', D.editorValue === want, `${name}: в поле: ${D.editorValue}`);
+      await wait(650);
+      expect('W7', puts().at(-1)?.args.body === want, `${name}: на сервер ушли не оба текста`);
+    }
+    for (const [name, server] of [
+      ['та же версия', base],
+      ['черновика нет', null],
+    ]) {
+      await offline(server);
+      await restart();
+      await d.openDraft(X, { server });
+      await wait(0);
+      expect('W7', D.editorValue === 'Без связи', `${name}: в поле: ${D.editorValue}`);
+      expect('W7', puts().at(-1)?.args.body === 'Без связи', `${name}: копия не ушла`);
+      expect('W7', !mem.has(keyA), `${name}: копия осталась`);
+    }
+
+    // W8
+    const resync = async () => {
+      for (const h of [...H.resync]) h();
+      await wait(0);
+    };
+    await offline(base);
+    H.calls = [];
+    await resync();
+    expect('W8', puts().length === 0, 'копия ушла до ответа сервера');
+    d.applyServerDraft(X, other);
+    expect('W8', D.editorValue === both, `в поле: ${D.editorValue}`);
+    await wait(650);
+    expect('W8', puts().at(-1)?.args.body === both, 'на сервер ушли не оба текста');
+    await offline(null);
+    H.calls = [];
+    await resync();
+    d.applyServerDraft(X, null);
+    await wait(0);
+    expect('W8', puts().at(-1)?.args.body === 'Без связи', 'копия не ушла после ответа');
+    reset();
+    await d.loadDrafts();
+    await d.openDraft(B);
+    H.fail = true;
+    await typeAndSave(B, 'Без связи');
+    H.fail = false;
+    H.calls = [];
+    H.drafts = [srv(B, 'С другого ПК', 1990)];
+    await resync();
+    expect('W8', puts().length === 0 && !mem.has(keyA), 'беседа из списка: правило изменилось');
     scoped.resetUserScoped();
   }
 
@@ -838,6 +918,41 @@ async function runCases(overrides) {
 }
 
 const MUTANTS = [
+  {
+    name: 'копия ветки уходит до сравнения',
+    file: DRF,
+    from: '  return outside.has(conv) && !fresh.has(conv);',
+    to: '  return false;',
+    expect: 'W7',
+  },
+  {
+    name: 'признак ветки не переживает перезапуск',
+    file: DRF,
+    from: '    if (e.out) outside.add(Number(k));\n',
+    to: '',
+    expect: 'W7',
+  },
+  {
+    name: 'разошедшаяся копия пропадает молча',
+    file: DRF,
+    from: '  else setText(conv, merged);',
+    to: '  else dropLocal(conv);',
+    expect: 'W7',
+  },
+  {
+    name: 'копия поверх той же версии удваивает текст',
+    file: DRF,
+    from: ' || isStale(conv, e.stamp) || !isOutdated(e, server)) {\n    void flushOne',
+    to: ') {\n    void flushOne',
+    expect: 'W7',
+  },
+  {
+    name: 'после обрыва копия не сравнивается',
+    file: DRF,
+    from: '  for (const conv of local.keys()) fresh.delete(conv);\n',
+    to: '',
+    expect: 'W8',
+  },
   {
     name: 'сверх пределов таблиц возвращённое отбрасывается',
     file: DOC,
@@ -1066,8 +1181,8 @@ const MUTANTS = [
   {
     name: 'ответ, прочитанный до своей записи, принят за свежий',
     file: DRF,
-    from: '  if (isOldAnswer(conv, got)) return;\n',
-    to: '',
+    from: '  if (!isOldAnswer(conv, got)) noteServerDraft(conv, got);\n  else if (!waited) return;\n',
+    to: '  noteServerDraft(conv, got);\n',
     expect: 'W1',
   },
   {

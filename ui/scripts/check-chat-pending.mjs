@@ -355,8 +355,8 @@ const MUTANTS = [
   {
     name: 'IN-04: запись без ответа',
     file: PND,
-    from: '  storeAdd({ clientMsgId, conversationId, text, createdAtSec, reply: replyTarget });',
-    to: '  storeAdd({ clientMsgId, conversationId, text, createdAtSec });',
+    from: '    reply: replyTarget,\n    ...(isOutside',
+    to: '    ...(isOutside',
     expect: 'P10',
   },
   {
