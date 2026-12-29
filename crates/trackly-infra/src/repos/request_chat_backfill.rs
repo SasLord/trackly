@@ -17,7 +17,7 @@ use trackly_core::domain::im_doc::{strip_spoofing, validate_doc, MAX_MEDIA};
 use trackly_core::error::AppError;
 
 use super::im_sqlite::ImMessageNew;
-use super::request_chat::migrated_flag_on;
+use super::request_chat::{migrated_flag_on, set_migrated_flag_on, split_read};
 use super::SqliteImRepository;
 use crate::error_conversions::map_rusqlite;
 
@@ -50,6 +50,10 @@ pub struct BackfillStats {
     pub orphan_messages: usize,
     /// Сообщения заявок `ad_register`, где чата нет: остались в `chat_messages`.
     pub ad_register_messages: usize,
+    /// Перенесено отметок прочтения (человек и заявка).
+    pub reads: usize,
+    /// Перенесено заглушений.
+    pub mutes: usize,
 }
 
 struct LegacyMessage {
@@ -74,12 +78,15 @@ struct Part<'a> {
 }
 
 /// Переносит всю переписку заявок. Фиксирует или откатывает вызывающий.
-pub fn run_on(tx: &Transaction<'_>, _now: i64) -> Result<BackfillReport, AppError> {
+pub fn run_on(tx: &Transaction<'_>, now: i64) -> Result<BackfillReport, AppError> {
     if migrated_flag_on(tx)? {
         return Ok(BackfillReport::AlreadyDone);
     }
     let mut stats = BackfillStats::default();
     transfer_messages_on(tx, &mut stats)?;
+    stats.reads = transfer_reads_on(tx)?;
+    stats.mutes = transfer_mutes_on(tx)?;
+    set_migrated_flag_on(tx, now)?;
     Ok(BackfillReport::Done(stats))
 }
 
@@ -339,6 +346,89 @@ fn reparent_file_on(
     tx.execute(
         "UPDATE attachments SET parent_kind = 'im_message', parent_id = ?2 WHERE id = ?1",
         params![attachment_id, message_id],
+    )
+    .map_err(map_rusqlite)
+}
+
+// ------------------------------------------------- прочтения и заглушения
+
+/// Старая отметка «прочитаны чужие с id не больше L» -> курсор по `seq` и имена
+/// прочитанного выше него. Время нигде не пишется: старая модель его не знала (D-27).
+/// Без отметки строк нет: иначе человек выглядел бы прочитавшим.
+/// Отметки заявок без беседы (`ad_register`, несуществующие) не нужны никому.
+fn transfer_reads_on(tx: &Transaction<'_>) -> Result<usize, AppError> {
+    let marks: Vec<(i64, i64, i64, i64)> = tx
+        .prepare(
+            "SELECT c.id, r.user_id, r.last_message_id, r.last_audit_id \
+               FROM chat_reads r JOIN im_conversations c ON c.request_id = r.request_id \
+              ORDER BY c.id, r.user_id",
+        )
+        .map_err(map_rusqlite)?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .map_err(map_rusqlite)?
+        .collect::<Result<_, _>>()
+        .map_err(map_rusqlite)?;
+    for &(conv, user, last_message, last_audit) in &marks {
+        let (cursor, above) = split_read(&read_rows_on(tx, conv, user, last_message)?);
+        tx.execute(
+            "INSERT INTO im_reader_state (conversation_id, user_id, last_read_seq, last_audit_id) \
+             VALUES (?1, ?2, ?3, ?4) \
+             ON CONFLICT (conversation_id, user_id) DO UPDATE SET \
+               last_read_seq = excluded.last_read_seq, last_audit_id = excluded.last_audit_id",
+            params![conv, user, cursor, last_audit],
+        )
+        .map_err(map_rusqlite)?;
+        if cursor > 0 {
+            tx.execute(
+                "INSERT INTO im_read_advances \
+                   (conversation_id, user_id, up_to_seq, at_utc, synthetic) \
+                 VALUES (?1, ?2, ?3, NULL, 0)",
+                params![conv, user, cursor],
+            )
+            .map_err(map_rusqlite)?;
+        }
+        for message_id in above {
+            tx.execute(
+                "INSERT INTO im_message_reads (message_id, user_id, at_utc) VALUES (?1, ?2, NULL)",
+                params![message_id, user],
+            )
+            .map_err(map_rusqlite)?;
+        }
+    }
+    Ok(marks.len())
+}
+
+/// Строки для [`split_read`]: `(seq, id, чужое, прочитано)`. Автор NULL - чужой.
+fn read_rows_on(
+    tx: &Transaction<'_>,
+    conv: i64,
+    user: i64,
+    last_message: i64,
+) -> Result<Vec<(i64, i64, bool, bool)>, AppError> {
+    let mut st = tx
+        .prepare_cached(
+            "SELECT seq, id, author_user_id IS NOT ?2, legacy_chat_id <= ?3 \
+               FROM im_messages WHERE conversation_id = ?1 AND legacy_chat_id IS NOT NULL \
+              ORDER BY seq",
+        )
+        .map_err(map_rusqlite)?;
+    let rows = st
+        .query_map(params![conv, user, last_message], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })
+        .map_err(map_rusqlite)?;
+    rows.collect::<Result<_, _>>().map_err(map_rusqlite)
+}
+
+/// Заглушение не зависит от прочтения: строки состояния могло не быть (D-11).
+fn transfer_mutes_on(tx: &Transaction<'_>) -> Result<usize, AppError> {
+    tx.execute(
+        "INSERT INTO im_reader_state (conversation_id, user_id, muted) \
+         SELECT c.id, m.user_id, 1 \
+           FROM chat_mutes m JOIN im_conversations c ON c.request_id = m.request_id \
+          WHERE true \
+         ON CONFLICT (conversation_id, user_id) DO UPDATE SET muted = 1",
+        [],
     )
     .map_err(map_rusqlite)
 }

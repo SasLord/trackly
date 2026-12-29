@@ -10,6 +10,9 @@ use tempfile::TempDir;
 
 use trackly_core::domain::im::EMPTY_DOC_JSON;
 use trackly_infra::repos::im_ops::doc_attachment_ids;
+use trackly_infra::repos::request_chat::{
+    events_cursor_on, legacy_unread_summary_on, migrated_flag_on, unread_summary_on,
+};
 use trackly_infra::repos::request_chat_backfill::{
     normalize_legacy_text, run_on, BackfillReport, BackfillStats,
 };
@@ -300,6 +303,8 @@ fn messages_keep_author_time_source_and_order() {
             dropped_client_ids: 1,
             orphan_messages: 1,
             ad_register_messages: 1,
+            reads: 7,
+            mutes: 2,
         }
     );
 }
@@ -537,4 +542,216 @@ fn empty_db_is_fine() {
     let dir = TempDir::new().unwrap();
     let mut c = legacy_empty_db(&dir);
     assert_eq!(run(&mut c), BackfillReport::Done(BackfillStats::default()));
+}
+
+// ------------------------------------------------- прочтения, события, заглушения
+
+const USERS: [i64; 5] = [ADMIN, PETROV, SIDOROV, MANAGER, NO_MARKS];
+
+fn conv_of(c: &Connection, req: i64) -> i64 {
+    count(
+        c,
+        &format!("SELECT id FROM im_conversations WHERE request_id = {req}"),
+    )
+}
+
+/// `(last_read_seq, старые id из im_message_reads)` пользователя в заявке.
+fn read_state(c: &Connection, user: i64, req: i64) -> (i64, Vec<i64>) {
+    let conv = conv_of(c, req);
+    (
+        count(
+            c,
+            &format!(
+                "SELECT COALESCE((SELECT last_read_seq FROM im_reader_state
+                   WHERE conversation_id = {conv} AND user_id = {user}), 0)"
+            ),
+        ),
+        ints(
+            c,
+            &format!(
+                "SELECT m.legacy_chat_id FROM im_message_reads r
+                   JOIN im_messages m ON m.id = r.message_id
+                  WHERE r.user_id = {user} AND m.conversation_id = {conv} ORDER BY m.seq"
+            ),
+        ),
+    )
+}
+
+/// Непрочитанность каждого чужого сообщения у каждого человека: та же, что была.
+#[test]
+fn every_message_keeps_its_read_state() {
+    let (c, _s, _d) = migrated();
+    let mut seen = (0, 0);
+    for user in USERS {
+        let rows: Vec<(i64, bool, bool)> = c
+            .prepare(
+                "SELECT o.id,
+                        o.id <= COALESCE((SELECT last_message_id FROM chat_reads r
+                                WHERE r.user_id = ?1 AND r.request_id = o.request_id), 0),
+                        m.seq <= COALESCE((SELECT last_read_seq FROM im_reader_state s
+                                WHERE s.user_id = ?1
+                                  AND s.conversation_id = m.conversation_id), 0)
+                        OR EXISTS (SELECT 1 FROM im_message_reads x
+                                    WHERE x.message_id = m.id AND x.user_id = ?1)
+                   FROM im_messages m JOIN chat_messages o ON o.id = m.legacy_chat_id
+                  WHERE m.author_user_id IS NOT ?1",
+            )
+            .unwrap()
+            .query_map([user], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        for (id, old, new) in rows {
+            assert_eq!(new, old, "пользователь {user}, сообщение {id}");
+            if old {
+                seen.0 += 1;
+            } else {
+                seen.1 += 1;
+            }
+        }
+    }
+    assert!(seen.0 > 5 && seen.1 > 5, "проверка вакуумна: {seen:?}");
+}
+
+#[test]
+fn partial_read_of_merged_request() {
+    let (c, _s, _d) = migrated();
+    // Лента: 3 1 4 2 6 5 8 10 11. Сидоров (свои 3 и 6) прочитал id <= 3.
+    assert_eq!(read_state(&c, SIDOROV, REQ_MERGED), (2, vec![2]));
+    // Смирнов прочитал id <= 2: до них есть непрочитанное 3.
+    assert_eq!(read_state(&c, MANAGER, REQ_MERGED), (0, vec![1, 2]));
+    // Администратор (свои 2 и 4) прочитал всё до 8 включительно.
+    assert_eq!(read_state(&c, ADMIN, REQ_MERGED), (7, vec![]));
+    // Обе части сообщения с 11 файлами прочитаны вместе.
+    assert_eq!(read_state(&c, ADMIN, REQ_FILES), (3, vec![]));
+}
+
+#[test]
+fn read_times_stay_unknown() {
+    let (c, _s, _d) = migrated();
+    // По одной строке на ненулевой курсор, без времени.
+    assert_eq!(
+        strings(
+            &c,
+            "SELECT conversation_id || ':' || user_id || ':' || up_to_seq || ':' || synthetic
+               FROM im_read_advances ORDER BY 1"
+        ),
+        strings(
+            &c,
+            "SELECT conversation_id || ':' || user_id || ':' || last_read_seq || ':0'
+               FROM im_reader_state WHERE last_read_seq > 0 ORDER BY 1"
+        )
+    );
+    // Семь отметок; три дали нулевой курсор: чужого до первого непрочитанного нет.
+    assert_eq!(count(&c, "SELECT COUNT(*) FROM im_read_advances"), 4);
+    for sql in [
+        "SELECT COUNT(*) FROM im_read_advances WHERE at_utc IS NOT NULL",
+        "SELECT COUNT(*) FROM im_message_reads WHERE at_utc IS NOT NULL",
+        "SELECT COUNT(*) FROM im_reader_state WHERE last_read_at_utc IS NOT NULL",
+    ] {
+        assert_eq!(count(&c, sql), 0, "{sql}");
+    }
+}
+
+#[test]
+fn people_without_marks_do_not_look_like_readers() {
+    let (c, _s, _d) = migrated();
+    for t in ["im_read_advances", "im_message_reads"] {
+        assert_eq!(
+            count(
+                &c,
+                &format!("SELECT COUNT(*) FROM {t} WHERE user_id = {NO_MARKS}")
+            ),
+            0,
+            "{t}"
+        );
+    }
+}
+
+#[test]
+fn event_cursor_moves_with_the_mark() {
+    let dir = TempDir::new().unwrap();
+    let mut c = legacy_db(&dir);
+    c.execute(
+        "UPDATE app_settings SET value = '3' WHERE key = 'chat_unread_baseline_audit_id'",
+        [],
+    )
+    .unwrap();
+    run(&mut c);
+    let cursor = |user, req| events_cursor_on(&c, conv_of(&c, req), user).unwrap();
+    assert_eq!(cursor(ADMIN, REQ_MERGED), 1);
+    assert_eq!(cursor(SIDOROV, REQ_MERGED), 4);
+    // Отметка с нулём - это ноль, а не водяной знак.
+    assert_eq!(cursor(MANAGER, REQ_MERGED), 0);
+    // Отметки нет, есть только заглушение: действует водяной знак.
+    assert_eq!(cursor(NO_MARKS, REQ_TEXTS), 3);
+}
+
+#[test]
+fn unread_counters_match_the_old_ones() {
+    let dir = TempDir::new().unwrap();
+    let mut c = legacy_db(&dir);
+    let people = USERS.map(|u| (u, ![PETROV, SIDOROV].contains(&u)));
+    let before = people.map(|(u, staff)| legacy_unread_summary_on(&c, u, staff).unwrap());
+    assert!(before.iter().all(|v| !v.is_empty()));
+    run(&mut c);
+    assert_eq!(
+        people.map(|(u, staff)| unread_summary_on(&c, u, staff).unwrap()),
+        before
+    );
+}
+
+#[test]
+fn mutes_move_to_the_same_people() {
+    let (c, _s, _d) = migrated();
+    assert_eq!(
+        strings(
+            &c,
+            "SELECT s.user_id || ':' || c.request_id FROM im_reader_state s
+               JOIN im_conversations c ON c.id = s.conversation_id WHERE s.muted = 1 ORDER BY 1"
+        ),
+        [
+            format!("{SIDOROV}:{REQ_MERGED}"),
+            format!("{NO_MARKS}:{REQ_TEXTS}")
+        ]
+    );
+    // Заглушение не стёрло перенесённое прочтение.
+    assert_eq!(read_state(&c, SIDOROV, REQ_MERGED).0, 2);
+}
+
+#[test]
+fn second_run_changes_nothing() {
+    let (mut c, _s, _d) = migrated();
+    assert!(migrated_flag_on(&c).unwrap());
+    let tables = strings(
+        &c,
+        "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
+    );
+    let all = |c: &Connection| tables.iter().map(|t| dump(c, t)).collect::<Vec<_>>();
+    let before = all(&c);
+    assert_eq!(run(&mut c), BackfillReport::AlreadyDone);
+    assert_eq!(all(&c), before);
+}
+
+#[test]
+fn failure_leaves_no_flag() {
+    let dir = TempDir::new().unwrap();
+    let mut c = legacy_db(&dir);
+    c.execute(
+        "UPDATE chat_messages SET body = ?1 WHERE id = 9",
+        ["я".repeat(20_001)],
+    )
+    .unwrap();
+    {
+        let tx = c.transaction().unwrap();
+        run_on(&tx, RUN_AT).unwrap_err();
+    }
+    assert!(!migrated_flag_on(&c).unwrap());
+    assert_eq!(
+        count(
+            &c,
+            "SELECT COUNT(*) FROM im_conversations WHERE kind = 'request'"
+        ),
+        0
+    );
 }

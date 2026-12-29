@@ -186,8 +186,9 @@ fn seed_messages(c: &Connection) {
         ),
         (8, REQ_MERGED, Some(MANAGER), "м8", 70, src, None),
         (9, REQ_FILES, Some(ADMIN), "принято", 20, None, None),
-        // Одинаковое время: порядок решает id.
-        (10, REQ_MERGED, Some(PETROV), "м10", 80, None, None),
+        // Одинаковое время: порядок решает id. Автор NULL стоит сразу за последним
+        // прочитанным: сочти его своим - и курсор уедет на непрочитанное.
+        (10, REQ_MERGED, None, "м10", 80, None, None),
         (11, REQ_MERGED, Some(PETROV), "м11", 80, None, None),
         (MSG_FILE_ONLY, REQ_FILES, Some(PETROV), "", 30, None, None),
         (MSG_ERASED, REQ_FILES, Some(ADMIN), "", 40, None, None),
