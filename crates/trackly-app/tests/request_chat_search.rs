@@ -15,7 +15,9 @@ mod request_chat_support;
 use chat_support::{add_participant, message, seed_request, soft_delete_request};
 use im_support::http::post;
 use im_support::{build_ctx, cookie, seed_user};
-use request_chat_support::{delete, edit, ready, request_conv, sent, world, World};
+use request_chat_support::{
+    delete, edit, migrate_seeded, request_conv, sent, unmigrate, world, World,
+};
 
 const WORD: &str = "квитанция";
 /// Короткий запрос идёт просмотром, а не по индексу: доступ обязан совпадать в обоих путях.
@@ -346,8 +348,9 @@ async fn migrated_message_is_found_only_after_migration() {
         None,
     )
     .await;
+    unmigrate(&ctx).await;
     assert!(find(&ctx, &ck, WORD).await.is_empty());
-    ready(&ctx).await;
+    migrate_seeded(&ctx).await;
     for q in BOTH_PATHS {
         let r = call(&ctx, &ck, json!({ "query": q })).await;
         assert_eq!(ids(&r).len(), 1, "{q}: {r}");
@@ -359,11 +362,7 @@ async fn migrated_message_is_found_only_after_migration() {
         );
     }
     // Сам признак, а не отсутствие строк: беседа и сообщение на месте, признака нет.
-    exec(
-        &ctx,
-        "DELETE FROM app_settings WHERE key = 'request_chat_im_migrated'".into(),
-    )
-    .await;
+    unmigrate(&ctx).await;
     assert!(find(&ctx, &ck, WORD).await.is_empty());
     ctx.shutdown.cancel();
 }

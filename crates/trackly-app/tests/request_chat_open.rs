@@ -22,7 +22,7 @@ use chat_support::{
 };
 use im_support::http::post;
 use im_support::{drain, seed_user_with};
-use request_chat_support::{request_conv, sent, set_status, world, World};
+use request_chat_support::{request_conv, sent, set_status, unmigrate, world, World};
 
 const NOTES: &str = "заменён ролик подачи";
 
@@ -43,15 +43,6 @@ async fn exec(ctx: &AppCtx, sql: String) {
         .execute(move |conn| conn.execute_batch(&sql).map_err(map_rusqlite))
         .await
         .expect("sql");
-}
-
-/// Состояние «перенос не прошёл»: признака нет, хотя беседа в базе уже есть.
-async fn unmigrate(ctx: &AppCtx) {
-    exec(
-        ctx,
-        "DELETE FROM app_settings WHERE key = 'request_chat_im_migrated'".into(),
-    )
-    .await;
 }
 
 /// Ошибки всех операций с номером заявки.

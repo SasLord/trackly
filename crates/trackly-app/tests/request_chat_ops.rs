@@ -21,9 +21,12 @@ mod request_chat_support;
 use chat_support::ident;
 use chat_support::{message, seed_request, soft_delete_request};
 use im_support::http::post;
-use im_support::{build_ctx, cookie, count_messages, seed_room, seed_user};
+use im_support::{
+    build_ctx, cookie, count_messages, create_request_conversation, seed_room, seed_user,
+};
 use request_chat_support::{
-    delete, edit, react, ready, request_conv, send, sent, set_status, world, Person, World,
+    delete, edit, migrate_seeded, react, ready, request_conv, send, sent, set_status, world,
+    Person, World,
 };
 
 async fn pin(w: &World, ck: &str, mid: Option<i64>) -> (StatusCode, Value) {
@@ -273,9 +276,9 @@ async fn mention_outsider_rejected() {
 
 // ---- Основа тестов ----
 
-/// `ready` повторяется без вреда, а обычные операции идут через общие маршруты.
+/// Запуск уже перенёс переписку, а обычные операции идут через общие маршруты.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn support_world_is_ready_and_repeatable() {
+async fn support_world_is_ready() {
     let w = world().await;
     ready(&w.ctx).await;
     let mid = sent(&w.ctx, &w.author.ck, w.conv, "sw-0001", "текст").await;
@@ -648,7 +651,8 @@ async fn ad_register_has_no_chat() {
     let w = world().await;
     let mid = sent(&w.ctx, &w.author.ck, w.conv, "ad-0001", "текст").await;
     let ad = seed_request(&w.ctx, w.author.id, "ad_register", "open").await;
-    let conv = request_conv(&w.ctx, ad).await;
+    // Сама программа такой беседы не заводит; здесь она есть, и всё равно закрыта.
+    let conv = create_request_conversation(&w.ctx, ad, w.author.id).await;
     for p in [&w.author, &w.manager, &w.admin, &w.system] {
         all_404(&w, p, conv, mid, "ad_register").await;
     }
@@ -820,7 +824,7 @@ async fn moved() -> Moved {
     chat_support::add_participant(&ctx, request, part).await;
     let own = message(&ctx, request, Some(author), OLD_TEXT, 1_700_000_100, None).await;
     let nobody = message(&ctx, request, None, "без автора", 1_700_000_200, None).await;
-    ready(&ctx).await;
+    migrate_seeded(&ctx).await;
     let id_of = |legacy: i64| -> i64 {
         ctx.readers
             .acquire()

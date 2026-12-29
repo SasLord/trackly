@@ -16,7 +16,7 @@ use entities_support::fixture::{
 };
 use im_support::http::post;
 use repair_support::{manager, seed_user};
-use request_chat_support::{edit, react, ready, sent, world, Person, World};
+use request_chat_support::{edit, migrate_seeded, react, sent, unmigrate, world, Person, World};
 use rusqlite::params;
 use serde_json::{json, Value};
 use trackly_app::context::AppCtx;
@@ -43,6 +43,7 @@ struct Fx {
 
 async fn fixture() -> Fx {
     let (ctx, dir) = make_test_ctx().await;
+    unmigrate(&ctx).await;
     let ivanov = seed_user(&ctx, "ivanov", "Иванов И.И.").await;
     let petrov = seed_user(&ctx, "petrov", "Петров П.П.").await;
     let room = seed_place(&ctx, "Кабинет 12").await;
@@ -321,7 +322,7 @@ async fn merge_before_migration_then_backfill() {
     assert_eq!(number(&fx.ctx, "SELECT COUNT(*) FROM im_conversations"), 0);
 
     // Перенос сам сверяет «до и после»: расхождение вернуло бы ошибку.
-    ready(&fx.ctx).await;
+    migrate_seeded(&fx.ctx).await;
     let c = fx.ctx.readers.acquire();
     let rows: Vec<(i64, i64, Option<i64>, i64)> = c
         .prepare(

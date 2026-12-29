@@ -13,7 +13,7 @@ mod request_chat_support;
 use chat_support::{add_participant, audit, message, seed_request, soft_delete_request};
 use im_support::http::post;
 use im_support::{build_ctx, cookie, seed_user};
-use request_chat_support::{delete, ready, request_conv, sent, set_status, world, World};
+use request_chat_support::{delete, migrate_seeded, request_conv, sent, set_status, world, World};
 use trackly_core::auth::Role;
 
 async fn exec(ctx: &AppCtx, sql: String) {
@@ -347,7 +347,7 @@ async fn legacy() -> Legacy {
         ));
     }
     exec(&ctx, sql).await;
-    ready(&ctx).await;
+    migrate_seeded(&ctx).await;
     let conv = request_conv(&ctx, request).await;
     Legacy {
         author: cookie(&ctx, author, Role::Employee).await,

@@ -19,6 +19,8 @@ mod request_chat_files;
 mod request_chat_lifecycle;
 #[path = "../request_chat_media.rs"]
 mod request_chat_media;
+#[path = "../request_chat_migration_state.rs"]
+mod request_chat_migration_state;
 #[path = "../request_chat_open.rs"]
 mod request_chat_open;
 #[path = "../request_chat_ops.rs"]

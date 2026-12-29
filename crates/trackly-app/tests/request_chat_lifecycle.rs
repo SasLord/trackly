@@ -30,7 +30,7 @@ use chat_support::{ident, upload};
 use fixture::{collect_events, drain, seed_device, seed_place};
 use im_support::http::post;
 use im_support::{build_ctx, seed_user};
-use request_chat_support::{send, world, World};
+use request_chat_support::{send, unmigrate, world, World};
 
 const SENT_AT: i64 = 1_700_000_000;
 
@@ -476,6 +476,7 @@ async fn repeated_creation_does_not_add_a_conversation() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn before_the_migration_requests_have_no_conversation() {
     let (ctx, _dir) = build_ctx().await;
+    unmigrate(&ctx).await;
     let id = seed_user(&ctx, "ivanov", "Иванов И.И.", "manager").await;
     let who = ident(id, Role::Manager);
     let r = ctx.requests.create(free_form(None), &who).await;

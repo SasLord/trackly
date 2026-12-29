@@ -613,7 +613,7 @@ const SINGLE_WRITES: &[SingleWrite] = &[
 ];
 
 const MULTI_WRITES: &[MultiWrite] = &[
-    multi("context.rs", "build", Independent, 7, false, "шаги старта приложения: каждый идемпотентен и повторяется при следующем запуске"),
+    multi("context.rs", "build", Independent, 8, false, "шаги старта приложения: каждый идемпотентен и повторяется при следующем запуске"),
     multi("http/auth.rs", "build_auth_login", Independent, 2, false, "проверка пароля и открытие сессии: без сессии вход просто повторяют"),
     multi("http/link.rs", "complete_sso_login", Independent, 3, false, "SSO-вход, запись входа устройства и сессия: при сбое клиент входит заново"),
     multi("http/link.rs", "handler_login", Independent, 4, false, "отметка устройства, вход, запись входа и сессия самостоятельны; повтор безопасен"),

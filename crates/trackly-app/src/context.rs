@@ -29,6 +29,8 @@ use trackly_core::error::AppError;
 use trackly_core::primitives::clock::Clock;
 use trackly_infra::clock_impl::SystemClock;
 use trackly_infra::db::{migrations, pools::ReaderPool, pragmas, writer_worker::WriterHandle};
+use trackly_infra::error_conversions::map_rusqlite;
+use trackly_infra::repos::request_chat_backfill::{self, BackfillReport};
 use trackly_infra::{AppConfig, Paths};
 
 use crate::dto::printer::WsEvent;
@@ -49,6 +51,51 @@ use trackly_infra::ad::{
     real::RealAdClient,
 };
 use trackly_infra::snmp::{mock::MockSnmpClient, real::RealSnmpClient};
+
+/// Разовый перенос переписки заявок (Phase 56, RCH-03, D-26). Всё или ничего: при ошибке
+/// транзакция откатывается целиком, программа работает, вкладка «Чат» заявок отвечает «не
+/// перенесена», а следующий запуск пробует снова. Каналов событий здесь нет намеренно:
+/// перенос никого не извещает. В журнал идут только числа, коды и id.
+async fn migrate_request_chat(writer: &WriterHandle, now: i64) {
+    let started = std::time::Instant::now();
+    let result = writer
+        .execute(move |conn| {
+            let tx = conn.transaction().map_err(map_rusqlite)?;
+            // Паника уронила бы писателя, а с ним и всю программу.
+            let run = std::panic::AssertUnwindSafe(|| request_chat_backfill::run_on(&tx, now));
+            let report = std::panic::catch_unwind(run).unwrap_or_else(|_| {
+                Err(AppError::Internal {
+                    source_chain: "перенос чата заявок: паника".into(),
+                })
+            })?;
+            tx.commit().map_err(map_rusqlite)?;
+            Ok(report)
+        })
+        .await;
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    match result {
+        Ok(BackfillReport::AlreadyDone) => {}
+        Ok(BackfillReport::Done(s)) => tracing::info!(
+            messages = s.messages,
+            parts = s.parts,
+            conversations = s.conversations,
+            attachments = s.attachments,
+            reads = s.reads,
+            mutes = s.mutes,
+            drafts_deleted = s.drafts_deleted,
+            missing_authors = s.missing_authors,
+            dropped_client_ids = s.dropped_client_ids,
+            orphan_messages = s.orphan_messages,
+            ad_register_messages = s.ad_register_messages,
+            elapsed_ms,
+            "переписка заявок перенесена"
+        ),
+        Err(e) => tracing::error!(
+            elapsed_ms,
+            "переписка заявок не перенесена, повтор при следующем запуске: {e}"
+        ),
+    }
+}
 
 /// Ёмкость общего канала `WsEvent`. Отставший больше чем на столько событий
 /// получает ресинк. 512, а не 128: по каналу идёт и набор текста в чатах
@@ -632,6 +679,10 @@ impl AppCtx {
         // Системный пользователь «Администратор» (quick 261117-w2q): от его
         // имени действует десктоп без входа. Идемпотентно; ошибку не глотаем.
         auth.ensure_system_admin().await?;
+
+        // Phase 56 (D-26): переписка заявок chat_* -> im_*, один раз. До приёма запросов и
+        // до сервисов, читающих признак. Неудача не мешает запуску.
+        migrate_request_chat(&writer, clock.unix_seconds()).await;
 
         // Phase 6 Plan 03: SNMP client + PrinterService + RequestService +
         // background poll task.

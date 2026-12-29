@@ -4,13 +4,12 @@
 #![allow(dead_code)]
 
 use axum::http::StatusCode;
-use rusqlite::OptionalExtension;
 use serde_json::{json, Value};
 
 use trackly_app::context::AppCtx;
 use trackly_core::auth::Role;
 use trackly_infra::error_conversions::map_rusqlite;
-use trackly_infra::repos::{request_chat_backfill, SqliteImRepository};
+use trackly_infra::repos::{request_chat, request_chat_backfill};
 
 use super::chat_support::{add_participant, seed_request};
 use super::im_support::http::post;
@@ -90,8 +89,27 @@ pub fn system_user_id(ctx: &AppCtx) -> i64 {
         .expect("системная запись")
 }
 
-/// Перенос старой переписки и признак «чат заявок на новой модели». Повтор безопасен.
+/// Чат заявок уже на новой модели: перенос выполнил сам запуск.
 pub async fn ready(ctx: &AppCtx) {
+    let done = request_chat::migrated_flag_on(&ctx.readers.acquire()).expect("признак");
+    assert!(done, "запуск не перенёс переписку заявок");
+}
+
+/// Состояние «перенос не прошёл»: признака нет, остальное на месте.
+pub async fn unmigrate(ctx: &AppCtx) {
+    ctx.writer
+        .execute(|conn| {
+            let sql = "DELETE FROM app_settings WHERE key = 'request_chat_im_migrated'";
+            conn.execute(sql, []).map_err(map_rusqlite)
+        })
+        .await
+        .expect("признак снят");
+}
+
+/// Перенос старой переписки, засеянной уже после запуска: снимает признак и повторяет то
+/// же, что делает запуск.
+pub async fn migrate_seeded(ctx: &AppCtx) {
+    unmigrate(ctx).await;
     let now = ctx.clock.unix_seconds();
     ctx.writer
         .execute(move |conn| {
@@ -103,39 +121,24 @@ pub async fn ready(ctx: &AppCtx) {
         .expect("перенос чата заявок");
 }
 
-/// Беседа заявки: существующая или новая.
+/// Беседа заявки: существующая или заведённая боевым кодом.
 pub async fn request_conv(ctx: &AppCtx, request_id: i64) -> i64 {
     let now = ctx.clock.unix_seconds();
     ctx.writer
         .execute(move |conn| {
-            let tx = conn.transaction().map_err(map_rusqlite)?;
-            let existing: Option<i64> = tx
+            let author: i64 = conn
                 .query_row(
-                    "SELECT id FROM im_conversations WHERE request_id = ?1",
+                    "SELECT requested_by_user_id FROM requests WHERE id = ?1",
                     [request_id],
                     |r| r.get(0),
                 )
-                .optional()
                 .map_err(map_rusqlite)?;
-            let id = match existing {
-                Some(id) => id,
-                None => {
-                    let author: i64 = tx
-                        .query_row(
-                            "SELECT requested_by_user_id FROM requests WHERE id = ?1",
-                            [request_id],
-                            |r| r.get(0),
-                        )
-                        .map_err(map_rusqlite)?;
-                    SqliteImRepository
-                        .create_request_conversation_on(&tx, request_id, author, now)?
-                }
-            };
-            tx.commit().map_err(map_rusqlite)?;
-            Ok(id)
+            request_chat::ensure_conversation_on(conn, request_id, author, now)?;
+            request_chat::conversation_id_on(conn, request_id)
         })
         .await
         .expect("беседа заявки")
+        .expect("беседы нет")
 }
 
 pub async fn set_status(ctx: &AppCtx, request_id: i64, status: &'static str) {

@@ -20,7 +20,7 @@ mod request_chat_support;
 use chat_support::{audit, ident, message, upload};
 use im_support::http::{app, post};
 use im_support::seed_room;
-use request_chat_support::{delete, ready, set_status, world, Person, World};
+use request_chat_support::{delete, migrate_seeded, set_status, world, Person, World};
 
 /// Слово, которого больше нигде в базе нет.
 const MARK: &str = "ъщэюжъ";
@@ -113,11 +113,9 @@ async fn legacy(w: &World, text: &str, at: i64) -> i64 {
     message(&w.ctx, w.request, Some(w.author.id), text, at, None).await
 }
 
-/// Переносит старую переписку: мир создан уже перенесённым, признак снимается.
+/// Переносит старую переписку: мир создан уже перенесённым.
 async fn migrate(w: &World) {
-    let sql = "DELETE FROM app_settings WHERE key = 'request_chat_im_migrated'";
-    exec(w, sql, vec![]).await;
-    ready(&w.ctx).await;
+    migrate_seeded(&w.ctx).await;
 }
 
 /// Сообщения, в которые перешло старое.
