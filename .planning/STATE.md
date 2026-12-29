@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-29T14:34:08.000Z"
-last_activity: 2026-12-29 -- готов план 56-30
+last_updated: "2026-12-29T14:55:20.000Z"
+last_activity: 2026-12-29 -- готов план 56-32
 progress:
   total_phases: 15
   completed_phases: 7
   total_plans: 129
-  completed_plans: 122
+  completed_plans: 123
   percent: 47
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 56 (чат заявок на модели чата) — EXECUTING
-Plan: 33 of 40
+Plan: 34 of 40
 Status: Executing Phase 56
-Last activity: 2026-12-29 -- готов план 56-30
+Last activity: 2026-12-29 -- готов план 56-32
 Progress: [█████░░░░░] 47% (веха v1.6: 7 из 15 фаз)
+
+### 56-32 decisions (2026-12-29)
+
+- Готовы 34 плана из 40 (01-30, 32, 38-40). Секция «Заявки» есть в поиске раздела «Чат» браузерного Trackly; включает её поле хоста `requestSearch`, в Link его нет.
+- После пустой страницы с `hasMore` «Показать ещё» не предлагается, показана подсказка. В «Сообщениях» прежнее поведение: кнопка остаётся и шлёт тот же запрос.
+- Вживую секция не проверена (планы 35, 37), RCH-12 остаётся Pending.
 
 ### 56-30 decisions (2026-12-29)
 
