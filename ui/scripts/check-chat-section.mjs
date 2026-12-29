@@ -11,7 +11,7 @@
 //   [S3] getVisibleItems скрывает '/chat' при isTauri;
 //   [S4] вкладка #/chat в EmployeeLayout под {#if !isTauri};
 //   [S5] в packages/chat нет @tauri-apps;
-//   [S6] ChatShell: reconcileAll( после loadDrafts(, awaitReconcile( раньше openDraft(,
+//   [S6] threadSession (его зовёт ChatShell): reconcileAll( после loadDrafts(, awaitReconcile( раньше openDraft(,
 //        await openConversation( раньше startTracking(); chatBadge.svelte.ts зовёт reconcileAll(;
 //   [C1] каждый вызов host.call / getChatHost().call в packages/chat/src принимает первым
 //        аргументом строковый литерал, получатель .call( известен (host / getChatHost());
@@ -39,6 +39,7 @@ const F = {
   sidebar: path.join(UI_ROOT, 'src/features/layout/sidebar-config.ts'),
   layout: path.join(UI_ROOT, 'src/features/layout/EmployeeLayout.svelte'),
   shell: path.join(REPO, 'packages/chat/src/components/ChatShell.svelte'),
+  session: path.join(REPO, 'packages/chat/src/threadSession.ts'),
   badge: path.join(UI_ROOT, 'src/features/chat/chatBadge.svelte.ts'),
   fixture: path.join(__dirname, 'fixtures/employee-allowed-commands.json'),
   rust: path.join(REPO, 'crates/trackly-app/tests/role_endpoint_matrix.rs'),
@@ -111,6 +112,7 @@ function check(w) {
   const sidebar = stripComments(w.sidebar);
   const layout = stripComments(w.layout);
   const shell = stripComments(w.shell);
+  const session = stripComments(w.session);
   const badge = stripComments(w.badge);
 
   // S1
@@ -147,18 +149,20 @@ function check(w) {
       v.push(`[S5] ${rel}: импорт @tauri-apps в packages/chat`);
   }
   // S6
-  const iLoad = shell.search(/\bloadDrafts\(/);
-  const iRec = shell.search(/\breconcileAll\(/);
+  const iLoad = session.search(/\bloadDrafts\(/);
+  const iRec = session.search(/\breconcileAll\(/);
   if (iLoad < 0 || iRec < 0 || iRec < iLoad)
-    v.push('[S6] ChatShell: reconcileAll( должен идти после loadDrafts(');
-  const iWait = shell.search(/\bawaitReconcile\(/);
-  const iDraft = shell.search(/\bopenDraft\(/);
+    v.push('[S6] threadSession: reconcileAll( должен идти после loadDrafts(');
+  const iWait = session.search(/\bawaitReconcile\(/);
+  const iDraft = session.search(/\bopenDraft\(/);
   if (iWait < 0 || iDraft < 0 || iWait > iDraft)
-    v.push('[S6] ChatShell: awaitReconcile( должен идти раньше openDraft(');
-  const iOpen = shell.search(/\bawait\s+openConversation\(/);
-  const iTrack = shell.search(/\bstartTracking\(/);
+    v.push('[S6] threadSession: awaitReconcile( должен идти раньше openDraft(');
+  const iOpen = session.search(/\bawait\s+openConversation\(/);
+  const iTrack = session.search(/\bstartTracking\(/);
   if (iOpen < 0 || iTrack < 0 || iOpen > iTrack)
-    v.push('[S6] ChatShell: await openConversation( должен идти раньше startTracking(');
+    v.push('[S6] threadSession: await openConversation( должен идти раньше startTracking(');
+  if (!/\bcreateThreadSession\(/.test(shell) || !/\bstartThreadRuntime\(/.test(shell))
+    v.push('[S6] ChatShell не пользуется общей последовательностью threadSession');
   if (!/\breconcileAll\(/.test(badge)) v.push('[S6] chatBadge.svelte.ts не вызывает reconcileAll(');
 
   // C
@@ -224,7 +228,7 @@ function selftest() {
     process.exit(1);
   }
   const conv = 'packages/chat/src/stores/conversations.svelte.ts';
-  const shellMut = (from, to, label) => (x) => (x.shell = mutate(x.shell, from, to, label));
+  const sessionMut = (from, to, label) => (x) => (x.session = mutate(x.session, from, to, label));
   const mutants = [
     [
       'нелитеральный host.call',
@@ -307,16 +311,20 @@ function selftest() {
         (x.chatFiles[conv] =
           "import { invoke } from '@tauri-apps/api/core';\n" + x.chatFiles[conv]),
     ],
-    ['убран reconcileAll в ChatShell', shellMut('void reconcileAll();', '', 'recon')],
+    ['убран reconcileAll', sessionMut('if (!stopped) void reconcileAll();', '', 'recon')],
+    [
+      'ChatShell без общей последовательности',
+      (x) => (x.shell = mutate(x.shell, 'createThreadSession({', 'ownSession({', 'own-session')),
+    ],
     [
       'openDraft без awaitReconcile',
-      shellMut('await awaitReconcile(RECONCILE_WAIT_MS);', '', 'await-rec'),
+      sessionMut('await awaitReconcile(RECONCILE_WAIT_MS);', '', 'await-rec'),
     ],
     [
       'startTracking без await openConversation',
-      shellMut(
-        'const ok = await openConversation(id);',
-        'const ok = openConversation(id);',
+      sessionMut(
+        'const ok = await openConversation(',
+        'const ok = openConversation(',
         'await-open',
       ),
     ],

@@ -31,7 +31,7 @@
 //   [P14] im_presence_batch (WR-01) применяется по порядку и накатывается поверх снимка.
 // Подключение источника (план 07):
 //   [P11] Link и Trackly вызывают setPresenceSource(presenceOf) при инициализации;
-//   [P12] ChatShell запускает и останавливает сторы присутствия и набора;
+//   [P12] общий запуск ветки (threadSession) запускает и останавливает сторы присутствия и набора;
 //   [P13] Link на link-window-hidden гасит сигналы набора (D-16).
 // Ограничение: не рендер. Вид кружка, вырез и подсказка проверяются только в приложении.
 //
@@ -58,6 +58,7 @@ const BUTTON = `${CH}/AvatarButton.svelte`;
 const VIEWER = `${CH}/AvatarViewer.svelte`;
 const STORE = '../../packages/chat/src/stores/presence.svelte.ts';
 const SHELL = `${CH}/ChatShell.svelte`;
+const SESSION = '../../packages/chat/src/threadSession.ts';
 const LINK_APP = '../../link-ui/src/App.svelte';
 const SCREEN = '../src/features/chat/ChatScreen.svelte';
 const USER_AV = '../src/features/profile/UserAvatar.svelte';
@@ -243,16 +244,17 @@ async function runCases(overrides) {
       `${path.basename(rel)}: нет setPresenceSource(presenceOf) при инициализации`,
     );
   }
-  const shell = squash(read(SHELL, overrides));
-  for (const [name, stop] of [
-    ['startChatPresence', 'stopPresence'],
-    ['startChatTyping', 'stopTyping'],
-  ])
-    expect(
-      'P12',
-      shell.includes(`const ${stop} = ${name}();`) && shell.includes(`${stop}();`),
-      `ChatShell: ${name} без запуска или остановки`,
-    );
+  const session = squash(read(SESSION, overrides));
+  for (const name of ['startChatPresence', 'startChatTyping'])
+    expect('P12', session.includes(`stops.push(${name}());`), `threadSession: ${name} не запущен`);
+  expect(
+    'P12',
+    session.includes('for (const stop of stops.reverse()) stop();') &&
+      /const stopRuntime = startThreadRuntime\(\{.*stopRuntime\(\);/.test(
+        squash(read(SHELL, overrides)),
+      ),
+    'ChatShell не запускает фоновые части или не останавливает их',
+  );
   expect(
     'P13',
     /subscribeNative\('link-window-hidden', \(\) => \{[^}]*stopAllTyping\(\);[^}]*\}\);/.test(
@@ -429,17 +431,24 @@ const MUTANTS = [
     expect: 'P11',
   })),
   {
-    name: 'ChatShell не запускает присутствие',
-    file: SHELL,
-    from: 'const stopPresence = startChatPresence();',
-    to: 'const stopPresence = () => {};',
+    name: 'присутствие не запускается',
+    file: SESSION,
+    from: '  stops.push(startChatPresence());\n',
+    to: '',
     expect: 'P12',
   },
   {
-    name: 'ChatShell не запускает приём набора',
+    name: 'приём набора не запускается',
+    file: SESSION,
+    from: '  stops.push(startChatTyping());\n',
+    to: '',
+    expect: 'P12',
+  },
+  {
+    name: 'ChatShell не останавливает фоновые части',
     file: SHELL,
-    from: 'const stopTyping = startChatTyping();',
-    to: 'const stopTyping = () => {};',
+    from: '      stopRuntime();\n',
+    to: '',
     expect: 'P12',
   },
   {

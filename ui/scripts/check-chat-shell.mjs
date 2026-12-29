@@ -8,6 +8,8 @@
 //   [L3] Feed: подгрузка вниз помечена до отработки эффекта хвоста (CR-06); переход в конец грузит
 //        последнюю страницу (WR-03); размер области отслеживается (WR-09); якорь — от текущей прокрутки (WR-15);
 //   [L4] ChatShell: неудачное открытие повторяется по ресинку и по щелчку (WR-06);
+//   [L7] порядок открытия общий с веткой: ChatShell сам сторы беседы не зовёт, а threadSession
+//        открывает беседу, начинает отслеживание, ждёт сверку и только потом открывает черновик;
 //   [L5] участники: подтверждение выхода не подменяет состав открытой панели (WR-07, поведение
 //        стора), панель рисует только состав своей беседы;
 //   [L6] явный выход стирает локальные копии до сброса пользователя (D-03, WR-12); фоновый отказ
@@ -27,6 +29,7 @@ const MENU = '../../packages/link-design/src/LkMenu.svelte';
 const PORTAL = '../../packages/link-design/src/portal.ts';
 const FEED = CHAT + 'components/Feed.svelte';
 const SHELL = CHAT + 'components/ChatShell.svelte';
+const SESSION = CHAT + 'threadSession.ts';
 const PANEL = CHAT + 'components/MembersPanel.svelte';
 const CMENU = CHAT + 'components/ConversationMenu.svelte';
 const MEMB = CHAT + 'stores/membership.svelte.ts';
@@ -152,9 +155,11 @@ async function runCases(overrides) {
 
   // L4
   const shell = read(SHELL);
+  const session = read(SESSION);
   expect(
     'L4',
-    /if \(!ok\) \{\s*openFailed = true;/.test(fnBody(shell, 'select')),
+    session.includes('emit({ feedReady: true, failed: !ok });') &&
+      shell.includes('openFailed = p.failed;'),
     'select не помечает неудачу',
   );
   expect(
@@ -164,10 +169,36 @@ async function runCases(overrides) {
   );
   expect(
     'L4',
-    /subscribeResync\(\(\) => \{\s*if \(openFailed && selectedId !== null\) void select\(selectedId\);/.test(
+    shell.includes('onresync: () => session.retryFailed(),') &&
+      session.includes('stops.push(subscribeResync(() => cfg.onresync?.()));') &&
+      /retryFailed: \(\) => \{\s*if \(phase\.failed\) retry\(\);/.test(session),
+    'ресинк не повторяет неудачное открытие',
+  );
+
+  // L7
+  expect(
+    'L7',
+    inOrder(
+      bodyFrom(
+        session,
+        session.indexOf('Promise<void> {', session.indexOf('async function select(')),
+      ),
+      'stopTracking();',
+      'await openConversation(',
+      'startTracking(',
+      'loadForConversation(id)',
+      'await awaitReconcile(RECONCILE_WAIT_MS);',
+      'await openDraft(',
+      'draftReady: true',
+    ),
+    'threadSession: нарушен порядок открытия беседы',
+  );
+  expect(
+    'L7',
+    !/\b(?:openConversation|closeConversation|startTracking|stopTracking|openDraft|closeDraft|awaitReconcile)\(/.test(
       shell,
     ),
-    'ресинк не повторяет неудачное открытие',
+    'ChatShell открывает или закрывает беседу мимо threadSession',
   );
 
   // L5
@@ -292,10 +323,29 @@ const MUTANTS = [
   },
   {
     name: 'ресинк не повторяет открытие (WR-06)',
-    file: SHELL,
-    from: 'if (openFailed && selectedId !== null)',
-    to: 'if (false && selectedId !== null)',
+    file: SESSION,
+    from: 'if (phase.failed) retry();',
+    to: 'if (false) retry();',
     expect: 'L4',
+  },
+  {
+    name: 'черновик открыт раньше сверки',
+    file: SESSION,
+    edits: [
+      ['    await awaitReconcile(RECONCILE_WAIT_MS);\n', ''],
+      [
+        '    emit({ draftReady: true });',
+        '    await awaitReconcile(RECONCILE_WAIT_MS);\n    emit({ draftReady: true });',
+      ],
+    ],
+    expect: 'L7',
+  },
+  {
+    name: 'ChatShell закрывает беседу сам',
+    file: SHELL,
+    from: '    session.close();\n  }',
+    to: '    closeConversation();\n  }',
+    expect: 'L7',
   },
   {
     name: 'меню пишет в стор панели (WR-07)',

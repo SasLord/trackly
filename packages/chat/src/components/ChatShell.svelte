@@ -5,29 +5,13 @@
   import { getChatHost } from '../host';
   import { isRoomLike } from '../policies/kinds';
   import { pinnedBarVisible } from '../policies/pinPolicy';
-  import {
-    chatConversations,
-    setOpenConversation,
-    startChatConversations,
-  } from '../stores/conversations.svelte';
-  import { closeDraft, loadDrafts, openDraft, startChatDrafts } from '../stores/drafts.svelte';
-  import {
-    chatMessages,
-    closeConversation,
-    jumpToMessage,
-    openConversation,
-  } from '../stores/messages.svelte';
-  import {
-    earliestReactionSeq,
-    loadForConversation,
-    resetReactions,
-  } from '../stores/reactionSeen.svelte';
-  import { RECONCILE_WAIT_MS, awaitReconcile, reconcileAll } from '../stores/pending.svelte';
-  import { setReadHidden, startTracking, stopTracking } from '../stores/readTracker.svelte';
-  import { startChatRealtime, stopChatRealtime, subscribeResync } from '../stores/realtime.svelte';
-  import { startChatPresence } from '../stores/presence.svelte';
-  import { startChatTyping, typingEntries } from '../stores/typing.svelte';
+  import { chatConversations, setOpenConversation } from '../stores/conversations.svelte';
+  import { jumpToMessage } from '../stores/messages.svelte';
+  import { earliestReactionSeq } from '../stores/reactionSeen.svelte';
+  import { setReadHidden } from '../stores/readTracker.svelte';
+  import { typingEntries } from '../stores/typing.svelte';
   import { typingLine, typingWithNames } from '../policies/typingLine';
+  import { createThreadSession, startThreadRuntime } from '../threadSession';
   import type { ImConversation } from '../types';
   import ChatToastHost from './ChatToastHost.svelte';
   import Composer from './Composer.svelte';
@@ -45,8 +29,8 @@
 
   // Корневой компонент чата (UI-SPEC §6, §14.1): сайдбар + шапка + лента + поле ввода.
   // Единая точка монтирования для Trackly (План 24) и Link (Фаза 51). Хост до монтирования
-  // вызывает setChatHost и задаёт onUnauthorized. Выбор беседы идёт под токеном `sel`: быстрое
-  // переключение отбрасывает поздние ответы прежнего выбора. Записи в сторы — не из $effect
+  // вызывает setChatHost и задаёт onUnauthorized. Порядок открытия и закрытия беседы и отсев
+  // поздних ответов прежнего выбора — в threadSession. Записи в сторы — не из $effect
   // (а где без этого нельзя — через untrack).
   let {
     initialConversationId = null,
@@ -89,8 +73,18 @@
 
   /** Первая загрузка выбранной беседы не удалась: повтор по ресинку и по щелчку. */
   let openFailed = false;
-  let sel = 0;
   let alive = true;
+
+  const session = createThreadSession({
+    isAlive: () => alive,
+    onphase: (p) => {
+      selectedId = p.id;
+      feedReady = p.feedReady;
+      draftReady = p.draftReady;
+      openFailed = p.failed;
+      syncOpenId();
+    },
+  });
 
   const meId = $derived(getChatHost().userId());
   const conversation = $derived(
@@ -117,50 +111,13 @@
   }
 
   function closeSelected(): void {
-    sel += 1;
-    openFailed = false;
-    selectedId = null;
     membersOpen = false;
-    feedReady = false;
-    draftReady = false;
-    stopTracking();
-    resetReactions();
-    closeDraft();
-    closeConversation();
-    syncOpenId();
+    session.close();
   }
 
   async function select(id: number, toReaction = false): Promise<void> {
-    const mine = ++sel;
-    openFailed = false;
-    selectedId = id;
     membersOpen = false;
-    feedReady = false;
-    draftReady = false;
-    stopTracking();
-    syncOpenId();
-    const ok = await openConversation(id);
-    if (mine !== sel || !alive) return;
-    if (ok) startTracking(id, chatMessages.readSeqAtOpen);
-    const reactionsLoad = ok ? loadForConversation(id) : null;
-    feedReady = true;
-    if (!ok) {
-      openFailed = true;
-      return;
-    }
-    if (toReaction && reactionsLoad) {
-      // Открытие щелчком по строке с непрочитанной реакцией: к самой ранней из них (D-08).
-      await reactionsLoad;
-      if (mine !== sel || !alive) return;
-      const seq = earliestReactionSeq();
-      if (seq !== null) void jumpToMessage(id, seq);
-    }
-    // Сверка прошлого сеанса может вернуть текст в черновик: открытие ждёт её, но не дольше таймаута.
-    await awaitReconcile(RECONCILE_WAIT_MS);
-    if (mine !== sel || !alive) return;
-    await openDraft(id);
-    if (mine !== sel || !alive) return;
-    draftReady = true;
+    await session.select(id, { toReaction });
   }
 
   function closeCompose(): void {
@@ -225,7 +182,8 @@
   }
 
   function retryOpen(): void {
-    if (selectedId !== null) void select(selectedId);
+    membersOpen = false;
+    session.retry();
   }
 
   // Чат скрыли или показали: окно при этом фокуса не меняет, пересинхронизация — по признаку.
@@ -245,43 +203,18 @@
   });
 
   onMount(() => {
-    // Порядок: realtime и список не ждут сверку; затем черновики; затем сверка неотправленного.
-    startChatRealtime();
-    const stopConvs = startChatConversations();
-    const stopPresence = startChatPresence();
-    const stopTyping = startChatTyping();
-    const stopDrafts = startChatDrafts();
-    const offResync = subscribeResync(() => {
-      if (openFailed && selectedId !== null) void select(selectedId);
+    const stopRuntime = startThreadRuntime({
+      withConversations: true,
+      onresync: () => session.retryFailed(),
+      onforeground: syncOpenId,
     });
-    void (async () => {
-      await loadDrafts();
-      if (!alive) return;
-      void reconcileAll();
-    })();
     if (initialConversationId !== null) void select(initialConversationId);
-
-    const onFg = (): void => syncOpenId();
-    document.addEventListener('visibilitychange', onFg);
-    window.addEventListener('focus', onFg);
-    window.addEventListener('blur', onFg);
     return () => {
       alive = false;
-      sel += 1;
-      document.removeEventListener('visibilitychange', onFg);
-      window.removeEventListener('focus', onFg);
-      window.removeEventListener('blur', onFg);
-      stopTracking();
+      session.close();
       setReadHidden(false);
-      closeDraft();
-      closeConversation();
       setOpenConversation(null);
-      offResync();
-      stopDrafts();
-      stopConvs();
-      stopPresence();
-      stopTyping();
-      stopChatRealtime();
+      stopRuntime();
     };
   });
 </script>
