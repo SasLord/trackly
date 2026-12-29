@@ -137,9 +137,10 @@
 
   // Шла ли правка до закрытия. Composer, уходя, отменяет её раньше, чем сработает эффект ниже, поэтому
   // ответ запоминается заранее; этот эффект выполняется последним.
+  const editingNow = $derived(isEditing(id));
   let wasEditing = false;
   $effect(() => {
-    wasEditing = isEditing(id);
+    wasEditing = editingNow;
   });
 
   // Писать стало нельзя при открытой ветке (§7.2).
