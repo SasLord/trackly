@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-29T16:09:35.000Z"
-last_activity: 2026-12-29 -- готов план 56-33
+last_updated: "2026-12-29T16:23:59.000Z"
+last_activity: 2026-12-29 -- готов план 56-34
 progress:
   total_phases: 15
   completed_phases: 7
   total_plans: 129
-  completed_plans: 125
+  completed_plans: 126
   percent: 47
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 56 (чат заявок на модели чата) — EXECUTING
-Plan: 36 of 40
+Plan: 37 of 40
 Status: Executing Phase 56
-Last activity: 2026-12-29 -- готов план 56-33
+Last activity: 2026-12-29 -- готов план 56-34
 Progress: [█████░░░░░] 47% (веха v1.6: 7 из 15 фаз)
+
+### 56-34 decisions (2026-12-29)
+
+- Готовы 37 планов из 40 (01-34, 38-40). «Удалённые» и «Журнал» в Trackly и Link подписывают заявки «Заявка №N», есть метка «Заявка удалена» и свой текст стирания.
+- Подписи живут в `packages/chatmod` (`conversationLabel`, `isDeletedRequest`, `purgeText`); перехода к заявке оттуда нет ни в одном приложении.
+- Link изменился: для живой проверки нужна его новая сборка вместе с Trackly. RCH-06 остаётся Pending.
 
 ### 56-33 decisions (2026-12-29)
 
