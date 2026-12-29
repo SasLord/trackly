@@ -88,7 +88,7 @@ completed: 2026-12-29
 
 ## Для следующих планов
 
-- **29:** вместе с `RequestChat` убрать `setActiveChat` и `activeChatRequestId` из `unreadStore`, их случаи и мутанты в `check-unread-store-behavior` (U2, U3, U6). `RequestDetail` от старых файлов уже не зависит.
+- **29:** вместе с `RequestChat` убрать `setActiveChat` и `activeChatRequestId` из `unreadStore`, вызовы и мутанты про них в `check-unread-store-behavior`. Случай «просмотр двух из пяти оставляет 3» (U2) сохранить. `RequestDetail` от старых файлов уже не зависит.
 - **29:** `check-chat-effects` держится только на `RequestChat`. C7, C10 и часть C6, C11 в `check-chat-ui` уже про новый код, их сохранить.
 - **30:** шесть `chat_*` в `employee_ui_commands()` убрать и пересоздать фикстуру тестом, затем прогнать `app_auth` целиком.
 - **30:** после переноса экран оживает при ресинке: счётчики и чат перечитываются сами.
