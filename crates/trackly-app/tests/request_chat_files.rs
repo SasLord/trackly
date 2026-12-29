@@ -619,7 +619,7 @@ async fn file_change_reaches_sync_without_edited_mark_or_unread() {
             .unwrap();
         rows.collect::<Result<_, _>>().unwrap()
     };
-    let want = ["deleted", "restored", "deleted", "purged"]
+    let want = ["added", "deleted", "restored", "deleted", "purged"]
         .map(|a| (format!("custom:attachment_{a}"), mid));
     assert_eq!(rows, want);
     w.ctx.shutdown.cancel();
@@ -735,5 +735,119 @@ async fn deleted_file_is_not_forwarded_and_not_quoted() {
                        "replyToId": mid });
     let r = ok(&w, "im_send", &w.manager.ck, body).await;
     assert_eq!(r["message"]["replyTo"]["preview"], "Файл удалён", "{r}");
+    w.ctx.shutdown.cancel();
+}
+
+// ---- «История» заявки ----
+
+/// События файлов в «Истории»: `(действие, id, имя, кто)`.
+async fn history(w: &World, p: &Person) -> Vec<(String, i64, String, String)> {
+    let body = json!({ "parentKind": "request", "parentId": w.request });
+    let r = ok(w, "attachments_history", &p.ck, body).await;
+    let s = |v: &Value| v.as_str().unwrap_or_default().to_string();
+    let rows = r.as_array().expect("массив событий").iter();
+    rows.map(|e| {
+        let id = e["attachmentId"].as_i64().expect("id файла");
+        (s(&e["action"]), id, s(&e["name"]), s(&e["userName"]))
+    })
+    .collect()
+}
+
+fn added(w: &World, id: i64, n: u32) -> (String, i64, String, String) {
+    let name = format!("фото{n}.png");
+    ("added".into(), id, name, w.author.name.into())
+}
+
+/// Отправка пишет по строке на файл; повтор той же отправки и правка текста ничего не
+/// добавляют, правка с новым файлом добавляет только его. Лента и счётчик не меняются.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn sent_and_edited_in_files_are_in_request_history_once() {
+    let w = world().await;
+    let events = || async {
+        let body = json!({ "requestId": w.request });
+        ok(&w, "request_chat_events", &w.participant.ck, body).await["events"].clone()
+    };
+    let unread = || async {
+        let r = ok(&w, "request_chat_unread", &w.participant.ck, json!({})).await;
+        r["items"][0]["count"].clone()
+    };
+    let events_before = events().await;
+    assert_eq!(history(&w, &w.manager).await, vec![], "до отправки");
+
+    let (a, b) = (draft_file(&w, 1).await, draft_file(&w, 2).await);
+    assert_eq!(
+        history(&w, &w.manager).await,
+        vec![],
+        "черновик - не событие"
+    );
+    let mid = send_files(&w, &[a, b], "два файла").await;
+    let sent = vec![added(&w, a, 1), added(&w, b, 2)];
+    for p in [&w.manager, &w.author, &w.participant] {
+        assert_eq!(history(&w, p).await, sent, "{}", p.name);
+    }
+    assert_eq!(unread().await, 1, "файл не даёт второго +1");
+    let marked: i64 = {
+        let conn = w.ctx.readers.acquire();
+        let sql = "SELECT COUNT(*) FROM audit_log WHERE entity_type = 'request' \
+                     AND action = 'custom:attachment_added' \
+                     AND json_extract(payload_json, '$.message_id') = ?1";
+        conn.query_row(sql, [mid], |r| r.get(0)).unwrap()
+    };
+    assert_eq!(marked, 2, "записи помечены номером сообщения");
+
+    assert_eq!(send_files(&w, &[a, b], "два файла").await, mid, "повтор");
+    assert_eq!(history(&w, &w.manager).await, sent, "повтор отправки");
+    edit_files(&w, mid, &[a, b], "другой текст").await;
+    assert_eq!(history(&w, &w.manager).await, sent, "правка текста");
+
+    let c = draft_file(&w, 3).await;
+    edit_files(&w, mid, &[a, b, c], "три файла").await;
+    let edited = [sent, vec![added(&w, c, 3)]].concat();
+    assert_eq!(
+        history(&w, &w.manager).await,
+        edited,
+        "файл добавлен правкой"
+    );
+    assert_eq!(events().await, events_before, "в ленте второй строки нет");
+    assert_eq!(unread().await, 1, "счётчик");
+    w.ctx.shutdown.cancel();
+}
+
+/// Отказ отправки не оставляет строки: запись в той же транзакции, что и сообщение.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn rejected_send_leaves_no_history() {
+    let w = world().await;
+    let good = draft_file(&w, 1).await;
+    let body = json!({ "conversationId": w.conv, "clientMsgId": "cf-bad1",
+                       "doc": doc(&[good, 999_999], "не уйдёт") });
+    let (st, r) = post(&w.ctx, "im_send", &w.author.ck, body).await;
+    assert!(st.is_client_error(), "{st}: {r}");
+    assert_eq!(history(&w, &w.manager).await, vec![]);
+    w.ctx.shutdown.cancel();
+}
+
+/// Файл обычной комнаты в журнал не попадает.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn room_file_writes_no_history() {
+    let w = world().await;
+    let count = || -> i64 {
+        let conn = w.ctx.readers.acquire();
+        let sql = "SELECT COUNT(*) FROM audit_log WHERE action LIKE 'custom:attachment_%'";
+        conn.query_row(sql, [], |r| r.get(0)).unwrap()
+    };
+    let room = seed_room(&w.ctx, w.author.id, "Комната", &[w.manager.id]).await;
+    let parent = ParentRef {
+        kind: ParentKind::ImDraft,
+        id: room,
+    };
+    let who = ident(w.author.id, Role::Employee);
+    let png = attachments_support::png_sized(9, 9);
+    let up = upload(&w.ctx, &who, parent, "схема.png", &png).await;
+    let id = up.expect("загрузка").attachment.expect("принят").id;
+    let before = count();
+    let body = json!({ "conversationId": room, "clientMsgId": "cf-room",
+                       "doc": doc(&[id], "в комнате") });
+    ok(&w, "im_send", &w.author.ck, body).await;
+    assert_eq!(count(), before);
     w.ctx.shutdown.cancel();
 }

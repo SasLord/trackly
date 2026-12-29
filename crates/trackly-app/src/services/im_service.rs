@@ -1367,8 +1367,14 @@ impl ImService {
                 // WR-03/D-03: каждый attachmentId привязывается к живому файлу черновика
                 // этого автора в этой беседе; иначе откат всей отправки.
                 for aid in &attachment_ids {
-                    if !im_ops::claim_draft_attachment_on(&tx, *aid, conversation_id, user_id, id)?
-                    {
+                    if !im_ops::claim_draft_attachment_on(
+                        &tx,
+                        *aid,
+                        conversation_id,
+                        user_id,
+                        id,
+                        now,
+                    )? {
                         tracing::debug!(conversation_id, "im_send: вложение недоступно");
                         return Err(validation("doc", "вложение недоступно"));
                     }

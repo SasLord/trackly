@@ -1324,12 +1324,14 @@ pub fn upsert_draft_on(
 /// WR-03: перенос файла черновика в сообщение. Один UPDATE с полным набором условий
 /// (вид родителя, беседа, автор, не удалён); `false` — файл недоступен автору.
 /// У `im_message` родитель — id сообщения; `message_id` остаётся NULL (он у чата заявок).
+/// Файл чата заявки здесь же попадает в её «Историю»: через это место идут и отправка, и правка.
 pub fn claim_draft_attachment_on(
     conn: &Connection,
     attachment_id: i64,
     conv: i64,
     user: i64,
     message_id: i64,
+    now: i64,
 ) -> Result<bool, AppError> {
     let n = conn
         .execute(
@@ -1339,6 +1341,16 @@ pub fn claim_draft_attachment_on(
             params![message_id, attachment_id, conv, user],
         )
         .map_err(map_rusqlite)?;
+    if n == 1 {
+        SqliteAuditLogRepository.message_file_added_on(
+            conn,
+            attachment_id,
+            conv,
+            message_id,
+            user,
+            now,
+        )?;
+    }
     Ok(n == 1)
 }
 
@@ -2014,7 +2026,7 @@ pub fn edit_message_on(
         if have.contains(aid) {
             continue;
         }
-        if !claim_draft_attachment_on(conn, *aid, conv, user_id, message_id)? {
+        if !claim_draft_attachment_on(conn, *aid, conv, user_id, message_id, now)? {
             return Err(validation("doc", "вложение недоступно"));
         }
     }

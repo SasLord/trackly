@@ -192,6 +192,33 @@ impl SqliteAuditLogRepository {
         .map_err(map_rusqlite)
     }
 
+    /// «Приложен файл» в истории заявки для файла, отправленного в её чате (Phase 56).
+    ///
+    /// Беседа другого вида - ничего не пишется: у неё нет истории. `message_id` в записи
+    /// убирает её из ленты и счётчика чата: файл виден в самом сообщении. Звать в той же
+    /// транзакции, что привязывает файл к сообщению.
+    pub fn message_file_added_on(
+        &self,
+        conn: &Connection,
+        attachment_id: i64,
+        conversation_id: i64,
+        message_id: i64,
+        user_id: i64,
+        now: i64,
+    ) -> Result<usize, AppError> {
+        conn.execute(
+            "INSERT INTO audit_log \
+             (entity_type, entity_id, action, user_id, payload_json, created_at_utc) \
+             SELECT 'request', c.request_id, 'custom:attachment_added', ?4, \
+                    json_object('attachment_id', a.id, 'name', a.original_name, \
+                                'message_id', ?3), ?5 \
+               FROM im_conversations c JOIN attachments a ON a.id = ?1 \
+              WHERE c.id = ?2 AND c.request_id IS NOT NULL",
+            params![attachment_id, conversation_id, message_id, user_id, now],
+        )
+        .map_err(map_rusqlite)
+    }
+
     /// Дописать `message_id` в старые записи о файле сообщения заявки (Phase 56).
     ///
     /// До Фазы 56 удаление и восстановление такого файла писались без `message_id`, и лента
