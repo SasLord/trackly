@@ -7772,6 +7772,7 @@ fn http_routes_covered_by_role_matrix() {
         include_str!("../src/http/printers.rs"),
         include_str!("../src/http/repairs.rs"),
         include_str!("../src/http/reports.rs"),
+        include_str!("../src/http/request_chat.rs"),
         include_str!("../src/http/requests.rs"),
         include_str!("../src/http/settings.rs"),
         include_str!("../src/http/settings_org.rs"),
