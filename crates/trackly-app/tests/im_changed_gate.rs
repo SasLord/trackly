@@ -24,6 +24,10 @@
 //!   где снимок стоит РАНЬШЕ записи (реакции и закрепление бампят `rev` тем же путём).
 //!   Фаза 56-15: перенумерация при объединении заявок освобождена поимённо
 //!   (`RENUMBER_EXEMPT`), пока не трогает содержимое.
+//! * Гейт G (TOCTOU, 41.5 D-07): право писать решает `require_can_write(` внутри замыкания
+//!   писателя, между началом транзакции и коммитом (`WRITE_CHECKED`). Проверка до писателя
+//!   пропустила бы запись в заявку, закрытую между чтением и записью.
+//! * Гейт H: чат не перечитывает дерево мест (`TREE_SIGNALS`) ни в одном своём сервисе.
 //! * Мутационные доказательства: удаление, перестановка, вынос в замыкание,
 //!   незарегистрированная функция; каждый якорь встречается ровно один раз.
 //!
@@ -2024,5 +2028,112 @@ fn purge_update_anchor_is_unique_in_real_source() {
     let real = read(OPS);
     for a in [PURGE_FTS_CALL, PURGE_REVISIONS_DELETE, PURGE_UPDATE_HEAD] {
         assert_eq!(real.matches(a).count(), 1, "якорь не уникален: {a}");
+    }
+}
+
+// ------------------------------------------- гейты G и H
+
+const WRITE_CHECKED: &[&str] = &[
+    "send_request",
+    "edit",
+    "delete",
+    "react",
+    "message_pin",
+    "forward",
+    "draft_put",
+];
+
+/// Err - где право писать решается не в транзакции писателя.
+fn check_write_permission(src: &str) -> Result<(), String> {
+    let s = normalize(src);
+    let mut v = Vec::new();
+    let mut checked = Vec::new();
+    for (name, start, end) in fns(&s) {
+        let body = &s[start..end];
+        for p in all_positions(body, "require_can_write(") {
+            if name == "require_can_write" {
+                continue;
+            }
+            let inside = all_positions(body, "writer.execute(").iter().any(|w| {
+                let close = match_paren(body, w + "writer.execute".len());
+                (*w..close).contains(&p)
+                    && body[*w..p].contains(".transaction()")
+                    && body[p..close].contains(".commit()")
+            });
+            if !inside {
+                v.push(format!("G: `{name}` решает право писать вне транзакции"));
+            }
+            checked.push(name.clone());
+        }
+    }
+    if checked != WRITE_CHECKED {
+        v.push(format!(
+            "G: ожидались {WRITE_CHECKED:?}, найдены {checked:?}"
+        ));
+    }
+    if v.is_empty() {
+        Ok(())
+    } else {
+        Err(v.join("\n"))
+    }
+}
+
+const TREE_SIGNALS: &[&str] = &[
+    "EntitiesChanged",
+    "broadcast_entities(",
+    "send_entities_changed",
+];
+
+fn tree_signals(src: &str) -> Vec<&'static str> {
+    let s = normalize(src);
+    let found = TREE_SIGNALS.iter().filter(|n| s.contains(**n));
+    found.copied().collect()
+}
+
+#[test]
+fn gate_write_permission_is_decided_in_the_transaction() {
+    check_write_permission(&read(SERVICE)).unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn mutation_write_permission_outside_the_transaction_is_red() {
+    let real = read(SERVICE);
+    let header = "    pub async fn send_request(";
+    let call = "require_can_write(&access)?;";
+    let gone = mutate_in_fn(&real, header, call, "");
+    let err = check_write_permission(&gone).expect_err("проверка пропала");
+    assert!(err.contains("ожидались"), "{err}");
+    for (what, anchor, with) in [
+        (
+            "до писателя",
+            "let client_id = client_msg_id.to_string();",
+            "let client_id = client_msg_id.to_string(); require_can_write(&access)?;",
+        ),
+        (
+            "после коммита",
+            "Ok(Written::Sent(row, effect, had_draft))",
+            "require_can_write(&access)?; Ok(Written::Sent(row, effect, had_draft))",
+        ),
+    ] {
+        let m = mutate_in_fn(&gone, header, anchor, with);
+        let err = check_write_permission(&m).expect_err(what);
+        assert!(err.contains("`send_request` решает"), "{what}: {err}");
+    }
+}
+
+#[test]
+fn gate_chat_never_reloads_the_tree() {
+    for file in [
+        SERVICE,
+        SERVICE_MOD,
+        SERVICE_REQ,
+        "src/services/im_publish.rs",
+    ] {
+        let real = read(file);
+        assert_eq!(tree_signals(&real), Vec::<&str>::new(), "{file}");
+        for signal in TREE_SIGNALS {
+            let m = format!("{real}\nfn sneaky() {{ {signal}(&self); }}\n");
+            assert!(!tree_signals(&m).is_empty(), "{file}: {signal}");
+        }
     }
 }

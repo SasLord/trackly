@@ -28,7 +28,7 @@ mod im_support;
 mod request_chat_support;
 use chat_support::{count, ident, upload};
 use im_support::http::post;
-use request_chat_support::{migrate_seeded, world, World};
+use request_chat_support::{migrate_seeded, set_status, world, World};
 
 fn draft(w: &World) -> ParentRef {
     ParentRef {
@@ -58,6 +58,61 @@ macro_rules! timed {
             .await
             .expect("timeout")
     };
+}
+
+/// Загружать может каждый с доступом в любом открытом статусе; посторонний не отличает
+/// заявку от отсутствующей ни в одном, закрытая отказывает и своим, у `ad_register` чата нет.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn attachments_draft_upload_roles_and_status() {
+    timed!(async {
+        let w = world().await;
+        let ctx = &w.ctx;
+        let png = attachments_support::tiny_png();
+        let put = |who: Identity, id: i64| {
+            let png = png.clone();
+            let kind = ParentKind::ImDraft;
+            async move { upload(ctx, &who, ParentRef { kind, id }, "фото.png", &png).await }
+        };
+        let insiders = [
+            ident(w.author.id, Role::Employee),
+            ident(w.participant.id, Role::Employee),
+            ident(w.manager.id, Role::Manager),
+            ident(w.admin.id, Role::Admin),
+        ];
+        let statuses = [
+            ("open", true),
+            ("in_progress", true),
+            ("in_repair", true),
+            ("completed", false),
+            ("rejected", false),
+            ("cancelled", false),
+        ];
+        for (status, open) in statuses {
+            set_status(ctx, w.request, status).await;
+            for who in &insiders {
+                let out = put(who.clone(), w.conv).await;
+                if open {
+                    let out = out.expect("загрузка");
+                    assert!(out.attachment.is_some(), "{status}, {who:?}");
+                } else {
+                    assert!(matches!(out, Err(AppError::Forbidden)), "{status}, {who:?}");
+                }
+            }
+            let stranger = put(ident(w.outsider.id, Role::Employee), w.conv).await;
+            assert!(
+                matches!(stranger, Err(AppError::NotFound { .. })),
+                "{status}: {stranger:?}"
+            );
+        }
+
+        let ad = chat_support::seed_request(ctx, w.author.id, "ad_register", "open").await;
+        let conv = im_support::create_request_conversation(ctx, ad, w.author.id).await;
+        for who in insiders {
+            let out = put(who, conv).await;
+            assert!(matches!(out, Err(AppError::NotFound { .. })), "{out:?}");
+        }
+        ctx.shutdown.cancel();
+    })
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
