@@ -18,6 +18,12 @@ const BACKGROUND: ReadonlySet<string> = new Set([
   'im_typing',
   'avatar_snapshot',
   'avatar_notice_take',
+  // Чат заявки: отказ показывает сама вкладка.
+  'request_chat_open',
+  'request_chat_events',
+  'request_chat_events_read',
+  'request_chat_people',
+  'request_chat_unread',
 ]);
 
 export function isBackgroundChatCall(name: string): boolean {
