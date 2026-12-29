@@ -37,7 +37,8 @@
   .host {
     position: fixed;
     right: var(--lk-space-4);
-    bottom: var(--lk-space-4);
+    /* Над общей стопкой Trackly, если она на экране; в Link её нет. */
+    bottom: calc(var(--lk-space-4) + var(--toast-stack-h, 0px));
     z-index: 60;
     display: flex;
     flex-direction: column;

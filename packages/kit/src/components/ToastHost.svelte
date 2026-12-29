@@ -1,9 +1,19 @@
 <script lang="ts">
   import { toastStore, removeToast } from '@trackly/kit/stores/toast.svelte';
   import Toast from './Toast.svelte';
+
+  const GAP_PX = 12;
+  let height = $state(0);
+
+  // Стопка чата рисуется в своём острове, в том же углу: она встаёт над этой.
+  $effect(() => {
+    const root = document.documentElement;
+    root.style.setProperty('--toast-stack-h', height > 0 ? `${height + GAP_PX}px` : '0px');
+    return () => root.style.removeProperty('--toast-stack-h');
+  });
 </script>
 
-<div class="toast-host" aria-live="polite" aria-atomic="false">
+<div class="toast-host" bind:offsetHeight={height} aria-live="polite" aria-atomic="false">
   {#each toastStore.items as item (item.id)}
     <Toast
       kind={item.kind}

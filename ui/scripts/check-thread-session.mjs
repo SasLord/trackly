@@ -27,6 +27,7 @@
 //   [V8] меню, облачко и подтверждение удаления закрываются (MessageGroup, по тексту);
 //   [V9] неотправленное в закрытой ветке: свой текст, только «Удалить» (настоящий PendingMessage);
 //   [V10] в Thread.svelte нет ни слова о том, к чему она относится, и сравнения вида беседы;
+//   [V12] тост чата не прячется под общими тостами Trackly: их высоту сообщает ToastHost (текст);
 //   [V11] копия, оставшаяся без связи, уходит по следующей сводке, даже если черновика нет, как и раньше.
 // Ограничение: высота, фокус, прокрутка и вид проверяются в приложении.
 //
@@ -44,6 +45,8 @@ const SES = CHAT + 'threadSession.ts';
 const THREAD = CHAT + 'components/Thread.svelte';
 const PENDING = CHAT + 'components/PendingMessage.svelte';
 const GROUP = CHAT + 'components/MessageGroup.svelte';
+const CHAT_TOASTS = CHAT + 'components/ChatToastHost.svelte';
+const KIT_TOASTS = '../../packages/kit/src/components/ToastHost.svelte';
 const abs = (rel) => path.join(SRC, rel);
 
 const STUBS = {
@@ -799,6 +802,14 @@ async function runCases(overrides) {
   // После перерисовки запомненная правка уже сброшена.
   if (!/\$effect\.pre\(\(\) => \{\s*const own = id;/.test(thread))
     bad.push('[V2] закрытие замечено после перерисовки: правка уже отменена');
+  if (!read(CHAT_TOASTS).includes('bottom: calc(var(--lk-space-4) + var(--toast-stack-h, 0px));'))
+    bad.push('[V12] стопка чата не учитывает общую');
+  const kit = read(KIT_TOASTS);
+  if (
+    !/setProperty\('--toast-stack-h', height > 0/.test(kit) ||
+    !kit.includes('bind:offsetHeight={height}')
+  )
+    bad.push('[V12] общая стопка не сообщает свою высоту');
   await ui.closeAll();
   return bad;
 }
@@ -917,6 +928,20 @@ const MUTANTS = [
     from: 'const hadEdit = wasEditing;',
     to: 'const hadEdit = isEditing(own);',
     expect: 'V2',
+  },
+  {
+    name: 'стопка чата под общей',
+    file: CHAT_TOASTS,
+    from: 'calc(var(--lk-space-4) + var(--toast-stack-h, 0px))',
+    to: 'var(--lk-space-4)',
+    expect: 'V12',
+  },
+  {
+    name: 'общая стопка молчит о высоте',
+    file: KIT_TOASTS,
+    from: ' bind:offsetHeight={height}',
+    to: '',
+    expect: 'V12',
   },
   {
     name: 'тост и при пустом поле',
