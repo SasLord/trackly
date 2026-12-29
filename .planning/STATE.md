@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-29T12:55:16.000Z"
-last_activity: 2026-12-29 -- готов план 56-28
+last_updated: "2026-12-29T13:39:28.000Z"
+last_activity: 2026-12-29 -- готов план 56-29
 progress:
   total_phases: 15
   completed_phases: 7
   total_plans: 129
-  completed_plans: 120
+  completed_plans: 121
   percent: 47
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 56 (чат заявок на модели чата) — EXECUTING
-Plan: 31 of 40
+Plan: 32 of 40
 Status: Executing Phase 56
-Last activity: 2026-12-29 -- готов план 56-28
+Last activity: 2026-12-29 -- готов план 56-29
 Progress: [█████░░░░░] 47% (веха v1.6: 7 из 15 фаз)
+
+### 56-29 decisions (2026-12-29)
+
+- Готовы 32 плана из 40 (01-29, 38-40). Старого чата заявки в интерфейсе нет, пять его гейтов удалены; куда ушла каждая проверка - в `56-29-SUMMARY.md`. Окно «сборок не выпускать до конца плана 30» открыто.
+- В пакете чата исправлено и для Link: дошедшее сообщение не остаётся «Не отправлено» (`setOwnArrived` в `messages.svelte.ts`), брошенная папка называется, а не уходит файлом.
+- Открытый вопрос: в десктопе нет сообщения об ошибке открытия ссылки. `host.openExternal` не включать, пока вживую не проверено двойное открытие через плагин `shell`.
 
 ### 56-28 decisions (2026-12-29)
 
