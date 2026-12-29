@@ -6802,6 +6802,7 @@ fn employee_ui_commands() -> Vec<(&'static str, serde_json::Value)> {
         ),
         ("request_chat_open", json!({ "requestId": 1 })),
         ("request_chat_people", json!({ "requestId": 1 })),
+        ("request_chat_search", json!({ "query": "тонер" })),
         ("request_chat_unread", json!({})),
         ("request_printer_options", json!({})),
         ("requests_cancel", json!({ "id": 1, "version": 1 })),

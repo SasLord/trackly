@@ -17,7 +17,8 @@
 //        «Показать ещё» передаёт beforeId последнего и дописывает страницу, limit не передаётся;
 //   [MS8] «Показать ещё» во время дебаунса или ответа нового запроса не смешивает выдачи, смена
 //        запроса снимает hasMore (ревью 50, C-WR-06);
-//   [MS7] MessageSearchResults: без {@html}, есть jumpToMessage и «Показать ещё»;
+//   [MS7] MessageSearchResults: без {@html}, есть jumpToMessage и «Показать ещё»; общее «Ничего не
+//        найдено» стоит в SidebarPanel (поведение - check-request-search);
 //   [C1/C2] компоненты сайдбара: нет {@html}, нативного select и var(--tr-*; есть кнопка
 //        «Написать» с title и aria-label; сканер сам проверен на плохих образцах;
 //   [N1] newChatState (настоящий policies/newChat.ts): режим, подпись «Начать/Открыть диалог»,
@@ -423,7 +424,7 @@ const WS_STUBS = {
   '@trackly/transport/ws': `export function onWsEvent(h) { const s = globalThis.__h.ws; s.add(h); return () => s.delete(h); }
   export function onWsResync(h) { const s = globalThis.__h.resync; s.add(h); return () => s.delete(h); }`,
 };
-const RES = '../../packages/chat/src/components/MessageSearchResults.svelte';
+const SIDE = '../../packages/chat/src/components/SidebarPanel.svelte';
 const MSF = '../../packages/chat/src/stores/messageSearch.svelte.ts';
 
 async function messageCases(bad, overrides) {
@@ -641,17 +642,21 @@ async function messageCases(bad, overrides) {
   const res = fs.existsSync(path.join(COMP, 'MessageSearchResults.svelte'))
     ? fs.readFileSync(path.join(COMP, 'MessageSearchResults.svelte'), 'utf8')
     : '';
-  // MS9: «Ничего не найдено» не при hasMore (пустая страница упёрлась в потолок скана).
-  let resSrc = res;
-  for (const [from, to] of overrides[path.join(SRC, RES)] ?? []) {
-    const n = resSrc.split(from).length - 1;
-    if (n !== 1) throw new Error(`якорь мутации встречается ${n} раз в MessageSearchResults`);
-    resSrc = resSrc.replace(from, () => to);
+  // MS9: «Ничего не найдено» не при hasMore (пустая страница упёрлась в потолок скана). Текст общий
+  // для всех секций и стоит в SidebarPanel (план 56-32).
+  let side = fs.readFileSync(path.join(COMP, 'SidebarPanel.svelte'), 'utf8');
+  for (const [from, to] of overrides[path.join(SRC, SIDE)] ?? []) {
+    const n = side.split(from).length - 1;
+    if (n !== 1) throw new Error(`якорь мутации встречается ${n} раз в SidebarPanel`);
+    side = side.replace(from, () => to);
   }
-  if (!/!chatMessageSearch\.hasMore &&\s*chatMessageSearch\.items\.length === 0/.test(resSrc))
+  if (!/!chatMessageSearch\.hasMore &&\s*chatMessageSearch\.items\.length === 0/.test(side))
     bad.push('[MS9] «Ничего не найдено» показывается при hasMore=true');
-  for (const need of ['jumpToMessage', 'Показать ещё', 'Ничего не найдено'])
+  for (const need of ['jumpToMessage', 'Показать ещё'])
     if (!res.includes(need)) bad.push(`[MS7] в MessageSearchResults нет «${need}»`);
+  if (!side.includes('Ничего не найдено')) bad.push('[MS7] в SidebarPanel нет «Ничего не найдено»');
+  if (res.includes('<b>Ничего не найдено'))
+    bad.push('[MS7] «Ничего не найдено» показывает и секция «Сообщения»');
   if (/\{@html/.test(stripComments(res))) bad.push('[MS7] в MessageSearchResults {@html}');
 }
 
@@ -773,9 +778,9 @@ const EVF = '../../packages/chat/src/stores/everyone.svelte.ts';
 const MUTANTS = [
   {
     name: 'пустая страница с hasMore показывает «Ничего не найдено» (S-IN-04)',
-    file: RES,
-    from: '      !chatMessageSearch.hasMore &&\n      chatMessageSearch.items.length === 0,\n  );\n  //',
-    to: '      chatMessageSearch.items.length === 0,\n  );\n  //',
+    file: SIDE,
+    from: '          !chatMessageSearch.hasMore &&\n',
+    to: '',
     expect: 'MS9',
   },
   {

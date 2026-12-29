@@ -56,6 +56,7 @@
   "request_chat_mute",
   "request_chat_open",
   "request_chat_people",
+  "request_chat_search",
   "request_chat_unread",
   "request_printer_options",
   "requests_cancel",
