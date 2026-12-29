@@ -32,7 +32,7 @@ Progress: [█████░░░░░] 47% (веха v1.6: 7 из 15 фаз)
 
 ### 56-12 decisions (2026-12-29)
 
-- Готовы 17 планов из 40 (01-12, 19-21, 38, 40). В десктопе есть 21 команда: 20 `im_*` и `link_prefs_get`. `im_list`, `im_draft_list`, `im_forward`, `im_search` и комнат там нет: карточка заявки их не вызывает.
+- Готовы 17 планов из 40 (01-12, 19-21, 38, 40). В десктопе есть 21 команда: 20 `im_*` и `link_prefs_get`. `im_list`, `im_draft_list`, `im_forward`, `im_search` и комнат там нет. Но `reactionSeen` и `mentionSeen` после просмотра в заявке зовут `scheduleRefresh` -> `im_list`: в десктопе это ошибка (перехвачена, ставит `chatConversations.error`). Для заявок убрать до подключения `Thread`.
 - `tauri_flat_args_gate` проверяет три файла и понимает маршруты из `link_proto::PATH_*`. Новую команду добавлять в `specta_export.rs` и, если она пишет, в `tx_atomicity_gate`.
 
 ### 56-40 decisions (2026-12-29)
