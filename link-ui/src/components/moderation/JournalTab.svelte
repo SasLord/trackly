@@ -26,9 +26,11 @@
     JOURNAL_LOAD_FAILED,
     NOTHING_FOUND,
     NOTHING_FOUND_BODY,
+    REQUEST_DELETED_BADGE,
   } from '@trackly/chatmod/texts';
   import { moderation } from '../../lib/moderation.svelte';
   import { createPagedList } from '../../lib/pagedList.svelte';
+  import ModBadge from './ModBadge.svelte';
   import ModTable from './ModTable.svelte';
 
   // Поиск и фильтры переживают смену вкладки и уход с экрана.
@@ -140,7 +142,12 @@
           <div>{v.action}</div>
           {#if v.secondLine}<div class="caption">{v.secondLine}</div>{/if}
         </td>
-        <td class="wrap">{v.conversation}</td>
+        <td class="wrap">
+          <span class="title-line">
+            <span>{v.conversation}</span>
+            {#if v.requestDeleted}<ModBadge danger>{REQUEST_DELETED_BADGE}</ModBadge>{/if}
+          </span>
+        </td>
       </tr>
     {/each}
   </ModTable>
@@ -189,6 +196,13 @@
 
   .wrap {
     overflow-wrap: anywhere;
+  }
+
+  .title-line {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
   }
 
   .caption {

@@ -28,6 +28,7 @@
     formatDeletedRow,
     isViewable,
     nextFocusAfterPurge,
+    purgeText,
     rowKey,
     toViewerItem,
     withEntry,
@@ -53,8 +54,8 @@
     NOTHING_FOUND,
     NOTHING_FOUND_BODY,
     PURGE_BUTTON,
-    PURGE_CONFIRM_TEXT,
     PURGE_CONFIRM_TITLE,
+    REQUEST_DELETED_BADGE,
     SHOW_BUTTON,
     TOAST_ALREADY_PURGED,
     TOAST_ENABLE_FAILED,
@@ -64,6 +65,7 @@
   import { TEXT_RETRY } from '@trackly/chatmod/foreignFeedView';
   import { moderation } from '../../lib/moderation.svelte';
   import { createPagedList } from '../../lib/pagedList.svelte';
+  import ModBadge from './ModBadge.svelte';
   import ModTable from './ModTable.svelte';
 
   const HINT_ID = 'mod-deleted-show-hint';
@@ -261,7 +263,12 @@
       {@const state = expandedState(expanded, v.key)}
       {@const open = state !== 'collapsed'}
       <tr>
-        <td class="wrap">{v.conversation}</td>
+        <td class="wrap">
+          <span class="title-line">
+            <span>{v.conversation}</span>
+            {#if v.requestDeleted}<ModBadge danger>{REQUEST_DELETED_BADGE}</ModBadge>{/if}
+          </span>
+        </td>
         <td class="wrap">{v.author}</td>
         <td>
           <div class="nowrap">{formatDateTimeShort(v.deletedAtUtc)}</div>
@@ -342,7 +349,7 @@
 <LkConfirm
   open={purgeTarget !== null}
   title={PURGE_CONFIRM_TITLE}
-  text={PURGE_CONFIRM_TEXT}
+  text={purgeText(purgeTarget)}
   confirmLabel={PURGE_BUTTON}
   danger
   onconfirm={confirmPurge}
@@ -401,6 +408,13 @@
 
   .wrap {
     overflow-wrap: anywhere;
+  }
+
+  .title-line {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
   }
 
   .nowrap {

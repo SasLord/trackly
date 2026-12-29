@@ -40,6 +40,8 @@
 //   [M9] DeletedTab: подтверждение содержит «Пересланные копии не удаляются», нет чекбоксов,
 //        «Показать» disabled при режиме не «on», «Удалить навсегда» от режима не зависит,
 //        фокус подтверждения на «Отмена», тексты чистятся через registerClear (T-52-12-01);
+//        (фаза 56, план 34) беседа и метка «Заявка удалена» - из formatDeletedRow / formatJournalRow,
+//        текст стирания - purgeText(purgeTarget): у заявки сказано и про её «Вложения»;
 //   [M10] deletedView.nextFocusAfterPurge: следующая / предыдущая / поиск; «Скрыть» и
 //        collapseAll убирают текст из состояния.
 //   [M11] (план 14) investigationView: participantsLabel (0, 1, 3, 5 участников) и
@@ -299,10 +301,18 @@ const TEXT_PINS = [
   ['M4', INVESTIGATION, 'ENABLE_CONFIRM_TITLE', 'Включить режим расследования?'],
   [
     'M9',
-    DELETED_TAB,
+    DELETED_VIEW,
     'PURGE_CONFIRM_TEXT',
     'Сообщение и его вложения будут стёрты без возможности восстановления. Пересланные копии не удаляются. Действие запишется в журнал аудита.',
   ],
+  [
+    'M9',
+    DELETED_VIEW,
+    'PURGE_CONFIRM_TEXT_REQUEST',
+    'Сообщение и его вложения будут стёрты без возможности восстановления, в том числе из «Вложений» заявки. Пересланные копии не удаляются. Действие запишется в журнал аудита.',
+  ],
+  ['M9', DELETED_TAB, 'REQUEST_DELETED_BADGE', 'Заявка удалена'],
+  ['M8', JOURNAL_TAB, 'REQUEST_DELETED_BADGE', 'Заявка удалена'],
   ['M9', DELETED_TAB, 'PURGE_CONFIRM_TITLE', 'Удалить навсегда?'],
   ['M9', DELETED_TAB, 'SHOW_BUTTON', 'Показать'],
   ['M12', CONV_LIST, 'FOREIGN_BADGE', 'Чужая беседа'],
@@ -384,6 +394,24 @@ function scanTexts(files, v, code) {
     if (hit) v.push(`[M27] ${p}: набранная строка вместо texts.ts «${hit[0].trim().slice(0, 60)}»`);
   }
 }
+
+/** Ячейка «Беседа» обеих вкладок: подпись и метка удалённой заявки (фаза 56, план 34). */
+const CONV_CELL =
+  /<span>\{v\.conversation\}<\/span>\s*\{#if v\.requestDeleted\}\s*<Badge variant="destructive" size="sm">\{REQUEST_DELETED_BADGE\}<\/Badge>\s*\{\/if\}/;
+
+/** Строки «Удалённых» и «Журнала»: [что, строка сервера, подпись беседы, метка]. */
+const CONV_CASES = [
+  ['комната', { conversationTitle: 'Склад', requestId: null }, 'Склад', false],
+  ['прежний сервер', { conversationTitle: 'Заявка №23' }, 'Заявка №23', false],
+  ['заявка', { conversationTitle: 'Х', requestId: 23, requestDeleted: false }, 'Заявка №23', false],
+  [
+    'удалённая',
+    { conversationTitle: 'Х', requestId: 23, requestDeleted: true },
+    'Заявка №23',
+    true,
+  ],
+  ['комната с признаком', { conversationTitle: 'Склад', requestDeleted: true }, 'Склад', false],
+];
 
 const deepEq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -551,6 +579,18 @@ function scanTabs(files, v, code) {
         v.push('[M7] journalView: room_open_to_all не «Комната открыта для всех»');
       if (jv.actionText?.('mode_off', null) !== jv.ACTION_LABELS?.mode_off)
         v.push('[M7] journalView: mode_off без причины должен быть «выключен»');
+      for (const [label, r, title, deleted] of CONV_CASES) {
+        const got = jv.formatJournalRow({ id: 1, action: 'conv_open', ...r });
+        if (got.conversation !== title || got.requestDeleted !== deleted)
+          v.push(`[M7] formatJournalRow «${label}»: ${got.conversation}, ${got.requestDeleted}`);
+        const action = r.requestId ? 'Открыта переписка заявки' : 'Открыта чужая беседа';
+        if (got.action !== action) v.push(`[M7] formatJournalRow «${label}»: ${got.action}`);
+      }
+      if (jv.formatJournalRow({ id: 1, action: 'mode_on' }).conversation !== '—')
+        v.push('[M7] formatJournalRow: запись без беседы не «—»');
+      for (const k of ACTIONS_12)
+        if (k !== 'conv_open' && jv.actionText(k, null, 23) !== jv.ACTION_LABELS[k])
+          v.push(`[M7] journalView: у заявки изменилась подпись ${k}`);
     } catch (e) {
       v.push(`[M7] journalView не разобран: ${e.message}`);
     }
@@ -574,6 +614,7 @@ function scanTabs(files, v, code) {
   const jt = code(JOURNAL_TAB);
   if (jt === null) v.push(`[M8] нет ${JOURNAL_TAB}`);
   else {
+    if (!CONV_CELL.test(jt)) v.push('[M8] JournalTab: беседа без метки «Заявка удалена»');
     const each = /\{#each rows as row[^}]*\}([\s\S]*?)\{\/each\}/.exec(jt);
     if (!each) v.push('[M8] JournalTab: нет цикла по строкам журнала');
     else if (/<button\b|<Button\b|\bonclick=|<ActionMenu\b/i.test(each[1]))
@@ -586,8 +627,12 @@ function scanTabs(files, v, code) {
   const dt = code(DELETED_TAB);
   if (dt === null) v.push(`[M9] нет ${DELETED_TAB}`);
   else {
-    if (!/<p class="confirm-body">\s*\{PURGE_CONFIRM_TEXT\}\s*<\/p>/.test(dt))
-      v.push('[M9] DeletedTab: в подтверждении стирания не PURGE_CONFIRM_TEXT');
+    if (
+      !/<p class="confirm-body">\s*\{purgeText\(purgeTarget\)\}\s*<\/p>/.test(dt) ||
+      /PURGE_CONFIRM_TEXT/.test(dt)
+    )
+      v.push('[M9] DeletedTab: в подтверждении стирания не purgeText(purgeTarget)');
+    if (!CONV_CELL.test(dt)) v.push('[M9] DeletedTab: беседа без метки «Заявка удалена»');
     if (!/title=\{PURGE_CONFIRM_TITLE\}/.test(dt))
       v.push('[M9] DeletedTab: заголовок подтверждения не PURGE_CONFIRM_TITLE');
     if (!/initialFocus="\.purge-cancel button"/.test(dt))
@@ -647,6 +692,14 @@ function scanTabs(files, v, code) {
         }).byAdminLine !== 'удалил администратор'
       )
         v.push('[M10] formatDeletedRow: нет «удалил администратор»');
+      for (const [label, r, title, deleted] of CONV_CASES) {
+        const got = dv.formatDeletedRow({ conversationId: 1, messageId: 2, ...r });
+        if (got.conversation !== title || got.requestDeleted !== deleted)
+          v.push(`[M10] formatDeletedRow «${label}»: ${got.conversation}, ${got.requestDeleted}`);
+        if (dv.purgeText(r).includes('из «Вложений» заявки') !== Boolean(r.requestId))
+          v.push(`[M10] purgeText «${label}»: ${dv.purgeText(r)}`);
+      }
+      if (typeof dv.purgeText(null) !== 'string') v.push('[M10] purgeText: закрытое окно');
     } catch (e) {
       v.push(`[M10] deletedView не разобран: ${e.message}`);
     }
@@ -1675,8 +1728,8 @@ function selftest() {
       mutate(
         real,
         JOURNAL_TAB,
-        '<td class="wrap">{v.conversation}</td>',
-        '<td class="wrap">{v.conversation}<Button variant="ghost" size="sm">Удалить</Button></td>',
+        '<span>{v.conversation}</span>',
+        '<span>{v.conversation}</span><Button variant="ghost" size="sm">Удалить</Button>',
         'm8-button',
       ),
       /\[M8\]/,
@@ -2186,6 +2239,76 @@ function selftest() {
   for (const [label, p, from, to, re] of textMutants)
     mutants.push([label, mutate(real, p, from, to, label), re]);
   const requestMutants = [
+    [
+      '«Удалённые»: общий текст стирания для заявки',
+      DELETED_TAB,
+      '{purgeText(purgeTarget)}',
+      '{purgeText(null)}',
+      /\[M9\].*purgeText/,
+    ],
+    [
+      'purgeText не различает заявку',
+      DELETED_VIEW,
+      '? PURGE_CONFIRM_TEXT_REQUEST : PURGE_CONFIRM_TEXT;',
+      '? PURGE_CONFIRM_TEXT : PURGE_CONFIRM_TEXT;',
+      /\[M10\] purgeText «заявка»/,
+    ],
+    [
+      'текст стирания молчит о «Вложениях» заявки',
+      TEXTS,
+      ', в том числе из «Вложений» заявки',
+      '',
+      /\[M9\].*PURGE_CONFIRM_TEXT_REQUEST/,
+    ],
+    [
+      '«Удалённые»: заявка подписана названием с сервера',
+      DELETED_VIEW,
+      'conversation: conversationLabel(r)',
+      'conversation: r.conversationTitle',
+      /\[M10\] formatDeletedRow «заявка»/,
+    ],
+    [
+      'метка «Заявка удалена» у беседы без заявки',
+      DELETED_VIEW,
+      'return isRequestRow(r) && r.requestDeleted === true;',
+      'return r.requestDeleted === true;',
+      /\[M10\] formatDeletedRow «комната с признаком»/,
+    ],
+    [
+      '«Удалённые»: нет метки «Заявка удалена»',
+      DELETED_TAB,
+      '{#if v.requestDeleted}',
+      '{#if false}',
+      /\[M9\].*без метки/,
+    ],
+    [
+      '«Журнал»: нет метки «Заявка удалена»',
+      JOURNAL_TAB,
+      '{#if v.requestDeleted}',
+      '{#if false}',
+      /\[M8\].*без метки/,
+    ],
+    [
+      'журнал: заявка подписана названием с сервера',
+      JOURNAL_VIEW,
+      "conversationLabel(r) || '—'",
+      "r.conversationTitle || '—'",
+      /\[M7\] formatJournalRow «заявка»/,
+    ],
+    [
+      'журнал: заявка открыта как «чужая беседа»',
+      JOURNAL_VIEW,
+      'actionText(r.action, r.secondLine, r.requestId)',
+      'actionText(r.action, r.secondLine)',
+      /\[M7\] formatJournalRow «заявка»: Открыта чужая/,
+    ],
+    [
+      'журнал: подпись заявки у любого действия',
+      JOURNAL_VIEW,
+      "action === 'conv_open' && requestId",
+      'requestId',
+      /\[M7\].*изменилась подпись/,
+    ],
     [
       'фильтр «Тип»: заявка принята за диалог',
       INVESTIGATION_VIEW,

@@ -30,6 +30,11 @@
 //   [LM17] скрытая беседа не открыта на экране: ChatView передаёт chatHidden, syncOpenId и
 //          прочтение его учитывают, нажатие на уведомление уводит в чат;
 //   [LM19] лента скрытого чата не замеряется и после показа возвращается на место;
+//   [LM22] заявки (фаза 56, план 34): в «Удалённых» и «Журнале» подпись беседы и метка «Заявка
+//          удалена» из общих formatDeletedRow / formatJournalRow, без нажатий; текст стирания -
+//          purgeText(purgeTarget), а сам он у заявки говорит о её «Вложениях»;
+//   [LM23] списка заявок в Link нет (DSN-15): ни переключателя «Беседы / Заявки», ни запроса
+//          requestsList, ни полей заявки у ленты расследования;
 //   [LM20] в packages/chat нет слушателей клавиш на window/document (скрытый чат не берёт Esc).
 //
 // Поведение (эффекты, offline, трей) держит ui/scripts/check-mode-sync-effect.mjs.
@@ -41,6 +46,7 @@
 
 import fs from 'node:fs';
 import os from 'node:os';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripComments } from './check-link-layout.mjs';
@@ -67,7 +73,15 @@ const FOREIGN = `${DIR}/ForeignFeedScreen.svelte`;
 const CHAT_STATE =
   /from\s+['"][^'"]*(?:@trackly\/chat\/(?:stores|host|components\/Chat)|\/chatHost|\/chatBoot|\/ChatView|\/notifyBridge)[^'"]*['"]/;
 const TEXTS = 'packages/chatmod/src/texts.ts';
+const DELETED_VIEW = 'packages/chatmod/src/deletedView.ts';
+const JOURNAL_VIEW = 'packages/chatmod/src/journalView.ts';
 const CHAT = 'packages/chat/src';
+/** Ячейка «Беседа»: подпись и метка удалённой заявки, без кнопок и ссылок. */
+const CONV_CELL =
+  /<td class="wrap">\s*<span class="title-line">\s*<span>\{v\.conversation\}<\/span>\s*\{#if v\.requestDeleted\}\s*<ModBadge danger>\{REQUEST_DELETED_BADGE\}<\/ModBadge>\s*\{\/if\}\s*<\/span>\s*<\/td>/;
+/** Имена, без которых список заявок и лента заявки в Link невозможны. */
+const REQUEST_LIST_NAMES =
+  /\b(requestsList|LIST_SWITCH_LABEL|LIST_REQUESTS|RequestsModList|requestHeader|stateBar)\b/;
 const SHELL = `${CHAT}/components/ChatShell.svelte`;
 const FEED = `${CHAT}/components/Feed.svelte`;
 const VIEW = `${SRC}/components/ChatView.svelte`;
@@ -81,6 +95,18 @@ function walk(dir, out = []) {
     else out.push(p);
   }
   return out;
+}
+
+/** Общие модули подписей из копии дерева (Node 20 в CI .ts не импортирует). */
+function loadShared(root, rel) {
+  const ts = createRequire(import.meta.url)('typescript');
+  const js = ts.transpileModule(fs.readFileSync(path.join(root, rel), 'utf8'), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  const mod = { exports: {} };
+  const load = (spec) => loadShared(root, path.posix.join(path.posix.dirname(rel), `${spec}.ts`));
+  new Function('exports', 'module', 'require', js)(mod.exports, mod, load);
+  return mod.exports;
 }
 
 export function check(root) {
@@ -258,6 +284,53 @@ export function check(root) {
       !/<button\b|<LkButton\b|<LkConfirm\b|<LkModal\b|<LkMenu\b/.test(journal),
       '[LM9] JournalTab: кнопки или окна в журнале только для чтения',
     );
+  }
+
+  if (deleted !== null)
+    need(
+      /title=\{PURGE_CONFIRM_TITLE\}\s*text=\{purgeText\(purgeTarget\)\}/.test(deleted) &&
+        !/PURGE_CONFIRM_TEXT/.test(deleted),
+      '[LM22] DeletedTab: текст стирания не purgeText(purgeTarget)',
+    );
+  for (const [rel, src, format] of [
+    [DELETED, deleted, 'formatDeletedRow'],
+    [JOURNAL, journal, 'formatJournalRow'],
+  ])
+    if (src !== null)
+      need(
+        CONV_CELL.test(src) && src.includes(`{@const v = ${format}(row)}`),
+        `[LM22] ${rel}: беседа не из ${format} или без метки «Заявка удалена»`,
+      );
+  try {
+    const dv = loadShared(root, DELETED_VIEW);
+    const jv = loadShared(root, JOURNAL_VIEW);
+    const request = { conversationTitle: 'Х', requestId: 23, requestDeleted: true };
+    const old = { conversationTitle: 'Заявка №23' };
+    const inFiles = (r) => dv.purgeText(r).includes('из «Вложений» заявки');
+    need(inFiles(request) && !inFiles(old), '[LM22] purgeText: заявка не отличается от беседы');
+    for (const v of [dv.formatDeletedRow(request), jv.formatJournalRow(request)])
+      need(
+        v.conversation === 'Заявка №23' && v.requestDeleted === true,
+        `[LM22] подпись заявки: ${v.conversation}, метка ${v.requestDeleted}`,
+      );
+    for (const v of [dv.formatDeletedRow(old), jv.formatJournalRow(old)])
+      need(
+        v.conversation === 'Заявка №23' && v.requestDeleted === false,
+        `[LM22] прежний сервер: ${v.conversation}, метка ${v.requestDeleted}`,
+      );
+    need(
+      jv.actionText('conv_open', null, 23) === 'Открыта переписка заявки' &&
+        jv.actionText('conv_open', null) === 'Открыта чужая беседа' &&
+        jv.formatJournalRow({ ...request, action: 'conv_open' }).action ===
+          'Открыта переписка заявки',
+      '[LM22] journalView: открытие заявки не «Открыта переписка заявки»',
+    );
+  } catch (e) {
+    violations.push(`[LM22] общие подписи не разобраны: ${e.message}`);
+  }
+  for (const [rel, src] of files) {
+    const hit = REQUEST_LIST_NAMES.exec(src);
+    need(hit === null, `[LM23] ${rel}: ${hit?.[1]} - списка и ленты заявок в Link нет`);
   }
 
   const picker = read(PICKER, 'LM10');
@@ -459,7 +532,7 @@ export function check(root) {
 
 function copyTree() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'link-moderation-'));
-  for (const rel of [SRC, TEXTS, CHAT]) {
+  for (const rel of [SRC, TEXTS, DELETED_VIEW, JOURNAL_VIEW, CHAT]) {
     const to = path.join(tmp, rel);
     fs.mkdirSync(path.dirname(to), { recursive: true });
     fs.cpSync(path.join(REPO, rel), to, { recursive: true });
@@ -525,6 +598,36 @@ function selftest() {
     ],
     ['LM9', JOURNAL, 'modApi.logList({', 'modApi.messagePurge({'],
     ['LM9', JOURNAL, '<div class="panel">', '<div class="panel"><LkButton>x</LkButton>'],
+    // общий текст стирания для заявки: во вкладке и в общей функции
+    ['LM22', DELETED, 'text={purgeText(purgeTarget)}', 'text={purgeText(null)}'],
+    [
+      'LM22',
+      DELETED_VIEW,
+      '? PURGE_CONFIRM_TEXT_REQUEST : PURGE_CONFIRM_TEXT;',
+      '? PURGE_CONFIRM_TEXT : PURGE_CONFIRM_TEXT;',
+    ],
+    ['LM22', DELETED, '{#if v.requestDeleted}', '{#if false}'],
+    ['LM22', JOURNAL, '{#if v.requestDeleted}', '{#if false}'],
+    [
+      'LM22',
+      DELETED,
+      '<span>{v.conversation}</span>',
+      '<LkButton variant="link">{v.conversation}</LkButton>',
+    ],
+    ['LM22', JOURNAL_VIEW, "conversationLabel(r) || '—'", "r.conversationTitle || '—'"],
+    [
+      'LM22',
+      JOURNAL_VIEW,
+      'actionText(r.action, r.secondLine, r.requestId)',
+      'actionText(r.action, r.secondLine)',
+    ],
+    [
+      'LM23',
+      INVESTIGATION,
+      '<div class="mod-tab"',
+      '<span>{LIST_REQUESTS}</span><div class="mod-tab"',
+    ],
+    ['LM23', CONV_LIST, '    onSelectForeign(row);\n', '    void modApi.requestsList();\n'],
     ['LM10', PICKER, 'disabled={picked === null}', 'disabled={false}'],
     ['LM10', PICKER, '    picked = null;\n', ''],
     ['LM10', PICKER, 'if (who === null || ', 'if ('],

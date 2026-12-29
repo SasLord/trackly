@@ -1,12 +1,19 @@
 <script lang="ts">
   // Метка таблиц «Модерации» в Link (D-25, UI-SPEC §13.4): .lk-badge и .lk-badge--inv прототипа.
-  // В link-design этих классов нет; одна копия на «Комнаты» и «Расследование».
+  // В link-design этих классов нет; одна копия на все вкладки. `danger` - удалённая заявка
+  // (Фаза 56), цвета как у той же метки в ленте расследования.
   import type { Snippet } from 'svelte';
 
-  let { inv = false, children }: { inv?: boolean; children: Snippet } = $props();
+  let {
+    inv = false,
+    danger = false,
+    children,
+  }: { inv?: boolean; danger?: boolean; children: Snippet } = $props();
 </script>
 
-<span class="lk-badge" class:lk-badge--inv={inv}>{@render children()}</span>
+<span class="lk-badge" class:lk-badge--inv={inv} class:lk-badge--danger={danger}
+  >{@render children()}</span
+>
 
 <style>
   .lk-badge {
@@ -26,5 +33,10 @@
   .lk-badge--inv {
     background: var(--lk-warning-soft);
     color: var(--lk-warning-text);
+  }
+
+  .lk-badge--danger {
+    background: var(--lk-danger-soft);
+    color: var(--lk-danger-text);
   }
 </style>

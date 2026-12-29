@@ -8,6 +8,7 @@
   import AttachmentTypeIcon, {
     iconKindForMime,
   } from '@trackly/attachments/AttachmentTypeIcon.svelte';
+  import Badge from '@trackly/kit/components/Badge.svelte';
   import Button from '@trackly/kit/components/Button.svelte';
   import Input from '@trackly/kit/components/Input.svelte';
   import Modal from '@trackly/kit/components/Modal.svelte';
@@ -32,6 +33,7 @@
     formatDeletedRow,
     isViewable,
     nextFocusAfterPurge,
+    purgeText,
     rowKey,
     toViewerItem,
     withEntry,
@@ -63,7 +65,7 @@
     DELETED_TEXT_LABEL,
     PURGE_BUTTON,
     PURGE_CONFIRM_TITLE,
-    PURGE_CONFIRM_TEXT,
+    REQUEST_DELETED_BADGE,
     TOAST_PURGED,
     TOAST_ALREADY_PURGED,
     TOAST_PURGE_FAILED,
@@ -350,7 +352,14 @@
           {@const state = expandedState(expanded, v.key)}
           {@const open = state !== 'collapsed'}
           <TableRow>
-            <td class="wrap">{v.conversation}</td>
+            <td class="wrap">
+              <span class="title-line">
+                <span>{v.conversation}</span>
+                {#if v.requestDeleted}
+                  <Badge variant="destructive" size="sm">{REQUEST_DELETED_BADGE}</Badge>
+                {/if}
+              </span>
+            </td>
             <td class="wrap">{v.author}</td>
             <td>
               <div class="nowrap">{formatDateTimeShort(v.deletedAtUtc)}</div>
@@ -443,7 +452,7 @@
   }}
 >
   <p class="confirm-body">
-    {PURGE_CONFIRM_TEXT}
+    {purgeText(purgeTarget)}
   </p>
   {#snippet footer()}
     <span class="purge-cancel">
@@ -537,6 +546,13 @@
   .wrap {
     white-space: normal;
     overflow-wrap: anywhere;
+  }
+
+  .title-line {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
   }
 
   .nowrap {

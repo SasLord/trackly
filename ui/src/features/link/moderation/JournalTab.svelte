@@ -3,6 +3,7 @@
   // кнопок над записями, удаления, очистки и экспорта нет. Доступна без режима расследования.
   // Ни текстов сообщений, ни имён файлов здесь нет: сервер их не присылает (D-08).
   import { onDestroy, onMount } from 'svelte';
+  import Badge from '@trackly/kit/components/Badge.svelte';
   import Button from '@trackly/kit/components/Button.svelte';
   import Dropdown from '@trackly/kit/components/Dropdown.svelte';
   import Input from '@trackly/kit/components/Input.svelte';
@@ -32,6 +33,7 @@
     JOURNAL_LOAD_FAILED,
     JOURNAL_EMPTY,
     JOURNAL_EMPTY_BODY,
+    REQUEST_DELETED_BADGE,
   } from '@trackly/chatmod/texts';
   import { TEXT_RETRY } from '@trackly/chatmod/foreignFeedView';
 
@@ -261,7 +263,14 @@
               <div>{v.action}</div>
               {#if v.secondLine}<div class="caption">{v.secondLine}</div>{/if}
             </td>
-            <td class="wrap">{v.conversation}</td>
+            <td class="wrap">
+              <span class="title-line">
+                <span>{v.conversation}</span>
+                {#if v.requestDeleted}
+                  <Badge variant="destructive" size="sm">{REQUEST_DELETED_BADGE}</Badge>
+                {/if}
+              </span>
+            </td>
           </TableRow>
         {/each}
       </Table>
@@ -330,6 +339,13 @@
   .wrap {
     white-space: normal;
     overflow-wrap: anywhere;
+  }
+
+  .title-line {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
   }
 
   .caption {
