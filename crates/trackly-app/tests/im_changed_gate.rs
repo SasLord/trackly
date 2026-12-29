@@ -119,6 +119,20 @@ const VERDICTS_MOD: &[(&str, bool, &str)] = &[
 ];
 /// Сколько функций модерации публикуют; поднимается планами 07 и 17.
 const PUBLISHING_MOD: usize = 6;
+/// Сервис чата заявки (Фаза 56): свои вердикты.
+const SERVICE_REQ: &str = "src/services/request_chat_service.rs";
+const VERDICTS_REQ: &[(&str, bool, &str)] = &[
+    (
+        "events_read",
+        true,
+        "курсор событий заявки: сигнал RequestChatState scope=events только самому пользователю, после коммита и только при движении",
+    ),
+    (
+        "mute",
+        true,
+        "заглушение заявки: сигнал RequestChatState scope=mute только самому пользователю, после коммита",
+    ),
+];
 const REPO: &str = "../trackly-infra/src/repos/im_sqlite.rs";
 
 /// Функция -> (публикует `im_changed` после писателя, причина).
@@ -298,6 +312,7 @@ const OPS_MUTATORS: &[&str] = &[
     "detach_user_on",
     "archive_if_empty_on",
     "advance_read_on",
+    "advance_events_read_on",
     "upsert_draft_on",
     "delete_draft_on",
     "prefs_set_on",
@@ -381,6 +396,11 @@ const OPS_CALL_SITES: &[(&str, &str)] = &[
         "trackly-app/src/services/im_moderation_service.rs",
         "room_open_to_all",
     ),
+    (
+        "trackly-app/src/services/request_chat_service.rs",
+        "events_read",
+    ),
+    ("trackly-app/src/services/request_chat_service.rs", "mute"),
     ("trackly-app/src/services/auth.rs", "update_user"),
     ("trackly-app/src/services/auth.rs", "delete_user"),
     (
@@ -1216,6 +1236,51 @@ fn gate_changed_moderation_inventory_is_not_vacuous() {
     assert!(VERDICTS_MOD
         .iter()
         .all(|(_, _, why)| !why.trim().is_empty()));
+}
+
+#[test]
+fn gate_changed_request_chat_service_is_covered() {
+    check_changed_with(&read(SERVICE_REQ), VERDICTS_REQ).unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn gate_changed_request_chat_inventory_is_not_vacuous() {
+    let s = normalize(&read(SERVICE_REQ));
+    let f = fns(&s);
+    let owners: Vec<&str> = all_positions(&s, "writer.execute(")
+        .into_iter()
+        .map(|p| enclosing(&f, p).unwrap_or("?"))
+        .collect();
+    assert_eq!(owners, ["events_read", "mute"]);
+    assert_eq!(owners.len(), VERDICTS_REQ.len());
+    assert!(VERDICTS_REQ.iter().all(|(_, p, why)| *p && !why.is_empty()));
+}
+
+/// Публикация до `.await` писателя и функция без вердикта краснят гейт и здесь.
+#[test]
+fn mutation_request_chat_early_publish_and_rogue_writer_are_red() {
+    let real = read(SERVICE_REQ);
+    let anchor = "            return Err(AppError::Forbidden);\n        };";
+    for name in ["events_read", "mute"] {
+        for m in PUBLISH_MARKERS {
+            let mutated = mutate_in_fn(
+                &real,
+                &format!("    pub async fn {name}("),
+                anchor,
+                &format!("{anchor}\n        self.{m});"),
+            );
+            let err = check_changed_with(&mutated, VERDICTS_REQ).expect_err("гейт краснеет");
+            assert!(
+                err.contains(&format!("`{name}`")) && err.contains("до/внутри вызова писателя"),
+                "{m}: {err}"
+            );
+        }
+    }
+    let rogue = format!(
+        "{real}\n    pub async fn rogue_req(&self) -> Result<(), AppError> {{\n        self.writer.execute(move |_c| Ok(())).await\n    }}\n"
+    );
+    let err = check_changed_with(&rogue, VERDICTS_REQ).expect_err("гейт краснеет");
+    assert!(err.contains("без вердикта `rogue_req`"), "{err}");
 }
 
 #[test]

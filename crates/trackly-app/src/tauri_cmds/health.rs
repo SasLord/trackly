@@ -222,6 +222,10 @@ mod tests {
                 std::env::temp_dir().join("trackly-link-builds-unused"),
             ),
         );
+        let request_chat = std::sync::Arc::new(crate::services::RequestChatService::new(
+            writer.clone(),
+            readers.clone(),
+        ));
         let chatmod = std::sync::Arc::new(
             crate::services::im_moderation_service::ImModerationService::new(
                 writer.clone(),
@@ -251,6 +255,7 @@ mod tests {
             link_builds,
             im,
             chatmod,
+            request_chat,
             paths: paths_arc,
             org_db,
             reports,

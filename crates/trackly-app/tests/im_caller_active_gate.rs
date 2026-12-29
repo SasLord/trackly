@@ -13,6 +13,8 @@ use std::path::PathBuf;
 const SERVICE: &str = "src/services/im_service.rs";
 /// Сервис модерации (Фаза 52): тот же гейт, свои числа; растут планами, добавляющими функции с caller.
 const SERVICE_MOD: &str = "src/services/im_moderation_service.rs";
+/// Сервис чата заявки (Фаза 56).
+const SERVICE_REQ: &str = "src/services/request_chat_service.rs";
 const CHECK: &str = "require_active_caller_on(";
 
 /// Все функции с `caller: &Identity` (точный инвентарь).
@@ -120,6 +122,14 @@ const INV_MOD: Inv = Inv {
     checked: CHECKED_MOD,
     exempt: EXEMPT_MOD,
     mode_order: true,
+};
+
+const INV_REQ: Inv = Inv {
+    callers: &["open", "events", "events_read", "unread", "people", "mute"],
+    total: 6,
+    checked: 6,
+    exempt: &[],
+    mode_order: false,
 };
 
 fn read_service() -> String {
@@ -279,6 +289,8 @@ fn check_inv(src: &str, inv: &Inv) -> Result<(), String> {
             "tx.",
             "conversation_dto_on(",
             "access_on(",
+            "request_chat::",
+            "require_viewer_on(",
         ]
         .iter()
         .flat_map(|m| {
@@ -334,6 +346,40 @@ fn moderation_service_caller_inventory_is_exact() {
     let src = read_file(SERVICE_MOD);
     assert_eq!(CALLER_FNS_MOD.len() + EXEMPT_MOD.len(), TOTAL_MOD);
     check_inv(&src, &INV_MOD).unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn request_chat_service_caller_inventory_is_exact() {
+    check_inv(&read_file(SERVICE_REQ), &INV_REQ).unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// Проверка убрана или стоит после проверки доступа: гейт краснеет в каждой функции.
+#[test]
+fn mutant_request_chat_without_or_after_check_is_red() {
+    let src = read_file(SERVICE_REQ);
+    for name in INV_REQ.callers {
+        let header = format!("    pub async fn {name}(");
+        let call = if matches!(*name, "events_read" | "mute") {
+            CALL_WRITER
+        } else {
+            CALL_READER
+        };
+        let gone = mutate_in_fn(&src, &header, call, "");
+        let e = check_inv(&gone, &INV_REQ).expect_err("гейт обязан краснеть");
+        assert!(e.contains(&format!("`{name}`: нет вызова")), "{e}");
+
+        let late = mutate_in_fn(
+            &src,
+            &header,
+            call,
+            &format!("                require_viewer_on(&conn, 1, user_id)?;\n{call}"),
+        );
+        let e = check_inv(&late, &INV_REQ).expect_err("гейт обязан краснеть");
+        assert!(
+            e.contains(&format!("`{name}`: проверка стоит позже")),
+            "{e}"
+        );
+    }
 }
 
 /// Синтетический исходник модерации для мутационных доказательств порядка и инвентаря.

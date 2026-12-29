@@ -27,6 +27,8 @@ mod chat_thumbs;
 mod chat_unread;
 #[path = "../desktop_resync_bridge.rs"]
 mod desktop_resync_bridge;
+#[path = "../request_chat_open.rs"]
+mod request_chat_open;
 #[path = "../request_chat_ops.rs"]
 mod request_chat_ops;
 #[path = "../request_chat_ws.rs"]

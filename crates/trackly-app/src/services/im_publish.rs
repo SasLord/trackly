@@ -23,6 +23,8 @@ pub enum StateScope {
     Reaction,
     Draft,
     Mute,
+    /// Прочитанные события заявки; у остальных видов событий нет.
+    Events,
     /// Список бесед пользователя; заявок в нём нет.
     List,
     /// Оформление Link, беседы не касается.
@@ -32,8 +34,9 @@ pub enum StateScope {
 }
 
 impl StateScope {
-    fn im(self) -> &'static str {
-        match self {
+    /// `None` - у бесед `ImHub` такого состояния не бывает.
+    fn im(self) -> Option<&'static str> {
+        Some(match self {
             Self::Read => "read",
             Self::Reaction => "reaction",
             Self::Draft => "draft",
@@ -41,7 +44,8 @@ impl StateScope {
             Self::List => "list",
             Self::Prefs => "prefs",
             Self::MentionNotice => "mention_notice",
-        }
+            Self::Events => return None,
+        })
     }
 
     /// `None` - у заявки такого состояния не бывает.
@@ -51,6 +55,7 @@ impl StateScope {
             Self::Reaction => Some(RequestChatScope::Reaction),
             Self::Draft => Some(RequestChatScope::Draft),
             Self::Mute => Some(RequestChatScope::Mute),
+            Self::Events => Some(RequestChatScope::Events),
             Self::List | Self::Prefs | Self::MentionNotice => None,
         }
     }
@@ -117,11 +122,15 @@ impl ImPublisher {
         request: Option<&RequestAudience>,
     ) {
         let Some(a) = request else {
+            let Some(im_scope) = scope.im() else {
+                tracing::warn!(?scope, "im_publish: состояние бывает только у чата заявки");
+                return;
+            };
             self.to_hub(
                 recipients,
                 ImSignal::StateChanged {
                     conversation_id,
-                    scope: scope.im().to_string(),
+                    scope: im_scope.to_string(),
                 },
             );
             return;
@@ -253,6 +262,7 @@ mod tests {
             StateScope::Reaction,
             StateScope::Draft,
             StateScope::Mute,
+            StateScope::Events,
             StateScope::List,
             StateScope::Prefs,
             StateScope::MentionNotice,
@@ -288,6 +298,7 @@ mod tests {
                 ("request_chat_state", Some("reaction")),
                 ("request_chat_state", Some("draft")),
                 ("request_chat_state", Some("mute")),
+                ("request_chat_state", Some("events")),
                 ("request_chat_typing", None),
                 ("attachments_changed", None),
             ]
@@ -301,8 +312,8 @@ mod tests {
         assert_eq!(events[0]["rev"], 9);
         assert_eq!(events[0]["actorUserId"], PEER);
         assert_eq!(events[1]["userId"], OWNER);
-        assert_eq!(events[6]["parentKind"], "request");
-        assert_eq!(events[6]["parentId"], 5);
+        assert_eq!(events[7]["parentKind"], "request");
+        assert_eq!(events[7]["parentId"], 5);
     }
 
     #[tokio::test]

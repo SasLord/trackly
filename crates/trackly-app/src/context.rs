@@ -175,6 +175,8 @@ pub struct AppCtx {
     pub im: Arc<crate::services::im_service::ImService>,
     /// Модерация чата: режим расследования и журнал (Phase 52, ADM-04).
     pub chatmod: Arc<crate::services::im_moderation_service::ImModerationService>,
+    /// Чат заявки: открытие, события, непрочитанное, люди для «@» (Phase 56).
+    pub request_chat: Arc<crate::services::RequestChatService>,
 }
 
 impl AppCtx {
@@ -390,6 +392,10 @@ impl AppCtx {
                 "attachments directory unavailable at startup: {e}"
             );
         }
+        let request_chat = Arc::new(
+            crate::services::RequestChatService::new(writer.clone(), readers.clone())
+                .with_publisher(im_publisher.clone()),
+        );
         let chatmod = Arc::new(
             crate::services::im_moderation_service::ImModerationService::new(
                 writer.clone(),
@@ -745,6 +751,7 @@ impl AppCtx {
             link_builds,
             im,
             chatmod,
+            request_chat,
         })
     }
 }
