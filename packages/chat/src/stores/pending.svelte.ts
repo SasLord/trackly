@@ -485,7 +485,7 @@ async function reconcileConversation(
     .sort((a, b) => a.r.createdAtSec - b.r.createdAtSec || a.i - b.i)
     .map((x) => x.r);
   if (missing.length > 0) {
-    if (!chatDrafts.loaded) await loadDrafts();
+    if (!chatDrafts.loaded && missing.some((r) => !r.out)) await loadDrafts();
     if (sess !== session) return;
     const known = findConversation(conversationId);
     const later = !opening && known === undefined && missing.some((r) => r.out);

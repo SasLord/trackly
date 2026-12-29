@@ -139,7 +139,7 @@ export function createThreadSession(cfg: {
 
 /**
  * Фоновые части открытой ветки: подписки, присутствие, набор, черновики, сверка неотправленного.
- * Список бесед (im_list) нужен только разделу «Чат». Возвращает остановку: снимает всё в обратном
+ * Списки бесед и черновиков (im_list, im_draft_list) нужны только разделу «Чат». Возвращает остановку: снимает всё в обратном
  * порядке.
  */
 export function startThreadRuntime(cfg: {
@@ -156,10 +156,10 @@ export function startThreadRuntime(cfg: {
   if (cfg.withConversations) stops.push(startChatConversations());
   stops.push(startChatPresence());
   stops.push(startChatTyping());
-  stops.push(startChatDrafts());
+  stops.push(startChatDrafts({ list: cfg.withConversations }));
   stops.push(subscribeResync(() => cfg.onresync?.()));
   void (async () => {
-    await loadDrafts();
+    if (cfg.withConversations) await loadDrafts();
     if (!stopped) void reconcileAll();
   })();
   const onFg = (): void => cfg.onforeground?.();

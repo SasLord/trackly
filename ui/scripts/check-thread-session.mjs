@@ -10,7 +10,7 @@
 //   [T2] гонка двух select: поздний ответ первой беседы не меняет ни ленту, ни черновик, ни готовность;
 //   [T3] закрытие во время загрузки: ничего не открывается, сторы пусты;
 //   [T4] startThreadRuntime: части снимаются в обратном порядке, подписок и слушателей не остаётся;
-//   [T5] ветка не зовёт im_list и не запускает список; раздел «Чат» - зовёт;
+//   [T5] ветка не зовёт im_list и im_draft_list, а копии чужих бесед не трогает; раздел «Чат» - зовёт;
 //   [T6] неудачное открытие: failed, повтор только по retry и retryFailed;
 //   [T7] черновик, пришедший за время открытия (setDraft), побеждает тот, с которым открывали;
 //   [T8] неотправленное ветки сверяется при её открытии, до показа поля ввода: её серверный черновик не затёрт, в поле оба;
@@ -427,6 +427,58 @@ async function runCases(overrides) {
     const stopChat = ses.startThreadRuntime({ withConversations: true });
     eq('T5', 'раздел «Чат» зовёт im_list', names().includes('im_list'), true);
     stopChat();
+  });
+
+  // Черновик ветки приходит с ней самой, а im_draft_list в десктопе нет (FE-IN-02 ревью фазы 56).
+  await guard('T5', async () => {
+    const DIALOG = 900;
+    const copy = (body, extra = {}) => ({ body, ts: 1000, base: 1000, ...extra });
+    mem.set(
+      st.draftKey(H.user),
+      JSON.stringify({ [A]: copy('Копия ветки', { out: true }), [DIALOG]: copy('Копия беседы') }),
+    );
+    const lost = {
+      clientMsgId: 'c1',
+      conversationId: A,
+      text: 'Не ушло',
+      createdAtSec: 1,
+      out: true,
+    };
+    mem.set(st.pendingKey(H.user), JSON.stringify([lost]));
+    const stop = ses.startThreadRuntime({ withConversations: false });
+    const { session } = make();
+    await session.select(A, { summary: conv(A), draft: null });
+    // В браузере список бесед держит счётчик раздела «Чат», и сигнал черновика доходит и сюда.
+    const { startChatConversations } = await import(
+      pkgUrl('chat', 'stores/conversations.svelte.ts')
+    );
+    const stopList = startChatConversations();
+    for (const h of [...H.ws]) h({ type: 'im_state_changed', conversationId: A, scope: 'draft' });
+    stopList();
+    for (const h of [...H.resync]) h();
+    drafts.endSend(A, 0, false);
+    await new Promise((res) => setTimeout(res, 700));
+    const { bodyPlain } = await import(pkgUrl('chat', 'policies/draftDoc.ts'));
+    eq('T5', 'ветка зовёт im_draft_list', names().filter((n) => n === 'im_draft_list').length, 0);
+    eq('T5', 'неотправленное и копия ветки', bodyPlain(D.editorValue), 'Не ушло\nКопия ветки');
+    session.setDraft(null);
+    await new Promise((res) => setTimeout(res, 100));
+    const puts = H.calls.filter((c) => c.n === 'im_draft_put').map((c) => c.a.conversationId);
+    eq('T5', 'копия ветки ушла', puts.includes(A), true);
+    // Что в этой беседе на сервере, ветка не знает: запись могла бы стереть более новое.
+    eq('T5', 'копия беседы ждёт раздела «Чат»', puts.includes(DIALOG), false);
+    session.close();
+    H.calls = [];
+    const stopChat = ses.startThreadRuntime({ withConversations: true });
+    await ui.settle();
+    for (const h of [...H.ws]) h({ type: 'im_state_changed', conversationId: 1, scope: 'draft' });
+    await ui.settle();
+    const sent = () => H.calls.some((c) => c.n === 'im_draft_put' && c.a.conversationId === DIALOG);
+    eq('T5', 'копия беседы ушла из раздела «Чат»', await until(sent), true);
+    stopChat();
+    const lists = names().filter((n) => n === 'im_draft_list').length;
+    eq('T5', 'раздел «Чат» читает список при запуске и по сигналу', lists >= 2, true);
+    stop();
   });
 
   await guard('T6', async () => {
@@ -913,6 +965,48 @@ const MUTANTS = [
     file: SES,
     from: 'if (cfg.withConversations) stops',
     to: 'stops',
+    expect: 'T5',
+  },
+  {
+    name: 'ветка читает список черновиков',
+    file: SES,
+    from: '{ list: cfg.withConversations }',
+    to: '{}',
+    expect: 'T5',
+  },
+  {
+    name: 'сверка ветки читает список черновиков',
+    file: SES,
+    from: 'if (cfg.withConversations) await loadDrafts();',
+    to: 'await loadDrafts();',
+    expect: 'T5',
+  },
+  {
+    name: 'возврат текста ветки читает список черновиков',
+    file: CHAT + 'stores/pending.svelte.ts',
+    from: ' && missing.some((r) => !r.out)) await loadDrafts();',
+    to: ') await loadDrafts();',
+    expect: 'T5',
+  },
+  {
+    name: 'сигнал черновика ветки читает список',
+    file: CHAT + 'stores/drafts.svelte.ts',
+    from: 'void (withList > 0 && loadDrafts())',
+    to: 'void loadDrafts()',
+    expect: 'T5',
+  },
+  {
+    name: 'конец отправки ветки читает список',
+    file: CHAT + 'stores/drafts.svelte.ts',
+    from: 'if (!outside.has(conv)) void loadDrafts();\n    return;',
+    to: 'void loadDrafts();\n    return;',
+    expect: 'T5',
+  },
+  {
+    name: 'копии чужих бесед уходят вслепую',
+    file: CHAT + 'stores/drafts.svelte.ts',
+    from: '.filter(isOutside)',
+    to: '',
     expect: 'T5',
   },
   {

@@ -85,6 +85,8 @@ const ownWrite = new Map<number, { at: number; body: string }>();
 /** Серверный текст, поставленный в поле открытой беседы: пока он там же, поле не тронуто. */
 let shown = '';
 let started = 0;
+/** Из запущенных - тех, кому нужен im_draft_list (раздел «Чат»). */
+let withList = 0;
 let offs: Array<() => void> = [];
 
 function resetState(): void {
@@ -518,10 +520,24 @@ export async function flushLocal(): Promise<void> {
   await Promise.all([...local.keys()].map(flushOne));
 }
 
+/**
+ * Перечитывает список и отправляет копии. Одной ветке список не нужен, а в десктопе его и нет: уходят
+ * только копии бесед вне списка, остальные без свежего списка могли бы стереть версию новее.
+ */
+async function refreshDrafts(): Promise<void> {
+  if (withList > 0) {
+    await loadDrafts();
+    await flushLocal();
+    return;
+  }
+  hydrateLocal();
+  await Promise.all([...local.keys()].filter(isOutside).map(flushOne));
+}
+
 /** Связь вернулась: за время обрыва черновик ветки могли сменить с другого ПК. */
 function onResync(): void {
   for (const conv of local.keys()) fresh.delete(conv);
-  void loadDrafts().then(flushLocal);
+  void refreshDrafts();
 }
 
 /**
@@ -606,7 +622,7 @@ export function endSend(conv: number, sentStamp: number, discarded: boolean): vo
   const newer = typedAfter(conv, sentStamp);
   const h = releaseHold(conv, sentStamp);
   if (!discarded) {
-    void loadDrafts();
+    if (!outside.has(conv)) void loadDrafts();
     return;
   }
   const open = conv === chatDrafts.conversationId && chatDrafts.editorValue !== '';
@@ -659,19 +675,24 @@ export function draftPreviewFor(conv: number): string | null {
   return loc && loc.body.trim() !== '' ? shown(loc.body) : null;
 }
 
-/** Подписки на сигнал draft и ресинк (refcount); возвращает остановку. */
-export function startChatDrafts(): () => void {
+/**
+ * Подписки на сигнал draft и ресинк (refcount); возвращает остановку. `list: false` - ветка вне списка
+ * бесед: im_draft_list не читается.
+ */
+export function startChatDrafts({ list = true }: { list?: boolean } = {}): () => void {
   started += 1;
+  if (list) withList += 1;
   if (started === 1) {
-    offs = [onDraftSignal(() => void loadDrafts()), subscribeResync(onResync)];
+    offs = [onDraftSignal(() => void (withList > 0 && loadDrafts())), subscribeResync(onResync)];
   }
   hydrateLocal();
-  void loadDrafts().then(flushLocal);
+  void refreshDrafts();
   let stopped = false;
   return () => {
     if (stopped) return;
     stopped = true;
     started -= 1;
+    if (list) withList -= 1;
     if (started > 0) return;
     for (const off of offs) off();
     offs = [];

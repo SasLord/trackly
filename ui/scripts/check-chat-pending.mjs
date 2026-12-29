@@ -552,7 +552,7 @@ const MUTANTS = [
   {
     name: 'сверка не ждёт загрузки серверных черновиков',
     file: PND,
-    from: '    if (!chatDrafts.loaded) await loadDrafts();\n',
+    from: '    if (!chatDrafts.loaded && missing.some((r) => !r.out)) await loadDrafts();\n',
     to: '',
     expect: 'P8',
   },
