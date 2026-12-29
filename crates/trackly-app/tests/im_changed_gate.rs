@@ -5,6 +5,11 @@
 //!   «публикует» сигнал стоит ПОСЛЕ `.await` писателя (а не внутри замыкания и не
 //!   до него), у функции «не публикует» его нет вовсе. Счёт вхождений слеп к
 //!   порядку, поэтому проверка позиционная.
+//!   Публикация - вызов `ImPublisher` (Phase 56): он сам выбирает `ImHub` или `WsEvent`
+//!   по виду беседы.
+//! * Гейт F (единственный издатель): `.publish(` / `.publish_all(` в `trackly-app/src`
+//!   есть только в файлах `HUB_PUBLISHERS`. Прямая публикация обошла бы выбор канала, и
+//!   сигнал заявки ушёл бы в Link и в список бесед.
 //! * Гейт C (инвентарь от репозитория): вызовы мутирующих операций `im_ops`
 //!   во всех `crates/*/src` — ровно из перечисленных функций; мутирующие методы
 //!   репозитория IM не вызываются вне `im_ops`/`im_service`.
@@ -64,7 +69,7 @@ const VERDICTS_MOD: &[(&str, bool, &str)] = &[
     (
         "message_purge",
         true,
-        "стирание навсегда: сигнал im_changed членам беседы после коммита, файлы удаляются после сигнала",
+        "стирание навсегда: сигнал im_changed членам беседы после коммита (у заявки с файлами ещё attachments_changed), файлы удаляются после сигнала",
     ),
     (
         "message_delete",
@@ -121,7 +126,7 @@ const VERDICTS: &[(&str, bool, &str)] = &[
     (
         "send_request",
         true,
-        "новое сообщение: сигнал получателям; при replay сигнала нет; стирает черновик автора (scope=draft)",
+        "новое сообщение: сигнал получателям; при replay сигнала нет; стирает черновик автора (scope=draft); с файлами в заявке - ещё attachments_changed",
     ),
     (
         "room_create",
@@ -166,7 +171,7 @@ const VERDICTS: &[(&str, bool, &str)] = &[
     (
         "edit",
         true,
-        "правка своего сообщения: снимок, rev, FTS в одной транзакции; сигнал получателям после коммита и только при реальном изменении",
+        "правка своего сообщения: снимок, rev, FTS в одной транзакции; сигнал получателям после коммита и только при реальном изменении; смена набора файлов в заявке - ещё attachments_changed",
     ),
     (
         "delete",
@@ -236,15 +241,36 @@ const VERDICTS: &[(&str, bool, &str)] = &[
     (
         "mark_read",
         true,
-        "курсор прочтения: сигнал im_state_changed только при реальном продвижении, после коммита",
+        "курсор прочтения: сигнал im_state_changed только при реальном продвижении, после коммита; в заявке - один RequestChatState без владельца всем с доступом",
     ),
 ];
 
-/// Метки публикации сигнала.
-const PUBLISH_MARKERS: &[&str] = &["hub.publish(", "self.publish_effect("];
+/// Метки публикации сигнала: методы `ImPublisher`.
+const PUBLISH_MARKERS: &[&str] = &[
+    "publisher.changed(",
+    "publisher.state(",
+    "publisher.typing(",
+    "publisher.attachments_changed(",
+];
 /// Функции-помощники, которым публикация принадлежит по определению.
-/// `publish_own_list` не метка: у `leave` обязательной остаётся `publish_effect`.
-const PUBLISH_HELPERS: &[&str] = &["publish_effect", "publish_own_list"];
+/// `publish_own_list` не метка: у `leave` обязательной остаётся `publisher.changed`.
+const PUBLISH_HELPERS: &[&str] = &["publish_own_list"];
+
+/// (файл, причина): кому можно обращаться к `ImHub` напрямую.
+const HUB_PUBLISHERS: &[(&str, &str)] = &[
+    (
+        "trackly-app/src/services/im_publish.rs",
+        "издатель: выбирает канал по виду беседы",
+    ),
+    (
+        "trackly-app/src/services/im_hub.rs",
+        "сам хаб и его модульные тесты",
+    ),
+    (
+        "trackly-app/src/server/presence_ticker.rs",
+        "присутствие видно всем вошедшим и к беседам не относится",
+    ),
+];
 
 /// Эфемерные сигналы (набор, Фаза 55.2): публикуют без записи. Условия вердикта:
 /// в теле нет писателя, а получатели берутся из `recipients_on`.
@@ -602,6 +628,17 @@ fn check_ephemeral(src: &str) -> Result<(), String> {
         if !body.contains("im_access::recipients_on(") {
             v.push(format!("E: `{name}` берёт получателей не из recipients_on"));
         }
+        // Адресаты заявки читаются раньше получателей: иначе удаление заявки между
+        // чтениями отправило бы набор в `ImHub`.
+        match (
+            body.find("im_ops::request_audience_on("),
+            body.find("im_access::recipients_on("),
+        ) {
+            (Some(a), Some(b)) if a < b => {}
+            _ => v.push(format!(
+                "E: `{name}` не читает адресатов заявки до получателей"
+            )),
+        }
     }
     if v.is_empty() {
         Ok(())
@@ -713,6 +750,43 @@ fn check_no_bypass_mutators(src: &str) -> Result<(), String> {
     }
     if v.is_empty() {
         Ok(())
+    } else {
+        Err(v.join("\n"))
+    }
+}
+
+// ------------------------------------------------------------ гейт F
+
+/// Прямые публикации в `ImHub` вне [`HUB_PUBLISHERS`]. Имя получателя не важно: ловится
+/// любой `.publish(` / `.publish_all(`. Ok - число найденных разрешённых мест.
+fn check_single_publisher(sources: &[(String, String)]) -> Result<usize, String> {
+    let mut v = Vec::new();
+    let mut seen = vec![0usize; HUB_PUBLISHERS.len()];
+    for (file, src) in sources {
+        if !file.starts_with("trackly-app/src/") {
+            continue;
+        }
+        let s = normalize(src);
+        let f = fns(&s);
+        for pat in [".publish(", ".publish_all("] {
+            for p in all_positions(&s, pat) {
+                match HUB_PUBLISHERS.iter().position(|(a, _)| a == file) {
+                    Some(i) => seen[i] += 1,
+                    None => v.push(format!(
+                        "F: прямая публикация `{pat}` в {file}::{}",
+                        enclosing(&f, p).unwrap_or("?")
+                    )),
+                }
+            }
+        }
+    }
+    for ((file, _), n) in HUB_PUBLISHERS.iter().zip(&seen) {
+        if *n == 0 {
+            v.push(format!("F: {file} разрешён, но не публикует"));
+        }
+    }
+    if v.is_empty() {
+        Ok(seen.iter().sum())
     } else {
         Err(v.join("\n"))
     }
@@ -1028,6 +1102,56 @@ fn mutation_typing_with_other_recipients_or_writer_is_red() {
     ))
     .expect_err("гейт обязан краснеть");
     assert!(err.contains("E: `typing` обращается к писателю"), "{err}");
+    let audience =
+        "            let request = im_ops::request_audience_on(&conn, conversation_id)?;\n";
+    let moved = replace_once(&real, audience, "");
+    let err = check_changed(&replace_once(
+        &moved,
+        anchor,
+        &format!("{anchor}\n{audience}"),
+    ))
+    .expect_err("гейт обязан краснеть");
+    assert!(err.contains("E: `typing` не читает адресатов"), "{err}");
+}
+
+#[test]
+fn gate_im_hub_has_a_single_publisher() {
+    let n = check_single_publisher(&workspace_sources()).unwrap_or_else(|e| panic!("{e}"));
+    assert!(n >= HUB_PUBLISHERS.len(), "гейт вакуумен: {n}");
+}
+
+#[test]
+fn mutation_direct_hub_publish_is_red() {
+    for (file, header, anchor) in [
+        (
+            "trackly-app/src/services/im_service.rs",
+            "    pub async fn leave(",
+            "self.publisher.changed(&effect, Some(user_id));",
+        ),
+        (
+            "trackly-app/src/services/im_moderation_service.rs",
+            "    pub async fn message_delete(",
+            "self.publisher.changed(&effect, None);",
+        ),
+        (
+            "trackly-app/src/services/auth.rs",
+            "    fn publish_im_effects(",
+            "self.publisher.changed(e, None);",
+        ),
+    ] {
+        for direct in [
+            "self.hub.publish(&[], signal);",
+            "let h = &self.hub;\n        h\n            .publish(&[], signal);",
+            "self.hub.publish_all(signal);",
+        ] {
+            let mut srcs = workspace_sources();
+            let slot = srcs.iter_mut().find(|(f, _)| f == file).expect(file);
+            // Публикация стоит на своём месте, после `.await`: ловит именно гейт F.
+            slot.1 = mutate_in_fn(&slot.1, header, anchor, direct);
+            let err = check_single_publisher(&srcs).expect_err("гейт обязан покраснеть");
+            assert!(err.contains(file), "{file}: {err}");
+        }
+    }
 }
 
 #[test]
@@ -1131,7 +1255,7 @@ fn mutation_removing_publish_in_leave_is_red() {
     let m = mutate_in_fn(
         &real,
         "    pub async fn leave(",
-        "self.publish_effect(&effect);",
+        "self.publisher.changed(&effect, Some(user_id));",
         "",
     );
     let err = check_changed(&m).expect_err("гейт обязан покраснеть");
@@ -1148,10 +1272,8 @@ fn mutation_publish_inside_writer_closure_in_send_request_is_red() {
         &real,
         "    pub async fn send_request(",
         "let tx = conn.transaction().map_err(map_rusqlite)?;",
-        "let tx = conn.transaction().map_err(map_rusqlite)?;\n                hub_inside.publish(&[], ImSignal::Changed { conversation_id, rev: 0 });",
+        "let tx = conn.transaction().map_err(map_rusqlite)?;\n                publisher.changed(&effect, None);",
     );
-    // `hub_inside.publish(` не содержит метки `hub.publish(` целиком — берём точную форму.
-    let m = m.replace("hub_inside.publish(", "hub.publish(");
     let err = check_changed(&m).expect_err("гейт обязан покраснеть");
     assert!(
         err.contains("`send_request`") && err.contains("до/внутри вызова писателя"),
@@ -1181,20 +1303,55 @@ fn mutation_permuting_publish_before_the_writer_in_leave_is_red() {
     let step1 = mutate_in_fn(
         &real,
         "    pub async fn leave(",
-        "self.publish_effect(&effect);",
+        "self.publisher.changed(&effect, Some(user_id));",
         "",
     );
     let m = mutate_in_fn(
         &step1,
         "    pub async fn leave(",
         "let now = self.clock.unix_seconds();",
-        "let now = self.clock.unix_seconds();\n        self.publish_effect(&ImEffect { conversation_id, rev: 0, recipients: vec![] });",
+        "let now = self.clock.unix_seconds();\n        self.publisher.changed(&early, None);",
     );
     let err = check_changed(&m).expect_err("гейт обязан покраснеть");
     assert!(
         err.contains("`leave`") && err.contains("до/внутри вызова писателя"),
         "{err}"
     );
+}
+
+/// Каждый публикующий метод издателя, поставленный до `.await` писателя, краснит гейт в
+/// обоих сервисах: новая метка не может оказаться слепой.
+#[test]
+fn mutation_every_marker_before_the_writer_is_red() {
+    for m in PUBLISH_MARKERS {
+        let call = format!("let now = self.clock.unix_seconds();\n        self.{m});");
+        for (src, header, verdicts, name) in [
+            (
+                SERVICE,
+                "    pub async fn mark_read(",
+                VERDICTS,
+                "mark_read",
+            ),
+            (
+                SERVICE_MOD,
+                "    pub async fn message_purge(",
+                VERDICTS_MOD,
+                "message_purge",
+            ),
+        ] {
+            let mutated = mutate_in_fn(
+                &read(src),
+                header,
+                "let now = self.clock.unix_seconds();",
+                &call,
+            );
+            let err = check_changed_with(&mutated, verdicts).expect_err("гейт обязан покраснеть");
+            assert!(
+                err.contains(&format!("`{name}`")) && err.contains("до/внутри вызова писателя"),
+                "{m}: {err}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -1204,7 +1361,7 @@ fn mutation_publish_in_silent_pin_is_red() {
         &real,
         "    pub async fn pin(",
         "let repo = self.repo.clone();",
-        "let repo = self.repo.clone();\n        self.publish_effect(&ImEffect { conversation_id, rev: 0, recipients: vec![] });",
+        "let repo = self.repo.clone();\n        self.publisher.changed(&early, None);",
     );
     let err = check_changed(&m).expect_err("гейт обязан покраснеть");
     assert!(err.contains("`pin`"), "{err}");
