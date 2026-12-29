@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-29T05:42:34.000Z"
-last_activity: 2026-12-29 -- готов план 56-20
+last_updated: "2026-12-29T05:57:01.000Z"
+last_activity: 2026-12-29 -- готов план 56-10
 progress:
   total_phases: 15
   completed_phases: 7
   total_plans: 129
-  completed_plans: 101
+  completed_plans: 102
   percent: 47
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 56 (чат заявок на модели чата) — EXECUTING
-Plan: 12 of 40
+Plan: 13 of 40
 Status: Executing Phase 56
-Last activity: 2026-12-29 -- готов план 56-20
+Last activity: 2026-12-29 -- готов план 56-10
 Progress: [█████░░░░░] 47% (веха v1.6: 7 из 15 фаз)
+
+### 56-10 decisions (2026-12-29)
+
+- Готовы 13 планов из 40 (01-10, 19, 20, 38). Упоминание, ответ и реакция в заявке дают личные счётчики, и при заглушении; `im_reactions_unread` отдаёт заявку только по `conversationId`.
+- `im_draft_list` заявок не отдаёт, черновик берётся из `request_chat_open` (`im_ops::draft_on`). Закрытие заявки его ещё не стирает (план 14).
+- План 15 переносит `im_mention_unread` и `im_reaction_unread` вместе с сообщениями. Новый маршрут `im_*` требует строки в `request_chat_ops` и `im_kind_matrix`.
 
 ### 56-20 decisions (2026-12-29)
 
