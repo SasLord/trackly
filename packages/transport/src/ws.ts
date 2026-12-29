@@ -8,7 +8,8 @@
 //   { type: 'new_request' | 'request_status_changed' | 'printer_alert'
 //          | 'number_space_changed' | 'entities_changed' | 'attachments_changed'
 //          | 'chat_message' | 'chat_read_changed' | 'access_changed' | 'request_removed'
-//          | 'avatar_changed' | 'avatar_policy_changed' }
+//          | 'avatar_changed' | 'avatar_policy_changed'
+//          | 'request_chat_changed' | 'request_chat_state' | 'request_chat_typing' }
 // Видимость событий фильтруется на сервере (is_visible_to, D-23); клиент решает
 // только, что перечитать.
 // Фаза 41.7 (D-18): сокет теперь открывает и оболочка Admin/Manager (Layout.svelte),
@@ -82,6 +83,36 @@ export type WsEvent =
       participantUserIds: number[];
     }
   | { type: 'chat_read_changed'; userId: number }
+  // Чат заявки (фаза 56), текста сообщения в событиях нет. Видят персонал, автор и участники;
+  // `request_chat_state` с `userId` - только он; `request_chat_typing` - все, кроме пишущего.
+  | {
+      type: 'request_chat_changed';
+      requestId: number;
+      conversationId: number;
+      rev: number;
+      actorUserId: number | null;
+      requestedByUserId: number | null;
+      participantUserIds: number[];
+    }
+  | {
+      type: 'request_chat_state';
+      requestId: number;
+      conversationId: number;
+      scope: 'read' | 'reaction' | 'draft' | 'mute' | 'events';
+      userId: number | null;
+      requestedByUserId: number | null;
+      participantUserIds: number[];
+    }
+  | {
+      type: 'request_chat_typing';
+      requestId: number;
+      conversationId: number;
+      userId: number;
+      userName: string;
+      state: 'typing' | 'sticker' | 'stop';
+      requestedByUserId: number | null;
+      participantUserIds: number[];
+    }
   | { type: 'access_changed'; userId: number }
   | {
       type: 'request_removed';

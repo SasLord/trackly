@@ -247,6 +247,11 @@ export type RequestCountsDto = {
  * `version: null` = photo removed) and `WsEvent::AvatarPolicyChanged`
  * (`avatar_policy_changed`: re-read the avatar snapshot). Both visible to every role.
  *
+ * Phase 56 added the request chat signals `WsEvent::RequestChatChanged`,
+ * `RequestChatState` and `RequestChatTyping`: ids only, never message text. Audience:
+ * Admin|Manager, author, participants; `request_chat_state` with `userId` goes to that
+ * user alone, `request_chat_typing` skips the typist.
+ *
  * `ws_lost` is client-only (packages/transport/src/ws.ts): no Rust variant, raised once
  * per disconnection episode.
  */
@@ -281,6 +286,34 @@ export type WsEvent =
       participantUserIds: number[];
     }
   | { type: 'chat_read_changed'; userId: number }
+  | {
+      type: 'request_chat_changed';
+      requestId: number;
+      conversationId: number;
+      rev: number;
+      actorUserId: number | null;
+      requestedByUserId: number | null;
+      participantUserIds: number[];
+    }
+  | {
+      type: 'request_chat_state';
+      requestId: number;
+      conversationId: number;
+      scope: 'read' | 'reaction' | 'draft' | 'mute' | 'events';
+      userId: number | null;
+      requestedByUserId: number | null;
+      participantUserIds: number[];
+    }
+  | {
+      type: 'request_chat_typing';
+      requestId: number;
+      conversationId: number;
+      userId: number;
+      userName: string;
+      state: 'typing' | 'sticker' | 'stop';
+      requestedByUserId: number | null;
+      participantUserIds: number[];
+    }
   | { type: 'access_changed'; userId: number }
   | {
       type: 'request_removed';
