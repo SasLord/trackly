@@ -20,7 +20,8 @@
   // Фаза 49, план 12 (UI-SPEC §9.7): подложка перетаскивания файлов. Читаем File из HTML5 DnD,
   // пути не используются (в Tauri dragDropEnabled=false). Подложка есть только во время перетаскивания.
   import { addFiles } from '../stores/draftFiles.svelte';
-  import { isInternalDrag, shouldAcceptDroppedFiles } from '../policies/fileTransfer';
+  import { isInternalDrag, shouldAcceptDroppedFiles, splitDropped } from '../policies/fileTransfer';
+  import { showChatToast } from '../toast.svelte';
 
   interface Props {
     /** Контейнер ленты и редактора, на котором слушаем перетаскивание. */
@@ -74,7 +75,11 @@
       depth = 0;
       active = false;
       internalDrag = false;
-      const files = Array.from(e.dataTransfer?.files ?? []);
+      if (!e.dataTransfer) return;
+      const { files, folders } = splitDropped(e.dataTransfer);
+      for (const name of folders)
+        showChatToast('error', `«${name}» — это папка. Приложите файлы из неё.`);
+      if (files.length === 0) return;
       if (onFiles) onFiles(files);
       else void addFiles(conversationId, files);
     };

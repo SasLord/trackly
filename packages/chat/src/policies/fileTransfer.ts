@@ -30,6 +30,36 @@ export function shouldAcceptDroppedFiles(args: {
   return args.types.includes('Files');
 }
 
+interface DroppedItem {
+  kind: string;
+  getAsFile(): globalThis.File | null;
+  webkitGetAsEntry?(): { isDirectory: boolean; name: string } | null;
+}
+
+/**
+ * Файлы и имена папок из drop. Папка приходит в `files` пустым файлом, поэтому её отделяет запись
+ * файловой системы. Читать только внутри обработчика: после него браузер данные стирает.
+ */
+export function splitDropped(dt: {
+  items?: ArrayLike<DroppedItem>;
+  files?: ArrayLike<globalThis.File>;
+}): { files: globalThis.File[]; folders: string[] } {
+  const items = Array.from(dt.items ?? []).filter((i) => i.kind === 'file');
+  if (items.length === 0) return { files: Array.from(dt.files ?? []), folders: [] };
+  const files: globalThis.File[] = [];
+  const folders: string[] = [];
+  for (const item of items) {
+    const entry = item.webkitGetAsEntry?.() ?? null;
+    if (entry?.isDirectory) {
+      folders.push(entry.name);
+      continue;
+    }
+    const file = item.getAsFile();
+    if (file) files.push(file);
+  }
+  return { files, folders };
+}
+
 /**
  * Копия картинки из самого редактора: срез ProseMirror (`data-pm-slice`) с нашей картинкой
  * `img[data-attachment-id]`. Один `data-pm-slice` маркером не считается: его несёт HTML любого

@@ -7,6 +7,7 @@
 //        один data-attachment-id маркером не считается, чужой <img src=https> принимается,
 //        HTML с таблицей (Excel кладёт рядом картинку) не принимается (Phase 54);
 //   [F3] isInternalDrag: null, объект без совпадения, объект внутри .ProseMirror;
+//   [F5] splitDropped: папка отделена от файлов и названа, без записей файловой системы берётся files;
 //   [F4] текстовый разбор DropOverlay.svelte и Composer.svelte: проводка политики.
 // Ограничение: поведение WebView2 на Windows гейт не проверяет (подтверждает человек, план 49-28).
 //
@@ -122,6 +123,30 @@ async function runCases(overrides) {
   eq('F3', 'вне редактора', m.isInternalDrag({ closest: () => null }), false);
   eq('F3', 'внутри редактора', m.isInternalDrag({ closest: () => ({}) }), true);
 
+  const item = (name, isDirectory = false) => ({
+    kind: 'file',
+    getAsFile: () => name,
+    webkitGetAsEntry: () => ({ isDirectory, name }),
+  });
+  const text = { kind: 'string', getAsFile: () => null };
+  eq(
+    'F5',
+    'папка среди файлов',
+    m.splitDropped({ items: [item('а.pdf'), item('Отчёты', true), text], files: ['а.pdf', 'x'] }),
+    { files: ['а.pdf'], folders: ['Отчёты'] },
+  );
+  eq('F5', 'одни папки', m.splitDropped({ items: [item('Отчёты', true)], files: ['x'] }), {
+    files: [],
+    folders: ['Отчёты'],
+  });
+  eq('F5', 'без items', m.splitDropped({ files: ['а.pdf'] }), { files: ['а.pdf'], folders: [] });
+  eq(
+    'F5',
+    'без webkitGetAsEntry',
+    m.splitDropped({ items: [{ kind: 'file', getAsFile: () => 'а.pdf' }] }),
+    { files: ['а.pdf'], folders: [] },
+  );
+
   const dov = readMut(REL_DO, overrides, bad);
   const com = readMut(REL_CO, overrides, bad);
   if (!/fileTransfer/.test(dov)) bad.push('[F4] DropOverlay не импортирует fileTransfer');
@@ -129,6 +154,11 @@ async function runCases(overrides) {
     bad.push('[F4] DropOverlay: нет слушателя dragstart с capture=true');
   if (!/shouldAcceptDroppedFiles\(/.test(dov))
     bad.push('[F4] DropOverlay: нет вызова shouldAcceptDroppedFiles');
+  if (
+    !/= splitDropped\(e\.dataTransfer\);/.test(dov) ||
+    !/for \(const name of folders\)\s*showChatToast\('error', `«\$\{name\}» — это папка\./.test(dov)
+  )
+    bad.push('[F4] DropOverlay не называет брошенную папку');
   if (!/fileTransfer/.test(com)) bad.push('[F4] Composer не импортирует fileTransfer');
   const body = /function onPaste\([^)]*\)[^{]*\{([\s\S]*?)\n {2}\}/.exec(com)?.[1] ?? '';
   const iPol = body.indexOf('shouldAcceptPastedFiles(');
@@ -140,6 +170,14 @@ async function runCases(overrides) {
 
 const POLM = (name, from, to, expect) => ({ name, file: REL, from, to, expect });
 const MUTANTS = [
+  POLM('папка уходит как файл', 'if (entry?.isDirectory) {', 'if (false) {', 'F5'),
+  {
+    name: 'о папке не сказано',
+    file: REL_DO,
+    from: 'for (const name of folders)',
+    to: 'for (const name of [])',
+    expect: 'F4',
+  },
   POLM('drop всегда принимает', 'if (args.internalDrag) return false;', '', 'F1'),
   POLM('paste без проверки html', 'return !isOwnImageCopy(args.html);', 'return true;', 'F2'),
   POLM('таблица принимается как файл', 'if (TABLE_HTML.test(args.html)) return false;', '', 'F2'),
