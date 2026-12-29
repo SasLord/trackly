@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-29T04:15:37.000Z"
-last_activity: 2026-12-29 -- готов план 56-04
+last_updated: "2026-12-29T04:27:57.000Z"
+last_activity: 2026-12-29 -- готов план 56-05
 progress:
   total_phases: 15
   completed_phases: 7
   total_plans: 129
-  completed_plans: 95
+  completed_plans: 96
   percent: 47
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 56 (чат заявок на модели чата) — EXECUTING
-Plan: 6 of 40
+Plan: 7 of 40
 Status: Executing Phase 56
-Last activity: 2026-12-29 -- готов план 56-04
+Last activity: 2026-12-29 -- готов план 56-05
 Progress: [█████░░░░░] 47% (веха v1.6: 7 из 15 фаз)
+
+### 56-05 decisions (2026-12-29)
+
+- Готовы 7 планов из 40 (01-06, 19). В беседе заявки действуют упоминания имеющих доступ, закреп Менеджером и Администратором, пересылка наружу; «@все» и пересылка в заявку закрыты всем.
+- Основа тестов - `tests/request_chat_support` (`world()`, `ready()`, `request_conv()`); рядом нужны `mod chat_support;` и `mod im_support;`.
+- Расследование открывает заявку по id, но «Удалить навсегда» ещё не стирает исходную строку `chat_messages` (план 18), а упоминание не даёт счётчика (план 10).
 
 ### 56-04 decisions (2026-12-29)
 
