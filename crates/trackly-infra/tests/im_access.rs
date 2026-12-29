@@ -7,11 +7,13 @@ use trackly_infra::repos::im_access::{
     access_on, eligible_user_count_on, eligible_user_ids_on, moderated_conversation_on,
     recipients_on,
 };
+use trackly_infra::repos::im_moderation_sqlite::SqliteImModerationRepository;
 use trackly_infra::repos::im_ops::{
     advance_read_on, create_everyone_room_on, deleted_list_on, fts_update_on,
     mention_unread_record_on, mute_set_on, react_on, reactions_unread_list_on,
 };
 use trackly_infra::repos::im_sqlite::ImMessageNew;
+use trackly_infra::repos::request_chat::mod_request_on;
 use trackly_infra::repos::SqliteImRepository;
 use trackly_infra::test_support::test_db;
 
@@ -419,8 +421,7 @@ fn stray_member_row_is_listed_only_by_kind_policy() {
             ConversationKind::Dialog | ConversationKind::Room | ConversationKind::Everyone => {
                 (true, true, true)
             }
-            // «Удалённые» получат заявки в плане 56-17 (D-25).
-            ConversationKind::Request => (false, true, false),
+            ConversationKind::Request => (false, true, true),
             ConversationKind::Announcement => (false, false, false),
         };
         assert_eq!(by_id, kind.is_moderated(), "{}", kind.as_str());
@@ -864,4 +865,225 @@ fn blocking_sweep_does_not_see_everyone_rooms() {
         rooms.contains(&plain) && !rooms.contains(&conv),
         "{rooms:?}"
     );
+}
+
+// ------------------------------------------------- расследование заявок (56-17)
+
+/// Значения в порядке выдачи (`ids` сортирует).
+fn in_order<T>(rows: &[T], id: impl Fn(&T) -> i64) -> Vec<i64> {
+    rows.iter().map(id).collect()
+}
+
+/// Заявка с заданным номером и беседой: `(номер, беседа)`.
+fn numbered(conn: &Connection, id: i64, author: i64) -> i64 {
+    conn.execute(
+        "INSERT INTO requests (id, request_type, status, requested_by_user_id, created_at_utc, \
+         updated_at_utc) VALUES (?1, 'free_form', 'open', ?2, ?3, ?3)",
+        params![id, author, NOW],
+    )
+    .unwrap();
+    request_conv(conn, id)
+}
+
+fn requests_found(conn: &Connection, query: Option<&str>) -> Vec<i64> {
+    let (rows, total) = SqliteImRepository
+        .mod_requests_list_on(conn, query, 0, 50)
+        .unwrap();
+    assert_eq!(rows.len() as i64, total, "{query:?}");
+    in_order(&rows, |r| r.request_id)
+}
+
+/// Сообщение от `author` в момент `at`.
+fn say(conn: &Connection, conv: i64, author: i64, at: i64) -> i64 {
+    let id = post(conn, conv, "сводка");
+    conn.execute(
+        "UPDATE im_messages SET author_user_id = ?2, created_at_utc = ?3 WHERE id = ?1",
+        params![id, author, at],
+    )
+    .unwrap();
+    id
+}
+
+#[test]
+fn mod_requests_are_found_by_number_prefix_and_people() {
+    let (conn, _d) = seed();
+    let conv1 = numbered(&conn, 1, AUTHOR);
+    numbered(&conn, 12, AUTHOR);
+    numbered(&conn, 21, AUTHOR);
+    // Участник без единого сообщения и человек, который только писал.
+    add_participant(&conn, 12, PARTICIPANT);
+    say(&conn, conv1, OUTSIDER, NOW);
+
+    for q in ["1", "№1", "Заявка №1", " заявка 1 "] {
+        assert_eq!(requests_found(&conn, Some(q)), vec![1, 12], "{q}");
+    }
+    assert_eq!(requests_found(&conn, Some("12")), vec![12]);
+    assert_eq!(requests_found(&conn, Some("2")), vec![21]);
+    assert_eq!(requests_found(&conn, Some("орлов")), vec![12]);
+    assert_eq!(requests_found(&conn, Some("БЕЛОВ")), vec![1]);
+    assert_eq!(requests_found(&conn, Some("сидоров")), vec![1, 21, 12]);
+    assert!(requests_found(&conn, Some("петров")).is_empty());
+    assert!(requests_found(&conn, Some("%")).is_empty());
+    // Текст сообщения не ищется.
+    assert!(requests_found(&conn, Some("сводка")).is_empty());
+}
+
+#[test]
+fn mod_requests_order_paging_and_deleted() {
+    let (conn, _d) = seed();
+    let (c1, c2, c3) = (
+        numbered(&conn, 1, AUTHOR),
+        numbered(&conn, 2, AUTHOR),
+        numbered(&conn, 3, AUTHOR),
+    );
+    numbered(&conn, 4, AUTHOR);
+    say(&conn, c1, AUTHOR, NOW + 30);
+    say(&conn, c2, AUTHOR, NOW + 20);
+    // Удалённое сообщение время не двигает.
+    let gone = say(&conn, c3, AUTHOR, NOW + 90);
+    exec(
+        &conn,
+        "UPDATE im_messages SET deleted_at_utc = 1700000099 WHERE id = ?1",
+        gone,
+    );
+    exec(
+        &conn,
+        "UPDATE requests SET deleted_at_utc = 1700000001 WHERE id = ?1",
+        1,
+    );
+    room(&conn, &[AUTHOR]);
+    announcement(&conn);
+
+    let repo = SqliteImRepository;
+    let (rows, total) = repo.mod_requests_list_on(&conn, None, 0, 50).unwrap();
+    assert_eq!(total, 4);
+    assert_eq!(in_order(&rows, |r| r.request_id), vec![1, 2, 4, 3]);
+    assert_eq!(in_order(&rows, |r| r.conversation_id)[0], c1);
+    assert_eq!(rows[0].last_message_at_utc, Some(NOW + 30));
+    assert_eq!(rows[3].last_message_at_utc, None);
+    let deleted: Vec<bool> = rows.iter().map(|r| r.request_deleted).collect();
+    assert_eq!(deleted, vec![true, false, false, false]);
+
+    let (page, total) = repo.mod_requests_list_on(&conn, None, 1, 2).unwrap();
+    assert_eq!((in_order(&page, |r| r.request_id), total), (vec![2, 4], 4));
+}
+
+#[test]
+fn mod_request_people_survive_deletion_and_lost_access() {
+    let (conn, _d) = seed();
+    let (request_id, conv) = open_request_conv(&conn);
+    for (author, at) in [(MANAGER, 1), (OUTSIDER, 2)] {
+        say(&conn, conv, author, NOW + at);
+    }
+    exec(
+        &conn,
+        "UPDATE requests SET deleted_at_utc = 1700000001 WHERE id = ?1",
+        request_id,
+    );
+    let repo = SqliteImRepository;
+    let people = repo.mod_participants_on(&conn, conv).unwrap();
+    // Автор первым, дальше по ФИО; писавший без доступа - в конце и не действующий.
+    assert_eq!(
+        in_order(&people, |p| p.user_id),
+        vec![AUTHOR, PARTICIPANT, MANAGER, OUTSIDER]
+    );
+    let active: Vec<bool> = people.iter().map(|p| p.active).collect();
+    assert_eq!(active, vec![true, true, true, false]);
+
+    let (rows, _) = repo.mod_requests_list_on(&conn, None, 0, 50).unwrap();
+    assert_eq!(rows[0].participant_total, 4);
+    assert_eq!(
+        rows[0].participant_names,
+        vec!["Сидоров С.С.", "Орлов О.О.", "Петров П.П."]
+    );
+    let one = repo
+        .conversation_mod_row_on(&conn, ADMIN, conv)
+        .unwrap()
+        .unwrap();
+    assert_eq!(one.participants, rows[0].participant_names);
+    assert_eq!(one.rest_count, 1);
+
+    let head = mod_request_on(&conn, conv).unwrap().unwrap();
+    assert_eq!((head.id, head.deleted), (request_id, true));
+    assert_eq!(head.author_name, "Сидоров С.С.");
+    let room = room(&conn, &[AUTHOR]);
+    assert_eq!(mod_request_on(&conn, room).unwrap(), None);
+}
+
+#[test]
+fn request_readers_come_from_cursor_and_named_reads() {
+    let (conn, _d) = seed();
+    let (_, conv) = open_request_conv(&conn);
+    let first = say(&conn, conv, AUTHOR, NOW);
+    say(&conn, conv, AUTHOR, NOW + 1);
+    assert!(advance_read_on(&conn, conv, MANAGER, 2, NOW + 5).unwrap());
+    conn.execute(
+        "INSERT INTO im_message_reads (message_id, user_id, at_utc) VALUES (?1, ?2, NULL)",
+        params![first, PARTICIPANT],
+    )
+    .unwrap();
+    let repo = SqliteImRepository;
+    let read = |seq| {
+        let rows = repo
+            .message_readers_on(&conn, conv, seq, Some(AUTHOR))
+            .unwrap();
+        in_order(&rows, |r| r.0)
+    };
+    assert_eq!(read(1), vec![PARTICIPANT, MANAGER]);
+    assert_eq!(read(2), vec![MANAGER]);
+    assert!(read(99).is_empty());
+}
+
+#[test]
+fn deleted_list_and_log_search_know_requests() {
+    let (conn, _d) = seed();
+    let conv = numbered(&conn, 12, AUTHOR);
+    let other = numbered(&conn, 21, OUTSIDER);
+    add_participant(&conn, 12, PARTICIPANT);
+    let room = room(&conn, &[MANAGER]);
+    for c in [conv, other, room] {
+        let id = say(&conn, c, MANAGER, NOW);
+        exec(
+            &conn,
+            "UPDATE im_messages SET deleted_at_utc = 1700000001 WHERE id = ?1",
+            id,
+        );
+    }
+    exec(
+        &conn,
+        "UPDATE requests SET deleted_at_utc = 1700000001 WHERE id = ?1",
+        12,
+    );
+    let list = |q: Option<&str>| deleted_list_on(&conn, q, None, 50).unwrap().rows;
+    let refs: Vec<_> = list(None)
+        .iter()
+        .map(|r| (r.conversation_id, r.request_id, r.request_deleted))
+        .collect();
+    assert_eq!(
+        refs,
+        vec![
+            (room, None, false),
+            (other, Some(21), false),
+            (conv, Some(12), true)
+        ]
+    );
+    let log = SqliteImModerationRepository;
+    for (q, want) in [
+        ("1", vec![conv]),
+        ("Заявка №2", vec![other]),
+        ("орлов", vec![conv]),
+        ("комната", vec![room]),
+        ("нет такого", vec![]),
+    ] {
+        assert_eq!(in_order(&list(Some(q)), |r| r.conversation_id), want, "{q}");
+        let found = log.conversation_ids_matching_on(&conn, q).unwrap();
+        assert_eq!(found, want, "{q}: журнал");
+    }
+    let all = [conv, other, room];
+    let titles = log.conversation_titles_on(&conn, &all).unwrap();
+    assert_eq!(titles[&conv], "Заявка №12");
+    assert_eq!(titles[&room], "Комната");
+    let refs = log.request_refs_on(&conn, &all).unwrap();
+    assert_eq!(refs.len(), 2);
+    assert_eq!((refs[&conv], refs[&other]), ((12, true), (21, false)));
 }

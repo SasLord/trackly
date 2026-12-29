@@ -517,21 +517,25 @@ pub fn people_with_access_on(
     Ok(out)
 }
 
-/// Участвующие в заявке (D-07) по возрастанию id: автор, участники, писавшие в чат и
-/// выполнявшие действия. Только те, у кого доступ есть и сейчас, без системного.
+/// Кто причастен к заявке (D-07): автор, участники, писавшие в чат и выполнявшие
+/// действия; столбец `user_id`. `request` - выражение с id заявки. Доступ не проверяется.
+fn acted_sql(request: &str) -> String {
+    format!(
+        "SELECT requested_by_user_id AS user_id FROM requests WHERE id = {request} \
+         UNION SELECT user_id FROM request_participants WHERE request_id = {request} \
+         UNION SELECT am.author_user_id FROM im_messages am \
+                 JOIN im_conversations ac ON ac.id = am.conversation_id \
+                WHERE ac.request_id = {request} AND am.kind = 'text' \
+         UNION SELECT user_id FROM audit_log \
+                WHERE entity_type = 'request' AND entity_id = {request} \
+                  AND action NOT IN ('list', 'get')"
+    )
+}
+
+/// Участвующие в заявке (D-07) по возрастанию id. Только те, у кого доступ есть и
+/// сейчас, без системного.
 pub fn involved_user_ids_on(conn: &Connection, request_id: i64) -> Result<Vec<i64>, AppError> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT requested_by_user_id FROM requests WHERE id = ?1 \
-             UNION SELECT user_id FROM request_participants WHERE request_id = ?1 \
-             UNION SELECT m.author_user_id FROM im_messages m \
-                     JOIN im_conversations c ON c.id = m.conversation_id \
-                    WHERE c.request_id = ?1 AND m.kind = 'text' \
-             UNION SELECT user_id FROM audit_log \
-                    WHERE entity_type = 'request' AND entity_id = ?1 \
-                      AND action NOT IN ('list', 'get')",
-        )
-        .map_err(map_rusqlite)?;
+    let mut stmt = conn.prepare(&acted_sql("?1")).map_err(map_rusqlite)?;
     let acted = stmt
         .query_map([request_id], |r| r.get::<_, Option<i64>>(0))
         .map_err(map_rusqlite)?
@@ -542,6 +546,121 @@ pub fn involved_user_ids_on(conn: &Connection, request_id: i64) -> Result<Vec<i6
         .map(|(id, _)| id)
         .filter(|id| acted.contains(&Some(*id)))
         .collect())
+}
+
+// -------------------------------------------------------------- расследование
+
+/// Участвующий в заявке для расследования.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ModInvolvedRow {
+    pub user_id: i64,
+    pub full_name: String,
+    /// Доступ к заявке есть; удаление самой заявки не учитывается.
+    pub active: bool,
+}
+
+/// Участвующие (D-07) глазами расследования: и у удалённой заявки, и потерявшие доступ.
+/// Сначала те, у кого доступ есть, среди них первым автор заявки. Системная и удалённые
+/// учётные записи не показываются, как и в составе бесед.
+pub(super) fn mod_involved_on(
+    conn: &Connection,
+    request_id: i64,
+) -> Result<Vec<ModInvolvedRow>, AppError> {
+    let mut stmt = conn
+        .prepare(&format!(
+            "SELECT u.id, u.full_name, \
+                    u.is_active = 1 AND (u.role IN ('admin', 'manager') \
+                      OR u.id = r.requested_by_user_id \
+                      OR u.id IN (SELECT user_id FROM request_participants \
+                                   WHERE request_id = ?1)) AS active \
+               FROM users u JOIN requests r ON r.id = ?1 \
+              WHERE u.is_system = 0 AND u.deleted_at_utc IS NULL AND u.id IN ({}) \
+              ORDER BY active DESC, u.id = r.requested_by_user_id DESC, u.full_name, u.id",
+            acted_sql("?1")
+        ))
+        .map_err(map_rusqlite)?;
+    let rows = stmt
+        .query_map([request_id], |r| {
+            Ok(ModInvolvedRow {
+                user_id: r.get(0)?,
+                full_name: r.get(1)?,
+                active: r.get(2)?,
+            })
+        })
+        .map_err(map_rusqlite)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(map_rusqlite)
+}
+
+/// Условие поиска заявки `r` в модерации: номер по шаблону `number` (NULL - запрос не
+/// номер) либо ФИО участвующего по свёрнутому шаблону `like`.
+pub(super) fn mod_match_sql(number: &str, like: &str) -> String {
+    format!(
+        "(CAST(r.id AS TEXT) LIKE {number} \
+          OR EXISTS (SELECT 1 FROM ({}) acted \
+                      WHERE acted.user_id IN (SELECT id FROM users WHERE is_system = 0 \
+                                               AND tr_fold(full_name) LIKE {like} ESCAPE '\\')))",
+        acted_sql("r.id")
+    )
+}
+
+/// Запрос как номер заявки -> шаблон по началу номера: «12», «№12», «Заявка №12».
+pub(super) fn number_pattern(query: &str) -> Option<String> {
+    let q = query.trim().to_lowercase();
+    let q = q.strip_prefix("заявка").unwrap_or(&q).trim_start();
+    let q = q.strip_prefix(['№', '#']).unwrap_or(q).trim_start();
+    (!q.is_empty() && q.bytes().all(|b| b.is_ascii_digit())).then(|| format!("{q}%"))
+}
+
+/// Заявка для шапки и полосы состояния в расследовании; удалённая тоже.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModRequestRow {
+    pub id: i64,
+    pub request_type: String,
+    pub status: String,
+    pub resolution_notes: Option<String>,
+    pub deleted: bool,
+    pub author_name: String,
+    /// Где устройство сейчас; только у ремонта.
+    pub place_path: Option<String>,
+    /// Место открытого захода в сервис.
+    pub service_place_path: Option<String>,
+}
+
+/// Заявка беседы `conversation_id`; `None` - беседа другого вида.
+pub fn mod_request_on(
+    conn: &Connection,
+    conversation_id: i64,
+) -> Result<Option<ModRequestRow>, AppError> {
+    conn.query_row(
+        "SELECT r.id, r.request_type, r.status, r.resolution_notes, \
+                r.deleted_at_utc IS NOT NULL, COALESCE(u.full_name, ''), \
+                (SELECT p.full_path FROM devices d \
+                   JOIN place_full_paths p ON p.place_id = d.place_id \
+                  WHERE d.id = r.printer_device_id AND r.request_type = 'repair'), \
+                (SELECT p.full_path FROM repair_visits v \
+                   JOIN place_full_paths p ON p.place_id = v.service_place_id \
+                  WHERE v.request_id = r.id AND v.returned_at_utc IS NULL \
+                  ORDER BY v.seq LIMIT 1) \
+           FROM im_conversations c \
+           JOIN requests r ON r.id = c.request_id \
+           LEFT JOIN users u ON u.id = r.requested_by_user_id \
+          WHERE c.id = ?1 AND c.kind = 'request'",
+        [conversation_id],
+        |r| {
+            Ok(ModRequestRow {
+                id: r.get(0)?,
+                request_type: r.get(1)?,
+                status: r.get(2)?,
+                resolution_notes: r.get(3)?,
+                deleted: r.get(4)?,
+                author_name: r.get(5)?,
+                place_path: r.get(6)?,
+                service_place_path: r.get(7)?,
+            })
+        },
+    )
+    .optional()
+    .map_err(map_rusqlite)
 }
 
 // ------------------------------------------------------------ «другая сторона»

@@ -13,6 +13,7 @@ use trackly_core::domain::im::ConversationKind;
 use trackly_core::error::AppError;
 
 use super::im_sqlite::conv_kind_at;
+use super::request_chat;
 use crate::error_conversions::map_rusqlite;
 
 /// Действия журнала.
@@ -211,7 +212,8 @@ impl SqliteImModerationRepository {
         .map_err(map_rusqlite)
     }
 
-    /// Беседы, чьё название или ФИО участника содержит запрос (без учёта регистра и ё/е).
+    /// Беседы, чьё название или ФИО участника содержит запрос (без учёта регистра и ё/е);
+    /// у заявок - начало номера или ФИО участвующего (D-25).
     /// Тексты сообщений не участвуют. Потолок выборки — 5000 бесед.
     pub fn conversation_ids_matching_on(
         &self,
@@ -227,17 +229,23 @@ impl SqliteImModerationRepository {
         }
         like.push('%');
         let mut stmt = conn
-            .prepare(
+            .prepare(&format!(
                 "SELECT c.id FROM im_conversations c
+                   LEFT JOIN requests r ON r.id = c.request_id
                   WHERE tr_fold(c.title) LIKE ?1 ESCAPE '\\'
                      OR EXISTS (SELECT 1 FROM im_members m JOIN users u ON u.id = m.user_id
                                  WHERE m.conversation_id = c.id
                                    AND tr_fold(u.full_name) LIKE ?1 ESCAPE '\\')
+                     OR (r.id IS NOT NULL AND {})
                   LIMIT 5000",
-            )
+                request_chat::mod_match_sql("?2", "?1")
+            ))
             .map_err(map_rusqlite)?;
         let ids = stmt
-            .query_map([like], |r| r.get(0))
+            .query_map(
+                rusqlite::params![like, request_chat::number_pattern(query)],
+                |r| r.get(0),
+            )
             .map_err(map_rusqlite)?
             .collect::<Result<Vec<i64>, _>>()
             .map_err(map_rusqlite)?;
@@ -245,7 +253,7 @@ impl SqliteImModerationRepository {
     }
 
     /// Названия бесед на момент чтения: комната — её название, диалог — «A — B» по
-    /// участникам (по возрастанию id). Беседы, которых уже нет, в результате отсутствуют.
+    /// участникам (по возрастанию id), заявка — «Заявка №N». Беседы, которых уже нет, в результате отсутствуют.
     pub fn conversation_titles_on(
         &self,
         conn: &Connection,
@@ -258,7 +266,7 @@ impl SqliteImModerationRepository {
         let ph = vec!["?"; ids.len()].join(",");
         let mut stmt = conn
             .prepare(&format!(
-                "SELECT id, kind, title FROM im_conversations WHERE id IN ({ph})"
+                "SELECT id, kind, title, request_id FROM im_conversations WHERE id IN ({ph})"
             ))
             .map_err(map_rusqlite)?;
         let mut dialogs: Vec<i64> = Vec::new();
@@ -268,16 +276,20 @@ impl SqliteImModerationRepository {
                     r.get::<_, i64>(0)?,
                     conv_kind_at(r, 1)?,
                     r.get::<_, Option<String>>(2)?,
+                    r.get::<_, Option<i64>>(3)?,
                 ))
             })
             .map_err(map_rusqlite)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(map_rusqlite)?;
-        for (id, kind, title) in rows {
+        for (id, kind, title, request_id) in rows {
             match kind {
                 ConversationKind::Dialog => dialogs.push(id),
+                ConversationKind::Request => {
+                    let title = request_id.map(|r| format!("Заявка №{r}"));
+                    out.insert(id, title.unwrap_or_default());
+                }
                 ConversationKind::Room
-                | ConversationKind::Request
                 | ConversationKind::Announcement
                 | ConversationKind::Everyone => {
                     out.insert(id, title.unwrap_or_default());
@@ -310,6 +322,31 @@ impl SqliteImModerationRepository {
             }
         }
         Ok(out)
+    }
+
+    /// Заявки бесед: `беседа -> (номер, удалена)`. Беседы других видов отсутствуют.
+    pub fn request_refs_on(
+        &self,
+        conn: &Connection,
+        ids: &[i64],
+    ) -> Result<HashMap<i64, (i64, bool)>, AppError> {
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let ph = vec!["?"; ids.len()].join(",");
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT c.id, r.id, r.deleted_at_utc IS NOT NULL
+                   FROM im_conversations c JOIN requests r ON r.id = c.request_id
+                  WHERE c.id IN ({ph})"
+            ))
+            .map_err(map_rusqlite)?;
+        let rows = stmt
+            .query_map(params_from_iter(ids.iter()), |r| {
+                Ok((r.get(0)?, (r.get(1)?, r.get(2)?)))
+            })
+            .map_err(map_rusqlite)?;
+        rows.collect::<Result<_, _>>().map_err(map_rusqlite)
     }
 
     /// ФИО пользователей на момент чтения.

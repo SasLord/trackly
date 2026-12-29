@@ -11,6 +11,7 @@ use trackly_core::domain::im::{ConversationKind, VisibleWindow, EMPTY_DOC_JSON};
 use trackly_core::error::AppError;
 
 use super::im_access::{eligible_user_count_on, ELIGIBLE_SQL};
+use super::request_chat;
 use crate::error_conversions::map_rusqlite;
 
 /// SQLite-backed IM repository (zero-sized).
@@ -1572,6 +1573,12 @@ impl SqliteImRepository {
         message_seq: i64,
         author_id: Option<i64>,
     ) -> Result<Vec<(i64, String)>, AppError> {
+        let request = self
+            .conversation_row_on(conn, conversation_id)?
+            .is_some_and(|c| c.request_id.is_some());
+        if request {
+            return self.request_message_readers_on(conn, conversation_id, message_seq, author_id);
+        }
         let mut st = conn
             .prepare(&format!(
                 "SELECT m.user_id, u.full_name FROM im_members m \
@@ -1589,6 +1596,33 @@ impl SqliteImRepository {
             })
             .map_err(map_rusqlite)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(map_rusqlite)
+    }
+
+    /// У заявки членства нет: прочитавшие берутся из `im_reader_state` и `im_message_reads`.
+    fn request_message_readers_on(
+        &self,
+        conn: &Connection,
+        conversation_id: i64,
+        message_seq: i64,
+        author_id: Option<i64>,
+    ) -> Result<Vec<(i64, String)>, AppError> {
+        let id: Option<i64> = conn
+            .query_row(
+                "SELECT id FROM im_messages WHERE conversation_id = ?1 AND seq = ?2",
+                [conversation_id, message_seq],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(map_rusqlite)?;
+        let Some(id) = id else {
+            return Ok(Vec::new());
+        };
+        let readers =
+            request_chat::message_readers_on(conn, conversation_id, id, message_seq, author_id)?;
+        Ok(readers
+            .into_iter()
+            .map(|r| (r.user_id, r.full_name))
+            .collect())
     }
 
     /// S-CR-04: прочитавшие сообщение глазами вышедшего - ответ, замороженный на момент
@@ -2120,6 +2154,19 @@ pub struct ModConversationRow {
     pub member_count: Option<i64>,
 }
 
+/// Строка списка заявок расследования (D-22): без текстов сообщений.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModRequestListRow {
+    pub conversation_id: i64,
+    pub request_id: i64,
+    pub request_type: String,
+    pub request_deleted: bool,
+    /// Первые три участвующих, автор заявки первым.
+    pub participant_names: Vec<String>,
+    pub participant_total: i64,
+    pub last_message_at_utc: Option<i64>,
+}
+
 /// Строка списка комнат администратора (Фаза 52, ADM-06): без текстов сообщений.
 #[derive(Debug, Clone)]
 pub struct ModRoomRow {
@@ -2189,6 +2236,61 @@ impl SqliteImRepository {
             )
             .map_err(map_rusqlite)?;
         let rows = self.mod_conv_rows_on(conn, admin_id, &like, None, offset.max(0), limit)?;
+        Ok((rows, total))
+    }
+
+    /// Переписки заявок для расследования (D-22), включая удалённые заявки (D-23). Порядок:
+    /// по последнему сообщению, пустые переписки в конце. Поиск - по началу номера и ФИО
+    /// участвующего, не по текстам. Только чтение. `total` - число подходящих заявок.
+    pub fn mod_requests_list_on(
+        &self,
+        conn: &Connection,
+        query: Option<&str>,
+        offset: i64,
+        limit: i64,
+    ) -> Result<(Vec<ModRequestListRow>, i64), AppError> {
+        let like = query.map(like_of);
+        let number = query.and_then(request_chat::number_pattern);
+        let from = format!(
+            "FROM im_conversations c JOIN requests r ON r.id = c.request_id \
+              WHERE c.kind = 'request' AND (?1 IS NULL OR {})",
+            request_chat::mod_match_sql("?2", "?1")
+        );
+        let total: i64 = conn
+            .query_row(
+                &format!("SELECT COUNT(*) {from}"),
+                params![like, number],
+                |r| r.get(0),
+            )
+            .map_err(map_rusqlite)?;
+        let mut st = conn
+            .prepare(&format!(
+                "SELECT c.id, r.id, r.request_type, r.deleted_at_utc IS NOT NULL, \
+                        {LAST_TEXT_AT_SQL} AS last_at \
+                   {from} \
+                  ORDER BY last_at IS NULL, last_at DESC, r.id DESC LIMIT ?3 OFFSET ?4"
+            ))
+            .map_err(map_rusqlite)?;
+        let mut rows = st
+            .query_map(params![like, number, limit, offset.max(0)], |r| {
+                Ok(ModRequestListRow {
+                    conversation_id: r.get(0)?,
+                    request_id: r.get(1)?,
+                    request_type: r.get(2)?,
+                    request_deleted: r.get(3)?,
+                    participant_names: Vec::new(),
+                    participant_total: 0,
+                    last_message_at_utc: r.get(4)?,
+                })
+            })
+            .map_err(map_rusqlite)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(map_rusqlite)?;
+        for row in &mut rows {
+            let people = request_chat::mod_involved_on(conn, row.request_id)?;
+            row.participant_total = people.len() as i64;
+            row.participant_names = people.into_iter().take(3).map(|p| p.full_name).collect();
+        }
         Ok((rows, total))
     }
 
@@ -2309,16 +2411,15 @@ impl SqliteImRepository {
                                      WHERE am.conversation_id = c.id AND am.user_id = ?3 \
                                        AND am.left_at_utc IS NULL \
                                        AND (c.kind <> 'everyone' OR am.hidden_at_utc IS NULL)), \
-                        (SELECT MAX(m.created_at_utc) FROM im_messages m \
-                          WHERE m.conversation_id = c.id AND m.kind = 'text' \
-                            AND m.deleted_at_utc IS NULL AND m.purged_at_utc IS NULL) AS last_at \
+                        {LAST_TEXT_AT_SQL} AS last_at, c.request_id \
                    FROM im_conversations c WHERE {filter} \
                   ORDER BY COALESCE(last_at, 0) DESC, c.id DESC LIMIT ?4 OFFSET ?5"
             ))
             .map_err(map_rusqlite)?;
         let mut rows = st
             .query_map(params![like, only_id, admin_id, limit, offset], |r| {
-                Ok(ModConversationRow {
+                let request_id: Option<i64> = r.get(6)?;
+                let row = ModConversationRow {
                     id: r.get(0)?,
                     kind: conv_kind_at(r, 1)?,
                     title: r.get(2)?,
@@ -2328,7 +2429,8 @@ impl SqliteImRepository {
                     participants: Vec::new(),
                     rest_count: 0,
                     member_count: None,
-                })
+                };
+                Ok((row, request_id))
             })
             .map_err(map_rusqlite)?
             .collect::<Result<Vec<_>, _>>()
@@ -2342,36 +2444,55 @@ impl SqliteImRepository {
             )
             .map_err(map_rusqlite)?;
         let eligible = eligible_user_count_on(conn)?;
-        for row in &mut rows {
+        for (row, request_id) in &mut rows {
             // Состав «для всех» не перечисляется: вместо ФИО - число годных.
-            match row.kind {
+            let all: Vec<String> = match row.kind {
                 ConversationKind::Everyone => {
                     row.member_count = Some(eligible);
                     continue;
                 }
+                ConversationKind::Request => match request_id {
+                    Some(id) => request_chat::mod_involved_on(conn, *id)?
+                        .into_iter()
+                        .map(|p| p.full_name)
+                        .collect(),
+                    None => Vec::new(),
+                },
                 ConversationKind::Dialog
                 | ConversationKind::Room
-                | ConversationKind::Request
-                | ConversationKind::Announcement => {}
-            }
-            let all = names
-                .query_map([row.id], |r| r.get::<_, String>(0))
-                .map_err(map_rusqlite)?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(map_rusqlite)?;
+                | ConversationKind::Announcement => names
+                    .query_map([row.id], |r| r.get::<_, String>(0))
+                    .map_err(map_rusqlite)?
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(map_rusqlite)?,
+            };
             row.rest_count = all.len().saturating_sub(3) as i64;
             row.participants = all.into_iter().take(3).collect();
         }
-        Ok(rows)
+        Ok(rows.into_iter().map(|(row, _)| row).collect())
     }
 
     /// Полный состав беседы с признаком «состоит сейчас»; системная запись и удалённые
-    /// учётные записи не показываются.
+    /// учётные записи не показываются. У заявки членства нет: состав - участвующие (D-07).
     pub fn mod_participants_on(
         &self,
         conn: &Connection,
         conversation_id: i64,
     ) -> Result<Vec<ModParticipantRow>, AppError> {
+        let request_id = self
+            .conversation_row_on(conn, conversation_id)?
+            .and_then(|c| c.request_id);
+        if let Some(request_id) = request_id {
+            return Ok(request_chat::mod_involved_on(conn, request_id)?
+                .into_iter()
+                .map(|p| ModParticipantRow {
+                    user_id: p.user_id,
+                    name: p.full_name,
+                    role: "member".to_string(),
+                    active: p.active,
+                })
+                .collect());
+        }
         let mut st = conn
             .prepare(&format!(
                 "SELECT m.user_id, u.full_name, m.role, \
@@ -2531,6 +2652,11 @@ impl SqliteImRepository {
         Ok((out, older, newer))
     }
 }
+
+/// Время последнего неудалённого текстового сообщения беседы `c`.
+const LAST_TEXT_AT_SQL: &str = "(SELECT MAX(m.created_at_utc) FROM im_messages m \
+    WHERE m.conversation_id = c.id AND m.kind = 'text' \
+      AND m.deleted_at_utc IS NULL AND m.purged_at_utc IS NULL)";
 
 /// Одна беседа расследования по id (?2): все модерируемые виды (`is_moderated`).
 const MOD_CONV_BY_ID_FILTER: &str =

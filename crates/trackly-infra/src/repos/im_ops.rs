@@ -1387,7 +1387,8 @@ pub fn attachments_of_messages_on(
     rows.collect::<Result<Vec<_>, _>>().map_err(map_rusqlite)
 }
 
-/// Состояние файлов по id (только чтение): `(хеш содержимого, убран правкой)`.
+/// Состояние файлов по id (только чтение): `(хеш содержимого, строка помечена удалённой)`.
+/// Помечает и правка сообщения, и удаление из «Вложений» заявки (D-19).
 /// Id без строки в таблице в результате отсутствуют.
 pub fn attachment_state_on(
     conn: &Connection,
@@ -3070,6 +3071,9 @@ pub struct DeletedListRow {
     pub deleted_by_admin: bool,
     /// Все строки вложений сообщения, включая убранные правкой.
     pub attachment_count: i64,
+    /// Заявка беседы; `None` - беседа другого вида.
+    pub request_id: Option<i64>,
+    pub request_deleted: bool,
 }
 
 /// Страница списка удалённых; `next_before_id` - id последней строки, если страница полна.
@@ -3081,7 +3085,8 @@ pub struct DeletedPage {
 
 /// Список удалённых, но не стёртых навсегда текстовых сообщений: новые удалённые сверху,
 /// курсор по `(deleted_at_utc, id)` (передаётся id последней строки прошлой страницы),
-/// фильтр по названию беседы, участникам диалога и имени автора. Только чтение; тело
+/// фильтр по названию беседы, участникам диалога и имени автора, у заявки - по началу
+/// номера и участвующим (D-25). Только чтение; тело
 /// сообщения не выбирается (T-52-09-02).
 pub fn deleted_list_on(
     conn: &Connection,
@@ -3123,37 +3128,42 @@ pub fn deleted_list_on(
         like.push('%');
         like
     });
+    let number = query.and_then(super::request_chat::number_pattern);
     let (cur_at, cur_id) = match cursor {
         Some((a, i)) => (Some(a), Some(i)),
         None => (None, None),
     };
     let mut st = conn
-        .prepare(
+        .prepare(&format!(
             "SELECT m.conversation_id, m.id, COALESCE(u.full_name, ''), m.deleted_at_utc, \
                     (m.deleted_by_user_id IS NOT NULL AND m.author_user_id IS NOT NULL \
                      AND m.deleted_by_user_id <> m.author_user_id), \
                     (SELECT COUNT(*) FROM attachments a \
-                      WHERE a.parent_kind = 'im_message' AND a.parent_id = m.id) \
+                      WHERE a.parent_kind = 'im_message' AND a.parent_id = m.id), \
+                    c.request_id, r.deleted_at_utc IS NOT NULL \
                FROM im_messages m \
                JOIN im_conversations c ON c.id = m.conversation_id \
+               LEFT JOIN requests r ON r.id = c.request_id \
                LEFT JOIN users u ON u.id = m.author_user_id \
               WHERE m.kind = 'text' AND m.deleted_at_utc IS NOT NULL \
                 AND m.purged_at_utc IS NULL \
-                AND c.kind IN ('dialog', 'room', 'everyone') \
+                AND c.kind IN ('dialog', 'room', 'everyone', 'request') \
                 AND (?1 IS NULL \
                      OR tr_fold(c.title) LIKE ?1 ESCAPE '\\' \
                      OR tr_fold(u.full_name) LIKE ?1 ESCAPE '\\' \
                      OR EXISTS (SELECT 1 FROM im_members mm JOIN users uu ON uu.id = mm.user_id \
                                  WHERE mm.conversation_id = c.id \
-                                   AND tr_fold(uu.full_name) LIKE ?1 ESCAPE '\\')) \
+                                   AND tr_fold(uu.full_name) LIKE ?1 ESCAPE '\\') \
+                     OR (r.id IS NOT NULL AND {})) \
                 AND (?2 IS NULL OR m.deleted_at_utc < ?2 \
                      OR (m.deleted_at_utc = ?2 AND m.id < ?3)) \
               ORDER BY m.deleted_at_utc DESC, m.id DESC \
               LIMIT ?4",
-        )
+            super::request_chat::mod_match_sql("?5", "?1")
+        ))
         .map_err(map_rusqlite)?;
     let rows = st
-        .query_map(params![like, cur_at, cur_id, limit], |r| {
+        .query_map(params![like, cur_at, cur_id, limit, number], |r| {
             Ok(DeletedListRow {
                 conversation_id: r.get(0)?,
                 message_id: r.get(1)?,
@@ -3161,6 +3171,8 @@ pub fn deleted_list_on(
                 deleted_at_utc: r.get(3)?,
                 deleted_by_admin: r.get(4)?,
                 attachment_count: r.get(5)?,
+                request_id: r.get(6)?,
+                request_deleted: r.get(7)?,
             })
         })
         .map_err(map_rusqlite)?
@@ -3186,7 +3198,7 @@ pub struct DeletedBodyAttachment {
     pub size_bytes: i64,
     /// Хеш содержимого; `None`, если строки вложения уже нет (файла не показать).
     pub content_hash: Option<String>,
-    /// Вложение убрано правкой (строка помечена удалённой).
+    /// Строка помечена удалённой: файл убран правкой, а в заявке - удалён из «Вложений».
     pub removed_by_edit: bool,
 }
 
