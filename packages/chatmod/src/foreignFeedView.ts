@@ -6,7 +6,7 @@
 // у удалённого сообщения bodyJson/bodyText несут последний живой снимок, а deleted = true.
 // Клиент поэтому кладёт bodyJson как есть и оставляет deletedBody пустым; MessageGroup в режиме
 // foreign берёт тело удалённого из deletedBody, а при его отсутствии из bodyJson (план 10).
-import { isEveryone, isRoomLike } from '@trackly/chat/policies/kinds';
+import { isEveryone, isRequest, isRoomLike } from '@trackly/chat/policies/kinds';
 import type { ImConversation, ImMessage, ImMessageInfo } from '@trackly/chat/types';
 import type {
   ChatModMessageDto,
@@ -30,8 +30,10 @@ export const DELETE_LABEL = 'Удалить';
 export const REV_TITLE = 'История правок';
 export const REV_ERROR = 'Не удалось загрузить историю правок.';
 export const REV_REMOVED = 'Убрано при правке';
+export const REV_FILE_DELETED = 'Файл удалён';
 export const TOAST_DOWNLOAD_LOG_FAILED =
   'Не удалось записать скачивание в журнал. Файл не сохранён.';
+export const TOAST_EVENT_JUMP_FAILED = 'Не удалось перейти к событию. Повторите.';
 export const PATH_TEXT = 'Link · Модерация · Расследование';
 
 /** Серверное сообщение чужой ленты -> сообщение компонентов чата. Реакций, цитат и закрепа в DTO нет. */
@@ -118,7 +120,7 @@ export function activeNames(list: readonly ModParticipantDto[]): string[] {
  */
 export function toConversation(res: ModConversationOpenResponse): ImConversation {
   const c = res.conversation;
-  const isDialog = !isRoomLike(c.kind);
+  const isDialog = !isRoomLike(c.kind) && !isRequest(c.kind);
   const readOnlyReason = c.archived
     ? 'archived'
     : isDialog && res.participants.some((p) => !p.active)

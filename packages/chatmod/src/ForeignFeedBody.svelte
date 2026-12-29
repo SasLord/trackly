@@ -7,6 +7,9 @@
   // не двигает прочтение и не трогает черновики и счётчики.
   // «История правок» и скачивание вложений с записью в журнал (план 52-39, D-06). Живого
   // обновления нет по решению: вместо него refresh(), записи в журнал не создаёт.
+  // Заявка (Фаза 56, D-24; UI-SPEC §10.3): шапка, полоса состояния и события приходят готовыми
+  // моделями; без них вид беседы прежний. События - снимок на момент открытия: refresh() их не
+  // перечитывает, такого маршрута нет.
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { isInvestigationOff } from '@trackly/transport/errors';
   import { setDownloadGuard } from '@trackly/attachments/host';
@@ -16,16 +19,20 @@
   import LkButton from '@trackly/link-design/LkButton.svelte';
   import ConversationHeader from '@trackly/chat/components/ConversationHeader.svelte';
   import DayDivider from '@trackly/chat/components/DayDivider.svelte';
+  import EventRow from '@trackly/chat/components/EventRow.svelte';
   import JumpButtons from '@trackly/chat/components/JumpButtons.svelte';
   import MembersPanel from '@trackly/chat/components/MembersPanel.svelte';
   import MessageGroup from '@trackly/chat/components/MessageGroup.svelte';
   import MessageInfoModal from '@trackly/chat/components/MessageInfoModal.svelte';
   import PinnedBar from '@trackly/chat/components/PinnedBar.svelte';
   import ReadOnlyBar from '@trackly/chat/components/ReadOnlyBar.svelte';
+  import StateBar from '@trackly/chat/components/StateBar.svelte';
   import SystemRow from '@trackly/chat/components/SystemRow.svelte';
   import { buildFeed } from '@trackly/chat/policies/feed';
   import { isRoomLike } from '@trackly/chat/policies/kinds';
   import { isNearBottom } from '@trackly/chat/policies/scroll';
+  import { mergeEvents } from '@trackly/chat/policies/threadEvents';
+  import type { StateBarModel, ThreadEvent } from '@trackly/chat/policies/threadModels';
   import type { ImMessage } from '@trackly/chat/types';
   import { createForeignFeed, foreignFeedUi } from './foreignFeedStore.svelte';
   import {
@@ -38,6 +45,7 @@
     TOAST_DELETE_FAILED,
     TOAST_DELETED,
     TOAST_DOWNLOAD_LOG_FAILED,
+    TOAST_EVENT_JUMP_FAILED,
     keepPosition,
   } from './foreignFeedView';
   import { modApi, type ModConversationOpenResponse } from './modApi';
@@ -49,6 +57,10 @@
     MEMBERS_BUTTON,
     FEED_LABEL,
     DELETE_CONFIRM_TITLE,
+    REQUEST_DELETED_BADGE,
+    REQUEST_FEED_LABEL,
+    TAB_INVESTIGATION,
+    requestAuthorLine,
   } from './texts';
 
   interface Props {
@@ -63,13 +75,34 @@
      * и повторы загрузки неактивны, открытое подтверждение закрывается. Trackly не передаёт.
      */
     disabled?: boolean;
+    /** Шапка заявки вместо шапки беседы. */
+    requestHeader?: { title: string; author: string; deleted: boolean } | null;
+    /** События ленты в порядке сервера. */
+    events?: ThreadEvent[];
+    stateBar?: StateBarModel | null;
+    /** Дополнение к подтверждению удаления, если у сообщения есть файлы. */
+    deleteNote?: string | null;
+    /** Слова ленты без сообщений. */
+    emptyText?: string;
   }
   // refreshing читает только клиент (bind:refreshing): линтер не видит чтения снаружи.
-  // eslint-disable-next-line no-useless-assignment
-  let { opened, onToast, refreshing = $bindable(false), disabled = false }: Props = $props();
+  let {
+    opened,
+    onToast,
+    // eslint-disable-next-line no-useless-assignment
+    refreshing = $bindable(false),
+    disabled = false,
+    requestHeader = null,
+    events = [],
+    stateBar = null,
+    deleteNote = null,
+    emptyText = TEXT_EMPTY,
+  }: Props = $props();
 
   const NEAR_TOP_PX = 120;
   const HIGHLIGHT_MS = 2000;
+  /** Ниже этой высоты полоса состояния - одна строка, как в самой заявке (§3.5). */
+  const COMPACT_PX = 440;
 
   const feed = createForeignFeed();
   untrack(() => feed.open(opened));
@@ -80,13 +113,38 @@
   let membersOpen = $state(false);
   let confirming = $state<ImMessage | null>(null);
   let positioned = false;
-  let paging = false;
+  /** Идущая подгрузка вверх: вторая не начинается, переход к событию ждёт эту. */
+  let older: Promise<boolean> | null = null;
+  let areaHeight = $state(0);
+  /** Лента догружается к событию из полосы состояния. */
+  let jumping = $state(false);
+  let jumpToken = 0;
+  let hlEvent = $state<string | null>(null);
   let hlTimer: ReturnType<typeof setTimeout> | null = null;
   let hlEl: HTMLElement | null = null;
 
   const conv = $derived(st.conversation);
   const nowSec = $derived(Math.floor(Date.now() / 1000));
-  const items = $derived(buildFeed(st.items, { meId: 0, nowSec, kind: conv?.kind ?? 'dialog' }));
+  const items = $derived(
+    mergeEvents(
+      buildFeed(st.items, { meId: 0, nowSec, kind: conv?.kind ?? 'dialog' }),
+      events,
+      // Хвост ленты загружен всегда: страницы идут от него вверх.
+      { hasOlder: st.hasOlder, hasNewer: false },
+    ),
+  );
+  const feedLabel = $derived(
+    requestHeader
+      ? REQUEST_FEED_LABEL
+      : opened.conversation.foreign
+        ? FOREIGN_BADGE
+        : OWN_INVESTIGATION_BADGE,
+  );
+  const deleteText = $derived(
+    deleteNote && (confirming?.attachments ?? []).length > 0
+      ? `${DELETE_TEXT} ${deleteNote}`
+      : DELETE_TEXT,
+  );
   const canShowMembers = $derived(conv !== null && isRoomLike(conv.kind));
   const showFirstSpinner = $derived(st.refreshing && st.items.length === 0);
   const showFirstError = $derived(st.loadError && st.items.length === 0 && !st.refreshing);
@@ -183,17 +241,20 @@
   }
 
   /** Подгрузка вверх с удержанием позиции (Safari якорение не умеет: overflow-anchor: none). */
-  async function pageOlder(): Promise<void> {
-    if (!listEl || disabled || paging || !st.hasOlder || st.loadingOlder) return;
-    paging = true;
-    const anchor = visibleAnchor();
-    try {
-      await feed.loadOlder();
+  function loadOlderInPlace(): Promise<boolean> {
+    older ??= (async () => {
+      const anchor = visibleAnchor();
+      const ok = await feed.loadOlder();
       await tick();
       restoreAnchor(anchor);
-    } finally {
-      paging = false;
-    }
+      return ok;
+    })().finally(() => (older = null));
+    return older;
+  }
+
+  async function pageOlder(): Promise<void> {
+    if (!listEl || disabled || older !== null || !st.hasOlder || st.loadingOlder) return;
+    await loadOlderInPlace();
     measure();
     fillIfShort();
   }
@@ -233,18 +294,26 @@
     hlTimer = null;
     hlEl?.removeAttribute('data-hl');
     hlEl = null;
+    hlEvent = null;
+  }
+
+  function scrollToMiddle(el: HTMLElement): void {
+    if (!listEl) return;
+    const top = el.getBoundingClientRect().top - listEl.getBoundingClientRect().top;
+    listEl.scrollTop = Math.max(
+      0,
+      listEl.scrollTop + top - (listEl.clientHeight - el.offsetHeight) / 2,
+    );
   }
 
   /** Переход к сообщению внутри этой же ленты (цитата, плашка закреплённого). */
   async function jump(seq: number): Promise<void> {
+    jumpToken += 1;
+    jumping = false;
     for (let i = 0; i < 20; i += 1) {
       const el = listEl?.querySelector<HTMLElement>(`[data-seq="${seq}"]`) ?? null;
       if (el && listEl) {
-        const top = el.getBoundingClientRect().top - listEl.getBoundingClientRect().top;
-        listEl.scrollTop = Math.max(
-          0,
-          listEl.scrollTop + top - (listEl.clientHeight - el.offsetHeight) / 2,
-        );
+        scrollToMiddle(el);
         clearHighlight();
         el.setAttribute('data-hl', '');
         hlEl = el;
@@ -255,6 +324,35 @@
       if (!st.hasOlder || !(await feed.loadOlder())) return;
       await tick();
     }
+  }
+
+  /** Щелчок полосы состояния (§3.3): событие в середине, подсветка 2 с, фокус на строке. */
+  async function jumpToEvent(key: string): Promise<void> {
+    const auditId = events.find((e) => e.key === key)?.auditId ?? null;
+    const mine = ++jumpToken;
+    jumping = true;
+    for (;;) {
+      const el =
+        auditId === null
+          ? null
+          : (listEl?.querySelector<HTMLElement>(`[data-audit-id="${auditId}"]`) ?? null);
+      if (el) {
+        jumping = false;
+        scrollToMiddle(el);
+        clearHighlight();
+        hlEvent = key;
+        hlTimer = setTimeout(clearHighlight, HIGHLIGHT_MS);
+        el.focus({ preventScroll: true });
+        measure();
+        return;
+      }
+      const more = auditId !== null && st.hasOlder && !disabled && (await loadOlderInPlace());
+      if (mine !== jumpToken) return;
+      if (!more) break;
+    }
+    jumping = false;
+    // Режим выключился по дороге: ленты уже нет, о нём сообщает свой тост.
+    if (st.conversation !== null) onToast('error', TOAST_EVENT_JUMP_FAILED);
   }
 
   async function confirmDelete(): Promise<void> {
@@ -307,7 +405,7 @@
     // Картинка догрузилась уже после автопрокрутки: у низа остаёмся у низа.
     const onMediaSettled = (e: Event): void => {
       if ((e.target as HTMLElement | null)?.tagName !== 'IMG') return;
-      if (positioned && nearBottom && !paging) scrollToBottom();
+      if (positioned && nearBottom && older === null) scrollToBottom();
     };
     el.addEventListener('load', onMediaSettled, true);
     el.addEventListener('error', onMediaSettled, true);
@@ -321,6 +419,7 @@
   onDestroy(() => {
     offGuard();
     offModeClear();
+    jumpToken += 1;
     clearHighlight();
     foreignFeedUi.open = false;
     feed.destroy();
@@ -346,16 +445,34 @@
 {/snippet}
 
 {#if conv}
-  <section
-    class="area"
-    data-foreign-feed
-    aria-label={opened.conversation.foreign ? FOREIGN_BADGE : OWN_INVESTIGATION_BADGE}
-  >
-    <ConversationHeader
-      conversation={conv}
-      actions={headerActions}
-      onsubtitle={canShowMembers ? () => (membersOpen = true) : undefined}
-    />
+  <section class="area" data-foreign-feed aria-label={feedLabel} bind:clientHeight={areaHeight}>
+    {#if requestHeader}
+      <header class="request-head">
+        <span class="request-tile"><Icon name="request" size={18} /></span>
+        <div class="request-txt">
+          <h2 class="request-title" title={requestHeader.title}>{requestHeader.title}</h2>
+          <div class="request-author">{requestAuthorLine(requestHeader.author)}</div>
+        </div>
+        <span class="badge-inv">{TAB_INVESTIGATION}</span>
+        {#if requestHeader.deleted}
+          <span class="badge-inv deleted">{REQUEST_DELETED_BADGE}</span>
+        {/if}
+      </header>
+    {:else}
+      <ConversationHeader
+        conversation={conv}
+        actions={headerActions}
+        onsubtitle={canShowMembers ? () => (membersOpen = true) : undefined}
+      />
+    {/if}
+    {#if stateBar}
+      <StateBar
+        model={stateBar}
+        compact={areaHeight > 0 && areaHeight < COMPACT_PX}
+        busy={jumping}
+        onjump={(key) => void jumpToEvent(key)}
+      />
+    {/if}
     {#if conv.pinnedMessage}
       <PinnedBar conversation={conv} foreign onJump={(seq) => void jump(seq)} />
     {/if}
@@ -367,7 +484,7 @@
           {onscroll}
           role="log"
           tabindex="-1"
-          aria-label={FEED_LABEL}
+          aria-label={requestHeader ? REQUEST_FEED_LABEL : FEED_LABEL}
         >
           {#if showFirstSpinner}
             <div class="state"><LkSpinner size={24} /></div>
@@ -387,14 +504,13 @@
                 >
               </div>
             {/if}
-            {#if showEmpty}
-              <p class="empty">{TEXT_EMPTY}</p>
-            {/if}
             {#each items as item (item.key)}
               {#if item.type === 'day'}
                 <DayDivider tsSec={item.tsSec} {nowSec} />
               {:else if item.type === 'system'}
                 <SystemRow message={item.message} />
+              {:else if item.type === 'event'}
+                <EventRow event={item.event} highlighted={hlEvent === item.event.key} />
               {:else if item.type === 'group'}
                 <MessageGroup
                   group={item}
@@ -406,6 +522,9 @@
                 />
               {/if}
             {/each}
+            {#if showEmpty}
+              <p class="empty">{emptyText}</p>
+            {/if}
           {/if}
         </div>
         <JumpButtons
@@ -442,7 +561,7 @@
   <LkConfirm
     open={confirming !== null}
     title={DELETE_CONFIRM_TITLE}
-    text={DELETE_TEXT}
+    text={deleteText}
     confirmLabel={DELETE_LABEL}
     danger
     onconfirm={confirmDelete}
@@ -501,6 +620,64 @@
     font-weight: 600;
     line-height: 20px;
     white-space: nowrap;
+  }
+
+  .deleted {
+    background: var(--lk-danger-soft);
+    color: var(--lk-danger-text);
+  }
+
+  /* Размеры и шрифты - как у шапки беседы (ConversationHeader). */
+  .request-head {
+    flex: none;
+    height: 56px;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: var(--lk-space-3);
+    padding: 0 var(--lk-space-4);
+    border-bottom: 1px solid var(--lk-border);
+  }
+
+  .request-head .badge-inv {
+    margin-left: 0;
+  }
+
+  .request-tile {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: var(--lk-radius-md);
+    background: var(--lk-sunken);
+    color: var(--lk-text-2);
+  }
+
+  .request-txt {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .request-title,
+  .request-author {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .request-title {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 20px;
+    color: var(--lk-text);
+  }
+
+  .request-author {
+    font-size: var(--lk-fs-caption);
+    color: var(--lk-text-2);
   }
 
   .more {

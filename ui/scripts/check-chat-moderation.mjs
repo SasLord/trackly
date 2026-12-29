@@ -321,6 +321,8 @@ const TEXT_PINS = [
   ['M29', REQ_LIST, 'REQ_EMPTY', 'Переписки по заявкам пока нет'],
   ['M29', REQ_LIST, 'REQ_LOAD_FAILED', 'Не удалось загрузить заявки.'],
   ['M29', INVESTIGATION, 'LIST_SWITCH_LABEL', 'Что показать'],
+  ['M18', FOREIGN_FEED, 'REQUEST_DELETE_NOTE', 'Во «Вложениях» заявки они тоже останутся.'],
+  ['M18', FOREIGN_FEED, 'BACK_TO_REQUESTS', 'К списку заявок'],
   ['M18', FOREIGN_BODY, 'DELETE_CONFIRM_TITLE', 'Удалить сообщение?'],
   ['M18', FOREIGN_BODY, 'FOREIGN_BADGE', 'Чужая беседа'],
   ['M18', FOREIGN_BODY, 'OWN_INVESTIGATION_BADGE', 'Своя беседа · расследование'],
@@ -985,6 +987,14 @@ function scanForeignFeed(files, v, code) {
         hasMore: false,
       });
       if (dlg.readOnlyReason !== 'peer_disabled') bad('toConversation: «Пользователь отключён»');
+      const req = fv.toConversation({
+        conversation: row('request', false),
+        participants: [part(1, 'А', 'member', true), part(2, 'Б', 'member', false)],
+        messages: [],
+        hasMore: false,
+      });
+      if (req.readOnlyReason !== null || req.kind !== 'request')
+        bad('toConversation: заявка принята за диалог');
       if (
         fv.toForeignMembers(
           room.memberNames.length
@@ -1134,6 +1144,8 @@ function scanRevisions(files, v, code) {
     if (/\{@html/.test(rm)) v.push('[M24] RevisionsModal: {@html}');
     if ((rm.match(/REV_REMOVED/g) ?? []).length !== 2 || !/a\.removedByEdit/.test(rm))
       v.push('[M24] RevisionsModal: подпись «Убрано при правке» не по removedByEdit');
+    if (!/\{:else if a\.fileDeleted\}<span[^>]*>\{REV_FILE_DELETED\}</.test(rm))
+      v.push('[M24] RevisionsModal: нет подписи «Файл удалён» по fileDeleted');
     if (!/unavailableLabel\(a\.name\)/.test(rm))
       v.push('[M24] RevisionsModal: нет подписи «{имя} · Файл недоступен»');
     if (!/<LkSpinner\b/.test(rm) || !/REV_ERROR/.test(rm) || !/TEXT_RETRY/.test(rm))
@@ -1155,7 +1167,11 @@ function scanRevisions(files, v, code) {
       .join(',');
     if (sorted !== '300,200,100')
       v.push(`[M24] sortRevisions: от новой к исходной, получено ${sorted}`);
-    if (fv.REV_REMOVED !== 'Убрано при правке' || fv.REV_TITLE !== 'История правок')
+    if (
+      fv.REV_REMOVED !== 'Убрано при правке' ||
+      fv.REV_TITLE !== 'История правок' ||
+      fv.REV_FILE_DELETED !== 'Файл удалён'
+    )
       v.push('[M24] foreignFeedView: тексты REV_*');
     if (fv.unavailableLabel('a.pdf') !== 'a.pdf · Файл недоступен')
       v.push('[M24] unavailableLabel');
@@ -1976,7 +1992,7 @@ function selftest() {
       /\[M15\].*LkRoot/,
     ],
     ['обёртка: «Обновить» мимо тела', 'body?.refresh()', 'undefined', /\[M18\].*refresh\(\) тела/],
-    ['обёртка: нет bind:refreshing', 'bind:refreshing {opened}', '{opened}', /\[M18\].*состояние/],
+    ['обёртка: нет bind:refreshing', '        bind:refreshing\n', '', /\[M18\].*состояние/],
     ['обёртка: тосты не переданы', 'onToast={pushToast}', 'onToast={() => {}}', /\[M18\].*onToast/],
   ];
   for (const [label, from, to, re] of SHELL_MUTANTS)
@@ -2183,6 +2199,20 @@ function selftest() {
       /\[M11\].*KIND_OPTIONS/,
     ],
     [
+      'лента: заявка принята за диалог',
+      FOREIGN_VIEW,
+      ' && !isRequest(c.kind)',
+      '',
+      /\[M17\].*заявка принята за диалог/,
+    ],
+    [
+      'удалённый из «Вложений» файл без подписи',
+      REVISIONS_MODAL,
+      '{:else if a.fileDeleted}',
+      '{:else if false}',
+      /\[M24\].*fileDeleted/,
+    ],
+    [
       'список заявок: колонка с текстом сообщения',
       REQ_LIST,
       '<th>{COL_LAST_MESSAGE}</th>',
@@ -2209,6 +2239,13 @@ function selftest() {
       "{:else if modeStore.state === 'on'}",
       '{:else}',
       /\[M29\].*вне ветки/,
+    ],
+    [
+      'лента берёт общий стор чата заявки',
+      FOREIGN_FEED,
+      "from '../../requests/chat/threadEvent';",
+      "from '../../requests/chat/requestThreadStore.svelte';",
+      /\[M29\].*requestThreadStore/,
     ],
   ];
   for (const [label, p, from, to, re] of requestMutants)

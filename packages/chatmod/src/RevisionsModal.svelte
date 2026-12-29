@@ -16,6 +16,7 @@
   import type { ModAttachmentDto, ModRevisionDto } from './modApi';
   import {
     REV_ERROR,
+    REV_FILE_DELETED,
     REV_REMOVED,
     REV_TITLE,
     TEXT_RETRY,
@@ -141,7 +142,8 @@
                         <span class="sz">{formatFileSize(a.size)}</span>
                       </button>
                     {/if}
-                    {#if a.removedByEdit}<span class="removed">{REV_REMOVED}</span>{/if}
+                    {#if a.removedByEdit}<span class="removed">{REV_REMOVED}</span
+                      >{:else if a.fileDeleted}<span class="removed">{REV_FILE_DELETED}</span>{/if}
                   </div>
                 {/each}
               </div>

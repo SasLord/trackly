@@ -2,6 +2,8 @@
   // Открытая чужая лента в Trackly (фаза 52, планы 16 и 45; ADM-04, UI-SPEC §5.4). Здесь только
   // то, что у клиентов разное: полоса Trackly (назад, путь, «Обновить»), остров ДС Link с
   // направлением из настроек и тосты kit. Сама лента — общее тело ForeignFeedBody (D-25).
+  // Заявка (Фаза 56, D-24): шапку, события и полосу состояния строят те же функции, что и в ней
+  // самой. Имя файла в событии здесь текст: сервер расследования отдаёт только файлы сообщений.
   import { onDestroy, onMount } from 'svelte';
   import Button from '@trackly/kit/components/Button.svelte';
   import { pushToast } from '@trackly/kit/stores/toast.svelte';
@@ -11,13 +13,23 @@
   import { DEFAULT_PREFS, normalizePrefs, type LinkPrefs } from '@trackly/link-design/prefs';
   import ForeignFeedBody from '@trackly/chatmod/ForeignFeedBody.svelte';
   import { PATH_TEXT } from '@trackly/chatmod/foreignFeedView';
+  import { requestTitle } from '@trackly/chatmod/investigationView';
   import type { ModConversationOpenResponse } from '@trackly/chatmod/modApi';
-  import { BACK_TO_LIST, REFRESH_BUTTON } from '@trackly/chatmod/texts';
+  import {
+    BACK_TO_LIST,
+    BACK_TO_REQUESTS,
+    REFRESH_BUTTON,
+    REQUEST_DELETE_NOTE,
+    REQUEST_FEED_EMPTY,
+    requestMergedLine,
+  } from '@trackly/chatmod/texts';
+  import { buildStateBar } from '../../requests/chat/stateBar';
+  import { toThreadEvents } from '../../requests/chat/threadEvent';
 
   interface Props {
     /** Результат открытия беседы (запись в журнале уже сделана карточкой «Открыть беседу»). */
     opened: ModConversationOpenResponse;
-    /** «К списку бесед». Esc ленту не закрывает. */
+    /** «К списку бесед» или «К списку заявок». Esc ленту не закрывает. */
     onBack: () => void;
   }
   const { opened, onBack }: Props = $props();
@@ -28,6 +40,38 @@
   // Направление острова — серверная настройка link_prefs_get; нет команды или ошибка — «А».
   let prefs = $state<LinkPrefs>(DEFAULT_PREFS);
   let alive = true;
+
+  const request = $derived(opened.request ?? null);
+  const rawEvents = $derived(opened.events ?? []);
+  const forRequest = $derived(
+    request === null
+      ? {}
+      : {
+          requestHeader: {
+            title: requestTitle(request.id, request.requestType),
+            author: request.authorName,
+            deleted: request.deleted,
+          },
+          events: toThreadEvents(rawEvents, { meId: null }),
+          stateBar: buildStateBar({
+            // Указано ли устройство, ответ не говорит: 0 вместо null, чтобы полоса не утверждала
+            // «устройство не указано».
+            request: { ...request, printerDeviceId: 0 },
+            repair: {
+              requestId: request.id,
+              currentPlacePath: request.placePath,
+              visits: [{ returnedAtUtc: null, servicePlacePath: request.servicePlacePath }],
+            },
+            events: rawEvents,
+            nowSec: Math.floor(Date.now() / 1000),
+          }),
+          deleteNote: REQUEST_DELETE_NOTE,
+          emptyText:
+            request.mergedIntoRequestId === null
+              ? REQUEST_FEED_EMPTY
+              : requestMergedLine(request.mergedIntoRequestId),
+        },
+  );
 
   async function loadPrefs(): Promise<void> {
     try {
@@ -66,7 +110,7 @@
           stroke-linejoin="round"
         />
       </svg>
-      {BACK_TO_LIST}
+      {#if request}{BACK_TO_REQUESTS}{:else}{BACK_TO_LIST}{/if}
     </Button>
     <span class="path" title={PATH_TEXT}>{PATH_TEXT}</span>
     <Button variant="ghost" size="sm" loading={refreshing} onclick={() => void body?.refresh()}>
@@ -76,7 +120,13 @@
 
   <div class="island">
     <LkRoot dir={prefs.direction} theme={themeStore.resolved}>
-      <ForeignFeedBody bind:this={body} bind:refreshing {opened} onToast={pushToast} />
+      <ForeignFeedBody
+        bind:this={body}
+        bind:refreshing
+        {opened}
+        onToast={pushToast}
+        {...forRequest}
+      />
     </LkRoot>
   </div>
 </div>
