@@ -458,6 +458,7 @@ pub const REGISTRY: &[Entry] = &[
     // ---- repair_service (Phase 41.4, план 09) -------------------------------
     ro(REPAIR, "new"),
     ro(REPAIR, "with_ws_tx"),
+    ro(REPAIR, "with_publisher"),
     ro(REPAIR, "device_options"),
     ro(REPAIR, "open_requests_for_devices"),
     ro(REPAIR, "last_places"),

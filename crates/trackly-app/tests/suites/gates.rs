@@ -67,6 +67,8 @@ mod presence_ticker_gate;
 mod printer_identity_gate;
 #[path = "../request_access_signal_gate.rs"]
 mod request_access_signal_gate;
+#[path = "../request_status_write_gate.rs"]
+mod request_status_write_gate;
 #[path = "../specta_roundtrip.rs"]
 mod specta_roundtrip;
 #[path = "../suite_wiring.rs"]
