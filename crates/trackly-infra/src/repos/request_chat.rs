@@ -12,7 +12,7 @@ use trackly_core::error::AppError;
 
 use super::im_access::{access_on, request_parent_for_on, request_recipients_on};
 use super::repairs_sqlite::request_visibility_clause;
-use super::SqliteRepairRepository;
+use super::{SqliteImRepository, SqliteRepairRepository};
 use crate::error_conversions::map_rusqlite;
 
 /// Признак выполненного переноса `chat_*` -> `im_*`; пишется в его транзакции.
@@ -88,6 +88,108 @@ pub fn split_read(rows: &[(i64, i64, bool, bool)]) -> (i64, Vec<i64>) {
     };
     let extra = rest.iter().filter(|r| r.2 && r.3).map(|r| r.1).collect();
     (cursor, extra)
+}
+
+/// Продвигает прочтение сообщений заявки: только вперёд и не выше `last_seq`. Доступ
+/// проверяется здесь же (T-55-11). `true` - курсор сдвинулся.
+///
+/// Строки `im_message_reads`, которые курсор обогнал, остаются: в них сказано, что
+/// сообщение прочитано раньше и когда. Без них перенесённое прочтение получило бы время
+/// этого продвижения (D-27).
+pub fn advance_request_read_on(
+    conn: &Connection,
+    conversation_id: i64,
+    user_id: i64,
+    up_to: i64,
+    now: i64,
+) -> Result<bool, AppError> {
+    let Some(access) = access_on(conn, conversation_id, user_id)? else {
+        return Ok(false);
+    };
+    let after = up_to.min(access.conv.last_seq);
+    if access.conv.request_id.is_none() || after <= access.member.last_read_seq {
+        return Ok(false);
+    }
+    conn.execute(
+        "INSERT INTO im_reader_state (conversation_id, user_id, last_read_seq, last_read_at_utc) \
+         VALUES (?1, ?2, ?3, ?4) \
+         ON CONFLICT (conversation_id, user_id) DO UPDATE SET \
+           last_read_seq = excluded.last_read_seq, \
+           last_read_at_utc = excluded.last_read_at_utc",
+        params![conversation_id, user_id, after, now],
+    )
+    .map_err(map_rusqlite)?;
+    conn.execute(
+        "INSERT INTO im_read_advances (conversation_id, user_id, up_to_seq, at_utc, synthetic) \
+         VALUES (?1, ?2, ?3, ?4, 0)",
+        params![conversation_id, user_id, after, now],
+    )
+    .map_err(map_rusqlite)?;
+    Ok(true)
+}
+
+/// Прочитавший сообщение заявки.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RequestReader {
+    pub user_id: i64,
+    pub full_name: String,
+    /// Общая учётная запись десктопов (D-30).
+    pub is_system: bool,
+    /// `None` - время неизвестно (D-27).
+    pub read_at_utc: Option<i64>,
+}
+
+/// Все, кто прочитал сообщение (D-07), кроме автора, по ФИО: курсор дошёл до `seq` либо
+/// есть поимённая строка. Потерявшие доступ остаются: прочтение уже состоялось.
+pub fn message_readers_on(
+    conn: &Connection,
+    conversation_id: i64,
+    message_id: i64,
+    seq: i64,
+    author: Option<i64>,
+) -> Result<Vec<RequestReader>, AppError> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT u.id, u.full_name, u.is_system, mr.message_id IS NOT NULL, mr.at_utc \
+               FROM users u \
+               LEFT JOIN im_reader_state rs \
+                 ON rs.user_id = u.id AND rs.conversation_id = ?1 \
+               LEFT JOIN im_message_reads mr ON mr.user_id = u.id AND mr.message_id = ?2 \
+              WHERE (rs.last_read_seq >= ?3 OR mr.message_id IS NOT NULL) AND u.id IS NOT ?4 \
+              ORDER BY u.full_name, u.id",
+        )
+        .map_err(map_rusqlite)?;
+    let rows: Vec<(RequestReader, bool)> = stmt
+        .query_map(params![conversation_id, message_id, seq, author], |r| {
+            Ok((
+                RequestReader {
+                    user_id: r.get(0)?,
+                    full_name: r.get(1)?,
+                    is_system: r.get(2)?,
+                    read_at_utc: r.get(4)?,
+                },
+                r.get(3)?,
+            ))
+        })
+        .map_err(map_rusqlite)?
+        .collect::<Result<_, _>>()
+        .map_err(map_rusqlite)?;
+    // У поимённой строки своё время, даже неизвестное: курсор мог обогнать её позже.
+    let by_cursor: Vec<i64> = rows
+        .iter()
+        .filter(|(_, named)| !named)
+        .map(|(r, _)| r.user_id)
+        .collect();
+    let times = SqliteImRepository.read_times_on(conn, conversation_id, seq, &by_cursor)?;
+    Ok(rows
+        .into_iter()
+        .map(|(mut r, named)| {
+            if !named {
+                r.read_at_utc = times.get(&r.user_id).copied().flatten();
+            }
+            r
+        })
+        .collect())
 }
 
 /// Курсор событий пользователя; строки или значения нет - водяной знак.

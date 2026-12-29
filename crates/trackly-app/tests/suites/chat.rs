@@ -31,5 +31,7 @@ mod desktop_resync_bridge;
 mod request_chat_open;
 #[path = "../request_chat_ops.rs"]
 mod request_chat_ops;
+#[path = "../request_chat_reads.rs"]
+mod request_chat_reads;
 #[path = "../request_chat_ws.rs"]
 mod request_chat_ws;

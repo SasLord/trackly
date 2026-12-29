@@ -402,6 +402,8 @@ pub enum ReadOnlyReason {
     Left,
     Archived,
     PeerDisabled,
+    /// Заявка закрыта (Phase 56, D-17); ставит сервис, [`read_only_reason`] её не знает.
+    RequestClosed,
 }
 
 impl ReadOnlyReason {
@@ -410,6 +412,7 @@ impl ReadOnlyReason {
             Self::Left => "left",
             Self::Archived => "archived",
             Self::PeerDisabled => "peer_disabled",
+            Self::RequestClosed => "request_closed",
         }
     }
 }

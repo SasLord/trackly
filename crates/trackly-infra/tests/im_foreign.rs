@@ -265,6 +265,7 @@ fn new_queries_contain_no_write_statements() {
         "INSERT ",
         "DELETE ",
         "advance_read_on",
+        "advance_request_read_on",
         "mark_read",
     ] {
         assert!(!body.contains(bad), "в запросах чужого чтения есть {bad}");

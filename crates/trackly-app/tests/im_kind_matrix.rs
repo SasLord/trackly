@@ -431,7 +431,8 @@ fn request_cell(op: Op, caller: Caller) -> Out {
         | Op::DraftPut
         | Op::Typing => Out::Ok,
         Op::Return => Out::NotFound,
-        Op::DraftList => Out::Present,
+        // Sync отдаёт заявку только по явному id - он в запросе ячейки есть.
+        Op::DraftList | Op::Sync => Out::Present,
         // D-12: «@все» в заявке нет ни у кого.
         Op::SendMentionAll => Out::Validation,
         // D-14: закрепляют Менеджер и Администратор.
@@ -441,8 +442,8 @@ fn request_cell(op: Op, caller: Caller) -> Out {
         },
         // D-15: в заявку не пересылают; личного pin и hide у неё нет.
         Op::Pin | Op::Hide | Op::ForwardInto => Out::Forbidden,
-        // В списке бесед, sync, поиске и общих реакциях беседы заявки нет.
-        Op::ReactionsUnread | Op::List | Op::Sync | Op::Search => Out::Absent,
+        // В списке бесед, поиске и общих реакциях беседы заявки нет.
+        Op::ReactionsUnread | Op::List | Op::Search => Out::Absent,
         // Операции комнаты: имеющему доступ - явный отказ.
         Op::MembersAdd
         | Op::MemberRemove

@@ -312,6 +312,7 @@ const OPS_MUTATORS: &[&str] = &[
     "detach_user_on",
     "archive_if_empty_on",
     "advance_read_on",
+    "advance_request_read_on",
     "advance_events_read_on",
     "upsert_draft_on",
     "delete_draft_on",
@@ -344,6 +345,8 @@ const OPS_CALL_SITES: &[(&str, &str)] = &[
     ("trackly-app/src/services/im_service.rs", "room_return"),
     ("trackly-app/src/services/im_service.rs", "room_open_to_all"),
     ("trackly-app/src/services/im_service.rs", "transfer_author"),
+    // mark_read вызывает две мутации: у заявки своя (advance_request_read_on).
+    ("trackly-app/src/services/im_service.rs", "mark_read"),
     ("trackly-app/src/services/im_service.rs", "mark_read"),
     // draft_put вызывает две мутации (upsert_draft_on и delete_draft_on): по записи на вызов.
     ("trackly-app/src/services/im_service.rs", "draft_put"),

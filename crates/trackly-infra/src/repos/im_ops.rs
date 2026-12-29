@@ -1202,7 +1202,9 @@ pub fn advance_read_on(
         ConversationKind::Dialog | ConversationKind::Room | ConversationKind::Everyone => {
             advance_member_read_on(conn, conv, user, up_to, now)?
         }
-        ConversationKind::Request => advance_reader_state_on(conn, conv, user, up_to, now)?,
+        ConversationKind::Request => {
+            return super::request_chat::advance_request_read_on(conn, conv, user, up_to, now)
+        }
         ConversationKind::Announcement => None,
     };
     let Some(after) = advanced else {
@@ -1261,34 +1263,6 @@ fn advance_member_read_on(
         )
         .map_err(map_rusqlite)?;
     Ok((after > before).then_some(after))
-}
-
-/// Курсор беседы заявки (`im_reader_state`); доступ проверяется здесь же (T-55-11).
-fn advance_reader_state_on(
-    conn: &Connection,
-    conv: i64,
-    user: i64,
-    up_to: i64,
-    now: i64,
-) -> Result<Option<i64>, AppError> {
-    let Some(access) = access_on(conn, conv, user)? else {
-        return Ok(None);
-    };
-    let before = access.member.last_read_seq;
-    let after = up_to.min(access.conv.last_seq);
-    if after <= before {
-        return Ok(None);
-    }
-    conn.execute(
-        "INSERT INTO im_reader_state (conversation_id, user_id, last_read_seq, last_read_at_utc) \
-         VALUES (?1, ?2, ?3, ?4) \
-         ON CONFLICT (conversation_id, user_id) DO UPDATE SET \
-           last_read_seq = excluded.last_read_seq, \
-           last_read_at_utc = excluded.last_read_at_utc",
-        params![conv, user, after, now],
-    )
-    .map_err(map_rusqlite)?;
-    Ok(Some(after))
 }
 
 /// D-07: обновить поисковую строку сообщения в той же транзакции, что и правка тела.

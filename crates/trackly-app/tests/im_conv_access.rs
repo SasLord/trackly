@@ -511,7 +511,10 @@ async fn request_kind_policy_applies_to_insiders() {
     .await;
     assert_eq!(st, StatusCode::OK, "{r}");
     assert_eq!(r["readers"], json!([]), "{r}");
-    assert_eq!(r["unread"], json!([]), "{r}");
+    // Не читал участник; Менеджеры, не занимавшиеся заявкой, не числятся (D-07 ф.56).
+    let unread = r["unread"].as_array().expect("unread");
+    assert_eq!(unread.len(), 1, "{r}");
+    assert_eq!(unread[0]["userId"], json!(w.participant), "{r}");
 }
 
 // ---- Фаза 55-06: личное состояние и черновики ----

@@ -16,9 +16,9 @@ use trackly_core::domain::chat::normalize_text;
 use trackly_core::domain::im::{
     body_doc_json, canonical_emoji, clamp_page_limit, is_valid_client_id, media_preview,
     member_window, name_matches, preview_text, read_only_reason, validate_emoji, ConversationKind,
-    VisibleWindow, ADD_MEMBERS_MAX_PER_OP, EMPTY_DOC_JSON, FORWARD_MAX_TARGETS, IM_MAX_TEXT_CHARS,
-    MESSAGE_INFO_ROWS_MAX, PEOPLE_SEARCH_LIMIT_DEFAULT, PEOPLE_SEARCH_LIMIT_MAX, PINS_MAX,
-    PIN_LIMIT_MESSAGE, ROOM_TITLE_MAX_CHARS, SYNC_RELOAD_THRESHOLD,
+    ReadOnlyReason, VisibleWindow, ADD_MEMBERS_MAX_PER_OP, EMPTY_DOC_JSON, FORWARD_MAX_TARGETS,
+    IM_MAX_TEXT_CHARS, MESSAGE_INFO_ROWS_MAX, PEOPLE_SEARCH_LIMIT_DEFAULT, PEOPLE_SEARCH_LIMIT_MAX,
+    PINS_MAX, PIN_LIMIT_MESSAGE, ROOM_TITLE_MAX_CHARS, SYNC_RELOAD_THRESHOLD,
 };
 use trackly_core::domain::im::{fold_name, SEARCH_MIN_CHARS, SEARCH_PAGE};
 use trackly_core::domain::im_doc::{self, relabel_mentions, validate_doc, MentionKind};
@@ -32,6 +32,8 @@ use trackly_infra::repos::im_sqlite::{
     HistoryPointer, ImConversationRow, ImMemberRow, ImMessageNew, ImMessageRow, SqliteImRepository,
     HISTORY_PAGE_DEFAULT,
 };
+
+use trackly_infra::repos::request_chat;
 
 use super::im_publish::{ImPublisher, StateScope};
 use super::presence_hub::PresenceHub;
@@ -132,7 +134,7 @@ fn to_dto(
         attention_rev: attention.map(|(_, r)| r),
         mention_unseen: !deleted && extras.mention_unseen.contains(&row.id),
         moved_from_request_id: row.moved_from_request_id.filter(|_| !row.purged),
-        read_by_other: false,
+        read_by_other: own && !deleted && extras.read_by_other.contains(&row.id),
     }
 }
 
@@ -148,6 +150,8 @@ struct MsgExtras {
     attention: HashMap<i64, (&'static str, i64)>,
     /// Сообщения страницы с непросмотренным упоминанием от правки (Фаза 52, R-WR-04).
     mention_unseen: std::collections::HashSet<i64>,
+    /// Свои сообщения заявки, прочитанные другой стороной выше её курсора (Фаза 56, D-08).
+    read_by_other: std::collections::HashSet<i64>,
 }
 
 /// Первая непустая строка текста, не длиннее 120 знаков.
@@ -366,6 +370,16 @@ fn build_dtos_on(
         .collect();
     extras.attention = repo.attention_for_page_on(conn, user_id, rows)?;
     extras.mention_unseen = repo.mention_unseen_for_page_on(conn, user_id, rows)?;
+    // Страница всегда из одной беседы.
+    if let Some(first) = rows.first() {
+        let own: Vec<i64> = rows
+            .iter()
+            .filter(|r| r.author_user_id == Some(user_id) && !r.deleted)
+            .map(|r| r.id)
+            .collect();
+        extras.read_by_other =
+            request_chat::read_by_other_on(conn, first.conversation_id, user_id, &own)?;
+    }
     Ok(rows
         .iter()
         .map(|r| to_dto(r, user_id, &names, &mut extras))
@@ -386,6 +400,16 @@ struct ConvExtras {
     member_count: Option<i64>,
     last_author_name: Option<String>,
     pinned_message: Option<ImPinnedMessageDto>,
+    /// Только у заявки; заполняет `conversation_dto_on`.
+    request: Option<RequestRights>,
+}
+
+/// Права читателя в чате заявки (Фаза 56).
+struct RequestRights {
+    /// Заявка открыта (D-17).
+    can_write: bool,
+    /// Закрепляют Менеджеры и Администраторы, пока заявка открыта (D-14).
+    can_pin: bool,
 }
 
 fn conv_extras_on(
@@ -399,10 +423,19 @@ fn conv_extras_on(
 ) -> Result<ConvExtras, AppError> {
     let left = m.left_at_utc.is_some();
     // У вышедшего счётчик 0 без запроса (D-07).
-    let unread_count = if left {
-        0
-    } else {
-        repo.unread_count_on(conn, conv.id, user_id, m.last_read_seq, m.visible_from_seq)?
+    let unread_count = match conv.kind {
+        // Своё условие: автор NULL считается чужим, части одного старого сообщения - одним.
+        ConversationKind::Request => request_chat::request_unread_count_on(conn, conv.id, user_id)?,
+        ConversationKind::Dialog
+        | ConversationKind::Room
+        | ConversationKind::Announcement
+        | ConversationKind::Everyone => {
+            if left {
+                0
+            } else {
+                repo.unread_count_on(conn, conv.id, user_id, m.last_read_seq, m.visible_from_seq)?
+            }
+        }
     };
     let unread_mention_count = if left {
         0
@@ -421,12 +454,13 @@ fn conv_extras_on(
     };
     let peer_last_read_seq = match (conv.kind, peer) {
         (ConversationKind::Dialog, Some(p)) => repo.member_last_read_on(conn, conv.id, p.0)?,
+        (ConversationKind::Request, _) => match conv.request_id {
+            Some(r) => request_chat::other_side_read_seq_on(conn, conv.id, r, user_id)?,
+            None => None,
+        },
         (ConversationKind::Dialog, None)
         | (
-            ConversationKind::Room
-            | ConversationKind::Request
-            | ConversationKind::Announcement
-            | ConversationKind::Everyone,
+            ConversationKind::Room | ConversationKind::Announcement | ConversationKind::Everyone,
             _,
         ) => None,
     };
@@ -456,6 +490,7 @@ fn conv_extras_on(
         member_count: None,
         last_author_name,
         pinned_message: pinned_message_on(repo, conn, conv.id, m)?,
+        request: None,
     })
 }
 
@@ -582,11 +617,21 @@ fn build_conversation_dto(
         conv.archived_at_utc,
         is_dialog,
         peer.is_none_or(|p| p.2),
-    );
+    )
+    .or_else(|| {
+        extras
+            .request
+            .as_ref()
+            .filter(|r| !r.can_write)
+            .map(|_| ReadOnlyReason::RequestClosed)
+    });
     ImConversationDto {
         id: conv.id,
         kind: conv.kind.as_str().to_string(),
-        title: conv.title.clone(),
+        title: match conv.request_id {
+            Some(id) => Some(format!("Заявка №{id}")),
+            None => conv.title.clone(),
+        },
         last_seq,
         last_read_seq: m.last_read_seq,
         read_only: left_window || reason.is_some(),
@@ -623,8 +668,7 @@ fn build_conversation_dto(
         member_names: extras.member_names,
         member_count: extras.member_count,
         request_id: conv.request_id,
-        // Правило закрепа в заявке ставит план 56-09.
-        can_pin: false,
+        can_pin: extras.request.as_ref().is_some_and(|r| r.can_pin),
     }
 }
 
@@ -695,6 +739,13 @@ pub(crate) fn conversation_dto_on(
         last.as_ref(),
     )?;
     extras.member_count = member_count_on(conn, conv.kind, &mut None)?;
+    extras.request = match conv.request_id {
+        Some(r) => Some(RequestRights {
+            can_write,
+            can_pin: can_write && request_chat::side_on(conn, r, user_id)?.is_staff(),
+        }),
+        None => None,
+    };
     let mut dto = build_conversation_dto(
         &conv,
         &m,
@@ -705,9 +756,93 @@ pub(crate) fn conversation_dto_on(
         last.as_ref(),
         extras,
     );
-    // Закрытая заявка запрещает запись без причины из `read_only_reason`.
+    // Право записи может пропасть и без причины, которую знает сводка.
     dto.read_only |= !can_write;
     Ok(dto)
+}
+
+/// Подпись системной учётной записи среди прочитавших (D-30 ф.56). ФИО в базе не меняется.
+const DESKTOP_ADMIN_NAME: &str = "Администратор (десктоп)";
+
+/// «Информация» о сообщении заявки: прочитавшие, непрочитавшие, пояснение к галочкам.
+fn request_info_on(
+    repo: &SqliteImRepository,
+    conn: &rusqlite::Connection,
+    request_id: i64,
+    caller: i64,
+    row: &ImMessageRow,
+    out: &mut ImMessageInfoDto,
+) -> Result<(), AppError> {
+    let cap = MESSAGE_INFO_ROWS_MAX as usize;
+    let mut readers = request_chat::message_readers_on(
+        conn,
+        row.conversation_id,
+        row.id,
+        row.seq,
+        row.author_user_id,
+    )?;
+    let read: std::collections::HashSet<i64> = readers.iter().map(|r| r.user_id).collect();
+    readers.sort_by_key(|r| (r.read_at_utc.is_none(), r.read_at_utc));
+    out.readers_more = readers.len() > cap;
+    readers.truncate(cap);
+    out.readers = readers
+        .into_iter()
+        .map(|r| ImInfoReaderDto {
+            user_id: r.user_id,
+            full_name: if r.is_system {
+                DESKTOP_ADMIN_NAME.to_string()
+            } else {
+                r.full_name
+            },
+            read_at_utc: r.read_at_utc,
+            time_unknown: r.read_at_utc.is_none(),
+            is_desktop_admin: r.is_system,
+        })
+        .collect();
+
+    let waiting: Vec<i64> = request_chat::involved_user_ids_on(conn, request_id)?
+        .into_iter()
+        .filter(|id| Some(*id) != row.author_user_id && !read.contains(id))
+        .collect();
+    let mut unread: Vec<ImInfoPersonDto> = repo
+        .user_names_on(conn, &waiting)?
+        .into_iter()
+        .map(|(user_id, full_name)| ImInfoPersonDto { user_id, full_name })
+        .collect();
+    unread.sort_by(|a, b| (&a.full_name, a.user_id).cmp(&(&b.full_name, b.user_id)));
+    out.unread_more = unread.len() > cap;
+    unread.truncate(cap);
+    out.unread = unread;
+
+    if row.author_user_id == Some(caller) {
+        let side = request_chat::side_on(conn, request_id, caller)?;
+        out.legend = Some(side.code().to_string());
+    }
+    Ok(())
+}
+
+/// Новое для действующего читателя: без курсора - последняя страница, дальше дельта по
+/// `rev`, а если изменилось слишком много - снова страница с признаком `reload`.
+fn live_messages_on(
+    repo: &SqliteImRepository,
+    conn: &rusqlite::Connection,
+    conv: &ImConversationRow,
+    cursor: Option<i64>,
+    w: &VisibleWindow,
+    limit: i64,
+) -> Result<(Vec<ImMessageRow>, bool), AppError> {
+    let Some(c) = cursor else {
+        return Ok((repo.messages_last_page_on(conn, conv.id, w, limit)?, false));
+    };
+    if c >= conv.last_seq {
+        return Ok((Vec::new(), false));
+    }
+    if repo.count_after_rev_on(conn, conv.id, c, w)? > SYNC_RELOAD_THRESHOLD {
+        return Ok((repo.messages_last_page_on(conn, conv.id, w, limit)?, true));
+    }
+    // Дельта целиком, без усечения `limit`.
+    let delta = repo.messages_after_rev_on(conn, conv.id, c, w, SYNC_RELOAD_THRESHOLD)?;
+    Ok((delta, false))
 }
 
 /// Подготовка документа к записи: общая для send и edit, чтобы условия не расходились
@@ -2424,8 +2559,7 @@ impl ImService {
     /// «Информация о сообщении» (MOP-05): прочитавшие со временем, непрочитавшие,
     /// реакции с ФИО; в диалоге - время прочтения собеседником. Чтение по окну
     /// видимости вызывающего; без доступа, вне окна и удалённое - NotFound.
-    /// У беседы заявки `readers`/`unread` пусты (допущение A1 фазы 55 до UAT);
-    /// реакции, правка и удаление в закрытой заявке запрещены (допущение A2).
+    /// В заявке прочитавшие - любые, непрочитавшие - только участвующие (D-07 ф.56).
     pub async fn message_info(
         &self,
         caller: &Identity,
@@ -2579,10 +2713,12 @@ impl ImService {
                             .collect();
                     }
                 }
-                // Допущения фазы 55 до UAT: A1 - у беседы заявки нет списков
-                // прочитавших и непрочитавших; A2 - закрытая заявка запрещает и
-                // реакции, правку, удаление (`ConvAccess::can_write`).
-                ConversationKind::Request | ConversationKind::Announcement => {}
+                ConversationKind::Request => {
+                    if let Some(request_id) = access.conv.request_id {
+                        request_info_on(&repo, &tx, request_id, user_id, &row, &mut out)?;
+                    }
+                }
+                ConversationKind::Announcement => {}
             }
 
             let mut groups: Vec<ImInfoReactionDto> = Vec::new();
@@ -3069,8 +3205,21 @@ impl ImService {
                     conversation_id,
                 )?
                 .conv;
-                let advanced =
-                    im_ops::advance_read_on(&tx, conversation_id, user_id, up_to_seq, now)?;
+                let advanced = match conv.kind {
+                    ConversationKind::Request => request_chat::advance_request_read_on(
+                        &tx,
+                        conversation_id,
+                        user_id,
+                        up_to_seq,
+                        now,
+                    )?,
+                    ConversationKind::Dialog
+                    | ConversationKind::Room
+                    | ConversationKind::Announcement
+                    | ConversationKind::Everyone => {
+                        im_ops::advance_read_on(&tx, conversation_id, user_id, up_to_seq, now)?
+                    }
+                };
                 let mut recipients = vec![user_id];
                 if let Some(peer) = dialog_peer_of_on(&repo, &tx, &conv, user_id)? {
                     recipients.push(peer.0);
@@ -3231,7 +3380,7 @@ impl ImService {
             *e = (*e).max(c.rev);
         }
         // T-48-03-01/03: фильтр недоверенный, потолок как у курсоров; чужие id
-        // отсекаются тем же путём (список строится от членства).
+        // отсекаются тем же путём (список строится от членства), id заявок - доступом.
         let only: Option<std::collections::HashSet<i64>> = req
             .conversation_ids
             .as_ref()
@@ -3300,12 +3449,6 @@ impl ImService {
                     _ => {
                         let w = member_window(m.visible_from_seq, None);
                         match cursor {
-                            None => (
-                                repo.messages_last_page_on(&tx, conv.id, &w, limit)?,
-                                false,
-                                conv.last_seq,
-                                false,
-                            ),
                             // WR-01: сводка диалога отдаётся всегда — состояние
                             // read-only (peer_disabled) меняется без новых сообщений.
                             Some(c) if c >= conv.last_seq => match conv.kind {
@@ -3317,30 +3460,10 @@ impl ImService {
                                 | ConversationKind::Announcement
                                 | ConversationKind::Everyone => continue,
                             },
-                            Some(c) => {
-                                let n = repo.count_after_rev_on(&tx, conv.id, c, &w)?;
-                                if n > SYNC_RELOAD_THRESHOLD {
-                                    (
-                                        repo.messages_last_page_on(&tx, conv.id, &w, limit)?,
-                                        true,
-                                        conv.last_seq,
-                                        false,
-                                    )
-                                } else {
-                                    // n <= порога: дельта целиком, без усечения limit.
-                                    (
-                                        repo.messages_after_rev_on(
-                                            &tx,
-                                            conv.id,
-                                            c,
-                                            &w,
-                                            SYNC_RELOAD_THRESHOLD,
-                                        )?,
-                                        false,
-                                        conv.last_seq,
-                                        false,
-                                    )
-                                }
+                            _ => {
+                                let (messages, reload) =
+                                    live_messages_on(&repo, &tx, &conv, cursor, &w, limit)?;
+                                (messages, reload, conv.last_seq, false)
                             }
                         }
                     }
@@ -3369,6 +3492,38 @@ impl ImService {
                         extras,
                     ),
                     messages: messages_dto,
+                    reload,
+                });
+            }
+            // Заявки: только по явному id и только с доступом (T-56-09-01). Недоступная и
+            // несуществующая беседа пропускаются одинаково. Сводка отдаётся всегда: закрытие
+            // заявки меняет `readOnly` без новых сообщений.
+            let mut asked: Vec<i64> = only.into_iter().flatten().collect();
+            asked.sort_unstable();
+            for id in asked {
+                let Some(access) = im_access::access_on(&tx, id, user_id)? else {
+                    continue;
+                };
+                match access.conv.kind {
+                    ConversationKind::Request => {}
+                    ConversationKind::Dialog
+                    | ConversationKind::Room
+                    | ConversationKind::Announcement
+                    | ConversationKind::Everyone => continue,
+                }
+                let w = member_window(access.member.visible_from_seq, None);
+                let (messages, reload) = live_messages_on(
+                    &repo,
+                    &tx,
+                    &access.conv,
+                    cursors.get(&id).copied(),
+                    &w,
+                    limit,
+                )?;
+                let refs: Vec<&ImMessageRow> = messages.iter().collect();
+                out.push(ImSyncConversationDto {
+                    conversation: conversation_dto_on(&tx, user_id, id)?,
+                    messages: build_dtos_on(&repo, &tx, user_id, &w, &refs)?,
                     reload,
                 });
             }
