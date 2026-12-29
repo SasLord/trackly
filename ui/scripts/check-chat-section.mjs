@@ -318,7 +318,7 @@ function selftest() {
     ],
     [
       'openDraft без awaitReconcile',
-      sessionMut('await awaitReconcile(RECONCILE_WAIT_MS);', '', 'await-rec'),
+      sessionMut('await awaitReconcile(RECONCILE_WAIT_MS, id);', '', 'await-rec'),
     ],
     [
       'startTracking без await openConversation',

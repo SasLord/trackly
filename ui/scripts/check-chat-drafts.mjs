@@ -1019,8 +1019,8 @@ const MUTANTS = [
   {
     name: 'старт стирает копии (простая перезагрузка)',
     file: DRF,
-    from: '  started += 1;\n  if (started === 1) {\n    offs = [',
-    to: '  started += 1;\n  releaseUser(-1);\n  if (started === 1) {\n    offs = [',
+    from: '  if (list) withList += 1;\n  if (started === 1) {\n    offs = [',
+    to: '  if (list) withList += 1;\n  releaseUser(-1);\n  if (started === 1) {\n    offs = [',
     expect: 'T5',
   },
   {

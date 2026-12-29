@@ -187,7 +187,7 @@ async function runCases(overrides) {
       'await openConversation(',
       'startTracking(',
       'loadForConversation(id)',
-      'await awaitReconcile(RECONCILE_WAIT_MS);',
+      'await awaitReconcile(RECONCILE_WAIT_MS, id);',
       'await openDraft(',
       'draftReady: true',
     ),
@@ -332,10 +332,10 @@ const MUTANTS = [
     name: 'черновик открыт раньше сверки',
     file: SESSION,
     edits: [
-      ['    await awaitReconcile(RECONCILE_WAIT_MS);\n', ''],
+      ['    await awaitReconcile(RECONCILE_WAIT_MS, id);\n', ''],
       [
         '    emit({ draftReady: true });',
-        '    await awaitReconcile(RECONCILE_WAIT_MS);\n    emit({ draftReady: true });',
+        '    await awaitReconcile(RECONCILE_WAIT_MS, id);\n    emit({ draftReady: true });',
       ],
     ],
     expect: 'L7',

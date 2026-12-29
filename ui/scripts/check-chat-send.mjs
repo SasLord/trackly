@@ -1611,7 +1611,7 @@ const MUTANTS = [
   {
     name: 'WR-05: «Удалить» не возвращает ответ',
     file: PND,
-    from: '  if (it.replyTarget !== null) restoreReply(it.conversationId, it.replyTarget);\n',
+    from: '    restoreReply(it.conversationId, it.replyTarget);\n',
     to: '',
     expect: 'S20',
   },
