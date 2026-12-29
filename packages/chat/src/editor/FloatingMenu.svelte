@@ -40,8 +40,9 @@
     const onFocus = (): void => {
       focused = true;
     };
+    // Не сразу: фокус теряет и поле, убираемое посреди перерисовки, состояние там менять нельзя.
     const onBlur = (): void => {
-      focused = false;
+      queueMicrotask(() => (focused = ed.isFocused));
     };
     ed.on('focus', onFocus);
     ed.on('blur', onBlur);

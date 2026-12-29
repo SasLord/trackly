@@ -543,9 +543,15 @@
         },
       },
       onUpdate: ({ editor: e }) => onDoc(e.getJSON()),
-      onTransaction: () => {
-        rev += 1;
-        publish();
+      onTransaction: ({ transaction }) => {
+        const apply = (): void => {
+          rev += 1;
+          publish();
+        };
+        // Поле, убираемое с экрана, теряет фокус посреди перерисовки: состояние там менять нельзя
+        // (state_unsafe_mutation).
+        if (transaction.getMeta('blur')) queueMicrotask(() => void (alive && apply()));
+        else apply();
       },
     });
     editor = ed;

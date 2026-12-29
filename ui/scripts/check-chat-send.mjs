@@ -35,7 +35,8 @@
 //        в onDoc до выхода, передаёт его в canSendDoc и показывает нейтральный текст; WR-06:
 //        Composer передаёт Editor onLimit и показывает limitText;
 //   [S21] поле ввода и чужие изменения (текст исходников): setEditable не шлёт onUpdate - иначе
-//        прежний текст уходит на сервер поверх черновика с другого ПК;
+//        прежний текст уходит на сервер поверх черновика с другого ПК; потеря фокуса меняет
+//        состояние не сразу: поле убирают посреди перерисовки (state_unsafe_mutation);
 //   [S18] WR-01: linkWordBefore (настоящий плагин, EditorState из схемы редактора) делает последнее
 //        слово ссылкой, а Editor зовёт его в ветке send ДО onSubmit (порядок, а не наличие);
 //   [S19] WR-03: buildSendWire снимает блоки attachment тела и картинки вне готовых чипов (уходят
@@ -925,6 +926,21 @@ async function runCases(overrides) {
       (edSrc.match(/setEditable\(/g) ?? []).length === 1,
     'setEditable шлёт onUpdate: старый текст поля затирает черновик с другого ПК',
   );
+  expect(
+    'S21',
+    /if \(transaction\.getMeta\('blur'\)\) queueMicrotask\(\(\) => void \(alive && apply\(\)\)\);/.test(
+      edSrc,
+    ),
+    'Editor меняет состояние прямо при потере фокуса',
+  );
+  for (const name of ['FloatingMenu', 'TableHandle'])
+    expect(
+      'S21',
+      /onBlur = \(\): void => \{\s*queueMicrotask\(\(\) => \(focused = ed\.isFocused\)\);\s*\};/.test(
+        code(`../../packages/chat/src/editor/${name}.svelte`),
+      ),
+      `${name} меняет состояние прямо при потере фокуса`,
+    );
   // IN-03: Composer живёт ровно одну беседу — ChatShell пересоздаёт его по ключу беседы, а
   // initialDoc/lastEmitted внутри читаются один раз (своего {#key} у Composer нет).
   const shellSrc = code('../../packages/chat/src/components/ChatShell.svelte');
@@ -1516,6 +1532,27 @@ const MUTANTS = [
     file: '../../packages/chat/src/editor/Editor.svelte',
     from: 'setEditable(!disabled, false)',
     to: 'setEditable(!disabled)',
+    expect: 'S21',
+  },
+  {
+    name: 'Editor меняет состояние прямо при потере фокуса',
+    file: '../../packages/chat/src/editor/Editor.svelte',
+    from: "if (transaction.getMeta('blur')) queueMicrotask(() => void (alive && apply()));\n        else apply();",
+    to: 'apply();',
+    expect: 'S21',
+  },
+  {
+    name: 'FloatingMenu меняет состояние прямо при потере фокуса',
+    file: '../../packages/chat/src/editor/FloatingMenu.svelte',
+    from: 'queueMicrotask(() => (focused = ed.isFocused));',
+    to: 'focused = false;',
+    expect: 'S21',
+  },
+  {
+    name: 'TableHandle меняет состояние прямо при потере фокуса',
+    file: '../../packages/chat/src/editor/TableHandle.svelte',
+    from: 'queueMicrotask(() => (focused = ed.isFocused));',
+    to: 'focused = false;',
     expect: 'S21',
   },
   {
