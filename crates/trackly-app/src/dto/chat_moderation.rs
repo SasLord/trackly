@@ -8,8 +8,9 @@ use specta::Type;
 
 use super::request_chat::RequestChatEventDto;
 
-/// 18 маршрутов модерации (после префикса `/api/`).
-pub const CHATMOD_ROUTES: [&str; 19] = [
+/// 20 маршрутов модерации (после префикса `/api/v1/`). Прокси Link пропускает все, кроме
+/// `chatmod_requests_list` (DSN-15).
+pub const CHATMOD_ROUTES: [&str; 20] = [
     "chatmod_mode_get",
     "chatmod_mode_set",
     "chatmod_log_list",
@@ -18,6 +19,7 @@ pub const CHATMOD_ROUTES: [&str; 19] = [
     "chatmod_message_purge",
     "chatmod_message_delete",
     "chatmod_conversations_list",
+    "chatmod_requests_list",
     "chatmod_conversation_open",
     "chatmod_history",
     "chatmod_message_info",

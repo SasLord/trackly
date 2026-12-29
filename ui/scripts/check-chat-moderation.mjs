@@ -18,7 +18,7 @@
 //        сторы чата и не зовут их операции; в адрес не кладётся id беседы;
 //   [M4] в обоих каталогах и Layout нет нативного <select, слова «Создатель», цветовых литералов;
 //        в InvestigationTab нет полей ввода (D-03: причина не спрашивается) и дословный заголовок
-//        подтверждения; все 19 имён CHATMOD_ROUTES есть в modApi.ts (паритет с Rust);
+//        подтверждения; все 20 имён CHATMOD_ROUTES есть в modApi.ts (паритет с Rust);
 //   [F1] (план 10) компоненты чужой ленты (MessageGroup, PinnedBar, ReplyQuote, MessageInfoModal,
 //        MembersPanel) принимают `foreign = false`; объявление скрипта, зовущее общий стор или
 //        getChatHost(), обязано упоминать `foreign`; объявление `foreign*` их не зовёт вовсе;
@@ -1290,7 +1290,7 @@ export function scan(files) {
   else if (rust !== undefined) {
     const block = /CHATMOD_ROUTES:[^=]*=\s*\[([\s\S]*?)\];/.exec(rust);
     const names = block ? [...block[1].matchAll(/"(chatmod_\w+)"/g)].map((m) => m[1]) : [];
-    if (names.length !== 19) v.push(`[M4] CHATMOD_ROUTES: найдено ${names.length} имён, нужно 19`);
+    if (names.length !== 20) v.push(`[M4] CHATMOD_ROUTES: найдено ${names.length} имён, нужно 20`);
     for (const n of names)
       if (!new RegExp(`apiCall<[^>]*(?:<[^>]*>)?[^>]*>\\(\\s*'${n}'`).test(api))
         v.push(`[M4] modApi: нет обёртки apiCall для ${n}`);

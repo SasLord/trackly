@@ -17,9 +17,10 @@ use crate::dto::chat_moderation::{
     ModConversationOpenRequestDto, ModConversationOpenResponseDto, ModConversationsListRequestDto,
     ModConversationsListResponseDto, ModHistoryRequestDto, ModHistoryResponseDto,
     ModLogListRequestDto, ModLogListResponseDto, ModMessageInfoResponseDto,
-    ModPeopleSearchRequestDto, ModPeopleSearchResponseDto, ModRevisionsResponseDto,
-    ModRoomArchiveRequestDto, ModRoomOpenToAllRequestDto, ModRoomUnarchiveRequestDto,
-    ModRoomsListRequestDto, ModRoomsListResponseDto, ModeSetRequestDto, ModeStateDto,
+    ModPeopleSearchRequestDto, ModPeopleSearchResponseDto, ModRequestsListRequestDto,
+    ModRequestsListResponseDto, ModRevisionsResponseDto, ModRoomArchiveRequestDto,
+    ModRoomOpenToAllRequestDto, ModRoomUnarchiveRequestDto, ModRoomsListRequestDto,
+    ModRoomsListResponseDto, ModeSetRequestDto, ModeStateDto,
 };
 use crate::services::im_moderation_service::ModKey;
 use crate::tauri_cmds::users::resolve_tauri_identity;
@@ -101,6 +102,16 @@ pub async fn build_chatmod_conversations_list(
 ) -> Result<ModConversationsListResponseDto, AppError> {
     authorize(caller, &Action::ModerateChat)?;
     ctx.chatmod.conversations_list(caller, key, req).await
+}
+
+pub async fn build_chatmod_requests_list(
+    ctx: &AppCtx,
+    caller: &Identity,
+    key: ModKey,
+    req: ModRequestsListRequestDto,
+) -> Result<ModRequestsListResponseDto, AppError> {
+    authorize(caller, &Action::ModerateChat)?;
+    ctx.chatmod.requests_list(caller, key, req).await
 }
 
 pub async fn build_chatmod_conversation_open(
@@ -332,6 +343,23 @@ pub async fn chatmod_conversations_list(
         limit: limit.map(i64::from),
     };
     build_chatmod_conversations_list(state.inner(), &caller, ModKey::Desktop, req).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn chatmod_requests_list(
+    state: tauri::State<'_, AppCtx>,
+    query: Option<String>,
+    offset: Option<i32>,
+    limit: Option<i32>,
+) -> Result<ModRequestsListResponseDto, AppError> {
+    let caller = resolve_tauri_identity(state.inner()).await?;
+    let req = ModRequestsListRequestDto {
+        query,
+        offset: offset.map(i64::from),
+        limit: limit.map(i64::from),
+    };
+    build_chatmod_requests_list(state.inner(), &caller, ModKey::Desktop, req).await
 }
 
 #[tauri::command]

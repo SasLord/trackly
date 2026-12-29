@@ -368,6 +368,7 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::tauri_cmds::chat_moderation::chatmod_deleted_list,
         crate::tauri_cmds::chat_moderation::chatmod_deleted_show,
         crate::tauri_cmds::chat_moderation::chatmod_conversations_list,
+        crate::tauri_cmds::chat_moderation::chatmod_requests_list,
         crate::tauri_cmds::chat_moderation::chatmod_conversation_open,
         crate::tauri_cmds::chat_moderation::chatmod_history,
         crate::tauri_cmds::chat_moderation::chatmod_message_info,

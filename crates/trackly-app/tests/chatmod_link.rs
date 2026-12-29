@@ -405,6 +405,7 @@ fn body_for(route: &str, conv: i64, user: i64) -> Value {
         | "chatmod_log_list"
         | "chatmod_deleted_list"
         | "chatmod_conversations_list"
+        | "chatmod_requests_list"
         | "chatmod_rooms_list" => json!({}),
         "chatmod_mode_set" => json!({ "enabled": true }),
         "chatmod_deleted_show"
@@ -448,6 +449,30 @@ async fn chatmod_link_manager_and_employee_get_403_on_every_route() {
         }
         assert_eq!(log_count(&f.w).await, 0, "отказы в журнал не пишутся");
     })
+}
+
+/// Маршруты Trackly, которых в Link нет: заявки там появятся не раньше Фазы 57 (DSN-15).
+const TRACKLY_ONLY: [&str; 1] = ["chatmod_requests_list"];
+
+/// Список прокси Link - все серверные маршруты, кроме `TRACKLY_ONLY`.
+#[test]
+fn chatmod_link_proxy_omits_only_the_trackly_routes() {
+    let proxy = include_str!("../../link-app/src/api_proxy.rs");
+    let list = proxy
+        .split_once("pub const CHATMOD_ALLOWED")
+        .and_then(|(_, rest)| rest.split_once("= &["))
+        .and_then(|(_, rest)| rest.split_once("];"))
+        .expect("в прокси нет CHATMOD_ALLOWED")
+        .0;
+    let mut allowed: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
+    let mut expected: Vec<&str> = CHATMOD_ROUTES
+        .into_iter()
+        .filter(|r| !TRACKLY_ONLY.contains(r))
+        .collect();
+    assert_eq!(expected.len(), CHATMOD_ROUTES.len() - TRACKLY_ONLY.len());
+    allowed.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(allowed, expected);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

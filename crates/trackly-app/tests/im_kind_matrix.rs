@@ -17,6 +17,7 @@ use trackly_app::context::AppCtx;
 use trackly_core::auth::Role;
 use trackly_core::domain::im::ConversationKind;
 use trackly_infra::error_conversions::map_rusqlite;
+use trackly_infra::repos::request_chat;
 
 mod chat_support;
 mod im_support;
@@ -62,6 +63,7 @@ enum Op {
     TransferAuthor,
     MembersList,
     ModConversationsList,
+    ModRequestsList,
     ModConversationOpen,
     ModHistory,
     ModMessageInfo,
@@ -121,6 +123,7 @@ const ROSTER_OPS: &[Op] = &[
 ];
 const MODERATION_OPS: &[Op] = &[
     Op::ModConversationsList,
+    Op::ModRequestsList,
     Op::ModConversationOpen,
     Op::ModHistory,
     Op::ModMessageInfo,
@@ -174,6 +177,7 @@ fn route(op: Op) -> &'static str {
         Op::TransferAuthor => "im_transfer_author",
         Op::MembersList => "im_members_list",
         Op::ModConversationsList => "chatmod_conversations_list",
+        Op::ModRequestsList => "chatmod_requests_list",
         Op::ModConversationOpen => "chatmod_conversation_open",
         Op::ModHistory => "chatmod_history",
         Op::ModMessageInfo => "chatmod_message_info",
@@ -308,6 +312,8 @@ fn everyone_cell(op: Op) -> Out {
         Op::ModConversationsList | Op::ModDeletedList | Op::ModPeopleSearch | Op::ModRoomsList => {
             Out::Present
         }
+        // D-22 ф.56: список заявок других бесед не показывает.
+        Op::ModRequestsList => Out::Absent,
     }
 }
 
@@ -361,7 +367,7 @@ fn dialog_cell(op: Op) -> Out {
         Op::ModConversationsList | Op::ModDeletedList | Op::ModPeopleSearch => Out::Present,
         // Возврат есть только у комнаты «для всех»: остальным 404.
         Op::Return => Out::NotFound,
-        Op::ModRoomsList => Out::Absent,
+        Op::ModRoomsList | Op::ModRequestsList => Out::Absent,
         Op::ModAuthorAssign | Op::ModRoomArchive | Op::ModRoomUnarchive => Out::Validation,
         Op::OpenToAll | Op::ModRoomOpenToAll => Out::Validation,
     }
@@ -413,6 +419,8 @@ fn room_cell(op: Op) -> Out {
         Op::ModConversationsList | Op::ModDeletedList | Op::ModPeopleSearch | Op::ModRoomsList => {
             Out::Present
         }
+        // D-22 ф.56: список заявок других бесед не показывает.
+        Op::ModRequestsList => Out::Absent,
     }
 }
 
@@ -468,8 +476,8 @@ fn request_cell(op: Op, caller: Caller) -> Out {
         Op::ModAuthorAssign | Op::ModRoomArchive | Op::ModRoomUnarchive | Op::ModRoomOpenToAll => {
             Out::NotFound
         }
-        // D-25: удалённые сообщения заявок - в общем списке.
-        Op::ModDeletedList => Out::Present,
+        // D-25: удалённые сообщения заявок - в общем списке; D-22: свой список заявок.
+        Op::ModDeletedList | Op::ModRequestsList => Out::Present,
         // D-22: в списке «Беседы» заявок нет, у них свой. Поиск людей: собеседник ячейки
         // доступа к заявке не имеет.
         Op::ModConversationsList | Op::ModPeopleSearch | Op::ModRoomsList => Out::Absent,
@@ -525,6 +533,7 @@ fn announcement_cell(op: Op) -> Out {
         | Op::Sync
         | Op::Search
         | Op::ModConversationsList
+        | Op::ModRequestsList
         | Op::ModDeletedList
         | Op::ModPeopleSearch
         | Op::ModRoomsList => Out::Absent,
@@ -565,6 +574,7 @@ fn outsider_cell(op: Op) -> Out {
         | Op::OpenToAll => Out::NotFound,
         Op::DraftList | Op::ReactionsUnread | Op::List | Op::Sync | Op::Search => Out::Absent,
         Op::ModConversationsList
+        | Op::ModRequestsList
         | Op::ModConversationOpen
         | Op::ModHistory
         | Op::ModMessageInfo
@@ -706,6 +716,12 @@ struct Shared {
 
 async fn shared() -> Shared {
     let (ctx, dir) = build_ctx().await;
+    // Рабочее состояние: переписка заявок перенесена. Без признака список заявок пуст.
+    let now = ctx.clock.unix_seconds();
+    ctx.writer
+        .execute(move |conn| request_chat::set_migrated_flag_on(conn, now))
+        .await
+        .expect("признак переноса");
     let participant = seed_user(&ctx, "km_part", "Орлов О.О.", "employee").await;
     let manager = seed_user(&ctx, "km_manager", "Петров П.П.", "manager").await;
     let admin = seed_user(&ctx, "km_admin", "Иванов И.И.", "admin").await;
@@ -822,7 +838,7 @@ fn classify(op: Op, conv: i64, peer: i64, st: StatusCode, body: &Value) -> Out {
         Op::List => listed(has_id(&body["conversations"], "/id", conv)),
         Op::Sync => listed(has_id(&body["conversations"], "/conversation/id", conv)),
         Op::ModConversationsList => listed(has_id(&body["rows"], "/id", conv)),
-        Op::ModDeletedList | Op::ModRoomsList => {
+        Op::ModDeletedList | Op::ModRoomsList | Op::ModRequestsList => {
             listed(has_id(&body["rows"], "/conversationId", conv))
         }
         Op::ModPeopleSearch => {
@@ -1087,7 +1103,7 @@ async fn cell(
         Op::MemberRemove | Op::TransferAuthor => {
             json!({ "conversationId": conv, "userId": target })
         }
-        Op::ModConversationsList => json!({ "limit": 200 }),
+        Op::ModConversationsList | Op::ModRequestsList => json!({ "limit": 200 }),
         Op::ModDeletedList => json!({ "limit": 200 }),
         Op::ModRoomsList => json!({ "limit": 200 }),
         Op::ModPeopleSearch => json!({ "conversationId": conv, "query": peer_name }),

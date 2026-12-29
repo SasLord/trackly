@@ -15,9 +15,10 @@ use crate::dto::chat_moderation::{
     ModConversationOpenRequestDto, ModConversationOpenResponseDto, ModConversationsListRequestDto,
     ModConversationsListResponseDto, ModHistoryRequestDto, ModHistoryResponseDto,
     ModLogListRequestDto, ModLogListResponseDto, ModMessageInfoResponseDto,
-    ModPeopleSearchRequestDto, ModPeopleSearchResponseDto, ModRevisionsResponseDto,
-    ModRoomArchiveRequestDto, ModRoomOpenToAllRequestDto, ModRoomUnarchiveRequestDto,
-    ModRoomsListRequestDto, ModRoomsListResponseDto, ModeSetRequestDto, ModeStateDto,
+    ModPeopleSearchRequestDto, ModPeopleSearchResponseDto, ModRequestsListRequestDto,
+    ModRequestsListResponseDto, ModRevisionsResponseDto, ModRoomArchiveRequestDto,
+    ModRoomOpenToAllRequestDto, ModRoomUnarchiveRequestDto, ModRoomsListRequestDto,
+    ModRoomsListResponseDto, ModeSetRequestDto, ModeStateDto,
 };
 use crate::error_axum::AppErrorResponse;
 use crate::http::auth::{mod_key, session_identity};
@@ -113,6 +114,18 @@ pub async fn handler_conversations_list(
     let key = mod_key(&session).await?;
     Ok(Json(
         chatmod_cmds::build_chatmod_conversations_list(&ctx, &who, key, p).await?,
+    ))
+}
+
+pub async fn handler_requests_list(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<ModRequestsListRequestDto>,
+) -> Result<Json<ModRequestsListResponseDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    let key = mod_key(&session).await?;
+    Ok(Json(
+        chatmod_cmds::build_chatmod_requests_list(&ctx, &who, key, p).await?,
     ))
 }
 
@@ -257,6 +270,7 @@ pub fn router() -> Router<AppCtx> {
             "/api/v1/chatmod_conversations_list",
             post(handler_conversations_list),
         )
+        .route("/api/v1/chatmod_requests_list", post(handler_requests_list))
         .route(
             "/api/v1/chatmod_conversation_open",
             post(handler_conversation_open),

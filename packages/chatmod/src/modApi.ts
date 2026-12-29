@@ -108,6 +108,31 @@ export interface ModConversationsListResponse {
   total: number;
 }
 
+export interface ModRequestsListRequest {
+  /** Начало номера заявки или ФИО участвующего. */
+  query?: string;
+  offset?: number;
+  limit?: number;
+}
+
+export interface ModRequestRowDto {
+  conversationId: number;
+  requestId: number;
+  requestType: string;
+  requestDeleted: boolean;
+  /** Первые трое участвующих, автор заявки первым. */
+  participantNames: string[];
+  participantTotal: number;
+  lastMessageAtUtc: number | null;
+}
+
+export interface ModRequestsListResponse {
+  /** `false` - старая переписка ещё не перенесена, `rows` пуст. */
+  migrated: boolean;
+  rows: ModRequestRowDto[];
+  total: number;
+}
+
 export interface ModParticipantDto {
   userId: number;
   name: string;
@@ -234,6 +259,9 @@ export const modApi = {
     apiCall<ModActionResponse>('chatmod_message_delete', { ...ref }),
   conversationsList: (req: ModConversationsListRequest = {}) =>
     apiCall<ModConversationsListResponse>('chatmod_conversations_list', { ...req }),
+  /** Только в Trackly: прокси Link этот маршрут не пропускает (DSN-15). */
+  requestsList: (req: ModRequestsListRequest = {}) =>
+    apiCall<ModRequestsListResponse>('chatmod_requests_list', { ...req }),
   conversationOpen: (conversationId: number) =>
     apiCall<ModConversationOpenResponse>('chatmod_conversation_open', { conversationId }),
   history: (req: ModHistoryRequest) => apiCall<ModHistoryResponse>('chatmod_history', { ...req }),

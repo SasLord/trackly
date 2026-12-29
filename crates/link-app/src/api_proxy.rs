@@ -25,7 +25,8 @@ pub const ADMIN_ATTACHMENTS: &[&str] = &[
     "attachments_purge",
 ];
 
-/// Маршруты модерации чата, открытые для Link (D-25).
+/// Маршруты модерации чата, открытые для Link (D-25). Список заявок сюда не входит:
+/// расследование заявок есть только в Trackly (DSN-15).
 pub const CHATMOD_ALLOWED: &[&str] = &[
     "chatmod_mode_get",
     "chatmod_mode_set",
@@ -268,7 +269,11 @@ mod tests {
         body.split('"').skip(1).step_by(2).collect()
     }
 
-    /// Набор прокси совпадает с серверным поимённо (множествами, не числом).
+    /// Серверные маршруты, закрытые для Link намеренно: заявок в Link нет (DSN-15).
+    const TRACKLY_ONLY: [&str; 1] = ["chatmod_requests_list"];
+
+    /// Набор прокси совпадает с серверным поимённо (множествами, не числом), кроме
+    /// явных исключений `TRACKLY_ONLY`.
     #[test]
     fn chatmod_allowed_matches_server_routes() {
         let server = server_chatmod_routes();
@@ -277,14 +282,25 @@ mod tests {
         let ours: BTreeSet<&str> = CHATMOD_ALLOWED.iter().copied().collect();
         assert_eq!(server_set.len(), server.len(), "дубли на сервере");
         assert_eq!(ours.len(), CHATMOD_ALLOWED.len(), "дубли в прокси");
-        assert_eq!(ours, server_set);
+        let closed = BTreeSet::from(TRACKLY_ONLY);
+        assert!(closed.is_subset(&server_set), "исключения нет на сервере");
+        assert!(closed.is_disjoint(&ours), "исключение открыто в прокси");
+        let expected: BTreeSet<&str> = server_set.difference(&closed).copied().collect();
+        assert_eq!(ours, expected);
     }
 
     #[test]
-    fn api_name_allows_every_server_chatmod_route() {
+    fn api_name_rejects_trackly_only_routes() {
+        for n in TRACKLY_ONLY {
+            assert!(!api_name_allowed(n), "{n} не должен проходить прокси");
+        }
+    }
+
+    #[test]
+    fn api_name_allows_every_other_server_chatmod_route() {
         let server = server_chatmod_routes();
         assert!(!server.is_empty());
-        for n in server {
+        for n in server.into_iter().filter(|n| !TRACKLY_ONLY.contains(n)) {
             assert!(api_name_allowed(n), "{n} должен проходить прокси");
         }
     }
@@ -314,7 +330,7 @@ mod tests {
             .skip(1)
             .filter_map(|s| s.split('"').next())
             .collect();
-        assert_eq!(server.len(), 6, "{server:?}");
+        assert_eq!(server.len(), 7, "{server:?}");
         assert!(server.contains(&"request_chat_open"));
         for n in server
             .into_iter()
