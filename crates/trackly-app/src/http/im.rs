@@ -2,7 +2,9 @@
 //! (люди, диалоги, комнаты, состав, передача роли Автора, закрепление, список).
 //! Хендлеры тонкие: авторизация (по членству в беседе и роли в ней, а не по роли
 //! пользователя) и вся логика живут в `ImService`/`im_ops`; здесь только
-//! `session_identity` и делегирование. Tauri-близнецов нет — в десктопе чат скрыт.
+//! `session_identity` и делегирование. Операции, нужные чату заявки в десктопе (Phase 56),
+//! идут через общие `build_im_*` из `tauri_cmds/im.rs`; остальные зовут `ImService` сами:
+//! раздел «Чат» в десктопе скрыт.
 
 use axum::extract::State;
 use axum::routing::post;
@@ -27,6 +29,7 @@ use crate::dto::im::{
 };
 use crate::error_axum::AppErrorResponse;
 use crate::http::auth::session_identity;
+use crate::tauri_cmds::im as cmds;
 
 pub async fn handler_send(
     State(ctx): State<AppCtx>,
@@ -34,7 +37,7 @@ pub async fn handler_send(
     Json(p): Json<ImSendRequestDto>,
 ) -> Result<Json<ImSendOutcomeDto>, AppErrorResponse> {
     let who = session_identity(&session).await?;
-    Ok(Json(ctx.im.send_request(&who, &p).await?))
+    Ok(Json(cmds::build_im_send(&ctx, &who, p).await?))
 }
 
 pub async fn handler_sync(
@@ -43,7 +46,7 @@ pub async fn handler_sync(
     Json(p): Json<ImSyncRequestDto>,
 ) -> Result<Json<ImSyncResponseDto>, AppErrorResponse> {
     let who = session_identity(&session).await?;
-    Ok(Json(ctx.im.sync(&who, &p).await?))
+    Ok(Json(cmds::build_im_sync(&ctx, &who, p).await?))
 }
 
 pub async fn handler_history(
@@ -52,7 +55,7 @@ pub async fn handler_history(
     Json(p): Json<ImHistoryRequestDto>,
 ) -> Result<Json<ImHistoryResponseDto>, AppErrorResponse> {
     let who = session_identity(&session).await?;
-    Ok(Json(ctx.im.history(&who, &p).await?))
+    Ok(Json(cmds::build_im_history(&ctx, &who, p).await?))
 }
 
 pub async fn handler_people_search(
@@ -189,7 +192,7 @@ pub async fn handler_edit(
     Json(p): Json<ImEditRequestDto>,
 ) -> Result<Json<ImMessageDto>, AppErrorResponse> {
     let who = session_identity(&session).await?;
-    Ok(Json(ctx.im.edit(&who, &p).await?))
+    Ok(Json(cmds::build_im_edit(&ctx, &who, p).await?))
 }
 
 pub async fn handler_delete(
@@ -198,7 +201,7 @@ pub async fn handler_delete(
     Json(p): Json<ImDeleteRequestDto>,
 ) -> Result<Json<ImMessageDto>, AppErrorResponse> {
     let who = session_identity(&session).await?;
-    Ok(Json(ctx.im.delete(&who, &p).await?))
+    Ok(Json(cmds::build_im_delete(&ctx, &who, p).await?))
 }
 
 pub async fn handler_react(
@@ -207,7 +210,7 @@ pub async fn handler_react(
     Json(p): Json<ImReactRequestDto>,
 ) -> Result<Json<ImMessageDto>, AppErrorResponse> {
     let who = session_identity(&session).await?;
-    Ok(Json(ctx.im.react(&who, &p).await?))
+    Ok(Json(cmds::build_im_react(&ctx, &who, p).await?))
 }
 
 pub async fn handler_reactions_unread(
@@ -216,7 +219,7 @@ pub async fn handler_reactions_unread(
     Json(p): Json<ImReactionsUnreadRequestDto>,
 ) -> Result<Json<ImReactionsUnreadResponseDto>, AppErrorResponse> {
     let who = session_identity(&session).await?;
-    Ok(Json(ctx.im.reactions_unread(&who, &p).await?))
+    Ok(Json(cmds::build_im_reactions_unread(&ctx, &who, p).await?))
 }
 
 pub async fn handler_reactions_seen(
@@ -225,7 +228,7 @@ pub async fn handler_reactions_seen(
     Json(p): Json<ImReactionsSeenRequestDto>,
 ) -> Result<Json<serde_json::Value>, AppErrorResponse> {
     let who = session_identity(&session).await?;
-    ctx.im.reactions_seen(&who, &p).await?;
+    cmds::build_im_reactions_seen(&ctx, &who, p).await?;
     Ok(Json(serde_json::json!({})))
 }
 
@@ -235,7 +238,7 @@ pub async fn handler_mentions_seen(
     Json(p): Json<ImMentionsSeenRequestDto>,
 ) -> Result<Json<serde_json::Value>, AppErrorResponse> {
     let who = session_identity(&session).await?;
-    ctx.im.mentions_seen(&who, &p).await?;
+    cmds::build_im_mentions_seen(&ctx, &who, p).await?;
     Ok(Json(serde_json::json!({})))
 }
 
@@ -245,7 +248,7 @@ pub async fn handler_mention_notices(
     Json(p): Json<ImMentionNoticesRequestDto>,
 ) -> Result<Json<ImMentionNoticesResponseDto>, AppErrorResponse> {
     let who = session_identity(&session).await?;
-    Ok(Json(ctx.im.mention_notices(&who, &p).await?))
+    Ok(Json(cmds::build_im_mention_notices(&ctx, &who, p).await?))
 }
 
 pub async fn handler_mention_notice_hide(
@@ -254,7 +257,7 @@ pub async fn handler_mention_notice_hide(
     Json(p): Json<ImMentionNoticeHideRequestDto>,
 ) -> Result<Json<serde_json::Value>, AppErrorResponse> {
     let who = session_identity(&session).await?;
-    ctx.im.mention_notice_hide(&who, &p).await?;
+    cmds::build_im_mention_notice_hide(&ctx, &who, p).await?;
     Ok(Json(serde_json::json!({})))
 }
 
@@ -264,7 +267,7 @@ pub async fn handler_message_pin(
     Json(p): Json<ImMessagePinRequestDto>,
 ) -> Result<Json<Option<ImPinnedMessageDto>>, AppErrorResponse> {
     let who = session_identity(&session).await?;
-    Ok(Json(ctx.im.message_pin(&who, &p).await?))
+    Ok(Json(cmds::build_im_message_pin(&ctx, &who, p).await?))
 }
 
 pub async fn handler_forward(
@@ -282,7 +285,7 @@ pub async fn handler_message_info(
     Json(p): Json<ImMessageInfoRequestDto>,
 ) -> Result<Json<ImMessageInfoDto>, AppErrorResponse> {
     let who = session_identity(&session).await?;
-    Ok(Json(ctx.im.message_info(&who, &p).await?))
+    Ok(Json(cmds::build_im_message_info(&ctx, &who, p).await?))
 }
 
 pub async fn handler_search(
@@ -300,11 +303,7 @@ pub async fn handler_mark_read(
     Json(p): Json<ImMarkReadRequestDto>,
 ) -> Result<Json<ImConversationDto>, AppErrorResponse> {
     let who = session_identity(&session).await?;
-    Ok(Json(
-        ctx.im
-            .mark_read(&who, p.conversation_id, p.up_to_seq)
-            .await?,
-    ))
+    Ok(Json(cmds::build_im_mark_read(&ctx, &who, p).await?))
 }
 
 pub async fn handler_list(
@@ -321,7 +320,7 @@ pub async fn handler_draft_put(
     Json(p): Json<ImDraftPutRequestDto>,
 ) -> Result<Json<ImDraftPutResponseDto>, AppErrorResponse> {
     let who = session_identity(&session).await?;
-    Ok(Json(ctx.im.draft_put(&who, &p).await?))
+    Ok(Json(cmds::build_im_draft_put(&ctx, &who, p).await?))
 }
 
 pub async fn handler_draft_list(
@@ -337,7 +336,7 @@ pub async fn handler_link_prefs_get(
     session: Session,
 ) -> Result<Json<LinkPrefsDto>, AppErrorResponse> {
     let who = session_identity(&session).await?;
-    Ok(Json(ctx.im.link_prefs_get(&who).await?))
+    Ok(Json(cmds::build_link_prefs_get(&ctx, &who).await?))
 }
 
 pub async fn handler_link_prefs_set(
@@ -354,7 +353,7 @@ pub async fn handler_presence_snapshot(
     session: Session,
 ) -> Result<Json<ImPresenceSnapshotDto>, AppErrorResponse> {
     let who = session_identity(&session).await?;
-    Ok(Json(ctx.im.presence_snapshot(&who).await?))
+    Ok(Json(cmds::build_im_presence_snapshot(&ctx, &who).await?))
 }
 
 pub async fn handler_typing(
@@ -363,7 +362,7 @@ pub async fn handler_typing(
     Json(p): Json<ImTypingRequestDto>,
 ) -> Result<Json<serde_json::Value>, AppErrorResponse> {
     let who = session_identity(&session).await?;
-    ctx.im.typing(&who, p).await?;
+    cmds::build_im_typing(&ctx, &who, p).await?;
     Ok(Json(serde_json::json!({})))
 }
 
@@ -372,7 +371,7 @@ pub async fn handler_im_emoji_recent_list(
     session: Session,
 ) -> Result<Json<ImEmojiRecentDto>, AppErrorResponse> {
     let who = session_identity(&session).await?;
-    Ok(Json(ctx.im.emoji_recent_list(&who).await?))
+    Ok(Json(cmds::build_im_emoji_recent_list(&ctx, &who).await?))
 }
 
 pub async fn handler_im_emoji_use(
@@ -381,7 +380,7 @@ pub async fn handler_im_emoji_use(
     Json(p): Json<ImEmojiUseRequestDto>,
 ) -> Result<Json<ImEmojiRecentDto>, AppErrorResponse> {
     let who = session_identity(&session).await?;
-    Ok(Json(ctx.im.emoji_use(&who, &p).await?))
+    Ok(Json(cmds::build_im_emoji_use(&ctx, &who, p).await?))
 }
 
 pub async fn handler_hide(
@@ -400,7 +399,7 @@ pub async fn handler_mute(
     Json(p): Json<ImMuteRequestDto>,
 ) -> Result<Json<serde_json::Value>, AppErrorResponse> {
     let who = session_identity(&session).await?;
-    ctx.im.mute(&who, p.conversation_id, p.muted).await?;
+    cmds::build_im_mute(&ctx, &who, p).await?;
     Ok(Json(serde_json::json!({})))
 }
 
