@@ -1087,3 +1087,47 @@ fn deleted_list_and_log_search_know_requests() {
     assert_eq!(refs.len(), 2);
     assert_eq!((refs[&conv], refs[&other]), ((12, true), (21, false)));
 }
+
+#[test]
+fn mod_request_places_are_device_place_and_open_visit() {
+    let (conn, _d) = seed();
+    let (request_id, conv) = open_request_conv(&conn);
+    conn.execute_batch(&format!(
+        "INSERT INTO places (id, parent_id, kind, name, is_storage, created_at_utc, updated_at_utc)
+           VALUES (901, NULL, 'building', 'Склад А', 1, {NOW}, {NOW}),
+                  (902, NULL, 'building', 'Сервис Б', 0, {NOW}, {NOW}),
+                  (903, NULL, 'building', 'Сервис В', 0, {NOW}, {NOW});
+         INSERT INTO devices (id, type_id, name, inventory_number, status_id, place_id,
+                              created_at_utc, updated_at_utc)
+           VALUES (901, 1, 'Принтер', 'ИНВ-000901', 2, 901, {NOW}, {NOW});
+         UPDATE requests SET printer_device_id = 901 WHERE id = {request_id};
+         INSERT INTO repair_visits (request_id, device_id, seq, service_place_id, sent_at_utc,
+                returned_at_utc, giver_name, receiver_name, fault_description, act_number,
+                created_at_utc, updated_at_utc)
+           VALUES ({request_id}, 901, 1, 902, {NOW}, {NOW}, 'Иванов И.И.', 'Петров П.П.',
+                   'не печатает', 'РЕМ-000001', {NOW}, {NOW});"
+    ))
+    .unwrap();
+    let places = || {
+        let r = mod_request_on(&conn, conv).unwrap().unwrap();
+        (r.place_path, r.service_place_path)
+    };
+    let store = Some("Склад А".to_string());
+    assert_eq!(places(), (store.clone(), None), "заход закрыт");
+    conn.execute_batch(&format!(
+        "INSERT INTO repair_visits (request_id, device_id, seq, service_place_id, sent_at_utc,
+                giver_name, receiver_name, fault_description, act_number, created_at_utc,
+                updated_at_utc)
+           VALUES ({request_id}, 901, 2, 903, {NOW}, 'Иванов И.И.', 'Петров П.П.',
+                   'не печатает', 'РЕМ-000002', {NOW}, {NOW});"
+    ))
+    .unwrap();
+    assert_eq!(places(), (store, Some("Сервис В".to_string())));
+    // Место показывает только ремонт.
+    exec(
+        &conn,
+        "UPDATE requests SET request_type = 'cartridge_replace' WHERE id = ?1",
+        request_id,
+    );
+    assert_eq!(places().0, None);
+}
