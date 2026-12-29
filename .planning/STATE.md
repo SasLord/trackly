@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-29T09:16:00.000Z"
-last_activity: 2026-12-29 -- готов план 56-25
+last_updated: "2026-12-29T09:28:39.000Z"
+last_activity: 2026-12-29 -- готов план 56-16
 progress:
   total_phases: 15
   completed_phases: 7
   total_plans: 129
-  completed_plans: 113
+  completed_plans: 114
   percent: 47
 ---
 
@@ -25,10 +25,15 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 56 (чат заявок на модели чата) — EXECUTING
-Plan: 24 of 40
+Plan: 25 of 40
 Status: Executing Phase 56
-Last activity: 2026-12-29 -- готов план 56-25
+Last activity: 2026-12-29 -- готов план 56-16
 Progress: [█████░░░░░] 47% (веха v1.6: 7 из 15 фаз)
+
+### 56-16 decisions (2026-12-29)
+
+- Готовы 25 планов из 40 (01-16, 19-25, 38, 40). `request_chat_search {query, beforeId, limit}` ищет по доступным заявкам; `im_search` заявок не возвращает.
+- Типов поиска нет в `bindings.ts`: план 32 описывает их в клиенте сам. Запрос из одного знака - пустой ответ, `hasMore` бывает и при пустой странице.
 
 ### 56-25 decisions (2026-12-29)
 
