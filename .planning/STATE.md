@@ -4,12 +4,12 @@ milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
 last_updated: "2026-12-29T18:10:00.000Z"
-last_activity: 2026-12-30 -- готов план 56-35
+last_activity: 2026-12-30 -- готов план 56-36
 progress:
   total_phases: 15
   completed_phases: 7
   total_plans: 129
-  completed_plans: 127
+  completed_plans: 128
   percent: 47
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 56 (чат заявок на модели чата) — EXECUTING
-Plan: 38 of 40
+Plan: 39 of 40
 Status: Executing Phase 56
-Last activity: 2026-12-30 -- готов план 56-35
+Last activity: 2026-12-30 -- готов план 56-36
 Progress: [█████░░░░░] 47% (веха v1.6: 7 из 15 фаз)
+
+### 56-36 decisions (2026-12-30)
+
+- Готовы 39 планов из 40, остался 37 (сборки Windows и живая проверка). Полный прогон на `9cd7a147` зелёный: 5106 тестов, 292 шага lint под Node 24 и Node 20, код не менялся.
+- Карта `56-VALIDATION.md` заполнена, ручные строки ждут плана 37. RCH-* остаются Pending.
+- Linux, Windows и `procmon` локально не проверены, их покажет CI после push.
 
 ### 56-35 decisions (2026-12-30)
 
