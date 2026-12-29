@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-29T06:54:09.000Z"
-last_activity: 2026-12-29 -- готов план 56-12
+last_updated: "2026-12-29T07:22:09.000Z"
+last_activity: 2026-12-29 -- готов план 56-22
 progress:
   total_phases: 15
   completed_phases: 7
   total_plans: 129
-  completed_plans: 106
+  completed_plans: 107
   percent: 47
 ---
 
@@ -25,14 +25,20 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 56 (чат заявок на модели чата) — EXECUTING
-Plan: 17 of 40
+Plan: 18 of 40
 Status: Executing Phase 56
-Last activity: 2026-12-29 -- готов план 56-12
+Last activity: 2026-12-29 -- готов план 56-22
 Progress: [█████░░░░░] 47% (веха v1.6: 7 из 15 фаз)
+
+### 56-22 decisions (2026-12-29)
+
+- Готовы 18 планов из 40 (01-12, 19-22, 38, 40). Порядок открытия ветки: `setOpenContext` -> `setThreadEvents` -> `openConversation` -> `startTracking(id, seq, { onreadevents })`; `onreadevents` помнит номер своей заявки: последний вызов приходит при уходе из неё.
+- `jumpToEvent(key)` - в сторе `threadEvents.svelte.ts`, `false` - повод для тоста. Тексты пустой ленты, загрузки и ошибки заявки задаёт план 25.
+- Просмотр реакций и упоминаний в заявке `im_list` больше не зовёт; сводку обновляет план 26 по кадру.
 
 ### 56-12 decisions (2026-12-29)
 
-- Готовы 17 планов из 40 (01-12, 19-21, 38, 40). В десктопе есть 21 команда: 20 `im_*` и `link_prefs_get`. `im_list`, `im_draft_list`, `im_forward`, `im_search` и комнат там нет. Но `reactionSeen` и `mentionSeen` после просмотра в заявке зовут `scheduleRefresh` -> `im_list`: в десктопе это ошибка (перехвачена, ставит `chatConversations.error`). Для заявок убрать до подключения `Thread`.
+- Готовы 17 планов из 40 (01-12, 19-21, 38, 40). В десктопе есть 21 команда: 20 `im_*` и `link_prefs_get`. `im_list`, `im_draft_list`, `im_forward`, `im_search` и комнат там нет.
 - `tauri_flat_args_gate` проверяет три файла и понимает маршруты из `link_proto::PATH_*`. Новую команду добавлять в `specta_export.rs` и, если она пишет, в `tx_atomicity_gate`.
 
 ### 56-40 decisions (2026-12-29)
