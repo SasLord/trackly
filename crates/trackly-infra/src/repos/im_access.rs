@@ -155,7 +155,7 @@ fn everyone_recipients_on(conn: &Connection, conversation_id: i64) -> Result<Vec
 }
 
 /// Роль действующей учётной записи из БД, а не из сессии (D-02).
-fn active_role_on(conn: &Connection, user_id: i64) -> Result<Option<Role>, AppError> {
+pub fn active_role_on(conn: &Connection, user_id: i64) -> Result<Option<Role>, AppError> {
     let role: Option<String> = conn
         .query_row(
             "SELECT role FROM users WHERE id = ?1 AND is_active = 1 \

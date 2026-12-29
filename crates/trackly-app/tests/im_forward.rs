@@ -12,7 +12,9 @@ use trackly_core::domain::attachments::ParentKind;
 use trackly_infra::error_conversions::map_rusqlite;
 
 mod attachments_support;
+mod chat_support;
 mod im_support;
+mod request_chat_support;
 use im_support::http::post;
 use im_support::{build_ctx, cookie, create_conversation, drain, ident, seed_room, seed_user};
 
@@ -693,5 +695,107 @@ async fn im_forward_replay_requires_copy_of_the_same_source() {
         assert_eq!(first(&r)["replay"], json!(true), "{r}");
         assert_eq!(first(&r)["message"]["id"], json!(copy_a), "{r}");
         assert_eq!(text_count(&w.ctx, w.dst).await, 2);
+    })
+}
+
+// ---- Фаза 56: беседа заявки (D-15) ----
+
+/// Комната постороннего к заявке человека и пересылающего `who`.
+async fn room_with_outsider(rw: &request_chat_support::World, who: i64) -> i64 {
+    seed_room(&rw.ctx, who, "Целевая", &[rw.outsider.id]).await
+}
+
+async fn forward_in(
+    ctx: &AppCtx,
+    ck: &str,
+    src: i64,
+    mid: i64,
+    target: i64,
+    cid: &str,
+) -> (StatusCode, Value) {
+    post(
+        ctx,
+        "im_forward",
+        ck,
+        json!({
+            "sourceConversationId": src,
+            "messageId": mid,
+            "targets": [{ "conversationId": target, "clientMsgId": cid }],
+        }),
+    )
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn from_request_ok() {
+    timed!(async {
+        let rw = request_chat_support::world().await;
+        let mid =
+            request_chat_support::sent(&rw.ctx, &rw.author.ck, rw.conv, "rf-0001", "из заявки")
+                .await;
+        let source_before = text_count(&rw.ctx, rw.conv).await;
+        let mut n = 0;
+        // Открытая, затем закрытая: пересылка требует права читать, а не писать.
+        for status in ["open", "completed"] {
+            request_chat_support::set_status(&rw.ctx, rw.request, status).await;
+            for who in [&rw.participant, &rw.manager, &rw.admin, &rw.author] {
+                n += 1;
+                let room = room_with_outsider(&rw, who.id).await;
+                let cid = format!("rf-c{n:03}");
+                let (st, r) = forward_in(&rw.ctx, &who.ck, rw.conv, mid, room, &cid).await;
+                assert_eq!(st, StatusCode::OK, "{status}/{}: {r}", who.name);
+                let f = first(&r);
+                assert_eq!(f["ok"], json!(true), "{status}/{}: {r}", who.name);
+                assert_eq!(f["message"]["bodyText"], json!("из заявки"));
+                assert_eq!(f["message"]["authorUserId"], json!(who.id));
+                assert_eq!(
+                    f["message"]["forwardedFrom"]["authorUserId"],
+                    json!(rw.author.id)
+                );
+                assert_eq!(text_count(&rw.ctx, room).await, 1);
+            }
+        }
+        assert_eq!(text_count(&rw.ctx, rw.conv).await, source_before);
+        // Постороннему источник неотличим от отсутствующего.
+        let own = room_with_outsider(&rw, rw.author.id).await;
+        let (st, r) = forward_in(&rw.ctx, &rw.outsider.ck, rw.conv, mid, own, "rf-o001").await;
+        assert_eq!(st, StatusCode::NOT_FOUND, "{r}");
+        assert_eq!(text_count(&rw.ctx, own).await, 0);
+        rw.ctx.shutdown.cancel();
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn to_request_rejected() {
+    timed!(async {
+        let rw = request_chat_support::world().await;
+        let second = chat_support::seed_request(&rw.ctx, rw.author.id, "free_form", "open").await;
+        let second = request_chat_support::request_conv(&rw.ctx, second).await;
+        let mid =
+            request_chat_support::sent(&rw.ctx, &rw.author.ck, rw.conv, "rt-0001", "в заявке")
+                .await;
+        let before = text_count(&rw.ctx, rw.conv).await;
+        for (n, who) in [&rw.author, &rw.manager, &rw.admin].into_iter().enumerate() {
+            let room = room_with_outsider(&rw, who.id).await;
+            let from_room =
+                request_chat_support::sent(&rw.ctx, &who.ck, room, &format!("rt-r{n:03}"), "чат")
+                    .await;
+            // Из комнаты в заявку и из одной заявки в другую.
+            for (src, m, target) in [(room, from_room, rw.conv), (rw.conv, mid, second)] {
+                let cid = format!("rt-c{n}{src}");
+                let (st, r) = forward_in(&rw.ctx, &who.ck, src, m, target, &cid).await;
+                assert_eq!(st, StatusCode::OK, "{r}");
+                assert_eq!(first(&r)["ok"], json!(false), "{}: {r}", who.name);
+                assert_eq!(
+                    first(&r)["error"],
+                    json!("В эту беседу нельзя писать"),
+                    "{}: {r}",
+                    who.name
+                );
+            }
+        }
+        assert_eq!(text_count(&rw.ctx, rw.conv).await, before);
+        assert_eq!(text_count(&rw.ctx, second).await, 0);
+        rw.ctx.shutdown.cancel();
     })
 }

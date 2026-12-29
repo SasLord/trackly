@@ -453,7 +453,7 @@ async fn request_kind_policy_applies_to_insiders() {
     let (st, r) = post(
         &w.ctx,
         "im_message_pin",
-        &w.ck_manager,
+        &w.ck_author,
         json!({ "conversationId": w.conv, "messageId": mid }),
     )
     .await;

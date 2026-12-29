@@ -235,11 +235,11 @@ enum Out {
 }
 
 /// Ожидание ячейки для имеющего доступ (для расследования - Администратор в режиме).
-fn expected(op: Op, kind: ConversationKind) -> Out {
+fn expected(op: Op, kind: ConversationKind, caller: Caller) -> Out {
     match kind {
         ConversationKind::Dialog => dialog_cell(op),
         ConversationKind::Room => room_cell(op),
-        ConversationKind::Request => request_cell(op),
+        ConversationKind::Request => request_cell(op, caller),
         ConversationKind::Announcement => announcement_cell(op),
         ConversationKind::Everyone => everyone_cell(op),
     }
@@ -399,7 +399,7 @@ fn room_cell(op: Op) -> Out {
     }
 }
 
-fn request_cell(op: Op) -> Out {
+fn request_cell(op: Op, caller: Caller) -> Out {
     match op {
         Op::Send
         | Op::SendMention
@@ -421,7 +421,11 @@ fn request_cell(op: Op) -> Out {
         Op::DraftList => Out::Present,
         // D-12: «@все» в заявке нет ни у кого.
         Op::SendMentionAll => Out::Validation,
-        Op::MessagePin => Out::Forbidden,
+        // D-14: закрепляют Менеджер и Администратор.
+        Op::MessagePin => match caller {
+            Caller::Manager | Caller::Admin => Out::Ok,
+            Caller::Author | Caller::Participant | Caller::Outsider => Out::Forbidden,
+        },
         // D-15: в заявку не пересылают; личного pin и hide у неё нет.
         Op::Pin | Op::Hide | Op::ForwardInto => Out::Forbidden,
         // В списке бесед, sync, поиске и общих реакциях беседы заявки нет.
@@ -1134,7 +1138,7 @@ async fn run(ops: &[Op]) {
                             | ConversationKind::Announcement => outsider_cell(op),
                         },
                         Caller::Author | Caller::Participant | Caller::Manager | Caller::Admin => {
-                            expected(op, kind)
+                            expected(op, kind, caller)
                         }
                     };
                     if got != want {

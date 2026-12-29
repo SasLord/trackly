@@ -1762,7 +1762,8 @@ impl ImService {
     }
 
     /// MOP-07: закрепить (`message_id`) или открепить (`None`) сообщение беседы.
-    /// D-16: в комнате - Автор (creator) или администратор-участник; в диалоге - оба.
+    /// D-16: в комнате - Автор (creator) или администратор-участник; в диалоге - оба;
+    /// в беседе заявки - Менеджер и Администратор по роли из БД (D-14 ф.56).
     /// D-11: в read-only беседе нельзя. Сигнал - после коммита и только при изменении.
     pub async fn message_pin(
         &self,
@@ -1798,9 +1799,11 @@ impl ImService {
                             return Err(AppError::Forbidden);
                         }
                     }
-                    ConversationKind::Request | ConversationKind::Announcement => {
-                        return Err(AppError::Forbidden);
-                    }
+                    ConversationKind::Request => match im_access::active_role_on(&tx, user_id)? {
+                        Some(Role::Admin | Role::Manager) => {}
+                        Some(_) | None => return Err(AppError::Forbidden),
+                    },
+                    ConversationKind::Announcement => return Err(AppError::Forbidden),
                 }
                 require_can_write(&access)?;
                 let member = access.member;
