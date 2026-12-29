@@ -4,12 +4,12 @@ milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
 last_updated: "2026-12-29T03:55:44.000Z"
-last_activity: 2026-12-29 -- готов план 56-03
+last_activity: 2026-12-29 -- готов план 56-06
 progress:
   total_phases: 15
   completed_phases: 7
   total_plans: 129
-  completed_plans: 93
+  completed_plans: 94
   percent: 47
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 56 (чат заявок на модели чата) — EXECUTING
-Plan: 4 of 40
+Plan: 5 of 40
 Status: Executing Phase 56
-Last activity: 2026-12-29 -- готов план 56-03
+Last activity: 2026-12-29 -- готов план 56-06
 Progress: [█████░░░░░] 47% (веха v1.6: 7 из 15 фаз)
+
+### 56-06 decisions (2026-12-29)
+
+- Готовы 5 планов из 40 (01, 02, 03, 06, 19); следующая волна 3 (04, 05). События `RequestChatChanged`, `RequestChatState`, `RequestChatTyping` определены, но ещё не публикуются.
+- Личное (`draft`, `mute`, `events`, своё прочтение) слать с `user_id: Some`: без владельца `draft`, `mute` и `events` не видит никто.
+- Ёмкость канала - `context::WS_BROADCAST_CAPACITY` (512); тесты на переполнение считать от неё.
 
 ### 56-03 decisions (2026-12-29)
 

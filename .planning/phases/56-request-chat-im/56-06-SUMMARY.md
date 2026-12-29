@@ -61,6 +61,8 @@ completed: 2026-12-29
 | `--lib dto::printer` | 32 прошли, из них 3 новых |
 | `app_server ws_resync_required::` | 1 прошёл, пачка `WS_BROADCAST_CAPACITY * 2` |
 | `app_gates`, 11 гейтов плана | 183 прошли, у каждого гейта есть `ok` |
+| `entities_changed_{acts,devices,groups,places}`, `devices_csv_import` (упоминают ёмкость 128) | 85 прошли |
+| `chat_desktop_bridge` | 3 прошли |
 | `export_bindings` | прошёл |
 | `cargo fmt --check`, clippy `--workspace --all-targets -D warnings` | чисто |
 | `svelte-check` ui и link-ui | 0 ошибок, 0 предупреждений |
@@ -84,11 +86,9 @@ completed: 2026-12-29
 
 ## Не проверено
 
-- Доставка по живому сокету и через мост десктопа: публикаций ещё нет. Мост вызывает тот же
-  `is_visible_to`, это проверяет `chat_desktop_bridge`; в этом плане он не запускался.
+- Доставка трёх событий по живому сокету и в окно десктопа: публикаций ещё нет.
 - Полный `pnpm lint` и весь workspace тестов не гонялись (план 36).
-- В комментариях `entities_changed_*` и `devices_csv_import` осталось прежнее число 128. Эти тесты
-  ждут ровно одно событие и от ёмкости не зависят; прочитаны, но не запускались.
+- В комментариях `entities_changed_*` и `devices_csv_import` осталось прежнее число 128; сами тесты зелёные.
 
 ## Self-Check: PASSED
 
