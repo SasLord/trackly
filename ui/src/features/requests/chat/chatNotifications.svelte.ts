@@ -70,8 +70,8 @@ const readTo = new Map<number, number>();
 const decided = new Set<number>();
 /** Ключ реакции -> беседа. */
 const reactionKeys = new Map<string, number>();
-/** Кто последним менял беседу: событие реакции автора не называет. */
-const lastActor = new Map<number, number | null>();
+/** Последнее изменение беседы: событие реакции не называет ни автора, ни сообщения. */
+const lastChange = new Map<number, { actor: number | null; rev: number }>();
 /** Очередь событий беседы: ответы применяются по порядку. */
 const queues = new Map<number, Promise<void>>();
 /** Идущие проверки прочтения: решение о показе их дожидается. */
@@ -90,7 +90,7 @@ registerUserScopedReset(() => {
   readTo.clear();
   decided.clear();
   reactionKeys.clear();
-  lastActor.clear();
+  lastChange.clear();
   queues.clear();
   checks.clear();
 });
@@ -310,13 +310,16 @@ function onChanged(
   });
 }
 
-/** Реакции: о новой известно, кто её поставил; прежние непрочитанные молчат. */
+/**
+ * Реакции: о новой известно, кто её поставил и на каком сообщении; прежние непрочитанные молчат.
+ * Снятие присылает то же событие: без сверки сообщения оно показало бы давнюю реакцию того же человека.
+ */
 function onReaction(requestId: number, conversationId: number): void {
-  const actor = lastActor.get(conversationId) ?? null;
-  lastActor.delete(conversationId);
+  const change = lastChange.get(conversationId);
+  lastChange.delete(conversationId);
   enqueue(conversationId, async (stale) => {
     const [delta, res] = await Promise.all([
-      syncChat(conversationId, Number.MAX_SAFE_INTEGER),
+      syncChat(conversationId, change ? Math.max(0, change.rev - 1) : Number.MAX_SAFE_INTEGER),
       apiCall<{ items?: UnreadReaction[] } | null>('im_reactions_unread', { conversationId }),
     ]);
     await settled(conversationId);
@@ -333,8 +336,11 @@ function onReaction(requestId: number, conversationId: number): void {
     const shown = toastByRequest.get(requestId);
     const last = shown?.entries.at(-1)?.item;
     if (last?.kind === 'reaction' && !present.has(last.key)) dismissChatToast(requestId);
+    const actor = change?.actor ?? null;
+    const touched = new Set(delta.messages.map((m) => m.id));
     const fresh = items.filter(
-      ({ r, item }) => r.reactorUserId === actor && !reactionKeys.has(item.key),
+      ({ r, item }) =>
+        r.reactorUserId === actor && touched.has(r.messageId) && !reactionKeys.has(item.key),
     );
     for (const { item } of fresh) reactionKeys.set(item.key, conversationId);
     const newest = fresh.at(-1);
@@ -378,7 +384,7 @@ export function handleRequestChatEvent(ev: WsEvent): void {
   if (!authStore.user) return;
   switch (ev.type) {
     case 'request_chat_changed':
-      lastActor.set(ev.conversationId, ev.actorUserId);
+      lastChange.set(ev.conversationId, { actor: ev.actorUserId, rev: ev.rev });
       onChanged(ev.requestId, ev.conversationId, ev.rev, ev.actorUserId);
       break;
     case 'request_chat_state':

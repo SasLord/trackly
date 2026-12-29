@@ -609,6 +609,33 @@ async function runCases(overrides) {
     eq('R5', 'просмотрена', texts(), []);
     await react(A, m, '👍');
     eq('R5', 'поставлена снова', texts().length, 1);
+    // Тот же человек снял другую реакцию: его давняя, ещё не просмотренная, не новость (FE-IN-01).
+    toast.clearToasts();
+    const other = add(B, 'Другое', { authorUserId: ME }).m;
+    const early = add(B, 'Давнее', { authorUserId: ME }).m;
+    // Последняя - та, которую снимут; рядом с ней, на том же сообщении, давняя другого человека.
+    H.reactions = [
+      [early, PETROV],
+      [other, SIDOROVA],
+      [other, PETROV],
+    ].map(([x, by]) => ({
+      messageId: x.id,
+      conversationId: convId(B),
+      seq: x.seq,
+      reactorUserId: by,
+      reactorFullName: NAMES[by],
+      emoji: '🔥',
+      messagePreview: x.bodyText,
+    }));
+    const drop = H.reactions.pop();
+    other.rev = ++conv(B).last;
+    send(changed(B, other.rev, drop.reactorUserId));
+    await emit(state(B, 'reaction', ME));
+    eq('R5', 'снята другая', texts(), []);
+    await react(B, other, '👍');
+    eq('R5', 'новая рядом с давней', texts(), [
+      'Заявка №24 · Реакция на ваше сообщение · Петров П.П.: 👍 на «Другое»',
+    ]);
   });
 
   await guard('M1', async () => {
@@ -850,6 +877,7 @@ const MUTANTS = [
   ),
   mutant('решение не ждёт прочтения', 'R4', '  await checks.get(conversationId);\n', ''),
   mutant('старые реакции уведомляют', 'R5', 'r.reactorUserId === actor && ', ''),
+  mutant('снятие одной реакции показывает давнюю', 'R5', 'touched.has(r.messageId) && ', ''),
   mutant(
     'снятая реакция держит тост',
     'R5',
