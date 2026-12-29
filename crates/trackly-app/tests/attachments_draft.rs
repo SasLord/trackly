@@ -308,3 +308,185 @@ async fn old_draft_row_does_not_break_reading() {
         ctx.shutdown.cancel();
     })
 }
+
+// ---- Заявку закрыли, пока файл загружался (BE-WR-02) ----
+
+/// Все файлы хранилища: содержимое, миниатюры, временные.
+fn stored_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten() {
+        let path = entry.expect("каталог вложений").path();
+        if path.is_dir() {
+            out.extend(stored_files(&path));
+        } else {
+            out.push(path);
+        }
+    }
+    out
+}
+
+/// Загрузка в черновик, при которой `change` выполняется после проверки доступа, но раньше
+/// записи файла: писатель занят, пока загрузка не дойдёт до его очереди.
+async fn upload_overtaken(
+    w: &World,
+    change: &'static str,
+) -> Result<trackly_app::dto::attachment::AttachmentUploadDto, AppError> {
+    let ctx = &w.ctx;
+    let (started_tx, started) = tokio::sync::oneshot::channel::<()>();
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let (writer, request) = (ctx.writer.clone(), w.request);
+    let other = tokio::spawn(async move {
+        writer
+            .execute(move |conn| {
+                let _ = started_tx.send(());
+                let _ = wait.recv();
+                trackly_infra::repos::request_chat::clear_drafts_on(conn, request)?;
+                conn.execute(change, [request]).map_err(map_rusqlite)
+            })
+            .await
+    });
+    started.await.expect("писатель занят");
+    let png = attachments_support::tiny_png();
+    let who = author(w);
+    let up = upload(ctx, &who, draft(w), "фото.png", &png);
+    tokio::pin!(up);
+    let early = tokio::time::timeout(Duration::from_secs(2), &mut up).await;
+    assert!(early.is_err(), "загрузка не дождалась писателя: {early:?}");
+    go.send(()).expect("писатель ждёт");
+    other.await.expect("задача").expect("чужое изменение");
+    up.await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn upload_overtaken_by_closing_leaves_nothing() {
+    timed!(async {
+        for (change, gone) in [
+            (
+                "UPDATE requests SET status = 'completed' WHERE id = ?1",
+                false,
+            ),
+            (
+                "UPDATE requests SET status = 'cancelled' WHERE id = ?1",
+                false,
+            ),
+            ("UPDATE requests SET deleted_at_utc = 5 WHERE id = ?1", true),
+        ] {
+            let w = world().await;
+            let out = upload_overtaken(&w, change).await;
+            assert!(
+                match &out {
+                    Err(AppError::NotFound { .. }) => gone,
+                    Err(AppError::Forbidden) => !gone,
+                    _ => false,
+                },
+                "{change}: {out:?}"
+            );
+            assert_eq!(count(&w.ctx, "SELECT COUNT(*) FROM attachments").await, 0);
+            let files = stored_files(w.ctx.attachments.store().root());
+            assert_eq!(files, Vec::<std::path::PathBuf>::new(), "{change}");
+            w.ctx.shutdown.cancel();
+        }
+
+        // Контроль: изменение, не мешающее писать, загрузку не отменяет.
+        let w = world().await;
+        let change = "UPDATE requests SET status = 'in_progress' WHERE id = ?1";
+        let out = upload_overtaken(&w, change).await.expect("загрузка");
+        assert!(out.attachment.is_some(), "{out:?}");
+        w.ctx.shutdown.cancel();
+    })
+}
+
+/// Уже застрявшие файлы снимает проверка целостности. Живые черновики открытой заявки, комнаты
+/// и диалога, а также отправленные файлы закрытой заявки остаются.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stuck_drafts_of_closed_requests_leave_the_disk() {
+    timed!(async {
+        let w = world().await;
+        let ctx = &w.ctx;
+        let who = author(&w);
+        let mut convs = Vec::new();
+        for end in [
+            "completed",
+            "rejected",
+            "cancelled",
+            "deleted",
+            "in_progress",
+            "in_repair",
+        ] {
+            let r = chat_support::seed_request(ctx, w.author.id, "repair", "open").await;
+            convs.push((end, r, request_chat_support::request_conv(ctx, r).await));
+        }
+        let room = im_support::seed_room(ctx, w.author.id, "Склад", &[w.manager.id]).await;
+        let peer = json!({ "peerUserId": w.manager.id });
+        let (st, dialog) = post(ctx, "im_open_dialog", &w.author.ck, peer).await;
+        assert_eq!(st, StatusCode::OK, "{dialog}");
+        let dialog = dialog["id"].as_i64().expect("диалог");
+
+        let mut files = Vec::new();
+        let targets = convs.iter().map(|c| (c.0, c.2));
+        let targets = targets.chain([("комната", room), ("диалог", dialog)]);
+        for (n, (what, conv)) in targets.enumerate() {
+            let parent = ParentRef {
+                kind: ParentKind::ImDraft,
+                id: conv,
+            };
+            let png = attachments_support::png_sized(8 + n as u32, 9);
+            let up = upload(ctx, &who, parent, "фото.png", &png).await.unwrap();
+            files.push((what, up.attachment.expect("принят").id));
+        }
+        // Отправленный файл той же заявки, что закроется.
+        let parent = ParentRef {
+            kind: ParentKind::ImDraft,
+            id: convs[0].2,
+        };
+        let png = attachments_support::png_sized(40, 9);
+        let up = upload(ctx, &who, parent, "фото.png", &png).await.unwrap();
+        let sent = up.attachment.expect("принят").id;
+        let doc = json!({ "v": 1, "doc": { "type": "doc", "content": [
+            { "type": "image", "attrs": { "attachmentId": sent } } ] } });
+        let body = json!({ "conversationId": convs[0].2, "clientMsgId": "st-0001",
+                           "doc": doc.to_string() });
+        let (st, r) = post(ctx, "im_send", &w.author.ck, body).await;
+        assert_eq!(st, StatusCode::OK, "{r}");
+        files.push(("отправлен", sent));
+
+        // Напрямую в базе: так выглядит файл, дописанный после закрытия.
+        for (end, request, _) in &convs {
+            match *end {
+                "deleted" => chat_support::soft_delete_request(ctx, *request).await,
+                status => set_status(ctx, *request, status).await,
+            }
+        }
+        let old = std::time::SystemTime::now() - Duration::from_secs(100 * 3600);
+        let root = ctx.attachments.store().root().to_path_buf();
+        for f in stored_files(&root) {
+            let f = std::fs::File::options().write(true).open(f).unwrap();
+            f.set_modified(old).unwrap();
+        }
+        let rows = || {
+            let conn = ctx.readers.acquire();
+            let mut st = conn
+                .prepare("SELECT id, content_hash FROM attachments")
+                .unwrap();
+            let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+            rows.collect::<Result<std::collections::HashMap<i64, String>, _>>()
+                .unwrap()
+        };
+        let before = rows();
+        assert_eq!(before.len(), files.len());
+
+        ctx.attachments
+            .run_integrity_scan()
+            .await
+            .expect("проверка");
+
+        let after = rows();
+        for (what, id) in &files {
+            let stuck = ["completed", "rejected", "cancelled", "deleted"].contains(what);
+            assert_eq!(after.contains_key(id), !stuck, "строка: {what}");
+            let on_disk = ctx.attachments.store().blob_exists(&before[id]);
+            assert_eq!(on_disk, !stuck, "файл: {what}");
+        }
+        ctx.shutdown.cancel();
+    })
+}

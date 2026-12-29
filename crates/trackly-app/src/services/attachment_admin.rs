@@ -145,15 +145,21 @@ impl AttachmentService {
             .await
     }
 
-    /// Rows of discarded chat drafts left by versions before 55.4: nobody can
-    /// open or restore them, yet they keep their files on disk.
+    /// Rows of discarded chat drafts nobody can open or restore, yet they keep
+    /// their files on disk: left by versions before 55.4, or written after the
+    /// request had been closed or removed together with its drafts (BE-WR-02).
+    /// Drafts of open requests, rooms and dialogs are alive.
     async fn drop_discarded_drafts(&self) -> Result<(), AppError> {
         let gone = self
             .writer
             .execute(|conn| {
                 conn.execute(
                     "DELETE FROM attachments \
-                     WHERE parent_kind = 'im_draft' AND deleted_at_utc IS NOT NULL",
+                     WHERE parent_kind = 'im_draft' AND (deleted_at_utc IS NOT NULL \
+                       OR parent_id IN (SELECT c.id FROM im_conversations c \
+                            JOIN requests r ON r.id = c.request_id \
+                           WHERE r.deleted_at_utc IS NOT NULL \
+                              OR r.status IN ('completed', 'rejected', 'cancelled')))",
                     [],
                 )
                 .map_err(map_rusqlite)

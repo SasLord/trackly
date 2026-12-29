@@ -1121,15 +1121,26 @@ impl AttachmentService {
         let parent_id = parent.id;
         let is_draft = is_im(parent.kind);
         let is_im_draft = parent.kind == ParentKind::ImDraft;
+        let who = caller.clone();
         let row = self
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
-                // D-02: лимит файлов черновика считается внутри писателя.
-                if is_im_draft
-                    && im_draft_files_on(&tx, parent_id, user_id)? >= IM_DRAFT_MAX_FILES as i64
-                {
-                    return Ok(None);
+                // Право писать и лимит файлов черновика (D-02) решаются внутри писателя: пока файл
+                // загружался, заявку могли закрыть, а черновики закрытой уже стёрты (BE-WR-02).
+                if is_im_draft {
+                    let allowed = authorize_im(&tx, parent, &who, Intent::Attach);
+                    if allowed.is_err()
+                        || im_draft_files_on(&tx, parent_id, user_id)? >= IM_DRAFT_MAX_FILES as i64
+                    {
+                        // The thumbnail is already there; the staged file goes with `temp`.
+                        if repo.count_by_hash_on(&tx, &hash, None)? == 0 {
+                            if let Err(e) = store.remove_blob(&hash) {
+                                tracing::warn!("refused draft file: thumbnail not removed: {e}");
+                            }
+                        }
+                        return allowed.map(|_| None);
+                    }
                 }
                 let id = repo.insert_on(
                     &tx,
