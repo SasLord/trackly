@@ -8323,7 +8323,7 @@ async fn chatmod_deleted_show_role_matrix() {
 
 /// Фаза 52 (ADM-04): чтение чужих бесед закрыто ролью Admin и режимом: 401 без сессии,
 /// 403 Manager и Employee, 409 INVESTIGATION_OFF у администратора без режима (для всех
-/// четырёх, включая список), 200 в режиме.
+/// маршрутов чтения, включая списки), 200 в режиме.
 async fn chatmod_foreign_read_role_matrix(name: &'static str) {
     let env = gt_env().await;
     let author = env.employee.clone();
@@ -8344,6 +8344,7 @@ async fn chatmod_foreign_read_role_matrix(name: &'static str) {
     let mid = sent.message.id;
     let (payload, marker) = match name {
         "chatmod_conversations_list" => (json!({}), "rows"),
+        "chatmod_requests_list" => (json!({}), "migrated"),
         "chatmod_conversation_open" | "chatmod_history" => {
             (json!({ "conversationId": conv }), "messages")
         }
@@ -8431,6 +8432,16 @@ async fn chatmod_conversations_list_role_matrix() {
     )
     .await
     .expect("chatmod_conversations_list_role_matrix exceeded 60s");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn chatmod_requests_list_role_matrix() {
+    tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        chatmod_foreign_read_role_matrix("chatmod_requests_list"),
+    )
+    .await
+    .expect("chatmod_requests_list_role_matrix exceeded 60s");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -33,6 +33,8 @@ mod chatmod_no_read_effect;
 mod chatmod_purge;
 #[path = "../chatmod_purge_delivery.rs"]
 mod chatmod_purge_delivery;
+#[path = "../chatmod_requests.rs"]
+mod chatmod_requests;
 #[path = "../chatmod_revisions.rs"]
 mod chatmod_revisions;
 #[path = "../chatmod_room_archive.rs"]
