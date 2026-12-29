@@ -1,10 +1,12 @@
-import { Extension, type Editor } from '@tiptap/core';
+import { Extension, type Editor, type JSONContent } from '@tiptap/core';
 import { PluginKey } from '@tiptap/pm/state';
 import Suggestion, { type SuggestionOptions } from '@tiptap/suggestion';
 import {
   filterMentionItems,
+  filterPeopleItems,
   type MentionItem,
   type MentionMember,
+  type ThreadPerson,
 } from '../../policies/mentionList';
 
 export interface MentionSuggestOptions {
@@ -12,6 +14,12 @@ export interface MentionSuggestOptions {
   getMembers: () => readonly MentionMember[];
   /** Вправе ли текущий пользователь писать «@все» (Автор или администратор). */
   canMentionAll: () => boolean;
+  /** Внешний источник людей: заменяет участников и «@все» (D-12). */
+  people?: {
+    list: () => readonly ThreadPerson[];
+    meId: number | null;
+    groups: readonly [string, string];
+  } | null;
   /** Окно выбора: рисует компонент редактора (план 14). */
   render: SuggestionOptions<MentionItem, MentionItem>['render'];
 }
@@ -23,8 +31,31 @@ function isImeEvent(view: { composing: boolean }, event: KeyboardEvent): boolean
   return view.composing || event.isComposing || event.keyCode === 229;
 }
 
+/** Пункты списка: люди внешнего источника либо участники комнаты. */
+export function mentionItems(
+  opts: Pick<MentionSuggestOptions, 'getMembers' | 'canMentionAll' | 'people'>,
+  query: string,
+): MentionItem[] {
+  const p = opts.people;
+  if (p) return filterPeopleItems(p.list(), query, p.meId, p.groups);
+  return filterMentionItems(opts.getMembers(), query, { canMentionAll: opts.canMentionAll() });
+}
+
+/** Что вставить вместо «@запрос»; подпись группы не вставляется (null). */
+export function mentionContent(item: MentionItem): JSONContent[] | null {
+  if (item.kind === 'group') return null;
+  const attrs =
+    item.kind === 'all'
+      ? { kind: 'all', userId: null, label: item.label }
+      : { kind: 'user', userId: item.userId, label: item.label };
+  return [
+    { type: 'mention', attrs },
+    { type: 'text', text: ' ' },
+  ];
+}
+
 /**
- * Упоминания по «@» (D-20: только комнаты). В личном чате фабрика возвращает null — расширение
+ * Упоминания по «@» (D-20: комнаты; Фаза 56 - и беседы с внешним источником). В личном чате фабрика возвращает null — расширение
  * не подключается, «@» остаётся обычным символом. «@все» вставляется сразу, без подтверждения
  * (D-21); подпись чипа берётся из текущего списка участников (D-22).
  */
@@ -43,21 +74,11 @@ export function mentionSuggestExtension(
           char: '@',
           allowedPrefixes: [' ', '\n'],
           allow: ({ editor }) => !editor.view.composing,
-          items: ({ query }) =>
-            filterMentionItems(opts.getMembers(), query, { canMentionAll: opts.canMentionAll() }),
+          items: ({ query }) => mentionItems(opts, query),
           command: ({ editor, range, props }) => {
-            const attrs =
-              props.kind === 'all'
-                ? { kind: 'all', userId: null, label: props.label }
-                : { kind: 'user', userId: props.userId, label: props.label };
-            editor
-              .chain()
-              .focus()
-              .insertContentAt(range, [
-                { type: 'mention', attrs },
-                { type: 'text', text: ' ' },
-              ])
-              .run();
+            const content = mentionContent(props);
+            if (content === null) return;
+            editor.chain().focus().insertContentAt(range, content).run();
           },
           render: render
             ? () => {

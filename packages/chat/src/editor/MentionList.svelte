@@ -1,23 +1,29 @@
 <script lang="ts">
   import Avatar from '@trackly/link-design/Avatar.svelte';
-  import { MENTION_EMPTY_TEXT, type MentionItem } from '../policies/mentionList';
+  import { MENTION_EMPTY_TEXT, mentionSections, type MentionItem } from '../policies/mentionList';
 
   // Список выбора @ над полем (UI-SPEC §9.5): до 6 строк, 280 px, аватар и ФИО; первая строка
   // «@все — уведомить всех участников» только если пользователю можно (решает фильтр).
+  // Внешний источник людей (Фаза 56, D-12) делит список на группы с подписями: они не выбираются.
   // Клавиши обрабатывает Editor (suggestion). Имена выводятся текстом Svelte.
   let {
     items,
     index,
     rect,
     allLabel,
+    emptyText = MENTION_EMPTY_TEXT,
     onPick,
   }: {
     items: MentionItem[];
     index: number;
     rect: globalThis.DOMRect | null;
     allLabel: string;
+    emptyText?: string;
     onPick: (item: MentionItem) => void;
   } = $props();
+
+  const sections = $derived(mentionSections(items));
+  const grouped = $derived(sections.some((s) => s.label !== null));
 
   const style = $derived(
     rect
@@ -26,31 +32,55 @@
   );
 </script>
 
-<div class="list" role="listbox" aria-label="Упомянуть" {style}>
+{#snippet row(item: MentionItem, i: number)}
+  <!-- mousedown, а не click: поле не должно терять фокус и курсор -->
+  <div
+    class="row"
+    class:on={i === index}
+    role="option"
+    tabindex="-1"
+    aria-selected={i === index}
+    onmousedown={(e) => {
+      e.preventDefault();
+      onPick(item);
+    }}
+  >
+    {#if item.kind === 'user'}
+      <Avatar name={item.label} id={item.userId} size={32} />
+      <span class="name">{item.label}</span>
+    {:else}
+      <span class="all">@</span>
+      <span class="name">@{allLabel} — уведомить всех участников</span>
+    {/if}
+  </div>
+{/snippet}
+
+<div class="list" class:grouped role="listbox" aria-label="Упомянуть" {style}>
   {#if items.length === 0}
-    <div class="empty">{MENTION_EMPTY_TEXT}</div>
+    <div class="empty">{emptyText}</div>
   {/if}
-  {#each items as item, i (item.kind === 'all' ? 'all' : item.userId)}
-    <!-- mousedown, а не click: поле не должно терять фокус и курсор -->
-    <div
-      class="row"
-      class:on={i === index}
-      role="option"
-      tabindex="-1"
-      aria-selected={i === index}
-      onmousedown={(e) => {
-        e.preventDefault();
-        onPick(item);
-      }}
-    >
-      {#if item.kind === 'all'}
-        <span class="all">@</span>
-        <span class="name">@{allLabel} — уведомить всех участников</span>
-      {:else}
-        <Avatar name={item.label} id={item.userId} size={32} />
-        <span class="name">{item.label}</span>
-      {/if}
-    </div>
+  {#each sections as section (section.label ?? '')}
+    {#if section.label === null}
+      {#each section.rows as r (r.item.kind === 'all' ? 'all' : r.item.userId)}
+        {@render row(r.item, r.index)}
+      {/each}
+    {:else}
+      <div role="group" aria-label={section.label}>
+        <!-- Щелчок по подписи не уводит фокус из поля. -->
+        <div
+          class="group"
+          aria-hidden="true"
+          onmousedown={(e) => {
+            e.preventDefault();
+          }}
+        >
+          {section.label}
+        </div>
+        {#each section.rows as r (r.item.kind === 'all' ? 'all' : r.item.userId)}
+          {@render row(r.item, r.index)}
+        {/each}
+      </div>
+    {/if}
   {/each}
 </div>
 
@@ -66,6 +96,19 @@
     border: 1px solid var(--lk-border);
     border-radius: var(--lk-radius-lg);
     background: var(--lk-surface);
+  }
+
+  /* Шесть человек и две подписи помещаются без прокрутки: выбор стрелками всегда на виду. */
+  .list.grouped {
+    max-height: 306px;
+  }
+
+  .group {
+    padding: 4px 8px;
+    color: var(--lk-text-3);
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 600;
   }
 
   .row {

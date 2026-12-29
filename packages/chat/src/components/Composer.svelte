@@ -34,6 +34,7 @@
   import { typingEntries } from '../stores/typing.svelte';
   import { stickerOpen, typingInput, typingStop } from '../stores/typingSender';
   import { typingLine } from '../policies/typingLine';
+  import type { PeopleSource } from '../policies/mentionList';
   import { EDIT_EMPTY_HINT, lastEditable, saveBlockReason, canSave } from '../policies/editPolicy';
   import {
     addEditFiles,
@@ -61,6 +62,9 @@
     disabled = false,
     roomTitle = null,
     typingNames = false,
+    mentions = false,
+    peopleSource = null,
+    placeholder: placeholderText = null,
   }: {
     conversationId: number;
     disabled?: boolean;
@@ -68,6 +72,12 @@
     roomTitle?: string | null;
     /** Строка набора с именами: typingWithNames(kind) (D-22); false - личная беседа. */
     typingNames?: boolean;
+    /** Упоминания вне комнаты: кнопка и список «@». */
+    mentions?: boolean;
+    /** Люди для «@» вместо участников комнаты; читается один раз при монтировании. */
+    peopleSource?: PeopleSource | null;
+    /** Подсказка пустого поля; null - обычная для диалога или комнаты. */
+    placeholder?: string | null;
   } = $props();
 
   const MAX_HEIGHT_RATIO = 0.4;
@@ -98,7 +108,10 @@
   /** Подсказка пустой правки (UI-SPEC §9.8): показывается при попытке сохранить. */
   let emptyHint = $state(false);
   const placeholder = $derived(
-    roomTitle !== null && roomTitle !== '' ? `Написать в «${roomTitle}»…` : 'Написать сообщение…',
+    placeholderText ??
+      (roomTitle !== null && roomTitle !== ''
+        ? `Написать в «${roomTitle}»…`
+        : 'Написать сообщение…'),
   );
 
   let api: EditorApi | null = $state.raw(null);
@@ -163,7 +176,7 @@
     ),
   );
   const accent = $derived(hintAccent({ suggestOpen: edState.suggestOpen, toolbarOpen: aaOpen }));
-  const showAt = $derived(roomTitle !== null);
+  const showAt = $derived(roomTitle !== null || mentions);
   const typing = $derived(typingLine(typingEntries(conversationId), typingNames));
 
   async function doSave(): Promise<void> {
@@ -387,7 +400,9 @@
            (IN-03), поэтому initialDoc и lastEmitted читаются один раз. -->
       <Editor
         {conversationId}
-        isRoom={showAt}
+        isRoom={roomTitle !== null}
+        {mentions}
+        {peopleSource}
         {placeholder}
         {disabled}
         {initialDoc}

@@ -49,8 +49,11 @@
   import {
     canMentionAllFor,
     MENTION_ALL_LABEL,
+    pickableIndex,
     type MentionItem,
     type MentionMember,
+    type PeopleSource,
+    type ThreadPerson,
   } from '../policies/mentionList';
   import { tableMenuItems, type TableMenuId, type TableMenuItem } from '../policies/tableMenu';
   import { getChatHost } from '../host';
@@ -85,6 +88,8 @@
   let {
     conversationId,
     isRoom,
+    mentions = false,
+    peopleSource = null,
     placeholder,
     disabled = false,
     initialDoc,
@@ -101,6 +106,10 @@
   }: {
     conversationId: number;
     isRoom: boolean;
+    /** Упоминания вне комнаты (Фаза 56). */
+    mentions?: boolean;
+    /** Люди для «@» вместо участников комнаты; читается один раз при монтировании. */
+    peopleSource?: PeopleSource | null;
     placeholder: string;
     disabled?: boolean;
     initialDoc: unknown;
@@ -220,6 +229,7 @@
   let mention: MentionUi | null = $state(null);
   let emojiList: EmojiUi | null = $state(null);
   let members: MentionMember[] = $state([]);
+  let people: ThreadPerson[] = $state.raw([]);
   let canAll = $state(false);
 
   function emojiUrl(char: string): string {
@@ -279,6 +289,8 @@
     set: (index: number) => void,
     close: () => void,
     event: KeyboardEvent,
+    /** Куда попадает выбор: список с подписями групп их пропускает. */
+    land: ((from: number, step: 1 | -1) => number) | null = null,
   ): boolean {
     const n = state.items.length;
     if (event.key === 'Escape') {
@@ -287,11 +299,11 @@
     }
     if (n === 0) return false;
     if (event.key === 'ArrowDown') {
-      set((state.index + 1) % n);
+      set(land ? land(state.index + 1, 1) : (state.index + 1) % n);
       return true;
     }
     if (event.key === 'ArrowUp') {
-      set((state.index - 1 + n) % n);
+      set(land ? land(state.index - 1, -1) : (state.index - 1 + n) % n);
       return true;
     }
     if (event.key === 'Enter' || event.key === 'Tab') {
@@ -304,14 +316,19 @@
   function mentionRender() {
     return {
       onStart: (p: SuggestionProps<MentionItem, MentionItem>) => {
-        mention = { items: p.items, index: 0, rect: p.clientRect?.() ?? null, command: p.command };
+        mention = {
+          items: p.items,
+          index: pickableIndex(p.items, 0, 1),
+          rect: p.clientRect?.() ?? null,
+          command: p.command,
+        };
         publish();
       },
       onUpdate: (p: SuggestionProps<MentionItem, MentionItem>) => {
         const keep = mention ? Math.min(mention.index, Math.max(p.items.length - 1, 0)) : 0;
         mention = {
           items: p.items,
-          index: keep,
+          index: pickableIndex(p.items, keep, 1),
           rect: p.clientRect?.() ?? null,
           command: p.command,
         };
@@ -327,6 +344,7 @@
             publish();
           },
           event,
+          (from, step) => pickableIndex(m.items, from, step),
         );
       },
       onExit: () => {
@@ -385,8 +403,16 @@
     let membersRequest = 0;
     let membersTimer: ReturnType<typeof setTimeout> | undefined;
     let offMembers: (() => void)[] = [];
-    if (isRoom) {
+    const withMentions = isRoom || mentions;
+    const source = peopleSource;
+    if (withMentions) {
       const cid = conversationId;
+      const loadPeople = async (from: PeopleSource): Promise<void> => {
+        const mine = ++membersRequest;
+        const list = await from.load().catch(() => null);
+        if (!alive || mine !== membersRequest || list === null) return;
+        people = list;
+      };
       const loadRoomMembers = async (): Promise<void> => {
         const mine = ++membersRequest;
         const list = await fetchMembers(cid);
@@ -395,11 +421,12 @@
         members = list.map((m) => ({ userId: m.userId, fullName: m.fullName, left: m.left }));
         canAll = canMentionAllFor(list, me, getChatHost().isAdmin?.() === true);
       };
+      const load = (): Promise<void> => (source ? loadPeople(source) : loadRoomMembers());
       const reload = (): void => {
         clearTimeout(membersTimer);
-        membersTimer = setTimeout(() => void loadRoomMembers(), REFRESH_DEBOUNCE_MS);
+        membersTimer = setTimeout(() => void load(), REFRESH_DEBOUNCE_MS);
       };
-      void loadRoomMembers();
+      void load();
       offMembers = [
         subscribeFrames((f) => {
           if (f.type === 'im_changed' && f.conversationId === cid) reload();
@@ -408,16 +435,17 @@
       ];
     }
 
-    const base = buildExtensions({ isRoom }).map((e) => {
+    const base = buildExtensions({ isRoom: withMentions }).map((e) => {
       const name = (e as { name: string }).name;
       if (name === 'emoji') return Emoji.configure({ resolveUrl: emojiUrl });
       if (name === 'image') return EditorImage;
       return e;
     });
     const suggest = mentionSuggestExtension({
-      enabled: isRoom,
+      enabled: withMentions,
       getMembers: () => members,
       canMentionAll: () => canAll,
+      people: source ? { list: () => people, meId: me, groups: source.groups } : null,
       render: mentionRender,
     });
     const ed = new Editor({
@@ -608,6 +636,7 @@
       index={mention.index}
       rect={mention.rect}
       allLabel={MENTION_ALL_LABEL}
+      emptyText={peopleSource?.emptyText}
       onPick={pickMention}
     />
   {/if}
