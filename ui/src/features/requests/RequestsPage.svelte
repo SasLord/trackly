@@ -3,7 +3,7 @@
   // Роль-зависимая логика: сотрудник видит только свои заявки; специалист/admin — все.
   // WS push: specialist/admin получают toast о новой заявке через onWsEvent(new_request).
   // По паттерну PrintersPage.svelte.
-  import { onMount, untrack } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { router } from 'svelte-spa-router';
   import { pushToast } from '@trackly/kit/stores/toast.svelte';
   import { authStore } from '$lib/stores/auth.svelte';
@@ -19,7 +19,8 @@
   import RequestFormModal from './RequestFormModal.svelte';
   import StatWidget from '../dashboard/StatWidget.svelte';
   import { requests } from './api';
-  import { setTab } from './chat/tabStore.svelte';
+  import { setTab, tabStore } from './chat/tabStore.svelte';
+  import { parseRequestTarget } from './requestTarget';
   import { handleAccessEvent, selectedErrorAction, type SelectedLoadMode } from './requestsAccess';
   import { refreshSessionAccess } from '$lib/stores/sessionAccess';
   import type { RequestCountsDto, RequestDto, RequestFilter, WsEvent } from '../../bindings-phase6';
@@ -77,19 +78,33 @@
   // Ссылка `#/requests?id=N` (отчёт «Ремонты», «Открыть заявку №…») открывает
   // карточку заявки. Эффект читает только querystring и пишет selectedId.
   $effect(() => {
-    const params = new URLSearchParams(router.querystring ?? '');
-    const raw = params.get('id');
-    const n = raw === null ? NaN : Number(raw);
     // n в ссылке игнорируется: он нужен только, чтобы hashchange срабатывал каждый раз.
-    const tab = params.get('tab');
-    if (tab === 'chat' || tab === 'info') {
-      untrack(() => setTab(tab));
-    }
-    if (Number.isInteger(n) && n > 0) {
-      untrack(() => {
-        selectedId = n;
-      });
-    }
+    const { requestId, tab, seq } = parseRequestTarget(router.querystring);
+    untrack(() => {
+      if (tab !== null) setTab(tab);
+      if (requestId !== null) selectedId = requestId;
+      void setChatJump(requestId, seq);
+    });
+  });
+
+  // Сообщение из ссылки: карточка получает его один раз на переход.
+  let chatJump = $state.raw<{ requestId: number; seq: number } | null>(null);
+  let chatJumpToken = 0;
+
+  async function setChatJump(requestId: number | null, seq: number | null) {
+    const mine = ++chatJumpToken;
+    chatJump = null;
+    if (requestId === null || seq === null) return;
+    // Тот же номер второй раз чат заметит, только если между ними увидел null.
+    await tick();
+    if (mine === chatJumpToken) chatJump = { requestId, seq };
+  }
+
+  // Ушли с вкладки или к другой заявке: при возвращении прежний переход не повторяется.
+  $effect(() => {
+    const away =
+      tabStore.active !== 'chat' || (chatJump !== null && chatJump.requestId !== selectedId);
+    if (away) untrack(() => void setChatJump(null, null));
   });
 
   // Load detail when selectedId changes.
@@ -119,7 +134,10 @@
     if (disposed) return;
     const generation = ++detailGeneration;
     const current = () => generation === detailGeneration && selectedId === id;
-    if (!silent) detailLoading = true;
+    // Открытый чат не пересоздаётся: иначе закрытие заявки унесло бы набранный текст без
+    // предупреждения, а лента теряла бы место (UI-SPEC §7.2).
+    const keepChat = tabStore.active === 'chat' && selectedRequest?.id === id;
+    if (!silent && !keepChat) detailLoading = true;
     requests
       .get(id)
       .then((dto) => {
@@ -363,6 +381,9 @@
           {identity}
           onTransition={handleTransition}
           onOpenRequest={(id) => (selectedId = id)}
+          jumpSeq={chatJump !== null && chatJump.requestId === selectedRequest?.id
+            ? chatJump.seq
+            : null}
         />
       {/snippet}
     </RequestsMasterDetail>

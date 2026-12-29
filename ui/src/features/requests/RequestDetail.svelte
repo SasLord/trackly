@@ -54,11 +54,10 @@
   import type { RequestHistoryEntry } from './api';
   import { entryText, mergedIntoId } from './historyLabels';
   import Tabs from '@trackly/kit/components/Tabs.svelte';
-  import RequestChat from './chat/RequestChat.svelte';
+  import RequestThread from './chat/RequestThread.svelte';
   import ChatMuteToggle from './chat/ChatMuteToggle.svelte';
   import { tabStore, setTab } from './chat/tabStore.svelte';
   import { unreadFor } from './chat/unreadStore.svelte';
-  import { useDraftFor } from './chat/draftStore.svelte';
   import type { AdSettingsDto, ApproveAdRegisterDto } from '../../bindings-phase9';
   import type { CartridgeDto } from '../../bindings';
 
@@ -69,9 +68,18 @@
     onTransition: () => void;
     /** D-35: открыть другую заявку на странице заявок (ставит выбранную напрямую). */
     onOpenRequest?: (id: number) => void;
+    /** Открыть чат на этом сообщении; чтобы перейти к тому же снова, сначала передать null. */
+    jumpSeq?: number | null;
   }
 
-  const { request, loading, identity, onTransition, onOpenRequest }: Props = $props();
+  const {
+    request,
+    loading,
+    identity,
+    onTransition,
+    onOpenRequest,
+    jumpSeq = null,
+  }: Props = $props();
 
   // Вне страницы заявок колбэка нет — переходим по ссылке. На самой странице
   // push того же #/requests?id=N при совпадающем URL эффект не перезапускает.
@@ -148,11 +156,6 @@
   // D-05: у заявок «Регистрация в AD» вкладок и чата нет.
   const showTabs = $derived(request !== null && !isAdRegister);
   const activeTab = $derived(tabStore.active);
-  // Черновик чата привязан к заявке: смена заявки его сбрасывает (UI-SPEC §10.6).
-  $effect(() => {
-    const id = request?.id;
-    if (id !== undefined && showTabs) untrack(() => useDraftFor(id));
-  });
   const isAdRestore = $derived(isAdRegister && request?.adSubtype === 'restore');
 
   // Фаза 55 (D-02, D-03): заявка сменилась или карточка закрылась по потере доступа —
@@ -904,7 +907,7 @@
 
     {#if request && showTabs && activeTab === 'chat'}
       <div class="chat-panel" role="tabpanel" aria-label="Чат">
-        <RequestChat requestId={request.id} {isAdmin} />
+        <RequestThread {request} repair={curState} {isAdmin} {jumpSeq} />
       </div>
     {:else if request}
       <!-- Header (D-01): title-row (2 Badge) + meta-row, verbatim — PrinterDetail
@@ -1291,6 +1294,7 @@
   .chat-panel {
     height: 100%;
     min-height: 0;
+    overflow: hidden;
   }
 
   .title-row {
