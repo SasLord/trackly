@@ -2158,7 +2158,8 @@ fn like_of(query: &str) -> String {
 }
 
 impl SqliteImRepository {
-    /// Все беседы (комнаты и диалоги) для расследования. Порядок: по последнему
+    /// Все беседы (комнаты и диалоги) для расследования; заявок здесь нет, у них свой
+    /// список (D-22). Порядок: по последнему
     /// сообщению (новые сверху), затем по id. Поиск - по названию комнаты и ФИО
     /// участников, не по текстам. Только чтение. `total` - число подходящих бесед.
     pub fn conversations_all_on(
@@ -2172,8 +2173,8 @@ impl SqliteImRepository {
         let like = query.map(like_of);
         let total: i64 = conn
             .query_row(
-                &format!("SELECT COUNT(*) FROM im_conversations c WHERE {MOD_CONV_FILTER}"),
-                params![like, Option::<i64>::None],
+                &format!("SELECT COUNT(*) FROM im_conversations c WHERE {MOD_CONV_LIST_FILTER}"),
+                params![like],
                 |r| r.get(0),
             )
             .map_err(map_rusqlite)?;
@@ -2264,7 +2265,8 @@ impl SqliteImRepository {
         .map_err(map_rusqlite)
     }
 
-    /// Сводка одной беседы в том же виде, что строка списка.
+    /// Сводка одной беседы в том же виде, что строка списка: любой модерируемый вид,
+    /// включая беседу заявки.
     pub fn conversation_mod_row_on(
         &self,
         conn: &Connection,
@@ -2286,6 +2288,10 @@ impl SqliteImRepository {
         offset: i64,
         limit: i64,
     ) -> Result<Vec<ModConversationRow>, AppError> {
+        let filter = match only_id {
+            Some(_) => MOD_CONV_BY_ID_FILTER,
+            None => MOD_CONV_LIST_FILTER,
+        };
         let mut st = conn
             .prepare(&format!(
                 "SELECT c.id, c.kind, c.title, c.archived_at_utc IS NOT NULL, \
@@ -2296,7 +2302,7 @@ impl SqliteImRepository {
                         (SELECT MAX(m.created_at_utc) FROM im_messages m \
                           WHERE m.conversation_id = c.id AND m.kind = 'text' \
                             AND m.deleted_at_utc IS NULL AND m.purged_at_utc IS NULL) AS last_at \
-                   FROM im_conversations c WHERE {MOD_CONV_FILTER} \
+                   FROM im_conversations c WHERE {filter} \
                   ORDER BY COALESCE(last_at, 0) DESC, c.id DESC LIMIT ?4 OFFSET ?5"
             ))
             .map_err(map_rusqlite)?;
@@ -2516,9 +2522,14 @@ impl SqliteImRepository {
     }
 }
 
-/// Общий фильтр списка бесед расследования: ?1 - шаблон LIKE или NULL, ?2 - один id или NULL.
-const MOD_CONV_FILTER: &str = "c.kind IN ('dialog', 'room', 'everyone') \
-    AND (?2 IS NULL OR c.id = ?2) AND (?1 IS NULL \
+/// Одна беседа расследования по id (?2): все модерируемые виды (`is_moderated`).
+const MOD_CONV_BY_ID_FILTER: &str =
+    "c.kind IN ('dialog', 'room', 'everyone', 'request') AND c.id = ?2";
+
+/// Список «Беседы» расследования: ?1 - шаблон LIKE или NULL. Бесед заявок здесь нет:
+/// иначе их увидел бы список Link (D-22).
+const MOD_CONV_LIST_FILTER: &str = "c.kind IN ('dialog', 'room', 'everyone') \
+    AND (?1 IS NULL \
     OR tr_fold(c.title) LIKE ?1 ESCAPE '\\' \
     OR EXISTS (SELECT 1 FROM im_members mm JOIN users uu ON uu.id = mm.user_id \
                 WHERE mm.conversation_id = c.id AND tr_fold(uu.full_name) LIKE ?1 ESCAPE '\\'))";

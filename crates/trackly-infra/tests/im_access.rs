@@ -317,16 +317,15 @@ fn request_recipients_are_active_staff_author_and_participants() {
 }
 
 #[test]
-fn moderated_conversation_is_dialog_and_room_only() {
+fn moderated_conversation_excludes_announcement() {
     let (conn, _d) = seed();
     let room = room(&conn, &[AUTHOR]);
     let (_, req) = open_request_conv(&conn);
     let ann = announcement(&conn);
-    assert_eq!(
-        moderated_conversation_on(&conn, room).unwrap().unwrap().id,
-        room
-    );
-    for c in [req, ann, 999] {
+    for c in [room, req] {
+        assert_eq!(moderated_conversation_on(&conn, c).unwrap().unwrap().id, c);
+    }
+    for c in [ann, 999] {
         assert!(
             moderated_conversation_on(&conn, c).unwrap().is_none(),
             "{c}"
@@ -415,7 +414,16 @@ fn stray_member_row_is_listed_only_by_kind_policy() {
         let (conn, _d, conv, _) = filled(kind);
         let repo = SqliteImRepository;
         let listed = kind.is_listed();
-        let moderated = kind.is_moderated();
+        // Список расследования, открытие по id, «Удалённые» - три разных правила.
+        let (in_list, by_id, in_deleted) = match kind {
+            ConversationKind::Dialog | ConversationKind::Room | ConversationKind::Everyone => {
+                (true, true, true)
+            }
+            // «Удалённые» получат заявки в плане 56-17 (D-25).
+            ConversationKind::Request => (false, true, false),
+            ConversationKind::Announcement => (false, false, false),
+        };
+        assert_eq!(by_id, kind.is_moderated(), "{}", kind.as_str());
         let k = kind.as_str();
 
         let mine = repo.conversations_of_user_on(&conn, AUTHOR).unwrap();
@@ -430,18 +438,18 @@ fn stray_member_row_is_listed_only_by_kind_policy() {
         assert_eq!(!reactions.is_empty(), listed, "{k}: реакции");
 
         let deleted = deleted_list_on(&conn, None, None, 10).unwrap();
-        assert_eq!(!deleted.rows.is_empty(), moderated, "{k}: удалённые");
+        assert_eq!(!deleted.rows.is_empty(), in_deleted, "{k}: удалённые");
         let (rows, total) = repo
             .conversations_all_on(&conn, ADMIN, None, 0, 10)
             .unwrap();
         assert_eq!(
             rows.iter().any(|r| r.id == conv),
-            moderated,
+            in_list,
             "{k}: расследование"
         );
-        assert_eq!(total > 0, moderated, "{k}: счётчик расследования");
+        assert_eq!(total > 0, in_list, "{k}: счётчик расследования");
         let one = repo.conversation_mod_row_on(&conn, ADMIN, conv).unwrap();
-        assert_eq!(one.is_some(), moderated, "{k}: сводка расследования");
+        assert_eq!(one.is_some(), by_id, "{k}: сводка расследования");
     }
 }
 

@@ -753,10 +753,18 @@ fn mention_targets(mentions: &[im_doc::Mention]) -> Vec<i64> {
         .collect()
 }
 
+/// Отказ на неизвестного, негодного или (в заявке) не имеющего доступа адресата: ответ
+/// один, чтобы по разнице не перебирались id.
+fn unknown_mention() -> AppError {
+    validation("doc", "упомянут неизвестный пользователь")
+}
+
 /// Проверка упоминаний и подпись из `users` в транзакции писателя: «@все» только
-/// создателю беседы и администратору; подпись не доверяется клиенту (WR-04, D-17),
+/// создателю беседы и администратору, а в беседе заявки никому (D-12 ф.56); подпись не доверяется клиенту (WR-04, D-17),
 /// документ перевалидируется. Упомянутый, которого сейчас нет в беседе, не причина
 /// отказа (G2): он возвращается третьим значением, доставлять ему упоминание нельзя.
+/// Беседа заявки строже: упомянуть можно только имеющего доступ и не системного
+/// «Администратора» (D-12, D-30 ф.56), иначе упоминание раскрыло бы заявку постороннему.
 /// Неизвестный id и отсутствующий негодный (удалённый, отключённый, системный) - один и
 /// тот же отказ (WR-01). Используют send и edit.
 #[allow(clippy::too_many_arguments)]
@@ -777,6 +785,10 @@ fn resolve_mentions_on(
     for m in mentions {
         match m.kind {
             MentionKind::All => {
+                // Политика вида раньше роли: в заявке отказ и Администратору.
+                if !conv.kind.allows_mention_all() {
+                    return Err(validation("doc", "в этой беседе нельзя упомянуть всех"));
+                }
                 if member.role != "creator" && !caller_is_admin {
                     return Err(AppError::Forbidden);
                 }
@@ -793,7 +805,15 @@ fn resolve_mentions_on(
                     ConversationKind::Dialog | ConversationKind::Room => {
                         row.is_some_and(|mm| mm.left_at_utc.is_none())
                     }
-                    ConversationKind::Request | ConversationKind::Announcement => {
+                    ConversationKind::Request => {
+                        if !im_access::is_eligible_user_on(conn, uid)?
+                            || im_access::access_on(conn, conv.id, uid)?.is_none()
+                        {
+                            return Err(unknown_mention());
+                        }
+                        true
+                    }
+                    ConversationKind::Announcement => {
                         im_access::access_on(conn, conv.id, uid)?.is_some()
                     }
                 };
@@ -803,7 +823,7 @@ fn resolve_mentions_on(
                     // отказом, что несуществующий id: иначе по подписи в теле и в пометке
                     // узнаётся ФИО, а по разнице ответов перебираются id.
                     if !im_access::is_eligible_user_on(conn, uid)? {
-                        return Err(validation("doc", "упомянут неизвестный пользователь"));
+                        return Err(unknown_mention());
                     }
                     absent.push(uid);
                 }
@@ -839,7 +859,7 @@ fn resolve_mentions_on(
         }
     }
     if ids.iter().any(|id| !names.contains_key(id)) {
-        return Err(validation("doc", "упомянут неизвестный пользователь"));
+        return Err(unknown_mention());
     }
     let relabeled =
         relabel_mentions(&pre_body_json, &|id| names.get(&id).cloned()).map_err(|e| {
@@ -1845,7 +1865,7 @@ impl ImService {
                 };
                 let source =
                     require_access_on(&tx, source_conv, user_id, "im_message", message_id)?;
-                if !source.conv.kind.allows_forward() {
+                if !source.conv.kind.allows_forward_from() {
                     return Err(AppError::Forbidden);
                 }
                 let src_member = source.member;
@@ -1875,7 +1895,7 @@ impl ImService {
                         }
                         let access =
                             require_access_on(&sp, *target, user_id, "im_conversation", *target)?;
-                        if !access.conv.kind.allows_forward() {
+                        if !access.conv.kind.allows_forward_to() {
                             return Err(AppError::Forbidden);
                         }
                         // Replay раньше права записи, как в send_request (D-11).

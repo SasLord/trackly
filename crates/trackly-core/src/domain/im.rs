@@ -59,8 +59,8 @@ pub fn clamp_page_limit(limit: Option<i64>) -> i64 {
 /// `PartialEq` не выводится намеренно: сравнение через `==` не компилируется, и новый
 /// вид не может молча получить поведение комнаты.
 ///
-/// Значения `false` для `Request` - допущение A1: закреп, пересылка, упоминания,
-/// список/sync, поиск и модерация включаются Фазой 56 (подтверждается на UAT).
+/// Беседа заявки (`Request`, Фаза 56): упоминания без «@все» (D-12), пересылка только из
+/// неё (D-15), расследование по id (D-21). В список бесед чата она не входит.
 /// `Announcement` закрыт во всех политиках до Фазы 59 (D-07).
 ///
 /// `Everyone` (55.1) - комната «для всех»: состав не хранится списком, а вычисляется
@@ -118,12 +118,13 @@ impl ConversationKind {
         }
     }
 
-    /// Беседа доступна модерации и расследованию.
+    /// Беседа доступна модерации и расследованию по id. Список «Беседы» уже: заявки в
+    /// него не входят (D-22).
     pub fn is_moderated(self) -> bool {
         match self {
             Self::Dialog => true,
             Self::Room => true,
-            Self::Request => false,
+            Self::Request => true,
             Self::Announcement => false,
             Self::Everyone => true,
         }
@@ -140,8 +141,19 @@ impl ConversationKind {
         }
     }
 
-    /// Пересылка из беседы и в неё.
-    pub fn allows_forward(self) -> bool {
+    /// Пересылка из беседы.
+    pub fn allows_forward_from(self) -> bool {
+        match self {
+            Self::Dialog => true,
+            Self::Room => true,
+            Self::Request => true,
+            Self::Announcement => false,
+            Self::Everyone => true,
+        }
+    }
+
+    /// Пересылка в беседу.
+    pub fn allows_forward_to(self) -> bool {
         match self {
             Self::Dialog => true,
             Self::Room => true,
@@ -162,8 +174,20 @@ impl ConversationKind {
         }
     }
 
-    /// Упоминания, включая `@все`.
+    /// Упоминания людей.
     pub fn allows_mentions(self) -> bool {
+        match self {
+            Self::Dialog => true,
+            Self::Room => true,
+            Self::Request => true,
+            Self::Announcement => false,
+            Self::Everyone => true,
+        }
+    }
+
+    /// Упоминание `@все`. `false` - отказ всем, включая Администратора; при `true` право
+    /// ещё зависит от роли вызывающего.
+    pub fn allows_mention_all(self) -> bool {
         match self {
             Self::Dialog => true,
             Self::Room => true,
@@ -921,20 +945,23 @@ mod tests {
     fn conversation_kind_policies() {
         use super::ConversationKind as Kind;
         for k in Kind::ALL {
-            // is_listed, is_moderated, has_members, allows_forward,
-            // allows_personal_pin, allows_mentions.
+            // is_listed, is_moderated, has_members, allows_forward_from,
+            // allows_forward_to, allows_personal_pin, allows_mentions, allows_mention_all.
             let expected = match k {
-                Kind::Dialog | Kind::Room => [true; 6],
-                Kind::Request | Kind::Announcement => [false; 6],
-                Kind::Everyone => [true, true, false, true, true, true],
+                Kind::Dialog | Kind::Room => [true; 8],
+                Kind::Request => [false, true, false, true, false, false, true, false],
+                Kind::Announcement => [false; 8],
+                Kind::Everyone => [true, true, false, true, true, true, true, true],
             };
             let actual = [
                 k.is_listed(),
                 k.is_moderated(),
                 k.has_members(),
-                k.allows_forward(),
+                k.allows_forward_from(),
+                k.allows_forward_to(),
                 k.allows_personal_pin(),
                 k.allows_mentions(),
+                k.allows_mention_all(),
             ];
             assert_eq!(actual, expected, "{}", k.as_str());
         }

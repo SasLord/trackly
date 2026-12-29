@@ -402,11 +402,13 @@ fn room_cell(op: Op) -> Out {
 fn request_cell(op: Op) -> Out {
     match op {
         Op::Send
+        | Op::SendMention
         | Op::History
         | Op::MessageInfo
         | Op::Edit
         | Op::Delete
         | Op::React
+        | Op::ForwardFrom
         | Op::MarkRead
         | Op::Mute
         | Op::ReactionsSeen
@@ -417,11 +419,12 @@ fn request_cell(op: Op) -> Out {
         | Op::Typing => Out::Ok,
         Op::Return => Out::NotFound,
         Op::DraftList => Out::Present,
-        // A1/A2: допущение до Фазы 56 - упоминаний в беседе заявки нет.
-        Op::SendMention | Op::SendMentionAll => Out::Validation,
-        // A1/A2: допущение до Фазы 56 - закреп, личный pin, hide и пересылка выключены.
-        Op::MessagePin | Op::Pin | Op::Hide | Op::ForwardFrom | Op::ForwardInto => Out::Forbidden,
-        // A1/A2: допущение до Фазы 56 - в списках, sync и поиске беседы заявки нет.
+        // D-12: «@все» в заявке нет ни у кого.
+        Op::SendMentionAll => Out::Validation,
+        Op::MessagePin => Out::Forbidden,
+        // D-15: в заявку не пересылают; личного pin и hide у неё нет.
+        Op::Pin | Op::Hide | Op::ForwardInto => Out::Forbidden,
+        // В списке бесед, sync, поиске и общих реакциях беседы заявки нет.
         Op::ReactionsUnread | Op::List | Op::Sync | Op::Search => Out::Absent,
         // Операции комнаты: имеющему доступ - явный отказ.
         Op::MembersAdd
@@ -430,7 +433,7 @@ fn request_cell(op: Op) -> Out {
         | Op::TransferAuthor
         | Op::MembersList
         | Op::OpenToAll => Out::Validation,
-        // A1/A2: допущение до Фазы 56 - расследование и управление комнатами не видят заявок.
+        // D-21: расследование открывает заявку по id.
         Op::ModConversationOpen
         | Op::ModHistory
         | Op::ModMessageInfo
@@ -438,11 +441,13 @@ fn request_cell(op: Op) -> Out {
         | Op::ModFileDownloadLog
         | Op::ModMessageDelete
         | Op::ModMessagePurge
-        | Op::ModDeletedShow
-        | Op::ModAuthorAssign
-        | Op::ModRoomArchive
-        | Op::ModRoomUnarchive
-        | Op::ModRoomOpenToAll => Out::NotFound,
+        | Op::ModDeletedShow => Out::Ok,
+        // Управление комнатами заявок не видит.
+        Op::ModAuthorAssign | Op::ModRoomArchive | Op::ModRoomUnarchive | Op::ModRoomOpenToAll => {
+            Out::NotFound
+        }
+        // D-22: в списке «Беседы» заявок нет; «Удалённые» получат их в плане 56-17 (D-25).
+        // Поиск людей: собеседник ячейки доступа к заявке не имеет.
         Op::ModConversationsList | Op::ModDeletedList | Op::ModPeopleSearch | Op::ModRoomsList => {
             Out::Absent
         }
@@ -985,7 +990,15 @@ async fn cell(
     let body = match op {
         Op::Send => json!({ "conversationId": conv, "clientMsgId": cid, "text": "ответ" }),
         Op::SendMention => {
-            let attrs = format!(r#"{{"kind":"user","userId":{peer},"label":"{peer_name}"}}"#);
+            // D-12: в заявке упомянуть можно только имеющего доступ.
+            let (uid, label) = match kind {
+                ConversationKind::Request => (s.participant.0, "Орлов О.О."),
+                ConversationKind::Dialog
+                | ConversationKind::Room
+                | ConversationKind::Announcement
+                | ConversationKind::Everyone => (peer, peer_name.as_str()),
+            };
+            let attrs = format!(r#"{{"kind":"user","userId":{uid},"label":"{label}"}}"#);
             json!({ "conversationId": conv, "clientMsgId": cid, "doc": mention_doc(&attrs) })
         }
         Op::SendMentionAll => {

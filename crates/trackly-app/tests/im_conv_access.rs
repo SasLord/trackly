@@ -432,10 +432,12 @@ async fn request_kind_policy_applies_to_insiders() {
     let mid = sent_id(&w, &w.ck_author, "a-000005").await;
     let room = seed_room(&w.ctx, w.author, "Общая", &[w.manager]).await;
 
+    // D-15 ф.56: из заявки пересылают, в заявку нет.
     let before = count_messages(&w.ctx, room).await;
     let (st, r) = forward(&w, &w.ck_author, w.conv, mid, room).await;
-    assert_eq!(st, StatusCode::FORBIDDEN, "{r}");
-    assert_eq!(count_messages(&w.ctx, room).await, before);
+    assert_eq!(st, StatusCode::OK, "{r}");
+    assert_eq!(r["results"][0]["ok"], json!(true), "{r}");
+    assert_eq!(count_messages(&w.ctx, room).await, before + 1);
 
     let (st, r) = send(&w, &w.ck_author, room, "r-000002", "из комнаты").await;
     assert_eq!(st, StatusCode::OK, "{r}");
@@ -458,11 +460,11 @@ async fn request_kind_policy_applies_to_insiders() {
     assert_eq!(st, StatusCode::FORBIDDEN, "{r}");
 
     let doc = format!(
-        r#"{{"v":1,"doc":{{"type":"doc","content":[{{"type":"paragraph","content":[{{"type":"mention","attrs":{{"kind":"user","userId":{},"label":"Петров П.П."}}}}]}}]}}}}"#,
-        w.manager
+        r#"{{"v":1,"doc":{{"type":"doc","content":[{{"type":"paragraph","content":[{{"type":"mention","attrs":{{"kind":"user","userId":{},"label":"Белов Б.Б."}}}}]}}]}}}}"#,
+        w.outsider
     );
-    // Подброшенная строка участника не делает упоминание допустимым.
-    stray_member(&w.ctx, w.conv, w.manager).await;
+    // Подброшенная строка участника не делает упоминание постороннего допустимым.
+    stray_member(&w.ctx, w.conv, w.outsider).await;
     for (name, body) in [
         (
             "im_send",

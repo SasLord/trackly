@@ -578,7 +578,7 @@ async fn chatmod_mode_log_paginates_120_rows_as_50_50_20() {
 }
 
 // ---------------------------------------------------------------------------
-// Фаза 55-07: расследование только для диалогов и комнат (D-07).
+// Фаза 55-07: объявление закрыто от расследования (D-07); заявка доступна по id (Фаза 56).
 // ---------------------------------------------------------------------------
 
 const MISSING: i64 = 987_654;
@@ -724,32 +724,48 @@ async fn moderation_answers(
     out
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn chatmod_mode_does_not_reach_request_and_announcement() {
-    let env = env().await;
+/// Беседы заявки и объявления с сообщениями и подброшенным членством автора.
+struct KindTargets {
+    author: i64,
+    request: Targets,
+    announcement: Targets,
+}
+
+async fn kind_targets(env: &Env) -> KindTargets {
     let ctx = &env.ctx;
     let author = seed_user(ctx, "chatmod_kind_author", "Петров П.П.", "employee").await;
     let ck = cookie(ctx, author, Role::Employee).await;
     let request = seed_request(ctx, author, "repair", "open").await;
     let req_conv = create_request_conversation(ctx, request, author).await;
     let ann_conv = create_announcement_conversation(ctx, author).await;
-    let targets = [
-        fill(&env, author, &ck, req_conv, "Заявочная").await,
-        fill(&env, author, &ck, ann_conv, "Объявленческая").await,
-    ];
+    let out = KindTargets {
+        author,
+        request: fill(env, author, &ck, req_conv, "Заявочная").await,
+        announcement: fill(env, author, &ck, ann_conv, "Объявленческая").await,
+    };
     // Подброшенное членство не должно просвечивать через поиск людей.
-    for t in targets {
+    for conv in [req_conv, ann_conv] {
         exec(
             ctx,
             "INSERT INTO im_members (conversation_id, user_id, role, joined_at_utc, \
              visible_from_seq) VALUES (?1, ?2, 'member', 1700000000, 0)",
-            vec![t.conv, author],
+            vec![conv, author],
         )
         .await;
     }
+    out
+}
+
+const JOURNAL: &str = "SELECT COUNT(*) FROM im_moderation_log";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn chatmod_mode_does_not_reach_announcement() {
+    let env = env().await;
+    let ctx = &env.ctx;
+    let k = kind_targets(&env).await;
+    let t = k.announcement;
     mode(&env, &env.admin_cookie, true).await;
-    let journal = "SELECT COUNT(*) FROM im_moderation_log";
-    let before = sql(ctx, journal, vec![]).await;
+    let before = sql(ctx, JOURNAL, vec![]).await;
     let missing = moderation_answers(
         &env,
         Targets {
@@ -758,37 +774,46 @@ async fn chatmod_mode_does_not_reach_request_and_announcement() {
             deleted: MISSING + 2,
             attachment: MISSING + 3,
         },
-        author,
+        k.author,
     )
     .await;
-    for t in targets {
-        let real = moderation_answers(&env, t, author).await;
-        for ((name, st, body), (_, mst, mbody)) in real.into_iter().zip(missing.clone()) {
-            assert_eq!((st, body), (mst, mbody), "{name} беседы {}", t.conv);
-        }
-        assert_eq!(
-            sql(
-                ctx,
-                "SELECT COUNT(*) FROM im_messages WHERE conversation_id = ?1 \
-                 AND purged_at_utc IS NULL",
-                vec![t.conv]
-            )
-            .await,
-            2,
-            "ничего не стёрто"
-        );
-        assert_eq!(
-            sql(
-                ctx,
-                "SELECT deleted_at_utc IS NULL FROM im_messages WHERE id = ?1",
-                vec![t.live]
-            )
-            .await,
-            1,
-            "живое сообщение не удалено"
-        );
+    let real = moderation_answers(&env, t, k.author).await;
+    for ((name, st, body), (_, mst, mbody)) in real.into_iter().zip(missing) {
+        assert_eq!((st, body), (mst, mbody), "{name} беседы {}", t.conv);
     }
-    assert_eq!(sql(ctx, journal, vec![]).await, before, "журнал не растёт");
+    assert_eq!(
+        sql(
+            ctx,
+            "SELECT COUNT(*) FROM im_messages WHERE conversation_id = ?1 \
+             AND purged_at_utc IS NULL",
+            vec![t.conv]
+        )
+        .await,
+        2,
+        "ничего не стёрто"
+    );
+    assert_eq!(
+        sql(
+            ctx,
+            "SELECT deleted_at_utc IS NULL FROM im_messages WHERE id = ?1",
+            vec![t.live]
+        )
+        .await,
+        1,
+        "живое сообщение не удалено"
+    );
+    assert_eq!(sql(ctx, JOURNAL, vec![]).await, before, "журнал не растёт");
+    env.ctx.shutdown.cancel();
+}
+
+/// Фаза 56 (D-21, D-22): беседа заявки открывается расследованием по id и попадает в
+/// журнал, но в списках «Беседы» и «Удалённые» её нет, а управление комнатами её не видит.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn chatmod_mode_reaches_request_by_id_only() {
+    let env = env().await;
+    let ctx = &env.ctx;
+    let k = kind_targets(&env).await;
+    mode(&env, &env.admin_cookie, true).await;
 
     for name in ["chatmod_conversations_list", "chatmod_deleted_list"] {
         let (st, r) = post(ctx, name, &env.admin_cookie, json!({})).await;
@@ -799,8 +824,27 @@ async fn chatmod_mode_does_not_reach_request_and_announcement() {
                 .unwrap_or(&row["id"])
                 .as_i64()
                 .expect("id");
-            assert!(id != req_conv && id != ann_conv, "{name}: {row}");
+            assert!(
+                id != k.request.conv && id != k.announcement.conv,
+                "{name}: {row}"
+            );
         }
     }
+
+    let before = sql(ctx, JOURNAL, vec![]).await;
+    for (name, st, body) in moderation_answers(&env, k.request, k.author).await {
+        let want = match name.as_str() {
+            "chatmod_author_assign"
+            | "chatmod_room_archive"
+            | "chatmod_room_unarchive"
+            | "chatmod_room_open_to_all" => StatusCode::NOT_FOUND,
+            _ => StatusCode::OK,
+        };
+        assert_eq!(st, want, "{name}: {body}");
+    }
+    assert!(
+        sql(ctx, JOURNAL, vec![]).await > before,
+        "открытие заявки в журнале"
+    );
     env.ctx.shutdown.cancel();
 }
