@@ -31,6 +31,7 @@ pub mod printer;
 pub mod repair;
 pub mod reports;
 pub mod request;
+pub mod request_chat;
 pub mod suggest;
 
 pub use health::HealthDto;

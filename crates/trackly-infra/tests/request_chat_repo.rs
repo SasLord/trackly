@@ -7,9 +7,10 @@ use tempfile::TempDir;
 use trackly_infra::db::migrations;
 use trackly_infra::db::pragmas::apply_writer_pragmas;
 use trackly_infra::repos::request_chat::{
-    advance_events_read_on, events_cursor_on, legacy_unread_summary_on, list_attachment_audit_on,
-    list_events_on, max_audit_id_on, migrated_flag_on, request_unread_count_on,
-    set_migrated_flag_on, split_read, unread_summary_on,
+    advance_events_read_on, events_cursor_on, involved_user_ids_on, last_resolution_index,
+    legacy_unread_summary_on, list_attachment_audit_on, list_events_on, max_audit_id_on,
+    migrated_flag_on, muted_request_ids_on, people_with_access_on, request_unread_count_on,
+    request_viewer_on, set_migrated_flag_on, split_read, unread_summary_on, EventFile,
 };
 
 const NOW: i64 = 1_700_000_000;
@@ -522,5 +523,196 @@ fn legacy_summary_counts_old_tables_only() {
     assert_eq!(
         legacy_unread_summary_on(&c, PETROV, false).unwrap(),
         [(1, 2)]
+    );
+}
+
+/// Файл сообщения, удалённый из «Вложений», в старом аудите маркера не имеет. Лента его
+/// не показывала; посчитанный, он остался бы непрочитанным навсегда.
+#[test]
+fn events_of_message_files_without_marker_are_neither_listed_nor_counted() {
+    let (c, _g) = fresh_db();
+    c.execute_batch(&format!(
+        "INSERT INTO attachments (id, parent_kind, parent_id, original_name, mime, size_bytes,
+                                  content_hash, created_at_utc, deleted_at_utc, message_id) VALUES
+           (7, 'request', 1, 'акт.pdf', 'application/pdf', 1, 'h7', {NOW}, NULL, NULL),
+           (8, 'request', 1, 'фото.png', 'image/png', 1, 'h8', {NOW}, {NOW}, 5),
+           (9, 'im_message', 5, 'фото.png', 'image/png', 1, 'h9', {NOW}, {NOW}, NULL),
+           (10, 'request', 1, 'скан.png', 'image/png', 1, 'h10', {NOW}, {NOW}, NULL);"
+    ))
+    .unwrap();
+    let mut ids = Vec::new();
+    for (action, file) in [
+        ("custom:attachment_added", 7),
+        ("custom:attachment_deleted", 10),
+        ("custom:attachment_purged", 99),
+        ("custom:attachment_deleted", 8),
+        ("custom:attachment_deleted", 9),
+    ] {
+        let payload = format!("{{\"attachment_id\":{file},\"name\":\"x\"}}");
+        ids.push(audit(&c, 1, action, Some(ADMIN), Some(&payload)));
+    }
+    // Битый payload не роняет ни ленту, ни счётчик.
+    ids.push(audit(
+        &c,
+        1,
+        "custom:attachment_added",
+        None,
+        Some("{битый"),
+    ));
+
+    let files = list_attachment_audit_on(&c, 1).unwrap();
+    let got: Vec<_> = files.iter().map(|f| f.audit_id.unwrap()).collect();
+    assert_eq!(got, [ids[0], ids[1], ids[2], ids[5]]);
+    let state = |mime: &str, deleted| {
+        Some(EventFile {
+            mime: mime.into(),
+            deleted,
+        })
+    };
+    assert_eq!(files[0].file, state("application/pdf", false));
+    assert_eq!(files[1].file, state("image/png", true));
+    assert_eq!(files[2].file, None, "стёртый файл");
+    assert_eq!(files[0].user_name.as_deref(), Some("Иванов И.И."));
+
+    assert_eq!(unread_summary_on(&c, PETROV, false).unwrap(), [(1, 4)]);
+    // Обе стороны сверки переноса считают одинаково.
+    assert_eq!(
+        legacy_unread_summary_on(&c, PETROV, false).unwrap(),
+        [(1, 4)]
+    );
+}
+
+// ------------------------------------------------------------- результат
+
+#[test]
+fn last_resolution_ignores_custom_prefix_and_takes_the_last() {
+    let (c, _g) = fresh_db();
+    assert_eq!(last_resolution_index(&list_events_on(&c, 1).unwrap()), None);
+    for action in [
+        "create",
+        "custom:reject",
+        "custom:accept",
+        "custom:complete",
+        "custom:repair_receive",
+        "custom:something_complete",
+    ] {
+        audit(&c, 1, action, Some(ADMIN), None);
+    }
+    let events = list_events_on(&c, 1).unwrap();
+    assert_eq!(last_resolution_index(&events), Some(3));
+    for action in [
+        "reject",
+        "complete",
+        "repair_complete",
+        "custom:repair_complete",
+    ] {
+        audit(&c, 1, action, Some(ADMIN), None);
+        let events = list_events_on(&c, 1).unwrap();
+        assert_eq!(
+            last_resolution_index(&events),
+            Some(events.len() - 1),
+            "{action}"
+        );
+    }
+}
+
+// ------------------------------------------------------------- доступ и люди
+
+const MANAGER: i64 = 11;
+const MANAGER_ACTED: i64 = 12;
+const MANAGER_WROTE: i64 = 13;
+const MANAGER_READ: i64 = 14;
+const SYSTEM: i64 = 15;
+const DISABLED: i64 = 16;
+const DELETED: i64 = 17;
+const STRANGER_ACTED: i64 = 18;
+const PARTICIPANT: i64 = 19;
+
+/// Все, кроме `MANAGER` и `MANAGER_READ`, что-то делали по заявке 1.
+fn seed_people(c: &Connection) {
+    c.execute_batch(&format!(
+        "INSERT INTO users (id, login, full_name, role, is_active, is_system, deleted_at_utc,
+                            created_at_utc, updated_at_utc) VALUES
+           ({MANAGER}, 'u11', 'Волков В.В.', 'manager', 1, 0, NULL, {NOW}, {NOW}),
+           ({MANAGER_ACTED}, 'u12', 'Орлов О.О.', 'manager', 1, 0, NULL, {NOW}, {NOW}),
+           ({MANAGER_WROTE}, 'u13', 'Белов Б.Б.', 'manager', 1, 0, NULL, {NOW}, {NOW}),
+           ({MANAGER_READ}, 'u14', 'Зайцев З.З.', 'manager', 1, 0, NULL, {NOW}, {NOW}),
+           ({SYSTEM}, 'u15', 'Администратор', 'admin', 1, 1, NULL, {NOW}, {NOW}),
+           ({DISABLED}, 'u16', 'Громов Г.Г.', 'manager', 0, 0, NULL, {NOW}, {NOW}),
+           ({DELETED}, 'u17', 'Дёмин Д.Д.', 'manager', 1, 0, {NOW}, {NOW}, {NOW}),
+           ({STRANGER_ACTED}, 'u18', 'Ершов Е.Е.', 'employee', 1, 0, NULL, {NOW}, {NOW}),
+           ({PARTICIPANT}, 'u19', 'Котов К.К.', 'employee', 1, 0, NULL, {NOW}, {NOW});
+         INSERT INTO request_participants (request_id, user_id, joined_at_utc)
+           VALUES (1, {PARTICIPANT}, {NOW});"
+    ))
+    .unwrap();
+    for user in [MANAGER_ACTED, SYSTEM, DISABLED, DELETED, STRANGER_ACTED] {
+        audit(c, 1, "custom:accept", Some(user), None);
+    }
+    audit(c, 1, "get", Some(MANAGER_READ), None);
+    audit(c, 1, "list", Some(MANAGER_READ), None);
+    audit(c, 2, "custom:accept", Some(MANAGER_READ), None);
+    msg(c, 1, Some(MANAGER_WROTE), None);
+    msg(c, 1, None, None);
+    msg(c, 2, Some(MANAGER), None);
+}
+
+#[test]
+fn involved_are_author_participants_writers_and_actors_with_access() {
+    let (c, _g) = fresh_db();
+    seed_people(&c);
+    assert_eq!(
+        involved_user_ids_on(&c, 1).unwrap(),
+        [PETROV, MANAGER_ACTED, MANAGER_WROTE, PARTICIPANT]
+    );
+    // У ad_register и удалённой заявки чата нет ни для кого.
+    assert_eq!(involved_user_ids_on(&c, 3).unwrap(), Vec::<i64>::new());
+    assert_eq!(involved_user_ids_on(&c, 4).unwrap(), Vec::<i64>::new());
+}
+
+#[test]
+fn people_with_access_are_active_staff_author_and_participants() {
+    let (c, _g) = fresh_db();
+    seed_people(&c);
+    let people = people_with_access_on(&c, 1).unwrap();
+    assert_eq!(
+        people.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+        [
+            ADMIN,
+            PETROV,
+            MANAGER,
+            MANAGER_ACTED,
+            MANAGER_WROTE,
+            MANAGER_READ,
+            PARTICIPANT
+        ]
+    );
+    assert_eq!(people[0].1, "Иванов И.И.");
+    // Тот же ответ, что у доступа по одному (системный - единственная разница).
+    for id in 1..=PARTICIPANT {
+        let viewer = request_viewer_on(&c, 1, id).unwrap().is_some();
+        let listed = people.iter().any(|(p, _)| *p == id);
+        assert_eq!(viewer, listed || id == SYSTEM, "пользователь {id}");
+    }
+    assert!(request_viewer_on(&c, 3, ADMIN).unwrap().is_none());
+    assert!(request_viewer_on(&c, 4, ADMIN).unwrap().is_none());
+    assert!(request_viewer_on(&c, 99, ADMIN).unwrap().is_none());
+}
+
+#[test]
+fn muted_ids_respect_visibility_and_live_requests() {
+    let (c, _g) = fresh_db();
+    c.execute_batch(&format!(
+        "INSERT INTO im_reader_state (conversation_id, user_id, muted)
+           SELECT {CONV} + id, {PETROV}, 1 FROM requests;
+         INSERT INTO im_reader_state (conversation_id, user_id, muted)
+           VALUES ({CONV} + 1, {SIDOROV}, 0);"
+    ))
+    .unwrap();
+    assert_eq!(muted_request_ids_on(&c, PETROV, false).unwrap(), [1]);
+    assert_eq!(muted_request_ids_on(&c, PETROV, true).unwrap(), [1, 2]);
+    assert_eq!(
+        muted_request_ids_on(&c, SIDOROV, true).unwrap(),
+        Vec::<i64>::new()
     );
 }

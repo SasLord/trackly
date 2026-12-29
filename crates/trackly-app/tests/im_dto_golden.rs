@@ -168,6 +168,8 @@ fn conversation_with_pinned_message_serializes_as_fixture() {
             preview: "Из другой беседы".into(),
         }),
         muted: false,
+        request_id: None,
+        can_pin: false,
     };
     assert_eq!(
         serde_json::to_value(conv).unwrap(),

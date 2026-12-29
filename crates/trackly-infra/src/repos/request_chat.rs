@@ -4,10 +4,13 @@
 //! `&Connection` (`Transaction` разыменовывается). `audit_log` только читается:
 //! события в сообщения не копируются (D-06).
 
+use std::collections::HashSet;
+
 use rusqlite::{params, Connection, OptionalExtension};
+use trackly_core::auth::Role;
 use trackly_core::error::AppError;
 
-use super::im_access::access_on;
+use super::im_access::{access_on, request_parent_for_on, request_recipients_on};
 use super::repairs_sqlite::request_visibility_clause;
 use super::SqliteRepairRepository;
 use crate::error_conversions::map_rusqlite;
@@ -22,10 +25,20 @@ const BASELINE_SQL: &str = "COALESCE((SELECT CAST(value AS INTEGER) FROM app_set
 /// Событие с `message_id` - файл сообщения: оно видно в самом сообщении.
 const MESSAGE_MARKER_FILTER: &str = "COALESCE(a.payload_json, '') NOT LIKE '%\"message_id\"%'";
 
+/// То же для старых записей без маркера: удаление и восстановление файла сообщения
+/// раньше писались без него. Лента их не показывала, значит и считать их нельзя:
+/// невидимое событие нечем прочитать, счётчик не погас бы никогда.
+const MESSAGE_FILE_FILTER: &str = "NOT (a.action LIKE 'custom:attachment_%' AND EXISTS ( \
+    SELECT 1 FROM attachments mf \
+     WHERE mf.id = CASE WHEN json_valid(a.payload_json) \
+                        THEN json_extract(a.payload_json, '$.attachment_id') END \
+       AND (mf.message_id IS NOT NULL OR mf.parent_kind = 'im_message')))";
+
 /// Запись аудита видна в чате заявки (и рядовые события, и вложения).
 fn event_filter() -> String {
     format!(
-        "a.entity_type = 'request' AND a.action NOT IN ('list', 'get') AND {MESSAGE_MARKER_FILTER}"
+        "a.entity_type = 'request' AND a.action NOT IN ('list', 'get') \
+         AND {MESSAGE_MARKER_FILTER} AND {MESSAGE_FILE_FILTER}"
     )
 }
 
@@ -156,9 +169,19 @@ pub struct AttachmentAuditRow {
     /// которого записи аудита не нашлось: прочтение по нему не отметить.
     pub audit_id: Option<i64>,
     pub user_id: Option<i64>,
+    pub user_name: Option<String>,
     pub action: String,
     pub created_at_utc: i64,
     pub payload_json: Option<String>,
+    /// Файл сейчас; `None` - строки вложения уже нет (стёрто навсегда).
+    pub file: Option<EventFile>,
+}
+
+/// Состояние файла из события.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventFile {
+    pub mime: String,
+    pub deleted: bool,
 }
 
 /// События заявки без вложений, по возрастанию времени.
@@ -199,8 +222,13 @@ pub fn list_attachment_audit_on(
     request_id: i64,
 ) -> Result<Vec<AttachmentAuditRow>, AppError> {
     let sql = format!(
-        "SELECT a.id, a.user_id, a.action, a.created_at_utc, a.payload_json \
+        "SELECT a.id, a.user_id, a.action, a.created_at_utc, a.payload_json, \
+                u.full_name, f.mime, f.deleted_at_utc IS NOT NULL \
            FROM audit_log a \
+           LEFT JOIN users u ON u.id = a.user_id \
+           LEFT JOIN attachments f \
+             ON f.id = CASE WHEN json_valid(a.payload_json) \
+                            THEN json_extract(a.payload_json, '$.attachment_id') END \
           WHERE a.entity_id = ?1 AND {} \
             AND a.action LIKE 'custom:attachment_%' \
           ORDER BY a.created_at_utc ASC, a.id ASC",
@@ -215,6 +243,14 @@ pub fn list_attachment_audit_on(
                 action: r.get(2)?,
                 created_at_utc: r.get(3)?,
                 payload_json: r.get(4)?,
+                user_name: r.get(5)?,
+                file: match r.get::<_, Option<String>>(6)? {
+                    Some(mime) => Some(EventFile {
+                        mime,
+                        deleted: r.get(7)?,
+                    }),
+                    None => None,
+                },
             })
         })
         .map_err(map_rusqlite)?
@@ -223,7 +259,129 @@ pub fn list_attachment_audit_on(
     Ok(rows)
 }
 
+/// Код действия без приставки `custom:`: одно и то же действие пишут и с ней, и без неё.
+pub fn bare_action(action: &str) -> &str {
+    action.strip_prefix("custom:").unwrap_or(action)
+}
+
+/// Последнее событие с результатом заявки: только у него виден «Комментарий специалиста».
+pub fn last_resolution_index(events: &[RequestEventRow]) -> Option<usize> {
+    events.iter().rposition(|e| {
+        matches!(
+            bare_action(&e.action),
+            "complete" | "reject" | "repair_complete"
+        )
+    })
+}
+
+// ------------------------------------------------------------- доступ и люди
+
+/// Заявка глазами того, кому её чат открыт.
+#[derive(Debug, Clone)]
+pub struct RequestViewer {
+    /// Роль из БД, а не из сессии.
+    pub role: Role,
+    pub requested_by: Option<i64>,
+}
+
+/// Доступ к чату заявки по её номеру, без беседы. `None` одинаково означает: заявки
+/// нет, она удалена, у её типа нет чата, доступа нет.
+pub fn request_viewer_on(
+    conn: &Connection,
+    request_id: i64,
+    user_id: i64,
+) -> Result<Option<RequestViewer>, AppError> {
+    Ok(
+        request_parent_for_on(conn, Some(request_id), user_id)?.map(|(p, role)| RequestViewer {
+            role,
+            requested_by: p.requested_by,
+        }),
+    )
+}
+
+/// Беседа заявки; доступ проверяет вызывающий.
+pub fn conversation_id_on(conn: &Connection, request_id: i64) -> Result<Option<i64>, AppError> {
+    conn.query_row(
+        "SELECT id FROM im_conversations WHERE request_id = ?1 AND kind = 'request'",
+        [request_id],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(map_rusqlite)
+}
+
+/// Кого можно упомянуть (D-12): `(id, ФИО)` всех, кому [`access_on`] даёт доступ, кроме
+/// системного «Администратора» (D-30).
+pub fn people_with_access_on(
+    conn: &Connection,
+    request_id: i64,
+) -> Result<Vec<(i64, String)>, AppError> {
+    let mut stmt = conn
+        .prepare("SELECT full_name FROM users WHERE id = ?1 AND is_system = 0")
+        .map_err(map_rusqlite)?;
+    let mut out = Vec::new();
+    for id in request_recipients_on(conn, Some(request_id))? {
+        let name: Option<String> = stmt
+            .query_row([id], |r| r.get(0))
+            .optional()
+            .map_err(map_rusqlite)?;
+        out.extend(name.map(|n| (id, n)));
+    }
+    Ok(out)
+}
+
+/// Участвующие в заявке (D-07) по возрастанию id: автор, участники, писавшие в чат и
+/// выполнявшие действия. Только те, у кого доступ есть и сейчас, без системного.
+pub fn involved_user_ids_on(conn: &Connection, request_id: i64) -> Result<Vec<i64>, AppError> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT requested_by_user_id FROM requests WHERE id = ?1 \
+             UNION SELECT user_id FROM request_participants WHERE request_id = ?1 \
+             UNION SELECT m.author_user_id FROM im_messages m \
+                     JOIN im_conversations c ON c.id = m.conversation_id \
+                    WHERE c.request_id = ?1 AND m.kind = 'text' \
+             UNION SELECT user_id FROM audit_log \
+                    WHERE entity_type = 'request' AND entity_id = ?1 \
+                      AND action NOT IN ('list', 'get')",
+        )
+        .map_err(map_rusqlite)?;
+    let acted = stmt
+        .query_map([request_id], |r| r.get::<_, Option<i64>>(0))
+        .map_err(map_rusqlite)?
+        .collect::<Result<HashSet<_>, _>>()
+        .map_err(map_rusqlite)?;
+    Ok(people_with_access_on(conn, request_id)?
+        .into_iter()
+        .map(|(id, _)| id)
+        .filter(|id| acted.contains(&Some(*id)))
+        .collect())
+}
+
 // --------------------------------------------------------------- непрочитанное
+
+/// Заявки, которые пользователь заглушил, по возрастанию id; недоступные не отдаются.
+pub fn muted_request_ids_on(
+    conn: &Connection,
+    user_id: i64,
+    staff: bool,
+) -> Result<Vec<i64>, AppError> {
+    let sql = format!(
+        "SELECT r.id FROM im_reader_state rs \
+           JOIN im_conversations c ON c.id = rs.conversation_id \
+           JOIN requests r ON r.id = c.request_id \
+          WHERE rs.user_id = ?1 AND rs.muted = 1 \
+            AND r.deleted_at_utc IS NULL AND r.request_type <> 'ad_register'{} \
+          ORDER BY r.id",
+        visibility_sql(staff)
+    );
+    let mut stmt = conn.prepare(&sql).map_err(map_rusqlite)?;
+    let rows = stmt
+        .query_map([user_id], |r| r.get(0))
+        .map_err(map_rusqlite)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(map_rusqlite)?;
+    Ok(rows)
+}
 
 /// Непрочитанное по заявкам: `(request_id, сообщения + события)`, только больше нуля.
 /// Своё не считается; не-персоналу видны лишь свои заявки (T-56-02-02).
@@ -273,8 +431,9 @@ pub fn request_unread_count_on(
     Ok(count.unwrap_or(0))
 }
 
-/// Счётчики старой модели (`chat_*`), дословная копия прежнего запроса: перенос
-/// сверяет с ними новые (D-32). Больше ни для чего не нужна.
+/// Счётчики старой модели (`chat_*`): перенос сверяет с ними новые (D-32). От прежнего
+/// запроса отличается только [`MESSAGE_FILE_FILTER`] - он нужен обеим сторонам сверки.
+/// Больше ни для чего не нужна.
 pub fn legacy_unread_summary_on(
     conn: &Connection,
     user_id: i64,
@@ -292,7 +451,7 @@ pub fn legacy_unread_summary_on(
                  AND a.action NOT IN ('list', 'get') \
                  AND a.user_id IS NOT ?1 \
                  AND a.id > COALESCE(cr.last_audit_id, {BASELINE_SQL}) \
-                 AND {MESSAGE_MARKER_FILTER}) AS cnt \
+                 AND {MESSAGE_MARKER_FILTER} AND {MESSAGE_FILE_FILTER}) AS cnt \
              FROM requests r \
              LEFT JOIN chat_reads cr ON cr.request_id = r.id AND cr.user_id = ?1 \
             WHERE r.deleted_at_utc IS NULL AND r.request_type <> 'ad_register'{visibility} \

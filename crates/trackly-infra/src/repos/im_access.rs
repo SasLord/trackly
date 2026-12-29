@@ -236,25 +236,36 @@ pub fn access_on(
     }))
 }
 
-fn request_access_on(
+/// Заявка и роль пользователя из БД, если чат заявки ему открыт. Беседа не нужна:
+/// до переноса переписки её ещё нет (Phase 56, D-26).
+pub(super) fn request_parent_for_on(
     conn: &Connection,
-    conv: ImConversationRow,
+    request_id: Option<i64>,
     user_id: i64,
-) -> Result<Option<ConvAccess>, AppError> {
-    let Some(parent) = request_parent_on(conn, conv.request_id)? else {
+) -> Result<Option<(RequestParent, Role)>, AppError> {
+    let Some(parent) = request_parent_on(conn, request_id)? else {
         return Ok(None);
     };
     let Some(role) = active_role_on(conn, user_id)? else {
         return Ok(None);
     };
-    if !request_chat_can_access(
+    let allowed = request_chat_can_access(
         &role,
         Some(user_id),
         parent.requested_by,
         &parent.participants,
-    ) {
+    );
+    Ok(allowed.then_some((parent, role)))
+}
+
+fn request_access_on(
+    conn: &Connection,
+    conv: ImConversationRow,
+    user_id: i64,
+) -> Result<Option<ConvAccess>, AppError> {
+    let Some((parent, _)) = request_parent_for_on(conn, conv.request_id, user_id)? else {
         return Ok(None);
-    }
+    };
     let (last_read_seq, muted) = reader_state_on(conn, conv.id, user_id)?;
     Ok(Some(ConvAccess {
         member: ImMemberRow {
@@ -287,7 +298,11 @@ pub fn recipients_on(conn: &Connection, conversation_id: i64) -> Result<Vec<i64>
     }
 }
 
-fn request_recipients_on(conn: &Connection, request_id: Option<i64>) -> Result<Vec<i64>, AppError> {
+/// Все действующие учётные записи с доступом к чату заявки, включая системную.
+pub(super) fn request_recipients_on(
+    conn: &Connection,
+    request_id: Option<i64>,
+) -> Result<Vec<i64>, AppError> {
     let Some(parent) = request_parent_on(conn, request_id)? else {
         return Ok(Vec::new());
     };

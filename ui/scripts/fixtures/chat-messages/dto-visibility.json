@@ -221,6 +221,8 @@
       "preview": "Из другой беседы"
     },
     "muted": false,
+    "requestId": null,
+    "canPin": false,
     "unreadMentionCount": 0,
     "unreadReactionCount": 0,
     "lastRev": 0

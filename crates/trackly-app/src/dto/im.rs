@@ -1,5 +1,5 @@
-//! DTO ядра мессенджера (Phase 43). Маршруты Tauri-близнецов не имеют (D-02),
-//! поэтому specta не нужна — обычный serde.
+//! DTO ядра мессенджера (Phase 43). `specta::Type` есть только у тех, что входят в
+//! ответы команд десктопа (чат заявки, Phase 56); остальные ходят лишь по HTTP.
 
 use serde::{Deserialize, Serialize};
 
@@ -187,15 +187,19 @@ pub struct ImSyncRequestDto {
     pub conversation_ids: Option<Vec<i64>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImConversationDto {
+    #[specta(type = i32)]
     pub id: i64,
     pub kind: String,
     pub title: Option<String>,
+    #[specta(type = i32)]
     pub last_seq: i64,
+    #[specta(type = i32)]
     pub last_read_seq: i64,
     pub read_only: bool,
+    #[specta(type = Option<i32>)]
     pub left_seq: Option<i64>,
     /// Значение БД (`creator`/`member`); подпись «Автор» рисует клиент (D-01).
     #[serde(default)]
@@ -206,8 +210,10 @@ pub struct ImConversationDto {
     #[serde(default)]
     pub read_only_reason: Option<String>,
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub pinned_at_utc: Option<i64>,
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub peer_user_id: Option<i64>,
     #[serde(default)]
     pub peer_full_name: Option<String>,
@@ -215,26 +221,32 @@ pub struct ImConversationDto {
     pub last_message: Option<ImLastMessageDto>,
     /// Серверный счётчик непрочитанного (D-07).
     #[serde(default)]
+    #[specta(type = i32)]
     pub unread_count: i64,
     /// Непрочитанные обращения к читателю: упоминание, «@все», ответ ему (Фаза 51, D-04).
     /// Считается и в заглушённой беседе.
     #[serde(default)]
+    #[specta(type = i32)]
     pub unread_mention_count: i64,
     /// Сообщения с непрочитанными реакциями читателя (Фаза 51, D-07/D-31); не зависит от
     /// настройки «Уведомлять о реакциях» и от заглушения.
     #[serde(default)]
+    #[specta(type = i32)]
     pub unread_reaction_count: i64,
     /// Максимальная rev окна беседы - стартовый курсор `im_sync` для закрытых бесед.
     #[serde(default)]
+    #[specta(type = i32)]
     pub last_rev: i64,
     /// Курсор прочтения собеседника диалога (галочки, D-05); в комнате null.
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub peer_last_read_seq: Option<i64>,
     /// ФИО текущих участников комнаты; в диалоге и у комнаты «для всех» пусто.
     #[serde(default)]
     pub member_names: Vec<String>,
     /// Число сотрудников с доступом (включая самого читателя); только у вида `everyone` (55.1).
     #[serde(default)]
+    #[specta(type = Option<i32>)]
     pub member_count: Option<i64>,
     /// Закреплённое в беседе сообщение (D-09); удаление снимает закреп.
     #[serde(default)]
@@ -242,24 +254,35 @@ pub struct ImConversationDto {
     /// Заглушена ли беседа самим пользователем (Phase 51, D-01/D-03).
     #[serde(default)]
     pub muted: bool,
+    /// Номер заявки; только у вида `request` (Phase 56).
+    #[serde(default)]
+    #[specta(type = Option<i32>)]
+    pub request_id: Option<i64>,
+    /// Может ли читатель закреплять сообщения.
+    #[serde(default)]
+    pub can_pin: bool,
 }
 
 /// Закреплённое сообщение беседы.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImPinnedMessageDto {
+    #[specta(type = i32)]
     pub id: i64,
+    #[specta(type = i32)]
     pub seq: i64,
     pub author_full_name: Option<String>,
     pub preview: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImLastMessageDto {
     pub kind: String,
+    #[specta(type = Option<i32>)]
     pub author_user_id: Option<i64>,
     pub body_text: String,
+    #[specta(type = i32)]
     pub created_at_utc: i64,
     #[serde(default)]
     pub author_full_name: Option<String>,
@@ -455,12 +478,14 @@ pub struct ImDraftPutResponseDto {
     pub updated_at_utc: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImDraftDto {
+    #[specta(type = i32)]
     pub conversation_id: i64,
     pub body: String,
     pub format: String,
+    #[specta(type = i32)]
     pub updated_at_utc: i64,
 }
 

@@ -55,6 +55,10 @@ export interface ImConversation {
   pinnedMessage?: ImPinnedMessage | null;
   /** Беседа заглушена самим пользователем (бессрочно, Phase 51 D-01). */
   muted?: boolean;
+  /** Номер заявки; только у вида `request`. */
+  requestId?: number | null;
+  /** Может ли читатель закреплять сообщения (пока только в чате заявки). */
+  canPin?: boolean;
 }
 
 /** Агрегат реакций на сообщение: `mine` — ставил ли её читатель. */

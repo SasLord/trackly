@@ -620,6 +620,9 @@ fn build_conversation_dto(
         peer_last_read_seq: extras.peer_last_read_seq,
         member_names: extras.member_names,
         member_count: extras.member_count,
+        request_id: conv.request_id,
+        // Правило закрепа в заявке ставит план 56-09.
+        can_pin: false,
     }
 }
 
@@ -655,7 +658,7 @@ fn preview_last_on(
     Ok(last)
 }
 
-fn conversation_dto_on(
+pub(crate) fn conversation_dto_on(
     conn: &rusqlite::Connection,
     user_id: i64,
     conv_id: i64,
