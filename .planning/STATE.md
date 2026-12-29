@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-29T13:39:28.000Z"
-last_activity: 2026-12-29 -- готов план 56-29
+last_updated: "2026-12-29T14:34:08.000Z"
+last_activity: 2026-12-29 -- готов план 56-30
 progress:
   total_phases: 15
   completed_phases: 7
   total_plans: 129
-  completed_plans: 121
+  completed_plans: 122
   percent: 47
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 56 (чат заявок на модели чата) — EXECUTING
-Plan: 32 of 40
+Plan: 33 of 40
 Status: Executing Phase 56
-Last activity: 2026-12-29 -- готов план 56-29
+Last activity: 2026-12-29 -- готов план 56-30
 Progress: [█████░░░░░] 47% (веха v1.6: 7 из 15 фаз)
+
+### 56-30 decisions (2026-12-29)
+
+- Готовы 33 плана из 40 (01-30, 38-40). Переписка заявок переносится при запуске (`migrate_request_chat` в `context.rs`), целиком или никак; маршрутов `chat_*` нет. Окно «сборок не выпускать до конца плана 30» закрыто.
+- Перенос сработает сам при первом запуске на рабочей dev-базе. На настоящих данных и на Windows не проверен.
+- Открытый вопрос: новый чат не пишет в «Историю» заявки «файл добавлен» (прежний писал). Подробности в `56-30-SUMMARY.md`.
 
 ### 56-29 decisions (2026-12-29)
 
