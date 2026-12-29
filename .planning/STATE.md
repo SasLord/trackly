@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-29T05:04:16.000Z"
-last_activity: 2026-12-29 -- готов план 56-08
+last_updated: "2026-12-29T05:14:02.000Z"
+last_activity: 2026-12-29 -- готов план 56-38
 progress:
   total_phases: 15
   completed_phases: 7
   total_plans: 129
-  completed_plans: 98
+  completed_plans: 99
   percent: 47
 ---
 
@@ -25,10 +25,16 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 56 (чат заявок на модели чата) — EXECUTING
-Plan: 9 of 40
+Plan: 10 of 40
 Status: Executing Phase 56
-Last activity: 2026-12-29 -- готов план 56-08
+Last activity: 2026-12-29 -- готов план 56-38
 Progress: [█████░░░░░] 47% (веха v1.6: 7 из 15 фаз)
+
+### 56-38 decisions (2026-12-29)
+
+- Готовы 10 планов из 40 (01-08, 19, 38). `request_chat_{open,events,events_read,unread,people,mute}` работают по HTTP и командами Tauri через общие `build_request_chat_*`; ключи плоские: `requestId`, `upToAuditId`, `muted`.
+- Прокси Link эти имена не пропускает (тест в `api_proxy.rs`), открывает их Фаза 57.
+- План, который подключит вкладку «Чат» у сотрудника, дополняет `employee_ui_commands` и `employee-allowed-commands.json`.
 
 ### 56-08 decisions (2026-12-29)
 
