@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-29T05:36:16.000Z"
-last_activity: 2026-12-29 -- готов план 56-09
+last_updated: "2026-12-29T05:42:34.000Z"
+last_activity: 2026-12-29 -- готов план 56-20
 progress:
   total_phases: 15
   completed_phases: 7
   total_plans: 129
-  completed_plans: 100
+  completed_plans: 101
   percent: 47
 ---
 
@@ -25,10 +25,15 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 56 (чат заявок на модели чата) — EXECUTING
-Plan: 11 of 40
+Plan: 12 of 40
 Status: Executing Phase 56
-Last activity: 2026-12-29 -- готов план 56-09
+Last activity: 2026-12-29 -- готов план 56-20
 Progress: [█████░░░░░] 47% (веха v1.6: 7 из 15 фаз)
+
+### 56-20 decisions (2026-12-29)
+
+- Готовы 12 планов из 40 (01-09, 19, 20, 38). `toThreadEvents` и `buildStateBar` (`ui/src/features/requests/chat/`) строят модели для `EventRow` и `StateBar`; событиям нужен полный список в порядке сервера, полосе - обновляемый `nowSec`.
+- `check-request-statebar` читает коды аудита заявки из исходников Rust: новый код без ветки в `eventView` и `eventText` красит `lint`.
 
 ### 56-09 decisions (2026-12-29)
 
