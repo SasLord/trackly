@@ -90,8 +90,8 @@ function clear(): void {
   chatMessages.olderError = false;
   chatMessages.syncError = false;
   chatMessages.atBottom = true;
-  chatMessages.focusReq = null;
   chatMessages.extendedSeq = 0;
+  chatMessages.focusReq = null;
 }
 
 registerUserScopedReset(() => {
