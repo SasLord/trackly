@@ -30,6 +30,7 @@ use trackly_infra::repos::audit_log_sqlite::{AuditEntry, SqliteAuditLogRepositor
 use trackly_infra::repos::chat_sqlite::SqliteChatRepository;
 use trackly_infra::repos::repairs_sqlite::SqliteRepairRepository;
 use trackly_infra::repos::request_chat;
+use trackly_infra::repos::request_chat_merge::merge_request_conversations_on;
 use trackly_infra::repos::requests_sqlite::SqliteRequestRepository;
 
 use crate::dto::printer::WsEvent;
@@ -1738,9 +1739,11 @@ impl RepairService {
     /// с тем же хешем (файлы на диске не трогаются; хранилище адресуется по хешу, purge
     /// считает строки), по цели уходит `AttachmentsChanged`.
     ///
-    /// D-09: сообщения чата поглощаемой заявки переносятся в целевую с исходным
-    /// временем (`moved_from_request_id`); копии вложений сохраняют `message_id`,
-    /// у оригиналов он обнуляется.
+    /// D-09, Phase 56 D-29: сообщения чата поглощаемой заявки переходят в целевую с
+    /// исходным временем (`moved_from_request_id`) вместе со своими файлами: те не
+    /// копируются. Пока переписка не перенесена (D-33), переставляются строки
+    /// `chat_messages`; тогда копии вложений сохраняют `message_id`, у оригиналов он
+    /// обнуляется.
     pub async fn merge_into_open(
         &self,
         dto: RepairMergeDto,
@@ -1754,7 +1757,7 @@ impl RepairService {
         let request_repo = self.request_repo.clone();
         let audit_repo = self.audit_repo.clone();
 
-        let (target_id, copied_attachments, drafts) = self
+        let (target_id, copied_attachments, drafts, merged) = self
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
@@ -1867,7 +1870,13 @@ impl RepairService {
                 // D-35: живые вложения поглощаемой -> новые строки у цели (тот же хеш).
                 let attachment_repo = SqliteAttachmentRepository;
                 // D-09: сначала переносим сообщения (FK message_id у копий вложений).
-                SqliteChatRepository.move_messages_on(&tx, request_id, target)?;
+                // D-33: до переноса `chat_*` -> `im_*` работает прежний путь.
+                let merged = if request_chat::migrated_flag_on(&tx)? {
+                    Some(merge_request_conversations_on(&tx, request_id, target)?)
+                } else {
+                    SqliteChatRepository.move_messages_on(&tx, request_id, target)?;
+                    None
+                };
                 let mut copied: usize = 0;
                 for a in attachment_repo.list_by_parent_on(&tx, "request", request_id, false)? {
                     let new_id = attachment_repo.insert_on(
@@ -1881,10 +1890,12 @@ impl RepairService {
                             content_hash: &a.content_hash,
                             uploaded_by_user_id: a.uploaded_by_user_id,
                             created_at_utc: a.created_at_utc,
-                            message_id: a.message_id,
+                            message_id: a.message_id.filter(|_| merged.is_none()),
                         },
                     )?;
-                    attachment_repo.clear_message_id_on(&tx, a.id)?;
+                    if merged.is_none() {
+                        attachment_repo.clear_message_id_on(&tx, a.id)?;
+                    }
                     audit_repo.insert(
                         &tx,
                         AuditEntry {
@@ -1957,11 +1968,21 @@ impl RepairService {
                     },
                 )?;
                 tx.commit().map_err(map_rusqlite)?;
-                Ok((target, copied, drafts))
+                Ok((target, copied, drafts, merged))
             })
             .await?;
 
         self.publisher.drafts_cleared(drafts.as_ref());
+        let moved_files = merged.as_ref().map_or(0, |m| m.moved_files);
+        if let Some(m) = &merged {
+            for effect in [&m.source, &m.target] {
+                self.publisher.changed(effect, user_id);
+            }
+            if moved_files > 0 {
+                self.publisher
+                    .attachments_changed(m.source.request.as_ref());
+            }
+        }
         // Сигнал по обеим заявкам (участники читаются после коммита).
         let done = self.finish_transition(request_id, caller).await?;
         if let Some(ws) = &self.ws_tx {
@@ -1980,7 +2001,7 @@ impl RepairService {
                 requested_by_user_id: target_row.requested_by_user_id,
                 participant_user_ids: participants.clone(),
             });
-            if copied_attachments > 0 {
+            if copied_attachments + moved_files > 0 {
                 let _ = ws.send(WsEvent::AttachmentsChanged {
                     parent_kind: "request".to_string(),
                     parent_id: target_id,

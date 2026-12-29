@@ -1,15 +1,31 @@
-//! Phase 41.5, план 09: объединение заявок переносит переписку (D-09).
+//! Объединение заявок переносит переписку: на модели `im_*` (Фаза 56-15, D-29) и, пока
+//! переписка не перенесена, по-старому, в `chat_messages` (41.5 D-09, D-33).
 //! Данные вымышленные: «Иванов И.И.», «Петров П.П.».
 
+mod attachments_support;
+mod chat_support;
 mod entities_support;
+mod im_support;
 mod repair_support;
+mod request_chat_support;
 
-use entities_support::fixture::{admin, make_test_ctx, seed_device, seed_place};
+use axum::http::StatusCode;
+use chat_support::{ident, upload};
+use entities_support::fixture::{
+    admin, collect_events, drain, make_test_ctx, seed_device, seed_place,
+};
+use im_support::http::post;
 use repair_support::{manager, seed_user};
+use request_chat_support::{edit, react, ready, sent, world, Person, World};
 use rusqlite::params;
+use serde_json::{json, Value};
 use trackly_app::context::AppCtx;
 use trackly_app::dto::chat::ChatItemDto;
+use trackly_app::dto::printer::WsEvent;
 use trackly_app::dto::repair::{RepairCreateDto, RepairMergeDto, RepairMoveChoiceDto};
+use trackly_app::services::attachment_service::ParentRef;
+use trackly_core::auth::Role;
+use trackly_core::domain::attachments::ParentKind;
 use trackly_infra::error_conversions::map_rusqlite;
 use trackly_infra::repos::attachments_sqlite::{AttachmentNew, SqliteAttachmentRepository};
 use trackly_infra::repos::chat_sqlite::{ChatMessageNew, SqliteChatRepository};
@@ -250,4 +266,391 @@ async fn chat_merge_attachment_marks() {
 async fn chat_merge_without_messages() {
     let fx = fixture().await;
     merge(&fx).await;
+}
+
+// ------------------------------------------------- до переноса переписки (D-33)
+
+/// Все строки таблицы текстом: сверка «ничего не изменилось».
+fn dump(ctx: &AppCtx, table: &str) -> Vec<String> {
+    let c = ctx.readers.acquire();
+    let mut st = c.prepare(&format!("SELECT * FROM {table}")).expect("sql");
+    let n = st.column_count();
+    let rows = st
+        .query_map([], |r| {
+            (0..n)
+                .map(|i| Ok(format!("{:?}", r.get::<_, rusqlite::types::Value>(i)?)))
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .expect("строки");
+    let mut out: Vec<String> = rows.map(|r| r.expect("строка").join("|")).collect();
+    out.sort();
+    out
+}
+
+fn number(ctx: &AppCtx, sql: &str) -> i64 {
+    ctx.readers
+        .acquire()
+        .query_row(sql, [], |r| r.get(0))
+        .expect("число")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn merge_before_migration_then_backfill() {
+    let fx = fixture().await;
+    let own = add_message(&fx, fx.target, fx.petrov, "Сообщение цели", 1_700_000_200).await;
+    let m1 = add_message(&fx, fx.source, fx.ivanov, "Первое", 1_700_000_100).await;
+    let m2 = add_message(&fx, fx.source, fx.ivanov, "Второе", 1_700_000_300).await;
+    let source = fx.source;
+    fx.ctx
+        .writer
+        .execute(move |conn| {
+            conn.execute(
+                "INSERT INTO attachments (parent_kind, parent_id, original_name, mime, size_bytes, \
+                 content_hash, created_at_utc, message_id) \
+                 VALUES ('request', ?1, 'фото.png', 'image/png', 1, 'aa', 1700000100, ?2)",
+                params![source, m1],
+            )
+            .map_err(map_rusqlite)
+        })
+        .await
+        .expect("файл");
+
+    let before = dump(&fx.ctx, "im_messages");
+    merge(&fx).await;
+    assert_eq!(dump(&fx.ctx, "im_messages"), before, "без флага");
+    assert_eq!(number(&fx.ctx, "SELECT COUNT(*) FROM im_conversations"), 0);
+
+    // Перенос сам сверяет «до и после»: расхождение вернуло бы ошибку.
+    ready(&fx.ctx).await;
+    let c = fx.ctx.readers.acquire();
+    let rows: Vec<(i64, i64, Option<i64>, i64)> = c
+        .prepare(
+            "SELECT m.legacy_chat_id, c.request_id, m.moved_from_request_id, \
+                    (SELECT COUNT(*) FROM attachments a \
+                      WHERE a.parent_kind = 'im_message' AND a.parent_id = m.id) \
+               FROM im_messages m JOIN im_conversations c ON c.id = m.conversation_id \
+              ORDER BY m.seq",
+        )
+        .expect("sql")
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .expect("строки")
+        .collect::<Result<_, _>>()
+        .expect("строка");
+    assert_eq!(
+        rows,
+        [
+            (m1, fx.target, Some(fx.source), 1),
+            (own, fx.target, None, 0),
+            (m2, fx.target, Some(fx.source), 0),
+        ]
+    );
+    drop(c);
+    fx.ctx.shutdown.cancel();
+}
+
+// ------------------------------------------------- после переноса (D-29)
+
+/// Две заявки в работе: цель с устройством (автор - автор мира) и источник без него
+/// (автор - участник мира).
+struct Pair {
+    w: World,
+    device: i64,
+    target: i64,
+    target_conv: i64,
+    source: Side,
+}
+
+struct Side {
+    request: i64,
+    version: i64,
+    conv: i64,
+}
+
+fn conv_of(w: &World, request: i64) -> i64 {
+    number(
+        &w.ctx,
+        &format!("SELECT id FROM im_conversations WHERE request_id = {request}"),
+    )
+}
+
+async fn repair_in_work(w: &World, author: &Person, device_id: Option<i64>) -> Side {
+    let dto = RepairCreateDto {
+        device_id,
+        description: "Не включается".into(),
+    };
+    let r = w.ctx.repairs.create(dto, &manager(author.id)).await;
+    let r = r.expect("создание").request;
+    let done = w
+        .ctx
+        .repairs
+        .accept(r.id, r.version, RepairMoveChoiceDto::Stay, &admin())
+        .await
+        .expect("принятие");
+    Side {
+        request: r.id,
+        version: done.request.version,
+        conv: conv_of(w, r.id),
+    }
+}
+
+async fn pair() -> Pair {
+    let w = world().await;
+    let room = seed_place(&w.ctx, "Кабинет 12").await;
+    let device = seed_device(&w.ctx, 1, "ПК-1", "INV-1", Some(room), None).await;
+    let target = repair_in_work(&w, &w.author, Some(device)).await;
+    let source = repair_in_work(&w, &w.participant, None).await;
+    Pair {
+        w,
+        device,
+        target: target.request,
+        target_conv: target.conv,
+        source,
+    }
+}
+
+async fn ok(w: &World, cmd: &str, p: &Person, body: Value) -> Value {
+    let (st, r) = post(&w.ctx, cmd, &p.ck, body).await;
+    assert_eq!(st, StatusCode::OK, "{cmd}: {r}");
+    r
+}
+
+async fn merge_http(p: &Pair, source: &Side) {
+    let body = json!({ "dto": { "requestId": source.request, "version": source.version,
+                                "deviceId": p.device } });
+    let r = ok(&p.w, "repairs_merge_into_open", &p.w.manager, body).await;
+    assert_eq!(r["targetRequestId"], p.target, "{r}");
+}
+
+async fn history(w: &World, p: &Person, conv: i64) -> Vec<Value> {
+    let r = ok(w, "im_history", p, json!({ "conversationId": conv })).await;
+    r["messages"].as_array().expect("messages").clone()
+}
+
+/// Разводит время сообщений: тест быстрее секунды.
+async fn set_time(w: &World, id: i64, at: i64) {
+    w.ctx
+        .writer
+        .execute(move |conn| {
+            conn.execute(
+                "UPDATE im_messages SET created_at_utc = ?2 WHERE id = ?1",
+                params![id, at],
+            )
+            .map_err(map_rusqlite)
+        })
+        .await
+        .expect("время");
+}
+
+async fn files(w: &World, request: i64) -> Vec<i64> {
+    let body = json!({ "parentKind": "request", "parentId": request });
+    let r = ok(w, "attachments_list", &w.manager, body).await;
+    let items = r["items"].as_array().expect("items");
+    let mut ids: Vec<i64> = items.iter().map(|a| a["id"].as_i64().unwrap()).collect();
+    ids.sort_unstable();
+    ids
+}
+
+async fn attach(w: &World, who: &Person, kind: ParentKind, id: i64, side: u32) -> i64 {
+    let png = attachments_support::png_sized(side, 9);
+    let who = ident(who.id, Role::Employee);
+    let up = upload(&w.ctx, &who, ParentRef { kind, id }, "фото.png", &png).await;
+    up.expect("загрузка").attachment.expect("принят").id
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn merge_after_migration_over_http() {
+    let p = pair().await;
+    let w = &p.w;
+    let (ctx, src) = (&w.ctx, &p.source);
+    let t1 = sent(ctx, &w.author.ck, p.target_conv, "m-t1", "Сообщение цели").await;
+    let s1 = sent(ctx, &w.participant.ck, src.conv, "m-s1", "Первое").await;
+    let reply = json!({ "conversationId": src.conv, "clientMsgId": "m-s2-0001",
+                        "text": "Ответ", "replyToId": s1 });
+    let s2 = ok(w, "im_send", &w.manager, reply).await["message"]["id"]
+        .as_i64()
+        .expect("id");
+    let (st, r) = react(ctx, &w.manager.ck, src.conv, s1, "👍", true).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let (st, r) = edit(ctx, &w.participant.ck, src.conv, s1, "Первое, исправлено").await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    for (id, at) in [
+        (s1, 1_700_000_100),
+        (t1, 1_700_000_200),
+        (s2, 1_700_000_300),
+    ] {
+        set_time(w, id, at).await;
+    }
+    let old_chat = dump(ctx, "chat_messages");
+    let mut rx = ctx.ws_broadcast.subscribe();
+    drain(&mut rx);
+
+    merge_http(&p, src).await;
+
+    assert_eq!(dump(ctx, "chat_messages"), old_chat, "старая таблица");
+    let feed = history(w, &w.author, p.target_conv).await;
+    let seen: Vec<(i64, i64, Value)> = feed
+        .iter()
+        .filter(|m| m["kind"] == "text")
+        .map(|m| {
+            (
+                m["id"].as_i64().unwrap(),
+                m["createdAtUtc"].as_i64().unwrap(),
+                m["movedFromRequestId"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (s1, 1_700_000_100, json!(src.request)),
+            (t1, 1_700_000_200, Value::Null),
+            (s2, 1_700_000_300, json!(src.request)),
+        ]
+    );
+    let by_id = |id: i64| feed.iter().find(|m| m["id"] == id).expect("сообщение");
+    assert_eq!(by_id(s1)["bodyText"], "Первое, исправлено");
+    assert_eq!(by_id(s1)["reactions"].as_array().map(Vec::len), Some(1));
+    assert_eq!(by_id(s2)["replyTo"]["id"], s1, "{}", by_id(s2));
+    assert_eq!(history(w, &w.manager, src.conv).await, Vec::<Value>::new());
+
+    let opened = ok(
+        w,
+        "request_chat_open",
+        &w.participant,
+        json!({ "requestId": src.request }),
+    )
+    .await;
+    assert_eq!(opened["mergedIntoRequestId"], p.target, "{opened}");
+
+    // Автор перенесённого правит его уже в новой беседе.
+    let (st, r) = edit(ctx, &w.participant.ck, p.target_conv, s1, "Ещё раз").await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+
+    // Сигнал ленты - по обеим беседам, и его видит автор источника.
+    let changed: Vec<(i64, i64, i64)> = collect_events(&mut rx)
+        .into_iter()
+        .filter(|e| e.is_visible_to(&ident(w.participant.id, Role::Employee)))
+        .filter_map(|e| match e {
+            WsEvent::RequestChatChanged {
+                request_id,
+                conversation_id,
+                rev,
+                ..
+            } => Some((request_id, conversation_id, rev)),
+            _ => None,
+        })
+        .collect();
+    let rev_of = |conv: i64| {
+        number(
+            ctx,
+            &format!("SELECT last_seq FROM im_conversations WHERE id = {conv}"),
+        )
+    };
+    // Последнее - сама правка выше.
+    assert_eq!(
+        changed,
+        [
+            (src.request, src.conv, rev_of(src.conv)),
+            (p.target, p.target_conv, rev_of(p.target_conv) - 1),
+            (p.target, p.target_conv, rev_of(p.target_conv)),
+        ]
+    );
+    ctx.shutdown.cancel();
+}
+
+/// Файл сообщения переезжает, обычный файл заявки копируется; ничего не задваивается.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn merge_after_migration_does_not_double_files() {
+    let p = pair().await;
+    let (w, src) = (&p.w, &p.source);
+    let author = &w.participant;
+    let in_message = attach(w, author, ParentKind::ImDraft, src.conv, 8).await;
+    let doc = json!({ "v": 1, "doc": { "type": "doc", "content": [
+        { "type": "image", "attrs": { "attachmentId": in_message } } ] } });
+    let body = json!({ "conversationId": src.conv, "clientMsgId": "m-file-01",
+                       "doc": doc.to_string() });
+    let mid = ok(w, "im_send", author, body).await["message"]["id"].clone();
+    let plain = attach(w, author, ParentKind::Request, src.request, 9).await;
+    let own = attach(w, &w.author, ParentKind::Request, p.target, 10).await;
+    assert_eq!(files(w, src.request).await, [in_message, plain]);
+    let mut rx = w.ctx.ws_broadcast.subscribe();
+    drain(&mut rx);
+
+    merge_http(&p, src).await;
+
+    let after = files(w, p.target).await;
+    assert_eq!(after.len(), 3, "{after:?}");
+    assert!(after.contains(&in_message) && after.contains(&own));
+    assert!(!after.contains(&plain), "обычный файл - копией");
+    assert_eq!(files(w, src.request).await, [plain]);
+    let feed = history(w, &w.author, p.target_conv).await;
+    let moved = feed.iter().find(|m| m["id"] == mid).expect("сообщение");
+    assert_eq!(moved["attachments"][0]["id"], in_message, "{moved}");
+    let mut lists: Vec<i64> = collect_events(&mut rx)
+        .into_iter()
+        .filter_map(|e| match e {
+            WsEvent::AttachmentsChanged { parent_id, .. } => Some(parent_id),
+            _ => None,
+        })
+        .collect();
+    lists.sort_unstable();
+    let mut want = [src.request, p.target];
+    want.sort_unstable();
+    assert_eq!(lists, want, "оба списка файлов");
+    w.ctx.shutdown.cancel();
+}
+
+/// Прочитанное до объединения не всплывает, непрочитанное не гаснет.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn merge_after_migration_keeps_unread() {
+    let p = pair().await;
+    let (w, src) = (&p.w, &p.source);
+    let t1 = sent(&w.ctx, &w.author.ck, p.target_conv, "u-t1", "Не прочитано").await;
+    let s1 = sent(&w.ctx, &w.participant.ck, src.conv, "u-s1", "Прочитано").await;
+    set_time(w, t1, 1_700_000_100).await;
+    set_time(w, s1, 1_700_000_200).await;
+    let body = json!({ "conversationId": src.conv, "upToSeq": 1 });
+    ok(w, "im_mark_read", &w.manager, body).await;
+
+    merge_http(&p, src).await;
+
+    let unread = |user: i64| {
+        let c = w.ctx.readers.acquire();
+        trackly_infra::repos::request_chat::request_unread_count_on(&c, p.target_conv, user)
+            .expect("счётчик")
+    };
+    assert_eq!(unread(w.manager.id), 1);
+    assert_eq!(unread(w.manager2.id), 2);
+    assert_eq!(unread(w.author.id), 1);
+    w.ctx.shutdown.cancel();
+}
+
+/// Два объединения подряд в одну заявку: у каждого сообщения свой источник.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_merges_in_a_row_keep_both_origins() {
+    let p = pair().await;
+    let w = &p.w;
+    let second = repair_in_work(w, &w.manager2, None).await;
+    let t = sent(&w.ctx, &w.author.ck, p.target_conv, "c-t", "Цель").await;
+    let a = sent(&w.ctx, &w.participant.ck, p.source.conv, "c-a", "Первый").await;
+    let b = sent(&w.ctx, &w.manager2.ck, second.conv, "c-b", "Второй").await;
+    for (id, at) in [(b, 1_700_000_100), (a, 1_700_000_200), (t, 1_700_000_300)] {
+        set_time(w, id, at).await;
+    }
+    merge_http(&p, &p.source).await;
+    merge_http(&p, &second).await;
+    let feed: Vec<(Value, Value)> = history(w, &w.author, p.target_conv)
+        .await
+        .iter()
+        .map(|m| (m["id"].clone(), m["movedFromRequestId"].clone()))
+        .collect();
+    assert_eq!(
+        feed,
+        [
+            (json!(b), json!(second.request)),
+            (json!(a), json!(p.source.request)),
+            (json!(t), Value::Null),
+        ]
+    );
+    w.ctx.shutdown.cancel();
 }

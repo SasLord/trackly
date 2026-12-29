@@ -338,6 +338,7 @@ const OPS_MUTATORS: &[&str] = &[
     // Не из im_ops: беседа и черновики заявки живут вместе с ней (Фаза 56, D-20).
     "ensure_conversation_on",
     "clear_drafts_on",
+    "merge_request_conversations_on",
 ];
 
 /// (файл, функция) допустимых мест вызова мутаций `im_ops`.
@@ -424,6 +425,11 @@ const OPS_CALL_SITES: &[(&str, &str)] = &[
     // Новая заявка получает беседу в своей транзакции.
     ("trackly-app/src/services/request_service.rs", "create"),
     ("trackly-app/src/services/repair_service.rs", "try_create"),
+    // Объединение заявок: одна беседа вливается в другую (D-29).
+    (
+        "trackly-app/src/services/repair_service.rs",
+        "merge_into_open",
+    ),
     // Закрытие и удаление заявки стирают черновики её чата.
     (
         "trackly-infra/src/repos/requests_sqlite.rs",
