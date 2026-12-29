@@ -18,6 +18,8 @@
 //   [R10] заглушение: unreadTotal по политике (muted без @ не считается, реакция считается),
 //        оптимистичный muted, откат с тостом при ошибке im_mute; ошибка раннего запроса при
 //        быстрых переключениях не перетирает значение последнего (U-WR-04);
+//   [R11] injectFrame: кадр доходит до подписчиков без сокета; origin: 'request' не перечитывает
+//        im_list, без origin перечитывает; parseImFrame origin из сети не переносит (Фаза 56, план 40);
 //   [R9] непрерывная серия сигналов перечитывает список не позже REFRESH_MAX_WAIT_MS.
 //
 // Usage: node scripts/check-chat-realtime.mjs [--selftest]
@@ -142,6 +144,25 @@ async function runCases(overrides) {
   for (let i = 0; i < 5; i++) emit({ type: 'im_changed', conversationId: 2, rev: 1 });
   await settle();
   expect('R2', lists() === b0 + 1, `серия из 5 кадров: запросов ${lists() - b0}`);
+
+  // R11
+  const rt = await import(pkgUrl('chat', 'stores/realtime.svelte.ts'));
+  const seen = [];
+  const offSeen = rt.subscribeFrames((f) => seen.push(f));
+  const own = { type: 'im_changed', conversationId: 7, rev: 1, origin: 'request' };
+  const i0 = lists();
+  rt.injectFrame(own);
+  await settle();
+  expect('R11', seen.length === 1 && seen[0] === own, `подписчик получил: ${JSON.stringify(seen)}`);
+  expect('R11', lists() === i0, 'кадр заявки перечитал im_list');
+  rt.injectFrame({ type: 'im_changed', conversationId: 2, rev: 1 });
+  await settle();
+  expect('R11', lists() === i0 + 1, `кадр без origin: запросов ${lists() - i0}`);
+  offSeen();
+  for (const k of cases.frames) {
+    const parsed = rt.parseImFrame({ ...k.frame, origin: 'request' });
+    expect('R11', parsed === null || !('origin' in parsed), `${k.name}: origin принят из сети`);
+  }
 
   // R3
   H.list = [conv(2, 3)];
@@ -332,6 +353,20 @@ async function runCases(overrides) {
 }
 
 const MUTANTS = [
+  {
+    name: 'кадр заявки перечитывает список',
+    file: CONV_REL,
+    from: "  if (frame.origin === 'request') return;\n",
+    to: '',
+    expect: 'R11',
+  },
+  {
+    name: 'origin принимается из сети',
+    file: '../../packages/chat/src/stores/realtime.svelte.ts',
+    from: '      scope: r.scope,\n',
+    to: "      scope: r.scope,\n      origin: r.origin === 'request' ? 'request' : undefined,\n",
+    expect: 'R11',
+  },
   {
     name: 'сигнал отбрасывается по rev',
     file: CONV_REL,

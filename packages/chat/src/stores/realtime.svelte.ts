@@ -26,6 +26,7 @@ function presenceStateOf(s: unknown): ImPresenceFrame['state'] {
 /**
  * Приведение WS-кадра к ImFrame. Union WsEvent не расширяем (D-03): кадры IM приходят как
  * неизвестный тип, поэтому поля проверяются по одному. Иное или битое — null.
+ * Поле origin сюда не переносится: его ставит только сам клиент (injectFrame).
  */
 export function parseImFrame(e: unknown): ImFrame | null {
   if (!e || typeof e !== 'object') return null;
@@ -93,14 +94,21 @@ export function subscribeResync(handler: ResyncHandler): () => void {
   };
 }
 
+/**
+ * Раздаёт кадр подписчикам, как пришедший по сети. Внешний источник - чат заявки: его события
+ * приходят как WsEvent, вызывающий переводит их в ImFrame и ставит origin: 'request'.
+ */
+export function injectFrame(frame: ImFrame): void {
+  for (const h of [...frameHandlers]) h(frame);
+}
+
 /** Запускает единственную подписку на WS (refcount: повтор не плодит подписок). */
 export function startChatRealtime(): void {
   refs += 1;
   if (refs > 1) return;
   offEvent = onWsEvent((e) => {
     const frame = parseImFrame(e);
-    if (!frame) return;
-    for (const h of [...frameHandlers]) h(frame);
+    if (frame) injectFrame(frame);
   });
   offResync = onWsResync(() => {
     for (const h of [...resyncHandlers]) h();

@@ -10,7 +10,12 @@ import { isRequest } from '../policies/kinds';
 import { unreadConvCount, type NotifyConvLike } from '../policies/notifyBadge';
 import { showChatToast } from '../toast.svelte';
 import type { ImConversation, ImFrame } from '../types';
-import { openContext, setOpenContext } from './openContext.svelte';
+import {
+  findConversation,
+  openContext,
+  patchConversation,
+  setOpenContext,
+} from './openContext.svelte';
 import {
   startChatRealtime,
   stopChatRealtime,
@@ -50,6 +55,7 @@ registerUserScopedReset(() => {
   chatConversations.loaded = false;
   chatConversations.error = false;
   chatConversations.openId = null;
+  requestMutes.clear();
 });
 
 function isConversation(c: unknown): c is ImConversation {
@@ -162,8 +168,11 @@ let muteSeq = 0;
  * Ответ или ошибка более раннего запроса (быстрое «заглушить → включить») не трогают значение,
  * выставленное более поздним; откат пишет прежнее значение, только если в списке всё ещё наше
  * оптимистичное (его не перезаписало перечитывание scope=mute), и сверяется с сервером.
+ * Заявка заглушается своей операцией, список при этом не перечитывается.
  */
 export async function setConversationMuted(id: number, muted: boolean): Promise<void> {
+  const known = findConversation(id);
+  if (known && isRequest(known.kind)) return setRequestMuted(known, muted);
   const req = ++muteSeq;
   muteReq.set(id, req);
   const latest = () => muteReq.get(id) === req;
@@ -191,6 +200,54 @@ export async function setConversationMuted(id: number, muted: boolean): Promise<
   }
 }
 
+interface RequestMute {
+  /** Последнее значение, выбранное пользователем. */
+  value: boolean;
+  /** Что сохранено на сервере: значение до серии нажатий, затем из последнего удачного запроса. */
+  base: boolean | undefined;
+  baseReq: number;
+  pending: number;
+}
+
+/** Незавершённые заглушения заявок по id беседы. */
+const requestMutes = new Map<number, RequestMute>();
+
+/**
+ * Заглушение заявки (request_chat_mute, ответ пустой). Перечитать, как im_list, здесь нечего,
+ * поэтому после серии нажатий остаётся значение последнего удачного запроса, а не последнего
+ * нажатого.
+ */
+async function setRequestMuted(conv: ImConversation, muted: boolean): Promise<void> {
+  const { id, requestId } = conv;
+  const req = ++muteSeq;
+  const entry = requestMutes.get(id) ?? { value: muted, base: conv.muted, baseReq: 0, pending: 0 };
+  requestMutes.set(id, entry);
+  entry.value = muted;
+  entry.pending += 1;
+  patchConversation(id, { muted });
+  let failed = false;
+  try {
+    await getChatHost().call('request_chat_mute', { requestId, muted });
+    if (req > entry.baseReq) {
+      entry.base = muted;
+      entry.baseReq = req;
+    }
+  } catch {
+    failed = true;
+  }
+  // Пользователь сменился: ни значения, ни тоста.
+  if (requestMutes.get(id) !== entry) return;
+  entry.pending -= 1;
+  if (entry.pending === 0) {
+    requestMutes.delete(id);
+    // Без удачных запросов откатывается только своё значение, а не пришедшее с сервера.
+    if (entry.baseReq > 0 || findConversation(id)?.muted === entry.value) {
+      patchConversation(id, { muted: entry.base });
+    }
+  }
+  if (failed) showChatToast('error', MUTE_ERROR_TEXT);
+}
+
 /** Подписчик сигнала prefs (оформление); возвращает отписку. */
 export function onPrefsSignal(handler: () => void): () => void {
   prefsHandlers.add(handler);
@@ -208,6 +265,8 @@ export function onDraftSignal(handler: () => void): () => void {
 }
 
 function handleFrame(frame: ImFrame): void {
+  // Заявок в списке нет: перечитывать im_list из-за них не нужно (T-56-40-02).
+  if (frame.origin === 'request') return;
   if (frame.type === 'im_changed') {
     scheduleRefresh();
     return;

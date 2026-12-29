@@ -57,6 +57,7 @@
   "repairs_create",
   "repairs_device_options",
   "repairs_get_state",
+  "request_chat_mute",
   "request_printer_options",
   "requests_cancel",
   "requests_counts",

@@ -556,6 +556,8 @@ async function syncOne(id: number): Promise<void> {
 }
 
 function onFrame(frame: ImFrame): void {
+  // О заявках уведомляет раздел «Заявки»: здесь реакция дала бы вторую карточку.
+  if (frame.origin === 'request') return;
   if (!baseLoaded) return;
   if (frame.type === 'im_changed') {
     const id = frame.conversationId;

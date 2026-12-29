@@ -315,13 +315,17 @@ export interface ImWsLostFrame {
   type: 'ws_lost';
 }
 
-export type ImFrame =
+export type ImFrame = (
   | ImChangedFrame
   | ImStateChangedFrame
   | ImPresenceFrame
   | ImPresenceBatchFrame
   | ImTypingFrame
-  | ImWsLostFrame;
+  | ImWsLostFrame
+) & {
+  /** Кадр чата заявки (injectFrame). Из сети поле не принимается: parseImFrame его не переносит. */
+  origin?: 'request';
+};
 
 /** Чип файла черновика сообщения (фаза 49-12). */
 export interface DraftFileChip {
