@@ -41,6 +41,7 @@
     cancelEdit,
     canRetryEdit,
     chatEdit,
+    hasRemovedSourceFile,
     isEditing,
     removeEditFile,
     retryEditFile,
@@ -65,6 +66,7 @@
     mentions = false,
     peopleSource = null,
     placeholder: placeholderText = null,
+    removedFileHint = null,
   }: {
     conversationId: number;
     disabled?: boolean;
@@ -78,6 +80,8 @@
     peopleSource?: PeopleSource | null;
     /** Подсказка пустого поля; null - обычная для диалога или комнаты. */
     placeholder?: string | null;
+    /** Подсказка под файлами правки, когда убран файл самого сообщения (DSN-11); null - её нет. */
+    removedFileHint?: string | null;
   } = $props();
 
   const MAX_HEIGHT_RATIO = 0.4;
@@ -105,6 +109,7 @@
         }
       : null,
   );
+  const removedHint = $derived(editing && hasRemovedSourceFile() ? removedFileHint : null);
   /** Подсказка пустой правки (UI-SPEC §9.8): показывается при попытке сохранить. */
   let emptyHint = $state(false);
   const placeholder = $derived(
@@ -395,6 +400,9 @@
       insertedIds={edState.insertedIds}
       onInsertImage={(id) => api?.insertImage(id)}
     />
+    {#if removedHint}
+      <p class="removed" role="status">{removedHint}</p>
+    {/if}
     <div class="field" style:max-height="{maxH}px" onpastecapture={onPaste} role="presentation">
       <!-- Беседа не меняется у живого Composer: ChatShell пересоздаёт его по ключу беседы
            (IN-03), поэтому initialDoc и lastEmitted читаются один раз. -->
@@ -557,6 +565,15 @@
 
   .box.off {
     background: var(--lk-sunken);
+  }
+
+  .removed {
+    margin: 0;
+    padding: 0 var(--lk-space-3);
+    color: var(--lk-text-2);
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 400;
   }
 
   .field {

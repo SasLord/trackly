@@ -29,6 +29,10 @@
 //   [E12] длина и признак «Слишком длинное» в правке — по телу правки (C-WR-02; исходник Composer);
 //   [E13] смена режима правка/черновик сбрасывает историю отмены (C-WR-03): withoutHistory на
 //        настоящем prosemirror-history + исходник Editor/Composer;
+//   [E17] убран исходный файл сообщения (Фаза 56, DSN-11): признак есть до отмены правки; файл,
+//        добавленный при правке, и уже удалённый файл его не дают; подсказку Composer берёт из пропа;
+//   [E18] отказ на упоминание потерявшего доступ получает свой текст, прочие отказы - прежний;
+//        текст, по которому отказ узнаётся, сверен с im_service.rs;
 //   [E16] пределы размера читаются заново в каждой правке, но один раз за правку (ревью 55.4, IN-05).
 // Ограничение: настоящая сеть, редактор и фокус — только в приложении (UNVERIFIED до UAT).
 //
@@ -52,6 +56,7 @@ const CTXMENU = '../../packages/chat/src/components/MessageContextMenu.svelte';
 const EDITOR = '../../packages/chat/src/editor/Editor.svelte';
 const HRESET = '../../packages/chat/src/editor/historyReset.ts';
 const UNK = '../../packages/chat/src/policies/unknownNodes.ts';
+const IM_SERVICE = '../crates/trackly-app/src/services/im_service.rs';
 
 const STUBS = {
   '@trackly/transport/ws': `export function onWsEvent(h) { const s = globalThis.__h.ws; s.add(h); return () => s.delete(h); }
@@ -463,6 +468,60 @@ async function runCases(overrides) {
   expect('E16', (await pick()) === 'uploading', 'новая правка держит прежний предел');
   ed.cancelEdit();
 
+  // E17 (Фаза 56, DSN-11)
+  await open();
+  const twoFiles = { ...own, attachments: [att(7), att(8), { ...att(9), deleted: true }] };
+  expect('E17', ed.hasRemovedSourceFile() === false, 'признак вне правки');
+  ed.startEdit(twoFiles);
+  expect('E17', ed.hasRemovedSourceFile() === false, 'признак сразу после входа в правку');
+  ed.removeEditFile('msg-9');
+  expect('E17', ed.hasRemovedSourceFile() === false, 'признак от уже удалённого файла');
+  await ed.addEditFiles([{ name: 'new.txt', size: 10, type: 'text/plain' }]);
+  await until(() => H.uploads.length === 1);
+  H.uploads[0]?.resolve({ attachment: { id: 94, mime: 'text/plain', hasThumbnail: false } });
+  await until(() => ed.chatEdit.files.some((c) => c.attachmentId === 94));
+  ed.removeEditFile(ed.chatEdit.files.find((c) => c.attachmentId === 94)?.key ?? '');
+  expect('E17', ed.hasRemovedSourceFile() === false, 'признак от файла, добавленного при правке');
+  ed.removeEditFile('msg-8');
+  expect('E17', ed.hasRemovedSourceFile() === true, 'исходный файл убран, признака нет');
+  ed.cancelEdit();
+  expect('E17', ed.hasRemovedSourceFile() === false, 'признак пережил отмену');
+  ed.startEdit(twoFiles);
+  expect('E17', ed.hasRemovedSourceFile() === false, 'признак перешёл в следующую правку');
+  ed.cancelEdit();
+
+  // E18: ответ сервера в том виде, в каком его отдаёт AppError::Validation.
+  const refusal = 'упомянут неизвестный пользователь';
+  const editError = async (error) => {
+    await open();
+    ed.startEdit(own);
+    H.handlers.im_edit = () => {
+      throw error;
+    };
+    toast.chatToasts.items = [];
+    await ed.saveEdit();
+    expect('E18', ed.chatEdit.messageId === 5, 'после отказа правка закрылась');
+    return toast.chatToasts.items[0]?.text;
+  };
+  eq(
+    'E18',
+    'упоминание',
+    await editError({ code: 'VALIDATION', message: `validation [doc]: ${refusal}` }),
+    pol.EDIT_MENTION_ERROR_TEXT,
+  );
+  eq(
+    'E18',
+    'другая проверка',
+    await editError({ code: 'VALIDATION', message: 'validation [doc]: слишком длинное' }),
+    pol.EDIT_ERROR_TEXT,
+  );
+  eq('E18', 'сбой', await editError(new Error('boom')), pol.EDIT_ERROR_TEXT);
+  expect(
+    'E18',
+    fs.readFileSync(path.join(UI, IM_SERVICE), 'utf8').includes(`validation("doc", "${refusal}")`),
+    'im_service.rs отказывает на упоминание другим текстом: поправить UNKNOWN_MENTION',
+  );
+
   // E8 (UAT 50, G-1): на переходе в правку и из неё TipTap присылает onUpdate с документом
   // прежнего режима. Без охраны пустое поле затирало тело правки, а текст правки уходил в
   // черновик беседы. Рантайм рун Composer харнесс не исполняет — проверяется исходник.
@@ -482,6 +541,20 @@ async function runCases(overrides) {
     'E8',
     onDoc.includes('if (editing !== wasEditing) return;'),
     'onDoc пишет в стор до загрузки документа нового режима',
+  );
+  expect(
+    'E17',
+    comp.includes('$derived(editing && hasRemovedSourceFile() ? removedFileHint : null)') &&
+      /\{#if removedHint\}\s*<p class="removed" role="status">\{removedHint\}<\/p>/.test(comp) &&
+      comp.includes('removedFileHint = null,') &&
+      comp.indexOf('<AttachmentChips') < comp.indexOf('{#if removedHint}') &&
+      comp.indexOf('{#if removedHint}') < comp.indexOf('class="field"'),
+    'Composer: подсказка об убранном файле не под файлами или не из пропа',
+  );
+  expect(
+    'E17',
+    !/заявк/i.test(fs.readFileSync(path.join(SRC, COMP), 'utf8')),
+    'Composer знает о заявках: текст обязан приходить снаружи',
   );
   // E9 (UAT 50, G-3): модалка выносится в .lk-root общим действием с destroy; своя копия без
   // destroy оставляла подложку висеть после уничтожения владельца (спиннер «Удалить»).
@@ -578,6 +651,48 @@ async function runCases(overrides) {
 }
 
 const MUTANTS = [
+  {
+    name: 'убранный исходный файл не замечен (DSN-11)',
+    file: EDS,
+    from: 'return chatEdit.sourceFileIds.some((id) => !chatEdit',
+    to: 'return chatEdit.sourceFileIds.some((id) => chatEdit.messageId === id && !chatEdit',
+    expect: 'E17',
+  },
+  {
+    name: 'признак убранного файла переживает отмену (DSN-11)',
+    file: EDS,
+    from: '  chatEdit.sourceFileIds = [];\n',
+    to: '',
+    expect: 'E17',
+  },
+  {
+    name: 'уже удалённый файл даёт подсказку (DSN-11)',
+    file: EDS,
+    from: '.filter((a) => a.deleted !== true)',
+    to: '',
+    expect: 'E17',
+  },
+  {
+    name: 'подсказка об убранном файле без пропа (DSN-11)',
+    file: COMP,
+    from: 'hasRemovedSourceFile() ? removedFileHint : null',
+    to: "hasRemovedSourceFile() ? 'Файл исчезнет' : null",
+    expect: 'E17',
+  },
+  {
+    name: 'отказ на упоминание с общим текстом',
+    file: EDS,
+    from: "showChatToast('error', editErrorText(e));",
+    to: "showChatToast('error', EDIT_ERROR_TEXT);",
+    expect: 'E18',
+  },
+  {
+    name: 'любая проверка сервера читается как упоминание',
+    file: POL,
+    from: ' && err.message.includes(UNKNOWN_MENTION)',
+    to: '',
+    expect: 'E18',
+  },
   {
     name: 'пределы читаются один раз за сеанс (IN-05)',
     file: EDS,

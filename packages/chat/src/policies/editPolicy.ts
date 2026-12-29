@@ -1,6 +1,7 @@
 // Политика правки сообщения (Фаза 50, MOP-01, D-01..D-03). Чистые функции без рун и DOM:
 // проверяются гейтом check-chat-edit. Права решает сервер; здесь только удобство интерфейса.
 
+import { parseAppError } from '@trackly/transport/errors';
 import { canSendDoc } from './composerKeys';
 import { isWireBody } from './draftDoc';
 import { hasUnknownNode } from './unknownNodes';
@@ -8,6 +9,21 @@ import { hasUnknownNode } from './unknownNodes';
 /** Подсказка пустой правки (UI-SPEC §9.8). */
 export const EDIT_EMPTY_HINT =
   'Сообщение не может быть пустым. Чтобы убрать его, выберите «Удалить».';
+
+export const EDIT_ERROR_TEXT = 'Не удалось сохранить изменения. Попробуйте ещё раз.';
+export const EDIT_MENTION_ERROR_TEXT =
+  'В сообщении упомянут человек, которому эта переписка недоступна. Уберите упоминание и сохраните снова.';
+
+/** Отказ сервера на упоминание (`unknown_mention` в im_service.rs): своего кода у него нет. */
+const UNKNOWN_MENTION = 'упомянут неизвестный пользователь';
+
+/** Текст отказа сохранения: повтор не поможет, пока упоминание потерявшего доступ не убрано. */
+export function editErrorText(e: unknown): string {
+  const err = parseAppError(e);
+  return err.code === 'VALIDATION' && err.message.includes(UNKNOWN_MENTION)
+    ? EDIT_MENTION_ERROR_TEXT
+    : EDIT_ERROR_TEXT;
+}
 
 /** Минимум полей сообщения, нужных политике правки. */
 export interface EditableSource {

@@ -12,7 +12,7 @@ import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
 import { getChatHost } from '../host';
 import { checkAddFiles } from '../policies/attachmentLimits';
 import { buildSendWire, isWireBody } from '../policies/draftDoc';
-import { isEditable } from '../policies/editPolicy';
+import { EDIT_ERROR_TEXT, editErrorText, isEditable } from '../policies/editPolicy';
 import { isUnauthorized } from '../policies/sendPolicy';
 import { showChatToast } from '../toast.svelte';
 import type { DraftFileChip, ImMessage } from '../types';
@@ -27,8 +27,6 @@ const loadApi = () => import('@trackly/attachments/api');
 let limits = { maxBytes: 0, maxVideoBytes: 0 };
 const MAX_PARALLEL = 3;
 
-export const EDIT_ERROR_TEXT = 'Не удалось сохранить изменения. Попробуйте ещё раз.';
-
 export const chatEdit = $state({
   conversationId: null as number | null,
   messageId: null as number | null,
@@ -36,6 +34,8 @@ export const chatEdit = $state({
   body: '',
   /** Чипы файлов правки (вложения сообщения и добавленные), отдельно от черновика беседы. */
   files: [] as DraftFileChip[],
+  /** id файлов, с которыми сообщение вошло в правку; уже удалённые (`deleted`) не в счёт. */
+  sourceFileIds: [] as number[],
   saving: false,
 });
 
@@ -58,6 +58,7 @@ function reset(): void {
   chatEdit.messageId = null;
   chatEdit.body = '';
   chatEdit.files = [];
+  chatEdit.sourceFileIds = [];
   chatEdit.saving = false;
   queue.length = 0;
   retryFiles.clear();
@@ -99,10 +100,16 @@ export function startEdit(m: ImMessage): boolean {
   chatEdit.messageId = m.id;
   chatEdit.body = isWireBody(m.bodyJson) ? m.bodyJson : m.bodyText;
   chatEdit.files = (m.attachments ?? []).map(chipFromAttachment);
+  chatEdit.sourceFileIds = (m.attachments ?? []).filter((a) => a.deleted !== true).map((a) => a.id);
   // Администратор мог сменить пределы: каждая правка читает их заново при первом файле (IN-05).
   limits = { maxBytes: 0, maxVideoBytes: 0 };
   chatEdit.saving = false;
   return true;
+}
+
+/** В правке убран хотя бы один исходный файл сообщения (DSN-11). */
+export function hasRemovedSourceFile(): boolean {
+  return chatEdit.sourceFileIds.some((id) => !chatEdit.files.some((c) => c.attachmentId === id));
 }
 
 /** Правка редактора: тело правки (черновик беседы не меняется). */
@@ -330,7 +337,7 @@ export async function saveEdit(): Promise<boolean> {
     }
     chatEdit.saving = false;
     if (isUnauthorized(e)) getChatHost().onUnauthorized?.();
-    showChatToast('error', EDIT_ERROR_TEXT);
+    showChatToast('error', editErrorText(e));
     return false;
   }
 }
