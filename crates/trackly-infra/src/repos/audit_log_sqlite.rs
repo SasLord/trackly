@@ -9,7 +9,7 @@
 //! NB: V008 declares `audit_log` as a hard-delete table (no `deleted_at_utc`
 //! / no `version`). Retention is owned by Phase 7 scheduled tasks.
 
-use rusqlite::{params, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use trackly_core::error::AppError;
 
 use crate::error_conversions::map_rusqlite;
@@ -169,7 +169,8 @@ impl SqliteAuditLogRepository {
     /// Строка остаётся в журнале как история: `action` получает суффикс `_reverted`, из
     /// `payload_json` убирается `act_id`, добавляется `reverted_act_id`. Чтения по акту
     /// (`select_device_mutations_for_act`, `select_latest_device_mutation`) её больше не видят.
-    /// Возвращает число отвязанных строк. Единственный UPDATE над `audit_log`.
+    /// Возвращает число отвязанных строк. Кроме неё `audit_log` правит
+    /// только [`Self::mark_message_file_on`].
     pub fn detach_act_link_in_tx(
         &self,
         tx: &Transaction<'_>,
@@ -187,6 +188,31 @@ impl SqliteAuditLogRepository {
                AND action = ?3 \
                AND json_extract(payload_json, '$.act_id') = ?1",
             params![act_id, device_id, action],
+        )
+        .map_err(map_rusqlite)
+    }
+
+    /// Дописать `message_id` в старые записи о файле сообщения заявки (Phase 56).
+    ///
+    /// До Фазы 56 удаление и восстановление такого файла писались без `message_id`, и лента
+    /// событий узнаёт их по строке `attachments`. Звать в транзакции, которая эту строку
+    /// удаляет: иначе событие всплыло бы в ленте и в счётчике непрочитанного. Кто, что и
+    /// когда сделал, не меняется. Заявка не сверяется: после объединения запись остаётся у
+    /// поглощённой, а id вложения не повторяется.
+    pub fn mark_message_file_on(
+        &self,
+        conn: &Connection,
+        attachment_id: i64,
+        message_id: i64,
+    ) -> Result<usize, AppError> {
+        conn.execute(
+            "UPDATE audit_log SET payload_json = json_set(payload_json, '$.message_id', ?2) \
+             WHERE entity_type = 'request' AND action LIKE 'custom:attachment_%' \
+               AND CASE WHEN json_valid(payload_json) \
+                        THEN json_extract(payload_json, '$.attachment_id') = ?1 \
+                             AND json_extract(payload_json, '$.message_id') IS NULL \
+                        ELSE 0 END",
+            params![attachment_id, message_id],
         )
         .map_err(map_rusqlite)
     }

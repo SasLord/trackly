@@ -21,7 +21,7 @@ use super::im_access::{
     ConvAccess, ELIGIBLE_SQL,
 };
 use super::im_sqlite::{ImConversationRow, ImMessageNew};
-use super::{SqliteAttachmentRepository, SqliteImRepository};
+use super::{SqliteAttachmentRepository, SqliteAuditLogRepository, SqliteImRepository};
 use crate::error_conversions::map_rusqlite;
 
 /// Результат операции: что опубликовать после коммита.
@@ -1284,6 +1284,19 @@ pub fn fts_delete_on(conn: &Connection, id: i64) -> Result<(), AppError> {
     Ok(())
 }
 
+/// Убрать из поискового индекса остатки удалённых и исправленных текстов. Удаление строки
+/// FTS5 только помечает её: трёхбуквенные куски текста с позициями лежат в
+/// `im_messages_fts_data` до слияния сегментов, и по ним текст можно собрать обратно.
+/// Индекс переписывается целиком, поэтому зовёт это только стирание навсегда.
+fn fts_compact_on(conn: &Connection) -> Result<(), AppError> {
+    conn.execute(
+        "INSERT INTO im_messages_fts(im_messages_fts) VALUES ('optimize')",
+        [],
+    )
+    .map_err(map_rusqlite)?;
+    Ok(())
+}
+
 /// Вставка/обновление черновика; `updated_at_utc` строго растёт.
 pub fn upsert_draft_on(
     conn: &Connection,
@@ -2173,6 +2186,10 @@ pub struct PurgeOutcome {
 /// здесь НЕ делается: он сохранил бы текст. Версии сообщения, поисковая запись и все
 /// строки вложений (живые и убранные правкой) удаляются безвозвратно; копии пересылки
 /// живут своими строками, поэтому файл подлежит удалению только при нуле ссылок.
+///
+/// У перенесённого сообщения заявки текст стирается и в исходной строке `chat_messages`
+/// (Фаза 56, D-31): это единственная запись в старые таблицы после переноса. Если старое
+/// сообщение было разделено на части, исходный текст стирает любая из них.
 /// Без собственной транзакции: вызывается внутри транзакции единственного писателя.
 pub fn purge_message_on(
     conn: &Connection,
@@ -2199,15 +2216,15 @@ pub fn purge_message_on(
     if row.purged {
         return Err(validation("message_id", "сообщение уже стёрто"));
     }
-    let hashes: Vec<String> = {
+    let files: Vec<(i64, String)> = {
         let mut st = conn
             .prepare(
-                "SELECT DISTINCT content_hash FROM attachments \
+                "SELECT id, content_hash FROM attachments \
                  WHERE parent_kind = 'im_message' AND parent_id = ?1 ORDER BY content_hash",
             )
             .map_err(map_rusqlite)?;
         let rows = st
-            .query_map([mid], |r| r.get::<_, String>(0))
+            .query_map([mid], |r| Ok((r.get(0)?, r.get(1)?)))
             .map_err(map_rusqlite)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(map_rusqlite)?
     };
@@ -2225,12 +2242,30 @@ pub fn purge_message_on(
     )
     .map_err(map_rusqlite)?;
     fts_delete_on(conn, mid)?;
+    fts_compact_on(conn)?;
+    conn.execute(
+        "DELETE FROM im_message_reads WHERE message_id = ?1",
+        params![mid],
+    )
+    .map_err(map_rusqlite)?;
+    // D-31. Номера старых и новых сообщений пересекаются: только через legacy_chat_id.
+    conn.execute(
+        "UPDATE chat_messages SET body = '' \
+         WHERE id = (SELECT legacy_chat_id FROM im_messages WHERE id = ?1)",
+        params![mid],
+    )
+    .map_err(map_rusqlite)?;
+    for (id, _) in &files {
+        SqliteAuditLogRepository.mark_message_file_on(conn, *id, mid)?;
+    }
     conn.execute(
         "DELETE FROM attachments WHERE parent_kind = 'im_message' AND parent_id = ?1",
         params![mid],
     )
     .map_err(map_rusqlite)?;
-    let had_files = !hashes.is_empty();
+    let had_files = !files.is_empty();
+    let mut hashes: Vec<String> = files.into_iter().map(|(_, hash)| hash).collect();
+    hashes.dedup();
     let mut hashes_to_remove = Vec::new();
     for h in hashes {
         if SqliteAttachmentRepository.count_by_hash_on(conn, &h, None)? == 0 {

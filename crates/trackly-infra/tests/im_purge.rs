@@ -454,3 +454,62 @@ fn admin_delete_marks_admin_as_deleter_in_archived_room() {
     let e = delete_message_as_admin_on(&c, 99, 3, 2, NOW + 7).unwrap_err();
     assert!(matches!(e, trackly_core::error::AppError::NotFound { .. }));
 }
+
+/// Фаза 56, D-31: стирание доходит до исходной строки `chat_messages` и только до неё.
+/// Старые номера нарочно сдвинуты: строка с номером самого сообщения чужая.
+#[test]
+fn purge_wipes_the_legacy_source_row_only() {
+    let (c, _d) = world();
+    for id in 1..=6 {
+        c.execute(
+            "INSERT INTO chat_messages (id, request_id, author_user_id, body, created_at_utc) \
+             VALUES (?1, 1, 1, ?2, ?3)",
+            params![id, format!("старый {id}"), NOW],
+        )
+        .unwrap();
+    }
+    // Сообщения 3 и 4 - части старого 5; у сообщения 2 источника нет.
+    c.execute(
+        "UPDATE im_messages SET legacy_chat_id = 5 WHERE id IN (3, 4)",
+        [],
+    )
+    .unwrap();
+    for id in [2, 3, 4] {
+        c.execute(
+            "INSERT INTO im_message_reads (message_id, user_id, at_utc) VALUES (?1, 2, NULL)",
+            [id],
+        )
+        .unwrap();
+    }
+    let bodies = |c: &Connection| -> Vec<String> {
+        let mut st = c
+            .prepare("SELECT body FROM chat_messages ORDER BY id")
+            .unwrap();
+        let rows = st.query_map([], |r| r.get(0)).unwrap();
+        rows.collect::<Result<_, _>>().unwrap()
+    };
+    let mut expected: Vec<String> = (1..=6).map(|id| format!("старый {id}")).collect();
+
+    soft_delete(&c, 2, 7);
+    soft_delete(&c, 4, 8);
+    c.execute("UPDATE im_conversations SET last_seq = 8 WHERE id = 1", [])
+        .unwrap();
+    purge_message_on(&c, 1, 2, NOW + 10).unwrap();
+    assert_eq!(
+        bodies(&c),
+        expected,
+        "без источника старые строки не меняются"
+    );
+
+    purge_message_on(&c, 1, 4, NOW + 11).unwrap();
+    expected[4].clear();
+    assert_eq!(bodies(&c), expected, "стёрт только источник");
+    let left: Vec<i64> = c
+        .prepare("SELECT message_id FROM im_message_reads ORDER BY message_id")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(left, vec![3], "отметки стёртых сообщений ушли");
+}

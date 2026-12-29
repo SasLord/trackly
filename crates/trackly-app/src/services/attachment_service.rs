@@ -1467,6 +1467,10 @@ impl AttachmentService {
                     });
                 }
                 let file = message_file_on(&tx, parent, id)?;
+                if let Some(file) = &file {
+                    // Без строки вложения старые записи о файле всплыли бы в ленте событий.
+                    audit_repo.mark_message_file_on(&tx, id, file.message_id)?;
+                }
                 repo.delete_row_on(&tx, id)?;
                 let last = repo.count_by_hash_on(&tx, &row.content_hash, None)? == 0;
                 let (action, name) = ("custom:attachment_purged", &row.original_name);
