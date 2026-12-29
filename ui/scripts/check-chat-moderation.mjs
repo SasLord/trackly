@@ -271,6 +271,8 @@ const isModFile = (p) => MOD_DIRS.some(([dir]) => inDir(p, dir));
 /** Единственные рантайм-импорты, разрешённые чистым модулям вьюх: имя -> настоящий исходник. */
 const EVAL_IMPORTS = {
   '@trackly/chat/policies/kinds': '../../packages/chat/src/policies/kinds.ts',
+  './texts': '../../packages/chatmod/src/texts.ts',
+  './deletedView': '../../packages/chatmod/src/deletedView.ts',
 };
 
 /** Грузит чистый .ts-модуль (Node 20 в CI .ts не импортирует). */
@@ -1660,7 +1662,7 @@ function selftest() {
   mutants.push(
     [
       'подтверждение стирания без фразы о пересланных копиях',
-      mutate(real, TEXTS, 'Пересланные копии не', 'Копии не', 'm9-copies'),
+      mutate(real, TEXTS, 'восстановления. Пересланные', 'восстановления. Прочие', 'm9-copies'),
       /\[M9\].*Пересланные копии/,
     ],
     [

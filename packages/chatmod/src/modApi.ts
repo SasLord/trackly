@@ -31,6 +31,9 @@ export interface ModLogRowDto {
   secondLine?: string | null;
   conversationId?: number | null;
   conversationTitle?: string | null;
+  /** Заявка беседы; у беседы другого вида и у прежнего сервера поля нет. */
+  requestId?: number | null;
+  requestDeleted?: boolean;
 }
 
 export interface ModLogListResponse {
@@ -52,6 +55,9 @@ export interface DeletedRowDto {
   deletedAtUtc: number;
   deletedByAdmin: boolean;
   attachmentCount: number;
+  /** Заявка беседы; у беседы другого вида и у прежнего сервера поля нет. */
+  requestId?: number | null;
+  requestDeleted?: boolean;
 }
 
 export interface DeletedListResponse {

@@ -1,8 +1,9 @@
 // Чистые функции вкладки «Удалённые сообщения» (фаза 52, план 12; ADM-03, D-04, D-09, D-14).
-// Без DOM и без рантайм-импортов: модуль грузится гейтом check-chat-moderation в Node (там
-// типы снимает typescript), поэтому здесь только `import type`.
+// Без DOM: модуль грузится гейтом check-chat-moderation в Node (там типы снимает typescript),
+// поэтому рантайм-импорт здесь один - тексты.
 import type { AttachmentDto } from '@trackly/attachments/types';
 import type { DeletedRowDto, ModAttachmentDto } from './modApi';
+import { PURGE_CONFIRM_TEXT, PURGE_CONFIRM_TEXT_REQUEST } from './texts';
 
 export const PAGE_SIZE = 50;
 
@@ -10,9 +11,35 @@ export const PAGE_SIZE = 50;
 export const SHOW_HINT = 'Текст удалённых сообщений открывается только в режиме расследования.';
 export const NO_TEXT = 'Текста нет';
 
+/** Общие поля строк «Удалённых» и «Журнала», по которым подписывается беседа. */
+export interface ConversationRef {
+  conversationTitle?: string | null;
+  requestId?: number | null;
+  requestDeleted?: boolean;
+}
+
+function isRequestRow(r: ConversationRef): boolean {
+  return r.requestId !== null && r.requestId !== undefined;
+}
+
+/** «Заявка №N» у заявки, иначе название беседы; без названия - пустая строка. */
+export function conversationLabel(r: ConversationRef): string {
+  return isRequestRow(r) ? `Заявка №${r.requestId}` : (r.conversationTitle ?? '');
+}
+
+export function isDeletedRequest(r: ConversationRef): boolean {
+  return isRequestRow(r) && r.requestDeleted === true;
+}
+
+/** Текст «Удалить навсегда?»: у заявки сказано и про её «Вложения». `null` - окно закрыто. */
+export function purgeText(r: ConversationRef | null): string {
+  return r !== null && isRequestRow(r) ? PURGE_CONFIRM_TEXT_REQUEST : PURGE_CONFIRM_TEXT;
+}
+
 export interface DeletedRowView {
   key: string;
   conversation: string;
+  requestDeleted: boolean;
   author: string;
   deletedAtUtc: number;
   /** Вторая строка колонки «Удалено»: только если удалил администратор. */
@@ -27,7 +54,8 @@ export function rowKey(r: { conversationId: number; messageId: number }): string
 export function formatDeletedRow(r: DeletedRowDto): DeletedRowView {
   return {
     key: rowKey(r),
-    conversation: r.conversationTitle,
+    conversation: conversationLabel(r),
+    requestDeleted: isDeletedRequest(r),
     author: r.authorName,
     deletedAtUtc: r.deletedAtUtc,
     byAdminLine: r.deletedByAdmin ? 'удалил администратор' : null,
