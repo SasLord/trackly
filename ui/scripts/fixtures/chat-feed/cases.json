@@ -255,6 +255,48 @@
         "kind": "text"
       },
       "want": null
+    },
+    {
+      "name": "заявка: прочитано по peerLastReadSeq",
+      "conv": { "kind": "request", "peerLastReadSeq": 5 },
+      "msg": { "seq": 5, "own": true, "kind": "text", "readByOther": false },
+      "want": "read"
+    },
+    {
+      "name": "заявка: readByOther выше peerLastReadSeq",
+      "conv": { "kind": "request", "peerLastReadSeq": 5 },
+      "msg": { "seq": 6, "own": true, "kind": "text", "readByOther": true },
+      "want": "read"
+    },
+    {
+      "name": "заявка: оба признака отрицательны",
+      "conv": { "kind": "request", "peerLastReadSeq": 5 },
+      "msg": { "seq": 6, "own": true, "kind": "text", "readByOther": false },
+      "want": "sent"
+    },
+    {
+      "name": "заявка: readByOther не пришёл",
+      "conv": { "kind": "request", "peerLastReadSeq": 5 },
+      "msg": { "seq": 6, "own": true, "kind": "text" },
+      "want": "sent"
+    },
+    {
+      "name": "заявка: чужое без статуса",
+      "conv": { "kind": "request", "peerLastReadSeq": 5 },
+      "msg": { "seq": 6, "own": false, "kind": "text", "readByOther": true },
+      "want": null
+    },
+    {
+      "name": "заявка: системная строка без статуса",
+      "conv": { "kind": "request", "peerLastReadSeq": 5 },
+      "msg": { "seq": 5, "own": true, "kind": "system", "readByOther": true },
+      "want": null
+    },
+    {
+      "name": "диалог: readByOther не читается",
+      "conv": { "kind": "dialog", "peerLastReadSeq": 5 },
+      "msg": { "seq": 6, "own": true, "kind": "text", "readByOther": true },
+      "want": "sent"
     }
   ],
   "scroll": {

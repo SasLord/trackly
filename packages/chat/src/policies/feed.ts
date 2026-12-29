@@ -2,6 +2,7 @@
 // тексты не рендерятся; Node-гейт исполняет файл настоящим кодом. Время локальное.
 import type { ImMessage } from '../types';
 import { dayKey, sameDay, sameGroup } from './dates';
+import { isRequest } from './kinds';
 
 export interface FeedDay {
   type: 'day';
@@ -37,7 +38,7 @@ export type FeedItem = FeedDay | FeedNew | FeedGroup | FeedSystem;
 export interface FeedOpts {
   meId: number;
   nowSec: number;
-  /** `dialog` | `room`. */
+  /** Вид беседы (policies/kinds). */
   kind: string;
 }
 
@@ -174,8 +175,15 @@ export interface TickConv {
   peerLastReadSeq?: number | null;
 }
 
-/** Статус своего сообщения: в диалоге `sent` (✓) или `read` (✓✓); в комнате и у чужих — null. */
+/**
+ * Статус своего сообщения: в диалоге и заявке `sent` (✓) или `read` (✓✓); в комнате и у чужих — null.
+ * В заявке `peerLastReadSeq` — прочтение другой стороной; `readByOther` дополняет его выше этого
+ * курсора (Phase 56, D-08).
+ */
 export function ownTick(msg: ImMessage, conv: TickConv): 'sent' | 'read' | null {
-  if (!msg.isOwn || conv.kind !== 'dialog' || msg.kind !== 'text') return null;
+  const request = isRequest(conv.kind);
+  if (!msg.isOwn || msg.kind !== 'text') return null;
+  if (conv.kind !== 'dialog' && !request) return null;
+  if (request && msg.readByOther === true) return 'read';
   return msg.seq <= (conv.peerLastReadSeq ?? 0) ? 'read' : 'sent';
 }

@@ -43,7 +43,11 @@
     foreignDisabled = false,
   }: {
     group: FeedGroup;
-    conv: TickConv & { myRole?: string | null; pinnedMessage?: { id: number } | null };
+    conv: TickConv & {
+      myRole?: string | null;
+      canPin?: boolean;
+      pinnedMessage?: { id: number } | null;
+    };
     writable?: boolean;
     /**
      * Чужая лента (Фаза 52, режим расследования): компонент не обращается к общим сторам чата и
@@ -56,7 +60,8 @@
     foreignDisabled?: boolean;
   } = $props();
 
-  // Закреплять вправе участник диалога, Автор комнаты и администратор (D-16); сервер проверяет сам.
+  // Закреплять вправе участник диалога, Автор комнаты и администратор (D-16), в заявке — по сводке;
+  // сервер проверяет сам.
   const canPin = $derived(
     foreign
       ? false
@@ -65,6 +70,7 @@
           myRole: conv.myRole,
           isAdmin: getChatHost().isAdmin?.() === true,
           readOnly: !writable,
+          canPin: conv.canPin,
         }),
   );
   let deleting = $state<ImMessage | null>(null);

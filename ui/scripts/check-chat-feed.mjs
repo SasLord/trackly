@@ -8,7 +8,7 @@
 //   [N1] placeNewDivider: «Новые сообщения» перед первым непрочитанным ЧУЖИМ текстовым,
 //        группа режется надвое; firstUnreadSeq согласован;
 //   [N2] repositionNewDivider: возврат во вкладку переставляет разделитель, склеивая группы;
-//   [T1] ownTick: ✓/✓✓ только у своих в диалоге;
+//   [T1] ownTick: ✓/✓✓ только у своих в диалоге и заявке; в заявке ✓✓ даёт и readByOther;
 //   [S1] anchorScrollTop: вставка сверху сдвигает ТЕКУЩУЮ позицию на сдвиг якоря (план 22, WR-15);
 //   [S2] isNearBottom: допуск 40 px от низа;
 //   [S3] tailAction: подгруженная страница ленту вниз не тянет (CR-06);
@@ -104,7 +104,12 @@ async function runCases(overrides) {
     eq('N2', c.name, shape(feed.repositionNewDivider(placed, c.to)), c.want);
   }
   for (const c of fx.tick) {
-    const msg = { seq: c.msg.seq, isOwn: c.msg.own, kind: c.msg.kind };
+    const msg = {
+      seq: c.msg.seq,
+      isOwn: c.msg.own,
+      kind: c.msg.kind,
+      readByOther: c.msg.readByOther,
+    };
     eq('T1', c.name, feed.ownTick(msg, c.conv), c.want);
   }
   const scroll = await import(pathToFileURL(path.join(POL, 'scroll.ts')).href);
@@ -398,8 +403,36 @@ const MUTANTS = [
   {
     name: '✓✓ в комнате',
     file: REL_F,
-    from: "conv.kind !== 'dialog' ||",
+    from: "if (conv.kind !== 'dialog' && !request) return null;",
     to: '',
+    expect: 'T1',
+  },
+  {
+    name: 'в заявке нет галочек',
+    file: REL_F,
+    from: "if (conv.kind !== 'dialog' && !request) return null;",
+    to: "if (conv.kind !== 'dialog') return null;",
+    expect: 'T1',
+  },
+  {
+    name: 'readByOther не учитывается',
+    file: REL_F,
+    from: "if (request && msg.readByOther === true) return 'read';",
+    to: '',
+    expect: 'T1',
+  },
+  {
+    name: 'в заявке учитывается только readByOther',
+    file: REL_F,
+    from: "if (request && msg.readByOther === true) return 'read';",
+    to: "if (request) return msg.readByOther === true ? 'read' : 'sent';",
+    expect: 'T1',
+  },
+  {
+    name: 'readByOther действует и в диалоге',
+    file: REL_F,
+    from: 'if (request && msg.readByOther === true)',
+    to: 'if (msg.readByOther === true)',
     expect: 'T1',
   },
   {

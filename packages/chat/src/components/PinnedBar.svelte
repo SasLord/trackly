@@ -31,6 +31,7 @@
           myRole: conversation.myRole,
           isAdmin: getChatHost().isAdmin?.() === true,
           readOnly: conversation.readOnly,
+          canPin: conversation.canPin,
         }),
   );
 

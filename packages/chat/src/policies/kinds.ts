@@ -11,3 +11,8 @@ export function isRoomLike(kind: string): boolean {
 export function isEveryone(kind: string): boolean {
   return kind === 'everyone';
 }
+
+/** Чат заявки: не комната и не диалог, в списке бесед его нет (Phase 56). */
+export function isRequest(kind: string): boolean {
+  return kind === 'request';
+}

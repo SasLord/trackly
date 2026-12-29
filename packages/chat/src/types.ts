@@ -23,7 +23,7 @@ export interface ImPinnedMessage {
 
 export interface ImConversation {
   id: number;
-  /** `dialog` | `room` | `everyone` (различать через policies/kinds). */
+  /** `dialog` | `room` | `everyone` | `request` (различать через policies/kinds). */
   kind: string;
   title: string | null;
   lastSeq: number;
@@ -46,6 +46,7 @@ export interface ImConversation {
   unreadReactionCount?: number;
   /** Максимальная rev окна беседы — стартовый курсор im_sync. */
   lastRev?: number;
+  /** До какого seq прочитал собеседник; в заявке — другая сторона. */
   peerLastReadSeq?: number | null;
   /** У вида `everyone` пуст: состав не списком, число - в `memberCount`. */
   memberNames: string[];
@@ -57,7 +58,7 @@ export interface ImConversation {
   muted?: boolean;
   /** Номер заявки; только у вида `request`. */
   requestId?: number | null;
-  /** Может ли читатель закреплять сообщения (пока только в чате заявки). */
+  /** Может ли читатель закреплять сообщения; у вида `request` решает сервер, у остальных поле не читается. */
   canPin?: boolean;
 }
 

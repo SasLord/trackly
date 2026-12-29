@@ -47,7 +47,7 @@ export function dialogReadLine(
   return `Прочитано: ${readTimeText(nowSec, info.peerReadAtUtc)}`;
 }
 
-/** ✓/✓✓ только на своих неудалённых сообщениях диалога (D-26). */
+/** ✓/✓✓ только на своих неудалённых сообщениях диалога и заявки (D-26). */
 export function tickFor(
   m: Pick<ImMessage, 'seq' | 'isOwn' | 'kind' | 'deleted'>,
   conv: TickConv,

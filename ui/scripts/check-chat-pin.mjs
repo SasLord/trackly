@@ -5,11 +5,12 @@
 // (вымышленные).
 //
 //   [P1] canPinIn / canUnpinFromBar: диалог — оба, комната — Автор или администратор,
-//        обычный участник и read-only — нет (D-16, D-11);
+//        обычный участник и read-only — нет (D-16, D-11); заявка — только canPin сводки;
 //   [P2] pinnedBarVisible: плашка только при pinnedMessage != null (D-32);
 //   [P3] isPinned: совпадение по id сообщения;
 //   [P4] pinMessage/unpinMessage: im_message_pin с conversationId и messageId|null; ответ
 //        записывается в сводку беседы, новая плашка заменяет прежнюю (D-15), null убирает;
+//   [P6] проводка: MessageGroup и PinnedBar передают в политику canPin беседы (текстовый гейт);
 //   [P5] ошибка сети: ровно один тост нужного текста, результат false, плашка прежняя.
 // Ограничение: вид плашки, щелчок-переход и подсветка проверяются только в приложении (UNVERIFIED).
 //
@@ -17,11 +18,14 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { gateMain, installHarness, pkgUrl, UI } from './_rune-harness.mjs';
+import { gateMain, installHarness, pkgUrl, SRC, UI } from './_rune-harness.mjs';
 
 const TAG = '[check-chat-pin]';
 const POL = '../../packages/chat/src/policies/pinPolicy.ts';
 const STO = '../../packages/chat/src/stores/pins.svelte.ts';
+
+const GROUP = '../../packages/chat/src/components/MessageGroup.svelte';
+const BAR = '../../packages/chat/src/components/PinnedBar.svelte';
 
 const STUBS = {
   '@trackly/transport/ws': `export function onWsEvent(h) { const s = globalThis.__h.ws; s.add(h); return () => s.delete(h); }
@@ -59,6 +63,20 @@ async function runCases(overrides) {
   for (const c of fx.canPin) {
     eq('P1', c.name, pol.canPinIn(c.ctx), c.want);
     eq('P1', c.name + ' (крестик)', pol.canUnpinFromBar(c.ctx), c.want);
+  }
+  // P6: .svelte не исполняется, мутант подменяется через overrides.
+  for (const [rel, fn, expr] of [
+    [GROUP, 'canPinIn', 'conv.canPin'],
+    [BAR, 'canUnpinFromBar', 'conversation.canPin'],
+  ]) {
+    const file = path.join(SRC, rel);
+    let src = fs.readFileSync(file, 'utf8');
+    for (const [from, to] of overrides[file] ?? []) {
+      if (src.split(from).length !== 2) bad.push(`[CRASH] якорь P6 не уникален: ${from}`);
+      src = src.replace(from, to);
+    }
+    const call = src.match(new RegExp(`${fn}\\(\\{([^}]*)\\}\\)`))?.[1] ?? '';
+    expect('P6', call.includes(`canPin: ${expr},`), `${path.basename(rel)}: ${fn} без canPin`);
   }
   for (const c of fx.visible) eq('P2', c.name, pol.pinnedBarVisible(c.conv), c.want);
   for (const c of fx.isPinned) eq('P3', c.name, pol.isPinned(c.conv, c.id), c.want);
@@ -143,6 +161,41 @@ async function runCases(overrides) {
 }
 
 const MUTANTS = [
+  {
+    name: 'заявка: canPin сводки не читается',
+    file: POL,
+    from: 'if (isRequest(ctx.kind)) return ctx.canPin === true;',
+    to: '',
+    expect: 'P1',
+  },
+  {
+    name: 'заявка: закрепляет любой',
+    file: POL,
+    from: 'if (isRequest(ctx.kind)) return ctx.canPin === true;',
+    to: 'if (isRequest(ctx.kind)) return true;',
+    expect: 'P1',
+  },
+  {
+    name: 'canPin сводки действует и в комнате',
+    file: POL,
+    from: 'if (isRequest(ctx.kind)) return ctx.canPin === true;',
+    to: 'if (isRequest(ctx.kind) || ctx.canPin === true) return ctx.canPin === true;',
+    expect: 'P1',
+  },
+  {
+    name: 'меню не передаёт canPin',
+    file: GROUP,
+    from: '          canPin: conv.canPin,\n',
+    to: '',
+    expect: 'P6',
+  },
+  {
+    name: 'плашка не передаёт canPin',
+    file: BAR,
+    from: '          canPin: conversation.canPin,\n',
+    to: '',
+    expect: 'P6',
+  },
   {
     name: 'в комнате закрепляет любой участник',
     file: POL,

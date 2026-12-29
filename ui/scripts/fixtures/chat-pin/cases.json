@@ -34,6 +34,55 @@
       "name": "read-only: диалог",
       "ctx": { "kind": "dialog", "myRole": "member", "isAdmin": false, "readOnly": true },
       "want": false
+    },
+    {
+      "name": "заявка: сводка разрешает",
+      "ctx": {
+        "kind": "request",
+        "myRole": null,
+        "isAdmin": false,
+        "readOnly": false,
+        "canPin": true
+      },
+      "want": true
+    },
+    {
+      "name": "заявка: сводка запрещает, хотя администратор",
+      "ctx": {
+        "kind": "request",
+        "myRole": null,
+        "isAdmin": true,
+        "readOnly": false,
+        "canPin": false
+      },
+      "want": false
+    },
+    {
+      "name": "заявка: поля нет",
+      "ctx": { "kind": "request", "myRole": null, "isAdmin": true, "readOnly": false },
+      "want": false
+    },
+    {
+      "name": "заявка: закрыта, хотя сводка разрешает",
+      "ctx": {
+        "kind": "request",
+        "myRole": null,
+        "isAdmin": false,
+        "readOnly": true,
+        "canPin": true
+      },
+      "want": false
+    },
+    {
+      "name": "комната: canPin не читается",
+      "ctx": {
+        "kind": "room",
+        "myRole": "member",
+        "isAdmin": false,
+        "readOnly": false,
+        "canPin": true
+      },
+      "want": false
     }
   ],
   "visible": [
