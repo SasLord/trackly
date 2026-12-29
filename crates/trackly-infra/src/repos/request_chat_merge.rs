@@ -10,9 +10,11 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rusqlite::{params, Connection, Transaction};
+use trackly_core::domain::attachments::ParentKind;
 use trackly_core::error::AppError;
 
-use super::im_ops::{effect_at_on, ImEffect};
+use super::attachments_sqlite::SqliteAttachmentRepository;
+use super::im_ops::{effect_at_on, keep_referenced_files_on, ImEffect};
 use super::request_chat::{conversation_id_on, split_read};
 use crate::error_conversions::map_rusqlite;
 
@@ -23,6 +25,16 @@ pub struct MergedConversations {
     pub target: ImEffect,
     /// Сколько файлов сообщений переехало вместе с ними.
     pub moved_files: usize,
+    /// Те из них, что видны во «Вложениях»: о них пишется «История» цели.
+    pub listed_files: Vec<MovedFile>,
+}
+
+/// Файл сообщения, перешедший в целевую заявку той же строкой.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MovedFile {
+    pub attachment_id: i64,
+    pub name: String,
+    pub message_id: i64,
 }
 
 struct Message {
@@ -101,6 +113,7 @@ pub fn merge_request_conversations_on(
             |r| r.get(0),
         )
         .map_err(map_rusqlite)?;
+    let listed_files = listed_files_on(tx, source_request)?;
     let source_last = last_seq_on(tx, source)?;
     let base = source_last.max(last_seq_on(tx, target)?);
     let last = base + messages.len() as i64;
@@ -147,7 +160,22 @@ pub fn merge_request_conversations_on(
         source: effect_at_on(tx, source, source_last + 1)?,
         target: effect_at_on(tx, target, last)?,
         moved_files: moved_files as usize,
+        listed_files,
     })
+}
+
+/// Живые файлы сообщений заявки, без убранных правкой; читать до переноса сообщений.
+fn listed_files_on(tx: &Transaction<'_>, request_id: i64) -> Result<Vec<MovedFile>, AppError> {
+    let rows = SqliteAttachmentRepository.list_request_files_on(tx, request_id, false)?;
+    Ok(keep_referenced_files_on(tx, rows)?
+        .into_iter()
+        .filter(|a| a.parent_kind == ParentKind::ImMessage.as_str())
+        .map(|a| MovedFile {
+            attachment_id: a.id,
+            name: a.original_name,
+            message_id: a.parent_id,
+        })
+        .collect())
 }
 
 /// Объединение до переноса (D-33): сообщения заявки `from_request` в `chat_messages` уходят

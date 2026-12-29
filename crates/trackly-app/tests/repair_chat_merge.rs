@@ -707,3 +707,77 @@ async fn resend_after_merge_finds_the_moved_message() {
     assert_eq!(total(), before, "повтор ничего не добавил");
     w.ctx.shutdown.cancel();
 }
+
+/// BE-IN-02: в «Истории» вложений цели есть запись о каждом перенесённом файле сообщения, как и
+/// об обычном: кто и когда объединил. В ленту и в непрочитанное она не попадает.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn moved_message_files_are_in_target_history_once() {
+    let p = pair().await;
+    let (w, src) = (&p.w, &p.source);
+    let author = &w.participant;
+    let mut in_messages = Vec::new();
+    for n in 0..3 {
+        let id = attach(w, author, ParentKind::ImDraft, src.conv, 8 + n).await;
+        let doc = json!({ "v": 1, "doc": { "type": "doc", "content": [
+            { "type": "image", "attrs": { "attachmentId": id } } ] } });
+        let body = json!({ "conversationId": src.conv, "clientMsgId": format!("h-file-{n}"),
+                           "doc": doc.to_string() });
+        let sent = ok(w, "im_send", author, body).await;
+        in_messages.push((id, sent["message"]["id"].as_i64().unwrap()));
+    }
+    // Файл, убранный правкой, и файл, удалённый из «Вложений», живыми не считаются.
+    let (st, r) = edit(&w.ctx, &author.ck, src.conv, in_messages[1].1, "без файла").await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    ok(
+        w,
+        "attachments_delete",
+        &w.manager,
+        json!({ "id": in_messages[2].0 }),
+    )
+    .await;
+    let plain = attach(w, author, ParentKind::Request, src.request, 20).await;
+    let log = |request: i64| {
+        let body = json!({ "parentKind": "request", "parentId": request });
+        async move {
+            let r = ok(w, "attachments_history", &w.manager, body).await;
+            let rows = r.as_array().expect("события").iter();
+            rows.map(|e| {
+                let text = |k: &str| e[k].as_str().unwrap_or_default().to_string();
+                (
+                    text("action"),
+                    e["attachmentId"].as_i64().unwrap(),
+                    text("userName"),
+                )
+            })
+            .collect::<Vec<_>>()
+        }
+    };
+    let events = |request: i64| async move {
+        let body = json!({ "requestId": request });
+        ok(w, "request_chat_events", &w.manager2, body).await["events"]
+            .as_array()
+            .expect("события")
+            .iter()
+            .filter(|e| e["action"].as_str().unwrap().contains("attachment"))
+            .count()
+    };
+    let source_log = log(src.request).await;
+    assert_eq!(log(p.target).await, vec![]);
+
+    merge_http(&p, src).await;
+
+    let copy = *files(w, p.target).await.last().unwrap();
+    assert_ne!(copy, plain);
+    let added = |id: i64| ("added".to_string(), id, w.manager.name.to_string());
+    let mut target_log = log(p.target).await;
+    target_log.sort_by_key(|e| e.1);
+    assert_eq!(target_log, [added(in_messages[0].0), added(copy)]);
+    assert_eq!(
+        log(src.request).await,
+        source_log,
+        "у источника всё прежнее"
+    );
+    // Файл сообщения виден в самом сообщении: событием в ленте стал только обычный.
+    assert_eq!(events(p.target).await, 1);
+    w.ctx.shutdown.cancel();
+}

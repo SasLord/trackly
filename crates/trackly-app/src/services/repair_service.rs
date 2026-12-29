@@ -1920,6 +1920,31 @@ impl RepairService {
                     )?;
                     copied += 1;
                 }
+                // Файлы сообщений переходят своими строками, поэтому копий у них нет, а запись в
+                // «Истории» цели нужна такая же. С `message_id` она не попадает в ленту событий.
+                for f in merged.iter().flat_map(|m| &m.listed_files) {
+                    audit_repo.insert(
+                        &tx,
+                        AuditEntry {
+                            entity_type: "request",
+                            entity_id: target,
+                            action: "custom:attachment_added",
+                            user_id,
+                            before_json: None,
+                            after_json: None,
+                            payload_json: Some(
+                                serde_json::json!({
+                                    "attachment_id": f.attachment_id,
+                                    "name": f.name,
+                                    "message_id": f.message_id,
+                                    "merged_from_request_id": request_id,
+                                })
+                                .to_string(),
+                            ),
+                            created_at_utc: now,
+                        },
+                    )?;
+                }
                 audit_repo.insert(
                     &tx,
                     AuditEntry {
