@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-29T06:11:23.000Z"
-last_activity: 2026-12-29 -- готов план 56-21
+last_updated: "2026-12-29T06:19:34.000Z"
+last_activity: 2026-12-29 -- готов план 56-11
 progress:
   total_phases: 15
   completed_phases: 7
   total_plans: 129
-  completed_plans: 103
+  completed_plans: 104
   percent: 47
 ---
 
@@ -25,10 +25,15 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 56 (чат заявок на модели чата) — EXECUTING
-Plan: 14 of 40
+Plan: 15 of 40
 Status: Executing Phase 56
-Last activity: 2026-12-29 -- готов план 56-21
+Last activity: 2026-12-29 -- готов план 56-11
 Progress: [█████░░░░░] 47% (веха v1.6: 7 из 15 фаз)
+
+### 56-11 decisions (2026-12-29)
+
+- Готовы 15 планов из 40 (01-11, 19-21, 38). 21 операция чата идёт через `build_im_*` и `build_link_prefs_get` (`tauri_cmds/im.rs`); команды Tauri поверх них добавляет план 12.
+- `reactions_seen`, `mentions_seen`, `mention_notice_hide`, `mute`, `typing` возвращают из помощника `()`: команда отдаст `null`, HTTP отдаёт `{}`.
 
 ### 56-21 decisions (2026-12-29)
 
