@@ -1467,23 +1467,39 @@ pub fn delete_draft_on(conn: &Connection, user: i64, conv: i64) -> Result<usize,
     .map_err(map_rusqlite)
 }
 
-/// Черновики одного пользователя.
+fn draft_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ImDraftRow> {
+    Ok(ImDraftRow {
+        conversation_id: r.get(0)?,
+        body: r.get(1)?,
+        format: r.get(2)?,
+        updated_at_utc: r.get(3)?,
+    })
+}
+
+/// Черновик пользователя в одной беседе любого вида. Право писать проверяет вызывающий.
+pub fn draft_on(conn: &Connection, user: i64, conv: i64) -> Result<Option<ImDraftRow>, AppError> {
+    conn.query_row(
+        "SELECT conversation_id, body, format, updated_at_utc FROM im_drafts \
+         WHERE user_id = ?1 AND conversation_id = ?2",
+        params![user, conv],
+        draft_row,
+    )
+    .optional()
+    .map_err(map_rusqlite)
+}
+
+/// Черновики одного пользователя, кроме бесед заявок: список читают Link и раздел «Чат»,
+/// где таких бесед нет. Черновик заявки берут через [`draft_on`].
 pub fn list_drafts_on(conn: &Connection, user: i64) -> Result<Vec<ImDraftRow>, AppError> {
     let mut st = conn
         .prepare(
-            "SELECT conversation_id, body, format, updated_at_utc FROM im_drafts \
-             WHERE user_id = ?1 ORDER BY conversation_id",
+            "SELECT d.conversation_id, d.body, d.format, d.updated_at_utc FROM im_drafts d \
+             JOIN im_conversations c ON c.id = d.conversation_id AND c.kind <> 'request' \
+             WHERE d.user_id = ?1 ORDER BY d.conversation_id",
         )
         .map_err(map_rusqlite)?;
     let rows = st
-        .query_map([user], |r| {
-            Ok(ImDraftRow {
-                conversation_id: r.get(0)?,
-                body: r.get(1)?,
-                format: r.get(2)?,
-                updated_at_utc: r.get(3)?,
-            })
-        })
+        .query_map([user], draft_row)
         .map_err(map_rusqlite)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(map_rusqlite)?;
@@ -2159,7 +2175,7 @@ pub fn react_on(
         emoji_use_on(conn, user_id, emoji, now)?;
         // D-07: чужая реакция на сообщение владельца - непрочитанная реакция владельцу.
         // Учёт не зависит от настройки «Уведомлять о реакциях» (D-10, D-31).
-        let allowed = everyone_allowed_on(conn, conv)?;
+        let allowed = personal_allowed_on(conn, conv)?;
         if let Some(owner) = row.author_user_id.filter(|o| {
             *o != user_id && !row.deleted && allowed.as_ref().is_none_or(|a| a.contains(o))
         }) {
@@ -2599,20 +2615,20 @@ pub fn mentions_clear_on(conn: &Connection, message_id: i64) -> Result<(), AppEr
     Ok(())
 }
 
-/// У комнаты «для всех» строка участника членства не означает: личные поводы
-/// (упоминание, реакция) пишутся только тем, кому доставляются события - вышедшему
-/// и негодному они не заводятся. `None` - ограничения нет.
-fn everyone_allowed_on(conn: &Connection, conv: i64) -> Result<Option<Vec<i64>>, AppError> {
+/// Где строка участника членства не означает (комната «для всех») или её нет вовсе
+/// (заявка), личные поводы (упоминание, реакция) пишутся только тем, кому доставляются
+/// события: вышедшему, негодному и потерявшему доступ они не заводятся. `None` -
+/// ограничения нет.
+fn personal_allowed_on(conn: &Connection, conv: i64) -> Result<Option<Vec<i64>>, AppError> {
     let kind = SqliteImRepository
         .conversation_row_on(conn, conv)?
         .map(|c| c.kind);
     match kind {
-        Some(ConversationKind::Everyone) => Ok(Some(recipients_on(conn, conv)?)),
+        Some(ConversationKind::Everyone | ConversationKind::Request) => {
+            Ok(Some(recipients_on(conn, conv)?))
+        }
         Some(
-            ConversationKind::Dialog
-            | ConversationKind::Room
-            | ConversationKind::Request
-            | ConversationKind::Announcement,
+            ConversationKind::Dialog | ConversationKind::Room | ConversationKind::Announcement,
         )
         | None => Ok(None),
     }
@@ -2621,8 +2637,9 @@ fn everyone_allowed_on(conn: &Connection, conv: i64) -> Result<Option<Vec<i64>>,
 /// Фаза 52 (R-WR-04): правка добавила упоминание пользователей `added` (id > 0, «@все»
 /// не учитывается). Тем из них, кто активный участник беседы, не автор и уже прочитал
 /// сообщение (`seq <= last_read_seq`, `seq >= visible_from_seq`), пишется строка
-/// `im_mention_unread`; остальным обычный счёт по seq работает сам. Возвращает число
-/// записанных строк.
+/// `im_mention_unread`; остальным обычный счёт по seq работает сам. В заявке вместо
+/// членства - доступ, а прочитано либо по курсору `im_reader_state`, либо поимённо
+/// (`im_message_reads`). Возвращает число записанных строк.
 pub fn mention_unread_record_on(
     conn: &Connection,
     conversation_id: i64,
@@ -2632,7 +2649,35 @@ pub fn mention_unread_record_on(
     author_user_id: Option<i64>,
     added: &[i64],
 ) -> Result<usize, AppError> {
-    let allowed = everyone_allowed_on(conn, conversation_id)?;
+    let kind = SqliteImRepository
+        .conversation_row_on(conn, conversation_id)?
+        .map(|c| c.kind);
+    let already_read = match kind {
+        Some(ConversationKind::Request) => {
+            "INSERT OR IGNORE INTO im_mention_unread \
+             (conversation_id, user_id, message_id, rev) \
+             SELECT ?1, ?2, ?3, ?4 \
+              WHERE EXISTS (SELECT 1 FROM im_reader_state \
+                             WHERE conversation_id = ?1 AND user_id = ?2 \
+                               AND last_read_seq >= ?5) \
+                 OR EXISTS (SELECT 1 FROM im_message_reads \
+                             WHERE message_id = ?3 AND user_id = ?2)"
+        }
+        Some(
+            ConversationKind::Dialog
+            | ConversationKind::Room
+            | ConversationKind::Everyone
+            | ConversationKind::Announcement,
+        )
+        | None => {
+            "INSERT OR IGNORE INTO im_mention_unread \
+             (conversation_id, user_id, message_id, rev) \
+             SELECT ?1, ?2, ?3, ?4 FROM im_members \
+              WHERE conversation_id = ?1 AND user_id = ?2 AND left_at_utc IS NULL \
+                AND last_read_seq >= ?5 AND visible_from_seq <= ?5"
+        }
+    };
+    let allowed = personal_allowed_on(conn, conversation_id)?;
     let mut n = 0;
     for uid in added {
         if *uid <= 0 || Some(*uid) == author_user_id {
@@ -2643,11 +2688,7 @@ pub fn mention_unread_record_on(
         }
         n += conn
             .execute(
-                "INSERT OR IGNORE INTO im_mention_unread \
-                 (conversation_id, user_id, message_id, rev) \
-                 SELECT ?1, ?2, ?3, ?4 FROM im_members \
-                  WHERE conversation_id = ?1 AND user_id = ?2 AND left_at_utc IS NULL \
-                    AND last_read_seq >= ?5 AND visible_from_seq <= ?5",
+                already_read,
                 params![conversation_id, uid, message_id, rev, seq],
             )
             .map_err(map_rusqlite)?;
@@ -2747,12 +2788,49 @@ pub struct ReactionUnreadRow {
 
 /// Phase 51 (D-08): непрочитанные реакции владельца; при `conversation_id = None` -
 /// по всем беседам, где он ещё участник и сообщение входит в его окно видимости
-/// (`seq >= visible_from_seq`). Удалённые и вышедшие беседы не попадают.
+/// (`seq >= visible_from_seq`). Удалённые и вышедшие беседы не попадают. Беседа заявки
+/// отдаётся только по явному id и только с доступом: в общем списке клиент получил бы
+/// значок без беседы.
 pub fn reactions_unread_list_on(
     conn: &Connection,
     owner: i64,
     conversation_id: Option<i64>,
 ) -> Result<Vec<ReactionUnreadRow>, AppError> {
+    let kind = match conversation_id {
+        Some(id) => SqliteImRepository
+            .conversation_row_on(conn, id)?
+            .map(|c| c.kind),
+        None => None,
+    };
+    let scope = match (kind, conversation_id) {
+        (Some(ConversationKind::Request), Some(id)) => {
+            if access_on(conn, id, owner)?.is_none() {
+                return Ok(Vec::new());
+            }
+            "WHERE u.owner_user_id = ?1 AND u.conversation_id = ?2".to_string()
+        }
+        (
+            Some(
+                ConversationKind::Dialog
+                | ConversationKind::Room
+                | ConversationKind::Everyone
+                | ConversationKind::Announcement
+                | ConversationKind::Request,
+            )
+            | None,
+            _,
+        ) => format!(
+            "JOIN im_members mb ON mb.conversation_id = u.conversation_id \
+                  AND mb.user_id = u.owner_user_id AND mb.left_at_utc IS NULL \
+             JOIN im_conversations c ON c.id = u.conversation_id \
+                  AND c.kind IN ('dialog', 'room', 'everyone') \
+             WHERE u.owner_user_id = ?1 AND (?2 IS NULL OR u.conversation_id = ?2) \
+               AND u.seq >= mb.visible_from_seq \
+               AND (c.kind <> 'everyone' OR mb.hidden_at_utc IS NULL) \
+               AND (c.kind <> 'everyone' \
+                    OR mb.user_id IN (SELECT id FROM users WHERE {ELIGIBLE_SQL}))"
+        ),
+    };
     let mut st = conn
         .prepare(&format!(
             "SELECT u.message_id, u.conversation_id, u.seq, u.reactor_user_id, \
@@ -2760,16 +2838,8 @@ pub fn reactions_unread_list_on(
                     m.body_json \
              FROM im_reaction_unread u \
              JOIN im_messages m ON m.id = u.message_id AND m.deleted_at_utc IS NULL \
-             JOIN im_members mb ON mb.conversation_id = u.conversation_id \
-                  AND mb.user_id = u.owner_user_id AND mb.left_at_utc IS NULL \
-             JOIN im_conversations c ON c.id = u.conversation_id \
-                  AND c.kind IN ('dialog', 'room', 'everyone') \
              LEFT JOIN users r ON r.id = u.reactor_user_id \
-             WHERE u.owner_user_id = ?1 AND (?2 IS NULL OR u.conversation_id = ?2) \
-               AND u.seq >= mb.visible_from_seq \
-               AND (c.kind <> 'everyone' OR mb.hidden_at_utc IS NULL) \
-               AND (c.kind <> 'everyone' \
-                    OR mb.user_id IN (SELECT id FROM users WHERE {ELIGIBLE_SQL})) \
+             {scope} \
              ORDER BY u.created_at_utc, u.message_id, u.reactor_user_id, u.emoji"
         ))
         .map_err(map_rusqlite)?;

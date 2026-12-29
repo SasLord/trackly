@@ -184,15 +184,14 @@ fn draft_of_on(
     if conversation.read_only {
         return Ok(None);
     }
-    Ok(im_ops::list_drafts_on(conn, user_id)?
-        .into_iter()
-        .find(|d| d.conversation_id == conversation.id)
-        .map(|d| ImDraftDto {
+    Ok(
+        im_ops::draft_on(conn, user_id, conversation.id)?.map(|d| ImDraftDto {
             conversation_id: d.conversation_id,
             body: d.body,
             format: d.format,
             updated_at_utc: d.updated_at_utc,
-        }))
+        }),
+    )
 }
 
 #[derive(Clone)]

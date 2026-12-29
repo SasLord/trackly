@@ -725,6 +725,8 @@ impl SqliteImRepository {
     /// Phase 51 (D-04, ALR-05): число непрочитанных сообщений, обращённых к читателю:
     /// упоминание его, «@все» или ответ на его сообщение. Заглушение не учитывается.
     /// Старые сообщения без строк `im_mentions` считаются только как ответы (D-30).
+    /// Прочитанное поимённо (`im_message_reads`, только беседы заявок) - прочитано, где бы
+    /// ни стоял курсор.
     pub fn unread_mention_count_on(
         &self,
         conn: &Connection,
@@ -740,6 +742,8 @@ impl SqliteImRepository {
                  AND m.author_user_id IS NOT NULL AND m.author_user_id <> ?2 \
                  AND m.seq > ?3 AND m.seq >= ?4 AND m.deleted_at_utc IS NULL \
                  AND m.purged_at_utc IS NULL \
+                 AND NOT EXISTS (SELECT 1 FROM im_message_reads mr \
+                                 WHERE mr.message_id = m.id AND mr.user_id = ?2) \
                  AND (EXISTS (SELECT 1 FROM im_mentions x WHERE x.message_id = m.id \
                               AND x.user_id IN (?2, 0)) \
                       OR m.reply_to_id IN (SELECT id FROM im_messages \
@@ -748,15 +752,17 @@ impl SqliteImRepository {
                 |r| r.get(0),
             )
             .map_err(map_rusqlite)?;
-        // R-WR-04: упоминания, добавленные правкой уже прочитанного (seq <= last_read_seq);
-        // seq > last_read_seq посчитаны выше, второй раз не считаются.
+        // R-WR-04: упоминания, добавленные правкой уже прочитанного (курсором или поимённо);
+        // непрочитанные посчитаны выше, второй раз не считаются.
         let edited: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM im_mention_unread u \
                  JOIN im_messages m ON m.id = u.message_id \
                  WHERE u.user_id = ?2 AND u.conversation_id = ?1 AND m.conversation_id = ?1 \
                  AND m.kind = 'text' AND m.author_user_id <> ?2 \
-                 AND m.seq <= ?3 AND m.seq >= ?4 AND m.deleted_at_utc IS NULL \
+                 AND (m.seq <= ?3 OR EXISTS (SELECT 1 FROM im_message_reads mr \
+                                             WHERE mr.message_id = m.id AND mr.user_id = ?2)) \
+                 AND m.seq >= ?4 AND m.deleted_at_utc IS NULL \
                  AND m.purged_at_utc IS NULL",
                 params![conversation_id, user_id, last_read_seq, visible_from_seq],
                 |r| r.get(0),

@@ -3144,7 +3144,8 @@ impl ImService {
         })
     }
 
-    /// Все черновики пользователя, кроме бесед, где писать уже нельзя.
+    /// Все черновики пользователя, кроме бесед, где писать уже нельзя. Черновики заявок
+    /// отдаёт `request_chat_open` (D-20 ф.56).
     pub async fn draft_list(&self, caller: &Identity) -> Result<ImDraftListResponseDto, AppError> {
         let Some(user_id) = caller.user_id else {
             return Err(AppError::Forbidden);

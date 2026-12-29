@@ -661,9 +661,21 @@ async fn request_drafts_follow_write_right() {
     let put = json!({ "conversationId": w.conv, "body": "заготовка" });
     let (st, r) = call(&w, "im_draft_put", &w.ck_author, put.clone()).await;
     assert_eq!(st, StatusCode::OK, "{r}");
+    // Черновик сохранён, но в общем списке его нет: отдаёт `request_chat_open` (56-10).
+    let stored: String = w
+        .ctx
+        .readers
+        .acquire()
+        .query_row(
+            "SELECT body FROM im_drafts WHERE conversation_id = ?1 AND user_id = ?2",
+            [w.conv, w.author],
+            |r| r.get(0),
+        )
+        .expect("черновик");
+    assert_eq!(stored, "заготовка");
     let (st, r) = call(&w, "im_draft_list", &w.ck_author, json!({})).await;
     assert_eq!(st, StatusCode::OK, "{r}");
-    assert_eq!(r["drafts"][0]["conversationId"], json!(w.conv), "{r}");
+    assert_eq!(r["drafts"], json!([]), "{r}");
 
     exec(
         &w.ctx,
