@@ -330,6 +330,13 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::tauri_cmds::chat::chat_set_muted,
         crate::tauri_cmds::chat::chat_unread_summary,
         crate::tauri_cmds::chat::chat_discard_drafts,
+        // Phase 56-38 - чат заявки на модели im_*
+        crate::tauri_cmds::request_chat::request_chat_open,
+        crate::tauri_cmds::request_chat::request_chat_events,
+        crate::tauri_cmds::request_chat::request_chat_events_read,
+        crate::tauri_cmds::request_chat::request_chat_unread,
+        crate::tauri_cmds::request_chat::request_chat_people,
+        crate::tauri_cmds::request_chat::request_chat_mute,
         // Phase 52-18 — модерация чата (близнецы HTTP-маршрутов chatmod_*)
         crate::tauri_cmds::chat_moderation::chatmod_mode_get,
         crate::tauri_cmds::chat_moderation::chatmod_mode_set,

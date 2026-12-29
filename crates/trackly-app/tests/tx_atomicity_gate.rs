@@ -759,6 +759,8 @@ const MULTI_WRITES: &[MultiWrite] = &[
     identity("tauri_cmds/repairs.rs", "repairs_receive"),
     identity("tauri_cmds/repairs.rs", "repairs_reject"),
     identity("tauri_cmds/repairs.rs", "repairs_send"),
+    identity("tauri_cmds/request_chat.rs", "request_chat_events_read"),
+    identity("tauri_cmds/request_chat.rs", "request_chat_mute"),
     identity("tauri_cmds/requests.rs", "requests_approve_ad_register"),
     identity("tauri_cmds/requests.rs", "requests_cancel"),
     identity("tauri_cmds/requests.rs", "requests_create"),

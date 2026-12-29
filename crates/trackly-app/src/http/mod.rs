@@ -31,6 +31,7 @@ pub mod places;
 pub mod printers;
 pub mod repairs;
 pub mod reports;
+pub mod request_chat;
 pub mod requests;
 pub mod settings;
 pub mod settings_org;
@@ -270,6 +271,7 @@ pub fn build_router(ctx: &AppCtx, session_store: RusqliteSessionStore) -> Router
         .merge(chat::router())
         .merge(im::router())
         .merge(chat_moderation::router())
+        .merge(request_chat::router())
         .merge(cartridges::router())
         .merge(number_templates::router())
         .merge(organization::router())

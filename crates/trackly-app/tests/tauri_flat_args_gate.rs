@@ -27,7 +27,10 @@ mod entities_support;
 use entities_support::scan::{prepare, Prepared};
 
 /// Файлы команд под гейтом, путь относительно `src/`.
-const FILES: &[&str] = &["tauri_cmds/chat_moderation.rs"];
+const FILES: &[&str] = &[
+    "tauri_cmds/chat_moderation.rs",
+    "tauri_cmds/request_chat.rs",
+];
 
 /// Имена параметра-обёртки: клиент такого ключа не шлёт.
 const WRAPPERS: &[&str] = &["req", "payload", "input", "dto"];

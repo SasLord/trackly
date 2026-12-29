@@ -193,7 +193,11 @@ fn route(op: Op) -> &'static str {
     }
 }
 
-/// Маршруты без беседы в запросе и ответе: строки матрицы им не нужны.
+/// Другого вида беседы у этих маршрутов не бывает; доступ проверяет
+/// `role_endpoint_matrix::request_chat_role_matrix_http`.
+const BY_REQUEST: &str = "принимает номер заявки, а не id беседы";
+
+/// Маршруты, не принимающие id беседы: строки матрицы им не нужны.
 const NOT_CONVERSATION_SCOPED: &[(&str, &str)] = &[
     ("im_people_search", "поиск людей, беседа не участвует"),
     (
@@ -218,6 +222,15 @@ const NOT_CONVERSATION_SCOPED: &[(&str, &str)] = &[
     (
         "chatmod_log_list",
         "журнал действий: id беседы не принимает, отказ в доступе записей не создаёт",
+    ),
+    ("request_chat_open", BY_REQUEST),
+    ("request_chat_events", BY_REQUEST),
+    ("request_chat_events_read", BY_REQUEST),
+    ("request_chat_people", BY_REQUEST),
+    ("request_chat_mute", BY_REQUEST),
+    (
+        "request_chat_unread",
+        "счётчики заявок самого вызывающего, id беседы не принимает",
     ),
 ];
 
@@ -592,8 +605,8 @@ fn routes_of(src: &str) -> Vec<String> {
         .collect()
 }
 
-/// Маршруты чата из репозитория: всё из `im.rs` и `chat_moderation.rs` плюс любые
-/// пути `im_*`/`chatmod_*`, объявленные в других файлах `src/http`.
+/// Маршруты чата из репозитория: всё из `im.rs`, `chat_moderation.rs` и `request_chat.rs`
+/// плюс любые пути `im_*`/`chatmod_*`/`request_chat_*`, объявленные в других файлах `src/http`.
 fn source_routes() -> BTreeSet<String> {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/http");
     let mut out = BTreeSet::new();
@@ -602,18 +615,21 @@ fn source_routes() -> BTreeSet<String> {
         let path = entry.expect("entry").path();
         let src = std::fs::read_to_string(&path).expect("read http source");
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if name == "im.rs" || name == "chat_moderation.rs" {
+        if ["im.rs", "chat_moderation.rs", "request_chat.rs"].contains(&name) {
             files += 1;
             out.extend(routes_of(&src));
         }
         for part in src.split("\"/api/v1/").skip(1) {
             let r = part.split('"').next().unwrap_or("");
-            if r.starts_with("im_") || r.starts_with("chatmod_") {
+            if ["im_", "chatmod_", "request_chat_"]
+                .iter()
+                .any(|p| r.starts_with(p))
+            {
                 out.insert(r.to_string());
             }
         }
     }
-    assert_eq!(files, 2, "исходники маршрутов не найдены");
+    assert_eq!(files, 3, "исходники маршрутов не найдены");
     out
 }
 
