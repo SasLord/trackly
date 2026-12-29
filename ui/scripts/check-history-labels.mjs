@@ -9,7 +9,8 @@
 //   [H3] пример UI-SPEC §9.1: «Устройство передано в сервис «Сервис-центр» · Петров П.П.»;
 //   [H4] mergedIntoId отдаёт relatedRequestId только для repair_merged_into (и custom:-варианта);
 //   [H5] пустое/пробельное примечание хвоста не даёт, непустое — обрезается;
-//   [H6] завершение ремонта (custom:repair_complete) в «Истории» = «Выполнена» с итогом работ.
+//   [H6] завершение ремонта (custom:repair_complete) в «Истории» = «Выполнена» с итогом работ;
+//   [H7] eventText: тексты ленты на модели чата дословно по 56-UI-SPEC §2.3.
 //
 // Usage:
 //   node scripts/check-history-labels.mjs
@@ -130,6 +131,54 @@ function runChecks(m) {
       `Выполнена; ${ACTOR}; заменён блок питания`,
     );
   }
+  // H7: [код, поля события, текст, вторая строка, слово заявки, имя файла после текста]
+  const place = { placePath: 'Корпус А / Склад' };
+  const att = { attachment: { name: 'foto.jpg' } };
+  const note = { notes: ' не включается ' };
+  for (const [action, more, text, second = null, requestLabel = null, fileAfter = false] of [
+    ['create', {}, 'Создана'],
+    ['accept', {}, 'Принята в работу'],
+    ['repair_accept', {}, 'Принята в работу'],
+    ['repair_accept', place, 'Принята в работу', 'Устройство перемещено: «Корпус А / Склад»'],
+    ['repair_send', place, 'Устройство передано в сервис «Корпус А / Склад»'],
+    ['repair_send', {}, 'Устройство передано в сервис'],
+    ['repair_receive', {}, 'Устройство возвращено из сервиса'],
+    ['complete', note, 'Выполнена'],
+    ['repair_complete', note, 'Выполнена'],
+    ['reject', note, 'Отклонена'],
+    ['cancel', note, 'Отменена'],
+    ['repair_cancel', {}, 'Ремонт отменён'],
+    ['repair_merged_into', { relatedRequestId: 23 }, 'Объединена с', null, 'заявкой №23'],
+    ['repair_merged_into', {}, 'Заявка объединена с другой'],
+    ['delete', {}, 'Заявка удалена'],
+    ['repair_move', place, 'Устройство перемещено: «Корпус А / Склад»'],
+    ['repair_move', {}, 'Устройство перемещено'],
+    ['repair_assign_device', {}, 'Указано устройство'],
+    ['repair_join', note, 'Присоединился к заявке', 'не включается'],
+    [
+      'repair_merge',
+      { ...note, relatedRequestId: 24 },
+      'К заявке присоединена',
+      'не включается',
+      'заявка №24',
+    ],
+    ['repair_merge', note, 'К заявке присоединена другая заявка', 'не включается'],
+    ['attachment_added', att, 'Приложен файл', null, null, true],
+    ['attachment_deleted', att, 'Удалён файл', null, null, true],
+    ['attachment_restored', att, 'Восстановлен файл', null, null, true],
+    ['attachment_purged', att, 'Файл «foto.jpg» удалён навсегда'],
+    ['attachment_added', {}, 'Приложен файл'],
+    ['repair_something_new', note, 'Изменение заявки'],
+    ['something_new', note, 'Изменение заявки'],
+  ]) {
+    for (const code of [action, `custom:${action}`])
+      eq(
+        'H7',
+        code,
+        JSON.stringify(m.eventText({ action: code, ...more })),
+        JSON.stringify({ text, second, requestLabel, fileAfter }),
+      );
+  }
   return bad;
 }
 
@@ -182,6 +231,24 @@ async function main() {
         'const note = e.notes?.trim() ? e.notes.trim() : null;',
         'const note = e.notes ? e.notes : null;',
         'H5',
+      ],
+      [
+        'лента: неизвестный код без подписи',
+        "return t('Изменение заявки');",
+        'return t(e.action);',
+        'H7',
+      ],
+      [
+        'лента: custom: не снимается',
+        "switch (e.action.replace(/^custom:/, '')) {",
+        'switch (e.action) {',
+        'H7',
+      ],
+      [
+        'лента: место перемещения потеряно',
+        'second: place ? `Устройство перемещено: «${place}»` : null,',
+        'second: null,',
+        'H7',
       ],
     ];
     let missed = 0;
