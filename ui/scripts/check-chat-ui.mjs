@@ -875,7 +875,7 @@ function selftest(files) {
       make: reorder(
         `${CHAT}chatNotifications.svelte.ts`,
         'if (ev.actorUserId !== null && ev.actorUserId === me.id) return;',
-        'toastByRequest.set(ev.requestId, id);',
+        'toastByRequest.set(ev.requestId, { toastId, ...legacy });',
       ),
     },
     {
@@ -884,7 +884,7 @@ function selftest(files) {
       make: reorder(
         `${CHAT}chatNotifications.svelte.ts`,
         'if (isMuted(ev.requestId)) return;',
-        'toastByRequest.set(ev.requestId, id);',
+        'toastByRequest.set(ev.requestId, { toastId, ...legacy });',
       ),
     },
     {
@@ -1592,15 +1592,15 @@ function selftest(files) {
     {
       name: 'C14: в dismissChatToast удалён removeToast(',
       expect: 'C14',
-      make: swapText(`${CHAT}chatNotifications.svelte.ts`, '  removeToast(id);\n', ''),
+      make: swapText(`${CHAT}chatNotifications.svelte.ts`, '  removeToast(shown.toastId);\n', ''),
     },
     {
       name: 'C14: перестановка — toastByRequest.delete( раньше .get(',
       expect: 'C14',
       make: swapText(
         `${CHAT}chatNotifications.svelte.ts`,
-        '  const id = toastByRequest.get(requestId);\n  if (id === undefined) return;',
-        '  toastByRequest.delete(requestId);\n  const id = toastByRequest.get(requestId);\n  if (id === undefined) return;',
+        '  const shown = toastByRequest.get(requestId);\n  if (shown === undefined) return;',
+        '  toastByRequest.delete(requestId);\n  const shown = toastByRequest.get(requestId);\n  if (shown === undefined) return;',
       ),
     },
     {

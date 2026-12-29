@@ -7,6 +7,8 @@
 // внешние границы: WS (onWsEvent), authStore, API чата, systemNotify (фокус и показ ОС),
 // svelte-spa-router (push). Подписка — через настоящий startChatRealtime().
 //
+// Старое событие chat_message (живёт до плана 29); новые - check-request-notify.
+//
 // Кейсы:
 //   [N1] чужое сообщение, окно в фокусе → ровно один info-тост «Открыть чат» со ссылкой
 //        #/requests?id=N&tab=chat, системного уведомления нет;
@@ -29,6 +31,7 @@ const CN = 'features/requests/chat/chatNotifications.svelte.ts';
 const STUBS = {
   '@trackly/transport/ws': `export function onWsEvent(h) { const s = globalThis.__h.ws; s.add(h); return () => s.delete(h); }
   export function onWsResync(h) { const s = globalThis.__h.resync; s.add(h); return () => s.delete(h); }`,
+  '@trackly/transport/client': `export const apiCall = async () => ({});`,
   '$lib/stores/auth.svelte': `export const authStore = globalThis.__h.auth;`,
   '$lib/platform/systemNotify': `
     export function appHasFocus() { return globalThis.__h.focus; }
@@ -273,14 +276,14 @@ const MUTANTS = [
   {
     name: 'перестановка: dismissChatToast удаляет из карты раньше чтения',
     file: CN,
-    from: '  const id = toastByRequest.get(requestId);\n  if (id === undefined) return;',
-    to: '  toastByRequest.delete(requestId);\n  const id = toastByRequest.get(requestId);\n  if (id === undefined) return;',
+    from: '  const shown = toastByRequest.get(requestId);\n  if (shown === undefined) return;',
+    to: '  toastByRequest.delete(requestId);\n  const shown = toastByRequest.get(requestId);\n  if (shown === undefined) return;',
     expect: 'N7',
   },
   {
     name: 'дедупликация снята: тост на каждое сообщение',
     file: CN,
-    from: 'if (!prev || !toastStore.items.some((t) => t.id === prev)) {',
+    from: 'if (!prev || !isLive(prev)) {',
     to: 'if (true) {',
     expect: 'N6',
   },
