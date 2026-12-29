@@ -7,7 +7,9 @@
 //     (App.svelte и routes.ts не входят — они тянут весь UI администратора).
 //     Типовые импорты (`import type`), bindings*.ts и ассеты пропускаются.
 //  2. Карта «метод обёртки -> команда» строится по `export const X = { m: ... apiCall('cmd') }`
-//     из файлов замыкания (api.ts, lib/api/*.ts). Прямые apiCall('cmd') берутся по месту;
+//     из файлов замыкания (api.ts, lib/api/*.ts), в том числе через помощник того же файла,
+//     который передаёт первый параметр в apiCall (checked('cmd', ...) в requestChatApi.ts).
+//     Прямые apiCall('cmd') берутся по месту;
 //     apiCall(не_литерал) и метод обёртки без команды — «неизвестная команда» (нарушение).
 //  3. Для каждого вызова: команда в фикстуре ui/scripts/fixtures/employee-allowed-commands.json
 //     (её сверяет с сервером тест employee_allowed_fixture_sound) — разрешено.
@@ -244,6 +246,14 @@ function parseFile(rel, raw) {
 /** Объекты-обёртки `export const X = { m: ... apiCall('cmd') }` -> { X: { m: cmd|null } }. */
 function parseWrappers(text) {
   const res = {};
+  const callers = ['apiCall'];
+  for (const m of text.matchAll(/function (\w+)\s*(?:<[^()]*?>)?\(\s*(\w+)\s*:\s*string\b/g)) {
+    const next = text.indexOf('\n}', m.index);
+    const body = text.slice(m.index, next < 0 ? text.length : next);
+    if (new RegExp(`\\bapiCall\\s*(?:<[^()]*?>)?\\(\\s*${m[2]}\\s*[,)]`).test(body))
+      callers.push(m[1]);
+  }
+  const call = new RegExp(`\\b(?:${callers.join('|')})\\s*(?:<[^()]*?>)?\\(\\s*['"](\\w+)['"]`);
   for (const m of text.matchAll(/export const (\w+)\s*=\s*\{/g)) {
     let depth = 1;
     let i = m.index + m[0].length;
@@ -258,7 +268,7 @@ function parseWrappers(text) {
     const methods = {};
     keys.forEach((k, idx) => {
       const seg = block.slice(k.index, idx + 1 < keys.length ? keys[idx + 1].index : block.length);
-      const c = /apiCall\s*(?:<[^()]*?>)?\(\s*['"]([\w]+)['"]/.exec(seg);
+      const c = call.exec(seg);
       methods[k[1]] = c ? c[1] : null;
     });
     if (Object.values(methods).some((v) => v)) res[m[1]] = methods;
@@ -668,6 +678,20 @@ function selftest() {
       from: 'const st = await repairs.getState(id);',
       to: 'const st = await repairs.noSuchMethod(id);',
       expect: /RequestDetail\.svelte:\d+: неизвестная команда/,
+    },
+    {
+      name: 'команда персонала через помощник checked',
+      file: 'src/features/requests/chat/requestChatApi.ts',
+      from: "checked('request_chat_open',",
+      to: "checked('chatmod_requests_list',",
+      expect: /requestThreadStore\.svelte\.ts:\d+: .*chatmod_requests_list/,
+    },
+    {
+      name: 'помощник не передаёт имя в apiCall',
+      file: 'src/features/requests/chat/requestChatApi.ts',
+      from: 'apiCall<unknown>(name, args)',
+      to: "apiCall<unknown>('x', args)",
+      expect: /requestThreadStore\.svelte\.ts:\d+: неизвестная команда/,
     },
     {
       name: 'снята ранняя проверка роли в приёме заявки (обработчик)',

@@ -15,7 +15,7 @@
 //   [E2] в .svelte из features/requests/ и features/requests/chat/ вызов функции
 //        записи внутри тела $effect вне untrack( = красный (кроме EXEMPT);
 //   [E3] счётный минимум: найдено не меньше двух эффектов с безопасным вызовом
-//        (RequestChat — сброс черновика, RequestDetail — useDraftFor);
+//        (оба в RequestChat: сброс черновика и useDraftFor);
 //   [E4] запись EXEMPT обязана соответствовать реальному голому вызову (иначе устарела).
 //
 // Ограничение: вызов через промежуточную функцию, объявленную вне эффекта, гейт не видит.
@@ -168,7 +168,6 @@ function selftest(files) {
     return { ...files, [rel]: files[rel].replace(from, to) };
   };
   const RC = `${CHAT}RequestChat.svelte`;
-  const RD = `${REQ}RequestDetail.svelte`;
   const mutants = [
     {
       name: 'снят untrack в эффекте сброса RequestChat',
@@ -181,9 +180,13 @@ function selftest(files) {
       make: swap(RC, 'untrack(() => clearDraft())', 'clearDraft(); untrack(() => void 0)'),
     },
     {
-      name: 'снят untrack у useDraftFor в RequestDetail',
+      name: 'useDraftFor вынесен из untrack',
       expect: 'E2',
-      make: swap(RD, 'untrack(() => useDraftFor(id))', 'useDraftFor(id)'),
+      make: swap(
+        RC,
+        '    const id = requestId;\n    untrack(',
+        '    const id = requestId;\n    useDraftFor(id);\n    untrack(',
+      ),
     },
     {
       name: 'пустой список экспортов draftStore',

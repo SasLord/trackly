@@ -1,7 +1,8 @@
 <script lang="ts">
   // Переключатель оповещений чата по одной заявке (D-G2). Состояние — серверное
-  // (unreadStore.mutedIds, D-G3); эффектов нет, только $derived.
-  import { isMuted, toggleMute } from './unreadStore.svelte';
+  // (unreadStore.mutedIds, D-G3); эффектов нет, только $derived. До переноса переписки
+  // заглушать нечего: сервер отвечает 404, поэтому колокольчика нет.
+  import { isMuted, toggleMute, unreadStore } from './unreadStore.svelte';
 
   interface Props {
     requestId: number;
@@ -13,34 +14,37 @@
   const label = $derived(
     muted ? 'Включить оповещения по этой заявке' : 'Отключить оповещения по этой заявке',
   );
+  const hint = $derived(muted ? `${label}. Упоминания и ответы вам приходят всегда` : label);
 </script>
 
-<button
-  type="button"
-  class="mute"
-  class:muted
-  aria-pressed={muted}
-  aria-label={label}
-  title={label}
-  onclick={() => void toggleMute(requestId, !muted)}
->
-  <svg
-    width="18"
-    height="18"
-    viewBox="0 0 16 16"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="1.5"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-    aria-hidden="true"
+{#if unreadStore.migrated}
+  <button
+    type="button"
+    class="mute"
+    class:muted
+    aria-pressed={muted}
+    aria-label={label}
+    title={hint}
+    onclick={() => void toggleMute(requestId, !muted)}
   >
-    <path d="M4 11V7a4 4 0 018 0v4l1 1.5H3L4 11zM6.5 14a1.5 1.5 0 003 0" />
-    {#if muted}
-      <path d="M2 2l12 12" />
-    {/if}
-  </svg>
-</button>
+    <svg
+      width="18"
+      height="18"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.5"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M4 11V7a4 4 0 018 0v4l1 1.5H3L4 11zM6.5 14a1.5 1.5 0 003 0" />
+      {#if muted}
+        <path d="M2 2l12 12" />
+      {/if}
+    </svg>
+  </button>
+{/if}
 
 <style lang="scss">
   .mute {

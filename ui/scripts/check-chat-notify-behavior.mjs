@@ -31,16 +31,13 @@ const CN = 'features/requests/chat/chatNotifications.svelte.ts';
 const STUBS = {
   '@trackly/transport/ws': `export function onWsEvent(h) { const s = globalThis.__h.ws; s.add(h); return () => s.delete(h); }
   export function onWsResync(h) { const s = globalThis.__h.resync; s.add(h); return () => s.delete(h); }`,
-  '@trackly/transport/client': `export const apiCall = async () => ({});`,
+  '@trackly/transport/client': `export const apiCall = async (n) =>
+    n === 'request_chat_unread' ? { migrated: true, ...globalThis.__h.summary } : {};`,
   '$lib/stores/auth.svelte': `export const authStore = globalThis.__h.auth;`,
   '$lib/platform/systemNotify': `
     export function appHasFocus() { return globalThis.__h.focus; }
     export function armPermissionPrompt() { return () => {}; }
     export async function showSystemNotification(title, body, target) { globalThis.__h.sys.push({ title, body, target }); }`,
-  './api': `export const chat = {
-    unreadSummary: (...a) => globalThis.__h.api.unreadSummary(...a),
-    setMuted: (...a) => globalThis.__h.api.setMuted(...a),
-  };`,
   'svelte-spa-router': `export function push(h) { globalThis.__h.pushed.push(h); }`,
 };
 
@@ -53,10 +50,6 @@ async function runCases(overrides) {
     sys: [],
     pushed: [],
     summary: { items: [], mutedRequestIds: [] },
-    api: {
-      unreadSummary: async () => H.summary,
-      setMuted: async () => {},
-    },
   };
   globalThis.__h = H;
   installHarness({ stubs: STUBS, overrides });

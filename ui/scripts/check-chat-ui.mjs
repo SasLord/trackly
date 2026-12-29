@@ -15,8 +15,8 @@
 //   [C5] chatNotifications: порядок actorUserId → isMuted → pushToast → showSystemNotification, фокус через appHasFocus,
 //        без document.hidden / ветки роли / прямого new Notification;
 //        текст сообщения в уведомление не передаётся;
-//   [C6] unreadStore: registerUserScopedReset, Array.isArray, пять WS-событий; счётчик requestsUnread в сайдбаре;
-//   [C7] RequestDetail: <RequestChat ровно один раз внутри ветки вкладки «Чат»; showTabs исключает ad_register;
+//   [C6] unreadStore: registerUserScopedReset, источник requestChat.unread(, шесть WS-событий; счётчик requestsUnread в сайдбаре;
+//   [C7] RequestDetail: <RequestThread ровно один раз внутри ветки вкладки «Чат»; showTabs исключает ad_register;
 //   [C9] ChatMessage: pre-wrap только на .text (не на .bubble); шапка .head — внутри .bubble и до
 //        sr-only-префикса (якорь верхней границы пузыря); нет <p class="author">, author-role, ROLES;
 //        class="time" ровно два: в .head (под {#if nameShown}) и в .foot (под {#if !nameShown}, после .text);
@@ -87,11 +87,12 @@ const RUST_ABS = path.resolve(
 );
 const MIN_RULES = 17;
 const WS_EVENTS = [
-  'chat_message',
+  'request_chat_changed',
+  'request_chat_state',
   'request_status_changed',
   'attachments_changed',
   'new_request',
-  'chat_read_changed',
+  'access_changed',
 ];
 
 function readFiles() {
@@ -280,9 +281,9 @@ export function check(files) {
   if (us !== null) {
     if (!us.includes('registerUserScopedReset('))
       fail('C6', 'unreadStore: нет registerUserScopedReset(');
-    if (!us.includes('Array.isArray'))
-      fail('C6', 'unreadStore: нет проверки формы ответа (Array.isArray)');
-    if (!/Array\.isArray\(res\.mutedRequestIds\)/.test(us))
+    if (!us.includes('requestChat.unread('))
+      fail('C6', 'unreadStore: счётчики не из requestChat.unread( (там проверка формы ответа)');
+    if (!/of res\.mutedRequestIds\)/.test(us))
       fail('C6', 'unreadStore: не читается mutedRequestIds (режим «отключено»)');
     if (!us.includes('export function isMuted(')) fail('C6', 'unreadStore: нет экспорта isMuted(');
     for (const e of WS_EVENTS)
@@ -297,14 +298,14 @@ export function check(files) {
   const rd = get('features/requests/RequestDetail.svelte');
   const tb = get(`${CHAT}tabStore.svelte.ts`);
   if (rd !== null) {
-    const n = count(rd, '<RequestChat');
-    if (n !== 1) fail('C7', `RequestDetail: <RequestChat встречается ${n} раз, нужен 1`);
+    const n = count(rd, '<RequestThread');
+    if (n !== 1) fail('C7', `RequestDetail: <RequestThread встречается ${n} раз, нужен 1`);
     else {
-      const at = rd.indexOf('<RequestChat');
+      const at = rd.indexOf('<RequestThread');
       const ifAt = rd.lastIndexOf('{#if', at);
       const cond = rd.slice(ifAt, rd.indexOf('}', ifAt));
       if (!/activeTab === 'chat'/.test(cond))
-        fail('C7', 'RequestDetail: <RequestChat вне ветки вкладки «Чат»');
+        fail('C7', 'RequestDetail: <RequestThread вне ветки вкладки «Чат»');
     }
     if (
       !/showTabs\s*=\s*\$derived\([^;]*ad_register|isAdRegister/.test(rd) ||
@@ -729,12 +730,16 @@ export function check(files) {
   }
   const rp = get('features/requests/RequestsPage.svelte');
   if (rp !== null) {
-    if (!/tab === 'chat' \|\| tab === 'info'/.test(rp) || !/setTab\(tab\)/.test(rp))
-      fail('C11', 'RequestsPage: ссылка не выбирает вкладку и для chat, и для info');
+    if (!/parseRequestTarget\(router\.querystring\)/.test(rp) || !/setTab\(tab\)/.test(rp))
+      fail('C11', 'RequestsPage: ссылка не выбирает вкладку');
   }
   const rt = get('features/requests/requestTarget.ts');
-  if (rt !== null && (!rt.includes('&n=${Date.now()') || !rt.includes('seq')))
-    fail('C11', 'requestTarget: у ссылки нет уникального параметра n');
+  if (rt !== null) {
+    if (!rt.includes('&n=${Date.now()') || !rt.includes('counter += 1'))
+      fail('C11', 'requestTarget: у ссылки нет уникального параметра n');
+    if (!/raw === 'chat' \|\| raw === 'info'/.test(rt))
+      fail('C11', 'requestTarget: разбор ссылки понимает не обе вкладки, chat и info');
+  }
   const rs = files[RUST_REL] === undefined ? null : stripComments(files[RUST_REL]);
   if (rs !== null) {
     if (!rs.includes('on_activated')) fail('C11', 'system_notify.rs: нет on_activated');
@@ -935,11 +940,7 @@ function selftest(files) {
     {
       name: 'unreadStore не читает mutedRequestIds',
       expect: 'C6',
-      make: swapText(
-        `${CHAT}unreadStore.svelte.ts`,
-        'Array.isArray(res.mutedRequestIds)',
-        'Array.isArray(res.items)',
-      ),
+      make: swapText(`${CHAT}unreadStore.svelte.ts`, 'of res.mutedRequestIds)', 'of [])'),
     },
     {
       name: 'внесён {@html}',
@@ -1354,13 +1355,18 @@ function selftest(files) {
       ),
     },
     {
-      name: 'C11: RequestsPage не понимает tab=info',
+      name: 'C11: ссылка с tab=info не выбирает вкладку',
       expect: 'C11',
       make: swapText(
-        'features/requests/RequestsPage.svelte',
-        "tab === 'chat' || tab === 'info'",
-        "tab === 'chat'",
+        'features/requests/requestTarget.ts',
+        "raw === 'chat' || raw === 'info'",
+        "raw === 'chat'",
       ),
+    },
+    {
+      name: 'C11: RequestsPage не ставит вкладку из ссылки',
+      expect: 'C11',
+      make: swapText('features/requests/RequestsPage.svelte', 'setTab(tab);', ';'),
     },
     {
       name: 'C11: ссылка без уникального n',

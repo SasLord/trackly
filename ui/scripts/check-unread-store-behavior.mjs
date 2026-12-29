@@ -1,23 +1,25 @@
 #!/usr/bin/env node
-// [check-unread-store-behavior] Поведенческий гейт счётчиков непрочитанного
-// (фаза 41.5, планы 11/25; Nyquist 41.5 G5; MSG-04, D-18/D-19/D-24, D-G2/D-G3).
+// [check-unread-store-behavior] Поведенческий гейт счётчиков непрочитанного в чатах заявок
+// (фаза 41.5, планы 11/25; фаза 56, план 28: D-09, D-11, RCH-05).
 //
-// Исполняет НАСТОЯЩИЕ unreadStore.svelte.ts + toast.svelte.ts + userScoped.svelte.ts через
-// стенд _rune-harness.mjs; заглушены только WS (onWsEvent) и API чата (unreadSummary/setMuted).
+// Исполняет НАСТОЯЩИЕ unreadStore.svelte.ts + requestChatApi.ts + toast.svelte.ts +
+// userScoped.svelte.ts через стенд _rune-harness.mjs; заглушены только WS и apiCall.
 //
 // Кейсы:
 //   [U1] сводка с сервера: byRequest только с count > 0, requestsWithUnread = число таких заявок,
 //        mutedIds из mutedRequestIds, loaded = true;
-//   [U2] setActiveChat(id) обнуляет счётчик заявки и пересчитывает сайдбар; при открытом чате
-//        перечитанная сводка эту заявку не показывает;
-//   [U3] WS chat_message ЧУЖОЙ заявки → перечитывание сводки; по ОТКРЫТОЙ заявке — нет;
-//   [U4] request_status_changed / attachments_changed / new_request / chat_read_changed → перечитывание;
-//        неизвестное событие — нет; после stop подписка снята;
+//   [U2] открытие чата счётчик не меняет, просмотр двух сообщений из пяти оставляет 3;
+//   [U3] request_chat_changed → перечитывание, в том числе по открытой заявке;
+//   [U4] request_chat_state (read с userId null, mute, events), request_status_changed,
+//        attachments_changed, new_request, access_changed, request_removed → перечитывание;
+//        scope draft и reaction, старые chat_* и постороннее событие — нет; после stop подписка снята;
 //   [U5] toggleMute оптимистичен; при ошибке откат + тост «Не удалось изменить оповещения»;
 //        повторный вызов во время полёта → false и без второго запроса;
 //   [U6] resetUserScoped обнуляет стор, а запоздавший ответ прежнего пользователя его не перезаписывает;
 //   [U8] ресинк WS перечитывает сводку ровно один раз, mutedIds целы, тостов нет, после stop обработчик снят;
-//   [U7] битый ответ (HTML-строка spa_fallback, нечисловые поля) прежние числа не трогает.
+//   [U7] битый ответ (HTML-строка spa_fallback, нечисловые поля) прежние числа не трогает;
+//   [U9] migrated: false — счётчиков, заглушённых и колокольчика нет, даже если сервер их прислал;
+//        после migrated: true они появляются.
 //
 // Usage: node scripts/check-unread-store-behavior.mjs [--selftest]
 
@@ -29,9 +31,10 @@ const US = 'features/requests/chat/unreadStore.svelte.ts';
 const STUBS = {
   '@trackly/transport/ws': `export function onWsEvent(h) { const s = globalThis.__h.ws; s.add(h); return () => s.delete(h); }
   export function onWsResync(h) { const s = globalThis.__h.resync; s.add(h); return () => s.delete(h); }`,
-  './api': `export const chat = {
-    unreadSummary: (...a) => globalThis.__h.api.unreadSummary(...a),
-    setMuted: (...a) => globalThis.__h.api.setMuted(...a),
+  '@trackly/transport/client': `export const apiCall = async (n, a) => {
+    if (n === 'request_chat_unread') return globalThis.__h.api.unread();
+    if (n === 'request_chat_mute') return globalThis.__h.api.mute(a);
+    throw new Error('неожиданная команда ' + n);
   };`,
 };
 
@@ -40,13 +43,13 @@ async function runCases(overrides) {
     ws: new Set(),
     resync: new Set(),
     calls: 0,
-    summary: { items: [], mutedRequestIds: [] },
+    summary: { migrated: true, items: [], mutedRequestIds: [] },
     api: {
-      unreadSummary: async () => {
+      unread: async () => {
         H.calls += 1;
         return H.summary;
       },
-      setMuted: async () => {},
+      mute: async () => {},
     },
   };
   globalThis.__h = H;
@@ -66,13 +69,15 @@ async function runCases(overrides) {
   const snap = () => JSON.stringify({ b: s.byRequest, n: s.requestsWithUnread });
 
   // U1
+  expect('U9', s.migrated === false, 'до первого ответа колокольчик уже показан');
   H.summary = {
+    migrated: true,
     items: [
       { requestId: 1, count: 3 },
       { requestId: 2, count: 0 },
       { requestId: 3, count: 1 },
     ],
-    mutedRequestIds: [3, 'x'],
+    mutedRequestIds: [3],
   };
   await u.refreshUnread();
   expect('U1', u.unreadFor(1) === 3 && u.unreadFor(3) === 1, `счётчики: ${snap()}`);
@@ -83,21 +88,23 @@ async function runCases(overrides) {
     `requestsWithUnread = ${s.requestsWithUnread}, ожидалось 2`,
   );
   expect('U1', u.isMuted(3) && !u.isMuted(1), `mutedIds: ${JSON.stringify(s.mutedIds)}`);
-  expect('U1', s.loaded === true, 'loaded не выставлен');
+  expect('U1', s.loaded === true && s.migrated === true, 'loaded или migrated не выставлен');
 
   // U2
+  H.summary = {
+    migrated: true,
+    items: [
+      { requestId: 1, count: 5 },
+      { requestId: 3, count: 1 },
+    ],
+    mutedRequestIds: [3],
+  };
+  await u.refreshUnread();
   u.setActiveChat(1);
-  expect('U2', u.unreadFor(1) === 0, `счётчик открытой заявки: ${u.unreadFor(1)}`);
-  expect('U2', s.requestsWithUnread === 1, `сайдбар после открытия: ${s.requestsWithUnread}`);
+  expect('U2', u.unreadFor(1) === 5, `открытие чата изменило счётчик: ${u.unreadFor(1)}`);
+  expect('U2', s.requestsWithUnread === 2, `сайдбар после открытия: ${s.requestsWithUnread}`);
   await u.refreshUnread();
-  expect(
-    'U2',
-    u.unreadFor(1) === 0 && s.requestsWithUnread === 1,
-    `сводка вернула открытую заявку: ${snap()}`,
-  );
-  u.setActiveChat(null);
-  await u.refreshUnread();
-  expect('U2', u.unreadFor(1) === 3, 'после закрытия чата счётчик не вернулся');
+  expect('U2', u.unreadFor(1) === 5, `сводка скрыла открытую заявку: ${snap()}`);
 
   // U3, U4: подписка
   const stop = u.startUnreadRealtime();
@@ -113,14 +120,32 @@ async function runCases(overrides) {
       `${ev.type} (заявка ${ev.requestId ?? ev.parentId ?? '-'}): перечитывание ${got ? 'было' : 'не было'}`,
     );
   };
-  u.setActiveChat(7);
-  await waitCall('U3', { type: 'chat_message', requestId: 8, actorUserId: 2 }, true);
-  await waitCall('U3', { type: 'chat_message', requestId: 7, actorUserId: 2 }, false);
+  const read = (scope, userId = null) => ({
+    type: 'request_chat_state',
+    requestId: 1,
+    conversationId: 701,
+    scope,
+    userId,
+  });
+  await waitCall('U3', { type: 'request_chat_changed', requestId: 8, rev: 2 }, true);
+  await waitCall('U3', { type: 'request_chat_changed', requestId: 1, rev: 6 }, true);
+  // Увидели два сообщения из пяти: сервер принял прочтение и прислал событие без userId.
+  H.summary = { ...H.summary, items: [{ requestId: 1, count: 3 }] };
+  await waitCall('U4', read('read'), true);
+  await until(() => u.unreadFor(1) === 3, 500);
+  expect('U2', u.unreadFor(1) === 3, `после просмотра двух из пяти: ${u.unreadFor(1)}`);
   u.setActiveChat(null);
+  await waitCall('U4', read('mute', 1), true);
+  await waitCall('U4', read('events', 1), true);
+  await waitCall('U4', read('draft', 1), false);
+  await waitCall('U4', read('reaction'), false);
   await waitCall('U4', { type: 'request_status_changed', requestId: 8 }, true);
   await waitCall('U4', { type: 'attachments_changed', parentKind: 'request', parentId: 8 }, true);
   await waitCall('U4', { type: 'new_request', requestId: 9 }, true);
-  await waitCall('U4', { type: 'chat_read_changed', requestId: 8, userId: 1 }, true);
+  await waitCall('U4', { type: 'access_changed', userId: 1 }, true);
+  await waitCall('U4', { type: 'request_removed', requestId: 8 }, true);
+  await waitCall('U4', { type: 'chat_message', requestId: 8 }, false);
+  await waitCall('U4', { type: 'chat_read_changed', userId: 1 }, false);
   await waitCall('U4', { type: 'printer_status', printerId: 1 }, false);
   // U8: ресинк тихий
   toast.clearToasts();
@@ -144,7 +169,7 @@ async function runCases(overrides) {
   // U5
   toast.clearToasts();
   let release;
-  H.api.setMuted = () =>
+  H.api.mute = () =>
     new Promise((_, rej) => {
       release = () => rej(new Error('сеть'));
     });
@@ -167,7 +192,7 @@ async function runCases(overrides) {
     ),
     'нет тоста об ошибке',
   );
-  H.api.setMuted = async () => {};
+  H.api.mute = async () => {};
   expect(
     'U5',
     (await u.toggleMute(1, true)) === true && u.isMuted(1),
@@ -176,9 +201,10 @@ async function runCases(overrides) {
 
   // U6
   let late;
-  H.api.unreadSummary = () =>
+  H.api.unread = () =>
     new Promise((res) => {
-      late = () => res({ items: [{ requestId: 42, count: 9 }], mutedRequestIds: [42] });
+      late = () =>
+        res({ migrated: true, items: [{ requestId: 42, count: 9 }], mutedRequestIds: [42] });
     });
   const pending = u.refreshUnread();
   u.setActiveChat(5);
@@ -188,6 +214,7 @@ async function runCases(overrides) {
     Object.keys(s.byRequest).length === 0 &&
       s.requestsWithUnread === 0 &&
       s.loaded === false &&
+      s.migrated === false &&
       s.activeChatRequestId === null &&
       Object.keys(s.mutedIds).length === 0,
     `стор после смены пользователя: ${JSON.stringify(s)}`,
@@ -201,16 +228,21 @@ async function runCases(overrides) {
   );
 
   // U7
-  H.api.unreadSummary = async () => ({ items: [{ requestId: 1, count: 2 }], mutedRequestIds: [] });
+  H.api.unread = async () => ({
+    migrated: true,
+    items: [{ requestId: 1, count: 2 }],
+    mutedRequestIds: [],
+  });
   await u.refreshUnread();
   const before = snap();
   for (const broken of [
     '<!doctype html><html>',
-    { items: [{ requestId: '1', count: 5 }] },
-    { items: null },
+    { migrated: true, items: [{ requestId: '1', count: 5 }], mutedRequestIds: [] },
+    { migrated: true, items: null, mutedRequestIds: [] },
+    { items: [], mutedRequestIds: [] },
     null,
   ]) {
-    H.api.unreadSummary = async () => broken;
+    H.api.unread = async () => broken;
     await u.refreshUnread();
     expect(
       'U7',
@@ -218,23 +250,89 @@ async function runCases(overrides) {
       `битый ответ ${JSON.stringify(broken)} изменил счётчики: ${snap()}`,
     );
   }
+
+  // U9
+  const leaked = { items: [{ requestId: 1, count: 2 }], mutedRequestIds: [1] };
+  H.api.unread = async () => ({ migrated: false, ...leaked });
+  await u.refreshUnread();
+  expect(
+    'U9',
+    s.migrated === false && s.requestsWithUnread === 0 && u.unreadFor(1) === 0 && !u.isMuted(1),
+    `до переноса: ${JSON.stringify(s)}`,
+  );
+  H.api.unread = async () => ({ migrated: true, ...leaked });
+  await u.refreshUnread();
+  expect(
+    'U9',
+    s.migrated === true && u.unreadFor(1) === 2 && u.isMuted(1),
+    `после переноса: ${JSON.stringify(s)}`,
+  );
   return bad;
 }
 
 const MUTANTS = [
   {
-    name: 'setActiveChat не пересчитывает сайдбар',
+    name: 'открытие чата обнуляет счётчик активной заявки',
     file: US,
-    from: '    unreadStore.byRequest = next;\n    recount();\n',
-    to: '    unreadStore.byRequest = next;\n',
+    from: '  unreadStore.activeChatRequestId = requestId;\n',
+    to: '  unreadStore.activeChatRequestId = requestId;\n  if (requestId !== null) unreadStore.byRequest = { ...unreadStore.byRequest, [requestId]: 0 };\n',
     expect: 'U2',
   },
   {
-    name: 'инверсия: перечитывание только по ОТКРЫТОЙ заявке',
+    name: 'сводка пропускает активную заявку',
     file: US,
-    from: 'if (unreadStore.activeChatRequestId === ev.requestId) return;',
-    to: 'if (unreadStore.activeChatRequestId !== ev.requestId) return;',
+    from: 'if (i.count > 0) map',
+    to: 'if (i.count > 0 && i.requestId !== unreadStore.activeChatRequestId) map',
+    expect: 'U2',
+  },
+  {
+    name: 'сообщение в открытой заявке не перечитывает сводку',
+    file: US,
+    from: "      case 'request_chat_changed':\n",
+    to: "      case 'request_chat_changed':\n        if ('requestId' in ev && ev.requestId === unreadStore.activeChatRequestId) return;\n",
     expect: 'U3',
+  },
+  {
+    name: 'прочтение ждёт свой userId',
+    file: US,
+    from: "ev.scope === 'read' ||",
+    to: "(ev.scope === 'read' && ev.userId !== null) ||",
+    expect: 'U4',
+  },
+  {
+    name: 'mute не перечитывает сводку',
+    file: US,
+    from: " || ev.scope === 'mute'",
+    to: '',
+    expect: 'U4',
+  },
+  {
+    name: 'просмотр событий не перечитывает сводку',
+    file: US,
+    from: " || ev.scope === 'events'",
+    to: '',
+    expect: 'U4',
+  },
+  {
+    name: 'черновик перечитывает сводку',
+    file: US,
+    from: "ev.scope === 'read' ||",
+    to: "ev.scope === 'read' || ev.scope === 'draft' ||",
+    expect: 'U4',
+  },
+  {
+    name: 'счётчики показаны до переноса',
+    file: US,
+    from: '    if (res.migrated) {',
+    to: '    if (res) {',
+    expect: 'U9',
+  },
+  {
+    name: 'признак переноса не обновляется',
+    file: US,
+    from: '    unreadStore.migrated = res.migrated;\n',
+    to: '    unreadStore.migrated ||= res.migrated;\n',
+    expect: 'U9',
   },
   {
     name: 'снята защита от запоздавшего ответа (token)',
@@ -256,24 +354,6 @@ const MUTANTS = [
     from: '      if (i.count > 0) map[i.requestId] = i.count;',
     to: '      if (i.count >= 0) map[i.requestId] = i.count;',
     expect: 'U1',
-  },
-  {
-    name: 'перестановка: открытая заявка удаляется из сводки ПОСЛЕ присваивания',
-    file: US,
-    edits: [
-      [
-        '    if (unreadStore.activeChatRequestId !== null) {\n      delete map[unreadStore.activeChatRequestId];\n    }\n    unreadStore.byRequest = map;\n',
-        '    unreadStore.byRequest = { ...map };\n    if (unreadStore.activeChatRequestId !== null) {\n      delete map[unreadStore.activeChatRequestId];\n    }\n',
-      ],
-    ],
-    expect: 'U2',
-  },
-  {
-    name: 'chat_read_changed не перечитывает сводку',
-    file: US,
-    from: "      case 'chat_read_changed':\n",
-    to: '',
-    expect: 'U4',
   },
   {
     name: 'ресинк не зарегистрирован',
