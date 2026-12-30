@@ -11,7 +11,7 @@
   import TonerGauge from '../printers/TonerGauge.svelte';
   import { statusTone } from '$lib/deviceStatusTone';
   import { formatDateTimeShort } from '@trackly/kit/utils/date';
-  import { requestTargetHref } from '../requests/requestTarget';
+  import { requestTargetHref } from '@trackly/requests/requestTarget';
   import { JOIN_REPAIR_FOOTER_NOTE } from './employeeDeviceMenu';
   import type { EmployeeDeviceDto } from '../../bindings';
 

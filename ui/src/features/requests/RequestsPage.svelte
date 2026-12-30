@@ -20,7 +20,7 @@
   import StatWidget from '../dashboard/StatWidget.svelte';
   import { requests } from './api';
   import { setTab, tabStore } from '@trackly/requests/chat/tabStore.svelte';
-  import { parseRequestTarget } from './requestTarget';
+  import { parseRequestTarget } from '@trackly/requests/requestTarget';
   import { handleAccessEvent, selectedErrorAction, type SelectedLoadMode } from './requestsAccess';
   import { refreshSessionAccess } from '$lib/stores/sessionAccess';
   import type { RequestCountsDto, RequestDto, RequestFilter, WsEvent } from '../../bindings-phase6';

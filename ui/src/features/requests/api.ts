@@ -5,21 +5,10 @@
 
 import { apiCall } from '@trackly/transport/client';
 import type {
-  RequestCategoryDto,
-  RequestCountsDto,
-  RequestCreateDto,
-  RequestDto,
-  RequestFilter,
-  RequestListResponse,
-  RequestPrinterOptionDto,
-  RequestTransitionPayload,
-} from '../../bindings-phase6';
-import type {
+  ApproveAdRegisterDto,
   OpenRepairRefDto,
   Pagination,
   RepairAssignDeviceDto,
-  RepairMergeDto,
-  RepairMergeResultDto,
   RepairAssignResultDto,
   RepairCancelDto,
   RepairCompleteDto,
@@ -28,14 +17,24 @@ import type {
   RepairDeviceHistoryDto,
   RepairDeviceOptionDto,
   RepairLastPlacesDto,
+  RepairMergeDto,
+  RepairMergeResultDto,
   RepairMoveChoiceDto,
   RepairReceiveDto,
   RepairRejectDto,
   RepairSendDto,
   RepairStateDto,
   RepairTransitionResultDto,
-} from '../../bindings';
-import type { ApproveAdRegisterDto } from '../../bindings-phase9';
+  RequestCategoryDto,
+  RequestCountsDto,
+  RequestCreateDto,
+  RequestDto,
+  RequestFilter,
+  RequestHistoryEntryDto,
+  RequestListResponse,
+  RequestPrinterOptionDto,
+  RequestTransitionPayload,
+} from '@trackly/requests/types';
 
 export const requests = {
   list: (filter: RequestFilter, pagination: Pagination) =>
@@ -64,23 +63,12 @@ export const requests = {
 
   statusCounts: () => apiCall<RequestCountsDto>('requests_counts'),
 
-  getHistory: (id: number) => apiCall<RequestHistoryEntry[]>('requests_get_history', { id }),
+  getHistory: (id: number) => apiCall<RequestHistoryEntryDto[]>('requests_get_history', { id }),
 
   // Phase 9 Plan 05: approve an ad_register request (D-REG-02/USR-09/USR-11).
   approveAdRegister: (payload: ApproveAdRegisterDto) =>
     apiCall<RequestDto>('requests_approve_ad_register', { payload }),
 };
-
-/** Single history entry for a request (audit_log row). */
-export interface RequestHistoryEntry {
-  id: number;
-  action: string;
-  createdAtUtc: number;
-  actorName: string | null;
-  notes: string | null;
-  /** D-35: связанная заявка (объединение) — ссылка строится по id. */
-  relatedRequestId: number | null;
-}
 
 /** Phase 41.4: ремонтные заявки. Имена команд как в specta_export.rs. */
 export const repairs = {

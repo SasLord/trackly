@@ -7,7 +7,7 @@ import type {
   RepairVisitDto,
   RequestChatEventDto,
   RequestDto,
-} from '../../../bindings';
+} from '@trackly/requests/types';
 import { eventCode, eventView } from '@trackly/requests/chat/eventPresentation';
 import { eventKey } from './threadEvent';
 

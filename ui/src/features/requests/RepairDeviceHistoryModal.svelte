@@ -13,7 +13,7 @@
   import PdfPreviewModal from '../acts/PdfPreviewModal.svelte';
   import AttachmentsBlock from '@trackly/attachments/AttachmentsBlock.svelte';
   import { repairs } from './api';
-  import { requestStatusLabel, requestStatusVariant } from './repairLocks';
+  import { requestStatusLabel, requestStatusVariant } from '@trackly/requests/labels';
   import type { RepairDeviceHistoryDto } from '../../bindings';
 
   interface Props {

@@ -9,7 +9,7 @@ import type {
   RequestChatOpenDto,
   RequestChatPeopleDto,
   RequestChatUnreadDto,
-} from '../../../bindings';
+} from '@trackly/requests/types';
 
 /** Ответ request_chat_open с типами пакета чата. */
 export type RequestChatOpened = Omit<RequestChatOpenDto, 'conversation' | 'draft'> & {

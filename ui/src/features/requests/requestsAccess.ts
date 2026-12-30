@@ -1,8 +1,8 @@
 // Фаза 55, план 13 (D-02, D-03, D-05): решения страницы заявок по отказам чтения
 // и событиям доступа. Без рун и без рантайм-импортов: исполняется гейтом
 // check-request-access.mjs. Права решает сервер, здесь только отображение.
-import type { WsEvent } from '../../bindings-phase6';
-import type { UserRole } from '$lib/stores/auth.svelte';
+import type { WsEvent } from '@trackly/transport/ws';
+import type { RequestsRole } from '@trackly/requests/types';
 
 /** 'load' — открытие карточки, 'transition' — после действия, 'ws' — по событию. */
 export type SelectedLoadMode = 'load' | 'transition' | 'ws';
@@ -30,7 +30,7 @@ export function selectedErrorAction(code: string, mode: SelectedLoadMode): Selec
 
 export interface AccessEventDeps {
   selectedId: () => number | null;
-  role: () => UserRole | null;
+  role: () => RequestsRole | null;
   refreshSession: () => Promise<void>;
   refreshAll: () => void;
   reloadSelected: (id: number) => void;

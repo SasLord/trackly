@@ -52,7 +52,7 @@
   } from '../../bindings';
   import type { RequestDto } from '../../bindings-phase6';
   import type { CurrentUser } from '$lib/stores/auth.svelte';
-  import type { RequestHistoryEntry } from './api';
+  import type { RequestHistoryEntryDto } from '@trackly/requests/types';
   import { entryText, mergedIntoId } from '@trackly/requests/historyLabels';
   import Tabs from '@trackly/kit/components/Tabs.svelte';
   import RequestThread from './chat/RequestThread.svelte';
@@ -96,7 +96,7 @@
   let rejectSubmitting = $state(false);
   let completeNotes = $state('');
   let completeSubmitting = $state(false);
-  let historyEntries = $state<RequestHistoryEntry[]>([]);
+  let historyEntries = $state<RequestHistoryEntryDto[]>([]);
   let historyLoading = $state(false);
   let attachmentEvents = $state<AttachmentHistoryEventDto[]>([]);
   let attachmentsBlock = $state<ReturnType<typeof AttachmentsBlock> | null>(null);
@@ -433,7 +433,7 @@
   });
 
   type HistoryRow =
-    | { kind: 'entry'; at: number; entry: RequestHistoryEntry }
+    | { kind: 'entry'; at: number; entry: RequestHistoryEntryDto }
     | { kind: 'attachment'; at: number; event: AttachmentHistoryEventDto };
 
   const mergedHistory = $derived<HistoryRow[]>(

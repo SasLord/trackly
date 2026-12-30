@@ -11,7 +11,7 @@
   import Table from '$lib/components/Table.svelte';
   import Button from '@trackly/kit/components/Button.svelte';
   import RequestFormModal from '../requests/RequestFormModal.svelte';
-  import { requestTargetHref } from '../requests/requestTarget';
+  import { requestTargetHref } from '@trackly/requests/requestTarget';
   import EmployeeDeviceRow from './EmployeeDeviceRow.svelte';
   import EmployeeDeviceTile from './EmployeeDeviceTile.svelte';
   import EmployeeDeviceViewModal from './EmployeeDeviceViewModal.svelte';

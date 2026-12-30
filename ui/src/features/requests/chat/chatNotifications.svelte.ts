@@ -29,7 +29,8 @@ import {
   armPermissionPrompt,
   showSystemNotification,
 } from '$lib/platform/systemNotify';
-import { openRequestTarget, requestTargetHref } from '../requestTarget';
+import { requestTargetHref } from '@trackly/requests/requestTarget';
+import { openRequestTarget } from '../requestTarget';
 import {
   messageItem,
   reactionItem,

@@ -25,7 +25,8 @@
   import { appHasFocus, showSystemNotification } from '$lib/platform/systemNotify';
   import { openProfile } from '../profile/profileState.svelte';
   import UserAvatar from '../profile/UserAvatar.svelte';
-  import { openRequestTarget, requestTargetHref } from '../requests/requestTarget';
+  import { requestTargetHref } from '@trackly/requests/requestTarget';
+  import { openRequestTarget } from '../requests/requestTarget';
   import type { WsEvent } from '../../bindings-phase6';
 
   interface Props {

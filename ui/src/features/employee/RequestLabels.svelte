@@ -2,7 +2,7 @@
   // Метки открытых заявок по устройству (41.6, D-07, UI-SPEC §11).
   // Своя заявка — ссылка «Заявка №N»; чужая — нессылочная метка без номера (BOPLA).
   import Badge from '@trackly/kit/components/Badge.svelte';
-  import { requestTargetHref } from '../requests/requestTarget';
+  import { requestTargetHref } from '@trackly/requests/requestTarget';
 
   interface Props {
     myOpenRequests: { id: number; requestType: string; status: string }[];
