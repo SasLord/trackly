@@ -335,9 +335,11 @@
 
   <PageBody>
     {#if isEmployee}
-      <div class="employee-summary">
+      <!-- Заявка открыта: сводка в одну строку, высота нужна карточке и чату. -->
+      <div class="employee-summary" class:compact={selectedId !== null}>
         <StatWidget
           id="my-requests"
+          compact={selectedId !== null}
           title="Мои заявки"
           mainNumber={dashboardWidget
             ? dashboardWidget.request_counts_open + dashboardWidget.request_counts_in_progress
@@ -419,5 +421,9 @@
 
   .employee-summary {
     margin-bottom: var(--tr-space-xl);
+
+    &.compact {
+      margin-bottom: var(--tr-space-md);
+    }
   }
 </style>

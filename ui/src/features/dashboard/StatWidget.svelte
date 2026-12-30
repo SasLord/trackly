@@ -17,6 +17,8 @@
     loading: boolean;
     error: string | null;
     warningItems?: string[];
+    /** Всё в одну строку: место нужно соседнему содержимому. */
+    compact?: boolean;
   }
 
   const {
@@ -28,10 +30,11 @@
     loading,
     error,
     warningItems = [],
+    compact = false,
   }: Props = $props();
 </script>
 
-<section class="stat-widget" aria-labelledby="widget-title-{id}">
+<section class="stat-widget" class:compact aria-labelledby="widget-title-{id}">
   <h2 class="widget-title" id="widget-title-{id}">{title}</h2>
   {#if loading}
     <div class="widget-loading">
@@ -123,6 +126,30 @@
     strong {
       color: var(--tr-text-primary);
       font-variant-numeric: tabular-nums;
+    }
+  }
+
+  .stat-widget.compact {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--tr-space-2xs) var(--tr-space-md);
+    min-height: 0;
+    padding: var(--tr-space-xs) var(--tr-space-md);
+
+    .widget-title,
+    .stat-value-row,
+    .pill-row {
+      margin: 0;
+    }
+
+    .stat-number {
+      font-size: var(--tr-font-size-body);
+    }
+
+    .widget-loading,
+    .widget-error {
+      height: auto;
     }
   }
 

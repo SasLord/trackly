@@ -101,6 +101,7 @@
   <!-- UAT (Заявки): Автор (с датой) is now the first column, so the single
        keyboard entry point (role=button/tabindex/onkeydown) lives here. -->
   <td
+    id="request-row-{request.id}"
     class="cell cell-author"
     class:has-unread={unread > 0}
     role="button"

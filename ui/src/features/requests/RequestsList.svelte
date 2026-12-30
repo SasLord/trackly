@@ -29,6 +29,18 @@
 
   const skeletonLoading = $derived(loading && items.length === 0);
   const isEmpty = $derived(!loading && items.length === 0);
+
+  // Выбранная строка видна и когда заявку открыли по ссылке или из чата (приём CartridgesList).
+  let scrolledToId = $state<number | null>(null);
+  $effect(() => {
+    const id = selectedId;
+    if (id === null || id === scrolledToId || loading) return;
+    const el = document.getElementById(`request-row-${id}`);
+    if (el) {
+      el.scrollIntoView({ block: 'nearest' });
+      scrolledToId = id;
+    }
+  });
 </script>
 
 {#snippet tableHead()}
