@@ -206,7 +206,9 @@ async fn events_and_unread(w: &World) -> (Vec<i64>, Value) {
     .await;
     let events = r["events"].as_array().unwrap_or_else(|| panic!("{r}"));
     let ids = events.iter().map(|e| e["auditId"].as_i64().unwrap());
-    let unread = ok(w, "request_chat_unread", &w.manager, json!({})).await;
+    let mut unread = ok(w, "request_chat_unread", &w.manager, json!({})).await;
+    // Граница всего журнала: само стирание пишет в него запись.
+    unread.as_object_mut().expect("ответ").remove("maxAuditId");
     (ids.collect(), unread)
 }
 
@@ -960,7 +962,9 @@ async fn deleted_at(w: &World, request: i64) -> Vec<(i64, bool)> {
 async fn feed_of(w: &World, request: i64) -> (Value, Value) {
     let events = json!({ "requestId": request });
     let events = ok(w, "request_chat_events", &w.manager, events).await;
-    let unread = ok(w, "request_chat_unread", &w.manager, json!({})).await;
+    let mut unread = ok(w, "request_chat_unread", &w.manager, json!({})).await;
+    // Граница всего журнала: само стирание пишет в него запись.
+    unread.as_object_mut().expect("ответ").remove("maxAuditId");
     // Строка «Приложен файл» остаётся, но файла по ней уже не открыть: `available` меняется.
     let rows = events["events"].as_array().unwrap().iter();
     let rows = rows.map(|e| json!([e["auditId"], e["action"]])).collect();

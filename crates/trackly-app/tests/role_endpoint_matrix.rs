@@ -5719,7 +5719,11 @@ async fn request_chat_role_matrix_http() {
         let want = if who.id == w.author.id {
             json!([])
         } else {
-            json!([{ "requestId": rid, "count": 1 }])
+            json!([{
+                "requestId": rid, "count": 1, "requestType": "repair",
+                "involved": who.id == w.participant.id, "mentions": 0, "reactions": 0,
+                "lastSeq": 1, "lastAuditId": 0,
+            }])
         };
         assert_eq!(un["items"], want, "{}: {un}", who.name);
         let desktop = request_chat_build(ctx, &me, "request_chat_unread", &json!({}))
@@ -5758,9 +5762,11 @@ async fn request_chat_role_matrix_http() {
     }
     let (st, un) = post(ctx, "request_chat_unread", &w.outsider.ck, json!({})).await;
     assert_eq!(st, StatusCode::OK, "посторонний -> unread: {un}");
+    let max = un["maxAuditId"].as_i64().expect("maxAuditId");
+    assert!(max >= last, "{un}");
     assert_eq!(
         un,
-        json!({ "migrated": true, "items": [], "mutedRequestIds": [] })
+        json!({ "migrated": true, "items": [], "mutedRequestIds": [], "maxAuditId": max })
     );
     let (st, found) = post(
         ctx,

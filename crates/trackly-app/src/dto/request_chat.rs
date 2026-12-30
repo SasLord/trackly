@@ -88,16 +88,36 @@ pub struct RequestChatUnreadItemDto {
     pub request_id: i64,
     #[specta(type = i32)]
     pub count: i64,
+    pub request_type: String,
+    /// Пользователь - автор или участник заявки.
+    pub involved: bool,
+    /// Упоминания и ответы мне, в том числе упоминания, добавленные правкой прочитанного.
+    #[specta(type = i32)]
+    pub mentions: i64,
+    /// Мои сообщения с непросмотренными реакциями.
+    #[specta(type = i32)]
+    pub reactions: i64,
+    /// Наибольший `seq` непрочитанного чужого сообщения; 0 - таких нет.
+    #[specta(type = i32)]
+    pub last_seq: i64,
+    /// Наибольший id непрочитанного чужого события; 0 - таких нет.
+    #[specta(type = i32)]
+    pub last_audit_id: i64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RequestChatUnreadDto {
     pub migrated: bool,
+    /// Бывают строки с `count` 0: в них есть только упоминания или реакции.
     pub items: Vec<RequestChatUnreadItemDto>,
     /// Заглушённые, в том числе без непрочитанного.
     #[specta(type = Vec<i32>)]
     pub muted_request_ids: Vec<i64>,
+    /// Последняя запись всего журнала: события с id не больше этого произошли до ответа.
+    /// Настоящий и до переноса переписки.
+    #[specta(type = i32)]
+    pub max_audit_id: i64,
 }
 
 /// Человек для «@» (D-12).

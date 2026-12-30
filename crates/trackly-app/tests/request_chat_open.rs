@@ -165,7 +165,7 @@ async fn before_migration_events_are_served_without_a_conversation() {
     let u = w.ctx.request_chat.unread(&manager(&w)).await.unwrap();
     assert_eq!(
         serde_json::to_value(u).unwrap(),
-        json!({ "migrated": false, "items": [], "mutedRequestIds": [] })
+        json!({ "migrated": false, "items": [], "mutedRequestIds": [], "maxAuditId": id })
     );
     // Состояние переноса постороннему не раскрывается.
     assert_all_404(&w.ctx, &outsider(&w), w.request, "посторонний").await;

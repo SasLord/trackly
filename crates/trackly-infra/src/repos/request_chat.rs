@@ -4,7 +4,7 @@
 //! `&Connection` (`Transaction` разыменовывается). `audit_log` только читается:
 //! события в сообщения не копируются (D-06).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use trackly_core::auth::Role;
@@ -13,7 +13,9 @@ use trackly_core::domain::im::{fold_name, norm_fts, SEARCH_MIN_CHARS, SEARCH_SHO
 use trackly_core::error::AppError;
 
 use super::im_access::{access_on, request_parent_for_on, request_recipients_on};
-use super::im_ops::{discard_user_drafts_files_on, request_audience_on, RequestAudience};
+use super::im_ops::{
+    discard_user_drafts_files_on, reaction_unread_count_on, request_audience_on, RequestAudience,
+};
 use super::im_sqlite::{escape_like, fts_phrase, ImMessageRow};
 use super::repairs_sqlite::request_visibility_clause;
 use super::{SqliteImRepository, SqliteRepairRepository};
@@ -960,6 +962,111 @@ pub fn unread_summary_on(
     staff: bool,
 ) -> Result<Vec<(i64, i64)>, AppError> {
     query_counts(conn, &unread_sql(staff, ""), params![user_id])
+}
+
+/// Непрочитанное одной заявки для значков и сводки Link (Phase 57, D-15).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnreadItem {
+    pub request_id: i64,
+    pub request_type: String,
+    /// Пользователь - автор или участник заявки.
+    pub involved: bool,
+    /// То же число, что в [`unread_summary_on`].
+    pub count: i64,
+    pub mentions: i64,
+    pub reactions: i64,
+    /// Наибольшие среди непрочитанных чужих сообщений и событий; 0 - таких нет.
+    pub last_seq: i64,
+    pub last_audit_id: i64,
+}
+
+/// [`unread_summary_on`] с упоминаниями, реакциями и границами. Входят и заявки с `count` 0:
+/// упоминание, добавленное правкой прочитанного, и реакция непрочитанными сообщениями не
+/// считаются. Звать в одной читающей транзакции.
+pub fn unread_items_on(
+    conn: &Connection,
+    user_id: i64,
+    staff: bool,
+) -> Result<Vec<UnreadItem>, AppError> {
+    let counts: HashMap<i64, i64> = unread_summary_on(conn, user_id, staff)?
+        .into_iter()
+        .collect();
+    let counted = serde_json::Value::from(counts.keys().copied().collect::<Vec<_>>()).to_string();
+    // Новое упоминание всегда есть и в `counts`: это непрочитанное сообщение.
+    let sql = format!(
+        "SELECT r.id, r.request_type, ({involved}), c.id, COALESCE(rs.last_read_seq, 0), \
+                {last_seq}, \
+                (SELECT COALESCE(MAX(a.id), 0) FROM audit_log a \
+                  WHERE a.entity_id = r.id AND {events} \
+                    AND a.user_id IS NOT ?1 \
+                    AND a.id > COALESCE(rs.last_audit_id, {BASELINE_SQL})) \
+           FROM requests r \
+           LEFT JOIN im_conversations c ON c.request_id = r.id \
+           LEFT JOIN im_reader_state rs ON rs.conversation_id = c.id AND rs.user_id = ?1 \
+          WHERE r.deleted_at_utc IS NULL AND r.request_type <> 'ad_register'{visibility} \
+            AND (r.id IN (SELECT value FROM json_each(?2)) \
+                 OR c.id IN (SELECT conversation_id FROM im_mention_unread WHERE user_id = ?1) \
+                 OR c.id IN (SELECT conversation_id FROM im_reaction_unread \
+                              WHERE owner_user_id = ?1)) \
+          ORDER BY r.id",
+        involved = request_visibility_clause("?1"),
+        last_seq = last_unread_seq_sql(),
+        events = event_filter(),
+        visibility = visibility_sql(staff),
+    );
+    let mut stmt = conn.prepare(&sql).map_err(map_rusqlite)?;
+    let rows = stmt
+        .query_map(params![user_id, counted], |r| {
+            let request_id = r.get(0)?;
+            let item = UnreadItem {
+                request_id,
+                request_type: r.get(1)?,
+                involved: r.get(2)?,
+                count: counts.get(&request_id).copied().unwrap_or(0),
+                mentions: 0,
+                reactions: 0,
+                last_seq: r.get(5)?,
+                last_audit_id: r.get(6)?,
+            };
+            Ok((item, r.get::<_, Option<i64>>(3)?, r.get::<_, i64>(4)?))
+        })
+        .map_err(map_rusqlite)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(map_rusqlite)?;
+
+    let mut out = Vec::with_capacity(rows.len());
+    for (mut item, conv, last_read_seq) in rows {
+        if let Some(conv) = conv {
+            item.mentions = SqliteImRepository.unread_mention_count_on(
+                conn,
+                conv,
+                user_id,
+                last_read_seq,
+                0,
+            )?;
+            item.reactions = reaction_unread_count_on(conn, user_id, conv, 0)?;
+        }
+        // Метка могла остаться у удалённого сообщения.
+        if item.count > 0 || item.mentions > 0 || item.reactions > 0 {
+            out.push(item);
+        }
+    }
+    Ok(out)
+}
+
+/// Наибольший `seq` по условию [`UNREAD_MESSAGES_SQL`]: второго списка условий нет.
+fn last_unread_seq_sql() -> String {
+    const COUNTED: &str = "COUNT(DISTINCT COALESCE(m.legacy_chat_id, -m.id))";
+    debug_assert!(UNREAD_MESSAGES_SQL.contains(COUNTED));
+    UNREAD_MESSAGES_SQL.replacen(COUNTED, "COALESCE(MAX(m.seq), 0)", 1)
+}
+
+/// Последняя запись всего журнала: события не новее её клиент считает старыми.
+pub fn journal_max_id_on(conn: &Connection) -> Result<i64, AppError> {
+    conn.query_row("SELECT COALESCE(MAX(id), 0) FROM audit_log", [], |r| {
+        r.get(0)
+    })
+    .map_err(map_rusqlite)
 }
 
 /// [`unread_summary_on`] только по заявкам `ids`: строкам ленты незачем считать все.

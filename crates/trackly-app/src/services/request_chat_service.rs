@@ -469,17 +469,31 @@ impl RequestChatService {
             let conn = readers.acquire();
             im_ops::require_active_caller_on(&conn, user_id)?;
             let tx = conn.unchecked_transaction().map_err(map_rusqlite)?;
+            let max_audit_id = request_chat::journal_max_id_on(&tx)?;
             if !request_chat::migrated_flag_on(&tx)? {
-                return Ok(RequestChatUnreadDto::default());
+                return Ok(RequestChatUnreadDto {
+                    max_audit_id,
+                    ..Default::default()
+                });
             }
             let staff = is_staff_on(&tx, user_id)?;
             Ok(RequestChatUnreadDto {
                 migrated: true,
-                items: request_chat::unread_summary_on(&tx, user_id, staff)?
+                items: request_chat::unread_items_on(&tx, user_id, staff)?
                     .into_iter()
-                    .map(|(request_id, count)| RequestChatUnreadItemDto { request_id, count })
+                    .map(|i| RequestChatUnreadItemDto {
+                        request_id: i.request_id,
+                        count: i.count,
+                        request_type: i.request_type,
+                        involved: i.involved,
+                        mentions: i.mentions,
+                        reactions: i.reactions,
+                        last_seq: i.last_seq,
+                        last_audit_id: i.last_audit_id,
+                    })
                     .collect(),
                 muted_request_ids: request_chat::muted_request_ids_on(&tx, user_id, staff)?,
+                max_audit_id,
             })
         })
         .await

@@ -362,10 +362,10 @@ async fn counters_mute_and_draft_are_personal() {
     assert_eq!(r["draft"]["body"], "черновик участника", "{r}");
     assert_eq!(r["draft"]["conversationId"], w.conv, "{r}");
     let unread = ok(&w, "request_chat_unread", &me.ck, json!({})).await;
-    assert_eq!(
-        unread["items"],
-        json!([{ "requestId": w.request, "count": 2 }])
-    );
+    let items = unread["items"].as_array().expect("items");
+    assert_eq!(items.len(), 1, "{unread}");
+    assert_eq!(items[0]["requestId"], w.request, "{unread}");
+    assert_eq!(items[0]["count"], 2, "{unread}");
 
     for who in [&w.author, &w.manager, &w.admin] {
         let r = row(&w, who, w.request).await;
