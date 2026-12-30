@@ -3,12 +3,12 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-30T18:13:14.594Z"
-last_activity: 2026-12-31 -- фаза 57: UI-SPEC проверен, макет утверждён пользователем
+last_updated: "2026-12-31T00:00:00.000Z"
+last_activity: 2026-12-31 -- фаза 57 спланирована: 36 планов, 31 волна
 progress:
   total_phases: 15
   completed_phases: 8
-  total_plans: 129
+  total_plans: 165
   completed_plans: 129
   percent: 53
 ---
@@ -24,10 +24,10 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 
 ## Current Position
 
-Phase: 56 (чат заявок на модели чата) — COMPLETE
-Plan: 40 of 40
-Status: Phase 56 complete, следующая 57
-Last activity: 2026-12-30 -- фаза 56 закрыта, 5 доработок быстрой задачей
+Phase: 57 (вкладка «Заявки» в Link) — PLANNED
+Plan: 0 of 36
+Status: Ready to execute
+Last activity: 2026-12-31 -- фаза 57 спланирована (36 планов, 31 волна), проверка планов пройдена; фаза 56 закрыта 2026-12-30
 Progress: [█████░░░░░] 53% (веха v1.6: 8 из 15 фаз)
 
 ### Фаза 56 закрыта (2026-12-30)

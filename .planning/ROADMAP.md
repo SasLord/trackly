@@ -140,7 +140,7 @@
 | 55.3. Аватарки | v1.6 | 17/17 | Complete    | 2026-12-28 |
 | 55.4. Медиа в чате, значки и шапка Link | v1.6 | 6/6 | Complete    | 2026-12-28 |
 | 56. Чат заявок на модели чата | v1.6 | 40/40 | Complete    | 2026-12-30 |
-| 57. Заявки в Link: подача и переписка | v1.6 | 0/TBD | Not started | - |
+| 57. Заявки в Link: подача и переписка | v1.6 | 0/36 | Not started | - |
 | 58. Заявки в Link: полный цикл | v1.6 | 0/TBD | Not started | - |
 | 59. Объявления: сервер и «Редактор» | v1.6 | 0/TBD | Not started | - |
 | 60. Объявления в Link | v1.6 | 0/TBD | Not started | - |
@@ -735,7 +735,144 @@ Plans:
 
 **Notes**: Уточнено 2026-12-31 (`57-CONTEXT.md`): экраны заявок в Link свои, в дизайне Link, общая только логика; до кода пользователь утверждает макет. Ветка заявок (57–58) не зависит от ветки объявлений (59–61). Гейты, привязанные к путям `ui/`, после переезда проверить мутацией. На каждый новый маршрут — HTTP-тест (`spa_fallback` отдаёт 200 с HTML вместо 404).
 
-**Plans**: TBD
+**Plans:** 36 plans
+
+Plans:
+
+**Wave 1**
+
+- [ ] 57-01-PLAN.md — Миграция V081 и сквозная цепочка настроек поводов: база, сервис, DTO, клиентское зеркало
+- [ ] 57-02-PLAN.md — Автор действия в событиях заявок
+- [ ] 57-08-PLAN.md — Хранилище иконок ДС Link файлами SVG
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
+- [ ] 57-03-PLAN.md — SQL ленты заявок по активности
+- [ ] 57-09-PLAN.md — Недостающие компоненты ДС Link
+
+**Wave 3** *(blocked on Wave 2 completion)*
+
+- [ ] 57-04-PLAN.md — Маршрут и команда `requests_feed`
+- [ ] 57-10-PLAN.md — Проба «одна живая лента на две вкладки» (предположение A2 исследования)
+
+**Wave 4** *(blocked on Wave 3 completion)*
+
+- [ ] 57-05-PLAN.md — Поиск заявок по данным и команда Tauri для поиска по сообщениям
+
+**Wave 5** *(blocked on Wave 4 completion)*
+
+- [ ] 57-06-PLAN.md — Расширение `request_chat_unread` для счётчиков, границы событий и сводки после обрыва
+- [ ] 57-07-PLAN.md — Точный список маршрутов заявок в прокси Link и подсказка трея
+
+**Wave 6** *(blocked on Wave 5 completion)*
+
+- [ ] 57-11-PLAN.md — Пакет `@trackly/requests` и переезд файлов без внешних зависимостей
+
+**Wave 7** *(blocked on Wave 6 completion)*
+
+- [ ] 57-12-PLAN.md — Адаптер приложения и типы пакета заявок
+
+**Wave 8** *(blocked on Wave 7 completion)*
+
+- [ ] 57-13-PLAN.md — Переезд вызовов и правил с разрывом зависимостей от приложения
+
+**Wave 9** *(blocked on Wave 8 completion)*
+
+- [ ] 57-14-PLAN.md — Переезд сторов чата заявки и непрочитанного
+
+**Wave 10** *(blocked on Wave 9 completion)*
+
+- [ ] 57-15-PLAN.md — Правила формы и подписи в пакете
+
+**Wave 11** *(blocked on Wave 10 completion)*
+
+- [ ] 57-16-PLAN.md — Стор ленты заявок
+
+**Wave 12** *(blocked on Wave 11 completion)*
+
+- [ ] 57-17-PLAN.md — Стор поиска по заявкам
+
+**Wave 13** *(blocked on Wave 12 completion)*
+
+- [ ] 57-18-PLAN.md — Вкладка «Заявки» в шапке Link, навигация и запуск сторов
+
+**Wave 14** *(blocked on Wave 13 completion)*
+
+- [ ] 57-19-PLAN.md — Панель заявок в дизайне Link
+
+**Wave 15** *(blocked on Wave 14 completion)*
+
+- [ ] 57-20-PLAN.md — Карточка заявки и вкладка «Информация»
+
+**Wave 16** *(blocked on Wave 15 completion)*
+
+- [ ] 57-21-PLAN.md — «Вложения» заявки в облике Link
+
+**Wave 17** *(blocked on Wave 16 completion)*
+
+- [ ] 57-22-PLAN.md — Вкладка «Чат» карточки в Link
+
+**Wave 18** *(blocked on Wave 17 completion)*
+
+- [ ] 57-23-PLAN.md — Подача заявки из Link
+
+**Wave 19** *(blocked on Wave 18 completion)*
+
+- [ ] 57-24-PLAN.md — Отмена заявки и заглушение в карточке Link
+
+**Wave 20** *(blocked on Wave 19 completion)*
+
+- [ ] 57-25-PLAN.md — Поиск раздела «Заявки» в Link
+
+**Wave 21** *(blocked on Wave 20 completion)*
+
+- [ ] 57-26-PLAN.md — Поиск в разделе «Заявки» Trackly
+
+**Wave 22** *(blocked on Wave 21 completion)*
+
+- [ ] 57-27-PLAN.md — Убрать секцию «Заявки» из поиска чата
+
+**Wave 23** *(blocked on Wave 22 completion)*
+
+- [ ] 57-28-PLAN.md — Политика и карточки уведомлений с поводами заявок
+
+**Wave 24** *(blocked on Wave 23 completion)*
+
+- [ ] 57-29-PLAN.md — Источник уведомлений заявок для Link
+
+**Wave 25** *(blocked on Wave 24 completion)*
+
+- [ ] 57-30-PLAN.md — Подключение уведомлений заявок к окнам, трею и навигации Link
+
+**Wave 26** *(blocked on Wave 25 completion)*
+
+- [ ] 57-31-PLAN.md — Группы поводов в настройках Link
+
+**Wave 27** *(blocked on Wave 26 completion)*
+
+- [ ] 57-32-PLAN.md — Выключатели поводов в Trackly
+
+**Wave 28** *(blocked on Wave 27 completion)*
+
+- [ ] 57-33-PLAN.md — Сквозные случаи: обрыв, доступ, роль, смена пользователя, старый сервер
+
+**Wave 29** *(blocked on Wave 28 completion)*
+
+- [ ] 57-34-PLAN.md — Проверка на стенде и документация
+
+**Wave 30** *(blocked on Wave 29 completion)*
+
+- [ ] 57-35-PLAN.md — Полный прогон и карта проверок
+
+**Wave 31** *(blocked on Wave 30 completion)*
+
+- [ ] 57-36-PLAN.md — Сборки Windows и живая проверка пользователем
+
+**Cross-cutting constraints:**
+
+- Заявок `ad_register` в Link нет ни у кого до Фазы 58: ни в списке, ни в поиске, ни в уведомлениях (D-26)
+- Экраны заявок Link (планы 18-34) начинаются, только если проба плана 10 подтвердила одну живую ленту на две вкладки
+- Экраны заявок в Trackly выглядят и ведут себя как раньше, кроме добавленного поиска (D-02, D-12)
 
 **UI hint**: yes
 
