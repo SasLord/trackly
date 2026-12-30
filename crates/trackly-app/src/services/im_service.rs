@@ -1594,7 +1594,10 @@ impl ImService {
         if outcome.changed {
             self.publisher.changed(&effect, Some(user_id));
             if outcome.files_changed {
-                self.publisher.attachments_changed(effect.request.as_ref());
+                // Своя заявка и те, из чьих «Вложений» ушла исходная строка файла.
+                for request in effect.request.iter().chain(&outcome.sources) {
+                    self.publisher.attachments_changed(Some(request));
+                }
             }
         }
         dto

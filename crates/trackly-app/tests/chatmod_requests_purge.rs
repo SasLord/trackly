@@ -879,3 +879,116 @@ async fn purge_of_one_part_keeps_the_names_of_the_other() {
     );
     w.ctx.shutdown.cancel();
 }
+
+// ---- Файл, убранный правкой (quick 261230-r56) ----
+
+/// Файлы сообщения по порядку приложения.
+fn files_of(m: &Merged) -> Vec<i64> {
+    let conn = m.w.ctx.readers.acquire();
+    let mut st = conn
+        .prepare("SELECT id FROM attachments WHERE parent_kind = 'im_message' AND parent_id = ?1 ORDER BY id")
+        .unwrap();
+    let rows = st.query_map([m.mid], |r| r.get(0)).unwrap();
+    rows.collect::<Result<_, _>>().unwrap()
+}
+
+/// Автор сохраняет правку: в сообщении остаются только `files`.
+async fn edit_to(m: &Merged, text: &str, files: &[i64]) {
+    let mut content =
+        vec![json!({ "type": "paragraph", "content": [{ "type": "text", "text": text }] })];
+    for id in files {
+        content.push(json!({ "type": "image", "attrs": { "attachmentId": id } }));
+    }
+    let doc = json!({ "v": 1, "doc": { "type": "doc", "content": content } });
+    let body = json!({ "conversationId": m.conv, "messageId": m.mid, "doc": doc.to_string() });
+    ok(&m.w, "im_edit", &m.w.author, body).await;
+}
+
+/// Заявки, у которых файл с этим содержимым есть во «Вложениях».
+fn holders(m: &Merged, hash: &str) -> Vec<i64> {
+    let rows = rows_with(&m.w, hash).into_iter();
+    rows.filter(|r| r.1 == "request").map(|r| r.2).collect()
+}
+
+/// Автор убрал из сообщения первый файл из двух: он ушёл и у присоединённых заявок, второй остался.
+async fn edit_takes_the_removed_file_everywhere(twice: bool) {
+    let m = merged(twice, false).await;
+    let absorbed = m.requests[..m.requests.len() - 1].to_vec();
+    assert_eq!(holders(&m, &m.hash), absorbed);
+    let files = files_of(&m);
+    let mut rx = m.w.ctx.ws_broadcast.subscribe();
+
+    // Правка одного текста файлов не касается.
+    drain(&mut rx);
+    edit_to(&m, "снимок, уточнено", &files).await;
+    assert_eq!(holders(&m, &m.hash), absorbed);
+    assert_eq!(told(&mut rx), Vec::<i64>::new());
+
+    edit_to(&m, "снимок", &files[1..]).await;
+    assert_eq!(holders(&m, &m.hash), Vec::<i64>::new());
+    assert_eq!(holders(&m, &m.second), absorbed, "оставшийся файл");
+    assert_eq!(link(&m.w, m.file).await, StatusCode::NOT_FOUND);
+    // Открытые «Вложения» каждой заявки перечитают список.
+    assert_eq!(told(&mut rx), m.requests);
+    // Строка сообщения хранит файл для расследования, поэтому содержимое на диске.
+    assert_eq!(rows_with(&m.w, &m.hash).len(), 1);
+    assert!(blob(&m.w, &m.hash));
+    // Имя в «Истории» стирает только «Удалить навсегда».
+    for r in &absorbed {
+        let rows = history(&m.w, *r).await;
+        assert!(rows.iter().any(|e| e.1 == "фото1.png"), "{rows:?}");
+    }
+    // Потом стёрли сообщение: ссылок не осталось, файл ушёл с диска.
+    purge_as_author_and_admin(&m).await;
+    assert!(!blob(&m.w, &m.hash) && !blob(&m.w, &m.second));
+    m.w.ctx.shutdown.cancel();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn edit_takes_the_removed_file_from_the_absorbed_request() {
+    edit_takes_the_removed_file_everywhere(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn edit_takes_the_removed_file_along_the_chain_of_merges() {
+    edit_takes_the_removed_file_everywhere(true).await;
+}
+
+/// Такой же файл, приложенный к заявке отдельно, - не файл сообщения.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn edit_keeps_the_same_file_attached_separately() {
+    let m = merged(true, true).await;
+    let own = m.own.expect("отдельный файл");
+    let files = files_of(&m);
+    edit_to(&m, "снимок", &files[1..]).await;
+    assert_eq!(holders(&m, &m.hash), m.requests, "по отдельному файлу");
+    assert_eq!(link(&m.w, own).await, StatusCode::OK);
+    assert_eq!(link(&m.w, m.file).await, StatusCode::NOT_FOUND);
+    m.w.ctx.shutdown.cancel();
+}
+
+/// Файл сначала удалили из «Вложений» основной заявки, потом автор убрал его плитку правкой.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn edit_takes_the_file_deleted_from_the_list_before() {
+    let m = merged(false, false).await;
+    let files = files_of(&m);
+    let body = json!({ "id": files[0] });
+    ok(&m.w, "attachments_delete", &m.w.admin, body).await;
+    assert_eq!(holders(&m, &m.hash), m.requests[..1], "отдельное удаление");
+    edit_to(&m, "снимок", &files[1..]).await;
+    assert_eq!(holders(&m, &m.hash), Vec::<i64>::new());
+    m.w.ctx.shutdown.cancel();
+}
+
+/// D-18: обычное «Удалить» оставляет файлы во «Вложениях» всех заявок.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn plain_delete_keeps_the_files_at_every_merged_request() {
+    let m = merged(true, false).await;
+    let before = (rows_with(&m.w, &m.hash), rows_with(&m.w, &m.second));
+    let (st, r) = delete(&m.w.ctx, &m.w.author.ck, m.conv, m.mid).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let after = (rows_with(&m.w, &m.hash), rows_with(&m.w, &m.second));
+    assert_eq!(after, before);
+    assert_eq!(link(&m.w, m.file).await, StatusCode::OK);
+    m.w.ctx.shutdown.cancel();
+}

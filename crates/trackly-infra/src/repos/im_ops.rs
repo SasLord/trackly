@@ -6,6 +6,8 @@
 //! [`ImEffect`], публикует вызывающий сервис после коммита. Один кодовый путь
 //! для `ImService`, каскада отключения в `AuthService` и `RequestService`.
 
+use std::collections::BTreeSet;
+
 use rusqlite::{params, Connection, OptionalExtension};
 use trackly_core::domain::attachments::ParentKind;
 use trackly_core::domain::im::{
@@ -1941,6 +1943,8 @@ pub struct EditOutcome {
     pub changed: bool,
     /// Набор файлов сообщения стал другим.
     pub files_changed: bool,
+    /// Заявки, объединённые до Фазы 56, из «Вложений» которых ушла исходная строка файла.
+    pub sources: Vec<RequestAudience>,
 }
 
 /// MOP-01, D-01/D-02/D-07: правка своего текстового сообщения.
@@ -1949,6 +1953,9 @@ pub struct EditOutcome {
 /// -> FTS -> вложения. `attachment_ids` - итоговый набор файлов документа: живые
 /// вложения сообщения, которых в нём нет, помечаются удалёнными; новые берутся из
 /// черновика этого автора в этой беседе (WR-03). Без ограничения по времени (D-01).
+/// Убранный файл уходит и из «Вложений» заявок, объединённых до переноса
+/// ([`merge_sources_on`]). Содержимое остаётся на диске: строка сообщения, помеченная
+/// удалённой, на него ссылается (расследование, D-18).
 #[allow(clippy::too_many_arguments)]
 pub fn edit_message_on(
     conn: &Connection,
@@ -2011,6 +2018,7 @@ pub fn edit_message_on(
             row,
             changed: false,
             files_changed: false,
+            sources: Vec::new(),
         });
     }
     repo.snapshot_message_revision_on(conn, message_id, now)?;
@@ -2040,6 +2048,22 @@ pub fn edit_message_on(
             .map_err(map_rusqlite)?;
         }
     }
+    // `have`, а не `current`: плитку файла, удалённого из «Вложений» раньше, тоже убрали правкой.
+    let mut source_requests = BTreeSet::new();
+    for aid in have.iter().filter(|id| !wanted.contains(id)) {
+        let hash: Option<String> = conn
+            .query_row(
+                "SELECT content_hash FROM attachments \
+                 WHERE id = ?1 AND parent_kind = 'im_message' AND parent_id = ?2",
+                params![aid, message_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(map_rusqlite)?;
+        if let Some(hash) = hash {
+            source_requests.extend(drop_merge_sources_on(conn, *aid, &hash)?);
+        }
+    }
     let row = repo
         .get_message_on(conn, message_id)?
         .ok_or_else(not_found)?;
@@ -2047,6 +2071,7 @@ pub fn edit_message_on(
         row,
         changed: true,
         files_changed: wanted != have,
+        sources: audiences_on(conn, source_requests)?,
     })
 }
 
@@ -2227,6 +2252,38 @@ fn merge_sources_on(
     rows.collect::<Result<_, _>>().map_err(map_rusqlite)
 }
 
+/// Удаляет исходные строки файла ([`merge_sources_on`]); возвращает их заявки.
+fn drop_merge_sources_on(
+    conn: &Connection,
+    attachment_id: i64,
+    hash: &str,
+) -> Result<Vec<i64>, AppError> {
+    let mut requests = Vec::new();
+    for (source, request_id) in merge_sources_on(conn, attachment_id, hash)? {
+        SqliteAttachmentRepository.delete_row_on(conn, source)?;
+        requests.push(request_id);
+    }
+    Ok(requests)
+}
+
+/// Адресаты сигнала о «Вложениях» этих заявок; у удалённой заявки их нет.
+fn audiences_on(
+    conn: &Connection,
+    requests: BTreeSet<i64>,
+) -> Result<Vec<RequestAudience>, AppError> {
+    let mut out = Vec::new();
+    for request_id in requests {
+        if let Some(p) = request_parent_on(conn, Some(request_id))? {
+            out.push(RequestAudience {
+                request_id,
+                requested_by_user_id: p.requested_by,
+                participant_user_ids: p.participants,
+            });
+        }
+    }
+    Ok(out)
+}
+
 /// ADM-03, D-10, D-11, D-13: стирание уже удалённого сообщения навсегда.
 ///
 /// Строка остаётся надгробием (`purged_at_utc`, новый `rev`, обнулённые автор, клиентский
@@ -2306,13 +2363,10 @@ pub fn purge_message_on(
         params![mid],
     )
     .map_err(map_rusqlite)?;
-    let mut source_requests = std::collections::BTreeSet::new();
+    let mut source_requests = BTreeSet::new();
     for (id, hash) in &files {
         SqliteAuditLogRepository.mark_message_file_on(conn, *id, mid)?;
-        for (source, request_id) in merge_sources_on(conn, *id, hash)? {
-            SqliteAttachmentRepository.delete_row_on(conn, source)?;
-            source_requests.insert(request_id);
-        }
+        source_requests.extend(drop_merge_sources_on(conn, *id, hash)?);
     }
     conn.execute(
         "DELETE FROM attachments WHERE parent_kind = 'im_message' AND parent_id = ?1",
@@ -2339,20 +2393,10 @@ pub fn purge_message_on(
             hashes_to_remove.push(h);
         }
     }
-    let mut sources = Vec::new();
-    for request_id in source_requests {
-        if let Some(p) = request_parent_on(conn, Some(request_id))? {
-            sources.push(RequestAudience {
-                request_id,
-                requested_by_user_id: p.requested_by,
-                participant_user_ids: p.participants,
-            });
-        }
-    }
     Ok(PurgeOutcome {
         hashes_to_remove,
         had_files,
-        sources,
+        sources: audiences_on(conn, source_requests)?,
         effect: effect_on(conn, conv)?,
     })
 }

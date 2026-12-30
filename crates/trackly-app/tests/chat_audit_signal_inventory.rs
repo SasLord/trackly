@@ -438,14 +438,15 @@ fn mutation_broken_delegation_turns_the_inventory_red() {
 #[test]
 fn mutation_file_history_without_a_signal_is_red() {
     let files = sources();
-    for name in ["send_request", "edit"] {
+    for (name, call) in [
+        (
+            "send_request",
+            "self.publisher.attachments_changed(effect.request.as_ref())",
+        ),
+        ("edit", "self.publisher.attachments_changed(Some(request))"),
+    ] {
         let m = replace_in_file(&files, "im_service.rs", |t| {
-            mutate_in_fn(
-                t,
-                &format!("pub async fn {name}("),
-                "self.publisher.attachments_changed(effect.request.as_ref())",
-                "self.gone()",
-            )
+            mutate_in_fn(t, &format!("pub async fn {name}("), call, "self.gone()")
         });
         let (v, _) = check(&m);
         let want = format!("`im_service.rs::{name}` does not signal");
