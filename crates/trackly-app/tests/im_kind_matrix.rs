@@ -244,6 +244,10 @@ const NOT_CONVERSATION_SCOPED: &[(&str, &str)] = &[
         "requests_feed",
         "лента заявок, доступных вызывающему, id беседы не принимает",
     ),
+    (
+        "requests_search",
+        "поиск по данным заявок, доступных вызывающему, id беседы не принимает",
+    ),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq)]

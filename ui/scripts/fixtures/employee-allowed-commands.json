@@ -66,5 +66,6 @@
   "requests_get",
   "requests_get_history",
   "requests_list",
-  "requests_list_categories"
+  "requests_list_categories",
+  "requests_search"
 ]

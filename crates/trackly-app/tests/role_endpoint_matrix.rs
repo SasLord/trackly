@@ -5546,6 +5546,9 @@ async fn request_chat_build(
             .await
             .map(val),
         "requests_feed" => rc::build_requests_feed(ctx, who, arg(body)).await.map(val),
+        "requests_search" => rc::build_requests_search(ctx, who, arg(body))
+            .await
+            .map(val),
         other => panic!("нет ветки для {other}"),
     }
 }
@@ -5592,6 +5595,54 @@ async fn requests_feed_role_matrix_http() {
         let (st, http) = post(ctx, "requests_feed", "", body).await;
         assert_eq!(st, StatusCode::UNAUTHORIZED, "без сессии: {http}");
     }
+    ctx.shutdown.cancel();
+}
+
+/// Поиск заявок по данным (Фаза 57-05): открыт всем трём ролям, находит только доступное,
+/// `ad_register` - лишь Администратору с `includeAdRegister`. Без сессии 401.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn requests_search_role_matrix_http() {
+    use im_support::http::post;
+
+    let w = request_chat_support::world().await;
+    let ctx = &w.ctx;
+    // Автор - сотрудник: заявка находится по его ФИО.
+    let ad = chat_support::seed_request(ctx, w.author.id, "ad_register", "open").await;
+    let plain = json!({ "query": w.author.name });
+    let with_ad = json!({ "query": w.author.name, "includeAdRegister": true });
+    for (who, role) in [
+        (&w.admin, Role::Admin),
+        (&w.manager, Role::Manager),
+        (&w.author, Role::Employee),
+        (&w.participant, Role::Employee),
+        (&w.outsider, Role::Employee),
+    ] {
+        let me = chat_support::ident(who.id, role.clone());
+        for (body, asked) in [(&plain, false), (&with_ad, true)] {
+            let mut want = std::collections::BTreeSet::new();
+            if who.id != w.outsider.id {
+                want.insert(w.request);
+            }
+            if asked && role == Role::Admin {
+                want.insert(ad);
+            }
+            let (st, http) = post(ctx, "requests_search", &who.ck, body.clone()).await;
+            assert_eq!(st, StatusCode::OK, "{} -> search: {http}", who.name);
+            let got: std::collections::BTreeSet<i64> = http["items"]
+                .as_array()
+                .expect("items")
+                .iter()
+                .map(|i| i["row"]["request"]["id"].as_i64().expect("id"))
+                .collect();
+            assert_eq!(got, want, "{}: {http}", who.name);
+            let desktop = request_chat_build(ctx, &me, "requests_search", body)
+                .await
+                .expect("build requests_search");
+            assert_eq!(desktop, http, "{}: транспорты разошлись", who.name);
+        }
+    }
+    let (st, http) = post(ctx, "requests_search", "", plain).await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED, "без сессии: {http}");
     ctx.shutdown.cancel();
 }
 
@@ -6872,6 +6923,7 @@ fn employee_ui_commands() -> Vec<(&'static str, serde_json::Value)> {
             }),
         ),
         ("requests_list_categories", json!({})),
+        ("requests_search", json!({ "query": "тонер" })),
     ]
 }
 

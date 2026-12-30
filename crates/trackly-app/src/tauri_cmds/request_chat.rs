@@ -1,4 +1,5 @@
-//! Команды чата заявки `request_chat_*` (Фаза 56, план 38) и ленты `requests_feed` (Фаза 57).
+//! Команды чата заявки `request_chat_*` (Фаза 56, план 38) ленты `requests_feed`
+//! и поиска `requests_search` (Фаза 57).
 //!
 //! `build_request_chat_*` - общие хелперы двух транспортов: их вызывают и команды ниже, и
 //! обработчики `http/request_chat.rs`. Проверки прав здесь нет намеренно: доступ к заявке
@@ -11,7 +12,7 @@ use crate::dto::request_chat::{
     RequestChatEventsDto, RequestChatEventsReadRequestDto, RequestChatMuteRequestDto,
     RequestChatOpenDto, RequestChatPeopleDto, RequestChatRefDto, RequestChatSearchRequestDto,
     RequestChatSearchResponseDto, RequestChatUnreadDto, RequestsFeedCursorDto, RequestsFeedDto,
-    RequestsFeedRequestDto,
+    RequestsFeedRequestDto, RequestsSearchDto, RequestsSearchRequestDto,
 };
 use crate::tauri_cmds::users::resolve_tauri_identity;
 use trackly_core::auth::Identity;
@@ -50,7 +51,6 @@ pub async fn build_request_chat_unread(
     ctx.request_chat.unread(caller).await
 }
 
-/// Команды Tauri нет: раздел «Чат» в десктопе скрыт.
 pub async fn build_request_chat_search(
     ctx: &AppCtx,
     caller: &Identity,
@@ -83,6 +83,14 @@ pub async fn build_requests_feed(
     req: RequestsFeedRequestDto,
 ) -> Result<RequestsFeedDto, AppError> {
     ctx.request_chat.feed(caller, req).await
+}
+
+pub async fn build_requests_search(
+    ctx: &AppCtx,
+    caller: &Identity,
+    req: RequestsSearchRequestDto,
+) -> Result<RequestsSearchDto, AppError> {
+    ctx.request_chat.search_requests(caller, req).await
 }
 
 #[tauri::command]
@@ -137,6 +145,23 @@ pub async fn request_chat_unread(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn request_chat_search(
+    state: tauri::State<'_, AppCtx>,
+    query: String,
+    before_id: Option<i32>,
+    limit: Option<i32>,
+) -> Result<RequestChatSearchResponseDto, AppError> {
+    let caller = resolve_tauri_identity(state.inner()).await?;
+    let req = RequestChatSearchRequestDto {
+        query,
+        before_id: before_id.map(i64::from),
+        limit: limit.map(i64::from),
+    };
+    build_request_chat_search(state.inner(), &caller, req).await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn request_chat_people(
     state: tauri::State<'_, AppCtx>,
     request_id: i32,
@@ -180,4 +205,23 @@ pub async fn requests_feed(
         request_ids: request_ids.map(|ids| ids.into_iter().map(i64::from).collect()),
     };
     build_requests_feed(state.inner(), &caller, req).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn requests_search(
+    state: tauri::State<'_, AppCtx>,
+    query: String,
+    cursor: Option<RequestsFeedCursorDto>,
+    limit: Option<i32>,
+    include_ad_register: Option<bool>,
+) -> Result<RequestsSearchDto, AppError> {
+    let caller = resolve_tauri_identity(state.inner()).await?;
+    let req = RequestsSearchRequestDto {
+        query,
+        cursor,
+        limit: limit.map(i64::from),
+        include_ad_register,
+    };
+    build_requests_search(state.inner(), &caller, req).await
 }

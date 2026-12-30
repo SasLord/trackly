@@ -331,8 +331,10 @@ pub fn builder() -> Builder<tauri::Wry> {
         crate::tauri_cmds::request_chat::request_chat_unread,
         crate::tauri_cmds::request_chat::request_chat_people,
         crate::tauri_cmds::request_chat::request_chat_mute,
-        // Phase 57-04 - лента заявок Link
+        // Phase 57 - лента и поиск заявок
         crate::tauri_cmds::request_chat::requests_feed,
+        crate::tauri_cmds::request_chat::requests_search,
+        crate::tauri_cmds::request_chat::request_chat_search,
         // Phase 56 (plan 12): операции чата заявки
         crate::tauri_cmds::im::im_send,
         crate::tauri_cmds::im::im_sync,

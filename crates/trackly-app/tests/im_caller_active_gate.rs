@@ -135,9 +135,10 @@ const INV_REQ: Inv = Inv {
         "people",
         "mute",
         "feed",
+        "search_requests",
     ],
-    total: 8,
-    checked: 8,
+    total: 9,
+    checked: 9,
     exempt: &[],
     mode_order: false,
 };
