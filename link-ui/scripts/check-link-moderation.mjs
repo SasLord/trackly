@@ -469,7 +469,7 @@ export function check(root) {
       '[LM17] ChatShell: syncOpenId не учитывает скрытый чат',
     );
     need(
-      /const hidden = chatHidden;\s*untrack\(\(\) => \{\s*setReadHidden\(hidden\);\s*syncOpenId\(\);/.test(
+      /const hidden = chatHidden;\s*untrack\(\(\) => \{\s*setReadHidden\('shell', hidden\);\s*syncOpenId\(\);/.test(
         shell,
       ),
       '[LM17] ChatShell: смена признака не пересинхронизирует прочтение и открытую беседу',
@@ -702,7 +702,8 @@ function selftest() {
     ],
     ['LM17', VIEW, 'chatHidden={moderationScreenOpen()}', ''],
     ['LM17', SHELL, '!chatHidden && ', ''],
-    ['LM17', SHELL, 'setReadHidden(hidden);', ''],
+    ['LM17', SHELL, "setReadHidden('shell', hidden);", ''],
+    ['LM17', SHELL, "setReadHidden('shell', hidden);", "setReadHidden('request', hidden);"],
     ['LM17', VIEW, ': openOwnConversation(id)', ': shell?.openById(id)'],
     [
       'LM19',

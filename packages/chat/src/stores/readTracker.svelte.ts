@@ -18,6 +18,7 @@ import { chatMessages } from './messages.svelte';
 import { findConversation } from './openContext.svelte';
 import { subscribeResync } from './realtime.svelte';
 import { eventsOf, threadEvents } from './threadEvents.svelte';
+import type { ThreadOwner } from './threadOwner.svelte';
 
 export const chatRead = $state({
   conversationId: null as number | null,
@@ -63,8 +64,10 @@ let visibleFlag = false;
 let focusedFlag = false;
 /** Что сообщает DOM-адаптер; visibleFlag/focusedFlag — то же с учётом скрытой оболочки. */
 let windowState = { visible: false, focused: false };
-/** Чат скрыт другим экраном приложения: окно активно, но ленты пользователь не видит. */
-let chatHidden = false;
+/** Лента скрыта другим экраном приложения: окно активно, но ленты пользователь не видит. */
+const hiddenBy: Record<ThreadOwner, boolean> = { shell: false, request: false };
+/** Чья лента отслеживается: скрытие другой на неё не действует (Фаза 57). */
+let trackOwner: ThreadOwner = 'shell';
 /** Старший seq ленты на момент ухода в фон; null — вкладка на переднем плане. */
 let seenAtHide: number | null = null;
 /** Старший auditId событий на тот же момент. */
@@ -130,6 +133,8 @@ function eventCursor(): number {
 }
 
 export interface TrackingOpts {
+  /** Чья это лента; по умолчанию раздел «Чат». */
+  owner?: ThreadOwner;
   /**
    * Просмотрены события до `upToAuditId` включительно: пачкой, только по возрастанию (Фаза 56, D-09).
    * Последний вызов приходит при уходе из ветки, поэтому функция обязана помнить СВОЮ заявку, а не
@@ -147,6 +152,8 @@ export function startTracking(
   reset(true);
   const mine = session;
   const user = userEpoch;
+  trackOwner = opts.owner ?? 'shell';
+  applyForeground();
   chatRead.conversationId = conversationId;
   chatRead.sentSeq = readSeqAtOpen;
   chatRead.maxVisibleSeq = readSeqAtOpen;
@@ -282,19 +289,21 @@ export function setForeground(state: { visible: boolean; focused: boolean }): vo
 }
 
 /**
- * Чат скрыт или снова показан внутри приложения (экран «Модерация» в Link, D-25). Для прочтения
- * скрытый чат равен окну в фоне: атрибут hidden не виден ни фокусу, ни visibilityState.
+ * Лента владельца скрыта или снова показана внутри приложения (экран «Модерация» в Link, D-25). Для
+ * прочтения скрытая лента равна окну в фоне: атрибут hidden не виден ни фокусу, ни visibilityState.
+ * На ленту другого владельца не действует.
  */
-export function setReadHidden(hidden: boolean): void {
-  if (hidden === chatHidden) return;
-  chatHidden = hidden;
-  applyForeground();
+export function setReadHidden(owner: ThreadOwner, hidden: boolean): void {
+  if (hidden === hiddenBy[owner]) return;
+  hiddenBy[owner] = hidden;
+  if (owner === trackOwner) applyForeground();
 }
 
 function applyForeground(): void {
   const was = chatRead.foreground;
-  visibleFlag = windowState.visible && !chatHidden;
-  focusedFlag = windowState.focused && !chatHidden;
+  const shown = !hiddenBy[trackOwner];
+  visibleFlag = windowState.visible && shown;
+  focusedFlag = windowState.focused && shown;
   const now = visibleFlag && focusedFlag;
   chatRead.foreground = now;
   for (const c of eventCandidates.values()) c.since = null;

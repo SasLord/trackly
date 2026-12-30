@@ -190,7 +190,7 @@
   $effect(() => {
     const hidden = chatHidden;
     untrack(() => {
-      setReadHidden(hidden);
+      setReadHidden('shell', hidden);
       syncOpenId();
     });
   });
@@ -212,7 +212,7 @@
     return () => {
       alive = false;
       session.close();
-      setReadHidden(false);
+      setReadHidden('shell', false);
       setOpenConversation(null);
       stopRuntime();
     };

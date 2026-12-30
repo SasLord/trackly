@@ -23,7 +23,8 @@
 //   [T13] кадр scope reaction перечитывает items; устаревший ответ после закрытия отбрасывается;
 //   [T14] повторное удержание того же сообщения не шлёт второй пакет;
 //   [T16] чат скрыт другим экраном (setReadHidden, D-25): не читается, события окна признак не
-//        перебивают, после показа удержание начинается заново;
+//        перебивают, после показа удержание начинается заново; скрыт раздел «Чат», а открыта лента
+//        заявки (владелец request) - она читается, и наоборот;
 //   [T15] реакция на уже просмотренное видимое сообщение и подтверждение раньше загрузки реакций
 //         гасятся; уход из беседы в окне дебаунса отправляет просмотренное (U-WR-03).
 // Ограничение: IntersectionObserver, фокус окна и реальная видимость — только в приложении
@@ -543,7 +544,7 @@ async function runCases(overrides) {
   );
   // T16
   open();
-  t.setReadHidden(true);
+  t.setReadHidden('shell', true);
   t.noteVisible(4, 1, 0);
   t.evaluate(1000);
   expect('T16', R.maxVisibleSeq === 3, `в скрытом чате прочитано: ${R.maxVisibleSeq}`);
@@ -551,20 +552,37 @@ async function runCases(overrides) {
   t.noteVisible(4, 1, 2000);
   t.evaluate(3000);
   expect('T16', R.maxVisibleSeq === 3, `событие окна перебило скрытие: ${R.maxVisibleSeq}`);
-  t.setReadHidden(false);
+  t.setReadHidden('shell', false);
   t.evaluate(3100);
   expect('T16', R.maxVisibleSeq === 3, `удержание не начато заново: ${R.maxVisibleSeq}`);
   t.evaluate(3500);
   expect('T16', R.maxVisibleSeq === 4, `после показа не прочитано: ${R.maxVisibleSeq}`);
   t.stopTracking();
   // беседа открыта, пока чат скрыт
-  t.setReadHidden(true);
+  t.setReadHidden('shell', true);
   open();
   t.noteVisible(4, 1, 0);
   t.evaluate(1000);
   expect('T16', R.maxVisibleSeq === 3, `открытая в скрытом чате прочитана: ${R.maxVisibleSeq}`);
   t.stopTracking();
-  t.setReadHidden(false);
+  // скрыт shell, открыта лента request: она на экране и читается
+  const openAs = (owner) => {
+    open();
+    t.startTracking(fx.conversation.id, 3, { owner });
+    t.noteVisible(4, 1, 0);
+    t.evaluate(1000);
+  };
+  openAs('request');
+  expect('T16', R.maxVisibleSeq === 4, `видимая лента request не читается: ${R.maxVisibleSeq}`);
+  // скрыта сама лента request, shell виден
+  t.setReadHidden('shell', false);
+  t.setReadHidden('request', true);
+  openAs('request');
+  expect('T16', R.maxVisibleSeq === 3, `скрытая лента request прочитана: ${R.maxVisibleSeq}`);
+  openAs('shell');
+  expect('T16', R.maxVisibleSeq === 4, `видимая лента shell не читается: ${R.maxVisibleSeq}`);
+  t.stopTracking();
+  t.setReadHidden('request', false);
   scoped.resetUserScoped();
   return bad;
 }
@@ -573,14 +591,28 @@ const MUTANTS = [
   {
     name: 'скрытие чата не учитывается (D-25)',
     file: TRK,
-    from: '  chatHidden = hidden;\n',
+    from: '  hiddenBy[owner] = hidden;\n',
+    to: '',
+    expect: 'T16',
+  },
+  {
+    name: 'владелец не учитывается',
+    file: TRK,
+    from: 'const shown = !hiddenBy[trackOwner];',
+    to: 'const shown = !hiddenBy.shell && !hiddenBy.request;',
+    expect: 'T16',
+  },
+  {
+    name: 'владелец ленты не запоминается',
+    file: TRK,
+    from: "  trackOwner = opts.owner ?? 'shell';\n",
     to: '',
     expect: 'T16',
   },
   {
     name: 'событие окна перебивает скрытие (D-25)',
     file: TRK,
-    from: 'visibleFlag = windowState.visible && !chatHidden;\n  focusedFlag = windowState.focused && !chatHidden;',
+    from: 'visibleFlag = windowState.visible && shown;\n  focusedFlag = windowState.focused && shown;',
     to: 'visibleFlag = windowState.visible;\n  focusedFlag = windowState.focused;',
     expect: 'T16',
   },
