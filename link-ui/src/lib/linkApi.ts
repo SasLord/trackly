@@ -65,6 +65,8 @@ export const resetEnrollment = () => call<void>('link_reset_enrollment');
 export const quit = () => call<void>('link_quit');
 /** G-11: показать сетевой путь в Проводнике (ничего не запускает). Хост чата Фазы 51: ChatHost.openPath. */
 export const revealPath = (path: string) => call<void>('link_reveal_path', { path });
+/** Открыть http/https/mailto во внешнем браузере или почте. Хост чата: ChatHost.openExternal. */
+export const openUrl = (url: string) => call<void>('link_open_url', { url });
 
 /** Окно уведомления (ALR-01): состояние стопки, высота окна, действие карточки, скрытие. */
 export const notifyState = (payload: unknown, count: number) =>

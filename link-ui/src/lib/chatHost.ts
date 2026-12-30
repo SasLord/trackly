@@ -6,7 +6,7 @@ import { showChatToast } from '@trackly/chat/toast.svelte';
 import { noteServerOff, setModToast } from '@trackly/chatmod/modeStore.svelte';
 import { setAttachmentsHost } from '@trackly/attachments/host';
 import { linkAvatarHost } from './avatarHost';
-import { api, revealPath, saveAttachmentNative } from './linkApi';
+import { api, openUrl, revealPath, saveAttachmentNative } from './linkApi';
 import { linkStore } from './linkState';
 import { linkUserId, startLinkUser } from './linkUser.svelte';
 import { moderation, onModerationForbidden } from './moderation.svelte';
@@ -51,6 +51,11 @@ export function installLinkChatHost(): void {
     now: () => Math.floor(Date.now() / 1000),
     onUnauthorized: () => {
       void linkStore.refresh();
+    },
+    // Без этого клик по ссылке теряется: webview Link новых вкладок не открывает.
+    openExternal: (url: string) => {
+      // Адрес в тост не попадает: в ссылке могут быть токены.
+      void openUrl(url).catch(() => showChatToast('error', 'Не удалось открыть ссылку'));
     },
     openPath: (path: string) => {
       void revealPath(path).catch(() => {});

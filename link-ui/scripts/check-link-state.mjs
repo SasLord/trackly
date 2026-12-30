@@ -279,6 +279,15 @@ export function check(root) {
       '[S8] chatHost.ts: userId не из реактивного linkUserId (U-WR-11)',
     );
   }
+  // Без openExternal клик по ссылке в чате Link теряется молча.
+  if (hostRaw !== null) {
+    need(
+      /openExternal: \(url: string\) => \{\s*void openUrl\(url\)\.catch\(/.test(
+        stripComments(hostRaw),
+      ),
+      '[S8] chatHost.ts: openExternal не открывает ссылку через openUrl с показом ошибки',
+    );
+  }
   const userRaw = read(FILES.linkUser, 'S8');
   if (userRaw !== null) {
     const ut = stripComments(userRaw);
@@ -385,6 +394,8 @@ function selftest() {
     ['S12', FILES.app, 'void linkPrefs.set({ theme: key });', 'void 0;'],
     ['S8', FILES.chatHost, 'setApiTransport((name', 'void ((name'],
     ['S8', FILES.chatHost, 'return linkUserId();', 'return null;'],
+    ['S8', FILES.chatHost, 'openExternal: (url: string)', 'openLater: (url: string)'],
+    ['S8', FILES.chatHost, 'void openUrl(url)', 'void Promise.resolve(url)'],
     ['S8', FILES.linkUser, "st.kind !== 'offline' && ", ''],
     ['S8', FILES.linkUser, 'const me = $state({', 'const me = ({'],
     ['S7', FILES.app, '<ChatView onprofile={openProfile} />', '<p>Здесь скоро будет чат</p>'],

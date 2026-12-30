@@ -3,7 +3,9 @@
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicI32, Ordering};
 
-use link_app::commands::{precheck_invite, reveal_precheck, LoginInput, COMMAND_NAMES};
+use link_app::commands::{
+    open_url_precheck, precheck_invite, reveal_precheck, LoginInput, COMMAND_NAMES,
+};
 use link_app::runtime::{quit_via, AppControl};
 use link_app::state::CmdErrorCode;
 
@@ -91,6 +93,49 @@ fn login_input_debug_hides_password() {
     let dbg = format!("{input:?}");
     assert!(!dbg.contains("Сверхсекрет"), "{dbg}");
     assert!(dbg.contains("ivanov"));
+}
+
+#[test]
+fn open_url_accepts_only_web_and_mail() {
+    for (url, want) in [
+        (
+            "https://example.org/a?b=1&c=2#d",
+            "https://example.org/a?b=1&c=2#d",
+        ),
+        ("HTTP://Example.org", "http://example.org/"),
+        ("http://192.0.2.10:8080/x", "http://192.0.2.10:8080/x"),
+        (
+            "mailto:ivanov@example.org?subject=x",
+            "mailto:ivanov@example.org?subject=x",
+        ),
+        (
+            "https://example.org/\"&calc",
+            "https://example.org/%22&calc",
+        ),
+    ] {
+        assert_eq!(open_url_precheck(url).unwrap(), want, "{url}");
+    }
+    let long = format!("https://example.org/{}", "a".repeat(2048));
+    for url in [
+        "",
+        "example.org",
+        "https://",
+        "mailto:",
+        "javascript:alert(1)",
+        "file:///C:/Windows/System32/calc.exe",
+        "file://srv-demo/share",
+        "\\\\srv-demo\\share",
+        "C:\\Windows\\System32\\calc.exe",
+        "/Applications/Calculator.app",
+        "-a Calculator",
+        "ms-settings:about",
+        "https://example.org/\na",
+        long.as_str(),
+    ] {
+        let err = open_url_precheck(url).unwrap_err();
+        assert_eq!(err.code, CmdErrorCode::Internal, "{url:?}");
+        assert!(!format!("{err:?}").contains("srv-demo"), "адрес в ошибке");
+    }
 }
 
 #[test]

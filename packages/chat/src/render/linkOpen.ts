@@ -1,5 +1,5 @@
 // Открытие ссылок в отрисованном сообщении (Phase 49, D-12; CR-01, WR-02 ревью фазы 49).
-// Чистые функции без рун и DOM: проверяются гейтом check-chat-linkify-editor.
+// Функции без рун, DOM только параметром: проверяются гейтом check-chat-linkify-editor.
 //
 // DocView рекурсивен: ссылка рисуется в экземпляре узла `text` (doc -> paragraph -> text), а
 // модальное окно LinkConfirm — только в корневом. Поэтому состояние подтверждения живёт в корне,
@@ -48,6 +48,32 @@ export function activateLink(
     e.preventDefault();
     openExternal(href);
   }
+}
+
+/**
+ * «Открыть» в окне подтверждения. Без хоста щёлкает временную ссылку target=_blank, а не зовёт
+ * window.open: в десктопном Trackly webview его молча гасит, а клик по ссылке перехватывает
+ * plugin-shell и открывает внешний браузер. В LAN-браузере это обычная новая вкладка.
+ */
+export function openWebHref(
+  href: string,
+  openExternal?: (url: string) => void,
+  doc: Pick<typeof document, 'createElement' | 'body'> = document,
+): void {
+  const k = classifyHref(href);
+  if (k !== 'web' && k !== 'mail') return;
+  if (openExternal) {
+    openExternal(href);
+    return;
+  }
+  const a = doc.createElement('a');
+  a.href = href;
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  a.hidden = true;
+  doc.body.appendChild(a);
+  a.click();
+  a.remove();
 }
 
 /** Enter/пробел на ссылке без href (UNC/file/недопустимый адрес): окно подтверждения корня. */

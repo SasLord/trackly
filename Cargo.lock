@@ -3678,6 +3678,7 @@ dependencies = [
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
+ "open",
  "percent-encoding",
  "rcgen",
  "reqwest 0.13.5",

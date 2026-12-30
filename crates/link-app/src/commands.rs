@@ -31,6 +31,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "link_form_activity",
     "link_get_prefs",
     "link_reveal_path",
+    "link_open_url",
     "link_api",
     "link_upload",
     "link_avatar_upload",
@@ -292,6 +293,41 @@ pub async fn link_reveal_path(path: String) -> Result<(), LinkCmdError> {
     reveal_precheck(&path)?;
     // Журнала нет намеренно: гейт commands_do_not_return_secrets запрещает tracing в commands.rs.
     match tokio::task::spawn_blocking(move || trackly_reveal::reveal_share_path(&path)).await {
+        Ok(Ok(())) => Ok(()),
+        _ => Err(LinkCmdError::new(CmdErrorCode::Internal)),
+    }
+}
+
+/// Предел длины адреса: тот же, что у ссылки в сообщении (`HREF_MAX_CHARS` сервера).
+const OPEN_URL_MAX_CHARS: usize = 2048;
+
+/// Проверка адреса до запуска браузера: только http/https с хостом и mailto с получателем.
+/// Возвращает нормализованный адрес: в систему уходит он, а не исходная строка.
+/// Текст ошибки адреса не содержит.
+pub fn open_url_precheck(url: &str) -> Result<String, LinkCmdError> {
+    let bad = || LinkCmdError::new(CmdErrorCode::Internal);
+    if url.chars().count() > OPEN_URL_MAX_CHARS || url.chars().any(char::is_control) {
+        return Err(bad());
+    }
+    let parsed = tauri::Url::parse(url).map_err(|_| bad())?;
+    let ok = match parsed.scheme() {
+        "http" | "https" => parsed.host_str().is_some_and(|h| !h.is_empty()),
+        "mailto" => !parsed.path().is_empty(),
+        _ => false,
+    };
+    if ok {
+        Ok(parsed.into())
+    } else {
+        Err(bad())
+    }
+}
+
+/// Ссылка из чата - во внешнем браузере или почтовой программе. Своё окно webview новых вкладок
+/// не открывает (wry молча гасит `target=_blank` и `window.open`).
+#[tauri::command]
+pub async fn link_open_url(url: String) -> Result<(), LinkCmdError> {
+    let url = open_url_precheck(&url)?;
+    match tokio::task::spawn_blocking(move || open::that_detached(url)).await {
         Ok(Ok(())) => Ok(()),
         _ => Err(LinkCmdError::new(CmdErrorCode::Internal)),
     }
@@ -719,6 +755,7 @@ mod notify_guard_tests {
             "link_logout",
             "link_reset_enrollment",
             "link_reveal_path",
+            "link_open_url",
             "link_notify_state",
             "link_api",
             "link_avatar_upload",

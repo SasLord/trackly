@@ -42,6 +42,7 @@ const LP = '../../packages/chat/src/policies/linkPolicy.ts';
 const PC = '../../packages/chat/src/policies/pasteClean.ts';
 const LO = '../../packages/chat/src/render/linkOpen.ts';
 const DV = '../../packages/chat/src/render/DocView.svelte';
+const LC = '../../packages/chat/src/render/LinkConfirm.svelte';
 const FIXTURE = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   '../../scripts/fixtures/chat-doc/cases.json',
@@ -348,6 +349,65 @@ async function runCases(overrides) {
     expect('L5', !e2.prevented && st.root === null, 'без хоста web-ссылка не уходит браузеру');
   }
 
+  // L9: «Открыть» в окне подтверждения. window.open webview десктопа молча гасит, поэтому без
+  // хоста щёлкается ссылка target=_blank, стоящая в body (её клик ловит plugin-shell).
+  {
+    const fakeDoc = () => {
+      const log = [];
+      const body = {
+        kids: [],
+        appendChild(n) {
+          this.kids.push(n);
+          return n;
+        },
+      };
+      const createElement = (tag) => ({
+        tag,
+        click() {
+          log.push([this.tag, this.href, this.target, this.rel, body.kids.includes(this)].join());
+        },
+        remove() {
+          body.kids = body.kids.filter((n) => n !== this);
+        },
+      });
+      return { log, body, createElement };
+    };
+    for (const href of ['https://srv-demo.example/a', 'mailto:ivanov@srv-demo.example']) {
+      const d = fakeDoc();
+      lo.openWebHref(href, undefined, d);
+      expect(
+        'L9',
+        d.log.join('|') === `a,${href},_blank,noopener noreferrer,true` && d.body.kids.length === 0,
+        `без хоста: клики ${JSON.stringify(d.log)}, осталось в body ${d.body.kids.length}`,
+      );
+      const h = fakeDoc();
+      const ext = [];
+      lo.openWebHref(href, (u) => ext.push(u), h);
+      expect(
+        'L9',
+        ext.join() === href && h.log.length === 0,
+        `с хостом: открыто ${JSON.stringify(ext)}, кликов ${h.log.length}`,
+      );
+    }
+    for (const href of ['javascript:x', 'file://srv-demo/share', '\\\\srv-demo\\share']) {
+      const d = fakeDoc();
+      const ext = [];
+      lo.openWebHref(href, undefined, d);
+      lo.openWebHref(href, (u) => ext.push(u), d);
+      expect('L9', d.log.length === 0 && ext.length === 0, `открыт недопустимый адрес ${href}`);
+    }
+    const lcPath = path.resolve(UI, 'src', LC);
+    const lc = (overrides[lcPath] ?? []).reduce(
+      (t, [a, b]) => t.replace(a, b),
+      fs.readFileSync(lcPath, 'utf8'),
+    );
+    expect(
+      'L9',
+      /openWebHref\(href, h\.openExternal\?\.bind\(h\)\);/.test(lc) && !/window\.open/.test(lc),
+      'LinkConfirm открывает адрес не через openWebHref',
+    );
+  }
+
   // L7: ссылка, разбитая метками (WR-02)
   {
     const EVIL = 'https://evil.example/a';
@@ -439,6 +499,27 @@ async function runCases(overrides) {
 }
 
 const MUTANTS = [
+  {
+    name: 'окно подтверждения открывает через window.open',
+    file: LC,
+    from: 'openWebHref(href, h.openExternal?.bind(h));',
+    to: "window.open(href, '_blank');",
+    expect: 'L9',
+  },
+  {
+    name: 'временная ссылка щёлкается вне body',
+    file: LO,
+    from: '  doc.body.appendChild(a);\n',
+    to: '',
+    expect: 'L9',
+  },
+  {
+    name: 'openWebHref без проверки вида адреса',
+    file: LO,
+    from: "  if (k !== 'web' && k !== 'mail') return;\n",
+    to: '',
+    expect: 'L9',
+  },
   {
     name: 'linkParts теряет скобку перед адресом',
     file: LP,

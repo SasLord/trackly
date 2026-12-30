@@ -48,6 +48,8 @@ base64 = { workspace = true }
 time = { workspace = true }
 thiserror = { workspace = true }
 percent-encoding = { workspace = true }
+# Ссылки из чата во внешнем браузере. На Windows - ShellExecuteEx: без него крейт запускает PowerShell.
+open = { version = "5", features = ["shellexecute-on-windows"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store = "1.1"

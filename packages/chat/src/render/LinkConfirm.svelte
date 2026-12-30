@@ -4,6 +4,7 @@
   import { getChatHost } from '../host';
   import { classifyHref } from '../policies/linkPolicy';
   import { copyText } from './copyText';
+  import { openWebHref } from './linkOpen';
 
   // Подтверждение перед открытием ссылки (D-12, IN-01): всегда показывает полный адрес.
   // UNC/file:// никогда не получают href: в браузере предлагается скопировать путь,
@@ -23,8 +24,7 @@
   function openWeb() {
     if (href === null) return;
     const h = getChatHost();
-    if (h.openExternal) h.openExternal(href);
-    else window.open(href, '_blank', 'noopener,noreferrer');
+    openWebHref(href, h.openExternal?.bind(h));
     onClose();
   }
 
