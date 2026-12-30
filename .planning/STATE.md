@@ -4,12 +4,12 @@ milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
 last_updated: "2026-12-31T00:00:00.000Z"
-last_activity: 2026-12-31 -- выполнен план 57-01 (1 из 36)
+last_activity: 2026-12-31 -- выполнен план 57-02 (2 из 36)
 progress:
   total_phases: 15
   completed_phases: 8
   total_plans: 165
-  completed_plans: 130
+  completed_plans: 131
   percent: 53
 ---
 
@@ -25,10 +25,15 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 57 (вкладка «Заявки» в Link) — EXECUTING
-Plan: 1 of 36
+Plan: 2 of 36
 Status: Executing
-Last activity: 2026-12-31 -- выполнен план 57-01 (V081, настройки поводов уведомлений); фаза 56 закрыта 2026-12-30
+Last activity: 2026-12-31 -- выполнен план 57-02 (автор действия в событиях заявок); фаза 56 закрыта 2026-12-30
 Progress: [█████░░░░░] 53% (веха v1.6: 8 из 15 фаз)
+
+### 57-02 decisions (2026-12-31)
+
+- Готовы 2 плана из 36. `new_request` несёт `requestedByUserId` (подавший), `request_status_changed` - `actorUserId` (сделавший); видимость событий прежняя.
+- Старый сервер полей не шлёт: отсутствие читать как null. Исключать свои действия будет план 28, LRQ-05 остаётся Pending.
 
 ### 57-01 decisions (2026-12-31)
 
