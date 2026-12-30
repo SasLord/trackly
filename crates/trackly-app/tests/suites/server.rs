@@ -179,6 +179,8 @@ mod request_printer_options;
 mod request_printer_scope;
 #[path = "../requests_feed.rs"]
 mod requests_feed;
+#[path = "../requests_search.rs"]
+mod requests_search;
 #[path = "../restore_request_visibility_http.rs"]
 mod restore_request_visibility_http;
 #[path = "../server_bind_effective_host.rs"]

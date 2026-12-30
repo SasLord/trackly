@@ -15,6 +15,7 @@ use trackly_app::dto::im::{
 use trackly_app::dto::printer::WsEvent;
 use trackly_app::dto::request_chat::{
     RequestChatMuteRequestDto, RequestChatOpenDto, RequestChatOpenState, RequestChatRefDto,
+    RequestChatSearchRequestDto,
 };
 use trackly_app::tauri_cmds::im as cmds;
 use trackly_app::tauri_cmds::request_chat as rc;
@@ -282,6 +283,43 @@ async fn typing_reaches_the_author() {
         !desktop_event_visible(&w.ctx, e).await,
         "свой набор десктопу не нужен"
     );
+    w.ctx.shutdown.cancel();
+}
+
+/// Поиск по сообщениям (Фаза 57, D-12): десктоп получает то же, что HTTP.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn search_matches_http() {
+    let w = world().await;
+    let who = desktop(&w).await;
+    let mut ids = Vec::new();
+    for (cid, text) in [("de-0001", "Тонер привезли"), ("de-0002", "нужен тонер")]
+    {
+        ids.insert(0, send(&w, &author(&w), cid, text).await.id);
+    }
+    send(&w, &author(&w), "de-0003", "другое").await;
+    // Полный запрос, короткий и вторая страница.
+    for (query, before_id, limit, want) in [
+        ("тонер", None, None, vec![ids[0], ids[1]]),
+        ("то", None, Some(1), vec![ids[0]]),
+        ("тонер", Some(ids[0]), Some(1), vec![ids[1]]),
+    ] {
+        let req = RequestChatSearchRequestDto {
+            query: query.into(),
+            before_id,
+            limit,
+        };
+        let body = serde_json::to_value(&req).unwrap();
+        let got = rc::build_request_chat_search(&w.ctx, &who, req)
+            .await
+            .expect("request_chat_search");
+        let found: Vec<_> = got.items.iter().map(|i| i.message_id).collect();
+        assert_eq!(found, want, "{query}");
+        assert!(got.items.iter().all(|i| i.request_id == w.request));
+        let (st, http) =
+            im_support::http::post(&w.ctx, "request_chat_search", &w.admin.ck, body).await;
+        assert_eq!(st, axum::http::StatusCode::OK, "{http}");
+        assert_eq!(serde_json::to_value(&got).unwrap(), http, "{query}");
+    }
     w.ctx.shutdown.cancel();
 }
 
