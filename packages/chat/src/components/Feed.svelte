@@ -14,6 +14,7 @@
     removalAnchorSeq,
     shouldStickOnMediaLoad,
     tailAction,
+    type FeedPlace,
   } from '../policies/scroll';
   import { isUnreadEvent, mergeEvents } from '../policies/threadEvents';
   import type { ThreadEvent } from '../policies/threadModels';
@@ -59,6 +60,8 @@
     errorText = 'Не удалось загрузить сообщения.',
     loadingLabel,
     closedPending = null,
+    restoreAt = null,
+    onanchor,
   }: {
     conversation: ImConversation | null;
     /** Повторить открытие беседы после ошибки первой загрузки. */
@@ -88,6 +91,10 @@
     loadingLabel?: string;
     /** Подпись неотправленного в беседе только для чтения: повторить нельзя, только удалить. */
     closedPending?: string | null;
+    /** Начальная позиция: прежнее место вместо разделителя или низа. Читается один раз. */
+    restoreAt?: FeedPlace | null;
+    /** Место в ленте после каждого замера видимой ленты. */
+    onanchor?: (place: FeedPlace) => void;
   } = $props();
 
   const NEAR_TOP_PX = 120;
@@ -114,6 +121,14 @@
   let pagingNewer = false;
   /** Начальная позиция задана: до того изменение размера ленту не двигает. */
   let positioned = false;
+  /**
+   * Прежнее место, пока человек не прокрутил ленту сам: поле ввода появляется позже ленты, картинки
+   * догружаются, и без повторной постановки место бы уехало. `top` - прокрутка, которую поставили мы.
+   */
+  let held: { place: FeedPlace; top: number } | null = null;
+  /** Ленту открыли скрытой: место ставится, когда её покажут. */
+  let placeOnShow: FeedPlace | null = null;
+  let listening = false;
 
   // Отдельный $derived: объект беседы меняется при каждом обновлении списка, id — нет.
   const convId = $derived(conversation?.id ?? null);
@@ -166,6 +181,7 @@
 
   function scrollToBottom(): void {
     if (!listEl) return;
+    held = null;
     listEl.scrollTop = listEl.scrollHeight;
     nearBottom = true;
     setAtBottom(true);
@@ -174,9 +190,29 @@
   function scrollToDivider(): boolean {
     const el = dividerEl();
     if (!el || !listEl) return false;
+    held = null;
     // Разделитель в верхней трети области (§7.4).
     const top = el.getBoundingClientRect().top - listEl.getBoundingClientRect().top;
     listEl.scrollTop = Math.max(0, listEl.scrollTop + top - listEl.clientHeight / 3);
+    return true;
+  }
+
+  /** Возвращает ленту на прежнее место; false - возвращаться не к чему. */
+  function putPlace(place: FeedPlace): boolean {
+    if (!listEl) return false;
+    if (place.atBottom) {
+      if (chatMessages.hasNewer) return false;
+      scrollToBottom();
+      return true;
+    }
+    // Само сообщение могли стереть навсегда: тогда следующее за ним.
+    const row = Array.from(listEl.querySelectorAll<HTMLElement>('[data-seq]')).find(
+      (el) => Number(el.dataset.seq) >= place.seq,
+    );
+    if (!row) return false;
+    const top = row.getBoundingClientRect().top - listEl.getBoundingClientRect().top;
+    listEl.scrollTop = Math.max(0, listEl.scrollTop + top - place.offset);
+    held = { place, top: listEl.scrollTop };
     return true;
   }
 
@@ -194,11 +230,18 @@
     const el = dividerEl();
     const view = listEl.getBoundingClientRect();
     const vis = new Set<number>();
+    let first: FeedPlace | null = null;
     for (const m of listEl.querySelectorAll<HTMLElement>('[data-seq]')) {
       const r = m.getBoundingClientRect();
       if (r.bottom > view.top && r.top < view.bottom) vis.add(Number(m.dataset.seq));
+      if (first === null && r.bottom > view.top) {
+        first = { seq: Number(m.dataset.seq), offset: r.top - view.top };
+      }
     }
     visibleSeqs = vis;
+    if (first && positioned) {
+      onanchor?.(held?.place ?? { ...first, atBottom: near && !chatMessages.hasNewer });
+    }
     unreadAbove =
       el !== null && el.getBoundingClientRect().bottom < listEl.getBoundingClientRect().top;
   }
@@ -289,6 +332,10 @@
     if (listEl.clientHeight === lastClientHeight) return false;
     lastClientHeight = listEl.clientHeight;
     if (!positioned) return false;
+    if (held && putPlace(held.place)) {
+      measure();
+      return true;
+    }
     if (nearBottom && !chatMessages.hasNewer) {
       scrollToBottom();
       return true;
@@ -299,14 +346,21 @@
   /** Лента снова видна: у низа — к низу (там могли прибавиться сообщения), иначе где были. */
   function restoreAfterHidden(): void {
     if (!listEl || !positioned) return;
-    if (nearBottom && !chatMessages.hasNewer) scrollToBottom();
+    const place = placeOnShow;
+    placeOnShow = null;
+    if (place) {
+      if (!putPlace(place) && !scrollToDivider()) scrollToBottom();
+    } else if (nearBottom && !chatMessages.hasNewer) scrollToBottom();
     else listEl.scrollTop = lastTop;
     measure();
   }
 
   function onscroll(): void {
     if (!listEl) return;
-    if (!settleResize()) measure();
+    if (!settleResize()) {
+      if (held && Math.abs(listEl.scrollTop - held.top) > 1) held = null;
+      measure();
+    }
     if (listEl.clientHeight === 0) return;
     if (listEl.scrollTop < NEAR_TOP_PX) void pageOlder();
     if (nearBottom) void pageNewer();
@@ -410,7 +464,12 @@
       prevPendingCount = pending.length;
       if (events) knownEvents = new Set(events.map((e) => e.key));
       void tick().then(() => {
-        if (!scrollToDivider()) scrollToBottom();
+        if (restoreAt && !restoreAt.atBottom && listEl?.clientHeight === 0) {
+          placeOnShow = restoreAt;
+          wasHidden = true;
+          nearBottom = false;
+          setAtBottom(false);
+        } else if (!(restoreAt && putPlace(restoreAt)) && !scrollToDivider()) scrollToBottom();
         positioned = true;
         measure();
         fillIfShort();
@@ -526,6 +585,7 @@
   /** Ставит строку в середину области. */
   function scrollToMiddle(el: HTMLElement): void {
     if (!listEl) return;
+    held = null;
     const top = el.getBoundingClientRect().top - listEl.getBoundingClientRect().top;
     listEl.scrollTop = Math.max(
       0,
@@ -574,17 +634,20 @@
 
   onDestroy(() => {
     clearHighlight();
-    setConfirmedListener(null);
+    if (listening) setConfirmedListener(null);
   });
 
   onMount(() => {
     if (!listEl) return;
     const detach = attachReadObserver(listEl, readTrackerApi);
     // Один слушатель подтверждённых просмотров: реакции и упоминания от правки гасятся вместе.
-    setConfirmedListener((seqs) => {
-      noteConfirmed(seqs);
-      noteMentionConfirmed(seqs);
-    });
+    // Пустая лента («Выберите беседу») его не занимает: рядом может быть открыт чат заявки.
+    listening = conversation !== null;
+    if (listening)
+      setConfirmedListener((seqs) => {
+        noteConfirmed(seqs);
+        noteMentionConfirmed(seqs);
+      });
     // Появилось или выросло поле ввода: лента у низа остаётся у низа.
     const ro = new ResizeObserver(() => {
       if (!settleResize() && positioned) measure();
@@ -594,10 +657,17 @@
     // всплывают, поэтому один слушатель на контейнере в фазе перехвата, а не onload на каждой.
     const onMediaSettled = (e: Event): void => {
       if ((e.target as HTMLElement | null)?.tagName !== 'IMG') return;
+      if (held && positioned && listEl?.clientHeight && putPlace(held.place)) {
+        measure();
+        return;
+      }
       if (
         !shouldStickOnMediaLoad({ positioned, nearBottom, hasNewer: chatMessages.hasNewer, paging })
-      )
+      ) {
+        // Содержимое сдвинулось без прокрутки: место запоминается по новому положению.
+        if (positioned) measure();
         return;
+      }
       const stick = (): void => {
         scrollToBottom();
         measure();

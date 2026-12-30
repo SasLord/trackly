@@ -1,6 +1,7 @@
 // Открытие и закрытие беседы одной последовательностью (Фаза 56): раздел «Чат» и ветка вне списка
 // бесед (Thread.svelte). Сторы пакета держат одну открытую беседу, поэтому каждый шаг после ожидания
 // проверяет токен `sel`: ответ прежней беседы в новую не попадает (T-56-25-01).
+import type { FeedPlace } from './policies/scroll';
 import {
   chatMessages,
   closeConversation,
@@ -24,6 +25,7 @@ import {
   resetReactions,
 } from './stores/reactionSeen.svelte';
 import { startChatRealtime, stopChatRealtime, subscribeResync } from './stores/realtime.svelte';
+import type { ThreadOwner } from './stores/threadOwner.svelte';
 import { startChatTyping } from './stores/typing.svelte';
 import type { ImConversation, ImDraft } from './types';
 
@@ -45,11 +47,13 @@ export const THREAD_CLOSED: ThreadPhase = {
   failed: false,
 };
 
-export interface ThreadOpenOpts extends TrackingOpts {
+export interface ThreadOpenOpts extends Omit<TrackingOpts, 'owner'> {
   /** Сводка с курсором прочтения; без неё берётся известная беседа. */
   summary?: ImConversation;
   /** Черновик, пришедший вместе с беседой (null - его нет); не передан - из im_draft_list. */
   draft?: ImDraft | null;
+  /** Вернуться на прежнее место: окно вокруг него, а не вокруг непрочитанного. */
+  place?: FeedPlace | null;
   /** Перейти к самой ранней непрочитанной реакции. */
   toReaction?: boolean;
 }
@@ -68,6 +72,8 @@ export interface ThreadSession {
 export function createThreadSession(cfg: {
   onphase: (phase: ThreadPhase) => void;
   isAlive: () => boolean;
+  /** Чью ленту ведёт сессия; по умолчанию раздел «Чат». */
+  owner?: ThreadOwner;
 }): ThreadSession {
   let sel = 0;
   let phase = THREAD_CLOSED;
@@ -86,10 +92,17 @@ export function createThreadSession(cfg: {
     stopTracking();
     // До сверки: возвращаемый ею текст склеивается с этим черновиком.
     if (opts.draft !== undefined) applyServerDraft(id, opts.draft);
-    const ok = await openConversation(id, { summary: next.summary });
+    const { place } = next;
+    const ok = await openConversation(id, {
+      summary: next.summary,
+      aroundSeq: place ? (place.atBottom ? null : place.seq) : undefined,
+    });
     if (gone()) return;
     if (ok) {
-      startTracking(id, chatMessages.readSeqAtOpen, { onreadevents: next.onreadevents });
+      startTracking(id, chatMessages.readSeqAtOpen, {
+        owner: cfg.owner,
+        onreadevents: next.onreadevents,
+      });
     }
     const reactionsLoad = ok ? loadForConversation(id) : null;
     emit({ feedReady: true, failed: !ok });

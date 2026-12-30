@@ -194,18 +194,22 @@ export function closeConversation(): void {
 
 /**
  * Открывает беседу: с непрочитанным — окно вокруг lastReadSeq + 1, иначе последняя страница.
- * Курсор берётся из переданной сводки (чат заявки), иначе из известной беседы.
+ * Курсор берётся из переданной сводки (чат заявки), иначе из известной беседы. `aroundSeq` задаёт
+ * окно сам (возврат на прежнее место): число - вокруг этого сообщения, null - последняя страница.
  * Завершается после первой загрузки (items и readSeqAtOpen заданы); при ошибке — false.
  */
 export async function openConversation(
   id: number,
-  opts: { summary?: ImConversation } = {},
+  opts: { summary?: ImConversation; aroundSeq?: number | null } = {},
 ): Promise<boolean> {
   closeConversation();
   const mine = token;
   const summary = opts.summary ?? findConversation(id);
   const args: Record<string, number> = { conversationId: id };
-  if (summary && summary.unreadCount > 0) args.aroundSeq = summary.lastReadSeq + 1;
+  if (opts.aroundSeq != null) args.aroundSeq = opts.aroundSeq;
+  else if (opts.aroundSeq === undefined && summary && summary.unreadCount > 0) {
+    args.aroundSeq = summary.lastReadSeq + 1;
+  }
   chatMessages.conversationId = id;
   chatMessages.loading = true;
   startChatRealtime();

@@ -5,10 +5,14 @@
   import { getChatHost } from '../host';
   import { isRoomLike } from '../policies/kinds';
   import { pinnedBarVisible } from '../policies/pinPolicy';
+  import type { FeedPlace } from '../policies/scroll';
   import { chatConversations, setOpenConversation } from '../stores/conversations.svelte';
+  import { closeForward } from '../stores/forward.svelte';
+  import { closeInfo } from '../stores/messageInfo.svelte';
   import { jumpToMessage } from '../stores/messages.svelte';
   import { earliestReactionSeq } from '../stores/reactionSeen.svelte';
   import { setReadHidden } from '../stores/readTracker.svelte';
+  import { releaseThread, takeThread, threadOwner } from '../stores/threadOwner.svelte';
   import { typingEntries } from '../stores/typing.svelte';
   import { typingLine, typingWithNames } from '../policies/typingLine';
   import { createThreadSession, startThreadRuntime } from '../threadSession';
@@ -38,6 +42,7 @@
     onmembers,
     externalToasts = false,
     chatHidden = false,
+    suspended = false,
     onreveal,
   }: {
     initialConversationId?: number | null;
@@ -49,6 +54,11 @@
     externalToasts?: boolean;
     /** Чат скрыт другим экраном приложения: открытой беседы на экране нет. */
     chatHidden?: boolean;
+    /**
+     * Лента нужна другому экрану (чат заявки в Link): беседа закрывается, но остаётся выбранной и
+     * после снятия признака открывается на прежнем месте.
+     */
+    suspended?: boolean;
     /** Действие в тосте открывает беседу скрытого чата: приложению пора его показать. */
     onreveal?: () => void;
   } = $props();
@@ -75,10 +85,20 @@
   let openFailed = false;
   let alive = true;
 
+  /** Лента отдана: сессия закрыта, сторы открытой беседы сейчас не наши, трогать их нельзя. */
+  let parked = $state(false);
+  /** Последнее место в ленте выбранной беседы. */
+  let place: FeedPlace | null = null;
+  /** Место, на котором беседу открывают после приостановки. */
+  let restoreAt = $state.raw<FeedPlace | null>(null);
+  /** Поколение приостановки: ожидавшее ленту возвращение не срабатывает после новой приостановки. */
+  let turn = 0;
+
   const session = createThreadSession({
     isAlive: () => alive,
     onphase: (p) => {
-      selectedId = p.id;
+      // Приостановка закрывает сессию, но не снимает выбор.
+      if (!parked) selectedId = p.id;
       feedReady = p.feedReady;
       draftReady = p.draftReady;
       openFailed = p.failed;
@@ -107,17 +127,66 @@
   }
 
   function syncOpenId(): void {
+    if (parked) {
+      setOpenConversation(null);
+      return;
+    }
     setOpenConversation(selectedId !== null && !chatHidden && foreground() ? selectedId : null);
   }
 
   function closeSelected(): void {
     membersOpen = false;
-    session.close();
+    place = null;
+    if (parked) selectedId = null;
+    else session.close();
   }
 
   async function select(id: number, toReaction = false): Promise<void> {
     membersOpen = false;
+    // Свободная лента достаётся сразу; занята чатом заявки - ждём, как после приостановки.
+    if (!parked) {
+      void takeThread('shell');
+      parked = threadOwner.current !== 'shell';
+    }
+    if (parked) {
+      if (id !== selectedId) place = null;
+      selectedId = id;
+      if (!suspended) await resume();
+      return;
+    }
+    place = null;
+    restoreAt = null;
     await session.select(id, { toReaction });
+  }
+
+  function suspend(): void {
+    turn += 1;
+    if (!parked) {
+      parked = true;
+      // Без выбора сессия не открывалась, а в сторах уже может быть чужая беседа.
+      if (selectedId !== null) session.close();
+      closeForward();
+      closeInfo();
+      syncOpenId();
+    }
+    releaseThread('shell');
+  }
+
+  async function resume(): Promise<void> {
+    const mine = ++turn;
+    if (selectedId === null) {
+      parked = false;
+      return;
+    }
+    if (!(await takeThread('shell')) || mine !== turn || !alive) return;
+    parked = false;
+    if (selectedId === null) return;
+    restoreAt = place;
+    await session.select(selectedId, { place });
+  }
+
+  function onanchor(id: number, at: FeedPlace): void {
+    if (!parked && feedReady && id === selectedId) place = at;
   }
 
   function closeCompose(): void {
@@ -195,6 +264,14 @@
     });
   });
 
+  $effect(() => {
+    const off = suspended;
+    untrack(() => {
+      if (off) suspend();
+      else if (parked) void resume();
+    });
+  });
+
   // Открытая беседа исчезла из списка (убрана пунктом «Убрать из списка» или недоступна): закрыть.
   $effect(() => {
     if (!chatConversations.loaded || selectedId === null) return;
@@ -211,7 +288,9 @@
     if (initialConversationId !== null) void select(initialConversationId);
     return () => {
       alive = false;
-      session.close();
+      turn += 1;
+      if (!parked) session.close();
+      releaseThread('shell');
       setReadHidden('shell', false);
       setOpenConversation(null);
       stopRuntime();
@@ -273,7 +352,13 @@
       <div class="feed">
         {#if feedReady}
           {#key conversation.id}
-            <Feed {conversation} onretry={retryOpen} oncompose={() => (composeOpen = true)} />
+            <Feed
+              {conversation}
+              {restoreAt}
+              onanchor={(at) => onanchor(conversation.id, at)}
+              onretry={retryOpen}
+              oncompose={() => (composeOpen = true)}
+            />
           {/key}
         {:else}
           <div class="wait"><LkSpinner size={24} /></div>
@@ -333,16 +418,19 @@
     onopen(c);
   }}
 />
-<ForwardModal
-  conversations={chatConversations.list}
-  onopenconv={(id) => {
-    const c = chatConversations.list.find((x) => x.id === id);
-    if (!c) return;
-    if (chatHidden) onreveal?.();
-    onopen(c);
-  }}
-/>
-<MessageInfoModal conversations={chatConversations.list} />
+<!-- Состояние этих окон общее с чатом заявки: пока лента у него, окна показывает он. -->
+{#if !parked}
+  <ForwardModal
+    conversations={chatConversations.list}
+    onopenconv={(id) => {
+      const c = chatConversations.list.find((x) => x.id === id);
+      if (!c) return;
+      if (chatHidden) onreveal?.();
+      onopen(c);
+    }}
+  />
+  <MessageInfoModal conversations={chatConversations.list} />
+{/if}
 {#if !externalToasts}
   <ChatToastHost />
 {/if}

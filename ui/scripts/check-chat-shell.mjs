@@ -343,8 +343,8 @@ const MUTANTS = [
   {
     name: 'ChatShell закрывает беседу сам',
     file: SHELL,
-    from: '    session.close();\n  }',
-    to: '    closeConversation();\n  }',
+    from: 'else session.close();\n  }',
+    to: 'else closeConversation();\n  }',
     expect: 'L7',
   },
   {

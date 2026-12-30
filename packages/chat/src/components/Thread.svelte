@@ -3,6 +3,7 @@
   import LkSpinner from '@trackly/link-design/LkSpinner.svelte';
   import type { PeopleSource } from '../policies/mentionList';
   import { pinnedBarVisible } from '../policies/pinPolicy';
+  import type { FeedPlace } from '../policies/scroll';
   import type { StateBarModel, ThreadEvent, ThreadTexts } from '../policies/threadModels';
   import { typingWithNames } from '../policies/typingLine';
   import { chatConversations } from '../stores/conversations.svelte';
@@ -34,8 +35,9 @@
   const NO_EVENTS: ThreadEvent[] = [];
 
   // Ветка: беседа вне списка бесед (Фаза 56, UI-SPEC §3.5, §4, §7.2). Полосы, лента с событиями,
-  // поле ввода. Данные приносит владелец; порядок открытия и закрытия - в threadSession. На экране
-  // может быть одна ветка и ни одного ChatShell: сторы пакета держат одну открытую беседу.
+  // поле ввода. Данные приносит владелец; порядок открытия и закрытия - в threadSession. Сторы пакета
+  // держат одну открытую беседу: если рядом живёт ChatShell, ветку монтируют после
+  // takeThread('request') и отдают ленту releaseThread'ом после её размонтирования.
   let {
     conversation,
     summary,
@@ -51,6 +53,8 @@
     canForward = true,
     onopenconv,
     jumpSeq = null,
+    restoreAt,
+    onanchor,
     externalToasts = false,
     texts,
   }: {
@@ -76,6 +80,10 @@
     onopenconv?: (conversationId: number) => void;
     /** Открыть на этом сообщении (поиск). Чтобы перейти к тому же снова, сначала передать null. */
     jumpSeq?: number | null;
+    /** Открыть на прежнем месте, без подсветки; jumpSeq важнее. */
+    restoreAt?: FeedPlace | null;
+    /** Место в ленте сменилось: последнее значение передать в restoreAt при следующем открытии. */
+    onanchor?: (place: FeedPlace) => void;
     /** Стопку тостов монтирует приложение. */
     externalToasts?: boolean;
     texts: ThreadTexts;
@@ -86,6 +94,8 @@
   let phase = $state.raw(THREAD_CLOSED);
   /** Лента догружается к событию из полосы состояния. */
   let jumping = $state(false);
+  /** Место, на котором ветку открыли. */
+  let place = $state.raw<FeedPlace | null>(null);
 
   let alive = true;
   /** Беседа, открытая в сторах этой веткой. */
@@ -109,6 +119,7 @@
   const pinned = $derived(live.pinnedMessage ?? null);
 
   const session = createThreadSession({
+    owner: 'request',
     isAlive: () => alive,
     onphase: (p) => (phase = p),
   });
@@ -120,7 +131,8 @@
     lastDraftFrom = conversation;
     setOpenContext(conversation);
     setThreadEvents(opened, events, readAuditId);
-    void session.select(opened, { summary, draft, onreadevents });
+    place = jumpSeq === null ? (restoreAt ?? null) : null;
+    void session.select(opened, { summary, draft, onreadevents, place });
   }
 
   function close(): void {
@@ -288,6 +300,8 @@
           deleteFilesNote={texts.deleteFilesNote}
           {emptyState}
           {canForward}
+          restoreAt={place}
+          {onanchor}
           {onfile}
           {onrequest}
           onretry={() => session.retry()}
