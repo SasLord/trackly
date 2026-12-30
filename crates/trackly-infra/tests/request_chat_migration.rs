@@ -87,6 +87,19 @@ fn dump(
         .collect()
 }
 
+/// Прогон миграций каждый раз переписывает `migration_fk_baseline` с текущим временем в секундах.
+/// Сравнивать это время нельзя: на границе секунды дамп отличался бы сам по себе. Значение
+/// настройки остаётся в сравнении.
+fn fix_baseline_time(conn: &Connection) {
+    let n = conn
+        .execute(
+            "UPDATE app_settings SET updated_at_utc = 0 WHERE key = 'migration_fk_baseline'",
+            [],
+        )
+        .expect("baseline time");
+    assert_eq!(n, 1, "нет настройки migration_fk_baseline");
+}
+
 /// Непустая база на версии 79: старая переписка заявок и чат v1.5.
 fn seeded_79(dir: &TempDir) -> Connection {
     let mut conn = Connection::open(dir.path().join("request-chat-mig.db")).expect("open");
@@ -142,6 +155,7 @@ fn v080_keeps_every_existing_row_and_column() {
     let dir = TempDir::new().unwrap();
     let mut conn = seeded_79(&dir);
     let schema_before = schema(&conn);
+    fix_baseline_time(&conn);
     let before = dump(&conn, &schema_before);
     for t in SEEDED {
         assert!(!before[*t].is_empty(), "посев пуст: {t}");
@@ -150,6 +164,7 @@ fn v080_keeps_every_existing_row_and_column() {
     migrations::run_up_to(&mut conn, 80).expect("migrate to 80");
 
     assert_eq!(count(&conn, "PRAGMA user_version"), 80);
+    fix_baseline_time(&conn);
     // Прежние колонки и строки всех таблиц, а не только chat_* и im_*.
     assert_eq!(dump(&conn, &schema_before), before);
 
