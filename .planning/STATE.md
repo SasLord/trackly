@@ -3,8 +3,8 @@ gsd_state_version: 1.0
 milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
-last_updated: "2026-12-29T18:10:00.000Z"
-last_activity: 2026-12-30 -- фаза 56 закрыта
+last_updated: "2026-12-30T18:13:14.594Z"
+last_activity: 2026-12-31 -- фаза 57: UI-SPEC проверен, макет ждёт утверждения
 progress:
   total_phases: 15
   completed_phases: 8
@@ -2110,8 +2110,8 @@ Nyquist-покрытия; тройное дублирование предика
 ## Session Continuity
 
 Last session: 2026-12-31
-Stopped at: Phase 57 context gathered
-Resume file: .planning/phases/57-link-requests/57-CONTEXT.md
+Stopped at: Phase 57 UI-SPEC проверен, макет 57-MOCKUP.html ждёт утверждения пользователя
+Resume file: .planning/phases/57-link-requests/57-UI-SPEC.md
 
 None
 
