@@ -5488,6 +5488,61 @@ async fn attachments_role_matrix_http() {
         )
         .await;
         assert_eq!(status, StatusCode::OK, "admin -> attachments_restore: {body}");
+
+        // attachments_purge с родителем `request`, все три роли (Phase 57 plan 07): маршрут
+        // открыт в прокси Link, поэтому отказ держит только сервер. Заявка своя у Сотрудника:
+        // отказ не может объясняться тем, что она чужая.
+        gt_db_exec(
+            &env.ctx,
+            "INSERT INTO requests (request_type, status, requested_by_user_id, \
+             created_at_utc, updated_at_utc) VALUES ('free_form', 'open', ?1, 1700000000, 1700000000)",
+            vec![gt_int(employee_id)],
+        )
+        .await;
+        let own_id = gt_db_i64(
+            &env.ctx,
+            "SELECT id FROM requests WHERE requested_by_user_id = ?1",
+            vec![gt_int(employee_id)],
+        )
+        .await;
+        gt_db_exec(
+            &env.ctx,
+            "INSERT INTO attachments (parent_kind, parent_id, original_name, mime, size_bytes, \
+             content_hash, uploaded_by_user_id, created_at_utc, deleted_at_utc) \
+             VALUES ('request', ?1, 'b.pdf', 'application/pdf', 4, ?2, ?3, 1700000000, 1700000001)",
+            vec![gt_int(own_id), gt_text(&"cd".repeat(32)), gt_int(employee_id)],
+        )
+        .await;
+        let own_att = gt_db_i64(
+            &env.ctx,
+            "SELECT id FROM attachments WHERE parent_id = ?1 AND parent_kind = 'request'",
+            vec![gt_int(own_id)],
+        )
+        .await;
+        let (status, body) = gt_post(
+            &env,
+            &env.employee_cookie,
+            "attachments_list",
+            json!({ "parentKind": "request", "parentId": own_id }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "employee читает свою заявку: {body}");
+        for (who, cookie, expected, left) in [
+            ("employee", &env.employee_cookie, StatusCode::FORBIDDEN, 1),
+            ("manager", &env.manager_cookie, StatusCode::FORBIDDEN, 1),
+            ("admin", &env.admin_cookie, StatusCode::OK, 0),
+        ] {
+            let (status, body) =
+                gt_post(&env, cookie, "attachments_purge", json!({ "id": own_att })).await;
+            assert_eq!(status, expected, "{who} -> attachments_purge(request): {body}");
+            let rows = gt_db_i64(
+                &env.ctx,
+                "SELECT COUNT(*) FROM attachments WHERE id = ?1",
+                vec![gt_int(own_att)],
+            )
+            .await;
+            assert_eq!(rows, left, "{who}: строк вложения после attachments_purge");
+        }
         env.ctx.shutdown.cancel();
     })
     .await
