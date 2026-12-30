@@ -1,7 +1,7 @@
 //! Контракт чата заявки (Phase 56): открыть, события, прочтение событий,
 //! непрочитанное, люди для «@», заглушение. Одни и те же DTO служат маршрутам и командам.
 //! Сообщения, черновики и прочтение сообщений идут через обычные `im_*`.
-//! Здесь же лента заявок `requests_feed` для Link (Phase 57).
+//! Здесь же лента `requests_feed` и поиск `requests_search` по данным заявок (Phase 57).
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -179,7 +179,7 @@ pub struct RequestChatSearchResponseDto {
     pub has_more: bool,
 }
 
-/// Место в ленте заявок: последняя строка полученной страницы.
+/// Место в ленте или в поиске заявок: следующая страница начинается сразу за ним.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RequestsFeedCursorDto {
@@ -272,5 +272,56 @@ pub struct RequestsFeedDto {
     pub migrated: bool,
     pub items: Vec<RequestFeedRowDto>,
     /// `None` - дальше заявок нет.
+    pub next_cursor: Option<RequestsFeedCursorDto>,
+}
+
+/// Поиск заявок по данным (Phase 57, D-10, D-13).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RequestsSearchRequestDto {
+    /// От одного знака.
+    pub query: String,
+    #[serde(default)]
+    pub cursor: Option<RequestsFeedCursorDto>,
+    /// От 1 до 20; без значения - 20.
+    #[serde(default)]
+    #[specta(type = Option<i32>)]
+    pub limit: Option<i64>,
+    /// Искать и среди заявок `ad_register`; действует только у Администратора.
+    #[serde(default)]
+    pub include_ad_register: Option<bool>,
+}
+
+/// Поле с совпадением; `subject` - устройство или принтер, `resolution` - итог.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestSearchField {
+    Number,
+    Subject,
+    Description,
+    Inventory,
+    Author,
+    Category,
+    Resolution,
+}
+
+/// Найденная заявка: `match_start`/`match_len` считаются в знаках `snippet`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RequestSearchHitDto {
+    pub row: RequestFeedRowDto,
+    pub field: RequestSearchField,
+    pub snippet: String,
+    #[specta(type = i32)]
+    pub match_start: i64,
+    #[specta(type = i32)]
+    pub match_len: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RequestsSearchDto {
+    pub items: Vec<RequestSearchHitDto>,
+    /// `None` - дальше ничего нет.
     pub next_cursor: Option<RequestsFeedCursorDto>,
 }

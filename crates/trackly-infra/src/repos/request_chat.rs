@@ -710,10 +710,15 @@ pub(super) fn mod_match_sql(number: &str, like: &str) -> String {
 
 /// Запрос как номер заявки -> шаблон по началу номера: «12», «№12», «Заявка №12».
 pub(super) fn number_pattern(query: &str) -> Option<String> {
+    number_digits(query).map(|q| format!("{q}%"))
+}
+
+/// Цифры номера, если весь запрос - номер заявки.
+pub(super) fn number_digits(query: &str) -> Option<String> {
     let q = query.trim().to_lowercase();
     let q = q.strip_prefix("заявка").unwrap_or(&q).trim_start();
     let q = q.strip_prefix(['№', '#']).unwrap_or(q).trim_start();
-    (!q.is_empty() && q.bytes().all(|b| b.is_ascii_digit())).then(|| format!("{q}%"))
+    (!q.is_empty() && q.bytes().all(|b| b.is_ascii_digit())).then(|| q.to_string())
 }
 
 /// Заявка для шапки и полосы состояния в расследовании; удалённая тоже.

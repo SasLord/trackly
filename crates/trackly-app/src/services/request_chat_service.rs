@@ -21,7 +21,9 @@ use trackly_infra::repos::im_ops;
 use trackly_infra::repos::request_chat::{
     self, AttachmentAuditRow, LastEvent, RequestEventRow, RequestViewer,
 };
-use trackly_infra::repos::request_feed::{self, FeedCursor, FeedGroup, FeedLast, FeedRow};
+use trackly_infra::repos::request_feed::{
+    self, FeedCursor, FeedGroup, FeedLast, FeedRow, RequestSearch, SearchField, SearchHit,
+};
 
 use super::im_publish::{ImPublisher, StateScope};
 use super::im_service::{build_snippet, conversation_dto_on, SEARCH_QUERY_MAX_CHARS};
@@ -32,12 +34,17 @@ use crate::dto::request_chat::{
     RequestChatOpenState, RequestChatPeopleDto, RequestChatPersonDto, RequestChatSearchItemDto,
     RequestChatSearchRequestDto, RequestChatSearchResponseDto, RequestChatUnreadDto,
     RequestChatUnreadItemDto, RequestFeedFileDto, RequestFeedLastDto, RequestFeedLastKind,
-    RequestFeedRowDto, RequestsFeedCursorDto, RequestsFeedDto, RequestsFeedRequestDto,
+    RequestFeedRowDto, RequestSearchField, RequestSearchHitDto, RequestsFeedCursorDto,
+    RequestsFeedDto, RequestsFeedRequestDto, RequestsSearchDto, RequestsSearchRequestDto,
 };
 
 /// Наибольшая страница ленты и наибольшее число заявок, запрошенных по номерам.
 const FEED_PAGE_MAX: i64 = 50;
 const FEED_IDS_MAX: usize = 50;
+/// Наибольшая страница поиска заявок по данным.
+const SEARCH_REQUESTS_MAX: i64 = 20;
+/// Совпадение дальше от начала фрагмента в узкой строке списка не видно.
+const SNIPPET_LEAD_CHARS: i64 = 10;
 
 fn internal(e: tokio::task::JoinError) -> AppError {
     AppError::Internal {
@@ -287,6 +294,44 @@ fn feed_row_dto(row: FeedRow) -> RequestFeedRowDto {
     }
 }
 
+/// Фрагмент для строки списка: если до совпадения больше [`SNIPPET_LEAD_CHARS`] знаков,
+/// начинается со слова с совпадением.
+fn row_snippet(text: &str, needle: &str) -> (String, i64, i64) {
+    let (snippet, start, len) = build_snippet(text, needle);
+    if start <= SNIPPET_LEAD_CHARS {
+        return (snippet, start, len);
+    }
+    let chars: Vec<char> = snippet.chars().collect();
+    let Some(space) = chars[..start as usize]
+        .iter()
+        .rposition(|c| c.is_whitespace())
+    else {
+        return (snippet, start, len);
+    };
+    let word = space + 1;
+    let cut = std::iter::once('…').chain(chars[word..].iter().copied());
+    (cut.collect(), start - word as i64 + 1, len)
+}
+
+fn search_hit_dto(hit: SearchHit, needle: &str) -> RequestSearchHitDto {
+    let (snippet, match_start, match_len) = row_snippet(&hit.text, needle);
+    RequestSearchHitDto {
+        row: feed_row_dto(hit.row),
+        field: match hit.field {
+            SearchField::Number => RequestSearchField::Number,
+            SearchField::Subject => RequestSearchField::Subject,
+            SearchField::Description => RequestSearchField::Description,
+            SearchField::Inventory => RequestSearchField::Inventory,
+            SearchField::Author => RequestSearchField::Author,
+            SearchField::Category => RequestSearchField::Category,
+            SearchField::Resolution => RequestSearchField::Resolution,
+        },
+        snippet,
+        match_start,
+        match_len,
+    }
+}
+
 #[derive(Clone)]
 pub struct RequestChatService {
     pub writer: Arc<WriterHandle>,
@@ -500,6 +545,77 @@ impl RequestChatService {
                 migrated: request_chat::migrated_flag_on(&tx)?,
                 items: rows.into_iter().map(feed_row_dto).collect(),
                 next_cursor,
+            })
+        })
+        .await
+        .map_err(internal)?
+    }
+
+    /// Поиск доступных заявок по их данным (Phase 57, D-10, D-13). От переноса переписки не
+    /// зависит. `ad_register` видит только Администратор и только по своей просьбе.
+    pub async fn search_requests(
+        &self,
+        caller: &Identity,
+        req: RequestsSearchRequestDto,
+    ) -> Result<RequestsSearchDto, AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let query = req.query.trim().to_string();
+        let query_len = query.chars().count();
+        if query_len == 0 || query_len > SEARCH_QUERY_MAX_CHARS {
+            let message = if query_len == 0 {
+                "Введите запрос"
+            } else {
+                "Запрос слишком длинный"
+            };
+            return Err(AppError::Validation {
+                field: "query".into(),
+                message: message.into(),
+            });
+        }
+        let limit = req.limit.unwrap_or(SEARCH_REQUESTS_MAX);
+        if !(1..=SEARCH_REQUESTS_MAX).contains(&limit) {
+            return Err(AppError::Validation {
+                field: "limit".into(),
+                message: format!("Размер страницы - от 1 до {SEARCH_REQUESTS_MAX}"),
+            });
+        }
+        let cursor = req.cursor.map(|c| FeedCursor {
+            activity_at_utc: c.activity_at_utc,
+            id: c.id,
+        });
+        let wants_ad = req.include_ad_register.unwrap_or(false);
+        let readers = self.readers.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = readers.acquire();
+            im_ops::require_active_caller_on(&conn, user_id)?;
+            let tx = conn.unchecked_transaction().map_err(map_rusqlite)?;
+            // Роль из БД, а не из сеанса: понижение действует сразу.
+            let role = active_role_on(&tx, user_id)?.ok_or(AppError::Unauthorized)?;
+            let page = request_feed::search_requests_on(
+                &tx,
+                RequestSearch {
+                    user_id,
+                    staff: matches!(role, Role::Admin | Role::Manager),
+                    include_ad: wants_ad && role == Role::Admin,
+                    query: &query,
+                    cursor,
+                    limit,
+                },
+            )?;
+            // Текст запроса в журнал не пишется.
+            tracing::debug!(query_len, found = page.hits.len(), "requests_search");
+            Ok(RequestsSearchDto {
+                items: page
+                    .hits
+                    .into_iter()
+                    .map(|h| search_hit_dto(h, &page.needle))
+                    .collect(),
+                next_cursor: page.next.map(|c| RequestsFeedCursorDto {
+                    activity_at_utc: c.activity_at_utc,
+                    id: c.id,
+                }),
             })
         })
         .await

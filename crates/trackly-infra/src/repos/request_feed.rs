@@ -1,4 +1,5 @@
-//! Лента заявок по активности для Link (Phase 57, D-06..D-09).
+//! Лента заявок по активности для Link (Phase 57, D-06..D-09) и поиск заявок по данным
+//! (D-10, D-13).
 //!
 //! Правила те же, что у чата заявки: видимые события, доступ и непрочитанное берутся из
 //! [`super::request_chat`]. Звать в одной читающей транзакции: страница и поля её строк
@@ -8,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use trackly_core::domain::chat::can_post_status;
-use trackly_core::domain::im::preview_text;
+use trackly_core::domain::im::{fold_name, preview_text};
 use trackly_core::domain::requests::RequestRow;
 use trackly_core::error::AppError;
 use trackly_core::ports::requests::RequestRepository;
@@ -17,9 +18,10 @@ use super::im_ops::{
     attachments_of_messages_on, draft_on, reaction_unread_count_on, ImDraftRow,
     MessageAttachmentRow,
 };
+use super::im_sqlite::escape_like;
 use super::request_chat::{
-    event_filter, last_event_on, migrated_flag_on, muted_request_ids_on, unread_of_on,
-    visibility_sql, LastEvent,
+    event_filter, last_event_on, migrated_flag_on, muted_request_ids_on, number_digits,
+    unread_of_on, visibility_sql, LastEvent,
 };
 use super::{SqliteImRepository, SqliteRequestRepository};
 use crate::error_conversions::map_rusqlite;
@@ -114,7 +116,7 @@ pub fn feed_page_on(
     let sql = format!(
         "{} WHERE ?2 IS NULL OR (activity, id) < (?2, ?3) \
          ORDER BY activity DESC, id DESC LIMIT ?4",
-        activity_sql(staff, migrated, group.sql())
+        activity_sql(staff, false, migrated, group.sql())
     );
     let mut keys = query_keys(
         conn,
@@ -146,6 +148,7 @@ pub fn feed_rows_by_ids_on(
         "{} ORDER BY activity DESC, id DESC",
         activity_sql(
             staff,
+            false,
             migrated,
             " AND r.id IN (SELECT value FROM json_each(?2))"
         )
@@ -154,9 +157,173 @@ pub fn feed_rows_by_ids_on(
     rows_on(conn, user_id, staff, migrated, keys)
 }
 
+/// Поле, в котором нашлось совпадение (D-10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchField {
+    Number,
+    /// Устройство или принтер.
+    Subject,
+    Description,
+    Inventory,
+    Author,
+    Category,
+    /// Комментарий специалиста.
+    Resolution,
+}
+
+/// Поля поиска; при нескольких совпадениях называется первое по порядку.
+const SEARCH_FIELDS: [(SearchField, &str); 7] = [
+    (SearchField::Number, "CAST(r.id AS TEXT)"),
+    (SearchField::Subject, "d.name"),
+    (SearchField::Description, "r.description"),
+    (SearchField::Inventory, "d.inventory_number"),
+    (SearchField::Author, "u.full_name"),
+    (SearchField::Category, "rc.name"),
+    (SearchField::Resolution, "r.resolution_notes"),
+];
+
+const SEARCH_FROM: &str = "FROM requests r \
+     LEFT JOIN users u ON u.id = r.requested_by_user_id \
+     LEFT JOIN devices d ON d.id = r.printer_device_id \
+     LEFT JOIN request_categories rc ON rc.id = r.category_id";
+
+/// Кто и что ищет.
+#[derive(Debug, Clone, Copy)]
+pub struct RequestSearch<'a> {
+    pub user_id: i64,
+    pub staff: bool,
+    /// Искать и среди `ad_register`; решает вызывающий по роли из БД.
+    pub include_ad: bool,
+    pub query: &'a str,
+    pub cursor: Option<FeedCursor>,
+    pub limit: i64,
+}
+
+/// Найденная заявка.
+#[derive(Debug, Clone)]
+pub struct SearchHit {
+    pub row: FeedRow,
+    pub field: SearchField,
+    /// Полный текст поля.
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct SearchPage {
+    pub hits: Vec<SearchHit>,
+    pub next: Option<FeedCursor>,
+    /// Что искалось: у запроса-номера только цифры.
+    pub needle: String,
+}
+
+/// Заявки, в данных которых есть подстрока запроса. Заявка с точно таким номером стоит
+/// первой на первой странице и на следующих не повторяется; остальные идут как в ленте.
+pub fn search_requests_on(conn: &Connection, s: RequestSearch<'_>) -> Result<SearchPage, AppError> {
+    let number = number_digits(s.query);
+    let needle = number.clone().unwrap_or_else(|| s.query.trim().to_string());
+    if needle.is_empty() || s.limit <= 0 {
+        return Ok(SearchPage::default());
+    }
+    let migrated = migrated_flag_on(conn)?;
+    let select = |filter: &str| activity_sql(s.staff, s.include_ad, migrated, filter);
+
+    let mut keys = match (&number, s.cursor) {
+        (Some(n), None) => query_keys(
+            conn,
+            &select(" AND CAST(r.id AS TEXT) = ?2"),
+            params![s.user_id, n],
+        )?,
+        _ => Vec::new(),
+    };
+    let take = s.limit as usize - keys.len();
+
+    let like = format!("%{}%", escape_like(&fold_name(&needle)));
+    let any = SEARCH_FIELDS
+        .map(|(_, sql)| matches_sql(sql, "?2"))
+        .join(" OR ");
+    let sql = format!(
+        "{} WHERE ?4 IS NULL OR (activity, id) < (?4, ?5) \
+         ORDER BY activity DESC, id DESC LIMIT ?6",
+        select(&format!(
+            " AND (?3 IS NULL OR CAST(r.id AS TEXT) <> ?3) \
+              AND r.id IN (SELECT r.id {SEARCH_FROM} WHERE {any})"
+        ))
+    );
+    let mut rest = query_keys(
+        conn,
+        &sql,
+        params![
+            s.user_id,
+            like,
+            number,
+            s.cursor.map(|c| c.activity_at_utc),
+            s.cursor.map(|c| c.id),
+            take as i64 + 1
+        ],
+    )?;
+    let next = (rest.len() > take).then(|| match take {
+        // Страницу занял точный номер: он вне порядка активности, поэтому граница ставится
+        // перед первой непоказанной заявкой.
+        0 => FeedCursor {
+            id: rest[0].id + 1,
+            ..rest[0]
+        },
+        n => rest[n - 1],
+    });
+    rest.truncate(take);
+    keys.append(&mut rest);
+
+    let mut found = found_in_on(conn, &keys, &like)?;
+    let hits = rows_on(conn, s.user_id, s.staff, migrated, keys)?
+        .into_iter()
+        .filter_map(|row| {
+            let (field, text) = found.remove(&row.request.id)?;
+            Some(SearchHit { row, field, text })
+        })
+        .collect();
+    Ok(SearchPage { hits, next, needle })
+}
+
+fn matches_sql(field: &str, like: &str) -> String {
+    format!("tr_fold({field}) LIKE {like} ESCAPE '\\'")
+}
+
+/// Первое поле с совпадением и его текст.
+fn found_in_on(
+    conn: &Connection,
+    keys: &[FeedCursor],
+    like: &str,
+) -> Result<HashMap<i64, (SearchField, String)>, AppError> {
+    let (mut index, mut text) = (String::new(), String::new());
+    for (i, (_, sql)) in SEARCH_FIELDS.iter().enumerate() {
+        let hit = matches_sql(sql, "?2");
+        index += &format!(" WHEN {hit} THEN {i}");
+        text += &format!(" WHEN {hit} THEN {sql}");
+    }
+    let mut stmt = conn
+        .prepare(&format!(
+            "SELECT CASE{index} END, CASE{text} END {SEARCH_FROM} WHERE r.id = ?1"
+        ))
+        .map_err(map_rusqlite)?;
+    let mut out = HashMap::with_capacity(keys.len());
+    for key in keys {
+        let (i, text): (u8, String) = stmt
+            .query_row(params![key.id, like], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(map_rusqlite)?;
+        out.insert(key.id, (SEARCH_FIELDS[usize::from(i)].0, text));
+    }
+    Ok(out)
+}
+
 /// `SELECT id, activity` по доступным пользователю `?1` заявкам; `filter` сужает `r`.
 /// До переноса переписки сообщений нет (D-26 фазы 56), остаются создание и события.
-fn activity_sql(staff: bool, migrated: bool, filter: &str) -> String {
+/// `ad_register` попадает в выборку только с `include_ad`.
+fn activity_sql(staff: bool, include_ad: bool, migrated: bool, filter: &str) -> String {
+    let types = if include_ad {
+        ""
+    } else {
+        " AND r.request_type <> 'ad_register'"
+    };
     let message_at = if migrated {
         format!("COALESCE((SELECT m.created_at_utc {LAST_MESSAGE_SQL}), 0)")
     } else {
@@ -170,7 +337,7 @@ fn activity_sql(staff: bool, migrated: bool, filter: &str) -> String {
                         ORDER BY a.created_at_utc DESC, a.id DESC LIMIT 1), 0)) AS activity \
              FROM requests r \
              LEFT JOIN im_conversations c ON c.request_id = r.id \
-            WHERE r.deleted_at_utc IS NULL AND r.request_type <> 'ad_register'{visibility}{filter})",
+            WHERE r.deleted_at_utc IS NULL{types}{visibility}{filter})",
         events = event_filter(),
         visibility = visibility_sql(staff),
     )
