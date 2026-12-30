@@ -4,12 +4,12 @@ milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
 last_updated: "2026-12-31T00:00:00.000Z"
-last_activity: 2026-12-31 -- выполнен план 57-02 (2 из 36)
+last_activity: 2026-12-31 -- выполнен план 57-08 (3 из 36)
 progress:
   total_phases: 15
   completed_phases: 8
   total_plans: 165
-  completed_plans: 131
+  completed_plans: 132
   percent: 53
 ---
 
@@ -25,10 +25,15 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 57 (вкладка «Заявки» в Link) — EXECUTING
-Plan: 2 of 36
+Plan: 3 of 36
 Status: Executing
-Last activity: 2026-12-31 -- выполнен план 57-02 (автор действия в событиях заявок); фаза 56 закрыта 2026-12-30
+Last activity: 2026-12-31 -- выполнен план 57-08 (иконки Link файлами SVG); фаза 56 закрыта 2026-12-30
 Progress: [█████░░░░░] 53% (веха v1.6: 8 из 15 фаз)
+
+### 57-08 decisions (2026-12-31)
+
+- Готовы 3 плана из 36 (01, 02, 08). Иконки Link лежат в `packages/link-design/icons/*.svg`, `icons.ts` собирает `scripts/gen-lk-icons.mjs`, руками его не править; сверяет гейт `check-lk-icons`.
+- Добавлена `printer`, исправлен `wrench` (Feather Icons, MIT), остальные 57 иконок не изменились. LRQ-01 остаётся Pending.
 
 ### 57-02 decisions (2026-12-31)
 
