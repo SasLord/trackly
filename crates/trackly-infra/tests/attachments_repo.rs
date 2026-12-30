@@ -155,8 +155,9 @@ fn message_attachments_listed_with_deleted_and_unbound_one_by_one() {
         r.insert_on(&c, &n).unwrap()
     };
     let listed = || -> Vec<i64> {
-        let rows = r.list_message_attachments_on(&c, 1).unwrap();
-        rows.iter().map(|x| x.id).collect()
+        let rows = r.list_by_parent_on(&c, "request", 1, true).unwrap();
+        let bound = rows.iter().filter(|x| x.message_id.is_some());
+        bound.map(|x| x.id).collect()
     };
     add(None);
     let (m1, m2) = (add(Some(1)), add(Some(2)));
