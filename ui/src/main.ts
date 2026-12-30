@@ -12,6 +12,7 @@ import { setSoundUrls } from '@trackly/chat/soundPlayer';
 import { SOUND_URLS } from '@trackly/chat/soundAssets';
 import { installChatHost, isBackgroundChatCall } from './features/chat/chatHost';
 import { installAvatarHost } from './features/profile/avatarHost';
+import { installRequestsHost } from './features/requests/requestsHost';
 import { noteServerOff, resetOnForbidden, setModToast } from '@trackly/chatmod/modeStore.svelte';
 
 // Реакции на 401/403 транспорта живут здесь (пакет transport не знает auth и тосты).
@@ -40,6 +41,8 @@ setApiHooks({
 // Хост чата: единственный путь пакета чата к API; после setApiHooks, до mount.
 installChatHost();
 installAvatarHost();
+// Хост заявок: роль, тост и переход для пакета @trackly/requests.
+installRequestsHost();
 
 // Тосты модерации: пакет chatmod не знает kit-тостов Trackly, показ внедряется здесь (до mount).
 setModToast(pushToast);

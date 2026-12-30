@@ -6,7 +6,7 @@ import { setChatHost, type ChatHost } from '@trackly/chat/host';
 import { authStore } from '$lib/stores/auth.svelte';
 import { openRequestTarget } from '../requests/requestTarget';
 
-/** Вызовы чата, которые идут сами (сохранение черновика, прочтение, синхронизация). */
+/** Вызовы чата и заявок, которые идут сами (черновик, прочтение, синхронизация, лента). */
 const BACKGROUND: ReadonlySet<string> = new Set([
   'im_draft_put',
   'im_draft_list',
@@ -25,6 +25,9 @@ const BACKGROUND: ReadonlySet<string> = new Set([
   'request_chat_events_read',
   'request_chat_people',
   'request_chat_unread',
+  // Лента и поиск заявок: отказ показывает сам список.
+  'requests_feed',
+  'requests_search',
 ]);
 
 export function isBackgroundChatCall(name: string): boolean {
