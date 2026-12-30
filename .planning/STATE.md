@@ -20,13 +20,13 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 
 **Core value:** Учёт устройств и картриджей с актами приёма-передачи и историей перемещений должен работать надёжно и быстро в режиме «одной кнопкой» — без обращения к Excel-таблицам, ручного присвоения номеров актов или потери истории при возврате на склад.
-**Current focus:** Phase 56 — чат заявок на модели чата
+**Current focus:** Phase 57 — вкладка «Заявки» в Link
 
 ## Current Position
 
-Phase: 57 (вкладка «Заявки» в Link) — PLANNED
+Phase: 57 (вкладка «Заявки» в Link) — EXECUTING
 Plan: 0 of 36
-Status: Ready to execute
+Status: Executing
 Last activity: 2026-12-31 -- фаза 57 спланирована (36 планов, 31 волна), проверка планов пройдена; фаза 56 закрыта 2026-12-30
 Progress: [█████░░░░░] 53% (веха v1.6: 8 из 15 фаз)
 
