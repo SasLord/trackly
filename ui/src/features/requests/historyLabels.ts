@@ -124,6 +124,8 @@ export function eventText(e: EventTextInput): EventText {
   const name = e.attachment?.name.trim() || null;
   const related = e.relatedRequestId ?? null;
   const fileAfter = name !== null;
+  // Сообщение с файлом стёрли навсегда: имени в записи больше нет (подписи - как в AttachmentHistory).
+  const erased = e.attachment && name === null ? ', имя стёрто' : '';
   switch (e.action.replace(/^custom:/, '')) {
     case 'create':
       return t('Создана');
@@ -163,13 +165,13 @@ export function eventText(e: EventTextInput): EventText {
         ? t('К заявке присоединена другая заявка', { second: note })
         : t('К заявке присоединена', { second: note, requestLabel: `заявка №${related}` });
     case 'attachment_added':
-      return t('Приложен файл', { fileAfter });
+      return t(`Приложен файл${erased}`, { fileAfter });
     case 'attachment_deleted':
-      return t('Удалён файл', { fileAfter });
+      return t(`Удалён файл${erased}`, { fileAfter });
     case 'attachment_restored':
-      return t('Восстановлен файл', { fileAfter });
+      return t(`Восстановлен файл${erased}`, { fileAfter });
     case 'attachment_purged':
-      return t(name ? `Файл «${name}» удалён навсегда` : 'Файл удалён навсегда');
+      return t(name ? `Файл «${name}» удалён навсегда` : `Файл удалён навсегда${erased}`);
     default:
       return t('Изменение заявки');
   }

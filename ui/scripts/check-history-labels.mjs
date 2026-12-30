@@ -11,7 +11,8 @@
 //   [H4] mergedIntoId отдаёт relatedRequestId только для repair_merged_into (и custom:-варианта);
 //   [H5] пустое/пробельное примечание хвоста не даёт, непустое — обрезается;
 //   [H6] завершение ремонта (custom:repair_complete) в «Истории» = «Выполнена» с итогом работ;
-//   [H7] eventText: тексты ленты на модели чата дословно по 56-UI-SPEC §2.3.
+//   [H7] eventText: тексты ленты на модели чата дословно по 56-UI-SPEC §2.3; имя файла стёрто
+//        вместе с сообщением - так и сказано.
 //
 // Usage:
 //   node scripts/check-history-labels.mjs
@@ -141,6 +142,8 @@ function runChecks(m) {
   // H7: [код, поля события, текст, вторая строка, слово заявки, имя файла после текста]
   const place = { placePath: 'Корпус А / Склад' };
   const att = { attachment: { name: 'foto.jpg' } };
+  // Сообщение стёрто навсегда: сервер отдаёт пустое имя (quick 261230-r56).
+  const erased = { attachment: { name: '' } };
   const note = { notes: ' не включается ' };
   for (const [action, more, text, second = null, requestLabel = null, fileAfter = false] of [
     ['create', {}, 'Создана'],
@@ -175,6 +178,10 @@ function runChecks(m) {
     ['attachment_restored', att, 'Восстановлен файл', null, null, true],
     ['attachment_purged', att, 'Файл «foto.jpg» удалён навсегда'],
     ['attachment_added', {}, 'Приложен файл'],
+    ['attachment_added', erased, 'Приложен файл, имя стёрто'],
+    ['attachment_deleted', erased, 'Удалён файл, имя стёрто'],
+    ['attachment_restored', erased, 'Восстановлен файл, имя стёрто'],
+    ['attachment_purged', erased, 'Файл удалён навсегда, имя стёрто'],
     ['repair_something_new', note, 'Изменение заявки'],
     ['something_new', note, 'Изменение заявки'],
   ]) {
@@ -250,6 +257,12 @@ async function main() {
         'лента: неизвестный код без подписи',
         "return t('Изменение заявки');",
         'return t(e.action);',
+        'H7',
+      ],
+      [
+        'лента: о стёртом имени не сказано',
+        "const erased = e.attachment && name === null ? ', имя стёрто' : '';",
+        "const erased = '';",
         'H7',
       ],
       [

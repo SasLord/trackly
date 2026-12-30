@@ -9,9 +9,12 @@
 //! NB: V008 declares `audit_log` as a hard-delete table (no `deleted_at_utc`
 //! / no `version`). Retention is owned by Phase 7 scheduled tasks.
 
+use std::collections::{BTreeSet, HashMap, HashSet};
+
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use trackly_core::error::AppError;
 
+use super::request_chat::migrated_at_on;
 use crate::error_conversions::map_rusqlite;
 
 /// SQLite-backed audit_log repository adapter (zero-sized).
@@ -170,7 +173,7 @@ impl SqliteAuditLogRepository {
     /// `payload_json` убирается `act_id`, добавляется `reverted_act_id`. Чтения по акту
     /// (`select_device_mutations_for_act`, `select_latest_device_mutation`) её больше не видят.
     /// Возвращает число отвязанных строк. Кроме неё `audit_log` правит
-    /// только [`Self::mark_message_file_on`].
+    /// только [`Self::mark_message_file_on`] и [`Self::erase_message_file_names_on`].
     pub fn detach_act_link_in_tx(
         &self,
         tx: &Transaction<'_>,
@@ -243,6 +246,151 @@ impl SqliteAuditLogRepository {
         )
         .map_err(map_rusqlite)
     }
+
+    /// Стереть имена файлов сообщения `mid` из «Истории» всех заявок, где о них есть записи
+    /// (quick 261230-r56, «Удалить навсегда»). Возвращает эти заявки.
+    ///
+    /// Звать, когда строки `attachments` сообщения уже удалены. `file_ids` - их номера.
+    /// Остальное находит журнал: копии и оригиналы файла у объединённых заявок связаны через
+    /// `source_attachment_id`, файлы, стёртые из «Вложений» раньше, - через `message_id`.
+    /// Файл, у которого есть строка `attachments`, жив: его имя не трогается. Совпадение имени
+    /// или содержимого связью не считается. Кто, что и когда сделал, не меняется.
+    pub fn erase_message_file_names_on(
+        &self,
+        conn: &Connection,
+        mid: i64,
+        file_ids: &[i64],
+    ) -> Result<BTreeSet<i64>, AppError> {
+        let legacy: Option<i64> = conn
+            .query_row(
+                "SELECT legacy_chat_id FROM im_messages WHERE id = ?1",
+                [mid],
+                |r| r.get(0),
+            )
+            .map_err(map_rusqlite)?;
+        // До переноса в `message_id` писали номер из `chat_messages`, после - из `im_messages`;
+        // номера пересекаются, различает их только время переноса.
+        let moved_at = migrated_at_on(conn)?.unwrap_or(i64::MIN);
+        let rows: Vec<FileAudit> = {
+            let mut st = conn
+                .prepare_cached(
+                    "SELECT id, entity_id, created_at_utc, \
+                            CAST(json_extract(payload_json, '$.attachment_id') AS INTEGER), \
+                            CAST(json_extract(payload_json, '$.source_attachment_id') AS INTEGER), \
+                            CAST(json_extract(payload_json, '$.message_id') AS INTEGER) \
+                       FROM audit_log \
+                      WHERE entity_type = 'request' AND action LIKE 'custom:attachment_%' \
+                        AND CASE WHEN json_valid(payload_json) \
+                                 THEN json_extract(payload_json, '$.attachment_id') END \
+                            IS NOT NULL",
+                )
+                .map_err(map_rusqlite)?;
+            let rows = st
+                .query_map([], |r| {
+                    let created_at_utc: i64 = r.get(2)?;
+                    let number: Option<i64> = r.get(5)?;
+                    Ok(FileAudit {
+                        id: r.get(0)?,
+                        request_id: r.get(1)?,
+                        file: r.get(3)?,
+                        source: r.get(4)?,
+                        message: number.map(|n| {
+                            if created_at_utc < moved_at {
+                                MessageNo::Legacy(n)
+                            } else {
+                                MessageNo::Current(n)
+                            }
+                        }),
+                    })
+                })
+                .map_err(map_rusqlite)?;
+            rows.collect::<Result<_, _>>().map_err(map_rusqlite)?
+        };
+        let mut links: HashMap<i64, Vec<i64>> = HashMap::new();
+        for r in &rows {
+            if let Some(source) = r.source {
+                links.entry(r.file).or_default().push(source);
+                links.entry(source).or_default().push(r.file);
+            }
+        }
+        // Файл и все его копии по цепочке объединений.
+        let family = |seed: i64| {
+            let mut seen = HashSet::from([seed]);
+            let mut queue = vec![seed];
+            while let Some(id) = queue.pop() {
+                for next in links.get(&id).into_iter().flatten() {
+                    if seen.insert(*next) {
+                        queue.push(*next);
+                    }
+                }
+            }
+            seen
+        };
+        let mut files: HashSet<i64> = file_ids.iter().flat_map(|id| family(*id)).collect();
+        for r in &rows {
+            let ours = match r.message {
+                Some(MessageNo::Current(n)) => n == mid,
+                Some(MessageNo::Legacy(n)) => legacy == Some(n),
+                None => false,
+            };
+            if !ours || files.contains(&r.file) {
+                continue;
+            }
+            // Старое сообщение могло разделиться на несколько новых: файл другой части не наш.
+            let family = family(r.file);
+            let of_other = rows.iter().any(|o| {
+                family.contains(&o.file)
+                    && matches!(o.message, Some(MessageNo::Current(n)) if n != mid)
+            });
+            if of_other || any_in_message_on(conn, &family)? {
+                continue;
+            }
+            files.extend(family);
+        }
+        let mut requests = BTreeSet::new();
+        for r in rows.iter().filter(|r| files.contains(&r.file)) {
+            let changed = conn
+                .execute(
+                    "UPDATE audit_log SET payload_json = json_remove(payload_json, '$.name') \
+                      WHERE id = ?1 AND json_extract(payload_json, '$.name') IS NOT NULL \
+                        AND NOT EXISTS (SELECT 1 FROM attachments WHERE id = ?2)",
+                    params![r.id, r.file],
+                )
+                .map_err(map_rusqlite)?;
+            if changed > 0 {
+                requests.insert(r.request_id);
+            }
+        }
+        Ok(requests)
+    }
+}
+
+/// Номер сообщения в записи о файле: из `chat_messages` или из `im_messages`.
+enum MessageNo {
+    Legacy(i64),
+    Current(i64),
+}
+
+/// Запись «Истории» заявки о файле.
+struct FileAudit {
+    id: i64,
+    request_id: i64,
+    file: i64,
+    source: Option<i64>,
+    message: Option<MessageNo>,
+}
+
+/// Есть ли среди файлов приложенный к сообщению сейчас.
+fn any_in_message_on(conn: &Connection, ids: &HashSet<i64>) -> Result<bool, AppError> {
+    let mut st = conn
+        .prepare_cached("SELECT 1 FROM attachments WHERE id = ?1 AND parent_kind = 'im_message'")
+        .map_err(map_rusqlite)?;
+    for id in ids {
+        if st.exists([id]).map_err(map_rusqlite)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 // ---------------------------------------------------------------------------

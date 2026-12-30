@@ -2185,9 +2185,9 @@ pub struct PurgeOutcome {
     /// Хеши файлов, на которые не осталось ни одной ссылки: вызывающий удаляет blob
     /// ПОСЛЕ коммита (при ошибке файла строки уже стёрты, остаток уберёт чистка сирот).
     pub hashes_to_remove: Vec<String>,
-    /// У сообщения были файлы (в том числе убранные правкой).
+    /// У сообщения были файлы (в том числе убранные правкой) или записи «Истории» о них.
     pub had_files: bool,
-    /// Заявки, у которых стёрта исходная строка файла: их «Вложения» тоже изменились.
+    /// Другие заявки, у которых стёрта исходная строка файла или его имя в «Истории».
     pub sources: Vec<RequestAudience>,
     /// Сигнал членам беседы: исчезновение доходит дельтой по `rev`.
     pub effect: ImEffect,
@@ -2235,6 +2235,8 @@ fn merge_sources_on(
 /// строки вложений (живые и убранные правкой) удаляются безвозвратно; копии пересылки
 /// живут своими строками, поэтому файл подлежит удалению только при нуле ссылок. Вместе с
 /// файлом уходят его исходные строки у заявок, объединённых до переноса ([`merge_sources_on`]).
+/// Имена файлов сообщения стираются из «Истории» заявок, сами записи остаются
+/// (`SqliteAuditLogRepository::erase_message_file_names_on`).
 ///
 /// У перенесённого сообщения заявки текст стирается и в исходной строке `chat_messages`
 /// (Фаза 56, D-31): это единственная запись в старые таблицы после переноса. Если старое
@@ -2317,7 +2319,18 @@ pub fn purge_message_on(
         params![mid],
     )
     .map_err(map_rusqlite)?;
-    let had_files = !files.is_empty();
+    let mut had_files = !files.is_empty();
+    // У бесед без заявки записей «Истории» нет.
+    if let Some(request_id) = repo
+        .conversation_row_on(conn, conv)?
+        .and_then(|c| c.request_id)
+    {
+        let ids: Vec<i64> = files.iter().map(|(id, _)| *id).collect();
+        let mut erased = SqliteAuditLogRepository.erase_message_file_names_on(conn, mid, &ids)?;
+        had_files |= erased.remove(&request_id);
+        source_requests.extend(erased);
+        source_requests.remove(&request_id);
+    }
     let mut hashes: Vec<String> = files.into_iter().map(|(_, hash)| hash).collect();
     hashes.dedup();
     let mut hashes_to_remove = Vec::new();

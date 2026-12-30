@@ -16,6 +16,11 @@
         return action;
     }
   }
+
+  /** То же для записи без имени: его стёрли вместе с сообщением («Удалить навсегда»). */
+  function namelessLabel(action: string): string {
+    return `${attachmentActionLabel(action, '').replace(' «»', '')}, имя стёрто`;
+  }
 </script>
 
 <script lang="ts">
@@ -57,13 +62,15 @@
   {#each events as ev, i (`${ev.attachmentId}-${ev.action}-${ev.createdAtUtc}-${i}`)}
     <li class="history-row">
       <span class="history-text">
-        {formatDateTimeShort(ev.createdAtUtc)} — {prefix(ev.action)}{#if linkable(ev)}<Button
-            variant="link"
-            size="sm"
-            onclick={() => onOpen?.(ev.attachmentId)}>{ev.name}</Button
-          >{:else}<span class="plain-name">{ev.name}</span>{/if}{suffix(ev.action)}{ev.userName
-          ? `; ${ev.userName}`
-          : ''}
+        {formatDateTimeShort(ev.createdAtUtc)} — {#if ev.name === ''}{namelessLabel(
+            ev.action,
+          )}{:else}{prefix(ev.action)}{#if linkable(ev)}<Button
+              variant="link"
+              size="sm"
+              onclick={() => onOpen?.(ev.attachmentId)}>{ev.name}</Button
+            >{:else}<span class="plain-name">{ev.name}</span>{/if}{suffix(
+            ev.action,
+          )}{/if}{ev.userName ? `; ${ev.userName}` : ''}
       </span>
     </li>
   {/each}

@@ -450,12 +450,14 @@ async fn old_file_events_stay_hidden_after_purge() {
     ok(&w, "chatmod_message_purge", &w.admin, at(&w, mid)).await;
     assert_eq!(events_and_unread(&w).await, before, "стёрто сообщение");
 
-    // Кто, что и когда сделал, в записи осталось прежним.
+    // Кто, что и когда сделал, в записи осталось прежним. Имя стёрто только у файла стёртого
+    // сообщения.
     let sql = "SELECT action || '|' || user_id || '|' || created_at_utc || '|' || \
-               json_extract(payload_json, '$.name') FROM audit_log WHERE id = ?1";
-    let kept = format!("custom:attachment_deleted|{}|300|фото.png", w.author.id);
-    for id in [old_rows[0], old_rows[1], old_rows[2]] {
-        assert_eq!(get::<String>(&w, sql, id), kept);
+               COALESCE(json_extract(payload_json, '$.name'), '-') FROM audit_log WHERE id = ?1";
+    let who = format!("custom:attachment_deleted|{}|300|", w.author.id);
+    assert_eq!(get::<String>(&w, sql, old_rows[0]), format!("{who}-"));
+    for id in [old_rows[1], old_rows[2]] {
+        assert_eq!(get::<String>(&w, sql, id), format!("{who}фото.png"));
     }
     w.ctx.shutdown.cancel();
 }
@@ -499,21 +501,24 @@ fn rows_with(w: &World, hash: &str) -> Vec<(i64, String, i64)> {
     rows.collect::<Result<_, _>>().unwrap()
 }
 
-/// BE-WR-01: заявку A до переноса объединили с B, а B - с C. Каждое объединение копировало файл
-/// сообщения новой строкой, прежняя оставалась у поглощённой заявки.
-struct MergedTwice {
+/// BE-WR-01: заявку A до переноса объединили с B, а B - с C. Каждое объединение копировало файлы
+/// сообщения новой строкой, прежняя оставалась у поглощённой заявки. При `twice: false` второго
+/// объединения нет, и сообщение у B.
+struct Merged {
     w: World,
-    requests: [i64; 3],
+    requests: Vec<i64>,
     conv: i64,
     mid: i64,
     /// Исходный файл сообщения.
     file: i64,
+    /// Содержимое второго файла того же сообщения.
+    second: String,
     /// Тот же файл, приложенный к A отдельно.
     own: Option<i64>,
     hash: String,
 }
 
-async fn merged_twice(with_own: bool) -> MergedTwice {
+async fn merged(twice: bool, with_own: bool) -> Merged {
     let w = world().await;
     unmigrate(&w.ctx).await;
     let room = seed_place(&w.ctx, "Кабинет 12").await;
@@ -524,6 +529,8 @@ async fn merged_twice(with_own: bool) -> MergedTwice {
     let c = repair_in_work(&w, Some(d2)).await;
     let old = message(&w.ctx, a, Some(w.author.id), "снимок", 100, None).await;
     let file = legacy_file_of(&w, a, old, 1).await;
+    let second = legacy_file_of(&w, a, old, 2).await;
+    let second = hash_of(&w, second);
     let own = if with_own {
         Some(plain_file(&w, a, 1).await)
     } else {
@@ -531,31 +538,55 @@ async fn merged_twice(with_own: bool) -> MergedTwice {
     };
     let hash = hash_of(&w, file);
     merge_into(&w, a, d1).await;
-    // Объединить можно только заявку без устройства.
-    let sql = "UPDATE requests SET printer_device_id = NULL WHERE id = ?1";
-    exec(&w, sql, vec![b]).await;
-    merge_into(&w, b, d2).await;
+    let mut requests = vec![a, b];
+    if twice {
+        // Объединить можно только заявку без устройства.
+        let sql = "UPDATE requests SET printer_device_id = NULL WHERE id = ?1";
+        exec(&w, sql, vec![b]).await;
+        merge_into(&w, b, d2).await;
+        requests.push(c);
+    }
     migrate(&w).await;
 
     let mid = moved(&w, old)[0];
     let sql = "SELECT conversation_id FROM im_messages WHERE id = ?1";
     let conv: i64 = get(&w, sql, mid);
     let sql = "SELECT request_id FROM im_conversations WHERE id = ?1";
-    assert_eq!(get::<i64>(&w, sql, conv), c, "сообщение у последней заявки");
-    let copies = if with_own { 6 } else { 3 };
-    assert_eq!(rows_with(&w, &hash).len(), copies, "по строке у A, B и C");
-    MergedTwice {
+    let last = requests[requests.len() - 1];
+    assert_eq!(
+        get::<i64>(&w, sql, conv),
+        last,
+        "сообщение у последней заявки"
+    );
+    let copies = requests.len() * if with_own { 2 } else { 1 };
+    assert_eq!(rows_with(&w, &hash).len(), copies, "по строке у заявки");
+    assert_eq!(rows_with(&w, &second).len(), requests.len());
+    Merged {
         w,
-        requests: [a, b, c],
+        requests,
         conv,
         mid,
         file,
+        second,
         own,
         hash,
     }
 }
 
-async fn purge_as_author_and_admin(m: &MergedTwice) {
+/// Заявки, чьи «Вложения» и «История» просят перечитать.
+fn told(rx: &mut tokio::sync::broadcast::Receiver<WsEvent>) -> Vec<i64> {
+    let mut ids: Vec<i64> = collect_events(rx)
+        .into_iter()
+        .filter_map(|e| match e {
+            WsEvent::AttachmentsChanged { parent_id, .. } => Some(parent_id),
+            _ => None,
+        })
+        .collect();
+    ids.sort_unstable();
+    ids
+}
+
+async fn purge_as_author_and_admin(m: &Merged) {
     let (st, r) = delete(&m.w.ctx, &m.w.author.ck, m.conv, m.mid).await;
     assert_eq!(st, StatusCode::OK, "{r}");
     let target = json!({ "conversationId": m.conv, "messageId": m.mid });
@@ -564,7 +595,7 @@ async fn purge_as_author_and_admin(m: &MergedTwice) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn purge_takes_the_file_left_at_requests_merged_before_migration() {
-    let m = merged_twice(false).await;
+    let m = merged(true, false).await;
     assert_eq!(link(&m.w, m.file).await, StatusCode::OK, "файл открыт у A");
     let mut rx = m.w.ctx.ws_broadcast.subscribe();
     drain(&mut rx);
@@ -572,32 +603,31 @@ async fn purge_takes_the_file_left_at_requests_merged_before_migration() {
     purge_as_author_and_admin(&m).await;
 
     assert_eq!(rows_with(&m.w, &m.hash), vec![]);
+    assert_eq!(rows_with(&m.w, &m.second), vec![]);
     assert_eq!(link(&m.w, m.file).await, StatusCode::NOT_FOUND);
     assert!(!blob(&m.w, &m.hash), "файл остался на диске");
     // Открытые «Вложения» всех трёх заявок перечитают список.
-    let mut told: Vec<i64> = collect_events(&mut rx)
-        .into_iter()
-        .filter_map(|e| match e {
-            WsEvent::AttachmentsChanged { parent_id, .. } => Some(parent_id),
-            _ => None,
-        })
-        .collect();
-    told.sort_unstable();
-    assert_eq!(told, m.requests);
+    assert_eq!(told(&mut rx), m.requests);
     m.w.ctx.shutdown.cancel();
 }
 
 /// Тот же файл человек приложил к заявке A отдельно: совпадение содержимого - не связь.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn purge_keeps_the_same_file_attached_separately() {
-    let m = merged_twice(true).await;
+    let m = merged(true, true).await;
     let own = m.own.expect("отдельный файл");
 
     purge_as_author_and_admin(&m).await;
 
     let left = rows_with(&m.w, &m.hash);
     let parents: Vec<(&str, i64)> = left.iter().map(|r| (r.1.as_str(), r.2)).collect();
-    assert_eq!(parents, m.requests.map(|id| ("request", id)));
+    assert_eq!(
+        parents,
+        m.requests
+            .iter()
+            .map(|id| ("request", *id))
+            .collect::<Vec<_>>()
+    );
     assert_eq!(
         left[0].0, own,
         "у A остался отдельный файл, а не файл сообщения"
@@ -608,4 +638,244 @@ async fn purge_keeps_the_same_file_attached_separately() {
     }
     assert!(blob(&m.w, &m.hash), "содержимое отдельного файла стёрто");
     m.w.ctx.shutdown.cancel();
+}
+
+// ---- Имя файла в «Истории» (quick 261230-r56) ----
+
+/// Записи «Истории» заявки о файлах: (действие, имя, кто, когда).
+async fn history(w: &World, request: i64) -> Vec<(String, String, Value, i64)> {
+    let body = json!({ "parentKind": "request", "parentId": request });
+    let r = ok(w, "attachments_history", &w.admin, body).await;
+    let rows = r.as_array().unwrap_or_else(|| panic!("{r}"));
+    let text = |v: &Value| v.as_str().unwrap_or_else(|| panic!("{r}")).to_string();
+    rows.iter()
+        .map(|e| {
+            let at = e["createdAtUtc"].as_i64().unwrap();
+            (
+                text(&e["action"]),
+                text(&e["name"]),
+                e["userName"].clone(),
+                at,
+            )
+        })
+        .collect()
+}
+
+/// То же без имён: кто, что и когда сделал.
+fn nameless(rows: &[(String, String, Value, i64)]) -> Vec<(String, Value, i64)> {
+    let row = |r: &(String, String, Value, i64)| (r.0.clone(), r.2.clone(), r.3);
+    rows.iter().map(row).collect()
+}
+
+async fn rename(w: &World, id: i64, name: &'static str) {
+    let run = w.ctx.writer.execute(move |conn| {
+        let sql = "UPDATE attachments SET original_name = ?2 WHERE id = ?1";
+        conn.execute(sql, params![id, name]).map_err(map_rusqlite)?;
+        let sql = "UPDATE audit_log SET payload_json = json_set(payload_json, '$.name', ?2) \
+                   WHERE json_extract(payload_json, '$.attachment_id') = ?1";
+        conn.execute(sql, params![id, name]).map_err(map_rusqlite)
+    });
+    run.await.expect("имя");
+}
+
+/// «Удалить навсегда» стирает имя файла из всех записей о нём: приложен, удалён, восстановлен, и у
+/// файла, которого во «Вложениях» уже нет. Имена остальных файлов целы, хотя содержимое то же.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn purge_erases_the_file_name_from_the_history() {
+    let w = world().await;
+    // Номера старых и новых сообщений пересекаются, и записи старого чата хранят старый номер.
+    let foreign = message(&w.ctx, 9_999, None, "чужая строка", 90, None).await;
+    let old = legacy(&w, "первое", 100).await;
+    let near = legacy(&w, "второе", 200).await;
+    let file = legacy_file(&w, old, 1).await;
+    let gone = legacy_file(&w, old, 2).await;
+    let twin = legacy_file(&w, near, 1).await;
+    rename(&w, file, "секрет-а.png").await;
+    rename(&w, gone, "секрет-б.png").await;
+    rename(&w, twin, "сосед.png").await;
+    let who = Some(w.author.id);
+    let added = "custom:attachment_added";
+    // Файл этого сообщения стёрли из «Вложений» до обновления: связь только через номер сообщения.
+    let mine = json!({ "attachment_id": 7_001, "name": "секрет-в.png", "message_id": old });
+    audit(&w.ctx, w.request, added, who, Some(&mine.to_string()), 100).await;
+    let deleted = json!({ "attachment_id": 7_001, "name": "секрет-в.png" });
+    let action = "custom:attachment_deleted";
+    audit(
+        &w.ctx,
+        w.request,
+        action,
+        who,
+        Some(&deleted.to_string()),
+        110,
+    )
+    .await;
+    // Такая же запись о файле чужого старого сообщения с номером, равным номеру нового.
+    let other = json!({ "attachment_id": 7_002, "name": "чужой.png", "message_id": foreign });
+    audit(&w.ctx, w.request, added, who, Some(&other.to_string()), 90).await;
+    migrate(&w).await;
+    let mid = moved(&w, old)[0];
+    assert_eq!(mid, foreign, "номера обязаны пересекаться");
+
+    ok(&w, "attachments_delete", &w.admin, json!({ "id": file })).await;
+    ok(&w, "attachments_restore", &w.admin, json!({ "id": file })).await;
+    ok(&w, "attachments_delete", &w.admin, json!({ "id": gone })).await;
+    ok(&w, "attachments_purge", &w.admin, json!({ "id": gone })).await;
+    let before = history(&w, w.request).await;
+    let secret = |rows: &[(String, String, Value, i64)]| {
+        rows.iter().filter(|r| r.1.starts_with("секрет")).count()
+    };
+    assert_eq!(secret(&before), 8, "{before:?}");
+    delete_by_author(&w, mid).await;
+    let still = history(&w, w.request).await;
+    assert_eq!(secret(&still), 8, "обычное «Удалить» имён не трогает");
+
+    ok(&w, "chatmod_message_purge", &w.admin, at(&w, mid)).await;
+
+    assert_eq!(places(&w, "секрет-"), Vec::<String>::new());
+    let after = history(&w, w.request).await;
+    assert_eq!(nameless(&after), nameless(&before), "строки «Истории»");
+    let left: Vec<&str> = after
+        .iter()
+        .map(|r| r.1.as_str())
+        .filter(|n| !n.is_empty())
+        .collect();
+    assert_eq!(left, ["чужой.png", "сосед.png"]);
+    w.ctx.shutdown.cancel();
+}
+
+/// Объединённые до переноса заявки: имя уходит из «Истории» каждой, но не у такого же файла,
+/// приложенного отдельно.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn purge_erases_the_name_at_every_merged_request() {
+    let m = merged(true, true).await;
+    let own = m.own.expect("отдельный файл");
+    let copies: Vec<i64> = rows_with(&m.w, &m.hash).iter().map(|r| r.0).collect();
+    for id in copies {
+        rename(&m.w, id, "секрет-а.png").await;
+    }
+    rename(&m.w, own, "отдельный.png").await;
+    let mut before = Vec::new();
+    for r in &m.requests {
+        before.push(nameless(&history(&m.w, *r).await));
+    }
+
+    purge_as_author_and_admin(&m).await;
+
+    let mut names = Vec::new();
+    for (r, was) in m.requests.iter().zip(&before) {
+        let rows = history(&m.w, *r).await;
+        assert_eq!(&nameless(&rows), was, "заявка {r}");
+        names.push(rows.into_iter().map(|r| r.1).collect::<Vec<_>>());
+    }
+    // Два файла сообщения без имён; отдельный файл и его копии имя сохранили.
+    let kept = |v: &[String]| {
+        v.iter()
+            .filter(|n| !n.is_empty())
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(kept(&names[0]), ["отдельный.png"]);
+    assert_eq!(kept(&names[1]), ["секрет-а.png"]);
+    assert_eq!(kept(&names[2]), ["секрет-а.png"]);
+    assert!(names.iter().all(|v| v.len() == 3), "{names:?}");
+    m.w.ctx.shutdown.cancel();
+}
+
+/// Объединение после переноса пишет в целевую заявку запись с `merged_from_request_id`: имя уходит
+/// и из неё, и из записи присоединённой.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn purge_erases_the_name_after_a_merge_in_the_new_model() {
+    let w = world().await;
+    unmigrate(&w.ctx).await;
+    let room = seed_place(&w.ctx, "Кабинет 12").await;
+    let dev = seed_device(&w.ctx, 1, "ПК-1", "INV-1", Some(room), None).await;
+    let a = repair_in_work(&w, None).await;
+    let b = repair_in_work(&w, Some(dev)).await;
+    let old = message(&w.ctx, a, Some(w.author.id), "снимок", 100, None).await;
+    let file = legacy_file_of(&w, a, old, 1).await;
+    rename(&w, file, "секрет-а.png").await;
+    migrate(&w).await;
+    merge_into(&w, a, dev).await;
+    for r in [a, b] {
+        assert!(history(&w, r).await.iter().any(|e| e.1 == "секрет-а.png"));
+    }
+    let mid = moved(&w, old)[0];
+    let conv: i64 = get(
+        &w,
+        "SELECT conversation_id FROM im_messages WHERE id = ?1",
+        mid,
+    );
+    let (st, r) = delete(&w.ctx, &w.author.ck, conv, mid).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+    let mut rx = w.ctx.ws_broadcast.subscribe();
+    drain(&mut rx);
+    let target = json!({ "conversationId": conv, "messageId": mid });
+    ok(&w, "chatmod_message_purge", &w.admin, target).await;
+
+    assert_eq!(places(&w, "секрет-"), Vec::<String>::new());
+    for r in [a, b] {
+        assert!(history(&w, r).await.iter().any(|e| e.1.is_empty()), "{r}");
+    }
+    // «Историю» с именем могли держать открытой у обеих заявок.
+    assert_eq!(told(&mut rx), [a, b]);
+    w.ctx.shutdown.cancel();
+}
+
+/// Старое сообщение разделилось на два: стирание одной части не трогает имена файлов другой, даже
+/// если такой файл уже стёрт из «Вложений», а старая запись помнит только номер целого сообщения.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn purge_of_one_part_keeps_the_names_of_the_other() {
+    let w = world().await;
+    let old = legacy(&w, "много файлов", 100).await;
+    let mut files = Vec::new();
+    for n in 1..=12 {
+        files.push(legacy_file(&w, old, n).await);
+    }
+    for (id, name) in [(files[0], "первая.png"), (files[11], "вторая.png")] {
+        rename(&w, id, name).await;
+        let row = json!({ "attachment_id": id, "name": name, "message_id": old }).to_string();
+        let who = Some(w.author.id);
+        audit(
+            &w.ctx,
+            w.request,
+            "custom:attachment_added",
+            who,
+            Some(&row),
+            100,
+        )
+        .await;
+    }
+    migrate(&w).await;
+    let parts = moved(&w, old);
+    assert_eq!(parts.len(), 2);
+    let parent = "SELECT parent_id FROM attachments WHERE id = ?1";
+    assert_eq!(get::<i64>(&w, parent, files[11]), parts[1]);
+    ok(
+        &w,
+        "attachments_delete",
+        &w.admin,
+        json!({ "id": files[11] }),
+    )
+    .await;
+    ok(
+        &w,
+        "attachments_purge",
+        &w.admin,
+        json!({ "id": files[11] }),
+    )
+    .await;
+
+    delete_by_author(&w, parts[0]).await;
+    ok(&w, "chatmod_message_purge", &w.admin, at(&w, parts[0])).await;
+
+    assert_eq!(places(&w, "первая.png"), Vec::<String>::new());
+    let named = |rows: Vec<(String, String, Value, i64)>| {
+        rows.iter().filter(|r| r.1 == "вторая.png").count()
+    };
+    assert_eq!(
+        named(history(&w, w.request).await),
+        4,
+        "две «приложен», удалён, стёрт"
+    );
+    w.ctx.shutdown.cancel();
 }

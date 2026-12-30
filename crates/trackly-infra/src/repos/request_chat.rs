@@ -68,6 +68,17 @@ pub fn migrated_flag_on(conn: &Connection) -> Result<bool, AppError> {
         == Some("1"))
 }
 
+/// Когда перенесена переписка заявок; `None` - ещё нет.
+pub(super) fn migrated_at_on(conn: &Connection) -> Result<Option<i64>, AppError> {
+    conn.query_row(
+        "SELECT updated_at_utc FROM app_settings WHERE key = ?1 AND value = '1'",
+        [MIGRATED_KEY],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(map_rusqlite)
+}
+
 pub fn set_migrated_flag_on(conn: &Connection, now: i64) -> Result<(), AppError> {
     SqliteRepairRepository.upsert_setting(conn, MIGRATED_KEY, "1", now)
 }
