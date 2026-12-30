@@ -4,12 +4,12 @@ milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
 last_updated: "2026-12-31T00:00:00.000Z"
-last_activity: 2026-12-31 -- выполнен план 57-09 (5 из 36)
+last_activity: 2026-12-31 -- выполнен план 57-04 (6 из 36)
 progress:
   total_phases: 15
   completed_phases: 8
   total_plans: 165
-  completed_plans: 134
+  completed_plans: 135
   percent: 53
 ---
 
@@ -25,10 +25,15 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 57 (вкладка «Заявки» в Link) — EXECUTING
-Plan: 5 of 36
+Plan: 6 of 36
 Status: Executing
-Last activity: 2026-12-31 -- выполнен план 57-09 (компоненты ДС Link для заявок); фаза 56 закрыта 2026-12-30
+Last activity: 2026-12-31 -- выполнен план 57-04 (маршрут и команда ленты заявок); фаза 56 закрыта 2026-12-30
 Progress: [█████░░░░░] 53% (веха v1.6: 8 из 15 фаз)
+
+### 57-04 decisions (2026-12-31)
+
+- Готовы 6 планов из 36 (01, 02, 03, 04, 08, 09). Лента `requests_feed` работает по HTTP и командой Tauri; роль в ответе из БД, `ad_register` нет ни у кого, до переноса переписки заявки отдаются с `migrated: false`.
+- По HTTP сеанс сам освежает роль из БД: устаревшую роль проверять вызовом сервиса. Прокси Link маршрут ещё не пропускает (план 07). LRQ-01 и LRQ-06 остаются Pending.
 
 ### 57-09 decisions (2026-12-31)
 
