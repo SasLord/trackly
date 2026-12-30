@@ -4,8 +4,10 @@
 //! не используется. Модуль ничего не пишет в журнал: тела, пути и имена файлов не логируются.
 //!
 //! Прокси — только транспорт: права (администратор, режим расследования) решает сервер.
-//! Модерация и аватарки открыты точными списками [`CHATMOD_ALLOWED`] (D-25) и
-//! [`AVATAR_ALLOWED`], а не префиксом.
+//! Модерация, аватарки и заявки открыты точными списками [`CHATMOD_ALLOWED`] (D-25),
+//! [`AVATAR_ALLOWED`] и [`REQUESTS_ALLOWED`], а не префиксом. Маршруты заявок, которых в
+//! Link нет, перечислены в [`REQUESTS_CLOSED`]: новый маршрут сервера красит тест, пока о
+//! нём не решат.
 
 use std::time::Duration;
 
@@ -17,12 +19,12 @@ use crate::http_client::{HttpError, LinkHttp, RawApiError};
 /// Лимит времени загрузки файла (обычный запрос — 10 с): видео до 500 МБ по Wi-Fi.
 pub const UPLOAD_TIMEOUT: Duration = Duration::from_secs(900);
 
-/// Админские маршруты вложений, закрытые для Link.
+/// Админские маршруты вложений, закрытые для Link. `attachments_purge` («Удалить навсегда»)
+/// открыт: стирать вложение разрешает сервер, и только Администратору.
 pub const ADMIN_ATTACHMENTS: &[&str] = &[
     "attachments_set_limit",
     "attachments_set_video_limit",
     "attachments_report",
-    "attachments_purge",
 ];
 
 /// Маршруты модерации чата, открытые для Link (D-25). Список заявок сюда не входит:
@@ -59,6 +61,54 @@ pub const AVATAR_ALLOWED: &[&str] = &[
     "avatar_notice_take",
 ];
 
+/// Маршруты заявок, открытые для Link: подача, просмотр, поиск, переписка и отмена.
+pub const REQUESTS_ALLOWED: &[&str] = &[
+    "requests_feed",
+    "requests_search",
+    "requests_get",
+    "requests_get_history",
+    "requests_create",
+    "requests_cancel",
+    "requests_list_categories",
+    "request_printer_options",
+    "repairs_device_options",
+    "repairs_get_state",
+    "repairs_create",
+    "repairs_cancel_by_author",
+    "request_chat_open",
+    "request_chat_events",
+    "request_chat_events_read",
+    "request_chat_unread",
+    "request_chat_search",
+    "request_chat_people",
+    "request_chat_mute",
+];
+
+/// Маршруты заявок, намеренно закрытые для Link до Фазы 58: обработка заявки, акты и
+/// `ad_register` (D-26). `requests_list` закрыт, потому что отдаёт Администратору `ad_register`.
+pub const REQUESTS_CLOSED: &[&str] = &[
+    "requests_list",
+    "requests_counts",
+    "requests_transition",
+    "requests_delete",
+    "requests_approve_ad_register",
+    "repairs_last_places",
+    "repairs_open_for_devices",
+    "repairs_accept",
+    "repairs_move_to_storage",
+    "repairs_send",
+    "repairs_receive",
+    "repairs_complete",
+    "repairs_cancel_repair",
+    "repairs_reject",
+    "repairs_assign_device",
+    "repairs_merge_into_open",
+    "repairs_device_history",
+    "repairs_link_scans",
+    "repairs_render_act",
+    "repairs_render_device_report",
+];
+
 const AVATAR_UPLOAD_PATH: &str = "/api/v1/avatar_upload";
 const AVATAR_HEIC_PATH: &str = "/api/v1/avatar_heic_convert";
 
@@ -71,7 +121,7 @@ const AVATAR_PARAMS: [&str; 7] = [
     "user_id", "cx", "cy", "size", "rotation", "view_w", "view_h",
 ];
 
-/// Допустимо ли имя маршрута: `^[a-z0-9_]+$` и разрешённый префикс.
+/// Допустимо ли имя маршрута: `^[a-z0-9_]+$` и разрешённый префикс или точное имя.
 pub fn api_name_allowed(name: &str) -> bool {
     if name.is_empty()
         || !name
@@ -95,7 +145,7 @@ pub fn api_name_allowed(name: &str) -> bool {
     if name.starts_with("attachments_") {
         return !ADMIN_ATTACHMENTS.contains(&name);
     }
-    false
+    REQUESTS_ALLOWED.contains(&name)
 }
 
 /// Ошибка для webview: форма `{code, message, details}`, понятная `parseAppError`.
@@ -269,7 +319,8 @@ mod tests {
         body.split('"').skip(1).step_by(2).collect()
     }
 
-    /// Серверные маршруты, закрытые для Link намеренно: заявок в Link нет (DSN-15).
+    /// Серверные маршруты, закрытые для Link намеренно: расследование заявок только в
+    /// Trackly (DSN-15).
     const TRACKLY_ONLY: [&str; 1] = ["chatmod_requests_list"];
 
     /// Набор прокси совпадает с серверным поимённо (множествами, не числом), кроме
@@ -320,22 +371,68 @@ mod tests {
         assert!(api_name_allowed("im_sync"), "контроль: im_ проходит");
     }
 
-    const SERVER_REQUEST_CHAT: &str = include_str!("../../trackly-app/src/http/request_chat.rs");
+    /// Файлы сервера с маршрутами заявок.
+    const SERVER_REQUESTS: [&str; 3] = [
+        include_str!("../../trackly-app/src/http/requests.rs"),
+        include_str!("../../trackly-app/src/http/repairs.rs"),
+        include_str!("../../trackly-app/src/http/request_chat.rs"),
+    ];
 
-    /// Чат заявок до Фазы 57 из Link недоступен: ни один серверный маршрут не проходит.
-    #[test]
-    fn api_name_rejects_every_request_chat_route() {
-        let server: Vec<&str> = SERVER_REQUEST_CHAT
-            .split("\"/api/v1/")
+    /// Имена маршрутов файла без его тестов. Режем по пути, а не по `.route(`: часть
+    /// вызовов записана в несколько строк.
+    fn request_routes(src: &'static str) -> Vec<&'static str> {
+        let code = src.split("#[cfg(test)]").next().unwrap_or(src);
+        code.split("\"/api/v1/")
             .skip(1)
             .filter_map(|s| s.split('"').next())
-            .collect();
-        assert_eq!(server.len(), 7, "{server:?}");
-        assert!(server.contains(&"request_chat_open"));
-        for n in server
-            .into_iter()
-            .chain(["request_chat_", "request_chat_x"])
-        {
+            .collect()
+    }
+
+    /// Каждый маршрут заявок на сервере либо открыт, либо закрыт осознанно.
+    #[test]
+    fn requests_lists_match_server_routes() {
+        let mut server: Vec<&str> = Vec::new();
+        for src in SERVER_REQUESTS {
+            let routes = request_routes(src);
+            assert!(!routes.is_empty(), "разбор серверного файла вернул пусто");
+            server.extend(routes);
+        }
+        let server_set: BTreeSet<&str> = server.iter().copied().collect();
+        assert_eq!(server_set.len(), server.len(), "дубли на сервере");
+        let open: BTreeSet<&str> = REQUESTS_ALLOWED.iter().copied().collect();
+        let closed: BTreeSet<&str> = REQUESTS_CLOSED.iter().copied().collect();
+        assert_eq!(open.len(), REQUESTS_ALLOWED.len(), "дубли в открытых");
+        assert_eq!(closed.len(), REQUESTS_CLOSED.len(), "дубли в закрытых");
+        assert!(open.is_disjoint(&closed), "маршрут и открыт, и закрыт");
+        let ours: BTreeSet<&str> = open.union(&closed).copied().collect();
+        assert_eq!(ours, server_set);
+    }
+
+    /// Пропуск по точному имени: ни закрытые, ни похожие имена не проходят.
+    #[test]
+    fn api_name_follows_requests_lists_exactly() {
+        for n in REQUESTS_ALLOWED {
+            assert!(api_name_allowed(n), "{n} должен проходить прокси");
+            for bad in [
+                format!("{n}_x"),
+                format!("{n} "),
+                format!("{n}/../requests_delete"),
+                n.to_uppercase(),
+            ] {
+                assert!(!api_name_allowed(&bad), "{bad:?} не должен проходить");
+            }
+        }
+        for n in REQUESTS_CLOSED.iter().copied().chain([
+            "chatmod_requests_list",
+            "request_ad_restore",
+            "requests_feed_x",
+            "Requests_feed",
+            "requests_feed/../requests_delete",
+            "request_",
+            "requests_",
+            "repairs_",
+            "request_chat_",
+        ]) {
             assert!(!api_name_allowed(n), "{n} не должен проходить прокси");
         }
     }

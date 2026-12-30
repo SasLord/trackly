@@ -24,13 +24,15 @@ fn allowlist_table() {
         "attachments_list",
         "attachments_upload",
         "attachments_get_limit",
+        "attachments_purge",
+        "requests_feed",
         "avatar_snapshot",
         "avatar_notice_take",
     ] {
         assert!(api_name_allowed(ok), "{ok}");
     }
     for bad in [
-        "attachments_purge",
+        "requests_transition",
         "attachments_set_limit",
         "attachments_set_video_limit",
         "attachments_report",
@@ -81,10 +83,12 @@ async fn ok_returns_body_as_is() {
 async fn forbidden_name_never_reaches_network() {
     let h: Handler = Arc::new(|_| json(200, "{}"));
     let (srv, http) = setup(h).await;
-    let e = proxy_call(&http, "attachments_purge", serde_json::json!({}))
-        .await
-        .unwrap_err();
-    assert_eq!(e.code, "FORBIDDEN");
+    for name in ["attachments_set_limit", "requests_transition"] {
+        let e = proxy_call(&http, name, serde_json::json!({}))
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, "FORBIDDEN", "{name}");
+    }
     assert_eq!(srv.requests(), 0);
 }
 
