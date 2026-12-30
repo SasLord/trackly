@@ -2,7 +2,7 @@
 // и событиям доступа. Без рун и без рантайм-импортов: исполняется гейтом
 // check-request-access.mjs. Права решает сервер, здесь только отображение.
 import type { WsEvent } from '@trackly/transport/ws';
-import type { RequestsRole } from '@trackly/requests/types';
+import type { RequestsRole } from './types';
 
 /** 'load' — открытие карточки, 'transition' — после действия, 'ws' — по событию. */
 export type SelectedLoadMode = 'load' | 'transition' | 'ws';

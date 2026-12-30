@@ -307,6 +307,26 @@
     {
       "from": "ui/src/features/requests/chat/tabStore.svelte.ts",
       "to": "packages/requests/src/chat/tabStore.svelte.ts"
+    },
+    {
+      "from": "ui/src/features/requests/api.ts",
+      "to": "packages/requests/src/api.ts"
+    },
+    {
+      "from": "ui/src/features/requests/requestsAccess.ts",
+      "to": "packages/requests/src/requestsAccess.ts"
+    },
+    {
+      "from": "ui/src/features/requests/chat/stateBar.ts",
+      "to": "packages/requests/src/chat/stateBar.ts"
+    },
+    {
+      "from": "ui/src/features/requests/chat/threadEvent.ts",
+      "to": "packages/requests/src/chat/threadEvent.ts"
+    },
+    {
+      "from": "ui/src/features/requests/chat/requestChatApi.ts",
+      "to": "packages/requests/src/chat/requestChatApi.ts"
     }
   ]
 }

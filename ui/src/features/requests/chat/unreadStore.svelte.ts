@@ -7,7 +7,7 @@
 import { onWsEvent, onWsResync } from '@trackly/transport/ws';
 import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
 import { pushToast } from '@trackly/kit/stores/toast.svelte';
-import { requestChat } from './requestChatApi';
+import { requestChat } from '@trackly/requests/chat/requestChatApi';
 
 export const unreadStore = $state({
   byRequest: {} as Record<number, number>,

@@ -2,13 +2,8 @@
 // аргументом, сторов здесь нет. Тон и иконка - из eventView, своей таблицы не заводить.
 import { happenedAt, sinceWhen } from '@trackly/chat/policies/dates';
 import type { StateBarModel } from '@trackly/chat/policies/threadModels';
-import type {
-  RepairStateDto,
-  RepairVisitDto,
-  RequestChatEventDto,
-  RequestDto,
-} from '@trackly/requests/types';
-import { eventCode, eventView } from '@trackly/requests/chat/eventPresentation';
+import type { RepairStateDto, RepairVisitDto, RequestChatEventDto, RequestDto } from '../types';
+import { eventCode, eventView } from './eventPresentation';
 import { eventKey } from './threadEvent';
 
 export interface StateBarInput {

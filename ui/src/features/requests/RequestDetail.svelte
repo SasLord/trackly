@@ -31,7 +31,7 @@
   import { pushToast } from '@trackly/kit/stores/toast.svelte';
   import { formatDateTimeShort } from '@trackly/kit/utils/date';
   import { apiCall } from '@trackly/transport/client';
-  import { requests, repairs } from './api';
+  import { requests, repairs } from '@trackly/requests/api';
   import RepairDeviceStatus from './RepairDeviceStatus.svelte';
   import { openRepairRequest } from './repairLocks';
   import RepairMoveModal from './RepairMoveModal.svelte';

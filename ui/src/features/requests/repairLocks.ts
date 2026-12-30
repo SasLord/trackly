@@ -6,7 +6,7 @@ import { push } from 'svelte-spa-router';
 import { authStore } from '$lib/stores/auth.svelte';
 import { groups } from '$lib/api/groups';
 import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
-import { repairs } from './api';
+import { repairs } from '@trackly/requests/api';
 
 /** Ремонтные команды доступны менеджеру и администратору (TransitionRequests). */
 export function canUseRepairs(): boolean {

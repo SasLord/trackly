@@ -26,7 +26,7 @@
   import { requestOpenConversation } from '../../chat/chatNotify.svelte';
   import { openRequestTarget } from '../requestTarget';
   import RequestChatNotice from './RequestChatNotice.svelte';
-  import { requestChat } from './requestChatApi';
+  import { requestChat } from '@trackly/requests/chat/requestChatApi';
   import {
     closeRequestThread,
     eventsReader,
@@ -35,8 +35,8 @@
     resumeReopen,
     retryRequestThread,
   } from './requestThreadStore.svelte';
-  import { buildStateBar, type StateBarInput } from './stateBar';
-  import { toThreadEvents } from './threadEvent';
+  import { buildStateBar, type StateBarInput } from '@trackly/requests/chat/stateBar';
+  import { toThreadEvents } from '@trackly/requests/chat/threadEvent';
 
   let {
     request,

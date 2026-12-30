@@ -12,7 +12,7 @@
   import { pushToast } from '@trackly/kit/stores/toast.svelte';
   import PdfPreviewModal from '../acts/PdfPreviewModal.svelte';
   import AttachmentsBlock from '@trackly/attachments/AttachmentsBlock.svelte';
-  import { repairs } from './api';
+  import { repairs } from '@trackly/requests/api';
   import { requestStatusLabel, requestStatusVariant } from '@trackly/requests/labels';
   import type { RepairDeviceHistoryDto } from '../../bindings';
 

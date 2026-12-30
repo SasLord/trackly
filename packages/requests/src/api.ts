@@ -29,12 +29,18 @@ import type {
   RequestCountsDto,
   RequestCreateDto,
   RequestDto,
+  RequestFeedRowDto,
   RequestFilter,
   RequestHistoryEntryDto,
   RequestListResponse,
   RequestPrinterOptionDto,
   RequestTransitionPayload,
-} from '@trackly/requests/types';
+  RequestsFeedCursorDto,
+  RequestsFeedDto,
+  RequestsRole,
+  RequestsSearchDto,
+} from './types';
+import { expectShape, isDraft, isEvent, isNum, isObj, listOf } from './shape';
 
 export const requests = {
   list: (filter: RequestFilter, pagination: Pagination) =>
@@ -125,3 +131,84 @@ export const repairs = {
   renderDeviceReport: (deviceId: number) =>
     apiCall<string>('repairs_render_device_report', { deviceId }),
 };
+
+/** Лента заявок; роль - из БД, решает только видимость. */
+export type RequestsFeedPage = Omit<RequestsFeedDto, 'role'> & { role: RequestsRole };
+
+export interface RequestsFeedParams {
+  group: 'active' | 'closed' | 'all';
+  cursor?: RequestsFeedCursorDto | null;
+  /** От 1 до 50. */
+  limit?: number;
+  /** Не больше 50; с ними группа, курсор и `limit` не действуют. */
+  requestIds?: number[];
+}
+
+export interface RequestsSearchParams {
+  query: string;
+  cursor?: RequestsFeedCursorDto | null;
+  /** От 1 до 20. */
+  limit?: number;
+  /** Действует только у Администратора. */
+  includeAdRegister?: boolean;
+}
+
+const isStr = (v: unknown): v is string => typeof v === 'string';
+const isBool = (v: unknown): v is boolean => typeof v === 'boolean';
+
+const isCursor = (v: unknown): boolean =>
+  v === null || (isObj(v) && isNum(v.activityAtUtc) && isNum(v.id));
+
+const isLast = (v: unknown): boolean =>
+  v === null ||
+  (isObj(v) &&
+    isNum(v.atUtc) &&
+    isStr(v.bodyText) &&
+    isBool(v.deleted) &&
+    listOf(v.files, (f) => isStr(f.name) && isStr(f.mime)) &&
+    (v.kind === 'event' ? isEvent(v.event) : v.kind === 'message'));
+
+const isRow = (v: unknown): v is RequestFeedRowDto =>
+  isObj(v) &&
+  isObj(v.request) &&
+  isNum(v.request.id) &&
+  isStr(v.request.requestType) &&
+  isStr(v.request.status) &&
+  isNum(v.activityAtUtc) &&
+  isLast(v.last) &&
+  isNum(v.unread) &&
+  isNum(v.mentions) &&
+  isNum(v.reactions) &&
+  isBool(v.muted) &&
+  isBool(v.involved) &&
+  (v.draft === null || isDraft(v.draft));
+
+const isFeed = (v: unknown): v is RequestsFeedPage =>
+  isObj(v) &&
+  (v.role === 'admin' || v.role === 'manager' || v.role === 'employee') &&
+  isBool(v.migrated) &&
+  listOf(v.items, isRow) &&
+  isCursor(v.nextCursor);
+
+const isSearch = (v: unknown): v is RequestsSearchDto =>
+  isObj(v) &&
+  listOf(
+    v.items,
+    (h) =>
+      isRow(h.row) &&
+      isStr(h.field) &&
+      isStr(h.snippet) &&
+      isNum(h.matchStart) &&
+      isNum(h.matchLen),
+  ) &&
+  isCursor(v.nextCursor);
+
+export const requestsFeed = async (params: RequestsFeedParams): Promise<RequestsFeedPage> =>
+  expectShape('requests_feed', await apiCall<unknown>('requests_feed', { ...params }), isFeed);
+
+export const requestsSearch = async (params: RequestsSearchParams): Promise<RequestsSearchDto> =>
+  expectShape(
+    'requests_search',
+    await apiCall<unknown>('requests_search', { ...params }),
+    isSearch,
+  );

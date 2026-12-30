@@ -9,7 +9,9 @@ import type {
   RequestChatOpenDto,
   RequestChatPeopleDto,
   RequestChatUnreadDto,
-} from '@trackly/requests/types';
+  RequestChatUnreadItemDto,
+} from '../types';
+import { expectShape, isDraft, isEvent, isNum, isObj, listOf } from '../shape';
 
 /** Ответ request_chat_open с типами пакета чата. */
 export type RequestChatOpened = Omit<RequestChatOpenDto, 'conversation' | 'draft'> & {
@@ -17,21 +19,10 @@ export type RequestChatOpened = Omit<RequestChatOpenDto, 'conversation' | 'draft
   draft: ImDraft | null;
 };
 
-type Obj = Record<string, unknown>;
-
-const isObj = (v: unknown): v is Obj => v !== null && typeof v === 'object';
-const listOf = (v: unknown, ok: (x: Obj) => boolean): boolean =>
-  Array.isArray(v) && v.every((x) => isObj(x) && ok(x));
-const isNum = (v: unknown): v is number => typeof v === 'number';
-
-const isEvents = (v: unknown): v is RequestChatEventDto[] =>
-  listOf(v, (e) => typeof e.action === 'string' && isNum(e.atUtc));
+const isEvents = (v: unknown): v is RequestChatEventDto[] => Array.isArray(v) && v.every(isEvent);
 
 const isConversation = (v: unknown): v is ImConversation =>
   isObj(v) && isNum(v.id) && isNum(v.lastReadSeq) && isNum(v.unreadCount);
-
-const isDraft = (v: unknown): v is ImDraft =>
-  isObj(v) && isNum(v.conversationId) && typeof v.body === 'string' && isNum(v.updatedAtUtc);
 
 function isOpened(v: unknown): v is RequestChatOpened {
   if (!isObj(v) || !isEvents(v.events) || !isNum(v.readAuditId)) return false;
@@ -41,14 +32,45 @@ function isOpened(v: unknown): v is RequestChatOpened {
   );
 }
 
+/** Поля фазы 57: старый сервер их не шлёт. */
+const ITEM_DEFAULTS = {
+  requestType: '',
+  involved: false,
+  mentions: 0,
+  reactions: 0,
+  lastSeq: 0,
+  lastAuditId: 0,
+};
+
+type UnreadItem = Pick<RequestChatUnreadItemDto, 'requestId' | 'count'> &
+  Partial<RequestChatUnreadItemDto>;
+type UnreadAnswer = Pick<RequestChatUnreadDto, 'migrated' | 'mutedRequestIds'> & {
+  items: UnreadItem[];
+  maxAuditId?: number;
+};
+
+const isUnread = (v: unknown): v is UnreadAnswer =>
+  isObj(v) &&
+  typeof v.migrated === 'boolean' &&
+  listOf(
+    v.items,
+    (i) =>
+      isNum(i.requestId) &&
+      isNum(i.count) &&
+      Object.entries(ITEM_DEFAULTS).every(
+        ([key, zero]) => i[key] === undefined || typeof i[key] === typeof zero,
+      ),
+  ) &&
+  Array.isArray(v.mutedRequestIds) &&
+  v.mutedRequestIds.every(isNum) &&
+  (v.maxAuditId === undefined || isNum(v.maxAuditId));
+
 async function checked<T>(
   name: string,
   args: Record<string, unknown>,
   ok: (v: unknown) => v is T,
 ): Promise<T> {
-  const res = await apiCall<unknown>(name, args);
-  if (!ok(res)) throw new Error(`${name}: неверный ответ`);
-  return res;
+  return expectShape(name, await apiCall<unknown>(name, args), ok);
 }
 
 export const requestChat = {
@@ -62,17 +84,14 @@ export const requestChat = {
   /** До переноса переписки отвечает 404: в состоянии not_migrated не звать. */
   eventsRead: (requestId: number, upToAuditId: number) =>
     apiCall<null>('request_chat_events_read', { requestId, upToAuditId }),
-  unread: () =>
-    checked(
-      'request_chat_unread',
-      {},
-      (v): v is RequestChatUnreadDto =>
-        isObj(v) &&
-        typeof v.migrated === 'boolean' &&
-        listOf(v.items, (i) => isNum(i.requestId) && isNum(i.count)) &&
-        Array.isArray(v.mutedRequestIds) &&
-        v.mutedRequestIds.every(isNum),
-    ),
+  unread: async (): Promise<RequestChatUnreadDto> => {
+    const res = await checked('request_chat_unread', {}, isUnread);
+    return {
+      ...res,
+      items: res.items.map((i) => ({ ...ITEM_DEFAULTS, ...i })),
+      maxAuditId: res.maxAuditId ?? 0,
+    };
+  },
   /** Люди для «@» в порядке сервера; участвующие в заявке - группа 0. */
   people: async (requestId: number): Promise<ThreadPerson[]> => {
     const { items } = await checked(

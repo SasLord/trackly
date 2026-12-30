@@ -7,7 +7,7 @@
   import Dropdown from '@trackly/kit/components/Dropdown.svelte';
   import { pushToast } from '@trackly/kit/stores/toast.svelte';
   import { parseAppError } from '@trackly/transport/errors';
-  import { repairs } from './api';
+  import { repairs } from '@trackly/requests/api';
   import type { RepairDeviceOptionDto, RequestDto } from '../../bindings';
 
   interface Props {

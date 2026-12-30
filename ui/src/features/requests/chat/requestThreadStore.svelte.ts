@@ -17,7 +17,7 @@ import { injectFrame } from '@trackly/chat/stores/realtime.svelte';
 import type { ImConversation, ImDraft } from '@trackly/chat/types';
 import type { RequestChatEventDto } from '../../../bindings';
 import { eventCode } from '@trackly/requests/chat/eventPresentation';
-import { requestChat, type RequestChatOpened } from './requestChatApi';
+import { requestChat, type RequestChatOpened } from '@trackly/requests/chat/requestChatApi';
 import { toImFrame } from '@trackly/requests/chat/requestChatFrames';
 
 /** Серия сигналов (прочтение, реакции, черновик) - одно перечитывание. */

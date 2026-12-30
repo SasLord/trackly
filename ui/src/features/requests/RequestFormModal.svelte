@@ -17,7 +17,7 @@
   import { pushToast } from '@trackly/kit/stores/toast.svelte';
   import { parseAppError } from '@trackly/transport/errors';
   import { newClientId, sendWithRetry } from '@trackly/transport/sendWithRetry';
-  import { requests, repairs } from './api';
+  import { requests, repairs } from '@trackly/requests/api';
   import { createRequestIdIssuer, requestSignature } from '@trackly/requests/requestIdPolicy';
   import type { RequestCategoryDto, RequestPrinterOptionDto } from '../../bindings-phase6';
   import type { RepairDeviceOptionDto } from '../../bindings';

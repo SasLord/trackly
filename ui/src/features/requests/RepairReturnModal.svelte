@@ -17,7 +17,7 @@
   import { pushToast } from '@trackly/kit/stores/toast.svelte';
   import { formatFileSize } from '@trackly/kit/utils/formatFileSize';
   import { attachments, uploadAttachment } from '@trackly/attachments/api';
-  import { repairs } from './api';
+  import { repairs } from '@trackly/requests/api';
   import type {
     PlaceDto,
     RepairStateDto,

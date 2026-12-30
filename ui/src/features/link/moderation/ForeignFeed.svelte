@@ -23,8 +23,8 @@
     REQUEST_FEED_EMPTY,
     requestMergedLine,
   } from '@trackly/chatmod/texts';
-  import { buildStateBar } from '../../requests/chat/stateBar';
-  import { toThreadEvents } from '../../requests/chat/threadEvent';
+  import { buildStateBar } from '@trackly/requests/chat/stateBar';
+  import { toThreadEvents } from '@trackly/requests/chat/threadEvent';
 
   interface Props {
     /** Результат открытия беседы (запись в журнале уже сделана карточкой «Открыть беседу»). */

@@ -12,7 +12,7 @@
   import { formatFileSize } from '@trackly/kit/utils/formatFileSize';
   import PdfPreviewModal from '../acts/PdfPreviewModal.svelte';
   import { attachments, uploadAttachment } from '@trackly/attachments/api';
-  import { repairs } from './api';
+  import { repairs } from '@trackly/requests/api';
   import type { RepairVisitDto } from '../../bindings';
 
   interface Props {

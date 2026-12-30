@@ -44,7 +44,7 @@
   import { devices } from '../devices/api';
   import { cartridges } from '../cartridges/api';
   import RepairDeviceHistoryModal from '../requests/RepairDeviceHistoryModal.svelte';
-  import { repairs } from '../requests/api';
+  import { repairs } from '@trackly/requests/api';
   import { canUseRepairs } from '../requests/repairLocks';
   import { apiCall } from '@trackly/transport/client';
   import type {

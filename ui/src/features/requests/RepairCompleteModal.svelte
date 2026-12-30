@@ -16,7 +16,7 @@
     ensureLoaded as ensureStatusesLoaded,
     statusByCode,
   } from '$lib/stores/deviceStatuses.svelte';
-  import { repairs } from './api';
+  import { repairs } from '@trackly/requests/api';
   import type { RepairStateDto, RepairTransitionResultDto, RequestDto } from '../../bindings';
 
   interface Props {
