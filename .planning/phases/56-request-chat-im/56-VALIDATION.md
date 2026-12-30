@@ -1,10 +1,11 @@
 ---
 phase: 56
 slug: request-chat-im
-status: draft
+status: approved
 nyquist_compliant: true
 wave_0_complete: true
 created: 2026-12-28
+audited: 2026-12-31
 ---
 
 # Phase 56 — Validation Strategy
@@ -73,6 +74,16 @@ created: 2026-12-28
 | 25/1 | RCH-01 | порядок открытия и закрытия ветки | node gate | `node ui/scripts/check-thread-session.mjs --selftest` | новый | ✅ green |
 | 26/1 | RCH-01 | `WsEvent` -> кадр чата | node gate | `node ui/scripts/check-request-chat-frames.mjs --selftest` | новый | ✅ green |
 | 27/2 | RCH-01 | поводы, тексты и снятие уведомлений | node gate | `node ui/scripts/check-request-notify.mjs --selftest` | новый | ✅ green |
+| ревью BE-WR-01, quick r56, e56, prg | RCH-06, RCH-01 | «Удалить навсегда» и правка у заявок, объединённых до переноса; имя файла стирается из «Истории», у живого файла другой части остаётся; запись о стирании в «Истории» не видна | integration | `--test app_server -- chatmod_requests_purge::`; `--test app_chat -- request_chat_files::`; `--test infra_tests -- request_chat_repo::` | расширен | ✅ green |
+| ревью BE-WR-02 | RCH-01, RCH-13 | файл, догрузившийся после закрытия заявки, не остаётся; такой же файл в другом месте цел | integration | `--test app_attachments -- attachments_draft::` | расширен | ✅ green |
+| ревью BE-WR-03 | RCH-01 | правка с упоминанием потерявшего доступ | integration | `--test app_chat -- request_chat_ops::edit_keeps_mention` | новый | ✅ green |
+| ревью BE-IN-01, BE-IN-02 | RCH-01 | повтор отправки после объединения; «История» перенесённых файлов | integration | `--test app_repairs -- repair_chat_merge::` | расширен | ✅ green |
+| ревью FE-WR-01, FE-WR-02, FE-IN-01..03 | RCH-01, RCH-13 | правка при объединении, неотправленное в закрытой заявке, реакции, список черновиков, «колокольчик» | node gate | `node ui/scripts/<гейт>.mjs --selftest`: `check-request-chat-frames`, `check-chat-pending`, `check-request-notify`, `check-thread-session`, `check-unread-store-behavior` | расширен | ✅ green |
+| quick r56 | RCH-01 | «принята в работу» только при смене статуса | integration, node gate | `--test app_repairs -- repair_ws_signals:: repair_merge::`; `node ui/scripts/check-employee-status-toast.mjs --selftest` | новый | ✅ green |
+| quick r56 | RCH-12 | «Показать ещё» не повторяет запрос | node gate | `node ui/scripts/check-chat-search.mjs --selftest`; `node ui/scripts/check-request-search.mjs --selftest` | расширен | ✅ green |
+| quick r56, e56 | RCH-01, RCH-06 | высота «Мои заявки»; строки «Истории» о файлах; нет «Восстановить» у убранного правкой | node gate | `node ui/scripts/<гейт>.mjs --selftest`: `check-my-requests-compact`, `check-attachment-history`, `check-attachment-tile` | новый | ✅ green |
+| quick lnk | RCH-01 | ссылки из чата открываются в Link и Trackly | contract, gate | `-p link-app --test commands_contract`; `--test app_gates -- tauri_shell_scope::`; `node ui/scripts/check-chat-linkify-editor.mjs`; `node link-ui/scripts/check-link-state.mjs --selftest` | расширен | ✅ green |
+| U-1 (56-SECURITY) | RCH-08 | каждый код события сервера подписан и в «Истории» заявки | node gate | `node ui/scripts/check-history-labels.mjs --selftest`; `node ui/scripts/check-request-statebar.mjs --selftest` [C2] | расширен | ✅ green |
 
 Фильтр `cargo test`, под который не попал ни один тест, завершается с кодом 0: строка считается зелёной, только если в выводе есть `test <фильтр>… ok`.
 
@@ -106,4 +117,30 @@ created: 2026-12-28
 - [x] Нет watch-режимов
 - [x] `nyquist_compliant: true` выставлен после исполнения
 
-**Approval:** автоматическая часть зелёная; ручные строки одобрены пользователем 2026-12-30 общим ответом по `56-HUMAN-UAT.md`
+**Approval:** автоматическая часть зелёная, повторно проверена 2026-12-31; ручные строки одобрены пользователем 2026-12-30 общим ответом по `56-HUMAN-UAT.md`
+
+## Validation Audit 2026-12-31
+
+| Metric | Count |
+|--------|-------|
+| Gaps found | 3 |
+| Resolved | 3 |
+| Escalated | 0 |
+
+Карта была снята на `9cd7a147`, до исправлений ревью и доработок. Проверен `a7632cfd`, строки о них добавлены.
+
+**Прогон на `a7632cfd`:** infra_tests 606, app_chat 137, app_gates 437, app_server 782, app_auth 176, app_repairs 151, app_attachments 220, link-app целиком - упавших нет. `load_20k` в `--release`: 1 прошёл, 2,22 с на весь тест. `ui` lint 300 шагов из 300, `svelte-check` 0 ошибок, `link-ui` lint зелёный (Node 24.21). Остальные наборы workspace не запускались.
+
+**Мутации серверного кода, изменённого после карты:** 23 одиночных и одна парная. Пойманы 15, прошли 8 одиночных и парная.
+
+| Пробел | Чем закрыт |
+|--------|------------|
+| Отказ в загрузке мог бы стереть с диска такой же файл, приложенный в другом месте | `attachments_draft::refused_upload_keeps_the_same_file_attached_elsewhere` |
+| Стирание части разделённого сообщения могло бы стереть имя живого файла другой части (парная мутация двух защит) | `chatmod_requests_purge::purge_of_one_part_keeps_the_names_of_the_other`, добавлен живой файл |
+| Новый код события сервера мог остаться без подписи в «Истории» (так возникла U-1) | `check-request-statebar` [C2], 2 мутанта |
+
+Код программы не менялся: ошибок в нём эти тесты не нашли. Обе мутации с новыми тестами красные.
+
+Семь прошедших одиночных мутаций тестов не получили: по чтению кода поведение они не меняют, то же условие проверяется ещё раз. Это две защиты имени файла по отдельности (`any_in_message_on`, `NOT EXISTS`), автор сохранённых упоминаний и `absent.push` при правке (`im_service.rs`), `!f.purged` и `manage_deleted` в `request_files_view_on`, `keep_referenced_files_on` при объединении.
+
+**Не проверено автоматически:** скорость счётчиков непрочитанного на большой базе (BE-IN-03), порог не задан.
