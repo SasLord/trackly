@@ -16,7 +16,7 @@ Link не был задан `openExternal`, хотя `packages/chat` его по
 В `link-v0.0.22` код и версия wry те же, то есть ошибка старше фазы 56.
 
 Та же причина в десктопном Trackly: кнопка «Открыть» окна подтверждения звала `window.open`;
-`mailto:` не проходит проверку `plugins.shell.open` (так задумано, тест `tauri_shell_scope`).
+`mailto:` не проходит проверку `plugins.shell.open`.
 
 ## Задачи
 
@@ -24,6 +24,6 @@ Link не был задан `openExternal`, хотя `packages/chat` его по
    ошибке), `openExternal` в хосте чата, тост при неудаче.
 2. **Общий чат**: `openWebHref` в `linkOpen.ts` вместо `window.open` - щелчок по временной ссылке,
    который в Trackly перехватывает plugin-shell, а в браузере открывает вкладку.
-3. **Trackly**: `mailto:` в программе не включён - его запрещает тест `tauri_shell_scope` (решение за пользователем).
+3. **Trackly**: `mailto:` разрешён в `plugins.shell.open` (решение пользователя 2026-12-30), тест `tauri_shell_scope` обновлён.
 4. Проверки, которые краснеют без правки: `check-chat-linkify-editor` [L9], `check-link-state` [S8],
    `open_url_accepts_only_web_and_mail`.
