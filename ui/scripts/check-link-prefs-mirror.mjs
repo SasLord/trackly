@@ -10,7 +10,8 @@
 //        вырезаются; отсутствие файла или списка — нарушение, не SKIP);
 //   [M3] умолчания JS (normalizePrefs({})) совпадают с DEFAULT в V068 и в LinkPrefsRow::default;
 //        умолчание, сменённое позже, берётся из V070 (DEFAULT столбца в SQLite не изменить, строки
-//        всегда вставляет Rust с явным значением);
+//        всегда вставляет Rust с явным значением); поводы «Чат» и «Заявки» берутся из V081:
+//        имена, DEFAULT, CHECK (0, 1) и перенос прежнего выбора реакций (Phase 57, D-18, D-19);
 //   [M4] поведение очереди настроек (настоящий packages/link-design/src/prefsSync.ts, сервер —
 //        заглушка с задержками): эхо scope=prefs своей записи не пропускает записи из очереди и
 //        не откатывает переключатели (U-CR-02); чтение, начатое до ответа записи, не применяется;
@@ -35,6 +36,8 @@ const SQL = path.join(ROOT, 'migrations/V068__link_notify_prefs.sql');
 const REL_SQL = '../../migrations/V068__link_notify_prefs.sql';
 const SQL_70 = path.join(ROOT, 'migrations/V070__link_notify_sticky_default.sql');
 const SQL_71 = path.join(ROOT, 'migrations/V071__link_notify_sound_set.sql');
+const SQL_81 = path.join(ROOT, 'migrations/V081__request_notify_prefs.sql');
+const REL_SQL_81 = '../../migrations/V081__request_notify_prefs.sql';
 const FIX = path.join(UI, 'scripts/fixtures/link-prefs-golden.json');
 const SYNC = path.join(PKGS, 'link-design/src/prefsSync.ts');
 const REL_SYNC = '../../packages/link-design/src/prefsSync.ts';
@@ -209,11 +212,12 @@ async function runCases(overrides) {
   const rs = source(IM, ovr);
   const sql68 = source(SQL, ovr);
   const sql71 = source(SQL_71, ovr);
-  const sql = sql68 === null || sql71 === null ? null : `${sql68}\n${sql71}`;
+  const sql81 = source(SQL_81, ovr);
+  const sql = [sql68, sql71, sql81].includes(null) ? null : `${sql68}\n${sql71}\n${sql81}`;
   for (const [name, txt] of [
     ['prefs.ts', js],
     ['im_ops.rs', rs],
-    ['V068/V071', sql],
+    ['V068/V071/V081', sql],
   ])
     if (txt === null) bad.push(`[M2] нет файла ${name}`);
   if (js === null || rs === null || sql === null) return bad;
@@ -277,6 +281,21 @@ async function runCases(overrides) {
     notifReactions: 'notif_reactions',
     notifSoundSet: 'notif_sound_set',
   };
+  // Поводы: столбцы V081 и поля JS обязаны совпасть по именам в обе стороны.
+  const camel = (c) => c.replace(/_([a-z])/g, (_, x) => x.toUpperCase());
+  const added = [...sql81.matchAll(/ADD COLUMN\s+(\w+)/g)].map((x) => x[1]);
+  const inJs = Object.keys(def).filter((k) => /^notif(Chat|Req)[A-Z]/.test(k));
+  const want = added.map(camel).sort().join(',');
+  if (added.length !== 9) bad.push(`[M2] в V081 столбцов поводов ${added.length}, а не 9`);
+  if (inJs.sort().join(',') !== want) bad.push(`[M2] поводы: JS «${inJs}» != V081 «${want}»`);
+  for (const col of added) {
+    cols[camel(col)] = col;
+    if (!new RegExp(`CHECK\\s*\\(\\s*${col}\\s+IN\\s*\\(0, 1\\)\\s*\\)`).test(sql81))
+      bad.push(`[M2] нет CHECK (0, 1) у ${col} в V081`);
+  }
+  for (const col of ['notif_chat_reactions', 'notif_req_reactions'])
+    if (!new RegExp(`${col}\\s*=\\s*notif_reactions\\b`).test(sql81))
+      bad.push(`[M3] V081 не переносит прежний выбор реакций в ${col}`);
   const sql70 = fs.readFileSync(SQL_70, 'utf8').replace(/--.*$/gm, '');
   const defBlock = rs.match(/impl Default for LinkPrefsRow[\s\S]*?\n\}\n/);
   if (!defBlock) bad.push('[M3] не найден impl Default for LinkPrefsRow');
@@ -420,6 +439,76 @@ const MUTANTS = [
     from: '        if (re !== resetEpoch) return; // выход пользователя между вызовом и записью\n',
     to: '',
     expect: 'M4',
+  },
+  {
+    name: 'повод «Изменения статуса» потерян в normalizePrefs',
+    file: REL,
+    from: '    notifReqStatus: pickBool(o.notifReqStatus, DEFAULT_PREFS.notifReqStatus),\n',
+    to: '',
+    expect: 'M1',
+  },
+  {
+    name: 'повод читается из соседнего поля',
+    file: REL,
+    from: 'pickBool(o.notifReqNew,',
+    to: 'pickBool(o.notifReqOther,',
+    expect: 'M1',
+  },
+  {
+    name: 'умолчание «Прочих событий» выключено в JS',
+    file: REL,
+    from: '  notifReqOther: true,\n',
+    to: '  notifReqOther: false,\n',
+    expect: 'M3',
+  },
+  {
+    name: 'умолчание повода выключено в Rust',
+    file: REL_IM,
+    from: '            notif_req_other: true,\n',
+    to: '            notif_req_other: false,\n',
+    expect: 'M3',
+  },
+  {
+    name: 'умолчание повода выключено в V081',
+    file: REL_SQL_81,
+    from: 'notif_req_new INTEGER NOT NULL DEFAULT 1',
+    to: 'notif_req_new INTEGER NOT NULL DEFAULT 0',
+    expect: 'M3',
+  },
+  {
+    name: 'реакции чата не берутся из прежнего поля старого сервера',
+    file: REL,
+    from: 'pickBool(o.notifChatReactions, reactions)',
+    to: 'pickBool(o.notifChatReactions, true)',
+    expect: 'M1',
+  },
+  {
+    name: 'реакции заявок не берутся из прежнего поля старого сервера',
+    file: REL,
+    from: 'pickBool(o.notifReqReactions, reactions)',
+    to: 'pickBool(o.notifReqReactions, true)',
+    expect: 'M1',
+  },
+  {
+    name: 'столбец V081 переименован',
+    file: REL_SQL_81,
+    from: 'ADD COLUMN notif_req_mentions',
+    to: 'ADD COLUMN notif_req_mention',
+    expect: 'M2',
+  },
+  {
+    name: 'CHECK повода в V081 расширен',
+    file: REL_SQL_81,
+    from: 'CHECK (notif_chat_messages IN (0, 1))',
+    to: 'CHECK (notif_chat_messages IN (0, 1, 2))',
+    expect: 'M2',
+  },
+  {
+    name: 'V081 не переносит реакции в группу «Заявки»',
+    file: REL_SQL_81,
+    from: 'notif_req_reactions = notif_reactions',
+    to: 'notif_req_reactions = 1',
+    expect: 'M3',
   },
 ];
 

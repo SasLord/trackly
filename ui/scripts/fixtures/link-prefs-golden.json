@@ -11,7 +11,16 @@
       "notifMode": "sticky",
       "notifSound": true,
       "notifReactions": true,
-      "notifSoundSet": "bright"
+      "notifSoundSet": "bright",
+      "notifChatMessages": true,
+      "notifChatMentions": true,
+      "notifChatReactions": true,
+      "notifReqMessages": true,
+      "notifReqMentions": true,
+      "notifReqReactions": true,
+      "notifReqNew": true,
+      "notifReqStatus": true,
+      "notifReqOther": true
     }
   },
   {
@@ -26,7 +35,16 @@
       "notifMode": "sticky",
       "notifSound": true,
       "notifReactions": true,
-      "notifSoundSet": "bright"
+      "notifSoundSet": "bright",
+      "notifChatMessages": true,
+      "notifChatMentions": true,
+      "notifChatReactions": true,
+      "notifReqMessages": true,
+      "notifReqMentions": true,
+      "notifReqReactions": true,
+      "notifReqNew": true,
+      "notifReqStatus": true,
+      "notifReqOther": true
     }
   },
   {
@@ -41,7 +59,16 @@
       "notifMode": "sticky",
       "notifSound": true,
       "notifReactions": true,
-      "notifSoundSet": "bright"
+      "notifSoundSet": "bright",
+      "notifChatMessages": true,
+      "notifChatMentions": true,
+      "notifChatReactions": true,
+      "notifReqMessages": true,
+      "notifReqMentions": true,
+      "notifReqReactions": true,
+      "notifReqNew": true,
+      "notifReqStatus": true,
+      "notifReqOther": true
     }
   },
   {
@@ -56,7 +83,16 @@
       "notifMode": "sticky",
       "notifSound": true,
       "notifReactions": true,
-      "notifSoundSet": "bright"
+      "notifSoundSet": "bright",
+      "notifChatMessages": true,
+      "notifChatMentions": true,
+      "notifChatReactions": true,
+      "notifReqMessages": true,
+      "notifReqMentions": true,
+      "notifReqReactions": true,
+      "notifReqNew": true,
+      "notifReqStatus": true,
+      "notifReqOther": true
     }
   },
   {
@@ -71,7 +107,16 @@
       "notifMode": "sticky",
       "notifSound": true,
       "notifReactions": true,
-      "notifSoundSet": "bright"
+      "notifSoundSet": "bright",
+      "notifChatMessages": true,
+      "notifChatMentions": true,
+      "notifChatReactions": true,
+      "notifReqMessages": true,
+      "notifReqMentions": true,
+      "notifReqReactions": true,
+      "notifReqNew": true,
+      "notifReqStatus": true,
+      "notifReqOther": true
     }
   },
   {
@@ -95,7 +140,16 @@
       "notifMode": "sticky",
       "notifSound": false,
       "notifReactions": false,
-      "notifSoundSet": "bright"
+      "notifSoundSet": "bright",
+      "notifChatMessages": true,
+      "notifChatMentions": true,
+      "notifChatReactions": false,
+      "notifReqMessages": true,
+      "notifReqMentions": true,
+      "notifReqReactions": false,
+      "notifReqNew": true,
+      "notifReqStatus": true,
+      "notifReqOther": true
     }
   },
   {
@@ -119,7 +173,16 @@
       "notifMode": "sticky",
       "notifSound": false,
       "notifReactions": false,
-      "notifSoundSet": "bright"
+      "notifSoundSet": "bright",
+      "notifChatMessages": true,
+      "notifChatMentions": true,
+      "notifChatReactions": false,
+      "notifReqMessages": true,
+      "notifReqMentions": true,
+      "notifReqReactions": false,
+      "notifReqNew": true,
+      "notifReqStatus": true,
+      "notifReqOther": true
     }
   },
   {
@@ -143,7 +206,16 @@
       "notifMode": "sticky",
       "notifSound": false,
       "notifReactions": false,
-      "notifSoundSet": "bright"
+      "notifSoundSet": "bright",
+      "notifChatMessages": true,
+      "notifChatMentions": true,
+      "notifChatReactions": false,
+      "notifReqMessages": true,
+      "notifReqMentions": true,
+      "notifReqReactions": false,
+      "notifReqNew": true,
+      "notifReqStatus": true,
+      "notifReqOther": true
     }
   },
   {
@@ -167,7 +239,16 @@
       "notifMode": "sticky",
       "notifSound": false,
       "notifReactions": false,
-      "notifSoundSet": "bright"
+      "notifSoundSet": "bright",
+      "notifChatMessages": true,
+      "notifChatMentions": true,
+      "notifChatReactions": false,
+      "notifReqMessages": true,
+      "notifReqMentions": true,
+      "notifReqReactions": false,
+      "notifReqNew": true,
+      "notifReqStatus": true,
+      "notifReqOther": true
     }
   },
   {
@@ -191,7 +272,16 @@
       "notifMode": "sticky",
       "notifSound": true,
       "notifReactions": true,
-      "notifSoundSet": "bright"
+      "notifSoundSet": "bright",
+      "notifChatMessages": true,
+      "notifChatMentions": true,
+      "notifChatReactions": true,
+      "notifReqMessages": true,
+      "notifReqMentions": true,
+      "notifReqReactions": true,
+      "notifReqNew": true,
+      "notifReqStatus": true,
+      "notifReqOther": true
     }
   },
   {
@@ -215,7 +305,16 @@
       "notifMode": "sticky",
       "notifSound": false,
       "notifReactions": false,
-      "notifSoundSet": "bright"
+      "notifSoundSet": "bright",
+      "notifChatMessages": true,
+      "notifChatMentions": true,
+      "notifChatReactions": false,
+      "notifReqMessages": true,
+      "notifReqMentions": true,
+      "notifReqReactions": false,
+      "notifReqNew": true,
+      "notifReqStatus": true,
+      "notifReqOther": true
     }
   },
   {
@@ -233,7 +332,16 @@
       "notifMode": "sticky",
       "notifSound": true,
       "notifReactions": true,
-      "notifSoundSet": "bright"
+      "notifSoundSet": "bright",
+      "notifChatMessages": true,
+      "notifChatMentions": true,
+      "notifChatReactions": true,
+      "notifReqMessages": true,
+      "notifReqMentions": true,
+      "notifReqReactions": true,
+      "notifReqNew": true,
+      "notifReqStatus": true,
+      "notifReqOther": true
     }
   },
   {
@@ -251,7 +359,16 @@
       "notifMode": "sticky",
       "notifSound": false,
       "notifReactions": true,
-      "notifSoundSet": "bright"
+      "notifSoundSet": "bright",
+      "notifChatMessages": true,
+      "notifChatMentions": true,
+      "notifChatReactions": true,
+      "notifReqMessages": true,
+      "notifReqMentions": true,
+      "notifReqReactions": true,
+      "notifReqNew": true,
+      "notifReqStatus": true,
+      "notifReqOther": true
     }
   },
   {
@@ -268,7 +385,16 @@
       "notifMode": "sticky",
       "notifSound": true,
       "notifReactions": true,
-      "notifSoundSet": "bright"
+      "notifSoundSet": "bright",
+      "notifChatMessages": true,
+      "notifChatMentions": true,
+      "notifChatReactions": true,
+      "notifReqMessages": true,
+      "notifReqMentions": true,
+      "notifReqReactions": true,
+      "notifReqNew": true,
+      "notifReqStatus": true,
+      "notifReqOther": true
     }
   },
   {
@@ -286,7 +412,16 @@
       "notifMode": "sticky",
       "notifSound": true,
       "notifReactions": true,
-      "notifSoundSet": "bright"
+      "notifSoundSet": "bright",
+      "notifChatMessages": true,
+      "notifChatMentions": true,
+      "notifChatReactions": true,
+      "notifReqMessages": true,
+      "notifReqMentions": true,
+      "notifReqReactions": true,
+      "notifReqNew": true,
+      "notifReqStatus": true,
+      "notifReqOther": true
     }
   },
   {
@@ -303,7 +438,16 @@
       "notifMode": "sticky",
       "notifSound": true,
       "notifReactions": true,
-      "notifSoundSet": "bell"
+      "notifSoundSet": "bell",
+      "notifChatMessages": true,
+      "notifChatMentions": true,
+      "notifChatReactions": true,
+      "notifReqMessages": true,
+      "notifReqMentions": true,
+      "notifReqReactions": true,
+      "notifReqNew": true,
+      "notifReqStatus": true,
+      "notifReqOther": true
     }
   },
   {
@@ -320,7 +464,380 @@
       "notifMode": "sticky",
       "notifSound": true,
       "notifReactions": true,
-      "notifSoundSet": "bright"
+      "notifSoundSet": "bright",
+      "notifChatMessages": true,
+      "notifChatMentions": true,
+      "notifChatReactions": true,
+      "notifReqMessages": true,
+      "notifReqMentions": true,
+      "notifReqReactions": true,
+      "notifReqNew": true,
+      "notifReqStatus": true,
+      "notifReqOther": true
+    }
+  },
+  {
+    "name": "поводы: полный ответ",
+    "input": {
+      "direction": "B",
+      "icon": 2,
+      "theme": "light",
+      "notifEnabled": true,
+      "notifKind": "own",
+      "notifMode": "timed",
+      "notifSound": true,
+      "notifReactions": false,
+      "notifSoundSet": "soft",
+      "notifChatMessages": false,
+      "notifChatMentions": true,
+      "notifChatReactions": false,
+      "notifReqMessages": false,
+      "notifReqMentions": false,
+      "notifReqReactions": true,
+      "notifReqNew": false,
+      "notifReqStatus": true,
+      "notifReqOther": false
+    },
+    "expected": {
+      "direction": "B",
+      "icon": 2,
+      "theme": "light",
+      "notifEnabled": true,
+      "notifKind": "own",
+      "notifMode": "timed",
+      "notifSound": true,
+      "notifReactions": false,
+      "notifSoundSet": "soft",
+      "notifChatMessages": false,
+      "notifChatMentions": true,
+      "notifChatReactions": false,
+      "notifReqMessages": false,
+      "notifReqMentions": false,
+      "notifReqReactions": true,
+      "notifReqNew": false,
+      "notifReqStatus": true,
+      "notifReqOther": false
+    }
+  },
+  {
+    "name": "поводы: выключен только notifChatMessages",
+    "input": {
+      "notifChatMessages": false
+    },
+    "expected": {
+      "direction": "A",
+      "icon": 3,
+      "theme": "system",
+      "notifEnabled": true,
+      "notifKind": "own",
+      "notifMode": "sticky",
+      "notifSound": true,
+      "notifReactions": true,
+      "notifSoundSet": "bright",
+      "notifChatMessages": false,
+      "notifChatMentions": true,
+      "notifChatReactions": true,
+      "notifReqMessages": true,
+      "notifReqMentions": true,
+      "notifReqReactions": true,
+      "notifReqNew": true,
+      "notifReqStatus": true,
+      "notifReqOther": true
+    }
+  },
+  {
+    "name": "поводы: выключен только notifChatMentions",
+    "input": {
+      "notifChatMentions": false
+    },
+    "expected": {
+      "direction": "A",
+      "icon": 3,
+      "theme": "system",
+      "notifEnabled": true,
+      "notifKind": "own",
+      "notifMode": "sticky",
+      "notifSound": true,
+      "notifReactions": true,
+      "notifSoundSet": "bright",
+      "notifChatMessages": true,
+      "notifChatMentions": false,
+      "notifChatReactions": true,
+      "notifReqMessages": true,
+      "notifReqMentions": true,
+      "notifReqReactions": true,
+      "notifReqNew": true,
+      "notifReqStatus": true,
+      "notifReqOther": true
+    }
+  },
+  {
+    "name": "поводы: выключен только notifChatReactions",
+    "input": {
+      "notifChatReactions": false
+    },
+    "expected": {
+      "direction": "A",
+      "icon": 3,
+      "theme": "system",
+      "notifEnabled": true,
+      "notifKind": "own",
+      "notifMode": "sticky",
+      "notifSound": true,
+      "notifReactions": true,
+      "notifSoundSet": "bright",
+      "notifChatMessages": true,
+      "notifChatMentions": true,
+      "notifChatReactions": false,
+      "notifReqMessages": true,
+      "notifReqMentions": true,
+      "notifReqReactions": true,
+      "notifReqNew": true,
+      "notifReqStatus": true,
+      "notifReqOther": true
+    }
+  },
+  {
+    "name": "поводы: выключен только notifReqMessages",
+    "input": {
+      "notifReqMessages": false
+    },
+    "expected": {
+      "direction": "A",
+      "icon": 3,
+      "theme": "system",
+      "notifEnabled": true,
+      "notifKind": "own",
+      "notifMode": "sticky",
+      "notifSound": true,
+      "notifReactions": true,
+      "notifSoundSet": "bright",
+      "notifChatMessages": true,
+      "notifChatMentions": true,
+      "notifChatReactions": true,
+      "notifReqMessages": false,
+      "notifReqMentions": true,
+      "notifReqReactions": true,
+      "notifReqNew": true,
+      "notifReqStatus": true,
+      "notifReqOther": true
+    }
+  },
+  {
+    "name": "поводы: выключен только notifReqMentions",
+    "input": {
+      "notifReqMentions": false
+    },
+    "expected": {
+      "direction": "A",
+      "icon": 3,
+      "theme": "system",
+      "notifEnabled": true,
+      "notifKind": "own",
+      "notifMode": "sticky",
+      "notifSound": true,
+      "notifReactions": true,
+      "notifSoundSet": "bright",
+      "notifChatMessages": true,
+      "notifChatMentions": true,
+      "notifChatReactions": true,
+      "notifReqMessages": true,
+      "notifReqMentions": false,
+      "notifReqReactions": true,
+      "notifReqNew": true,
+      "notifReqStatus": true,
+      "notifReqOther": true
+    }
+  },
+  {
+    "name": "поводы: выключен только notifReqReactions",
+    "input": {
+      "notifReqReactions": false
+    },
+    "expected": {
+      "direction": "A",
+      "icon": 3,
+      "theme": "system",
+      "notifEnabled": true,
+      "notifKind": "own",
+      "notifMode": "sticky",
+      "notifSound": true,
+      "notifReactions": true,
+      "notifSoundSet": "bright",
+      "notifChatMessages": true,
+      "notifChatMentions": true,
+      "notifChatReactions": true,
+      "notifReqMessages": true,
+      "notifReqMentions": true,
+      "notifReqReactions": false,
+      "notifReqNew": true,
+      "notifReqStatus": true,
+      "notifReqOther": true
+    }
+  },
+  {
+    "name": "поводы: выключен только notifReqNew",
+    "input": {
+      "notifReqNew": false
+    },
+    "expected": {
+      "direction": "A",
+      "icon": 3,
+      "theme": "system",
+      "notifEnabled": true,
+      "notifKind": "own",
+      "notifMode": "sticky",
+      "notifSound": true,
+      "notifReactions": true,
+      "notifSoundSet": "bright",
+      "notifChatMessages": true,
+      "notifChatMentions": true,
+      "notifChatReactions": true,
+      "notifReqMessages": true,
+      "notifReqMentions": true,
+      "notifReqReactions": true,
+      "notifReqNew": false,
+      "notifReqStatus": true,
+      "notifReqOther": true
+    }
+  },
+  {
+    "name": "поводы: выключен только notifReqStatus",
+    "input": {
+      "notifReqStatus": false
+    },
+    "expected": {
+      "direction": "A",
+      "icon": 3,
+      "theme": "system",
+      "notifEnabled": true,
+      "notifKind": "own",
+      "notifMode": "sticky",
+      "notifSound": true,
+      "notifReactions": true,
+      "notifSoundSet": "bright",
+      "notifChatMessages": true,
+      "notifChatMentions": true,
+      "notifChatReactions": true,
+      "notifReqMessages": true,
+      "notifReqMentions": true,
+      "notifReqReactions": true,
+      "notifReqNew": true,
+      "notifReqStatus": false,
+      "notifReqOther": true
+    }
+  },
+  {
+    "name": "поводы: выключен только notifReqOther",
+    "input": {
+      "notifReqOther": false
+    },
+    "expected": {
+      "direction": "A",
+      "icon": 3,
+      "theme": "system",
+      "notifEnabled": true,
+      "notifKind": "own",
+      "notifMode": "sticky",
+      "notifSound": true,
+      "notifReactions": true,
+      "notifSoundSet": "bright",
+      "notifChatMessages": true,
+      "notifChatMentions": true,
+      "notifChatReactions": true,
+      "notifReqMessages": true,
+      "notifReqMentions": true,
+      "notifReqReactions": true,
+      "notifReqNew": true,
+      "notifReqStatus": true,
+      "notifReqOther": false
+    }
+  },
+  {
+    "name": "поводы: старый сервер, реакции выключены",
+    "input": {
+      "notifReactions": false
+    },
+    "expected": {
+      "direction": "A",
+      "icon": 3,
+      "theme": "system",
+      "notifEnabled": true,
+      "notifKind": "own",
+      "notifMode": "sticky",
+      "notifSound": true,
+      "notifReactions": false,
+      "notifSoundSet": "bright",
+      "notifChatMessages": true,
+      "notifChatMentions": true,
+      "notifChatReactions": false,
+      "notifReqMessages": true,
+      "notifReqMentions": true,
+      "notifReqReactions": false,
+      "notifReqNew": true,
+      "notifReqStatus": true,
+      "notifReqOther": true
+    }
+  },
+  {
+    "name": "поводы: своё значение группы важнее прежнего",
+    "input": {
+      "notifReactions": false,
+      "notifReqReactions": true
+    },
+    "expected": {
+      "direction": "A",
+      "icon": 3,
+      "theme": "system",
+      "notifEnabled": true,
+      "notifKind": "own",
+      "notifMode": "sticky",
+      "notifSound": true,
+      "notifReactions": false,
+      "notifSoundSet": "bright",
+      "notifChatMessages": true,
+      "notifChatMentions": true,
+      "notifChatReactions": false,
+      "notifReqMessages": true,
+      "notifReqMentions": true,
+      "notifReqReactions": true,
+      "notifReqNew": true,
+      "notifReqStatus": true,
+      "notifReqOther": true
+    }
+  },
+  {
+    "name": "поводы: мусор вместо bool",
+    "input": {
+      "notifChatMessages": 0,
+      "notifChatMentions": 1,
+      "notifChatReactions": "false",
+      "notifReqMessages": null,
+      "notifReqMentions": "",
+      "notifReqReactions": [],
+      "notifReqNew": {},
+      "notifReqStatus": "true",
+      "notifReqOther": -1
+    },
+    "expected": {
+      "direction": "A",
+      "icon": 3,
+      "theme": "system",
+      "notifEnabled": true,
+      "notifKind": "own",
+      "notifMode": "sticky",
+      "notifSound": true,
+      "notifReactions": true,
+      "notifSoundSet": "bright",
+      "notifChatMessages": true,
+      "notifChatMentions": true,
+      "notifChatReactions": true,
+      "notifReqMessages": true,
+      "notifReqMentions": true,
+      "notifReqReactions": true,
+      "notifReqNew": true,
+      "notifReqStatus": true,
+      "notifReqOther": true
     }
   }
 ]

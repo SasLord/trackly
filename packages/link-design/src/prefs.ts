@@ -1,5 +1,5 @@
 // Настройки Link: оформление (направление ДС, значок), тема и уведомления (D-19, D-20, D-35).
-// Единая нормализация: белые списки совпадают с серверными (im_ops.rs, V068); сверяет гейт
+// Единая нормализация: белые списки совпадают с серверными (im_ops.rs, V068, V081); сверяет гейт
 // check-link-prefs-mirror по общей golden-фикстуре.
 
 import { DEFAULT_DIR, normalizeDir, type Dir } from './islandAttrs';
@@ -31,7 +31,18 @@ export interface LinkPrefs {
   notifMode: NotifMode;
   notifSound: boolean;
   notifSoundSet: SoundSet;
+  /** Прежнее общее поле; сервер держит его равным `notifChatReactions` (D-19). */
   notifReactions: boolean;
+  // Поводы по группам «Чат» и «Заявки» (V081, D-18).
+  notifChatMessages: boolean;
+  notifChatMentions: boolean;
+  notifChatReactions: boolean;
+  notifReqMessages: boolean;
+  notifReqMentions: boolean;
+  notifReqReactions: boolean;
+  notifReqNew: boolean;
+  notifReqStatus: boolean;
+  notifReqOther: boolean;
 }
 
 export const DEFAULT_PREFS: LinkPrefs = {
@@ -44,6 +55,15 @@ export const DEFAULT_PREFS: LinkPrefs = {
   notifSound: true,
   notifSoundSet: DEFAULT_SOUND_SET,
   notifReactions: true,
+  notifChatMessages: true,
+  notifChatMentions: true,
+  notifChatReactions: true,
+  notifReqMessages: true,
+  notifReqMentions: true,
+  notifReqReactions: true,
+  notifReqNew: true,
+  notifReqStatus: true,
+  notifReqOther: true,
 };
 
 function pickOf<T extends string>(list: readonly T[], v: unknown, d: T): T {
@@ -58,6 +78,8 @@ function pickBool(v: unknown, d: boolean): boolean {
 export function normalizePrefs(x: unknown): LinkPrefs {
   const o = typeof x === 'object' && x !== null ? (x as Record<string, unknown>) : {};
   const icon = o.icon === 1 || o.icon === 2 || o.icon === 3 ? o.icon : DEFAULT_ICON;
+  // Сервер до V081 не знает групп: выбор реакций берётся из прежнего общего поля.
+  const reactions = pickBool(o.notifReactions, DEFAULT_PREFS.notifReactions);
   return {
     direction: normalizeDir(typeof o.direction === 'string' ? o.direction : undefined),
     icon,
@@ -67,6 +89,15 @@ export function normalizePrefs(x: unknown): LinkPrefs {
     notifMode: pickOf(NOTIF_MODES, o.notifMode, DEFAULT_PREFS.notifMode),
     notifSound: pickBool(o.notifSound, DEFAULT_PREFS.notifSound),
     notifSoundSet: pickOf(SOUND_SETS, o.notifSoundSet, DEFAULT_PREFS.notifSoundSet),
-    notifReactions: pickBool(o.notifReactions, DEFAULT_PREFS.notifReactions),
+    notifReactions: reactions,
+    notifChatMessages: pickBool(o.notifChatMessages, DEFAULT_PREFS.notifChatMessages),
+    notifChatMentions: pickBool(o.notifChatMentions, DEFAULT_PREFS.notifChatMentions),
+    notifChatReactions: pickBool(o.notifChatReactions, reactions),
+    notifReqMessages: pickBool(o.notifReqMessages, DEFAULT_PREFS.notifReqMessages),
+    notifReqMentions: pickBool(o.notifReqMentions, DEFAULT_PREFS.notifReqMentions),
+    notifReqReactions: pickBool(o.notifReqReactions, reactions),
+    notifReqNew: pickBool(o.notifReqNew, DEFAULT_PREFS.notifReqNew),
+    notifReqStatus: pickBool(o.notifReqStatus, DEFAULT_PREFS.notifReqStatus),
+    notifReqOther: pickBool(o.notifReqOther, DEFAULT_PREFS.notifReqOther),
   };
 }

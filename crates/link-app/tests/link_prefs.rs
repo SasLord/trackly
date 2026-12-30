@@ -81,6 +81,25 @@ async fn fetch_reads_server_value() {
     );
 }
 
+/// Сервер с V081 отдаёт девять поводов: лишние для трея поля чтению не мешают.
+#[tokio::test]
+async fn fetch_reads_server_value_with_notify_reasons() {
+    let body = golden()
+        .into_iter()
+        .find(|c| c["name"] == "поводы: полный ответ")
+        .expect("случай есть в фикстуре")["input"]
+        .to_string();
+    assert!(body.contains("notifReqStatus"));
+    let http = http_for(Arc::new(move |_| json(200, &body))).await;
+    assert_eq!(
+        fetch_prefs(&http).await,
+        LinkPrefs {
+            direction: "B".into(),
+            icon: 2
+        }
+    );
+}
+
 #[tokio::test]
 async fn fetch_normalizes_bad_server_value() {
     let http = http_for(Arc::new(|_| json(200, r#"{"direction":"Q","icon":7}"#))).await;
@@ -102,13 +121,24 @@ async fn fetch_falls_back_when_network_down() {
     assert_eq!(fetch_prefs(&http).await, d());
 }
 
+fn golden() -> Vec<serde_json::Value> {
+    let raw = include_str!("../../../ui/scripts/fixtures/link-prefs-golden.json");
+    serde_json::from_str(raw).expect("фикстура разбирается")
+}
+
 /// Общая golden-фикстура с JS-нормализацией (гейт check-link-prefs-mirror): Rust нормализует
 /// только направление и значок (нужны трею), расхождения по ним недопустимы.
 #[test]
 fn normalize_matches_golden_fixture() {
-    let raw = include_str!("../../../ui/scripts/fixtures/link-prefs-golden.json");
-    let cases: Vec<serde_json::Value> = serde_json::from_str(raw).expect("фикстура разбирается");
+    let cases = golden();
     assert!(cases.len() >= 12, "в фикстуре не меньше 12 случаев");
+    for name in [
+        "поводы: полный ответ",
+        "поводы: старый сервер, реакции выключены",
+        "поводы: мусор вместо bool",
+    ] {
+        assert!(cases.iter().any(|c| c["name"] == name), "нет случая {name}");
+    }
     for c in &cases {
         let input = &c["input"];
         let null = serde_json::Value::Null;
