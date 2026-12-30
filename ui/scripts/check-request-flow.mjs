@@ -41,6 +41,7 @@ import { stripComments } from './_strip.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIR = path.resolve(__dirname, '../src/features/requests');
+const LABELS = path.resolve(__dirname, '../../packages/requests/src/historyLabels.ts');
 const TAG = '[check-request-flow]';
 
 /** @returns {string[]} нарушения */
@@ -187,7 +188,7 @@ function load() {
   const rd = (n) => fs.readFileSync(path.join(DIR, n), 'utf8');
   return {
     detail: rd('RequestDetail.svelte'),
-    labels: rd('historyLabels.ts'),
+    labels: fs.readFileSync(LABELS, 'utf8'),
     form: rd('RequestFormModal.svelte'),
     page: rd('RequestsPage.svelte'),
     send: rd('RepairSendModal.svelte'),

@@ -28,7 +28,7 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const TAG = '[check-history-labels]';
-const TARGET = path.resolve(__dirname, '../src/features/requests/historyLabels.ts');
+const TARGET = path.resolve(__dirname, '../../packages/requests/src/historyLabels.ts');
 
 const ACTOR = 'Петров П.П.';
 const CODES = [

@@ -34,7 +34,7 @@ import { gateMain, installHarness, pkgUrl, srcUrl } from './_rune-harness.mjs';
 const TAG = '[check-request-notify]';
 const DIR = 'features/requests/chat/';
 const CN = DIR + 'chatNotifications.svelte.ts';
-const TEXT = DIR + 'requestNotifyText.ts';
+const TEXT = '../../packages/requests/src/chat/requestNotifyText.ts';
 const POLICY = '../../packages/chat/src/policies/notifyPolicy.ts';
 
 const STUBS = {

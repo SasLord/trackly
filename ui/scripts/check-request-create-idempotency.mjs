@@ -33,7 +33,7 @@ import { gateMain, installHarness, SRC, srcUrl } from './_rune-harness.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FORM_REL = 'features/requests/RequestFormModal.svelte';
-const POLICY_REL = 'features/requests/requestIdPolicy.ts';
+const POLICY_REL = '../../packages/requests/src/requestIdPolicy.ts';
 const FORM = path.resolve(__dirname, '../src', FORM_REL);
 const TAG = '[check-request-create-idempotency]';
 

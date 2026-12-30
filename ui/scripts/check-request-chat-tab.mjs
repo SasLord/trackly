@@ -21,7 +21,7 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { installComponents } from './_component-harness.mjs';
-import { gateMain, SRC, srcUrl, UI, until } from './_rune-harness.mjs';
+import { gateMain, pkgUrl, SRC, srcUrl, UI, until } from './_rune-harness.mjs';
 
 const TAG = '[check-request-chat-tab]';
 const REQ = 'features/requests/';
@@ -113,7 +113,7 @@ async function runCases(overrides) {
     overrides,
   });
   const T = await import(srcUrl(TARGET));
-  const { tabStore, setTab } = await import(srcUrl(REQ + 'chat/tabStore.svelte.ts'));
+  const { tabStore, setTab } = await import(pkgUrl('requests', 'chat/tabStore.svelte.ts'));
   const U = await import(srcUrl(REQ + 'chat/unreadStore.svelte.ts'));
 
   const bad = [];

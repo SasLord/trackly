@@ -45,13 +45,14 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const TAG = '[check-chat-ui]';
 const SRC = path.resolve(__dirname, '../src');
 const CHAT = 'features/requests/chat/';
+const TAB_STORE = '../../packages/requests/src/chat/tabStore.svelte.ts';
 const REQUIRED = [
   `${CHAT}RequestThread.svelte`,
   `${CHAT}RequestChatNotice.svelte`,
   `${CHAT}ChatMuteToggle.svelte`,
   `${CHAT}chatNotifications.svelte.ts`,
   `${CHAT}unreadStore.svelte.ts`,
-  `${CHAT}tabStore.svelte.ts`,
+  TAB_STORE,
   'features/requests/RequestDetail.svelte',
   'features/layout/sidebar-config.ts',
   '../../packages/kit/src/components/DetailPanel.svelte',
@@ -192,7 +193,7 @@ export function check(files) {
 
   // C7
   const rd = get('features/requests/RequestDetail.svelte');
-  const tb = get(`${CHAT}tabStore.svelte.ts`);
+  const tb = get(TAB_STORE);
   if (rd !== null) {
     const n = count(rd, '<RequestThread');
     if (n !== 1) fail('C7', `RequestDetail: <RequestThread встречается ${n} раз, нужен 1`);

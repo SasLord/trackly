@@ -60,6 +60,7 @@ const ENTRIES = [
 // ws, transport.svelte) переехали в packages/transport и в обход не попадают (92 -> 88 файла).
 // Вызовов команд в них нет (MIN_CALLS не менялся), к проверке роли они отношения не имеют.
 // План 42-17: 86 -> 89. Резолвер понимает @trackly/attachments/* (файлы вложений снова в замыкании).
+// План 57-11: порог прежний. Резолвер понимает @trackly/requests/* (шесть файлов заявок снова в замыкании).
 const MIN_FILES = 89;
 const MIN_CALLS = 70;
 
@@ -157,6 +158,10 @@ function resolveImport(F, fromRel, spec) {
   // замыкание по тем же правилам (обёртка attachments.* и AttachmentsBlock проверяются).
   else if (spec.startsWith('@trackly/attachments/'))
     base = '../packages/attachments/src/' + spec.slice('@trackly/attachments/'.length);
+  // requests (план 57-11): логика заявок переехала в packages/requests; без этой строки её вызовы
+  // выпали бы из проверки роли вместе с файлами.
+  else if (spec.startsWith('@trackly/requests/'))
+    base = '../packages/requests/src/' + spec.slice('@trackly/requests/'.length);
   else if (spec.startsWith('.')) base = path.posix.join(path.posix.dirname(fromRel), spec);
   else return { skip: true };
   if (/\?/.test(base) || /\.(scss|css|json|svg|png|woff2?|ttf|html|txt|js)$/.test(base))
@@ -706,6 +711,13 @@ function selftest() {
       from: '    if (!canManageDeleted) return;\n    try {\n      await attachments.restore(item.id);',
       to: '    try {\n      await attachments.restore(item.id);',
       expect: /AttachmentsBlock\.svelte:\d+: attachments\.restore/,
+    },
+    {
+      name: 'команда персонала в файле пакета requests',
+      file: '../packages/requests/src/chat/tabStore.svelte.ts',
+      from: "const KEY = 'trackly:request-detail-tab';",
+      to: "const KEY = 'trackly:request-detail-tab';\nimport { apiCall } from '@trackly/transport/client';\nvoid apiCall('device_statuses_list');",
+      expect: /packages\/requests\/src\/chat\/tabStore\.svelte\.ts:\d+: .*device_statuses_list/,
     },
   ];
   for (const c of cases) {

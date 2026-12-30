@@ -34,7 +34,7 @@ import { stripComments } from './_strip.mjs';
 
 const TAG = '[check-request-chat-frames]';
 const DIR = 'features/requests/chat/';
-const FRAMES = DIR + 'requestChatFrames.ts';
+const FRAMES = '../../packages/requests/src/chat/requestChatFrames.ts';
 const API = DIR + 'requestChatApi.ts';
 const STORE = DIR + 'requestThreadStore.svelte.ts';
 const VIEW = DIR + 'RequestThread.svelte';
