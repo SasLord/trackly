@@ -24,8 +24,10 @@ export function actionLabel(action: string): string {
     // Завершение ремонта (сервер пишет custom:repair_complete) — та же «Выполнена», что в чате.
     repair_complete: 'Выполнена',
     'custom:repair_complete': 'Выполнена',
+    // «Регистрация в AD»: одобрение Администратором.
+    ad_register_approve: 'Одобрена',
   };
-  return labels[action] ?? action;
+  return labels[action] ?? 'Изменение заявки';
 }
 
 // D-35: id целевой заявки для записи «объединена с…»; иначе null.

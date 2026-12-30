@@ -12,7 +12,9 @@
 //   [H5] пустое/пробельное примечание хвоста не даёт, непустое — обрезается;
 //   [H6] завершение ремонта (custom:repair_complete) в «Истории» = «Выполнена» с итогом работ;
 //   [H7] eventText: тексты ленты на модели чата дословно по 56-UI-SPEC §2.3; имя файла стёрто
-//        вместе с сообщением - так и сказано.
+//        вместе с сообщением - так и сказано;
+//   [H8] одобрение «Регистрации в AD» (ad_register_approve, U-1 фазы 56) в «Истории» = «Одобрена».
+//        В ленте этого кода нет: у такой заявки нет чата, поэтому в CODES его не вносить.
 //
 // Usage:
 //   node scripts/check-history-labels.mjs
@@ -53,6 +55,7 @@ const CODES = [
   'custom:repair_send',
   'custom:repair_complete',
   'repair_something_new',
+  'something_new',
 ];
 
 /** Где лента говорит иначе, чем «История» (56-UI-SPEC §2.3): место и заявка вынесены из фразы. */
@@ -139,6 +142,13 @@ function runChecks(m) {
       `Выполнена; ${ACTOR}; заменён блок питания`,
     );
   }
+  // H8: request_service.rs, одобрение регистрации.
+  eq(
+    'H8',
+    'ad_register_approve',
+    m.entryText({ action: 'ad_register_approve', notes: null, actorName: ACTOR }),
+    `Одобрена; ${ACTOR}`,
+  );
   // H7: [код, поля события, текст, вторая строка, слово заявки, имя файла после текста]
   const place = { placePath: 'Корпус А / Склад' };
   const att = { attachment: { name: 'foto.jpg' } };
@@ -239,7 +249,7 @@ async function main() {
         'custom: не снимается в entryParts',
         "const code = e.action.replace(/^custom:/, '');",
         'const code = e.action;',
-        'H2',
+        'H1',
       ],
       [
         'подпись завершения ремонта удалена',
@@ -271,6 +281,13 @@ async function main() {
         'switch (e.action) {',
         'H7',
       ],
+      [
+        '«История»: неизвестный код показан как есть',
+        "return labels[action] ?? 'Изменение заявки';",
+        'return labels[action] ?? action;',
+        'H2',
+      ],
+      ['подпись одобрения регистрации удалена', "    ad_register_approve: 'Одобрена',\n", '', 'H8'],
       [
         'лента: место перемещения потеряно',
         'second: place ? `Устройство перемещено: «${place}»` : null,',
