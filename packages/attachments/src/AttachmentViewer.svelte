@@ -11,7 +11,7 @@
   import { formatFileSize } from '@trackly/kit/utils/formatFileSize';
   import { formatDateTimeShort } from '@trackly/kit/utils/date';
   import { attachmentUrl, downloadAttachment, probeAttachment } from './api';
-  import { actorLabel } from './labels';
+  import { actorLabel, removerUnknown } from './labels';
   import { CODEC_TEXT, mediaKind, pauseOthers } from './media';
   import type { AttachmentDto } from './types';
   import { fitSize, loadZoomMode, saveZoomMode, ZOOM_MODES, type ZoomMode } from './zoomMode';
@@ -90,7 +90,7 @@
   };
   const deletedLine = $derived(
     live && live.deletedAtUtc !== null
-      ? `Удалено · ${actorLabel(live.deletedByName, live.deletedById)} · ${formatDateTimeShort(live.deletedAtUtc)}`
+      ? `Удалено · ${removerUnknown(live) ? 'убран правкой сообщения' : actorLabel(live.deletedByName, live.deletedById)} · ${formatDateTimeShort(live.deletedAtUtc)}`
       : '',
   );
 

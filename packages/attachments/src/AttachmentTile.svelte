@@ -10,7 +10,7 @@
   import { formatDateTimeShort } from '@trackly/kit/utils/date';
   import AttachmentTypeIcon, { iconKindForMime } from './AttachmentTypeIcon.svelte';
   import { attachmentUrl } from './api';
-  import { actorLabel } from './labels';
+  import { actorLabel, removerUnknown } from './labels';
   import type { AttachmentDto } from './types';
 
   interface Props {
@@ -51,10 +51,13 @@
   const iconKind = $derived(iconKindForMime(item.mime, item.originalName));
   const who = $derived(actorLabel(item.uploadedByName, item.uploadedById));
   const whoWhen = $derived(`${who} · ${formatDateTimeShort(item.createdAtUtc)}`);
+  const remover = $derived(
+    removerUnknown(item)
+      ? 'Убран правкой сообщения'
+      : `Удалил: ${actorLabel(item.deletedByName, item.deletedById)}`,
+  );
   const deletedLine = $derived(
-    item.deletedAtUtc !== null
-      ? `Удалил: ${actorLabel(item.deletedByName, item.deletedById)} · ${formatDateTimeShort(item.deletedAtUtc)}`
-      : '',
+    item.deletedAtUtc !== null ? `${remover} · ${formatDateTimeShort(item.deletedAtUtc)}` : '',
   );
   const primary = $derived<'open' | 'download'>(missing || item.viewable ? 'open' : 'download');
   const ariaLabel = $derived(
@@ -151,9 +154,11 @@
         {#if tileState === 'deleted' && canManageDeleted && !readonly}
           <!-- svelte-ignore a11y_no_redundant_roles -->
           <hr role="separator" />
-          <button type="button" role="menuitem" onclick={() => onRestore?.(item)}>
-            Восстановить
-          </button>
+          {#if !item.removedByEdit}
+            <button type="button" role="menuitem" onclick={() => onRestore?.(item)}>
+              Восстановить
+            </button>
+          {/if}
           <button type="button" role="menuitem" class="menu-danger" onclick={() => onPurge?.(item)}>
             Удалить навсегда
           </button>
