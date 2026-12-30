@@ -833,6 +833,7 @@ async fn purge_erases_the_name_after_a_merge_in_the_new_model() {
 
 /// Старое сообщение разделилось на два: стирание одной части не трогает имена файлов другой, даже
 /// если такой файл уже стёрт из «Вложений», а старая запись помнит только номер целого сообщения.
+/// Живой файл другой части тоже сохраняет имя.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn purge_of_one_part_keeps_the_names_of_the_other() {
     let w = world().await;
@@ -841,7 +842,11 @@ async fn purge_of_one_part_keeps_the_names_of_the_other() {
     for n in 1..=12 {
         files.push(legacy_file(&w, old, n).await);
     }
-    for (id, name) in [(files[0], "первая.png"), (files[11], "вторая.png")] {
+    for (id, name) in [
+        (files[0], "первая.png"),
+        (files[10], "живая.png"),
+        (files[11], "вторая.png"),
+    ] {
         rename(&w, id, name).await;
         let row = json!({ "attachment_id": id, "name": name, "message_id": old }).to_string();
         let who = Some(w.author.id);
@@ -859,7 +864,9 @@ async fn purge_of_one_part_keeps_the_names_of_the_other() {
     let parts = moved(&w, old);
     assert_eq!(parts.len(), 2);
     let parent = "SELECT parent_id FROM attachments WHERE id = ?1";
-    assert_eq!(get::<i64>(&w, parent, files[11]), parts[1]);
+    for id in &files[10..] {
+        assert_eq!(get::<i64>(&w, parent, *id), parts[1]);
+    }
     ok(
         &w,
         "attachments_delete",
@@ -875,15 +882,19 @@ async fn purge_of_one_part_keeps_the_names_of_the_other() {
     )
     .await;
 
+    let named = |rows: Vec<(String, String, Value, i64)>, name: &str| {
+        rows.iter().filter(|r| r.1 == name).count()
+    };
+    let live = named(history(&w, w.request).await, "живая.png");
+    assert!(live > 0, "запись о живом файле есть");
+
     delete_by_author(&w, parts[0]).await;
     ok(&w, "chatmod_message_purge", &w.admin, at(&w, parts[0])).await;
 
     assert_eq!(places(&w, "первая.png"), Vec::<String>::new());
-    let named = |rows: Vec<(String, String, Value, i64)>| {
-        rows.iter().filter(|r| r.1 == "вторая.png").count()
-    };
+    assert_eq!(named(history(&w, w.request).await, "живая.png"), live);
     assert_eq!(
-        named(history(&w, w.request).await),
+        named(history(&w, w.request).await, "вторая.png"),
         3,
         "две «приложен», удалён"
     );

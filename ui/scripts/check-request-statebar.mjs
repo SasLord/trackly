@@ -15,7 +15,8 @@
 //   [E1] repair_receive рядом с repair_complete той же секунды - рядовое, секундой раньше -
 //        заметное; событие файла между ними не мешает;
 //   [E2] ключ, автор, «своё», комментарий только при showNotes, файл и ссылка на заявку;
-//   [C1] каждый код, который Rust пишет для entity_type = "request", известен eventView и подписан.
+//   [C1] каждый код, который Rust пишет для entity_type = "request", известен eventView и подписан;
+//   [C2] он же в том виде, как записан, подписан и в «Истории» заявки (entryText, U-1 фазы 56).
 // Чего не проверяет: вид полосы и строк - это компоненты и живая проверка.
 //
 // Usage: node scripts/check-request-statebar.mjs [--selftest]
@@ -27,20 +28,28 @@ import { gateMain, installHarness, srcUrl, UI } from './_rune-harness.mjs';
 const TAG = '[check-request-statebar]';
 const VIEW = 'features/requests/chat/eventPresentation.ts';
 const THREAD = 'features/requests/chat/threadEvent.ts';
+const LABELS = 'features/requests/historyLabels.ts';
 const BAR = 'features/requests/chat/stateBar.ts';
 const DATES = '../../packages/chat/src/policies/dates.ts';
 const CRATES = path.resolve(UI, '../crates');
 
 // У заявки «Регистрация в AD» чата нет (UI-SPEC §2.2): до ленты эти коды не доходят.
 const NO_CHAT = ['ad_register_approve'];
+// В «Истории» удалённую заявку не открыть (сервер отвечает 404), а события файлов показывает
+// AttachmentHistory: RequestDetail их отбрасывает (check-attachments-block [G10]).
+const NO_HISTORY = (raw) => raw === 'custom:delete' || raw.startsWith('custom:attachment_');
 
 // ---------------------------------------------------------------- коды из исходников Rust
 
-/** Коды аудита заявки в тексте одного файла; `bad` - записи, код которых прочитать не вышло. */
+/** Коды аудита заявки в тексте одного файла: `raw` - как записаны, `codes` - без custom:; `bad` - записи, код которых прочитать не вышло. */
 function codesIn(src, transitionCodes) {
   const codes = new Set();
+  const raw = new Set();
   const bad = [];
-  const add = (c) => codes.add(c.replace(/^custom:/, ''));
+  const add = (c) => {
+    raw.add(c);
+    codes.add(c.replace(/^custom:/, ''));
+  };
   for (const m of src.matchAll(/entity_type:\s*"request"\s*,/g)) {
     const field = /^[^}]*?\baction\s*(?::\s*([^,]+))?,/.exec(src.slice(m.index));
     const expr = field && (field[1]?.trim() ?? 'action');
@@ -50,7 +59,7 @@ function codesIn(src, transitionCodes) {
     // Код пришёл переменной `action`: годятся все коды этого файла, без них запись не прочитана.
     // Строка на `_` - префикс для разбора, а не код.
     else if (expr === 'action' && /"custom:[a-z_]*[a-z]"/.test(src))
-      for (const c of src.matchAll(/"custom:([a-z_]*[a-z])"/g)) add(c[1]);
+      for (const c of src.matchAll(/"(custom:[a-z_]*[a-z])"/g)) add(c[1]);
     else bad.push(`не прочитан код аудита: ${expr ?? src.slice(m.index, m.index + 80)}`);
   }
   // Вторая запись той же операции: `entry.action = "…"`.
@@ -63,8 +72,8 @@ function codesIn(src, transitionCodes) {
     else bad.push(`не прочитан код в SQL: ${m[1]}`);
   }
   // Общий сервис вложений: вид родителя приходит переменной.
-  for (const m of src.matchAll(/"custom:(attachment_[a-z_]+)"/g)) add(m[1]);
-  return { codes, bad };
+  for (const m of src.matchAll(/"(custom:attachment_[a-z_]+)"/g)) add(m[1]);
+  return { codes, raw, bad };
 }
 
 function rustFiles() {
@@ -83,13 +92,15 @@ function serverCodes() {
   const body = /fn audit_action\(&self\)[^{]*\{([\s\S]*?)\n {4}\}/.exec(printers)?.[1] ?? '';
   const transition = [...body.matchAll(/=>\s*"([^"]+)"/g)].map((m) => m[1]);
   const codes = new Set();
+  const raw = new Set();
   const bad = transition.length === 0 ? ['RequestTransitionOp::audit_action не прочитан'] : [];
   for (const f of rustFiles()) {
     const r = codesIn(fs.readFileSync(f, 'utf8'), transition);
     r.codes.forEach((c) => codes.add(c));
+    r.raw.forEach((c) => raw.add(c));
     bad.push(...r.bad.map((b) => `${path.relative(CRATES, f)}: ${b}`));
   }
-  return { codes, bad };
+  return { codes, raw, bad };
 }
 
 // ---------------------------------------------------------------------------- проверки
@@ -169,7 +180,7 @@ async function runCases(overrides) {
   const { eventView } = await import(srcUrl(VIEW));
   const { toThreadEvents, eventKey } = await import(srcUrl(THREAD));
   const { buildStateBar } = await import(srcUrl(BAR));
-  const { eventText } = await import(srcUrl('features/requests/historyLabels.ts'));
+  const { eventText, entryText } = await import(srcUrl(LABELS));
   const { iconName } = await import(
     new URL('../../packages/link-design/src/icons.ts', import.meta.url).href
   );
@@ -461,6 +472,13 @@ async function runCases(overrides) {
     if (eventText({ action: `custom:${code}` }).text === other)
       bad.push(`[C1] ${code}: нет подписи`);
   }
+  // C2: «История» подписывает код ровно в том виде, в каком его пишет сервер.
+  eq('C2', 'поиск кодов', [...probe.raw], ['custom:new_code', 'custom:next_code', 'sql_code']);
+  const vague = entryText({ action: 'нет такого' });
+  eq('C2', 'подпись неизвестного', vague, other);
+  for (const raw of server.raw)
+    if (!NO_HISTORY(raw) && entryText({ action: raw }) === vague)
+      bad.push(`[C2] ${raw}: нет подписи в «Истории»`);
   for (const code of NO_CHAT)
     if (!server.codes.has(code)) bad.push(`[C1] исключение ${code} больше не нужно`);
   eq('C1', 'неизвестный код', eventView('custom:whatever'), {
@@ -607,6 +625,20 @@ const MUTANTS = [
     from: "    case 'repair_assign_device':\n      return plain('work', 'device');\n",
     to: '',
     expect: 'C1',
+  },
+  {
+    name: '«История»: одобрение регистрации без подписи',
+    file: LABELS,
+    from: "    ad_register_approve: 'Одобрена',\n",
+    to: '',
+    expect: 'C2',
+  },
+  {
+    name: '«История»: событие ремонта без подписи',
+    file: LABELS,
+    from: "    case 'repair_assign_device':\n      return { text: 'Указано устройство', who, suffix: '' };\n",
+    to: '',
+    expect: 'C2',
   },
 ];
 

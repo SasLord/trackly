@@ -396,6 +396,42 @@ async fn upload_overtaken_by_closing_leaves_nothing() {
     })
 }
 
+/// Отказ убирает только своё: такой же файл, уже приложенный к заявке, хранится под тем же хешем,
+/// и его содержимое с миниатюрой остаются на диске.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn refused_upload_keeps_the_same_file_attached_elsewhere() {
+    timed!(async {
+        let w = world().await;
+        let png = attachments_support::tiny_png();
+        let up = upload(&w.ctx, &author(&w), req(w.request), "акт.png", &png)
+            .await
+            .expect("загрузка");
+        let kept = up.attachment.expect("принят").id;
+        let files = || {
+            let mut files = stored_files(w.ctx.attachments.store().root());
+            files.sort();
+            files
+        };
+        let before = files();
+        assert_eq!(before.len(), 2, "содержимое и миниатюра: {before:?}");
+
+        let change = "UPDATE requests SET status = 'completed' WHERE id = ?1";
+        let out = upload_overtaken(&w, change).await;
+        assert!(matches!(out, Err(AppError::Forbidden)), "{out:?}");
+
+        assert_eq!(files(), before);
+        for kind in [ReadKind::File, ReadKind::Thumb] {
+            let opened = w
+                .ctx
+                .attachments
+                .open_for_read(kept, &author(&w), kind)
+                .await;
+            assert!(opened.is_ok(), "файл заявки открывается");
+        }
+        w.ctx.shutdown.cancel();
+    })
+}
+
 /// Уже застрявшие файлы снимает проверка целостности. Живые черновики открытой заявки, комнаты
 /// и диалога, а также отправленные файлы закрытой заявки остаются.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
