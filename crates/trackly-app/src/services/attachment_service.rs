@@ -388,11 +388,13 @@ fn authorize_request_message(
 struct MessageFile {
     message_id: i64,
     request_id: i64,
+    /// Убран правкой: восстановить нельзя, стереть навсегда может Администратор.
+    removed_by_edit: bool,
 }
 
-/// `None` - вложение не из сообщения. Файл, убранный правкой, не существует ни для кого:
-/// его нельзя ни восстановить, ни стереть (T-56-13-02).
-fn message_file_on(
+/// Файл сообщения для удаления; `None` - вложение не из сообщения. Убранного правкой для
+/// удаления нет: он уже удалён.
+fn live_message_file_on(
     conn: &rusqlite::Connection,
     parent: ParentRef,
     id: i64,
@@ -400,12 +402,40 @@ fn message_file_on(
     if parent.kind != ParentKind::ImMessage {
         return Ok(None);
     }
+    match message_file_on(conn, parent, id)? {
+        Some(f) if f.removed_by_edit => Err(AppError::NotFound {
+            entity: "attachment",
+            id,
+        }),
+        file => Ok(file),
+    }
+}
+
+/// `None` - вложение не из сообщения. Исходная строка у заявки, объединённой до переноса, -
+/// тоже файл сообщения, если его убрали правкой. Файлов стёртого сообщения нет ни для кого.
+fn message_file_on(
+    conn: &rusqlite::Connection,
+    parent: ParentRef,
+    id: i64,
+) -> Result<Option<MessageFile>, AppError> {
+    if parent.kind == ParentKind::Request {
+        let source = im_ops::source_removed_by_edit_on(conn, id)?;
+        return Ok(source.map(|message_id| MessageFile {
+            message_id,
+            request_id: parent.id,
+            removed_by_edit: true,
+        }));
+    }
+    if parent.kind != ParentKind::ImMessage {
+        return Ok(None);
+    }
     im_ops::request_message_files_on(conn, parent.id)?
-        .filter(|f| f.file_ids.contains(&id))
+        .filter(|f| !f.purged)
         .map(|f| {
             Some(MessageFile {
                 message_id: parent.id,
                 request_id: f.request_id,
+                removed_by_edit: !f.file_ids.contains(&id),
             })
         })
         .ok_or(AppError::NotFound {
@@ -427,13 +457,13 @@ impl Changed {
         Self { parent, feed: None }
     }
 
-    fn message(file: &MessageFile, feed: ImEffect) -> Self {
+    fn message(file: &MessageFile, feed: Option<ImEffect>) -> Self {
         Self {
             parent: ParentRef {
                 kind: ParentKind::Request,
                 id: file.request_id,
             },
-            feed: Some(feed),
+            feed,
         }
     }
 }
@@ -640,7 +670,7 @@ impl AttachmentService {
                     repo.list_by_parent_on(&conn, parent.kind.as_str(), parent.id, include_deleted)?
                 }
             };
-            let rows = im_ops::keep_referenced_files_on(&conn, rows)?;
+            let rows = im_ops::request_files_view_on(&conn, rows, perms.can_manage_deleted)?;
             Ok::<_, AppError>((rows, left_files))
         })
         .await
@@ -649,7 +679,7 @@ impl AttachmentService {
         let max_video = self.video_limit().await?;
         let mut items = Vec::new();
         let mut deleted = Vec::new();
-        for r in &rows {
+        for (r, removed_by_edit) in &rows {
             // D-03: в черновике чата виден только собственный файл.
             if parent.kind == ParentKind::ImDraft && r.uploaded_by_user_id != caller.user_id {
                 continue;
@@ -665,7 +695,8 @@ impl AttachmentService {
                 }
                 continue;
             }
-            let dto = self.to_dto(r);
+            let mut dto = self.to_dto(r);
+            dto.removed_by_edit = *removed_by_edit;
             if r.deleted_at_utc.is_some() {
                 deleted.push(dto);
             } else {
@@ -707,6 +738,7 @@ impl AttachmentService {
             deleted_by_id: r.deleted_by_user_id,
             deleted_at_utc: r.deleted_at_utc,
             from_message: r.message_id.is_some() || r.parent_kind == ParentKind::ImMessage.as_str(),
+            removed_by_edit: false,
         }
     }
 
@@ -794,7 +826,7 @@ impl AttachmentService {
             });
         }
         // S-CR-01: вышедшему - только файлы снимка на `left_seq` (и убранные правкой позже).
-        // D-18: убранный правкой файл сообщения заявки не виден и Администратору.
+        // D-18: убранный правкой файл сообщения заявки открывает только Администратор.
         let (left_files, edited_out) = if parent.kind == ParentKind::ImMessage {
             let readers = self.readers.clone();
             let who = caller.clone();
@@ -812,7 +844,8 @@ impl AttachmentService {
         };
         let hidden = match &left_files {
             Some(files) => !files.contains(&id),
-            None => edited_out || (row.deleted_at_utc.is_some() && !perms.can_manage_deleted),
+            None if row.deleted_at_utc.is_some() => !perms.can_manage_deleted,
+            None => edited_out,
         };
         if hidden {
             return Err(AppError::NotFound {
@@ -1296,7 +1329,7 @@ impl AttachmentService {
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
-                let file = message_file_on(&tx, parent, id)?;
+                let file = live_message_file_on(&tx, parent, id)?;
                 if !repo.soft_delete_on(&tx, id, user_id, now)? {
                     return Ok(None);
                 }
@@ -1304,7 +1337,7 @@ impl AttachmentService {
                 let changed = if let Some(file) = file {
                     insert_message_audit(&audit_repo, &tx, &file, action, user_id, id, &name, now)?;
                     let feed = im_ops::touch_message_on(&tx, file.message_id, now)?;
-                    Changed::message(&file, feed)
+                    Changed::message(&file, Some(feed))
                 } else {
                     insert_audit(
                         &audit_repo,
@@ -1363,7 +1396,8 @@ impl AttachmentService {
             .await
     }
 
-    /// Restore a soft-deleted attachment (D-17): Admin only, parent must be live.
+    /// Restore a soft-deleted attachment (D-17): Admin only, parent must be live. A file
+    /// removed by editing its message is refused: the message no longer refers to it.
     pub async fn restore(&self, caller: &Identity, id: i64) -> Result<(), AppError> {
         let (row, parent) = self.load_row(id).await?;
         self.authorize(parent, caller, Intent::ManageDeleted)
@@ -1380,6 +1414,13 @@ impl AttachmentService {
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
                 let file = message_file_on(&tx, parent, id)?;
+                if file.as_ref().is_some_and(|f| f.removed_by_edit) {
+                    return Err(AppError::Validation {
+                        field: "attachment".to_string(),
+                        message: "Файл убран правкой сообщения, восстановить его нельзя"
+                            .to_string(),
+                    });
+                }
                 if !repo.restore_on(&tx, id)? {
                     return Ok(None);
                 }
@@ -1387,7 +1428,7 @@ impl AttachmentService {
                 let changed = if let Some(file) = file {
                     insert_message_audit(&audit_repo, &tx, &file, action, user_id, id, &name, now)?;
                     let feed = im_ops::touch_message_on(&tx, file.message_id, now)?;
-                    Changed::message(&file, feed)
+                    Changed::message(&file, Some(feed))
                 } else {
                     insert_audit(
                         &audit_repo,
@@ -1445,7 +1486,7 @@ impl AttachmentService {
                     });
                 }
                 let file = message_file_on(&tx, parent, id)?;
-                if let Some(file) = &file {
+                if let Some(file) = file.as_ref().filter(|_| is_im(parent.kind)) {
                     // Без строки вложения старые записи о файле всплыли бы в ленте событий.
                     audit_repo.mark_message_file_on(&tx, id, file.message_id)?;
                 }
@@ -1454,7 +1495,12 @@ impl AttachmentService {
                 let (action, name) = ("custom:attachment_purged", &row.original_name);
                 let changed = if let Some(file) = file {
                     insert_message_audit(&audit_repo, &tx, &file, action, user_id, id, name, now)?;
-                    let feed = im_ops::touch_message_on(&tx, file.message_id, now)?;
+                    // Убранного правкой в сообщении уже нет: лента не меняется.
+                    let feed = if file.removed_by_edit {
+                        None
+                    } else {
+                        Some(im_ops::touch_message_on(&tx, file.message_id, now)?)
+                    };
                     Changed::message(&file, feed)
                 } else {
                     insert_audit(

@@ -16,6 +16,8 @@ export interface AttachmentDto {
   deletedById: number | null;
   deletedAtUtc: number | null;
   fromMessage: boolean;
+  /** Убран правкой сообщения: удалить навсегда можно, восстановить нельзя. */
+  removedByEdit: boolean;
 }
 
 export interface AttachmentHistoryEventDto {

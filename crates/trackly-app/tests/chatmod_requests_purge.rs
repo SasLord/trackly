@@ -904,10 +904,53 @@ async fn edit_to(m: &Merged, text: &str, files: &[i64]) {
     ok(&m.w, "im_edit", &m.w.author, body).await;
 }
 
+/// Заявки, у которых строка с этим содержимым жива или, наоборот, помечена удалённой.
+fn requests_with(m: &Merged, hash: &str, deleted: bool) -> Vec<i64> {
+    let mark = "SELECT deleted_at_utc IS NOT NULL FROM attachments WHERE id = ?1";
+    let rows = rows_with(&m.w, hash).into_iter();
+    rows.filter(|r| r.1 == "request" && get::<bool>(&m.w, mark, r.0) == deleted)
+        .map(|r| r.2)
+        .collect()
+}
+
 /// Заявки, у которых файл с этим содержимым есть во «Вложениях».
 fn holders(m: &Merged, hash: &str) -> Vec<i64> {
-    let rows = rows_with(&m.w, hash).into_iter();
-    rows.filter(|r| r.1 == "request").map(|r| r.2).collect()
+    requests_with(m, hash, false)
+}
+
+/// `(id, removedByEdit)` в «Удалённых» заявки у Администратора.
+async fn deleted_at(w: &World, request: i64) -> Vec<(i64, bool)> {
+    let body = json!({ "parentKind": "request", "parentId": request });
+    let r = ok(w, "attachments_list", &w.admin, body).await;
+    let rows = r["deleted"].as_array().unwrap_or_else(|| panic!("{r}"));
+    rows.iter()
+        .map(|a| {
+            let by_edit = a["removedByEdit"].as_bool();
+            (
+                a["id"].as_i64().unwrap(),
+                by_edit.unwrap_or_else(|| panic!("{r}")),
+            )
+        })
+        .collect()
+}
+
+/// Лента событий заявки и счётчик Менеджера.
+async fn feed_of(w: &World, request: i64) -> (Value, Value) {
+    let events = json!({ "requestId": request });
+    let events = ok(w, "request_chat_events", &w.manager, events).await;
+    let unread = ok(w, "request_chat_unread", &w.manager, json!({})).await;
+    // Строка «Приложен файл» остаётся, но файла по ней уже не открыть: `available` меняется.
+    let rows = events["events"].as_array().unwrap().iter();
+    let rows = rows.map(|e| json!([e["auditId"], e["action"]])).collect();
+    (rows, unread)
+}
+
+/// Кто удалил файл `name` по «Истории» заявки.
+async fn removals(w: &World, request: i64, name: &str) -> Vec<Value> {
+    let rows = history(w, request).await.into_iter();
+    rows.filter(|e| e.0 == "deleted" && e.1 == name)
+        .map(|e| e.2)
+        .collect()
 }
 
 /// Автор убрал из сообщения первый файл из двух: он ушёл и у присоединённых заявок, второй остался.
@@ -924,23 +967,46 @@ async fn edit_takes_the_removed_file_everywhere(twice: bool) {
     assert_eq!(holders(&m, &m.hash), absorbed);
     assert_eq!(told(&mut rx), Vec::<i64>::new());
 
+    let before = feed_of(&m.w, m.requests[0]).await;
     edit_to(&m, "снимок", &files[1..]).await;
     assert_eq!(holders(&m, &m.hash), Vec::<i64>::new());
+    assert_eq!(requests_with(&m, &m.hash, true), absorbed);
     assert_eq!(holders(&m, &m.second), absorbed, "оставшийся файл");
-    assert_eq!(link(&m.w, m.file).await, StatusCode::NOT_FOUND);
+    assert_eq!(link(&m.w, m.file).await, StatusCode::OK, "Администратор");
     // Открытые «Вложения» каждой заявки перечитают список.
     assert_eq!(told(&mut rx), m.requests);
-    // Строка сообщения хранит файл для расследования, поэтому содержимое на диске.
-    assert_eq!(rows_with(&m.w, &m.hash).len(), 1);
     assert!(blob(&m.w, &m.hash));
-    // Имя в «Истории» стирает только «Удалить навсегда».
-    for r in &absorbed {
-        let rows = history(&m.w, *r).await;
-        assert!(rows.iter().any(|e| e.1 == "фото1.png"), "{rows:?}");
+    // «История» каждой заявки говорит, кто удалил файл; второй файл никто не удалял.
+    let author = json!(m.w.author.name);
+    for r in &m.requests {
+        let by = removals(&m.w, *r, "фото1.png").await;
+        assert_eq!(by, std::slice::from_ref(&author), "заявка {r}");
+        assert_eq!(removals(&m.w, *r, "фото2.png").await, Vec::<Value>::new());
     }
-    // Потом стёрли сообщение: ссылок не осталось, файл ушёл с диска.
+    assert_eq!(feed_of(&m.w, m.requests[0]).await, before, "лента A");
+    // Менеджер файла у присоединённой не видит, Администратор видит, но вернуть не может.
+    let a = m.requests[0];
+    assert_eq!(deleted_at(&m.w, a).await, [(m.file, true)]);
+    let id = json!({ "id": m.file });
+    let (st, r) = post(&m.w.ctx, "attachments_restore", &m.w.admin.ck, id.clone()).await;
+    assert!(st.is_client_error(), "{st} {r}");
+    let body = json!({ "parentKind": "request", "parentId": a });
+    let seen = ok(&m.w, "attachments_list", &m.w.manager, body).await;
+    let own: Vec<&Value> = seen["items"].as_array().unwrap().iter().collect();
+    assert!(own.len() == 1 && own[0]["originalName"] == "фото2.png");
+    assert_eq!(seen["deleted"], json!([]));
+
+    // Стереть его у присоединённой заявки можно отдельно; лента и счётчик молчат.
+    ok(&m.w, "attachments_purge", &m.w.admin, id).await;
+    assert!(deleted_at(&m.w, a).await.is_empty());
+    assert_eq!(feed_of(&m.w, a).await, before, "лента после стирания");
+    // Потом стёрли сообщение: ссылок не осталось, файл ушёл с диска, имя - из всех записей.
     purge_as_author_and_admin(&m).await;
+    assert_eq!(rows_with(&m.w, &m.hash), vec![]);
     assert!(!blob(&m.w, &m.hash) && !blob(&m.w, &m.second));
+    for name in ["фото1.png", "фото2.png"] {
+        assert_eq!(places(&m.w, name), Vec::<String>::new());
+    }
     m.w.ctx.shutdown.cancel();
 }
 
@@ -963,7 +1029,34 @@ async fn edit_keeps_the_same_file_attached_separately() {
     edit_to(&m, "снимок", &files[1..]).await;
     assert_eq!(holders(&m, &m.hash), m.requests, "по отдельному файлу");
     assert_eq!(link(&m.w, own).await, StatusCode::OK);
-    assert_eq!(link(&m.w, m.file).await, StatusCode::NOT_FOUND);
+    assert_eq!(deleted_at(&m.w, m.requests[0]).await, [(m.file, true)]);
+    // Отдельный файл, удалённый как обычно, восстанавливается.
+    let id = json!({ "id": own });
+    ok(&m.w, "attachments_delete", &m.w.admin, id.clone()).await;
+    let listed = deleted_at(&m.w, m.requests[0]).await;
+    assert!(listed.contains(&(own, false)), "{listed:?}");
+    ok(&m.w, "attachments_restore", &m.w.admin, id).await;
+    m.w.ctx.shutdown.cancel();
+}
+
+/// Убранный правкой файл Администратор уже стёр у основной заявки. «Удалить навсегда» сообщения
+/// всё равно забирает строки присоединённых, содержимое и имена.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn purge_takes_the_sources_of_a_file_purged_after_the_edit() {
+    let m = merged(true, false).await;
+    let files = files_of(&m);
+    edit_to(&m, "снимок", &files[1..]).await;
+    let id = json!({ "id": files[0] });
+    ok(&m.w, "attachments_purge", &m.w.admin, id).await;
+    assert_eq!(requests_with(&m, &m.hash, true), m.requests[..2]);
+    // Восстановить у присоединённой нельзя и теперь.
+    assert_eq!(deleted_at(&m.w, m.requests[0]).await, [(m.file, true)]);
+    assert!(blob(&m.w, &m.hash));
+
+    purge_as_author_and_admin(&m).await;
+    assert_eq!(rows_with(&m.w, &m.hash), vec![]);
+    assert!(!blob(&m.w, &m.hash), "файл остался на диске");
+    assert_eq!(places(&m.w, "фото1.png"), Vec::<String>::new());
     m.w.ctx.shutdown.cancel();
 }
 
@@ -977,6 +1070,11 @@ async fn edit_takes_the_file_deleted_from_the_list_before() {
     assert_eq!(holders(&m, &m.hash), m.requests[..1], "отдельное удаление");
     edit_to(&m, "снимок", &files[1..]).await;
     assert_eq!(holders(&m, &m.hash), Vec::<i64>::new());
+    // У основной удаление уже записано, у присоединённой его ещё не было.
+    let by = removals(&m.w, m.requests[1], "фото1.png").await;
+    assert_eq!(by, [json!(m.w.admin.name)]);
+    let by = removals(&m.w, m.requests[0], "фото1.png").await;
+    assert_eq!(by, [json!(m.w.author.name)]);
     m.w.ctx.shutdown.cancel();
 }
 
@@ -985,10 +1083,17 @@ async fn edit_takes_the_file_deleted_from_the_list_before() {
 async fn plain_delete_keeps_the_files_at_every_merged_request() {
     let m = merged(true, false).await;
     let before = (rows_with(&m.w, &m.hash), rows_with(&m.w, &m.second));
+    let mut logs = Vec::new();
+    for r in &m.requests {
+        logs.push(history(&m.w, *r).await);
+    }
     let (st, r) = delete(&m.w.ctx, &m.w.author.ck, m.conv, m.mid).await;
     assert_eq!(st, StatusCode::OK, "{r}");
     let after = (rows_with(&m.w, &m.hash), rows_with(&m.w, &m.second));
     assert_eq!(after, before);
+    for (r, log) in m.requests.iter().zip(&logs) {
+        assert_eq!(&history(&m.w, *r).await, log, "«История» заявки {r}");
+    }
     assert_eq!(link(&m.w, m.file).await, StatusCode::OK);
     m.w.ctx.shutdown.cancel();
 }

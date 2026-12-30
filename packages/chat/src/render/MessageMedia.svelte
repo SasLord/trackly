@@ -55,6 +55,7 @@
         deletedById: null,
         deletedAtUtc: null,
         fromMessage: true,
+        removedByEdit: false,
       })),
   );
 

@@ -135,7 +135,8 @@ impl SqliteAttachmentRepository {
 
     /// Блок «Вложения» заявки: её файлы и файлы сообщений её беседы (D-18) в порядке
     /// `created_at_utc, id`. Файлы сообщений вызывающий обязан ещё пропустить через
-    /// `im_ops::keep_referenced_files_on`: здесь есть и убранные правкой.
+    /// `im_ops::keep_referenced_files_on` или `request_files_view_on`: здесь есть и убранные
+    /// правкой.
     pub fn list_request_files_on(
         &self,
         conn: &Connection,

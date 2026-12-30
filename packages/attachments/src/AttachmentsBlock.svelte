@@ -141,6 +141,7 @@
       deletedById: null,
       deletedAtUtc: null,
       fromMessage: false,
+      removedByEdit: false,
     };
   }
 

@@ -1500,6 +1500,8 @@ fn request_of_conversation_on(conn: &Connection, conv: i64) -> Result<Option<i64
 pub struct RequestMessageFiles {
     pub request_id: i64,
     pub file_ids: Vec<i64>,
+    /// Сообщение стёрто навсегда: его файлы не выдаются никому.
+    pub purged: bool,
 }
 
 /// Тело последнего живого снимка удалённого сообщения. Именно `deleted = 0`: подъём
@@ -1519,8 +1521,9 @@ fn last_live_body_on(
 }
 
 /// Состав файлов сообщения заявки: у живого - по документу, у удалённого - по последнему
-/// живому снимку, у стёртого навсегда пусто. Файл вне состава убран правкой и не
-/// показывается нигде. `None` - сообщения нет или беседа другого вида.
+/// живому снимку, у стёртого навсегда пусто. Файл вне состава убран правкой: его видит
+/// только Администратор в «Удалённых» ([`request_files_view_on`]). `None` - сообщения нет
+/// или беседа другого вида.
 pub fn request_message_files_on(
     conn: &Connection,
     message_id: i64,
@@ -1543,6 +1546,7 @@ pub fn request_message_files_on(
     Ok(Some(RequestMessageFiles {
         request_id,
         file_ids,
+        purged: row.purged,
     }))
 }
 
@@ -1552,6 +1556,19 @@ pub fn keep_referenced_files_on(
     conn: &Connection,
     rows: Vec<AttachmentRow>,
 ) -> Result<Vec<AttachmentRow>, AppError> {
+    let rows = request_files_view_on(conn, rows, false)?;
+    Ok(rows.into_iter().map(|(row, _)| row).collect())
+}
+
+/// Строки «Вложений» с признаком «убран правкой сообщения»: восстановить такой файл нельзя,
+/// сообщение на него не ссылается. С `manage_deleted` (Администратор) такие файлы остаются в
+/// списке, без него убираются. Признак получает и исходная строка у заявки, объединённой до
+/// Фазы 56 ([`source_removed_by_edit_on`]).
+pub fn request_files_view_on(
+    conn: &Connection,
+    rows: Vec<AttachmentRow>,
+    manage_deleted: bool,
+) -> Result<Vec<(AttachmentRow, bool)>, AppError> {
     let mut by_message = std::collections::HashMap::new();
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
@@ -1562,16 +1579,74 @@ pub fn keep_referenced_files_on(
                     e.insert(request_message_files_on(conn, row.parent_id)?)
                 }
             };
-            if files
-                .as_ref()
-                .is_some_and(|f| !f.file_ids.contains(&row.id))
-            {
+            if let Some(f) = files.as_ref().filter(|f| !f.file_ids.contains(&row.id)) {
+                if manage_deleted && !f.purged && row.deleted_at_utc.is_some() {
+                    out.push((row, true));
+                }
                 continue;
             }
         }
-        out.push(row);
+        let by_edit = manage_deleted
+            && row.deleted_at_utc.is_some()
+            && row.parent_kind == ParentKind::Request.as_str()
+            && source_removed_by_edit_on(conn, row.id)?.is_some();
+        out.push((row, by_edit));
     }
     Ok(out)
+}
+
+/// Сообщение, из которого правкой убрали файл с исходной строкой `attachment_id` у заявки,
+/// объединённой до Фазы 56; `None` - обычный файл или он ещё в сообщении.
+///
+/// Обратный ход [`merge_sources_on`]: от исходной строки по копиям к файлу сообщения. Если
+/// его строку уже стёрли, номер сообщения хранит запись о стирании.
+pub fn source_removed_by_edit_on(
+    conn: &Connection,
+    attachment_id: i64,
+) -> Result<Option<i64>, AppError> {
+    let Some(moved_at) = super::request_chat::migrated_at_on(conn)? else {
+        return Ok(None);
+    };
+    let copies: Vec<(i64, Option<i64>)> = {
+        let mut st = conn
+            .prepare_cached(
+                "WITH RECURSIVE copied(id, source) AS MATERIALIZED ( \
+                   SELECT json_extract(payload_json, '$.attachment_id'), \
+                          json_extract(payload_json, '$.source_attachment_id') \
+                     FROM audit_log \
+                    WHERE entity_type = 'request' AND action = 'custom:attachment_added' \
+                      AND CASE WHEN json_valid(payload_json) \
+                               THEN json_extract(payload_json, '$.source_attachment_id') END \
+                          IS NOT NULL), \
+                 chain(id) AS ( \
+                   SELECT id FROM copied WHERE source = ?1 \
+                   UNION SELECT c.id FROM copied c JOIN chain ON c.source = chain.id) \
+                 SELECT chain.id, COALESCE( \
+                   (SELECT parent_id FROM attachments \
+                     WHERE id = chain.id AND parent_kind = 'im_message'), \
+                   (SELECT json_extract(l.payload_json, '$.message_id') FROM audit_log l \
+                     WHERE l.entity_type = 'request' AND l.action = 'custom:attachment_purged' \
+                       AND l.created_at_utc >= ?2 \
+                       AND CASE WHEN json_valid(l.payload_json) \
+                                THEN json_extract(l.payload_json, '$.attachment_id') END \
+                           = chain.id)) \
+                   FROM chain",
+            )
+            .map_err(map_rusqlite)?;
+        let rows = st
+            .query_map(params![attachment_id, moved_at], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .map_err(map_rusqlite)?;
+        rows.collect::<Result<_, _>>().map_err(map_rusqlite)?
+    };
+    for (copy, message) in copies {
+        let Some(mid) = message else { continue };
+        if request_message_files_on(conn, mid)?.is_some_and(|f| !f.file_ids.contains(&copy)) {
+            return Ok(Some(mid));
+        }
+    }
+    Ok(None)
 }
 
 /// D-19: файлы живого сообщения заявки, которых больше нет: удалены из «Вложений» или
@@ -1943,7 +2018,7 @@ pub struct EditOutcome {
     pub changed: bool,
     /// Набор файлов сообщения стал другим.
     pub files_changed: bool,
-    /// Заявки, объединённые до Фазы 56, из «Вложений» которых ушла исходная строка файла.
+    /// Заявки, объединённые до Фазы 56, у которых исходная строка файла ушла в «Удалённые».
     pub sources: Vec<RequestAudience>,
 }
 
@@ -1951,11 +2026,12 @@ pub struct EditOutcome {
 ///
 /// Порядок строго: проверки -> снимок прежней версии -> новый seq/rev -> запись тела
 /// -> FTS -> вложения. `attachment_ids` - итоговый набор файлов документа: живые
-/// вложения сообщения, которых в нём нет, помечаются удалёнными; новые берутся из
-/// черновика этого автора в этой беседе (WR-03). Без ограничения по времени (D-01).
+/// вложения сообщения, которых в нём нет, помечаются удалёнными этим автором; новые берутся
+/// из черновика этого автора в этой беседе (WR-03). Без ограничения по времени (D-01).
 /// Убранный файл уходит и из «Вложений» заявок, объединённых до переноса
-/// ([`merge_sources_on`]). Содержимое остаётся на диске: строка сообщения, помеченная
-/// удалённой, на него ссылается (расследование, D-18).
+/// ([`merge_sources_on`]). В «Историю» каждой заявки пишется удаление; файл, удалённый из
+/// «Вложений» раньше, второй записи не получает. Содержимое остаётся на диске до «Удалить
+/// навсегда» (D-18, уточнение 2026-12-30).
 #[allow(clippy::too_many_arguments)]
 pub fn edit_message_on(
     conn: &Connection,
@@ -2038,14 +2114,10 @@ pub fn edit_message_on(
             return Err(validation("doc", "вложение недоступно"));
         }
     }
+    let request_id = request_of_conversation_on(conn, conv)?;
     for aid in &current {
         if !wanted.contains(aid) {
-            conn.execute(
-                "UPDATE attachments SET deleted_at_utc = ?2 \
-                 WHERE id = ?1 AND parent_kind = 'im_message' AND parent_id = ?3",
-                params![aid, now, message_id],
-            )
-            .map_err(map_rusqlite)?;
+            remove_file_by_edit_on(conn, *aid, request_id, message_id, user_id, now)?;
         }
     }
     // `have`, а не `current`: плитку файла, удалённого из «Вложений» раньше, тоже убрали правкой.
@@ -2061,7 +2133,11 @@ pub fn edit_message_on(
             .optional()
             .map_err(map_rusqlite)?;
         if let Some(hash) = hash {
-            source_requests.extend(drop_merge_sources_on(conn, *aid, &hash)?);
+            for s in merge_sources_on(conn, *aid, Some(&hash))? {
+                let request = Some(s.request_id);
+                remove_file_by_edit_on(conn, s.id, request, message_id, user_id, now)?;
+                source_requests.insert(s.request_id);
+            }
         }
     }
     let row = repo
@@ -2073,6 +2149,32 @@ pub fn edit_message_on(
         files_changed: wanted != have,
         sources: audiences_on(conn, source_requests)?,
     })
+}
+
+/// Файл убран правкой сообщения: строка помечается удалённой автором правки, в «Историю»
+/// заявки `request_id` идёт запись (у беседы без заявки её нет). Уже удалённую строку не
+/// трогает: кто и когда удалил, остаётся прежним.
+fn remove_file_by_edit_on(
+    conn: &Connection,
+    attachment_id: i64,
+    request_id: Option<i64>,
+    message_id: i64,
+    user_id: i64,
+    now: i64,
+) -> Result<(), AppError> {
+    let removed =
+        SqliteAttachmentRepository.soft_delete_on(conn, attachment_id, Some(user_id), now)?;
+    if let Some(request_id) = request_id.filter(|_| removed) {
+        SqliteAuditLogRepository.message_file_removed_on(
+            conn,
+            attachment_id,
+            request_id,
+            message_id,
+            user_id,
+            now,
+        )?;
+    }
+    Ok(())
 }
 
 /// Итог удаления сообщения.
@@ -2218,17 +2320,25 @@ pub struct PurgeOutcome {
     pub effect: ImEffect,
 }
 
-/// Исходные строки файла сообщения у заявок, объединённых до Фазы 56: `(id, заявка)`.
+/// Исходная строка файла сообщения у заявки, объединённой до Фазы 56.
+struct MergeSource {
+    id: i64,
+    request_id: i64,
+    hash: String,
+}
+
+/// Исходные строки файла сообщения у заявок, объединённых до Фазы 56.
 ///
 /// Тогда объединение копировало файл новой строкой, а прежняя оставалась у поглощённой заявки.
 /// Связь доказывает только журнал: запись о копии хранит `source_attachment_id`. Совпадения
 /// содержимого мало: тот же файл человек мог приложить отдельно. Объединений могло быть
 /// несколько, поэтому связь проходится до конца, даже если промежуточной строки уже нет.
+/// `hash` - содержимое файла; `None`, если строка самого файла уже стёрта.
 fn merge_sources_on(
     conn: &Connection,
     attachment_id: i64,
-    hash: &str,
-) -> Result<Vec<(i64, i64)>, AppError> {
+    hash: Option<&str>,
+) -> Result<Vec<MergeSource>, AppError> {
     let mut st = conn
         .prepare_cached(
             "WITH RECURSIVE copied(id, source) AS MATERIALIZED ( \
@@ -2242,28 +2352,62 @@ fn merge_sources_on(
              chain(id) AS ( \
                SELECT source FROM copied WHERE id = ?1 \
                UNION SELECT c.source FROM copied c JOIN chain ON c.id = chain.id) \
-             SELECT a.id, a.parent_id FROM attachments a JOIN chain ON chain.id = a.id \
-              WHERE a.parent_kind = 'request' AND a.content_hash = ?2 ORDER BY a.id",
+             SELECT a.id, a.parent_id, a.content_hash \
+               FROM attachments a JOIN chain ON chain.id = a.id \
+              WHERE a.parent_kind = 'request' AND (?2 IS NULL OR a.content_hash = ?2) \
+              ORDER BY a.id",
         )
         .map_err(map_rusqlite)?;
     let rows = st
-        .query_map(params![attachment_id, hash], |r| Ok((r.get(0)?, r.get(1)?)))
+        .query_map(params![attachment_id, hash], |r| {
+            Ok(MergeSource {
+                id: r.get(0)?,
+                request_id: r.get(1)?,
+                hash: r.get(2)?,
+            })
+        })
         .map_err(map_rusqlite)?;
     rows.collect::<Result<_, _>>().map_err(map_rusqlite)
 }
 
-/// Удаляет исходные строки файла ([`merge_sources_on`]); возвращает их заявки.
+/// Стирает исходные строки файла ([`merge_sources_on`]), в том числе помеченные удалёнными;
+/// возвращает стёртое.
 fn drop_merge_sources_on(
     conn: &Connection,
     attachment_id: i64,
-    hash: &str,
-) -> Result<Vec<i64>, AppError> {
-    let mut requests = Vec::new();
-    for (source, request_id) in merge_sources_on(conn, attachment_id, hash)? {
-        SqliteAttachmentRepository.delete_row_on(conn, source)?;
-        requests.push(request_id);
+    hash: Option<&str>,
+) -> Result<Vec<MergeSource>, AppError> {
+    let sources = merge_sources_on(conn, attachment_id, hash)?;
+    for s in &sources {
+        SqliteAttachmentRepository.delete_row_on(conn, s.id)?;
     }
-    Ok(requests)
+    Ok(sources)
+}
+
+/// Файлы сообщения заявки, убранные правкой и уже стёртые Администратором из «Удалённых»: их
+/// строк нет, а исходные у объединённых заявок могли остаться.
+fn edited_out_and_purged_on(conn: &Connection, message_id: i64) -> Result<Vec<i64>, AppError> {
+    let Some(files) = request_message_files_on(conn, message_id)? else {
+        return Ok(Vec::new());
+    };
+    let Some(moved_at) = super::request_chat::migrated_at_on(conn)? else {
+        return Ok(Vec::new());
+    };
+    let mut st = conn
+        .prepare_cached(
+            "SELECT json_extract(payload_json, '$.attachment_id') FROM audit_log \
+              WHERE entity_type = 'request' AND action = 'custom:attachment_purged' \
+                AND created_at_utc >= ?2 \
+                AND CASE WHEN json_valid(payload_json) \
+                         THEN json_extract(payload_json, '$.message_id') END = ?1",
+        )
+        .map_err(map_rusqlite)?;
+    let rows = st
+        .query_map(params![message_id, moved_at], |r| r.get(0))
+        .map_err(map_rusqlite)?;
+    let mut ids: Vec<i64> = rows.collect::<Result<_, _>>().map_err(map_rusqlite)?;
+    ids.retain(|id| !files.file_ids.contains(id));
+    Ok(ids)
 }
 
 /// Адресаты сигнала о «Вложениях» этих заявок; у удалённой заявки их нет.
@@ -2336,6 +2480,8 @@ pub fn purge_message_on(
             .map_err(map_rusqlite)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(map_rusqlite)?
     };
+    // Состав сообщения читается, пока целы его версии.
+    let purged_before = edited_out_and_purged_on(conn, mid)?;
     let rev = repo.bump_last_seq_on(conn, conv)?;
     conn.execute(
         "UPDATE im_messages SET purged_at_utc = ?2, author_user_id = NULL, \
@@ -2363,11 +2509,15 @@ pub fn purge_message_on(
         params![mid],
     )
     .map_err(map_rusqlite)?;
-    let mut source_requests = BTreeSet::new();
+    let mut sources = Vec::new();
     for (id, hash) in &files {
         SqliteAuditLogRepository.mark_message_file_on(conn, *id, mid)?;
-        source_requests.extend(drop_merge_sources_on(conn, *id, hash)?);
+        sources.extend(drop_merge_sources_on(conn, *id, Some(hash))?);
     }
+    for id in purged_before {
+        sources.extend(drop_merge_sources_on(conn, id, None)?);
+    }
+    let mut source_requests: BTreeSet<i64> = sources.iter().map(|s| s.request_id).collect();
     conn.execute(
         "DELETE FROM attachments WHERE parent_kind = 'im_message' AND parent_id = ?1",
         params![mid],
@@ -2385,8 +2535,11 @@ pub fn purge_message_on(
         source_requests.extend(erased);
         source_requests.remove(&request_id);
     }
-    let mut hashes: Vec<String> = files.into_iter().map(|(_, hash)| hash).collect();
-    hashes.dedup();
+    let hashes: BTreeSet<String> = files
+        .into_iter()
+        .map(|(_, hash)| hash)
+        .chain(sources.into_iter().map(|s| s.hash))
+        .collect();
     let mut hashes_to_remove = Vec::new();
     for h in hashes {
         if SqliteAttachmentRepository.count_by_hash_on(conn, &h, None)? == 0 {

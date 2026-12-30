@@ -83,6 +83,18 @@ async fn list(w: &World, p: &Person) -> AttachmentListDto {
     serde_json::from_value(r).expect("список вложений")
 }
 
+/// Файл из «Удалённых» Администратора, как его получает интерфейс.
+async fn deleted_file(w: &World, id: i64) -> Value {
+    let body = json!({ "parentKind": "request", "parentId": w.request });
+    let r = ok(w, "attachments_list", &w.admin.ck, body).await;
+    let found = r["deleted"].as_array().expect("deleted").iter();
+    let mut found = found.filter(|a| a["id"] == id);
+    found
+        .next()
+        .cloned()
+        .unwrap_or_else(|| panic!("нет {id}: {r}"))
+}
+
 /// Файлы сообщения в ленте: `(id, удалён)`; `None` - сообщения в истории нет.
 async fn feed(w: &World, p: &Person, mid: i64) -> Option<Vec<(i64, bool)>> {
     let r = ok(w, "im_history", &p.ck, json!({ "conversationId": w.conv })).await;
@@ -323,8 +335,9 @@ async fn file_deleted_from_attachments_and_restored() {
         StatusCode::OK
     );
     assert_state(&w, "удалён файл", mid, id, Place::Removed, Feed::Tile).await;
-    let gone = list(&w, &w.admin).await.deleted.remove(0);
-    assert_eq!(gone.deleted_by_id, Some(w.author.id));
+    let gone = deleted_file(&w, id).await;
+    assert_eq!(gone["deletedById"], w.author.id);
+    assert_eq!(gone["removedByEdit"], false, "восстановить можно");
 
     // У старых удалений автор не записан: файл в документе есть, значит удалён отдельно.
     set_deleted_by(&w, id, None).await;
@@ -354,29 +367,50 @@ async fn file_deleted_from_attachments_and_restored() {
     w.ctx.shutdown.cancel();
 }
 
+/// D-18 в уточнении 2026-12-30: убранный правкой файл видит только Администратор, в
+/// «Удалённых», и вернуть его нельзя.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn file_removed_by_edit_is_nowhere_and_not_restorable() {
+async fn file_removed_by_edit_is_left_to_the_admin_and_not_restorable() {
     let w = world().await;
     let (a, b) = (draft_file(&w, 1).await, draft_file(&w, 2).await);
     let mid = send_files(&w, &[a, b], "два файла").await;
     edit_files(&w, mid, &[b], "один файл").await;
-    // Кто удалил, на решение не влияет: важна только ссылка из документа.
+    let gone = deleted_file(&w, a).await;
+    assert_eq!(gone["deletedById"], w.author.id, "{gone}");
+    assert_eq!(gone["deletedByName"], w.author.name, "{gone}");
+    // Прежние правки автора удаления не записывали: важна только ссылка из документа.
     for by in [None, Some(w.author.id)] {
         set_deleted_by(&w, a, by).await;
         let what = format!("убран правкой, deleted_by {by:?}");
-        assert_state(&w, &what, mid, a, Place::Nowhere, Feed::Absent).await;
+        assert_state(&w, &what, mid, a, Place::Removed, Feed::Absent).await;
         assert_state(&w, &what, mid, b, Place::Shown, Feed::File).await;
-        for op in ["attachments_restore", "attachments_purge"] {
-            let st = change(&w, op, &w.admin, a).await;
-            assert_eq!(st, StatusCode::NOT_FOUND, "{what}: {op}");
+        assert_eq!(deleted_file(&w, a).await["removedByEdit"], true, "{what}");
+        let st = change(&w, "attachments_restore", &w.admin, a).await;
+        assert!(st.is_client_error(), "{what}: восстановление {st}");
+        assert_state(&w, &what, mid, a, Place::Removed, Feed::Absent).await;
+        for p in [&w.author, &w.manager, &w.admin, &w.outsider] {
+            let st = change(&w, "attachments_delete", p, a).await;
+            assert_eq!(st, StatusCode::NOT_FOUND, "{what}: удаление, {}", p.name);
         }
+        // Чужой файл участник не удаляет никакой.
+        let st = change(&w, "attachments_delete", &w.participant, a).await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "{what}: удаление участником");
     }
     // Удаление сообщения после правки убранный файл не возвращает.
     let (st, r) = delete(&w.ctx, &w.author.ck, w.conv, mid).await;
     assert_eq!(st, StatusCode::OK, "{r}");
     let what = "правка, затем удаление";
-    assert_state(&w, what, mid, a, Place::Nowhere, Feed::Absent).await;
+    assert_state(&w, what, mid, a, Place::Removed, Feed::Absent).await;
     assert_state(&w, what, mid, b, Place::Shown, Feed::Absent).await;
+
+    // Файлы стёртого навсегда сообщения не выдаются никому.
+    let ck = &w.admin.ck;
+    ok(&w, "chatmod_mode_set", ck, json!({ "enabled": true })).await;
+    let at = json!({ "conversationId": w.conv, "messageId": mid });
+    ok(&w, "chatmod_message_purge", ck, at).await;
+    for id in [a, b] {
+        assert_state(&w, "стёрто", mid, id, Place::Nowhere, Feed::NoMessage).await;
+    }
     w.ctx.shutdown.cancel();
 }
 
@@ -697,7 +731,7 @@ async fn message_with_a_deleted_file_can_be_edited() {
     assert_state(&w, "текст исправлен", mid, b, Place::Shown, Feed::File).await;
 
     edit_files(&w, mid, &[b], "новый текст").await;
-    assert_state(&w, "плитка убрана", mid, a, Place::Nowhere, Feed::Absent).await;
+    assert_state(&w, "плитка убрана", mid, a, Place::Removed, Feed::Absent).await;
     w.ctx.shutdown.cancel();
 }
 
@@ -847,7 +881,166 @@ async fn room_file_writes_no_history() {
     let before = count();
     let body = json!({ "conversationId": room, "clientMsgId": "cf-room",
                        "doc": doc(&[id], "в комнате") });
-    ok(&w, "im_send", &w.author.ck, body).await;
+    let r = ok(&w, "im_send", &w.author.ck, body).await;
+    let mid = r["message"]["id"].as_i64().expect("id сообщения");
     assert_eq!(count(), before);
+
+    // Правка убрала файл: записи нет, файл не виден никому, и Администратору.
+    let body = json!({ "conversationId": room, "messageId": mid, "doc": doc(&[], "без файла") });
+    ok(&w, "im_edit", &w.author.ck, body).await;
+    assert_eq!(count(), before, "правка");
+    for p in [&w.author, &w.manager] {
+        let body = json!({ "parentKind": "im_message", "parentId": mid });
+        let r = ok(&w, "attachments_list", &p.ck, body).await;
+        assert_eq!(
+            (&r["items"], &r["deleted"]),
+            (&json!([]), &json!([])),
+            "{r}"
+        );
+    }
+    for p in [&w.author, &w.manager, &w.admin] {
+        assert_ne!(link(&w, p, id).await, StatusCode::OK, "{}", p.name);
+        let st = change(&w, "attachments_purge", p, id).await;
+        assert!(st.is_client_error(), "{}: {st}", p.name);
+    }
+    w.ctx.shutdown.cancel();
+}
+
+fn removed(id: i64, n: u32, by: &Person) -> (String, i64, String, String) {
+    ("deleted".into(), id, format!("фото{n}.png"), by.name.into())
+}
+
+/// Лента событий и счётчик непрочитанного глазами участника.
+async fn events_and_unread(w: &World) -> (Value, Value) {
+    let body = json!({ "requestId": w.request });
+    let e = ok(w, "request_chat_events", &w.participant.ck, body).await["events"].clone();
+    let u = ok(w, "request_chat_unread", &w.participant.ck, json!({})).await["items"].clone();
+    (e, u)
+}
+
+/// Quick 261230-e56: два файла приложили, один убрали правкой - «История» говорит и о том, и о
+/// другом. Лента событий и счётчик не меняются, повторная правка ничего не добавляет.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn file_removed_by_edit_is_in_request_history_once() {
+    let w = world().await;
+    let (a, b) = (draft_file(&w, 1).await, draft_file(&w, 2).await);
+    let mid = send_files(&w, &[a, b], "два файла").await;
+    let before = events_and_unread(&w).await;
+
+    edit_files(&w, mid, &[b], "один файл").await;
+    let want = vec![added(&w, a, 1), added(&w, b, 2), removed(a, 1, &w.author)];
+    for p in [&w.author, &w.participant, &w.manager, &w.admin] {
+        assert_eq!(history(&w, p).await, want, "{}", p.name);
+    }
+    let (marked, at): (i64, i64) = {
+        let conn = w.ctx.readers.acquire();
+        let sql = "SELECT json_extract(payload_json, '$.message_id'), created_at_utc \
+                     FROM audit_log WHERE action = 'custom:attachment_deleted'";
+        conn.query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+    };
+    assert_eq!(marked, mid, "запись помечена номером сообщения");
+    assert_eq!(deleted_file(&w, a).await["deletedAtUtc"], at, "то же время");
+    assert_eq!(events_and_unread(&w).await, before, "лента и счётчик");
+
+    edit_files(&w, mid, &[b], "ещё раз").await;
+    assert_eq!(history(&w, &w.manager).await, want, "правка текста");
+    w.ctx.shutdown.cancel();
+}
+
+/// Файл сперва удалили из «Вложений», потом автор убрал плитку: удаление одно, и удалил его
+/// тот, кто удалил.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn tile_removed_after_the_file_was_deleted_adds_no_history() {
+    let w = world().await;
+    let (a, b) = (draft_file(&w, 1).await, draft_file(&w, 2).await);
+    let mid = send_files(&w, &[a, b], "текст").await;
+    change(&w, "attachments_delete", &w.manager, a).await;
+    let log = history(&w, &w.manager).await;
+    assert_eq!(log[2], removed(a, 1, &w.manager));
+    assert_eq!(deleted_file(&w, a).await["removedByEdit"], false);
+
+    edit_files(&w, mid, &[b], "текст").await;
+    assert_eq!(history(&w, &w.manager).await, log);
+    let gone = deleted_file(&w, a).await;
+    assert_eq!(gone["deletedById"], w.manager.id, "{gone}");
+    assert_eq!(gone["removedByEdit"], true, "{gone}");
+    let st = change(&w, "attachments_restore", &w.admin, a).await;
+    assert!(st.is_client_error(), "{st}");
+    w.ctx.shutdown.cancel();
+}
+
+/// Администратор стирает убранный правкой файл навсегда: ушла строка, а с последней ссылкой и
+/// содержимое. «Модерация» после этого показывает версии сообщения.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn admin_purges_the_file_removed_by_edit() {
+    let w = world().await;
+    let (a, b) = (draft_file(&w, 1).await, draft_file(&w, 2).await);
+    let mid = send_files(&w, &[a, b], "два файла").await;
+    // То же содержимое в другом сообщении.
+    let twin = draft_file(&w, 1).await;
+    let twin_mid = send_files(&w, &[twin], "повтор").await;
+    let hash: String = {
+        let conn = w.ctx.readers.acquire();
+        let sql = "SELECT content_hash FROM attachments WHERE id = ?1";
+        conn.query_row(sql, [a], |r| r.get(0)).unwrap()
+    };
+    let on_disk = || w.ctx.chatmod.store.blob_exists(&hash);
+    edit_files(&w, mid, &[b], "один файл").await;
+    edit_files(&w, twin_mid, &[], "без файла").await;
+
+    for (p, want) in [
+        (&w.author, StatusCode::FORBIDDEN),
+        (&w.manager, StatusCode::FORBIDDEN),
+        (&w.outsider, StatusCode::NOT_FOUND),
+    ] {
+        let st = change(&w, "attachments_purge", p, a).await;
+        assert_eq!(st, want, "{}", p.name);
+    }
+    let before = events_and_unread(&w).await;
+    let was = rev(&w, mid);
+    let mut rx = w.ctx.ws_broadcast.subscribe();
+    assert_eq!(
+        change(&w, "attachments_purge", &w.admin, a).await,
+        StatusCode::OK
+    );
+    let kinds: Vec<Value> = std::iter::from_fn(|| rx.try_recv().ok())
+        .map(|e| serde_json::to_value(e).unwrap()["type"].clone())
+        .collect();
+    // Само сообщение не изменилось: файла в нём и так нет.
+    assert_eq!(kinds, ["attachments_changed"]);
+    assert_eq!(rev(&w, mid), was);
+    assert_state(&w, "стёрт", mid, a, Place::Nowhere, Feed::Absent).await;
+    assert!(on_disk(), "на содержимое ещё ссылается другой файл");
+    let purged = (
+        "purged".to_string(),
+        a,
+        "фото1.png".to_string(),
+        w.admin.name.to_string(),
+    );
+    assert_eq!(history(&w, &w.manager).await.last(), Some(&purged));
+    assert_eq!(events_and_unread(&w).await, before, "лента и счётчик");
+    let again = change(&w, "attachments_purge", &w.admin, a).await;
+    assert_eq!(again, StatusCode::NOT_FOUND);
+
+    assert_eq!(
+        change(&w, "attachments_purge", &w.admin, twin).await,
+        StatusCode::OK
+    );
+    assert!(!on_disk(), "последняя ссылка ушла");
+
+    let ck = &w.admin.ck;
+    ok(&w, "chatmod_mode_set", ck, json!({ "enabled": true })).await;
+    let at = json!({ "conversationId": w.conv, "messageId": mid });
+    let r = ok(&w, "chatmod_revisions", ck, at).await;
+    let versions = r["revisions"].as_array().expect("revisions");
+    assert_eq!(versions.len(), 2, "{r}");
+    let old = versions[1]["attachments"].as_array().expect("attachments");
+    let file = |id: i64| old.iter().find(|f| f["id"] == id).expect("файл");
+    assert_eq!(old.len(), 2, "{r}");
+    assert_eq!(file(a)["unavailable"], true, "{r}");
+    assert_eq!(file(b)["unavailable"], false, "{r}");
+    let conv = json!({ "conversationId": w.conv });
+    ok(&w, "chatmod_history", ck, conv).await;
     w.ctx.shutdown.cancel();
 }

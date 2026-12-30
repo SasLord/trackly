@@ -222,6 +222,30 @@ impl SqliteAuditLogRepository {
         .map_err(map_rusqlite)
     }
 
+    /// «Удалён файл» в истории заявки `request_id` для файла, убранного правкой сообщения
+    /// (quick 261230-e56). `message_id` убирает запись из ленты и счётчика чата, как и в
+    /// [`Self::message_file_added_on`]. Звать в транзакции правки.
+    pub fn message_file_removed_on(
+        &self,
+        conn: &Connection,
+        attachment_id: i64,
+        request_id: i64,
+        message_id: i64,
+        user_id: i64,
+        now: i64,
+    ) -> Result<usize, AppError> {
+        conn.execute(
+            "INSERT INTO audit_log \
+             (entity_type, entity_id, action, user_id, payload_json, created_at_utc) \
+             SELECT 'request', ?2, 'custom:attachment_deleted', ?4, \
+                    json_object('attachment_id', a.id, 'name', a.original_name, \
+                                'message_id', ?3), ?5 \
+               FROM attachments a WHERE a.id = ?1",
+            params![attachment_id, request_id, message_id, user_id, now],
+        )
+        .map_err(map_rusqlite)
+    }
+
     /// Дописать `message_id` в старые записи о файле сообщения заявки (Phase 56).
     ///
     /// До Фазы 56 удаление и восстановление такого файла писались без `message_id`, и лента

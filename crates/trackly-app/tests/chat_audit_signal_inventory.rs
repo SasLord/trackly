@@ -50,11 +50,15 @@ const DELEGATED: &[(&str, &str, &str)] = &[
 const EXEMPT: &[(&str, &str, &str)] = &[];
 
 /// (writer fn in `trackly-infra`, services that reach it).
-const INFRA: &[(&str, &[&str])] = &[(
+const INFRA: &[(&str, &[&str])] = &[
     // «Приложен файл» в «Истории» заявки: отправка и правка сообщения с файлом.
-    "message_file_added_on",
-    &["im_service.rs::edit", "im_service.rs::send_request"],
-)];
+    (
+        "message_file_added_on",
+        &["im_service.rs::edit", "im_service.rs::send_request"],
+    ),
+    // «Удалён файл»: его убрали правкой сообщения (quick 261230-e56).
+    ("message_file_removed_on", &["im_service.rs::edit"]),
+];
 
 /// Prefix of a `trackly-infra` file name in the source list.
 const INFRA_DIR: &str = "infra/";

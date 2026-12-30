@@ -140,5 +140,6 @@ export function toViewerItem(a: ModAttachmentDto, deletedAtUtc: number): Attachm
     deletedById: null,
     deletedAtUtc,
     fromMessage: true,
+    removedByEdit: false,
   };
 }

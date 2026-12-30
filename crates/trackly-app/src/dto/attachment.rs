@@ -34,6 +34,9 @@ pub struct AttachmentDto {
     pub deleted_at_utc: Option<i64>,
     /// File came from a chat message (D-16): tile shows the "from chat" badge.
     pub from_message: bool,
+    /// Removed by editing its message: nothing refers to the file any more, so it can be
+    /// purged but not restored. Only among the deleted files.
+    pub removed_by_edit: bool,
 }
 
 /// List of a parent's attachments with the caller's permissions.
