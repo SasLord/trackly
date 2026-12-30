@@ -252,11 +252,22 @@ export type RequestCountsDto = {
  * Admin|Manager, author, participants; `request_chat_state` with `userId` goes to that
  * user alone, `request_chat_typing` skips the typist.
  *
+ * Phase 57 (D-14) added who acted: `requestedByUserId` in `new_request` (the submitter) and
+ * `actorUserId` in `request_status_changed`, so a client can skip its own actions. Visibility
+ * is unchanged. A server before Phase 57 omits both fields: treat a missing value as null.
+ *
  * `ws_lost` is client-only (packages/transport/src/ws.ts): no Rust variant, raised once
  * per disconnection episode.
  */
 export type WsEvent =
-  | { type: 'new_request'; requestId: number; requestType: string; requesterName: string }
+  | {
+      type: 'new_request';
+      requestId: number;
+      requestType: string;
+      requesterName: string;
+      /** Подавший; старый сервер поле не шлёт, отсутствие читать как null. */
+      requestedByUserId: number | null;
+    }
   | {
       type: 'request_status_changed';
       requestId: number;
@@ -265,6 +276,8 @@ export type WsEvent =
       statusChanged: boolean;
       requestedByUserId: number;
       participantUserIds: number[];
+      /** Сделавший; старый сервер поле не шлёт, отсутствие читать как null. */
+      actorUserId: number | null;
     }
   | { type: 'printer_alert'; printerId: number; printerName: string; alertType: string }
   | { type: 'number_space_changed'; contexts: string[] }

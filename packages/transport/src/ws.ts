@@ -53,7 +53,14 @@ import { isTauri } from './transport.svelte';
  * Дрейф ловит `ui/src/packages-compat.ts` (взаимная присваиваемость, svelte-check).
  */
 export type WsEvent =
-  | { type: 'new_request'; requestId: number; requestType: string; requesterName: string }
+  | {
+      type: 'new_request';
+      requestId: number;
+      requestType: string;
+      requesterName: string;
+      /** Подавший; старый сервер поле не шлёт, отсутствие читать как null. */
+      requestedByUserId: number | null;
+    }
   | {
       type: 'request_status_changed';
       requestId: number;
@@ -62,6 +69,8 @@ export type WsEvent =
       statusChanged: boolean;
       requestedByUserId: number;
       participantUserIds: number[];
+      /** Сделавший; старый сервер поле не шлёт, отсутствие читать как null. */
+      actorUserId: number | null;
     }
   | { type: 'printer_alert'; printerId: number; printerName: string; alertType: string }
   | { type: 'number_space_changed'; contexts: string[] }
