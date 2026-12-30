@@ -177,6 +177,8 @@ mod request_lifecycle;
 mod request_printer_options;
 #[path = "../request_printer_scope.rs"]
 mod request_printer_scope;
+#[path = "../requests_feed.rs"]
+mod requests_feed;
 #[path = "../restore_request_visibility_http.rs"]
 mod restore_request_visibility_http;
 #[path = "../server_bind_effective_host.rs"]
