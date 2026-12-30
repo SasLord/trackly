@@ -573,9 +573,28 @@ pub struct LinkPrefsDto {
     /// `timed` | `sticky`.
     pub notif_mode: String,
     pub notif_sound: bool,
+    /// Прежнее поле для установленных Link: равно `notif_chat_reactions` (D-19).
     pub notif_reactions: bool,
     /// `bright` | `soft` | `bell`.
     pub notif_sound_set: String,
+    /// Сообщения чата: диалоги, комнаты и «Общий чат».
+    pub notif_chat_messages: bool,
+    /// Упоминания в чате.
+    pub notif_chat_mentions: bool,
+    /// Реакции в чате.
+    pub notif_chat_reactions: bool,
+    /// Сообщения заявок.
+    pub notif_req_messages: bool,
+    /// Упоминания в заявках.
+    pub notif_req_mentions: bool,
+    /// Реакции в заявках.
+    pub notif_req_reactions: bool,
+    /// Новые заявки (Менеджер и Администратор, D-20).
+    pub notif_req_new: bool,
+    /// Изменения статуса заявки.
+    pub notif_req_status: bool,
+    /// Прочие события заявок.
+    pub notif_req_other: bool,
 }
 
 /// Поля userId нет намеренно: пишется только строка пользователя из сессии.
@@ -596,10 +615,29 @@ pub struct LinkPrefsSetRequestDto {
     pub notif_mode: Option<String>,
     #[serde(default)]
     pub notif_sound: Option<bool>,
+    /// Прежнее поле (старый Link): действует на обе группы, если у группы нет своего значения.
     #[serde(default)]
     pub notif_reactions: Option<bool>,
     #[serde(default)]
     pub notif_sound_set: Option<String>,
+    #[serde(default)]
+    pub notif_chat_messages: Option<bool>,
+    #[serde(default)]
+    pub notif_chat_mentions: Option<bool>,
+    #[serde(default)]
+    pub notif_chat_reactions: Option<bool>,
+    #[serde(default)]
+    pub notif_req_messages: Option<bool>,
+    #[serde(default)]
+    pub notif_req_mentions: Option<bool>,
+    #[serde(default)]
+    pub notif_req_reactions: Option<bool>,
+    #[serde(default)]
+    pub notif_req_new: Option<bool>,
+    #[serde(default)]
+    pub notif_req_status: Option<bool>,
+    #[serde(default)]
+    pub notif_req_other: Option<bool>,
 }
 
 /// Заглушение беседы; поля userId нет намеренно: пишется строка пользователя из сессии.

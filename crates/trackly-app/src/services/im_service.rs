@@ -614,8 +614,17 @@ fn prefs_dto(r: im_ops::LinkPrefsRow) -> LinkPrefsDto {
         notif_kind: r.notif_kind,
         notif_mode: r.notif_mode,
         notif_sound: r.notif_sound,
-        notif_reactions: r.notif_reactions,
+        notif_reactions: r.notif_chat_reactions,
         notif_sound_set: r.notif_sound_set,
+        notif_chat_messages: r.notif_chat_messages,
+        notif_chat_mentions: r.notif_chat_mentions,
+        notif_chat_reactions: r.notif_chat_reactions,
+        notif_req_messages: r.notif_req_messages,
+        notif_req_mentions: r.notif_req_mentions,
+        notif_req_reactions: r.notif_req_reactions,
+        notif_req_new: r.notif_req_new,
+        notif_req_status: r.notif_req_status,
+        notif_req_other: r.notif_req_other,
     }
 }
 
@@ -3026,6 +3035,15 @@ impl ImService {
             notif_sound: req.notif_sound,
             notif_reactions: req.notif_reactions,
             notif_sound_set: req.notif_sound_set.clone(),
+            notif_chat_messages: req.notif_chat_messages,
+            notif_chat_mentions: req.notif_chat_mentions,
+            notif_chat_reactions: req.notif_chat_reactions,
+            notif_req_messages: req.notif_req_messages,
+            notif_req_mentions: req.notif_req_mentions,
+            notif_req_reactions: req.notif_req_reactions,
+            notif_req_new: req.notif_req_new,
+            notif_req_status: req.notif_req_status,
+            notif_req_other: req.notif_req_other,
         };
         if patch.is_empty() {
             return Err(validation("direction", "Не указано, что менять"));
