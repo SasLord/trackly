@@ -93,7 +93,7 @@
       (!inMessages ||
         (chatMessageSearch.answered &&
           !chatMessageSearch.loading &&
-          !chatMessageSearch.hasMore &&
+          !chatMessageSearch.partial &&
           chatMessageSearch.items.length === 0)) &&
       (!inRequests ||
         (chatRequestSearch.answered &&

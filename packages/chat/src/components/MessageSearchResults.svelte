@@ -23,16 +23,6 @@
 
   let jumping = $state(false);
 
-  // Сервер упёрся в потолок просмотра (короткий запрос): на странице пусто, но «ещё» есть. Курсора
-  // у пустой страницы нет, поэтому честно говорим, что просмотрена только часть (S-IN-04).
-  const partial = $derived(
-    chatMessageSearch.answered &&
-      !chatMessageSearch.loading &&
-      !chatMessageSearch.error &&
-      chatMessageSearch.hasMore &&
-      chatMessageSearch.items.length === 0,
-  );
-
   async function go(it: ImSearchItem): Promise<void> {
     if (jumping) return;
     jumping = true;
@@ -90,9 +80,13 @@
   </div>
 {/if}
 
-{#if partial}
+{#if chatMessageSearch.partial}
   <div class="hint">
-    <b>Совпадений в недавней переписке нет</b>
+    <b
+      >{chatMessageSearch.items.length > 0
+        ? 'Более старые сообщения не просмотрены'
+        : 'Совпадений в недавней переписке нет'}</b
+    >
     <span>Просмотрена только часть истории. Введите три знака и больше — поиск будет полным.</span>
   </div>
 {/if}

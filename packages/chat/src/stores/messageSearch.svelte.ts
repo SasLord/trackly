@@ -13,7 +13,13 @@ export const MESSAGE_SEARCH_DEBOUNCE_MS = 250;
 export const chatMessageSearch = $state({
   query: '',
   items: [] as ImSearchItem[],
+  /** Есть следующая страница, и известно, откуда её просить. */
   hasMore: false,
+  /**
+   * Сервер просмотрел только часть переписки и на этой части ничего не нашёл. Курсора у пустой
+   * страницы нет: повтор дал бы тот же ответ, поэтому «ещё» не предлагаем, а говорим об этом.
+   */
+  partial: false,
   /** Запрос поставлен или в пути: «Ничего не найдено» до ответа не показываем. */
   loading: false,
   loadingMore: false,
@@ -38,6 +44,7 @@ function clearAll(): void {
   chatMessageSearch.query = '';
   chatMessageSearch.items = [];
   chatMessageSearch.hasMore = false;
+  chatMessageSearch.partial = false;
   chatMessageSearch.loading = false;
   chatMessageSearch.loadingMore = false;
   chatMessageSearch.error = false;
@@ -76,8 +83,10 @@ async function run(query: string, mine: number, beforeId: number | null): Promis
     if (!res) {
       chatMessageSearch.error = true;
     } else {
+      const found = res.items.length > 0;
       chatMessageSearch.items = more ? [...chatMessageSearch.items, ...res.items] : res.items;
-      chatMessageSearch.hasMore = res.hasMore;
+      chatMessageSearch.hasMore = res.hasMore && found;
+      chatMessageSearch.partial = res.hasMore && !found;
       chatMessageSearch.error = false;
       chatMessageSearch.answered = true;
     }
@@ -102,6 +111,7 @@ export function searchMessages(raw: string): void {
   chatMessageSearch.query = query;
   // Прежняя выдача остаётся на экране до ответа, но «ещё» к ней уже не относится (C-WR-06).
   chatMessageSearch.hasMore = false;
+  chatMessageSearch.partial = false;
   chatMessageSearch.loading = true;
   chatMessageSearch.loadingMore = false;
   chatMessageSearch.error = false;
@@ -131,6 +141,11 @@ export function forgetDeletedHits(messageIds: readonly number[]): void {
   const gone = new Set(messageIds);
   if (!chatMessageSearch.items.some((i) => gone.has(i.messageId))) return;
   chatMessageSearch.items = chatMessageSearch.items.filter((i) => !gone.has(i.messageId));
+  // Находок не осталось - не осталось и курсора для «ещё», хотя старое не просмотрено.
+  if (chatMessageSearch.items.length === 0 && chatMessageSearch.hasMore) {
+    chatMessageSearch.hasMore = false;
+    chatMessageSearch.partial = true;
+  }
 }
 
 export function clearMessageSearch(): void {

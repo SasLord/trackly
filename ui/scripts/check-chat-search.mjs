@@ -570,26 +570,37 @@ async function messageCases(bad, overrides) {
   scoped.resetUserScoped();
   expect('MS6', S.items.length === 0 && S.query === '', 'результаты пережили смену пользователя');
 
-  // MS9 (S-IN-04, клиент): страница с пустым items и hasMore=true (упор сервера в потолок скана)
-  // принимается как есть: клиент доверяет серверному признаку и не сообщает «Ничего не найдено».
+  // MS9 (S-IN-04, клиент): страница с пустым items и hasMore=true (упор сервера в потолок скана) -
+  // partial: курсора у неё нет, «ещё» повторило бы запрос (quick 261230-r56). Экран - Q12 в
+  // check-request-search.
   reset();
   H.resp.push({ value: { items: [], hasMore: true } });
   ms.searchMessages('ъщ');
   await wait(350);
-  expect('MS9', S.answered === true && S.hasMore === true, 'hasMore пустой страницы потерян');
-  // «Показать ещё» после непустой страницы при hasMore остаётся доступной.
+  expect('MS9', S.answered && S.partial && !S.hasMore, 'пустая страница не помечена partial');
+  // То же на «Показать ещё»: повторный вызов запроса не шлёт.
   reset();
   H.resp.push({ value: { items: [item(30)], hasMore: true } });
   H.resp.push({ value: { items: [], hasMore: true } });
   ms.searchMessages('ъщ');
   await wait(350);
+  expect('MS9', S.hasMore === true && !S.partial, 'после непустой страницы «ещё» недоступно');
+  ms.loadMoreMessages();
+  await wait(50);
   ms.loadMoreMessages();
   await wait(50);
   expect(
     'MS9',
-    H.calls.some((c) => c.args?.beforeId === 30) && S.hasMore === true,
-    'пустая страница «ещё» сняла hasMore, хотя сервер сказал true',
+    H.calls.filter((c) => c.args?.beforeId === 30).length === 1 && S.partial && !S.hasMore,
+    `тот же запрос по кругу: ${JSON.stringify(H.calls.map((c) => c.args))}`,
   );
+  // Удалили все находки: курсора нет, но и «Ничего не найдено» было бы неправдой.
+  reset();
+  H.resp.push({ value: { items: [item(30)], hasMore: true } });
+  ms.searchMessages('ъщ');
+  await wait(350);
+  ms.forgetDeletedHits([30]);
+  expect('MS9', S.partial && !S.hasMore, 'после удаления находок тупик не назван');
 
   // MS10 («висящий результат»): после перехода к результату просьба фокуса и подсветка не
   // переживают открытие другой беседы (не воспроизведено на момент плана 52-24; защита).
@@ -642,7 +653,7 @@ async function messageCases(bad, overrides) {
   const res = fs.existsSync(path.join(COMP, 'MessageSearchResults.svelte'))
     ? fs.readFileSync(path.join(COMP, 'MessageSearchResults.svelte'), 'utf8')
     : '';
-  // MS9: «Ничего не найдено» не при hasMore (пустая страница упёрлась в потолок скана). Текст общий
+  // MS9: «Ничего не найдено» не при partial (пустая страница упёрлась в потолок скана). Текст общий
   // для всех секций и стоит в SidebarPanel (план 56-32).
   let side = fs.readFileSync(path.join(COMP, 'SidebarPanel.svelte'), 'utf8');
   for (const [from, to] of overrides[path.join(SRC, SIDE)] ?? []) {
@@ -650,8 +661,8 @@ async function messageCases(bad, overrides) {
     if (n !== 1) throw new Error(`якорь мутации встречается ${n} раз в SidebarPanel`);
     side = side.replace(from, () => to);
   }
-  if (!/!chatMessageSearch\.hasMore &&\s*chatMessageSearch\.items\.length === 0/.test(side))
-    bad.push('[MS9] «Ничего не найдено» показывается при hasMore=true');
+  if (!/!chatMessageSearch\.partial &&\s*chatMessageSearch\.items\.length === 0/.test(side))
+    bad.push('[MS9] «Ничего не найдено» показывается при partial');
   for (const need of ['jumpToMessage', 'Показать ещё'])
     if (!res.includes(need)) bad.push(`[MS7] в MessageSearchResults нет «${need}»`);
   if (!side.includes('Ничего не найдено')) bad.push('[MS7] в SidebarPanel нет «Ничего не найдено»');
@@ -777,9 +788,16 @@ const EVF = '../../packages/chat/src/stores/everyone.svelte.ts';
 
 const MUTANTS = [
   {
-    name: 'пустая страница с hasMore показывает «Ничего не найдено» (S-IN-04)',
+    name: 'пустая страница с partial показывает «Ничего не найдено» (S-IN-04)',
     file: SIDE,
-    from: '          !chatMessageSearch.hasMore &&\n',
+    from: '          !chatMessageSearch.partial &&\n',
+    to: '',
+    expect: 'MS9',
+  },
+  {
+    name: 'находки удалены, а «ещё» без курсора осталось',
+    file: MSF,
+    from: '    chatMessageSearch.hasMore = false;\n    chatMessageSearch.partial = true;\n',
     to: '',
     expect: 'MS9',
   },
@@ -801,8 +819,8 @@ const MUTANTS = [
   {
     name: 'hasMore прежней выдачи при новом запросе (C-WR-06)',
     file: MSF,
-    from: '  chatMessageSearch.hasMore = false;\n  chatMessageSearch.loading = true;',
-    to: '  chatMessageSearch.loading = true;',
+    from: '  chatMessageSearch.hasMore = false;\n  chatMessageSearch.partial = false;\n  chatMessageSearch.loading = true;',
+    to: '  chatMessageSearch.partial = false;\n  chatMessageSearch.loading = true;',
     expect: 'MS8',
   },
   {

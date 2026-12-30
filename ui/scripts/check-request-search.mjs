@@ -21,6 +21,7 @@
 //   [Q10] смена пользователя и уход из раздела стирают находки и отменяют ответ в пути;
 //   [Q11] порядок секций, слова типов как в RequestListRow, автор, подсветка, разметка в тексте
 //        остаётся текстом;
+//   [Q12] секция «Сообщения» в тупике ведёт себя как Q9: «ещё» не повторяет тот же запрос;
 //   [L1] в link-ui слова requestSearch нет.
 // Ограничение: вид, фокус и сам переход к сообщению проверяются в приложении.
 //
@@ -38,6 +39,7 @@ const CHAT = '../../packages/chat/src/';
 const PANEL = CHAT + 'components/SidebarPanel.svelte';
 const ROWS = CHAT + 'components/RequestSearchResults.svelte';
 const STORE = CHAT + 'stores/requestSearch.svelte.ts';
+const MESSAGES = CHAT + 'stores/messageSearch.svelte.ts';
 const HOST = 'features/chat/chatHost.ts';
 const PROBE = path.join(UI, 'scripts/fixtures/request-search/SearchProbe.svelte');
 const comp = (name) => path.join(PKGS, 'chat/src/components', name);
@@ -346,6 +348,43 @@ async function runCases(overrides) {
     );
   }
 
+  // Q12
+  {
+    const v = await start({ im_search: [page([], true)] });
+    await v.type('ъщ');
+    ok('Q12', v.has(PARTIAL) && !v.has(NOTHING) && !v.has('Показать ещё'), `сразу: ${v.text()}`);
+    const late = held();
+    const w = await start({
+      im_search: [
+        page([msg(30)], true),
+        page([msg(20)], true),
+        page([], true),
+        { hold: late.hold, ...page([]) },
+      ],
+    });
+    await w.type('ъщ');
+    await w.press('Q12', 'Показать ещё');
+    ok('Q12', w.has('Показать ещё') && !w.has(PARTIAL), `догрузка остановлена раньше: ${w.text()}`);
+    await w.press('Q12', 'Показать ещё');
+    ok('Q12', w.has('беседа-30') && w.has('беседа-20'), `находки пропали: ${w.text()}`);
+    ok(
+      'Q12',
+      w.has('Более старые сообщения не просмотрены') && w.has(PARTIAL) && !w.has('Показать ещё'),
+      `тупик не назван: ${w.text()}`,
+    );
+    eq(
+      'Q12',
+      'курсоры',
+      sent('im_search').map((a) => a.beforeId ?? null),
+      [null, 30, 20],
+    );
+    // Новый запрос снимает пометку, не дожидаясь ответа.
+    await w.type('ъщё');
+    ok('Q12', !w.has(PARTIAL), `пометка прежнего запроса осталась: ${w.text()}`);
+    late.release();
+    await w.settle();
+  }
+
   // Q10
   {
     const v = await start({ request_chat_search: [page([hit(5)])] });
@@ -550,6 +589,34 @@ await gateMain({
       from: 'res.hasMore && found;',
       to: 'res.hasMore && found && !more;',
       expect: 'Q9',
+    },
+    {
+      name: '«Сообщения»: «ещё» после пустой страницы повторяет запрос',
+      file: MESSAGES,
+      from: 'res.hasMore && found;',
+      to: 'res.hasMore;',
+      expect: 'Q12',
+    },
+    {
+      name: '«Сообщения»: о частичном просмотре не сказано',
+      file: MESSAGES,
+      from: 'res.hasMore && !found;',
+      to: 'false;',
+      expect: 'Q12',
+    },
+    {
+      name: '«Сообщения»: догрузка останавливается после первой страницы',
+      file: MESSAGES,
+      from: 'res.hasMore && found;',
+      to: 'res.hasMore && found && !more;',
+      expect: 'Q12',
+    },
+    {
+      name: '«Сообщения»: пометка переживает новый запрос',
+      file: MESSAGES,
+      from: '  chatMessageSearch.partial = false;\n  chatMessageSearch.loading = true;',
+      to: '  chatMessageSearch.loading = true;',
+      expect: 'Q12',
     },
     {
       name: 'смена пользователя находки не стирает',
