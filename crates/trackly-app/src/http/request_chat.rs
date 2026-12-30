@@ -1,4 +1,4 @@
-//! Маршруты чата заявки `request_chat_*` (Фаза 56, план 38). Обработчики тонкие:
+//! Маршруты чата заявки `request_chat_*` (Фаза 56, план 38) и ленты `requests_feed` (Фаза 57). Обработчики тонкие:
 //! `session_identity` и общий `build_request_chat_*` из `tauri_cmds/request_chat.rs`.
 //! Доступ проверяет `RequestChatService`. Прокси Link эти имена не пропускает.
 
@@ -11,7 +11,7 @@ use crate::context::AppCtx;
 use crate::dto::request_chat::{
     RequestChatEventsDto, RequestChatEventsReadRequestDto, RequestChatMuteRequestDto,
     RequestChatOpenDto, RequestChatPeopleDto, RequestChatRefDto, RequestChatSearchRequestDto,
-    RequestChatSearchResponseDto, RequestChatUnreadDto,
+    RequestChatSearchResponseDto, RequestChatUnreadDto, RequestsFeedDto, RequestsFeedRequestDto,
 };
 use crate::error_axum::AppErrorResponse;
 use crate::http::auth::session_identity;
@@ -81,6 +81,15 @@ pub async fn handler_mute(
     Ok(Json(()))
 }
 
+pub async fn handler_feed(
+    State(ctx): State<AppCtx>,
+    session: Session,
+    Json(p): Json<RequestsFeedRequestDto>,
+) -> Result<Json<RequestsFeedDto>, AppErrorResponse> {
+    let who = session_identity(&session).await?;
+    Ok(Json(cmds::build_requests_feed(&ctx, &who, p).await?))
+}
+
 pub fn router() -> Router<AppCtx> {
     Router::new()
         .route("/api/v1/request_chat_open", post(handler_open))
@@ -93,4 +102,5 @@ pub fn router() -> Router<AppCtx> {
         .route("/api/v1/request_chat_search", post(handler_search))
         .route("/api/v1/request_chat_people", post(handler_people))
         .route("/api/v1/request_chat_mute", post(handler_mute))
+        .route("/api/v1/requests_feed", post(handler_feed))
 }

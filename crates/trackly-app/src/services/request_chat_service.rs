@@ -1,5 +1,6 @@
 //! Операции, которые есть только у чата заявки (Phase 56): открыть, события и их
-//! прочтение, непрочитанное, поиск, люди для «@», заглушение. Сообщения идут через `ImService`.
+//! прочтение, непрочитанное, лента, поиск, люди для «@», заглушение. Сообщения идут через
+//! `ImService`.
 //!
 //! Доступ проверяется раньше признака переноса, а несуществующая, чужая, удалённая и
 //! `ad_register` заявки отвечают одним и тем же `NotFound`: ни одно состояние чата не
@@ -18,8 +19,9 @@ use trackly_infra::error_conversions::map_rusqlite;
 use trackly_infra::repos::im_access::active_role_on;
 use trackly_infra::repos::im_ops;
 use trackly_infra::repos::request_chat::{
-    self, AttachmentAuditRow, RequestEventRow, RequestViewer,
+    self, AttachmentAuditRow, LastEvent, RequestEventRow, RequestViewer,
 };
+use trackly_infra::repos::request_feed::{self, FeedCursor, FeedGroup, FeedLast, FeedRow};
 
 use super::im_publish::{ImPublisher, StateScope};
 use super::im_service::{build_snippet, conversation_dto_on, SEARCH_QUERY_MAX_CHARS};
@@ -29,8 +31,13 @@ use crate::dto::request_chat::{
     RequestChatEventDto, RequestChatEventFileDto, RequestChatEventsDto, RequestChatOpenDto,
     RequestChatOpenState, RequestChatPeopleDto, RequestChatPersonDto, RequestChatSearchItemDto,
     RequestChatSearchRequestDto, RequestChatSearchResponseDto, RequestChatUnreadDto,
-    RequestChatUnreadItemDto,
+    RequestChatUnreadItemDto, RequestFeedFileDto, RequestFeedLastDto, RequestFeedLastKind,
+    RequestFeedRowDto, RequestsFeedCursorDto, RequestsFeedDto, RequestsFeedRequestDto,
 };
+
+/// Наибольшая страница ленты и наибольшее число заявок, запрошенных по номерам.
+const FEED_PAGE_MAX: i64 = 50;
+const FEED_IDS_MAX: usize = 50;
 
 fn internal(e: tokio::task::JoinError) -> AppError {
     AppError::Internal {
@@ -195,14 +202,89 @@ fn draft_of_on(
     if conversation.read_only {
         return Ok(None);
     }
-    Ok(
-        im_ops::draft_on(conn, user_id, conversation.id)?.map(|d| ImDraftDto {
-            conversation_id: d.conversation_id,
-            body: d.body,
-            format: d.format,
-            updated_at_utc: d.updated_at_utc,
+    Ok(im_ops::draft_on(conn, user_id, conversation.id)?.map(draft_dto))
+}
+
+fn draft_dto(d: im_ops::ImDraftRow) -> ImDraftDto {
+    ImDraftDto {
+        conversation_id: d.conversation_id,
+        body: d.body,
+        format: d.format,
+        updated_at_utc: d.updated_at_utc,
+    }
+}
+
+fn feed_group(group: &str) -> Result<FeedGroup, AppError> {
+    match group {
+        "active" => Ok(FeedGroup::Active),
+        "closed" => Ok(FeedGroup::Closed),
+        "all" => Ok(FeedGroup::All),
+        _ => Err(AppError::Validation {
+            field: "group".into(),
+            message: "Неизвестная группа заявок".into(),
         }),
-    )
+    }
+}
+
+/// `resolution_notes` - комментарий специалиста из самой заявки.
+fn feed_last_dto(last: FeedLast, resolution_notes: Option<&str>) -> RequestFeedLastDto {
+    let event = match last {
+        FeedLast::Message(m) => {
+            return RequestFeedLastDto {
+                kind: RequestFeedLastKind::Message,
+                author_user_id: m.author_user_id,
+                author_name: m.author_name,
+                at_utc: m.at_utc,
+                body_text: m.text,
+                deleted: m.deleted,
+                files: m
+                    .files
+                    .into_iter()
+                    .map(|f| RequestFeedFileDto {
+                        name: f.name,
+                        mime: f.mime,
+                    })
+                    .collect(),
+                event: None,
+            }
+        }
+        FeedLast::Event(LastEvent::File(f)) => file_event_dto(f),
+        FeedLast::Event(LastEvent::Request(e)) => {
+            // Последнее событие с результатом и есть последний результат заявки.
+            let resolution = request_chat::last_resolution_index(std::slice::from_ref(&e));
+            let mut dto = request_event_dto(e);
+            if resolution.is_some() {
+                dto.show_notes = true;
+                dto.resolution_notes = resolution_notes.map(str::to_string);
+            }
+            dto
+        }
+    };
+    RequestFeedLastDto {
+        kind: RequestFeedLastKind::Event,
+        author_user_id: event.actor_user_id,
+        author_name: event.actor_name.clone(),
+        at_utc: event.at_utc,
+        body_text: String::new(),
+        deleted: false,
+        files: Vec::new(),
+        event: Some(event),
+    }
+}
+
+fn feed_row_dto(row: FeedRow) -> RequestFeedRowDto {
+    let notes = row.request.resolution_notes.as_deref();
+    RequestFeedRowDto {
+        activity_at_utc: row.activity_at_utc,
+        last: row.last.map(|l| feed_last_dto(l, notes)),
+        unread: row.unread,
+        mentions: row.mentions,
+        reactions: row.reactions,
+        muted: row.muted,
+        involved: row.involved,
+        draft: row.draft.map(draft_dto),
+        request: row.request.into(),
+    }
 }
 
 #[derive(Clone)]
@@ -353,6 +435,71 @@ impl RequestChatService {
                     .map(|(request_id, count)| RequestChatUnreadItemDto { request_id, count })
                     .collect(),
                 muted_request_ids: request_chat::muted_request_ids_on(&tx, user_id, staff)?,
+            })
+        })
+        .await
+        .map_err(internal)?
+    }
+
+    /// Лента заявок по активности (Phase 57): персоналу все, сотруднику свои и те, где он
+    /// участник. До переноса переписки заявки отдаются тоже, пусты только данные чата.
+    pub async fn feed(
+        &self,
+        caller: &Identity,
+        req: RequestsFeedRequestDto,
+    ) -> Result<RequestsFeedDto, AppError> {
+        let Some(user_id) = caller.user_id else {
+            return Err(AppError::Forbidden);
+        };
+        let group = feed_group(&req.group)?;
+        let limit = req.limit.unwrap_or(FEED_PAGE_MAX);
+        if !(1..=FEED_PAGE_MAX).contains(&limit) {
+            return Err(AppError::Validation {
+                field: "limit".into(),
+                message: format!("Размер страницы - от 1 до {FEED_PAGE_MAX}"),
+            });
+        }
+        if req
+            .request_ids
+            .as_ref()
+            .is_some_and(|ids| ids.len() > FEED_IDS_MAX)
+        {
+            return Err(AppError::Validation {
+                field: "requestIds".into(),
+                message: format!("Не больше {FEED_IDS_MAX} заявок за раз"),
+            });
+        }
+        let cursor = req.cursor.map(|c| FeedCursor {
+            activity_at_utc: c.activity_at_utc,
+            id: c.id,
+        });
+        let readers = self.readers.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = readers.acquire();
+            im_ops::require_active_caller_on(&conn, user_id)?;
+            let tx = conn.unchecked_transaction().map_err(map_rusqlite)?;
+            // Роль из БД, а не из сеанса: понижение действует сразу.
+            let role = active_role_on(&tx, user_id)?.ok_or(AppError::Unauthorized)?;
+            let staff = matches!(role, Role::Admin | Role::Manager);
+            let (rows, has_more) = match &req.request_ids {
+                Some(ids) => (
+                    request_feed::feed_rows_by_ids_on(&tx, user_id, staff, ids)?,
+                    false,
+                ),
+                None => request_feed::feed_page_on(&tx, user_id, staff, group, cursor, limit)?,
+            };
+            let next_cursor = rows
+                .last()
+                .filter(|_| has_more)
+                .map(|r| RequestsFeedCursorDto {
+                    activity_at_utc: r.activity_at_utc,
+                    id: r.request.id,
+                });
+            Ok(RequestsFeedDto {
+                role: role.as_str().to_string(),
+                migrated: request_chat::migrated_flag_on(&tx)?,
+                items: rows.into_iter().map(feed_row_dto).collect(),
+                next_cursor,
             })
         })
         .await

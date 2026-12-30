@@ -1,4 +1,4 @@
-//! Команды чата заявки `request_chat_*` (Фаза 56, план 38).
+//! Команды чата заявки `request_chat_*` (Фаза 56, план 38) и ленты `requests_feed` (Фаза 57).
 //!
 //! `build_request_chat_*` - общие хелперы двух транспортов: их вызывают и команды ниже, и
 //! обработчики `http/request_chat.rs`. Проверки прав здесь нет намеренно: доступ к заявке
@@ -10,7 +10,8 @@ use crate::context::AppCtx;
 use crate::dto::request_chat::{
     RequestChatEventsDto, RequestChatEventsReadRequestDto, RequestChatMuteRequestDto,
     RequestChatOpenDto, RequestChatPeopleDto, RequestChatRefDto, RequestChatSearchRequestDto,
-    RequestChatSearchResponseDto, RequestChatUnreadDto,
+    RequestChatSearchResponseDto, RequestChatUnreadDto, RequestsFeedCursorDto, RequestsFeedDto,
+    RequestsFeedRequestDto,
 };
 use crate::tauri_cmds::users::resolve_tauri_identity;
 use trackly_core::auth::Identity;
@@ -74,6 +75,14 @@ pub async fn build_request_chat_mute(
     ctx.request_chat
         .mute(caller, req.request_id, req.muted)
         .await
+}
+
+pub async fn build_requests_feed(
+    ctx: &AppCtx,
+    caller: &Identity,
+    req: RequestsFeedRequestDto,
+) -> Result<RequestsFeedDto, AppError> {
+    ctx.request_chat.feed(caller, req).await
 }
 
 #[tauri::command]
@@ -152,4 +161,23 @@ pub async fn request_chat_mute(
         muted,
     };
     build_request_chat_mute(state.inner(), &caller, req).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn requests_feed(
+    state: tauri::State<'_, AppCtx>,
+    group: String,
+    cursor: Option<RequestsFeedCursorDto>,
+    limit: Option<i32>,
+    request_ids: Option<Vec<i32>>,
+) -> Result<RequestsFeedDto, AppError> {
+    let caller = resolve_tauri_identity(state.inner()).await?;
+    let req = RequestsFeedRequestDto {
+        group,
+        cursor,
+        limit: limit.map(i64::from),
+        request_ids: request_ids.map(|ids| ids.into_iter().map(i64::from).collect()),
+    };
+    build_requests_feed(state.inner(), &caller, req).await
 }

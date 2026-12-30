@@ -1,11 +1,13 @@
 //! Контракт чата заявки (Phase 56): открыть, события, прочтение событий,
 //! непрочитанное, люди для «@», заглушение. Одни и те же DTO служат маршрутам и командам.
 //! Сообщения, черновики и прочтение сообщений идут через обычные `im_*`.
+//! Здесь же лента заявок `requests_feed` для Link (Phase 57).
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use super::im::{ImConversationDto, ImDraftDto};
+use super::request::RequestDto;
 
 /// Готова ли переписка заявок к работе (D-26).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -175,4 +177,100 @@ pub struct RequestChatSearchItemDto {
 pub struct RequestChatSearchResponseDto {
     pub items: Vec<RequestChatSearchItemDto>,
     pub has_more: bool,
+}
+
+/// Место в ленте заявок: последняя строка полученной страницы.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RequestsFeedCursorDto {
+    #[specta(type = i32)]
+    pub activity_at_utc: i64,
+    #[specta(type = i32)]
+    pub id: i64,
+}
+
+/// Лента заявок по активности (Phase 57, D-06..D-09).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RequestsFeedRequestDto {
+    /// `active`, `closed` или `all`.
+    pub group: String,
+    #[serde(default)]
+    pub cursor: Option<RequestsFeedCursorDto>,
+    /// От 1 до 50; без значения - 50.
+    #[serde(default)]
+    #[specta(type = Option<i32>)]
+    pub limit: Option<i64>,
+    /// Не больше 50. Если передан, группа, курсор и размер страницы не действуют:
+    /// возвращаются доступные из названных заявок.
+    #[serde(default)]
+    #[specta(type = Option<Vec<i32>>)]
+    pub request_ids: Option<Vec<i64>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestFeedLastKind {
+    Message,
+    Event,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RequestFeedFileDto {
+    pub name: String,
+    pub mime: String,
+}
+
+/// Последнее сообщение или событие заявки (D-06).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RequestFeedLastDto {
+    pub kind: RequestFeedLastKind,
+    #[specta(type = Option<i32>)]
+    pub author_user_id: Option<i64>,
+    pub author_name: Option<String>,
+    #[specta(type = i32)]
+    pub at_utc: i64,
+    /// Пусто у события, удалённого сообщения и сообщения из одних файлов.
+    pub body_text: String,
+    /// Сообщение удалено: текст и файлы не отдаются.
+    pub deleted: bool,
+    /// Живые файлы сообщения.
+    pub files: Vec<RequestFeedFileDto>,
+    /// Заполнено только у события.
+    pub event: Option<RequestChatEventDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RequestFeedRowDto {
+    pub request: RequestDto,
+    #[specta(type = i32)]
+    pub activity_at_utc: i64,
+    pub last: Option<RequestFeedLastDto>,
+    /// Непрочитанные сообщения и события вместе.
+    #[specta(type = i32)]
+    pub unread: i64,
+    #[specta(type = i32)]
+    pub mentions: i64,
+    #[specta(type = i32)]
+    pub reactions: i64,
+    pub muted: bool,
+    /// Пользователь - автор или участник заявки.
+    pub involved: bool,
+    pub draft: Option<ImDraftDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RequestsFeedDto {
+    /// `admin`, `manager` или `employee` - из БД, а не из сеанса. Решает, что показывать;
+    /// прав не даёт.
+    pub role: String,
+    /// `false` - переписка не перенесена: заявки есть, счётчиков и сообщений нет.
+    pub migrated: bool,
+    pub items: Vec<RequestFeedRowDto>,
+    /// `None` - дальше заявок нет.
+    pub next_cursor: Option<RequestsFeedCursorDto>,
 }
