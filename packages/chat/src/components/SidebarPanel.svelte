@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
   import Avatar from '@trackly/link-design/Avatar.svelte';
-  import Icon from '@trackly/link-design/Icon.svelte';
   import LkSpinner from '@trackly/link-design/LkSpinner.svelte';
   import { getChatHost } from '../host';
   import {
@@ -29,6 +28,7 @@
     searchRequests,
   } from '../stores/requestSearch.svelte';
   import type { ImConversation, ImPerson } from '../types';
+  import ComposeButton from './ComposeButton.svelte';
   import ConversationList from './ConversationList.svelte';
   import MessageSearchResults from './MessageSearchResults.svelte';
   import RequestSearchResults from './RequestSearchResults.svelte';
@@ -181,15 +181,7 @@
 <aside class="side" aria-label="Беседы">
   <div class="top">
     <SearchBar bind:value={query} oninput={onQuery} onclear={onClear} />
-    <button
-      type="button"
-      class="compose"
-      title="Написать"
-      aria-label="Написать"
-      onclick={oncompose}
-    >
-      <Icon name="compose" size={16} />
-    </button>
+    <ComposeButton title="Написать" onclick={oncompose} />
   </div>
 
   {#if notice}
@@ -293,28 +285,6 @@
     gap: 8px;
     padding: 0 12px;
     border-bottom: 1px solid transparent;
-  }
-
-  .compose {
-    flex: none;
-    width: 32px;
-    height: 32px;
-    display: grid;
-    place-items: center;
-    border: 0;
-    border-radius: var(--lk-radius-md);
-    background: var(--lk-accent);
-    color: var(--lk-on-accent);
-    cursor: pointer;
-  }
-
-  .compose:hover {
-    background: var(--lk-accent-hover);
-  }
-
-  .compose:focus-visible {
-    outline: none;
-    box-shadow: 0 0 0 2px var(--lk-focus-side);
   }
 
   .notice {

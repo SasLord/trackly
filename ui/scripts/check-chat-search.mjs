@@ -416,8 +416,14 @@ function componentCases(bad) {
   const side = fs.existsSync(path.join(COMP, 'SidebarPanel.svelte'))
     ? fs.readFileSync(path.join(COMP, 'SidebarPanel.svelte'), 'utf8')
     : '';
-  for (const need of ['title="Написать"', 'aria-label="Написать"', 'Бесед пока нет'])
+  for (const need of ['<ComposeButton title="Написать"', 'Бесед пока нет'])
     if (!side.includes(need)) bad.push(`[C1] в SidebarPanel нет «${need}»`);
+  // Кнопка общая с «Заявками» (57 DSN-04): подсказку и имя из `title` ставит она сама.
+  const compose = fs.existsSync(path.join(COMP, 'ComposeButton.svelte'))
+    ? fs.readFileSync(path.join(COMP, 'ComposeButton.svelte'), 'utf8')
+    : '';
+  if (!/<button[^>]*\{title\}[^>]*aria-label=\{title\}/.test(compose))
+    bad.push('[C1] в ComposeButton нет title или aria-label');
 }
 
 const WS_STUBS = {

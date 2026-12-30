@@ -11,6 +11,7 @@
     title,
     text,
     confirmLabel,
+    cancelLabel = 'Отмена',
     danger = false,
     onconfirm,
     oncancel,
@@ -19,6 +20,7 @@
     title: string;
     text: string;
     confirmLabel: string;
+    cancelLabel?: string;
     danger?: boolean;
     onconfirm: () => void | Promise<void>;
     oncancel: () => void;
@@ -54,7 +56,7 @@
   <p class="text">{text}</p>
   {#snippet footer()}
     <span bind:this={cancelWrap}>
-      <LkButton variant="secondary" disabled={busy} onclick={cancel}>Отмена</LkButton>
+      <LkButton variant="secondary" disabled={busy} onclick={cancel}>{cancelLabel}</LkButton>
     </span>
     <LkButton variant={danger ? 'danger' : 'primary'} loading={busy} onclick={runConfirm}>
       {confirmLabel}

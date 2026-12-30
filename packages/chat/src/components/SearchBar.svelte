@@ -5,10 +5,12 @@
   // Облик по прототипу S-02 (.lk-search на --lk-sunken), а не по LkInput: у сайдбара свой фон.
   let {
     value = $bindable(''),
+    ariaLabel = 'Поиск',
     oninput,
     onclear,
   }: {
     value?: string;
+    ariaLabel?: string;
     oninput?: (v: string) => void;
     onclear?: () => void;
   } = $props();
@@ -25,7 +27,7 @@
     type="text"
     class="search"
     placeholder="Поиск"
-    aria-label="Поиск"
+    aria-label={ariaLabel}
     autocomplete="off"
     bind:value
     oninput={() => oninput?.(value)}
