@@ -4,12 +4,12 @@ milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
 last_updated: "2026-12-31T00:00:00.000Z"
-last_activity: 2026-12-31 -- выполнен план 57-04 (6 из 36)
+last_activity: 2026-12-31 -- выполнен план 57-10 (7 из 36)
 progress:
   total_phases: 15
   completed_phases: 8
   total_plans: 165
-  completed_plans: 135
+  completed_plans: 136
   percent: 53
 ---
 
@@ -25,10 +25,15 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 57 (вкладка «Заявки» в Link) — EXECUTING
-Plan: 6 of 36
+Plan: 7 of 36
 Status: Executing
-Last activity: 2026-12-31 -- выполнен план 57-04 (маршрут и команда ленты заявок); фаза 56 закрыта 2026-12-30
+Last activity: 2026-12-31 -- выполнен план 57-10 (проба двух лент, A2 подтверждено); фаза 56 закрыта 2026-12-30
 Progress: [█████░░░░░] 53% (веха v1.6: 8 из 15 фаз)
+
+### 57-10 decisions (2026-12-31)
+
+- Готовы 7 планов из 36 (01, 02, 03, 04, 08, 09, 10). A2 подтверждено: одной живой ленты хватает, экраны заявок можно начинать. Держат гейт `check-link-two-threads` и разовая проба в Chromium и WebKit; в самом Link не проверялось.
+- Ленту берут `takeThread`, отдают `releaseThread` после размонтирования; `ChatShell` получает `suspended`, когда виден чат заявки. LRQ-01 и RCH-07 остаются Pending.
 
 ### 57-04 decisions (2026-12-31)
 
