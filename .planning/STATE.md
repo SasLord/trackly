@@ -4,12 +4,12 @@ milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
 last_updated: "2026-12-31T00:00:00.000Z"
-last_activity: 2026-12-31 -- выполнен план 57-08 (3 из 36)
+last_activity: 2026-12-31 -- выполнен план 57-03 (4 из 36)
 progress:
   total_phases: 15
   completed_phases: 8
   total_plans: 165
-  completed_plans: 132
+  completed_plans: 133
   percent: 53
 ---
 
@@ -25,10 +25,15 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 57 (вкладка «Заявки» в Link) — EXECUTING
-Plan: 3 of 36
+Plan: 4 of 36
 Status: Executing
-Last activity: 2026-12-31 -- выполнен план 57-08 (иконки Link файлами SVG); фаза 56 закрыта 2026-12-30
+Last activity: 2026-12-31 -- выполнен план 57-03 (SQL ленты заявок по активности); фаза 56 закрыта 2026-12-30
 Progress: [█████░░░░░] 53% (веха v1.6: 8 из 15 фаз)
+
+### 57-03 decisions (2026-12-31)
+
+- Готовы 4 плана из 36 (01, 02, 03, 08). `request_feed.rs` отдаёт заявки по последней активности страницами по ключу `(активность, id)`; доступ, события и непрочитанное считаются запросами `request_chat.rs`.
+- Удалённое последнее сообщение держит место строки, но приходит без текста и файлов; стёртое навсегда не учитывается. Маршрут добавит план 04, LRQ-01 и LRQ-06 остаются Pending.
 
 ### 57-08 decisions (2026-12-31)
 
