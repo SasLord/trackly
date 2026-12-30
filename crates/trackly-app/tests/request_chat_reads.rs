@@ -499,7 +499,7 @@ async fn unread_counts_a_mention_and_a_reply_to_me() {
     let me = &w.participant;
     let mine = sent(&w.ctx, &me.ck, w.conv, "op-0001", "моё").await;
     sent(&w.ctx, &w.author.ck, w.conv, "op-0002", "просто текст").await;
-    mention(&w, &w.author, w.conv, "op-0003", me).await;
+    let mentioned = mention(&w, &w.author, w.conv, "op-0003", me).await;
     let last = reply(&w, &w.manager, w.conv, "op-0004", mine).await;
     let r = unread_row(&w, me, w.request).await;
     let want = json!({
@@ -511,6 +511,10 @@ async fn unread_counts_a_mention_and_a_reply_to_me() {
     let r = unread_row(&w, &w.manager2, w.request).await;
     assert_eq!((&r["count"], &r["mentions"]), (&json!(4), &json!(0)), "{r}");
     assert_eq!(r["involved"], false, "{r}");
+    // Упоминание прочитано, остался ответ.
+    mark(&w.ctx, &me.ck, w.conv, seq_of(&w.ctx, mentioned)).await;
+    let r = unread_row(&w, me, w.request).await;
+    assert_eq!((&r["count"], &r["mentions"]), (&json!(1), &json!(1)), "{r}");
     w.ctx.shutdown.cancel();
 }
 
@@ -553,6 +557,14 @@ async fn reaction_to_my_message_gives_a_row_without_count() {
     let body = json!({ "conversationId": w.conv, "messageIds": [mine] });
     ok(&w.ctx, "im_reactions_seen", &me.ck, body).await;
     assert_eq!(unread_row(&w, me, w.request).await, Value::Null);
+
+    // Метка, оставшаяся у удалённого сообщения, пустой строки не даёт.
+    let mine = sent(&w.ctx, &me.ck, w.conv, "op-0002", "второе").await;
+    like(&w, &w.author, w.conv, mine).await;
+    assert_eq!(unread_row(&w, me, w.request).await["reactions"], 1);
+    let sql = format!("UPDATE im_messages SET deleted_at_utc = 1 WHERE id = {mine}");
+    exec(&w.ctx, sql).await;
+    assert_eq!(unread_row(&w, me, w.request).await, Value::Null);
     w.ctx.shutdown.cancel();
 }
 
@@ -574,13 +586,23 @@ async fn own_message_and_event_do_not_move_the_bounds() {
     assert_eq!(r["lastSeq"], seq_of(&w.ctx, theirs), "{r}");
     assert_eq!(r["lastAuditId"], their_event, "{r}");
 
-    // Сообщения прочитаны: осталась граница событий.
+    let events_read = |up_to: i64| {
+        let body = json!({ "requestId": w.request, "upToAuditId": up_to });
+        ok(&w.ctx, "request_chat_events_read", &me.ck, body)
+    };
+    // События прочитаны: осталась граница сообщений.
+    events_read(my_event).await;
+    let r = unread_row(&w, me, w.request).await;
+    assert_eq!(r["count"], 2, "{r}");
+    assert_eq!(r["lastSeq"], seq_of(&w.ctx, theirs), "{r}");
+    assert_eq!(r["lastAuditId"], 0, "{r}");
+    // Сообщения прочитаны, пришло новое событие: осталась граница событий.
+    let fresh = event(w.manager2.id).await;
     mark(&w.ctx, &me.ck, w.conv, 3).await;
     let r = unread_row(&w, me, w.request).await;
-    assert_eq!((&r["count"], &r["lastSeq"]), (&json!(2), &json!(0)), "{r}");
-    assert_eq!(r["lastAuditId"], their_event, "{r}");
-    let body = json!({ "requestId": w.request, "upToAuditId": my_event });
-    ok(&w.ctx, "request_chat_events_read", &me.ck, body).await;
+    assert_eq!((&r["count"], &r["lastSeq"]), (&json!(1), &json!(0)), "{r}");
+    assert_eq!(r["lastAuditId"], fresh, "{r}");
+    events_read(fresh).await;
     assert_eq!(unread_row(&w, me, w.request).await, Value::Null);
     w.ctx.shutdown.cancel();
 }
@@ -683,6 +705,16 @@ async fn unread_skips_foreign_and_ad_register_requests() {
     assert_eq!(unread_all(&w, &w.outsider).await["items"], json!([]));
     for p in [&w.admin, &w.manager, &w.author, &w.system] {
         assert_eq!(unread_row(&w, p, ad).await, Value::Null, "{}", p.name);
+    }
+    // Метки есть, но тип заявки без чата: строки нет.
+    for (kind, shown) in [("ad_register", false), ("repair", true)] {
+        let sql = format!(
+            "UPDATE requests SET request_type = '{kind}' WHERE id = {}",
+            w.request
+        );
+        exec(&w.ctx, sql).await;
+        let row = unread_row(&w, me, w.request).await;
+        assert_eq!(row != Value::Null, shown, "{kind}: {row}");
     }
     exec(
         &w.ctx,
