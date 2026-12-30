@@ -35,7 +35,7 @@ import {
   reactionItem,
   requestNotifyText,
   type UnreadReaction,
-} from './requestNotifyText';
+} from '@trackly/requests/chat/requestNotifyText';
 import { startUnreadRealtime } from './unreadStore.svelte';
 
 /** Сообщение, о котором говорит тост. */

@@ -8,7 +8,7 @@ import type {
   RequestChatEventDto,
   RequestDto,
 } from '../../../bindings';
-import { eventCode, eventView } from './eventPresentation';
+import { eventCode, eventView } from '@trackly/requests/chat/eventPresentation';
 import { eventKey } from './threadEvent';
 
 export interface StateBarInput {

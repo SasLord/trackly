@@ -1,8 +1,8 @@
 // События заявки -> готовые строки ленты (Фаза 56, D-05; UI-SPEC §2.2, §2.3). Чистые функции.
 import type { ThreadEvent } from '@trackly/chat/policies/threadModels';
 import type { RequestChatEventDto } from '../../../bindings';
-import { eventText } from '../historyLabels';
-import { eventCode, eventView } from './eventPresentation';
+import { eventText } from '@trackly/requests/historyLabels';
+import { eventCode, eventView } from '@trackly/requests/chat/eventPresentation';
 
 const isFileEvent = (e: RequestChatEventDto): boolean =>
   eventCode(e.action).startsWith('attachment_');

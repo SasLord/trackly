@@ -19,7 +19,7 @@
   import RequestFormModal from './RequestFormModal.svelte';
   import StatWidget from '../dashboard/StatWidget.svelte';
   import { requests } from './api';
-  import { setTab, tabStore } from './chat/tabStore.svelte';
+  import { setTab, tabStore } from '@trackly/requests/chat/tabStore.svelte';
   import { parseRequestTarget } from './requestTarget';
   import { handleAccessEvent, selectedErrorAction, type SelectedLoadMode } from './requestsAccess';
   import { refreshSessionAccess } from '$lib/stores/sessionAccess';

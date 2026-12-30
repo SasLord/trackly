@@ -53,11 +53,11 @@
   import type { RequestDto } from '../../bindings-phase6';
   import type { CurrentUser } from '$lib/stores/auth.svelte';
   import type { RequestHistoryEntry } from './api';
-  import { entryText, mergedIntoId } from './historyLabels';
+  import { entryText, mergedIntoId } from '@trackly/requests/historyLabels';
   import Tabs from '@trackly/kit/components/Tabs.svelte';
   import RequestThread from './chat/RequestThread.svelte';
   import ChatMuteToggle from './chat/ChatMuteToggle.svelte';
-  import { tabStore, setTab } from './chat/tabStore.svelte';
+  import { tabStore, setTab } from '@trackly/requests/chat/tabStore.svelte';
   import { unreadFor } from './chat/unreadStore.svelte';
   import type { AdSettingsDto, ApproveAdRegisterDto } from '../../bindings-phase9';
   import type { CartridgeDto } from '../../bindings';

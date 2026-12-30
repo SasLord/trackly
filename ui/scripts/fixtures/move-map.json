@@ -283,6 +283,30 @@
     {
       "from": "ui/src/features/link/moderation/RevisionsModal.svelte",
       "to": "packages/chatmod/src/RevisionsModal.svelte"
+    },
+    {
+      "from": "ui/src/features/requests/requestIdPolicy.ts",
+      "to": "packages/requests/src/requestIdPolicy.ts"
+    },
+    {
+      "from": "ui/src/features/requests/historyLabels.ts",
+      "to": "packages/requests/src/historyLabels.ts"
+    },
+    {
+      "from": "ui/src/features/requests/chat/eventPresentation.ts",
+      "to": "packages/requests/src/chat/eventPresentation.ts"
+    },
+    {
+      "from": "ui/src/features/requests/chat/requestChatFrames.ts",
+      "to": "packages/requests/src/chat/requestChatFrames.ts"
+    },
+    {
+      "from": "ui/src/features/requests/chat/requestNotifyText.ts",
+      "to": "packages/requests/src/chat/requestNotifyText.ts"
+    },
+    {
+      "from": "ui/src/features/requests/chat/tabStore.svelte.ts",
+      "to": "packages/requests/src/chat/tabStore.svelte.ts"
     }
   ]
 }

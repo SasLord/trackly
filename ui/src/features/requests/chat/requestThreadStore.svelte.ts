@@ -16,9 +16,9 @@ import { openContext } from '@trackly/chat/stores/openContext.svelte';
 import { injectFrame } from '@trackly/chat/stores/realtime.svelte';
 import type { ImConversation, ImDraft } from '@trackly/chat/types';
 import type { RequestChatEventDto } from '../../../bindings';
-import { eventCode } from './eventPresentation';
+import { eventCode } from '@trackly/requests/chat/eventPresentation';
 import { requestChat, type RequestChatOpened } from './requestChatApi';
-import { toImFrame } from './requestChatFrames';
+import { toImFrame } from '@trackly/requests/chat/requestChatFrames';
 
 /** Серия сигналов (прочтение, реакции, черновик) - одно перечитывание. */
 export const RELOAD_DELAY_MS = 300;
