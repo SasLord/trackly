@@ -4,7 +4,7 @@ milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
 last_updated: "2026-12-30T18:13:14.594Z"
-last_activity: 2026-12-31 -- фаза 57: UI-SPEC проверен, макет ждёт утверждения
+last_activity: 2026-12-31 -- фаза 57: UI-SPEC проверен, макет утверждён пользователем
 progress:
   total_phases: 15
   completed_phases: 8
@@ -2110,7 +2110,7 @@ Nyquist-покрытия; тройное дублирование предика
 ## Session Continuity
 
 Last session: 2026-12-31
-Stopped at: Phase 57 UI-SPEC проверен, макет 57-MOCKUP.html ждёт утверждения пользователя
+Stopped at: Phase 57 UI-SPEC проверен, макет 57-MOCKUP.html утверждён пользователем 2026-12-31, следующий шаг — /gsd-plan-phase 57
 Resume file: .planning/phases/57-link-requests/57-UI-SPEC.md
 
 None
