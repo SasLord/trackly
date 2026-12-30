@@ -19,6 +19,7 @@
     "@trackly/design": "workspace:*",
     "@trackly/kit": "workspace:*",
     "@trackly/link-design": "workspace:*",
+    "@trackly/requests": "workspace:*",
     "@trackly/transport": "workspace:*",
     "svelte": "^5.55.0"
   },

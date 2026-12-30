@@ -30,6 +30,7 @@
     "@trackly/design": "workspace:*",
     "@trackly/kit": "workspace:*",
     "@trackly/link-design": "workspace:*",
+    "@trackly/requests": "workspace:*",
     "@trackly/transport": "workspace:*",
     "pagedjs": "0.4.3",
     "pdfjs-dist": "^4.10.38",

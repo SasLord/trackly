@@ -1,0 +1,21 @@
+{
+  "name": "@trackly/requests",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    "./chat/*": "./src/chat/*.ts",
+    "./form/*": "./src/form/*.ts",
+    "./notify/*": "./src/notify/*.ts",
+    "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "@trackly/attachments": "workspace:*",
+    "@trackly/chat": "workspace:*",
+    "@trackly/kit": "workspace:*",
+    "@trackly/transport": "workspace:*"
+  },
+  "peerDependencies": {
+    "svelte": "^5.55.0"
+  }
+}

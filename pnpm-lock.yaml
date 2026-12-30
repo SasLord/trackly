@@ -31,6 +31,9 @@ importers:
       '@trackly/link-design':
         specifier: workspace:*
         version: link:../packages/link-design
+      '@trackly/requests':
+        specifier: workspace:*
+        version: link:../packages/requests
       '@trackly/transport':
         specifier: workspace:*
         version: link:../packages/transport
@@ -166,6 +169,24 @@ importers:
 
   packages/link-design: {}
 
+  packages/requests:
+    dependencies:
+      '@trackly/attachments':
+        specifier: workspace:*
+        version: link:../attachments
+      '@trackly/chat':
+        specifier: workspace:*
+        version: link:../chat
+      '@trackly/kit':
+        specifier: workspace:*
+        version: link:../kit
+      '@trackly/transport':
+        specifier: workspace:*
+        version: link:../transport
+      svelte:
+        specifier: ^5.55.0
+        version: 5.55.9(@typescript-eslint/types@8.59.4)
+
   packages/transport:
     dependencies:
       '@tauri-apps/api':
@@ -213,6 +234,9 @@ importers:
       '@trackly/link-design':
         specifier: workspace:*
         version: link:../packages/link-design
+      '@trackly/requests':
+        specifier: workspace:*
+        version: link:../packages/requests
       '@trackly/transport':
         specifier: workspace:*
         version: link:../packages/transport
