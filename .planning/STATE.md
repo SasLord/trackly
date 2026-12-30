@@ -4,12 +4,12 @@ milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
 last_updated: "2026-12-31T00:00:00.000Z"
-last_activity: 2026-12-31 -- выполнен план 57-06 (9 из 36)
+last_activity: 2026-12-31 -- выполнен план 57-07 (10 из 36)
 progress:
   total_phases: 15
   completed_phases: 8
   total_plans: 165
-  completed_plans: 138
+  completed_plans: 139
   percent: 53
 ---
 
@@ -25,10 +25,15 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 57 (вкладка «Заявки» в Link) — EXECUTING
-Plan: 9 of 36
+Plan: 10 of 36
 Status: Executing
-Last activity: 2026-12-31 -- выполнен план 57-06 (упоминания, реакции и границы в request_chat_unread); фаза 56 закрыта 2026-12-30
+Last activity: 2026-12-31 -- выполнен план 57-07 (маршруты заявок в прокси Link, подсказка трея); фаза 56 закрыта 2026-12-30
 Progress: [█████░░░░░] 53% (веха v1.6: 8 из 15 фаз)
+
+### 57-07 decisions (2026-12-31)
+
+- Готовы 10 планов из 36 (01-10). Прокси Link пропускает 19 маршрутов заявок по точному имени, 20 закрыты в `REQUESTS_CLOSED`; новый маршрут сервера красит тест link-app, пока его не внесут в один из списков. `attachments_purge` открыт, право проверяет сервер.
+- Подсказка трея: «Trackly Link — непрочитанное: N». Webview пока шлёт только число бесед. LRQ-05, LRQ-06 и RCH-07 остаются Pending.
 
 ### 57-06 decisions (2026-12-31)
 
