@@ -1772,8 +1772,19 @@ pub struct LinkPrefsRow {
     pub notif_kind: String,
     pub notif_mode: String,
     pub notif_sound: bool,
+    /// Прежнее общее поле реакций (старый Link); равно `notif_chat_reactions`.
     pub notif_reactions: bool,
     pub notif_sound_set: String,
+    // Поводы по группам «Чат» и «Заявки» (V081, D-18).
+    pub notif_chat_messages: bool,
+    pub notif_chat_mentions: bool,
+    pub notif_chat_reactions: bool,
+    pub notif_req_messages: bool,
+    pub notif_req_mentions: bool,
+    pub notif_req_reactions: bool,
+    pub notif_req_new: bool,
+    pub notif_req_status: bool,
+    pub notif_req_other: bool,
 }
 
 impl Default for LinkPrefsRow {
@@ -1788,6 +1799,15 @@ impl Default for LinkPrefsRow {
             notif_sound: true,
             notif_reactions: true,
             notif_sound_set: "bright".to_string(),
+            notif_chat_messages: true,
+            notif_chat_mentions: true,
+            notif_chat_reactions: true,
+            notif_req_messages: true,
+            notif_req_mentions: true,
+            notif_req_reactions: true,
+            notif_req_new: true,
+            notif_req_status: true,
+            notif_req_other: true,
         }
     }
 }
@@ -1802,8 +1822,18 @@ pub struct PrefsPatch {
     pub notif_kind: Option<String>,
     pub notif_mode: Option<String>,
     pub notif_sound: Option<bool>,
+    /// Прежнее поле: ставит реакции обеих групп, если у группы нет своего значения.
     pub notif_reactions: Option<bool>,
     pub notif_sound_set: Option<String>,
+    pub notif_chat_messages: Option<bool>,
+    pub notif_chat_mentions: Option<bool>,
+    pub notif_chat_reactions: Option<bool>,
+    pub notif_req_messages: Option<bool>,
+    pub notif_req_mentions: Option<bool>,
+    pub notif_req_reactions: Option<bool>,
+    pub notif_req_new: Option<bool>,
+    pub notif_req_status: Option<bool>,
+    pub notif_req_other: Option<bool>,
 }
 
 impl PrefsPatch {
@@ -1816,7 +1846,11 @@ impl PrefsPatch {
 pub fn prefs_get_on(conn: &Connection, user: i64) -> Result<LinkPrefsRow, AppError> {
     match conn.query_row(
         "SELECT direction, icon, theme, notif_enabled, notif_kind, notif_mode, notif_sound, \
-         notif_reactions, notif_sound_set FROM link_user_prefs WHERE user_id = ?1",
+         notif_reactions, notif_sound_set, \
+         notif_chat_messages, notif_chat_mentions, notif_chat_reactions, \
+         notif_req_messages, notif_req_mentions, notif_req_reactions, \
+         notif_req_new, notif_req_status, notif_req_other \
+         FROM link_user_prefs WHERE user_id = ?1",
         [user],
         |r| {
             Ok(LinkPrefsRow {
@@ -1829,6 +1863,15 @@ pub fn prefs_get_on(conn: &Connection, user: i64) -> Result<LinkPrefsRow, AppErr
                 notif_sound: r.get::<_, i64>(6)? != 0,
                 notif_reactions: r.get::<_, i64>(7)? != 0,
                 notif_sound_set: r.get(8)?,
+                notif_chat_messages: r.get::<_, i64>(9)? != 0,
+                notif_chat_mentions: r.get::<_, i64>(10)? != 0,
+                notif_chat_reactions: r.get::<_, i64>(11)? != 0,
+                notif_req_messages: r.get::<_, i64>(12)? != 0,
+                notif_req_mentions: r.get::<_, i64>(13)? != 0,
+                notif_req_reactions: r.get::<_, i64>(14)? != 0,
+                notif_req_new: r.get::<_, i64>(15)? != 0,
+                notif_req_status: r.get::<_, i64>(16)? != 0,
+                notif_req_other: r.get::<_, i64>(17)? != 0,
             })
         },
     ) {
@@ -1876,16 +1919,33 @@ pub fn prefs_set_on(
         }
     }
     let cur = prefs_get_on(conn, user)?;
+    // Старый Link шлёт только notif_reactions: значение действует на обе группы. Запись группы
+    // «Чат» ставит и старый столбец, чтобы старый Link видел тот же выбор (D-19).
+    let chat_reactions = patch.notif_chat_reactions.or(patch.notif_reactions);
+    let req_reactions = patch.notif_req_reactions.or(patch.notif_reactions);
     conn.execute(
         "INSERT INTO link_user_prefs (user_id, direction, icon, theme, notif_enabled, \
-           notif_kind, notif_mode, notif_sound, notif_reactions, notif_sound_set, updated_at_utc) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) \
+           notif_kind, notif_mode, notif_sound, notif_reactions, notif_sound_set, updated_at_utc, \
+           notif_chat_messages, notif_chat_mentions, notif_chat_reactions, \
+           notif_req_messages, notif_req_mentions, notif_req_reactions, \
+           notif_req_new, notif_req_status, notif_req_other) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, \
+           ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20) \
          ON CONFLICT (user_id) DO UPDATE SET direction = excluded.direction, \
            icon = excluded.icon, theme = excluded.theme, \
            notif_enabled = excluded.notif_enabled, notif_kind = excluded.notif_kind, \
            notif_mode = excluded.notif_mode, notif_sound = excluded.notif_sound, \
            notif_reactions = excluded.notif_reactions, \
            notif_sound_set = excluded.notif_sound_set, \
+           notif_chat_messages = excluded.notif_chat_messages, \
+           notif_chat_mentions = excluded.notif_chat_mentions, \
+           notif_chat_reactions = excluded.notif_chat_reactions, \
+           notif_req_messages = excluded.notif_req_messages, \
+           notif_req_mentions = excluded.notif_req_mentions, \
+           notif_req_reactions = excluded.notif_req_reactions, \
+           notif_req_new = excluded.notif_req_new, \
+           notif_req_status = excluded.notif_req_status, \
+           notif_req_other = excluded.notif_req_other, \
            updated_at_utc = excluded.updated_at_utc",
         params![
             user,
@@ -1896,12 +1956,21 @@ pub fn prefs_set_on(
             patch.notif_kind.as_deref().unwrap_or(&cur.notif_kind),
             patch.notif_mode.as_deref().unwrap_or(&cur.notif_mode),
             i64::from(patch.notif_sound.unwrap_or(cur.notif_sound)),
-            i64::from(patch.notif_reactions.unwrap_or(cur.notif_reactions)),
+            i64::from(chat_reactions.unwrap_or(cur.notif_reactions)),
             patch
                 .notif_sound_set
                 .as_deref()
                 .unwrap_or(&cur.notif_sound_set),
-            now
+            now,
+            i64::from(patch.notif_chat_messages.unwrap_or(cur.notif_chat_messages)),
+            i64::from(patch.notif_chat_mentions.unwrap_or(cur.notif_chat_mentions)),
+            i64::from(chat_reactions.unwrap_or(cur.notif_chat_reactions)),
+            i64::from(patch.notif_req_messages.unwrap_or(cur.notif_req_messages)),
+            i64::from(patch.notif_req_mentions.unwrap_or(cur.notif_req_mentions)),
+            i64::from(req_reactions.unwrap_or(cur.notif_req_reactions)),
+            i64::from(patch.notif_req_new.unwrap_or(cur.notif_req_new)),
+            i64::from(patch.notif_req_status.unwrap_or(cur.notif_req_status)),
+            i64::from(patch.notif_req_other.unwrap_or(cur.notif_req_other)),
         ],
     )
     .map_err(map_rusqlite)?;

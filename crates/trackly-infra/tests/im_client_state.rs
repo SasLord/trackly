@@ -5,7 +5,7 @@ use rusqlite::Connection;
 use trackly_core::error::AppError;
 use trackly_infra::repos::im_ops::{
     add_members_on, advance_read_on, delete_draft_on, hide_on, list_drafts_on, mute_set_on,
-    prefs_get_on, prefs_set_on, upsert_draft_on, PrefsPatch,
+    prefs_get_on, prefs_set_on, upsert_draft_on, LinkPrefsRow, PrefsPatch,
 };
 use trackly_infra::repos::SqliteImRepository;
 use trackly_infra::test_support::test_db;
@@ -155,6 +155,53 @@ fn prefs_defaults_partial_update_and_whitelist() {
     assert_eq!(d.notif_sound_set, "bell");
     assert!(!d.notif_sound && d.notif_enabled && d.notif_reactions);
     assert_eq!(d.direction, "B");
+    // поводы V081: по умолчанию включены, запись одного не трогает остальные
+    assert_eq!(
+        LinkPrefsRow {
+            direction: "A".into(),
+            icon: 3,
+            theme: "system".into(),
+            notif_sound: true,
+            notif_sound_set: "bright".into(),
+            ..d.clone()
+        },
+        LinkPrefsRow::default()
+    );
+    let mut want = d;
+    for (set, expect) in [
+        (
+            (|p| p.notif_chat_messages = Some(false)) as fn(&mut PrefsPatch),
+            (|r| r.notif_chat_messages = false) as fn(&mut LinkPrefsRow),
+        ),
+        (
+            (|p| p.notif_chat_mentions = Some(false)) as fn(&mut PrefsPatch),
+            (|r| r.notif_chat_mentions = false) as fn(&mut LinkPrefsRow),
+        ),
+        (
+            (|p| p.notif_req_messages = Some(false)) as fn(&mut PrefsPatch),
+            (|r| r.notif_req_messages = false) as fn(&mut LinkPrefsRow),
+        ),
+        (
+            (|p| p.notif_req_mentions = Some(false)) as fn(&mut PrefsPatch),
+            (|r| r.notif_req_mentions = false) as fn(&mut LinkPrefsRow),
+        ),
+        (
+            (|p| p.notif_req_new = Some(false)) as fn(&mut PrefsPatch),
+            (|r| r.notif_req_new = false) as fn(&mut LinkPrefsRow),
+        ),
+        (
+            (|p| p.notif_req_status = Some(false)) as fn(&mut PrefsPatch),
+            (|r| r.notif_req_status = false) as fn(&mut LinkPrefsRow),
+        ),
+        (
+            (|p| p.notif_req_other = Some(false)) as fn(&mut PrefsPatch),
+            (|r| r.notif_req_other = false) as fn(&mut LinkPrefsRow),
+        ),
+    ] {
+        prefs_set_on(&conn, a, &patch(&set), NOW).unwrap();
+        expect(&mut want);
+        assert_eq!(prefs_get_on(&conn, a).unwrap(), want);
+    }
 }
 
 #[test]

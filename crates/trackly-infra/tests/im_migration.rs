@@ -247,7 +247,17 @@ fn v065_client_state_schema() {
             "notif_sound",
             "notif_reactions",
             // V071: набор звуков
-            "notif_sound_set"
+            "notif_sound_set",
+            // V081 (Phase 57): поводы по группам
+            "notif_chat_messages",
+            "notif_chat_mentions",
+            "notif_chat_reactions",
+            "notif_req_messages",
+            "notif_req_mentions",
+            "notif_req_reactions",
+            "notif_req_new",
+            "notif_req_status",
+            "notif_req_other"
         ]
     );
     let bad_dir = conn.execute(

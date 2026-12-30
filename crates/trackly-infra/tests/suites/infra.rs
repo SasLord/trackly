@@ -155,6 +155,8 @@ mod request_chat_merge;
 mod request_chat_migration;
 #[path = "../request_chat_repo.rs"]
 mod request_chat_repo;
+#[path = "../request_notify_prefs_migration.rs"]
+mod request_notify_prefs_migration;
 #[path = "../seed_data.rs"]
 mod seed_data;
 #[path = "../user_avatars_migration.rs"]
