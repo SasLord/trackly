@@ -4,12 +4,12 @@ milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
 last_updated: "2026-12-31T00:00:00.000Z"
-last_activity: 2026-12-31 -- выполнен план 57-10 (7 из 36)
+last_activity: 2026-12-31 -- выполнен план 57-05 (8 из 36)
 progress:
   total_phases: 15
   completed_phases: 8
   total_plans: 165
-  completed_plans: 136
+  completed_plans: 137
   percent: 53
 ---
 
@@ -25,10 +25,15 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 57 (вкладка «Заявки» в Link) — EXECUTING
-Plan: 7 of 36
+Plan: 8 of 36
 Status: Executing
-Last activity: 2026-12-31 -- выполнен план 57-10 (проба двух лент, A2 подтверждено); фаза 56 закрыта 2026-12-30
+Last activity: 2026-12-31 -- выполнен план 57-05 (поиск заявок по данным и поиск по сообщениям в десктопе); фаза 56 закрыта 2026-12-30
 Progress: [█████░░░░░] 53% (веха v1.6: 8 из 15 фаз)
+
+### 57-05 decisions (2026-12-31)
+
+- Готовы 8 планов из 36 (01, 02, 03, 04, 05, 08, 09, 10). `requests_search` ищет по семи полям, `request_chat_search` стал командой Tauri. У запроса-номера ищутся только цифры, точный номер первый; `ad_register` - только Администратору с `includeAdRegister` (Link это поле не шлёт).
+- `nextCursor` передавать как есть: при `limit: 1` это не последняя строка. `matchStart`/`matchLen` - в знаках Unicode, в TypeScript резать через `Array.from`. LRQ-06 и LRQ-07 остаются Pending.
 
 ### 57-10 decisions (2026-12-31)
 
