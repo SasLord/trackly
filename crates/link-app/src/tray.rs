@@ -32,7 +32,7 @@ pub enum IconKind {
     Gray,
 }
 
-/// Общее оформление трея: число бесед с непрочитанным, направление и значок (D-21, LNK-12).
+/// Общее оформление трея: число непрочитанного, направление и значок (D-21, LNK-12).
 /// Пишут `link_set_unread`/`link_set_look`, читает `update_tray`.
 #[derive(Debug, Clone)]
 pub struct TrayLook {
@@ -75,18 +75,6 @@ pub struct LookPatch {
     pub icon: Option<u8>,
 }
 
-/// Беседа/беседы/бесед по правилам русского склонения.
-pub fn plural_conversations(n: u32) -> &'static str {
-    let (m10, m100) = (n % 10, n % 100);
-    if m10 == 1 && m100 != 11 {
-        "беседа"
-    } else if (2..=4).contains(&m10) && !(12..=14).contains(&m100) {
-        "беседы"
-    } else {
-        "бесед"
-    }
-}
-
 /// Пункт меню трея. Пункта про запуск при входе в систему нет (D-17).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuItemModel {
@@ -101,18 +89,15 @@ pub enum MenuItemModel {
     Quit,
 }
 
-/// Подсказка значка по состоянию (UI-SPEC §5.2). `unread` — число бесед с непрочитанным,
-/// не сумма сообщений (D-23).
+/// Подсказка значка по состоянию (UI-SPEC §5.2, фаза 57 §9.6). `unread` складывает webview:
+/// число бесед и заявок с непрочитанным, а не сумму сообщений. На значке числа нет (DSN-13).
 pub fn tooltip_for(state: &LinkState, unread: u32) -> String {
     match state {
         LinkState::Connected { .. } | LinkState::Starting => {
             if unread == 0 {
                 "Trackly Link".to_string()
             } else {
-                format!(
-                    "Trackly Link — {unread} {} с непрочитанным",
-                    plural_conversations(unread)
-                )
+                format!("Trackly Link — непрочитанное: {unread}")
             }
         }
         LinkState::Offline { .. } => "Trackly Link — нет связи".to_string(),
@@ -451,7 +436,7 @@ pub fn update_tray(
     Ok(())
 }
 
-/// Изменить число бесед, направление или значок и перерисовать трей без смены меню.
+/// Изменить число непрочитанного, направление или значок и перерисовать трей без смены меню.
 /// Перерисовка только при реальном изменении (T-51-11-02).
 pub fn set_look(app: &AppHandle, patch: LookPatch) -> tauri::Result<()> {
     let (look, changed) = {
@@ -626,27 +611,27 @@ mod tests {
             "Trackly Link — сертификат сервера изменился"
         );
         // Серые состояния не показывают число.
-        assert_eq!(tooltip_for(&offline(), 4), "Trackly Link — нет связи");
+        for state in [
+            offline(),
+            needs_login(),
+            LinkState::NeedsSetup,
+            pin_mismatch(),
+        ] {
+            assert_eq!(tooltip_for(&state, 4), tooltip_for(&state, 0));
+        }
     }
 
+    /// Число общее для бесед и заявок, текст от его величины не меняется (D-15).
     #[test]
-    fn tooltip_counts_conversations_with_declension() {
-        let table = [
-            (1, "беседа"),
-            (2, "беседы"),
-            (5, "бесед"),
-            (11, "бесед"),
-            (21, "беседа"),
-            (22, "беседы"),
-            (25, "бесед"),
-            (111, "бесед"),
-        ];
-        for (n, word) in table {
-            assert_eq!(
-                tooltip_for(&connected(), n),
-                format!("Trackly Link — {n} {word} с непрочитанным"),
-                "n={n}"
-            );
+    fn tooltip_shows_total_unread() {
+        for state in [connected(), LinkState::Starting] {
+            for (n, text) in [
+                (1, "Trackly Link — непрочитанное: 1"),
+                (5, "Trackly Link — непрочитанное: 5"),
+                (22, "Trackly Link — непрочитанное: 22"),
+            ] {
+                assert_eq!(tooltip_for(&state, n), text);
+            }
         }
     }
 
