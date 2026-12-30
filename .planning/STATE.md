@@ -2109,9 +2109,9 @@ Nyquist-покрытия; тройное дублирование предика
 
 ## Session Continuity
 
-Last session: 2026-12-28T14:57:17.911Z
-Stopped at: Phase 56 UI-SPEC approved
-Resume file: .planning/phases/56-request-chat-im/56-UI-SPEC.md
+Last session: 2026-12-31
+Stopped at: Phase 57 context gathered
+Resume file: .planning/phases/57-link-requests/57-CONTEXT.md
 
 None
 
