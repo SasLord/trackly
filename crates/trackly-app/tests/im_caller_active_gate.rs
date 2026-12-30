@@ -134,9 +134,10 @@ const INV_REQ: Inv = Inv {
         "search",
         "people",
         "mute",
+        "feed",
     ],
-    total: 7,
-    checked: 7,
+    total: 8,
+    checked: 8,
     exempt: &[],
     mode_order: false,
 };
@@ -299,6 +300,7 @@ fn check_inv(src: &str, inv: &Inv) -> Result<(), String> {
             "conversation_dto_on(",
             "access_on(",
             "request_chat::",
+            "request_feed::",
             "require_viewer_on(",
         ]
         .iter()

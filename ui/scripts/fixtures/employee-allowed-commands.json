@@ -62,6 +62,7 @@
   "requests_cancel",
   "requests_counts",
   "requests_create",
+  "requests_feed",
   "requests_get",
   "requests_get_history",
   "requests_list",

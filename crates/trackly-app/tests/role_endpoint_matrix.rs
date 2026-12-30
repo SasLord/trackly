@@ -5545,8 +5545,54 @@ async fn request_chat_build(
         "request_chat_mute" => rc::build_request_chat_mute(ctx, who, arg(body))
             .await
             .map(val),
+        "requests_feed" => rc::build_requests_feed(ctx, who, arg(body)).await.map(val),
         other => panic!("нет ветки для {other}"),
     }
+}
+
+/// Лента заявок (Фаза 57-04): открыта всем трём ролям, состав и `role` зависят от вызывающего,
+/// без сессии 401. Десктопный путь обязан ответить тем же.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn requests_feed_role_matrix_http() {
+    use im_support::http::post;
+
+    let w = request_chat_support::world().await;
+    let (ctx, rid) = (&w.ctx, w.request);
+    request_chat_support::sent(ctx, &w.author.ck, w.conv, "rfm-0001", "Не печатает").await;
+    let ad = chat_support::seed_request(ctx, w.author.id, "ad_register", "open").await;
+    let page = json!({ "group": "all", "cursor": null, "limit": 50 });
+    let by_ids = json!({ "group": "active", "requestIds": [rid, ad] });
+
+    for (who, role, want) in [
+        (&w.admin, Role::Admin, vec![rid]),
+        (&w.manager, Role::Manager, vec![rid]),
+        (&w.author, Role::Employee, vec![rid]),
+        (&w.participant, Role::Employee, vec![rid]),
+        (&w.outsider, Role::Employee, vec![]),
+    ] {
+        let me = chat_support::ident(who.id, role.clone());
+        for body in [&page, &by_ids] {
+            let (st, http) = post(ctx, "requests_feed", &who.ck, body.clone()).await;
+            assert_eq!(st, StatusCode::OK, "{} -> requests_feed: {http}", who.name);
+            assert_eq!(http["role"], role.as_str(), "{}: {http}", who.name);
+            let got: Vec<i64> = http["items"]
+                .as_array()
+                .expect("items")
+                .iter()
+                .map(|i| i["request"]["id"].as_i64().expect("id"))
+                .collect();
+            assert_eq!(got, want, "{}: {http}", who.name);
+            let desktop = request_chat_build(ctx, &me, "requests_feed", body)
+                .await
+                .expect("build requests_feed");
+            assert_eq!(desktop, http, "{}: транспорты разошлись", who.name);
+        }
+    }
+    for body in [page, by_ids] {
+        let (st, http) = post(ctx, "requests_feed", "", body).await;
+        assert_eq!(st, StatusCode::UNAUTHORIZED, "без сессии: {http}");
+    }
+    ctx.shutdown.cancel();
 }
 
 /// Чат заявки (Фаза 56, план 38, T-56-38-01/02): семь операций x Администратор, Менеджер,
@@ -6814,6 +6860,7 @@ fn employee_ui_commands() -> Vec<(&'static str, serde_json::Value)> {
                 "cartridgeModelId": null, "categoryId": null, "description": "Шумит"
             } }),
         ),
+        ("requests_feed", json!({ "group": "active" })),
         ("requests_get", json!({ "id": 1 })),
         ("requests_get_history", json!({ "id": 1 })),
         (
