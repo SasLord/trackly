@@ -23,6 +23,7 @@ pub mod request_chat;
 pub mod request_chat_backfill;
 pub mod request_chat_merge;
 pub mod request_chat_verify;
+pub mod request_feed;
 pub mod requests_sqlite;
 
 pub use acts_sqlite::SqliteActRepository;

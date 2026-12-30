@@ -43,7 +43,7 @@ const MESSAGE_FILE_FILTER: &str = "NOT (a.action LIKE 'custom:attachment_%' AND 
 const PURGED_FILE_FILTER: &str = "a.action <> 'custom:attachment_purged'";
 
 /// Запись аудита видна в чате заявки (и рядовые события, и вложения).
-fn event_filter() -> String {
+pub(super) fn event_filter() -> String {
     format!(
         "a.entity_type = 'request' AND a.action NOT IN ('list', 'get') \
          AND {PURGED_FILE_FILTER} AND {MESSAGE_MARKER_FILTER} AND {MESSAGE_FILE_FILTER}"
@@ -391,13 +391,26 @@ pub fn list_events_on(
     conn: &Connection,
     request_id: i64,
 ) -> Result<Vec<RequestEventRow>, AppError> {
+    query_events(conn, request_id, OLDEST_FIRST)
+}
+
+/// Порядок событий ленты чата.
+const OLDEST_FIRST: &str = "ORDER BY a.created_at_utc ASC, a.id ASC";
+/// Только последнее событие; порядок обратен [`OLDEST_FIRST`].
+const LATEST_ONE: &str = "ORDER BY a.created_at_utc DESC, a.id DESC LIMIT 1";
+
+fn query_events(
+    conn: &Connection,
+    request_id: i64,
+    order: &str,
+) -> Result<Vec<RequestEventRow>, AppError> {
     let sql = format!(
         "SELECT a.id, a.action, a.user_id, u.full_name, a.payload_json, a.created_at_utc \
            FROM audit_log a \
            LEFT JOIN users u ON u.id = a.user_id \
           WHERE a.entity_id = ?1 AND {} \
             AND a.action NOT LIKE 'custom:attachment_%' \
-          ORDER BY a.created_at_utc ASC, a.id ASC",
+          {order}",
         event_filter()
     );
     let mut stmt = conn.prepare(&sql).map_err(map_rusqlite)?;
@@ -423,6 +436,40 @@ pub fn list_attachment_audit_on(
     conn: &Connection,
     request_id: i64,
 ) -> Result<Vec<AttachmentAuditRow>, AppError> {
+    query_attachment_audit(conn, request_id, OLDEST_FIRST)
+}
+
+/// Последнее видимое событие заявки: рядовое или о вложении.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LastEvent {
+    Request(RequestEventRow),
+    File(AttachmentAuditRow),
+}
+
+/// Последнее событие по тому же отбору и порядку, что у ленты чата. Доступ проверяет
+/// вызывающий.
+pub(super) fn last_event_on(
+    conn: &Connection,
+    request_id: i64,
+) -> Result<Option<LastEvent>, AppError> {
+    let event = query_events(conn, request_id, LATEST_ONE)?.pop();
+    let file = query_attachment_audit(conn, request_id, LATEST_ONE)?.pop();
+    Ok(match (event, file) {
+        (Some(e), Some(f))
+            if (f.created_at_utc, f.audit_id) > (e.created_at_utc, Some(e.audit_id)) =>
+        {
+            Some(LastEvent::File(f))
+        }
+        (Some(e), _) => Some(LastEvent::Request(e)),
+        (None, f) => f.map(LastEvent::File),
+    })
+}
+
+fn query_attachment_audit(
+    conn: &Connection,
+    request_id: i64,
+    order: &str,
+) -> Result<Vec<AttachmentAuditRow>, AppError> {
     let sql = format!(
         "SELECT a.id, a.user_id, a.action, a.created_at_utc, a.payload_json, \
                 u.full_name, f.mime, f.deleted_at_utc IS NOT NULL \
@@ -433,7 +480,7 @@ pub fn list_attachment_audit_on(
                             THEN json_extract(a.payload_json, '$.attachment_id') END \
           WHERE a.entity_id = ?1 AND {} \
             AND a.action LIKE 'custom:attachment_%' \
-          ORDER BY a.created_at_utc ASC, a.id ASC",
+          {order}",
         event_filter()
     );
     let mut stmt = conn.prepare(&sql).map_err(map_rusqlite)?;
@@ -907,7 +954,23 @@ pub fn unread_summary_on(
     user_id: i64,
     staff: bool,
 ) -> Result<Vec<(i64, i64)>, AppError> {
-    let sql = format!(
+    query_counts(conn, &unread_sql(staff, ""), params![user_id])
+}
+
+/// [`unread_summary_on`] только по заявкам `ids`: строкам ленты незачем считать все.
+pub(super) fn unread_of_on(
+    conn: &Connection,
+    user_id: i64,
+    staff: bool,
+    ids_json: &str,
+) -> Result<Vec<(i64, i64)>, AppError> {
+    let sql = unread_sql(staff, " AND r.id IN (SELECT value FROM json_each(?2))");
+    query_counts(conn, &sql, params![user_id, ids_json])
+}
+
+/// Единственный запрос непрочитанного по заявкам; `only` сужает набор заявок `r`.
+fn unread_sql(staff: bool, only: &str) -> String {
+    format!(
         "SELECT id, cnt FROM ( \
            SELECT r.id AS id, \
              {UNREAD_MESSAGES_SQL} \
@@ -918,12 +981,11 @@ pub fn unread_summary_on(
              FROM requests r \
              LEFT JOIN im_conversations c ON c.request_id = r.id \
              LEFT JOIN im_reader_state rs ON rs.conversation_id = c.id AND rs.user_id = ?1 \
-            WHERE r.deleted_at_utc IS NULL AND r.request_type <> 'ad_register'{visibility} \
+            WHERE r.deleted_at_utc IS NULL AND r.request_type <> 'ad_register'{visibility}{only} \
          ) WHERE cnt > 0 ORDER BY id",
         events = event_filter(),
         visibility = visibility_sql(staff),
-    );
-    query_counts(conn, &sql, user_id)
+    )
 }
 
 /// Непрочитанные сообщения одной беседы для её сводки: то же условие, что в
@@ -977,7 +1039,7 @@ pub fn legacy_unread_summary_on(
          ) WHERE cnt > 0 ORDER BY id",
         visibility = visibility_sql(staff),
     );
-    query_counts(conn, &sql, user_id)
+    query_counts(conn, &sql, params![user_id])
 }
 
 // ------------------------------------------------------------------------- поиск
@@ -1082,7 +1144,8 @@ fn query_hits(
     Ok(rows)
 }
 
-fn visibility_sql(staff: bool) -> String {
+/// Видимость заявки `r` пользователю `?1`: персоналу без ограничений.
+pub(super) fn visibility_sql(staff: bool) -> String {
     if staff {
         String::new()
     } else {
@@ -1090,10 +1153,14 @@ fn visibility_sql(staff: bool) -> String {
     }
 }
 
-fn query_counts(conn: &Connection, sql: &str, user_id: i64) -> Result<Vec<(i64, i64)>, AppError> {
+fn query_counts(
+    conn: &Connection,
+    sql: &str,
+    params: &[&dyn rusqlite::ToSql],
+) -> Result<Vec<(i64, i64)>, AppError> {
     let mut stmt = conn.prepare(sql).map_err(map_rusqlite)?;
     let rows = stmt
-        .query_map(params![user_id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .query_map(params, |r| Ok((r.get(0)?, r.get(1)?)))
         .map_err(map_rusqlite)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(map_rusqlite)?;
