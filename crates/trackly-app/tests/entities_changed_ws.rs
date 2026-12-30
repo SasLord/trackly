@@ -166,6 +166,7 @@ async fn admin_and_manager_receive_entities_changed_employee_does_not() {
             .send(WsEvent::RequestStatusChanged {
                 request_id: 1,
                 new_status: "accepted".to_string(),
+                status_changed: true,
                 requested_by_user_id: employee_id,
                 participant_user_ids: vec![],
             })
@@ -243,6 +244,7 @@ async fn admin_and_manager_receive_entities_changed_employee_does_not() {
             .send(WsEvent::RequestStatusChanged {
                 request_id: 2,
                 new_status: "completed".to_string(),
+                status_changed: true,
                 requested_by_user_id: employee_id,
                 participant_user_ids: vec![],
             })

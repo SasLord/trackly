@@ -34,6 +34,7 @@ async fn broadcast_fans_out_identical_event_to_every_subscriber() {
     let event = WsEvent::RequestStatusChanged {
         request_id: 42,
         new_status: "completed".to_string(),
+        status_changed: true,
         requested_by_user_id: 7,
         participant_user_ids: vec![],
     };

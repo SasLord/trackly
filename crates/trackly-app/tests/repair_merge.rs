@@ -493,6 +493,37 @@ async fn merge_signals_status_changed_for_both_requests() {
     assert!(target_ev.1.contains(&fx.ivanov), "{seen:?}");
 }
 
+/// Объединение меняет статус только присоединённой заявки. У основной событие остаётся (списки и
+/// карточка перечитываются), но с признаком «статус прежний»: автор не получает второе «принята».
+#[tokio::test]
+async fn merge_marks_only_the_merged_request_as_status_change() {
+    let fx = fixture().await;
+    let mut rx = fx.ctx.ws_broadcast.subscribe();
+    fx.ctx
+        .repairs
+        .merge_into_open(dto(&fx), &admin())
+        .await
+        .expect("merge");
+    let mut seen = Vec::new();
+    while let Ok(ev) = rx.try_recv() {
+        let v = serde_json::to_value(&ev).expect("json");
+        if v["type"] == "request_status_changed" {
+            seen.push((
+                v["requestId"].as_i64().expect("id"),
+                v["newStatus"].as_str().expect("status").to_string(),
+                v["statusChanged"].as_bool(),
+            ));
+        }
+    }
+    seen.sort();
+    let mut want = vec![
+        (fx.source, "cancelled".to_string(), Some(true)),
+        (fx.target, req_state(&fx, fx.target).await.0, Some(false)),
+    ];
+    want.sort();
+    assert_eq!(seen, want);
+}
+
 #[tokio::test]
 async fn employee_is_forbidden_on_tauri_builder() {
     let fx = fixture().await;

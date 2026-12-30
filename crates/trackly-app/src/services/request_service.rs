@@ -785,6 +785,7 @@ impl RequestService {
         let _ = self.ws_tx.send(WsEvent::RequestStatusChanged {
             request_id,
             new_status,
+            status_changed: true,
             requested_by_user_id: dto.requested_by_user_id,
             participant_user_ids: self.participants_of(dto.id).await,
         });
@@ -1004,6 +1005,7 @@ impl RequestService {
         let _ = self.ws_tx.send(WsEvent::RequestStatusChanged {
             request_id: id,
             new_status: RequestTransitionOp::Cancel.target_status().to_string(),
+            status_changed: true,
             requested_by_user_id: dto.requested_by_user_id,
             participant_user_ids: self.participants_of(dto.id).await,
         });
@@ -1145,6 +1147,7 @@ impl RequestService {
         let _ = self.ws_tx.send(WsEvent::RequestStatusChanged {
             request_id,
             new_status: "completed".to_string(),
+            status_changed: true,
             requested_by_user_id: dto.requested_by_user_id,
             participant_user_ids: self.participants_of(dto.id).await,
         });
@@ -1299,6 +1302,7 @@ impl RequestService {
         let _ = self.ws_tx.send(WsEvent::RequestStatusChanged {
             request_id,
             new_status: "rejected".to_string(),
+            status_changed: true,
             requested_by_user_id: dto.requested_by_user_id,
             participant_user_ids: self.participants_of(dto.id).await,
         });

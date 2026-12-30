@@ -5,6 +5,8 @@
 //!   валидации (чужое вложение) события нет.
 //! * NEW-4 — новая ремонтная заявка на устройство шлёт `EmployeeScopeChanged {}`
 //!   (видно только Employee, без данных); присоединение и заявка без устройства — нет.
+//! * quick 261230-r56 — `statusChanged` честный в каждом шаге цикла: сотрудник получает
+//!   уведомление о статусе только при настоящей смене.
 //!
 //! Настоящий `AppCtx::build`, подписка на `ctx.ws_broadcast` ДО мутации, `try_recv`
 //! после. Данные вымышленные («Иванов И.И.», «Петров П.П.», «Кабинет 12»).
@@ -18,7 +20,10 @@ use rusqlite::params;
 use tokio::sync::broadcast::Receiver;
 use trackly_app::context::AppCtx;
 use trackly_app::dto::printer::WsEvent;
-use trackly_app::dto::repair::{RepairCreateDto, RepairMoveChoiceDto, RepairSendDto};
+use trackly_app::dto::repair::{
+    RepairAssignDeviceDto, RepairCompleteDto, RepairCreateDto, RepairMoveChoiceDto,
+    RepairReceiveDto, RepairSendDto,
+};
 use trackly_infra::error_conversions::map_rusqlite;
 
 const NOW: i64 = 1_700_000_000;
@@ -212,4 +217,138 @@ async fn repair_request_without_device_sends_no_scope_signal() {
         "{evs:?}"
     );
     assert_eq!(scope_changed_count(&evs), 0, "{evs:?}");
+}
+
+/// `(newStatus, statusChanged)` единственного события о статусе заявки с прошлого вызова.
+fn status_event(rx: &mut Receiver<WsEvent>, step: &str) -> (String, bool) {
+    let hits: Vec<serde_json::Value> = collect(rx)
+        .iter()
+        .map(|e| serde_json::to_value(e).expect("json"))
+        .filter(|v| v["type"] == "request_status_changed")
+        .collect();
+    assert_eq!(hits.len(), 1, "{step}: {hits:?}");
+    (
+        hits[0]["newStatus"].as_str().expect("newStatus").into(),
+        hits[0]["statusChanged"]
+            .as_bool()
+            .unwrap_or_else(|| panic!("{step}: нет statusChanged: {hits:?}")),
+    )
+}
+
+#[tokio::test]
+async fn status_changed_flag_is_true_only_for_real_transitions() {
+    let (ctx, _d) = make_test_ctx().await;
+    let room = seed_place(&ctx, "Кабинет 12").await;
+    let store = seed_place(&ctx, "Склад").await;
+    let service = seed_place(&ctx, "Сервис Альфа").await;
+    let dev = seed_device(&ctx, 1, "ПК-00041", "INV-41", Some(room), None).await;
+    let ivanov = seed_user(&ctx, "ivanov", "Иванов И.И.").await;
+    let petrov = seed_user(&ctx, "petrov", "Петров П.П.").await;
+    let mut rx = ctx.ws_broadcast.subscribe();
+    let step = |s: &str, changed: bool| (s.to_string(), changed);
+
+    // Заявка без устройства: принять (смена), указать устройство (статус прежний).
+    let req = ctx
+        .repairs
+        .create(create_dto(None), &manager(ivanov))
+        .await
+        .expect("create")
+        .request;
+    drain(&mut rx);
+    let r = ctx
+        .repairs
+        .accept(req.id, req.version, RepairMoveChoiceDto::Stay, &admin())
+        .await
+        .expect("accept")
+        .request;
+    assert_eq!(status_event(&mut rx, "accept"), step("in_progress", true));
+    let r = ctx
+        .repairs
+        .assign_device(
+            RepairAssignDeviceDto {
+                request_id: r.id,
+                version: r.version,
+                device_id: dev,
+            },
+            &admin(),
+        )
+        .await
+        .expect("assign")
+        .request
+        .expect("без конфликта");
+    assert_eq!(status_event(&mut rx, "assign"), step("in_progress", false));
+
+    // Второй сотрудник присоединился: автору не приходит «принята в работу» ещё раз.
+    let joined = ctx
+        .repairs
+        .create(create_dto(Some(dev)), &manager(petrov))
+        .await
+        .expect("join");
+    assert!(joined.joined);
+    assert_eq!(status_event(&mut rx, "join"), step("in_progress", false));
+
+    let r = ctx
+        .repairs
+        .move_to_storage(r.id, joined.request.version, store, &admin())
+        .await
+        .expect("move")
+        .request;
+    assert_eq!(status_event(&mut rx, "move"), step("in_progress", false));
+
+    let sent = ctx
+        .repairs
+        .send(
+            RepairSendDto {
+                request_id: r.id,
+                version: r.version,
+                date_utc: NOW,
+                giver_name: "Иванов И.И.".into(),
+                receiver_name: "Петров П.П.".into(),
+                service_place_id: service,
+                fault_description: "Не включается".into(),
+            },
+            &admin(),
+        )
+        .await
+        .expect("send");
+    assert_eq!(status_event(&mut rx, "send"), step("in_repair", true));
+    let scan = seed_attachment(&ctx, r.id).await;
+    ctx.repairs
+        .link_scans(sent.state.visits[0].id, vec![scan], &admin())
+        .await
+        .expect("scans");
+    assert_eq!(status_event(&mut rx, "scans"), step("in_repair", false));
+
+    let r = ctx
+        .repairs
+        .receive(
+            RepairReceiveDto {
+                request_id: r.id,
+                version: sent.request.version,
+                date_utc: NOW,
+                received_by_name: "Иванов И.И.".into(),
+                place_id: store,
+                return_to_workplace: false,
+                works_done: None,
+                cost: None,
+            },
+            &admin(),
+        )
+        .await
+        .expect("receive")
+        .request;
+    assert_eq!(status_event(&mut rx, "receive"), step("in_progress", true));
+    ctx.repairs
+        .complete(
+            RepairCompleteDto {
+                request_id: r.id,
+                version: r.version,
+                place_id: Some(room),
+                notes: None,
+            },
+            &admin(),
+        )
+        .await
+        .expect("complete");
+    assert_eq!(status_event(&mut rx, "complete"), step("completed", true));
 }

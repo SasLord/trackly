@@ -81,7 +81,9 @@
   }
 
   function handleEmployeeWsEvent(event: WsEvent) {
-    if (event.type !== 'request_status_changed') return;
+    // statusChanged: false — заявку объединили, переместили и т.п.: перечитать нужно, а
+    // уведомлять не о чем (иначе автор второй раз получал «принята в работу»).
+    if (event.type !== 'request_status_changed' || event.statusChanged === false) return;
 
     // D-G1: тост со ссылкой — всегда; уведомление ОС — дополнительно при потере фокуса
     // окна (не document.hidden). Только простой текст, не HTML (T-11-03-T).

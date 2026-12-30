@@ -145,6 +145,7 @@ async fn flush(ctx: &AppCtx, ws: &mut Ws, who: &str, user_id: i64, marker: i64) 
         .send(WsEvent::RequestStatusChanged {
             request_id: marker,
             new_status: "accepted".to_string(),
+            status_changed: true,
             requested_by_user_id: user_id,
             participant_user_ids: vec![],
         })

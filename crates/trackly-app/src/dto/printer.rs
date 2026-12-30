@@ -292,6 +292,10 @@ pub struct PrinterCompatibleAggregatesDto {
     pub models: Vec<CompatibleModelAggregateDto>,
 }
 
+fn status_changed_default() -> bool {
+    true
+}
+
 /// WebSocket broadcast event — fan-out to all connected clients (D-Notify-01).
 ///
 /// `#[serde(tag = "type", rename_all = "snake_case")]` controls ONLY the
@@ -326,11 +330,16 @@ pub enum WsEvent {
     /// `requested_by_user_id` (D-WS-01) carries the request's author so
     /// `is_visible_to` can let the employee-author see their own status
     /// change, without opening the event to every employee (BOLA guard).
+    /// Also the refresh signal for edits that keep the status (merge target, move, assigned
+    /// device, join, scans): `status_changed` is `false` then, and the UI must not notify.
     #[serde(rename_all = "camelCase")]
     RequestStatusChanged {
         #[specta(type = i32)]
         request_id: i64,
         new_status: String,
+        /// Absent (older wire form) means a real change.
+        #[serde(default = "status_changed_default")]
+        status_changed: bool,
         #[specta(type = i32)]
         requested_by_user_id: i64,
         /// D-20: participants of a shared repair request.
@@ -714,6 +723,7 @@ mod tests {
         let event = WsEvent::RequestStatusChanged {
             request_id: 1,
             new_status: "in_progress".to_string(),
+            status_changed: true,
             requested_by_user_id: 42,
             participant_user_ids: vec![],
         };
@@ -725,6 +735,7 @@ mod tests {
         let event = WsEvent::RequestStatusChanged {
             request_id: 1,
             new_status: "in_progress".to_string(),
+            status_changed: true,
             requested_by_user_id: 42,
             participant_user_ids: vec![],
         };
@@ -736,6 +747,7 @@ mod tests {
         let event = WsEvent::RequestStatusChanged {
             request_id: 1,
             new_status: "completed".to_string(),
+            status_changed: true,
             requested_by_user_id: 42,
             participant_user_ids: vec![],
         };
@@ -748,6 +760,7 @@ mod tests {
         let event = WsEvent::RequestStatusChanged {
             request_id: 1,
             new_status: "in_repair".to_string(),
+            status_changed: true,
             requested_by_user_id: 42,
             participant_user_ids: vec![8],
         };
@@ -805,6 +818,7 @@ mod tests {
         let event = WsEvent::RequestStatusChanged {
             request_id: 7,
             new_status: "completed".to_string(),
+            status_changed: true,
             requested_by_user_id: 3,
             participant_user_ids: vec![],
         };
@@ -815,6 +829,7 @@ mod tests {
                 "type": "request_status_changed",
                 "requestId": 7,
                 "newStatus": "completed",
+                "statusChanged": true,
                 "requestedByUserId": 3,
                 "participantUserIds": []
             })

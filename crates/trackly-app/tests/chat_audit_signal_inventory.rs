@@ -379,7 +379,7 @@ fn mutation_removed_signal_turns_the_inventory_red() {
         mutate_in_fn(
             t,
             "pub async fn complete(",
-            "self.finish_transition(request_id, caller).await",
+            "self.finish_transition(request_id, true, caller).await",
             "self.get_state(request_id, caller).await.map(|_| unreachable!())",
         )
     });

@@ -203,13 +203,17 @@ impl RepairService {
         );
     }
 
-    /// Итог перехода: свежая заявка и состояние ремонта; `RequestStatusChanged` участникам.
+    /// Итог действия: свежая заявка и состояние ремонта; `RequestStatusChanged` участникам.
+    /// `status_changed: false` - действие статус не меняло, уведомлять автора не о чем.
     async fn finish_transition(
         &self,
         request_id: i64,
+        status_changed: bool,
         caller: &Identity,
     ) -> Result<RepairTransitionResultDto, AppError> {
-        let request = self.notify_request_status(request_id).await?;
+        let request = self
+            .notify_request_status(request_id, status_changed)
+            .await?;
         let state = self.get_state(request_id, caller).await?;
         Ok(RepairTransitionResultDto { request, state })
     }
@@ -218,7 +222,11 @@ impl RepairService {
     /// Admin/Manager (видимость события не расширяется — T-hed-02). Общий путь
     /// `finish_transition` и `link_scans` (NEW-7). Вызывать только ПОСЛЕ `.await`
     /// writer'а, не внутри замыкания (D-04/D-15).
-    async fn notify_request_status(&self, request_id: i64) -> Result<RequestDto, AppError> {
+    async fn notify_request_status(
+        &self,
+        request_id: i64,
+        status_changed: bool,
+    ) -> Result<RequestDto, AppError> {
         let readers = self.readers.clone();
         let request_repo = self.request_repo.clone();
         let row = tokio::task::spawn_blocking(move || {
@@ -233,6 +241,7 @@ impl RepairService {
             let _ = ws.send(WsEvent::RequestStatusChanged {
                 request_id,
                 new_status: request.status.clone(),
+                status_changed,
                 requested_by_user_id: request.requested_by_user_id,
                 participant_user_ids: participants,
             });
@@ -770,6 +779,7 @@ impl RepairService {
                 let _ = ws.send(WsEvent::RequestStatusChanged {
                     request_id,
                     new_status: dto.status.clone(),
+                    status_changed: false,
                     requested_by_user_id: dto.requested_by_user_id,
                     participant_user_ids: participants,
                 });
@@ -889,7 +899,7 @@ impl RepairService {
 
         self.publisher.drafts_cleared(drafts.as_ref());
         self.broadcast_entities("accept", place_ids, device_ids, group_ids);
-        self.finish_transition(request_id, caller).await
+        self.finish_transition(request_id, true, caller).await
     }
 
     /// «Забрать на склад» (REP-03): переместить устройство, пока оно не в сервисе.
@@ -981,7 +991,7 @@ impl RepairService {
             .await?;
 
         self.broadcast_entities("move_to_storage", place_ids, device_ids, group_ids);
-        self.finish_transition(request_id, caller).await
+        self.finish_transition(request_id, false, caller).await
     }
 
     // -----------------------------------------------------------------------
@@ -1128,7 +1138,7 @@ impl RepairService {
         self.publisher.drafts_cleared(drafts.as_ref());
         self.broadcast_entities("send", place_ids, device_ids, group_ids);
         self.broadcast_number_space_changed();
-        self.finish_transition(request_id, caller).await
+        self.finish_transition(request_id, true, caller).await
     }
 
     /// Номер акта выдан в транзакции `send`: открытые формы с превью номера обновляются.
@@ -1269,7 +1279,7 @@ impl RepairService {
 
         self.publisher.drafts_cleared(drafts.as_ref());
         self.broadcast_entities("receive", place_ids, device_ids, group_ids);
-        self.finish_transition(request_id, caller).await
+        self.finish_transition(request_id, true, caller).await
     }
 
     // -----------------------------------------------------------------------
@@ -1392,7 +1402,7 @@ impl RepairService {
 
         self.publisher.drafts_cleared(drafts.as_ref());
         self.broadcast_entities("complete", place_ids, device_ids, group_ids);
-        self.finish_transition(request_id, caller).await
+        self.finish_transition(request_id, true, caller).await
     }
 
     /// «Отменить ремонт» (REP-07, D-12): только после перемещения и без заходов.
@@ -1497,7 +1507,7 @@ impl RepairService {
 
         self.publisher.drafts_cleared(drafts.as_ref());
         self.broadcast_entities("cancel_repair", place_ids, device_ids, group_ids);
-        self.finish_transition(request_id, caller).await
+        self.finish_transition(request_id, true, caller).await
     }
 
     /// «Отклонить» ремонтную заявку (D-11): до первого перемещения.
@@ -1558,7 +1568,7 @@ impl RepairService {
 
         self.publisher.drafts_cleared(drafts.as_ref());
         self.broadcast_entities("reject", place_ids, device_ids, group_ids);
-        self.finish_transition(request_id, caller).await
+        self.finish_transition(request_id, true, caller).await
     }
 
     /// Отмена автором (D-11): владение проверяется на сервере.
@@ -1621,7 +1631,7 @@ impl RepairService {
 
         self.publisher.drafts_cleared(drafts.as_ref());
         self.broadcast_entities("cancel_by_author", place_ids, device_ids, group_ids);
-        self.finish_transition(request_id, caller).await
+        self.finish_transition(request_id, true, caller).await
     }
 
     /// «Указать устройство» для заявки «Другое» в работе (D-24).
@@ -1720,7 +1730,7 @@ impl RepairService {
             });
         }
         self.broadcast_entities("assign_device", place_ids, device_ids, group_ids);
-        let done = self.finish_transition(request_id, caller).await?;
+        let done = self.finish_transition(request_id, false, caller).await?;
         Ok(RepairAssignResultDto {
             request: Some(done.request),
             conflict_request_id: None,
@@ -2010,7 +2020,7 @@ impl RepairService {
             }
         }
         // Сигнал по обеим заявкам (участники читаются после коммита).
-        let done = self.finish_transition(request_id, caller).await?;
+        let done = self.finish_transition(request_id, true, caller).await?;
         if let Some(ws) = &self.ws_tx {
             let readers = self.readers.clone();
             let request_repo = self.request_repo.clone();
@@ -2024,6 +2034,7 @@ impl RepairService {
             let _ = ws.send(WsEvent::RequestStatusChanged {
                 request_id: target_id,
                 new_status: target_row.status.clone(),
+                status_changed: false,
                 requested_by_user_id: target_row.requested_by_user_id,
                 participant_user_ids: participants.clone(),
             });
@@ -2087,7 +2098,7 @@ impl RepairService {
         // NEW-7 (quick 261121-hed): привязка сканов версию заявки не меняет —
         // открытая карточка ремонта у второго клиента перечитывает состояние по
         // RequestStatusChanged (RequestDetail.svelte). После коммита, вне замыкания.
-        self.notify_request_status(request_id).await?;
+        self.notify_request_status(request_id, false).await?;
         self.get_state(request_id, caller).await
     }
 }

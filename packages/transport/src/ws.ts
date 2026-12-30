@@ -58,6 +58,8 @@ export type WsEvent =
       type: 'request_status_changed';
       requestId: number;
       newStatus: string;
+      /** false: статус прежний, событие только просит перечитать заявку. */
+      statusChanged: boolean;
       requestedByUserId: number;
       participantUserIds: number[];
     }
