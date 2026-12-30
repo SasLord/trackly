@@ -21,7 +21,7 @@ use tokio::sync::broadcast::Receiver;
 use trackly_app::context::AppCtx;
 use trackly_app::dto::printer::WsEvent;
 use trackly_app::dto::repair::{
-    RepairAssignDeviceDto, RepairCompleteDto, RepairCreateDto, RepairMoveChoiceDto,
+    RepairAssignDeviceDto, RepairCompleteDto, RepairCreateDto, RepairMergeDto, RepairMoveChoiceDto,
     RepairReceiveDto, RepairSendDto,
 };
 use trackly_infra::error_conversions::map_rusqlite;
@@ -141,7 +141,7 @@ async fn link_scans_notifies_request_participants() {
     );
 
     ctx.repairs
-        .link_scans(visit, vec![own], &admin())
+        .link_scans(visit, vec![own], &manager(petrov))
         .await
         .expect("link");
     let evs = collect(&mut rx);
@@ -150,13 +150,20 @@ async fn link_scans_notifies_request_participants() {
             request_id,
             requested_by_user_id,
             participant_user_ids,
+            actor_user_id,
             ..
-        } if *request_id == req => Some((*requested_by_user_id, participant_user_ids.clone())),
+        } if *request_id == req => Some((
+            *requested_by_user_id,
+            participant_user_ids.clone(),
+            *actor_user_id,
+        )),
         _ => None,
     });
-    let (author, participants) = hit.unwrap_or_else(|| panic!("нет RequestStatusChanged: {evs:?}"));
+    let (author, participants, actor) =
+        hit.unwrap_or_else(|| panic!("нет RequestStatusChanged: {evs:?}"));
     assert_eq!(author, ivanov);
     assert!(participants.contains(&petrov), "{participants:?}");
+    assert_eq!(actor, Some(petrov));
 }
 
 #[tokio::test]
@@ -351,4 +358,97 @@ async fn status_changed_flag_is_true_only_for_real_transitions() {
         .await
         .expect("complete");
     assert_eq!(status_event(&mut rx, "complete"), step("completed", true));
+}
+
+/// Фаза 57 (D-14): новая ремонтная заявка называет подавшего, а присоединение, смена статуса и
+/// объединение - того, кто это сделал.
+#[tokio::test]
+async fn repair_events_name_author_and_actor() {
+    let (ctx, _d) = make_test_ctx().await;
+    let room = seed_place(&ctx, "Кабинет 12").await;
+    let dev = seed_device(&ctx, 1, "ПК-00051", "INV-51", Some(room), None).await;
+    let ivanov = seed_user(&ctx, "ivanov", "Иванов И.И.").await;
+    let petrov = seed_user(&ctx, "petrov", "Петров П.П.").await;
+    let boss = seed_user(&ctx, "sidorov", "Сидоров С.С.").await;
+    let mut rx = ctx.ws_broadcast.subscribe();
+    let events = |rx: &mut Receiver<WsEvent>, kind: &str, field: &str| -> Vec<(i64, i64)> {
+        collect(rx)
+            .iter()
+            .map(|e| serde_json::to_value(e).expect("json"))
+            .filter(|v| v["type"] == kind)
+            .map(|v| {
+                let id = v["requestId"].as_i64().expect("requestId");
+                let who = v[field].as_i64();
+                (id, who.unwrap_or_else(|| panic!("нет {field}: {v}")))
+            })
+            .collect()
+    };
+    const STATUS: &str = "request_status_changed";
+
+    let target = ctx
+        .repairs
+        .create(create_dto(Some(dev)), &manager(ivanov))
+        .await
+        .expect("create")
+        .request;
+    assert_eq!(
+        events(&mut rx, "new_request", "requestedByUserId"),
+        [(target.id, ivanov)]
+    );
+
+    let joined = ctx
+        .repairs
+        .create(create_dto(Some(dev)), &manager(petrov))
+        .await
+        .expect("join");
+    assert!(joined.joined);
+    assert_eq!(
+        events(&mut rx, STATUS, "actorUserId"),
+        [(target.id, petrov)]
+    );
+
+    ctx.repairs
+        .accept(
+            target.id,
+            joined.request.version,
+            RepairMoveChoiceDto::Stay,
+            &manager(boss),
+        )
+        .await
+        .expect("accept");
+    assert_eq!(events(&mut rx, STATUS, "actorUserId"), [(target.id, boss)]);
+
+    let source = ctx
+        .repairs
+        .create(create_dto(None), &manager(ivanov))
+        .await
+        .expect("create source")
+        .request;
+    let source = ctx
+        .repairs
+        .accept(
+            source.id,
+            source.version,
+            RepairMoveChoiceDto::Stay,
+            &manager(petrov),
+        )
+        .await
+        .expect("accept source")
+        .request;
+    drain(&mut rx);
+    ctx.repairs
+        .merge_into_open(
+            RepairMergeDto {
+                request_id: source.id,
+                version: source.version,
+                device_id: dev,
+            },
+            &manager(boss),
+        )
+        .await
+        .expect("merge");
+    assert_eq!(
+        events(&mut rx, STATUS, "actorUserId"),
+        [(source.id, boss), (target.id, boss)]
+    );
 }

@@ -983,6 +983,7 @@ impl AuthService {
                 request_id,
                 request_type: "ad_register".to_string(),
                 requester_name: display_name.to_string(),
+                requested_by_user_id: Some(existing_user_id),
             });
         }
 
@@ -1059,6 +1060,7 @@ impl AuthService {
             request_id,
             request_type: "ad_register".to_string(),
             requester_name: display_name.to_string(),
+            requested_by_user_id: Some(user_id),
         });
 
         self.get_user_by_id(user_id).await
@@ -1079,7 +1081,7 @@ impl AuthService {
         let display_name_owned = display_name.to_string();
         let role = role_hint.map(|r| r.as_str()).unwrap_or("employee");
 
-        let (_user_id, request_id) = self
+        let (user_id, request_id) = self
             .writer
             .execute(move |conn| {
                 let tx = conn.transaction().map_err(map_rusqlite)?;
@@ -1131,6 +1133,7 @@ impl AuthService {
             request_id,
             request_type: "ad_register".to_string(),
             requester_name: display_name.to_string(),
+            requested_by_user_id: Some(user_id),
         });
 
         Err(AppError::RegistrationPending { request_id })
@@ -1350,6 +1353,7 @@ impl AuthService {
                 request_id,
                 request_type: "ad_register".to_string(),
                 requester_name: display_name.to_string(),
+                requested_by_user_id: Some(existing_user_id),
             });
         }
 

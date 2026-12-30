@@ -169,6 +169,7 @@ async fn admin_and_manager_receive_entities_changed_employee_does_not() {
                 status_changed: true,
                 requested_by_user_id: employee_id,
                 participant_user_ids: vec![],
+                actor_user_id: None,
             })
             .expect("send RequestStatusChanged");
 
@@ -247,6 +248,7 @@ async fn admin_and_manager_receive_entities_changed_employee_does_not() {
                 status_changed: true,
                 requested_by_user_id: employee_id,
                 participant_user_ids: vec![],
+                actor_user_id: None,
             })
             .expect("send trailing control");
         let tail = next_json(&mut ws_employee, "employee").await;

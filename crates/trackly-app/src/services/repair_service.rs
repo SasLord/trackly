@@ -212,7 +212,7 @@ impl RepairService {
         caller: &Identity,
     ) -> Result<RepairTransitionResultDto, AppError> {
         let request = self
-            .notify_request_status(request_id, status_changed)
+            .notify_request_status(request_id, status_changed, caller)
             .await?;
         let state = self.get_state(request_id, caller).await?;
         Ok(RepairTransitionResultDto { request, state })
@@ -226,6 +226,7 @@ impl RepairService {
         &self,
         request_id: i64,
         status_changed: bool,
+        caller: &Identity,
     ) -> Result<RequestDto, AppError> {
         let readers = self.readers.clone();
         let request_repo = self.request_repo.clone();
@@ -244,6 +245,7 @@ impl RepairService {
                 status_changed,
                 requested_by_user_id: request.requested_by_user_id,
                 participant_user_ids: participants,
+                actor_user_id: caller.user_id,
             });
         }
         Ok(request)
@@ -782,12 +784,14 @@ impl RepairService {
                     status_changed: false,
                     requested_by_user_id: dto.requested_by_user_id,
                     participant_user_ids: participants,
+                    actor_user_id: caller.user_id,
                 });
             } else {
                 let _ = ws.send(WsEvent::NewRequest {
                     request_id,
                     request_type: dto.request_type.clone(),
                     requester_name: dto.requester_name.clone().unwrap_or_default(),
+                    requested_by_user_id: Some(dto.requested_by_user_id),
                 });
                 // NEW-4 (quick 261121-hed): новая заявка на устройство ставит у него
                 // пометку «Есть заявка» — сотрудники того же АРМ перечитывают свои
@@ -2037,6 +2041,7 @@ impl RepairService {
                 status_changed: false,
                 requested_by_user_id: target_row.requested_by_user_id,
                 participant_user_ids: participants.clone(),
+                actor_user_id: caller.user_id,
             });
             if copied_attachments + moved_files > 0 {
                 let _ = ws.send(WsEvent::AttachmentsChanged {
@@ -2098,7 +2103,8 @@ impl RepairService {
         // NEW-7 (quick 261121-hed): привязка сканов версию заявки не меняет —
         // открытая карточка ремонта у второго клиента перечитывает состояние по
         // RequestStatusChanged (RequestDetail.svelte). После коммита, вне замыкания.
-        self.notify_request_status(request_id, false).await?;
+        self.notify_request_status(request_id, false, caller)
+            .await?;
         self.get_state(request_id, caller).await
     }
 }

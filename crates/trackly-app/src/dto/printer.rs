@@ -324,6 +324,10 @@ pub enum WsEvent {
         request_id: i64,
         request_type: String,
         requester_name: String,
+        /// Подавший заявку: о своей клиент не уведомляет (D-14). На видимость не влияет.
+        #[serde(default)]
+        #[specta(type = Option<i32>)]
+        requested_by_user_id: Option<i64>,
     },
     /// A request has changed status (Accept/Reject/Complete).
     /// NOTE: must be `RequestStatusChanged` — NOT `RequestUpdated` (06-CONTEXT sync).
@@ -346,6 +350,10 @@ pub enum WsEvent {
         #[serde(default)]
         #[specta(type = Vec<i32>)]
         participant_user_ids: Vec<i64>,
+        /// Кто выполнил действие: о своём клиент не уведомляет (D-14). На видимость не влияет.
+        #[serde(default)]
+        #[specta(type = Option<i32>)]
+        actor_user_id: Option<i64>,
     },
     /// A printer has an active alert (error or offline).
     #[serde(rename_all = "camelCase")]
@@ -726,6 +734,7 @@ mod tests {
             status_changed: true,
             requested_by_user_id: 42,
             participant_user_ids: vec![],
+            actor_user_id: None,
         };
         assert!(event.is_visible_to(&identity(Some(42), Role::Employee)));
     }
@@ -738,6 +747,7 @@ mod tests {
             status_changed: true,
             requested_by_user_id: 42,
             participant_user_ids: vec![],
+            actor_user_id: None,
         };
         assert!(!event.is_visible_to(&identity(Some(7), Role::Employee)));
     }
@@ -750,6 +760,7 @@ mod tests {
             status_changed: true,
             requested_by_user_id: 42,
             participant_user_ids: vec![],
+            actor_user_id: None,
         };
         assert!(event.is_visible_to(&identity(None, Role::Admin)));
         assert!(event.is_visible_to(&identity(Some(99), Role::Manager)));
@@ -763,6 +774,7 @@ mod tests {
             status_changed: true,
             requested_by_user_id: 42,
             participant_user_ids: vec![8],
+            actor_user_id: None,
         };
         assert!(event.is_visible_to(&identity(Some(8), Role::Employee)));
         assert!(!event.is_visible_to(&identity(Some(7), Role::Employee)));
@@ -794,12 +806,54 @@ mod tests {
         }
     }
 
+    /// Событие старого сервера без полей фазы 57 разбирается, автор неизвестен.
+    #[test]
+    fn old_json_without_actor_fields_defaults_none() {
+        let v = serde_json::json!({"type":"new_request","requestId":1,"requestType":"free_form","requesterName":"Иванов И.И."});
+        match serde_json::from_value(v).unwrap() {
+            WsEvent::NewRequest {
+                requested_by_user_id,
+                ..
+            } => assert_eq!(requested_by_user_id, None),
+            other => panic!("{other:?}"),
+        }
+        let v = serde_json::json!({"type":"request_status_changed","requestId":1,"newStatus":"x","requestedByUserId":2});
+        match serde_json::from_value(v).unwrap() {
+            WsEvent::RequestStatusChanged { actor_user_id, .. } => assert_eq!(actor_user_id, None),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Автор действия не адресат: сделавший и подавший видимости не получают.
+    #[test]
+    fn actor_fields_do_not_widen_visibility() {
+        let status = WsEvent::RequestStatusChanged {
+            request_id: 1,
+            new_status: "in_progress".to_string(),
+            status_changed: true,
+            requested_by_user_id: 42,
+            participant_user_ids: vec![],
+            actor_user_id: Some(7),
+        };
+        assert!(!status.is_visible_to(&identity(Some(7), Role::Employee)));
+        let register = WsEvent::NewRequest {
+            request_id: 1,
+            request_type: "ad_register".to_string(),
+            requester_name: "Иванов И.И.".to_string(),
+            requested_by_user_id: Some(9),
+        };
+        assert!(!register.is_visible_to(&identity(Some(9), Role::Manager)));
+        assert!(!register.is_visible_to(&identity(Some(9), Role::Employee)));
+        assert!(register.is_visible_to(&identity(Some(1), Role::Admin)));
+    }
+
     #[test]
     fn new_request_still_admin_manager_only_after_split() {
         let event = WsEvent::NewRequest {
             request_id: 1,
             request_type: "free_form".to_string(),
             requester_name: "Иванов И.И.".to_string(),
+            requested_by_user_id: None,
         };
         assert!(!event.is_visible_to(&identity(Some(42), Role::Employee)));
         assert!(event.is_visible_to(&identity(None, Role::Admin)));
@@ -821,6 +875,7 @@ mod tests {
             status_changed: true,
             requested_by_user_id: 3,
             participant_user_ids: vec![],
+            actor_user_id: Some(9),
         };
         let value = serde_json::to_value(&event).unwrap();
         assert_eq!(
@@ -831,7 +886,8 @@ mod tests {
                 "newStatus": "completed",
                 "statusChanged": true,
                 "requestedByUserId": 3,
-                "participantUserIds": []
+                "participantUserIds": [],
+                "actorUserId": 9
             })
         );
     }
@@ -885,6 +941,7 @@ mod tests {
             request_id: 1,
             request_type: "cartridge_replace".to_string(),
             requester_name: "Иванов И.И.".to_string(),
+            requested_by_user_id: Some(42),
         };
         let value = serde_json::to_value(&event).unwrap();
         assert_eq!(
@@ -893,7 +950,8 @@ mod tests {
                 "type": "new_request",
                 "requestId": 1,
                 "requestType": "cartridge_replace",
-                "requesterName": "Иванов И.И."
+                "requesterName": "Иванов И.И.",
+                "requestedByUserId": 42
             })
         );
     }
@@ -1217,6 +1275,7 @@ mod tests {
             request_id: 1,
             request_type: request_type.to_string(),
             requester_name: "Иванов И.И.".to_string(),
+            requested_by_user_id: None,
         };
         let admin = identity(None, Role::Admin);
         let manager = identity(Some(9), Role::Manager);

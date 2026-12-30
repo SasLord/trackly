@@ -148,6 +148,7 @@ async fn flush(ctx: &AppCtx, ws: &mut Ws, who: &str, user_id: i64, marker: i64) 
             status_changed: true,
             requested_by_user_id: user_id,
             participant_user_ids: vec![],
+            actor_user_id: None,
         })
         .expect("send control");
     let mut before = Vec::new();
@@ -702,6 +703,7 @@ async fn ad_register_events_reach_only_the_administrator() {
                 request_id,
                 requester_name: "Иванов И.И.".to_string(),
                 request_type: "ad_register".to_string(),
+                requested_by_user_id: Some(author.id),
             })
             .expect("send new_request");
         ctx.requests

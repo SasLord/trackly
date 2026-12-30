@@ -577,6 +577,7 @@ impl RequestService {
             request_id,
             request_type: dto.request_type.clone(),
             requester_name: dto.requester_name.clone().unwrap_or_default(),
+            requested_by_user_id: Some(dto.requested_by_user_id),
         });
 
         Ok(dto)
@@ -788,6 +789,7 @@ impl RequestService {
             status_changed: true,
             requested_by_user_id: dto.requested_by_user_id,
             participant_user_ids: self.participants_of(dto.id).await,
+            actor_user_id: caller.user_id,
         });
 
         Ok(dto)
@@ -1008,6 +1010,7 @@ impl RequestService {
             status_changed: true,
             requested_by_user_id: dto.requested_by_user_id,
             participant_user_ids: self.participants_of(dto.id).await,
+            actor_user_id: caller.user_id,
         });
 
         Ok(dto)
@@ -1150,6 +1153,7 @@ impl RequestService {
             status_changed: true,
             requested_by_user_id: dto.requested_by_user_id,
             participant_user_ids: self.participants_of(dto.id).await,
+            actor_user_id: caller.user_id,
         });
 
         Ok(dto)
@@ -1305,6 +1309,7 @@ impl RequestService {
             status_changed: true,
             requested_by_user_id: dto.requested_by_user_id,
             participant_user_ids: self.participants_of(dto.id).await,
+            actor_user_id: caller.user_id,
         });
 
         Ok(dto)
