@@ -667,6 +667,14 @@ fn nameless(rows: &[(String, String, Value, i64)]) -> Vec<(String, Value, i64)> 
     rows.iter().map(row).collect()
 }
 
+/// Имя файла в служебной записи о стирании: в «Истории» её нет, но имя уходит и из неё.
+fn purge_record_name(w: &World, id: i64) -> String {
+    let sql = "SELECT COALESCE(json_extract(payload_json, '$.name'), '') FROM audit_log \
+               WHERE action = 'custom:attachment_purged' \
+                 AND json_extract(payload_json, '$.attachment_id') = ?1";
+    get(w, sql, id)
+}
+
 async fn rename(w: &World, id: i64, name: &'static str) {
     let run = w.ctx.writer.execute(move |conn| {
         let sql = "UPDATE attachments SET original_name = ?2 WHERE id = ?1";
@@ -724,16 +732,18 @@ async fn purge_erases_the_file_name_from_the_history() {
     let secret = |rows: &[(String, String, Value, i64)]| {
         rows.iter().filter(|r| r.1.starts_with("секрет")).count()
     };
-    assert_eq!(secret(&before), 8, "{before:?}");
+    assert_eq!(secret(&before), 7, "{before:?}");
+    assert_eq!(purge_record_name(&w, gone), "секрет-б.png");
     delete_by_author(&w, mid).await;
     let still = history(&w, w.request).await;
-    assert_eq!(secret(&still), 8, "обычное «Удалить» имён не трогает");
+    assert_eq!(secret(&still), 7, "обычное «Удалить» имён не трогает");
 
     ok(&w, "chatmod_message_purge", &w.admin, at(&w, mid)).await;
 
     assert_eq!(places(&w, "секрет-"), Vec::<String>::new());
     let after = history(&w, w.request).await;
     assert_eq!(nameless(&after), nameless(&before), "строки «Истории»");
+    assert_eq!(purge_record_name(&w, gone), "");
     let left: Vec<&str> = after
         .iter()
         .map(|r| r.1.as_str())
@@ -874,9 +884,10 @@ async fn purge_of_one_part_keeps_the_names_of_the_other() {
     };
     assert_eq!(
         named(history(&w, w.request).await),
-        4,
-        "две «приложен», удалён, стёрт"
+        3,
+        "две «приложен», удалён"
     );
+    assert_eq!(purge_record_name(&w, files[11]), "вторая.png");
     w.ctx.shutdown.cancel();
 }
 

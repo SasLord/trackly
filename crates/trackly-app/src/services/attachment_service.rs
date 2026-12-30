@@ -1535,7 +1535,9 @@ impl AttachmentService {
     }
 
     /// Attachment events of a parent (D-14) with the current state of each
-    /// attachment: `active`, `deleted` or `purged`.
+    /// attachment: `active`, `deleted` or `purged`. The purge record itself is
+    /// internal (`im_ops` follows it to copies of the file) and is not listed:
+    /// the history already shows the deletion.
     pub async fn history(
         &self,
         caller: &Identity,
@@ -1553,6 +1555,7 @@ impl AttachmentService {
                      FROM audit_log l LEFT JOIN users u ON u.id = l.user_id \
                      WHERE l.entity_type = ?1 AND l.entity_id = ?2 \
                        AND substr(l.action, 1, 18) = 'custom:attachment_' \
+                       AND l.action <> 'custom:attachment_purged' \
                      ORDER BY l.created_at_utc, l.id",
                 )
                 .map_err(map_rusqlite)?;

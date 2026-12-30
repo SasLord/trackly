@@ -342,7 +342,8 @@ async fn events_carry_place_link_file_and_order() {
     assert_eq!(r.merged_into_request_id, Some(23));
     assert_eq!(r.read_audit_id, 0);
     let ids: Vec<_> = r.events.iter().map(|e| e.audit_id.unwrap()).collect();
-    assert_eq!(ids, [created, file, sent_out, gone, purged, joined, merged]);
+    assert!(!ids.contains(&purged), "стирание навсегда в ленте не видно");
+    assert_eq!(ids, [created, file, sent_out, gone, joined, merged]);
 
     let e = by_id(&r.events, sent_out);
     assert_eq!(e.action, "custom:repair_send");
@@ -362,10 +363,6 @@ async fn events_carry_place_link_file_and_order() {
     assert_eq!(
         attachment(gone),
         json!({"id": 72, "name": "скан.png", "mime": "image/png", "available": false})
-    );
-    assert_eq!(
-        attachment(purged),
-        json!({"id": 73, "name": "старый.png", "mime": "", "available": false})
     );
     assert_eq!(attachment(created), Value::Null);
     assert!(r.events.iter().all(|e| !e.show_notes));

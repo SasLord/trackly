@@ -38,11 +38,15 @@ const MESSAGE_FILE_FILTER: &str = "NOT (a.action LIKE 'custom:attachment_%' AND 
                         THEN json_extract(a.payload_json, '$.attachment_id') END \
        AND (mf.message_id IS NOT NULL OR mf.parent_kind = 'im_message')))";
 
+/// «Файл стёрт навсегда» - служебная запись: по ней [`super::im_ops`] находит копии стёртого
+/// файла. Людям её не показывают: удаление файла в «Истории» и ленте уже есть.
+const PURGED_FILE_FILTER: &str = "a.action <> 'custom:attachment_purged'";
+
 /// Запись аудита видна в чате заявки (и рядовые события, и вложения).
 fn event_filter() -> String {
     format!(
         "a.entity_type = 'request' AND a.action NOT IN ('list', 'get') \
-         AND {MESSAGE_MARKER_FILTER} AND {MESSAGE_FILE_FILTER}"
+         AND {PURGED_FILE_FILTER} AND {MESSAGE_MARKER_FILTER} AND {MESSAGE_FILE_FILTER}"
     )
 }
 
@@ -945,7 +949,8 @@ pub fn request_unread_count_on(
 }
 
 /// Счётчики старой модели (`chat_*`): перенос сверяет с ними новые (D-32). От прежнего
-/// запроса отличается только [`MESSAGE_FILE_FILTER`] - он нужен обеим сторонам сверки.
+/// запроса отличается только [`MESSAGE_FILE_FILTER`] и [`PURGED_FILE_FILTER`] - они нужны обеим
+/// сторонам сверки.
 /// Больше ни для чего не нужна.
 pub fn legacy_unread_summary_on(
     conn: &Connection,
@@ -964,6 +969,7 @@ pub fn legacy_unread_summary_on(
                  AND a.action NOT IN ('list', 'get') \
                  AND a.user_id IS NOT ?1 \
                  AND a.id > COALESCE(cr.last_audit_id, {BASELINE_SQL}) \
+                 AND {PURGED_FILE_FILTER} \
                  AND {MESSAGE_MARKER_FILTER} AND {MESSAGE_FILE_FILTER}) AS cnt \
              FROM requests r \
              LEFT JOIN chat_reads cr ON cr.request_id = r.id AND cr.user_id = ?1 \

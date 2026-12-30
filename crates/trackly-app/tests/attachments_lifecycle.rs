@@ -407,7 +407,12 @@ async fn lifecycle_audit_history_and_events() {
             find(gone, "deleted").unwrap(),
             ("deleted".into(), "удалён.png".into())
         );
-        assert_eq!(find(purged, "purged").unwrap().0, "purged");
+        // Запись о стирании служебная: в «Истории» остаётся само удаление.
+        assert_eq!(find(purged, "purged"), None);
+        assert_eq!(
+            find(purged, "deleted").unwrap(),
+            ("purged".into(), "стёрт.gif".into())
+        );
         assert_eq!(find(purged, "added").unwrap().0, "purged");
         // Another employee sees no history of someone else's request.
         assert!(matches!(

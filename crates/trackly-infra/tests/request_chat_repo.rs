@@ -528,9 +528,10 @@ fn legacy_summary_counts_old_tables_only() {
 }
 
 /// Файл сообщения, удалённый из «Вложений», в старом аудите маркера не имеет. Лента его
-/// не показывала; посчитанный, он остался бы непрочитанным навсегда.
+/// не показывала; посчитанный, он остался бы непрочитанным навсегда. Запись о стирании файла
+/// навсегда служебная: её тоже нет ни в ленте, ни в счётчике.
 #[test]
-fn events_of_message_files_without_marker_are_neither_listed_nor_counted() {
+fn events_of_message_files_and_purges_are_neither_listed_nor_counted() {
     let (c, _g) = fresh_db();
     c.execute_batch(&format!(
         "INSERT INTO attachments (id, parent_kind, parent_id, original_name, mime, size_bytes,
@@ -563,7 +564,7 @@ fn events_of_message_files_without_marker_are_neither_listed_nor_counted() {
 
     let files = list_attachment_audit_on(&c, 1).unwrap();
     let got: Vec<_> = files.iter().map(|f| f.audit_id.unwrap()).collect();
-    assert_eq!(got, [ids[0], ids[1], ids[2], ids[5]]);
+    assert_eq!(got, [ids[0], ids[1], ids[5]]);
     let state = |mime: &str, deleted| {
         Some(EventFile {
             mime: mime.into(),
@@ -572,14 +573,14 @@ fn events_of_message_files_without_marker_are_neither_listed_nor_counted() {
     };
     assert_eq!(files[0].file, state("application/pdf", false));
     assert_eq!(files[1].file, state("image/png", true));
-    assert_eq!(files[2].file, None, "стёртый файл");
+    assert_eq!(files[2].file, None, "нет строки файла");
     assert_eq!(files[0].user_name.as_deref(), Some("Иванов И.И."));
 
-    assert_eq!(unread_summary_on(&c, PETROV, false).unwrap(), [(1, 4)]);
+    assert_eq!(unread_summary_on(&c, PETROV, false).unwrap(), [(1, 3)]);
     // Обе стороны сверки переноса считают одинаково.
     assert_eq!(
         legacy_unread_summary_on(&c, PETROV, false).unwrap(),
-        [(1, 4)]
+        [(1, 3)]
     );
 }
 

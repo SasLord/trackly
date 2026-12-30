@@ -73,8 +73,8 @@ pub struct AttachmentHistoryEventDto {
     pub attachment_id: i64,
     /// Empty when the message that carried the file was purged: its name is erased too.
     pub name: String,
-    /// "added" | "deleted" | "restored" | "purged" (audit action without the
-    /// `custom:attachment_` prefix; the UI labels exactly these codes).
+    /// "added" | "deleted" | "restored" (audit action without the
+    /// `custom:attachment_` prefix). The purge record is internal and not listed.
     pub action: String,
     /// "active" | "deleted" | "purged".
     pub state: String,

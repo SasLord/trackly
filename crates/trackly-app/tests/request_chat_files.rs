@@ -998,6 +998,10 @@ async fn admin_purges_the_file_removed_by_edit() {
         assert_eq!(st, want, "{}", p.name);
     }
     let before = events_and_unread(&w).await;
+    let history_before = history(&w, &w.manager).await;
+    assert!(history_before
+        .iter()
+        .any(|e| e.0 == "deleted" && e.1 == a && e.2 == "фото1.png"));
     let was = rev(&w, mid);
     let mut rx = w.ctx.ws_broadcast.subscribe();
     assert_eq!(
@@ -1012,13 +1016,8 @@ async fn admin_purges_the_file_removed_by_edit() {
     assert_eq!(rev(&w, mid), was);
     assert_state(&w, "стёрт", mid, a, Place::Nowhere, Feed::Absent).await;
     assert!(on_disk(), "на содержимое ещё ссылается другой файл");
-    let purged = (
-        "purged".to_string(),
-        a,
-        "фото1.png".to_string(),
-        w.admin.name.to_string(),
-    );
-    assert_eq!(history(&w, &w.manager).await.last(), Some(&purged));
+    // «История» не меняется: файл в ней уже удалён правкой.
+    assert_eq!(history(&w, &w.manager).await, history_before);
     assert_eq!(events_and_unread(&w).await, before, "лента и счётчик");
     let again = change(&w, "attachments_purge", &w.admin, a).await;
     assert_eq!(again, StatusCode::NOT_FOUND);
