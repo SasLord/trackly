@@ -21,7 +21,9 @@
 //   [U8] ресинк WS перечитывает сводку ровно один раз, mutedIds целы, тостов нет, после stop обработчик снят;
 //   [U7] битый ответ (HTML-строка spa_fallback, нечисловые поля) прежние числа не трогает;
 //   [U9] migrated: false — счётчиков, заглушённых и колокольчика нет, даже если сервер их прислал;
-//        после migrated: true они появляются.
+//        после migrated: true они появляются;
+//   [U10] строка с count 0 (только упоминание или реакция, фаза 57) - ни значка «0», ни заявки в счёте
+//        раздела; соседняя строка с непрочитанным на месте.
 //
 // Usage: node scripts/check-unread-store-behavior.mjs [--selftest]
 
@@ -289,6 +291,36 @@ async function runCases(overrides) {
     s.migrated === true && u.unreadFor(1) === 2 && u.isMuted(1),
     `после переноса: ${JSON.stringify(s)}`,
   );
+
+  // U10
+  const quiet = { count: 0, requestType: 'repair', involved: true, lastSeq: 0, lastAuditId: 0 };
+  const items = [
+    { ...quiet, requestId: 1, mentions: 1, reactions: 0 },
+    { ...quiet, requestId: 2, mentions: 0, reactions: 2 },
+  ];
+  const answer = (list) => async () => ({
+    migrated: true,
+    items: list,
+    mutedRequestIds: [],
+    maxAuditId: 12,
+  });
+  H.api.unread = answer(items);
+  await u.refreshUnread();
+  expect(
+    'U10',
+    Object.keys(s.byRequest).length === 0 && s.requestsWithUnread === 0,
+    `только упоминание и реакция: ${snap()}`,
+  );
+  H.api.unread = answer([
+    ...items,
+    { ...quiet, requestId: 3, count: 2, mentions: 1, reactions: 0 },
+  ]);
+  await u.refreshUnread();
+  expect(
+    'U10',
+    snap() === JSON.stringify({ b: { 3: 2 }, n: 1 }),
+    `рядом с непрочитанным: ${snap()}`,
+  );
   return bad;
 }
 
@@ -390,6 +422,20 @@ const MUTANTS = [
     from: '      if (i.count > 0) map[i.requestId] = i.count;',
     to: '      if (i.count >= 0) map[i.requestId] = i.count;',
     expect: 'U1',
+  },
+  {
+    name: 'упоминание без непрочитанного попадает в карту',
+    file: US,
+    from: '      if (i.count > 0) map[i.requestId] = i.count;',
+    to: '      if (i.count > 0 || i.mentions > 0) map[i.requestId] = i.count;',
+    expect: 'U10',
+  },
+  {
+    name: 'реакция без непрочитанного считается в разделе',
+    file: US,
+    from: '      if (i.count > 0) map[i.requestId] = i.count;',
+    to: '      if (i.count > 0 || i.reactions > 0) map[i.requestId] = Math.max(i.count, i.reactions);',
+    expect: 'U10',
   },
   {
     name: 'ресинк не зарегистрирован',

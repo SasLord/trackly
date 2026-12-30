@@ -13,7 +13,9 @@ mod request_chat_support;
 use chat_support::{add_participant, audit, message, seed_request, soft_delete_request};
 use im_support::http::post;
 use im_support::{build_ctx, cookie, seed_user};
-use request_chat_support::{delete, migrate_seeded, request_conv, sent, set_status, world, World};
+use request_chat_support::{
+    delete, migrate_seeded, react, request_conv, sent, set_status, unmigrate, world, Person, World,
+};
 use trackly_core::auth::Role;
 
 async fn exec(ctx: &AppCtx, sql: String) {
@@ -438,6 +440,319 @@ async fn moved_reading_has_no_time_and_never_gets_one() {
     let c = summary(&l.ctx, &l.author, l.conv).await;
     assert_eq!(c["peerLastReadSeq"], last);
     l.ctx.shutdown.cancel();
+}
+
+// ------------------------------------------- непрочитанное заявок (Фаза 57-06, D-15)
+
+async fn unread_all(w: &World, p: &Person) -> Value {
+    ok(&w.ctx, "request_chat_unread", &p.ck, json!({})).await
+}
+
+/// Строка заявки в `request_chat_unread`; `Null` - её там нет.
+async fn unread_row(w: &World, p: &Person, request: i64) -> Value {
+    let all = unread_all(w, p).await;
+    let items = all["items"].as_array().expect("items");
+    let mut rows = items.iter().filter(|i| i["requestId"] == request);
+    let row = rows.next().cloned().unwrap_or(Value::Null);
+    assert!(rows.next().is_none(), "заявка повторена: {all}");
+    row
+}
+
+/// Документ сообщения с упоминанием человека.
+fn mention_doc(text: &str, who: &Person) -> String {
+    json!({ "v": 1, "doc": { "type": "doc", "content": [{ "type": "paragraph", "content": [
+        { "type": "text", "text": text },
+        { "type": "mention", "attrs": { "kind": "user", "userId": who.id, "label": who.name } },
+    ] }] } })
+    .to_string()
+}
+
+async fn mention(w: &World, from: &Person, conv: i64, cid: &str, whom: &Person) -> i64 {
+    let body = json!({ "conversationId": conv, "clientMsgId": cid,
+                       "doc": mention_doc("посмотрите ", whom) });
+    let r = ok(&w.ctx, "im_send", &from.ck, body).await;
+    r["message"]["id"].as_i64().expect("id сообщения")
+}
+
+async fn reply(w: &World, from: &Person, conv: i64, cid: &str, to: i64) -> i64 {
+    let body = json!({ "conversationId": conv, "clientMsgId": cid, "text": "ответ",
+                       "replyToId": to });
+    let r = ok(&w.ctx, "im_send", &from.ck, body).await;
+    r["message"]["id"].as_i64().expect("id сообщения")
+}
+
+/// Правка сообщения `mid`, добавляющая упоминание `whom`.
+async fn edit_in_mention(w: &World, from: &Person, conv: i64, mid: i64, whom: &Person) {
+    let body = json!({ "conversationId": conv, "messageId": mid,
+                       "doc": mention_doc("правка ", whom) });
+    ok(&w.ctx, "im_edit", &from.ck, body).await;
+}
+
+async fn like(w: &World, from: &Person, conv: i64, mid: i64) {
+    let (st, r) = react(&w.ctx, &from.ck, conv, mid, "👍", true).await;
+    assert_eq!(st, StatusCode::OK, "{r}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn unread_counts_a_mention_and_a_reply_to_me() {
+    let w = world().await;
+    let me = &w.participant;
+    let mine = sent(&w.ctx, &me.ck, w.conv, "op-0001", "моё").await;
+    sent(&w.ctx, &w.author.ck, w.conv, "op-0002", "просто текст").await;
+    mention(&w, &w.author, w.conv, "op-0003", me).await;
+    let last = reply(&w, &w.manager, w.conv, "op-0004", mine).await;
+    let r = unread_row(&w, me, w.request).await;
+    let want = json!({
+        "requestId": w.request, "count": 3, "requestType": "repair", "involved": true,
+        "mentions": 2, "reactions": 0, "lastSeq": seq_of(&w.ctx, last), "lastAuditId": 0,
+    });
+    assert_eq!(r, want);
+    // Не упомянутый и не участвующий: те же сообщения, но без «@».
+    let r = unread_row(&w, &w.manager2, w.request).await;
+    assert_eq!((&r["count"], &r["mentions"]), (&json!(4), &json!(0)), "{r}");
+    assert_eq!(r["involved"], false, "{r}");
+    w.ctx.shutdown.cancel();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mention_edited_into_a_read_message_gives_a_row_without_count() {
+    let w = world().await;
+    let me = &w.participant;
+    let mid = sent(&w.ctx, &w.author.ck, w.conv, "op-0001", "текст").await;
+    mark(&w.ctx, &me.ck, w.conv, seq_of(&w.ctx, mid)).await;
+    assert_eq!(unread_row(&w, me, w.request).await, Value::Null);
+    edit_in_mention(&w, &w.author, w.conv, mid, me).await;
+    let r = unread_row(&w, me, w.request).await;
+    assert_eq!((&r["count"], &r["mentions"]), (&json!(0), &json!(1)), "{r}");
+    assert_eq!(
+        (&r["lastSeq"], &r["lastAuditId"]),
+        (&json!(0), &json!(0)),
+        "{r}"
+    );
+    let body = json!({ "conversationId": w.conv });
+    ok(&w.ctx, "im_mentions_seen", &me.ck, body).await;
+    assert_eq!(unread_row(&w, me, w.request).await, Value::Null);
+    w.ctx.shutdown.cancel();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn reaction_to_my_message_gives_a_row_without_count() {
+    let w = world().await;
+    let me = &w.participant;
+    let mine = sent(&w.ctx, &me.ck, w.conv, "op-0001", "моё").await;
+    like(&w, &w.author, w.conv, mine).await;
+    like(&w, &w.manager, w.conv, mine).await;
+    let r = unread_row(&w, me, w.request).await;
+    assert_eq!(r["reactions"], 1, "считаются сообщения, а не люди: {r}");
+    assert_eq!(
+        (&r["count"], &r["mentions"], &r["lastSeq"]),
+        (&json!(0), &json!(0), &json!(0)),
+        "{r}"
+    );
+    assert_eq!(unread_row(&w, &w.author, w.request).await["reactions"], 0);
+    let body = json!({ "conversationId": w.conv, "messageIds": [mine] });
+    ok(&w.ctx, "im_reactions_seen", &me.ck, body).await;
+    assert_eq!(unread_row(&w, me, w.request).await, Value::Null);
+    w.ctx.shutdown.cancel();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn own_message_and_event_do_not_move_the_bounds() {
+    let w = world().await;
+    let me = &w.manager;
+    let event = |who: i64| audit(&w.ctx, w.request, "custom:accept", Some(who), None, 100);
+    sent(&w.ctx, &w.author.ck, w.conv, "op-0001", "раз").await;
+    let theirs = sent(&w.ctx, &w.author.ck, w.conv, "op-0002", "два").await;
+    event(w.manager2.id).await;
+    let their_event = event(w.manager2.id).await;
+    sent(&w.ctx, &me.ck, w.conv, "op-0003", "моё").await;
+    let my_event = event(me.id).await;
+    assert!(my_event > their_event);
+
+    let r = unread_row(&w, me, w.request).await;
+    assert_eq!(r["count"], 4, "{r}");
+    assert_eq!(r["lastSeq"], seq_of(&w.ctx, theirs), "{r}");
+    assert_eq!(r["lastAuditId"], their_event, "{r}");
+
+    // Сообщения прочитаны: осталась граница событий.
+    mark(&w.ctx, &me.ck, w.conv, 3).await;
+    let r = unread_row(&w, me, w.request).await;
+    assert_eq!((&r["count"], &r["lastSeq"]), (&json!(2), &json!(0)), "{r}");
+    assert_eq!(r["lastAuditId"], their_event, "{r}");
+    let body = json!({ "requestId": w.request, "upToAuditId": my_event });
+    ok(&w.ctx, "request_chat_events_read", &me.ck, body).await;
+    assert_eq!(unread_row(&w, me, w.request).await, Value::Null);
+    w.ctx.shutdown.cancel();
+}
+
+/// Один и тот же значок строится и из ленты, и из `request_chat_unread`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn unread_agrees_with_the_feed() {
+    let w = world().await;
+    let me = &w.participant;
+    // Вторая заявка - без участника: у него её нет ни там, ни там.
+    let other = seed_request(&w.ctx, w.author.id, "free_form", "open").await;
+    let other_conv = request_conv(&w.ctx, other).await;
+    // Третья - только реакция и упоминание правкой, `count` 0.
+    let quiet = seed_request(&w.ctx, me.id, "free_form", "open").await;
+    let quiet_conv = request_conv(&w.ctx, quiet).await;
+
+    let mine = sent(&w.ctx, &me.ck, w.conv, "op-0001", "моё").await;
+    mention(&w, &w.author, w.conv, "op-0002", me).await;
+    reply(&w, &w.manager, w.conv, "op-0003", mine).await;
+    like(&w, &w.author, w.conv, mine).await;
+    audit(
+        &w.ctx,
+        w.request,
+        "custom:accept",
+        Some(w.manager.id),
+        None,
+        100,
+    )
+    .await;
+    mention(&w, &w.manager, other_conv, "op-0004", &w.author).await;
+    let mine = sent(&w.ctx, &me.ck, quiet_conv, "op-0005", "моё").await;
+    let theirs = sent(&w.ctx, &w.manager.ck, quiet_conv, "op-0006", "текст").await;
+    mark(&w.ctx, &me.ck, quiet_conv, seq_of(&w.ctx, theirs)).await;
+    edit_in_mention(&w, &w.manager, quiet_conv, theirs, me).await;
+    like(&w, &w.manager, quiet_conv, mine).await;
+
+    let mut quiet_rows = 0;
+    for p in [&w.admin, &w.manager, &w.author, me, &w.outsider, &w.system] {
+        let feed = ok(&w.ctx, "requests_feed", &p.ck, json!({ "group": "all" })).await;
+        let mut want: Vec<Value> = Vec::new();
+        for r in feed["items"].as_array().expect("items") {
+            if ["unread", "mentions", "reactions"]
+                .iter()
+                .any(|k| r[k] != 0)
+            {
+                want.push(json!([
+                    r["request"]["id"],
+                    r["request"]["requestType"],
+                    r["involved"],
+                    r["unread"],
+                    r["mentions"],
+                    r["reactions"],
+                ]));
+            }
+        }
+        want.sort_by_key(|r| r[0].as_i64());
+        let all = unread_all(&w, p).await;
+        let got: Vec<Value> = all["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .map(|i| {
+                quiet_rows += i64::from(i["count"] == 0);
+                json!([
+                    i["requestId"],
+                    i["requestType"],
+                    i["involved"],
+                    i["count"],
+                    i["mentions"],
+                    i["reactions"],
+                ])
+            })
+            .collect();
+        assert_eq!(got, want, "{}", p.name);
+    }
+    assert_eq!(quiet_rows, 1, "строка с count 0 одна, у участника");
+    let r = unread_row(&w, me, w.request).await;
+    assert_eq!(
+        (&r["count"], &r["mentions"], &r["reactions"]),
+        (&json!(3), &json!(2), &json!(1)),
+        "сверка не пустая: {r}"
+    );
+    w.ctx.shutdown.cancel();
+}
+
+/// T-57-06-01: метки, оставшиеся после потери доступа, строку не возвращают.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn unread_skips_foreign_and_ad_register_requests() {
+    let w = world().await;
+    let me = &w.participant;
+    let ad = seed_request(&w.ctx, w.author.id, "ad_register", "open").await;
+    audit(&w.ctx, ad, "create", Some(w.author.id), None, 100).await;
+    let mine = sent(&w.ctx, &me.ck, w.conv, "op-0001", "моё").await;
+    let theirs = sent(&w.ctx, &w.author.ck, w.conv, "op-0002", "текст").await;
+    mark(&w.ctx, &me.ck, w.conv, seq_of(&w.ctx, theirs)).await;
+    edit_in_mention(&w, &w.author, w.conv, theirs, me).await;
+    like(&w, &w.author, w.conv, mine).await;
+    let r = unread_row(&w, me, w.request).await;
+    assert_eq!((&r["mentions"], &r["reactions"]), (&json!(1), &json!(1)));
+    assert_eq!(unread_all(&w, &w.outsider).await["items"], json!([]));
+    for p in [&w.admin, &w.manager, &w.author, &w.system] {
+        assert_eq!(unread_row(&w, p, ad).await, Value::Null, "{}", p.name);
+    }
+    exec(
+        &w.ctx,
+        format!(
+            "DELETE FROM request_participants WHERE request_id = {} AND user_id = {}",
+            w.request, me.id
+        ),
+    )
+    .await;
+    let marks: i64 = w
+        .ctx
+        .readers
+        .acquire()
+        .query_row(
+            "SELECT (SELECT COUNT(*) FROM im_mention_unread WHERE user_id = ?1) \
+                  + (SELECT COUNT(*) FROM im_reaction_unread WHERE owner_user_id = ?1)",
+            [me.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(marks, 2, "метки на месте, скрывает именно доступ");
+    assert_eq!(unread_all(&w, me).await["items"], json!([]));
+    w.ctx.shutdown.cancel();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn max_audit_id_covers_every_event_and_works_before_the_move() {
+    let w = world().await;
+    let second = seed_request(&w.ctx, w.author.id, "free_form", "open").await;
+    request_conv(&w.ctx, second).await;
+    for request in [w.request, second] {
+        audit(
+            &w.ctx,
+            request,
+            "custom:accept",
+            Some(w.manager2.id),
+            None,
+            100,
+        )
+        .await;
+    }
+    let all = unread_all(&w, &w.manager).await;
+    let max = all["maxAuditId"].as_i64().expect("maxAuditId");
+    let items = all["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "{all}");
+    for i in items {
+        let last = i["lastAuditId"].as_i64().unwrap();
+        assert!(last > 0 && last <= max, "{all}");
+    }
+    // Своё событие строк не меняет, а границу двигает: она одна на весь журнал.
+    let mine = audit(
+        &w.ctx,
+        second,
+        "custom:accept",
+        Some(w.manager.id),
+        None,
+        100,
+    )
+    .await;
+    let after = unread_all(&w, &w.manager).await;
+    assert_eq!(after["maxAuditId"], mine, "{after}");
+    assert_eq!(after["items"], all["items"]);
+    assert_eq!(unread_all(&w, &w.outsider).await["maxAuditId"], mine);
+
+    unmigrate(&w.ctx).await;
+    let r = unread_all(&w, &w.manager).await;
+    let want = json!({ "migrated": false, "items": [], "mutedRequestIds": [],
+                       "maxAuditId": mine });
+    assert_eq!(r, want);
+    w.ctx.shutdown.cancel();
 }
 
 // ------------------------------------------------------------- что уходит наружу
