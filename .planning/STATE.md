@@ -4,12 +4,12 @@ milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
 last_updated: "2026-12-31T00:00:00.000Z"
-last_activity: 2026-12-31 -- выполнен план 57-07 (10 из 36)
+last_activity: 2026-12-31 -- выполнен план 57-11 (11 из 36)
 progress:
   total_phases: 15
   completed_phases: 8
   total_plans: 165
-  completed_plans: 139
+  completed_plans: 140
   percent: 53
 ---
 
@@ -25,10 +25,15 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 57 (вкладка «Заявки» в Link) — EXECUTING
-Plan: 10 of 36
+Plan: 11 of 36
 Status: Executing
-Last activity: 2026-12-31 -- выполнен план 57-07 (маршруты заявок в прокси Link, подсказка трея); фаза 56 закрыта 2026-12-30
+Last activity: 2026-12-31 -- выполнен план 57-11 (пакет @trackly/requests, переезд шести файлов); фаза 56 закрыта 2026-12-30
 Progress: [█████░░░░░] 53% (веха v1.6: 8 из 15 фаз)
+
+### 57-11 decisions (2026-12-31)
+
+- Готовы 11 планов из 36 (01-11). Логика заявок без экранов живёт в `@trackly/requests`; `chat` её не импортирует, kit-тосты и ДС Trackly в пакете запрещены (`[B7]`). Содержимое шести файлов не менялось.
+- `check-employee-api` обходит и этот пакет. `pinned` в baseline править руками: `snapshot-gate-coverage --per-gate` после начала переездов не работает, запуск без ключа затирает эталон. LRQ-01 остаётся Pending.
 
 ### 57-07 decisions (2026-12-31)
 
