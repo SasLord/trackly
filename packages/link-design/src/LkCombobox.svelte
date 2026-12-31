@@ -153,9 +153,10 @@
     const onDown = (e: Event) => {
       if (outside(e) && !btn?.contains(e.target as Node)) hide(false);
     };
-    // Прокрутка страницы и смена размера уводят поле из-под списка; сам список прокручивать можно.
+    // Прокрутка вокруг поля и смена размера уводят поле из-под списка. Чужая прокрутка (сам список,
+    // лента, тосты) его не двигает.
     const onScroll = (e: Event) => {
-      if (outside(e)) hide(true);
+      if (btn && (e.target as Node).contains(btn)) hide(true);
     };
     const onResize = () => hide(true);
     document.addEventListener('mousedown', onDown, true);

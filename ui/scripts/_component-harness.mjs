@@ -194,7 +194,14 @@ class DocumentFragment extends Node {
 class Element extends Node {
   nodeType = 1;
   attrs = new Map();
-  style = {};
+  style = {
+    setProperty(name, value) {
+      this[name] = value;
+    },
+    removeProperty(name) {
+      delete this[name];
+    },
+  };
   constructor(tag) {
     super();
     this.localName = tag.toLowerCase();

@@ -87,14 +87,17 @@
       const t = e.target as Node;
       if (!btn?.contains(t) && !list?.contains(t)) hide();
     };
+    // Прокрутка вокруг поля и смена размера уводят поле из-под списка. Чужая прокрутка его не двигает.
+    const onScroll = (e: Event) => {
+      if (btn && (e.target as Node).contains(btn)) hide();
+    };
     document.addEventListener('mousedown', onDown, true);
-    // Прокрутка и смена размера уводят поле из-под списка.
-    document.addEventListener('scroll', hide, true);
+    document.addEventListener('scroll', onScroll, true);
     window.addEventListener('resize', hide);
     window.addEventListener('blur', hide);
     return () => {
       document.removeEventListener('mousedown', onDown, true);
-      document.removeEventListener('scroll', hide, true);
+      document.removeEventListener('scroll', onScroll, true);
       window.removeEventListener('resize', hide);
       window.removeEventListener('blur', hide);
     };

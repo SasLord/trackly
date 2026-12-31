@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // [check-lk-controls] Гейт элементов форм ДС Link (Фаза 57, план 09; D-01, DSN-10, T-57-09-01).
 //
-// Исполняет НАСТОЯЩИЕ LkCombobox, LkSegment, LkTextarea и LkConfirm в _component-harness.
+// Исполняет НАСТОЯЩИЕ LkCombobox, LkSelect, LkSegment, LkTextarea и LkConfirm в _component-harness.
 //
 //   [LC1] LkCombobox ищет по названию, подсказке и названию группы без регистра и с «ё = е», пустые
 //         группы скрыты, закреплённая строка видна всегда и последней; разметка в названии - текст;
@@ -11,7 +11,8 @@
 //   [LC4] у LkSegment нажата ровно одна кнопка, она следует за value;
 //   [LC5] LkTextarea показывает ошибку и ставит aria-invalid, без ошибки их нет;
 //   [LC6] LkConfirm без cancelLabel показывает «Отмена», с ним - переданное слово;
-//   [LC7] в этих файлах нет {@html}.
+//   [LC7] в этих файлах нет {@html};
+//   [LC8] открытый список LkCombobox и LkSelect закрывает прокрутка вокруг поля, а чужая - нет.
 // Ограничение: раскладка, прокрутка и фокус браузера здесь не исполняются.
 //
 // Usage: node scripts/check-lk-controls.mjs [--selftest]
@@ -23,8 +24,14 @@ import { gateMain, PKGS } from './_rune-harness.mjs';
 
 const DIR = '../../packages/link-design/src/';
 const file = (name) => path.join(PKGS, 'link-design/src', name);
-const NAMES = ['LkCombobox.svelte', 'LkSegment.svelte', 'LkTextarea.svelte', 'LkConfirm.svelte'];
-const [COMBO, SEGMENT, TEXTAREA, CONFIRM] = NAMES.map(file);
+const NAMES = [
+  'LkCombobox.svelte',
+  'LkSelect.svelte',
+  'LkSegment.svelte',
+  'LkTextarea.svelte',
+  'LkConfirm.svelte',
+];
+const [COMBO, SELECT, SEGMENT, TEXTAREA, CONFIRM] = NAMES.map(file);
 const MARKUP = '<img src=x onerror=1>';
 
 const GROUPS = [
@@ -221,6 +228,41 @@ async function runCases(overrides) {
   await press('ArrowDown');
   eq('LC3', 'отключённое не открывается', rows().length, 0);
 
+  // --- Прокрутка под открытым списком ---
+  const select = async () => {
+    await ui.closeAll();
+    await ui.open(SELECT, {
+      value: 'a',
+      options: [
+        { v: 'a', label: 'Первая' },
+        { v: 'b', label: 'Вторая' },
+      ],
+      label: 'Поле',
+      onchange() {},
+    });
+  };
+  const other = document.createElement('div');
+  document.body.append(other);
+  document.contains = (n) => document.body.contains(n);
+  for (const [name, show, opener] of [
+    ['LkCombobox', () => combo(), field],
+    ['LkSelect', select, () => by('role', 'combobox')[0]],
+  ]) {
+    for (const [what, target, open] of [
+      ['лента рядом', () => other, true],
+      ['сам список', () => by('role', 'listbox')[0], true],
+      ['страница', () => document, false],
+      ['окно вокруг поля', () => opener().parentNode, false],
+    ]) {
+      await show();
+      await fire(opener(), 'click');
+      if (rows().length === 0) bad.push(`[LC8] ${name}: список не открылся`);
+      await fire(target(), 'scroll');
+      eq('LC8', `${name}: ${what}`, rows().length > 0, open);
+    }
+  }
+  other.remove();
+
   // --- LkSegment ---
   const picked = [];
   const pressed = () => by('aria-pressed', 'true').map(text);
@@ -362,6 +404,22 @@ await gateMain({
     ),
     combo('то же значение сообщается снова', 'if (o.value !== value) onchange', 'onchange', 'LC3'),
     combo('название выводится разметкой', '{o.label}</span>', '{@html o.label}</span>', 'LC7'),
+    ...['LkCombobox', 'LkSelect'].flatMap((name) => [
+      {
+        name: `${name}: закрывает любая прокрутка`,
+        file: `${DIR}${name}.svelte`,
+        from: 'if (btn && (e.target as Node).contains(btn)) hide(',
+        to: 'hide(',
+        expect: 'LC8',
+      },
+      {
+        name: `${name}: прокрутка не закрывает`,
+        file: `${DIR}${name}.svelte`,
+        from: 'if (btn && (e.target as Node).contains(btn)) hide(',
+        to: 'if (false) hide(',
+        expect: 'LC8',
+      },
+    ]),
     {
       name: 'нажаты все кнопки',
       file: DIR + 'LkSegment.svelte',
