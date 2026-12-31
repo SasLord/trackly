@@ -4,12 +4,12 @@ milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
 last_updated: "2026-12-31T00:00:00.000Z"
-last_activity: 2026-12-31 -- выполнен план 57-18 (18 из 36)
+last_activity: 2026-12-31 -- выполнен план 57-19 (19 из 36)
 progress:
   total_phases: 15
   completed_phases: 8
   total_plans: 165
-  completed_plans: 147
+  completed_plans: 148
   percent: 53
 ---
 
@@ -25,10 +25,15 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 57 (вкладка «Заявки» в Link) — EXECUTING
-Plan: 18 of 36
+Plan: 19 of 36
 Status: Executing
-Last activity: 2026-12-31 -- выполнен план 57-18 (вкладка «Заявки» в шапке Link); фаза 56 закрыта 2026-12-30
+Last activity: 2026-12-31 -- выполнен план 57-19 (список заявок в Link); фаза 56 закрыта 2026-12-30
 Progress: [█████░░░░░] 53% (веха v1.6: 8 из 15 фаз)
+
+### 57-19 decisions (2026-12-31)
+
+- Готовы 19 планов из 36 (01-19). Список заявок - `link-ui/src/components/requests/RequestsSidebar.svelte` и `RequestRow.svelte`; место видимых строк держит сама панель, а не браузер.
+- Кнопки создания появятся, когда план 23 передаст панели `oncreate`; поиск ставит план 25. Мутанты `check-link-requests` исполняют только свой случай. LRQ-01 и LRQ-05 остаются Pending.
 
 ### 57-18 decisions (2026-12-31)
 
