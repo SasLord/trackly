@@ -4,12 +4,12 @@ milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
 last_updated: "2026-12-31T00:00:00.000Z"
-last_activity: 2026-12-31 -- выполнен план 57-34 (34 из 36)
+last_activity: 2026-12-31 -- выполнен план 57-35 (35 из 36)
 progress:
   total_phases: 15
   completed_phases: 8
   total_plans: 165
-  completed_plans: 163
+  completed_plans: 164
   percent: 53
 ---
 
@@ -25,10 +25,15 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 57 (вкладка «Заявки» в Link) — EXECUTING
-Plan: 34 of 36
+Plan: 35 of 36
 Status: Executing
-Last activity: 2026-12-31 -- выполнен план 57-34 (проверка на стенде и документы); фаза 56 закрыта 2026-12-30
+Last activity: 2026-12-31 -- выполнен план 57-35 (полный прогон и карта проверок); фаза 56 закрыта 2026-12-30
 Progress: [█████░░░░░] 53% (веха v1.6: 8 из 15 фаз)
+
+### 57-35 decisions (2026-12-31)
+
+- Готовы 35 планов из 36 (01-35). Полный прогон на `3f7b76b2` зелёный: 5197 тестов, `ui lint` 318 шагов под Node 24 и 20, код не менялся; все 38 изменённых гейтов краснеют на порче.
+- Остался 57-36: сборки Windows и живая проверка. Список без повторов - в `57-35-SUMMARY.md`, части его пунктов в чеклисте 57-36 нет. LRQ-* и RCH-07 остаются Pending.
 
 ### 57-34 decisions (2026-12-31)
 
