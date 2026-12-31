@@ -89,8 +89,11 @@ mod my_new_test;
 ```bash
 pnpm --dir ui build
 TRACKLY_AD_MOCK=1 TRACKLY_SNMP_MOCK=1 STAND_PORT=18455 \
-  cargo test -p trackly-app --test stand_chat_access -- --ignored --nocapture
+  cargo test -p trackly-app --test stand_chat_access -- --ignored --nocapture \
+  stand_serves_chat_access
 ```
+
+Имя теста в конце обязательно: в том же файле лежат ещё две ручные проверки, см. ниже.
 
 Адрес, логины, пароли и имя файла-флага печатаются после старта. Чтобы остановить стенд, удалите
 файл-флаг; через `STAND_MAX_SECS` (по умолчанию час) он остановится сам.
@@ -100,7 +103,22 @@ TRACKLY_AD_MOCK=1 TRACKLY_SNMP_MOCK=1 STAND_PORT=18455 \
 | `STAND_PORT`              | порт, по умолчанию 18455                                         |
 | `STAND_HOLD_FILE`         | путь файла-флага                                                 |
 | `STAND_MAX_SECS`          | предел работы в секундах, по умолчанию 3600                      |
+| `STAND_REQUESTS=N`        | ещё N вымышленных заявок трёх типов и всех статусов, с сообщениями и событиями |
 | `STAND_BREAK_MIGRATION=1` | перенос срывается: вкладка «Чат» показывает «Переписка ещё не перенесена» |
 
 Сертификат самоподписанный. Cookie входа помечена `Secure`, поэтому по `http` войти нельзя. Стенд
 проверяет путь браузера; десктоп Windows и Link проверяются только на настоящих сборках.
+
+Проверки без сервера, завершаются сами:
+
+```bash
+# Время ленты, поиска и счётчиков заявок на 20 000 заявок. Порог медианы 300 мс.
+TRACKLY_AD_MOCK=1 TRACKLY_SNMP_MOCK=1 cargo test --release -p trackly-app \
+  --test stand_chat_access -- --ignored --nocapture feed_and_search_speed
+# V081 на копии базы версии 80: меняются только настройки уведомлений.
+TRACKLY_AD_MOCK=1 TRACKLY_SNMP_MOCK=1 cargo test -p trackly-app \
+  --test stand_chat_access -- --ignored --nocapture v081_on_copy_of_v80
+```
+
+Замер идёт только с `--release`: её получает пользователь, а код рабочего пространства в тестовой
+сборке не оптимизирован. Красный замер - повод разобрать план запроса, а не поднять порог.

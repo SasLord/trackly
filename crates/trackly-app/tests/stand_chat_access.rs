@@ -16,10 +16,15 @@
 //!
 //! Запуск (не входит в обычный прогон, `#[ignore]`), подробно - `docs/TESTING.md`:
 //! `pnpm --dir ui build && TRACKLY_AD_MOCK=1 TRACKLY_SNMP_MOCK=1 \
-//!  cargo test -p trackly-app --test stand_chat_access -- --ignored --nocapture`
+//!  cargo test -p trackly-app --test stand_chat_access -- --ignored --nocapture \
+//!  stand_serves_chat_access`
 //! Переменные: STAND_PORT (18455), STAND_HOLD_FILE (флаг; удалить файл = остановка),
 //! STAND_MAX_SECS (3600), STAND_BREAK_MIGRATION=1 (перенос срывается, вкладка «Чат»
-//! отвечает «не перенесена»).
+//! отвечает «не перенесена»), STAND_REQUESTS=N (ещё N вымышленных заявок).
+//!
+//! Без сервера, завершаются сами (фаза 57, план 34): `feed_and_search_speed` - время ленты,
+//! поиска и счётчиков на 20 000 заявок (только `--release`); `v081_on_copy_of_v80` -
+//! миграция V081 на копии базы версии 80.
 
 use std::io::Write;
 use std::net::SocketAddr;
@@ -37,7 +42,11 @@ use trackly_app::server::rusqlite_session_store::RusqliteSessionStore;
 use trackly_app::server::{presence_ticker, start_server_on_addr, tls};
 use trackly_app::services::attachment_store::AttachmentStore;
 use trackly_app::services::auth::hash_password;
-use trackly_core::auth::Role;
+use trackly_app::tauri_cmds::request_chat::{
+    build_request_chat_search, build_request_chat_unread, build_requests_feed,
+    build_requests_search,
+};
+use trackly_core::auth::{Identity, Role};
 use trackly_core::primitives::secret::Secret;
 use trackly_infra::db::{migrations, pragmas::apply_writer_pragmas};
 use trackly_infra::error_conversions::map_rusqlite;
@@ -718,8 +727,158 @@ fn seed_other_requests(o: &Old) {
     o.event(REQ_REPAIR_CANCELLED, "custom:repair_cancel", m, None, DAY);
 }
 
-/// База версии 79 там, где её ищет программа.
-fn old_base(paths: &trackly_infra::Paths, spoil: bool) {
+/// Первый номер заявок большой базы.
+const MANY_FROM: i64 = 1001;
+/// Из скольких заявок одна - `ad_register`.
+const MANY_AD_EVERY: i64 = 200;
+const MANY_STAFF: i64 = 300;
+const MANY_DEVICES: i64 = 500;
+
+/// Большая база: `count` вымышленных заявок за два года, трёх типов и всех статусов, с
+/// сообщениями, событиями и файлами в журнале. Каждая десятая - автора `uat_author`.
+/// Менеджер прочитал девять из десяти, Администратор не открывал ни одной.
+fn seed_many(o: &Old, count: i64) {
+    const SURNAMES: [&str; 10] = [
+        "Кузнецов",
+        "Соколов",
+        "Попов",
+        "Лебедев",
+        "Козлов",
+        "Новиков",
+        "Морозов",
+        "Павлов",
+        "Семёнов",
+        "Голубев",
+    ];
+    const DEVICES: [&str; 4] = ["Принтер", "Ноутбук", "Монитор", "Моноблок"];
+    const TEXTS: [&str; 8] = [
+        "Не печатает, мигает индикатор",
+        "Экран не включается после перезагрузки",
+        "Нужна программа для просмотра чертежей",
+        "Бледная печать, полосы по краю листа",
+        "Не открывается общая папка отдела",
+        "Гудит вентилятор и пахнет горелым",
+        "Не сканирует на почту",
+        "Клавиатура залита, часть клавиш не работает",
+    ];
+    const REPLIES: [&str; 6] = [
+        "Добрый день, посмотрим сегодня.",
+        "Спасибо, жду.",
+        "Проверьте, пожалуйста, кабель питания.",
+        "Проверил, не помогло.",
+        "Заберу завтра утром, подготовьте устройство.",
+        "Готово, проверьте работу.",
+    ];
+    const STEP: i64 = 700 * DAY;
+
+    o.c.execute_batch("BEGIN").expect("begin");
+    for n in 0..MANY_STAFF {
+        exec(
+            o.c,
+            "INSERT INTO users (id, login, full_name, role, created_at_utc, updated_at_utc) \
+             VALUES (?1, 'uat_many_' || ?1, ?2, 'employee', ?3, ?3)",
+            params![
+                1000 + n,
+                format!(
+                    "{} {}.{}.",
+                    SURNAMES[(n % 10) as usize],
+                    ["А", "Б", "В", "Г", "Д"][(n / 10 % 5) as usize],
+                    ["Е", "Ж", "И", "К", "Л", "М"][(n / 50) as usize]
+                ),
+                o.now - STEP
+            ],
+        );
+    }
+    for n in 0..MANY_DEVICES {
+        exec(
+            o.c,
+            "INSERT INTO devices (id, type_id, name, inventory_number, status_id, place_id, \
+                                  created_at_utc, updated_at_utc) \
+             VALUES (?1, 1, ?2, 'ИНВ-' || ?1, 2, ?3, ?4, ?4)",
+            params![
+                2000 + n,
+                format!("{} учебный {n}", DEVICES[(n % 4) as usize]),
+                PLACE_ROOM,
+                o.now - STEP
+            ],
+        );
+    }
+    for n in 0..count {
+        let id = MANY_FROM + n;
+        let ago = STEP - n * (STEP - DAY) / count;
+        let author = if n % 10 == 0 {
+            AUTHOR.0
+        } else {
+            1000 + n * 7 % MANY_STAFF
+        };
+        let kind = if n % MANY_AD_EVERY == MANY_AD_EVERY - 1 {
+            "ad_register"
+        } else {
+            ["free_form", "cartridge_replace", "repair"][(n % 3) as usize]
+        };
+        // Шаг 7 не делится ни на 3, ни на 5, ни на 6: статус не привязан к типу и автору.
+        let status = match (kind, n * 7 / 3 % 6) {
+            ("repair", 0) => "in_repair",
+            (_, 0 | 1) => "open",
+            (_, 2) => "in_progress",
+            (_, 3) => "completed",
+            (_, 4) => "rejected",
+            _ => "cancelled",
+        };
+        let closed = matches!(status, "completed" | "rejected" | "cancelled");
+        let text = format!("{} ({n}).", TEXTS[(n % 8) as usize]);
+        let notes = closed.then_some("Проверено, замечаний нет.");
+        o.request(id, kind, status, author, &text, notes, ago, true);
+        if kind == "ad_register" {
+            exec(
+                o.c,
+                "UPDATE requests SET ad_subtype = 'register' WHERE id = ?1",
+                [id],
+            );
+            continue;
+        }
+        // Открытый ремонт у устройства может быть только один.
+        if kind == "cartridge_replace" || kind == "repair" && (closed || n < MANY_DEVICES) {
+            exec(
+                o.c,
+                "UPDATE requests SET printer_device_id = ?2 WHERE id = ?1",
+                [id, 2000 + n % MANY_DEVICES],
+            );
+        }
+        if status != "open" {
+            o.event(id, "custom:accept", MANAGER.0, None, ago - 600);
+        }
+        if n % 5 == 0 {
+            // Запись о файле самой заявки: лента берёт её как последнее событие.
+            let file = json!({"attachment_id": 9_000_000 + n, "name": "foto.png"});
+            o.event(id, "custom:attachment_added", author, Some(file), ago - 900);
+        }
+        let mut last = 0;
+        for k in 0..n % 8 {
+            let who = if k % 2 == 0 { MANAGER.0 } else { author };
+            let reply = REPLIES[((n + k) % 6) as usize];
+            last = o.msg(id, Some(who), reply, ago - 1200 - k * 300, None);
+        }
+        if closed {
+            let action = match status {
+                "completed" => "custom:complete",
+                "rejected" => "custom:reject",
+                _ => "custom:cancel",
+            };
+            o.event(id, action, MANAGER.0, None, ago - 6 * HOUR);
+        }
+        if n % 10 != 3 {
+            o.read(MANAGER.0, id, last);
+        }
+        if n % 4 != 0 {
+            o.read(author, id, last);
+        }
+    }
+    o.c.execute_batch("COMMIT").expect("commit");
+}
+
+/// База версии 79 там, где её ищет программа; `many` - сколько заявок добавить к сценариям.
+fn old_base(paths: &trackly_infra::Paths, spoil: bool, many: i64) {
     let mut c = Connection::open(paths.db_path()).expect("open");
     apply_writer_pragmas(&c).expect("pragmas");
     migrations::run_up_to(&mut c, 79).expect("migrate to 79");
@@ -733,6 +892,9 @@ fn old_base(paths: &trackly_infra::Paths, spoil: bool) {
     seed_people_and_places(&o);
     seed_long(&o);
     seed_other_requests(&o);
+    if many > 0 {
+        seed_many(&o, many);
+    }
     if spoil {
         // Новая модель такого длинного сообщения не принимает: перенос откатится целиком.
         o.msg(REQ_DONE, Some(AUTHOR.0), &"Ъ".repeat(20_001), 60, None);
@@ -834,7 +996,11 @@ async fn stand_serves_chat_access() {
         guard
     });
     let broken = std::env::var("STAND_BREAK_MIGRATION").is_ok_and(|v| v == "1");
-    old_base(&paths, broken);
+    let many = std::env::var("STAND_REQUESTS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    old_base(&paths, broken, many);
     let ctx = AppCtx::build(paths, config, log_guard)
         .await
         .expect("AppCtx::build");
@@ -907,4 +1073,283 @@ async fn stand_serves_chat_access() {
     ctx.shutdown.cancel();
     let _ = tokio::time::timeout(Duration::from_secs(10), server).await;
     println!("STAND STOPPED");
+}
+
+// ------------------------------------------------------------- замер без сервера
+
+const SPEED_REQUESTS: i64 = 20_000;
+const SPEED_RUNS: usize = 5;
+/// Порог медианы. Не поднимать: красный замер - повод разобрать план запроса.
+const SPEED_LIMIT_MS: f64 = 300.0;
+
+fn who(p: &Person) -> Identity {
+    Identity {
+        user_id: Some(p.0),
+        role: p.4.clone(),
+    }
+}
+
+/// Медиана и худшее время `SPEED_RUNS` вызовов в миллисекундах.
+async fn timed<F, Fut>(run: F) -> (f64, f64)
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    let mut ms = Vec::with_capacity(SPEED_RUNS);
+    for _ in 0..SPEED_RUNS {
+        let at = Instant::now();
+        run().await;
+        ms.push(at.elapsed().as_secs_f64() * 1000.0);
+    }
+    ms.sort_by(f64::total_cmp);
+    (ms[SPEED_RUNS / 2], ms[SPEED_RUNS - 1])
+}
+
+/// Лента, оба поиска и счётчики на 20 000 заявок тем же кодом, что вызывают HTTP и Tauri.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "замер: запускать вручную с --release"]
+async fn feed_and_search_speed() {
+    if cfg!(debug_assertions) {
+        panic!("замер имеет смысл только в сборке --release");
+    }
+    let dir = tempfile::TempDir::new().expect("tempdir");
+    let paths = trackly_infra::Paths::resolve_for_exe_dir(dir.path().to_path_buf()).expect("paths");
+    let (_nb, log_guard) = tracing_appender::non_blocking(std::io::sink());
+    let at = Instant::now();
+    old_base(&paths, false, SPEED_REQUESTS);
+    println!("засев: {:.1} с", at.elapsed().as_secs_f64());
+    let at = Instant::now();
+    let ctx = AppCtx::build(paths, trackly_infra::AppConfig::default(), log_guard)
+        .await
+        .expect("AppCtx::build");
+    println!(
+        "запуск с переносом переписки: {:.1} с",
+        at.elapsed().as_secs_f64()
+    );
+
+    let mut table: Vec<(String, usize, f64, f64)> = Vec::new();
+    for p in [&ADMIN, &MANAGER, &AUTHOR] {
+        let me = who(p);
+        let role = p.4.as_str();
+        for group in ["active", "closed", "all"] {
+            let ask = |cursor| {
+                serde_json::from_value(json!({"group": group, "cursor": cursor})).expect("запрос")
+            };
+            let mut cursor = Value::Null;
+            for page in 1..=10 {
+                let got = build_requests_feed(&ctx, &me, ask(cursor.clone()))
+                    .await
+                    .expect("лента");
+                if page == 1 || page == 10 {
+                    assert_eq!(got.items.len(), 50, "{role} {group}, страница {page}");
+                    let (mid, max) = timed(|| async {
+                        build_requests_feed(&ctx, &me, ask(cursor.clone()))
+                            .await
+                            .expect("лента");
+                    })
+                    .await;
+                    let name = format!("requests_feed, {role}, {group}, страница {page}");
+                    table.push((name, got.items.len(), mid, max));
+                }
+                cursor = serde_json::to_value(got.next_cursor).expect("курсор");
+            }
+        }
+        // Один знак, три знака, номер и слово, которого нет: последнее не может остановиться раньше.
+        for (query, any) in [("о", true), ("мон", true), ("118", true), ("ъъъ", false)] {
+            let ask = || {
+                serde_json::from_value(json!({"query": query, "includeAdRegister": true}))
+                    .expect("запрос")
+            };
+            let got = build_requests_search(&ctx, &me, ask())
+                .await
+                .expect("поиск");
+            assert_eq!(got.items.is_empty(), !any, "{role}, «{query}»");
+            let (mid, max) = timed(|| async {
+                build_requests_search(&ctx, &me, ask())
+                    .await
+                    .expect("поиск");
+            })
+            .await;
+            table.push((
+                format!("requests_search, {role}, «{query}»"),
+                got.items.len(),
+                mid,
+                max,
+            ));
+        }
+        for query in ["ка", "заб", "кабель питания"] {
+            let ask = || serde_json::from_value(json!({"query": query})).expect("запрос");
+            let got = build_request_chat_search(&ctx, &me, ask())
+                .await
+                .expect("поиск по сообщениям");
+            assert!(!got.items.is_empty(), "{role}, «{query}»");
+            let (mid, max) = timed(|| async {
+                build_request_chat_search(&ctx, &me, ask())
+                    .await
+                    .expect("поиск по сообщениям");
+            })
+            .await;
+            table.push((
+                format!("request_chat_search, {role}, «{query}»"),
+                got.items.len(),
+                mid,
+                max,
+            ));
+        }
+        let got = build_request_chat_unread(&ctx, &me)
+            .await
+            .expect("счётчики");
+        let (mid, max) = timed(|| async {
+            build_request_chat_unread(&ctx, &me)
+                .await
+                .expect("счётчики");
+        })
+        .await;
+        table.push((
+            format!("request_chat_unread, {role}"),
+            got.items.len(),
+            mid,
+            max,
+        ));
+    }
+
+    println!("| Вызов | Строк | Медиана, мс | Худшее, мс |");
+    println!("|---|---|---|---|");
+    for (name, rows, mid, max) in &table {
+        println!("| {name} | {rows} | {mid:.1} | {max:.1} |");
+    }
+    ctx.shutdown.cancel();
+    let slow: Vec<_> = table.iter().filter(|r| r.2 > SPEED_LIMIT_MS).collect();
+    assert!(
+        slow.is_empty(),
+        "медиана больше {SPEED_LIMIT_MS} мс: {slow:?}"
+    );
+}
+
+/// Содержимое всех таблиц, кроме `skip`: имя, число строк и отпечаток.
+fn content(c: &Connection, skip: &[&str]) -> Vec<(String, i64, String)> {
+    let mut stmt = c
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+        .expect("таблицы");
+    let names: Vec<String> = stmt
+        .query_map([], |r| r.get(0))
+        .expect("таблицы")
+        .collect::<Result<_, _>>()
+        .expect("таблицы");
+    names
+        .into_iter()
+        .filter(|n| !skip.contains(&n.as_str()))
+        .map(|name| {
+            let mut stmt = c
+                .prepare(&format!("SELECT * FROM \"{name}\""))
+                .expect("select");
+            let columns = stmt.column_count();
+            let mut rows = stmt.query([]).expect("query");
+            let (mut hash, mut count) = (Sha256::new(), 0);
+            while let Some(row) = rows.next().expect("строка") {
+                count += 1;
+                for i in 0..columns {
+                    hash.update(format!("{:?}|", row.get_ref(i).expect("поле")));
+                }
+            }
+            (name, count, format!("{:x?}", hash.finalize()))
+        })
+        .collect()
+}
+
+/// V081 на копии базы версии 80: меняется только `link_user_prefs`, исходник не тронут.
+#[test]
+#[ignore = "проверка миграции: запускать вручную -- --ignored"]
+fn v081_on_copy_of_v80() {
+    let dir = tempfile::TempDir::new().expect("tempdir");
+    let paths = trackly_infra::Paths::resolve_for_exe_dir(dir.path().to_path_buf()).expect("paths");
+    old_base(&paths, false, 3000);
+    let source = paths.db_path().to_path_buf();
+    let mut c = Connection::open(&source).expect("open");
+    apply_writer_pragmas(&c).expect("pragmas");
+    migrations::run_up_to(&mut c, 80).expect("migrate to 80");
+    for (user, reactions) in [(ADMIN.0, 1), (MANAGER.0, 0), (AUTHOR.0, 1), (EMPLOYEE.0, 0)] {
+        exec(
+            &c,
+            "INSERT INTO link_user_prefs (user_id, direction, notif_reactions, updated_at_utc) \
+             VALUES (?1, 'V', ?2, 1700000000)",
+            [user, reactions],
+        );
+    }
+    c.pragma_update(None, "journal_mode", "DELETE")
+        .expect("wal");
+    c.close().expect("закрытие");
+
+    let before = std::fs::read(&source).expect("исходник");
+    let copy = dir.path().join("copy.db");
+    std::fs::write(&copy, &before).expect("копия");
+    let mut c = Connection::open(&copy).expect("open");
+    apply_writer_pragmas(&c).expect("pragmas");
+    // Журнал миграций и сама таблица настроек меняются по назначению; базовый список
+    // нарушений FK пишет в app_settings любой подъём.
+    let skip = ["refinery_schema_history", "link_user_prefs", "app_settings"];
+    let old = content(&c, &skip);
+    let version = |c: &Connection| -> i64 {
+        c.query_row("PRAGMA user_version", [], |r| r.get(0))
+            .expect("user_version")
+    };
+    assert_eq!(version(&c), 80);
+    let at = Instant::now();
+    migrations::run_up_to(&mut c, 81).expect("V081");
+    println!(
+        "V081 на копии: {:.0} мс",
+        at.elapsed().as_secs_f64() * 1000.0
+    );
+    assert_eq!(version(&c), 81);
+    assert_eq!(content(&c, &skip), old, "V081 тронула чужие таблицы");
+
+    let mut stmt = c
+        .prepare(
+            "SELECT user_id, direction, notif_reactions, notif_chat_reactions, \
+                    notif_req_reactions, notif_chat_messages + notif_chat_mentions + \
+                    notif_req_messages + notif_req_mentions + notif_req_new + \
+                    notif_req_status + notif_req_other, updated_at_utc \
+               FROM link_user_prefs ORDER BY user_id",
+        )
+        .expect("prefs");
+    let prefs: Vec<(i64, String, i64, i64, i64, i64, i64)> = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+            ))
+        })
+        .expect("prefs")
+        .collect::<Result<_, _>>()
+        .expect("prefs");
+    drop(stmt);
+    let want = |user, on| (user, "V".to_string(), on, on, on, 7, 1_700_000_000);
+    assert_eq!(
+        prefs,
+        [
+            want(ADMIN.0, 1),
+            want(MANAGER.0, 0),
+            want(EMPLOYEE.0, 0),
+            want(AUTHOR.0, 1)
+        ]
+    );
+    let check: String = c
+        .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+        .expect("integrity_check");
+    assert_eq!(check, "ok");
+    c.close().expect("закрытие");
+    assert!(
+        std::fs::read(&source).expect("исходник") == before,
+        "исходная база изменилась"
+    );
+    println!(
+        "таблиц без изменений: {}, строк в них: {}",
+        old.len(),
+        old.iter().map(|t| t.1).sum::<i64>()
+    );
 }
