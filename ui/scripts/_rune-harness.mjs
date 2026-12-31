@@ -11,12 +11,17 @@
 // Мутации: `overrides` = { абсолютный путь: [[from, to], ...] } применяется к исходнику ДО
 // трансляции (якорь обязан встречаться ровно один раз — иначе стенд падает).
 //
+// Трансляция одного и того же исходника в процессах одного запуска берётся из временного каталога
+// (`cached`): ключ - путь и текст ПОСЛЕ порчи, поэтому испорченный файл всегда транслируется заново.
+//
 // Ограничение: это логика сторов без DOM и без WKWebView/WebView2 — рендер, раскладка и
 // нативные уведомления проверяются вручную (memory: synthetic harness ≠ verification).
 
 import { Buffer } from 'node:buffer';
 import { register } from 'node:module';
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -24,20 +29,38 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const UI = path.resolve(__dirname, '..');
 export const SRC = path.join(UI, 'src');
 export const PKGS = path.resolve(UI, '..', 'packages');
+/** Каталог готовых трансляций; его создаёт и убирает gateMain. */
+export const CACHE_DIR = process.env.RUNE_HARNESS_CACHE ?? null;
+
+/** Общая для хуков обоих стендов: результат make() по содержимому, если родитель дал каталог. */
+export const CACHED = `
+import { createHash } from 'node:crypto';
+function cached(dir, p, src, make) {
+  if (!dir) return make();
+  const file = path.join(dir, createHash('sha256').update(p + '\\0' + src).digest('hex'));
+  try {
+    return fs.readFileSync(file, 'utf8');
+  } catch {
+    const js = make();
+    // Соседний процесс не должен прочитать половину файла.
+    fs.writeFileSync(file + '.' + process.pid, js);
+    fs.renameSync(file + '.' + process.pid, file);
+    return js;
+  }
+}
+`;
 
 const HOOKS = `
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+${CACHED}
 let cfg;
-let ts;
-let compileModule;
+let req;
 export async function initialize(data) {
   cfg = data;
-  const req = createRequire(pathToFileURL(path.join(cfg.ui, 'package.json')));
-  ts = req('typescript');
-  ({ compileModule } = req('svelte/compiler'));
+  req = createRequire(pathToFileURL(path.join(cfg.ui, 'package.json')));
 }
 function inRoots(p) {
   if (p.startsWith(cfg.src)) return true;
@@ -80,22 +103,26 @@ export async function load(url, ctx, next) {
     if (n !== 1) throw new Error('[_rune-harness] якорь мутации встречается ' + n + ' раз в ' + p + ': ' + from);
     src = src.replace(from, to);
   }
-  let js = ts.transpileModule(src, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, verbatimModuleSyntax: false },
-    fileName: p,
-    reportDiagnostics: false,
-  }).outputText;
-  if (p.endsWith('.svelte.ts')) {
-    js = compileModule(js, { filename: p.replace(/\\.ts$/, '.js'), generate: 'client', dev: false }).js.code;
-  }
-  return { format: 'module', source: js, shortCircuit: true };
+  const source = cached(cfg.cache, p, src, () => {
+    // Компиляторы грузятся долго: только когда готового результата нет.
+    const ts = req('typescript');
+    const js = ts.transpileModule(src, {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, verbatimModuleSyntax: false },
+      fileName: p,
+      reportDiagnostics: false,
+    }).outputText;
+    if (!p.endsWith('.svelte.ts')) return js;
+    const { compileModule } = req('svelte/compiler');
+    return compileModule(js, { filename: p.replace(/\\.ts$/, '.js'), generate: 'client', dev: false }).js.code;
+  });
+  return { format: 'module', source, shortCircuit: true };
 }
 `;
 
 /** Регистрирует хуки. Вызывать до первого динамического import() тестируемых модулей. */
 export function installHarness({ stubs = {}, overrides = {}, roots = [] } = {}) {
   register('data:text/javascript;base64,' + Buffer.from(HOOKS).toString('base64'), {
-    data: { ui: UI, src: SRC, pkgs: PKGS, stubs, overrides, extra: roots },
+    data: { ui: UI, src: SRC, pkgs: PKGS, stubs, overrides, extra: roots, cache: CACHE_DIR },
   });
 }
 
@@ -151,10 +178,17 @@ export async function gateMain({ tag, scriptUrl, mutants, runCases }) {
     await new Promise((done) => process.stdout.write(JSON.stringify(bad) + '\n', done));
     process.exit(0);
   }
+  const cache = fs.mkdtempSync(path.join(os.tmpdir(), 'rune-harness-'));
+  process.on('exit', () => fs.rmSync(cache, { recursive: true, force: true }));
   const run = (idx) =>
     new Promise((resolve) => {
       const c = spawn(process.execPath, [self], {
-        env: { ...process.env, RUNE_HARNESS_CHILD: '1', RUNE_HARNESS_MUTANT: String(idx) },
+        env: {
+          ...process.env,
+          RUNE_HARNESS_CACHE: cache,
+          RUNE_HARNESS_CHILD: '1',
+          RUNE_HARNESS_MUTANT: String(idx),
+        },
         timeout: 60000,
       });
       let out = '';

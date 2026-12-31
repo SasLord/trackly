@@ -8,18 +8,19 @@
 import { Buffer } from 'node:buffer';
 import { register } from 'node:module';
 import { pathToFileURL } from 'node:url';
-import { installHarness, UI } from './_rune-harness.mjs';
+import { CACHE_DIR, CACHED, installHarness, UI } from './_rune-harness.mjs';
 
 const HOOKS = `
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+${CACHED}
 let cfg;
-let compile;
+let req;
 export async function initialize(data) {
   cfg = data;
-  ({ compile } = createRequire(pathToFileURL(path.join(cfg.ui, 'package.json')))('svelte/compiler'));
+  req = createRequire(pathToFileURL(path.join(cfg.ui, 'package.json')));
 }
 export async function resolve(spec, ctx, next) {
   // Без условия browser пакет svelte отдаёт серверную сборку: onMount в ней ничего не делает.
@@ -51,8 +52,11 @@ export async function load(url, ctx, next) {
     }
     src = src.replace(/<style[\\s\\S]*?<\\/style>/g, '');
   } else src = stub(name);
-  const { js } = compile(src, { filename: p, name, generate: 'client', fragments: 'tree', dev: false });
-  return { format: 'module', source: js.code, shortCircuit: true };
+  const source = cached(cfg.cache, p, src, () => {
+    const { compile } = req('svelte/compiler');
+    return compile(src, { filename: p, name, generate: 'client', fragments: 'tree', dev: false }).js.code;
+  });
+  return { format: 'module', source, shortCircuit: true };
 }
 `;
 
@@ -301,7 +305,7 @@ export async function installComponents({ real, stubs = {}, overrides = {}, root
   };
   installHarness({ stubs, overrides, roots });
   register('data:text/javascript;base64,' + Buffer.from(HOOKS).toString('base64'), {
-    data: { ui: UI, real, overrides },
+    data: { ui: UI, real, overrides, cache: CACHE_DIR },
   });
   const { flushSync, mount, unmount } = await import('svelte');
   // Сразу все: чужой якорь мутации или ошибка сборки обязаны уронить гейт, а не один из кейсов.
