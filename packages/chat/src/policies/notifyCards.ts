@@ -29,6 +29,8 @@ export interface NotifyRequest extends RequestRef {
   /** Устройство или принтер: только в строке новой заявки. */
   subject?: string;
   tab: 'info' | 'chat';
+  /** Беседа заявки: ею отмечают прочтение. У событий неизвестна. */
+  conversationId?: number;
   seq?: number;
   auditId?: number;
 }
@@ -111,10 +113,10 @@ function inRequests(n: number): string {
   return `${n} ${plural(n, ['заявке', 'заявках', 'заявках'])}`;
 }
 
-/** «Заявка №118 · Ремонт»; у новой заявки ещё предмет. */
+/** «Заявка №118 · Ремонт»; у новой заявки ещё предмет. Тип бывает неизвестен (старый сервер). */
 function requestLine(it: NotifyItem, r: NotifyRequest): string {
   const subject = it.kind === 'request_new' ? r.subject?.trim() : '';
-  return clip(`Заявка №${r.id} · ${r.type}${subject ? ` · ${subject}` : ''}`);
+  return clip(`Заявка №${r.id}${r.type ? ` · ${r.type}` : ''}${subject ? ` · ${subject}` : ''}`);
 }
 
 /** Имя сделавшего; у заявки неизвестный - «Участник», как автор сообщения в чате. */

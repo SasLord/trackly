@@ -20,7 +20,7 @@ import { notifyPrefsFrom } from '@trackly/chat/policies/notifyPrefs';
 import { playNotifySound } from '@trackly/chat/soundPlayer';
 import { onPrefsSignal } from '@trackly/chat/stores/conversations.svelte';
 import { chatRead } from '@trackly/chat/stores/readTracker.svelte';
-import type { ImConversation, ImMessage } from '@trackly/chat/types';
+import type { ImConversation } from '@trackly/chat/types';
 import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
 import { authStore } from '$lib/stores/auth.svelte';
 import { pushToast, removeToast, toastStore } from '@trackly/kit/stores/toast.svelte';
@@ -34,10 +34,17 @@ import { requestTargetHref } from '@trackly/requests/requestTarget';
 import { openRequestTarget } from '../requestTarget';
 import {
   messageItem,
-  reactionItem,
   requestNotifyText,
   type UnreadReaction,
 } from '@trackly/requests/chat/requestNotifyText';
+import {
+  freshReactions,
+  messageKind,
+  messageReason,
+  reactionCards,
+  syncChat,
+  type ChatDelta,
+} from '@trackly/requests/notify/messages';
 import { startUnreadRealtime } from '@trackly/requests/chat/unreadStore.svelte';
 
 /** Сообщение, о котором говорит тост. */
@@ -58,11 +65,6 @@ interface Shown {
   sticky: boolean;
   /** Сообщения подряд, последнее - на экране. */
   entries: Entry[];
-}
-
-interface Delta {
-  conversation: ImConversation;
-  messages: ImMessage[];
 }
 
 const toastByRequest = new Map<number, Shown>();
@@ -120,19 +122,6 @@ async function loadPrefs(): Promise<void> {
   } catch {
     // Остаются прежние настройки.
   }
-}
-
-/** Изменения беседы после `rev`; null - доступа больше нет. Сбой и чужая форма ответа - ошибка. */
-async function syncChat(conversationId: number, rev: number): Promise<Delta | null> {
-  const res = await apiCall<{ conversations?: Delta[] } | null>('im_sync', {
-    cursors: [{ conversationId, rev }],
-    conversationIds: [conversationId],
-  });
-  if (!Array.isArray(res?.conversations)) throw new Error('im_sync: неверный ответ');
-  const delta = res.conversations.find((c) => c?.conversation?.id === conversationId);
-  if (!delta) return null;
-  if (!Array.isArray(delta.messages)) throw new Error('im_sync: неверный ответ');
-  return delta;
 }
 
 function noteRead(conversationId: number, seq: number): void {
@@ -206,7 +195,7 @@ function redraw(requestId: number, shown: Shown, entries: Entry[]): void {
 }
 
 /** Сверяет показанный тост с ответом сервера: удалённое и прочитанное уходит, правка видна. */
-function reconcile(requestId: number, { conversation, messages }: Delta): void {
+function reconcile(requestId: number, { conversation, messages }: ChatDelta): void {
   noteRead(conversation.id, conversation.lastReadSeq);
   const shown = toastByRequest.get(requestId);
   if (shown?.conversationId !== conversation.id) return;
@@ -235,18 +224,6 @@ function reconcile(requestId: number, { conversation, messages }: Delta): void {
     next.push(now);
   }
   redraw(requestId, shown, next);
-}
-
-/** Повод этого события. После объединения последним идёт старое сообщение: оно не повод. */
-function reasonOf(m: ImMessage, rev: number, actorUserId: number | null): NotifyEvent | null {
-  if (m.isOwn || m.deleted === true || m.purged === true) return null;
-  if (m.seq === rev) {
-    if (m.movedFromRequestId != null || m.authorUserId !== actorUserId) return null;
-    if (decided.has(m.id) || m.seq <= (readTo.get(m.conversationId) ?? 0)) return null;
-    return 'message';
-  }
-  const mentioned = m.attention === 'mention' || m.attention === 'all';
-  return mentioned && m.seq < rev && m.attentionRev === rev ? 'edit_mention' : null;
 }
 
 /** Задачи одной беседы - по очереди; сбой тихий: счётчик непрочитанного покажет новое и так. */
@@ -285,24 +262,20 @@ function onChanged(
     }
     reconcile(requestId, delta);
     for (const m of delta.messages) {
-      const event = reasonOf(m, rev, actorUserId);
+      const event = messageReason(
+        m,
+        { rev, actorUserId },
+        { decided: decided.has(m.id), readTo: readTo.get(conversationId) ?? 0 },
+      );
       if (m.seq === rev) decided.add(m.id);
       if (event === null) continue;
       const attention = m.attention ?? null;
-      const kind =
-        event === 'edit_mention'
-          ? event
-          : attention === 'reply'
-            ? 'reply'
-            : attention === null
-              ? 'message'
-              : 'mention';
       show(requestId, delta.conversation, event, attention, {
         id: m.id,
         seq: m.seq,
         rev: m.rev,
         mentionUnseen: m.mentionUnseen === true,
-        item: messageItem(kind, m),
+        item: messageItem(messageKind(event, attention), m),
       });
     }
   });
@@ -326,7 +299,7 @@ function onReaction(requestId: number, conversationId: number): void {
       dismissChatToast(requestId);
       return;
     }
-    const items = res.items.map((r) => ({ r, item: reactionItem(conversationId, r) }));
+    const items = reactionCards(conversationId, res.items);
     const present = new Set(items.map((x) => x.item.key));
     for (const [key, conv] of [...reactionKeys]) {
       if (conv === conversationId && !present.has(key)) reactionKeys.delete(key);
@@ -334,12 +307,7 @@ function onReaction(requestId: number, conversationId: number): void {
     const shown = toastByRequest.get(requestId);
     const last = shown?.entries.at(-1)?.item;
     if (last?.kind === 'reaction' && !present.has(last.key)) dismissChatToast(requestId);
-    const actor = change?.actor ?? null;
-    const touched = new Set(delta.messages.map((m) => m.id));
-    const fresh = items.filter(
-      ({ r, item }) =>
-        r.reactorUserId === actor && touched.has(r.messageId) && !reactionKeys.has(item.key),
-    );
+    const fresh = freshReactions(items, change?.actor ?? null, delta, reactionKeys);
     for (const { item } of fresh) reactionKeys.set(item.key, conversationId);
     const newest = fresh.at(-1);
     if (!newest) return;

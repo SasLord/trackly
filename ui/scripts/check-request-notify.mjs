@@ -36,6 +36,7 @@ const TAG = '[check-request-notify]';
 const DIR = 'features/requests/chat/';
 const CN = DIR + 'chatNotifications.svelte.ts';
 const TEXT = '../../packages/requests/src/chat/requestNotifyText.ts';
+const RULES = '../../packages/requests/src/notify/messages.ts';
 const PREFS_FROM = '../../packages/chat/src/policies/notifyPrefs.ts';
 const POLICY = '../../packages/chat/src/policies/notifyPolicy.ts';
 
@@ -817,7 +818,13 @@ const MUTANTS = [
     'false ?',
     TEXT,
   ),
-  mutant('ответ подписан как упоминание', 'T1', "? 'reply'", "? 'mention'"),
+  mutant(
+    'ответ подписан как упоминание',
+    'T1',
+    "attention === 'reply') return 'reply'",
+    "attention === 'reply') return 'mention'",
+    RULES,
+  ),
   mutant('счётчик серии не растёт', 'T2', '[...prev.entries, entry]', '[entry]'),
   mutant(
     'закрытый тост продолжает серию',
@@ -831,7 +838,7 @@ const MUTANTS = [
     '  dismissChatToast(requestId);\n  toastByRequest.set(',
     '  toastByRequest.set(',
   ),
-  mutant('своё сообщение уведомляет', 'N1', 'if (m.isOwn || ', 'if ('),
+  mutant('своё сообщение уведомляет', 'N1', 'if (m.isOwn || ', 'if (', RULES),
   mutant('курсор rev вместо rev - 1', 'N1', 'Math.max(0, rev - 1)', 'rev'),
   mutant('заглушение не учтено', 'N2', 'conversation.muted === true', 'false'),
   mutant(
@@ -920,26 +927,27 @@ const MUTANTS = [
   ),
   mutant('потеря доступа держит тост', 'R2', 'else dismissChatToast(requestId);', ''),
   mutant('правка не меняет текст', 'R3', 'm && m.rev >= e.rev', 'false'),
-  mutant('любая правка упомянувшего уведомляет', 'R3', 'm.attentionRev === rev', 'true'),
-  mutant('правка с упоминанием молчит', 'R3', "? 'edit_mention' : null", '? null : null'),
-  mutant(
-    'прочитанное до ответа уведомляет',
-    'R4',
-    ' || m.seq <= (readTo.get(m.conversationId) ?? 0)',
-    '',
-  ),
+  mutant('любая правка упомянувшего уведомляет', 'R3', 'm.attentionRev === rev', 'true', RULES),
+  mutant('правка с упоминанием молчит', 'R3', "? 'edit_mention' : null", '? null : null', RULES),
+  mutant('прочитанное до ответа уведомляет', 'R4', ' || m.seq <= known.readTo', '', RULES),
   mutant('решение не ждёт прочтения', 'R4', '  await checks.get(conversationId);\n', ''),
-  mutant('старые реакции уведомляют', 'R5', 'r.reactorUserId === actor && ', ''),
-  mutant('снятие одной реакции показывает давнюю', 'R5', 'touched.has(r.messageId) && ', ''),
+  mutant('старые реакции уведомляют', 'R5', 'r.reactorUserId === actorUserId && ', '', RULES),
+  mutant('снятие одной реакции показывает давнюю', 'R5', 'touched.has(r.messageId) && ', '', RULES),
   mutant(
     'снятая реакция держит тост',
     'R5',
     '!present.has(last.key)) dismissChatToast(requestId);',
     'false) dismissChatToast(requestId);',
   ),
-  mutant('объединение: показанное снова', 'M1', 'decided.has(m.id) || ', ''),
-  mutant('объединение: перенесённое уведомляет', 'M1', 'm.movedFromRequestId != null || ', ''),
-  mutant('объединение: автор не сверен', 'M1', 'm.authorUserId !== actorUserId', 'false'),
+  mutant('объединение: показанное снова', 'M1', 'known.decided || ', '', RULES),
+  mutant(
+    'объединение: перенесённое уведомляет',
+    'M1',
+    'm.movedFromRequestId != null || ',
+    '',
+    RULES,
+  ),
+  mutant('объединение: автор не сверен', 'M1', 'm.authorUserId !== actorUserId', 'false', RULES),
   mutant(
     'источник держит тост',
     'M1',

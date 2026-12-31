@@ -356,18 +356,91 @@ function raise(a: RaiseArgs): void {
     catchEvents.push({ convId: a.convId, muted: false, kind: item.kind, seq: a.seq, id: a.id });
     return;
   }
+  present(item, d, {
+    convId: a.convId,
+    seq: a.seq,
+    readBase: readSeqOf(a.convId),
+    ids: new Set([a.id]),
+    reaction: a.reaction,
+  });
+}
+
+function present(item: NotifyItem, d: NotifyDecision, card: CardMeta): void {
   if (!d.show) return;
-  if (d.channel !== 'system') {
-    meta.set(item.key, {
-      convId: a.convId,
-      seq: a.seq,
-      readBase: readSeqOf(a.convId),
-      ids: new Set([a.id]),
-      reaction: a.reaction,
-    });
-  }
+  if (d.channel !== 'system') meta.set(item.key, card);
   route(item, d.channel);
   wantSound(d.sound);
+}
+
+export interface RaiseInput {
+  event: NotifyEvent;
+  attention: NotifyAttention;
+  muted: boolean;
+  /** Место, о котором говорит карточка, на экране; активно ли окно, уведомитель знает сам. */
+  open: boolean;
+  /** Сообщение карточки и курсор прочтения при показе: снимает карточку только его рост. */
+  message?: { id: number; readBase: number };
+}
+
+/**
+ * Повод заявки (Фаза 57, D-17): решает та же политика, стопка общая с чатом. Беседы заявки в списке
+ * нет, поэтому карточка несёт `request`, а `convId` у неё 0: снятие по беседам её не касается.
+ * Сводку после обрыва по заявкам собирает не догонка чата, поэтому `catchingUp` здесь всегда false.
+ */
+export function raiseItem(item: NotifyItem, input: RaiseInput): void {
+  if (!deps || !item.request) return;
+  const d = decideNotify({
+    scope: 'request',
+    event: input.event,
+    attention: input.attention,
+    isOwn: false,
+    convMuted: input.muted,
+    convOpenAndFocused: input.open && deps.windowFocused(),
+    windowFocused: deps.windowFocused(),
+    catchingUp: false,
+    prefs: deps.getPrefs(),
+  });
+  present(
+    {
+      ...item,
+      kind: d.demoted ? 'message' : item.kind,
+      convId: 0,
+      text: clip(item.text),
+      createdAt: deps.now(),
+    },
+    d,
+    {
+      convId: 0,
+      seq: item.request.seq ?? 0,
+      readBase: input.message?.readBase ?? 0,
+      ids: new Set(input.message ? [input.message.id] : []),
+      reaction: item.kind === 'reaction',
+    },
+  );
+}
+
+/**
+ * Снимает карточки заявки: все либо прочитанные до `seq` (сообщения) и до `auditId` (события).
+ * Реакции прочтением не снимаются.
+ */
+export function removeNotifyForRequest(
+  requestId: number,
+  read?: { seq?: number; auditId?: number },
+): void {
+  const isRead = (i: NotifyItem): boolean => {
+    if (!read) return true;
+    if (i.kind === 'reaction') return false;
+    if (i.request?.auditId !== undefined) return i.request.auditId <= (read.auditId ?? 0);
+    const m = meta.get(i.key);
+    const upTo = read.seq ?? 0;
+    return !!m && m.seq > 0 && m.seq <= upTo && upTo > m.readBase;
+  };
+  const gone = new Set(
+    notifyState.items.filter((i) => i.request?.id === requestId && isRead(i)).map((i) => i.key),
+  );
+  if (gone.size === 0) return;
+  for (const k of gone) meta.delete(k);
+  setItems(notifyState.items.filter((i) => !gone.has(i.key)));
 }
 
 /**
@@ -404,7 +477,8 @@ function findCardByMessage(id: number): string | null {
   return null;
 }
 
-function removeMessageCard(id: number): void {
+/** Сообщение удалено или уже не повод; id сообщений у бесед и заявок общие. */
+export function removeMessageCard(id: number): void {
   // Удалённое сообщение выпадает и из сводки догонки (D-13).
   if (recountSummaries((e) => e.id === id)) publish();
   const key = findCardByMessage(id);
@@ -421,7 +495,7 @@ function removeMessageCard(id: number): void {
   );
 }
 
-function updateCardText(id: number, text: string): void {
+export function updateCardText(id: number, text: string): void {
   const key = findCardByMessage(id);
   if (!key) return;
   setItems(notifyState.items.map((i) => (i.key === key ? { ...i, text: clip(text) } : i)));
@@ -561,7 +635,8 @@ async function syncOne(id: number): Promise<void> {
 }
 
 function onFrame(frame: ImFrame): void {
-  // О заявках уведомляет раздел «Заявки»: здесь реакция дала бы вторую карточку.
+  // О заявках уведомляет свой источник (Link: @trackly/requests/notify/source, Trackly:
+  // chatNotifications): здесь реакция дала бы вторую карточку.
   if (frame.origin === 'request') return;
   if (!baseLoaded) return;
   if (frame.type === 'im_changed') {
