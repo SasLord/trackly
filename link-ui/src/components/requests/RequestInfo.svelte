@@ -9,10 +9,13 @@
   import { isActiveStatus, requestStatusLabel, requestStatusTone } from '@trackly/requests/labels';
   import type { RepairVisitDto, RequestDto } from '@trackly/requests/types';
   import { requestCard } from '../../lib/requestCard.svelte';
+  import LkAttachments from './LkAttachments.svelte';
   import RequestHistory from './RequestHistory.svelte';
 
   // «Информация» (Фаза 57, D-23, D-24, UI-SPEC §3.3, §3.4). Все значения - текстовые узлы.
   let { request }: { request: RequestDto } = $props();
+
+  let files = $state<LkAttachments>();
 
   const type = $derived(request.requestType);
   const repair = $derived(requestCard.repair);
@@ -105,17 +108,24 @@
               {@render field('Неисправность', visit.faultDescription)}
               {@render field('Выполнено', visit.worksDone)}
               {@render field('Стоимость', visit.costDisplay)}
-              {@render field(
-                'Скан результатов',
-                visit.scanCount > 0 ? `есть (${visit.scanCount})` : 'нет',
-              )}
+              <div>
+                <dt>Скан результатов</dt>
+                <dd>
+                  {#if visit.scanCount > 0}
+                    <button type="button" onclick={() => files?.reveal()}>
+                      есть ({visit.scanCount})
+                    </button>
+                  {:else}нет{/if}
+                </dd>
+              </div>
             </dl>
           </article>
         {/each}
       </section>
     {/if}
 
-    <RequestHistory />
+    <LkAttachments requestId={request.id} bind:this={files} />
+    <RequestHistory onfile={(id) => files?.open(id)} />
   </div>
 </div>
 
@@ -204,6 +214,25 @@
   .where {
     flex: none;
     font-size: var(--lk-fs-caption);
+  }
+
+  button {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--lk-accent-text);
+    font: inherit;
+    cursor: pointer;
+
+    &:hover {
+      text-decoration: underline;
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--lk-focus);
+      outline-offset: 1px;
+      border-radius: var(--lk-radius-sm);
+    }
   }
 
   .route {

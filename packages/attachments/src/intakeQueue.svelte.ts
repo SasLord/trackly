@@ -252,20 +252,20 @@ export function createIntakeQueue(owner: IntakeOwner) {
       while (queue.length > 0 && !destroyed) {
         const entry = queue.shift()!;
         const res = await uploadAttachment(entry.parentKind, entry.parentId, entry.file);
-        if (entry.view !== view) continue;
+        if (destroyed || entry.view !== view) continue;
         pending = pending.filter((p) => p.id !== -entry.key);
         if (res.rejectCode !== null || res.attachment === null) {
           // Отказ по размеру пришёл от сервера: лимит в списке устарел, его
           // нужно перечитать до того, как он попадёт в текст отказа (G3).
-          if (res.rejectCode === 'too_large' && !destroyed) await load(true);
-          if (entry.view !== view) continue;
+          if (res.rejectCode === 'too_large') await load(true);
+          if (destroyed || entry.view !== view) continue;
           errors = [
             ...errors,
             rejectLine(entry.file.name, res.rejectCode ?? 'network', entry.file.size, maxBytes),
           ];
         } else {
           batchDone += 1;
-          if (!destroyed) await load(true);
+          await load(true);
         }
       }
     } finally {

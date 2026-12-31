@@ -69,5 +69,7 @@
     margin: 0;
     color: var(--lk-text);
     line-height: 1.5;
+    /* Имя файла без пробелов не выходит за окно. */
+    overflow-wrap: anywhere;
   }
 </style>
