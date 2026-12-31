@@ -132,7 +132,7 @@ export const pkgUrl = (pkg, rel, query = '') =>
 
 export const srcUrl = (rel, query = '') => pathToFileURL(path.join(SRC, rel)).href + query;
 
-/** Сколько мутантов проверяется одновременно. */
+/** Сколько мутантов проверяется одновременно, если гейт не просит иначе (`workers`). */
 const MUTANT_WORKERS = 4;
 
 /** Ждать условие с крайним сроком (без фиксированных пауз). */
@@ -157,7 +157,7 @@ export async function until(cond, ms = 2000) {
  *   edits применяются по порядку — так строится перестановка (вырезать + вставить ниже).
  * runCases(overrides) → Promise<string[]> нарушений «[КОД] текст».
  */
-export async function gateMain({ tag, scriptUrl, mutants, runCases }) {
+export async function gateMain({ tag, scriptUrl, mutants, runCases, workers = MUTANT_WORKERS }) {
   const self = fileURLToPath(scriptUrl);
   if (process.env.RUNE_HARNESS_CHILD) {
     const idx = Number(process.env.RUNE_HARNESS_MUTANT ?? '-1');
@@ -224,7 +224,7 @@ export async function gateMain({ tag, scriptUrl, mutants, runCases }) {
       results[i] = await run(i);
     }
   };
-  await Promise.all(Array.from({ length: MUTANT_WORKERS }, worker));
+  await Promise.all(Array.from({ length: workers }, worker));
   mutants.forEach((m, i) => {
     const bad = results[i];
     const crash = bad.find((b) => b.startsWith('[CRASH]'));

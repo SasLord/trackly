@@ -64,7 +64,16 @@
 //   [LR36] отказ: свой текст у изменённой заявки, карточка перечитана, фокус не потерян;
 //   [LR37] заглушение: кнопка, строка и счётчик вкладки меняются сразу и откатываются при ошибке; без
 //         связи неактивно, до переноса переписки кнопки нет;
-//   [LR38] заглушение из другого клиента меняет кнопку, строку и счётчик.
+//   [LR38] заглушение из другого клиента меняет кнопку, строку и счётчик;
+//   [LR39] поиск: «Заявки» с одного знака, затем «Сообщения» с двух; прежние находки до ответа, «Показать
+//         ещё» у каждой секции, «Ничего не найдено», часть истории, до переноса и без связи;
+//   [LR40] где совпало: вторая строка называет поле, которого не видно, видимое подсвечено на месте;
+//         разметка в найденном остаётся текстом;
+//   [LR41] сбой одной секции не прячет другую и не даёт «Ничего не найдено», «Повторить» просит её же;
+//   [LR42] щелчок по заявке - «Информация», по сообщению - «Чат» на нём, повторный тоже; поиск остаётся;
+//         клавиши;
+//   [LR43] крестик и Esc возвращают фильтр, выбор, прокрутку и фокус в поле;
+//   [LR44] смена пользователя стирает поле и находки, поздний ответ их не возвращает.
 // Ограничение: вида, настоящего фокуса и WebView2 здесь нет, высоты строк в LR8 подставные. Поведение ленты чата при suspended
 // держит check-link-two-threads.
 //
@@ -108,6 +117,9 @@ const FEED = REQ + 'feed.svelte.ts';
 const UNREAD = REQ + 'chat/unreadStore.svelte.ts';
 const REPO = path.resolve(SRC, '..', '..');
 const PROXY = path.join(REPO, 'crates/link-app/src/api_proxy.rs');
+const SEARCH = LINK + 'components/requests/RequestSearch.svelte';
+const SEARCH_STORE = REQ + 'search.svelte.ts';
+const SEARCH_BAR = '../../packages/chat/src/components/SearchBar.svelte';
 const abs = (rel) => path.join(SRC, rel);
 const SEGMENT = '../../packages/link-design/src/LkSegment.svelte';
 const COMPOSE = '../../packages/chat/src/components/ComposeButton.svelte';
@@ -157,12 +169,21 @@ function linkSources(overrides) {
 
 async function runCases(overrides) {
   const bad = [];
+  // Мутанту хватает случая, который обязан покраснеть, и первого его нарушения: дальше случай только
+  // ждёт того, чего уже не будет. Полный прогон всех занял бы минуты.
+  const only = MUTANTS[Number(process.env.RUNE_HARNESS_MUTANT ?? -1)]?.expect;
+  const CAUGHT = Symbol('мутант пойман');
+  let inCase = false;
+  const fail = (code, msg) => {
+    bad.push(`[${code}] ${msg}`);
+    if (inCase && code === only) throw CAUGHT;
+  };
   const eq = (code, name, got, want) => {
     if (JSON.stringify(got) !== JSON.stringify(want))
-      bad.push(`[${code}] ${name}: ${JSON.stringify(got)} != ${JSON.stringify(want)}`);
+      fail(code, `${name}: ${JSON.stringify(got)} != ${JSON.stringify(want)}`);
   };
   const ok = (code, cond, msg) => {
-    if (!cond) bad.push(`[${code}] ${msg}`);
+    if (!cond) fail(code, msg);
   };
 
   const user = (id) => ({
@@ -376,7 +397,9 @@ async function runCases(overrides) {
       request: { ...(S.card?.(id) ?? dto(id)), status: 'cancelled' },
       state: { requestId: id, moved: false, visits: [] },
     }),
-    requests_search: (me) => ({ items: [hit(me * 100)], nextCursor: null }),
+    requests_search: (me, params) =>
+      S.find?.(params) ?? { items: [hit(me * 100)], nextCursor: null },
+    request_chat_search: (me, params) => S.findText?.(params) ?? { items: [], hasMore: false },
   };
   H.invoke = async (cmd, args, opts) => {
     if (cmd === 'link_upload') {
@@ -427,6 +450,8 @@ async function runCases(overrides) {
       SCREEN,
       SEGMENT,
       COMPOSE,
+      SEARCH,
+      SEARCH_BAR,
     ].map(abs),
     stubs: STUBS,
     overrides,
@@ -437,6 +462,7 @@ async function runCases(overrides) {
   const nodes = (n = doc.body) => [n, ...n.childNodes.flatMap((x) => nodes(x))];
   const byId = (id) => nodes().find((n) => n.attrs?.get('id') === id);
   globalThis.HTMLElement.prototype.querySelector = function (sel) {
+    if (sel === 'input') return nodes(this).find((n) => n.localName === 'input') ?? null;
     if (sel !== '[aria-selected="true"]') return null;
     return nodes(this).find((n) => n.attrs?.get('aria-selected') === 'true') ?? null;
   };
@@ -497,6 +523,7 @@ async function runCases(overrides) {
     return { request: this.getAttribute('data-request') ?? undefined };
   });
   globalThis.HTMLElement.prototype.querySelectorAll = function (sel) {
+    if (sel === '[data-message]') return nodes(this).filter((n) => n.attrs?.has('data-message'));
     if (sel !== '[role="option"]') throw new Error(`стенд не знает селектора ${sel}`);
     return nodes(this).filter(isOption);
   };
@@ -587,8 +614,6 @@ async function runCases(overrides) {
   const app = await ui.open(abs(APP));
   const loaded = (id) => until(() => requestsFeed.items[0]?.request.id === id * 100);
 
-  // Мутанту хватает случая, который обязан покраснеть: полный прогон всех занял бы минуты.
-  const only = MUTANTS[Number(process.env.RUNE_HARNESS_MUTANT ?? -1)]?.expect;
   const guard = async (code, f) => {
     if (only !== undefined && only !== code) return;
     try {
@@ -598,6 +623,7 @@ async function runCases(overrides) {
       S.migrated = true;
       S.feed = null;
       S.card = S.history = S.files = S.repair = S.list = S.reject = S.scrolledTo = S.chat = null;
+      S.find = S.findText = null;
       S.modal = false;
       S.field = S.focused = null;
       H.posts = [];
@@ -618,9 +644,13 @@ async function runCases(overrides) {
       await until(() => unreadStore.loaded);
       await ui.settle();
       H.calls = [];
+      inCase = true;
       await f();
     } catch (e) {
+      if (e === CAUGHT) return;
       bad.push(`[${code}] кейс бросил ${e && e.stack ? e.stack : e}`);
+    } finally {
+      inCase = false;
     }
   };
 
@@ -3595,6 +3625,458 @@ async function runCases(overrides) {
     eq('LR38', 'сам Link ничего не менял', acts(), []);
   });
 
+  // --- Поиск (LR39-LR44) ---
+  const { requestSearch } = search;
+  const found = () => inPanel('found') ?? null;
+  const foundText = () => (found() ? squash(found()) : null);
+  const foundRows = () => nodes(found() ?? doc.createTextNode('')).filter(isOption);
+  const foundIds = () => foundRows().map((n) => Number(n.getAttribute('data-request')));
+  const messageHits = () => nodes(found()).filter((n) => n.attrs?.has('data-message'));
+  const marks = (el) => tag('mark', el).map((n) => n.textContent);
+  const box = () => tag('input', panel('requests'))[0];
+  const searched = () => !requestSearch.requests.loading && !requestSearch.messages.loading;
+  /** Ввод без ожидания ответа. */
+  const typeIn = async (q) => {
+    box().value = q;
+    // Саму паузу ввода держит check-request-search-store; здесь она только удлиняла бы прогон.
+    const real = globalThis.setTimeout;
+    globalThis.setTimeout = (f, ms, ...rest) =>
+      real(f, ms === search.REQUEST_SEARCH_DEBOUNCE_MS ? 0 : ms, ...rest);
+    const typed = fire(box(), 'input');
+    globalThis.setTimeout = real;
+    await typed;
+  };
+  const find = async (q) => {
+    await typeIn(q);
+    if (!(await until(searched))) throw new Error(`поиск «${q}» не ответил`);
+    await ui.settle();
+  };
+  const NOTHING = 'Ничего не найдено Проверьте написание или поищите другое слово.';
+  const FAILED = (where) => `Не удалось выполнить поиск по ${where}. Повторить`;
+  const found1 = (id, field, snippet, match, more = {}) => ({
+    row: request(id, more),
+    field,
+    snippet,
+    matchStart: Array.from(snippet.slice(0, snippet.indexOf(match))).length,
+    matchLen: Array.from(match).length,
+  });
+  const said = (messageId, more = {}) => ({
+    messageId,
+    requestId: 7,
+    requestType: 'repair',
+    seq: messageId * 10,
+    authorName: 'Петров П.П.',
+    createdAtUtc: NOW,
+    snippet: `слово-${messageId}`,
+    matchStart: 0,
+    matchLen: 5,
+    ...more,
+  });
+  const hitsPage = (items, nextCursor = null) => ({ items, nextCursor });
+  const textPage = (items, hasMore = false) => ({ items, hasMore });
+
+  await guard('LR39', async () => {
+    nav.showTab('requests');
+    serve([request(1)]);
+    await reload('active');
+    const asked = [];
+    const ask = (name, answer) => (params) => {
+      asked.push([name, params.query, params.cursor?.id ?? params.beforeId ?? null]);
+      return answer(params);
+    };
+    const NEXT = { activityAtUtc: 1, id: 8 };
+    S.find = ask('заявки', ({ cursor }) =>
+      cursor
+        ? hitsPage([found1(9, 'subject', 'Ноутбук 9', 'Ноут')])
+        : hitsPage(
+            [7, 8].map((id) => found1(id, 'subject', `Ноутбук ${id}`, 'Ноут')),
+            NEXT,
+          ),
+    );
+    S.findText = ask('сообщения', ({ beforeId }) =>
+      beforeId ? textPage([said(2)]) : textPage([said(4), said(3)], true),
+    );
+    eq(
+      'LR39',
+      'поле',
+      [box().getAttribute('aria-label'), String(box().getAttribute('maxlength'))],
+      ['Поиск по заявкам', '200'],
+    );
+    await find('н');
+    eq('LR39', 'один знак', asked, [['заявки', 'н', null]]);
+    ok('LR39', !foundText().includes('Сообщения'), `«Сообщения» с одного знака: ${foundText()}`);
+    eq('LR39', 'фильтр и список', [inPanel('filter').hidden, inPanel('body').hidden], [true, true]);
+    await find('но');
+    const text = foundText();
+    const at = ['Заявки', '№7', '№8', 'Сообщения', 'слово-4', 'слово-3'].map((t) =>
+      text.indexOf(t),
+    );
+    ok(
+      'LR39',
+      at.every((x, i) => x > (at[i - 1] ?? -1)),
+      `порядок секций: ${text}`,
+    );
+    eq('LR39', 'строки', foundIds(), [7, 8]);
+
+    asked.length = 0;
+    await app.click('Показать ещё', 1);
+    await until(() => messageHits().length === 3);
+    eq('LR39', 'ещё сообщения', [asked, foundIds()], [[['сообщения', 'но', 3]], [7, 8]]);
+    ok('LR39', doc.activeElement === messageHits()[1], 'фокус не на последнем прежнем сообщении');
+    await app.click('Показать ещё');
+    await until(() => foundRows().length === 3);
+    eq(
+      'LR39',
+      'ещё заявки',
+      [asked.at(-1), foundIds()],
+      [
+        ['заявки', 'но', 8],
+        [7, 8, 9],
+      ],
+    );
+    ok('LR39', doc.activeElement === foundRows()[1], 'фокус не на последней прежней заявке');
+    ok('LR39', !foundText().includes('Показать ещё'), 'кнопка осталась в конце выдачи');
+
+    let release;
+    S.hold = {
+      names: ['requests_search', 'request_chat_search'],
+      wait: new Promise((done) => (release = done)),
+    };
+    S.find = () => hitsPage([]);
+    S.findText = () => textPage([]);
+    await typeIn('нов');
+    eq('LR39', 'до ответа', [foundIds(), spinners().includes('Поиск')], [[7, 8, 9], true]);
+    ok('LR39', !foundText().includes('Ничего'), 'сказано до ответа');
+    release();
+    await until(searched);
+    S.hold = null;
+    await ui.settle();
+    eq('LR39', 'пусто', [foundText(), spinners().includes('Поиск')], [NOTHING, false]);
+
+    const PART =
+      'Просмотрена только часть истории. Введите три знака и больше — поиск будет полным.';
+    S.findText = () => textPage([], true);
+    await find('ъщ');
+    eq('LR39', 'часть', foundText(), `В недавних сообщениях заявок совпадений нет ${PART}`);
+    S.findText = ({ beforeId }) => textPage(beforeId ? [] : [said(4)], true);
+    await find('ъщё');
+    await app.click('Показать ещё');
+    await until(() => requestSearch.messages.partial);
+    await ui.settle();
+    ok(
+      'LR39',
+      foundText().endsWith(`Более старые сообщения заявок не просмотрены ${PART}`),
+      `тупик: ${foundText()}`,
+    );
+
+    // Без связи находок не видно; сорвавшийся запрос после неё уходит сам.
+    S.broken = { requests_search: 'OFFLINE', request_chat_search: 'OFFLINE' };
+    await setState({ kind: 'offline', server: 's' });
+    await find('ноут');
+    eq('LR39', 'нет связи', foundText(), 'Поиск недоступен без связи с сервером.');
+    S.broken = {};
+    S.find = () => hitsPage([found1(7, 'subject', 'Ноутбук 7', 'Ноут')]);
+    await setState(connected(1));
+    await until(() => foundRows().length === 1);
+    eq('LR39', 'связь вернулась', foundIds(), [7]);
+  });
+
+  await guard('LR40', async () => {
+    nav.showTab('requests');
+    const last = {
+      kind: 'message',
+      authorUserId: 2,
+      authorName: 'Петров П.П.',
+      atUtc: NOW,
+      bodyText: 'Последнее',
+      deleted: false,
+      files: [],
+      event: null,
+    };
+    const view = async (item) => {
+      S.find = () => hitsPage([item]);
+      await find(`запрос ${(view.n = (view.n ?? 0) + 1)}`);
+      const el = foundRows()[0];
+      const at = (cls) => squash(nodes(el).find((n) => n.className === cls));
+      return [at('head'), at('prev'), at('foot'), marks(el)];
+    };
+    const HEAD = 'Ремонт · Ноутбук 7';
+    const FOOT = '№7 · Создана';
+    const LAST = 'Петров П.П.: Последнее';
+    for (const [field, word] of [
+      ['description', 'Описание'],
+      ['author', 'Автор'],
+      ['inventory', 'Инв. №'],
+      ['category', 'Категория'],
+      ['resolution', 'Итог'],
+    ]) {
+      const line = `${word}: …😀 до <b>жир</b> после`;
+      eq('LR40', field, await view(found1(7, field, '…😀 до <b>жир</b> после', 'жир', { last })), [
+        HEAD,
+        line,
+        FOOT,
+        ['жир'],
+      ]);
+      ok(
+        'LR40',
+        foundRows()[0].getAttribute('aria-label').endsWith(line),
+        `${field}: в подписи строки не сказано, где совпало`,
+      );
+    }
+    eq('LR40', 'предмет', await view(found1(7, 'subject', 'Ноутбук 7', 'утб', { last })), [
+      HEAD,
+      LAST,
+      FOOT,
+      ['утб'],
+    ]);
+    eq('LR40', 'номер', await view(found1(7, 'number', '7', '7', { last })), [
+      HEAD,
+      LAST,
+      FOOT,
+      ['7'],
+    ]);
+    const free = { requestType: 'free_form', printerName: null, description: 'Нужен монитор <i>' };
+    eq(
+      'LR40',
+      'описание видно в предмете',
+      await view(found1(7, 'description', free.description, 'монитор', { last, request: free })),
+      ['Свободная форма · Нужен монитор <i>', LAST, FOOT, ['монитор']],
+    );
+    const long = { ...free, description: 'Не открывается общая папка' };
+    eq(
+      'LR40',
+      'описание обрезано',
+      await view(found1(7, 'description', '…общая папка', 'общая', { last, request: long })),
+      ['Свободная форма · Не открывается общая папка', 'Описание: …общая папка', FOOT, ['общая']],
+    );
+    // «Принтер не указан» - не предмет заявки, а подпись о его отсутствии.
+    const cart = {
+      requestType: 'cartridge_replace',
+      printerName: null,
+      description: 'Принтер бледный',
+    };
+    eq(
+      'LR40',
+      'картридж без принтера',
+      await view(found1(7, 'description', cart.description, 'Принтер', { last, request: cart })),
+      ['Замена картриджа · Принтер не указан', 'Описание: Принтер бледный', FOOT, ['Принтер']],
+    );
+
+    S.find = () => hitsPage([]);
+    S.findText = () =>
+      textPage([
+        said(5, { snippet: '😀 до <b>жир</b>', matchStart: 8, matchLen: 3 }),
+        said(4, { requestId: 23, requestType: 'cartridge_replace', authorName: null }),
+        said(3, { createdAtUtc: NOW - 86400 }),
+      ]);
+    await find('жир');
+    const texts = messageHits().map(squash);
+    ok(
+      'LR40',
+      /^Заявка №7 · Ремонт \d\d:\d\d Петров П\.П\. 😀 до <b>жир<\/b>$/.test(texts[0]),
+      `сообщение: ${texts[0]}`,
+    );
+    ok(
+      'LR40',
+      /^Заявка №23 · Замена картриджа \d\d:\d\d слово-4$/.test(texts[1]),
+      `без автора: ${texts[1]}`,
+    );
+    ok('LR40', / вчера, \d\d:\d\d /.test(texts[2]), `вчерашнее: ${texts[2]}`);
+    eq('LR40', 'подсветка сообщений', marks(found()), ['жир', 'слово', 'слово']);
+    for (const f of ['RequestSearch', 'RequestRow'])
+      ok(
+        'LR40',
+        !/\{@html/.test(files.find(([p]) => p.endsWith(`/${f}.svelte`))[1]),
+        `{@html} в ${f}`,
+      );
+  });
+
+  await guard('LR41', async () => {
+    nav.showTab('requests');
+    S.find = () => hitsPage([found1(7, 'subject', 'Ноутбук 7', 'Ноут')]);
+    S.findText = () => textPage([said(4)]);
+    for (const [name, where, other] of [
+      ['requests_search', 'заявкам', 'слово-4'],
+      ['request_chat_search', 'сообщениям', '№7'],
+    ]) {
+      S.broken = { [name]: 'INTERNAL' };
+      await find(`ноут ${where}`);
+      const text = foundText();
+      ok('LR41', text.includes(FAILED(where)) && text.includes(other), `сбой ${name}: ${text}`);
+      eq('LR41', `ошибок при сбое ${name}`, text.split('Не удалось').length, 2);
+      S.broken = {};
+      H.calls = [];
+      await app.click('Повторить');
+      await until(searched);
+      await ui.settle();
+      ok('LR41', !foundText().includes('Не удалось'), `повтор: ${foundText()}`);
+      eq(
+        'LR41',
+        `повтор ${name}`,
+        H.calls.filter((c) => /search$/.test(c)),
+        [name],
+      );
+    }
+    S.find = () => hitsPage([]);
+    S.broken = { request_chat_search: 'INTERNAL' };
+    await find('пусто');
+    eq('LR41', 'сбой и пусто', foundText(), FAILED('сообщениям'));
+    ok('LR41', doc.activeElement !== null, 'фокус');
+    await app.click('Повторить');
+    ok('LR41', doc.activeElement === found(), 'после «Повторить» фокус потерян');
+  });
+
+  await guard('LR42', async () => {
+    nav.showTab('requests');
+    S.card = (id) => dto(id);
+    S.find = () => hitsPage([7, 8].map((id) => found1(id, 'description', 'слово дела', 'слово')));
+    S.findText = () => textPage([said(4), said(3, { requestId: 8 })]);
+    await find('слово');
+    const place = () => [requestsNav.requestId, tabStore.active, requestsNav.jump?.seq ?? null];
+    const kept = () => [box().value, foundIds()];
+    // Чат ждёт ответа: переход к сообщению виден, пока его не исполнили.
+    let release;
+    S.hold = { names: ['request_chat_open'], wait: new Promise((done) => (release = done)) };
+    setTab('chat');
+    for (const name of ['заявка', 'заявка ещё раз']) {
+      await fire(foundRows()[1], 'click');
+      eq(
+        'LR42',
+        name,
+        [place(), kept()],
+        [
+          [8, 'info', null],
+          ['слово', [7, 8]],
+        ],
+      );
+    }
+    eq(
+      'LR42',
+      'выбрана',
+      foundRows().map((n) => n.getAttribute('aria-selected')),
+      ['false', 'true'],
+    );
+    await fire(messageHits()[0], 'click');
+    eq(
+      'LR42',
+      'сообщение',
+      [place(), kept()],
+      [
+        [7, 'chat', 40],
+        ['слово', [7, 8]],
+      ],
+    );
+    const { n } = requestsNav.jump;
+    await fire(messageHits()[0], 'click');
+    ok('LR42', requestsNav.jump.n !== n, 'повторный щелчок по сообщению незаметен');
+    nav.showTab('chat');
+    await ui.settle();
+    nav.showTab('requests');
+    await ui.settle();
+    eq('LR42', 'после «Чата»', kept(), ['слово', [7, 8]]);
+    release();
+    S.hold = null;
+
+    box().focus();
+    const down = await fire(box(), 'keydown', { key: 'ArrowDown' });
+    ok('LR42', down.defaultPrevented && doc.activeElement === foundRows()[0], '↓ из поля');
+    for (const [key, want] of [
+      ['ArrowDown', () => foundRows()[1]],
+      ['ArrowDown', () => messageHits()[0]],
+      ['End', () => messageHits()[1]],
+      ['ArrowDown', () => messageHits()[1]],
+      ['ArrowUp', () => messageHits()[0]],
+      ['Home', () => foundRows()[0]],
+      ['ArrowUp', () => foundRows()[0]],
+    ]) {
+      const e = await fire(doc.activeElement, 'keydown', { key });
+      ok('LR42', e.defaultPrevented && doc.activeElement === want(), `${key}: фокус не там`);
+    }
+    const stops = () => foundRows().map((r) => r.getAttribute('tabindex'));
+    eq('LR42', 'остановка на выбранной', stops(), ['0', '-1']);
+    await fire(foundRows()[1], 'focus');
+    eq('LR42', 'остановка на строке с фокусом', stops(), ['-1', '0']);
+  });
+
+  await guard('LR43', async () => {
+    const rows = Array.from({ length: 40 }, (_, i) => request(i + 1));
+    serve(rows);
+    S.layout = true;
+    nav.showTab('requests');
+    await reload('all');
+    nav.openRequest(30, { tab: 'info' });
+    const list = () => inPanel('body');
+    const seen = () =>
+      nodes(list())
+        .filter(isOption)
+        .map((n) => [Number(n.getAttribute('data-request')), n.offsetTop - list().scrollTop])
+        .filter(([, top]) => top + PITCH - 1 > 0 && top < viewPx);
+    list().scrollTop = 1000;
+    await fire(list(), 'scroll');
+    const before = seen();
+    const chosen = () =>
+      nodes(list())
+        .filter((n) => isOption(n) && n.getAttribute('aria-selected') === 'true')
+        .map((n) => Number(n.getAttribute('data-request')));
+    let clock = NOW;
+    for (const [name, clear] of [
+      ['крестик', () => app.click('Очистить')],
+      ['Esc в поле', () => fire(box(), 'keydown', { key: 'Escape' })],
+      ['Esc в находках', () => fire(foundRows()[0], 'keydown', { key: 'Escape' })],
+      ['стёрли текст', () => typeIn('')],
+    ]) {
+      await find('ноут');
+      eq('LR43', `${name}: ищем`, [list().hidden, foundIds()], [true, [100]]);
+      // За время поиска наверх поднялась невидимая строка.
+      rows[1].activityAtUtc = ++clock;
+      for (const h of H.ws) h({ type: 'request_chat_changed', requestId: 2 });
+      await until(() => requestsFeed.items[0].activityAtUtc === clock);
+      await ui.settle();
+      doc.activeElement = doc.body;
+      if (name === 'стёрли текст') box().focus();
+      await clear();
+      eq(
+        'LR43',
+        name,
+        [found(), box().value, inPanel('filter').hidden, requestsFeed.group, chosen(), seen()],
+        [null, '', false, 'all', [30], before],
+      );
+      ok('LR43', doc.activeElement === box(), `${name}: фокус не в поле`);
+    }
+    await find('ноут');
+    search.clearRequestSearch();
+    await ui.settle();
+    eq('LR43', 'сняли поиск не из поля', [found(), box().value], [null, '']);
+  });
+
+  await guard('LR44', async () => {
+    nav.showTab('requests');
+    await find('ноут');
+    eq('LR44', 'первый', foundIds(), [100]);
+    await setState(connected(2));
+    await loaded(2);
+    nav.showTab('requests');
+    await ui.settle();
+    eq('LR44', 'второй', [box().value, found(), ids()], ['', null, [200]]);
+    // Ответ первому в пути, а вошёл уже второй и ищет своё.
+    await setState(connected(1));
+    await loaded(1);
+    let release;
+    S.hold = { names: ['requests_search'], wait: new Promise((done) => (release = done)) };
+    H.calls = [];
+    await typeIn('ноут');
+    await until(() => H.calls.includes('requests_search'));
+    S.hold = null;
+    await setState(connected(2));
+    await loaded(2);
+    release();
+    await ui.settle();
+    eq('LR44', 'поздний ответ', [found(), requestSearch.requests.items.length], [null, 0]);
+    nav.showTab('requests');
+    await find('ноут');
+    eq('LR44', 'свой поиск', foundIds(), [200]);
+  });
+
   await app.close();
   return bad;
 }
@@ -3975,7 +4457,7 @@ const MUTANTS = [
     ],
     [
       'возврат на вкладку не восстанавливает место',
-      "if (currentTab() !== 'requests') return;",
+      "if (currentTab() !== 'requests' || requestSearch.active) return;",
       "if (untrack(currentTab) !== 'requests') return;",
     ],
     [
@@ -4908,6 +5390,168 @@ const MUTANTS = [
     to: "if (ev.scope === 'read') scheduleRefresh();",
     expect: 'LR38',
   },
+  ...[
+    [
+      'порог сообщений снят',
+      SEARCH_STORE,
+      '[...query].length >= MESSAGE_SEARCH_MIN && ',
+      '',
+      'LR39',
+    ],
+    [
+      'фильтр остаётся',
+      SIDEBAR,
+      'class="filter" hidden={requestSearch.active}',
+      'class="filter"',
+      'LR39',
+    ],
+    [
+      'сообщения выше заявок',
+      SEARCH,
+      '    {#if requests.items.length > 0}\n',
+      '    {#each messages.items as m (m.messageId)}<p>{m.snippet}</p>{/each}\n    {#if requests.items.length > 0}\n',
+      'LR39',
+    ],
+    [
+      '«ещё» просит не ту секцию',
+      SEARCH,
+      'run(section, loadMoreHits)',
+      "run('requests', loadMoreHits)",
+      'LR39',
+    ],
+    ['«ещё» теряет фокус', SEARCH, '?? box)?.focus(', '?? box)?.contains(', 'LR39'],
+    ['поиска не видно', SEARCH, 'label="Поиск"', 'label="Загрузка"', 'LR39'],
+    ['«Ничего не найдено» нет', SEARCH, 'nothingFound()}', 'false}', 'LR39'],
+    ['о части истории не сказано', SEARCH, '{#if messages.partial}', '{#if false}', 'LR39'],
+    ['без связи видны находки', SEARCH, '  {#if offline}\n', '  {#if false}\n', 'LR39'],
+    ['после связи не повторён', SEARCH, 'if (wasOffline && !offline)', 'if (false)', 'LR39'],
+    ['предела ввода нет', SIDEBAR, '      maxlength={REQUEST_SEARCH_MAX}\n', '', 'LR39'],
+    ['поле не названо', ROW, "author: 'Автор'", "author: ''", 'LR40'],
+    ['видимое названо второй раз', ROW, 'match && subjectAt < 0', 'match', 'LR40'],
+    ['в подписи строки поля нет', ROW, 'hiddenField ? `', 'false ? `', 'LR40'],
+    ['номер не подсвечен', ROW, "match?.field === 'number' && found", 'false', 'LR40'],
+    ['предмет не подсвечен', ROW, "if (match.field === 'subject')", 'if (false)', 'LR40'],
+    [
+      'обрезанное описание «видно»',
+      ROW,
+      'subject.startsWith(found.before + found.match)',
+      'subject.includes(found.match)',
+      'LR40',
+    ],
+    [
+      'совпадение в «Принтер не указан»',
+      ROW,
+      "      row.request.requestType !== 'cartridge_replace' &&\n",
+      '',
+      'LR40',
+    ],
+    [
+      'разметка исполняется',
+      SEARCH,
+      '>{parts.before}',
+      '>{#if false}{@html parts.before}{/if}{parts.before}',
+      'LR40',
+    ],
+    ['сообщение без подсветки', SEARCH, "{#if parts.match !== ''}", '{#if false}', 'LR40'],
+    [
+      'день не назван',
+      SEARCH,
+      'return day === time ? time : `${day}, ${time}`;',
+      'return time;',
+      'LR40',
+    ],
+    [
+      'сбой сообщений прячет заявки',
+      SEARCH,
+      '    {#if requests.items.length > 0}\n',
+      '    {#if requests.items.length > 0 && !messages.error}\n',
+      'LR41',
+    ],
+    [
+      'сбой назван чужим',
+      SEARCH,
+      "'Не удалось выполнить поиск по сообщениям.'",
+      "'Не удалось выполнить поиск по заявкам.'",
+      'LR41',
+    ],
+    [
+      '«Повторить» просит обе',
+      SEARCH,
+      'run(section, retrySearch)',
+      "(run(section, retrySearch), requestSearch.active && (requests.error = true), retrySearch('requests'))",
+      'LR41',
+    ],
+    [
+      'сбой считается пустотой',
+      SEARCH_STORE,
+      '!sec.error && !sec.partial',
+      '!sec.partial',
+      'LR41',
+      'sec.hidden || (sec.answered',
+      'sec.hidden || ((sec.answered || sec.error)',
+    ],
+    [
+      'заявка на прежней вкладке',
+      SEARCH,
+      "openRequest(id, { tab: 'info' })",
+      'openRequest(id)',
+      'LR42',
+    ],
+    ['сообщение без места', SEARCH, ', seq: it.seq }', ' }', 'LR42'],
+    [
+      'щелчок снимает поиск',
+      SEARCH,
+      "onopen={() => openRequest(id, { tab: 'info' })}",
+      "onopen={() => (openRequest(id, { tab: 'info' }), onescape())}",
+      'LR42',
+    ],
+    ['↓ из поля не ведёт', SIDEBAR, '      ondown={() => results?.focusFirst()}\n', '', 'LR42'],
+    ['↓ не слышит поле', SEARCH_BAR, "e.key === 'ArrowDown' && ondown", 'false', 'LR42'],
+    [
+      'стрелки не доходят до сообщений',
+      SEARCH,
+      '[...all(REQUEST), ...all(MESSAGE)]',
+      'all(REQUEST)',
+      'LR42',
+    ],
+    ['выбор не виден', SEARCH, '            {selected}\n', '', 'LR42'],
+    ['две остановки Tab', SEARCH, 'tabindex={id === tabStopId ? 0 : -1}', 'tabindex={0}', 'LR42'],
+    [
+      'место после поиска не возвращено',
+      SIDEBAR,
+      ' || requestSearch.active) return;',
+      ') return;',
+      'LR43',
+    ],
+    [
+      'фокус после очистки потерян',
+      SIDEBAR,
+      "    side?.querySelector('input')?.focus();\n",
+      '',
+      'LR43',
+    ],
+    ['Esc в находках не слышен', SEARCH, "e.key === 'Escape'", 'false', 'LR43'],
+    ['поле не следит за поиском', SIDEBAR, "if (!requestSearch.active) query = '';", '', 'LR43'],
+    ['смена пользователя поиск не снимает', BOOT, '  clearRequestSearch();\n', '', 'LR44'],
+    ['поздний ответ прежнему', SEARCH_STORE, '    if (mine !== token) return;\n', '', 'LR44'],
+  ].map(([name, file, from, to, expect, from2, to2]) => ({
+    name: `поиск: ${name}`,
+    file,
+    edits: from2
+      ? [
+          [from, to],
+          [from2, to2],
+        ]
+      : [[from, to]],
+    expect,
+  })),
 ];
 
-await gateMain({ tag: TAG, scriptUrl: import.meta.url, mutants: MUTANTS, runCases });
+await gateMain({
+  tag: TAG,
+  scriptUrl: import.meta.url,
+  mutants: MUTANTS,
+  runCases,
+  // Мутанты большей частью ждут таймеров, а рядом в lint никто не работает.
+  workers: 6,
+});
