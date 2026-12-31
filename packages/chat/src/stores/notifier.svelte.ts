@@ -86,6 +86,8 @@ interface CardMeta {
   readBase: number;
   ids: Set<number>;
   reaction: boolean;
+  /** Событие заявки: снимается своим курсором, не `seq`. */
+  auditId?: number;
 }
 
 /** Событие догонки для сводки: seq/id нужны, чтобы пересчитать её по прочтению и удалению. */
@@ -311,6 +313,7 @@ function route(item: NotifyItem, channel: NotifyChannel): void {
   if (wasFold && prev && add) {
     prev.seq = Math.max(prev.seq, add.seq);
     for (const id of add.ids) prev.ids.add(id);
+    prev.auditId = add.auditId ?? prev.auditId;
     meta.delete(item.key);
   }
   setItems(folded);
@@ -415,6 +418,7 @@ export function raiseItem(item: NotifyItem, input: RaiseInput): void {
       readBase: input.message?.readBase ?? 0,
       ids: new Set(input.message ? [input.message.id] : []),
       reaction: item.kind === 'reaction',
+      auditId: item.request.auditId,
     },
   );
 }
@@ -429,11 +433,11 @@ export function removeNotifyForRequest(
 ): void {
   const isRead = (i: NotifyItem): boolean => {
     if (!read) return true;
-    if (i.kind === 'reaction') return false;
-    if (i.request?.auditId !== undefined) return i.request.auditId <= (read.auditId ?? 0);
     const m = meta.get(i.key);
+    if (!m || m.reaction) return false;
+    if (m.auditId !== undefined) return m.auditId <= (read.auditId ?? 0);
     const upTo = read.seq ?? 0;
-    return !!m && m.seq > 0 && m.seq <= upTo && upTo > m.readBase;
+    return m.seq > 0 && m.seq <= upTo && upTo > m.readBase;
   };
   const gone = new Set(
     notifyState.items.filter((i) => i.request?.id === requestId && isRead(i)).map((i) => i.key),
