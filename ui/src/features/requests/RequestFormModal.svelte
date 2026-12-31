@@ -286,7 +286,7 @@
           void loadPrinters();
           return;
         }
-        pushToast('error', res.rawMessage ?? res.text);
+        pushToast('error', res.rawMessage ?? FORM_TEXTS.failed.other);
         return;
       }
       // D-13: в режиме prefill единственный тост показывает страница (со ссылкой).
