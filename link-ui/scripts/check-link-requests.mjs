@@ -57,7 +57,14 @@
 //   [LR31] принтер стал недоступен: текст у поля, выбор снят, список перечитан;
 //   [LR32] поданная заявка открыта и есть в списке, «Закрытые» сменились, поиск очищен, фокус в карточке
 //         или в поле чата; уход на «Чат» окно прячет, но не сбрасывает;
-//   [LR33] без связи отправить нельзя, введённое цело, фокус остаётся в окне.
+//   [LR33] без связи отправить нельзя, введённое цело, фокус остаётся в окне;
+//   [LR34] «Отменить заявку»: таблица по автору, роли, типу, статусу и состоянию ремонта; окно, без связи;
+//   [LR35] ремонт и прочие отменяются разными маршрутами с той версией, которую видели; итог виден
+//         сразу, другой заявке и другому пользователю он не достаётся;
+//   [LR36] отказ: свой текст у изменённой заявки, карточка перечитана, фокус не потерян;
+//   [LR37] заглушение: кнопка, строка и счётчик вкладки меняются сразу и откатываются при ошибке; без
+//         связи неактивно, до переноса переписки кнопки нет;
+//   [LR38] заглушение из другого клиента меняет кнопку, строку и счётчик.
 // Ограничение: вида, настоящего фокуса и WebView2 здесь нет, высоты строк в LR8 подставные. Поведение ленты чата при suspended
 // держит check-link-two-threads.
 //
@@ -90,6 +97,7 @@ const SCREEN = LINK + 'components/moderation/ModerationScreen.svelte';
 const TYPE_ICON = LINK + 'lib/requestTypeIcon.ts';
 const CREATE = LINK + 'components/requests/RequestCreateModal.svelte';
 const SUBMIT = REQ + 'form/submitRequest.ts';
+const POLICY = REQ + 'cancelPolicy.ts';
 const CARD_STORE = LINK + 'lib/requestCard.svelte.ts';
 const NAV = LINK + 'lib/requestsNav.svelte.ts';
 const BOOT = LINK + 'lib/chatBoot.svelte.ts';
@@ -191,6 +199,7 @@ async function runCases(overrides) {
     unread: [],
     /** Заглушённые заявки. */
     muted: [],
+    migrated: true,
     hold: null,
     feed: null,
     card: null,
@@ -207,6 +216,8 @@ async function runCases(overrides) {
     uploads: [],
     /** Поданные заявки: команда и тело. */
     posts: [],
+    /** Отмена и заглушение: команда и доводы. */
+    acts: [],
   };
   globalThis.__h = H;
   const dto = (id, more = {}) => ({
@@ -221,6 +232,7 @@ async function runCases(overrides) {
     categoryName: null,
     resolutionNotes: null,
     createdAtUtc: 1000,
+    version: 1,
     ...more,
   });
   const row = (id) => ({
@@ -322,7 +334,7 @@ async function runCases(overrides) {
         migrated: true,
       },
     request_chat_unread: () => ({
-      migrated: true,
+      migrated: S.migrated,
       maxAuditId: 5,
       items: S.unread,
       mutedRequestIds: S.muted,
@@ -359,6 +371,11 @@ async function runCases(overrides) {
       request: dto(d.deviceId === 21 ? 21 : 500),
       joined: d.deviceId === 21,
     }),
+    requests_cancel: (me, { id }) => ({ ...(S.card?.(id) ?? dto(id)), status: 'cancelled' }),
+    repairs_cancel_by_author: (me, { dto: { requestId: id } }) => ({
+      request: { ...(S.card?.(id) ?? dto(id)), status: 'cancelled' },
+      state: { requestId: id, moved: false, visits: [] },
+    }),
     requests_search: (me) => ({ items: [hit(me * 100)], nextCursor: null }),
   };
   H.invoke = async (cmd, args, opts) => {
@@ -379,6 +396,8 @@ async function runCases(overrides) {
     H.calls.push(name);
     if (/^attachments_(delete|restore|purge)$/.test(name)) H.sent.push(`${name} ${args.args.id}`);
     if (/^(requests|repairs)_create$/.test(name)) H.posts.push([name, args.args.dto]);
+    if (/^(requests_cancel|repairs_cancel_by_author|request_chat_mute)$/.test(name))
+      H.acts.push([name, args.args]);
     // Ответ собран для того, кто спросил, даже если придёт позже.
     const answer = reply[name]?.(S.me, args.args) ?? {};
     if (S.fail && name === 'requests_feed') throw { code: 'INTERNAL', message: 'сбой' };
@@ -494,7 +513,9 @@ async function runCases(overrides) {
   doc.getElementById = (id) =>
     id.startsWith('request-new-')
       ? { ...askFocus(id.slice(12)), closest: () => askFocus('окно') }
-      : null;
+      : id.startsWith('request-tab-')
+        ? (byId(id) ?? null)
+        : null;
   const { remove } = globalThis.HTMLElement.prototype;
   globalThis.HTMLElement.prototype.remove = function () {
     if (this.parentNode !== null && this.contains(doc.activeElement)) doc.activeElement = doc.body;
@@ -574,6 +595,7 @@ async function runCases(overrides) {
       S.hold = null;
       S.unread = [];
       S.muted = [];
+      S.migrated = true;
       S.feed = null;
       S.card = S.history = S.files = S.repair = S.list = S.reject = S.scrolledTo = S.chat = null;
       S.modal = false;
@@ -581,6 +603,7 @@ async function runCases(overrides) {
       H.posts = [];
       H.sent = [];
       H.uploads = [];
+      H.acts = [];
       S.broken = {};
       S.fail = false;
       S.layout = false;
@@ -3210,6 +3233,368 @@ async function runCases(overrides) {
     eq('LR33', 'ушла', [H.posts[0][1].description, win()], [TEXT, null]);
   });
 
+  // --- Отмена и заглушение (LR34-LR38) ---
+  const CANCEL = 'Отменить заявку';
+  const confirmBox = () => ui.seen('LkConfirm').find((p) => p.title === 'Отменить заявку?') ?? null;
+  const cancelButton = () => tag('button').find((n) => squash(n) === CANCEL);
+  const acts = () => H.acts.splice(0);
+  /** Открывает свою заявку с нужным состоянием ремонта; null - состояние не загрузилось. */
+  const openOwn = async (more = {}, repair = {}) => {
+    S.broken = repair === null ? { repairs_get_state: 'INTERNAL' } : {};
+    S.repair = (requestId) => ({ requestId, moved: false, visits: [], ...repair });
+    H.calls = [];
+    await openCard(7, { requestedByUserId: 1, ...more });
+    if ((more.requestType ?? 'repair') === 'repair') {
+      const came = () =>
+        repair === null ? H.calls.includes('repairs_get_state') : requestCard.repair !== null;
+      if (!(await until(came))) throw new Error('состояние ремонта не запрошено');
+    }
+    await ui.settle();
+    S.broken = {};
+  };
+  const askCancel = async () => {
+    doc.activeElement = cancelButton();
+    await app.click(CANCEL);
+  };
+
+  await guard('LR34', async () => {
+    const CART = { requestType: 'cartridge_replace' };
+    const FORM = { requestType: 'free_form' };
+    const work = { status: 'in_progress' };
+    const other = { requestedByUserId: 2 };
+    const visit = { id: 1, seq: 1, actNumber: '1', sentAtUtc: 0, returnedAtUtc: 1, scanCount: 0 };
+    for (const [name, who, more, repair, want] of [
+      ['картридж, автор', 'employee', CART, {}, true],
+      ['свободная форма, Менеджер-автор', 'manager', FORM, {}, true],
+      ['картридж, Администратор-автор', 'admin', CART, {}, true],
+      ['картридж, участник', 'employee', { ...CART, ...other }, {}, false],
+      ['чужая у Менеджера', 'manager', { ...FORM, ...other }, {}, false],
+      ['чужая у Администратора', 'admin', { ...CART, ...other }, {}, false],
+      ['чужой ремонт в работе у Администратора', 'admin', { ...work, ...other }, {}, false],
+      ['картридж в работе', 'employee', { ...CART, ...work }, {}, false],
+      ['свободная форма в работе', 'employee', { ...FORM, ...work }, {}, false],
+      ['картридж выполнен', 'employee', { ...CART, status: 'completed' }, {}, false],
+      ['свободная форма отклонена', 'employee', { ...FORM, status: 'rejected' }, {}, false],
+      ['картридж отменён', 'employee', { ...CART, status: 'cancelled' }, {}, false],
+      ['ремонт создан', 'employee', {}, {}, true],
+      ['ремонт создан, состояние не загружено', 'employee', {}, null, true],
+      ['ремонт в работе', 'employee', work, {}, true],
+      ['ремонт в работе, Менеджер-автор', 'manager', work, {}, true],
+      ['ремонт в работе, участник', 'employee', { ...work, ...other }, {}, false],
+      ['ремонт в работе, перемещали', 'employee', work, { moved: true }, false],
+      ['ремонт в работе, был заход', 'employee', work, { visits: [visit] }, false],
+      ['ремонт в работе, состояние не загружено', 'employee', work, null, false],
+      ['в сервисе', 'employee', { status: 'in_repair' }, {}, false],
+      ['ремонт выполнен', 'employee', { status: 'completed' }, {}, false],
+      ['ремонт отклонён', 'employee', { status: 'rejected' }, {}, false],
+      ['ремонт отменён', 'employee', { status: 'cancelled' }, {}, false],
+    ]) {
+      if (requestsFeed.role !== who) await role(who);
+      await openOwn(more, repair);
+      eq('LR34', name, cancelButton() !== undefined, want);
+    }
+    const { canCancelRequest } = await import(pkgUrl('requests', 'cancelPolicy.ts'));
+    const own = { id: 7, requestType: 'repair', status: 'in_progress', requestedByUserId: 1 };
+    const state = (requestId) => ({ requestId, moved: false, visits: [] });
+    for (const [name, request, repairState, userId, want] of [
+      ['сверка', own, state(7), 1, true],
+      ['состояние прежней заявки', own, state(8), 1, false],
+      ['не вошёл', { ...own, status: 'open' }, state(7), null, false],
+      ['Регистрация AD', { ...own, status: 'open', requestType: 'ad_register' }, null, 1, false],
+    ])
+      eq('LR34', name, canCancelRequest({ request, repairState, userId }), want);
+
+    await role('manager');
+    await openOwn(CART);
+    const seen = () => ui.seen('LkButton').find((p) => 'title' in p);
+    ok(
+      'LR34',
+      cardText().includes(`${HANDLING} ${CANCEL}`) || cardText().includes(HANDLING + CANCEL),
+      'кнопка не под плашкой',
+    );
+    eq(
+      'LR34',
+      'вид',
+      [seen().variant ?? 'secondary', seen().disabled, seen().title ?? null],
+      ['secondary', false, null],
+    );
+    await askCancel();
+    const { title, text, confirmLabel, cancelLabel, danger, open } = confirmBox();
+    eq(
+      'LR34',
+      'подтверждение',
+      [title, text, confirmLabel, cancelLabel, danger, open],
+      [
+        'Отменить заявку?',
+        'Заявка будет отменена. Чтобы продолжить работу с этим запросом, потребуется создать новую заявку.',
+        CANCEL,
+        'Не отменять',
+        true,
+        true,
+      ],
+    );
+    nav.showTab('chat');
+    await ui.settle();
+    eq('LR34', 'окно поверх «Чата»', confirmBox().open, false);
+    nav.showTab('requests');
+    await ui.settle();
+    eq('LR34', 'вернулись', confirmBox().open, true);
+    confirmBox().oncancel();
+    await ui.settle();
+    eq('LR34', '«Не отменять»', [confirmBox(), acts()], [null, []]);
+    await setState({ kind: 'offline', server: 's' });
+    eq('LR34', 'без связи', [seen().disabled, seen().title], [true, 'Нет связи с сервером']);
+    await setState(connected(1));
+  });
+
+  await guard('LR35', async () => {
+    let release;
+    for (const [name, more, want] of [
+      [
+        'картридж',
+        { requestType: 'cartridge_replace' },
+        ['requests_cancel', { id: 7, version: 3 }],
+      ],
+      ['свободная форма', { requestType: 'free_form' }, ['requests_cancel', { id: 7, version: 3 }]],
+      [
+        'ремонт',
+        { status: 'in_progress' },
+        ['repairs_cancel_by_author', { dto: { requestId: 7, version: 3 } }],
+      ],
+    ]) {
+      chatToasts.items = [];
+      await openOwn({ ...more, version: 3 });
+      await askCancel();
+      // Пока окно открыто, заявку изменили: уйти должна та версия, которую видели.
+      S.card = (id) => dto(id, { requestedByUserId: 1, ...more, version: 4 });
+      await send({ type: 'request_status_changed', requestId: 7, newStatus: 'open' });
+      await until(() => requestCard.request.version === 4);
+      // Итог виден из ответа, а чтение, начатое до отмены, его не затирает.
+      S.hold = { names: ['requests_get'], wait: new Promise((done) => (release = done)) };
+      for (const h of [...H.resync]) h();
+      await confirmBox().onconfirm();
+      await ui.settle();
+      eq('LR35', name, acts(), [want]);
+      eq(
+        'LR35',
+        `${name}: после отмены`,
+        [requestsNav.requestId, field('Статус'), cancelButton(), confirmBox(), toasts()],
+        [7, 'Отменена', undefined, null, ['Заявка отменена']],
+      );
+      ok('LR35', doc.activeElement === cardTab('info'), `${name}: фокус потерян`);
+      S.hold = null;
+      release();
+      await ui.settle();
+      eq('LR35', `${name}: прежнее чтение дошло позже`, field('Статус'), 'Отменена');
+    }
+
+    // Ответ пришёл, когда открыта другая заявка или вошёл другой пользователь.
+    const slow = async () => {
+      chatToasts.items = [];
+      await openOwn({ requestType: 'free_form', version: 3 });
+      await askCancel();
+      S.hold = { names: ['requests_cancel'], wait: new Promise((done) => (release = done)) };
+      const done = confirmBox().onconfirm();
+      await until(() => H.acts.length === 1);
+      S.hold = null;
+      H.acts = [];
+      return async () => {
+        release();
+        await done;
+        await ui.settle();
+      };
+    };
+    let finish = await slow();
+    S.card = (id) => dto(id);
+    nav.openRequest(8);
+    await until(() => requestCard.request?.id === 8);
+    await finish();
+    eq(
+      'LR35',
+      'открыта другая',
+      [requestCard.request.id, field('Статус'), toasts()],
+      [8, 'Создана', ['Заявка отменена']],
+    );
+    finish = await slow();
+    await setState(connected(2));
+    chatToasts.items = [];
+    await finish();
+    eq('LR35', 'вошёл другой', [requestCard.id, toasts()], [null, []]);
+  });
+
+  await guard('LR36', async () => {
+    const CHANGED = 'Заявка уже изменилась. Проверьте её состояние и повторите.';
+    const FAILED = 'Не удалось отменить заявку. Повторите попытку.';
+    for (const [code, text] of [
+      ['OPTIMISTIC_LOCK_MISMATCH', CHANGED],
+      ['CONFLICT', CHANGED],
+      ['VALIDATION', CHANGED],
+      ['INTERNAL', FAILED],
+      ['NETWORK_ERROR', FAILED],
+    ]) {
+      chatToasts.items = [];
+      const changed = text === CHANGED;
+      const more = { requestType: 'cartridge_replace', requestedByUserId: 1 };
+      await openOwn({ ...more, version: 3 });
+      await askCancel();
+      S.card = (id) => dto(id, { ...more, version: 4, status: changed ? 'in_progress' : 'open' });
+      S.broken = { requests_cancel: code };
+      H.calls = [];
+      await confirmBox().onconfirm();
+      await ui.settle();
+      eq(
+        'LR36',
+        code,
+        [
+          toasts(),
+          confirmBox(),
+          H.calls.filter((c) => c === 'requests_get').length,
+          field('Статус'),
+          cancelButton() !== undefined,
+          doc.activeElement === (changed ? cardTab('info') : cancelButton()),
+        ],
+        [[text], null, 1, changed ? 'В работе' : 'Создана', !changed, true],
+      );
+      // Повтор уходит уже с новой версией.
+      if (!changed) {
+        S.broken = {};
+        acts();
+        await askCancel();
+        await confirmBox().onconfirm();
+        eq('LR36', `${code}: повтор`, acts(), [['requests_cancel', { id: 7, version: 4 }]]);
+      }
+      acts();
+    }
+    // Устройство увезли, пока окно было открыто: кнопка исчезает вместе с состоянием ремонта.
+    chatToasts.items = [];
+    await openOwn({ status: 'in_progress', version: 3 });
+    await askCancel();
+    S.repair = (requestId) => ({ requestId, moved: true, visits: [] });
+    S.broken = { repairs_cancel_by_author: 'VALIDATION' };
+    await confirmBox().onconfirm();
+    await ui.settle();
+    eq(
+      'LR36',
+      'ремонт',
+      [toasts(), cancelButton(), doc.activeElement === cardTab('info')],
+      [[CHANGED], undefined, true],
+    );
+  });
+
+  const MUTE_ON = 'Отключить оповещения по этой заявке';
+  const MUTE_OFF = 'Включить оповещения по этой заявке';
+  const bell = () => tag('button').find((n) => n.getAttribute('aria-pressed') !== null);
+  const LOUD = [
+    'false',
+    MUTE_ON,
+    MUTE_ON,
+    'bell',
+    [
+      ['bdg', '@'],
+      ['cnt', '2'],
+    ],
+    'pill',
+  ];
+  const QUIET = [
+    'true',
+    MUTE_OFF,
+    `${MUTE_OFF}. Упоминания и ответы вам приходят всегда`,
+    'bell-off',
+    [
+      ['bdg', '@'],
+      ['cnt mute', '2'],
+    ],
+    'pill mute',
+  ];
+  /** Кнопка, строка списка и счётчик вкладки. */
+  const muteView = () => [
+    ...['aria-pressed', 'aria-label', 'title'].map((a) => bell().getAttribute(a)),
+    ui.seen('Icon').find((p) => p.size === 18 && /^bell/.test(p.name))?.name,
+    nodes(option(7))
+      .find((n) => n.className === 'badges')
+      .childNodes.filter((n) => n.nodeType === 1)
+      .map((n) => [n.className, squash(n)]),
+    tag('span', cardTab('chat'))[0]?.className,
+  ];
+  const openMuted = async () => {
+    serve([request(7, { unread: 2, mentions: 1 })]);
+    S.unread = [{ ...unreadRow(7, 2), mentions: 1 }];
+    for (const h of [...H.resync]) h();
+    await until(() => unreadStore.byRequest[7] !== undefined);
+    await reload();
+    await openCard(7);
+  };
+
+  await guard('LR37', async () => {
+    let release;
+    await openMuted();
+    eq('LR37', 'до нажатия', muteView(), LOUD);
+    const hold = () =>
+      (S.hold = { names: ['request_chat_mute'], wait: new Promise((done) => (release = done)) });
+    const free = async () => {
+      S.hold = null;
+      release();
+      await ui.settle();
+    };
+    hold();
+    await fire(bell(), 'click');
+    eq('LR37', 'сразу', muteView(), QUIET);
+    await free();
+    eq(
+      'LR37',
+      'принято',
+      [muteView(), acts()],
+      [QUIET, [['request_chat_mute', { requestId: 7, muted: true }]]],
+    );
+    chatToasts.items = [];
+    S.broken = { request_chat_mute: 'INTERNAL' };
+    hold();
+    await fire(bell(), 'click');
+    eq('LR37', 'снято сразу', muteView(), LOUD);
+    await free();
+    eq('LR37', 'откат', [muteView(), toasts()], [QUIET, ['Не удалось изменить оповещения']]);
+    S.broken = {};
+    await setState({ kind: 'offline', server: 's' });
+    eq(
+      'LR37',
+      'без связи',
+      [bell().disabled, bell().getAttribute('title')],
+      [true, 'Нет связи с сервером'],
+    );
+    await setState(connected(1));
+    eq('LR37', 'связь вернулась', bell().disabled, false);
+    await openCard(7, { status: 'completed' });
+    ok('LR37', bell() !== undefined, 'у закрытой заявки кнопки нет');
+
+    S.chat = () => ({ state: 'not_migrated', conversation: null });
+    await openCard(8, {}, { tab: 'chat' });
+    await until(() => thread.requestThread.phase === 'not_migrated');
+    await ui.settle();
+    eq('LR37', 'переписка не перенесена', bell(), undefined);
+    S.chat = null;
+    setTab('info');
+    S.migrated = false;
+    for (const h of [...H.resync]) h();
+    await until(() => !unreadStore.migrated);
+    await openCard(7);
+    eq('LR37', 'не перенесена, чат не открывали', bell(), undefined);
+  });
+
+  await guard('LR38', async () => {
+    await openMuted();
+    for (const [name, ids, want] of [
+      ['заглушили', [7], QUIET],
+      ['включили', [], LOUD],
+    ]) {
+      S.muted = ids;
+      await send({ type: 'request_chat_state', requestId: 7, scope: 'mute', userId: 1 });
+      await until(() => (unreadStore.mutedIds[7] === true) === ids.includes(7));
+      await ui.settle();
+      eq('LR38', name, muteView(), want);
+    }
+    eq('LR38', 'сам Link ничего не менял', acts(), []);
+  });
+
   await app.close();
   return bad;
 }
@@ -3712,7 +4097,7 @@ const MUTANTS = [
   },
   ...[
     ['строка у Сотрудника', "requestsFeed.role !== 'employee' && isActive", 'isActive'],
-    ['строка у закрытой', ' && isActiveStatus(request.status)}', '}'],
+    ['строка у закрытой', ' && isActiveStatus(request.status),', ','],
     [
       'строка только у Администратора',
       "requestsFeed.role !== 'employee'",
@@ -3872,7 +4257,11 @@ const MUTANTS = [
     ],
     ['состояние ремонта', 'if (mine === last.repair) requestCard', 'requestCard'],
     ['история', '    if (mine !== last.history) return;\n', ''],
-    ['закрытие не отменяет заявку', '  last.request += 1;\n', ''],
+    [
+      'закрытие не отменяет заявку',
+      '  last.request += 1;\n  last.repair += 1;\n  last.history',
+      '  last.history',
+    ],
     ['прежняя не стёрта', '{ id, ...empty() });\n  reload', '{ id });\n  reload'],
   ].map(([name, from, to]) => ({
     name: `поздний ответ: ${name}`,
@@ -4382,6 +4771,143 @@ const MUTANTS = [
     to,
     expect: 'LR33',
   })),
+  ...[
+    ['роль решает', 'if (request.requestedByUserId !== userId) return false;', ''],
+    [
+      'картридж в любом статусе',
+      "    case 'free_form':\n      return request.status === 'open';",
+      "    case 'free_form':\n      return true;",
+    ],
+    ['картридж нельзя', "    case 'cartridge_replace':\n", ''],
+    ['созданный ремонт ждёт состояния', "      if (request.status === 'open') return true;\n", ''],
+    ['ремонт в любом статусе', "        request.status === 'in_progress' &&\n", ''],
+    ['чужое состояние ремонта', '        repairState?.requestId === request.id &&\n', ''],
+    ['перемещение не важно', '!state.moved && ', ''],
+    ['заход не важен', ' && state.visits.length === 0', ''],
+    [
+      '«Регистрация AD»',
+      '    default:\n      return false;',
+      "    default:\n      return request.status === 'open';",
+    ],
+  ].map(([name, from, to]) => ({
+    name: `отмена: ${name}`,
+    file: POLICY,
+    from,
+    to,
+    expect: 'LR34',
+  })),
+  ...[
+    ['без связи активна', '              disabled={offline}\n', '', 'LR34'],
+    [
+      'нет подписи без связи',
+      "title={offline ? 'Нет связи с сервером' : undefined}",
+      'title={undefined}',
+      'LR34',
+    ],
+    [
+      'кнопка над плашкой',
+      '        {#if handledInTrackly}\n          <LkCallout tone="info" align="center">Обработка заявки пока в Trackly</LkCallout>\n        {/if}\n',
+      '',
+      'LR34',
+    ],
+    ['окно поверх «Чата»', "open={currentTab() === 'requests'}", 'open={true}', 'LR34'],
+    ['«Отмена» вместо «Не отменять»', '    cancelLabel="Не отменять"\n', '', 'LR34'],
+    ['не красная', '    danger\n', '', 'LR34'],
+    ['один маршрут на всё', "if (requestType === 'repair') {", 'if (false) {', 'LR35'],
+    [
+      'версия на момент ответа',
+      'const { id, version, requestType } = asked;',
+      'const { id, requestType } = asked; const { version } = request;',
+      'LR35',
+    ],
+    ['итог не показан', 'if (linkUserId() === me) takeRequest(result, null);', '', 'LR35'],
+    [
+      'итог ремонта не показан',
+      'if (linkUserId() === me) takeRequest(result.request, result.state);',
+      '',
+      'LR35',
+    ],
+    ['тост другому пользователю', '    if (linkUserId() !== me) return;\n', '', 'LR35'],
+    ['окно осталось', '    asked = null;\n    getRequestsHost()', '    getRequestsHost()', 'LR35'],
+    ['фокус потерян', "document.getElementById('request-tab-info')?.focus();", '{}', 'LR35'],
+    ['отказ по версии - общий текст', "'OPTIMISTIC_LOCK_MISMATCH', ", '', 'LR36'],
+    ['отказ по статусу - общий текст', "'CONFLICT', 'VALIDATION'", "'CONFLICT'", 'LR36'],
+    ['любой отказ - «изменилась»', 'CHANGED.includes(parseAppError(e).code)', 'true', 'LR36'],
+    ['не перечитана', 'if (failure !== null) await rereadRequest();', '', 'LR36'],
+    ['фокус раньше чтения', 'await rereadRequest();', 'void rereadRequest();', 'LR36'],
+  ].map(([name, from, to, expect]) => ({ name: `отмена: ${name}`, file: INFO, from, to, expect })),
+  {
+    name: 'отмена: итог затёрт прежним чтением',
+    file: CARD_STORE,
+    from: '  last.request += 1;\n  last.repair += 1;\n  requestCard',
+    to: '  requestCard',
+    expect: 'LR35',
+  },
+  {
+    name: 'отмена: ответ попал в другую заявку',
+    file: CARD_STORE,
+    from: '  if (requestCard.id !== request.id) return;\n',
+    to: '',
+    expect: 'LR35',
+  },
+  {
+    name: 'отмена: чтение не ждёт состояния ремонта',
+    file: CARD_STORE,
+    from: "if (dto.requestType === 'repair') await readRepair(id);",
+    to: "if (dto.requestType === 'repair') setTimeout(() => void readRepair(id), 20);",
+    expect: 'LR36',
+  },
+  ...[
+    ['без связи активно', '    disabled={offline}\n', ''],
+    ['подпись не меняется', "muted ? 'Включить оповещения по этой заявке' : ", 'false ? label : '],
+    ['нет слов об упоминаниях', '`${label}. Упоминания и ответы вам приходят всегда`', 'label'],
+    ['нет aria-pressed', 'aria-pressed={muted}', 'aria-pressed={false}'],
+    ['значок прежний', "muted ? 'bell-off' : 'bell'", "'bell'"],
+    ['видно до переноса', 'unreadStore.migrated &&\n', 'true &&\n'],
+    ['видно на экране «не перенесена»', "requestThread.phase === 'not_migrated'", 'false'],
+    ['не нажимается', 'void toggleMute(requestId, !muted)', '{}'],
+  ].map(([name, from, to]) => ({
+    name: `заглушение: ${name}`,
+    file: MUTE,
+    from,
+    to,
+    expect: 'LR37',
+  })),
+  {
+    name: 'заглушение: нет отката',
+    file: UNREAD,
+    from: '    unreadStore.mutedIds = withMuted(requestId, prev);\n',
+    to: '',
+    expect: 'LR37',
+  },
+  {
+    name: 'заглушение: счётчик вкладки яркий',
+    file: CARD,
+    from: ' class:mute={isMuted(id)}',
+    to: '',
+    expect: 'LR37',
+  },
+  {
+    name: 'заглушение: строка ждёт ленту',
+    file: ROW,
+    from: 'unreadStore.loaded ? isMuted(id) : row.muted',
+    to: 'row.muted',
+    expect: 'LR38',
+  },
+  {
+    name: 'заглушение: до сводки строка без него',
+    file: ROW,
+    from: 'unreadStore.loaded ? isMuted(id) : row.muted',
+    to: 'isMuted(id)',
+    expect: 'LR7',
+  },
+  {
+    name: 'заглушение: чужой клиент не виден',
+    file: UNREAD,
+    from: "if (ev.scope !== 'draft') scheduleRefresh();",
+    to: "if (ev.scope === 'read') scheduleRefresh();",
+    expect: 'LR38',
+  },
 ];
 
 await gateMain({ tag: TAG, scriptUrl: import.meta.url, mutants: MUTANTS, runCases });

@@ -29,6 +29,8 @@
 //      `repairDevices =` стоит под проверкой `gen === repairLoadGen` (проверка раньше).
 //      RepairAssignDeviceModal: эффект зовёт repairs.deviceOptions() после
 //      `if (!open) return;` и без кэширующего `devices.length`.
+//  [H] RequestDetail (Фаза 57, D-02): условия «Отменить заявку» прежние - ровно три кнопки; правило Link
+//      (canCancelRequest) здесь не действует; repairFresh берётся из isRepairFresh(curState).
 //
 // Usage:
 //   node scripts/check-request-flow.mjs
@@ -187,6 +189,26 @@ export function check({ detail, labels, form, texts, page, send, assign, access 
     if (/devices\.length/.test(ae[1]))
       bad.push('[G] RepairAssignDeviceModal: кэширующее условие devices.length');
   }
+
+  // [H]
+  const shown = [
+    ...d.matchAll(
+      /\{(?:#|:else )if ([^\n]*)\}\s*<Button variant="destructive" onclick=\{\(\) => \(cancelModalOpen = true\)\}>/g,
+    ),
+  ].map((m) => m[1]);
+  const want = [
+    "isOwnRequest && request.status === 'in_progress' && repairFresh",
+    "isOwnRequest && (request.status === 'open' || (request.status === 'in_progress' && repairFresh))",
+    "isOwnRequest && request.status === 'open'",
+  ];
+  if (JSON.stringify(shown) !== JSON.stringify(want))
+    bad.push(`[H] условия «Отменить заявку» изменились: ${JSON.stringify(shown)}`);
+  const opens = d.split('cancelModalOpen = true').length - 1;
+  if (opens !== want.length)
+    bad.push(`[H] подтверждение отмены открывают ${opens} раз вместо ${want.length}`);
+  if (/canCancelRequest/.test(d)) bad.push('[H] видимость отмены решает правило Link');
+  if (!/const repairFresh = \$derived\(isRepairFresh\(curState\)\);/.test(d))
+    bad.push('[H] repairFresh не из isRepairFresh(curState)');
   return bad;
 }
 
@@ -288,6 +310,31 @@ function selftest() {
       'assign',
       '    if (!open) return;\n    let cancelled = false;',
       '    if (!open) return;\n    if (devices.length > 0) return;\n    let cancelled = false;',
+    ),
+    'h-role': mut(
+      'detail',
+      "{:else if isOwnRequest && request.status === 'open'}\n          <Button",
+      "{:else if request.status === 'open'}\n          <Button",
+    ),
+    'h-staff-repair': mut(
+      'detail',
+      "{#if isOwnRequest && request.status === 'in_progress' && repairFresh}",
+      '{#if isOwnRequest && repairFresh}',
+    ),
+    'h-repair': mut(
+      'detail',
+      "(request.status === 'open' || (request.status === 'in_progress' && repairFresh))}",
+      "request.status === 'open'}",
+    ),
+    'h-own-fresh': mut(
+      'detail',
+      '$derived(isRepairFresh(curState))',
+      '$derived(curState !== null)',
+    ),
+    'h-extra-button': mut(
+      'detail',
+      '<Button variant="primary" onclick={handleAccept}>Принять в работу</Button>',
+      '<Button onclick={() => (cancelModalOpen = true)}>Отменить заявку</Button>',
     ),
     'no-onOpenRequest': mut('page', 'onOpenRequest={(id) => (selectedId = id)}', ''),
   };

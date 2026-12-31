@@ -20,7 +20,7 @@ export function canCancelRequest({
   repairState: RepairStateDto | null;
   userId: number | null;
 }): boolean {
-  if (userId === null || request.requestedByUserId !== userId) return false;
+  if (request.requestedByUserId !== userId) return false;
   switch (request.requestType) {
     case 'cartridge_replace':
     case 'free_form':
