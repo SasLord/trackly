@@ -18,7 +18,6 @@
   import StateBar from '@trackly/chat/components/StateBar.svelte';
   import Thread from '@trackly/chat/components/Thread.svelte';
   import type { PeopleSource } from '@trackly/chat/policies/mentionList';
-  import type { ThreadTexts } from '@trackly/chat/policies/threadModels';
   import { onPrefsSignal } from '@trackly/chat/stores/conversations.svelte';
   import { isEditing } from '@trackly/chat/stores/edit.svelte';
   import { presenceOf } from '@trackly/chat/stores/presence.svelte';
@@ -37,6 +36,7 @@
   } from '@trackly/requests/chat/requestThreadStore.svelte';
   import { buildStateBar, type StateBarInput } from '@trackly/requests/chat/stateBar';
   import { toThreadEvents } from '@trackly/requests/chat/threadEvent';
+  import { PEOPLE_TEXT, requestThreadTexts, THREAD_TEXT } from '@trackly/requests/chat/threadTexts';
 
   let {
     request,
@@ -52,10 +52,6 @@
     jumpSeq?: number | null;
   } = $props();
 
-  const LOADING = 'Загрузка переписки…';
-  const LOAD_ERROR = 'Не удалось загрузить переписку.';
-  const FILE_MISSING = 'Файл не найден на диске.';
-  const FILE_ERROR = 'Не удалось открыть файл. Попробуйте ещё раз.';
   const CLOCK_MS = 60_000;
 
   setPresenceSource(presenceOf);
@@ -79,25 +75,7 @@
   const mergedInto = $derived(mine ? requestThread.mergedIntoRequestId : null);
   const file = $derived(viewer?.requestId === id ? viewer.file : null);
 
-  const texts = $derived<ThreadTexts>({
-    feedLabel: 'Переписка по заявке',
-    divider: 'Новое',
-    placeholder: 'Написать сообщение…',
-    emptyTitle:
-      mergedInto === null ? 'Сообщений пока нет' : `Сообщения перенесены в заявку №${mergedInto}`,
-    emptyBody:
-      mergedInto === null
-        ? 'Напишите, если нужно что-то уточнить по заявке. Можно приложить фото или файл.'
-        : null,
-    forwardNote: 'Получатели увидят сообщение, даже если у них нет доступа к заявке.',
-    deleteFilesNote: 'Файлы останутся во «Вложениях» заявки.',
-    removedFileHint: 'Убранный файл исчезнет и из «Вложений» заявки.',
-    loading: LOADING,
-    loadError: LOAD_ERROR,
-    closedDraft: 'Заявка закрыта. Черновик удалён.',
-    closedEdit: 'Заявка закрыта. Правка не сохранена.',
-    closedPending: 'Заявка закрыта — сообщение не отправлено',
-  });
+  const texts = $derived(requestThreadTexts(mergedInto));
 
   // Номер из ссылки относится к ленте, при которой пришёл: после объединения номера сообщений другие,
   // и лента, открытая заново, перешла бы не туда.
@@ -111,11 +89,7 @@
   const onreadevents = $derived(eventsReader(id));
   const peopleSource = $derived.by<PeopleSource>(() => {
     const own = id;
-    return {
-      load: () => requestChat.people(own),
-      emptyText: 'Никого не найдено среди тех, у кого есть доступ к заявке',
-      groups: ['Участвуют в заявке', 'Другие специалисты'],
-    };
+    return { ...PEOPLE_TEXT, load: () => requestChat.people(own) };
   });
 
   $effect(() => {
@@ -160,13 +134,13 @@
       const { items } = await attachments.list('request', own);
       if (gone()) return;
       const found = items.find((a) => a.id === fileId);
-      if (!found || found.missing) pushToast('error', FILE_MISSING);
+      if (!found || found.missing) pushToast('error', THREAD_TEXT.fileMissing);
       else if (found.viewable) viewer = { requestId: own, file: found };
       else await downloadAttachment(found);
     } catch (e) {
       if (gone()) return;
       const missing = e instanceof AttachmentFetchError && e.status === 404;
-      pushToast('error', missing ? FILE_MISSING : FILE_ERROR);
+      pushToast('error', missing ? THREAD_TEXT.fileMissing : THREAD_TEXT.fileError);
     }
   }
 
@@ -213,12 +187,12 @@
           {#if phase === 'not_migrated'}
             <RequestChatNotice {isAdmin} />
           {:else if phase === 'denied'}
-            <p>Нет доступа к переписке этой заявки.</p>
+            <p>{THREAD_TEXT.denied}</p>
           {:else if phase === 'error'}
-            <p role="alert">{LOAD_ERROR}</p>
-            <LkButton onclick={retryRequestThread}>Повторить</LkButton>
+            <p role="alert">{THREAD_TEXT.loadError}</p>
+            <LkButton onclick={retryRequestThread}>{THREAD_TEXT.retry}</LkButton>
           {:else}
-            <LkSpinner size={24} label={LOADING} />
+            <LkSpinner size={24} label={THREAD_TEXT.loading} />
           {/if}
         </div>
       </div>

@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from '@trackly/link-design/Icon.svelte';
+  import { NOT_MIGRATED_TEXT } from '@trackly/requests/chat/threadTexts';
 
   // Вместо ленты, пока старая переписка не перенесена (D-26, UI-SPEC §8.1). Кнопки нет: повторить
   // перенос может только запуск программы.
@@ -8,12 +9,9 @@
 
 <div class="notice">
   <span class="ico"><Icon name="warning" size={48} /></span>
-  <h2>Переписка ещё не перенесена</h2>
-  <p>
-    После обновления не удалось перенести сообщения в новый чат. Прежняя переписка сохранена, с
-    заявкой можно работать как обычно. Trackly попробует перенести её снова при следующем запуске.
-  </p>
-  {#if isAdmin}<p>Причина записана в журнал работы программы.</p>{/if}
+  <h2>{NOT_MIGRATED_TEXT.title}</h2>
+  <p>{NOT_MIGRATED_TEXT.body}</p>
+  {#if isAdmin}<p>{NOT_MIGRATED_TEXT.admin}</p>{/if}
 </div>
 
 <style>

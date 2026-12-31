@@ -13,6 +13,7 @@
 //   [K1] смена состояния заявки (событие, своё действие) чат не пересоздаёт, но данные в нём новые;
 //   [P1] что получает чат: заявка, ремонт из карточки, isAdmin; у «Регистрации в AD» чата нет;
 //   [M1] колокольчика нет до переноса и до ответа; подпись и подсказка в обоих состояниях;
+//   [T1] слова чата - из threadTexts пакета заявок, дословно; здесь RequestThread настоящий;
 //   [B1] счётчик на вкладке - из unreadStore, открытие вкладки его не меняет.
 // Ограничение: вид, высота и фокус проверяются в приложении.
 //
@@ -27,6 +28,9 @@ const TAG = '[check-request-chat-tab]';
 const REQ = 'features/requests/';
 const PAGE = REQ + 'RequestsPage.svelte';
 const DETAIL = REQ + 'RequestDetail.svelte';
+const THREAD = REQ + 'chat/RequestThread.svelte';
+const NOTICE = REQ + 'chat/RequestChatNotice.svelte';
+const TEXTS = '../../packages/requests/src/chat/threadTexts.ts';
 const MUTE = REQ + 'chat/ChatMuteToggle.svelte';
 const TARGET = '../../packages/requests/src/requestTarget.ts';
 const OPEN = REQ + 'requestTarget.ts';
@@ -37,6 +41,8 @@ const REAL = [
   PAGE,
   DETAIL,
   MUTE,
+  THREAD,
+  NOTICE,
   REQ + 'RequestsMasterDetail.svelte',
   KIT + 'DetailPanel.svelte',
   KIT + 'Tabs.svelte',
@@ -48,9 +54,12 @@ const STUBS = {
   export const connectWs = async () => () => {};`,
   '@trackly/transport/client': `export const apiCall = async (n, a) => {
     if (n === 'request_chat_unread') return globalThis.__h.unread;
+    if (n === 'request_chat_open') return globalThis.__h.open();
     return {};
   };`,
-  '@trackly/attachments/api': `export const attachments = { history: async () => [] };`,
+  '@trackly/attachments/api': `export const attachments = { history: async () => [], list: async () => globalThis.__h.files() };
+  export class AttachmentFetchError extends Error {}
+  export const downloadAttachment = async () => {};`,
   '$lib/stores/auth.svelte': `export const authStore = { user: globalThis.__h.user };`,
   'svelte-spa-router': `import { createSubscriber } from 'svelte/reactivity';
   let bump = () => {};
@@ -67,6 +76,8 @@ const STUBS = {
     transition: async () => ({}),
   };
   export const repairs = { getState: async (id) => h.repair(id) };`,
+  '@trackly/kit/stores/theme.svelte': `export const themeStore = { resolved: 'light' };`,
+  '../../chat/chatNotify.svelte': `export const requestOpenConversation = () => {};`,
   './chat/RequestThread.svelte': `export { default } from ${JSON.stringify(pathToFileURL(PROBE).href)};`,
 };
 
@@ -268,6 +279,87 @@ async function runCases(overrides) {
   );
   eq('B1', 'счётчик остался', app.labels().includes('Чат, непрочитанных: 5'), true);
   await app.close();
+
+  // ---------- [T1] ----------
+  const { toastStore } = await import(pkgUrl('kit', 'stores/toast.svelte.ts'));
+  const conversation = { id: 9, kind: 'request', requestId: B, lastReadSeq: 0, unreadCount: 0 };
+  const answer = (extra) => ({ state: 'ok', conversation, events: [], readAuditId: 0, ...extra });
+  const show = async (open, isAdmin = false) => {
+    await ui.closeAll();
+    H.open = open;
+    return ui.open(abs(THREAD), { request: request(B), repair: null, isAdmin });
+  };
+  const wait = await show(() => new Promise(() => {}));
+  eq('T1', 'загрузка', ui.one('LkSpinner').label, 'Загрузка переписки…');
+  await wait.close();
+  const fail = (code) => async () => {
+    throw { code, message: 'x' };
+  };
+  const failed = await show(fail('NETWORK_ERROR'));
+  eq(
+    'T1',
+    'ошибка',
+    [failed.text(), failed.labels()],
+    ['Не удалось загрузить переписку. Повторить', ['Повторить']],
+  );
+  const denied = await show(fail('FORBIDDEN'));
+  eq('T1', 'нет доступа', denied.text(), 'Нет доступа к переписке этой заявки.');
+  const OLD =
+    'Переписка ещё не перенесена После обновления не удалось перенести сообщения в новый чат. ' +
+    'Прежняя переписка сохранена, с заявкой можно работать как обычно. Trackly попробует ' +
+    'перенести её снова при следующем запуске.';
+  const old = async () => answer({ state: 'not_migrated', conversation: null });
+  eq('T1', 'не перенесена', (await show(old)).text(), OLD);
+  eq(
+    'T1',
+    'не перенесена, администратору',
+    (await show(old, true)).text(),
+    `${OLD} Причина записана в журнал работы программы.`,
+  );
+  await show(async () => answer());
+  const words = {
+    feedLabel: 'Переписка по заявке',
+    divider: 'Новое',
+    placeholder: 'Написать сообщение…',
+    emptyTitle: 'Сообщений пока нет',
+    emptyBody: 'Напишите, если нужно что-то уточнить по заявке. Можно приложить фото или файл.',
+    forwardNote: 'Получатели увидят сообщение, даже если у них нет доступа к заявке.',
+    deleteFilesNote: 'Файлы останутся во «Вложениях» заявки.',
+    removedFileHint: 'Убранный файл исчезнет и из «Вложений» заявки.',
+    loading: 'Загрузка переписки…',
+    loadError: 'Не удалось загрузить переписку.',
+    closedDraft: 'Заявка закрыта. Черновик удалён.',
+    closedEdit: 'Заявка закрыта. Правка не сохранена.',
+    closedPending: 'Заявка закрыта — сообщение не отправлено',
+  };
+  const live = ui.one('Thread');
+  eq('T1', 'слова ленты', live.texts, words);
+  eq(
+    'T1',
+    'люди',
+    [live.peopleSource.emptyText, live.peopleSource.groups],
+    [
+      'Никого не найдено среди тех, у кого есть доступ к заявке',
+      ['Участвуют в заявке', 'Другие специалисты'],
+    ],
+  );
+  const toasts = () => toastStore.items.splice(0).map((t) => t.message ?? t.text);
+  toasts();
+  H.files = async () => ({ items: [] });
+  live.onfile(1);
+  await ui.settle();
+  eq('T1', 'файла нет', toasts(), ['Файл не найден на диске.']);
+  H.files = fail('INTERNAL');
+  live.onfile(1);
+  await ui.settle();
+  eq('T1', 'файл не открылся', toasts(), ['Не удалось открыть файл. Попробуйте ещё раз.']);
+  await show(async () => answer({ mergedIntoRequestId: 23 }));
+  eq('T1', 'после объединения', ui.one('Thread').texts, {
+    ...words,
+    emptyTitle: 'Сообщения перенесены в заявку №23',
+    emptyBody: null,
+  });
+  await ui.closeAll();
   return bad;
 }
 
@@ -276,6 +368,19 @@ await gateMain({
   scriptUrl: import.meta.url,
   runCases,
   mutants: [
+    ...[
+      ['слово ленты', TEXTS, "divider: 'Новое'", "divider: 'Новые'"],
+      ['текст после объединения', TEXTS, 'перенесены в заявку №${mergedInto}', 'перенесены'],
+      ['текст до переноса', TEXTS, 'Прежняя переписка сохранена', 'Переписка сохранена'],
+      [
+        'экран не знает об объединении',
+        THREAD,
+        'requestThreadTexts(mergedInto)',
+        'requestThreadTexts(null)',
+      ],
+      ['свои слова в экране', THREAD, '{THREAD_TEXT.denied}', 'Нет доступа.'],
+      ['свои слова до переноса', NOTICE, '{NOT_MIGRATED_TEXT.title}', 'Не перенесена'],
+    ].map(([name, file, from, to]) => ({ name: `слова: ${name}`, file, from, to, expect: 'T1' })),
     {
       name: 'seq не попадает в ссылку',
       file: TARGET,

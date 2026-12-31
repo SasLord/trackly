@@ -391,9 +391,8 @@ async function runCases(overrides) {
   // R3
   {
     const v = await start({ chatmod_requests_list: [page([], 0, false)] });
-    const notice = fs
-      .readFileSync(abs('features/requests/chat/RequestChatNotice.svelte'), 'utf8')
-      .replace(/\s+/g, ' ');
+    const { NOT_MIGRATED_TEXT } = await import(pkgUrl('requests', 'chat/threadTexts.ts'));
+    const notice = Object.values(NOT_MIGRATED_TEXT);
     for (const t of [T.NOT_MIGRATED_TITLE, T.NOT_MIGRATED_TEXT, T.NOT_MIGRATED_ADMIN]) {
       ok('R3', v.has(t), `нет текста «${t}»`);
       ok('R3', notice.includes(t), `слова расходятся с вкладкой «Чат»: «${t}»`);

@@ -37,6 +37,7 @@ const DIR = 'features/requests/chat/';
 const FRAMES = '../../packages/requests/src/chat/requestChatFrames.ts';
 const API = '../../packages/requests/src/chat/requestChatApi.ts';
 const STORE = '../../packages/requests/src/chat/requestThreadStore.svelte.ts';
+const TEXTS = '../../packages/requests/src/chat/threadTexts.ts';
 const VIEW = DIR + 'RequestThread.svelte';
 const NOTICE = DIR + 'RequestChatNotice.svelte';
 const HOST = 'features/chat/chatHost.ts';
@@ -704,8 +705,9 @@ async function runCases(overrides) {
         [2, 1],
       ],
     );
-    const src = fs.readFileSync(abs(VIEW), 'utf8');
-    if (!src.includes('`Сообщения перенесены в заявку №${mergedInto}`'))
+    // Обе ветви и то, что экран берёт слова отсюда, держит check-request-chat-tab [T1].
+    const { requestThreadTexts } = await import(srcUrl(TEXTS));
+    if (requestThreadTexts(23).emptyTitle !== 'Сообщения перенесены в заявку №23')
       bad.push('[C1] нет текста об объединённой заявке');
   });
 
@@ -1065,7 +1067,7 @@ const MUTANTS = [
   {
     name: 'потерянный файл без тоста',
     file: VIEW,
-    from: "if (!found || found.missing) pushToast('error', FILE_MISSING);\n      else if",
+    from: "if (!found || found.missing) pushToast('error', THREAD_TEXT.fileMissing);\n      else if",
     to: 'if (!found || found.missing) return;\n      else if',
     expect: 'C4',
   },
