@@ -14,7 +14,7 @@
 //   [N3] чат открыт: окно активно - тихо, не активно - показ; открытие и возврат фокуса снимают тост;
 //   [N4] вне фокуса - ещё и уведомление ОС, переход ведёт в чат заявки;
 //   [N5] настройки: выключено, без звука, поводы группы «Заявки» по одному, скрывать через 6 секунд;
-//        решение их ждёт;
+//        решение их ждёт; выбор, сделанный в Link, доходит сигналом (Фаза 57, D-21);
 //   [N6] незакрытых тостов не больше трёх;
 //   [N7] снятие тоста одной заявки не трогает другую, неизвестная заявка - не ошибка;
 //   [N9] смена статуса, вложения и набор текста уведомлений не дают;
@@ -137,6 +137,7 @@ async function runCases(overrides) {
   const toast = await import(pkgUrl('kit', 'stores/toast.svelte.ts'));
   const scoped = await import(pkgUrl('kit', 'stores/userScoped.svelte.ts'));
   const { chatRead } = await import(pkgUrl('chat', 'stores/readTracker.svelte.ts'));
+  const { startChatConversations } = await import(pkgUrl('chat', 'stores/conversations.svelte.ts'));
   const sound = await import(pkgUrl('chat', 'soundPlayer.ts'));
   sound.setSoundUrls({ bright: { normal: 'normal', call: 'call' } });
   const { flushSync } = await import('svelte');
@@ -463,12 +464,23 @@ async function runCases(overrides) {
     await set({ notifChatMessages: false, notifChatMentions: false, notifChatReactions: false });
     await post(A, 'Шесть');
     eq('N5', 'группа «Чат» не при чём', texts().length, 1);
+    await set({ notifReqNew: false, notifReqStatus: false, notifReqOther: false });
+    await post(A, 'Семь');
+    eq('N5', 'поводы событий не при чём', texts().length, 1);
     await set({ notifEnabled: false });
     H.focus = false;
     H.sys = [];
     await post(A, 'Четыре');
     await post(A, 'Вам', { attention: 'mention' });
     eq('N5', 'выключено', [texts(), H.sys, H.played], [[], [], []]);
+    // Выбор сделан в Link: приходит сигнал, связь не рвалась.
+    await set({});
+    const stopList = startChatConversations();
+    H.prefs = { ...PREFS, notifReqMessages: false };
+    await emit({ type: 'im_state_changed', conversationId: null, scope: 'prefs' });
+    await post(A, 'Восемь');
+    stopList();
+    eq('N5', 'сигнал о настройках', texts(), []);
     // Событие пришло раньше настроек.
     await set({});
     const late = deferred();
@@ -883,6 +895,26 @@ const MUTANTS = [
     'reactions: p.notifReqReactions',
     'reactions: true',
     PREFS_FROM,
+  ),
+  mutant(
+    'настройка сообщений не учтена',
+    'N5',
+    'messages: p.notifReqMessages',
+    'messages: true',
+    PREFS_FROM,
+  ),
+  mutant(
+    'настройка упоминаний не учтена',
+    'N5',
+    'mentions: p.notifReqMentions',
+    'mentions: true',
+    PREFS_FROM,
+  ),
+  mutant(
+    'сигнал о настройках не слышен',
+    'N5',
+    'onPrefsSignal(refreshRequestPrefs)',
+    'onPrefsSignal(() => {})',
   ),
   mutant('заявка берёт группу «Чат»', 'N5', "scope: 'request'", "scope: 'chat'"),
   mutant(
