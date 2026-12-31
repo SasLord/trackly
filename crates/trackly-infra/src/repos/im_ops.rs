@@ -3409,13 +3409,17 @@ pub fn reaction_unread_count_on(
     conversation_id: i64,
     visible_from_seq: i64,
 ) -> Result<i64, AppError> {
-    conn.query_row(
+    // Из кэша соединения: зовётся на каждую заявку ленты и счётчиков.
+    conn.prepare_cached(
         "SELECT COUNT(DISTINCT u.message_id) FROM im_reaction_unread u \
          JOIN im_messages m ON m.id = u.message_id AND m.deleted_at_utc IS NULL \
          WHERE u.owner_user_id = ?1 AND u.conversation_id = ?2 AND u.seq >= ?3",
-        params![owner, conversation_id, visible_from_seq],
-        |r| r.get(0),
     )
+    .and_then(|mut s| {
+        s.query_row(params![owner, conversation_id, visible_from_seq], |r| {
+            r.get(0)
+        })
+    })
     .map_err(map_rusqlite)
 }
 

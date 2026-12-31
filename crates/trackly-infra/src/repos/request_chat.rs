@@ -999,18 +999,17 @@ pub fn unread_items_on(
                 (SELECT COALESCE(MAX(a.id), 0) FROM audit_log a \
                   WHERE a.entity_id = r.id AND {events} \
                     AND a.user_id IS NOT ?1 \
-                    AND a.id > COALESCE(rs.last_audit_id, {BASELINE_SQL})) \
+                    AND a.id > COALESCE(rs.last_audit_id, {BASELINE_SQL})), \
+                ({addressed} OR {MARKED_SQL}) \
            FROM requests r \
            LEFT JOIN im_conversations c ON c.request_id = r.id \
            LEFT JOIN im_reader_state rs ON rs.conversation_id = c.id AND rs.user_id = ?1 \
           WHERE r.deleted_at_utc IS NULL AND r.request_type <> 'ad_register'{visibility} \
-            AND (r.id IN (SELECT value FROM json_each(?2)) \
-                 OR c.id IN (SELECT conversation_id FROM im_mention_unread WHERE user_id = ?1) \
-                 OR c.id IN (SELECT conversation_id FROM im_reaction_unread \
-                              WHERE owner_user_id = ?1)) \
+            AND (r.id IN (SELECT value FROM json_each(?2)) OR {MARKED_SQL}) \
           ORDER BY r.id",
         involved = request_visibility_clause("?1"),
-        last_seq = last_unread_seq_sql(),
+        last_seq = unread_messages_sql("COALESCE(MAX(m.seq), 0)"),
+        addressed = unread_messages_sql(MAY_ADDRESS_ME_SQL),
         events = event_filter(),
         visibility = visibility_sql(staff),
     );
@@ -1028,7 +1027,10 @@ pub fn unread_items_on(
                 last_seq: r.get(5)?,
                 last_audit_id: r.get(6)?,
             };
-            Ok((item, r.get::<_, Option<i64>>(3)?, r.get::<_, i64>(4)?))
+            // Без ответов, упоминаний и меток считать нечего: на заявку это три запроса.
+            let marked = r.get::<_, Option<bool>>(7)?.unwrap_or(false);
+            let conv = r.get::<_, Option<i64>>(3)?.filter(|_| marked);
+            Ok((item, conv, r.get::<_, i64>(4)?))
         })
         .map_err(map_rusqlite)?
         .collect::<Result<Vec<_>, _>>()
@@ -1054,11 +1056,21 @@ pub fn unread_items_on(
     Ok(out)
 }
 
-/// Наибольший `seq` по условию [`UNREAD_MESSAGES_SQL`]: второго списка условий нет.
-fn last_unread_seq_sql() -> String {
+/// У беседы `c` есть метка упоминания от правки прочитанного или реакции на моё.
+const MARKED_SQL: &str = "(c.id IN (SELECT conversation_id FROM im_mention_unread \
+                                     WHERE user_id = ?1) \
+     OR c.id IN (SELECT conversation_id FROM im_reaction_unread WHERE owner_user_id = ?1))";
+
+/// Есть ли среди непрочитанных ответ (кому угодно) или упоминание меня. Шире, чем
+/// `unread_mention_count_on`: число считает он, здесь только отсев заявок без них.
+const MAY_ADDRESS_ME_SQL: &str = "COALESCE(MAX(m.reply_to_id IS NOT NULL OR EXISTS ( \
+     SELECT 1 FROM im_mentions x WHERE x.message_id = m.id AND x.user_id IN (?1, 0))), 0)";
+
+/// Другой итог по условию [`UNREAD_MESSAGES_SQL`]: второго списка условий нет.
+fn unread_messages_sql(select: &str) -> String {
     const COUNTED: &str = "COUNT(DISTINCT COALESCE(m.legacy_chat_id, -m.id))";
     debug_assert!(UNREAD_MESSAGES_SQL.contains(COUNTED));
-    UNREAD_MESSAGES_SQL.replacen(COUNTED, "COALESCE(MAX(m.seq), 0)", 1)
+    UNREAD_MESSAGES_SQL.replacen(COUNTED, select, 1)
 }
 
 /// Последняя запись всего журнала: события не новее её клиент считает старыми.
