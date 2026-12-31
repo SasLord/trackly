@@ -4,6 +4,7 @@
   import { onDestroy, onMount } from 'svelte';
   import { connectWs } from '@trackly/transport/ws';
   import ChatShell from '@trackly/chat/components/ChatShell.svelte';
+  import { setSurface } from '@trackly/link-design/surface';
   import { startNotifyBridge } from '../lib/notifyBridge.svelte';
   import { installLinkChatHost } from '../lib/chatHost';
   import { openOwnConversation, setConversationOpener } from '../lib/moderation.svelte';
@@ -21,6 +22,8 @@
   // Хост чата ставится при инициализации, ДО монтирования ChatShell: дочерние onMount
   // в Svelte 5 идут раньше $effect родителя (App.svelte), и getChatHost() падал при входе.
   installLinkChatHost();
+  // Окна и меню чата не остаются поверх «Заявок» и «Модерации».
+  setSurface(() => currentTab() === 'chat');
 
   let release: (() => void) | null = null;
   let destroyed = false;

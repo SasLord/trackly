@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // [check-lk-controls] Гейт элементов форм ДС Link (Фаза 57, план 09; D-01, DSN-10, T-57-09-01).
 //
-// Исполняет НАСТОЯЩИЕ LkCombobox, LkSelect, LkSegment, LkTextarea и LkConfirm в _component-harness.
+// Исполняет НАСТОЯЩИЕ элементы, окно и меню в _component-harness.
 //
 //   [LC1] LkCombobox ищет по названию, подсказке и названию группы без регистра и с «ё = е», пустые
 //         группы скрыты, закреплённая строка видна всегда и последней; разметка в названии - текст;
@@ -12,7 +12,9 @@
 //   [LC5] LkTextarea показывает ошибку и ставит aria-invalid, без ошибки их нет;
 //   [LC6] LkConfirm без cancelLabel показывает «Отмена», с ним - переданное слово;
 //   [LC7] в этих файлах нет {@html};
-//   [LC8] открытый список LkCombobox и LkSelect закрывает прокрутка вокруг поля, а чужая - нет.
+//   [LC8] открытый список LkCombobox и LkSelect закрывает прокрутка вокруг поля, а чужая - нет;
+//   [LC9] на скрытом экране (surface.ts) окна не видно, а с показом оно возвращается; меню и списки
+//         закрываются.
 // Ограничение: раскладка, прокрутка и фокус браузера здесь не исполняются.
 //
 // Usage: node scripts/check-lk-controls.mjs [--selftest]
@@ -20,7 +22,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { installComponents } from './_component-harness.mjs';
-import { gateMain, PKGS } from './_rune-harness.mjs';
+import { gateMain, PKGS, pkgUrl } from './_rune-harness.mjs';
 
 const DIR = '../../packages/link-design/src/';
 const file = (name) => path.join(PKGS, 'link-design/src', name);
@@ -30,8 +32,10 @@ const NAMES = [
   'LkSegment.svelte',
   'LkTextarea.svelte',
   'LkConfirm.svelte',
+  'LkModal.svelte',
+  'LkMenu.svelte',
 ];
-const [COMBO, SELECT, SEGMENT, TEXTAREA, CONFIRM] = NAMES.map(file);
+const [COMBO, SELECT, SEGMENT, TEXTAREA, CONFIRM, MODAL, MENU] = NAMES.map(file);
 const MARKUP = '<img src=x onerror=1>';
 
 const GROUPS = [
@@ -65,8 +69,11 @@ async function runCases(overrides) {
   if (bad.length > 0) return bad;
 
   const ui = await installComponents({ real: NAMES.map(file), overrides });
+  const { SvelteMap } = await import('svelte/reactivity');
+  const { SURFACE } = await import(pkgUrl('link-design', 'surface.ts'));
   const { document, window } = globalThis;
   window.innerHeight = 800;
+  globalThis.HTMLElement.prototype.querySelectorAll = () => [];
   // Его ищет svelte при подписке на события без всплытия (blur).
   globalThis.HTMLMediaElement ??= class {};
   globalThis.HTMLElement.prototype.getBoundingClientRect = () => ({
@@ -243,7 +250,6 @@ async function runCases(overrides) {
   };
   const other = document.createElement('div');
   document.body.append(other);
-  document.contains = (n) => document.body.contains(n);
   for (const [name, show, opener] of [
     ['LkCombobox', () => combo(), field],
     ['LkSelect', select, () => by('role', 'combobox')[0]],
@@ -262,6 +268,63 @@ async function runCases(overrides) {
     }
   }
   other.remove();
+
+  // --- Экран скрыли ---
+  const at = new SvelteMap([['shown', true]]);
+  const show = async (shown) => {
+    at.set('shown', shown);
+    await ui.settle();
+  };
+  const context = new Map([[SURFACE, () => at.get('shown')]]);
+  const dialogs = () => by('aria-modal', 'true').length;
+  await ui.closeAll();
+  await ui.open(MODAL, { open: true, title: 'Окно', onClose() {} }, context);
+  eq('LC9', 'окно', dialogs(), 1);
+  await show(false);
+  eq('LC9', 'окно на скрытом экране', dialogs(), 0);
+  await show(true);
+  eq('LC9', 'окно вернулось', dialogs(), 1);
+  await ui.closeAll();
+  await ui.open(MODAL, { open: true, title: 'Окно', onClose() {} });
+  eq('LC9', 'окно вне экранов', dialogs(), 1);
+  await ui.closeAll();
+  let closed = 0;
+  const anchor = { x: 0, y: 0 };
+  const items = [{ id: 'a', label: 'Пункт' }];
+  await ui.open(MENU, { items, anchor, onselect() {}, onclose: () => closed++ }, context);
+  eq('LC9', 'меню', closed, 0);
+  await show(false);
+  eq('LC9', 'меню на скрытом экране', closed, 1);
+  for (const [name, el, props, opener] of [
+    [
+      'LkCombobox',
+      COMBO,
+      {
+        id: 'c',
+        value: null,
+        groups: GROUPS,
+        placeholder: '',
+        searchPlaceholder: '',
+        emptyText: '',
+      },
+      field,
+    ],
+    [
+      'LkSelect',
+      SELECT,
+      { value: 'a', options: [{ v: 'a', label: 'Первая' }], label: 'Поле' },
+      () => by('role', 'combobox')[0],
+    ],
+  ]) {
+    await ui.closeAll();
+    await show(true);
+    await ui.open(el, { ...props, onchange() {} }, context);
+    await fire(opener(), 'click');
+    if (rows().length === 0) bad.push(`[LC9] ${name}: список не открылся`);
+    await show(false);
+    await show(true);
+    eq('LC9', `${name}: список на скрытом экране`, rows().length, 0);
+  }
 
   // --- LkSegment ---
   const picked = [];
@@ -334,7 +397,7 @@ async function runCases(overrides) {
       onconfirm() {},
       oncancel: () => cancelled++,
     });
-    eq('LC6', 'кнопки', dlg.labels(), [want, 'Да']);
+    eq('LC6', 'кнопки', dlg.labels(), ['Закрыть', want, 'Да']);
     if (dlg.labels().includes(want)) await dlg.click(want);
     eq('LC6', 'отмена вызвана', cancelled, 1);
   }
@@ -420,6 +483,27 @@ await gateMain({
         expect: 'LC8',
       },
     ]),
+    {
+      name: 'окно не прячется с экраном',
+      file: `${DIR}LkModal.svelte`,
+      from: '$derived(open && onScreen())',
+      to: '$derived(open)',
+      expect: 'LC9',
+    },
+    {
+      name: 'меню не закрывается с экраном',
+      file: `${DIR}LkMenu.svelte`,
+      from: 'if (!onScreen()) close();',
+      to: '',
+      expect: 'LC9',
+    },
+    ...['LkCombobox', 'LkSelect'].map((name) => ({
+      name: `${name}: список остаётся без экрана`,
+      file: `${DIR}${name}.svelte`,
+      from: 'disabled || !onScreen()',
+      to: 'disabled',
+      expect: 'LC9',
+    })),
     {
       name: 'нажаты все кнопки',
       file: DIR + 'LkSegment.svelte',

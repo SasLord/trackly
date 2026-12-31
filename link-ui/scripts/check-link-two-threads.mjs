@@ -6,7 +6,7 @@
 // заявки. Исполняются НАСТОЯЩИЕ сторы, threadSession, readObserver, ChatShell, Thread, Feed и
 // MessageGroup. Заглушены сокет, вложения, host.call и остальные компоненты: поле ввода заменяет вызов
 // тех же сторов, что зовёт Composer. Чат заявки - настоящий RequestThread Link с настоящей навигацией.
-// В TT1-TT7 рядом с ним стоит один ChatShell, и порядок его признаков можно нарушить; TT8-TT10 идут в
+// В TT1-TT7 рядом с ним стоит один ChatShell, и порядок его признаков можно нарушить; TT8-TT11 идут в
 // настоящем App: вкладки, «Модерация» и карточка заявки меняются так, как у пользователя.
 //
 //   [TT1] черновики беседы и заявки целы после перехода туда и обратно и сохранены каждый в своей;
@@ -22,7 +22,8 @@
 //   [TT7] неотправленное сообщение, правка и ответ в другую ленту не переезжают;
 //   [TT8] App: «Чат» - чат заявки - «Модерация» - назад - «Чат»: владелец, черновики, места и прочтение;
 //   [TT9] App: из заявки в заявку - черновик, место, отправка и поздний ответ остаются у своей;
-//   [TT10] App: «Информация» заявки беседу не закрывает и не перечитывает, правка в ней цела.
+//   [TT10] App: «Информация» заявки беседу не закрывает и не перечитывает, правка в ней цела;
+//   [TT11] App: меню и вопрос «Чата» не остаются поверх «Заявок» и «Модерации», вопрос возвращается.
 // Ограничение: раскладка здесь вычисленная (высота строк по номеру). Вид, настоящий Composer, фокус и
 // поведение WebView2 этот гейт не проверяет.
 //
@@ -44,6 +45,9 @@ const SHELL = CHAT + 'components/ChatShell.svelte';
 const THREAD = CHAT + 'components/Thread.svelte';
 const FEED = CHAT + 'components/Feed.svelte';
 const GROUP = CHAT + 'components/MessageGroup.svelte';
+const CONV_MENU = CHAT + 'components/ConversationMenu.svelte';
+const DESIGN = '../../packages/link-design/src/';
+const WINDOWS = ['LkMenu', 'LkConfirm', 'LkModal'].map((n) => `${DESIGN}${n}.svelte`);
 const OWNER = CHAT + 'stores/threadOwner.svelte.ts';
 const TRACKER = CHAT + 'stores/readTracker.svelte.ts';
 const SESSION = CHAT + 'threadSession.ts';
@@ -264,7 +268,19 @@ async function runCases(overrides) {
   const H = { ws: new Set(), resync: new Set(), calls: [], on: {}, user: 1 };
   globalThis.__h = H;
   const ui = await installComponents({
-    real: [SHELL, THREAD, FEED, GROUP, CHAT_TAB, APP, VIEW, REQUESTS, CARD].map(abs),
+    real: [
+      SHELL,
+      THREAD,
+      FEED,
+      GROUP,
+      CHAT_TAB,
+      APP,
+      VIEW,
+      REQUESTS,
+      CARD,
+      CONV_MENU,
+      ...WINDOWS,
+    ].map(abs),
     stubs: STUBS,
     overrides,
     roots: [path.resolve(abs(LINK))],
@@ -896,6 +912,16 @@ async function runCases(overrides) {
   const body = () => globalThis.document.body;
   const nodes = (n = body()) => [n, ...n.childNodes.flatMap((x) => nodes(x))];
   const byId = (id) => nodes().find((n) => n.attrs?.get('id') === id);
+  const click = (el) => {
+    const chain = [];
+    for (let x = el; x; x = x.parentNode) chain.push(x);
+    chain.push(globalThis.document, globalThis.window);
+    const e = { type: 'click', target: el, composedPath: () => chain, preventDefault() {} };
+    for (const node of chain) {
+      Object.defineProperty(e, 'currentTarget', { configurable: true, value: node });
+      node.fire(e, false);
+    }
+  };
   /** App на вкладке «Чат» с открытой беседой. */
   const openApp = async (id = A) => {
     await ui.open(abs(APP));
@@ -1066,6 +1092,43 @@ async function runCases(overrides) {
       [shellList() === list, layout.topRow(shellList()), edit.isEditing(A)],
       [true, was, true],
     );
+  });
+
+  await guard('TT11', async () => {
+    const seen = () =>
+      ['menu', 'dialog'].map((role) => nodes().filter((n) => n.attrs?.get('role') === role).length);
+    const openMenu = async () => {
+      ui.one('SidebarPanel').oncontextmenu(S.convs.get(A), { clientX: 1, clientY: 1 });
+      await ui.settle();
+    };
+    // Комната: «Покинуть комнату» спрашивает.
+    S.convs.set(A, conv(A, { kind: 'room', title: 'Отдел', peerUserId: null }));
+    await openApp();
+    await openMenu();
+    eq('TT11', 'меню', seen(), [1, 0]);
+    nav.openRequest(1, { tab: 'info' });
+    await ui.settle();
+    eq('TT11', 'меню поверх «Заявок»', seen(), [0, 0]);
+    nav.showTab('chat');
+    await ui.settle();
+    eq('TT11', 'меню не вернулось', seen(), [0, 0]);
+
+    await openMenu();
+    const leave = nodes().find(
+      (n) => n.attrs?.get('role') === 'menuitem' && n.textContent.includes('Покинуть'),
+    );
+    click(leave);
+    await until(() => seen()[1] === 1);
+    eq('TT11', 'вопрос', seen(), [0, 1]);
+    nav.openRequest(1, { tab: 'info' });
+    await ui.settle();
+    eq('TT11', 'вопрос поверх «Заявок»', seen(), [0, 0]);
+    mod.openModeration();
+    await ui.settle();
+    eq('TT11', 'вопрос поверх «Модерации»', seen(), [0, 0]);
+    nav.showTab('chat');
+    await ui.settle();
+    eq('TT11', 'вопрос вернулся', seen(), [0, 1]);
   });
 
   await closeShell();
@@ -1271,6 +1334,20 @@ const MUTANTS = [
     from: 'suspended={requestThreadVisible()}',
     to: "suspended={currentTab() === 'requests'}",
     expect: 'TT10',
+  },
+  {
+    name: 'окна «Чата» остаются на экране',
+    file: VIEW,
+    from: "  setSurface(() => currentTab() === 'chat');\n",
+    to: '',
+    expect: 'TT11',
+  },
+  {
+    name: 'окна «Чата» знают только про «Заявки»',
+    file: VIEW,
+    from: "setSurface(() => currentTab() === 'chat')",
+    to: "setSurface(() => currentTab() !== 'requests')",
+    expect: 'TT11',
   },
 ];
 

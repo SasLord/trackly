@@ -2,6 +2,7 @@
   import Icon from './Icon.svelte';
   import type { IconName } from './icons';
   import { mountInIsland } from './portal';
+  import { getSurface } from './surface';
 
   // Список выбора ДС Link (combobox без ввода): кнопка-поле 32px и свой список вместо системного.
   // Фокус всё время на кнопке (aria-activedescendant), поэтому цикл Tab модалки не рвётся.
@@ -34,6 +35,7 @@
   } = $props();
 
   const uid = `lk-select-${Math.random().toString(36).slice(2)}`;
+  const onScreen = getSurface();
   let btn = $state<HTMLButtonElement | null>(null);
   let list = $state<HTMLElement | null>(null);
   let open = $state(false);
@@ -78,7 +80,7 @@
   });
 
   $effect(() => {
-    if (disabled) open = false;
+    if (disabled || !onScreen()) open = false;
   });
 
   $effect(() => {

@@ -2,6 +2,7 @@
   import { tick } from 'svelte';
   import Icon from './Icon.svelte';
   import { mountInIsland } from './portal';
+  import { getSurface } from './surface';
 
   // Поле выбора с поиском ДС Link (Фаза 57, UI-SPEC §4.3): LkSelect плюс строка поиска, группы и
   // метка справа. Пока список открыт, фокус в строке поиска, выбор ведёт aria-activedescendant.
@@ -50,6 +51,7 @@
     onchange: (value: T) => void;
   } = $props();
 
+  const onScreen = getSurface();
   let btn = $state<HTMLButtonElement | null>(null);
   let list = $state<HTMLElement | null>(null);
   let search = $state<HTMLInputElement | null>(null);
@@ -144,7 +146,7 @@
   });
 
   $effect(() => {
-    if (disabled) open = false;
+    if (disabled || !onScreen()) open = false;
   });
 
   $effect(() => {

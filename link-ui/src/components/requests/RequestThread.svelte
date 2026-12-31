@@ -215,7 +215,7 @@
   {/if}
 </div>
 
-{#if viewer}
+{#if viewer && visible}
   <AttachmentViewer
     items={[viewer]}
     startId={viewer.id}

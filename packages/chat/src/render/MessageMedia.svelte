@@ -7,6 +7,7 @@
   import { CODEC_TEXT, mediaKind, pauseOthers } from '@trackly/attachments/media';
   import type { AttachmentDto } from '@trackly/attachments/types';
   import { formatFileSize } from '@trackly/kit/utils/formatFileSize';
+  import { getSurface } from '@trackly/link-design/surface';
   import type { ImMessageAttachment } from '../types';
 
   // Вложения сообщения (D-05). Метаданные берутся ТОЛЬКО из attachments[] сообщения: id из
@@ -30,6 +31,7 @@
     mode: 'inline' | 'blocks';
   } = $props();
 
+  const onScreen = getSurface();
   const entries = $derived(
     ids.map((id) => ({ id, item: attachments.find((a) => a.id === id) ?? null })),
   );
@@ -198,7 +200,12 @@
 {/if}
 
 {#if viewerId !== null}
-  <AttachmentViewer {items} startId={viewerId} open={true} onClose={() => (viewerId = null)} />
+  <AttachmentViewer
+    {items}
+    startId={viewerId}
+    open={onScreen()}
+    onClose={() => (viewerId = null)}
+  />
 {/if}
 
 <style>

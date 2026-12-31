@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { mountInIsland } from '@trackly/link-design/portal';
+  import { getSurface } from '@trackly/link-design/surface';
   import EmojiPicker from '../editor/EmojiPicker.svelte';
   import { byChar, normalizeEmojiChar, svgUrl } from '../emoji/emojiSet';
   import { isMine, popoverEmojis } from '../policies/reactionPolicy';
@@ -30,11 +31,16 @@
   } = $props();
 
   const GAP = 6;
+  const onScreen = getSurface();
   let el = $state<HTMLElement | null>(null);
   let pos = $state({ left: 0, top: 0 });
   let full = $state(false);
 
   const emojis = $derived(popoverEmojis(chatEmojiRecent.items));
+
+  $effect(() => {
+    if (!onScreen()) onClose();
+  });
 
   function src(char: string): string {
     const item = byChar.get(normalizeEmojiChar(char));

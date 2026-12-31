@@ -275,6 +275,7 @@ function installDom() {
     importNode: (n, deep) => n.cloneNode(deep),
     querySelector: () => null,
     querySelectorAll: () => [],
+    contains: (n) => n === doc || doc.body.contains(n),
     getElementById: () => null,
     hasFocus: () => true,
   });
@@ -337,12 +338,12 @@ export async function installComponents({ real, stubs = {}, overrides = {}, root
     for (const close of [...opened]) await close();
   };
 
-  /** Монтирует компонент по абсолютному пути. */
-  async function open(file, props = {}) {
+  /** Монтирует компонент по абсолютному пути; `context` - Map для getContext. */
+  async function open(file, props = {}, context = undefined) {
     const { default: Component } = await import(pathToFileURL(file).href);
     const target = new HTMLElement('div');
     globalThis.document.body.append(target);
-    const app = mount(Component, { target, props });
+    const app = mount(Component, { target, props, context });
     await settle();
     const close = async () => {
       opened.delete(close);

@@ -5,6 +5,7 @@
   // оставляла подложку висеть, когда владельца уничтожал родительский блок (группа сообщений
   // перестраивалась после удаления) — спиннер «Удалить» крутился вечно.
   import { mountInIsland } from './portal';
+  import { getSurface } from './surface';
 
   // Модалка ДС Link (§10.6). Монтируется внутрь ближайшего .lk-root (не в body):
   // тема и токены острова действуют, изоляция от ДС Trackly сохраняется.
@@ -31,6 +32,9 @@
     footer?: Snippet;
   } = $props();
 
+  const onScreen = getSurface();
+  /** Открыто, но экран окна скрыт: на виду его нет, введённое ждёт. */
+  const shown = $derived(open && onScreen());
   const titleId = `lk-modal-title-${Math.random().toString(36).slice(2)}`;
   const FOCUSABLE =
     'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -40,7 +44,7 @@
   let downOnBackdrop = false;
 
   $effect(() => {
-    if (!open) return;
+    if (!shown) return;
     prevFocus = document.activeElement as HTMLElement | null;
     void tick().then(() => {
       const preferred = initialFocus ? dialogEl?.querySelector<HTMLElement>(initialFocus) : null;
@@ -78,7 +82,7 @@
   }
 </script>
 
-{#if open}
+{#if shown}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     class="lk-backdrop"

@@ -4,6 +4,7 @@
   import LkButton from '@trackly/link-design/LkButton.svelte';
   import LkInput from '@trackly/link-design/LkInput.svelte';
   import { mountInIsland } from '@trackly/link-design/portal';
+  import { getSurface } from '@trackly/link-design/surface';
   import { linkError } from '../policies/toolbarModel';
 
   // Поповер ссылки (UI-SPEC §9.4, D-11): «Адрес», «Текст», «Сохранить ссылку», «Отмена»,
@@ -37,6 +38,7 @@
   // svelte-ignore state_referenced_locally
   let text = $state(initialText);
   let error: string | undefined = $state();
+  const onScreen = getSurface();
   let root: HTMLDivElement | undefined = $state();
 
   const left = $derived(Math.max(8, Math.min(anchor.left, window.innerWidth - W - 8)));
@@ -92,6 +94,10 @@
       save();
     }
   }
+
+  $effect(() => {
+    if (!onScreen()) onClose();
+  });
 
   function onDocDown(e: MouseEvent): void {
     if (root && !root.contains(e.target as Node)) onClose();

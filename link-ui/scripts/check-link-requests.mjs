@@ -85,7 +85,8 @@
 //   [LR49] общий выключатель и обрыв связи делают группы неактивными, значения остаются;
 //   [LR50] к заявке из уведомления под открытой формой: пустая закрыта, заполненная убрана и
 //         возвращается по «Создать заявку»; под открытое окно фокус не уходит;
-//   [LR51] вкладку выбрали стрелками: фокус остаётся на ней, поле ввода его не забирает.
+//   [LR51] вкладку выбрали стрелками: фокус остаётся на ней, поле ввода его не забирает;
+//   [LR52] окна и меню заявок видны только на «Заявках», просмотр файла тоже и возвращается.
 // Ограничение: вида, настоящего фокуса и WebView2 здесь нет, высоты строк в LR8 подставные. Поведение ленты чата при suspended
 // держит check-link-two-threads.
 //
@@ -143,6 +144,8 @@ const SEGMENT = '../../packages/link-design/src/LkSegment.svelte';
 const COMPOSE = '../../packages/chat/src/components/ComposeButton.svelte';
 
 const STUBS = {
+  '@trackly/link-design/surface': `export const setSurface = (f) => void globalThis.__h.surfaces.push(f);
+  export const getSurface = () => () => true;`,
   './transport.svelte': 'export const isTauri = true;',
   '@trackly/kit/stores/theme.svelte': `export const themeStore = { preference: 'system', resolved: 'light' };
   export const setTheme = () => {};`,
@@ -247,6 +250,8 @@ async function runCases(overrides) {
     layout: false,
   };
   const H = {
+    /** Кому показывать окна: по функции от каждого экрана. */
+    surfaces: [],
     ws: new Set(),
     resync: new Set(),
     native: new Map(),
@@ -4546,6 +4551,29 @@ async function runCases(overrides) {
     );
   });
 
+  await guard('LR52', async () => {
+    S.list = () => ({ items: [att(1)], ...OPEN });
+    await openCard(7);
+    await until(() => button('Открыть «файл1.pdf»') !== undefined);
+    await fire(button('Открыть «файл1.pdf»'), 'click');
+    const viewer = () => ui.seen('AttachmentViewer').some((p) => p.open);
+    // Экраны прежних входов убраны, но их функции остались: смотрим последнюю.
+    const shown = H.surfaces.filter((f) => f()).at(-1);
+    eq('LR52', 'на «Заявках»', [viewer(), shown?.()], [true, true]);
+    nav.showTab('chat');
+    await ui.settle();
+    eq('LR52', 'на «Чате»', [viewer(), shown?.()], [false, false]);
+    nav.showTab('requests');
+    await ui.settle();
+    eq('LR52', 'вернулись', [viewer(), shown?.()], [true, true]);
+    mod.openModeration();
+    await ui.settle();
+    eq('LR52', 'на «Модерации»', [viewer(), shown?.()], [false, false]);
+    mod.leaveModeration();
+    await ui.settle();
+    ui.one('AttachmentViewer').onClose();
+  });
+
   await app.close();
   return bad;
 }
@@ -6307,6 +6335,20 @@ const MUTANTS = [
     ['отметка не снимается', GUARD, 'el.removeAttribute(KEEP)', '{}', 'LR51'],
     ['поле не спрашивает об окне', GUARD, 'return !coveredByDialog(el);', 'return true;', 'LR51'],
     ['смотрит на нижнее окно', GUARD, 'dialogs[dialogs.length - 1]', 'dialogs[0]', 'LR51'],
+    [
+      'окна заявок остаются на экране',
+      REQUESTS,
+      "  setSurface(() => currentTab() === 'requests');\n",
+      '',
+      'LR52',
+    ],
+    [
+      'просмотр файла остаётся на экране',
+      FILES,
+      "open={q.viewerOpen && currentTab() === 'requests'}",
+      'open={q.viewerOpen}',
+      'LR52',
+    ],
     ['Editor не спрашивает', EDITOR, 'host && mayTakeFocus(host)', 'host', 'LR51'],
   ].map(([name, file, from, to, expect]) => ({
     name: `фокус: ${name}`,

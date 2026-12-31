@@ -3,6 +3,7 @@
   import Icon from './Icon.svelte';
   import type { IconName } from './icons';
   import { mountInIsland } from './portal';
+  import { getSurface } from './surface';
 
   // Меню ДС Link: список действий у кнопки или в точке правого клика. Узел переносится в
   // ближайший .lk-root (не в body): токены и тема острова действуют, изоляция от ДС Trackly
@@ -50,6 +51,7 @@
   } = $props();
 
   const uid = $props.id();
+  const onScreen = getSurface();
   let el = $state<HTMLElement | null>(null);
   let pos = $state({ left: 0, top: 0 });
   let closed = false;
@@ -59,6 +61,10 @@
     closed = true;
     onclose();
   }
+
+  $effect(() => {
+    if (!onScreen()) close();
+  });
 
   function enabled(): HTMLElement[] {
     const sel = '[role="menuitem"]:not([disabled]), [role="menuitemcheckbox"]:not([disabled])';

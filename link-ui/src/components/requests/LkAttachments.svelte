@@ -237,7 +237,7 @@
 <AttachmentViewer
   items={viewerItems}
   startId={q.viewerStartId}
-  open={q.viewerOpen}
+  open={q.viewerOpen && currentTab() === 'requests'}
   onClose={q.closeViewer}
 />
 

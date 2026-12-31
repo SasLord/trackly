@@ -4,6 +4,7 @@
   // переживает уход с вкладки.
   import { tick, untrack } from 'svelte';
   import { showChatToast } from '@trackly/chat/toast.svelte';
+  import { setSurface } from '@trackly/link-design/surface';
   import { refreshFeed, requestsFeed, setFeedGroup } from '@trackly/requests/feed.svelte';
   import { FORM_TEXTS } from '@trackly/requests/form/requestForm';
   import { clearRequestSearch } from '@trackly/requests/search.svelte';
@@ -12,6 +13,9 @@
   import RequestCard from './RequestCard.svelte';
   import RequestCreateModal from './RequestCreateModal.svelte';
   import RequestsSidebar from './RequestsSidebar.svelte';
+
+  // Окна и меню заявок не остаются поверх «Чата» и «Модерации».
+  setSurface(() => currentTab() === 'requests');
 
   let creating = $state(false);
   /** Форма с введённым убрана с экрана: «Создать заявку» вернёт её. */
