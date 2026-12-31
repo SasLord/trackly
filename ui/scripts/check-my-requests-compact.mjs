@@ -7,6 +7,7 @@
 //   [C1] заявка не открыта: сводка «Мои заявки» обычная; открыта - сжатая; вернулись к списку
 //        (сменили статус) - снова обычная;
 //   [C2] в сжатой сводке те же название, числа и подписи;
+//   [C4] поиск заявок сводку не меняет: она сжата, пока заявка открыта;
 //   [C3] у специалиста сводки нет ни до, ни после открытия;
 //   [L1] список на экране и при открытой заявке: другую открывают щелчок и Enter;
 //   [L2] выбранная строка прокручена в видимую часть один раз на выбор, в том числе по ссылке.
@@ -16,7 +17,7 @@
 
 import path from 'node:path';
 import { installComponents } from './_component-harness.mjs';
-import { gateMain, PKGS, SRC } from './_rune-harness.mjs';
+import { gateMain, PKGS, pkgUrl, SRC } from './_rune-harness.mjs';
 
 const TAG = '[check-my-requests-compact]';
 const REQ = 'features/requests/';
@@ -114,6 +115,13 @@ async function runCases(overrides) {
   ui.one('RequestDetail').onTransition();
   await ui.settle();
   eq('L2', 'обновление списка прокрутку не повторяет', H.scrolled.length, 2);
+  const search = await import(pkgUrl('requests', 'search.svelte.ts'));
+  search.searchRequests('картридж');
+  await ui.settle();
+  eq('C4', 'при поиске', [compact(), text(), rows().length], [[true], TEXT, 0]);
+  search.clearRequestSearch();
+  await ui.settle();
+  eq('C4', 'после поиска', [compact(), opened(), rows().length], [[true], 5, 3]);
   ui.one('RequestsSearchAndTabs').onFilterChange({ status: null });
   await ui.settle();
   eq('C1', 'вернулись к списку', compact(), [false]);
@@ -153,6 +161,13 @@ await gateMain({
       from: 'id="my-requests"\n          compact={selectedId !== null}',
       to: 'id="my-requests" compact',
       expect: 'C1',
+    },
+    {
+      name: 'поиск разворачивает сводку',
+      file: PAGE,
+      from: 'id="my-requests"\n          compact={selectedId !== null}',
+      to: 'id="my-requests"\n          compact={selectedId !== null && !requestSearch.active}',
+      expect: 'C4',
     },
     {
       name: 'сжатая сводка теряет разбивку',

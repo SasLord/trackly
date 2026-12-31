@@ -708,6 +708,13 @@ function selftest() {
       expect: /requestThreadStore\.svelte\.ts:\d+: .*chatmod_requests_list/,
     },
     {
+      name: 'команда персонала в поиске заявок',
+      file: '../packages/requests/src/api.ts',
+      from: "apiCall<unknown>('requests_search'",
+      to: "apiCall<unknown>('chatmod_requests_list'",
+      expect: /search\.svelte\.ts:\d+: .*chatmod_requests_list/,
+    },
+    {
       name: 'помощник не передаёт имя в apiCall',
       file: '../packages/requests/src/chat/requestChatApi.ts',
       from: 'apiCall<unknown>(name, args)',
