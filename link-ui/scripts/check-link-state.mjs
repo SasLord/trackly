@@ -184,7 +184,10 @@ export function check(root) {
       /kind\s*===\s*'connected'\)\s*void linkPrefs\.refresh\(\)/.test(at),
       '[S6] App.svelte не перечитывает настройку при connected',
     );
-    need(/linkPrefs\.reset\(\)/.test(at), '[S6] App.svelte не сбрасывает настройку до умолчаний');
+    need(
+      /kind === 'revoked'\)\s*linkPrefs\.reset\(\)/.test(at),
+      '[S6] App.svelte не сбрасывает настройку до умолчаний',
+    );
     need(
       !/<select\b|data-dir=|name="direction"|bind:value=\{\$linkPrefs/.test(at),
       '[S6] в App.svelte появился выбор направления (он допустим только в SettingsModal.svelte)',
@@ -373,7 +376,12 @@ function selftest() {
       "if (kind === 'connected') void linkPrefs.refresh();",
       "if (kind === 'connected') void 0;",
     ],
-    ['S6', FILES.app, 'linkPrefs.reset();', 'void 0;'],
+    [
+      'S6',
+      FILES.app,
+      "=== 'revoked')\n        linkPrefs.reset();",
+      "=== 'revoked')\n        void 0;",
+    ],
     ['S6', FILES.app, '<LkRoot ', '<select></select><LkRoot '],
     ['S6', FILES.prefsSync, 'normalizePrefs(raw)', 'raw as never'],
     ['S6', FILES.prefs, 'createPrefsSync(', 'createOther('],

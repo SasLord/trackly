@@ -20,6 +20,8 @@
 //   [B11] десктоп Trackly: системный канал не зависит от web-разрешения Notification (U-WR-08);
 //   [B12] вкладка в фокусе на другом экране — уведомление браузера вместо невидимой стопки; уход с
 //         экрана чата снимает стопку; при notifEnabled=false стопка не копится (B8) (U-WR-07).
+//   [B14] смена пользователя без пересоздания оболочки (Фаза 57): просьба открыть беседу и щелчок по
+//         уведомлению прежнего ничего не открывают, настройки читаются заново.
 //
 // Usage: node scripts/check-chat-browser-notify.mjs [--selftest]
 
@@ -368,6 +370,25 @@ async function runCases(overrides) {
   globalThis.Notification.permission = perm;
   H.desktop = false;
 
+  // B14: мост не перезапускается, сменился только пользователь.
+  await fresh([conv(1), conv(2)], { focus: false, screen: false });
+  await newMessage();
+  expect('B14', H.sys.length === 1, `стенд: уведомлений ${H.sys.length}`);
+  const speaks = () =>
+    nf.decideRequest({ event: 'message', attention: null, muted: false, open: false })?.show;
+  expect('B14', speaks() === true, 'стенд: уведомления первого выключены');
+  bridge.requestOpenConversation(1);
+  H.prefsRaw = { notifEnabled: false };
+  scoped.resetUserScoped();
+  await settle();
+  const openedNext = [];
+  const offNext = bridge.registerOpenHandler((id) => openedNext.push(id));
+  expect('B14', openedNext.length === 0, `открыта беседа прежнего: ${openedNext}`);
+  expect('B14', speaks() === false, 'настройки прежнего остались следующему');
+  H.sys[0]?.target.activate();
+  expect('B14', openedNext.length === 0, `щелчок по уведомлению прежнего: ${openedNext}`);
+  offNext();
+
   // B9: остановка возвращает заголовок.
   await fresh([conv(1, { unreadCount: 1 }), conv(2)], { focus: true });
   expect(
@@ -387,6 +408,27 @@ async function runCases(overrides) {
 }
 
 const MUTANTS = [
+  {
+    name: 'просьба открыть беседу достаётся следующему',
+    file: BN,
+    from: '  userEpoch += 1;\n  pendingOpen = null;',
+    to: '  userEpoch += 1;',
+    expect: 'B14',
+  },
+  {
+    name: 'щелчок по уведомлению прежнего пользователя',
+    file: BN,
+    from: ' && epoch === userEpoch',
+    to: '',
+    expect: 'B14',
+  },
+  {
+    name: 'настройки прежнего пользователя',
+    file: BN,
+    from: '      prefs = DEFAULT_PREFS;\n      if (getChatHost().userId() !== null) void loadPrefs();\n',
+    to: '',
+    expect: 'B14',
+  },
   {
     name: 'фокус читается по document.hidden',
     file: BN,

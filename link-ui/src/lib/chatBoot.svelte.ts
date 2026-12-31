@@ -3,63 +3,56 @@
 import { startChatConversations, unreadTotal } from '@trackly/chat/stores/conversations.svelte';
 import { loadDrafts } from '@trackly/chat/stores/drafts.svelte';
 import { reconcileAll } from '@trackly/chat/stores/pending.svelte';
+import { resetUserScoped } from '@trackly/kit/stores/userScoped.svelte';
 import { closeRequestThread } from '@trackly/requests/chat/requestThreadStore.svelte';
-import { resetUnread, startUnreadRealtime } from '@trackly/requests/chat/unreadStore.svelte';
-import { resetRequestNotify } from '@trackly/requests/notify/source.svelte';
-import { resetRequestsFeed, startRequestsFeed } from '@trackly/requests/feed.svelte';
-import { clearRequestSearch } from '@trackly/requests/search.svelte';
-import { showRequest } from './requestCard.svelte';
+import { startUnreadRealtime } from '@trackly/requests/chat/unreadStore.svelte';
+import { startRequestsFeed } from '@trackly/requests/feed.svelte';
+import { linkUserId } from './linkUser.svelte';
 import { resetRequestsNav } from './requestsNav.svelte';
 
 let refs = 0;
-let stopList: (() => void) | null = null;
-let stopRequests: (() => void) | null = null;
+let stops: Array<() => void> = [];
+/** Растёт с каждым запуском: ответ прежнему пользователю рассылку следующего не трогает. */
+let boot = 0;
 
-function startRequests(): void {
-  const stops = [startRequestsFeed(), startUnreadRealtime()];
-  stopRequests = () => {
-    for (const stop of stops) stop();
-  };
+function start(): void {
+  const mine = ++boot;
+  stops = [startChatConversations(), startRequestsFeed(), startUnreadRealtime()];
+  void (async () => {
+    await loadDrafts();
+    if (refs === 0 || mine !== boot) return;
+    void reconcileAll();
+  })();
+}
+
+function stop(): void {
+  for (const off of stops) off();
+  stops = [];
 }
 
 export function startChatBoot(): void {
   refs += 1;
-  if (refs > 1) return;
-  stopList = startChatConversations();
-  startRequests();
-  void (async () => {
-    await loadDrafts();
-    if (refs === 0) return;
-    void reconcileAll();
-  })();
+  if (refs === 1) start();
 }
 
 export function stopChatBoot(): void {
   if (refs === 0) return;
   refs -= 1;
   if (refs > 0) return;
-  stopList?.();
-  stopList = null;
-  stopRequests?.();
-  stopRequests = null;
+  stop();
 }
 
 /**
- * Смена пользователя или выход (T-57-18-01): чужих заявок не остаётся, на экране снова «Чат».
- * resetUserScoped Link не зовёт. Если вошёл уже следующий, его лента загружается заново.
+ * Смена пользователя или выход (T-57-18-01, T-57-33-02): все сторы чата, заявок и модерации забывают
+ * прежнего (их сбросы стоят в общем реестре), на экране снова «Чат». Если вошёл уже следующий, его
+ * беседы и заявки загружаются заново.
  */
-export function resetRequests(): void {
-  const running = stopRequests !== null;
-  stopRequests?.();
-  stopRequests = null;
+export function resetUserData(): void {
+  stop();
   closeRequestThread();
-  clearRequestSearch();
-  resetRequestsFeed();
-  resetUnread();
-  resetRequestNotify();
+  resetUserScoped();
   resetRequestsNav();
-  showRequest(null);
-  if (running) startRequests();
+  if (refs > 0 && linkUserId() !== null) start();
 }
 
 /** Счётчик вкладки «Чат»: число бесед, не сумма сообщений (D-23). В трей мост прибавляет заявки. */

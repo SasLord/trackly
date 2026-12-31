@@ -17,6 +17,7 @@ function isRouteAllowed(role: UserRole): boolean {
 }
 
 async function readOnce(): Promise<void> {
+  const asked = authStore.user?.id;
   let status: AuthStatusDto;
   try {
     status = await apiCall<AuthStatusDto>('auth_status', {});
@@ -25,7 +26,8 @@ async function readOnce(): Promise<void> {
     return;
   }
   const current = authStore.user;
-  if (current === null) return;
+  // Пока шёл ответ, вышли или вошёл другой: он о прежнем пользователе.
+  if (current === null || current.id !== asked) return;
   if (!status.user) {
     window.location.hash = '#/login';
     authStore.user = null;

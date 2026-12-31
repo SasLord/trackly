@@ -8,6 +8,7 @@
 // Сверка с сервером: старт приложения, возврат фокуса окну, onWsResync и срок expiresAtUtc,
 // сообщённый сервером. Всё подвешено в startModeSync() — одно место.
 import { untrack } from 'svelte';
+import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
 import { onWsResync } from '@trackly/transport/ws';
 import { modApi, type ModeStateDto } from './modApi';
 
@@ -50,6 +51,8 @@ const offListeners = new Set<OffListener>();
 const clearHooks = new Set<() => void>();
 let timer: ReturnType<typeof setTimeout> | undefined;
 let seq = 0;
+/** Запущенные сверки. */
+let syncs = 0;
 let lastAnnounceAt = 0;
 
 /** Подписка на «режим выключился» (экраны закрывают чужую ленту, меню, модалки). */
@@ -199,6 +202,15 @@ export function resetMode(): void {
   armTimer();
 }
 
+// Администратора сменил администратор: сверку никто не перезапустит, режим спрашивается здесь.
+// Не сразу: у вошедшего без прав эффекты сначала остановят сверку, и лишнего 403 не будет.
+registerUserScopedReset(() => {
+  resetMode();
+  queueMicrotask(() => {
+    if (syncs > 0 && modeStore.state === 'unknown') void refresh();
+  });
+});
+
 /**
  * Единственное место привязки сверки: старт, возврат фокуса, ресинк WS. Срок режима
  * ставит таймер сам (armTimer). Возвращает функцию остановки.
@@ -206,6 +218,7 @@ export function resetMode(): void {
 export function startModeSync(): () => void {
   // refresh() синхронно читает и пишет modeStore.state. Без untrack вызывающий $effect подписался бы
   // на стор и перезапускал сам себя без конца (гейт check-mode-sync-effect).
+  syncs += 1;
   untrack(() => void refresh());
   const onFocus = () => {
     void refresh();
@@ -215,6 +228,7 @@ export function startModeSync(): () => void {
     void refresh();
   });
   return () => {
+    syncs -= 1;
     if (typeof window !== 'undefined') window.removeEventListener('focus', onFocus);
     unsubResync();
     if (timer !== undefined) clearTimeout(timer);

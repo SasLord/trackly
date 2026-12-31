@@ -251,6 +251,29 @@ async function runCases(overrides) {
     `позднее событие потеряно: ${authStore.user?.role}`,
   );
 
+  // Ответ о прежнем пользователе следующего не меняет и не выводит (Фаза 57, план 33).
+  for (const late of ['manager', null]) {
+    setup('admin', '#/devices', late);
+    let answerLate;
+    h.respond = () => new Promise((r) => (answerLate = () => r(dto(late))));
+    const reading = session.refreshSessionAccess();
+    await new Promise((r) => setTimeout(r, 5));
+    const next = { id: 2, login: 'p', fullName: 'Петров П.П.', role: 'employee' };
+    authStore.user = next;
+    answerLate();
+    await reading;
+    expect(
+      'S',
+      authStore.user?.id === 2 && authStore.user.role === 'employee',
+      `поздний ответ (${late}) подменил вошедшего: ${JSON.stringify(authStore.user)}`,
+    );
+    expect(
+      'S',
+      window.location.hash === '#/devices',
+      `поздний ответ увёл: ${window.location.hash}`,
+    );
+  }
+
   // Подписки: одна на событие и одна на ресинк.
   setup('manager', '#/', 'manager');
   const stop = session.startSessionAccessWatch();
@@ -349,6 +372,13 @@ await gateMain({
       name: 'позднее событие делит старый запрос',
       file: SESSION,
       from: 'if (sent) stale = true;',
+      to: '',
+      expect: 'S',
+    },
+    {
+      name: 'поздний ответ о прежнем пользователе принят',
+      file: SESSION,
+      from: ' || current.id !== asked',
       to: '',
       expect: 'S',
     },

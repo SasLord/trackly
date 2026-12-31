@@ -162,7 +162,7 @@ let run: CatchRun | null = null;
 /** Заявки показанных сводок; true - непрочитанное о них уже знает и стор. */
 const summarized = new Map<number, boolean>();
 
-/** Чужих заявок не остаётся. Link при смене пользователя зовёт сам: resetUserScoped зовёт Trackly. */
+/** Чужих заявок не остаётся. */
 export function resetRequestNotify(): void {
   for (const t of tracks.values()) {
     stopTimer(t);

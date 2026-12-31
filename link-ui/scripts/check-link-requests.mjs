@@ -4520,23 +4520,25 @@ const MUTANTS = [
     expect: 'LR2',
   },
   {
-    name: 'App не сбрасывает заявки',
+    name: 'App не сбрасывает данные пользователя',
     file: APP,
-    from: '        resetRequests();\n',
+    from: '        resetUserData();\n',
     to: '',
     expect: 'LR3',
   },
+  // Сбросы сторов стоят в общем реестре; порядок и навигация - в chatBoot.
   ...[
-    ['лента', 'resetRequestsFeed();'],
-    ['находки', 'clearRequestSearch();'],
-    ['непрочитанное', 'resetUnread();'],
-    ['чат заявки', 'closeRequestThread();'],
-    ['выбранная заявка', 'resetRequestsNav();'],
-    ['карточка', 'showRequest(null);'],
-  ].map(([name, call]) => ({
+    ['весь реестр', BOOT, '  resetUserScoped();\n'],
+    ['лента', FEED, 'registerUserScopedReset(resetRequestsFeed);'],
+    ['находки', SEARCH_STORE, 'registerUserScopedReset(clearRequestSearch);'],
+    ['непрочитанное', UNREAD, 'registerUserScopedReset(resetUnread);'],
+    ['чат заявки', BOOT, '  closeRequestThread();\n'],
+    ['выбранная заявка', BOOT, '  resetRequestsNav();\n'],
+    ['карточка', CARD_STORE, 'registerUserScopedReset(() => showRequest(null));'],
+  ].map(([name, file, from]) => ({
     name: `сброс: остаётся ${name}`,
-    file: BOOT,
-    from: `  ${call}\n`,
+    file,
+    from,
     to: '',
     expect: 'LR3',
   })),
@@ -4550,15 +4552,18 @@ const MUTANTS = [
   {
     name: 'у следующего лента не загружается',
     file: BOOT,
-    from: '  if (running) startRequests();\n',
+    from: '  if (refs > 0 && linkUserId() !== null) start();\n',
     to: '',
     expect: 'LR3',
   },
   {
     name: 'выход оставляет подписки заявок',
     file: BOOT,
-    from: '  stopList = null;\n  stopRequests?.();',
-    to: '  stopList = null;',
+    // Останавливают двое: уход экрана и сброс данных пользователя.
+    edits: [
+      ['  if (refs > 0) return;\n  stop();\n', '  if (refs > 0) return;\n'],
+      ['  stop();\n  closeRequestThread();', '  closeRequestThread();'],
+    ],
     expect: 'LR3',
   },
   {
@@ -5787,8 +5792,20 @@ const MUTANTS = [
     ],
     ['Esc в находках не слышен', SEARCH, "e.key === 'Escape'", 'false', 'LR43'],
     ['поле не следит за поиском', SIDEBAR, "if (!requestSearch.active) query = '';", '', 'LR43'],
-    ['смена пользователя поиск не снимает', BOOT, '  clearRequestSearch();\n', '', 'LR44'],
-    ['поздний ответ прежнему', SEARCH_STORE, '    if (mine !== token) return;\n', '', 'LR44'],
+    [
+      'смена пользователя поиск не снимает',
+      SEARCH_STORE,
+      'registerUserScopedReset(clearRequestSearch);',
+      '',
+      'LR44',
+    ],
+    [
+      'поздний ответ прежнему',
+      SEARCH_STORE,
+      '    }\n    if (mine !== token) return;\n    sec.loading = false;',
+      '    }\n    sec.loading = false;',
+      'LR44',
+    ],
   ].map(([name, file, from, to, expect, from2, to2]) => ({
     name: `поиск: ${name}`,
     file,
@@ -5810,7 +5827,6 @@ const MUTANTS = [
     ],
     ['трей считает открытый чат', VIEW, 'opened: openedRequest', 'opened: () => null'],
     ['тост не ведёт никуда', APP, 'onOpen={openNotify}', 'onOpen={() => {}}'],
-    ['карточки прежнего пользователя', BOOT, '  resetRequestNotify();\n', ''],
   ].map(([name, file, from, to]) => ({
     name: `уведомления: ${name}`,
     file,
@@ -5818,6 +5834,15 @@ const MUTANTS = [
     to,
     expect: 'LR45',
   })),
+  {
+    // Уносят двое: реестр сбросов и пересозданный мост.
+    name: 'уведомления: карточки прежнего пользователя',
+    file: BOOT,
+    from: '  resetUserScoped();\n',
+    to: '',
+    also: [[APP, [['{#key accountId}', '{#key 0}']]]],
+    expect: 'LR45',
+  },
   ...[
     ['«Новые заявки» видит Сотрудник', REASONS, ', staff: true }', ' }', 'LR46'],
     [

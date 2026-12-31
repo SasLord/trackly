@@ -52,13 +52,13 @@ const INFO = UI + 'RequestInfo.svelte';
 const CREATE = UI + 'RequestCreateModal.svelte';
 const SEARCH = UI + 'RequestSearch.svelte';
 const REASONS = LINK + 'components/NotifyReasons.svelte';
+const BOOT = LINK + 'lib/chatBoot.svelte.ts';
 const CARD_STORE = LINK + 'lib/requestCard.svelte.ts';
 const FEED = REQ + 'feed.svelte.ts';
 const FOUND = REQ + 'search.svelte.ts';
 const UNREAD = REQ + 'chat/unreadStore.svelte.ts';
 const THREAD_STORE = REQ + 'chat/requestThreadStore.svelte.ts';
 const NOTIFY = REQ + 'notify/source.svelte.ts';
-const SHAPE = REQ + 'shape.ts';
 const abs = (rel) => path.join(SRC, rel);
 const until = (cond) => untilMs(cond, 4000);
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -424,6 +424,10 @@ async function runCases(overrides) {
     }),
     im_reactions_unread: () => ({ items: [] }),
     link_prefs_get: () => ({}),
+    chatmod_mode_get(me) {
+      if (S.roles[me] !== 'admin') throw { code: 'FORBIDDEN', message: 'нет прав' };
+      return { active: true, expiresAtUtc: Math.floor(Date.now() / 1000) + 3600, via: 'link' };
+    },
   };
 
   const event = (state) => ({
@@ -850,7 +854,7 @@ async function runCases(overrides) {
         [true, 'Не включается монитор', true],
       );
       await submitButton().onclick();
-      eq('без связи ничего не ушло', S.posts, []);
+      eq('без связи ничего не ушло', asked('requests_create'), 0);
       form().onClose();
       await goOnline();
 
@@ -1023,6 +1027,7 @@ async function runCases(overrides) {
       );
       ok(squash(card()).includes('Выберите заявку'), `карточка: ${squash(card())}`);
       await lateSearch('доступ отобран', 4, () => lose(4));
+      await vanished('отобрана не открытая', 4);
     },
   );
 
@@ -1128,11 +1133,13 @@ async function runCases(overrides) {
         if (requestsNav.requestId !== null) out.push('открытая заявка');
         if (form() !== null) out.push('форма');
         if (modeStore.state === 'on') out.push('режим расследования');
+        if (mod.moderation.open) out.push('экран «Модерация»');
         return out;
       };
       const fillAll = async () => {
         await showEverywhere(3);
         await openForm('Текст первого');
+        ok(await until(() => modeStore.state === 'on'), 'стенд: режим расследования не включён');
         const { conversations, drafts: d } = stores();
         eq(
           'стенд: у первого всё есть',
@@ -1144,6 +1151,7 @@ async function runCases(overrides) {
       const inFlight = async () => {
         const release = holdAll();
         void submitButton().onclick();
+        mod.openModeration();
         H.calls = [];
         for (const h of [...H.resync]) h();
         await send(changed(2));
@@ -1168,6 +1176,10 @@ async function runCases(overrides) {
         await fillAll();
         const lateFirst = await inFlight();
         await away();
+        if (how === 'выход') {
+          await lateFirst();
+          eq('выход: поздние ответы никому', left(1), []);
+        }
         // Следующий вошёл, а его ответов ещё нет: на экране не должно быть и прежних.
         const answerSecond = holdAll();
         await setState(connected(2));
@@ -1279,10 +1291,11 @@ async function runCases(overrides) {
         await scrollTo(1e9);
         // Заявка из ещё не загруженного хвоста поднимается наверх, пока грузится порция.
         if (turns % 5 === 0) {
-          const id = 10 + turns;
-          say(id);
-          await send(changed(id));
-          ok(await until(() => ids()[0] === id), `№${id} не поднялась`);
+          for (const id of [10 + turns, 990 - turns]) {
+            say(id);
+            await send(changed(id));
+            ok(await until(() => ids()[0] === id), `№${id} не поднялась`);
+          }
         }
         ok(await until(() => ids().length > n), `порция ${turns} не пришла: ${n}`);
         await until(() => !requestsFeed.loadingMore);
@@ -1325,7 +1338,7 @@ const MUTANTS = [
   [
     'сорвавшееся чтение стирает список',
     FEED,
-    '    // Повторит следующее событие или ресинк.\n',
+    '    // Остаются отмеченными: перечитает следующее событие или ресинк.\n',
     '    requestsFeed.items = [];\n',
     'LL1',
   ],
@@ -1401,13 +1414,25 @@ const MUTANTS = [
     '    requestCard.request = dto;',
     'LL6',
   ],
+  ['App никого не забывает', APP, '        resetUserData();\n', '', 'LL6'],
+  ['сторы чата не сброшены', BOOT, '  resetUserScoped();\n', '', 'LL6'],
   [
-    'чужая форма ответа принята',
-    SHAPE,
-    '  if (!ok(res)) throw new Error(`${name}: неверный ответ`);\n',
+    'у следующего ничего не загружается',
+    BOOT,
+    '  if (refs > 0 && linkUserId() !== null) start();\n',
     '',
-    'LL7',
+    'LL6',
   ],
+  ['находки после обрыва', FOUND, '    onWsResync(rereadHits),\n', '', 'LL2'],
+  [
+    'находки не знают об отобранном доступе',
+    FOUND,
+    "      if (ev.type === 'access_changed') rereadHits();\n",
+    '',
+    'LL3',
+  ],
+  ['находки удалённой', FOUND, '      sections.requests.dropRemoved();\n', '', 'LL4'],
+  ['поздний ответ возвращает удалённую', FOUND, ' && alive(item)', '', 'LL4'],
   [
     'ошибка первой загрузки молчит',
     FEED,
@@ -1418,10 +1443,10 @@ const MUTANTS = [
   ['заглушение до переноса', MUTE, 'unreadStore.migrated &&\n      !(', '!(false && ', 'LL8'],
   ['до переноса ищем и сообщения', FOUND, '&& !notMigrated()', '', 'LL8'],
   [
-    'поднявшаяся заявка остаётся и на прежнем месте',
+    'порция заменяет прежние',
     FEED,
-    'const byId = (): Map<number, RequestFeedRowDto> =>\n  new Map(requestsFeed.items.map((row) => [row.request.id, row]));',
-    'const byId = (): Map<number, RequestFeedRowDto> =>\n  new Map(requestsFeed.items.map((row, i) => [-i - 1, row]));',
+    '    const rows = byId();\n    merge(rows, page.items);',
+    '    const rows = new Map();\n    merge(rows, page.items);',
     'LL9',
   ],
   [

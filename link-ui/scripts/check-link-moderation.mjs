@@ -148,7 +148,7 @@ export function check(root) {
       '[LM1] App: признак меню не из moderation.canModerate',
     );
     need(
-      /<div\s+class="pane"[^>]*hidden=\{tabNow !== 'chat'\}\s*>\s*<ChatView onprofile=\{openProfile\} \/>\s*<\/div>/.test(
+      /<div\s+class="pane"[^>]*hidden=\{tabNow !== 'chat'\}\s*>\s*(?:<!--[^>]*-->\s*)?\{#key accountId\}<ChatView onprofile=\{openProfile\} \/>\{\/key\}\s*<\/div>/.test(
         app,
       ) &&
         /<div\s+class="pane"[^>]*hidden=\{tabNow !== 'requests'\}\s*>\s*<RequestsView \/>\s*<\/div>/.test(
@@ -705,8 +705,8 @@ function selftest() {
     [
       'LM16',
       APP,
-      '          <ChatView onprofile={openProfile} />\n        </div>',
-      '          <ChatView onprofile={openProfile} />\n          <ChatToastHost />\n        </div>',
+      '<ChatView onprofile={openProfile} />{/key}\n        </div>',
+      '<ChatView onprofile={openProfile} />{/key}\n          <ChatToastHost />\n        </div>',
     ],
     ['LM17', VIEW, "chatHidden={currentTab() !== 'chat'}", ''],
     ['LM17', VIEW, "currentTab() !== 'chat'", 'currentTab() === null'],

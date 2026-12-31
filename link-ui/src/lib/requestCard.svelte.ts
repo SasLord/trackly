@@ -63,7 +63,6 @@ export function showRequest(id: number | null): void {
   reload();
 }
 
-// Link при смене пользователя зовёт showRequest(null) сам, в resetRequests.
 registerUserScopedReset(() => showRequest(null));
 
 function close(): void {

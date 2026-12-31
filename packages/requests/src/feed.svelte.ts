@@ -83,7 +83,7 @@ function clearList(): void {
   requestsFeed.hasMore = false;
 }
 
-/** Пустая лента «Активных». Link зовёт сам: `resetUserScoped` вызывает только Trackly. */
+/** Пустая лента «Активных». */
 export function resetRequestsFeed(): void {
   clearList();
   requestsFeed.group = 'active';

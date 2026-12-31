@@ -201,7 +201,7 @@ export function check(root) {
       '[L9] App.svelte: startAvatars() не один раз или раньше installLinkChatHost()',
     );
     need(
-      /\$effect\(\(\) => \{\s*if \(!inShell \|\| accountId === null\) return;\s*return untrack\(\(\) => \{\s*const stopNotice = startAvatarNotice\(raiseAvatarNotice\);\s*const stopStore = startAvatars\(\);\s*return \(\) => \{\s*stopStore\(\);\s*stopNotice\(\);\s*dismissNotify\(AVATAR_NOTICE_KEY\);\s*resetRequests\(\);\s*\};\s*\}\);\s*\}\);/.test(
+      /\$effect\(\(\) => \{\s*if \(!inShell \|\| accountId === null\) return;\s*return untrack\(\(\) => \{\s*const stopNotice = startAvatarNotice\(raiseAvatarNotice\);\s*const stopStore = startAvatars\(\);\s*return \(\) => \{\s*stopStore\(\);\s*stopNotice\(\);\s*dismissNotify\(AVATAR_NOTICE_KEY\);\s*\};\s*\}\);\s*\}\);/.test(
         a,
       ),
       '[L9] App.svelte: стор фото или уведомление о своём фото не останавливаются при выходе и смене пользователя, или подписка позже стора',
@@ -222,6 +222,14 @@ export function check(root) {
       '[L9] App.svelte: щелчок по уведомлению о своём фото не открывает «Профиль»',
     );
   }
+  // Прежний пользователь забыт до обновления экранов: эффект обязан быть $effect.pre.
+  if (app !== null)
+    need(
+      /\$effect\.pre\(\(\) => \{\s*const id = accountId;\s*untrack\(\(\) => \{\s*if \(lastUserId !== null && lastUserId !== id\) \{\s*linkPrefs\.reset\(\);\s*resetUserData\(\);\s*\}\s*lastUserId = id;/.test(
+        stripComments(app),
+      ),
+      '[L9] App.svelte: смена пользователя не сбрасывает его данные из $effect.pre',
+    );
   const settings = read(root, 'link-ui/src/components/SettingsModal.svelte', violations, 'L9');
   if (settings !== null) {
     const m = stripComments(settings);
@@ -634,6 +642,8 @@ function selftest() {
       '      const stopStore = startAvatars();\n      const stopNotice = startAvatarNotice(raiseAvatarNotice);\n',
     ],
     ['L9', 'link-ui/src/App.svelte', '        dismissNotify(AVATAR_NOTICE_KEY);\n', ''],
+    ['L9', 'link-ui/src/App.svelte', '  $effect.pre(() => {', '  $effect(() => {'],
+    ['L9', 'link-ui/src/App.svelte', '        resetUserData();\n', ''],
     ['L9', 'link-ui/src/App.svelte', '    initialSection={settingsSection}\n', ''],
     ['L9', 'link-ui/src/components/SettingsModal.svelte', '>Профиль</button', '>Фото</button'],
     [

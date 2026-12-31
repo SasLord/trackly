@@ -43,7 +43,6 @@ let token = 0;
 let userEpoch = 0;
 let timer: ReturnType<typeof setTimeout> | null = null;
 
-/** Link при смене пользователя зовёт сам: `resetUserScoped` вызывает только Trackly. */
 export function resetUnread(): void {
   token += 1;
   userEpoch += 1;

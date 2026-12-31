@@ -53,10 +53,10 @@
   import { linkStore, screenFor } from './lib/linkState';
   import { linkPrefs } from './lib/linkPrefs';
   import { installLinkChatHost } from './lib/chatHost';
-  import { linkUserId, linkUserName } from './lib/linkUser.svelte';
+  import { linkUserId, linkUserName, startLinkUser } from './lib/linkUser.svelte';
   import {
     chatUnreadConvs,
-    resetRequests,
+    resetUserData,
     startChatBoot,
     stopChatBoot,
   } from './lib/chatBoot.svelte';
@@ -65,6 +65,8 @@
   setPresenceSource(presenceOf);
   // Фото людей там же (Фаза 55.3, D-16).
   setAvatarSource(avatarOf);
+  // До первого экрана: иначе id вошедшего появился бы уже после монтирования «Чата».
+  startLinkUser();
 
   let aboutOpen = $state(false);
   let settingsOpen = $state(false);
@@ -171,9 +173,21 @@
   const account = $derived(
     accountId !== null && accountName !== null ? { id: accountId, name: accountName } : null,
   );
+  // Смена пользователя или выход: сторы забывают прежнего ДО обновления экранов. Уходя с экрана,
+  // «Чат» сохраняет черновик и место, а записались бы они уже следующему ($effect.pre, как в Trackly).
+  let lastUserId: number | null = null;
+  $effect.pre(() => {
+    const id = accountId;
+    untrack(() => {
+      if (lastUserId !== null && lastUserId !== id) {
+        linkPrefs.reset();
+        resetUserData();
+      }
+      lastUserId = id;
+    });
+  });
   // Версии фото и право менять своё - пока пользователь вошёл, в том числе на «Модерации» (D-16).
-  // Стоит после установки хостов. resetUserScoped Link не зовёт, поэтому при смене учётной записи
-  // стор останавливается (это его очищает) и запускается заново.
+  // Стоит после установки хостов. При смене учётной записи запускается заново.
   $effect(() => {
     if (!inShell || accountId === null) return;
     return untrack(() => {
@@ -185,8 +199,6 @@
         stopNotice();
         // Чужая карточка о фото вошедшему следом не достаётся.
         dismissNotify(AVATAR_NOTICE_KEY);
-        // Заявки прежнего пользователя тоже; на экране снова «Чат».
-        resetRequests();
       };
     });
   });
@@ -327,7 +339,8 @@
           aria-labelledby="link-tab-chat"
           hidden={tabNow !== 'chat'}
         >
-          <ChatView onprofile={openProfile} />
+          <!-- Открытая беседа и мост уведомлений живут в компоненте: следующему они новые. -->
+          {#key accountId}<ChatView onprofile={openProfile} />{/key}
         </div>
         <div
           class="pane"

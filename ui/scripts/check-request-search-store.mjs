@@ -16,6 +16,10 @@
 //   [Q9] пустая страница сообщений с hasMore: «ещё» не предлагается, стоит partial; непустая
 //        догрузку не останавливает;
 //   [Q10] смена пользователя и сброс стирают находки, отменяют ответ в пути и отложенный запрос;
+//   [Q11] пока запрос стоит, находки следуют за правами (план 33): удалённая заявка уходит сразу и с
+//        поздним ответом не возвращается; изменение доступа и обрыв тихо перечитывают показанное
+//        вместе с догруженным, «Показать ещё» и новый запрос этому не мешают; сбой ничего не стирает;
+//        без запроса сокет не слушается;
 //   [S1] сбой и медленный ответ одной секции не трогают другую;
 //   [S2] переписка не перенесена - секции сообщений нет и запроса нет; пока это неизвестно, ищем;
 //   [S3] includeAdRegister уходит, только если попросили, в том числе с «Показать ещё» и «Повторить».
@@ -33,8 +37,8 @@ const REQ = 'requests_search';
 const MSG = 'request_chat_search';
 
 const STUBS = {
-  '@trackly/transport/ws': `export const onWsEvent = () => () => {};
-  export const onWsResync = () => () => {};`,
+  '@trackly/transport/ws': `export const onWsEvent = (h) => { const s = globalThis.__h.ws; s.add(h); return () => s.delete(h); };
+  export const onWsResync = (h) => { const s = globalThis.__h.resync; s.add(h); return () => s.delete(h); };`,
   '@trackly/transport/client': `export const apiCall = (name, args) => globalThis.__h.call(name, args);`,
 };
 
@@ -102,6 +106,8 @@ const KINDS = [
 
 async function runCases(overrides) {
   const H = {
+    ws: new Set(),
+    resync: new Set(),
     calls: [],
     answers: {},
     call: async (name, args) => {
@@ -241,6 +247,108 @@ async function runCases(overrides) {
       await retry(key);
       eq('Q8', `${key}, ${name}: повтор`, ids(), [6]);
       ok('Q8', !sec.error, `${key}, ${name}: ошибка осталась`);
+    }
+
+    // Q11
+    {
+      const tell = async (ev) => {
+        for (const h of [...H.ws]) h(ev);
+        await clock.flush();
+      };
+      const resync = async () => {
+        for (const h of [...H.resync]) h();
+        await clock.flush();
+      };
+      const lost = { type: 'access_changed', userId: 1 };
+      // У сообщений заявка одна на все находки (23), у заявок - своя у каждой.
+      const removedId = key === 'requests' ? 20 : 23;
+      const rest = (...all) => (key === 'requests' ? all.filter((id) => id !== 20) : []);
+
+      start({ [cmd]: [value([30, 20], true), value([10])] });
+      eq('Q11', `${key}: подписки без запроса`, [H.ws.size, H.resync.size], [0, 0]);
+      await type('тонер');
+      await type('тонера');
+      eq('Q11', `${key}: подписок`, [H.ws.size, H.resync.size], [1, 1]);
+      f.clearRequestSearch();
+      eq('Q11', `${key}: подписки после сброса`, [H.ws.size, H.resync.size], [0, 0]);
+
+      // Перечитываются обе страницы, прежнее видно до конца.
+      const slow = held();
+      start({
+        [cmd]: [
+          value([30, 20], true),
+          value([10]),
+          { hold: slow.hold, ...value([40, 30], true) },
+          value([10]),
+        ],
+      });
+      await type('тонер');
+      await more(key);
+      await tell(lost);
+      eq('Q11', `${key}: до ответа`, [ids(), sec.loading], [[30, 20, 10], false]);
+      slow.release();
+      await clock.flush();
+      eq('Q11', `${key}: перечитано`, [ids(), sec.hasMore], [[40, 30, 10], false]);
+      eq('Q11', `${key}: запросы`, sent(cmd).slice(2), [base('тонер'), base('тонер', from(30))]);
+
+      // Сбой; следующий ресинк повторяет.
+      start({ [cmd]: [value([30, 20]), fail(), value([30])] });
+      await type('тонер');
+      await resync();
+      eq('Q11', `${key}: сбой`, [ids(), sec.error], [[30, 20], false]);
+      await resync();
+      eq('Q11', `${key}: повтор после сбоя`, ids(), [30]);
+
+      // «Ещё», нажатое до и во время перечитывания.
+      for (const early of [true, false]) {
+        const first = held();
+        const again = held();
+        const page2 = early ? [{ hold: first.hold, ...value([1]) }] : [];
+        start({
+          [cmd]: [
+            value([30, 20], true),
+            ...page2,
+            { hold: again.hold, ...value([30, 20], true) },
+            value([10]),
+          ],
+        });
+        await type('тонер');
+        if (early) await more(key);
+        await tell(lost);
+        if (!early) await more(key);
+        first.release();
+        again.release();
+        await clock.flush();
+        eq('Q11', `${key}: «ещё» (${early})`, [ids(), sec.loadingMore], [[30, 20, 10], false]);
+      }
+
+      // Удаление: сразу, и поздний ответ прежней страницы заявку не возвращает.
+      const late = held();
+      start({ [cmd]: [value([30, 20], true), { hold: late.hold, ...value([20, 10]) }] });
+      await type('тонер');
+      await more(key);
+      await tell({ type: 'request_removed', requestId: removedId });
+      eq('Q11', `${key}: удалена`, ids(), rest(30, 20));
+      late.release();
+      await clock.flush();
+      eq('Q11', `${key}: поздний ответ после удаления`, ids(), rest(30, 20, 10));
+
+      // Событие, пока ждём первую страницу: спрашивается заново; новый запрос главнее перечитывания.
+      const stale = held();
+      start({ [cmd]: [{ hold: stale.hold, ...value([5]) }, value([6])] });
+      await type('тонер');
+      await tell(lost);
+      stale.release();
+      await clock.flush();
+      eq('Q11', `${key}: собранное до события`, ids(), [6]);
+      const old = held();
+      start({ [cmd]: [value([30]), { hold: old.hold, ...value([31]) }, value([9])] });
+      await type('тонер');
+      await tell(lost);
+      await type('тонера');
+      old.release();
+      await clock.flush();
+      eq('Q11', `${key}: перечитывание прежнего запроса`, ids(), [9]);
     }
 
     // Q10
@@ -432,7 +540,12 @@ await gateMain({
   scriptUrl: import.meta.url,
   runCases,
   mutants: [
-    mut('Q1', 'поздний ответ принимается', '    if (mine !== token) return;\n', ''),
+    mut(
+      'Q1',
+      'поздний ответ принимается',
+      '    }\n    if (mine !== token) return;\n    sec.loading = false;',
+      '    }\n    sec.loading = false;',
+    ),
     mut('Q1', 'паузы ввода нет', 'DEBOUNCE_MS = 250', 'DEBOUNCE_MS = 0'),
     mut(
       'Q1',
@@ -500,8 +613,34 @@ await gateMain({
       'res.hasMore && last ? last.messageId : null',
       'res.hasMore ? (last?.messageId ?? 0) : null',
     ),
-    mut('Q9', 'о частичном просмотре не сказано', 'page.more && next === null', 'false'),
+    mut('Q9', 'о частичном просмотре не сказано', 'more && next === null', 'false'),
     mut('Q9', 'частичный просмотр назван пустым', '!sec.partial && ', ''),
+    mut(
+      'Q11',
+      'после доступа не перечитано',
+      "if (ev.type === 'access_changed') rereadHits();",
+      '',
+    ),
+    mut('Q11', 'после обрыва не перечитано', '    onWsResync(rereadHits),\n', ''),
+    mut('Q11', 'подписки копятся', '  if (offs.length > 0) return;\n', ''),
+    mut('Q11', 'подписки не сняты', '  for (const off of offs) off();\n', ''),
+    mut('Q11', 'удалённая вернулась', ' && alive(item)', ''),
+    mut('Q11', 'удалённая осталась', 'if (!sec.items.every(alive))', 'if (false)'),
+    mut('Q11', 'перечитана одна страница', 'page.next !== null && found.size < want', 'false'),
+    mut('Q11', '«ещё» параллельно', 'if (!rereading) void run(next);', 'void run(next);'),
+    mut('Q11', '«ещё» потеряно', '    else void run(next);\n', ''),
+    mut(
+      'Q11',
+      'первая страница до события',
+      '      token += 1;\n      return run(null);',
+      '      return;',
+    ),
+    mut(
+      'Q11',
+      'перечитывание прежнего запроса принято',
+      '        if (mine !== token) return;\n        for',
+      '        for',
+    ),
     mut(
       'Q10',
       'смена пользователя не стирает',

@@ -3,8 +3,12 @@
 // Поиск раздела «Заявки» (Фаза 57, D-10): заявки по данным и сообщения их чатов. Секции
 // независимы: у каждой свой маршрут, номер запроса, ошибка и «Показать ещё». Общие у них только
 // строка, пауза ввода и правило «Ничего не найдено». Доступ решает сервер.
+//
+// Пока запрос стоит, находки следуют за правами: удалённая заявка уходит сразу, после изменения
+// доступа и обрыва связи показанное перечитывается без индикатора (Фаза 57, план 33).
 import { MESSAGE_SEARCH_MIN } from '@trackly/chat/policies/search';
 import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
+import { onWsEvent, onWsResync } from '@trackly/transport/ws';
 import { requestsSearch } from './api';
 import { requestChat } from './chat/requestChatApi';
 import { unreadStore } from './chat/unreadStore.svelte';
@@ -73,15 +77,29 @@ interface Page<T, C> {
   more: boolean;
 }
 
+/** Удалённые заявки: страница, собранная раньше, их не вернёт. */
+const removed = new Set<number>();
+
 /** Поведение одной секции; о другой она не знает. */
 function driveSection<T, C>(
   sec: Section<T>,
   idOf: (item: T) => number,
+  requestOf: (item: T) => number,
   read: (from: C | null) => Promise<Page<T, C>>,
 ) {
   /** Поколение запроса: ответ прежнего отбрасывается. */
   let token = 0;
   let next: C | null = null;
+  /** Показанное перечитывается: «Показать ещё» ждёт конца. */
+  let rereading = false;
+
+  const alive = (item: T): boolean => !removed.has(requestOf(item));
+
+  function setPlace({ next: from, more }: Page<T, C>): void {
+    next = from;
+    sec.hasMore = next !== null;
+    sec.partial = more && next === null;
+  }
 
   async function run(from: C | null): Promise<void> {
     const mine = token;
@@ -102,17 +120,48 @@ function driveSection<T, C>(
     }
     // Активность заявки меняется между страницами: одна и та же может прийти дважды.
     const shown = new Set(from === null ? [] : sec.items.map(idOf));
-    const fresh = page.items.filter((item) => !shown.has(idOf(item)));
+    const fresh = page.items.filter((item) => !shown.has(idOf(item)) && alive(item));
     sec.items = from === null ? fresh : [...sec.items, ...fresh];
-    next = page.next;
-    sec.hasMore = next !== null;
-    sec.partial = page.more && next === null;
+    setPlace(page);
     sec.answered = true;
+  }
+
+  /** Перечитывает столько же, сколько показано; до ответа видно прежнее. */
+  async function reread(): Promise<void> {
+    // Первая страница могла быть собрана до события; о сорвавшейся человек уже знает.
+    if (sec.loading) {
+      token += 1;
+      return run(null);
+    }
+    if (!sec.answered) return;
+    const mine = ++token;
+    rereading = true;
+    const want = sec.items.length;
+    const found = new Map<number, T>();
+    let page: Page<T, C> | null = null;
+    try {
+      do {
+        page = await read(page === null ? null : page.next);
+        if (mine !== token) return;
+        for (const item of page.items) found.set(idOf(item), item);
+      } while (page.next !== null && found.size < want);
+      sec.items = [...found.values()].filter(alive);
+      sec.error = false;
+      setPlace(page);
+    } catch {
+      if (mine !== token) return;
+      // Повторит следующее событие или восстановление связи.
+    }
+    rereading = false;
+    if (!sec.loadingMore) return;
+    if (next === null) sec.loadingMore = false;
+    else void run(next);
   }
 
   /** Новый запрос поставлен: прежние находки видны, но «ещё» к ним уже не относится. */
   function prepare(): void {
     token += 1;
+    rereading = false;
     next = null;
     Object.assign(sec, { ...blankSection<T>(), items: sec.items, loading: true });
   }
@@ -121,11 +170,15 @@ function driveSection<T, C>(
     if (sec.loading || sec.loadingMore || next === null) return;
     sec.loadingMore = true;
     sec.error = false;
-    void run(next);
+    if (!rereading) void run(next);
   }
 
   return {
     prepare,
+    reread: () => void reread(),
+    dropRemoved(): void {
+      if (!sec.items.every(alive)) sec.items = sec.items.filter(alive);
+    },
     start: () => void run(null),
     loadMore,
     /** Сорвавшаяся страница просится с того же места, показанное остаётся. */
@@ -137,6 +190,7 @@ function driveSection<T, C>(
     },
     clear(hidden = false): void {
       token += 1;
+      rereading = false;
       next = null;
       Object.assign(sec, { ...blankSection<T>(), hidden });
     },
@@ -145,10 +199,12 @@ function driveSection<T, C>(
 
 let includeAdRegister = false;
 let timer: ReturnType<typeof setTimeout> | null = null;
+let offs: Array<() => void> = [];
 
 const sections = {
   requests: driveSection<RequestSearchHit, RequestsFeedCursorDto>(
     requestSearch.requests,
+    (hit) => hit.row.request.id,
     (hit) => hit.row.request.id,
     async (cursor) => {
       const res = await requestsSearch({
@@ -163,6 +219,7 @@ const sections = {
   messages: driveSection<RequestMessageHit, number>(
     requestSearch.messages,
     (hit) => hit.messageId,
+    (hit) => hit.requestId,
     async (beforeId) => {
       const res = await requestChat.search({
         query: requestSearch.query,
@@ -193,9 +250,33 @@ function stopTimer(): void {
   timer = null;
 }
 
-/** Link при смене пользователя зовёт сам: `resetUserScoped` вызывает только Trackly. */
+function rereadHits(): void {
+  // Запрос ещё ждёт паузы ввода: он и так уйдёт после события.
+  if (timer !== null) return;
+  sections.requests.reread();
+  sections.messages.reread();
+}
+
+/** Слушает сокет, только пока стоит запрос. */
+function follow(): void {
+  if (offs.length > 0) return;
+  offs = [
+    onWsEvent((ev) => {
+      if (ev.type === 'access_changed') rereadHits();
+      if (ev.type !== 'request_removed') return;
+      removed.add(ev.requestId);
+      sections.requests.dropRemoved();
+      sections.messages.dropRemoved();
+    }),
+    onWsResync(rereadHits),
+  ];
+}
+
 export function clearRequestSearch(): void {
   stopTimer();
+  for (const off of offs) off();
+  offs = [];
+  removed.clear();
   includeAdRegister = false;
   requestSearch.query = '';
   requestSearch.active = false;
@@ -216,6 +297,7 @@ export function searchRequests(raw: string, opts: RequestSearchOptions = {}): vo
   includeAdRegister = opts.includeAdRegister === true;
   requestSearch.query = query;
   requestSearch.active = true;
+  follow();
   const inMessages = [...query].length >= MESSAGE_SEARCH_MIN && !notMigrated();
   sections.requests.prepare();
   if (inMessages) sections.messages.prepare();

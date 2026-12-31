@@ -9,6 +9,8 @@
 // приложениями hidden остаётся false. Тост — только при открытом экране чата (chatScreenFocused). По HTTP и без разрешения Notification API не вызывается
 // вовсе: остаются счётчик и тосты. Тексты сообщений не логируются, ошибки тихие.
 import { apiCall } from '@trackly/transport/client';
+import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
+import { getChatHost } from '@trackly/chat/host';
 import { DEFAULT_PREFS, normalizePrefs, type LinkPrefs } from '@trackly/link-design/prefs';
 import { playNotifySound } from '@trackly/chat/soundPlayer';
 import { chatConversations, onPrefsSignal } from '@trackly/chat/stores/conversations.svelte';
@@ -43,6 +45,13 @@ let stopAll: (() => void) | null = null;
 // Открытие беседы по щелчку на уведомлении браузера: экран чата может быть ещё не смонтирован.
 let pendingOpen: number | null = null;
 let openHandler: ((convId: number) => void) | null = null;
+/** Растёт со сменой пользователя: щелчок по уведомлению прежнего его беседу не открывает. */
+let userEpoch = 0;
+
+registerUserScopedReset(() => {
+  userEpoch += 1;
+  pendingOpen = null;
+});
 
 /** Просит открыть беседу: сразу, если экран чата смонтирован, иначе при его монтировании. */
 export function requestOpenConversation(convId: number): void {
@@ -135,6 +144,14 @@ function start(): () => void {
   }
 
   offs.push(onPrefsSignal(() => void loadPrefs()));
+  // Оболочка при смене пользователя может не пересоздаться: настройки читаются заново.
+  offs.push(
+    registerUserScopedReset(() => {
+      seq += 1;
+      prefs = DEFAULT_PREFS;
+      if (getChatHost().userId() !== null) void loadPrefs();
+    }),
+  );
   void loadPrefs();
   offs.push(armPermissionPrompt());
 
@@ -163,11 +180,12 @@ function start(): () => void {
           return;
         const t = systemText(item);
         const id = targetConv(item);
+        const epoch = userEpoch;
         void showSystemNotification(t.title, t.body, {
           href: '#/chat',
           label: 'Открыть чат',
           activate: () => {
-            if (id !== null) requestOpenConversation(id);
+            if (id !== null && epoch === userEpoch) requestOpenConversation(id);
             dismissNotify(item.key);
             window.location.hash = '#/chat';
           },

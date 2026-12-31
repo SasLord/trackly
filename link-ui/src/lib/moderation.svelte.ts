@@ -6,6 +6,7 @@
 // Гейт ui/scripts/check-mode-sync-effect исполняет этот файл на настоящем рантайме рун (R-1).
 import { untrack } from 'svelte';
 import { showChatToast } from '@trackly/chat/toast.svelte';
+import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
 import {
   clearLoaded,
   refresh,
@@ -47,7 +48,8 @@ function loseRights(): void {
   showChatToast('error', FORBIDDEN_TOAST);
 }
 
-function endSession(): void {
+/** Экран, поиск и право прежнего пользователя; режим забывает его стор. */
+function forgetScreen(): void {
   denied = false;
   moderation.canModerate = false;
   moderation.offline = false;
@@ -55,6 +57,12 @@ function endSession(): void {
   moderation.hidden = false;
   moderation.tab = 'deleted';
   moderation.filters = emptyFilters();
+}
+
+registerUserScopedReset(forgetScreen);
+
+function endSession(): void {
+  forgetScreen();
   resetMode();
 }
 
