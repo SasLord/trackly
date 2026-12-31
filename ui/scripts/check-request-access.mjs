@@ -18,7 +18,7 @@ import { SRC, gateMain, installHarness, srcUrl } from './_rune-harness.mjs';
 import { stripComments } from './_strip.mjs';
 
 const TAG = '[check-request-access]';
-const ACCESS = 'features/requests/requestsAccess.ts';
+const ACCESS = '../../packages/requests/src/requestsAccess.ts';
 const SESSION = 'lib/stores/sessionAccess.ts';
 const UNREAD = 'features/requests/chat/unreadStore.svelte.ts';
 const DEVICES = 'features/employee/EmployeeDevicesPage.svelte';

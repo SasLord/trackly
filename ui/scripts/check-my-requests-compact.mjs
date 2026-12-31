@@ -37,7 +37,7 @@ const STUBS = {
   './chat/unreadStore.svelte': `export const unreadFor = () => 0;`,
   'svelte-spa-router': `export const router = { get querystring() { return globalThis.__h.query; } };
   export const push = async () => {};`,
-  './api': `export const requests = {
+  '@trackly/requests/api': `export const requests = {
     list: async () => ({ items: globalThis.__h.items }),
     statusCounts: async () => ({}),
     get: async (id) => ({ id, status: 'in_progress' }),

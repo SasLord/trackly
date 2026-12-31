@@ -870,8 +870,11 @@ function scanRequests(files, v, code) {
     const calls = (c.match(/\bmodApi\.requestsList\(/g) ?? []).length;
     if (calls !== (p === REQ_LIST ? 1 : 0))
       v.push(`[M29] ${p}: chatmod_requests_list зовётся ${calls} раз(а), нужен один - в списке`);
-    for (const m of c.matchAll(/from\s+['"][^'"]*requests\/chat\/([^'"]+)['"]/g))
-      if (!['stateBar', 'threadEvent'].includes(m[1]))
+    // Пакет @trackly/requests и файлы заявок приложения: `api`, сторы и прочее модерации не нужны.
+    for (const m of c.matchAll(
+      /from\s+['"](?:@trackly|[^'"]*\.\.|[^'"]*features)\/requests\/([^'"]+)['"]/g,
+    ))
+      if (!['chat/stateBar', 'chat/threadEvent'].includes(m[1]))
         v.push(`[M29] ${p}: из «Заявок» взят ${m[1]}, можно только stateBar и threadEvent`);
   }
 
@@ -2368,9 +2371,16 @@ function selftest() {
     [
       'лента берёт общий стор чата заявки',
       FOREIGN_FEED,
-      "from '../../requests/chat/threadEvent';",
+      "from '@trackly/requests/chat/threadEvent';",
       "from '../../requests/chat/requestThreadStore.svelte';",
       /\[M29\].*requestThreadStore/,
+    ],
+    [
+      'лента берёт вызовы заявок из пакета',
+      FOREIGN_FEED,
+      "from '@trackly/requests/chat/threadEvent';",
+      "from '@trackly/requests/api';",
+      /\[M29\].*взят api,/,
     ],
   ];
   for (const [label, p, from, to, re] of requestMutants)

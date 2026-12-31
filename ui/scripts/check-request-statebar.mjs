@@ -27,9 +27,9 @@ import { gateMain, installHarness, srcUrl, UI } from './_rune-harness.mjs';
 
 const TAG = '[check-request-statebar]';
 const VIEW = '../../packages/requests/src/chat/eventPresentation.ts';
-const THREAD = 'features/requests/chat/threadEvent.ts';
+const THREAD = '../../packages/requests/src/chat/threadEvent.ts';
 const LABELS = '../../packages/requests/src/historyLabels.ts';
-const BAR = 'features/requests/chat/stateBar.ts';
+const BAR = '../../packages/requests/src/chat/stateBar.ts';
 const DATES = '../../packages/chat/src/policies/dates.ts';
 const CRATES = path.resolve(UI, '../crates');
 

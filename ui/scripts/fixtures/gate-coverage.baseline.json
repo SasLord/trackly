@@ -362,6 +362,7 @@
         "ui/src/features/layout/sidebar-config.ts",
         "packages/kit/src/components/DetailPanel.svelte",
         "ui/src/lib/platform/systemNotify.ts",
+        "packages/requests/src/requestTarget.ts",
         "ui/src/features/requests/requestTarget.ts",
         "ui/src/features/layout/EmployeeLayout.svelte",
         "ui/src/features/requests/RequestsPage.svelte",

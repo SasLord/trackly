@@ -74,8 +74,8 @@ const STUBS = {
   '../requests/chat/unreadStore.svelte': `export const unreadStore = { requestsWithUnread: 0 };
   export const refreshUnread = async () => {};`,
   '../requests/chat/chatNotifications.svelte': `export const startChatRealtime = () => () => {};`,
-  '../requests/requestTarget': `export const openRequestTarget = () => {};
-  export const requestTargetHref = () => '#/requests';`,
+  '../requests/requestTarget': `export const openRequestTarget = () => {};`,
+  '@trackly/requests/requestTarget': `export const requestTargetHref = () => '#/requests';`,
   '@trackly/chat/storage': `export const forgetLocalUser = () => {};`,
   '@trackly/kit/stores/theme.svelte': `export const themeStore = { preference: 'light', resolved: 'light' };
   export const setTheme = () => {};`,

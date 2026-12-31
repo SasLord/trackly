@@ -124,7 +124,7 @@ const GENERATED = new Set(['src/bindings.ts']);
 // Сколько файлов обязаны читать стор после перевода всех экранов (план 41.1-13).
 const MIN_CONSUMERS = 9;
 const SELFTEST_MIN_CONSUMERS = 3;
-const MIN_EXEMPT = 7;
+const MIN_EXEMPT = 9;
 // Нижняя граница инвентаря [F5]: сегодня пять мест вызова в пяти файлах
 // (DeviceListRow, DeviceGroupRow, PlaceContents, GroupContentsTable,
 // GroupAddDevicesModal). Меньше — правило проверяет пустоту.
@@ -190,6 +190,15 @@ const EXEMPT = [
   {
     path: 'src/features/requests/',
     reason: '«В работе» — статус ЗАЯВКИ (in_progress), у заявок свой жизненный цикл',
+  },
+  // Пакет заявок освобождён двумя файлами, а не целиком (план 57-13).
+  {
+    path: '../packages/requests/src/labels.ts',
+    reason: 'подписи статусов ЗАЯВКИ («В работе», «В ремонте»), не устройства',
+  },
+  {
+    path: '../packages/requests/src/chat/stateBar.ts',
+    reason: 'полоса состояния чата называет статус ЗАЯВКИ, не устройства',
   },
   {
     path: 'src/features/dashboard/DashboardPage.svelte',
@@ -1056,6 +1065,8 @@ const SELF_BADGE_EXEMPT = [
     reason: 'бейдж статуса картриджа: свой справочник, вне справочника устройств',
   },
 ];
+const REQUESTS_PKG = '../packages/requests/src/';
+const REQUEST_LABELS = "export const S = [{ id: 2, label: 'В работе' }];\n";
 const PATH_ROW = 'src/features/devices/Row.svelte';
 const PATH_FILTERS = 'src/features/devices/Filters.svelte';
 const PATH_REQUEST = 'src/features/requests/RequestRow.svelte';
@@ -1223,6 +1234,28 @@ function runSelfTest() {
       files: fixtureFiles({
         extra: [['src/features/requests_old/Row.svelte', REQUEST_ROW]],
       }),
+      codes: ['A'],
+    });
+    const pkgOpts = {
+      ...SELF_OPTS,
+      exempt: [...SELF_EXEMPT, ...EXEMPT.filter((e) => e.path.startsWith(REQUESTS_PKG))],
+    };
+    const pkgFiles = [
+      [`${REQUESTS_PKG}labels.ts`, REQUEST_LABELS],
+      [`${REQUESTS_PKG}chat/stateBar.ts`, REQUEST_LABELS],
+    ];
+    fixtures.push({
+      name: 'подписи статуса заявки в labels.ts и stateBar.ts пакета (позитив)',
+      files: fixtureFiles({ extra: pkgFiles }),
+      opts: pkgOpts,
+      codes: [],
+    });
+    fixtures.push({
+      name: 'M11b [A] подпись статуса устройства в другом файле пакета requests',
+      files: fixtureFiles({
+        extra: [...pkgFiles, [`${REQUESTS_PKG}historyLabels.ts`, REQUEST_LABELS]],
+      }),
+      opts: pkgOpts,
       codes: ['A'],
     });
     fixtures.push({

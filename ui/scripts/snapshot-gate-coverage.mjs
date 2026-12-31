@@ -60,6 +60,7 @@ const PINNED_SPEC = {
       F + 'layout/sidebar-config.ts',
       'ui/src/lib/components/DetailPanel.svelte',
       'ui/src/lib/platform/systemNotify.ts',
+      'packages/requests/src/requestTarget.ts',
       F + 'requests/requestTarget.ts',
       F + 'layout/EmployeeLayout.svelte',
       F + 'requests/RequestsPage.svelte',

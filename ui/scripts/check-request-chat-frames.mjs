@@ -35,7 +35,7 @@ import { stripComments } from './_strip.mjs';
 const TAG = '[check-request-chat-frames]';
 const DIR = 'features/requests/chat/';
 const FRAMES = '../../packages/requests/src/chat/requestChatFrames.ts';
-const API = DIR + 'requestChatApi.ts';
+const API = '../../packages/requests/src/chat/requestChatApi.ts';
 const STORE = DIR + 'requestThreadStore.svelte.ts';
 const VIEW = DIR + 'RequestThread.svelte';
 const NOTICE = DIR + 'RequestChatNotice.svelte';
@@ -902,8 +902,8 @@ const MUTANTS = [
   {
     name: 'форма ответа не проверяется',
     file: API,
-    from: '  if (!ok(res)) throw new Error(`${name}: неверный ответ`);\n  return res;',
-    to: '  return res as T;',
+    from: 'return expectShape(name, await apiCall<unknown>(name, args), ok);',
+    to: 'return (await apiCall<unknown>(name, args)) as T;',
     expect: 'S3',
   },
   {

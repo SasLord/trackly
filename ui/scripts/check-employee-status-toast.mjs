@@ -48,7 +48,7 @@ const STUBS = {
   'svelte-spa-router/active': `export default () => {};`,
   'svelte-spa-router': `export const router = { querystring: '' };
   export const push = async () => {};`,
-  './api': `const h = globalThis.__h;
+  '@trackly/requests/api': `const h = globalThis.__h;
   export const requests = {
     list: async () => { h.reads.push('list'); return { items: [{ id: 5 }] }; },
     statusCounts: async () => ({}),

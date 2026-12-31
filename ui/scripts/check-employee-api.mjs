@@ -278,6 +278,15 @@ function parseWrappers(text) {
     });
     if (Object.values(methods).some((v) => v)) res[m[1]] = methods;
   }
+  // Отдельные функции файла обёрток (requestsFeed в @trackly/requests/api): { имя: { '': cmd } }.
+  if (Object.keys(res).length)
+    for (const m of text.matchAll(
+      /^export (?:const (\w+)\s*=\s*(?:async\s*)?\(|(?:async )?function (\w+)\s*[<(])/gm,
+    )) {
+      const next = text.indexOf('\nexport ', m.index);
+      const c = call.exec(text.slice(m.index, next < 0 ? text.length : next));
+      if (c) res[m[1] ?? m[2]] = { '': c[1] };
+    }
   return res;
 }
 
@@ -464,6 +473,12 @@ export function check({ root = UI_ROOT, overrides = new Map(), fixture } = {}) {
         const w = resolveExport(imp.rel, bnd.name);
         if (w) {
           const map = wrappers.get(w.file)[w.name];
+          if (Object.hasOwn(map, '')) {
+            const fn = new RegExp(`(?<![\\w.$])${bnd.local.replace(/\$/g, '\\$')}\\s*\\(`, 'g');
+            for (const m of seg.matchAll(fn))
+              calls.push({ p: a + m.index, cmd: map[''], what: `${bnd.local}() -> ${map['']}` });
+            continue;
+          }
           const re = new RegExp(
             `(?<![\\w.$])${bnd.local.replace(/\$/g, '\\$')}\\s*\\.\\s*(\\w+)\\s*\\(`,
             'g',
@@ -686,14 +701,14 @@ function selftest() {
     },
     {
       name: 'команда персонала через помощник checked',
-      file: 'src/features/requests/chat/requestChatApi.ts',
+      file: '../packages/requests/src/chat/requestChatApi.ts',
       from: "checked('request_chat_open',",
       to: "checked('chatmod_requests_list',",
       expect: /requestThreadStore\.svelte\.ts:\d+: .*chatmod_requests_list/,
     },
     {
       name: 'помощник не передаёт имя в apiCall',
-      file: 'src/features/requests/chat/requestChatApi.ts',
+      file: '../packages/requests/src/chat/requestChatApi.ts',
       from: 'apiCall<unknown>(name, args)',
       to: "apiCall<unknown>('x', args)",
       expect: /requestThreadStore\.svelte\.ts:\d+: неизвестная команда/,
@@ -713,6 +728,18 @@ function selftest() {
       expect: /AttachmentsBlock\.svelte:\d+: attachments\.restore/,
     },
     {
+      name: 'команда персонала в отдельной функции файла обёрток',
+      file: 'src/features/layout/EmployeeLayout.svelte',
+      from: '<script lang="ts">',
+      to: `<script lang="ts">\n  import { requestsFeed } from '@trackly/requests/api';\n  void requestsFeed({ group: 'all' });`,
+      also: {
+        file: '../packages/requests/src/api.ts',
+        from: "apiCall<unknown>('requests_feed'",
+        to: "apiCall<unknown>('chatmod_requests_list'",
+      },
+      expect: /EmployeeLayout\.svelte:\d+: requestsFeed\(\) -> chatmod_requests_list/,
+    },
+    {
       name: 'команда персонала в файле пакета requests',
       file: '../packages/requests/src/chat/tabStore.svelte.ts',
       from: "const KEY = 'trackly:request-detail-tab';",
@@ -721,14 +748,23 @@ function selftest() {
     },
   ];
   for (const c of cases) {
-    const src = fs.readFileSync(path.join(UI_ROOT, c.file), 'utf8');
-    const n = src.split(c.from).length - 1;
+    const overrides = new Map();
+    let n = 1;
+    for (const e of c.also ? [c, c.also] : [c]) {
+      const src = fs.readFileSync(path.join(UI_ROOT, e.file), 'utf8');
+      n = src.split(e.from).length - 1;
+      if (n !== 1) break;
+      overrides.set(
+        e.file,
+        src.replace(e.from, () => e.to),
+      );
+    }
     if (n !== 1) {
       console.error(`${TAG} selftest «${c.name}»: якорь встречается ${n} раз (нужен ровно 1)`);
       fail++;
       continue;
     }
-    const r = check({ overrides: new Map([[c.file, src.replace(c.from, () => c.to)]]) });
+    const r = check({ overrides });
     if (!r.bad.some((l) => c.expect.test(l))) {
       console.error(
         `${TAG} selftest «${c.name}»: нет красного по своему правилу; получено:\n  ` +

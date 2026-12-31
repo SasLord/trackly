@@ -21,7 +21,11 @@
   import { requests } from '@trackly/requests/api';
   import { setTab, tabStore } from '@trackly/requests/chat/tabStore.svelte';
   import { parseRequestTarget } from '@trackly/requests/requestTarget';
-  import { handleAccessEvent, selectedErrorAction, type SelectedLoadMode } from '@trackly/requests/requestsAccess';
+  import {
+    handleAccessEvent,
+    selectedErrorAction,
+    type SelectedLoadMode,
+  } from '@trackly/requests/requestsAccess';
   import { refreshSessionAccess } from '$lib/stores/sessionAccess';
   import type { RequestCountsDto, RequestDto, RequestFilter, WsEvent } from '../../bindings-phase6';
   import type { DashboardWidgetDto } from '../../bindings';

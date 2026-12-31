@@ -46,6 +46,7 @@ const TAG = '[check-chat-ui]';
 const SRC = path.resolve(__dirname, '../src');
 const CHAT = 'features/requests/chat/';
 const TAB_STORE = '../../packages/requests/src/chat/tabStore.svelte.ts';
+const TARGET = '../../packages/requests/src/requestTarget.ts';
 const REQUIRED = [
   `${CHAT}RequestThread.svelte`,
   `${CHAT}RequestChatNotice.svelte`,
@@ -57,6 +58,7 @@ const REQUIRED = [
   'features/layout/sidebar-config.ts',
   '../../packages/kit/src/components/DetailPanel.svelte',
   'lib/platform/systemNotify.ts',
+  TARGET,
   'features/requests/requestTarget.ts',
   'features/layout/EmployeeLayout.svelte',
   'features/requests/RequestsPage.svelte',
@@ -436,7 +438,7 @@ export function check(files) {
     if (!/parseRequestTarget\(router\.querystring\)/.test(rp) || !/setTab\(tab\)/.test(rp))
       fail('C11', 'RequestsPage: ссылка не выбирает вкладку');
   }
-  const rt = get('features/requests/requestTarget.ts');
+  const rt = get(TARGET);
   if (rt !== null) {
     if (!rt.includes('&n=${Date.now()') || !rt.includes('counter += 1'))
       fail('C11', 'requestTarget: у ссылки нет уникального параметра n');
@@ -916,11 +918,7 @@ function selftest(files) {
     {
       name: 'C11: ссылка с tab=info не выбирает вкладку',
       expect: 'C11',
-      make: swapText(
-        'features/requests/requestTarget.ts',
-        "raw === 'chat' || raw === 'info'",
-        "raw === 'chat'",
-      ),
+      make: swapText(TARGET, "raw === 'chat' || raw === 'info'", "raw === 'chat'"),
     },
     {
       name: 'C11: RequestsPage не ставит вкладку из ссылки',
@@ -930,7 +928,7 @@ function selftest(files) {
     {
       name: 'C11: ссылка без уникального n',
       expect: 'C11',
-      make: swapText('features/requests/requestTarget.ts', '&n=${Date.now()', '&x=${Date.now()'),
+      make: swapText(TARGET, '&n=${Date.now()', '&x=${Date.now()'),
     },
     {
       name: 'C11: Rust — регистрация AUMID',

@@ -28,7 +28,8 @@ const REQ = 'features/requests/';
 const PAGE = REQ + 'RequestsPage.svelte';
 const DETAIL = REQ + 'RequestDetail.svelte';
 const MUTE = REQ + 'chat/ChatMuteToggle.svelte';
-const TARGET = REQ + 'requestTarget.ts';
+const TARGET = '../../packages/requests/src/requestTarget.ts';
+const OPEN = REQ + 'requestTarget.ts';
 const KIT = '../../packages/kit/src/components/';
 const PROBE = path.join(UI, 'scripts/fixtures/request-chat-tab/ThreadProbe.svelte');
 const abs = (rel) => path.join(SRC, rel);
@@ -57,7 +58,7 @@ const STUBS = {
   let query = '';
   export const router = { get querystring() { subscribe(); return query; } };
   export const push = async (href) => { query = href.split('?')[1] ?? ''; bump(); };`,
-  './api': `const h = globalThis.__h;
+  '@trackly/requests/api': `const h = globalThis.__h;
   export const requests = {
     list: async () => ({ items: [...h.requests.values()] }),
     statusCounts: async () => ({}),
@@ -113,6 +114,7 @@ async function runCases(overrides) {
     overrides,
   });
   const T = await import(srcUrl(TARGET));
+  const { openRequestTarget } = await import(srcUrl(OPEN));
   const { tabStore, setTab } = await import(pkgUrl('requests', 'chat/tabStore.svelte.ts'));
   const U = await import(srcUrl(REQ + 'chat/unreadStore.svelte.ts'));
 
@@ -122,7 +124,7 @@ async function runCases(overrides) {
       bad.push(`[${code}] ${name}: ${JSON.stringify(got)} != ${JSON.stringify(want)}`);
   };
   const go = async (...target) => {
-    T.openRequestTarget(...target);
+    openRequestTarget(...target);
     await ui.settle();
   };
   const thread = () => {
@@ -294,6 +296,13 @@ await gateMain({
       from: "requestId !== null && tab === 'chat' ?",
       to: 'requestId !== null ?',
       expect: 'L1',
+    },
+    {
+      name: 'переход теряет номер сообщения',
+      file: OPEN,
+      from: 'requestTargetHref(requestId, tab, seq)',
+      to: 'requestTargetHref(requestId, tab)',
+      expect: 'J1',
     },
     {
       name: 'страница не передаёт номер карточке',

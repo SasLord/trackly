@@ -42,6 +42,7 @@ import { stripComments } from './_strip.mjs';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIR = path.resolve(__dirname, '../src/features/requests');
 const LABELS = path.resolve(__dirname, '../../packages/requests/src/historyLabels.ts');
+const ACCESS = path.resolve(__dirname, '../../packages/requests/src/requestsAccess.ts');
 const TAG = '[check-request-flow]';
 
 /** @returns {string[]} нарушения */
@@ -192,7 +193,7 @@ function load() {
     form: rd('RequestFormModal.svelte'),
     page: rd('RequestsPage.svelte'),
     send: rd('RepairSendModal.svelte'),
-    access: rd('requestsAccess.ts'),
+    access: fs.readFileSync(ACCESS, 'utf8'),
     assign: rd('RepairAssignDeviceModal.svelte'),
   };
 }
