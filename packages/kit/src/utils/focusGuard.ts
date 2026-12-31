@@ -2,11 +2,21 @@
 
 const KEEP = 'data-keep-focus';
 
-/** Поверх `el` открыто окно: фокус под него не уходит. Признак окна общий у обеих ДС. */
+/** Верхнее открытое окно. Признак окна общий у обеих ДС. */
+function topDialog(): HTMLElement | undefined {
+  const dialogs = document.querySelectorAll<HTMLElement>('[aria-modal="true"]');
+  return dialogs[dialogs.length - 1];
+}
+
+/** Поверх `el` открыто окно: фокус под него не уходит. */
 export function coveredByDialog(el: HTMLElement | null | undefined): boolean {
-  const dialogs = document.querySelectorAll('[aria-modal="true"]');
-  const top = dialogs[dialogs.length - 1];
+  const top = topDialog();
   return top !== undefined && !(el && top.contains(el));
+}
+
+/** Нажатой кнопки (карточки уведомления) на экране уже нет: фокус возвращается в открытое окно. */
+export function refocusDialog(): void {
+  if (document.activeElement === document.body) topDialog()?.focus();
 }
 
 /** Выбор сделан с клавиатуры: пока фокус здесь, появившееся поле его не забирает. */

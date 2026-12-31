@@ -577,8 +577,8 @@ async function runCases(overrides) {
     if (sel === '[aria-modal="true"]') return S.modal ? doc.body : null;
     return sel === '#request-panel [contenteditable="true"]' ? S.field : null;
   };
-  doc.querySelectorAll = (sel) =>
-    sel === '[aria-modal="true"]' && S.modal ? [doc.createElement('div')] : [];
+  const topWindow = doc.createElement('div');
+  doc.querySelectorAll = (sel) => (sel === '[aria-modal="true"]' && S.modal ? [topWindow] : []);
   // Поля «Новой заявки» - заглушки: стенд запоминает, куда просили поставить фокус.
   const askFocus = (name) => ({ focus: () => (S.focused = name) });
   doc.getElementById = (id) =>
@@ -4525,6 +4525,10 @@ async function runCases(overrides) {
     const inside = (doc.activeElement = doc.createElement('button'));
     await notified(8);
     ok('LR50', doc.activeElement === inside, 'фокус ушёл под окно');
+    // Карточка уведомления исчезла вместе с фокусом: он возвращается в окно.
+    doc.activeElement = doc.body;
+    await notified(9);
+    ok('LR50', doc.activeElement === topWindow, 'фокус не вернулся в окно');
     S.modal = false;
   });
 
@@ -6404,7 +6408,14 @@ const MUTANTS = [
       '',
       'LR50',
     ],
-    ['фокус уходит под окно', CARD, '    if (coveredByDialog(tablist)) return;\n', '', 'LR50'],
+    [
+      'фокус уходит под окно',
+      CARD,
+      '    if (coveredByDialog(tablist)) return refocusDialog();\n',
+      '',
+      'LR50',
+    ],
+    ['фокус потерян рядом с окном', CARD, 'return refocusDialog();', 'return;', 'LR50'],
     [
       'раздел стрелкой без отметки',
       APP,
