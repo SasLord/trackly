@@ -4,12 +4,12 @@ milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
 last_updated: "2026-12-31T00:00:00.000Z"
-last_activity: 2026-12-31 -- выполнен план 57-25 (25 из 36)
+last_activity: 2026-12-31 -- выполнен план 57-26 (26 из 36)
 progress:
   total_phases: 15
   completed_phases: 8
   total_plans: 165
-  completed_plans: 154
+  completed_plans: 155
   percent: 53
 ---
 
@@ -25,10 +25,15 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 57 (вкладка «Заявки» в Link) — EXECUTING
-Plan: 25 of 36
+Plan: 26 of 36
 Status: Executing
-Last activity: 2026-12-31 -- выполнен план 57-25 (поиск раздела «Заявки» в Link); фаза 56 закрыта 2026-12-30
+Last activity: 2026-12-31 -- выполнен план 57-26 (поиск раздела «Заявки» в Trackly); фаза 56 закрыта 2026-12-30
 Progress: [█████░░░░░] 53% (веха v1.6: 8 из 15 фаз)
+
+### 57-26 decisions (2026-12-31)
+
+- Готовы 26 планов из 36 (01-26). Поиск в Trackly - `ui/src/features/requests/RequestSearchResults.svelte`; где совпало, решает `@trackly/requests/searchMatch`, общий с Link.
+- В узкой панели «Описание» находки стоит второй строкой, иначе совпадения не видно. Список без запроса прежний (D-02), это держит `check-trackly-request-search` [TS7]. LRQ-07 остаётся Pending до плана 27 и живой проверки.
 
 ### 57-25 decisions (2026-12-31)
 
