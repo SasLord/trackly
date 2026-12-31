@@ -4,12 +4,12 @@ milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
 last_updated: "2026-12-31T00:00:00.000Z"
-last_activity: 2026-12-31 -- выполнен план 57-30 (30 из 36)
+last_activity: 2026-12-31 -- выполнен план 57-31 (31 из 36)
 progress:
   total_phases: 15
   completed_phases: 8
   total_plans: 165
-  completed_plans: 159
+  completed_plans: 160
   percent: 53
 ---
 
@@ -25,10 +25,15 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 57 (вкладка «Заявки» в Link) — EXECUTING
-Plan: 30 of 36
+Plan: 31 of 36
 Status: Executing
-Last activity: 2026-12-31 -- выполнен план 57-30 (уведомления заявок подключены в Link); фаза 56 закрыта 2026-12-30
+Last activity: 2026-12-31 -- выполнен план 57-31 (поводы уведомлений в настройках Link); фаза 56 закрыта 2026-12-30
 Progress: [█████░░░░░] 53% (веха v1.6: 8 из 15 фаз)
+
+### 57-31 decisions (2026-12-31)
+
+- Готов 31 план из 36 (01-31). Поводы уведомлений в Link - `NotifyReasons.svelte`, каждый выключатель пишет своё поле; `notifReactions` окно не пишет.
+- «Новые заявки» показывает роль из ленты заявок (D-20). Гейт LR46-LR49. LRQ-08 остаётся Pending до плана 32 (Trackly).
 
 ### 57-30 decisions (2026-12-31)
 
