@@ -13,6 +13,8 @@
     autocomplete?: HTMLInputAttributes['autocomplete'];
     /** Подсказка экранной клавиатуре (например, `decimal` для суммы). */
     inputmode?: HTMLInputAttributes['inputmode'];
+    /** Предел ввода; без него поле не ограничено. */
+    maxlength?: number;
     oninput?: (_value: string) => void;
     /** Optional left icon; absent by default — no layout change when omitted. */
     iconLeft?: Snippet;
@@ -32,6 +34,7 @@
     'aria-describedby': ariaDescribedby,
     autocomplete,
     inputmode,
+    maxlength,
     oninput,
     iconLeft,
     mono = false,
@@ -54,6 +57,7 @@
     {value}
     {autocomplete}
     {inputmode}
+    {maxlength}
     aria-describedby={ariaDescribedby}
     aria-invalid={invalid || undefined}
     oninput={(e) => {

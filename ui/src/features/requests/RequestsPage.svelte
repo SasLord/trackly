@@ -15,12 +15,14 @@
   import RequestsMasterDetail from './RequestsMasterDetail.svelte';
   import RequestsSearchAndTabs from './RequestsSearchAndTabs.svelte';
   import RequestsList from './RequestsList.svelte';
+  import RequestSearchResults from './RequestSearchResults.svelte';
   import RequestDetail from './RequestDetail.svelte';
   import RequestFormModal from './RequestFormModal.svelte';
   import StatWidget from '../dashboard/StatWidget.svelte';
   import { requests } from '@trackly/requests/api';
   import { setTab, tabStore } from '@trackly/requests/chat/tabStore.svelte';
   import { requestTypeLabel } from '@trackly/requests/labels';
+  import { clearRequestSearch, requestSearch } from '@trackly/requests/search.svelte';
   import { parseRequestTarget } from '@trackly/requests/requestTarget';
   import {
     handleAccessEvent,
@@ -261,6 +263,7 @@
     });
     return () => {
       disposed = true;
+      clearRequestSearch();
       listGeneration++;
       detailGeneration++;
       unsubscribe();
@@ -272,6 +275,11 @@
   function handleStatusFilterChange(f: RequestFilter) {
     filter = { ...f, requestedByUserId: baseFilter.requestedByUserId };
     selectedId = null;
+  }
+
+  /** Находка - снимок на момент ответа; здесь статус свежее. */
+  function freshRequest(id: number): RequestDto | undefined {
+    return selectedRequest?.id === id ? selectedRequest : items.find((r) => r.id === id);
   }
 
   function handleTransition() {
@@ -373,13 +381,17 @@
 
     <RequestsMasterDetail>
       {#snippet master()}
-        <RequestsList
-          {items}
-          loading={listLoading}
-          {selectedId}
-          {emptyConfig}
-          onSelect={(id) => (selectedId = id)}
-        />
+        {#if requestSearch.active}
+          <RequestSearchResults {selectedId} fresh={freshRequest} />
+        {:else}
+          <RequestsList
+            {items}
+            loading={listLoading}
+            {selectedId}
+            {emptyConfig}
+            onSelect={(id) => (selectedId = id)}
+          />
+        {/if}
       {/snippet}
       {#snippet detail()}
         <RequestDetail
@@ -402,6 +414,8 @@
   onClose={() => (formModalOpen = false)}
   onSuccess={(created) => {
     formModalOpen = false;
+    // Среди находок её не видно.
+    clearRequestSearch();
     // D-37: созданная заявка становится выбранной; если текущая вкладка статуса её
     // не содержит — «Все». Фильтр меняем присваиванием (handleStatusFilterChange
     // сбросил бы выбор).

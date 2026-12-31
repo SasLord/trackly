@@ -14,23 +14,15 @@
     requestSubject,
     requestTypeLabel,
   } from '@trackly/requests/labels';
-  import type {
-    RequestFeedRowDto,
-    RequestSearchField,
-    RequestSearchHitDto,
-  } from '@trackly/requests/types';
+  import {
+    matchInShown,
+    searchFieldLabel,
+    type RequestSearchMatch,
+  } from '@trackly/requests/searchMatch';
+  import type { RequestFeedRowDto } from '@trackly/requests/types';
   import { requestTypeIcon } from '../../lib/requestTypeIcon';
 
   // Строка заявки (Фаза 57, D-06, UI-SPEC §2.2, §7). Все тексты - текстовые узлы.
-
-  /** Поля, которых в строке не видно: где совпадение, говорит вторая строка. */
-  const HIDDEN_FIELDS: Partial<Record<RequestSearchField, string>> = {
-    description: 'Описание',
-    author: 'Автор',
-    inventory: 'Инв. №',
-    category: 'Категория',
-    resolution: 'Итог',
-  };
 
   let {
     row,
@@ -49,7 +41,7 @@
     meId: number | null;
     tabindex?: 0 | -1;
     /** Строка найдена поиском: поле и место совпадения. */
-    match?: Pick<RequestSearchHitDto, 'field' | 'snippet' | 'matchStart' | 'matchLen'> | null;
+    match?: RequestSearchMatch | null;
     onopen: (id: number) => void;
     onfocus?: (id: number) => void;
   } = $props();
@@ -80,10 +72,15 @@
     const near =
       match.field === 'description' &&
       row.request.requestType !== 'cartridge_replace' &&
-      subject.startsWith(found.before + found.match);
+      matchInShown(subject, found) !== null;
     return near ? found.before.length : -1;
   });
-  const hiddenField = $derived(match && subjectAt < 0 ? HIDDEN_FIELDS[match.field] : undefined);
+  /** Поле, которого в строке не видно: где совпадение, говорит вторая строка. */
+  const hiddenField = $derived(
+    match && subjectAt < 0 && match.field !== 'number' && match.field !== 'subject'
+      ? searchFieldLabel(match.field, row.request.requestType)
+      : undefined,
+  );
 
   function secondLine(): Preview {
     const draft = chatOpen || !row.draft ? '' : row.draft.body;

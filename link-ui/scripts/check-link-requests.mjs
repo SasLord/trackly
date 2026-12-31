@@ -92,6 +92,7 @@ const VIEW = LINK + 'components/ChatView.svelte';
 const REQUESTS = LINK + 'components/requests/RequestsView.svelte';
 const SIDEBAR = LINK + 'components/requests/RequestsSidebar.svelte';
 const ROW = LINK + 'components/requests/RequestRow.svelte';
+const MATCH = '../../packages/requests/src/searchMatch.ts';
 const MUTE = LINK + 'components/requests/RequestMuteButton.svelte';
 const CARD = LINK + 'components/requests/RequestCard.svelte';
 const INFO = LINK + 'components/requests/RequestInfo.svelte';
@@ -5426,16 +5427,16 @@ const MUTANTS = [
     ['без связи видны находки', SEARCH, '  {#if offline}\n', '  {#if false}\n', 'LR39'],
     ['после связи не повторён', SEARCH, 'if (wasOffline && !offline)', 'if (false)', 'LR39'],
     ['предела ввода нет', SIDEBAR, '      maxlength={REQUEST_SEARCH_MAX}\n', '', 'LR39'],
-    ['поле не названо', ROW, "author: 'Автор'", "author: ''", 'LR40'],
+    ['поле не названо', MATCH, "author: 'Автор'", "author: ''", 'LR40'],
     ['видимое названо второй раз', ROW, 'match && subjectAt < 0', 'match', 'LR40'],
     ['в подписи строки поля нет', ROW, 'hiddenField ? `', 'false ? `', 'LR40'],
     ['номер не подсвечен', ROW, "match?.field === 'number' && found", 'false', 'LR40'],
     ['предмет не подсвечен', ROW, "if (match.field === 'subject')", 'if (false)', 'LR40'],
     [
       'обрезанное описание «видно»',
-      ROW,
-      'subject.startsWith(found.before + found.match)',
-      'subject.includes(found.match)',
+      MATCH,
+      '!text.startsWith(upTo)',
+      '!text.includes(found.match)',
       'LR40',
     ],
     [

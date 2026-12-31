@@ -18,15 +18,24 @@
     requestSubject,
     requestTypeLabel,
   } from '@trackly/requests/labels';
+  import {
+    matchInShown,
+    searchFieldLabel,
+    type MatchParts,
+    type RequestSearchMatch,
+  } from '@trackly/requests/searchMatch';
+  import { splitSnippet } from '@trackly/chat/policies/search';
   import type { RequestDto } from '../../bindings-phase6';
 
   interface Props {
     request: RequestDto;
     selected: boolean;
     onclick: () => void;
+    /** Строка найдена поиском: поле и место совпадения. */
+    match?: RequestSearchMatch | null;
   }
 
-  const { request, selected, onclick }: Props = $props();
+  const { request, selected, onclick, match = null }: Props = $props();
 
   const statusVariant = $derived(requestStatusVariant(request.status));
   const statusLabel = $derived(requestStatusLabel(request.status));
@@ -44,6 +53,33 @@
       : request.requestType === 'cartridge_replace'
         ? requestSubject(request)
         : (request.description ?? ''),
+  );
+
+  // Совпадение подсвечено на месте, если его там видно; иначе «Описание» показывает его фрагмент.
+  const found = $derived(match && splitSnippet(match.snippet, match.matchStart, match.matchLen));
+  // Колонка автора узкая: в ней видно только начало фамилии.
+  const inAuthor = $derived(
+    found && match?.field === 'author' && found.before === ''
+      ? matchInShown(request.requesterName ?? '', found)
+      : null,
+  );
+  /** Поле, которое показывает «Описание». */
+  const descField = $derived(
+    request.requestType === 'cartridge_replace' ? 'subject' : 'description',
+  );
+  const inDesc = $derived(
+    found && match?.field === descField ? matchInShown(shortDesc, found) : null,
+  );
+  const elsewhere = $derived(
+    match && !inAuthor && !inDesc
+      ? `${searchFieldLabel(match.field, request.requestType)}: `
+      : null,
+  );
+  // Полный текст, а не фрагмент, если он есть в самой строке.
+  const descTitle = $derived(
+    match && elsewhere !== null && match.field !== descField
+      ? elsewhere + match.snippet
+      : shortDesc,
   );
 
   // Относительная дата
@@ -70,6 +106,11 @@
   }
 </script>
 
+<!-- Чужой текст: только текстовые узлы вокруг <mark>. -->
+{#snippet marked(parts: MatchParts)}
+  {parts.before}{#if parts.match !== ''}<mark>{parts.match}</mark>{/if}{parts.after}
+{/snippet}
+
 <TableRow {selected} class="request-row">
   <!-- UAT (Заявки): Автор (с датой) is now the first column, so the single
        keyboard entry point (role=button/tabindex/onkeydown) lives here. -->
@@ -83,7 +124,7 @@
     {onclick}
     onkeydown={handleKeydown}
   >
-    {request.requesterName ?? '—'}
+    {#if inAuthor}{@render marked(inAuthor)}{:else}{request.requesterName ?? '—'}{/if}
     <span class="cell-date">{relativeDate(request.createdAtUtc)}</span>
   </td>
   <td class="cell-type" {onclick}>
@@ -99,7 +140,11 @@
       {/if}
     </div>
   </td>
-  <td class="cell cell-desc" title={shortDesc} {onclick}>{shortDesc}</td>
+  <td class="cell cell-desc" title={descTitle} {onclick}
+    >{#if elsewhere !== null && found}{elsewhere}{@render marked(
+        found,
+      )}{:else if inDesc}{@render marked(inDesc)}{:else}{shortDesc}{/if}</td
+  >
   <td class="cell cell-status" {onclick}>
     <div class="status-badges">
       <Badge variant={statusVariant}>{statusLabel}</Badge>
@@ -144,6 +189,11 @@
   .cell-desc {
     color: var(--tr-text-secondary);
     font-size: var(--tr-font-size-label);
+  }
+
+  mark {
+    background: var(--tr-accent-soft);
+    color: var(--tr-text-primary);
   }
 
   .cell-author {
