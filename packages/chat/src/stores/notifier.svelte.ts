@@ -301,8 +301,11 @@ function route(item: NotifyItem, channel: NotifyChannel): void {
   }
   if (channel === 'none') return;
   const folded = foldBurst(notifyState.items, item);
-  const wasFold = folded.length === notifyState.items.length;
   const last = folded[folded.length - 1];
+  const wasFold = last.key !== item.key;
+  // Карточка, которую заменила новая (прежний статус заявки), уходит вместе со своим учётом.
+  const kept = new Set(folded.map((i) => i.key));
+  for (const { key } of notifyState.items) if (!kept.has(key)) meta.delete(key);
   const prev = meta.get(last.key);
   const add = meta.get(item.key);
   if (wasFold && prev && add) {

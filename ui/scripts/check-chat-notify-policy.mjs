@@ -13,7 +13,9 @@
 //   [P17] lifeMs (kind x mode); [P18] createCountdown (пауза, двойная пауза, остаток);
 //   [P19] девять выключателей поводов: включён и выключен, с заглушением и без; чужой повод не
 //        меняется (Фаза 57, D-16/D-18); [P20] поводы заявок: открытая заявка, липкость, звук, сводка;
-//   [P21] notifyPrefsFrom: каждая настройка попадает ровно в своё поле.
+//   [P21] notifyPrefsFrom: каждая настройка попадает ровно в своё поле;
+//   [P22] карточки заявок: складывание (DSN-11), обрезка, один вид с чатом (UI-SPEC §9);
+//        тексты §9.1, §9.4, §9.5 - в фикстуре (P12, P13, P15).
 // Мутации: удаление (R-ENABLED, R-MUTE, R-OPEN, B-OPEN), ПЕРЕСТАНОВКА (R-ENABLED после ветки реакции).
 // Ограничение: чистая политика; вид карточек и звук проверяются в приложении.
 //
@@ -33,6 +35,7 @@ const CARDS = path.join(PKGS, 'chat/src/policies/notifyCards.ts');
 const RELC = '../../packages/chat/src/policies/notifyCards.ts';
 const PREFS = path.join(PKGS, 'chat/src/policies/notifyPrefs.ts');
 const RELP = '../../packages/chat/src/policies/notifyPrefs.ts';
+const CARD_VIEW = path.join(PKGS, 'chat/src/components/NotifyCard.svelte');
 const LIFE = path.join(PKGS, 'chat/src/policies/notifyLife.ts');
 const RELL = '../../packages/chat/src/policies/notifyLife.ts';
 
@@ -223,7 +226,10 @@ async function runCases(overrides) {
     eq(
       'P12',
       c.name,
-      cards.summarize(c.events.map(([convId, muted, kind]) => ({ convId, muted, kind }))),
+      cards.summarize(
+        c.events.map(([convId, muted, kind]) => ({ convId, muted, kind })),
+        c.requests,
+      ),
       c.want,
     );
   const item = (o) => ({
@@ -270,6 +276,60 @@ async function runCases(overrides) {
   eq('P14', 'после важного не сворачивается', f3.length, 2);
   const f4 = cards.foldBurst([item({ key: 'a' })], item({ key: 'b', convId: 2 }));
   eq('P14', 'другая беседа', f4.length, 2);
+
+  // [P22] складывание карточек заявок (DSN-11).
+  const onReq = (kind, id, o) =>
+    item({ kind, convId: 0, convKind: 'dm', request: { id, type: 'Ремонт', tab: 'chat' }, ...o });
+  const stackOf = (...list) => list.reduce((s, i) => cards.foldBurst(s, i), []);
+  const brief = (s) => s.map((i) => `${i.key}x${i.count}`).join();
+  const st = (key, id) => onReq('request_status', id, { key });
+  const ev = (key, id) => onReq('request_event', id, { key });
+  const ms = (key, id) => onReq('message', id, { key });
+  eq('P22', 'новый статус вместо прежнего', brief(stackOf(st('a', 1), st('b', 1))), 'bx1');
+  eq(
+    'P22',
+    'прежний статус найден не последним',
+    brief(stackOf(st('a', 1), ms('m', 2), st('c', 2), st('b', 1))),
+    'mx1,cx1,bx1',
+  );
+  eq('P22', 'события подряд', brief(stackOf(ev('a', 1), ev('b', 1), ev('c', 1))), 'ax3');
+  eq('P22', 'события разных заявок', brief(stackOf(ev('a', 1), ev('b', 2))), 'ax1,bx1');
+  eq('P22', 'события не подряд', brief(stackOf(ev('a', 1), ms('m', 1), ev('b', 1))), 'ax1,mx1,bx1');
+  eq('P22', 'сообщения одной заявки', brief(stackOf(ms('a', 1), ms('b', 1))), 'ax2');
+  eq('P22', 'сообщения разных заявок', brief(stackOf(ms('a', 1), ms('b', 2))), 'ax1,bx1');
+  eq(
+    'P22',
+    'беседа и заявка',
+    brief(stackOf(item({ key: 'a', convId: 0 }), ms('b', 1))),
+    'ax1,bx1',
+  );
+  const news = ['a', 'b'].map((key) => onReq('request_new', 1, { key }));
+  eq('P22', 'новые заявки не складываются', brief(stackOf(...news)), 'ax1,bx1');
+  eq(
+    'P22',
+    'текст последнего события',
+    stackOf(ev('a', 1), onReq('request_event', 1, { key: 'b', text: 'два' }))[0].text,
+    'два',
+  );
+  // Обрезка: текст, метка статуса и строка «где» не длиннее 160 знаков; разметка - просто текст.
+  const long = 'я'.repeat(200);
+  const lc = cards.cardModel(onReq('request_status', 1, { text: long, eventText: long }));
+  eq('P22', 'обрезка статуса', [[...lc.text].length, [...lc.label].length], [161, 161]);
+  const ln = onReq('request_new', 1, {});
+  ln.request.subject = long;
+  eq('P22', 'обрезка предмета', [...cards.cardModel(ln).roomLine].length, 161);
+  eq('P22', 'обрезка предмета в системном', cards.systemText(ln).body.length <= 180, true);
+  const tag = '<img src=x onerror=alert(1)>';
+  eq(
+    'P22',
+    'разметка как текст',
+    cards.cardModel(onReq('request_event', 1, { text: tag })).text,
+    tag,
+  );
+  // Карточка заявки - та же: своих веток, стилей и HTML в компоненте нет (D-17).
+  const svelte = fs.readFileSync(CARD_VIEW, 'utf8');
+  if (/\{@html|innerHTML/.test(svelte)) bad.push('[P22] HTML в NotifyCard');
+  if (/item\.request\b/.test(svelte)) bad.push('[P22] отдельный вид карточки заявки в NotifyCard');
 
   // [P17] время жизни карточки: kind x mode.
   for (const c of fx.life) eq('P17', c.name, life.lifeMs({ kind: c.kind }, c.mode), c.want);
@@ -464,9 +524,86 @@ const MUTANTS = [
   {
     name: 'важное сворачивается',
     file: RELC,
-    from: "    last.kind === 'message' &&\n    incoming.kind === 'message' &&",
-    to: "    incoming.kind !== 'reaction' &&",
+    from: 'folds(incoming.kind) && last.kind === incoming.kind &&',
+    to: "incoming.kind !== 'reaction' &&",
     expect: 'P14',
+  },
+  {
+    name: 'прежний статус остаётся',
+    file: RELC,
+    from: '    return [...rest, incoming];',
+    to: '    return [...items, incoming];',
+    expect: 'P22',
+  },
+  {
+    name: 'статус снимает чужую заявку',
+    file: RELC,
+    from: "i.kind !== 'request_status' || !sameThread(i, incoming)",
+    to: "i.kind !== 'request_status'",
+    expect: 'P22',
+  },
+  {
+    name: 'события заявки не складываются',
+    file: RELC,
+    from: "kind === 'message' || kind === 'request_event'",
+    to: "kind === 'message'",
+    expect: 'P22',
+  },
+  {
+    name: 'сообщения складываются по номеру беседы, а не заявки',
+    file: RELC,
+    from: '  if (a.request || b.request) return a.request?.id === b.request?.id;\n',
+    to: '',
+    expect: 'P22',
+  },
+  {
+    name: 'статус без текста события',
+    file: RELC,
+    from: "label: clip(it.eventText ?? '')",
+    to: "label: ''",
+    expect: 'P13',
+  },
+  {
+    name: '«Прочитано» у новой заявки',
+    file: RELC,
+    from: "label: 'Новая заявка', canRead: false",
+    to: "label: 'Новая заявка'",
+    expect: 'P13',
+  },
+  {
+    name: 'предмет у всех карточек заявки',
+    file: RELC,
+    from: "it.kind === 'request_new' ? r.subject?.trim() : ''",
+    to: 'r.subject?.trim()',
+    expect: 'P13',
+  },
+  {
+    name: 'неизвестный автор без подписи',
+    file: RELC,
+    from: "it.request ? 'Участник' : ''",
+    to: "''",
+    expect: 'P13',
+  },
+  {
+    name: 'заявки потеряны в сводке с беседами',
+    file: RELC,
+    from: ', новое в ${inRequests(requests)}`',
+    to: '`',
+    expect: 'P13',
+  },
+  {
+    name: 'сводка с заявками ведёт в беседу',
+    file: RELC,
+    from: '    targetConvId: null,\n    requests: byId.size,',
+    to: '    targetConvId: only,\n    requests: byId.size,',
+    expect: 'P12',
+  },
+  {
+    name: 'системный заголовок без номера заявки',
+    file: RELC,
+    from: '`${authorOf(it)} в заявке №${it.request.id}`',
+    to: 'it.authorName',
+    expect: 'P15',
   },
   {
     name: 'важные не висят до закрытия',

@@ -1,5 +1,6 @@
 // Модель карточек уведомлений, стопка, сводка и тексты системного уведомления
 // (Phase 51, D-11/D-17, UI-SPEC §4). Чистый TS: только строки, никакого HTML (T-51-04-01).
+// Заявки - та же карточка: другие только метка и строка «где» (Фаза 57, D-17, UI-SPEC §9).
 
 import { MAX_STACK } from './notifyPolicy';
 import { plural } from './plural';
@@ -12,7 +13,25 @@ export type NotifyKind =
   | 'reaction'
   | 'added'
   | 'summary'
-  | 'avatar';
+  | 'avatar'
+  | 'request_new'
+  | 'request_status'
+  | 'request_event';
+
+/** Заявка для подписи: `type` - готовая подпись типа («Ремонт»), не код. */
+export interface RequestRef {
+  id: number;
+  type: string;
+}
+
+/** Заявка карточки и место, куда ведёт щелчок. */
+export interface NotifyRequest extends RequestRef {
+  /** Устройство или принтер: только в строке новой заявки. */
+  subject?: string;
+  tab: 'info' | 'chat';
+  seq?: number;
+  auditId?: number;
+}
 
 export type AvatarAction = 'changed' | 'deleted';
 
@@ -20,6 +39,7 @@ export interface NotifyItem {
   key: string;
   kind: NotifyKind;
   convId: number;
+  /** У карточек заявки всегда 'dm': аватар человека, а не комнаты. */
   convKind: 'dm' | 'room';
   /** Комната «для всех»: только для плитки аватара, convKind у неё 'room'. */
   convEveryone?: boolean;
@@ -34,6 +54,10 @@ export interface NotifyItem {
   isImage?: boolean;
   emoji?: string;
   addedBy?: string;
+  /** Карточка относится к заявке. */
+  request?: NotifyRequest;
+  /** Только у вида request_status: текст события («Выполнена»); `text` - комментарий специалиста. */
+  eventText?: string;
   count: number;
   createdAt: number;
   summary?: {
@@ -41,6 +65,9 @@ export interface NotifyItem {
     conversations: number;
     targetConvId: number | null;
     targetTitle?: string;
+    /** Сколько заявок с новым; нет поля - только беседы. */
+    requests?: number;
+    targetRequest?: RequestRef | null;
   };
 }
 
@@ -72,6 +99,29 @@ function msgs(n: number): string {
   return `${n} ${plural(n, ['новое сообщение', 'новых сообщения', 'новых сообщений'])}`;
 }
 
+function events(n: number): string {
+  return `${n} ${plural(n, ['новое событие', 'новых события', 'новых событий'])}`;
+}
+
+function inConversations(n: number): string {
+  return `${n} ${plural(n, ['беседе', 'беседах', 'беседах'])}`;
+}
+
+function inRequests(n: number): string {
+  return `${n} ${plural(n, ['заявке', 'заявках', 'заявках'])}`;
+}
+
+/** «Заявка №118 · Ремонт»; у новой заявки ещё предмет. */
+function requestLine(it: NotifyItem, r: NotifyRequest): string {
+  const subject = it.kind === 'request_new' ? r.subject?.trim() : '';
+  return clip(`Заявка №${r.id} · ${r.type}${subject ? ` · ${subject}` : ''}`);
+}
+
+/** Имя сделавшего; у заявки неизвестный - «Участник», как автор сообщения в чате. */
+export function authorOf(it: NotifyItem): string {
+  return it.authorName || (it.request ? 'Участник' : '');
+}
+
 function bodyText(it: NotifyItem): string {
   const t = it.text.trim();
   if (t) return clip(t);
@@ -81,9 +131,13 @@ function bodyText(it: NotifyItem): string {
 }
 
 export function cardModel(it: NotifyItem): CardModel {
-  const roomLine = it.convKind === 'room' ? `в «${it.convTitle}»` : '';
+  const roomLine = it.request
+    ? requestLine(it, it.request)
+    : it.convKind === 'room'
+      ? `в «${it.convTitle}»`
+      : '';
   const base: CardModel = {
-    title: it.authorName,
+    title: authorOf(it),
     label: '',
     roomLine,
     text: bodyText(it),
@@ -125,14 +179,39 @@ export function cardModel(it: NotifyItem): CardModel {
         text: AVATAR_NOTICE_TEXT[it.avatarAction ?? 'changed'],
         canRead: false,
       };
+    case 'request_new':
+      return { ...base, label: 'Новая заявка', canRead: false };
+    case 'request_status':
+      return { ...base, label: clip(it.eventText ?? '') };
+    case 'request_event':
+      return { ...base, label: it.count >= 2 ? events(it.count) : '' };
     case 'summary': {
       const s = it.summary ?? { messages: it.count, conversations: 1, targetConvId: null };
+      const requests = s.requests ?? 0;
+      if (requests > 0) {
+        const card = { ...base, title: 'Пока не было связи', roomLine: '', canRead: false };
+        if (s.messages > 0) {
+          return {
+            ...card,
+            text: `${msgs(s.messages)} в ${inConversations(s.conversations)}, новое в ${inRequests(requests)}`,
+            actionLabel: 'Открыть Link',
+          };
+        }
+        const one = requests === 1 ? s.targetRequest : null;
+        return {
+          ...card,
+          text: one
+            ? clip(`Новое в заявке №${one.id} · ${one.type}`)
+            : `Новое в ${inRequests(requests)}`,
+          actionLabel: one ? 'Открыть заявку' : 'Открыть заявки',
+        };
+      }
       if (s.conversations > 1 || s.targetConvId === null) {
         return {
           ...base,
           title: 'Пока не было связи',
           roomLine: '',
-          text: `${msgs(s.messages)} в ${s.conversations} ${plural(s.conversations, ['беседе', 'беседах', 'беседах'])}`,
+          text: `${msgs(s.messages)} в ${inConversations(s.conversations)}`,
           canRead: false,
           actionLabel: 'Открыть Link',
         };
@@ -162,15 +241,29 @@ export function stackView(
   return { visible, moreCount, moreLabel };
 }
 
-/** Подряд идущее обычное сообщение той же беседы сливается в одну карточку. */
+/** Одна беседа или одна заявка. */
+function sameThread(a: NotifyItem, b: NotifyItem): boolean {
+  if (a.request || b.request) return a.request?.id === b.request?.id;
+  return a.convId === b.convId;
+}
+
+/** Виды, которые складываются подряд: сообщения и прочие события заявки (DSN-11). */
+function folds(kind: NotifyKind): boolean {
+  return kind === 'message' || kind === 'request_event';
+}
+
+/**
+ * Подряд идущее обычное сообщение той же беседы сливается в одну карточку, прочие события одной
+ * заявки - тоже. Новый статус снимает прежнюю карточку о статусе той же заявки, где бы она ни
+ * стояла, и показывается заново со своим ключом (DSN-11).
+ */
 export function foldBurst(items: readonly NotifyItem[], incoming: NotifyItem): NotifyItem[] {
+  if (incoming.kind === 'request_status') {
+    const rest = items.filter((i) => i.kind !== 'request_status' || !sameThread(i, incoming));
+    return [...rest, incoming];
+  }
   const last = items[items.length - 1];
-  if (
-    last &&
-    last.kind === 'message' &&
-    incoming.kind === 'message' &&
-    last.convId === incoming.convId
-  ) {
+  if (last && folds(incoming.kind) && last.kind === incoming.kind && sameThread(last, incoming)) {
     return [
       ...items.slice(0, -1),
       { ...incoming, count: last.count + Math.max(1, incoming.count), key: last.key },
@@ -185,10 +278,19 @@ export interface SummaryEvent {
   kind: NotifyKind;
 }
 
-export function summarize(events: readonly SummaryEvent[]): {
+/**
+ * Сводка после обрыва: одна на беседы и заявки (DSN-12). `requests` - заявки с новым; заглушённые
+ * и с выключенными поводами отбирает вызывающий. Без заявок полей `requests` в ответе нет.
+ */
+export function summarize(
+  events: readonly SummaryEvent[],
+  requests: readonly RequestRef[] = [],
+): {
   messages: number;
   conversations: number;
   targetConvId: number | null;
+  requests?: number;
+  targetRequest?: RequestRef | null;
 } {
   const convs = new Set<number>();
   let messages = 0;
@@ -198,7 +300,17 @@ export function summarize(events: readonly SummaryEvent[]): {
     convs.add(e.convId);
   }
   const only = convs.size === 1 ? ([...convs][0] as number) : null;
-  return { messages, conversations: convs.size, targetConvId: only };
+  const byId = new Map(requests.map((r) => [r.id, r]));
+  if (byId.size === 0) return { messages, conversations: convs.size, targetConvId: only };
+  // Беседы и заявки вместе: одной цели нет, щелчок открывает Link.
+  const target = messages === 0 && byId.size === 1 ? [...byId.values()][0] : null;
+  return {
+    messages,
+    conversations: convs.size,
+    targetConvId: null,
+    requests: byId.size,
+    targetRequest: target ?? null,
+  };
 }
 
 export function systemText(it: NotifyItem): { title: string; body: string } {
@@ -207,7 +319,14 @@ export function systemText(it: NotifyItem): { title: string; body: string } {
   if (it.kind === 'summary') title = 'Пока не было связи';
   else if (it.kind === 'avatar') title = c.title;
   else if (it.kind === 'added') title = it.convTitle;
+  else if (it.request) title = `${authorOf(it)} в заявке №${it.request.id}`;
   else title = it.convKind === 'room' ? `${it.authorName} в «${it.convTitle}»` : it.authorName;
+  if (it.kind === 'request_new' && it.request) {
+    // Предмет важнее начала описания: строки «где» у системного уведомления нет.
+    const { type, subject } = it.request;
+    const what = subject?.trim() ? `${type} · ${subject.trim()}` : type;
+    return { title, body: `${c.label}: ${clip(what)}` };
+  }
   const body = c.label && c.text ? `${c.label}: ${c.text}` : c.text || c.label;
   return { title, body };
 }

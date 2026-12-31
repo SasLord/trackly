@@ -501,6 +501,71 @@
         "conversations": 1,
         "targetConvId": 7
       }
+    },
+    {
+      "name": "одна заявка дважды",
+      "events": [],
+      "requests": [
+        {
+          "id": 118,
+          "type": "Ремонт"
+        },
+        {
+          "id": 118,
+          "type": "Ремонт"
+        }
+      ],
+      "want": {
+        "messages": 0,
+        "conversations": 0,
+        "targetConvId": null,
+        "requests": 1,
+        "targetRequest": {
+          "id": 118,
+          "type": "Ремонт"
+        }
+      }
+    },
+    {
+      "name": "две заявки",
+      "events": [],
+      "requests": [
+        {
+          "id": 118,
+          "type": "Ремонт"
+        },
+        {
+          "id": 119,
+          "type": "Свободная форма"
+        }
+      ],
+      "want": {
+        "messages": 0,
+        "conversations": 0,
+        "targetConvId": null,
+        "requests": 2,
+        "targetRequest": null
+      }
+    },
+    {
+      "name": "беседа и заявка: одной цели нет",
+      "events": [
+        [1, false, "message"],
+        [1, false, "message"]
+      ],
+      "requests": [
+        {
+          "id": 118,
+          "type": "Ремонт"
+        }
+      ],
+      "want": {
+        "messages": 2,
+        "conversations": 1,
+        "targetConvId": null,
+        "requests": 1,
+        "targetRequest": null
+      }
     }
   ],
   "cards": [
@@ -709,6 +774,501 @@
         "text": "5 новых сообщений · Отдел снабжения",
         "actionLabel": "Открыть беседу"
       }
+    },
+    {
+      "name": "заявка: сообщение",
+      "item": {
+        "kind": "message",
+        "convKind": "dm",
+        "convTitle": "",
+        "authorName": "Петров П.П.",
+        "request": {
+          "id": 118,
+          "type": "Ремонт",
+          "tab": "chat"
+        },
+        "text": "Заберу завтра"
+      },
+      "want": {
+        "title": "Петров П.П.",
+        "roomLine": "Заявка №118 · Ремонт",
+        "bar": false,
+        "canRead": true,
+        "actionLabel": "Прочитано",
+        "label": "",
+        "text": "Заберу завтра"
+      }
+    },
+    {
+      "name": "заявка: 3 сообщения",
+      "item": {
+        "kind": "message",
+        "convKind": "dm",
+        "convTitle": "",
+        "authorName": "Петров П.П.",
+        "request": {
+          "id": 118,
+          "type": "Ремонт",
+          "tab": "chat"
+        },
+        "text": "Заберу завтра",
+        "count": 3
+      },
+      "want": {
+        "label": "3 новых сообщения",
+        "roomLine": "Заявка №118 · Ремонт"
+      }
+    },
+    {
+      "name": "заявка: упоминание",
+      "item": {
+        "kind": "mention",
+        "convKind": "dm",
+        "convTitle": "",
+        "authorName": "Петров П.П.",
+        "request": {
+          "id": 118,
+          "type": "Ремонт",
+          "tab": "chat"
+        },
+        "text": "эй"
+      },
+      "want": {
+        "label": "Упоминание",
+        "roomLine": "Заявка №118 · Ремонт",
+        "text": "эй",
+        "canRead": true
+      }
+    },
+    {
+      "name": "заявка: правка с упоминанием",
+      "item": {
+        "kind": "edit_mention",
+        "convKind": "dm",
+        "convTitle": "",
+        "authorName": "Петров П.П.",
+        "request": {
+          "id": 118,
+          "type": "Ремонт",
+          "tab": "chat"
+        },
+        "text": "эй"
+      },
+      "want": {
+        "label": "Упоминание · сообщение изменено",
+        "roomLine": "Заявка №118 · Ремонт"
+      }
+    },
+    {
+      "name": "заявка: ответ",
+      "item": {
+        "kind": "reply",
+        "convKind": "dm",
+        "convTitle": "",
+        "authorName": "Петров П.П.",
+        "request": {
+          "id": 118,
+          "type": "Ремонт",
+          "tab": "chat"
+        },
+        "text": "эй"
+      },
+      "want": {
+        "label": "Ответ на ваше сообщение",
+        "roomLine": "Заявка №118 · Ремонт"
+      }
+    },
+    {
+      "name": "заявка: реакция",
+      "item": {
+        "kind": "reaction",
+        "convKind": "dm",
+        "convTitle": "",
+        "authorName": "Петров П.П.",
+        "request": {
+          "id": 118,
+          "type": "Ремонт",
+          "tab": "chat"
+        },
+        "text": "Заберу завтра",
+        "emoji": "👍"
+      },
+      "want": {
+        "label": "Реакция на ваше сообщение",
+        "roomLine": "Заявка №118 · Ремонт",
+        "text": "👍 на «Заберу завтра»",
+        "canRead": false
+      }
+    },
+    {
+      "name": "заявка: новая",
+      "item": {
+        "kind": "request_new",
+        "convKind": "dm",
+        "convTitle": "",
+        "authorName": "Иванов И.И.",
+        "request": {
+          "id": 118,
+          "type": "Ремонт",
+          "subject": "Ноутбук",
+          "tab": "info"
+        },
+        "text": "Не включается"
+      },
+      "want": {
+        "title": "Иванов И.И.",
+        "label": "Новая заявка",
+        "roomLine": "Заявка №118 · Ремонт · Ноутбук",
+        "text": "Не включается",
+        "bar": false,
+        "canRead": false
+      }
+    },
+    {
+      "name": "заявка: новая без предмета",
+      "item": {
+        "kind": "request_new",
+        "convKind": "dm",
+        "convTitle": "",
+        "authorName": "Иванов И.И.",
+        "request": {
+          "id": 119,
+          "type": "Свободная форма",
+          "tab": "info"
+        },
+        "text": "Не включается"
+      },
+      "want": {
+        "roomLine": "Заявка №119 · Свободная форма"
+      }
+    },
+    {
+      "name": "заявка: статус Принята в работу",
+      "item": {
+        "kind": "request_status",
+        "convKind": "dm",
+        "convTitle": "",
+        "authorName": "Петров П.П.",
+        "request": {
+          "id": 118,
+          "type": "Ремонт",
+          "tab": "chat"
+        },
+        "text": "",
+        "eventText": "Принята в работу"
+      },
+      "want": {
+        "title": "Петров П.П.",
+        "roomLine": "Заявка №118 · Ремонт",
+        "bar": false,
+        "canRead": true,
+        "actionLabel": "Прочитано",
+        "label": "Принята в работу",
+        "text": ""
+      }
+    },
+    {
+      "name": "заявка: статус Устройство передано в сервис «Ремонт 1»",
+      "item": {
+        "kind": "request_status",
+        "convKind": "dm",
+        "convTitle": "",
+        "authorName": "Петров П.П.",
+        "request": {
+          "id": 118,
+          "type": "Ремонт",
+          "tab": "chat"
+        },
+        "text": "",
+        "eventText": "Устройство передано в сервис «Ремонт 1»"
+      },
+      "want": {
+        "title": "Петров П.П.",
+        "roomLine": "Заявка №118 · Ремонт",
+        "bar": false,
+        "canRead": true,
+        "actionLabel": "Прочитано",
+        "label": "Устройство передано в сервис «Ремонт 1»",
+        "text": ""
+      }
+    },
+    {
+      "name": "заявка: статус Отклонена",
+      "item": {
+        "kind": "request_status",
+        "convKind": "dm",
+        "convTitle": "",
+        "authorName": "Петров П.П.",
+        "request": {
+          "id": 118,
+          "type": "Ремонт",
+          "tab": "chat"
+        },
+        "text": "",
+        "eventText": "Отклонена"
+      },
+      "want": {
+        "title": "Петров П.П.",
+        "roomLine": "Заявка №118 · Ремонт",
+        "bar": false,
+        "canRead": true,
+        "actionLabel": "Прочитано",
+        "label": "Отклонена",
+        "text": ""
+      }
+    },
+    {
+      "name": "заявка: статус Отменена",
+      "item": {
+        "kind": "request_status",
+        "convKind": "dm",
+        "convTitle": "",
+        "authorName": "Петров П.П.",
+        "request": {
+          "id": 118,
+          "type": "Ремонт",
+          "tab": "chat"
+        },
+        "text": "",
+        "eventText": "Отменена"
+      },
+      "want": {
+        "title": "Петров П.П.",
+        "roomLine": "Заявка №118 · Ремонт",
+        "bar": false,
+        "canRead": true,
+        "actionLabel": "Прочитано",
+        "label": "Отменена",
+        "text": ""
+      }
+    },
+    {
+      "name": "заявка: итог с комментарием",
+      "item": {
+        "kind": "request_status",
+        "convKind": "dm",
+        "convTitle": "",
+        "authorName": "Петров П.П.",
+        "request": {
+          "id": 118,
+          "type": "Ремонт",
+          "tab": "chat"
+        },
+        "text": "Заменён блок питания",
+        "eventText": "Выполнена"
+      },
+      "want": {
+        "label": "Выполнена",
+        "text": "Заменён блок питания",
+        "roomLine": "Заявка №118 · Ремонт",
+        "canRead": true
+      }
+    },
+    {
+      "name": "заявка: событие",
+      "item": {
+        "kind": "request_event",
+        "convKind": "dm",
+        "convTitle": "",
+        "authorName": "Петров П.П.",
+        "request": {
+          "id": 118,
+          "type": "Ремонт",
+          "tab": "chat"
+        },
+        "text": "Приложен файл «foto.jpg»"
+      },
+      "want": {
+        "title": "Петров П.П.",
+        "roomLine": "Заявка №118 · Ремонт",
+        "bar": false,
+        "canRead": true,
+        "actionLabel": "Прочитано",
+        "label": "",
+        "text": "Приложен файл «foto.jpg»"
+      }
+    },
+    {
+      "name": "заявка: 3 события",
+      "item": {
+        "kind": "request_event",
+        "convKind": "dm",
+        "convTitle": "",
+        "authorName": "Петров П.П.",
+        "request": {
+          "id": 118,
+          "type": "Ремонт",
+          "tab": "chat"
+        },
+        "text": "Приложен файл «foto.jpg»",
+        "count": 3
+      },
+      "want": {
+        "label": "3 новых события",
+        "text": "Приложен файл «foto.jpg»"
+      }
+    },
+    {
+      "name": "заявка: 5 событий",
+      "item": {
+        "kind": "request_event",
+        "convKind": "dm",
+        "convTitle": "",
+        "authorName": "Петров П.П.",
+        "request": {
+          "id": 118,
+          "type": "Ремонт",
+          "tab": "chat"
+        },
+        "text": "Приложен файл «foto.jpg»",
+        "count": 5
+      },
+      "want": {
+        "label": "5 новых событий"
+      }
+    },
+    {
+      "name": "заявка: 21 событие",
+      "item": {
+        "kind": "request_event",
+        "convKind": "dm",
+        "convTitle": "",
+        "authorName": "Петров П.П.",
+        "request": {
+          "id": 118,
+          "type": "Ремонт",
+          "tab": "chat"
+        },
+        "text": "Приложен файл «foto.jpg»",
+        "count": 21
+      },
+      "want": {
+        "label": "21 новое событие"
+      }
+    },
+    {
+      "name": "заявка: автор неизвестен",
+      "item": {
+        "kind": "request_event",
+        "convKind": "dm",
+        "convTitle": "",
+        "authorName": "",
+        "request": {
+          "id": 118,
+          "type": "Ремонт",
+          "tab": "chat"
+        },
+        "text": "Приложен файл «foto.jpg»"
+      },
+      "want": {
+        "title": "Участник"
+      }
+    },
+    {
+      "name": "заявка: предмет только у новой",
+      "item": {
+        "kind": "request_event",
+        "convKind": "dm",
+        "convTitle": "",
+        "authorName": "Петров П.П.",
+        "request": {
+          "id": 118,
+          "type": "Ремонт",
+          "subject": "Ноутбук",
+          "tab": "info"
+        },
+        "text": "Приложен файл «foto.jpg»"
+      },
+      "want": {
+        "roomLine": "Заявка №118 · Ремонт"
+      }
+    },
+    {
+      "name": "сводка: одна заявка",
+      "item": {
+        "kind": "summary",
+        "summary": {
+          "messages": 0,
+          "conversations": 0,
+          "targetConvId": null,
+          "requests": 1,
+          "targetRequest": {
+            "id": 118,
+            "type": "Ремонт"
+          }
+        }
+      },
+      "want": {
+        "title": "Пока не было связи",
+        "label": "",
+        "roomLine": "",
+        "text": "Новое в заявке №118 · Ремонт",
+        "canRead": false,
+        "actionLabel": "Открыть заявку"
+      }
+    },
+    {
+      "name": "сводка: несколько заявок",
+      "item": {
+        "kind": "summary",
+        "summary": {
+          "messages": 0,
+          "conversations": 0,
+          "targetConvId": null,
+          "requests": 3,
+          "targetRequest": null
+        }
+      },
+      "want": {
+        "title": "Пока не было связи",
+        "label": "",
+        "roomLine": "",
+        "text": "Новое в 3 заявках",
+        "canRead": false,
+        "actionLabel": "Открыть заявки"
+      }
+    },
+    {
+      "name": "сводка: 21 заявка",
+      "item": {
+        "kind": "summary",
+        "summary": {
+          "messages": 0,
+          "conversations": 0,
+          "targetConvId": null,
+          "requests": 21,
+          "targetRequest": null
+        }
+      },
+      "want": {
+        "title": "Пока не было связи",
+        "label": "",
+        "roomLine": "",
+        "text": "Новое в 21 заявке",
+        "canRead": false,
+        "actionLabel": "Открыть заявки"
+      }
+    },
+    {
+      "name": "сводка: беседы и заявки",
+      "item": {
+        "kind": "summary",
+        "summary": {
+          "messages": 5,
+          "conversations": 2,
+          "targetConvId": null,
+          "requests": 3,
+          "targetRequest": null
+        }
+      },
+      "want": {
+        "title": "Пока не было связи",
+        "label": "",
+        "roomLine": "",
+        "text": "5 новых сообщений в 2 беседах, новое в 3 заявках",
+        "canRead": false,
+        "actionLabel": "Открыть Link"
+      }
     }
   ],
   "system": [
@@ -768,6 +1328,159 @@
       "want": {
         "title": "Отдел снабжения",
         "body": "Вас добавили в комнату: Кто добавил: Иванов И.И."
+      }
+    },
+    {
+      "name": "заявка: упоминание",
+      "item": {
+        "kind": "mention",
+        "convKind": "dm",
+        "convTitle": "",
+        "authorName": "Петров П.П.",
+        "request": {
+          "id": 118,
+          "type": "Ремонт",
+          "tab": "chat"
+        },
+        "text": "эй"
+      },
+      "want": {
+        "title": "Петров П.П. в заявке №118",
+        "body": "Упоминание: эй"
+      }
+    },
+    {
+      "name": "заявка: сообщение",
+      "item": {
+        "kind": "message",
+        "convKind": "dm",
+        "convTitle": "",
+        "authorName": "Петров П.П.",
+        "request": {
+          "id": 118,
+          "type": "Ремонт",
+          "tab": "chat"
+        },
+        "text": "Заберу завтра"
+      },
+      "want": {
+        "title": "Петров П.П. в заявке №118",
+        "body": "Заберу завтра"
+      }
+    },
+    {
+      "name": "заявка: итог",
+      "item": {
+        "kind": "request_status",
+        "convKind": "dm",
+        "convTitle": "",
+        "authorName": "Петров П.П.",
+        "request": {
+          "id": 118,
+          "type": "Ремонт",
+          "tab": "chat"
+        },
+        "text": "Заменён блок питания",
+        "eventText": "Выполнена"
+      },
+      "want": {
+        "title": "Петров П.П. в заявке №118",
+        "body": "Выполнена: Заменён блок питания"
+      }
+    },
+    {
+      "name": "заявка: статус без комментария",
+      "item": {
+        "kind": "request_status",
+        "convKind": "dm",
+        "convTitle": "",
+        "authorName": "Петров П.П.",
+        "request": {
+          "id": 118,
+          "type": "Ремонт",
+          "tab": "chat"
+        },
+        "text": "",
+        "eventText": "Принята в работу"
+      },
+      "want": {
+        "title": "Петров П.П. в заявке №118",
+        "body": "Принята в работу"
+      }
+    },
+    {
+      "name": "заявка: новая",
+      "item": {
+        "kind": "request_new",
+        "convKind": "dm",
+        "convTitle": "",
+        "authorName": "Иванов И.И.",
+        "request": {
+          "id": 118,
+          "type": "Ремонт",
+          "subject": "Ноутбук",
+          "tab": "info"
+        },
+        "text": "Не включается"
+      },
+      "want": {
+        "title": "Иванов И.И. в заявке №118",
+        "body": "Новая заявка: Ремонт · Ноутбук"
+      }
+    },
+    {
+      "name": "заявка: новая без предмета",
+      "item": {
+        "kind": "request_new",
+        "convKind": "dm",
+        "convTitle": "",
+        "authorName": "Иванов И.И.",
+        "request": {
+          "id": 119,
+          "type": "Свободная форма",
+          "tab": "info"
+        },
+        "text": "Не включается"
+      },
+      "want": {
+        "title": "Иванов И.И. в заявке №119",
+        "body": "Новая заявка: Свободная форма"
+      }
+    },
+    {
+      "name": "заявка: автор неизвестен",
+      "item": {
+        "kind": "request_event",
+        "convKind": "dm",
+        "convTitle": "",
+        "authorName": "",
+        "request": {
+          "id": 118,
+          "type": "Ремонт",
+          "tab": "chat"
+        },
+        "text": "Приложен файл «foto.jpg»"
+      },
+      "want": {
+        "title": "Участник в заявке №118",
+        "body": "Приложен файл «foto.jpg»"
+      }
+    },
+    {
+      "name": "сводка с заявками",
+      "item": {
+        "kind": "summary",
+        "summary": {
+          "messages": 5,
+          "conversations": 2,
+          "targetConvId": null,
+          "requests": 3,
+          "targetRequest": null
+        }
+      },
+      "want": {
+        "title": "Пока не было связи",
+        "body": "5 новых сообщений в 2 беседах, новое в 3 заявках"
       }
     }
   ],
@@ -853,6 +1566,42 @@
     {
       "name": "summary: sticky",
       "kind": "summary",
+      "mode": "sticky",
+      "want": null
+    },
+    {
+      "name": "request_new: timed",
+      "kind": "request_new",
+      "mode": "timed",
+      "want": 6000
+    },
+    {
+      "name": "request_new: sticky",
+      "kind": "request_new",
+      "mode": "sticky",
+      "want": null
+    },
+    {
+      "name": "request_status: timed",
+      "kind": "request_status",
+      "mode": "timed",
+      "want": 6000
+    },
+    {
+      "name": "request_status: sticky",
+      "kind": "request_status",
+      "mode": "sticky",
+      "want": null
+    },
+    {
+      "name": "request_event: timed",
+      "kind": "request_event",
+      "mode": "timed",
+      "want": 6000
+    },
+    {
+      "name": "request_event: sticky",
+      "kind": "request_event",
       "mode": "sticky",
       "want": null
     }

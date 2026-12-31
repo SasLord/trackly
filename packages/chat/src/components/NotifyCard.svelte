@@ -4,7 +4,7 @@
   import LinkMark from '@trackly/link-design/LinkMark.svelte';
   import LkButton from '@trackly/link-design/LkButton.svelte';
   import { byChar, normalizeEmojiChar, svgUrl } from '../emoji/emojiSet';
-  import { cardModel, clip, type NotifyItem } from '../policies/notifyCards';
+  import { authorOf, cardModel, clip, type NotifyItem } from '../policies/notifyCards';
 
   // Карточка уведомления всех видов (Phase 51, D-11/D-13/D-17, UI-SPEC §4.2, §4.3).
   // Один компонент для тоста окна Link, окна уведомления и браузерного Trackly.
@@ -28,6 +28,7 @@
   const m = $derived(cardModel(item));
   const isSummary = $derived(item.kind === 'summary');
   const isReaction = $derived(item.kind === 'reaction');
+  const isCount = $derived(item.kind === 'message' || item.kind === 'request_event');
   const emojiUrl = $derived.by(() => {
     if (!isReaction || !item.emoji) return '';
     const e = byChar.get(normalizeEmojiChar(item.emoji));
@@ -83,7 +84,7 @@
           : item.kind === 'added' || item.convKind === 'room'
             ? 'room'
             : 'person'}
-        name={item.kind === 'added' ? item.convTitle : item.authorName}
+        name={item.kind === 'added' ? item.convTitle : authorOf(item)}
         id={item.kind === 'added' || item.convKind === 'room'
           ? item.convId
           : (item.authorUserId ?? item.authorName)}
@@ -107,7 +108,7 @@
     </button>
   </div>
   {#if m.label}
-    <div class="lb" class:cnt={item.kind === 'message'}>{m.label}</div>
+    <div class="lb" class:cnt={isCount}>{m.label}</div>
   {/if}
   {#if m.roomLine}
     <div class="rm">{m.roomLine}</div>
@@ -231,6 +232,7 @@
   .rm {
     font-size: var(--lk-fs-caption);
     color: var(--lk-text-2);
+    overflow-wrap: anywhere;
   }
 
   .lb {
