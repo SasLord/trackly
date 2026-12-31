@@ -91,6 +91,8 @@
   let place: FeedPlace | null = null;
   /** Место, на котором беседу открывают после приостановки. */
   let restoreAt = $state.raw<FeedPlace | null>(null);
+  /** Беседу выбрали, пока лента занята: новое в ней важнее прежнего места. */
+  let asked: { toReaction: boolean } | null = null;
   /** Поколение приостановки: ожидавшее ленту возвращение не срабатывает после новой приостановки. */
   let turn = 0;
 
@@ -137,6 +139,7 @@
   function closeSelected(): void {
     membersOpen = false;
     place = null;
+    asked = null;
     if (parked) selectedId = null;
     else session.close();
   }
@@ -150,6 +153,7 @@
     }
     if (parked) {
       if (id !== selectedId) place = null;
+      asked = { toReaction };
       selectedId = id;
       if (!suspended) await resume();
       return;
@@ -181,8 +185,11 @@
     if (!(await takeThread('shell')) || mine !== turn || !alive) return;
     parked = false;
     if (selectedId === null) return;
+    const toReaction = asked?.toReaction ?? false;
+    if (asked && (toReaction || (conversation?.unreadCount ?? 0) > 0)) place = null;
+    asked = null;
     restoreAt = place;
-    await session.select(selectedId, { place });
+    await session.select(selectedId, { place, toReaction });
   }
 
   function onanchor(id: number, at: FeedPlace): void {

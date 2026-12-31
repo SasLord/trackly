@@ -17,7 +17,8 @@
 //   [TT5] быстрые переключения до ответа сети и любой порядок «взять» и «отдать»: владелец один,
 //        двух живых лент не бывает; смена пользователя сбрасывает владельца;
 //   [TT6] беседа, пропавшая из списка за время приостановки, закрыта и ленту заявки не задела;
-//        openById во время приостановки меняет запомненную беседу;
+//        openById во время приостановки меняет запомненную беседу, а в той же ведёт к непрочитанному
+//        или к реакции вместо прежнего места;
 //   [TT7] неотправленное сообщение, правка и ответ в другую ленту не переезжают;
 //   [TT8] App: «Чат» - чат заявки - «Модерация» - назад - «Чат»: владелец, черновики, места и прочтение;
 //   [TT9] App: из заявки в заявку - черновик, место, отправка и поздний ответ остаются у своей;
@@ -833,6 +834,38 @@ async function runCases(overrides) {
     eq('TT6', 'открытая для счётчика', chatConversations.openId, null);
     await toChat(B);
     eq('TT6', 'после возврата', field()[0], B);
+
+    // Та же беседа по уведомлению: к новому, а не к прежнему месту; без нового место прежнее.
+    const around = () => callsOf('im_history').map((c) => c.a.aroundSeq);
+    const again = async (ask, seq = 100) => {
+      await scrollTo(shellList(), seq, 17);
+      const was = layout.topRow(shellList());
+      await toRequest();
+      H.calls = [];
+      await ask();
+      await pause(50);
+      await toChat(B);
+      return JSON.stringify(layout.topRow(shellList())) === JSON.stringify(was);
+    };
+    eq('TT6', 'нового нет: место прежнее', await again(() => shellApp.openById(B)), true);
+    const fresh = async (extra) => {
+      S.convs.set(B, conv(B, extra));
+      await loadConversations();
+    };
+    const byNotify = await again(async () => {
+      S.last.set(B, LAST + 5);
+      await fresh({ lastSeq: LAST + 5, unreadCount: 5 });
+      shellApp.openById(B);
+    });
+    eq('TT6', 'к непрочитанному', [around()[0], byNotify], [LAST + 1, false]);
+    H.on.im_reactions_unread = async () => ({
+      items: [{ messageId: B * 1000 + 60, seq: 60, emoji: '👍', reactor: 'Петров П.П.' }],
+    });
+    await again(async () => {
+      await fresh({ lastSeq: LAST + 5, lastReadSeq: LAST + 5, unreadReactionCount: 1 });
+      ui.one('SidebarPanel').onopen(S.convs.get(B));
+    }, LAST);
+    eq('TT6', 'к реакции', await until(() => around().includes(60)), true);
   });
 
   await guard('TT7', async () => {
@@ -1116,6 +1149,27 @@ const MUTANTS = [
     file: SHELL,
     from: '      if (!suspended) await resume();\n      return;\n',
     to: '      await session.select(id);\n      return;\n',
+    expect: 'TT6',
+  },
+  {
+    name: 'уведомление ведёт к прежнему месту',
+    file: SHELL,
+    from: 'if (asked && (toReaction || (conversation?.unreadCount ?? 0) > 0)) place = null;',
+    to: '',
+    expect: 'TT6',
+  },
+  {
+    name: 'выбор во время приостановки всегда теряет место',
+    file: SHELL,
+    from: 'if (asked && (toReaction || (conversation?.unreadCount ?? 0) > 0)) place = null;',
+    to: 'if (asked) place = null;',
+    expect: 'TT6',
+  },
+  {
+    name: 'переход к реакции потерян',
+    file: SHELL,
+    from: 'const toReaction = asked?.toReaction ?? false;',
+    to: 'const toReaction = false;',
     expect: 'TT6',
   },
   {
