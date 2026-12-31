@@ -38,6 +38,7 @@ const REJECT = `${P}attachments/src/rejectText.ts`;
 const API = `${P}attachments/src/api.ts`;
 const VIEWER = `${P}attachments/src/AttachmentViewer.svelte`;
 const BLOCK = `${P}attachments/src/AttachmentsBlock.svelte`;
+const QUEUE = `${P}attachments/src/intakeQueue.svelte.ts`;
 const LIMITS = `${P}chat/src/policies/attachmentLimits.ts`;
 const FEED = `${P}chat/src/render/MessageMedia.svelte`;
 const COMPOSER = `${P}chat/src/components/Composer.svelte`;
@@ -104,7 +105,9 @@ async function runCases(overrides) {
   expect('K2', /MP4/.test(types) && /MP3/.test(types), 'отказ по типу молчит про аудио и видео');
 
   expect('K3', /const ACCEPT = `[^`]*\$\{MEDIA_ACCEPT\}/.test(read(COMPOSER)), 'выбор файлов чата');
-  expect('K3', !/MEDIA_ACCEPT|\.mp4|\.mp3/.test(read(BLOCK)), 'карточка предлагает аудио/видео');
+  const card = read(BLOCK) + read(QUEUE);
+  expect('K3', /CARD_ACCEPT =\s*'\.jpg/.test(card), 'нет списка выбора файлов карточки');
+  expect('K3', !/MEDIA_ACCEPT|\.mp4|\.mp3/.test(card), 'карточка предлагает аудио/видео');
 
   const feed = read(FEED).replace(/<style[\s\S]*$/, '');
   const audio = feed.match(/<audio[\s\S]*?<\/audio>/g) ?? [];

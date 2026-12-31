@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./attachmentEvents.svelte": "./src/attachmentEvents.svelte.ts",
+    "./intakeQueue.svelte": "./src/intakeQueue.svelte.ts",
     "./*.svelte": {
       "svelte": "./src/*.svelte",
       "default": "./src/*.svelte"

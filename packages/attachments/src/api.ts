@@ -46,6 +46,17 @@ export const attachments = {
   report: () => apiCall<IntegrityReportDto | null>('attachments_report', {}),
 };
 
+/** Вложения карточки. Чужая форма ответа (страница вместо JSON) - ошибка загрузки, а не пустой список. */
+export async function loadAttachmentList(
+  parentKind: string,
+  parentId: number,
+): Promise<AttachmentListDto> {
+  const res = await attachments.list(parentKind, parentId);
+  if (!Array.isArray(res?.items) || !Array.isArray(res.deleted))
+    throw new Error('attachments_list: неожиданный ответ');
+  return res;
+}
+
 /** URL файла или миниатюры; работает в `<img>`/`<iframe>` обоих режимов. */
 export function attachmentUrl(id: number, kind: AttachmentKind): string {
   const overridden = fileUrlOverride(id, kind);

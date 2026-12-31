@@ -155,7 +155,7 @@ function resolveImport(F, fromRel, spec) {
   let base;
   if (spec.startsWith('$lib/')) base = 'src/lib/' + spec.slice(5);
   // attachments (план 17): подсистема вложений в packages/attachments; её файлы входят в
-  // замыкание по тем же правилам (обёртка attachments.* и AttachmentsBlock проверяются).
+  // замыкание по тем же правилам (обёртка attachments.* и intakeQueue проверяются).
   else if (spec.startsWith('@trackly/attachments/'))
     base = '../packages/attachments/src/' + spec.slice('@trackly/attachments/'.length);
   // requests (план 57-11): логика заявок переехала в packages/requests; без этой строки её вызовы
@@ -329,11 +329,12 @@ function parseFunctions(text) {
 
 // ---------- охрана ----------
 
+/** Закрытые блоки свёрнуты целиком, вместе с вложенными: охрана соседней функции не считается. */
 function collapse(t) {
   let prev;
   do {
     prev = t;
-    t = t.replace(/\{[^{}]*\}/g, '{}');
+    t = t.replace(/\{[^{}]*\}/g, ';');
   } while (t !== prev);
   return t;
 }
@@ -722,10 +723,10 @@ function selftest() {
     },
     {
       name: 'снята проверка прав у восстановления вложения',
-      file: '../packages/attachments/src/AttachmentsBlock.svelte',
+      file: '../packages/attachments/src/intakeQueue.svelte.ts',
       from: '    if (!canManageDeleted) return;\n    try {\n      await attachments.restore(item.id);',
       to: '    try {\n      await attachments.restore(item.id);',
-      expect: /AttachmentsBlock\.svelte:\d+: attachments\.restore/,
+      expect: /intakeQueue\.svelte\.ts:\d+: attachments\.restore/,
     },
     {
       name: 'команда персонала в отдельной функции файла обёрток',

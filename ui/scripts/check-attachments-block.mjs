@@ -6,7 +6,8 @@
 //        отсутствующий файл — красный, а не «нечего проверять»;
 //   [G1] нигде в packages/attachments/src/*.svelte нет `{@html}` (имена файлов и людей
 //        только интерполяцией; T-41.3-57);
-//   [G2] AttachmentsBlock подписан через onWsEvent на 'attachments_changed' (D-15/D-25);
+//   [G2] intakeQueue подписан через onWsEvent на 'attachments_changed', а
+//        AttachmentsBlock запускает подписку при монтировании (D-15/D-25);
 //   [G3] каждый `<AttachmentViewer` стоит на верхнем уровне, а не внутри тела
 //        чужого `<Modal>` (просмотрщик — соседний Modal, не вложенный);
 //   [G4] intakeAllowed сравнивает глубину host-Modal с самым верхним
@@ -80,6 +81,7 @@ const RUST_SERVICE = path.resolve(
 );
 const REQUIRED = [
   'AttachmentsBlock.svelte',
+  'intakeQueue.svelte.ts',
   'AttachmentTile.svelte',
   'AttachmentViewer.svelte',
   'AttachmentHistory.svelte',
@@ -152,11 +154,13 @@ export function check(files) {
 
   const block = src['AttachmentsBlock.svelte'];
 
-  if (!/onWsEvent\s*\(/.test(block) || !/['"]attachments_changed['"]/.test(block)) {
-    v.push({
-      code: 'G2',
-      msg: 'AttachmentsBlock не подписан на attachments_changed через onWsEvent',
-    });
+  const queue = src['intakeQueue.svelte.ts'];
+
+  if (!/onWsEvent\s*\(/.test(queue) || !/['"]attachments_changed['"]/.test(queue)) {
+    v.push({ code: 'G2', msg: 'intakeQueue не подписан на attachments_changed через onWsEvent' });
+  }
+  if (!/onMount\(q\.start\)/.test(block)) {
+    v.push({ code: 'G2', msg: 'AttachmentsBlock не запускает подписку: нет onMount(q.start)' });
   }
 
   const viewerRe = /<AttachmentViewer\b/g;
@@ -181,8 +185,16 @@ export function check(files) {
       msg: 'intakeAllowed не сравнивает глубину host-Modal с верхним (data-modal-depth, hostDepth === topDepth)',
     });
   }
+  if (
+    !/^\s*intakeAllowed,$/m.test(block) ||
+    !/return canAttach && owner\.intakeAllowed\(\);/.test(
+      functionBody(queue, 'intakeAllowed') ?? '',
+    )
+  ) {
+    v.push({ code: 'G4', msg: 'очередь не спрашивает у AttachmentsBlock про верхнее окно' });
+  }
   for (const fn of ['handlePaste', 'handleDrop']) {
-    const body = functionBody(block, fn);
+    const body = functionBody(queue, fn);
     if (body === null) {
       v.push({ code: 'G4', msg: `нет функции ${fn}` });
       continue;
@@ -194,7 +206,7 @@ export function check(files) {
     }
   }
 
-  const paste = functionBody(block, 'handlePaste');
+  const paste = functionBody(queue, 'handlePaste');
   if (paste !== null) {
     const a = paste.indexOf('input, textarea');
     const b = paste.indexOf('isContentEditable');
@@ -216,7 +228,7 @@ export function check(files) {
       v.push({ code: 'G6', msg: `api.ts: ${fn} идёт через apiCall` });
   }
 
-  if (!/onpaste=\{\s*canAttach\s*\?\s*handlePaste\s*:\s*undefined\s*\}/.test(block)) {
+  if (!/onpaste=\{\s*canAttach\s*\?\s*q\.handlePaste\s*:\s*undefined\s*\}/.test(block)) {
     v.push({ code: 'G8', msg: 'слушатель paste подключён не только при canAttach' });
   }
 
@@ -327,7 +339,7 @@ function checkPdfIframe(raw, stripped) {
 function readFiles(dir) {
   const out = {};
   for (const n of fs.readdirSync(dir)) {
-    if (n.endsWith('.svelte') || n === 'api.ts')
+    if (n.endsWith('.svelte') || n === 'api.ts' || n === 'intakeQueue.svelte.ts')
       out[n] = fs.readFileSync(path.join(dir, n), 'utf8');
   }
   for (const [key, card] of Object.entries(CARDS)) {
@@ -362,6 +374,7 @@ function selftest(files) {
     process.exit(1);
   }
   const B = 'AttachmentsBlock.svelte';
+  const Q = 'intakeQueue.svelte.ts';
   const mutants = [
     {
       name: 'удалена охрана редактируемой цели в paste',
@@ -369,7 +382,7 @@ function selftest(files) {
       make: () =>
         mutate(
           files,
-          B,
+          Q,
           "target.closest('input, textarea, [contenteditable]') || target.isContentEditable",
           'false',
           'paste guard',
@@ -381,9 +394,9 @@ function selftest(files) {
       make: () =>
         mutate(
           files,
-          B,
-          'function handlePaste(e: globalThis.ClipboardEvent) {',
-          'function handlePaste(e: globalThis.ClipboardEvent) {\n    enqueue([]);',
+          Q,
+          'function handlePaste(e: globalThis.ClipboardEvent): void {',
+          'function handlePaste(e: globalThis.ClipboardEvent): void {\n    enqueue([]);',
           'paste reorder',
         ),
     },
@@ -393,9 +406,9 @@ function selftest(files) {
       make: () =>
         mutate(
           files,
-          B,
-          'function handleDrop(e: globalThis.DragEvent) {',
-          'function handleDrop(e: globalThis.DragEvent) {\n    enqueue([]);',
+          Q,
+          'function handleDrop(e: globalThis.DragEvent): void {',
+          'function handleDrop(e: globalThis.DragEvent): void {\n    enqueue([]);',
           'drop reorder',
         ),
     },
@@ -423,8 +436,8 @@ function selftest(files) {
         mutate(
           files,
           B,
-          '{#if confirmPurge}',
-          '<Modal open={true} title="x" onClose={() => {}}><AttachmentViewer items={[]} startId={null} open={false} onClose={() => {}} /></Modal>{#if confirmPurge}',
+          '{#if q.confirmPurge}',
+          '<Modal open={true} title="x" onClose={() => {}}><AttachmentViewer items={[]} startId={null} open={false} onClose={() => {}} /></Modal>{#if q.confirmPurge}',
           'viewer in modal',
         ),
     },
@@ -432,7 +445,36 @@ function selftest(files) {
       name: 'снята подписка на attachments_changed',
       expect: 'G2',
       make: () =>
-        mutate(files, B, "ev.type === 'attachments_changed'", "ev.type === 'other'", 'ws type'),
+        mutate(files, Q, "ev.type === 'attachments_changed'", "ev.type === 'other'", 'ws type'),
+    },
+    {
+      name: 'блок не запускает подписку',
+      expect: 'G2',
+      make: () => mutate(files, B, 'onMount(q.start);', '', 'ws start'),
+    },
+    {
+      name: 'очередь не спрашивает про верхнее окно',
+      expect: 'G4',
+      make: () =>
+        mutate(
+          files,
+          Q,
+          'return canAttach && owner.intakeAllowed();',
+          'return canAttach;',
+          'owner intake',
+        ),
+    },
+    {
+      name: 'блок разрешает приём всегда',
+      expect: 'G4',
+      make: () =>
+        mutate(
+          files,
+          B,
+          '    intakeAllowed,\n',
+          '    intakeAllowed: () => true,\n',
+          'block intake',
+        ),
     },
     {
       name: 'загрузка пошла через apiCall',
@@ -453,8 +495,8 @@ function selftest(files) {
         mutate(
           files,
           B,
-          'onpaste={canAttach ? handlePaste : undefined}',
-          'onpaste={handlePaste}',
+          'onpaste={canAttach ? q.handlePaste : undefined}',
+          'onpaste={q.handlePaste}',
           'paste attach',
         ),
     },
@@ -625,6 +667,15 @@ function selftest(files) {
       make: () => {
         const copy = { ...files };
         delete copy['card:PrinterDetail.svelte'];
+        return copy;
+      },
+    },
+    {
+      name: 'пропал файл очереди (не «пропуск», а красный)',
+      expect: 'G0',
+      make: () => {
+        const copy = { ...files };
+        delete copy[Q];
         return copy;
       },
     },
