@@ -15,8 +15,17 @@
 //   [LR4] роль вложений и хоста заявок приходит с лентой, а не постоянная;
 //   [LR5] в link-ui/src нет includeAdRegister и имён маршрутов, закрытых прокси;
 //   [LR6] счётчик вкладки: число заявок, «99+», подпись; открытая не считается, только пока её чат на
-//         экране активного окна.
-// Ограничение: вида, настоящего фокуса и WebView2 здесь нет. Поведение ленты чата при suspended
+//         экране активного окна;
+//   [LR7] строка: значок, тип и предмет, вторая строка для сообщения, вложения, события, удалённого и
+//         черновика, номер и статус, значки (у заглушённой «@» акцентная), подпись и title;
+//   [LR8] событие поднимает строку; видимые строки и фокус остаются на месте, в том числе после
+//         скрытой вкладки; следующая порция - за 300px до конца и только на экране;
+//   [LR9] пустые состояния по фильтру и роли; кнопки создания - только с обработчиком, без связи
+//         неактивны;
+//   [LR10] загрузка, ошибка первой загрузки и подгрузки, нет связи; сбой фонового обновления молчит;
+//   [LR11] одна остановка Tab, стрелки, Home, End, выбор, роли и подписи списка;
+//   [LR12] ad_register не рисуется, даже если сервер его прислал.
+// Ограничение: вида, настоящего фокуса и WebView2 здесь нет, высоты строк в LR8 подставные. Поведение ленты чата при suspended
 // держит check-link-two-threads.
 //
 // Usage: node scripts/check-link-requests.mjs [--selftest]
@@ -32,16 +41,21 @@ const REQ = '../../packages/requests/src/';
 const APP = LINK + 'App.svelte';
 const VIEW = LINK + 'components/ChatView.svelte';
 const REQUESTS = LINK + 'components/requests/RequestsView.svelte';
+const SIDEBAR = LINK + 'components/requests/RequestsSidebar.svelte';
+const ROW = LINK + 'components/requests/RequestRow.svelte';
 const SCREEN = LINK + 'components/moderation/ModerationScreen.svelte';
 const NAV = LINK + 'lib/requestsNav.svelte.ts';
 const BOOT = LINK + 'lib/chatBoot.svelte.ts';
 const HOST = LINK + 'lib/requestsHost.ts';
 const CHAT_HOST = LINK + 'lib/chatHost.ts';
 const MODERATION = LINK + 'lib/moderation.svelte.ts';
+const FEED = REQ + 'feed.svelte.ts';
 const UNREAD = REQ + 'chat/unreadStore.svelte.ts';
 const REPO = path.resolve(SRC, '..', '..');
 const PROXY = path.join(REPO, 'crates/link-app/src/api_proxy.rs');
 const abs = (rel) => path.join(SRC, rel);
+const SEGMENT = '../../packages/link-design/src/LkSegment.svelte';
+const COMPOSE = '../../packages/chat/src/components/ComposeButton.svelte';
 
 const STUBS = {
   './transport.svelte': 'export const isTauri = true;',
@@ -125,7 +139,7 @@ async function runCases(overrides) {
   };
 
   // Сервер: у каждого пользователя своя роль, лента, непрочитанное и находки.
-  const S = { me: 1, unread: [], hold: null };
+  const S = { me: 1, unread: [], hold: null, feed: null, fail: false, layout: false };
   const H = { ws: new Set(), resync: new Set(), native: new Map(), calls: [] };
   globalThis.__h = H;
   const row = (id) => ({
@@ -157,12 +171,13 @@ async function runCases(overrides) {
     lastAuditId: 1,
   });
   const reply = {
-    requests_feed: (me) => ({
-      items: [row(me * 100)],
-      nextCursor: null,
-      role: me === 1 ? 'admin' : 'employee',
-      migrated: true,
-    }),
+    requests_feed: (me, params) =>
+      S.feed?.(params) ?? {
+        items: [row(me * 100)],
+        nextCursor: null,
+        role: me === 1 ? 'admin' : 'employee',
+        migrated: true,
+      },
     request_chat_unread: () => ({
       migrated: true,
       maxAuditId: 5,
@@ -177,13 +192,14 @@ async function runCases(overrides) {
     const { name } = args;
     H.calls.push(name);
     // Ответ собран для того, кто спросил, даже если придёт позже.
-    const answer = reply[name]?.(S.me) ?? {};
+    const answer = reply[name]?.(S.me, args.args) ?? {};
+    if (S.fail && name === 'requests_feed') throw { code: 'INTERNAL', message: 'сбой' };
     if (S.hold?.names.includes(name)) await S.hold.wait;
     return answer;
   };
 
   const ui = await installComponents({
-    real: [APP, VIEW, REQUESTS, SCREEN].map(abs),
+    real: [APP, VIEW, REQUESTS, SIDEBAR, ROW, SCREEN, SEGMENT, COMPOSE].map(abs),
     stubs: STUBS,
     overrides,
     roots: [path.resolve(abs(LINK))],
@@ -207,6 +223,55 @@ async function runCases(overrides) {
       this.__hidden = v;
     },
   });
+
+  // Svelte сверяет с ним узел, на котором слушают прокрутку.
+  globalThis.HTMLMediaElement ??= class {};
+  // Раскладка панели для LR8: окно списка 500px, строки по 73px. Без S.layout размеров нет.
+  let viewPx = 500;
+  const PITCH = 73;
+  const isOption = (n) => n.attrs?.get('role') === 'option';
+  const shown = (n) => S.layout && n !== null && !lineage(n).some((x) => x.hidden === true);
+  const lineage = (n) => (n === null ? [] : [n, ...lineage(n.parentNode)]);
+  const prop = (name, get, set) =>
+    Object.defineProperty(globalThis.HTMLElement.prototype, name, { configurable: true, get, set });
+  const isBody = (n) => n.className === 'body';
+  prop('clientHeight', function () {
+    return isBody(this) && shown(this) ? viewPx : 0;
+  });
+  prop('scrollHeight', function () {
+    return isBody(this) && shown(this) ? nodes(this).filter(isOption).length * PITCH + 60 : 0;
+  });
+  prop('offsetHeight', function () {
+    return isOption(this) && shown(this) ? PITCH - 1 : 0;
+  });
+  prop('offsetTop', function () {
+    if (!isOption(this) || !shown(this)) return 0;
+    return 1 + PITCH * this.parentNode.childNodes.filter(isOption).indexOf(this);
+  });
+  prop(
+    'scrollTop',
+    function () {
+      const max = Math.max(0, this.scrollHeight - this.clientHeight);
+      return shown(this) ? (this.__top = Math.min(this.__top ?? 0, max)) : 0;
+    },
+    function (v) {
+      const max = Math.max(0, this.scrollHeight - this.clientHeight);
+      if (shown(this)) this.__top = Math.min(Math.max(0, v), max);
+    },
+  );
+  prop('dataset', function () {
+    return { request: this.getAttribute('data-request') ?? undefined };
+  });
+  globalThis.HTMLElement.prototype.querySelectorAll = function (sel) {
+    if (sel !== '[role="option"]') throw new Error(`стенд не знает селектора ${sel}`);
+    return nodes(this).filter(isOption);
+  };
+  // Убранный или переставленный узел теряет фокус, как в браузере.
+  const { remove } = globalThis.HTMLElement.prototype;
+  globalThis.HTMLElement.prototype.remove = function () {
+    if (this.parentNode !== null && this.contains(doc.activeElement)) doc.activeElement = doc.body;
+    remove.call(this);
+  };
 
   const nav = await import(srcUrl(NAV));
   const mod = await import(srcUrl(MODERATION));
@@ -272,10 +337,17 @@ async function runCases(overrides) {
   const app = await ui.open(abs(APP));
   const loaded = (id) => until(() => requestsFeed.items[0]?.request.id === id * 100);
 
+  // Мутанту хватает случая, который обязан покраснеть: полный прогон всех занял бы минуты.
+  const only = MUTANTS[Number(process.env.RUNE_HARNESS_MUTANT ?? -1)]?.expect;
   const guard = async (code, f) => {
+    if (only !== undefined && only !== code) return;
     try {
       S.hold = null;
       S.unread = [];
+      S.feed = null;
+      S.fail = false;
+      S.layout = false;
+      doc.activeElement = doc.body;
       doc.visibilityState = 'visible';
       doc.hasFocus = () => true;
       mod.leaveModeration();
@@ -581,6 +653,547 @@ async function runCases(overrides) {
     eq('LR6', '99', pill(), '99');
     await show(many(100));
     eq('LR6', '100', [pill(), label('requests')], ['99+', 'Заявки, с непрочитанным: 100']);
+  });
+
+  // --- Список (LR7-LR12) ---
+  const NOW = Math.floor(Date.now() / 1000);
+  const squash = (n) => n.textContent.replace(/\s+/g, ' ').trim();
+  const options = () => nodes(panel('requests')).filter(isOption);
+  const ids = () => options().map((n) => Number(n.getAttribute('data-request')));
+  const option = (id) => options().find((n) => n.getAttribute('data-request') === String(id));
+  const inPanel = (cls) => nodes(panel('requests')).find((n) => n.className === cls);
+  const hintText = () => {
+    const h = inPanel('hint');
+    return h ? squash(h) : null;
+  };
+  const spinners = () => ui.seen('LkSpinner').map((p) => p.label);
+  const request = (id, more = {}) => ({
+    ...row(id),
+    ...more,
+    request: {
+      id,
+      requestType: 'repair',
+      status: 'open',
+      printerName: `Ноутбук ${id}`,
+      ...more.request,
+    },
+  });
+  const CLOSED = ['completed', 'rejected', 'cancelled'];
+  /** Лента сервера: фильтр, порядок и порции; `raw` - строки, которые он отдаёт вопреки фильтру. */
+  const serve = (rows, { role = 'admin', page = 50, raw = [] } = {}) => {
+    const key = (r) => r.activityAtUtc * 1000 + r.request.id;
+    S.feed = ({ group, cursor, requestIds, limit = 50 }) => {
+      const all = rows
+        .filter(
+          (r) => group === 'all' || CLOSED.includes(r.request.status) === (group === 'closed'),
+        )
+        .sort((a, b) => key(b) - key(a));
+      if (requestIds)
+        return {
+          items: [...raw, ...all].filter((r) => requestIds.includes(r.request.id)),
+          nextCursor: null,
+          role,
+          migrated: true,
+        };
+      const from = cursor
+        ? all.filter((r) => key(r) < cursor.activityAtUtc * 1000 + cursor.id)
+        : all;
+      const n = Math.min(limit, page);
+      const items = from.slice(0, n);
+      const last = items.at(-1);
+      const more = from.length > n;
+      return {
+        items: cursor ? items : [...raw, ...items],
+        nextCursor: more ? { activityAtUtc: last.activityAtUtc, id: last.request.id } : null,
+        role,
+        migrated: true,
+      };
+    };
+  };
+  const idle = () => !requestsFeed.loading && !requestsFeed.loadingMore;
+  /** Меняет фильтр и ждёт ответа. */
+  const pick = async (group) => {
+    setFeedGroup(group);
+    await until(idle);
+    await ui.settle();
+  };
+  /** Полная загрузка с начала. */
+  const reload = async (group = 'all') => {
+    await pick(group === 'closed' ? 'all' : 'closed');
+    await pick(group);
+  };
+
+  await guard('LR7', async () => {
+    const message = (authorUserId, authorName, bodyText, more = {}) => ({
+      kind: 'message',
+      authorUserId,
+      authorName,
+      atUtc: NOW,
+      bodyText,
+      deleted: false,
+      files: [],
+      event: null,
+      ...more,
+    });
+    const event = (action, authorUserId, authorName, more = {}) => ({
+      ...message(authorUserId, authorName, ''),
+      kind: 'event',
+      event: {
+        auditId: 1,
+        action,
+        atUtc: NOW,
+        actorUserId: authorUserId,
+        actorName: authorName,
+        notes: null,
+        relatedRequestId: null,
+        placePath: null,
+        showNotes: false,
+        resolutionNotes: null,
+        attachment: null,
+        ...more,
+      },
+    });
+    const PETROV = [2, 'Петров П.П.'];
+    const ME = [1, 'Иванов И.И.'];
+    const draft = { conversationId: 9, body: 'Текст такой', format: 'text', updatedAtUtc: NOW };
+    const at = (cls, el) => nodes(el).find((n) => n.className === cls);
+    const show = async (more) => {
+      serve([request(7, { activityAtUtc: NOW - 86400, ...more })]);
+      await reload();
+      const el = option(7);
+      const prev = nodes(at('prev', el)).find((n) => n.className?.startsWith('pt'));
+      return {
+        el,
+        icons: ui.seen('Icon').map((p) => p.name),
+        head: squash(at('head', el)),
+        prev: squash(at('prev', el)),
+        italic: prev.className.includes('it'),
+        foot: squash(at('foot', el)),
+        status: nodes(el).find((n) => n.className?.startsWith('status')).className,
+        badges: at('badges', el)
+          .childNodes.filter((n) => n.nodeType === 1)
+          .map((n) => [n.className, squash(n)]),
+      };
+    };
+
+    const full = await show({
+      last: message(...PETROV, 'Заберу завтра'),
+      unread: 2,
+      request: { requesterName: 'Сидоров С.С.', status: 'in_progress' },
+    });
+    eq(
+      'LR7',
+      'сообщение',
+      [full.icons, full.head, full.prev, full.italic, full.foot, full.status, full.badges],
+      [
+        ['wrench'],
+        'Ремонт · Ноутбук 7',
+        'Петров П.П.: Заберу завтра',
+        false,
+        '№7 · В работе',
+        'status warning',
+        [['cnt', '2']],
+      ],
+    );
+    eq('LR7', 'время', squash(at('time', full.el)), 'вчера');
+    eq(
+      'LR7',
+      'title и подпись',
+      ['title', 'aria-label'].map((a) => full.el.getAttribute(a)),
+      [
+        'Ремонт · Ноутбук 7. Автор: Сидоров С.С.',
+        'Ремонт, Ноутбук 7, №7, В работе, непрочитанных: 2',
+      ],
+    );
+
+    const type = async (requestType, printerName, description) => {
+      const r = await show({ request: { requestType, printerName, description } });
+      return [r.icons[0], r.head, r.el.getAttribute('title')];
+    };
+    eq('LR7', 'картридж', await type('cartridge_replace', null, 'бледно'), [
+      'printer',
+      'Замена картриджа · Принтер не указан',
+      'Замена картриджа · Принтер не указан',
+    ]);
+    eq('LR7', 'свободная форма', await type('free_form', null, 'Нужен монитор'), [
+      'request',
+      'Свободная форма · Нужен монитор',
+      'Свободная форма · Нужен монитор',
+    ]);
+    eq('LR7', 'без предмета', await type('free_form', null, null), [
+      'request',
+      'Свободная форма',
+      'Свободная форма',
+    ]);
+
+    const file = (name, mime = 'application/pdf') => ({ name, mime });
+    for (const [name, last, want] of [
+      ['своё сообщение', message(...ME, 'Готово'), 'Вы: Готово'],
+      ['файл', message(...PETROV, '', { files: [file('акт.pdf')] }), 'Петров П.П.: Файл: акт.pdf'],
+      [
+        'картинка',
+        message(...PETROV, '', { files: [file('а.png', 'image/png')] }),
+        'Петров П.П.: Изображение',
+      ],
+      [
+        'три файла',
+        message(...PETROV, '', { files: [file('а'), file('б'), file('в')] }),
+        'Петров П.П.: 3 файла',
+      ],
+      ['файлы удалены', message(...PETROV, ''), 'Петров П.П.: Вложение'],
+      ['событие', event('custom:accept', ...PETROV), 'Принята в работу · Петров П.П.'],
+      ['своё событие', event('custom:create', ...ME), 'Создана · вы'],
+      ['событие без автора', event('custom:cancel', null, null), 'Отменена'],
+      [
+        'событие с файлом',
+        event('attachment_added', ...PETROV, { attachment: { id: 1, name: 'акт.pdf' } }),
+        'Приложен файл «акт.pdf» · Петров П.П.',
+      ],
+      [
+        'событие с заявкой',
+        event('custom:repair_merged_into', ...PETROV, { relatedRequestId: 23 }),
+        'Объединена с заявкой №23 · Петров П.П.',
+      ],
+    ]) {
+      const r = await show({ last });
+      eq('LR7', name, [r.prev, r.italic], [want, false]);
+    }
+    const gone = await show({ last: message(...PETROV, 'секрет', { deleted: true }) });
+    eq('LR7', 'удалённое', [gone.prev, gone.italic], ['Сообщение удалено', true]);
+
+    const last = event('custom:accept', ...PETROV);
+    eq('LR7', 'черновик', (await show({ last, draft })).prev, 'Черновик: Текст такой');
+    const doc7 = {
+      type: 'doc',
+      content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Из документа' }] }],
+    };
+    const body = JSON.stringify({ doc: doc7, v: 1 });
+    eq(
+      'LR7',
+      'черновик-документ',
+      (await show({ last, draft: { ...draft, body, format: 'doc' } })).prev,
+      'Черновик: Из документа',
+    );
+    nav.openRequest(7, { tab: 'chat' });
+    eq('LR7', 'чат открыт', (await show({ last, draft })).prev, 'Принята в работу · Петров П.П.');
+    setTab('info');
+    await ui.settle();
+    eq('LR7', 'открыта «Информация»', squash(at('prev', option(7))), 'Черновик: Текст такой');
+
+    const muted = await show({ last, unread: 140, mentions: 1, reactions: 1, muted: true });
+    eq(
+      'LR7',
+      'заглушённая',
+      [muted.icons, muted.badges],
+      [
+        ['wrench', 'bell-off', 'heart'],
+        [
+          ['bdg mute', ''],
+          ['bdg', '@'],
+          ['cnt mute', '99+'],
+        ],
+      ],
+    );
+    eq(
+      'LR7',
+      'подпись заглушённой',
+      muted.el.getAttribute('aria-label'),
+      'Ремонт, Ноутбук 7, №7, Создана, непрочитанных: 140, вас упомянули, новая реакция на ваше сообщение, уведомления отключены',
+    );
+    for (const [status, tone] of [
+      ['open', 'info'],
+      ['in_repair', 'warning'],
+      ['completed', 'success'],
+      ['rejected', 'danger'],
+      ['cancelled', 'muted'],
+    ])
+      eq('LR7', `тон ${status}`, (await show({ request: { status } })).status, `status ${tone}`);
+  });
+
+  await guard('LR8', async () => {
+    const rows = Array.from({ length: 40 }, (_, i) => request(i + 1));
+    let clock = 5000;
+    const bump = async (id) => {
+      rows.find((r) => r.request.id === id).activityAtUtc = ++clock;
+      for (const h of H.ws) h({ type: 'request_chat_changed', requestId: id });
+      ok('LR8', await until(() => requestsFeed.items[0].request.id === id), `№${id} не поднялась`);
+      await ui.settle();
+    };
+    const box = () => inPanel('body');
+    /** Строки на экране и их место. */
+    const seen = () =>
+      options()
+        .map((n) => [Number(n.getAttribute('data-request')), n.offsetTop - box().scrollTop])
+        .filter(([, top]) => top + PITCH - 1 > 0 && top < viewPx);
+    const scrollTo = async (px) => {
+      box().scrollTop = px;
+      await fire(box(), 'scroll');
+    };
+    serve(rows);
+    S.layout = true;
+    nav.showTab('requests');
+    await reload();
+    eq('LR8', 'порядок', ids().slice(0, 3), [40, 39, 38]);
+    await bump(5);
+    eq('LR8', 'поднялась', [ids().slice(0, 3), box().scrollTop], [[5, 40, 39], 0]);
+
+    await scrollTo(1000);
+    let before = seen();
+    await bump(2);
+    eq('LR8', 'вставка выше видимых', seen(), before);
+    // Прокрутили, а событие прокрутки ещё не пришло.
+    box().scrollTop = 1100;
+    before = seen();
+    await bump(3);
+    eq('LR8', 'вставка сразу после прокрутки', seen(), before);
+    // Верхняя видимая уходит наверх: остальные не едут за ней.
+    before = seen();
+    await bump(before[0][0]);
+    eq('LR8', 'поднялась видимая', seen().slice(-6), before.slice(1));
+    before = seen();
+    const [held] = before[2];
+    option(held).focus();
+    await bump(held);
+    eq('LR8', 'фокус на поднявшейся', doc.activeElement === option(held), true);
+    eq('LR8', 'место при фокусе', seen().slice(0, 2), before.slice(0, 2));
+    // Строка с фокусом вышла из фильтра: фокус на соседней.
+    const at = ids().indexOf(held);
+    rows.splice(
+      rows.findIndex((r) => r.request.id === held),
+      1,
+    );
+    for (const h of H.ws) h({ type: 'request_removed', requestId: held });
+    await ui.settle();
+    eq('LR8', 'фокус на соседней', doc.activeElement === options()[at], true);
+
+    before = seen();
+    doc.activeElement = doc.body;
+    nav.showTab('chat');
+    await ui.settle();
+    await bump(7);
+    nav.showTab('requests');
+    await ui.settle();
+    eq('LR8', 'после скрытой вкладки', seen(), before);
+    eq('LR8', 'фокус при возвращении', doc.activeElement === doc.body, true);
+    await reload();
+    eq('LR8', 'новый список сверху', box().scrollTop, 0);
+
+    serve(rows, { page: 20 });
+    await reload();
+    eq('LR8', 'одна порция', options().length, 20);
+    const end = 20 * PITCH + 60 - viewPx;
+    await scrollTo(end - 300);
+    eq('LR8', 'ровно 300px до конца', [options().length, requestsFeed.loadingMore], [20, false]);
+    await scrollTo(end - 299);
+    ok('LR8', await until(() => options().length === rows.length), 'порция не подгрузилась');
+    // Порция короче экрана: прокручивать нечего.
+    serve(rows, { page: 3 });
+    await reload();
+    ok('LR8', await until(() => options().length >= 10), `короткий список: ${options().length}`);
+    // Окно вытянули: до конца списка стало ближе 300px.
+    serve(rows, { page: 20 });
+    await reload();
+    viewPx = 1300;
+    await fire(globalThis.window, 'resize');
+    ok('LR8', await until(() => options().length > 20), 'после роста окна порция не подгрузилась');
+    viewPx = 500;
+    serve(rows, { page: 3 });
+    nav.showTab('chat');
+    await ui.settle();
+    await reload();
+    await fire(globalThis.window, 'resize');
+    eq('LR8', 'скрытая вкладка не листает', requestsFeed.items.length, 3);
+  });
+
+  await guard('LR9', async () => {
+    const ACT = 'Активных заявок нет';
+    const MAKE = 'Создайте заявку — выберите тип и опишите проблему.';
+    const COME = 'Новые заявки от сотрудников появятся здесь.';
+    const shut = 'Закрытых заявок нет Здесь будут выполненные, отклонённые и отменённые заявки.';
+    let created = 0;
+    const own = await ui.open(abs(SIDEBAR), { oncreate: () => (created += 1) });
+    for (const [role, active, all] of [
+      ['employee', `${ACT} ${MAKE}`, `У вас пока нет заявок ${MAKE}`],
+      ['manager', `${ACT} ${COME}`, `Заявок пока нет ${COME}`],
+      ['admin', `${ACT} ${COME}`, `Заявок пока нет ${COME}`],
+    ]) {
+      serve([], { role });
+      for (const [group, want] of [
+        ['closed', shut],
+        ['active', active],
+        ['all', all],
+      ]) {
+        await pick(group);
+        eq('LR9', `${role}, ${group}`, hintText(), want);
+        const buttons = own.labels().filter((l) => l === 'Создать заявку').length;
+        eq(
+          'LR9',
+          `кнопки: ${role}, ${group}`,
+          buttons,
+          role === 'employee' && group !== 'closed' ? 2 : 1,
+        );
+        await pick(group === 'all' ? 'closed' : 'all');
+      }
+    }
+    const inApp = nodes(panel('requests')).map((n) => n.getAttribute?.('aria-label'));
+    ok('LR9', !inApp.includes('Создать заявку'), 'кнопка создания без обработчика');
+    serve([], { role: 'employee' });
+    await reload('active');
+    await own.click('Создать заявку');
+    await own.click('Создать заявку', 1);
+    eq('LR9', 'обе кнопки создают', created, 2);
+    await setState({ kind: 'offline', server: 's' });
+    eq('LR9', 'без связи пустой список прежний', hintText(), `${ACT} ${MAKE}`);
+    const create = nodes().find((n) => n.className === 'compose');
+    eq(
+      'LR9',
+      'без связи',
+      [
+        create.disabled,
+        create.getAttribute('title'),
+        ui.seen('LkButton').map((p) => [p.disabled, p.title]),
+      ],
+      [true, 'Нет связи с сервером', [[true, 'Нет связи с сервером']]],
+    );
+    await own.close();
+  });
+
+  await guard('LR10', async () => {
+    nav.showTab('requests');
+    const rows = Array.from({ length: 30 }, (_, i) => request(i + 1));
+    serve(rows, { page: 20 });
+    let release;
+    S.hold = { names: ['requests_feed'], wait: new Promise((done) => (release = done)) };
+    setFeedGroup('all');
+    await ui.settle();
+    eq('LR10', 'первая загрузка', [spinners(), hintText()], [['Загрузка заявок…'], null]);
+    S.hold = null;
+    release();
+    await until(idle);
+    await ui.settle();
+    eq('LR10', 'есть ещё', [spinners(), options().length], [['Загрузка'], 20]);
+
+    S.fail = true;
+    for (const h of H.resync) h();
+    await ui.settle();
+    eq('LR10', 'фоновый сбой', [options().length, hintText()], [20, null]);
+    S.layout = true;
+    inPanel('body').scrollTop = 1e6;
+    await fire(inPanel('body'), 'scroll');
+    await until(() => requestsFeed.moreError);
+    await ui.settle();
+    eq(
+      'LR10',
+      'ошибка подгрузки',
+      [options().length, hintText(), spinners()],
+      [20, 'Не удалось загрузить ещё заявки. Повторить', []],
+    );
+    S.fail = false;
+    await app.click('Повторить');
+    ok('LR10', await until(() => options().length === 30), 'подгрузка не повторена');
+    await ui.settle();
+    eq('LR10', 'всё загружено', [spinners(), hintText()], [[], null]);
+
+    await setState({ kind: 'offline', server: 's' });
+    eq('LR10', 'без связи список остаётся', [options().length, hintText()], [30, null]);
+    S.fail = true;
+    await pick('active');
+    eq(
+      'LR10',
+      'без связи до загрузки',
+      hintText(),
+      'Нет связи с сервером Список появится, когда связь восстановится.',
+    );
+    await setState(connected(1));
+    eq('LR10', 'ошибка первой загрузки', hintText(), 'Не удалось загрузить заявки. Повторить');
+    S.fail = false;
+    await app.click('Повторить');
+    ok('LR10', await until(() => options().length > 0), 'первая загрузка не повторена');
+    const css = linkSources(overrides).find(([f]) => f.endsWith('RequestsSidebar.svelte'))[1];
+    ok(
+      'LR10',
+      /\.first-load \{[^}]*opacity: 0;[^}]* 0\.3s forwards;/.test(css),
+      'спиннер без задержки',
+    );
+    ok('LR10', /\.body \{[^}]*overflow-anchor: none;/.test(css), 'место держит ещё и браузер');
+  });
+
+  await guard('LR11', async () => {
+    nav.showTab('requests');
+    serve([1, 2, 3, 4].map((id) => request(id)));
+    await reload();
+    const stop = () =>
+      options()
+        .filter((n) => n.getAttribute('tabindex') === '0')
+        .map((n) => n.getAttribute('data-request'));
+    const chosen = () =>
+      options()
+        .filter((n) => n.getAttribute('aria-selected') === 'true')
+        .map((n) => n.getAttribute('data-request'));
+    const box = nodes(panel('requests')).find((n) => n.attrs?.get('role') === 'listbox');
+    eq('LR11', 'список', [box.getAttribute('aria-label'), options().length], ['Заявки', 4]);
+    const filter = nodes(panel('requests')).find((n) => n.attrs?.get('role') === 'group');
+    const pressed = () =>
+      nodes(filter)
+        .filter((n) => n.attrs?.get('aria-pressed') === 'true')
+        .map(squash);
+    eq(
+      'LR11',
+      'фильтр',
+      [filter.getAttribute('aria-label'), pressed()],
+      ['Какие заявки показать', ['Все']],
+    );
+    eq('LR11', 'без выбора', [stop(), chosen()], [['4'], []]);
+
+    option(4).focus();
+    await fire(option(4), 'focus');
+    for (const [key, want] of [
+      ['ArrowUp', 4],
+      ['ArrowDown', 3],
+      ['ArrowDown', 2],
+      ['ArrowUp', 3],
+      ['End', 1],
+      ['ArrowDown', 1],
+      ['Home', 4],
+      ['ArrowDown', 3],
+    ]) {
+      const e = await fire(doc.activeElement, 'keydown', { key });
+      ok('LR11', doc.activeElement === option(want), `${key}: фокус не на №${want}`);
+      await fire(doc.activeElement, 'focus');
+      eq('LR11', key, [stop(), e.defaultPrevented], [[String(want)], true]);
+    }
+    for (const key of ['Enter', ' ', 'Tab'])
+      eq(
+        'LR11',
+        `«${key}» оставлена кнопке`,
+        (await fire(option(3), 'keydown', { key })).defaultPrevented,
+        false,
+      );
+    eq('LR11', 'фокус не выбирает', requestsNav.requestId, null);
+    await fire(option(2), 'click');
+    eq('LR11', 'щелчок', [requestsNav.requestId, chosen(), stop()], [2, ['2'], ['3']]);
+    await fire(option(3), 'focusout', { relatedTarget: option(1) });
+    eq('LR11', 'фокус внутри списка', stop(), ['3']);
+    await fire(option(3), 'focusout', { relatedTarget: null });
+    eq('LR11', 'фокус ушёл: остановка на выбранной', stop(), ['2']);
+    await app.click('Активные');
+    await until(idle);
+    eq('LR11', 'фильтр нажат', [requestsFeed.group, pressed()], ['active', ['Активные']]);
+  });
+
+  await guard('LR12', async () => {
+    nav.showTab('requests');
+    const ad = request(90, {
+      request: { requestType: 'ad_register', description: 'Учётная запись' },
+    });
+    serve([request(1)], { raw: [ad] });
+    await reload();
+    eq('LR12', 'в ответе ленты', ids(), [1]);
+    for (const h of H.ws) h({ type: 'request_chat_changed', requestId: 90 });
+    H.calls = [];
+    await until(() => H.calls.includes('requests_feed'));
+    await ui.settle();
+    eq('LR12', 'по событию', ids(), [1]);
   });
 
   await app.close();
@@ -901,6 +1514,173 @@ const MUTANTS = [
     from: '`Заявки, с непрочитанным: ${unreadRequests}`',
     to: "'Заявки'",
     expect: 'LR6',
+  },
+  ...[
+    ['значок типа', "repair: 'wrench', cartridge_replace: 'printer'", "repair: 'wrench'"],
+    ['тип и предмет без разделителя', '· {subject}', '{subject}'],
+    ['чужое сообщение без автора', "kind: 'room',", "kind: 'request',"],
+    [
+      'своё сообщение не узнано',
+      '      meId,\n      previewText',
+      '      null,\n      previewText',
+    ],
+    ['вложения потеряны', 'media: last.files,', 'media: [],'],
+    ['текст удалённого', 'deleted: last.deleted,', ''],
+    ['удалённое без курсива', 'class:it={second.italic}', ''],
+    ['событие без автора', "(who ? ` · ${who}` : '')", "''"],
+    ['своё событие с именем', "own ? 'вы' : last", 'last'],
+    ['событие без имени файла', 'text + file + label', 'text + label'],
+    ['событие без номера заявки', 'text + file + label', 'text + file'],
+    ['черновик не показан', "chatOpen || !row.draft ? '' : row.draft.body", "''"],
+    ['черновик при открытом чате', 'chatOpen || !row.draft', '!row.draft'],
+    ['черновик сырым телом', 'previewText(draft, bodyPlain(draft))', 'draft'],
+    ['колокольчик', '{#if row.muted}', '{#if false}'],
+    ['счётчик заглушённой акцентный', 'class="cnt" class:mute={badges.countMuted}', 'class="cnt"'],
+    ['«99+»', 'badges.count > 99', 'badges.count > 999'],
+    ['тон статуса', 'status {requestStatusTone(row.request.status)}', 'status info'],
+    ['подпись без упоминания', "(badges.mention ? ', вас упомянули' : '')", "''"],
+    [
+      'подпись без непрочитанного',
+      "(badges.count > 0 ? `, непрочитанных: ${badges.count}` : '')",
+      "''",
+    ],
+    ['title без автора', 'author ? `${name}. Автор: ${author}` : name', 'name'],
+    ['время не той минуты', 'row.activityAtUtc)}', 'getChatHost().now())}'],
+  ].map(([name, from, to]) => ({ name: `строка: ${name}`, file: ROW, from, to, expect: 'LR7' })),
+  {
+    name: 'событие не поднимает строку',
+    file: FEED,
+    from: 'b.activityAtUtc - a.activityAtUtc || b.id - a.id',
+    to: 'b.id - a.id',
+    expect: 'LR8',
+  },
+  ...[
+    ['место не держится', '      restore();\n', ''],
+    ['якорь - поднявшаяся строка', 'activity.get(r.id) === r.activity', 'activity.has(r.id)'],
+    [
+      'место запомнено до прокрутки',
+      '    untrack(() => {\n      capture();\n',
+      '    untrack(() => {\n',
+    ],
+    [
+      'скрытая вкладка стирает место',
+      'function capture(): void {\n    if (!scroller || !(scroller.clientHeight > 0)) return;',
+      'function capture(): void {\n    if (!scroller) return;',
+    ],
+    [
+      'возврат на вкладку не восстанавливает место',
+      "if (currentTab() !== 'requests') return;",
+      "if (untrack(currentTab) !== 'requests') return;",
+    ],
+    [
+      'фокус теряется',
+      'if (held === null || document.activeElement !== document.body) return;',
+      'return;',
+    ],
+    ['фокус не переходит на соседнюю', ' ?? els[Math.min(index, els.length - 1)]', ''],
+    ['подгрузка только в самом конце', 'const NEAR_END_PX = 300;', 'const NEAR_END_PX = 100;'],
+    ['подгрузка раньше срока', 'const NEAR_END_PX = 300;', 'const NEAR_END_PX = 301;'],
+    [
+      'прокрутка не подгружает',
+      '    capture();\n    loadIfNearEnd();\n  }\n\n  /** Строки',
+      '    capture();\n  }\n\n  /** Строки',
+    ],
+    [
+      'скрытая вкладка листает',
+      'function loadIfNearEnd(): void {\n    if (!scroller || !(scroller.clientHeight > 0)) return;',
+      'function loadIfNearEnd(): void {\n    if (!scroller) return;',
+    ],
+    ['рост окна не подгружает', '<svelte:window onresize={loadIfNearEnd} />', ''],
+  ].map(([name, from, to]) => ({
+    name: `список: ${name}`,
+    file: SIDEBAR,
+    from,
+    to,
+    expect: 'LR8',
+  })),
+  ...[
+    ['роль не учтена', "requestsFeed.role === 'employee'", 'true'],
+    ['«Закрытые» как «Все»', "if (requestsFeed.group === 'closed')", 'if (false)'],
+    [
+      '«Все» как «Активные»',
+      "const active = requestsFeed.group === 'active';",
+      'const active = true;',
+    ],
+    [
+      'кнопка без обработчика',
+      '{#if oncreate}\n    <div class="top">',
+      '{#if true}\n    <div class="top">',
+    ],
+    ['кнопка у Менеджера', '{#if empty.create && oncreate}', '{#if oncreate}'],
+    [
+      '«Создать» активна без связи',
+      '        disabled={offline}\n        onclick={oncreate}',
+      '        onclick={oncreate}',
+    ],
+    ['кнопка пустого списка активна без связи', '              disabled={offline}\n', ''],
+    [
+      'без связи нет объяснения',
+      "title={offline ? NO_LINK : 'Создать заявку'}",
+      'title="Создать заявку"',
+    ],
+  ].map(([name, from, to]) => ({ name: `пусто: ${name}`, file: SIDEBAR, from, to, expect: 'LR9' })),
+  ...[
+    ['ошибка первой загрузки как загрузка', '{:else if requestsFeed.error}', '{:else if false}'],
+    ['ошибка подгрузки не видна', '{#if requestsFeed.moreError}', '{#if false}'],
+    ['«Повторить» не повторяет', '<LkButton onclick={retryFeed}>', '<LkButton>'],
+    ['нет спиннера подгрузки', '{#if requestsFeed.hasMore}', '{#if false}'],
+    ['без связи как ошибка', '{:else if offline}', '{:else if false}'],
+    ['спиннер без задержки', 'linear 0.3s forwards', 'linear forwards'],
+    ['браузерный якорь прокрутки', '    overflow-anchor: none;\n', ''],
+  ].map(([name, from, to]) => ({
+    name: `состояние: ${name}`,
+    file: SIDEBAR,
+    from,
+    to,
+    expect: 'LR10',
+  })),
+  {
+    name: 'фоновый сбой показан ошибкой',
+    file: FEED,
+    from: '    // Повторит следующее событие или ресинк.\n    dirtyAll = true;',
+    to: '    requestsFeed.moreError = true;',
+    expect: 'LR10',
+  },
+  ...[
+    ['каждая строка - остановка Tab', 'row.request.id === tabStopId ? 0 : -1', '0'],
+    ['остановка всегда на первой', '[focusedId, requestsNav.requestId].find(', '[null].find('],
+    [
+      'остановка не идёт за фокусом',
+      '[focusedId, requestsNav.requestId]',
+      '[requestsNav.requestId]',
+    ],
+    ['остановка не возвращается', 'focusedId = null;\n  }', '{}\n  }'],
+    ['Home', "else if (e.key === 'Home') next = 0;", ''],
+    ['End', "else if (e.key === 'End') next = els.length - 1;", ''],
+    ['стрелка прокручивает список', '    e.preventDefault();\n    els[next]', '    els[next]'],
+    ['список без имени', 'role="listbox"\n        aria-label="Заявки"', 'role="listbox"'],
+    ['фильтр не действует', 'onchange={setFeedGroup}', 'onchange={() => {}}'],
+    ['щелчок не открывает', 'onopen={openRequest}', 'onopen={() => {}}'],
+  ].map(([name, from, to]) => ({
+    name: `клавиши: ${name}`,
+    file: SIDEBAR,
+    from,
+    to,
+    expect: 'LR11',
+  })),
+  {
+    name: 'выбранная не отмечена',
+    file: ROW,
+    from: 'aria-selected={selected}',
+    to: 'aria-selected={false}',
+    expect: 'LR11',
+  },
+  {
+    name: 'ad_register в списке',
+    file: FEED,
+    from: "  if (row.request.requestType === 'ad_register') return false;\n",
+    to: '',
+    expect: 'LR12',
   },
 ];
 
