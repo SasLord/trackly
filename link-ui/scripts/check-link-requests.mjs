@@ -73,7 +73,10 @@
 //   [LR42] щелчок по заявке - «Информация», по сообщению - «Чат» на нём, повторный тоже; поиск остаётся;
 //         клавиши;
 //   [LR43] крестик и Esc возвращают фильтр, выбор, прокрутку и фокус в поле;
-//   [LR44] смена пользователя стирает поле и находки, поздний ответ их не возвращает.
+//   [LR44] смена пользователя стирает поле и находки, поздний ответ их не возвращает;
+//   [LR45] уведомления: щелчок ведёт в заявку на нужное место и вкладку, закрывает «Модерацию» и ставит
+//         фокус в карточку; число для трея - беседы и заявки без открытого чата заявки; карточек прежнего
+//         пользователя у следующего нет.
 // Ограничение: вида, настоящего фокуса и WebView2 здесь нет, высоты строк в LR8 подставные. Поведение ленты чата при suspended
 // держит check-link-two-threads.
 //
@@ -240,6 +243,8 @@ async function runCases(overrides) {
     posts: [],
     /** Отмена и заглушение: команда и доводы. */
     acts: [],
+    /** Числа для трея. */
+    tray: [],
   };
   globalThis.__h = H;
   const dto = (id, more = {}) => ({
@@ -415,6 +420,7 @@ async function runCases(overrides) {
       return 'saved';
     }
     if (cmd === 'link_get_state') return event(connected(S.me));
+    if (cmd === 'link_set_unread') H.tray.push(args.count);
     if (cmd !== 'link_api') return null;
     const { name } = args;
     H.calls.push(name);
@@ -4078,6 +4084,48 @@ async function runCases(overrides) {
     eq('LR44', 'свой поиск', foundIds(), [200]);
   });
 
+  await guard('LR45', async () => {
+    S.unread = [unreadRow(7), unreadRow(8)];
+    for (const h of H.resync) h();
+    await until(() => H.tray.at(-1) === 2);
+    eq('LR45', 'в трее две заявки', H.tray.at(-1), 2);
+    const asked = requestsNav.focusAsked;
+    const click = async (name, item, want) => {
+      nav.showTab('chat');
+      mod.openModeration();
+      ui.one('NotifyToastHost').onOpen({ key: 'k', convId: 0, ...item });
+      await ui.settle();
+      const { requestId, jump } = requestsNav;
+      const at = [requestId, tabStore.active, jump && (jump.seq ?? jump.auditId)];
+      eq('LR45', name, [selected(), mod.moderation.open, ...at], [['requests'], false, ...want]);
+    };
+    const seq = { id: 7, tab: 'chat', seq: 3 };
+    await click('сообщение', { kind: 'message', request: seq }, [7, 'chat', 3]);
+    eq('LR45', 'фокус в карточке', requestsNav.focusAsked, asked + 1);
+    await until(() => H.tray.at(-1) === 1);
+    eq('LR45', 'открытый чат заявки не посчитан', H.tray.at(-1), 1);
+    const event = { id: 8, tab: 'chat', auditId: 11 };
+    await click('событие', { kind: 'request_event', request: event }, [8, 'chat', 11]);
+    await click('новая', { kind: 'request_new', request: { id: 7, tab: 'info' } }, [
+      7,
+      'info',
+      null,
+    ]);
+    const many = { messages: 0, conversations: 0, targetConvId: null, requests: 2 };
+    await click('сводка', { kind: 'summary', summary: many }, [7, 'info', null]);
+
+    // Настоящая карточка по сигналу сокета.
+    const visible = () => ui.one('NotifyToastHost').view.visible.map((i) => i.request?.id);
+    for (const h of H.ws)
+      h({ type: 'new_request', requestId: 100, requestType: 'repair', requestedByUserId: 2 });
+    await until(() => visible().length > 0);
+    eq('LR45', 'новая заявка показана', visible(), [100]);
+    await setState(connected(2));
+    await loaded(2);
+    await ui.settle();
+    eq('LR45', 'следующему не досталась', visible(), []);
+  });
+
   await app.close();
   return bad;
 }
@@ -4170,21 +4218,21 @@ const MUTANTS = [
   {
     name: 'лента отдаётся под «Модерацией»',
     file: NAV,
-    from: "currentTab() === 'requests' && requestsNav.requestId",
-    to: "requestsNav.tab === 'requests' && requestsNav.requestId",
+    from: "currentTab() !== 'requests'",
+    to: "requestsNav.tab !== 'requests'",
     expect: 'LR1',
   },
   {
     name: 'лента отдаётся на «Информации»',
     file: NAV,
-    from: " && tabStore.active === 'chat'",
-    to: '',
+    from: "openedRequest()?.tab === 'chat'",
+    to: 'openedRequest() !== null',
     expect: 'LR2',
   },
   {
     name: 'лента отдаётся без открытой заявки',
     file: NAV,
-    from: 'requestsNav.requestId !== null && ',
+    from: 'requestId === null || ',
     to: '',
     expect: 'LR2',
   },
@@ -4253,9 +4301,9 @@ const MUTANTS = [
   },
   {
     name: 'сводка не ведёт на «Чат»',
-    file: APP,
-    from: "else showTab('chat');",
-    to: '',
+    file: VIEW,
+    from: "id === null ? showTab('chat')",
+    to: 'id === null ? undefined',
     expect: 'LR2',
   },
   {
@@ -5545,6 +5593,24 @@ const MUTANTS = [
         ]
       : [[from, to]],
     expect,
+  })),
+  ...[
+    ['фокус остаётся на прежнем месте', VIEW, '{ ...place, focus: true }', 'place'],
+    [
+      'сводка ведёт на «Чат»',
+      VIEW,
+      "openList: () => showTab('requests')",
+      "openList: () => showTab('chat')",
+    ],
+    ['трей считает открытый чат', VIEW, 'opened: openedRequest', 'opened: () => null'],
+    ['тост не ведёт никуда', APP, 'onOpen={openNotify}', 'onOpen={() => {}}'],
+    ['карточки прежнего пользователя', BOOT, '  resetRequestNotify();\n', ''],
+  ].map(([name, file, from, to]) => ({
+    name: `уведомления: ${name}`,
+    file,
+    from,
+    to,
+    expect: 'LR45',
   })),
 ];
 

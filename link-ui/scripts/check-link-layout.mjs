@@ -189,6 +189,9 @@ export function check(root) {
   // [L9] фото: до installLinkChatHost() хостов нет, и стор бросил бы исключение.
   if (app !== null) {
     const a = stripComments(app);
+    const bridge = stripComments(
+      read(root, 'link-ui/src/lib/notifyBridge.svelte.ts', violations, 'L9') ?? '',
+    );
     // Два пробела - верхний уровень <script>: setContext действует только при инициализации.
     need(/\n {2}setAvatarSource\(avatarOf\);/.test(a), '[L9] App.svelte: нет setAvatarSource');
     const host = a.indexOf('installLinkChatHost();');
@@ -213,7 +216,9 @@ export function check(root) {
     );
     need(
       a.includes('<ChatView onprofile={openProfile} />') &&
-        a.includes("if (it.kind === 'avatar') void openProfile();"),
+        a.includes('onOpen={openNotify}') &&
+        bridge.includes("if (kind === 'avatar') return 'profile';") &&
+        bridge.includes("if (target === 'profile') openProfile();"),
       '[L9] App.svelte: щелчок по уведомлению о своём фото не открывает «Профиль»',
     );
   }
@@ -615,11 +620,12 @@ function selftest() {
     ],
     ['L9', 'link-ui/src/App.svelte', '!inShell || accountId === null', '!inShell'],
     ['L9', 'link-ui/src/App.svelte', '          onprofile={openProfile}\n', ''],
+    ['L9', 'link-ui/src/App.svelte', 'onOpen={openNotify}', 'onOpen={() => {}}'],
     [
       'L9',
-      'link-ui/src/App.svelte',
-      "if (it.kind === 'avatar') void openProfile();",
-      'if (false);',
+      'link-ui/src/lib/notifyBridge.svelte.ts',
+      "  if (kind === 'avatar') return 'profile';\n",
+      '',
     ],
     [
       'L9',

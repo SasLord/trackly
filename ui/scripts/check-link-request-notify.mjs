@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// [check-link-request-notify] Источник уведомлений заявок в Link (Фаза 57, план 29; D-14, D-16,
-// D-17, D-26, T-57-29-01, T-57-29-02).
+// [check-link-request-notify] Источник уведомлений заявок в Link (Фаза 57, планы 29 и 30;
+// D-14..D-17, D-22, D-26, T-57-29-01, T-57-29-02, T-57-30-02, T-57-30-03).
 //
 // Исполняет НАСТОЯЩИЕ source, messages, reason, unreadStore пакета заявок и уведомитель с политикой
-// пакета чата. Заглушены сокет и apiCall. Сервер - маленькая модель: общий счётчик `rev` беседы,
+// пакета чата, а в [NR17], [NR18] ещё и мост Link. Заглушены сокет, apiCall и команды Rust. Сервер - маленькая модель: общий счётчик `rev` беседы,
 // журнал с общей нумерацией, курсоры прочтения, реакции. Имена вымышленные.
 //
 //   [NR1]  таблица кодов журнала; карточка каждого повода UI-SPEC §9.1 и его получатели §9.2;
@@ -19,8 +19,21 @@
 //   [NR11] смена пользователя и остановка;
 //   [NR12] старый сервер: без maxAuditId, без ленты заявок, без id сделавшего;
 //   [NR13] сырые события сокета без открытого чата; кадр открытого чата второй карточки не даёт;
-//   [NR14] пришедшее при заглушении или выключенном поводе позже не всплывает.
-// Ограничение: окно, тост и звук проверяются в приложении; вне гейта - права сервера.
+//   [NR14] пришедшее при заглушении или выключенном поводе позже не всплывает;
+//   [NR15] сводка после обрыва: четыре вида, всегда одна карточка; без новостей её нет; прочитанное из
+//          неё уходит;
+//   [NR16] в сводку не входят заглушённые, выключенные поводы, чужой статус и открытое на экране; события
+//          читаются не больше чем у 20 заявок;
+//   [NR17] число для трея: беседы и заявки вместе, меняется от прочтения одной заявки, открытое на экране
+//          не считается;
+//   [NR18] щелчок: тост, окно уведомления и системное уведомление ведут в одно место; «Прочитано» - до
+//          показанного; возврат фокуса снимает карточки открытой заявки;
+//   [NR19] вошедшее в сводку отдельно не возвращается, пришедшее во время её сборки показано один раз;
+//   [NR20] часть заявок не удалась или опоздала: сводка по беседам выходит, сигналы отпущены, пропущенное
+//          даёт следующая сводка; то же при сбое списка бесед;
+//   [NR21] упоминания и ответы за время обрыва - отдельными карточками, и у заглушённой заявки; не
+//          прочитались - придут один раз со следующим сигналом.
+// Ограничение: вид окна, тоста и звук проверяются в приложении; вне гейта - права сервера.
 //
 // Чтение событий ждёт 200 мс, поэтому паузы настоящие. Мутант исполняет только свой случай: случаи
 // независимы, а весь прогон на каждого занял бы минуты.
@@ -29,7 +42,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { gateMain, installHarness, PKGS, pkgUrl } from './_rune-harness.mjs';
+import { pathToFileURL } from 'node:url';
+import { gateMain, installHarness, PKGS, pkgUrl, UI } from './_rune-harness.mjs';
 
 const TAG = '[check-link-request-notify]';
 const SRC_FILE = '../../packages/requests/src/notify/source.svelte.ts';
@@ -37,11 +51,27 @@ const RULES = '../../packages/requests/src/notify/messages.ts';
 const REASON = '../../packages/requests/src/notify/reason.ts';
 const NOTIFIER = '../../packages/chat/src/stores/notifier.svelte.ts';
 const POLICY = '../../packages/chat/src/policies/notifyPolicy.ts';
+const SUMMARY = '../../packages/requests/src/notify/summary.ts';
+const BRIDGE = '../../link-ui/src/lib/notifyBridge.svelte.ts';
+const LINK_SRC = path.resolve(UI, '..', 'link-ui', 'src');
 
 const STUBS = {
   '@trackly/transport/ws': `export function onWsEvent(h) { const s = globalThis.__h.ws; s.add(h); return () => s.delete(h); }
   export function onWsResync(h) { const s = globalThis.__h.resync; s.add(h); return () => s.delete(h); }`,
   '@trackly/transport/client': `export const apiCall = (n, a) => globalThis.__h.call(n, a);`,
+  '@tauri-apps/api/event': `export const listen = async (e, f) => { globalThis.__h.native[e] = (payload) => f({ payload }); return () => {}; };`,
+  '@trackly/kit/stores/theme.svelte': `export const themeStore = { resolved: 'light' };`,
+  '@trackly/chat/soundPlayer': `export const setNativeFallback = () => {};
+  export const playNotifySound = async () => {};`,
+  './linkApi': `const h = globalThis.__h;
+  export const notifyState = async () => {};
+  export const playSoundNative = async () => {};
+  export const setLook = async () => {};
+  export const setUnread = async (n) => { h.tray.push(n); };
+  export const systemNotify = async (title, body, key) => { h.sys.push({ title, body, key }); };`,
+  './linkPrefs': `const h = globalThis.__h;
+  export const linkPrefs = { loaded: () => false, subscribe(f) { h.setLinkPrefs = f; f(h.linkPrefs); return () => {}; } };`,
+  './linkUser.svelte': `export const linkUserName = () => 'Иванов И.И.';`,
 };
 
 const ME = 1;
@@ -116,6 +146,8 @@ async function runCases(overrides) {
     sys: [],
     sounds: [],
     on: {},
+    native: {},
+    tray: [],
     call: async (n, a) => {
       H.calls.push({ n, a });
       return H.on[n] ? H.on[n](a) : serve(n, a);
@@ -165,32 +197,114 @@ async function runCases(overrides) {
       draft: null,
     };
   };
+  const conversationOf = (id) => {
+    const r = request(id);
+    return {
+      id: convId(id),
+      kind: 'request',
+      lastSeq: r.last,
+      lastReadSeq: r.read,
+      muted: r.muted,
+      readOnly: r.readOnly,
+    };
+  };
+  /** Беседы раздела «Чат»: `chats` - id и число сообщений Петрова, прочитано `read`. */
+  const chatList = () =>
+    [...H.chats].map(([id, { last, read }]) => ({
+      id,
+      kind: 'dialog',
+      peerFullName: 'Петров П.П.',
+      lastSeq: last,
+      lastRev: last,
+      lastReadSeq: read,
+      unreadCount: last - read,
+      memberNames: [],
+    }));
+  const chatMessages = (id) =>
+    Array.from({ length: H.chats.get(id).last }, (_, i) => ({
+      id: id * 1000 + i + 1,
+      conversationId: id,
+      seq: i + 1,
+      rev: i + 1,
+      kind: 'text',
+      authorUserId: PETROV,
+      isOwn: false,
+      bodyJson: '{}',
+      bodyText: 'Текст',
+      authorFullName: 'Петров П.П.',
+      attention: null,
+    }));
+  const RELOAD_PAGE = 3;
+  const deltaOf = ({ conversationId, rev }) => {
+    if (conversationId < 700) {
+      const conversation = chatList().find((c) => c.id === conversationId);
+      const messages = chatMessages(conversationId).filter((m) => m.rev > rev);
+      return [{ conversation, messages, reload: false }];
+    }
+    const r = request(conversationId - 700);
+    if (r.denied) return [];
+    const all = r.messages.filter((m) => m.rev > rev).map((m) => ({ ...m }));
+    const reload = r.reload === true && all.length > RELOAD_PAGE;
+    const messages = reload ? r.messages.slice(-RELOAD_PAGE).map((m) => ({ ...m })) : all;
+    return [{ conversation: conversationOf(conversationId - 700), messages, reload }];
+  };
+  /** Строка непрочитанного: чужие сообщения и события после курсоров. */
+  const unreadOf = (id) => {
+    const r = request(id);
+    if (r.denied || r.type === 'ad_register') return [];
+    const msgs = r.messages.filter((m) => !m.isOwn && !m.deleted && m.seq > r.read);
+    const events = r.events.filter((e) => e.actorUserId !== H.me && e.auditId > r.readAudit);
+    const mentions = r.messages.filter(
+      (m) => !m.deleted && m.attention && (m.seq > r.read || m.mentionUnseen),
+    ).length;
+    const reactions = H.reactions.filter((x) => x.conversationId === convId(id)).length;
+    const count = msgs.length + events.length;
+    if (count + mentions + reactions === 0) return [];
+    if (H.old) return [{ requestId: id, count }];
+    return [
+      {
+        requestId: id,
+        count,
+        requestType: r.type,
+        involved: r.involved,
+        mentions,
+        reactions,
+        lastSeq: Math.max(0, ...msgs.map((m) => m.seq)),
+        lastAuditId: Math.max(0, ...events.map((e) => e.auditId)),
+      },
+    ];
+  };
   function serve(n, a) {
     switch (n) {
       case 'im_list':
-        return { conversations: [] };
-      case 'im_sync': {
-        const { conversationId, rev } = a.cursors[0];
-        const r = request(conversationId - 700);
-        if (r.denied) return { conversations: [] };
-        const conversation = {
-          id: conversationId,
-          kind: 'request',
-          lastSeq: r.last,
-          lastReadSeq: r.read,
-          muted: r.muted,
-          readOnly: r.readOnly,
+        return { conversations: chatList() };
+      case 'im_sync':
+        return { conversations: a.cursors.flatMap(deltaOf) };
+      case 'im_history': {
+        const older = request(a.conversationId - 700).messages.filter((m) => m.seq < a.beforeSeq);
+        return { messages: older.slice(-a.limit).map((m) => ({ ...m })) };
+      }
+      case 'im_mark_read':
+      case 'request_chat_events_read':
+        return {};
+      case 'request_chat_open': {
+        const r = request(a.requestId);
+        if (r.denied) throw gone();
+        return {
+          state: 'ok',
+          conversation: { ...conversationOf(a.requestId), unreadCount: 0 },
+          events: [],
+          readAuditId: r.readAudit,
+          draft: null,
         };
-        const messages = r.messages.filter((m) => m.rev > rev).map((m) => ({ ...m }));
-        return { conversations: [{ conversation, messages, reload: false }] };
       }
       case 'im_reactions_unread':
         return { items: H.reactions.filter((x) => x.conversationId === a.conversationId) };
       case 'request_chat_unread':
         return {
           migrated: true,
-          items: [],
-          mutedRequestIds: [],
+          items: [...H.requests.keys()].flatMap(unreadOf),
+          mutedRequestIds: [...H.requests.keys()].filter((id) => request(id).muted),
           ...(H.old ? {} : { maxAuditId: H.audit }),
         };
       case 'request_chat_events': {
@@ -208,7 +322,7 @@ async function runCases(overrides) {
     }
   }
 
-  installHarness({ stubs: STUBS, overrides });
+  installHarness({ stubs: STUBS, overrides, roots: [LINK_SRC] });
   const { setChatHost } = await import(pkgUrl('chat', 'host.ts'));
   setChatHost({ call: H.call, userId: () => H.me, now: () => 0 });
   const { setRequestsHost } = await import(pkgUrl('requests', 'host.ts'));
@@ -389,9 +503,14 @@ async function runCases(overrides) {
         },
       }),
       startUnreadRealtime(),
-      source.startRequestNotify({ open: () => H.open }),
+      source.startRequestNotify({
+        open: () => H.open,
+        get catchUpMs() {
+          return H.limit;
+        },
+      }),
     ];
-    chatConversations.list = [];
+    chatConversations.list = chatList();
     chatConversations.loaded = true;
     await settle();
   };
@@ -406,7 +525,7 @@ async function runCases(overrides) {
       stop();
       Object.assign(H, { me: ME, role: 'manager', old: false, focused: true, open: null });
       Object.assign(H, { prefs: PREFS, on: {}, requests: new Map(), reactions: [], audit: 1000 });
-      Object.assign(H, { sys: [], sounds: [] });
+      Object.assign(H, { sys: [], sounds: [], chats: new Map(), limit: 2000 });
       scoped.resetUserScoped();
       before();
       await start();
@@ -808,7 +927,9 @@ async function runCases(overrides) {
     add(A, 'За обрыв');
     request(A).read = last.seq;
     await resync();
-    eq('NR8', 'ресинк', kinds(), []);
+    // Прочитанное ушло, пропущенное - в сводке.
+    eq('NR8', 'ресинк', kinds(), ['summary']);
+    clear();
 
     await post(A, 'Привет');
     await act(A, 'custom:repair_move');
@@ -1182,6 +1303,642 @@ async function runCases(overrides) {
     eq('NR14', 'сняли до чтения', kinds(), []);
   });
 
+  // ---------------------------------------------------------------- сводка после обрыва
+  const summary = () =>
+    stack()
+      .filter((i) => i.kind === 'summary')
+      .map((i) => {
+        const { title, text, actionLabel } = cardModel(i);
+        return [title, text, actionLabel];
+      });
+  const said = (text, action) => [['Пока не было связи', text, action]];
+  const ONE = said('Новое в заявке №23 · Ремонт', 'Открыть заявку');
+  const network = async () => {
+    throw Object.assign(new Error('нет связи'), { code: 'NETWORK_ERROR' });
+  };
+
+  await guard(
+    'NR15',
+    async () => {
+      const missed = (id, n) => (H.chats.get(id).last += n);
+      const next = async (name, want) => {
+        clear();
+        await resync();
+        eq('NR15', name, summary(), want);
+        eq('NR15', `${name}: карточка одна`, stack().length, want.length);
+        eq('NR15', `${name}: звук один`, H.sounds.length, want.length);
+      };
+      await next('новостей нет', []);
+      missed(5, 2);
+      await next('только беседы', said('2 новых сообщения · Петров П.П.', 'Открыть беседу'));
+      add(A, 'Раз');
+      add(A, 'Два');
+      audit(A, 'custom:repair_move');
+      await next('одна заявка', ONE);
+      eq('NR15', 'цель', stack()[0]?.summary.targetRequest, { id: A, type: 'Ремонт' });
+      await next('повтор ресинка', []);
+      for (const id of [A, B, 30]) add(id, 'Ещё');
+      await next('несколько заявок', said('Новое в 3 заявках', 'Открыть заявки'));
+      // Прочитанное уходит из сводки, последнее уносит и её.
+      const read = async (id) => {
+        request(id).read = request(id).last;
+        request(id).readAudit = H.audit;
+        send(state(id, 'read', null));
+        await pause(200);
+      };
+      await read(B);
+      eq('NR15', 'одну прочитали', summary()[0]?.[1], 'Новое в 2 заявках');
+      await read(30);
+      await read(A);
+      eq('NR15', 'прочитали все', stack().length, 0);
+      for (const id of [A, B, 30]) add(id, 'Снова');
+      missed(5, 3);
+      missed(6, 2);
+      await next(
+        'и беседы, и заявки',
+        said('5 новых сообщений в 2 беседах, новое в 3 заявках', 'Открыть Link'),
+      );
+      for (const c of H.chats.values()) c.read = c.last;
+      chatConversations.list = chatList();
+      await settle();
+      eq('NR15', 'беседы прочитаны, заявки остались', summary()[0]?.[1], 'Новое в 3 заявках');
+      source.resetRequestNotify();
+      eq('NR15', 'другой пользователь сводки не видит', stack().length, 0);
+    },
+    () => {
+      H.chats.set(5, { last: 1, read: 1 });
+      H.chats.set(6, { last: 1, read: 1 });
+      // Непрочитанное до входа - не новость.
+      add(40, 'Давнее', { attention: 'mention' });
+      audit(40, 'custom:repair_move');
+    },
+  );
+
+  await guard('NR16', async () => {
+    const next = async (name, want) => {
+      clear();
+      await resync();
+      eq('NR16', name, summary(), want);
+    };
+    request(A).muted = true;
+    add(A, 'Обычное');
+    audit(A, 'custom:repair_move');
+    await next('заглушённая', []);
+    request(A).muted = false;
+    const only = async (name, patch, run, want) => {
+      H.prefs = prefs(patch);
+      run();
+      await next(name, want);
+      H.prefs = PREFS;
+    };
+    const message = () => add(A, 'Обычное');
+    const event = (code) => () => audit(A, `custom:${code}`);
+    await only('без сообщений', { messages: false }, message, []);
+    await only('без статуса', { status: false }, event('accept'), []);
+    await only('статус при выключенных прочих', { other: false }, event('accept'), ONE);
+    await only('без прочих', { other: false }, event('repair_move'), []);
+    await only('прочее при выключенном статусе', { status: false }, event('repair_move'), ONE);
+    await only('без новых', { created: false }, () => audit(A, 'create'), []);
+    await only('новая', {}, () => audit(A, 'create'), ONE);
+    request(A).involved = false;
+    await only('статус не участнику', {}, event('accept'), []);
+    request(A).involved = true;
+    await only('свои события', {}, () => audit(A, 'custom:repair_move', ME), []);
+    const mixed = () => {
+      audit(A, 'custom:accept', ME);
+      audit(A, 'custom:repair_move');
+    };
+    await only('своё рядом с выключенным', { other: false }, mixed, []);
+    H.open = { requestId: A, tab: 'chat' };
+    await only('открыта на экране', {}, message, []);
+    H.open = null;
+    H.prefs = { ...PREFS, enabled: false };
+    message();
+    await next('уведомления выключены', []);
+    H.prefs = PREFS;
+
+    // Поводы узнаём не больше чем у 20 заявок, остальные входят без разбора.
+    const many = () => {
+      for (let id = 50; id < 75; id++) audit(id, 'custom:repair_move');
+    };
+    many();
+    H.calls = [];
+    await next('много заявок', said('Новое в 25 заявках', 'Открыть заявки'));
+    eq('NR16', 'событий прочитано', asked('request_chat_events'), 20);
+    H.prefs = prefs({ status: false, other: false });
+    many();
+    await next('много, оба повода выключены', []);
+  });
+
+  // Мост Link вместо голого уведомителя.
+  const linkPrefs = {
+    notifEnabled: true,
+    notifKind: 'own',
+    notifMode: 'timed',
+    notifSound: true,
+    notifSoundSet: 'a',
+    direction: 'A',
+    icon: 3,
+    ...Object.fromEntries(
+      ['ChatMessages', 'ChatMentions', 'ChatReactions', 'ReqMessages', 'ReqMentions']
+        .concat(['ReqReactions', 'ReqNew', 'ReqStatus', 'ReqOther'])
+        .map((k) => [`notif${k}`, true]),
+    ),
+  };
+  const withBridge = async (f) => {
+    stop();
+    H.went = [];
+    H.tray = [];
+    H.linkPrefs = linkPrefs;
+    globalThis.window ??= new globalThis.EventTarget();
+    globalThis.document ??= Object.assign(new globalThis.EventTarget(), {
+      visibilityState: 'visible',
+      hasFocus: () => true,
+    });
+    const href = pathToFileURL(path.join(LINK_SRC, 'lib/notifyBridge.svelte.ts')).href;
+    const bridge = await import(href);
+    // Любое состояние на рунах: по нему мост узнаёт, что на экране.
+    const { tabStore: opened } = await import(pkgUrl('requests', 'chat/tabStore.svelte.ts'));
+    opened.now = null;
+    stops = [
+      bridge.startNotifyBridge(
+        (id) => H.went.push(['беседа', id]),
+        () => H.went.push(['профиль']),
+        {
+          openRequest: (id, place) => H.went.push(['заявка', id, place]),
+          openList: () => H.went.push(['заявки']),
+          opened: () => opened.now,
+        },
+      ),
+      startUnreadRealtime(),
+    ];
+    chatConversations.list = chatList();
+    await settle();
+    H.native['link-window-focus'](true);
+    await settle();
+    await f(bridge, opened);
+    opened.now = null;
+  };
+
+  await guard(
+    'NR17',
+    () =>
+      withBridge(async (_, opened) => {
+        const tray = () => H.tray.at(-1);
+        eq('NR17', 'беседа и две заявки', tray(), 3);
+        request(A).read = request(A).last;
+        send(state(A, 'read', null));
+        await pause(200);
+        eq('NR17', 'прочитали заявку', tray(), 2);
+        opened.now = { requestId: B, tab: 'info' };
+        await settle();
+        eq('NR17', '«Информация» чата не показывает', tray(), 2);
+        opened.now = { requestId: B, tab: 'chat' };
+        await settle();
+        eq('NR17', 'открыт чат заявки', tray(), 1);
+        chatConversations.openId = 5;
+        await settle();
+        eq('NR17', 'открыта и беседа', tray(), 0);
+        chatConversations.openId = null;
+        H.native['link-window-focus'](false);
+        await settle();
+        eq('NR17', 'окно не активно', tray(), 2);
+        const sent = H.tray.length;
+        await resync();
+        await pause(200);
+        eq('NR17', 'то же число не повторяется', H.tray.length, sent);
+      }),
+    () => {
+      H.chats.set(5, { last: 3, read: 1 });
+      add(A, 'Раз');
+      add(A, 'Два');
+      add(B, 'Три');
+    },
+  );
+
+  await guard(
+    'NR18',
+    () =>
+      withBridge(async (bridge, opened) => {
+        const native = (event, payload) => H.native[event](payload);
+        const own = add(A, 'Своё', { authorUserId: ME });
+        let m;
+        const chat = () => ({ tab: 'chat', seq: m.seq });
+        const place = (p) => ['заявка', A, p];
+        for (const [name, run, want] of [
+          ['сообщение', async () => (m = await post(A, 'Привет')), () => place(chat())],
+          [
+            'упоминание',
+            async () => (m = await post(A, 'Вам', { attention: 'mention' })),
+            () => place(chat()),
+          ],
+          [
+            'реакция',
+            async () => {
+              m = own;
+              await react(A, own, ['👍', '🔥', '🎉'][H.reactions.length]);
+            },
+            () => place(chat()),
+          ],
+          ['статус', () => act(A, 'custom:accept'), () => place({ tab: 'chat', auditId: H.audit })],
+          [
+            'событие',
+            () => act(A, 'custom:repair_move'),
+            () => place({ tab: 'chat', auditId: H.audit }),
+          ],
+          ['новая заявка', () => announce(++nextId), () => ['заявка', nextId, { tab: 'info' }]],
+          [
+            'сводка по одной',
+            async () => {
+              // Прежнее дошло до счётчиков.
+              await pause(200);
+              add(A, 'За обрыв');
+              await resync();
+            },
+            () => place({ tab: 'chat' }),
+          ],
+          [
+            'сводка по нескольким',
+            async () => {
+              add(A, 'За обрыв');
+              add(B, 'За обрыв');
+              await resync();
+            },
+            () => ['заявки'],
+          ],
+          [
+            'общая сводка',
+            async () => {
+              add(A, 'За обрыв');
+              H.chats.get(5).last += 1;
+              await resync();
+            },
+            () => ['беседа', null],
+          ],
+          [
+            'сводка по беседе',
+            async () => {
+              H.chats.get(5).last += 1;
+              await resync();
+            },
+            () => ['беседа', 5],
+          ],
+        ]) {
+          const ways = {
+            async тост() {
+              await run();
+              bridge.openNotify(bridge.toastView.visible.at(-1));
+            },
+            async окно() {
+              native('link-window-focus', false);
+              await run();
+              native('link-notify-action', { kind: 'open', key: stack().at(-1)?.key });
+            },
+            async системное() {
+              native('link-window-focus', false);
+              H.setLinkPrefs({ ...linkPrefs, notifKind: 'system' });
+              await run();
+              native('link-system-notify-click', H.sys.at(-1)?.key);
+              H.setLinkPrefs(linkPrefs);
+            },
+          };
+          for (const [way, go] of Object.entries(ways)) {
+            clear();
+            native('link-window-focus', true);
+            H.went = [];
+            await go();
+            eq('NR18', `${name}, ${way}`, H.went, [want()]);
+            eq('NR18', `${name}, ${way}: карточка ушла`, stack().length, 0);
+          }
+        }
+        H.went = [];
+        await post(A, 'Привет');
+        native('link-notify-action', { kind: 'open', key: 'm:0' });
+        native('link-system-notify-click', 'm:0');
+        eq('NR18', 'чужой ключ', [H.went, stack().length], [[], 1]);
+
+        // «Прочитано»: до показанного, хотя новее уже есть.
+        const shown = await post(A, 'Второе');
+        add(A, 'Не показано');
+        const reads = () =>
+          H.calls
+            .filter((c) => ['im_mark_read', 'request_chat_events_read'].includes(c.n))
+            .map((c) => c.a);
+        H.calls = [];
+        native('link-notify-action', { kind: 'read', key: stack().at(-1)?.key });
+        await settle();
+        eq('NR18', '«Прочитано» у сообщения', reads(), [
+          { conversationId: convId(A), upToSeq: shown.seq },
+        ]);
+        const at = await act(A, 'custom:repair_move');
+        audit(A, 'custom:repair_move');
+        H.calls = [];
+        native('link-notify-action', { kind: 'read', key: stack().at(-1)?.key });
+        await settle();
+        eq('NR18', '«Прочитано» у события', reads(), [{ requestId: A, upToAuditId: at }]);
+        eq('NR18', 'карточки сняты', stack().length, 0);
+
+        // Вернулись в окно, а заявка открыта.
+        native('link-window-focus', false);
+        await post(A, 'Привет');
+        await act(A, 'custom:repair_move');
+        await post(B, 'Другая');
+        opened.now = { requestId: A, tab: 'info' };
+        native('link-window-focus', true);
+        const left = () => stack().map((i) => [i.request.id, i.kind]);
+        eq('NR18', 'фокус на «Информации»', left(), [
+          [A, 'message'],
+          [B, 'message'],
+        ]);
+        native('link-window-focus', false);
+        opened.now = { requestId: A, tab: 'chat' };
+        native('link-window-focus', true);
+        eq('NR18', 'фокус на «Чате»', left(), [[B, 'message']]);
+      }),
+    () => {
+      H.chats.set(5, { last: 1, read: 1 });
+    },
+  );
+
+  await guard('NR19', async () => {
+    for (let i = 0; i < 5; i++) audit(A, 'custom:repair_move');
+    add(A, 'Раз');
+    add(A, 'Два');
+    await resync();
+    eq('NR19', 'сводка', [kinds(), summary()], [['summary'], ONE]);
+    clear();
+    const fresh = await act(A, 'custom:repair_move');
+    const m = await post(A, 'Три');
+    eq(
+      'NR19',
+      'только новое',
+      stack().map((i) => [i.request.auditId ?? i.request.seq, i.count]),
+      [
+        [fresh, 1],
+        [m.seq, 1],
+      ],
+    );
+    clear();
+    // Сводка не показана: поводы выключены. Пропущенное всё равно решено.
+    H.prefs = prefs({ messages: false, other: false });
+    audit(A, 'custom:repair_move');
+    add(A, 'Молча');
+    await resync();
+    H.prefs = PREFS;
+    eq('NR19', 'поводы выключены', kinds(), []);
+    await act(A, 'custom:repair_move');
+    eq(
+      'NR19',
+      'молча решённое не вернулось',
+      stack().map((i) => i.count),
+      [1],
+    );
+    clear();
+
+    // Сигналы во время сборки: одно вошло в ответ, другое пришло позже него.
+    const slow = deferred();
+    H.on.request_chat_unread = async (a) => {
+      const res = serve('request_chat_unread', a);
+      await slow.promise;
+      return res;
+    };
+    const inside = add(A, 'Вошло');
+    audit(A, 'custom:repair_move');
+    audit(B, 'create');
+    request(B).author = PETROV;
+    await resync();
+    send(changed(A, inside.seq, PETROV));
+    send(statusSignal(A));
+    send(newSignal(B));
+    const after = add(A, 'Позже');
+    send(changed(A, after.seq, PETROV));
+    await late();
+    eq('NR19', 'пока сводка собирается', kinds(), []);
+    slow.res();
+    H.on = {};
+    await late();
+    eq(
+      'NR19',
+      'после сборки',
+      stack().map((i) => [i.kind, i.request?.seq ?? i.summary?.requests, i.count]),
+      [
+        ['summary', 2, 0],
+        ['message', after.seq, 1],
+      ],
+    );
+  });
+
+  await guard(
+    'NR20',
+    async () => {
+      const CHATS = said('1 новое сообщение · Петров П.П.', 'Открыть беседу');
+      for (const [name, answer] of [
+        ['ошибка', network],
+        ['чужая форма', async () => '<html>'],
+        [
+          'не отвечает',
+          async (a) => {
+            const res = serve('request_chat_unread', a);
+            await H.answer.promise;
+            return res;
+          },
+        ],
+      ]) {
+        clear();
+        H.answer = deferred();
+        H.limit = 60;
+        H.on.request_chat_unread = answer;
+        add(A, 'Пропущено');
+        audit(A, 'custom:repair_move');
+        H.chats.get(5).last += 1;
+        await resync();
+        const held = add(B, 'Во время сборки');
+        send(changed(B, held.seq, PETROV));
+        await pause(120);
+        eq('NR20', `${name}: беседы`, summary(), CHATS);
+        eq('NR20', `${name}: сигнал разобран`, kinds(), ['summary', 'message']);
+        const before = JSON.stringify(stack());
+        H.answer.res();
+        await settle();
+        eq('NR20', `${name}: опоздавший ответ`, JSON.stringify(stack()) === before, true);
+        // Стор непрочитанного обновился сам, снимок до обрыва от этого не меняется.
+        H.on = {};
+        request(B).read = held.seq;
+        send(state(B, 'read', null));
+        await pause(200);
+        H.limit = 2000;
+        clear();
+        await resync();
+        eq('NR20', `${name}: следующий ресинк`, [kinds(), summary()], [['summary'], ONE]);
+        clear();
+        await resync();
+        eq('NR20', `${name}: один раз`, kinds(), []);
+      }
+
+      // Не пришёл список бесед.
+      add(A, 'Пропущено');
+      H.on.im_list = network;
+      const slow = deferred();
+      H.on.request_chat_unread = async (a) => {
+        const res = serve('request_chat_unread', a);
+        await slow.promise;
+        return res;
+      };
+      const list = deferred();
+      H.on.im_list = async () => {
+        await list.promise;
+        return network();
+      };
+      await resync();
+      const held = add(B, 'Во время сборки');
+      send(changed(B, held.seq, PETROV));
+      await settle();
+      eq('NR20', 'сигнал ждёт', kinds(), []);
+      list.res();
+      slow.res();
+      await settle();
+      eq('NR20', 'без списка бесед', kinds(), ['message']);
+      H.on = {};
+      request(B).read = held.seq;
+      send(state(B, 'read', null));
+      await pause(200);
+      await resync();
+      eq('NR20', 'после сбоя списка', summary(), ONE);
+
+      // Сбой посреди догонки бесед: сигналы отпущены всё равно.
+      clear();
+      const bad = { enumerable: true, get: () => gone().missing.field };
+      H.on.im_list = async () => ({
+        conversations: chatList().map((c) => Object.defineProperty(c, 'lastRev', bad)),
+      });
+      await resync();
+      H.on = {};
+      await post(B, 'После сбоя');
+      eq('NR20', 'догонка бесед упала', kinds(), ['message']);
+
+      // Другой пользователь во время сборки.
+      clear();
+      const wait = deferred();
+      H.on.request_chat_unread = async (a) => {
+        const res = serve('request_chat_unread', a);
+        await wait.promise;
+        return res;
+      };
+      add(A, 'Прежнему');
+      await resync();
+      const old = add(A, 'И это прежнему');
+      send(changed(A, old.seq, PETROV));
+      source.resetRequestNotify();
+      wait.res();
+      await settle();
+      eq('NR20', 'смена пользователя', kinds(), []);
+    },
+    () => {
+      H.chats.set(5, { last: 1, read: 1 });
+    },
+  );
+
+  await guard(
+    'NR21',
+    async () => {
+      const miss = (id) => {
+        add(id, 'Обычное');
+        add(id, 'Вам', { attention: 'mention' });
+        add(id, 'Да', { attention: 'reply' });
+      };
+      const both = () => {
+        miss(A);
+        miss(B);
+      };
+      const cards = () =>
+        stack()
+          .filter((i) => i.kind !== 'summary')
+          .map((i) => `${i.request.id} ${i.kind} ${i.text}${i.count > 1 ? ` x${i.count}` : ''}`)
+          .sort();
+      const CALLS = [A, B].flatMap((id) => [`${id} mention Вам`, `${id} reply Да`]);
+      const next = async (name, want, sum) => {
+        await resync();
+        eq('NR21', name, [cards(), summary()], [want, sum]);
+        clear();
+      };
+      request(B).muted = true;
+      both();
+      await next('упоминания отдельно, обычное в сводке', CALLS, ONE);
+      await post(A, 'Новое');
+      eq('NR21', 'после сигнала повторов нет', cards(), ['23 message Новое']);
+      clear();
+      await post(B, 'Новое');
+      eq('NR21', 'заглушённая молчит', cards(), []);
+      await next('повторный ресинк', [], []);
+
+      add(A, 'Вам', { attention: 'mention' });
+      await next('только упоминание', ['23 mention Вам'], []);
+      await change(A, await post(A, 'Было'), {});
+      clear();
+      const edited = request(A).messages.at(-1);
+      edited.rev = edited.attentionRev = ++request(A).last;
+      Object.assign(edited, { attention: 'mention', bodyText: 'Вам', mentionUnseen: true });
+      await next('упоминание правкой', ['23 edit_mention Вам'], []);
+      H.prefs = prefs({ mentions: false });
+      add(A, 'Вам', { attention: 'mention' });
+      await next('«Упоминания» выключены', [], ONE);
+      H.prefs = PREFS;
+      request(A).denied = true;
+      add(A, 'Вам', { attention: 'mention' });
+      await next('доступа нет', [], []);
+      request(A).denied = false;
+      await resync();
+      clear();
+
+      // Изменений много: сервер отдал только последнюю страницу.
+      request(A).reload = true;
+      add(A, 'Вам', { attention: 'mention' });
+      for (let i = 0; i < 5; i++) add(A, 'Обычное');
+      await next('дочитано по истории', ['23 mention Вам'], ONE);
+      request(A).reload = false;
+
+      // Прочитать упоминания не удалось.
+      for (const [name, broken, limit] of [
+        ['сбой im_sync', { im_sync: network }, 2000],
+        ['сбой открытия', { request_chat_open: network }, 2000],
+        ['не успели', { request_chat_open: () => new Promise(() => {}) }, 60],
+      ]) {
+        H.on = broken;
+        H.limit = limit;
+        const plain = request(A).last + 1;
+        both();
+        await resync();
+        await pause(100);
+        eq('NR21', `${name}: сводка`, [cards(), summary()], [[], ONE]);
+        clear();
+        H.on = {};
+        H.limit = 2000;
+        // Сигнал о вошедшем в сводку тоже повторяет чтение, но самого сообщения не показывает.
+        send(changed(A, plain, PETROV));
+        await post(A, 'Новое');
+        await post(B, 'Новое');
+        eq('NR21', `${name}: следующий сигнал`, cards(), ['23 message Новое', ...CALLS].sort());
+        clear();
+        await post(A, 'Ещё');
+        eq('NR21', `${name}: один раз`, cards(), ['23 message Ещё']);
+        clear();
+        await next(`${name}: потом тихо`, [], []);
+      }
+      // Повторяет чтение и следующий ресинк.
+      H.on = { im_sync: network };
+      both();
+      await resync();
+      clear();
+      H.on = {};
+      await next('дочитал ресинк', CALLS, []);
+      await next('и только один раз', [], []);
+    },
+    () => {
+      // Старое непрочитанное упоминание: видели до обрыва.
+      add(A, 'Давнее', { attention: 'mention' });
+    },
+  );
+
   stop();
   return bad;
 }
@@ -1252,8 +2009,8 @@ const MUTANTS = [
   mutant(
     'заглушение сообщений не учтено',
     'NR5',
-    '          muted: delta.conversation.muted === true,\n          message: { id: m.id',
-    '          muted: false,\n          message: { id: m.id',
+    '      muted: conversation.muted === true,\n      message: { id: m.id',
+    '      muted: false,\n      message: { id: m.id',
   ),
   mutant(
     'заглушение событий не учтено',
@@ -1318,19 +2075,14 @@ const MUTANTS = [
     NOTIFIER,
   ),
   mutant('заявка берёт группу «Чат»', 'NR6', "scope: 'request'", "scope: 'chat'", NOTIFIER),
-  mutant('открытая заявка уведомляет', 'NR7', 'open?.requestId === t.id && (', 'false && ('),
+  mutant('открытая заявка уведомляет', 'NR7', 'open?.requestId === id && (', 'false && ('),
   mutant(
     'любая открытая заявка глушит',
     'NR7',
-    'open?.requestId === t.id && (',
+    'open?.requestId === id && (',
     'open !== null && (',
   ),
-  mutant(
-    'на «Информации» молчат и сообщения',
-    'NR7',
-    " && (input.message === undefined || open.tab === 'chat')",
-    '',
-  ),
+  mutant('на «Информации» молчат и сообщения', 'NR7', " && (!message || open.tab === 'chat')", ''),
   mutant(
     'фокус окна не учтён',
     'NR7',
@@ -1470,7 +2222,7 @@ const MUTANTS = [
   mutant(
     'старый сервер: граница ноль',
     'NR12',
-    'floor === null && unreadStore.maxAuditId > 0',
+    'floor === null && maxAuditId > 0',
     'floor === null',
   ),
   mutant('без типа карточки нет', 'NR12', 'await readRow(t).catch(() => null)', 'await readRow(t)'),
@@ -1500,6 +2252,229 @@ const MUTANTS = [
     'NR14',
     '  if (t.timer !== null) {\n    stopTimer(t);\n    t.eventsBehind = true;\n  }\n',
     '',
+  ),
+  mutant(
+    'сводок две',
+    'NR15',
+    '    emitSummary(extra?.requests ?? []);',
+    '    emitSummary([]);\n    if (extra?.requests.length) emitSummary(extra.requests);',
+    NOTIFIER,
+  ),
+  mutant(
+    'снимок не обновляется',
+    'NR21',
+    '  known = knownOf(Object.fromEntries',
+    '  knownOf(Object.fromEntries',
+  ),
+  mutant(
+    'прочитанная заявка остаётся в сводке',
+    'NR15',
+    '    else if (seen) {',
+    '    else if (false) {',
+  ),
+  mutant(
+    'прочитанные беседы уносят заявки',
+    'NR15',
+    'if (s.messages === 0 && !s.requests) {',
+    'if (s.messages === 0) {',
+    NOTIFIER,
+  ),
+  mutant(
+    'сводка прежнего пользователя остаётся',
+    'NR15',
+    '  for (const id of summarized.keys()) dropFromSummaries(id);\n',
+    '',
+  ),
+  mutant(
+    'заглушённая в сводке',
+    'NR16',
+    '!muted.has(c.item.requestId) && worthSummary',
+    'worthSummary',
+  ),
+  mutant(
+    'выключенные поводы в сводке',
+    'NR16',
+    'return decision?.summarize === true;',
+    'return true;',
+  ),
+  mutant(
+    'статус не участника в сводке',
+    'NR16',
+    "return who.involved ? ['request_status'] : [];",
+    "return ['request_status'];",
+    SUMMARY,
+  ),
+  mutant(
+    'своё событие в сводке',
+    'NR16',
+    'if (who.me !== null && e.actorUserId === who.me) return [];',
+    '',
+    SUMMARY,
+  ),
+  mutant('события читаются у всех', 'NR16', 'withEvents.slice(0, EVENTS_READ_MAX)', 'withEvents'),
+  mutant(
+    'трей считает только беседы',
+    'NR17',
+    "(unreadConvs ?? 0) + unreadRequestCount(open?.tab === 'chat' ? open.requestId : null)",
+    'unreadConvs ?? 0',
+    BRIDGE,
+  ),
+  mutant(
+    'открытый чат заявки посчитан',
+    'NR17',
+    "open?.tab === 'chat' ? open.requestId : null",
+    'null',
+    BRIDGE,
+  ),
+  mutant(
+    'фокус окна не важен',
+    'NR17',
+    'const open = focused ? requests.opened() : null;',
+    'const open = requests.opened();',
+    BRIDGE,
+  ),
+  mutant(
+    'щелчок ведёт в беседу 0',
+    'NR18',
+    '  if (request) {\n    const',
+    '  if (request && kind === "message") {\n    const',
+    BRIDGE,
+  ),
+  mutant(
+    'общая сводка ведёт в заявки',
+    'NR18',
+    'summary?.requests && summary.messages === 0',
+    'summary?.requests',
+    BRIDGE,
+  ),
+  mutant(
+    'системный щелчок теряет место',
+    'NR18',
+    'systemKeys.set(item.key, clickTarget(item));',
+    'systemKeys.set(item.key, item.convId);',
+    BRIDGE,
+  ),
+  mutant(
+    '«Прочитано» ищет беседу в списке',
+    'NR18',
+    'if (item.request) void markCardRead(item.request);\n      else void',
+    'void',
+    BRIDGE,
+  ),
+  mutant(
+    'фокус не снимает карточки заявки',
+    'NR18',
+    '    if (focused) dropSeenRequest();\n',
+    '',
+    BRIDGE,
+  ),
+  mutant(
+    'граница не поднята после сводки',
+    'NR19',
+    '    maxAuditId: answer.maxAuditId,\n    seqByRequest',
+    '    maxAuditId: 0,\n    seqByRequest',
+  ),
+  mutant(
+    'сообщения сводки приходят снова',
+    'NR19',
+    'answer.items.map((i) => [i.requestId, i.lastSeq])',
+    '[]',
+  ),
+  mutant('сигналы не ждут сводку', 'NR19', 'begin: () => (held ??= [])', 'begin: () => {}'),
+  mutant(
+    'новая заявка из сводки приходит снова',
+    'NR19',
+    "    t.announce = 'done';\n  }\n  raiseHandled",
+    '  }\n  raiseHandled',
+  ),
+  mutant(
+    'сбой части заявок глушит всю сводку',
+    'NR20',
+    '    if (mine !== epoch) return;\n    emitSummary(',
+    '    if (mine !== epoch || (part && !extra)) return;\n    emitSummary(',
+    NOTIFIER,
+  ),
+  {
+    name: 'end вне finally',
+    expect: 'NR20',
+    file: NOTIFIER,
+    edits: [
+      ['    part?.end();\n', ''],
+      [
+        '    if (extra) part?.commit(extra);\n',
+        '    if (extra) part?.commit(extra);\n    part?.end();\n',
+      ],
+    ],
+  },
+  {
+    name: 'commit при сбое',
+    expect: 'NR20',
+    file: SRC_FILE,
+    edits: [
+      ['  if (!run?.answer || run.summary !== s) return;\n', '  if (!run?.answer) return;\n'],
+      [
+        '  if (r.closed || r.answer === null) return null;',
+        '  if (r.closed) return null;\n  r.answer ??= { migrated: true, items: [], mutedRequestIds: [], maxAuditId: 1e9 };',
+      ],
+    ],
+  },
+  mutant(
+    'срок не ограничен',
+    'NR20',
+    'await Promise.race([gather(r).catch(() => {}), late]);',
+    'await gather(r).catch(() => {});',
+  ),
+  mutant('снимок сменился при сбое', 'NR20', 'held === null && frozen === null', 'held === null'),
+  mutant(
+    'без списка бесед сводка всё же вышла',
+    'NR20',
+    'collected && !chatConversations.error',
+    'collected',
+    NOTIFIER,
+  ),
+  mutant('ждавшее прежнему досталось новому', 'NR20', '  if (held) held = [];\n', ''),
+  mutant(
+    'raiseHandled до чтения упоминаний',
+    'NR21',
+    '  r.changes = requestsSince(before, answer.items);',
+    '  raiseHandled({ maxAuditId: 0, seqByRequest: Object.fromEntries(answer.items.map((i) => [i.requestId, i.lastSeq])) });\n  r.changes = requestsSince(before, answer.items);',
+  ),
+  mutant(
+    'заглушённая заявка пропущена при чтении упоминаний',
+    'NR21',
+    '    if (!mentions) continue;',
+    '    if (!mentions || muted.has(item.requestId)) continue;',
+  ),
+  mutant(
+    'отметка поднята при сбое im_sync',
+    'NR21',
+    '  for (const id of unread) track(id).owed ??= { rev: asked.get(id)!, upTo: 0 };\n',
+    '',
+  ),
+  mutant(
+    'недочитанное приходит и обычным',
+    'NR21',
+    '      t.owed.upTo = Math.max(t.owed.upTo, seq);\n',
+    '',
+  ),
+  mutant(
+    'упоминание приходит дважды',
+    'NR21',
+    '  known = knownOf(Object.fromEntries(answer.items',
+    '  known = new Map(); knownOf(Object.fromEntries(answer.items',
+  ),
+  mutant('история не дочитана', 'NR21', 'while (delta.reload && ', 'while (false && ', RULES),
+  mutant(
+    'только упоминание даёт сводку',
+    'NR21',
+    "          inSummary(id, 'message', news, m),\n",
+    '          m.seq > 0,\n',
+  ),
+  mutant(
+    'прежнее упоминание приходит снова',
+    'NR21',
+    'handledRev(t.id) || before(t.id).lastSeq',
+    'handledRev(t.id)',
   ),
 ];
 

@@ -24,7 +24,9 @@
 //        берут nativeFocus ?? readFocus() (Rust главнее, DOM — запасной путь).
 //   [N12] фото в окне уведомления (фаза 55.3): мост шлёт версии только авторов показанных карточек и
 //        повторяет при смене; NotifyApp строит адреса тем же url, проверяет ключ и 32 hex, стор
-//        фото не подключает.
+//        фото не подключает;
+//   [N13] источник заявок startRequestNotify( запускается в ChatView или мосте ровно раз; цель щелчка у
+//        тоста, окна и системного уведомления одна: clickTarget, а App зовёт openNotify.
 // Отсутствие файла — нарушение, не SKIP.
 //
 // Usage:
@@ -55,6 +57,7 @@ const FILES = {
   capability: 'crates/link-app/capabilities/notify.json',
   conf: 'crates/link-app/tauri.conf.json',
   chatView: 'link-ui/src/components/ChatView.svelte',
+  linkApp: 'link-ui/src/App.svelte',
   stack: 'packages/chat/src/components/NotifyStack.svelte',
   runtime: 'crates/link-app/src/runtime.rs',
   main: 'crates/link-app/src/main.rs',
@@ -209,6 +212,22 @@ export function check(root) {
     );
   }
 
+  // N13
+  const root13 = read(FILES.linkApp, 'N13');
+  if (cv !== null && bridgeRaw !== null && root13 !== null) {
+    const b = stripComments(bridgeRaw);
+    const starts = (stripComments(cv) + b).split('startRequestNotify(').length - 1;
+    need(starts === 1, `[N13] startRequestNotify запускается ${starts} раз (нужно ровно 1)`);
+    need(
+      /<NotifyToastHost\s[^>]*onOpen=\{openNotify\}/.test(stripComments(root13)) &&
+        b.includes('openItem = open;') &&
+        b.includes('openTarget(clickTarget(item));') &&
+        b.includes('systemKeys.set(item.key, clickTarget(item));') &&
+        b.split('clickTarget(').length === 4,
+      '[N13] цель щелчка у тоста, окна и системного уведомления не одна',
+    );
+  }
+
   // N9
   const st = read(FILES.stack, 'N9');
   if (st !== null) {
@@ -255,6 +274,7 @@ function copyTree(root) {
     FILES.capability,
     FILES.conf,
     FILES.chatView,
+    FILES.linkApp,
     FILES.stack,
     FILES.runtime,
     FILES.main,
@@ -299,6 +319,20 @@ function selftest() {
     ['N4', FILES.capability, '"core:default"', '"core:default", "core:window:default"'],
     ['N5', FILES.conf, '--autoplay-policy=no-user-gesture-required', '--no-autoplay'],
     ['N6', FILES.chatView, 'stopBridge = startNotifyBridge(', 'stopBridge = noop('],
+    ['N13', FILES.bridge, 'offs.push(startRequestNotify({', 'offs.push(noop({'],
+    [
+      'N13',
+      FILES.chatView,
+      '    void connectWs()',
+      '    startRequestNotify({ open: openedRequest });\n    void connectWs()',
+    ],
+    ['N13', FILES.linkApp, 'onOpen={openNotify}', "onOpen={() => showTab('chat')}"],
+    [
+      'N13',
+      FILES.bridge,
+      'systemKeys.set(item.key, clickTarget(item));',
+      'systemKeys.set(item.key, item.convId);',
+    ],
     ['N7', FILES.bridge, 'setNativeFallback(playSoundNative);', 'void 0;'],
     ['N8', FILES.app, 'const initial = await notifyReady();', 'const initial = null;'],
     [
