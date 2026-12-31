@@ -27,6 +27,7 @@ const BACKGROUND: ReadonlySet<string> = new Set([
   // Лента и поиск заявок: отказ показывает сам список.
   'requests_feed',
   'requests_search',
+  'request_chat_search',
 ]);
 
 export function isBackgroundChatCall(name: string): boolean {

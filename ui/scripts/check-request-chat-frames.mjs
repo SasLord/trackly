@@ -788,7 +788,7 @@ async function runCases(overrides) {
   if (!read(VIEW).includes('canForward={!isTauri}'))
     bad.push('[C5] «Переслать» решает не признак хоста');
   const background = /const BACKGROUND[\s\S]*?\]\);/.exec(read(HOST))?.[0] ?? '';
-  for (const n of ['open', 'events', 'events_read', 'people', 'unread'])
+  for (const n of ['open', 'events', 'events_read', 'people', 'unread', 'search'])
     if (!background.includes(`'request_chat_${n}'`))
       bad.push(`[C5] request_chat_${n} не числится фоновым`);
   // Без untrack вокруг `open` в Thread рантайм рун падает сам: такой мутант роняет весь прогон.
@@ -1082,6 +1082,13 @@ const MUTANTS = [
     name: 'фоновый вызов даёт тост о правах',
     file: HOST,
     from: "  'request_chat_events',\n",
+    to: '',
+    expect: 'C5',
+  },
+  {
+    name: 'отказ поиска даёт тост о правах',
+    file: HOST,
+    from: "  'request_chat_search',\n",
     to: '',
     expect: 'C5',
   },
