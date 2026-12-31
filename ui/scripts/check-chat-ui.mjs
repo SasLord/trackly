@@ -682,7 +682,7 @@ function selftest(files) {
     {
       name: 'нет сброса при смене пользователя',
       expect: 'C6',
-      make: swapText(UNREAD_STORE, 'registerUserScopedReset(() => {', 'noop(() => {'),
+      make: swapText(UNREAD_STORE, 'registerUserScopedReset(resetUnread);', 'noop(resetUnread);'),
     },
     {
       name: 'C12: перестановка — линия переехала из .header-row в .subheader',
