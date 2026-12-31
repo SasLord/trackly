@@ -4,7 +4,6 @@ import { apiCall } from '@trackly/transport/client';
 import { pushToast } from '@trackly/kit/stores/toast.svelte';
 import { setChatHost, type ChatHost } from '@trackly/chat/host';
 import { authStore } from '$lib/stores/auth.svelte';
-import { openRequestTarget } from '../requests/requestTarget';
 
 /** Вызовы чата и заявок, которые идут сами (черновик, прочтение, синхронизация, лента). */
 const BACKGROUND: ReadonlySet<string> = new Set([
@@ -64,11 +63,6 @@ export function installChatHost(): void {
             : 'Не удалось открыть путь';
         pushToast('error', text);
       });
-    };
-  } else {
-    // Раздел «Чат» есть только в браузере, вместе с ним и поиск по заявкам (D-16).
-    host.requestSearch = {
-      open: (requestId, seq) => openRequestTarget(requestId, 'chat', seq),
     };
   }
   setChatHost(host);

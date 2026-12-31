@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, untrack } from 'svelte';
+  import { untrack } from 'svelte';
   import Avatar from '@trackly/link-design/Avatar.svelte';
   import LkSpinner from '@trackly/link-design/LkSpinner.svelte';
   import { getChatHost } from '../host';
@@ -22,16 +22,10 @@
     searchMessages,
   } from '../stores/messageSearch.svelte';
   import { chatPeople, clearPeopleSearch, searchPeople } from '../stores/peopleSearch.svelte';
-  import {
-    chatRequestSearch,
-    clearRequestSearch,
-    searchRequests,
-  } from '../stores/requestSearch.svelte';
   import type { ImConversation, ImPerson } from '../types';
   import ComposeButton from './ComposeButton.svelte';
   import ConversationList from './ConversationList.svelte';
   import MessageSearchResults from './MessageSearchResults.svelte';
-  import RequestSearchResults from './RequestSearchResults.svelte';
   import SearchBar from './SearchBar.svelte';
 
   // Сайдбар чата (UI-SPEC §6.2): поиск, «Написать», список бесед или результаты поиска.
@@ -81,8 +75,6 @@
         !conversations.some((c) => c.id === r.conversationId),
     );
   });
-  // Секция «Заявки» есть, только если хост умеет открыть чат заявки (в Link её нет).
-  const inRequests = $derived(inMessages && getChatHost().requestSearch !== undefined);
   // Общее «Ничего не найдено»: пусты все секции, и ни одна не ждёт ответа и не сломалась.
   const nothing = $derived(
     active &&
@@ -94,12 +86,7 @@
         (chatMessageSearch.answered &&
           !chatMessageSearch.loading &&
           !chatMessageSearch.partial &&
-          chatMessageSearch.items.length === 0)) &&
-      (!inRequests ||
-        (chatRequestSearch.answered &&
-          !chatRequestSearch.loading &&
-          !chatRequestSearch.partial &&
-          chatRequestSearch.items.length === 0)),
+          chatMessageSearch.items.length === 0)),
   );
 
   $effect(() => {
@@ -117,39 +104,27 @@
     if (active) untrack(() => void loadEveryoneOverview());
   });
 
-  /** Обе секции, которые ищут по тексту сообщений. */
-  function clearTextSearch(): void {
-    clearMessageSearch();
-    clearRequestSearch();
-  }
-
-  // Щелчок по заявке уводит из раздела. Поле поиска при возврате пустое, и находки не должны
-  // мелькнуть под новым запросом: сообщение за это время могли удалить.
-  onDestroy(clearRequestSearch);
-
   async function comeBack(conversationId: number): Promise<void> {
     notice = '';
     const dto = await returnToRoom(conversationId);
     if (!dto) return;
     query = '';
     clearPeopleSearch();
-    clearTextSearch();
+    clearMessageSearch();
     onopen(dto);
   }
 
   function onQuery(v: string): void {
     notice = '';
     searchPeople(v);
-    if (messageSearchEnabled(v)) {
-      searchMessages(v);
-      searchRequests(v);
-    } else clearTextSearch();
+    if (messageSearchEnabled(v)) searchMessages(v);
+    else clearMessageSearch();
   }
 
   function onClear(): void {
     notice = '';
     clearPeopleSearch();
-    clearTextSearch();
+    clearMessageSearch();
   }
 
   async function openPerson(p: ImPerson): Promise<void> {
@@ -163,7 +138,7 @@
       if (conv && typeof conv.id === 'number') {
         query = '';
         clearPeopleSearch();
-        clearTextSearch();
+        clearMessageSearch();
         onopen(conv);
       }
     } catch (e) {
@@ -239,10 +214,7 @@
       {#if inMessages}
         <MessageSearchResults {onjump} />
       {/if}
-      {#if inRequests}
-        <RequestSearchResults />
-      {/if}
-      {#if chatPeople.loading || (inMessages && chatMessageSearch.loading) || (inRequests && chatRequestSearch.loading)}
+      {#if chatPeople.loading || (inMessages && chatMessageSearch.loading)}
         <div class="busy"><LkSpinner size={16} label="Поиск" /></div>
       {/if}
       {#if nothing}

@@ -25,11 +25,6 @@ export interface ChatHost {
   isLink?: boolean;
   /** Текущий пользователь — администратор (вправе писать «@все», WR-09). Необязателен. */
   isAdmin?(): boolean;
-  /**
-   * Поиск по сообщениям заявок в сайдбаре: открыть чат заявки на найденном сообщении. Необязателен:
-   * без него нет ни секции «Заявки», ни запросов (Link).
-   */
-  requestSearch?: { open(requestId: number, seq: number): void };
 }
 
 let host: ChatHost | null = null;
