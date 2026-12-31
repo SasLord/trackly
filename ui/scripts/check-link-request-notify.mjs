@@ -762,6 +762,17 @@ async function runCases(overrides) {
       );
       await post(A, 'Новое');
       eq('NR4', 'сообщение после границы', stack().at(-1)?.text, 'Новое');
+      // События после границы, но до участия: курсор нового участника сервер ставит на них (WR-B1).
+      clear();
+      for (let i = 0; i < 3; i++) audit(31, 'custom:repair_move');
+      request(31).readAudit = H.audit;
+      const joined = await act(31, 'repair_merge');
+      eq(
+        'NR4',
+        'новый участник',
+        stack().map((i) => [i.request.auditId, i.count]),
+        [[joined, 1]],
+      );
     },
     () => {
       for (let i = 0; i < 50; i++) audit(A, 'custom:repair_move');
@@ -2005,6 +2016,7 @@ const MUTANTS = [
     'Math.max(t.handledAudit, floor ?? EVERYTHING_KNOWN)',
     't.handledAudit',
   ),
+  mutant('прочитанное событие уведомляет', 'NR4', ' || (e.auditId ?? 0) <= res.readAuditId', ''),
   mutant('сообщение до границы уведомляет', 'NR4', 'event === null || !ready', 'event === null'),
   mutant(
     'заглушение сообщений не учтено',
