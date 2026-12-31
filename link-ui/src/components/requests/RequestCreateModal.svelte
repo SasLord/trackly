@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount, tick } from 'svelte';
+  import { showChatToast } from '@trackly/chat/toast.svelte';
   import LkButton from '@trackly/link-design/LkButton.svelte';
   import LkCallout from '@trackly/link-design/LkCallout.svelte';
   import LkCombobox from '@trackly/link-design/LkCombobox.svelte';
@@ -46,6 +47,7 @@
   const NO_CATEGORY = 0;
   const NO_PLACE = 'Без места';
   const LIST_FAILED = 'Не удалось загрузить список.';
+  const NOT_SENT = 'Заявка не отправлена';
   const OFFLINE = 'Нет связи с сервером. Введённое сохранится, пока окно открыто.';
   const IDS: Record<RequestFormField | 'category' | 'submit', string> = {
     printer: 'request-new-printer',
@@ -220,10 +222,13 @@
     const me = linkUserId();
     const result = await submitter.submit(state);
     if (!alive || shelved) {
-      // Заявка подана, хотя окна уже нет: об этом надо сказать, но только тому, кто её подавал.
-      if (result.ok && me === linkUserId())
-        ondone({ id: result.id, joined: result.joined, late: true, shelved: alive });
-      if (!alive || result.ok) return;
+      // Окна уже нет, а сказать, чем кончилось, надо, но только тому, кто подавал.
+      if (me !== linkUserId()) return;
+      if (result.ok)
+        return ondone({ id: result.id, joined: result.joined, late: true, shelved: alive });
+      // Текст у поля без самого поля непонятен.
+      showChatToast('error', result.field ? NOT_SENT : result.text);
+      if (!alive) return;
     }
     sending = false;
     if (result.ok)

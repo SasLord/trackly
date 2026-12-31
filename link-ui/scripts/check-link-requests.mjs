@@ -3166,6 +3166,25 @@ async function runCases(overrides) {
     ok('LR28', H.calls.includes('requests_feed'), 'поданной заявки нет в списке');
     const other = await closeEarly(() => setState(connected(2)));
     eq('LR28', 'ответ пришёл другому', other, [null, []]);
+
+    // Окно закрыли, а отправка не удалась.
+    await setState(connected(1));
+    await loaded(1);
+    const FAILED = 'Не удалось создать заявку. Повторите попытку.';
+    const BAD_FIELD = {
+      code: 'VALIDATION',
+      message: 'x',
+      details: { field: 'description', message: 'Длинно' },
+    };
+    for (const [name, why, want] of [
+      ['сбой', 'INTERNAL', FAILED],
+      ['отказ по полю', BAD_FIELD, 'Заявка не отправлена'],
+    ]) {
+      S.broken = { requests_create: why };
+      eq('LR28', `закрыли, ${name}`, await closeEarly(() => {}), [null, [want]]);
+    }
+    const foreign = await closeEarly(() => setState(connected(2)));
+    eq('LR28', 'отказ пришёл другому', foreign[1], []);
   });
 
   await guard('LR29', async () => {
@@ -4464,6 +4483,21 @@ async function runCases(overrides) {
       [win(), requestsNav.requestId, toasts()],
       [null, 9, ['Заявка отправлена']],
     );
+    // То же, но отправка не удалась: сказано сразу, введённое ждёт.
+    await openForm(FREE);
+    await write(TEXT);
+    S.broken = { requests_create: 'INTERNAL' };
+    const refuse = holdPost();
+    await press();
+    await notified(8);
+    await refuse();
+    const FAILED = 'Не удалось создать заявку. Повторите попытку.';
+    eq('LR50', 'не подана убранной', [win(), toasts()], [false, [FAILED]]);
+    S.broken = {};
+    await app.click(NEW);
+    eq('LR50', 'вернули', [text().value, notice(), main().loading], [TEXT, FAILED, false]);
+    dialog().onClose();
+    await ui.settle();
     await openForm(FREE);
     eq('LR50', 'следующая пустая', text().value, '');
     dialog().onClose();
@@ -5611,8 +5645,12 @@ const MUTANTS = [
       '    e.preventDefault();\n    if (!e.repeat)',
       '    if (!e.repeat)',
     ],
-    ['о поданной не сказано', 'if (result.ok && me === linkUserId())', 'if (false)'],
-    ['чужой ответ виден', 'if (result.ok && me === linkUserId())', 'if (result.ok)'],
+    [
+      'о поданной не сказано',
+      '      if (result.ok)\n        return ondone(',
+      '      if (result.ok)\n        return void (',
+    ],
+    ['чужой ответ виден', '      if (me !== linkUserId()) return;\n', ''],
   ].map(([name, from, to]) => ({
     name: `отправка: ${name}`,
     file: CREATE,
@@ -6188,6 +6226,20 @@ const MUTANTS = [
     expect,
   })),
   ...[
+    [
+      'об отказе не сказано',
+      CREATE,
+      "      showChatToast('error', result.field ? NOT_SENT : result.text);\n",
+      '',
+      'LR28',
+    ],
+    [
+      'отказ по полю дословно',
+      CREATE,
+      'result.field ? NOT_SENT : result.text',
+      'result.text',
+      'LR28',
+    ],
     [
       'пустая форма остаётся',
       REQUESTS,
