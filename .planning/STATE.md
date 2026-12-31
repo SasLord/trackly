@@ -4,12 +4,12 @@ milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
 last_updated: "2026-12-31T00:00:00.000Z"
-last_activity: 2026-12-31 -- выполнен план 57-33 (33 из 36)
+last_activity: 2026-12-31 -- выполнен план 57-34 (34 из 36)
 progress:
   total_phases: 15
   completed_phases: 8
   total_plans: 165
-  completed_plans: 162
+  completed_plans: 163
   percent: 53
 ---
 
@@ -25,10 +25,15 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 57 (вкладка «Заявки» в Link) — EXECUTING
-Plan: 33 of 36
+Plan: 34 of 36
 Status: Executing
-Last activity: 2026-12-31 -- выполнен план 57-33 (сквозные случаи); фаза 56 закрыта 2026-12-30
+Last activity: 2026-12-31 -- выполнен план 57-34 (проверка на стенде и документы); фаза 56 закрыта 2026-12-30
 Progress: [█████░░░░░] 53% (веха v1.6: 8 из 15 фаз)
+
+### 57-34 decisions (2026-12-31)
+
+- Готовы 34 плана из 36 (01-34). На 20 000 вымышленных заявок лента и поиск до 50 мс, счётчики Администратора 180 мс (было 793); замер - `feed_and_search_speed`, порог 300 мс.
+- Оба приложения пройдены на стенде с настоящим сервером, ошибок в коде нет. Список для 57-36 - раздел 4 в `57-STAND-CHECK.md`. LRQ-* и RCH-07 остаются Pending.
 
 ### 57-33 decisions (2026-12-31)
 
