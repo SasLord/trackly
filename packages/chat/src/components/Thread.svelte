@@ -53,6 +53,7 @@
     canForward = true,
     onopenconv,
     jumpSeq = null,
+    jumpEvent = null,
     restoreAt,
     onanchor,
     externalToasts = false,
@@ -80,7 +81,9 @@
     onopenconv?: (conversationId: number) => void;
     /** Открыть на этом сообщении (поиск). Чтобы перейти к тому же снова, сначала передать null. */
     jumpSeq?: number | null;
-    /** Открыть на прежнем месте, без подсветки; jumpSeq важнее. */
+    /** То же для события: его ключ. */
+    jumpEvent?: string | null;
+    /** Открыть на прежнем месте, без подсветки; переход к сообщению и событию важнее. */
     restoreAt?: FeedPlace | null;
     /** Место в ленте сменилось: последнее значение передать в restoreAt при следующем открытии. */
     onanchor?: (place: FeedPlace) => void;
@@ -131,7 +134,7 @@
     lastDraftFrom = conversation;
     setOpenContext(conversation);
     setThreadEvents(opened, events, readAuditId);
-    place = jumpSeq === null ? (restoreAt ?? null) : null;
+    place = jumpSeq === null && jumpEvent === null ? (restoreAt ?? null) : null;
     void session.select(opened, { summary, draft, onreadevents, place });
   }
 
@@ -228,6 +231,12 @@
     const seq = jumpSeq;
     if (seq === null || !feedReady || failed) return;
     untrack(() => void jumpToSeq(seq));
+  });
+
+  $effect(() => {
+    const key = jumpEvent;
+    if (key === null || !feedReady || failed) return;
+    untrack(() => void jumpToState(key));
   });
 
   async function jumpToSeq(seq: number): Promise<void> {

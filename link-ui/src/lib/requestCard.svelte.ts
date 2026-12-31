@@ -5,6 +5,7 @@
 // карточку не попадают (T-57-20-03). Обновление по событиям идёт без спиннера.
 import { attachments } from '@trackly/attachments/api';
 import type { AttachmentHistoryEventDto } from '@trackly/attachments/types';
+import type { FeedPlace } from '@trackly/chat/policies/scroll';
 import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
 import { repairs, requests } from '@trackly/requests/api';
 import { refreshFeed, requestsFeed } from '@trackly/requests/feed.svelte';
@@ -32,6 +33,18 @@ const empty = () => ({
 
 export const requestCard = $state({ id: null as number | null, ...empty() });
 
+/** Где остановились в чате открытой заявки: `place` относится к ленте `feed`. */
+let chatPlace: { feed: string; place: FeedPlace } | null = null;
+
+export function rememberChatPlace(feed: string, place: FeedPlace): void {
+  chatPlace = { feed, place };
+}
+
+/** Место для ленты `feed`; у другой ленты номера сообщений свои. */
+export function chatPlaceIn(feed: string): FeedPlace | null {
+  return chatPlace?.feed === feed ? chatPlace.place : null;
+}
+
 const COLLECT_MS = 150;
 /** Номер последнего запроса каждой части. */
 const last = { request: 0, repair: 0, history: 0 };
@@ -45,6 +58,7 @@ export function showRequest(id: number | null): void {
   last.history += 1;
   if (timer !== null) clearTimeout(timer);
   timer = null;
+  chatPlace = null;
   Object.assign(requestCard, { id, ...empty() });
   reload();
 }

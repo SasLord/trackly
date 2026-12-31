@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick, untrack, type Snippet } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import Icon from '@trackly/link-design/Icon.svelte';
   import LkButton from '@trackly/link-design/LkButton.svelte';
   import LkSpinner from '@trackly/link-design/LkSpinner.svelte';
@@ -7,7 +7,6 @@
   import { unreadFor } from '@trackly/requests/chat/unreadStore.svelte';
   import { feedRow } from '@trackly/requests/feed.svelte';
   import { requestSubject, requestTypeLabel } from '@trackly/requests/labels';
-  import type { RequestDto } from '@trackly/requests/types';
   import { linkUserId } from '../../lib/linkUser.svelte';
   import {
     requestCard,
@@ -18,14 +17,10 @@
   import { requestsNav } from '../../lib/requestsNav.svelte';
   import { requestTypeIcon } from '../../lib/requestTypeIcon';
   import RequestInfo from './RequestInfo.svelte';
+  import RequestThread from './RequestThread.svelte';
 
   // Карточка заявки (Фаза 57, D-04, UI-SPEC §3): шапка, вкладки и состояния.
-  let {
-    chat,
-  }: {
-    /** Содержимое «Чата». Пока не передано, вкладки «Чат» нет и открыта «Информация». */
-    chat?: Snippet<[RequestDto]>;
-  } = $props();
+  const TABS: RequestTab[] = ['info', 'chat'];
 
   const id = $derived(requestCard.id);
   const request = $derived(requestCard.request);
@@ -44,8 +39,7 @@
     return who ? `№${id} · ${who}` : `№${id}`;
   });
 
-  const tabs = $derived<RequestTab[]>(chat ? ['info', 'chat'] : ['info']);
-  const tab = $derived<RequestTab>(chat ? tabStore.active : 'info');
+  const tab = $derived(tabStore.active);
   const unread = $derived(id === null ? 0 : unreadFor(id));
   let tablist = $state<HTMLDivElement>();
 
@@ -67,15 +61,15 @@
   });
 
   function onkeydown(e: KeyboardEvent): void {
-    const at = tabs.indexOf(tab);
+    const at = TABS.indexOf(tab);
     let next: number;
-    if (e.key === 'ArrowRight') next = (at + 1) % tabs.length;
-    else if (e.key === 'ArrowLeft') next = (at - 1 + tabs.length) % tabs.length;
+    if (e.key === 'ArrowRight') next = (at + 1) % TABS.length;
+    else if (e.key === 'ArrowLeft') next = (at - 1 + TABS.length) % TABS.length;
     else if (e.key === 'Home') next = 0;
-    else if (e.key === 'End') next = tabs.length - 1;
+    else if (e.key === 'End') next = TABS.length - 1;
     else return;
     e.preventDefault();
-    setTab(tabs[next]);
+    setTab(TABS[next]);
     void tick().then(focusTab);
   }
 
@@ -103,7 +97,7 @@
       </div>
     </header>
     <div class="tabs" role="tablist" aria-label="Разделы заявки" bind:this={tablist}>
-      {#each tabs as t (t)}
+      {#each TABS as t (t)}
         <button
           type="button"
           role="tab"
@@ -125,8 +119,8 @@
     </div>
     <div class="panel" id="request-panel" role="tabpanel" aria-labelledby="request-tab-{tab}">
       {#if request !== null}
-        {#if chat && tab === 'chat'}
-          {@render chat(request)}
+        {#if tab === 'chat'}
+          <RequestThread {request} />
         {:else}
           {#key request.id}<RequestInfo {request} />{/key}
         {/if}

@@ -110,7 +110,7 @@ export function eventsReader(requestId: number): (upToAuditId: number) => Promis
 }
 
 /** Сколько раз заявку объединяли: по нему видно, что номера сообщений сменились. */
-function mergesIn(events: readonly RequestChatEventDto[]): number {
+export function mergesIn(events: readonly RequestChatEventDto[]): number {
   return events.filter((e) => /^repair_merge/.test(eventCode(e.action))).length;
 }
 

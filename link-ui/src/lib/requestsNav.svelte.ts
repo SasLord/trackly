@@ -60,6 +60,11 @@ export function closeRequest(): void {
   requestsNav.jump = null;
 }
 
+/** Переход `n` исполнен или больше не нужен: при возвращении на «Чат» он не повторится. */
+export function dropJump(n: number): void {
+  if (requestsNav.jump?.n === n) requestsNav.jump = null;
+}
+
 /** Чат заявки на экране: ему нужна живая лента, а прочтение идёт только в нём. */
 export function requestThreadVisible(): boolean {
   return (

@@ -7,10 +7,13 @@ import { eventCode, eventView } from './eventPresentation';
 const isFileEvent = (e: RequestChatEventDto): boolean =>
   eventCode(e.action).startsWith('attachment_');
 
+/** Ключ события из аудита. */
+export const auditKey = (auditId: number): string => `evt:${auditId}`;
+
 /** Ключ строки: по нему же полоса состояния находит событие в ленте. */
 export function eventKey(e: RequestChatEventDto): string {
   return e.auditId !== null
-    ? `evt:${e.auditId}`
+    ? auditKey(e.auditId)
     : `evt:att:${e.attachment?.id ?? 0}:${e.action}:${e.atUtc}`;
 }
 

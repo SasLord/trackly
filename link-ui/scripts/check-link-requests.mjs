@@ -30,7 +30,7 @@
 //   [LR15] карточка: ничего не выбрано, загрузка, ошибка с «Повторить», удалена и нет доступа с тостом и
 //         без него по событию, обновление на месте; Esc её не закрывает;
 //   [LR16] вкладки карточки: последняя открытая и названная, счётчик, клавиши, фокус после перехода
-//         не из списка; без содержимого «Чата» открыта «Информация»;
+//         не из списка;
 //   [LR17] поздний ответ прежней заявки не попадает в новую карточку;
 //   [LR18] права на файлы: приём, «Удалить», «Восстановить» и «Удалить навсегда» - только по ответу
 //         сервера и своему id, а не по роли; без связи действия неактивны; подтверждения, просмотр,
@@ -40,7 +40,14 @@
 //   [LR20] файл уходит в ту заявку, для которой выбран, и в другой карточке не виден; обновление
 //         заявки на месте очередь не стирает;
 //   [LR21] отказы: размер по свежему пределу, пустой файл, папка, отказ сервера; «Скрыть»;
-//   [LR22] attachments_changed чужой карточки список не трогает, своей - обновляет без спиннера.
+//   [LR22] attachments_changed чужой карточки список не трогает, своей - обновляет без спиннера;
+//   [LR23] чат заявки без ленты: загрузка, раздел «Чат» ещё не отдал ленту, не перенесена, нет доступа,
+//         ошибка с «Повторить»; уходя, сначала убирает ленту, потом отдаёт;
+//   [LR24] переход к сообщению и к событию, в том числе повторный и обогнавший список событий;
+//         исполненный не повторяется; место в ленте возвращается только своей заявке и той же ленте;
+//         ссылки на заявку и на файл из события;
+//   [LR25] закрытая заявка: ленту видно, писать нельзя, лента не пересоздаётся, о черновике сказано;
+//   [LR26] «Переслать» есть, беседа из тоста открывается на вкладке «Чат».
 // Ограничение: вида, настоящего фокуса и WebView2 здесь нет, высоты строк в LR8 подставные. Поведение ленты чата при suspended
 // держит check-link-two-threads.
 //
@@ -66,7 +73,8 @@ const FILES = LINK + 'components/requests/LkAttachments.svelte';
 const TILE = LINK + 'components/requests/LkAttachmentTile.svelte';
 const QUEUE = '../../packages/attachments/src/intakeQueue.svelte.ts';
 const TYPE_SVG = '../../packages/attachments/src/AttachmentTypeIcon.svelte';
-const WITH_CHAT = '../../link-ui/scripts/fixtures/RequestCardWithChat.svelte';
+const CHAT_TAB = LINK + 'components/requests/RequestThread.svelte';
+const THREAD = '../../packages/chat/src/components/Thread.svelte';
 const SCREEN = LINK + 'components/moderation/ModerationScreen.svelte';
 const TYPE_ICON = LINK + 'lib/requestTypeIcon.ts';
 const CARD_STORE = LINK + 'lib/requestCard.svelte.ts';
@@ -226,6 +234,58 @@ async function runCases(overrides) {
     lastSeq: count,
     lastAuditId: 1,
   });
+  // Чат заявки: беседа 700+id, три сообщения, события 10 и 11.
+  const conv = (requestId, more = {}) => ({
+    id: 700 + requestId,
+    kind: 'request',
+    requestId,
+    title: null,
+    lastSeq: 3,
+    lastReadSeq: 3,
+    readOnly: false,
+    readOnlyReason: null,
+    leftSeq: null,
+    unreadCount: 0,
+    memberNames: [],
+    pinnedMessage: null,
+    ...more,
+  });
+  const chatEvent = (auditId, action = 'create', more = {}) => ({
+    auditId,
+    action,
+    atUtc: 1000 + auditId,
+    actorUserId: 2,
+    actorName: 'Петров П.П.',
+    notes: null,
+    relatedRequestId: null,
+    placePath: null,
+    showNotes: false,
+    resolutionNotes: null,
+    attachment: null,
+    ...more,
+  });
+  const opened = (requestId, more = {}) => ({
+    state: 'ok',
+    conversation: conv(requestId),
+    events: [chatEvent(10), chatEvent(11, 'custom:accept')],
+    readAuditId: 11,
+    draft: null,
+    mergedIntoRequestId: null,
+    ...more,
+  });
+  const message = (conversationId, seq) => ({
+    id: conversationId * 100 + seq,
+    conversationId,
+    seq,
+    rev: seq,
+    kind: 'text',
+    authorUserId: 2,
+    clientMsgId: null,
+    isOwn: false,
+    bodyJson: '{}',
+    bodyText: 'Текст',
+    createdAtUtc: 1000 + seq,
+  });
   const NO_FILES = {
     items: [],
     deleted: [],
@@ -255,6 +315,18 @@ async function runCases(overrides) {
     attachments_list: (me, { parentId }) => ({ ...NO_FILES, ...S.list?.(parentId) }),
     attachments_history: (me, { parentId }) => S.files?.(parentId) ?? [],
     repairs_get_state: (me, { requestId }) => S.repair?.(requestId) ?? { requestId, visits: [] },
+    request_chat_open: (me, { requestId }) => opened(requestId, S.chat?.(requestId)),
+    request_chat_events: (me, { requestId }) => {
+      const { events, readAuditId } = opened(requestId, S.chat?.(requestId));
+      return { events, readAuditId };
+    },
+    im_history: (me, { conversationId }) => ({
+      messages: [1, 2, 3].map((seq) => message(conversationId, seq)),
+      hasOlder: false,
+      hasNewer: false,
+    }),
+    im_reactions_unread: () => ({ items: [] }),
+    im_draft_list: () => ({ drafts: [] }),
     requests_search: (me) => ({ items: [hit(me * 100)], nextCursor: null }),
   };
   H.invoke = async (cmd, args, opts) => {
@@ -295,7 +367,8 @@ async function runCases(overrides) {
       FILES,
       TILE,
       TYPE_SVG,
-      WITH_CHAT,
+      CHAT_TAB,
+      THREAD,
       SCREEN,
       SEGMENT,
       COMPOSE,
@@ -324,6 +397,12 @@ async function runCases(overrides) {
     },
   });
 
+  // bind:clientHeight у ленты чата.
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
   // Svelte сверяет с ним узел, на котором слушают прокрутку.
   globalThis.HTMLMediaElement ??= class {};
   // Раскладка панели для LR8: окно списка 500px, строки по 73px. Без S.layout размеров нет.
@@ -450,7 +529,7 @@ async function runCases(overrides) {
       S.hold = null;
       S.unread = [];
       S.feed = null;
-      S.card = S.history = S.files = S.repair = S.list = S.reject = S.scrolledTo = null;
+      S.card = S.history = S.files = S.repair = S.list = S.reject = S.scrolledTo = S.chat = null;
       S.modal = false;
       H.sent = [];
       H.uploads = [];
@@ -634,6 +713,8 @@ async function runCases(overrides) {
       setFeedGroup('all');
       search.searchRequests('картридж');
       nav.openRequest(100, { tab: 'chat', seq: 3 });
+      // Чат открыт без вкладки «Чат»: убрать его обязан сам сброс.
+      setTab('info');
       thread.openRequestThread(100);
       const full = await until(
         () =>
@@ -1380,7 +1461,7 @@ async function runCases(overrides) {
       }
     }
     await openCard(7);
-    eq('LR13', 'кнопок обработки нет', tag('button').map(squash), ['Информация']);
+    eq('LR13', 'кнопок обработки нет', tag('button').map(squash), ['Информация', 'Чат']);
   });
 
   await guard('LR14', async () => {
@@ -1776,23 +1857,7 @@ async function runCases(overrides) {
   });
 
   await guard('LR16', async () => {
-    setTab('chat');
-    await openCard(7);
-    eq(
-      'LR16',
-      'без «Чата»',
-      [cardTab('chat'), cardTab('info').getAttribute('aria-selected'), field('Статус')],
-      [undefined, 'true', 'Создана'],
-    );
-    await openCard(8, {}, { tab: 'chat' });
-    eq('LR16', 'переход на «Чат» без него', field('Статус'), 'Создана');
-
-    const own = await ui.open(abs(WITH_CHAT));
-    const at = (role) =>
-      nodes().filter((n) => n.attrs?.get('role') === role && !panel('requests').contains(n));
-    const cardTabs = () => at('tab').filter((n) => n.attrs.get('id')?.startsWith('request-tab-'));
-    const tabOf = (name) => cardTabs().find((n) => n.attrs.get('id') === `request-tab-${name}`);
-    const box = () => at('tabpanel').find((n) => n.attrs.get('id') === 'request-panel');
+    const cardTabs = () => [cardTab('info'), cardTab('chat')];
     const state = () => [
       cardTabs()
         .filter((n) => n.getAttribute('aria-selected') === 'true')
@@ -1800,8 +1865,8 @@ async function runCases(overrides) {
       cardTabs()
         .filter((n) => n.getAttribute('tabindex') === '0')
         .map((n) => n.getAttribute('id')),
-      box().getAttribute('aria-labelledby'),
-      squash(box()).startsWith('переписка') ? squash(box()) : 'поля',
+      byId('request-panel').getAttribute('aria-labelledby'),
+      ui.seen('Feed').map((p) => `переписка ${p.conversation.requestId}`)[0] ?? 'поля',
     ];
     const chat = (id) => [
       ['request-tab-chat'],
@@ -1810,10 +1875,11 @@ async function runCases(overrides) {
       `переписка ${id}`,
     ];
     const info = [['request-tab-info'], ['request-tab-info'], 'request-tab-info', 'поля'];
+    await openCard(8, {}, { tab: 'chat' });
     eq('LR16', 'названная', state(), chat(8));
     await openCard(9);
     eq('LR16', 'последняя открытая', state(), chat(9));
-    await fire(tabOf('info'), 'click');
+    await fire(cardTab('info'), 'click');
     eq('LR16', 'щелчок', [state(), tabStore.active], [info, 'info']);
     await openCard(8);
     eq('LR16', 'выбранная запомнена', state(), info);
@@ -1825,9 +1891,9 @@ async function runCases(overrides) {
       ['End', 'chat'],
     ]) {
       const from = tabStore.active;
-      const e = await fire(tabOf(from), 'keydown', { key });
+      const e = await fire(cardTab(from), 'keydown', { key });
       eq('LR16', key, [tabStore.active, e.defaultPrevented], [want, true]);
-      ok('LR16', doc.activeElement === tabOf(want), `${key}: фокус не на вкладке «${want}»`);
+      ok('LR16', doc.activeElement === cardTab(want), `${key}: фокус не на вкладке «${want}»`);
     }
 
     // Фокус: щелчок по строке его не уводит, переход из уведомления ведёт на вкладку.
@@ -1836,11 +1902,11 @@ async function runCases(overrides) {
     eq('LR16', 'из списка фокус на месте', doc.activeElement === doc.body, true);
     getRequestsHost().openRequest(9, 'info');
     await ui.settle();
-    ok('LR16', doc.activeElement === tabOf('info'), 'после уведомления фокус не на вкладке');
+    ok('LR16', doc.activeElement === cardTab('info'), 'после уведомления фокус не на вкладке');
     doc.activeElement = doc.body;
     getRequestsHost().openRequest(9, 'info');
     await ui.settle();
-    ok('LR16', doc.activeElement === tabOf('info'), 'повторный переход: фокус не на вкладке');
+    ok('LR16', doc.activeElement === cardTab('info'), 'повторный переход: фокус не на вкладке');
 
     const count = async (n) => {
       S.unread = [unreadRow(9, n)];
@@ -1848,15 +1914,14 @@ async function runCases(overrides) {
       await until(() => unreadStore.byRequest[9]?.count === n);
       await ui.settle();
       return [
-        squash(tabOf('chat')).replace('Чат', '').trim(),
-        tabOf('chat').getAttribute('aria-label'),
+        squash(cardTab('chat')).replace('Чат', '').trim(),
+        cardTab('chat').getAttribute('aria-label'),
       ];
     };
     eq('LR16', 'непрочитанное', await count(2), ['2', 'Чат, непрочитанных: 2']);
     eq('LR16', 'много', await count(100), ['99+', 'Чат, непрочитанных: 100']);
     await openCard(8);
-    eq('LR16', 'чужое непрочитанное', tabOf('chat').getAttribute('aria-label'), null);
-    await own.close();
+    eq('LR16', 'чужое непрочитанное', cardTab('chat').getAttribute('aria-label'), null);
   });
 
   await guard('LR17', async () => {
@@ -2196,18 +2261,13 @@ async function runCases(overrides) {
     await openCard(8);
     await refused('приём закрыт сервером');
 
-    // «Чат» карточки: файл достаётся полю ввода. В App чата ещё нет, его карточка принимает всегда,
-    // поэтому рядом ставится своя, с чатом.
+    // «Чат» карточки: файл достаётся полю ввода.
     S.list = () => OPEN;
-    const own = await ui.open(abs(WITH_CHAT));
     await openCard(9);
-    await paste();
-    eq('LR19', '«Информация»: обе карточки', (await uploaded(2)).length, 2);
+    eq('LR19', 'снова «Информация»', [await paste(), (await uploaded(1)).length], [true, 1]);
     setTab('chat');
     await ui.settle();
-    await paste();
-    eq('LR19', '«Чат»: только карточка без чата', (await uploaded(2)).length, 1);
-    await own.close();
+    eq('LR19', '«Чат» карточки', [await paste(), H.uploads.splice(0)], [false, []]);
 
     // Признак окна, на который смотрит проверка, ставят оба вида окон.
     for (const rel of ['link-design/src/LkModal.svelte', 'kit/src/components/Modal.svelte'])
@@ -2988,15 +3048,15 @@ const MUTANTS = [
     expect: 'LR15',
   },
   ...[
-    ['«Чат» без содержимого', "chat ? tabStore.active : 'info'", 'tabStore.active'],
-    ['вкладка «Чат» всегда', "chat ? ['info', 'chat'] : ['info']", "['info', 'chat']"],
+    ['вкладки «Чат» нет', "= ['info', 'chat'];", "= ['info'];"],
+    ['на «Чате» поля', "{#if tab === 'chat'}", '{#if false}'],
     ['щелчок не запоминает', 'onclick={() => setTab(t)}', 'onclick={() => {}}'],
     ['две остановки Tab', 'tabindex={t === tab ? 0 : -1}', 'tabindex={0}'],
-    ['стрелка влево не по кругу', '(at - 1 + tabs.length) % tabs.length', 'Math.max(0, at - 1)'],
+    ['стрелка влево не по кругу', '(at - 1 + TABS.length) % TABS.length', 'Math.max(0, at - 1)'],
     [
       'фокус не идёт за клавишей',
-      '    setTab(tabs[next]);\n    void tick().then(focusTab);',
-      '    setTab(tabs[next]);',
+      '    setTab(TABS[next]);\n    void tick().then(focusTab);',
+      '    setTab(TABS[next]);',
     ],
     [
       'после уведомления фокус не на вкладке',
