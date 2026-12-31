@@ -4,12 +4,12 @@ milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
 last_updated: "2026-12-31T00:00:00.000Z"
-last_activity: 2026-12-31 -- выполнен план 57-29 (29 из 36)
+last_activity: 2026-12-31 -- выполнен план 57-30 (30 из 36)
 progress:
   total_phases: 15
   completed_phases: 8
   total_plans: 165
-  completed_plans: 158
+  completed_plans: 159
   percent: 53
 ---
 
@@ -25,10 +25,15 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 57 (вкладка «Заявки» в Link) — EXECUTING
-Plan: 29 of 36
+Plan: 30 of 36
 Status: Executing
-Last activity: 2026-12-31 -- выполнен план 57-29 (источник уведомлений заявок); фаза 56 закрыта 2026-12-30
+Last activity: 2026-12-31 -- выполнен план 57-30 (уведомления заявок подключены в Link); фаза 56 закрыта 2026-12-30
 Progress: [█████░░░░░] 53% (веха v1.6: 8 из 15 фаз)
+
+### 57-30 decisions (2026-12-31)
+
+- Готовы 30 планов из 36 (01-30). Уведомления заявок запускает мост `notifyBridge`; цель щелчка одна (`clickTarget`), число трея - беседы и заявки вместе.
+- Сводку после обрыва собирает уведомитель, часть заявок даёт источник (`setRequestCatchUp`, срок 5 с). Гейт NR15-NR21. LRQ-05 остаётся Pending до живой проверки.
 
 ### 57-29 decisions (2026-12-31)
 
