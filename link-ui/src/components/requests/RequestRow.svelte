@@ -4,6 +4,7 @@
   import { listTime } from '@trackly/chat/policies/dates';
   import { bodyPlain } from '@trackly/chat/policies/draftDoc';
   import { rowBadges } from '@trackly/chat/policies/notifyBadge';
+  import { splitSnippet } from '@trackly/chat/policies/search';
   import { previewLine, previewText, type Preview } from '@trackly/chat/policies/preview';
   import { isMuted, unreadStore } from '@trackly/requests/chat/unreadStore.svelte';
   import { eventText } from '@trackly/requests/historyLabels';
@@ -13,16 +14,31 @@
     requestSubject,
     requestTypeLabel,
   } from '@trackly/requests/labels';
-  import type { RequestFeedRowDto } from '@trackly/requests/types';
+  import type {
+    RequestFeedRowDto,
+    RequestSearchField,
+    RequestSearchHitDto,
+  } from '@trackly/requests/types';
   import { requestTypeIcon } from '../../lib/requestTypeIcon';
 
-  // Строка заявки (Фаза 57, D-06, UI-SPEC §2.2). Все тексты - текстовые узлы.
+  // Строка заявки (Фаза 57, D-06, UI-SPEC §2.2, §7). Все тексты - текстовые узлы.
+
+  /** Поля, которых в строке не видно: где совпадение, говорит вторая строка. */
+  const HIDDEN_FIELDS: Partial<Record<RequestSearchField, string>> = {
+    description: 'Описание',
+    author: 'Автор',
+    inventory: 'Инв. №',
+    category: 'Категория',
+    resolution: 'Итог',
+  };
+
   let {
     row,
     selected = false,
     chatOpen = false,
     meId,
     tabindex = -1,
+    match = null,
     onopen,
     onfocus,
   }: {
@@ -32,6 +48,8 @@
     chatOpen?: boolean;
     meId: number | null;
     tabindex?: 0 | -1;
+    /** Строка найдена поиском: поле и место совпадения. */
+    match?: Pick<RequestSearchHitDto, 'field' | 'snippet' | 'matchStart' | 'matchLen'> | null;
     onopen: (id: number) => void;
     onfocus?: (id: number) => void;
   } = $props();
@@ -52,6 +70,20 @@
     }),
   );
   const second = $derived(secondLine());
+
+  const found = $derived(match && splitSnippet(match.snippet, match.matchStart, match.matchLen));
+  /** Место совпадения в предмете или -1. */
+  const subjectAt = $derived.by(() => {
+    if (!match || !found || found.match === '') return -1;
+    if (match.field === 'subject') return subject.indexOf(found.match);
+    // Предмет без устройства - начало описания; дальше начала строка его уже не показывает.
+    const near =
+      match.field === 'description' &&
+      row.request.requestType !== 'cartridge_replace' &&
+      subject.startsWith(found.before + found.match);
+    return near ? found.before.length : -1;
+  });
+  const hiddenField = $derived(match && subjectAt < 0 ? HIDDEN_FIELDS[match.field] : undefined);
 
   function secondLine(): Preview {
     const draft = chatOpen || !row.draft ? '' : row.draft.body;
@@ -97,7 +129,8 @@
       (badges.count > 0 ? `, непрочитанных: ${badges.count}` : '') +
       (badges.mention ? ', вас упомянули' : '') +
       (badges.reaction ? ', новая реакция на ваше сообщение' : '') +
-      (muted ? ', уведомления отключены' : ''),
+      (muted ? ', уведомления отключены' : '') +
+      (hiddenField ? `, ${hiddenField}: ${match?.snippet}` : ''),
   );
 </script>
 
@@ -120,12 +153,25 @@
   <span class="head">
     {#if muted}<span class="mute-ic"><Icon name="bell-off" size={12} /></span>{/if}
     <span class="type">{type}</span>
-    {#if subject !== ''}<span class="subj">· {subject}</span>{/if}
+    {#if subjectAt >= 0 && found}
+      <span class="subj"
+        >· {subject.slice(0, subjectAt)}<mark>{found.match}</mark>{subject.slice(
+          subjectAt + found.match.length,
+        )}</span
+      >
+    {:else if subject !== ''}<span class="subj">· {subject}</span>{/if}
   </span>
   <span class="time">{listTime(getChatHost().now(), row.activityAtUtc)}</span>
   <span class="prev">
-    {#if second.draft}<span class="dr">Черновик:</span>{/if}
-    <span class="pt" class:it={second.italic}>{second.prefix}{second.text}</span>
+    {#if hiddenField && found}
+      <span class="pt"
+        >{hiddenField}: {found.before}{#if found.match !== ''}<mark>{found.match}</mark
+          >{/if}{found.after}</span
+      >
+    {:else}
+      {#if second.draft}<span class="dr">Черновик:</span>{/if}
+      <span class="pt" class:it={second.italic}>{second.prefix}{second.text}</span>
+    {/if}
   </span>
   <span class="badges">
     {#if badges.reaction}
@@ -141,7 +187,9 @@
     {/if}
   </span>
   <span class="foot">
-    №{id} · <span class="status {requestStatusTone(row.request.status)}">{status}</span>
+    №{#if match?.field === 'number' && found}{found.before}<mark>{found.match}</mark
+      >{found.after}{:else}{id}{/if} ·
+    <span class="status {requestStatusTone(row.request.status)}">{status}</span>
   </span>
 </button>
 
@@ -280,6 +328,13 @@
     color: var(--lk-text-2);
     border: 1px solid var(--lk-border);
     line-height: 18px;
+  }
+
+  mark {
+    background: var(--lk-accent-soft);
+    color: var(--lk-side-text);
+    font-weight: 600;
+    border-radius: 2px;
   }
 
   .foot {

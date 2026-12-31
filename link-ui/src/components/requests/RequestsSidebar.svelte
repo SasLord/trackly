@@ -4,6 +4,7 @@
   import LkSegment from '@trackly/link-design/LkSegment.svelte';
   import LkSpinner from '@trackly/link-design/LkSpinner.svelte';
   import ComposeButton from '@trackly/chat/components/ComposeButton.svelte';
+  import SearchBar from '@trackly/chat/components/SearchBar.svelte';
   import { tabStore } from '@trackly/requests/chat/tabStore.svelte';
   import {
     loadMoreFeed,
@@ -12,12 +13,20 @@
     setFeedGroup,
     type FeedGroup,
   } from '@trackly/requests/feed.svelte';
+  import {
+    clearRequestSearch,
+    REQUEST_SEARCH_MAX,
+    requestSearch,
+    searchRequests,
+  } from '@trackly/requests/search.svelte';
   import { linkStore } from '../../lib/linkState';
   import { linkUserId } from '../../lib/linkUser.svelte';
   import { currentTab, openRequest, requestsNav } from '../../lib/requestsNav.svelte';
   import RequestRow from './RequestRow.svelte';
+  import RequestSearch from './RequestSearch.svelte';
 
-  // Панель заявок (Фаза 57, D-06..D-09, UI-SPEC §2): фильтр, список по активности и его состояния.
+  // Панель заявок (Фаза 57, D-06..D-10, UI-SPEC §2, §7): поиск, фильтр, список по активности и его
+  // состояния. На время поиска фильтр и список спрятаны, а не убраны: выбор и место остаются.
   let {
     oncreate,
   }: {
@@ -58,6 +67,21 @@
           create: false,
         };
   });
+
+  let query = $state('');
+  let side = $state<HTMLElement>();
+  let results = $state<RequestSearch>();
+
+  // Поиск снимает не только поле: его очищают поданная заявка и смена пользователя.
+  $effect(() => {
+    if (!requestSearch.active) query = '';
+  });
+
+  /** Крестика после очистки нет: фокус остаётся в поле. */
+  function clearSearch(): void {
+    clearRequestSearch();
+    side?.querySelector('input')?.focus();
+  }
 
   let scroller = $state<HTMLDivElement>();
   let list = $state<HTMLDivElement>();
@@ -131,7 +155,7 @@
     });
   });
 
-  // После обновления строк и при возвращении на вкладку.
+  // После обновления строк, при возвращении на вкладку и после поиска.
   $effect(() => {
     shownRows = items;
     void requestsFeed.hasMore;
@@ -139,7 +163,7 @@
     heldFocus = null;
     // Другой фильтр или другой пользователь: новый список начинается сверху.
     if (items.length === 0) view = { scrollTop: 0, rows: [] };
-    if (currentTab() !== 'requests') return;
+    if (currentTab() !== 'requests' || requestSearch.active) return;
     untrack(() => {
       restore();
       // Переставленная или убранная строка теряет фокус: он не должен уйти в начало окна.
@@ -187,15 +211,23 @@
   <span class="act"><LkButton onclick={onretry}>Повторить</LkButton></span>
 {/snippet}
 
-<aside class="side" aria-label="Заявки">
+<aside class="side" aria-label="Заявки" bind:this={side}>
   <div class="top">
+    <SearchBar
+      bind:value={query}
+      ariaLabel="Поиск по заявкам"
+      maxlength={REQUEST_SEARCH_MAX}
+      oninput={searchRequests}
+      onclear={clearSearch}
+      ondown={() => results?.focusFirst()}
+    />
     <ComposeButton
       title={offline ? NO_LINK : 'Создать заявку'}
       disabled={offline}
       onclick={oncreate}
     />
   </div>
-  <div class="filter">
+  <div class="filter" hidden={requestSearch.active}>
     <LkSegment
       tone="panel"
       ariaLabel="Какие заявки показать"
@@ -205,7 +237,9 @@
     />
   </div>
 
-  <div class="body" tabindex="-1" bind:this={scroller} {onscroll}>
+  {#if requestSearch.active}<RequestSearch bind:this={results} onescape={clearSearch} />{/if}
+
+  <div class="body" hidden={requestSearch.active} tabindex="-1" bind:this={scroller} {onscroll}>
     {#if items.length > 0}
       <div
         class="list"
@@ -286,7 +320,6 @@
     box-sizing: border-box;
     display: flex;
     align-items: center;
-    justify-content: flex-end;
     gap: 8px;
     padding: 0 12px;
   }

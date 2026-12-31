@@ -41,6 +41,8 @@ export interface RequestSearchOptions {
 }
 
 export const REQUEST_SEARCH_DEBOUNCE_MS = 250;
+/** Длиннее сервер запрос не примет; поле ввода лишнего не даёт. */
+export const REQUEST_SEARCH_MAX = 200;
 /** Предел сервера у обоих маршрутов. */
 const PAGE = 20;
 

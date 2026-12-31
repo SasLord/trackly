@@ -6,13 +6,18 @@
   let {
     value = $bindable(''),
     ariaLabel = 'Поиск',
+    maxlength,
     oninput,
     onclear,
+    ondown,
   }: {
     value?: string;
     ariaLabel?: string;
+    maxlength?: number;
     oninput?: (v: string) => void;
     onclear?: () => void;
+    /** ↓ в поле: перейти к находкам. */
+    ondown?: () => void;
   } = $props();
 
   function clear(): void {
@@ -29,12 +34,16 @@
     placeholder="Поиск"
     aria-label={ariaLabel}
     autocomplete="off"
+    {maxlength}
     bind:value
     oninput={() => oninput?.(value)}
     onkeydown={(e) => {
       if (e.key === 'Escape' && value !== '') {
         e.preventDefault();
         clear();
+      } else if (e.key === 'ArrowDown' && ondown) {
+        e.preventDefault();
+        ondown();
       }
     }}
   />

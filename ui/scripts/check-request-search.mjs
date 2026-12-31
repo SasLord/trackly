@@ -22,7 +22,8 @@
 //   [Q11] порядок секций, слова типов как в labels.ts пакета заявок, автор, подсветка, разметка в тексте
 //        остаётся текстом;
 //   [Q12] секция «Сообщения» в тупике ведёт себя как Q9: «ещё» не повторяет тот же запрос;
-//   [L1] в link-ui слова requestSearch нет.
+//   [L1] в link-ui прежнего поиска чата нет: ни стора, ни секции, ни поля хоста. Слово requestSearch
+//        разрешено только стору раздела «Заявки» (@trackly/requests/search.svelte).
 // Секция живёт в чате до плана 57-27: он уберёт её и перенацелит этот гейт. Те же случаи на новом сторе
 // раздела «Заявки» стережёт check-request-search-store.
 // Ограничение: вид, фокус и сам переход к сообщению проверяются в приложении.
@@ -82,6 +83,27 @@ const msg = (id) => ({
   matchStart: 0,
   matchLen: 6,
 });
+/** Прежний поиск чата в исходнике Link. */
+function chatSearchIn(src) {
+  if (/chatRequestSearch|RequestSearchResults|stores\/requestSearch/.test(src)) return true;
+  if (!/\brequestSearch\b/.test(src)) return false;
+  const own = /import \{[^}]*\brequestSearch\b[^}]*\} from '@trackly\/requests\/search\.svelte'/;
+  return (
+    !own.test(src) || /\.requestSearch\b|\brequestSearch\s*\??:|\brequestSearch\s*=[^=]/.test(src)
+  );
+}
+const NEW_IMPORT =
+  "import { clearRequestSearch, requestSearch } from '@trackly/requests/search.svelte';\n";
+const L1_SAMPLES = [
+  [`${NEW_IMPORT}const on = requestSearch.active;`, false],
+  ["import { chatRequestSearch } from '@trackly/chat/stores/requestSearch.svelte';", true],
+  ["import { searchRequests } from '@trackly/chat/stores/requestSearch.svelte';", true],
+  ["import R from '@trackly/chat/components/RequestSearchResults.svelte';", true],
+  ['setChatHost({ requestSearch: { open } });', true],
+  [`${NEW_IMPORT}setChatHost({ requestSearch: { open } });`, true],
+  [`${NEW_IMPORT}host.requestSearch = { open };`, true],
+  ['const on = requestSearch.active;', true],
+];
 const page = (items, hasMore = false) => ({ value: { items, hasMore } });
 
 async function runCases(overrides) {
@@ -436,7 +458,8 @@ async function runCases(overrides) {
   });
   ok('L1', link.length > 0, 'в link-ui/src нет файлов');
   for (const f of link)
-    ok('L1', !/requestSearch/.test(fs.readFileSync(f, 'utf8')), `requestSearch в ${f}`);
+    ok('L1', !chatSearchIn(fs.readFileSync(f, 'utf8')), `прежний поиск заявок в ${f}`);
+  for (const [src, bad] of L1_SAMPLES) eq('L1', `образец «${src}»`, chatSearchIn(src), bad);
 
   await ui.closeAll();
   return bad;
