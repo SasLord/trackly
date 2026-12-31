@@ -609,6 +609,142 @@ async fn merge_after_migration_keeps_unread() {
     w.ctx.shutdown.cancel();
 }
 
+// -------------------------------------------- события до появления участника
+
+/// Курсор событий, как он записан; `None` - его не ставили.
+fn events_cursor(w: &World, conv: i64, user: i64) -> Option<i64> {
+    w.ctx
+        .readers
+        .acquire()
+        .query_row(
+            "SELECT MAX(last_audit_id) FROM im_reader_state \
+              WHERE conversation_id = ?1 AND user_id = ?2",
+            [conv, user],
+            |r| r.get(0),
+        )
+        .expect("курсор")
+}
+
+fn last_event(w: &World, request: i64) -> i64 {
+    trackly_infra::repos::request_chat::max_audit_id_on(&w.ctx.readers.acquire(), request)
+        .expect("последнее событие")
+}
+
+/// Непрочитанное заявки в счётчике пользователя.
+async fn unread_in(w: &World, p: &Person, request: i64) -> i64 {
+    let r = ok(w, "request_chat_unread", p, json!({})).await;
+    let items = r["items"].as_array().expect("items");
+    let row = items.iter().find(|i| i["requestId"] == request);
+    row.map_or(0, |i| i["count"].as_i64().expect("count"))
+}
+
+/// Прочитанное и действия новых событий, как их видит уведомитель Link.
+async fn new_events(w: &World, p: &Person, request: i64) -> (i64, Vec<String>) {
+    let body = json!({ "requestId": request });
+    let r = ok(w, "request_chat_events", p, body).await;
+    let read = r["readAuditId"].as_i64().expect("readAuditId");
+    let events = r["events"].as_array().expect("events");
+    let new = events.iter().filter(|e| e["auditId"].as_i64() > Some(read));
+    let new = new.map(|e| e["action"].as_str().unwrap().to_string());
+    (read, new.collect())
+}
+
+async fn join(w: &World, who: &trackly_core::auth::Identity, device: i64) -> i64 {
+    let dto = RepairCreateDto {
+        device_id: Some(device),
+        description: "Тоже не включается".into(),
+    };
+    let r = w.ctx.repairs.create(dto, who).await.expect("присоединение");
+    assert!(r.joined);
+    r.request.id
+}
+
+/// WR-B1: присоединившийся не получает событий, бывших до него, а новые получает.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn joining_starts_events_from_that_moment() {
+    let p = pair().await;
+    let w = &p.w;
+    repair_support::seed_user_group(&w.ctx, w.outsider.id, "Комплект", &[p.device]).await;
+    let before = last_event(w, p.target);
+    assert!(before > 0, "у цели нет событий");
+
+    let who = ident(w.outsider.id, Role::Employee);
+    assert_eq!(join(w, &who, p.device).await, p.target);
+    assert_eq!(new_events(w, &w.outsider, p.target).await.0, before);
+    assert_eq!(unread_in(w, &w.outsider, p.target).await, 0);
+
+    chat_support::audit(&w.ctx, p.target, "custom:send", Some(w.manager.id), None, 1).await;
+    assert_eq!(unread_in(w, &w.outsider, p.target).await, 1);
+    // Второе присоединение: он уже участник, непрочитанное остаётся.
+    join(w, &who, p.device).await;
+    assert_eq!(events_cursor(w, p.target_conv, w.outsider.id), Some(before));
+    assert_eq!(unread_in(w, &w.outsider, p.target).await, 1);
+
+    // Специалист видел заявку и раньше: добавлен впервые, но его непрочитанное на месте.
+    let was = unread_in(w, &w.manager, p.target).await;
+    assert!(was > 0);
+    join(w, &ident(w.manager.id, Role::Manager), p.device).await;
+    assert_eq!(events_cursor(w, p.target_conv, w.manager.id), None);
+    assert_eq!(unread_in(w, &w.manager, p.target).await, was);
+    // Автор присоединился к своей же заявке.
+    repair_support::seed_user_group(&w.ctx, w.author.id, "Комплект автора", &[]).await;
+    let own = unread_in(w, &w.author, p.target).await;
+    join(w, &manager(w.author.id), p.device).await;
+    assert_eq!(events_cursor(w, p.target_conv, w.author.id), None);
+    assert!(unread_in(w, &w.author, p.target).await >= own);
+    w.ctx.shutdown.cancel();
+}
+
+/// WR-B1: автору поглощённой заявки прежние события цели прочитаны, само объединение - новое,
+/// его «без уведомлений» переходит, как и раньше.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn merging_starts_events_of_the_source_author_from_that_moment() {
+    let p = pair().await;
+    let w = &p.w;
+    let mute = json!({ "requestId": p.source.request, "muted": true });
+    ok(w, "request_chat_mute", &w.participant, mute).await;
+    let before = last_event(w, p.target);
+    let untouched = [&w.author, &w.manager, &w.manager2];
+
+    merge_http(&p, &p.source).await;
+
+    let (read, new) = new_events(w, &w.participant, p.target).await;
+    assert_eq!((read, new), (before, vec!["repair_merge".to_string()]));
+    assert_eq!(unread_in(w, &w.participant, p.target).await, 1);
+    for who in untouched {
+        assert_eq!(
+            events_cursor(w, p.target_conv, who.id),
+            None,
+            "{}",
+            who.name
+        );
+    }
+    let r = ok(w, "request_chat_unread", &w.participant, json!({})).await;
+    let muted = r["mutedRequestIds"].as_array().expect("muted");
+    assert!(muted.contains(&json!(p.target)), "{r}");
+
+    // Вторая заявка того же человека: он уже участник, непрочитанное объединение не гаснет.
+    let again = repair_in_work(w, &w.participant, None).await;
+    merge_http(&p, &again).await;
+    assert_eq!(
+        events_cursor(w, p.target_conv, w.participant.id),
+        Some(before)
+    );
+    assert_eq!(unread_in(w, &w.participant, p.target).await, 2);
+    // Источник Администратора и самого автора цели.
+    for who in [&w.admin, &w.author] {
+        let own = repair_in_work(w, who, None).await;
+        merge_http(&p, &own).await;
+        assert_eq!(
+            events_cursor(w, p.target_conv, who.id),
+            None,
+            "{}",
+            who.name
+        );
+    }
+    w.ctx.shutdown.cancel();
+}
+
 /// Два объединения подряд в одну заявку: у каждого сообщения свой источник.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_merges_in_a_row_keep_both_origins() {

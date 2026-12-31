@@ -1837,7 +1837,9 @@ impl RepairService {
                     .filter(|n| !n.trim().is_empty())
                     .unwrap_or_else(|| "другой пользователь".to_string());
 
-                repo.add_participant_in_tx(&tx, target, row.requested_by_user_id, now)?;
+                let author = row.requested_by_user_id;
+                let seen = request_chat::events_before_joining_on(&tx, target, author)?;
+                repo.add_participant_in_tx(&tx, target, author, now)?;
                 let description: String = row
                     .description
                     .as_deref()
@@ -1892,6 +1894,7 @@ impl RepairService {
                     legacy_move_messages_on(&tx, request_id, target)?;
                     None
                 };
+                request_chat::start_events_after_on(&tx, target, author, seen)?;
                 let mut copied: usize = 0;
                 for a in attachment_repo.list_by_parent_on(&tx, "request", request_id, false)? {
                     let new_id = attachment_repo.insert_on(
@@ -2126,7 +2129,10 @@ fn try_create(
     let tx = conn.transaction().map_err(map_rusqlite)?;
     if let Some(dev) = new.printer_device_id {
         if let Some(rid) = repo.open_repair_request_id(&tx, dev)? {
-            repo.add_participant_in_tx(&tx, rid, new.requested_by_user_id, now)?;
+            let who = new.requested_by_user_id;
+            let seen = request_chat::events_before_joining_on(&tx, rid, who)?;
+            repo.add_participant_in_tx(&tx, rid, who, now)?;
+            request_chat::start_events_after_on(&tx, rid, who, seen)?;
             audit_repo.insert(
                 &tx,
                 AuditEntry {

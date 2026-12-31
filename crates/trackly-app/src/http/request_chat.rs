@@ -1,7 +1,8 @@
 //! Маршруты чата заявки `request_chat_*` (Фаза 56, план 38) ленты `requests_feed`
 //! и поиска `requests_search` (Фаза 57). Обработчики тонкие:
 //! `session_identity` и общий `build_request_chat_*` из `tauri_cmds/request_chat.rs`.
-//! Доступ проверяет `RequestChatService`. Прокси Link эти имена не пропускает.
+//! Доступ проверяет `RequestChatService`. Прокси Link пропускает их точным списком
+//! `REQUESTS_ALLOWED`.
 
 use axum::extract::State;
 use axum::routing::post;

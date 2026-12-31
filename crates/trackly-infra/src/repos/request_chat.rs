@@ -339,6 +339,15 @@ pub fn advance_events_read_on(
         return Ok(false);
     };
     let after = up_to.min(max_audit_id_on(conn, request_id)?);
+    raise_events_cursor_on(conn, conversation_id, user_id, after)
+}
+
+fn raise_events_cursor_on(
+    conn: &Connection,
+    conversation_id: i64,
+    user_id: i64,
+    after: i64,
+) -> Result<bool, AppError> {
     if after <= events_cursor_on(conn, conversation_id, user_id)? {
         return Ok(false);
     }
@@ -351,6 +360,46 @@ pub fn advance_events_read_on(
     )
     .map_err(map_rusqlite)?;
     Ok(true)
+}
+
+/// Последнее событие заявки, если `user_id` её сейчас не видит и вот-вот станет участником;
+/// `None` - он автор, участник или специалист: у них события копились не зря. Звать до
+/// добавления, итог отдать [`start_events_after_on`].
+pub fn events_before_joining_on(
+    conn: &Connection,
+    request_id: i64,
+    user_id: i64,
+) -> Result<Option<i64>, AppError> {
+    let newcomer: bool = conn
+        .query_row(
+            &format!(
+                "SELECT EXISTS (SELECT 1 FROM requests r JOIN users u ON u.id = ?2 \
+                   WHERE r.id = ?1 AND u.role = 'employee' AND NOT {})",
+                request_visibility_clause("?2")
+            ),
+            params![request_id, user_id],
+            |r| r.get(0),
+        )
+        .map_err(map_rusqlite)?;
+    newcomer
+        .then(|| max_audit_id_on(conn, request_id))
+        .transpose()
+}
+
+/// Новому участнику прежние события прочитаны: они были без него, и ни счётчик, ни уведомления
+/// о них говорить не должны. Само присоединение записывается позже и остаётся новым. При
+/// объединении звать после слияния бесед: заглушение источника берётся тому, у кого в цели
+/// строки нет.
+pub fn start_events_after_on(
+    conn: &Connection,
+    request_id: i64,
+    user_id: i64,
+    before: Option<i64>,
+) -> Result<(), AppError> {
+    let (Some(before), Some(conv)) = (before, conversation_id_on(conn, request_id)?) else {
+        return Ok(());
+    };
+    raise_events_cursor_on(conn, conv, user_id, before).map(|_| ())
 }
 
 // --------------------------------------------------------------------- события
