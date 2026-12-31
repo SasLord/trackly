@@ -317,6 +317,9 @@ export async function installComponents({ real, stubs = {}, overrides = {}, root
     for (let i = 0; i < 5; i++) {
       flushSync();
       await new Promise((r) => globalThis.setImmediate(r));
+      // apiCall каждый раз зовёт import(), а в Node 20 ответ на него идёт через поток загрузчика
+      // дольше любого числа setImmediate. Свой import встаёт в ту же очередь и ждёт прежние.
+      await import('svelte');
     }
   };
 

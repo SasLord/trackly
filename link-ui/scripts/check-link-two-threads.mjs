@@ -5,8 +5,9 @@
 // Сторы @trackly/chat держат одну открытую беседу, а «Чат» в Link не выгружается, когда открыт чат
 // заявки. Исполняются НАСТОЯЩИЕ сторы, threadSession, readObserver, ChatShell, Thread, Feed и
 // MessageGroup. Заглушены сокет, вложения, host.call и остальные компоненты: поле ввода заменяет вызов
-// тех же сторов, что зовёт Composer. Чат заявки ведёт себя как обёртка Link: Thread монтируется после
-// takeThread('request'), releaseThread - после размонтирования.
+// тех же сторов, что зовёт Composer. Чат заявки - настоящий RequestThread Link с настоящей навигацией.
+// В TT1-TT7 рядом с ним стоит один ChatShell, и порядок его признаков можно нарушить; TT8-TT10 идут в
+// настоящем App: вкладки, «Модерация» и карточка заявки меняются так, как у пользователя.
 //
 //   [TT1] черновики беседы и заявки целы после перехода туда и обратно и сохранены каждый в своей;
 //   [TT2] im_send каждой ленты уходит в свою беседу;
@@ -17,7 +18,10 @@
 //        двух живых лент не бывает; смена пользователя сбрасывает владельца;
 //   [TT6] беседа, пропавшая из списка за время приостановки, закрыта и ленту заявки не задела;
 //        openById во время приостановки меняет запомненную беседу;
-//   [TT7] неотправленное сообщение, правка и ответ в другую ленту не переезжают.
+//   [TT7] неотправленное сообщение, правка и ответ в другую ленту не переезжают;
+//   [TT8] App: «Чат» - чат заявки - «Модерация» - назад - «Чат»: владелец, черновики, места и прочтение;
+//   [TT9] App: из заявки в заявку - черновик, место, отправка и поздний ответ остаются у своей;
+//   [TT10] App: «Информация» заявки беседу не закрывает и не перечитывает, правка в ней цела.
 // Ограничение: раскладка здесь вычисленная (высота строк по номеру). Вид, настоящий Composer, фокус и
 // поведение WebView2 этот гейт не проверяет.
 //
@@ -25,7 +29,13 @@
 
 import path from 'node:path';
 import { installComponents } from '../../ui/scripts/_component-harness.mjs';
-import { gateMain, pkgUrl, SRC, until as untilMs } from '../../ui/scripts/_rune-harness.mjs';
+import {
+  gateMain,
+  pkgUrl,
+  SRC,
+  srcUrl,
+  until as untilMs,
+} from '../../ui/scripts/_rune-harness.mjs';
 
 const TAG = '[check-link-two-threads]';
 const CHAT = '../../packages/chat/src/';
@@ -36,35 +46,44 @@ const GROUP = CHAT + 'components/MessageGroup.svelte';
 const OWNER = CHAT + 'stores/threadOwner.svelte.ts';
 const TRACKER = CHAT + 'stores/readTracker.svelte.ts';
 const SESSION = CHAT + 'threadSession.ts';
+const LINK = '../../link-ui/src/';
+const APP = LINK + 'App.svelte';
+const VIEW = LINK + 'components/ChatView.svelte';
+const REQUESTS = LINK + 'components/requests/RequestsView.svelte';
+const CARD = LINK + 'components/requests/RequestCard.svelte';
+const CHAT_TAB = LINK + 'components/requests/RequestThread.svelte';
+const CARD_STORE = LINK + 'lib/requestCard.svelte.ts';
+const STORE = '../../packages/requests/src/chat/requestThreadStore.svelte.ts';
 const abs = (rel) => path.join(SRC, rel);
 const until = (cond) => untilMs(cond, 5000);
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const STUBS = {
   '@trackly/transport/ws': `export function onWsEvent(h) { const s = globalThis.__h.ws; s.add(h); return () => s.delete(h); }
-  export function onWsResync(h) { const s = globalThis.__h.resync; s.add(h); return () => s.delete(h); }`,
-  '@trackly/attachments/api': `export const attachments = { list: async () => ({ items: [], maxSizeBytes: 1, maxVideoBytes: 1 }), remove: async () => {} };
+  export function onWsResync(h) { const s = globalThis.__h.resync; s.add(h); return () => s.delete(h); }
+  export const connectWs = async () => () => {};`,
+  './transport.svelte': 'export const isTauri = true;',
+  '@trackly/kit/stores/theme.svelte': `export const themeStore = { preference: 'system', resolved: 'light' };
+  export const setTheme = () => {};`,
+  '@trackly/chat/soundAssets': 'export const SOUND_URLS = {};',
+  '@tauri-apps/api/core': `export const invoke = (cmd, args) => globalThis.__h.invoke(cmd, args);
+  export const convertFileSrc = (p) => p;`,
+  '@tauri-apps/api/event': 'export const listen = async () => () => {};',
+  '@trackly/attachments/api': `export const attachments = { list: async () => ({ items: [], maxSizeBytes: 1, maxVideoBytes: 1 }), remove: async () => {}, history: async () => [] };
+  export class AttachmentFetchError extends Error {}
+  export const downloadAttachment = async () => {};
   export const uploadAttachment = async () => ({ attachment: null, rejectCode: 'network' });`,
 };
 
 const A = 10;
 const B = 11;
+// Беседа заявки №1 и №2.
 const R = 501;
+const R2 = 502;
+const isReq = (id) => id > 500;
 const LAST = 120;
 const PAGE = 40;
 const VIEW_TOP = 100;
-
-const TEXTS = {
-  feedLabel: 'Переписка',
-  divider: 'Новое',
-  placeholder: 'Написать…',
-  emptyTitle: 'Сообщений пока нет',
-  loading: 'Загрузка…',
-  loadError: 'Не загрузилось',
-  closedDraft: 'Закрыто',
-  closedEdit: 'Закрыто',
-  closedPending: 'Закрыто',
-};
 
 /** Раскладка для подставного DOM: лента, её строки и наблюдатели браузера. */
 function installLayout(view) {
@@ -244,9 +263,20 @@ async function runCases(overrides) {
   const H = { ws: new Set(), resync: new Set(), calls: [], on: {}, user: 1 };
   globalThis.__h = H;
   const ui = await installComponents({
-    real: [SHELL, THREAD, FEED, GROUP].map(abs),
+    real: [SHELL, THREAD, FEED, GROUP, CHAT_TAB, APP, VIEW, REQUESTS, CARD].map(abs),
     stubs: STUBS,
     overrides,
+    roots: [path.resolve(abs(LINK))],
+  });
+  // Свойство, как в браузере: без него svelte пишет hidden="false" атрибутом.
+  Object.defineProperty(globalThis.HTMLElement.prototype, 'hidden', {
+    configurable: true,
+    get() {
+      return this.__hidden === true;
+    },
+    set(v) {
+      this.__hidden = v;
+    },
   });
   const bad = [];
   const eq = (code, name, got, want) => {
@@ -262,7 +292,8 @@ async function runCases(overrides) {
     height: (list) => {
       const own = inShell(list);
       if (own && screen.chatHidden) return 0;
-      const typed = ui.seen('Composer').some((c) => (c.conversationId === R) !== own);
+      for (let n = list; n; n = n.parentNode) if (n.hidden) return 0;
+      const typed = ui.seen('Composer').some((c) => isReq(c.conversationId) !== own);
       return typed ? 300 : 380;
     },
     // Инвариант каждого кейса: двух лент или двух полей ввода одновременно не бывает.
@@ -287,11 +318,11 @@ async function runCases(overrides) {
   const S = { convs: new Map(), drafts: new Map(), last: new Map() };
   const conv = (id, extra = {}) => ({
     id,
-    kind: id === R ? 'request' : 'dialog',
-    requestId: id === R ? 1 : null,
+    kind: isReq(id) ? 'request' : 'dialog',
+    requestId: isReq(id) ? id - 500 : null,
     title: null,
-    peerUserId: id === R ? null : 2,
-    peerFullName: id === R ? null : 'Петров П.П.',
+    peerUserId: isReq(id) ? null : 2,
+    peerFullName: isReq(id) ? null : 'Петров П.П.',
     lastSeq: LAST,
     lastReadSeq: LAST,
     readOnly: false,
@@ -331,37 +362,66 @@ async function runCases(overrides) {
     for (let s = from; s <= to; s++) messages.push(msg(a.conversationId, s));
     return { messages, hasOlder: from > 1, hasNewer: to < last };
   };
+  const dto = (id) => ({ id, requestType: 'free_form', status: 'open', requestedByUserId: 2 });
+  const call = async (n, a) => {
+    H.calls.push({ n, a });
+    if (H.on[n]) return H.on[n](a);
+    if (n === 'im_history') return history(a);
+    if (n === 'im_list')
+      return { conversations: [...S.convs.values()].filter((c) => !isReq(c.id)) };
+    if (n === 'im_draft_list')
+      return { drafts: [...S.drafts.values()].filter((d) => !isReq(d.conversationId)) };
+    if (n === 'im_draft_put') {
+      S.drafts.set(a.conversationId, { ...a, updatedAtUtc: 2000 });
+      return { updatedAtUtc: 2000 };
+    }
+    if (n === 'im_mark_read') {
+      const c = { ...S.convs.get(a.conversationId), lastReadSeq: a.upToSeq, unreadCount: 0 };
+      S.convs.set(a.conversationId, c);
+      return c;
+    }
+    if (n === 'im_send') {
+      const seq = S.last.get(a.conversationId) + 1;
+      S.last.set(a.conversationId, seq);
+      return msg(a.conversationId, seq, { clientMsgId: a.clientMsgId, isOwn: true });
+    }
+    if (n === 'im_reactions_unread') return { items: [] };
+    if (n === 'im_sync') return { conversations: [] };
+    if (n === 'request_chat_open')
+      return {
+        state: 'ok',
+        conversation: S.convs.get(500 + a.requestId),
+        events: [],
+        readAuditId: 0,
+        draft: S.drafts.get(500 + a.requestId) ?? null,
+        mergedIntoRequestId: null,
+      };
+    if (n === 'requests_get') return dto(a.id);
+    if (n === 'requests_get_history') return [];
+    if (n === 'requests_feed')
+      return { items: [], nextCursor: null, role: 'admin', migrated: true };
+    if (n === 'request_chat_unread')
+      return { migrated: true, maxAuditId: 0, items: [], mutedRequestIds: [] };
+    return {};
+  };
+  // App ставит свой хост: те же вызовы придут через invoke.
   const host = await import(pkgUrl('chat', 'host.ts'));
-  host.setChatHost({
-    userId: () => H.user,
-    now: () => 2000,
-    call: async (n, a) => {
-      H.calls.push({ n, a });
-      if (H.on[n]) return H.on[n](a);
-      if (n === 'im_history') return history(a);
-      if (n === 'im_list')
-        return { conversations: [...S.convs.values()].filter((c) => c.id !== R) };
-      if (n === 'im_draft_list')
-        return { drafts: [...S.drafts.values()].filter((d) => d.conversationId !== R) };
-      if (n === 'im_draft_put') {
-        S.drafts.set(a.conversationId, { ...a, updatedAtUtc: 2000 });
-        return { updatedAtUtc: 2000 };
-      }
-      if (n === 'im_mark_read') {
-        const c = { ...S.convs.get(a.conversationId), lastReadSeq: a.upToSeq, unreadCount: 0 };
-        S.convs.set(a.conversationId, c);
-        return c;
-      }
-      if (n === 'im_send') {
-        const seq = S.last.get(a.conversationId) + 1;
-        S.last.set(a.conversationId, seq);
-        return msg(a.conversationId, seq, { clientMsgId: a.clientMsgId, isOwn: true });
-      }
-      if (n === 'im_reactions_unread') return { items: [] };
-      if (n === 'im_sync') return { conversations: [] };
-      return {};
-    },
-  });
+  host.setChatHost({ userId: () => H.user, now: () => 2000, call });
+  (await import(pkgUrl('transport', 'client.ts'))).setApiTransport(call);
+  globalThis.window.__TAURI_INTERNALS__ = {};
+  const user = { id: 1, display_name: 'Иванов И.И.', login: 'ivanov', can_moderate: true };
+  H.invoke = async (cmd, args) => {
+    if (cmd === 'link_api') return call(args.name, args.args ?? {});
+    if (cmd !== 'link_get_state') return null;
+    return {
+      state: { kind: 'connected', user, method: 'password', server: 's' },
+      tray_available: true,
+      secrets_persistent: true,
+      platform: 'windows',
+      reset_available: false,
+      update_required: false,
+    };
+  };
 
   const scoped = await import(pkgUrl('kit', 'stores/userScoped.svelte.ts'));
   const store = (name) => import(pkgUrl('chat', `stores/${name}.svelte.ts`));
@@ -374,6 +434,9 @@ async function runCases(overrides) {
   const pending = await store('pending');
   const own = await store('threadOwner');
   const { bodyPlain } = await import(pkgUrl('chat', 'policies/draftDoc.ts'));
+  const nav = await import(srcUrl(LINK + 'lib/requestsNav.svelte.ts'));
+  const mod = await import(srcUrl(LINK + 'lib/moderation.svelte.ts'));
+  const { showRequest } = await import(srcUrl(CARD_STORE));
   const { SvelteMap } = await import('svelte/reactivity');
   const D = drafts.chatDrafts;
 
@@ -389,7 +452,7 @@ async function runCases(overrides) {
     };
   };
 
-  /** Приложение: «Чат» смонтирован всегда, чат заявки - пока открыт. */
+  /** Один ChatShell; признаки ставит кейс. */
   let shellProps = null;
   let shellApp = null;
   const { default: Shell } = await import(new URL(`file://${abs(SHELL)}`).href);
@@ -420,33 +483,18 @@ async function runCases(overrides) {
     screen.chatHidden = false;
   };
 
-  let reqTurn = 0;
+  /** Чат заявки №1; скрытый, он остаётся смонтированным, как в карточке. */
   let reqView = null;
-  let reqPlace;
   const openReq = async () => {
-    const mine = ++reqTurn;
-    if (!(await own.takeThread('request')) || mine !== reqTurn) return;
-    const summary = S.convs.get(R);
-    const draft = S.drafts.get(R) ?? null;
-    const props = {
-      conversation: summary,
-      summary,
-      draft,
-      texts: TEXTS,
-      externalToasts: true,
-      restoreAt: reqPlace,
-      onanchor: (at) => (reqPlace = at),
-    };
-    const view = await ui.open(abs(THREAD), props);
-    if (mine !== reqTurn) await view.close();
-    else reqView = view;
+    showRequest(1);
+    nav.openRequest(1, { tab: 'chat' });
+    reqView ??= ui.open(abs(CHAT_TAB), { request: dto(1) });
+    await reqView;
+    await ui.settle();
   };
   const closeReq = async () => {
-    reqTurn += 1;
-    const view = reqView;
-    reqView = null;
-    if (view) await view.close();
-    own.releaseThread('request');
+    nav.showTab('chat');
+    await ui.settle();
   };
 
   /** Беседа открыта в сторах, лента на экране, черновик готов. */
@@ -483,18 +531,25 @@ async function runCases(overrides) {
   const callsOf = (n) => H.calls.filter((c) => c.n === n);
   const saved = (id) => bodyPlain(S.drafts.get(id)?.body ?? '');
 
+  // Мутанту хватает случая, который обязан покраснеть.
+  const only = MUTANTS[Number(process.env.RUNE_HARNESS_MUTANT ?? -1)]?.expect;
   const guard = async (code, f) => {
+    if (only !== undefined && only !== code) return;
     try {
       await closeReq();
+      nav.closeRequest();
+      mod.leaveModeration();
+      reqView = null;
+      // Панель App убирает сам App.
+      if (shellApp === null) shellRoot = null;
       await closeShell();
       await ui.closeAll();
       scoped.resetUserScoped();
       mem.clear();
       H.on = {};
-      reqPlace = undefined;
       S.drafts.clear();
-      S.convs = new Map([A, B, R].map((id) => [id, conv(id)]));
-      S.last = new Map([A, B, R].map((id) => [id, LAST]));
+      S.convs = new Map([A, B, R, R2].map((id) => [id, conv(id)]));
+      S.last = new Map([A, B, R, R2].map((id) => [id, LAST]));
       await pause(30);
       H.calls = [];
       screen.code = code;
@@ -804,8 +859,184 @@ async function runCases(overrides) {
     eq('TT7', 'правка молча не сохранена', callsOf('im_edit').length, 0);
   });
 
-  await closeReq();
+  // --- Настоящий App ---
+  const body = () => globalThis.document.body;
+  const nodes = (n = body()) => [n, ...n.childNodes.flatMap((x) => nodes(x))];
+  const byId = (id) => nodes().find((n) => n.attrs?.get('id') === id);
+  /** App на вкладке «Чат» с открытой беседой. */
+  const openApp = async (id = A) => {
+    await ui.open(abs(APP));
+    if (!(await until(() => chatConversations.loaded && byId('link-panel-chat') !== undefined)))
+      throw new Error('App не показал «Чат»');
+    shellRoot = byId('link-panel-chat');
+    ui.one('SidebarPanel').onopen(S.convs.get(id));
+    await ready(id);
+  };
+  const toCard = async (id, opts) => {
+    nav.openRequest(id, opts);
+    await ready(500 + id);
+  };
+  const owner = () => [own.threadOwner.current, chatMessages.conversationId];
+  const marks = () => callsOf('im_mark_read').map((c) => c.a.conversationId);
+
+  await guard('TT8', async () => {
+    await openApp();
+    type(A, 'Черновик беседы');
+    await scrollTo(shellList(), 100, 17);
+    const inChat = layout.topRow(shellList());
+    await toCard(1, { tab: 'chat' });
+    eq(
+      'TT8',
+      'чат заявки',
+      [owner(), field()],
+      [
+        ['request', R],
+        [R, ''],
+      ],
+    );
+    type(R, 'Черновик заявки');
+    await scrollTo(reqList(), 95, 5);
+    const inReq = layout.topRow(reqList());
+
+    // Под «Модерацией» беседа открыта, но не показана: пришедшее в неё не прочитано.
+    S.last.set(A, LAST + 1);
+    S.convs.set(A, conv(A, { lastSeq: LAST + 1, unreadCount: 1 }));
+    H.calls = [];
+    mod.openModeration();
+    await ready(A);
+    eq('TT8', '«Модерация»', [owner(), reqList() === undefined], [['shell', A], true]);
+    await pause(1200);
+    eq('TT8', '«Модерация»: прочтение и открытая', [marks(), chatConversations.openId], [[], null]);
+    mod.leaveModeration();
+    await ready(R);
+    eq(
+      'TT8',
+      'обратно в заявку',
+      [owner(), field(), layout.topRow(reqList())],
+      [['request', R], [R, 'Черновик заявки'], inReq],
+    );
+    for (let i = 0; i < 2; i++) {
+      nav.showTab('chat');
+      await ready(A);
+      eq(
+        'TT8',
+        'обратно в «Чат»',
+        [owner(), field(), layout.topRow(shellList())],
+        [['shell', A], [A, 'Черновик беседы'], inChat],
+      );
+      nav.showTab('requests');
+      await ready(R);
+      eq(
+        'TT8',
+        'снова заявка',
+        [field(), layout.topRow(reqList())],
+        [[R, 'Черновик заявки'], inReq],
+      );
+    }
+    await until(() => saved(A) !== '' && saved(R) !== '');
+    eq('TT8', 'на сервере', [saved(A), saved(R)], ['Черновик беседы', 'Черновик заявки']);
+  });
+
+  await guard('TT9', async () => {
+    await openApp();
+    await toCard(1, { tab: 'chat' });
+    type(R, 'Для первой');
+    await scrollTo(reqList(), 95, 5);
+    await toCard(2);
+    const list = reqList();
+    eq(
+      'TT9',
+      'вторая',
+      [owner(), field()],
+      [
+        ['request', R2],
+        [R2, ''],
+      ],
+    );
+    eq('TT9', 'место первой не досталось', list.scrollTop, list.scrollHeight - list.clientHeight);
+    type(R2, 'Во вторую');
+    pending.send(R2);
+    await until(() => callsOf('im_send').length > 0);
+    await toCard(1);
+    eq('TT9', 'черновик первой', field(), [R, 'Для первой']);
+    pending.send(R);
+    await until(() => callsOf('im_send').length > 1);
+    eq(
+      'TT9',
+      'куда ушло',
+      callsOf('im_send').map((c) => [c.a.conversationId, bodyPlain(c.a.doc)]),
+      [
+        [R2, 'Во вторую'],
+        [R, 'Для первой'],
+      ],
+    );
+
+    // Ответ первой приходит, когда открыта уже вторая.
+    nav.showTab('chat');
+    await ready(A);
+    const held = new Map();
+    H.on.request_chat_open = ({ requestId }) =>
+      new Promise((done) =>
+        held.set(requestId, () =>
+          done({
+            state: 'ok',
+            conversation: S.convs.get(500 + requestId),
+            events: [],
+            readAuditId: 0,
+            draft: null,
+            mergedIntoRequestId: null,
+          }),
+        ),
+      );
+    nav.openRequest(1);
+    await until(() => held.has(1));
+    nav.openRequest(2);
+    await until(() => held.has(2));
+    held.get(1)();
+    await pause(80);
+    eq(
+      'TT9',
+      'поздний ответ первой',
+      [reqList() === undefined, chatMessages.conversationId],
+      [true, null],
+    );
+    held.get(2)();
+    await ready(R2);
+    eq('TT9', 'ответ второй', owner(), ['request', R2]);
+  });
+
+  await guard('TT10', async () => {
+    await openApp();
+    await scrollTo(shellList(), 100, 17);
+    const was = layout.topRow(shellList());
+    edit.startEdit(msg(A, 119, { isOwn: true, authorUserId: 1 }));
+    await pause(60);
+    const list = shellList();
+    H.calls = [];
+    for (const id of [1, 2]) {
+      nav.openRequest(id, { tab: 'info' });
+      await until(() => ui.seen('RequestInfo')[0]?.request.id === id);
+      await pause(60);
+      eq('TT10', `«Информация» №${id}`, [owner(), edit.isEditing(A)], [['shell', A], true]);
+    }
+    eq(
+      'TT10',
+      'лишние вызовы',
+      H.calls.map((c) => c.n).filter((n) => /^im_(history|mark_read)$|^request_chat_open$/.test(n)),
+      [],
+    );
+    nav.showTab('chat');
+    await pause(60);
+    eq(
+      'TT10',
+      'обратно',
+      [shellList() === list, layout.topRow(shellList()), edit.isEditing(A)],
+      [true, was, true],
+    );
+  });
+
   await closeShell();
+  await ui.closeAll();
   return bad;
 }
 
@@ -921,6 +1152,71 @@ const MUTANTS = [
     from: '      closeDraft();\n',
     to: '',
     expect: 'TT6',
+  },
+  {
+    name: 'чат заявки не уходит с экрана',
+    file: CHAT_TAB,
+    from: '$derived(requestThreadVisible())',
+    to: '$derived(true)',
+    expect: 'TT8',
+  },
+  {
+    name: 'чат заявки не отдаёт ленту',
+    file: CHAT_TAB,
+    from: "      releaseThread('request');\n",
+    to: '',
+    expect: 'TT8',
+  },
+  {
+    name: 'чат заявки берёт ленту без спроса',
+    file: CHAT_TAB,
+    from: '&& owned && visible}',
+    to: '&& visible}',
+    expect: 'TT5',
+  },
+  {
+    name: '«Чат» не знает, что лента нужна заявке',
+    file: VIEW,
+    from: 'suspended={requestThreadVisible()}',
+    to: 'suspended={false}',
+    expect: 'TT8',
+  },
+  {
+    name: 'под «Модерацией» беседа считается открытой',
+    file: VIEW,
+    from: "chatHidden={currentTab() !== 'chat'}",
+    to: "chatHidden={currentTab() === 'requests'}",
+    expect: 'TT8',
+  },
+  {
+    name: 'место в чате заявки не запоминается',
+    file: CHAT_TAB,
+    from: 'restoreAt={chatPlaceIn(feed)}',
+    to: '',
+    expect: 'TT8',
+  },
+  {
+    name: 'место одной заявки достаётся другой',
+    file: CARD_STORE,
+    edits: [
+      ['chatPlace?.feed === feed ? chatPlace.place : null', 'chatPlace?.place ?? null'],
+      ['  chatPlace = null;\n', ''],
+    ],
+    expect: 'TT9',
+  },
+  {
+    name: 'поздний ответ прежней заявки принят',
+    file: STORE,
+    from: 'const res = await requestChat.open(id);\n    if (mine !== session || n < summaryDone) return;',
+    to: 'const res = await requestChat.open(id);\n    if (n < summaryDone) return;',
+    expect: 'TT9',
+  },
+  {
+    name: '«Информация» отбирает ленту',
+    file: VIEW,
+    from: 'suspended={requestThreadVisible()}',
+    to: "suspended={currentTab() === 'requests'}",
+    expect: 'TT10',
   },
 ];
 

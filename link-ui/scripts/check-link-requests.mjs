@@ -738,7 +738,9 @@ async function runCases(overrides) {
       H.calls = [];
       for (const h of H.resync) h();
       search.searchRequests('тонер');
-      const asked = await until(() => S.hold.names.every((n) => H.calls.includes(n)));
+      // Поиск по сообщениям уходит вместе с поиском по заявкам, но может дойти позже него.
+      const sent = [...S.hold.names, 'request_chat_search'];
+      const asked = await until(() => sent.every((n) => H.calls.includes(n)));
       ok('LR3', asked, `стенд: ответов в пути не хватает: ${H.calls}`);
       S.hold = null;
       S.unread = [];
@@ -2432,6 +2434,265 @@ async function runCases(overrides) {
     eq('LR22', 'ресинк', tiles(), []);
   });
 
+  // --- «Чат» заявки (LR23-LR26) ---
+  const chatStore = (name) => import(pkgUrl('chat', `stores/${name}.svelte.ts`));
+  const { chatMessages } = await chatStore('messages');
+  const { threadEvents } = await chatStore('threadEvents');
+  const { setText } = await chatStore('drafts');
+  const { releaseThread, takeThread, threadOwner } = await chatStore('threadOwner');
+  const { requestThread } = thread;
+  const chatPanel = () => squash(byId('request-panel'));
+  const bars = () => ui.seen('StateBar').map((p) => [p.model.status, p.model.targetKey]);
+  const feeds = () => ui.seen('Feed').map((p) => p.conversation.requestId);
+  const toTab = async (name) => {
+    setTab(name);
+    await ui.settle();
+  };
+  const toApp = async (name) => {
+    nav.showTab(name);
+    await ui.settle();
+  };
+
+  await guard('LR23', async () => {
+    let release;
+    S.hold = { names: ['request_chat_open'], wait: new Promise((done) => (release = done)) };
+    await openCard(7, {}, { tab: 'chat' });
+    eq('LR23', 'загрузка', [spinners(), feeds()], [['Загрузка переписки…'], []]);
+    eq('LR23', 'полоса до ответа не кнопка', bars(), [['Создана', null]]);
+    S.hold = null;
+    release();
+    await ui.settle();
+    eq('LR23', 'лента', [feeds(), spinners(), bars()], [[7], [], [['Создана', 'evt:10']]]);
+
+    // Лента уходит с экрана раньше, чем достаётся разделу «Чат».
+    for (const [name, leave, back] of [
+      ['«Информация»', () => setTab('info'), () => setTab('chat')],
+      ['«Чат» Link', () => nav.showTab('chat'), () => nav.showTab('requests')],
+      ['«Модерация»', () => mod.openModeration(), () => mod.leaveModeration()],
+    ]) {
+      const seen = [];
+      void takeThread('shell').then(() =>
+        seen.push(feeds().length, chatMessages.conversationId, requestThread.requestId),
+      );
+      eq('LR23', `${name}: пока открыта`, [threadOwner.current, seen], ['request', []]);
+      leave();
+      await ui.settle();
+      eq('LR23', `${name}: ушли`, [threadOwner.current, seen], ['shell', [0, null, null]]);
+      back();
+      await ui.settle();
+      eq('LR23', `${name}: занята`, [feeds(), spinners()], [[], ['Загрузка переписки…']]);
+      releaseThread('shell');
+      await ui.settle();
+      eq('LR23', `${name}: досталась`, [feeds(), threadOwner.current], [[7], 'request']);
+    }
+
+    S.chat = () => ({ state: 'not_migrated', conversation: null });
+    for (const [who, why] of [
+      ['admin', true],
+      ['manager', false],
+      ['employee', false],
+    ]) {
+      await role(who);
+      await openCard(7);
+      const text = chatPanel();
+      eq(
+        'LR23',
+        `не перенесена, ${who}`,
+        [
+          text.startsWith('Переписка ещё не перенесена После обновления'),
+          text.includes('Причина записана в журнал'),
+          tag('button', byId('request-panel')).length,
+          feeds(),
+          bars(),
+        ],
+        [true, why, 0, [], [['Создана', null]]],
+      );
+    }
+
+    // Доступ пропал, пока чат открыт.
+    S.chat = null;
+    await openCard(7);
+    eq('LR23', 'снова лента', feeds(), [7]);
+    S.broken = { request_chat_open: 'FORBIDDEN' };
+    await send({ type: 'access_changed' });
+    await until(() => feeds().length === 0);
+    await ui.settle();
+    eq(
+      'LR23',
+      'нет доступа',
+      [chatPanel(), bars(), chatMessages.conversationId, requestThread.events.length],
+      ['Нет доступа к переписке этой заявки.', [], null, 0],
+    );
+
+    S.broken = { request_chat_open: 'NETWORK_ERROR' };
+    await openCard(8);
+    eq('LR23', 'ошибка', chatPanel(), 'Не удалось загрузить переписку. Повторить');
+    S.broken = {};
+    await fire(button('Повторить'), 'click');
+    eq('LR23', 'повторили', feeds(), [8]);
+  });
+
+  await guard('LR24', async () => {
+    const seqAt = () => [chatMessages.focusReq?.seq, chatMessages.focusReq?.n];
+    const eventAt = () => [threadEvents.focusReq?.key, threadEvents.focusReq?.n];
+    const go = async (id, opts) => {
+      nav.openRequest(id, opts);
+      await until(() => requestCard.request?.id === id && feeds()[0] === id);
+      await ui.settle();
+    };
+    const place = () => ui.one('Feed').restoreAt ?? null;
+    S.card = (id) => dto(id);
+
+    await go(7, { seq: 2 });
+    let [seq, n] = seqAt();
+    eq('LR24', 'к сообщению', seq, 2);
+    await go(7, { seq: 2 });
+    eq('LR24', 'повторно', seqAt(), [2, n + 1]);
+    await go(7, { seq: 1 });
+    eq('LR24', 'к другому', seqAt(), [1, n + 2]);
+    // Исполненный переход: уход и возврат его не повторяют.
+    for (const [name, leave, back] of [
+      ['«Информация»', () => toTab('info'), () => toTab('chat')],
+      ['«Чат» Link', () => toApp('chat'), () => toApp('requests')],
+    ]) {
+      await go(7, { seq: 2 });
+      await leave();
+      eq('LR24', `${name}: забыт`, requestsNav.jump, null);
+      await back();
+      eq('LR24', `${name}: не повторён`, [feeds(), chatMessages.focusReq], [[7], null]);
+    }
+
+    await go(7, { auditId: 11 });
+    [seq, n] = eventAt();
+    eq('LR24', 'к событию', seq, 'evt:11');
+    await go(7, { auditId: 11 });
+    eq('LR24', 'к событию повторно', eventAt(), ['evt:11', n + 1]);
+    // Уведомление обогнало список событий.
+    S.chat = () => ({ events: [chatEvent(10), chatEvent(11), chatEvent(12, 'complete')] });
+    H.calls = [];
+    await go(7, { auditId: 12 });
+    eq('LR24', 'к новому событию', eventAt(), ['evt:12', n + 2]);
+    eq('LR24', 'события перечитаны', H.calls.includes('request_chat_events'), true);
+    S.chat = null;
+
+    // Переход в другую заявку: прежняя его не видит и не стирает.
+    await go(8, { seq: 3 });
+    eq('LR24', 'в другую заявку', [chatMessages.conversationId, seqAt()[0]], [708, 3]);
+
+    // Место в ленте.
+    await go(7, { tab: 'chat' });
+    eq('LR24', 'без места', place(), null);
+    const spot = { seq: 2, offset: -5 };
+    ui.one('Feed').onanchor(spot);
+    await toTab('info');
+    await toTab('chat');
+    eq('LR24', 'после «Информации»', place(), spot);
+    await toApp('chat');
+    await toApp('requests');
+    eq('LR24', 'после «Чата» Link', place(), spot);
+    await toApp('chat');
+    await go(7, { seq: 3 });
+    eq('LR24', 'переход важнее места', [place(), seqAt()[0]], [null, 3]);
+    await toTab('info');
+    await go(7, { auditId: 11 });
+    eq('LR24', 'событие важнее места', [place(), eventAt()[0]], [null, 'evt:11']);
+    ui.one('Feed').onanchor(spot);
+    await go(8, { tab: 'chat' });
+    eq('LR24', 'у другой заявки', place(), null);
+    await go(7, { tab: 'chat' });
+    ui.one('Feed').onanchor(spot);
+    // Объединили, пока чат был закрыт: номера сообщений другие.
+    await toTab('info');
+    const merged = { events: [chatEvent(10), chatEvent(13, 'repair_merge')] };
+    S.chat = () => merged;
+    await toTab('chat');
+    eq('LR24', 'после объединения', place(), null);
+    // Объединили при открытом чате: номер из перехода к новой ленте не относится.
+    await go(7, { seq: 2 });
+    const { epoch } = requestThread;
+    merged.events = [...merged.events, chatEvent(14, 'repair_merge')];
+    await send({ type: 'request_status_changed', requestId: 7 });
+    await until(() => requestThread.epoch === epoch + 1 && feeds().length === 1);
+    await ui.settle();
+    eq('LR24', 'лента новая, перехода нет', chatMessages.focusReq, null);
+    S.chat = null;
+
+    // Файл из события.
+    S.list = () => ({ items: [att(1), att(2, { viewable: false }), att(3, { missing: true })] });
+    chatToasts.items.length = 0;
+    await go(7, { tab: 'chat' });
+    H.sent = [];
+    const viewers = () => ui.seen('AttachmentViewer').map((p) => p.startId);
+    ui.one('Feed').onfile(1);
+    await ui.settle();
+    eq('LR24', 'просмотр', [viewers(), H.sent], [[1], []]);
+    ui.one('AttachmentViewer').onClose();
+    ui.one('Feed').onfile(2);
+    await ui.settle();
+    eq('LR24', 'скачивание', [viewers(), H.sent], [[], ['link_save_file 2']]);
+    for (const [name, id] of [
+      ['потерян', 3],
+      ['нет в заявке', 4],
+    ]) {
+      ui.one('Feed').onfile(id);
+      await ui.settle();
+      eq('LR24', name, [viewers(), toasts()], [[], ['Файл не найден на диске.']]);
+      chatToasts.items.length = 0;
+    }
+
+    // Ссылка на заявку открывает её «Информацию».
+    ui.one('Feed').onrequest(23);
+    await until(() => requestCard.request?.id === 23);
+    await ui.settle();
+    eq('LR24', 'связанная заявка', [requestsNav.requestId, tabStore.active], [23, 'info']);
+    ok('LR24', doc.activeElement === cardTab('info'), 'связанная заявка: фокус не на вкладке');
+  });
+
+  await guard('LR25', async () => {
+    const shut = { readOnly: true, readOnlyReason: 'request_closed' };
+    chatToasts.items.length = 0;
+    await openCard(7, {}, { tab: 'chat' });
+    ok('LR25', await until(() => ui.seen('Composer').length === 1), 'поля ввода нет');
+    setText(707, 'Набрано');
+    const feed = ui.seen('Feed')[0];
+    S.chat = () => ({
+      conversation: conv(7, shut),
+      events: [chatEvent(10), chatEvent(12, 'complete')],
+    });
+    S.card = (id) => dto(id, { status: 'completed' });
+    await send({ type: 'request_status_changed', requestId: 7, newStatus: 'completed' });
+    await until(() => ui.seen('Composer').length === 0 && bars()[0][0] === 'Выполнена');
+    eq(
+      'LR25',
+      'закрыли при открытом чате',
+      [ui.seen('Composer').length, ui.seen('ReadOnlyBar').map((p) => p.reason), bars()],
+      [0, ['request_closed'], [['Выполнена', 'evt:12']]],
+    );
+    ok('LR25', ui.seen('Feed')[0] === feed, 'лента пересоздана');
+    eq('LR25', 'черновик', toasts(), ['Заявка закрыта. Черновик удалён.']);
+    await openCard(8, { status: 'completed' });
+    S.chat = (id) => ({ conversation: conv(id, shut) });
+    await openCard(9, { status: 'completed' });
+    eq(
+      'LR25',
+      'открыли закрытую',
+      [feeds(), ui.seen('Composer').length, ui.seen('ReadOnlyBar').length],
+      [[9], 0, 1],
+    );
+    chatToasts.items.length = 0;
+  });
+
+  await guard('LR26', async () => {
+    await openCard(7, {}, { tab: 'chat' });
+    eq('LR26', '«Переслать»', ui.one('Feed').canForward, true);
+    const got = [];
+    const off = mod.setConversationOpener((id) => got.push([id, nav.currentTab()]));
+    ui.one('ForwardModal').onopenconv(5);
+    await ui.settle();
+    off();
+    eq('LR26', 'беседа из тоста', [got, selected(), feeds()], [[[5, 'chat']], ['chat'], []]);
+  });
+
   await app.close();
   return bad;
 }
@@ -3257,6 +3518,115 @@ const MUTANTS = [
     also,
     expect: 'LR22',
   })),
+  ...[
+    ['лента без владельца', '&& owned && visible}', '&& visible}'],
+    [
+      'лента остаётся на скрытой вкладке',
+      '  const visible = $derived(requestThreadVisible());',
+      '  const visible = $derived(requestThreadVisible() || threadOpen());\n  const threadOpen = () => requestThread.requestId === request.id;',
+    ],
+    ['лента не отдана', "      releaseThread('request');\n", ''],
+    ['чат остаётся открытым', '      closeRequestThread();\n', ''],
+    ['полоса видна без доступа', "{#if phase !== 'denied'}", '{#if true}'],
+    ['полоса без ленты - кнопка', '{ ...stateBar, targetKey: null }', 'stateBar'],
+    ['причина видна всем', "{#if requestsFeed.role === 'admin'}", '{#if true}'],
+    ['«Повторить» ничего не делает', 'onclick={retryRequestThread}', 'onclick={() => {}}'],
+  ].map(([name, from, to]) => ({
+    name: `чат заявки: ${name}`,
+    file: CHAT_TAB,
+    from,
+    to,
+    expect: 'LR23',
+  })),
+  ...[
+    ['исполненный повторяется', '      if (taken !== null) dropJump(taken);\n', ''],
+    [
+      'события не перечитаны',
+      "if (seq === undefined && !known && phase === 'ready') await reloadEvents();",
+      '',
+    ],
+    ['к событию не ведёт', 'jumpEvent={target.event}', ''],
+    ['к сообщению не ведёт', 'jumpSeq={target.seq}', ''],
+    [
+      'номер действует и в новой ленте',
+      'jump.epoch === requestThread.epoch ? jump : NO_JUMP',
+      'jump',
+    ],
+    ['место не запомнено', 'onanchor={(place) => rememberChatPlace(feed, place)}', ''],
+    ['место прежней нумерации', ':${mergesIn(rawEvents)}`', '`'],
+    ['потерянный файл открывается', '!found || found.missing', '!found'],
+    ['ссылка ведёт на «Чат»', "tab: 'info', focus: true", "tab: 'chat', focus: true"],
+    ['после ссылки фокус потерян', "tab: 'info', focus: true", "tab: 'info'"],
+  ].map(([name, from, to]) => ({
+    name: `переход: ${name}`,
+    file: CHAT_TAB,
+    from,
+    to,
+    expect: 'LR24',
+  })),
+  {
+    name: 'переход: между повторами нет null',
+    file: CHAT_TAB,
+    from: 'if (again) await tick();',
+    to: '',
+    equivalent: true,
+    reason: 'svelte перезапускает эффект Thread и от нового объекта; null требует договор Thread',
+    expect: 'LR24',
+  },
+  {
+    name: 'переход: уходя, прежняя заявка стирает чужой',
+    file: NAV,
+    from: 'if (requestsNav.jump?.n === n) requestsNav.jump = null;',
+    to: 'if (n > 0) requestsNav.jump = null;',
+    expect: 'LR24',
+  },
+  {
+    name: 'переход: место досталось другой заявке',
+    file: CARD_STORE,
+    edits: [
+      [
+        'return chatPlace?.feed === feed ? chatPlace.place : null;',
+        'return chatPlace?.place ?? null;',
+      ],
+      ['  chatPlace = null;\n', ''],
+    ],
+    expect: 'LR24',
+  },
+  {
+    name: 'переход: место важнее события',
+    file: THREAD,
+    from: 'jumpSeq === null && jumpEvent === null ?',
+    to: 'jumpSeq === null ?',
+    expect: 'LR24',
+  },
+  {
+    name: 'закрыта: писать можно',
+    file: THREAD,
+    from: '{#if live.readOnly}',
+    to: '{#if false}',
+    expect: 'LR25',
+  },
+  {
+    name: 'закрыта: лента пересоздаётся',
+    file: CHAT_TAB,
+    from: '{#key `${id}:${requestThread.epoch}`}',
+    to: '{#key request.status}',
+    expect: 'LR25',
+  },
+  {
+    name: 'пересылка: беседа не открывается',
+    file: CHAT_TAB,
+    from: 'onopenconv={openOwnConversation}',
+    to: '',
+    expect: 'LR26',
+  },
+  {
+    name: 'пересылка: «Переслать» нет',
+    file: CHAT_TAB,
+    from: '        externalToasts\n',
+    to: '        externalToasts\n        canForward={false}\n',
+    expect: 'LR26',
+  },
 ];
 
 await gateMain({ tag: TAG, scriptUrl: import.meta.url, mutants: MUTANTS, runCases });
