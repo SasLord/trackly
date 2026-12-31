@@ -18,7 +18,7 @@
 //        linkPrefs.ts ведёт настройки через createPrefsSync, а тот нормализует ответы белым
 //        списком (поведение очереди — check-link-prefs-mirror [M4]);
 //   [S10] SettingsModal без «Сохранить», пишет через linkPrefs.set;
-//   [S11] SettingsModal содержит дословные подписи контракта;
+//   [S11] SettingsModal содержит дословные подписи контракта (группы поводов - check-link-requests LR46);
 //   [S12] тема из шапки App.svelte пишется через linkPrefs.set({ theme });
 //   [S7] App.svelte без заглушки «Здесь скоро будет чат», с ChatView;
 //   [S13] ChatView.svelte ставит хост чата (installLinkChatHost()) на верхнем уровне скрипта,
@@ -227,11 +227,9 @@ export function check(root) {
       'Показывать уведомления',
       'Вид уведомлений',
       'Сколько показывать',
-      'Уведомлять о реакциях',
       'Звук',
       'Прослушать',
       'Прослушать сигнал упоминания',
-      'Значок реакции у беседы виден и без уведомления',
       'Нет связи с сервером — настройки изменить нельзя.',
       'Не удалось сохранить настройку. Проверьте связь с сервером и повторите.',
     ]) {
@@ -385,12 +383,7 @@ function selftest() {
       '<LkButton variant="secondary" onclick={onClose}>Закрыть</LkButton>',
       '<LkButton variant="primary" onclick={onClose}>Сохранить</LkButton>',
     ],
-    [
-      'S11',
-      FILES.settings,
-      'Значок реакции у беседы виден и без уведомления.',
-      'Значок реакции у беседы.',
-    ],
+    ['S11', FILES.settings, 'Прослушать сигнал упоминания', 'Прослушать упоминание'],
     ['S12', FILES.app, 'void linkPrefs.set({ theme: key });', 'void 0;'],
     ['S8', FILES.chatHost, 'setApiTransport((name', 'void ((name'],
     ['S8', FILES.chatHost, 'return linkUserId();', 'return null;'],

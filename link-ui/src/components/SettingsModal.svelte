@@ -18,6 +18,7 @@
   } from '@trackly/link-design/prefs';
   import { previewSound } from '@trackly/chat/soundPlayer';
   import { linkPrefs, type PrefsState } from '../lib/linkPrefs';
+  import NotifyReasons from './NotifyReasons.svelte';
   import ProfilePanel from './ProfilePanel.svelte';
 
   type Section = 'profile' | 'notify' | 'look';
@@ -116,7 +117,7 @@
   {/if}
 {/snippet}
 
-<LkModal {open} title="Настройки" width={560} {onClose}>
+<LkModal {open} title="Настройки" width={560} pinFooter {onClose}>
   <div class="settings">
     <nav class="sections" aria-label="Разделы настроек">
       <button
@@ -209,13 +210,6 @@
           </fieldset>
         {/if}
         <LkSwitch
-          label="Уведомлять о реакциях"
-          hint="Когда кто-то реагирует на ваше сообщение. Значок реакции у беседы виден и без уведомления."
-          checked={prefs.notifReactions}
-          disabled={subLocked}
-          onchange={(v) => set({ notifReactions: v })}
-        />
-        <LkSwitch
           label="Звук"
           hint="Короткий сигнал при новом сообщении; у упоминания и ответа он другой."
           checked={prefs.notifSound}
@@ -247,8 +241,10 @@
             onclick={() => preview('call')}>Прослушать сигнал упоминания</button
           >
         </div>
+        <NotifyReasons {prefs} disabled={subLocked} onset={set} />
         <p class="note">
-          Отключить уведомления отдельной беседы можно в её меню (⋯ → «Отключить уведомления»).
+          Отключить уведомления отдельной беседы можно в её меню (⋯ → «Отключить уведомления»),
+          отдельной заявки — колокольчиком в её карточке.
         </p>
       {:else if section === 'look'}
         <h3>Оформление</h3>
@@ -379,7 +375,14 @@
     color: var(--lk-text-2);
   }
 
+  /* Поводы ниже прокрутки: отказ виден и у нижнего переключателя. */
   .alert {
+    position: sticky;
+    /* Поле прокрутки LkModal: без сдвига над строкой видна полоска содержимого. */
+    top: -4px;
+    z-index: 1;
+    padding: var(--lk-space-1) 0;
+    background: var(--lk-surface);
     display: flex;
     align-items: center;
     gap: var(--lk-space-2);
