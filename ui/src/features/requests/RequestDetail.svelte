@@ -32,6 +32,7 @@
   import { formatDateTimeShort } from '@trackly/kit/utils/date';
   import { apiCall } from '@trackly/transport/client';
   import { requests, repairs } from '@trackly/requests/api';
+  import { isRepairFresh } from '@trackly/requests/cancelPolicy';
   import RepairDeviceStatus from './RepairDeviceStatus.svelte';
   import { openRepairRequest } from './repairLocks';
   import RepairMoveModal from './RepairMoveModal.svelte';
@@ -214,9 +215,7 @@
   });
   // Ничего не перемещалось и в сервис не ездило: доступны «Забрать на склад»,
   // «Отклонить» и отмена автором (D-11).
-  const repairFresh = $derived(
-    curState !== null && !curState.moved && curState.visits.length === 0,
-  );
+  const repairFresh = $derived(isRepairFresh(curState));
   const canRejectRepair = $derived(
     request !== null &&
       (request.status === 'open' || (request.status === 'in_progress' && repairFresh)),

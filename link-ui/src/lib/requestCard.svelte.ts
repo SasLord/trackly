@@ -84,7 +84,7 @@ async function readRequest(id: number): Promise<void> {
     if (mine !== last.request) return;
     requestCard.request = dto;
     requestCard.error = false;
-    if (dto.requestType === 'repair') void readRepair(id);
+    if (dto.requestType === 'repair') await readRepair(id);
   } catch (e) {
     if (mine !== last.request) return;
     // Пока заявку не показали, её ждёт открывший, даже если перечитать попросило событие.
@@ -124,6 +124,23 @@ async function readHistory(id: number): Promise<void> {
   } catch {
     if (mine === last.history && requestCard.history === null) requestCard.historyError = true;
   }
+}
+
+/** Ответ сервера на действие в карточке: показывается сразу, без события и нового чтения. */
+export function takeRequest(request: RequestDto, repair: RepairStateDto | null): void {
+  if (requestCard.id !== request.id) return;
+  last.request += 1;
+  last.repair += 1;
+  requestCard.request = request;
+  requestCard.repair = repair;
+  void readHistory(request.id);
+}
+
+/** Действие не прошло: заявка на экране могла устареть. */
+export async function rereadRequest(): Promise<void> {
+  if (requestCard.id === null) return;
+  void readHistory(requestCard.id);
+  await readRequest(requestCard.id);
 }
 
 /** «Повторить» вместо карточки. */

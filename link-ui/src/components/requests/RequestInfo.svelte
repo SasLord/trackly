@@ -1,14 +1,24 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import Icon from '@trackly/link-design/Icon.svelte';
   import { iconName } from '@trackly/link-design/icons';
+  import LkButton from '@trackly/link-design/LkButton.svelte';
   import LkCallout from '@trackly/link-design/LkCallout.svelte';
+  import LkConfirm from '@trackly/link-design/LkConfirm.svelte';
   import { getChatHost } from '@trackly/chat/host';
   import { fullDateTitle, happenedAt } from '@trackly/chat/policies/dates';
+  import { repairs, requests } from '@trackly/requests/api';
+  import { canCancelRequest } from '@trackly/requests/cancelPolicy';
   import { statusView } from '@trackly/requests/chat/stateBar';
   import { requestsFeed } from '@trackly/requests/feed.svelte';
+  import { getRequestsHost } from '@trackly/requests/host';
   import { isActiveStatus, requestStatusLabel, requestStatusTone } from '@trackly/requests/labels';
   import type { RepairVisitDto, RequestDto } from '@trackly/requests/types';
-  import { requestCard } from '../../lib/requestCard.svelte';
+  import { parseAppError } from '@trackly/transport/errors';
+  import { linkStore } from '../../lib/linkState';
+  import { linkUserId } from '../../lib/linkUser.svelte';
+  import { requestCard, rereadRequest, takeRequest } from '../../lib/requestCard.svelte';
+  import { currentTab } from '../../lib/requestsNav.svelte';
   import LkAttachments from './LkAttachments.svelte';
   import RequestHistory from './RequestHistory.svelte';
 
@@ -28,6 +38,13 @@
     const extra = [inv ? `инв. № ${inv}` : null, repair?.deviceTypeName].filter(Boolean);
     return extra.length > 0 ? `${name} (${extra.join(', ')})` : name;
   });
+  const offline = $derived($linkStore.state.kind === 'offline');
+  const handledInTrackly = $derived(
+    requestsFeed.role !== 'employee' && isActiveStatus(request.status),
+  );
+  const canCancel = $derived(
+    canCancelRequest({ request, repairState: repair, userId: linkUserId() }),
+  );
   const processed = $derived(request.status === 'completed' || request.status === 'rejected');
   /** Новые сверху. */
   const visits = $derived([...(repair?.visits ?? [])].sort((a, b) => b.seq - a.seq));
@@ -40,6 +57,40 @@
   }
   const visitLine = (v: RepairVisitDto): string =>
     `${v.servicePlacePath ?? '—'} · ушло ${visitDate(v.sentAtUtc)} · вернулось ${visitDate(v.returnedAtUtc)}`;
+
+  /** Отказы, после которых у заявки уже другое состояние: сервер проверяет статус раньше версии. */
+  const CHANGED = ['OPTIMISTIC_LOCK_MISMATCH', 'CONFLICT', 'VALIDATION'];
+  /** Заявка, какой её видели, нажимая кнопку: изменённую за это время сервер не отменит. */
+  let asked = $state.raw<RequestDto | null>(null);
+  let box = $state<HTMLElement | null>(null);
+
+  async function cancelRequest(): Promise<void> {
+    if (asked === null) return;
+    const { id, version, requestType } = asked;
+    const me = linkUserId();
+    let failure: string | null = null;
+    try {
+      if (requestType === 'repair') {
+        const result = await repairs.cancelByAuthor({ requestId: id, version });
+        if (linkUserId() === me) takeRequest(result.request, result.state);
+      } else {
+        const result = await requests.cancel(id, version);
+        if (linkUserId() === me) takeRequest(result, null);
+      }
+    } catch (e) {
+      failure = CHANGED.includes(parseAppError(e).code)
+        ? 'Заявка уже изменилась. Проверьте её состояние и повторите.'
+        : 'Не удалось отменить заявку. Повторите попытку.';
+    }
+    if (linkUserId() !== me) return;
+    asked = null;
+    getRequestsHost().toast(failure === null ? 'success' : 'error', failure ?? 'Заявка отменена');
+    if (failure !== null) await rereadRequest();
+    await tick();
+    // Кнопки больше нет: фокус остаётся в карточке.
+    if (box !== null && document.activeElement === document.body)
+      document.getElementById('request-tab-info')?.focus();
+  }
 </script>
 
 {#snippet field(label: string, value: string | null | undefined, wide = false)}
@@ -51,10 +102,23 @@
   {/if}
 {/snippet}
 
-<div class="scroll">
+<div class="scroll" bind:this={box}>
   <div class="content">
-    {#if requestsFeed.role !== 'employee' && isActiveStatus(request.status)}
-      <LkCallout tone="info" align="center">Обработка заявки пока в Trackly</LkCallout>
+    {#if handledInTrackly || canCancel}
+      <div class="acts">
+        {#if handledInTrackly}
+          <LkCallout tone="info" align="center">Обработка заявки пока в Trackly</LkCallout>
+        {/if}
+        {#if canCancel}
+          <div class="cancel">
+            <LkButton
+              disabled={offline}
+              title={offline ? 'Нет связи с сервером' : undefined}
+              onclick={() => (asked = request)}>Отменить заявку</LkButton
+            >
+          </div>
+        {/if}
+      </div>
     {/if}
 
     <dl>
@@ -129,6 +193,19 @@
   </div>
 </div>
 
+{#if asked}
+  <LkConfirm
+    open={currentTab() === 'requests'}
+    title="Отменить заявку?"
+    text="Заявка будет отменена. Чтобы продолжить работу с этим запросом, потребуется создать новую заявку."
+    confirmLabel="Отменить заявку"
+    cancelLabel="Не отменять"
+    danger
+    onconfirm={cancelRequest}
+    oncancel={() => (asked = null)}
+  />
+{/if}
+
 <style lang="scss">
   .scroll {
     flex: 1;
@@ -144,6 +221,15 @@
     gap: var(--lk-space-5);
     /* 760px вместе с полями. */
     max-width: 728px;
+  }
+
+  .acts {
+    display: grid;
+    gap: var(--lk-space-2);
+  }
+
+  .cancel {
+    display: flex;
   }
 
   dl {
