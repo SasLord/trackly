@@ -4,12 +4,12 @@ milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
 last_updated: "2026-12-31T00:00:00.000Z"
-last_activity: 2026-12-31 -- выполнен план 57-14 (14 из 36)
+last_activity: 2026-12-31 -- выполнен план 57-15 (15 из 36)
 progress:
   total_phases: 15
   completed_phases: 8
   total_plans: 165
-  completed_plans: 143
+  completed_plans: 144
   percent: 53
 ---
 
@@ -25,10 +25,15 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 57 (вкладка «Заявки» в Link) — EXECUTING
-Plan: 14 of 36
+Plan: 15 of 36
 Status: Executing
-Last activity: 2026-12-31 -- выполнен план 57-14 (сторы чата заявки и непрочитанного в @trackly/requests); фаза 56 закрыта 2026-12-30
+Last activity: 2026-12-31 -- выполнен план 57-15 (правила и отправка формы, подписи заявок в @trackly/requests); фаза 56 закрыта 2026-12-30
 Progress: [█████░░░░░] 53% (веха v1.6: 8 из 15 фаз)
+
+### 57-15 decisions (2026-12-31)
+
+- Готовы 15 планов из 36 (01-15). Подписи - `labels.ts`, правила и тексты формы - `form/requestForm.ts`, отправка - `createSubmitter` в `form/submitRequest.ts`; окно Trackly работает на них.
+- Trackly при ошибке показывает прежнее сообщение (`rawMessage`), Link - тексты UI-SPEC (`text`). Номера открытой заявки в списке устройств нет, он приходит в ответе. Ремонт сам не повторяется. LRQ-01 и LRQ-02 остаются Pending.
 
 ### 57-14 decisions (2026-12-31)
 
