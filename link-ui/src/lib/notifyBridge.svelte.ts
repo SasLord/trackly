@@ -2,7 +2,8 @@
 //
 // Мост уведомителя чата и нативного слоя Link (Phase 51, ALR-01/02/04/06, D-12/D-13/D-18/D-23..D-27):
 // решения принимает уведомитель пакета chat, здесь — только показ: внутренний тост, окно
-// уведомления, системное уведомление, звук, число для трея и оформление значка.
+// уведомления, системное уведомление, звук, число для трея и оформление значка. Карточки заявок
+// (Фаза 57, D-14..D-17, D-22) приходят в ту же стопку; их источник запускается здесь же.
 // Таймеров нет: скрытая страница троттлит их, решения идут по событиям. Тексты не логируются,
 // ошибки команд тихие (следующий кадр или ресинк повторит).
 import { untrack } from 'svelte';
@@ -22,6 +23,9 @@ import {
 } from '@trackly/chat/stores/notifier.svelte';
 import { systemText, type NotifyItem } from '@trackly/chat/policies/notifyCards';
 import { notifyPrefsFrom } from '@trackly/chat/policies/notifyPrefs';
+import { requestChat } from '@trackly/requests/chat/requestChatApi';
+import type { RequestTab } from '@trackly/requests/chat/tabStore.svelte';
+import { startRequestNotify } from '@trackly/requests/notify/source.svelte';
 import { DEFAULT_PREFS, type LinkPrefs } from '@trackly/link-design/prefs';
 import { linkPrefs } from './linkPrefs';
 import { linkUserName } from './linkUser.svelte';
@@ -52,17 +56,44 @@ function clearToast(): void {
   setToast({ visible: [], moreCount: 0, moreLabel: '', mode: toastView.mode });
 }
 
-/** Беседа, к которой относится карточка (для сводки по одной беседе — её цель). */
-function targetConv(item: NotifyItem): number | null {
-  if (item.kind === 'summary') return item.summary?.targetConvId ?? null;
-  return item.convId;
+/** Заявка и место в ней: сообщение или событие. */
+interface RequestPlace {
+  request: number;
+  tab: RequestTab;
+  seq?: number;
+  auditId?: number;
 }
 
-/** Куда ведёт щелчок: беседа, чат без беседы (null) или «Настройки → Профиль». */
-type ClickTarget = number | null | 'profile';
+/** Куда ведёт щелчок: беседа, чат без беседы (null), «Настройки → Профиль», заявка или их список. */
+type ClickTarget = number | null | 'profile' | 'requests' | RequestPlace;
 
-function clickTarget(item: NotifyItem): ClickTarget {
-  return item.kind === 'avatar' ? 'profile' : targetConv(item);
+/** Одна на тост, окно уведомления и системное уведомление. */
+function clickTarget({ kind, convId, request, summary }: NotifyItem): ClickTarget {
+  if (kind === 'avatar') return 'profile';
+  if (request) {
+    const { id, tab, seq, auditId } = request;
+    return { request: id, tab, seq, auditId };
+  }
+  if (kind !== 'summary') return convId;
+  if (summary?.targetRequest) return { request: summary.targetRequest.id, tab: 'chat' };
+  // Есть и беседы - открывается Link, а не одни заявки.
+  if (summary?.requests && summary.messages === 0) return 'requests';
+  return summary?.targetConvId ?? null;
+}
+
+/** Переходы к заявкам и то, что из них сейчас на экране. */
+export interface RequestTargets {
+  openRequest(id: number, place: Omit<RequestPlace, 'request'>): void;
+  openList(): void;
+  /** Открытая карточка; null - на экране не вкладка «Заявки». */
+  opened(): { requestId: number; tab: RequestTab } | null;
+}
+
+let openItem: ((item: NotifyItem) => void) | null = null;
+
+/** Щелчок по внутреннему тосту (его рисует App). */
+export function openNotify(item: NotifyItem): void {
+  openItem?.(item);
 }
 
 /** Версии фото авторов показанных карточек: у окна уведомления своего доступа к ним нет. */
@@ -80,6 +111,7 @@ function photoVersions(items: readonly NotifyItem[]): Record<string, string> {
 export function startNotifyBridge(
   openConversation: (convId: number | null) => void,
   openProfile: () => void,
+  requests: RequestTargets,
 ): () => void {
   let stopped = false;
   let prefs: LinkPrefs = DEFAULT_PREFS;
@@ -169,12 +201,23 @@ export function startNotifyBridge(
     void setLook(prefs.direction, prefs.icon).catch(() => {});
   }
 
+  /** Карточки открытой заявки: сообщения видны на «Чате», события и новая заявка - на любой вкладке. */
+  function dropSeenRequest(): void {
+    const open = requests.opened();
+    if (!open) return;
+    for (const { key, kind, request } of getNotifyStack()) {
+      if (request?.id !== open.requestId || kind === 'reaction') continue;
+      if (request.seq === undefined || open.tab === 'chat') dismissNotify(key);
+    }
+  }
+
   function onFocusState(next: boolean): void {
     if (stopped || next === focused) return;
     focused = next;
     if (focused && chatConversations.openId !== null) {
       removeNotifyForConversation(chatConversations.openId);
     }
+    if (focused) dropSeenRequest();
     routeView();
   }
 
@@ -218,7 +261,7 @@ export function startNotifyBridge(
       },
     },
   });
-  offs.push(stopNotifier);
+  offs.push(startRequestNotify({ open: requests.opened }), stopNotifier);
 
   async function markRead(convId: number): Promise<void> {
     const conv = chatConversations.list.find((c) => c.id === convId);
@@ -234,10 +277,33 @@ export function startNotifyBridge(
     }
   }
 
+  /** Прочитано до показанного: беседы заявки в списке нет, поэтому её номера несёт карточка. */
+  async function markRequestRead(request: NonNullable<NotifyItem['request']>): Promise<void> {
+    const { id, conversationId, seq, auditId } = request;
+    try {
+      if (conversationId !== undefined && seq !== undefined)
+        await getChatHost().call('im_mark_read', { conversationId, upToSeq: seq });
+      if (auditId !== undefined) await requestChat.eventsRead(id, auditId);
+    } catch {
+      // непрочитанное остаётся в счётчике
+    }
+  }
+
   function openTarget(target: ClickTarget): void {
     if (target === 'profile') openProfile();
-    else openConversation(target);
+    else if (target === 'requests') requests.openList();
+    else if (target === null || typeof target === 'number') openConversation(target);
+    else {
+      const { request, ...place } = target;
+      requests.openRequest(request, place);
+    }
   }
+
+  function open(item: NotifyItem): void {
+    openTarget(clickTarget(item));
+    dismissNotify(item.key);
+  }
+  openItem = open;
 
   function onAction(p: unknown): void {
     if (!p || typeof p !== 'object') return;
@@ -248,12 +314,11 @@ export function startNotifyBridge(
     if (kind === 'more') return;
     if (!item) return;
     if (kind === 'open') {
-      openTarget(clickTarget(item));
-      dismissNotify(key);
+      open(item);
     } else if (kind === 'read') {
-      const id = targetConv(item);
       dismissNotify(key);
-      if (id !== null) void markRead(id);
+      if (item.request) void markRequestRead(item.request);
+      else void markRead(item.convId);
     } else if (kind === 'close') {
       dismissNotify(key);
     }
@@ -297,6 +362,7 @@ export function startNotifyBridge(
     if (stopped) return;
     stopped = true;
     for (const off of offs) off();
+    if (openItem === open) openItem = null;
     setNativeFallback(null);
     clearToast();
     hidePopup();

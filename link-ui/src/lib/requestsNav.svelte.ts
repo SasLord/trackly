@@ -65,11 +65,16 @@ export function dropJump(n: number): void {
   if (requestsNav.jump?.n === n) requestsNav.jump = null;
 }
 
+/** Карточка заявки на экране и её вкладка; null - на экране не она. */
+export function openedRequest(): { requestId: number; tab: RequestTab } | null {
+  const { requestId } = requestsNav;
+  if (requestId === null || currentTab() !== 'requests') return null;
+  return { requestId, tab: tabStore.active };
+}
+
 /** Чат заявки на экране: ему нужна живая лента, а прочтение идёт только в нём. */
 export function requestThreadVisible(): boolean {
-  return (
-    currentTab() === 'requests' && requestsNav.requestId !== null && tabStore.active === 'chat'
-  );
+  return openedRequest()?.tab === 'chat';
 }
 
 /** Вход всегда начинается с «Чата» и без открытой заявки. */

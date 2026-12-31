@@ -258,6 +258,7 @@ async function runCases(overrides) {
   const stopBridge = startNotifyBridge(
     (id) => opened.push(id),
     () => opened.push('profile'),
+    { openRequest() {}, openList() {}, opened: () => null },
   );
   stopNotice = startAvatarNotice(nf.raiseAvatarNotice);
   stopStore = avatars.startAvatars();
@@ -608,8 +609,8 @@ const MUTANTS = [
   {
     name: 'щелчок открывает беседу 0',
     file: BRIDGE,
-    from: "item.kind === 'avatar' ? 'profile' : targetConv(item)",
-    to: 'targetConv(item)',
+    from: "  if (kind === 'avatar') return 'profile';\n",
+    to: '',
     expect: 'N7',
   },
   {

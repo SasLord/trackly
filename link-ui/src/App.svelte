@@ -26,7 +26,7 @@
   import { setAvatarSource } from '@trackly/link-design/avatarSource';
   import { avatarOf, startAvatars } from '@trackly/chat/stores/avatars.svelte';
   import { unreadRequestCount } from '@trackly/requests/chat/unreadStore.svelte';
-  import { toastView } from './lib/notifyBridge.svelte';
+  import { openNotify, toastView } from './lib/notifyBridge.svelte';
   import ModBanner from './components/moderation/ModBanner.svelte';
   import ModerationScreen from './components/moderation/ModerationScreen.svelte';
   import { modeStore } from '@trackly/chatmod/modeStore.svelte';
@@ -37,7 +37,6 @@
     onWindowHidden,
     onWindowShown,
     openModeration,
-    openOwnConversation,
     startModeration,
   } from './lib/moderation.svelte';
   import {
@@ -343,17 +342,7 @@
       </main>
     </div>
     <!-- Тосты и уведомления — вне скрываемых вкладок: видны и на «Модерации» (D-25). -->
-    <NotifyToastHost
-      view={toastView}
-      onOpen={(it) => {
-        const id = it.kind === 'summary' ? (it.summary?.targetConvId ?? null) : it.convId;
-        if (it.kind === 'avatar') void openProfile();
-        else if (id !== null) openOwnConversation(id);
-        else showTab('chat');
-        dismissNotify(it.key);
-      }}
-      onClose={(it) => dismissNotify(it.key)}
-    />
+    <NotifyToastHost view={toastView} onOpen={openNotify} onClose={(it) => dismissNotify(it.key)} />
     <ChatToastHost />
   {:else if st.kind === 'needs_setup'}
     <div class="screen"><SetupScreen {showQuit} /></div>

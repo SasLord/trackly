@@ -7,7 +7,13 @@
   import { startNotifyBridge } from '../lib/notifyBridge.svelte';
   import { installLinkChatHost } from '../lib/chatHost';
   import { openOwnConversation, setConversationOpener } from '../lib/moderation.svelte';
-  import { currentTab, requestThreadVisible, showTab } from '../lib/requestsNav.svelte';
+  import {
+    currentTab,
+    openedRequest,
+    openRequest,
+    requestThreadVisible,
+    showTab,
+  } from '../lib/requestsNav.svelte';
 
   /** Щелчок по уведомлению о своём фото: «Настройки → Профиль». */
   let { onprofile }: { onprofile: () => void } = $props();
@@ -24,10 +30,15 @@
 
   onMount(() => {
     // Уведомления: тосты, окно, системные уведомления, звук и трей (ALR-01).
-    // Нажатие на уведомление уводит с «Модерации» и с «Заявок» в чат (D-25).
+    // Нажатие на уведомление уводит с «Модерации» в беседу (D-25) или в заявку (Фаза 57, D-22).
     stopBridge = startNotifyBridge(
       (id) => (id === null ? showTab('chat') : openOwnConversation(id)),
       () => onprofile(),
+      {
+        openRequest: (id, place) => openRequest(id, { ...place, focus: true }),
+        openList: () => showTab('requests'),
+        opened: openedRequest,
+      },
     );
     // «Модерация»: своя беседа открывается здесь (D-25).
     stopOpener = setConversationOpener((id) => shell?.openById(id));
