@@ -4736,7 +4736,7 @@ const MUTANTS = [
   {
     name: 'фокус остаётся на прежней вкладке',
     file: APP,
-    from: `tablist?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus();`,
+    from: `focusFromKeyboard(tablist?.querySelector<HTMLButtonElement>('[aria-selected="true"]'));`,
     to: '',
     expect: 'LR1',
   },
@@ -5299,7 +5299,7 @@ const MUTANTS = [
     ['стрелка влево не по кругу', '(at - 1 + TABS.length) % TABS.length', 'Math.max(0, at - 1)'],
     [
       'фокус не идёт за клавишей',
-      '    setTab(TABS[next]);\n    void tick().then(focusTab);',
+      '    setTab(TABS[next]);\n    void tick().then(() => focusFromKeyboard(selectedTab()));',
       '    setTab(TABS[next]);',
     ],
     [
@@ -5867,7 +5867,7 @@ const MUTANTS = [
       "if (currentTab() === 'requests') openRequest",
       'if (true) openRequest',
     ],
-    ['форма досталась другому', '    return () => (creating = false);\n', ''],
+    ['форма досталась другому', '      creating = false;\n      shelved = false;\n', ''],
   ].map(([name, from, to]) => ({
     name: `подана: ${name}`,
     file: REQUESTS,
@@ -5878,8 +5878,8 @@ const MUTANTS = [
   {
     name: 'подана: окно поверх «Чата»',
     file: CREATE,
-    from: "const visible = $derived(currentTab() === 'requests');",
-    to: 'const visible = true;',
+    from: "const visible = $derived(currentTab() === 'requests' && !shelved);",
+    to: 'const visible = $derived(!shelved);',
     expect: 'LR32',
   },
   {
