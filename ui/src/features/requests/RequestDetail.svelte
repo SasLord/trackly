@@ -54,6 +54,11 @@
   import type { CurrentUser } from '$lib/stores/auth.svelte';
   import type { RequestHistoryEntryDto } from '@trackly/requests/types';
   import { entryText, mergedIntoId } from '@trackly/requests/historyLabels';
+  import {
+    requestStatusLabel,
+    requestStatusVariant,
+    requestTypeLabel,
+  } from '@trackly/requests/labels';
   import Tabs from '@trackly/kit/components/Tabs.svelte';
   import RequestThread from './chat/RequestThread.svelte';
   import ChatMuteToggle from './chat/ChatMuteToggle.svelte';
@@ -312,47 +317,9 @@
       });
   });
 
-  type BadgeVariant = 'success' | 'accent' | 'warning' | 'default';
-
-  const statusVariant = $derived<BadgeVariant>(
-    !request
-      ? 'default'
-      : request.status === 'open'
-        ? 'accent'
-        : request.status === 'in_progress' || request.status === 'in_repair'
-          ? 'warning'
-          : request.status === 'completed'
-            ? 'success'
-            : 'default',
-  );
-
-  const statusLabel = $derived(
-    !request
-      ? ''
-      : request.status === 'open'
-        ? 'Создана'
-        : request.status === 'in_progress'
-          ? 'В работе'
-          : request.status === 'in_repair'
-            ? 'В ремонте'
-            : request.status === 'completed'
-              ? 'Выполнена'
-              : request.status === 'cancelled'
-                ? 'Отменена'
-                : 'Отклонена',
-  );
-
-  const typeLabel = $derived(
-    !request
-      ? ''
-      : request.requestType === 'ad_register'
-        ? 'Регистрация AD'
-        : request.requestType === 'cartridge_replace'
-          ? 'Замена картриджа'
-          : request.requestType === 'repair'
-            ? 'Ремонт'
-            : 'Свободная форма',
-  );
+  const statusVariant = $derived(request ? requestStatusVariant(request.status) : 'default');
+  const statusLabel = $derived(request ? requestStatusLabel(request.status) : '');
+  const typeLabel = $derived(request ? requestTypeLabel(request.requestType) : '');
 
   // D-01: DetailPanel's header title is a plain string — the two-badge +
   // meta-row header lives as bespoke content inside children (see template).

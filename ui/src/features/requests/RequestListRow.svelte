@@ -12,6 +12,12 @@
   import TableRow from '@trackly/kit/components/TableRow.svelte';
   import UnreadBadge from '@trackly/kit/components/UnreadBadge.svelte';
   import { unreadFor } from '@trackly/requests/chat/unreadStore.svelte';
+  import {
+    requestStatusLabel,
+    requestStatusVariant,
+    requestSubject,
+    requestTypeLabel,
+  } from '@trackly/requests/labels';
   import type { RequestDto } from '../../bindings-phase6';
 
   interface Props {
@@ -22,42 +28,9 @@
 
   const { request, selected, onclick }: Props = $props();
 
-  type BadgeVariant = 'success' | 'accent' | 'warning' | 'default' | 'destructive';
-
-  // Badge variant по статусу заявки (UI-SPEC §Badge-цвета статусов заявки)
-  const statusVariant = $derived<BadgeVariant>(
-    request.status === 'open'
-      ? 'accent'
-      : request.status === 'in_progress' || request.status === 'in_repair'
-        ? 'warning'
-        : request.status === 'completed'
-          ? 'success'
-          : 'default',
-  );
-
-  const statusLabel = $derived(
-    request.status === 'open'
-      ? 'Создана'
-      : request.status === 'in_progress'
-        ? 'В работе'
-        : request.status === 'in_repair'
-          ? 'В ремонте'
-          : request.status === 'completed'
-            ? 'Выполнена'
-            : request.status === 'cancelled'
-              ? 'Отменена'
-              : 'Отклонена',
-  );
-
-  const typeLabel = $derived(
-    request.requestType === 'ad_register'
-      ? 'Регистрация AD'
-      : request.requestType === 'cartridge_replace'
-        ? 'Замена картриджа'
-        : request.requestType === 'repair'
-          ? 'Ремонт'
-          : 'Свободная форма',
-  );
+  const statusVariant = $derived(requestStatusVariant(request.status));
+  const statusLabel = $derived(requestStatusLabel(request.status));
+  const typeLabel = $derived(requestTypeLabel(request.requestType));
 
   // D-REG-03: restore variant of ad_register — distinct chip from first-time register.
   const isAdRestore = $derived(
@@ -69,7 +42,7 @@
     request.requestType === 'ad_register'
       ? (request.description ?? request.requesterName ?? '')
       : request.requestType === 'cartridge_replace'
-        ? (request.printerName ?? 'Принтер не указан')
+        ? requestSubject(request)
         : (request.description ?? ''),
   );
 

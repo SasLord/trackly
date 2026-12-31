@@ -2,6 +2,7 @@
 // аргументом, сторов здесь нет. Тон и иконка - из eventView, своей таблицы не заводить.
 import { happenedAt, sinceWhen } from '@trackly/chat/policies/dates';
 import type { StateBarModel } from '@trackly/chat/policies/threadModels';
+import { requestStatusLabel } from '../labels';
 import type { RepairStateDto, RepairVisitDto, RequestChatEventDto, RequestDto } from '../types';
 import { eventCode, eventView } from './eventPresentation';
 import { eventKey } from './threadEvent';
@@ -22,14 +23,14 @@ export interface StateBarInput {
   nowSec: number;
 }
 
-/** Слово статуса (те же, что в списке заявок) и код действия, чей вид берёт полоса. */
-const STATUSES: Record<string, { word: string; code: string } | undefined> = {
-  open: { word: 'Создана', code: 'create' },
-  in_progress: { word: 'В работе', code: 'accept' },
-  in_repair: { word: 'В ремонте', code: 'repair_send' },
-  completed: { word: 'Выполнена', code: 'complete' },
-  rejected: { word: 'Отклонена', code: 'reject' },
-  cancelled: { word: 'Отменена', code: 'cancel' },
+/** Код действия, чей вид берёт полоса. */
+const STATUS_CODES: Record<string, string | undefined> = {
+  open: 'create',
+  in_progress: 'accept',
+  in_repair: 'repair_send',
+  completed: 'complete',
+  rejected: 'reject',
+  cancelled: 'cancel',
 };
 
 const lastNode = (path: string): string => path.split(' / ').pop() ?? path;
@@ -45,7 +46,7 @@ function devicePlace({ request, repair }: StateBarInput): string | null {
 
 export function buildStateBar(input: StateBarInput): StateBarModel {
   const { request, events, nowSec } = input;
-  const known = STATUSES[request.status];
+  const known = STATUS_CODES[request.status];
   if (known === undefined) {
     const { tone, icon } = eventView('');
     const status = 'Состояние заявки изменено';
@@ -67,7 +68,7 @@ export function buildStateBar(input: StateBarInput): StateBarModel {
   const event = [...events].reverse().find((e) => eventView(e.action).status === request.status);
   const code = event ? eventCode(event.action) : null;
   const merged = code === 'repair_merged_into';
-  const { tone, icon } = eventView(merged ? 'repair_merged_into' : known.code);
+  const { tone, icon } = eventView(merged ? 'repair_merged_into' : known);
 
   const path = lasting ? devicePlace(input) : null;
   const label = (name: string) =>
@@ -91,18 +92,19 @@ export function buildStateBar(input: StateBarInput): StateBarModel {
   const date = event ? (lasting ? sinceWhen : happenedAt)(event.atUtc, nowSec) : null;
   const details = [extra, ...(lasting ? [date, actor] : [actor, date])].filter((s) => s !== null);
 
-  const resolved = eventView(known.code).result;
+  const word = requestStatusLabel(request.status);
+  const resolved = eventView(known).result;
   return {
     tone,
     icon,
-    status: known.word,
+    status: word,
     place,
     details,
     date,
     comment: resolved
       ? request.resolutionNotes?.trim().replace(/\s*[\r\n]\s*/g, ' ') || null
       : null,
-    title: [known.word, path === null ? null : label(path), ...details]
+    title: [word, path === null ? null : label(path), ...details]
       .filter((s) => s !== null)
       .join(' · '),
     targetKey: event ? eventKey(event) : null,

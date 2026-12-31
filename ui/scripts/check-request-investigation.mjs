@@ -11,7 +11,7 @@
 //        выбраны снова «Беседы»;
 //   [R2] поздний ответ прежнего запроса отброшен; догрузка дописывает без повторов;
 //   [R3] migrated: false - заголовок и текст как во вкладке «Чат» заявки, поиска и таблицы нет;
-//   [R4] строка: слова типов как в RequestListRow, «и ещё N», метка «Заявка удалена», пустые
+//   [R4] строка: слова типов как в labels.ts пакета заявок, «и ещё N», метка «Заявка удалена», пустые
 //        состояния, ошибка с «Повторить»;
 //   [R5] карточка: слова заявки, одно открытие - один вызов, «Назад» возвращает фокус на заявку;
 //   [R6] лента: шапка, метки, события между сообщениями, полоса с местом, «К списку заявок»;
@@ -404,13 +404,9 @@ async function runCases(overrides) {
 
   // R4
   {
-    const src = fs.readFileSync(abs('features/requests/RequestListRow.svelte'), 'utf8');
-    const block = /const typeLabel = \$derived\(([\s\S]*?)\);/.exec(src)?.[1] ?? '';
-    const words = [...block.matchAll(/=== '(\w+)'\s*\?\s*'([^']+)'/g)]
-      .map((m) => [m[1], m[2]])
-      .filter(([type]) => type !== 'ad_register');
-    words.push(['free_form', /:\s*'([^']+)',?\s*$/.exec(block)?.[1]]);
-    eq('R4', 'типов в RequestListRow', words.length, 3);
+    const { REQUEST_TYPE_LABELS } = await import(pkgUrl('requests', 'labels.ts'));
+    const words = Object.entries(REQUEST_TYPE_LABELS).filter(([type]) => type !== 'ad_register');
+    eq('R4', 'типов в REQUEST_TYPE_LABELS', words.length, 3);
     const v = await start({
       chatmod_requests_list: [
         page([

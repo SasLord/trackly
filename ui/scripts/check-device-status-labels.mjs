@@ -191,14 +191,10 @@ const EXEMPT = [
     path: 'src/features/requests/',
     reason: '«В работе» — статус ЗАЯВКИ (in_progress), у заявок свой жизненный цикл',
   },
-  // Пакет заявок освобождён двумя файлами, а не целиком (план 57-13).
+  // Пакет заявок освобождён одним файлом, а не целиком (планы 57-13, 57-15).
   {
     path: '../packages/requests/src/labels.ts',
     reason: 'подписи статусов ЗАЯВКИ («В работе», «В ремонте»), не устройства',
-  },
-  {
-    path: '../packages/requests/src/chat/stateBar.ts',
-    reason: 'полоса состояния чата называет статус ЗАЯВКИ, не устройства',
   },
   {
     path: 'src/features/dashboard/DashboardPage.svelte',
@@ -1240,12 +1236,9 @@ function runSelfTest() {
       ...SELF_OPTS,
       exempt: [...SELF_EXEMPT, ...EXEMPT.filter((e) => e.path.startsWith(REQUESTS_PKG))],
     };
-    const pkgFiles = [
-      [`${REQUESTS_PKG}labels.ts`, REQUEST_LABELS],
-      [`${REQUESTS_PKG}chat/stateBar.ts`, REQUEST_LABELS],
-    ];
+    const pkgFiles = [[`${REQUESTS_PKG}labels.ts`, REQUEST_LABELS]];
     fixtures.push({
-      name: 'подписи статуса заявки в labels.ts и stateBar.ts пакета (позитив)',
+      name: 'подписи статуса заявки в labels.ts пакета (позитив)',
       files: fixtureFiles({ extra: pkgFiles }),
       opts: pkgOpts,
       codes: [],

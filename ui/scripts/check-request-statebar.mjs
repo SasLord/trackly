@@ -516,16 +516,16 @@ const MUTANTS = [
   },
   {
     name: 'не то слово статуса',
-    file: BAR,
-    from: "word: 'В ремонте'",
-    to: "word: 'В сервисе'",
+    file: '../../packages/requests/src/labels.ts',
+    from: "return 'В ремонте';",
+    to: "return 'В сервисе';",
     expect: 'B1',
   },
   {
     name: 'вид полосы берётся у последнего события',
     file: BAR,
-    from: "eventView(merged ? 'repair_merged_into' : known.code)",
-    to: 'eventView(event?.action ?? known.code)',
+    from: "eventView(merged ? 'repair_merged_into' : known)",
+    to: 'eventView(event?.action ?? known)',
     expect: 'B4',
   },
   {

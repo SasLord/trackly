@@ -20,6 +20,7 @@
   import StatWidget from '../dashboard/StatWidget.svelte';
   import { requests } from '@trackly/requests/api';
   import { setTab, tabStore } from '@trackly/requests/chat/tabStore.svelte';
+  import { requestTypeLabel } from '@trackly/requests/labels';
   import { parseRequestTarget } from '@trackly/requests/requestTarget';
   import {
     handleAccessEvent,
@@ -211,7 +212,7 @@
     if (event.type === 'new_request' && (role === 'admin' || role === 'manager')) {
       pushToast(
         'info',
-        `Новая заявка: ${event.requestType === 'cartridge_replace' ? 'Замена картриджа' : event.requestType === 'repair' ? 'Ремонт' : 'Свободная форма'} от ${event.requesterName}`,
+        `Новая заявка: ${requestTypeLabel(event.requestType)} от ${event.requesterName}`,
       );
       void refresh();
       void loadCounts();

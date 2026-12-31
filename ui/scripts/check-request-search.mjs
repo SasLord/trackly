@@ -19,7 +19,7 @@
 //   [Q9] пустая страница с hasMore: «ещё» не предлагается, сказано о частичном просмотре; непустая
 //        страница с hasMore догрузку не останавливает;
 //   [Q10] смена пользователя и уход из раздела стирают находки и отменяют ответ в пути;
-//   [Q11] порядок секций, слова типов как в RequestListRow, автор, подсветка, разметка в тексте
+//   [Q11] порядок секций, слова типов как в labels.ts пакета заявок, автор, подсветка, разметка в тексте
 //        остаётся текстом;
 //   [Q12] секция «Сообщения» в тупике ведёт себя как Q9: «ещё» не повторяет тот же запрос;
 //   [L1] в link-ui слова requestSearch нет.
@@ -33,7 +33,7 @@ import { pathToFileURL } from 'node:url';
 import { installComponents } from './_component-harness.mjs';
 import { installFakeClock } from './_fake-clock.mjs';
 import { REPO, walk } from './_roots.mjs';
-import { gateMain, PKGS, pkgUrl, SRC, srcUrl, UI } from './_rune-harness.mjs';
+import { gateMain, PKGS, pkgUrl, srcUrl, UI } from './_rune-harness.mjs';
 
 const CHAT = '../../packages/chat/src/';
 const PANEL = CHAT + 'components/SidebarPanel.svelte';
@@ -43,7 +43,6 @@ const MESSAGES = CHAT + 'stores/messageSearch.svelte.ts';
 const HOST = 'features/chat/chatHost.ts';
 const PROBE = path.join(UI, 'scripts/fixtures/request-search/SearchProbe.svelte');
 const comp = (name) => path.join(PKGS, 'chat/src/components', name);
-const abs = (rel) => path.join(SRC, rel);
 
 const STUBS = {
   '@trackly/transport/ws': `export const onWsEvent = () => () => {};
@@ -406,13 +405,9 @@ async function runCases(overrides) {
 
   // Q11
   {
-    const row = fs.readFileSync(abs('features/requests/RequestListRow.svelte'), 'utf8');
-    const block = /const typeLabel = \$derived\(([\s\S]*?)\);/.exec(row)?.[1] ?? '';
-    const words = [...block.matchAll(/=== '(\w+)'\s*\?\s*'([^']+)'/g)]
-      .map((m) => [m[1], m[2]])
-      .filter(([type]) => type !== 'ad_register');
-    words.push(['free_form', /:\s*'([^']+)',?\s*$/.exec(block)?.[1]]);
-    eq('Q11', 'типов в RequestListRow', words.length, 3);
+    const { REQUEST_TYPE_LABELS } = await import(pkgUrl('requests', 'labels.ts'));
+    const words = Object.entries(REQUEST_TYPE_LABELS).filter(([type]) => type !== 'ad_register');
+    eq('Q11', 'типов в REQUEST_TYPE_LABELS', words.length, 3);
     const list = [
       ...words.map(([requestType], i) => hit(9 - i, { requestType, requestId: 60 + i })),
       hit(2, { requestType: 'new_kind', requestId: 70, authorName: null }),
