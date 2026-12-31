@@ -133,8 +133,8 @@ function selftest() {
     ),
     'toast-unguarded': mut(
       'form',
-      "if (!prefill) pushToast('success', 'Заявка отправлена');",
-      "pushToast('success', 'Заявка отправлена');",
+      "if (!prefill) pushToast('success', FORM_TEXTS.done.sent);",
+      "pushToast('success', FORM_TEXTS.done.sent);",
     ),
     'no-joined': mut('form', '{ ...res.request, joined: res.joined }', 'res.request'),
     'page-passes-prefill': mut(

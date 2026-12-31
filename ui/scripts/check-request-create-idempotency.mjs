@@ -1,18 +1,20 @@
 #!/usr/bin/env node
 // [check-request-create-idempotency] Гейт идемпотентной отправки формы заявки (фаза 43, план 09; D-11/D-12, DLV-03).
 //
-// Структурный: поведение «одно нажатие после сбоя -> один результат» он не доказывает —
-// svelte-check и build его не видят; живая проверка в плане 12.
+// Структурный: поведение отправки исполняет check-request-form-rules.
 //
-// Правила (RequestFormModal.svelte):
+// Правила (packages/requests/src/form/submitRequest.ts):
 //  [I1] newClientId и sendWithRetry импортируются из '@trackly/transport/sendWithRetry';
-//  [I2] выдатчик `createRequestIdIssuer(` объявлен в тексте ДО `async function handleSubmit`;
+//  [I2] выдатчик `createRequestIdIssuer(newClientId)` объявлен внутри createSubmitter ДО
+//       `async function send` - один на форму, а не на отправку;
 //  [I3] вызов `requests.create(` находится внутри `sendWithRetry(`, его объект содержит
 //       `clientRequestId`;
-//  [I4] в теле handleSubmit нет `newClientId(` (генерация в обработчике дала бы каждому
-//       нажатию новый id и свела идемпотентность на нет);
-//  [I5] handleSubmit берёт id как `.idFor(requestSignature(...))` и передаёт его в requests.create
-//       как `clientRequestId` (id держится, пока тело заявки не менялось; WR-02, уточнение D-12).
+//  [I4] в теле send нет `newClientId(` (генерация при отправке дала бы каждому нажатию новый id
+//       и свела идемпотентность на нет);
+//  [I5] send берёт id как `.idFor(requestSignature(...))` и передаёт его в requests.create
+//       как `clientRequestId` (id держится, пока тело заявки не менялось; WR-02, уточнение D-12);
+//  [I6] RequestFormModal.svelte создаёт createSubmitter() один раз, вне функций, и сам не зовёт
+//       requests.create, repairs.create, sendWithRetry и newClientId.
 //
 // Исполняющие кейсы (НАСТОЯЩИЙ requestIdPolicy.ts через стенд _rune-harness.mjs):
 //  [Q1] без правок тела id тот же (генератор вызван один раз);
@@ -27,38 +29,38 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { stripComments } from './_strip.mjs';
 import { gateMain, installHarness, SRC, srcUrl } from './_rune-harness.mjs';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FORM_REL = 'features/requests/RequestFormModal.svelte';
 const POLICY_REL = '../../packages/requests/src/requestIdPolicy.ts';
-const FORM = path.resolve(__dirname, '../src', FORM_REL);
+const SUBMIT_REL = '../../packages/requests/src/form/submitRequest.ts';
 const TAG = '[check-request-create-idempotency]';
 
 /** @returns {string[]} нарушения структурных правил */
-export function check(form) {
+export function check(submit, form) {
   const bad = [];
-  const f = stripComments(form);
+  const f = stripComments(submit);
 
   // [I1]
   const imp = /import \{([^}]*)\} from '@trackly\/transport\/sendWithRetry';/.exec(f);
   if (!imp || !/\bnewClientId\b/.test(imp[1]) || !/\bsendWithRetry\b/.test(imp[1]))
     bad.push("[I1] нет импорта newClientId и sendWithRetry из '@trackly/transport/sendWithRetry'");
 
-  const hs = f.indexOf('async function handleSubmit');
-  if (hs < 0) return [...bad, '[I2] нет async function handleSubmit'];
+  const factory = f.indexOf('export function createSubmitter(');
+  const hs = f.indexOf('async function send(');
+  if (factory < 0 || hs < factory)
+    return [...bad, '[I2] нет async function send в createSubmitter'];
 
   // [I2]
-  const decl = /\bcreateRequestIdIssuer\(/.exec(f);
-  if (!decl || decl.index > hs)
+  const decl = /\bcreateRequestIdIssuer\(newClientId\)/.exec(f);
+  if (!decl || decl.index < factory || decl.index > hs)
     bad.push(
-      '[I2] объявление выдатчика createRequestIdIssuer( отсутствует или стоит после handleSubmit',
+      '[I2] выдатчик createRequestIdIssuer(newClientId) не объявлен в createSubmitter до send',
     );
 
-  // тело handleSubmit: до закрывающего `</script>` (функция последняя в скрипте)
-  const end = f.indexOf('</script>', hs);
+  // тело send: до закрывающей скобки с отступом функции
+  const end = f.indexOf('\n  }\n', hs);
   const body = f.slice(hs, end < 0 ? undefined : end);
 
   // [I3]
@@ -73,13 +75,24 @@ export function check(form) {
   }
 
   // [I4]
-  if (/\bnewClientId\(/.test(body)) bad.push('[I4] newClientId( вызывается внутри handleSubmit');
+  if (/\bnewClientId\(/.test(body)) bad.push('[I4] newClientId( вызывается внутри send');
 
   // [I5]
   if (!/\.idFor\(\s*requestSignature\(/.test(body))
-    bad.push('[I5] handleSubmit не берёт id через .idFor(requestSignature(...))');
+    bad.push('[I5] send не берёт id через .idFor(requestSignature(...))');
   else if (obj && !/clientRequestId\s*:\s*attemptId|\bclientRequestId\b\s*[,}\n]/.test(obj))
     bad.push('[I5] в requests.create уходит не id выдатчика');
+
+  // [I6]
+  const m = stripComments(form);
+  if (
+    (m.match(/\bcreateSubmitter\(/g) ?? []).length !== 1 ||
+    !/^ {2}const \w+ = createSubmitter\(\);$/m.test(m)
+  )
+    bad.push('[I6] форма создаёт createSubmitter() не один раз или внутри функции');
+  for (const name of ['requests.create', 'repairs.create', 'sendWithRetry', 'newClientId'])
+    if (new RegExp(`\\b${name.replace('.', '\\s*\\.\\s*')}\\s*\\(`).test(m))
+      bad.push(`[I6] форма зовёт ${name}( в обход createSubmitter`);
 
   return bad;
 }
@@ -91,13 +104,17 @@ async function runCases(overrides) {
     if (!cond) bad.push(`[${code}] ${msg}`);
   };
 
-  // Структурные правила по тексту формы (с мутациями формы, если заданы).
-  let form = fs.readFileSync(FORM, 'utf8');
-  for (const [from, to] of overrides[path.join(SRC, FORM_REL)] ?? []) {
-    if (form.split(from).length - 1 !== 1) throw new Error(`якорь формы не уникален: ${from}`);
-    form = form.replace(from, to);
-  }
-  bad.push(...check(form));
+  // Структурные правила по тексту (с мутациями, если заданы).
+  const text = (rel) => {
+    const file = path.join(SRC, rel);
+    let src = fs.readFileSync(file, 'utf8');
+    for (const [from, to] of overrides[file] ?? []) {
+      if (src.split(from).length - 1 !== 1) throw new Error(`якорь не уникален: ${from}`);
+      src = src.replace(from, to);
+    }
+    return src;
+  };
+  bad.push(...check(text(SUBMIT_REL), text(FORM_REL)));
 
   const mod = await import(srcUrl(POLICY_REL));
   const guard = (code, f) => {
@@ -199,48 +216,70 @@ const MUTANTS = [
     expect: 'Q4',
   },
   {
-    name: 'handleSubmit без idFor(',
-    file: FORM_REL,
-    from: 'const attemptId = idIssuer.idFor(',
+    name: 'send без idFor(',
+    file: SUBMIT_REL,
+    from: 'const attemptId = ids.idFor(',
     to: 'const attemptId = String(',
     expect: 'I5',
   },
   {
-    name: 'id генерируется внутри handleSubmit',
-    file: FORM_REL,
-    from: '    submitting = true;\n    try {\n      if (requestType',
-    to: '    submitting = true;\n    const regen = newClientId();\n    try {\n      if (requestType',
+    name: 'id генерируется внутри send',
+    file: SUBMIT_REL,
+    from: '    try {\n      if (requestType',
+    to: '    const regen = newClientId();\n    try {\n      if (requestType',
     expect: 'I4',
   },
   {
     name: 'requests.create без clientRequestId',
-    file: FORM_REL,
+    file: SUBMIT_REL,
     from: '          clientRequestId: attemptId,\n        }),',
     to: '        }),',
     expect: 'I3',
   },
   {
     name: 'без sendWithRetry',
-    file: FORM_REL,
+    file: SUBMIT_REL,
     from: 'await sendWithRetry(() =>',
     to: 'await Promise.resolve().then(() =>',
     expect: 'I3',
   },
   {
-    name: 'выдатчик объявлен после handleSubmit',
-    file: FORM_REL,
+    name: 'выдатчик создаётся на каждую отправку',
+    file: SUBMIT_REL,
     edits: [
-      ['  const idIssuer = createRequestIdIssuer(newClientId);\n', ''],
-      ['</script>', '  const idIssuer2 = createRequestIdIssuer(newClientId);\n</script>'],
+      ['  const ids = createRequestIdIssuer(newClientId);\n', ''],
+      [
+        '    try {\n      if (requestType',
+        '    const ids = createRequestIdIssuer(newClientId);\n    try {\n      if (requestType',
+      ],
     ],
     expect: 'I2',
   },
   {
     name: 'импорт newClientId убран',
-    file: FORM_REL,
-    from: 'import { newClientId, sendWithRetry } from',
-    to: 'import { sendWithRetry } from',
+    file: SUBMIT_REL,
+    from: 'import { isNetworkFailure, newClientId, sendWithRetry } from',
+    to: 'import { isNetworkFailure, sendWithRetry } from',
     expect: 'I1',
+  },
+  {
+    name: 'форма создаёт отправку при каждом нажатии',
+    file: FORM_REL,
+    edits: [
+      ['  const submitter = createSubmitter();\n', ''],
+      [
+        '    submitting = true;\n',
+        '    submitting = true;\n    const submitter = createSubmitter();\n',
+      ],
+    ],
+    expect: 'I6',
+  },
+  {
+    name: 'форма зовёт repairs.create сама',
+    file: FORM_REL,
+    from: 'await submitter.submit(sent)',
+    to: 'await repairs.create(sent)',
+    expect: 'I6',
   },
 ];
 

@@ -15,10 +15,21 @@
   import Badge from '@trackly/kit/components/Badge.svelte';
   import { tick } from 'svelte';
   import { pushToast } from '@trackly/kit/stores/toast.svelte';
-  import { parseAppError } from '@trackly/transport/errors';
-  import { newClientId, sendWithRetry } from '@trackly/transport/sendWithRetry';
   import { requests, repairs } from '@trackly/requests/api';
-  import { createRequestIdIssuer, requestSignature } from '@trackly/requests/requestIdPolicy';
+  import {
+    FORM_TEXTS,
+    joinsOpenRepair,
+    OTHER_DEVICE_KEY,
+    repairOptions,
+    selectedRepairDevice,
+    submitLabel,
+    validateRequestForm,
+    type RepairPickOption,
+    type RequestFormState,
+    type RequestFormType,
+  } from '@trackly/requests/form/requestForm';
+  import { createSubmitter } from '@trackly/requests/form/submitRequest';
+  import { requestTypeLabel } from '@trackly/requests/labels';
   import type { RequestCategoryDto, RequestPrinterOptionDto } from '../../bindings-phase6';
   import type { RepairDeviceOptionDto } from '../../bindings';
 
@@ -35,10 +46,8 @@
 
   const { open, onClose, onSuccess, prefill }: Props = $props();
 
-  type RequestType = 'cartridge_replace' | 'repair' | 'free_form';
-
   // Form state
-  let requestType = $state<RequestType>('cartridge_replace');
+  let requestType = $state<RequestFormType>('cartridge_replace');
   let printerDeviceId = $state<number | null>(null);
   let description = $state('');
   let categoryId = $state<number | null>(null);
@@ -49,8 +58,6 @@
   let descError = $state('');
 
   // Раздел «Ремонт» (REP-01, D-20): устройство из repairs.deviceOptions().
-  // OTHER_DEVICE_KEY — вариант «Другое» (заявка без устройства, D-24).
-  const OTHER_DEVICE_KEY = 'other';
   let repairDevices = $state<RepairDeviceOptionDto[]>([]);
   let repairDevicesLoading = $state(false);
   // null — ничего не выбрано; OTHER_DEVICE_KEY — «Другое»; иначе id устройства строкой.
@@ -59,47 +66,21 @@
   let repairDeviceError = $state('');
   let repairDescError = $state('');
 
-  interface RepairPickOption {
-    id: string;
-    label: string;
-    sub?: string;
-    meta?: string;
-    section?: string;
-  }
-
-  const repairOptions = $derived.by<RepairPickOption[]>(() => {
-    const q = repairQuery.trim().toLowerCase();
-    const matched = repairDevices.filter(
-      (d) =>
-        !q ||
-        d.name.toLowerCase().includes(q) ||
-        (d.inventoryNo ?? '').toLowerCase().includes(q) ||
-        d.typeName.toLowerCase().includes(q),
-    );
-    const sorted = [...matched].sort(
-      (a, b) => a.typeName.localeCompare(b.typeName, 'ru') || a.name.localeCompare(b.name, 'ru'),
-    );
-    return [
-      ...sorted.map((d) => ({
-        id: String(d.id),
-        label: d.name,
-        sub: d.inventoryNo ?? undefined,
-        meta: d.inRepair ? 'уже в ремонте' : undefined,
-        section: d.typeName,
-      })),
-      { id: OTHER_DEVICE_KEY, label: 'Другое' },
-    ];
+  const formState = $derived<RequestFormState>({
+    requestType,
+    printerDeviceId,
+    repairChoice,
+    categoryId,
+    description,
   });
-  const selectedRepairDevice = $derived(
-    repairChoice !== null && repairChoice !== OTHER_DEVICE_KEY
-      ? (repairDevices.find((d) => String(d.id) === repairChoice) ?? null)
-      : null,
-  );
+  const repairPickOptions = $derived(repairOptions(repairDevices, repairQuery));
   const selectedRepairLabel = $derived(
-    repairChoice === OTHER_DEVICE_KEY ? 'Другое' : (selectedRepairDevice?.name ?? ''),
+    repairChoice === OTHER_DEVICE_KEY
+      ? FORM_TEXTS.device.other
+      : (selectedRepairDevice(repairChoice, repairDevices)?.name ?? ''),
   );
   // D-20: выбранное устройство уже в ремонте → отправка присоединяет к общей заявке.
-  const joining = $derived(selectedRepairDevice?.inRepair === true);
+  const joining = $derived(joinsOpenRepair(formState, repairDevices));
   function noExpandRepair(): RepairPickOption[] {
     return [];
   }
@@ -123,7 +104,7 @@
   // возвращает string | number, null нельзя закодировать напрямую).
   const NONE_CATEGORY_ID = 'none';
   const categoryOptions = $derived([
-    { id: NONE_CATEGORY_ID, label: 'Без категории' },
+    { id: NONE_CATEGORY_ID, label: FORM_TEXTS.category.none },
     ...categories.map((c) => ({ id: String(c.id), label: c.name })),
   ]);
   const selectedCategoryKey = $derived(categoryId !== null ? String(categoryId) : NONE_CATEGORY_ID);
@@ -143,17 +124,15 @@
   // Поколение загрузки списка устройств ремонта: ответ прошлого открытия формы
   // не должен перезаписать свежий список (R2-3). Не $state: в разметке не участвует.
   let repairLoadGen = 0;
-  // D-11/D-12 (уточнение WR-02): id держится, пока тело заявки не менялось (повтор после
-  // потери ответа не создаёт дубль); правка формы после сбоя выпускает новый id. Передаётся
-  // ссылка на newClientId, а не вызов; в handleSubmit id не генерируется.
-  const idIssuer = createRequestIdIssuer(newClientId);
+  // Один на форму: держит id повтора, пока тело заявки не менялось (D-11/D-12, WR-02).
+  const submitter = createSubmitter();
 
   $effect(() => {
     const isOpen = open;
     if (isOpen && !_wasOpen) {
       openInstanceCounter += 1;
       // Reset form state on open.
-      idIssuer.reset();
+      submitter.reset();
       requestType = 'cartridge_replace';
       printerDeviceId = null;
       description = '';
@@ -255,36 +234,13 @@
   }
 
   function validate(): boolean {
-    let valid = true;
-    printerError = '';
-    descError = '';
-    repairDeviceError = '';
-    repairDescError = '';
-
-    if (requestType === 'repair') {
-      if (repairChoice === null) {
-        repairDeviceError = 'Выберите устройство.';
-        valid = false;
-      }
-      if (!description.trim()) {
-        repairDescError = 'Опишите неисправность.';
-        valid = false;
-      }
-      return valid;
-    }
-
-    if (requestType === 'cartridge_replace') {
-      if (printerDeviceId === null) {
-        printerError = 'Выберите принтер';
-        valid = false;
-      }
-    } else {
-      if (!description.trim()) {
-        descError = 'Опишите вашу заявку';
-        valid = false;
-      }
-    }
-    return valid;
+    const errors = validateRequestForm(formState);
+    const repair = requestType === 'repair';
+    printerError = errors.printer ?? '';
+    repairDeviceError = errors.device ?? '';
+    repairDescError = repair ? (errors.description ?? '') : '';
+    descError = repair ? '' : (errors.description ?? '');
+    return Object.keys(errors).length === 0;
   }
 
   // D-WS-01 / Pitfall 4: ask for Notification permission only off the back of
@@ -302,7 +258,7 @@
     }
   }
 
-  function selectType(t: RequestType) {
+  function selectType(t: RequestFormType) {
     requestType = t;
     printerError = '';
     descError = '';
@@ -318,58 +274,34 @@
     if (!validate()) return;
 
     submitting = true;
+    const sent = formState;
     try {
-      if (requestType === 'repair') {
-        const res = await repairs.create({
-          deviceId: selectedRepairDevice ? selectedRepairDevice.id : null,
-          description: description.trim(),
-        });
-        // D-13: в режиме prefill единственный тост показывает страница (со ссылкой).
+      const res = await submitter.submit(sent);
+      if (!res.ok) {
+        // D-41: принтер вне области сотрудника (устаревший список, гонка) —
+        // понятное пояснение у поля; список обновляем. Общий тост 403 даёт client.ts.
+        if (res.reason === 'printer_forbidden') {
+          printerError = res.text;
+          printerDeviceId = null;
+          void loadPrinters();
+          return;
+        }
+        pushToast('error', res.rawMessage ?? res.text);
+        return;
+      }
+      // D-13: в режиме prefill единственный тост показывает страница (со ссылкой).
+      if (sent.requestType === 'repair') {
         if (!prefill) {
-          pushToast(
-            'success',
-            res.joined ? 'Вы присоединились к заявке на ремонт' : 'Заявка отправлена',
-          );
+          pushToast('success', res.joined ? FORM_TEXTS.done.joined : FORM_TEXTS.done.sent);
         }
         maybeRequestNotifyPermission();
         onSuccess({ ...res.request, joined: res.joined });
-        onClose();
-        return;
+      } else {
+        if (!prefill) pushToast('success', FORM_TEXTS.done.sent);
+        maybeRequestNotifyPermission();
+        onSuccess(res.request);
       }
-      const attemptId = idIssuer.idFor(
-        requestSignature(requestType, printerDeviceId, categoryId, description),
-      );
-      const created = await sendWithRetry(() =>
-        requests.create({
-          requestType,
-          printerDeviceId: requestType === 'cartridge_replace' ? printerDeviceId : null,
-          cartridgeModelId: null,
-          categoryId: requestType === 'free_form' ? categoryId : null,
-          description: description.trim() || null,
-          clientRequestId: attemptId,
-        }),
-      );
-      if (!prefill) pushToast('success', 'Заявка отправлена');
-      maybeRequestNotifyPermission();
-      onSuccess(created);
       onClose();
-    } catch (e: unknown) {
-      // D-41: принтер вне области сотрудника (устаревший список, гонка) —
-      // понятное пояснение у поля; список обновляем. Общий тост 403 даёт client.ts.
-      if (
-        requestType === 'cartridge_replace' &&
-        ['FORBIDDEN', 'Forbidden'].includes(parseAppError(e).code)
-      ) {
-        printerError = 'Этот принтер недоступен: он не связан с вашей группой. Выберите другой.';
-        printerDeviceId = null;
-        void loadPrinters();
-        return;
-      }
-      const msg =
-        e && typeof e === 'object' && 'message' in e
-          ? String((e as { message: unknown }).message)
-          : 'Не удалось создать заявку. Повторите попытку.';
-      pushToast('error', msg);
     } finally {
       submitting = false;
     }
@@ -396,7 +328,7 @@
             onclick={() => selectType('cartridge_replace')}
             aria-pressed={requestType === 'cartridge_replace'}
           >
-            Замена картриджа
+            {requestTypeLabel('cartridge_replace')}
           </button>
           <button
             type="button"
@@ -405,7 +337,7 @@
             onclick={() => selectType('repair')}
             aria-pressed={requestType === 'repair'}
           >
-            Ремонт
+            {requestTypeLabel('repair')}
           </button>
           <button
             type="button"
@@ -414,7 +346,7 @@
             onclick={() => selectType('free_form')}
             aria-pressed={requestType === 'free_form'}
           >
-            Свободная форма
+            {requestTypeLabel('free_form')}
           </button>
         </div>
       </div>
@@ -422,7 +354,7 @@
       {#if requestType === 'cartridge_replace'}
         <!-- Принтер (обязательно) -->
         <div class="field">
-          <label class="label" for="req-printer">Принтер</label>
+          <label class="label" for="req-printer">{FORM_TEXTS.printer.label}</label>
           <GroupedPrinterSelect
             options={availablePrinters}
             value={printerDeviceId !== null ? String(printerDeviceId) : ''}
@@ -437,22 +369,19 @@
             <span class="field-error">{printerError}</span>
           {/if}
           {#if printersLoading && availablePrinters.length === 0}
-            <span class="field-hint">Загрузка принтеров…</span>
+            <span class="field-hint">{FORM_TEXTS.printer.loading}</span>
           {/if}
           {#if printersLoaded && availablePrinters.length === 0}
-            <span class="field-hint"
-              >Нет доступных принтеров: принтер должен быть связан с вашей группой. Обратитесь к
-              Специалисту.</span
-            >
+            <span class="field-hint">{FORM_TEXTS.printer.empty}</span>
           {/if}
         </div>
 
         <!-- Комментарий (опционально) -->
         <div class="field">
-          <label class="label" for="req-comment">Комментарий</label>
+          <label class="label" for="req-comment">{FORM_TEXTS.comment.label}</label>
           <Textarea
             value={description}
-            placeholder="Опишите проблему (необязательно)"
+            placeholder={FORM_TEXTS.comment.placeholder}
             id="req-comment"
             oninput={(v) => (description = v)}
           />
@@ -461,16 +390,16 @@
         <!-- Устройство (обязательно; «Другое» — допустимый выбор) -->
         <div class="field">
           <label class="label dropdown-label">
-            <span class="label-text">Устройство</span>
+            <span class="label-text">{FORM_TEXTS.device.label}</span>
             <Dropdown
               variant="select"
               flat={true}
               value={selectedRepairLabel}
-              placeholder="Выберите устройство"
-              searchPlaceholder="Название или инв. номер"
+              placeholder={FORM_TEXTS.device.placeholder}
+              searchPlaceholder={FORM_TEXTS.device.search}
               invalid={!!repairDeviceError}
               loading={repairDevicesLoading}
-              groups={repairOptions}
+              groups={repairPickOptions}
               getGroupId={(o) => o.id}
               getGroupName={(o) => o.label}
               getGroupSub={(o) => o.sub}
@@ -496,19 +425,18 @@
           {/if}
           {#if joining}
             <span class="field-hint join-hint">
-              <Badge variant="warning" size="sm">уже в ремонте</Badge>
-              По этому устройству уже есть заявка на ремонт. Ваше описание добавится в неё, и вы будете
-              видеть её у себя.
+              <Badge variant="warning" size="sm">{FORM_TEXTS.device.inRepair}</Badge>
+              {FORM_TEXTS.device.joinHint}
             </span>
           {/if}
         </div>
 
         <!-- Описание неисправности (обязательно) -->
         <div class="field">
-          <label class="label" for="req-repair-desc">Описание неисправности</label>
+          <label class="label" for="req-repair-desc">{FORM_TEXTS.fault.label}</label>
           <Textarea
             value={description}
-            placeholder="Что случилось с устройством"
+            placeholder={FORM_TEXTS.fault.placeholder}
             id="req-repair-desc"
             rows={4}
             invalid={!!repairDescError}
@@ -525,13 +453,13 @@
         <!-- Категория (опционально) -->
         <div class="field">
           <label class="label dropdown-label">
-            <span class="label-text">Категория</span>
+            <span class="label-text">{FORM_TEXTS.category.label}</span>
             <Dropdown
               variant="select"
               flat={true}
               value={selectedCategoryLabel}
-              placeholder="Без категории"
-              searchPlaceholder="Поиск категории"
+              placeholder={FORM_TEXTS.category.none}
+              searchPlaceholder={FORM_TEXTS.category.search}
               loading={false}
               groups={categoryOptions}
               getGroupId={(o) => o.id}
@@ -550,16 +478,16 @@
             />
           </label>
           {#if categoriesLoading && categories.length === 0}
-            <span class="field-hint">Загрузка категорий…</span>
+            <span class="field-hint">{FORM_TEXTS.category.loading}</span>
           {/if}
         </div>
 
         <!-- Описание (обязательно) -->
         <div class="field">
-          <label class="label" for="req-desc">Описание</label>
+          <label class="label" for="req-desc">{FORM_TEXTS.description.label}</label>
           <Textarea
             value={description}
-            placeholder="Опишите вашу заявку"
+            placeholder={FORM_TEXTS.description.placeholder}
             id="req-desc"
             invalid={!!descError}
             oninput={(v) => {
@@ -578,11 +506,7 @@
   {#snippet footer()}
     <Button variant="secondary" onclick={onClose}>Отмена</Button>
     <Button variant="primary" loading={submitting} onclick={handleSubmit}>
-      {requestType === 'repair'
-        ? joining
-          ? 'Присоединиться к заявке'
-          : 'Создать заявку'
-        : 'Отправить заявку'}
+      {submitLabel(formState, repairDevices)}
     </Button>
   {/snippet}
 </Modal>

@@ -19,7 +19,7 @@
 //      handleSelectedLoadError; он берёт решение selectedErrorAction по коду отказа ДО
 //      сырого pushToast('error', ...), снимает выбор и показывает info-тост; каждый
 //      requests.get(...) страницы имеет такой обработчик.
-//  [F] RequestFormModal (D-41): пояснение «Нет доступных принтеров» стоит внутри
+//  [F] RequestFormModal (D-41): пояснение FORM_TEXTS.printer.empty («Нет доступных принтеров…») стоит внутри
 //      {#if printersLoaded && availablePrinters.length === 0}, без printersLoading в
 //      условии; printersLoaded = true только сразу после await requests.printerOptions()
 //      (не в finally); клиентского отбора availablePrinters (.filter/.slice) нет:
@@ -43,10 +43,11 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIR = path.resolve(__dirname, '../src/features/requests');
 const LABELS = path.resolve(__dirname, '../../packages/requests/src/historyLabels.ts');
 const ACCESS = path.resolve(__dirname, '../../packages/requests/src/requestsAccess.ts');
+const TEXTS = path.resolve(__dirname, '../../packages/requests/src/form/requestForm.ts');
 const TAG = '[check-request-flow]';
 
 /** @returns {string[]} нарушения */
-export function check({ detail, labels, form, page, send, assign, access }) {
+export function check({ detail, labels, form, texts, page, send, assign, access }) {
   const bad = [];
   const d = stripComments(detail);
   const lb = stripComments(labels);
@@ -134,8 +135,12 @@ export function check({ detail, labels, form, page, send, assign, access }) {
     bad.push(`[E] RequestsPage: requests.get — ${gets}, с handleSelectedLoadError — ${handled}`);
 
   // [F]
-  const em = /\{#if ([^}]*)\}\s*<span[^>]*>[^<]*Нет доступных принтеров/.exec(f);
-  if (!em) bad.push('[F] пояснение «Нет доступных принтеров» не внутри {#if …}');
+  if (
+    !/\bempty:\s*'Нет доступных принтеров: [^']*связан с вашей группой/.test(stripComments(texts))
+  )
+    bad.push('[F] в FORM_TEXTS.printer.empty нет пояснения «Нет доступных принтеров…»');
+  const em = /\{#if ([^}]*)\}\s*<span[^>]*>\{FORM_TEXTS\.printer\.empty\}/.exec(f);
+  if (!em) bad.push('[F] пояснение FORM_TEXTS.printer.empty не внутри {#if …}');
   else {
     if (!/printersLoaded/.test(em[1]) || !/availablePrinters\.length === 0/.test(em[1]))
       bad.push('[F] условие пояснения не printersLoaded && availablePrinters.length === 0');
@@ -191,6 +196,7 @@ function load() {
     detail: rd('RequestDetail.svelte'),
     labels: fs.readFileSync(LABELS, 'utf8'),
     form: rd('RequestFormModal.svelte'),
+    texts: fs.readFileSync(TEXTS, 'utf8'),
     page: rd('RequestsPage.svelte'),
     send: rd('RepairSendModal.svelte'),
     access: fs.readFileSync(ACCESS, 'utf8'),
@@ -245,7 +251,8 @@ function selftest() {
       '.catch((e: unknown) => handleSelectedLoadError(e, mode, current()))',
       '.catch(() => {})',
     ),
-    'no-empty-text': mut('form', 'Нет доступных принтеров', 'Пусто'),
+    'no-empty-text': mut('texts', 'Нет доступных принтеров', 'Пусто'),
+    'empty-not-shown': mut('form', '{FORM_TEXTS.printer.empty}', 'Пусто'),
     'empty-uses-loading': mut(
       'form',
       '{#if printersLoaded && availablePrinters.length === 0}',
