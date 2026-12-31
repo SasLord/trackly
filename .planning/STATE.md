@@ -4,12 +4,12 @@ milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
 last_updated: "2026-12-31T00:00:00.000Z"
-last_activity: 2026-12-31 -- выполнен план 57-22 (22 из 36)
+last_activity: 2026-12-31 -- выполнен план 57-23 (23 из 36)
 progress:
   total_phases: 15
   completed_phases: 8
   total_plans: 165
-  completed_plans: 151
+  completed_plans: 152
   percent: 53
 ---
 
@@ -25,10 +25,15 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 57 (вкладка «Заявки» в Link) — EXECUTING
-Plan: 22 of 36
+Plan: 23 of 36
 Status: Executing
-Last activity: 2026-12-31 -- выполнен план 57-22 (чат заявки в Link); фаза 56 закрыта 2026-12-30
+Last activity: 2026-12-31 -- выполнен план 57-23 (подача заявки из Link); фаза 56 закрыта 2026-12-30
 Progress: [█████░░░░░] 53% (веха v1.6: 8 из 15 фаз)
+
+### 57-23 decisions (2026-12-31)
+
+- Готовы 23 плана из 36 (01-23). Окно «Новая заявка» - `link-ui/src/components/requests/RequestCreateModal.svelte`; живёт, пока открыто, и прячется вместе с вкладкой. Подвал длинных окон держит `LkModal.pinFooter`.
+- Окно закрыли во время отправки - о поданной заявке говорит тост, она не открывается. Ответ пришёл, когда человек на «Чате», - экран не переключается. LRQ-01 и LRQ-02 остаются Pending до планов 24 и 33-36.
 
 ### 57-22 decisions (2026-12-31)
 
