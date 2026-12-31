@@ -8,6 +8,7 @@ import type {
   RequestChatEventsDto,
   RequestChatOpenDto,
   RequestChatPeopleDto,
+  RequestChatSearchResponseDto,
   RequestChatUnreadDto,
   RequestChatUnreadItemDto,
 } from '../types';
@@ -65,6 +66,33 @@ const isUnread = (v: unknown): v is UnreadAnswer =>
   v.mutedRequestIds.every(isNum) &&
   (v.maxAuditId === undefined || isNum(v.maxAuditId));
 
+const isStr = (v: unknown): v is string => typeof v === 'string';
+
+const isFound = (v: unknown): v is RequestChatSearchResponseDto =>
+  isObj(v) &&
+  typeof v.hasMore === 'boolean' &&
+  listOf(
+    v.items,
+    (i) =>
+      isNum(i.messageId) &&
+      isNum(i.requestId) &&
+      isStr(i.requestType) &&
+      isNum(i.seq) &&
+      (i.authorName === null || isStr(i.authorName)) &&
+      isNum(i.createdAtUtc) &&
+      isStr(i.snippet) &&
+      isNum(i.matchStart) &&
+      isNum(i.matchLen),
+  );
+
+export interface RequestChatSearchParams {
+  query: string;
+  /** `messageId` последнего показанного: вернуть более старые. */
+  beforeId?: number;
+  /** От 1 до 20. */
+  limit?: number;
+}
+
 async function checked<T>(
   name: string,
   args: Record<string, unknown>,
@@ -106,6 +134,9 @@ export const requestChat = {
       group: p.involved ? 0 : 1,
     }));
   },
+  /** Поиск по сообщениям доступных заявок; до переноса переписки ответ пустой. */
+  search: (params: RequestChatSearchParams): Promise<RequestChatSearchResponseDto> =>
+    checked('request_chat_search', { ...params }, isFound),
   /** До переноса переписки отвечает 404: в состоянии not_migrated не звать. */
   mute: (requestId: number, muted: boolean) =>
     apiCall<null>('request_chat_mute', { requestId, muted }),
