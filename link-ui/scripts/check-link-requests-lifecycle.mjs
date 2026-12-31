@@ -758,6 +758,11 @@ async function runCases(overrides) {
 
   const app = await ui.open(abs(APP));
 
+  const focusWindow = async (on) => {
+    doc.hasFocus = () => on;
+    await fire(globalThis.window, on ? 'focus' : 'blur');
+  };
+
   /** `fill` наполняет сервер до входа. */
   const guard = async (name, fill, f, { waitFeed = true } = {}) => {
     if (only !== undefined && only !== name) return;
@@ -773,6 +778,7 @@ async function runCases(overrides) {
       memory.clear();
       chatToasts.items.length = 0;
       setTab('info');
+      await focusWindow(true);
       fill();
       H.calls = [];
       await setState(connected(1));
@@ -971,11 +977,11 @@ async function runCases(overrides) {
   const every = (value) => Object.fromEntries(Object.keys(traces(0)).map((k) => [k, value]));
   /** Заявка `id` видна во всех частях вкладки сразу. */
   const showEverywhere = async (id) => {
-    nav.showTab('chat');
-    await notifyAbout(id);
-    nav.showTab('requests');
-    await search('заявка');
     await openCard(id, 'chat');
+    // Открытая заявка свою карточку снимает (IN-B2): рядом они живут, только пока Link без фокуса.
+    await focusWindow(false);
+    await notifyAbout(id);
+    await search('заявка');
     ok(await until(() => Object.values(traces(id)).every(Boolean)), 'стенд: заявка видна не везде');
     eq('стенд: заявка везде', traces(id), every(true));
   };
