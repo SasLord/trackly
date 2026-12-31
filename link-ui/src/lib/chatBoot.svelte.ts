@@ -62,7 +62,7 @@ export function resetRequests(): void {
   if (running) startRequests();
 }
 
-/** Число бесед с непрочитанным (D-23), не сумма сообщений. */
+/** Счётчик вкладки «Чат»: число бесед, не сумма сообщений (D-23). В трей мост прибавляет заявки. */
 export function chatUnreadConvs(): number {
   return unreadTotal();
 }

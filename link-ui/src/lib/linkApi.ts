@@ -82,7 +82,7 @@ export const notifyReady = () => call<unknown>('link_notify_ready');
 export const announceReady = () => call<void>('link_announce_ready');
 export const announceClose = () => call<void>('link_announce_close');
 
-/** Трей (ALR-02, LNK-12): число бесед с непрочитанным и оформление значка. */
+/** Трей (ALR-02, LNK-12): число бесед и заявок с непрочитанным и оформление значка. */
 export const setUnread = (count: number) => call<void>('link_set_unread', { count });
 /** Запасной нативный звук (ALR-10): при любой ошибке invoke — false. */
 export const playSoundNative = async (kind: 'normal' | 'call', set: string): Promise<boolean> => {

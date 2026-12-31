@@ -23,9 +23,9 @@ import {
 } from '@trackly/chat/stores/notifier.svelte';
 import { systemText, type NotifyItem } from '@trackly/chat/policies/notifyCards';
 import { notifyPrefsFrom } from '@trackly/chat/policies/notifyPrefs';
-import { requestChat } from '@trackly/requests/chat/requestChatApi';
 import type { RequestTab } from '@trackly/requests/chat/tabStore.svelte';
-import { startRequestNotify } from '@trackly/requests/notify/source.svelte';
+import { unreadRequestCount, unreadStore } from '@trackly/requests/chat/unreadStore.svelte';
+import { markCardRead, startRequestNotify } from '@trackly/requests/notify/source.svelte';
 import { DEFAULT_PREFS, type LinkPrefs } from '@trackly/link-design/prefs';
 import { linkPrefs } from './linkPrefs';
 import { linkUserName } from './linkUser.svelte';
@@ -115,7 +115,7 @@ export function startNotifyBridge(
 ): () => void {
   let stopped = false;
   let prefs: LinkPrefs = DEFAULT_PREFS;
-  let focused = typeof document !== 'undefined' && document.hasFocus();
+  let focused = $state(typeof document !== 'undefined' && document.hasFocus());
   // Фокус от Rust (WindowEvent::Focused + видимость) — главный источник: в WebView2 после показа
   // из трея DOM-фокус приходит, только когда фокус дошёл до контроллера webview. DOM-события —
   // запасной путь, пока Rust ничего не прислал (U-WR-06).
@@ -124,6 +124,9 @@ export function startNotifyBridge(
   /** Что показывает окно уведомления; null - спрятано. */
   let popupView = $state.raw<NotifierView | null>(null);
   let sentPhotos = '';
+  /** Беседы с непрочитанным; null - список ещё не пришёл. */
+  let unreadConvs = $state<number | null>(null);
+  let sentUnread = -1;
   let lookKey = '';
   const offs: Array<() => void> = [];
   const systemKeys = new Map<string, ClickTarget>();
@@ -165,6 +168,21 @@ export function startNotifyBridge(
         untrack(() => {
           if (now !== sentPhotos) showPopup(v);
         });
+      });
+    }),
+  );
+
+  // Трей: беседы и заявки вместе (D-15). Открытый на экране чат заявки не считается, как и беседа.
+  offs.push(
+    $effect.root(() => {
+      $effect(() => {
+        if (unreadConvs === null && !unreadStore.loaded) return;
+        const open = focused ? requests.opened() : null;
+        const count =
+          (unreadConvs ?? 0) + unreadRequestCount(open?.tab === 'chat' ? open.requestId : null);
+        if (count === sentUnread) return;
+        sentUnread = count;
+        void setUnread(count).catch(() => {});
       });
     }),
   );
@@ -257,10 +275,11 @@ export function startNotifyBridge(
         void playNotifySound(kind, { enabled: prefs.notifSound, set: prefs.notifSoundSet });
       },
       onBadge(count) {
-        void setUnread(count).catch(() => {});
+        unreadConvs = count;
       },
     },
   });
+  // Источник ставит в уведомитель свою часть сводки, поэтому запускается после него, а снимается раньше.
   offs.push(startRequestNotify({ open: requests.opened }), stopNotifier);
 
   async function markRead(convId: number): Promise<void> {
@@ -274,18 +293,6 @@ export function startNotifyBridge(
       upsertConversation(res);
     } catch {
       // повтор придёт со следующим кадром или ресинком
-    }
-  }
-
-  /** Прочитано до показанного: беседы заявки в списке нет, поэтому её номера несёт карточка. */
-  async function markRequestRead(request: NonNullable<NotifyItem['request']>): Promise<void> {
-    const { id, conversationId, seq, auditId } = request;
-    try {
-      if (conversationId !== undefined && seq !== undefined)
-        await getChatHost().call('im_mark_read', { conversationId, upToSeq: seq });
-      if (auditId !== undefined) await requestChat.eventsRead(id, auditId);
-    } catch {
-      // непрочитанное остаётся в счётчике
     }
   }
 
@@ -317,7 +324,7 @@ export function startNotifyBridge(
       open(item);
     } else if (kind === 'read') {
       dismissNotify(key);
-      if (item.request) void markRequestRead(item.request);
+      if (item.request) void markCardRead(item.request);
       else void markRead(item.convId);
     } else if (kind === 'close') {
       dismissNotify(key);

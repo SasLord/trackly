@@ -10,19 +10,50 @@ import { reactionItem, type UnreadReaction } from '../chat/requestNotifyText';
 export interface ChatDelta {
   conversation: ImConversation;
   messages: ImMessage[];
+  /** Изменений слишком много: пришла только последняя страница. */
+  reload?: boolean;
 }
 
-/** Изменения беседы после `rev`; null - доступа больше нет. Сбой и чужая форма ответа - ошибка. */
-export async function syncChat(conversationId: number, rev: number): Promise<ChatDelta | null> {
+export interface ChatCursor {
+  conversationId: number;
+  rev: number;
+}
+
+/** Изменения бесед после `rev`; недоступной в ответе нет. Сбой и чужая форма ответа - ошибка. */
+export async function syncChats(cursors: readonly ChatCursor[]): Promise<ChatDelta[]> {
+  const ids = cursors.map((c) => c.conversationId);
   const res = await apiCall<{ conversations?: ChatDelta[] } | null>('im_sync', {
-    cursors: [{ conversationId, rev }],
-    conversationIds: [conversationId],
+    cursors,
+    conversationIds: ids,
   });
   if (!Array.isArray(res?.conversations)) throw new Error('im_sync: неверный ответ');
-  const delta = res.conversations.find((c) => c?.conversation?.id === conversationId);
-  if (!delta) return null;
-  if (!Array.isArray(delta.messages)) throw new Error('im_sync: неверный ответ');
-  return delta;
+  const deltas = res.conversations.filter((c) => ids.includes(c?.conversation?.id));
+  if (!deltas.every((d) => Array.isArray(d.messages))) throw new Error('im_sync: неверный ответ');
+  return deltas;
+}
+
+/** Изменения одной беседы; null - доступа больше нет. */
+export async function syncChat(conversationId: number, rev: number): Promise<ChatDelta | null> {
+  return (await syncChats([{ conversationId, rev }]))[0] ?? null;
+}
+
+const HISTORY_PAGE = 100;
+
+/** Сообщения `delta`, а если пришла только последняя страница - ещё и прежние до `rev`. */
+export async function wholeDelta(delta: ChatDelta, rev: number): Promise<ImMessage[]> {
+  let all = delta.messages;
+  while (delta.reload && all.length > 0 && all[0]!.seq > rev + 1) {
+    const page = await apiCall<{ messages?: ImMessage[] } | null>('im_history', {
+      conversationId: delta.conversation.id,
+      beforeSeq: all[0]!.seq,
+      limit: HISTORY_PAGE,
+    });
+    if (!Array.isArray(page?.messages)) throw new Error('im_history: неверный ответ');
+    const older = page.messages.filter((m) => m.seq < all[0]!.seq);
+    if (older.length === 0) break;
+    all = [...older, ...all];
+  }
+  return all;
 }
 
 /** Удалено или стёрто навсегда. */

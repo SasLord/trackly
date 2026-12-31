@@ -607,10 +607,10 @@ pub fn link_announce_close(
     Ok(())
 }
 
-/// Потолок числа бесед с непрочитанным (T-51-11-02).
+/// Потолок числа бесед и заявок с непрочитанным (T-51-11-02).
 pub const MAX_UNREAD: u32 = 9999;
 
-/// Ограничить число бесед потолком.
+/// Ограничить число бесед и заявок потолком.
 pub fn clamp_unread(count: u32) -> u32 {
     count.min(MAX_UNREAD)
 }
@@ -624,7 +624,7 @@ pub fn normalize_look(direction: &str, icon: i64) -> (char, u8) {
     (p.direction.chars().next().unwrap_or('A'), p.icon)
 }
 
-/// Число бесед с непрочитанным для значка и подсказки трея. Только окно `main`.
+/// Число бесед и заявок с непрочитанным для значка и подсказки трея. Только окно `main`.
 #[tauri::command]
 pub fn link_set_unread(
     app: tauri::AppHandle,

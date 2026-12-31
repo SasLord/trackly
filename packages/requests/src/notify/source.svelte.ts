@@ -9,6 +9,10 @@
 // Каждое сообщение и событие решается один раз. Отметка заявки (`handledSeq`, `handledAudit`)
 // поднимается после любого решения, а не только после показа, и назад не идёт. При сбое чтения она
 // остаётся на месте: пропущенное дочитает следующий сигнал.
+//
+// После обрыва связи уведомитель собирает одну сводку на беседы и заявки (`RequestCatchUp`). Часть
+// заявок сравнивается со снимком до обрыва, а сигналы, пришедшие тем временем, ждут её конца.
+import { untrack } from 'svelte';
 import { getRequestsHost } from '../host';
 import { requestsFeed as fetchFeed } from '../api';
 import { requestTypeLabel } from '../labels';
@@ -17,7 +21,7 @@ import { messageItem } from '../chat/requestNotifyText';
 import type { RequestTab } from '../chat/tabStore.svelte';
 import { toThreadEvents } from '../chat/threadEvent';
 import { unreadStore } from '../chat/unreadStore.svelte';
-import type { RequestChatEventDto, RequestFeedRowDto } from '../types';
+import type { RequestChatEventDto, RequestChatUnreadDto, RequestFeedRowDto } from '../types';
 import {
   freshReactions,
   isGoneMessage,
@@ -29,28 +33,53 @@ import {
   type ChatDelta,
 } from './messages';
 import { eventReason } from './reason';
+import {
+  callKey,
+  calledAt,
+  callsSince,
+  eachLimited,
+  knownOf,
+  newReasons,
+  readThreads,
+  requestsSince,
+  unreadBetween,
+  type KnownRequest,
+  type RequestChange,
+  type ThreadNews,
+} from './summary';
 import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
 import { onWsEvent, onWsResync, type WsEvent } from '@trackly/transport/ws';
 import { apiCall } from '@trackly/transport/client';
 import type { NotifyItem, NotifyKind, NotifyRequest } from '@trackly/chat/policies/notifyCards';
 import { previewText } from '@trackly/chat/policies/preview';
 import { isGoneOrForbidden } from '@trackly/chat/policies/sendPolicy';
+import type { NotifyEvent } from '@trackly/chat/policies/notifyPolicy';
+import type { ImMessage } from '@trackly/chat/types';
 import {
+  decideRequest,
   dismissNotify,
+  dropFromSummaries,
   getNotifyStack,
   raiseItem,
   removeMessageCard,
   removeNotifyForRequest,
+  setRequestCatchUp,
   updateCardText,
+  type RequestSummary,
 } from '@trackly/chat/stores/notifier.svelte';
 import type { UnreadReaction } from '../chat/requestNotifyText';
 
 /** Сигналы одной заявки за это время - одно чтение событий (T-57-29-03). */
 export const EVENTS_DELAY_MS = 200;
+/** Дольше сводка после обрыва заявок не ждёт (T-57-30-03). */
+export const CATCH_UP_MS = 5000;
+/** Больше заявок ради сводки не читаем: остальные входят в неё без разбора поводов. */
+const EVENTS_READ_MAX = 20;
 
 export interface RequestNotifyDeps {
   /** Карточка заявки на экране и её вкладка; null - на экране не заявка (в том числе «Чат» Link). */
   open(): { requestId: number; tab: RequestTab } | null;
+  catchUpMs?: number;
 }
 
 /** Показанное сообщение: по нему узнаём о правке и о просмотре упоминания. */
@@ -83,6 +112,11 @@ interface Track {
   shown: Map<number, ShownMessage>;
   queue: Promise<void>;
   timer: ReturnType<typeof setTimeout> | null;
+  /**
+   * Упоминания за время обрыва не дочитаны: читать после `rev` (0 - неизвестно). Всё до `upTo` вошло
+   * в сводку, обычным сообщением оттуда уже ничего не показываем.
+   */
+  owed: { rev: number; upTo: number } | null;
 }
 
 const EVERYTHING_KNOWN = Number.MAX_SAFE_INTEGER;
@@ -102,6 +136,31 @@ let generation = $state(0);
 const tracks = new Map<number, Track>();
 /** Сообщения, о которых решено: объединение заявок даёт им новые номера. */
 const decided = new Set<number>();
+/** Упоминания и ответы, о которых решено: их находят и сигнал, и чтение после обрыва. */
+const called = new Set<string>();
+
+/** Непрочитанное до обрыва; null - первого ответа ещё не было. */
+let known: Map<number, KnownRequest> | null = null;
+/** Прошлая сводка не удалась: снимок не меняется, здесь `handledSeq` заявок на тот момент. */
+let frozen: Map<number, number> | null = null;
+/** Идёт сводка: сигналы ждут здесь. */
+let held: WsEvent[] | null = null;
+
+/** Одна попытка собрать часть заявок. */
+interface CatchRun {
+  /** Срок вышел, сводка кончилась или пользователь сменился: поздний ответ не нужен. */
+  closed: boolean;
+  answer: RequestChatUnreadDto | null;
+  changes: RequestChange[];
+  /** С какой ревизии читали сообщения заявки. */
+  asked: Map<number, number>;
+  threads: Map<number, ThreadNews | null>;
+  reasons: Map<number, NotifyEvent[]>;
+  summary: { requests: { id: number; type: string }[] };
+}
+let run: CatchRun | null = null;
+/** Заявки показанных сводок; true - непрочитанное о них уже знает и стор. */
+const summarized = new Map<number, boolean>();
 
 /** Чужих заявок не остаётся. Link при смене пользователя зовёт сам: resetUserScoped зовёт Trackly. */
 export function resetRequestNotify(): void {
@@ -111,6 +170,18 @@ export function resetRequestNotify(): void {
   }
   tracks.clear();
   decided.clear();
+  called.clear();
+  for (const id of summarized.keys()) dropFromSummaries(id);
+  summarized.clear();
+  known = null;
+  frozen = null;
+  if (held) held = [];
+  if (run) {
+    run.closed = true;
+    // Собранное для прежнего пользователя в сводку не попадёт.
+    run.summary.requests = [];
+  }
+  run = null;
   ready = false;
   floor = null;
   generation += 1;
@@ -120,7 +191,7 @@ registerUserScopedReset(resetRequestNotify);
 
 /**
  * Всё до этих отметок вошло в сводку после обрыва: отдельной карточкой оно не вернётся. `maxAuditId`
- * общий для всех заявок. Отметки только растут.
+ * общий для всех заявок. Отметки только растут; у заявки с недочитанными упоминаниями она ждёт их.
  */
 export function raiseHandled(upTo: {
   maxAuditId: number;
@@ -129,6 +200,10 @@ export function raiseHandled(upTo: {
   if (upTo.maxAuditId > 0) floor = Math.max(floor ?? 0, upTo.maxAuditId);
   for (const [id, seq] of Object.entries(upTo.seqByRequest)) {
     const t = track(Number(id));
+    if (t.owed) {
+      t.owed.upTo = Math.max(t.owed.upTo, seq);
+      continue;
+    }
     t.handledSeq = Math.max(t.handledSeq, seq);
     t.signals = t.signals.filter((s) => s.rev > seq);
   }
@@ -154,6 +229,7 @@ function track(id: number): Track {
       shown: new Map(),
       queue: Promise.resolve(),
       timer: null,
+      owed: null,
     };
     tracks.set(id, t);
   }
@@ -188,10 +264,24 @@ function dismissCards(t: Track, which: (i: NotifyItem) => boolean): void {
   for (const i of cardsOf(t)) if (which(i)) dismissNotify(i.key);
 }
 
+/** «Прочитано» на карточке: до показанного, а не до конца (T-57-30-04). */
+export async function markCardRead(card: NotifyRequest): Promise<void> {
+  const { id, conversationId, seq, auditId } = card;
+  try {
+    if (conversationId !== undefined && seq !== undefined)
+      await apiCall('im_mark_read', { conversationId, upToSeq: seq });
+    if (auditId !== undefined) await requestChat.eventsRead(id, auditId);
+  } catch {
+    // Непрочитанное остаётся в счётчике.
+  }
+}
+
 /** Доступ пропал: карточек нет, а отметки остаются - вернувшийся доступ давнего не покажет. */
 function deny(t: Track): void {
   removeNotifyForRequest(t.id);
+  dropFromSummaries(t.id);
   t.shown.clear();
+  t.owed = null;
   t.handledSeq = Math.max(t.handledSeq, ...t.signals.map((s) => s.rev));
   t.signals = [];
   // Своих событий без доступа не прочитать: концом служит журнал на момент последней сводки.
@@ -212,15 +302,18 @@ async function learnType(t: Track): Promise<void> {
   if (t.type === '') await readRow(t).catch(() => null);
 }
 
+/** Сообщения видны только на «Чате», статус и события - на любой вкладке заявки. */
+function onScreen(id: number, message: boolean): boolean {
+  const open = deps?.open() ?? null;
+  return open?.requestId === id && (!message || open.tab === 'chat');
+}
+
 function raise(
   t: Track,
   item: Omit<NotifyItem, 'convId' | 'convKind' | 'convTitle' | 'count' | 'createdAt'>,
   place: Omit<NotifyRequest, 'id' | 'type'>,
-  input: Pick<Parameters<typeof raiseItem>[1], 'event' | 'attention' | 'muted' | 'message'>,
+  input: Omit<Parameters<typeof raiseItem>[1], 'open'>,
 ): void {
-  const open = deps?.open() ?? null;
-  // Сообщения видны только на «Чате», статус и события - на любой вкладке заявки.
-  const onScreen = open?.requestId === t.id && (input.message === undefined || open.tab === 'chat');
   raiseItem(
     {
       ...item,
@@ -231,7 +324,7 @@ function raise(
       count: 1,
       createdAt: 0,
     },
-    { ...input, open: onScreen },
+    { ...input, open: onScreen(t.id, input.message !== undefined) },
   );
 }
 
@@ -263,7 +356,64 @@ function applyDelta(t: Track, { conversation, messages }: ChatDelta): void {
   if (conversation.muted === true) dismissCards(t, (i) => !LOUD.includes(i.kind));
 }
 
+function raiseMessage(
+  t: Track,
+  m: ImMessage,
+  event: NotifyEvent,
+  { conversation }: Pick<ChatDelta, 'conversation'>,
+  catchingUp = false,
+): void {
+  const attention = m.attention ?? null;
+  if (event === 'edit_mention') removeMessageCard(m.id);
+  t.shown.set(m.id, { rev: m.rev, mentionUnseen: m.mentionUnseen === true });
+  raise(
+    t,
+    { ...messageItem(messageKind(event, attention), m), authorUserId: m.authorUserId },
+    { tab: 'chat', seq: m.seq, conversationId: conversation.id },
+    {
+      event,
+      attention,
+      muted: conversation.muted === true,
+      message: { id: m.id, readBase: Math.max(t.readTo, conversation.lastReadSeq) },
+      catchingUp,
+    },
+  );
+}
+
+/** Упоминания и ответы за время обрыва - отдельными карточками, остальное остаётся сводке. */
+function raiseCalls(t: Track, news: ThreadNews): void {
+  t.conversationId = news.conversation.id;
+  for (const m of callsSince(news)) {
+    // Выключенные «Упоминания»: это обычное сообщение, его считает сводка.
+    if (called.has(callKey(m)) || inSummary(t.id, 'message', news, m)) continue;
+    called.add(callKey(m));
+    raiseMessage(t, m, calledAt(m) === m.seq ? 'message' : 'edit_mention', news, true);
+  }
+}
+
+/** Дочитывает упоминания, которые не успела или не смогла прочитать сводка; сбой - ошибка. */
+async function payOwed(t: Track): Promise<void> {
+  const { owed } = t;
+  if (!owed) return;
+  let news: ThreadNews | null | undefined;
+  await readThreads([{ requestId: t.id, rev: owed.rev }], (_, got) => (news = got));
+  if (news === undefined) throw new Error('упоминания не прочитаны');
+  // За это время их могла дочитать следующая сводка.
+  if (!live(t) || t.owed !== owed) return;
+  if (news) raiseCalls(t, news);
+  settleOwed(t);
+}
+
+function settleOwed(t: Track): void {
+  if (!t.owed) return;
+  t.handledSeq = Math.max(t.handledSeq, t.owed.upTo);
+  t.owed = null;
+  t.signals = t.signals.filter((s) => s.rev > t.handledSeq);
+}
+
 async function readMessages(t: Track): Promise<void> {
+  await payOwed(t);
+  if (!live(t)) return;
   const conv = t.conversationId;
   const batch = t.signals.slice();
   if (conv === null || batch.length === 0) return;
@@ -286,20 +436,9 @@ async function readMessages(t: Track): Promise<void> {
       const event = messageReason(m, signal, { decided: decided.has(m.id), readTo: t.readTo });
       if (m.seq === signal.rev) decided.add(m.id);
       if (event === null || !ready) continue;
-      const attention = m.attention ?? null;
-      if (event === 'edit_mention') removeMessageCard(m.id);
-      t.shown.set(m.id, { rev: m.rev, mentionUnseen: m.mentionUnseen === true });
-      raise(
-        t,
-        { ...messageItem(messageKind(event, attention), m), authorUserId: m.authorUserId },
-        { tab: 'chat', seq: m.seq, conversationId: conv },
-        {
-          event,
-          attention,
-          muted: delta.conversation.muted === true,
-          message: { id: m.id, readBase: t.readTo },
-        },
-      );
+      if (m.attention && called.has(callKey(m))) continue;
+      if (m.attention) called.add(callKey(m));
+      raiseMessage(t, m, event, delta);
     }
     t.handledSeq = Math.max(t.handledSeq, signal.rev);
   }
@@ -446,7 +585,8 @@ function scheduleEvents(t: Track): void {
 async function readNew(t: Track): Promise<void> {
   if (t.announce !== 'wanted' || !ready) return;
   const page = await fetchFeed({ group: 'all', requestIds: [t.id] });
-  if (!live(t)) return;
+  // Пока шёл ответ, заявка могла войти в сводку.
+  if (!live(t) || t.announce !== 'wanted') return;
   t.announce = 'done';
   const row = page.items.find((r) => r.request.id === t.id);
   if (!row || page.role === 'employee' || row.request.requestType === 'ad_register') return;
@@ -526,6 +666,178 @@ function skipUnread(t: Track): void {
   });
 }
 
+// ------------------------------------------------------------ сводка после обрыва
+
+/** Непрочитанное изменилось: снимок идёт за стором, пока связь есть и прошлая сводка удалась. */
+function onUnread(rows: typeof unreadStore.byRequest, maxAuditId: number): void {
+  ready = true;
+  if (floor === null && maxAuditId > 0) floor = maxAuditId;
+  if (known === null || (held === null && frozen === null)) known = knownOf(rows);
+  // Прочитанная заявка уходит и из показанной сводки. Ответ стора мог быть старше сводки, поэтому
+  // сначала стор должен о ней узнать.
+  for (const [id, seen] of summarized) {
+    if (rows[id]) summarized.set(id, true);
+    else if (seen) {
+      summarized.delete(id);
+      dropFromSummaries(id);
+    }
+  }
+}
+
+/** Ревизия, до которой о сообщениях решено; 0 - неизвестна. */
+const handledRev = (id: number): number =>
+  frozen ? (frozen.get(id) ?? 0) : (tracks.get(id)?.handledSeq ?? 0);
+
+/** Что об этой заявке было известно до обрыва. Полученное, но не прочитанное тогда - новое. */
+function before(id: number): KnownRequest {
+  const was = known?.get(id) ?? { lastSeq: 0, lastAuditId: 0, mentions: 0 };
+  const t = tracks.get(id);
+  const waiting = (t?.signals ?? [])
+    .filter((s) => s.rev > (t?.owed?.upTo ?? 0))
+    .map((s) => s.rev - 1);
+  const events = Math.max(t?.handledAudit ?? 0, floor ?? 0);
+  const behind = t !== undefined && (t.eventsBehind || t.timer !== null || t.announce === 'wanted');
+  return {
+    lastSeq: Math.min(Math.max(was.lastSeq, handledRev(id)), ...waiting),
+    lastAuditId: behind ? events : Math.max(events, was.lastAuditId),
+    mentions: t?.owed ? -1 : was.mentions,
+  };
+}
+
+/** Входит ли повод в сводку: решает та же политика, что и карточку. */
+function inSummary(id: number, event: NotifyEvent, news?: ThreadNews | null, m?: ImMessage) {
+  const decision = decideRequest({
+    event,
+    attention: m?.attention ?? null,
+    muted: news?.conversation.muted === true,
+    open: onScreen(id, event === 'message'),
+    catchingUp: true,
+  });
+  return decision?.summarize === true;
+}
+
+/** Читает всё нужное сводке. Готовое остаётся в `r`, даже если до конца не дошло. */
+async function gather(r: CatchRun): Promise<void> {
+  const answer = await requestChat.unread();
+  if (r.closed) return;
+  r.answer = answer;
+  const muted = new Set(answer.mutedRequestIds);
+  r.changes = requestsSince(before, answer.items);
+  for (const { item, mentions } of r.changes) {
+    if (!mentions) continue;
+    const t = track(item.requestId);
+    t.type ||= item.requestType;
+    r.asked.set(t.id, t.owed ? t.owed.rev : handledRev(t.id) || before(t.id).lastSeq);
+  }
+  const me = getRequestsHost().userId();
+  const staff = getRequestsHost().role() !== 'employee';
+  const withEvents = r.changes.filter((c) => c.events && !muted.has(c.item.requestId));
+  await Promise.all([
+    readThreads(
+      [...r.asked].map(([requestId, rev]) => ({ requestId, rev })),
+      (id, news) => {
+        if (r.closed) return;
+        r.threads.set(id, news);
+        if (news) raiseCalls(track(id), news);
+      },
+    ),
+    eachLimited(withEvents.slice(0, EVENTS_READ_MAX), async ({ item }) => {
+      const id = item.requestId;
+      try {
+        const { events, readAuditId } = await requestChat.events(id);
+        const after = Math.max(before(id).lastAuditId, readAuditId);
+        const range = { after, upTo: answer.maxAuditId };
+        r.reasons.set(id, newReasons(events, range, { me, involved: item.involved, staff }));
+      } catch (e) {
+        if (isGoneOrForbidden(e)) r.reasons.set(id, []);
+      }
+    }),
+  ]);
+}
+
+/** Есть ли в заявке новое, о котором говорит сводка. */
+function worthSummary(r: CatchRun, { item, messages, events }: RequestChange): boolean {
+  const id = item.requestId;
+  const was = before(id);
+  if (messages && item.lastSeq > was.lastSeq) {
+    const news = r.threads.get(id);
+    // Не прочитали: известно только, что новое есть.
+    const plain = news
+      ? unreadBetween(news, was.lastSeq, item.lastSeq).some((m) =>
+          inSummary(id, 'message', news, m),
+        )
+      : news === undefined && inSummary(id, 'message');
+    if (plain) return true;
+  }
+  if (!events || item.lastAuditId <= was.lastAuditId) return false;
+  const reasons = r.reasons.get(id) ?? [
+    ...(item.involved ? (['request_status'] as const) : []),
+    'request_event' as const,
+  ];
+  return reasons.some((reason) => inSummary(id, reason));
+}
+
+async function collect(): Promise<RequestSummary | null> {
+  if (known === null || !deps) return null;
+  const r: CatchRun = {
+    closed: false,
+    answer: null,
+    changes: [],
+    asked: new Map(),
+    threads: new Map(),
+    reasons: new Map(),
+    summary: { requests: [] },
+  };
+  run = r;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<void>((done) => {
+    timer = setTimeout(done, deps?.catchUpMs ?? CATCH_UP_MS);
+  });
+  await Promise.race([gather(r).catch(() => {}), late]);
+  clearTimeout(timer);
+  if (r.closed || r.answer === null) return null;
+  r.closed = true;
+  const muted = new Set(r.answer.mutedRequestIds);
+  r.summary.requests = r.changes
+    .filter((c) => !muted.has(c.item.requestId) && worthSummary(r, c))
+    .map(({ item }) => ({ id: item.requestId, type: requestTypeLabel(item.requestType) }));
+  return r.summary;
+}
+
+/** Сводка решена, показана она или нет: вошедшее в неё отдельной карточкой не вернётся. */
+function commit(s: RequestSummary): void {
+  if (!run?.answer || run.summary !== s) return;
+  const { answer, asked, threads } = run;
+  const unread = new Set([...asked.keys()].filter((id) => !threads.has(id)));
+  for (const t of tracks.values()) if (!unread.has(t.id)) settleOwed(t);
+  for (const id of unread) track(id).owed ??= { rev: asked.get(id)!, upTo: 0 };
+  for (const { requestId } of answer.items) {
+    const t = track(requestId);
+    // Заявка из ответа создана до него: сигнал «новая» о ней ничего не добавит.
+    t.announce = 'done';
+  }
+  raiseHandled({
+    maxAuditId: answer.maxAuditId,
+    seqByRequest: Object.fromEntries(answer.items.map((i) => [i.requestId, i.lastSeq])),
+  });
+  known = knownOf(Object.fromEntries(answer.items.map((i) => [i.requestId, i])));
+  frozen = null;
+  run = null;
+  for (const { id } of s.requests) summarized.set(id, unreadStore.byRequest[id] !== undefined);
+}
+
+/** Конец сводки при любом исходе. Без `commit` следующая сравнит с тем же снимком. */
+function endCatchUp(): void {
+  if (run) {
+    run.closed = true;
+    run = null;
+    frozen ??= new Map([...tracks.values()].map((t) => [t.id, t.handledSeq]));
+  }
+  const waiting = held ?? [];
+  held = null;
+  for (const ev of waiting) dispatch(ev);
+}
+
 // -------------------------------------------------------------------- сигналы
 
 function onNewRequest(ev: Extract<WsEvent, { type: 'new_request' }>): void {
@@ -567,6 +879,11 @@ function onState(ev: Extract<WsEvent, { type: 'request_chat_state' }>): void {
 }
 
 function onEvent(ev: WsEvent): void {
+  if (held) held.push(ev);
+  else dispatch(ev);
+}
+
+function dispatch(ev: WsEvent): void {
   switch (ev.type) {
     case 'new_request':
       onNewRequest(ev);
@@ -589,6 +906,7 @@ function onEvent(ev: WsEvent): void {
       if (!t) break;
       stopTimer(t);
       removeNotifyForRequest(t.id);
+      dropFromSummaries(t.id);
       tracks.delete(t.id);
       break;
     }
@@ -603,6 +921,7 @@ function wakeEvents(requestId: number): void {
   if (floor === null) return;
   const t = track(requestId);
   if (t.announce === 'wanted') enqueue(t, readNew);
+  if (t.owed) enqueue(t, payOwed);
   scheduleEvents(t);
 }
 
@@ -616,17 +935,23 @@ export function startRequestNotify(d: RequestNotifyDeps): () => void {
     deps = d;
     offs = [
       onWsEvent(onEvent),
-      // Ресинк тихий: пропущенное за обрыв идёт в сводку, здесь только сверка показанного.
+      // Пропущенное за обрыв идёт в сводку, здесь только сверка показанного.
       onWsResync(reconcileAll),
       $effect.root(() => {
         $effect(() => {
           void generation;
           if (!unreadStore.loaded) return;
-          ready = true;
-          if (floor === null && unreadStore.maxAuditId > 0) floor = unreadStore.maxAuditId;
+          const { byRequest, maxAuditId } = unreadStore;
+          untrack(() => onUnread(byRequest, maxAuditId));
         });
       }),
     ];
+    setRequestCatchUp({
+      begin: () => (held ??= []),
+      collect,
+      commit,
+      end: endCatchUp,
+    });
   }
   let stopped = false;
   return () => {
@@ -636,7 +961,9 @@ export function startRequestNotify(d: RequestNotifyDeps): () => void {
     if (started > 0) return;
     for (const off of offs) off();
     offs = [];
+    setRequestCatchUp(null);
     resetRequestNotify();
+    held = null;
     deps = null;
   };
 }

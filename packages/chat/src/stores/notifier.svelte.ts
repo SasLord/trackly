@@ -19,6 +19,7 @@ import {
   type AvatarAction,
   type NotifyItem,
   type NotifyKind,
+  type RequestRef,
   type SummaryEvent,
 } from '../policies/notifyCards';
 import {
@@ -90,6 +91,23 @@ interface CardMeta {
   auditId?: number;
 }
 
+/** Что пришло в заявках за время обрыва: уже без заглушённых и выключенных поводов. */
+export interface RequestSummary {
+  requests: readonly RequestRef[];
+}
+
+/**
+ * Часть заявок в догонке (Link; Trackly её не ставит). `begin` - источник удерживает свои сигналы;
+ * `collect` - null при сбое или по истечении срока, сам не бросает; `commit` - сводка с этой частью
+ * решена; `end` - всегда: удержанные сигналы отпущены.
+ */
+export interface RequestCatchUp {
+  begin(): void;
+  collect(): Promise<RequestSummary | null>;
+  commit(s: RequestSummary): void;
+  end(): void;
+}
+
 /** Событие догонки для сводки: seq/id нужны, чтобы пересчитать её по прочтению и удалению. */
 interface CatchEvent extends SummaryEvent {
   seq: number;
@@ -111,7 +129,7 @@ let lastBadge = -1;
 const cursors = new Map<number, Cursor>();
 const meta = new Map<string, CardMeta>();
 /** Показанные сводки: ключ карточки -> события, из которых она посчитана (D-17, UI-SPEC §4.3). */
-const summaries = new Map<string, CatchEvent[]>();
+const summaries = new Map<string, { events: CatchEvent[]; requests: readonly RequestRef[] }>();
 /** Ключ реакции messageId:reactorUserId:emoji -> беседа. */
 const reactionKeys = new Map<string, number>();
 /** Номер последнего запроса im_reactions_unread по беседе и по всем сразу (U-WR-02). */
@@ -123,6 +141,11 @@ const pendingFrames = new Set<number>();
 let seqCounter = 0;
 let catchEvents: CatchEvent[] = [];
 let catchSound: NotifySound = 'none';
+let requestPart: RequestCatchUp | null = null;
+
+export function setRequestCatchUp(part: RequestCatchUp | null): void {
+  requestPart = part;
+}
 
 function resetState(): void {
   epoch += 1;
@@ -193,23 +216,43 @@ export function removeNotifyForConversation(convId: number, withReactions = fals
   setItems(notifyState.items.filter((i) => !gone.has(i.key)));
 }
 
+/** Заявку прочитали или она стала недоступна: в сводке после обрыва её больше нет. */
+export function dropFromSummaries(requestId: number): void {
+  if (
+    recountSummaries(
+      () => false,
+      (r) => r.id === requestId,
+    )
+  )
+    publish();
+}
+
+/** Поля `summary` карточки по итогу `summarize`. */
+function summaryOf(s: ReturnType<typeof summarize>, target: ImConversation | undefined) {
+  return { ...s, targetTitle: convTitle(target) };
+}
+
 /**
- * Пересчёт сводок без событий, для которых `drop` истинно (прочитано, открыто, удалено);
- * сводка без сообщений снимается (UI-SPEC §4.3). Меняет стопку на месте; true — было изменение.
+ * Пересчёт сводок без событий и заявок, для которых `drop` истинно (прочитано, открыто, удалено);
+ * пустая сводка снимается (UI-SPEC §4.3). Меняет стопку на месте; true — было изменение.
  */
-function recountSummaries(drop: (e: CatchEvent) => boolean): boolean {
+function recountSummaries(
+  drop: (e: CatchEvent) => boolean,
+  dropRequest: (r: RequestRef) => boolean = () => false,
+): boolean {
   let changed = false;
-  for (const [key, events] of [...summaries]) {
-    const kept = events.filter((e) => !drop(e));
-    if (kept.length === events.length) continue;
+  for (const [key, was] of [...summaries]) {
+    const events = was.events.filter((e) => !drop(e));
+    const requests = was.requests.filter((r) => !dropRequest(r));
+    if (events.length === was.events.length && requests.length === was.requests.length) continue;
     changed = true;
-    const s = summarize(kept);
-    if (s.messages === 0) {
+    const s = summarize(events, requests);
+    if (s.messages === 0 && !s.requests) {
       summaries.delete(key);
       notifyState.items = notifyState.items.filter((i) => i.key !== key);
       continue;
     }
-    summaries.set(key, kept);
+    summaries.set(key, { events, requests });
     const target = s.targetConvId === null ? undefined : convOf(s.targetConvId);
     notifyState.items = notifyState.items.map((i) =>
       i.key === key
@@ -219,12 +262,7 @@ function recountSummaries(drop: (e: CatchEvent) => boolean): boolean {
             convKind: target?.kind === 'dialog' ? 'dm' : 'room',
             convTitle: convTitle(target),
             count: s.messages,
-            summary: {
-              messages: s.messages,
-              conversations: s.conversations,
-              targetConvId: s.targetConvId,
-              targetTitle: convTitle(target),
-            },
+            summary: summaryOf(s, target),
           }
         : i,
     );
@@ -383,16 +421,14 @@ export interface RaiseInput {
   open: boolean;
   /** Сообщение карточки и курсор прочтения при показе: снимает карточку только его рост. */
   message?: { id: number; readBase: number };
+  /** Пришло за время обрыва: обычное идёт в сводку (`summarize`), карточку дают упоминание и ответ. */
+  catchingUp?: boolean;
 }
 
-/**
- * Повод заявки (Фаза 57, D-17): решает та же политика, стопка общая с чатом. Беседы заявки в списке
- * нет, поэтому карточка несёт `request`, а `convId` у неё 0: снятие по беседам её не касается.
- * Сводку после обрыва по заявкам собирает не догонка чата, поэтому `catchingUp` здесь всегда false.
- */
-export function raiseItem(item: NotifyItem, input: RaiseInput): void {
-  if (!deps || !item.request) return;
-  const d = decideNotify({
+/** Решение о поводе заявки; null - уведомитель не запущен. */
+export function decideRequest(input: Omit<RaiseInput, 'message'>): NotifyDecision | null {
+  if (!deps) return null;
+  return decideNotify({
     scope: 'request',
     event: input.event,
     attention: input.attention,
@@ -400,9 +436,18 @@ export function raiseItem(item: NotifyItem, input: RaiseInput): void {
     convMuted: input.muted,
     convOpenAndFocused: input.open && deps.windowFocused(),
     windowFocused: deps.windowFocused(),
-    catchingUp: false,
+    catchingUp: input.catchingUp === true,
     prefs: deps.getPrefs(),
   });
+}
+
+/**
+ * Повод заявки (Фаза 57, D-17): решает та же политика, стопка общая с чатом. Беседы заявки в списке
+ * нет, поэтому карточка несёт `request`, а `convId` у неё 0: снятие по беседам её не касается.
+ */
+export function raiseItem(item: NotifyItem, input: RaiseInput): void {
+  const d = decideRequest(input);
+  if (!deps || !d || !item.request) return;
   present(
     {
       ...item,
@@ -735,10 +780,10 @@ async function loadReactions(convId: number | null, silent: boolean): Promise<vo
   }
 }
 
-function emitSummary(): void {
+function emitSummary(requests: readonly RequestRef[]): void {
   if (!deps) return;
-  const s = summarize(catchEvents);
-  if (s.messages === 0) return;
+  const s = summarize(catchEvents, requests);
+  if (s.messages === 0 && !s.requests) return;
   const target = s.targetConvId === null ? undefined : convOf(s.targetConvId);
   const item: NotifyItem = {
     key: `s:${++seqCounter}`,
@@ -750,18 +795,13 @@ function emitSummary(): void {
     text: '',
     count: s.messages,
     createdAt: deps.now(),
-    summary: {
-      messages: s.messages,
-      conversations: s.conversations,
-      targetConvId: s.targetConvId,
-      targetTitle: convTitle(target),
-    },
+    summary: summaryOf(s, target),
   };
   const focused = deps.windowFocused();
   const prefs = deps.getPrefs();
   const channel: NotifyChannel = focused ? 'toast' : prefs.kind === 'system' ? 'system' : 'popup';
   // Системное уведомление в стопку не попадает: пересчитывать нечего (U-IN-02).
-  if (channel !== 'system') summaries.set(item.key, catchEvents.slice());
+  if (channel !== 'system') summaries.set(item.key, { events: catchEvents.slice(), requests });
   route(item, channel);
   if (prefs.sound && catchSound !== 'call') catchSound = 'normal';
 }
@@ -793,10 +833,14 @@ function requestCatchUp(): Promise<void> {
 async function catchUp(): Promise<void> {
   if (!deps) return;
   const mine = epoch;
+  // Первое соединение - не обрыв: сравнивать не с чем, как и у бесед.
+  const part = baseLoaded ? requestPart : null;
   catchEvents = [];
   catchSound = 'none';
   catchingUp = true; // [N-CATCH]
   try {
+    part?.begin();
+    const collected = part?.collect() ?? null;
     await loadConversations();
     if (mine !== epoch || !baseLoaded) return;
     const ids: number[] = [];
@@ -817,7 +861,11 @@ async function catchUp(): Promise<void> {
     }
     await loadReactions(null, true);
     if (mine !== epoch) return;
-    emitSummary();
+    // Список бесед не пришёл: сводки нет, заявки войдут в следующую.
+    const extra = collected && !chatConversations.error ? await collected : null;
+    if (mine !== epoch) return;
+    emitSummary(extra?.requests ?? []);
+    if (extra) part?.commit(extra);
     sweep();
   } catch {
     // Тихо.
@@ -826,6 +874,7 @@ async function catchUp(): Promise<void> {
     const sound = catchSound;
     catchSound = 'none';
     catchEvents = [];
+    part?.end();
     if (mine === epoch) {
       if (sound !== 'none') deps?.sinks.onSound(sound);
       const again = [...pendingFrames];
