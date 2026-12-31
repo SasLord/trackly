@@ -34,8 +34,10 @@ export async function resolve(spec, ctx, next) {
 const BUTTON = '<button type="button" disabled={p.disabled} onclick={p.onclick}>{@render p.children?.()}</button>';
 const OTHER = '{#if p.open !== false}{@render p.children?.()}{@render p.footer?.()}{/if}';
 function stub(name) {
-  return '<script>import { onDestroy } from "svelte"; const p = $props();' +
-    'onDestroy(globalThis.__ui.seen(' + JSON.stringify(name) + ', p));</script>' +
+  // Не onDestroy: ветку, созданную и отброшенную за одно обновление, svelte не монтирует, onDestroy
+  // в ней не сработает, и заглушка осталась бы в списке живых.
+  return '<script>const p = $props(); const gone = globalThis.__ui.seen(' + JSON.stringify(name) + ', p);' +
+    '$effect.pre(() => gone);</script>' +
     (/^(Lk)?Button$/.test(name) ? BUTTON : OTHER);
 }
 export async function load(url, ctx, next) {

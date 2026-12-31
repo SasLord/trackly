@@ -31,7 +31,16 @@
 //         без него по событию, обновление на месте; Esc её не закрывает;
 //   [LR16] вкладки карточки: последняя открытая и названная, счётчик, клавиши, фокус после перехода
 //         не из списка; без содержимого «Чата» открыта «Информация»;
-//   [LR17] поздний ответ прежней заявки не попадает в новую карточку.
+//   [LR17] поздний ответ прежней заявки не попадает в новую карточку;
+//   [LR18] права на файлы: приём, «Удалить», «Восстановить» и «Удалить навсегда» - только по ответу
+//         сервера и своему id, а не по роли; без связи действия неактивны; подтверждения, просмотр,
+//         переходы из «Истории» и от захода в сервис;
+//   [LR19] вставка и перетаскивание: только на видимой «Информации», без окна поверх, не из поля
+//         ввода и не без связи;
+//   [LR20] файл уходит в ту заявку, для которой выбран, и в другой карточке не виден; обновление
+//         заявки на месте очередь не стирает;
+//   [LR21] отказы: размер по свежему пределу, пустой файл, папка, отказ сервера; «Скрыть»;
+//   [LR22] attachments_changed чужой карточки список не трогает, своей - обновляет без спиннера.
 // Ограничение: вида, настоящего фокуса и WebView2 здесь нет, высоты строк в LR8 подставные. Поведение ленты чата при suspended
 // держит check-link-two-threads.
 //
@@ -53,6 +62,10 @@ const ROW = LINK + 'components/requests/RequestRow.svelte';
 const CARD = LINK + 'components/requests/RequestCard.svelte';
 const INFO = LINK + 'components/requests/RequestInfo.svelte';
 const HISTORY = LINK + 'components/requests/RequestHistory.svelte';
+const FILES = LINK + 'components/requests/LkAttachments.svelte';
+const TILE = LINK + 'components/requests/LkAttachmentTile.svelte';
+const QUEUE = '../../packages/attachments/src/intakeQueue.svelte.ts';
+const TYPE_SVG = '../../packages/attachments/src/AttachmentTypeIcon.svelte';
 const WITH_CHAT = '../../link-ui/scripts/fixtures/RequestCardWithChat.svelte';
 const SCREEN = LINK + 'components/moderation/ModerationScreen.svelte';
 const TYPE_ICON = LINK + 'lib/requestTypeIcon.ts';
@@ -75,7 +88,7 @@ const STUBS = {
   '@trackly/kit/stores/theme.svelte': `export const themeStore = { preference: 'system', resolved: 'light' };
   export const setTheme = () => {};`,
   '@trackly/chat/soundAssets': 'export const SOUND_URLS = {};',
-  '@tauri-apps/api/core': `export const invoke = (cmd, args) => globalThis.__h.invoke(cmd, args);
+  '@tauri-apps/api/core': `export const invoke = (cmd, args, opts) => globalThis.__h.invoke(cmd, args, opts);
   export const convertFileSrc = (p) => p;`,
   '@tauri-apps/api/event': `export const listen = async (name, fn) => {
     const m = globalThis.__h.native; if (!m.has(name)) m.set(name, new Set()); m.get(name).add(fn);
@@ -162,7 +175,14 @@ async function runCases(overrides) {
     fail: false,
     layout: false,
   };
-  const H = { ws: new Set(), resync: new Set(), native: new Map(), calls: [] };
+  const H = {
+    ws: new Set(),
+    resync: new Set(),
+    native: new Map(),
+    calls: [],
+    sent: [],
+    uploads: [],
+  };
   globalThis.__h = H;
   const dto = (id, more = {}) => ({
     id,
@@ -206,6 +226,16 @@ async function runCases(overrides) {
     lastSeq: count,
     lastAuditId: 1,
   });
+  const NO_FILES = {
+    items: [],
+    deleted: [],
+    maxSizeBytes: 0,
+    maxVideoBytes: 0,
+    canAttach: false,
+    canDeleteAny: false,
+    canManageDeleted: false,
+    readonly: false,
+  };
   const reply = {
     requests_feed: (me, params) =>
       S.feed?.(params) ?? {
@@ -222,15 +252,28 @@ async function runCases(overrides) {
     }),
     requests_get: (me, { id }) => S.card?.(id) ?? dto(id),
     requests_get_history: (me, { id }) => S.history?.(id) ?? [],
+    attachments_list: (me, { parentId }) => ({ ...NO_FILES, ...S.list?.(parentId) }),
     attachments_history: (me, { parentId }) => S.files?.(parentId) ?? [],
     repairs_get_state: (me, { requestId }) => S.repair?.(requestId) ?? { requestId, visits: [] },
     requests_search: (me) => ({ items: [hit(me * 100)], nextCursor: null }),
   };
-  H.invoke = async (cmd, args) => {
+  H.invoke = async (cmd, args, opts) => {
+    if (cmd === 'link_upload') {
+      const name = decodeURIComponent(opts.headers['x-att-name']);
+      H.uploads.push([Number(opts.headers['x-att-parent-id']), name]);
+      if (S.hold?.names.includes(cmd)) await S.hold.wait;
+      const code = S.reject?.(name) ?? null;
+      return { attachment: code === null ? {} : null, rejectCode: code };
+    }
+    if (cmd === 'link_save_file') {
+      H.sent.push(`${cmd} ${args.id}`);
+      return 'saved';
+    }
     if (cmd === 'link_get_state') return event(connected(S.me));
     if (cmd !== 'link_api') return null;
     const { name } = args;
     H.calls.push(name);
+    if (/^attachments_(delete|restore|purge)$/.test(name)) H.sent.push(`${name} ${args.args.id}`);
     // Ответ собран для того, кто спросил, даже если придёт позже.
     const answer = reply[name]?.(S.me, args.args) ?? {};
     if (S.fail && name === 'requests_feed') throw { code: 'INTERNAL', message: 'сбой' };
@@ -249,6 +292,9 @@ async function runCases(overrides) {
       CARD,
       INFO,
       HISTORY,
+      FILES,
+      TILE,
+      TYPE_SVG,
       WITH_CHAT,
       SCREEN,
       SEGMENT,
@@ -321,6 +367,10 @@ async function runCases(overrides) {
     return nodes(this).filter(isOption);
   };
   // Убранный или переставленный узел теряет фокус, как в браузере.
+  globalThis.HTMLElement.prototype.scrollIntoView = function () {
+    S.scrolledTo = this;
+  };
+  doc.querySelector = (sel) => (sel === '[aria-modal="true"]' && S.modal ? doc.body : null);
   const { remove } = globalThis.HTMLElement.prototype;
   globalThis.HTMLElement.prototype.remove = function () {
     if (this.parentNode !== null && this.contains(doc.activeElement)) doc.activeElement = doc.body;
@@ -400,7 +450,10 @@ async function runCases(overrides) {
       S.hold = null;
       S.unread = [];
       S.feed = null;
-      S.card = S.history = S.files = S.repair = null;
+      S.card = S.history = S.files = S.repair = S.list = S.reject = S.scrolledTo = null;
+      S.modal = false;
+      H.sent = [];
+      H.uploads = [];
       S.broken = {};
       S.fail = false;
       S.layout = false;
@@ -1407,7 +1460,11 @@ async function runCases(overrides) {
       'переносы строк описания потеряны',
     );
     const visits = tag('article');
-    eq('LR14', 'заголовок заходов', tag('h3').map(squash), ['Заходы в сервис (2)', 'История']);
+    eq('LR14', 'заголовок заходов', tag('h3').map(squash), [
+      'Заходы в сервис (2)',
+      'Вложения',
+      'История',
+    ]);
     eq(
       'LR14',
       'заходы',
@@ -1443,7 +1500,7 @@ async function runCases(overrides) {
       'LR14',
       'ремонт без устройства',
       [field('Устройство'), field('Место'), tag('h3').map(squash)],
-      ['Не указано', undefined, ['Заходы в сервис', 'История']],
+      ['Не указано', undefined, ['Заходы в сервис', 'Вложения', 'История']],
     );
 
     await openCard(9, {
@@ -1534,7 +1591,7 @@ async function runCases(overrides) {
       ['Приложен файл «фото.jpg»; Иванов И.И.', []],
       ['Заявка объединена с другой; Петров П.П.; Заявка №23', ['Заявка №23']],
     ];
-    eq('LR14', 'история', list(), want([]));
+    eq('LR14', 'история', list(), want([2]));
     setTab('chat');
     await app.click('Заявка №23');
     eq(
@@ -1858,6 +1915,461 @@ async function runCases(overrides) {
     S.hold = null;
     release();
     await ui.settle();
+  });
+
+  // --- Вложения (LR18-LR22) ---
+  const att = (id, more = {}) => ({
+    id,
+    originalName: `файл${id}.pdf`,
+    mime: 'application/pdf',
+    sizeBytes: 9,
+    hasThumbnail: false,
+    viewable: true,
+    missing: false,
+    uploadedByName: 'Иванов И.И.',
+    uploadedById: 1,
+    createdAtUtc: NOW,
+    deletedByName: null,
+    deletedById: null,
+    deletedAtUtc: null,
+    fromMessage: false,
+    removedByEdit: false,
+    ...more,
+  });
+  const removed = (id, more) => att(id, { deletedAtUtc: NOW, deletedById: 2, ...more });
+  const OPEN = { canAttach: true, maxSizeBytes: 1024 * 1024 };
+  const button = (name) =>
+    tag('button').find((n) => (n.getAttribute('aria-label') ?? squash(n)) === name);
+  const heading = () => tag('h3').find((n) => squash(n).startsWith('Вложения'));
+  const area = () => heading().parentNode.parentNode;
+  const tiles = () =>
+    tag('button')
+      .map((n) => n.getAttribute('aria-label') ?? '')
+      .filter((x) => x.startsWith('Действия: '))
+      .map((x) => x.slice(10));
+  const closeMenu = async () => {
+    for (const m of ui.seen('LkMenu')) m.onclose();
+    await ui.settle();
+  };
+  /** Пункты меню файла; `pick` нажимает один из них. */
+  const fileMenu = async (id, pick) => {
+    await fire(button(`Действия: файл${id}.pdf`), 'click');
+    const { items, onselect } = ui.one('LkMenu');
+    const found = items.map((i) => i.label);
+    if (pick === undefined) await closeMenu();
+    else {
+      onselect(items.find((i) => i.label === pick).id);
+      await ui.settle();
+    }
+    return found;
+  };
+  const file = (name, size = 3, type = '') =>
+    new globalThis.File([new Uint8Array(size)], name, { type });
+  const clip = (files) => ({
+    items: files.map((f) => ({ kind: 'file', getAsFile: () => f })),
+  });
+  const outside = { closest: () => null, isContentEditable: false };
+  const paste = async (f = file('image.png', 3, 'image/png'), target = outside) =>
+    (await fire(globalThis.window, 'paste', { target, clipboardData: clip([f]) })).defaultPrevented;
+  const drop = async (files) => {
+    const dataTransfer = { types: ['Files'], ...clip(files) };
+    const e = await fire(area(), 'dragover', { dataTransfer });
+    const hint = squash(area()).includes('Отпустите, чтобы приложить');
+    await fire(area(), 'drop', { dataTransfer });
+    return [e.defaultPrevented, hint];
+  };
+  const uploaded = async (n) => {
+    await until(() => H.uploads.length >= n, 500);
+    await ui.settle();
+    return H.uploads.splice(0);
+  };
+  const holdUploads = () => {
+    let release;
+    S.hold = { names: ['link_upload'], wait: new Promise((done) => (release = done)) };
+    return async () => {
+      S.hold = null;
+      release();
+      await ui.settle();
+    };
+  };
+  const filesReady = () => until(() => H.calls.filter((c) => c === 'attachments_list').length > 0);
+
+  await guard('LR18', async () => {
+    const mine = att(1);
+    const other = att(2, { uploadedById: 5 });
+    const nobody = att(3, { uploadedById: null, viewable: false });
+    const lost = att(4, { missing: true });
+    const all = { items: [mine, other, nobody, lost], deleted: [removed(6)] };
+    // Роль в ленте - Администратор, но права решает ответ сервера.
+    S.list = () => ({ ...all, ...OPEN });
+    await openCard(7);
+    eq('LR18', 'заголовок', squash(heading()), 'Вложения (4)');
+    ok('LR18', button('Приложить файлы')?.disabled === false, 'приложить нельзя');
+    const [OPEN_IT, SAVE, DELETE] = ['Открыть', 'Скачать', 'Удалить'];
+    eq('LR18', 'свой файл', await fileMenu(1), [OPEN_IT, SAVE, DELETE]);
+    eq('LR18', 'чужой файл', await fileMenu(2), [OPEN_IT, SAVE]);
+    eq('LR18', 'файл без автора', await fileMenu(3), [SAVE]);
+    eq('LR18', '«Удалённых» нет', button('Удалённые (1)'), undefined);
+
+    await fileMenu(1, DELETE);
+    const own = ui.one('LkConfirm');
+    eq(
+      'LR18',
+      'подтверждение автора',
+      [own.title, own.text],
+      [
+        'Удалить вложение?',
+        'Файл «файл1.pdf» исчезнет из карточки. Вернуть его сможет только администратор.',
+      ],
+    );
+    eq('LR18', 'до подтверждения', H.sent, []);
+    H.calls = [];
+    chatToasts.items = [];
+    await own.onconfirm();
+    await ui.settle();
+    eq(
+      'LR18',
+      'удалён',
+      [
+        H.sent.splice(0),
+        toasts(),
+        ui.seen('LkConfirm').length,
+        H.calls.includes('attachments_list'),
+      ],
+      [['attachments_delete 1'], ['Вложение «файл1.pdf» удалено'], 0, true],
+    );
+
+    await fire(button('Открыть «файл1.pdf»'), 'click');
+    let viewer = ui.one('AttachmentViewer');
+    eq(
+      'LR18',
+      'просмотр',
+      [viewer.open, viewer.startId, viewer.items.map((i) => i.id)],
+      [true, 1, [1, 2]],
+    );
+    viewer.onClose();
+    await fire(button('Файл не найден: «файл4.pdf»'), 'click');
+    viewer = ui.one('AttachmentViewer');
+    eq('LR18', 'потерянный', [viewer.open, viewer.items.map((i) => i.id)], [true, [4]]);
+    viewer.onClose();
+    await fire(button('Скачать «файл3.pdf»'), 'click');
+    eq('LR18', 'скачивает Link', H.sent.splice(0), ['link_save_file 3']);
+
+    S.list = () => ({ ...all, canDeleteAny: true });
+    await openCard(8);
+    eq('LR18', 'приём закрыт', [button('Приложить файлы'), tag('input').length], [undefined, 0]);
+    eq('LR18', 'удалять может любые', await fileMenu(2), [OPEN_IT, SAVE, DELETE]);
+
+    S.list = () => ({
+      items: [mine],
+      deleted: [removed(6), removed(7, { removedByEdit: true })],
+      canManageDeleted: true,
+      canDeleteAny: true,
+    });
+    // Сотрудник по ленте: пункты даёт сервер.
+    await role('employee');
+    await openCard(9);
+    await fileMenu(1, DELETE);
+    eq(
+      'LR18',
+      'подтверждение управляющего',
+      ui.one('LkConfirm').text,
+      'Файл «файл1.pdf» переместится в «Удалённые» этой карточки. Его можно будет восстановить или удалить навсегда.',
+    );
+    ui.one('LkConfirm').oncancel();
+    await ui.settle();
+    eq('LR18', 'свёрнуты', tiles(), ['файл1.pdf']);
+    await fire(button('Удалённые (2)'), 'click');
+    const PURGE = 'Удалить навсегда';
+    eq('LR18', 'убран правкой', await fileMenu(7), [OPEN_IT, SAVE, PURGE]);
+    eq('LR18', 'удалённый', await fileMenu(6, 'Восстановить'), [
+      OPEN_IT,
+      SAVE,
+      'Восстановить',
+      PURGE,
+    ]);
+    eq('LR18', 'восстановлен', H.sent.splice(0), ['attachments_restore 6']);
+    await fileMenu(6, PURGE);
+    const purge = ui.one('LkConfirm');
+    eq(
+      'LR18',
+      'стереть: подтверждение',
+      [purge.title, purge.text, H.sent.length],
+      [
+        'Удалить навсегда?',
+        'Вложение «файл6.pdf» будет удалено безвозвратно. Восстановить его из интерфейса будет нельзя.',
+        0,
+      ],
+    );
+    await purge.onconfirm();
+    await ui.settle();
+    eq('LR18', 'стёрт', H.sent.splice(0), ['attachments_purge 6']);
+
+    // Переходы внутри карточки.
+    S.list = () => ({ items: [att(1)], ...OPEN });
+    S.repair = (requestId) => ({
+      requestId,
+      visits: [{ id: 1, seq: 1, actNumber: '1', sentAtUtc: 0, returnedAtUtc: null, scanCount: 2 }],
+    });
+    S.files = () => [
+      { attachmentId: 1, action: 'added', state: 'active', name: 'акт', createdAtUtc: NOW },
+    ];
+    await openCard(10);
+    await until(() => button('есть (2)') !== undefined);
+    await fire(button('есть (2)'), 'click');
+    ok(
+      'LR18',
+      S.scrolledTo === heading() && doc.activeElement === heading(),
+      '«есть (2)» не ведёт к разделу',
+    );
+    await fire(button('акт'), 'click');
+    viewer = ui.one('AttachmentViewer');
+    eq('LR18', 'файл из истории', [viewer.open, viewer.startId], [true, 1]);
+    viewer.onClose();
+
+    await setState({ kind: 'offline', server: 's' });
+    eq(
+      'LR18',
+      'без связи',
+      ['Приложить файлы', 'Открыть «файл1.pdf»', 'Действия: файл1.pdf'].map(
+        (n) => button(n).disabled,
+      ),
+      [true, true, true],
+    );
+    await setState(connected(1));
+
+    S.list = () => ({});
+    await openCard(11);
+    ok('LR18', squash(area()).includes('Файлов нет'), 'пусто, приложить нельзя');
+    S.list = () => OPEN;
+    await openCard(12);
+    ok('LR18', squash(area()).includes('Файлов пока нет'), 'пусто, приложить можно');
+    S.broken = { attachments_list: 'INTERNAL' };
+    await openCard(13);
+    ok('LR18', squash(area()).includes('Не удалось загрузить вложения.'), 'ошибка не видна');
+    S.broken = {};
+    await fire(button('Повторить'), 'click');
+    ok('LR18', squash(area()).includes('Файлов пока нет'), '«Повторить» не помогло');
+    ok('LR18', doc.activeElement === heading(), '«Повторить»: фокус потерян');
+  });
+
+  await guard('LR19', async () => {
+    S.list = () => OPEN;
+    await openCard(7);
+    await filesReady();
+    const SHOT = /^Скриншот \d{4}-\d\d-\d\d \d\d-\d\d-\d\d\.png$/;
+    eq('LR19', 'вставка принята', await paste(), true);
+    const [shot] = await uploaded(1);
+    ok('LR19', shot?.[0] === 7 && SHOT.test(shot[1]), `ушло ${JSON.stringify(shot)}`);
+    eq('LR19', 'перетаскивание', await drop([file('a.txt')]), [true, true]);
+    eq('LR19', 'бросили', await uploaded(1), [[7, 'a.txt']]);
+    const picker = tag('input')[0];
+    picker.files = [file('b.txt')];
+    await fire(picker, 'change');
+    eq('LR19', 'выбрали', await uploaded(1), [[7, 'b.txt']]);
+
+    const refused = async (name) => {
+      eq('LR19', `${name}: вставка`, await paste(), false);
+      eq('LR19', `${name}: перетаскивание`, await drop([file('a.txt')]), [false, false]);
+      await ui.settle();
+      eq('LR19', `${name}: ушло`, H.uploads.splice(0), []);
+    };
+    S.modal = true;
+    await refused('окно поверх');
+    S.modal = false;
+    nav.showTab('chat');
+    await ui.settle();
+    await refused('вкладка «Чат» Link');
+    nav.showTab('requests');
+    mod.openModeration();
+    await ui.settle();
+    await refused('«Модерация»');
+    mod.leaveModeration();
+    await setState({ kind: 'offline', server: 's' });
+    await refused('нет связи');
+    await setState(connected(1));
+    const field = { closest: (sel) => (sel.includes('textarea') ? {} : null) };
+    eq('LR19', 'вставка в поле', [await paste(undefined, field), H.uploads], [false, []]);
+    eq('LR19', 'снова принимает', await paste(), true);
+    await uploaded(1);
+    S.list = () => ({});
+    await openCard(8);
+    await refused('приём закрыт сервером');
+
+    // «Чат» карточки: файл достаётся полю ввода. В App чата ещё нет, его карточка принимает всегда,
+    // поэтому рядом ставится своя, с чатом.
+    S.list = () => OPEN;
+    const own = await ui.open(abs(WITH_CHAT));
+    await openCard(9);
+    await paste();
+    eq('LR19', '«Информация»: обе карточки', (await uploaded(2)).length, 2);
+    setTab('chat');
+    await ui.settle();
+    await paste();
+    eq('LR19', '«Чат»: только карточка без чата', (await uploaded(2)).length, 1);
+    await own.close();
+
+    // Признак окна, на который смотрит проверка, ставят оба вида окон.
+    for (const rel of ['link-design/src/LkModal.svelte', 'kit/src/components/Modal.svelte'])
+      ok(
+        'LR19',
+        fs.readFileSync(path.join(REPO, 'packages', rel), 'utf8').includes('aria-modal="true"'),
+        `${rel}: нет aria-modal`,
+      );
+  });
+
+  await guard('LR20', async () => {
+    S.list = () => OPEN;
+    await openCard(7);
+    await filesReady();
+    let release = holdUploads();
+    await drop([file('первый.txt'), file('второй.txt')]);
+    ok('LR20', squash(area()).includes('первый.txt'), 'загрузка не видна');
+    // Обновление на месте подменяет объект заявки.
+    H.calls = [];
+    await send({ type: 'request_status_changed', requestId: 7 });
+    await until(() => H.calls.includes('requests_get'));
+    await ui.settle();
+    ok('LR20', squash(area()).includes('второй.txt'), 'обновление заявки стёрло очередь');
+    await release();
+    eq('LR20', 'обе в свою', await uploaded(2), [
+      [7, 'первый.txt'],
+      [7, 'второй.txt'],
+    ]);
+
+    release = holdUploads();
+    S.reject = (name) => (name === 'третий.txt' ? 'type_not_allowed' : null);
+    await drop([file('третий.txt')]);
+    await openCard(8);
+    ok('LR20', !squash(area()).includes('третий.txt'), 'файл виден в другой заявке');
+    await drop([file('свой.txt')]);
+    await release();
+    eq('LR20', 'после смены', await uploaded(2), [
+      [7, 'третий.txt'],
+      [8, 'свой.txt'],
+    ]);
+    ok('LR20', !squash(area()).includes('третий.txt'), 'отказ прежней виден в другой заявке');
+
+    // Очередь сама по себе, без пересоздания компонента: так её держит Trackly.
+    const { createIntakeQueue } = await import(pkgUrl('attachments', 'intakeQueue.svelte.ts'));
+    let parent = 20;
+    const q = createIntakeQueue({
+      kind: () => 'request',
+      id: () => parent,
+      intakeAllowed: () => true,
+      toast: () => {},
+    });
+    await q.load(false);
+    release = holdUploads();
+    q.enqueue([file('а.txt'), file('б.txt')]);
+    parent = 21;
+    await release();
+    eq('LR20', 'номер взят при выборе', await uploaded(2), [
+      [20, 'а.txt'],
+      [20, 'б.txt'],
+    ]);
+    S.reject = () => 'type_not_allowed';
+    release = holdUploads();
+    q.enqueue([file('в.txt'), file('г.txt')]);
+    parent = 22;
+    q.reset();
+    eq('LR20', 'сброс убирает плитки', q.pending.length, 0);
+    await release();
+    eq('LR20', 'очередь прежней снята', await uploaded(1), [[21, 'в.txt']]);
+    eq('LR20', 'отказ прежней не показан', q.errors, []);
+    S.reject = null;
+    // Предел перечитывается, а карточку уже сменили.
+    let answer;
+    S.hold = { names: ['attachments_list'], wait: new Promise((done) => (answer = done)) };
+    q.enqueue([file('большой.bin', 1024 * 1024 + 1)]);
+    parent = 23;
+    S.list = () => ({ ...OPEN, maxSizeBytes: 0 });
+    q.reset();
+    S.hold = null;
+    answer();
+    await ui.settle();
+    eq('LR20', 'большой не ушёл в другую', [H.uploads, q.errors], [[], []]);
+  });
+
+  await guard('LR21', async () => {
+    const MB = 1024 * 1024;
+    let limit = MB;
+    S.list = () => ({ canAttach: true, maxSizeBytes: limit });
+    await openCard(7);
+    await filesReady();
+    const lines = () => {
+      const box = nodes(area()).find((n) => n.getAttribute?.('role') === 'alert');
+      return box ? [squash(tag('strong', box)[0]), ...tag('li', box).map(squash)] : [];
+    };
+    H.calls = [];
+    await drop([file('большой.bin', 2 * MB), file('пустой.txt', 0)]);
+    eq('LR21', 'отказы', lines(), [
+      'Не приложено файлов: 2',
+      '«пустой.txt» — файл пустой.',
+      '«большой.bin» — больше 1 МБ (размер файла 2 МБ).',
+    ]);
+    ok('LR21', H.calls.includes('attachments_list'), 'предел не перечитан');
+    eq('LR21', 'ничего не ушло', H.uploads, []);
+    await fire(button('Скрыть'), 'click');
+    eq('LR21', '«Скрыть»', [lines(), doc.activeElement === heading()], [[], true]);
+    limit = 3 * MB;
+    await drop([file('большой.bin', 2 * MB)]);
+    eq('LR21', 'предел подняли', [await uploaded(1), lines()], [[[7, 'большой.bin']], []]);
+    limit = MB;
+    S.reject = () => 'too_large';
+    await drop([file('большой.bin', 2 * MB)]);
+    await uploaded(1);
+    eq('LR21', 'отказ сервера', lines(), [
+      'Не приложено файлов: 1',
+      '«большой.bin» — больше 1 МБ (размер файла 2 МБ).',
+    ]);
+    S.reject = null;
+    await openCard(8);
+    eq('LR21', 'другая заявка', lines(), []);
+    const folder = {
+      types: ['Files'],
+      items: [
+        {
+          kind: 'file',
+          webkitGetAsEntry: () => ({ isDirectory: true, name: 'Папка' }),
+          getAsFile: () => file('Папка'),
+        },
+      ],
+    };
+    await fire(area(), 'drop', { dataTransfer: folder });
+    eq(
+      'LR21',
+      'папка',
+      [lines()[1], H.uploads],
+      ['«Папка» — это папка. Приложите файлы из неё.', []],
+    );
+  });
+
+  await guard('LR22', async () => {
+    let items = [att(1)];
+    S.list = () => ({ items, ...OPEN });
+    await openCard(7);
+    eq('LR22', 'загружены', tiles(), ['файл1.pdf']);
+    items = [att(1), att(2)];
+    const change = async (parentKind, parentId) => {
+      H.calls = [];
+      await send({ type: 'attachments_changed', parentKind, parentId });
+      return H.calls.includes('attachments_list');
+    };
+    eq('LR22', 'чужая заявка', [await change('request', 8), tiles()], [false, ['файл1.pdf']]);
+    eq('LR22', 'устройство', [await change('device', 7), tiles()], [false, ['файл1.pdf']]);
+    let answer;
+    S.hold = { names: ['attachments_list'], wait: new Promise((done) => (answer = done)) };
+    eq('LR22', 'своя', await change('request', 7), true);
+    eq('LR22', 'пока читается', [tiles(), spinners()], [['файл1.pdf'], []]);
+    S.hold = null;
+    answer();
+    await ui.settle();
+    eq('LR22', 'обновлена', tiles(), ['файл1.pdf', 'файл2.pdf']);
+    items = [];
+    for (const h of [...H.resync]) h();
+    await until(() => tiles().length === 0);
+    eq('LR22', 'ресинк', tiles(), []);
   });
 
   await app.close();
@@ -2524,6 +3036,166 @@ const MUTANTS = [
     from,
     to,
     expect: 'LR17',
+  })),
+  ...[
+    [
+      'кнопка приёма всегда',
+      FILES,
+      '{#if q.canAttach}\n      <LkButton',
+      '{#if true}\n      <LkButton',
+    ],
+    ['«Удалить» у чужого', FILES, 'if (q.canDeleteItem(item))', 'if (item)'],
+    ['«Удалённые» всем', FILES, '{#if q.canManageDeleted && q.deletedItems', '{#if q.deletedItems'],
+    ['«Восстановить» после правки', FILES, 'if (!item.removedByEdit) own', 'own'],
+    ['чужой файл считается своим', QUEUE, 'item.uploadedById === currentUser()?.id', 'true'],
+    ['право удалять любые не учтено', QUEUE, 'if (list.canDeleteAny) return true;', ''],
+    [
+      'право на удалённые по роли',
+      QUEUE,
+      '$derived(list?.canManageDeleted ?? false)',
+      "$derived(currentUser()?.role === 'admin')",
+    ],
+    [
+      'стереть без права',
+      QUEUE,
+      'list?.canAttach ?? false',
+      "(list?.canAttach ?? false) || currentUser()?.role === 'admin'",
+    ],
+    [
+      'тексты подтверждений перепутаны',
+      QUEUE,
+      '  canManageDeleted\n    ?',
+      '  !canManageDeleted\n    ?',
+    ],
+    ['удаление без подтверждения', FILES, 'q.confirmDelete = item;', 'void q.doDelete();'],
+    [
+      'стирание вместо удаления',
+      QUEUE,
+      'attachments.remove(item.id)',
+      'attachments.purge(item.id)',
+    ],
+    ['после удаления список прежний', QUEUE, 'удалено`);\n      await load(true);', 'удалено`);'],
+    ['потерянный файл как удалённый', FILES, 'start?.missing ? [start] :', ''],
+    ['файл из истории не открывается', INFO, 'files?.open(id)', '{}'],
+    ['«есть (2)» никуда не ведёт', INFO, 'files?.reveal()', '{}'],
+    ['без связи всё доступно', FILES, "offline ? 'Нет связи с сервером' : undefined", 'undefined'],
+    ['«Повторить» теряет фокус', FILES, 'void keepFocus(q.load(false))', 'void q.load(false)'],
+    [
+      'меню без связи доступно',
+      TILE,
+      'aria-haspopup="menu"\n      disabled={disabledWhy !== undefined}',
+      'aria-haspopup="menu"',
+    ],
+  ].map(([name, f, from, to]) => ({ name: `права: ${name}`, file: f, from, to, expect: 'LR18' })),
+  ...[
+    [
+      'окно поверх не мешает',
+      FILES,
+      `document.querySelector('[aria-modal="true"]') === null`,
+      'true',
+    ],
+    ['скрытая вкладка принимает', FILES, "currentTab() === 'requests' &&", ''],
+    ['владельца не спрашивают', QUEUE, 'canAttach && owner.intakeAllowed()', 'canAttach'],
+    [
+      'право приёма не учтено',
+      FILES,
+      '$derived(q.canAttach && !offline)',
+      '$derived(true)',
+      [[QUEUE, [['canAttach && owner.intakeAllowed()', 'owner.intakeAllowed()']]]],
+    ],
+    [
+      'без связи принимает',
+      FILES,
+      '      !offline &&\n',
+      '',
+      [],
+      ['$derived(q.canAttach && !offline)', '$derived(q.canAttach)'],
+    ],
+    [
+      'вставка из поля ввода',
+      QUEUE,
+      "target.closest('input, textarea, [contenteditable]')",
+      'false',
+    ],
+    [
+      'имя скриншота',
+      QUEUE,
+      'new globalThis.File([f], screenshotName(ext), { type: f.type })',
+      'f',
+    ],
+    ['брошенное не принимается', FILES, 'ondrop={q.handleDrop}', ''],
+    ['выбранное не принимается', FILES, 'onchange={q.handlePicked}', ''],
+  ].map(([name, f, from, to, also, second]) => ({
+    name: `приём: ${name}`,
+    file: f,
+    edits: second ? [[from, to], second] : [[from, to]],
+    also,
+    expect: 'LR19',
+  })),
+  ...[
+    [
+      'номер на момент отправки',
+      QUEUE,
+      'entry.parentKind, entry.parentId',
+      'owner.kind(), owner.id()',
+    ],
+    [
+      'отказ прежней в новой',
+      QUEUE,
+      'if (destroyed || entry.view !== view) continue;\n        pending',
+      'pending',
+      [],
+      ['          if (destroyed || entry.view !== view) continue;\n', ''],
+    ],
+    ['очередь прежней не снята', QUEUE, '    view += 1;\n    queue = [];', '    view += 1;'],
+    ['большой файл уходит в другую', QUEUE, 'destroyed || mine !== view', 'destroyed'],
+    ['обновление стирает очередь', FILES, '    void id;\n', '    void requestId;\n'],
+  ].map(([name, f, from, to, also, second]) => ({
+    name: `очередь: ${name}`,
+    file: f,
+    edits: second ? [[from, to], second] : [[from, to]],
+    also,
+    expect: 'LR20',
+  })),
+  ...[
+    ['большой отправляется', 'if (maxBytes > 0 && file.size > maxBytes)', 'if (false)'],
+    ['предел не перечитан', 'const mine = view;\n    await load(true);', 'const mine = view;'],
+    ['предел после отказа прежний', "if (res.rejectCode === 'too_large') await load(true);", ''],
+    ['пустой отправляется', 'file.size === 0', 'false'],
+    ['папка как файл', 'entry?.isDirectory', 'false'],
+    ['«Скрыть» не скрывает', 'hideErrors: () => (errors = [])', 'hideErrors: () => {}'],
+  ].map(([name, from, to]) => ({ name: `отказы: ${name}`, file: QUEUE, from, to, expect: 'LR21' })),
+  {
+    name: 'отказы: «Скрыть» теряет фокус',
+    file: FILES,
+    from: '            void keepFocus(Promise.resolve());\n',
+    to: '',
+    expect: 'LR21',
+  },
+  ...[
+    ['чужая заявка', QUEUE, ' &&\n        ev.parentId === owner.id()', ''],
+    ['чужой вид карточки', QUEUE, 'ev.parentKind === owner.kind() &&', ''],
+    ['подписка не запущена', FILES, '  onMount(q.start);\n', ''],
+    [
+      'ресинк пропущен',
+      QUEUE,
+      'onWsResync(() => {\n      void load(true);\n    })',
+      'onWsResync(() => {})',
+    ],
+    [
+      'обновление со спиннером',
+      FILES,
+      'q.loading && q.list === null',
+      'q.loading',
+      [[QUEUE, [['    if (!silent) {\n      loading = true;', '    {\n      loading = true;']]]],
+    ],
+  ].map(([name, f, from, to, also]) => ({
+    name: `события: ${name}`,
+    file: f,
+    from,
+    to,
+    also,
+    expect: 'LR22',
   })),
 ];
 
