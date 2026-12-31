@@ -58,7 +58,7 @@
   import RequestThread from './chat/RequestThread.svelte';
   import ChatMuteToggle from './chat/ChatMuteToggle.svelte';
   import { tabStore, setTab } from '@trackly/requests/chat/tabStore.svelte';
-  import { unreadFor } from './chat/unreadStore.svelte';
+  import { unreadFor } from '@trackly/requests/chat/unreadStore.svelte';
   import type { AdSettingsDto, ApproveAdRegisterDto } from '../../bindings-phase9';
   import type { CartridgeDto } from '../../bindings';
 

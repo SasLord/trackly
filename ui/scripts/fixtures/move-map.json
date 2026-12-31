@@ -327,6 +327,14 @@
     {
       "from": "ui/src/features/requests/chat/requestChatApi.ts",
       "to": "packages/requests/src/chat/requestChatApi.ts"
+    },
+    {
+      "from": "ui/src/features/requests/chat/requestThreadStore.svelte.ts",
+      "to": "packages/requests/src/chat/requestThreadStore.svelte.ts"
+    },
+    {
+      "from": "ui/src/features/requests/chat/unreadStore.svelte.ts",
+      "to": "packages/requests/src/chat/unreadStore.svelte.ts"
     }
   ]
 }

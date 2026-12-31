@@ -10,7 +10,7 @@
   import UnreadBadge from '@trackly/kit/components/UnreadBadge.svelte';
   import { isTauri } from '@trackly/transport/transport.svelte';
   import { chatUnreadTotal } from '../chat/chatBadge.svelte';
-  import { unreadStore } from '../requests/chat/unreadStore.svelte';
+  import { unreadStore } from '@trackly/requests/chat/unreadStore.svelte';
   import { openProfile } from '../profile/profileState.svelte';
   import UserAvatar from '../profile/UserAvatar.svelte';
   import { closeNav, sidebarNav } from './layout-state.svelte';

@@ -11,7 +11,7 @@
   import Badge from '@trackly/kit/components/Badge.svelte';
   import TableRow from '@trackly/kit/components/TableRow.svelte';
   import UnreadBadge from '@trackly/kit/components/UnreadBadge.svelte';
-  import { unreadFor } from './chat/unreadStore.svelte';
+  import { unreadFor } from '@trackly/requests/chat/unreadStore.svelte';
   import type { RequestDto } from '../../bindings-phase6';
 
   interface Props {

@@ -9,7 +9,7 @@
   import active from 'svelte-spa-router/active';
   import Button from '@trackly/kit/components/Button.svelte';
   import UnreadBadge from '@trackly/kit/components/UnreadBadge.svelte';
-  import { unreadStore, refreshUnread } from '../requests/chat/unreadStore.svelte';
+  import { unreadStore, refreshUnread } from '@trackly/requests/chat/unreadStore.svelte';
   import { sidebarActivePattern } from './sidebar-config';
   import { isTauri } from '@trackly/transport/transport.svelte';
   import { startChatBadge, stopChatBadge, chatUnreadTotal } from '../chat/chatBadge.svelte';

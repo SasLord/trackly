@@ -34,7 +34,7 @@
     requestThread,
     resumeReopen,
     retryRequestThread,
-  } from './requestThreadStore.svelte';
+  } from '@trackly/requests/chat/requestThreadStore.svelte';
   import { buildStateBar, type StateBarInput } from '@trackly/requests/chat/stateBar';
   import { toThreadEvents } from '@trackly/requests/chat/threadEvent';
 

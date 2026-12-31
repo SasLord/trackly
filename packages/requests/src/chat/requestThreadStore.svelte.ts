@@ -8,17 +8,17 @@
 // номера запросов - ответ, который обогнал более поздний.
 import { tick } from 'svelte';
 import { onWsEvent, onWsResync, type WsEvent } from '@trackly/transport/ws';
-import { pushToast } from '@trackly/kit/stores/toast.svelte';
 import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
 import { isGoneOrForbidden } from '@trackly/chat/policies/sendPolicy';
 import { isEditing } from '@trackly/chat/stores/edit.svelte';
 import { openContext } from '@trackly/chat/stores/openContext.svelte';
 import { injectFrame } from '@trackly/chat/stores/realtime.svelte';
 import type { ImConversation, ImDraft } from '@trackly/chat/types';
-import type { RequestChatEventDto } from '../../../bindings';
-import { eventCode } from '@trackly/requests/chat/eventPresentation';
-import { requestChat, type RequestChatOpened } from '@trackly/requests/chat/requestChatApi';
-import { toImFrame } from '@trackly/requests/chat/requestChatFrames';
+import { getRequestsHost } from '../host';
+import type { RequestChatEventDto } from '../types';
+import { eventCode } from './eventPresentation';
+import { requestChat, type RequestChatOpened } from './requestChatApi';
+import { toImFrame } from './requestChatFrames';
 
 /** Серия сигналов (прочтение, реакции, черновик) - одно перечитывание. */
 export const RELOAD_DELAY_MS = 300;
@@ -76,7 +76,8 @@ function blank(phase: 'loading' | 'denied' | 'error'): void {
   const { requestId, conversation } = requestThread;
   waiting = null;
   // Вместе с перепиской уходит и поле ввода с правкой. Тосты чата живут в ней же, поэтому тост приложения.
-  if (conversation !== null && isEditing(conversation.id)) pushToast('info', EDIT_LOST);
+  if (conversation !== null && isEditing(conversation.id))
+    getRequestsHost().toast('info', EDIT_LOST);
   Object.assign(requestThread, closed(), { requestId, phase });
 }
 

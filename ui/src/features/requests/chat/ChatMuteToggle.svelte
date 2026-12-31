@@ -2,7 +2,7 @@
   // Переключатель оповещений чата по одной заявке (D-G2). Состояние — серверное
   // (unreadStore.mutedIds, D-G3); эффектов нет, только $derived. До переноса переписки
   // заглушать нечего: сервер отвечает 404, поэтому колокольчика нет.
-  import { isMuted, toggleMute, unreadStore } from './unreadStore.svelte';
+  import { isMuted, toggleMute, unreadStore } from '@trackly/requests/chat/unreadStore.svelte';
 
   interface Props {
     requestId: number;
