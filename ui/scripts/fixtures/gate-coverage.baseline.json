@@ -331,7 +331,7 @@
     "user-scoped-reset": 303,
     "ws-resync-registry": 303,
     "request-investigation": 48,
-    "request-search": 48
+    "request-search": 183
   },
   "pinned": {
     "attachments-block": {

@@ -12,7 +12,7 @@
 //         статус на месте, список не перечитан; поиск снимают поданная заявка и уход из раздела;
 //   [TS3] заявка открывается на «Информации», сообщение - в «Чате» на своём номере, повторно тоже;
 //         поиск и открытая карточка остаются, статус находки свежий;
-//   [TS4] где совпало: на месте или фрагментом в «Описании»; чужая разметка - текст;
+//   [TS4] где совпало: на месте или фрагментом в «Описании»; чужая разметка - текст; слова типов;
 //   [TS5] includeAdRegister уходит только у Администратора, в том числе с «Показать ещё»;
 //   [TS6] сбой одной секции не трогает другую; без связи поиска нет, после неё он уходит сам;
 //   [TS7] без запроса раздел прежний: вкладки, таблица, порядок и параметры requests_list.
@@ -536,6 +536,20 @@ async function runCases(overrides) {
     await type('жир');
     ok('TS4', squash(messages()[0]).endsWith('😀 до <b>жир</b>'), squash(messages()[0]));
     eq('TS4', 'подсветка сообщения', marks(), ['жир']);
+    const types = ['cartridge_replace', 'repair', 'free_form', 'new_kind'];
+    answer(
+      [],
+      [texts(types.map((requestType, i) => said(9 - i, { requestType, authorName: null })))],
+    );
+    await type('слово');
+    eq(
+      'TS4',
+      'слова типов и сообщения без автора',
+      messages().map((m) => squash(m).replace(/сегодня, \d\d:\d\d /, '')),
+      ['Замена картриджа', 'Ремонт', 'Свободная форма', 'Свободная форма'].map(
+        (word, i) => `Заявка №23 · ${word} слово-${9 - i}`,
+      ),
+    );
     for (const f of [RESULTS, ROW]) {
       let src = fs.readFileSync(abs(f), 'utf8');
       for (const [from, to] of overrides[abs(f)] ?? []) src = src.replace(from, () => to);
@@ -700,6 +714,13 @@ const mutants = [
     ROW,
     "request.requestType === 'cartridge_replace' ? 'subject' : 'description'",
     "'description'",
+    'TS4',
+  ],
+  [
+    'слово типа своё',
+    RESULTS,
+    '{requestTypeLabel(it.requestType)}',
+    "{it.requestType === 'repair' ? 'Починка' : requestTypeLabel(it.requestType)}",
     'TS4',
   ],
   ['нет подсветки', ROW, "{#if parts.match !== ''}", '{#if false}', 'TS4'],
