@@ -116,7 +116,7 @@ async function runCases(overrides) {
   const T = await import(srcUrl(TARGET));
   const { openRequestTarget } = await import(srcUrl(OPEN));
   const { tabStore, setTab } = await import(pkgUrl('requests', 'chat/tabStore.svelte.ts'));
-  const U = await import(srcUrl(REQ + 'chat/unreadStore.svelte.ts'));
+  const U = await import(pkgUrl('requests', 'chat/unreadStore.svelte.ts'));
 
   const bad = [];
   const eq = (code, name, got, want) => {

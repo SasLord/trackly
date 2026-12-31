@@ -20,7 +20,7 @@ import { stripComments } from './_strip.mjs';
 const TAG = '[check-request-access]';
 const ACCESS = '../../packages/requests/src/requestsAccess.ts';
 const SESSION = 'lib/stores/sessionAccess.ts';
-const UNREAD = 'features/requests/chat/unreadStore.svelte.ts';
+const UNREAD = '../../packages/requests/src/chat/unreadStore.svelte.ts';
 const DEVICES = 'features/employee/EmployeeDevicesPage.svelte';
 const PAGE = 'features/requests/RequestsPage.svelte';
 const APP = 'App.svelte';

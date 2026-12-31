@@ -2372,7 +2372,7 @@ function selftest() {
       'лента берёт общий стор чата заявки',
       FOREIGN_FEED,
       "from '@trackly/requests/chat/threadEvent';",
-      "from '../../requests/chat/requestThreadStore.svelte';",
+      "from '@trackly/requests/chat/requestThreadStore.svelte';",
       /\[M29\].*requestThreadStore/,
     ],
     [

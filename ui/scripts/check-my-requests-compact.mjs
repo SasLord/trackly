@@ -34,7 +34,7 @@ const STUBS = {
     request_counts_open: 4, request_counts_in_progress: 3, request_counts_completed: 9,
   });`,
   '$lib/stores/auth.svelte': `export const authStore = { get user() { return globalThis.__h.user; } };`,
-  './chat/unreadStore.svelte': `export const unreadFor = () => 0;`,
+  '@trackly/requests/chat/unreadStore.svelte': `export const unreadFor = () => 0;`,
   'svelte-spa-router': `export const router = { get querystring() { return globalThis.__h.query; } };
   export const push = async () => {};`,
   '@trackly/requests/api': `export const requests = {

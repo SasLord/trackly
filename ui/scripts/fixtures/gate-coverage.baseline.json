@@ -356,7 +356,7 @@
         "ui/src/features/requests/chat/RequestChatNotice.svelte",
         "ui/src/features/requests/chat/ChatMuteToggle.svelte",
         "ui/src/features/requests/chat/chatNotifications.svelte.ts",
-        "ui/src/features/requests/chat/unreadStore.svelte.ts",
+        "packages/requests/src/chat/unreadStore.svelte.ts",
         "packages/requests/src/chat/tabStore.svelte.ts",
         "ui/src/features/requests/RequestDetail.svelte",
         "ui/src/features/layout/sidebar-config.ts",

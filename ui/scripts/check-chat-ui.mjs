@@ -45,6 +45,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const TAG = '[check-chat-ui]';
 const SRC = path.resolve(__dirname, '../src');
 const CHAT = 'features/requests/chat/';
+const UNREAD_STORE = '../../packages/requests/src/chat/unreadStore.svelte.ts';
 const TAB_STORE = '../../packages/requests/src/chat/tabStore.svelte.ts';
 const TARGET = '../../packages/requests/src/requestTarget.ts';
 const REQUIRED = [
@@ -52,7 +53,7 @@ const REQUIRED = [
   `${CHAT}RequestChatNotice.svelte`,
   `${CHAT}ChatMuteToggle.svelte`,
   `${CHAT}chatNotifications.svelte.ts`,
-  `${CHAT}unreadStore.svelte.ts`,
+  UNREAD_STORE,
   TAB_STORE,
   'features/requests/RequestDetail.svelte',
   'features/layout/sidebar-config.ts',
@@ -176,7 +177,7 @@ export function check(files) {
   }
 
   // C6
-  const us = get(`${CHAT}unreadStore.svelte.ts`);
+  const us = get(UNREAD_STORE);
   if (us !== null) {
     if (!us.includes('registerUserScopedReset('))
       fail('C6', 'unreadStore: нет registerUserScopedReset(');
@@ -676,16 +677,12 @@ function selftest(files) {
     {
       name: 'unreadStore не читает mutedRequestIds',
       expect: 'C6',
-      make: swapText(`${CHAT}unreadStore.svelte.ts`, 'of res.mutedRequestIds)', 'of [])'),
+      make: swapText(UNREAD_STORE, 'of res.mutedRequestIds)', 'of [])'),
     },
     {
       name: 'нет сброса при смене пользователя',
       expect: 'C6',
-      make: swapText(
-        `${CHAT}unreadStore.svelte.ts`,
-        'registerUserScopedReset(() => {',
-        'noop(() => {',
-      ),
+      make: swapText(UNREAD_STORE, 'registerUserScopedReset(() => {', 'noop(() => {'),
     },
     {
       name: 'C12: перестановка — линия переехала из .header-row в .subheader',

@@ -71,7 +71,7 @@ const STUBS = {
   '../chat/chatBadge.svelte': `export const chatUnreadTotal = () => 0;
   export const startChatBadge = () => {};
   export const stopChatBadge = () => {};`,
-  '../requests/chat/unreadStore.svelte': `export const unreadStore = { requestsWithUnread: 0 };
+  '@trackly/requests/chat/unreadStore.svelte': `export const unreadStore = { requestsWithUnread: 0 };
   export const refreshUnread = async () => {};`,
   '../requests/chat/chatNotifications.svelte': `export const startChatRealtime = () => () => {};`,
   '../requests/requestTarget': `export const openRequestTarget = () => {};`,

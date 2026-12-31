@@ -1,36 +1,42 @@
 #!/usr/bin/env node
 // [check-unread-store-behavior] Поведенческий гейт счётчиков непрочитанного в чатах заявок
-// (фаза 41.5, планы 11/25; фаза 56, план 28: D-09, D-11, RCH-05).
+// (фаза 41.5, планы 11/25; фаза 56, план 28: D-09, D-11, RCH-05; фаза 57, план 14: D-01, D-16).
 //
 // Исполняет НАСТОЯЩИЕ unreadStore.svelte.ts + requestChatApi.ts + toast.svelte.ts +
 // userScoped.svelte.ts через стенд _rune-harness.mjs; заглушены только WS и apiCall.
 //
 // Кейсы:
-//   [U1] сводка с сервера: byRequest только с count > 0, requestsWithUnread = число таких заявок,
+//   [U1] сводка с сервера: unreadFor, requestsWithUnread = число заявок с count > 0,
 //        mutedIds из mutedRequestIds, loaded = true;
 //   [U2] просмотр двух сообщений из пяти оставляет 3 (что открытие вкладки счётчик не меняет,
 //        держит check-request-chat-tab [B1]);
 //   [U3] request_chat_changed → перечитывание, в том числе по заявке со счётчиком;
-//   [U4] request_chat_state (read с userId null, mute, events), request_status_changed,
+//   [U4] request_chat_state (read с userId null, mute, events, reaction), request_status_changed,
 //        attachments_changed, new_request, access_changed, request_removed → перечитывание;
-//        scope draft и reaction, старые chat_* и постороннее событие — нет; после stop подписка снята;
+//        scope draft, старые chat_* и постороннее событие — нет; после stop подписка снята;
 //   [U5] toggleMute оптимистичен; при ошибке откат + тост «Не удалось изменить оповещения»;
 //        повторный вызов во время полёта → false и без второго запроса;
 //   [U6] resetUserScoped обнуляет стор, а запоздавший ответ прежнего пользователя (сводка, «колокольчик»)
-//        его не перезаписывает;
+//        его не перезаписывает; отложенное перечитывание прежнего пользователя снято;
 //   [U8] ресинк WS перечитывает сводку ровно один раз, mutedIds целы, тостов нет, после stop обработчик снят;
 //   [U7] битый ответ (HTML-строка spa_fallback, нечисловые поля) прежние числа не трогает;
 //   [U9] migrated: false — счётчиков, заглушённых и колокольчика нет, даже если сервер их прислал;
 //        после migrated: true они появляются;
 //   [U10] строка с count 0 (только упоминание или реакция, фаза 57) - ни значка «0», ни заявки в счёте
-//        раздела; соседняя строка с непрочитанным на месте.
+//        раздела; соседняя строка с непрочитанным на месте;
+//   [U11]-[U15] unreadRequestCount: заглушённая не считается; заглушённая с упоминанием считается;
+//        открытая не считается; незаглушённая с одной реакцией считается; заглушённая с одной
+//        реакцией не считается;
+//   [U16] на всех сочетаниях полей unreadRequestCount равен unreadConvCount из пакета чата;
+//   [U17] requestBadges: число, упоминание, реакция и заглушение строки;
+//   [U18] request_removed убирает запись и заглушение сразу, поздний ответ её не возвращает.
 //
 // Usage: node scripts/check-unread-store-behavior.mjs [--selftest]
 
 import { gateMain, installHarness, pkgUrl, srcUrl, until } from './_rune-harness.mjs';
 
 const TAG = '[check-unread-store-behavior]';
-const US = 'features/requests/chat/unreadStore.svelte.ts';
+const US = '../../packages/requests/src/chat/unreadStore.svelte.ts';
 
 const STUBS = {
   '@trackly/transport/ws': `export function onWsEvent(h) { const s = globalThis.__h.ws; s.add(h); return () => s.delete(h); }
@@ -62,6 +68,14 @@ async function runCases(overrides) {
   const scoped = await import(pkgUrl('kit', 'stores/userScoped.svelte.ts'));
   const u = await import(srcUrl(US));
   const s = u.unreadStore;
+  const { setRequestsHost } = await import(pkgUrl('requests', 'host.ts'));
+  setRequestsHost({
+    userId: () => 1,
+    role: () => 'admin',
+    toast: (kind, text) => void toast.pushToast(kind, text),
+    openRequest: () => {},
+  });
+  const { unreadConvCount } = await import(pkgUrl('chat', 'policies/notifyBadge.ts'));
 
   const bad = [];
   const expect = (code, cond, msg) => {
@@ -70,7 +84,11 @@ async function runCases(overrides) {
   const emit = (ev) => {
     for (const h of [...H.ws]) h(ev);
   };
-  const snap = () => JSON.stringify({ b: s.byRequest, n: s.requestsWithUnread });
+  const snap = () => {
+    const counts = Object.entries(s.byRequest).filter(([, r]) => r.count !== 0);
+    const b = Object.fromEntries(counts.map(([id, r]) => [id, r.count]));
+    return JSON.stringify({ b, n: s.requestsWithUnread });
+  };
 
   // U1
   expect('U9', s.migrated === false, 'до первого ответа колокольчик уже показан');
@@ -85,7 +103,7 @@ async function runCases(overrides) {
   };
   await u.refreshUnread();
   expect('U1', u.unreadFor(1) === 3 && u.unreadFor(3) === 1, `счётчики: ${snap()}`);
-  expect('U1', !(2 in s.byRequest) && u.unreadFor(2) === 0, `нулевой счётчик в карте: ${snap()}`);
+  expect('U1', u.unreadFor(2) === 0, `нулевой счётчик: ${u.unreadFor(2)}`);
   expect(
     'U1',
     s.requestsWithUnread === 2,
@@ -139,7 +157,7 @@ async function runCases(overrides) {
   await waitCall('U4', read('mute', 1), true);
   await waitCall('U4', read('events', 1), true);
   await waitCall('U4', read('draft', 1), false);
-  await waitCall('U4', read('reaction'), false);
+  await waitCall('U4', read('reaction'), true);
   await waitCall('U4', { type: 'request_status_changed', requestId: 8 }, true);
   await waitCall('U4', { type: 'attachments_changed', parentKind: 'request', parentId: 8 }, true);
   await waitCall('U4', { type: 'new_request', requestId: 9 }, true);
@@ -211,6 +229,8 @@ async function runCases(overrides) {
     'U6',
     Object.keys(s.byRequest).length === 0 &&
       s.requestsWithUnread === 0 &&
+      s.maxAuditId === 0 &&
+      u.unreadRequestCount(null) === 0 &&
       s.loaded === false &&
       s.migrated === false &&
       Object.keys(s.mutedIds).length === 0,
@@ -308,7 +328,7 @@ async function runCases(overrides) {
   await u.refreshUnread();
   expect(
     'U10',
-    Object.keys(s.byRequest).length === 0 && s.requestsWithUnread === 0,
+    snap() === JSON.stringify({ b: {}, n: 0 }) && u.unreadFor(1) === 0 && u.unreadFor(2) === 0,
     `только упоминание и реакция: ${snap()}`,
   );
   H.api.unread = answer([
@@ -321,6 +341,97 @@ async function runCases(overrides) {
     snap() === JSON.stringify({ b: { 3: 2 }, n: 1 }),
     `рядом с непрочитанным: ${snap()}`,
   );
+
+  // U11-U15: заявки 21-25, открыта 23
+  const row = (requestId, count, mentions, reactions) => ({
+    ...quiet,
+    requestId,
+    count,
+    mentions,
+    reactions,
+  });
+  const load = async (list, mutedRequestIds) => {
+    H.api.unread = async () => ({ migrated: true, items: list, mutedRequestIds, maxAuditId: 12 });
+    await u.refreshUnread();
+  };
+  for (const [code, name, item, muted, open, want] of [
+    ['U11', 'заглушённая с сообщением', row(21, 2, 0, 0), true, null, 0],
+    ['U12', 'заглушённая с упоминанием', row(22, 1, 1, 0), true, null, 1],
+    ['U13', 'открытая', row(23, 2, 1, 1), false, 23, 0],
+    ['U13', 'открыта другая', row(23, 2, 1, 1), false, 24, 1],
+    ['U14', 'незаглушённая с одной реакцией', row(24, 0, 0, 1), false, null, 1],
+    ['U15', 'заглушённая с одной реакцией', row(25, 0, 0, 1), true, null, 0],
+  ]) {
+    await load([item], muted ? [item.requestId] : []);
+    const got = u.unreadRequestCount(open);
+    expect(code, got === want, `${name}: ${got}, ожидалось ${want}`);
+  }
+
+  // U16: 16 сочетаний, открыта каждая по очереди и никакая
+  const combos = Array.from({ length: 16 }, (_, i) => ({
+    muted: (i & 8) > 0,
+    item: row(i + 1, i & 1 ? 3 : 0, i & 2 ? 2 : 0, i & 4 ? 1 : 0),
+  }));
+  await load(
+    combos.map((c) => c.item),
+    combos.filter((c) => c.muted).map((c) => c.item.requestId),
+  );
+  const convs = combos.map(({ muted, item }) => ({
+    id: item.requestId,
+    muted,
+    unreadCount: item.count,
+    unreadMentionCount: item.mentions,
+    unreadReactionCount: item.reactions,
+  }));
+  for (const open of [null, ...convs.map((c) => c.id)]) {
+    const [got, want] = [u.unreadRequestCount(open), unreadConvCount(convs, open)];
+    expect('U16', got === want, `открыта ${open}: ${got}, в чате ${want}`);
+  }
+
+  // U17
+  for (const { muted, item } of combos) {
+    const got = JSON.stringify(u.requestBadges(item.requestId));
+    const want = JSON.stringify({
+      count: item.count,
+      mention: item.mentions > 0,
+      reaction: item.reactions > 0,
+      muted,
+    });
+    expect('U17', got === want, `заявка ${item.requestId}: ${got}, ожидалось ${want}`);
+  }
+  expect(
+    'U17',
+    JSON.stringify(u.requestBadges(99)) ===
+      JSON.stringify({ count: 0, mention: false, reaction: false, muted: false }),
+    'значки заявки без записи',
+  );
+
+  // U18
+  await load([row(31, 2, 0, 0), row(32, 1, 0, 0)], [31]);
+  const stop2 = u.startUnreadRealtime();
+  await new Promise((r) => setTimeout(r, 0));
+  let answerLate;
+  const stale = { migrated: true, items: [row(31, 2, 0, 0)], mutedRequestIds: [31] };
+  H.api.unread = () => new Promise((res) => (answerLate = () => res(stale)));
+  const inFlight = u.refreshUnread();
+  emit({ type: 'request_removed', requestId: 31 });
+  const gone = () => !(31 in s.byRequest) && !u.isMuted(31) && s.requestsWithUnread === 1;
+  expect('U18', gone(), `запись удалённой заявки осталась: ${snap()}`);
+  answerLate();
+  await inFlight;
+  expect('U18', gone(), `поздний ответ вернул удалённую заявку: ${snap()}`);
+
+  // U6: событие пришло прежнему пользователю, перечитывание ещё отложено
+  let asked = 0;
+  H.api.unread = async () => {
+    asked += 1;
+    return H.summary;
+  };
+  emit(read('read'));
+  scoped.resetUserScoped();
+  await new Promise((r) => setTimeout(r, 300));
+  expect('U6', asked === 0, 'отложенное перечитывание прежнего пользователя выполнено');
+  stop2();
   return bad;
 }
 
@@ -342,15 +453,15 @@ const MUTANTS = [
   {
     name: 'прочтение сразу обнуляет счётчик заявки',
     file: US,
-    from: "        if (ev.scope === 'read' ||",
-    to: "        if (ev.scope === 'read') unreadStore.byRequest = { ...unreadStore.byRequest, [ev.requestId]: 0 };\n        if (ev.scope === 'read' ||",
+    from: "        if (ev.scope !== 'draft')",
+    to: "        if (ev.scope === 'read') dropRequest(ev.requestId);\n        if (ev.scope !== 'draft')",
     expect: 'U2',
   },
   {
     name: 'число заявки не уменьшается',
     file: US,
-    from: 'if (i.count > 0) map[i.requestId] = i.count;',
-    to: 'if (i.count > 0) map[i.requestId] = Math.max(i.count, unreadStore.byRequest[i.requestId] ?? 0);',
+    from: 'rows[requestId] = row;',
+    to: 'rows[requestId] = { ...row, count: Math.max(row.count, unreadFor(requestId)) };',
     expect: 'U2',
   },
   {
@@ -363,29 +474,36 @@ const MUTANTS = [
   {
     name: 'прочтение ждёт свой userId',
     file: US,
-    from: "ev.scope === 'read' ||",
-    to: "(ev.scope === 'read' && ev.userId !== null) ||",
+    from: "ev.scope !== 'draft'",
+    to: "ev.scope !== 'draft' && !(ev.scope === 'read' && ev.userId === null)",
     expect: 'U4',
   },
   {
     name: 'mute не перечитывает сводку',
     file: US,
-    from: " || ev.scope === 'mute'",
-    to: '',
+    from: "ev.scope !== 'draft'",
+    to: "ev.scope !== 'draft' && ev.scope !== 'mute'",
     expect: 'U4',
   },
   {
     name: 'просмотр событий не перечитывает сводку',
     file: US,
-    from: " || ev.scope === 'events'",
-    to: '',
+    from: "ev.scope !== 'draft'",
+    to: "ev.scope !== 'draft' && ev.scope !== 'events'",
+    expect: 'U4',
+  },
+  {
+    name: 'reaction не перечитывает сводку',
+    file: US,
+    from: "ev.scope !== 'draft'",
+    to: "ev.scope !== 'draft' && ev.scope !== 'reaction'",
     expect: 'U4',
   },
   {
     name: 'черновик перечитывает сводку',
     file: US,
-    from: "ev.scope === 'read' ||",
-    to: "ev.scope === 'read' || ev.scope === 'draft' ||",
+    from: "if (ev.scope !== 'draft') ",
+    to: '',
     expect: 'U4',
   },
   {
@@ -417,25 +535,102 @@ const MUTANTS = [
     expect: 'U5',
   },
   {
-    name: 'нулевые счётчики попадают в карту',
+    name: 'заявка с нулём считается в разделе',
     file: US,
-    from: '      if (i.count > 0) map[i.requestId] = i.count;',
-    to: '      if (i.count >= 0) map[i.requestId] = i.count;',
+    from: 'filter((r) => r.count > 0)',
+    to: 'filter((r) => r.count >= 0)',
     expect: 'U1',
   },
   {
-    name: 'упоминание без непрочитанного попадает в карту',
+    name: 'упоминание без непрочитанного считается в разделе',
     file: US,
-    from: '      if (i.count > 0) map[i.requestId] = i.count;',
-    to: '      if (i.count > 0 || i.mentions > 0) map[i.requestId] = i.count;',
+    from: 'filter((r) => r.count > 0)',
+    to: 'filter((r) => r.count > 0 || r.mentions > 0)',
     expect: 'U10',
   },
   {
     name: 'реакция без непрочитанного считается в разделе',
     file: US,
-    from: '      if (i.count > 0) map[i.requestId] = i.count;',
-    to: '      if (i.count > 0 || i.reactions > 0) map[i.requestId] = Math.max(i.count, i.reactions);',
+    from: 'filter((r) => r.count > 0)',
+    to: 'filter((r) => r.count > 0 || r.reactions > 0)',
     expect: 'U10',
+  },
+  {
+    name: 'значок Trackly показывает реакции вместо сообщений',
+    file: US,
+    from: 'return unreadStore.byRequest[requestId]?.count ?? 0;',
+    to: 'const r = unreadStore.byRequest[requestId];\n  return r?.count || r?.reactions || 0;',
+    expect: 'U10',
+  },
+  {
+    name: 'заглушение не учтено в счёте',
+    file: US,
+    from: '    muted: isMuted(Number(key)),',
+    to: '    muted: false,',
+    expect: 'U11',
+  },
+  {
+    name: 'упоминание у заглушённой не считается',
+    file: US,
+    from: 'unreadMentionCount: row.mentions',
+    to: 'unreadMentionCount: 0',
+    expect: 'U12',
+  },
+  {
+    name: 'открытая заявка считается',
+    file: US,
+    from: 'unreadConvCount(rows, openRequestId)',
+    to: 'unreadConvCount(rows, null)',
+    expect: 'U13',
+  },
+  {
+    name: 'реакция не считается',
+    file: US,
+    from: 'unreadReactionCount: row.reactions',
+    to: 'unreadReactionCount: 0',
+    expect: 'U14',
+  },
+  {
+    name: 'реакция считается у заглушённой',
+    file: US,
+    from: '    muted: isMuted(Number(key)),',
+    to: '    muted: isMuted(Number(key)) && row.reactions === 0,',
+    expect: 'U15',
+  },
+  {
+    name: 'одно упоминание без сообщений считается у незаглушённой',
+    file: US,
+    from: 'unreadCount: row.count,',
+    to: 'unreadCount: row.count + row.mentions,',
+    expect: 'U16',
+  },
+  {
+    name: 'значок упоминания берётся из числа сообщений',
+    file: US,
+    from: 'mention: (row?.mentions ?? 0) > 0',
+    to: 'mention: (row?.count ?? 0) > 0',
+    expect: 'U17',
+  },
+  {
+    name: 'удалённая заявка ждёт ответа сервера',
+    file: US,
+    from: '        dropRequest(ev.requestId);\n',
+    to: '',
+    expect: 'U18',
+  },
+  {
+    name: 'поздний ответ возвращает удалённую заявку',
+    file: US,
+    from: '  token += 1;\n  const rows',
+    to: '  const rows',
+    expect: 'U18',
+  },
+  {
+    name: 'сброс пользователя не снимает таймер',
+    file: US,
+    from: '  userEpoch += 1;\n  if (timer !== null) {\n    clearTimeout(timer);',
+    to: '  userEpoch += 1;\n  if (timer !== null) {',
+    expect: 'U6',
   },
   {
     name: 'ресинк не зарегистрирован',

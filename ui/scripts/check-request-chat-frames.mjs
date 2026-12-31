@@ -36,7 +36,7 @@ const TAG = '[check-request-chat-frames]';
 const DIR = 'features/requests/chat/';
 const FRAMES = '../../packages/requests/src/chat/requestChatFrames.ts';
 const API = '../../packages/requests/src/chat/requestChatApi.ts';
-const STORE = DIR + 'requestThreadStore.svelte.ts';
+const STORE = '../../packages/requests/src/chat/requestThreadStore.svelte.ts';
 const VIEW = DIR + 'RequestThread.svelte';
 const NOTICE = DIR + 'RequestChatNotice.svelte';
 const HOST = 'features/chat/chatHost.ts';
@@ -231,6 +231,8 @@ async function runCases(overrides) {
   const { chatMessages } = await chatStore('messages');
   const { toImFrame } = await import(srcUrl(FRAMES));
   const S = await import(srcUrl(STORE));
+  // Настоящий адаптер Trackly: тост чата заявки обязан дойти до kit.
+  (await import(srcUrl('features/requests/requestsHost.ts'))).installRequestsHost();
   const badge = await import(srcUrl('features/chat/chatBadge.svelte.ts'));
   const T = S.requestThread;
 
@@ -986,7 +988,7 @@ const MUTANTS = [
   {
     name: 'правка пропала молча вместе с перепиской',
     file: STORE,
-    from: "pushToast('info', EDIT_LOST)",
+    from: "getRequestsHost().toast('info', EDIT_LOST)",
     to: 'void EDIT_LOST',
     expect: 'S6',
   },

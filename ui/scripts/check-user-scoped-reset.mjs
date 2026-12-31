@@ -10,7 +10,8 @@
 //      модульным изменяемым состоянием (let/var, const = new Map|Set|[]|{}|$state)
 //      И обращением к API обязан вызывать registerUserScopedReset(), либо стоять в
 //      таблице EXEMPT с причиной. Правило распространяется и на обычные .ts
-//      (repairLocks.ts: кэш места группы), не только на .svelte.ts.
+//      (repairLocks.ts: кэш места группы), не только на .svelte.ts. Обращение к API - это и
+//      обёртки пакета заявок (requestChatApi, @trackly/requests/api): их сторы общие с Link.
 //  [B] deviceStatuses и deviceTypes: регистрация сброса, обнуление state в 'idle',
 //      страховка employee ДО запроса, проверка поколения перед записью в items
 //      и в catch. placeContentEvents: регистрация сброса.
@@ -68,7 +69,9 @@ function hasModuleState(src, indent) {
 }
 
 function usesApi(src) {
-  return /from\s+['"](?:\$lib\/api\/[^'"]*|(?:\.{1,2}\/)+(?:[\w/]*\/)?api)['"]/.test(src);
+  return /from\s+['"](?:\$lib\/api\/[^'"]*|(?:(?:\.{1,2}\/)+|@trackly\/requests\/)(?:[\w/]*\/)?(?:api|requestChatApi))['"]/.test(
+    src,
+  );
 }
 
 /** Тело первого вызова `head(` ... парной `)`; null, если не нашли. */
@@ -249,6 +252,19 @@ function selftest() {
   expect(
     'repairLocks-unregistered',
     mut('features/requests/repairLocks.ts', 'registerUserScopedReset(() => {', '((() => {'),
+    '[A]',
+  );
+  for (const name of ['unreadStore', 'requestThreadStore']) {
+    const file = `../../packages/requests/src/chat/${name}.svelte.ts`;
+    expect(`${name}-unregistered`, mut(file, 'registerUserScopedReset(', 'noop('), '[A]');
+  }
+  expect(
+    'new-store-on-requests-package',
+    {
+      ...real,
+      'lib/stores/fake.svelte.ts':
+        "import { requests } from '@trackly/requests/api';\nexport const s = $state({ a: 1 });\nexport function load() { return requests.get(1); }\n",
+    },
     '[A]',
   );
   const failed = results.filter(([, ok]) => !ok).map(([n, , d]) => `${n}${d ? ` (${d})` : ''}`);

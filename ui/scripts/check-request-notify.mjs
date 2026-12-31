@@ -129,6 +129,7 @@ async function runCases(overrides) {
   sound.setSoundUrls({ bright: { normal: 'normal', call: 'call' } });
   const { flushSync } = await import('svelte');
   const cn = await import(srcUrl(CN));
+  (await import(srcUrl('features/requests/requestsHost.ts'))).installRequestsHost();
 
   const bad = [];
   const eq = (code, name, got, want) => {
@@ -766,8 +767,8 @@ const MUTANTS = [
     'ресинк показывает тост',
     'E2',
     'const offResync = onWsResync(() => {\n    void refreshUnread();',
-    "const offResync = onWsResync(() => {\n    pushToast('info', 'x');\n    void refreshUnread();",
-    DIR + 'unreadStore.svelte.ts',
+    "const offResync = onWsResync(() => {\n    getRequestsHost().toast('info', 'x');\n    void refreshUnread();",
+    '../../packages/requests/src/chat/unreadStore.svelte.ts',
   ),
   mutant(
     'подпись повода потеряна',
