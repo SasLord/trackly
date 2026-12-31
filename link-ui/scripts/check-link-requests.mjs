@@ -76,6 +76,7 @@ const VIEW = LINK + 'components/ChatView.svelte';
 const REQUESTS = LINK + 'components/requests/RequestsView.svelte';
 const SIDEBAR = LINK + 'components/requests/RequestsSidebar.svelte';
 const ROW = LINK + 'components/requests/RequestRow.svelte';
+const MUTE = LINK + 'components/requests/RequestMuteButton.svelte';
 const CARD = LINK + 'components/requests/RequestCard.svelte';
 const INFO = LINK + 'components/requests/RequestInfo.svelte';
 const HISTORY = LINK + 'components/requests/RequestHistory.svelte';
@@ -188,6 +189,8 @@ async function runCases(overrides) {
   const S = {
     me: 1,
     unread: [],
+    /** Заглушённые заявки. */
+    muted: [],
     hold: null,
     feed: null,
     card: null,
@@ -322,7 +325,7 @@ async function runCases(overrides) {
       migrated: true,
       maxAuditId: 5,
       items: S.unread,
-      mutedRequestIds: [],
+      mutedRequestIds: S.muted,
     }),
     requests_get: (me, { id }) => S.card?.(id) ?? dto(id),
     requests_get_history: (me, { id }) => S.history?.(id) ?? [],
@@ -393,6 +396,7 @@ async function runCases(overrides) {
       SIDEBAR,
       ROW,
       CARD,
+      MUTE,
       INFO,
       HISTORY,
       FILES,
@@ -569,6 +573,7 @@ async function runCases(overrides) {
     try {
       S.hold = null;
       S.unread = [];
+      S.muted = [];
       S.feed = null;
       S.card = S.history = S.files = S.repair = S.list = S.reject = S.scrolledTo = S.chat = null;
       S.modal = false;
@@ -1128,6 +1133,9 @@ async function runCases(overrides) {
     await ui.settle();
     eq('LR7', 'открыта «Информация»', squash(at('prev', option(7))), 'Черновик: Текст такой');
 
+    S.muted = [7];
+    for (const h of H.resync) h();
+    await until(() => unreadStore.mutedIds[7]);
     const muted = await show({ last, unread: 140, mentions: 1, reactions: 1, muted: true });
     eq(
       'LR7',
@@ -1148,6 +1156,10 @@ async function runCases(overrides) {
       muted.el.getAttribute('aria-label'),
       'Ремонт, Ноутбук 7, №7, Создана, непрочитанных: 140, вас упомянули, новая реакция на ваше сообщение, уведомления отключены',
     );
+    unreadStore.loaded = false;
+    unreadStore.mutedIds = {};
+    const early = await show({ unread: 1, muted: true });
+    eq('LR7', 'сводки ещё нет', early.badges, [['cnt mute', '1']]);
     for (const [status, tone] of [
       ['open', 'info'],
       ['in_repair', 'warning'],
@@ -1512,7 +1524,7 @@ async function runCases(overrides) {
       }
     }
     await openCard(7);
-    eq('LR13', 'кнопок обработки нет', tag('button').map(squash), ['Информация', 'Чат']);
+    eq('LR13', 'кнопок обработки нет', tag('button').map(squash), ['', 'Информация', 'Чат']);
   });
 
   await guard('LR14', async () => {
@@ -3536,7 +3548,7 @@ const MUTANTS = [
     ['черновик не показан', "chatOpen || !row.draft ? '' : row.draft.body", "''"],
     ['черновик при открытом чате', 'chatOpen || !row.draft', '!row.draft'],
     ['черновик сырым телом', 'previewText(draft, bodyPlain(draft))', 'draft'],
-    ['колокольчик', '{#if row.muted}', '{#if false}'],
+    ['колокольчик', '{#if muted}', '{#if false}'],
     ['счётчик заглушённой акцентный', 'class="cnt" class:mute={badges.countMuted}', 'class="cnt"'],
     ['«99+»', 'badges.count > 99', 'badges.count > 999'],
     ['тон статуса', 'status {requestStatusTone(row.request.status)}', 'status info'],

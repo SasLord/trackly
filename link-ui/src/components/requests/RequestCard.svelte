@@ -4,7 +4,7 @@
   import LkButton from '@trackly/link-design/LkButton.svelte';
   import LkSpinner from '@trackly/link-design/LkSpinner.svelte';
   import { setTab, tabStore, type RequestTab } from '@trackly/requests/chat/tabStore.svelte';
-  import { unreadFor } from '@trackly/requests/chat/unreadStore.svelte';
+  import { isMuted, unreadFor } from '@trackly/requests/chat/unreadStore.svelte';
   import { feedRow } from '@trackly/requests/feed.svelte';
   import { requestSubject, requestTypeLabel } from '@trackly/requests/labels';
   import { linkStore } from '../../lib/linkState';
@@ -18,6 +18,7 @@
   import { requestsNav } from '../../lib/requestsNav.svelte';
   import { requestTypeIcon } from '../../lib/requestTypeIcon';
   import RequestInfo from './RequestInfo.svelte';
+  import RequestMuteButton from './RequestMuteButton.svelte';
   import RequestThread from './RequestThread.svelte';
 
   // Карточка заявки (Фаза 57, D-04, UI-SPEC §3): шапка, вкладки и состояния.
@@ -119,6 +120,7 @@
         <h2 {title}>{title}</h2>
         <div class="sub">{subtitle}</div>
       </div>
+      <RequestMuteButton requestId={id} {offline} />
     </header>
     <div class="tabs" role="tablist" aria-label="Разделы заявки" bind:this={tablist}>
       {#each TABS as t (t)}
@@ -136,7 +138,7 @@
         >
           {t === 'chat' ? 'Чат' : 'Информация'}
           {#if t === 'chat' && unread > 0}
-            <span class="pill">{unread > 99 ? '99+' : unread}</span>
+            <span class="pill" class:mute={isMuted(id)}>{unread > 99 ? '99+' : unread}</span>
           {/if}
         </button>
       {/each}
@@ -292,6 +294,13 @@
     font-variant-numeric: tabular-nums;
     line-height: 20px;
     text-align: center;
+  }
+
+  .mute {
+    border: 1px solid var(--lk-border);
+    background: var(--lk-sunken);
+    color: var(--lk-text-2);
+    line-height: 18px;
   }
 
   .panel {

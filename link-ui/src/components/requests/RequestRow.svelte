@@ -5,6 +5,7 @@
   import { bodyPlain } from '@trackly/chat/policies/draftDoc';
   import { rowBadges } from '@trackly/chat/policies/notifyBadge';
   import { previewLine, previewText, type Preview } from '@trackly/chat/policies/preview';
+  import { isMuted, unreadStore } from '@trackly/requests/chat/unreadStore.svelte';
   import { eventText } from '@trackly/requests/historyLabels';
   import {
     requestStatusLabel,
@@ -39,10 +40,12 @@
   const type = $derived(requestTypeLabel(row.request.requestType));
   const subject = $derived(requestSubject(row.request));
   const status = $derived(requestStatusLabel(row.request.status));
+  // Тот же источник, что у кнопки в карточке: нажатие и откат видны в строке сразу.
+  const muted = $derived(unreadStore.loaded ? isMuted(id) : row.muted);
   const badges = $derived(
     rowBadges({
       id,
-      muted: row.muted,
+      muted,
       unreadCount: row.unread,
       unreadMentionCount: row.mentions,
       unreadReactionCount: row.reactions,
@@ -94,7 +97,7 @@
       (badges.count > 0 ? `, непрочитанных: ${badges.count}` : '') +
       (badges.mention ? ', вас упомянули' : '') +
       (badges.reaction ? ', новая реакция на ваше сообщение' : '') +
-      (row.muted ? ', уведомления отключены' : ''),
+      (muted ? ', уведомления отключены' : ''),
   );
 </script>
 
@@ -115,7 +118,7 @@
     <Icon name={requestTypeIcon(row.request.requestType)} size={20} />
   </span>
   <span class="head">
-    {#if row.muted}<span class="mute-ic"><Icon name="bell-off" size={12} /></span>{/if}
+    {#if muted}<span class="mute-ic"><Icon name="bell-off" size={12} /></span>{/if}
     <span class="type">{type}</span>
     {#if subject !== ''}<span class="subj">· {subject}</span>{/if}
   </span>
