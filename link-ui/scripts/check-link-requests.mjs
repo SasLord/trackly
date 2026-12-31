@@ -76,7 +76,12 @@
 //   [LR44] смена пользователя стирает поле и находки, поздний ответ их не возвращает;
 //   [LR45] уведомления: щелчок ведёт в заявку на нужное место и вкладку, закрывает «Модерацию» и ставит
 //         фокус в карточку; число для трея - беседы и заявки без открытого чата заявки; карточек прежнего
-//         пользователя у следующего нет.
+//         пользователя у следующего нет;
+//   [LR46] «Настройки → Уведомления»: состав, порядок, подписи и подсказки групп у трёх ролей и до
+//         первой ленты, «Новых заявок» у Сотрудника нет; порядок раздела и пояснение внизу;
+//   [LR47] переключатель пишет только своё поле и показывает своё значение, соседи не меняются;
+//   [LR48] отказ сервера возвращает значение и показывает строку, успешная запись её убирает;
+//   [LR49] общий выключатель и обрыв связи делают группы неактивными, значения остаются.
 // Ограничение: вида, настоящего фокуса и WebView2 здесь нет, высоты строк в LR8 подставные. Поведение ленты чата при suspended
 // держит check-link-two-threads.
 //
@@ -124,6 +129,9 @@ const PROXY = path.join(REPO, 'crates/link-app/src/api_proxy.rs');
 const SEARCH = LINK + 'components/requests/RequestSearch.svelte';
 const SEARCH_STORE = REQ + 'search.svelte.ts';
 const SEARCH_BAR = '../../packages/chat/src/components/SearchBar.svelte';
+const SETTINGS = LINK + 'components/SettingsModal.svelte';
+const REASONS = LINK + 'components/NotifyReasons.svelte';
+const SWITCH = '../../packages/link-design/src/LkSwitch.svelte';
 const abs = (rel) => path.join(SRC, rel);
 const SEGMENT = '../../packages/link-design/src/LkSegment.svelte';
 const COMPOSE = '../../packages/chat/src/components/ComposeButton.svelte';
@@ -243,6 +251,8 @@ async function runCases(overrides) {
     posts: [],
     /** Отмена и заглушение: команда и доводы. */
     acts: [],
+    /** Записанные настройки. */
+    prefs: [],
     /** Числа для трея. */
     tray: [],
   };
@@ -383,6 +393,12 @@ async function runCases(overrides) {
     }),
     im_reactions_unread: () => ({ items: [] }),
     im_draft_list: () => ({ drafts: [] }),
+    link_prefs_get: () => S.prefs,
+    link_prefs_set: (me, patch) => {
+      H.prefs.push(patch);
+      if (S.broken.link_prefs_set) return null;
+      return (S.prefs = { ...S.prefs, ...patch });
+    },
     request_printer_options: () => [
       { id: 1, name: 'Принтер 1', place: 'Кабинет 3' },
       { id: 2, name: 'Принтер 2', place: null },
@@ -459,6 +475,9 @@ async function runCases(overrides) {
       COMPOSE,
       SEARCH,
       SEARCH_BAR,
+      SETTINGS,
+      REASONS,
+      SWITCH,
     ].map(abs),
     stubs: STUBS,
     overrides,
@@ -631,6 +650,8 @@ async function runCases(overrides) {
       S.feed = null;
       S.card = S.history = S.files = S.repair = S.list = S.reject = S.scrolledTo = S.chat = null;
       S.find = S.findText = null;
+      S.prefs = {};
+      H.prefs = [];
       S.modal = false;
       S.field = S.focused = null;
       H.posts = [];
@@ -4126,6 +4147,191 @@ async function runCases(overrides) {
     eq('LR45', 'следующему не досталась', visible(), []);
   });
 
+  // --- «Настройки → Уведомления» (LR46-LR49) ---
+  const openSettings = async () => {
+    ui.one('AccountMenu').onsettings();
+    await until(() => modal() !== undefined);
+    await ui.settle();
+  };
+  const modal = () => ui.seen('LkModal').find((p) => p.title === 'Настройки' && p.open);
+  const elems = (name, root) => nodes(root).filter((n) => n.localName === name);
+  const sw = (n) => ({
+    el: n,
+    label: n.getAttribute('aria-label'),
+    on: n.getAttribute('aria-checked') === 'true',
+    off: n.disabled,
+    hint: nodes(n.parentNode).find((x) => x.className === 'hint')?.textContent ?? null,
+  });
+  const switches = (root) =>
+    nodes(root)
+      .filter((n) => n.attrs?.get('role') === 'switch')
+      .map(sw);
+  /** Группы поводов: у них переключатели, у «Вида уведомлений» их нет. */
+  const groups = () =>
+    elems('fieldset')
+      .map((f) => [elems('legend', f)[0]?.textContent, switches(f)])
+      .filter(([, list]) => list.length > 0);
+  const reasons = () => groups().flatMap(([, list]) => list);
+  const common = (label) => switches().find((s) => s.label === label);
+  const alertText = () =>
+    nodes()
+      .find((n) => n.className === 'alert')
+      ?.textContent.trim() ?? null;
+  const REACT = 'Когда кто-то реагирует на ваше сообщение.';
+  const CHAT_ROWS = [
+    ['Сообщения', null],
+    ['Упоминания и ответы мне', 'Приходят, даже если уведомления беседы отключены.'],
+    ['Реакции', REACT],
+  ];
+  const REQUEST_ROWS = [
+    ['Сообщения в заявках', null],
+    ['Упоминания и ответы мне', 'Приходят, даже если оповещения по заявке отключены.'],
+    ['Реакции', REACT],
+    ['Новые заявки', null],
+    ['Смена статуса', 'В работе, выполнена, отклонена и другие — по вашим заявкам.'],
+    ['Прочие события', 'Файлы, перемещения устройства, новые участники.'],
+  ];
+  /** Поля в порядке строк у персонала. */
+  const FIELDS = [
+    'notifChatMessages',
+    'notifChatMentions',
+    'notifChatReactions',
+    'notifReqMessages',
+    'notifReqMentions',
+    'notifReqReactions',
+    'notifReqNew',
+    'notifReqStatus',
+    'notifReqOther',
+  ];
+
+  await guard('LR46', async () => {
+    await openSettings();
+    const look = () => groups().map(([title, list]) => [title, list.map((s) => [s.label, s.hint])]);
+    for (const role of ['admin', 'manager', 'employee', 'до ленты']) {
+      requestsFeed.role = role === 'до ленты' ? 'employee' : role;
+      requestsFeed.loaded = role !== 'до ленты';
+      await ui.settle();
+      const staff = role === 'admin' || role === 'manager';
+      eq('LR46', role, look(), [
+        ['Чат', CHAT_ROWS],
+        ['Заявки', REQUEST_ROWS.filter(([label]) => staff || label !== 'Новые заявки')],
+      ]);
+      eq('LR46', `${role}: всё включено`, reasons().filter((s) => !s.on || s.off).length, 0);
+    }
+    // Порядок раздела: общие настройки, группы, пояснение последним.
+    const text = elems('fieldset')[0].parentNode.textContent.replace(/\s+/g, ' ').trim();
+    const marks = [
+      'Показывать уведомления',
+      'Вид уведомлений',
+      'Сколько показывать',
+      'Звук',
+      'Набор звуков',
+      'Прослушать сигнал упоминания',
+      'Сообщения в заявках',
+      'Прочие события',
+    ].map((m) => text.indexOf(m));
+    ok(
+      'LR46',
+      marks.every((at, i) => at > (marks[i - 1] ?? -1)),
+      `порядок раздела: ${marks}`,
+    );
+    ok(
+      'LR46',
+      text.endsWith(
+        'Отключить уведомления отдельной беседы можно в её меню (⋯ → «Отключить уведомления»), ' +
+          'отдельной заявки — колокольчиком в её карточке.',
+      ),
+      `пояснение: ${text.slice(-160)}`,
+    );
+  });
+
+  await guard('LR47', async () => {
+    await openSettings();
+    // Каждый повод: запись ровно одного поля, на экране меняется только его строка.
+    for (const [i, field] of FIELDS.entries()) {
+      for (const next of [false, true]) {
+        H.prefs = [];
+        await fire(reasons()[i].el, 'click');
+        await until(() => H.prefs.length > 0);
+        await ui.settle();
+        eq('LR47', field, H.prefs, [{ [field]: next }]);
+        eq(
+          'LR47',
+          `${field}: на экране`,
+          reasons().map((s) => s.on),
+          FIELDS.map((f) => (f === field ? next : true)),
+        );
+      }
+    }
+    // Значение с сервера ложится в свою строку.
+    for (const field of FIELDS) {
+      S.prefs = { [field]: false };
+      for (const h of H.ws) h({ type: 'im_state_changed', scope: 'prefs' });
+      const want = FIELDS.map((f) => f !== field);
+      await until(() => JSON.stringify(reasons().map((s) => s.on)) === JSON.stringify(want));
+      eq(
+        'LR47',
+        `${field} с сервера`,
+        reasons().map((s) => s.on),
+        want,
+      );
+    }
+  });
+
+  await guard('LR48', async () => {
+    await openSettings();
+    eq('LR48', 'строки ещё нет', alertText(), null);
+    S.broken = { link_prefs_set: 'INTERNAL' };
+    let release;
+    S.hold = { names: ['link_prefs_set'], wait: new Promise((done) => (release = done)) };
+    const status = () => reasons()[FIELDS.indexOf('notifReqStatus')];
+    await fire(status().el, 'click');
+    eq('LR48', 'сразу', [status().on, alertText()], [false, null]);
+    release();
+    await until(() => alertText() !== null);
+    eq(
+      'LR48',
+      'отказ',
+      [status().on, alertText()],
+      [true, 'Не удалось сохранить настройку. Проверьте связь с сервером и повторите.'],
+    );
+    S.hold = null;
+    S.broken = {};
+    await fire(status().el, 'click');
+    await until(() => alertText() === null);
+    eq('LR48', 'повтор прошёл', [status().on, alertText()], [false, null]);
+  });
+
+  await guard('LR49', async () => {
+    S.prefs = { notifReqOther: false, notifChatMessages: false };
+    await openSettings();
+    const want = FIELDS.map((f) => !(f in { notifReqOther: 1, notifChatMessages: 1 }));
+    for (const h of H.ws) h({ type: 'im_state_changed', scope: 'prefs' });
+    await until(() => !reasons()[0].on);
+    const state = () => [reasons().map((s) => s.on), [...new Set(reasons().map((s) => s.off))]];
+    eq('LR49', 'со связью', state(), [want, [false]]);
+    H.prefs = [];
+    await fire(common('Показывать уведомления').el, 'click');
+    await until(() => !common('Показывать уведомления').on);
+    await ui.settle();
+    eq('LR49', 'общий снят', state(), [want, [true]]);
+    eq('LR49', 'записан только общий', H.prefs, [{ notifEnabled: false }]);
+    await fire(common('Показывать уведомления').el, 'click');
+    await ui.settle();
+    eq('LR49', 'общий возвращён', state(), [want, [false]]);
+    await setState({ kind: 'offline', server: 's' });
+    eq(
+      'LR49',
+      'нет связи',
+      [...state(), common('Показывать уведомления').off],
+      [want, [true], true],
+    );
+    ok('LR49', modal() !== undefined, 'обрыв закрыл окно');
+    await setState(connected(1));
+    await until(() => !reasons()[0].off);
+    eq('LR49', 'связь вернулась', state(), [want, [false]]);
+  });
+
   await app.close();
   return bad;
 }
@@ -5611,6 +5817,119 @@ const MUTANTS = [
     from,
     to,
     expect: 'LR45',
+  })),
+  ...[
+    ['«Новые заявки» видит Сотрудник', REASONS, ', staff: true }', ' }', 'LR46'],
+    [
+      'Менеджер не видит «Новых заявок»',
+      REASONS,
+      "requestsFeed.role === 'admin' || requestsFeed.role === 'manager'",
+      "requestsFeed.role === 'admin'",
+      'LR46',
+    ],
+    [
+      'роль не следит за лентой',
+      REASONS,
+      "$derived(requestsFeed.role === 'admin' || requestsFeed.role === 'manager')",
+      'true',
+      'LR46',
+    ],
+    ['подсказка другая', REASONS, 'новые участники.', 'участники.', 'LR46'],
+    ['подсказки не видно', REASONS, 'hint={r.hint}', '', 'LR46'],
+    ['группа без названия', REASONS, '<legend>{g.title}</legend>', '', 'LR46'],
+    [
+      'пояснение прежнее',
+      SETTINGS,
+      `уведомления»),
+          отдельной заявки — колокольчиком в её карточке.`,
+      'уведомления»).',
+      'LR46',
+    ],
+    [
+      'группы под пояснением',
+      SETTINGS,
+      '<NotifyReasons {prefs} disabled={subLocked} onset={set} />\n        <p class="note">',
+      '<p class="note">',
+      'LR46',
+      "      {:else if section === 'look'}",
+      "        <NotifyReasons {prefs} disabled={subLocked} onset={set} />\n      {:else if section === 'look'}",
+    ],
+    [
+      'две строки пишут одно поле',
+      REASONS,
+      '[r.key]: v }',
+      "[r.key === 'notifReqOther' ? 'notifReqStatus' : r.key]: v }",
+      'LR47',
+    ],
+    [
+      'реакции заявок пишут поле чата',
+      REASONS,
+      "key: 'notifReqReactions'",
+      "key: 'notifChatReactions'",
+      'LR47',
+    ],
+    [
+      'реакции пишут прежнее общее поле',
+      SETTINGS,
+      'onset={set}',
+      "onset={(p) => set('notifChatReactions' in p ? { notifReactions: p.notifChatReactions } : p)}",
+      'LR47',
+    ],
+    [
+      'пишет все настройки',
+      REASONS,
+      'onset({ [r.key]: v })',
+      'onset({ ...prefs, [r.key]: v })',
+      'LR47',
+    ],
+    ['пишет прежнее значение', REASONS, '[r.key]: v }', '[r.key]: !v }', 'LR47'],
+    [
+      'показывает чужое значение',
+      REASONS,
+      'checked={prefs[r.key]}',
+      'checked={prefs.notifSound}',
+      'LR47',
+    ],
+    ['об отказе молчит', SETTINGS, 'failed = s.failed;', '', 'LR48'],
+    [
+      'отказ не откатывает',
+      SETTINGS,
+      'prefs = s.prefs;',
+      'if (!s.failed) prefs = s.prefs;',
+      'LR48',
+    ],
+    [
+      'общий выключатель групп не касается',
+      SETTINGS,
+      'offline || !prefs.notifEnabled',
+      'offline',
+      'LR49',
+    ],
+    [
+      'без связи группы активны',
+      SETTINGS,
+      'offline || !prefs.notifEnabled',
+      '!prefs.notifEnabled',
+      'LR49',
+    ],
+    [
+      'снятый общий гасит значения',
+      REASONS,
+      'checked={prefs[r.key]}',
+      'checked={prefs[r.key] && !disabled}',
+      'LR49',
+    ],
+    ['группы не слушают запрет', REASONS, '          {disabled}\n', '', 'LR49'],
+  ].map(([name, file, from, to, expect, from2, to2]) => ({
+    name: `настройки: ${name}`,
+    file,
+    edits: from2
+      ? [
+          [from, to],
+          [from2, to2],
+        ]
+      : [[from, to]],
+    expect,
   })),
 ];
 
