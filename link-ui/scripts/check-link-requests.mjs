@@ -86,7 +86,8 @@
 //   [LR50] к заявке из уведомления под открытой формой: пустая закрыта, заполненная убрана и
 //         возвращается по «Создать заявку»; под открытое окно фокус не уходит;
 //   [LR51] вкладку выбрали стрелками: фокус остаётся на ней, поле ввода его не забирает;
-//   [LR52] окна и меню заявок видны только на «Заявках», просмотр файла тоже и возвращается.
+//   [LR52] окна и меню заявок видны только на «Заявках», просмотр файла тоже и возвращается;
+//   [LR53] файл, который несут мимо «Вложений», не принимается и webview не достаётся.
 // Ограничение: вида, настоящего фокуса и WebView2 здесь нет, высоты строк в LR8 подставные. Поведение ленты чата при suspended
 // держит check-link-two-threads.
 //
@@ -2198,7 +2199,8 @@ async function runCases(overrides) {
     const e = await fire(area(), 'dragover', { dataTransfer });
     const hint = squash(area()).includes('Отпустите, чтобы приложить');
     await fire(area(), 'drop', { dataTransfer });
-    return [e.defaultPrevented, hint];
+    // Отказ App тоже гасит событие, но с видом «нельзя».
+    return [e.defaultPrevented && dataTransfer.dropEffect !== 'none', hint];
   };
   const uploaded = async (n) => {
     await until(() => H.uploads.length >= n, 500);
@@ -4574,6 +4576,32 @@ async function runCases(overrides) {
     ui.one('AttachmentViewer').onClose();
   });
 
+  await guard('LR53', async () => {
+    S.list = () => OPEN;
+    await openCard(7);
+    await filesReady();
+    const carry = async (type, el, types = ['Files']) => {
+      const dataTransfer = { types, ...clip([file('a.txt')]), dropEffect: 'copy' };
+      const e = await fire(el, type, { dataTransfer });
+      return [e.defaultPrevented, dataTransfer.dropEffect];
+    };
+    for (const type of ['dragover', 'drop'])
+      for (const [name, el] of [
+        ['описание', byId('request-panel')],
+        ['список', panel('requests')],
+        ['шапка', tabEl('chat')],
+      ])
+        eq('LR53', `${type}: ${name}`, await carry(type, el), [true, 'none']);
+    eq('LR53', 'текст не трогаем', await carry('dragover', panel('requests'), ['text/plain']), [
+      false,
+      'copy',
+    ]);
+    eq('LR53', 'на «Вложения»', await carry('dragover', area()), [true, 'copy']);
+    await setState({ kind: 'offline', server: 's' });
+    eq('LR53', 'на «Вложения» без связи', await carry('dragover', area()), [true, 'none']);
+    eq('LR53', 'ничего не ушло', H.uploads, []);
+  });
+
   await app.close();
   return bad;
 }
@@ -6335,6 +6363,22 @@ const MUTANTS = [
     ['отметка не снимается', GUARD, 'el.removeAttribute(KEEP)', '{}', 'LR51'],
     ['поле не спрашивает об окне', GUARD, 'return !coveredByDialog(el);', 'return true;', 'LR51'],
     ['смотрит на нижнее окно', GUARD, 'dialogs[dialogs.length - 1]', 'dialogs[0]', 'LR51'],
+    ['файл мимо раздела достаётся webview', APP, '  ondrop={refuseStrayFiles}\n', '', 'LR53'],
+    [
+      'файл мимо раздела: вид «можно»',
+      APP,
+      "    e.dataTransfer.dropEffect = 'none';\n",
+      '',
+      'LR53',
+    ],
+    ['«Вложения» глушатся вместе со всеми', APP, 'e.defaultPrevented || ', '', 'LR53'],
+    [
+      'перетаскивание текста запрещено',
+      APP,
+      "!e.dataTransfer?.types.includes('Files')",
+      '!e.dataTransfer',
+      'LR53',
+    ],
     [
       'окна заявок остаются на экране',
       REQUESTS,

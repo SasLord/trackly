@@ -243,10 +243,18 @@
     await tick();
     focusFromKeyboard(tablist?.querySelector<HTMLButtonElement>('[aria-selected="true"]'));
   }
+  /** Файл несут мимо места, где его ждут: иначе webview мог бы открыть его вместо Link. */
+  function refuseStrayFiles(e: DragEvent) {
+    if (e.defaultPrevented || !e.dataTransfer?.types.includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'none';
+  }
   const aboutServer = $derived('server' in st ? st.server : null);
 </script>
 
 <svelte:window
+  ondragover={refuseStrayFiles}
+  ondrop={refuseStrayFiles}
   onfocus={() => {
     syncWindow();
     onWindowShown();
