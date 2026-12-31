@@ -4,12 +4,12 @@ milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
 last_updated: "2026-12-31T00:00:00.000Z"
-last_activity: 2026-12-31 -- выполнен план 57-28 (28 из 36)
+last_activity: 2026-12-31 -- выполнен план 57-29 (29 из 36)
 progress:
   total_phases: 15
   completed_phases: 8
   total_plans: 165
-  completed_plans: 157
+  completed_plans: 158
   percent: 53
 ---
 
@@ -25,10 +25,15 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 57 (вкладка «Заявки» в Link) — EXECUTING
-Plan: 28 of 36
+Plan: 29 of 36
 Status: Executing
-Last activity: 2026-12-31 -- выполнен план 57-28 (поводы и карточки уведомлений заявок); фаза 56 закрыта 2026-12-30
+Last activity: 2026-12-31 -- выполнен план 57-29 (источник уведомлений заявок); фаза 56 закрыта 2026-12-30
 Progress: [█████░░░░░] 53% (веха v1.6: 8 из 15 фаз)
+
+### 57-29 decisions (2026-12-31)
+
+- Готовы 29 планов из 36 (01-29). Источник `@trackly/requests/notify/source` написан, но в Link не запущен: запуск, щелчки и сводка - план 30.
+- Каждое событие решается один раз, отметка растёт и без показа; граница - `maxAuditId` первой сводки. Гейт `check-link-request-notify` NR1-NR14. LRQ-05 остаётся Pending.
 
 ### 57-28 decisions (2026-12-31)
 
