@@ -4,12 +4,12 @@ milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
 last_updated: "2026-12-31T00:00:00.000Z"
-last_activity: 2026-12-31 -- выполнен план 57-24 (24 из 36)
+last_activity: 2026-12-31 -- выполнен план 57-25 (25 из 36)
 progress:
   total_phases: 15
   completed_phases: 8
   total_plans: 165
-  completed_plans: 153
+  completed_plans: 154
   percent: 53
 ---
 
@@ -25,10 +25,15 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 57 (вкладка «Заявки» в Link) — EXECUTING
-Plan: 24 of 36
+Plan: 25 of 36
 Status: Executing
-Last activity: 2026-12-31 -- выполнен план 57-24 (отмена и заглушение в карточке Link); фаза 56 закрыта 2026-12-30
+Last activity: 2026-12-31 -- выполнен план 57-25 (поиск раздела «Заявки» в Link); фаза 56 закрыта 2026-12-30
 Progress: [█████░░░░░] 53% (веха v1.6: 8 из 15 фаз)
+
+### 57-25 decisions (2026-12-31)
+
+- Готовы 25 планов из 36 (01-25). Поиск в Link - `link-ui/src/components/requests/RequestSearch.svelte`; список на это время спрятан, а не убран. Где совпало, говорит `RequestRow` по `match`.
+- L1 в `check-request-search` разрешает `requestSearch` только из `@trackly/requests/search.svelte`; целиком гейт перенацелит план 27. LRQ-06 и LRQ-07 остаются Pending.
 
 ### 57-24 decisions (2026-12-31)
 
