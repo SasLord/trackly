@@ -4,12 +4,12 @@ milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
 last_updated: "2026-12-31T00:00:00.000Z"
-last_activity: 2026-12-31 -- выполнен план 57-23 (23 из 36)
+last_activity: 2026-12-31 -- выполнен план 57-24 (24 из 36)
 progress:
   total_phases: 15
   completed_phases: 8
   total_plans: 165
-  completed_plans: 152
+  completed_plans: 153
   percent: 53
 ---
 
@@ -25,10 +25,15 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 57 (вкладка «Заявки» в Link) — EXECUTING
-Plan: 23 of 36
+Plan: 24 of 36
 Status: Executing
-Last activity: 2026-12-31 -- выполнен план 57-23 (подача заявки из Link); фаза 56 закрыта 2026-12-30
+Last activity: 2026-12-31 -- выполнен план 57-24 (отмена и заглушение в карточке Link); фаза 56 закрыта 2026-12-30
 Progress: [█████░░░░░] 53% (веха v1.6: 8 из 15 фаз)
+
+### 57-24 decisions (2026-12-31)
+
+- Готовы 24 плана из 36 (01-24). Когда автор может отменить заявку, решает `@trackly/requests/cancelPolicy`; в Trackly условия видимости прежние (D-02), это держит `check-request-flow` [H].
+- Отменяется та версия, которую видели, нажимая кнопку. Заглушение в Link показывается только из `unreadStore` (`isMuted`), а не из строки ленты. LRQ-02, LRQ-05 и LRQ-06 остаются Pending.
 
 ### 57-23 decisions (2026-12-31)
 
