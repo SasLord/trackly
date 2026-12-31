@@ -4,12 +4,12 @@ milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
 last_updated: "2026-12-31T00:00:00.000Z"
-last_activity: 2026-12-31 -- выполнен план 57-27 (27 из 36)
+last_activity: 2026-12-31 -- выполнен план 57-28 (28 из 36)
 progress:
   total_phases: 15
   completed_phases: 8
   total_plans: 165
-  completed_plans: 156
+  completed_plans: 157
   percent: 53
 ---
 
@@ -25,10 +25,15 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 57 (вкладка «Заявки» в Link) — EXECUTING
-Plan: 27 of 36
+Plan: 28 of 36
 Status: Executing
-Last activity: 2026-12-31 -- выполнен план 57-27 (поиск «Чата» без заявок); фаза 56 закрыта 2026-12-30
+Last activity: 2026-12-31 -- выполнен план 57-28 (поводы и карточки уведомлений заявок); фаза 56 закрыта 2026-12-30
 Progress: [█████░░░░░] 53% (веха v1.6: 8 из 15 фаз)
+
+### 57-28 decisions (2026-12-31)
+
+- Готовы 28 планов из 36 (01-28). Настройки уведомлений переводит только `notifyPrefsFrom`; выключенное упоминание - обычное сообщение (`demoted`).
+- `request.type` карточки - готовая подпись типа, не код. Источника событий заявок в Link ещё нет (план 29); LRQ-05 и LRQ-08 остаются Pending.
 
 ### 57-27 decisions (2026-12-31)
 
