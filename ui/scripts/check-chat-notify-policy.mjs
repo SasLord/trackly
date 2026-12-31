@@ -10,7 +10,10 @@
 //   [P9] nextSound: интервал 3 с, «зовут» не гасится ранним обычным; [P10] unreadConvCount (D-23, D-31);
 //   [P11] rowBadges; [P12] догонка; [P13] cardModel (склонения, «Файл: …», усечение);
 //   [P14] stackView/foldBurst/summarize; [P15] systemText; [P16] модули без DOM и рун;
-//   [P17] lifeMs (kind x mode); [P18] createCountdown (пауза, двойная пауза, остаток).
+//   [P17] lifeMs (kind x mode); [P18] createCountdown (пауза, двойная пауза, остаток);
+//   [P19] девять выключателей поводов: включён и выключен, с заглушением и без; чужой повод не
+//        меняется (Фаза 57, D-16/D-18); [P20] поводы заявок: открытая заявка, липкость, звук, сводка;
+//   [P21] notifyPrefsFrom: каждая настройка попадает ровно в своё поле.
 // Мутации: удаление (R-ENABLED, R-MUTE, R-OPEN, B-OPEN), ПЕРЕСТАНОВКА (R-ENABLED после ветки реакции).
 // Ограничение: чистая политика; вид карточек и звук проверяются в приложении.
 //
@@ -28,6 +31,8 @@ const BADGE = path.join(PKGS, 'chat/src/policies/notifyBadge.ts');
 const RELB = '../../packages/chat/src/policies/notifyBadge.ts';
 const CARDS = path.join(PKGS, 'chat/src/policies/notifyCards.ts');
 const RELC = '../../packages/chat/src/policies/notifyCards.ts';
+const PREFS = path.join(PKGS, 'chat/src/policies/notifyPrefs.ts');
+const RELP = '../../packages/chat/src/policies/notifyPrefs.ts';
 const LIFE = path.join(PKGS, 'chat/src/policies/notifyLife.ts');
 const RELL = '../../packages/chat/src/policies/notifyLife.ts';
 
@@ -39,12 +44,150 @@ const conv = ([id, muted, unreadCount, unreadMentionCount, unreadReactionCount])
   unreadReactionCount,
 });
 
+/** Настройки случая поверх базовых; группы сливаются по полям. */
+function withPrefs(base, over = {}) {
+  return {
+    ...base,
+    ...over,
+    chat: { ...base.chat, ...over.chat },
+    requests: { ...base.requests, ...over.requests },
+  };
+}
+
+// Повод, его выключатель и ответ политики: [включён, выключен, включён + заглушено, выключен +
+// заглушено]. '-' - молчит, 'plain' - упоминание показано как обычное сообщение.
+const TALK = [
+  ['messages', { event: 'message' }, ['normal', '-', '-', '-']],
+  [
+    'mentions',
+    { event: 'message', attention: 'mention' },
+    ['attention', 'plain', 'attention', '-'],
+  ],
+  ['mentions', { event: 'message', attention: 'reply' }, ['attention', 'plain', 'attention', '-']],
+  ['mentions', { event: 'message', attention: 'all' }, ['attention', 'plain', 'attention', '-']],
+  [
+    'mentions',
+    { event: 'edit_mention', attention: 'mention' },
+    ['attention', 'plain', 'attention', '-'],
+  ],
+  ['reactions', { event: 'reaction' }, ['reaction', '-', '-', '-']],
+];
+const REASONS = [
+  ...TALK.map((r) => ['chat', ...r]),
+  ...TALK.map((r) => ['requests', ...r]),
+  ['requests', 'created', { event: 'request_new' }, ['normal', '-', 'normal', '-']],
+  ['requests', 'status', { event: 'request_status' }, ['normal', '-', '-', '-']],
+  ['requests', 'other', { event: 'request_event' }, ['normal', '-', '-', '-']],
+];
+const SWITCHES = 9;
+
+function checkReasons(decide, fx, eq) {
+  const ask = (group, input, over) => {
+    const scope = group === 'chat' ? 'chat' : 'request';
+    return decide({ ...fx.baseInput, scope, ...input, prefs: withPrefs(fx.basePrefs, over) });
+  };
+  const view = (d) =>
+    !d.show ? '-' : d.demoted ? `plain${d.priority === 'normal' ? '' : '!'}` : d.priority;
+  const switches = [...new Set(REASONS.map(([g, k]) => `${g}.${k}`))];
+  eq('P19', 'выключателей', switches.length, SWITCHES);
+  for (const [group, key, input, want] of REASONS) {
+    const name = `${group}.${key} ${input.event} ${input.attention ?? ''}`;
+    const off = { [group]: { [key]: false } };
+    const muted = { ...input, convMuted: true };
+    const got = [
+      ask(group, input),
+      ask(group, input, off),
+      ask(group, muted),
+      ask(group, muted, off),
+    ].map(view);
+    eq('P19', name, got, want);
+    for (const other of switches) {
+      if (other === `${group}.${key}`) continue;
+      const [g, k] = other.split('.');
+      const o = { [g]: { [k]: false } };
+      eq('P19', `${name}, выключено ${other}`, view(ask(group, input, o)), want[0]);
+    }
+  }
+  const allOff = Object.fromEntries(
+    ['chat', 'requests'].map((g) => [
+      g,
+      Object.fromEntries(Object.keys(fx.basePrefs[g]).map((k) => [k, false])),
+    ]),
+  );
+  for (const [group, , input] of REASONS)
+    eq('P19', `всё выключено: ${group} ${input.event}`, view(ask(group, input, allOff)), '-');
+  const added = { event: 'added', attention: 'added' };
+  eq('P19', '«добавили» выключателя не имеет', view(ask('chat', added, allOff)), 'attention');
+
+  // Пониженное упоминание: звук и срок обычного сообщения, в догонке - в сводку.
+  const plain = { event: 'message', attention: 'mention' };
+  const noMentions = { requests: { mentions: false } };
+  const p = ask('requests', plain, noMentions);
+  eq('P20', 'упоминание как обычное', [p.sound, p.sticky], ['normal', false]);
+  const c = ask('requests', { ...plain, catchingUp: true }, noMentions);
+  eq('P20', 'и в догонке', [c.show, c.summarize, c.demoted], [false, true, true]);
+  for (const event of ['request_new', 'request_status', 'request_event']) {
+    const d = ask('requests', { event });
+    eq('P20', `${event}: звук и срок`, [d.sound, d.sticky, d.channel], ['normal', false, 'toast']);
+    const s = ask('requests', { event }, { mode: 'sticky' });
+    eq('P20', `${event}: до закрытия`, s.sticky, true);
+    const open = ask('requests', { event, convOpenAndFocused: true });
+    eq('P20', `${event}: заявка открыта`, open.show, event === 'request_new');
+    const sum = ask('requests', { event, catchingUp: true });
+    eq('P20', `${event}: догонка`, [sum.show, sum.summarize], [false, true]);
+    eq('P20', `${event}: своё`, ask('requests', { event, isOwn: true }).show, false);
+    eq(
+      'P20',
+      `${event}: общий выключатель`,
+      ask('requests', { event }, { enabled: false }).show,
+      false,
+    );
+  }
+}
+
+const PREF_PATHS = {
+  notifEnabled: 'enabled',
+  notifSound: 'sound',
+  notifChatMessages: 'chat.messages',
+  notifChatMentions: 'chat.mentions',
+  notifChatReactions: 'chat.reactions',
+  notifReqMessages: 'requests.messages',
+  notifReqMentions: 'requests.mentions',
+  notifReqReactions: 'requests.reactions',
+  notifReqNew: 'requests.created',
+  notifReqStatus: 'requests.status',
+  notifReqOther: 'requests.other',
+};
+
+function checkPrefsMap(from, eq) {
+  const flat = (p) => {
+    const { chat, requests, ...rest } = p;
+    const out = { ...rest };
+    for (const [k, v] of Object.entries(chat)) out[`chat.${k}`] = v;
+    for (const [k, v] of Object.entries(requests)) out[`requests.${k}`] = v;
+    return out;
+  };
+  const on = Object.fromEntries(Object.keys(PREF_PATHS).map((k) => [k, true]));
+  // Прежнее общее поле выключено: оно ни на что не влияет.
+  const base = { ...on, notifReactions: false, notifKind: 'own', notifMode: 'timed' };
+  const all = flat(from(base));
+  const wantPaths = [...Object.values(PREF_PATHS), 'kind', 'mode'].sort();
+  eq('P21', 'поля', Object.keys(all).sort(), wantPaths);
+  eq('P21', 'вид и срок', [all.kind, all.mode], ['own', 'timed']);
+  for (const [field, want] of Object.entries(PREF_PATHS)) {
+    const got = flat(from({ ...base, [field]: false }));
+    const off = Object.keys(got).filter((k) => got[k] === false);
+    eq('P21', field, off, [want]);
+  }
+}
+
 async function runCases(overrides) {
   installHarness({ stubs: {}, overrides });
   const pol = await import(pathToFileURL(POL).href);
   const badge = await import(pathToFileURL(BADGE).href);
   const cards = await import(pathToFileURL(CARDS).href);
   const life = await import(pathToFileURL(LIFE).href);
+  const prefs = await import(pathToFileURL(PREFS).href);
   const fx = JSON.parse(
     fs.readFileSync(path.join(UI, 'scripts/fixtures/chat-notify/cases.json'), 'utf8'),
   );
@@ -56,9 +199,11 @@ async function runCases(overrides) {
   const sub = (got, want) => Object.fromEntries(Object.keys(want).map((k) => [k, got[k]]));
 
   for (const c of fx.decide) {
-    const input = { ...fx.baseInput, ...c.in, prefs: { ...fx.basePrefs, ...(c.prefs ?? {}) } };
+    const input = { ...fx.baseInput, ...c.in, prefs: withPrefs(fx.basePrefs, c.prefs) };
     eq(c.code, c.name, sub(pol.decideNotify(input), c.want), c.want);
   }
+  checkReasons(pol.decideNotify, fx, eq);
+  checkPrefsMap(prefs.notifyPrefsFrom, eq);
   for (const c of fx.sound) {
     const r = pol.nextSound({ lastNormalAt: c.state[0], lastCallAt: c.state[1] }, c.want, c.now);
     eq('P9', c.name, r.play, c.play);
@@ -153,7 +298,7 @@ async function runCases(overrides) {
     eq('P18', 'без срока', [inf.remaining(), inf.expired()], [null, false]);
   }
 
-  for (const f of [POL, BADGE, CARDS, LIFE]) {
+  for (const f of [POL, BADGE, CARDS, LIFE, PREFS]) {
     const src = fs.readFileSync(f, 'utf8');
     if (/\b(document|window)\b|\$state|\$derived|\$effect/.test(src))
       bad.push(`[P16] DOM или руны в ${path.basename(f)}`);
@@ -178,14 +323,14 @@ const MUTANTS = [
     file: REL,
     edits: [
       [ENABLED, ''],
-      ['  const important = isImportant(i);\n', `${ENABLED}  const important = isImportant(i);\n`],
+      ['  // [R-DEMOTE]', `${ENABLED}  // [R-DEMOTE]`],
     ],
     expect: 'P2',
   },
   {
     name: 'удалено R-MUTE',
     file: REL,
-    from: '  if (i.convMuted && !important) return NONE;\n',
+    from: '  if (i.convMuted && !important && !isNew) return NONE;\n',
     to: '',
     expect: 'P3',
   },
@@ -193,7 +338,7 @@ const MUTANTS = [
   {
     name: 'удалено R-OPEN',
     file: REL,
-    from: '  if (i.convOpenAndFocused) return NONE;\n',
+    from: '  if (i.convOpenAndFocused && !isNew) return NONE;\n',
     to: '',
     expect: 'P5',
   },
@@ -207,7 +352,7 @@ const MUTANTS = [
   {
     name: 'удалено R-REACT-PREF',
     file: REL,
-    from: '    if (!i.prefs.reactions) return NONE;\n',
+    from: '    if (!reasonsOf(i).reactions) return NONE;\n',
     to: '',
     expect: 'P4',
   },
@@ -224,6 +369,62 @@ const MUTANTS = [
     from: '  if (i.catchingUp && !important) {',
     to: '  if (false) {',
     expect: 'P12',
+  },
+  {
+    name: 'удалено R-REASON',
+    file: REL,
+    from: '  if (!reasonOn(i, important)) return NONE;\n',
+    to: '',
+    expect: 'P19',
+  },
+  {
+    name: 'упоминания не понижаются (R-DEMOTE)',
+    file: REL,
+    from: 'const demoted = isMention(i) && !reasonsOf(i).mentions;',
+    to: 'const demoted = false;',
+    expect: 'P19',
+  },
+  {
+    name: 'заявка берёт группу «Чат»',
+    file: REL,
+    from: "i.scope === 'request' ? i.prefs.requests : i.prefs.chat",
+    to: 'i.prefs.chat',
+    expect: 'P19',
+  },
+  {
+    name: 'новая заявка заглушается (R-NEW)',
+    file: REL,
+    from: '!important && !isNew',
+    to: '!important',
+    expect: 'P19',
+  },
+  {
+    name: 'новая заявка молчит при открытой заявке (R-NEW)',
+    file: REL,
+    from: 'i.convOpenAndFocused && !isNew',
+    to: 'i.convOpenAndFocused',
+    expect: 'P20',
+  },
+  {
+    name: 'статус пробивает заглушение (R-REQ-PLAIN)',
+    file: REL,
+    from: 'if (isRequestEvent(i.event)) return false;',
+    to: "if (i.event === 'request_status') return true;",
+    expect: 'P19',
+  },
+  {
+    name: 'статус по выключателю прочих событий',
+    file: REL,
+    from: 'return i.prefs.requests.status;',
+    to: 'return i.prefs.requests.other;',
+    expect: 'P19',
+  },
+  {
+    name: 'реакции чата и заявок перепутаны при переводе',
+    file: RELP,
+    from: 'reactions: p.notifReqReactions',
+    to: 'reactions: p.notifChatReactions',
+    expect: 'P21',
   },
   {
     name: '«зовут» гасится ранним обычным',

@@ -20,6 +20,7 @@ import {
   type NotifierView,
 } from '@trackly/chat/stores/notifier.svelte';
 import { systemText, type NotifyItem } from '@trackly/chat/policies/notifyCards';
+import { notifyPrefsFrom } from '@trackly/chat/policies/notifyPrefs';
 import { browserEnv, browserNotifyAllowed, tabTitle } from '@trackly/chat/policies/notifyBrowser';
 import {
   appHasFocus,
@@ -141,13 +142,7 @@ function start(): () => void {
     // Принудительно kind 'system': без фокуса решение уходит в onSystem, в фокусе — в тост.
     // enabled — из настроек: при выключенных уведомлениях уведомитель стопку не копит (U-WR-07);
     // приёмники проверяют его ещё раз в момент показа (звук догонки играет позже решения).
-    getPrefs: () => ({
-      enabled: prefs.notifEnabled,
-      kind: 'system',
-      mode: prefs.notifMode,
-      sound: prefs.notifSound,
-      reactions: prefs.notifReactions,
-    }),
+    getPrefs: () => ({ ...notifyPrefsFrom(prefs), kind: 'system' }),
     // [B-FOCUS-SOURCE]
     windowFocused: () => chatScreenFocused(),
     now: () => Date.now(),

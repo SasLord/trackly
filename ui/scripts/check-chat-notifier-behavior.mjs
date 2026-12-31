@@ -70,6 +70,22 @@ const msg = (id, o = {}) => ({
   ...o,
 });
 
+const PREFS = {
+  enabled: true,
+  kind: 'own',
+  mode: 'timed',
+  sound: true,
+  chat: { messages: true, mentions: true, reactions: true },
+  requests: {
+    messages: true,
+    mentions: true,
+    reactions: true,
+    created: true,
+    status: true,
+    other: true,
+  },
+};
+
 const settle = () => new Promise((r) => setTimeout(r, 25));
 
 async function runCases(overrides) {
@@ -81,7 +97,7 @@ async function runCases(overrides) {
     sounds: [],
     badges: [],
     focused: true,
-    prefs: { enabled: true, kind: 'own', mode: 'timed', sound: true, reactions: true },
+    prefs: PREFS,
     reactions: [],
     fullReactionsDelay: 0,
     syncImpl: async () => ({ conversations: [] }),
@@ -131,7 +147,7 @@ async function runCases(overrides) {
   };
   const fresh = async (list, { keep = false } = {}) => {
     H.focused = true;
-    H.prefs = { enabled: true, kind: 'own', mode: 'timed', sound: true, reactions: true };
+    H.prefs = PREFS;
     H.syncImpl = async () => ({ conversations: [] });
     quiet();
     scoped.resetUserScoped();
@@ -394,7 +410,7 @@ async function runCases(overrides) {
   await settle();
   expect('K10', stack().length === 0, 'реакция в заглушённой дала карточку');
   await fresh([conv(1)]);
-  H.prefs = { ...H.prefs, reactions: false };
+  H.prefs = { ...H.prefs, chat: { ...H.prefs.chat, reactions: false } };
   H.reactions = [react()];
   emit({ type: 'im_state_changed', conversationId: 1, scope: 'reaction' });
   cs.chatConversations.list = [conv(1, { unreadReactionCount: 1 })];
@@ -461,6 +477,28 @@ async function runCases(overrides) {
   changed(1);
   await settle();
   expect('K12', stack().length === 0, 'выключенные уведомления дали карточку');
+
+  // K18: «Упоминания» выключены - карточка обычного сообщения, в догонке она в сводке (Фаза 57).
+  const mention = { attention: 'mention', attentionRev: 6 };
+  await fresh([conv(1)]);
+  H.prefs = { ...H.prefs, chat: { ...H.prefs.chat, mentions: false } };
+  H.syncImpl = async () => syncReply(conv(1), [msg(6, mention)]);
+  changed(1);
+  await settle();
+  expect('K18', stack()[0]?.kind === 'message', `вид карточки: ${stack()[0]?.kind}`);
+  expect('K18', H.sounds.join() === 'normal', `звук: ${H.sounds}`);
+  await fresh([conv(1)]);
+  H.prefs = { ...H.prefs, chat: { ...H.prefs.chat, mentions: false } };
+  const slept = conv(1, { lastSeq: 6, lastRev: 6 });
+  H.syncImpl = async () => syncReply(slept, [msg(6, mention)]);
+  H.listImpl = async () => ({ conversations: [slept] });
+  for (const h of [...H.resync]) h();
+  await settle();
+  expect(
+    'K18',
+    stack().length === 1 && stack()[0].summary?.messages === 1,
+    `догонка: ${stack().map((i) => i.kind)}`,
+  );
 
   // K13
   await fresh([conv(1)]);
@@ -748,6 +786,13 @@ const MUTANTS = [
     from: 'm.seq <= c.lastReadSeq && c.lastReadSeq > m.readBase',
     to: 'm.seq <= c.lastReadSeq',
     expect: 'K15',
+  },
+  {
+    name: 'выключенное упоминание показано упоминанием',
+    file: NF,
+    from: "d.demoted ? { ...a.item, kind: 'message' } : a.item",
+    to: 'a.item',
+    expect: 'K18',
   },
   {
     name: 'догонки перекрываются (U-WR-01)',

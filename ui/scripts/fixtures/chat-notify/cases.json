@@ -4,9 +4,22 @@
     "kind": "own",
     "mode": "timed",
     "sound": true,
-    "reactions": true
+    "chat": {
+      "messages": true,
+      "mentions": true,
+      "reactions": true
+    },
+    "requests": {
+      "messages": true,
+      "mentions": true,
+      "reactions": true,
+      "created": true,
+      "status": true,
+      "other": true
+    }
   },
   "baseInput": {
+    "scope": "chat",
     "event": "message",
     "attention": null,
     "isOwn": false,
@@ -163,7 +176,9 @@
         "event": "reaction"
       },
       "prefs": {
-        "reactions": false
+        "chat": {
+          "reactions": false
+        }
       },
       "want": {
         "show": false

@@ -89,6 +89,15 @@ async function runCases(overrides) {
     notifSound: true,
     notifSoundSet: 'a',
     notifReactions: true,
+    notifChatMessages: true,
+    notifChatMentions: true,
+    notifChatReactions: true,
+    notifReqMessages: true,
+    notifReqMentions: true,
+    notifReqReactions: true,
+    notifReqNew: true,
+    notifReqStatus: true,
+    notifReqOther: true,
     direction: 'A',
     icon: 3,
   };
@@ -368,7 +377,11 @@ async function runCases(overrides) {
   await setPrefs({});
   const silent = stack().length + toastView.visible.length + H.sys.length + H.sounds.length;
   expect('N5', silent === 0, 'показано при выключенных уведомлениях или после включения');
+  // Все поводы выключены: у «Вашего фото» своего выключателя нет (Фаза 57, §10.2).
+  const reasons = Object.keys(basePrefs).filter((k) => /^notif(Chat|Req)/.test(k));
+  await setPrefs(Object.fromEntries(reasons.map((k) => [k, false])));
   await say('changed');
+  expect('N5', reasons.length === 9 && stack().length === 1, 'поводы погасили «Ваше фото»');
   await setPrefs({ notifEnabled: false });
   await setPrefs({});
   expect('N5', stack().length === 0, 'старая карточка всплыла после включения');

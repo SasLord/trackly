@@ -338,6 +338,7 @@ function raise(a: RaiseArgs): void {
   const prefs = deps.getPrefs();
   const focused = deps.windowFocused();
   const d: NotifyDecision = decideNotify({
+    scope: 'chat',
     event: a.event,
     attention: a.attention,
     isOwn: false,
@@ -347,13 +348,14 @@ function raise(a: RaiseArgs): void {
     catchingUp,
     prefs,
   });
+  const item: NotifyItem = d.demoted ? { ...a.item, kind: 'message' } : a.item;
   if (d.summarize) {
-    catchEvents.push({ convId: a.convId, muted: false, kind: a.item.kind, seq: a.seq, id: a.id });
+    catchEvents.push({ convId: a.convId, muted: false, kind: item.kind, seq: a.seq, id: a.id });
     return;
   }
   if (!d.show) return;
   if (d.channel !== 'system') {
-    meta.set(a.item.key, {
+    meta.set(item.key, {
       convId: a.convId,
       seq: a.seq,
       readBase: readSeqOf(a.convId),
@@ -361,7 +363,7 @@ function raise(a: RaiseArgs): void {
       reaction: a.reaction,
     });
   }
-  route(a.item, d.channel);
+  route(item, d.channel);
   wantSound(d.sound);
 }
 

@@ -21,6 +21,7 @@ import {
   type NotifierView,
 } from '@trackly/chat/stores/notifier.svelte';
 import { systemText, type NotifyItem } from '@trackly/chat/policies/notifyCards';
+import { notifyPrefsFrom } from '@trackly/chat/policies/notifyPrefs';
 import { DEFAULT_PREFS, type LinkPrefs } from '@trackly/link-design/prefs';
 import { linkPrefs } from './linkPrefs';
 import { linkUserName } from './linkUser.svelte';
@@ -189,13 +190,7 @@ export function startNotifyBridge(
   setNativeFallback(playSoundNative);
 
   const stopNotifier = startNotifier({
-    getPrefs: () => ({
-      enabled: prefs.notifEnabled,
-      kind: prefs.notifKind,
-      mode: prefs.notifMode,
-      sound: prefs.notifSound,
-      reactions: prefs.notifReactions,
-    }),
+    getPrefs: () => notifyPrefsFrom(prefs),
     windowFocused: () => focused,
     now: () => Date.now(),
     userName: linkUserName,

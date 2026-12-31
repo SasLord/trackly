@@ -13,7 +13,8 @@
 //        соседняя заявка не заглушена;
 //   [N3] чат открыт: окно активно - тихо, не активно - показ; открытие и возврат фокуса снимают тост;
 //   [N4] вне фокуса - ещё и уведомление ОС, переход ведёт в чат заявки;
-//   [N5] настройки: выключено, без звука, без реакций, скрывать через 6 секунд; решение их ждёт;
+//   [N5] настройки: выключено, без звука, поводы группы «Заявки» по одному, скрывать через 6 секунд;
+//        решение их ждёт;
 //   [N6] незакрытых тостов не больше трёх;
 //   [N7] снятие тоста одной заявки не трогает другую, неизвестная заявка - не ошибка;
 //   [N9] смена статуса, вложения и набор текста уведомлений не дают;
@@ -35,6 +36,7 @@ const TAG = '[check-request-notify]';
 const DIR = 'features/requests/chat/';
 const CN = DIR + 'chatNotifications.svelte.ts';
 const TEXT = '../../packages/requests/src/chat/requestNotifyText.ts';
+const PREFS_FROM = '../../packages/chat/src/policies/notifyPrefs.ts';
 const POLICY = '../../packages/chat/src/policies/notifyPolicy.ts';
 
 const STUBS = {
@@ -62,6 +64,15 @@ const PREFS = {
   notifMode: 'sticky',
   notifSound: true,
   notifReactions: true,
+  notifChatMessages: true,
+  notifChatMentions: true,
+  notifChatReactions: true,
+  notifReqMessages: true,
+  notifReqMentions: true,
+  notifReqReactions: true,
+  notifReqNew: true,
+  notifReqStatus: true,
+  notifReqOther: true,
 };
 const deferred = () => {
   const d = {};
@@ -426,9 +437,31 @@ async function runCases(overrides) {
     eq('N5', 'скрывается', toasts()[0]?.sticky, false);
     await post(A, 'Вам', { attention: 'mention' });
     eq('N5', 'упоминание висит', toasts()[0]?.sticky, true);
-    await set({ notifReactions: false });
+    await set({ notifReqReactions: false });
     await react(A, add(A, 'Своё', { authorUserId: ME }).m, '👍');
     eq('N5', 'без реакций', texts(), []);
+    // Поводы гаснут по одному; группа «Чат» заявок не касается (D-18, D-21).
+    await set({ notifReqMentions: false });
+    await post(A, 'Вам', { attention: 'mention' });
+    eq(
+      'N5',
+      'упоминание как обычное сообщение',
+      [texts(), H.played],
+      [['Заявка №23 · Петров П.П.: Вам'], ['normal']],
+    );
+    conv(A).muted = true;
+    toast.clearToasts();
+    await post(A, 'Вам', { attention: 'reply' });
+    eq('N5', 'и подчиняется заглушению', texts(), []);
+    conv(A).muted = false;
+    await set({ notifReqMessages: false });
+    await post(A, 'Пять');
+    eq('N5', 'без сообщений', texts(), []);
+    await post(A, 'Вам', { attention: 'reply' });
+    eq('N5', 'ответ без сообщений', texts().length, 1);
+    await set({ notifChatMessages: false, notifChatMentions: false, notifChatReactions: false });
+    await post(A, 'Шесть');
+    eq('N5', 'группа «Чат» не при чём', texts().length, 1);
     await set({ notifEnabled: false });
     H.focus = false;
     H.sys = [];
@@ -804,8 +837,8 @@ const MUTANTS = [
   mutant(
     'упоминание не пробивает заглушение',
     'N2',
-    'if (i.convMuted && !important)',
-    'if (i.convMuted)',
+    'if (i.convMuted && !important && !isNew)',
+    'if (i.convMuted && !isNew)',
     POLICY,
   ),
   mutant(
@@ -829,9 +862,28 @@ const MUTANTS = [
   ),
   mutant('уведомление ОС и в фокусе', 'N1', "d.channel !== 'toast'", 'true'),
   mutant('вид «своё окно» без уведомления ОС', 'N4', "d.channel !== 'toast'", 'false'),
-  mutant('настройка «выключено» не учтена', 'N5', 'enabled: prefs.notifEnabled', 'enabled: true'),
+  mutant(
+    'настройка «выключено» не учтена',
+    'N5',
+    'enabled: p.notifEnabled',
+    'enabled: true',
+    PREFS_FROM,
+  ),
   mutant('настройка звука не учтена', 'N5', "if (d.sound !== 'none')", 'if (false)'),
-  mutant('настройка реакций не учтена', 'N5', 'reactions: prefs.notifReactions', 'reactions: true'),
+  mutant(
+    'настройка реакций не учтена',
+    'N5',
+    'reactions: p.notifReqReactions',
+    'reactions: true',
+    PREFS_FROM,
+  ),
+  mutant('заявка берёт группу «Чат»', 'N5', "scope: 'request'", "scope: 'chat'"),
+  mutant(
+    'выключенное упоминание подписано',
+    'N5',
+    "d.demoted ? { ...found, item: { ...found.item, kind: 'message' } } : found",
+    'found',
+  ),
   mutant('тост всегда исчезает сам', 'N5', '{ sticky: d.sticky, link }', '{ link }'),
   mutant('решение не ждёт настроек', 'N5', '  await prefsLoad;\n', ''),
   mutant('тосты копятся без предела', 'N6', '  trimSticky();\n', ''),

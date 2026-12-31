@@ -27,6 +27,7 @@ import { gateMain, installHarness, pkgUrl, srcUrl } from './_rune-harness.mjs';
 
 const TAG = '[check-chat-browser-notify]';
 const BN = 'features/chat/chatNotify.svelte.ts';
+const PREFS_FROM = '../../packages/chat/src/policies/notifyPrefs.ts';
 const NB = '../../packages/chat/src/policies/notifyBrowser.ts';
 
 const STUBS = {
@@ -315,6 +316,14 @@ async function runCases(overrides) {
     'уведомление при notifEnabled=false',
   );
 
+  // B13: раздел «Чат» слушает свою группу поводов, а не группу «Заявки» (Фаза 57, D-18, D-21).
+  await fresh([conv(1), conv(2)], { prefs: { notifChatMessages: false } });
+  await newMessage();
+  expect('B13', toasts() === 0, `сообщения чата выключены: ${toasts()}`);
+  await fresh([conv(1), conv(2)], { prefs: { notifReqMessages: false } });
+  await newMessage();
+  expect('B13', toasts() === 1, `сообщения заявок выключены: ${toasts()}`);
+
   // B10: звук отклонён браузером — без исключения и без тоста ошибки.
   await fresh([conv(1), conv(2)], { focus: true });
   H.audioFail = true;
@@ -461,10 +470,17 @@ const MUTANTS = [
   },
   {
     name: 'уведомитель копит стопку при выключенных уведомлениях (U-WR-07)',
-    file: BN,
-    from: '      enabled: prefs.notifEnabled,',
-    to: '      enabled: true,',
+    file: PREFS_FROM,
+    from: 'enabled: p.notifEnabled',
+    to: 'enabled: true',
     expect: 'B8',
+  },
+  {
+    name: 'чат берёт группу «Заявки»',
+    file: '../../packages/chat/src/stores/notifier.svelte.ts',
+    from: "scope: 'chat'",
+    to: "scope: 'request'",
+    expect: 'B13',
   },
   {
     name: 'тост без экрана чата (U-WR-07)',

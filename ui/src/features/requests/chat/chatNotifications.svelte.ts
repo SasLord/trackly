@@ -16,6 +16,7 @@ import {
   type NotifyAttention,
   type NotifyEvent,
 } from '@trackly/chat/policies/notifyPolicy';
+import { notifyPrefsFrom } from '@trackly/chat/policies/notifyPrefs';
 import { playNotifySound } from '@trackly/chat/soundPlayer';
 import { onPrefsSignal } from '@trackly/chat/stores/conversations.svelte';
 import { chatRead } from '@trackly/chat/stores/readTracker.svelte';
@@ -143,9 +144,10 @@ function show(
   conversation: ImConversation,
   event: NotifyEvent,
   attention: NotifyAttention,
-  entry: Entry,
+  found: Entry,
 ): void {
   const d = decideNotify({
+    scope: 'request',
     event,
     attention,
     isOwn: false,
@@ -154,15 +156,10 @@ function show(
     windowFocused: appHasFocus(),
     catchingUp: false,
     // Своего окна уведомлений у Trackly нет: вне фокуса - уведомление ОС.
-    prefs: {
-      enabled: prefs.notifEnabled,
-      kind: 'system',
-      mode: prefs.notifMode,
-      sound: prefs.notifSound,
-      reactions: prefs.notifReactions,
-    },
+    prefs: { ...notifyPrefsFrom(prefs), kind: 'system' },
   });
   if (!d.show) return;
+  const entry: Entry = d.demoted ? { ...found, item: { ...found.item, kind: 'message' } } : found;
   const prev = toastByRequest.get(requestId);
   const joins =
     entry.item.kind === 'message' && prev?.entries.at(-1)?.item.kind === 'message' && isLive(prev);

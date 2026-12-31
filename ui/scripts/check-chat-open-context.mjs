@@ -212,7 +212,21 @@ async function runCases(overrides) {
   cs.startChatConversations();
   ty.startChatTyping();
   nf.startNotifier({
-    getPrefs: () => ({ enabled: true, kind: 'own', mode: 'timed', sound: true, reactions: true }),
+    getPrefs: () => ({
+      enabled: true,
+      kind: 'own',
+      mode: 'timed',
+      sound: true,
+      chat: { messages: true, mentions: true, reactions: true },
+      requests: {
+        messages: true,
+        mentions: true,
+        reactions: true,
+        created: true,
+        status: true,
+        other: true,
+      },
+    }),
     windowFocused: () => true,
     now: () => 0,
     sinks: { onStack() {}, onSystem() {}, onSound() {}, onBadge() {} },
