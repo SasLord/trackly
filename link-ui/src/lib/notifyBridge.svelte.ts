@@ -229,6 +229,16 @@ export function startNotifyBridge(
     }
   }
 
+  // Заявку открыли сами, а не с карточки: её карточки тоже больше не нужны.
+  offs.push(
+    $effect.root(() => {
+      $effect(() => {
+        requests.opened();
+        if (focused) untrack(dropSeenRequest);
+      });
+    }),
+  );
+
   function onFocusState(next: boolean): void {
     if (stopped || next === focused) return;
     focused = next;

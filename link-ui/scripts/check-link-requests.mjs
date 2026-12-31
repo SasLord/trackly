@@ -87,7 +87,10 @@
 //         возвращается по «Создать заявку»; под открытое окно фокус не уходит;
 //   [LR51] вкладку выбрали стрелками: фокус остаётся на ней, поле ввода его не забирает;
 //   [LR52] окна и меню заявок видны только на «Заявках», просмотр файла тоже и возвращается;
-//   [LR53] файл, который несут мимо «Вложений», не принимается и webview не достаётся.
+//   [LR53] файл, который несут мимо «Вложений», не принимается и webview не достаётся;
+//   [LR54] миниатюра, не пришедшая из-за обрыва, запрашивается снова, когда связь вернулась;
+//   [LR55] фокус окна от Rust главнее DOM: счётчик вкладки не расходится с треем;
+//   [LR56] заявку открыли из списка: её карточка «Новая заявка» снята, чужая на месте.
 // Ограничение: вида, настоящего фокуса и WebView2 здесь нет, высоты строк в LR8 подставные. Поведение ленты чата при suspended
 // держит check-link-two-threads.
 //
@@ -129,6 +132,7 @@ const NAV = LINK + 'lib/requestsNav.svelte.ts';
 const BOOT = LINK + 'lib/chatBoot.svelte.ts';
 const HOST = LINK + 'lib/requestsHost.ts';
 const CHAT_HOST = LINK + 'lib/chatHost.ts';
+const BRIDGE = LINK + 'lib/notifyBridge.svelte.ts';
 const MODERATION = LINK + 'lib/moderation.svelte.ts';
 const FEED = REQ + 'feed.svelte.ts';
 const UNREAD = REQ + 'chat/unreadStore.svelte.ts';
@@ -2330,13 +2334,14 @@ async function runCases(overrides) {
     eq('LR18', 'стёрт', H.sent.splice(0), ['attachments_purge 6']);
 
     // Переходы внутри карточки.
-    S.list = () => ({ items: [att(1)], ...OPEN });
+    S.list = () => ({ items: [att(1), lost], ...OPEN });
     S.repair = (requestId) => ({
       requestId,
       visits: [{ id: 1, seq: 1, actNumber: '1', sentAtUtc: 0, returnedAtUtc: null, scanCount: 2 }],
     });
     S.files = () => [
       { attachmentId: 1, action: 'added', state: 'active', name: 'акт', createdAtUtc: NOW },
+      { attachmentId: 4, action: 'added', state: 'active', name: 'утрачен', createdAtUtc: NOW },
     ];
     await openCard(10);
     await until(() => button('есть (2)') !== undefined);
@@ -2349,6 +2354,11 @@ async function runCases(overrides) {
     await fire(button('акт'), 'click');
     viewer = ui.one('AttachmentViewer');
     eq('LR18', 'файл из истории', [viewer.open, viewer.startId], [true, 1]);
+    viewer.onClose();
+    await ui.settle();
+    await fire(button('утрачен'), 'click');
+    viewer = ui.one('AttachmentViewer');
+    eq('LR18', 'потерянный из истории', [viewer.open, viewer.items.map((i) => i.id)], [true, [4]]);
     viewer.onClose();
 
     await setState({ kind: 'offline', server: 's' });
@@ -4602,6 +4612,55 @@ async function runCases(overrides) {
     eq('LR53', 'ничего не ушло', H.uploads, []);
   });
 
+  await guard('LR54', async () => {
+    S.list = () => ({ items: [att(1, { hasThumbnail: true })], ...OPEN });
+    await openCard(7);
+    const thumb = () => tag('img', area())[0];
+    await until(() => thumb() !== undefined);
+    await setState({ kind: 'offline', server: 's' });
+    await fire(thumb(), 'error');
+    eq('LR54', 'не пришла: значок', thumb(), undefined);
+    await setState(connected(1));
+    ok('LR54', thumb() !== undefined, 'связь вернулась, а миниатюры нет');
+    await fire(thumb(), 'error');
+    eq('LR54', 'при связи не повторяем без конца', thumb(), undefined);
+  });
+
+  await guard('LR56', async () => {
+    const visible = () => ui.one('NotifyToastHost').view.visible.map((i) => i.request?.id);
+    for (const h of H.ws)
+      h({ type: 'new_request', requestId: 100, requestType: 'repair', requestedByUserId: 2 });
+    await until(() => visible().length > 0);
+    nav.openRequest(8, { tab: 'info' });
+    await ui.settle();
+    eq('LR56', 'открыли другую', visible(), [100]);
+    nav.openRequest(100, { tab: 'info' });
+    await ui.settle();
+    eq('LR56', 'открыли её', visible(), []);
+  });
+
+  // Последний: дальше стенд слушает фокус от Rust, а не от DOM.
+  await guard('LR55', async () => {
+    S.unread = [unreadRow(7), unreadRow(8)];
+    for (const h of H.resync) h();
+    await until(() => pill() === '2');
+    await openCard(7, {}, { tab: 'chat' });
+    const native = async (on) => {
+      for (const fn of H.native.get('link-window-focus') ?? []) fn({ payload: on });
+      await ui.settle();
+      await until(() => String(H.tray.at(-1)) === pill());
+      return [pill(), H.tray.at(-1)];
+    };
+    doc.hasFocus = () => false;
+    await fire(globalThis.window, 'blur');
+    eq('LR55', 'фокуса нет', pill(), '2');
+    eq('LR55', 'из трея, DOM ещё молчит', await native(true), ['1', 1]);
+    await fire(globalThis.window, 'blur');
+    eq('LR55', 'запоздалый blur', pill(), '1');
+    doc.hasFocus = () => true;
+    eq('LR55', 'ушло в трей', await native(false), ['2', 2]);
+  });
+
   await app.close();
   return bad;
 }
@@ -6370,6 +6429,41 @@ const MUTANTS = [
       "    e.dataTransfer.dropEffect = 'none';\n",
       '',
       'LR53',
+    ],
+    [
+      'потерянный из истории не открывается',
+      FILES,
+      "if (item) activate(item, active ? 'active' : 'deleted');",
+      'q.open(attachmentId);',
+      'LR18',
+    ],
+    [
+      'карточка открытой заявки висит',
+      BRIDGE,
+      '        if (focused) untrack(dropSeenRequest);\n',
+      '',
+      'LR56',
+    ],
+    [
+      'миниатюра не возвращается',
+      TILE,
+      'if (disabledWhy === undefined) thumbFailed = false;',
+      '',
+      'LR54',
+    ],
+    [
+      'вкладка не слушает фокус от Rust',
+      APP,
+      "        if (typeof visible === 'boolean') nativeFocus = visible;\n",
+      '',
+      'LR55',
+    ],
+    [
+      'фокус DOM главнее',
+      APP,
+      "return nativeFocus ?? (document.visibilityState === 'visible' && document.hasFocus());",
+      "return document.visibilityState === 'visible' && document.hasFocus();",
+      'LR55',
     ],
     ['«Вложения» глушатся вместе со всеми', APP, 'e.defaultPrevented || ', '', 'LR53'],
     [

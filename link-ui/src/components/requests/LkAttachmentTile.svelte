@@ -28,6 +28,10 @@
   } = $props();
 
   let thumbFailed = $state(false);
+  // Миниатюра могла не прийти из-за обрыва: связь вернулась - пробуем снова.
+  $effect(() => {
+    if (disabledWhy === undefined) thumbFailed = false;
+  });
 
   const name = $derived(item.originalName);
   const ext = $derived(name.includes('.') ? name.split('.').pop()!.toUpperCase() : '');

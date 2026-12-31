@@ -114,6 +114,8 @@
         stopAllTyping();
       });
       subscribeNative('link-window-focus', (visible) => {
+        if (typeof visible === 'boolean') nativeFocus = visible;
+        syncWindow();
         if (visible === true) onWindowShown();
       });
     }
@@ -218,9 +220,12 @@
   const tabNow = $derived(currentTab());
   const unread = $derived(chatUnreadConvs());
   /** Окно видимо и в фокусе: только тогда открытый чат заявки не входит в счётчик, как и беседа. */
+  // Фокус от Rust главнее DOM, как в notifyBridge: в WebView2 после показа из трея DOM-фокус
+  // запаздывает, и вкладка с треем показывали бы разное.
+  let nativeFocus: boolean | null = null;
   let windowActive = $state(isWindowActive());
   function isWindowActive(): boolean {
-    return document.visibilityState === 'visible' && document.hasFocus();
+    return nativeFocus ?? (document.visibilityState === 'visible' && document.hasFocus());
   }
   function syncWindow() {
     windowActive = isWindowActive();

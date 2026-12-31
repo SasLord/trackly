@@ -111,9 +111,12 @@
     return start?.missing ? [start] : q.viewerItems;
   });
 
-  /** Открыть файл из «Истории». */
+  /** Открыть файл из «Истории»: как щелчок по его плитке, в том числе потерянный. */
   export function open(attachmentId: number): void {
-    q.open(attachmentId);
+    const byId = (i: AttachmentDto) => i.id === attachmentId;
+    const active = q.items.find(byId);
+    const item = active ?? q.deletedItems.find(byId);
+    if (item) activate(item, active ? 'active' : 'deleted');
   }
 
   /** Перейти к разделу: «есть (2)» у захода в сервис. */
