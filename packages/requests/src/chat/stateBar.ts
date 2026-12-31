@@ -4,7 +4,7 @@ import { happenedAt, sinceWhen } from '@trackly/chat/policies/dates';
 import type { StateBarModel } from '@trackly/chat/policies/threadModels';
 import { requestStatusLabel } from '../labels';
 import type { RepairStateDto, RepairVisitDto, RequestChatEventDto, RequestDto } from '../types';
-import { eventCode, eventView } from './eventPresentation';
+import { eventCode, eventView, type EventView } from './eventPresentation';
 import { eventKey } from './threadEvent';
 
 export interface StateBarInput {
@@ -32,6 +32,9 @@ const STATUS_CODES: Record<string, string | undefined> = {
   rejected: 'reject',
   cancelled: 'cancel',
 };
+
+/** Вид статуса вне полосы: тон и иконка те же. */
+export const statusView = (status: string): EventView => eventView(STATUS_CODES[status] ?? '');
 
 const lastNode = (path: string): string => path.split(' / ').pop() ?? path;
 

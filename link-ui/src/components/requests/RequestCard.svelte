@@ -1,0 +1,302 @@
+<script lang="ts">
+  import { tick, untrack, type Snippet } from 'svelte';
+  import Icon from '@trackly/link-design/Icon.svelte';
+  import LkButton from '@trackly/link-design/LkButton.svelte';
+  import LkSpinner from '@trackly/link-design/LkSpinner.svelte';
+  import { setTab, tabStore, type RequestTab } from '@trackly/requests/chat/tabStore.svelte';
+  import { unreadFor } from '@trackly/requests/chat/unreadStore.svelte';
+  import { feedRow } from '@trackly/requests/feed.svelte';
+  import { requestSubject, requestTypeLabel } from '@trackly/requests/labels';
+  import type { RequestDto } from '@trackly/requests/types';
+  import { linkUserId } from '../../lib/linkUser.svelte';
+  import {
+    requestCard,
+    retryRequest,
+    showRequest,
+    startRequestCard,
+  } from '../../lib/requestCard.svelte';
+  import { requestsNav } from '../../lib/requestsNav.svelte';
+  import { requestTypeIcon } from '../../lib/requestTypeIcon';
+  import RequestInfo from './RequestInfo.svelte';
+
+  // Карточка заявки (Фаза 57, D-04, UI-SPEC §3): шапка, вкладки и состояния.
+  let {
+    chat,
+  }: {
+    /** Содержимое «Чата». Пока не передано, вкладки «Чат» нет и открыта «Информация». */
+    chat?: Snippet<[RequestDto]>;
+  } = $props();
+
+  const id = $derived(requestCard.id);
+  const request = $derived(requestCard.request);
+  /** До ответа сервера шапку даёт строка списка. */
+  const shown = $derived(request ?? (id === null ? null : feedRow(id)?.request) ?? null);
+  const title = $derived.by(() => {
+    if (shown === null) return `Заявка №${id}`;
+    const subject = requestSubject(shown);
+    const type = requestTypeLabel(shown.requestType);
+    return subject === '' ? type : `${type} · ${subject}`;
+  });
+  const subtitle = $derived.by(() => {
+    if (shown === null) return '';
+    const own = shown.requestedByUserId === linkUserId();
+    const who = own ? 'ваша заявка' : shown.requesterName?.trim();
+    return who ? `№${id} · ${who}` : `№${id}`;
+  });
+
+  const tabs = $derived<RequestTab[]>(chat ? ['info', 'chat'] : ['info']);
+  const tab = $derived<RequestTab>(chat ? tabStore.active : 'info');
+  const unread = $derived(id === null ? 0 : unreadFor(id));
+  let tablist = $state<HTMLDivElement>();
+
+  $effect(() => {
+    const next = requestsNav.requestId;
+    untrack(() => showRequest(next));
+  });
+  $effect(() => startRequestCard());
+
+  function focusTab(): void {
+    tablist?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus();
+  }
+
+  let focusDone = untrack(() => requestsNav.focusAsked);
+  $effect(() => {
+    if (requestsNav.focusAsked === focusDone) return;
+    focusDone = requestsNav.focusAsked;
+    void tick().then(focusTab);
+  });
+
+  function onkeydown(e: KeyboardEvent): void {
+    const at = tabs.indexOf(tab);
+    let next: number;
+    if (e.key === 'ArrowRight') next = (at + 1) % tabs.length;
+    else if (e.key === 'ArrowLeft') next = (at - 1 + tabs.length) % tabs.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = tabs.length - 1;
+    else return;
+    e.preventDefault();
+    setTab(tabs[next]);
+    void tick().then(focusTab);
+  }
+
+  function retry(): void {
+    retryRequest();
+    // Кнопка исчезает: фокус не должен уйти в начало окна.
+    focusTab();
+  }
+</script>
+
+<section class="card" aria-label="Заявка">
+  {#if id === null}
+    <div class="none">
+      <span class="none-ic"><Icon name="request" size={48} /></span>
+      <p>Выберите заявку слева или создайте новую</p>
+    </div>
+  {:else}
+    <header class="head">
+      <span class="type" aria-hidden="true">
+        <Icon name={requestTypeIcon(shown?.requestType ?? '')} size={18} />
+      </span>
+      <div class="txt">
+        <h2 {title}>{title}</h2>
+        <div class="sub">{subtitle}</div>
+      </div>
+    </header>
+    <div class="tabs" role="tablist" aria-label="Разделы заявки" bind:this={tablist}>
+      {#each tabs as t (t)}
+        <button
+          type="button"
+          role="tab"
+          id="request-tab-{t}"
+          class="tab"
+          aria-selected={t === tab}
+          aria-controls="request-panel"
+          aria-label={t === 'chat' && unread > 0 ? `Чат, непрочитанных: ${unread}` : undefined}
+          tabindex={t === tab ? 0 : -1}
+          onclick={() => setTab(t)}
+          {onkeydown}
+        >
+          {t === 'chat' ? 'Чат' : 'Информация'}
+          {#if t === 'chat' && unread > 0}
+            <span class="pill">{unread > 99 ? '99+' : unread}</span>
+          {/if}
+        </button>
+      {/each}
+    </div>
+    <div class="panel" id="request-panel" role="tabpanel" aria-labelledby="request-tab-{tab}">
+      {#if request !== null}
+        {#if chat && tab === 'chat'}
+          {@render chat(request)}
+        {:else}
+          {#key request.id}<RequestInfo {request} />{/key}
+        {/if}
+      {:else if requestCard.error}
+        <div class="state">
+          <p>Не удалось загрузить заявку.</p>
+          <LkButton onclick={retry}>Повторить</LkButton>
+        </div>
+      {:else}
+        <div class="state loading"><LkSpinner size={24} label="Загрузка заявки…" /></div>
+      {/if}
+    </div>
+  {/if}
+</section>
+
+<style lang="scss">
+  .card {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  p {
+    margin: 0;
+  }
+
+  .none {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--lk-space-3);
+    padding: var(--lk-space-5);
+    text-align: center;
+    color: var(--lk-text-2);
+  }
+
+  .none-ic {
+    display: inline-flex;
+    color: var(--lk-text-3);
+  }
+
+  .head {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: var(--lk-space-3);
+    box-sizing: border-box;
+    height: 56px;
+    padding: 0 var(--lk-space-4);
+  }
+
+  .type {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border-radius: var(--lk-radius-md);
+    background: var(--lk-sunken);
+    color: var(--lk-text-2);
+  }
+
+  .txt {
+    flex: 1;
+    min-width: 0;
+  }
+
+  h2,
+  .sub {
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  h2 {
+    font-size: var(--lk-fs-heading);
+    font-weight: 600;
+    line-height: 20px;
+  }
+
+  .sub {
+    font-size: var(--lk-fs-caption);
+    line-height: 16px;
+    color: var(--lk-text-2);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tabs {
+    flex: none;
+    display: flex;
+    gap: var(--lk-space-4);
+    box-sizing: border-box;
+    height: 40px;
+    padding: 0 var(--lk-space-4);
+    border-bottom: 1px solid var(--lk-border);
+  }
+
+  .tab {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--lk-space-1);
+    padding: 0;
+    border: 0;
+    border-top: 2px solid transparent;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: var(--lk-text-2);
+    font: inherit;
+    white-space: nowrap;
+    cursor: pointer;
+
+    &:hover {
+      color: var(--lk-text);
+    }
+
+    &[aria-selected='true'] {
+      border-bottom-color: var(--lk-accent);
+      color: var(--lk-text);
+      font-weight: 600;
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--lk-focus);
+      outline-offset: -2px;
+    }
+  }
+
+  .pill {
+    min-width: 20px;
+    box-sizing: border-box;
+    padding: 0 6px;
+    border-radius: 10px;
+    background: var(--lk-accent);
+    color: var(--lk-on-accent);
+    font-size: var(--lk-fs-caption);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    line-height: 20px;
+    text-align: center;
+  }
+
+  .panel {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .state {
+    display: grid;
+    justify-items: center;
+    gap: var(--lk-space-3);
+    padding: var(--lk-space-6) var(--lk-space-4);
+    color: var(--lk-text-2);
+  }
+
+  /* Индикатор появляется с задержкой: быстрый ответ не мигает. */
+  .loading {
+    opacity: 0;
+    animation: request-loading 0.15s linear 0.3s forwards;
+  }
+
+  @keyframes request-loading {
+    to {
+      opacity: 1;
+    }
+  }
+</style>

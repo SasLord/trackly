@@ -7,6 +7,7 @@ import { closeRequestThread } from '@trackly/requests/chat/requestThreadStore.sv
 import { resetUnread, startUnreadRealtime } from '@trackly/requests/chat/unreadStore.svelte';
 import { resetRequestsFeed, startRequestsFeed } from '@trackly/requests/feed.svelte';
 import { clearRequestSearch } from '@trackly/requests/search.svelte';
+import { showRequest } from './requestCard.svelte';
 import { resetRequestsNav } from './requestsNav.svelte';
 
 let refs = 0;
@@ -55,6 +56,7 @@ export function resetRequests(): void {
   resetRequestsFeed();
   resetUnread();
   resetRequestsNav();
+  showRequest(null);
   if (running) startRequests();
 }
 

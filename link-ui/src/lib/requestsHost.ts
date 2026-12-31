@@ -12,6 +12,6 @@ export function installLinkRequestsHost(): void {
     role: () => requestsFeed.role,
     // Стопка чата знает только «ошибку» и «сообщение».
     toast: (kind, text) => showChatToast(kind === 'error' ? 'error' : 'info', text),
-    openRequest: (id, tab, seq) => openRequest(id, { tab, seq }),
+    openRequest: (id, tab, seq) => openRequest(id, { tab, seq, focus: true }),
   });
 }

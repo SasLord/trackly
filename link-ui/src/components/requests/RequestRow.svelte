@@ -1,6 +1,5 @@
 <script lang="ts">
   import Icon from '@trackly/link-design/Icon.svelte';
-  import type { IconName } from '@trackly/link-design/icons';
   import { getChatHost } from '@trackly/chat/host';
   import { listTime } from '@trackly/chat/policies/dates';
   import { bodyPlain } from '@trackly/chat/policies/draftDoc';
@@ -14,6 +13,7 @@
     requestTypeLabel,
   } from '@trackly/requests/labels';
   import type { RequestFeedRowDto } from '@trackly/requests/types';
+  import { requestTypeIcon } from '../../lib/requestTypeIcon';
 
   // Строка заявки (Фаза 57, D-06, UI-SPEC §2.2). Все тексты - текстовые узлы.
   let {
@@ -34,8 +34,6 @@
     onopen: (id: number) => void;
     onfocus?: (id: number) => void;
   } = $props();
-
-  const TYPE_ICONS: Record<string, IconName> = { repair: 'wrench', cartridge_replace: 'printer' };
 
   const id = $derived(row.request.id);
   const type = $derived(requestTypeLabel(row.request.requestType));
@@ -114,7 +112,7 @@
   onfocus={() => onfocus?.(id)}
 >
   <span class="type-ic">
-    <Icon name={TYPE_ICONS[row.request.requestType] ?? 'request'} size={20} />
+    <Icon name={requestTypeIcon(row.request.requestType)} size={20} />
   </span>
   <span class="head">
     {#if row.muted}<span class="mute-ic"><Icon name="bell-off" size={12} /></span>{/if}

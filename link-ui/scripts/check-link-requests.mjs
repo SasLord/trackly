@@ -43,7 +43,10 @@ const VIEW = LINK + 'components/ChatView.svelte';
 const REQUESTS = LINK + 'components/requests/RequestsView.svelte';
 const SIDEBAR = LINK + 'components/requests/RequestsSidebar.svelte';
 const ROW = LINK + 'components/requests/RequestRow.svelte';
+const CARD = LINK + 'components/requests/RequestCard.svelte';
+const INFO = LINK + 'components/requests/RequestInfo.svelte';
 const SCREEN = LINK + 'components/moderation/ModerationScreen.svelte';
+const TYPE_ICON = LINK + 'lib/requestTypeIcon.ts';
 const NAV = LINK + 'lib/requestsNav.svelte.ts';
 const BOOT = LINK + 'lib/chatBoot.svelte.ts';
 const HOST = LINK + 'lib/requestsHost.ts';
@@ -139,9 +142,23 @@ async function runCases(overrides) {
   };
 
   // Сервер: у каждого пользователя своя роль, лента, непрочитанное и находки.
-  const S = { me: 1, unread: [], hold: null, feed: null, fail: false, layout: false };
+  const S = { me: 1, unread: [], hold: null, feed: null, card: null, fail: false, layout: false };
   const H = { ws: new Set(), resync: new Set(), native: new Map(), calls: [] };
   globalThis.__h = H;
+  const dto = (id, more = {}) => ({
+    id,
+    requestType: 'repair',
+    status: 'open',
+    requestedByUserId: 2,
+    requesterName: null,
+    printerDeviceId: null,
+    printerName: null,
+    description: null,
+    categoryName: null,
+    resolutionNotes: null,
+    createdAtUtc: 1000,
+    ...more,
+  });
   const row = (id) => ({
     request: { id, requestType: 'repair', status: 'open' },
     activityAtUtc: 1000 + id,
@@ -184,6 +201,10 @@ async function runCases(overrides) {
       items: S.unread,
       mutedRequestIds: [],
     }),
+    requests_get: (me, { id }) => S.card?.(id) ?? dto(id),
+    requests_get_history: () => [],
+    attachments_history: () => [],
+    repairs_get_state: (me, { requestId }) => ({ requestId, visits: [] }),
     requests_search: (me) => ({ items: [hit(me * 100)], nextCursor: null }),
   };
   H.invoke = async (cmd, args) => {
@@ -199,7 +220,7 @@ async function runCases(overrides) {
   };
 
   const ui = await installComponents({
-    real: [APP, VIEW, REQUESTS, SIDEBAR, ROW, SCREEN, SEGMENT, COMPOSE].map(abs),
+    real: [APP, VIEW, REQUESTS, SIDEBAR, ROW, CARD, INFO, SCREEN, SEGMENT, COMPOSE].map(abs),
     stubs: STUBS,
     overrides,
     roots: [path.resolve(abs(LINK))],
@@ -279,6 +300,7 @@ async function runCases(overrides) {
   const { tabStore, setTab } = await import(pkgUrl('requests', 'chat/tabStore.svelte.ts'));
   const { unreadStore } = await import(pkgUrl('requests', 'chat/unreadStore.svelte.ts'));
   const { requestsFeed, setFeedGroup } = await import(pkgUrl('requests', 'feed.svelte.ts'));
+  const { requestCard } = await import(srcUrl(LINK + 'lib/requestCard.svelte.ts'));
   const search = await import(pkgUrl('requests', 'search.svelte.ts'));
   const thread = await import(pkgUrl('requests', 'chat/requestThreadStore.svelte.ts'));
   const { getRequestsHost } = await import(pkgUrl('requests', 'host.ts'));
@@ -345,6 +367,7 @@ async function runCases(overrides) {
       S.hold = null;
       S.unread = [];
       S.feed = null;
+      S.card = null;
       S.fail = false;
       S.layout = false;
       doc.activeElement = doc.body;
@@ -505,12 +528,19 @@ async function runCases(overrides) {
       query: requestSearchState(),
       open: [requestsNav.requestId, requestsNav.jump, thread.requestThread.requestId],
       tab: requestsNav.tab,
+      card: [requestCard.id, requestCard.request?.id ?? null],
     });
     const requestSearchState = () => [
       search.requestSearch.query,
       search.requestSearch.requests.items.length,
     ];
-    const CLEAN = { group: 'active', query: ['', 0], open: [null, null, null], tab: 'chat' };
+    const CLEAN = {
+      group: 'active',
+      query: ['', 0],
+      open: [null, null, null],
+      tab: 'chat',
+      card: [null, null],
+    };
     const fill = async () => {
       S.unread = [unreadRow(100)];
       for (const h of H.ws) h({ type: 'request_chat_state', requestId: 100, scope: 'read' });
@@ -522,7 +552,8 @@ async function runCases(overrides) {
         () =>
           unreadStore.byRequest[100] !== undefined &&
           search.requestSearch.requests.items.length > 0 &&
-          requestsFeed.items.length > 0,
+          requestsFeed.items.length > 0 &&
+          requestCard.request !== null,
       );
       ok('LR3', full, `стенд не наполнил сторы: ${JSON.stringify(seen())}`);
       S.unread = [];
@@ -533,7 +564,7 @@ async function runCases(overrides) {
       let release;
       S.unread = [unreadRow(100)];
       S.hold = {
-        names: ['requests_feed', 'request_chat_unread', 'requests_search'],
+        names: ['requests_feed', 'request_chat_unread', 'requests_search', 'requests_get'],
         wait: new Promise((done) => (release = done)),
       };
       H.calls = [];
@@ -764,7 +795,11 @@ async function runCases(overrides) {
       const prev = nodes(at('prev', el)).find((n) => n.className?.startsWith('pt'));
       return {
         el,
-        icons: ui.seen('Icon').map((p) => p.name),
+        // Значок 48px - карточка «ничего не выбрано», 18px - её шапка, 16px - статус.
+        icons: ui
+          .seen('Icon')
+          .filter((p) => p.size === 20 || p.size === 12)
+          .map((p) => p.name),
         head: squash(at('head', el)),
         prev: squash(at('prev', el)),
         italic: prev.className.includes('it'),
@@ -1337,8 +1372,8 @@ const MUTANTS = [
   {
     name: 'хост теряет место',
     file: HOST,
-    from: 'openRequest(id, { tab, seq })',
-    to: 'openRequest(id, { tab })',
+    from: 'openRequest(id, { tab, seq, focus: true })',
+    to: 'openRequest(id, { tab, focus: true })',
     expect: 'LR2',
   },
   {
@@ -1396,6 +1431,7 @@ const MUTANTS = [
     ['непрочитанное', 'resetUnread();'],
     ['чат заявки', 'closeRequestThread();'],
     ['выбранная заявка', 'resetRequestsNav();'],
+    ['карточка', 'showRequest(null);'],
   ].map(([name, call]) => ({
     name: `сброс: остаётся ${name}`,
     file: BOOT,
@@ -1516,7 +1552,6 @@ const MUTANTS = [
     expect: 'LR6',
   },
   ...[
-    ['значок типа', "repair: 'wrench', cartridge_replace: 'printer'", "repair: 'wrench'"],
     ['тип и предмет без разделителя', '· {subject}', '{subject}'],
     ['чужое сообщение без автора', "kind: 'room',", "kind: 'request',"],
     [
@@ -1547,6 +1582,13 @@ const MUTANTS = [
     ['title без автора', 'author ? `${name}. Автор: ${author}` : name', 'name'],
     ['время не той минуты', 'row.activityAtUtc)}', 'getChatHost().now())}'],
   ].map(([name, from, to]) => ({ name: `строка: ${name}`, file: ROW, from, to, expect: 'LR7' })),
+  {
+    name: 'строка: значок типа',
+    file: TYPE_ICON,
+    from: "repair: 'wrench', cartridge_replace: 'printer'",
+    to: "repair: 'wrench'",
+    expect: 'LR7',
+  },
   {
     name: 'событие не поднимает строку',
     file: FEED,

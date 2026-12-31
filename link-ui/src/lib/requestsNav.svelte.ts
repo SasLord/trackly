@@ -20,12 +20,16 @@ export interface OpenRequestOpts {
   /** Сообщение или событие, на котором открыть ленту; без `tab` ведёт на «Чат». */
   seq?: number;
   auditId?: number;
+  /** Перевести фокус в карточку: открыли не из списка, и нажатой кнопки на экране уже нет. */
+  focus?: boolean;
 }
 
 export const requestsNav = $state({
   tab: 'chat' as LinkTab,
   requestId: null as number | null,
   jump: null as RequestJump | null,
+  /** Растёт с каждой просьбой о фокусе. */
+  focusAsked: 0,
 });
 
 let jumps = 0;
@@ -41,12 +45,13 @@ export function currentTab(): LinkTab | null {
   return moderationScreenOpen() ? null : requestsNav.tab;
 }
 
-export function openRequest(id: number, { tab, seq, auditId }: OpenRequestOpts = {}): void {
+export function openRequest(id: number, { tab, seq, auditId, focus }: OpenRequestOpts = {}): void {
   const toPlace = seq !== undefined || auditId !== undefined;
   const target = tab ?? (toPlace ? 'chat' : undefined);
   if (target !== undefined) setTab(target);
   requestsNav.requestId = id;
   requestsNav.jump = toPlace ? { seq, auditId, n: ++jumps } : null;
+  if (focus) requestsNav.focusAsked += 1;
   showTab('requests');
 }
 
