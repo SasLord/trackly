@@ -4,12 +4,12 @@ milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
 last_updated: "2026-12-31T00:00:00.000Z"
-last_activity: 2026-12-31 -- выполнен план 57-16 (16 из 36)
+last_activity: 2026-12-31 -- выполнен план 57-17 (17 из 36)
 progress:
   total_phases: 15
   completed_phases: 8
   total_plans: 165
-  completed_plans: 145
+  completed_plans: 146
   percent: 53
 ---
 
@@ -25,10 +25,15 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 57 (вкладка «Заявки» в Link) — EXECUTING
-Plan: 16 of 36
+Plan: 17 of 36
 Status: Executing
-Last activity: 2026-12-31 -- выполнен план 57-16 (стор ленты заявок в @trackly/requests); фаза 56 закрыта 2026-12-30
+Last activity: 2026-12-31 -- выполнен план 57-17 (стор поиска по заявкам в @trackly/requests); фаза 56 закрыта 2026-12-30
 Progress: [█████░░░░░] 53% (веха v1.6: 8 из 15 фаз)
+
+### 57-17 decisions (2026-12-31)
+
+- Готовы 17 планов из 36 (01-17). Стор поиска - `@trackly/requests/search.svelte`: две независимые секции, `nothingFound()`, сообщения через новый `requestChat.search`.
+- Link при смене пользователя сам зовёт `clearRequestSearch()`. Правило L1 в `check-request-search` запрещает слово `requestSearch` в `link-ui/src`: первый экран поиска Link должен его сузить. LRQ-07 остаётся Pending.
 
 ### 57-16 decisions (2026-12-31)
 
