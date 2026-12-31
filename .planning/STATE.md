@@ -4,12 +4,12 @@ milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
 last_updated: "2026-12-31T00:00:00.000Z"
-last_activity: 2026-12-31 -- выполнен план 57-19 (19 из 36)
+last_activity: 2026-12-31 -- выполнен план 57-20 (20 из 36)
 progress:
   total_phases: 15
   completed_phases: 8
   total_plans: 165
-  completed_plans: 148
+  completed_plans: 149
   percent: 53
 ---
 
@@ -25,10 +25,15 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 57 (вкладка «Заявки» в Link) — EXECUTING
-Plan: 19 of 36
+Plan: 20 of 36
 Status: Executing
-Last activity: 2026-12-31 -- выполнен план 57-19 (список заявок в Link); фаза 56 закрыта 2026-12-30
+Last activity: 2026-12-31 -- выполнен план 57-20 (карточка заявки в Link); фаза 56 закрыта 2026-12-30
 Progress: [█████░░░░░] 53% (веха v1.6: 8 из 15 фаз)
+
+### 57-20 decisions (2026-12-31)
+
+- Готовы 20 планов из 36 (01-20). Открытая заявка - `link-ui/src/lib/requestCard.svelte.ts` (заявка, ремонт, история); экраны `RequestCard`, `RequestInfo`, `RequestHistory`.
+- Вкладка «Чат» появится, когда план 22 передаст карточке сниппет `chat`; имена файлов и «есть (N)» станут кнопками в плане 21. Открытие не из списка просит фокус: `openRequest(id, { focus: true })`. LRQ-01 и LRQ-06 остаются Pending.
 
 ### 57-19 decisions (2026-12-31)
 
