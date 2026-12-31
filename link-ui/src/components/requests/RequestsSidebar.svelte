@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import LkButton from '@trackly/link-design/LkButton.svelte';
   import LkSegment from '@trackly/link-design/LkSegment.svelte';
   import LkSpinner from '@trackly/link-design/LkSpinner.svelte';
@@ -165,6 +165,12 @@
     els[next]?.focus();
   }
 
+  function onretry(): void {
+    retryFeed();
+    // Кнопка исчезает: фокус остаётся в панели, а не уходит в начало окна.
+    void tick().then(() => scroller?.focus({ preventScroll: true }));
+  }
+
   function onfocusout(e: FocusEvent): void {
     if (!list?.contains(e.relatedTarget as Node | null)) focusedId = null;
   }
@@ -178,7 +184,7 @@
 {/snippet}
 
 {#snippet retry()}
-  <span class="act"><LkButton onclick={retryFeed}>Повторить</LkButton></span>
+  <span class="act"><LkButton onclick={onretry}>Повторить</LkButton></span>
 {/snippet}
 
 <aside class="side" aria-label="Заявки">
@@ -201,7 +207,7 @@
     />
   </div>
 
-  <div class="body" bind:this={scroller} {onscroll}>
+  <div class="body" tabindex="-1" bind:this={scroller} {onscroll}>
     {#if items.length > 0}
       <div
         class="list"
@@ -308,6 +314,11 @@
     overflow-anchor: none;
     scrollbar-width: thin;
     padding-bottom: 8px;
+  }
+
+  .body:focus-visible {
+    outline: 2px solid var(--lk-focus-side);
+    outline-offset: -2px;
   }
 
   .hint {

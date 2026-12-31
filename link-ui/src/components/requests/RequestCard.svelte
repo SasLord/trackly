@@ -180,6 +180,7 @@
     box-sizing: border-box;
     height: 56px;
     padding: 0 var(--lk-space-4);
+    border-bottom: 1px solid var(--lk-border);
   }
 
   .type {
@@ -233,7 +234,9 @@
     display: inline-flex;
     align-items: center;
     gap: var(--lk-space-1);
-    padding: 0;
+    /* Место кольцу фокуса; текст остаётся по краю шапки. */
+    margin: 0 -4px;
+    padding: 0 4px;
     border: 0;
     border-top: 2px solid transparent;
     border-bottom: 2px solid transparent;

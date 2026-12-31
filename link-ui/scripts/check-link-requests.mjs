@@ -24,7 +24,14 @@
 //         неактивны;
 //   [LR10] загрузка, ошибка первой загрузки и подгрузки, нет связи; сбой фонового обновления молчит;
 //   [LR11] одна остановка Tab, стрелки, Home, End, выбор, роли и подписи списка;
-//   [LR12] ad_register не рисуется, даже если сервер его прислал.
+//   [LR12] ad_register не рисуется, даже если сервер его прислал;
+//   [LR13] «Обработка заявки пока в Trackly» - у Менеджера и Администратора, пока заявка активна;
+//   [LR14] шапка и поля трёх типов, комментарий специалиста у Сотрудника, заходы в сервис, история;
+//   [LR15] карточка: ничего не выбрано, загрузка, ошибка с «Повторить», удалена и нет доступа с тостом и
+//         без него по событию, обновление на месте; Esc её не закрывает;
+//   [LR16] вкладки карточки: последняя открытая и названная, счётчик, клавиши, фокус после перехода
+//         не из списка; без содержимого «Чата» открыта «Информация»;
+//   [LR17] поздний ответ прежней заявки не попадает в новую карточку.
 // Ограничение: вида, настоящего фокуса и WebView2 здесь нет, высоты строк в LR8 подставные. Поведение ленты чата при suspended
 // держит check-link-two-threads.
 //
@@ -45,8 +52,11 @@ const SIDEBAR = LINK + 'components/requests/RequestsSidebar.svelte';
 const ROW = LINK + 'components/requests/RequestRow.svelte';
 const CARD = LINK + 'components/requests/RequestCard.svelte';
 const INFO = LINK + 'components/requests/RequestInfo.svelte';
+const HISTORY = LINK + 'components/requests/RequestHistory.svelte';
+const WITH_CHAT = '../../link-ui/scripts/fixtures/RequestCardWithChat.svelte';
 const SCREEN = LINK + 'components/moderation/ModerationScreen.svelte';
 const TYPE_ICON = LINK + 'lib/requestTypeIcon.ts';
+const CARD_STORE = LINK + 'lib/requestCard.svelte.ts';
 const NAV = LINK + 'lib/requestsNav.svelte.ts';
 const BOOT = LINK + 'lib/chatBoot.svelte.ts';
 const HOST = LINK + 'lib/requestsHost.ts';
@@ -142,7 +152,16 @@ async function runCases(overrides) {
   };
 
   // Сервер: у каждого пользователя своя роль, лента, непрочитанное и находки.
-  const S = { me: 1, unread: [], hold: null, feed: null, card: null, fail: false, layout: false };
+  const S = {
+    me: 1,
+    unread: [],
+    hold: null,
+    feed: null,
+    card: null,
+    broken: {},
+    fail: false,
+    layout: false,
+  };
   const H = { ws: new Set(), resync: new Set(), native: new Map(), calls: [] };
   globalThis.__h = H;
   const dto = (id, more = {}) => ({
@@ -202,9 +221,9 @@ async function runCases(overrides) {
       mutedRequestIds: [],
     }),
     requests_get: (me, { id }) => S.card?.(id) ?? dto(id),
-    requests_get_history: () => [],
-    attachments_history: () => [],
-    repairs_get_state: (me, { requestId }) => ({ requestId, visits: [] }),
+    requests_get_history: (me, { id }) => S.history?.(id) ?? [],
+    attachments_history: (me, { parentId }) => S.files?.(parentId) ?? [],
+    repairs_get_state: (me, { requestId }) => S.repair?.(requestId) ?? { requestId, visits: [] },
     requests_search: (me) => ({ items: [hit(me * 100)], nextCursor: null }),
   };
   H.invoke = async (cmd, args) => {
@@ -215,12 +234,26 @@ async function runCases(overrides) {
     // Ответ собран для того, кто спросил, даже если придёт позже.
     const answer = reply[name]?.(S.me, args.args) ?? {};
     if (S.fail && name === 'requests_feed') throw { code: 'INTERNAL', message: 'сбой' };
+    if (S.broken[name]) throw { code: S.broken[name], message: 'сбой' };
     if (S.hold?.names.includes(name)) await S.hold.wait;
     return answer;
   };
 
   const ui = await installComponents({
-    real: [APP, VIEW, REQUESTS, SIDEBAR, ROW, CARD, INFO, SCREEN, SEGMENT, COMPOSE].map(abs),
+    real: [
+      APP,
+      VIEW,
+      REQUESTS,
+      SIDEBAR,
+      ROW,
+      CARD,
+      INFO,
+      HISTORY,
+      WITH_CHAT,
+      SCREEN,
+      SEGMENT,
+      COMPOSE,
+    ].map(abs),
     stubs: STUBS,
     overrides,
     roots: [path.resolve(abs(LINK))],
@@ -367,7 +400,8 @@ async function runCases(overrides) {
       S.hold = null;
       S.unread = [];
       S.feed = null;
-      S.card = null;
+      S.card = S.history = S.files = S.repair = null;
+      S.broken = {};
       S.fail = false;
       S.layout = false;
       doc.activeElement = doc.body;
@@ -1125,6 +1159,7 @@ async function runCases(overrides) {
     );
     S.fail = false;
     await app.click('Повторить');
+    ok('LR10', doc.activeElement === inPanel('body'), 'после «Повторить» фокус потерян');
     ok('LR10', await until(() => options().length === 30), 'подгрузка не повторена');
     await ui.settle();
     eq('LR10', 'всё загружено', [spinners(), hintText()], [[], null]);
@@ -1229,6 +1264,600 @@ async function runCases(overrides) {
     await until(() => H.calls.includes('requests_feed'));
     await ui.settle();
     eq('LR12', 'по событию', ids(), [1]);
+  });
+
+  // --- Карточка (LR13-LR17) ---
+  const cardEl = () =>
+    nodes(panel('requests')).find((n) => n.getAttribute?.('aria-label') === 'Заявка');
+  const cardText = () => squash(cardEl());
+  const tag = (name, el = cardEl()) => nodes(el).filter((n) => n.localName === name);
+  const fields = (el = cardEl()) =>
+    tag('dt', el).map((dt) => [
+      squash(dt),
+      squash(dt.parentNode.childNodes.find((n) => n.localName === 'dd')),
+    ]);
+  const field = (name) => fields().find(([dt]) => dt === name)?.[1];
+  const cardTab = (name) => byId(`request-tab-${name}`);
+  const send = async (event) => {
+    for (const h of [...H.ws]) h(event);
+    await ui.settle();
+  };
+  const { chatToasts } = await import(pkgUrl('chat', 'toast.svelte.ts'));
+  const toasts = () => chatToasts.items.map((t) => t.text);
+  /** Открывает заявку, как щелчок по строке, и ждёт ответа. */
+  const openCard = async (id, more = {}, opts) => {
+    S.card = (x) => dto(x, more);
+    nav.closeRequest();
+    await ui.settle();
+    nav.openRequest(id, opts);
+    if (!(await until(() => requestCard.request?.id === id && requestCard.history !== null)))
+      throw new Error(`карточка №${id} не загрузилась`);
+    await ui.settle();
+  };
+  const role = async (name) => {
+    serve([], { role: name });
+    await reload();
+  };
+  const HANDLING = 'Обработка заявки пока в Trackly';
+
+  await guard('LR13', async () => {
+    for (const [who, sees] of [
+      ['employee', false],
+      ['manager', true],
+      ['admin', true],
+    ]) {
+      await role(who);
+      for (const [status, active] of [
+        ['open', true],
+        ['in_progress', true],
+        ['in_repair', true],
+        ['completed', false],
+        ['rejected', false],
+        ['cancelled', false],
+      ]) {
+        // Своя заявка от чужой не отличается.
+        await openCard(7, { status, requestedByUserId: status === 'open' ? 1 : 2 });
+        const plates = ui.seen('LkCallout').map((p) => p.tone);
+        eq(
+          'LR13',
+          `${who}, ${status}`,
+          [cardText().includes(HANDLING), plates],
+          [sees && active, sees && active ? ['info'] : []],
+        );
+      }
+    }
+    await openCard(7);
+    eq('LR13', 'кнопок обработки нет', tag('button').map(squash), ['Информация']);
+  });
+
+  await guard('LR14', async () => {
+    const visit = (seq, more) => ({
+      id: seq,
+      seq,
+      actNumber: String(10 + seq),
+      servicePlacePath: 'Сервисный центр',
+      // 12.12.2026, полночь UTC.
+      sentAtUtc: 1797033600,
+      returnedAtUtc: null,
+      faultDescription: 'Не включается',
+      worksDone: null,
+      costDisplay: null,
+      scanCount: 0,
+      ...more,
+    });
+    const old = visit(1, {
+      returnedAtUtc: 1797120000,
+      worksDone: 'Замена блока питания',
+      costDisplay: '1 500,00',
+      scanCount: 2,
+    });
+    S.repair = (requestId) => ({
+      requestId,
+      deviceName: 'Ноутбук',
+      deviceInventoryNo: '000123',
+      deviceTypeName: 'Ноутбуки',
+      deviceStatusName: 'В ремонте',
+      currentPlacePath: 'Здание 1 / Кабинет 2',
+      visits: [old, visit(2)],
+    });
+    await role('employee');
+    const common = {
+      requesterName: 'Сидоров С.С.',
+      createdAtUtc: NOW - 40 * 86400,
+      categoryName: 'Прочее',
+    };
+    await openCard(7, {
+      ...common,
+      status: 'in_repair',
+      printerDeviceId: 5,
+      printerName: 'Ноутбук',
+      description: ' Не\nвключается ',
+    });
+    const created = field('Создана');
+    ok('LR14', /^\d{1,2} [а-я]+( \d{4})?$/.test(created), `дата создания: ${created}`);
+    const createdDd = tag('dd').find((n) => squash(n) === created);
+    ok(
+      'LR14',
+      /^\d{1,2} [а-я]+ \d{4}, \d\d:\d\d$/.test(createdDd.getAttribute('title')),
+      'полная дата в title',
+    );
+    eq(
+      'LR14',
+      'шапка',
+      [
+        squash(tag('h2')[0]),
+        tag('h2')[0].getAttribute('title'),
+        cardText().includes('№7 · Сидоров С.С.'),
+      ],
+      ['Ремонт · Ноутбук', 'Ремонт · Ноутбук', true],
+    );
+    eq('LR14', 'ремонт', fields(tag('dl')[0]), [
+      ['Статус', 'В ремонте'],
+      ['Автор', 'Сидоров С.С.'],
+      ['Создана', created],
+      ['Устройство', 'Ноутбук (инв. № 000123, Ноутбуки)'],
+      ['Статус устройства', 'В ремонте'],
+      ['Место', 'Здание 1 / Кабинет 2'],
+      ['Категория', 'Прочее'],
+      ['Описание', 'Не включается'],
+    ]);
+    ok(
+      'LR14',
+      tag('dd').some((n) => n.textContent === 'Не\nвключается'),
+      'переносы строк описания потеряны',
+    );
+    const visits = tag('article');
+    eq('LR14', 'заголовок заходов', tag('h3').map(squash), ['Заходы в сервис (2)', 'История']);
+    eq(
+      'LR14',
+      'заходы',
+      visits.map((v) => [
+        squash(tag('header', v)[0]),
+        squash(nodes(v).find((n) => n.className === 'route')),
+        fields(v),
+      ]),
+      [
+        [
+          'Заход 2 · Акт № 12 В сервисе',
+          'Сервисный центр · ушло 12.12.2026 · вернулось —',
+          [
+            ['Неисправность', 'Не включается'],
+            ['Скан результатов', 'нет'],
+          ],
+        ],
+        [
+          'Заход 1 · Акт № 11 Возвращён',
+          'Сервисный центр · ушло 12.12.2026 · вернулось 13.12.2026',
+          [
+            ['Неисправность', 'Не включается'],
+            ['Выполнено', 'Замена блока питания'],
+            ['Стоимость', '1 500,00'],
+            ['Скан результатов', 'есть (2)'],
+          ],
+        ],
+      ],
+    );
+    S.repair = (requestId) => ({ requestId, visits: [visit(1)] });
+    await openCard(8, { ...common, printerDeviceId: null });
+    eq(
+      'LR14',
+      'ремонт без устройства',
+      [field('Устройство'), field('Место'), tag('h3').map(squash)],
+      ['Не указано', undefined, ['Заходы в сервис', 'История']],
+    );
+
+    await openCard(9, {
+      requestType: 'cartridge_replace',
+      printerName: 'Принтер 1',
+      description: 'бледно',
+      requestedByUserId: 1,
+    });
+    ok('LR14', cardText().includes('№9 · ваша заявка'), 'своя заявка не названа');
+    eq(
+      'LR14',
+      'картридж',
+      fields().filter(([dt]) => dt !== 'Создана'),
+      [
+        ['Статус', 'Создана'],
+        ['Автор', '—'],
+        ['Принтер', 'Принтер 1'],
+        ['Комментарий', 'бледно'],
+      ],
+    );
+    await openCard(9, { requestType: 'cartridge_replace', description: '  ' });
+    eq('LR14', 'картридж без принтера', [field('Принтер'), field('Комментарий')], ['—', undefined]);
+    for (const [status, seen] of [
+      ['open', undefined],
+      ['cancelled', undefined],
+      ['completed', 'Готово'],
+      ['rejected', 'Готово'],
+    ]) {
+      await openCard(10, {
+        ...common,
+        requestType: 'free_form',
+        description: 'Нужен монитор',
+        resolutionNotes: 'Готово',
+        status,
+      });
+      eq(
+        'LR14',
+        `свободная форма, ${status}`,
+        [
+          field('Категория'),
+          field('Описание'),
+          field('Комментарий специалиста'),
+          field('Устройство'),
+        ],
+        ['Прочее', 'Нужен монитор', seen, undefined],
+      );
+    }
+
+    const entry = (id, action, more = {}) => ({
+      id,
+      action,
+      createdAtUtc: NOW + id,
+      actorName: 'Петров П.П.',
+      notes: null,
+      relatedRequestId: null,
+      ...more,
+    });
+    const file = (attachmentId, action, state, name = 'акт.pdf') => ({
+      attachmentId,
+      action,
+      state,
+      name,
+      userName: 'Иванов И.И.',
+      createdAtUtc: NOW + attachmentId,
+    });
+    const list = () =>
+      tag('li').map((li) => [
+        squash(li).replace(/^\d\d\.\d\d\.\d{4} \d\d:\d\d — /, ''),
+        tag('button', li).map(squash),
+      ]);
+    S.history = () => [
+      entry(1, 'custom:accept'),
+      entry(3, 'custom:attachment_added'),
+      entry(6, 'custom:repair_merged_into', { relatedRequestId: 23 }),
+    ];
+    S.files = () => [
+      file(2, 'added', 'active'),
+      file(4, 'deleted', 'deleted'),
+      file(5, 'purged', 'purged', ''),
+      file(5, 'added', 'purged', 'фото.jpg'),
+    ];
+    await openCard(11);
+    const want = (open) => [
+      ['Принята в работу; Петров П.П.', []],
+      ['Приложен файл «акт.pdf»; Иванов И.И.', open.includes(2) ? ['акт.pdf'] : []],
+      ['Удалён файл «акт.pdf»; Иванов И.И.', open.includes(4) ? ['акт.pdf'] : []],
+      ['Файл удалён навсегда, имя стёрто; Иванов И.И.', []],
+      ['Приложен файл «фото.jpg»; Иванов И.И.', []],
+      ['Заявка объединена с другой; Петров П.П.; Заявка №23', ['Заявка №23']],
+    ];
+    eq('LR14', 'история', list(), want([]));
+    setTab('chat');
+    await app.click('Заявка №23');
+    eq(
+      'LR14',
+      'ссылка на заявку',
+      [requestsNav.requestId, tabStore.active, doc.activeElement === cardTab('info')],
+      [23, 'info', true],
+    );
+    await until(() => requestCard.history !== null);
+    const files = [];
+    const own = await ui.open(abs(HISTORY), { onfile: (id) => files.push(id) });
+    const ownList = () =>
+      list()
+        .slice(0, 0)
+        .concat(
+          nodes()
+            .filter((n) => n.localName === 'li' && !panel('requests').contains(n))
+            .map((li) => [
+              squash(li).replace(/^\d\d\.\d\d\.\d{4} \d\d:\d\d — /, ''),
+              tag('button', li).map(squash),
+            ]),
+        );
+    eq('LR14', 'файлы Сотрудника', ownList(), want([2]));
+    await own.click('акт.pdf');
+    eq('LR14', 'щелчок по файлу', files, [2]);
+    await role('admin');
+    eq('LR14', 'файлы Администратора', ownList(), want([2, 4]));
+    await own.close();
+    S.history = S.files = null;
+    await openCard(12);
+    ok(
+      'LR14',
+      cardText().endsWith('История История пуста') || cardText().endsWith('ИсторияИстория пуста'),
+      `пустая история: ${cardText()}`,
+    );
+  });
+
+  await guard('LR15', async () => {
+    const NONE = 'Выберите заявку слева или создайте новую';
+    nav.showTab('requests');
+    await ui.settle();
+    eq('LR15', 'ничего не выбрано', cardText(), NONE);
+    serve([request(7)]);
+    await reload();
+    let release;
+    const hold = (...names) => (S.hold = { names, wait: new Promise((done) => (release = done)) });
+    hold('requests_get', 'requests_get_history');
+    nav.openRequest(7);
+    await ui.settle();
+    const loading = () => nodes(cardEl()).some((n) => n.className === 'state loading');
+    eq(
+      'LR15',
+      'загрузка: шапка из строки',
+      [squash(tag('h2')[0]), loading(), spinners()],
+      ['Ремонт · Ноутбук 7', true, ['Загрузка заявки…']],
+    );
+    S.hold = null;
+    release();
+    await until(() => requestCard.history !== null);
+    await ui.settle();
+    eq('LR15', 'загружена', [loading(), field('Статус'), spinners()], [false, 'Создана', []]);
+
+    const e = await fire(cardTab('info'), 'keydown', { key: 'Escape' });
+    eq('LR15', 'Esc', [requestsNav.requestId, e.defaultPrevented], [7, false]);
+
+    // Обновление на месте: без спиннера и без новой разметки.
+    const body = tag('dl')[0];
+    hold('requests_get', 'requests_get_history');
+    S.card = (id) => dto(id, { status: 'in_progress' });
+    H.calls = [];
+    const status = {
+      type: 'request_status_changed',
+      newStatus: 'in_progress',
+      statusChanged: true,
+    };
+    await send({ ...status, requestId: 7 });
+    await send({ type: 'attachments_changed', parentKind: 'request', parentId: 7 });
+    ok('LR15', await until(() => H.calls.includes('requests_get')), 'событие не перечитало заявку');
+    await ui.settle();
+    eq('LR15', 'пока читается', [field('Статус'), spinners()], ['Создана', []]);
+    S.hold = null;
+    release();
+    await until(() => requestCard.request.status === 'in_progress');
+    await ui.settle();
+    eq('LR15', 'обновлена', [field('Статус'), tag('dl')[0] === body], ['В работе', true]);
+    eq('LR15', 'два события - одно чтение', H.calls.filter((c) => c === 'requests_get').length, 1);
+    H.calls = [];
+    await send({ ...status, requestId: 8 });
+    await send({ type: 'attachments_changed', parentKind: 'request', parentId: 8 });
+    await send({ type: 'attachments_changed', parentKind: 'device', parentId: 7 });
+    await new Promise((done) => setTimeout(done, 200));
+    eq(
+      'LR15',
+      'чужие события',
+      H.calls.filter((c) => c === 'requests_get'),
+      [],
+    );
+    await send({ type: 'entities_changed' });
+    ok(
+      'LR15',
+      await until(() => H.calls.includes('repairs_get_state')),
+      'место устройства не перечитано',
+    );
+    H.calls = [];
+    for (const h of [...H.resync]) h();
+    ok('LR15', await until(() => H.calls.includes('requests_get')), 'ресинк не перечитал заявку');
+    await ui.settle();
+
+    // Сбой обновления не виден.
+    S.broken = { requests_get: 'INTERNAL', requests_get_history: 'INTERNAL' };
+    for (const h of [...H.resync]) h();
+    await ui.settle();
+    eq(
+      'LR15',
+      'сбой обновления',
+      [field('Статус'), cardText().includes('Не удалось')],
+      ['В работе', false],
+    );
+
+    // Первая загрузка не прошла.
+    nav.openRequest(8);
+    await until(() => requestCard.error);
+    await ui.settle();
+    eq(
+      'LR15',
+      'ошибка',
+      [
+        squash(tag('h2')[0]),
+        cardText().includes('Не удалось загрузить заявку.'),
+        requestsNav.requestId,
+      ],
+      ['Заявка №8', true, 8],
+    );
+    S.broken = { requests_get_history: 'INTERNAL' };
+    await app.click('Повторить');
+    ok('LR15', doc.activeElement === cardTab('info'), '«Повторить»: фокус потерян');
+    await until(() => requestCard.request !== null && requestCard.historyError);
+    await ui.settle();
+    eq(
+      'LR15',
+      'история с ошибкой',
+      [field('Статус'), cardText().includes('Не удалось загрузить историю.')],
+      ['В работе', true],
+    );
+    S.broken = {};
+    await app.click('Повторить');
+    eq('LR15', '«Повторить» в истории: фокус', squash(doc.activeElement), 'История');
+    ok('LR15', await until(() => requestCard.history !== null), 'история не повторена');
+
+    // Заявки больше нет.
+    for (const [code, text] of [
+      ['NOT_FOUND', 'Заявка не найдена: возможно, её удалили'],
+      ['FORBIDDEN', 'Заявка больше недоступна'],
+    ]) {
+      chatToasts.items = [];
+      S.broken = { requests_get: code };
+      H.calls = [];
+      nav.openRequest(30);
+      ok('LR15', await until(() => requestsNav.requestId === null), `${code}: карточка осталась`);
+      await ui.settle();
+      eq('LR15', `${code} после открытия`, [cardText(), toasts()], [NONE, [text]]);
+      ok('LR15', H.calls.includes('requests_feed'), `${code}: список не перечитан`);
+      chatToasts.items = [];
+      S.broken = {};
+      await openCard(30);
+      S.broken = { requests_get: code };
+      await send({ type: 'access_changed', userId: 1 });
+      ok(
+        'LR15',
+        await until(() => requestsNav.requestId === null),
+        `${code}: доступ пропал, карточка осталась`,
+      );
+      await ui.settle();
+      eq('LR15', `${code} по событию`, [cardText(), toasts()], [NONE, []]);
+      S.broken = {};
+    }
+    await openCard(31);
+    await send({ type: 'request_removed', requestId: 32 });
+    eq('LR15', 'удалили другую', requestsNav.requestId, 31);
+    await send({ type: 'request_removed', requestId: 31 });
+    eq('LR15', 'удалили эту', [requestsNav.requestId, cardText(), toasts()], [null, NONE, []]);
+  });
+
+  await guard('LR16', async () => {
+    setTab('chat');
+    await openCard(7);
+    eq(
+      'LR16',
+      'без «Чата»',
+      [cardTab('chat'), cardTab('info').getAttribute('aria-selected'), field('Статус')],
+      [undefined, 'true', 'Создана'],
+    );
+    await openCard(8, {}, { tab: 'chat' });
+    eq('LR16', 'переход на «Чат» без него', field('Статус'), 'Создана');
+
+    const own = await ui.open(abs(WITH_CHAT));
+    const at = (role) =>
+      nodes().filter((n) => n.attrs?.get('role') === role && !panel('requests').contains(n));
+    const cardTabs = () => at('tab').filter((n) => n.attrs.get('id')?.startsWith('request-tab-'));
+    const tabOf = (name) => cardTabs().find((n) => n.attrs.get('id') === `request-tab-${name}`);
+    const box = () => at('tabpanel').find((n) => n.attrs.get('id') === 'request-panel');
+    const state = () => [
+      cardTabs()
+        .filter((n) => n.getAttribute('aria-selected') === 'true')
+        .map((n) => n.getAttribute('id')),
+      cardTabs()
+        .filter((n) => n.getAttribute('tabindex') === '0')
+        .map((n) => n.getAttribute('id')),
+      box().getAttribute('aria-labelledby'),
+      squash(box()).startsWith('переписка') ? squash(box()) : 'поля',
+    ];
+    const chat = (id) => [
+      ['request-tab-chat'],
+      ['request-tab-chat'],
+      'request-tab-chat',
+      `переписка ${id}`,
+    ];
+    const info = [['request-tab-info'], ['request-tab-info'], 'request-tab-info', 'поля'];
+    eq('LR16', 'названная', state(), chat(8));
+    await openCard(9);
+    eq('LR16', 'последняя открытая', state(), chat(9));
+    await fire(tabOf('info'), 'click');
+    eq('LR16', 'щелчок', [state(), tabStore.active], [info, 'info']);
+    await openCard(8);
+    eq('LR16', 'выбранная запомнена', state(), info);
+    for (const [key, want] of [
+      ['ArrowRight', 'chat'],
+      ['ArrowRight', 'info'],
+      ['ArrowLeft', 'chat'],
+      ['Home', 'info'],
+      ['End', 'chat'],
+    ]) {
+      const from = tabStore.active;
+      const e = await fire(tabOf(from), 'keydown', { key });
+      eq('LR16', key, [tabStore.active, e.defaultPrevented], [want, true]);
+      ok('LR16', doc.activeElement === tabOf(want), `${key}: фокус не на вкладке «${want}»`);
+    }
+
+    // Фокус: щелчок по строке его не уводит, переход из уведомления ведёт на вкладку.
+    doc.activeElement = doc.body;
+    await openCard(7);
+    eq('LR16', 'из списка фокус на месте', doc.activeElement === doc.body, true);
+    getRequestsHost().openRequest(9, 'info');
+    await ui.settle();
+    ok('LR16', doc.activeElement === tabOf('info'), 'после уведомления фокус не на вкладке');
+    doc.activeElement = doc.body;
+    getRequestsHost().openRequest(9, 'info');
+    await ui.settle();
+    ok('LR16', doc.activeElement === tabOf('info'), 'повторный переход: фокус не на вкладке');
+
+    const count = async (n) => {
+      S.unread = [unreadRow(9, n)];
+      for (const h of H.resync) h();
+      await until(() => unreadStore.byRequest[9]?.count === n);
+      await ui.settle();
+      return [
+        squash(tabOf('chat')).replace('Чат', '').trim(),
+        tabOf('chat').getAttribute('aria-label'),
+      ];
+    };
+    eq('LR16', 'непрочитанное', await count(2), ['2', 'Чат, непрочитанных: 2']);
+    eq('LR16', 'много', await count(100), ['99+', 'Чат, непрочитанных: 100']);
+    await openCard(8);
+    eq('LR16', 'чужое непрочитанное', tabOf('chat').getAttribute('aria-label'), null);
+    await own.close();
+  });
+
+  await guard('LR17', async () => {
+    let release;
+    const hold = (...names) => (S.hold = { names, wait: new Promise((done) => (release = done)) });
+    S.card = (id) => dto(id, { description: `заявка ${id}`, printerDeviceId: id });
+    S.repair = (requestId) => ({ requestId, deviceName: `Устройство ${requestId}`, visits: [] });
+    S.history = (id) => [
+      { id, action: 'custom:accept', createdAtUtc: NOW, actorName: `Автор ${id}`, notes: null },
+    ];
+    for (const part of ['requests_get', 'repairs_get_state', 'requests_get_history']) {
+      nav.closeRequest();
+      await ui.settle();
+      hold(part);
+      H.calls = [];
+      nav.openRequest(7);
+      ok('LR17', await until(() => H.calls.includes(part)), `стенд: ${part} не запрошен`);
+      S.hold = null;
+      nav.openRequest(8);
+      const seen = () => [
+        requestCard.request?.id,
+        field('Описание'),
+        field('Устройство'),
+        cardText().includes('Автор 8'),
+      ];
+      await until(() => requestCard.repair !== null && requestCard.history !== null);
+      await ui.settle();
+      const want = [8, 'заявка 8', 'Устройство 8', true];
+      eq('LR17', `${part}: новая`, seen(), want);
+      release();
+      await ui.settle();
+      eq('LR17', `${part}: после позднего ответа`, seen(), want);
+    }
+    // Карточку закрыли, пока шёл ответ.
+    nav.closeRequest();
+    await ui.settle();
+    hold('requests_get');
+    nav.openRequest(7);
+    await ui.settle();
+    nav.closeRequest();
+    await ui.settle();
+    S.hold = null;
+    release();
+    await ui.settle();
+    eq('LR17', 'закрыта до ответа', [requestCard.id, requestCard.request], [null, null]);
+    // Прежняя заявка стирается сразу, до ответа на новую.
+    await openCard(7, { description: 'заявка 7' });
+    hold('requests_get', 'requests_get_history');
+    nav.openRequest(8);
+    await ui.settle();
+    ok(
+      'LR17',
+      !cardText().includes('заявка 7') && field('Статус') === undefined,
+      'данные прежней видны до ответа',
+    );
+    S.hold = null;
+    release();
+    await ui.settle();
   });
 
   await app.close();
@@ -1669,7 +2298,8 @@ const MUTANTS = [
   ...[
     ['ошибка первой загрузки как загрузка', '{:else if requestsFeed.error}', '{:else if false}'],
     ['ошибка подгрузки не видна', '{#if requestsFeed.moreError}', '{#if false}'],
-    ['«Повторить» не повторяет', '<LkButton onclick={retryFeed}>', '<LkButton>'],
+    ['«Повторить» не повторяет', '<LkButton onclick={onretry}>', '<LkButton>'],
+    ['после «Повторить» фокус потерян', 'scroller?.focus({ preventScroll: true })', '{}'],
     ['нет спиннера подгрузки', '{#if requestsFeed.hasMore}', '{#if false}'],
     ['без связи как ошибка', '{:else if offline}', '{:else if false}'],
     ['спиннер без задержки', 'linear 0.3s forwards', 'linear forwards'],
@@ -1724,6 +2354,177 @@ const MUTANTS = [
     to: '',
     expect: 'LR12',
   },
+  ...[
+    ['строка у Сотрудника', "requestsFeed.role !== 'employee' && isActive", 'isActive'],
+    ['строка у закрытой', ' && isActiveStatus(request.status)}', '}'],
+    [
+      'строка только у Администратора',
+      "requestsFeed.role !== 'employee'",
+      "requestsFeed.role === 'admin'",
+    ],
+  ].map(([name, from, to]) => ({
+    name: `карточка: ${name}`,
+    file: INFO,
+    from,
+    to,
+    expect: 'LR13',
+  })),
+  ...[
+    [
+      'комментарий только персоналу',
+      '{#if processed}',
+      "{#if processed && requestsFeed.role !== 'employee'}",
+    ],
+    ['комментарий у отклонённой', " || request.status === 'rejected'", ''],
+    ['комментарий у отменённой', '{#if processed}', '{#if request.resolutionNotes}'],
+    ['принтер не показан', "{@render field('Принтер'", "{@render field('Устройство'"],
+    ['«Не указано»', "if (!hasDevice) return 'Не указано';", "if (!hasDevice) return '';"],
+    ['инвентарный номер', 'inv ? `инв. № ${inv}` : null', 'null'],
+    ['место', "{@render field('Место', repair?.currentPlacePath)}", ''],
+    ['статус устройства', "{@render field('Статус устройства', repair?.deviceStatusName)}", ''],
+    ['категория', "{@render field('Категория', request.categoryName)}", ''],
+    ['пустые поля видны', '{#if value?.trim()}', '{#if value}'],
+    ['дата без полной', ' title={fullDateTitle(request.createdAtUtc)}', ''],
+    ['заходы не по порядку', 'b.seq - a.seq', 'a.seq - b.seq'],
+    ['число заходов у одного', 'visits.length > 1 ?', 'visits.length > 0 ?'],
+    ['возврат не отличается', 'visit.returnedAtUtc !== null', 'false'],
+    ['скан результатов', 'visit.scanCount > 0', 'false'],
+  ].map(([name, from, to]) => ({ name: `поля: ${name}`, file: INFO, from, to, expect: 'LR14' })),
+  ...[
+    ['двойные события файлов', ".filter((e) => !e.action.startsWith('custom:attachment_'))", ''],
+    ['не по времени', '.sort((a, b) => a.at - b.at)', ''],
+    [
+      'удалённый файл открывается',
+      "(e.state === 'deleted' && requestsFeed.role === 'admin')",
+      "e.state === 'deleted'",
+    ],
+    ['стёртый файл открывается', "e.state === 'active' ||", "e.state !== 'deleted' ||"],
+    ['файл без автора', 'who: e.userName,', ''],
+    ['ссылка на заявку', 'openRequest(mergedInto,', 'openRequest(1,'],
+    ['ссылка открывает последнюю вкладку', "{ tab: 'info', focus: true }", '{ focus: true }'],
+    ['ссылка теряет фокус', "{ tab: 'info', focus: true }", "{ tab: 'info' }"],
+    ['пустая история молчит', 'rows.length === 0', 'false'],
+  ].map(([name, from, to]) => ({
+    name: `история: ${name}`,
+    file: HISTORY,
+    from,
+    to,
+    expect: 'LR14',
+  })),
+  ...[
+    ['шапка без типа', '`${type} · ${subject}`', 'subject'],
+    ['своя заявка с именем', "own ? 'ваша заявка' :", "false ? '' :"],
+  ].map(([name, from, to]) => ({ name: `шапка: ${name}`, file: CARD, from, to, expect: 'LR14' })),
+  ...[
+    ['шапка ждёт ответа', 'feedRow(id)?.request', 'null'],
+    ['ошибка как загрузка', '{:else if requestCard.error}', '{:else if false}'],
+    ['«Повторить» теряет фокус', '    focusTab();\n  }\n</script>', '  }\n</script>'],
+    ['«Повторить» не повторяет', '    retryRequest();\n', ''],
+    ['события не слушают', '  $effect(() => startRequestCard());\n', ''],
+  ].map(([name, from, to]) => ({
+    name: `состояния: ${name}`,
+    file: CARD,
+    from,
+    to,
+    expect: 'LR15',
+  })),
+  ...[
+    ['тост по событию', "first ? 'load' : 'ws'", "'load'"],
+    ['после открытия молчит', "first ? 'load' : 'ws'", "'ws'"],
+    ['карточка остаётся после отказа', 'if (gone) close();', 'if (gone) requestCard.error = true;'],
+    ['список не перечитан', 'if (refresh) void refreshFeed();', ''],
+    ['удаление не закрывает', '        close,\n      });', '        close: () => {},\n      });'],
+    ['потеря доступа не замечена', 'reloadSelected: mark,', 'reloadSelected: () => {},'],
+    [
+      'сбой обновления виден',
+      'else if (first) requestCard.error = true;',
+      'else requestCard.request = null;',
+    ],
+    ['сбой обновления истории виден', ' && requestCard.history === null)', ')'],
+    ['ошибка истории не видна', 'requestCard.historyError = true;', '{}'],
+    [
+      'чужая заявка',
+      "case 'request_status_changed':\n      return ev.requestId === id;",
+      "case 'request_status_changed':\n      return true;",
+    ],
+    ['чужие файлы', ' && ev.parentId === id', ''],
+    ['файлы устройства', "ev.parentKind === 'request' && ", ''],
+    [
+      'место устройства не перечитывается',
+      "requestCard.request?.requestType === 'repair'",
+      'false',
+    ],
+    ['ресинк пропущен', 'onWsResync(reload)', 'onWsResync(() => {})'],
+    ['каждое событие читает отдельно', 'timer ??= setTimeout', 'timer = setTimeout'],
+    [
+      'обновление стирает показанное',
+      '    timer = null;\n    reload();',
+      '    timer = null;\n    Object.assign(requestCard, empty());\n    reload();',
+    ],
+  ].map(([name, from, to]) => ({
+    name: `стор: ${name}`,
+    file: CARD_STORE,
+    from,
+    to,
+    expect: 'LR15',
+  })),
+  {
+    name: 'история: «Повторить» теряет фокус',
+    file: HISTORY,
+    from: '    void tick().then(() => heading?.focus());\n',
+    to: '',
+    expect: 'LR15',
+  },
+  ...[
+    ['«Чат» без содержимого', "chat ? tabStore.active : 'info'", 'tabStore.active'],
+    ['вкладка «Чат» всегда', "chat ? ['info', 'chat'] : ['info']", "['info', 'chat']"],
+    ['щелчок не запоминает', 'onclick={() => setTab(t)}', 'onclick={() => {}}'],
+    ['две остановки Tab', 'tabindex={t === tab ? 0 : -1}', 'tabindex={0}'],
+    ['стрелка влево не по кругу', '(at - 1 + tabs.length) % tabs.length', 'Math.max(0, at - 1)'],
+    [
+      'фокус не идёт за клавишей',
+      '    setTab(tabs[next]);\n    void tick().then(focusTab);',
+      '    setTab(tabs[next]);',
+    ],
+    [
+      'после уведомления фокус не на вкладке',
+      '    focusDone = requestsNav.focusAsked;\n    void tick().then(focusTab);',
+      '    focusDone = requestsNav.focusAsked;',
+    ],
+    ['«99+»', "unread > 99 ? '99+'", "unread > 999 ? '99+'"],
+    ['подпись без числа', '`Чат, непрочитанных: ${unread}`', 'undefined'],
+  ].map(([name, from, to]) => ({ name: `вкладки: ${name}`, file: CARD, from, to, expect: 'LR16' })),
+  {
+    name: 'вкладки: щелчок по строке уводит фокус',
+    file: NAV,
+    from: 'if (focus) requestsNav',
+    to: 'requestsNav',
+    expect: 'LR16',
+  },
+  {
+    name: 'вкладки: уведомление не просит фокус',
+    file: HOST,
+    from: ', focus: true',
+    to: '',
+    expect: 'LR16',
+  },
+  ...[
+    [
+      'заявка',
+      '    if (mine !== last.request) return;\n    requestCard.request = dto;',
+      '    requestCard.request = dto;',
+    ],
+    ['состояние ремонта', 'if (mine === last.repair) requestCard', 'requestCard'],
+    ['история', '    if (mine !== last.history) return;\n', ''],
+    ['закрытие не отменяет заявку', '  last.request += 1;\n', ''],
+    ['прежняя не стёрта', '{ id, ...empty() });\n  reload', '{ id });\n  reload'],
+  ].map(([name, from, to]) => ({
+    name: `поздний ответ: ${name}`,
+    file: CARD_STORE,
+    from,
+    to,
+    expect: 'LR17',
+  })),
 ];
 
 await gateMain({ tag: TAG, scriptUrl: import.meta.url, mutants: MUTANTS, runCases });

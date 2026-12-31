@@ -7,8 +7,9 @@
   import { statusView } from '@trackly/requests/chat/stateBar';
   import { requestsFeed } from '@trackly/requests/feed.svelte';
   import { isActiveStatus, requestStatusLabel, requestStatusTone } from '@trackly/requests/labels';
-  import type { RequestDto } from '@trackly/requests/types';
+  import type { RepairVisitDto, RequestDto } from '@trackly/requests/types';
   import { requestCard } from '../../lib/requestCard.svelte';
+  import RequestHistory from './RequestHistory.svelte';
 
   // «Информация» (Фаза 57, D-23, D-24, UI-SPEC §3.3, §3.4). Все значения - текстовые узлы.
   let { request }: { request: RequestDto } = $props();
@@ -25,6 +26,17 @@
     return extra.length > 0 ? `${name} (${extra.join(', ')})` : name;
   });
   const processed = $derived(request.status === 'completed' || request.status === 'rejected');
+  /** Новые сверху. */
+  const visits = $derived([...(repair?.visits ?? [])].sort((a, b) => b.seq - a.seq));
+
+  /** Дата захода хранится полуночью UTC: местное время сдвинуло бы её на сутки. */
+  function visitDate(utcSec: number | null): string {
+    if (utcSec === null) return '—';
+    const [y, m, d] = new Date(utcSec * 1000).toISOString().slice(0, 10).split('-');
+    return `${d}.${m}.${y}`;
+  }
+  const visitLine = (v: RepairVisitDto): string =>
+    `${v.servicePlacePath ?? '—'} · ушло ${visitDate(v.sentAtUtc)} · вернулось ${visitDate(v.returnedAtUtc)}`;
 </script>
 
 {#snippet field(label: string, value: string | null | undefined, wide = false)}
@@ -39,7 +51,7 @@
 <div class="scroll">
   <div class="content">
     {#if requestsFeed.role !== 'employee' && isActiveStatus(request.status)}
-      <LkCallout tone="info">Обработка заявки пока в Trackly</LkCallout>
+      <LkCallout tone="info" align="center">Обработка заявки пока в Trackly</LkCallout>
     {/if}
 
     <dl>
@@ -75,6 +87,35 @@
         {@render field('Комментарий специалиста', request.resolutionNotes, true)}
       {/if}
     </dl>
+
+    {#if visits.length > 0}
+      <section>
+        <h3>Заходы в сервис{visits.length > 1 ? ` (${visits.length})` : ''}</h3>
+        {#each visits as visit (visit.id)}
+          {@const back = visit.returnedAtUtc !== null}
+          <article aria-label="Заход {visit.seq}">
+            <header>
+              <span>Заход {visit.seq} · Акт № {visit.actNumber}</span>
+              <span class="where {back ? 'success' : 'warning'}">
+                {back ? 'Возвращён' : 'В сервисе'}
+              </span>
+            </header>
+            <div class="route">{visitLine(visit)}</div>
+            <dl>
+              {@render field('Неисправность', visit.faultDescription)}
+              {@render field('Выполнено', visit.worksDone)}
+              {@render field('Стоимость', visit.costDisplay)}
+              {@render field(
+                'Скан результатов',
+                visit.scanCount > 0 ? `есть (${visit.scanCount})` : 'нет',
+              )}
+            </dl>
+          </article>
+        {/each}
+      </section>
+    {/if}
+
+    <RequestHistory />
   </div>
 </div>
 
@@ -130,6 +171,46 @@
     gap: var(--lk-space-1);
     font-weight: 600;
     white-space: normal;
+  }
+
+  section {
+    display: grid;
+    gap: var(--lk-space-2);
+  }
+
+  h3 {
+    margin: 0;
+    font-size: var(--lk-fs-body);
+    font-weight: 600;
+  }
+
+  article {
+    display: grid;
+    gap: var(--lk-space-2);
+    padding: var(--lk-space-4);
+    border: 1px solid var(--lk-border);
+    border-radius: var(--lk-radius-md);
+  }
+
+  header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--lk-space-2);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+
+  .where {
+    flex: none;
+    font-size: var(--lk-fs-caption);
+  }
+
+  .route {
+    font-size: var(--lk-fs-caption);
+    line-height: 16px;
+    color: var(--lk-text-2);
+    overflow-wrap: anywhere;
   }
 
   .info {
