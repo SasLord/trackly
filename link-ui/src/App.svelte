@@ -114,9 +114,9 @@
         stopAllTyping();
       });
       subscribeNative('link-window-focus', (visible) => {
+        if (visible === true) onWindowShown();
         if (typeof visible === 'boolean') nativeFocus = visible;
         syncWindow();
-        if (visible === true) onWindowShown();
       });
     }
   });
