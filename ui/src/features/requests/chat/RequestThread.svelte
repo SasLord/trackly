@@ -5,7 +5,6 @@
   import { push } from 'svelte-spa-router';
   import { pushToast } from '@trackly/kit/stores/toast.svelte';
   import { themeStore } from '@trackly/kit/stores/theme.svelte';
-  import { apiCall } from '@trackly/transport/client';
   import { isTauri } from '@trackly/transport/transport.svelte';
   import AttachmentViewer from '@trackly/attachments/AttachmentViewer.svelte';
   import { AttachmentFetchError, attachments, downloadAttachment } from '@trackly/attachments/api';
@@ -14,16 +13,15 @@
   import LkRoot from '@trackly/link-design/LkRoot.svelte';
   import LkSpinner from '@trackly/link-design/LkSpinner.svelte';
   import { setPresenceSource } from '@trackly/link-design/presence';
-  import { DEFAULT_PREFS, normalizePrefs, type LinkPrefs } from '@trackly/link-design/prefs';
   import StateBar from '@trackly/chat/components/StateBar.svelte';
   import Thread from '@trackly/chat/components/Thread.svelte';
   import type { PeopleSource } from '@trackly/chat/policies/mentionList';
-  import { onPrefsSignal } from '@trackly/chat/stores/conversations.svelte';
   import { isEditing } from '@trackly/chat/stores/edit.svelte';
   import { presenceOf } from '@trackly/chat/stores/presence.svelte';
   import { authStore } from '$lib/stores/auth.svelte';
   import { requestOpenConversation } from '../../chat/chatNotify.svelte';
   import { openRequestTarget } from '../requestTarget';
+  import { requestPrefs, requestPrefsReady } from '../requestToastPrefs.svelte';
   import RequestChatNotice from './RequestChatNotice.svelte';
   import { requestChat } from '@trackly/requests/chat/requestChatApi';
   import {
@@ -56,11 +54,9 @@
 
   setPresenceSource(presenceOf);
 
-  let prefs = $state<LinkPrefs>(DEFAULT_PREFS);
   let nowSec = $state(Math.floor(Date.now() / 1000));
   let viewer = $state.raw<{ requestId: number; file: AttachmentDto } | null>(null);
   let alive = true;
-  let prefsSeq = 0;
   let fileSeq = 0;
 
   const id = $derived(request.id);
@@ -103,24 +99,12 @@
     if (!editing) untrack(resumeReopen);
   });
 
-  async function loadPrefs(): Promise<void> {
-    const n = ++prefsSeq;
-    try {
-      const res = await apiCall<unknown>('link_prefs_get', {});
-      if (alive && n === prefsSeq) prefs = normalizePrefs(res);
-    } catch {
-      // ошибка чтения: остаётся направление по умолчанию, без сообщения
-    }
-  }
-
   onMount(() => {
-    void loadPrefs();
-    const off = onPrefsSignal(() => void loadPrefs());
+    void requestPrefsReady();
     // «сегодня» и «вчера» в полосе состояния устаревают после полуночи.
     const clock = setInterval(() => (nowSec = Math.floor(Date.now() / 1000)), CLOCK_MS);
     return () => {
       alive = false;
-      off();
       clearInterval(clock);
     };
   });
@@ -156,7 +140,7 @@
 </script>
 
 <div class="request-thread">
-  <LkRoot dir={prefs.direction} theme={themeStore.resolved}>
+  <LkRoot dir={requestPrefs.value.direction} theme={themeStore.resolved}>
     {#if phase === 'ready' && conversation && summary}
       {#key `${id}:${requestThread.epoch}`}
         <Thread

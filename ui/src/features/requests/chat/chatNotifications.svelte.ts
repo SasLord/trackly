@@ -8,7 +8,6 @@
 import { untrack } from 'svelte';
 import { apiCall } from '@trackly/transport/client';
 import { onWsEvent, onWsResync } from '@trackly/transport/ws';
-import { DEFAULT_PREFS, normalizePrefs, type LinkPrefs } from '@trackly/link-design/prefs';
 import type { NotifyItem } from '@trackly/chat/policies/notifyCards';
 import {
   decideNotify,
@@ -32,6 +31,7 @@ import {
 } from '$lib/platform/systemNotify';
 import { requestTargetHref } from '@trackly/requests/requestTarget';
 import { openRequestTarget } from '../requestTarget';
+import { refreshRequestPrefs, requestPrefs, requestPrefsReady } from '../requestToastPrefs.svelte';
 import {
   messageItem,
   requestNotifyText,
@@ -82,14 +82,9 @@ const queues = new Map<number, Promise<void>>();
 const checks = new Map<number, Promise<void>>();
 /** Ответы прежнего пользователя не применяются. */
 let epoch = 0;
-let prefs: LinkPrefs = DEFAULT_PREFS;
-let prefsLoad: Promise<void> = Promise.resolve();
-let prefsSeq = 0;
 
 registerUserScopedReset(() => {
   epoch += 1;
-  prefsSeq += 1;
-  prefs = DEFAULT_PREFS;
   toastByRequest.clear();
   readTo.clear();
   decided.clear();
@@ -114,16 +109,6 @@ function chatVisible(conversationId: number): boolean {
   return chatRead.conversationId === conversationId && chatRead.foreground;
 }
 
-async function loadPrefs(): Promise<void> {
-  const mine = ++prefsSeq;
-  try {
-    const res = await apiCall<unknown>('link_prefs_get', {});
-    if (mine === prefsSeq) prefs = normalizePrefs(res);
-  } catch {
-    // Остаются прежние настройки.
-  }
-}
-
 function noteRead(conversationId: number, seq: number): void {
   readTo.set(conversationId, Math.max(readTo.get(conversationId) ?? 0, seq));
 }
@@ -135,6 +120,7 @@ function show(
   attention: NotifyAttention,
   found: Entry,
 ): void {
+  const prefs = requestPrefs.value;
   const d = decideNotify({
     scope: 'request',
     event,
@@ -241,7 +227,7 @@ function enqueue(conversationId: number, task: (stale: () => boolean) => Promise
 
 /** Всё, что нужно до решения: настройки и начатая проверка прочтения. */
 async function settled(conversationId: number): Promise<void> {
-  await prefsLoad;
+  await requestPrefsReady();
   await checks.get(conversationId);
 }
 
@@ -373,17 +359,14 @@ export function handleRequestChatEvent(ev: WsEvent): void {
 
 export function startChatRealtime(): () => void {
   const stopUnread = startUnreadRealtime();
-  const refreshPrefs = (): void => {
-    prefsLoad = loadPrefs();
-  };
-  refreshPrefs();
+  refreshRequestPrefs();
   const off = onWsEvent(handleRequestChatEvent);
   // Ресинк тихий: новых тостов не даёт, только сверяет показанные.
   const offResync = onWsResync(() => {
-    refreshPrefs();
+    refreshRequestPrefs();
     recheckAll();
   });
-  const offPrefs = onPrefsSignal(refreshPrefs);
+  const offPrefs = onPrefsSignal(refreshRequestPrefs);
   // Чат открыли, или окно с ним стало активным: тост заявки больше не нужен (R3-5).
   const stopOpen = $effect.root(() => {
     $effect(() => {

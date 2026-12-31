@@ -892,7 +892,7 @@ const MUTANTS = [
     'found',
   ),
   mutant('тост всегда исчезает сам', 'N5', '{ sticky: d.sticky, link }', '{ link }'),
-  mutant('решение не ждёт настроек', 'N5', '  await prefsLoad;\n', ''),
+  mutant('решение не ждёт настроек', 'N5', '  await requestPrefsReady();\n', ''),
   mutant('тосты копятся без предела', 'N6', '  trimSticky();\n', ''),
   mutant(
     'прочтение не снимает',
@@ -910,8 +910,8 @@ const MUTANTS = [
   mutant(
     'ресинк не сверяет тосты',
     'R1',
-    '    refreshPrefs();\n    recheckAll();',
-    '    refreshPrefs();',
+    '    refreshRequestPrefs();\n    recheckAll();',
+    '    refreshRequestPrefs();',
   ),
   mutant(
     'удаление не снимает',

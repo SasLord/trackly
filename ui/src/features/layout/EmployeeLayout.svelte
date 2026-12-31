@@ -27,6 +27,7 @@
   import UserAvatar from '../profile/UserAvatar.svelte';
   import { requestTargetHref } from '@trackly/requests/requestTarget';
   import { openRequestTarget } from '../requests/requestTarget';
+  import { requestToastAllowed } from '../requests/requestToastPrefs.svelte';
   import type { WsEvent } from '../../bindings-phase6';
 
   interface Props {
@@ -81,10 +82,14 @@
     }
   }
 
-  function handleEmployeeWsEvent(event: WsEvent) {
+  async function handleEmployeeWsEvent(event: WsEvent) {
     // statusChanged: false — заявку объединили, переместили и т.п.: перечитать нужно, а
     // уведомлять не о чем (иначе автор второй раз получал «принята в работу»).
     if (event.type !== 'request_status_changed' || event.statusChanged === false) return;
+    // Свою смену статуса автор и так видит; прежний сервер сделавшего не называет.
+    if (event.actorUserId != null && event.actorUserId === authStore.user?.id) return;
+    // D-16, D-21: выключатели из Link и заглушение заявки действуют и здесь.
+    if (!(await requestToastAllowed('status', event.requestId))) return;
 
     // D-G1: тост со ссылкой — всегда; уведомление ОС — дополнительно при потере фокуса
     // окна (не document.hidden). Только простой текст, не HTML (T-11-03-T).
@@ -130,7 +135,7 @@
       .catch(() => {
         // WS connection is non-fatal — graceful-degrade, no notifications.
       });
-    const unsubscribe = onWsEvent(handleEmployeeWsEvent);
+    const unsubscribe = onWsEvent((event) => void handleEmployeeWsEvent(event));
     const unsubscribeResync = onWsResync(handleResync);
     const stopChat = startChatRealtime();
     startChatBadge();

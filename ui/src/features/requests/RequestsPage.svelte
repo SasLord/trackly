@@ -30,6 +30,7 @@
     type SelectedLoadMode,
   } from '@trackly/requests/requestsAccess';
   import { refreshSessionAccess } from '$lib/stores/sessionAccess';
+  import { requestToastAllowed } from './requestToastPrefs.svelte';
   import type { RequestCountsDto, RequestDto, RequestFilter, WsEvent } from '../../bindings-phase6';
   import type { DashboardWidgetDto } from '../../bindings';
 
@@ -209,13 +210,20 @@
     }
   }
 
+  /** Свою заявку подавший и так видит; прежний сервер подавшего не называет. */
+  async function announceNew(event: Extract<WsEvent, { type: 'new_request' }>) {
+    if (event.requestedByUserId != null && event.requestedByUserId === identity?.id) return;
+    if (!(await requestToastAllowed('created', event.requestId))) return;
+    pushToast(
+      'info',
+      `Новая заявка: ${requestTypeLabel(event.requestType)} от ${event.requesterName}`,
+    );
+  }
+
   function handleWsEvent(event: WsEvent) {
     const role = identity?.role;
     if (event.type === 'new_request' && (role === 'admin' || role === 'manager')) {
-      pushToast(
-        'info',
-        `Новая заявка: ${requestTypeLabel(event.requestType)} от ${event.requesterName}`,
-      );
+      void announceNew(event);
       void refresh();
       void loadCounts();
     } else if (event.type === 'request_status_changed') {

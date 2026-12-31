@@ -74,6 +74,7 @@ const STUBS = {
   '@trackly/requests/chat/unreadStore.svelte': `export const unreadStore = { requestsWithUnread: 0 };
   export const refreshUnread = async () => {};`,
   '../requests/chat/chatNotifications.svelte': `export const startChatRealtime = () => () => {};`,
+  '../requests/requestToastPrefs.svelte': `export const requestToastAllowed = async () => true;`,
   '../requests/requestTarget': `export const openRequestTarget = () => {};`,
   '@trackly/requests/requestTarget': `export const requestTargetHref = () => '#/requests';`,
   '@trackly/chat/storage': `export const forgetLocalUser = () => {};`,

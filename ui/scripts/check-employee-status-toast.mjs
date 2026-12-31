@@ -39,7 +39,8 @@ const STUBS = {
   '$lib/stores/auth.svelte': `export const authStore = { user: { id: 7, fullName: 'Иванов И.И.', role: 'employee' } };`,
   '$lib/platform/systemNotify': `export const appHasFocus = () => globalThis.__h.focus;
   export const showSystemNotification = async (title, body) => { globalThis.__h.sys.push(body); };`,
-  '@trackly/requests/chat/unreadStore.svelte': `export const unreadStore = { requestsWithUnread: 0 };
+  '@trackly/requests/chat/unreadStore.svelte': `export const unreadStore = { requestsWithUnread: 0, loaded: true };
+  export const isMuted = () => false;
   export const refreshUnread = async () => {};`,
   '../requests/chat/chatNotifications.svelte': `export const startChatRealtime = () => () => {};`,
   '../chat/chatBadge.svelte': `export const startChatBadge = () => {};
