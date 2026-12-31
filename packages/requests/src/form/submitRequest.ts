@@ -25,14 +25,15 @@ export type SubmitResult =
       rawMessage: string | null;
     };
 
-const SERVER_FIELDS = new Map<unknown, RequestFormField>([
+/** Поле сервера и поле формы. */
+const SERVER_FIELDS: readonly (readonly [string, RequestFormField])[] = [
   ['printer_device_id', 'printer'],
   ['device_id', 'device'],
   ['description', 'description'],
-]);
+];
 
 /** Ответ не прочитан: запрос мог выполниться. */
-const UNREAD_ANSWER = new Set(['DECODE', 'UnknownError']);
+const UNREAD_ANSWER: readonly string[] = ['DECODE', 'UnknownError'];
 
 function rawMessage(e: unknown): string | null {
   return e && typeof e === 'object' && 'message' in e
@@ -53,11 +54,14 @@ function failure(e: unknown, state: RequestFormState): SubmitResult {
   if (state.requestType === 'cartridge_replace' && ['FORBIDDEN', 'Forbidden'].includes(code))
     return fail('printer_forbidden', FORM_TEXTS.printer.forbidden, 'printer');
   if (state.requestType === 'repair') {
-    if (isNetworkFailure(e) || UNREAD_ANSWER.has(code))
+    if (isNetworkFailure(e) || UNREAD_ANSWER.includes(code))
       return fail('network_repair', FORM_TEXTS.failed.networkRepair);
   } else if (isNetworkFailure(e)) return fail('network', FORM_TEXTS.failed.network);
 
-  const field = code === 'VALIDATION' ? SERVER_FIELDS.get(details?.field) : undefined;
+  const field =
+    code === 'VALIDATION'
+      ? SERVER_FIELDS.find(([name]) => name === details?.field)?.[1]
+      : undefined;
   const message = details?.message;
   // Часть проверок сервера отвечает по-английски: такой текст пользователю не показываем.
   if (field && typeof message === 'string' && /[а-яё]/i.test(message))
