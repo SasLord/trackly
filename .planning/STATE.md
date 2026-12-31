@@ -4,12 +4,12 @@ milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
 last_updated: "2026-12-31T00:00:00.000Z"
-last_activity: 2026-12-31 -- выполнен план 57-20 (20 из 36)
+last_activity: 2026-12-31 -- выполнен план 57-21 (21 из 36)
 progress:
   total_phases: 15
   completed_phases: 8
   total_plans: 165
-  completed_plans: 149
+  completed_plans: 150
   percent: 53
 ---
 
@@ -25,10 +25,15 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 57 (вкладка «Заявки» в Link) — EXECUTING
-Plan: 20 of 36
+Plan: 21 of 36
 Status: Executing
-Last activity: 2026-12-31 -- выполнен план 57-20 (карточка заявки в Link); фаза 56 закрыта 2026-12-30
+Last activity: 2026-12-31 -- выполнен план 57-21 (вложения заявки в Link); фаза 56 закрыта 2026-12-30
 Progress: [█████░░░░░] 53% (веха v1.6: 8 из 15 фаз)
+
+### 57-21 decisions (2026-12-31)
+
+- Готов 21 план из 36 (01-21). Логика «Вложений» общая для Trackly и Link - `packages/attachments/src/intakeQueue.svelte.ts`; экран Link - `LkAttachments.svelte`. Номер заявки файл запоминает, когда встал в очередь.
+- Окна поверх карточки Link узнаёт по `aria-modal="true"`: свои окна делать на `LkModal`. Уход с «Информации» снимает файлы, ждущие очереди. LRQ-01 и LRQ-06 остаются Pending.
 
 ### 57-20 decisions (2026-12-31)
 
