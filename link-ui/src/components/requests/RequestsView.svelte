@@ -1,10 +1,11 @@
 <script lang="ts">
   // Вкладка «Заявки» (Фаза 57, UI-SPEC §2, §3): панель списка и место карточки. Смонтирована, пока
   // пользователь вошёл; прячет её App атрибутом hidden, поэтому состояние переживает уход с вкладки.
+  import RequestsSidebar from './RequestsSidebar.svelte';
 </script>
 
 <div class="requests">
-  <aside class="side" aria-label="Заявки"></aside>
+  <RequestsSidebar />
   <section class="card" aria-label="Заявка"></section>
 </div>
 
@@ -16,18 +17,6 @@
     min-height: 0;
     background: var(--lk-bg);
     color: var(--lk-text);
-  }
-
-  .side {
-    flex: none;
-    display: flex;
-    flex-direction: column;
-    box-sizing: border-box;
-    width: 320px;
-    min-height: 0;
-    background: var(--lk-side);
-    color: var(--lk-side-text);
-    border-right: 1px solid var(--lk-border);
   }
 
   .card {
