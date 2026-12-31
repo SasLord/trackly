@@ -11,6 +11,7 @@
   import OfflineBanner from './components/OfflineBanner.svelte';
   import UpdateRequiredBanner from './components/UpdateRequiredBanner.svelte';
   import ChatView from './components/ChatView.svelte';
+  import RequestsView from './components/requests/RequestsView.svelte';
   import ChatToastHost from '@trackly/chat/components/ChatToastHost.svelte';
   import NotifyToastHost from '@trackly/chat/components/NotifyToastHost.svelte';
   import {
@@ -24,13 +25,13 @@
   import { setPresenceSource } from '@trackly/link-design/presence';
   import { setAvatarSource } from '@trackly/link-design/avatarSource';
   import { avatarOf, startAvatars } from '@trackly/chat/stores/avatars.svelte';
+  import { unreadRequestCount } from '@trackly/requests/chat/unreadStore.svelte';
   import { toastView } from './lib/notifyBridge.svelte';
   import ModBanner from './components/moderation/ModBanner.svelte';
   import ModerationScreen from './components/moderation/ModerationScreen.svelte';
   import { modeStore } from '@trackly/chatmod/modeStore.svelte';
   import {
     followLinkState,
-    leaveModeration,
     moderation,
     moderationScreenOpen,
     onWindowHidden,
@@ -39,6 +40,13 @@
     openOwnConversation,
     startModeration,
   } from './lib/moderation.svelte';
+  import {
+    currentTab,
+    requestsNav,
+    requestThreadVisible,
+    showTab,
+    type LinkTab,
+  } from './lib/requestsNav.svelte';
   import ConnectingScreen from './components/ConnectingScreen.svelte';
   import SetupScreen from './components/SetupScreen.svelte';
   import PinMismatchScreen from './components/PinMismatchScreen.svelte';
@@ -47,7 +55,12 @@
   import { linkPrefs } from './lib/linkPrefs';
   import { installLinkChatHost } from './lib/chatHost';
   import { linkUserId, linkUserName } from './lib/linkUser.svelte';
-  import { chatUnreadConvs, startChatBoot, stopChatBoot } from './lib/chatBoot.svelte';
+  import {
+    chatUnreadConvs,
+    resetRequests,
+    startChatBoot,
+    stopChatBoot,
+  } from './lib/chatBoot.svelte';
 
   // Кружки присутствия на аватарах чата и модерации (D-09).
   setPresenceSource(presenceOf);
@@ -173,6 +186,8 @@
         stopNotice();
         // Чужая карточка о фото вошедшему следом не достаётся.
         dismissNotify(AVATAR_NOTICE_KEY);
+        // Заявки прежнего пользователя тоже; на экране снова «Чат».
+        resetRequests();
       };
     });
   });
@@ -188,12 +203,49 @@
   });
   const screenOpen = $derived(moderationScreenOpen());
   const investigationOn = $derived(canModerate && modeStore.state === 'on');
+  const tabNow = $derived(currentTab());
   const unread = $derived(chatUnreadConvs());
-  const unreadLabel = $derived(unread > 99 ? '99+' : String(unread));
+  /** Окно видимо и в фокусе: только тогда открытый чат заявки не входит в счётчик, как и беседа. */
+  let windowActive = $state(isWindowActive());
+  function isWindowActive(): boolean {
+    return document.visibilityState === 'visible' && document.hasFocus();
+  }
+  function syncWindow() {
+    windowActive = isWindowActive();
+  }
+  const unreadRequests = $derived(
+    unreadRequestCount(windowActive && requestThreadVisible() ? requestsNav.requestId : null),
+  );
+  const TABS: LinkTab[] = ['chat', 'requests'];
+  let tablist = $state<HTMLDivElement | null>(null);
+  async function onTabKey(e: KeyboardEvent) {
+    const at = TABS.indexOf(requestsNav.tab);
+    let next: number;
+    if (e.key === 'ArrowRight') next = (at + 1) % TABS.length;
+    else if (e.key === 'ArrowLeft') next = (at - 1 + TABS.length) % TABS.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = TABS.length - 1;
+    else return;
+    e.preventDefault();
+    showTab(TABS[next]);
+    await tick();
+    tablist?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus();
+  }
   const aboutServer = $derived('server' in st ? st.server : null);
 </script>
 
-<svelte:window onfocus={onWindowShown} />
+<svelte:window
+  onfocus={() => {
+    syncWindow();
+    onWindowShown();
+  }}
+  onblur={syncWindow}
+/>
+<svelte:document onvisibilitychange={syncWindow} />
+
+{#snippet pill(n: number)}
+  {#if n > 0}<span class="pill" aria-hidden="true">{n > 99 ? '99+' : n}</span>{/if}
+{/snippet}
 
 <LkRoot dir={$linkPrefs.direction} theme={themeStore.resolved}>
   {#if screen === 'shell' && (st.kind === 'connected' || st.kind === 'offline')}
@@ -206,18 +258,39 @@
           <span class="mark"><LinkMark variant={$linkPrefs.icon} size={24} /></span>
           <span class="word">Link</span>
         </div>
-        <div class="tabs-cell" role="tablist" aria-label="Разделы Link">
+        <div class="tabs-cell" role="tablist" aria-label="Разделы Link" bind:this={tablist}>
+          <!-- На «Модерации» не выбрана ни одна; Tab ведёт на ту, с которой ушли. -->
           <button
             type="button"
             role="tab"
+            id="link-tab-chat"
             class="tab"
-            class:away={screenOpen}
-            aria-selected={!screenOpen}
+            aria-selected={tabNow === 'chat'}
+            aria-controls="link-panel-chat"
+            tabindex={requestsNav.tab === 'chat' ? 0 : -1}
             aria-label={unread > 0 ? `Чат, бесед с непрочитанным: ${unread}` : 'Чат'}
-            onclick={leaveModeration}
+            onclick={() => showTab('chat')}
+            onkeydown={onTabKey}
           >
             Чат
-            {#if unread > 0}<span class="pill" aria-hidden="true">{unreadLabel}</span>{/if}
+            {@render pill(unread)}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="link-tab-requests"
+            class="tab"
+            aria-selected={tabNow === 'requests'}
+            aria-controls="link-panel-requests"
+            tabindex={requestsNav.tab === 'requests' ? 0 : -1}
+            aria-label={unreadRequests > 0
+              ? `Заявки, с непрочитанным: ${unreadRequests}`
+              : 'Заявки'}
+            onclick={() => showTab('requests')}
+            onkeydown={onTabKey}
+          >
+            Заявки
+            {@render pill(unreadRequests)}
           </button>
         </div>
         <ThemeSwitch value={themeStore.preference} onpick={pickTheme} />
@@ -246,21 +319,37 @@
         </div>
       {/if}
       <main class="content">
-        <!-- Чат не выгружается: WebSocket, уведомления, трей и счётчик работают как обычно. -->
-        <div class="chat-pane" hidden={screenOpen}>
+        <!-- Обе вкладки не выгружаются: WebSocket, уведомления, трей и счётчики работают как обычно,
+             а место, фильтр и черновик ждут возвращения (D-15). -->
+        <div
+          class="pane"
+          id="link-panel-chat"
+          role="tabpanel"
+          aria-labelledby="link-tab-chat"
+          hidden={tabNow !== 'chat'}
+        >
           <ChatView onprofile={openProfile} />
+        </div>
+        <div
+          class="pane"
+          id="link-panel-requests"
+          role="tabpanel"
+          aria-labelledby="link-tab-requests"
+          hidden={tabNow !== 'requests'}
+        >
+          <RequestsView />
         </div>
         {#if screenOpen}<ModerationScreen />{/if}
       </main>
     </div>
-    <!-- Тосты и уведомления — вне скрываемого чата: видны и на «Модерации» (D-25). -->
+    <!-- Тосты и уведомления — вне скрываемых вкладок: видны и на «Модерации» (D-25). -->
     <NotifyToastHost
       view={toastView}
       onOpen={(it) => {
         const id = it.kind === 'summary' ? (it.summary?.targetConvId ?? null) : it.convId;
         if (it.kind === 'avatar') void openProfile();
         else if (id !== null) openOwnConversation(id);
-        else leaveModeration();
+        else showTab('chat');
         dismissNotify(it.key);
       }}
       onClose={(it) => dismissNotify(it.key)}
@@ -374,6 +463,7 @@
     flex: 1 1 auto;
     min-width: 0;
     display: flex;
+    gap: 16px;
   }
 
   .tab {
@@ -383,16 +473,20 @@
     height: 48px;
     padding: 2px 4px 0;
     border: 0;
-    border-bottom: 2px solid var(--lk-accent-on-side);
+    border-bottom: 2px solid transparent;
     background: transparent;
     color: var(--lk-side-text);
     font: inherit;
     font-weight: 600;
-    cursor: default;
+    cursor: pointer;
 
-    &.away {
-      border-bottom-color: transparent;
-      cursor: pointer;
+    &[aria-selected='true'] {
+      border-bottom-color: var(--lk-accent-on-side);
+      cursor: default;
+    }
+
+    &:not([aria-selected='true']):hover {
+      background: var(--lk-side-hover);
     }
 
     &:focus-visible {
@@ -422,7 +516,7 @@
     overflow: hidden;
   }
 
-  .chat-pane {
+  .pane {
     flex: 1;
     display: flex;
     flex-direction: column;

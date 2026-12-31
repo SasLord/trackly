@@ -6,12 +6,8 @@
   import ChatShell from '@trackly/chat/components/ChatShell.svelte';
   import { startNotifyBridge } from '../lib/notifyBridge.svelte';
   import { installLinkChatHost } from '../lib/chatHost';
-  import {
-    leaveModeration,
-    moderationScreenOpen,
-    openOwnConversation,
-    setConversationOpener,
-  } from '../lib/moderation.svelte';
+  import { openOwnConversation, setConversationOpener } from '../lib/moderation.svelte';
+  import { currentTab, requestThreadVisible, showTab } from '../lib/requestsNav.svelte';
 
   /** Щелчок по уведомлению о своём фото: «Настройки → Профиль». */
   let { onprofile }: { onprofile: () => void } = $props();
@@ -28,9 +24,9 @@
 
   onMount(() => {
     // Уведомления: тосты, окно, системные уведомления, звук и трей (ALR-01).
-    // Нажатие на уведомление уводит с «Модерации» в чат (D-25).
+    // Нажатие на уведомление уводит с «Модерации» и с «Заявок» в чат (D-25).
     stopBridge = startNotifyBridge(
-      (id) => (id === null ? leaveModeration() : openOwnConversation(id)),
+      (id) => (id === null ? showTab('chat') : openOwnConversation(id)),
       () => onprofile(),
     );
     // «Модерация»: своя беседа открывается здесь (D-25).
@@ -53,8 +49,9 @@
   <ChatShell
     bind:this={shell}
     externalToasts
-    chatHidden={moderationScreenOpen()}
-    onreveal={leaveModeration}
+    chatHidden={currentTab() !== 'chat'}
+    suspended={requestThreadVisible()}
+    onreveal={() => showTab('chat')}
   />
 </div>
 

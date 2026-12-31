@@ -3,7 +3,7 @@
 //
 // Правила (комментарии вырезаются; отсутствие файла — нарушение, не SKIP):
 //   [LM1]  пункт меню «Модерация» только внутри {#if canModerate}; App передаёт признак сервера;
-//   [LM2]  App держит ChatView смонтированным и скрытым (hidden + CSS, не {#if}), сверка режима
+//   [LM2]  App держит обе вкладки смонтированными и скрытыми (hidden + CSS, не {#if}), сверка режима
 //          запускается только через startModeration(); App слушает уход окна в трей и возврат;
 //   [LM3]  в link-ui/src нет собственных имён вызовов chatmod_* мимо @trackly/chatmod/modApi;
 //   [LM4]  баннер: LkCallout warning с иконкой eye, общий текст и «Выключить», крестика нет;
@@ -33,8 +33,9 @@
 //   [LM22] заявки (фаза 56, план 34): в «Удалённых» и «Журнале» подпись беседы и метка «Заявка
 //          удалена» из общих formatDeletedRow / formatJournalRow, без нажатий; текст стирания -
 //          purgeText(purgeTarget), а сам он у заявки говорит о её «Вложениях»;
-//   [LM23] списка заявок в Link нет (DSN-15): ни переключателя «Беседы / Заявки», ни запроса
-//          requestsList, ни полей заявки у ленты расследования;
+//   [LM23] в «Модерации» Link списка заявок нет (DSN-16): ни переключателя «Беседы / Заявки», ни
+//          запроса requestsList, ни полей заявки у ленты расследования. Свой экран заявок у Link есть
+//          с фазы 57, поэтому правило смотрит только на «Модерацию»;
 //   [LM20] в packages/chat нет слушателей клавиш на window/document (скрытый чат не берёт Esc).
 //
 // Поведение (эффекты, offline, трей) держит ui/scripts/check-mode-sync-effect.mjs.
@@ -79,7 +80,7 @@ const CHAT = 'packages/chat/src';
 /** Ячейка «Беседа»: подпись и метка удалённой заявки, без кнопок и ссылок. */
 const CONV_CELL =
   /<td class="wrap">\s*<span class="title-line">\s*<span>\{v\.conversation\}<\/span>\s*\{#if v\.requestDeleted\}\s*<ModBadge danger>\{REQUEST_DELETED_BADGE\}<\/ModBadge>\s*\{\/if\}\s*<\/span>\s*<\/td>/;
-/** Имена, без которых список заявок и лента заявки в Link невозможны. */
+/** Имена, без которых список заявок и лента заявки в «Модерации» невозможны. */
 const REQUEST_LIST_NAMES =
   /\b(requestsList|LIST_SWITCH_LABEL|LIST_REQUESTS|RequestsModList|requestHeader|stateBar)\b/;
 const SHELL = `${CHAT}/components/ChatShell.svelte`;
@@ -147,19 +148,22 @@ export function check(root) {
       '[LM1] App: признак меню не из moderation.canModerate',
     );
     need(
-      /<div class="chat-pane" hidden=\{screenOpen\}>\s*<ChatView onprofile=\{openProfile\} \/>\s*<\/div>/.test(
+      /<div\s+class="pane"[^>]*hidden=\{tabNow !== 'chat'\}\s*>\s*<ChatView onprofile=\{openProfile\} \/>\s*<\/div>/.test(
         app,
-      ),
-      '[LM2] App: ChatView не скрытый атрибутом hidden контейнер',
+      ) &&
+        /<div\s+class="pane"[^>]*hidden=\{tabNow !== 'requests'\}\s*>\s*<RequestsView \/>\s*<\/div>/.test(
+          app,
+        ) &&
+        /const tabNow = \$derived\(currentTab\(\)\)/.test(app),
+      '[LM2] App: ChatView или RequestsView не в скрытом атрибутом hidden контейнере',
     );
     need(
-      !/\{#if[^}]*\}\s*(<div[^>]*>\s*)?<ChatView/.test(app) &&
-        !/\{:else[^}]*\}\s*(<div[^>]*>\s*)?<ChatView/.test(app),
-      '[LM2] App: ChatView монтируется по условию — чат выгружается вместе с экраном',
+      !/\{(#if|:else)[^}]*\}\s*(<div[^>]*>\s*)?<(ChatView|RequestsView)/.test(app),
+      '[LM2] App: вкладка монтируется по условию — выгружается вместе с экраном',
     );
     need(
       /&\[hidden\]\s*\{\s*display:\s*none;/.test(app),
-      '[LM2] App: нет правила [hidden] { display: none } — скрытый чат остаётся на экране',
+      '[LM2] App: нет правила [hidden] { display: none } — скрытая вкладка остаётся на экране',
     );
     need(
       /return startModeration\(\);/.test(app) && !/startModeSync/.test(app),
@@ -329,8 +333,9 @@ export function check(root) {
     violations.push(`[LM22] общие подписи не разобраны: ${e.message}`);
   }
   for (const [rel, src] of files) {
+    if (!rel.startsWith(`${DIR}/`) && rel !== `${SRC}/lib/moderation.svelte.ts`) continue;
     const hit = REQUEST_LIST_NAMES.exec(src);
-    need(hit === null, `[LM23] ${rel}: ${hit?.[1]} - списка и ленты заявок в Link нет`);
+    need(hit === null, `[LM23] ${rel}: ${hit?.[1]} - списка и ленты заявок в «Модерации» нет`);
   }
 
   const picker = read(PICKER, 'LM10');
@@ -446,14 +451,14 @@ export function check(root) {
       '[LM16] ChatView: встроенный хост тостов ChatShell не отключён',
     );
     need(
-      /chatHidden=\{moderationScreenOpen\(\)\}/.test(view),
+      /chatHidden=\{currentTab\(\) !== 'chat'\}/.test(view),
       '[LM17] ChatView: признак скрытого чата не передан',
     );
     need(
-      /startNotifyBridge\(\s*\(id\) => \(id === null \? leaveModeration\(\) : openOwnConversation\(id\)\),/.test(
+      /startNotifyBridge\(\s*\(id\) => \(id === null \? showTab\('chat'\) : openOwnConversation\(id\)\),/.test(
         view,
       ),
-      '[LM17] ChatView: нажатие на уведомление не уводит с «Модерации» в чат',
+      '[LM17] ChatView: нажатие на уведомление не уводит с «Модерации» и «Заявок» в чат',
     );
   }
   if (shell !== null) {
@@ -551,12 +556,15 @@ function selftest() {
       '{#if canModerate}\n        <button type="button" role="menuitem" onclick={doModeration}\n          ><Icon name="eye" size={16} />Модерация</button\n        >',
       '<button type="button" role="menuitem" onclick={doModeration}\n          ><Icon name="eye" size={16} />Модерация</button\n        >\n      {#if canModerate}',
     ],
+    ['LM2', APP, "          hidden={tabNow !== 'chat'}\n        >\n", '        >\n'],
     [
       'LM2',
       APP,
-      '<div class="chat-pane" hidden={screenOpen}>',
-      '{#if !screenOpen}<div class="chat-pane">',
+      '<ChatView onprofile={openProfile} />',
+      '{#if !screenOpen}<ChatView onprofile={openProfile} />{/if}',
     ],
+    ['LM2', APP, '<RequestsView />', '{#if !screenOpen}<RequestsView />{/if}'],
+    ['LM2', APP, '$derived(currentTab())', '$derived(requestsNav.tab)'],
     ['LM2', APP, 'display: none;', 'display: flex;'],
     ['LM2', APP, 'return startModeration();', 'return startModeSync();'],
     ['LM2', APP, 'onWindowHidden();\n', ''],
@@ -700,7 +708,8 @@ function selftest() {
       '          <ChatView onprofile={openProfile} />\n        </div>',
       '          <ChatView onprofile={openProfile} />\n          <ChatToastHost />\n        </div>',
     ],
-    ['LM17', VIEW, 'chatHidden={moderationScreenOpen()}', ''],
+    ['LM17', VIEW, "chatHidden={currentTab() !== 'chat'}", ''],
+    ['LM17', VIEW, "currentTab() !== 'chat'", 'currentTab() === null'],
     ['LM17', SHELL, '!chatHidden && ', ''],
     ['LM17', SHELL, "setReadHidden('shell', hidden);", ''],
     ['LM17', SHELL, "setReadHidden('shell', hidden);", "setReadHidden('request', hidden);"],

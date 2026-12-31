@@ -198,7 +198,7 @@ export function check(root) {
       '[L9] App.svelte: startAvatars() не один раз или раньше installLinkChatHost()',
     );
     need(
-      /\$effect\(\(\) => \{\s*if \(!inShell \|\| accountId === null\) return;\s*return untrack\(\(\) => \{\s*const stopNotice = startAvatarNotice\(raiseAvatarNotice\);\s*const stopStore = startAvatars\(\);\s*return \(\) => \{\s*stopStore\(\);\s*stopNotice\(\);\s*dismissNotify\(AVATAR_NOTICE_KEY\);\s*\};\s*\}\);\s*\}\);/.test(
+      /\$effect\(\(\) => \{\s*if \(!inShell \|\| accountId === null\) return;\s*return untrack\(\(\) => \{\s*const stopNotice = startAvatarNotice\(raiseAvatarNotice\);\s*const stopStore = startAvatars\(\);\s*return \(\) => \{\s*stopStore\(\);\s*stopNotice\(\);\s*dismissNotify\(AVATAR_NOTICE_KEY\);\s*resetRequests\(\);\s*\};\s*\}\);\s*\}\);/.test(
         a,
       ),
       '[L9] App.svelte: стор фото или уведомление о своём фото не останавливаются при выходе и смене пользователя, или подписка позже стора',
@@ -498,8 +498,8 @@ function selftest() {
     [
       'L1',
       'link-ui/src/App.svelte',
-      'border-bottom: 2px solid var(--lk-accent-on-side);',
-      'border-bottom: 2px solid var(--tr-accent);',
+      'border-bottom-color: var(--lk-accent-on-side);',
+      'border-bottom-color: var(--tr-accent);',
     ],
     [
       'L1',
