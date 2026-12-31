@@ -14,6 +14,7 @@
     title,
     width = 480,
     initialFocus,
+    pinFooter = false,
     onClose,
     children,
     footer,
@@ -23,6 +24,8 @@
     width?: 480 | 560;
     /** CSS-селектор внутри окна: куда поставить фокус при открытии. Не найден - первый по порядку. */
     initialFocus?: string;
+    /** Прокручивается только содержимое: шапка и подвал видны и в низком окне. */
+    pinFooter?: boolean;
     onClose: () => void;
     children?: Snippet;
     footer?: Snippet;
@@ -89,6 +92,7 @@
   >
     <div
       class="dialog"
+      class:pinned={pinFooter}
       style:width="{width}px"
       role="dialog"
       aria-modal="true"
@@ -132,6 +136,19 @@
     border-radius: var(--lk-radius-lg);
     box-shadow: var(--lk-shadow-2);
     overflow: auto;
+  }
+
+  .pinned {
+    overflow: hidden;
+  }
+
+  .pinned .content {
+    min-height: 0;
+    overflow-y: auto;
+    /* Место кольцу фокуса полей: край прокрутки его срезал бы. */
+    margin: -4px;
+    padding: 4px;
+    scrollbar-width: thin;
   }
 
   .dialog:focus-visible {
