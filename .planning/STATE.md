@@ -4,12 +4,12 @@ milestone: v1.6
 milestone_name: Объявления и Заявки в Link
 status: executing
 last_updated: "2026-12-31T00:00:00.000Z"
-last_activity: 2026-12-31 -- выполнен план 57-12 (12 из 36)
+last_activity: 2026-12-31 -- выполнен план 57-13 (13 из 36)
 progress:
   total_phases: 15
   completed_phases: 8
   total_plans: 165
-  completed_plans: 141
+  completed_plans: 142
   percent: 53
 ---
 
@@ -25,10 +25,15 @@ See: .planning/PROJECT.md (updated 2026-12-25 — after v1.5 milestone)
 ## Current Position
 
 Phase: 57 (вкладка «Заявки» в Link) — EXECUTING
-Plan: 12 of 36
+Plan: 13 of 36
 Status: Executing
-Last activity: 2026-12-31 -- выполнен план 57-12 (типы и адаптер @trackly/requests); фаза 56 закрыта 2026-12-30
+Last activity: 2026-12-31 -- выполнен план 57-13 (вызовы и правила в @trackly/requests); фаза 56 закрыта 2026-12-30
 Progress: [█████░░░░░] 53% (веха v1.6: 8 из 15 фаз)
+
+### 57-13 decisions (2026-12-31)
+
+- Готовы 13 планов из 36 (01-13). Вызовы, правила доступа, ссылка на заявку, подписи статусов и полоса состояния - в `@trackly/requests`; переход роутером и `repairLocks` остались в Trackly.
+- Ответы ленты, поиска и чата проверяются по форме (`shape.ts`, гейт `check-requests-api`): битая строка - ошибка всего ответа, отсутствие полей фазы 57 в непрочитанном - нули. LRQ-01 и LRQ-06 остаются Pending.
 
 ### 57-12 decisions (2026-12-31)
 
