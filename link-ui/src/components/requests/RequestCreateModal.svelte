@@ -28,12 +28,15 @@
   // Окно «Новая заявка» (Фаза 57, D-05, D-25, UI-SPEC §4). Живёт, пока открыто: каждое открытие
   // начинается с пустой формы. Поля, проверки и тексты общие с Trackly.
   let {
+    shelved = false,
     onclose,
     ondone,
   }: {
+    /** Окно убрано с экрана вместе с введённым: человек ушёл в другую заявку из уведомления. */
+    shelved?: boolean;
     onclose: () => void;
-    /** `late` - окно закрыли раньше, чем пришёл ответ. */
-    ondone: (result: { id: number; joined: boolean; late: boolean }) => void;
+    /** `late` - ответ пришёл, когда окна на экране уже не было; `shelved` - оно ещё отложено. */
+    ondone: (result: { id: number; joined: boolean; late: boolean; shelved: boolean }) => void;
   } = $props();
 
   const TYPES = (['cartridge_replace', 'repair', 'free_form'] as const).map((value) => ({
@@ -96,7 +99,7 @@
   });
   const offline = $derived($linkStore.state.kind === 'offline');
   /** Уведомление над окном может увести на другую вкладку: введённое ждёт возвращения. */
-  const visible = $derived(currentTab() === 'requests');
+  const visible = $derived(currentTab() === 'requests' && !shelved);
   const joining = $derived(joinsOpenRepair(form, devices.list.items));
 
   interface Option<T> {
@@ -150,6 +153,17 @@
       ],
     },
   ]);
+
+  /** Терять нечего: ничего не введено и не отправляется. Выбранный тип не считается. */
+  export function isEmpty(): boolean {
+    return (
+      !sending &&
+      printerDeviceId === null &&
+      repairChoice === null &&
+      categoryId === null &&
+      description.trim() === ''
+    );
+  }
 
   const byId = (id: string) => document.getElementById(id);
 
@@ -205,14 +219,15 @@
     sending = true;
     const me = linkUserId();
     const result = await submitter.submit(state);
-    if (!alive) {
-      // Заявка подана, хотя окно закрыли: об этом надо сказать, но только тому, кто её подавал.
+    if (!alive || shelved) {
+      // Заявка подана, хотя окна уже нет: об этом надо сказать, но только тому, кто её подавал.
       if (result.ok && me === linkUserId())
-        ondone({ id: result.id, joined: result.joined, late: true });
-      return;
+        ondone({ id: result.id, joined: result.joined, late: true, shelved: alive });
+      if (!alive || result.ok) return;
     }
     sending = false;
-    if (result.ok) return ondone({ id: result.id, joined: result.joined, late: false });
+    if (result.ok)
+      return ondone({ id: result.id, joined: result.joined, late: false, shelved: false });
     if (result.reason === 'printer_forbidden') {
       printerDeviceId = null;
       void printers.load();

@@ -274,6 +274,7 @@ function installDom() {
     createDocumentFragment: () => new DocumentFragment(),
     importNode: (n, deep) => n.cloneNode(deep),
     querySelector: () => null,
+    querySelectorAll: () => [],
     getElementById: () => null,
     hasFocus: () => true,
   });

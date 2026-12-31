@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import type { Snippet } from 'svelte';
+  import { coveredByDialog } from '@trackly/kit/utils/focusGuard';
   import Icon from '@trackly/link-design/Icon.svelte';
   import LkButton from '@trackly/link-design/LkButton.svelte';
   import LkSpinner from '@trackly/link-design/LkSpinner.svelte';
@@ -626,7 +627,7 @@
         clearHighlight();
         hlEvent = req.key;
         hlTimer = setTimeout(clearHighlight, HIGHLIGHT_MS);
-        el.focus({ preventScroll: true });
+        if (!coveredByDialog(el)) el.focus({ preventScroll: true });
         measure();
       });
     });

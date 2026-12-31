@@ -82,7 +82,10 @@
 //         первой ленты, «Новых заявок» у Сотрудника нет; порядок раздела и пояснение внизу;
 //   [LR47] переключатель пишет только своё поле и показывает своё значение, соседи не меняются;
 //   [LR48] отказ сервера возвращает значение и показывает строку, успешная запись её убирает;
-//   [LR49] общий выключатель и обрыв связи делают группы неактивными, значения остаются.
+//   [LR49] общий выключатель и обрыв связи делают группы неактивными, значения остаются;
+//   [LR50] к заявке из уведомления под открытой формой: пустая закрыта, заполненная убрана и
+//         возвращается по «Создать заявку»; под открытое окно фокус не уходит;
+//   [LR51] вкладку выбрали стрелками: фокус остаётся на ней, поле ввода его не забирает.
 // Ограничение: вида, настоящего фокуса и WebView2 здесь нет, высоты строк в LR8 подставные. Поведение ленты чата при suspended
 // держит check-link-two-threads.
 //
@@ -114,6 +117,8 @@ const CHAT_TAB = LINK + 'components/requests/RequestThread.svelte';
 const THREAD = '../../packages/chat/src/components/Thread.svelte';
 const SCREEN = LINK + 'components/moderation/ModerationScreen.svelte';
 const TYPE_ICON = LINK + 'lib/requestTypeIcon.ts';
+const GUARD = '../../packages/kit/src/utils/focusGuard.ts';
+const EDITOR = '../../packages/chat/src/editor/Editor.svelte';
 const CREATE = LINK + 'components/requests/RequestCreateModal.svelte';
 const SUBMIT = REQ + 'form/submitRequest.ts';
 const POLICY = REQ + 'cancelPolicy.ts';
@@ -562,6 +567,8 @@ async function runCases(overrides) {
     if (sel === '[aria-modal="true"]') return S.modal ? doc.body : null;
     return sel === '#request-panel [contenteditable="true"]' ? S.field : null;
   };
+  doc.querySelectorAll = (sel) =>
+    sel === '[aria-modal="true"]' && S.modal ? [doc.createElement('div')] : [];
   // Поля «Новой заявки» - заглушки: стенд запоминает, куда просили поставить фокус.
   const askFocus = (name) => ({ focus: () => (S.focused = name) });
   doc.getElementById = (id) =>
@@ -4404,6 +4411,107 @@ async function runCases(overrides) {
     eq('LR49', 'связь вернулась', state(), [want, [false]]);
   });
 
+  // --- Окна и фокус (LR50, LR51) ---
+  const notified = async (id, name = 'info') => {
+    ui.one('NotifyToastHost').onOpen({
+      key: 'k',
+      convId: 0,
+      kind: 'message',
+      request: { id, tab: name },
+    });
+    await ui.settle();
+  };
+
+  await guard('LR50', async () => {
+    await openForm(FREE);
+    await notified(8);
+    eq('LR50', 'пустая закрыта', [win(), requestsNav.requestId], [null, 8]);
+    ok('LR50', doc.activeElement === cardTab('info'), 'фокус не в карточке');
+
+    await openForm(FREE);
+    await write(TEXT);
+    await notified(9);
+    eq('LR50', 'заполненная убрана', [win(), requestsNav.requestId], [false, 9]);
+    ok('LR50', doc.activeElement === cardTab('info'), 'фокус не в карточке под убранной формой');
+    H.posts = [];
+    await key({ ctrlKey: true });
+    eq('LR50', 'убранная по клавишам не уходит', H.posts, []);
+    await app.click(NEW);
+    eq('LR50', 'введённое вернулось', [win(), text().value], [true, TEXT]);
+
+    // Ушли на «Чат» и вернулись вкладкой: форма ждёт, как прежде.
+    nav.showTab('chat');
+    await ui.settle();
+    nav.showTab('requests');
+    await ui.settle();
+    eq('LR50', 'вкладкой', [win(), text().value], [true, TEXT]);
+    // С «Чата» по уведомлению о заявке: форма карточку не закрывает.
+    nav.showTab('chat');
+    await ui.settle();
+    await notified(8);
+    eq('LR50', 'с «Чата» к заявке', [win(), requestsNav.requestId], [false, 8]);
+
+    // Заявка уходила, когда форму убрали: подана, но экран не отнят.
+    await app.click(NEW);
+    chatToasts.items = [];
+    const release = holdPost();
+    await press();
+    await notified(9);
+    await release();
+    eq(
+      'LR50',
+      'подана убранной',
+      [win(), requestsNav.requestId, toasts()],
+      [null, 9, ['Заявка отправлена']],
+    );
+    await openForm(FREE);
+    eq('LR50', 'следующая пустая', text().value, '');
+    dialog().onClose();
+    await ui.settle();
+
+    // Поверх карточки открыто окно («Настройки»): фокус остаётся в нём.
+    S.modal = true;
+    const inside = (doc.activeElement = doc.createElement('button'));
+    await notified(8);
+    ok('LR50', doc.activeElement === inside, 'фокус ушёл под окно');
+    S.modal = false;
+  });
+
+  await guard('LR51', async () => {
+    const { mayTakeFocus } = await import(pkgUrl('kit', 'utils/focusGuard.ts'));
+    const field = doc.createElement('div');
+    const may = () => mayTakeFocus(field);
+    eq('LR51', 'обычно поле берёт фокус', may(), true);
+    for (const [name, el, k] of [
+      ['раздел', () => tabEl(selected()[0]), 'ArrowRight'],
+      ['вкладка карточки', () => cardTab(tabStore.active), 'ArrowRight'],
+    ]) {
+      if (name !== 'раздел') await openCard(7);
+      el().focus();
+      await fire(el(), 'keydown', { key: k });
+      eq('LR51', `${name}: стрелкой`, [doc.activeElement === el(), may()], [true, false]);
+      await fire(el(), 'blur');
+      eq('LR51', `${name}: фокус ушёл`, may(), true);
+    }
+    // Щелчок мышью: поле ввода берёт фокус, как раньше.
+    tabEl('chat').focus();
+    await fire(tabEl('chat'), 'click');
+    eq('LR51', 'щелчок', [selected(), may()], [['chat'], true]);
+    S.modal = true;
+    eq('LR51', 'под окном', may(), false);
+    doc.querySelectorAll = () => [doc.createElement('div'), field];
+    eq('LR51', 'поле в верхнем окне', may(), true);
+    const src = (overrides[abs(EDITOR)] ?? []).reduce(
+      (s, [from, to]) => s.replace(from, () => to),
+      fs.readFileSync(abs(EDITOR), 'utf8'),
+    );
+    ok(
+      'LR51',
+      src.includes("if (!disabled && host && mayTakeFocus(host)) ed.commands.focus('end');"),
+      'Editor берёт фокус без спроса',
+    );
+  });
+
   await app.close();
   return bad;
 }
@@ -6077,6 +6185,82 @@ const MUTANTS = [
           [from2, to2],
         ]
       : [[from, to]],
+    expect,
+  })),
+  ...[
+    [
+      'пустая форма остаётся',
+      REQUESTS,
+      'if (form?.isEmpty()) creating = false;\n      else ',
+      '',
+      'LR50',
+    ],
+    [
+      'введённое теряется',
+      REQUESTS,
+      'if (form?.isEmpty()) creating = false;',
+      'if (true) creating = false;',
+      'LR50',
+    ],
+    [
+      'форма закрывает карточку',
+      REQUESTS,
+      '      focusSeen = asked;\n',
+      '      focusSeen = asked;\n      return;\n',
+      'LR50',
+    ],
+    [
+      'убранная не возвращается',
+      REQUESTS,
+      '    creating = true;\n    shelved = false;\n',
+      '    creating = true;\n',
+      'LR50',
+    ],
+    [
+      'убранная отправляется клавишами',
+      CREATE,
+      "currentTab() === 'requests' && !shelved",
+      "currentTab() === 'requests'",
+      'LR50',
+    ],
+    [
+      'поданная убранной отнимает экран',
+      CREATE,
+      'if (!alive || shelved) {',
+      'if (!alive) {',
+      'LR50',
+    ],
+    [
+      'поданная убранной остаётся',
+      REQUESTS,
+      '      if (result.shelved) creating = shelved = false;\n',
+      '',
+      'LR50',
+    ],
+    ['фокус уходит под окно', CARD, '    if (coveredByDialog(tablist)) return;\n', '', 'LR50'],
+    [
+      'раздел стрелкой без отметки',
+      APP,
+      'focusFromKeyboard(tablist',
+      '((el) => el?.focus())(tablist',
+      'LR51',
+    ],
+    [
+      'вкладка карточки без отметки',
+      CARD,
+      'focusFromKeyboard(selectedTab())',
+      'focusTab()',
+      'LR51',
+    ],
+    ['отметка не снимается', GUARD, 'el.removeAttribute(KEEP)', '{}', 'LR51'],
+    ['поле не спрашивает об окне', GUARD, 'return !coveredByDialog(el);', 'return true;', 'LR51'],
+    ['смотрит на нижнее окно', GUARD, 'dialogs[dialogs.length - 1]', 'dialogs[0]', 'LR51'],
+    ['Editor не спрашивает', EDITOR, 'host && mayTakeFocus(host)', 'host', 'LR51'],
+  ].map(([name, file, from, to, expect]) => ({
+    name: `фокус: ${name}`,
+    file,
+    from,
+    to,
     expect,
   })),
 ];

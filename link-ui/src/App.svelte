@@ -4,6 +4,7 @@
   import LkRoot from '@trackly/link-design/LkRoot.svelte';
   import LinkMark from '@trackly/link-design/LinkMark.svelte';
   import { setTheme, themeStore } from '@trackly/kit/stores/theme.svelte';
+  import { focusFromKeyboard } from '@trackly/kit/utils/focusGuard';
   import AccountMenu from './components/AccountMenu.svelte';
   import ThemeSwitch from './components/ThemeSwitch.svelte';
   import AboutModal from './components/AboutModal.svelte';
@@ -240,7 +241,7 @@
     e.preventDefault();
     showTab(TABS[next]);
     await tick();
-    tablist?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus();
+    focusFromKeyboard(tablist?.querySelector<HTMLButtonElement>('[aria-selected="true"]'));
   }
   const aboutServer = $derived('server' in st ? st.server : null);
 </script>

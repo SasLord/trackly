@@ -41,6 +41,7 @@
   import type { EditorView } from '@tiptap/pm/view';
   import { isInTable, selectionCell } from '@tiptap/pm/tables';
   import type { SuggestionProps } from '@tiptap/suggestion';
+  import { mayTakeFocus } from '@trackly/kit/utils/focusGuard';
   import LkMenu from '@trackly/link-design/LkMenu.svelte';
   import { attachmentUrl } from '@trackly/attachments/api';
   import { byChar, normalizeEmojiChar, svgUrl, type EmojiItem } from '../emoji/emojiSet';
@@ -575,7 +576,7 @@
       isActive: (name, attrs) => ed.isActive(name, attrs),
       instance: () => (ed.isDestroyed ? null : ed),
     });
-    if (!disabled) ed.commands.focus('end');
+    if (!disabled && host && mayTakeFocus(host)) ed.commands.focus('end');
     return () => {
       alive = false;
       for (const off of offMembers) off();

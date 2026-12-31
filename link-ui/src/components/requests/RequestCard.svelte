@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
+  import { coveredByDialog, focusFromKeyboard } from '@trackly/kit/utils/focusGuard';
   import Icon from '@trackly/link-design/Icon.svelte';
   import LkButton from '@trackly/link-design/LkButton.svelte';
   import LkSpinner from '@trackly/link-design/LkSpinner.svelte';
@@ -59,12 +60,15 @@
   });
   $effect(() => startRequestCard());
 
+  const selectedTab = () => tablist?.querySelector<HTMLButtonElement>('[aria-selected="true"]');
   function focusTab(): void {
-    tablist?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus();
+    selectedTab()?.focus();
   }
 
   /** Открыли не из списка: на «Чате» пишут сразу. Новую ленту поле ввода займёт само. */
   function focusCard(): void {
+    // Открытое окно («Настройки») остаётся с фокусом.
+    if (coveredByDialog(tablist)) return;
     const field =
       tab === 'chat'
         ? document.querySelector<HTMLElement>('#request-panel [contenteditable="true"]')
@@ -90,7 +94,7 @@
     else return;
     e.preventDefault();
     setTab(TABS[next]);
-    void tick().then(focusTab);
+    void tick().then(() => focusFromKeyboard(selectedTab()));
   }
 
   function retry(): void {
