@@ -37,7 +37,8 @@
 //   [LR19] вставка и перетаскивание: только на видимой «Информации», без окна поверх, не из поля
 //         ввода и не без связи;
 //   [LR20] файл уходит в ту заявку, для которой выбран, и в другой карточке не виден; обновление
-//         заявки на месте очередь не стирает;
+//         заявки на месте очередь не стирает, уход с карточки - тоже: отказ приходит тостом с номером
+//         заявки, вернулись - файлы снова видны, сменился пользователь - остальное не отправляется;
 //   [LR21] отказы: размер по свежему пределу, пустой файл, папка, отказ сервера; «Скрыть»;
 //   [LR22] attachments_changed чужой карточки список не трогает, своей - обновляет без спиннера;
 //   [LR23] чат заявки без ленты: загрузка, раздел «Чат» ещё не отдал ленту, не перенесена, нет доступа,
@@ -2435,6 +2436,7 @@ async function runCases(overrides) {
     await until(() => H.calls.includes('requests_get'));
     await ui.settle();
     ok('LR20', squash(area()).includes('второй.txt'), 'обновление заявки стёрло очередь');
+    ok('LR20', !H.calls.includes('attachments_list'), 'обновление заявки начало раздел заново');
     await release();
     eq('LR20', 'обе в свою', await uploaded(2), [
       [7, 'первый.txt'],
@@ -2453,15 +2455,54 @@ async function runCases(overrides) {
       [8, 'свой.txt'],
     ]);
     ok('LR20', !squash(area()).includes('третий.txt'), 'отказ прежней виден в другой заявке');
+    const REFUSED = (name) =>
+      `«${name}» — такой файл приложить нельзя. Подходят фото (JPEG, PNG, WebP, GIF, HEIC), PDF, документы Word, Excel и OpenDocument, TXT, CSV, LOG, архивы ZIP и 7z.`;
+    eq('LR20', 'отказ прежней тостом', toasts(), [`Заявка №7: ${REFUSED('третий.txt')}`]);
+
+    // Ушли на «Чат» карточки: раздел выгружен, очередь доходит до конца.
+    chatToasts.items = [];
+    release = holdUploads();
+    S.reject = (name) => (name === 'пятый.txt' ? 'type_not_allowed' : null);
+    await drop([file('четвёртый.txt'), file('пятый.txt'), file('шестой.txt')]);
+    setTab('chat');
+    await ui.settle();
+    await release();
+    eq('LR20', 'после ухода с раздела', await uploaded(3), [
+      [8, 'четвёртый.txt'],
+      [8, 'пятый.txt'],
+      [8, 'шестой.txt'],
+    ]);
+    eq('LR20', 'отказ после ухода', toasts(), [`Заявка №8: ${REFUSED('пятый.txt')}`]);
+
+    // Пользователь сменился: не отправляется и не показывается ничего.
+    setTab('info');
+    await ui.settle();
+    await filesReady();
+    await until(() => button('Приложить файлы') !== undefined);
+    chatToasts.items = [];
+    release = holdUploads();
+    S.reject = () => 'type_not_allowed';
+    await drop([file('седьмой.txt'), file('восьмой.txt')]);
+    await setState(connected(2));
+    await release();
+    eq(
+      'LR20',
+      'после смены пользователя',
+      [await uploaded(2), toasts()],
+      [[[8, 'седьмой.txt']], []],
+    );
+    S.reject = null;
+    await setState(connected(1));
 
     // Очередь сама по себе, без пересоздания компонента: так её держит Trackly.
     const { createIntakeQueue } = await import(pkgUrl('attachments', 'intakeQueue.svelte.ts'));
     let parent = 20;
+    const told = [];
     const q = createIntakeQueue({
       kind: () => 'request',
       id: () => parent,
       intakeAllowed: () => true,
-      toast: () => {},
+      toast: (kind, text) => told.push([kind, text.slice(0, 24)]),
     });
     await q.load(false);
     release = holdUploads();
@@ -2476,11 +2517,42 @@ async function runCases(overrides) {
     release = holdUploads();
     q.enqueue([file('в.txt'), file('г.txt')]);
     parent = 22;
+    q.confirmDelete = att(1);
+    q.confirmPurge = att(2);
+    q.handleDragOver({ dataTransfer: { types: ['Files'] }, preventDefault() {} });
+    eq('LR20', 'стенд: подсветка', q.dragging, true);
     q.reset();
     eq('LR20', 'сброс убирает плитки', q.pending.length, 0);
+    eq(
+      'LR20',
+      'сброс закрывает вопросы и подсветку',
+      [q.confirmDelete, q.confirmPurge, q.dragging],
+      [null, null, false],
+    );
     await release();
-    eq('LR20', 'очередь прежней снята', await uploaded(1), [[21, 'в.txt']]);
-    eq('LR20', 'отказ прежней не показан', q.errors, []);
+    eq('LR20', 'очередь прежней дошла', await uploaded(2), [
+      [21, 'в.txt'],
+      [21, 'г.txt'],
+    ]);
+    eq('LR20', 'отказ прежней не показан', [q.errors, told.length], [[], 2]);
+    eq('LR20', 'отказ назван', told[0], ['error', 'Заявка №21: «в.txt» — та']);
+
+    // Вернулись к своей карточке: оставшееся снова видно, отказ достаётся ей.
+    release = holdUploads();
+    q.enqueue([file('д.txt'), file('е.txt')]);
+    parent = 21;
+    q.reset();
+    parent = 22;
+    q.reset();
+    eq(
+      'LR20',
+      'вернулись: плитки',
+      q.pending.map((p) => p.originalName),
+      ['д.txt', 'е.txt'],
+    );
+    await release();
+    await uploaded(2);
+    eq('LR20', 'вернулись: отказы', [q.errors.length, q.pending.length, told.length], [2, 0, 2]);
     S.reject = null;
     // Предел перечитывается, а карточку уже сменили.
     let answer;
@@ -2491,8 +2563,8 @@ async function runCases(overrides) {
     q.reset();
     S.hold = null;
     answer();
-    await ui.settle();
-    eq('LR20', 'большой не ушёл в другую', [H.uploads, q.errors], [[], []]);
+    eq('LR20', 'большой ушёл в свою', await uploaded(1), [[22, 'большой.bin']]);
+    eq('LR20', 'и в новой о нём ни слова', q.errors, []);
   });
 
   await guard('LR21', async () => {
@@ -5111,19 +5183,66 @@ const MUTANTS = [
     [
       'номер на момент отправки',
       QUEUE,
-      'entry.parentKind, entry.parentId',
-      'owner.kind(), owner.id()',
+      'target.parentKind, target.parentId, file',
+      'owner.kind(), owner.id(), file',
     ],
     [
       'отказ прежней в новой',
       QUEUE,
-      'if (destroyed || entry.view !== view) continue;\n        pending',
-      'pending',
+      'if (!shown(target)) {',
+      'if (false) {',
       [],
-      ['          if (destroyed || entry.view !== view) continue;\n', ''],
+      ['if (shown(target)) errors', 'if (true) errors'],
     ],
-    ['очередь прежней не снята', QUEUE, '    view += 1;\n    queue = [];', '    view += 1;'],
-    ['большой файл уходит в другую', QUEUE, 'destroyed || mine !== view', 'destroyed'],
+    ['очередь прежней снята', QUEUE, '    view += 1;\n', '    view += 1;\n    queue = [];\n'],
+    [
+      'уход с раздела снимает очередь',
+      QUEUE,
+      '      destroyed = true;\n',
+      '      destroyed = true;\n      queue = [];\n',
+    ],
+    [
+      'отказ прежней молча',
+      QUEUE,
+      'if (sameUser(target)) toastAway(target, file, code, limit);',
+      '',
+    ],
+    [
+      'очередь переживает смену пользователя',
+      QUEUE,
+      '    return t.epoch === userEpoch && t.userId === (currentUser()?.id ?? null);',
+      '    return t.epoch >= 0;',
+    ],
+    [
+      'вернулись, а плиток нет',
+      QUEUE,
+      'pending = left.map((e) => placeholder(e.key, e.file));',
+      'pending = [];',
+    ],
+    [
+      'вопрос об удалении переживает смену',
+      QUEUE,
+      '    viewerOpen = false;\n    confirmDelete = null;\n',
+      '    viewerOpen = false;\n',
+    ],
+    [
+      'вопрос о стирании переживает смену',
+      QUEUE,
+      '    confirmPurge = null;\n    dragging',
+      '    dragging',
+    ],
+    [
+      'подсветка переживает смену',
+      QUEUE,
+      '    dragging = false;\n    void load(false);',
+      '    void load(false);',
+    ],
+    [
+      'большой файл уходит в другую',
+      QUEUE,
+      'if (shown(target)) {\n      const fits',
+      'if (!destroyed) {\n      const fits',
+    ],
     ['обновление стирает очередь', FILES, '    void id;\n', '    void requestId;\n'],
   ].map(([name, f, from, to, also, second]) => ({
     name: `очередь: ${name}`,
@@ -5134,8 +5253,12 @@ const MUTANTS = [
   })),
   ...[
     ['большой отправляется', 'if (maxBytes > 0 && file.size > maxBytes)', 'if (false)'],
-    ['предел не перечитан', 'const mine = view;\n    await load(true);', 'const mine = view;'],
-    ['предел после отказа прежний', "if (res.rejectCode === 'too_large') await load(true);", ''],
+    [
+      'предел не перечитан',
+      'const target = here();\n    await load(true);',
+      'const target = here();',
+    ],
+    ['предел после отказа прежний', "if (code === 'too_large') await load(true);", ''],
     ['пустой отправляется', 'file.size === 0', 'false'],
     ['папка как файл', 'entry?.isDirectory', 'false'],
     ['«Скрыть» не скрывает', 'hideErrors: () => (errors = [])', 'hideErrors: () => {}'],

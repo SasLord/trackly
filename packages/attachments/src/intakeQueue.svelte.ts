@@ -4,6 +4,7 @@
 // вставка и перетаскивание, права, действия и все тексты. Рисуют её AttachmentsBlock (Trackly) и
 // LkAttachments (Link). Родитель файла запоминается, когда файл встал в очередь: смена карточки
 // во время загрузки не прикладывает его к другой (T-57-21-01).
+import { registerUserScopedReset } from '@trackly/kit/stores/userScoped.svelte';
 import { onWsEvent, onWsResync } from '@trackly/transport/ws';
 import { attachments, downloadAttachment, loadAttachmentList, uploadAttachment } from './api';
 import { currentUser } from './host';
@@ -55,14 +56,34 @@ export interface IntakeOwner {
   toast: (kind: 'success' | 'error', text: string) => void;
 }
 
-interface QueueEntry {
-  key: number;
-  file: globalThis.File;
+/** Чей файл и куда он идёт: запоминается, когда файл выбрали. */
+interface Target {
   parentKind: AttachmentParentKind;
   parentId: number;
   /** Номер показа карточки: ответ прежней в новую не попадает. */
   view: number;
+  userId: number | null;
+  epoch: number;
 }
+
+interface QueueEntry {
+  key: number;
+  file: globalThis.File;
+  target: Target;
+}
+
+/** Растёт при выходе и смене пользователя: очереди прежнего останавливаются. */
+let userEpoch = 0;
+registerUserScopedReset(() => {
+  userEpoch += 1;
+});
+
+/** Номер есть только у заявки: у устройства и картриджа id пользователю ничего не говорит. */
+const AWAY_PARENT: Record<AttachmentParentKind, (id: number) => string> = {
+  request: (id) => `Заявка №${id}`,
+  device: () => 'Карточка устройства',
+  cartridge: () => 'Карточка картриджа',
+};
 
 function placeholder(key: number, file: globalThis.File): AttachmentDto {
   return {
@@ -99,7 +120,7 @@ function hasFiles(e: globalThis.DragEvent): boolean {
 
 /**
  * Состояние одной секции. Владелец зовёт `reset()` при показе карточки и при смене родителя, а
- * `start()` - при монтировании; возвращённая функция останавливает всё.
+ * `start()` - при монтировании; возвращённая функция снимает подписки, а очередь доходит до конца.
  */
 export function createIntakeQueue(owner: IntakeOwner) {
   let list = $state<AttachmentListDto | null>(null);
@@ -110,6 +131,8 @@ export function createIntakeQueue(owner: IntakeOwner) {
   let view = 0;
 
   let queue: QueueEntry[] = [];
+  /** Файл, который уходит сейчас. */
+  let current: QueueEntry | null = null;
   let processing = false;
   let nextKey = 1;
   let pending = $state<AttachmentDto[]>([]);
@@ -159,18 +182,58 @@ export function createIntakeQueue(owner: IntakeOwner) {
     }
   }
 
-  /** Показана другая карточка: всё прежнее стирается, список читается заново. */
+  /** Куда попадёт файл, выбранный сейчас. */
+  function here(): Target {
+    return {
+      parentKind: owner.kind(),
+      parentId: owner.id(),
+      view,
+      userId: currentUser()?.id ?? null,
+      epoch: userEpoch,
+    };
+  }
+
+  function sameUser(t: Target): boolean {
+    return t.epoch === userEpoch && t.userId === (currentUser()?.id ?? null);
+  }
+
+  /** Карточка файла на экране: до `reset()` владелец уже может называть следующую. */
+  function shown(t: Target): boolean {
+    return (
+      !destroyed &&
+      sameUser(t) &&
+      t.view === view &&
+      t.parentKind === owner.kind() &&
+      t.parentId === owner.id()
+    );
+  }
+
+  /**
+   * Показана другая карточка: всё прежнее стирается, список читается заново. Начатая очередь идёт
+   * дальше; если вернулись к её карточке, оставшиеся файлы снова видны.
+   */
   function reset(): void {
     view += 1;
-    queue = [];
-    pending = [];
+    const mine = here();
+    const left = [current, ...queue].filter(
+      (e): e is QueueEntry =>
+        e !== null &&
+        sameUser(e.target) &&
+        e.target.parentKind === mine.parentKind &&
+        e.target.parentId === mine.parentId,
+    );
+    for (const entry of left) entry.target.view = view;
+    pending = left.map((e) => placeholder(e.key, e.file));
     errors = [];
-    batchTotal = 0;
+    batchTotal = left.length;
     batchDone = 0;
     announce = '';
     list = null;
     deletedOpen = false;
     viewerOpen = false;
+    confirmDelete = null;
+    confirmPurge = null;
+    dragging = false;
     void load(false);
   }
 
@@ -190,7 +253,6 @@ export function createIntakeQueue(owner: IntakeOwner) {
     });
     return () => {
       destroyed = true;
-      queue = [];
       off();
       offResync();
     };
@@ -202,6 +264,8 @@ export function createIntakeQueue(owner: IntakeOwner) {
     if (destroyed) return;
     const lines: string[] = folderNames.map((n) => `«${n}» — это папка. Приложите файлы из неё.`);
     const oversized: globalThis.File[] = [];
+    const target = here();
+    const known = pending.length > 0;
     let accepted = 0;
     for (const file of files) {
       if (file.size === 0) {
@@ -215,14 +279,15 @@ export function createIntakeQueue(owner: IntakeOwner) {
         continue;
       }
       const key = nextKey++;
-      queue.push({ key, file, parentKind: owner.kind(), parentId: owner.id(), view });
+      queue.push({ key, file, target });
       pending = [...pending, placeholder(key, file)];
       accepted += 1;
     }
     if (lines.length > 0) errors = [...errors, ...lines];
     if (oversized.length > 0) void recheckOversized(oversized);
     if (accepted === 0) return;
-    if (!processing) {
+    // Впереди могут идти файлы прежней карточки: в счёт этой они не входят.
+    if (!known) {
       batchTotal = 0;
       batchDone = 0;
     }
@@ -235,46 +300,95 @@ export function createIntakeQueue(owner: IntakeOwner) {
   // после повышения лимита они уходят в загрузку, иначе отказ называет
   // действующее значение, а не прочитанное при открытии карточки (G3).
   async function recheckOversized(files: globalThis.File[]): Promise<void> {
-    const mine = view;
+    const target = here();
     await load(true);
-    if (destroyed || mine !== view) return;
-    const fits = files.filter((f) => !(maxBytes > 0 && f.size > maxBytes));
-    const lines = files
-      .filter((f) => maxBytes > 0 && f.size > maxBytes)
-      .map((f) => rejectLine(f.name, 'too_large', f.size, maxBytes));
-    if (lines.length > 0) errors = [...errors, ...lines];
-    if (fits.length > 0) enqueue(fits);
+    if (shown(target)) {
+      const fits = files.filter((f) => !(maxBytes > 0 && f.size > maxBytes));
+      const lines = files
+        .filter((f) => maxBytes > 0 && f.size > maxBytes)
+        .map((f) => rejectLine(f.name, 'too_large', f.size, maxBytes));
+      if (lines.length > 0) errors = [...errors, ...lines];
+      if (fits.length > 0) enqueue(fits);
+      return;
+    }
+    const limit = await limitOf(target);
+    if (!sameUser(target)) return;
+    for (const file of files) {
+      if (limit > 0 && file.size > limit) toastAway(target, file, 'too_large', limit);
+      else queue.push({ key: nextKey++, file, target });
+    }
+    if (!processing) void processQueue();
   }
 
+  /** Действующий предел чужой карточки; 0 - не узнали. */
+  async function limitOf(target: Target): Promise<number> {
+    try {
+      return (await loadAttachmentList(target.parentKind, target.parentId)).maxSizeBytes;
+    } catch {
+      return 0;
+    }
+  }
+
+  /** Отказ файлу карточки, которой уже нет на экране. */
+  function toastAway(target: Target, file: globalThis.File, code: string, limit: number): void {
+    const line = rejectLine(file.name, code, file.size, limit);
+    owner.toast('error', `${AWAY_PARENT[target.parentKind](target.parentId)}: ${line}`);
+  }
+
+  /** Очередь доходит до конца и после ухода с карточки: файл остаётся за своей (WR-B3). */
   async function processQueue(): Promise<void> {
     processing = true;
     try {
-      while (queue.length > 0 && !destroyed) {
+      while (queue.length > 0) {
         const entry = queue.shift()!;
-        const res = await uploadAttachment(entry.parentKind, entry.parentId, entry.file);
-        if (destroyed || entry.view !== view) continue;
+        const { file, target } = entry;
+        if (!sameUser(target)) {
+          forget();
+          continue;
+        }
+        current = entry;
+        const res = await uploadAttachment(target.parentKind, target.parentId, file);
+        current = null;
+        if (!sameUser(target)) {
+          forget();
+          continue;
+        }
+        const code = res.attachment === null ? (res.rejectCode ?? 'network') : res.rejectCode;
+        if (!shown(target)) {
+          if (code === null) continue;
+          const limit = code === 'too_large' ? await limitOf(target) : 0;
+          if (sameUser(target)) toastAway(target, file, code, limit);
+          continue;
+        }
         pending = pending.filter((p) => p.id !== -entry.key);
-        if (res.rejectCode !== null || res.attachment === null) {
-          // Отказ по размеру пришёл от сервера: лимит в списке устарел, его
-          // нужно перечитать до того, как он попадёт в текст отказа (G3).
-          if (res.rejectCode === 'too_large') await load(true);
-          if (destroyed || entry.view !== view) continue;
-          errors = [
-            ...errors,
-            rejectLine(entry.file.name, res.rejectCode ?? 'network', entry.file.size, maxBytes),
-          ];
-        } else {
+        if (code === null) {
           batchDone += 1;
           await load(true);
+          continue;
         }
+        // Отказ по размеру пришёл от сервера: лимит в списке устарел, его
+        // нужно перечитать до того, как он попадёт в текст отказа (G3).
+        if (code === 'too_large') await load(true);
+        if (!sameUser(target)) continue;
+        if (shown(target)) errors = [...errors, rejectLine(file.name, code, file.size, maxBytes)];
+        else toastAway(target, file, code, code === 'too_large' ? await limitOf(target) : 0);
       }
     } finally {
       processing = false;
+      current = null;
       if (!destroyed && batchTotal > 0) {
         announce = `Загружено файлов: ${batchDone} из ${batchTotal}`;
         await load(true);
       }
     }
+  }
+
+  /** Файлы прежнего пользователя: ни загрузки, ни следа на экране. */
+  function forget(): void {
+    pending = [];
+    batchTotal = 0;
+    batchDone = 0;
+    announce = '';
   }
 
   function intakeAllowed(): boolean {

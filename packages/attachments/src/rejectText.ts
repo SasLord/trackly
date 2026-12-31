@@ -34,6 +34,8 @@ export function chatRejectLine(
 export function rejectLine(name: string, code: string, size: number, maxBytes: number): string {
   switch (code) {
     case 'too_large':
+      if (maxBytes <= 0)
+        return `«${name}» — файл больше допустимого размера (размер файла ${formatFileSize(size)}).`;
       return `«${name}» — больше ${limitMb(maxBytes)} МБ (размер файла ${formatFileSize(size)}).`;
     case 'empty':
       return `«${name}» — файл пустой.`;
