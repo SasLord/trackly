@@ -14,7 +14,7 @@
 // Правила (сообщение начинается с кода):
 //   [C0] обязательные файлы присутствуют (отсутствие = красный, не «пропуск»);
 //   [C1] в chat/*.svelte нет `{@html}` и `<select`;
-//   [C5] chatNotifications: своё сообщение отсеивается первым (reasonOf); в show решение decideNotify
+//   [C5] chatNotifications: повод решает messageReason пакета заявок, своё сообщение отсеивается там первым; в show решение decideNotify
 //        и выход по нему раньше pushToast и showSystemNotification, заглушение и фокус отданы решению;
 //        без document.hidden, ветки роли и прямого new Notification;
 //   [C6] unreadStore: registerUserScopedReset, источник requestChat.unread(, шесть WS-событий; счётчик requestsUnread в сайдбаре;
@@ -48,6 +48,7 @@ const CHAT = 'features/requests/chat/';
 const UNREAD_STORE = '../../packages/requests/src/chat/unreadStore.svelte.ts';
 const TAB_STORE = '../../packages/requests/src/chat/tabStore.svelte.ts';
 const TARGET = '../../packages/requests/src/requestTarget.ts';
+const MESSAGES = '../../packages/requests/src/notify/messages.ts';
 const REQUIRED = [
   `${CHAT}RequestThread.svelte`,
   `${CHAT}RequestChatNotice.svelte`,
@@ -55,6 +56,7 @@ const REQUIRED = [
   `${CHAT}chatNotifications.svelte.ts`,
   UNREAD_STORE,
   TAB_STORE,
+  MESSAGES,
   'features/requests/RequestDetail.svelte',
   'features/layout/sidebar-config.ts',
   '../../packages/kit/src/components/DetailPanel.svelte',
@@ -146,10 +148,13 @@ export function check(files) {
   // C5
   const cn = get(`${CHAT}chatNotifications.svelte.ts`);
   if (cn !== null) {
-    const why = funcBody(cn, /function reasonOf\([^)]*\)[^{]*\{/);
+    const rules = get(MESSAGES) ?? '';
+    const why = funcBody(rules, /function messageReason\([^)]*\)[^{]*\{/);
     const own = why === null ? -1 : why.indexOf('if (m.isOwn ||');
     if (own < 0 || own > why.indexOf('return '))
-      fail('C5', 'chatNotifications: reasonOf не отсеивает своё сообщение первым');
+      fail('C5', 'messages: messageReason не отсеивает своё сообщение первым');
+    if (!cn.includes('= messageReason('))
+      fail('C5', 'chatNotifications: повод решает не messageReason');
     const body = funcBody(cn, /function show\([^)]*\)[^{]*\{/);
     if (body === null) fail('C5', 'chatNotifications: show не найден');
     else {
@@ -592,15 +597,20 @@ function selftest(files) {
     {
       name: 'своё сообщение не отсеяно',
       expect: 'C5',
-      make: swapText(`${CHAT}chatNotifications.svelte.ts`, 'if (m.isOwn || ', 'if ('),
+      make: swapText(MESSAGES, 'if (m.isOwn || ', 'if ('),
+    },
+    {
+      name: 'повод решён мимо messageReason',
+      expect: 'C5',
+      make: swapText(`${CHAT}chatNotifications.svelte.ts`, '= messageReason(', '= ownReason('),
     },
     {
       name: 'перестановка: своё сообщение после повода',
       expect: 'C5',
       make: swapText(
-        `${CHAT}chatNotifications.svelte.ts`,
-        '  if (m.isOwn || m.deleted === true || m.purged === true) return null;\n  if (m.seq === rev) {',
-        "  if (m.seq === rev) return 'message';\n  if (m.isOwn || m.deleted === true || m.purged === true) return null;\n  if (m.seq === rev) {",
+        MESSAGES,
+        '  if (m.isOwn || isGoneMessage(m)) return null;\n  if (m.seq === rev) {',
+        "  if (m.seq === rev) return 'message';\n  if (m.isOwn || isGoneMessage(m)) return null;\n  if (m.seq === rev) {",
       ),
     },
     {
