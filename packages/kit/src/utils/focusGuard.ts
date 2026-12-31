@@ -3,7 +3,7 @@
 const KEEP = 'data-keep-focus';
 
 /** Поверх `el` открыто окно: фокус под него не уходит. Признак окна общий у обеих ДС. */
-export function coveredByDialog(el: Element | null | undefined): boolean {
+export function coveredByDialog(el: HTMLElement | null | undefined): boolean {
   const dialogs = document.querySelectorAll('[aria-modal="true"]');
   const top = dialogs[dialogs.length - 1];
   return top !== undefined && !(el && top.contains(el));
@@ -18,7 +18,7 @@ export function focusFromKeyboard(el: HTMLElement | null | undefined): void {
 }
 
 /** Может ли появившееся поле взять фокус себе. */
-export function mayTakeFocus(el: Element): boolean {
+export function mayTakeFocus(el: HTMLElement): boolean {
   if (document.activeElement?.hasAttribute(KEEP)) return false;
   return !coveredByDialog(el);
 }
