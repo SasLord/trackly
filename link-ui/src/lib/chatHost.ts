@@ -5,11 +5,13 @@ import { setAvatarHost } from '@trackly/chat/avatar/host';
 import { showChatToast } from '@trackly/chat/toast.svelte';
 import { noteServerOff, setModToast } from '@trackly/chatmod/modeStore.svelte';
 import { setAttachmentsHost } from '@trackly/attachments/host';
+import { requestsFeed } from '@trackly/requests/feed.svelte';
 import { linkAvatarHost } from './avatarHost';
 import { api, openUrl, revealPath, saveAttachmentNative } from './linkApi';
 import { linkStore } from './linkState';
 import { linkUserId, startLinkUser } from './linkUser.svelte';
 import { moderation, onModerationForbidden } from './moderation.svelte';
+import { installLinkRequestsHost } from './requestsHost';
 import { initSounds } from './sounds';
 
 /** id пользователя Link: реактивный и не теряется в offline (U-WR-11). */
@@ -19,7 +21,7 @@ function currentUserId(): number | null {
 
 let installed = false;
 
-/** Один раз при первом входе: транспорт, хост чата, хосты аватарок и вложений, звуки. */
+/** Один раз при первом входе: транспорт, хост чата, хосты аватарок, заявок и вложений, звуки. */
 export function installLinkChatHost(): void {
   if (installed) return;
   installed = true;
@@ -64,10 +66,11 @@ export function installLinkChatHost(): void {
   };
   setChatHost(host);
   setAvatarHost(linkAvatarHost);
+  installLinkRequestsHost();
   setAttachmentsHost({
     currentUser: () => {
       const id = currentUserId();
-      return id === null ? null : { id, role: 'employee' };
+      return id === null ? null : { id, role: requestsFeed.role };
     },
     uploadCommand: 'link_upload',
     // «Скачать»: у webview Link нет плагинов dialog/fs — диалог и запись в Rust, сразу на диск.

@@ -1,5 +1,5 @@
 <script lang="ts">
-  // UI-SPEC §13.3: полоса «К чату», вкладки и тело «Модерации». Esc экран не закрывает.
+  // UI-SPEC §13.3: полоса «К чату» или «К заявкам», вкладки и тело «Модерации». Esc экран не закрывает.
   import { tick } from 'svelte';
   import Icon from '@trackly/link-design/Icon.svelte';
   import LkButton from '@trackly/link-design/LkButton.svelte';
@@ -13,6 +13,7 @@
   } from '@trackly/chatmod/texts';
   import { foreignFeedUi } from '@trackly/chatmod/foreignFeedStore.svelte';
   import { leaveModeration, moderation, type ModTab } from '../../lib/moderation.svelte';
+  import { requestsNav } from '../../lib/requestsNav.svelte';
   import DeletedTab from './DeletedTab.svelte';
   import InvestigationTab from './InvestigationTab.svelte';
   import JournalTab from './JournalTab.svelte';
@@ -48,7 +49,7 @@
     <div class="strip">
       <LkButton variant="ghost" onclick={leaveModeration}>
         <span class="back-icon"><Icon name="chevron-down" size={16} /></span>
-        К чату
+        {requestsNav.tab === 'requests' ? 'К заявкам' : 'К чату'}
       </LkButton>
       <h1>{MODERATION_LABEL}</h1>
     </div>

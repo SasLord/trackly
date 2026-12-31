@@ -15,6 +15,7 @@ import {
 } from '@trackly/chatmod/modeStore.svelte';
 import { FORBIDDEN_TOAST } from '@trackly/chatmod/texts';
 import type { LinkState } from './linkState';
+import { showTab } from './requestsNav.svelte';
 
 export type ModTab = 'deleted' | 'rooms' | 'investigation' | 'journal';
 
@@ -114,7 +115,7 @@ export function openModeration(): void {
   if (moderation.canModerate) moderation.open = true;
 }
 
-/** Уход с экрана: загруженное чужое стирается, режим остаётся. */
+/** Уход с экрана на прежнюю вкладку: загруженное чужое стирается, режим остаётся. */
 export function leaveModeration(): void {
   if (!moderation.open) return;
   moderation.open = false;
@@ -145,8 +146,8 @@ export function setConversationOpener(fn: (id: number) => void): () => void {
   };
 }
 
-/** Своя беседа открывается на экране чата (L-8). */
+/** Своя беседа открывается на вкладке «Чат» (L-8). */
 export function openOwnConversation(id: number): void {
-  leaveModeration();
+  showTab('chat');
   openChat?.(id);
 }

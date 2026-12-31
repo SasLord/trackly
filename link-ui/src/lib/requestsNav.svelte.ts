@@ -1,0 +1,69 @@
+// .svelte.ts extension REQUIRED — Svelte 5 runes.
+//
+// Что сейчас на экране Link: «Чат», «Заявки» или «Модерация» (Фаза 57, D-04, D-15). «Модерация»
+// накрывает обе вкладки и вкладку не меняет, поэтому возврат из неё ведёт туда, откуда пришли (DSN-15).
+import { setTab, tabStore, type RequestTab } from '@trackly/requests/chat/tabStore.svelte';
+import { leaveModeration, moderationScreenOpen } from './moderation.svelte';
+
+export type LinkTab = 'chat' | 'requests';
+
+/** Место в чате заявки. `n` новый у каждого перехода: повторный к тому же месту тоже срабатывает. */
+export interface RequestJump {
+  seq?: number;
+  auditId?: number;
+  n: number;
+}
+
+export interface OpenRequestOpts {
+  /** Без вкладки открывается последняя открытая (D-04). */
+  tab?: RequestTab;
+  /** Сообщение или событие, на котором открыть ленту; без `tab` ведёт на «Чат». */
+  seq?: number;
+  auditId?: number;
+}
+
+export const requestsNav = $state({
+  tab: 'chat' as LinkTab,
+  requestId: null as number | null,
+  jump: null as RequestJump | null,
+});
+
+let jumps = 0;
+
+/** Показывает вкладку; открытая «Модерация» закрывается. */
+export function showTab(tab: LinkTab): void {
+  leaveModeration();
+  requestsNav.tab = tab;
+}
+
+/** Вкладка на экране; на «Модерации» не выбрана ни одна. */
+export function currentTab(): LinkTab | null {
+  return moderationScreenOpen() ? null : requestsNav.tab;
+}
+
+export function openRequest(id: number, { tab, seq, auditId }: OpenRequestOpts = {}): void {
+  const toPlace = seq !== undefined || auditId !== undefined;
+  const target = tab ?? (toPlace ? 'chat' : undefined);
+  if (target !== undefined) setTab(target);
+  requestsNav.requestId = id;
+  requestsNav.jump = toPlace ? { seq, auditId, n: ++jumps } : null;
+  showTab('requests');
+}
+
+export function closeRequest(): void {
+  requestsNav.requestId = null;
+  requestsNav.jump = null;
+}
+
+/** Чат заявки на экране: ему нужна живая лента, а прочтение идёт только в нём. */
+export function requestThreadVisible(): boolean {
+  return (
+    currentTab() === 'requests' && requestsNav.requestId !== null && tabStore.active === 'chat'
+  );
+}
+
+/** Вход всегда начинается с «Чата» и без открытой заявки. */
+export function resetRequestsNav(): void {
+  closeRequest();
+  requestsNav.tab = 'chat';
+}

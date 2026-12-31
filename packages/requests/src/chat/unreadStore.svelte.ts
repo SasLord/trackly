@@ -43,7 +43,8 @@ let token = 0;
 let userEpoch = 0;
 let timer: ReturnType<typeof setTimeout> | null = null;
 
-registerUserScopedReset(() => {
+/** Link при смене пользователя зовёт сам: `resetUserScoped` вызывает только Trackly. */
+export function resetUnread(): void {
   token += 1;
   userEpoch += 1;
   if (timer !== null) {
@@ -57,7 +58,9 @@ registerUserScopedReset(() => {
   unreadStore.migrated = false;
   unreadStore.mutedIds = {};
   muteInFlight.clear();
-});
+}
+
+registerUserScopedReset(resetUnread);
 
 export function unreadFor(requestId: number): number {
   return unreadStore.byRequest[requestId]?.count ?? 0;
