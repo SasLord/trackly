@@ -20,8 +20,7 @@
 //         черновика, номер и статус, значки (у заглушённой «@» акцентная), подпись и title;
 //   [LR8] событие поднимает строку; видимые строки и фокус остаются на месте, в том числе после
 //         скрытой вкладки; следующая порция - за 300px до конца и только на экране;
-//   [LR9] пустые состояния по фильтру и роли; кнопки создания - только с обработчиком, без связи
-//         неактивны;
+//   [LR9] пустые состояния по фильтру и роли; кнопки создания без связи неактивны;
 //   [LR10] загрузка, ошибка первой загрузки и подгрузки, нет связи; сбой фонового обновления молчит;
 //   [LR11] одна остановка Tab, стрелки, Home, End, выбор, роли и подписи списка;
 //   [LR12] ad_register не рисуется, даже если сервер его прислал;
@@ -1212,7 +1211,7 @@ async function runCases(overrides) {
 
   await guard('LR9', async () => {
     const ACT = 'Активных заявок нет';
-    const MAKE = 'Создайте заявку — выберите тип и опишите проблему.';
+    const MAKE = 'Создайте заявку — выберите тип и опишите проблему. Создать заявку';
     const COME = 'Новые заявки от сотрудников появятся здесь.';
     const shut = 'Закрытых заявок нет Здесь будут выполненные, отклонённые и отменённые заявки.';
     let created = 0;
@@ -1240,8 +1239,6 @@ async function runCases(overrides) {
         await pick(group === 'all' ? 'closed' : 'all');
       }
     }
-    const inApp = nodes(panel('requests')).map((n) => n.getAttribute?.('aria-label'));
-    ok('LR9', !inApp.includes('Создать заявку'), 'кнопка создания без обработчика');
     serve([], { role: 'employee' });
     await reload('active');
     await own.click('Создать заявку');
@@ -1249,16 +1246,24 @@ async function runCases(overrides) {
     eq('LR9', 'обе кнопки создают', created, 2);
     await setState({ kind: 'offline', server: 's' });
     eq('LR9', 'без связи пустой список прежний', hintText(), `${ACT} ${MAKE}`);
-    const create = nodes().find((n) => n.className === 'compose');
+    const off = [true, 'Нет связи с сервером'];
     eq(
       'LR9',
       'без связи',
       [
-        create.disabled,
-        create.getAttribute('title'),
-        ui.seen('LkButton').map((p) => [p.disabled, p.title]),
+        nodes()
+          .filter((n) => n.className === 'compose')
+          .map((n) => [n.disabled, n.getAttribute('title')]),
+        // Пустой список и «ничего не выбрано» в App, пустой список отдельной панели.
+        ui
+          .seen('LkButton')
+          .filter((p) => 'title' in p)
+          .map((p) => [p.disabled, p.title]),
       ],
-      [true, 'Нет связи с сервером', [[true, 'Нет связи с сервером']]],
+      [
+        [off, off],
+        [off, off, off],
+      ],
     );
     await own.close();
   });
@@ -1713,7 +1718,7 @@ async function runCases(overrides) {
   });
 
   await guard('LR15', async () => {
-    const NONE = 'Выберите заявку слева или создайте новую';
+    const NONE = 'Выберите заявку слева или создайте новую Создать заявку';
     nav.showTab('requests');
     await ui.settle();
     eq('LR15', 'ничего не выбрано', cardText(), NONE);
@@ -3110,24 +3115,30 @@ const MUTANTS = [
       "const active = requestsFeed.group === 'active';",
       'const active = true;',
     ],
-    [
-      'кнопка без обработчика',
-      '{#if oncreate}\n    <div class="top">',
-      '{#if true}\n    <div class="top">',
-    ],
-    ['кнопка у Менеджера', '{#if empty.create && oncreate}', '{#if oncreate}'],
+    ['кнопка у Менеджера', '{#if empty.create}', '{#if true}'],
     [
       '«Создать» активна без связи',
-      '        disabled={offline}\n        onclick={oncreate}',
-      '        onclick={oncreate}',
+      '      disabled={offline}\n      onclick={oncreate}',
+      '      onclick={oncreate}',
     ],
-    ['кнопка пустого списка активна без связи', '              disabled={offline}\n', ''],
+    [
+      'кнопка пустого списка активна без связи',
+      '<LkButton disabled={offline} title',
+      '<LkButton title',
+    ],
     [
       'без связи нет объяснения',
       "title={offline ? NO_LINK : 'Создать заявку'}",
       'title="Создать заявку"',
     ],
   ].map(([name, from, to]) => ({ name: `пусто: ${name}`, file: SIDEBAR, from, to, expect: 'LR9' })),
+  {
+    name: 'пусто: кнопка «ничего не выбрано» активна без связи',
+    file: CARD,
+    from: '        disabled={offline}\n',
+    to: '',
+    expect: 'LR9',
+  },
   ...[
     ['ошибка первой загрузки как загрузка', '{:else if requestsFeed.error}', '{:else if false}'],
     ['ошибка подгрузки не видна', '{#if requestsFeed.moreError}', '{#if false}'],
@@ -3321,7 +3332,7 @@ const MUTANTS = [
     ],
     [
       'после уведомления фокус не на вкладке',
-      '    focusDone = requestsNav.focusAsked;\n    void tick().then(focusTab);',
+      '    focusDone = requestsNav.focusAsked;\n    void tick().then(focusCard);',
       '    focusDone = requestsNav.focusAsked;',
     ],
     ['«99+»', "unread > 99 ? '99+'", "unread > 999 ? '99+'"],

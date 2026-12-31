@@ -7,6 +7,7 @@
   import { unreadFor } from '@trackly/requests/chat/unreadStore.svelte';
   import { feedRow } from '@trackly/requests/feed.svelte';
   import { requestSubject, requestTypeLabel } from '@trackly/requests/labels';
+  import { linkStore } from '../../lib/linkState';
   import { linkUserId } from '../../lib/linkUser.svelte';
   import {
     requestCard,
@@ -20,8 +21,16 @@
   import RequestThread from './RequestThread.svelte';
 
   // Карточка заявки (Фаза 57, D-04, UI-SPEC §3): шапка, вкладки и состояния.
+  let {
+    oncreate,
+  }: {
+    /** Открыть «Новую заявку», когда ничего не выбрано. */
+    oncreate: () => void;
+  } = $props();
+
   const TABS: RequestTab[] = ['info', 'chat'];
 
+  const offline = $derived($linkStore.state.kind === 'offline');
   const id = $derived(requestCard.id);
   const request = $derived(requestCard.request);
   /** До ответа сервера шапку даёт строка списка. */
@@ -53,11 +62,21 @@
     tablist?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus();
   }
 
+  /** Открыли не из списка: на «Чате» пишут сразу. Новую ленту поле ввода займёт само. */
+  function focusCard(): void {
+    const field =
+      tab === 'chat'
+        ? document.querySelector<HTMLElement>('#request-panel [contenteditable="true"]')
+        : null;
+    if (field) field.focus();
+    else focusTab();
+  }
+
   let focusDone = untrack(() => requestsNav.focusAsked);
   $effect(() => {
     if (requestsNav.focusAsked === focusDone) return;
     focusDone = requestsNav.focusAsked;
-    void tick().then(focusTab);
+    void tick().then(focusCard);
   });
 
   function onkeydown(e: KeyboardEvent): void {
@@ -85,6 +104,11 @@
     <div class="none">
       <span class="none-ic"><Icon name="request" size={48} /></span>
       <p>Выберите заявку слева или создайте новую</p>
+      <LkButton
+        disabled={offline}
+        title={offline ? 'Нет связи с сервером' : undefined}
+        onclick={oncreate}>Создать заявку</LkButton
+      >
     </div>
   {:else}
     <header class="head">

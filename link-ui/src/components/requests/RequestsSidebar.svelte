@@ -21,8 +21,8 @@
   let {
     oncreate,
   }: {
-    /** Открыть «Новую заявку». Пока не передан, кнопок создания нет. */
-    oncreate?: () => void;
+    /** Открыть «Новую заявку». */
+    oncreate: () => void;
   } = $props();
 
   /** За сколько до конца списка просить следующую порцию. */
@@ -188,16 +188,14 @@
 {/snippet}
 
 <aside class="side" aria-label="Заявки">
-  {#if oncreate}
-    <div class="top">
-      <ComposeButton
-        title={offline ? NO_LINK : 'Создать заявку'}
-        disabled={offline}
-        onclick={oncreate}
-      />
-    </div>
-  {/if}
-  <div class="filter" class:first={!oncreate}>
+  <div class="top">
+    <ComposeButton
+      title={offline ? NO_LINK : 'Создать заявку'}
+      disabled={offline}
+      onclick={oncreate}
+    />
+  </div>
+  <div class="filter">
     <LkSegment
       tone="panel"
       ariaLabel="Какие заявки показать"
@@ -245,12 +243,10 @@
     {:else if requestsFeed.loaded && !requestsFeed.hasMore}
       <div class="hint">
         {@render hint(empty.title, empty.text)}
-        {#if empty.create && oncreate}
+        {#if empty.create}
           <span class="act">
-            <LkButton
-              disabled={offline}
-              title={offline ? NO_LINK : undefined}
-              onclick={() => oncreate()}>Создать заявку</LkButton
+            <LkButton disabled={offline} title={offline ? NO_LINK : undefined} onclick={oncreate}
+              >Создать заявку</LkButton
             >
           </span>
         {/if}
@@ -298,10 +294,6 @@
   .filter {
     flex: none;
     padding: 0 12px 8px;
-  }
-
-  .filter.first {
-    padding-top: 12px;
   }
 
   .body {
