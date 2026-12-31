@@ -46,7 +46,18 @@
 //         исполненный не повторяется; место в ленте возвращается только своей заявке и той же ленте;
 //         ссылки на заявку и на файл из события;
 //   [LR25] закрытая заявка: ленту видно, писать нельзя, лента не пересоздаётся, о черновике сказано;
-//   [LR26] «Переслать» есть, беседа из тоста открывается на вкладке «Чат».
+//   [LR26] «Переслать» есть, беседа из тоста открывается на вкладке «Чат»;
+//   [LR27] «Новая заявка»: открывается из трёх мест у любой роли; три типа, списки, ошибки полей и
+//         сервера, фокус; список с ошибкой и «Повторить»; закрытие и пустая форма при новом открытии;
+//   [LR28] двойное нажатие и Ctrl+Enter - один запрос, поля неактивны, фокус в окне; закрыли во время
+//         отправки - заявка не открывается, о поданной сказано, но не другому пользователю;
+//   [LR29] обрыв: у ремонта свой текст и повтор только по нажатию, у картриджа повтор с тем же id;
+//         введённое на месте, сырого текста сервера нет;
+//   [LR30] устройство уже в ремонте: предупреждение, «Присоединиться», открыта общая заявка;
+//   [LR31] принтер стал недоступен: текст у поля, выбор снят, список перечитан;
+//   [LR32] поданная заявка открыта и есть в списке, «Закрытые» сменились, поиск очищен, фокус в карточке
+//         или в поле чата; уход на «Чат» окно прячет, но не сбрасывает;
+//   [LR33] без связи отправить нельзя, введённое цело, фокус остаётся в окне.
 // Ограничение: вида, настоящего фокуса и WebView2 здесь нет, высоты строк в LR8 подставные. Поведение ленты чата при suspended
 // держит check-link-two-threads.
 //
@@ -76,6 +87,8 @@ const CHAT_TAB = LINK + 'components/requests/RequestThread.svelte';
 const THREAD = '../../packages/chat/src/components/Thread.svelte';
 const SCREEN = LINK + 'components/moderation/ModerationScreen.svelte';
 const TYPE_ICON = LINK + 'lib/requestTypeIcon.ts';
+const CREATE = LINK + 'components/requests/RequestCreateModal.svelte';
+const SUBMIT = REQ + 'form/submitRequest.ts';
 const CARD_STORE = LINK + 'lib/requestCard.svelte.ts';
 const NAV = LINK + 'lib/requestsNav.svelte.ts';
 const BOOT = LINK + 'lib/chatBoot.svelte.ts';
@@ -189,6 +202,8 @@ async function runCases(overrides) {
     calls: [],
     sent: [],
     uploads: [],
+    /** Поданные заявки: команда и тело. */
+    posts: [],
   };
   globalThis.__h = H;
   const dto = (id, more = {}) => ({
@@ -326,6 +341,21 @@ async function runCases(overrides) {
     }),
     im_reactions_unread: () => ({ items: [] }),
     im_draft_list: () => ({ drafts: [] }),
+    request_printer_options: () => [
+      { id: 1, name: 'Принтер 1', place: 'Кабинет 3' },
+      { id: 2, name: 'Принтер 2', place: null },
+      { id: 3, name: 'Принтер 3', place: 'Кабинет 3' },
+    ],
+    repairs_device_options: () => [
+      { id: 21, name: 'Ноутбук', inventoryNo: '000123', typeName: 'Ноутбуки', inRepair: true },
+      { id: 22, name: 'Монитор', inventoryNo: null, typeName: 'Мониторы', inRepair: false },
+    ],
+    requests_list_categories: () => [{ id: 4, name: 'Доступы' }],
+    requests_create: (me, { dto: d }) => dto(500, { requestType: d.requestType }),
+    repairs_create: (me, { dto: d }) => ({
+      request: dto(d.deviceId === 21 ? 21 : 500),
+      joined: d.deviceId === 21,
+    }),
     requests_search: (me) => ({ items: [hit(me * 100)], nextCursor: null }),
   };
   H.invoke = async (cmd, args, opts) => {
@@ -345,11 +375,13 @@ async function runCases(overrides) {
     const { name } = args;
     H.calls.push(name);
     if (/^attachments_(delete|restore|purge)$/.test(name)) H.sent.push(`${name} ${args.args.id}`);
+    if (/^(requests|repairs)_create$/.test(name)) H.posts.push([name, args.args.dto]);
     // Ответ собран для того, кто спросил, даже если придёт позже.
     const answer = reply[name]?.(S.me, args.args) ?? {};
     if (S.fail && name === 'requests_feed') throw { code: 'INTERNAL', message: 'сбой' };
-    if (S.broken[name]) throw { code: S.broken[name], message: 'сбой' };
     if (S.hold?.names.includes(name)) await S.hold.wait;
+    const broken = S.broken[name];
+    if (broken) throw typeof broken === 'string' ? { code: broken, message: 'сбой' } : broken;
     return answer;
   };
 
@@ -367,6 +399,7 @@ async function runCases(overrides) {
       TILE,
       TYPE_SVG,
       CHAT_TAB,
+      CREATE,
       THREAD,
       SCREEN,
       SEGMENT,
@@ -448,7 +481,16 @@ async function runCases(overrides) {
   globalThis.HTMLElement.prototype.scrollIntoView = function () {
     S.scrolledTo = this;
   };
-  doc.querySelector = (sel) => (sel === '[aria-modal="true"]' && S.modal ? doc.body : null);
+  doc.querySelector = (sel) => {
+    if (sel === '[aria-modal="true"]') return S.modal ? doc.body : null;
+    return sel === '#request-panel [contenteditable="true"]' ? S.field : null;
+  };
+  // Поля «Новой заявки» - заглушки: стенд запоминает, куда просили поставить фокус.
+  const askFocus = (name) => ({ focus: () => (S.focused = name) });
+  doc.getElementById = (id) =>
+    id.startsWith('request-new-')
+      ? { ...askFocus(id.slice(12)), closest: () => askFocus('окно') }
+      : null;
   const { remove } = globalThis.HTMLElement.prototype;
   globalThis.HTMLElement.prototype.remove = function () {
     if (this.parentNode !== null && this.contains(doc.activeElement)) doc.activeElement = doc.body;
@@ -530,6 +572,8 @@ async function runCases(overrides) {
       S.feed = null;
       S.card = S.history = S.files = S.repair = S.list = S.reject = S.scrolledTo = S.chat = null;
       S.modal = false;
+      S.field = S.focused = null;
+      H.posts = [];
       H.sent = [];
       H.uploads = [];
       S.broken = {};
@@ -2698,6 +2742,462 @@ async function runCases(overrides) {
     eq('LR26', 'беседа из тоста', [got, selected(), feeds()], [[[5, 'chat']], ['chat'], []]);
   });
 
+  // --- «Новая заявка» (LR27-LR33) ---
+  const CART = 'Замена картриджа';
+  const FREE = 'Свободная форма';
+  const NEW = 'Создать заявку';
+  const TEXT = 'Текст заявки';
+  const mine = (name) => ui.seen(name).filter((p) => p.id?.startsWith('request-new-'));
+  /** null - окна нет; false - спрятано вместе с вкладкой. */
+  const win = () => ui.seen('LkModal').find((p) => p.title === 'Новая заявка')?.open ?? null;
+  const list = () => mine('LkCombobox')[0];
+  const text = () => mine('LkTextarea')[0];
+  const main = () => mine('LkButton')[0];
+  const dialog = () => ui.seen('LkModal').find((p) => p.title === 'Новая заявка');
+  const formNode = () => nodes().find((n) => n.className === 'form');
+  const callouts = () =>
+    ui
+      .seen('LkCallout')
+      .map((p) => p.tone)
+      .filter((tone) => tone === 'warning' || tone === 'danger');
+  const notice = () => {
+    const n = nodes().find((x) => x.className === 'notice');
+    return n ? squash(n) : null;
+  };
+  const says = (words) => squash(formNode()).includes(words);
+  const type = async (name) => {
+    await fire(
+      tag('button', formNode()).find((n) => squash(n) === name),
+      'click',
+    );
+  };
+  const choose = async (value) => {
+    list().onchange(value);
+    await ui.settle();
+  };
+  const write = async (value) => {
+    text().oninput(value);
+    await ui.settle();
+  };
+  const press = async () => {
+    void main().onclick();
+    await ui.settle();
+  };
+  const key = (props, inside = true) =>
+    fire(
+      Object.assign(doc.createElement('textarea'), { closest: () => (inside ? {} : null) }),
+      'keydown',
+      { key: 'Enter', ...props },
+    );
+  const openForm = async (name = CART) => {
+    nav.showTab('requests');
+    await ui.settle();
+    await app.click(NEW);
+    if (name !== CART) await type(name);
+    chatToasts.items.length = 0;
+  };
+  const holdPost = () => {
+    let release;
+    const wait = new Promise((done) => (release = done));
+    S.hold = { names: ['requests_create', 'repairs_create'], wait };
+    return async () => {
+      S.hold = null;
+      release();
+      await ui.settle();
+    };
+  };
+  const posted = () => H.posts.map(([name]) => name);
+
+  await guard('LR27', async () => {
+    nav.showTab('requests');
+    for (const who of ['employee', 'manager', 'admin']) {
+      await role(who);
+      const ways = app.labels().filter((l) => l === NEW).length;
+      eq('LR27', `${who}: кнопок`, ways, who === 'employee' ? 3 : 2);
+      for (let i = 0; i < ways; i++) {
+        const opener = nodes(panel('requests')).filter(
+          (n) => n.localName === 'button' && (n.getAttribute('aria-label') ?? squash(n)) === NEW,
+        )[i];
+        opener.focus();
+        await app.click(NEW, i);
+        eq('LR27', `${who}: кнопка ${i + 1}`, win(), true);
+        doc.activeElement = doc.body;
+        dialog().onClose();
+        await ui.settle();
+        eq('LR27', 'закрыто, фокус вернулся', [win(), doc.activeElement === opener], [null, true]);
+      }
+    }
+
+    H.calls = [];
+    await openForm();
+    const { width, initialFocus, pinFooter } = dialog();
+    eq('LR27', 'окно', [width, initialFocus, pinFooter], [560, '[aria-pressed="true"]', true]);
+    const types = () =>
+      tag('button', formNode()).map((n) => [squash(n), n.getAttribute('aria-pressed')]);
+    eq('LR27', 'типы', types(), [
+      [CART, 'true'],
+      ['Ремонт', 'false'],
+      [FREE, 'false'],
+    ]);
+    const labels = (groups) =>
+      groups.map((g) => [
+        g.label,
+        ...g.options.map((o) => [o.value, o.label, o.hint, o.badge].filter((x) => x !== undefined)),
+      ]);
+    const fields = () => [list().placeholder, text().placeholder, squash(mainNode())];
+    const mainNode = () =>
+      nodes().filter((n) => n.localName === 'button' && MAIN.includes(squash(n)))[0];
+    const MAIN = ['Отправить заявку', 'Присоединиться к заявке'];
+    eq('LR27', 'картридж', fields(), [
+      'Выберите принтер',
+      'Опишите проблему (необязательно)',
+      'Отправить заявку',
+    ]);
+    eq('LR27', 'принтеры', labels(list().groups), [
+      ['Кабинет 3', [1, 'Принтер 1'], [3, 'Принтер 3']],
+      ['Без места', [2, 'Принтер 2']],
+    ]);
+    const wrong = () => [list().error ?? null, text().error ?? null, S.focused];
+    await press();
+    eq('LR27', 'картридж: ошибки', wrong(), ['Выберите принтер', null, 'printer']);
+    await choose(1);
+    eq('LR27', 'выбрали принтер', wrong()[0], null);
+    eq('LR27', 'устройства до «Ремонта»', H.calls.includes('repairs_device_options'), false);
+
+    await write(TEXT);
+    await type('Ремонт');
+    eq('LR27', 'текст остался', text().value, TEXT);
+    eq('LR27', 'устройства', labels(list().groups), [
+      ['Мониторы', ['22', 'Монитор']],
+      ['Ноутбуки', ['21', 'Ноутбук', 'инв. № 000123', 'уже в ремонте']],
+    ]);
+    eq('LR27', '«Другое»', list().pinned, { value: 'other', label: 'Другое' });
+    await write(' ');
+    await press();
+    eq('LR27', 'ремонт: ошибки', wrong(), [
+      'Выберите устройство.',
+      'Опишите неисправность.',
+      'device',
+    ]);
+    await choose('other');
+    await press();
+    eq('LR27', 'ремонт: описание', wrong(), [null, 'Опишите неисправность.', 'description']);
+    await type(FREE);
+    eq('LR27', 'другой тип: ошибок нет', wrong().slice(0, 2), [null, null]);
+    eq(
+      'LR27',
+      'категории',
+      [list().value, labels(list().groups)],
+      [0, [['', [0, 'Без категории'], [4, 'Доступы']]]],
+    );
+    await press();
+    eq('LR27', 'свободная: ошибки', wrong(), [null, 'Опишите вашу заявку', 'description']);
+    await write(TEXT);
+    eq('LR27', 'ввели текст', wrong()[1], null);
+    eq('LR27', 'ничего не ушло', H.posts, []);
+
+    // Отказ сервера по полю.
+    const long = 'Описание длиннее 4000 символов.';
+    S.broken = {
+      requests_create: {
+        code: 'VALIDATION',
+        message: 'сбой',
+        details: { field: 'description', message: long },
+      },
+    };
+    S.focused = null;
+    await press();
+    eq('LR27', 'отказ сервера', [wrong(), notice()], [[null, long, 'description'], null]);
+    S.broken = {};
+    await app.click('Отмена');
+    eq('LR27', '«Отмена»', win(), null);
+    await openForm();
+    eq('LR27', 'форма пустая', [list().value, text().value, text().error], [null, '', undefined]);
+    dialog().onClose();
+    await ui.settle();
+
+    // Список не загрузился.
+    S.broken = { request_printer_options: 'INTERNAL' };
+    await openForm();
+    const FAILED = 'Не удалось загрузить список.';
+    eq('LR27', 'список с ошибкой', [says(FAILED), list().emptyText], [true, FAILED]);
+    S.broken = {};
+    S.focused = null;
+    await app.click('Повторить');
+    eq(
+      'LR27',
+      '«Повторить»',
+      [says(FAILED), list().groups.length, S.focused, list().emptyText.slice(0, 22)],
+      [false, 2, 'printer', 'Нет доступных принтеро'],
+    );
+    dialog().onClose();
+    await ui.settle();
+  });
+
+  await guard('LR28', async () => {
+    await openForm();
+    await choose(1);
+    let release = holdPost();
+    // Два нажатия до первого обновления экрана и ещё одно с клавиатуры.
+    void main().onclick();
+    void main().onclick();
+    await ui.settle();
+    await key({ ctrlKey: true });
+    eq(
+      'LR28',
+      'идёт отправка',
+      [main().loading, main().keepFocus, list().disabled, text().disabled, S.focused],
+      [true, true, true, true, 'submit'],
+    );
+    ok(
+      'LR28',
+      tag('button', formNode()).every((n) => n.disabled),
+      'тип можно сменить',
+    );
+    await release();
+    eq('LR28', 'один запрос', [posted(), toasts()], [['requests_create'], ['Заявка отправлена']]);
+
+    // Клавиши.
+    for (const [name, props, inside, count] of [
+      ['Enter', {}, true, 0],
+      ['Ctrl+Enter мимо окна', { ctrlKey: true }, false, 0],
+      ['удержание', { ctrlKey: true, repeat: true }, true, 0],
+      ['Ctrl+Enter', { ctrlKey: true }, true, 1],
+      ['Cmd+Enter', { metaKey: true }, true, 1],
+    ]) {
+      await openForm('Ремонт');
+      await choose('other');
+      await write(TEXT);
+      H.posts = [];
+      const e = await key(props, inside);
+      eq('LR28', name, [H.posts.length, win()], [count, count ? null : true]);
+      if (count) ok('LR28', e.defaultPrevented, `${name}: нажмётся и кнопка под фокусом`);
+      else dialog().onClose();
+      await ui.settle();
+    }
+
+    // Окно закрыли, пока заявка уходила.
+    nav.closeRequest();
+    const closeEarly = async (after) => {
+      await openForm(FREE);
+      await write(TEXT);
+      release = holdPost();
+      await press();
+      dialog().onClose();
+      await ui.settle();
+      await after();
+      H.calls = [];
+      await release();
+      return [requestsNav.requestId, toasts()];
+    };
+    eq('LR28', 'закрыли', await closeEarly(() => {}), [null, ['Заявка отправлена']]);
+    ok('LR28', H.calls.includes('requests_feed'), 'поданной заявки нет в списке');
+    const other = await closeEarly(() => setState(connected(2)));
+    eq('LR28', 'ответ пришёл другому', other, [null, []]);
+  });
+
+  await guard('LR29', async () => {
+    await openForm('Ремонт');
+    await choose('22');
+    await write(TEXT);
+    S.broken = { repairs_create: 'NETWORK_ERROR' };
+    // Паузы автоповтора здесь не проверяются.
+    const { setTimeout: real } = globalThis;
+    globalThis.setTimeout = (fn, ms, ...rest) => real(fn, Math.min(ms ?? 0, 5), ...rest);
+    try {
+      await press();
+      await until(() => notice() !== null);
+      await new Promise((done) => real(done, 40));
+      await ui.settle();
+      eq(
+        'LR29',
+        'обрыв ремонта',
+        [notice(), callouts(), posted()],
+        [
+          'Связь прервалась. Заявка могла уже создаться: проверьте список, прежде чем отправлять ещё раз.',
+          ['danger'],
+          ['repairs_create'],
+        ],
+      );
+      eq(
+        'LR29',
+        'введённое цело',
+        [list().value, text().value, main().loading],
+        ['22', TEXT, false],
+      );
+      S.broken = { repairs_create: 'INTERNAL' };
+      await press();
+      eq('LR29', 'прочая ошибка', notice(), 'Не удалось создать заявку. Повторите попытку.');
+
+      await type(CART);
+      eq('LR29', 'другой тип: плашки нет', notice(), null);
+      await choose(1);
+      S.broken = { requests_create: 'NETWORK_ERROR' };
+      H.posts = [];
+      await press();
+      await until(() => notice() !== null);
+      eq(
+        'LR29',
+        'обрыв картриджа',
+        notice(),
+        'Не удалось отправить: нет связи с сервером. Повторите попытку.',
+      );
+      const auto = H.posts.length;
+      ok('LR29', auto > 1, 'картридж не повторён сам');
+      S.broken = {};
+      await press();
+      await until(() => win() === null);
+      const ids = new Set(H.posts.map(([, d]) => d.clientRequestId));
+      eq('LR29', 'повтор с тем же id', [H.posts.length, ids.size], [auto + 1, 1]);
+      ok('LR29', !ids.has(undefined), 'повтор без id');
+    } finally {
+      globalThis.setTimeout = real;
+    }
+  });
+
+  await guard('LR30', async () => {
+    await openForm('Ремонт');
+    const HINT = 'По этому устройству уже есть заявка на ремонт.';
+    const state = () => [says(HINT), callouts(), app.labels().includes('Присоединиться к заявке')];
+    await choose('22');
+    eq('LR30', 'свободное устройство', state(), [false, [], false]);
+    await choose('21');
+    eq('LR30', 'уже в ремонте', state(), [true, ['warning'], true]);
+    await write(` ${TEXT} `);
+    await press();
+    eq(
+      'LR30',
+      'присоединились',
+      [H.posts, requestsNav.requestId, toasts(), win()],
+      [
+        [['repairs_create', { deviceId: 21, description: TEXT }]],
+        21,
+        ['Вы присоединились к заявке на ремонт'],
+        null,
+      ],
+    );
+  });
+
+  await guard('LR31', async () => {
+    await openForm();
+    await choose(1);
+    await write(TEXT);
+    S.broken = { requests_create: 'FORBIDDEN' };
+    H.calls = [];
+    await press();
+    eq(
+      'LR31',
+      'недоступен',
+      [list().error, list().value, text().value, S.focused, notice(), toasts()],
+      [
+        'Этот принтер недоступен: он не связан с вашей группой. Выберите другой.',
+        null,
+        TEXT,
+        'printer',
+        null,
+        [],
+      ],
+    );
+    ok('LR31', H.calls.includes('request_printer_options'), 'список принтеров не перечитан');
+    S.broken = {};
+    await choose(2);
+    await press();
+    eq(
+      'LR31',
+      'другой принтер',
+      [H.posts.at(-1)[1].printerDeviceId, requestsNav.requestId],
+      [2, 500],
+    );
+  });
+
+  await guard('LR32', async () => {
+    const rows = [request(7, { request: { status: 'completed' } }), request(8)];
+    serve(rows);
+    await reload('closed');
+    search.searchRequests('тонер');
+    await openForm(FREE);
+    await write(TEXT);
+    await choose(4);
+    // События о новой заявке не было: список перечитывает сам экран.
+    rows.push(request(500));
+    await press();
+    await until(() => ids().includes(500));
+    const card = () => [requestsNav.requestId, currentCard(), requestsFeed.group];
+    const currentCard = () => requestCard.request?.id ?? null;
+    eq('LR32', 'открыта', card(), [500, 500, 'active']);
+    eq('LR32', 'список и поиск', [ids(), search.requestSearch.query], [[500, 8], '']);
+    eq('LR32', 'тело', [H.posts[0][1].categoryId, H.posts[0][1].description], [4, TEXT]);
+    ok('LR32', doc.activeElement === cardTab('info'), 'фокус не на вкладке карточки');
+
+    // Фильтр «Все» не меняется; заявка уже открыта на «Чате» - фокус в поле ввода.
+    await pick('all');
+    await openCard(21, {}, { tab: 'chat' });
+    S.field = askFocus('поле чата');
+    rows.push(request(21));
+    await openForm('Ремонт');
+    await choose('21');
+    await write(TEXT);
+    await press();
+    await until(() => ids().includes(21));
+    eq(
+      'LR32',
+      'на «Чате»',
+      [S.focused, requestsFeed.group, ids().includes(21)],
+      ['поле чата', 'all', true],
+    );
+
+    // Ушли на «Чат»: окно ждёт, поданная заявка экран не отнимает.
+    setTab('info');
+    await openForm(FREE);
+    await write(TEXT);
+    nav.showTab('chat');
+    await ui.settle();
+    eq('LR32', 'на «Чате» окна не видно', win(), false);
+    nav.showTab('requests');
+    await ui.settle();
+    eq('LR32', 'вернулись', [win(), text().value], [true, TEXT]);
+    const release = holdPost();
+    await press();
+    nav.showTab('chat');
+    await release();
+    eq(
+      'LR32',
+      'подана с «Чата»',
+      [selected(), requestsNav.requestId, toasts(), win()],
+      [['chat'], 500, ['Заявка отправлена'], null],
+    );
+
+    await openForm(FREE);
+    await write(TEXT);
+    await setState(connected(2));
+    eq('LR32', 'форма прежнего пользователя', win(), null);
+  });
+
+  await guard('LR33', async () => {
+    await openForm(FREE);
+    await write(TEXT);
+    S.focused = null;
+    await setState({ kind: 'offline', server: 's' });
+    eq(
+      'LR33',
+      'без связи',
+      [main().disabled, notice(), callouts(), text().value, S.focused],
+      [
+        true,
+        'Нет связи с сервером. Введённое сохранится, пока окно открыто.',
+        ['warning'],
+        TEXT,
+        'окно',
+      ],
+    );
+    await key({ ctrlKey: true });
+    eq('LR33', 'Ctrl+Enter', H.posts, []);
+    await setState(connected(1));
+    eq('LR33', 'связь вернулась', [main().disabled, notice(), text().value], [false, null, TEXT]);
+    await press();
+    eq('LR33', 'ушла', [H.posts[0][1].description, win()], [TEXT, null]);
+  });
+
   await app.close();
   return bad;
 }
@@ -3638,6 +4138,238 @@ const MUTANTS = [
     to: '        externalToasts\n        canForward={false}\n',
     expect: 'LR26',
   },
+  ...[
+    [
+      'смена типа стирает текст',
+      '    requestType = next;\n',
+      "    requestType = next;\n    description = '';\n",
+    ],
+    ['смена типа оставляет ошибки', "    errors = {};\n    failed = '';\n", "    failed = '';\n"],
+    ['фокус не на поле с ошибкой', 'if (first) byId(IDS[first])?.focus();', ''],
+    [
+      '«Без места» первой',
+      '[...placed, { label: NO_PLACE, options: rest }]',
+      '[{ label: NO_PLACE, options: rest }, ...placed]',
+    ],
+    [
+      'нет «Другое»',
+      '          pinned={{ value: OTHER_DEVICE_KEY, label: FORM_TEXTS.device.other }}\n',
+      '',
+    ],
+    ['нет метки «уже в ремонте»', '        badge: o.meta,\n', ''],
+    [
+      'нет «Без категории»',
+      '        { value: NO_CATEGORY, label: FORM_TEXTS.category.none },\n',
+      '',
+    ],
+    ['ошибка списка не видна', '        list.error = true;\n', ''],
+    [
+      'сбой списка выглядит как пустой',
+      'printers.list.error ? LIST_FAILED : FORM_TEXTS.printer.empty',
+      'FORM_TEXTS.printer.empty',
+    ],
+    ['«Повторить» не повторяет', '    void LISTS[requestType].load();\n', ''],
+    ['«Повторить» теряет фокус', '    byId(field)?.focus();\n', ''],
+    ['ошибка поля остаётся', 'errors = { ...errors, [field]: undefined };', 'void field;'],
+    ['проверки нет', 'if (Object.keys(wrong).length > 0) return showErrors(wrong);', ''],
+    [
+      'отказ по полю показан плашкой',
+      'if (result.field) return showErrors({ [result.field]: result.text });',
+      '',
+    ],
+    [
+      'устройства запрошены сразу',
+      'onMount(() => void printers.load());',
+      'onMount(() => (void printers.load(), void devices.load()));',
+    ],
+    ['подвал уезжает', '  pinFooter\n', ''],
+  ].map(([name, from, to]) => ({ name: `форма: ${name}`, file: CREATE, from, to, expect: 'LR27' })),
+  ...[
+    [
+      'карточка не открывает',
+      '<RequestCard oncreate={create} />',
+      '<RequestCard oncreate={() => {}} />',
+    ],
+    [
+      'панель не открывает',
+      '<RequestsSidebar oncreate={create} />',
+      '<RequestsSidebar oncreate={() => {}} />',
+    ],
+    ['фокус не вернулся', '    opener?.focus();\n', ''],
+  ].map(([name, from, to]) => ({
+    name: `форма: ${name}`,
+    file: REQUESTS,
+    from,
+    to,
+    expect: 'LR27',
+  })),
+  {
+    name: 'отправка: два нажатия - два запроса',
+    file: CREATE,
+    from: 'if (sending || offline) return;',
+    to: 'if (offline) return;',
+    also: [[SUBMIT, [['if (pending !== null) return pending;', '']]]],
+    expect: 'LR28',
+  },
+  {
+    name: 'отправка: второе нажатие доходит до createSubmitter',
+    file: CREATE,
+    from: 'if (sending || offline) return;',
+    to: 'if (offline) return;',
+    equivalent: true,
+    reason: 'второго запроса не даёт сам createSubmitter, одинаковый тост стопка не повторяет',
+    expect: 'LR28',
+  },
+  ...[
+    ['текст можно менять', '      disabled={sending}\n      oninput', '      oninput'],
+    ['фокус потерян', '    byId(IDS.submit)?.focus();\n    sending = true;', '    sending = true;'],
+    ['Ctrl+Enter не действует', 'if (!e.repeat) void submit();', ''],
+    ['удержание отправляет', 'if (!e.repeat) void submit();', 'void submit();'],
+    ['Enter отправляет', '!(e.ctrlKey || e.metaKey) ||', ''],
+    ['Cmd+Enter не действует', '!(e.ctrlKey || e.metaKey)', '!e.ctrlKey'],
+    [
+      'клавиша мимо окна',
+      'if (!(e.target as HTMLElement).closest?.(\'[role="dialog"]\')) return;',
+      '',
+    ],
+    [
+      'кнопка под фокусом нажмётся',
+      '    e.preventDefault();\n    if (!e.repeat)',
+      '    if (!e.repeat)',
+    ],
+    ['о поданной не сказано', 'if (result.ok && me === linkUserId())', 'if (false)'],
+    ['чужой ответ виден', 'if (result.ok && me === linkUserId())', 'if (result.ok)'],
+  ].map(([name, from, to]) => ({
+    name: `отправка: ${name}`,
+    file: CREATE,
+    from,
+    to,
+    expect: 'LR28',
+  })),
+  {
+    name: 'отправка: закрытая форма открывает заявку',
+    file: REQUESTS,
+    from: 'if (late) {',
+    to: 'if (false) {',
+    expect: 'LR28',
+  },
+  ...[
+    [
+      'у ремонта общий текст',
+      "return fail('network_repair', FORM_TEXTS.failed.networkRepair);",
+      "return fail('network', FORM_TEXTS.failed.network);",
+    ],
+    [
+      'ремонт повторяется сам',
+      'const res = await repairs.create({',
+      'const res = await sendWithRetry(() => repairs.create({',
+    ],
+    [
+      'у повтора новый id',
+      '      const attemptId = ids.idFor(',
+      '      ids.reset();\n      const attemptId = ids.idFor(',
+    ],
+  ].map(([name, from, to]) => ({
+    name: `обрыв: ${name}`,
+    file: SUBMIT,
+    ...(name === 'ремонт повторяется сам'
+      ? {
+          edits: [
+            [from, to],
+            [
+              '          description: description.trim(),\n        });',
+              '          description: description.trim(),\n        }));',
+            ],
+          ],
+        }
+      : { from, to }),
+    expect: 'LR29',
+  })),
+  ...[
+    ['плашки нет', '    failed = result.text;\n', ''],
+    ['сырой текст сервера', 'failed = result.text;', "failed = result.rawMessage ?? '';"],
+    ['плашка не красная', "offline ? 'warning' : 'danger'", "'warning'"],
+    ['форма занята после ошибки', '    sending = false;\n', ''],
+  ].map(([name, from, to]) => ({ name: `обрыв: ${name}`, file: CREATE, from, to, expect: 'LR29' })),
+  {
+    name: 'присоединение: предупреждения нет',
+    file: CREATE,
+    from: '{#if joining}',
+    to: '{#if false}',
+    expect: 'LR30',
+  },
+  {
+    name: 'присоединение: кнопка прежняя',
+    file: CREATE,
+    from: 'submitLabel(form, devices.list.items)',
+    to: 'submitLabel(form, [])',
+    expect: 'LR30',
+  },
+  {
+    name: 'присоединение: тост о новой заявке',
+    file: REQUESTS,
+    from: 'joined ? FORM_TEXTS.done.joined : FORM_TEXTS.done.sent',
+    to: 'FORM_TEXTS.done.sent',
+    expect: 'LR30',
+  },
+  ...[
+    ['выбор не снят', '      printerDeviceId = null;\n', ''],
+    ['список не перечитан', '      void printers.load();\n', ''],
+  ].map(([name, from, to]) => ({ name: `403: ${name}`, file: CREATE, from, to, expect: 'LR31' })),
+  ...[
+    [
+      '«Закрытые» остались',
+      "if (requestsFeed.group === 'closed') setFeedGroup('active');\n    else void refreshFeed();",
+      'void refreshFeed();',
+    ],
+    [
+      'фильтр меняется всегда',
+      "if (requestsFeed.group === 'closed') setFeedGroup",
+      'if (true) setFeedGroup',
+    ],
+    ['поиск не очищен', '    clearRequestSearch();\n', ''],
+    ['список не перечитан', '    else void refreshFeed();\n', ''],
+    ['заявка не открыта', 'openRequest(id, { focus: true });', '{}'],
+    ['фокус не в карточке', 'openRequest(id, { focus: true });', 'openRequest(id);'],
+    [
+      'экран отнят у «Чата»',
+      "if (currentTab() === 'requests') openRequest",
+      'if (true) openRequest',
+    ],
+    ['форма досталась другому', '    return () => (creating = false);\n', ''],
+  ].map(([name, from, to]) => ({
+    name: `подана: ${name}`,
+    file: REQUESTS,
+    from,
+    to,
+    expect: 'LR32',
+  })),
+  {
+    name: 'подана: окно поверх «Чата»',
+    file: CREATE,
+    from: "const visible = $derived(currentTab() === 'requests');",
+    to: 'const visible = true;',
+    expect: 'LR32',
+  },
+  {
+    name: 'подана: фокус не в поле чата',
+    file: CARD,
+    from: 'if (field) field.focus();',
+    to: 'if (false) field?.focus();',
+    expect: 'LR32',
+  },
+  ...[
+    ['кнопка активна', '      disabled={offline}\n      loading', '      loading'],
+    ['Ctrl+Enter отправляет', 'if (sending || offline) return;', 'if (sending) return;'],
+    ['объяснения нет', '{#if offline || failed}', '{#if failed}'],
+    ['фокус потерян', '?.closest<HTMLElement>(\'[role="dialog"]\')?.focus();', ';'],
+  ].map(([name, from, to]) => ({
+    name: `нет связи: ${name}`,
+    file: CREATE,
+    from,
+    to,
+    expect: 'LR33',
+  })),
 ];
 
 await gateMain({ tag: TAG, scriptUrl: import.meta.url, mutants: MUTANTS, runCases });

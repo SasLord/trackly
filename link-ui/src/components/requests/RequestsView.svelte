@@ -71,8 +71,9 @@
     background: var(--lk-bg);
     color: var(--lk-text);
 
-    &:focus {
-      outline: none;
+    &:focus-visible {
+      outline: 2px solid var(--lk-focus);
+      outline-offset: -2px;
     }
   }
 </style>

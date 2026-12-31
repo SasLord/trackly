@@ -224,7 +224,7 @@
 
   function onkeydown(e: KeyboardEvent): void {
     if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey) || e.isComposing || !visible) return;
-    if (!(e.target as Element).closest?.('[role="dialog"]')) return;
+    if (!(e.target as HTMLElement).closest?.('[role="dialog"]')) return;
     // Иначе сработала бы и кнопка, на которой стоит фокус.
     e.preventDefault();
     if (!e.repeat) void submit();
